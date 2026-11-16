@@ -244,29 +244,18 @@ nova_int (*_nova_supervisor_decide_fn)(void* scope, nova_int idx,
  *
  * 3. **On main-flow** (no fiber): longjmp directly to with-frame. */
 /* Plan 221.1 №108 followup (2026-07-25) — see effects.h `_nova_main_fiber_co`
- * doc comment for the full rationale. `!mco_running()` used to mean
- * "definitely main-flow, no coroutine, same-stack" — main-body becoming a
- * fiber (#108) broke that equivalence for plain top-level code with no
- * spawn/supervised boundary anywhere. This restores the original property:
- * true for genuine main-flow (pre-#108 builds, or any future non-fiber
- * caller) AND for the root main-fiber itself; false for any genuinely
- * spawned/detached child fiber (where the original cross-stack-longjmp UB
- * concern this gate exists for is still real).
+ * doc comment for the main-flow and root-fiber cases.
  *
- * Registry 221.1 №1969 (class): the gate used to reject EVERY spawned fiber,
- * although the UB concern is only about an owner frame on ANOTHER stack
- * (handler inherited from the parent). If the owner iframe lies inside the
- * CURRENT fiber's own stack, the longjmp stays on that stack and is safe.
- * That makes the handler-arm cross-effect route usable in fibers without
- * enabling the cross-stack case. */
+ * Registry 221.1: a spawned fiber may route to an owner iframe on its own
+ * stack. An inherited owner on another stack uses the fallback. */
 static inline int nova_cross_effect_route_safe(NovaInterruptFrame* owner) {
     mco_coro* co = mco_running();
     if (!co || (void*)co == _nova_main_fiber_co) return 1;
     if (!owner) return 0;
-    const char* p    = (const char*)owner;
-    const char* base = (const char*)co->stack_base;
-    const char* end  = base + co->stack_size;
-    return p >= base && p < end;
+    /* Integer addresses also cover an inherited frame on an unrelated stack. */
+    uintptr_t p = (uintptr_t)owner;
+    uintptr_t base = (uintptr_t)co->stack_base;
+    return p >= base && p - base < co->stack_size;
 }
 
 void nova_interrupt(nova_int value) {

@@ -31003,18 +31003,15 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         //     init_snapshot под armed M:N (defeats GC race на Windows
         //     fiber arena ctx visibility).
         //
+        // Publish the registrar before auto-arm starts worker threads.
+        self.line("_nova_register_effects_fn = _nova_register_all_effects_;");
         // Runtime активируется default-on per D138.
         self.line("nova_runtime_auto_arm();");
         // Plan 22 Ф.2: глобальный event loop. Под NOVA_USE_LIBUV даёт
         // настоящий uv_default_loop, иначе — stub no-op. Idempotent.
         self.line("nova_evloop_init();");
         // Plan 83.10.4 Ф.3 [M-83.10.1-per-fiber-handler-tls-race]:
-        // Per-fiber handler scoping: register all built-in effect-storage
-        // addresses. Set the function pointer so workers call it at startup,
-        // then call it for the main thread.
-        // (The file-scope helper function is emitted just before main() in
-        //  emit_main_function via emit_effects_registrar_fn.)
-        self.line("_nova_register_effects_fn = _nova_register_all_effects_;");
+        // Register this thread's slots in the same order as the workers.
         self.line("_nova_register_all_effects_();");
         // Plan 175 Ф.2-v3: the standalone `_nova_time_default_ctor` runtime
         // hook (Ф.2-v2 special-case) is GONE — Time now goes through the

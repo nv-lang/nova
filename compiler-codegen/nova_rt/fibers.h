@@ -2603,6 +2603,8 @@ static inline NovaResumeOutcome nova_resume_fiber(mco_coro* co, void* tls_ctx,
     int                  outer_slot      = _nova_active_slot;
     NovaFailFrame*       outer_fail      = _nova_fail_top;
     NovaInterruptFrame*  outer_interrupt = _nova_interrupt_top;
+    NovaInterruptFrame*  outer_iframe    = _nova_current_handler_iframe;
+    NovaFinalizerStack*  outer_finalizers = _nova_active_finalizer_stack;
     NovaFiberErrorState* outer_error     = nova_error_state_active();
     NovaEffectSnapshot   outer_effects;
     nova_effect_snapshot_save(&outer_effects);
@@ -2629,6 +2631,8 @@ static inline NovaResumeOutcome nova_resume_fiber(mco_coro* co, void* tls_ctx,
     _nova_active_slot   = outer_slot;
     _nova_fail_top      = outer_fail;
     _nova_interrupt_top = outer_interrupt;
+    _nova_current_handler_iframe = outer_iframe;
+    _nova_active_finalizer_stack = outer_finalizers;
     _nova_error_state_p = outer_error;
     nova_effect_snapshot_restore(&outer_effects);
 

@@ -1,4 +1,4 @@
-// handler_tls_after_migration.nv — registry 221.1 №TBD: an effect handler
+// handler_tls_after_migration.nv — registry 221.1 №1967: an effect handler
 // installed by `with` must survive the fiber being resumed on another worker
 // thread while the effect call is on its stack.
 //
