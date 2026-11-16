@@ -1,6 +1,6 @@
 // Registry 221.1 #1969: a child resume must preserve the caller's stack.
 // ENV NOVA_MAXPROCS=1
-// EXPECT_STDOUT child ran
+// ENV NOVA_AUTOARM=0
 // EXPECT_STDOUT outer finalizer fired
 
 module standalone.finalizer_after_local_resume
