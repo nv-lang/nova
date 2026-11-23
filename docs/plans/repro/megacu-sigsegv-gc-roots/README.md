@@ -88,3 +88,34 @@ SHA-256 3130aedbacc502181dd260f2ac8fdce64d71af6d8d58f32e414a707817fc64cc)
 **0 SIGSEGV**, 299×exit 0, 1×exit 1 = the m_boxcap fixture flake above
 (run 298), i.e. no SIGSEGV-mode run in the series; the residual exit-1
 is the separately-filed fixture race, not a GC/M:N defect.
+
+
+## Follow-up window (codex/tcp-close-reset, base c72fea17c): m_boxcap RST root cause (№TBD-3)
+
+Single-diff A/B on the merged-conformance-base build; the ONLY difference
+between the two builds is `compiler-codegen/nova_rt/net.c` (graceful TCP
+close: `uv_shutdown` on the owner loop, `uv_close` in its callback).
+
+| exe | net.c | SHA-256 |
+|---|---|---|
+| mini-A-base.exe | base (immediate close) | `7578d84804ac25dbe672f87455b13d8efae5a8e3c877f793bec3ab2615d63dda` |
+| mini-B-graceful.exe | graceful close | `65807a90abae1ef9757e86346dda77bd16731b7f2f08d0d355b984ae4dd3a9b1` |
+
+Failure classification (instrumented twin, `NOVA_GC_INCREMENTAL=1`,
+`NOVA_MAXPROCS=16`): EVERY failure in every series is
+**connect OK / write OK / read fails "connection reset by peer" /
+got.len=0** — never a connect error, never a write error, never clean
+EOF, never partial response.
+
+| series | base (immediate close) | graceful close |
+|---|---|---|
+| 8 processes x 12 rounds | 7/96 fail (all RST-on-read) | **96/96 pass** |
+| 300 solo runs | 4/300 fail | **300/300 pass** |
+
+Root cause: `net_tcp_close` issued `uv_close` immediately after the
+response write completed. On Windows, `closesocket` with unread inbound
+bytes (the fixture server never reads the client's GET) sends RST,
+destroying the still-undelivered outbound response. The
+`NOVA_MAXPROCS` dependence is timing (when close lands relative to
+response delivery), not handle ownership — the cross-worker hypothesis
+in the original marker is refuted.
