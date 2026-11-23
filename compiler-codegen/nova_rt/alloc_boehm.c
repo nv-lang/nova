@@ -164,10 +164,10 @@ static int _nova_gc_incremental_wanted(void) {
     if (e && strcmp(e, "0") == 0) return 0;
     if (e && strcmp(e, "1") == 0) return 1;
 #if defined(_WIN32)
-    /* GWW_VDB: ядро ведёт журнал записи, страницы не защищаются — если libgc
-     * не велели обойтись без него (тот же ключ, что она читает сама). */
-    const char* g = getenv("GC_USE_GETWRITEWATCH");
-    return !(g && strcmp(g, "0") == 0);
+    /* GWW_VDB corrupts Boehm free lists when Nova's M:N workers allocate
+     * concurrently.  Keep incremental mode opt-in until that collector
+     * backend supports the runtime's worker model. */
+    return 0;
 #elif defined(__linux__)
     return _nova_gc_incremental_needs_no_protection();
 #else

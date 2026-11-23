@@ -1,0 +1,13 @@
+module standalone.parallel_gc_allocation_stress
+
+import std.runtime.gc
+
+test "parallel allocation remains stable across repeated worker bursts" {
+    mut round = 0
+    while round < 1000 {
+        ro values = parallel for i in 0..1000 { i }
+        assert(values.len() == 1000)
+        gc.collect()
+        round += 1
+    }
+}
