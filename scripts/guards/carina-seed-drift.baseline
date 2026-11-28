@@ -162,3 +162,4 @@ novac/src/check/consume_spawn.nv # task 274 (E12 wave: the consume_flow.nv split
 novac/src/pipeline/handed_free_test.nv # task 274 (registry 2044: the task #14 handed-body carrier outlived its wave -- `()` is legal since E12 UnitLit; carrier `ro u = 1 +`; seed re-pins at the next Carina release)
 std/src/encoding/json.nv # task 274 (registry 2049: single-pass escape + one shared StringBuilder in to_str, 27.9x on a 229 MB payload, byte-identical output; seed re-pins at the next Carina release)
 std/src/encoding/json_test.nv # task 274 (registry 2049: boundary tests for the serializer rewrite; seed re-pins at the next Carina release)
+novac/src/check/consume_paths.nv # task 274 (registry 1089: the loop statement joins the forever-loop flow -- no head, body at slot 1; seed re-pins at the next Carina release)

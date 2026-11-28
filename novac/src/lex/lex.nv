@@ -41,7 +41,7 @@
 
 module novac.lex
 
-import ../builtins.{DEFER_WORD}
+import ../builtins.{DEFER_WORD, LOOP_WORD}
 
 
 /// Every lexeme class of the subset; two-char operators lex BEFORE their
@@ -417,6 +417,11 @@ fn keyword_kind(t str) -> TokenKind {
     // documents below), so the word arrives by comparison, not by pattern
     // (task 134, 2026-10-31).
     if t == DEFER_WORD { return TokenKind.KwDefer }
+    // `loop` (registry 1089) arrives the same way as `defer` above: the word
+    // lives in builtins' RESERVED_WORDS, P5 routes the name through
+    // LOOP_WORD, and a constant arm in the str match miscompiles -- so a
+    // comparison, not a pattern.
+    if t == LOOP_WORD { return TokenKind.KwLoop }
     match t {
     "module" => TokenKind.KwModule
     "fn" => TokenKind.KwFn
@@ -447,11 +452,6 @@ fn keyword_kind(t str) -> TokenKind {
     // program through that the shipped compiler rejects.
     "consume" => TokenKind.KwConsume
     "while" => TokenKind.KwWhile
-    // `loop` (registry 1089): a keyword of the language (03-syntax.md's
-    // control-flow list); unlexed, `loop { ... }` read as a name plus a bare
-    // block and every `break` inside it lied "no loop around this one" (the
-    // http_proxy_chain relay was the carrier).
-    "loop" => TokenKind.KwLoop
     // `break` and `continue` (274.7 wave B10): until 2026-09-25 they lexed as
     // NAMES, so novac's loops had no early exit and every one of the 330 in its
     // own source read "unknown name" -- the second mask of the class this table
