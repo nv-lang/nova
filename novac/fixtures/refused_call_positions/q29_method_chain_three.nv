@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Registry 2037 (the 984 doctrine, chain form): three unknown links: still one diagnostic, on the innermost link.
+// ONE diagnostic per chain, never one per link. Judged by
+// check-novac-fixture-expect.sh (the pinned text) and
+// check-novac-no-cascade.sh (exactly one error diagnostic).
+// EXPECT_COMPILE_ERROR
+// NOVAC_EXPECT no such method in the declarations handed to novac
+module refused_call_positions.q29_method_chain_three
+
+fn mk() -> int => 1
+
+fn main() {
+    ro x = refused_call().method().method().method()
+    println("${x}")
+}

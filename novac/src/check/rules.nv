@@ -762,8 +762,13 @@ fn Checker mut @report_if_ordered_args(kids []Node) -> () {
 /// E_NOVAC_SUBSET at the method name, not an emitter ice later. (The
 /// receiver's TYPE is not judged here — the type checker is a later wave;
 /// the named risk lives in the divergence registry next to #652.)
-fn Checker mut @report_if_unknown_method(kids []Node) -> () {
-    if kids.len() < 3 { return }
+///
+/// Is this method call's NAME unknown to every door novac has? The one
+/// decision behind `@report_if_unknown_method`, factored out (registry
+/// 2037) so the chain question below asks it about a RECEIVER link without
+/// re-deciding anything (P17: one question, one door).
+fn Checker @method_name_unknown(kids []Node) -> bool {
+    if kids.len() < 3 { return false }
     match kids[2] {
         Leaf(t) => {
             // novac knows a method ONLY from declarations it has read
@@ -771,7 +776,7 @@ fn Checker mut @report_if_unknown_method(kids []Node) -> () {
             // no locals yet, so the receiver's type is unknown and only
             // the name's existence is judged; the exact pair (receiver
             // type, name) is finding C9 of plan 274.3, wave 3.
-            if @res.has_name(t.text) { return }
+            if @res.has_name(t.text) { return false }
             // A VARIANT of a declared sum wears the method-call shape when it
             // carries a payload (`Sum.On(3)`). It is a construction, not a
             // method, and the callable index has never heard of it -- asking
@@ -779,12 +784,12 @@ fn Checker mut @report_if_unknown_method(kids []Node) -> () {
             // spelling collected (2026-09-04, wave V3-4b). The typing walk owns
             // the decision; this judge only has to stop claiming the name is a
             // missing method.
-            if @is_known_variant(t.text) { return }
+            if @is_known_variant(t.text) { return false }
             // A method a PROTOCOL requires is a known method (D72): inside
             // `fn f[T Sizer](x T)` the call `x.size()` names the contract's
             // signature, whether or not any type of the unit declares one
             // (task #14). The typing walk judges it against the bound.
-            if @ctx.protos.requires_method(t.text) { return }
+            if @ctx.protos.requires_method(t.text) { return false }
             // AN EFFECT-OPERATION CALL wears this shape with an EFFECT name
             // as its head (`Fs.read("p")`, E.4 item 2 of plan 274.11): the
             // name is an OPERATION of the effect, never a method of the
@@ -794,11 +799,43 @@ fn Checker mut @report_if_unknown_method(kids []Node) -> () {
             // call refused as "no such method" while the oracle types it
             // green, handler or no handler (a missing handler is the
             // runtime's panic, not a check error).
-            if @effect_op_head(kids) { return }
+            if @effect_op_head(kids) { return false }
             // A RAW POINTER's method (D216) is the language's, not a
             // declaration's: the typing walk judges it on the receiver's type
             // (check/unsafe.nv), which this walk does not know (#1539).
-            if is_ptr_method(t.text) { return }
+            if is_ptr_method(t.text) { return false }
+            return true
+        }
+        Branch { .. } => {
+            // A computed name is no leaf to judge: the typing walk owns it.
+            return false
+        }
+    }
+}
+
+/// Is the receiver a chain link that is itself broken -- a MethodCall whose
+/// own name is unknown, or one above such a link (registry 2037)? The
+/// innermost broken link is the chain's root: it is judged on its own visit,
+/// and every link above it stays silent (the 984 mark rule, chain form).
+fn Checker @recv_chain_broken(recv Node) -> bool {
+    if recv.kind_of() != NodeKind.MethodCall { return false }
+    ro rk = branch_children(recv)
+    if @method_name_unknown(rk) { return true }
+    if rk.len() >= 1 { return @recv_chain_broken(rk[0]) }
+    // A receiverless method call is a broken shape the parser already named.
+    return false
+}
+
+fn Checker mut @report_if_unknown_method(kids []Node) -> () {
+    if !@method_name_unknown(kids) { return }
+    // Registry 2037 (the 984 doctrine, chain form): a link standing on an
+    // already-broken receiver adds nothing -- one diagnostic per chain, on
+    // its innermost broken link. Measured before the fix:
+    // `refused_call().method().method()` gave two identical refusals, one
+    // per link, three links gave three.
+    if kids.len() >= 1 && @recv_chain_broken(kids[0]) { return }
+    match kids[2] {
+        Leaf(t) => {
             // The parenthetical "(or the name is overloaded)" died with E2-b3
             // M3: `has_name` answers existence alone, so an overloaded name
             // never reaches this refusal -- the tail described a case this

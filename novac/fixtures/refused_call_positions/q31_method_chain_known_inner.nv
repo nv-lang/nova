@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Registry 2037, the over-silencing control: the INNER link names a method
+// novac knows (`len`), so the chain is broken only at the OUTER link -- the
+// one diagnostic must still come, at that outer link. Judged by
+// check-novac-fixture-expect.sh and check-novac-no-cascade.sh.
+// EXPECT_COMPILE_ERROR
+// NOVAC_EXPECT no such method in the declarations handed to novac
+module refused_call_positions.q31_method_chain_known_inner
+
+fn mk() -> int => 1
+
+fn main() {
+    ro x = mk().len().method()
+    println("${x}")
+}
