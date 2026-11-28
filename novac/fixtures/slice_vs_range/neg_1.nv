@@ -27,7 +27,13 @@ module slice_vs_range.neg_1
 // now refused for the one symbol the SLICE needs and the shell lacks --
 // `end_index` of `Vec[u8]` -- which is still a slice's own word, never the
 // range text of `neg_2.nv`; the distinction holds.
+// MOVED AGAIN 2026-11-28 (registry 2049): the #2049 json rewrite gave std
+// byte-slices, the re-pinned shell gained `end_index` of `Vec[u8]`, and the
+// []u8 form became COMPILABLE -- this cell went silently green, which is a
+// dead guard. The carrier moves to `[]int`: the shell still lacks
+// `end_index` of `Vec[int]`, so the slice refusal (never the range text of
+// `neg_2.nv`) is exercised again.
 
-// NOVAC_EXPECT carries no `end_index` for Vec[u8]
+// NOVAC_EXPECT carries no `end_index` for Vec[int]
 
-fn f(p []u8, c int) -> []u8 => p[c..]
+fn f(p []int, c int) -> []int => p[c..]
