@@ -826,6 +826,9 @@ fn Checker @recv_chain_broken(recv Node) -> bool {
     return false
 }
 
+/// Refuse a method call whose name no door knows, unless its receiver
+/// chain already carries the root (registry 2037: one diagnostic per
+/// chain, on its innermost broken link).
 fn Checker mut @report_if_unknown_method(kids []Node) -> () {
     if !@method_name_unknown(kids) { return }
     // Registry 2037 (the 984 doctrine, chain form): a link standing on an
