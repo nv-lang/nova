@@ -281,9 +281,10 @@ export fn paren_delta(k TokenKind) -> int {
     match k {
         LParen => 1
         RParen => -1
-        KwModule | KwFn | KwIf | KwReturn | KwFor | KwIn | KwMut | KwRo | KwConsume | KwWhile | KwLoop | KwType | KwMatch |
-        KwAs | KwImport | KwUse | KwExport | KwTest | KwConst | KwElse | KwExtern | KwUnsafe | KwDefer | Hash | Ident |
-        KwIs | KwBreak | KwContinue | IntLit | FloatLit | CharLit | StrFrag | InterpOpen | InterpClose |
+        KwModule | KwFn | KwIf | KwReturn | KwFor | KwIn | KwMut | KwRo | KwConsume | KwWhile | KwLoop | KwType |
+        KwMatch | KwAs | KwImport | KwUse | KwExport | KwTest | KwConst | KwElse | KwExtern | KwUnsafe | KwDefer |
+        Hash | Ident | KwIs | KwBreak | KwContinue | IntLit | FloatLit | CharLit | StrFrag | InterpOpen |
+        InterpClose |
         StrLit | LBrace | RBrace | EmptyBrackets | LBracket | RBracket | Dot | Comma | Semicolon | Plus | Minus |
         Star | Slash | Lt | Le | Gt | Ge | Percent | EqEq | BangEq |
         Question2 | Question | AmpAmp | PipePipe | Amp | Caret |
@@ -298,9 +299,10 @@ export fn bracket_delta(k TokenKind) -> int {
     match k {
         LBracket => 1
         RBracket => -1
-        KwModule | KwFn | KwIf | KwReturn | KwFor | KwIn | KwMut | KwRo | KwConsume | KwWhile | KwLoop | KwType | KwMatch |
-        KwAs | KwImport | KwUse | KwExport | KwTest | KwConst | KwElse | KwExtern | KwUnsafe | KwDefer | Hash | Ident |
-        KwIs | KwBreak | KwContinue | IntLit | FloatLit | CharLit | StrFrag | InterpOpen | InterpClose |
+        KwModule | KwFn | KwIf | KwReturn | KwFor | KwIn | KwMut | KwRo | KwConsume | KwWhile | KwLoop | KwType |
+        KwMatch | KwAs | KwImport | KwUse | KwExport | KwTest | KwConst | KwElse | KwExtern | KwUnsafe | KwDefer |
+        Hash | Ident | KwIs | KwBreak | KwContinue | IntLit | FloatLit | CharLit | StrFrag | InterpOpen |
+        InterpClose |
         StrLit | LParen | RParen | LBrace | RBrace | EmptyBrackets | Dot | Comma | Semicolon | Plus | Minus |
         Star | Slash | Lt | Le | Gt | Ge | Percent | EqEq | BangEq |
         Question2 | Question | AmpAmp | PipePipe | Amp | Caret |
@@ -316,9 +318,10 @@ export fn brace_delta(k TokenKind) -> int {
     match k {
         LBrace => 1
         RBrace => -1
-        KwModule | KwFn | KwIf | KwReturn | KwFor | KwIn | KwMut | KwRo | KwConsume | KwWhile | KwLoop | KwType | KwMatch |
-        KwAs | KwImport | KwUse | KwExport | KwTest | KwConst | KwElse | KwExtern | KwUnsafe | KwDefer | Hash | Ident |
-        KwIs | KwBreak | KwContinue | IntLit | FloatLit | CharLit | StrFrag | InterpOpen | InterpClose |
+        KwModule | KwFn | KwIf | KwReturn | KwFor | KwIn | KwMut | KwRo | KwConsume | KwWhile | KwLoop | KwType |
+        KwMatch | KwAs | KwImport | KwUse | KwExport | KwTest | KwConst | KwElse | KwExtern | KwUnsafe | KwDefer |
+        Hash | Ident | KwIs | KwBreak | KwContinue | IntLit | FloatLit | CharLit | StrFrag | InterpOpen |
+        InterpClose |
         StrLit | LParen | RParen | EmptyBrackets | LBracket | RBracket | Dot | Comma | Semicolon | Plus | Minus |
         Star | Slash | Lt | Le | Gt | Ge | Percent | EqEq | BangEq |
         Question2 | Question | AmpAmp | PipePipe | Amp | Caret |
@@ -389,6 +392,10 @@ export fn brace_delta(k TokenKind) -> int {
 // KEYWORD-PARITY: effect -- debt (E2, the effects/consume horizon)
 // KEYWORD-PARITY: handler -- debt (E2, the effects/consume horizon)
 // KEYWORD-PARITY: errdefer -- debt (E2, the effects/consume horizon)
+// KEYWORD-PARITY: loop -- by design (lexed since 2026-11-28, registry 1089: the word is in
+// builtins' RESERVED_WORDS, so P5 bars the literal arm here, exactly as for `defer` below;
+// it arrives by the LOOP_WORD comparison at the door's head, and the statement COMPILES --
+// the D485 value forms are the loop-expression wave's, refused honestly)
 // KEYWORD-PARITY: defer -- by design (lexed since 2026-10-31, task 134: the word is in
 // builtins' RESERVED_WORDS, so P5 bars the literal arm here, and a CONSTANT arm in a
 // match over `str` type-checks but miscompiles -- the measured detour below. The word

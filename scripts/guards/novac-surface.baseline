@@ -379,8 +379,11 @@
 #   the supervised-value wave): builtins +`UNIT_C_NAME` +`CLOS_PARAM` (D22 closure-light handler);
 #   lower +8 `@ret_via`/`@exit_scopes_open` (D432 exit temp) and the wave's region/println doors the
 #   file split surfaced (ir_control, lower_print, emit_literals, typing_stmt, tagged_args, bind_array).
-# D75/D455: names of the prelude token, its C handle and the scope outcome.
-builtins 109
+# 106 -> 110 (2026-11-28/29, two landing tails merged by the integrator): D75/D455 +3
+#   (names of the prelude token, its C handle and the scope outcome -- cancel wave) and
+#   LOOP_WORD +1 (registry 1089: the loop keyword joins DEFER_WORD in builtins'
+#   RESERVED_WORDS, P5 routes the lexer's door through the one registry).
+builtins 110
 # 2026-10-07, task #29 (221.1 #1787, integrator decision on check-novac-atomics-door): new module `atomics` 0 -> 1,
 #   `c_tls_keyword` -- the one word (`thread_local`) the C-name door's keyword table cannot carry (`builtins` is a
 #   leaf and may not import `atomics`), asked here instead of a literal in `builtins`.
