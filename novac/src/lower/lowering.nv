@@ -330,6 +330,15 @@ fn Lowerer mut @lower_stmt(st Node) -> () {
         // else {..}` -- is the same branch: nobody asked it for a value (task
         // #23: check/calls.nv's arm died as "expression kind outside the subset").
         @lower_if(st, None)
+    } else if k == NodeKind.LoopStmt {
+        // `loop { body }` (registry 1089): the condition-less loop lowers
+        // through the IR's existing Forever head -- the same shape a
+        // blocky `while` condition desugars to -- so the printer learns
+        // nothing new.
+        ro lkids = branch_children(st)
+        ro fc = @ir.begin_loop(LoopHead.Forever)
+        @lower_block_stmts_fn(lkids[1], false)
+        @ir.end_loop(fc)
     } else if k == NodeKind.WhileStmt {
         @lower_while(st)
     } else if k == NodeKind.WhileLet {
@@ -449,7 +458,7 @@ fn Lowerer mut @lower_stmt(st Node) -> () {
         // subset".
         @lower_block_stmts_fn(st, false)
     } else {
-        ice_at("novac/src/lower/lowering.nv:452", "emit: statement kind outside the subset")
+        ice_at("novac/src/lower/lowering.nv:461", "emit: statement kind outside the subset")
     }
 }
 
@@ -598,7 +607,7 @@ fn Lowerer mut @lower_else_tail(c IfCtx, tail Node) -> () {
         // the IR already had that block -- the outer else.
         @lower_if_let(tail, Some(c))
     } else {
-        ice_at("novac/src/lower/lowering.nv:601", "emit: the else branch is neither a block nor a chained if / if-let")
+        ice_at("novac/src/lower/lowering.nv:610", "emit: the else branch is neither a block nor a chained if / if-let")
     }
 }
 

@@ -1,0 +1,10 @@
+module loop_stmt.neg_1
+
+// `loop` with no body is the parser's zero-width marker, refused once --
+// never a silent fall-through into the next statement (registry 1089).
+// NOVAC_EXPECT novac did not parse this
+
+fn main() {
+    loop
+    println("x")
+}

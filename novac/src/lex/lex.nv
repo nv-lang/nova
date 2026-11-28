@@ -58,6 +58,7 @@ export type TokenKind enum
     | KwRo
     | KwConsume
     | KwWhile
+    | KwLoop /// `loop { ... }`: the condition-less loop (registry 1089; `loop` and `while true` are identical, owner 2026-08-09 in No483)
     | KwBreak /// `break`: leaves the innermost loop (274.7 wave B10)
     | KwContinue /// `continue`: the innermost loop's next turn (274.7 wave B10)
     | KwType
@@ -280,7 +281,7 @@ export fn paren_delta(k TokenKind) -> int {
     match k {
         LParen => 1
         RParen => -1
-        KwModule | KwFn | KwIf | KwReturn | KwFor | KwIn | KwMut | KwRo | KwConsume | KwWhile | KwType | KwMatch |
+        KwModule | KwFn | KwIf | KwReturn | KwFor | KwIn | KwMut | KwRo | KwConsume | KwWhile | KwLoop | KwType | KwMatch |
         KwAs | KwImport | KwUse | KwExport | KwTest | KwConst | KwElse | KwExtern | KwUnsafe | KwDefer | Hash | Ident |
         KwIs | KwBreak | KwContinue | IntLit | FloatLit | CharLit | StrFrag | InterpOpen | InterpClose |
         StrLit | LBrace | RBrace | EmptyBrackets | LBracket | RBracket | Dot | Comma | Semicolon | Plus | Minus |
@@ -297,7 +298,7 @@ export fn bracket_delta(k TokenKind) -> int {
     match k {
         LBracket => 1
         RBracket => -1
-        KwModule | KwFn | KwIf | KwReturn | KwFor | KwIn | KwMut | KwRo | KwConsume | KwWhile | KwType | KwMatch |
+        KwModule | KwFn | KwIf | KwReturn | KwFor | KwIn | KwMut | KwRo | KwConsume | KwWhile | KwLoop | KwType | KwMatch |
         KwAs | KwImport | KwUse | KwExport | KwTest | KwConst | KwElse | KwExtern | KwUnsafe | KwDefer | Hash | Ident |
         KwIs | KwBreak | KwContinue | IntLit | FloatLit | CharLit | StrFrag | InterpOpen | InterpClose |
         StrLit | LParen | RParen | LBrace | RBrace | EmptyBrackets | Dot | Comma | Semicolon | Plus | Minus |
@@ -315,7 +316,7 @@ export fn brace_delta(k TokenKind) -> int {
     match k {
         LBrace => 1
         RBrace => -1
-        KwModule | KwFn | KwIf | KwReturn | KwFor | KwIn | KwMut | KwRo | KwConsume | KwWhile | KwType | KwMatch |
+        KwModule | KwFn | KwIf | KwReturn | KwFor | KwIn | KwMut | KwRo | KwConsume | KwWhile | KwLoop | KwType | KwMatch |
         KwAs | KwImport | KwUse | KwExport | KwTest | KwConst | KwElse | KwExtern | KwUnsafe | KwDefer | Hash | Ident |
         KwIs | KwBreak | KwContinue | IntLit | FloatLit | CharLit | StrFrag | InterpOpen | InterpClose |
         StrLit | LParen | RParen | EmptyBrackets | LBracket | RBracket | Dot | Comma | Semicolon | Plus | Minus |
@@ -354,7 +355,6 @@ export fn brace_delta(k TokenKind) -> int {
 // KEYWORD-PARITY: Self -- by design (a type, D66, not a lexer keyword)
 // KEYWORD-PARITY: let -- retracted (D184: `let` -> `ro`/`mut`; the spec list still has it)
 // KEYWORD-PARITY: external -- retracted (replaced by `extern "nova"`; `extern` is below)
-// KEYWORD-PARITY: loop -- debt (274.7 B10), registry #1089: the form is legal Nova
 // KEYWORD-PARITY: consume -- spec-gap (a token since 2026-08-23, measured against the
 //     oracle, which refuses `fn consume()`; the spec's list has not caught up)
 // KEYWORD-PARITY: extern -- spec-gap (the list still spells the retracted `external`)
@@ -447,6 +447,11 @@ fn keyword_kind(t str) -> TokenKind {
     // program through that the shipped compiler rejects.
     "consume" => TokenKind.KwConsume
     "while" => TokenKind.KwWhile
+    // `loop` (registry 1089): a keyword of the language (03-syntax.md's
+    // control-flow list); unlexed, `loop { ... }` read as a name plus a bare
+    // block and every `break` inside it lied "no loop around this one" (the
+    // http_proxy_chain relay was the carrier).
+    "loop" => TokenKind.KwLoop
     // `break` and `continue` (274.7 wave B10): until 2026-09-25 they lexed as
     // NAMES, so novac's loops had no early exit and every one of the 330 in its
     // own source read "unknown name" -- the second mask of the class this table

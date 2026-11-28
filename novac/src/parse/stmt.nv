@@ -357,6 +357,24 @@ fn Cursor mut @stmt() -> Node {
         }
         return @node(NodeKind.BindStmt, kids)
     }
+    if @peek() == TokenKind.KwLoop {
+        // LOOP (registry 1089): `loop { body }` -- the condition-less loop,
+        // `while true` under one word (owner 2026-08-09, No483). Until this
+        // arm the word lexed as a NAME, the brace read as a bare block, and
+        // every `break` inside lied "no loop around this one". The D485
+        // value forms are not read here: `break <e>` keeps the bare-break
+        // tree (the checker's LoopCtl door names what it does not carry),
+        // and `loop` in VALUE position is the parser's honest fallback.
+        mut kids = []Node.of(@take())
+        if @peek() == TokenKind.LBrace {
+            kids.push(@block())
+        } else {
+            // `loop` with no body: the same marker discipline as a bodyless
+            // if/while -- the tree says what is missing.
+            kids.push(@error_node(TokenKind.ErrorTok))
+        }
+        return @node(NodeKind.LoopStmt, kids)
+    }
     if @peek() == TokenKind.KwWhile {
         // WHILE-LET (wave P4, D486): the one question lives in
         // `@whilelet_try` above -- the same door the if-let asks through.

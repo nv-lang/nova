@@ -38,6 +38,7 @@ export fn spelling_of(k TokenKind) -> Option[str] => match k {
     KwRo => Some("`ro`")
     KwConsume => Some("`consume`")
     KwWhile => Some("`while`")
+    KwLoop => Some("`loop`")
     KwBreak => Some("`break`")
     KwContinue => Some("`continue`")
     KwType => Some("`type`")

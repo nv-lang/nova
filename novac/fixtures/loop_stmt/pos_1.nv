@@ -1,0 +1,26 @@
+module loop_stmt.pos_1
+
+// `loop { ... }` (registry 1089): the condition-less loop -- `while true`
+// under one word (owner 2026-08-09, No483). Bare `break` leaves it,
+// `continue` starts the next turn, nesting targets the innermost loop --
+// the http_proxy_chain relay's shapes. Behaviour must match the oracle
+// byte for byte (novac-e1-smoke).
+
+fn main() {
+    mut i = 0
+    loop {
+        i += 1
+        if i < 3 { continue }
+        if i > 5 { break }
+    }
+    println("i=${i}")
+    mut n = 0
+    loop {
+        loop {
+            n += 1
+            break
+        }
+        if n > 2 { break }
+    }
+    println("n=${n}")
+}

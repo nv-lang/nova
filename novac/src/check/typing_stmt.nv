@@ -109,6 +109,20 @@ fn Checker mut @type_stmt_in_scope(st Node) -> () {
         } else {
             // No else branch was written.
         }
+    } else if k == NodeKind.LoopStmt {
+        // `loop { body }` (registry 1089): no condition to type; the body
+        // is a loop body and opens both books of `@type_loop_body`,
+        // exactly like a while's (`while true` under one word, No483).
+        ro kids = branch_children(st)
+        if kids.len() < 2 {
+            // SILENT-OK: a bodyless loop is the parser's marker, refused by
+            // the shape walk already -- one cause, one diagnostic.
+            assert(@out.len() > 0, "check: a malformed loop reached typing with no refusal")
+            return
+        }
+        @enter_loop()
+        @type_loop_body(kids[1])
+        @leave_loop()
     } else if k == NodeKind.RetStmt {
         ro kids = branch_children(st)
         // A `return` inside a SPLIT supervised-value body cannot leave the
