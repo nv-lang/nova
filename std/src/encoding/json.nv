@@ -1111,7 +1111,7 @@ fn escape_into(mut buf StringBuilder, s str) {
         }
         i += 1
     }
-    if start < b.len() { buf.append(b[start..b.len()]) }
+    if start < b.len() { buf.append(b[start..]) }
 }
 
 fn unicode_escape(code int) -> str {
