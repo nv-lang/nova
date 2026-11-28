@@ -3520,6 +3520,7 @@ typedef struct {
                                      * whole block through that same address. */
     NovaFiberQueue*  owner_scope;
     int              owner_slot;
+    int64_t          deadline_ns;
     nova_atomic_int  fired;        /* 0=armed; CAS 0->1 claims the single
                                      * fire-or-disarm action. */
 } NovaEarlyDl;
@@ -3544,8 +3545,21 @@ static void _nova_early_dl_close_cb(uv_handle_t* h) {
     (void)h;
 }
 
+/* libuv timers use millisecond ticks. Round the delay up and verify the
+ * absolute deadline again in the callback before interrupting the owner. */
+static inline uint64_t _nova_early_dl_delay_ms(int64_t remaining_ns) {
+    if (remaining_ns <= 0) return 0;
+    return (uint64_t)(remaining_ns / 1000000LL) +
+           (uint64_t)(remaining_ns % 1000000LL != 0);
+}
+
 static void _nova_early_dl_timer_cb(uv_timer_t* h) {
     NovaEarlyDl* dl = (NovaEarlyDl*)h;
+    int64_t remaining_ns = dl->deadline_ns - time_monotonic_ns();
+    if (remaining_ns > 0) {
+        nova_timer_start_rel(h, _nova_early_dl_timer_cb, _nova_early_dl_delay_ms(remaining_ns));
+        return;
+    }
     int32_t expect = 0;
     if (__atomic_compare_exchange_n(&dl->fired, &expect, 1, 0,
                                      __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
@@ -3580,11 +3594,11 @@ static inline void* nova_scope_arm_early_deadline(NovaFiberQueue* q) {
     NovaEarlyDl* dl = (NovaEarlyDl*)nova_alloc(sizeof(NovaEarlyDl));
     dl->owner_scope = q->owner_scope;
     dl->owner_slot  = q->owner_slot;
+    dl->deadline_ns = q->deadline_ns;
     nova_aint_init(&dl->fired, 0);
     uv_timer_init(nova_current_loop(), &dl->timer);
     int64_t remaining_ns = q->deadline_ns - time_monotonic_ns();
-    uint64_t remaining_ms = remaining_ns > 0
-        ? (uint64_t)(remaining_ns / 1000000LL) : 0;
+    uint64_t remaining_ms = _nova_early_dl_delay_ms(remaining_ns);
     nova_timer_start_rel(&dl->timer, _nova_early_dl_timer_cb, remaining_ms);
     q->early_deadline_timer = dl;
     return dl;

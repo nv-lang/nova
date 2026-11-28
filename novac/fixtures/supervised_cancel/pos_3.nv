@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module supervised_cancel.pos_3
+
+import std.time.duration
+
+fn main() Io -> () {
+    ro token = CancelToken.new()
+    supervised(timeout: 5000.to_millis(), cancel: token) {
+        spawn {
+            20.to_millis().sleep()
+            token.cancel()
+        }
+        3000.to_millis().sleep()
+    }
+    println(token.is_cancelled())
+}

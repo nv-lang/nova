@@ -41,7 +41,7 @@ novac/src/emit_c/emit_interp.nv # task 137
 novac/src/emit_c/emit_requires.nv # task 137
 novac/src/emit_c/emit_spawn.nv # task 140 (initial drift at carina-v0.2.1)
 novac/src/emit_c/shell.nv # task 140 (initial drift at carina-v0.2.1)
-novac/src/emit_c/shell.tpl.c # task 274 (registry 2049: shell re-pin after the json serializer rewrite; seed re-pins at the next Carina release)
+novac/src/emit_c/shell.tpl.c # task 274 (D75/D442: regenerate the shell with CancelToken interop; seed re-pins at the next Carina release)
 novac/src/lex/lex.nv # task 140 (initial drift at carina-v0.2.1)
 novac/src/lex/lex_test.nv # task 137
 novac/src/lex/spelling.nv # task 140 (initial drift at carina-v0.2.1)

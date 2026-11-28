@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// NOVAC_EXPECT accepts only one `timeout:` or `deadline:` argument
+module supervised_cancel.neg_3
+
+import std.time.duration
+
+fn invalid(token CancelToken) -> () {
+    supervised(cancel: token, timeout: 20.to_millis(), deadline: Monotonic.now()) {}
+}

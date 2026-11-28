@@ -205,6 +205,7 @@ type Emitter consume {
     lit_tmp []str /// node id -> the hoisted temporary of an array literal (B8) or a record constructor (B13) in argument position; "" = none
     hlits []Node /// the handler literals of the reached functions; the index is the literal's C number (E.9 step 3)
     spawns []Node /// the `spawn` statements of the reached functions; the index is the spawn's C number (E.9 step 4)
+    supervised_parent int /// Queue of the surrounding named scope during body emission, -1 outside one.
     cur_spawn int /// the C number of the spawn whose body function is being emitted, -1 outside one
     cur_lit int /// the C number of the literal whose op function is being emitted, -1 outside one: a literal built there reads its outer captures through that op's context
     closures []Node /// the closure-light literals of the reached functions (supervised-value wave, D22): the index is the closure's C number
@@ -236,7 +237,7 @@ fn strlit_defs(lits []str, tag str) -> str {
 /// hands in every unit's pool, each under its own mark (274.11 E.10 step 2b).
 fn render_spelled(lit_defs str, body str, init str) -> str {
     ro tpl_bytes = shell_template()
-    ro tpl = tpl_bytes.to_str() ?? ice_at("novac/src/emit_c/shell.nv:239", "emit: shell.tpl.c is not UTF-8")
+    ro tpl = tpl_bytes.to_str() ?? ice_at("novac/src/emit_c/shell.nv:240", "emit: shell.tpl.c is not UTF-8")
     consume out = StringBuilder.new()
     mut emitted_lits = false
     mut emitted_body = false

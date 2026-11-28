@@ -379,7 +379,8 @@
 #   the supervised-value wave): builtins +`UNIT_C_NAME` +`CLOS_PARAM` (D22 closure-light handler);
 #   lower +8 `@ret_via`/`@exit_scopes_open` (D432 exit temp) and the wave's region/println doors the
 #   file split surfaced (ir_control, lower_print, emit_literals, typing_stmt, tagged_args, bind_array).
-builtins 106
+# D75/D455: names of the prelude token, its C handle and the scope outcome.
+builtins 109
 # 2026-10-07, task #29 (221.1 #1787, integrator decision on check-novac-atomics-door): new module `atomics` 0 -> 1,
 #   `c_tls_keyword` -- the one word (`thread_local`) the C-name door's keyword table cannot carry (`builtins` is a
 #   leaf and may not import `atomics`), asked here instead of a literal in `builtins`.
@@ -1308,7 +1309,8 @@ resolve 27
 #   (check/strings.nv). Без экспорта каждый потребитель дублировал бы алфавит
 #   D467, и расхождение ловилось бы поздно, в эмиссии.
 #
-sem 407
+# D455: the checker and emitter share the shell Outcome ABI predicate.
+sem 408
 source 7
 # tree 19 -> 21 (2026-08-20): `Node @is_ident` and `Node @ident_str`.
 # Предложение владельца: двухчастный тест «это лист И это идентификатор» стоял в

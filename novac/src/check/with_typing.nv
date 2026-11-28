@@ -15,12 +15,12 @@ module novac.check
 
 import ../lex.{TokenKind}
 import ../tree.{Node, NodeKind}
-import ../builtins.{TypeKind, TIMEOUT_ERROR_TYPE}
+import ../builtins.{TypeKind, TIMEOUT_ERROR_TYPE, CANCEL_TOKEN_TYPE, OUTCOME_TYPE}
 import ../names.{raw_decl}
 import ../sem.{branch_children, leaf_text}
 import ../sem.{leaf_kind, expr_leaf_name}
 import ../sem.{ParamMode}
-import ../sem.{is_unit_ty, is_value_tail_kind}
+import ../sem.{is_unit_ty, is_value_tail_kind, is_shell_outcome}
 import ../sem.{ty_source_name, decl_of_ty}
 import ../sem.{first_ident_of, ty_of_type_ref}
 import ../types.{TyId, is_ty, no_ty}
@@ -370,28 +370,18 @@ fn Checker mut @type_supervised_stmt(st Node) -> () {
         assert(@out.len() > 0, "check: a malformed supervised/spawn reached typing with no refusal")
         return
     }
-    // THE NAMED ARGUMENTS in statement position (supervised-value wave):
-    // `cancel:` (D441) is a later wave -- refused by name, never silently
-    // dropped (relay.nv's `supervised(cancel: tok)` is the carrier). An
-    // `on_timeout:` makes the construct a VALUE (D449: the handler produces
-    // the result), so even with the value discarded it goes to the value
-    // door, which types the body tail and the handler against one type.
-    mut has_ot = false
+    mut returns_value = false
     for c in skids {
         if c.kind_of() != NodeKind.NamedArg { continue }
         ro ak = branch_children(c)
         if ak.len() < 3 { continue }
         ro aname = leaf_text(ak[0])
-        if aname == "cancel" {
-            @report_first_leaf_of(ak, SUPERVISED_CANCEL_MSG)
-            return
-        } else if aname == "on_timeout" {
-            has_ot = true
-        } else {
-            // timeout/deadline/unknown: typed below (or by the value door).
+        if aname == "cancel" || aname == "on_timeout" {
+            returns_value = true
+            break
         }
     }
-    if has_ot {
+    if returns_value {
         // A STATEMENT gives the construct no expectation of its own: the body's
         // tail decides its type, and the handler is held to that (D449). A stale
         // expectation left by an enclosing position must not leak in.
@@ -403,6 +393,7 @@ fn Checker mut @type_supervised_stmt(st Node) -> () {
         // statement discards the result it recorded.
         return
     }
+    if st.kind_of() == NodeKind.SupervisedStmt && !@valid_supervised_args(skids) { return }
     // No handler: the deadline expressions are values the emitter reads, so
     // their callees must be reached (a `100.to_millis()` left untyped vanishes
     // from mono's reach). The body stays an ORDINARY block -- no value tail is
@@ -455,14 +446,55 @@ fn Checker mut @type_supervised_stmt(st Node) -> () {
     }
 }
 
+/// Check the names and multiplicity of the arguments shared by both positions.
+fn Checker mut @valid_supervised_args(kids []Node) -> bool {
+    mut deadline = ""
+    mut has_cancel = false
+    mut has_handler = false
+    for i in 1..kids.len() - 1 {
+        ro child = kids[i]
+        if child.kind_of() == NodeKind.LeafNode { continue }
+        if child.kind_of() != NodeKind.NamedArg {
+            @reject_first_leaf_of([]Node.of(child), "`supervised` requires named arguments")
+            return false
+        }
+        ro arg = branch_children(child)
+        if arg.len() < 3 { return false }
+        ro name = leaf_text(arg[0])
+        if name == "cancel" {
+            if has_cancel {
+                @reject_first_leaf_of(arg, "duplicate `cancel:` argument to `supervised`")
+                return false
+            }
+            has_cancel = true
+        } else if name == "timeout" || name == "deadline" {
+            if deadline != "" {
+                @reject_first_leaf_of(arg, "`supervised` accepts only one `timeout:` or `deadline:` argument")
+                return false
+            }
+            deadline = name
+        } else if name == "on_timeout" {
+            if has_handler {
+                @reject_first_leaf_of(arg, "duplicate `on_timeout:` argument to `supervised`")
+                return false
+            }
+            has_handler = true
+        } else {
+            @reject_first_leaf_of(arg, "unknown `supervised` argument `${name}:`")
+            return false
+        }
+    }
+    true
+}
+
 /// Type a `supervised` standing as a VALUE (the supervised-value wave: D414
 /// §4, D442, D449): the tail of a value body, or a binding initializer. The
 /// construct's type is the BODY's tail type POST-JOIN -- the body runs to a
 /// value, the scope joins its spawned fibers, and that value is the result.
 /// `on_timeout:` (D449) is a closure-light returning that SAME type, called
 /// instead of throwing `Fail[TimeoutError]` when the deadline passes; its one
-/// parameter is `TimeoutError`. `cancel:` (D441) is a later wave -- refused by
-/// name here, not silently dropped. The body is typed through the fn body's
+/// parameter is `TimeoutError`. With `cancel:`, the construct wraps the body
+/// type in `Outcome` (D455). The body is typed through the fn body's
 /// own tail door (`@tail_value_body`), so a tail call/match/if/literal is
 /// judged exactly as a fn body judges it; the enclosing return expectation is
 /// saved and restored around the body and the closure alike.
@@ -482,11 +514,14 @@ fn Checker mut @type_supervised_value(st Node, as_value bool = false) -> () {
         // A missing body is the parser's marker; the walk named it.
         return
     }
+    // SILENT-OK: the argument check reported the first invalid argument.
+    if !@valid_supervised_args(skids) { return }
     // THE NAMED ARGUMENTS (D442/D449): `timeout:`/`deadline:` give the
-    // deadline, `on_timeout:` the handler, `cancel:` is out of wave. The
+    // deadline, `on_timeout:` the handler, and `cancel:` the token. The
     // timeout expression is typed like any value (a Duration the emitter
     // reads); the handler is typed below, against the body's own type.
     mut has_deadline = false
+    mut has_cancel = false
     mut ot_at = 0 - 1
     mut i = 0
     for c in skids {
@@ -506,8 +541,17 @@ fn Checker mut @type_supervised_value(st Node, as_value bool = false) -> () {
         } else if aname == "on_timeout" {
             ot_at = i
         } else if aname == "cancel" {
-            @report_first_leaf_of(ak, SUPERVISED_CANCEL_MSG)
-            return
+            has_cancel = true
+            ro mark = @out.len()
+            @type_expr(ak[2])
+            // SILENT-OK: typing already reported the refusal for this token.
+            if @out.len() != mark { return }
+            ro actual = type_of(ak[2], @ctx, @scope, @chan)
+            ro token = prelude_supervised_type(@ctx, CANCEL_TOKEN_TYPE)
+            if is_ty(actual) && actual != token {
+                @reject_first_leaf_of(ak, "`cancel:` requires a CancelToken")
+                return
+            }
         } else {
             // An unknown named argument: resolution owns the question of
             // which names a form takes; the value is typed so its own
@@ -526,7 +570,13 @@ fn Checker mut @type_supervised_value(st Node, as_value bool = false) -> () {
     // supervised-value rework remark 3). The swap is the closure body's own
     // protocol, and it is restored on the way out, so the enclosing fn's
     // real return checks are untouched.
-    ro want = @value_expect
+    ro want = if !has_cancel {
+        @value_expect
+    } else if is_shell_outcome(@ctx, @value_expect) {
+        @ctx.tys.arg(@value_expect, 0)
+    } else {
+        no_ty()
+    }
     ro saved_expect = @ret_expect
     ro saved_unit = @ret_unit
     ro saved_ro = @ret_ro
@@ -620,7 +670,14 @@ fn Checker mut @type_supervised_value(st Node, as_value bool = false) -> () {
         // No handler: a timeout throws Fail[TimeoutError] outward (D449), the
         // construct still has the body's type.
     }
-    @record(st, body_ty)
+    if has_cancel {
+        match @ctx.defs.type_decl(OUTCOME_TYPE) {
+            Some(d) => { @record(st, @ctx.tys.app(d, []TyId.of(body_ty))) }
+            None => { @reject_first_leaf_of(skids, "the prelude must declare Outcome for `supervised(cancel:)`") }
+        }
+    } else {
+        @record(st, body_ty)
+    }
 }
 
 /// The prelude's TimeoutError term (D449), resolved from the handed std
@@ -628,8 +685,11 @@ fn Checker mut @type_supervised_value(st Node, as_value bool = false) -> () {
 /// `Nova_TimeoutError`, the registry carries the declaration. `no_ty()` when
 /// the interface did not hand it: the closure param then binds poisoned and
 /// its reads refuse by name, never a silent guess (the #652 class).
-fn timeout_error_ty(ctx Ctx) -> TyId {
-    match ctx.defs.type_decl(TIMEOUT_ERROR_TYPE) {
+fn timeout_error_ty(ctx Ctx) -> TyId => prelude_supervised_type(ctx, TIMEOUT_ERROR_TYPE)
+
+/// Look up a supervised argument type declared by the prelude.
+fn prelude_supervised_type(ctx Ctx, name str) -> TyId {
+    match ctx.defs.type_decl(name) {
         None => no_ty()
         Some(d) => ctx.types[raw_decl(d)].ty_id
     }

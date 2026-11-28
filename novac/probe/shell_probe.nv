@@ -151,6 +151,7 @@ fn main() {
     // in a helper so the helper's body, not the cut main, keeps them alive.
     println("eff = ", eff_door(argv_probe()))
     supervise_probe()
+    cancel_token_probe()
 
     // Registry #1170 (274.7 U-3): the slice forms of the self-build carrier --
     // `for path in a[argi..]` over `[]str` (main.nv:412) and `b[i]` over the
@@ -330,6 +331,29 @@ fn supervise_probe() {
         // The child did not die; nothing to report.
     }
     println("code = ", code.load())
+}
+
+/// Keep the cancellation token operations available to emitted scopes.
+fn cancel_token_probe() {
+    ro parent = cancel_token_new()
+    ro child = cancel_token_new()
+    cancel_token_link(child, parent)
+    supervised(cancel: child) {
+        cancel_token_request(parent)
+    }
+    println("cancelled = ", cancel_token_requested(child))
+}
+
+// The Oracle inlines the extern Nova methods as runtime calls. These helpers
+// retain their Nova signatures and C definitions in the generated shell.
+fn cancel_token_new() -> CancelToken => CancelToken.new()
+
+fn cancel_token_request(token CancelToken) { token.cancel() }
+
+fn cancel_token_requested(token CancelToken) -> bool => token.is_cancelled()
+
+fn cancel_token_link(child CancelToken, parent CancelToken) {
+    child.cancelled_by(parent)
 }
 
 /// A Result[int, str] instance for the shell (B1b-3): both arms, because the

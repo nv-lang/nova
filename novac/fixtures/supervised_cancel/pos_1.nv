@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module supervised_cancel.pos_1
+
+fn main() Io -> () {
+    ro token = CancelToken.new()
+    ro completed = supervised(cancel: token) { 42 }
+    match completed {
+        Finished(value) => println(value)
+        Aborted => println("unexpected cancellation")
+    }
+
+    ro parent = CancelToken.new()
+    ro child = CancelToken.new()
+    child.cancelled_by(parent)
+    parent.cancel()
+    ro cancelled = supervised(cancel: child) { 7 }
+    println(cancelled is Aborted)
+    println(child.is_cancelled())
+}

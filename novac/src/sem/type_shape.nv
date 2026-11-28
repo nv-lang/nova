@@ -34,6 +34,7 @@ module novac.sem
 import ../tree.{Node}
 import ../types.{TyId, no_ty, is_ty, Interner}
 import ../builtins.{TypeKind, OPTION_SUM, OPTION_SOME_VARIANT, RESULT_SUM, RESULT_OK_VARIANT, RESULT_ERR_VARIANT}
+import ../builtins.{OUTCOME_TYPE}
 import ../builtins.{BuiltinType, prim_row}
 
 /// The ONE type argument of an arity-one instance, or no type: the question
@@ -152,6 +153,14 @@ export fn coalesce_payload(ctx Ctx, t TyId) -> TyId {
     ctx.tys.arg(t, 0)
 }
 
+/// The shell's Outcome uses a boxed payload for every type argument.
+export fn is_shell_outcome(ctx Ctx, t TyId) -> bool {
+    if !is_ty(single_type_arg(ctx, t)) { return false }
+    ro head = decl_of_ty(ctx, t)
+    head.kind == TypeKind.TkSum && head.name == OUTCOME_TYPE &&
+        program_type_module(ctx, ctx.tys.decl_head_of(t)).is_none()
+}
+
 /// AN APPLIED SUM WHOSE TAGS THE SHELL SPELLS: the language's `Option[T]` or
 /// `Result[T, E]`, and nothing else.
 ///
@@ -175,7 +184,8 @@ export fn is_shell_applied_sum(ctx Ctx, t TyId) -> bool {
     ro head = decl_of_ty(ctx, t)
     if head.kind != TypeKind.TkSum { return false }
     ro arity = ctx.tys.arg_count(t)
-    (head.name == OPTION_SUM && arity == 1) || (head.name == RESULT_SUM && arity == 2)
+    (head.name == OPTION_SUM && arity == 1) || (head.name == RESULT_SUM && arity == 2) ||
+        is_shell_outcome(ctx, t)
 }
 
 /// The ELEMENT a for-head vector carries: the single-argument door under its

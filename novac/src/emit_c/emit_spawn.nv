@@ -156,6 +156,7 @@ fn Emitter mut @emit_spawn_entry(n int) -> () {
 fn Emitter mut @emit_scope_open(q int) -> () {
     @body.append("    NovaFiberQueue _novac_q${q} = {0};\n")
     @body.append("    nova_scope_init(&_novac_q${q});\n")
+    @emit_sup_inherit_deadline(q)
     @body.append("    _novac_q${q}.has_supervisor = (${effect_slot_c(SUPERVISOR_EFFECT)} != NULL);\n")
     @body.append("    NovaFiberQueue* _novac_qprev${q} = _nova_active_scope;\n")
     @body.append("    void* _novac_qdl${q} = nova_scope_arm_early_deadline(&_novac_q${q});\n")

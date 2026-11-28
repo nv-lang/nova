@@ -173,7 +173,7 @@ export fn emit_unit(file Node, ctx Ctx, out CheckOut, reach Reach, insts []Insta
                           recv_copy: false, recv_ptr_value: false,
                           lo: Lowerer { ctx, out, ir: FnBuilder.new(no_ty()) },
                           lit_tmp: lt, body: StringBuilder.new(), hlits: []Node.new(), cur_lit: 0 - 1,
-                          spawns: []Node.new(), cur_spawn: 0 - 1,
+                          spawns: []Node.new(), cur_spawn: 0 - 1, supervised_parent: -1,
                           closures: []Node.new(), cur_closure: 0 - 1,
                           // NAMED explicitly, and the reason is registry #901:
                           // the ORACLE accepts a constructor that omits a field

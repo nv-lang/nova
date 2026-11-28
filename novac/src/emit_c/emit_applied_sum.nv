@@ -25,9 +25,11 @@
 
 module novac.emit_c
 
+import ../tree.{Node}
 import ../types.{TyId, is_ty}
 import ../builtins.{OPTION_SOME_VARIANT}
 import ../sem.{VariantRow, raw_vrow, c_shell_tag, c_maker, c_struct, is_shell_applied_sum}
+import ../sem.{c_type, call_arg_at, is_shell_outcome}
 
 /// The C condition "the scrutinee `scr` (a local of the applied sum `scr_ty`)
 /// holds the variant `vrow`" -- for a sum `is_shell_applied_sum` admitted.
@@ -63,8 +65,24 @@ fn Emitter @applied_sum_tag_after(scr_ty TyId, vrow VariantRow) -> str {
 /// 1632: `Ok(..)` / `Err(..)` typed by the declared return). Any other sum's
 /// variant keeps its own maker (`c_maker`).
 fn Emitter @variant_maker(v VariantRow, inst TyId) -> str {
-    if is_ty(inst) && is_shell_applied_sum(@ctx, inst) && !@is_option_inst(inst) {
+    if is_ty(inst) && is_shell_applied_sum(@ctx, inst) &&
+       !@is_option_inst(inst) && !is_shell_outcome(@ctx, inst) {
         return "nova_make_${c_struct(@ctx, inst)}_${@ctx.variant_rows[raw_vrow(v)].name}"
     }
     c_maker(@ctx, v)
+}
+
+/// Emit an Outcome constructor using the shell's boxed payload ABI.
+fn Emitter mut @emit_outcome_variant(ty TyId, v VariantRow, kids []Node, arg_at int) -> () {
+    @body.append("${c_maker(@ctx, v)}(")
+    if @ctx.variant_rows[raw_vrow(v)].payload_cnt > 0 {
+        ro payload = @ctx.tys.arg(ty, 0)
+        ro c = c_type(@ctx, payload)
+        @body.append("memcpy(nova_alloc(sizeof(${c})), (${c}[1]){")
+        @emit_value_at(call_arg_at(kids, arg_at, 0), payload)
+        @body.append("}, sizeof(${c}))")
+    } else {
+        // Aborted has no payload to box.
+    }
+    @body.append(")")
 }

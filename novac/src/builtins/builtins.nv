@@ -152,6 +152,13 @@ export const CLEANUP_METHOD = "cleanup"
 /// D432: the type of `@cleanup`'s one parameter, and the variant a normal exit
 /// passes (std's prelude, `ScopeOutcome enum Success | ...`).
 export const SCOPE_OUTCOME_TYPE = "ScopeOutcome"
+
+/// The cancellation token carried by a supervised scope (D75).
+export const CANCEL_TOKEN_TYPE = "CancelToken"
+/// The token's C runtime handle layout.
+export const CANCEL_TOKEN_C_TYPE = "NovaCancelToken"
+/// The result of a cancellation scope (D455).
+export const OUTCOME_TYPE = "Outcome"
 /// The prelude's timeout error (`std/src/prelude/errors.nv`): D449 gives the
 /// `on_timeout:` closure its one parameter `TimeoutError { deadline_ns i64 }`.
 /// The shell carries `Nova_TimeoutError`; the name resolves from the handed

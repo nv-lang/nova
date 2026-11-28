@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module supervised_cancel.pos_7
+
+fn status() -> Outcome[int] => Finished(13)
+
+fn main() Io -> () {
+    match status() {
+        Finished(value) => println(value)
+        Aborted => println("unexpected cancellation")
+    }
+}

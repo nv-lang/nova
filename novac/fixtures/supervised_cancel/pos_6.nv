@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module supervised_cancel.pos_6
+
+import std.time.duration
+
+type Resource consume {
+    id int,
+}
+
+fn Resource.new(id int) -> Resource => { id }
+
+fn Resource consume @cleanup(_outcome ScopeOutcome) {
+    println("released", @id)
+}
+
+fn main() Io -> () {
+    ro token = CancelToken.new()
+    consume resource = Resource.new(7)
+    supervised(cancel: token) {
+        spawn consume resource {
+            ro _id = resource.id
+            20.to_millis().sleep()
+            token.cancel()
+        }
+        3000.to_millis().sleep()
+    }
+    println("after")
+}

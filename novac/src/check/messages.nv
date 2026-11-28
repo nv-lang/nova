@@ -660,11 +660,6 @@ const CLOSURE_LIT_POSITION_MSG = "outside the subset: a closure literal (`|param
 /// and the refusal names the cause rather than the general position bar.
 const CLOSURE_ARG_NEEDS_FN_MSG = "a closure literal takes its signature from the call's parameter, and this parameter is not a function type (`fn(...) -> ...`) -- D22 names the fn-call parameter as the context (E5, handler values)"
 
-/// `supervised(cancel: tok)` (D441 cancellation): the supervised-value wave
-/// compiles `timeout:`/`on_timeout:` (D442/D449), not cancellation -- refused
-/// by name rather than silently dropped (the carrier relay.nv writes it).
-const SUPERVISED_CANCEL_MSG = "outside the subset: `supervised(cancel: ...)` is not compiled yet -- cancellation (D441) is a later wave; this one compiles `timeout:` and `on_timeout:` (E4, the concurrency horizon of plan 274.11)"
-
 /// No379 (D415 s4 amendment): the consume list of `spawn consume a, b { }`
 /// re-consume ALREADY-BOUND owned bindings only; the `= expr` initializer
 /// stays single-name (E_SPAWN_CONSUME_MULTIVAR_BINDING_MIX in the oracle).

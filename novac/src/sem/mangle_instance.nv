@@ -18,7 +18,7 @@ module novac.sem
 
 import ../diag.{ice_at}
 import ../builtins.{prim_c_name, OPTION_FAMILY_C, OPTION_SUM, RESULT_FAMILY_C, RESULT_SUM}
-import ../builtins.{FMT_PROTO, FMT_IMPL}
+import ../builtins.{FMT_PROTO, FMT_IMPL, EMPTY_CTOR}
 import ../builtins.{TypeKind, SLICE_HEAD}
 import ../types.{TyId, no_ty, is_ty}
 
@@ -134,6 +134,14 @@ export fn c_overload_symbol(ctx Ctx, row FnRow, recv_t TyId, args []TyId) -> str
     // for the question `Ctx @instantiates` asks and the name the emitter prints.
     ro base = shell_method_symbol(ctx, row, recv_t)
     ro it = impl_of_proto(ctx, recv_t)
+    if is_prelude_cancel_token(ctx, it) {
+        ro fd = ctx.fns.rows[raw_row(row)]
+        if fd.name == "cancel" && fd.param_cnt == 1 { return "nova_fn_11shell_probe20cancel_token_request" }
+        if fd.name == "is_cancelled" { return "nova_fn_11shell_probe22cancel_token_requested" }
+        if fd.name == "cancelled_by" { return "nova_fn_11shell_probe17cancel_token_link" }
+    } else {
+        // Ordinary methods use the overload spelling below.
+    }
     // SILENT-OK: a receiver whose type did not resolve was refused upstream.
     if !is_ty(it) { return base }
     ro k = ctx.tys.kind_of(it)
@@ -293,13 +301,13 @@ fn instance_body(ctx Ctx, t TyId) -> str {
         // ice stays because this door is about the RECORD body specifically, and
         // a caller that asks it for a sum is asking the wrong door.
         TkSum => ice_at(
-            "novac/src/sem/mangle_instance.nv:295",
+            "novac/src/sem/mangle_instance.nv:303",
             "mangle: the record-shaped instance body of a generic SUM -- ask `c_instance_method`, which spells a sum by its family")
         // A head is a declaration; these are not declarations a `[T]` can hang on.
         // TkEffect joins them: an effect head owns operations, not an instance body.
         TkPrim | TkApp | TkParam | TkInfer | TkNewtype | TkTuple | TkEffect | TkPtr | TkFn =>
             ice_at(
-                "novac/src/sem/mangle_instance.nv:301",
+                "novac/src/sem/mangle_instance.nv:309",
                 "mangle: an application whose head is not a record or sum declaration")
     }
     applied_body_text(ctx, t)
@@ -369,24 +377,24 @@ fn instance_arg_spelling(ctx Ctx, a TyId) -> str {
         // used to be the second answer, an ice after a green check.
         TkNewtype => instance_arg_spelling(ctx, representation_of(ctx, a))
         TkTuple => ice_at(
-            "novac/src/sem/mangle_instance.nv:371",
+            "novac/src/sem/mangle_instance.nv:379",
             "mangle: a structural term as an instance argument — its in-name spelling is not measured on the shell")
         TkPtr => ice_at(
-            "novac/src/sem/mangle_instance.nv:374",
+            "novac/src/sem/mangle_instance.nv:382",
             "mangle: a POINTER as an instance argument — its in-name spelling is not measured on the shell")
         TkFn => ice_at(
-            "novac/src/sem/mangle_instance.nv:377",
+            "novac/src/sem/mangle_instance.nv:385",
             "mangle: a FUNCTION type as an instance argument — its in-name spelling is not measured on the shell (task 134)")
         // TkEffect: unreachable while the with-doors refuse non-handler values;
         // ice, not a fallback (E4 wave). An effect has no in-name spelling.
         TkEffect => ice_at(
-            "novac/src/sem/mangle_instance.nv:382",
+            "novac/src/sem/mangle_instance.nv:390",
             "mangle: an EFFECT as an instance argument — an effect value reaches a generic instance only through a with-door bug (E4 wave)")
         TkParam => ice_at(
-            "novac/src/sem/mangle_instance.nv:385",
+            "novac/src/sem/mangle_instance.nv:393",
             "mangle: a type parameter as an instance argument — layout asked before substitution")
         TkInfer => ice_at(
-            "novac/src/sem/mangle_instance.nv:388",
+            "novac/src/sem/mangle_instance.nv:396",
             "mangle: an inference variable as an instance argument — a variable escaped its body")
     }
 }
@@ -400,6 +408,9 @@ fn instance_arg_spelling(ctx Ctx, a TyId) -> str {
 /// method's after -- the slot order of the row's type parameters.
 export fn c_static_symbol(ctx Ctx, row FnRow, args []TyId) -> str {
     ro fd = ctx.fns.rows[raw_row(row)]
+    if is_prelude_cancel_token(ctx, fd.owner) && fd.name == EMPTY_CTOR && fd.param_cnt == 0 {
+        return "nova_fn_11shell_probe16cancel_token_new"
+    }
     ro owner_n = ctx.tys.arg_count(fd.owner)
     consume s = StringBuilder.new(cap: 64)
     s.append("Nova_")

@@ -74,6 +74,9 @@ DOORS = {
     "@emit_sup_frames_open": "emit_supervised.nv",
     "@emit_sup_end_ok": "emit_supervised.nv",
     "@emit_sup_outer_fail": "emit_supervised.nv",
+    # D455: box the body value on success and skip the tail on cancellation.
+    "@emit_cancel_value": "emit_supervised.nv",
+    "@lower_sup_value_body": "emit_supervised.nv",
 }
 
 # `@body.append("` + необязательные пробелы + `if (`  — голова ветвления C.

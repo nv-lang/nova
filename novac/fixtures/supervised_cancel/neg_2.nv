@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// NOVAC_EXPECT duplicate `cancel:` argument to `supervised`
+module supervised_cancel.neg_2
+
+fn invalid(token CancelToken) -> () {
+    supervised(cancel: token, cancel: token) {}
+}

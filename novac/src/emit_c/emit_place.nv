@@ -29,6 +29,7 @@ import ../sem.{c_type, vec_op_c, raw_vrow, is_value_record, c_maker, VariantRow,
 // callee spell, what are the children) and the output printer asks the carrier of a type.
 import ../sem.{branch_children, is_expr_kind, carrier_of, slice_shape_of}
 import ../sem.{FnRow, raw_row, c_callable, coerce_shell_symbol, c_shell_method, row_recv_by_pointer}
+import ../sem.{is_shell_outcome}
 import ../types.{TyId, is_ty}
 import ../lower.{Local, LocalDecl, AssignStmt, StoreStmt, Rvalue, Operand, OutputStmt, no_local}
 import ../builtins.{VEC_INDEX_METHOD, VEC_INDEX_SET_OP, VEC_LEN_METHOD, NEXT_METHOD, bool_c_literal}
@@ -93,7 +94,7 @@ fn Emitter mut @emit_last_stmt() -> () => @print_stmt(@lo.ir.last_stmt())
 fn Emitter mut @emit_decl(l Local) -> () {
     ro d = @lo.ir.decl_of(l)
     if d.decl_at != DeclAt.Zeroed {
-        ice_at("novac/src/emit_c/emit_place.nv:96", "emit: a Decl statement for a local that is not zero-initialised")
+        ice_at("novac/src/emit_c/emit_place.nv:97", "emit: a Decl statement for a local that is not zero-initialised")
     }
     @body.append("    ${c_type(@ctx, d.ty)} ${d.name} = (${c_type(@ctx, d.ty)}){0};\n")
 }
@@ -105,40 +106,40 @@ fn Emitter @expr_of(rv Rvalue) -> Node {
     match rv {
         Expr(n) => n
         Use(_) => ice_at(
-            "novac/src/emit_c/emit_place.nv:107",
+            "novac/src/emit_c/emit_place.nv:108",
             "emit_c: an operand rvalue reached the printer before M2 lowers one")
         SomePayload(_) => ice_at(
-            "novac/src/emit_c/emit_place.nv:110",
+            "novac/src/emit_c/emit_place.nv:111",
             "emit_c: a payload read reached expr_of -- only an assignment prints it")
         IndexPayload(_) => ice_at(
-            "novac/src/emit_c/emit_place.nv:113",
+            "novac/src/emit_c/emit_place.nv:114",
             "emit_c: an element read reached expr_of -- only an assignment prints it")
         IndexConst(_) => ice_at(
-            "novac/src/emit_c/emit_place.nv:116",
+            "novac/src/emit_c/emit_place.nv:117",
             "emit_c: a constant-index element read reached expr_of -- only an assignment prints it")
         IndexFromEnd(_) => ice_at(
-            "novac/src/emit_c/emit_place.nv:119",
+            "novac/src/emit_c/emit_place.nv:120",
             "emit_c: a from-the-end element read reached expr_of -- only an assignment prints it")
         CallNext(_) => ice_at(
-            "novac/src/emit_c/emit_place.nv:122",
+            "novac/src/emit_c/emit_place.nv:123",
             "emit_c: an iterator's `next` reached expr_of -- only an assignment prints it")
         VariantField(_) => ice_at(
-            "novac/src/emit_c/emit_place.nv:125",
+            "novac/src/emit_c/emit_place.nv:126",
             "emit_c: a variant field read reached expr_of -- only an assignment prints it")
         Read(_) => ice_at(
-            "novac/src/emit_c/emit_place.nv:128",
+            "novac/src/emit_c/emit_place.nv:129",
             "emit_c: a place read reached expr_of -- only an assignment prints it")
         AnyData(_) => ice_at(
-            "novac/src/emit_c/emit_place.nv:131",
+            "novac/src/emit_c/emit_place.nv:132",
             "emit_c: an unboxing reached expr_of -- only an assignment prints it")
         Bool(_) => ice_at(
-            "novac/src/emit_c/emit_place.nv:134",
+            "novac/src/emit_c/emit_place.nv:135",
             "emit_c: a flag constant reached expr_of -- only an assignment prints it")
         NoneOf => ice_at(
-            "novac/src/emit_c/emit_place.nv:137",
+            "novac/src/emit_c/emit_place.nv:138",
             "emit_c: a `None` of the destination's type reached expr_of -- only an assignment prints it")
         ErrOf(_) => ice_at(
-            "novac/src/emit_c/emit_place.nv:140",
+            "novac/src/emit_c/emit_place.nv:141",
             "emit_c: an `Err` of the destination's type reached expr_of -- only an assignment prints it")
     }
 }
@@ -289,7 +290,12 @@ fn Emitter mut @emit_assign(a AssignStmt) -> () {
             // the arm's test proved the variant, so the field is there.
             ro vname = @ctx.variant_rows[raw_vrow(r.vrow)].name
             @emit_assign_head(d)
-            @body.append("${@lo.ir.decl_of(r.scr).name}->payload.${vname}._${r.slot};\n")
+            ro scr = @lo.ir.decl_of(r.scr)
+            if is_shell_outcome(@ctx, scr.ty) {
+                @body.append("*((${c_type(@ctx, d.ty)}*)${scr.name}->payload.${vname}._${r.slot});\n")
+            } else {
+                @body.append("${scr.name}->payload.${vname}._${r.slot};\n")
+            }
         }
         // A plain binder of a match: the scrutinee under a new name. The
         // operand is read by its own door, so this arm holds one call and no
@@ -308,7 +314,7 @@ fn Emitter @operand_name(op Operand) -> str {
     match op {
         Place(src) => @lo.ir.decl_of(src).name
         Tree(_) => ice_at(
-            "novac/src/emit_c/emit_place.nv:310",
+            "novac/src/emit_c/emit_place.nv:316",
             "emit_c: an operand of the tree reached emit_assign -- the bridge is Rvalue.Expr")
     }
 }
@@ -450,7 +456,7 @@ fn Emitter mut @emit_element_store(st StoreStmt, built Option[str]) -> () {
     ro rt = @out.type_if_known(kids[0].id_of())
     if !is_ty(rt) {
         ice_at(
-            "novac/src/emit_c/emit_place.nv:452",
+            "novac/src/emit_c/emit_place.nv:458",
             "emit: an element store whose receiver type the checker did not record")
     } else {
         // Decided: the receiver's temporary is typed from it.
