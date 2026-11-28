@@ -384,3 +384,43 @@ test "#1638: an integer literal lifts into Int, a float literal into F64" {
     assert(m.get("i") == Some(JsonValue.Int(42)))
     assert(m.get("f") == Some(JsonValue.F64(2.5)))
 }
+
+test "to_str: все escapables и границы прогонов — байт-в-байт (#2049)" {
+    // Escapes at run boundaries: start, end, adjacent pair, plus control
+    // chars (< 0x20 → \u00XX) and multi-byte UTF-8 around escapes — the
+    // exact edges of the #2049 single-pass byte-scan escape.
+    ro cases = [
+        "\"a",              // escape at position 0
+        "a\"",              // escape at last position
+        "\"\"",             // adjacent escapes, empty runs between
+        "a\"b\\c\nd\re\tf", // every short escape, single-char runs
+        "\u{1}\u{1f}",      // control chars → \u00XX form
+        "ё\"ё",        // 2-byte UTF-8 around an escape
+        "plain",            // no escapes at all (whole-string slice path)
+        "",                 // empty string
+    ]
+    for s in cases {
+        ro v = JsonValue.Str(s)
+        ro ser = v.to_str()
+        ro parsed = Json.parse(ser)!!
+        assert(parsed == v)
+    }
+    // Exact bytes for the tricky ones (not just round-trip):
+    assert(JsonValue.Str("\"\\").to_str() == "\"\\\"\\\\\"")
+    assert(JsonValue.Str("\u{1}").to_str() == "\"\\u0001\"")
+}
+
+test "to_str: глубокая вложенность через общий аккумулятор (#2049)" {
+    // 64 levels of Array nesting — the old shape materialized every level
+    // as a separate str; the accumulator must produce the same bytes.
+    mut v = JsonValue.Int(7)
+    mut i = 0
+    while i < 64 {
+        v = JsonValue.Array([v])
+        i += 1
+    }
+    ro s = v.to_str()
+    ro parsed = Json.parse(s)!!
+    assert(parsed == v)
+    assert(s.byte_len() == 64 * 2 + 1)
+}
