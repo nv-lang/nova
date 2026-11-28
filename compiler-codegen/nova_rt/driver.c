@@ -40,6 +40,7 @@ static void _nova_driver_shutdown_async_cb(uv_async_t* h);
 static int  _nova_driver_drain_jobs(void);
 static void _nova_driver_process_job(NovaDriverJob* job);
 static void _nova_driver_overdue_timer_watch(void);
+static void _nova_driver_watchdog_tick_cb(uv_timer_t* h);
 
 /* ── Public API ──────────────────────────────────────────────────── */
 
@@ -91,6 +92,26 @@ void nova_driver_init(void) {
                       _nova_driver_shutdown_async_cb);
     if (rc != 0) {
         fprintf(stderr, "nova: driver shutdown_async init failed: %s\n", uv_strerror(rc));
+        abort();
+    }
+
+    /* [221.1 #2049] overdue-timer watchdog tick. The watch used to run once
+     * per main-loop iteration — but a driver asleep in poll runs no
+     * iterations, so the one state the watch exists for was exactly the one
+     * it could not observe (placement defect found on the conserved #2046
+     * carrier). A repeating 1 s timer fixes the placement AND self-heals the
+     * class: the tick wakes the poll at least once a second, so even a lost
+     * poll-deadline is bounded to ~1 s. Started here, before the driver
+     * thread exists — single-threaded, no loop-affinity race. */
+    rc = uv_timer_init(&_nova_driver.loop, &_nova_driver.watchdog_timer);
+    if (rc != 0) {
+        fprintf(stderr, "nova: driver watchdog_timer init failed: %s\n", uv_strerror(rc));
+        abort();
+    }
+    rc = uv_timer_start(&_nova_driver.watchdog_timer,
+                        _nova_driver_watchdog_tick_cb, 1000, 1000);
+    if (rc != 0) {
+        fprintf(stderr, "nova: driver watchdog_timer start failed: %s\n", uv_strerror(rc));
         abort();
     }
 
@@ -212,14 +233,14 @@ static void _nova_driver_main(void* arg) {
              * iteration at most, no storm. */
             (void)uv_async_send(&_nova_driver.job_async);
         }
-
-        /* [221.1 #2046] overdue-timer watchdog — see the function. */
-        _nova_driver_overdue_timer_watch();
     }
 
     /* Shutdown phase: close all active handles, run loop until clean. */
     uv_close((uv_handle_t*)&_nova_driver.job_async, NULL);
     uv_close((uv_handle_t*)&_nova_driver.shutdown_async, NULL);
+    /* #2049: the repeating watchdog tick must be closed too, or the loop
+     * never drains. */
+    uv_close((uv_handle_t*)&_nova_driver.watchdog_timer, NULL);
 
     /* Run loop until no active handles (drains close callbacks). */
     while (uv_loop_alive(&_nova_driver.loop)) {
@@ -281,12 +302,15 @@ static int _nova_driver_drain_jobs(void) {
 /* [221.1 #2046] Overdue-timer watchdog. The №2046 carrier sat with a sleep
  * timer overdue by 34+ s in the driver's timer heap while the driver thread
  * blocked in epoll — a lost poll-deadline/wake, invisible until someone read
- * the heap by hand. This check runs on the driver thread once per main-loop
- * iteration (after uv_run + drain): if the earliest timer is more than
- * NOVA_DRIVER_OVERDUE_WARN_MS (5000) past due, print one warning line
- * (rate-limited to one per 5 s) with due/now/nelts so the class is caught
- * the moment it happens instead of at a 42-minute suite timeout. Diagnostic
- * only — no state is changed. */
+ * the heap by hand. [221.1 #2049 placement fix:] the check used to run once
+ * per main-loop iteration — but a driver asleep in poll runs no iterations,
+ * so the very state the watch exists for was unobservable. It now runs from
+ * the repeating 1 s watchdog_timer (armed in nova_driver_init), which also
+ * bounds any lost poll-deadline to ~1 s by waking the loop. If the earliest
+ * armed sleep is more than NOVA_DRIVER_OVERDUE_WARN_MS (5000) past due, one
+ * warning line (rate-limited to one per 5 s) prints due/now/count so the
+ * class is caught the moment it happens instead of at a suite timeout.
+ * Diagnostic only — no state is changed. */
 #define NOVA_DRIVER_OVERDUE_WARN_MS 5000ull
 static void _nova_driver_overdue_timer_watch(void) {
     if (!_nova_driver_wd_head) return;
@@ -309,6 +333,12 @@ static void _nova_driver_overdue_timer_watch(void) {
                     (unsigned long long)(now - min_due), ntimers);
         }
     }
+}
+
+/* #2049: repeating 1 s tick — the watch's only caller (see nova_driver_init). */
+static void _nova_driver_watchdog_tick_cb(uv_timer_t* h) {
+    (void)h;
+    _nova_driver_overdue_timer_watch();
 }
 
 /* ── Plan 83.11 Ф.3: sleep state machine — driver side ──────────── */

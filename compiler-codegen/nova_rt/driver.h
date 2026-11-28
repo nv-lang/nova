@@ -88,6 +88,7 @@ typedef struct {
     uv_thread_t         thread;
     uv_async_t          job_async;       /* worker→driver job submission wake */
     uv_async_t          shutdown_async;  /* shutdown signal handle */
+    uv_timer_t          watchdog_timer;  /* #2049: 1 s tick — runs the overdue-timer watch even when the loop would otherwise sleep, and bounds any lost poll-deadline to ~1 s */
     NovaDriverJobQueue  jobs;
     nova_atomic_bool    stop;            /* shutdown flag */
     nova_atomic_bool    started;         /* init completed flag */
