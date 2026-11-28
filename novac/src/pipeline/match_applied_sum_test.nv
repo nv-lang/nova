@@ -20,12 +20,12 @@ module novac.pipeline
 import ../sem.{InteropTable}
 
 /// The handed declarations every case below shares: the two shell sums, one
-/// other applied sum the shell does not name per instance (the prelude's
-/// `Outcome` shape), and a std function handing back a `Result` -- the only way
+/// synthetic applied sum with no ABI in the shell, and a std function
+/// handing back a `Result` -- the only way
 /// a program gets one (its own construction is E2-b3).
 fn applied_sum_decls() -> []str {
     mut std = std_decls()
-    std.push("module std.o\nexport type Option[T] enum Some(T) | None\nexport type Result[T, E] enum Ok(T) | Err(E)\nexport type Outcome[T] enum Finished(T) | Aborted\n")
+    std.push("module std.o\nexport type Option[T] enum Some(T) | None\nexport type Result[T, E] enum Ok(T) | Err(E)\nexport type HiddenSum[T] enum Stored(T) | Missing\n")
     std.push("module res\nexport fn give(f bool) -> Result[int, str] => Err(\"no\")\n")
     std
 }
@@ -75,11 +75,11 @@ test "match on an applied sum: the CONTROLS -- plain sums, other applied sums, c
     assert(c0.contains("NOVAC_TAG_"), c0)
     assert(c0.contains("_Holder_Full)"), c0)
     assert(!c0.contains("NOVA_TAG_Holder_Full"), c0)
-    // CONTROL 2: an applied sum the shell does NOT name per instance stays
+    // CONTROL 2: an applied sum with no ABI in the shell stays
     // refused, ONCE, by name -- and the name is the sum's, not a fixed one.
-    ro (d1, _) = compile_to_c("fn of(o Outcome[int]) -> int => match o {\n Finished(v) => v\n Aborted => 0\n}\nfn main() {\n println(1)\n}", std)
+    ro (d1, _) = compile_to_c("fn of(o HiddenSum[int]) -> int => match o {\n Stored(v) => v\n Missing => 0\n}\nfn main() {\n println(1)\n}", std)
     assert(d1.len() == 1, messages(d1))
-    assert(messages(d1).contains("a `match` on an applied sum (`Outcome[int]`)"), messages(d1))
+    assert(messages(d1).contains("a `match` on an applied sum (`HiddenSum[int]`)"), messages(d1))
     // Coverage is judged on an applied sum as on a plain one: `None` uncovered.
     ro (d2, _) = compile_to_c("fn of(o Option[int]) -> int => match o {\n Some(v) => v\n}\nfn main() {\n println(1)\n}", std)
     assert(d2.len() == 1, messages(d2))
@@ -127,9 +127,9 @@ test "`is` on an applied sum: the match's test with the operand as an expression
     assert(d2.len() == 0, messages(d2))
     assert(c2.contains("_Holder_Full)"), c2)
     // CONTROL 2: an applied sum the emitter cannot spell -- refused by name, not E_IS_NON_ANY.
-    ro (d3, _) = compile_to_c("fn f(o Outcome[int]) -> bool => o is Finished\nfn main() {\n println(1)\n}", std)
+    ro (d3, _) = compile_to_c("fn f(o HiddenSum[int]) -> bool => o is Stored\nfn main() {\n println(1)\n}", std)
     assert(d3.len() == 1, messages(d3))
-    assert(messages(d3).contains("`is` on an applied sum (`Outcome[int]`)"), messages(d3))
+    assert(messages(d3).contains("`is` on an applied sum (`HiddenSum[int]`)"), messages(d3))
     assert(!messages(d3).contains("E_IS_NON_ANY"), messages(d3))
     // CONTROL 3: a value that is no sum and no `any` is still E_IS_NON_ANY, and
     // the text says the value is NEITHER rather than calling a sum something else.
