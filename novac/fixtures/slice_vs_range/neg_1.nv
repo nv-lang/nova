@@ -30,10 +30,17 @@ module slice_vs_range.neg_1
 // MOVED AGAIN 2026-11-28 (registry 2049): the #2049 json rewrite gave std
 // byte-slices, the re-pinned shell gained `end_index` of `Vec[u8]`, and the
 // []u8 form became COMPILABLE -- this cell went silently green, which is a
-// dead guard. The carrier moves to `[]int`: the shell still lacks
-// `end_index` of `Vec[int]`, so the slice refusal (never the range text of
-// `neg_2.nv`) is exercised again.
+// dead guard. The carrier moved to `[]int` first; then, by the owner's word,
+// off the moving boundary entirely: a SYNTHETIC element type the shell will
+// never acquire. `Vec[Probe]` exists only in this file, so no std change can
+// ever pull `end_index` of it into the interop surface -- the class "a
+// silently greened negative" is closed structurally, not by vigilance.
+// The slice refusal (never the range text of `neg_2.nv`) is exercised again.
+// (neg_2 seeds `1..3` -- a range over int literals, refused as a FORM, not
+// for a missing shell symbol; the moving boundary does not apply to it.)
 
-// NOVAC_EXPECT carries no `end_index` for Vec[int]
+// NOVAC_EXPECT carries no `end_index` for Vec[Probe]
 
-fn f(p []int, c int) -> []int => p[c..]
+type Probe { v int }
+
+fn f(p []Probe, c int) -> []Probe => p[c..]
