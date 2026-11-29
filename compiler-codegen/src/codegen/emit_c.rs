@@ -14675,6 +14675,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // These are local to the spawn and must not be captured from the outer scope.
         let mut bound: std::collections::HashSet<String> = std::collections::HashSet::new();
         Self::collect_bound_names_expr(body, &mut bound);
+        // Registry 221.1 №2047: consume-binding inits are moves, not aliases.
+        let moved_captures = match &body.kind {
+            ExprKind::Block(b) => Self::consume_moved_captures(b),
+            _ => std::collections::HashSet::new(),
+        };
 
         // [M-parfor-capture-callee-name-collides-std-local]: names that resolve
         // (checker's `resolved_callees` channel, by exact Call-site `ExprId`) to a
@@ -14745,7 +14750,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             }
             if let Some(ty) = self.var_types.get(&name).cloned() {
                 let is_mut = self.var_mutable.contains(&name);
-                let by_value = !is_mut;
+                // Registry 221.1 №2047: a consume-binding init is a move, not an alias.
+                let by_value = !is_mut || moved_captures.contains(&name);
                 captures.push((name, ty, by_value));
             }
         }
