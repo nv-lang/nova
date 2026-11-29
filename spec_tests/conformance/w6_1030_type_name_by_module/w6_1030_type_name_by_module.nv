@@ -17,10 +17,9 @@
 // Now each file's names resolve by that file: std reads its `Slot[K, V]`, this
 // file reads its own `Slot[T]`.
 //
-// `HashMap` is imported and NOT instantiated on purpose: the C names of types
-// are not mangled by module yet (stage 2, D504), so a program that builds a
-// `HashMap` beside a user `Slot` still fails in codegen. The checker half is
-// what this fixture pins; `docs/plans/repro/p1030/` carries the full pair.
+// `HashMap` is imported and NOT instantiated here: this file pins the checker
+// half. The pair with a BUILT `HashMap` -- the C names of both `Slot`s -- is
+// `p1030_slot_beside_hashmap/` (stage 2).
 module w6_1030_type_name_by_module.w6_1030_type_name_by_module
 
 import std.collections.hash_map.{HashMap}

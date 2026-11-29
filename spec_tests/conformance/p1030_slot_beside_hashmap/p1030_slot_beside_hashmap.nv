@@ -1,0 +1,104 @@
+// Registry 221.1 No.1030 (stage 2: codegen, the D381 mechanism). A user
+// GENERIC type named like a private GENERIC type of another module builds and
+// keeps its own values.
+//
+// `std/src/collections/hash_map/core.nv` declares, without `export`:
+//   type Slot[K, V] enum | Empty | Tombstone | Occupied { key K, value V }
+// This file declares `type Slot[T] enum | Empty | Full(T)` and USES both:
+// its own `Slot[int]`, and std's through `HashMap[str, int]` (insert, remove,
+// get -- Empty, Occupied and Tombstone all come into play).
+//
+// BEFORE (the checker half was fixed in stage 1; this is the codegen half):
+// the generic-template tables were keyed by the simple name and the rule "a
+// user declaration shadows the import" dropped BOTH templates -- so neither
+// `Slot` was monomorphized. Both were emitted as one erased `Nova_Slot`
+// (`void*` payload), and `nova build` refused the C:
+//   error: no member named 'Occupied' in 'union Nova_Slot'
+//   error: use of undeclared identifier 'NOVA_TAG_Slot_Tombstone'
+// In a program that did compile, the erased payload read back as 0 (No.2087).
+//
+// The control is the same shapes under names std does not use: it must give
+// the same numbers as the pair. The last test asserts the two agree.
+module p1030_slot_beside_hashmap.p1030_slot_beside_hashmap
+
+import std.collections.hash_map.{HashMap}
+
+type Slot[T] enum
+    | Empty
+    | Full(T)
+
+// The control: the user's shape and the map, under free names.
+type P1030Cell[T] enum
+    | Vacant
+    | Loaded(T)
+
+test "the user's Slot[int] keeps its payload beside std's Slot" {
+    mut m = HashMap[str, int].new()
+    m.insert("a", 1)
+    m.insert("b", 2)
+    ro s Slot[int] = Full(41)
+    mut seen int = 0
+    match s {
+        Empty => { seen = -1 }
+        Full(v) => { seen = v + m.get_or_insert("a", fn() -> int => 0) }
+    }
+    // The payload of the user's `Full(41)` and a value read through std's slots.
+    assert(seen == 42)
+    // The match binds an int, not an erased pointer: arithmetic on it is int arithmetic.
+    match s {
+        Empty => { assert(false) }
+        Full(v) => { assert(v == 41) }
+    }
+}
+
+test "std's Slot works inside the map beside the user's Slot" {
+    mut m = HashMap[str, int].new()
+    m.insert("a", 1)
+    m.insert("b", 2)
+    m.insert("c", 3)
+    ro old Option[int] = m.remove("b")
+    match old {
+        Some(v) => { assert(v == 2) }
+        None => { assert(false) }
+    }
+    // A removed slot is a Tombstone: the lookup walks past it to `c`.
+    assert(m.contains("c"))
+    ro gone Option[int] = m.get("b")
+    match gone {
+        Some(_) => { assert(false) }
+        None => { assert(true) }
+    }
+    ro kept Option[int] = m.get("a")
+    match kept {
+        Some(v) => { assert(v == 1) }
+        None => { assert(false) }
+    }
+    assert(m.len() == 2)
+    // Enough inserts to rehash: every Occupied slot is read and re-inserted.
+    for i in 0..40 {
+        m.insert("k${i}", i)
+    }
+    assert(m.len() == 42)
+    ro back Option[int] = m.get("k17")
+    match back {
+        Some(v) => { assert(v == 17) }
+        None => { assert(false) }
+    }
+}
+
+test "the pair and the control give the same numbers" {
+    ro pair Slot[int] = Full(41)
+    ro ctrl P1030Cell[int] = Loaded(41)
+    mut a int = 0
+    mut b int = 0
+    match pair {
+        Empty => { a = -1 }
+        Full(v) => { a = v }
+    }
+    match ctrl {
+        Vacant => { b = -1 }
+        Loaded(v) => { b = v }
+    }
+    assert(a == b)
+    assert(a * 2 == 82)
+}

@@ -1,0 +1,15 @@
+# nova.toml — scoped package for registry 221.1 No.1030 (stage 2: codegen).
+# The file below declares a GENERIC type named exactly like a PRIVATE generic
+# type of `std.collections.hash_map` (`Slot`). A nested package of its own
+# puts the declaring file in a module of ANOTHER package, the way an outside
+# user's `type Slot[T]` is.
+[package]
+name = "p1030_slot_beside_hashmap"
+version = "0.1.0"
+license = "MIT OR Apache-2.0"
+description = "Registry No.1030: a user generic type named like a private generic std type builds and keeps its own values"
+
+[lib]
+src = "."
+
+[dependencies]
