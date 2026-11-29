@@ -179,6 +179,7 @@ check-novac-guard-registry.py
 "
 
 SH_GUARDS="
+check-novac-c-name-door.sh
 check-ratchet-moves.sh
 check-novac-smoke-wrapper.sh
 check-novac-local-only-work.sh
