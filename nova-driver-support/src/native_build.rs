@@ -279,6 +279,12 @@ pub fn build_command(tc: &Toolchain, opts: &BuildOpts) -> Command {
                     "-Wno-everything".to_string(),
                 ],
             };
+            // One rounding per written float operation, in every mode (see
+            // `test_runner.rs`'s multi-TU twin): `-march=x86-64-v3` exposes the
+            // hardware FMA and the default `-ffp-contract` folds `a * b + c`
+            // into a single rounded FMA, whose bits differ by an ulp from the
+            // two-rounding value of dev mode and of the constant folder.
+            flags.push("-ffp-contract=off".to_string());
             if !target.is_empty() {
                 flags.insert(0, target.to_string());
             }
@@ -776,6 +782,8 @@ pub fn build_command(tc: &Toolchain, opts: &BuildOpts) -> Command {
                     c.arg("-w");
                 }
             }
+            // One rounding per written float operation (clang twin above).
+            c.arg("-ffp-contract=off");
             // Plan 81 Ф.7.1: linker-level DCE (GNU ld удаляет
             // неиспользуемые секции).
             c.arg("-ffunction-sections");
@@ -981,6 +989,38 @@ mod tests {
         assert!(args.contains(&"entry.c".to_string()));
         assert!(args.contains(&"out.exe".to_string()));
         assert!(args.iter().any(|arg| Path::new(arg).ends_with("effects.c")));
+    }
+
+    /// One rounding per written float operation in every mode: the C command
+    /// must carry `-ffp-contract=off` for both toolchains in both modes, or
+    /// release (`-march=x86-64-v3`, hardware FMA) contracts `a * b + c` into
+    /// a single rounded FMA and the bits of the same expression depend on the
+    /// optimisation mode.
+    #[test]
+    fn c_command_disables_fp_contraction_in_both_modes() {
+        for mode in [Mode::Dev, Mode::Release] {
+            let opts = BuildOpts {
+                c_file: Path::new("entry.c"),
+                exe_file: Path::new("out.exe"),
+                obj_dir: Path::new("obj"),
+                cg_include: Path::new("include"),
+                rt_dir: Path::new("nova_rt"),
+                mode,
+                libuv: None,
+                gc_kind: GcKind::Malloc,
+                ffi: None,
+                runtime: None,
+            };
+            for tc in [
+                Toolchain::Gcc { gcc: "gcc".into() },
+                Toolchain::Clang { clang: "clang".into(), env: vec![], vcvars: None },
+            ] {
+                let has = build_command(&tc, &opts)
+                    .get_args()
+                    .any(|arg| arg == "-ffp-contract=off");
+                assert!(has, "missing -ffp-contract=off for {:?} in {:?}", tc, mode);
+            }
+        }
     }
 }
 
