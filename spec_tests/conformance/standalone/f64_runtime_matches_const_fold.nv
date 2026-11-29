@@ -1,0 +1,45 @@
+// EXPECT_STDOUT same same same
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Release mode compiles the C output with `-march=x86-64-v3`, which makes the
+// hardware fused multiply-add available, and the C compilers' default
+// `-ffp-contract` lets them contract `a * b + c` into ONE rounded FMA. The
+// result differs from the two-rounding value that dev mode, the constant
+// folder, and every non-FMA target produce — by one ulp, for 7296 of the
+// first 200000 `i` in `1.0 + (i as f64) * 1e-6` (the first is `i = 2220`).
+//
+// The same source expression must not change its bits with the optimisation
+// mode. Each line compares the RUNTIME value of the expression against its
+// own constant-folded twin (`1.0 + 2220.0 * 1e-6` is folded before the C
+// compiler sees it and is therefore the two-rounding reference). The loop
+// keeps `i` a runtime value so the expression is not folded away.
+//
+// Before the fix (`-ffp-contract` left at the compiler default) all three
+// lines printed `diff` under `--mode release` with both clang and gcc, and
+// `same` in dev.
+
+module standalone.f64_runtime_matches_const_fold
+
+import std.runtime.numeric
+
+fn calc(i int) -> f64 => 1.0 + (i as f64) * 1e-6
+
+fn main() {
+    ro c1 = 1.0 + 2220.0 * 1e-6
+    ro c2 = 1.0 + 2803.0 * 1e-6
+    ro c3 = 1.0 + 3996.0 * 1e-6
+    mut r1 u64 = 0
+    mut r2 u64 = 0
+    mut r3 u64 = 0
+    mut i = 0
+    while i < 4000 {
+        ro b = calc(i).to_bits()
+        if i == 2220 { r1 = b }
+        if i == 2803 { r2 = b }
+        if i == 3996 { r3 = b }
+        i = i + 1
+    }
+    print("${if r1 == c1.to_bits() { "same" } else { "diff" }}")
+    print(" ${if r2 == c2.to_bits() { "same" } else { "diff" }}")
+    print(" ${if r3 == c3.to_bits() { "same" } else { "diff" }}")
+}

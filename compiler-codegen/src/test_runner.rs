@@ -490,6 +490,15 @@ pub fn compile_multi_tu_to_exe(
             flags.push(if is_gcc { "-w".into() } else { "-Wno-everything".into() });
         }
     }
+    // `-march=x86-64-v3` (release) exposes the hardware fused multiply-add, and
+    // both compilers' default `-ffp-contract` then folds `a * b + c` into ONE
+    // rounded FMA. That value differs by an ulp from the two-rounding result
+    // of dev mode and of the constant folder, so the same source expression
+    // changed its bits with the optimisation mode (7296 of the first 200000
+    // `i` in `1.0 + (i as f64) * 1e-6`, clang and gcc alike). One rounding per
+    // written operation, in every mode; dev carries the flag too so both modes
+    // stay under the same rule.
+    flags.push("-ffp-contract=off".into());
     flags.push("-ffunction-sections".into());
     flags.push("-fdata-sections".into());
     #[cfg(target_os = "windows")]
