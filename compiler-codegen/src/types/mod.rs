@@ -25458,6 +25458,7 @@ impl<'a> TypeCheckCtx<'a> {
         ep: &TypeRef,
         fp: &TypeRef,
         found_display: &str,
+        fp_decl_mut: bool,
     ) -> Option<Compat> {
         fn peel(mut t: &TypeRef) -> &TypeRef {
             loop {
@@ -25478,13 +25479,22 @@ impl<'a> TypeCheckCtx<'a> {
                 _ => false,
             }
         }
+        // Registry 221.1 №1915 (residue): an alias is transparent (D52), so a
+        // protocol reached through one is that protocol. The door used to stop
+        // at the bare name and left every aliased parameter to the permissive
+        // `Any` path.
         let proto = |t: &TypeRef| -> Option<&'a TypeDecl> {
-            let TypeRef::Named { path, .. } = t else { return None; };
-            let name = path.last()?;
-            match self.types_get_here(name) {
-                Some(td) if matches!(td.kind, TypeDeclKind::Protocol { .. }) => Some(td),
-                _ => None,
+            let mut cur = t;
+            for _ in 0..16 {
+                let TypeRef::Named { path, .. } = cur else { return None };
+                let name = path.last()?;
+                match self.types_get_here(name) {
+                    Some(td) if matches!(td.kind, TypeDeclKind::Protocol { .. }) => return Some(td),
+                    Some(TypeDecl { kind: TypeDeclKind::Alias(inner), .. }) => cur = inner,
+                    _ => return None,
+                }
             }
+            None
         };
         let ep_peeled = peel(ep);
         let fp_peeled = peel(fp);
@@ -25509,7 +25519,10 @@ impl<'a> TypeCheckCtx<'a> {
                 }
                 // Param-binding-mut contravariance (class 1915): a `mut` callee
                 // parameter in a non-mut slot is rejected; the reverse is safe.
-                if mut_flag(fp) && !mut_flag(ep) {
+                // `mut_flag` sees a `mut T` in the inferred fn-TYPE; the
+                // binding-mode of a callee declaration (`fn f(mut x P)`) is not
+                // part of that type, so the caller hands it in (№1915 residue).
+                if (mut_flag(fp) || fp_decl_mut) && !mut_flag(ep) {
                     return Some(Compat::Bad { found: found_display.to_string() });
                 }
                 // п.2/3/6: full signature on each matched required(FOUND) method.
@@ -25711,10 +25724,32 @@ impl<'a> TypeCheckCtx<'a> {
         // D497 (registry 1994): the named full-signature axes are gated INSIDE
         // `fn_param_protocol_door` to decidable concrete protocol pairs, so the
         // permissive `resolved_cat_of` path below is unchanged for everything else.
-        for (ep, fp) in exp_params.iter().zip(found_params.iter()) {
+        // №1915 residue: for a BARE reference to a function the fn-type inferred
+        // above is built from parameter types alone (`infer_expr_type`'s free-fn
+        // arm) and carries no binding-mode; the declaration's `mut` parameters
+        // are read here by the same single-candidate rule.
+        let decl_param_mut: Option<Vec<bool>> = match &expr.kind {
+            ExprKind::Ident(name) if !scope.contains_key(name) => {
+                self.sig.fn_decls.get(name).and_then(|overloads| {
+                    let candidates: Vec<&&FnDecl> = overloads
+                        .iter()
+                        .filter(|f| f.receiver.is_none() && f.generics.is_empty())
+                        .collect();
+                    match candidates.as_slice() {
+                        [f] if f.params.len() == found_params.len() => {
+                            Some(f.params.iter().map(|p| p.is_mut).collect())
+                        }
+                        _ => None,
+                    }
+                })
+            }
+            _ => None,
+        };
+        for (i, (ep, fp)) in exp_params.iter().zip(found_params.iter()).enumerate() {
             // D497 п.1/2/3/4/6: protocol identity, full method signature,
             // receiver-mut/consume, concrete-nominal-in-protocol-slot.
-            if let Some(c) = self.fn_param_protocol_door(ep, fp, &found_display) {
+            let fp_decl_mut = decl_param_mut.as_ref().is_some_and(|v| v[i]);
+            if let Some(c) = self.fn_param_protocol_door(ep, fp, &found_display, fp_decl_mut) {
                 return Some(c);
             }
             let ecat = self.resolved_cat_of(ep, exp_gs);

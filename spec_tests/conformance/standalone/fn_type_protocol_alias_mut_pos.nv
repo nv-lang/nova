@@ -1,0 +1,43 @@
+// Registry 221.1 №1915 POSITIVE: the sound directions of the two carriers
+// pinned by `neg/fn_type_protocol_alias_mut_neg`. A callee demanding LESS than
+// the slot behind an alias guarantees; a `mut` slot for a callee whose
+// parameter is not `mut`; a `mut` callee in a `mut` slot.
+module standalone.fn_type_protocol_alias_mut_pos
+
+type FamP1 protocol {
+    @one() -> int
+}
+
+type FamP2 protocol {
+    @one() -> int
+    @two() -> int
+}
+
+type FamSlotWide alias FamP2
+
+fn fam_takes_wide(f fn(FamSlotWide) -> int) -> () {}
+
+fn fam_f_p1(x FamP1) -> int => x.one()
+
+type FamEnv protocol {
+    @read(k str) -> int
+    mut @write(k str, v int) -> ()
+}
+
+fn fam_takes_mut(f fn(mut FamEnv) -> int) -> () {}
+
+fn fam_read(x FamEnv) -> int => x.read("a")
+
+fn fam_act(mut x FamEnv) -> int {
+    x.write("a", 1)
+    x.read("a")
+}
+
+test "fn-type protocol boundary: alias is transparent, sound mut directions pass" {
+    fam_takes_wide(fam_f_p1)
+    fam_takes_mut(fam_read)
+    fam_takes_mut(fam_act)
+    ro g fn(mut FamEnv) -> int = fam_act
+    fam_takes_mut(g)
+    assert(true)
+}

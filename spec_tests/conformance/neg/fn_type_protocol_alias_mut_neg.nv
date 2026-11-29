@@ -1,0 +1,50 @@
+// EXPECT_COMPILE_ERROR E7301
+//
+// Registry 221.1 №1915 NEGATIVE, residue of the class after D497: two carriers
+// the fn-type door did not reach. (1) A protocol reached through an ALIAS:
+// D52 makes an alias transparent, but the door recognised a protocol parameter
+// by its bare declaration only, so a callee demanding more than the slot
+// guarantees passed behind `type Slot alias P1`. (2) The binding-mode of a
+// callee parameter when the value is a BARE reference to a function: the
+// inferred fn-type is built from parameter types alone and drops `mut`, so
+// the mut-contravariance of the door (D497, class 1915) never saw it -- in
+// argument position and in a `ro` binding alike.
+module neg.fn_type_protocol_alias_mut_neg
+
+type FamP1 protocol {
+    @one() -> int
+}
+
+type FamP2 protocol {
+    @one() -> int
+    @two() -> int
+}
+
+type FamSlot alias FamP1
+
+fn fam_takes_slot(f fn(FamSlot) -> int) -> () {}
+
+fn fam_f_p2(x FamP2) -> int => x.two()
+
+type FamEnv protocol {
+    @read(k str) -> int
+    mut @write(k str, v int) -> ()
+}
+
+fn fam_takes_plain(f fn(FamEnv) -> int) -> () {}
+
+fn fam_act(mut x FamEnv) -> int {
+    x.write("a", 1)
+    x.read("a")
+}
+
+fn probe(x FamEnv, y FamP2) {
+    // nova:expect E7301 -- the callee demands `two`, which `FamP1` (behind the alias `FamSlot`) does not provide
+    fam_takes_slot(fam_f_p2)
+
+    // nova:expect E7301 -- the callee's parameter is `mut`, the slot's is not
+    fam_takes_plain(fam_act)
+
+    // nova:expect E7301 -- the same refusal in a binding, not an argument
+    ro g fn(FamEnv) -> int = fam_act
+}
