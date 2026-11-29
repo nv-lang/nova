@@ -27,8 +27,8 @@ import ../sem.{branch_children, leaf_text, leaf_kind, param_name_at, decl_fn_row
 import ../sem.{ty_source_name}
 import ../sem.{effect_vtable_c, CaptureRow, EffectDef, EffectOpSig}
 import ../sem.{applied_args, subst_type, is_never_ty}
-import ../builtins.{TypeKind}
-import ../sem.{c_ident}
+import ../builtins.{TypeKind, UNIT_C_NAME, FAIL_EFFECT}
+import ../sem.{c_ident, c_is_pointer}
 import ../types.{TyId, is_ty}
 import ../lower.{FnBuilder}
 
@@ -286,23 +286,37 @@ fn Emitter @hlam_args(lit Node) -> []TyId {
     applied_args(@ctx, @ctx.tys.arg(t, 0))
 }
 
+/// Is this with-slot lambda a `Fail` handler (registry 221.1 No.2052)? Such a
+/// handler is called by the runtime's `Fail` dispatch -- `effects.h`,
+/// `Nova_Fail_fail`: the shell's slot takes `(void* ctx, nova_str msg)` and
+/// answers `nova_unit`, and the arm reads its error out of the fail frame. A
+/// signature of the schema's own (`(void*, E*) -> never`) never matches that
+/// slot: the msg arrived where the payload was asked for.
+fn Emitter @is_fail_lambda(lit Node) -> bool =>
+    @is_handler_lambda(lit) && @lit_effect(lit) == FAIL_EFFECT
+
 /// The C signature of the lambda's single synthesis op: the schema's
 /// parameter TYPES, the lambda's own parameter NAMES (the body reads them).
 /// A GENERIC effect's schema is written in its parameters, so every type is
 /// substituted with the application on the left of the `with` -- the same
 /// arguments the typist used to judge the body, read from the same record.
+/// A `Fail` handler takes the slot's own shape instead (`@is_fail_lambda`).
 fn Emitter @hlam_signature(n int, lit Node, sig EffectOpSig) -> str {
     ro names = closure_param_names(lit)
     ro args = @hlam_args(lit)
     consume s = StringBuilder.new()
-    s.append("static ${c_type(@ctx, subst_type(@ctx, sig.ret_id, args))} novac_hop_${@tag}${n}_${sig.name}(void* _novac_ctx")
-    mut j = 0
-    for pname in names {
-        ro pty = subst_type(@ctx, @ctx.effects.op_params[sig.param_off + j], args)
-        s.append(", ${c_type(@ctx, pty)} ${c_ident(pname)}")
-        j += 1
+    if @is_fail_lambda(lit) {
+        s.append("static ${UNIT_C_NAME} novac_hop_${@tag}${n}_${sig.name}(void* _novac_ctx, nova_str _novac_msg)")
+    } else {
+        s.append("static ${c_type(@ctx, subst_type(@ctx, sig.ret_id, args))} novac_hop_${@tag}${n}_${sig.name}(void* _novac_ctx")
+        mut j = 0
+        for pname in names {
+            ro pty = subst_type(@ctx, @ctx.effects.op_params[sig.param_off + j], args)
+            s.append(", ${c_type(@ctx, pty)} ${c_ident(pname)}")
+            j += 1
+        }
+        s.append(")")
     }
-    s.append(")")
     s
 }
 
@@ -317,11 +331,39 @@ fn Emitter mut @emit_hlam_op_fn(n int, lit Node, sig EffectOpSig, has_caps bool)
     }
     ro kids = branch_children(lit)
     ro body = kids[kids.len() - 1]
-    ro ret = subst_type(@ctx, sig.ret_id, @hlam_args(lit))
+    if @is_fail_lambda(lit) {
+        // The error parameter is read from the fail frame the throw stamped
+        // (`nova_throw_typed_ex`), as the oracle's arm reads it -- a pointer to
+        // the payload, the type the schema names for this application.
+        ro args = @hlam_args(lit)
+        mut j = 0
+        for pname in closure_param_names(lit) {
+            ro pty = c_type(@ctx, subst_type(@ctx, @ctx.effects.op_params[sig.param_off + j], args))
+            // The payload is a POINTER to the thrown value: a type C passes by
+            // pointer is cast back (`E* e`), a value record is loaded out of it.
+            if c_is_pointer(@ctx, subst_type(@ctx, @ctx.effects.op_params[sig.param_off + j], args)) {
+                @body.append("    ${pty} ${c_ident(pname)} = (${pty})_nova_fail_top->error_user_payload;\n")
+            } else {
+                @body.append("    ${pty} ${c_ident(pname)} = *(${pty}*)_nova_fail_top->error_user_payload;\n")
+            }
+            j += 1
+        }
+    } else {
+        // Any other effect's lambda takes its parameters as the slot passes them.
+    }
+    // A `Fail` handler answers `nova_unit` (`@is_fail_lambda`): its body runs for
+    // its effect, an expression body included -- evaluated, the value dropped,
+    // the same as a statement expression. The schema's `never` is the operation's
+    // type, not the arm's: the arm returns, and the dispatch then unwinds (D65).
+    ro ret = if @is_fail_lambda(lit) { @ctx.prims.unit_id } else { subst_type(@ctx, sig.ret_id, @hlam_args(lit)) }
     @lo.ir = FnBuilder.new(ret)
     @lo.seed_source_bindings(lit)
     @cur_lit = n
-    @lower_op_body(body, ret)
+    if @is_fail_lambda(lit) && body.kind_of() != NodeKind.Block {
+        @lo.ir.eval(body)
+    } else {
+        @lower_op_body(body, ret)
+    }
     @lo.ir.end_body()
     @print_body(@lo.ir.finish())
     @cur_lit = 0 - 1

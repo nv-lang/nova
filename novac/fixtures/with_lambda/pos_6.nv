@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Registry 221.1 No.2052: two `with Fail` in a row, and one inside the
+// other. Each has its own fail frame, each handler runs once, and every
+// continuation after each `with` runs -- the frames nest and come off in
+// order.
+module with_lambda.pos_6
+
+import std.time.duration
+
+fn main() Io -> () {
+    with Fail[TimeoutError] = |_e| {
+        println("first")
+    } {
+        supervised(timeout: 30.to_millis()) {
+            3000.to_millis().sleep()
+        }
+    }
+    println("after first")
+    with Fail[TimeoutError] = |_e| {
+        println("second")
+    } {
+        with Fail[TimeoutError] = |_e| {
+            println("inner")
+        } {
+            supervised(timeout: 30.to_millis()) {
+                3000.to_millis().sleep()
+            }
+        }
+        println("after inner")
+    }
+    println("after second")
+}

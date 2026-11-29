@@ -296,6 +296,40 @@ test "supervised value: nested deadlines arm the inner and the outer scope; the 
     assert(c2.matches("_nova_active_scope = _novac_sqprev").len() == 6, c2)
 }
 
+test "supervised: without `on_timeout:` a plain scope stands on NO outer frame (registry 221.1 No.2052)" {
+    // THE DOUBLE DISPATCH. The outer frame (`_novac_sotf`) used to stand
+    // under every scope; without an `on_timeout:` handler all it did was
+    // catch the error the join threw (a timeout), put the scope back and
+    // rethrow -- and a rethrow is a dispatch again: an enclosing
+    // `with Fail[TimeoutError]` handler ran TWICE for one error. The oracle
+    // emits that frame only for `on_timeout:` (emit_c.rs, `on_timeout_frame`);
+    // without one the error flies straight to the frame that owns it.
+    ro src = svf("fn f() -> int {\n    supervised(timeout: 1.to_seconds()) {\n        println(1)\n    }\n    0\n}")
+    ro (d, c) = compile_to_c(src, sv_decls())
+    assert(d.len() == 0, messages(d))
+    assert(c.contains("nova_scope_init(&_novac_q"), c)
+    assert(!c.contains("_novac_sotf"), c)
+    assert(!c.contains("_novac_supres"), c)
+    // The body's own guard is still there, and its failure path still puts
+    // the active scope back before the rethrow: the scope restore moved with
+    // the frame, it did not go.
+    ro guard = at(c, "if (setjmp(_novac_sg")
+    ro label = at(c, "_novac_sgfail")
+    ro restore = at(c, "_nova_active_scope = _novac_sqprev")
+    ro rethrow = at(c, "nova_rethrow_scope(_novac_sg")
+    for i in []int.of(guard, label, restore, rethrow) {
+        assert(i >= 0, c)
+    }
+    assert(guard < label && label < restore && restore < rethrow, c)
+    // CONTROL, the other side of the rule: an `on_timeout:` handler is called
+    // FROM the outer frame's landing, so the frame is there for it.
+    ro ot = svf("fn f() -> int {\n    supervised(timeout: 1.to_seconds(), on_timeout: |_e| -1) {\n        1\n    }\n}")
+    ro (d2, c2) = compile_to_c(ot, sv_decls())
+    assert(d2.len() == 0, messages(d2))
+    assert(c2.contains("nova_fail_push(&_novac_sotf"), c2)
+    assert(c2.contains("error_user_type_id == NOVA_TID_USER_TimeoutError"), c2)
+}
+
 /// How many `NovaFiberQueue _novac_q<n>` slots one number declares in `c` --
 /// the uniqueness claim of the r2 name fix is made by asking every number up
 /// to a ceiling the program cannot reach.

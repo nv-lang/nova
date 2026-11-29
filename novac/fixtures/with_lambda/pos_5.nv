@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Registry 221.1 No.2052: the handled error ends the `with`, not the
+// function. The statement after the scope inside the body is skipped, the
+// one after the `with` runs, and the function returns its own tail.
+module with_lambda.pos_5
+
+import std.time.duration
+
+fn guarded() -> int {
+    with Fail[TimeoutError] = |_e| {
+        println("handler")
+    } {
+        supervised(timeout: 30.to_millis()) {
+            3000.to_millis().sleep()
+        }
+        println("not reached")
+        return 1
+    }
+    return 2
+}
+
+fn main() Io -> () {
+    println("r=${guarded()}")
+    println("after")
+}

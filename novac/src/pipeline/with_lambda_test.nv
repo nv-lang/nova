@@ -44,7 +44,12 @@ test "handler-lambda: the value is the effect's TABLE with one synthesized op (E
     // EMISSION DOOR. A handler-lambda is a vtable (`NovaVtable_Fail`), not a
     // closure (`NovaClosBase`); its single operation function takes the
     // operation's parameters with the SUBSTITUTED types -- `NovaValue_MyErr`,
-    // never a parameter.
+    // never a parameter. A `Fail` handler is called by the RUNTIME's dispatch
+    // though (registry 221.1 No.2052): the shell's slot has the shape
+    // `(void* ctx, nova_str msg) -> nova_unit`, and the arm reads its error
+    // out of the fail frame the throw stamped -- a signature of the schema's
+    // own (`(void*, E*) -> never`) reached that slot with the message where
+    // the payload was asked for, and the body read a stranger's bytes.
     ro (d, c) = compile_to_c_with(
         "type MyErr value { msg str }\nfn g() -> int {\n with Fail[MyErr] = |e| { println(e.msg) } {\n  println(\"body\")\n }\n 3\n}\nfn main() {\n println(g())\n}",
         parse_decls(fail_decl()), interop_surface())
@@ -56,7 +61,90 @@ test "handler-lambda: the value is the effect's TABLE with one synthesized op (E
     ro decl = ctx.defs.type_decl("MyErr") ?? ice_at(
         "novac/src/pipeline/with_lambda_test.nv:56", "test: expected MyErr declaration is absent")
     ro expected = c_type(ctx, ctx.types[raw_decl(decl)].ty_id)
-    assert(c.contains("${expected} e)"), c)
+    // The slot's shape: the message second, the answer a unit -- the type the
+    // dispatch calls through, which is the only type it may call through.
+    assert(c.contains("static nova_unit novac_hop_0_fail(void* _novac_ctx, nova_str _novac_msg) {"), c)
+    // The parameter, read from the frame with the substituted type: a VALUE
+    // record is loaded out of the payload pointer.
+    assert(c.contains("${expected} e = *(${expected}*)_nova_fail_top->error_user_payload;"), c)
+}
+
+test "with Fail: the C holds the fail frame, the owner links and BOTH exits of the with (registry 221.1 No.2052)" {
+    // THE OWNER PROTOCOL, measured off the oracle's emission. A `Fail`
+    // handler's dispatch ends in a longjmp to the nearest fail frame; a with
+    // that pushes none had nowhere to land, the error flew past it and the
+    // continuation after the `with` never ran (the cancel wave's probe). So:
+    // the fail frame is declared and pushed BEFORE the interrupt one, the
+    // handler names both (`owner_iframe`, `owner_fframe`) and its outer
+    // handler (`prev`), and the body stands under both setjmps -- the fail
+    // frame's outermost.
+    ro (d, c) = compile_to_c_with(
+        "type MyErr value { msg str }\nfn g() -> int {\n with Fail[MyErr] = |e| { println(e.msg) } {\n  println(\"body\")\n }\n 3\n}\nfn main() {\n println(g())\n}",
+        parse_decls(fail_decl()), interop_surface())
+    assert(d.len() == 0, messages(d))
+    ro pushed = at(c, "nova_fail_push(&_novac_wff0);")
+    ro iframe = at(c, "nova_interrupt_push(&_novac_f0);")
+    ro installed = at(c, "_nova_handler_Fail = _novac_l")
+    ro owner_if = at(c, "->owner_iframe = &_novac_f0;")
+    ro owner_ff = at(c, "->owner_fframe = &_novac_wff0;")
+    ro outer = at(c, "if (setjmp(_novac_wff0.jmp) == 0) {")
+    ro inner = at(c, "if (setjmp(_novac_f0.jmp) == 0) {")
+    for i in []int.of(pushed, iframe, installed, owner_if, owner_ff, outer, inner) {
+        assert(i >= 0, c)
+    }
+    assert(pushed < iframe && iframe < installed, c)
+    assert(installed < owner_if && owner_if < owner_ff && owner_ff < outer && outer < inner, c)
+    // The displaced handler is the owner's `prev`: a re-throw from the arm
+    // reaches the OUTER handler (D65 rule 3), not the arm itself.
+    ro prev_decl = at(c, "NovaVtable_Fail* _novac_l2 = _nova_handler_Fail;")
+    ro prev_link = at(c, "->prev = _novac_l2;")
+    assert(prev_decl >= 0 && prev_decl < prev_link, c)
+    // BOTH exits of the with put the slot back and take both frames off -- the
+    // fall-through and the landing (the else branch of the fail frame's test).
+    assert(c.matches("_nova_handler_Fail = _novac_l2;").len() == 2, c)
+    // (The shell carries `nova_interrupt_pop` of its own: the pop is counted
+    // beside the fail frame it is followed by, a name only this with has.)
+    assert(c.matches("nova_interrupt_pop();\n    _nova_fail_top = _novac_wff0.prev;").len() == 2, c)
+    assert(c.matches("_nova_fail_top = _novac_wff0.prev;").len() == 2, c)
+    assert(c.matches("_nova_active_scope = _novac_wsq0;").len() == 2, c)
+    // The landing closes the caught error the oracle's way -- once, on the
+    // landing only: a user throw is recovered, a panic or a cancellation is
+    // re-thrown by the runtime.
+    ro landed = at(c, "} else {")
+    ro exit = at(c, "nova_scope_exit(&_novac_wff0, NOVA_SCOPE_EXIT_CATCH);")
+    assert(landed >= 0 && landed < exit, c)
+    assert(c.matches("nova_scope_exit(&_novac_wff0").len() == 1, c)
+}
+
+test "with Fail: the frames are declared BEFORE the handlers that name them (registry 221.1 No.2052)" {
+    // The C reads top to bottom: the owner links name `_novac_f0` and
+    // `_novac_wff0`, so both are declared above the swap. The oracle installs
+    // its handlers first and links after the frames exist; novac declares the
+    // frames first for the same reason -- a handler naming an undeclared
+    // frame is not a C program. No error can slip between the two: nothing
+    // is called there.
+    ro (d, c) = compile_to_c_with(
+        "type MyErr value { msg str }\nfn g() -> int {\n with Fail[MyErr] = |e| { println(e.msg) } {\n  println(\"body\")\n }\n 3\n}\nfn main() {\n println(g())\n}",
+        parse_decls(fail_decl()), interop_surface())
+    assert(d.len() == 0, messages(d))
+    ro fail_decl_at = at(c, "NovaFailFrame _novac_wff0;")
+    ro scope_saved = at(c, "NovaFiberQueue* _novac_wsq0 = _nova_active_scope;")
+    ro frame_decl = at(c, "NovaInterruptFrame _novac_f0;")
+    ro table = at(c, "NovaVtable_Fail* _novac_hv")
+    assert(fail_decl_at >= 0 && scope_saved >= 0 && frame_decl >= 0 && table >= 0, c)
+    assert(table < scope_saved && scope_saved < fail_decl_at && fail_decl_at < frame_decl, c)
+}
+
+test "with: a with of any OTHER effect pushes no fail frame (registry 221.1 No.2052, control)" {
+    // The fail frame is the `Fail` binding's, not the `with` statement's: a
+    // with of `Fs` keeps the interrupt frame alone -- the shape the E.9 step 2
+    // test pins -- and names no owner.
+    ro (d, c) = compile_to_c_with("import std.fx.{make}\nfn g() -> int {\n with Fs = make() {\n  println(Fs.size())\n }\n 0\n}\nfn main() {\n println(g())\n}", parse_decls(opcall_fx()), fx_shell())
+    assert(d.len() == 0, messages(d))
+    assert(c.contains("nova_interrupt_push(&_novac_f0);"), c)
+    assert(!c.contains("_novac_wff"), c)
+    assert(!c.contains("->owner_"), c)
+    assert(!c.contains("nova_fail_push(&_novac_w"), c)
 }
 
 test "handler-lambda: two operations take the handler literal, refused by name (E.13, D31)" {

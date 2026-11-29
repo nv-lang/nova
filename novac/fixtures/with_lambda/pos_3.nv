@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Registry 221.1 No.2052: a `with Fail[TimeoutError]` around a timed scope.
+// The handler runs ONCE, and the statement after the `with` runs. novac's
+// with pushed no fail frame of its own, so the timeout flew past it: the
+// handler ran twice (once per rethrow) and the continuation was lost.
+module with_lambda.pos_3
+
+import std.time.duration
+
+fn main() Io -> () {
+    mut hits = 0
+    with Fail[TimeoutError] = |_e| {
+        hits += 1
+        println("handler")
+    } {
+        supervised(timeout: 30.to_millis()) {
+            3000.to_millis().sleep()
+        }
+    }
+    println("hits=${hits}")
+    println("after-with")
+}
