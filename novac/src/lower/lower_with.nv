@@ -16,8 +16,22 @@
 module novac.lower
 import ../tree.{Node, NodeKind}
 import ../diag.{ice_at}
-import ../sem.{branch_children, leaf_text, first_ident_of}
-import ../builtins.{FAIL_EFFECT}
+import ../sem.{branch_children, leaf_text, first_ident_of, applied_args}
+import ../types.{TyId, no_ty, is_ty}
+import ../builtins.{FAIL_EFFECT, TypeKind}
+
+/// The `E` of a `with Fail[E]` handler expression (registry 221.1 №2065): the
+/// typist types the handler as `Effect[<the applied effect>]`, and the
+/// application's first argument is `E`. No type for a handler that is not
+/// that shape -- a catch-all `with Fail`.
+fn Lowerer @fail_e_of(hexpr Node) -> TyId {
+    ro t = @out.type_of(hexpr.id_of())
+    if !is_ty(t) { return no_ty() }
+    if @ctx.tys.kind_of(t) != TypeKind.TkApp { return no_ty() }
+    ro args = applied_args(@ctx, @ctx.tys.arg(t, 0))
+    if args.len() == 0 { return no_ty() }
+    args[0]
+}
 
 /// A `with` statement (E.9 step 2). The parser's geometry, read the way the
 /// checker reads it (`check/with_typing.nv`): `with`, then per binding the
@@ -35,16 +49,16 @@ fn Lowerer mut @lower_with(st Node) -> () {
         // schema's frame, not part of the effect's identity here.
         if nm.kind_of() != NodeKind.EffectItem {
             ice_at(
-                "novac/src/lower/lower_with.nv:37",
+                "novac/src/lower/lower_with.nv:51",
                 "lower: a with binding without its effect item reached the lowering")
         }
         ro hj = bi + 1
         if hj + 1 >= kids.len() {
-            ice_at("novac/src/lower/lower_with.nv:43", "lower: a with binding has no handler value")
+            ice_at("novac/src/lower/lower_with.nv:57", "lower: a with binding has no handler value")
             return
         }
         if kids[hj].kind_of() != NodeKind.LeafNode || leaf_text(kids[hj]) != "=" {
-            ice_at("novac/src/lower/lower_with.nv:47", "lower: a with binding has no assignment token")
+            ice_at("novac/src/lower/lower_with.nv:61", "lower: a with binding has no assignment token")
             return
         }
         ro hexpr = kids[hj + 1]
@@ -62,7 +76,11 @@ fn Lowerer mut @lower_with(st Node) -> () {
             eff,
             prev: @ir.temp(hty),
             handler: h,
-            owner: if eff == FAIL_EFFECT { @ir.frames_now() } else { 0 - 1 }
+            owner: if eff == FAIL_EFFECT { @ir.frames_now() } else { 0 - 1 },
+            // Registry 221.1 №2065 (D65 rule 2): the `E` of `with Fail[E]`, the
+            // first argument of the effect application the typist recorded for
+            // the handler. No type: a catch-all `with Fail`.
+            fail_e: if eff == FAIL_EFFECT { @fail_e_of(hexpr) } else { no_ty() }
         })
         bi = hj + 2
         // The checker's reading (`check/with_typing.nv`): a leaf here is the
@@ -76,7 +94,7 @@ fn Lowerer mut @lower_with(st Node) -> () {
     ro body = kids[kids.len() - 1]
     if body.kind_of() != NodeKind.Block {
         ice_at(
-            "novac/src/lower/lower_with.nv:78",
+            "novac/src/lower/lower_with.nv:96",
             "lower: a with statement without its body block reached the lowering")
     }
     ro c = @ir.begin_with(swaps)

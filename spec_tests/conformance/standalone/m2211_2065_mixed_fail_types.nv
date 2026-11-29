@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Registry 221.1 №2065 — a handler of ANOTHER Fail type ran for a typed
+// `TimeoutError` on its way to the handler declared for it. The scope's
+// deadline throws `Fail[TimeoutError]` (D408 step 4); D65 rule 2 looks the
+// handler up on the stack by the type of the VALUE: the inner
+// `with Fail[OtherError]` is stepped over, the outer `with Fail[TimeoutError]`
+// runs, and nothing after the interrupted statement of the inner body does.
+//
+// The program compares its whole trace and prints it when it differs, so a
+// run of a second handler or of a line after the interrupted statement is a
+// failure too. Expected by D65 rule 2 ("Точное совпадение — handler Fail[E]
+// где E совпадает с типом значения", "Lookup идёт сверху вниз стека"):
+//   outer handler / after outer
+// Before the fix both compilers printed `inner handler` / `after inner` /
+// `after outer` and exited 0.
+// EXPECT_STDOUT exact
+module standalone.m2211_2065_mixed_fail_types
+import std.time.duration
+
+type OtherError value {
+    code int
+}
+
+fn main() Io -> () {
+    mut trace = ""
+    with Fail[TimeoutError] = |_e| {
+        trace = "${trace}outer handler\n"
+    } {
+        with Fail[OtherError] = |_e| {
+            trace = "${trace}inner handler\n"
+        } {
+            supervised(timeout: 30.to_millis()) {
+                3000.to_millis().sleep()
+            }
+        }
+        trace = "${trace}after inner\n"
+    }
+    trace = "${trace}after outer\n"
+    if trace == "outer handler\nafter outer\n" {
+        println("exact")
+    } else {
+        println("actual:${trace}")
+    }
+}

@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Registry 221.1 №2065 — D65 rule 2, step 2: the catch-all handler `Fail`
+// (== `Fail[any]`) takes a value of any type, and the lookup is still top
+// down the stack. First block: a catch-all INSIDE the typed handler is
+// found first and runs. Second block: a typed handler of another type is
+// stepped over and the catch-all outside it runs. Before the fix the second
+// block ran `inner handler` and printed `after inner` (the first block was
+// already right by accident: the catch-all was the head of the only chain).
+// EXPECT_STDOUT exact
+module standalone.m2211_2065_catch_all_lookup
+import std.time.duration
+
+type OtherError value {
+    code int
+}
+
+fn main() Io -> () {
+    mut trace = ""
+    with Fail[TimeoutError] = |_e| {
+        trace = "${trace}first: outer handler\n"
+    } {
+        with Fail = |_e| {
+            trace = "${trace}first: inner catch-all\n"
+        } {
+            supervised(timeout: 30.to_millis()) {
+                3000.to_millis().sleep()
+            }
+        }
+        trace = "${trace}first: after inner\n"
+    }
+    trace = "${trace}first: after outer\n"
+
+    with Fail = |_e| {
+        trace = "${trace}second: outer catch-all\n"
+    } {
+        with Fail[OtherError] = |_e| {
+            trace = "${trace}second: inner handler\n"
+        } {
+            supervised(timeout: 30.to_millis()) {
+                3000.to_millis().sleep()
+            }
+        }
+        trace = "${trace}second: after inner\n"
+    }
+    trace = "${trace}second: after outer\n"
+    if trace == "first: inner catch-all\nfirst: after inner\nfirst: after outer\nsecond: outer catch-all\nsecond: after outer\n" {
+        println("exact")
+    } else {
+        println("actual:${trace}")
+    }
+}

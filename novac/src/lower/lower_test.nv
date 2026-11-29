@@ -8,7 +8,7 @@
 
 module novac.lower
 import ../tree.{Node, NodeKind, NodeId, AssignOp, branch}
-import ../types.{TyId}
+import ../types.{TyId, no_ty}
 import ../sem.{CheckOut, collect_types}
 
 fn stand_in_expr() -> Node => branch(NodeId(0), NodeKind.Lit, []Node.new())
@@ -65,14 +65,16 @@ test "a with scope is left on EVERY exit: return, break and the fall-through (E.
     mut b = FnBuilder.new(TyId(3))
     ro h = b.temp(TyId(3))
     ro p = b.temp(TyId(3))
-    ro w = b.begin_with([]HandlerSwap.of(HandlerSwap { eff: "Os", prev: p, handler: h, owner: 0 - 1 }))
+    ro w = b.begin_with([]HandlerSwap.of(HandlerSwap { eff: "Os", prev: p, handler: h, owner: 0 - 1, fail_e: no_ty() }))
     ro c = b.begin_if(Cond.IsSome(h), ElseShape.NoElse)
     b.ret()
     b.end_if(c)
     ro l = b.begin_loop(LoopHead.Forever)
     ro g = b.temp(TyId(3))
     ro q = b.temp(TyId(3))
-    ro w2 = b.begin_with([]HandlerSwap.of(HandlerSwap { eff: "Fs", prev: q, handler: g, owner: 0 - 1 }))
+    ro w2 = b.begin_with([]HandlerSwap.of(HandlerSwap {
+        eff: "Fs", prev: q, handler: g, owner: 0 - 1, fail_e: no_ty()
+    }))
     b.break_loop()
     b.end_with(w2)
     b.end_loop(l)
@@ -112,7 +114,7 @@ test "a function body cannot end inside an open with scope -- the builder refuse
     mut b = FnBuilder.new(TyId(3))
     ro h = b.temp(TyId(3))
     ro p = b.temp(TyId(3))
-    ro w = b.begin_with([]HandlerSwap.of(HandlerSwap { eff: "Os", prev: p, handler: h, owner: 0 - 1 }))
+    ro w = b.begin_with([]HandlerSwap.of(HandlerSwap { eff: "Os", prev: p, handler: h, owner: 0 - 1, fail_e: no_ty() }))
     assert(b.scopes.len() == 1)
     b.end_with(w)
     assert(b.scopes.len() == 0)

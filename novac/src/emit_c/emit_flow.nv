@@ -43,7 +43,7 @@ import ../lower.{IfCtx, LoopHead, Cond, Fn, Stmt, BlockId, SwitchTerm, no_block,
 import ../lower.{HandlerSwap, CleanupCall, raw_local}
 import ../sem.{c_callable, c_maker, variant_named_in, raw_vrow, any_tid_c, ty_source_name, Ctx}
 import ../types.{TyId, no_ty}
-import ../sem.{c_type, effect_slot_c}
+import ../sem.{c_type, effect_slot_c, is_any_ty}
 import ../sem.{c_ident}
 import ../builtins.{VEC_LEN_METHOD, RECV_C_NAME, SCOPE_OUTCOME_TYPE, SCOPE_OUTCOME_SUCCESS}
 import ../builtins.{SCOPE_OUTCOME_FAILURE, NOVAC_TID_BASE}
@@ -616,6 +616,53 @@ fn Emitter mut @emit_handler_owner(s HandlerSwap) -> () {
     @body.append("    ${h}->prev = ${p};\n")
     @body.append("    ${h}->owner_iframe = &_novac_f${s.owner};\n")
     @body.append("    ${h}->owner_fframe = &_novac_wff${s.owner};\n")
+    // Registry 221.1 №2065 (D65 rule 2): a `with Fail[E]` handles E and only E.
+    // The type id goes onto the handler (the runtime's walk over the handler
+    // stack reads it) and onto the `with`'s own fail frame (its exit tells an
+    // error it caught from one of another type passing through). A catch-all
+    // `with Fail` prints neither line and keeps the zeroed field.
+    ro tid = @fail_e_tid_c(s.fail_e)
+    if tid != "" {
+        @body.append("    ${h}->handled_tid = ${tid};\n")
+        @body.append("    _novac_wff${s.owner}.fail_tid = ${tid};\n")
+    } else {
+        // A catch-all `with Fail`: the zeroed field already says "any type".
+    }
+}
+
+/// The C expression of the type id a `with Fail[E]` handles, "" when there is
+/// none to name (registry 221.1 №2065): no type or `any` -- a catch-all; a
+/// primitive -- the fixed `NOVA_TID_<c>` (`any_tid_c`). Any other type goes by
+/// the macro the oracle numbered for its C name (`NOVA_TID_USER_<C name
+/// without Nova_>`, the shell's `#define`) when the SHELL defines it -- the
+/// id the throws compiled into the shell stamp. A type only this file
+/// declares gets its own id from `NOVAC_TID_BASE`, numbered with the `any`
+/// type infos (`type_info_defs`): no oracle unit reaches that range, and
+/// nothing throws a value of such a type yet.
+fn Emitter mut @fail_e_tid_c(t TyId) -> str {
+    if !is_ty(t) || is_any_ty(@ctx.tys, t) { return "" }
+    any_tid_c(@ctx, t) ?? @fail_e_nominal_tid_c(t)
+}
+
+/// The id for a type that is neither `any` nor a fixed-id primitive (the
+/// `None` of `any_tid_c`): see `@fail_e_tid_c`.
+fn Emitter mut @fail_e_nominal_tid_c(t TyId) -> str {
+    // The oracle numbered the shell's types under the names of THEIR unit --
+    // `NOVA_TID_USER_<name>`, where the name is the type's C spelling or its
+    // source name (`NovaValue_IoError` and `TimeoutError` are both in the
+    // shell). Both spellings are this file's doors; nothing is parsed back
+    // out of a name.
+    if shell_defines("NOVA_TID_USER_${c_type(@ctx, t)}") {
+        "NOVA_TID_USER_${c_type(@ctx, t)}"
+    } else if shell_defines("NOVA_TID_USER_${ty_source_name(@ctx, t)}") {
+        "NOVA_TID_USER_${ty_source_name(@ctx, t)}"
+    } else {
+        for k in 0..@infos.len() {
+            if @infos[k] == t { return "((NovaTypeId)${NOVAC_TID_BASE + @tid_base + k}u)" }
+        }
+        @infos.push(t)
+        "((NovaTypeId)${NOVAC_TID_BASE + @tid_base + @infos.len() - 1}u)"
+    }
 }
 
 /// The `with Fail`'s fail frame (registry 221.1 No.2052): declared, pushed, and the
