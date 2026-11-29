@@ -1,0 +1,115 @@
+# windows-release-measure — измерительный прогон исходников кандидата на
+# GitHub-раннере Windows (владелец 2026-11-29: ноутбук для измерений не грузим).
+#
+# ЗАЧЕМ. Known issues 0.1.7–0.1.9 закрывались строкой «двенадцать тестов
+# исходников падают на Windows с Clang, p1418 не компилируется с MSVC (C2099);
+# перенесено из 0.1.7, не перемерялось». Строка живёт три релиза без цифры:
+# полный корпус на Windows никто не гонял — только std/os и одиночные smoke
+# (windows-process-acceptance). Этот воркфлоу даёт цифру.
+#
+# ЧТО ДЕЛАЕТ. Собирает nova из УКАЗАННОГО ref (вход `ref`: тег, ветка или SHA —
+# так один и тот же профиль гоняется и на 0.1.7, и на кандидате) и запускает
+# один фиксированный профиль сравнения, предложенный релизным окном:
+#   nova test spec_tests std --mode dev --toolchain <clang|msvc> --jobs 1 --timeout 120 .
+# без --filter и без дополнительных полос. Это НОВЫЙ фиксированный профиль
+# сравнения, а не воспроизведение прежней команды 0.1.7 (она не сохранилась).
+# Отдельно — smoke p1418_exit_process под обоими тулчейнами (исторический C2099
+# документирован в реестре 221.1 №1850).
+#
+# ВЕРДИКТ. Воркфлоу измерительный: шаги прогона всегда continue-on-error, цвет
+# задания ничего не доказывает. Читаются артефакты: список отказов с классом
+# ошибки и счётчики PASS/FAIL/SKIP. `PASS: 0` зелёным не считается — шаг
+# помечает это отказом в сводке.
+#
+# Ручной запуск: gh workflow run windows-release-measure.yml --ref <ветка с этим файлом> -f ref=<измеряемый ref>
+
+name: windows-release-measure
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Измеряемый ref Nova (тег, ветка или SHA)"
+        required: true
+        default: "main"
+        type: string
+
+concurrency:
+  group: windows-release-measure-${{ github.event.inputs.ref }}
+  cancel-in-progress: false
+
+jobs:
+  measure:
+    name: release-source tests on windows-latest, ${{ matrix.toolchain }} (measuring)
+    runs-on: windows-latest
+    timeout-minutes: 120
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        toolchain: [clang, msvc]
+    steps:
+      - name: Checkout the measured ref (submodules recursive)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          submodules: recursive
+
+      - name: Setup Rust toolchain (rustup, pinned to MSRV 1.85)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.85"
+
+      - name: Cache cargo registry + targets + libuv
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            nova-cli/target
+            target/libuv-cache
+          key: ${{ runner.os }}-windows-measure-${{ hashFiles('nova-cli/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-windows-measure-
+            ${{ runner.os }}-windows-process-
+
+      - name: Build nova-cli (release) from the measured ref
+        shell: bash
+        run: |
+          echo "measured ref: ${{ inputs.ref }}  commit: $(git rev-parse HEAD)"
+          cargo build --release --manifest-path nova-cli/Cargo.toml
+
+      - name: Full corpus, fixed comparison profile (${{ matrix.toolchain }})
+        continue-on-error: true
+        shell: bash
+        run: |
+          ./nova-cli/target/release/nova --version
+          echo "running: nova test spec_tests std --mode dev --toolchain ${{ matrix.toolchain }} --jobs 1 --timeout 120 ."
+          ./nova-cli/target/release/nova test spec_tests std --mode dev --toolchain ${{ matrix.toolchain }} --jobs 1 --timeout 120 . > corpus.out 2>&1
+          rc=$?
+          echo "nova test exit code: $rc" | tee -a corpus.out
+          grep -E '^(PASS|FAIL|RUN-FAIL|TIMEOUT|CC-FAIL|CODEGEN-FAIL|BUILD-FAIL)[[:space:]]' corpus.out | sed -E 's/[[:space:]]+#.*$//' > corpus.verdict || true
+          echo "--- verdict lines ($(wc -l < corpus.verdict))"; cat corpus.verdict
+          echo "--- summary"; grep -E '^(PASS|FAIL|SKIP):' corpus.out || true
+          if grep -Eq '^PASS: 0 ' corpus.out; then echo "MEASUREMENT INVALID: zero tests ran"; fi
+
+      - name: p1418_exit_process smoke (${{ matrix.toolchain }})
+        continue-on-error: true
+        shell: bash
+        run: |
+          echo "running: nova test spec_tests --exit --filter p1418_exit_process --toolchain ${{ matrix.toolchain }} --timeout 120 ."
+          ./nova-cli/target/release/nova test spec_tests --exit --filter p1418_exit_process --toolchain ${{ matrix.toolchain }} --timeout 120 . > p1418.out 2>&1
+          echo "nova test exit code: $?" | tee -a p1418.out
+          grep -E '^(PASS|FAIL|RUN-FAIL|TIMEOUT|CC-FAIL|CODEGEN-FAIL)[[:space:]]|^PASS:' p1418.out || true
+          if grep -Eq '^PASS: 0 ' p1418.out; then echo "SMOKE INVALID: zero tests ran"; fi
+
+      - name: Upload the measurement
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-measure-${{ matrix.toolchain }}-${{ github.run_id }}
+          path: |
+            corpus.out
+            corpus.verdict
+            p1418.out
+          if-no-files-found: warn
