@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module return_then_catch
+import std.time.duration
+
+fn leave() Io -> int {
+    with Fail[TimeoutError] = |_e| {
+        println("unexpected stale handler")
+    } {
+        return 42
+    }
+    0
+}
+
+fn main() Io -> () {
+    with Fail[TimeoutError] = |e| {
+        println(e.deadline_ns > 0)
+    } {
+        println(leave())
+        supervised(timeout: 30.to_millis()) {
+            3000.to_millis().sleep()
+        }
+        println("unexpected continuation")
+    }
+    println("after outer")
+}
