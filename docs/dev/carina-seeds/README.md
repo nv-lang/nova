@@ -22,3 +22,10 @@ downstream tested binaries must be Carina B/C.
 The Windows descriptor does not activate the 0.3 gate or supply a Carina
 build/test driver. Linux remains a separate future proof/release track. No
 release asset is changed by these pins.
+
+**Wine is not a supported host.** The published windows-x86_64 seed binaries
+are verified on real Windows only (bare CLI door + the carina-native-build
+smoke, byte-for-byte; re-verified 2026-11-30 for 0.2.1 and 0.2.2-135combined,
+registry №2117). A SIGSEGV under Wine before any diagnostic is a Wine
+limitation, not evidence of a broken seed; do not file seed defects from Wine
+runs — reproduce on real Windows first.
