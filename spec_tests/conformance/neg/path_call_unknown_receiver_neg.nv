@@ -1,0 +1,26 @@
+// EXPECT_COMPILE_ERROR E_UNKNOWN_TYPE
+//
+// Registry 221.1 #1918: a static call `Type.method(..)` whose receiver type
+// names nothing in the compile unit. Before the fix the Path-call check fell
+// through in silence when `Type` resolved to no declaration (the #729 door
+// opened only for a type it could see), `nova check` was green and codegen
+// died with `[INTERNAL-PANIC] [E_CODEGEN_TYPE_UNKNOWN] Path call return type
+// unknown`. The receiver of a path call is an annotation position like any
+// other (#971): a name that is neither declared here nor imported is unknown,
+// and the checker says so. The effect `Time` is declared in
+// `std/time/duration/time_effect.nv` (04-effects.md, П6) and needs that import.
+module neg.path_call_unknown_receiver_neg
+
+fn main() Io -> () {
+    // nova:expect E_UNKNOWN_TYPE -- `Time` is declared in std.time.duration, which this file does not import
+    ro t = Time.now()
+
+    // nova:expect E_UNKNOWN_TYPE -- the receiver is unknown before the arity of the call is judged
+    ro u = Time.now(1)
+
+    // nova:expect E_UNKNOWN_TYPE -- a misspelled receiver type, not a missing method
+    Tmestamp.now()
+
+    // nova:expect E_UNKNOWN_TYPE -- a module that does not import the effect cannot call its operation either
+    Tmestamp.no_such_method()
+}

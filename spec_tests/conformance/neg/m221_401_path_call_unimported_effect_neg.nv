@@ -1,4 +1,4 @@
-// EXPECT_COMPILE_ERROR E_CODEGEN_TYPE_UNKNOWN
+// EXPECT_COMPILE_ERROR E_UNKNOWN_TYPE
 //
 // Реестр 221.1 №401 ("ПЕРЕОТКРЫТ", окно p401b-p67-class): negative pin for
 // the `[P67-LEGACY]`→honest-error class. Стартовый носитель интегратора —
@@ -33,6 +33,14 @@
 // ordinary per-unit `FAIL`/`error:` outcome. Ratchet: `nova check std/src`
 // FAIL count must not move (this class was already checker-silent before
 // this window; nothing here changes checker behavior).
+//
+// Registry 221.1 №1918 (2026-11-29): the underlying gap IS resolved now. The
+// checker refuses a path-call receiver that names no declaration of the
+// compile unit with `[E_UNKNOWN_TYPE]` -- the #971 sentence for an annotation
+// position -- so the pin moved from the codegen-stage
+// `E_CODEGEN_TYPE_UNKNOWN` to the earlier checker-stage code. Same property,
+// stricter: no codegen runs for this file. The ratchet holds: `nova check
+// std` FAIL count is unchanged (26 before, 26 after).
 
 module neg.m221_401_path_call_unimported_effect_neg
 
@@ -40,11 +48,10 @@ module neg.m221_401_path_call_unimported_effect_neg
 // `import std.io` no longer exercises this class -- the print/println->Io
 // wave made the prelude import std.io, so `Io` is present in EVERY
 // compile unit and the call compiles. The class itself (a Path call to a
-// genuinely UNIMPORTED effect must yield the honest E_CODEGEN_TYPE_UNKNOWN,
-// never the old internal-error panic) is re-pinned on `Fs.read`, which no
-// prelude import provides. nova:expect E_CODEGEN_TYPE_UNKNOWN -- the
-// carrier names no imported receiver; the honest coded error (not a panic)
-// is the pin.
+// genuinely UNIMPORTED effect must be refused with a coded error, never the
+// old internal-error panic) is re-pinned on `Fs.read`, which no prelude
+// import provides. nova:expect E_UNKNOWN_TYPE -- the carrier names no
+// imported receiver; the checker refuses it before codegen.
 fn main() {
     ro _a = Fs.read("/nonexistent-probe-path")
 }
