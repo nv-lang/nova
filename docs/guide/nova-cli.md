@@ -516,8 +516,25 @@ nova test nova_tests/plan118     # specific subdirectory
 - `tap` — Test Anything Protocol v13
 - `junit` — JUnit XML (for CI aggregators)
 
+**Empty selection is an error.** `--filter` / `--filter-from` that select no
+test is a non-zero exit with `error: --filter `...` selected no tests` — not
+`PASS: 0  FAIL: 0`. The same holds when every selected file is SKIPped by the
+active lane (nothing ran); the SKIP rows name the flag that unlocks the lane.
+`--format json` / `junit` print no report in this case — the reason goes to
+stderr. The one lawful empty run is `--rerun-failed` with no failed test: exit
+0 and a line saying there is nothing to rerun. A run without any selector keeps
+the old behaviour.
+
+**`--filter` inside a folder-module.** A folder whose `.nv` files declare the
+same `module` is ONE compile unit (the alphabetically first file is its entry).
+`--filter` matches the entry and every peer of that folder; when only a peer
+matches, the WHOLE compile unit runs and the run says so
+(`--filter matched peer(s) of folder-module ...`). To run one fixture alone,
+pass its path: `nova test spec_tests/conformance/<name>.nv`.
+
 **`--rerun-failed`:** reads `--results-file`, selects entries with
-`status != "pass"`, filters the suite, runs only those.
+`status != "pass"`, filters the suite, runs only those. When nothing failed,
+the run exits 0 and prints that there is nothing to rerun.
 
 **EXPECT markers** in test files (see
 [docs/dev/test-conventions.md](../dev/test-conventions.md)):
