@@ -42,7 +42,7 @@ impl CEmitter {
         for a in args {
             self.ensure_sum_schema_rt(a, depth + 1);
         }
-        let Some(tpl) = self.generic_type_templates.get(name).cloned() else { return };
+        let Some(tpl) = self.generic_template(name).cloned() else { return };
         let TypeDeclKind::Sum(variants) = &tpl.kind else { return };
         if tpl.generics.len() != args.len() {
             return;

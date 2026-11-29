@@ -2,8 +2,8 @@
 //! the receiver's type is a COLLIDING name (D381: one simple name declared in
 //! two modules of the CU).
 //!
-//! Such a type's C base is module-qualified (`Nova_<mod>_Node`,
-//! `qualify_type_base`), while `method_overloads` is keyed by the SIMPLE name
+//! Such a type's C base is module-qualified (the length-prefixed
+//! `Nova_<mod>Node` of `qualify_type_base`, No.1030), while `method_overloads` is keyed by the SIMPLE name
 //! (`("Node", "kind_of")`). The return-type inference of a method call without
 //! a checker channel (`infer_call_ret_c`) stripped `Nova_` off the receiver's C
 //! type and looked up `("<mod>_Node", "kind_of")` -- a miss -- and then fell
@@ -23,18 +23,17 @@ impl CEmitter {
         if self.colliding_type_names.is_empty() {
             return c_base.to_string();
         }
-        for name in &self.colliding_type_names {
-            if c_base.len() > name.len()
-                && c_base.ends_with(name.as_str())
-                && c_base.as_bytes()[c_base.len() - name.len() - 1] == b'_'
-                && self
-                    .emit_file_module
+        // No.1030: a base is length-prefixed (`Nova_11collections8hash_map4Node`),
+        // so it is never split back -- the simple name is the one whose base
+        // this is (a forward comparison, the D464 rule).
+        self.colliding_type_names
+            .iter()
+            .find(|name| {
+                self.emit_file_module
                     .values()
-                    .any(|m| self.qualify_type_base(name, m) == c_base)
-            {
-                return name.clone();
-            }
-        }
-        c_base.to_string()
+                    .any(|m| Self::lp_type_base(m, name) == c_base)
+            })
+            .map_or_else(|| c_base.to_string(), |name| name.clone())
     }
+
 }

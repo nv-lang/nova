@@ -38,10 +38,10 @@ impl CEmitter {
     /// sum `Outcome[T]` read at a record literal), so the plain declaration of the
     /// name is used instead.
     pub(super) fn generic_template_for(&self, name: &str, role: TypeRole) -> bool {
-        if !self.generic_types.contains(name) {
+        if !self.is_generic(name) {
             return false;
         }
-        let Some(t) = self.generic_type_templates.get(name) else { return false };
+        let Some(t) = self.generic_template(name) else { return false };
         match role {
             TypeRole::RecordLiteral => matches!(t.kind, TypeDeclKind::Record(_)),
             TypeRole::StaticReceiver => true,
