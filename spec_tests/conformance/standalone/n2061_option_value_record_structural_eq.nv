@@ -31,7 +31,7 @@ type ValRec value { ro n int, ro tag str }
 type Holder value { ro opt Option[ValRec] }
 
 fn main() {
-    ro tag = (7).to_str()
+    ro tag = 7.to_str()
     ro built = Holder{ opt: Some(ValRec{ n: 7, tag }) }
     ro expected = Some(ValRec{ n: 7, tag: "7" })
     // A: separately built, structurally equal.
