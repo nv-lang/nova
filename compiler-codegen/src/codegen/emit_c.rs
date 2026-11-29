@@ -49148,6 +49148,24 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 .unwrap_or_default(),
             _ => Vec::new(),
         };
+        // Registry 221.1 #1850: per position, whether every same-arity overload of
+        // this callee declares a `[]u8` slice there (see the argument loop below).
+        let callee_bytes_param: Vec<bool> = match &func.kind {
+            ExprKind::Ident(name) => self
+                .method_overloads
+                .get(&(String::new(), name.clone()))
+                .map(|sigs| {
+                    let same_arity: Vec<&MethodSig> = sigs.iter()
+                        .filter(|s| s.param_c_types.len() == args.len())
+                        .collect();
+                    (0..args.len())
+                        .map(|i| !same_arity.is_empty() && same_arity.iter()
+                            .all(|s| Self::is_bytes_slice_c_ty(&s.param_c_types[i])))
+                        .collect()
+                })
+                .unwrap_or_default(),
+            _ => Vec::new(),
+        };
         let mut arg_strs = Vec::new();
         for (arg_idx, a) in args.iter().enumerate() {
             let a: &CallArg = a;
@@ -49182,7 +49200,27 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             let arg_ty = if is_option_or_result_ok_ctor || is_generic_call {
                 self.infer_expr_c_type(a.expr())
             } else { String::new() };
-            let v = self.emit_expr(a.expr())?;
+            // Registry 221.1 #1850: a bare `str` LITERAL passed for a `[]u8`
+            // parameter. The checker accepts the pair through the declared
+            // `#coerce str @bytes() -> ro []u8` view (D429; #1451/#1452 removed the
+            // literal-only second door), but the call-argument path emitted the
+            // literal as its `nova_str` value and the C compiler rejected the unit.
+            // Splice the same zero-copy view every other `.bytes()` call lowers to
+            // (`Nova_str_method_bytes`, see the const-initialiser site). Narrow on
+            // purpose: only a bare literal, and only where EVERY same-arity overload
+            // declares a bytes slice at this position -- an overload set that also
+            // takes `str` there is left exactly as it was (the chosen candidate is
+            // not known on this path).
+            let lit_to_bytes = match &a.expr().kind {
+                ExprKind::StrLit(_) => callee_bytes_param.get(arg_idx).copied().unwrap_or(false),
+                _ => false,
+            };
+            let v = if lit_to_bytes {
+                let lit = self.emit_expr(a.expr())?;
+                format!("Nova_str_method_bytes({})", lit)
+            } else {
+                self.emit_expr(a.expr())?
+            };
             // Plan 72 P3-B: protocol-typed-parameter argument boxing is now
             // handled by the unified pre-pass at emit_call's start (covers free
             // fns + static/instance methods) — no per-arg hook needed here.
