@@ -1,0 +1,42 @@
+// №2061 (registry 221.1): `Some(rec) == Some(rec)` answered false for two
+// structurally equal value records once one of them was built at run time.
+//
+// Root (compiler-codegen/src/codegen/emit_c/opt_eq_split.rs, `emit_opt_eq_split`):
+// #1405 moved the BODY of `nova_opt_eq_<T>` for a composite payload into the
+// late buffer, but still BUILT it at registration time. When the Option type
+// is registered before the payload record's own declaration is emitted,
+// `emit_field_eq` finds no `record_schemas` entry and silently degrades to
+// `memcmp` of the struct. For a value record that holds a `str` field that is
+// a comparison of the string BUFFERS (pointer + length), not of the strings:
+// two equal records built apart compare unequal. The carrier in std was the
+// serde round-trip (`dec.opt_rec == Some(ValRec{..})`,
+// record_autoderive_ext_test.nv:55): the decoded record carries a freshly
+// allocated tag, the literal does not.
+//
+// This probe needs no serde: the tag is built with `to_str()` so that its
+// buffer is not the interned literal. The assert on line A compares two
+// separately built records; line B compares the same record to itself (this
+// one passed even with memcmp -- it is here to show that only the buffers
+// differed, never the tag discriminant).
+//
+// Fix: a value-record payload whose schema is not registered yet defers its
+// body to `drain_pending_structural_eq`, where every schema is complete.
+//
+// EXPECT_STDOUT eq=1
+
+module standalone.n2061_option_value_record_structural_eq
+
+type ValRec value { ro n int, ro tag str }
+
+type Holder value { ro opt Option[ValRec] }
+
+fn main() {
+    ro tag = (7).to_str()
+    ro built = Holder{ opt: Some(ValRec{ n: 7, tag }) }
+    ro expected = Some(ValRec{ n: 7, tag: "7" })
+    // A: separately built, structurally equal.
+    assert(built.opt == expected)
+    // B: the same value compared to itself.
+    assert(built.opt == built.opt)
+    println("eq=1")
+}

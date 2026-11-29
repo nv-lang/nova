@@ -1761,6 +1761,15 @@ pub struct CEmitter {
     /// non-generic type declarations have been emitted (`emit_module` §1), by which
     /// point every such schema is guaranteed complete.
     pending_structural_eq_bodies: std::cell::RefCell<Vec<(String, String)>>,
+    /// Registry 221.1 #2061: tagged-Option eq bodies (`emit_opt_eq_split`)
+    /// whose value-record schema is not registered yet at registration time.
+    /// `(sanitized, c_ty, none_tag)`; the prototype stands early, only the
+    /// BODY waits for the same drain as `pending_structural_eq_bodies`.
+    pending_opt_eq_split_bodies: std::cell::RefCell<Vec<(String, String, String)>>,
+    /// True once `emit_module` has emitted every non-generic type declaration
+    /// of the module (the `drain_pending_structural_eq` point). Before it a
+    /// schema lookup can miss a type that is merely not emitted yet.
+    type_decls_emitted: std::cell::Cell<bool>,
     /// Plan 54 Ф.9: sanitized NovaOpt-id → real C-type значения. Нужно
     /// чтобы pattern_bind_typed для `Some(v) => v` где scrutinee
     /// `NovaOpt_Nova_X_p` (sanitized) восстановил correct `v` тип
@@ -2923,6 +2932,8 @@ impl CEmitter {
             struct_eq_fn_requested: std::cell::RefCell::new(std::collections::HashSet::new()),
             struct_eq_protos_buf: std::cell::RefCell::new(String::new()),
             pending_structural_eq_bodies: std::cell::RefCell::new(Vec::new()),
+            pending_opt_eq_split_bodies: std::cell::RefCell::new(Vec::new()),
+            type_decls_emitted: std::cell::Cell::new(false),
             // Plan 54 Ф.9: pre-populated primitive sanitized → c_ty
             // pairs (для них sanitized совпадает с c_ty).
             // Plan 70.3: nova_char added — runtime declares NovaOpt_nova_char
@@ -8483,6 +8494,7 @@ impl CEmitter {
         // build any eq-fn bodies `register_novaopt_decl` deferred because they
         // self-referenced a type still mid-emission at registration time.
         self.drain_pending_structural_eq();
+        self.type_decls_emitted.set(true);
         // Plan 280 E1 (D468): caller-location statics splice point. MUST sit
         // AFTER every type body: the statics are `static const Nova_CallerLoc`
         // definitions, and the interned-literals marker precedes the struct
@@ -58715,6 +58727,30 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                  \x20   return {body};\n\
                  }}\n",
                 storage = self.top_level_storage_inline(), sani = sanitized, body = structural));
+        }
+        // Registry 221.1 #2061: the tagged bodies deferred by `emit_opt_eq_split`.
+        let pending_split: Vec<(String, String, String)> =
+            self.pending_opt_eq_split_bodies.borrow_mut().drain(..).collect();
+        for (sanitized, c_ty, none_tag) in pending_split {
+            self.emit_opt_eq_split_body(&sanitized, &c_ty, &none_tag);
+        }
+    }
+
+    /// Registry 221.1 #2061: `true` when the tagged-Option payload `c_ty` is a
+    /// by-value value record whose schema is not registered yet. #1405 moved the
+    /// eq BODY of a composite payload into the late buffer, but still BUILT it at
+    /// registration time; when the registration precedes the record's own
+    /// declaration (a field of an earlier-emitted record, a function signature
+    /// scanned first), `emit_field_eq` found no schema and silently degraded to
+    /// `memcmp` of the struct -- pointer identity for a heap-held field, so
+    /// `Some(a) == Some(b)` answered false for two structurally equal records
+    /// built apart (the serde round-trip). Such a body waits for the drain,
+    /// where every schema is complete.
+    fn opt_eq_split_schema_pending(&self, c_ty: &str) -> bool {
+        if self.type_decls_emitted.get() { return false; }
+        match c_ty.strip_prefix("NovaValue_") {
+            Some(name) if !c_ty.ends_with('*') => !self.record_schemas.contains_key(name),
+            _ => false,
         }
     }
 
