@@ -439,6 +439,10 @@ jobs:
         env:
           NOVA_GATE_TIER: ${{ github.event_name == 'schedule' && 'full' || (inputs.tier || 'push') }}
           NOVA_GATE_PART: ${{ matrix.part }}
+          # Diagnostics only (registry 221.1 No.2048, 2026-11-29): a TIMEOUT prints
+          # the fixture's stdout next to "killed after N ms" instead of the bare
+          # line; the timing fixtures put their measured numbers there.
+          NOVA_DEBUG_TIMEOUT_DUMP: "1"
         run: bash scripts/gate.sh
 
   gate:
