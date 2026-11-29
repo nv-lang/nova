@@ -165,4 +165,5 @@ std/src/encoding/json_test.nv # task 274 (registry 2049: boundary tests for the 
 std/src/runtime/fmt_buf/core.nv # task 274 (registry 2049: zero-alloc u64 rendering -- u64_fmt over the shared _fmt_mag digit loop; seed re-pins at the next Carina release)
 std/src/runtime/string_builder.nv # task 274 (registry 2049: zero-alloc StringBuilder.append(u64), U64_FMT_CAP=20; seed re-pins at the next Carina release)
 std/src/runtime/string_builder_test.nv # task 274 (registry 2049: boundary tests for append(u64) -- 0, u64-MAX, the overload chain; seed re-pins at the next Carina release)
+std/src/concurrency/supervised_cancel_direct_body_test.nv # task 274 (registry 2060: two tests -- an interrupted direct wait ends the body there; seed re-pins at the next Carina release)
 novac/src/check/consume_paths.nv # task 274 (registry 1089: the loop statement joins the forever-loop flow -- no head, body at slot 1; seed re-pins at the next Carina release)
