@@ -1,0 +1,5 @@
+// Registry #2053 fixture dependency — the only production peer.
+
+module dep_test_peer_dep
+
+export fn ping() -> int => 7

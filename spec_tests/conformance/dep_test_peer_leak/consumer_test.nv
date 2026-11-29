@@ -1,0 +1,13 @@
+// Registry #2053 — the consumer's OWN test peer. Same module as
+// `consumer.nv`, `_test.nv` suffix: it merges in test mode and must keep
+// doing so after the fix (only a FOREIGN package's test peers are shut
+// out). Uses `twice` from `consumer.nv` without importing it.
+
+module dep_test_peer_leak.consumer
+
+test "the consumer's own test peer still merges in test mode" {
+    assert(twice() == 14)
+    assert(consumer_test_helper() == 3)
+}
+
+fn consumer_test_helper() -> int => 3

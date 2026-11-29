@@ -1,0 +1,23 @@
+// Registry #2053 fixture dependency — the test peer. Every top-level item
+// here is written for THIS package's own `nova test` run only. In a
+// consumer's CU they are out of place by construction: the first helper
+// does not type-check, the second relies on the package-local view of the
+// channel constructors (the carrier's shape). Neither may ever be resolved
+// from a consumer.
+
+module dep_test_peer_dep
+
+fn dep_test_probe() -> int {
+    ro probe int = "a dependency's test peer must not be type-checked in a consumer CU"
+    probe
+}
+
+fn dep_test_channel_helper() -> () {
+    ro ch = Channel[int].new(1)
+    ch.tx.send(1)
+}
+
+test "the dependency's own tests keep running in its own package" {
+    assert(ping() == 7)
+    dep_test_channel_helper()
+}
