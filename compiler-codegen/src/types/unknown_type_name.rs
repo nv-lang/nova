@@ -63,7 +63,7 @@ impl<'a> TypeCheckCtx<'a> {
             || STDLIB_PROTOCOL_ALIASES.contains(&name)
             || LANGUAGE_INTRINSIC_TYPES.contains(&name)
             || self.types_get_here_contains(name)
-            || self.sum_variant_names.contains(name)
+            || self.variant_name_visible_here(name)
     }
 
     /// D355 §1: a name used as an ARGUMENT of a bound (`T` in `fn[I Next[T]]`,
@@ -86,7 +86,7 @@ impl<'a> TypeCheckCtx<'a> {
                 let mut names: Vec<String> = names.into_iter().collect();
                 names.sort();
                 for n in names {
-                    if self.arity.contains_key(&n) || self.annotation_type_name_visible(&n, gs) {
+                    if self.arity_get_here(&n).is_some() || self.annotation_type_name_visible(&n, gs) {
                         continue;
                     }
                     gs.insert(n.clone(), GenericParam::unbounded(n, *span));
@@ -109,7 +109,7 @@ impl<'a> TypeCheckCtx<'a> {
     ) {
         if let TypeRef::Named { path, generics, .. } = e {
             if let Some(head) = path.last() {
-                if !self.arity.contains_key(head) && !self.annotation_type_name_visible(head, gs) {
+                if self.arity_get_here(head).is_none() && !self.annotation_type_name_visible(head, gs) {
                     for g in generics {
                         self.walk_typeref(g, gs, errors);
                     }

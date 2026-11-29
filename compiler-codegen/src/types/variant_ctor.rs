@@ -86,9 +86,12 @@ impl<'a> TypeCheckCtx<'a> {
                 {
                     return None;
                 }
-                let owners = self.variant_owners.get(name)?;
+                // Only a single visible owner decides here: the payload-against-
+                // instance check below would otherwise judge a generic sum's bare
+                // unit variant (`mut acc = Empty` in `LinkedList[T].from_array`).
+                let owners = self.variant_owners_here(name)?;
                 let [owner] = owners.as_slice() else { return None };
-                (owner.clone(), name.clone())
+                (owner.name.clone(), name.clone())
             }
             ExprKind::Path(parts) if parts.len() == 2 => (parts[0].clone(), parts[1].clone()),
             ExprKind::Member { obj, name } => match &obj.kind {
