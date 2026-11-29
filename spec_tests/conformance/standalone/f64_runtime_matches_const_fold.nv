@@ -31,13 +31,11 @@ fn main() {
     mut r1 u64 = 0
     mut r2 u64 = 0
     mut r3 u64 = 0
-    mut i = 0
-    while i < 4000 {
+    for i in 0..4000 {
         ro b = calc(i).to_bits()
         if i == 2220 { r1 = b }
         if i == 2803 { r2 = b }
         if i == 3996 { r3 = b }
-        i = i + 1
     }
     print("${if r1 == c1.to_bits() { "same" } else { "diff" }}")
     print(" ${if r2 == c2.to_bits() { "same" } else { "diff" }}")
