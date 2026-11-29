@@ -25343,6 +25343,59 @@ impl<'a> TypeCheckCtx<'a> {
         Some(out)
     }
 
+    /// The method `method` that the protocol `td` declares, directly or
+    /// through its `use`-embeds (D145 protocol composition) -- the same
+    /// transitive walk `protocol_method_set` runs for the fn-type door.
+    /// `td` is resolved by the caller (collision-aware for its site); every
+    /// embed name is resolved in the file of the protocol that writes it.
+    /// The protocol's own declaration wins over an embedded one; among the
+    /// embeds the FIRST provider answers, in declaration order. `None` when
+    /// the name is declared twice in one own list, or an embed is unresolved
+    /// or not a protocol.
+    fn protocol_declared_method(
+        &self,
+        td: &'a TypeDecl,
+        method: &str,
+    ) -> Option<&'a EffectMethod> {
+        let mut seen: HashSet<String> = HashSet::new();
+        self.protocol_declared_method_in(td, method, &mut seen)
+    }
+
+    fn protocol_declared_method_in(
+        &self,
+        td: &'a TypeDecl,
+        method: &str,
+        seen: &mut HashSet<String>,
+    ) -> Option<&'a EffectMethod> {
+        if !seen.insert(td.name.clone()) {
+            return None;
+        }
+        let TypeDeclKind::Protocol { methods, embeds } = &td.kind else {
+            return None;
+        };
+        let declared = |m: &&EffectMethod| {
+            m.name == method || m.name.trim_start_matches('@') == method
+        };
+        let mut own = methods.iter().filter(declared);
+        match (own.next(), own.next()) {
+            (Some(m), None) => return Some(m),
+            (Some(_), Some(_)) => return None,
+            _ => {}
+        }
+        for e in embeds {
+            let TypeRef::Named { path, .. } = e else { continue };
+            let Some(emb_name) = path.last() else { continue };
+            // An embed clause is written inside this protocol's own declaring
+            // file: resolve its name there (same anchoring as
+            // `protocol_missing_methods`), not in the referencing file.
+            let etd = self.types_get_for_file(emb_name, td.span.file_id)?;
+            if let Some(m) = self.protocol_declared_method_in(etd, method, seen) {
+                return Some(m);
+            }
+        }
+        None
+    }
+
     /// D497 (registry 221.1 row 1994): the fn-type boundary door for ONE
     /// parameter pair. SLOT = `ep` (expected fn-type parameter), FOUND = `fp`
     /// (the callee's parameter). Returns the refusal `Compat`, or `None` when
@@ -28019,25 +28072,27 @@ impl<'a> TypeCheckCtx<'a> {
                 // метода живёт в декларации ПРОТОКОЛА (D53), не в method_table.
                 // Konkretный declared return (без generics/Self) — фундаментальный
                 // факт контракта; residual → None (честно).
+                // Registry 221.1 row 1995: the method may be DECLARED by a
+                // `use`-embedded protocol (D145 protocol composition), not by
+                // the receiver's own protocol. Before, only the own `methods`
+                // were read, so an inherited call got no channel entry and
+                // codegen fell back to its receiver-blind `fn_ret_<method>`
+                // name registry -- an ICE when nothing registered the name, and
+                // another type's return type when something did.
                 if let Some(td) = self.types_get_here(&type_name) {
-                    if let TypeDeclKind::Protocol { methods, .. } = &td.kind {
-                        let mut it = methods.iter().filter(|m| {
-                            m.name == method || m.name.trim_start_matches('@') == method
-                        });
-                        if let (Some(m), None) = (it.next(), it.next()) {
-                            if m.generics.is_empty() {
-                                let ret = match &m.return_type {
-                                    Some(r) => r.clone(),
-                                    None => TypeRef::Unit(m.span),
-                                };
-                                let mentions_self = matches!(&ret,
-                                    TypeRef::Named { path, .. }
-                                        if path.len() == 1 && path[0] == "Self");
-                                if !mentions_self {
-                                    return Some(ret);
-                                }
-                                return Some(peeled.clone());
+                    if let Some(m) = self.protocol_declared_method(td, method) {
+                        if m.generics.is_empty() {
+                            let ret = match &m.return_type {
+                                Some(r) => r.clone(),
+                                None => TypeRef::Unit(m.span),
+                            };
+                            let mentions_self = matches!(&ret,
+                                TypeRef::Named { path, .. }
+                                    if path.len() == 1 && path[0] == "Self");
+                            if !mentions_self {
+                                return Some(ret);
                             }
+                            return Some(peeled.clone());
                         }
                     }
                 }
