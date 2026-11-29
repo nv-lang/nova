@@ -35,6 +35,20 @@ impl CEmitter {
         self.novaopt_typedefs_buf.borrow_mut().push_str(&format!(
             "{storage}nova_bool nova_opt_eq_{sani}(NovaOpt_{sani} a, NovaOpt_{sani} b);\n",
             storage = storage, sani = sanitized));
+        // Registry 221.1 #2061: a value-record schema that is not registered
+        // yet cannot be compared here -- the body would degrade to `memcmp`.
+        // It is built by `drain_pending_structural_eq` instead.
+        if self.opt_eq_split_schema_pending(c_ty) {
+            self.pending_opt_eq_split_bodies.borrow_mut()
+                .push((sanitized.to_string(), c_ty.to_string(), none_tag.to_string()));
+            return;
+        }
+        self.emit_opt_eq_split_body(sanitized, c_ty, none_tag);
+    }
+
+    /// Body half of `emit_opt_eq_split` (the prototype is already out).
+    pub(super) fn emit_opt_eq_split_body(&self, sanitized: &str, c_ty: &str, none_tag: &str) {
+        let storage = self.top_level_storage_inline();
         let body = self.emit_field_eq(c_ty, "a.value", "b.value", 0);
         self.novaopt_eq_fns_buf.borrow_mut().push_str(&format!(
             "{storage}nova_bool nova_opt_eq_{sani}(NovaOpt_{sani} a, NovaOpt_{sani} b) {{\n\
