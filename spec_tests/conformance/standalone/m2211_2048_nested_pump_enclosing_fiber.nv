@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT main done
+// EXPECT_TIMEOUT_MS 15000
+// ENV NOVA_MAXPROCS=1
+//
+// Registry 221.1 №2048, second carrier of the class (the Canopus hub_test
+// exit shape): the nested pump must not run an ENCLOSING fiber inline. One
+// worker makes it deterministic (8/8 hangs on the pre-fix runtime).
+//
+// Shape: the detached fiber D parks in its own body (sleep 300ms) while its
+// child W drives a join whose child sleeps 120s; W sits in
+// nova_runtime_worker_pump_scope, polling. The timer wakes D: D is ready in
+// the ring, and W's pump -- "run ANY popped fiber inline", its normal
+// work-conserving mode -- takes D and resumes it. So far so good: a driver
+// woken that way handles what woke it and parks again. But here D's body is
+// over: D joins its children, W among them, and waits -- D polls for W to
+// finish while W is suspended inside mco_resume(D), waiting for D to
+// return. Main returns, the exit drain cancels the orphan scope; nobody can
+// observe it: D's scope is cancelled, W is neither parked nor runnable.
+//
+// Fix, two halves, and this carrier needs both (measured with each half
+// alone): a join that has to wait while its fiber was resumed by one of
+// its own descendants yields back instead of waiting -- the descendant's
+// loop runs again; and that loop's ancestor gate walks the whole driver
+// chain, so W sees the orphan's cancel through D's scope (cancel=0: D's
+// own gate never got to run) and releases its sleeping child.
+module standalone.m2211_2048_nested_pump_enclosing_fiber
+
+import std.concurrency.nvchan.{Chan}
+import std.time.duration
+
+fn main() Io Detach Time -> () {
+    ro entered = Chan[int].new(1)
+    detach {
+        supervised {
+            spawn {
+                supervised {
+                    spawn {
+                        ro sent = entered.tx.send(1)
+                        120_000.to_millis().sleep()
+                    }
+                }
+            }
+            300.to_millis().sleep()
+        }
+    }
+    ro ready = entered.rx.recv()
+    println("main done")
+}
