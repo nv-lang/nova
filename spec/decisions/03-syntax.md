@@ -9381,6 +9381,8 @@ checker-overflow), см. `[M-181-pattern-var-rebind]`. Nested-scope double-consu
 ---
 
 ## D188. `Cleanup[E]` protocol + `consume X = expr { body }` scope-block {#d188}
+> **Уточнено [D432](02-types.md#d432) (2026-11-29):** конструирование записи с consume-полем (в том
+> числе сокращённая запись `{ g }`) — точка передачи владения и снятия автоочистки источника.
 
 > **Plan 110.** Принято 2026-05-31. **Статус: ACTIVE** (Plan 110.1+110.2
 > +110.4+110.5 landed 2026-06-01; Plan 110.9 V1.1 partial 2026-06-03 —
