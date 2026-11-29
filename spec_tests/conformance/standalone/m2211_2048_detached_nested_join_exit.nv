@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT main done
+// EXPECT_TIMEOUT_MS 15000
+// ENV NOVA_MAXPROCS=1
+//
+// Registry 221.1 №2048, the class carrier of "a detached fiber waiting inside
+// a nested supervised scope does not unwind at exit". One worker makes it
+// deterministic (30/30 hangs on the pre-fix runtime; 0/30 with two or more).
+//
+// Shape: a detached fiber drives a supervised join; its child drives a second
+// join; that join's child sleeps. The join resumes a ready child inline
+// (nova_supervised_step -> nova_resume_fiber), so on one worker the stack of
+// the worker thread is, top to bottom: the worker pump of the INNER join,
+// polling for its remote child; the OUTER join, suspended inside the resume
+// that started the inner driver; the detached fiber. Main returns, the exit
+// drain cancels the orphan scope. The inner join's ancestor gate looked only
+// at its direct parent (the outer scope, cancel=0), and the outer join's own
+// gate lives in a loop body that does not run until the inner driver returns.
+// The cancel never reaches the inner scope, the sleep stays armed for 120s and
+// the drain waits it out (pre-fix: 10s dump, exit 70 at 60s).
+//
+// Fix: the gate walks the whole driver chain (scope -> owner (scope, slot) ->
+// that fiber's spawn parent), so the innermost running loop sees the orphan's
+// flag and cancels its own scope. The channel handshake only orders "the
+// sleep is armed" before "main returns".
+module standalone.m2211_2048_detached_nested_join_exit
+
+import std.concurrency.nvchan.{Chan}
+import std.time.duration
+
+fn main() Io Detach Time -> () {
+    ro entered = Chan[int].new(1)
+    detach {
+        supervised {
+            spawn {
+                supervised {
+                    spawn {
+                        ro sent = entered.tx.send(1)
+                        120_000.to_millis().sleep()
+                    }
+                }
+            }
+        }
+    }
+    ro ready = entered.rx.recv()
+    println("main done")
+}
