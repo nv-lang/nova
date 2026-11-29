@@ -24,10 +24,12 @@
 // DECLARATION (`eager_names` runs over the function body before its first
 // statement is emitted), so every parent access goes through the one cell.
 //
-// Value-checked through an atomic and `runtime.drain_orphans()`: child order
-// is scheduler-defined, and the sums below do not depend on it.
+// Value-checked through an atomic and `runtime.drain_orphans()`. In shape 2
+// a latch keeps the children's writes after the parent's pre-site reads.
 
 module spec_tests.conformance.standalone.detach_mut_capture_eager_box
+
+import std.runtime.sync.{CountDownLatch}
 
 // Shape 1 — the carrier: the parent mutates the captured atomic before the
 // detach, in a loop (pre-fix: `41`).
@@ -44,22 +46,27 @@ fn r2058_mutate_before_detach(n int) Detach -> int {
     return counter.load()
 }
 
-// Shape 2 — the parent READS the captured atomic before the site as well:
-// every read must see the children of the earlier iterations (pre-fix: the
-// pre-site reads saw the never-updated local, `0 + 1 + 2 + 3`).
-fn r2058_read_before_detach(n int) Detach -> int {
+// Shape 2 — the parent reads the captured atomic before the site as well.
+// The latch holds the children's increments until all those reads finish.
+fn r2058_read_before_detach(n int) Detach -> (int, int) {
     mut counter = AtomicInt.new(0)
     mut seen = AtomicInt.new(0)
+    mut children_may_write = CountDownLatch.new(1)
     mut i = 0
     // nova:allow W_WHILE_COUNTER_FOR_RANGE -- see shape 1
     while i < n {
         ro _ = counter.fetch_add(1)
         ro _ = seen.fetch_add(counter.load())
-        detach { ro _ = counter.fetch_add(10) }
+        detach {
+            children_may_write.await()
+            ro _ = counter.fetch_add(10)
+        }
         i += 1
     }
+    ro before_release_sum = seen.load()
+    children_may_write.count_down()
     runtime.drain_orphans()
-    return counter.load() * 1000 + seen.load()
+    return (before_release_sum, counter.load())
 }
 
 // Shape 3 — the `spawn` twin alone (a supervised scope joins its children):
@@ -134,10 +141,9 @@ test "detach mut capture is boxed at the declaration: parent mutates before the 
 }
 
 test "detach mut capture is boxed at the declaration: parent reads before the site too (value-checked, №2058)" {
-    // The k-th iteration (k = 0..3) reads the counter after its own +1: the
-    // detach children add their 10 only once drained, so `1 + 2 + 3 + 4`.
-    ro r = r2058_read_before_detach(4)
-    assert(r == 44 * 1000 + 10)
+    ro (before_release_sum, after_drain) = r2058_read_before_detach(4)
+    assert(before_release_sum == 10) // 1 + 2 + 3 + 4
+    assert(after_drain == 44) // 4 parent increments and 4 child increments of 10
 }
 
 test "spawn mut capture: parent mutates before the site in a loop (value-checked, №2058)" {
