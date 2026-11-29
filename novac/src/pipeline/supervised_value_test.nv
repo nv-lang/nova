@@ -93,9 +93,12 @@ test "supervised value: a nested supervised INITIALIZER inside the body joins be
     ro (d, c) = compile_to_c(src, sv_decls())
     assert(d.len() == 0, messages(d))
     assert(c.matches("nova_scope_init(&_novac_q").len() == 2, c)
-    // Each value scope joins TWICE since the r2 drain: once on the success path
-    // and once while a failing body drains its children before the rethrow.
-    assert(c.matches("nova_supervised_run(&_novac_q").len() == 4, c)
+    // Each value scope joins THREE times: once on the success path, once while
+    // a failing body drains its children before the rethrow (the r2 drain),
+    // and once when the body ended with the CANCEL of its own direct wait
+    // (registry 221.1 No.2060: the block is then its cancel's own outcome, and
+    // the join decides what leaves it). Two scopes here: six joins.
+    assert(c.matches("nova_supervised_run(&_novac_q").len() == 6, c)
     // The inner value lands in its own outer slot, the outer tail reads the
     // binding that slot initialised.
     assert(c.matches("_novac_supv").len() >= 2, c)
@@ -291,9 +294,11 @@ test "supervised value: nested deadlines arm the inner and the outer scope; the 
     ro (d2, c2) = compile_to_c(after, sv_decls())
     assert(d2.len() == 0, messages(d2))
     assert(c2.matches("nova_scope_init(&_novac_q").len() == 2, c2)
-    // THREE restores per value scope since the r2 drain: the success path, the
-    // drain's own failure path, and the outer frame's handler path.
-    assert(c2.matches("_nova_active_scope = _novac_sqprev").len() == 6, c2)
+    // FOUR restores per value scope: the success path, the drain's own failure
+    // path (the r2 drain), the outer frame's handler path, and the path of a
+    // body that ended with the CANCEL of its own direct wait (registry 221.1
+    // No.2060: that block is its cancel's own outcome and leaves by the join).
+    assert(c2.matches("_nova_active_scope = _novac_sqprev").len() == 8, c2)
 }
 
 test "supervised: without `on_timeout:` a plain scope stands on NO outer frame (registry 221.1 No.2052)" {
@@ -429,8 +434,11 @@ test "supervised value: a failing body cancels and joins its children BEFORE the
     ro restore = at(past, "_nova_active_scope = _novac_sqprev")
     ro rethrow = at(past, "nova_rethrow_scope(_novac_sg")
     assert(restore >= 0 && rethrow > restore, c)
-    // The drain's own join runs on the fail path as well as on the success one.
-    assert(c.matches("nova_supervised_run(&_novac_q").len() == 2, c)
+    // The drain's own join runs on the fail path as well as on the success one
+    // -- and a third time when the body ended with the CANCEL of its own
+    // direct wait (registry 221.1 No.2060: no cancel is delivered first, so
+    // a fired deadline still throws its TimeoutError out of that join).
+    assert(c.matches("nova_supervised_run(&_novac_q").len() == 3, c)
 }
 
 test "supervised STATEMENT, bare form: an early `return` with a live child DRAINS the scope before it (r2 segfault)" {

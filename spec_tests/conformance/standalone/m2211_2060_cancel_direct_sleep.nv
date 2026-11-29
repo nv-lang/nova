@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Registry 221.1 №2060 — `Time.sleep()` written DIRECTLY in the body of
+// `supervised(cancel: tok)` returned without a throw when the cancel woke it,
+// and the body ran on past it (the marker
+// `[M-supervised-direct-sleep-timeout-silent]`). D442 "Правило": the direct
+// statement "is interrupted exactly like a registered `spawn`'d child would
+// be" -- a cancelled child's sleep throws after its wake and nothing after
+// it runs.
+//
+// Both sleep paths of the runtime, in one program. First block: the token is
+// cancelled before the block and no fiber was spawned yet, so the driver is
+// not armed and the sleep takes the libuv path. Second block: a canceller
+// fiber exists, the M:N driver is armed, the sleep is driver-armed.
+//
+// Before the fix (Oracle 0.1.9, Linux): `BODY RAN PAST THE SLEEP` was
+// printed by both bodies, 142 ms and 106 ms in.
+// EXPECT_STDOUT exact
+module standalone.m2211_2060_cancel_direct_sleep
+
+import std.time.duration
+
+fn now_ms() -> int {
+    Timestamp.now().unix_millis()
+}
+
+fn main() {
+    mut trace = ""
+
+    ro tok1 = CancelToken.new()
+    tok1.cancel()
+    ro t1 = now_ms()
+    supervised(cancel: tok1) {
+        trace = "${trace}first: entered\n"
+        3000.to_millis().sleep()
+        trace = "${trace}first: BODY RAN PAST THE SLEEP\n"
+    }
+    ro first_ms = now_ms() - t1
+    if first_ms < 1500 {
+        trace = "${trace}first: interrupted\n"
+    } else {
+        trace = "${trace}first: slept ${first_ms} ms\n"
+    }
+
+    ro tok2 = CancelToken.new()
+    ro t2 = now_ms()
+    supervised(cancel: tok2) {
+        spawn {
+            100.to_millis().sleep()
+            tok2.cancel()
+        }
+        trace = "${trace}second: entered\n"
+        3000.to_millis().sleep()
+        trace = "${trace}second: BODY RAN PAST THE SLEEP\n"
+    }
+    ro second_ms = now_ms() - t2
+    if second_ms < 1500 {
+        trace = "${trace}second: interrupted\n"
+    } else {
+        trace = "${trace}second: slept ${second_ms} ms\n"
+    }
+
+    if trace == "first: entered\nfirst: interrupted\nsecond: entered\nsecond: interrupted\n" {
+        println("exact")
+    } else {
+        println("trace:${trace}")
+    }
+}

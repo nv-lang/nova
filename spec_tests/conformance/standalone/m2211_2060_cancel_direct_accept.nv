@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Registry 221.1 №2060 — `TcpListener.accept()` written DIRECTLY in the body
+// of `supervised(cancel: tok)`, the serve()-shaped repro of D442. The cancel
+// reaches it through the owner's slot; the op is through with its own state
+// (release) and then ends the body with the CANCEL a sleep ends it with
+// (net.c, `nova_sched_wait_interrupt_throw`). Nothing after it runs; the
+// block is the cancel's own outcome; exit 0.
+//
+// Before the fix the accept returned `Err` and the body ran on past it.
+// EXPECT_STDOUT exact
+module standalone.m2211_2060_cancel_direct_accept
+
+import std.net.{SocketAddr, TcpStream, real_net}
+import std.time.duration
+
+fn now_ms() -> int {
+    Timestamp.now().unix_millis()
+}
+
+fn main() Io Net Time -> () {
+    with Net = real_net() {
+        consume lst = match TcpListener.bind(SocketAddr.loopback(0)) {
+            Ok(consume l)  => l
+            Err(_)         => panic("m2211_2060: bind failed")
+        }
+        ro tok = CancelToken.new()
+        ro t0 = now_ms()
+        mut trace = ""
+        supervised(cancel: tok) {
+            spawn {
+                100.to_millis().sleep()
+                tok.cancel()
+            }
+            trace = "${trace}entered\n"
+            match lst.accept() {
+                Ok(consume s) => {
+                    trace = "${trace}accept returned Ok\n"
+                    s.close()
+                }
+                Err(_) => {
+                    trace = "${trace}accept returned Err\n"
+                }
+            }
+            trace = "${trace}BODY RAN PAST THE ACCEPT\n"
+        }
+        ro elapsed = now_ms() - t0
+        if trace == "entered\n" && elapsed < 1500 {
+            println("exact")
+        } else {
+            println("trace:${trace}elapsed ${elapsed} ms")
+        }
+    }
+}

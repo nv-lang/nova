@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Registry 221.1 №2060 — a channel wait written DIRECTLY in the body of
+// `supervised(cancel: tok)`, cancelled while parked. The wait was already
+// interrupted in time (its own `cancelled` latch, channels.h) and threw the
+// CANCEL a cancelled child's wait throws -- but the block re-threw that CANCEL
+// out of itself: `nova: unhandled Fail: scope cancelled`, exit 101.
+//
+// D442 "Правило": a direct blocking statement in the body "is interrupted
+// exactly like a registered `spawn`'d child would be". A cancelled child's
+// scope ends without anything flying out (Plan 49 Ф.3; D75: the scope is
+// cancelled, the caller continues). So here: nothing after the `recv()` in
+// the body runs, the block is the cancel's own outcome, the caller goes on,
+// exit 0.
+//
+// Before the fix: stdout `entered`, stderr `nova: unhandled Fail: scope
+// cancelled`, exit 101.
+// EXPECT_STDOUT exact
+module standalone.m2211_2060_cancel_direct_recv
+
+import std.time.duration
+
+fn now_ms() -> int {
+    Timestamp.now().unix_millis()
+}
+
+fn main() {
+    ro tok = CancelToken.new()
+    ro ch = Channel[int].new(1)
+    ro t0 = now_ms()
+    mut trace = ""
+    supervised(cancel: tok) {
+        spawn {
+            100.to_millis().sleep()
+            tok.cancel()
+        }
+        trace = "${trace}entered\n"
+        ro _ = ch.rx.recv()
+        trace = "${trace}BODY RAN PAST THE RECV\n"
+    }
+    ro elapsed = now_ms() - t0
+    if trace == "entered\n" && elapsed < 1500 {
+        println("exact")
+    } else {
+        println("trace:${trace}elapsed ${elapsed} ms")
+    }
+}

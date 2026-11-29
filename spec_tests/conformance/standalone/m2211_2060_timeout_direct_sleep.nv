@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Registry 221.1 №2060, the deadline side: `Time.sleep()` DIRECTLY in the
+// body of `supervised(timeout: ...)`. D408 step 3-4: at the deadline the
+// sleep "прерывается РАНО" and "наружу летит типизированный TimeoutError ...
+// ловится `with Fail[TimeoutError]`". D442 "Правило": nothing after the
+// interrupted statement runs. So: the body ends at the sleep, the block's
+// outcome is its own `TimeoutError`, the typed handler takes it, the caller
+// goes on.
+//
+// Before the fix: `BODY RAN PAST THE SLEEP` printed 101 ms in, then the
+// TimeoutError flew out of a body that had already run to its end.
+// EXPECT_STDOUT exact
+module standalone.m2211_2060_timeout_direct_sleep
+
+import std.time.duration
+
+fn now_ms() -> int {
+    Timestamp.now().unix_millis()
+}
+
+fn main() {
+    ro t0 = now_ms()
+    mut trace = ""
+    with Fail[TimeoutError] = |_e| {
+        trace = "${trace}timeout handler\n"
+    } {
+        supervised(timeout: 100.to_millis()) {
+            trace = "${trace}entered\n"
+            3000.to_millis().sleep()
+            trace = "${trace}BODY RAN PAST THE SLEEP\n"
+        }
+    }
+    trace = "${trace}after block\n"
+    ro elapsed = now_ms() - t0
+    if trace == "entered\ntimeout handler\nafter block\n" && elapsed < 1500 {
+        println("exact")
+    } else {
+        println("trace:${trace}elapsed ${elapsed} ms")
+    }
+}

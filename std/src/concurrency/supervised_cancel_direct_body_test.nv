@@ -369,3 +369,49 @@ test "spawn-placed Channel.recv: cancel: wakes it early (regression guard)" {
     ro elapsed = Timestamp.now().unix_millis() - t0
     assert(elapsed < 2000)
 }
+
+// ── 221.1 №2060: the body does NOT run past the interrupted sleep ────────
+// D442 "Правило": a direct blocking statement "is interrupted exactly like a
+// registered `spawn`'d child would be" -- a cancelled child's sleep throws
+// after its wake, nothing after it runs. The residual named in this file's
+// header (`[M-supervised-direct-sleep-timeout-silent]`: the interrupted sleep
+// returned without a throw and the body went on) is closed: the tests below
+// assert the thing the earlier tests deliberately did not -- that the line
+// after the sleep is never reached. Elapsed is still asserted (№398).
+
+test "direct-body sleep: cancel: nothing after the interrupted sleep runs (#2060)" {
+    ro tok = CancelToken.new()
+    mut ran_past = AtomicBool.new(false)
+    ro t0 = Timestamp.now().unix_millis()
+    supervised(cancel: tok) {
+        spawn {
+            50.to_millis().sleep()
+            tok.cancel()
+        }
+        3000.to_millis().sleep()
+        ran_past.store(true)
+    }
+    ro elapsed = Timestamp.now().unix_millis() - t0
+    assert(elapsed < 2000)
+    assert(!ran_past.load())
+}
+
+test "direct-body sleep: timeout: nothing after the interrupted sleep runs, TimeoutError is caught (#2060)" {
+    mut ran_past = AtomicBool.new(false)
+    mut caught = AtomicBool.new(false)
+    ro t0 = Timestamp.now().unix_millis()
+    with Fail[TimeoutError] = |_e| {
+        caught.store(true)
+        0
+    } {
+        supervised(timeout: 150.to_millis()) {
+            3000.to_millis().sleep()
+            ran_past.store(true)
+        }
+        1
+    }
+    ro elapsed = Timestamp.now().unix_millis() - t0
+    assert(elapsed < 2000)
+    assert(!ran_past.load())
+    assert(caught.load())
+}

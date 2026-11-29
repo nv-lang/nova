@@ -702,6 +702,10 @@ void* net_tcp_accept(void* lstv, nova_int* out_err) {
     NovaFiberQueue* scope = _nova_active_scope;
     int slot = _nova_active_slot;
     if (!scope) { fprintf(stderr, "nova/net: accept outside scope\n"); abort(); }
+    /* [221.1 №2060] the deadline-interrupt count of this slot at entry: a
+     * `supervised(timeout:/deadline:)` block this op is written directly in
+     * the body of addresses its interrupt to the slot (nova_sched.h). */
+    int _nv_wm = nova_sched_wait_mark(scope, slot);
 
     NovaFiberQueue* cancel_sc = _nn2_cancel_scope(scope);
     if (nova_abool_load(&cancel_sc->cancel_requested)) {
@@ -792,6 +796,11 @@ void* net_tcp_accept(void* lstv, nova_int* out_err) {
 
 out:
     _nn2_listener_release(lst);
+    /* [221.1 №2060] interrupted by the cancel or the deadline of a
+     * `supervised` block this op is written directly in the body of. The
+     * op is through with its own state (the release above): the CANCEL
+     * ends the body here, as the post-wake check of a sleep ends it. */
+    nova_sched_wait_interrupt_throw(scope, slot, _nv_wm);
     return result;
 }
 
@@ -921,6 +930,10 @@ void* net_tcp_connect(const NovaNetAddr* addr, nova_int* out_err) {
     NovaFiberQueue* scope = _nova_active_scope;
     int slot = _nova_active_slot;
     if (!scope) { fprintf(stderr, "nova/net: connect outside scope\n"); abort(); }
+    /* [221.1 №2060] the deadline-interrupt count of this slot at entry: a
+     * `supervised(timeout:/deadline:)` block this op is written directly in
+     * the body of addresses its interrupt to the slot (nova_sched.h). */
+    int _nv_wm = nova_sched_wait_mark(scope, slot);
 
     NovaFiberQueue* cancel_sc = _nn2_cancel_scope(scope);
     if (nova_abool_load(&cancel_sc->cancel_requested)) {
@@ -980,6 +993,11 @@ void* net_tcp_connect(const NovaNetAddr* addr, nova_int* out_err) {
 
 out:
     _nn2_stream_release(s);
+    /* [221.1 №2060] interrupted by the cancel or the deadline of a
+     * `supervised` block this op is written directly in the body of. The
+     * op is through with its own state (the release above): the CANCEL
+     * ends the body here, as the post-wake check of a sleep ends it. */
+    nova_sched_wait_interrupt_throw(scope, slot, _nv_wm);
     return result;
 }
 
@@ -1060,6 +1078,10 @@ nova_int net_tcp_read(void* sv, uint8_t* buf, nova_int cap) {
     NovaFiberQueue* scope = _nova_active_scope;
     int slot = _nova_active_slot;
     if (!scope) { fprintf(stderr, "nova/net: read outside scope\n"); abort(); }
+    /* [221.1 №2060] the deadline-interrupt count of this slot at entry: a
+     * `supervised(timeout:/deadline:)` block this op is written directly in
+     * the body of addresses its interrupt to the slot (nova_sched.h). */
+    int _nv_wm = nova_sched_wait_mark(scope, slot);
 
     NovaFiberQueue* cancel_sc = _nn2_cancel_scope(scope);
     if (nova_abool_load(&cancel_sc->cancel_requested)) { result = UV_ECANCELED; goto out; }
@@ -1112,6 +1134,11 @@ nova_int net_tcp_read(void* sv, uint8_t* buf, nova_int cap) {
 
 out:
     _nn2_stream_release(s);
+    /* [221.1 №2060] interrupted by the cancel or the deadline of a
+     * `supervised` block this op is written directly in the body of. The
+     * op is through with its own state (the release above): the CANCEL
+     * ends the body here, as the post-wake check of a sleep ends it. */
+    nova_sched_wait_interrupt_throw(scope, slot, _nv_wm);
     return result;
 }
 
@@ -1173,6 +1200,10 @@ nova_int net_tcp_write(void* sv, const uint8_t* buf, nova_int len) {
     NovaFiberQueue* scope = _nova_active_scope;
     int slot = _nova_active_slot;
     if (!scope) { fprintf(stderr, "nova/net: write outside scope\n"); abort(); }
+    /* [221.1 №2060] the deadline-interrupt count of this slot at entry: a
+     * `supervised(timeout:/deadline:)` block this op is written directly in
+     * the body of addresses its interrupt to the slot (nova_sched.h). */
+    int _nv_wm = nova_sched_wait_mark(scope, slot);
 
     NovaFiberQueue* cancel_sc = _nn2_cancel_scope(scope);
     if (nova_abool_load(&cancel_sc->cancel_requested)) { result = UV_ECANCELED; goto out; }
@@ -1230,6 +1261,11 @@ nova_int net_tcp_write(void* sv, const uint8_t* buf, nova_int len) {
 
 out:
     _nn2_stream_release(s);
+    /* [221.1 №2060] interrupted by the cancel or the deadline of a
+     * `supervised` block this op is written directly in the body of. The
+     * op is through with its own state (the release above): the CANCEL
+     * ends the body here, as the post-wake check of a sleep ends it. */
+    nova_sched_wait_interrupt_throw(scope, slot, _nv_wm);
     return result;
 }
 
@@ -1813,6 +1849,10 @@ nova_int net_udp_recv_from(void* sockv, uint8_t* buf, nova_int cap,
     NovaFiberQueue* scope = _nova_active_scope;
     int slot = _nova_active_slot;
     if (!scope) { fprintf(stderr, "nova/net: recv_from outside scope\n"); abort(); }
+    /* [221.1 №2060] the deadline-interrupt count of this slot at entry: a
+     * `supervised(timeout:/deadline:)` block this op is written directly in
+     * the body of addresses its interrupt to the slot (nova_sched.h). */
+    int _nv_wm = nova_sched_wait_mark(scope, slot);
 
     NovaFiberQueue* cancel_sc = _nn2_cancel_scope(scope);
     if (nova_abool_load(&cancel_sc->cancel_requested)) { result = UV_ECANCELED; goto out; }
@@ -1858,6 +1898,11 @@ nova_int net_udp_recv_from(void* sockv, uint8_t* buf, nova_int cap,
 
 out:
     _nn2_udp_release(sock);
+    /* [221.1 №2060] interrupted by the cancel or the deadline of a
+     * `supervised` block this op is written directly in the body of. The
+     * op is through with its own state (the release above): the CANCEL
+     * ends the body here, as the post-wake check of a sleep ends it. */
+    nova_sched_wait_interrupt_throw(scope, slot, _nv_wm);
     return result;
 }
 

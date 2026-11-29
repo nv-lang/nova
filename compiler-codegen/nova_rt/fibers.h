@@ -849,6 +849,12 @@ static inline void nova_sched_cancel_pending_slot(NovaFiberQueue* scope, int slo
 static inline nova_bool nova_sched_pre_cancelled(NovaFiberQueue* scope, int slot);
 static inline void nova_scope_arm_pre_cancel(NovaFiberQueue* q);
 static inline void nova_scope_release_pre_cancel(NovaFiberQueue* q);
+/* [221.1 №2060] forward decls, definitions in nova_sched.h: the deadline
+ * timer's interrupt count, and the mark / throw pair of a direct wait. */
+static inline void nova_sched_arm_deadline_interrupt(NovaFiberQueue* owner, int slot);
+static inline int  nova_sched_wait_mark(NovaFiberQueue* scope, int slot);
+static inline nova_bool nova_sched_wait_interrupted(NovaFiberQueue* scope, int slot, int mark);
+static inline void nova_sched_wait_interrupt_throw(NovaFiberQueue* scope, int slot, int mark);
 /* Plan 83.4.5.1 (2026-05-23): forward decl, definition in nova_sched.h. */
 static inline void nova_scope_cancel_wake_all(NovaFiberQueue* scope);
 static inline int  nova_sched_count_alive(NovaFiberQueue* scope);
@@ -1554,6 +1560,10 @@ static inline int nova_scope_collect_child_errors(NovaFiberQueue* scope,
 typedef struct NovaPreCancel {
     int slot;
     int count;
+    /* [221.1 №2060] interrupts the deadline timer of a timed `supervised`
+     * block delivered to this slot (nova_sched.h,
+     * `nova_sched_arm_deadline_interrupt`). A running count, not a latch. */
+    int dl;
 } NovaPreCancel;
 
 /* Plan 65 Ф.10: resource cleanup callback registered against a CancelToken.
@@ -3661,6 +3671,12 @@ static void _nova_early_dl_timer_cb(uv_timer_t* h) {
     int32_t expect = 0;
     if (__atomic_compare_exchange_n(&dl->fired, &expect, 1, 0,
                                      __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        /* [221.1 №2060] count the interrupt BEFORE it is delivered: the direct
+         * wait of the block's own body (if one is parked there) compares
+         * this count against the mark it took at entry and, on a change,
+         * ends with a CANCEL throw instead of returning as if it completed
+         * (D442 "Границы"). */
+        nova_sched_arm_deadline_interrupt(dl->owner_scope, dl->owner_slot);
         nova_sched_cancel_pending_slot(dl->owner_scope, dl->owner_slot);
         /* №398 (same gap as nova_scope_deliver_cancel — see
          * _nova_cancel_via_driver_slot's doc comment): the call above only
@@ -4818,6 +4834,19 @@ static inline void _nova_sleep_via_libuv(NovaFiberQueue* scope, int slot,
         }
         return;
     }
+    /* [221.1 №2060] the same for the cancel of a `supervised` block this
+     * sleep is written DIRECTLY in the body of: delivered before this sleep
+     * registered, it waits on the owner's slot (the pre-cancel latch). */
+    if (nova_sched_pre_cancelled(scope, slot)) {
+        if (nova_cancel_mask_load(mco_running()) == 0) {
+            nova_throw_cancel_reason(nova_str_from_cstr("scope cancelled"), NULL);
+            /* unreachable */
+        }
+        return;
+    }
+    /* [221.1 №2060] what the deadline-interrupt count of this slot is
+     * BEFORE the sleep registers (nova_sched.h). */
+    int _nv_wm = nova_sched_wait_mark(scope, slot);
     NovaSleepState st = { .scope = scope, .slot = slot };
     nova_aint_init(&st.stage, NOVA_SLEEP_PENDING);
     int rc = uv_timer_init(nova_current_loop(), &st.timer);
@@ -4862,6 +4891,10 @@ static inline void _nova_sleep_via_libuv(NovaFiberQueue* scope, int slot,
      * Никакого FATAL-check'а больше не нужно — by construction. */
     nova_sched_park_until(scope, slot, _nova_sleep_stage_is_closed, &st);
     nova_sched_unregister_pending(scope, slot);
+    /* [221.1 №2060] interrupted by the cancel or the deadline of a
+     * `supervised` block this sleep is written directly in the body of: the
+     * same CANCEL a spawned child's sleep throws below, for the same reason. */
+    nova_sched_wait_interrupt_throw(scope, slot, _nv_wm);
 
     /* [M-178-server-graceful-deadline] fix (Plan 173 Ф.3, 2026-07-12): see the
      * identical comment in _nova_sleep_via_driver above — CLOSED wakes on
@@ -5076,8 +5109,21 @@ static inline void _nova_sleep_via_driver(NovaFiberQueue* scope, int slot,
      * its full term. The latch says the request is waiting for this very
      * slot. This sleep arms no `register_pending` handle (driver timer
      * state instead), so it is consulted here; the outcome is the one a
-     * sleep has when a delivered cancel wakes it — it returns. */
-    if (nova_sched_pre_cancelled(scope, slot)) return;
+     * sleep has when a delivered cancel wakes it.
+     *
+     * [221.1 №2060] That outcome is a CANCEL throw, not a return: the sleep
+     * of a spawned child whose scope was cancelled throws after its wake
+     * (below), and D442 promises a direct-body operation "is interrupted
+     * exactly like a registered spawn'd child would be". Returning let the
+     * body run on past the cancelled sleep. */
+    if (nova_sched_pre_cancelled(scope, slot)) {
+        if (nova_cancel_mask_load(mco_running()) == 0) {
+            nova_throw_cancel_reason(nova_str_from_cstr("scope cancelled"), NULL);
+            /* unreachable */
+        }
+        return;
+    }
+    int _nv_wm = nova_sched_wait_mark(scope, slot);
 
     /* NovaSleepState на coroutine stack — fiber parked while driver dereferences,
      * stack stays alive до park_until exits with CLOSED state. */
@@ -5143,8 +5189,15 @@ static inline void _nova_sleep_via_driver(NovaFiberQueue* scope, int slot,
      * ARM_SLEEP was submitted first, the driver's FIFO queue guarantees
      * ARM_SLEEP is processed before CANCEL_TIMER → timer exists → CAS
      * ARMED→CANCEL_REQ succeeds → close_cb fires → fiber wakes. Idempotent
-     * with CANCEL_SCOPE (CAS is guarded; only one winner). */
-    if (nova_abool_load(&cancel_scope->cancel_requested)) {
+     * with CANCEL_SCOPE (CAS is guarded; only one winner).
+     *
+     * [221.1 №2060] the same re-check for the cancel or deadline of a
+     * `supervised` block this sleep is written DIRECTLY in the body of: it
+     * addresses the owner's slot, and a delivery that landed between the
+     * latch check at entry and the ARM_SLEEP submission found nothing armed.
+     * The counts say it is waiting for this very sleep. */
+    if (nova_abool_load(&cancel_scope->cancel_requested)
+        || nova_sched_wait_interrupted(scope, slot, _nv_wm)) {
         NovaDriverJob* cjob = (NovaDriverJob*)malloc(sizeof(NovaDriverJob));
         if (cjob) {
             cjob->kind = NOVA_DRV_JOB_CANCEL_TIMER;
@@ -5185,6 +5238,9 @@ static inline void _nova_sleep_via_driver(NovaFiberQueue* scope, int slot,
     /* Plan 83.11 Ф.3.A v3 (Option A): use generic nova_sched_park_until.
      * Race-free now thanks к pending_wake[] integration в nova_sched.h. */
     nova_sched_park_until(scope, slot, _nova_sleep_drv_state_is_closed, &st);
+    /* [221.1 №2060] interrupted by the cancel or the deadline of a
+     * `supervised` block this sleep is written directly in the body of. */
+    nova_sched_wait_interrupt_throw(scope, slot, _nv_wm);
 
     /* After CLOSED: st unlinked from armed_list by close_cb. Fiber safe to
      * return; coroutine stack может deallocate when fiber dies.

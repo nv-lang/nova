@@ -15908,11 +15908,32 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             if let Some(tv) = &cancel_tok_var {
                 self.line(&format!("nova_cancel_token_unbind({});", tv));
             }
+            // Registry 221.1 №2060 (D442 / D75 / D408): a CANCEL out of the
+            // body is a direct (non-`spawn`) wait of the body that its own
+            // block's `cancel:` or deadline interrupted (a channel wait, a
+            // `sleep`, a net op -- see nova_sched.h `nova_sched_wait_
+            // interrupt_throw`). It is the block's OWN outcome, the one a
+            // cancelled child hands the join below: nothing flies out for
+            // `cancel:` (Plan 49 Ф.3; D75: the scope is cancelled, the caller
+            // continues), and for `timeout:`/`deadline:` the join's gate
+            // throws the typed `TimeoutError` (D408 step 4), caught by the
+            // `on_timeout:` frame opened above when there is one. So: no
+            // re-throw -- fall through to the join. Before, the same throw
+            // left the block as `nova: unhandled Fail: scope cancelled`
+            // (exit 101). Anything else is a real error of the body and is
+            // re-thrown as before.
             self.line(&format!(
-                "nova_rethrow_scope({g}.error_msg.ptr, {g}.error_kind, \
+                "if ({g}.error_kind != NOVA_THROW_CANCEL) {{",
+                g = g
+            ));
+            self.indent += 1;
+            self.line(&format!(
+                "    nova_rethrow_scope({g}.error_msg.ptr, {g}.error_kind, \
                  {g}.error_user_payload, {g}.error_user_type_id, {g}.error_suppressed);",
                 g = g
             ));
+            self.indent -= 1;
+            self.line("}");
             self.indent -= 1;
             self.line("}");
         }

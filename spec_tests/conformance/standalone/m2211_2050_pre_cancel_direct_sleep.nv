@@ -16,44 +16,44 @@
 // the same output, a full term later. The second sleep pins that the
 // latch is not spent by the first wait, the sleep after the block that
 // the scope took its delivery back on exit.
-// EXPECT_STDOUT body entered
-// EXPECT_STDOUT first wait interrupted
-// EXPECT_STDOUT second wait interrupted
-// EXPECT_STDOUT latch released
+// [221.1 №2060] A direct wait interrupted by its block's cancel now ends the
+// body with a CANCEL throw (D442), so nothing after it in the body runs. The
+// lines this fixture used to print AFTER an interrupted wait moved out of
+// the block; the trace comparison below is what now fails if the body runs
+// past the wait.
+// EXPECT_STDOUT exact
 
 module standalone.m2211_2050_pre_cancel_direct_sleep
 
 import std.time.duration
 
-fn now_ms() -> int => Timestamp.now().unix_millis()
+fn now_ms() -> int {
+    Timestamp.now().unix_millis()
+}
 
 fn main() {
     ro tok = CancelToken.new()
     tok.cancel()
     ro t0 = now_ms()
+    mut trace = ""
     supervised(cancel: tok) {
-        println("body entered")
+        trace = "${trace}body entered\n"
         3000.to_millis().sleep()
-        ro after_first = now_ms() - t0
-        if after_first < 1500 {
-            println("first wait interrupted")
-        } else {
-            println("first wait slept ${after_first} ms")
-        }
-        3000.to_millis().sleep()
-        ro after_second = now_ms() - t0
-        if after_second < 1500 {
-            println("second wait interrupted")
-        } else {
-            println("second wait slept ${after_second} ms")
-        }
+        trace = "${trace}BODY RAN PAST THE WAIT\n"
     }
     ro t1 = now_ms()
+    ro in_block = t1 - t0
+    // The sleep after the block: the scope took its delivery back on exit.
     200.to_millis().sleep()
     ro outside = now_ms() - t1
     if outside >= 150 {
-        println("latch released")
+        trace = "${trace}latch released\n"
     } else {
-        println("latch leaked: ${outside} ms")
+        trace = "${trace}latch leaked: ${outside} ms\n"
+    }
+    if trace == "body entered\nlatch released\n" && in_block < 1500 {
+        println("exact")
+    } else {
+        println("trace:${trace}in block ${in_block} ms")
     }
 }
