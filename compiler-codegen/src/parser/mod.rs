@@ -192,6 +192,9 @@ pub struct Parser {
     /// more than one `match` per module). Drained into `Module`'s field of
     /// the same name when the module is built (`parse_module`).
     consume_match_scrutinees: std::collections::HashSet<Span>,
+    /// Registry 221.1 #2057: spans of integer tokens above `i64::MAX` (see
+    /// `Module::wide_int_spans`), recorded in `bump`.
+    wide_int_spans: std::collections::HashSet<Span>,
 }
 
 /// **Plan 138.5 / D216 V2/V3 simplification (2026-06-11):** build the
@@ -427,6 +430,7 @@ impl Parser {
             depth: 0,
             value_names: std::collections::HashSet::new(),
             consume_match_scrutinees: std::collections::HashSet::new(),
+            wide_int_spans: std::collections::HashSet::new(),
         }
     }
 
@@ -842,6 +846,7 @@ impl Parser {
             // by `parse_match`'s `KwConsume` check, drained here (the parser
             // is done with it; `Module` owns it from this point on).
             consume_match_scrutinees: std::mem::take(&mut self.consume_match_scrutinees),
+            wide_int_spans: std::mem::take(&mut self.wide_int_spans),
             prelude_missing: None,
             import_alias_refs: Default::default(),
         })
@@ -863,6 +868,13 @@ impl Parser {
 
     fn bump(&mut self) -> Token {
         let t = self.tokens[self.pos].clone();
+        // Registry 221.1 #2057: the lexer yields a NEGATIVE `Int` token only for
+        // a written value above `i64::MAX` (wrapped into `i64`); remember it.
+        if let TokenKind::Int(n) = t.kind {
+            if n < 0 {
+                self.wide_int_spans.insert(t.span);
+            }
+        }
         if self.pos + 1 < self.tokens.len() {
             self.pos += 1;
         }

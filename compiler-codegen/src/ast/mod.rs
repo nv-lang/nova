@@ -78,6 +78,14 @@ pub struct Module {
     /// in iter`'s post-loop `iter` mark_consumed, D156). Empty (`Default`)
     /// for any module with no `match consume`.
     pub consume_match_scrutinees: std::collections::HashSet<crate::diag::Span>,
+    /// Registry 221.1 #2057: spans of the integer TOKENS whose written value is
+    /// above `i64::MAX` (up to `u64::MAX`). The lexer carries such a value in
+    /// its `i64` token wrapped (`18446744073709551615` arrives as `-1`), so the
+    /// checker cannot tell the literal from `-1` by value; this set is how it
+    /// knows. Filled by the parser; a literal from this set is refused in a
+    /// signed position (`E_LIT_OUT_OF_RANGE`, D489) and keeps its unsigned
+    /// reading in an unsigned one.
+    pub wide_int_spans: std::collections::HashSet<crate::diag::Span>,
 
     /// Registry 822: «прелюд ожидался и не найден» — готовая диагностика или
     /// `None`. ПРИЗНАК, а не отказ, и это третья редакция фикса: отказ в

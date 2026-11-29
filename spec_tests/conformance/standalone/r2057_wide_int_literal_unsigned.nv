@@ -1,0 +1,32 @@
+// EXPECT_STDOUT arg: 18446744073709551615
+// EXPECT_STDOUT ret: 18446744073709551615
+// EXPECT_STDOUT elem: 18446744073709551615
+// EXPECT_STDOUT hex: 18446744073709551615
+// EXPECT_STDOUT builder: 18446744073709551615
+//
+// Registry 221.1 #2057, the positive twin of
+// spec_tests/conformance/neg/r2057_wide_int_literal_signed_neg.nv: an integer
+// literal written above `i64::MAX` in an UNSIGNED position keeps its value --
+// D489: the literal takes the position's type when its exact value is
+// representable there. The last cell is the registry's own carrier:
+// `sb.append(18446744073709551615)` counted `append(int)` as an applicable
+// overload and printed `-1`; a parameter whose type cannot hold the literal
+// does not make its overload applicable, so `append(u64)` is chosen.
+module standalone.r2057_wide_int_literal_unsigned
+
+fn takes_u64(v u64) -> () { print("arg: ${v}") }
+
+fn returns_u64() -> u64 { 18446744073709551615 }
+
+fn main() {
+    takes_u64(18446744073709551615)
+    print("ret: ${returns_u64()}")
+    ro elem []u64 = [18446744073709551615]
+    print("elem: ${elem[0]}")
+    ro hex u64 = 0xFFFFFFFFFFFFFFFF
+    print("hex: ${hex}")
+    consume sb = StringBuilder.new()
+    sb.append(18446744073709551615)
+    ro text = sb.into_str()
+    print("builder: ${text}")
+}

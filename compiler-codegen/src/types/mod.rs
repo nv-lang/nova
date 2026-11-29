@@ -4272,6 +4272,9 @@ struct TypeCheckCtx<'a> {
     file_fn_imports: HashMap<crate::diag::FileId, Vec<(Vec<String>, String)>>,
     /// #1419: alias references rewritten by `alpha_rename` (`Module::import_alias_refs`).
     import_alias_refs: HashMap<Span, crate::ast::ImportAliasRef>,
+    /// Registry 221.1 #2057: `Module::wide_int_spans` -- integer tokens written
+    /// above `i64::MAX`, carried wrapped by the lexer.
+    wide_int_spans: std::collections::HashSet<Span>,
     /// W6 (№705): канонический путь файла — вторая половина того же ответа.
     /// В `d78_dup_decl_type_cross_import` оба кандидата объявляют ОДИН И ТОТ
     /// ЖЕ модуль `neg.kind` и различаются ТОЛЬКО физическим путём (`a/` vs
@@ -5479,7 +5482,7 @@ impl<'a> TypeCheckCtx<'a> {
                 *ret = None;
             }
         }
-        TypeCheckCtx { arity, sig, synth_methods, blanket_method_names, module_const_names, types: TypeTable::new(types, colliding_type_names.clone()), const_types, assoc_const_types, coerce_pairs, generic_coerce_patterns, current_coerce_decl_span: std::cell::RefCell::new(None), sum_variant_names, variant_owners, file_local_types, file_imports, file_fn_imports, import_alias_refs: module.import_alias_refs.clone(), file_paths,
+        TypeCheckCtx { arity, sig, synth_methods, blanket_method_names, module_const_names, types: TypeTable::new(types, colliding_type_names.clone()), const_types, assoc_const_types, coerce_pairs, generic_coerce_patterns, current_coerce_decl_span: std::cell::RefCell::new(None), sum_variant_names, variant_owners, file_local_types, file_imports, file_fn_imports, import_alias_refs: module.import_alias_refs.clone(), wide_int_spans: module.wide_int_spans.clone(), file_paths,
             colliding_type_names, imported_modules,
             current_file: std::cell::Cell::new(None),
             current_fail_payload: std::cell::RefCell::new(None),
@@ -10064,6 +10067,35 @@ impl<'a> TypeCheckCtx<'a> {
             Stmt::Let(d) => {
                 self.f1_expr(&d.value, gs, scope, errors);
                 self.f4_check_value(&d.value, scope, errors);
+                // Registry 221.1 #2057 (D489): no annotation -- the binding and
+                // each element of a bare `[...]` take the default `int` (D44).
+                if d.ty.is_none() {
+                    let mut literals: Vec<(Span, i64)> = Vec::new();
+                    collect_bare_int_literals(&d.value, &mut literals);
+                    let negated = matches!(&d.value.kind, ExprKind::Unary { op: UnOp::Neg, .. });
+                    for (span, v) in literals {
+                        if !self.wide_int_spans.contains(&span) {
+                            continue;
+                        }
+                        // `-` on a token above `i64::MAX` is below `i64::MIN`.
+                        let msg = if negated {
+                            format!(
+                                "-{} < int.MIN (-9223372036854775808) -- the literal is below every signed 64-bit bound",
+                                v as u64
+                            )
+                        } else {
+                            format!(
+                                "{} > int.MAX (9223372036854775807) -- the literal is above every signed 64-bit bound; \
+                                 declare a `u64`/`uint` binding for it (`ro m u64 = {}`)",
+                                v as u64, v as u64
+                            )
+                        };
+                        errors.push(Diagnostic::new(
+                            format!("[E_LIT_OUT_OF_RANGE] {msg}. Without an annotation the literal is `int` (D44)."),
+                            span,
+                        ));
+                    }
+                }
                 // Plan 124 (D220/D221): priv field PATTERN check — recursive,
                 // covers nested destructure через sub-field types.
                 // D411 (`[M-d411-record-binding-destructuring]`): same walk
@@ -17610,14 +17642,27 @@ impl<'a> TypeCheckCtx<'a> {
             if !self.closure_arg_arity_ok(&param.ty, arg.expr()) {
                 return Some(false);
             }
-            if matches!(
-                self.assignable(arg.expr(), &param.ty, gs, &callee_gs, scope),
-                Compat::Bad { .. } | Compat::RecordLit { .. }
-            ) {
+            let compat = self.assignable(arg.expr(), &param.ty, gs, &callee_gs, scope);
+            if matches!(compat, Compat::Bad { .. } | Compat::RecordLit { .. }) {
+                return Some(false);
+            }
+            // Registry 221.1 #2057 (D489): a literal that the parameter's type
+            // cannot hold exactly does not make the overload applicable -- the
+            // permissive rule above is for typed VALUES (codegen picks their C
+            // type), not for a literal whose written number would be changed.
+            // `sb.append(18446744073709551615)` used to count `append(int)` as
+            // applicable and printed `-1`; only `append(u64)` is, and is chosen.
+            if matches!(compat, Compat::OutOfRange { .. }) && Self::is_bare_int_literal(arg.expr()) {
                 return Some(false);
             }
         }
         Some(true)
+    }
+
+    /// Registry 221.1 #2057: `42` or `-42` as a whole expression.
+    fn is_bare_int_literal(e: &Expr) -> bool {
+        matches!(&e.kind, ExprKind::IntLit(_))
+            || matches!(&e.kind, ExprKind::Unary { op: UnOp::Neg, operand } if matches!(operand.kind, ExprKind::IntLit(_)))
     }
 
     /// №309/№317 (221.1, окно p-ovl-channel, D84 mode-axis tiebreak). Checker-side
@@ -24565,6 +24610,26 @@ impl<'a> TypeCheckCtx<'a> {
         }
     }
 
+    /// Registry 221.1 #2057 (D489): the refusal for an integer token WRITTEN above
+    /// `i64::MAX` (`Module::wide_int_spans`) in a signed position. `v` is the
+    /// wrapped value the lexer carries; its `u64` reading is the written number.
+    /// `None` when the token is an ordinary literal (every range rule that
+    /// follows applies to it unchanged).
+    fn wide_int_above_signed(&self, span: Span, v: i64, name: &str) -> Option<String> {
+        if !self.wide_int_spans.contains(&span) {
+            return None;
+        }
+        let written = v as u64;
+        let max = match sized_int_bounds(name) {
+            Some((_, max)) => max,
+            None => i64::MAX as i128,
+        };
+        Some(format!(
+            "{written} > {name}.MAX ({max}) -- the literal is above every signed 64-bit bound; \
+             declare a `u64`/`uint` binding for it (`ro m u64 = {written}`)"
+        ))
+    }
+
     fn assignable_direct(
         &self,
         expr: &Expr,
@@ -24722,7 +24787,18 @@ impl<'a> TypeCheckCtx<'a> {
             }
             ExprKind::IntLit(v) => {
                 return match &exp_rt {
-                    ResolvedType::Scalar { .. } => {
+                    ResolvedType::Scalar { signed, .. } => {
+                        // Registry 221.1 #2057 (D489): a literal WRITTEN above
+                        // `i64::MAX` reaches here as the wrapped negative the
+                        // lexer made of it, so the range checks below see `-1`
+                        // and pass. A signed position cannot hold its value:
+                        // `E_LIT_OUT_OF_RANGE`, not a silent wrap. An unsigned
+                        // one reads it back as `u64` below.
+                        if *signed {
+                            if let Some(msg) = self.wide_int_above_signed(expr.span, *v, exp_rt.int_name().unwrap_or("int")) {
+                                return Compat::OutOfRange { msg };
+                            }
+                        }
                         // Plan 142 (D227 Rule 3): context-coercion целого
                         // литерала к sized-типу — hard range-check. Default
                         // `int`/`uint` (wide) → sized_int_name = None → Ok.
@@ -24749,10 +24825,20 @@ impl<'a> TypeCheckCtx<'a> {
                         Compat::Ok
                     }
                     // #1593: an integer literal in a float position only if exact.
-                    ResolvedType::Float { width } => match literal_exact::int_literal_into_float(*v as i128, *width) {
-                        Some(msg) => Compat::OutOfRange { msg },
-                        None => Compat::Ok,
-                    },
+                    // Registry 221.1 #2057: for a token written above `i64::MAX`
+                    // the exactness of the WRITTEN number is judged, not of the
+                    // wrapped negative the lexer carries.
+                    ResolvedType::Float { width } => {
+                        let written = if self.wide_int_spans.contains(&expr.span) {
+                            (*v as u64) as i128
+                        } else {
+                            *v as i128
+                        };
+                        match literal_exact::int_literal_into_float(written, *width) {
+                            Some(msg) => Compat::OutOfRange { msg },
+                            None => Compat::Ok,
+                        }
+                    }
                     _ => Compat::Bad { found: "int".to_string() },
                 };
             }
@@ -24767,8 +24853,21 @@ impl<'a> TypeCheckCtx<'a> {
                     unreachable!()
                 };
                 return match &exp_rt {
-                    ResolvedType::Scalar { .. } => {
+                    ResolvedType::Scalar { signed, .. } => {
                         let exp_direct = ResolvedType::from_type_ref(expected);
+                        // Registry 221.1 #2057 (D489): `-` on a token written above
+                        // `i64::MAX` is below `i64::MIN` -- no signed type holds it.
+                        if *signed {
+                            if self.wide_int_spans.contains(&operand.span) {
+                                let name = exp_rt.int_name().unwrap_or("int");
+                                return Compat::OutOfRange {
+                                    msg: format!(
+                                        "-{} < {name}.MIN ({}) -- the literal is below every signed 64-bit bound",
+                                        v as u64, i64::MIN
+                                    ),
+                                };
+                            }
+                        }
                         // i128 negation — без overflow даже для i64::MIN.
                         let neg = -(v as i128);
                         // D227 amend (Rule 6, fixed 2026-06-20; spec 03-syntax.md; regress
@@ -30584,6 +30683,29 @@ enum Compat {
 /// per D227 Rule 1, диапазон не проверяется; всё остальное — не int).
 /// Используется `i128`, чтобы корректно сравнить `u64::MAX` и негативные
 /// значения с границами (литерал хранится как `i64`).
+/// Registry 221.1 #2057: `(span, wrapped value)` of the integer TOKENS that
+/// directly occupy a position -- the expression itself, the operand of a
+/// leading `-`, or an item of a top-level array literal.
+fn collect_bare_int_literals(e: &Expr, out: &mut Vec<(Span, i64)>) {
+    match &e.kind {
+        ExprKind::IntLit(v) => out.push((e.span, *v)),
+        ExprKind::Unary { op: UnOp::Neg, operand } if matches!(operand.kind, ExprKind::IntLit(_)) => {
+            let ExprKind::IntLit(v) = &operand.kind else { unreachable!() };
+            out.push((operand.span, *v));
+        }
+        ExprKind::ArrayLit(elems) => {
+            for el in elems {
+                if let ArrayElem::Item(x) = el {
+                    if let ExprKind::IntLit(v) = x.kind {
+                        out.push((x.span, v));
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
 fn sized_int_bounds(name: &str) -> Option<(i128, i128)> {
     let (min, max): (i128, i128) = match name {
         "u8" => (0, u8::MAX as i128),
@@ -61508,6 +61630,7 @@ mod named_tuple_ctor_infer_tests {
             rebind_shadows: std::collections::HashMap::new(),
             consume_reuse_spans: std::collections::HashSet::new(),
             consume_match_scrutinees: std::collections::HashSet::new(),
+            wide_int_spans: Default::default(),
             prelude_missing: None,
             import_alias_refs: Default::default(),
         }
@@ -61792,6 +61915,7 @@ mod named_tuple_ctor_infer_tests {
             rebind_shadows: std::collections::HashMap::new(),
             consume_reuse_spans: std::collections::HashSet::new(),
             consume_match_scrutinees: std::collections::HashSet::new(),
+            wide_int_spans: Default::default(),
             prelude_missing: None,
             import_alias_refs: Default::default(),
         };
