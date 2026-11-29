@@ -1,0 +1,23 @@
+// EXPECT_STDOUT m=1 d=1 s=5 o=3 x=4
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Registry 221.1 #2055: the forms that DO give a bracket-less generic value
+// a type stay legal next to `E_GENERIC_CTOR_UNTYPED`
+// (neg/p2055_generic_ctor_untyped_neg.nv). D72: the annotation gives the type
+// arguments. D38: the bracket. The variant constructors: `Some(5)` from its
+// payload, `Ok(x)` under an annotation. A non-generic type needs nothing.
+module standalone.p2055_generic_ctor_typed_forms
+
+import std.collections.hash_map.{HashMap}
+import std.collections.deque.{Deque}
+
+fn main() {
+    mut m HashMap[str, int] = HashMap.new()
+    m.insert("a", 1)
+    mut d = Deque[int].new()
+    d.push_back(2)
+    ro s = Some(5)
+    ro o Result[int, str] = Ok(3)
+    ro x = 4
+    print("m=${m.len()} d=${d.len()} s=${s.unwrap()} o=${o.unwrap()} x=${x}")
+}
