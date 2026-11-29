@@ -1979,6 +1979,14 @@ pub struct CEmitter {
     /// `errdefer` cleanup is gated on a per-scope `is_error` flag set by
     /// `setjmp`-handled fail-frame.
     defer_scopes: Vec<DeferScope>,
+    /// Registry 221.1 №1916 (D63 runtime barrier): C locals holding the
+    /// `forbid` chain head saved on entry of each `forbid` block currently
+    /// being emitted (innermost last). `emit_with_leave` and
+    /// `emit_early_exit_cleanup` restore through them.
+    forbid_open: Vec<String>,
+    /// Registry 221.1 №1916: `(prologue, epilogue)` the next `emit_block_expr`
+    /// call wraps its body with -- set by `ExprKind::Forbid`, consumed once.
+    forbid_block_wrap: Option<(Vec<String>, Vec<String>, String)>,
     /// Plan 20 Ф.4: monotonic block-ID counter for stable, unique C names
     /// (`_defer_<BLKID>_<N>_active`, `_defer_cleanup_<BLKID>`, etc.).
     defer_block_counter: usize,
@@ -2624,6 +2632,11 @@ struct DeferScope {
     /// #1402: `Some` = not a defer block but an open `with` body; every exit
     /// path leaves it through `emit_with_leave` (no entries, no frames here).
     with_leave: Option<WithLeave>,
+    /// Registry 221.1 №1916 (D63 runtime barrier): `Some(prev)` = this scope is
+    /// an open `forbid` body; `prev` names the C local holding the chain head
+    /// saved on entry. Every early exit leaving the body restores the head to
+    /// it -- the same door `with_leave` uses.
+    forbid_prev: Option<String>,
     /// Unique block ID for naming.
     block_id: usize,
     /// All `defer` entries registered in this block, in textual order.
@@ -2675,6 +2688,10 @@ struct WithLeave {
     caught: Option<String>,
     app_fs: Option<(String, String)>,
     active_scope: Option<String>,
+    /// Registry 221.1 №1916 (D63 runtime barrier): the C local holding the
+    /// `forbid` chain head as it was when this `with` was entered -- a throw
+    /// or an `interrupt` landing here past an open inner `forbid` restores it.
+    forbid_prev: Option<String>,
 }
 
 /// Plan 209 Ф.1 (A4): result of `CEmitter::emit_module_multi_tu`. See that
@@ -2962,6 +2979,8 @@ impl CEmitter {
             novares_decls_seen: std::cell::RefCell::new(std::collections::HashSet::new()),
             novares_value_types: std::cell::RefCell::new(std::collections::HashMap::new()),
             defer_scopes: Vec::new(),
+            forbid_open: Vec::new(),
+            forbid_block_wrap: None,
             defer_block_counter: 0,
             auto_cleanup_types: HashSet::new(),
             auto_cleanup_generic: HashMap::new(),
@@ -3221,18 +3240,9 @@ impl CEmitter {
                 "static inline nova_unit _nova_throw_typed_{m}({ea} payload) {{\n",
                 m = mangled, ea = e_arg
             ));
-            // Registry 221.1 №2065 (D65 rule 2): the per-E slot used to be
-            // consulted FIRST, on its own, ahead of the handler stack -- so a
-            // `Fail[E]` further out ran for a value whose stack-nearest
-            // handler was a catch-all `with Fail` inside it, and the per-E
-            // slot held only the innermost `Fail[E]` while the matching one
-            // could be anywhere. The runtime's `nova_fail_lookup` walks the
-            // one chain every Fail binding installs into, so the throw goes
-            // straight to `nova_throw_typed`: it stamps the stable snapshot
-            // (Plan 173 Ф.4 #5: the arm may `interrupt` and never return),
-            // dispatches on the stack, and unwinds. The slot, its vtable and
-            // the adapter stay -- they are the fiber snapshot's and the GC's
             // record of the handler (№1986/№1987), not the dispatch path.
+            // Registry 221.1 №1916 (D63 runtime barrier).
+            out.push_str("    NOVA_FORBID_CHECK(\"Fail\");\n");
             out.push_str(&format!(
                 "    return nova_throw_typed(nova_str_from_cstr(\"<{m}>\"), (void*)payload, NOVA_TID_USER_{m});\n",
                 m = mangled));
@@ -10095,7 +10105,9 @@ static nova_int _nova_supervisor_decide_impl(void* _scope_v, nova_int _idx, cons
         // N>=3). Build-слой читает это число и прокидывает -DNOVA_MAX_EFFECT_STORAGES=N
         // во ВСЕ TU → silent-drop 33-го эффекта невозможен, snapshot = ровно N
         // указателей вместо фикс-256B, и generated/runtime TU согласованы по ABI.
-        let effect_count = (self.effect_schemas.len() + self.per_e_fail_types.len()).max(1);
+        // Registry 221.1 №1916 (D63 runtime barrier): +1 for the `forbid`
+        // chain head — it is registered as effect storage too (per-fiber).
+        let effect_count = (self.effect_schemas.len() + self.per_e_fail_types.len() + 1).max(1);
         self.out = self.out.replace(
             "/*__EFFECT_COUNT_MARKER__*/",
             &format!("/* nova-effect-count: {} */", effect_count),
@@ -13381,6 +13393,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             iframe: iframe.clone(), fframe: fframe.clone(), caught: caught_var.clone(),
             app_fs: application_fs_var.clone().zip(application_fs_prev.clone()),
             active_scope: active_scope_save.clone(),
+            forbid_prev: Some(self.forbid_open_head()),
         };
         // #1402: open for the body -- an early exit leaves it like fall-through.
         self.defer_scopes.push(DeferScope { with_leave: Some(leave.clone()), ..Default::default() });
@@ -13527,6 +13540,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // Plan 174 (D349): restore the with-entry active scope.
         if let Some(sv) = &w.active_scope {
             self.line(&format!("_nova_active_scope = {};", sv));
+        }
+        // Registry 221.1 №1916 (D63 runtime barrier): back to the chain head
+        // of this `with`'s entry -- an inner `forbid` never outlives the body.
+        if let Some(p) = &w.forbid_prev {
+            self.line(&format!("_nova_forbid_top = {};", p));
         }
     }
 
@@ -19344,6 +19362,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 storage = self.top_level_storage_inline(), ret = ret, name = name, method = mangled, params = fn_params_str
             ));
             self.indent += 1;
+            // Registry 221.1 №1916 (D63 runtime barrier): refuse a forbidden
+            // effect BEFORE the `#default_handler` lazy install below, so an
+            // ambient default cannot stand in for the refused capability.
+            self.line(&format!("NOVA_FORBID_CHECK(\"{}\");", name));
             // Plan 175 Ф.2-v2 (`#default_handler`, GENERIC — any effect may opt
             // in): if this effect has a registered default-handler factory,
             // lazily construct + install it the first time ANY op dispatches
@@ -31049,6 +31071,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // function definitions, so it must be at file scope.
         self.line(&format!("{}void _nova_register_all_effects_(void) {{", self.top_level_storage()));
         self.indent += 1;
+        // Registry 221.1 №1916 (D63 runtime barrier): the `forbid` chain head
+        // takes part in the per-fiber snapshot like a handler slot.
+        self.line("nova_register_effect_storage(nova_forbid_top_slot());");
         self.line("nova_register_effect_storage((void**)&_nova_handler_Fail);");
         // Plan 175 Ф.2-v3: "Time" registration MOVED into the generic
         // `emit_user_effect_registrations` loop below — Time is no longer a
@@ -32100,7 +32125,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             next_idx: 0,
             // Plan 173 Ф.1 (#4): fail-frame ставится всегда при наличии defer
             // (не только при path-selective, коих больше нет); поле diagnostic-only.
-            needs_failframe: false, with_leave: None,
+            needs_failframe: false, with_leave: None, forbid_prev: None,
             failframe_var,
             failframe_popped_var,
             intframe_var,
@@ -32281,6 +32306,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         for scope in scopes[floor..].iter().rev() {
             if let Some(w) = &scope.with_leave {
                 self.emit_with_leave(w);
+                self.emit_forbid_restore(scope.forbid_prev.as_deref());
+                continue;
+            }
+            // Registry 221.1 №1916 (D63): leaving an open `forbid` body.
+            if let Some(p) = &scope.forbid_prev {
+                self.emit_forbid_restore(Some(p));
                 continue;
             }
             // Early exit — run all defers (Plan 173 Ф.1 #4: plain-only).
@@ -33027,7 +33058,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 consume_policy: Some(policy),
             }],
             next_idx: 0,
-            needs_failframe: false, with_leave: None,
+            needs_failframe: false, with_leave: None, forbid_prev: None,
             failframe_var,
             failframe_popped_var,
             intframe_var,
@@ -40046,8 +40077,29 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     }
                 }
             }
-            ExprKind::Forbid { body, .. } => {
-                // forbid X { body } — in bootstrap, emit body as plain block (no runtime check)
+            ExprKind::Forbid { effects, body } => {
+                // Registry 221.1 №1916 (D63 runtime barrier): `forbid X { body }`
+                // pushes one frame per forbidden effect onto the fiber's chain
+                // and restores the head on every exit of the body. Before this
+                // the body was emitted as a plain block, and the runtime half of
+                // D63 -- the operation is caught and fails even when the
+                // compile-time check skipped the function -- was missing.
+                let prev = self.fresh_tmp();
+                let token = self.fresh_tmp();
+                let mut prologue: Vec<String> = Vec::new();
+                prologue.push(format!("char {} = 0;", token));
+                prologue.push(format!("void* {} = _nova_forbid_top;", prev));
+                for eff in effects {
+                    let Some(name) = Self::forbid_effect_name(eff) else { continue };
+                    prologue.push(format!(
+                        "_nova_forbid_top = nova_forbid_push(_nova_forbid_top, &{}, \"{}\");",
+                        token,
+                        Self::escape_c_str(&name)
+                    ));
+                }
+                let epilogue: Vec<String> = vec![format!("_nova_forbid_top = {};", prev)];
+                debug_assert!(self.forbid_block_wrap.is_none());
+                self.forbid_block_wrap = Some((prologue, epilogue, prev));
                 self.emit_block_expr(body)
             }
             ExprKind::Realtime { body, .. } => {
@@ -51320,6 +51372,14 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 None => { self.var_types.remove(&name); }
             }
         }
+        // Registry 221.1 №1916 (D63 runtime barrier): the `forbid` entry
+        // locals are declared OUTSIDE the block braces, next to `tmp` -- a
+        // `with` landing past this body (and any other exit cleanup emitted
+        // after the closing brace) restores the chain head through them.
+        let forbid_wrap = self.forbid_block_wrap.take();
+        if let Some((prologue, _, _)) = &forbid_wrap {
+            for l in prologue { self.line(l); }
+        }
         self.line(&format!("{} {};", block_ty, tmp));
         self.var_types.insert(tmp.clone(), block_ty.clone());
         // [M-freefn-named-default-arg-shift] fix: snapshot `var_types` HERE
@@ -51363,6 +51423,14 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         let saved_ref_params = self.ref_params.clone();
         self.line("{");
         self.indent += 1;
+        // Registry 221.1 №1916 (D63 runtime barrier): a `forbid` body enters
+        // its frames here and leaves them after the body's own defers ran.
+        let mut forbid_scope_pushed = false;
+        if let Some((_, _, prev)) = &forbid_wrap {
+            self.forbid_open.push(prev.clone());
+            self.defer_scopes.push(DeferScope { forbid_prev: Some(prev.clone()), ..Default::default() });
+            forbid_scope_pushed = true;
+        }
         if block.is_unsafe { self.unsafe_depth += 1; }
         let block_id = self.enter_defer_scope(block, false);
         for stmt in &block.stmts {
@@ -51394,12 +51462,48 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             Self::emit_zero_assign(self, &tmp, &bty);
         }
         self.leave_defer_scope(block_id);
+        if let Some((_, epilogue, prev)) = &forbid_wrap {
+            for l in epilogue { self.line(l); }
+            let popped = self.forbid_open.pop();
+            debug_assert_eq!(popped.as_deref(), Some(prev.as_str()));
+            if forbid_scope_pushed {
+                let sc = self.defer_scopes.pop();
+                debug_assert!(sc.map_or(false, |sc| sc.forbid_prev.is_some()));
+            }
+        }
         if block.is_unsafe { self.unsafe_depth -= 1; }
         self.indent -= 1;
         self.line("}");
         self.var_types = saved_var_types;
         self.ref_params = saved_ref_params;
         Ok(tmp)
+    }
+
+    /// Registry 221.1 №1916 (D63 runtime barrier): the name a `forbid` list
+    /// entry contributes to the runtime chain -- the effect's last path
+    /// segment (`std.io.Blocking` -> `Blocking`), what every dispatcher's
+    /// `NOVA_FORBID_CHECK` compares against. `Fail[E]` contributes `Fail`,
+    /// the same head-only reading `CapabilityCtx` gives the list.
+    fn forbid_effect_name(eff: &TypeRef) -> Option<String> {
+        match eff {
+            TypeRef::Named { path, .. } => path.last().map(|s| s.to_string()),
+            _ => None,
+        }
+    }
+
+    /// Registry 221.1 №1916 (D63 runtime barrier): the C local holding the
+    /// `forbid` chain head as it is NOW (innermost open block's `prev`, or
+    /// `NULL` when none is open).
+    fn forbid_open_head(&self) -> String {
+        self.forbid_open.last().cloned().unwrap_or_else(|| "NULL".to_string())
+    }
+
+    /// Registry 221.1 №1916 (D63 runtime barrier): restore the chain head on
+    /// a local exit out of a `forbid` body (`None` -- nothing open).
+    fn emit_forbid_restore(&mut self, prev: Option<&str>) {
+        if let Some(p) = prev {
+            self.line(&format!("_nova_forbid_top = {};", p));
+        }
     }
 
     /// Plan 173.1 Ф.1 [M-codegen-let-locals-overlay-supervised]: extract the

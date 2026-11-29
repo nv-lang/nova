@@ -1,0 +1,39 @@
+// EXPECT_COMPILE_ERROR cannot install handler for `Counter` inside `forbid Counter` block (D63)
+//
+// Registry 221.1 №1916 (K1, P1): D63 compile-time half -- a call THROUGH A VALUE
+// inside a `forbid` block. D63: a handler for a forbidden effect cannot be installed inside the block.
+// The value's static type states the effect; before the fix only a direct
+// named call was checked.
+
+module neg.r1916_forbid_handler_install_neg
+
+type Counter effect {
+    fn next() -> int
+}
+
+fn tick() Counter -> int =>
+    Counter.next()
+
+type Lamp { on bool }
+
+fn Lamp @emit() Io -> () {
+    println("emit")
+}
+
+type Ticker protocol {
+    @tk() Counter -> int
+}
+
+#impl(Ticker)
+fn Lamp @tk() Counter -> int =>
+    Counter.next()
+
+fn via[T Ticker](v T) -> int => v.tk()
+
+fn sandbox() -> int {
+    forbid Counter {
+        with Counter = effect Counter { next() -> int => 7 } {
+            ro _ = tick()
+        }
+    }
+}
