@@ -1,0 +1,37 @@
+// EXPECT_COMPILE_ERROR forbidden by enclosing `forbid Counter` block (D63)
+//
+// Registry 221.1 №1916 (K1, P1): D63 compile-time half -- a call THROUGH A VALUE
+// inside a `forbid` block. A protocol method on a protocol-typed parameter: the protocol declaration carries the effect.
+// The value's static type states the effect; before the fix only a direct
+// named call was checked.
+
+module neg.r1916_forbid_protocol_neg
+
+type Counter effect {
+    fn next() -> int
+}
+
+fn tick() Counter -> int =>
+    Counter.next()
+
+type Lamp { on bool }
+
+fn Lamp @emit() Io -> () {
+    println("emit")
+}
+
+type Ticker protocol {
+    @tk() Counter -> int
+}
+
+#impl(Ticker)
+fn Lamp @tk() Counter -> int =>
+    Counter.next()
+
+fn via[T Ticker](v T) -> int => v.tk()
+
+fn sandbox(p Ticker) -> int {
+    forbid Counter {
+        p.tk()
+    }
+}

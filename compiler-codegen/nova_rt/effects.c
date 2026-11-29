@@ -461,6 +461,7 @@ __thread NovaTestFrame*      _nova_test_frame    = NULL;
 __thread NovaVtable_Fail*     _nova_handler_Fail_tls     = NULL;
 __thread NovaVtable_Fail_any* _nova_handler_Fail_any_tls = NULL;  /* Plan 61 Ф.2 */
 __thread NovaVtable_Time*     _nova_handler_Time_tls     = NULL;
+__thread void*               _nova_forbid_top_tls       = NULL;  /* D63 runtime barrier */
 __thread NovaFiberQueue*     _nova_active_scope_tls  = NULL;
 __thread int                 _nova_active_slot_tls   = -1;
 __thread void (*_nova_park_unlock_fn)(void*)  = NULL;
@@ -642,4 +643,72 @@ void nova_p431b_fiber_repro(void) {
     _nova_fail_top = NULL;
     nova_throw_cancel(nova_str_from_cstr(
         "p431b fiber repro: late cancel, no handler left"));
+}
+
+/* ──────────────────────────────────────────────────────────────────
+ * D63 runtime barrier: `forbid X { body }` (registry 221.1 №1916).
+ * See the doc block next to `NovaForbidFrame` in effects.h.
+ * ────────────────────────────────────────────────────────────────── */
+
+/* Stack-growth direction, measured once: the address of a local of THIS
+ * function (always a real callee frame) against the caller-provided
+ * address. `-2` = not yet measured. */
+static NOVA_NOINLINE int nova_stack_grows_down_probe(const void* outer) {
+    char inner;
+    return (uintptr_t)&inner < (uintptr_t)outer;
+}
+
+static int nova_stack_grows_down(void) {
+    static int cached = -2;
+    int v = cached;
+    if (v == -2) {
+        char here;
+        v = nova_stack_grows_down_probe((const void*)&here) ? 1 : 0;
+        cached = v;
+    }
+    return v;
+}
+
+void* nova_forbid_push(void* head, const void* where, const char* name) {
+    NovaForbidFrame* f = (NovaForbidFrame*)nova_alloc(sizeof(NovaForbidFrame));
+    if (!f) {
+        fprintf(stderr, "nova: out of memory entering a `forbid` block\n");
+        abort();
+    }
+    f->parent = (NovaForbidFrame*)head;
+    f->where = where;
+    f->name = name;
+    return (void*)f;
+}
+
+int nova_forbid_blocked(const char* effect_name) {
+    /* This function's own frame is deeper than every frame of its caller,
+     * whatever the optimizer did to the caller: a frame is dead exactly when
+     * its entry function has returned (non-local exit). Frames are chained
+     * innermost-first, so the dead ones form a prefix. */
+    char here;
+    const uintptr_t probe = (uintptr_t)&here;
+    const int down = nova_stack_grows_down();
+    NovaForbidFrame* top = _nova_forbid_top;
+    while (top) {
+        const uintptr_t w = (uintptr_t)top->where;
+        const int dead = down ? (w < probe) : (w > probe);
+        if (!dead) break;
+        top = top->parent;
+    }
+    _nova_forbid_top = top;
+    for (NovaForbidFrame* f = top; f; f = f->parent) {
+        if (strcmp(f->name, effect_name) == 0) return 1;
+        /* The checker treats `forbid Fail[E]` as forbidding `Fail` as a whole
+         * (the effect list keeps the head segment only); the barrier is
+         * as coarse, so the two levels never disagree. */
+        if (strcmp(f->name, "Fail") == 0 && strncmp(effect_name, "Fail", 4) == 0) return 1;
+    }
+    return 0;
+}
+
+void nova_forbid_fail(const char* effect_name) {
+    char buf[160];
+    snprintf(buf, sizeof(buf), "effect %s is forbidden in current scope (D63 `forbid`)", effect_name);
+    nv_panic(nova_str_from_cstr(buf));
 }

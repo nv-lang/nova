@@ -1125,6 +1125,13 @@ static void _worker_main(void* arg) {
      * the WRONG Application handler). Registering Time ONLY via the one
      * generic function below, on BOTH main and worker threads, keeps the
      * index assignment single-sourced and consistent everywhere. */
+    /* Registry 221.1 №1916 (D63 runtime barrier): the `forbid` chain head
+     * is the FIRST storage `_nova_register_all_effects_` registers on the
+     * main thread, so it must be the first one here too -- the snapshot is
+     * indexed by registration order, and a worker that put it anywhere
+     * else restored some handler's vtable into the chain head (SIGSEGV in
+     * `nova_forbid_blocked`, caught by scope_multierror_test). */
+    nova_register_effect_storage(nova_forbid_top_slot());
     nova_register_effect_storage((void**)&_nova_handler_Fail);
     /* User-defined effects (and now Time) registered via function pointer
      * set by generated code in nova_fn_main.

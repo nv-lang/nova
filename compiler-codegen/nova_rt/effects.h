@@ -1694,6 +1694,68 @@ static inline void nv_exit(nova_int code, nova_str msg) {
  *   _nova_handler_Counter->next(_nova_ctx_Counter)
  */
 
+/* ──────────────────────────────────────────────────────────────────
+ * D63 runtime barrier: `forbid X { body }`.
+ *
+ * Registry 221.1 №1916. D63 promises TWO levels for `forbid`: a compile-time
+ * check of the direct effects of every call in the body, AND a runtime
+ * fail at the operation itself "even if the function was skipped by the
+ * compile-time check". Before this block the second level did not exist:
+ * codegen emitted the body as a plain block, so a call through a fn value,
+ * a closure, a method on a value -- anything the syntactic checker cannot
+ * see -- ran the forbidden effect unhindered.
+ *
+ * Representation: an immutable chain of frames, one node per (block, effect).
+ * The chain's head lives in a thread-local slot that is REGISTERED AS EFFECT
+ * STORAGE (`nova_register_effect_storage`), so it takes part in the per-fiber
+ * snapshot for free: a fiber that suspends inside a `forbid` and resumes on
+ * another worker still carries it, and a fiber spawned inside a `forbid`
+ * inherits it (the node is immutable heap, the parent leaving its block does
+ * not mutate what the child holds).
+ *
+ * Every effect dispatcher runs NOVA_FORBID_CHECK("E") before anything else --
+ * in particular BEFORE the `#default_handler` lazy install, so a forbidden
+ * effect with an ambient default is still refused. The check first drops the
+ * frames that a non-local exit (a throw caught by an ancestor) has left
+ * behind: liveness is judged by STACK DEPTH inside `nova_forbid_blocked`
+ * (effects.c, never inlined -- its own frame is always deeper than any
+ * frame of the caller), never in the dispatcher's own frame, which an
+ * optimizer may merge with the frame that holds the token. Codegen restores
+ * the head explicitly on every local exit (fall-through, `return`/`break`/
+ * `continue`, a `with` landing), the prune here only covers the rest.
+ * ────────────────────────────────────────────────────────────────── */
+typedef struct NovaForbidFrame {
+    struct NovaForbidFrame* parent;  /* head of the chain when this frame was entered */
+    const void*             where;   /* a local of the C function that entered the block: depth marker */
+    const char*             name;    /* forbidden effect, last path segment */
+} NovaForbidFrame;
+
+#ifdef _MSC_VER
+extern __declspec(thread) void* _nova_forbid_top_tls;
+#else
+extern __thread void* _nova_forbid_top_tls;
+#endif
+/* Registry 221.1 №1986: same re-read rule as `_nova_handler_Fail`. */
+static inline NOVA_NOINLINE void** nova_forbid_top_slot(void) {
+    NOVA_SLOT_BARRIER();
+    return &_nova_forbid_top_tls;
+}
+#define _nova_forbid_top (*(NovaForbidFrame**)nova_forbid_top_slot())
+
+/* Enter: push one frame per forbidden effect onto `head`; returns the new head. */
+void* nova_forbid_push(void* head, const void* where, const char* name);
+/* 1 when `effect_name` (a bare `Fail` also covers every `Fail[E]`) is forbidden
+ * in the current chain. Prunes frames left behind by a non-local exit first. */
+int nova_forbid_blocked(const char* effect_name);
+/* D63: panic "effect X is forbidden in current scope". Never returns. */
+void nova_forbid_fail(const char* effect_name);
+
+#define NOVA_FORBID_CHECK(effect_name) do { \
+    if (_nova_forbid_top != NULL && nova_forbid_blocked((effect_name))) { \
+        nova_forbid_fail(effect_name); \
+    } \
+} while (0)
+
 /* ---- Built-in `Fail` effect (D25 / D62 / D65) ----
  *
  * `throw expr` desugars to `Fail.fail(expr)`. Same dispatch path as any
@@ -1763,6 +1825,7 @@ static inline NOVA_NOINLINE NovaVtable_Fail** nova_handler_Fail_slot(void) {
  * `throw err`, он dispatch'ится на outer handler (D65 правило 3).
  * Восстанавливаем после return. */
 static inline nova_unit Nova_Fail_fail(nova_str msg) {
+    NOVA_FORBID_CHECK("Fail");   /* D63 runtime barrier: `forbid Fail[E] { .. }` */
     /* Ф.4 #5: capture BEFORE dispatch — a handler that `interrupt`s never
      * returns to the `nova_throw(msg)` fallback below, so the stable snapshot
      * must be stamped here for the interrupt-unwound cleanup to recover it. */
@@ -1921,6 +1984,7 @@ static inline nova_unit nova_throw_typed_ex(nova_str msg_repr,
 static inline nova_unit nova_throw_typed(nova_str msg_repr,
                                           void* payload,
                                           NovaTypeId tid) {
+    NOVA_FORBID_CHECK("Fail");   /* D63 runtime barrier */
     return nova_throw_typed_ex(msg_repr, payload, tid, NULL);
 }
 
@@ -2238,6 +2302,7 @@ static inline void nova_effect_snapshot_restore(const NovaEffectSnapshot* snap) 
         *_nova_effect_registry.slots[i] = snap->values[i];
     }
 }
+
 
 /* `Nova_Mem_alloc_count`/`_free_count`/`_live`/`_reset` REMOVED (D76 amend,
  * [M-mem-effect-demote-to-namespace], 2026-08-01): `Mem` is no longer an
