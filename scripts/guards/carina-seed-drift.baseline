@@ -42,7 +42,7 @@ novac/src/emit_c/emit_interp.nv # task 137
 novac/src/emit_c/emit_requires.nv # task 137
 novac/src/emit_c/emit_spawn.nv # task 140 (initial drift at carina-v0.2.1)
 novac/src/emit_c/shell.nv # task 140 (initial drift at carina-v0.2.1)
-novac/src/emit_c/shell.tpl.c # task 274 (D75/D442: regenerate the shell with CancelToken interop; seed re-pins at the next Carina release)
+novac/src/emit_c/shell.tpl.c # task 274 (D75/D442: regenerate the shell with CancelToken interop; registry 2049: shell re-pin after the json numbers change; seed re-pins at the next Carina release)
 novac/src/lex/lex.nv # task 140 (initial drift at carina-v0.2.1)
 novac/src/lex/lex_test.nv # task 137
 novac/src/lex/spelling.nv # task 140 (initial drift at carina-v0.2.1)
@@ -162,4 +162,7 @@ novac/src/check/consume_spawn.nv # task 274 (E12 wave: the consume_flow.nv split
 novac/src/pipeline/handed_free_test.nv # task 274 (registry 2044: the task #14 handed-body carrier outlived its wave -- `()` is legal since E12 UnitLit; carrier `ro u = 1 +`; seed re-pins at the next Carina release)
 std/src/encoding/json.nv # task 274 (registry 2049: single-pass escape + one shared StringBuilder in to_str, 27.9x on a 229 MB payload, byte-identical output; seed re-pins at the next Carina release)
 std/src/encoding/json_test.nv # task 274 (registry 2049: boundary tests for the serializer rewrite; seed re-pins at the next Carina release)
+std/src/runtime/fmt_buf/core.nv # task 274 (registry 2049: zero-alloc u64 rendering -- u64_fmt over the shared _fmt_mag digit loop; seed re-pins at the next Carina release)
+std/src/runtime/string_builder.nv # task 274 (registry 2049: zero-alloc StringBuilder.append(u64), U64_FMT_CAP=20; seed re-pins at the next Carina release)
+std/src/runtime/string_builder_test.nv # task 274 (registry 2049: boundary tests for append(u64) -- 0, u64-MAX, the overload chain; seed re-pins at the next Carina release)
 novac/src/check/consume_paths.nv # task 274 (registry 1089: the loop statement joins the forever-loop flow -- no head, body at slot 1; seed re-pins at the next Carina release)
