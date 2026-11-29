@@ -14,8 +14,36 @@
 //     (При Level-3 5000ms 30ms сна overrun бы НЕ дал — false-positive исключён.)
 //   - Без Application-хендлера порог = Level 3 (5000ms); тот же 30ms-cleanup
 //     → overrun=false. Cleanup в ОБОИХ случаях ДОБЕГАЕТ (D192-ретракт).
+//
+// Timing instrument (registry 221.1 №2026): the fixture prints the moments
+// it measures, on every run, so a failure under load leaves numbers in the
+// log. Three `T-TIMING` lines per test, absolute monotonic nanoseconds:
+//   scope-in   -- the test block, right before the `with` block;
+//   cleanup    -- inside `Res6.@cleanup`: entry, the park (the call of
+//                 `sleep`), the wake (its return), the exit;
+//   event      -- inside `on_resource_exit`: `duration_ms` and `overrun` as
+//                 the runtime handed them to the handler.
+// The event's `duration_ms` is measured by the runtime (`uv_hrtime` around
+// the cleanup call, truncated to whole milliseconds); the `T-TIMING` stamps
+// are the fixture's own `Monotonic.now()` reads (D124). Which of the two
+// went short is what separates an early timer wake from a short measurement.
+//
+// The carrier. A plain print does not reach the log of the merged
+// conformance CU: on a non-zero exit `nova test` keeps for its one-line
+// verdict only the last lines that START with `FAIL:` or `panic: `
+// (test_runner.rs, the `is_real_failure_line` filter), and `assert` takes a
+// message that is a string LITERAL only. So the anomaly is reported by
+// `panic` with the numbers in its text: the harness prints
+// `  FAIL: <test> — <text>`, which is a line the filter keeps. The `if` is
+// the exact negation of the two asserts below it; the asserts stay, and
+// with the `if` removed they redden on their own (checked both ways).
 
 module spec_tests.conformance
+
+import std.time.duration
+
+// Absolute monotonic nanoseconds, for the T-TIMING lines.
+fn t_now() Time -> i64 => Monotonic.now().nanos()
 type Res6 {
     ro id int
 }
@@ -24,13 +52,21 @@ fn Res6.new(id int) -> Res6 => { id }
 // Cleanup спит 30ms — при пороге 1ms (Level 2) это превышение,
 // при пороге 5000ms (Level 3) — нет. Time — ambient (D62).
 fn Res6 consume @cleanup(_outcome ScopeOutcome) -> () {
+    ro t_in = t_now()
+    ro t_park = t_now()
     30.to_millis().sleep()
+    ro t_wake = t_now()
+    ro t_out = t_now()
+    println("T-TIMING t3_8 cleanup in=${t_in} park=${t_park} wake=${t_wake} out=${t_out}")
     return ()
 }
 
 test "Plan 110.4.6.a + 173 Ф.5.2: Application Level-2 порог доходит до watchdog (overrun=true)" {
     mut observed_overrun = false
     mut observed_duration = -1
+    ro t_scope_in = t_now()
+    mut t_evt = t_now()
+    println("T-TIMING t3_8 l2 scope-in=${t_scope_in}")
     with Application = effect Application {
         register_finalizer(_f) -> () {
             return ()
@@ -44,6 +80,8 @@ test "Plan 110.4.6.a + 173 Ф.5.2: Application Level-2 порог доходит
             on_resource_exit(_label, _outcome, duration_ms, overrun) -> () {
                 observed_duration = duration_ms
                 observed_overrun = overrun
+                t_evt = t_now()
+                println("T-TIMING t3_8 l2 event dur_ms=${duration_ms} overrun=${overrun} at=${t_evt}")
                 return ()
             }
         } {
@@ -54,6 +92,9 @@ test "Plan 110.4.6.a + 173 Ф.5.2: Application Level-2 порог доходит
     }
     // Cleanup ДОБЕЖАЛ (сон 30ms завершился — duration это отражает),
     // порог 1ms из Application (Level 2) превышен → overrun.
+    if observed_duration < 20 || observed_overrun != true {
+        panic("T-TIMING t3_8 l2 dur_ms=${observed_duration} overrun=${observed_overrun} scope_in_to_event_ms=${(t_evt - t_scope_in) / 1000000}")
+    }
     assert(observed_duration >= 20)
     assert(observed_overrun == true)
 }
@@ -61,11 +102,16 @@ test "Plan 110.4.6.a + 173 Ф.5.2: Application Level-2 порог доходит
 test "Plan 110.4.6.a: no Application handler → Level 3 fallback 5000ms (overrun=false)" {
     mut observed_overrun = true
     mut observed_duration = -1
+    ro t_scope_in = t_now()
+    mut t_evt = t_now()
+    println("T-TIMING t3_8 l3 scope-in=${t_scope_in}")
     with ResourceTrace = effect ResourceTrace {
         on_resource_enter(_label) -> () { return () }
         on_resource_exit(_label, _outcome, duration_ms, overrun) -> () {
             observed_duration = duration_ms
             observed_overrun = overrun
+            t_evt = t_now()
+            println("T-TIMING t3_8 l3 event dur_ms=${duration_ms} overrun=${overrun} at=${t_evt}")
             return ()
         }
     } {
@@ -74,6 +120,9 @@ test "Plan 110.4.6.a: no Application handler → Level 3 fallback 5000ms (overru
         }
     }
     // Тот же 30ms-cleanup при Level-3 пороге 5000ms — НЕ превышение.
+    if observed_duration < 20 || observed_overrun != false {
+        panic("T-TIMING t3_8 l3 dur_ms=${observed_duration} overrun=${observed_overrun} scope_in_to_event_ms=${(t_evt - t_scope_in) / 1000000}")
+    }
     assert(observed_duration >= 20)
     assert(observed_overrun == false)
 }
