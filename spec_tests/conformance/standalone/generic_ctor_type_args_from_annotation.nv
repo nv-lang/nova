@@ -1,0 +1,41 @@
+// EXPECT_STDOUT 1 1 1 1 1
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// A static generic constructor called WITHOUT a type bracket
+// (`HashMap.new()`, not `HashMap[str, int].new()`) takes its type arguments
+// from the expected type spelled next to it: the annotation of the `let`
+// binding. This is the form D72 shows as legal
+// (`ro m HashMap[User, str] = HashMap.new()`).
+//
+// Before the fix the call got NO type at all: the checker treated the binding
+// as compatible with anything (`Compat::Unknown`), codegen emitted the erased
+// `Nova_HashMap`, and every collection below stayed empty (`len()` 0) while
+// accepting a value of any type.
+//
+// Carriers: HashMap / IndexMap (two type args, return spelled `HashMap[K, V]`)
+// and Vec / Set (one type arg, `Self` return). For the `Self` carriers the
+// fixture also pins the two false errors the bare call used to raise: E7301
+// against its own annotation and E_UNSAFE_CALL_REQUIRES_WRAP. The last number
+// comes from a call that takes `HashMap[str, int]` — a slot the erased map
+// used to enter silently.
+
+module standalone.generic_ctor_type_args_from_annotation
+
+import std.collections.hash_map.{HashMap}
+import std.collections.index_map.{IndexMap}
+import std.collections.set.{Set}
+import std.collections.vec.{Vec}
+
+fn len_of(m HashMap[str, int]) -> int => m.len()
+
+fn main() {
+    mut m HashMap[str, int] = HashMap.new()
+    m.insert("a", 7)
+    mut im IndexMap[str, int] = IndexMap.new()
+    im.insert("b", 8)
+    mut v Vec[int] = Vec.new()
+    v.push(9)
+    mut st Set[str] = Set.new()
+    st.insert("k")
+    print("${m.len()} ${im.len()} ${v.len()} ${st.len()} ${len_of(m)}")
+}
