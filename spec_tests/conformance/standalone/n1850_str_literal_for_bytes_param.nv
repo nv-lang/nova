@@ -1,0 +1,40 @@
+// №1850 (registry 221.1): a `str` literal passed for a `[]u8` parameter passed
+// the type checker and was then rejected by the C compiler -- `passing
+// 'const nova_str' to parameter of incompatible type 'Nova_Vec____nova_byte *'`.
+//
+// The checker accepts the pair through the declared view
+// `#coerce str @bytes() -> ro []u8` (D429), so the call is legal Nova. The
+// call-argument path of `emit_call` (compiler-codegen/src/codegen/emit_c.rs)
+// emitted the literal as its `nova_str` value and never spliced the view; the
+// let/const/return positions already did, and so did a call to a function of
+// the SAME unit. The carrier is a call to an IMPORTED function:
+// `env_bytes("RAW")` (std/src/os, carried by
+// std/src/os/n1850_probe/env_bytes_str_literal_test.nv).
+//
+// Fix: a bare `str` literal in a position where every same-arity overload
+// declares a bytes slice is lowered to the same zero-copy view as `.bytes()`.
+//
+// Both overloads of the name are exercised, against the mock OS, and the bytes
+// the callee received are printed.
+//
+// EXPECT_STDOUT get=4:115 set=2:255
+
+module standalone.n1850_str_literal_for_bytes_param
+
+import std.os.{env, env_bytes, mock_os, MockOs, Os}
+
+fn main() Io -> () {
+    mut st = MockOs.new()
+    with Os = mock_os(st) {
+        match env("RAW", "seed") { Ok(()) => assert(true), Err(_) => assert(false) }
+        ro got_len = match env_bytes("RAW") { Some(b) => b.len(), None => 0 - 1 }
+        ro got_first = match env_bytes("RAW") { Some(b) => b[0] as int, None => 0 - 1 }
+        mut raw []u8 = []u8.new()
+        raw.push(0xFF as u8)
+        raw.push(0xFE as u8)
+        ro _ = env_bytes("B", raw)
+        ro set_len = match env_bytes("B") { Some(b) => b.len(), None => 0 - 1 }
+        ro set_first = match env_bytes("B") { Some(b) => b[0] as int, None => 0 - 1 }
+        println("get=${got_len}:${got_first} set=${set_len}:${set_first}")
+    }
+}
