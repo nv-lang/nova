@@ -82,6 +82,24 @@ fn main() {
     }
 }
 
+/// The Registry-2093 door (the silent-handle class, No575/No578): the Carina
+/// build path does not implement strict effects (plan 274.17), so asking for
+/// the mode must be refused BY NAME instead of being parsed and dropped. The
+/// RAW arguments are judged, not the parsed command: the parse in `dispatch`
+/// slices from the subcommand, so a flag standing BEFORE `build` never
+/// reaches clap at all, and one standing after it lands in a field the build
+/// call never reads -- both positions were silent. Called only on the Carina
+/// build path; every delegated command (check/test/... and every non-Windows
+/// host) keeps the flag: the Oracle paths implement it.
+fn refuse_strict_effects_on_carina_build(raw: &[std::ffi::OsString]) -> Result<()> {
+    if raw.iter().any(|arg| arg == "--strict-effects") {
+        return Err(anyhow!(
+            "--strict-effects is not supported by the Carina build path (plan 274.17)"
+        ));
+    }
+    Ok(())
+}
+
 fn dispatch() -> Result<i32> {
     let raw: Vec<_> = std::env::args_os().skip(1).collect();
     let command_index = selected_command(&raw);
@@ -94,6 +112,9 @@ fn dispatch() -> Result<i32> {
     {
         return delegate(&raw);
     }
+    // Registry 2093: refuse the mode the Carina build does not implement, in
+    // either flag position, before any parsing drops it (the door's doc).
+    refuse_strict_effects_on_carina_build(&raw)?;
     let parsed = Cli::try_parse_from(
         std::iter::once("nova".into()).chain(raw[command_index.unwrap()..].iter().cloned()),
     )?;
@@ -225,5 +246,49 @@ mod tests {
             None
         );
         assert_eq!(selected_command(&args(&["--version"])), None);
+    }
+}
+
+#[cfg(test)]
+mod strict_effects_refusal_tests {
+    use super::refuse_strict_effects_on_carina_build;
+    use std::ffi::OsString;
+
+    fn args(list: &[&str]) -> Vec<OsString> {
+        list.iter().map(OsString::from).collect()
+    }
+
+    /// Registry 2093, position 1: the flag AFTER `build` was parsed into a
+    /// field the build call never read -- silent acceptance.
+    #[test]
+    fn flag_after_build_is_refused_by_name() {
+        let raw = args(&["build", "hello.nv", "--strict-effects"]);
+        let err = refuse_strict_effects_on_carina_build(&raw).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("--strict-effects is not supported by the Carina build path"),
+            "the refusal must name the flag and the path: {err}"
+        );
+    }
+
+    /// Registry 2093, position 2: the flag BEFORE `build` was dropped by the
+    /// argument slice before clap ever saw it -- silent acceptance too.
+    #[test]
+    fn flag_before_build_is_refused_by_name() {
+        let raw = args(&["--strict-effects", "build", "hello.nv"]);
+        let err = refuse_strict_effects_on_carina_build(&raw).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("--strict-effects is not supported by the Carina build path"),
+            "the refusal must name the flag and the path: {err}"
+        );
+    }
+
+    /// The control: a build WITHOUT the flag passes this door untouched --
+    /// the refusal is the flag's, not the path's.
+    #[test]
+    fn plain_build_passes_the_door() {
+        let raw = args(&["build", "hello.nv", "-o", "hello.exe"]);
+        assert!(refuse_strict_effects_on_carina_build(&raw).is_ok());
     }
 }
