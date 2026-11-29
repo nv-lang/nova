@@ -241,7 +241,7 @@ fn Checker mut @type_generic_variant_call(e Node, kids []Node, v VariantRow, arg
     // emit_applied_sum.nv): novac emits none of its own, so an instance the
     // shell does not carry is refused by its name here, never printed as a
     // type nothing declares (`Ok("x")` for a `Result[str, int]`).
-    if td.name == RESULT_SUM && !@ctx.interop.has_body(c_struct(@ctx, inst)) {
+    if td.name == RESULT_SUM && !@ctx.c_name_body_defined(c_struct(@ctx, inst)) {
         ro inst_c = c_struct(@ctx, inst)
         @report_first_leaf_of(kids, no_shell_instance_msg(RESULT_SUM, "`${inst_c}`", RESULT_ARRIVES))
         return

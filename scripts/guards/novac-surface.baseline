@@ -1317,8 +1317,17 @@ resolve 27
 #   (check/strings.nv). Без экспорта каждый потребитель дублировал бы алфавит
 #   D467, и расхождение ловилось бы поздно, в эмиссии.
 #
+#   2026-11-29 (the C-name door wave, K3 addition of 2026-11-29), sem 408 -> 412: four names of
+#   the ONE door that another module reads. `c_name_body_defined` -- the struct-body occupancy
+#   (D381's question), asked by check and emit_c where `interop.has_body` stood at six sites;
+#   `c_instance_maker` -- the maker of a generic sum instance's variant, asked by emit_c/
+#   emit_applied_sum.nv, where the name was formed in the emitter; `c_shell_display` -- a runtime
+#   display entry, asked by emit_c/emit_interp.nv, where the shell's namespace was a literal;
+#   `InteropTable @carries` -- carried-or-not, a stub included: the door's fixed-table question
+#   (`@has` answers the other one, callable-or-not). The keys, the roles and the assignment
+#   itself (`c_name`) are the module's own and are not exported.
 # D455: the checker and emitter share the shell Outcome ABI predicate.
-sem 408
+sem 412
 source 7
 # tree 19 -> 21 (2026-08-20): `Node @is_ident` and `Node @ident_str`.
 # Предложение владельца: двухчастный тест «это лист И это идентификатор» стоял в

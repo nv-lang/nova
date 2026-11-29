@@ -30,6 +30,7 @@ import ../types.{TyId, is_ty}
 import ../builtins.{OPTION_SOME_VARIANT}
 import ../sem.{VariantRow, raw_vrow, c_shell_tag, c_maker, c_struct, is_shell_applied_sum}
 import ../sem.{c_type, call_arg_at, is_shell_outcome}
+import ../sem.{c_instance_maker}
 
 /// The C condition "the scrutinee `scr` (a local of the applied sum `scr_ty`)
 /// holds the variant `vrow`" -- for a sum `is_shell_applied_sum` admitted.
@@ -67,7 +68,7 @@ fn Emitter @applied_sum_tag_after(scr_ty TyId, vrow VariantRow) -> str {
 fn Emitter @variant_maker(v VariantRow, inst TyId) -> str {
     if is_ty(inst) && is_shell_applied_sum(@ctx, inst) &&
        !@is_option_inst(inst) && !is_shell_outcome(@ctx, inst) {
-        return "nova_make_${c_struct(@ctx, inst)}_${@ctx.variant_rows[raw_vrow(v)].name}"
+        return c_instance_maker(@ctx, inst, v)
     }
     c_maker(@ctx, v)
 }

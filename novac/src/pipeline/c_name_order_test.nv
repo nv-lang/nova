@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Role: the C-name door's ORDER proof at the program level (K3, owner's
+//   addition of 2026-11-29): one program handed to the pipeline with its units
+//   in three different orders compiles to the SAME C, byte for byte. A name
+//   belongs to the entity (its declaration, its owner, its substitution), not
+//   to the unit that happened to be listed first.
+// Used by: check-novac-module-tests (the pipeline directory is one unit with
+//   its test peers); check-novac-c-name-door.sh names this file as the proof
+//   that the units' order on input reaches no C name.
+
+module novac.pipeline
+
+import ../tree.{Node}
+import ../sem.{InteropTable, EmbedTable}
+
+/// A program of three modules and no string literal: a record and its maker
+/// in `prog.a`, a record over it in `prog.b`, and the entry using both; the
+/// files lie under one root, as `novac emit` finds them. The
+/// types cross two module borders, so every C name in the emission is the
+/// door's answer for a declaration of ANOTHER unit -- where an order-dependent
+/// name would show.
+fn door_program_texts() -> ([]str, []str) {
+    ro a = "module prog.a\nexport type Point { x int, y int }\nexport fn make(v int) -> Point { Point { x: v, y: v } }\n"
+    ro b = "module prog.b\nimport ../a.{Point, make}\nexport type Line { p Point, q Point }\nexport fn width(l Line) -> int { l.q.x - l.p.x }\n"
+    ro m = "module prog.main\nimport ./a.{make}\nimport ./b.{Line, width}\nfn main() { ro l = Line { p: make(1), q: make(4) }; println(width(l)) }\n"
+    // Named arrays, not literals in the tail: Carina compiles an array literal in
+    // an initializer or a call argument, and this file is judged by Carina's own
+    // self-check (check-novac-self-accepted).
+    mut texts = []str.new()
+    texts.push(a)
+    texts.push(b)
+    texts.push(m)
+    mut paths = []str.new()
+    paths.push("prog/a/a.nv")
+    paths.push("prog/b/b.nv")
+    paths.push("prog/main.nv")
+    (texts, paths)
+}
+
+/// The C of the program with its units in the order `order` (a permutation of
+/// 0 = `a`, 1 = `b`, 2 = the entry) and the entry unit named by its position.
+fn door_program_c(order []int) -> str {
+    ro (texts, paths) = door_program_texts()
+    mut units = []Unit.new()
+    mut entry = 0
+    for i in 0..order.len() {
+        ro k = order[i]
+        units.push(unit_of([]str.of(paths[k]), []str.of(texts[k])))
+        if k == 2 { entry = i }
+    }
+    // The program's own declarations, the way `novac emit` hands them: without
+    // them a unit never sees another module's types.
+    ro decls = parse_decls(texts)
+    mut interop = InteropTable.new()
+    mark_program(interop, decls)
+    ro (diags, c) = compile_program_to_c(units, entry, decls, interop, EmbedTable.new())
+    assert(diags.len() == 0, messages(diags))
+    c
+}
+
+test "the units' order on INPUT reaches no C name: three permutations, one C" {
+    ro abc = door_program_c([]int.of(0, 1, 2))
+    ro cab = door_program_c([]int.of(2, 0, 1))
+    ro bca = door_program_c([]int.of(1, 2, 0))
+    assert(abc == cab, "the entry listed first changed the C")
+    assert(abc == bca, "the modules listed backwards changed the C")
+    // The names are the door's, by owner: a module's function carries its own
+    // module, whichever unit prints the call.
+    assert(abc.contains("novac_fn_prog_a_make__nova_int__to_Point"), "the maker's name")
+    assert(abc.contains("novac_fn_prog_b_width__Line__to_nova_int"), "the width's name")
+    assert(abc.contains("struct Nova_Point"), "the record's struct")
+}
+
+test "two compilations of one program are one C: nothing of a previous run is remembered" {
+    ro one = door_program_c([]int.of(0, 1, 2))
+    ro two = door_program_c([]int.of(0, 1, 2))
+    assert(one == two, "two runs of one input differ")
+}

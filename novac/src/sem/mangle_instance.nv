@@ -12,7 +12,9 @@
 // Used by: mangle.nv (c_type, c_struct), check (the shell-carries questions),
 //   emit_c (the names it prints).
 // Guarded by: check-novac-mangle-fixed-point.sh (spellings against the oracle's
-//   emission of the probe), check-novac-mangling-one-way.py, sem/mangle_test.nv.
+//   emission of the probe), check-novac-mangling-one-way.py,
+//   check-novac-c-name-door.sh (the roots are keys into c_name_door.nv; no name
+//   of a type, a function or an instance is formed outside the door), sem/mangle_test.nv.
 
 module novac.sem
 
@@ -54,7 +56,7 @@ fn family_instance_name(ctx Ctx, t TyId) -> str {
 
 /// The oracle's spelling of a generic-record instance struct
 /// (`Nova_Vec____nova_int`): interop, lifted off the shell 2026-08-26.
-fn instance_struct_name(ctx Ctx, t TyId) -> str => "Nova_${instance_body(ctx, t)}"
+fn instance_struct_scheme(ctx Ctx, t TyId) -> str => "Nova_${instance_body(ctx, t)}"
 
 /// THE IMPLEMENTOR a protocol-typed value is compiled as -- or the type itself
 /// when it is no protocol with a bound implementor. One door for the one pair
@@ -301,13 +303,13 @@ fn instance_body(ctx Ctx, t TyId) -> str {
         // ice stays because this door is about the RECORD body specifically, and
         // a caller that asks it for a sum is asking the wrong door.
         TkSum => ice_at(
-            "novac/src/sem/mangle_instance.nv:303",
+            "novac/src/sem/mangle_instance.nv:305",
             "mangle: the record-shaped instance body of a generic SUM -- ask `c_instance_method`, which spells a sum by its family")
         // A head is a declaration; these are not declarations a `[T]` can hang on.
         // TkEffect joins them: an effect head owns operations, not an instance body.
         TkPrim | TkApp | TkParam | TkInfer | TkNewtype | TkTuple | TkEffect | TkPtr | TkFn =>
             ice_at(
-                "novac/src/sem/mangle_instance.nv:309",
+                "novac/src/sem/mangle_instance.nv:311",
                 "mangle: an application whose head is not a record or sum declaration")
     }
     applied_body_text(ctx, t)
@@ -364,7 +366,7 @@ fn instance_arg_spelling(ctx Ctx, a TyId) -> str {
         TkApp => if family_instance_name(ctx, a) != "" {
             c_in_name(ctx, a)
         } else {
-            "${instance_struct_name(ctx, a)}_p"
+            "${instance_struct_scheme(ctx, a)}_p"
         }
         TkSum => "Nova_${type_base(ctx, a)}_p"
         // A NEWTYPE inside an instance name is its REPRESENTATION (274.7 B7,
@@ -377,24 +379,24 @@ fn instance_arg_spelling(ctx Ctx, a TyId) -> str {
         // used to be the second answer, an ice after a green check.
         TkNewtype => instance_arg_spelling(ctx, representation_of(ctx, a))
         TkTuple => ice_at(
-            "novac/src/sem/mangle_instance.nv:379",
+            "novac/src/sem/mangle_instance.nv:381",
             "mangle: a structural term as an instance argument — its in-name spelling is not measured on the shell")
         TkPtr => ice_at(
-            "novac/src/sem/mangle_instance.nv:382",
+            "novac/src/sem/mangle_instance.nv:384",
             "mangle: a POINTER as an instance argument — its in-name spelling is not measured on the shell")
         TkFn => ice_at(
-            "novac/src/sem/mangle_instance.nv:385",
+            "novac/src/sem/mangle_instance.nv:387",
             "mangle: a FUNCTION type as an instance argument — its in-name spelling is not measured on the shell (task 134)")
         // TkEffect: unreachable while the with-doors refuse non-handler values;
         // ice, not a fallback (E4 wave). An effect has no in-name spelling.
         TkEffect => ice_at(
-            "novac/src/sem/mangle_instance.nv:390",
+            "novac/src/sem/mangle_instance.nv:392",
             "mangle: an EFFECT as an instance argument — an effect value reaches a generic instance only through a with-door bug (E4 wave)")
         TkParam => ice_at(
-            "novac/src/sem/mangle_instance.nv:393",
+            "novac/src/sem/mangle_instance.nv:395",
             "mangle: a type parameter as an instance argument — layout asked before substitution")
         TkInfer => ice_at(
-            "novac/src/sem/mangle_instance.nv:396",
+            "novac/src/sem/mangle_instance.nv:398",
             "mangle: an inference variable as an instance argument — a variable escaped its body")
     }
 }
@@ -406,7 +408,11 @@ fn instance_arg_spelling(ctx Ctx, a TyId) -> str {
 /// arguments as an instance suffix (`..._copy_n_nonoverlapping____nova_int`,
 /// read off the shell). `args` holds the owner's arguments first, the
 /// method's after -- the slot order of the row's type parameters.
-export fn c_static_symbol(ctx Ctx, row FnRow, args []TyId) -> str {
+export fn c_static_symbol(ctx Ctx, row FnRow, args []TyId) -> str =>
+    ctx.c_name(c_key_row(CNameRole.StaticMethod, row, args))
+
+/// The SCHEME of a static method's name (c_name_door.nv dispatches here).
+fn static_scheme(ctx Ctx, row FnRow, args []TyId) -> str {
     ro fd = ctx.fns.rows[raw_row(row)]
     if is_prelude_cancel_token(ctx, fd.owner) && fd.name == EMPTY_CTOR && fd.param_cnt == 0 {
         return "nova_fn_11shell_probe16cancel_token_new"
@@ -448,4 +454,64 @@ export fn c_static_symbol(ctx Ctx, row FnRow, args []TyId) -> str {
 /// The C struct NAME of a generic record instance (`Nova_Vec____Nova_Pt_p`) --
 /// the shell's spelling, for the door that writes the struct when the shell
 /// does not (274.11 E.10 step 4d).
-export fn instance_struct_c(ctx Ctx, t TyId) -> str => instance_struct_name(ctx, t)
+export fn instance_struct_c(ctx Ctx, t TyId) -> str => ctx.c_name(c_key_ty(CNameRole.InstanceStruct, t))
+
+/// The MAKER of a variant of a generic SUM instance as the shell spells it:
+/// `nova_make_NovaRes_<T>_<E>_<Variant>` (shell.tpl.c). INTEROP, read off the
+/// shell (registry 1632): the shell defines the family's makers and never the
+/// sum's generic `nova_make_Result_Ok`. The instance's struct is the door's
+/// (InstanceStruct) and the variant is the row's, so the name is a function of
+/// the two and of nothing the emitter remembers.
+export fn c_instance_maker(ctx Ctx, inst TyId, vrow VariantRow) -> str =>
+    ctx.c_name(c_key_instance_variant(CNameRole.InstanceMaker, inst, vrow))
+
+/// The SCHEME of an instance maker's name (c_name_door.nv dispatches here).
+fn instance_maker_scheme(ctx Ctx, inst TyId, vrow VariantRow) -> str =>
+    "nova_make_${c_struct(ctx, inst)}_${ctx.variant_rows[raw_vrow(vrow)].name}"
+
+/// The C symbol of a SHELL-carried method `row` on a receiver of type `t`
+/// (registry 1564). INTEROP: the shell spells a `consume` receiver of a plain
+/// type `Nova_<T>_consume_<name>` -- `Nova_StringBuilder_consume_into_str` --
+/// a method DECLARED on a concrete array (`fn []u8 @to_str`)
+/// `Nova_NovaArray_nova_byte_method_to_str`, whatever the call's receiver
+/// spells -- the row's own receiver decides, not the generic instance form --
+/// and every other receiver through `c_method_symbol` (`_method_`, or the
+/// instance spelling of an applied type). Until 2026-10-01 only `_method_`
+/// existed, so an explicit `sb.into_str()` was refused as "the shell carries
+/// no `into_str`" while the shell carried it under the consume spelling.
+/// One door for the method-call check, its emission and the return door's
+/// `#coerce` pair. Goes the day novac emits the prelude.
+///
+/// Lives in the mangling door since the C-name wave of 2026-11-29: both of its
+/// own spellings are C names of a function, and a C name is formed in no other
+/// module (check-novac-c-name-door.sh). It moved from sem/coerce.nv whole.
+export fn shell_method_symbol(ctx Ctx, row FnRow, t TyId) -> str {
+    ro fd = ctx.fns.rows[raw_row(row)]
+    ro consumes = fd.param_cnt > 0 && ctx.fns.params[fd.param_off].mode == ParamMode.ModeConsume
+    if consumes && is_ty(t) && ctx.tys.kind_of(t) != TypeKind.TkApp {
+        return ctx.c_name(c_key_shell_method(CNameRole.ShellConsumeMethod, row, t))
+    }
+    // A method DECLARED on a concrete array (`fn []u8 @to_str`) is the shell's
+    // `Nova_NovaArray_nova_byte_method_to_str` -- the row's own receiver
+    // decides, not the generic instance form.
+    if fd.has_recv && array_ext_c_ident(ctx, ctx.fns.params[fd.param_off].type_id) != "" {
+        ro role = if consumes { CNameRole.ShellArrayConsumeMethod } else { CNameRole.ShellArrayMethod }
+        return ctx.c_name(c_key_shell_method(role, row, no_ty()))
+    }
+    c_method_symbol(ctx, t, fd.name)
+}
+
+/// The SCHEME of a consume receiver's shell method (c_name_door.nv dispatches here).
+fn shell_consume_method_scheme(ctx Ctx, row FnRow, t TyId) -> str
+    requires is_ty(t) && ctx.tys.kind_of(t) != TypeKind.TkApp, "mangle: the consume spelling is asked for a non-plain receiver"
+{
+    "Nova_${ty_source_name(ctx, t)}_consume_${ctx.fns.rows[raw_row(row)].name}"
+}
+
+/// The SCHEME of a concrete array's shell method (c_name_door.nv dispatches
+/// here): the array is the ROW's receiver, the form is the role's.
+fn shell_array_method_scheme(ctx Ctx, row FnRow, form str) -> str {
+    ro fd = ctx.fns.rows[raw_row(row)]
+    ro arr = array_ext_c_ident(ctx, ctx.fns.params[fd.param_off].type_id)
+    "Nova_${arr}_${form}_${fd.name}"
+}

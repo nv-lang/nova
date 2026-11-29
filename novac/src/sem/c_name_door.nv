@@ -1,0 +1,290 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: rustc `rustc_symbol_mangling` -- a symbol name is a function of a
+// typed key (the def id and its generic args), never of the order the
+// monomorphizer happens to ask. NOT taken: the v0 grammar.
+// Role: THE C-NAME DOOR (K3, owner's addition of 2026-11-29): one place that
+//   assigns the C name of a type, a function and their instances for one unit
+//   of compilation. It holds the TYPED KEY a name is asked by (role + the
+//   declaration's type or row + the substitution), the walk over what the unit
+//   already holds (the shell's symbols, the ABI spellings, D381's occupied
+//   struct names), and the rule that a definition and every reference take the
+//   one assigned name. The SPELLINGS live beside it (mangle.nv,
+//   mangle_home.nv, mangle_instance.nv, mangle_spelling.nv -- the same module,
+//   the schemes this door dispatches to).
+// Used by: emit_c and check through the roots in mangle*.nv (`c_type`,
+//   `c_struct`, `c_callable`, `c_tag`, `c_maker`, ... -- each is now a key and
+//   a call into this door); check and emit_c directly for the three names of
+//   this file they read (`c_name_body_defined`, `c_instance_maker`,
+//   `c_shell_display`); sem (the shell-placement question, interop.nv).
+// Guarded by: check-novac-c-name-door.sh (no C name of a type, a function or
+//   an instance is formed outside this door; the same unit emits the same C
+//   twice), check-novac-mangling-one-way.py (no name is parsed back, П24),
+//   check-novac-mangle-fixed-point.sh (the spellings against the oracle's
+//   emission of the probe), sem/c_name_door_test.nv.
+//
+// THE LIMITED STEP of 2026-11-29, and its bounds, said here so the next wave
+// reads them off the code and not off a recollection:
+//   * IN: the C names of types, functions and their instances -- the struct,
+//     the tag enum and its constants, the maker, the callable, the instance's
+//     struct and methods, the shell's spellings of a handed row (D134).
+//   * NOT IN, and still formed where they were: closures, handlers, `spawn`,
+//     embeds, string literals, TypeInfo, macros, locals and labels; the calls
+//     of the RUNTIME the emitter builds from a primitive's name
+//     (`nova_${row.name}_checked_add`); the one literal call of a shell method
+//     the emitter prints (`Nova_StringBuilder_method_append`, a named
+//     exception of the guard); the `wanted`/`made` sets of pipeline/program.nv
+//     still pass C names between the units of a program instead of identities.
+//   * The spelling of every name is what it was: this wave moves WHERE a name
+//     is decided, not WHAT it is.
+//
+// THE ASSIGNMENT IS A PURE FUNCTION OF THE KEY. Nothing is remembered from one
+// ask to the next, so there is no "first asker" for a name to belong to and no
+// order of asks for it to depend on: a definition and a reference that carry
+// the same key read the same name, whenever each is asked. What the door READS
+// is the unit's fixed table -- the shell the emission links into (its symbols,
+// its struct bodies: `InteropTable`) and the spellings the link dictates (D134,
+// the runtime's entry slot) -- and the walk over the occupied spellings is in a
+// fixed order (D381: the bare name, then the module-qualified one), never in
+// the order the questions came.
+//
+// Same module as sem.nv and mangle.nv (folder = one module of co-equal files):
+// the door reads the registries the keys address.
+
+module novac.sem
+
+import ../diag.{ice_at}
+import ../names.{raw_decl, DeclId, is_decl}
+import ../types.{TyId, is_ty, no_ty}
+
+/// WHAT a C name is asked FOR -- the role of the symbol in C. Part of the key:
+/// one declaration answers several names (a sum's struct, its tag enum, a
+/// variant's constant and maker), and the role is what tells them apart.
+type CNameRole enum
+    | Struct /// the struct of a type: `Nova_<X>`, `NovaValue_<X>`, the instance's, the tuple's
+    | TagEnum /// a sum's tag ENUM: `Nova_<X>_Tag`
+    | TagConst /// a variant's tag constant: `NOVAC_TAG_...` (the program's sum) or `NOVA_TAG_...` (the shell's)
+    | Maker /// a variant's maker function: `novac_make_...` (the program's) or `nova_make_...` (the shell's)
+    | Callable /// a function of ours: `novac_fn_...` (free, method, an instantiated body)
+    | FreeSymbol /// a handed module's free function as the shell spells it (D134): `nova_fn_...`
+    | InstanceStruct /// the struct of a generic instance: `Nova_Vec____nova_int`, `NovaOpt_...`
+    | InstanceMethod /// a method called on an instance: `<body>_method_<name>`
+    | ShellMethod /// a method of a PLAIN type as the shell spells it: `Nova_<T>_method_<name>`
+    | StaticMethod /// a static method: `Nova_<owner>_static_<name>`
+    | InstanceMaker /// the maker of a generic sum instance's variant: `nova_make_NovaRes_..._<Variant>`
+    | ShellConsumeMethod /// a shell method whose receiver is consumed: `Nova_<T>_consume_<name>`
+    | ShellArrayMethod /// a shell method declared on a concrete array: `Nova_NovaArray_<el>_method_<name>`
+    | ShellArrayConsumeMethod /// the same with a consumed receiver: `Nova_NovaArray_<el>_consume_<name>`
+    | ShellDisplay /// a runtime display entry the shell carries: `nova_fn_7runtime14string_builder<entry>`
+
+/// THE KEY a C name is assigned by: the role, and what the role addresses --
+/// a type term, a variant row, a callable row, a source name, a substitution.
+/// A structure and not a text (П18): two entities that spell the same are two
+/// keys. The fields a role does not address hold the empty value (`no_ty()`,
+/// `no_vrow()`, `no_row()`, `""`, an empty substitution).
+type CNameKey {
+    role CNameRole /// which of the declaration's names is asked
+    ty TyId /// the type term: the struct's, the sum's (tag enum), the instance's, the receiver's; `no_ty()` when the role has none
+    vrow VariantRow /// the variant: its tag constant, its maker; `no_vrow()` otherwise
+    row FnRow /// the callable: a function of ours, a handed row, a static method; `no_row()` otherwise
+    name str /// the method's SOURCE name (InstanceMethod, ShellMethod); "" otherwise
+    subst []TyId /// the substitution: a callable's type arguments; a static method's owner arguments then its own; empty otherwise
+}
+
+/// A key that addresses a TYPE: the struct, the tag enum, an instance's struct.
+fn c_key_ty(role CNameRole, ty TyId) -> CNameKey =>
+    { role, ty, vrow: no_vrow(), row: no_row(), name: "", subst: []TyId.new() }
+
+/// A key that addresses a VARIANT: its tag constant, its maker.
+fn c_key_variant(role CNameRole, vrow VariantRow) -> CNameKey =>
+    { role, ty: no_ty(), vrow, row: no_row(), name: "", subst: []TyId.new() }
+
+/// A key that addresses a variant of a generic SUM INSTANCE: the instance's maker.
+fn c_key_instance_variant(role CNameRole, ty TyId, vrow VariantRow) -> CNameKey =>
+    { role, ty, vrow, row: no_row(), name: "", subst: []TyId.new() }
+
+/// A key that addresses a METHOD by its receiver and source name.
+fn c_key_method(role CNameRole, ty TyId, name str) -> CNameKey =>
+    { role, ty, vrow: no_vrow(), row: no_row(), name, subst: []TyId.new() }
+
+/// A key that addresses a CALLABLE ROW, under a substitution or without one.
+fn c_key_row(role CNameRole, row FnRow, subst []TyId) -> CNameKey =>
+    { role, ty: no_ty(), vrow: no_vrow(), row, name: "", subst }
+
+/// A key that addresses a shell method by its row and its receiver's type.
+fn c_key_shell_method(role CNameRole, row FnRow, ty TyId) -> CNameKey =>
+    { role, ty, vrow: no_vrow(), row, name: "", subst: []TyId.new() }
+
+/// THE ASSIGNMENT: the one C name of `key` in this unit. A definition and every
+/// reference that carry the key read exactly this.
+///
+/// Two steps, both functions of the key and of the unit's fixed table and of
+/// nothing else: the SCHEME spells the name (mangle*.nv, the oracle's fixed
+/// point), and the door then holds the spelling against what the unit already
+/// HOLDS under it (`c_name_taken` -- in the C namespace the role names). A
+/// taken name belongs to the shell unless the key is one the link dictates the
+/// spelling of. A name of the PROGRAM'S that is really the shell's is two
+/// entities under one name, and is said here, at the door, rather than found
+/// by the linker or, worse, merged in silence by C.
+fn Ctx @c_name(key CNameKey) -> str {
+    ro name = c_name_scheme(@, key)
+    if !c_name_taken(@, key, name) {
+        // Nothing the unit holds is under it: assigned.
+        return name
+    }
+    if c_name_is_abi(@, key) {
+        // A spelling the link dictates: the shell's own symbol for its own
+        // entity (interop), or the runtime's entry slot.
+        return name
+    }
+    ice_at(
+        "novac/src/sem/c_name_door.nv:139",
+        "mangle: the C name `${name}` is the shell's, and the program asks it for its own -- two entities, one name")
+}
+
+/// WHAT the unit holds under a spelling -- in the C NAMESPACE the role names
+/// (K3: the module accounts for the namespaces of C). C has several, and they are
+/// occupied differently:
+///   * a STRUCT's name is a typedef in the tag-and-typedef namespace. A typedef
+///     the shell merely REPEATS is no definition: C11 lets a typedef name be
+///     declared again, and the unit may define the struct body under it. So a
+///     struct's name is taken only by a struct BODY of the shell's.
+///   * a function's, a constant's and an enum type's name is an ordinary
+///     identifier: any symbol the shell carries under it is a definition the
+///     unit cannot repeat.
+/// Measured by the hunt of this wave (probes 2026-11-29-c-name-door p5-p7): the
+/// shell carries `Nova_Mem`, `Nova_Acc` and `Nova_RawMem` as forward typedefs
+/// and defines no body under them; with the carried set as the whole occupancy, a
+/// record of such a name was refused as the shell's, where the unit compiles
+/// it legally -- the first version of this door did exactly that.
+fn c_name_taken(ctx Ctx, key CNameKey, name str) -> bool {
+    if c_name_is_struct(key.role) { return ctx.c_name_body_defined(name) }
+    ctx.c_name_fixed(name)
+}
+
+/// The roles whose name is a STRUCT's (a typedef): taken only by a struct body.
+/// Every other role names an ordinary identifier, taken by any carried symbol.
+fn c_name_is_struct(role CNameRole) -> bool => match role {
+    Struct | InstanceStruct => true
+    TagEnum | TagConst | Maker | Callable | FreeSymbol | InstanceMethod | ShellMethod | StaticMethod => false
+    InstanceMaker | ShellConsumeMethod | ShellArrayMethod | ShellArrayConsumeMethod | ShellDisplay => false
+}
+
+/// THE SCHEME: which spelling function answers a role. Every arm is a function
+/// of the key alone (mangle*.nv); nothing here reads an ask order, a previous
+/// answer or the unit's position in a program.
+fn c_name_scheme(ctx Ctx, key CNameKey) -> str {
+    match key.role {
+        Struct => struct_scheme(ctx, key.ty)
+        TagEnum => tag_enum_scheme(ctx, key.ty)
+        TagConst => tag_scheme(ctx, key.vrow)
+        Maker => maker_scheme(ctx, key.vrow)
+        Callable => callable_scheme(ctx, key.row, key.subst)
+        FreeSymbol => free_symbol_scheme(ctx, key.row)
+        InstanceStruct => instance_struct_scheme(ctx, key.ty)
+        InstanceMethod => instance_method_scheme(ctx, key.ty, key.name)
+        ShellMethod => shell_method_scheme(ctx, key.ty, key.name)
+        StaticMethod => static_scheme(ctx, key.row, key.subst)
+        InstanceMaker => instance_maker_scheme(ctx, key.ty, key.vrow)
+        ShellConsumeMethod => shell_consume_method_scheme(ctx, key.row, key.ty)
+        ShellArrayMethod => shell_array_method_scheme(ctx, key.row, "method")
+        ShellArrayConsumeMethod => shell_array_method_scheme(ctx, key.row, "consume")
+        ShellDisplay => shell_display_scheme(key.name)
+    }
+}
+
+/// Is the spelling of this key one the LINK dictates -- so that a name the
+/// shell carries is the very symbol this key stands for?
+///
+/// Yes for a spelling read off the shell (a handed row's free function, the
+/// shell's method forms, a runtime display entry) and for the runtime's entry
+/// slot. Yes for an entity whose declaration is the SHELL's: its struct, its
+/// tags, its makers and the symbols of its instances are the shell's emission
+/// of the probe, and matching them is the fixed point (П25). No for an entity
+/// of the PROGRAM'S: its unit prints it, and its name is its own.
+fn c_name_is_abi(ctx Ctx, key CNameKey) -> bool {
+    match key.role {
+        FreeSymbol | ShellConsumeMethod | ShellArrayMethod | ShellArrayConsumeMethod | ShellDisplay => true
+        // The entry point answers to the RUNTIME; every other callable is ours.
+        Callable => is_entry_fn(ctx.fns.rows[raw_row(key.row)])
+        InstanceStruct | InstanceMethod | InstanceMaker => !c_name_of_program_type(ctx, key.ty)
+        ShellMethod => !c_name_of_program_type(ctx, key.ty)
+        StaticMethod => !c_name_of_program_type(ctx, ctx.fns.rows[raw_row(key.row)].owner)
+        Struct | TagEnum => !c_name_of_program_type(ctx, key.ty)
+        // The variant rows of a sum: whose they are is whose sum it is.
+        TagConst | Maker => !c_name_of_program_type(ctx, ctx.variant_rows[raw_vrow(key.vrow)].sum_id)
+    }
+}
+
+/// Is the declaration behind `t` the PROGRAM's -- printed by a unit of the
+// program rather than by the shell? The one door `program_type_module` answers
+/// (sem/mangle_home.nv, #1786); a term that names no declaration (a primitive,
+/// a tuple) is not the program's.
+fn c_name_of_program_type(ctx Ctx, t TyId) -> bool {
+    if !is_ty(t) || !ctx.tys.names_a_decl(t) { return false }
+    match program_type_module(ctx, ctx.tys.decl_head_of(t)) {
+        Some(_) => true
+        None => false
+    }
+}
+
+/// Does a FIXED identifier of the unit carry `name` -- the shell the emission
+/// links into? A STUB counts as carried (registry 1643): its body is not
+/// callable, but it occupies the name all the same. The door's question; the
+/// callable-or-not question stays `InteropTable @has`.
+fn Ctx @c_name_fixed(name str) -> bool => @interop.carries(name)
+
+/// D381, THE OCCUPIED WALK: the C base of the nominal type `name` -- the bare
+/// name when the fixed table leaves it free, the module-qualified one when the
+/// shell already defines a struct under it. The candidates are walked in THIS
+/// order whatever was asked before them: the bare name first (a unit without a
+/// collision is byte-identical, D381 rejects always-qualify), the qualified one
+/// second. `module` is the type owner's path in C shape (`""` when it has
+/// none); a type the SHELL's keeps its name -- there is nothing to qualify it
+/// by, and its spelling is the ABI.
+fn c_name_type_base(ctx Ctx, d DeclId) -> str
+    requires is_decl(d) && raw_decl(d) < ctx.types.len(), "mangle: the C base of a declaration outside the registry"
+{
+    ro td = ctx.types[raw_decl(d)]
+    if !ctx.c_name_struct_taken(td.name) { return td.name }
+    match program_type_module(ctx, d) {
+        Some(m) => "${c_module_part(m)}${td.name}"
+        None => td.name
+    }
+}
+
+/// Does the shell define a struct BODY under one of the C spellings of the
+/// simple name `base`? THE occupancy question of D381, asked through the door:
+/// the shell spells std's types bare and is glued into every unit, so a
+/// program type of that name is the second declaration of one simple name in
+/// the unit. Both spellings, because a value record or a payload-free sum
+/// comes out as `NovaValue_`.
+fn Ctx @c_name_struct_taken(base str) -> bool =>
+    @interop.has_body("Nova_${base}") || @interop.has_body("NovaValue_${base}")
+
+/// Under WHICH of the two spellings does the shell lay out the payload-free
+/// sum `base`, read as the A4 answer: `Some(false)` by value (`struct
+/// NovaValue_<base>`), `Some(true)` on the heap (`struct Nova_<base>`),
+/// `None` under neither. The shell's fence is its own emission's (registry
+/// 221.1 #1830); the walk reads the value form first, as the shell declares
+/// a sum one way or the other, never both.
+fn Ctx @c_name_shell_placement(base str) -> Option[bool] {
+    if @interop.has_body("NovaValue_${base}") { return Some(false) }
+    if @interop.has_body("Nova_${base}") { return Some(true) }
+    None
+}
+
+/// Does the shell define a struct BODY under the whole C name `name`? The
+/// declaration judge's question -- a body is the one thing a unit cannot
+/// repeat -- asked of a spelling the door itself assigned.
+export fn Ctx @c_name_body_defined(name str) -> bool => @interop.has_body(name)
+
+/// A runtime display entry as the shell spells it (measured on shell.tpl.c
+/// 2026-09-05): the string builder module's namespace and the entry's own
+/// name, `nova_fn_7runtime14string_builder16str_display_spec`. Asked by the
+/// name of the entry alone -- no entity of the program stands behind it, the
+/// symbol is the shell's; the cast and the default arguments of the call are
+/// not a name and stay with the caller (emit_c/emit_interp.nv).
+export fn c_shell_display(ctx Ctx, entry str) -> str => ctx.c_name(c_key_method(CNameRole.ShellDisplay, no_ty(), entry))
+
+/// The SCHEME of a display entry's name (c_name_door.nv dispatches here).
+fn shell_display_scheme(entry str) -> str => "nova_fn_7runtime14string_builder${entry}"

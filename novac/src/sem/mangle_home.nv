@@ -5,8 +5,7 @@
 // grammar (our spellings must match the runtime ABI and the shell's names).
 // Role: the half of the mangling door that answers WHOSE an entity is: the
 //   shell's or the program's, and which module of the program owns it
-//   (`program_type_module`, registry 221.1 #1786), the D381 C base of a
-//   nominal type (`decl_base`), and the module part of our own names
+//   (`program_type_module`, registry 221.1 #1786), and the module part of our own names
 //   (`module_prefix`, `c_module_part`, `row_module_prefix`). Split out of
 //   mangle.nv by meaning when that file passed the size cap (274 decision 12).
 // Used by: mangle.nv (`c_tag_enum`, `c_struct`, `c_tag`, `c_maker`,
@@ -14,13 +13,15 @@
 // Guarded by: check-novac-mangle-fixed-point.sh (the spellings against the
 //   oracle's emission of the probe), check-novac-differential.sh (fixtures
 //   cross_module_sum/ -- another module's sum, tags and makers -- multi_module/
-//   and shell_namesake/, byte for byte with the oracle).
+//   and shell_namesake/, byte for byte with the oracle), check-novac-c-name-door.sh
+//   (the D381 C base is the door's walk, `c_name_type_base` in c_name_door.nv,
+//   asked from `type_base` below).
 //
 // Same module as sem.nv and mangle.nv (folder = one module of co-equal files).
 
 module novac.sem
 
-import ../names.{raw_decl, DeclId, is_decl}
+import ../names.{raw_decl, DeclId}
 import ../types.{TyId}
 
 /// D381 -- THE BASE of a nominal type's C name: the declared name, or
@@ -30,21 +31,13 @@ import ../types.{TyId}
 /// in-name argument goes through it. A name that does not collide comes back
 /// unchanged, so a unit without a collision is byte-identical (D381 rejects
 /// always-qualify).
-fn type_base(ctx Ctx, t TyId) -> str => decl_base(ctx, ctx.tys.decl_head_of(t))
-
-/// D381 -- does the SHELL already define a struct BODY under one of this
-/// name's C spellings? The collision set of OUR unit: the shell is the
-/// oracle's emission of the probe, where std's types are spelled BARE, and it
-/// is glued into every unit we emit -- so a program type of that name is the
-/// second declaration of one simple name in the unit (what D381 calls colliding),
-/// and the std side cannot be renamed (interop). Both spellings, because a
-/// value record or a payload-free sum comes out as `NovaValue_`.
-fn shell_defines_struct(ctx Ctx, name str) -> bool =>
-    ctx.interop.has_body("Nova_${name}") || ctx.interop.has_body("NovaValue_${name}")
-
-/// D381 -- the C base of declaration `d`. Measured on the oracle 2026-10-06
-/// (plan 274.5 section pre68): a user `ErrorKind` beside std.io's in one unit
-/// is `Nova_p3_ErrorKind`, and `Nova_ErrorKind` when nothing collides.
+///
+/// The walk itself is the door's (`c_name_type_base`, c_name_door.nv, since
+/// 2026-11-29): which names the unit already holds is the door's one question
+/// (`c_name_struct_taken`), asked there for every entity and not re-spelled
+/// here for a type. D381, measured on the oracle 2026-10-06 (plan 274.5 section
+/// pre68): a user `ErrorKind` beside std.io's in one unit is
+/// `Nova_p3_ErrorKind`, and `Nova_ErrorKind` when nothing collides.
 ///
 /// COLLIDING is a NAME fact, as in D381 ("a simple name declared in two
 /// modules"): a type of the PROGRAM whose name the shell already spells. Every
@@ -63,16 +56,7 @@ fn shell_defines_struct(ctx Ctx, name str) -> bool =>
 /// `Nova__<Name>`: the oracle collapses that to the bare name, which in our
 /// unit IS the shell's struct, and a type name never starts with `_` (D30), so
 /// the doubled separator cannot meet a bare name.
-fn decl_base(ctx Ctx, d DeclId) -> str
-    requires is_decl(d) && raw_decl(d) < ctx.types.len(), "mangle: the C base of a declaration outside the registry"
-{
-    ro td = ctx.types[raw_decl(d)]
-    if !shell_defines_struct(ctx, td.name) { return td.name }
-    match program_type_module(ctx, d) {
-        Some(m) => "${m}_${td.name}"
-        None => td.name
-    }
-}
+fn type_base(ctx Ctx, t TyId) -> str => c_name_type_base(ctx, ctx.tys.decl_head_of(t))
 
 /// THE ONE DOOR "the shell's type or the program's" (registry 221.1 #1786,
 /// #1790 (a)): `Some(<module path in C shape>)` when declaration `d` is the

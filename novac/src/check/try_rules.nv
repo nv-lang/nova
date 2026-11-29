@@ -139,7 +139,7 @@ fn Checker mut @try_result_pair_ok(tk []Node, ot TyId, rt TyId) -> bool {
         // The pair is the language's; the body's instance is asked below.
     }
     ro inst_c = c_struct(@ctx, @concrete(rt))
-    if !@ctx.interop.has_body(inst_c) {
+    if !@ctx.c_name_body_defined(inst_c) {
         @report_first_leaf_of(tk, no_shell_instance_msg(RESULT_SUM, "`${inst_c}`", RESULT_ARRIVES))
         return false
     }

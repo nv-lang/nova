@@ -25,6 +25,7 @@ import ../builtins.{BuiltinType, FMT_BARE_C}
 import ../sem.{c_callable, decl_of_ty, field_range_of, raw_frow, is_value_record}
 import ../sem.{c_method_symbol}
 import ../sem.{c_ident}
+import ../sem.{c_shell_display}
 import ../builtins.{DISPLAY_METHOD}
 import ../types.{TyId}
 import ../tree.{Node, NodeKind, raw_node}
@@ -88,7 +89,7 @@ fn Emitter mut @emit_interp_build(e Node) -> str {
             ro slot_t = @out.type_of(c.id_of())
             match prim_row_of(@ctx.tys, slot_t) {
                 Some(row) => {
-                    ro call = display_call_of(row)
+                    ro call = display_call_of(@ctx, row)
                     @body.append("    ${call.head}(${sb}, ${call.cast}(")
                     @emit_expr(c)
                     @body.append("), ${call.tail});\n")
@@ -184,7 +185,7 @@ fn Emitter mut @emit_synth_display(c Node, st TyId, sb str) -> () {
     @body.append("(\", .len=${escaped_byte_len(td.name) + 1}});\n")
     match field_range_of(td) {
         None => ice_at(
-            "novac/src/emit_c/emit_interp.nv:186",
+            "novac/src/emit_c/emit_interp.nv:187",
             "emit: a synthesized display for a type with no field rows -- the judge admits a record with at least one field")
         Some((first, cnt)) => {
             for i in 0..cnt {
@@ -196,10 +197,10 @@ fn Emitter mut @emit_synth_display(c Node, st TyId, sb str) -> () {
                 ro fd = @ctx.fields.rows[raw_frow(first) + i]
                 match prim_row_of(@ctx.tys, fd.type_id) {
                     None => ice_at(
-                        "novac/src/emit_c/emit_interp.nv:198",
+                        "novac/src/emit_c/emit_interp.nv:199",
                         "emit: a synthesized display over a non-primitive field -- the judge admits primitives only")
                     Some(row) => {
-                        ro call = display_call_of(row)
+                        ro call = display_call_of(@ctx, row)
                         @body.append("    ${call.head}(${sb}, ${call.cast}(")
                         @emit_expr(c)
                         @body.append("${arrow}${c_ident(fd.name)}), ${call.tail});\n")
@@ -227,21 +228,20 @@ type DisplayCall value {
 /// with the runtime's signature, not a design copied. Unit has no display and
 /// the checker never admits it; an unsigned 64-bit row is refused there too,
 /// so reaching it here is a broken invariant.
-fn display_call_of(row BuiltinType) -> DisplayCall {
-    ro sb_ns = "nova_fn_7runtime14string_builder"
+fn display_call_of(ctx Ctx, row BuiltinType) -> DisplayCall {
     match row.family {
-        PfStr => DisplayCall { head: "${sb_ns}16str_display_spec", cast: "",
+        PfStr => DisplayCall { head: c_shell_display(ctx, "16str_display_spec"), cast: "",
                                tail: "((nova_int)0LL), false, ((nova_int)0LL), nova_make_Align_Left(), (nova_char)(32U)" }
-        PfBool => DisplayCall { head: "${sb_ns}17bool_display_spec", cast: "",
+        PfBool => DisplayCall { head: c_shell_display(ctx, "17bool_display_spec"), cast: "",
                                 tail: "((nova_int)0LL), nova_make_Align_Left(), (nova_char)(32U)" }
-        PfChar => DisplayCall { head: "${sb_ns}17char_display_spec", cast: "",
+        PfChar => DisplayCall { head: c_shell_display(ctx, "17char_display_spec"), cast: "",
                                 tail: "((nova_int)0LL), nova_make_Align_Left(), (nova_char)(32U)" }
         PfFloat => {
             if row.bits == 32 {
-                return DisplayCall { head: "${sb_ns}16f32_display_spec", cast: "",
+                return DisplayCall { head: c_shell_display(ctx, "16f32_display_spec"), cast: "",
                                      tail: "((nova_int)0LL), nova_make_Align_Left(), (nova_char)(32U)" }
             }
-            DisplayCall { head: "${sb_ns}16f64_display_spec", cast: "(double)",
+            DisplayCall { head: c_shell_display(ctx, "16f64_display_spec"), cast: "(double)",
                           tail: "((nova_int)0LL), false, ((nova_int)0LL), false, false, nova_make_Align_Left(), (nova_char)(32U)" }
         }
         PfInt => {
@@ -253,7 +253,7 @@ fn display_call_of(row BuiltinType) -> DisplayCall {
                     "novac/src/emit_c/emit_interp.nv:252",
                     "emit_c: an unsigned 64-bit interpolation slot passed the checker -- the runtime has no display for it")
             }
-            DisplayCall { head: "${sb_ns}16int_display_spec", cast: "(nova_int)",
+            DisplayCall { head: c_shell_display(ctx, "16int_display_spec"), cast: "(nova_int)",
                           tail: "((nova_int)0LL), ((nova_int)10LL), false, false, false, false, nova_make_Align_Left(), (nova_char)(32U)" }
         }
         PfUnit => ice_at("novac/src/emit_c/emit_interp.nv:259", "emit_c: a unit interpolation slot passed the checker")

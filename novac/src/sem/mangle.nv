@@ -1,10 +1,16 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Donor: rustc `rustc_symbol_mangling` — a symbol name is a deterministic
 // Role: the mangling door — every C identifier is a function of the entity, one-way (П24).
+//   Since the C-name wave of 2026-11-29 the roots below (`c_struct`, `c_callable`,
+//   `c_tag`, `c_maker`, ...) are KEYS into the one assignment door
+//   (c_name_door.nv: role + type or row + substitution), and the `*_scheme`
+//   functions beside each root are what the door spells by. This file forms
+//   names; that one decides them.
 // Used by: emit_c only (E1+); mono at E2-b2 makes it a function of (decl, args); the shell-freshness guard holds
 // primitives to the ABI.
 // Guarded by: check-novac-mangling-one-way.py (no C name is ever parsed back), check-novac-mangle-fixed-point.sh
-// (primitive spellings match the oracle ABI), check-novac-no-name-hardcode.py.
+// (primitive spellings match the oracle ABI), check-novac-no-name-hardcode.py,
+// check-novac-c-name-door.sh (no C name of a type, a function or an instance is formed outside the door).
 // FUNCTION of the entity, computed at the door, never stored and never parsed
 // back; NOT taken: the v0 grammar itself (our names must match nova_rt.h ABI
 // for primitives, so the spelling is the oracle's fixed point, П25).
@@ -78,7 +84,7 @@ export fn carrier_of(ctx Ctx, t TyId) -> TyId {
         steps += 1
     }
     ice_at(
-        "novac/src/sem/mangle.nv:80",
+        "novac/src/sem/mangle.nv:86",
         "mangle: a newtype chain longer than the registry -- a cycle reached the carrier door")
 }
 
@@ -221,7 +227,10 @@ fn instance_source_name(ctx Ctx, t TyId) -> str {
 /// value or a pointer. The oracle names the tag enum off the TYPE's name even
 /// when the value struct is `NovaValue_<X>` -- measured in the fresh shell,
 /// `novac/src/emit_c/shell.tpl.c:56-58`. `<X>` is the D381 base (`type_base`).
-export fn c_tag_enum(ctx Ctx, t TyId) -> str => "Nova_${type_base(ctx, t)}_Tag"
+export fn c_tag_enum(ctx Ctx, t TyId) -> str => ctx.c_name(c_key_ty(CNameRole.TagEnum, t))
+
+/// The SCHEME of a tag enum's name (c_name_door.nv dispatches here).
+fn tag_enum_scheme(ctx Ctx, t TyId) -> str => "Nova_${type_base(ctx, t)}_Tag"
 
 /// Is this type a record DECLARED `value`?
 ///
@@ -312,23 +321,18 @@ fn c_layout(ctx Ctx, t TyId) -> CLayout {
             // a pointer (shell.tpl.c, `NovaValue_CharsIter*`).
             // The shape decides both the prefix and whether a pointer is
             // written: only a plain record lives on the heap (see c_struct).
+            // THE BASE IS THE STRUCT'S NAME, asked of the door by the key the
+            // struct definition itself is asked by (c_name_door.nv): a type's
+            // spelling and its struct's are ONE assignment, not two spellings
+            // kept equal by hand.
             TkRecord => {
                 // A PROTOCOL-typed value is laid out as its implementor (interop
                 // pair, `impl_of_proto`): `mut f Fmt` is `Nova_FmtCtx* f`.
                 ro it = impl_of_proto(ctx, t)
-                return match shape_of(ctx, it) {
-                    Record => CLayout { base: "Nova_${type_base(ctx, it)}", by_ptr: true }
-                    ValueRecord => CLayout { base: "NovaValue_${type_base(ctx, it)}", by_ptr: false }
-                    NamedTuple | PositionalTuple | AnonNamedTuple | AnonPositionalTuple =>
-                        CLayout { base: "${PAREN_RECORD_C_PREFIX}${type_base(ctx, it)}", by_ptr: false }
-                }
+                return CLayout { base: c_struct(ctx, it), by_ptr: shape_of(ctx, it) == RecordShape.Record }
             }
             // A4: payload-less unfenced sums are VALUES, as the oracle emits them.
-            TkSum => {
-                ro nm = type_base(ctx, t)
-                if is_value_sum(ctx, t) { return CLayout { base: "NovaValue_${nm}", by_ptr: false } }
-                return CLayout { base: "Nova_${nm}", by_ptr: true }
-            }
+            TkSum => { return CLayout { base: c_struct(ctx, t), by_ptr: !is_value_sum(ctx, t) } }
             // A NEWTYPE is a distinct TYPE with the representation's LAYOUT, so
             // its C spelling is the representation's -- zero cost, and what the
             // oracle emits too (`typedef nova_int Nova_Row;` and then a plain
@@ -348,24 +352,24 @@ fn c_layout(ctx Ctx, t TyId) -> CLayout {
                 if is_shell_outcome(ctx, t) { return CLayout { base: "Nova_Outcome", by_ptr: true } }
                 ro fam = family_instance_name(ctx, t)
                 if fam != "" { return CLayout { base: fam, by_ptr: family_by_pointer(ctx, t) } }
-                return CLayout { base: instance_struct_name(ctx, t), by_ptr: true }
+                return CLayout { base: c_struct(ctx, t), by_ptr: true }
             }
             TkParam => { ice_at(
-                "novac/src/sem/mangle.nv:353",
+                "novac/src/sem/mangle.nv:357",
                 "mangle: c_type of a type parameter — layout is asked before substitution") }
             TkInfer => { ice_at(
-                "novac/src/sem/mangle.nv:356",
+                "novac/src/sem/mangle.nv:360",
                 "mangle: c_type of an inference variable — a variable escaped its body") }
             // TkEffect: unreachable while the with-doors refuse non-handler values;
             // ice, not a fallback (E4 wave). Effect types get a C spelling with the
             // Effect-type stage, not by masquerading as a record pointer here.
             TkEffect => { ice_at(
-                "novac/src/sem/mangle.nv:362",
+                "novac/src/sem/mangle.nv:366",
                 "mangle: c_type of an EFFECT type — effect values are typed by with-doors, which are not built yet (E4 wave)") }
             // A tuple is a BY-VALUE mono struct (D123): its C type IS its
             // struct name, no pointer -- the same word `value` means on a
             // record, and the shell's own pair typedefs are structs by value.
-            TkTuple => { return CLayout { base: mono_tuple_name(ctx, t), by_ptr: false } }
+            TkTuple => { return CLayout { base: c_struct(ctx, t), by_ptr: false } }
             // A POINTER is its pointee's C type with a star -- `*mut T` is `T*`,
             // `*T` is `const T*` (the oracle's spelling, read off the shell:
             // `copy_n_nonoverlapping(const nova_int* src, nova_int* dst, ..)`).
@@ -382,7 +386,7 @@ fn c_layout(ctx Ctx, t TyId) -> CLayout {
             TkFn => { return CLayout { base: "NovaClosBase", by_ptr: true } }
         }
     }
-    ice_at("novac/src/sem/mangle.nv:385", "mangle: type id outside the registry — no silent int default (#652 class)")
+    ice_at("novac/src/sem/mangle.nv:389", "mangle: type id outside the registry — no silent int default (#652 class)")
 }
 
 /// C name of a user type's struct (no pointer): `Nova_<name>`.
@@ -392,17 +396,24 @@ fn c_layout(ctx Ctx, t TyId) -> CLayout {
 /// panic instead of an honest `ice`, and the kind was tested by an if
 /// instead of an exhaustive match, so a fourth kind would have been spelled
 /// as a struct in silence (П21).
-export fn c_struct(ctx Ctx, t TyId) -> str {
+export fn c_struct(ctx Ctx, t TyId) -> str
+    requires is_ty(t), "mangle: struct name asked for `no type`"
+{
+    ctx.c_name(c_key_ty(CNameRole.Struct, t))
+}
+
+/// The SCHEME of a struct's name (c_name_door.nv dispatches here).
+fn struct_scheme(ctx Ctx, t TyId) -> str {
     if !is_ty(t) {
-        ice_at("novac/src/sem/mangle.nv:397", "mangle: struct name asked for `no type`")
+        ice_at("novac/src/sem/mangle.nv:408", "mangle: struct name asked for `no type`")
     }
     match ctx.tys.kind_of(t) {
-        TkPrim => { ice_at("novac/src/sem/mangle.nv:400", "mangle: a primitive has no struct name") }
+        TkPrim => { ice_at("novac/src/sem/mangle.nv:411", "mangle: a primitive has no struct name") }
         TkPtr => { ice_at(
-            "novac/src/sem/mangle.nv:401",
+            "novac/src/sem/mangle.nv:412",
             "mangle: a pointer has no struct name -- it is its pointee's type with a star") }
         TkFn => { ice_at(
-            "novac/src/sem/mangle.nv:404",
+            "novac/src/sem/mangle.nv:415",
             "mangle: a function type has no struct name -- its values are not emitted while closures are refused (task 134)") }
         // THE SHAPE decides the prefix, and all three spellings are the
         // ORACLE's, measured off its own emission (P25 -- the fixed point of
@@ -428,19 +439,19 @@ export fn c_struct(ctx Ctx, t TyId) -> str {
             if is_shell_outcome(ctx, t) { return "Nova_Outcome" }
             ro fam = family_instance_name(ctx, t)
             if fam != "" { return fam }
-            return instance_struct_name(ctx, t)
+            return instance_struct_scheme(ctx, t)
         }
         TkParam => { ice_at(
-            "novac/src/sem/mangle.nv:433",
+            "novac/src/sem/mangle.nv:444",
             "mangle: struct name of a type parameter — no layout before substitution") }
         TkInfer => { ice_at(
-            "novac/src/sem/mangle.nv:436",
+            "novac/src/sem/mangle.nv:447",
             "mangle: struct name of an inference variable — a variable escaped its body") }
         // TkEffect: unreachable while the with-doors refuse non-handler values;
         // ice, not a fallback (E4 wave). An effect owns operation rows, not a C
         // struct.
         TkEffect => { ice_at(
-            "novac/src/sem/mangle.nv:442",
+            "novac/src/sem/mangle.nv:453",
             "mangle: struct name of an EFFECT type — an effect declares no C struct; with-doors refuse non-handler values (E4 wave)") }
         // The typedef is self-named (`typedef struct X {...} X;`), so the
         // struct name and the C type are the one string.
@@ -521,7 +532,7 @@ export fn vec_op_c(ctx Ctx, vec_t TyId, name str, row FnRow) -> str {
     if ctx.interop.has(shell) { return shell }
     if raw_row(row) < 0 {
         ice_at(
-            "novac/src/sem/mangle.nv:523",
+            "novac/src/sem/mangle.nv:534",
             "mangle: an implicit vector operation the shell lacks reached emission with no row recorded")
     } else {
         // The row the checker recorded for this operation.
@@ -533,7 +544,11 @@ export fn vec_op_c(ctx Ctx, vec_t TyId, name str, row FnRow) -> str {
 /// missing `Nova_` prefix, which is how the oracle spells methods
 /// (`Vec____nova_int_method_push`, measured 2026-08-26). Interop, same end
 /// condition.
-export fn c_instance_method(ctx Ctx, t TyId, name str) -> str {
+export fn c_instance_method(ctx Ctx, t TyId, name str) -> str =>
+    ctx.c_name(c_key_method(CNameRole.InstanceMethod, t, name))
+
+/// The SCHEME of an instance method's name (c_name_door.nv dispatches here).
+fn instance_method_scheme(ctx Ctx, t TyId, name str) -> str {
     // TWO FAMILIES, TWO SPELLINGS, both READ OFF THE SHELL and neither invented
     // (2026-09-18). A generic RECORD instance is `<Head>____<args>_method_<name>`
     // (`Vec____nova_int_method_display`), while a generic SUM is
@@ -578,7 +593,10 @@ export fn c_instance_method(ctx Ctx, t TyId, name str) -> str {
 /// Interop, with the same end condition as the rest of it: the door goes the day
 /// novac emits the prelude itself and every method has a body of ours.
 export fn c_shell_method(ctx Ctx, t TyId, name str) -> str =>
-    "Nova_${ty_source_name(ctx, t)}_method_${name}"
+    ctx.c_name(c_key_method(CNameRole.ShellMethod, t, name))
+
+/// The SCHEME of a plain type's shell method (c_name_door.nv dispatches here).
+fn shell_method_scheme(ctx Ctx, t TyId, name str) -> str => "Nova_${ty_source_name(ctx, t)}_method_${name}"
 
 /// The C cell of a MODULE VALUE (`ro NAME = expr`, 274.5 section 6) and the
 /// function that computes it once. OURS, not interop: the cell never
@@ -597,7 +615,11 @@ export fn module_value_init_c_name(name str) -> str => "novac_mvinit_${name.repl
 /// the day novac compiles handed modules into the unit (E2-b2 multi-file).
 /// Asked only of a row whose `handed_from` is set -- a row of the file's own has no
 /// shell symbol, and the caller's `compiles_body` question comes first.
-export fn c_free_symbol(ctx Ctx, row FnRow) -> str {
+export fn c_free_symbol(ctx Ctx, row FnRow) -> str =>
+    ctx.c_name(c_key_row(CNameRole.FreeSymbol, row, []TyId.new()))
+
+/// The SCHEME of a handed free function's name (c_name_door.nv dispatches here).
+fn free_symbol_scheme(ctx Ctx, row FnRow) -> str {
     if ctx.is_host_os_bridge(row) { return HOST_OS_C_FN }
     ro fd = ctx.fns.rows[raw_row(row)]
     consume s = StringBuilder.new(cap: 48)
@@ -656,7 +678,10 @@ export fn mono_tuple_name(ctx Ctx, t TyId) -> str {
 
 /// C name of a sum's tag constant for a variant: `NOVAC_TAG_<Sum>_<Variant>`
 /// (novac's own namespace for user sums — the oracle's NOVA_TAG_ is its).
-export fn c_tag(ctx Ctx, vrow VariantRow) -> str {
+export fn c_tag(ctx Ctx, vrow VariantRow) -> str => ctx.c_name(c_key_variant(CNameRole.TagConst, vrow))
+
+/// The SCHEME of a tag constant's name (c_name_door.nv dispatches here).
+fn tag_scheme(ctx Ctx, vrow VariantRow) -> str {
     ro vd = ctx.variant_rows[raw_vrow(vrow)]
     // The SHELL's sum's tags are the shell's (`NOVA_TAG_ScopeOutcome_Success`) -- the
     // split `c_maker` below makes for its maker. Spelled in our namespace, a test of
@@ -687,7 +712,10 @@ export fn c_shell_tag(ctx Ctx, vrow VariantRow) -> str {
 }
 
 /// C name of a variant's maker function: `novac_make_<Sum>_<Variant>`.
-export fn c_maker(ctx Ctx, vrow VariantRow) -> str {
+export fn c_maker(ctx Ctx, vrow VariantRow) -> str => ctx.c_name(c_key_variant(CNameRole.Maker, vrow))
+
+/// The SCHEME of a maker's name (c_name_door.nv dispatches here).
+fn maker_scheme(ctx Ctx, vrow VariantRow) -> str {
     ro vd = ctx.variant_rows[raw_vrow(vrow)]
     ro sname = decl_of_ty(ctx, vd.sum_id).name
     // The SHELL's sum (`program_type_module` None): its maker answers to the
@@ -732,6 +760,11 @@ const ENTRY_C_NAME = "nova_fn_main_impl"
 export fn c_callable(ctx Ctx, row FnRow, subst []TyId) -> str
     requires raw_row(row) >= 0 && raw_row(row) < ctx.fns.rows.len(), "mangle: callable row outside the registry"
 {
+    ctx.c_name(c_key_row(CNameRole.Callable, row, subst))
+}
+
+/// The SCHEME of a callable's name (c_name_door.nv dispatches here).
+fn callable_scheme(ctx Ctx, row FnRow, subst []TyId) -> str {
     ro fd = ctx.fns.rows[raw_row(row)]
     if is_entry_fn(fd) {
         return ENTRY_C_NAME
@@ -823,7 +856,7 @@ export fn subst_type(ctx Ctx, t TyId, subst []TyId) -> TyId {
             ro r = ctx.tys.subst_known(t, subst)
             if !is_ty(r) {
                 ice_at(
-                    "novac/src/sem/mangle.nv:825",
+                    "novac/src/sem/mangle.nv:858",
                     "mangle: a substituted type the checker never interned -- the instance was not typed through it")
             } else {
                 // Interned: the one id this term has.
@@ -859,111 +892,4 @@ fn mode_tag(m ParamMode) -> str => match m {
     ModeRo => ""
     ModeMut => "m_"
     ModeConsume => "c_"
-}
-
-/// The tag of an INSTANCE inside one of our names: head, `_of_`, the argument
-/// tags joined by `_and_` -- `Vec_of_nova_int`, `Pair_of_nova_int_and_nova_str`.
-fn instance_tag(ctx Ctx, t TyId, subst []TyId) -> str {
-    consume s = StringBuilder.new(cap: 48)
-    s.append(decl_of_ty(ctx, t).name)
-    s.append("_of_")
-    for i in 0..ctx.tys.arg_count(t) {
-        if i > 0 {
-            s.append("_and_")
-        } else {
-            // The first argument follows `_of_` directly.
-        }
-        s.append(type_tag(ctx, ctx.tys.arg(t, i), subst))
-    }
-    s
-}
-
-/// A POINTER's tag inside one of OUR names: `_ptr_` or `_mutptr_`, then the
-/// pointee's tag -- pieces, like `_of_` and `_and_` above, never a name.
-fn ptr_tag(ctx Ctx, t TyId, subst []TyId) -> str {
-    consume s = StringBuilder.new(cap: 32)
-    s.append(if ctx.tys.ptr_is_mut(t) { "_mutptr_" } else { "_ptr_" })
-    s.append(type_tag(ctx, ctx.tys.arg(t, 0), subst))
-    s
-}
-
-/// A FUNCTION type's tag inside one of OUR names (task 134): `_fn_`, the
-/// parameter tags joined by `_and_`, then `_to_` and the result's tag. The
-/// result rides LAST in the term's args (the interning door's contract), so
-/// it is `args[arg_count - 1]`, and the parameters are everything before it.
-fn fn_tag(ctx Ctx, t TyId, subst []TyId) -> str {
-    consume s = StringBuilder.new(cap: 48)
-    s.append("_fn_")
-    ro arity = ctx.tys.arg_count(t) - 1
-    for i in 0..arity {
-        if i > 0 {
-            s.append("_and_")
-        } else {
-            // The first parameter follows `_fn_` directly.
-        }
-        s.append(type_tag(ctx, ctx.tys.arg(t, i), subst))
-    }
-    s.append("_to_")
-    s.append(type_tag(ctx, ctx.tys.arg(t, arity), subst))
-    s
-}
-
-/// An identifier-safe tag for a type, for use INSIDE a C name.
-///
-/// `c_type` cannot serve here: it answers with C syntax (`Nova_Pt*`), and a
-/// star is not a letter. The tag answers a different question -- "which type is
-/// this, spelled so it can sit in an identifier" -- and the two must not be
-/// conflated, or the first pointer instance emits a name C refuses to parse.
-///
-/// `subst` is the substitution of the declaration's type parameters: when a
-/// parameter is `TkParam` with index `i`, `subst[i]` is the concrete type.
-/// Empty for every ordinary callable.
-fn type_tag(ctx Ctx, t TyId, subst []TyId) -> str
-    requires is_ty(t), "mangle: type_tag of `no type`"
-{
-    match ctx.tys.kind_of(t) {
-        TkPrim => prim_c_name(ctx.tys.prim_ordinal_of(t))
-        // A record and a sum are named the same way: one case.
-        TkRecord | TkSum => decl_of_ty(ctx, t).name
-        // The newtype's OWN name, never the representation's: `f(Row)` and
-        // `f(int)` are two callables, and the C name is what keeps them apart.
-        TkNewtype => decl_of_ty(ctx, t).name
-        // A tuple in a callable's C name spells as its D123 mono struct --
-        // unique per component list and stable, so overloading by a tuple
-        // RETURN type works the D84 way (step 4b). A tuple PARAMETER stays
-        // outside the wave's bounds, held by the checker's named refusal in
-        // bind_typed_param, not by this spelling's absence. SUBSTITUTED first,
-        // like every term with parameters inside: std's `Vec[T] @split_at`
-        // returns `(Self, Self)`, and its instance's name asked the layout of
-        // `T` (ice, registry 1557).
-        TkTuple => mono_tuple_name(ctx, subst_type(ctx, t, subst))
-        // An INSTANCE inside one of OUR names: `Vec_of_nova_int`. This is not
-        // the shell's spelling (`Vec____nova_int`) on purpose -- a callable's C
-        // name is ours (274 section 7.0), and the pieces are chosen so no
-        // parameter separator (`__`) can be mistaken for an argument separator:
-        // `take__Vec__nova_int` would read as two parameters. Found by the first
-        // literal that reached emission (2026-08-26): `fn first(xs []int)` iced
-        // here while its call site had already been accepted.
-        TkApp => instance_tag(ctx, t, subst)
-        // A type parameter resolved through the substitution -- by the ONE
-        // door that applies one, so the mangler and mono cannot disagree about
-        // what `T` stands for.
-        TkParam => type_tag(ctx, subst_type(ctx, t, subst), subst)
-        TkInfer => ice_at(
-            "novac/src/sem/mangle.nv:952",
-            "mangle: type_tag of an inference variable — inference arrives at E2-b3")
-        // TkEffect: unreachable while the with-doors refuse non-handler values;
-        // ice, not a fallback (E4 wave). A callable named BY an effect type is a
-        // with-typing question, not a mangle guess.
-        // A POINTER in one of OUR names: the pointee's tag behind a piece that
-        // cannot be a parameter separator (`ptr_tag`).
-        TkPtr => ptr_tag(ctx, t, subst)
-        // A FUNCTION type in one of OUR names (task 134): the parameters' tags
-        // joined by `_and_` behind a `_fn_` piece, then `_to_` and the result's
-        // tag -- pieces, never a name, exactly as `_of_` and `_ptr_` are.
-        TkFn => fn_tag(ctx, t, subst)
-        TkEffect => ice_at(
-            "novac/src/sem/mangle.nv:965",
-            "mangle: type_tag of an EFFECT type — an effect value reaches a callable name only through a with-door bug (E4 wave)")
-    }
 }
