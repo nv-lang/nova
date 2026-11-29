@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT value-typed: after-join=40 before-join=0
+// EXPECT_STDOUT unit-typed: after-join=0 before-join=40
+
+// Registry 221.1 No.2041, re-attributed. The report read "parallel for
+// starves next to an endless spawn-monitor in one supervised scope": with
+// `spawn { monitor }` placed first and `parallel for` as the last element of
+// the block, no worker body ever started, while the same workers spawned from
+// a plain `for` loop started at once.
+//
+// The scheduler is not involved. A `supervised` block is a value-expression:
+// its trailing expression is evaluated AFTER the join of every child (D71,
+// D414 section 4). A block-final `parallel for` whose body ends with an
+// expression is typed `[]T`, so it IS that trailing expression and runs once
+// every child has completed -- next to a child that never completes, never.
+// The plain `for` is a statement and runs before the join, which is the whole
+// difference the report saw as a workaround.
+//
+// The same D-block paragraph keeps a unit-typed trailing eager, before the
+// join ("the typical case of `spawn { ... }` as the last statement"). A
+// `parallel for` whose body has no trailing expression is unit-typed and
+// takes that path. Both placements are pinned here on one carrier, 40
+// iterations so that the spawn path is used and not the inline threshold.
+// Whether the loop's own value is used changes nothing: it is the type of
+// the block's last expression that decides.
+//
+// A child flips `stage` after one second; every worker body records whether
+// `stage` was still 0 when it ran. Workers that run before the join see 0;
+// workers evaluated after the join see the flipped value.
+module standalone.supervised_trailing_parfor_placement
+
+import std.time.duration
+
+fn main() -> () {
+    mut stage = AtomicInt.new(0)
+    mut after_join = AtomicInt.new(0)
+    mut before_join = AtomicInt.new(0)
+
+    // Value-typed trailing: the body ends with the expression `seen`.
+    supervised {
+        spawn {
+            1.to_seconds().sleep()
+            stage.store(2)
+        }
+        parallel for w in 0..40 {
+            ro seen = stage.load()
+            if seen == 2 { after_join.fetch_add(1) } else { before_join.fetch_add(1) }
+            seen
+        }
+    }
+    print("value-typed: after-join=${after_join.load()} before-join=${before_join.load()}")
+
+    stage.store(0)
+    after_join.store(0)
+    before_join.store(0)
+
+    // Unit-typed trailing: the body ends with a statement (`seen = 0`), so it
+    // has no trailing expression. An `if` is an expression in Nova; ending
+    // the body with one makes the loop value-typed again.
+    supervised {
+        spawn {
+            1.to_seconds().sleep()
+            stage.store(4)
+        }
+        parallel for w in 0..40 {
+            mut seen = stage.load()
+            if seen == 4 { after_join.fetch_add(1) } else { before_join.fetch_add(1) }
+            seen = 0
+        }
+    }
+    print("unit-typed: after-join=${after_join.load()} before-join=${before_join.load()}")
+}
