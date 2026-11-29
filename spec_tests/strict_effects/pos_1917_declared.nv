@@ -1,0 +1,62 @@
+// Plan 197 / Registry 221.1 №1917 (--strict-effects fixture, POSITIVE).
+// The call shapes of neg_1917_*.nv with the obligation discharged: the
+// enclosing fn declares the effect (or handles it with a `with` block).
+// Must pass BOTH with and without --strict-effects.
+
+module strict_effects.pos_1917_declared
+
+type Counter effect {
+    fn next() -> int
+}
+
+fn tick() Counter -> int =>
+    Counter.next()
+
+type Lamp { on bool }
+
+fn Lamp @emit() Io -> () {
+    println("emit")
+}
+
+type Ticker protocol {
+    @tk() Counter -> int
+}
+
+#impl(Ticker)
+fn Lamp @tk() Counter -> int =>
+    Counter.next()
+
+export fn caller_fn_value() Counter -> int {
+    ro f fn() Counter -> int = tick
+    f()
+}
+
+export fn caller_method(l Lamp) Io -> () {
+    l.emit()
+}
+
+export fn caller_proto(p Ticker) Counter -> int {
+    p.tk()
+}
+
+export fn caller_generic[T Ticker](v T) Counter -> int {
+    v.tk()
+}
+
+export fn caller_handled() -> int {
+    with Counter = effect Counter { next() -> int => 7 } {
+        ro f fn() Counter -> int = tick
+        f()
+    }
+}
+
+fn main() Io -> () {
+    with Counter = effect Counter { next() -> int => 7 } {
+        ro a = caller_fn_value()
+        ro b = caller_proto(Lamp { on: false })
+        ro c = caller_generic(Lamp { on: false })
+        ro d = caller_handled()
+        println("${a}${b}${c}${d}")
+    }
+    caller_method(Lamp { on: false })
+}

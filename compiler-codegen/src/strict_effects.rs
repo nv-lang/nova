@@ -53,6 +53,19 @@
 //! re-assignment through a `mut` fn-typed binding (`Stmt::Assign`), and
 //! nested (non-tail) block trailing expressions used as an outer
 //! if/match-as-expression value.
+//!
+//! Registry 221.1 №1917: a call THROUGH A VALUE used to be a third blind
+//! spot of diagnostic 1 -- `check_callee_effects` only ever ran for a named
+//! fn or a `Type.method` receiver, so a fn-typed local/param (`f()`), a
+//! bound closure, a method on a value receiver (`l.emit()`), a protocol or
+//! generic-bound parameter's method never reached it. `CapabilityCtx` now
+//! resolves the callee's effect row from the value's static type (fn type
+//! row, declared method, protocol method) -- see `value_callee_effect_rows`
+//! in `types/mod.rs`. What stays out of reach, by design (D448: a fn type's
+//! row is a LOWER bound): a value whose type declares nothing
+//! (`fn() -> int` holding `tick`). Diagnostic 2 fires at the binding when the
+//! value is a bare named-fn reference; a value obtained through a call, a
+//! record field or a parameter is opaque here.
 
 use crate::ast::{
     ArrayElem, Block, ElseBranch, Expr, ExprKind, FnBody, FnDecl, Item, MatchArmBody,
