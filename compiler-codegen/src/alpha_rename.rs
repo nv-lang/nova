@@ -206,6 +206,11 @@ struct Renamer<'t> {
     /// Every name that must not be produced as a fresh `__sN` name: all user
     /// identifiers of the current item plus already-generated names.
     reserved: HashSet<String>,
+    /// Registry 221.1 No.2018 (D347 R3): set by [`Renamer::stmt`] for a
+    /// non-consume `ro`/`mut x = rhs` whose `rhs` (already renamed) reads the
+    /// ENCLOSING binding of `x`. The new binding is then minted under a fresh
+    /// unique name by [`Renamer::declare`] — see there.
+    nested_self_read: bool,
     tables: &'t mut RebindTables,
 }
 
@@ -215,6 +220,7 @@ impl<'t> Renamer<'t> {
             scopes: Vec::new(),
             counters: HashMap::new(),
             reserved,
+            nested_self_read: false,
             tables,
         }
     }
@@ -246,6 +252,16 @@ impl<'t> Renamer<'t> {
     /// Exception: a rebind whose prior binding is a matching-context pattern
     /// binding (see [`Scope::pattern_origin`]) is left un-uniquified — the
     /// downstream checker/codegen for that narrow form is pre-existing-broken.
+    ///
+    /// Registry 221.1 No.2018 (D347 R3): a NESTED-scope shadow over an
+    /// enclosing binding of the same name normally keeps that name (it lowers
+    /// to a nested C block). But when its initializer READS the name, the
+    /// generated `T x = <rhs on x>;` declares the new C slot before its own
+    /// initializer, and the rhs reads the uninitialized slot instead of the
+    /// old binding. Such a binding gets a fresh unique name too, so the rhs
+    /// (renamed to the old binding) and the new slot are distinct C names.
+    /// Not recorded in `shadows`: R2 (`E_REBIND_LIVE_CONSUME`) is same-scope
+    /// only, and this path is not a `consume` binding.
     fn declare(&mut self, name: &str, from_pattern: bool) -> String {
         if name == "_" {
             return "_".to_string();
@@ -254,6 +270,8 @@ impl<'t> Renamer<'t> {
         let existing = scope.map.get(name).cloned();
         let is_first = existing.is_none();
         let over_pattern = scope.pattern_origin.contains(name);
+        let nested_self_read =
+            self.nested_self_read && is_first && self.resolve(name).is_some();
         let unique = match existing {
             Some(_) if over_pattern => {
                 // Rebind over a matching-context pattern binding — do NOT rename
@@ -263,6 +281,11 @@ impl<'t> Renamer<'t> {
             Some(prev) => {
                 let fresh = self.fresh(name);
                 self.tables.shadows.insert(fresh.clone(), prev);
+                self.tables.originals.insert(fresh.clone(), name.to_string());
+                fresh
+            }
+            None if nested_self_read => {
+                let fresh = self.fresh(name);
                 self.tables.originals.insert(fresh.clone(), name.to_string());
                 fresh
             }
@@ -365,7 +388,19 @@ impl<'t> Renamer<'t> {
                         return;
                     }
                 }
+                // No.2018 (D347 R3): does the renamed RHS read the enclosing
+                // binding this Ident pattern is about to shadow? Decided here,
+                // consumed by the `declare` call inside `declare_pattern`.
+                self.nested_self_read = match &d.pattern {
+                    Pattern::Ident { name, .. } => {
+                        let mut rhs_names = HashSet::new();
+                        collect_names_expr(&d.value, &mut rhs_names);
+                        self.resolve(name).map_or(false, |old| rhs_names.contains(&old))
+                    }
+                    _ => false,
+                };
                 self.declare_pattern(&mut d.pattern, false);
+                self.nested_self_read = false;
             }
             Stmt::Const(d) => {
                 self.expr(&mut d.value);
