@@ -1,0 +1,12 @@
+module default.main
+
+// C7: D88 table (03-syntax.md:5324): "no arguments / T is not inferred -> default is used";
+// D88 example (03-syntax.md:5331): "first[]([]) // ERROR: empty array, T is not inferred";
+// D499 item 4: an uninferred argument is a compile error.
+fn first[T = int](xs []T) -> int {
+    0
+}
+
+fn main() Io {
+    println("built ok: ${first([])}")
+}
