@@ -4090,6 +4090,100 @@ fn display_name(path: &Path, cwd: &Path) -> String {
     rel.with_extension("").to_string_lossy().replace('\\', "/")
 }
 
+/// Registry №1040 (acceptance item 1): a folder-module directory collapses
+/// into ONE compile unit represented by its alphabetically first peer (Plan
+/// 169.1 Ф.8), and `--filter` used to be matched against that entry's name
+/// only — so a filter naming any OTHER peer of the folder selected nothing.
+/// The collapse is deliberate (one CU per folder is both the mega-CU speed
+/// and the peers semantics) and is kept whole: given such an entry, this
+/// returns the display names of the peers whose name contains `filter`, or
+/// `None` when the entry is not a folder-module entry / no peer matches.
+/// I/O here is justified: it runs only when a filter is set and the entry
+/// itself did not match.
+fn folder_peer_matching_filter(entry: &Path, cwd: &Path, filter: &str) -> Option<Vec<String>> {
+    let dir = entry.parent()?;
+    let target = crate::imports::current_target_os();
+    let mut peers: Vec<PathBuf> = Vec::new();
+    for item in std::fs::read_dir(dir).ok()?.flatten() {
+        let path = item.path();
+        if path.extension().and_then(|s| s.to_str()) != Some("nv") {
+            continue;
+        }
+        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else { continue; };
+        // Same two gates `walk_nv_selected_ex` applies before collapsing.
+        if stem == "_module" { continue; }
+        let core_stem = strip_slow_suffix(stem);
+        let core_stem = core_stem.strip_suffix("_test").unwrap_or(core_stem);
+        if !crate::imports::peer_active_for_target_pub(core_stem, target) { continue; }
+        peers.push(path);
+    }
+    if !is_folder_module_dir(&peers) {
+        return None;
+    }
+    let matched: Vec<String> = peers.iter()
+        .map(|p| display_name(p, cwd))
+        .filter(|d| d.contains(filter))
+        .collect();
+    if matched.is_empty() { None } else { Some(matched) }
+}
+
+#[cfg(test)]
+mod reg1040_folder_peer_filter_tests {
+    use super::folder_peer_matching_filter;
+    use std::path::PathBuf;
+
+    fn scratch(tag: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("nova_reg1040_{}_{}", std::process::id(), tag));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("create temp root");
+        root
+    }
+
+    fn write(path: &std::path::Path, body: &str) {
+        std::fs::write(path, body).expect("write fixture file");
+    }
+
+    /// POSITIVE: `zeta.nv` is a peer of a folder-module whose entry is
+    /// `alpha.nv` — a filter naming `zeta` finds it through the entry.
+    #[test]
+    fn peer_of_folder_module_is_found_from_entry() {
+        let root = scratch("peer");
+        write(&root.join("alpha.nv"), "module t\nfn a() {}\n");
+        write(&root.join("zeta.nv"), "module t\ntest \"z\" {}\n");
+        write(&root.join("_module.nv"), "[module]\n");
+
+        let entry = root.join("alpha.nv");
+        let got = folder_peer_matching_filter(&entry, &root, "zeta").expect("peer must match");
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(got, vec!["zeta".to_string()], "cwd-relative display names");
+    }
+
+    /// NEGATIVE: nothing in the folder carries the name — no selection.
+    #[test]
+    fn no_peer_match_is_none() {
+        let root = scratch("nomatch");
+        write(&root.join("alpha.nv"), "module t\nfn a() {}\n");
+        write(&root.join("beta.nv"), "module t\nfn b() {}\n");
+
+        let got = folder_peer_matching_filter(&root.join("alpha.nv"), &root, "gamma");
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(got.is_none());
+    }
+
+    /// NEGATIVE: a directory of unrelated standalone fixtures is NOT a
+    /// folder-module — their files are separate inputs and need no lookup.
+    #[test]
+    fn standalone_dir_is_not_a_folder_module() {
+        let root = scratch("standalone");
+        write(&root.join("alpha.nv"), "module a\n");
+        write(&root.join("zeta.nv"), "module z\n");
+
+        let got = folder_peer_matching_filter(&root.join("alpha.nv"), &root, "zeta");
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(got.is_none());
+    }
+}
+
 /// JSON-escape для строк. Минимальный — обрабатывает контрольные символы.
 /// `serde_json` не подключаем (extra dependency не нужна для одной функции).
 ///
@@ -4473,9 +4567,16 @@ pub fn run_all(opts: TestAllOpts) -> Result<Summary> {
     // --filter-from/--rerun-failed narrow the SKIP rows exactly like real
     // tests (a lane-excluded file outside the requested --filter shouldn't
     // show up either).
-    let passes_filters = |nv_path: &Path, display: &str| -> bool {
-        if let Some(filter) = opts.filter {
-            if !display.contains(filter) { return false; }
+    //
+    // Registry №1040: `use_filter == false` runs every filter except the
+    // `--filter` substring — the caller then decides the substring itself
+    // (an entry may stand for a collapsed folder-module whose PEER carries
+    // the name the filter asks for; see `folder_peer_matching_filter`).
+    let passes_filters = |nv_path: &Path, display: &str, use_filter: bool| -> bool {
+        if use_filter {
+            if let Some(filter) = opts.filter {
+                if !display.contains(filter) { return false; }
+            }
         }
         // Plan 36.D: --skip применяется к display name И к raw path string
         // (для skip типа `std/runtime/` который может не попадать в display).
@@ -4498,18 +4599,63 @@ pub fn run_all(opts: TestAllOpts) -> Result<Summary> {
     // `None` (real job, goes through `run_one`) vs `Some(reason)` (skip
     // immediately, no codegen/cc/run attempted).
     let mut jobs: Vec<(String, PathBuf, Option<SkipReason>)> = Vec::new();
+    // Registry №1040: folder-modules whose peer (not the entry) matched the
+    // filter — the whole compile unit runs, so the run says so below.
+    let mut peer_matched_units: Vec<(String, Vec<String>)> = Vec::new();
     for nv_path in &inputs {
         let display = display_name(nv_path, &cwd);
-        if !passes_filters(nv_path, &display) { continue; }
+        if !passes_filters(nv_path, &display, true) {
+            let Some(filter) = opts.filter else { continue; };
+            if !passes_filters(nv_path, &display, false) { continue; }
+            let Some(peers) = folder_peer_matching_filter(nv_path, &cwd, filter) else { continue; };
+            peer_matched_units.push((display.clone(), peers));
+        }
         jobs.push((display, nv_path.clone(), None));
     }
     for (nv_path, reason) in &excluded_inputs {
         let display = display_name(nv_path, &cwd);
-        if !passes_filters(nv_path, &display) { continue; }
+        if !passes_filters(nv_path, &display, true) { continue; }
         jobs.push((display, nv_path.clone(), Some(SkipReason::LaneExcluded {
             lane: reason.lane_name(),
             hint: reason.hint(),
         })));
+    }
+
+    // Registry №1040 (K3): an empty selection is not a success. A positive
+    // selector (`--filter`, `--filter-from`) that chose nothing used to end
+    // in `PASS: 0  FAIL: 0` and exit 0 — a CI step judging by the exit code
+    // went green without running a single test. Now it is an error, and the
+    // results file of a previous run is left untouched (no empty record set
+    // replaces it). `--rerun-failed` is the one lawful empty run: there an
+    // empty set means "nothing to fix" and is said out loud instead.
+    let selector = match (opts.filter, opts.filter_from) {
+        (Some(f), _) => Some(format!("--filter `{}`", f)),
+        (None, Some(p)) => Some(format!("--filter-from `{}`", p.display())),
+        (None, None) => None,
+    };
+    if jobs.is_empty() {
+        if let Some(selector) = &selector {
+            if !opts.rerun_failed {
+                return Err(anyhow!(
+                    "{} selected no tests: {} file(s) discovered under {}",
+                    selector,
+                    inputs.len() + excluded_inputs.len(),
+                    effective_dirs.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", ")
+                ));
+            }
+        }
+    }
+    if opts.rerun_failed && jobs.is_empty() {
+        eprintln!(
+            "nova: --rerun-failed: no failed test to rerun among the discovered files — nothing to rerun"
+        );
+    }
+    for (entry, peers) in &peer_matched_units {
+        eprintln!(
+            "nova: --filter matched peer(s) of folder-module `{}`: {} — the whole compile unit runs",
+            entry,
+            peers.join(", ")
+        );
     }
 
     // Plan 27 Б.7: shuffle если задан seed.
@@ -4700,6 +4846,21 @@ pub fn run_all(opts: TestAllOpts) -> Result<Summary> {
         if s.is_pass() { pass += 1; }
         else if s.is_skipped() { skip += 1; }
         else { fail += 1; }
+    }
+
+    // Registry №1040, second half: the selector DID choose files, but every
+    // one of them is a lane-excluded SKIP — selected, yet nothing ran. A
+    // green exit here would be the same empty selection in different clothes
+    // (the registry's own case (1): `--filter m234` over spec_tests). The
+    // SKIP rows above name the lane and the flag that unlocks it.
+    if !opts.rerun_failed && pass + fail == 0 && skip > 0 {
+        if let Some(selector) = &selector {
+            return Err(anyhow!(
+                "{} selected {} file(s), all skipped — nothing ran (see the SKIP rows for the lane that excludes them)",
+                selector,
+                skip
+            ));
+        }
     }
 
     // Plan 26 Ф.10: save results. Skip'ы не сохраняем (not pass/fail).
