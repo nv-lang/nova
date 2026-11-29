@@ -15,10 +15,14 @@ name: nova-gate
 #      echo_client, net и tls пары) — ловит app-регрессии (арифметика/
 #      эффекты/линковка), которые conformance не видит.
 #
-# ЧТО НЕ ВХОДИТ (сознательно): `nova test std` — 5 std-тестов на Linux
-# документированы КРАСНЫМИ (docs/guide/linux-build.md §«Known gap»,
-# pre-existing, не по этому гейту) — они std-специфичны, conformance/
-# флагмана не касаются; вешать их сюда значило бы гейтить заведомо-красным.
+# ЧТО НЕ ВХОДИТ (сознательно): `nova test std` — НЕ потому, что он красный
+# (список пяти «давних красных» от 2026-07-16 устарел: на Linux набор зелёный,
+# docs/guide/linux-build.md §«Known gaps»), а потому, что его уже гоняет
+# ДРУГОЙ обязательный workflow на те же события —
+# `.github/workflows/nova-test-regression.yml`, шаг «Run std tests (against
+# the known-failure baseline)»: тот же страж check-std-test-baseline.sh, что и
+# ярус push местного гейта (№591/№402: два гейта проверяют одно и то же).
+# Второй прогон здесь стоил бы ~минуты на каждый пуш и не добавил бы ничего.
 #
 # Сборка — по верифицированному рецепту docs/guide/linux-build.md (2026-07-16,
 # WSL2 Ubuntu 26.04): пакеты apt (clang cmake make libgc-dev build-essential)

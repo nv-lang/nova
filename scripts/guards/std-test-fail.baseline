@@ -58,10 +58,8 @@
 # Option- и Vec-payload, независимо от типизации кодогена. Новый дефект,
 # №624, не тот же класс — не чинился в этом окне (см. отчёт p599).
 
-std/src/encoding/serde/decode_errors_test   # №624 (было №599/CC-FAIL, ЗАКРЫТО окном p599; теперь RUN-FAIL в sum_autoderive_test.nv, скрытый прежде тем же CC-FAIL)
 std/src/net/addr                            # №591 (только CI: wakes a directly-parked accept)
 std/src/os/d324_os_env_args_cwd_test        # №591 (RUN-FAIL на Linux: d453 `supervised(timeout:) reaps` — r == 0 ложно; CC-FAIL №1594 из этой единицы снят 2026-10-08, задача #43: d324 передают `.bytes()`, носитель — строка ниже)
-std/src/os/n1850_probe/env_bytes_str_literal_test  # №1594/№1850 (CC-FAIL: str-литерал в параметре `[]u8` `env_bytes` идёт в C как nova_str; проба-носитель, своя единица, 2026-10-08, задача #43)
 # 2026-09-09 (интегратор), НЕ регресс слияния — проверено ЗАПУСКОМ до записи.
 #   Отказ появился в полном прогоне `nova test std/src` (PASS 75 FAIL 3), а
 #   поодиночке тест зелёный ТРИ раза из трёх: `PASS: 1 FAIL: 0`.
@@ -76,3 +74,23 @@ std/src/os/n1850_probe/env_bytes_str_literal_test  # №1594/№1850 (CC-FAIL: s
 #   ЧТО ЗАКРОЕТ ЗАПИСЬ: тест перестаёт судить абсолютное время под чужой
 #   нагрузкой — либо получает свой бюджет, как `presume_446_stress`, либо
 #   судит отношение, а не абсолют (тот же приём, что предложен для №1058).
+#
+# 2026-11-29 (ветка fix/std-suite-green): два имени УШЛИ, каждое со своей
+# фикстурой в spec_tests/conformance/standalone/.
+#
+# std/src/os/n1850_probe/env_bytes_str_literal_test — №1850 закрыт фиксом
+# класса (str-литерал в аргументе `[]u8` импортируемой функции опускается в тот же
+# zero-copy view, что и `.bytes()`); фикстура n1850_str_literal_for_bytes_param.nv
+# на компиляторе main — CC-FAIL с подписью носителя.
+#
+# std/src/encoding/serde/decode_errors_test — №2061 закрыт фиксом класса (тело
+# `nova_opt_eq_<value-record>` строилось до схемы рекорда и падало в memcmp);
+# фикстура n2061_option_value_record_structural_eq.nv на компиляторе main —
+# NEG-WRONG-STDOUT. Эталонный прогон №624 (4 RUN-FAIL в sum_autoderive_test.nv,
+# та же CU) в этой единице больше не воспроизводится: `nova test
+# std/src/encoding/serde` — PASS 1 FAIL 0. Закрытие строки №624 — решение
+# интегратора; имя возвращается сюда, если строка остаётся открытой.
+#
+# Остались два имени «только CI» (№591): на Linux-машине разработчика обе
+# единицы зелёные, на раннере падают. Пока они там, шаг CI — не голый
+# `nova test std`, а этот страж.

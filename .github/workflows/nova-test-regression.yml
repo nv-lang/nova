@@ -46,6 +46,14 @@ jobs:
       # на любом. Раньше здесь стоял голый `nova test std`, у CI базы не было,
       # и дорожка была красной постоянно от уже заведённых дефектов — реестр
       # 221.1 №591/№402. Два гейта обязаны проверять ОДНО И ТО ЖЕ.
+      #
+      # 2026-11-29: шаг ОБЯЗАТЕЛЬНЫЙ (без continue-on-error) и остаётся
+      # стражем, а не голым `nova test std`, по одной причине: в базе ещё два
+      # имени «только CI» (std/src/net/addr, std/src/os/d324_os_env_args_cwd_test,
+      # реестр №591) — на Linux-машине разработчика набор зелёный целиком
+      # (PASS 85 FAIL 0 SKIP 104, ~20 с на 20 ядрах после первичной сборки
+      # libuv/рантайма). Когда обе единицы перестанут падать на раннере и
+      # база опустеет, шаг заменяется на `nova test std`.
       - name: Run std tests (against the known-failure baseline)
         run: bash scripts/guards/check-std-test-baseline.sh . ./nova-cli/target/release/nova
 
