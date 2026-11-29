@@ -553,6 +553,13 @@ impl CEmitter {
         // '_nova_detach_N_box_<cap>'` for any read after the enclosing loop
         // (minimal repro: `mut x = 0; while cond { detach { x = 1 }; cond =
         // false }; ro y = x`). Fix: `hoist_box_decl` retroactively inserts
+        //
+        // Registry 221.1 №2058 (class fix, `detach_eager.rs`): the box this
+        // branch makes at the site is still reached only by the parent's
+        // LATER accesses. A `mut` local declared in the function's top-level
+        // block is therefore boxed at its DECLARATION now and never gets
+        // here (`var_boxed` already holds it); the lazy box below remains
+        // for a `mut` parameter and a name bound in a nested scope.
         // ONLY the bare declaration (`T* bv;`, no initializer) at the
         // enclosing top-level C function's own top scope (anchor set by
         // `emit_block_stmts`) — a scope that by construction dominates both
@@ -567,8 +574,10 @@ impl CEmitter {
         // TWO detach sites capturing the same var relies on the first box's
         // C declaration still being in scope; (b) rebinding-visibility of a
         // scalar capture read BEFORE the detach line inside a loop follows
-        // emission order, not iteration order. Neither shape exists in the
-        // corpus; both degrade to stale reads, never to UB.
+        // emission order, not iteration order -- for a top-level `mut` local
+        // this is what №2058 closed (`detach_eager.rs`); it remains for a
+        // `mut` parameter and a name bound in a nested scope. Neither shape
+        // exists in the corpus; both degrade to stale reads, never to UB.
         for (cap, ty, by_value) in &captures {
             let is_outer_cap = self.current_spawn_captures.as_ref()
                 .map(|s| s.contains(cap)).unwrap_or(false);
