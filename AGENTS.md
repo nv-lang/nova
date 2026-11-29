@@ -117,7 +117,7 @@ cd compiler-codegen && cargo build && cd ..           # compiler internals only
 
 # A PATH IS REQUIRED; pass BOTH live suites (spec_tests alone silently skips std):
 nova-cli/target/release/nova test spec_tests std
-nova-cli/target/release/nova test spec_tests --filter syntax/closure      # targeted
+nova-cli/target/release/nova test spec_tests --filter p546                 # targeted (4 fixtures; a filter that selects nothing exits 1, registry 1040)
 ./compiler-codegen/target/debug/nova-codegen test-build <fixture>.nv --toolchain clang --keep-artifacts   # single file
 ```
 

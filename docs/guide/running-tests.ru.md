@@ -16,7 +16,7 @@ nova-cli/target/release/nova test
 ## Частые флаги
 
 ```sh
-nova test --filter syntax/closure        # subset of tests
+nova test spec_tests --filter p546       # subset of tests (a filter that selects nothing is an error)
 nova test --mode release                 # -O3 -flto compilation
 nova test --toolchain clang              # force toolchain
 nova test --timeout 60                   # timeout per test

@@ -816,7 +816,7 @@ nova test spec_tests std
 
 **Только подмножество** (TDD-loop):
 ```sh
-nova test spec_tests --filter syntax/closure
+nova test spec_tests --filter p546
 nova test spec_tests --filter "negative_capability/"
 ```
 
