@@ -16,6 +16,21 @@
 // second `inner` call rebinds the same token — it could not while the first
 // exit left it bound.
 // EXPECT_TIMEOUT_MS 60000
+//
+// Timing instrument (registry 221.1 №2026, same class as the flakes of
+// timeout_application_level2_t3_8): every measured sleep prints its numbers
+// on every run -- the wall-clock delta the assertion reads and the same
+// interval on the monotonic clock (D124) -- so a failure under load leaves
+// the two clocks side by side in the log. Printed after the `released` /
+// `leaked` line, which the EXPECT_STDOUT markers match. The assertions are
+// unchanged.
+//
+// The carrier. This fixture is judged by its output (EXPECT_STDOUT), and on
+// a mismatch `nova test` quotes the FIRST 120 characters of stdout and
+// nothing else (test_runner.rs, `WrongStdout`). The line is therefore short
+// and sits right after the line it belongs to: the first two sleeps' numbers
+// fit the quote. The third one's do not; they are in stdout under
+// NOVA_DEBUG_RUN_DUMP=1.
 
 module standalone.m2211_2050_early_return_releases_latch
 
@@ -23,15 +38,18 @@ import std.time.duration
 
 fn now_ms() -> int => Timestamp.now().unix_millis()
 
-fn sleeps_for_real() -> () {
+fn sleeps_for_real(label str) -> () {
+    ro m0 = Monotonic.now().nanos()
     ro t1 = now_ms()
     200.to_millis().sleep()
     ro outside = now_ms() - t1
+    ro mono_ms = (Monotonic.now().nanos() - m0) / 1000000
     if outside >= 150 {
         println("released")
     } else {
         println("leaked: ${outside} ms")
     }
+    println("T-TIMING m2211 ${label} wall/mono=${outside}/${mono_ms}ms of 200ms")
 }
 
 fn leaves_by_return(tok CancelToken) -> () {
@@ -56,10 +74,10 @@ fn main() {
 
     print("return: ")
     leaves_by_return(tok)
-    sleeps_for_real()
+    sleeps_for_real("ret")
 
     print("value return: ${leaves_by_value(tok)}, ")
-    sleeps_for_real()
+    sleeps_for_real("val")
 
     // A break out of the loop that encloses the block leaves the block.
     for _i in 0..3 {
@@ -68,5 +86,5 @@ fn main() {
         }
     }
     print("break: ")
-    sleeps_for_real()
+    sleeps_for_real("brk")
 }
