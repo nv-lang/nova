@@ -1,0 +1,15 @@
+// Registry 221.1 No.1055 -- a multi-line `[ffi]` array is the same
+// declaration as a one-line one. All five keys of this package's nova.toml
+// (c_shims, include_dirs, lib_dirs, libs, vendor_src_dirs) are written across
+// lines; the extern below links only if every one of them reaches the build.
+// Before the fix each array parsed as EMPTY and the package failed with
+// `undefined reference to nova_fn_n1055_shim_add`.
+
+module manifest_1055_multi.manifest_1055_multi
+
+extern "nova" fn n1055_shim_add(a int, b int) -> int
+
+test "multi-line ffi arrays reach the link" {
+    assert(n1055_shim_add(1, 2) == 45)
+    assert(n1055_shim_add(10, 20) == 72)
+}

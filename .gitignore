@@ -136,3 +136,7 @@ test_out.txt
 # (shell.tpl.c — настоящий источник, поэтому исключение)
 novac/src/**/*.c
 !novac/src/emit_c/shell.tpl.c
+
+# Registry No.1055 fixture: the toolchain archives the vendored C source of
+# manifest_1055_multi into this `lib_dirs` entry (a build artefact, not a source)
+spec_tests/conformance/manifest_1055_multi/lib/

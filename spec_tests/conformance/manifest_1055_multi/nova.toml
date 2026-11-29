@@ -1,0 +1,37 @@
+# nova.toml — scoped FFI manifest for registry 221.1 No.1055: every `[ffi]`
+# array is written in the multi-line form TOML allows. Before the fix the
+# manifest parser read one line at a time and turned each of them into an
+# EMPTY array, so none of these five declarations reached the build and the
+# package failed to link on its own extern.
+#
+# package name = "manifest_1055_multi" matches
+# `module manifest_1055_multi.<file>` (D78: package + src="." → module
+# identity unchanged).
+
+[package]
+name = "manifest_1055_multi"
+version = "0.1.0"
+license = "MIT OR Apache-2.0"
+description = "Registry No.1055: multi-line [ffi] arrays reach the build"
+
+[lib]
+src = "."
+
+[dependencies]
+
+[ffi]
+c_shims = [
+    "n1055_shim.c", # compiled by the toolchain; needs the include dir below
+]
+include_dirs = [
+    "inc",
+]
+lib_dirs = [
+    "lib",
+]
+libs = [
+    "n1055_vendor",
+]
+vendor_src_dirs = [
+    "vendor",
+]

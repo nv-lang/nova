@@ -26,6 +26,8 @@ pub use nova_driver_support::{parse_size_to_bytes, FfiConfig, RuntimeConfig};
 pub use nova_driver_support::manifest::{DepSource, Dependency, GitPin};
 
 pub use nova_driver_support::manifest::{Manifest, ManifestWarning};
+/// Registry 221.1 #1055: shared manifest-line helpers (see their doc-comments).
+pub use nova_driver_support::manifest::{join_multiline_value, strip_toml_comment};
 
 /// Plan 03.1 / 03.4: quote- и bracket-aware разбор тела inline-таблицы
 /// TOML (`key = "v", key2 = ["a", "b"]`) — запятая внутри `"..."` либо
@@ -166,7 +168,7 @@ fn parse_override_toml(path: &Path) -> (HashMap<String, DepSource>, Vec<String>)
         if let Some((key, val)) = line.split_once('=') {
             let key = key.trim();
             let raw_val = val.trim();
-            let raw_val = raw_val.split('#').next().unwrap_or("").trim();
+            let raw_val = strip_toml_comment(raw_val).trim();
             if section == "replace" {
                 replace.insert(key.to_string(), parse_dep_source(raw_val));
             } else {
@@ -234,7 +236,9 @@ pub fn find_manifest(file: &Path) -> Option<Manifest> {
 /// tests (Plan 71 Ф.1 / Ф.5).
 /// Plan 115 D214 [M-115-ffi-build-pipeline]: parse TOML array of strings
 /// `["a.c", "b.c", "c.c"]`. Quote-aware; trims whitespace и outer
-/// double-quotes. Returns empty vec для invalid input.
+/// double-quotes. Returns empty vec для invalid input. The value must be
+/// ONE logical line: multi-line arrays are joined by `join_multiline_value`
+/// before they get here (registry 221.1 #1055).
 fn parse_toml_string_array(raw_val: &str) -> Vec<String> {
     let v = raw_val.trim();
     let inner = match v.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
@@ -315,6 +319,9 @@ fn parse_manifest_uncached(toml_path: &Path, dir: &Path) -> Option<Manifest> {
     let mut ffi_vendor_src_dirs: Vec<String> = Vec::new();
     let mut ffi_cxx = false;
     let mut ffi_section_seen: bool = false;
+    // Registry 221.1 #1055: an `[ffi]` array that never closes -- reported
+    // by `manifest_warnings` instead of becoming a silent empty vec.
+    let mut ffi_unterminated_arrays: Vec<String> = Vec::new();
     // Plan 149 D233: [runtime] config.
     let mut runtime_fiber_stack: Option<String> = None;
     let mut runtime_fibers_per_worker: Option<String> = None;
@@ -322,7 +329,8 @@ fn parse_manifest_uncached(toml_path: &Path, dir: &Path) -> Option<Manifest> {
     // Section tracking: use String to support "exports.consume_types".
     let mut section = String::new();
 
-    for raw in text.lines() {
+    let mut lines = text.lines().peekable();
+    while let Some(raw) = lines.next() {
         let line = raw.trim();
         if line.is_empty() || line.starts_with('#') {
             continue;
@@ -347,7 +355,21 @@ fn parse_manifest_uncached(toml_path: &Path, dir: &Path) -> Option<Manifest> {
             let key = key.trim();
             let raw_val = val.trim();
             // Strip trailing inline comment ` # ...`. TOML allows `key = true # comment`.
-            let raw_val = raw_val.split('#').next().unwrap_or("").trim();
+            let raw_val = strip_toml_comment(raw_val).trim();
+            // Registry 221.1 #1055: join a multi-line TOML array into one
+            // logical value (see `join_multiline_value`).
+            let is_ffi_array = section == "ffi"
+                && matches!(key, "c_shims" | "include_dirs" | "lib_dirs" | "libs" | "vendor_src_dirs");
+            let raw_val = match join_multiline_value(raw_val, &mut lines) {
+                Some(v) => v,
+                None => {
+                    if is_ffi_array {
+                        ffi_unterminated_arrays.push(key.to_string());
+                    }
+                    continue;
+                }
+            };
+            let raw_val = raw_val.as_str();
             let str_val = raw_val.trim_matches('"').to_string();
             // Plan 03.1: [dependencies] — key = имя зависимости, val =
             // "version" | { path = "..." } | { git = "...", rev/tag/branch }.
@@ -493,6 +515,7 @@ fn parse_manifest_uncached(toml_path: &Path, dir: &Path) -> Option<Manifest> {
         replace_in_committed_manifest,
         override_toml_unsupported,
         override_legacy_name_used,
+        ffi_unterminated_arrays,
     })
 }
 
@@ -721,6 +744,17 @@ pub fn manifest_warnings(m: &Manifest, toml_path: &Path) -> Vec<ManifestWarning>
             message: format!(
                 "{} устарел, переименуйте в nova.override.toml",
                 legacy_path.display(),
+            ),
+        });
+    }
+    for key in &m.ffi_unterminated_arrays {
+        out.push(ManifestWarning {
+            code: "W_FFI_ARRAY_UNTERMINATED",
+            message: format!(
+                "{}: [ffi] `{}` opens an array but never closes it with `]` -- \
+                 the declaration is IGNORED; close the array",
+                toml_path.display(),
+                key,
             ),
         });
     }
@@ -1460,6 +1494,79 @@ mod parse_tests {
         let mut f = std::fs::File::create(&toml_path).expect("create toml");
         f.write_all(text.as_bytes()).expect("write toml");
         (toml_path, dir)
+    }
+
+    fn write_manifest(name: &str, ffi_body: &str) -> Option<Manifest> {
+        let (path, dir) = write_toml(
+            name,
+            &format!("[package]\nname = \"x\"\n[lib]\nsrc = \".\"\n[ffi]\n{ffi_body}"),
+        );
+        let m = parse_manifest(&path, &dir);
+        std::fs::remove_dir_all(&dir).ok();
+        m
+    }
+
+    /// Registry 221.1 #1055: a multi-line TOML array is the same declaration
+    /// as a one-line one -- for every `[ffi]` key. Before the fix each of the
+    /// five parsed as an EMPTY array and the package failed to link.
+    #[test]
+    fn ffi_arrays_multiline_equal_oneline() {
+        let keys = ["c_shims", "include_dirs", "lib_dirs", "libs", "vendor_src_dirs"];
+        for key in keys {
+            let one = write_manifest("ffi_one", &format!("{key} = [\"a\", \"b\"]\n"));
+            let many = write_manifest(
+                "ffi_many",
+                &format!("{key} = [\n    \"a\", # first\n\n    \"b\",\n]\n"),
+            );
+            let (one, many) = (one.unwrap().ffi.unwrap(), many.unwrap().ffi.unwrap());
+            let pick = |f: &FfiConfig| match key {
+                "c_shims" => f.c_shims.clone(),
+                "include_dirs" => f.include_dirs.clone(),
+                "lib_dirs" => f.lib_dirs.clone(),
+                "libs" => f.libs.clone(),
+                _ => f.vendor_src_dirs.clone(),
+            };
+            assert_eq!(pick(&many), vec!["a".to_string(), "b".to_string()], "{key}");
+            assert_eq!(pick(&one), pick(&many), "{key}");
+        }
+    }
+
+    /// #1055: a `#` inside a quoted element is content, not a comment.
+    #[test]
+    fn ffi_array_hash_inside_quotes_kept() {
+        let m = write_manifest("ffi_hash", "lib_dirs = [\n    \"dir#1\",\n]\n").unwrap();
+        assert_eq!(m.ffi.unwrap().lib_dirs, vec!["dir#1".to_string()]);
+    }
+
+    /// #1055: an array that never closes is reported, never a silent empty one.
+    #[test]
+    fn ffi_array_unterminated_is_reported() {
+        let (path, dir) = write_toml(
+            "ffi_unterminated",
+            "[package]\nname = \"x\"\n[lib]\nsrc = \".\"\n[ffi]\nlibs = [\n    \"a\",\n",
+        );
+        let m = parse_manifest(&path, &dir).unwrap();
+        let ws = manifest_warnings(&m, &path);
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(m.ffi.unwrap().libs.is_empty());
+        assert!(
+            ws.iter().any(|w| w.code == "W_FFI_ARRAY_UNTERMINATED" && w.message.contains("`libs`")),
+            "warnings: {:?}",
+            ws
+        );
+    }
+
+    /// #1055: a closed array leaves no warning behind.
+    #[test]
+    fn ffi_array_closed_leaves_no_warning() {
+        let (path, dir) = write_toml(
+            "ffi_closed",
+            "[package]\nname = \"x\"\n[lib]\nsrc = \".\"\n[ffi]\nlibs = [\n    \"a\",\n]\n",
+        );
+        let m = parse_manifest(&path, &dir).unwrap();
+        let ws = manifest_warnings(&m, &path);
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(ws.is_empty(), "warnings: {:?}", ws);
     }
 
     /// Plan 71 Ф.1 acceptance №1: `enforce-stability = true` корректно парсится.

@@ -4,3 +4,7 @@
 *.obj
 # Plan 280 E7: deliberate committed emission baselines are NOT build artifacts.
 !*.expected.c
+# Registry No.1055 fixture: the shim and the vendored source are INPUTS to the
+# [ffi] build under test, not generated output.
+!conformance/manifest_1055_multi/*.c
+!conformance/manifest_1055_multi/vendor/*.c

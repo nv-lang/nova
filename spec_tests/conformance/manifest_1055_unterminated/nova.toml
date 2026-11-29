@@ -1,0 +1,22 @@
+# nova.toml — scoped FFI manifest for registry 221.1 No.1055, negative half:
+# the `libs` array opens and never closes. Before the fix this parsed as an
+# EMPTY array with no word from the tool; now the warning below is reported.
+#
+# package name = "manifest_1055_unterminated" matches
+# `module manifest_1055_unterminated.<file>` (D78: package + src="." →
+# module identity unchanged).
+
+[package]
+name = "manifest_1055_unterminated"
+version = "0.1.0"
+license = "MIT OR Apache-2.0"
+description = "Registry No.1055: an [ffi] array that never closes is reported"
+
+[lib]
+src = "."
+
+[dependencies]
+
+[ffi]
+libs = [
+    "zzz_no_such_library_at_all",

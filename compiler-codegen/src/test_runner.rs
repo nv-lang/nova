@@ -3032,6 +3032,18 @@ fn codegen_to_c(
     for w in &embed_dir_warnings {
         lint_warnings.push(w.diag.render_with_map(&source_map));
     }
+    // Registry 221.1 #1055: manifest warnings of the package under test
+    // (e.g. `W_FFI_ARRAY_UNTERMINATED` -- an `[ffi]` array that never
+    // closes) join the same stream, so `EXPECT_COMPILE_WARNING` can pin
+    // them and the runner is not silent about a manifest it read wrong.
+    if let Some(pkg_dir) = crate::manifest::find_package_dir(path) {
+        let toml_path = pkg_dir.join("nova.toml");
+        if let Some(m) = crate::manifest::parse_manifest(&toml_path, &pkg_dir) {
+            for w in crate::manifest::manifest_warnings(&m, &toml_path) {
+                lint_warnings.push(format!("{} [{}]", w.message, w.code));
+            }
+        }
+    }
     // Ф.7.4 (Plan 33.6): verify-warnings (W2401/W2402) тоже dispatch'им в lint stream.
     // Plan 140 Ф.3: proven contracts уже получены через `module_env` выше
     // (check_module → VerificationPipeline). Этот вызов остаётся ТОЛЬКО ради
