@@ -1,0 +1,38 @@
+// EXPECT_COMPILE_ERROR [E_LIT_OUT_OF_RANGE] 18446744073709551615 > int.MAX (9223372036854775807)
+//
+// Registry 221.1 #2057: an integer literal written above `i64::MAX` in a SIGNED
+// position. The lexer carries such a value in its `i64` token wrapped
+// (`18446744073709551615` is `-1` by value), and the checker saw an in-range
+// `-1`: `ro x = 18446744073709551615` and `fn ... -> int { 18446744073709551615 }`
+// compiled without a word and printed `-1`. Canon: D489 -- a literal takes the
+// position's type "if its EXACT value is representable in T; otherwise it is a
+// compile error naming the literal, the type and the nearest legal spelling.
+// There is no implicit narrowing, cutting or rounding"; without a position the
+// literal is `int` (D44). Every signed position refuses it; the positive twin
+// is standalone/r2057_wide_int_literal_unsigned.nv (a `u64`/`uint` position
+// keeps reading it).
+module neg.r2057_wide_int_literal_signed_neg
+
+fn takes_int(v int) {}
+
+fn returns_int() -> int {
+    // nova:expect E_LIT_OUT_OF_RANGE -- return position
+    18446744073709551615
+}
+
+fn cells() {
+    // nova:expect E_LIT_OUT_OF_RANGE -- an annotated `int` binding
+    ro annotated int = 18446744073709551615
+    // nova:expect E_LIT_OUT_OF_RANGE -- no annotation: the default is `int` (D44)
+    ro bare = 18446744073709551615
+    // nova:expect E_LIT_OUT_OF_RANGE -- an element of an annotated `[]int`
+    ro typed []int = [18446744073709551615]
+    // nova:expect E_LIT_OUT_OF_RANGE -- an element of a bare array: `int` (D44)
+    ro bare_arr = [18446744073709551615]
+    // nova:expect E_LIT_OUT_OF_RANGE -- an argument of an `int` parameter
+    takes_int(18446744073709551615)
+    // nova:expect E_LIT_OUT_OF_RANGE -- a hex literal above `i64::MAX`
+    ro hex int = 0xFFFFFFFFFFFFFFFF
+    // nova:expect E_LIT_OUT_OF_RANGE -- `-` on it is below `i64::MIN`
+    ro negated int = -18446744073709551615
+}

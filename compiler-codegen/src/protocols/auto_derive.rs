@@ -4691,6 +4691,7 @@ mod tests {
             rebind_shadows: std::collections::HashMap::new(),
             consume_reuse_spans: std::collections::HashSet::new(),
             consume_match_scrutinees: std::collections::HashSet::new(),
+            wide_int_spans: Default::default(),
             prelude_missing: None,
             import_alias_refs: Default::default(),
         }
