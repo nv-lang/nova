@@ -1,0 +1,36 @@
+// Registry #2053 — a dependency's `*_test.nv` peers are the DEPENDENCY's
+// tests, never part of a consumer's compile unit (D78 "Test isolation",
+// the Go `*_test.go` analogy: a consumer never compiles its dependency's
+// test files).
+//
+// The dependency (`fixtures/dep_test_peer_dep`) is a root-peer package
+// whose `helpers_test.nv` declares the SAME module as its production
+// peers — the nova-tls 0.3.0 shape. That test peer holds, next to its
+// `test` block, a top-level helper with a deliberate type error and one
+// that opens a `Channel`. `nova test` resolves this consumer with
+// include_test_peers = true; before the fix that flag leaked through the
+// `[dependencies]` import, both helpers were type-checked HERE (in a
+// context they were never written for) and this CU failed on a file the
+// consumer does not own:
+//
+//   .../fixtures/dep_test_peer_dep/src/helpers_test.nv: [E7301] cannot
+//   assign value of type `str` to `probe` declared as `int`
+//
+// (the carrier itself, nova-polaris + nova-tls 0.3.0, died the same way on
+// `Channel[u16].new` in `tls/src/cancellation_test.nv`.) A consumer CU must
+// only ever see the dependency's production peers.
+//
+// No EXPECT_* marker on purpose: this is a plain positive `test` fixture.
+// The consumer's OWN test peer (`consumer_test.nv`) must still merge in
+// test mode — it pins that the fix is scoped to FOREIGN packages and did
+// not switch test peers off wholesale.
+
+module dep_test_peer_leak.consumer
+
+import dep_test_peer_dep.{ping}
+
+test "a dependency's production peers are importable" {
+    assert(ping() == 7)
+}
+
+export fn twice() -> int => ping() * 2

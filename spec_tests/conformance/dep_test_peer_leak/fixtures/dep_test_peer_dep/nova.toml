@@ -1,0 +1,12 @@
+# nova.toml — the dependency of the registry #2053 fixture. Whole surface
+# is root peers (D78 rev-4): `src/core.nv` and `src/helpers_test.nv` both
+# declare `module dep_test_peer_dep`.
+
+[package]
+name = "dep_test_peer_dep"
+version = "0.1.0"
+license = "MIT OR Apache-2.0"
+description = "Registry #2053 fixture: a dependency with a root-peer _test.nv"
+
+[lib]
+src = "src"

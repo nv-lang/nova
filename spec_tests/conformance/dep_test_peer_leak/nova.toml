@@ -1,0 +1,22 @@
+# nova.toml — scoped manifest for the registry #2053 fixture.
+#
+# The consumer package of the fixture. Its ONE dependency is the sibling
+# package under `fixtures/` (a `path` dependency inside the same git root,
+# D420). The corpus walker skips every directory named `fixtures`
+# recursively, so the dependency's files are never compiled as entries of
+# their own — they only ever reach a compile unit through the consumer's
+# import, which is exactly the situation under test.
+#
+# package name = "dep_test_peer_leak" matches the directory name (D78).
+
+[package]
+name = "dep_test_peer_leak"
+version = "0.1.0"
+license = "MIT OR Apache-2.0"
+description = "Registry #2053: a dependency's _test.nv peers never merge into a consumer CU"
+
+[lib]
+src = "."
+
+[dependencies]
+dep_test_peer_dep = { path = "fixtures/dep_test_peer_dep" }
