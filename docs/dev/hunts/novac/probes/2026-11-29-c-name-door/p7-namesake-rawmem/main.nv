@@ -1,0 +1,13 @@
+module hunt.door.p7
+
+// A record whose simple name the shell MENTIONS without defining a struct
+// body for it (a forward typedef, or a name in prose): D381 does not qualify
+// it (nothing is laid out under it), and the unit defines the body itself.
+type RawMem {
+    x int
+}
+
+fn main() {
+    ro v = RawMem { x: 3 }
+    println(v.x)
+}

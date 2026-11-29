@@ -1,0 +1,3 @@
+novac: /home/karkas/work/zn-carina-door/bin-final/novac (52d0b40270f2)
+rc=0 bytes=1590538 sha256=ce05368f2426dbb3653b0898b937acd5fe35f9b18eeb57109a4854077bc196cb
+stderr lines: 0

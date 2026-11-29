@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// A HUNT PROBE, not a test of the tree (it asserts a fact the tree does not
+// hold yet; see observed.txt). Run from the repository root:
+//   cp docs/dev/hunts/novac/probes/2026-11-29-c-name-door/p10-literal-tag-unit-order/zz_tmp_lit_order_test.nv \
+//      novac/src/pipeline/ && nova test novac/src/pipeline/zz_tmp_lit_order_test.nv --timeout 400 ; rm novac/src/pipeline/zz_tmp_lit_order_test.nv
+// Does the units' order on INPUT reach the C once a string literal stands in a
+// unit other than the entry's? The same program, its units listed in two
+// orders, is compiled through the pipeline; the two C texts are compared.
+module novac.pipeline
+
+import ../tree.{Node}
+import ../sem.{InteropTable, EmbedTable}
+
+fn lit_c(order []int) -> str {
+    ro b = "module prog.b\nexport type Line { p int, q int }\nexport fn width(l Line) -> int { println(\"w\"); l.q - l.p }\n"
+    ro m = "module prog.main\nimport ./b.{Line, width}\nfn main() { ro l = Line { p: 1, q: 4 }; println(width(l)) }\n"
+    mut units = []Unit.new()
+    mut entry = 0
+    for i in 0..order.len() {
+        ro k = order[i]
+        if k == 1 {
+            units.push(unit_of([]str.of("prog/b/b.nv"), []str.of(b)))
+        } else {
+            if k == 2 { entry = units.len() }
+            units.push(unit_of([]str.of("prog/main.nv"), []str.of(m)))
+        }
+    }
+    ro decls = parse_decls([]str.of(b, m))
+    mut interop = InteropTable.new()
+    mark_program(interop, decls)
+    ro (diags, c) = compile_program_to_c(units, entry, decls, interop, EmbedTable.new())
+    assert(diags.len() == 0, messages(diags))
+    c
+}
+
+test "probe: string-literal tags under a permutation of the units" {
+    ro a = lit_c([]int.of(1, 2))
+    ro z = lit_c([]int.of(2, 1))
+    if a == z {
+        assert(true, "same")
+    } else {
+        ro ba = a.bytes()
+        ro bz = z.bytes()
+        mut i = 0
+        while i < ba.len() && i < bz.len() && ba[i] == bz[i] { i += 1 }
+        assert(false, "DIFFER at byte ${i}: A=...${a[i..i+70]}... Z=...${z[i..i+70]}...")
+    }
+}

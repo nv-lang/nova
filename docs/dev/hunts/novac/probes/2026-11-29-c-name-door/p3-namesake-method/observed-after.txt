@@ -1,0 +1,4 @@
+novac: /home/karkas/work/zn-carina-door/bin-final/novac (52d0b40270f2)
+rc=1 bytes=404 sha256=ccb17062efd5413ab90a4fd452e10d30b8575ee4d7d1892ee776772a0d203a37
+"code":"E_NOVAC_SUBSET","severity":"error","primary":{"file":"/home/karkas/work/zn-carina-door/nova/docs/dev/hunts/novac/probes/2026-11-29-c-name-door/p3-namesake-method//main.nv","start":250,"end":253},"message":"outside the subset: no such method in the declarations handed to novac"
+stderr lines: 0
