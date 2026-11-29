@@ -1,0 +1,10 @@
+module ovl_main5
+
+import ovl.{h}
+
+fn main() -> () {
+    ro a f64 = 2220.0
+    ro b f64 = 1e-6
+    ro c f64 = 1.0
+    println("${h(a, b, c).to_bits()}")
+}

@@ -1,0 +1,13 @@
+module o_k2
+
+import ovl2.{k2}
+
+fn main() -> () {
+    ro a f64 = 2220.0
+    ro b f64 = 1e-6
+    ro c f64 = 1.0
+    ro a32 f32 = 3.0
+    ro b32 f32 = 4.0
+    ro c32 f32 = 0.5
+    println("${k2(a, b).to_str()}")
+}

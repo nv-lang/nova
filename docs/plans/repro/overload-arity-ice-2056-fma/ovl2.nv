@@ -1,0 +1,8 @@
+module ovl2
+
+export fn k2(a f64, b f64) -> f64 => a * b
+export fn k2(a f32, b f32) -> f32 => a * b
+export fn k3i(a f64, b f64, c f64) -> f64 => a * b + c
+export fn k3i(a int, b int, c int) -> int => a * b + c
+export fn k3x(a f64, b f64, c f64) -> f64 => a * b + c
+export fn k3x(a f64, b f32, c f32) -> f32 => (a as f32) * b + c
