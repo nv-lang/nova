@@ -1,0 +1,50 @@
+// Registry 221.1 No.1030 (stage 1, A1: W6 in the checker). A user type named
+// like a PRIVATE type of another module must change nothing in that module.
+//
+// `std/src/collections/hash_map/core.nv` declares, without `export`:
+//   type Slot[K, V] enum | Empty | Tombstone | Occupied { key K, value V }
+//   type HashMapIter[K, V] { .. }, type KeysIter[K, V] { .. }
+// This file declares `Slot[T] enum | Empty | Full(T)`, `HashMapIter { n int }`
+// and `KeysIter { n int }` -- the real pair of the registry row -- and imports
+// `HashMap`, which puts hash_map's own source into the same compilation unit.
+//
+// BEFORE: the checker's arity table was keyed by the bare name and this file's
+// declarations overwrote std's rows, so `nova check` refused STD's OWN source:
+//   std/src/collections/hash_map/core.nv:90:15: error: [E7310] type `Slot`
+//     expects 1 type argument, but 2 were provided      (also :609:38, :610:23)
+//   std/src/collections/hash_map/core.nv:421:23: error: [E7301] cannot assign
+//     value of type `ParseBoolError` ... (`@buckets[i] = Empty`)
+// Now each file's names resolve by that file: std reads its `Slot[K, V]`, this
+// file reads its own `Slot[T]`.
+//
+// `HashMap` is imported and NOT instantiated on purpose: the C names of types
+// are not mangled by module yet (stage 2, D504), so a program that builds a
+// `HashMap` beside a user `Slot` still fails in codegen. The checker half is
+// what this fixture pins; `docs/plans/repro/p1030/` carries the full pair.
+module w6_1030_type_name_by_module.w6_1030_type_name_by_module
+
+import std.collections.hash_map.{HashMap}
+
+type Slot[T] enum
+    | Empty
+    | Full(T)
+
+type HashMapIter { n int }
+type KeysIter { n int }
+
+test "a user type named like a private std type is the user's own" {
+    ro full Slot[int] = Full(41)
+    ro iter HashMapIter = { n: 7 }
+    ro keys KeysIter = { n: iter.n + 1 }
+    mut seen int = 0
+    match full {
+        Empty => { seen = -1 }
+        Full(v) => { seen = v }
+    }
+    match full {
+        Empty => { assert(false) }
+        Full(v) => { assert(v == 41) }
+    }
+    seen = seen + keys.n
+    assert(seen == 49)
+}

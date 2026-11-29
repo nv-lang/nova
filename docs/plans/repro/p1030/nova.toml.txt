@@ -1,0 +1,9 @@
+[package]
+name = "p1030_repro"
+version = "0.1.0"
+license = "MIT OR Apache-2.0"
+
+[lib]
+src = "."
+
+[dependencies]
