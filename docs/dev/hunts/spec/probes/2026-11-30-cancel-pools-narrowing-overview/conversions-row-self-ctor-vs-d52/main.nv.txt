@@ -1,0 +1,12 @@
+module newtype.main
+
+// C7: conversions.ru.md:378 says `Row(d)` with `d Row` is E_NEWTYPE_CTOR_SELF;
+// D52 (02-types.md:451) says the Oracle accepts `W(e)` at `e W` as identity.
+type Row int
+
+fn main() Io {
+    ro n int = 100
+    ro d Row = Row(n)
+    ro g Row = Row(d)
+    println("${g as int}")
+}
