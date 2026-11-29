@@ -1,0 +1,161 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Registry 221.1 №2058: a PLAIN `detach { … }` over a `mut` local that the
+// parent itself mutates INSIDE a loop, before the detach.
+//
+// Root cause (compiler-codegen/src/codegen/emit_c/emit_detach.rs,
+// `emit_detach`'s capture-setup loop; the fix is
+// compiler-codegen/src/codegen/emit_c/detach_eager.rs): a mutable capture
+// used to get its heap box AT THE DETACH SITE, lazily and once per call
+// (`if (!bv) { bv = alloc; *bv = n }`, Plan 248), and only the parent
+// accesses emitted AFTER that site were redirected to the box:
+//
+//   while (i < 4) {
+//     fetch_add(&n, 1);                 // emitted before the site: the local
+//     if (!bv) { bv = alloc; *bv = n; } // first iteration only
+//     spawn_orphan(child, bv);          // the child adds 10 to the BOX
+//   }
+//   … load(*(bv ? bv : &n)) …           // reads the box
+//
+// so the reads and the writes of one variable landed on two cells: the four
+// parent increments went to the local, the four child increments to the box
+// that had copied the local after the first of them -- `41`, not `44`.
+//
+// Fix: a `mut` local that a `detach` of the function captures is boxed at its
+// DECLARATION (`eager_names` runs over the function body before its first
+// statement is emitted), so every parent access goes through the one cell.
+//
+// Value-checked through an atomic and `runtime.drain_orphans()`: child order
+// is scheduler-defined, and the sums below do not depend on it.
+
+module spec_tests.conformance.standalone.detach_mut_capture_eager_box
+
+// Shape 1 — the carrier: the parent mutates the captured atomic before the
+// detach, in a loop (pre-fix: `41`).
+fn r2058_mutate_before_detach(n int) Detach -> int {
+    mut counter = AtomicInt.new(0)
+    mut i = 0
+    // nova:allow W_WHILE_COUNTER_FOR_RANGE -- a counted while-block whose body mutates the captured local before the detach is the registered repro shape (№2058)
+    while i < n {
+        ro _ = counter.fetch_add(1)
+        detach { ro _ = counter.fetch_add(10) }
+        i += 1
+    }
+    runtime.drain_orphans()
+    return counter.load()
+}
+
+// Shape 2 — the parent READS the captured atomic before the site as well:
+// every read must see the children of the earlier iterations (pre-fix: the
+// pre-site reads saw the never-updated local, `0 + 1 + 2 + 3`).
+fn r2058_read_before_detach(n int) Detach -> int {
+    mut counter = AtomicInt.new(0)
+    mut seen = AtomicInt.new(0)
+    mut i = 0
+    // nova:allow W_WHILE_COUNTER_FOR_RANGE -- see shape 1
+    while i < n {
+        ro _ = counter.fetch_add(1)
+        ro _ = seen.fetch_add(counter.load())
+        detach { ro _ = counter.fetch_add(10) }
+        i += 1
+    }
+    runtime.drain_orphans()
+    return counter.load() * 1000 + seen.load()
+}
+
+// Shape 3 — the `spawn` twin alone (a supervised scope joins its children):
+// the parent's reads and the children's writes share one cell.
+fn r2058_spawn_mutate_before(n int) Detach -> int {
+    mut counter = AtomicInt.new(0)
+    mut i = 0
+    supervised {
+        // nova:allow W_WHILE_COUNTER_FOR_RANGE -- see shape 1
+        while i < n {
+            ro _ = counter.fetch_add(1)
+            spawn { ro _ = counter.fetch_add(10) }
+            i += 1
+        }
+    }
+    return counter.load()
+}
+
+// Shape 4 — a `detach` AND a `spawn` over the same captured atomic: the
+// spawn child must reach the same cell the detach children and the parent do.
+fn r2058_detach_and_spawn(n int) Detach -> int {
+    mut counter = AtomicInt.new(0)
+    mut i = 0
+    supervised {
+        // nova:allow W_WHILE_COUNTER_FOR_RANGE -- see shape 1
+        while i < n {
+            ro _ = counter.fetch_add(1)
+            detach { ro _ = counter.fetch_add(10) }
+            spawn { ro _ = counter.fetch_add(100) }
+            i += 1
+        }
+    }
+    runtime.drain_orphans()
+    return counter.load()
+}
+
+// Shape 5 — a detach WITH a consume binding that also mutates the captured
+// atomic: the binding is a move of `i`, the atomic stays a shared capture.
+fn r2058_consume_and_mutate(n int) Detach -> int {
+    mut counter = AtomicInt.new(0)
+    mut i = 0
+    // nova:allow W_WHILE_COUNTER_FOR_RANGE -- see shape 1
+    while i < n {
+        ro _ = counter.fetch_add(1)
+        detach consume id = i { ro _ = counter.fetch_add(10) }
+        i += 1
+    }
+    runtime.drain_orphans()
+    return counter.load()
+}
+
+// Shape 6 — the mutation before the site sits in a nested block, the read
+// after the loop in the function's top block: still one cell.
+fn r2058_nested_write_then_read(n int) Detach -> int {
+    mut counter = AtomicInt.new(0)
+    mut i = 0
+    // nova:allow W_WHILE_COUNTER_FOR_RANGE -- see shape 1
+    while i < n {
+        if i >= 0 {
+            ro _ = counter.fetch_add(1)
+            detach { ro _ = counter.fetch_add(10) }
+        }
+        i += 1
+    }
+    runtime.drain_orphans()
+    return counter.load() * 100 + i
+}
+
+test "detach mut capture is boxed at the declaration: parent mutates before the site in a loop (value-checked, №2058)" {
+    ro r = r2058_mutate_before_detach(4)
+    assert(r == 44)
+}
+
+test "detach mut capture is boxed at the declaration: parent reads before the site too (value-checked, №2058)" {
+    // The k-th iteration (k = 0..3) reads the counter after its own +1: the
+    // detach children add their 10 only once drained, so `1 + 2 + 3 + 4`.
+    ro r = r2058_read_before_detach(4)
+    assert(r == 44 * 1000 + 10)
+}
+
+test "spawn mut capture: parent mutates before the site in a loop (value-checked, №2058)" {
+    ro r = r2058_spawn_mutate_before(4)
+    assert(r == 44)
+}
+
+test "detach and spawn share one box for the same captured mut local (value-checked, №2058)" {
+    ro r = r2058_detach_and_spawn(4)
+    assert(r == 444)
+}
+
+test "detach with a consume binding keeps the mutated capture shared (value-checked, №2058)" {
+    ro r = r2058_consume_and_mutate(4)
+    assert(r == 44)
+}
+
+test "detach mut capture: write in a nested block, read after the loop (value-checked, №2058)" {
+    ro r = r2058_nested_write_then_read(4)
+    assert(r == 44 * 100 + 4)
+}

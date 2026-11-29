@@ -123,6 +123,18 @@ impl CEmitter {
             .collect()
     }
 
+    /// Registry 221.1 №2058: the heap box of local `name` when it is one the
+    /// declaration made (`detach_eager.rs`, the `_nova_ebox_` shape) -- never
+    /// a lazily made detach box (it may still be NULL here) nor a ctx/env
+    /// capture field: those keep the plain local they always used at the
+    /// sites below.
+    pub(super) fn eager_box_ptr(&self, name: &str) -> Option<String> {
+        self.var_boxed
+            .get(name)
+            .filter(|bx| bx.starts_with("_nova_ebox_"))
+            .cloned()
+    }
+
     /// Emit `detach { body }` — D50 fire-and-forget primitive.
     /// Bootstrap default handler is SyncDetach: body executes inline in the caller's
     /// stack, no fiber, no scheduler. Production runtime would route to a global
@@ -595,6 +607,9 @@ impl CEmitter {
                 else { format!("(*_c->{})", cap_c) }
             } else if outer_is_ref_param {
                 format!("(*{})", cap_c)
+            } else if let Some(bx) = self.eager_box_ptr(cap) {
+                // №2058: an eagerly boxed local -- its value lives in the box.
+                format!("(*{bx})")
             } else { cap_c.clone() };
             // Plan 248 (wave 3, second mega-CU regression,
             // [M-detach-box-mut-param-value-copy-diverges]): is the capture's

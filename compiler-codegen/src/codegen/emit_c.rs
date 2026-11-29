@@ -12,6 +12,7 @@ use std::fmt::Write as FmtWrite;
 mod emit_detach;
 mod value_abi; // D488 rule 2: the one threshold of `ro` passing, see its doc
 mod capture_box; // #1559: capture boxes declared at the function top, see its doc
+mod detach_eager; // №2058: a detach-captured mut local boxed at its declaration, see its doc
 // №658: setter + channel-first lookup of `resolved_variant_ctors` live in the
 // child module (same ratchet rule; see its doc). Field + two consult sites stay.
 mod variant_ctor_channel;
@@ -2095,6 +2096,10 @@ pub struct CEmitter {
     /// scope that dominates reads occurring after that nested block closes.
     detach_box_hoist: Option<(usize, usize, String, usize)>, // #1559: + the text before the anchor, bytes inserted
     lazy_box_fallback: HashMap<String, String>, // #1559: hoisted capture box -> the local's address while it is NULL
+    /// Registry 221.1 №2058: the mutable locals of the function being emitted that a
+    /// `detach` captures (`detach_eager::eager_names`, set per body by
+    /// `emit_block_stmts`); their `Stmt::Let` boxes them at once.
+    eager_detach_boxes: std::collections::HashSet<String>,
     /// Plan 48: generic FnDecls for monomorphization worklist drain.
     /// Key = Nova fn name (e.g. "within"). Populated during pre-pass.
     mono_fn_decls: HashMap<String, crate::ast::FnDecl>,
@@ -2959,6 +2964,7 @@ impl CEmitter {
             var_boxed: HashMap::new(),
             lazy_detach_boxes: std::collections::HashSet::new(),
             detach_box_hoist: None, lazy_box_fallback: HashMap::new(),
+            eager_detach_boxes: Default::default(),
             warnings: std::cell::RefCell::new(Vec::new()),
             strict_errors: std::cell::RefCell::new(Vec::new()),
             interned_str_literals: HashMap::new(),
@@ -14835,12 +14841,15 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             // Ident-emission `ref_params` deref below). Treating a
             // `ref_params` name as "already a pointer" here mirrors that.
             let outer_is_ref_param = self.ref_params.contains(cap);
+            let cap_raw = cap.clone(); // №2058: the Nova name, for the eager-box lookup
             let cap = &Self::mangle_field_name(cap); // #1440/#1446: field and local both through the door
             let access_outer = if is_outer_cap {
                 if outer_by_value { format!("_c->{}", cap) }            // T value
                 else { format!("(*_c->{})", cap) }                       // *T
             } else if outer_is_ref_param {
                 format!("(*{})", cap)                                    // by-pointer param → deref for the value
+            } else if let Some(bx) = self.eager_box_ptr(&cap_raw) {
+                format!("(*{bx})")                                       // №2058: local boxed at its declaration
             } else {
                 cap.clone()                                              // local var
             };
@@ -14849,6 +14858,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 else { format!("_c->{}", cap) }                          // already a pointer
             } else if outer_is_ref_param {
                 cap.clone()                                              // by-pointer param — already the address
+            } else if let Some(bx) = self.eager_box_ptr(&cap_raw) {
+                bx                                                      // №2058: local boxed at its declaration
             } else {
                 format!("&{}", cap)                                      // local var address
             };
@@ -16693,16 +16704,21 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 .map(|s| s.contains(cap)).unwrap_or(false);
             let outer_by_value = self.current_spawn_capture_by_value.as_ref()
                 .map(|s| s.contains(cap)).unwrap_or(false);
+            let cap_raw = cap.clone(); // №2058: the Nova name, for the eager-box lookup
             let cap = &Self::mangle_field_name(cap); // #1440: through the door, as the spawn ctx above
             let access_outer = if is_outer_cap {
                 if outer_by_value { format!("_c->{}", cap) }
                 else { format!("(*_c->{})", cap) }
+            } else if let Some(bx) = self.eager_box_ptr(&cap_raw) {
+                format!("(*{bx})") // №2058: local boxed at its declaration
             } else {
                 cap.clone()
             };
             let address_outer = if is_outer_cap {
                 if outer_by_value { format!("&_c->{}", cap) }
                 else { format!("_c->{}", cap) }
+            } else if let Some(bx) = self.eager_box_ptr(&cap_raw) {
+                bx // №2058: local boxed at its declaration
             } else {
                 format!("&{}", cap)
             };
@@ -32971,6 +32987,17 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     }
 
     fn emit_block_stmts(&mut self, block: &Block, ret_ty: &str) -> Result<(), String> {
+        // №2058: the detach-captured mut locals of THIS body, known before its
+        // first statement is emitted; a nested C function body emitted on the
+        // way sets its own and restores the enclosing one.
+        let saved_eager = std::mem::replace(
+            &mut self.eager_detach_boxes, detach_eager::eager_names(block));
+        let r = self.emit_block_stmts_inner(block, ret_ty);
+        self.eager_detach_boxes = saved_eager;
+        r
+    }
+
+    fn emit_block_stmts_inner(&mut self, block: &Block, ret_ty: &str) -> Result<(), String> {
         // №240: every call here is a genuine new top-level C function body
         // start (fn/test/method/lambda) — see `detach_box_hoist` doc.
         self.detach_box_hoist = self.box_hoist_anchor();
@@ -34616,6 +34643,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     self.line(&format!("{} = {};", binding_c, val));
                 } else {
                     self.line(&format!("{} {} = {};", ty_c, binding_c, val));
+                    // Registry 221.1 №2058: a detach-captured `mut` local is
+                    // boxed here, at its declaration (detach_eager.rs).
+                    self.detach_eager_box(&binding, &ty_c);
                 }
                 // Plan 11 Ф.4: RHS — method value `obj.@method` или `Type.@method`.
                 // Регистрируем binding в fn_param_sigs так чтобы `f(args)` работало.
