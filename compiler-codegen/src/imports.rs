@@ -1607,8 +1607,13 @@ fn resolve_one(
                 // enough — no manifest re-parse needed. Falls through to
                 // the original hard error for a dependency with no root
                 // peers (a bare dep name still doesn't address anything).
+                // Registry #2053: probe with the same gate the resolve below
+                // applies — a dependency whose ONLY root peers are test
+                // files has no importable surface in a consumer's build.
+                let root_probe_peers =
+                    include_test_peers && !dep_is_foreign_package(&root, entry_dir);
                 if imp.path.len() < 2
-                    && collect_root_peers(&root, &imp.path[0], include_test_peers).is_none()
+                    && collect_root_peers(&root, &imp.path[0], root_probe_peers).is_none()
                 {
                     return Err(anyhow!(
                         "импорт из зависимости `{}` требует путь к модулю: \
@@ -1680,7 +1685,23 @@ fn resolve_one(
         }
     };
 
-    let resolved_paths = resolve_module_paths(&imp.path, entry_dir, repo, stdlib_dir, include_test_peers, rel_root.as_deref(), dep_root.as_deref())
+    // Registry #2053: `_test.nv` peers belong to the package under test
+    // only. Test mode's `include_test_peers` flag says "this session compiles
+    // tests", but an import resolved into ANOTHER package (any
+    // `[dependencies]` target, or a foreign package's reflexive own-name
+    // import) must never pull that package's test peers into the consumer's
+    // CU — exactly as Go never compiles a dependency's `*_test.go` into the
+    // importer's build (D78 §Test isolation). Before this, `nova test` on a
+    // consumer merged the dependency's `*_test.nv` files (root peers AND
+    // folder-module peers), and every non-`test` item there (helpers, fns)
+    // was type-checked in a context it was never written for. The root
+    // package itself keeps the flag: its own test peers are what test mode
+    // exists for.
+    let dep_test_peers = match dep_root.as_deref() {
+        Some(source_root) => include_test_peers && !dep_is_foreign_package(source_root, entry_dir),
+        None => include_test_peers,
+    };
+    let resolved_paths = resolve_module_paths(&imp.path, entry_dir, repo, stdlib_dir, dep_test_peers, rel_root.as_deref(), dep_root.as_deref())
         .map_err(|err| {
             // Plan 42 правило L: diagnostic quality. Plan 42.08 Ф.2: ambiguous
             // case теперь явно диагностируется.
@@ -3222,6 +3243,18 @@ fn is_root_package(pkg_dir: &Path, entry_dir: &Path) -> bool {
     let a = crate::source_index::canonicalize(pkg_dir).unwrap_or_else(|| pkg_dir.to_path_buf());
     let b = crate::source_index::canonicalize(&root).unwrap_or_else(|| root.to_path_buf());
     a == b
+}
+
+/// Registry #2053: does `source_root` (a `DepLookup::PathDep` target) belong
+/// to a package OTHER than the one owning `entry_dir`? `source_root` is a
+/// manifest's `[lib] src` directory; its package directory is the nearest
+/// `nova.toml` above it. `None` (no manifest found) counts as foreign — the
+/// conservative answer for a tree we cannot attribute.
+fn dep_is_foreign_package(source_root: &Path, entry_dir: &Path) -> bool {
+    let Some(pkg_dir) = find_root_package_dir(source_root) else {
+        return true;
+    };
+    !is_root_package(&pkg_dir, entry_dir)
 }
 
 /// Directory of the nearest `nova.toml` at or above `dir` — mirrors
