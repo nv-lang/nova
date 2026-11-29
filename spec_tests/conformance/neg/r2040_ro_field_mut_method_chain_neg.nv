@@ -1,0 +1,46 @@
+// EXPECT_COMPILE_ERROR E_READONLY_FIELD
+//
+// Registry 221.1 #2040: a mutating method reached THROUGH a field declared
+// `ro`. Canon, D175: "`ro field T` запрещает и переприсвоение поля, и мутацию
+// содержимого — транзитивно"; "если поле объявлено `ro`, доступ через него
+// также запрещает мутацию вложенных полей и вызов `mut`-методов"; the error
+// code is "E_READONLY_FIELD preserved as stable API". The chain check of the
+// checker judged only the ROOT binding (`mut h` passed), so `h.c.fetch_add(1)`
+// with `ro c AtomicInt` compiled and mutated the frozen field. The four cells:
+// a `mut` parameter, a nested chain, a `mut` local, a `mut @` receiver. The
+// read-only ROOT positions are neg/r2040_mut_method_on_ro_positions_neg.nv;
+// the positive twin is standalone/r2040_mut_method_on_mut_positions.nv.
+module neg.r2040_ro_field_mut_method_chain_neg
+
+import std.runtime.sync.{AtomicInt}
+
+type R2040Holder { ro c AtomicInt }
+type R2040Outer { h R2040Holder }
+type R2040Mixed { plain AtomicInt, frozen R2040Holder }
+
+fn ro_field_param(mut h R2040Holder) -> () {
+    // nova:expect E_READONLY_FIELD -- a `ro` field under a `mut` parameter
+    h.c.fetch_add(1)
+}
+
+fn ro_field_nested(mut o R2040Outer) -> () {
+    // nova:expect E_READONLY_FIELD -- nested: the freeze is transitive (D175)
+    o.h.c.fetch_add(1)
+}
+
+fn ro_field_local() -> () {
+    mut h = R2040Holder { c: AtomicInt.new(0) }
+    // nova:expect E_READONLY_FIELD -- a `ro` field under a `mut` local
+    h.c.fetch_add(1)
+}
+
+fn R2040Mixed mut @through_ro_field() -> () {
+    // nova:expect E_READONLY_FIELD -- a `ro` field under a `mut @` receiver
+    @frozen.c.fetch_add(1)
+}
+
+fn main() -> () {
+    ro_field_param(R2040Holder { c: AtomicInt.new(0) })
+    ro_field_nested(R2040Outer { h: R2040Holder { c: AtomicInt.new(0) } })
+    ro_field_local()
+}

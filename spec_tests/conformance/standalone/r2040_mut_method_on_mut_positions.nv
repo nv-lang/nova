@@ -1,0 +1,52 @@
+// EXPECT_STDOUT param: 4
+// EXPECT_STDOUT local: 2
+// EXPECT_STDOUT field: 1
+// EXPECT_STDOUT temporary: 0
+//
+// Registry 221.1 #2040, the positive twin of
+// spec_tests/conformance/neg/r2040_mut_method_on_ro_positions_neg.nv: the same
+// mutating method on the positions that are NOT read-only reaches the caller's
+// value -- a `mut` parameter (D488 rule 3: `mut` is always passed by pointer),
+// a `mut` local, a plain field of a `mut` binding (D36), and the plain field of
+// a record that also has a `ro` one. The last cell pins D33: a mutating method
+// on a temporary (an rvalue receiver) is accepted and mutates the temporary
+// only, so nothing of the caller's changes.
+module standalone.r2040_mut_method_on_mut_positions
+
+import std.runtime.sync.{AtomicInt}
+
+type R2040Holder { ro c AtomicInt }
+type R2040Mixed { plain AtomicInt, frozen R2040Holder }
+
+fn bump(mut counter AtomicInt) -> () {
+    counter.fetch_add(1)
+}
+
+fn through_field(mut m R2040Mixed) -> () {
+    m.plain.fetch_add(1)
+}
+
+fn main() -> () {
+    mut c = AtomicInt.new(0)
+    bump(c)
+    bump(c)
+    bump(c)
+    bump(c)
+    println("param: ${c.load()}")
+
+    mut l = AtomicInt.new(0)
+    l.fetch_add(1)
+    l.fetch_add(1)
+    println("local: ${l.load()}")
+
+    mut a = AtomicInt.new(0)
+    mut m = R2040Mixed { plain: a, frozen: R2040Holder { c: AtomicInt.new(0) } }
+    through_field(m)
+    println("field: ${m.plain.load()}")
+    ro frozen_before = m.frozen.c.load()
+    println("mixed: ${frozen_before}")
+
+    mut t = AtomicInt.new(0)
+    ro old = AtomicInt.new(0).fetch_add(1)
+    println("temporary: ${old}")
+}
