@@ -1,0 +1,38 @@
+// EXPECT_COMPILE_ERROR E_GENERIC_CTOR_UNTYPED
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Registry 221.1 #2055: a generic type's static constructor called with no
+// type bracket, in a binding with no declared type, was accepted and left the
+// binding with no type at all. The checker then answered `Compat::Unknown`
+// for every later use and codegen emitted the erased type: `HashMap.new()`
+// gave an empty map that took values of any type, `Deque.new()` crashed on
+// the first use, and bare `Vec.new()` drew two false refusals of its own.
+// D72 types the bracket-less constructor from the annotation, D38 gives the
+// bracket, D88 fixes a parameter from the arguments or a default only. A
+// parameter none of them fixes leaves the binding with no type to take --
+// `E_GENERIC_CTOR_UNTYPED`, the sibling of #1517's `E_VARIANT_CTOR_UNTYPED`.
+// Inference from a later use is NOT a source yet (the owner's step 2, D499).
+module neg.p2055_generic_ctor_untyped_neg
+
+import std.collections.hash_map.{HashMap}
+import std.collections.deque.{Deque}
+import std.concurrency.nvchan.{Chan}
+
+type P2055Box[T](item T)
+fn P2055Box[T].new(v T) -> Self => P2055Box(v)
+
+fn main() {
+    // nova:expect E_GENERIC_CTOR_UNTYPED -- the carrier: no annotation, no bracket, `cap` is not `K` or `V`
+    mut m = HashMap.new()
+    // The later use does not type it (step 2, D499).
+    m.insert("a", 7)
+    // nova:expect E_GENERIC_CTOR_UNTYPED -- a `Self`-returning constructor: same verdict
+    mut d = Deque.new()
+    // nova:expect E_GENERIC_CTOR_UNTYPED -- bare `Vec.new()`: replaces the false `E_UNSAFE_CALL_REQUIRES_WRAP`
+    mut v = Vec.new()
+    // nova:expect E_GENERIC_CTOR_UNTYPED -- an argument that does not mention the parameter fixes nothing
+    ro p = Chan.new(4)
+    // nova:expect E_GENERIC_CTOR_UNTYPED -- a user generic: an argument of type `T` gives the call no type either
+    ro b = P2055Box.new("x")
+    println(1)
+}

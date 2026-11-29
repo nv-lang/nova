@@ -41,6 +41,7 @@ pub(crate) mod reserved_names; // D487: a declared name outside the compiler's C
 pub(crate) mod coerce_door; // #1451/#1452: one door for `#coerce` -- checker decides, rewrite reads
 mod const_names; // #1488: the type of a module-level `const`/`ro` read by its bare name
 mod variant_ctor; // #1517: a variant constructor against the sum instance it builds
+mod static_ctor; // #2055: a generic type's bracket-less static constructor with nothing to type it
 mod numeric_change; // #1611: a value does not change numeric kind implicitly (D491)
 mod assign_value; // #1611: `target = value` judged by `assignable`, as a declaration
 #[cfg(test)]
@@ -2089,6 +2090,14 @@ fn check_module_impl(
         type_check_ctx.unsafe_gated_casts.borrow().clone(),
         &mut errors,
     );
+    // #2055: a call the statement walk already refused (`E_GENERIC_CTOR_UNTYPED`) must
+    // not add the unsafe pass's by-name guess at its overload.
+    {
+        let refused = type_check_ctx.untyped_static_ctor_calls.borrow();
+        errors.retain(|e| {
+            !(refused.contains(&e.span) && e.message.starts_with("[E_UNSAFE_CALL_REQUIRES_WRAP]"))
+        });
+    }
     perf.mark("check_unsafe_context_in_module");
 
     // Plan 221.1 п.11 №428 (D62/№113 "форма vs свойство"): `[E_BANG_
@@ -4582,6 +4591,10 @@ struct TypeCheckCtx<'a> {
     /// Registry 221.1 #1547: casts D54 allows only inside `unsafe { }` (`as_cast_rules.rs`),
     /// with their refusal -- judged by the unsafe pass, which knows the depth.
     unsafe_gated_casts: std::cell::RefCell<HashMap<crate::ast::ExprId, String>>,
+    /// Registry 221.1 #2055: callee spans of `E_GENERIC_CTOR_UNTYPED` calls. The unsafe
+    /// pass runs after the statement walk and picks an overload of such a call by name
+    /// and arg count alone; its `E_UNSAFE_CALL_REQUIRES_WRAP` on one of them is dropped.
+    untyped_static_ctor_calls: std::cell::RefCell<HashSet<Span>>,
     /// Registry 221.1 #1488: module-level values by name, the module of each
     /// file, and the recursion bound of `const A = B` (`const_names.rs`).
     module_values: HashMap<String, Vec<const_names::ModuleValue<'a>>>,
@@ -5524,6 +5537,7 @@ impl<'a> TypeCheckCtx<'a> {
             coerce_sites_buf: std::cell::RefCell::new(HashMap::new()),
             coerce_probe_depth: std::cell::Cell::new(0),
             unsafe_gated_casts: std::cell::RefCell::new(HashMap::new()),
+            untyped_static_ctor_calls: std::cell::RefCell::new(HashSet::new()),
             module_values: const_names::collect_module_values(module),
             module_value_files: module.peer_files.iter().map(|p| (p.file_id, p.module_name.as_slice())).collect(),
             module_value_depth: std::cell::Cell::new(0),
@@ -10159,6 +10173,8 @@ impl<'a> TypeCheckCtx<'a> {
                 } else if let Some(name) = pattern_simple_name(&d.pattern) {
                     // #1517: `ro x = None` -- nothing fixes the sum's parameter.
                     self.check_untyped_variant_ctor(&d.value, &name, scope, errors);
+                    // #2055: `mut m = HashMap.new()` -- nothing fixes the type's parameters.
+                    self.check_untyped_generic_static_ctor(&d.value, &name, scope, errors);
                     // D246-амендмент ([M-ro-launder-via-mut-binding], Ф.1,
                     // 2026-07-23): UNANNOTATED `let` — `mut b = a` / `ro b = a`
                     // — has no `ann` so `f1_check_assign_let` above never runs
