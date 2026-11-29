@@ -600,6 +600,7 @@ par_add "$ROOT/scripts/guards/check-novac-ice-messages.py" "текст ice() п�
 par_add "$ROOT/scripts/guards/check-novac-no-default-branch.py" "ветка «всё остальное» на закрытом множестве (П21)"
 par_add "$ROOT/scripts/guards/check-novac-lattice-readers.py" "читатель решётки без строки в перечне или без проверки отказа (реестр 984)"
 par_add "$ROOT/scripts/guards/check-novac-mangling-one-way.py" "C-имя разбирается обратно (П24)"
+par_add "$ROOT/scripts/guards/check-novac-c-name-door.sh" "C-имя образовано вне двери; два запуска единицы — разный C (К3, 2026-11-29)"
 par_add "$ROOT/scripts/guards/check-novac-effects-at-door.sh" "способность ниже двери (П15)"
 par_add "$ROOT/scripts/guards/check-novac-second-door.py" "вторая дверь: одна операция написана дважды"
 par_add "$ROOT/scripts/guards/check-novac-lowering-one-door.py" "форма значения понижена в эмиттере, а не в lower (274.8)"
