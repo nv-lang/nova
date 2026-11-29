@@ -17006,6 +17006,11 @@ export type AsSlice[T] protocol {
 
 `@append` переписан с конкретного аргумента на generic bound:
 
+> **История (пример до амендмента 2026-11-29; уточнение по охоте 2026-11-30, реестр 221.1 №2108).** Фраза выше о `#impl(AsSlice[T])`
+> на `@as_ptr()` и пример ниже сохранены как текст до амендмента — они написаны в прежних
+> именах (`AsSlice[T]`, `other.as_ptr()`, `RawMem.copy`). Действующие имена — в амендменте
+> в шапке этого блока: `Contiguous[T]`, `@ptr()`, `@len()`, `RawMem.copy_n`.
+
 ```nova
 // std/collections/vec/mutate.nv
 export fn Vec[T] mut @append[S AsSlice[T]](other S) -> @ {
