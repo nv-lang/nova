@@ -3890,6 +3890,94 @@ static inline void nova_rethrow_scope(const char* err_cstr, NovaThrowKind kind,
     nova_rethrow_scope_diag(err_cstr, kind, payload, tid, suppressed, NULL, NULL);
 }
 
+/* [221.1 #2048] One step up the driver chain. A scope is driven by the fiber
+ * whose body contains it; that fiber was spawned into some scope of its own.
+ * `*scope` is such a scope: the step yields the fiber that drives it (NULL at
+ * the top: a scope with no owner, or a dead owner) and moves `*scope` to the
+ * scope THAT fiber was spawned into, or NULL at the top. The (owner_scope,
+ * owner_slot) pair is snapshotted at scope init and never changes; a scope
+ * outlives its children and its driver fiber outlives the scope, so every
+ * step a live fiber takes from its own chain is a live link. */
+static inline mco_coro* nova_scope_chain_up(NovaFiberQueue** scope) {
+    NovaFiberQueue* p = *scope;
+    *scope = NULL;
+    if (!p || !p->owner_scope || p->owner_slot < 0) return NULL;
+    /* ACQUIRE pairs with the RELEASE store in nova_scope_alloc_slot, as in
+     * nova_runtime_cancel_worker_fibers. */
+    int count = (int)__atomic_load_n(&p->owner_scope->count, __ATOMIC_ACQUIRE);
+    if (p->owner_slot >= count) return NULL;
+    mco_coro* owner = p->owner_scope->fibers[p->owner_slot];
+    if (!owner || mco_status(owner) == MCO_DEAD) return NULL;
+    NovaSpawnCtxBase* octx = (NovaSpawnCtxBase*)mco_get_user_data(owner);
+    NovaFiberQueue* next = octx ? octx->_nova_parent_scope : NULL;
+    if (next == p) return owner;  /* no progress: the chain ends here */
+    *scope = next;
+    return owner;
+}
+
+/* [221.1 #2048] Nearest cancelled ancestor of the join `q` is driving, seen
+ * from the fiber that drives q; NULL when no ancestor is cancelled. Level 0 is
+ * the scope the driver was SPAWNED INTO (its `_nova_parent_scope`, set once at
+ * spawn); each further level is nova_scope_chain_up from the previous one.
+ * Caller: the driver thread, inside its own join loop. */
+static inline NovaFiberQueue* nova_scope_cancelled_ancestor(NovaFiberQueue* q) {
+    mco_coro* co = mco_running();
+    if (!co) return NULL;
+    NovaSpawnCtxBase* ctx = (NovaSpawnCtxBase*)mco_get_user_data(co);
+    NovaFiberQueue* p = ctx ? ctx->_nova_parent_scope : NULL;
+    for (int depth = 0; p && p != q && depth < 256; depth++) {
+        if (nova_abool_load(&p->cancel_requested)) return p;
+        nova_scope_chain_up(&p);
+    }
+    return NULL;
+}
+
+/* [221.1 #2048] True when `outer` drives a scope that encloses `co`: the
+ * scope `co` was spawned into, the scope that scope's driver was spawned
+ * into, and so on up the chain. */
+static inline bool nova_fiber_encloses(const mco_coro* outer, const mco_coro* co) {
+    if (!outer || !co || outer == co) return outer == co && co != NULL;
+    NovaSpawnCtxBase* ctx = (NovaSpawnCtxBase*)mco_get_user_data((mco_coro*)co);
+    NovaFiberQueue* p = ctx ? ctx->_nova_parent_scope : NULL;
+    for (int depth = 0; p && depth < 256; depth++) {
+        mco_coro* owner = nova_scope_chain_up(&p);
+        if (owner == outer) return true;
+        if (!owner) break;
+    }
+    return false;
+}
+
+/* [221.1 #2048] True when the fiber running now was resumed inline by one
+ * of its OWN descendants. A join resumes a ready child inline, and a nested
+ * pump (nova_runtime_worker_pump_scope) resumes ANY ready fiber inline,
+ * an enclosing driver included -- that is its normal, work-conserving mode:
+ * the driver handles what woke it and parks again. The one state it cannot
+ * get out of that way is a join of its own: the driver polls for a child
+ * that is suspended beneath it in the very resume that started the driver.
+ * `prev_co` is the resumer, set by minicoro at every resume and cleared
+ * when the fiber yields back, NULL for a resume from a thread's top level.
+ * Each resumer is suspended on this thread right now, so its chain is live. */
+static inline bool nova_fiber_resumed_by_descendant(void) {
+    mco_coro* me = mco_running();
+    if (!me) return false;
+    for (mco_coro* a = me->prev_co; a; a = a->prev_co) {
+        if (nova_fiber_encloses(me, a)) return true;
+    }
+    return false;
+}
+
+/* [221.1 #2048] A join that must wait while resumed by its own descendant
+ * yields back instead of waiting: the descendant's loop then runs, and the
+ * driver is resumed again from a queue. The pause keeps the re-resume
+ * (the descendant's pump takes the yielded fiber first) from spinning a
+ * core. Raw mco_yield on purpose: nova_fiber_yield is a cancellation
+ * safepoint, and the join's own gate above owns cancellation here. */
+static inline void nova_join_yield_to_resumer(void) {
+    uv_run(nova_current_loop(), UV_RUN_NOWAIT);
+    uv_sleep(1);
+    mco_yield(mco_running());
+}
+
 static inline void nova_supervised_run_impl(NovaFiberQueue* q,
                                             NovaCancelToken* tok) {
     /* Plan 83.11 Phase A diagnostics (Variant B, 2026-05-27): watchdog timer.
@@ -3980,13 +4068,22 @@ static inline void nova_supervised_run_impl(NovaFiberQueue* q,
          * hot pump loop. Once q drains (alive==0 && remote==0) the loop exits
          * and re-delivery stops. */
         {
-            mco_coro* _r3_co = mco_running();
-            NovaSpawnCtxBase* _r3_base =
-                _r3_co ? (NovaSpawnCtxBase*)mco_get_user_data(_r3_co) : NULL;
-            NovaFiberQueue* _r3_parent =
-                _r3_base ? _r3_base->_nova_parent_scope : NULL;
-            if (_r3_parent && _r3_parent != q
-                && nova_abool_load(&_r3_parent->cancel_requested)) {
+            /* [221.1 #2048] ANY cancelled ancestor, not only the direct parent.
+             * The gate above assumed the parent's own driver keeps looping and
+             * flags its scope. It does not: a join resumes a ready child inline
+             * (nova_supervised_step -> nova_resume_fiber), so while that child
+             * drives its own nested join the parent's loop is suspended inside
+             * the resume and its gate runs only after the child returns. With
+             * one worker that is the only running loop (measured: orphan
+             * cancel=1, the outer scope cancel=0, the worker parked in
+             * nova_runtime_worker_pump_scope of the inner scope, its child
+             * armed in NOVA_SLEEP_DRV_ARMED until 120s). The flag has to travel
+             * down the driver chain from here instead: scope -> owner
+             * (scope, slot) -> that fiber's spawn parent -> ... Each link is
+             * live by construction -- a scope outlives its children and its
+             * driver fiber outlives the scope. */
+            NovaFiberQueue* _r3_parent = nova_scope_cancelled_ancestor(q);
+            if (_r3_parent) {
                 bool _r3_qflag = nova_abool_load(&q->cancel_requested);
                 int _r3_remote = (int)nova_aint_load(&q->pending_remote);
                 if (!_r3_qflag) {
@@ -4052,6 +4149,12 @@ static inline void nova_supervised_run_impl(NovaFiberQueue* q,
              * fibers belonging to q. For fibers on other workers,
              * pump_scope polls with UV_RUN_NOWAIT + uv_sleep(1) (1ms); no
              * broadcast needed — outer loop re-checks pending_remote. */
+            /* [221.1 #2048] resumed by one of our own children: waiting
+             * here is a cycle (see nova_fiber_resumed_by_descendant). */
+            if (nova_fiber_resumed_by_descendant()) {
+                nova_join_yield_to_resumer();
+                continue;
+            }
             if (_nova_on_worker_thread()) {
                 nova_runtime_worker_pump_scope((struct NovaFiberQueue*)q);
             } else {
@@ -4063,6 +4166,11 @@ static inline void nova_supervised_run_impl(NovaFiberQueue* q,
          * Если ready=0 и parked>0 → idle в uv_run UV_RUN_ONCE. */
         int parked = nova_sched_count_parked(q);
         if (parked > 0 && parked == alive) {
+            /* [221.1 #2048] same cycle, the local-parked wait. */
+            if (nova_fiber_resumed_by_descendant()) {
+                nova_join_yield_to_resumer();
+                continue;
+            }
             _nova_scope_deadline_run_once(_dl_ns);  /* Plan 174 (D349) */
         }
     }
