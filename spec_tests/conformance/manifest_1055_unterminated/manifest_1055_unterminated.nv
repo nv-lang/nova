@@ -1,0 +1,12 @@
+// Registry 221.1 No.1055 -- an `[ffi]` array that opens and never closes is
+// malformed, and the tool says so. Before the fix it read as an EMPTY array:
+// nothing was declared, nothing was linked, nothing was reported.
+
+// EXPECT_COMPILE_WARNING W_FFI_ARRAY_UNTERMINATED
+// (reported against nova.toml, key `libs`; the file has no fault of its own)
+
+module manifest_1055_unterminated.manifest_1055_unterminated
+
+test "unterminated ffi array is reported" {
+    assert(true)
+}

@@ -162,6 +162,10 @@ pub struct Manifest {
     /// Триггерит `W_OVERRIDE_TOML_DEPRECATED` (`manifest_warnings`). `false`,
     /// если override-файла нет вовсе, либо присутствует новое имя.
     pub override_legacy_name_used: bool,
+    /// Registry 221.1 #1055: keys of `[ffi]` arrays whose opening `[` is never
+    /// closed before the end of the file. Reported by `manifest_warnings`
+    /// (`W_FFI_ARRAY_UNTERMINATED`) -- never a silent empty array.
+    pub ffi_unterminated_arrays: Vec<String>,
 }
 
 impl crate::ManifestFfiView for Manifest {
@@ -335,7 +339,7 @@ fn parse_override_toml(path: &Path) -> (HashMap<String, DepSource>, Vec<String>)
         if let Some((key, val)) = line.split_once('=') {
             let key = key.trim();
             let raw_val = val.trim();
-            let raw_val = raw_val.split('#').next().unwrap_or("").trim();
+            let raw_val = strip_toml_comment(raw_val).trim();
             if section == "replace" {
                 replace.insert(key.to_string(), parse_dep_source(raw_val));
             } else {
@@ -353,6 +357,95 @@ fn parse_override_toml(path: &Path) -> (HashMap<String, DepSource>, Vec<String>)
         }
     }
     (replace, unsupported)
+}
+
+/// Strip a trailing inline TOML comment (`key = true # comment`). A `#`
+/// inside a quoted string is content, not a comment.
+pub fn strip_toml_comment(s: &str) -> &str {
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for (i, ch) in s.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match quote {
+            Some(q) => {
+                if ch == '\\' && q == '"' {
+                    escaped = true;
+                } else if ch == q {
+                    quote = None;
+                }
+            }
+            None => match ch {
+                '"' | '\'' => quote = Some(ch),
+                '#' => return &s[..i],
+                _ => {}
+            },
+        }
+    }
+    s
+}
+
+/// True when every `[` of a value is closed by its `]` outside of strings,
+/// i.e. the value is complete on this line. A `[` inside a string literal
+/// (`"a[b]"`) does not open anything.
+fn value_brackets_closed(s: &str) -> bool {
+    let mut depth: i64 = 0;
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for ch in s.chars() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match quote {
+            Some(q) => {
+                if ch == '\\' && q == '"' {
+                    escaped = true;
+                } else if ch == q {
+                    quote = None;
+                }
+            }
+            None => match ch {
+                '"' | '\'' => quote = Some(ch),
+                '[' => depth += 1,
+                ']' => depth -= 1,
+                _ => {}
+            },
+        }
+    }
+    depth <= 0
+}
+
+/// Registry 221.1 #1055: a TOML array may span lines. The manifest is parsed
+/// line by line, and an opening `[` with no closing `]` used to be handed
+/// to `parse_toml_string_array` as is -- which returned an EMPTY vec, so a
+/// legal multi-line `libs` reached the linker as nothing at all and the
+/// package failed with `undefined symbol` on its own code. Here the
+/// continuation lines are joined into one logical value (single space
+/// between them, comments stripped per line). Returns `None` when the file
+/// ends before the closing `]`: the value is malformed, not empty.
+pub fn join_multiline_value<'a>(
+    first: &str,
+    lines: &mut std::iter::Peekable<std::str::Lines<'a>>,
+) -> Option<String> {
+    let mut value = first.trim().to_string();
+    if value_brackets_closed(&value) {
+        return Some(value);
+    }
+    while let Some(next) = lines.next() {
+        let next = strip_toml_comment(next).trim();
+        if next.is_empty() {
+            continue;
+        }
+        value.push(' ');
+        value.push_str(next);
+        if value_brackets_closed(&value) {
+            return Some(value);
+        }
+    }
+    None
 }
 
 /// Plan 03.1 Ф.4: директория ближайшего вверх по дереву `nova.toml` —
@@ -407,6 +500,9 @@ pub fn parse_manifest(toml_path: &Path, dir: &Path) -> Option<Manifest> {
     let mut ffi_vendor_src_dirs: Vec<String> = Vec::new();
     let mut ffi_cxx = false;
     let mut ffi_section_seen: bool = false;
+    // Registry 221.1 #1055: an `[ffi]` array that never closes -- reported
+    // by `manifest_warnings` instead of becoming a silent empty vec.
+    let mut ffi_unterminated_arrays: Vec<String> = Vec::new();
     // Plan 149 D233: [runtime] config.
     let mut runtime_fiber_stack: Option<String> = None;
     let mut runtime_fibers_per_worker: Option<String> = None;
@@ -414,7 +510,8 @@ pub fn parse_manifest(toml_path: &Path, dir: &Path) -> Option<Manifest> {
     // Section tracking: use String to support "exports.consume_types".
     let mut section = String::new();
 
-    for raw in text.lines() {
+    let mut lines = text.lines().peekable();
+    while let Some(raw) = lines.next() {
         let line = raw.trim();
         if line.is_empty() || line.starts_with('#') {
             continue;
@@ -446,7 +543,21 @@ pub fn parse_manifest(toml_path: &Path, dir: &Path) -> Option<Manifest> {
             let key = key.trim();
             let raw_val = val.trim();
             // Strip trailing inline comment ` # ...`. TOML allows `key = true # comment`.
-            let raw_val = raw_val.split('#').next().unwrap_or("").trim();
+            let raw_val = strip_toml_comment(raw_val).trim();
+            // Registry 221.1 #1055: join a multi-line TOML array into one
+            // logical value (see `join_multiline_value`).
+            let is_ffi_array = section == "ffi"
+                && matches!(key, "c_shims" | "include_dirs" | "lib_dirs" | "libs" | "vendor_src_dirs");
+            let raw_val = match join_multiline_value(raw_val, &mut lines) {
+                Some(v) => v,
+                None => {
+                    if is_ffi_array {
+                        ffi_unterminated_arrays.push(key.to_string());
+                    }
+                    continue;
+                }
+            };
+            let raw_val = raw_val.as_str();
             let str_val = raw_val.trim_matches('"').to_string();
             // Plan 03.1: [dependencies] — key = имя зависимости, val =
             // "version" | { path = "..." } | { git = "...", rev/tag/branch }.
@@ -592,6 +703,7 @@ pub fn parse_manifest(toml_path: &Path, dir: &Path) -> Option<Manifest> {
         replace_in_committed_manifest,
         override_toml_unsupported,
         override_legacy_name_used,
+        ffi_unterminated_arrays,
     })
 }
 
@@ -851,6 +963,17 @@ pub fn manifest_warnings(m: &Manifest, toml_path: &Path) -> Vec<ManifestWarning>
             message: format!(
                 "{} устарел, переименуйте в nova.override.toml",
                 legacy_path.display(),
+            ),
+        });
+    }
+    for key in &m.ffi_unterminated_arrays {
+        out.push(ManifestWarning {
+            code: "W_FFI_ARRAY_UNTERMINATED",
+            message: format!(
+                "{}: [ffi] `{}` opens an array but never closes it with `]` -- \
+                 the declaration is IGNORED; close the array",
+                toml_path.display(),
+                key,
             ),
         });
     }
