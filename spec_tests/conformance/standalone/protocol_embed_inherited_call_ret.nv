@@ -1,0 +1,84 @@
+// Registry 221.1 row 1995 POSITIVE: a method a protocol gets through `use`
+// (D145 protocol composition) has its DECLARED return type at the call site,
+// at every embed depth and through every receiver spelling -- box value,
+// generic parameter bounded by the protocol, `self` inside the implementor.
+//
+// The poison is `Unrelated.one() -> str`: with no checker channel for the
+// inherited call, codegen typed `v` from the receiver-blind `fn_ret_one`
+// name registry -- whichever method of that name registered last -- and the C
+// compiler stopped on `nova_str v = <int call>`.
+// EXPECT_STDOUT total=66
+
+module standalone.protocol_embed_inherited_call_ret
+
+type Deep protocol {
+    @one() -> int
+    @shift(k int) -> int
+}
+
+type Mid protocol {
+    use Deep
+}
+
+type Found protocol {
+    use Mid
+}
+
+type Top protocol {
+    use Found
+}
+
+#impl(Deep)
+type Carrier {
+    b int
+}
+
+fn Carrier @one() -> int => @b
+fn Carrier @shift(k int) -> int => @b + k
+
+// Declared after the implementor, so its return type is the last one
+// registered under the method name `one`.
+type Unrelated {
+    s str
+}
+
+fn Unrelated @one() -> str => @s
+
+// Depth 2: the result is bound to a local before use (the RED line).
+fn depth_two(x Found) -> int {
+    mut v = x.one()
+    return v
+}
+
+// Depth 1: used directly in an arithmetic operand.
+fn depth_one(x Mid) -> int => x.one() + 1
+
+// Depth 3: a parameter of the embedded method.
+fn depth_three(x Top) -> int => x.shift(2)
+
+// A generic parameter bounded by the composed protocol.
+fn via_bound[T Found](x T) -> int {
+    mut v = x.one()
+    return v + 3
+}
+
+// `self` inside a method of the implementing type.
+fn Carrier @via_self() -> int => self.one() + 4
+
+fn main() {
+    mut c = Carrier { b: 10 }
+    mut m Mid = c
+    mut f Found = c
+    mut t Top = c
+    mut total = depth_two(f)
+    total = total + depth_one(m)
+    total = total + depth_three(t)
+    total = total + via_bound(c)
+    total = total + c.via_self()
+    // The inherited call as a statement.
+    depth_two(f)
+    // The same-named method of the unrelated type keeps its own return type.
+    mut u = Unrelated { s: "u" }
+    total = total + u.one().byte_len() + 5
+    println("total=${total}")
+}
