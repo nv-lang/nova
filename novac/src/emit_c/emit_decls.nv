@@ -445,7 +445,7 @@ fn Emitter @option_typedef_ids(insts []Instantiation) -> []int {
         // option no shell has (`Option[Node]` in sem, Node from tree: printed by
         // nobody). And a newtype over a primitive spells the primitive's option
         // (`NovaOpt_nova_int`), which the shell does have: printed a second time.
-        if @ctx.interop.has_body(c_type(@ctx, t)) { continue }
+        if @ctx.c_name_body_defined(c_type(@ctx, t)) { continue }
         ro rid = raw_ty(t)
         mut dup = false
         for seen in ids {

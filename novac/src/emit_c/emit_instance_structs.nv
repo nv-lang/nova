@@ -41,7 +41,7 @@ fn Emitter mut @emit_instance_struct_of(t TyId, mut done []TyId) -> () {
     ro td = decl_of_ty(@ctx, t)
     if td.kind != TypeKind.TkRecord { return }
     ro sn = instance_struct_c(@ctx, t)
-    if @ctx.interop.has_body(sn) { return }
+    if @ctx.c_name_body_defined(sn) { return }
     for d in done {
         if d == t { return }
     }
@@ -104,7 +104,7 @@ fn Emitter mut @instance_forward_of(t TyId, mut done []str) -> () {
     ro td = decl_of_ty(@ctx, t)
     if td.kind != TypeKind.TkRecord { return }
     ro sn = instance_struct_c(@ctx, t)
-    if @ctx.interop.has_body(sn) { return }
+    if @ctx.c_name_body_defined(sn) { return }
     for d in done {
         if d == sn { return }
     }

@@ -1,0 +1,137 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Role: the C-name door's own tests (K3, owner's addition of 2026-11-29) --
+//   the assignment is a function of the typed KEY and of the unit's fixed
+//   table, asked in any order; a type's spelling and its struct's are one
+//   assignment; D381 is the door's walk over the occupied struct names.
+// Used by: check-novac-module-tests (the sem directory is one unit with its
+//   test peers); check-novac-c-name-door.sh names this file as the order proof
+//   that needs no Carina binary beyond the test runner.
+
+module novac.sem
+
+import ../tree.{Node, NodeKind, branch}
+import ../builtins.{TypeKind}
+import ../types.{TyId, no_ty}
+import ../names.{raw_decl, DeclId}
+
+/// The ONE assignment, asked for a key: the door by its own name, the way the
+/// roots in mangle.nv ask it.
+fn door_name(ctx Ctx, key CNameKey) -> str => ctx.c_name(key)
+
+/// The type term of a record seeded by `seed_head` (mangle_test.nv): the row's
+/// own term, so nothing is interned by a test that only asks names.
+fn seeded_ty(ctx Ctx, d DeclId) -> TyId => ctx.types[raw_decl(d)].ty_id
+
+test "the assignment is a function of the KEY: two entities, asked in either order, keep their names" {
+    // Two contexts built alike are two ask orders over one unit. A door that
+    // gave a name to the FIRST asker would hand `P` and `Q` each other's names
+    // as soon as the second context asked them the other way round.
+    mut first = collect_types(empty_file())
+    first.module_c = "door_order"
+    ro p1 = seed_head(first, "P", 0)
+    ro q1 = seed_head(first, "Q", 0)
+    first.fns.add("helper", first.prims.int_id, false, []ParamDef.of(ro_param(first.prims.int_id)),
+                  []str.new(), []str.new())
+    ro f1 = FnRow(first.fns.rows.len() - 1)
+
+    mut second = collect_types(empty_file())
+    second.module_c = "door_order"
+    ro q2 = seed_head(second, "Q", 0)
+    ro p2 = seed_head(second, "P", 0)
+    second.fns.add("helper", second.prims.int_id, false, []ParamDef.of(ro_param(second.prims.int_id)),
+                   []str.new(), []str.new())
+    ro f2 = FnRow(second.fns.rows.len() - 1)
+
+    // Forward: the struct, the callable, the other struct.
+    ro p_fwd = door_name(first, c_key_ty(CNameRole.Struct, seeded_ty(first, p1)))
+    ro f_fwd = door_name(first, c_key_row(CNameRole.Callable, f1, []TyId.new()))
+    ro q_fwd = door_name(first, c_key_ty(CNameRole.Struct, seeded_ty(first, q1)))
+    // Backward: the other struct, the callable, the struct.
+    ro q_bwd = door_name(second, c_key_ty(CNameRole.Struct, seeded_ty(second, q2)))
+    ro f_bwd = door_name(second, c_key_row(CNameRole.Callable, f2, []TyId.new()))
+    ro p_bwd = door_name(second, c_key_ty(CNameRole.Struct, seeded_ty(second, p2)))
+
+    assert(p_fwd == "Nova_P", p_fwd)
+    assert(q_fwd == "Nova_Q", q_fwd)
+    assert(p_fwd == p_bwd, "${p_fwd} != ${p_bwd}")
+    assert(q_fwd == q_bwd, "${q_fwd} != ${q_bwd}")
+    assert(f_fwd == f_bwd, "${f_fwd} != ${f_bwd}")
+    assert(f_fwd == c_callable(first, f1, []TyId.new()), "the root and the door name one callable alike")
+    // The same key asked twice is the same name: nothing was consumed.
+    assert(door_name(first, c_key_ty(CNameRole.Struct, seeded_ty(first, q1))) == q_fwd)
+}
+
+test "a type's C spelling and its struct's name are ONE assignment" {
+    // `c_type` used to spell a record's base here and `c_struct` there, two
+    // spellings kept equal by hand (K3). Both are now the door's answer to the
+    // Struct key: one cannot move without the other.
+    mut ctx = collect_types(empty_file())
+    ctx.module_c = "door_one"
+    ro p = seed_head(ctx, "P", 0)
+    ro t = seeded_ty(ctx, p)
+    assert(c_type(ctx, t) == "Nova_P*", c_type(ctx, t))
+    assert(c_struct(ctx, t) == "Nova_P", c_struct(ctx, t))
+    assert(c_type(ctx, t) == "${c_struct(ctx, t)}*", "the star is written around the struct's own name")
+    assert(door_name(ctx, c_key_ty(CNameRole.Struct, t)) == c_struct(ctx, t))
+    // The tag enum of a sum is the struct's name with its role's suffix.
+    assert(door_name(ctx, c_key_ty(CNameRole.TagEnum, t)) == c_tag_enum(ctx, t))
+}
+
+test "D381 is the door's walk: the bare name while the shell leaves it, the module's once the shell holds it" {
+    mut ctx = collect_types(empty_file())
+    ctx.module_c = "door_host"
+    ro foo = seed_head(ctx, "Foo", 0)
+    ro t = seeded_ty(ctx, foo)
+    // Nothing fixed holds the name: the first candidate of the walk is taken.
+    assert(c_struct(ctx, t) == "Nova_Foo", c_struct(ctx, t))
+    assert(!ctx.c_name_struct_taken("Foo"), "no shell body was registered")
+    // The shell defines a struct body under the bare spelling: the type of the
+    // PROGRAM is pushed to its module (measured on the oracle, plan 274.5
+    // pre68: `Nova_p3_ErrorKind` beside std.io's).
+    ctx.interop.add_body("NovaValue_Foo")
+    assert(ctx.c_name_struct_taken("Foo"), "the value spelling is the shell's")
+    assert(c_struct(ctx, t) == "Nova_door_host_Foo", c_struct(ctx, t))
+    assert(c_type(ctx, t) == "Nova_door_host_Foo*", c_type(ctx, t))
+    // The walk is in a fixed order, not in the order of the asks: the same
+    // base when the tag enum is asked after the struct.
+    assert(c_tag_enum(ctx, t) == "Nova_door_host_Foo_Tag", c_tag_enum(ctx, t))
+}
+
+test "the door reads the unit's fixed table: carried, stubbed, a body under a spelling" {
+    mut ctx = collect_types(empty_file())
+    // Nothing of the shell: nothing is fixed.
+    assert(!ctx.c_name_fixed("nova_fn_3std3env"), "no shell was registered")
+    ctx.interop.add("nova_fn_3std3env")
+    assert(ctx.c_name_fixed("nova_fn_3std3env"), "a shell symbol is fixed")
+    // A STUB occupies its name while it is not callable (registry 1643): the
+    // door -- which asks what the unit HOLDS -- counts it; `has` -- which asks
+    // what may be CALLED -- does not.
+    ctx.interop.add("Nova_Vec_method_equal")
+    ctx.interop.add_stub("Nova_Vec_method_equal")
+    assert(ctx.c_name_fixed("Nova_Vec_method_equal"), "a stub is carried")
+    assert(!ctx.interop.has("Nova_Vec_method_equal"), "and is not callable")
+    // The shell's placement of a payload-free sum, read under either spelling.
+    assert(ctx.c_name_shell_placement("Color") == None, "the shell lays out no such sum")
+    ctx.interop.add_body("NovaValue_Color")
+    assert(ctx.c_name_shell_placement("Color") == Some(false), "by value")
+    assert(ctx.c_name_body_defined("NovaValue_Color"), "the body is the shell's")
+    assert(!ctx.c_name_body_defined("Nova_Color"), "and the heap struct is not")
+}
+
+test "a struct's name is taken by a BODY, not by a typedef the shell merely carries (hunt 2026-11-29, p5-p7)" {
+    // The shell carries `Nova_Mem` as a forward typedef and lays nothing out
+    // under it: a program record `Mem` defines the body itself, and C accepts
+    // the typedef twice. With the carried set alone, the door refused this
+    // program as the shell's -- the hunt's probes p5-p7.
+    mut ctx = collect_types(empty_file())
+    ctx.module_c = "door_fwd"
+    ctx.interop.add("Nova_Mem")
+    ro mem = seed_head(ctx, "Mem", 0)
+    assert(ctx.c_name_fixed("Nova_Mem"), "the shell carries the name")
+    assert(!ctx.c_name_body_defined("Nova_Mem"), "and defines no body under it")
+    assert(c_struct(ctx, seeded_ty(ctx, mem)) == "Nova_Mem", "a forward typedef is not a taken struct name")
+    // The same name WITH a body is D381's case: the program's type is pushed
+    // to its module before the door is ever asked to admit it.
+    ctx.interop.add_body("Nova_Mem")
+    assert(c_struct(ctx, seeded_ty(ctx, mem)) == "Nova_door_fwd_Mem", c_struct(ctx, seeded_ty(ctx, mem)))
+}

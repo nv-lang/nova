@@ -89,6 +89,14 @@ export fn InteropTable mut @add(sym str) -> () {
 #realtime nogc
 export fn InteropTable @has(sym str) -> bool => @names.find(sym) >= 0 && @stubs.find(sym) < 0
 
+/// Does the linked shell CARRY `sym` -- a stub included? The C-name door's
+/// question (`Ctx @c_name_fixed`, sem/c_name_door.nv): what the unit already
+/// holds, asked before a name of ours is admitted beside it. A stub is not
+/// callable (`@has` answers no for it) but its body occupies the name all the
+/// same (registry 1643).
+#realtime nogc
+export fn InteropTable @carries(sym str) -> bool => @names.find(sym) >= 0
+
 /// Register a function the shell DEFINES as a stub (registry 1643). One writer:
 /// shell_surface's scan, which reads the body's shape.
 export fn InteropTable mut @add_stub(sym str) -> () {
@@ -185,14 +193,15 @@ fn is_fenced(ctx Ctx, t TyId) -> bool {
 /// value), `Some(true)` when it defines `struct Nova_<name>` (on the heap), and
 /// `None` when `t` is the program's (`fence_key` names it) or the shell defines
 /// neither body -- a unit built with no shell, whose pool is then the only
-/// judge. The shell spells std's types bare (`decl_base` keeps the name of a
-/// type that is not the program's), so the declared name is the C base.
+/// judge. The shell spells std's types bare (the door's D381 walk keeps the name
+/// of a type that is not the program's), so the declared name is the C base.
+///
+/// The two spellings are not formed here: under which of them the shell lays
+/// out a sum is the door's question (`c_name_shell_placement`,
+/// sem/c_name_door.nv) -- the same door that walks them for D381.
 fn shell_fence(ctx Ctx, t TyId) -> Option[bool] {
     if fence_key(ctx, t) != "" { return None }
-    ro nm = decl_of_ty(ctx, t).name
-    if ctx.interop.has_body("NovaValue_${nm}") { return Some(false) }
-    if ctx.interop.has_body("Nova_${nm}") { return Some(true) }
-    None
+    ctx.c_name_shell_placement(decl_of_ty(ctx, t).name)
 }
 
 /// Add THIS unit's fence to the program's: every payload-free sum of the

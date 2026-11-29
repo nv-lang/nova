@@ -412,7 +412,7 @@ fn Checker mut @record_instance_method(e Node, t Token, row FnRow, key []ArgSpec
         // A RESULT the shell carries the struct of (`NovaRes_nova_unit_NovaValue_
         // SerError`, E2-b3 step 5) is spelled by the same door a `Result` value
         // takes everywhere else (option_rules.nv, `has_body`).
-        ro carried_result = decl_of_ty(@ctx, ret).name == RESULT_SUM && @ctx.interop.has_body(c_struct(@ctx, ret))
+        ro carried_result = decl_of_ty(@ctx, ret).name == RESULT_SUM && @ctx.c_name_body_defined(c_struct(@ctx, ret))
         if !is_ty(option_payload(@ctx, ret)) && !carried_result {
             @refuse(t, "outside the subset: this method returns `${ty_source_name(@ctx, ret)}` -- an instance of a sum, whose family spelling novac does not take yet")
             // Refused, but judged: the substituted return is known (274.4 s2).

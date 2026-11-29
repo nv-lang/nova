@@ -13,7 +13,9 @@
 //   the thing P24 forbids, and which the guard missed only because its pattern
 //   stopped at the first `)` of a nested call.
 // Used by: mangle_instance.nv (`family_instance_name`), mangle.nv
-//   (`mono_tuple_name`), emit_c/emit_option.nv (`@option_payload_is_pointer`).
+//   (`mono_tuple_name`), emit_c/emit_option.nv (`@option_payload_is_pointer`);
+//   the in-name TAGS of our own names (`type_tag` and its pieces), moved here
+//   from mangle.nv on 2026-11-29 when that file passed the 1000-line cap.
 // Guarded by: check-novac-mangling-one-way.py (no string operation on a
 //   mangling result, nested calls included), check-novac-mangle-fixed-point.sh
 //   (the spellings against the oracle's emission of the probe), the fixtures
@@ -24,10 +26,12 @@
 
 module novac.sem
 
+import ../diag.{ice_at}
 import ../builtins.{TypeKind, RESULT_SUM, ASSERT_FN, SUM_MARKER, INT_TYPE_NAME, BOOL_TYPE_NAME, CHAR_TYPE_NAME}
+import ../builtins.{prim_c_name}
 import ../builtins.{bool_c_literal}
 import ../atomics.{c_tls_keyword}
-import ../types.{TyId}
+import ../types.{TyId, is_ty}
 
 // THE DOOR "Nova name -> C identifier" (221.1 #1787, plan 274.5 section 74). A
 // source name a field, a local, a parameter, a capture or a plain expression
@@ -161,3 +165,110 @@ fn c_in_name(ctx Ctx, t TyId) -> str {
 /// `family_instance_name` spells -- one rule, read by the C type and by the
 /// pointer question above.
 fn family_by_pointer(ctx Ctx, t TyId) -> bool => decl_of_ty(ctx, t).name == RESULT_SUM
+
+/// The tag of an INSTANCE inside one of our names: head, `_of_`, the argument
+/// tags joined by `_and_` -- `Vec_of_nova_int`, `Pair_of_nova_int_and_nova_str`.
+fn instance_tag(ctx Ctx, t TyId, subst []TyId) -> str {
+    consume s = StringBuilder.new(cap: 48)
+    s.append(decl_of_ty(ctx, t).name)
+    s.append("_of_")
+    for i in 0..ctx.tys.arg_count(t) {
+        if i > 0 {
+            s.append("_and_")
+        } else {
+            // The first argument follows `_of_` directly.
+        }
+        s.append(type_tag(ctx, ctx.tys.arg(t, i), subst))
+    }
+    s
+}
+
+/// A POINTER's tag inside one of OUR names: `_ptr_` or `_mutptr_`, then the
+/// pointee's tag -- pieces, like `_of_` and `_and_` above, never a name.
+fn ptr_tag(ctx Ctx, t TyId, subst []TyId) -> str {
+    consume s = StringBuilder.new(cap: 32)
+    s.append(if ctx.tys.ptr_is_mut(t) { "_mutptr_" } else { "_ptr_" })
+    s.append(type_tag(ctx, ctx.tys.arg(t, 0), subst))
+    s
+}
+
+/// A FUNCTION type's tag inside one of OUR names (task 134): `_fn_`, the
+/// parameter tags joined by `_and_`, then `_to_` and the result's tag. The
+/// result rides LAST in the term's args (the interning door's contract), so
+/// it is `args[arg_count - 1]`, and the parameters are everything before it.
+fn fn_tag(ctx Ctx, t TyId, subst []TyId) -> str {
+    consume s = StringBuilder.new(cap: 48)
+    s.append("_fn_")
+    ro arity = ctx.tys.arg_count(t) - 1
+    for i in 0..arity {
+        if i > 0 {
+            s.append("_and_")
+        } else {
+            // The first parameter follows `_fn_` directly.
+        }
+        s.append(type_tag(ctx, ctx.tys.arg(t, i), subst))
+    }
+    s.append("_to_")
+    s.append(type_tag(ctx, ctx.tys.arg(t, arity), subst))
+    s
+}
+
+/// An identifier-safe tag for a type, for use INSIDE a C name.
+///
+/// `c_type` cannot serve here: it answers with C syntax (`Nova_Pt*`), and a
+/// star is not a letter. The tag answers a different question -- "which type is
+/// this, spelled so it can sit in an identifier" -- and the two must not be
+/// conflated, or the first pointer instance emits a name C refuses to parse.
+///
+/// `subst` is the substitution of the declaration's type parameters: when a
+/// parameter is `TkParam` with index `i`, `subst[i]` is the concrete type.
+/// Empty for every ordinary callable.
+fn type_tag(ctx Ctx, t TyId, subst []TyId) -> str
+    requires is_ty(t), "mangle: type_tag of `no type`"
+{
+    match ctx.tys.kind_of(t) {
+        TkPrim => prim_c_name(ctx.tys.prim_ordinal_of(t))
+        // A record and a sum are named the same way: one case.
+        TkRecord | TkSum => decl_of_ty(ctx, t).name
+        // The newtype's OWN name, never the representation's: `f(Row)` and
+        // `f(int)` are two callables, and the C name is what keeps them apart.
+        TkNewtype => decl_of_ty(ctx, t).name
+        // A tuple in a callable's C name spells as its D123 mono struct --
+        // unique per component list and stable, so overloading by a tuple
+        // RETURN type works the D84 way (step 4b). A tuple PARAMETER stays
+        // outside the wave's bounds, held by the checker's named refusal in
+        // bind_typed_param, not by this spelling's absence. SUBSTITUTED first,
+        // like every term with parameters inside: std's `Vec[T] @split_at`
+        // returns `(Self, Self)`, and its instance's name asked the layout of
+        // `T` (ice, registry 1557).
+        TkTuple => mono_tuple_name(ctx, subst_type(ctx, t, subst))
+        // An INSTANCE inside one of OUR names: `Vec_of_nova_int`. This is not
+        // the shell's spelling (`Vec____nova_int`) on purpose -- a callable's C
+        // name is ours (274 section 7.0), and the pieces are chosen so no
+        // parameter separator (`__`) can be mistaken for an argument separator:
+        // `take__Vec__nova_int` would read as two parameters. Found by the first
+        // literal that reached emission (2026-08-26): `fn first(xs []int)` iced
+        // here while its call site had already been accepted.
+        TkApp => instance_tag(ctx, t, subst)
+        // A type parameter resolved through the substitution -- by the ONE
+        // door that applies one, so the mangler and mono cannot disagree about
+        // what `T` stands for.
+        TkParam => type_tag(ctx, subst_type(ctx, t, subst), subst)
+        TkInfer => ice_at(
+            "novac/src/sem/mangle_spelling.nv:257",
+            "mangle: type_tag of an inference variable — inference arrives at E2-b3")
+        // TkEffect: unreachable while the with-doors refuse non-handler values;
+        // ice, not a fallback (E4 wave). A callable named BY an effect type is a
+        // with-typing question, not a mangle guess.
+        // A POINTER in one of OUR names: the pointee's tag behind a piece that
+        // cannot be a parameter separator (`ptr_tag`).
+        TkPtr => ptr_tag(ctx, t, subst)
+        // A FUNCTION type in one of OUR names (task 134): the parameters' tags
+        // joined by `_and_` behind a `_fn_` piece, then `_to_` and the result's
+        // tag -- pieces, never a name, exactly as `_of_` and `_ptr_` are.
+        TkFn => fn_tag(ctx, t, subst)
+        TkEffect => ice_at(
+            "novac/src/sem/mangle_spelling.nv:270",
+            "mangle: type_tag of an EFFECT type — an effect value reaches a callable name only through a with-door bug (E4 wave)")
+    }
+}
