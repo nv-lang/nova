@@ -1,3 +1,4 @@
+# 2026-11-29, integrator (ZCode): emit_c 69010 -> 69172 (+162). Registry 221.1 #1916 (D63 runtime barrier): the forbid block pushes one immutable frame per effect and restores the chain head on every local exit; emit-layer by necessity.
 # 2026-11-20, 0.1.7 rehearsal merge of waves A(2003)+C(2005)+B(2004):
 #   emit_c 68890 -> 69010 (+120) measured on the MERGED file (+79 A,
 #   +23 C, +18 B). Emit-layer by necessity in all three: invocation
@@ -1346,7 +1347,7 @@
 #   бинаре байт-в-байт — не регрессия).
 # 2026-11-19: measured on the 0.1.7 line (028891fc5 base): emit_c=68890;
 # the line carries the 0.1.6 shell, the old 68857 baseline was stale here.
-lines=69010
+lines=69172
 infer=247
 infer=247
 # 2026-08-06 (окно p172-lit-ctor-eq, репро-регресс `neg_str_from_retracted`):
