@@ -66,10 +66,6 @@ impl CEmitter {
         }
     }
 
-    /// Emit `detach { body }` — D50 fire-and-forget primitive.
-    /// Bootstrap default handler is SyncDetach: body executes inline in the caller's
-    /// stack, no fiber, no scheduler. Production runtime would route to a global
-    /// supervisor on a separate OS thread (with LogAndDrop default panic policy).
     /// Registry 221.1 №2047: outer names a fiber body only MOVES, never
     /// aliases. `spawn/detach consume b = x { … }` (and the shadowing
     /// `consume i = i` the E_CONCURRENT_MUT_CAPTURE diagnostic suggests)
@@ -127,6 +123,10 @@ impl CEmitter {
             .collect()
     }
 
+    /// Emit `detach { body }` — D50 fire-and-forget primitive.
+    /// Bootstrap default handler is SyncDetach: body executes inline in the caller's
+    /// stack, no fiber, no scheduler. Production runtime would route to a global
+    /// supervisor on a separate OS thread (with LogAndDrop default panic policy).
     /// Plan 83.4.5.2 Ф.2 (2026-05-23): `detach { body }` — production-grade
     /// fire-and-forget на orphan fiber (D50 AsyncDetach default).
     ///
