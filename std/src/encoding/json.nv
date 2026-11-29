@@ -35,6 +35,7 @@ module encoding.json
 // ИСПОЛЬЗУЕТ HashMap, поэтому ДОЛЖЕН его импортировать
 // (explicit-imports principle).
 import std.collections.hash_map.{HashMap}
+import std.runtime.fmt_buf.{f64_fmt}
 
 // Plan p320 Фаза 3 (реестр 221.1 №319): `JsonObject` used to hand-roll its
 // own "ordered map" (`key_order []str` + `HashMap[str, JsonValue]`) — now a
@@ -1052,15 +1053,24 @@ export fn JsonValue @to_str() -> str {
     buf
 }
 
-// #1638: an `F64` always prints with a fraction or an exponent (`1.0`, not
-// `1`) -- read back it is an `F64` again, not an `Int` (as serde_json). The
-// shortest text that re-reads bit-for-bit (plan 180) is kept otherwise.
-fn format_f64(n f64) -> str {
-    ro t = n.to_str()
-    if !n.is_finite() || t.contains(".") || t.contains("e") || t.contains("E") {
-        t
-    } else {
-        "${t}.0"
+// Without an intermediate str (#2049
+// numbers tail): the shortest rendering goes straight into the builder's
+// spare room through the `f64_fmt` bridge, is scanned in place for a
+// fraction or an exponent (at most 24 bytes), and only then is committed.
+// A finite value with neither mark gets the `.0` suffix.
+const F64_RENDER_CAP = 24   // "-2.2250738585072014e-308" — ровно 24
+
+fn write_f64(mut buf StringBuilder, n f64) {
+    buf.reserve(F64_RENDER_CAP + 2)
+    unsafe {
+        ro len = f64_fmt(n, buf.spare(), F64_RENDER_CAP)
+        mut has_mark = false
+        for i in 0..len {
+            ro c = buf.spare().read_at(i) as int
+            if c == 46 || c == 101 || c == 69 { has_mark = true }
+        }
+        buf.advance(len)
+        if !has_mark && n.is_finite() { buf.append(".0") }
     }
 }
 
@@ -1134,7 +1144,7 @@ fn write_value(mut buf StringBuilder, v JsonValue) {
         Bool(b)   => { buf.append(b) }
         Int(n)    => { buf.append(n) }
         U64(n)    => { buf.append(n) }
-        F64(n)    => { buf.append(format_f64(n)) }
+        F64(n)    => { write_f64(buf, n) }
         Str(s)    => { write_string(buf, s) }
         Array(xs) => { write_array(buf, xs) }
         Object(m) => { write_object(buf, m) }
