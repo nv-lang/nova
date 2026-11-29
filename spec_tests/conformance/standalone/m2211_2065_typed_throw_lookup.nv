@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Registry 221.1 №2065, a direct `throw` of the typed value (the deadline
+// throw of m2211_2065_mixed_fail_types goes through the same lookup). D65
+// rule 2: a `throw expr` goes to the handler for `type-of(expr)`; the inner
+// `with Fail[OtherError]` neither runs nor counts as having caught it.
+// Before the fix the oracle ran the OUTER arm first and then the inner one
+// on the re-throw from the inner block (`outer handler` / `inner handler` /
+// `after inner` / `after outer`); Carina printed `inner handler` only.
+// EXPECT_STDOUT exact
+module standalone.m2211_2065_typed_throw_lookup
+import std.time.duration
+
+type OtherError value {
+    code int
+}
+
+fn main() Io -> () {
+    mut trace = ""
+    with Fail[TimeoutError] = |_e| {
+        trace = "${trace}outer handler\n"
+    } {
+        with Fail[OtherError] = |_e| {
+            trace = "${trace}inner handler\n"
+        } {
+            throw TimeoutError { deadline_ns: 1 }
+        }
+        trace = "${trace}after inner\n"
+    }
+    trace = "${trace}after outer\n"
+    if trace == "outer handler\nafter outer\n" {
+        println("exact")
+    } else {
+        println("actual:${trace}")
+    }
+}

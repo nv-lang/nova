@@ -3221,35 +3221,21 @@ impl CEmitter {
                 "static inline nova_unit _nova_throw_typed_{m}({ea} payload) {{\n",
                 m = mangled, ea = e_arg
             ));
-            // Plan 173 Ф.4 #5/#6: stamp the STABLE snapshot BEFORE per-E dispatch
-            // (mirror of Nova_Fail_fail «capture BEFORE dispatch»): the arm usually
-            // `interrupt`s (longjmp) — the erased fallback below never runs, so
-            // without this the fresh throw would neither reset the suppressed
-            // pocket (previous catch's chain would leak into this one) nor expose
-            // the typed identity to interrupt-unwound cleanups.
+            // Registry 221.1 №2065 (D65 rule 2): the per-E slot used to be
+            // consulted FIRST, on its own, ahead of the handler stack -- so a
+            // `Fail[E]` further out ran for a value whose stack-nearest
+            // handler was a catch-all `with Fail` inside it, and the per-E
+            // slot held only the innermost `Fail[E]` while the matching one
+            // could be anywhere. The runtime's `nova_fail_lookup` walks the
+            // one chain every Fail binding installs into, so the throw goes
+            // straight to `nova_throw_typed`: it stamps the stable snapshot
+            // (Plan 173 Ф.4 #5: the arm may `interrupt` and never return),
+            // dispatches on the stack, and unwinds. The slot, its vtable and
+            // the adapter stay -- they are the fiber snapshot's and the GC's
+            // record of the handler (№1986/№1987), not the dispatch path.
             out.push_str(&format!(
-                "    nova_last_error_set(nova_str_from_cstr(\"<{m}>\"), NOVA_THROW_USER_TYPED, (void*)payload, NOVA_TID_USER_{m});\n",
+                "    return nova_throw_typed(nova_str_from_cstr(\"<{m}>\"), (void*)payload, NOVA_TID_USER_{m});\n",
                 m = mangled));
-            out.push_str(&format!(
-                "    if (_nova_handler_Fail_{m} && !nova_in_cleanup_unwind()) {{\n",
-                m = mangled));
-            out.push_str(&format!("        NovaVtable_Fail_{m}* current = _nova_handler_Fail_{m};\n",
-                m = mangled));
-            out.push_str("        NovaInterruptFrame* saved_if = _nova_current_handler_iframe;\n");
-            out.push_str(&format!("        _nova_handler_Fail_{m} = current->prev;\n", m = mangled));
-            out.push_str("        _nova_current_handler_iframe = current->owner_iframe;\n");
-            // #680: the arm's own throw must not land on the body's frame.
-            out.push_str("        int shielded680 = current->owner_fframe && !current->owner_fframe->arm_shield;\n");
-            out.push_str("        if (shielded680) { current->owner_fframe->arm_shield = 1; }\n");
-            out.push_str("        current->fail(current->ctx, payload);\n");
-            out.push_str("        if (shielded680) { current->owner_fframe->arm_shield = 0; }\n");
-            out.push_str(&format!("        _nova_handler_Fail_{m} = current;\n", m = mangled));
-            out.push_str("        _nova_current_handler_iframe = saved_if;\n");
-            out.push_str("    }\n");
-            out.push_str("    /* Fallback к erased path (preserves typed payload в fail-frame). */\n");
-            out.push_str("    return nova_throw_typed(\n");
-            out.push_str(&format!("        nova_str_from_cstr(\"<{m}>\"),\n", m = mangled));
-            out.push_str(&format!("        (void*)payload, NOVA_TID_USER_{m});\n", m = mangled));
             out.push_str("}\n\n");
         }
         out
@@ -12968,8 +12954,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // для attach owner_iframe (cross-effect throw routing).
         let mut saves: Vec<(String, String, String)> = Vec::new();
         let mut has_fail = false;
-
-        // Plan 174 (D349): a `with Fail[...]` block can CATCH a throw that
+        // Registry 221.1 №2065 (D65 rule 2): the type id of the FIRST typed
+        // `Fail[E]` binding of this `with`, stamped onto its vtable (the
+        // handler-stack walk reads it) and onto its fail frame (the exit
+        // tells a caught error from a foreign one passing through). `None`
+        // for a catch-all `with Fail` / `Fail[any]` and for other effects.
+        let mut fail_tid_macro: Option<String> = None;
         // propagated through an in-flight `supervised { supervised { ... } }`
         // whose outer run-loop never executed (the body longjmp'd past it). On
         // that path `_nova_active_scope` is left dangling at the freed outer
@@ -13088,6 +13078,28 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     "{hv}->prev = {prev};",
                     hv = handler_val, prev = prev_var
                 ));
+                // Registry 221.1 №2065 (D65 rule 2): `with Fail[E]` handles E
+                // and only E. Same id the throw site of an E stamps
+                // (`debt_typeid_macro_for`: the primitive's fixed id, a
+                // user type's registered one). `any` and an unreadable type
+                // leave the vtable's zero -- a catch-all, as before.
+                if let TypeRef::Named { generics, .. } = &binding.effect {
+                    if let Some(g) = generics.first() {
+                        if let Ok(e_c) = self.type_ref_to_c(g) {
+                            let base = e_c.trim_end_matches('*').trim();
+                            if !base.is_empty() && base != "void*" {
+                                let tid = self.debt_typeid_macro_for(&e_c);
+                                self.line(&format!(
+                                    "{hv}->handled_tid = {tid};",
+                                    hv = handler_val, tid = tid
+                                ));
+                                if fail_tid_macro.is_none() {
+                                    fail_tid_macro = Some(tid);
+                                }
+                            }
+                        }
+                    }
+                }
             }
             self.line(&format!(
                 "_nova_handler_{eff} = {hv};",
@@ -13213,6 +13225,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         if let Some(ff) = &fframe {
             self.line(&format!("NovaFailFrame {};", ff));
             self.line(&format!("nova_fail_push(&{});", ff));
+            // Registry 221.1 №2065 (D65 rule 2): the frame says which error
+            // type its handler takes, so an error of another type that
+            // unwound to it (the nearest frame) is passed on, not recovered.
+            if let Some(tid) = &fail_tid_macro {
+                self.line(&format!("{}.fail_tid = {};", ff, tid));
+            }
         }
         if let Some(cv) = &caught_var {
             self.line(&format!("int {} = 0;", cv));

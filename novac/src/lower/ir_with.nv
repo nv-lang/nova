@@ -15,6 +15,7 @@
 module novac.lower
 import ../diag.{ice_at}
 import ../tree.{Node, NodeId}
+import ../types.{TyId}
 
 /// One handler a `with` installs (E.9 step 2, 274.11): the effect whose thread
 /// slot it takes, the local that keeps the handler it displaced, and the local
@@ -25,6 +26,7 @@ export type HandlerSwap value {
     prev Local /// the handler displaced, restored on every exit
     handler Local /// the handler installed
     owner int /// the `with`'s frame number when the effect is `Fail` and the handler is its owner, else -1
+    fail_e TyId /// the type `E` of a `with Fail[E]`; no type for a catch-all `with Fail` and for any other effect (registry 221.1 №2065)
 }
 
 /// An OPEN `with` scope while its body is lowered: the handlers it installed,
@@ -102,7 +104,7 @@ export fn FnBuilder mut @begin_with(swaps []HandlerSwap) -> WithCtx {
 export fn FnBuilder mut @end_with(c WithCtx) -> () {
     @end_if(c.cond)
     if @scopes.len() - 1 != c.scope {
-        ice_at("novac/src/lower/ir_with.nv:105", "lower: a with scope closed out of order")
+        ice_at("novac/src/lower/ir_with.nv:107", "lower: a with scope closed out of order")
     }
     @leave_scope(c.scope)
     // The fail frame's other branch is the LANDING (registry 221.1 No.2052): the

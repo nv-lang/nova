@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Registry 221.1 №2065 — D65 rule 2 for a string value: `throw "..."` has
+// `type-of(expr) == str`, so a `with Fail[OtherError]` does not take it and
+// the catch-all further out does. Before the fix the inner typed handler ran.
+// EXPECT_STDOUT exact
+module standalone.m2211_2065_string_throw_lookup
+import std.time.duration
+
+type OtherError value {
+    code int
+}
+
+fn main() Io -> () {
+    mut trace = ""
+    with Fail = |_e| {
+        trace = "${trace}outer catch-all\n"
+    } {
+        with Fail[OtherError] = |_e| {
+            trace = "${trace}inner handler\n"
+        } {
+            throw "boom"
+        }
+        trace = "${trace}after inner\n"
+    }
+    trace = "${trace}after outer\n"
+    if trace == "outer catch-all\nafter outer\n" {
+        println("exact")
+    } else {
+        println("actual:${trace}")
+    }
+}

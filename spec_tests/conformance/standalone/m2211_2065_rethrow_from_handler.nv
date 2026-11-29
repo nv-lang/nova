@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Registry 221.1 №2065 — D65 rule 3: a `throw` inside a handler looks the
+// handler up on the stack MINUS the handler being run, and rule 2 still
+// holds there. The inner `with Fail[TimeoutError]` catches the deadline,
+// re-throws the value, and the outer handler of the same type takes it; the
+// `with Fail[OtherError]` between them is stepped over both times.
+// EXPECT_STDOUT exact
+module standalone.m2211_2065_rethrow_from_handler
+import std.time.duration
+
+type OtherError value {
+    code int
+}
+
+fn main() Io -> () {
+    mut trace = ""
+    with Fail[TimeoutError] = |_e| {
+        trace = "${trace}outer handler\n"
+    } {
+        with Fail[OtherError] = |_e| {
+            trace = "${trace}inner handler\n"
+        } {
+            with Fail[TimeoutError] = |e| {
+                trace = "${trace}inner handler\n"
+                throw e
+            } {
+                supervised(timeout: 30.to_millis()) {
+                    3000.to_millis().sleep()
+                }
+            }
+            trace = "${trace}after innermost\n"
+        }
+        trace = "${trace}after inner\n"
+    }
+    trace = "${trace}after outer\n"
+    if trace == "inner handler\nouter handler\nafter outer\n" {
+        println("exact")
+    } else {
+        println("actual:${trace}")
+    }
+}

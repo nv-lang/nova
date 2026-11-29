@@ -89,7 +89,27 @@ typedef struct NovaFailFrame {
      * disagreed about where `prev` and `jmp` live. Additive-at-the-end is the
      * same discipline the vtables use (#693(2)). */
     int arm_shield;
+    /* Registry 221.1 №2065 (D65 rule 2): the error type THIS frame's `with
+     * Fail[E]` handles, NOVA_TID_NONE for every other frame and for a
+     * catch-all `with Fail`. A throw of another type lands here on its way
+     * out (the dispatcher runs the MATCHING arm, wherever on the stack it is,
+     * then unwinds to the nearest frame); `nova_scope_exit` reads this to
+     * tell "my handler ran" from "a foreign error is passing through".
+     * Zeroed by nova_fail_push, set by codegen right after it. Tail field:
+     * additive at the end, see the note above. */
+    NovaTypeId fail_tid;
+    /* №2065: set by the dispatcher when THIS frame's own arm is invoked.
+       Its landing pad can be reached with no error stamped in the frame at
+       all -- a `with Fail[T]` whose arm ran in the fiber of the failing
+       operation (D441 §3) completes its owner through that pad -- and then
+       the type comparison below has nothing to compare. `nova_scope_exit`
+       reads it. Zeroed by nova_fail_push. */
+    int fail_arm_ran;
 } NovaFailFrame;
+
+/* Registry 221.1 №2065 (D65 rule 2): defined with the handler stack, below
+ * (`nova_fail_lookup`); declared here for `nova_scope_exit`. */
+static inline int nova_fail_frame_accepts(const NovaFailFrame* f);
 
 /* [221.1 №431 остаток — окно p431b] FIBER-EXIT ANCHOR.
  *
@@ -146,6 +166,8 @@ static inline void nova_fail_push(NovaFailFrame* f) {
      * пошёл бы гулять — краш на пути ошибки, то есть самом непроверяемом. */
     f->error_suppressed = NULL;
     f->arm_shield = 0;  /* #680: stack-allocated frame, must not inherit garbage */
+    f->fail_tid = NOVA_TID_NONE;  /* №2065: same reason -- accept-all until codegen says otherwise */
+    f->fail_arm_ran = 0;          /* №2065: same reason -- no arm ran for this frame yet */
     f->prev = _nova_fail_top;
     _nova_fail_top = f;
 }
@@ -982,6 +1004,34 @@ static inline void nova_scope_exit(NovaFailFrame* primary, NovaScopeExitPolicy p
         nova_rethrow_with_suppressed(primary);
         return;  /* unreachable */
     }
+    /* Registry 221.1 №2065 (D65 rule 2): this frame's `with Fail[E]` did not
+     * run -- the throw is of another type, the dispatcher ran the handler
+     * that takes it (further out), and the unwind stopped HERE only because
+     * this is the nearest frame. The landing pad "the body's error was
+     * handled" is false for it: pass the error on, untouched, without
+     * another dispatch (the matching arm already ran). Same transport the
+     * PANIC/CANCEL arms above use; a catch-all frame takes everything and
+     * never reaches this. */
+    if (!nova_fail_frame_accepts(primary)) {
+        /* No frame further out: the value has no handler at all (D65 rule
+         * 2, step 3). Report it as the dispatcher would have, and exit as a
+         * program error (№436) -- not the abort of a composite dump. */
+        if (!nova_fail_landing()) {
+            fflush(stdout);
+            if (primary->error_user_type_id != NOVA_TID_NONE) {
+                nova_report_emit(NOVA_THROW_USER_TYPED, "nova: unhandled typed Fail ",
+                                 primary->error_msg,
+                                 nova_typeid_to_name(primary->error_user_type_id),
+                                 primary->error_suppressed);  /* D462 */
+            } else {
+                nova_report_emit(NOVA_THROW_USER, "nova: unhandled Fail: ",
+                                 primary->error_msg, NULL, primary->error_suppressed);
+            }
+            nova_exit_program_error();
+        }
+        nova_rethrow_with_suppressed(primary);
+        return;  /* unreachable */
+    }
     /* CATCH: handler отработал — вызывающий сам ставит result=default.
      * Ф.4 #5: the error is now caught & recovered — invalidate the stable
      * snapshot so a later value-`interrupt` does not resurrect it. */
@@ -1734,6 +1784,14 @@ typedef struct NovaVtable_Fail {
      * nova_alloc: an older snapshot with an older header leaves it NULL and
      * behaves exactly as before. */
     struct NovaFailFrame*        owner_fframe;
+    /* Registry 221.1 №2065 (D65 rule 2): the error type this handler is
+     * declared for -- `with Fail[E]` stamps the type id of E, a catch-all
+     * `with Fail` / `Fail[any]` leaves it at NOVA_TID_NONE (nova_alloc
+     * zeroes the vtable). The `prev` chain lists EVERY installed Fail
+     * handler, innermost first, so it is the handler stack rule 2 walks;
+     * `nova_fail_lookup` is that walk. Tail field, same discipline as
+     * NovaFailFrame. */
+    NovaTypeId                   handled_tid;
 } NovaVtable_Fail;
 
 #ifdef _MSC_VER
@@ -1751,6 +1809,40 @@ static inline NOVA_NOINLINE NovaVtable_Fail** nova_handler_Fail_slot(void) {
 }
 #define _nova_handler_Fail (*nova_handler_Fail_slot())
 
+/* Registry 221.1 №2065 (D65 rule 2, "Lookup при `throw expr`"): the handler
+ * for a thrown value of type `tid`, chosen on the handler STACK, top down:
+ * the first `with Fail[E]` whose E equals the type of the value, else the
+ * first catch-all `with Fail` (== `Fail[any]`). A `Fail[X]` standing between
+ * the throw and the matching handler is stepped over, never run -- it
+ * "catches only `throw expr` where type-of(expr) == X" (D65, "Subtype-aware
+ * lookup НЕ делается"). NULL when nothing on the stack takes the value.
+ *
+ * The walk is over the one `prev` chain every Fail binding installs into
+ * (innermost first), so the answer depends on stack order alone, not on
+ * which per-type slot a handler was mirrored into. A string throw asks with
+ * NOVA_TID_nova_str: `with Fail[str]` is its exact match. */
+static inline NovaVtable_Fail* nova_fail_lookup(NovaTypeId tid) {
+    for (NovaVtable_Fail* n = _nova_handler_Fail; n; n = n->prev) {
+        if (n->handled_tid == NOVA_TID_NONE || n->handled_tid == tid) return n;
+    }
+    return NULL;
+}
+
+/* Registry 221.1 №2065 (D65 rule 2): does the `with Fail[E]` that pushed
+ * `f` take the error now stamped in `f`? A catch-all frame (fail_tid NONE)
+ * takes everything. A typed frame takes a payload of its own type. A
+ * `Fail[str]` frame takes a string throw: those never carry a type id
+ * (Nova_Fail_fail -> nova_throw stamps USER with NOVA_TID_NONE). */
+static inline int nova_fail_frame_accepts(const NovaFailFrame* f) {
+    if (f->fail_tid == NOVA_TID_NONE) return 1;
+    if (f->fail_arm_ran) return 1;
+    if (f->fail_tid == f->error_user_type_id) return 1;
+    if (f->fail_tid == NOVA_TID_nova_str) {
+        return f->error_kind == NOVA_THROW_USER && f->error_user_type_id == NOVA_TID_NONE;
+    }
+    return 0;
+}
+
 /* Inline dispatch: Nova_Fail_fail(msg). Codegen emits this from
  * Stmt::Throw. With user handler installed → handler runs (e.g. records
  * the error in captured state), THEN we longjmp to the nearest fail-frame
@@ -1767,9 +1859,13 @@ static inline nova_unit Nova_Fail_fail(nova_str msg) {
      * returns to the `nova_throw(msg)` fallback below, so the stable snapshot
      * must be stamped here for the interrupt-unwound cleanup to recover it. */
     nova_last_error_set(msg, NOVA_THROW_USER, NULL, NOVA_TID_NONE);
-    /* Plan 173 Ф.4 #6: cleanup-unwind bypasses handler dispatch (model B). */
-    if (_nova_handler_Fail && !nova_in_cleanup_unwind()) {
-        NovaVtable_Fail* current = _nova_handler_Fail;
+    /* Plan 173 Ф.4 #6: cleanup-unwind bypasses handler dispatch (model B).
+     * №2065: a string value goes to the handler for `str`, not to whatever
+     * `with Fail[E]` happens to be innermost. */
+    NovaVtable_Fail* hit = nova_in_cleanup_unwind() ? NULL
+                                                    : nova_fail_lookup(NOVA_TID_nova_str);
+    if (hit) {
+        NovaVtable_Fail* current = hit;
         NovaInterruptFrame* saved_handler_iframe = _nova_current_handler_iframe;
         _nova_handler_Fail = current->prev;        /* swap для re-throw */
         /* Plan 61 followup #1: handler-arm `interrupt v` использует этот
@@ -1777,6 +1873,7 @@ static inline nova_unit Nova_Fail_fail(nova_str msg) {
         _nova_current_handler_iframe = current->owner_iframe;
         int shielded680 = current->owner_fframe && !current->owner_fframe->arm_shield;
         if (shielded680) { current->owner_fframe->arm_shield = 1; }  /* #680 */
+        if (current->owner_fframe) current->owner_fframe->fail_arm_ran = 1;  /* №2065 */
         current->fail(current->ctx, msg);
         if (shielded680) { current->owner_fframe->arm_shield = 0; }  /* #680 */
         _nova_handler_Fail = current;              /* restore handler chain */
@@ -1889,21 +1986,29 @@ static inline nova_unit nova_throw_typed_ex(nova_str msg_repr,
         _nova_current_handler_iframe = saved_iframe;
         /* Handler returned normally → Fail-strict (D65): force unwind. */
     }
-    /* Step 3: legacy string slot — handler arm может быть typed (читает
-     * payload через fail-frame) или string-based (читает msg). Оба работают:
+    /* Step 3: the handler stack (D65 rule 2) — the handler for THIS type,
+     * or the innermost catch-all. The arm может быть typed (читает payload
+     * через fail-frame) или string-based (читает msg). Оба работают:
      * payload уже в frame (выше).
+     * Registry 221.1 №2065: this used to take the chain HEAD whatever its
+     * type, so an inner `with Fail[OtherError]` ran for a `TimeoutError`
+     * on its way to the outer `with Fail[TimeoutError]`.
      * Plan 173 Ф.4 #6: cleanup-unwind bypasses handler dispatch (model B). */
-    if (_nova_handler_Fail && !nova_in_cleanup_unwind()) {
-        NovaVtable_Fail* current = _nova_handler_Fail;
-        NovaInterruptFrame* saved_iframe = _nova_current_handler_iframe;
-        _nova_handler_Fail = current->prev;
-        _nova_current_handler_iframe = current->owner_iframe;  /* Plan 61 fu#1 */
-        int shielded680s = current->owner_fframe && !current->owner_fframe->arm_shield;
-        if (shielded680s) { current->owner_fframe->arm_shield = 1; }  /* #680 */
-        current->fail(current->ctx, msg_repr);
-        if (shielded680s) { current->owner_fframe->arm_shield = 0; }  /* #680 */
-        _nova_handler_Fail = current;
-        _nova_current_handler_iframe = saved_iframe;
+    {
+        NovaVtable_Fail* hit = nova_in_cleanup_unwind() ? NULL : nova_fail_lookup(tid);
+        if (hit) {
+            NovaVtable_Fail* current = hit;
+            NovaInterruptFrame* saved_iframe = _nova_current_handler_iframe;
+            _nova_handler_Fail = current->prev;
+            _nova_current_handler_iframe = current->owner_iframe;  /* Plan 61 fu#1 */
+            int shielded680s = current->owner_fframe && !current->owner_fframe->arm_shield;
+            if (shielded680s) { current->owner_fframe->arm_shield = 1; }  /* #680 */
+            if (current->owner_fframe) current->owner_fframe->fail_arm_ran = 1;  /* №2065 */
+            current->fail(current->ctx, msg_repr);
+            if (shielded680s) { current->owner_fframe->arm_shield = 0; }  /* #680 */
+            _nova_handler_Fail = current;
+            _nova_current_handler_iframe = saved_iframe;
+        }
     }
     /* Step 4: unwind. fail-frame уже заполнен наверху. */
     NovaFailFrame* _nova_land680 = nova_fail_landing();  /* #680 */
