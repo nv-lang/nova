@@ -21,12 +21,17 @@
 #   ЗАТЕНЁННЫХ СЕГОДНЯ НОЛЬ — пометок `nova:shadowed-by` в дереве ещё нет;
 #   три известных затенённых кода (замер 1187) ждут, когда их пометит тот, кто
 #   чинит, а не тот, кто считает.
+# 2026-11-29 (исполнительный поток selectel, ZCode; задача №1917): 173 -> 172. E_EFFECT_ERASED_IN_FN_TYPE
+#   снят амендментом D448 (строка эффектов слота -- минимум): код удалён из исполнимого кода
+#   (compiler-codegen/src/strict_effects.rs), имя в src осталось только в комментарии-летописи.
+#   Взялся из базы, а не погашен фикстурой: former neg_erasure_fn_type.nv переписан в
+#   позитивную pos_erasure_slot_minimum.nv.
 # 2026-11-29 (интегратор, ZCode): 174 -> 173. E_REF_ARG_NOT_ADDRESSABLE получил живую негативную фикстуру
 #   (ветка std-фиксов №1850/№2061 и проверок типов); строка убрана, число опущено той же правкой.
 # 2026-10-05 (интегратор, OpenCode): 175 -> 174. E_CONSUME_IN_CONDITION получил живую
 #   негативную фикстуру spec_tests/conformance/neg/d486_cond_ro_consume_neg.nv (1be34c075, D486);
 #   страж сам назвал снижение, имя найдено в дереве поиском по spec_tests.
-debt=173
+debt=172
 debt_code=E_ADDR_OF_NON_LVALUE
 debt_code=E_ADDR_OF_REMOVED
 debt_code=E_AMBIGUOUS_IDENT_PATTERN
@@ -100,7 +105,6 @@ debt_code=E_DEFAULT_HANDLER_RETURN_TYPE
 debt_code=E_DEFAULT_HANDLER_UNKNOWN_EFFECT
 debt_code=E_DEP_PATH_OUTSIDE_REPO
 debt_code=E_DUPLICATE_GENERIC_DECL
-debt_code=E_EFFECT_ERASED_IN_FN_TYPE
 debt_code=E_EXTENSION_METHOD_NEEDS_IMPORT
 debt_code=E_EXTERNAL_FN_FAIL_EFFECT
 debt_code=E_FFI_C_NAME_OVERLOAD_CONFLICT

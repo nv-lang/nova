@@ -89,13 +89,11 @@ struct Cli {
     color: String,
 
     /// Plan 197 (EXPERIMENTAL, owner-approved): opt-in strict effect
-    /// checking. Adds two diagnostics on top of the normal checker —
+    /// checking. Adds one diagnostic on top of the normal checker:
     /// `E_UNDECLARED_TRANSITIVE_EFFECT` (calling a fn/method whose signature
     /// carries effect `E` from a fn that neither declares `E` nor handles it
     /// via an enclosing `with E = …` block -- D62 §Rule 1's default
-    /// warning promoted to a hard error) and `E_EFFECT_ERASED_IN_FN_TYPE`
-    /// (assigning/passing/returning a fn VALUE into a narrower fn-type,
-    /// silently dropping an effect obligation). No language-semantics
+    /// warning promoted to a hard error). No language-semantics
     /// change: OFF by default, `nova check`/`build`/`test` behavior is
     /// byte-identical without this flag. See spec/decisions/04-effects.md
     /// D62 and spec/open-questions.ru.md.
