@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Registry 221.1 №2050 — a cancel delivered to `supervised(cancel: tok)`
+// BEFORE the body registered a wait was dropped, and the first wait then
+// blocked for its full term. The cancel reaches a DIRECT body op through
+// the owner coroutine's real (scope, slot) (D442); with nothing parked
+// there, `nova_sched_cancel_pending_slot` interrupted nothing and left
+// nothing behind. The runtime now counts such a delivery on the owner
+// slot (the pre-cancel latch, nova_sched.h) and the wait interrupts
+// itself when it registers — D75 / D188 R3c: the body enters, the
+// cancellation lands on its first suspension point, and on every later
+// one while the block lives.
+//
+// The same loss one step later: the cancel lands DURING the first wait
+// (that one is woken by the registered stop_cb), and the second wait
+// registers afterwards into a slot the delivery has already left. Measured
+// before the fix: the second sleep ran its full 3000 ms.
+// EXPECT_STDOUT body entered
+// EXPECT_STDOUT first wait interrupted
+// EXPECT_STDOUT second wait interrupted
+
+module standalone.m2211_2050_cancel_between_waits
+
+import std.time.duration
+
+fn now_ms() -> int => Timestamp.now().unix_millis()
+
+fn main() {
+    ro tok = CancelToken.new()
+    ro t0 = now_ms()
+    supervised(cancel: tok) {
+        spawn {
+            50.to_millis().sleep()
+            tok.cancel()
+        }
+        println("body entered")
+        3000.to_millis().sleep()
+        ro after_first = now_ms() - t0
+        if after_first < 1500 {
+            println("first wait interrupted")
+        } else {
+            println("first wait slept ${after_first} ms")
+        }
+        3000.to_millis().sleep()
+        ro after_second = now_ms() - t0
+        if after_second < 1500 {
+            println("second wait interrupted")
+        } else {
+            println("second wait slept ${after_second} ms")
+        }
+    }
+}

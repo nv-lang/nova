@@ -431,8 +431,18 @@ static inline NovaOpt_nova_int nova_chan_reader_recv(Nova_ChanReader* rx) {
     _nova_waiter_insert_locked(w);
 
     nova_sched_register_pending(sc, sl, w, _nova_channel_waiter_stop_cb);
+    /* [221.1 #2050] register_pending interrupts the waiter itself when a
+     * cancel was already waiting on this slot — our stop_cb is SYNC and a
+     * wake finds nothing parked yet (parked_co is published inside the
+     * park), so parking now would wait for a wake that already happened.
+     * The waiter is cancelled: release the lock the park would have
+     * released and fall through to the cancelled check below. */
+    if (nova_abool_load(&w->cancelled)) {
+        nova_mutex_unlock(&st->mu);
+    } else {
     /* Plan 44.1 R2 C6: atomically transition to parked state + release lock. */
     nova_sched_park_with_unlock(sc, sl, _nova_unlock_mutex_cb, &st->mu);
+    }
     nova_sched_unregister_pending(sc, sl);
 
     /* Plan 44.1 R3-7 + C2: re-acquire lock, check fired/cancelled, drain. */
@@ -622,7 +632,14 @@ static inline nova_bool nova_chan_writer_send(Nova_ChanWriter* tx, nova_int v) {
     _nova_waiter_insert_locked(w);
 
     nova_sched_register_pending(sc, sl, w, _nova_channel_waiter_stop_cb);
+    /* [221.1 #2050] same as recv above: an already-cancelled waiter must
+     * not park (SYNC stop_cb, wake already spent) — release the lock the
+     * park would have released; the cancelled check follows the re-lock. */
+    if (nova_abool_load(&w->cancelled)) {
+        nova_mutex_unlock(&st->mu);
+    } else {
     nova_sched_park_with_unlock(sc, sl, _nova_unlock_mutex_cb, &st->mu);
+    }
     nova_sched_unregister_pending(sc, sl);
 
     nova_mutex_lock(&st->mu);

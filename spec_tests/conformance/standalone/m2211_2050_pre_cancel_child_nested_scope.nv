@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Registry 221.1 №2050 — a cancel delivered to `supervised(cancel: tok)`
+// BEFORE the body registered a wait was dropped, and the first wait then
+// blocked for its full term. The cancel reaches a DIRECT body op through
+// the owner coroutine's real (scope, slot) (D442); with nothing parked
+// there, `nova_sched_cancel_pending_slot` interrupted nothing and left
+// nothing behind. The runtime now counts such a delivery on the owner
+// slot (the pre-cancel latch, nova_sched.h) and the wait interrupts
+// itself when it registers — D75 / D188 R3c: the body enters, the
+// cancellation lands on its first suspension point, and on every later
+// one while the block lives.
+//
+// The owner coroutine is a SPAWNED child, not the main fiber: its nested
+// pre-cancelled block parks its direct sleep under the worker scope'"'"'s
+// (scope, slot). The latch is keyed by that identity too.
+// EXPECT_STDOUT child body entered
+// EXPECT_STDOUT child wait interrupted
+
+module standalone.m2211_2050_pre_cancel_child_nested_scope
+
+import std.time.duration
+
+fn now_ms() -> int => Timestamp.now().unix_millis()
+
+fn main() {
+    ro tok = CancelToken.new()
+    tok.cancel()
+    ro t0 = now_ms()
+    supervised {
+        spawn {
+            supervised(cancel: tok) {
+                println("child body entered")
+                3000.to_millis().sleep()
+            }
+            ro elapsed = now_ms() - t0
+            if elapsed < 1500 {
+                println("child wait interrupted")
+            } else {
+                println("child wait slept ${elapsed} ms")
+            }
+        }
+    }
+}

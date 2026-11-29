@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT no latch leaked
+//
+// Registry 221.1 №2050 — the pre-cancel latch must not outlive the scope
+// that armed it. A cancel delivered through a token races that scope's
+// exit: under M:N a spawned canceller starts at once and may reach
+// `tok.cancel()` while the owner is already unbinding. The token's
+// `bound_scope` is then a pointer to a frame that is going away — and the
+// next round's `supervised` is often built at the very same address, so a
+// delivery through it used to arm the latch for a scope that never
+// releases it. Measured before the guard: 3000 such rounds left the main
+// fiber's NEXT sleep returning in 0 ms.
+//
+// Pins both halves: the token path delivers only to a scope that still
+// carries that token (`bound_token`), and an arm on a closed scope counts
+// nothing. Green on a tree without the latch as well; it reddens when the
+// latch leaks.
+// EXPECT_TIMEOUT_MS 120000
+
+module standalone.m2211_2050_cancel_racing_scope_exit
+
+import std.time.duration
+
+fn main() {
+    for _round in 0..3000 {
+        ro tok = CancelToken.new()
+        supervised {
+            spawn { tok.cancel() }
+            supervised(cancel: tok) {
+                spawn { tok.cancel() }
+                1.to_millis().sleep()
+            }
+        }
+    }
+    // The same coroutine, after every scope above has exited: this sleep
+    // must wait for real.
+    ro t1 = Timestamp.now().unix_millis()
+    100.to_millis().sleep()
+    ro outside = Timestamp.now().unix_millis() - t1
+    if outside >= 90 {
+        println("no latch leaked")
+    } else {
+        println("latch leaked: ${outside} ms")
+    }
+}

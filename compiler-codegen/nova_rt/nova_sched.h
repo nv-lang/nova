@@ -555,6 +555,173 @@ static inline void nova_sched_wake_expected(NovaFiberQueue* scope, int slot,
 
 /* ─── Cancel-integration ──────────────────────────────────────── */
 
+/* ─── [221.1 #2050] pre-cancel latch: a cancel that arrives BEFORE the wait ──
+ *
+ * The D93 contract above (register → park → wake) has a hole on its first
+ * step. `supervised(cancel: tok)` delivers its cancel to a DIRECT body op
+ * through the OWNER coroutine's real (scope, slot) — the one the op parks
+ * under, D439 — by invoking whatever stop_cb is registered there. Delivered
+ * while the slot is idle, it interrupts nothing and leaves nothing behind:
+ * `tok.cancel()` before the block, or between two of its waits, and the next
+ * `Time.sleep(3000)` slept all 3000 ms (measured, Oracle 0.1.9 and Carina).
+ * The request was delivered before the wait registered, and the wake was
+ * lost.
+ *
+ * The latch closes the hole on the registration step, which is where the
+ * loss happens: a delivery to an idle slot is COUNTED on the owner scope,
+ * and a wait registering on that slot afterwards interrupts itself exactly
+ * as a cancel landing right after its registration would — its own stop_cb,
+ * its own wake path, its own result. Nothing new is invented per op: the
+ * latch only moves the D93 stop_cb call from "too early to hit anything"
+ * to "the first moment there is something to hit".
+ *
+ * Lost-wake-free by the lock, not by timing. The owner scope's
+ * `pre_cancel_lock` orders the two sides of every race:
+ *   registration: publish stop_cb (SEQ_CST) → lock → read count → unlock
+ *   delivery:     lock → count++ → unlock → read stop_cb → stop_cb(...)
+ * If the registration read 0, its critical section preceded the delivery's,
+ * so its stop_cb publish is visible to the delivery's read: the delivery
+ * interrupts it. If the delivery's increment landed first, the registration
+ * reads it and interrupts itself. One of the two always fires; both firing
+ * is fine — every stop_cb is CAS-guarded against a second call.
+ *
+ * The count is per slot and NOT consumed by a registration: a cancelled
+ * block stays cancelled, so every direct wait of its body is interrupted,
+ * not only the first. Nested blocks of one coroutine each add one; a block
+ * takes its own deliveries back on exit (nova_scope_release_pre_cancel),
+ * and the slot's waits block normally again once the last of them left.
+ *
+ * Scope: waits that register through this header (sleep, net, fs, process,
+ * channel waiters) and the driver-armed sleep, which consults the latch at
+ * its entry (fibers.h). Bare parks without a stop_cb (sync primitives) and
+ * spawned children are outside it — the children are reached by the scope's
+ * own `cancel_requested`, which is what their yield check reads. */
+
+static inline void nova_sched_pre_cancel_lock(NovaFiberQueue* owner) {
+    int32_t expect = 0;
+    while (!nova_aint_cas(&owner->pre_cancel_lock, &expect, 1)) {
+        expect = 0;
+    }
+}
+
+static inline void nova_sched_pre_cancel_unlock(NovaFiberQueue* owner) {
+    __atomic_store_n(&owner->pre_cancel_lock, 0, __ATOMIC_RELEASE);
+}
+
+/* The owner scope's latch, as one critical section: `fn` runs with the
+ * latch and — for a scope `q` — that scope's own closed mark and delivery
+ * counter consistent. Nothing of the latch is read or written outside it
+ * (not even the `pre_cancels` pointer: it is published by a plain store
+ * in here). stop_cbs are NOT run inside: the lock is a spinlock, and a
+ * foreign callback under it would be a lock-order hazard for nothing. */
+static inline void nova_sched_pre_cancel_locked(NovaFiberQueue* owner,
+                                                 NovaFiberQueue* q,
+                                                 void (*fn)(NovaFiberQueue* owner,
+                                                            NovaFiberQueue* q,
+                                                            void* arg),
+                                                 void* arg) {
+    nova_sched_pre_cancel_lock(owner);
+    fn(owner, q, arg);
+    nova_sched_pre_cancel_unlock(owner);
+}
+
+static inline NovaPreCancel* nova_sched_pre_cancel_record(NovaFiberQueue* owner, int slot) {
+    for (int i = 0; i < owner->pre_cancel_count; i++) {
+        if (owner->pre_cancels[i].slot == slot) return &owner->pre_cancels[i];
+    }
+    return NULL;
+}
+
+static inline void nova_scope_arm_pre_cancel_locked(NovaFiberQueue* owner,
+                                                    NovaFiberQueue* q,
+                                                    void* unused) {
+    (void)unused;
+    const int slot = q->owner_slot;
+    /* A closed scope takes no more deliveries: its exit already took
+     * everything back, and a count added now would have no owner left to
+     * release it — every later wait on that slot would be interrupted. */
+    if (nova_abool_load(&q->pre_cancel_closed)) return;
+    NovaPreCancel* rec = nova_sched_pre_cancel_record(owner, slot);
+    if (!rec) {
+        if (owner->pre_cancel_count >= owner->pre_cancel_cap) {
+            int new_cap = owner->pre_cancel_cap > 0 ? owner->pre_cancel_cap * 2 : 4;
+            /* GC-managed: the records die with the owner scope. */
+            NovaPreCancel* grown =
+                (NovaPreCancel*)nova_alloc(sizeof(NovaPreCancel) * (size_t)new_cap);
+            for (int i = 0; i < owner->pre_cancel_count; i++) {
+                grown[i] = owner->pre_cancels[i];
+            }
+            owner->pre_cancels = grown;
+            owner->pre_cancel_cap = new_cap;
+        }
+        rec = &owner->pre_cancels[owner->pre_cancel_count++];
+        rec->slot  = slot;
+        rec->count = 0;
+    }
+    rec->count++;
+    /* Same critical section as the count: release claims exactly what was
+     * counted, or — if it ran first — the closed mark above turns this
+     * whole call into a no-op. There is no state in between. */
+    nova_aint_store(&q->pre_cancel_deliveries,
+                    nova_aint_load(&q->pre_cancel_deliveries) + 1);
+}
+
+/* Count one delivery of `q`'s cancel on q's owner slot. No-op for a scope
+ * without an owner identity (slot < 0 — not expected in user code, D92).
+ * Called from nova_scope_deliver_cancel and the pre-cancelled bind, BEFORE
+ * the slot's stop_cb read. */
+static inline void nova_scope_arm_pre_cancel(NovaFiberQueue* q) {
+    if (!q || !q->owner_scope || q->owner_slot < 0) return;
+    nova_sched_pre_cancel_locked(q->owner_scope, q, nova_scope_arm_pre_cancel_locked, NULL);
+}
+
+static inline void nova_scope_release_pre_cancel_locked(NovaFiberQueue* owner,
+                                                        NovaFiberQueue* q,
+                                                        void* arg) {
+    const int32_t claimed = nova_aint_load(&q->pre_cancel_deliveries);
+    NovaPreCancel* rec = nova_sched_pre_cancel_record(owner, q->owner_slot);
+    if (rec) {
+        rec->count -= claimed;
+        if (rec->count < 0) rec->count = 0;
+    }
+    /* Claimed and taken in the same critical section as the count. */
+    nova_aint_store(&q->pre_cancel_deliveries, 0);
+}
+
+/* Take `q`'s deliveries back off its owner's latch, and close the scope
+ * for good: a delivery that arrives after this call counts nothing
+ * (see nova_scope_arm_pre_cancel_locked). Idempotent — a second call
+ * finds the closed mark and claims zero.
+ *
+ * The mark is set BEFORE the latch is read, and that order is what the
+ * race with a late delivery needs. The two run each wholly inside the
+ * owner's lock, so they are serialized: mark-then-claim first → the
+ * delivery sees the mark and does nothing; delivery first → the claim
+ * sees its count and takes it back. The delivery may still touch `q`
+ * itself after the exit (the pre-existing stale-slot window of D442:
+ * a cancel racing the scope's return dereferences a frame that is going
+ * away) — this only makes sure it leaves nothing behind in the latch. */
+static inline void nova_scope_release_pre_cancel(NovaFiberQueue* q) {
+    if (!q) return;
+    nova_abool_store(&q->pre_cancel_closed, true);
+    /* Nothing was counted: the owner is not touched at all. */
+    if (nova_aint_load(&q->pre_cancel_deliveries) == 0) return;
+    if (!q->owner_scope || q->owner_slot < 0) return;
+    nova_sched_pre_cancel_locked(q->owner_scope, q, nova_scope_release_pre_cancel_locked, NULL);
+}
+
+/* True while a cancel is waiting on (scope, slot): the next wait that
+ * registers there must not block. */
+static inline nova_bool nova_sched_pre_cancelled(NovaFiberQueue* scope, int slot) {
+    if (!scope || slot < 0) return false;
+    nova_bool hit = false;
+    nova_sched_pre_cancel_lock(scope);
+    NovaPreCancel* rec = nova_sched_pre_cancel_record(scope, slot);
+    hit = rec && rec->count > 0;
+    nova_sched_pre_cancel_unlock(scope);
+    return hit;
+}
+
 /* Регистрация handle + stop_cb для cancel-wake. ОБЯЗАТЕЛЬНО перед park'ом
  * для cancel-correctness (D93 contract). Lazy-allocates sched_state.
  *
@@ -603,6 +770,16 @@ static inline void nova_sched_register_pending(NovaFiberQueue* scope, int slot,
      * register_pending returns. Do NOT colocate them or weaken the SEQ_CST. */
     *nova_sched_pending_handle_at(st, slot) = handle;
     __atomic_store(nova_sched_pending_stop_cb_at(st, slot), &stop_cb, __ATOMIC_SEQ_CST);
+    /* [221.1 #2050] The publish above comes FIRST, the latch read SECOND —
+     * the registration half of the protocol described above the
+     * nova_sched_pre_cancel_* helpers. A cancel counted before this read
+     * found nothing to interrupt; deliver it now, to the op that just
+     * registered, exactly as nova_sched_cancel_pending_slot would have.
+     * No wake on a SYNC stop_cb: this fiber is running, not parked, and the
+     * ASYNC ones wake from their own close_cb. */
+    if (handle && stop_cb && nova_sched_pre_cancelled(scope, slot)) {
+        stop_cb(handle);
+    }
 }
 
 /* Снять регистрацию. Должно вызываться ПОСЛЕ wake (любой — normal либо
