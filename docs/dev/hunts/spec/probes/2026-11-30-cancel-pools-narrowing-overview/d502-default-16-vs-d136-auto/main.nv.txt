@@ -1,0 +1,7 @@
+module maxprocs.main
+
+// C7: D502 (06-concurrency.md:9421) "number of workers by default (16)";
+// D136 (06-concurrency.md:3991) -- otherwise uv_available_parallelism().
+fn main() Io {
+    println("maxprocs=${runtime.maxprocs()} workers=${runtime.worker_count()}")
+}
