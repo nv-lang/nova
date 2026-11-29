@@ -1,0 +1,23 @@
+// Registry 221.1 #1918 POSITIVE: a path call whose receiver IS visible is not
+// touched by the unknown-receiver door of `neg/path_call_unknown_receiver_neg`.
+// The shipped carrier with its import (`Time.now()` after
+// `import std.time.duration`), a module-level value as the head (`#1489`), and
+// a declared type's static.
+module standalone.path_call_known_receiver_pos
+
+import std.time.duration
+
+const PC_SEVEN = 7
+
+type PcBox value { v int }
+
+fn PcBox.make(v int) -> PcBox {
+    PcBox{ v }
+}
+
+test "path call with a visible receiver compiles and runs" {
+    ro t = Time.now()
+    assert(t.unix_nanos() >= 0)
+    assert(PC_SEVEN.to_str() == "7")
+    assert(PcBox.make(3).v == 3)
+}

@@ -19466,8 +19466,8 @@ impl<'a> TypeCheckCtx<'a> {
                                      модуле и не имеет статического метода `{}`. \
                                      Статик объявляется как `fn {}.{}(…) -> …`; без \
                                      объявления вызов доходит до линковщика и \
-                                     сообщается его именами (`Nova_{}_static_{}`), а \
-                                     не вашими",
+                                     сообщается его именами (`Nova_{}_static_{}`), \
+                                     а не вашими",
                                     parts[0], parts[1], parts[0], parts[1],
                                     parts[0], parts[1],
                                 ),
@@ -19475,6 +19475,19 @@ impl<'a> TypeCheckCtx<'a> {
                             ));
                             return;
                         }
+                    } else if self.path_call_receiver_is_unknown(&parts[0], gs, scope) {
+                        // Registry 221.1 #1918: the receiver of the call names
+                        // NO declaration of the compile unit. The arm above
+                        // opened only for a type it could see, so this call
+                        // fell through with no diagnostic at all, and codegen
+                        // died on "Path call return type unknown" (its generic
+                        // hint blames a missing import -- right for the shipped
+                        // carrier `Time.now()` without `import std.time.duration`,
+                        // but an internal panic in a program the checker passed).
+                        // The receiver is an annotation position like any other:
+                        // the same visibility test and the same sentence as #971.
+                        errors.push(Self::unknown_annotation_type_diag(&parts[0], base.span));
+                        return;
                     }
                 }
                 // [M-196-facetc-generic-static-named-arg-misdispatch] (Plan 196 Facet C,
@@ -21811,6 +21824,26 @@ impl<'a> TypeCheckCtx<'a> {
             None
         };
         search(self.sig.methods_of(tname)).or_else(|| search(self.synth_methods.get(tname)))
+    }
+
+    /// Registry 221.1 #1918: does the head of a two-segment path call
+    /// `Head.name(..)` name NOTHING this file can see? The type test is #971's
+    /// (`annotation_type_name_visible`). A path head is not always a type: the
+    /// parser folds an uppercase identifier followed by `.name` into a `Path`
+    /// for a module-level value (`BIG.to_nanos()`, #1489), an import prefix
+    /// naming a module (`m.f(..)`), a local binding, or a compiler-internal
+    /// spelling -- those are left to the doors that own them, never judged here.
+    fn path_call_receiver_is_unknown(
+        &self,
+        head: &str,
+        gs: &GenericScope,
+        scope: &HashMap<String, TypeRef>,
+    ) -> bool {
+        !(self.annotation_type_name_visible(head, gs)
+            || head.starts_with("__")
+            || scope.contains_key(head)
+            || self.module_values.contains_key(head)
+            || self.import_prefix_to_module_last.contains_key(head))
     }
 
     /// Plan 284 / реестр 221.1 №1022: удовлетворяет ли `tname` роли среза ПО
