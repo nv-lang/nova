@@ -195,13 +195,65 @@ impl Numberer {
         Some(promote_arith_rt(l, r))
     }
 
+    /// Expected-type inference for a static generic constructor called with no
+    /// type bracket: `HashMap.new()` under the expected type `HashMap[str, int]`
+    /// becomes the AST of `HashMap[str, int].new()`, so the checker and codegen
+    /// both take the ordinary explicit-bracket path. D72 shows the bracket-less
+    /// form as legal (`ro m HashMap[User, str] = HashMap.new()`). Before this,
+    /// such a call got no type at all: the checker answered `Compat::Unknown`
+    /// for every use of the binding and codegen emitted the erased type.
+    ///
+    /// Purely syntactic: the expected type must be spelled right at the site
+    /// (the annotation of the `let` binding) and the callee must be the
+    /// unqualified name of that type. The parser
+    /// spells `Type.method(...)` as a call of the two-segment path
+    /// `Type.method`; it is rewritten to the explicit form's AST,
+    /// `Member { obj: TurboFish { base: Type }, method }`. Anything else is
+    /// left untouched.
+    fn infer_ctor_type_args(&mut self, value: &mut Expr, expected: &TypeRef) {
+        let TypeRef::Named { path, generics, .. } = expected else { return };
+        if generics.is_empty() {
+            return;
+        }
+        let Some(base) = path.last() else { return };
+        let ExprKind::Call { func, .. } = &mut value.kind else { return };
+        let ExprKind::Path(parts) = &func.kind else { return };
+        if parts.len() != 2 || &parts[0] != base {
+            return;
+        }
+        let span = func.span;
+        let type_args = generics.clone();
+        let (base_name, method) = (parts[0].clone(), parts[1].clone());
+        let base_id = self.fresh_id();
+        func.kind = ExprKind::Member {
+            obj: Box::new(Expr {
+                kind: ExprKind::TurboFish {
+                    base: Box::new(Expr { kind: ExprKind::Ident(base_name), span, id: base_id, debug_only: false }),
+                    type_args,
+                },
+                span,
+                id: self.fresh_id(),
+                debug_only: false,
+            }),
+            name: method,
+        };
+    }
+
+    fn fresh_id(&mut self) -> ExprId {
+        let id = ExprId(self.next);
+        self.next += 1;
+        id
+    }
+
     fn item(&mut self, item: &mut Item) {
         match item {
-            Item::Fn(f) => match &mut f.body {
-                FnBody::Expr(e) => self.expr(e),
-                FnBody::Block(b) => self.block(b),
-                FnBody::External => {}
-            },
+            Item::Fn(f) => {
+                match &mut f.body {
+                    FnBody::Expr(e) => self.expr(e),
+                    FnBody::Block(b) => self.block(b),
+                    FnBody::External => {}
+                }
+            }
             Item::Const(c) => self.expr(&mut c.value),
             Item::Let(l) => self.expr(&mut l.value),
             Item::Test(t) => self.block(&mut t.body),
@@ -232,7 +284,14 @@ impl Numberer {
 
     fn stmt(&mut self, s: &mut Stmt) {
         match s {
-            Stmt::Let(d) => self.expr(&mut d.value),
+            Stmt::Let(d) => {
+                if !self.only_unset {
+                    if let Some(ann) = d.ty.clone() {
+                        self.infer_ctor_type_args(&mut d.value, &ann);
+                    }
+                }
+                self.expr(&mut d.value)
+            }
             Stmt::Const(d) => self.expr(&mut d.value),
             Stmt::Expr(e) => self.expr(e),
             Stmt::Assign { target, value, .. } => {
