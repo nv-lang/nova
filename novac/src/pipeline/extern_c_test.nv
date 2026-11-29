@@ -116,3 +116,34 @@ test "an extern C fn of another module of the program is called by its literal n
     assert(!has_c_definition(c, "abs"), c)
     assert(c.contains("abs("), c)
 }
+
+test "a HANDED extern C fn of std is called by its literal name; the shell is not asked (E2-b2 wave 1)" {
+    // The shape of `std.os.host_os` in an ORDINARY program: the wrapper's body is
+    // handed (and instantiated here), the C function is declared `extern "C"` in
+    // a handed module of std's, and neither symbol is in the shell (the surface
+    // is DESCRIBED, as the driver describes it: a body is instantiated from it). Until wave 1
+    // the checker asked the shell for the wrapper's `nova_fn_` spelling of the
+    // CALLEE and refused: the row's extern-C mark is the answer (D282 rule 3).
+    mut std = std_decls()
+    std.push("module std.probe.ffi\nexport extern \"C\" fn probe_host_os() -> str\n")
+    std.push("module std.probe\nimport ./ffi.{probe_host_os}\nexport fn host_os() -> str => probe_host_os()\n")
+    ro decls = parse_decls(std)
+    ro via_wrapper = "module novac.user\nimport std.probe.{host_os}\nfn main() {\n println(host_os())\n}"
+    ro (d0, c0) = compile_to_c_with(via_wrapper, decls, described_bare(std))
+    assert(d0.len() == 0, messages(d0))
+    // The wrapper is made HERE from its handed body and calls the literal name.
+    assert(c0.contains("novac_fn_std_probe_host_os__to_nova_str(void)"), c0)
+    assert(c0.contains("return probe_host_os();"), c0)
+    // The prototype comes from the row, and nobody defines the symbol.
+    ro proto = extern_proto_line(c0, "probe_host_os")
+    assert(proto != "", c0)
+    assert(proto.contains("nova_str probe_host_os(void)"), proto)
+    assert(!has_c_definition(c0, "probe_host_os"), c0)
+    assert(!c0.contains("nova_fn_7std5probe3ffi14probe_host_os"), c0)
+    // A DIRECT call of the handed declaration: the same door.
+    ro direct = "module novac.user\nimport std.probe.ffi.{probe_host_os}\nfn main() {\n println(probe_host_os())\n}"
+    ro (d1, c1) = compile_to_c_with(direct, decls, described_bare(std))
+    assert(d1.len() == 0, messages(d1))
+    assert(extern_proto_line(c1, "probe_host_os") != "", c1)
+    assert(c1.contains("probe_host_os()"), c1)
+}
