@@ -207,19 +207,31 @@ wave). The conformance gate (`nova-gate.yml`) now passes cleanly on Linux:
 | Conformance gate (`spec_tests/conformance`) | PASS (as of 2026-07-20 fixes) |
 | TSan smoke (spawn+supervised, manual `clang -fsanitize=thread`) | Compiles+links clean, runs to completion, **found 2 real data races** — checkpoint deleted on wave closure, see git history, and the closing task report for Plan 211 |
 
-## Known gaps (out of scope here, found via existing CI)
+## Known gaps (std suite)
 
-`.github/workflows/nova-test-regression.yml` documents pre-existing failures in
-`nova test std` on Linux (as of 2026-07-16), distinct from the conformance gate
-and beyond the scope of this doc:
-`std/src/concurrency/retry_test` (C compile error — struct-return type
-mismatch, looks like a mono/codegen bug, not obviously Linux-specific),
-two `RUN-FAIL` fiber-stack-overflow crashes (`std/src/fs/concurrent_stat_test`,
-`std/src/net/addr`), an integer-overflow `RUN-FAIL` in
-`std/src/identifiers/ulid_test`, and a plain `.nv`-source compile error in
-`std/src/time/civil/civil_arith_test` (retired `str.len()` API, D249 —
-looks like a pre-existing source bug, unrelated to platform). Whoever picks
-up full `nova test std` on Linux should track these independently.
+`nova test std` on Linux is green (2026-11-29, native Ubuntu 24.04, 20 cores:
+`PASS: 85 FAIL: 0 SKIP: 104`, about 20 s wall after the first-time libuv and
+runtime builds). The five names listed here until 2026-07-16 (`retry_test`,
+`concurrent_stat_test`, `net/addr`, `ulid_test`, `civil_arith_test`) had been
+fixed one by one; the last two red units were registry 221.1 rows №1850 (a
+`str` literal for a `[]u8` parameter of an imported function reached C as
+`nova_str`) and №2061 (`Option[value-record] ==` degraded to `memcmp` when the
+payload record held a run-time string). Both are fixed with a conformance
+fixture each (`n1850_str_literal_for_bytes_param`, `n2061_option_value_record_
+structural_eq` in `spec_tests/conformance/standalone/`).
+
+CI runs the suite in `.github/workflows/nova-test-regression.yml` through
+`scripts/guards/check-std-test-baseline.sh`: the names of the failed units are
+compared with `scripts/guards/std-test-fail.baseline`, and a name outside the
+baseline fails the step. The baseline still carries two names that fall only
+on the GitHub runner (`std/src/net/addr`, `std/src/os/d324_os_env_args_cwd_test`,
+registry №591), so the step is not a bare `nova test std` yet.
+
+A bare `nova test spec_tests` is NOT green, independently of `std`: outside
+`spec_tests/conformance` (the corpus the gate runs) nine units fail with the
+compiler of `main` — eight in `spec_tests/soundness/` with
+`E_D78_MODULE_PATH_MISMATCH` and `spec_tests/p270/f2_display_baseline` with
+`E_INTERP_NO_DISPLAY`.
 
 ## Building nova-lsp
 

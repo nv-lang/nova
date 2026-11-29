@@ -216,19 +216,31 @@ Windows-диск-маунта в цепочке) вообще не должен 
 | Conformance gate (`spec_tests/conformance`) | PASS (после фиксов 2026-07-20) |
 | TSan smoke (spawn+supervised, ручной `clang -fsanitize=thread`) | Компилируется+линкуется чисто, доходит до конца, **найдено 2 реальных гонки данных** — чекпоинт удалён при закрытии волны, см. git-историю и закрывающий отчёт задачи для Plan 211 |
 
-## Известные пробелы (вне рамок здесь, найдены через существующий CI)
+## Известные пробелы (набор std)
 
-`.github/workflows/nova-test-regression.yml` документирует предсуществующие
-падения `nova test std` на Linux (по состоянию на 2026-07-16), отличные от
-conformance-gate и вне рамок этого документа:
-`std/src/concurrency/retry_test` (ошибка компиляции C — несоответствие типа
-struct-return, похоже на баг mono/codegen, не очевидно Linux-специфично), два
-RUN-FAIL краша переполнения стека файбера (`std/src/fs/concurrent_stat_test`,
-`std/src/net/addr`), integer-overflow RUN-FAIL в `std/src/identifiers/ulid_test`
-и обычная ошибка компиляции `.nv`-исходника в `std/src/time/civil/civil_arith_test`
-(выведенный из эксплуатации API `str.len()`, D249 — похоже на предсуществующий
-баг исходника, не связан с платформой). Кто бы ни взял полный `nova test std`
-на Linux, должен отслеживать их отдельно.
+`nova test std` на Linux зелёный (2026-11-29, нативный Ubuntu 24.04, 20 ядер:
+`PASS: 85 FAIL: 0 SKIP: 104`, около 20 с после первичной сборки libuv и
+рантайма). Пять имён, перечислявшихся здесь до списка от 2026-07-16
+(`retry_test`, `concurrent_stat_test`, `net/addr`, `ulid_test`,
+`civil_arith_test`), закрыты по одному; последними красными были строки реестра
+221.1 №1850 (str-литерал в параметре `[]u8` импортируемой функции доходил до C
+как `nova_str`) и №2061 (`Option[value-record] ==` опускался в `memcmp`, когда
+в рекорде-носителе была строка, построенная в рантайме). Обе закрыты, каждая со
+своей фикстурой в `spec_tests/conformance/standalone/`
+(`n1850_str_literal_for_bytes_param`, `n2061_option_value_record_structural_eq`).
+
+CI гоняет набор в `.github/workflows/nova-test-regression.yml` через
+`scripts/guards/check-std-test-baseline.sh`: имена упавших единиц сверяются с
+`scripts/guards/std-test-fail.baseline`, имя вне базы роняет шаг. В базе ещё
+стоят два имени, падающих только на раннере GitHub (`std/src/net/addr`,
+`std/src/os/d324_os_env_args_cwd_test`, реестр №591), поэтому шаг пока не голый
+`nova test std`.
+
+Голый `nova test spec_tests` НЕ зелёный — независимо от `std`: вне
+`spec_tests/conformance` (корпус, который гоняет гейт) девять единиц падают на
+компиляторе `main` — восемь в `spec_tests/soundness/` с
+`E_D78_MODULE_PATH_MISMATCH` и `spec_tests/p270/f2_display_baseline` с
+`E_INTERP_NO_DISPLAY`.
 
 ## Сборка nova-lsp
 
