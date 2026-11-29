@@ -5,6 +5,11 @@
 # Снято 2026-08-16. Заметь sem: широчайшая дверь наружу — до-дженериковый реестр.
 #
 #   2026-10-31 (задача 134, классы A2/B3 корпуса 118; записи реестра 221.1 — этого же слияния):
+#   2026-11-29 (reg 2052, протокол типизированного `Fail` в Карине):
+#   builtins 110 -> 111. `FAIL_EFFECT` -- имя встроенного эффекта
+#   `Fail` в едином реестре имён (П5): lowering `with` и эмиттер обработчика
+#   спрашивают им константу, а не литералом (`lower`, `emit_c`, `check`); тем же
+#   именем назван и прежде существовавший литерал в `check/consume_flow.nv`.
 #   builtins 103 -> 104, types 32 -> 33. `DEFER_WORD` — слово `defer` в едином реестре имён
 #   (П5): оно вошло в RESERVED_WORDS раньше лексера, и таблица ключевых слов читает его
 #   константой (литерал вне builtins запрещён; ребро lex -> builtins заведено в §3 той же
@@ -383,7 +388,7 @@
 #   (names of the prelude token, its C handle and the scope outcome -- cancel wave) and
 #   LOOP_WORD +1 (registry 1089: the loop keyword joins DEFER_WORD in builtins'
 #   RESERVED_WORDS, P5 routes the lexer's door through the one registry).
-builtins 110
+builtins 111
 # 2026-10-07, task #29 (221.1 #1787, integrator decision on check-novac-atomics-door): new module `atomics` 0 -> 1,
 #   `c_tls_keyword` -- the one word (`thread_local`) the C-name door's keyword table cannot carry (`builtins` is a
 #   leaf and may not import `atomics`), asked here instead of a literal in `builtins`.

@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Registry 221.1 No.2052: a supervised VALUE under the `with`. The timeout is
+// the with's error, not the scope's result: the tail is never evaluated, the
+// handler runs once, and the continuation after the `with` runs.
+module with_lambda.pos_9
+
+import std.time.duration
+
+fn main() Io -> () {
+    mut hits = 0
+    with Fail[TimeoutError] = |_e| {
+        hits += 1
+        println("handler")
+    } {
+        ro r = supervised(timeout: 30.to_millis()) {
+            3000.to_millis().sleep()
+            7
+        }
+        println("r=${r}")
+    }
+    println("hits=${hits}")
+    println("after-with")
+}

@@ -17,6 +17,7 @@ module novac.lower
 import ../tree.{Node, NodeKind}
 import ../diag.{ice_at}
 import ../sem.{branch_children, leaf_text, first_ident_of}
+import ../builtins.{FAIL_EFFECT}
 
 /// A `with` statement (E.9 step 2). The parser's geometry, read the way the
 /// checker reads it (`check/with_typing.nv`): `with`, then per binding the
@@ -34,16 +35,16 @@ fn Lowerer mut @lower_with(st Node) -> () {
         // schema's frame, not part of the effect's identity here.
         if nm.kind_of() != NodeKind.EffectItem {
             ice_at(
-                "novac/src/lower/lower_with.nv:36",
+                "novac/src/lower/lower_with.nv:37",
                 "lower: a with binding without its effect item reached the lowering")
         }
         ro hj = bi + 1
         if hj + 1 >= kids.len() {
-            ice_at("novac/src/lower/lower_with.nv:42", "lower: a with binding has no handler value")
+            ice_at("novac/src/lower/lower_with.nv:43", "lower: a with binding has no handler value")
             return
         }
         if kids[hj].kind_of() != NodeKind.LeafNode || leaf_text(kids[hj]) != "=" {
-            ice_at("novac/src/lower/lower_with.nv:46", "lower: a with binding has no assignment token")
+            ice_at("novac/src/lower/lower_with.nv:47", "lower: a with binding has no assignment token")
             return
         }
         ro hexpr = kids[hj + 1]
@@ -53,7 +54,16 @@ fn Lowerer mut @lower_with(st Node) -> () {
         ro hty = @out.type_of(hexpr.id_of())
         ro h = @ir.temp(hty)
         @lower_place(hexpr, h)
-        swaps.push(HandlerSwap { eff: first_ident_of(nm), prev: @ir.temp(hty), handler: h })
+        // A `Fail` binding is an OWNER (registry 221.1 No.2052): its handler names
+        // the frames below. The frame number is the one `begin_with` hands out --
+        // the next of the counter, read here and pushed there.
+        ro eff = first_ident_of(nm)
+        swaps.push(HandlerSwap {
+            eff,
+            prev: @ir.temp(hty),
+            handler: h,
+            owner: if eff == FAIL_EFFECT { @ir.frames_now() } else { 0 - 1 }
+        })
         bi = hj + 2
         // The checker's reading (`check/with_typing.nv`): a leaf here is the
         // `,` before the next binding; the body is a branch.
@@ -66,7 +76,7 @@ fn Lowerer mut @lower_with(st Node) -> () {
     ro body = kids[kids.len() - 1]
     if body.kind_of() != NodeKind.Block {
         ice_at(
-            "novac/src/lower/lower_with.nv:68",
+            "novac/src/lower/lower_with.nv:78",
             "lower: a with statement without its body block reached the lowering")
     }
     ro c = @ir.begin_with(swaps)

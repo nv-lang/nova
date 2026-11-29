@@ -51,6 +51,7 @@ fn exits_in(stmts []Stmt) -> (int, int) {
             RestoreHandler(_) => { restores += 1 }
             PopFrame => { pops += 1 }
             Assign(_) | Eval(_) | Store(_) | Decl(_) | Output(_) | OutputEnd | SetHandler(_) | PushFrame(_) => {}
+            PushFailFrame(_) | PopFailFrame(_) | Caught(_) => {}
             ScopeOpen(_) | ScopeJoin(_) | Spawn(_) | Cleanup(_) => {}
         }
     }
@@ -64,14 +65,14 @@ test "a with scope is left on EVERY exit: return, break and the fall-through (E.
     mut b = FnBuilder.new(TyId(3))
     ro h = b.temp(TyId(3))
     ro p = b.temp(TyId(3))
-    ro w = b.begin_with([]HandlerSwap.of(HandlerSwap { eff: "Os", prev: p, handler: h }))
+    ro w = b.begin_with([]HandlerSwap.of(HandlerSwap { eff: "Os", prev: p, handler: h, owner: 0 - 1 }))
     ro c = b.begin_if(Cond.IsSome(h), ElseShape.NoElse)
     b.ret()
     b.end_if(c)
     ro l = b.begin_loop(LoopHead.Forever)
     ro g = b.temp(TyId(3))
     ro q = b.temp(TyId(3))
-    ro w2 = b.begin_with([]HandlerSwap.of(HandlerSwap { eff: "Fs", prev: q, handler: g }))
+    ro w2 = b.begin_with([]HandlerSwap.of(HandlerSwap { eff: "Fs", prev: q, handler: g, owner: 0 - 1 }))
     b.break_loop()
     b.end_with(w2)
     b.end_loop(l)
@@ -111,7 +112,7 @@ test "a function body cannot end inside an open with scope -- the builder refuse
     mut b = FnBuilder.new(TyId(3))
     ro h = b.temp(TyId(3))
     ro p = b.temp(TyId(3))
-    ro w = b.begin_with([]HandlerSwap.of(HandlerSwap { eff: "Os", prev: p, handler: h }))
+    ro w = b.begin_with([]HandlerSwap.of(HandlerSwap { eff: "Os", prev: p, handler: h, owner: 0 - 1 }))
     assert(b.scopes.len() == 1)
     b.end_with(w)
     assert(b.scopes.len() == 0)
@@ -142,6 +143,7 @@ test "the placement door records dest = Expr(e) in the current block" {
         Output(_) => assert(false)
         OutputEnd => assert(false)
         SetHandler(_) | RestoreHandler(_) | PushFrame(_) | PopFrame => assert(false)
+        PushFailFrame(_) | PopFailFrame(_) | Caught(_) => assert(false)
         ScopeOpen(_) | ScopeJoin(_) | Spawn(_) | Cleanup(_) => assert(false)
     }
     b.end_body()
@@ -157,6 +159,7 @@ test "the placement door records dest = Expr(e) in the current block" {
         Output(_) => assert(false)
         OutputEnd => assert(false)
         SetHandler(_) | RestoreHandler(_) | PushFrame(_) | PopFrame => assert(false)
+        PushFailFrame(_) | PopFailFrame(_) | Caught(_) => assert(false)
         ScopeOpen(_) | ScopeJoin(_) | Spawn(_) | Cleanup(_) => assert(false)
     }
 }
@@ -175,6 +178,7 @@ test "a store keeps the tree's target and operator; an evaluation keeps only the
         Output(_) => assert(false)
         OutputEnd => assert(false)
         SetHandler(_) | RestoreHandler(_) | PushFrame(_) | PopFrame => assert(false)
+        PushFailFrame(_) | PopFailFrame(_) | Caught(_) => assert(false)
         ScopeOpen(_) | ScopeJoin(_) | Spawn(_) | Cleanup(_) => assert(false)
     }
     b.eval(stand_in_expr())
@@ -618,6 +622,7 @@ test "a for over a collection: the header carries vec/idx/elem locals, the body 
         Output(_) => assert(false)
         OutputEnd => assert(false)
         SetHandler(_) | RestoreHandler(_) | PushFrame(_) | PopFrame => assert(false)
+        PushFailFrame(_) | PopFailFrame(_) | Caught(_) => assert(false)
         ScopeOpen(_) | ScopeJoin(_) | Spawn(_) | Cleanup(_) => assert(false)
     }
     b.end_loop(c)
@@ -679,6 +684,7 @@ test "an if-let: the Option lands in a binding, the If tests IsSome of it, the b
         Output(_) => assert(false)
         OutputEnd => assert(false)
         SetHandler(_) | RestoreHandler(_) | PushFrame(_) | PopFrame => assert(false)
+        PushFailFrame(_) | PopFailFrame(_) | Caught(_) => assert(false)
         ScopeOpen(_) | ScopeJoin(_) | Spawn(_) | Cleanup(_) => assert(false)
     }
     b.end_if(c)
@@ -690,6 +696,7 @@ test "an if-let: the Option lands in a binding, the If tests IsSome of it, the b
             Expr(_) => assert(false)
             NotSome(_) => assert(false)
             FrameEntered(_) => assert(false)
+            FailFrameEntered(_) => assert(false)
             Holds(_) => assert(false)
             Flag(_) => assert(false)
         }

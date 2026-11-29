@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Registry 221.1 No.2052: the handler's parameter is the THROWN error. The
+// arm is called by the runtime's `Fail` dispatch, so `e` is read out of the
+// fail frame -- a signature of the schema's own handed the arm the message
+// string where the payload was asked for, and `e` was a stranger's bytes.
+// The deadline is a monotonic reading, so only its shape is asserted.
+module with_lambda.pos_7
+
+import std.time.duration
+
+fn main() Io -> () {
+    mut seen = "none"
+    with Fail[TimeoutError] = |e| {
+        if e.deadline_ns > 0 {
+            seen = "deadline"
+        }
+    } {
+        supervised(timeout: 30.to_millis()) {
+            3000.to_millis().sleep()
+        }
+    }
+    println("seen=${seen}")
+    println("after-with")
+}

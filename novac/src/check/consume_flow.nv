@@ -33,6 +33,7 @@ import ../sem.{branch_children, leaf_text, leaf_kind, expr_leaf_name, file_decls
 import ../sem.{CalleeTarget, raw_row, call_arg_at, bind_mode_at, ParamMode, ty_source_name}
 import ../sem.{is_never_ty}
 import ../types.{TyId, no_ty, is_ty}
+import ../builtins.{FAIL_EFFECT}
 
 /// One body's ownership state: the must-consume types of the file, and every value
 /// of one this body owns, by name -- `names` maps a name to its LATEST entry, so a
@@ -912,7 +913,7 @@ fn Checker mut @flow_cleanup_effects_ok(at Node, name str, a int, mut fl Consume
     ro off = fl.autos.eff_off[a]
     ro cnt = fl.autos.eff_cnt[a]
     for k in off..off + cnt {
-        if fl.autos.eff_names[k] != "Fail" { continue }
+        if fl.autos.eff_names[k] != FAIL_EFFECT { continue }
         @flow_stop(at, "cleaned by a `@cleanup` that can fail (`Fail`: its failure joins the exit's, D432 s1 amendment point 4)", fl)
         return false
     }

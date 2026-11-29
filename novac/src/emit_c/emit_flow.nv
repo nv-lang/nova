@@ -72,7 +72,7 @@ fn Emitter mut @print_if_head(cond Cond, chained bool) -> () {
     if !chained {
         match cond {
             Expr(e) => @hoist_array_lits(e)
-            IsSome(_) | NotSome(_) | FrameEntered(_) | Holds(_) | Flag(_) => {}
+            IsSome(_) | NotSome(_) | FrameEntered(_) | FailFrameEntered(_) | Holds(_) | Flag(_) => {}
         }
     } else {
         // `} else if (`: braced by the lowering whenever its condition builds.
@@ -99,6 +99,9 @@ fn Emitter mut @print_if_head(cond Cond, chained bool) -> () {
         }
         // The `with` body runs when its frame's setjmp returned 0 (E.9 step 2).
         FrameEntered(f) => @body.append("setjmp(_novac_f${f}.jmp) == 0")
+        // The fail frame's own `setjmp` (registry 221.1 No.2052): 0 = the interrupt frame
+        // and the body run under it; anything else = an error landed here.
+        FailFrameEntered(f) => @body.append("setjmp(_novac_wff${f}.jmp) == 0")
         // A nested subpattern's own test (registries 1534, 1542): the arm head's
         // printer, on the temporary the value was read into -- one door for both.
         Holds(pt) => @emit_pattern_test(pt.pat, pt.scr)
@@ -227,7 +230,7 @@ fn Emitter mut @print_chain(f Fn, at BlockId, stop BlockId, head_continues bool,
         // and its carrier share a representation, so the C would swallow an unwrapped one
         // too -- and there that stayed silent until 2026-09-05 (registry #894/#921).
         if bi < 0 || bi >= printed.len() {
-            ice_at("novac/src/emit_c/emit_flow.nv:230", "emit: the walk reached a block outside the body's table")
+            ice_at("novac/src/emit_c/emit_flow.nv:233", "emit: the walk reached a block outside the body's table")
         }
         if printed[bi] {
             // RE-ENTRY. Two cases, and both are a broken invariant rather than a shape of
@@ -235,7 +238,7 @@ fn Emitter mut @print_chain(f Fn, at BlockId, stop BlockId, head_continues bool,
             // or the graph holds a cycle of `Goto`s. Without this check the first would
             // surface as doubled C and the second as a HANG -- a timeout, which the gate
             // cannot tell from a failed assertion.
-            ice_at("novac/src/emit_c/emit_flow.nv:238", "emit: the walk entered a block twice")
+            ice_at("novac/src/emit_c/emit_flow.nv:241", "emit: the walk entered a block twice")
         }
         printed[bi] = true
         ro b = f.blocks[bi]
@@ -344,7 +347,7 @@ fn Emitter mut @print_chain(f Fn, at BlockId, stop BlockId, head_continues bool,
                 @body.append("    continue;\n")
                 return
             }
-            Unreached => ice_at("novac/src/emit_c/emit_flow.nv:347", "emit: an unsealed block reached the printer")
+            Unreached => ice_at("novac/src/emit_c/emit_flow.nv:350", "emit: an unsealed block reached the printer")
         }
     }
 }
@@ -375,10 +378,10 @@ fn Emitter mut @print_chain(f Fn, at BlockId, stop BlockId, head_continues bool,
 fn Emitter mut @print_block_stmts(f Fn, b BlockId, mut printed []bool) -> () {
     ro bi = raw_block(b)
     if bi < 0 || bi >= printed.len() {
-        ice_at("novac/src/emit_c/emit_flow.nv:378", "emit: an arm block outside the body's table")
+        ice_at("novac/src/emit_c/emit_flow.nv:381", "emit: an arm block outside the body's table")
     }
     if printed[bi] {
-        ice_at("novac/src/emit_c/emit_flow.nv:381", "emit: the walk entered a block twice (arm statements)")
+        ice_at("novac/src/emit_c/emit_flow.nv:384", "emit: the walk entered a block twice (arm statements)")
     }
     printed[bi] = true
     for s in f.blocks[bi].stmts {
@@ -443,24 +446,24 @@ fn Emitter mut @print_tested_arm(f Fn, first BlockId, heads []BlockId, uniq int,
                 b = gt.then
             }
             Return => ice_at(
-                "novac/src/emit_c/emit_flow.nv:445",
+                "novac/src/emit_c/emit_flow.nv:448",
                 "emit: a tested arm whose block returns instead of branching")
             Goto(_) => ice_at(
-                "novac/src/emit_c/emit_flow.nv:448",
+                "novac/src/emit_c/emit_flow.nv:451",
                 "emit: a tested arm whose block gotos instead of branching")
             Loop(_) => ice_at(
-                "novac/src/emit_c/emit_flow.nv:451",
+                "novac/src/emit_c/emit_flow.nv:454",
                 "emit: a tested arm whose block heads a loop instead of branching")
             Switch(_) => ice_at(
-                "novac/src/emit_c/emit_flow.nv:454",
+                "novac/src/emit_c/emit_flow.nv:457",
                 "emit: a tested arm whose block switches instead of branching")
             Break => ice_at(
-                "novac/src/emit_c/emit_flow.nv:457",
+                "novac/src/emit_c/emit_flow.nv:460",
                 "emit: a tested arm whose block breaks instead of branching")
             Continue => ice_at(
-                "novac/src/emit_c/emit_flow.nv:460",
+                "novac/src/emit_c/emit_flow.nv:463",
                 "emit: a tested arm whose block continues instead of branching")
-            Unreached => ice_at("novac/src/emit_c/emit_flow.nv:463", "emit: a tested arm whose block was never sealed")
+            Unreached => ice_at("novac/src/emit_c/emit_flow.nv:466", "emit: a tested arm whose block was never sealed")
         }
     }
     @print_chain(f, b, last_join, false, printed)
@@ -499,6 +502,9 @@ fn Emitter mut @print_stmt(s Stmt) -> () {
         RestoreHandler(s) => @emit_restore_handler(s)
         PushFrame(f) => @emit_push_frame(f)
         PopFrame => @emit_pop_frame()
+        PushFailFrame(f) => @emit_push_fail_frame(f)
+        PopFailFrame(f) => @emit_pop_fail_frame(f)
+        Caught(f) => @emit_caught(f)
         ScopeOpen(q) => @emit_scope_open(q)
         ScopeJoin(q) => @emit_scope_join(q)
         Spawn(s) => @emit_spawn_site(s)
@@ -590,11 +596,49 @@ fn Emitter mut @emit_set_handler(s HandlerSwap) -> () {
     ro slot = effect_slot_c(s.eff)
     @body.append("    ${c_type(@ctx, p.ty)} ${p.name} = ${slot};\n")
     @body.append("    ${slot} = ${h.name};\n")
+    @emit_handler_owner(s)
 }
 
 /// `slot = prev` -- a `with` exit.
 fn Emitter mut @emit_restore_handler(s HandlerSwap) -> () {
     @body.append("    ${effect_slot_c(s.eff)} = ${@lo.ir.decl_of(s.prev).name};\n")
+}
+
+/// A `with Fail`'s handler is an OWNER too (registry 221.1 No.2052): the vtable the
+/// shell's `Fail` slot takes carries the outer handler (`prev`, for a re-throw from
+/// the arm) and the two frames of its `with` (`owner_iframe`, `owner_fframe`) -- the
+/// runtime's dispatch reads both (`effects.h`, `Nova_Fail_fail`). A swap of any other
+/// effect has no such fields and installs as it is (`owner` is -1).
+fn Emitter mut @emit_handler_owner(s HandlerSwap) -> () {
+    if s.owner < 0 { return }
+    ro h = @lo.ir.decl_of(s.handler).name
+    ro p = @lo.ir.decl_of(s.prev).name
+    @body.append("    ${h}->prev = ${p};\n")
+    @body.append("    ${h}->owner_iframe = &_novac_f${s.owner};\n")
+    @body.append("    ${h}->owner_fframe = &_novac_wff${s.owner};\n")
+}
+
+/// The `with Fail`'s fail frame (registry 221.1 No.2052): declared, pushed, and the
+/// active scope saved beside it -- the oracle's `_nv_tmp = _nova_active_scope` that its
+/// exit puts back (a longjmp out of a nested scope skips that scope's own restore).
+fn Emitter mut @emit_push_fail_frame(f int) -> () {
+    @body.append("    NovaFiberQueue* _novac_wsq${f} = _nova_active_scope;\n")
+    @body.append("    NovaFailFrame _novac_wff${f};\n")
+    @body.append("    nova_fail_push(&_novac_wff${f});\n")
+}
+
+/// The fail frame off the stack, the active scope back: the oracle's hard reset on the
+/// frame's own `prev`, which also drops any frame a longjmp left above it.
+fn Emitter mut @emit_pop_fail_frame(f int) -> () {
+    @body.append("    _nova_fail_top = _novac_wff${f}.prev;\n")
+    @body.append("    _nova_active_scope = _novac_wsq${f};\n")
+}
+
+/// The landing in the fail frame: the error this `with` caught is closed -- a user
+/// throw is recovered here (the continuation runs), a panic or a cancellation is
+/// re-thrown outward by the runtime, as by the oracle's `with Fail`.
+fn Emitter mut @emit_caught(f int) -> () {
+    @body.append("    nova_scope_exit(&_novac_wff${f}, NOVA_SCOPE_EXIT_CATCH);\n")
 }
 
 /// The `with`'s interrupt frame, declared and pushed (the runtime's frame
