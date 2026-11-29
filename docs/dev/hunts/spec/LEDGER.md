@@ -58,7 +58,33 @@
 новость: место переехало или поправлено. Проба С7 — ещё и программа (`*.nv.txt`,
 `nova.toml.txt`) с командой сборки и увиденным выводом.
 
-Охот ещё не свёрнуто.
+
+<!-- Свёртка 2026-11-30 (волна spec-desync-fix). Охота по строкам, добавленным с 2026-10-01:
+19 машинных строк `НАХОДКА |`, 18 клеток (`КЛЕТКА |` в шапке отчёта; у клеток pools,
+slice, conversions и stricteffects по две находки разных классов — потому строк больше,
+чем клеток). Каждая находка заведена отдельной строкой реестра №2098–№2116, все 19 меток
+`НАЙДЕНО ОХОТНИКОМ 2026-11-30 (spec)` сверены грепом по строкам реестра. №2116 остался
+ОТКРЫТЫМ (устарела строка таблицы D93, а не обзор — нужна развилка интегратора);
+свёртка заведения находок не отменяет. Отчёт и его пробы удалены той же волной,
+полный текст хранит история git. -->
+СВЁРНУТО | 2026-11-30-cancel-pools-narrowing-overview | cancel | С5 | находок 1 | №2098
+СВЁРНУТО | 2026-11-30-cancel-pools-narrowing-overview | pools | С1 | находок 2 | №2100,№2101
+СВЁРНУТО | 2026-11-30-cancel-pools-narrowing-overview | pools | С2 | находок 1 | №2099
+СВЁРНУТО | 2026-11-30-cancel-pools-narrowing-overview | match | С5 | находок 1 | №2104
+СВЁРНУТО | 2026-11-30-cancel-pools-narrowing-overview | protocols | С5 | находок 1 | №2105
+СВЁРНУТО | 2026-11-30-cancel-pools-narrowing-overview | generics | С5 | находок 1 | №2106
+СВЁРНУТО | 2026-11-30-cancel-pools-narrowing-overview | index | С4 | находок 1 | №2107
+СВЁРНУТО | 2026-11-30-cancel-pools-narrowing-overview | slice | С5 | находок 1 | №2108
+СВЁРНУТО | 2026-11-30-cancel-pools-narrowing-overview | slice | С1 | находок 1 | №2110
+СВЁРНУТО | 2026-11-30-cancel-pools-narrowing-overview | newtype | С3 | находок 1 | №2111
+СВЁРНУТО | 2026-11-30-cancel-pools-narrowing-overview | fntypes | С1 | находок 1 | №2112
+СВЁРНУТО | 2026-11-30-cancel-pools-narrowing-overview | conversions | С5 | находок 1 | №2113
+СВЁРНУТО | 2026-11-30-cancel-pools-narrowing-overview | conversions | С2 | находок 1 | №2109
+СВЁРНУТО | 2026-11-30-cancel-pools-narrowing-overview | stricteffects | С3 | находок 1 | №2114
+СВЁРНУТО | 2026-11-30-cancel-pools-narrowing-overview | stricteffects | С4 | находок 1 | №2102
+СВЁРНУТО | 2026-11-30-cancel-pools-narrowing-overview | targetos | С6 | находок 1 | №2103
+СВЁРНУТО | 2026-11-30-cancel-pools-narrowing-overview | json | С4 | находок 1 | №2115
+СВЁРНУТО | 2026-11-30-cancel-pools-narrowing-overview | recheck | С3 | находок 1 | №2116
 
 ## Открытые охоты
 
@@ -68,6 +94,4 @@
 глаз, стражи её не читают. Клетки открытой охоты — строки `КЛЕТКА |` в самом
 отчёте.
 
-| stem | тема | класс | находок | реестр |
-|---|---|---|---|---|
-| `2026-11-30-cancel-pools-narrowing-overview` | cancel, pools, match, protocols, generics, index, slice, newtype, fntypes, conversions, stricteffects, targetos, json, recheck | С1–С6 | 19 | — |
+Открытых охот с `№TBD` нет (2026-11-30: охота `2026-11-30-cancel-pools-narrowing-overview` заведена в реестр и свёрнута).

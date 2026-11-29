@@ -1,6 +1,0 @@
-[package]
-name = "maxprocs"
-version = "0.0.0"
-
-[lib]
-src = "."
