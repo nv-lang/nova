@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module mixed
+import std.time.duration
+
+type OtherError value {
+    code int
+}
+
+fn main() Io -> () {
+    with Fail[TimeoutError] = |_e| {
+        println("outer handler")
+    } {
+        with Fail[OtherError] = |_e| {
+            println("inner handler")
+        } {
+            supervised(timeout: 30.to_millis()) {
+                3000.to_millis().sleep()
+            }
+        }
+        println("after inner")
+    }
+    println("after outer")
+}
