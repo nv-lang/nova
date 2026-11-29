@@ -7,23 +7,28 @@
 
 ## Находки
 
-НАХОДКА | К3 | Два разных типа Fail в Карине занимают один слот _nova_handler_Fail | mixed.nv | Внутренний Fail[OtherError] перехватывает TimeoutError, внешний Fail[TimeoutError] не вызывается. Oracle 0.1.9 даёт тот же результат.
+НАХОДКА | К3 | Два разных типа Fail в Карине занимают один слот _nova_handler_Fail | mixed.nv.txt | Внутренний Fail[OtherError] перехватывает TimeoutError, внешний Fail[TimeoutError] не вызывается. Oracle 0.1.9 даёт тот же результат.
 
 | Проба | Что проверено | stdout обеих сборок по строкам |
 |---|---|---|
-| `mixed.nv` | Выбор среди обработчиков разных типов | `inner handler`, `after inner`, `after outer` |
-| `restored.nv` | Восстановление внешнего слота после обычного выхода внутреннего обработчика | `inner body`, `true`, `after outer` |
-| `return_then_catch.nv` | Восстановление слота после раннего возврата из вызываемой функции | `42`, `true`, `after outer` |
+| `mixed.nv.txt` | Выбор среди обработчиков разных типов | `inner handler`, `after inner`, `after outer` |
+| `restored.nv.txt` | Восстановление внешнего слота после обычного выхода внутреннего обработчика | `inner body`, `true`, `after outer` |
+| `return_then_catch.nv.txt` | Восстановление слота после раннего возврата из вызываемой функции | `42`, `true`, `after outer` |
 
-Все три программы компилируются и завершаются с кодом 0 и пустым stderr. В C для `mixed.nv` обе установки VTable пишут в `_nova_handler_Fail`: внутренняя заменяет внешнюю. В двух контрольных пробах внешний обработчик читает положительный `deadline_ns` после выхода внутреннего обработчика.
+Все три программы компилируются и завершаются с кодом 0 и пустым stderr. В C для `mixed.nv.txt` обе установки VTable пишут в `_nova_handler_Fail`: внутренняя заменяет внешнюю. В двух контрольных пробах внешний обработчик читает положительный `deadline_ns` после выхода внутреннего обработчика.
 
 Повторение из корня репозитория. `NOVAC_BIN` указывает на собранную Карину, Oracle 0.1.9 доступен инструменту smoke. При необходимости `NOVAC_SMOKE_SIGNATURE_FILE` сохраняет точный stdout, stderr и код выхода каждой сборки.
 
 ```sh
-for probe in docs/dev/hunts/novac/probes/2026-11-29-emit-c-k3-fail-slot/*.nv; do
-    sh scripts/tools/novac-e1-smoke.sh "$probe" || exit
+# SCRATCH — каталог временных файлов внутри своего рабочего дерева.
+mkdir -p "$SCRATCH"
+for probe in docs/dev/hunts/novac/probes/2026-11-29-emit-c-k3-fail-slot/*.nv.txt; do
+    name=${probe##*/}
+    input="$SCRATCH/${name%.txt}"
+    cp "$probe" "$input"
+    sh scripts/tools/novac-e1-smoke.sh "$input" || exit
 done
-"$NOVAC_BIN" emit docs/dev/hunts/novac/probes/2026-11-29-emit-c-k3-fail-slot/mixed.nv
+"$NOVAC_BIN" emit "$SCRATCH/mixed.nv"
 ```
 
 ## Что обошёл и почему
@@ -32,4 +37,4 @@ done
 
 ## Противоречия
 
-D408 определяет истечение срока как `Fail[TimeoutError]`. По D65, правило 2, поиск должен выбрать совпадающий тип. В `mixed.nv` ожидаются `outer handler` и `after outer`: переход к внешнему `with` пропускает `after inner`. Совпадение Oracle и Карины по выводу оставляет это расхождение со спецификацией. Запись реестра направляет выбор исправления владельцам протокола typed Fail.
+D408 определяет истечение срока как `Fail[TimeoutError]`. По D65, правило 2, поиск должен выбрать совпадающий тип. В `mixed.nv.txt` ожидаются `outer handler` и `after outer`: переход к внешнему `with` пропускает `after inner`. Совпадение Oracle и Карины по выводу оставляет это расхождение со спецификацией. Запись реестра направляет выбор исправления владельцам протокола typed Fail.
