@@ -50,12 +50,20 @@
 // Platform helpers use only binaries guaranteed on this repo's CI runners
 // (`findstr` on Windows, `cat` on POSIX), same policy as
 // d453_os_process_run_test.nv and item19_child_pipes_exit.nv.
+//
+// Timing instrument (registry 221.1 №2026 -- timing fixtures leave numbers
+// in the log): `main` stamps its entry and its return on the monotonic clock
+// (D124), each link stamps the moment its nested scope starts. The exit of
+// the process -- the moment this pin is about -- is after `main` returns,
+// inside the runtime's pre-exit drain, where no user code runs: it is
+// measured from outside, by the wall time of the executable.
 
 module standalone.item19_nested_scopes_exit
 
 import std.io.{write_all}
 import std.os.{Command, Child, ChildStdin, ChildStdout, Stdio}
 import std.concurrency.nvchan.{Chan, ChanTx, ChanRx}
+import std.time.duration
 
 #cfg(target_os = "windows")
 fn echoer() -> Command => Command.new("findstr").arg(".*")
@@ -128,6 +136,7 @@ fn link(got ChanTx[int]) Proc Detach Time -> () {
                 consume rout = pipe_out(child.take_stdout())
                 ro lines = Chan[str].new(4)
                 ro hold = Chan[int].new(4)
+                println("T-TIMING item19_nested link-start at=${Monotonic.now().nanos()}")
                 supervised {
                     spawn consume rout { reader(rout, got) }
                     spawn consume win { writer(win, lines.rx) }
@@ -139,6 +148,7 @@ fn link(got ChanTx[int]) Proc Detach Time -> () {
 }
 
 fn main() Proc Io Detach Time -> () {
+    ro t_in = Monotonic.now().nanos()
     ro got = Chan[int].new(64)
     mut i = 0
     while i < 8 {
@@ -146,6 +156,7 @@ fn main() Proc Io Detach Time -> () {
         i += 1
     }
     println("links ${i}, spawned ${i}")
+    println("T-TIMING item19_nested main-in=${t_in} main-out=${Monotonic.now().nanos()}")
     // No exit_process here on purpose: the pin is that the runtime's
     // pre-exit orphan-drain completes on its own.
 }
