@@ -51738,6 +51738,37 @@ fn lvalue_root_is_self(e: &Expr) -> bool {
 /// mutates neither the binding nor its record. A `*T` (ro pointee) is NOT a
 /// wall here -- the pointee's own capability is not this pass's question, and
 /// the chain stays refused as before. Unknown types answer `false` (refuse).
+/// Registry 221.1 #2040 (D175): the name of the first field along the receiver
+/// chain that is declared `ro` on a type declared in this module, if any.
+/// `None` when the chain crosses no such field or its types are not local
+/// (conservative: nothing is claimed about a type this pass cannot see).
+fn chain_crosses_ro_field(module: &Module, root_ty: Option<&str>, e: &Expr) -> Option<String> {
+    match &e.kind {
+        ExprKind::Member { obj, name } => {
+            if let ChainLink::Named(t) = chain_link(module, root_ty, obj) {
+                let is_ro = module.items.iter().find_map(|it| {
+                    let Item::Type(td) = it else { return None };
+                    if td.name != t {
+                        return None;
+                    }
+                    match &td.kind {
+                        TypeDeclKind::Record(fields) => {
+                            fields.iter().find(|f| f.name == *name).map(|f| f.readonly)
+                        }
+                        _ => None,
+                    }
+                });
+                if is_ro == Some(true) {
+                    return Some(name.clone());
+                }
+            }
+            chain_crosses_ro_field(module, root_ty, obj)
+        }
+        ExprKind::TurboFish { base, .. } => chain_crosses_ro_field(module, root_ty, base),
+        _ => None,
+    }
+}
+
 fn chain_passes_mut_pointer(module: &Module, root_ty: Option<&str>, e: &Expr) -> bool {
     matches!(chain_link(module, root_ty, e), ChainLink::MutPointer)
 }
@@ -52512,7 +52543,27 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                             let is_mut_method = chain_method_is_mut(ctx.reg, method)
                                 && !chain_passes_mut_pointer(ctx.module, recv_ty.as_deref(), obj);
                             if is_mut_method {
+                                // Registry 221.1 #2040 (D175): a `ro field` is a full
+                                // freeze -- a mutating method reached THROUGH it is
+                                // refused whatever the mutability of the root
+                                // (`h.c.fetch_add(1)`, `h` a `mut` parameter, `c`
+                                // declared `ro`, used to pass: the root check below
+                                // only judges the root).
+                                let ro_field = chain_crosses_ro_field(ctx.module, recv_ty.as_deref(), obj);
+                                if let Some(field) = &ro_field {
+                                    errors.push(Diagnostic::new(
+                                        format!(
+                                            "[E_READONLY_FIELD] cannot call the mut-method `{}` through the field \
+                                             `{}` of `{}`…: `{}` is declared `ro`, and a `ro` field is a full freeze \
+                                             (D175) -- neither reassignment nor mutation, through any binding. \
+                                             Call it on a `mut` binding of your own, or declare the field without `ro`.",
+                                            method, field, root, field
+                                        ),
+                                        e.span,
+                                    ));
+                                }
                                 // (a) Param check — E_PARAM_NOT_MUT.
+                                if ro_field.is_none() {
                                 if let Some(&is_mut) = ctx.param_mut.get(&root) {
                                     if !is_mut {
                                         let ty_str = recv_ty.as_deref().unwrap_or("?");
@@ -52536,7 +52587,9 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                                         }));
                                     }
                                 }
+                                }
                                 // (b) Local check — E_LOCAL_NOT_MUT.
+                                if ro_field.is_none() {
                                 if let Some(&is_mut) = ctx.local_mut.get(&root) {
                                     if !is_mut {
                                         let ty_str = recv_ty.as_deref().unwrap_or("?");
@@ -52560,7 +52613,25 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                                         }));
                                     }
                                 }
+                                }
                             }
+                        } else if !matches!(obj.kind, ExprKind::SelfAccess)
+                            && lvalue_root_is_self(obj)
+                            && chain_method_is_mut(ctx.reg, method)
+                            && !chain_passes_mut_pointer(ctx.module, ctx.self_type.as_deref(), obj)
+                            && chain_crosses_ro_field(ctx.module, ctx.self_type.as_deref(), obj).is_some()
+                        {
+                            // Registry 221.1 #2040 (D175): a `ro` field of the receiver is a
+                            // full freeze even for a method declared `mut @`.
+                            errors.push(Diagnostic::new(
+                                format!(
+                                    "[E_READONLY_FIELD] cannot call the mut-method `{}` through the chain `@…`: \
+                                     the chain crosses a field declared `ro`, and a `ro` field is a full \
+                                     freeze (D175) -- neither reassignment nor mutation, through any binding.",
+                                    method
+                                ),
+                                e.span,
+                            ));
                         } else if !matches!(obj.kind, ExprKind::SelfAccess)
                             && lvalue_root_is_self(obj)
                             && ctx.self_recv.is_some()

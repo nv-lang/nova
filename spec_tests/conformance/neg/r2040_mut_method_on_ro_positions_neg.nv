@@ -1,0 +1,53 @@
+// EXPECT_COMPILE_ERROR E_PARAM_NOT_MUT
+//
+// Registry 221.1 #2040: a mutating method on every read-only ROOT position.
+// Canon: D176 / D246 -- a parameter without `mut` is read-only ("mut-метод на
+// non-mut param → E_PARAM_NOT_MUT"); D36 / Plan 108.2 -- a binding without
+// `mut` is read-only (`E_LOCAL_NOT_MUT`, also for a chain rooted at it); D35 --
+// the receiver `@` of a method without `mut` is a read-only parameter.
+//
+// The registry's own carrier is the first cell: `fn bump(counter AtomicInt)`
+// with `counter.fetch_add(1)` compiled on an earlier Oracle and did not
+// mutate. On `main` (1b46f8e1a, 2026-11-29) every cell here is already
+// refused; the fixture pins that. The read-only FIELD position -- the live
+// hole of the same row -- is neg/r2040_ro_field_mut_method_chain_neg.nv. The
+// positive twin is standalone/r2040_mut_method_on_mut_positions.nv.
+module neg.r2040_mut_method_on_ro_positions_neg
+
+import std.runtime.sync.{AtomicInt}
+
+type R2040Bag { c AtomicInt }
+
+fn bump(counter AtomicInt) -> () {
+    // nova:expect E_PARAM_NOT_MUT -- the carrier: a `ro` parameter
+    counter.fetch_add(1)
+}
+
+fn ro_param_chain(p R2040Bag) -> () {
+    // nova:expect E_PARAM_NOT_MUT -- a chain rooted at a `ro` parameter
+    p.c.fetch_add(1)
+}
+
+fn ro_local() -> () {
+    ro r = AtomicInt.new(0)
+    // nova:expect E_LOCAL_NOT_MUT -- a `ro` local
+    r.fetch_add(1)
+}
+
+fn ro_local_chain() -> () {
+    ro rec = R2040Bag { c: AtomicInt.new(0) }
+    // nova:expect E_LOCAL_NOT_MUT -- a chain rooted at a `ro` local
+    rec.c.fetch_add(1)
+}
+
+fn R2040Bag @plain_receiver() -> () {
+    // nova:expect E_PARAM_NOT_MUT -- the receiver `@` without `mut` (D35, #1636)
+    @c.fetch_add(1)
+}
+
+fn main() -> () {
+    bump(AtomicInt.new(0))
+    ro_param_chain(R2040Bag { c: AtomicInt.new(0) })
+    ro_local()
+    ro_local_chain()
+}
