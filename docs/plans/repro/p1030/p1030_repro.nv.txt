@@ -1,0 +1,16 @@
+module p1030_repro.p1030_repro
+
+type Slot[T] enum
+    | Empty
+    | Full(T)
+
+fn main() Io -> () {
+    mut m = HashMap[str, int].new()
+    m.insert("a", 1)
+    ro s Slot[int] = Full(41)
+    match s {
+        Empty => print("empty")
+        Full(x) => print(x)
+    }
+    print(m.get("a"))
+}

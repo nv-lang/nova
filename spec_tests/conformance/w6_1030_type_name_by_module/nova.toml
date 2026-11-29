@@ -1,0 +1,20 @@
+# nova.toml — scoped package for registry 221.1 No.1030 (stage 1, option A1).
+# The file below declares types named exactly like PRIVATE types of
+# `std.collections.hash_map`. A nested package of its own is needed so the
+# declaring file is a module of ANOTHER package, the way an outside user's
+# `type Slot[T]` is -- the collision №1030 is about.
+#
+# package name = "w6_1030_type_name_by_module" matches
+# `module w6_1030_type_name_by_module.<file>` (D78: package + src="." →
+# module identity unchanged).
+
+[package]
+name = "w6_1030_type_name_by_module"
+version = "0.1.0"
+license = "MIT OR Apache-2.0"
+description = "Registry No.1030: a user type named like a private std type breaks nothing"
+
+[lib]
+src = "."
+
+[dependencies]
