@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Registry 221.1 No.2052, the NEGATIVE side: the handler is not asked where
+// it has no job. A scope that finishes in time raises nothing, and a timeout
+// answered by the scope's own `on_timeout:` never reaches the `with`.
+module with_lambda.pos_8
+
+import std.time.duration
+
+fn main() Io -> () {
+    mut hits = 0
+    with Fail[TimeoutError] = |_e| {
+        hits += 1
+    } {
+        supervised(timeout: 5000.to_millis()) {
+            10.to_millis().sleep()
+        }
+    }
+    println("after first hits=${hits}")
+    with Fail[TimeoutError] = |_e| {
+        hits += 1
+    } {
+        supervised(timeout: 30.to_millis(), on_timeout: |_e| { println("on_timeout") }) {
+            3000.to_millis().sleep()
+        }
+    }
+    println("after second hits=${hits}")
+}

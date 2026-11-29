@@ -544,6 +544,9 @@ export fn has_fixed_tid(c_name str) -> bool =>
 /// The effect a `supervised` scope asks about: an installed handler decides
 /// its children's failures (`has_supervisor`, E.9 step 4).
 export const SUPERVISOR_EFFECT = "Supervisor"
+/// The built-in `Fail` effect (D25/D62/D65): the one a `with Fail[E]` binds, whose
+/// handler the runtime's own dispatch calls (registry 221.1 No.2052)
+export const FAIL_EFFECT = "Fail"
 /// The runtime entry that builds a bare `Fmt` context over a builder -- what
 /// the codegen constructs at every user-type slot (measured on the oracle's
 /// emission 2026-09-05: `Nova_FmtCtx_static_bare(sb, 0, false)`). Interop.
