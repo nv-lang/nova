@@ -5446,16 +5446,6 @@ static Nova_Vec____Nova_Slot____nova_str__nova_int_p* Vec____Nova_Slot____nova_s
 static nova_unit Nova_RawMem_static_copy_n_nonoverlapping____Nova_Slot____nova_str__nova_int_p(const Nova_Slot____nova_str__nova_int** src, Nova_Slot____nova_str__nova_int** dst, nova_int count);
 
 /* [M-172.1-option-eq-record-structural]: structural nova_opt_eq fns for heap user sum/record payloads — after method fwd-decls */
-static inline nova_bool nova_opt_eq_NovaValue_Path(NovaOpt_NovaValue_Path a, NovaOpt_NovaValue_Path b) {
-    if (a.tag != b.tag) return 0;
-    if (a.tag == NOVA_TAG_Option_None) return 1;
-    return (memcmp(&a.value, &b.value, sizeof(NovaValue_Path)) == 0);
-}
-static inline nova_bool nova_opt_eq_NovaValue_IoError(NovaOpt_NovaValue_IoError a, NovaOpt_NovaValue_IoError b) {
-    if (a.tag != b.tag) return 0;
-    if (a.tag == NOVA_TAG_Option_None) return 1;
-    return (memcmp(&a.value, &b.value, sizeof(NovaValue_IoError)) == 0);
-}
 static inline nova_bool nova_opt_eq_Nova_Vec____nova_byte_p(NovaOpt_Nova_Vec____nova_byte_p a, NovaOpt_Nova_Vec____nova_byte_p b) {
     if ((a.value == NULL) != (b.value == NULL)) return 0;
     if (a.value == NULL) return 1;
@@ -5465,16 +5455,6 @@ static inline nova_bool nova_opt_eq_nova_unit(NovaOpt_nova_unit a, NovaOpt_nova_
     if (a.tag != b.tag) return 0;
     if (a.tag == NOVA_TAG_Option_None) return 1;
     return ((void)(a.value), (void)(b.value), 1);
-}
-static inline nova_bool nova_opt_eq_NovaValue_SerError(NovaOpt_NovaValue_SerError a, NovaOpt_NovaValue_SerError b) {
-    if (a.tag != b.tag) return 0;
-    if (a.tag == NOVA_TAG_Option_None) return 1;
-    return (memcmp(&a.value, &b.value, sizeof(NovaValue_SerError)) == 0);
-}
-static inline nova_bool nova_opt_eq_NovaValue_DeError(NovaOpt_NovaValue_DeError a, NovaOpt_NovaValue_DeError b) {
-    if (a.tag != b.tag) return 0;
-    if (a.tag == NOVA_TAG_Option_None) return 1;
-    return (memcmp(&a.value, &b.value, sizeof(NovaValue_DeError)) == 0);
 }
 static inline nova_bool nova_opt_eq_Nova_Vec____nova_str_p(NovaOpt_Nova_Vec____nova_str_p a, NovaOpt_Nova_Vec____nova_str_p b) {
     if ((a.value == NULL) != (b.value == NULL)) return 0;
@@ -5510,6 +5490,26 @@ static inline nova_bool nova_opt_eq_NovaValue_PtyChild(NovaOpt_NovaValue_PtyChil
     if (a.tag != b.tag) return 0;
     if (a.tag == NOVA_TAG_Option_None) return 1;
     return ((((a.value).handle) == ((b.value).handle)));
+}
+static inline nova_bool nova_opt_eq_NovaValue_Path(NovaOpt_NovaValue_Path a, NovaOpt_NovaValue_Path b) {
+    if (a.tag != b.tag) return 0;
+    if (a.tag == NOVA_TAG_Option_None) return 1;
+    return (Vec____nova_byte_method_equal(((Nova_Vec____nova_byte*)((a.value).bytes)), ((Nova_Vec____nova_byte*)((b.value).bytes))) && (((a.value).style).tag == ((b.value).style).tag));
+}
+static inline nova_bool nova_opt_eq_NovaValue_IoError(NovaOpt_NovaValue_IoError a, NovaOpt_NovaValue_IoError b) {
+    if (a.tag != b.tag) return 0;
+    if (a.tag == NOVA_TAG_Option_None) return 1;
+    return ((((((Nova_ErrorKind*)((a.value).kind)))->tag == (((Nova_ErrorKind*)((b.value).kind)))->tag) && ((((Nova_ErrorKind*)((a.value).kind)))->tag != NOVA_TAG_ErrorKind_Other || ((((((Nova_ErrorKind*)((a.value).kind)))->payload.Other._0) == ((((Nova_ErrorKind*)((b.value).kind)))->payload.Other._0))))) && nova_str_eq((a.value).op, (b.value).op) && (((a.value).raw_os) == ((b.value).raw_os)));
+}
+static inline nova_bool nova_opt_eq_NovaValue_SerError(NovaOpt_NovaValue_SerError a, NovaOpt_NovaValue_SerError b) {
+    if (a.tag != b.tag) return 0;
+    if (a.tag == NOVA_TAG_Option_None) return 1;
+    return ((((((Nova_SerErrorKind*)((a.value).kind)))->tag == (((Nova_SerErrorKind*)((b.value).kind)))->tag) && ((((Nova_SerErrorKind*)((a.value).kind)))->tag != NOVA_TAG_SerErrorKind_SerCustom || (nova_str_eq((((Nova_SerErrorKind*)((a.value).kind)))->payload.SerCustom._0, (((Nova_SerErrorKind*)((b.value).kind)))->payload.SerCustom._0))) && ((((Nova_SerErrorKind*)((a.value).kind)))->tag != NOVA_TAG_SerErrorKind_SerLossyInteger || (nova_str_eq((((Nova_SerErrorKind*)((a.value).kind)))->payload.SerLossyInteger._0, (((Nova_SerErrorKind*)((b.value).kind)))->payload.SerLossyInteger._0))) && ((((Nova_SerErrorKind*)((a.value).kind)))->tag != NOVA_TAG_SerErrorKind_SerOther || (nova_str_eq((((Nova_SerErrorKind*)((a.value).kind)))->payload.SerOther._0, (((Nova_SerErrorKind*)((b.value).kind)))->payload.SerOther._0)))) && nova_str_eq((a.value).path, (b.value).path));
+}
+static inline nova_bool nova_opt_eq_NovaValue_DeError(NovaOpt_NovaValue_DeError a, NovaOpt_NovaValue_DeError b) {
+    if (a.tag != b.tag) return 0;
+    if (a.tag == NOVA_TAG_Option_None) return 1;
+    return ((((((Nova_DeErrorKind*)((a.value).kind)))->tag == (((Nova_DeErrorKind*)((b.value).kind)))->tag) && ((((Nova_DeErrorKind*)((a.value).kind)))->tag != NOVA_TAG_DeErrorKind_Custom || (nova_str_eq((((Nova_DeErrorKind*)((a.value).kind)))->payload.Custom._0, (((Nova_DeErrorKind*)((b.value).kind)))->payload.Custom._0))) && ((((Nova_DeErrorKind*)((a.value).kind)))->tag != NOVA_TAG_DeErrorKind_LossyInteger || (nova_str_eq((((Nova_DeErrorKind*)((a.value).kind)))->payload.LossyInteger._0, (((Nova_DeErrorKind*)((b.value).kind)))->payload.LossyInteger._0))) && ((((Nova_DeErrorKind*)((a.value).kind)))->tag != NOVA_TAG_DeErrorKind_MissingField || (nova_str_eq((((Nova_DeErrorKind*)((a.value).kind)))->payload.MissingField._0, (((Nova_DeErrorKind*)((b.value).kind)))->payload.MissingField._0))) && ((((Nova_DeErrorKind*)((a.value).kind)))->tag != NOVA_TAG_DeErrorKind_Other || (nova_str_eq((((Nova_DeErrorKind*)((a.value).kind)))->payload.Other._0, (((Nova_DeErrorKind*)((b.value).kind)))->payload.Other._0))) && ((((Nova_DeErrorKind*)((a.value).kind)))->tag != NOVA_TAG_DeErrorKind_OutOfRange || (nova_str_eq((((Nova_DeErrorKind*)((a.value).kind)))->payload.OutOfRange._0, (((Nova_DeErrorKind*)((b.value).kind)))->payload.OutOfRange._0))) && ((((Nova_DeErrorKind*)((a.value).kind)))->tag != NOVA_TAG_DeErrorKind_Syntax || (nova_str_eq((((Nova_DeErrorKind*)((a.value).kind)))->payload.Syntax._0, (((Nova_DeErrorKind*)((b.value).kind)))->payload.Syntax._0))) && ((((Nova_DeErrorKind*)((a.value).kind)))->tag != NOVA_TAG_DeErrorKind_UnexpectedType || (nova_str_eq((((Nova_DeErrorKind*)((a.value).kind)))->payload.UnexpectedType.expected, (((Nova_DeErrorKind*)((b.value).kind)))->payload.UnexpectedType.expected) && nova_str_eq((((Nova_DeErrorKind*)((a.value).kind)))->payload.UnexpectedType.found, (((Nova_DeErrorKind*)((b.value).kind)))->payload.UnexpectedType.found))) && ((((Nova_DeErrorKind*)((a.value).kind)))->tag != NOVA_TAG_DeErrorKind_UnknownField || (nova_str_eq((((Nova_DeErrorKind*)((a.value).kind)))->payload.UnknownField._0, (((Nova_DeErrorKind*)((b.value).kind)))->payload.UnknownField._0))) && ((((Nova_DeErrorKind*)((a.value).kind)))->tag != NOVA_TAG_DeErrorKind_UnknownVariant || (nova_str_eq((((Nova_DeErrorKind*)((a.value).kind)))->payload.UnknownVariant.name, (((Nova_DeErrorKind*)((b.value).kind)))->payload.UnknownVariant.name) && Vec____nova_str_method_equal(((Nova_Vec____nova_str*)((((Nova_DeErrorKind*)((a.value).kind)))->payload.UnknownVariant.expected)), ((Nova_Vec____nova_str*)((((Nova_DeErrorKind*)((b.value).kind)))->payload.UnknownVariant.expected)))))) && nova_str_eq((a.value).path, (b.value).path));
 }
 static inline nova_bool nova_opt_eq_Nova_Utf16Error_p(NovaOpt_Nova_Utf16Error_p a, NovaOpt_Nova_Utf16Error_p b) {
     if ((a.value == NULL) != (b.value == NULL)) return 0;
