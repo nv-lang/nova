@@ -18,12 +18,15 @@
 // return. Main returns, the exit drain cancels the orphan scope; nobody can
 // observe it: D's scope is cancelled, W is neither parked nor runnable.
 //
-// Fix, two halves, and this carrier needs both (measured with each half
-// alone): a join that has to wait while its fiber was resumed by one of
-// its own descendants yields back instead of waiting -- the descendant's
-// loop runs again; and that loop's ancestor gate walks the whole driver
-// chain, so W sees the orphan's cancel through D's scope (cancel=0: D's
-// own gate never got to run) and releases its sleeping child.
+// Fix, two halves, one per carrier of the class. A join that has to wait
+// while its fiber was resumed by one of its own descendants yields back
+// instead of waiting: the descendant's loop runs again and releases its
+// sleeping child through the ordinary direct-parent gate (measured: this
+// carrier hangs 8/8 without the yield, passes 8/8 with the yield alone).
+// The other half, the chain-walking ancestor gate, is pinned by
+// m2211_2048_detached_nested_join_exit; it is not needed here, because the
+// descendant's direct parent (D's scope) is cancelled by D's own gate
+// before D ever reaches its join.
 module standalone.m2211_2048_nested_pump_enclosing_fiber
 
 import std.concurrency.nvchan.{Chan}
