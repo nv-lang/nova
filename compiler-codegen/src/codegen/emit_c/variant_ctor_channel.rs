@@ -52,8 +52,8 @@ impl CEmitter {
         // queuing) — do not intercept (mirrors `debt_find_variant_ctx`'s
         // plain-only filter and `try_emit_explicit_variant_ctor`'s guard).
         if base.contains("____")
-            || self.generic_types.contains(&base)
-            || self.generic_types.contains(&sum_name)
+            || self.is_generic(&base)
+            || self.is_generic(&sum_name)
         {
             return None;
         }

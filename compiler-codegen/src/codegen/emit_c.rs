@@ -29,7 +29,8 @@ mod type_repr_early; mod generic_sum_schema; // #761: newtype/alias representati
 mod c_name; // #1440/#1446: the one door "Nova name -> C identifier", see its doc
 mod type_by_role; // #1545/#1527: a bare type name read by the kind its position admits, see its doc
 mod param_convention; // #1616: a call passes arguments as the RESOLVED callee declares, see its doc
-mod eval_order; // #1627: the order of evaluation survives a form that writes statements, see its doc
+mod eval_order; mod type_identity; // No.1030: the identity key of a generic type in the C backend, see its doc
+ // #1627: the order of evaluation survives a form that writes statements, see its doc
 mod fn_value; // #1640: the result type of a function VALUE passed to a generic method, see its doc
 
 /// Plan 11 Ф.1: одна signature метода в multi-overload registry (`method_overloads`).
@@ -1016,6 +1017,15 @@ pub struct CEmitter {
     /// same-name collision → all qualification code below is a no-op (byte-
     /// identical guarantee). Built in `emit_module` from `peer_files`.
     colliding_type_names: HashSet<String>,
+    /// No.1030: the colliding names whose every declaration in the unit is a
+    /// GENERIC template. Their template tables are keyed by identity
+    /// (`type_identity.rs`), not by the simple name.
+    generic_colliding_names: HashSet<String>,
+    /// No.1030: the file of the type reference being lowered right now
+    /// (`type_ref_to_c` sets it for its own call). A colliding name resolves
+    /// by the file the reference is WRITTEN in; `current_emit_file_id` is the
+    /// fallback for a reference that arrives without a position.
+    current_ref_file: std::cell::Cell<Option<crate::diag::FileId>>,
     /// `[M-178-server-typed-body]`: names of plain (non-receiver) free fns
     /// declared in ≥2 DISTINCT modules of this CU that need file-discriminated
     /// mangling (see the `colliding_fn_names` computation in `emit_module`,
@@ -2823,6 +2833,8 @@ impl CEmitter {
             value_sum_names: HashSet::new(),
             sum_schemas: HashMap::new(),
             colliding_type_names: HashSet::new(),
+            generic_colliding_names: HashSet::new(),
+            current_ref_file: std::cell::Cell::new(None),
             colliding_fn_names: HashSet::new(),
             emit_file_module: HashMap::new(),
             file_type_module: HashMap::new(),
@@ -4237,7 +4249,7 @@ impl CEmitter {
             return false;
         }
         // Generic template WITH args → mono mangling (`____`) or `NovaValue_` — concrete.
-        if !args.is_empty() && self.generic_type_templates.contains_key(&full_name) {
+        if !args.is_empty() && self.generic_template(&full_name).is_some() {
             return false;
         }
         // Bare generic-template name (empty args → `Nova_<template>*`) or an unknown
@@ -4254,7 +4266,7 @@ impl CEmitter {
         // referential `Option[Self]` record field as an erased stub.
         let concrete = self.record_schemas.contains_key(&full_name)
             || self.sum_schemas.contains_key(&full_name)
-            || self.generic_types.contains(&full_name)
+            || self.is_generic(&full_name)
             || self.being_defined_sum_types.contains(&full_name)
             || self.being_defined_record_types.contains(&full_name)
             || (full && self.opaque_ffi_types.contains(&full_name));
@@ -4279,7 +4291,7 @@ impl CEmitter {
                         Some(nm) => {
                             !(self.record_schemas.contains_key(nm)
                                 || self.sum_schemas.contains_key(nm)
-                                || self.generic_types.contains(nm)
+                                || self.is_generic(nm)
                                 || c.contains("____"))
                         }
                         None => false,
@@ -4350,7 +4362,7 @@ impl CEmitter {
                 .cloned()
         };
         if let Some((tmpl, args)) = info {
-            if let Some(td) = self.generic_type_templates.get(&tmpl) {
+            if let Some(td) = self.generic_template(&tmpl) {
                 if let Some(pos) = td.generics.iter().position(|g| g.name == *n) {
                     if let Some(c) = args.get(pos) {
                         // A1‴: registry arg is `ResolvedType` — lower to C-name.
@@ -4373,11 +4385,9 @@ impl CEmitter {
             return false;
         };
         bare == format!("[]{}", n)
-            || (self.generic_type_templates.contains_key(&bare)
-                && self
-                    .generic_type_templates
-                    .get(&bare)
-                    .map_or(false, |td| td.generics.iter().any(|g| g.name == *n)))
+            || self
+                .generic_template(&bare)
+                .map_or(false, |td| td.generics.iter().any(|g| g.name == *n))
     }
 
     // ---- Plan 172.12 A4 — consumer-side debt sinks -------------------------------
@@ -4640,7 +4650,7 @@ impl CEmitter {
             let name = inner.trim();
             if !self.record_schemas.contains_key(name)
                 && !self.sum_schemas.contains_key(name)
-                && !self.generic_types.contains(name)
+                && !self.is_generic(name)
             {
                 return "nova_int".to_string();
             }
@@ -4927,7 +4937,7 @@ impl CEmitter {
             .to_string()
         };
         let type_args_c = vec![elem_c];
-        let mangled = Self::compute_generic_type_c_name("Vec", &type_args_c);
+        let mangled = self.compute_generic_type_c_name("Vec", &type_args_c);
         if !self.emitted_generic_type_instances.contains(&mangled) {
             let mut wl = self.generic_type_worklist.borrow_mut();
             if !wl.iter().any(|(_, _, m)| m == &mangled) {
@@ -4939,88 +4949,6 @@ impl CEmitter {
             .entry(mangled.clone())
             .or_insert_with(|| ("Vec".to_string(), Self::args_lift(&type_args_c)));
         Ok(format!("{}*", mangled))
-    }
-
-    /// U.4.6: the `Named` ABI dispatch of `resolved_type_to_c`, mirroring `type_ref_to_c`'s
-    /// `Named` arm driven by `ResolvedType` fields. `full` = `module ++ [name]` joined by
-    /// `_` (the `path.join("_")` equivalent, U.5.5(a) made `module` lossless).
-    /// [M-sync-crossmodule-samename-type-collision] (D381) — module-qualified
-    /// C base for a colliding user type; `name` unchanged for every other type
-    /// (byte-identical). `module` must be the DEFINING module path.
-    /// [M-198-f4c-1-privfile-type-not-discriminated]: true when EITHER type-
-    /// collision map is non-empty (D381 cross-module `colliding_type_names`,
-    /// or this fixture's same-module per-file `file_priv_type_c_names`). Every
-    /// `current_emit_file_id`-setting gate below used to check only
-    /// `colliding_type_names` — a CU with ONLY a same-module priv(file) type
-    /// collision (no cross-module collision) never set `current_emit_file_id`
-    /// during forward-decl / type-def / mono-body emission, so `ref_type_base`
-    /// (which reads `current_emit_file_id`) never saw a chance to resolve the
-    /// per-file name — bare `Nova_<Name>` kept leaking into signatures. Both
-    /// maps are empty for the overwhelming common case → byte-identical.
-    fn any_type_file_collision(&self) -> bool {
-        !self.colliding_type_names.is_empty() || !self.file_priv_type_c_names.is_empty()
-    }
-
-    fn qualify_type_base(&self, name: &str, module: &[String]) -> String {
-        if self.colliding_type_names.contains(name) && !module.is_empty() {
-            format!("{}_{}", module.join("_"), name)
-        } else {
-            name.to_string()
-        }
-    }
-
-    /// DEFINITION-side base: a TypeDecl's C base, qualified by its own defining
-    /// module (via `file_id`) when the simple name collides. Non-colliding →
-    /// bare `name` (byte-identical). Used by every type-DEFINITION emitter so
-    /// the struct/tag/ctor/schema key of a colliding type is unique per module.
-    fn def_type_base(&self, name: &str, file_id: crate::diag::FileId) -> String {
-        // [M-198-f4c-1-privfile-type-not-discriminated]: same-module, per-FILE
-        // collision (checked first — narrower than the cross-module D381 check
-        // below, and `colliding_type_names` never includes these same-module
-        // names since D381's own collision pass only compares DISTINCT
-        // modules).
-        if let Some(mangled) = self.file_priv_type_c_names.get(&(file_id, name.to_string())) {
-            return mangled.clone();
-        }
-        if !self.colliding_type_names.contains(name) {
-            return name.to_string();
-        }
-        match self.emit_file_module.get(&file_id) {
-            Some(m) if !m.is_empty() => self.qualify_type_base(name, m),
-            _ => name.to_string(),
-        }
-    }
-
-    /// REFERENCE-side base: resolve a (possibly bare) colliding type reference to
-    /// its qualified C base using the CURRENT emission file's view. Falls back to
-    /// the syntactic `module` (or bare `name`) when the collision cannot be
-    /// resolved (non-colliding names always return bare `name`, byte-identical).
-    fn ref_type_base(&self, name: &str, syntactic_module: &[String]) -> String {
-        // [M-198-f4c-1-privfile-type-not-discriminated]: same-module, per-FILE
-        // collision — checked first, via the CURRENT emission file (a
-        // reference to a `priv(file) type` can only legally occur in its own
-        // declaring file — resolver enforces this — so `current_emit_file_id`
-        // always matches the declaring file_id when set).
-        if let Some(fid) = self.current_emit_file_id {
-            if let Some(mangled) = self.file_priv_type_c_names.get(&(fid, name.to_string())) {
-                return mangled.clone();
-            }
-        }
-        if !self.colliding_type_names.contains(name) {
-            return name.to_string();
-        }
-        // Prefer the current file's resolution (handles bare same/cross-module
-        // references); this is unambiguous within a file (checker invariant).
-        if let Some(fid) = self.current_emit_file_id {
-            if let Some(m) = self.file_type_module.get(&(fid, name.to_string())) {
-                return self.qualify_type_base(name, m);
-            }
-        }
-        // Fall back to any syntactic qualifier the reference carried.
-        if !syntactic_module.is_empty() {
-            return self.qualify_type_base(name, syntactic_module);
-        }
-        name.to_string()
     }
 
     /// [M-sync-crossmodule…] (D381): resolve a BARE variant name to its sum,
@@ -5102,7 +5030,7 @@ impl CEmitter {
                 }
             }
         }
-        self.sum_schema_registry.find_variant_compat(variant)
+        self.variant_sum_by_name(variant)
     }
 
     /// [M-codegen-cross-module-ctor-emission] fix: emit a `Sum.Variant(payload)`
@@ -5145,7 +5073,7 @@ impl CEmitter {
         // from the ctor args, then (a mixed payload variant like `Log(str)`
         // reveals no param) from the checker's resolved call type — via the
         // same `try_infer_variant_mono_args` the bare-Ident door uses.
-        if self.generic_types.contains(&sum_base) || self.generic_types.contains(recv_type) {
+        if self.is_generic(&sum_base) || self.is_generic(recv_type) {
             let Some((_, mangled, _)) = self.try_infer_variant_mono_args(variant, args, call_id)
             else {
                 return Ok(None);
@@ -5230,6 +5158,15 @@ impl CEmitter {
         module: &[String],
         args: &[crate::types::ResolvedType],
     ) -> Result<String, String> {
+        // No.1030: a generic template declared in two modules is addressed by
+        // its identity key, as the current reference's file resolves it.
+        let key;
+        let name = if self.generic_colliding_names.contains(name) {
+            key = self.type_key_in(self.ref_file(), name);
+            key.as_str()
+        } else {
+            name
+        };
         let full = if module.is_empty() {
             name.to_string()
         } else {
@@ -5427,7 +5364,7 @@ impl CEmitter {
                 // Type alias (skip when referenced WITH args AND a known generic template —
                 // mirrors type_ref_to_c's guard so the mono path is not bypassed).
                 let is_generic_template_with_args =
-                    !args.is_empty() && self.generic_type_templates.contains_key(&full);
+                    !args.is_empty() && self.generic_template(&full).is_some();
                 if !is_generic_template_with_args {
                     let alias_key = if self.colliding_type_names.contains(name) {
                         // A resolved owner takes precedence over the referencing file's bare name.
@@ -5450,7 +5387,8 @@ impl CEmitter {
                 // driven by ResolvedType — type-args lowered via resolved_type_to_c
                 // (parity-protected recursion), erased (None→"nova_int") EXACTLY like
                 // type_ref_to_c's `unwrap_or(nova_int)` partial-mono tolerance.
-                if !args.is_empty() && self.generic_type_templates.contains_key(&full) {
+                if !args.is_empty() && self.generic_template(&full).is_some() {
+                    let key = full.clone();
                     // 172.1.2 Шаг 1: TypeParam-Err ПРОПАГИРУЕТСЯ (channel-miss → legacy),
                     // не стирается в nova_int; для прочих Err — прежняя partial-mono
                     // толерантность (byte-identical, пока продюсеры не мигрированы).
@@ -5464,17 +5402,17 @@ impl CEmitter {
                         };
                         type_args_c.push(c);
                     }
-                    let mangled = Self::compute_generic_type_c_name(&full, &type_args_c);
+                    let mangled = self.compute_generic_type_c_name(&full, &type_args_c);
                     if !self.emitted_generic_type_instances.contains(&mangled) {
                         let mut wl = self.generic_type_worklist.borrow_mut();
                         if !wl.iter().any(|(_, _, m)| m == &mangled) {
-                            wl.push((full.clone(), Self::args_lift(&type_args_c), mangled.clone()));
+                            wl.push((key.clone(), Self::args_lift(&type_args_c), mangled.clone()));
                         }
                     }
                     self.generic_type_instance_info
                         .borrow_mut()
                         .entry(mangled.clone())
-                        .or_insert_with(|| (full.clone(), Self::args_lift(&type_args_c)));
+                        .or_insert_with(|| (key.clone(), Self::args_lift(&type_args_c)));
                     if self.is_value_generic_template(&full) {
                         return Ok(format!("NovaValue_{}", Self::debt_mono_short_name(&mangled)));
                     }
@@ -5489,7 +5427,7 @@ impl CEmitter {
                 // zero cost in release (`#[cfg(debug_assertions)]`) — §7 «измерять до правки».
                 #[cfg(debug_assertions)]
                 if args.is_empty()
-                    && (self.generic_type_templates.contains_key(&full)
+                    && (self.generic_template(&full).is_some()
                         || (full.len() <= 2
                             && full.chars().next().map_or(false, |c| c.is_ascii_uppercase())))
                     && std::env::var("NOVA_BAIL_GAPLOG").is_ok()
@@ -6381,6 +6319,14 @@ impl CEmitter {
             // name → set of DEFINING modules (distinct module paths declaring a
             // non-generic type of that simple name).
             let mut type_def_modules: HashMap<String, BTreeSet<Vec<String>>> = HashMap::new();
+            // No.1030: the same for GENERIC templates (Record/Sum only). A name
+            // whose every declaration in the unit is a generic template and
+            // that two or more modules declare is colliding too -- its
+            // templates are then registered by identity (type_identity.rs).
+            // A name declared both as a generic and as a concrete type in
+            // different modules keeps the D29 rule (`user_shadowed_generic_
+            // types`) untouched.
+            let mut generic_def_modules: HashMap<String, BTreeSet<Vec<String>>> = HashMap::new();
             // [M-d78-dup-decl-type-cross-import-ambiguous] fix: name → cand
             // (effective_modpath, possibly `dupN`-tagged) → the DEFINING peer
             // file's physical anchor (`phys_key_of`, same canonical
@@ -6434,8 +6380,14 @@ impl CEmitter {
                     || heap_record
                     || value_record
                     || plain_newtype;
+                if !td.generics.is_empty()
+                    && matches!(td.kind, TypeDeclKind::Sum(_) | TypeDeclKind::Record(_))
+                    && !RUNTIME_DEFINED_TYPES.contains(&td.name.as_str())
+                {
+                    generic_def_modules.entry(td.name.clone()).or_default().insert(m.to_vec());
+                    return false;
+                }
                 if qualifiable
-                    && td.generics.is_empty()
                     && !RUNTIME_DEFINED_TYPES.contains(&td.name.as_str())
                 {
                     mods.entry(td.name.clone()).or_default().insert(m.to_vec());
@@ -6473,6 +6425,15 @@ impl CEmitter {
                     }
                 }
             }
+            let generic_only: Vec<(String, BTreeSet<Vec<String>>)> = generic_def_modules
+                .iter()
+                .filter(|(name, gens)| gens.len() >= 2 && !type_def_modules.contains_key(*name))
+                .map(|(name, gens)| (name.clone(), gens.clone()))
+                .collect();
+            for (name, _) in generic_only {
+                self.generic_colliding_names.insert(name.clone());
+            }
+            self.stop_on_methods_of_keyed_template(module);
             for (name, modules) in &type_def_modules {
                 if modules.len() >= 2 {
                     self.colliding_type_names.insert(name.clone());
@@ -6488,10 +6449,17 @@ impl CEmitter {
             // Per-file resolution for colliding names: which defining module does
             // this file see for a bare `Name`? Its own module (if it declares it)
             // or the single module it selectively imports it from.
-            if !self.colliding_type_names.is_empty() {
+            if !self.colliding_type_names.is_empty() || !self.generic_colliding_names.is_empty() {
                 for pf in &module.peer_files {
-                    for name in &self.colliding_type_names {
-                        let cands = match type_def_modules.get(name) {
+                    for name in self
+                        .colliding_type_names
+                        .iter()
+                        .chain(self.generic_colliding_names.iter())
+                    {
+                        let cands = match type_def_modules
+                            .get(name)
+                            .or_else(|| generic_def_modules.get(name))
+                        {
                             Some(c) => c,
                             None => continue,
                         };
@@ -7887,7 +7855,12 @@ impl CEmitter {
                 for item in &pf.items_here {
                     if let Item::Type(t) = item {
                         if let Some(&m) = merged_arity.get(&t.name) {
-                            if m != t.generics.len() {
+                            // No.1030: a template registered by identity is
+                            // not shadowed -- both declarations stay reachable,
+                            // each from its own files.
+                            if m != t.generics.len()
+                                && !self.generic_colliding_names.contains(&t.name)
+                            {
                                 shadowed.insert(t.name.clone());
                             }
                         }
@@ -7964,8 +7937,9 @@ impl CEmitter {
                     if user_shadowed_generic_types.contains(&t.name) {
                         continue;
                     }
-                    self.generic_types.insert(t.name.clone());
-                    self.generic_type_templates.insert(t.name.clone(), t.clone());
+                    let key = self.generic_decl_key(&t.name, t.span.file_id);
+                    self.generic_types.insert(key.clone());
+                    self.generic_type_templates.insert(key, t.clone());
                 }
             }
         }
@@ -7998,9 +7972,10 @@ impl CEmitter {
                     }
                     // entry-only `insert` — module.items wins на коллизии
                     // (test peer's own type-decl beats imported re-export).
-                    self.generic_types.insert(t.name.clone());
+                    let key = self.generic_decl_key(&t.name, t.span.file_id);
+                    self.generic_types.insert(key.clone());
                     self.generic_type_templates
-                        .entry(t.name.clone())
+                        .entry(key)
                         .or_insert_with(|| t.clone());
                 }
             }
@@ -8024,7 +7999,7 @@ impl CEmitter {
         // module.items and peer_files (prelude types like MultiError carry
         // `[]str` fields). Graceful no-op if Vec template is absent (matches
         // the type_ref_to_c legacy fallback).
-        if self.generic_type_templates.contains_key("Vec") {
+        if self.generic_template("Vec").is_some() {
             let mut array_elems: Vec<crate::ast::TypeRef> = Vec::new();
             let scan_item = |item: &Item, acc: &mut Vec<crate::ast::TypeRef>| {
                 match item {
@@ -8091,7 +8066,7 @@ impl CEmitter {
                         "typedef struct {0} {0};\n", elem_c));
                 }
                 let type_args_c = vec![elem_c];
-                let mangled = Self::compute_generic_type_c_name("Vec", &type_args_c);
+                let mangled = self.compute_generic_type_c_name("Vec", &type_args_c);
                 if !seen_vec_mono.insert(mangled.clone()) { continue; }
                 if self.emitted_generic_type_instances.contains(&mangled) { continue; }
                 self.user_type_fwd_decls.push_str(&format!(
@@ -8156,7 +8131,10 @@ impl CEmitter {
                     // resolution (`find_variant`/schema lookup) → bare
                     // `nova_make_ErrorKind_*` calls with no definition. Non-colliding
                     // names are unaffected (byte-identical).
+                    // No.1030: the same for a generic template registered by
+                    // identity -- an external decl carries no file to key it by.
                     if !self.colliding_type_names.contains(&type_decl.name)
+                        && !self.generic_colliding_names.contains(&type_decl.name)
                         && !self.sum_schemas.contains_key(&type_decl.name) {
                         let mut schema: std::collections::HashMap<String, Vec<String>> =
                             std::collections::HashMap::new();
@@ -8210,7 +8188,7 @@ impl CEmitter {
                     // дубль-определения (redefinition/UB). Nova-body методы sync
                     // (with_lock/start) регистрируются как раньше.
                     let is_generic = !f.is_external
-                        && self.generic_types.contains(&recv.type_name);
+                        && self.is_generic(&recv.type_name);
                     let is_builtin_mono_sum = !f.is_external
                         && self.builtin_sum_type_params.contains_key(&recv.type_name);
                     if is_generic || is_builtin_mono_sum {
@@ -8367,9 +8345,16 @@ impl CEmitter {
         // colliding names: the skip stays exact for genuine shadows (a re-export /
         // same-C-base duplicate is NOT in `colliding_type_names`).
         let colliding_type_names_snapshot = self.colliding_type_names.clone();
+        // No.1030: a template registered by identity is emitted too (under
+        // its key) -- it is no duplicate of the user's same-named declaration.
+        let generic_colliding_snapshot = self.generic_colliding_names.clone();
         let should_skip_type = |t: &TypeDecl| -> bool {
             if !user_type_names.contains(&t.name) { return false; }
-            if colliding_type_names_snapshot.contains(&t.name) { return false; }
+            if colliding_type_names_snapshot.contains(&t.name)
+                || generic_colliding_snapshot.contains(&t.name)
+            {
+                return false;
+            }
             // User declared this name. If THIS span belongs to user — keep.
             // Otherwise (merged from import) — skip.
             !user_type_spans.contains(&(t.name.clone(), t.span))
@@ -8821,7 +8806,7 @@ impl CEmitter {
                     // param_c_types — C-типы параметров без receiver'а.
                     // Plan 48 Ф.3: for generic receiver types, use erased types so
                     // that type-param references (e.g. Pair[B,A]) don't monomorphize.
-                    let is_generic_recv = self.generic_types.contains(&recv.type_name) || is_array_ext;
+                    let is_generic_recv = self.is_generic(&recv.type_name) || is_array_ext;
                     let recv_type_params: HashSet<String> = if is_generic_recv {
                         // Collect type params from receiver generics (e.g. T in []T)
                         let from_recv = recv.generics.iter().filter_map(|tr| {
@@ -9203,7 +9188,7 @@ impl CEmitter {
                     if user_shadowed_generic_types.contains(&t.name) {
                         continue;
                     }
-                    self.generic_types.insert(t.name.clone());
+                    self.generic_types.insert(self.generic_decl_key(&t.name, t.span.file_id));
                 }
             }
         }
@@ -12626,7 +12611,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// declared-type call sites — is intentionally OUT of U.4.8 scope.)
     pub(crate) fn type_ref_to_c(&self, ty: &TypeRef) -> Result<String, String> {
         if let Some(c) = self.fluent_ret_c(ty) { return Ok(c); } // #1395 `-> @`
-        self.resolved_type_to_c(&crate::types::ResolvedType::from_type_ref(ty))
+        // No.1030: a colliding type name resolves by the file this reference
+        // is written in -- the position the checker resolved it by. A no-op
+        // for every name that is not colliding.
+        let saved_ref_file = self.current_ref_file.replace(Some(ty.span().file_id));
+        let lowered = self.resolved_type_to_c(&crate::types::ResolvedType::from_type_ref(ty));
+        self.current_ref_file.set(saved_ref_file);
+        lowered
     }
 
     /// [D52-амендмент, ОКНО-5] call-through resolver: is `ty` — directly, or
@@ -18480,14 +18471,14 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // recursive generic calls в @clone() body etc. — placeholder instance
         // не должна emit'иться вообще (нет concrete struct definition для
         // placeholder type → references на forward decl ломают C compile).
-        if let Some(template) = self.generic_type_templates.get(&base_name) {
+        if let Some(template) = self.generic_template(&base_name) {
             let generic_names: std::collections::HashSet<String> = template.generics.iter()
                 .map(|g| g.name.clone()).collect();
             let has_placeholder = type_args_c.iter()
                 .any(|c| self.debt_type_arg_is_bare_placeholder(c, &generic_names));
             if has_placeholder { return; }
         }
-        let mono_name = Self::compute_generic_type_c_name(&base_name, &type_args_c);
+        let mono_name = self.compute_generic_type_c_name(&base_name, &type_args_c);
         // Forward-declare через typedef. Idempotent если повторно вызван.
         self.line(&format!("typedef struct {0} {0};", mono_name));
     }
@@ -18764,6 +18755,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // drain_generic_type_worklist when explicit type args are provided.
         // Templates already stored in 1a pre-pass; here we emit the erased fallback only.
         if !t.generics.is_empty() {
+            // No.1030: the erased form of a template declared in two modules
+            // carries its identity key too (two same-named templates, two
+            // structs); every other template keeps its simple name.
+            let t = &crate::ast::TypeDecl { name: self.generic_decl_key(&t.name, t.span.file_id), ..t.clone() };
             if let TypeDeclKind::Record(fields) = &t.kind {
                 let type_params: HashSet<String> = t.generics.iter().map(|g| g.name.clone()).collect();
                 let mut schema = HashMap::new();
@@ -20230,7 +20225,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                             let bare = base.trim_start_matches("Nova_");
                             let is_struct_shaped = self.record_schemas.contains_key(bare)
                                 || self.sum_schemas.contains_key(bare)
-                                || self.generic_types.contains(bare);
+                                || self.is_generic(bare);
                             if base.starts_with("Nova_")
                                 && is_struct_shaped
                                 && !Self::debt_is_runtime_backed_newtype(bare)
@@ -20547,7 +20542,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// distinct mangled C symbols.
     fn mangle_want_params(&self, recv: &crate::ast::Receiver, f: &FnDecl) -> Vec<String> {
         let is_array_ext = recv.type_name.starts_with("[]");
-        let is_generic_recv = self.generic_types.contains(&recv.type_name) || is_array_ext;
+        let is_generic_recv = self.is_generic(&recv.type_name) || is_array_ext;
         if is_generic_recv {
             let recv_type_params: HashSet<String> = {
                 let from_recv = recv.generics.iter().filter_map(|tr| {
@@ -21513,7 +21508,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         }
                     };
                     let type_args_c = vec![c_elem.to_string()];
-                    let mangled = Self::compute_generic_type_c_name("Vec", &type_args_c);
+                    let mangled = self.compute_generic_type_c_name("Vec", &type_args_c);
                     if !self.emitted_generic_type_instances.contains(&mangled) {
                         let mut wl = self.generic_type_worklist.borrow_mut();
                         if !wl.iter().any(|(_, _, m)| m == &mangled) {
@@ -21789,7 +21784,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // signature referencing an undefined type. Recursing here returns
                 // the erased base pointer `Nova_FilterIter*` for the stub (never
                 // called; the mono call-site emits the concrete instance).
-                if !generics.is_empty() && self.generic_type_templates.contains_key(&name) {
+                if !generics.is_empty() && self.generic_template(&name).is_some() {
                     let any_param = generics.iter()
                         .any(|g| Self::type_ref_uses_any_type_param(g, type_params));
                     if any_param {
@@ -21886,7 +21881,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // If the receiver type has fields that become void* in erased form (Named generic types
         // with type-param args, same condition as emit_type_decl), the erased body would try
         // to access sub-fields on void* — generate a stub instead.
-        let has_void_ptr_fields = if let Some(template) = self.generic_type_templates.get(&recv.type_name).cloned() {
+        let has_void_ptr_fields = if let Some(template) = self.generic_template(&recv.type_name).cloned() {
             use crate::ast::TypeDeclKind;
             if let TypeDeclKind::Record(fields) = &template.kind {
                 fields.iter().any(|fld| {
@@ -21985,7 +21980,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             } else { false }
         });
         let has_array_fields_with_type_params = if has_type_param_params {
-            if let Some(template) = self.generic_type_templates.get(&recv.type_name).cloned() {
+            if let Some(template) = self.generic_template(&recv.type_name).cloned() {
                 use crate::ast::TypeDeclKind;
                 if let TypeDeclKind::Record(fields) = &template.kind {
                     fields.iter().any(|fld| {
@@ -22046,7 +22041,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             // Pre-populate array_element_types for array fields of the receiver type
             // so that @field[idx] emits the right cast in the erased body.
             // Key: the C expression "(nova_self->{field})" that emit_expr(Member) produces.
-            if let Some(template) = self.generic_type_templates.get(&recv.type_name).cloned() {
+            if let Some(template) = self.generic_template(&recv.type_name).cloned() {
                 use crate::ast::TypeDeclKind;
                 if let TypeDeclKind::Record(fields) = &template.kind {
                     for fld in fields {
@@ -22779,7 +22774,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 if elems.is_empty() { return; }
                 let mut elem_cs: Vec<String> = Vec::with_capacity(elems.len());
                 for e in elems {
-                    if let Some(c) = Self::apply_type_subst_to_ref(e, &[]) {
+                    if let Some(c) = self.apply_type_subst_to_ref(e, &[]) {
                         elem_cs.push(c);
                     } else {
                         return; // unresolved
@@ -23541,7 +23536,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             let info = self.generic_type_instance_info.borrow();
             info.get(full_c_name)?.clone()
         };
-        let template = self.generic_type_templates.get(&base)?;
+        let template = self.generic_template(&base)?;
         let variants = match &template.kind {
             TypeDeclKind::Sum(vs) => vs,
             _ => return None,
@@ -23604,18 +23599,6 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         }
     }
 
-    /// Plan 48 Ф.3: compute the mangled C name for a generic type instance.
-    /// compute_generic_type_c_name("HashMap", ["nova_str", "nova_int"]) → "Nova_HashMap____nova_str__nova_int"
-    fn compute_generic_type_c_name(base_name: &str, type_args_c: &[String]) -> String {
-        if type_args_c.is_empty() {
-            return format!("Nova_{}", base_name);
-        }
-        let args: String = type_args_c.iter()
-            .map(|c_ty| Self::sanitize_c_for_ident(c_ty))
-            .collect::<Vec<_>>()
-            .join("__");
-        format!("Nova_{}____{}", base_name, args)
-    }
 
     /// Plan 266 (D455): compute — and idempotently register — the
     /// `Outcome[T]` mono instance's mangled C struct base name (WITHOUT the
@@ -23630,7 +23613,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// `RefCell`-backed — makes registering from a `&self` probe safe;
     /// mirrors `try_infer_variant_mono_args`, same pattern, ~22971).
     fn outcome_mono_c_base(&self, body_c_ty: &str) -> String {
-        let mangled = Self::compute_generic_type_c_name("Outcome", &[body_c_ty.to_string()]);
+        let mangled = self.compute_generic_type_c_name("Outcome", &[body_c_ty.to_string()]);
         if !self.emitted_generic_type_instances.contains(&mangled) {
             let mut wl = self.generic_type_worklist.borrow_mut();
             if !wl.iter().any(|(_, _, m)| m == &mangled) {
@@ -23782,7 +23765,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// non-generic, never in `generic_type_templates`) is untouched.
     fn is_value_generic_template(&self, base_name: &str) -> bool {
         use crate::ast::{AllocKind, TypeDeclKind};
-        self.generic_type_templates.get(base_name)
+        self.generic_template(base_name)
             .map(|t| matches!(t.kind, TypeDeclKind::Record(_))
                 && t.allocation == AllocKind::Value)
             .unwrap_or(false)
@@ -23897,7 +23880,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             if !generics.is_empty()
                 && base != "Option"
                 && base != "Result"
-                && self.generic_type_templates.contains_key(&base)
+                && self.generic_template(&base).is_some()
             {
                 // Resolve each arg value-aware (recurse), then normalize its
                 // surface so a `value` arg embeds `NovaValue_<short>`.
@@ -23906,7 +23889,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     let c = self.value_aware_subst_to_ref(g, subst)?;
                     args_c.push(self.value_aware_generic_c_type(&c));
                 }
-                let mangled = Self::compute_generic_type_c_name(&base, &args_c);
+                let mangled = self.compute_generic_type_c_name(&base, &args_c);
                 // Outer surface: by-value for a `value` template, else heap ptr.
                 return Some(self.value_aware_generic_c_type(&format!("{}*", mangled)));
             }
@@ -23914,7 +23897,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // All other shapes: defer to the value-blind static resolver, then run
         // a final outer normalization (covers the simple `BoxIter[T]` case the
         // static path mangles heap-side).
-        Self::apply_type_subst_to_ref(ty, subst)
+        self.apply_type_subst_to_ref(ty, subst)
             .map(|c| self.value_aware_generic_c_type(&c))
     }
 
@@ -24145,7 +24128,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             TypeRef::Tuple(elems, _) if !elems.is_empty() => {
                 let mut elem_cs: Vec<String> = Vec::with_capacity(elems.len());
                 for e in elems {
-                    if let Some(c) = Self::apply_type_subst_to_ref(e, subst) {
+                    if let Some(c) = self.apply_type_subst_to_ref(e, subst) {
                         elem_cs.push(c);
                         // Recurse into nested types — tuple of tuples,
                         // Option[(T, U)], Array of tuples, etc.
@@ -24203,7 +24186,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // outer Option/Result wrapper itself.
                 if base == "Option" || base == "Result" { return; }
                 // Only register when the base is a user-defined generic template.
-                if !self.generic_type_templates.contains_key(&base) { return; }
+                if !self.generic_template(&base).is_some() { return; }
                 // Resolve every generic arg under the subst; abort if any unresolved
                 // (avoids emitting `Nova_..._Nova_U_p` placeholder instances —
                 // mirrors register_tuples_in_typeref's abort and drain's guard).
@@ -24220,16 +24203,16 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         None => return,
                     }
                 }
-                let mangled = Self::compute_generic_type_c_name(&base, &args_c);
+                let mangled = self.compute_generic_type_c_name(&base, &args_c);
                 if !self.emitted_generic_type_instances.contains(&mangled) {
                     let mut wl = self.generic_type_worklist.borrow_mut();
                     if !wl.iter().any(|(_, _, m)| m == &mangled) {
-                        wl.push((base.clone(), Self::args_lift(&args_c), mangled.clone()));
+                        wl.push((self.generic_key_str(&base), Self::args_lift(&args_c), mangled.clone()));
                     }
                 }
                 self.generic_type_instance_info.borrow_mut()
                     .entry(mangled)
-                    .or_insert_with(|| (base, Self::args_lift(&args_c)));
+                    .or_insert_with(|| (self.generic_key_str(&base), Self::args_lift(&args_c)));
             }
             TypeRef::Array(inner, _) => {
                 self.register_generic_instances_in_typeref(inner, subst);
@@ -24308,7 +24291,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// _method_stub`). Used to gate inference-based ctor monomorphization to the
     /// stub-only case (types whose erased dispatch works are left byte-identical).
     fn generic_type_has_voidptr_fields(&self, type_name: &str) -> bool {
-        let template = match self.generic_type_templates.get(type_name) {
+        let template = match self.generic_template(type_name) {
             Some(t) => t,
             None => return false,
         };
@@ -24371,7 +24354,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         if !self.generic_type_has_voidptr_fields(base_name) {
             return Ok(None);
         }
-        let template = match self.generic_type_templates.get(base_name).cloned() {
+        let template = match self.generic_template(base_name).cloned() {
             Some(t) => t,
             None => return Ok(None),
         };
@@ -24429,14 +24412,14 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         let type_subst: Vec<(String, String)> = subst_pending.into_iter()
             .map(|(n, c)| (n, c.unwrap()))
             .collect();
-        let mangled = Self::compute_generic_type_c_name(base_name, &type_args_c);
+        let mangled = self.compute_generic_type_c_name(base_name, &type_args_c);
         self.generic_type_instance_info.borrow_mut()
             .entry(mangled.clone())
-            .or_insert_with(|| (base_name.to_string(), Self::args_lift(&type_args_c)));
+            .or_insert_with(|| (self.generic_key_str(&base_name), Self::args_lift(&type_args_c)));
         if !self.emitted_generic_type_instances.contains(&mangled) {
             let mut wl = self.generic_type_worklist.borrow_mut();
             if !wl.iter().any(|(_, _, m)| m == &mangled) {
-                wl.push((base_name.to_string(), Self::args_lift(&type_args_c), mangled.clone()));
+                wl.push((self.generic_key_str(&base_name), Self::args_lift(&type_args_c), mangled.clone()));
             }
         }
         let method_c_name = format!("{}_static_{}", mangled, method);
@@ -24495,7 +24478,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         if !self.generic_type_has_voidptr_fields(base_name) {
             return None;
         }
-        let tmpl = self.generic_type_templates.get(base_name)?;
+        let tmpl = self.generic_template(base_name)?;
         let fn_decl = self.generic_type_methods.get(base_name)?
             .iter()
             .find(|m| m.name == *method
@@ -24539,7 +24522,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         if type_args_c.iter().any(|c| c.is_empty() || c == "void*") {
             return None;
         }
-        let mangled = Self::compute_generic_type_c_name(base_name, &type_args_c);
+        let mangled = self.compute_generic_type_c_name(base_name, &type_args_c);
         // [M-property-testing-rot] (Plan 172.13 батч 3): register the inferred
         // instance's metadata so downstream structural inference
         // (`infer_protocol_structural_binding` Case A) can recover
@@ -24549,12 +24532,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // the emit-side channels.
         self.generic_type_instance_info.borrow_mut()
             .entry(mangled.clone())
-            .or_insert_with(|| (base_name.to_string(), Self::args_lift(&type_args_c)));
+            .or_insert_with(|| (self.generic_key_str(&base_name), Self::args_lift(&type_args_c)));
         let mono_ptr = format!("{}*", mangled);
         // Resolve the declared return type under the substitution. A ctor
         // returning `Self` erases to `Nova_<base>*`; remap that to the mono ptr.
         if let Some(rt) = fn_decl.return_type.as_ref() {
-            if let Some(c_ty) = Self::apply_type_subst_to_ref(rt, &pend) {
+            if let Some(c_ty) = self.apply_type_subst_to_ref(rt, &pend) {
                 if !c_ty.is_empty() && c_ty != "void*" {
                     if c_ty == format!("Nova_{}*", base_name) {
                         return Some(mono_ptr);
@@ -24586,9 +24569,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         use crate::ast::{TypeDeclKind, SumVariantKind};
         // 1. Find parent sum-type by variant name.
         // Plan 62.A.bis Ф.2.2: registry-driven variant resolution.
-        let (parent_type, _) = self.sum_schema_registry.find_variant_compat(variant_name)?;
+        let (parent_type, _) = self.variant_sum_by_name(variant_name)?;
         // 2. Must be a generic template (has type params).
-        let template = self.generic_type_templates.get(&parent_type)?.clone();
+        let template = self.generic_template(&parent_type)?.clone();
         if template.generics.is_empty() { return None; }
         // 3. Must be Sum with the variant present and tuple-shaped.
         let variants = match &template.kind {
@@ -24677,16 +24660,16 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             .map(|(_, opt)| opt.clone())
             .collect::<Option<Vec<String>>>()?;
         // 6. Compute mangled instance name and enqueue for mono emit.
-        let mangled = Self::compute_generic_type_c_name(&parent_type, &type_args_c);
+        let mangled = self.compute_generic_type_c_name(&parent_type, &type_args_c);
         if !self.emitted_generic_type_instances.contains(&mangled) {
             let mut wl = self.generic_type_worklist.borrow_mut();
             if !wl.iter().any(|(_, _, m)| m == &mangled) {
-                wl.push((parent_type.clone(), Self::args_lift(&type_args_c), mangled.clone()));
+                wl.push((self.generic_key_str(&parent_type), Self::args_lift(&type_args_c), mangled.clone()));
             }
         }
         self.generic_type_instance_info.borrow_mut()
             .entry(mangled.clone())
-            .or_insert_with(|| (parent_type.clone(), Self::args_lift(&type_args_c)));
+            .or_insert_with(|| (self.generic_key_str(&parent_type), Self::args_lift(&type_args_c)));
         Some((parent_type, mangled, type_args_c))
     }
 
@@ -24710,7 +24693,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         args: &[crate::ast::CallArg],
     ) -> Option<(String, Vec<String>)> {
         use crate::ast::TypeDeclKind;
-        let template = self.generic_type_templates.get(type_name)?.clone();
+        let template = self.generic_template(type_name)?.clone();
         if template.generics.is_empty() { return None; }
         let fields = match &template.kind {
             TypeDeclKind::NamedTuple(fs) => fs.clone(),
@@ -24736,16 +24719,16 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             .map(|(_, opt)| opt.clone())
             .collect::<Option<Vec<String>>>()?;
         if type_args_c.iter().any(|c| c.is_empty() || c == "void*") { return None; }
-        let mangled = Self::compute_generic_type_c_name(type_name, &type_args_c);
+        let mangled = self.compute_generic_type_c_name(type_name, &type_args_c);
         if !self.emitted_generic_type_instances.contains(&mangled) {
             let mut wl = self.generic_type_worklist.borrow_mut();
             if !wl.iter().any(|(_, _, m)| m == &mangled) {
-                wl.push((type_name.to_string(), Self::args_lift(&type_args_c), mangled.clone()));
+                wl.push((self.generic_key_str(&type_name), Self::args_lift(&type_args_c), mangled.clone()));
             }
         }
         self.generic_type_instance_info.borrow_mut()
             .entry(mangled.clone())
-            .or_insert_with(|| (type_name.to_string(), Self::args_lift(&type_args_c)));
+            .or_insert_with(|| (self.generic_key_str(&type_name), Self::args_lift(&type_args_c)));
         Some((mangled, type_args_c))
     }
 
@@ -25739,7 +25722,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             .get(lookup_key.as_str())
             .cloned();
         if let Some((concrete_base, concrete_args)) = generic_instance {
-            let Some(ctemplate) = self.generic_type_templates.get(&concrete_base) else { return };
+            let Some(ctemplate) = self.generic_template(&concrete_base) else { return };
             if ctemplate.generics.len() != concrete_args.len() {
                 return;
             }
@@ -25796,7 +25779,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // is the ERASED one (its own type-params defaulted, e.g.
         // `@generate() -> []T` registered as returning `NovaArray_nova_int*`),
         // which would silently bind the protocol position to a LIE.
-        if self.generic_types.contains(&concrete_base) {
+        if self.is_generic(&concrete_base) {
             return;
         }
         for pm in &proto_methods {
@@ -26117,7 +26100,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             let instance = self.generic_type_instance_info.borrow()
                 .get(&format!("Nova_{}", recv_instance_rt)).cloned();
             if let Some((base_name, type_args_rt)) = instance {
-                if let Some(tmpl) = self.generic_type_templates.get(&base_name) {
+                if let Some(tmpl) = self.generic_template(&base_name) {
                     for (g, rt) in tmpl.generics.iter().zip(type_args_rt.iter()) {
                         let c = self.arg_c(rt);
                         match subst.iter_mut().find(|(n, _)| n == &g.name) {
@@ -26252,7 +26235,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                     // dropping a valid bind.
                                     let mismatch = fp.iter().zip(mv_param_tys.iter()).any(|(fp_ty, arg_c)| {
                                         !Self::typeref_is_bare_own_generic(fp_ty, &callee.generics)
-                                            && Self::apply_type_subst_to_ref(fp_ty, &subst)
+                                            && self.apply_type_subst_to_ref(fp_ty, &subst)
                                                 .map(|c| !c.is_empty() && c != "void*" && &c != arg_c).unwrap_or(false)
                                     });
                                     if !mismatch {
@@ -26839,7 +26822,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             // the field-type resolver's twin fix) — a nested generic-over-source
             // arg must not be torn at its inner `____`.
             let type_args: Vec<String> = self.debt_mono_type_args_of(struct_name);
-            if let Some(template) = self.generic_type_templates.get(base_name).cloned() {
+            if let Some(template) = self.generic_template(base_name).cloned() {
                 if let crate::ast::TypeDeclKind::Record(fields) = &template.kind {
                     if let Some(field_decl) = fields.iter().find(|f| f.name == field) {
                         if let crate::ast::TypeRef::Array(inner, _) = &field_decl.ty {
@@ -26848,7 +26831,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                 .zip(type_args.iter())
                                 .map(|(g, c)| (g.name.clone(), Some(c.clone())))
                                 .collect();
-                            if let Some(elem_c) = Self::apply_type_subst_to_ref(inner, &subst) {
+                            if let Some(elem_c) = self.apply_type_subst_to_ref(inner, &subst) {
                                 return Some(elem_c);
                             }
                         }
@@ -26971,6 +26954,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     }
 
     fn apply_type_subst_to_ref(
+        &self,
         ty: &crate::ast::TypeRef,
         subst: &[(String, Option<String>)],
     ) -> Option<String> {
@@ -27001,7 +26985,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             crate::ast::TypeRef::Named { path, generics, .. }
                 if path.last().map(|s| s.as_str()) == Some("Option") && generics.len() == 1 =>
             {
-                let inner_c = Self::apply_type_subst_to_ref(&generics[0], subst)?;
+                let inner_c = self.apply_type_subst_to_ref(&generics[0], subst)?;
                 let sanitized = Self::sanitize_for_novaopt(&inner_c);
                 Some(format!("NovaOpt_{}", sanitized))
             }
@@ -27016,8 +27000,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             crate::ast::TypeRef::Named { path, generics, .. }
                 if path.last().map(|s| s.as_str()) == Some("Result") && generics.len() == 2 =>
             {
-                let ok_c = Self::apply_type_subst_to_ref(&generics[0], subst)?;
-                let err_c = Self::apply_type_subst_to_ref(&generics[1], subst)?;
+                let ok_c = self.apply_type_subst_to_ref(&generics[0], subst)?;
+                let err_c = self.apply_type_subst_to_ref(&generics[1], subst)?;
                 let ok_s = Self::sanitize_for_novaopt(&ok_c);
                 let err_s = Self::sanitize_for_novaopt(&err_c);
                 Some(format!("NovaRes_{}_{}*", ok_s, err_s))
@@ -27037,10 +27021,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // mangle to a never-emitted `Nova_Vec____Nova_T_p` (empirically
                 // hit by std/collections/vec_seq), and the sentinel struct is
                 // still unconditionally declared in array.h.
-                let inner_c = Self::apply_type_subst_to_ref(inner, subst)?;
+                let inner_c = self.apply_type_subst_to_ref(inner, subst)?;
                 if Self::is_primitive_array_elem_c(&inner_c) {
                     Some(format!("{}*",
-                        Self::compute_generic_type_c_name("Vec", &[inner_c])))
+                        Self::mangle_generic_type_c_name("Vec", &[inner_c])))
                 } else {
                     Some("NovaArray_nova_int*".to_string())
                 }
@@ -27052,14 +27036,14 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             {
                 let mut resolved = Vec::new();
                 for g in generics {
-                    if let Some(c) = Self::apply_type_subst_to_ref(g, subst) {
+                    if let Some(c) = self.apply_type_subst_to_ref(g, subst) {
                         resolved.push(c);
                     } else {
                         return None;
                     }
                 }
                 let base = path.last().cloned().unwrap_or_default();
-                let mangled = Self::compute_generic_type_c_name(&base, &resolved);
+                let mangled = self.compute_generic_type_c_name(&base, &resolved);
                 Some(format!("{}*", mangled))
             }
             crate::ast::TypeRef::Unit(_) => Some("nova_unit".to_string()),
@@ -27077,7 +27061,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 //
                 let mut elem_cs: Vec<String> = Vec::with_capacity(elems.len());
                 for e in elems {
-                    let c = Self::apply_type_subst_to_ref(e, subst)?;
+                    let c = self.apply_type_subst_to_ref(e, subst)?;
                     elem_cs.push(c);
                 }
                 Some(Self::compute_mono_tuple_c_name(&elem_cs))
@@ -27100,7 +27084,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 if matches!(base, crate::ast::TypeRef::Unit(_)) {
                     return Some("void*".to_string());
                 }
-                let inner_c = Self::apply_type_subst_to_ref(base, subst)?;
+                let inner_c = self.apply_type_subst_to_ref(base, subst)?;
                 Some(format!("{}*", inner_c))
             }
             crate::ast::TypeRef::Mut(inner, _) | crate::ast::TypeRef::Uninit(inner, _) => {
@@ -27109,10 +27093,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     if matches!(p_inner.as_ref(), crate::ast::TypeRef::Unit(_)) {
                         return Some("void*".to_string());
                     }
-                    let inner_c = Self::apply_type_subst_to_ref(p_inner, subst)?;
+                    let inner_c = self.apply_type_subst_to_ref(p_inner, subst)?;
                     Some(format!("{}*", inner_c))
                 } else {
-                    Self::apply_type_subst_to_ref(inner, subst)
+                    self.apply_type_subst_to_ref(inner, subst)
                 }
             }
             _ => None,
@@ -27213,8 +27197,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         method: &str,
         call_id: crate::ast::ExprId,
     ) -> Option<crate::ast::FnDecl> {
-        let same: Vec<&crate::ast::FnDecl> = self.generic_type_methods
-            .get(sum)
+        let same: Vec<&crate::ast::FnDecl> = self.generic_type_methods.get(sum)
             .map(|ms| ms.iter().filter(|m| m.name == method).collect())
             .unwrap_or_default();
         if same.len() > 1 {
@@ -27741,7 +27724,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             let base_opt = self.generic_type_instance_info.borrow()
                 .get(&format!("Nova_{}", recv_type)).map(|(b, _)| b.clone());
             if let Some(base_name) = base_opt {
-                if let Some(template) = self.generic_type_templates.get(&base_name).cloned() {
+                if let Some(template) = self.generic_template(&base_name).cloned() {
                     use crate::ast::TypeDeclKind;
                     if let TypeDeclKind::Record(fields) = &template.kind {
                         for fld in fields {
@@ -28337,7 +28320,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // generic method (например @clone) рекурсивно instantiates
                 // Self type с unresolved K/V — даёт broken C-emit для
                 // bound-method calls (`key->hash()` на Nova_K incomplete type).
-                if let Some(template) = self.generic_type_templates.get(&base_name) {
+                if let Some(template) = self.generic_template(&base_name) {
                     let generic_names: std::collections::HashSet<String> = template.generics.iter()
                         .map(|g| g.name.clone()).collect();
                     // Plan 153.2 Ф.2 (STAGE 2): the NESTED-placeholder skip is
@@ -28364,7 +28347,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 self.generic_type_instance_info.borrow_mut()
                     .entry(mangled.clone())
                     .or_insert_with(|| (base_name.clone(), type_args_c.clone()));
-                let template = match self.generic_type_templates.get(&base_name).cloned() {
+                let template = match self.generic_template(&base_name).cloned() {
                     Some(t) => t,
                     None => continue,
                 };
@@ -31600,7 +31583,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 return None;
             }
         }
-        let tmpl = self.generic_type_templates.get(&base)?;
+        let tmpl = self.generic_template(&base)?;
         let mut subst: Vec<(String, String)> = tmpl.generics.iter()
             .zip(args_c.iter())
             .map(|(g, c)| (g.name.clone(), c.clone()))
@@ -37307,12 +37290,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 if parts.len() == 2 {
                     let type_name_raw = &parts[0];
                     let variant_name = &parts[1];
-                    let schema_key = if let Some(tmpl) = self.generic_type_templates.get(type_name_raw.as_str()) {
+                    let schema_key = if let Some(tmpl) = self.generic_template(type_name_raw.as_str()) {
                         let type_args_c: Vec<String> = tmpl.generics.iter()
                             .filter_map(|g| self.subst_c(&g.name))
                             .collect();
                         if type_args_c.len() == tmpl.generics.len() {
-                            let mangled = Self::compute_generic_type_c_name(type_name_raw, &type_args_c);
+                            let mangled = self.compute_generic_type_c_name(type_name_raw, &type_args_c);
                             Self::debt_strip_nova_prefix(&mangled).to_string()
                         } else {
                             type_name_raw.clone()
@@ -39639,7 +39622,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     if operand_has {
                         (operand_sum, Vec::new())
                     } else {
-                        self.sum_schema_registry.find_variant_compat(&variant_name)
+                        self.variant_sum_by_name(&variant_name)
                             .ok_or_else(|| format!("`is {}` — unknown variant", variant_name))?
                     }
                 };
@@ -41163,7 +41146,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         match &func.kind {
             ExprKind::Ident(name) => {
                 // Plan 62.A.bis Ф.2.2: registry-driven variant resolution.
-                if let Some((type_name, _)) = self.sum_schema_registry.find_variant_compat(name) {
+                if let Some((type_name, _)) = self.variant_sum_by_name(name) {
                     format!("nova_make_{}_{}", type_name, name)
                 } else {
                     self.free_fn_c_name(name)
@@ -44389,7 +44372,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // no `.nv` type decl — never registered in `generic_types`/
                 // `generic_type_templates`/`record_schemas`/`sum_schemas` —
                 // so the Plan-48-Ф.8 generic-static-turbofish dispatch a few
-                // lines below (`self.generic_types.contains(type_name)`)
+                // lines below (`self.is_generic(type_name)`)
                 // silently skips it, and the call fell through the entire
                 // `emit_call` legacy chain into `infer_expr_c_type`'s bare-
                 // Ident fallback trying to type the literal `Channel`
@@ -44696,7 +44679,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // Fix: if obj is TurboFish over a known generic type, resolve the concrete name.
                 if let ExprKind::TurboFish { base, type_args } = &obj.kind {
                     if let ExprKind::Ident(type_name) = &base.kind {
-                        if self.generic_types.contains(type_name) {
+                        if self.is_generic(type_name) {
                             let type_args_c: Vec<String> = type_args.iter()
                                 .filter_map(|tr| {
                                     let c = self.type_ref_to_c(tr).ok()?;
@@ -44747,14 +44730,14 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                 })
                                 .collect();
                             if type_args_c.len() == type_args.len() {
-                                let mangled = Self::compute_generic_type_c_name(type_name, &type_args_c);
+                                let mangled = self.compute_generic_type_c_name(type_name, &type_args_c);
                                 self.generic_type_instance_info.borrow_mut()
                                     .entry(mangled.clone())
-                                    .or_insert_with(|| (type_name.clone(), Self::args_lift(&type_args_c)));
+                                    .or_insert_with(|| (self.generic_key_str(&type_name), Self::args_lift(&type_args_c)));
                                 if !self.emitted_generic_type_instances.contains(&mangled) {
                                     let mut wl = self.generic_type_worklist.borrow_mut();
                                     if !wl.iter().any(|(_, _, m)| m == &mangled) {
-                                        wl.push((type_name.clone(), Self::args_lift(&type_args_c), mangled.clone()));
+                                        wl.push((self.generic_key_str(&type_name), Self::args_lift(&type_args_c), mangled.clone()));
                                     }
                                 }
                                 // Теперь dispatch идёт через generic instance path (9359)
@@ -44778,8 +44761,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                     // std/collections/vec`, `vec_of_empty_panic`).
                                     // Disambiguate by arity, then by param C-type, using
                                     // the checker's resolved_callees span when available.
-                                    let same_name: Vec<crate::ast::FnDecl> = self.generic_type_methods
-                                        .get(&base_name)
+                                    let same_name: Vec<crate::ast::FnDecl> = self.generic_type_methods.get(&base_name)
                                         .map(|ms| ms.iter().filter(|m| m.name == *method).cloned().collect())
                                         .unwrap_or_default();
                                     let (method_decl, overload_index): (Option<crate::ast::FnDecl>, usize) =
@@ -44811,7 +44793,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                             }
                                         };
                                     if let Some(fn_decl) = method_decl {
-                                        let tmpl_opt = self.generic_type_templates.get(&base_name).cloned();
+                                        let tmpl_opt = self.generic_template(&base_name).cloned();
                                         if let Some(tmpl) = tmpl_opt {
                                             // A1‴: registry args carry `ResolvedType` — lower to C-name.
                                             let type_subst: Vec<(String, String)> = tmpl.generics.iter()
@@ -46591,7 +46573,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                 // Generic receiver (Stack[T], etc.): args боксируются
                                 // в void*. Без этого вызов методов на generic типе
                                 // даёт type-mismatch в C (param void*, arg int/str).
-                                let is_generic_recv = self.generic_types.contains(&rt);
+                                let is_generic_recv = self.is_generic(&rt);
                                 let mut arg_strs = Vec::new();
                                 let mut arg_types = Vec::new();
                                 for a in args {
@@ -46833,8 +46815,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         // erased-base `existing_count`) so the mono name gets the matching
                         // `__<paramtype>` suffix below. STRICT no-op (index 0, first
                         // candidate) when <=1 candidate — the overwhelming common case.
-                        let same_name: Vec<crate::ast::FnDecl> = self.generic_type_methods
-                            .get(&base_name)
+                        let same_name: Vec<crate::ast::FnDecl> = self.generic_type_methods.get(&base_name)
                             .map(|ms| ms.iter().filter(|m| m.name == method_stripped).cloned().collect())
                             .unwrap_or_default();
                         let (method_decl, overload_index): (Option<crate::ast::FnDecl>, usize) =
@@ -46918,7 +46899,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                     ));
                                 }
                             }
-                            let tmpl_opt = self.generic_type_templates.get(&base_name).cloned();
+                            let tmpl_opt = self.generic_template(&base_name).cloned();
                             if let Some(tmpl) = tmpl_opt {
                                 // A1‴: registry args carry `ResolvedType` — lower to C-name.
                                 let mut type_subst: Vec<(String, String)> = tmpl.generics.iter()
@@ -47767,7 +47748,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     // Note: Plan 103.5 deprecation warning for Once.run/done is emitted
                     // at the external_registry dispatch site (path #1 above) — Once methods
                     // route through there before reaching this method_receivers branch.
-                    let is_generic_type = self.generic_types.contains(&type_name);
+                    let is_generic_type = self.is_generic(&type_name);
                     // Plan 154.1 Ф.1 / D269: instance-call counterpart of the static
                     // guard below. If the receiver is a PRIMITIVE C-type but the
                     // single-key `method_receivers` fallback resolved `method` to a
@@ -48966,8 +48947,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     let parts0 = recv_seg.as_str();
                     let is_known_type = self.record_schemas.contains_key(parts0)
                         || self.sum_schemas.contains_key(parts0)
-                        || self.generic_type_templates.contains_key(parts0)
-                        || self.generic_types.contains(parts0);
+                        || self.generic_template(parts0).is_some()
+                        || self.is_generic(parts0);
                     if is_known_type {
                         // [M-176-generic-wrapper-mono-inference] `Wrap.new(x)` /
                         // `BufWriter.new(w)` without explicit `[T]` — infer the
@@ -49213,8 +49194,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // void* boxing so the arg type matches the mono signature.
         let is_generic_call = if let ExprKind::Ident(name) = &func.kind {
             // Plan 62.A.bis Ф.2.2: registry-driven variant resolution.
-            if let Some((type_name, _)) = self.sum_schema_registry.find_variant_compat(name) {
-                self.generic_types.contains(&type_name)
+            if let Some((type_name, _)) = self.variant_sum_by_name(name) {
+                self.is_generic(&type_name)
                     && self.try_infer_variant_mono_args(name, args, Some(call_id)).is_none()
             } else { false }
         } else { false };
@@ -50425,7 +50406,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         let fn_decl = self.generic_type_methods.get(&base_name)
             .and_then(|ms| ms.iter().find(|m| m.name == method_name))
             .cloned()?;
-        let tmpl = self.generic_type_templates.get(&base_name).cloned()?;
+        let tmpl = self.generic_template(&base_name).cloned()?;
         if tmpl.generics.len() != type_args_rt.len() {
             return None;
         }
@@ -50653,8 +50634,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                             if let Some(super::sum_schema_registry::MethodRouting::DeclaredBody {
                                 has_nova_body: true,
                             }) = routing {
-                                let fn_decl = self.generic_type_methods
-                                    .get("Option")
+                                let fn_decl = self.generic_type_methods.get("Option")
                                     .and_then(|ms| ms.iter().find(|m| m.name == method_name))
                                     .cloned();
                                 if let Some(fn_decl) = fn_decl {
@@ -50683,8 +50663,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                             if let Some(super::sum_schema_registry::MethodRouting::DeclaredBody {
                                 has_nova_body: true,
                             }) = routing {
-                                let fn_decl = self.generic_type_methods
-                                    .get("Result")
+                                let fn_decl = self.generic_type_methods.get("Result")
                                     .and_then(|ms| ms.iter().find(|m| m.name == method_name))
                                     .cloned();
                                 if let Some(fn_decl) = fn_decl {
@@ -51896,7 +51875,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     let instance_opt = info.get(&format!("Nova_{}", iter_struct)).cloned();
                     drop(info);
                     if let Some((base_name, type_args_c)) = instance_opt {
-                        let tmpl_opt = self.generic_type_templates.get(&base_name).cloned();
+                        let tmpl_opt = self.generic_template(&base_name).cloned();
                         let method_opt = self.generic_type_methods.get(&base_name)
                             .and_then(|ms| ms.iter().find(|m| m.name == "next"))
                             .cloned();
@@ -51923,7 +51902,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                 self.register_tuples_in_typeref(rt, &subst_opt);
                             }
                             let raw = method_decl.return_type.as_ref()
-                                .and_then(|rt| Self::apply_type_subst_to_ref(rt, &subst_opt));
+                                .and_then(|rt| self.apply_type_subst_to_ref(rt, &subst_opt));
                             // Plan 59: register NovaOpt typedef для mono'd tuple
                             // payload (e.g. NovaOpt__NovaTuple____nova_str__nova_int).
                             if let (Some(ref opt_ty), Some(rt)) = (raw.as_ref(), method_decl.return_type.as_ref()) {
@@ -51932,7 +51911,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                     if let crate::ast::TypeRef::Named { path, generics, .. } = rt {
                                         if path.last().map(|s| s.as_str()) == Some("Option")
                                             && generics.len() == 1 {
-                                            if let Some(real_c) = Self::apply_type_subst_to_ref(&generics[0], &subst_opt) {
+                                            if let Some(real_c) = self.apply_type_subst_to_ref(&generics[0], &subst_opt) {
                                                 self.register_novaopt_decl(&sanitized, &real_c);
                                             }
                                         }
@@ -51997,7 +51976,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                 .and_then(|ms| ms.iter().find(|m| m.name == "next"))
                                 .cloned();
                             if let Some(next_decl) = next_method {
-                                if let Some(template) = self.generic_type_templates.get(&iter_struct_base).cloned() {
+                                if let Some(template) = self.generic_template(&iter_struct_base).cloned() {
                                     // A1‴: registry args carry `ResolvedType` — lower to C-name.
                                     let subst: Vec<(String, Option<String>)> = template.generics.iter()
                                         .zip(type_args_c.iter())
@@ -52013,7 +51992,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                             {
                                                 if let crate::ast::TypeRef::Tuple(tuple_elems, _) = &generics[0] {
                                                     let elem_cs: Vec<String> = tuple_elems.iter()
-                                                        .map(|e| Self::apply_type_subst_to_ref(e, &subst)
+                                                        .map(|e| self.apply_type_subst_to_ref(e, &subst)
                                                             .unwrap_or_else(|| "nova_int".into()))
                                                         .collect();
                                                     Some(elem_cs)
@@ -53571,7 +53550,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             // #1545/#1533: a record literal builds a RECORD -- a generic template of
             // another kind with this bare name (the prelude's sum `Outcome[T]`) is not it.
             let struct_name = if self.generic_template_for(&struct_name, type_by_role::TypeRole::RecordLiteral) {
-                if let Some(template) = self.generic_type_templates.get(&struct_name).cloned() {
+                if let Some(template) = self.generic_template(&struct_name).cloned() {
                     use crate::ast::TypeDeclKind;
                     let mut type_args_c: Vec<String> = template.generics.iter()
                         .map(|_| "nova_int".to_string())
@@ -53616,13 +53595,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                             }
                         }
                     }
-                    let mangled = Self::compute_generic_type_c_name(&struct_name, &type_args_c);
+                    let mangled = self.compute_generic_type_c_name(&struct_name, &type_args_c);
                     let concrete = Self::debt_strip_nova_prefix(&mangled).to_string();
                     // Queue instance if not yet in worklist / emitted
                     if !self.emitted_generic_type_instances.contains(&mangled) {
                         let mut wl = self.generic_type_worklist.borrow_mut();
                         if !wl.iter().any(|(_, _, m)| m == &mangled) {
-                            wl.push((struct_name.clone(), Self::args_lift(&type_args_c), mangled));
+                            wl.push((self.generic_key_str(&struct_name), Self::args_lift(&type_args_c), mangled));
                         }
                     }
                     // Drain so record_schemas is populated before we proceed
@@ -53712,13 +53691,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // Emit as sum-type record variant constructor: nova_make_T_Variant(field_vals...)
                 // D109: In monomorphized context, sum_type_name may be the erased base type
                 // (e.g. "Slot"). Compute concrete monomorphized name if generic params available.
-                let (concrete_sum_c, ctor_prefix) = if self.generic_types.contains(&sum_type_name) {
-                    if let Some(tmpl) = self.generic_type_templates.get(&sum_type_name).cloned() {
+                let (concrete_sum_c, ctor_prefix) = if self.is_generic(&sum_type_name) {
+                    if let Some(tmpl) = self.generic_template(&sum_type_name).cloned() {
                         let type_args_c: Vec<String> = tmpl.generics.iter()
                             .filter_map(|g| self.subst_c(&g.name))
                             .collect();
                         if type_args_c.len() == tmpl.generics.len() {
-                            let mangled = Self::compute_generic_type_c_name(&sum_type_name, &type_args_c);
+                            let mangled = self.compute_generic_type_c_name(&sum_type_name, &type_args_c);
                             // mangled = "Nova_Slot____nova_str__nova_int" (includes Nova_ prefix)
                             (mangled.clone(), mangled)
                         } else {
@@ -54350,7 +54329,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // Closure-element arrays (`[|x| ...]`) and `[]Protocol` boxes still go
         // through the legacy path (closure-array is followup
         // [M-138.1-closure-array]; protocol-box handled above).
-        if self.generic_type_templates.contains_key("Vec") {
+        if self.generic_template("Vec").is_some() {
             let any_closure = elems.iter().any(|e| {
                 if let ArrayElem::Item(expr) = e {
                     matches!(expr.kind,
@@ -54607,7 +54586,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// name, push-method C fn name)`.
     fn vec_mono_ctor_push(&mut self, elem_c: &str) -> Result<(String, String, String), String> {
         let type_args_c = vec![elem_c.to_string()];
-        let mangled = Self::compute_generic_type_c_name("Vec", &type_args_c);
+        let mangled = self.compute_generic_type_c_name("Vec", &type_args_c);
         if !self.emitted_generic_type_instances.contains(&mangled) {
             let mut wl = self.generic_type_worklist.borrow_mut();
             if !wl.iter().any(|(_, _, m)| m == &mangled) {
@@ -54621,7 +54600,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
 
         let rt_trimmed = Self::debt_strip_nova_prefix(&mangled).to_string();
         let type_subst: Vec<(String, String)> = {
-            let tmpl = self.generic_type_templates.get("Vec");
+            let tmpl = self.generic_template("Vec");
             match tmpl.and_then(|t| t.generics.first()) {
                 Some(g) => vec![(g.name.clone(), elem_c.to_string())],
                 None => return Err(
@@ -54757,7 +54736,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         //    the type instance (struct + methods) on the worklist — exactly the
         //    path `type_ref_to_c(TypeRef::Array)` uses.
         let type_args_c = vec![elem_c.clone()];
-        let mangled = Self::compute_generic_type_c_name("Vec", &type_args_c);
+        let mangled = self.compute_generic_type_c_name("Vec", &type_args_c);
         if !self.emitted_generic_type_instances.contains(&mangled) {
             let mut wl = self.generic_type_worklist.borrow_mut();
             if !wl.iter().any(|(_, _, m)| m == &mangled) {
@@ -54775,7 +54754,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         //    `Vec[T].method()` dispatch uses (register_mono_method_instance).
         let rt_trimmed = Self::debt_strip_nova_prefix(&mangled).to_string();
         let type_subst: Vec<(String, String)> = {
-            let tmpl = self.generic_type_templates.get("Vec");
+            let tmpl = self.generic_template("Vec");
             match tmpl.and_then(|t| t.generics.first()) {
                 Some(g) => vec![(g.name.clone(), elem_c.clone())],
                 None => return Ok(None), // Vec template has no generic param — bail.
@@ -54883,7 +54862,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             // A1‴: registry arg is `ResolvedType` — lower to C-name.
             .get(mangled).map(|(_, a)| a.first().map(|rt| self.arg_c(rt))).flatten()
             .or_else(|| mangled.strip_prefix("Nova_Vec____").map(|s| s.to_string()))?;
-        let tmpl_gen = self.generic_type_templates.get("Vec")
+        let tmpl_gen = self.generic_template("Vec")
             .and_then(|t| t.generics.first().map(|g| g.name.clone()))?;
         let type_subst = vec![(tmpl_gen, elem_c)];
         let rt_trimmed = Self::debt_strip_nova_prefix(mangled).to_string();
@@ -54924,7 +54903,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         } else {
             return; // multi-arg (HashMap): instance info required (suffix split ambiguous).
         };
-        let tmpl_gens: Vec<String> = match self.generic_type_templates.get(&base) {
+        let tmpl_gens: Vec<String> = match self.generic_template(&base) {
             Some(t) => t.generics.iter().map(|g| g.name.clone()).collect(),
             None => return,
         };
@@ -55220,6 +55199,16 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         .lookup_sum_schema(&scr_registry_key)
                         .map(|e| e.variants.iter().any(|v| v.variant_name == variant_name))
                         .unwrap_or(false);
+                    // No.1030: a template registered under an identity key
+                    // (`td.name != key`) has no bare-schema fallback -- its
+                    // erased form is keyed too -- so the TEMPLATE vouches for
+                    // the variant, independent of whether the instance's
+                    // struct has been emitted yet.
+                    let keyed_scr_has_variant = self
+                        .generic_template(&scr_registry_key)
+                        .is_some_and(|td| td.name != scr_registry_key);
+                    let scr_has_variant = scr_has_variant
+                        || (scr_is_mono && keyed_scr_has_variant && !kill_567);
                     // Тег mono-суммы несёт префикс `Nova_`, который `scr_sum` срезал.
                     let scr_tag_base = if scr_is_mono {
                         scr_ty.trim_end_matches('*').trim().to_string()
@@ -55233,7 +55222,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         // Plan 62.A.bis Ф.2.1: registry-driven lookup. Fallback when
                         // the scrutinee type is unknown / not a sum declaring this
                         // variant (e.g. Option/Result inference paths).
-                        self.sum_schema_registry.find_variant_compat(&variant_name)
+                        self.variant_sum_by_name(&variant_name)
                             .map(|(t, _)| t)
                             .unwrap_or(scr_sum)
                     }
@@ -55441,8 +55430,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     && match &owner_sum_base {
                         Some(base) => self.sum_schemas.contains_key(base)
                             || self.sum_schema_registry.lookup_sum_schema(base).is_some(),
-                        None => self.sum_schema_registry
-                            .find_variant_compat(&variant_name).is_some(),
+                        None => self.variant_sum_by_name(&variant_name).is_some(),
                     };
                 if is_plain_record {
                     // Plain record match: always succeeds; check literal fields
@@ -55578,14 +55566,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                             .map(|_| sum)
                                     })
                                     .or_else(|| {
-                                        self.sum_schema_registry
-                                            .find_variant_compat(&type_name_from_path)
+                                        self.variant_sum_by_name(&type_name_from_path)
                                             .map(|(s, _)| s)
                                     })
                                 };
                                 recovered.unwrap_or_else(|| {
-                                    self.sum_schema_registry
-                                        .find_variant_compat(&type_name_from_path)
+                                    self.variant_sum_by_name(&type_name_from_path)
                                         .unwrap()
                                         .0
                                 })
@@ -55669,7 +55655,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                 checker_sum.clone()
                             } else {
                                 // Plan 62.A.bis Ф.2.3: registry-driven variant resolution.
-                                self.sum_schema_registry.find_variant_compat(&variant_name)
+                                self.variant_sum_by_name(&variant_name)
                                     .map(|(t, _)| t)
                                     .unwrap_or_default()
                             }
@@ -56183,7 +56169,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         sum_type_name_from_scr
                     } else {
                         // Plan 62.A.bis Ф.2.3: registry-driven variant resolution.
-                        self.sum_schema_registry.find_variant_compat(&variant_name)
+                        self.variant_sum_by_name(&variant_name)
                             .map(|(t, _)| t)
                             .unwrap_or_else(|| {
                                 Self::debt_strip_nova_prefix(&scr_ty)
@@ -57749,7 +57735,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // Plan 196.5 §W1-i.B (flip+retire, B11c): existence-gate only now —
         // `resolve_instance_call_subst` below re-derives the carrier subst
         // structurally, it no longer reads `template.generics` directly.
-        let _template = self.generic_type_templates.get(base_name)?.clone();
+        let _template = self.generic_template(base_name)?.clone();
         let methods = self.generic_type_methods.get(base_name)?.clone();
         // [M-138.2-generic-method-overload-mono] Overload-aware return-type inference:
         // pick the same-name candidate whose arity matches the call (the 1-arg
@@ -57802,7 +57788,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // Если return type совпадает с самим типом (Self), используем mono тип
         if ret_c == format!("Nova_{}*", base_name) {
             // Возвращается Self → нужен конкретный mono тип.
-            let mangled = Self::compute_generic_type_c_name(base_name, &type_args);
+            let mangled = self.compute_generic_type_c_name(base_name, &type_args);
             // Plan 153.2 Ф.1 (STAGE 1): if the receiver type itself is a `value`
             // generic record (a `Self`-returning adapter on a value-record), the
             // Self mono is by-value `NovaValue_<short>`, not the heap `Nova_*`.
@@ -58443,7 +58429,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             };
             // Bind each closure param name → C type from substituted declared param type.
             for (pname, ptype_ref) in clos_param_names.iter().zip(fp.iter()) {
-                if let Some(c_ty) = Self::apply_type_subst_to_ref(ptype_ref, &subst_slots) {
+                if let Some(c_ty) = self.apply_type_subst_to_ref(ptype_ref, &subst_slots) {
                     if !c_ty.is_empty() && c_ty != "void*" {
                         self.closure_param_type_overrides.borrow_mut()
                             .insert(pname.clone(), c_ty);
@@ -58506,7 +58492,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             // via `current_type_subst`), silently dropping a valid bind.
             let mismatch = fp.iter().zip(mv_param_tys.iter()).any(|(fp_ty, arg_c)| {
                 !Self::typeref_is_bare_own_generic(fp_ty, &fn_decl.generics)
-                    && Self::apply_type_subst_to_ref(fp_ty, &subst_slots)
+                    && self.apply_type_subst_to_ref(fp_ty, &subst_slots)
                         .map(|c| !c.is_empty() && c != "void*" && &c != arg_c).unwrap_or(false)
             });
             if mismatch { continue; }
@@ -58520,7 +58506,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         }
         // Резолв return-type через apply_type_subst_to_ref.
         // Слоты: только resolved (Some).
-        Self::apply_type_subst_to_ref(ret_ty_ref, &subst_slots)
+        self.apply_type_subst_to_ref(ret_ty_ref, &subst_slots)
     }
 
     /// Plan 99.1 Ф.2: рекурсивно обойти TypeRef и зарегистрировать
@@ -59321,7 +59307,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             // generic template / builtin container (erased `Nova_Vec*`/`Nova_HashMap*`):
             // their eq is mono'd per element, not a single-dispatcher structural compare —
             // out of scope (emit_field_eq would call a conflicting generic `_method_equal`).
-            if self.generic_types.contains(inner) { return false; }
+            if self.is_generic(inner) { return false; }
             // Heap user SUM → structural via `sum_schemas` recursion (inline tag/payload
             // compare; a sum holding a record field recurses into the record below).
             if self.sum_schemas.contains_key(inner) { return true; }
@@ -59652,7 +59638,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         let bare = stem.strip_prefix("Nova_").unwrap_or(stem);
         if self.sum_schemas.contains_key(bare)
             || self.record_schemas.contains_key(bare)
-            || self.generic_types.contains(bare)
+            || self.is_generic(bare)
         {
             return Some(format!("{}*", stem));
         }
@@ -61217,7 +61203,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // self-referential `[]Self` element would otherwise be misread as a
                 // generic-param stub and erased to `nova_int`.
                 && !self.being_defined_sum_types.contains(name)
-                && !self.generic_types.contains(name)
+                && !self.is_generic(name)
                 // Plan 100.5 (D163): opaque FFI consume types are concrete —
                 // `Nova_File*` must NOT be treated as a generic stub.
                 && !self.opaque_ffi_types.contains(name)
@@ -61352,7 +61338,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     && tok != "Value"
                     && !self.record_schemas.contains_key(tok)
                     && !self.sum_schemas.contains_key(tok)
-                    && !self.generic_types.contains(tok)
+                    && !self.is_generic(tok)
                     && !self.opaque_ffi_types.contains(tok)
                     && !self.is_concrete_primitive_token(tok)
                     && !self.effect_schemas.contains_key(tok) // [реестр №39] effect types are concrete, not placeholders
@@ -61487,8 +61473,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // Generic type: resolve the field's `fn(P..)->R` from the template and
         // substitute the active type params — the `record_field_fn_sigs` entry
         // (if any) carries void*-erased types, useless for the call cast.
-        if self.generic_types.contains(&base_name) {
-            if let Some(template) = self.generic_type_templates.get(&base_name) {
+        if self.is_generic(&base_name) {
+            if let Some(template) = self.generic_template(&base_name) {
                 if let crate::ast::TypeDeclKind::Record(fields) = &template.kind {
                     if let Some(fdecl) = fields.iter().find(|f| f.name == field) {
                         if let crate::ast::TypeRef::Func {
@@ -61502,12 +61488,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                 .collect();
                             let mut ptys = Vec::with_capacity(params.len());
                             for p in params {
-                                let c = Self::apply_type_subst_to_ref(p, &subst)
+                                let c = self.apply_type_subst_to_ref(p, &subst)
                                     .or_else(|| self.type_ref_to_c(p).ok())?;
                                 ptys.push(c);
                             }
                             let ret = match return_type {
-                                Some(rt) => Self::apply_type_subst_to_ref(rt, &subst)
+                                Some(rt) => self.apply_type_subst_to_ref(rt, &subst)
                                     .or_else(|| self.type_ref_to_c(rt).ok())?,
                                 None => "nova_unit".to_string(),
                             };
@@ -61585,7 +61571,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 .sum_schemas
                 .get(self.ref_type_base(head, &[]).as_str())
                 .map_or(false, |v| v.contains_key(variant.as_str()))
-            || self.generic_type_templates.get(head.as_str()).map_or(false, |td| {
+            || self.generic_template(head.as_str()).map_or(false, |td| {
                 matches!(&td.kind, crate::ast::TypeDeclKind::Sum(vars)
                     if vars.iter().any(|sv| &sv.name == variant))
             });
@@ -61765,7 +61751,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     if let ExprKind::Member { obj, name: method_name } = &func.kind {
                         if let ExprKind::TurboFish { base, type_args } = &obj.kind {
                             if let ExprKind::Ident(type_name) = &base.kind {
-                                if self.generic_types.contains(type_name.as_str()) {
+                                if self.is_generic(type_name.as_str()) {
                                     self.icr_trace("B01_turbofish_member_generic_type");
                                     let type_args_c: Vec<String> = type_args.iter()
                                         .map(|tr| {
@@ -61796,7 +61782,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                             ))
                                         })
                                         .collect();
-                                    let mangled = Self::compute_generic_type_c_name(type_name, &type_args_c);
+                                    let mangled = self.compute_generic_type_c_name(type_name, &type_args_c);
                                     let concrete_type = format!("{}*", mangled);
                                     // [M-154.1-chained-vec-f32-method-misdispatch] gap C
                                     // (registration timing): mirror the emit-side static-call
@@ -61817,15 +61803,15 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                     if type_args_c.iter().all(|c| !c.is_empty() && c != "void*") {
                                         self.generic_type_instance_info.borrow_mut()
                                             .entry(mangled.clone())
-                                            .or_insert_with(|| (type_name.clone(), Self::args_lift(&type_args_c)));
+                                            .or_insert_with(|| (self.generic_key_str(&type_name), Self::args_lift(&type_args_c)));
                                         if !self.emitted_generic_type_instances.contains(&mangled) {
                                             let mut wl = self.generic_type_worklist.borrow_mut();
                                             if !wl.iter().any(|(_, _, m)| m == &mangled) {
-                                                wl.push((type_name.clone(), Self::args_lift(&type_args_c), mangled.clone()));
+                                                wl.push((self.generic_key_str(&type_name), Self::args_lift(&type_args_c), mangled.clone()));
                                             }
                                         }
                                     }
-                                    if let Some(tmpl) = self.generic_type_templates.get(type_name) {
+                                    if let Some(tmpl) = self.generic_template(type_name) {
                                         let type_subst: Vec<(String, Option<String>)> = tmpl.generics.iter()
                                             .zip(type_args_c.iter())
                                             .map(|(g, c)| (g.name.clone(), Some(c.clone())))
@@ -61836,7 +61822,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                         let method_ret_opt = self.generic_type_methods.get(type_name)
                                             .and_then(|ms| ms.iter().find(|m| m.name == *method_name))
                                             .and_then(|fd| fd.return_type.as_ref()
-                                                .and_then(|rt| Self::apply_type_subst_to_ref(rt, &type_subst)))
+                                                .and_then(|rt| self.apply_type_subst_to_ref(rt, &type_subst)))
                                             .or_else(|| {
                                                 if type_name != "Vec" { return None; }
                                                 let fd = self.mono_method_decls.get(
@@ -61851,7 +61837,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                                         if i == 0 { type_args_c.first().cloned() } else { None }))
                                                     .collect();
                                                 let rt = fd.return_type.as_ref()?;
-                                                Self::apply_type_subst_to_ref(rt, &arr_subst)
+                                                self.apply_type_subst_to_ref(rt, &arr_subst)
                                                     .or_else(|| self.type_ref_to_c(rt).ok())
                                             });
                                         if let Some(method_ret) = method_ret_opt {
@@ -62092,7 +62078,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                             .resolve_instance_call_subst(expr.id, &fn_decl, &rt, args, &turbofish_args)
                                             .unwrap_or_default();
                                         if let Some(ret_ty) = &fn_decl.return_type {
-                                            if let Some(c_ty) = Self::apply_type_subst_to_ref(
+                                            if let Some(c_ty) = self.apply_type_subst_to_ref(
                                                 ret_ty, &subst_pending,
                                             ) {
                                                 if !c_ty.is_empty() && c_ty != "void*" {
@@ -62137,7 +62123,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                                 // + registers the value-record Result/Option mono.
                                                 let c_ty_opt = self.resolve_result_option_ret(ret_ty, &subst_opt)
                                                     .or_else(|| self.value_aware_subst_to_ref(ret_ty, &subst_opt))
-                                                    .or_else(|| Self::apply_type_subst_to_ref(ret_ty, &subst_opt));
+                                                    .or_else(|| self.apply_type_subst_to_ref(ret_ty, &subst_opt));
                                                 if let Some(c_ty) = c_ty_opt {
                                                     if !c_ty.is_empty() && c_ty != "void*" {
                                                         return c_ty;
@@ -62221,7 +62207,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                     self.icr_trace("B07_generic_type_instance_method");
                                     // A1‴: registry args carry `ResolvedType` — lower once to C-names for this block.
                                     let type_args_c: Vec<String> = type_args_rt.iter().map(|c| self.arg_c(c)).collect();
-                                    if self.generic_type_templates.contains_key(&base_name) {
+                                    if self.generic_template(&base_name).is_some() {
                                         // [M-138.2-overload-chain-return-infer] overload-aware:
                                         // pick the same-name candidate matching the call arity
                                         // (the 1-arg `@cap(n)` setter -> `@`/Self -> mono receiver,
@@ -62262,7 +62248,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                                         // apply_type_subst_to_ref can't resolve Self (not a type param).
                                                         if let crate::ast::TypeRef::Named { path, generics, .. } = ret_ty {
                                                             if generics.is_empty() && path.last().map(|s| s.as_str()) == Some("Self") {
-                                                                let mangled = Self::compute_generic_type_c_name(&base_name, &type_args_c);
+                                                                let mangled = self.compute_generic_type_c_name(&base_name, &type_args_c);
                                                                 return Some(self.value_aware_generic_c_type(&format!("{}*", mangled)));
                                                             }
                                                         }
@@ -64770,8 +64756,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             if !self.var_types.contains_key(name)
                 && !self.closure_param_type_overrides.borrow().contains_key(name)
                 && !self.pattern_binding_overrides.borrow().contains_key(name)
-                && (self.generic_types.contains(name.as_str())
-                    || self.generic_type_templates.contains_key(name.as_str())
+                && (self.is_generic(name.as_str())
+                    || self.generic_template(name.as_str()).is_some()
                     || self.record_schemas.contains_key(name.as_str())
                     || self.sum_schemas.contains_key(name.as_str()))
             {
@@ -64963,14 +64949,14 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     }
                     // Check if this is a sum-type record variant.
                     // Plan 62.A.bis Ф.2.2: registry-driven sum variant lookup.
-                    if let Some((sum_type_name, _)) = self.sum_schema_registry.find_variant_compat(&struct_name) {
+                    if let Some((sum_type_name, _)) = self.variant_sum_by_name(&struct_name) {
                         self.a4_sum_c_type(&sum_type_name)
                     } else if self.generic_template_for(&struct_name, type_by_role::TypeRole::RecordLiteral) {
                         // #1545: by kind -- a generic SUM of this bare name is not a record literal's type.
                         // Generic type: compute concrete mono name from field values.
                         // Check BEFORE record_schemas because record_schemas has the erased form
                         // (with void* fields) for generic types — we want the concrete mono form.
-                        if let Some(template) = self.generic_type_templates.get(&struct_name) {
+                        if let Some(template) = self.generic_template(&struct_name) {
                             use crate::ast::TypeDeclKind;
                             let mut type_args_c: Vec<String> = template.generics.iter()
                                 .map(|_| "nova_int".to_string())
@@ -64993,7 +64979,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                     }
                                 }
                             }
-                            let mangled = Self::compute_generic_type_c_name(&struct_name, &type_args_c);
+                            let mangled = self.compute_generic_type_c_name(&struct_name, &type_args_c);
                             // Plan 153.2 Ф.1 (STAGE 1): a `value` generic record
                             // literal has the by-value C-type `NovaValue_<short>`
                             // (no `*`), matching what `type_ref_to_c` returns and
@@ -65077,7 +65063,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             }
             // Check if it's a unit variant (e.g. None, Err, Ok used as value).
             // Plan 62.A.bis Ф.2.2: registry-driven variant resolution.
-            if let Some((type_name, fields)) = self.sum_schema_registry.find_variant_compat(name) {
+            if let Some((type_name, fields)) = self.variant_sum_by_name(name) {
                 if fields.is_empty() {
                     if type_name == "Option" || type_name == "NovaOpt_nova_int" {
                         // Plan 14 Ф.1: None infer'ится по контексту
@@ -65104,8 +65090,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             // Generic type or record type used as a TurboFish base (e.g. `Vec` in
             // `Vec[int].new()`). The Ident itself represents the type constructor;
             // return `Nova_{name}*` as the erased heap-pointer C type.
-            if self.generic_types.contains(name.as_str())
-                || self.generic_type_templates.contains_key(name.as_str())
+            if self.is_generic(name.as_str())
+                || self.generic_template(name.as_str()).is_some()
                 || self.record_schemas.contains_key(name.as_str())
                 || self.sum_schemas.contains_key(name.as_str())
             {
@@ -65326,14 +65312,14 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         // correctly instead of tearing `Nova_VecIter____nova_int_p`
                         // into separate fragments at the inner `____`.
                         let type_args: Vec<String> = self.debt_mono_type_args_of(&struct_name);
-                        if let Some(template) = self.generic_type_templates.get(base_name).cloned() {
+                        if let Some(template) = self.generic_template(base_name).cloned() {
                             if let crate::ast::TypeDeclKind::Record(fields) = &template.kind {
                                 if let Some(field_decl) = fields.iter().find(|f| f.name == *name) {
                                     let subst: Vec<(String, Option<String>)> = template.generics.iter()
                                         .zip(type_args.iter())
                                         .map(|(g, c)| (g.name.clone(), Some(c.clone())))
                                         .collect();
-                                    if let Some(c_ty) = Self::apply_type_subst_to_ref(&field_decl.ty, &subst) {
+                                    if let Some(c_ty) = self.apply_type_subst_to_ref(&field_decl.ty, &subst) {
                                         return c_ty;
                                     }
                                 }
@@ -65547,9 +65533,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         if let ExprKind::Ident(n6i) = &expr.kind {
             if n6i == "None"
                 && !self.var_types.contains_key(n6i)
-                && self
-                    .sum_schema_registry
-                    .find_variant_compat(n6i)
+                && self.variant_sum_by_name(n6i)
                     .map_or(false, |(tn, fs)| fs.is_empty()
                         && (tn == "Option" || tn == "NovaOpt_nova_int"))
             {
@@ -65604,8 +65588,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // по recv_tn — D289-механика). Гейт: name = известный ТИП (реестры 6c),
         // obj — чистая ident-цепочка namespace'а (root lowercase, не локал).
         if let ExprKind::Member { obj, name } = &expr.kind {
-            if self.generic_types.contains(name.as_str())
-                || self.generic_type_templates.contains_key(name.as_str())
+            if self.is_generic(name.as_str())
+                || self.generic_template(name.as_str()).is_some()
                 || self.record_schemas.contains_key(name.as_str())
                 || self.sum_schemas.contains_key(name.as_str())
             {
@@ -66183,7 +66167,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     }
                     // Check if it's a unit variant (e.g. None, Err, Ok used as value).
                     // Plan 62.A.bis Ф.2.2: registry-driven variant resolution.
-                    if let Some((type_name, fields)) = self.sum_schema_registry.find_variant_compat(name) {
+                    if let Some((type_name, fields)) = self.variant_sum_by_name(name) {
                         if fields.is_empty() {
                             if type_name == "Option" || type_name == "NovaOpt_nova_int" {
                                 // Plan 14 Ф.1: None infer'ится по контексту
@@ -66210,8 +66194,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     // Generic type or record type used as a TurboFish base (e.g. `Vec` in
                     // `Vec[int].new()`). The Ident itself represents the type constructor;
                     // return `Nova_{name}*` as the erased heap-pointer C type.
-                    if self.generic_types.contains(name.as_str())
-                        || self.generic_type_templates.contains_key(name.as_str())
+                    if self.is_generic(name.as_str())
+                        || self.generic_template(name.as_str()).is_some()
                         || self.record_schemas.contains_key(name.as_str())
                         || self.sum_schemas.contains_key(name.as_str())
                     {
@@ -66329,7 +66313,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     // (`Nova_Vec____<T>*`). Guarded by the Vec template being
                     // present — units without `std/collections/vec_owned.nv`
                     // degrade to the legacy NovaArray inference below.
-                    if self.generic_type_templates.contains_key("Vec") {
+                    if self.generic_template("Vec").is_some() {
                         let any_closure = elems.iter().any(|e| {
                             if let ArrayElem::Item(x) = e {
                                 matches!(x.kind,
@@ -66373,7 +66357,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                             });
                             if let Some(ec) = elem_c {
                                 if ec != "void*" && ec != "void_p" {
-                                    let mangled = Self::compute_generic_type_c_name(
+                                    let mangled = self.compute_generic_type_c_name(
                                         "Vec", &[ec]);
                                     return format!("{}*", mangled);
                                 }
@@ -66584,14 +66568,14 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         // correctly instead of tearing `Nova_VecIter____nova_int_p`
                         // into separate fragments at the inner `____`.
                         let type_args: Vec<String> = self.debt_mono_type_args_of(&struct_name);
-                        if let Some(template) = self.generic_type_templates.get(base_name).cloned() {
+                        if let Some(template) = self.generic_template(base_name).cloned() {
                             if let crate::ast::TypeDeclKind::Record(fields) = &template.kind {
                                 if let Some(field_decl) = fields.iter().find(|f| f.name == *name) {
                                     let subst: Vec<(String, Option<String>)> = template.generics.iter()
                                         .zip(type_args.iter())
                                         .map(|(g, c)| (g.name.clone(), Some(c.clone())))
                                         .collect();
-                                    if let Some(c_ty) = Self::apply_type_subst_to_ref(&field_decl.ty, &subst) {
+                                    if let Some(c_ty) = self.apply_type_subst_to_ref(&field_decl.ty, &subst) {
                                         return c_ty;
                                     }
                                 }
@@ -66638,7 +66622,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     match &body.trailing {
                         Some(t) => {
                             let et = self.infer_expr_c_type(t);
-                            format!("{}*", Self::compute_generic_type_c_name("Vec", &[et]))
+                            format!("{}*", Self::mangle_generic_type_c_name("Vec", &[et]))
                         }
                         None => "nova_unit".into(),
                     }
@@ -66920,7 +66904,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     // Last segment is usually the type/variant name; return corresponding C-type.
                     if let Some(last) = parts.last() {
                         // Check variant in sum registries
-                        if let Some((type_name, fields)) = self.sum_schema_registry.find_variant_compat(last) {
+                        if let Some((type_name, fields)) = self.variant_sum_by_name(last) {
                             if fields.is_empty() {
                                 return self.a4_sum_c_type(&type_name);
                             }
@@ -67313,7 +67297,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// `ensure_vec_u8_instance` — нужен для результата среза `[N]T[a..b]`.
     fn ensure_vec_instance(&mut self, elem_c: &str) -> String {
         let type_args_c = vec![elem_c.to_string()];
-        let mangled = Self::compute_generic_type_c_name("Vec", &type_args_c);
+        let mangled = self.compute_generic_type_c_name("Vec", &type_args_c);
         self.generic_type_instance_info
             .borrow_mut()
             .entry(mangled.clone())
@@ -67329,7 +67313,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
 
     fn ensure_vec_u8_instance(&mut self) -> String {
         let type_args_c = vec!["nova_byte".to_string()];
-        let mangled = Self::compute_generic_type_c_name("Vec", &type_args_c);
+        let mangled = self.compute_generic_type_c_name("Vec", &type_args_c);
         self.generic_type_instance_info
             .borrow_mut()
             .entry(mangled.clone())
@@ -68476,7 +68460,8 @@ mod receiver_c_type_coverage_tests {
             (fid, "ErrorKind".to_string()),
             vec!["std".to_string(), "io".to_string()],
         );
-        assert_eq!(e.receiver_c_type("ErrorKind", false), "Nova_std_io_ErrorKind*");
+        // No.1030: the base is length-prefixed (D134 form), `std.io` + `ErrorKind`.
+        assert_eq!(e.receiver_c_type("ErrorKind", false), "Nova_3std2io9ErrorKind*");
     }
 
     #[test]

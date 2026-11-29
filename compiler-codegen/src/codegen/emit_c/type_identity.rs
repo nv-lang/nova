@@ -1,0 +1,369 @@
+//! Registry 221.1 No.1030 (stage 2, path P1) -- the identity of a nominal type
+//! in the C backend, for the GENERIC half of the D381 mechanism.
+//!
+//! D381 qualifies a type whose simple name is declared in two or more modules
+//! of the compile unit, and its tables keep the simple name as the key. The
+//! helpers that mint and resolve that base live here (`qualify_type_base`,
+//! `def_type_base`, `ref_type_base`); since No.1030 the base is
+//! length-prefixed (`lp_type_base`).
+//!
+//! A GENERIC template cannot follow the simple-name half: `generic_type_
+//! templates` is one row per name, and two templates of one name (a user
+//! `Slot[T]` and the private `Slot[K, V]` of `std.collections.hash_map`) need
+//! both rows at once. So for such a template the key IS the C base, and the
+//! base is minted in one place:
+//!
+//! * a declaration is registered under the base of its own declaring file
+//!   (`generic_decl_key`, the DEF side -- the base D381 gives the struct);
+//! * a reference takes the base the referencing file resolves the name to
+//!   (`type_key_in`, the REF side -- the file's view of the name, built by
+//!   the D381 scan for every colliding name).
+//!
+//! Every reader of the template tables and every mangling of an instance goes
+//! through this module (`generic_template`, `is_generic`,
+//! `compute_generic_type_c_name`), so a name that is already a base passes
+//! unchanged and a simple name is resolved by the file of the reference. A
+//! name that is not colliding is its own key: the tables, the names and the
+//! C output are byte-identical for a program without a collision.
+//!
+//! WHAT THIS IS NOT. The reference side is the file's view, not a record the
+//! checker wrote for that reference: inside a monomorphized body the name
+//! arrives as a bare string with no node to look a channel up by. The view
+//! follows the checker's rule (`types_get_for_file`: the file's own module
+//! first, then what the file imports), but it is a second reading of the
+//! rule, and a reference lowered with no emission file set cannot be
+//! resolved -- such a mangling stops with an internal error instead of
+//! minting the bare name (the No.1090 rule: a wrong-but-quiet symbol is
+//! worse than a loud stop).
+
+use super::CEmitter;
+use crate::ast::{SumVariant, TypeDecl, TypeDeclKind};
+use crate::diag::FileId;
+
+impl CEmitter {
+    /// The C base of the type `name` declared in `module`: every segment of
+    /// the path length-prefixed, the D134 form of `mangle_free_fn`. The
+    /// `<seg>_<seg>_<Name>` join D381 used is not injective -- `a_b.c` and
+    /// `a.b_c` both read `a_b_c` -- and nothing may parse a base back by
+    /// splitting on `_`. A length-prefixed string starts with a digit, which
+    /// no Nova identifier does, so a base is never a simple name.
+    pub(super) fn lp_type_base(module: &[String], name: &str) -> String {
+        let mut s = String::new();
+        for seg in module {
+            s.push_str(&seg.len().to_string());
+            s.push_str(seg);
+        }
+        s.push_str(&name.len().to_string());
+        s.push_str(name);
+        s
+    }
+
+    /// The identity key of the simple type name `name` as the file `fid`
+    /// sees it: the name itself unless it is a colliding one; then the base
+    /// of the module that file resolves it to. A colliding name the file has
+    /// no view of comes back unchanged, which is not a key of anything (see
+    /// `generic_key`).
+    pub(super) fn type_key_in(&self, fid: Option<FileId>, name: &str) -> String {
+        if !self.colliding_type_names.contains(name)
+            && !self.generic_colliding_names.contains(name)
+        {
+            return name.to_string();
+        }
+        let Some(m) = fid.and_then(|fid| self.file_type_module.get(&(fid, name.to_string()))) else {
+            return name.to_string();
+        };
+        Self::lp_type_base(m, name)
+    }
+
+    /// The file a type reference being lowered belongs to: the file the
+    /// reference is written in when its position is known (`type_ref_to_c`),
+    /// else the item being emitted.
+    pub(super) fn ref_file(&self) -> Option<FileId> {
+        self.current_ref_file.get().or(self.current_emit_file_id)
+    }
+
+    /// The key a generic template `name` declared in the file `fid` is
+    /// registered under: the base of its own module for a template that is
+    /// colliding, else the simple name.
+    pub(super) fn generic_decl_key(&self, name: &str, fid: FileId) -> String {
+        self.type_key_in(Some(fid), name)
+    }
+
+    /// The identity key `name` is registered under: the key itself when a
+    /// template is, else the current reference's file view of the simple name.
+    /// `None` when no template is registered under either. Panics for a
+    /// generic-colliding name no file resolves: emitting its bare form would
+    /// silently name another module's type.
+    pub(super) fn generic_key(&self, name: &str) -> Option<String> {
+        let key = self.type_key_in(self.ref_file(), name);
+        if self.generic_type_templates.contains_key(&key) {
+            return Some(key);
+        }
+        if key == name && self.generic_colliding_names.contains(name) {
+            panic!(
+                "internal compiler error (registry 221.1 No.1030): the generic type \
+                 `{}` is declared in two or more modules of this compile unit and the \
+                 reference being emitted carries no file that resolves it; emitting \
+                 `{}` would name whichever declaration registered last",
+                name, name
+            );
+        }
+        None
+    }
+
+    /// `name` as the base a mono instance of it is registered under (the
+    /// worklist and `generic_type_instance_info`): the identity key for a
+    /// template, `name` itself for anything else.
+    pub(super) fn generic_key_str(&self, name: &str) -> String {
+        self.generic_key(name).unwrap_or_else(|| name.to_string())
+    }
+
+    /// The sum that owns the bare variant name `variant`, as the current
+    /// reference's file sees it: the template registered by identity whose
+    /// variants carry the name, else the registry's answer by simple name.
+    /// A template registered by identity has no row under its simple name, so
+    /// a lookup by the variant alone would reach another module's template --
+    /// or an instance of one, and mint a constructor nothing defines. The
+    /// payload fields of such a template are its erased form (`void*` a field).
+    /// With two same-named templates of different names owning the variant,
+    /// the alphabetically first name wins.
+    pub(super) fn variant_sum_by_name(&self, variant: &str) -> Option<(String, Vec<String>)> {
+        let mut names: Vec<&String> = self.generic_colliding_names.iter().collect();
+        names.sort();
+        names.into_iter().find_map(|name| {
+            let key = self.type_key_in(self.ref_file(), name);
+            if key == *name {
+                return None;
+            }
+            let TypeDeclKind::Sum(variants) = &self.generic_type_templates.get(&key)?.kind else {
+                return None;
+            };
+            let fields = |v: &SumVariant| match &v.kind {
+                crate::ast::SumVariantKind::Unit => Vec::new(),
+                crate::ast::SumVariantKind::Tuple(tys) => vec!["void*".to_string(); tys.len()],
+                crate::ast::SumVariantKind::Record(fs) => vec!["void*".to_string(); fs.len()],
+            };
+            variants
+                .iter()
+                .find(|v| v.name == variant)
+                .map(|v| (key.clone(), fields(v)))
+        })
+        .or_else(|| self.sum_schema_registry.find_variant_compat(variant))
+    }
+
+    /// The template registered under `name`'s identity key.
+    pub(super) fn generic_template(&self, name: &str) -> Option<&TypeDecl> {
+        self.generic_key(name)
+            .and_then(|key| self.generic_type_templates.get(&key))
+    }
+
+    /// Is `name` a generic type of this unit (by its identity key)? A name
+    /// no template resolves to keeps the former answer of the set lookup.
+    pub(super) fn is_generic(&self, name: &str) -> bool {
+        match self.generic_key(name) {
+            Some(key) => self.generic_types.contains(&key),
+            None => {
+                !self.colliding_type_names.contains(name) && self.generic_types.contains(name)
+            }
+        }
+    }
+
+    /// The mangled C struct base of the instance `base[args]` -- WITHOUT the
+    /// trailing `*`. `base` is resolved by identity first (see the module
+    /// doc), so two same-named templates of different owners never share an
+    /// instance name; for a name that is not colliding this is the former
+    /// static function, byte for byte.
+    pub(super) fn compute_generic_type_c_name(&self, base: &str, type_args_c: &[String]) -> String {
+        Self::mangle_generic_type_c_name(
+            &self.generic_key(base).unwrap_or_else(|| base.to_string()),
+            type_args_c,
+        )
+    }
+
+    /// `compute_generic_type_c_name` for a caller that names the template by
+    /// its key and has no file context (the `"Vec"` of the array sugar): the
+    /// formatting half alone. `HashMap[str, int]` reads
+    /// `Nova_HashMap____nova_str__nova_int`.
+    pub(super) fn mangle_generic_type_c_name(base: &str, type_args_c: &[String]) -> String {
+        if type_args_c.is_empty() {
+            return format!("Nova_{}", base);
+        }
+        let args: String = type_args_c
+            .iter()
+            .map(|c_ty| Self::sanitize_c_for_ident(c_ty))
+            .collect::<Vec<_>>()
+            .join("__");
+        format!("Nova_{}____{}", base, args)
+    }
+
+    /// U.4.6: the `Named` ABI dispatch of `resolved_type_to_c`, mirroring `type_ref_to_c`'s
+    /// `Named` arm driven by `ResolvedType` fields. `full` = `module ++ [name]` joined by
+    /// `_` (the `path.join("_")` equivalent, U.5.5(a) made `module` lossless).
+    /// [M-sync-crossmodule-samename-type-collision] (D381) — module-qualified
+    /// C base for a colliding user type; `name` unchanged for every other type
+    /// (byte-identical). `module` must be the DEFINING module path.
+    /// [M-198-f4c-1-privfile-type-not-discriminated]: true when EITHER type-
+    /// collision map is non-empty (D381 cross-module `colliding_type_names`,
+    /// or this fixture's same-module per-file `file_priv_type_c_names`). Every
+    /// `current_emit_file_id`-setting gate below used to check only
+    /// `colliding_type_names` — a CU with ONLY a same-module priv(file) type
+    /// collision (no cross-module collision) never set `current_emit_file_id`
+    /// during forward-decl / type-def / mono-body emission, so `ref_type_base`
+    /// (which reads `current_emit_file_id`) never saw a chance to resolve the
+    /// per-file name — bare `Nova_<Name>` kept leaking into signatures. Both
+    /// maps are empty for the overwhelming common case → byte-identical.
+    pub(super) fn any_type_file_collision(&self) -> bool {
+        !self.colliding_type_names.is_empty()
+            || !self.generic_colliding_names.is_empty()
+            || !self.file_priv_type_c_names.is_empty()
+    }
+
+    pub(super) fn qualify_type_base(&self, name: &str, module: &[String]) -> String {
+        if self.colliding_type_names.contains(name) && !module.is_empty() {
+            Self::lp_type_base(module, name)
+        } else {
+            name.to_string()
+        }
+    }
+
+    /// DEFINITION-side base: a TypeDecl's C base, qualified by its own defining
+    /// module (via `file_id`) when the simple name collides. Non-colliding →
+    /// bare `name` (byte-identical). Used by every type-DEFINITION emitter so
+    /// the struct/tag/ctor/schema key of a colliding type is unique per module.
+    pub(super) fn def_type_base(&self, name: &str, file_id: crate::diag::FileId) -> String {
+        // [M-198-f4c-1-privfile-type-not-discriminated]: same-module, per-FILE
+        // collision (checked first — narrower than the cross-module D381 check
+        // below, and `colliding_type_names` never includes these same-module
+        // names since D381's own collision pass only compares DISTINCT
+        // modules).
+        if let Some(mangled) = self.file_priv_type_c_names.get(&(file_id, name.to_string())) {
+            return mangled.clone();
+        }
+        if !self.colliding_type_names.contains(name) {
+            return name.to_string();
+        }
+        match self.emit_file_module.get(&file_id) {
+            Some(m) if !m.is_empty() => self.qualify_type_base(name, m),
+            _ => name.to_string(),
+        }
+    }
+
+    /// REFERENCE-side base: resolve a (possibly bare) colliding type reference to
+    /// its qualified C base using the CURRENT emission file's view. Falls back to
+    /// the syntactic `module` (or bare `name`) when the collision cannot be
+    /// resolved (non-colliding names always return bare `name`, byte-identical).
+    pub(super) fn ref_type_base(&self, name: &str, syntactic_module: &[String]) -> String {
+        // [M-198-f4c-1-privfile-type-not-discriminated]: same-module, per-FILE
+        // collision -- checked first: a reference to a `priv(file) type` can
+        // only legally occur in its own declaring file (the resolver enforces
+        // it), so the reference's file is the declaring one whenever it is set.
+        let fid = self.ref_file();
+        if let Some(mangled) =
+            fid.and_then(|fid| self.file_priv_type_c_names.get(&(fid, name.to_string())))
+        {
+            return mangled.clone();
+        }
+        if !self.colliding_type_names.contains(name) {
+            return name.to_string();
+        }
+        // Prefer the current file's resolution (handles bare same/cross-module
+        // references); this is unambiguous within a file (checker invariant).
+        if let Some(m) = fid.and_then(|fid| self.file_type_module.get(&(fid, name.to_string()))) {
+            return self.qualify_type_base(name, m);
+        }
+        // Fall back to any syntactic qualifier the reference carried.
+        if !syntactic_module.is_empty() {
+            return self.qualify_type_base(name, syntactic_module);
+        }
+        name.to_string()
+    }
+
+    /// No.1030: the methods of a template registered by identity are not in
+    /// this stage: `generic_type_methods`, the method tables and the mono
+    /// method name are keyed by the SIMPLE receiver name, so two same-named
+    /// templates would share them and a call would reach whichever registered
+    /// last. A loud stop, never a merged table.
+    pub(super) fn stop_on_methods_of_keyed_template(&self, module: &crate::ast::Module) {
+        use crate::ast::Item;
+        if self.generic_colliding_names.is_empty() {
+            return;
+        }
+        let mut methods = module.items.iter().chain(
+            module.peer_files.iter().flat_map(|pf| pf.items_here.iter()),
+        );
+        let Some(Item::Fn(f)) = methods.find(|item| {
+            matches!(item, Item::Fn(f) if f.receiver.as_ref()
+                .is_some_and(|r| self.generic_colliding_names.contains(&r.type_name)))
+        }) else {
+            return;
+        };
+        panic!(
+            "internal compiler error (registry 221.1 No.1030): the generic type `{}` is \
+             declared in two or more modules of this compile unit and has methods \
+             (`{}`); a generic type that shares its name with another module's is \
+             supported without methods only",
+            f.receiver.as_ref().map(|r| r.type_name.as_str()).unwrap_or(""),
+            f.name
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::CEmitter;
+
+    fn segs(base: &str) -> Vec<String> {
+        // The reader of a length-prefixed path: a number, then that many bytes.
+        let (mut i, mut out) = (0usize, Vec::new());
+        while i < base.len() {
+            let mut j = i;
+            while base.as_bytes()[j].is_ascii_digit() {
+                j += 1;
+            }
+            let n: usize = base[i..j].parse().unwrap();
+            out.push(base[j..j + n].to_string());
+            i = j + n;
+        }
+        out
+    }
+
+    #[test]
+    fn lp_type_base_keeps_segment_boundaries() {
+        // The `_` join D381 used read both as `a_b_c`.
+        let ab_c = CEmitter::lp_type_base(&["a_b".to_string()], "c");
+        let a_bc = CEmitter::lp_type_base(&["a".to_string()], "b_c");
+        assert_eq!(ab_c, "3a_b1c");
+        assert_eq!(a_bc, "1a3b_c");
+        assert_ne!(ab_c, a_bc);
+        assert_eq!(segs(&ab_c), ["a_b", "c"]);
+        assert_eq!(segs(&a_bc), ["a", "b_c"]);
+        // Starts with a digit: never a simple name.
+        assert!(ab_c.starts_with(|c: char| c.is_ascii_digit()));
+    }
+
+    #[test]
+    fn type_key_is_the_name_unless_colliding() {
+        let e = CEmitter::new();
+        assert_eq!(e.type_key_in(Some(1), "Slot"), "Slot");
+        let mut e = e;
+        e.generic_colliding_names.insert("Slot".to_string());
+        // No view for the file: the name comes back, which is no key of anything.
+        assert_eq!(e.type_key_in(Some(1), "Slot"), "Slot");
+        e.file_type_module
+            .insert((1, "Slot".to_string()), vec!["collections".to_string()]);
+        assert_eq!(e.type_key_in(Some(1), "Slot"), "11collections4Slot");
+        assert_eq!(e.type_key_in(Some(2), "Slot"), "Slot");
+    }
+
+    #[test]
+    fn generic_key_stops_rather_than_names_another_modules_template() {
+        let mut e = CEmitter::new();
+        e.generic_colliding_names.insert("Slot".to_string());
+        // Not colliding: a name no template carries is simply not a key.
+        assert_eq!(e.generic_key("Box"), None);
+        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            e.generic_key("Slot")
+        }))
+        .is_err());
+    }
+}
