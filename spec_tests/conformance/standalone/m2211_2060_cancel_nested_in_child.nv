@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Registry 221.1 №2060 — the same channel wait in a nested
+// `supervised(cancel: tok)` block inside a spawned child fiber. The CANCEL
+// used to leave that nested block as `nova: unhandled Fail: scope
+// cancelled` (exit 101) from the child too. Now the nested block is the
+// cancel's own outcome: nothing after the `recv()` in its body runs, the
+// child goes on past the block and reports so through a channel; the outer
+// scope ends normally, exit 0.
+//
+// EXPECT_STDOUT exact
+module standalone.m2211_2060_cancel_nested_in_child
+
+import std.time.duration
+
+fn main() {
+    ro tok = CancelToken.new()
+    ro data = Channel[int].new(1)
+    ro done = Channel[int].new(1)
+    supervised {
+        spawn {
+            100.to_millis().sleep()
+            tok.cancel()
+        }
+        spawn {
+            // 1 = the body entered, 9 = it ran past the recv (must not).
+            mut code = 0
+            supervised(cancel: tok) {
+                code = 1
+                ro _ = data.rx.recv()
+                code = 9
+            }
+            if code == 1 {
+                done.tx.send(7)
+            } else {
+                done.tx.send(code)
+            }
+        }
+    }
+    ro msg = match done.rx.recv() {
+        Some(m) => m
+        None    => -1
+    }
+    if msg == 7 {
+        println("exact")
+    } else {
+        println("report:${msg}")
+    }
+}

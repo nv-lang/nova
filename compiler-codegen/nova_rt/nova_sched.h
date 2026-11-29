@@ -632,6 +632,28 @@ static inline NovaPreCancel* nova_sched_pre_cancel_record(NovaFiberQueue* owner,
     return NULL;
 }
 
+/* The slot's record, created on first use. Caller holds the owner's lock. */
+static inline NovaPreCancel* nova_sched_pre_cancel_ensure(NovaFiberQueue* owner, int slot) {
+    NovaPreCancel* rec = nova_sched_pre_cancel_record(owner, slot);
+    if (rec) return rec;
+    if (owner->pre_cancel_count >= owner->pre_cancel_cap) {
+        int new_cap = owner->pre_cancel_cap > 0 ? owner->pre_cancel_cap * 2 : 4;
+        /* GC-managed: the records die with the owner scope. */
+        NovaPreCancel* grown =
+            (NovaPreCancel*)nova_alloc(sizeof(NovaPreCancel) * (size_t)new_cap);
+        for (int i = 0; i < owner->pre_cancel_count; i++) {
+            grown[i] = owner->pre_cancels[i];
+        }
+        owner->pre_cancels = grown;
+        owner->pre_cancel_cap = new_cap;
+    }
+    rec = &owner->pre_cancels[owner->pre_cancel_count++];
+    rec->slot  = slot;
+    rec->count = 0;
+    rec->dl    = 0;
+    return rec;
+}
+
 static inline void nova_scope_arm_pre_cancel_locked(NovaFiberQueue* owner,
                                                     NovaFiberQueue* q,
                                                     void* unused) {
@@ -641,23 +663,7 @@ static inline void nova_scope_arm_pre_cancel_locked(NovaFiberQueue* owner,
      * everything back, and a count added now would have no owner left to
      * release it — every later wait on that slot would be interrupted. */
     if (nova_abool_load(&q->pre_cancel_closed)) return;
-    NovaPreCancel* rec = nova_sched_pre_cancel_record(owner, slot);
-    if (!rec) {
-        if (owner->pre_cancel_count >= owner->pre_cancel_cap) {
-            int new_cap = owner->pre_cancel_cap > 0 ? owner->pre_cancel_cap * 2 : 4;
-            /* GC-managed: the records die with the owner scope. */
-            NovaPreCancel* grown =
-                (NovaPreCancel*)nova_alloc(sizeof(NovaPreCancel) * (size_t)new_cap);
-            for (int i = 0; i < owner->pre_cancel_count; i++) {
-                grown[i] = owner->pre_cancels[i];
-            }
-            owner->pre_cancels = grown;
-            owner->pre_cancel_cap = new_cap;
-        }
-        rec = &owner->pre_cancels[owner->pre_cancel_count++];
-        rec->slot  = slot;
-        rec->count = 0;
-    }
+    NovaPreCancel* rec = nova_sched_pre_cancel_ensure(owner, slot);
     rec->count++;
     /* Same critical section as the count: release claims exactly what was
      * counted, or — if it ran first — the closed mark above turns this
@@ -720,6 +726,71 @@ static inline nova_bool nova_sched_pre_cancelled(NovaFiberQueue* scope, int slot
     hit = rec && rec->count > 0;
     nova_sched_pre_cancel_unlock(scope);
     return hit;
+}
+
+/* [221.1 №2060] Count on the owner's slot one interrupt delivered by the
+ * early-deadline timer of a `supervised(timeout:/deadline:)` block
+ * (`_nova_early_dl_timer_cb`). The timer holds no pointer to the scope, only
+ * its owner identity, so the count lives in the same per-slot record as the
+ * pre-cancel latch and is read the same way -- by the direct wait parked on
+ * that slot, right after it wakes. It is not a latch: nothing is released
+ * for it, and a wait never acts on a count that was already there when it
+ * started (`nova_sched_wait_mark`). */
+static inline void nova_sched_arm_deadline_interrupt(NovaFiberQueue* owner, int slot) {
+    if (!owner || slot < 0) return;
+    nova_sched_pre_cancel_lock(owner);
+    nova_sched_pre_cancel_ensure(owner, slot)->dl++;
+    nova_sched_pre_cancel_unlock(owner);
+}
+
+/* [221.1 №2060] A DIRECT (non-`spawn`) wait written in the body of a
+ * `supervised(cancel:/timeout:/deadline:)` block parks under the owner's
+ * identity (D439/D442), and the block's cancel reaches it as an interrupt
+ * ADDRESSED TO THAT SLOT: a counted pre-cancel delivery (a token's `cancel()`,
+ * see above) or the deadline timer's count. Either must end the wait the way
+ * the same wait ends for a spawned child whose scope was cancelled -- with a
+ * CANCEL throw, so that nothing after it in the body runs (D442 "Границы";
+ * the silent return of a direct-body `sleep` was the marker
+ * `[M-supervised-direct-sleep-timeout-silent]`).
+ *
+ * `mark` is what `nova_sched_wait_mark` returned BEFORE the wait registered:
+ * the deadline count is compared against it, so a count left by an earlier
+ * interrupt of the same slot (another block, another op) is never mistaken
+ * for this wait's. The pre-cancel count is a latch by design and needs no
+ * mark: a cancelled block stays cancelled. */
+static inline int nova_sched_wait_mark(NovaFiberQueue* scope, int slot) {
+    if (!scope || slot < 0) return 0;
+    int mark = 0;
+    nova_sched_pre_cancel_lock(scope);
+    NovaPreCancel* rec = nova_sched_pre_cancel_record(scope, slot);
+    mark = rec ? rec->dl : 0;
+    nova_sched_pre_cancel_unlock(scope);
+    return mark;
+}
+
+static inline nova_bool nova_sched_wait_interrupted(NovaFiberQueue* scope, int slot,
+                                                    int mark) {
+    if (!scope || slot < 0) return false;
+    nova_bool hit = false;
+    nova_sched_pre_cancel_lock(scope);
+    NovaPreCancel* rec = nova_sched_pre_cancel_record(scope, slot);
+    hit = rec && (rec->count > 0 || rec->dl != mark);
+    nova_sched_pre_cancel_unlock(scope);
+    return hit;
+}
+
+/* Throw the CANCEL for an interrupted direct wait -- unless the fiber is
+ * inside a cleanup shield (D188 R3: cleanup completes, the cancel stays
+ * latched and the next unshielded suspend point throws). Same kind, message
+ * and shield rule as the post-wake checks of `_nova_sleep_via_libuv` /
+ * `_nova_sleep_via_driver`. No reason: the slot knows the block's identity,
+ * not its token. */
+static inline void nova_sched_wait_interrupt_throw(NovaFiberQueue* scope, int slot,
+                                                    int mark) {
+    if (!nova_sched_wait_interrupted(scope, slot, mark)) return;
+    if (nova_cancel_mask_load(mco_running()) != 0) return;
+    nova_throw_cancel_reason(nova_str_from_cstr("scope cancelled"), NULL);
+    /* unreachable */
 }
 
 /* Регистрация handle + stop_cb для cancel-wake. ОБЯЗАТЕЛЬНО перед park'ом

@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Registry 221.1 №2060, a channel wait DIRECTLY in the body of
+// `supervised(timeout: ...)`: the early-deadline timer addresses the owner's
+// slot, the waiter's own `cancelled` latch throws, and the block reports it
+// as what it is -- its deadline. D408 step 4: наружу летит `TimeoutError`,
+// ловится `with Fail[TimeoutError]`. Nothing after the `recv()` runs.
+//
+// Before the fix: `nova: unhandled Fail: scope cancelled`, exit 101.
+// EXPECT_STDOUT exact
+module standalone.m2211_2060_timeout_direct_recv
+
+import std.time.duration
+
+fn now_ms() -> int {
+    Timestamp.now().unix_millis()
+}
+
+fn main() {
+    ro ch = Channel[int].new(1)
+    ro t0 = now_ms()
+    mut trace = ""
+    with Fail[TimeoutError] = |_e| {
+        trace = "${trace}timeout handler\n"
+    } {
+        supervised(timeout: 100.to_millis()) {
+            trace = "${trace}entered\n"
+            ro _ = ch.rx.recv()
+            trace = "${trace}BODY RAN PAST THE RECV\n"
+        }
+    }
+    trace = "${trace}after block\n"
+    ro elapsed = now_ms() - t0
+    if trace == "entered\ntimeout handler\nafter block\n" && elapsed < 1500 {
+        println("exact")
+    } else {
+        println("trace:${trace}elapsed ${elapsed} ms")
+    }
+}

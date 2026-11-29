@@ -15,16 +15,21 @@
 // block whose token was cancelled first. No client ever connects; before
 // the fix the accept parked until the test timeout. Now it registers,
 // meets the latch, runs its own stop_cb and returns `Err` at once.
-// EXPECT_STDOUT body entered
-// EXPECT_STDOUT accept returned Err
-// EXPECT_STDOUT accept interrupted
+// [221.1 №2060] A direct wait interrupted by its block's cancel now ends the
+// body with a CANCEL throw (D442), so nothing after it in the body runs. The
+// lines this fixture used to print AFTER an interrupted wait moved out of
+// the block; the trace comparison below is what now fails if the body runs
+// past the wait.
+// EXPECT_STDOUT exact
 
 module standalone.m2211_2050_pre_cancel_direct_accept
 
 import std.net.{SocketAddr, TcpListener, TcpStream, real_net}
 import std.time.duration
 
-fn now_ms() -> int => Timestamp.now().unix_millis()
+fn now_ms() -> int {
+    Timestamp.now().unix_millis()
+}
 
 fn main() Io Time -> () {
     with Net = real_net() {
@@ -35,21 +40,25 @@ fn main() Io Time -> () {
         ro tok = CancelToken.new()
         tok.cancel()
         ro t0 = now_ms()
+        mut trace = ""
         supervised(cancel: tok) {
-            println("body entered")
+            trace = "${trace}body entered\n"
             match lst.accept() {
                 Ok(consume s) => {
-                    println("accept returned Ok")
+                    trace = "${trace}accept returned Ok\n"
                     s.close()
                 }
-                Err(_) => println("accept returned Err")
+                Err(_) => {
+                    trace = "${trace}accept returned Err\n"
+                }
             }
+            trace = "${trace}BODY RAN PAST THE ACCEPT\n"
         }
         ro elapsed = now_ms() - t0
-        if elapsed < 1500 {
-            println("accept interrupted")
+        if trace == "body entered\n" && elapsed < 1500 {
+            println("exact")
         } else {
-            println("accept parked ${elapsed} ms")
+            println("trace:${trace}elapsed ${elapsed} ms")
         }
     }
 }

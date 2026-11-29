@@ -210,13 +210,37 @@ fn Emitter mut @emit_sup_end_ok(u int, has_cancel bool = false, has_outer bool =
     @body.append("        _novac_sgfail${u}: ;\n")
     @body.append("        nova_fail_pop();\n")
     @body.append("        nova_scope_disarm_early_deadline(_novac_sedl${u});\n")
+    // Registry 221.1 №2060 (D442 / D75 / D408): a CANCEL out of the body is
+    // a direct (non-`spawn`) wait of the body that its own block's `cancel:`
+    // or deadline interrupted (a channel wait, a `sleep`, a net op). It is
+    // the block's OWN outcome, the one a cancelled child hands the join:
+    // nothing flies out for a cancel, and for a fired deadline the join's
+    // gate throws the typed `TimeoutError` (into the outer frame, where
+    // `on_timeout:` or the re-throw waits). So the children are joined
+    // first, with the scope NOT marked cancelled -- marking it would keep
+    // that gate from firing -- and the block leaves by its success exit.
+    // Before, only a cancelled token took this way; a deadline's CANCEL was
+    // re-thrown out of the block as `unhandled Fail: scope cancelled`.
+    @body.append("        if (_novac_sg${u}.error_kind == NOVA_THROW_CANCEL) {\n")
+    @emit_sup_drain(u, has_cancel)
+    @body.append("            _nova_active_scope = _novac_sqprev${u};\n")
+    if !has_outer {
+        // No outer landing to put them back on: the block goes on normally.
+        @emit_sup_restore_fail(u, has_cancel)
+    } else {
+        // The outer landing restores them (`_novac_sotfail`).
+    }
     if has_cancel {
-        @body.append("        if (_novac_sg${u}.error_kind == NOVA_THROW_CANCEL && ${@sup_cancelled(u)}) {\n")
-        @emit_sup_drain(u, true)
-        @body.append("            _nova_active_scope = _novac_sqprev${u};\n")
         @body.append("            goto _novac_supok${u};\n        }\n")
     } else {
-        // Other scopes propagate the body's failure.
+        // A scope without a token has no separate cancellation exit: the
+        // success path's own first lines stand for it.
+        if has_outer {
+            @body.append("            nova_fail_pop();\n")
+        } else {
+            // No outer frame was pushed: the inner one is already off.
+        }
+        @body.append("            goto _novac_supdone${u};\n        }\n")
     }
     @body.append("        nova_scope_deliver_cancel(&_novac_q${u}, NULL);\n")
     @body.append("        nova_fail_push(&_novac_sgj${u});\n")
