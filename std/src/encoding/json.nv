@@ -1132,8 +1132,8 @@ fn write_value(mut buf StringBuilder, v JsonValue) {
     ro _ = match v {
         Null      => { buf.append("null") }
         Bool(b)   => { buf.append(b) }
-        Int(n)    => { buf.append(n.to_str()) }
-        U64(n)    => { buf.append(n.to_str()) }
+        Int(n)    => { buf.append(n) }
+        U64(n)    => { buf.append(n) }
         F64(n)    => { buf.append(format_f64(n)) }
         Str(s)    => { write_string(buf, s) }
         Array(xs) => { write_array(buf, xs) }

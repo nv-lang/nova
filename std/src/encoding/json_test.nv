@@ -424,3 +424,15 @@ test "to_str: глубокая вложенность через общий ак
     assert(parsed == v)
     assert(s.byte_len() == 64 * 2 + 1)
 }
+
+test "to_str: числа zero-alloc — точные байты границ (#2049 numbers)" {
+    // Int/U64 now go through the zero-alloc StringBuilder append; the
+    // rendered bytes must stay identical, boundaries included.
+    assert(JsonValue.Int(0).to_str() == "0")
+    assert(JsonValue.Int(-9223372036854775807 - 1).to_str() == "-9223372036854775808")
+    assert(JsonValue.Int(9223372036854775807).to_str() == "9223372036854775807")
+    assert(JsonValue.U64(0).to_str() == "0")
+    assert(JsonValue.U64(18446744073709551615).to_str() == "18446744073709551615")
+    ro v = JsonValue.Array([JsonValue.U64(18446744073709551615), JsonValue.Int(-9223372036854775807 - 1)])
+    assert(v.to_str() == "[18446744073709551615,-9223372036854775808]")
+}
