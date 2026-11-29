@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Registry 221.1 №2050 — a cancel delivered to `supervised(cancel: tok)`
+// BEFORE the body registered a wait was dropped, and the first wait then
+// blocked for its full term. The cancel reaches a DIRECT body op through
+// the owner coroutine's real (scope, slot) (D442); with nothing parked
+// there, `nova_sched_cancel_pending_slot` interrupted nothing and left
+// nothing behind. The runtime now counts such a delivery on the owner
+// slot (the pre-cancel latch, nova_sched.h) and the wait interrupts
+// itself when it registers — D75 / D188 R3c: the body enters, the
+// cancellation lands on its first suspension point, and on every later
+// one while the block lives.
+//
+// D93 beyond sleep: `Command.run()` directly in the body of a block whose
+// token was cancelled first. The child (`sleep 30`) is spawned, the wait
+// registers, meets the latch, and the deferred kill lands on the real pid
+// (the №2038 guard: never signal pid 0). Before the fix the wait sat 30 s.
+// EXPECT_STDOUT body entered
+// EXPECT_STDOUT run returned Err
+// EXPECT_STDOUT wait interrupted
+
+module standalone.m2211_2050_pre_cancel_process_wait
+
+import std.os.{Command}
+import std.time.duration
+
+#cfg(target_os = "windows")
+fn sleeper() -> Command => Command.new("ping").arg("-n").arg("30").arg("127.0.0.1")
+
+#cfg(!target_os = "windows")
+fn sleeper() -> Command => Command.new("sleep").arg("30")
+
+fn now_ms() -> int => Timestamp.now().unix_millis()
+
+fn main() Proc Io Os Time -> () {
+    ro tok = CancelToken.new()
+    tok.cancel()
+    ro t0 = now_ms()
+    supervised(cancel: tok) {
+        println("body entered")
+        match sleeper().run() {
+            Ok(_)  => println("run returned Ok")
+            Err(_) => println("run returned Err")
+        }
+    }
+    ro elapsed = now_ms() - t0
+    if elapsed < 1500 {
+        println("wait interrupted")
+    } else {
+        println("wait blocked ${elapsed} ms")
+    }
+}

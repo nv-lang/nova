@@ -515,6 +515,30 @@ typedef struct NovaFiberQueue {
      * after this struct). Set/cleared via nova_cancel_token_bind/unbind. */
     void*   bound_token;
 
+    /* [221.1 #2050] pre-cancel latch for DIRECT-body waits. A cancel
+     * delivered to a lexically nested `supervised` scope `q` reaches the
+     * owner coroutine's op through (q->owner_scope, q->owner_slot) — see
+     * `owner_scope` below. Delivered while that slot is idle (the body has
+     * not reached its first wait yet, or is between two waits), it used to
+     * be dropped and the next wait then blocked for its full term. The
+     * request is now COUNTED here, on the OWNER scope, per slot: every
+     * wait that later registers on that slot interrupts at once. Counter
+     * per slot (not a flag): several nested scopes of one coroutine may
+     * each hold a delivery; the count drops back to zero when the LAST of
+     * them exits. Guarded by `pre_cancel_lock`; the count is read by the
+     * registering coroutine and written by the cancelling thread, so both
+     * sides take the lock (nova_sched.h, `nova_sched_pre_cancel*`). */
+    struct NovaPreCancel* pre_cancels;      /* owner-side {slot,count}[] */
+    int                   pre_cancel_count;
+    int                   pre_cancel_cap;
+    nova_atomic_int       pre_cancel_lock;
+    /* [221.1 #2050] deliveries this scope made to its owner's latch and
+     * did not take back yet, and the mark that the scope has released
+     * them and takes no more. Both are read and written only inside the
+     * owner's `pre_cancel_lock` (nova_sched.h). */
+    nova_atomic_int       pre_cancel_deliveries;
+    nova_atomic_bool      pre_cancel_closed;
+
     /* Plan 83.11 Ф.3: linked-list head of armed sleeps in this scope.
      * Driver-thread only mutator (insert при ARM_SLEEP, unlink при close_cb).
      * Cancel walks list (driver-side, single thread). NULL = no armed sleeps. */
@@ -820,6 +844,11 @@ static inline void nova_sched_cancel_all_pending(NovaFiberQueue* scope);
 /* Plan 221.1 №165: forward decl, definition in nova_sched.h — targeted
  * single-slot sibling of nova_sched_cancel_all_pending above. */
 static inline void nova_sched_cancel_pending_slot(NovaFiberQueue* scope, int slot);
+/* [221.1 #2050] forward decls, definitions in nova_sched.h (they need
+ * nova_alloc, which reaches this header only through nova_rt.h). */
+static inline nova_bool nova_sched_pre_cancelled(NovaFiberQueue* scope, int slot);
+static inline void nova_scope_arm_pre_cancel(NovaFiberQueue* q);
+static inline void nova_scope_release_pre_cancel(NovaFiberQueue* q);
 /* Plan 83.4.5.1 (2026-05-23): forward decl, definition in nova_sched.h. */
 static inline void nova_scope_cancel_wake_all(NovaFiberQueue* scope);
 static inline int  nova_sched_count_alive(NovaFiberQueue* scope);
@@ -972,6 +1001,12 @@ static inline void nova_scope_init(NovaFiberQueue* q) {
     q->armed_sleeps_head = NULL;  /* Plan 83.11 Ф.3 */
     nova_aint_init(&q->slot_lock, 0);  /* Plan 83.11 Ф.3.B: slot alloc spinlock */
     nova_aint_init(&q->pending_driver_jobs, 0);  /* Plan 83.11 §12.31 */
+    q->pre_cancels          = NULL;   /* [221.1 #2050] owner-side latch */
+    q->pre_cancel_count     = 0;
+    q->pre_cancel_cap       = 0;
+    nova_aint_init(&q->pre_cancel_lock, 0);
+    nova_aint_init(&q->pre_cancel_deliveries, 0);
+    nova_abool_init(&q->pre_cancel_closed, false);
     /* Plan 174 (D349): inherit the enclosing scope's deadline. At scope_init
      * time _nova_active_scope still points at the PARENT scope (the child sets
      * it to itself only after init), so a nested scope automatically picks up
@@ -1034,11 +1069,19 @@ static inline void nova_scope_init(NovaFiberQueue* q) {
  * `_nova_parent_scope` (deliver_cancel walk / pending_remote), never
  * through the worker scope's own deadline — clearing these fields loses
  * nothing. `saved_active_scope` is likewise cleared: it would otherwise
- * dangle at the armer's C stack frame for the rest of the process. */
+ * dangle at the armer's C stack frame for the rest of the process.
+ * [221.1 #2050] `owner_scope`/`owner_slot` go the same way, and here the
+ * stale snapshot stopped being harmless: the orphan scope's owner was the
+ * armer's stack frame, gone long before the exit drain delivered a cancel
+ * to it — a read through it hit whatever lived there now, and the
+ * pre-cancel latch (which counts on the owner's slot) wrote to it. A
+ * container has no body of its own, so it has no owner identity to keep. */
 static inline void nova_scope_init_container(NovaFiberQueue* q) {
     nova_scope_init(q);
     q->deadline_ns = 0;
     q->saved_active_scope = NULL;
+    q->owner_scope = NULL;
+    q->owner_slot  = -1;
 }
 
 /* Plan 175 (owner TODO closure, 2026-07-10): virtual-clock registry helpers.
@@ -1504,6 +1547,15 @@ static inline int nova_scope_collect_child_errors(NovaFiberQueue* scope,
  *  - linked[] — динамический список токенов-каскадов: при cancel() этого
  *    токена каскадно отменяются они. Растёт геометрически; GC-managed
  *    (nova_alloc), чтобы хранимые указатели не давали GC собрать цели. */
+/* [221.1 #2050] one per-slot record of an owner scope's pre-cancel latch
+ * (see `pre_cancels` in NovaFiberQueue). `count` is plain: it is only ever
+ * read or written under the owner scope's `pre_cancel_lock`. Records are
+ * appended, never removed, so a slot's record keeps a stable address. */
+typedef struct NovaPreCancel {
+    int slot;
+    int count;
+} NovaPreCancel;
+
 /* Plan 65 Ф.10: resource cleanup callback registered against a CancelToken.
  * Invoked from nova_cancel_token_cancel_reason. Callback receives the
  * resource handle (e.g. NovaAfterState* for a close_after timer) and is
@@ -1632,6 +1684,13 @@ static inline void nova_cancel_token_bind(NovaCancelToken* t, NovaFiberQueue* q)
             nova_runtime_cancel_worker_fibers(q);
         }
         _nova_cancel_via_driver(q);
+        /* [221.1 #2050] This branch delivers the stored request while the
+         * body has not run a single statement yet, so there is NEVER an op
+         * parked on the owner's slot for it to interrupt — the whole
+         * delivery is a broadcast to zero listeners unless it is latched.
+         * Same arm as nova_scope_deliver_cancel, for the same
+         * nova_sched_register_pending to find at the body's first wait. */
+        nova_scope_arm_pre_cancel(q);
     }
 }
 
@@ -1643,6 +1702,14 @@ static inline void nova_cancel_token_unbind(NovaCancelToken* t) {
     /* Plan 65 Ф.10: clear reverse-pointer too. */
     if (t->bound_scope) {
         t->bound_scope->bound_token = NULL;
+        /* [221.1 #2050] the scope is over: take its deliveries back from
+         * the owner's latch, or every LATER wait of the same coroutine
+         * (outside this block) would be interrupted as well. This is the
+         * only exit that runs when the body itself throws (the codegen'd
+         * body guard unbinds, then re-throws past
+         * nova_supervised_run_impl); that path therefore releases here,
+         * the normal one in nova_supervised_run_impl. Idempotent. */
+        nova_scope_release_pre_cancel(t->bound_scope);
     }
     t->bound_scope = NULL;
 }
@@ -1726,6 +1793,20 @@ static inline void nova_cancel_token_cancel_reason(NovaCancelToken* t, void* rea
         }
     }
     if (t->bound_scope) {
+        /* [221.1 #2050] Deliver only to a scope that still carries THIS
+         * token. `t->bound_scope` is read without synchronization against
+         * the owner's unbind, so a cancel racing the scope's exit can hold
+         * a pointer to a frame that is gone — and a later `supervised` of
+         * the same coroutine is often built at that very address. The scope
+         * that lives there now belongs to another token (or to none), and
+         * `bound_token` says so: it is set by bind and cleared by unbind,
+         * both on the owner thread, before the frame can be reused. The
+         * check used to matter little (a stray flag write into a dead
+         * frame); the pre-cancel latch made it load-bearing: an arm through
+         * a stale pointer counts a delivery on the new scope's owner slot
+         * that the new scope never releases, and every later wait of that
+         * coroutine is interrupted (measured: 3000 rounds of cancel racing
+         * exit left the main fiber's next sleep returning in 0 ms). */
         /* Plan 221.1 №165: this used to be five separate calls duplicating
          * nova_scope_deliver_cancel's own body verbatim (cancel_requested
          * store + reason + nova_sched_cancel_all_pending +
@@ -1741,7 +1822,9 @@ static inline void nova_cancel_token_cancel_reason(NovaCancelToken* t, void* rea
          * order, byte-identical behaviour, plus the new one now reached
          * from every cancel-delivery site instead of just the scope-
          * deadline one. */
-        nova_scope_deliver_cancel(t->bound_scope, reason_ptr);
+        if (t->bound_scope->bound_token == (void*)t) {
+            nova_scope_deliver_cancel(t->bound_scope, reason_ptr);
+        }
     }
     /* Каскад: отменяем все linked-токены (kill-switch composition).
      * Plan 49 Ф.6 cross-type: если для link есть converter — применяем
@@ -3379,6 +3462,10 @@ static inline void nova_supervised_drain_main_scope(NovaFiberQueue* q) {
         }
     }
     nova_sched_drop_state(q);
+    /* [221.1 #2050] this drain delivers the scope cancel itself (the
+     * orphan stops above); the latch those deliveries counted on the
+     * owner's slot must not outlive the drain. */
+    nova_scope_release_pre_cancel(q);
     /* Plan 44.5 Layer 5: cross-worker first_error_atomic check. */
     const char* atomic_err = (const char*)nova_aptr_load(&q->first_error_atomic);
     const char* err = q->first_error ? q->first_error : atomic_err;
@@ -3429,6 +3516,17 @@ static inline void nova_scope_deliver_cancel(NovaFiberQueue* q, void* reason_ptr
      * had been cancelled. This is what makes `supervised(cancel: tok) { …
      * accept() … }` (no inner `spawn`) actually interruptible — see D439
      * amendment / [M-supervised-cancel-no-interrupt-parked-accept]. */
+    /* [221.1 #2050] BEFORE the slot cancel, and that order is the fix: the
+     * latch is counted under the owner's lock, then the slot is read. A
+     * wait registering on that slot publishes its stop_cb first and reads
+     * the latch under the same lock second — whichever side runs second
+     * sees the other: the slot cancel finds the registered op, or the
+     * registration finds the latch and interrupts itself
+     * (nova_sched_register_pending). Armed only AFTER the slot read — the
+     * pre-fix shape, which had no latch at all — the request fell into
+     * the gap between the two whenever the body was between waits, and
+     * the next wait blocked for its full term. */
+    nova_scope_arm_pre_cancel(q);
     nova_sched_cancel_pending_slot(q->owner_scope, q->owner_slot);
     /* №398 (D442 amendment; same marker as above — one bug, two backends):
      * the broadcast above only reaches `nova_sched_register_pending`-style
@@ -4009,6 +4107,11 @@ static inline void nova_supervised_run_impl(NovaFiberQueue* q,
     }
     /* Cleanup sched-state for этого scope'а (если был alloc'ом). */
     nova_sched_drop_state(q);
+    /* [221.1 #2050] the body is over — its direct waits can no longer
+     * register. Covers the scopes that carry no cancel token (deadline
+     * gate, ancestor re-delivery); for a token scope this repeats the
+     * release nova_cancel_token_unbind does below, as a no-op. */
+    nova_scope_release_pre_cancel(q);
     /* Plan 173.0 Ф.3 (A3.4): serialized failure-decision loop. Runs exactly
      * here — pending_remote==0 already observed (loop above only exits with
      * remote==0), so every remote child that will ever report is done
@@ -4966,6 +5069,15 @@ static inline void _nova_sleep_via_driver(NovaFiberQueue* scope, int slot,
         }
         return;
     }
+    /* [221.1 #2050] A cancel delivered to a lexically enclosing
+     * `supervised(cancel:)` BEFORE this sleep registered never set
+     * `cancel_scope` (the fiber's spawn-time parent — not that block,
+     * D439) and, with nothing parked, interrupted nothing: the sleep ran
+     * its full term. The latch says the request is waiting for this very
+     * slot. This sleep arms no `register_pending` handle (driver timer
+     * state instead), so it is consulted here; the outcome is the one a
+     * sleep has when a delivered cancel wakes it — it returns. */
+    if (nova_sched_pre_cancelled(scope, slot)) return;
 
     /* NovaSleepState на coroutine stack — fiber parked while driver dereferences,
      * stack stays alive до park_until exits with CLOSED state. */

@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Registry 221.1 №2050 — a cancel delivered to `supervised(cancel: tok)`
+// BEFORE the body registered a wait was dropped, and the first wait then
+// blocked for its full term. The cancel reaches a DIRECT body op through
+// the owner coroutine's real (scope, slot) (D442); with nothing parked
+// there, `nova_sched_cancel_pending_slot` interrupted nothing and left
+// nothing behind. The runtime now counts such a delivery on the owner
+// slot (the pre-cancel latch, nova_sched.h) and the wait interrupts
+// itself when it registers — D75 / D188 R3c: the body enters, the
+// cancellation lands on its first suspension point, and on every later
+// one while the block lives.
+//
+// Two nested blocks of one coroutine, both cancelled before entry: each
+// holds its own delivery on the same owner slot. The inner block'"'"'s exit
+// takes back exactly one — the outer block'"'"'s waits must still be
+// interrupted. Measured before the fix: 6.03 s (two full terms).
+// EXPECT_STDOUT outer entered
+// EXPECT_STDOUT inner wait interrupted
+// EXPECT_STDOUT outer wait interrupted
+
+module standalone.m2211_2050_pre_cancel_nested_scopes
+
+import std.time.duration
+
+fn now_ms() -> int => Timestamp.now().unix_millis()
+
+fn main() {
+    ro outer_tok = CancelToken.new()
+    ro inner_tok = CancelToken.new()
+    outer_tok.cancel()
+    inner_tok.cancel()
+    ro t0 = now_ms()
+    supervised(cancel: outer_tok) {
+        println("outer entered")
+        supervised(cancel: inner_tok) {
+            3000.to_millis().sleep()
+        }
+        ro after_inner = now_ms() - t0
+        if after_inner < 1500 {
+            println("inner wait interrupted")
+        } else {
+            println("inner wait slept ${after_inner} ms")
+        }
+        3000.to_millis().sleep()
+        ro after_outer = now_ms() - t0
+        if after_outer < 1500 {
+            println("outer wait interrupted")
+        } else {
+            println("outer wait slept ${after_outer} ms")
+        }
+    }
+}

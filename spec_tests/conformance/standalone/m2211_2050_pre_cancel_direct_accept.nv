@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Registry 221.1 №2050 — a cancel delivered to `supervised(cancel: tok)`
+// BEFORE the body registered a wait was dropped, and the first wait then
+// blocked for its full term. The cancel reaches a DIRECT body op through
+// the owner coroutine's real (scope, slot) (D442); with nothing parked
+// there, `nova_sched_cancel_pending_slot` interrupted nothing and left
+// nothing behind. The runtime now counts such a delivery on the owner
+// slot (the pre-cancel latch, nova_sched.h) and the wait interrupts
+// itself when it registers — D75 / D188 R3c: the body enters, the
+// cancellation lands on its first suspension point, and on every later
+// one while the block lives.
+//
+// D93 beyond sleep: `TcpListener.accept()` directly in the body of a
+// block whose token was cancelled first. No client ever connects; before
+// the fix the accept parked until the test timeout. Now it registers,
+// meets the latch, runs its own stop_cb and returns `Err` at once.
+// EXPECT_STDOUT body entered
+// EXPECT_STDOUT accept returned Err
+// EXPECT_STDOUT accept interrupted
+
+module standalone.m2211_2050_pre_cancel_direct_accept
+
+import std.net.{SocketAddr, TcpListener, TcpStream, real_net}
+import std.time.duration
+
+fn now_ms() -> int => Timestamp.now().unix_millis()
+
+fn main() Io Time -> () {
+    with Net = real_net() {
+        consume lst = match TcpListener.bind(SocketAddr.loopback(0)) {
+            Ok(consume l)  => l
+            Err(_)         => panic("m2211_2050: bind failed")
+        }
+        ro tok = CancelToken.new()
+        tok.cancel()
+        ro t0 = now_ms()
+        supervised(cancel: tok) {
+            println("body entered")
+            match lst.accept() {
+                Ok(consume s) => {
+                    println("accept returned Ok")
+                    s.close()
+                }
+                Err(_) => println("accept returned Err")
+            }
+        }
+        ro elapsed = now_ms() - t0
+        if elapsed < 1500 {
+            println("accept interrupted")
+        } else {
+            println("accept parked ${elapsed} ms")
+        }
+    }
+}
