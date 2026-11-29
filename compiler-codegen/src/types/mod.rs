@@ -1689,13 +1689,6 @@ fn check_module_impl(
     let cap_ctx = CapabilityCtx::build(module, &sig);
     cap_ctx.check_module(module, &mut errors);
 
-    // Plan 197 (--strict-effects, experimental, D62): E_EFFECT_ERASED_IN_FN_TYPE.
-    // No-op (byte-identical) unless the CLI flag is set — see
-    // `strict_effects::strict_effects_enabled()`. `E_UNDECLARED_TRANSITIVE_EFFECT`
-    // (the flag's other diagnostic) is driven from inside `CapabilityCtx::
-    // check_callee_effects` just above, reusing its handler-scope tracking.
-    crate::strict_effects::check_effect_erasure(module, &sig, &mut errors);
-
     // D90 Plan 20 Ф.3: defer/errdefer body constraints.
     //
     // Body запрещает:
@@ -42971,8 +42964,8 @@ fn mode_axis_candidate_desc(f: &FnDecl) -> String {
 }
 
 /// D497 п.5/6 (D448 inclusion): effect names present in `required` but absent
-/// from `provided` (last-path-segment convention, mirrors `CapabilityCtx` and
-/// `strict_effects::effect_names`). Empty result ⇒ required ⊆ provided. Sorted
+/// from `provided` (last-path-segment convention, mirrors `CapabilityCtx`).
+/// Empty result ⇒ required ⊆ provided. Sorted
 /// for deterministic diagnostics.
 fn effect_row_missing(required: &[TypeRef], provided: &[TypeRef]) -> Vec<String> {
     let names = |es: &[TypeRef]| -> HashSet<String> {

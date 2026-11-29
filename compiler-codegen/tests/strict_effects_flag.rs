@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Plan 197 — `--strict-effects` (EXPERIMENTAL, opt-in). Rust-level
-//! correctness gate for the two diagnostics behind the flag:
-//! `E_UNDECLARED_TRANSITIVE_EFFECT` and `E_EFFECT_ERASED_IN_FN_TYPE`. See
+//! correctness gate for the diagnostic behind the flag:
+//! `E_UNDECLARED_TRANSITIVE_EFFECT`. See
 //! `spec/decisions/04-effects.md` D62 for the underlying (unconditional)
-//! language semantics; `nova-cli/src/main.rs` for the `--strict-effects`
+//! language semantics and D448 (2026-11-29 amendment) for the withdrawn
+//! effect-erasure refusal; `nova-cli/src/main.rs` for the `--strict-effects`
 //! flag → `NOVA_STRICT_EFFECTS` env var plumbing;
 //! `compiler-codegen/src/strict_effects.rs` for the implementation.
 //!
@@ -139,7 +140,15 @@ fn transitive_lexically_handled_never_flagged() {
     assert!(check_with_flag(TRANSITIVE_HANDLED_SRC, true).is_ok());
 }
 
-// ─── E_EFFECT_ERASED_IN_FN_TYPE (mirrors spec_tests/strict_effects/*erasure*) ───
+// ─── Fn-value substitution under D448 (mirrors spec_tests/strict_effects/*erasure*) ───
+//
+// D448 amendment of 2026-11-29 (registry 221.1 No.1917, No.488): the effect
+// row of a fn-type slot is a MINIMUM. A fn VALUE carrying MORE effects than
+// the slot demands is substitutable; the former refusal
+// `E_EFFECT_ERASED_IN_FN_TYPE` is withdrawn. The first two tests below pin
+// that the binding is clean in BOTH modes; the obligations of the value are
+// checked where it is called (E_UNDECLARED_TRANSITIVE_EFFECT, No.1916). The
+// third pins the other direction of the inclusion, which is NOT withdrawn.
 
 const ERASURE_SRC: &str = r#"
 module t
@@ -151,29 +160,89 @@ type Counter effect {
 fn tick() Counter -> int =>
     Counter.next()
 
-fn bad_erasure() -> int {
+fn slot_minimum() -> int {
     ro f fn() -> int = tick
     f()
 }
 "#;
 
 #[test]
-fn erasure_silent_without_flag() {
-    // Byte-identical-behavior guarantee: this is the pre-existing, unsound
-    // gap (Plan 197 brief, repro (a): `ro f fn() -> int = tick`) — must stay
-    // silent without the flag.
+fn extra_effects_into_empty_slot_never_flagged() {
+    // The empty slot row demands nothing: `tick` (Counter) is substitutable
+    // into `fn() -> int` (Plan 197 brief, repro (a): `ro f fn() -> int = tick`).
+    // Before the D448 amendment the flag refused this binding; now clean in
+    // both modes.
     let r = check_with_flag(ERASURE_SRC, false);
     assert!(r.is_ok(), "must compile clean without --strict-effects: {:?}", r.err());
+    let r = check_with_flag(ERASURE_SRC, true);
+    assert!(
+        r.is_ok(),
+        "must compile clean under --strict-effects (D448: the slot row is a minimum), got: {:?}",
+        r.err()
+    );
 }
 
+const ERASURE_SRC_EXPLICIT: &str = r#"
+module t
+
+type Counter effect {
+    next() -> int
+}
+
+fn tick() Counter -> int =>
+    Counter.next()
+
+fn slot_minimum_handled() -> int {
+    with Counter = effect Counter {
+        next() -> int => 42
+    } {
+        ro f fn() -> int = tick
+        f()
+    }
+}
+"#;
+
 #[test]
-fn erasure_errors_with_flag() {
-    let errs = check_with_flag(ERASURE_SRC, true).expect_err("must fail under --strict-effects");
-    assert!(
-        has_code(&errs, "E_EFFECT_ERASED_IN_FN_TYPE"),
-        "expected E_EFFECT_ERASED_IN_FN_TYPE, got: {:?}",
-        errs
-    );
+fn extra_effects_into_empty_slot_never_flagged_handled() {
+    // Same binding inside a lexically-enclosing handler: clean in both modes.
+    assert!(check_with_flag(ERASURE_SRC_EXPLICIT, false).is_ok());
+    assert!(check_with_flag(ERASURE_SRC_EXPLICIT, true).is_ok());
+}
+
+const LOWER_BOUND_SRC: &str = r#"
+module t
+
+type Counter effect {
+    next() -> int
+}
+
+fn pure_stub() -> int => 7
+
+fn caller() -> int {
+    ro f fn() Counter -> int = pure_stub
+    f()
+}
+"#;
+
+#[test]
+fn lower_bound_still_refused_in_both_modes() {
+    // The other direction of D448 inclusion is NOT withdrawn: the slot's row
+    // is a lower bound the value must carry. A pure value in a `Counter` slot
+    // is refused unconditionally by the ordinary checker
+    // (`E_FN_EFFECT_ROW_MISSING`, fixtures conformance/neg/fn_effect_row_*).
+    for on in [false, true] {
+        let errs = check_with_flag(LOWER_BOUND_SRC, on).expect_err("lower bound must hold");
+        assert!(
+            has_code(&errs, "E_FN_EFFECT_ROW_MISSING"),
+            "expected E_FN_EFFECT_ROW_MISSING (flag={on}), got: {:?}",
+            errs
+        );
+        assert!(
+            !has_code(&errs, "E_EFFECT_ERASED_IN_FN_TYPE"),
+            "the withdrawn code must not be printed (flag={on}), got: {:?}",
+            errs
+        );
+    }
 }
 
 const ERASURE_WIDENING_SRC: &str = r#"

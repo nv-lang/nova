@@ -1,8 +1,7 @@
-// Plan 197 (--strict-effects fixture, POSITIVE control).
-// Diagnostic: E_EFFECT_ERASED_IN_FN_TYPE.
+// Plan 197 / D448 (--strict-effects fixture, POSITIVE control).
 // Must compile CLEAN both with and without --strict-effects: `pure_stub`
-// carries no effects — assigning it into a pure `fn() -> int` slot erases
-// nothing (empty ⊆ empty).
+// carries no effects, and the pure `fn() -> int` slot demands none — the
+// lower bound (expected.effects ⊆ found.effects) holds.
 
 module strict_effects.pos_erasure_pure
 

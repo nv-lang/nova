@@ -1,8 +1,7 @@
-// Plan 197 (--strict-effects fixture, POSITIVE control).
-// Diagnostic: E_EFFECT_ERASED_IN_FN_TYPE.
+// Plan 197 / D448 (--strict-effects fixture, POSITIVE control).
 // Must compile CLEAN both with and without --strict-effects: the target
-// fn-type's effect-row (`Counter`) COVERS the source function's effects —
-// ordinary assignment, no erasure.
+// fn-type's effect-row (`Counter`) is the minimum the value must carry, and
+// `tick` carries exactly that — ordinary assignment.
 
 module strict_effects.pos_erasure_widening
 

@@ -73,8 +73,11 @@ done
 check_pass "$FIXTURES_DIR/neg_transitive_undeclared.nv" "neg_transitive_undeclared.nv (no flag)"
 check_fail_with_code "$FIXTURES_DIR/neg_transitive_undeclared.nv" "E_UNDECLARED_TRANSITIVE_EFFECT"
 
-check_pass "$FIXTURES_DIR/neg_erasure_fn_type.nv" "neg_erasure_fn_type.nv (no flag)"
-check_fail_with_code "$FIXTURES_DIR/neg_erasure_fn_type.nv" "E_EFFECT_ERASED_IN_FN_TYPE"
+# Registry 221.1 No.1917 / D448 amendment 2026-11-29: the former
+# `neg_erasure_fn_type.nv` (it pinned E_EFFECT_ERASED_IN_FN_TYPE) is rewritten
+# as the positive `pos_erasure_slot_minimum.nv` and is driven by the pos_*
+# loop above. Its runtime half (the call through the slot executes the value's
+# effects) is judged by `nova test spec_tests` via its EXPECT_STDOUT marker.
 
 # Registry 221.1 №1917: a call THROUGH A VALUE (fn-typed local/param, a
 # closure, a method on a value receiver, a protocol / generic-bound parameter).
