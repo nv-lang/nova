@@ -1,0 +1,12 @@
+module hunt.door.p1
+
+// A generic record whose HEAD is std's `Vec`: the instance `Vec[int]` spells
+// `Nova_Vec____nova_int` -- the shell's struct. Two entities, one C name?
+type Vec[T] {
+    items []T
+}
+
+fn main() {
+    ro v = Vec { items: [1, 2, 3] }
+    println(v.items.len())
+}

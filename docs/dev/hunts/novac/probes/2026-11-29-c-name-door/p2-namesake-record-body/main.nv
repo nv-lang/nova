@@ -1,0 +1,11 @@
+module hunt.door.p2
+
+// A record whose simple name the shell already lays out: D381 qualifies it.
+type ErrorKind {
+    code int
+}
+
+fn main() {
+    ro e = ErrorKind { code: 3 }
+    println(e.code)
+}
