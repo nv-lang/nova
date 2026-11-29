@@ -1,0 +1,10 @@
+// EXPECT_STDOUT 1077936128
+module ovl_main
+
+import ovl
+
+fn main() -> () {
+    ro a f32 = 1.5
+    ro r f32 = ovl.g(a)
+    println("${r.to_bits()}")
+}

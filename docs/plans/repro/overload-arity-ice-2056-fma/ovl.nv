@@ -1,0 +1,6 @@
+module ovl
+
+export fn g(a f64) -> f64 => a * 2.0
+export fn g(a f32) -> f32 => a * 2.0
+export fn h(a f64, b f64, c f64) -> f64 => a * b + c
+export fn h(a f32, b f32, c f32) -> f32 => a * b + c
