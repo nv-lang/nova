@@ -1,0 +1,8 @@
+module tochecked.main
+
+// C7: D54 (03-syntax.md:3691) names the checked narrowing `@to_i8()...@to_uint()`;
+// D430 (04-effects.md:7960) names it `(300 as u32).to_u8() -> Result[u8, RangeError]`.
+fn main() Io {
+    ro r Result[u8, RangeError] = (300 as u32).to_u8()
+    println("plain form built: ${r.is_err()}")
+}
