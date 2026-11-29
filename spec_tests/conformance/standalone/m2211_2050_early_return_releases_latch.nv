@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT return: released
+// EXPECT_STDOUT value return: 42, released
+// EXPECT_STDOUT break: released
+//
+// Registry 221.1 №2050 — an early exit from the body of a pre-cancelled
+// `supervised(cancel:)` block must not leave its cancel behind. The block's
+// exit code (token unbind, latch release) runs after the body; a `return`,
+// a `return` of the block's own value, or a `break` to a loop outside the
+// block never reaches it. With the pre-cancel latch counted and nothing to
+// take it back, every later wait of the same coroutine was interrupted:
+// measured, the next `sleep(200)` returned in 0 ms (200 ms without the
+// latch). The early-exit paths now run the block's exit lines.
+//
+// Each form is followed by a real sleep on the same coroutine, and the
+// second `inner` call rebinds the same token — it could not while the first
+// exit left it bound.
+// EXPECT_TIMEOUT_MS 60000
+
+module standalone.m2211_2050_early_return_releases_latch
+
+import std.time.duration
+
+fn now_ms() -> int => Timestamp.now().unix_millis()
+
+fn sleeps_for_real() -> () {
+    ro t1 = now_ms()
+    200.to_millis().sleep()
+    ro outside = now_ms() - t1
+    if outside >= 150 {
+        println("released")
+    } else {
+        println("leaked: ${outside} ms")
+    }
+}
+
+fn leaves_by_return(tok CancelToken) -> () {
+    supervised(cancel: tok) {
+        return
+    }
+    println("NOT REACHED")
+}
+
+fn leaves_by_value(tok CancelToken) -> int {
+    ro v = supervised(cancel: tok) {
+        return 42
+        0
+    }
+    println("NOT REACHED")
+    0
+}
+
+fn main() {
+    ro tok = CancelToken.new()
+    tok.cancel()
+
+    print("return: ")
+    leaves_by_return(tok)
+    sleeps_for_real()
+
+    print("value return: ${leaves_by_value(tok)}, ")
+    sleeps_for_real()
+
+    // A break out of the loop that encloses the block leaves the block.
+    for _i in 0..3 {
+        supervised(cancel: tok) {
+            break
+        }
+    }
+    print("break: ")
+    sleeps_for_real()
+}
