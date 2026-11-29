@@ -76,6 +76,13 @@ check_fail_with_code "$FIXTURES_DIR/neg_transitive_undeclared.nv" "E_UNDECLARED_
 check_pass "$FIXTURES_DIR/neg_erasure_fn_type.nv" "neg_erasure_fn_type.nv (no flag)"
 check_fail_with_code "$FIXTURES_DIR/neg_erasure_fn_type.nv" "E_EFFECT_ERASED_IN_FN_TYPE"
 
+# Registry 221.1 №1917: a call THROUGH A VALUE (fn-typed local/param, a
+# closure, a method on a value receiver, a protocol / generic-bound parameter).
+for f in "$FIXTURES_DIR"/neg_1917_*.nv; do
+    check_pass "$f" "$(basename "$f") (no flag)"
+    check_fail_with_code "$f" "E_UNDECLARED_TRANSITIVE_EFFECT"
+done
+
 echo
 echo "===== strict_effects_smoke: $pass_count passed, $fail_count failed ====="
 rm -f /tmp/strict_effects_smoke.out

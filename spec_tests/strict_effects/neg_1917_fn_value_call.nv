@@ -1,0 +1,34 @@
+// Plan 197 / Registry 221.1 №1917 (--strict-effects fixture, NEGATIVE).
+// Diagnostic: E_UNDECLARED_TRANSITIVE_EFFECT.
+// Must compile CLEAN without --strict-effects. Must FAIL with it: a call
+// THROUGH a fn-typed local whose type declares `Counter` is the same
+// obligation as calling `tick()` by name; before the fix only the named
+// form was checked.
+
+module strict_effects.neg_1917_fn_value_call
+
+type Counter effect {
+    fn next() -> int
+}
+
+fn tick() Counter -> int =>
+    Counter.next()
+
+type Lamp { on bool }
+
+fn Lamp @emit() Io -> () {
+    println("emit")
+}
+
+type Ticker protocol {
+    @tk() Counter -> int
+}
+
+#impl(Ticker)
+fn Lamp @tk() Counter -> int =>
+    Counter.next()
+
+fn caller() -> int {
+    ro f fn() Counter -> int = tick
+    f()
+}

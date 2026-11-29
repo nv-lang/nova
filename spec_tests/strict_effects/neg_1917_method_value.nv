@@ -1,0 +1,33 @@
+// Plan 197 / Registry 221.1 №1917 (--strict-effects fixture, NEGATIVE).
+// Diagnostic: E_UNDECLARED_TRANSITIVE_EFFECT.
+// Must compile CLEAN without --strict-effects. Must FAIL with it: an instance
+// method on a value receiver (`l.emit()` declares `Io`) -- the registry's own
+// `stdout().write(..)` / `l.emit()` blind spot.
+
+module strict_effects.neg_1917_method_value
+
+type Counter effect {
+    fn next() -> int
+}
+
+fn tick() Counter -> int =>
+    Counter.next()
+
+type Lamp { on bool }
+
+fn Lamp @emit() Io -> () {
+    println("emit")
+}
+
+type Ticker protocol {
+    @tk() Counter -> int
+}
+
+#impl(Ticker)
+fn Lamp @tk() Counter -> int =>
+    Counter.next()
+
+fn caller() -> () {
+    ro l = Lamp { on: false }
+    l.emit()
+}
