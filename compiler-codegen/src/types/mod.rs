@@ -2292,6 +2292,7 @@ pub fn check_module_with_sig_table(
 // ============================================================================
 
 /// Объявленная арность generic-типа.
+#[derive(Clone, Copy)]
 struct ArityInfo {
     /// Число объявленных generic-параметров.
     count: usize,
@@ -4135,6 +4136,11 @@ fn check_or_pattern_bindings(p: &Pattern, errors: &mut Vec<Diagnostic>) {
 struct TypeCheckCtx<'a> {
     /// Ф.2: имя типа → объявленная арность.
     arity: HashMap<String, ArityInfo>,
+    /// Registry 221.1 №1030 (W6): files whose `type` decls are the compiled
+    /// module's own (entry peers) -- only they earn the note "declared here"
+    /// in an arity diagnostic. Same set the `arity` table takes `decl_span`
+    /// from; `arity_get_here` needs it, because it reads the decl, not the row.
+    entry_type_files: std::collections::HashSet<crate::diag::FileId>,
     /// Plan 172.1 U.2.3.3: shared base signature registry (free fns + base methods,
     /// §0 single source) — replaces the local `fn_decls`/`method_table` build loop.
     /// Read via `self.sig.fn_decls` / `self.sig.method_table`, or the synth-aware
@@ -4237,21 +4243,14 @@ struct TypeCheckCtx<'a> {
     /// rewrite `@` into `@.data()` — infinite recursion). RAII-published by
     /// `CoerceSelfGuard`, mirrors `current_fn_return_ty`'s pattern.
     current_coerce_decl_span: std::cell::RefCell<Option<Span>>,
-    /// [M-compress-checksum-structvariant-ctor-xmodule] (Plan 173 P1): ВСЕ
-    /// имена sum-вариантов (payload и unit), собранные по `module.items`
-    /// НАПРЯМУЮ (Vec-обход — теряет ноль записей), в отличие от `types`
-    /// (HashMap, keyed по имени суммы — при co-presence НЕСКОЛЬКИХ
-    /// одноимённых sum-типов из разных модулей, например `ErrorKind` в
-    /// http/io/compress, `types.insert` перезаписывает — выживает только
-    /// ПОСЛЕДНИЙ; варианты остальных исчезают из `types.values()`).
-    /// E_UNKNOWN_TYPE-гейт (RecordLit variant-ctor) обязан видеть variant-имя
-    /// вне зависимости от того, чья одноимённая сумма победила слот в `types`.
-    sum_variant_names: HashSet<String>,
     /// Registry 221.1 #1260: variant name -> every sum declaring it (same
     /// lossless walk as `sum_variant_names`, duplicates kept). Read by
     /// `bare_variant_ctor_type`: a bare `Leaf(x)` is typed only when exactly one
     /// sum declares `Leaf`, so a shared name (`Empty`, №962) stays untyped.
-    variant_owners: HashMap<String, Vec<String>>,
+    /// Registry 221.1 №1030: holds the DECLARATIONS, not the names -- `types`
+    /// keeps one same-named decl, so a std `Slot` beside a user `Slot` is
+    /// reachable only through this lossless list. Read by `variant_owners_here`.
+    variant_owners: HashMap<String, Vec<&'a TypeDecl>>,
     /// [M-198-f4c-1-privfile-type-not-discriminated] (originally `priv(file)
     /// type`-only) + [M-fmt-write-protocol-collision-cycle-adjacent] (2026-07-21,
     /// broadened to EVERY type decl): lossless per-file overlay — same
@@ -4884,6 +4883,8 @@ impl<'a> TypeCheckCtx<'a> {
         sig: &'a crate::sig_registry::SigRegistry<'a>,
     ) -> Self {
         let mut arity: HashMap<String, ArityInfo> = HashMap::new();
+        let mut entry_type_files: std::collections::HashSet<crate::diag::FileId> =
+            std::collections::HashSet::new();
         // U.2.3.3: fn_decls/method_table read from `sig` (shared base registry);
         // only `types` is still collected here (needed locally below).
         let mut types: HashMap<String, &'a TypeDecl> = HashMap::new();
@@ -4907,10 +4908,9 @@ impl<'a> TypeCheckCtx<'a> {
         // `types.values()`. E_UNKNOWN_TYPE-гейт (RecordLit variant-ctor)
         // обязан видеть variant-имя вне зависимости от того, чья одноимённая
         // сумма победила слот в `types`.
-        let mut sum_variant_names: HashSet<String> = HashSet::new();
         // #1260: every sum declaring each variant name (same lossless walk) --
         // a bare ctor `Leaf(x)` names ONE sum only when exactly one declares it.
-        let mut variant_owners: HashMap<String, Vec<String>> = HashMap::new();
+        let mut variant_owners: HashMap<String, Vec<&'a TypeDecl>> = HashMap::new();
         for item in &module.items {
             match item {
                 Item::Fn(f) => {
@@ -4988,8 +4988,7 @@ impl<'a> TypeCheckCtx<'a> {
                         .insert(td.name.clone(), td);
                     if let TypeDeclKind::Sum(vs) = &td.kind {
                         for v in vs {
-                            sum_variant_names.insert(v.name.clone());
-                            variant_owners.entry(v.name.clone()).or_default().push(td.name.clone());
+                            variant_owners.entry(v.name.clone()).or_default().push(td);
                         }
                     }
                 }
@@ -5009,8 +5008,7 @@ impl<'a> TypeCheckCtx<'a> {
                     types.entry(td.name.clone()).or_insert(td);
                     if let TypeDeclKind::Sum(vs) = &td.kind {
                         for v in vs {
-                            sum_variant_names.insert(v.name.clone());
-                            variant_owners.entry(v.name.clone()).or_default().push(td.name.clone());
+                            variant_owners.entry(v.name.clone()).or_default().push(td);
                         }
                     }
                 }
@@ -5044,6 +5042,7 @@ impl<'a> TypeCheckCtx<'a> {
         };
         for item in own_items {
             if let Item::Type(td) = item {
+                entry_type_files.insert(td.span.file_id);
                 arity.insert(
                     td.name.clone(),
                     ArityInfo { count: td.generics.len(), decl_span: Some(td.span) },
@@ -5495,7 +5494,7 @@ impl<'a> TypeCheckCtx<'a> {
                 *ret = None;
             }
         }
-        TypeCheckCtx { arity, sig, synth_methods, blanket_method_names, module_const_names, types: TypeTable::new(types, colliding_type_names.clone()), const_types, assoc_const_types, coerce_pairs, generic_coerce_patterns, current_coerce_decl_span: std::cell::RefCell::new(None), sum_variant_names, variant_owners, file_local_types, file_imports, file_fn_imports, import_alias_refs: module.import_alias_refs.clone(), wide_int_spans: module.wide_int_spans.clone(), file_paths,
+        TypeCheckCtx { arity, entry_type_files, sig, synth_methods, blanket_method_names, module_const_names, types: TypeTable::new(types, colliding_type_names.clone()), const_types, assoc_const_types, coerce_pairs, generic_coerce_patterns, current_coerce_decl_span: std::cell::RefCell::new(None), variant_owners, file_local_types, file_imports, file_fn_imports, import_alias_refs: module.import_alias_refs.clone(), wide_int_spans: module.wide_int_spans.clone(), file_paths,
             colliding_type_names, imported_modules,
             current_file: std::cell::Cell::new(None),
             current_fail_payload: std::cell::RefCell::new(None),
@@ -5747,6 +5746,88 @@ impl<'a> TypeCheckCtx<'a> {
         }
     }
 
+    /// Registry 221.1 №1030 (W6, №705): the arity of a type name, read by the
+    /// CURRENT FILE -- the rule `types_get_for_file` applies to the type table,
+    /// applied to its sibling. `self.arity` is keyed by the bare name and the
+    /// compiled package's own declarations overwrite every same-named row in
+    /// it, so a user `type Slot[T]` re-arity-checked `Slot[K, V]` inside
+    /// `std.collections.hash_map` -- a private type of ANOTHER module, which
+    /// the user's file neither imports nor can see -- and the diagnostic
+    /// pointed into std's own source. The decl the file resolves to answers;
+    /// what no decl carries (primitives, the `Option`/`Result` fallbacks) keeps
+    /// the former global row. The lookup only refines.
+    #[track_caller]
+    fn arity_get_here(&self, name: &str) -> Option<ArityInfo> {
+        if let Some(td) = self.types_get_here(name) {
+            let decl_span = self.entry_type_files.contains(&td.span.file_id).then_some(td.span);
+            return Some(ArityInfo { count: td.generics.len(), decl_span });
+        }
+        self.arity.get(name).copied()
+    }
+
+    /// Registry 221.1 №1030 (W6): the sums declaring variant `name` that the
+    /// CURRENT FILE sees, the one declared in that very file first.
+    ///
+    /// `variant_owners` is lossless and bare-named: a private `Empty` of one
+    /// module reached every module, and `@buckets[i] = Empty` inside std's
+    /// `HashMap` was typed as the prelude `ParseBoolError`. An owner counts
+    /// when it is the sum the file resolves the owner's name to -- the same
+    /// resolution every type reference in that file gets (`types_get_for_file`:
+    /// own file first, then imports, then the global slot). A name declared in
+    /// ONE file keeps the former answer (its slot cannot be overwritten); with
+    /// no file set, so does every name, and nothing is reordered.
+    fn variant_owners_here(&self, name: &str) -> Option<Vec<&'a TypeDecl>> {
+        let owners = self.variant_owners.get(name)?;
+        let Some(fid) = self.current_file.get() else {
+            return Some(owners.clone());
+        };
+        let mut visible: Vec<&'a TypeDecl> =
+            owners.iter().copied().filter(|td| self.sum_visible_here(td)).collect();
+        visible.sort_by_key(|td| td.span.file_id != fid);
+        Some(visible)
+    }
+
+    /// №1030: is `td` the sum the CURRENT FILE resolves `td`'s name to? Only a
+    /// name declared in more than one file can resolve to another decl, so
+    /// every other decl keeps the former answer.
+    fn sum_visible_here(&self, td: &'a TypeDecl) -> bool {
+        !self.colliding_type_names.contains(&td.name)
+            || self.types_get_here(&td.name).is_some_and(|r| std::ptr::eq(r, td))
+    }
+
+    /// №1030: the ONE sum a bare `name` may be read as a variant of, given what
+    /// the CURRENT FILE sees (`variant_owners_here`): the single sum declared in
+    /// that file, else -- only when no other is visible -- the single owner.
+    /// `None` when the file does not decide: a name two sums share is left to
+    /// the expected type, as it was (two of one file too -- No.1964 kin).
+    fn the_variant_owner_here(&self, name: &str) -> Option<&'a TypeDecl> {
+        self.the_one_owner_here(&self.variant_owners_here(name)?)
+    }
+
+    /// №1030: the one sum of `owners` (already what the CURRENT FILE sees) a
+    /// bare variant name reads as: the single sum declared in that file, else
+    /// the single one. `None` when the file does not decide: a name two sums
+    /// share is left to the expected type, as it was (two of one file too --
+    /// No.1964 kin).
+    fn the_one_owner_here(&self, owners: &[&'a TypeDecl]) -> Option<&'a TypeDecl> {
+        match owners.split_first() {
+            Some((first, [])) => Some(first),
+            Some((first, rest))
+                if Some(first.span.file_id) == self.current_file.get()
+                    && rest.iter().all(|td| td.span.file_id != first.span.file_id) =>
+            {
+                Some(first)
+            }
+            _ => None,
+        }
+    }
+
+    /// Registry 221.1 №1030 (W6): is `name` a variant of a sum the CURRENT
+    /// FILE sees? The file-aware reading of the former `sum_variant_names`.
+    fn variant_name_visible_here(&self, name: &str) -> bool {
+        self.variant_owners_here(name).is_some_and(|o| !o.is_empty())
+    }
+
     // `#[track_caller]` пробрасывается по ЦЕПОЧКЕ: без него трасса
     // называет сам аксессор, а не площадку, ради которой она заведена.
     #[track_caller]
@@ -5995,6 +6076,7 @@ impl<'a> TypeCheckCtx<'a> {
         for item in &module.items {
             if let Item::Type(td) = item {
                 if td.impl_protocols.is_empty() { continue; }
+                let _file_scope = self.enter_file(td.span.file_id);
                 self.verify_impl_protocols(td, errors);
             }
         }
@@ -6006,6 +6088,7 @@ impl<'a> TypeCheckCtx<'a> {
         for item in &module.items {
             if let Item::Fn(fd) = item {
                 if fd.impl_protocols.is_empty() { continue; }
+                let _file_scope = self.enter_file(fd.span.file_id);
                 self.verify_method_impl_protocols(fd, errors);
             }
         }
@@ -6094,6 +6177,7 @@ impl<'a> TypeCheckCtx<'a> {
                     // import's merged methods carry `Vec[T]` type-refs that
                     // arity-check (E7310) against the user's non-generic decl.
                     // Skip those merged methods — user wins entirely (D29).
+                    let _file_scope = self.enter_file(fd.span.file_id);
                     if self.is_shadowed_import_method(fd) {
                         continue;
                     }
@@ -6266,6 +6350,7 @@ impl<'a> TypeCheckCtx<'a> {
                             }
                         }
                         Item::Test(t) => {
+                            let _file_scope = self.enter_file(t.span.file_id);
                             let gs: GenericScope = HashMap::new();
                             let mut scope: HashMap<String, TypeRef> = HashMap::new();
                             self.f1_block(&t.body, &gs, &mut scope, &mut peer_errors);
@@ -6291,6 +6376,7 @@ impl<'a> TypeCheckCtx<'a> {
                     // declared effects, needed to verify a block-form
                     // `consume X = e { body }`'s auto-inserted cleanup call
                     // doesn't carry an undeclared direct effect.
+                    let _file_scope = self.enter_file(fd.span.file_id);
                     let cfe = Some(fd.effects.as_slice());
                     match &fd.body {
                         FnBody::Block(b) => self.check_consume_scopes_in_block(b, cfe, errors),
@@ -6301,8 +6387,12 @@ impl<'a> TypeCheckCtx<'a> {
                 // Test/bench bodies have no fn-sig to declare effects against —
                 // `None` = ambient/unchecked, same treatment effect
                 // declarations already get for test bodies elsewhere.
-                Item::Test(t) => self.check_consume_scopes_in_block(&t.body, None, errors),
+                Item::Test(t) => {
+                    let _file_scope = self.enter_file(t.span.file_id);
+                    self.check_consume_scopes_in_block(&t.body, None, errors)
+                }
                 Item::Bench(b) => {
+                    let _file_scope = self.enter_file(b.span.file_id);
                     for s in &b.setup { self.check_consume_scopes_in_stmt(s, None, errors); }
                     self.check_consume_scopes_in_block(&b.measure_body, None, errors);
                     for s in &b.teardown { self.check_consume_scopes_in_stmt(s, None, errors); }
@@ -8505,7 +8595,7 @@ impl<'a> TypeCheckCtx<'a> {
                 // #971: an unknown name is no longer "not our business" -- it
                 // used to return here and switch off every check in its
                 // position (`unknown_type_name.rs`).
-                let Some(info) = self.arity.get(name) else {
+                let Some(info) = self.arity_get_here(name) else {
                     if !self.annotation_type_name_visible(name, gs) {
                         errors.push(Self::unknown_annotation_type_diag(name, *span));
                     }
@@ -8517,7 +8607,7 @@ impl<'a> TypeCheckCtx<'a> {
                 // Это легальный idiom Nova — не arity-ошибка. Ошибка только
                 // когда аргументы УКАЗАНЫ, но их число неверно.
                 if actual > 0 && actual != info.count {
-                    errors.push(arity_diag(name, info, actual, *span));
+                    errors.push(arity_diag(name, &info, actual, *span));
                 }
             }
             TypeRef::Array(inner, _) | TypeRef::FixedArray(_, inner, _) => {
@@ -8843,14 +8933,14 @@ impl<'a> TypeCheckCtx<'a> {
                 };
                 if let Some(name) = target {
                     if !gs.contains_key(name) && !arity_exempt(name) {
-                        if let Some(info) = self.arity.get(name) {
+                        if let Some(info) = self.arity_get_here(name) {
                             // turbofish всегда указывает аргументы явно —
                             // пустой `[]` не парсится; проверяем как есть.
                             if !type_args.is_empty()
                                 && type_args.len() != info.count
                             {
                                 errors.push(arity_diag(
-                                    name, info, type_args.len(), e.span,
+                                    name, &info, type_args.len(), e.span,
                                 ));
                             }
                         }
@@ -8963,7 +9053,7 @@ impl<'a> TypeCheckCtx<'a> {
                             // `types.values()`. `sum_variant_names` собран
                             // ЛОССЛЕСС (прямой Vec-обход `module.items`) — не
                             // подвержен этой коллизии.
-                            && !self.sum_variant_names.contains(last)
+                            && !self.variant_name_visible_here(last)
                         {
                             errors.push(Diagnostic::new(
                                 format!(
@@ -11250,20 +11340,9 @@ impl<'a> TypeCheckCtx<'a> {
                         // имя ВАРИАНТА (не в self.types) → тип литерала = содержащий
                         // sum; гейт: единственный non-generic sum с record-вариантом.
                         if name.len() == 1 && !self.types_get_here_contains(last.as_str()) && e.id.is_set() {
-                            let mut owner: Option<&String> = None;
-                            let mut ambiguous = false;
-                            for (tn, td2) in self.types.iter() {
-                                if let TypeDeclKind::Sum(vs) = &td2.kind {
-                                    if td2.generics.is_empty()
-                                        && vs.iter().any(|v| v.name == *last
-                                            && matches!(v.kind, SumVariantKind::Record(_)))
-                                    {
-                                        if owner.is_some() { ambiguous = true; break; }
-                                        owner = Some(tn);
-                                    }
-                                }
-                            }
-                            if let (Some(tn), false) = (owner, ambiguous) {
+                            // Registry 221.1 №1030: the same file-aware owner
+                            // search `infer_expr_type` makes for this shape.
+                            if let Some(tn) = self.bare_record_variant_owner(last) {
                                 self.resolved_types_buf.borrow_mut().insert(
                                     e.id,
                                     ResolvedType::Named {
@@ -12455,10 +12534,9 @@ impl<'a> TypeCheckCtx<'a> {
                             // variant-constructor arms elsewhere in this match already
                             // handle that shape correctly. Byte-identical when no sum in
                             // scope declares a variant of this bare name.
-                            let shadows_sum_variant = self.types.values().any(|td| {
-                                matches!(&td.kind, TypeDeclKind::Sum(variants)
-                                    if variants.iter().any(|v| v.name == *fname))
-                            });
+                            // Registry 221.1 №1030: read through the file-aware
+                            // accessor, not by a walk of the bare-named `types`.
+                            let shadows_sum_variant = self.variant_name_visible_here(fname);
                             let is_newtype_or_tuple_ctor = !shadows_sum_variant
                                 && self.types_get_here(fname.as_str())
                                 .map(|td| matches!(&td.kind, TypeDeclKind::Newtype(_) | TypeDeclKind::NamedTuple(_)))
@@ -13839,7 +13917,7 @@ impl<'a> TypeCheckCtx<'a> {
                     let Some((name, span)) = bare else { continue };
                     // Имя, которое ЕСТЬ вариант суммы, остаётся вариантом: иначе
                     // константа с именем варианта убила бы законный разбор.
-                    if self.sum_variant_names.contains(name.as_str()) {
+                    if self.variant_name_visible_here(name.as_str()) {
                         continue;
                     }
                     if !self.module_const_names.contains(name.as_str()) {
@@ -18273,24 +18351,22 @@ impl<'a> TypeCheckCtx<'a> {
         {
             return None;
         }
-        let owners: Vec<&String> = self.types.iter()
-            .filter_map(|(type_name, td)| match &td.kind {
-                TypeDeclKind::Sum(variants)
-                    if !td.generics.is_empty()
-                        && variants.iter().any(|v| &v.name == name && matches!(&v.kind,
-                            SumVariantKind::Tuple(fields) if fields.len() == args.len())) =>
-                    Some(type_name),
-                _ => None,
+        // Registry 221.1 №1030: the owners are what the CURRENT FILE sees.
+        let owners: Vec<&'a TypeDecl> = self
+            .variant_owners_here(name)?
+            .into_iter()
+            .filter(|td| {
+                !td.generics.is_empty()
+                    && matches!(&td.kind, TypeDeclKind::Sum(variants)
+                        if variants.iter().any(|v| v.name == name.as_str() && matches!(&v.kind,
+                            SumVariantKind::Tuple(fields) if fields.len() == args.len())))
             })
             .collect();
-        match owners.as_slice() {
-            [only] => Some(TypeRef::Named {
-                path: vec![(*only).clone()],
-                generics: Vec::new(),
-                span: e.span,
-            }),
-            _ => None,
-        }
+        self.the_one_owner_here(&owners).map(|td| TypeRef::Named {
+            path: vec![td.name.clone()],
+            generics: Vec::new(),
+            span: e.span,
+        })
     }
 
     fn check_instance_overload(
@@ -26097,42 +26173,11 @@ impl<'a> TypeCheckCtx<'a> {
         if scope.contains_key(name) || self.sig.fn_decls.contains_key(name) || self.types_get_here(name).is_some() {
             return None;
         }
-        let owners = self.variant_owners.get(name)?;
-        let owner = match owners.as_slice() {
-            [single] => single,
-            // Item 49/29 family (task 144, module-local wins): several sums
-            // declare the variant name -- prefer the one the CURRENT FILE
-            // declares (enter_file/file_local_types, No. 705 mechanism), so a
-            // leaked same-name variant (e.g. io's ErrorKind.UnexpectedEof
-            // reaching every module through the prelude std.io import) does
-            // not strip a module of its own variant. No current-file owner ->
-            // ambiguous, as before.
-            multi => self.prefer_file_local_variant_owner(multi)?,
-        };
-        self.variant_ctor_type(owner, name, args, scope, span)
-    }
-
-    /// Among `owners` (type names owning a same-name variant), the one the
-    /// CURRENT file itself declares, when `enter_file` is active. None when
-    /// no file is set or the file declares none of them.
-    fn prefer_file_local_variant_owner<'b>(&self, owners: &'b [String]) -> Option<&'b String> {
-        let fid = self.current_file.get()?;
-        let locals = self.file_local_types.get(&fid)?;
-        // SAME-FILE TIE (nova-postgres regression, registry No. 1964 kin):
-        // when SEVERAL owners of the variant live in the current file
-        // (PgEvent and its TEMP-DIAG twin Event2 in one session.nv), an
-        // arbitrary `find`-first pick cuts off the expected-type context
-        // (the call-arg knew []PgEvent) and E7301s the wrong owner.
-        // Prefer a file-local owner ONLY when it is the UNIQUE local one;
-        // a tie stays ambiguous -- the expected-type channel decides.
-        let mut hit: Option<&'b String> = None;
-        for o in owners {
-            if locals.contains_key(o) {
-                if hit.is_some() { return None; }
-                hit = Some(o);
-            }
-        }
-        hit
+        // Item 49/29 family (task 144, module-local wins), several sums declare
+        // the variant name: registry 221.1 №1030 -- the sum the CURRENT FILE
+        // declares, else the single one it sees; an unresolved tie is untyped.
+        let owner = self.the_variant_owner_here(name)?;
+        self.variant_ctor_type(&owner.name, name, args, scope, span)
     }
 
     fn variant_ctor_type(&self, sum: &str, variant: &str, args: &[CallArg], scope: &HashMap<String, TypeRef>, span: Span) -> Option<TypeRef> {
@@ -26275,16 +26320,32 @@ impl<'a> TypeCheckCtx<'a> {
                 // the owners, so `mut acc = Empty` inside `LinkedList[T]` (or
                 // `@buckets[i] = Empty` inside `HashMap[K, V]`) was typed as the one
                 // non-generic owner left -- the prelude's `ParseBoolError`.
-                let owners: Vec<(&String, crate::diag::FileId, bool)> = self.types.iter()
-                    .filter_map(|(type_name, td)| {
-                        if let TypeDeclKind::Sum(variants) = &td.kind {
-                            if variants.iter().any(|v| &v.name == name) {
-                                return Some((type_name, td.span.file_id, !td.generics.is_empty()));
-                            }
-                        }
-                        None
-                    })
+                // Registry 221.1 №1030 (W6): the owners are what the CURRENT FILE
+                // sees (`variant_owners_here`), the file's own sum first -- a
+                // walk of `self.types` saw ONE `Slot` where std and the user each
+                // declared one, and std's own `Empty` was left to the sorted tie.
+                let owners: Vec<(&String, crate::diag::FileId, bool)> =
+                    self.variant_owners_here(name)?
+                        .into_iter()
+                        .filter(|td| matches!(td.kind, TypeDeclKind::Sum(_)))
+                        .map(|td| (&td.name, td.span.file_id, !td.generics.is_empty()))
+                        .collect();
+                // №1030: ONE sum of the reading file declares the name -- it is
+                // that file's answer before any tie-break over the merged CU
+                // (a second one in the same file leaves the tie-break below).
+                let mut own_file: Vec<(&String, bool)> = owners
+                    .iter()
+                    .filter(|(_, fid, _)| Some(*fid) == self.current_file.get())
+                    .map(|(n, _, g)| (*n, *g))
                     .collect();
+                if own_file.len() == 1 {
+                    let (type_name, generic) = own_file.remove(0);
+                    return generic.then_some(TypeRef::Named {
+                        path: vec![type_name.clone()],
+                        generics: Vec::new(),
+                        span: expr.span,
+                    });
+                }
                 // Registry 221.1 #1555: a bare variant is first the variant of a sum
                 // of the READING module. The tie-break below ran over the whole merged
                 // CU, so a library's `Get` (its own `Method`) became the importer's
@@ -30055,32 +30116,19 @@ impl<'a> TypeCheckCtx<'a> {
     /// -- a sum cannot be record-built, so the unrelated type must not decide
     /// the literal's reading.
     fn bare_record_variant_owner(&self, name: &str) -> Option<String> {
-        let mut owners: Vec<&String> = Vec::new();
-        for (tn, td) in self.types.iter() {
-            if let TypeDeclKind::Sum(vs) = &td.kind {
-                if td.generics.is_empty()
-                    && vs
-                        .iter()
-                        .any(|v| v.name == name && matches!(v.kind, SumVariantKind::Record(_)))
-                {
-                    owners.push(tn);
-                }
-            }
-        }
-        match owners.len() {
-            1 => Some(owners[0].clone()),
-            // Item 49/29 family (task 144, module-local wins): several sums own
-            // a same-name Record variant -- prefer the one the CURRENT file
-            // declares (see prefer_file_local_variant_owner); io's leaked
-            // ErrorKind.UnexpectedEof must not strip toml of its own
-            // ParseTomlError.UnexpectedEof. No current-file owner -> ambiguous,
-            // as before.
-            _ => self
-                .prefer_file_local_variant_owner(
-                    &owners.iter().map(|o| (*o).clone()).collect::<Vec<_>>(),
-                )
-                .cloned(),
-        }
+        // Registry 221.1 №1030 (W6): the owners come from what the CURRENT FILE
+        // sees (`variant_owners_here`), not from a walk of the bare-named
+        // `types` -- which keeps ONE `Slot` where two modules declared one.
+        let owners: Vec<&'a TypeDecl> = self
+            .variant_owners_here(name)?
+            .into_iter()
+            .filter(|td| {
+                td.generics.is_empty()
+                    && matches!(&td.kind, TypeDeclKind::Sum(vs)
+                        if vs.iter().any(|v| v.name == name && matches!(v.kind, SumVariantKind::Record(_))))
+            })
+            .collect();
+        self.the_one_owner_here(&owners).map(|td| td.name.clone())
     }
 
     /// Returns `true` if `expr` is an access path that goes through a readonly field,

@@ -143,18 +143,18 @@ impl<'a> TypeCheckCtx<'a> {
         }
         // A bare record variant: the ONE sum declaring it (the owner search
         // `f1_expr_inner` and `infer_expr_type` already do for this shape).
-        let mut owner: Option<&String> = None;
-        for (tn, td) in self.types.iter() {
-            if let TypeDeclKind::Sum(vs) = &td.kind {
-                if vs.iter().any(|v| &v.name == last && matches!(v.kind, SumVariantKind::Record(_))) {
-                    if owner.is_some() {
-                        return None;
-                    }
-                    owner = Some(tn);
-                }
-            }
-        }
-        self.variant_schema(owner?, last).map(|s| (s, true))
+        // Registry 221.1 №1030: the owners are what the CURRENT FILE sees, not
+        // a walk of the bare-named `types` (one `Slot` for two modules).
+        let owners: Vec<&'a TypeDecl> = self
+            .variant_owners_here(last)?
+            .into_iter()
+            .filter(|td| {
+                matches!(&td.kind, TypeDeclKind::Sum(vs)
+                    if vs.iter().any(|v| v.name == *last && matches!(v.kind, SumVariantKind::Record(_))))
+            })
+            .collect();
+        let owner = self.the_one_owner_here(&owners)?;
+        self.variant_schema(&owner.name, last).map(|s| (s, true))
     }
 
     /// Every fault of `fields` against `schema`, as ready diagnostics.
