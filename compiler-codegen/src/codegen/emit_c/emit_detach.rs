@@ -70,6 +70,63 @@ impl CEmitter {
     /// Bootstrap default handler is SyncDetach: body executes inline in the caller's
     /// stack, no fiber, no scheduler. Production runtime would route to a global
     /// supervisor on a separate OS thread (with LogAndDrop default panic policy).
+    /// Registry 221.1 №2047: outer names a fiber body only MOVES, never
+    /// aliases. `spawn/detach consume b = x { … }` (and the shadowing
+    /// `consume i = i` the E_CONCURRENT_MUT_CAPTURE diagnostic suggests)
+    /// desugars to a head `Stmt::ConsumeScope` spine whose init reads the
+    /// outer `x` — that init is a MOVE of the outer value, not a mutating
+    /// use. When it is the body's ONLY reference to `x`, capturing `x` through
+    /// the mut box arm boxed a variable nobody mutates: the box is initialised
+    /// ONCE per call (Plan 248), every later parent read/write of `x` goes
+    /// through it by EMISSION order while the reads emitted BEFORE the fiber
+    /// site stay on the plain local, and the children share the one cell.
+    /// With the loop counter as the source that split the counter in two —
+    /// the condition read the never-changing local, the increment wrote the
+    /// box — an unbounded loop; without a loop it was a stale/late read.
+    ///
+    /// Scope of the result: names returned here are BY-VALUE captures (a
+    /// per-execution snapshot into the ctx; no box, no `var_boxed`). A name
+    /// the body also reads or mutates elsewhere stays on its old path, and
+    /// the plain `detach { x = … }` mutating capture is untouched.
+    pub(super) fn consume_moved_captures(body: &Block) -> HashSet<String> {
+        let mut moved: Vec<String> = Vec::new();
+        let mut shadowed: HashSet<String> = HashSet::new();
+        let mut tail_refs: Vec<String> = Vec::new();
+        let mut cur: &Block = body;
+        loop {
+            match cur.stmts.first() {
+                Some(Stmt::ConsumeScope { binding, init, re_consume, body: inner, .. })
+                    if !*re_consume =>
+                {
+                    let mut init_refs: Vec<String> = Vec::new();
+                    Self::collect_idents_expr(init, &mut init_refs);
+                    // An init naming an EARLIER spine binding reads that
+                    // binding, not the outer function's variable.
+                    for n in init_refs {
+                        if !shadowed.contains(&n) { moved.push(n); }
+                    }
+                    shadowed.insert(binding.clone());
+                    if cur.stmts.len() == 1 && cur.trailing.is_none() {
+                        cur = inner;
+                        continue;
+                    }
+                    // Sibling statements after this layer: part of the tail.
+                    Self::collect_idents_block(inner, &mut tail_refs);
+                    for s in &cur.stmts[1..] { Self::collect_idents_stmt(s, &mut tail_refs); }
+                    if let Some(t) = &cur.trailing { Self::collect_idents_expr(t, &mut tail_refs); }
+                }
+                _ => Self::collect_idents_block(cur, &mut tail_refs),
+            }
+            break;
+        }
+        // A reference in the tail to a name some spine layer BINDS is a read
+        // of that binding (the outer name is shadowed from the layer on), so
+        // it says nothing about the outer variable.
+        moved.into_iter()
+            .filter(|n| shadowed.contains(n) || !tail_refs.contains(n))
+            .collect()
+    }
+
     /// Plan 83.4.5.2 Ф.2 (2026-05-23): `detach { body }` — production-grade
     /// fire-and-forget на orphan fiber (D50 AsyncDetach default).
     ///
@@ -118,6 +175,8 @@ impl CEmitter {
         refs.dedup();
         let mut bound: HashSet<String> = HashSet::new();
         Self::collect_bound_names_block(body, &mut bound);
+        // Registry 221.1 №2047: consume-binding inits are moves, not aliases.
+        let moved_captures = Self::consume_moved_captures(body);
 
         // [M-parfor-capture-callee-name-collides-std-local] -- THE SAME SKIP
         // `emit_spawn` HAS, MISSING HERE UNTIL 2026-08-23 (registry #534).
@@ -162,7 +221,7 @@ impl CEmitter {
                 // touching the caller's real `n`.
                 let is_mut = self.var_mutable.contains(&name)
                     || self.mut_param_names.contains(&name);
-                let by_value = !is_mut;
+                let by_value = !is_mut || moved_captures.contains(&name);
                 captures.push((name, ty, by_value));
             }
         }

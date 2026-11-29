@@ -1,0 +1,169 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Registry 221.1 №2047: `detach consume id = i { … }` (and the `spawn`
+// twin) over an OUTER `mut` local INSIDE a loop.
+//
+// Root cause (compiler-codegen/src/codegen/emit_c/emit_detach.rs,
+// `emit_detach`'s capture-analysis loop; same decision in `emit_spawn`):
+// the consume binding's init `Ident(i)` was the body's only reference to
+// the outer `mut i`, yet it was classified as a MUTATING capture and took
+// the heap-box arm. The box is allocated ONCE per call (`if (!bv) *bv = i`,
+// Plan 248), every later read/write of `i` in the parent is redirected
+// through it by EMISSION order, and the children share that one cell:
+//
+//   while (1) { if (!(i < 4)) break;            // plain local, never changes
+//     … if (!box) { box = alloc; *box = i; }    // first iteration only
+//     … spawn(child, box)
+//     *(box ? box : &i) = add(*(box ? box : &i), 1);  // writes the box
+//   }
+//
+// so the loop condition read a counter that never moved: the carrier ran
+// ~156k+ iterations instead of N (runaway, ids far past the bound). The
+// same box made every NON-runaway shape print stale/late values too (the
+// children of iterations 2..N read whatever the box holds when they are
+// scheduled, not the value at their own detach).
+//
+// Fix: a name the fiber body only MOVES — the init of the head
+// `Stmt::ConsumeScope` spine (`spawn/detach consume b = x { … }`, incl.
+// the shadowing `consume i = i` form) and references nowhere else in the
+// body — is a BY-VALUE capture: a per-execution snapshot into the ctx, no
+// box, no parent-side redirect. The parent's own storage is untouched.
+//
+// Value-checked through an atomic: child order is scheduler-defined, so
+// each child adds `id + 1` to `seen` and the test asserts the SUM (0+1+2+3
+// + 4 ones = 10) plus the parent's counter after the loop.
+
+module spec_tests.conformance.standalone.detach_consume_binding_moves_outer_mut_value
+
+// Shape 1 — the exact carrier: the loop counter itself is the moved value,
+// incremented AFTER the detach (pre-fix: runaway, never returns).
+fn r2047_while_post_increment(n int) Detach -> int {
+    mut i = 0
+    mut seen = AtomicInt.new(0)
+    // Deliberate `while` (nv-coding-style §10): the registered repro is a
+    // counted while-block whose counter is the consume source — that is
+    // exactly the shape a `for` rewrites away.
+    // nova:allow W_WHILE_COUNTER_FOR_RANGE -- counted while-block whose counter is the consume source is the registered repro shape (№2047)
+    while i < n {
+        detach consume id = i { ro _ = seen.fetch_add(id + 1) }
+        i += 1
+    }
+    runtime.drain_orphans()
+    return seen.load() * 100 + i
+}
+
+// Shape 2 — incremented BEFORE the detach: children must see 1..n (pre-fix:
+// every child read the once-initialised box, `d 1` four times, `i == 1`).
+fn r2047_while_pre_increment(n int) Detach -> int {
+    mut i = 0
+    mut seen = AtomicInt.new(0)
+    // nova:allow W_WHILE_COUNTER_FOR_RANGE -- see shape 1
+    while i < n {
+        i += 1
+        detach consume id = i { ro _ = seen.fetch_add(id) }
+    }
+    runtime.drain_orphans()
+    return seen.load() * 100 + i
+}
+
+// Shape 3 — the shadowing form the E_CONCURRENT_MUT_CAPTURE diagnostic
+// itself suggests (`detach consume i { … }` desugars to `consume i = i`).
+fn r2047_while_shadowing(n int) Detach -> int {
+    mut i = 0
+    mut seen = AtomicInt.new(0)
+    // nova:allow W_WHILE_COUNTER_FOR_RANGE -- see shape 1
+    while i < n {
+        detach consume i = i { ro _ = seen.fetch_add(i + 1) }
+        i += 1
+    }
+    runtime.drain_orphans()
+    return seen.load() * 100 + i
+}
+
+// Shape 4 — non-Ident init (`i + 0`): still a move of the current value.
+fn r2047_while_expr_init(n int) Detach -> int {
+    mut i = 0
+    mut seen = AtomicInt.new(0)
+    // nova:allow W_WHILE_COUNTER_FOR_RANGE -- see shape 1
+    while i < n {
+        detach consume id = i + 0 { ro _ = seen.fetch_add(id + 1) }
+        i += 1
+    }
+    runtime.drain_orphans()
+    return seen.load() * 100 + i
+}
+
+// Shape 5 — TWO consume sites over the same counter in one iteration: each
+// child still sees its own iteration's value.
+fn r2047_while_two_sites(n int) Detach -> int {
+    mut i = 0
+    mut seen = AtomicInt.new(0)
+    // nova:allow W_WHILE_COUNTER_FOR_RANGE -- see shape 1
+    while i < n {
+        detach consume a = i { ro _ = seen.fetch_add(a + 1) }
+        detach consume b = i { ro _ = seen.fetch_add(b + 1) }
+        i += 1
+    }
+    runtime.drain_orphans()
+    return seen.load() * 100 + i
+}
+
+// Shape 6 — no loop at all: one detach, the parent mutates `i` right after.
+// The child must observe the value AT THE DETACH (pre-fix: `1`, read from
+// the shared box after the parent's increment).
+fn r2047_single_then_mutate() Detach -> int {
+    mut i = 0
+    mut seen = AtomicInt.new(0)
+    detach consume id = i { ro _ = seen.fetch_add(id + 1) }
+    i += 1
+    runtime.drain_orphans()
+    return seen.load() * 100 + i
+}
+
+// Shape 7 — the `spawn` twin (supervised scope joins, no drain needed).
+fn r2047_spawn_while(n int) Detach -> int {
+    mut i = 0
+    mut seen = AtomicInt.new(0)
+    supervised {
+        // nova:allow W_WHILE_COUNTER_FOR_RANGE -- see shape 1
+        while i < n {
+            spawn consume id = i { ro _ = seen.fetch_add(id + 1) }
+            i += 1
+        }
+    }
+    return seen.load() * 100 + i
+}
+
+test "detach consume binding moves the outer mut value: while, post-increment (value-checked, №2047)" {
+    ro r = r2047_while_post_increment(4)
+    assert(r == 1004)
+}
+
+test "detach consume binding moves the outer mut value: while, pre-increment (value-checked, №2047)" {
+    ro r = r2047_while_pre_increment(4)
+    assert(r == 1004)
+}
+
+test "detach consume binding moves the outer mut value: shadowing consume i = i (value-checked, №2047)" {
+    ro r = r2047_while_shadowing(4)
+    assert(r == 1004)
+}
+
+test "detach consume binding moves the outer mut value: non-Ident init (value-checked, №2047)" {
+    ro r = r2047_while_expr_init(4)
+    assert(r == 1004)
+}
+
+test "detach consume binding moves the outer mut value: two sites per iteration (value-checked, №2047)" {
+    ro r = r2047_while_two_sites(4)
+    assert(r == 2004)
+}
+
+test "detach consume binding moves the outer mut value: single detach, then mutate (value-checked, №2047)" {
+    ro r = r2047_single_then_mutate()
+    assert(r == 101)
+}
+
+test "spawn consume binding moves the outer mut value: while, post-increment (value-checked, №2047)" {
+    ro r = r2047_spawn_while(4)
+    assert(r == 1004)
+}
