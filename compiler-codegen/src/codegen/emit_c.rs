@@ -930,6 +930,13 @@ pub struct CEmitter {
     /// the declaration was already emitted above the setjmp. The name is removed
     /// from this set on first use so sibling scopes with the same name work normally.
     hoisted_let_vars: HashSet<String>,
+    /// Registry 221.1 No.2019: names whose STATIC Nova type is `any` but whose
+    /// C type is the erased `void*` with no entry in the checker's
+    /// `resolved_types` channel -- an un-annotated handler-literal parameter
+    /// (`on_child_fail(idx, err)`) and a plain `ro e = <such name>` copy of it.
+    /// Consulted by the method-call fallback that has no runtime type to
+    /// dispatch on; see the `E_ANY_METHOD_UNNARROWED` site.
+    any_locals: HashSet<String>,
     /// Plan 72 P0 (E7201): variables whose declared Nova type is a protocol type
     /// (erased to void*). Maps var_name → protocol type name for diagnostics.
     /// Used to detect method calls on erased protocol values at compile time.
@@ -2776,6 +2783,7 @@ impl CEmitter {
             pattern_binding_overrides: RefCell::new(HashMap::new()),
             var_mutable: HashSet::new(),
             hoisted_let_vars: HashSet::new(),
+            any_locals: HashSet::new(),
             protocol_vars: HashMap::new(),
             result_type_params: HashMap::new(),
             fn_result_type_params: HashMap::new(),
@@ -14032,6 +14040,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             let saved_params: Vec<(String, Option<String>)> = method_param_types.iter()
                 .map(|(n, t)| (n.clone(), self.var_types.insert(n.clone(), t.clone())))
                 .collect();
+            // No.2019: an op parameter erased to `void*` is an `any` value the
+            // checker's resolved-type channel does not describe.
+            for (n, t) in &method_param_types {
+                if t == "void*" { self.any_locals.insert(n.clone()); } else { self.any_locals.remove(n); }
+            }
 
             // Plan 61 Ф.3: typed Fail[E] handler-arm population. Если effect
             // is Fail и handler-arm param has explicit annotation `e: E` где
@@ -14415,6 +14428,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             let saved_params: Vec<(String, Option<String>)> = method_param_types.iter()
                 .map(|(n, t)| (n.clone(), self.var_types.insert(n.clone(), t.clone())))
                 .collect();
+            // No.2019: an op parameter erased to `void*` is an `any` value the
+            // checker's resolved-type channel does not describe.
+            for (n, t) in &method_param_types {
+                if t == "void*" { self.any_locals.insert(n.clone()); } else { self.any_locals.remove(n); }
+            }
 
             // Unpack context: macros для capture-доступа.
             // Plan 97.1 hardening: capture_modes управляет deref'ом —
@@ -34303,6 +34321,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // For pointer types: the emitted tmp expression already carries the type.
                 // Just declare the binding with the right type.
                 self.var_types.insert(binding.clone(), ty_c.clone());
+                // No.2019: `any`-ness follows a plain copy of an `any` local.
+                let copied_any = ty_c == "void*"
+                    && matches!(&decl.value.kind, ExprKind::Ident(src) if self.any_locals.contains(src));
+                if copied_any { self.any_locals.insert(binding.clone()); } else { self.any_locals.remove(&binding); }
                 // [M-value-record-param-default-after-indirection] (ICE-пачка
                 // п.3): `ref_params` (Plan 184) is populated ONCE per enclosing
                 // fn from its OWN by-pointer params (value-record/big-struct,
@@ -45781,7 +45803,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         ext_recv_rt = Some(*inner);
                     }
                     if let Some(crate::types::ResolvedType::Named { name: ext_recv_ty, .. }) =
-                        ext_recv_rt
+                        ext_recv_rt.as_ref()
                     {
                         if self.fn_newtype_sigs.contains_key(ext_recv_ty.as_str())
                             && self.all_methods.contains(&(ext_recv_ty.clone(), method_str.clone()))
@@ -45793,6 +45815,37 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                             for a in args { arg_strs.push(self.emit_expr(a.expr())?); }
                             return Ok(format!("Nova_{}_method_{}({})", ext_recv_ty, method_str, arg_strs.join(", ")));
                         }
+                    }
+                    // Registry 221.1 No.2019: the same static channel names the one
+                    // receiver for which the fallback below is never a stub but a
+                    // silent wrong answer. `any` is boxed and erased to `void*`;
+                    // codegen holds no runtime type here, so `x.m()` on an
+                    // un-narrowed `any` came out as the constant `NULL` (the
+                    // `on_child_fail` handler of novac/fixtures/rebind_cname/pos_8.nv
+                    // read `err.byte_len()` as 0 and took the child's message for
+                    // empty). D54: `any` has no member methods besides `try_as[T]()` /
+                    // `as[T]`; anything else needs `if x is T { ... }` (the narrowing
+                    // rebinds the name before this point, so a narrowed call never
+                    // reaches here). Refuse.
+                    let named_any = matches!(
+                        ext_recv_rt,
+                        Some(crate::types::ResolvedType::Named { name, .. }) if name == "any"
+                    );
+                    let local_any = obj_ty == "void*"
+                        && matches!(&obj.kind, crate::ast::ExprKind::Ident(n) if self.any_locals.contains(n));
+                    if named_any || local_any {
+                        let method_str = method.to_string();
+                        let msg = format!(
+                            "error E_ANY_METHOD_UNNARROWED: method call `.{}()` on a value of \
+                             type `any` -- the runtime type is unknown at compile time, the \
+                             call cannot be emitted\n  \
+                             note: before this check the call was emitted as the constant \
+                             `NULL` (registry 221.1 No.2019)\n  \
+                             help: narrow first: `if x is T {{ x.{}() }}` (D54), or use \
+                             `x.try_as[T]()`",
+                            method_str, method_str
+                        );
+                        self.strict_errors.borrow_mut().push(msg);
                     }
                     for a in args { let _ = self.emit_expr(a.expr())?; }
                     return Ok("NULL".into());

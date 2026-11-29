@@ -1,0 +1,29 @@
+// EXPECT_COMPILE_ERROR E_ANY_METHOD_UNNARROWED
+// Registry 221.1 No.2019, D54: `any` has no member methods besides the
+// extraction pair `try_as[T]()` / `as[T]`; any other member needs the
+// narrowing `if x is T { ... }` first. Before this check the checker let such a
+// call through ("`any` stays permissive, defer to codegen") and codegen, which
+// holds no runtime type for the `void*` box, emitted the constant `NULL`: the
+// `on_child_fail` handler of `novac/fixtures/rebind_cname/pos_8.nv` read
+// `err.byte_len()` as 0 and took the child's message for empty. The narrowed
+// form stays legal -- standalone/supervisor_on_child_fail_message.nv.
+module neg.any_method_without_narrowing_neg
+
+fn width(x any) -> int {
+    // refused: E_ANY_METHOD_UNNARROWED -- `x` is `any`: narrow with `if x is str { ... }` or `x.try_as[str]()`
+    ro n = x.byte_len()
+    n
+}
+
+fn main() -> () {
+    with Supervisor = effect Supervisor {
+        on_child_fail(idx, err) -> Decision {
+            // refused: E_ANY_METHOD_UNNARROWED -- `err` is `any`; `while err is str` is not a narrowing form
+            ro m = err.byte_len()
+            println("m=${m}")
+            Decision.Stop
+        }
+    } {
+        supervised { spawn { throw "USER-THROW-TEXT" } }
+    }
+}

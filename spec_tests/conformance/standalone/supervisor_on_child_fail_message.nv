@@ -1,0 +1,89 @@
+// EXPECT_STDOUT throw=15:[USER-THROW-TEXT] assert=61 nv-panic=10:[PANIC-TEXT] panic=16:[division by zero] effect=16:[EFFECT-FAIL-TEXT] typed=4242
+//
+module standalone.supervisor_on_child_fail_message
+
+// D416 section 1 (registry 221.1 No.2019): `err` of `on_child_fail(idx, err)`
+// is the child's failure as `any` -- "string-throw / panic -- `str`-message",
+// "typed-throw payload (narrowed by `err is T`)". This fixture pins that the
+// handler SEES the message for every child failure kind, read through the D54
+// narrowing `if err is str { ... }` (the only form the canon names): the length
+// and the text are printed, a wrong or empty payload reddens the line.
+//
+// Measured before the companion checker gate (neg/
+// any_method_without_narrowing_neg.nv): the message was never empty at the
+// handler; `err.byte_len()` OUTSIDE the narrowing lowered to the constant
+// `NULL` and printed 0. That form is now a compile error.
+fn effect_boom() Fail[str] -> () {
+    throw "EFFECT-FAIL-TEXT"
+}
+
+fn describe(tag str, err any) -> () {
+    describe_len(tag, err, true)
+}
+
+// `with_text` false: the assert message carries the file name and line.
+fn describe_len(tag str, err any, with_text bool) -> () {
+    if err is str {
+        assert(err.byte_len() > 0)
+        if with_text {
+            print("${tag}=${err.byte_len()}:[${err}] ")
+        } else {
+            print("${tag}=${err.byte_len()} ")
+        }
+    } else if err is int {
+        print("${tag}=${err} ")
+    }
+}
+
+fn main() -> () {
+    with Supervisor = effect Supervisor {
+        on_child_fail(idx, err) -> Decision {
+            describe("throw", err)
+            Decision.Stop
+        }
+    } {
+        supervised { spawn { throw "USER-THROW-TEXT" } }
+    }
+    with Supervisor = effect Supervisor {
+        on_child_fail(idx, err) -> Decision {
+            describe_len("assert", err, false)
+            Decision.Stop
+        }
+    } {
+        supervised { spawn { assert(1 == 2) } }
+    }
+    with Supervisor = effect Supervisor {
+        on_child_fail(idx, err) -> Decision {
+            describe("nv-panic", err)
+            Decision.Stop
+        }
+    } {
+        supervised { spawn { panic("PANIC-TEXT") } }
+    }
+    with Supervisor = effect Supervisor {
+        on_child_fail(idx, err) -> Decision {
+            describe("panic", err)
+            Decision.Stop
+        }
+    } {
+        ro base = 40
+        supervised { spawn { println(base / (base - 40)) } }
+    }
+    with Supervisor = effect Supervisor {
+        on_child_fail(idx, err) -> Decision {
+            describe("effect", err)
+            Decision.Stop
+        }
+    } {
+        supervised { spawn { effect_boom() } }
+    }
+    with Supervisor = effect Supervisor {
+        on_child_fail(idx, err) -> Decision {
+            describe("typed", err)
+            Decision.Stop
+        }
+    } {
+        supervised { spawn { throw 4242 } }
+    }
+    println("")
+}
