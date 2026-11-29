@@ -1,7 +1,0 @@
-module tocheckedat.main
-
-// C7: the @-form of the same call, as D54 writes it.
-fn main() Io {
-    ro r Result[u8, RangeError] = (300 as u32)@to_u8()
-    println("at form built")
-}

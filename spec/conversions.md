@@ -392,6 +392,11 @@ ro e Row = n as Row            // ok
 ro g Row = Row(d)              // ERROR E_NEWTYPE_CTOR_SELF -- d is already Row
 ```
 
+> **Refined 2026-11-30 (spec desync hunt of 2026-11-30, registry 221.1 No.2108):** the example follows
+> [D52](decisions/02-types.md#d52) -- `Row(d)` with `d Row` is an error `E_NEWTYPE_CTOR_SELF`.
+> Carrier caveat: as of 2026-10-02 the Oracle accepts the construct as an identity -- an open
+> deviation of the compiler from the norm (registry 221.1 No.1596); the norm does not change.
+
 **Sums follow [D496](decisions/02-types.md#d496) (owner's normative decision of 2026-11-18, not yet implemented).**
 `#coerce` annotates the target sum declaration, not a variant or a pair.
 
