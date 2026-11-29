@@ -1,3 +1,5 @@
+# 2026-11-29, integrator (ZCode): emit_c 69172 -> 69157 (-15). Stage 2 of row 1030: the D381 helpers
+#   moved to emit_c/type_identity.rs; the file is measured on integrate/1030-p1-accept.
 # 2026-11-29, integrator (ZCode): emit_c 69010 -> 69029 (+19). Registry 221.1 #1850/#2061: a bare str literal lowered to the zero-copy bytes view at a call argument (the overload-shape probe), and tagged-Option eq bodies deferred to the schema-complete drain; emit-layer by necessity, the checker channel is respected.
 # 2026-11-29, integrator (ZCode): emit_c 69010 -> 69068 (+58). Registry 221.1 #2065/#2060: the typed Fail throw entry goes through nova_fail_lookup with the stable snapshot stamped first, and the direct waits of a supervised body throw CANCEL on an interrupted wait; emit-layer by necessity.# 2026-11-29, integrator (ZCode): emit_c 69010 -> 69172 (+162). Registry 221.1 #1916 (D63 runtime barrier): the forbid block pushes one immutable frame per effect and restores the chain head on every local exit; emit-layer by necessity.
 # 2026-11-20, 0.1.7 rehearsal merge of waves A(2003)+C(2005)+B(2004):
@@ -1348,7 +1350,7 @@
 #   бинаре байт-в-байт — не регрессия).
 # 2026-11-19: measured on the 0.1.7 line (028891fc5 base): emit_c=68890;
 # the line carries the 0.1.6 shell, the old 68857 baseline was stale here.
-lines=69172
+lines=69157
 infer=247
 infer=247
 # 2026-08-06 (окно p172-lit-ctor-eq, репро-регресс `neg_str_from_retracted`):
