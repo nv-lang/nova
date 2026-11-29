@@ -1,0 +1,11 @@
+module m_segv
+
+import std.collections.hash_map.{HashMap}
+import std.encoding.json.{JsonValue}
+
+fn main() -> () {
+    mut m = HashMap.new()
+    m.insert("a", JsonValue.F64(1.5))
+    ro v = JsonValue.Object(m)
+    print(v.to_str().byte_len())
+}

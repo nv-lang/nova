@@ -1,0 +1,17 @@
+// EXPECT_STDOUT done
+module repro.main
+
+import std.time.duration
+
+fn main() Io Detach Time -> () {
+    mut n = AtomicInt.new(0)
+    mut i = 0
+    while i < 4 {
+        n.fetch_add(1)
+        i += 1
+        detach { 5.to_millis().sleep(); ro _ = n.fetch_add(10) }
+    }
+    200.to_millis().sleep()
+    println("after n=${n.load()}")
+    println("done")
+}

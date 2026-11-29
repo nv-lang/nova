@@ -1,0 +1,12 @@
+// EXPECT_STDOUT done
+module repro.main
+
+fn main() Io Detach -> () {
+    mut v = Vec[int].new()
+    while v.len() < 4 {
+        detach consume w = v { println("d ${w.len()}") }
+        v.push(1)
+    }
+    println("after len=${v.len()}")
+    println("done")
+}

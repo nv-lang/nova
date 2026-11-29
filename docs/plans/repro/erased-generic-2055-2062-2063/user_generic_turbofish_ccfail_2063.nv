@@ -1,0 +1,7 @@
+module main
+type Box[T Hash](item T)
+fn Box[T].new(v T) -> Self => Box(v)
+fn main() {
+    ro b Box[str] = Box[str].new("x")
+    print(b.item)
+}

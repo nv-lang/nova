@@ -1,0 +1,11 @@
+module main
+import std.collections.hash_map.{HashMap}
+fn make() -> HashMap[str, int] => HashMap[str, int].new()
+fn main() -> () {
+    mut f = make()
+    f.insert("q", 3)
+    print(f.len())
+    mut g HashMap[str, int] = make()
+    g.insert("q", 3)
+    print(g.len())
+}
