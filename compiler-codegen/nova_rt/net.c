@@ -892,6 +892,13 @@ static NovaStopMode _nn2_stream_stop_cb(void* handle) {
 static void _nn2_stream_close_cb(uv_handle_t* h) {
     NovaNet2Stream* s = (NovaNet2Stream*)h->data;
     nova_aint_store(&s->stage, NN2_CLOSED);
+    /* Registry 221.1, row TBD (found during the №2054 investigation): a
+     * write cancelled while queued keeps its buffer pointer in write_req
+     * until uv_close finished the req above (write_cb
+     * with UV_ECANCELED runs strictly before this close_cb). Drop it here,
+     * where libuv no longer touches the req — the deferred half of the
+     * M-boehm clear in net_tcp_write. */
+    memset(&s->write_req, 0, sizeof(s->write_req));
     /* Wake every parked waiter so each unwinds with "closed". */
     if (s->op_scope)    { NovaFiberQueue* sc = s->op_scope;    int sl = s->op_slot;    s->op_scope = NULL;    nova_sched_wake(sc, sl); }
     if (s->read_scope)  { NovaFiberQueue* sc = s->read_scope;  int sl = s->read_slot;  s->read_scope = NULL;  nova_sched_wake(sc, sl); }
@@ -1250,8 +1257,24 @@ nova_int net_tcp_write(void* sv, const uint8_t* buf, nova_int len) {
      * complete (write_cb has fired) so libuv no longer needs the req, but the
      * stale pointer would keep the caller's []u8 alive forever via the
      * uncollectable, never-freed `s`. Clear the whole req (re-inited on the
-     * next write) to release it. */
-    memset(&s->write_req, 0, sizeof(s->write_req));
+     * next write) to release it.
+     *
+     * Registry 221.1, row TBD (see _nn2_stream_close_cb): ONLY when
+     * write_cb really fired. The park above
+     * also returns when a scope cancel drove the stream to CLOSING
+     * (`_nn2_stream_stop_cb`, `_nn2_stream_write_ready` treats >= CLOSING as
+     * completion) — with the req STILL LINKED in libuv's write_queue: the
+     * deferred uv_close finishes it later. Zeroing it here from the woken
+     * fiber's thread (which may not even be the loop's owner) nulls its
+     * queue links, `data` and `cb` under libuv's feet. Measured: SIGSEGV in
+     * uv__write_callbacks / `_nn2_write_cb` (carrier
+     * spec_tests/conformance/standalone/m2211_2054_cancel_stalled_write.nv),
+     * and a parked joiner that never wakes when the corrupted close never
+     * reaches close_cb. The stale buffer pointer is dropped in
+     * `_nn2_stream_close_cb` instead, once libuv is done with the handle. */
+    if (nova_aint_load(&s->write_done)) {
+        memset(&s->write_req, 0, sizeof(s->write_req));
+    }
 
     if (nova_abool_load(&cancel_sc->cancel_requested)) { result = UV_ECANCELED; goto out; }
     if (nova_aint_load(&s->stage) >= NN2_CLOSING)       { result = UV_ECANCELED; goto out; }

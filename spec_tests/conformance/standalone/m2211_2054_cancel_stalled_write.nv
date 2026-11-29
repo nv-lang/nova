@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT joined
+// EXPECT_TIMEOUT_MS 60000
+
+// Registry 221.1, row TBD — a class found while investigating №2054 (whose
+// own carrier is network reachability, not this): a token cancel that
+// interrupts a STALLED write (the peer never reads) used to leave libuv's
+// write queue corrupted. Loopback only; no external service.
+// net_tcp_write parked on its uv_write_t and, on wake, always cleared that
+// req; but the wake also comes from the cancel (the stream is driven to
+// CLOSING under the parked fiber) while the req is still linked in the
+// stream's write_queue, to be finished by the deferred uv_close. A req
+// zeroed under libuv crashed uv__write_callbacks / _nn2_write_cb, or broke
+// the close so that its close_cb never woke the joiner: a parked
+// supervised(cancel:) whose canceller had already fired.
+//
+// Loopback only. Each round: a listener fiber that accepts and holds the
+// connection without reading, and a writer fiber whose 64 KiB writes stall
+// until a sibling cancels the token 60 ms in; four writers run at once to
+// load the owner loops. The carrier is probabilistic: on the tree before
+// the fix it crashed with SIGSEGV (uv__write_callbacks) in 57 of 60 runs
+// (60 of 60 green after it, same host, same load).
+module standalone.m2211_2054_cancel_stalled_write
+
+import std.net.{TcpStream, TcpListener, SocketAddr, real_net}
+import std.time.duration
+
+const ROUNDS int = 300
+const WRITERS int = 4
+
+fn stalled_io(mut stream TcpStream, data []u8) Net -> bool {
+    for i in 0..1024 {
+        match stream.write_all(data) {
+            Ok(_) => { }
+            Err(_e) => { return true }
+        }
+    }
+    false
+}
+
+fn stalled_write() -> () {
+    ro port_ch = Channel[u16].new(1)
+    ro release_ch = Channel[int].new(1)
+    supervised {
+        spawn {
+            consume listener = TcpListener.bind(SocketAddr.loopback(0))!!
+            port_ch.tx.send(listener.local_port())
+            consume peer = listener.accept()!!
+            listener.close()
+            ro _release = release_ch.rx.recv()
+            peer.close()
+        }
+        spawn {
+            ro port = port_ch.rx.recv() ?? (0 as u16)
+            consume stream = TcpStream.connect(SocketAddr.loopback(port as int))!!
+            mut data []u8 = []u8.new()
+            data.resize(64 * 1024, 7 as u8)
+            ro token = CancelToken.new()
+            supervised(cancel: token) {
+                spawn { 60.to_millis().sleep(); token.cancel() }
+                ro _stalled = stalled_io(stream, data)
+            }
+            stream.close()
+            release_ch.tx.send(1)
+        }
+    }
+}
+
+fn main() -> () {
+    with Net = real_net() {
+        for i in 0..ROUNDS {
+            supervised {
+                for w in 0..WRITERS {
+                    spawn { stalled_write() }
+                }
+            }
+        }
+    }
+    println("joined")
+}
