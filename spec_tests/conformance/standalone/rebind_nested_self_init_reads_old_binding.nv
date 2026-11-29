@@ -1,0 +1,66 @@
+// EXPECT_STDOUT if-ro=8 after-if-ro=7 if-mut=8 after-if-mut=7 while=8 after-while=7 nest2=8 after-nest2=7 fn-init=8 after-fn-init=7 match=8 after-match=7 param=8 
+//
+module standalone.rebind_nested_self_init_reads_old_binding
+
+// D347 R3 (registry 221.1 No.2018): the initializer of a re-bind reads the OLD
+// binding. Same-scope re-binds were alpha-renamed, but a `ro`/`mut x = <rhs
+// reading x>` in a NESTED block (if / while / match arm / function body,
+// one or two levels down) kept the name of the outer binding, so the generated
+// C declared the new slot before its own initializer and the initializer read
+// the uninitialized slot (1 instead of 8, or garbage). Every line below pins
+// the value of the new binding and that the outer binding is unchanged after
+// the block. Not covered here: a rebind over a pattern binding (a `for` loop
+// variable) -- [M-181-pattern-var-rebind], docs/plans/backlog-followups.md.
+fn addone(v int) -> int => v + 1
+
+fn param_body(x int) -> () {
+    ro x = x + 1
+    print("param=${x}")
+}
+
+fn main() -> () {
+    ro a = 7
+    if a > 0 {
+        ro a = a + 1
+        print("if-ro=${a} ")
+    }
+    print("after-if-ro=${a} ")
+    mut b = 7
+    if b > 0 {
+        mut b = b + 1
+        print("if-mut=${b} ")
+    }
+    print("after-if-mut=${b} ")
+    ro c = 7
+    while c > 0 {
+        ro c = c + 1
+        print("while=${c} ")
+        break
+    }
+    print("after-while=${c} ")
+    ro d = 7
+    if d > 0 {
+        if d > 0 {
+            ro d = d + 1
+            print("nest2=${d} ")
+        }
+    }
+    print("after-nest2=${d} ")
+    ro e = 7
+    if e > 0 {
+        ro e = addone(e)
+        print("fn-init=${e} ")
+    }
+    print("after-fn-init=${e} ")
+    ro f = 7
+    match f {
+        7 => {
+            ro f = f + 1
+            print("match=${f} ")
+        }
+        _ => println("match=other")
+    }
+    print("after-match=${f} ")
+    param_body(7)
+    println("")
+}
