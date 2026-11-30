@@ -12630,7 +12630,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // No.1030: a colliding type name resolves by the file this reference
         // is written in -- the position the checker resolved it by. A no-op
         // for every name that is not colliding.
-        let saved_ref_file = self.current_ref_file.replace(Some(ty.span().file_id));
+        let saved_ref_file = self.current_ref_file.replace(Self::ref_file_of(ty));
         let lowered = self.resolved_type_to_c(&crate::types::ResolvedType::from_type_ref(ty));
         self.current_ref_file.set(saved_ref_file);
         lowered
