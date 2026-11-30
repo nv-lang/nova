@@ -108,6 +108,33 @@ pub fn resolve_with_preferences<P: DependencyProvider>(
     Ok(Resolution { selected: sel })
 }
 
+/// Lock entries the resolver did NOT keep: `(pkg, locked version, taken
+/// version)` for every `preferred` version that differs from `selected`.
+///
+/// `solve` honours a preferred version only while it passes every
+/// constraint (its own package's and the ones already-selected packages
+/// impose). When it does not, the candidate is skipped silently and the
+/// next-highest one wins — so a hand-written or stale `nova.lock.toml`
+/// entry turns into a different commit with no diagnostic (measured
+/// 2026-11-30: a polaris 0.2.6 entry under `http = "0.2"` built 0.2.4).
+/// The caller decides what to do with the list; the resolver only reports.
+pub fn dropped_preferences(
+    preferred: &HashMap<PkgId, Version>,
+    selected: &HashMap<PkgId, Version>,
+) -> Vec<(PkgId, Version, Version)> {
+    let mut out: Vec<(PkgId, Version, Version)> = preferred
+        .iter()
+        .filter_map(|(pkg, want)| match selected.get(pkg) {
+            // Not selected at all is not a drop: the dependency is gone
+            // from the manifest, and `sync` drops it from the graph.
+            Some(got) if got != want => Some((pkg.clone(), want.clone(), got.clone())),
+            _ => None,
+        })
+        .collect();
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
+}
+
 /// Рекурсивный шаг DFS-backtracking. `constraints` / `selected`
 /// передаются по значению — каждая ветка получает свежую копию
 /// (откат бесплатен, без ручного undo).
@@ -387,6 +414,45 @@ mod tests {
             }
             ResolveError::Provider(m) => panic!("ожидался Conflict, не Provider: {}", m),
         }
+    }
+
+    /// Plan 03.2 Ф.4: a preferred version outside the constraints is not a
+    /// candidate, so the resolver falls back — and says so.
+    #[test]
+    fn dropped_preferences_reports_a_rejected_lock_version() {
+        let mut m = Mock::new();
+        m.add("a", "1.0.0", &[]);
+        m.add("a", "1.5.0", &[]);
+        m.add("a", "2.0.0", &[]);
+        let mut preferred = HashMap::new();
+        preferred.insert("a".to_string(), Version::parse("2.0.0").unwrap());
+        let r = resolve_with_preferences(&m, &root(&[("a", "^1.0")]), &preferred)
+            .expect("resolve");
+        assert_eq!(sel(&r, "a"), "1.5.0");
+        assert_eq!(
+            dropped_preferences(&preferred, &r.selected),
+            vec![(
+                "a".to_string(),
+                Version::parse("2.0.0").unwrap(),
+                Version::parse("1.5.0").unwrap()
+            )]
+        );
+    }
+
+    /// The kept case stays silent, and a dependency removed from the
+    /// manifest is not reported as a drop.
+    #[test]
+    fn dropped_preferences_is_empty_when_the_lock_is_honoured() {
+        let mut m = Mock::new();
+        m.add("a", "1.0.0", &[]);
+        m.add("a", "1.5.0", &[]);
+        let mut preferred = HashMap::new();
+        preferred.insert("a".to_string(), Version::parse("1.0.0").unwrap());
+        preferred.insert("gone".to_string(), Version::parse("1.0.0").unwrap());
+        let r = resolve_with_preferences(&m, &root(&[("a", "^1.0")]), &preferred)
+            .expect("resolve");
+        assert_eq!(sel(&r, "a"), "1.0.0");
+        assert!(dropped_preferences(&preferred, &r.selected).is_empty());
     }
 
     #[test]
