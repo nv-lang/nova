@@ -1216,6 +1216,22 @@ fn type_ref_self() -> TypeRef {
     type_ref_named("Self")
 }
 
+/// A `Named` type reference built on the dummy span carries the file of the
+/// declaration it was synthesized from; anything else comes back unchanged.
+fn at_decl_file(ty: TypeRef, file_id: crate::diag::FileId) -> TypeRef {
+    match ty {
+        TypeRef::Named { path, generics, span } if span == span_dummy() => TypeRef::Named {
+            path,
+            generics: generics
+                .into_iter()
+                .map(|g| at_decl_file(g, file_id))
+                .collect(),
+            span: Span::with_file(0, 0, file_id),
+        },
+        other => other,
+    }
+}
+
 fn block_with_trailing(stmts: Vec<Stmt>, trailing: Expr) -> Block {
     Block {
         stmts,
@@ -1248,6 +1264,22 @@ fn make_synth_method(
     file_id: crate::diag::FileId,
 ) -> FnDecl {
     let fn_span = Span::with_file(0, 0, file_id);
+    // Registry 221.1 No.2131: the same file for every type of the signature.
+    // The helpers build a `TypeRef` on `Span::dummy()`, whose file id is
+    // MAIN_FILE_ID of whatever unit the compiler was invoked on -- and the C
+    // backend resolves a colliding type name by the file of the reference
+    // (No.1030). `other: Self` of a derived `equal` for std's
+    // `encoding.json.Token` was resolved by a file that has no view of the
+    // name and emitted bare, next to a receiver qualified by its own file.
+    // The declaration the method is synthesized from is the position.
+    let params = params
+        .into_iter()
+        .map(|mut p| {
+            p.ty = at_decl_file(p.ty, file_id);
+            p
+        })
+        .collect::<Vec<_>>();
+    let return_type = return_type.map(|t| at_decl_file(t, file_id));
     FnDecl {
         name: method_name.to_string(),
         receiver: Some(Receiver {
@@ -4072,7 +4104,27 @@ mod tests {
         assert!(!is_primitive_type("StringBuilder"));
     }
 
-    // ─── T04: cycle detection — mark/unmark ──────────────────────────
+    /// No.2131: `other: Self` of a derived method was built on the dummy
+    /// span (file 0); the C backend resolves a colliding type name by the
+    /// file of the reference, so it now carries the declaration's file.
+    #[test]
+    fn a_synthesized_signature_carries_the_file_of_its_declaration() {
+        let q = MockQuery::new();
+        let mut ctx = AutoDeriveCtx::new(&q);
+        let td = TypeDecl {
+            name: "Tok".to_string(),
+            generics: vec![],
+            kind: crate::ast::TypeDeclKind::Record(vec![]),
+            span: Span::with_file(3, 9, 42),
+            ..Default::default()
+        };
+        let f = synthesize_equal(&mut ctx, &td).expect("a record derives Equal");
+        assert_eq!(f.params[0].name, "other");
+        assert_eq!(f.params[0].ty.span().file_id, 42, "the parameter takes the declaration's file");
+        assert_eq!(f.return_type.as_ref().unwrap().span().file_id, 42);
+        assert_eq!(f.receiver.as_ref().unwrap().span.file_id, 42);
+    }
+
     #[test]
     fn t04_cycle_detection_marks_visited() {
         let q = MockQuery::new();

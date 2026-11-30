@@ -271,19 +271,6 @@ impl CEmitter {
         if let Some(m) = fid.and_then(|fid| self.file_type_module.get(&(fid, name.to_string()))) {
             return self.qualify_type_base(name, m);
         }
-        // A synthesized reference (the `other` parameter of a derived `equal`,
-        // auto_derive's `Span::dummy()`) carries no position: its file id is
-        // `MAIN_FILE_ID` of whatever unit the compiler was invoked on. The item
-        // being emitted is the only file that can resolve it -- the file this
-        // lookup read before No.1030.
-        if fid != self.current_emit_file_id {
-            if let Some(m) = self
-                .current_emit_file_id
-                .and_then(|ef| self.file_type_module.get(&(ef, name.to_string())))
-            {
-                return self.qualify_type_base(name, m);
-            }
-        }
         // Fall back to any syntactic qualifier the reference carried.
         if !syntactic_module.is_empty() {
             return self.qualify_type_base(name, syntactic_module);
@@ -366,30 +353,6 @@ mod tests {
             .insert((1, "Slot".to_string()), vec!["collections".to_string()]);
         assert_eq!(e.type_key_in(Some(1), "Slot"), "11collections4Slot");
         assert_eq!(e.type_key_in(Some(2), "Slot"), "Slot");
-    }
-
-    #[test]
-    fn a_synthesized_reference_resolves_by_the_item_being_emitted() {
-        // Registry 221.1 No.2131: the `other` parameter of a derived `equal`
-        // carries `Span::dummy()`, whose file id is the unit's entry file.
-        // Resolved by that file, the colliding name had no view and was
-        // emitted bare -- `unknown type name 'Nova_Token'` for every build of
-        // novac (the Oracle at 6d42b6fab, std's `encoding.json.Token` against
-        // novac's `lex.Token`).
-        let mut e = CEmitter::new();
-        e.colliding_type_names.insert("Tok".to_string());
-        e.file_type_module
-            .insert((7, "Tok".to_string()), vec!["m".to_string()]);
-        e.current_emit_file_id = Some(7);
-        let named = |span: crate::diag::Span| crate::ast::TypeRef::Named {
-            path: vec!["Tok".to_string()],
-            generics: vec![],
-            span,
-        };
-        let written = named(crate::diag::Span::with_file(3, 6, 7));
-        let synthesized = named(crate::diag::Span::dummy());
-        assert_eq!(e.type_ref_to_c(&written), e.type_ref_to_c(&synthesized));
-        assert!(e.type_ref_to_c(&synthesized).unwrap().starts_with("Nova_1m3Tok"));
     }
 
     #[test]
