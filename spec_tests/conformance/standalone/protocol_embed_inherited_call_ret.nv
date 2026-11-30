@@ -71,14 +71,14 @@ fn main() {
     mut f Found = c
     mut t Top = c
     mut total = depth_two(f)
-    total = total + depth_one(m)
-    total = total + depth_three(t)
-    total = total + via_bound(c)
-    total = total + c.via_self()
+    total += depth_one(m)
+    total += depth_three(t)
+    total += via_bound(c)
+    total += c.via_self()
     // The inherited call as a statement.
     depth_two(f)
     // The same-named method of the unrelated type keeps its own return type.
     mut u = Unrelated { s: "u" }
-    total = total + u.one().byte_len() + 5
+    total += u.one().byte_len() + 5
     println("total=${total}")
 }
