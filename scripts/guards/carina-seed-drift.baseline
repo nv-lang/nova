@@ -177,3 +177,7 @@ novac/src/emit_c/emit_instance_structs.nv # task 274 (the C-name single-door wav
 novac/src/pipeline/decls_test.nv # task 274 (the C-name single-door wave, K3 of novac-architecture 2026-11-29: one module assigns the C names of types, functions and instances; guard check-novac-c-name-door; seed re-pins at the next Carina release)
 std/src/math/fma.nv # task 274 (registry 2056: the explicit fma of the D498 amendment in std.math, fma32 until row 2078; seed re-pins at the next Carina release)
 std/src/math/fma_test.nv # task 274 (registry 2056: the explicit fma of the D498 amendment in std.math, fma32 until row 2078; seed re-pins at the next Carina release)
+std/src/net/tcp.nv # task 221 (registry 221.1, the D432 amendment of 2026-08-04: an effectful @cleanup declares its effect, std side of the --strict-effects flagship refusal)
+std/src/net/udp.nv # task 221 (registry 221.1, the D432 amendment of 2026-08-04: an effectful @cleanup declares its effect, std side of the --strict-effects flagship refusal)
+std/src/os/proc.nv # task 221 (registry 221.1, the D432 amendment of 2026-08-04: an effectful @cleanup declares its effect, std side of the --strict-effects flagship refusal)
+std/src/os/pty.nv # task 221 (registry 221.1, the D432 amendment of 2026-08-04: an effectful @cleanup declares its effect, std side of the --strict-effects flagship refusal)
