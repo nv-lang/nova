@@ -428,6 +428,7 @@ __declspec(thread) NovaFiberErrorState* _nova_error_state_p_tls  = NULL;
 __declspec(thread) NovaInterruptFrame* _nova_interrupt_top_tls = NULL;
 /* Plan 61 followup #1: cross-effect throw routing slot. */
 __declspec(thread) NovaInterruptFrame* _nova_current_handler_iframe_tls = NULL;
+__declspec(thread) void*               _nova_forbid_top_tls       = NULL;  /* D63 runtime barrier */
 __declspec(thread) NovaTestFrame*      _nova_test_frame    = NULL;
 __declspec(thread) NovaVtable_Fail*     _nova_handler_Fail_tls     = NULL;  /* default NULL → Nova_Fail_fail falls back to nova_throw */
 __declspec(thread) NovaVtable_Fail_any* _nova_handler_Fail_any_tls = NULL;  /* Plan 61 Ф.2 typed erased slot */
