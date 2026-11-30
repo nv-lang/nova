@@ -874,14 +874,14 @@ impl DependencyProvider for GitProvider {
     }
 }
 
-/// Текст предупреждения о невостребованной lock-записи: `want` — версия из
-/// `nova.lock.toml`, `got` — та, что резолвер взял вместо неё.
+/// Text of the warning about a lock entry that was not honoured: `want` is
+/// the version from `nova.lock.toml`, `got` is the one taken instead.
 fn lock_drop_warning(url: &str, want: &Version, got: &Version) -> String {
     format!(
-        "nova.lock.toml: версия `{}` git-зависимости `{}` не проходит текущие \
-         ограничения — взята `{}`, lock перезаписан\n    \
-         проверьте `version` в [dependencies] корня и в манифестах соседних \
-         пакетов; поднять pin: `nova update --precise <имя>@<версия>`",
+        "nova.lock.toml: version `{}` of git dependency `{}` does not satisfy the \
+         current constraints -- taking `{}`, the lock file is rewritten\n    \
+         check `version` in the root [dependencies] and in the manifests of the \
+         other packages; to raise the pin: `nova update --precise <name>@<version>`",
         want,
         url,
         got
@@ -928,8 +928,10 @@ fn resolve_version_deps(
         return Ok(HashMap::new());
     }
     let provider = GitProvider::new(manifests);
-    let versions = resolve_and_pin(&provider, &root_version_deps, preferred)?;
-    // Точные commit'ы выбранных версий — в lock-таблицу.
+    let versions = resolve_and_pin(&provider, &root_version_deps, preferred, &mut |line| {
+        eprintln!("{}", line)
+    })?;
+    // Exact commits of the chosen versions go into the lock table.
     let mut entries: Vec<(String, String)> = Vec::new();
     for (url, ver) in &versions {
         let commit = provider
@@ -947,20 +949,21 @@ fn resolve_and_pin<P: resolver::DependencyProvider>(
     provider: &P,
     root_deps: &[(PkgId, VersionReq)],
     preferred: &HashMap<PkgId, Version>,
+    warn: &mut dyn FnMut(String),
 ) -> Result<HashMap<String, String>> {
     let resolution = resolver::resolve_with_preferences(provider, root_deps, preferred)
         .map_err(|e| anyhow!("резолв версий git-зависимостей:\n  {:#}", e))?;
-    // 2026-11-30: a lock entry the resolver could not keep used to vanish
-    // silently — `sync` wrote the next-highest compatible version over it,
-    // and CI built another commit with no diagnostic (polaris 0.2.6 entry
-    // under `http = "0.2"` → 0.2.4). `nova update` removes the entries
-    // first, so it gets no false positive.
     let selected: HashMap<PkgId, Version> = resolution.selected;
+    // 2026-11-30: a lock entry the resolver could not keep used to vanish
+    // silently -- `sync` wrote the next-highest compatible version over it,
+    // and CI built another commit with no diagnostic (polaris 0.2.6 entry
+    // under `http = "0.2"` -> 0.2.4). `nova update` removes the entries
+    // first, so it gets no false positive.
     for (url, want, got) in resolver::dropped_preferences(preferred, &selected) {
-        eprintln!(
+        warn(format!(
             "warning: {} [W_LOCK_VERSION_DROPPED]",
             lock_drop_warning(&url, &want, &got)
-        );
+        ));
     }
     let versions = selected
         .into_iter()
@@ -1115,8 +1118,16 @@ mod tests {
         preferred.insert(url.clone(), Version::parse("2.0.0").unwrap());
         let root = vec![(url.clone(), VersionReq::parse("^1.0").unwrap())];
 
-        let versions = resolve_and_pin(&TwoTags, &root, &preferred).expect("resolve");
+        let mut lines = Vec::new();
+        let versions = {
+            let mut sink = |line: String| lines.push(line);
+            resolve_and_pin(&TwoTags, &root, &preferred, &mut sink).expect("resolve")
+        };
         assert_eq!(versions.get(&url).map(String::as_str), Some("1.5.0"));
+        // The stderr line, as the build prints it.
+        assert_eq!(lines.len(), 1, "one warning per dropped entry: {:?}", lines);
+        assert!(lines[0].contains("[W_LOCK_VERSION_DROPPED]"), "line: {}", lines[0]);
+        assert!(lines[0].contains("`2.0.0`") && lines[0].contains("`1.5.0`"), "line: {}", lines[0]);
         let selected: HashMap<PkgId, Version> = versions
             .iter()
             .map(|(u, v)| (u.clone(), Version::parse(v).unwrap()))
@@ -1128,8 +1139,11 @@ mod tests {
 
         // A requirement that admits the locked version keeps it: no report.
         let root = vec![(url.clone(), VersionReq::parse("^2.0").unwrap())];
-        let versions = resolve_and_pin(&TwoTags, &root, &preferred).expect("resolve");
+        let mut lines = Vec::new();
+        let versions = resolve_and_pin(&TwoTags, &root, &preferred, &mut |line| lines.push(line))
+            .expect("resolve");
         assert_eq!(versions.get(&url).map(String::as_str), Some("2.0.0"));
+        assert!(lines.is_empty(), "an honoured lock entry is silent: {:?}", lines);
     }
 
     #[test]
