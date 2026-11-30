@@ -360,6 +360,18 @@ GATE_FAIL_N=0
 # и тогда снятие цветовых кодов молча перестаёт работать, а `PASS:` перестаёт
 # находиться. Байт задаётся явно и один раз.
 ESC=$(printf '\033')
+
+# Registry 221.1 No.2136: the runner's timeout dump (`=== TIMEOUT STDOUT ===`
+# ... `=== END ===`, printed when NOVA_DEBUG_TIMEOUT_DUMP=1) does not carry the
+# fixture's name, so every name-keyed or tail-keyed print below dropped it on
+# the floor and the CI log held a bare "killed after N ms". Print the dump
+# blocks of a runner log explicitly, each capped so a chatty fixture cannot
+# flood the log. $1 = the log.
+_gate_print_timeout_dumps() {
+    [ -f "$1" ] || return 0
+    sed -e "s/${ESC}\[[0-9;]*m//g" "$1" \
+        | awk '/^=== TIMEOUT STDOUT ===/{on=1} on{n++; if(n<=60)print "    " $0} /^=== END ===/{on=0; if(n>60)print "    ... (dump truncated at 60 lines)"; n=0}'
+}
 GATE_T0=$(date +%s)
 # ШАГ ОБЪЯВЛЯЕТ СВОЙ ЯРУС ПЕРВЫМ АРГУМЕНТОМ: `step loop "arch-ratchet"`.
 # Ярус обязателен и не имеет умолчания — шаг, забывший его назвать, роняет
@@ -1754,6 +1766,10 @@ if body_runs; then
     _MEGA_TMO_HUNG=0
     if [ "$_MEGA_TMO_N" -gt 0 ]; then
         echo "mega-CU: снято ПРЕДЕЛОМ фикстур: $_MEGA_TMO_N — перемеряю каждую В ОДИНОЧКУ"
+        # No.2136: the dump of the run UNDER LOAD comes from the batch log; it
+        # is the one that cannot be taken again.
+        echo "mega-CU: дампы таймаутов пачки (NOVA_DEBUG_TIMEOUT_DUMP):"
+        _gate_print_timeout_dumps "$MEGA_LOG" >&2
         printf '%s\n' "$_MEGA_TMO_LIST" | while IFS= read -r _f; do
             [ -n "$_f" ] && echo "  перемер :: $_f"
         done
@@ -1777,6 +1793,8 @@ if body_runs; then
             else
                 echo "  КРАСНА И В ОДИНОЧКУ :: $_f ($_MEGA_TMO_LINE)" >&2
                 sed -e "s/${ESC}\[[0-9;]*m//g" "${MEGA_LOG}.tmo" | tail -20 >&2
+                # No.2136: the solo dump, by its markers -- not by a line count.
+                _gate_print_timeout_dumps "${MEGA_LOG}.tmo" >&2
                 _MEGA_TMO_HUNG=$(( _MEGA_TMO_HUNG + 1 ))
             fi
         done
@@ -1941,6 +1959,9 @@ if body_runs; then
         printf '%s\n' "$FULL_NEW" | while read -r _f; do
             [ -n "$_f" ] || continue
             sed -e "s/${ESC}\[[0-9;]*m//g" "$FULL_LOG" | grep -F "$_f" | grep -vE "^(PASS|SKIP) " | head -3 | sed "s/^/    /"
+            # No.2136: a TIMEOUT's dump carries no fixture name -- the line
+            # above never showed it.
+            echo "$_f" | grep -q "^TIMEOUT" && _gate_print_timeout_dumps "$FULL_LOG"
         done
     fi
     FULL_GONE=$(comm -13 <(printf '%s\n' "$FULL_BAD" | grep .) <(printf '%s\n' "$FULL_EXP" | grep .))
