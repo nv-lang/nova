@@ -13253,7 +13253,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             // handler's `interrupt VAL`. Without this, `result_decl_ty` became
             // `Nova_never*` → CC-FAIL «unknown type name 'Nova_never'».
             Some(t) => {
-                let mut ty = self.infer_expr_c_type(t);
+                let mut ty = self.block_tail_c_type(body);
                 if ty == "Nova_never*" || ty == "Nova_never" || self.expr_diverges_125(t) {
                     ty = self.probe_handler_ty(bindings);
                 } else if matches!(&t.kind, ExprKind::Ident(n) if n == "None") {
@@ -66646,7 +66646,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                 }
                             }
                         }
-                        return self.infer_expr_c_type(trailing);
+                        return self.block_tail_c_type(body);
                     }
                     // Trailing == None — body falls off (throw / return).
                     // Probe handler-лямбды на interrupt VAL.

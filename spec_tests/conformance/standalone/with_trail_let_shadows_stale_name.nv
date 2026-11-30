@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Registry 221.1 №TBD (canopus front_routes_test, CC-FAIL `assigning to
+// 'nova_str' from incompatible type 'NovaRes_nova_int_Nova_NetError_p *'`).
+// A with-block's value type is probed before its body is emitted, so a
+// trailing that names a binding of the body's own `ro` still reads the
+// name-keyed codegen table -- where the last emitted function left `result`
+// as a `str`. The checker's own type of that binding is `Result[int, NetError]`.
+// Before the fix the with-block's value was declared `nova_str`, and the
+// consumer of the value did not compile. The carrier is `elsewhere` (the
+// stale writer) emitted before `run` (the reader); no handler, no peers.
+// EXPECT_STDOUT done
+module standalone.with_trail_let_shadows_stale_name
+import std.net.{Net, NetError, mock_net}
+
+fn elsewhere(flag bool) -> str {
+    mut result = ""
+    if flag { result = "yes" }
+    result
+}
+
+fn backend(data int) Net -> Result[int, NetError] {
+    if data > 0 { Ok(data) } else { Err(NetError.Cancelled) }
+}
+
+fn run(data int) Net -> () {
+    // The with-body binds its own `result`; its trailing names that binding.
+    ro result = with Net = mock_net() {
+        ro result = backend(data)
+        result
+    }
+    // Reads the value as a Result: before the fix this did not compile.
+    match result {
+        Ok(n) => assert(n == 1)
+        Err(_) => panic("expected Ok")
+    }
+    assert(data >= 0)
+}
+
+fn main() Net -> () {
+    assert(elsewhere(true).byte_len() > 0)
+    run(1)
+    println("done")
+}
