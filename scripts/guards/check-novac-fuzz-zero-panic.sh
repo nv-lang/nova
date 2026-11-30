@@ -75,6 +75,17 @@ fi
 
 OUT="$(sh "$TOOL" "$STEP" 2>&1)"
 rc=$?
+# Registry 221.1 No.2132: exit 2 is the tool's "there is nothing to judge
+# with" (no novac binary, no corpus, no generator) -- the witness was absent,
+# nothing was judged. It was reported as "the fuzzer found a crash", and the
+# refusal of F1 (novac does not build, so no binary) sent the readers after a
+# carrier and a trace that do not exist. Still red: an acceptance without its
+# witness is not a pass.
+if [ "$rc" -eq 2 ]; then
+    echo "$NAME: FAIL — фаззеру НЕЧЕМ СУДИТЬ (нет бинаря novac, корпуса или генератора мутаций) — свидетель отсутствует, ни одна мутация не судилась; ни одной паники не было. При красном novac-build (274.3/F1) это его каскад:" >&2
+    printf '%s\n' "$OUT" | tail -n 6 | sed 's/^/  /' >&2
+    exit 1
+fi
 if [ "$rc" -ne 0 ]; then
     echo "$NAME: FAIL — фаззер нашёл падение novac (приёмка Э1, ранг CORE):" >&2
     printf '%s\n' "$OUT" | tail -n 6 | sed 's/^/  /' >&2
