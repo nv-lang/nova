@@ -370,7 +370,7 @@ ESC=$(printf '\033')
 _gate_print_timeout_dumps() {
     [ -f "$1" ] || return 0
     sed -e "s/${ESC}\[[0-9;]*m//g" "$1" \
-        | awk '/^=== TIMEOUT STDOUT ===/{on=1} on{n++; if(n<=60)print "    " $0} /^=== END ===/{on=0; if(n>60)print "    ... (dump truncated at 60 lines)"; n=0}'
+        | awk '/^=== TIMEOUT (STDOUT|THREADS) ===/{on=1} on{n++; if(n<=60)print "    " $0} /^=== END( THREADS)? ===/{on=0; if(n>60)print "    ... (dump truncated at 60 lines)"; n=0}'
 }
 GATE_T0=$(date +%s)
 # ШАГ ОБЪЯВЛЯЕТ СВОЙ ЯРУС ПЕРВЫМ АРГУМЕНТОМ: `step loop "arch-ratchet"`.

@@ -73,6 +73,10 @@ pub fn wait_with_timeout(
             return Ok(Some(status));
         }
         if start.elapsed() >= timeout {
+            // Registry 221.1 No.2133: where the process stands, read before the
+            // kill -- after it there is nothing left to ask. Diagnostics only,
+            // and only when asked for (the runner's NOVA_DEBUG_TIMEOUT_DUMP).
+            timeout_thread_snapshot(child);
             kill_process_tree(child);
             let _ = child.kill();
             // Do not block forever if the kill itself did not land.
@@ -84,6 +88,66 @@ pub fn wait_with_timeout(
         step = (step + 1).min(poll_steps_ms.len() - 1);
     }
 }
+
+/// Registry 221.1 No.2133: where every thread of a process that ran past its
+/// limit stands, printed to the runner's stderr before the kill -- after it
+/// there is nothing left to ask. Diagnostics only, and only when asked for
+/// (the runner's NOVA_DEBUG_TIMEOUT_DUMP). Read from /proc, which needs no
+/// ptrace: `gdb -p` from a sibling is refused by Yama's ptrace_scope=1 on the
+/// runners, and the process is about to be killed anyway. Per thread: the
+/// scheduler state, the kernel wait channel, and the syscall it is blocked
+/// in when /proc gives it (its number and arguments as the kernel reports
+/// them; `running` when it is not blocked, `unavailable` when ptrace_scope
+/// refuses the read). Linux only; a silent no-op elsewhere.
+#[cfg(target_os = "linux")]
+pub fn timeout_thread_snapshot(child: &Child) {
+    use std::io::Write;
+    if std::env::var("NOVA_DEBUG_TIMEOUT_DUMP").as_deref() != Ok("1") {
+        return;
+    }
+    let _ = std::io::stderr().write_all(thread_snapshot_text(child.id()).as_bytes());
+}
+
+/// The text `timeout_thread_snapshot` prints for the process `pid`, between
+/// the two markers the gate prints by name.
+#[cfg(target_os = "linux")]
+pub fn thread_snapshot_text(pid: u32) -> String {
+    use std::io::Read;
+    let mut out = format!("=== TIMEOUT THREADS === pid {pid}\n");
+    let task_dir = format!("/proc/{pid}/task");
+    let Ok(entries) = std::fs::read_dir(&task_dir) else {
+        out.push_str(&format!(
+            "  (no {task_dir}: the process is gone or /proc is not mounted)\n=== END THREADS ===\n"
+        ));
+        return out;
+    };
+    let mut tids: Vec<u32> = entries
+        .flatten()
+        .filter_map(|e| e.file_name().to_str().and_then(|s| s.parse().ok()))
+        .collect();
+    tids.sort_unstable();
+    for tid in tids {
+        let read = |what: &str| -> String {
+            let mut buf = String::new();
+            std::fs::File::open(format!("/proc/{pid}/task/{tid}/{what}"))
+                .and_then(|mut f| f.read_to_string(&mut buf))
+                .ok();
+            buf.trim().to_string()
+        };
+        let state = read("stat").split_whitespace().nth(2).unwrap_or("?").to_string();
+        let wchan = read("wchan");
+        let syscall = read("syscall");
+        let syscall = if syscall.is_empty() { "unavailable".to_string() } else { syscall };
+        out.push_str(&format!(
+            "  thread {tid}: state={state} wchan={wchan} syscall={syscall}\n"
+        ));
+    }
+    out.push_str("=== END THREADS ===\n");
+    out
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn timeout_thread_snapshot(_child: &Child) {}
 
 /// Plan 26 Ф.16 #2: join thread с safety-timeout. Возвращает результат
 /// если поток закончил в течение `timeout`, иначе detach + empty default.
@@ -252,6 +316,31 @@ pub fn run_with_timeout(mut cmd: Command, timeout: Duration) -> std::io::Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// No.2133: the snapshot reads real /proc entries of a live process and
+    /// closes both markers.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn timeout_thread_snapshot_reads_every_thread() {
+        let mut child = Command::new("sleep").arg("30").stdout(Stdio::null()).spawn().unwrap();
+        let out = thread_snapshot_text(child.id());
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(out.starts_with("=== TIMEOUT THREADS ==="), "{out}");
+        assert!(out.ends_with("=== END THREADS ===\n"), "{out}");
+        assert!(out.contains(&format!("thread {}: state=", child.id())), "{out}");
+        assert!(out.contains("wchan="), "{out}");
+    }
+
+    /// No.2133: a pid that does not exist names the missing directory and
+    /// still closes the block.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn timeout_thread_snapshot_of_a_gone_process_closes_the_block() {
+        let out = thread_snapshot_text(u32::MAX - 1);
+        assert!(out.contains("no /proc/") && out.ends_with("=== END THREADS ===\n"), "{out}");
+    }
+
     use std::path::PathBuf;
 
     #[test]
