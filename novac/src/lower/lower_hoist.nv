@@ -336,7 +336,12 @@ fn Lowerer mut @spill_value_receiver(call Node) -> () {
         // door spills a METHOD's receiver, and a local has no row anyway.
         CalleeVariant(_) | CalleeCtor(_) | CalleeSynthDisplay(_) | CalleeEffectOp(_) | CalleeLocal(_) => no_row()
     }
-    if raw_row(row) < 0 || !@ctx.in_program(row) || !row_recv_by_pointer(@ctx, row) { return }
+    // THE SHELL'S ROWS TOO (registry 2141): a handed method with a symbol in
+    // the shell is spilled like a row of the program -- `temp_dir().len()`.
+    // Until here the program's rows were spilled and the shell's refused
+    // (`Path.posix(..).to_str()` reached clang as `&` of an rvalue at a merge
+    // where this restriction was off and the refusal not yet written).
+    if raw_row(row) < 0 || !row_recv_by_pointer(@ctx, row) { return }
     ro recv = branch_children(call)[0]
     // A `-> @` by reference is a PLACE too: the receiver's own storage, which a
     // spill would copy away (R6/R8: `c.set(5).set(6)` writes `c` twice).
