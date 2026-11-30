@@ -874,6 +874,20 @@ impl DependencyProvider for GitProvider {
     }
 }
 
+/// Текст предупреждения о невостребованной lock-записи: `want` — версия из
+/// `nova.lock.toml`, `got` — та, что резолвер взял вместо неё.
+fn lock_drop_warning(url: &str, want: &Version, got: &Version) -> String {
+    format!(
+        "nova.lock.toml: версия `{}` git-зависимости `{}` не проходит текущие \
+         ограничения — взята `{}`, lock перезаписан\n    \
+         проверьте `version` в [dependencies] корня и в манифестах соседних \
+         пакетов; поднять pin: `nova update --precise <имя>@<версия>`",
+        want,
+        url,
+        got
+    )
+}
+
 /// Plan 03.2 Ф.3/Ф.4: согласованно разрешить версионные git-зависимости
 /// пакета `entry_pkg_dir`, зафиксировать выбранные commit'ы в
 /// `git_cache`-таблице пинов и вернуть карту `url → resolved-version`
@@ -914,18 +928,44 @@ fn resolve_version_deps(
         return Ok(HashMap::new());
     }
     let provider = GitProvider::new(manifests);
-    let resolution = resolver::resolve_with_preferences(&provider, &root_version_deps, preferred)
-        .map_err(|e| anyhow!("резолв версий git-зависимостей:\n  {:#}", e))?;
+    let versions = resolve_and_pin(&provider, &root_version_deps, preferred)?;
+    // Точные commit'ы выбранных версий — в lock-таблицу.
     let mut entries: Vec<(String, String)> = Vec::new();
-    let mut versions: HashMap<String, String> = HashMap::new();
-    for (url, ver) in &resolution.selected {
+    for (url, ver) in &versions {
         let commit = provider
-            .commit_of(url, ver)
+            .commit_of(url, &Version::parse(ver).map_err(|e| anyhow!("некорректная версия `{}`: {:#}", ver, e))?)
             .with_context(|| format!("commit версии {} пакета `{}`", ver, url))?;
         entries.push((url.clone(), commit));
-        versions.insert(url.clone(), ver.to_string());
     }
     git_cache::install_lock_entries(entries);
+    Ok(versions)
+}
+
+/// Резолв `root_deps` с предпочтениями `preferred` → `url → версия`. Здесь
+/// единственное место, где lock-запись отбрасывается, — здесь же и отчёт.
+fn resolve_and_pin<P: resolver::DependencyProvider>(
+    provider: &P,
+    root_deps: &[(PkgId, VersionReq)],
+    preferred: &HashMap<PkgId, Version>,
+) -> Result<HashMap<String, String>> {
+    let resolution = resolver::resolve_with_preferences(provider, root_deps, preferred)
+        .map_err(|e| anyhow!("резолв версий git-зависимостей:\n  {:#}", e))?;
+    // 2026-11-30: a lock entry the resolver could not keep used to vanish
+    // silently — `sync` wrote the next-highest compatible version over it,
+    // and CI built another commit with no diagnostic (polaris 0.2.6 entry
+    // under `http = "0.2"` → 0.2.4). `nova update` removes the entries
+    // first, so it gets no false positive.
+    let selected: HashMap<PkgId, Version> = resolution.selected;
+    for (url, want, got) in resolver::dropped_preferences(preferred, &selected) {
+        eprintln!(
+            "warning: {} [W_LOCK_VERSION_DROPPED]",
+            lock_drop_warning(&url, &want, &got)
+        );
+    }
+    let versions = selected
+        .into_iter()
+        .map(|(url, ver)| (url, ver.to_string()))
+        .collect();
     Ok(versions)
 }
 
@@ -1037,6 +1077,59 @@ mod tests {
             .contains("E_DEP_PATH_OUTSIDE_REPO"));
         SAVED_MANIFESTS.with(|saved| saved.borrow_mut().clear());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The diagnostic names both versions and the entry point that fixes it.
+    #[test]
+    fn lock_drop_warning_names_both_versions() {
+        let msg = lock_drop_warning(
+            "https://x.org/lib",
+            &Version::parse("0.2.6").unwrap(),
+            &Version::parse("0.2.4").unwrap(),
+        );
+        assert!(msg.contains("`0.2.6`"), "msg: {}", msg);
+        assert!(msg.contains("`0.2.4`"), "msg: {}", msg);
+        assert!(msg.contains("https://x.org/lib"), "msg: {}", msg);
+        assert!(msg.contains("nova update --precise"), "msg: {}", msg);
+    }
+
+    /// In-memory provider: a lock entry the root requirement no longer
+    /// admits is not kept — the highest compatible version is taken, and
+    /// the discarded one is reported.
+    #[test]
+    fn resolve_reports_a_lock_version_it_could_not_keep() {
+        struct TwoTags;
+        impl resolver::DependencyProvider for TwoTags {
+            fn available_versions(&self, _: &PkgId) -> Result<Vec<Version>, String> {
+                Ok(["1.0.0", "1.5.0", "2.0.0"]
+                    .iter()
+                    .map(|v| Version::parse(v).unwrap())
+                    .collect())
+            }
+            fn dependencies(&self, _: &PkgId, _: &Version) -> Result<Vec<(PkgId, VersionReq)>, String> {
+                Ok(Vec::new())
+            }
+        }
+        let url = "https://x.org/lib".to_string();
+        let mut preferred: HashMap<PkgId, Version> = HashMap::new();
+        preferred.insert(url.clone(), Version::parse("2.0.0").unwrap());
+        let root = vec![(url.clone(), VersionReq::parse("^1.0").unwrap())];
+
+        let versions = resolve_and_pin(&TwoTags, &root, &preferred).expect("resolve");
+        assert_eq!(versions.get(&url).map(String::as_str), Some("1.5.0"));
+        let selected: HashMap<PkgId, Version> = versions
+            .iter()
+            .map(|(u, v)| (u.clone(), Version::parse(v).unwrap()))
+            .collect();
+        let dropped = resolver::dropped_preferences(&preferred, &selected);
+        assert_eq!(dropped.len(), 1, "the stale 2.0.0 entry must be reported");
+        assert_eq!(dropped[0].1, Version::parse("2.0.0").unwrap());
+        assert_eq!(dropped[0].2, Version::parse("1.5.0").unwrap());
+
+        // A requirement that admits the locked version keeps it: no report.
+        let root = vec![(url.clone(), VersionReq::parse("^2.0").unwrap())];
+        let versions = resolve_and_pin(&TwoTags, &root, &preferred).expect("resolve");
+        assert_eq!(versions.get(&url).map(String::as_str), Some("2.0.0"));
     }
 
     #[test]
