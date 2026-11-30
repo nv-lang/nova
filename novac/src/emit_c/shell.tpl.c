@@ -9228,7 +9228,7 @@ static NovaRes_NovaValue_Output_NovaValue_IoError* Nova_Command_method_output(No
     _nv_tmp_580.tree_mode = ((*nova_self).tree_mode);
     NovaValue_Command piped = _nv_tmp_580;
     NovaRes_NovaValue_Child_NovaValue_IoError* _nv_tmp_581 = Nova_Command_method_start(&(piped));
-    if (_nv_tmp_581->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("proc.nv", 319); 
+    if (_nv_tmp_581->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("proc.nv", 321); 
         if (_defer_se_active) {
             _defer_se_active = 0;
             Nova_ScopeOutcome* _nv_tmp_582 = nova_make_ScopeOutcome_Success();
@@ -9549,7 +9549,7 @@ static NovaRes_NovaValue_Output_NovaValue_IoError* Nova_Command_method_output(No
     NovaOpt_nova_int _nv_tmp_655 = nova_chan_reader_recv(code_rx);
     nova_int stderr_code = (_nv_tmp_655.tag == NOVA_TAG_Option_Some ? _nv_tmp_655.value : ((nova_int)5LL));
     NovaRes_NovaValue_ExitStatus_NovaValue_IoError* _nv_tmp_657 = Nova_Child_method_wait(&(child));
-    if (_nv_tmp_657->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("proc.nv", 345); 
+    if (_nv_tmp_657->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("proc.nv", 347); 
         if (_defer_se_active) {
             _defer_se_active = 0;
             Nova_ScopeOutcome* _nv_tmp_658 = nova_make_ScopeOutcome_Success();
@@ -9714,7 +9714,7 @@ static NovaRes_NovaValue_Output_NovaValue_IoError* Nova_Command_method_output(No
     NovaValue_Output _nv_tmp_684;
     _nv_tmp_684.status = status;
     NovaRes_Nova_Vec____nova_byte_p_NovaValue_IoError* _nv_tmp_685 = out_res;
-    if (_nv_tmp_685->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("proc.nv", 347); 
+    if (_nv_tmp_685->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("proc.nv", 349); 
         if (_defer_se_active) {
             _defer_se_active = 0;
             Nova_ScopeOutcome* _nv_tmp_686 = nova_make_ScopeOutcome_Success();
@@ -10097,14 +10097,14 @@ static NovaValue_ExitStatus nova_fn_3std2os14exit_status_of(nova_int code, nova_
 static NovaRes_NovaValue_Child_NovaValue_IoError* nova_fn_3std2os11real_launch(NovaValue_Command cmd) {
     nova_preempt_check();
     NovaRes_Nova_Vec____nova_byte_p_NovaValue_IoError* _nv_tmp_734 = nova_fn_3std2os8join_nul((cmd.args));
-    if (_nv_tmp_734->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("proc.nv", 412); return nova_make_NovaRes_NovaValue_Child_NovaValue_IoError_Err(_nv_tmp_734->payload.Err._0); }
+    if (_nv_tmp_734->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("proc.nv", 414); return nova_make_NovaRes_NovaValue_Child_NovaValue_IoError_Err(_nv_tmp_734->payload.Err._0); }
     Nova_Vec____nova_byte* argv = (_nv_tmp_734->payload.Ok._0);
     nova_bool use_env = ((cmd.clear_env) || (!Vec____NovaValue_EnvVar_method_is_empty((cmd.envs))));
     Nova_Vec____NovaValue_EnvVar* deduped = nova_fn_3std2os11dedupe_envs((cmd.envs));
     Nova_Vec____nova_byte* _nv_if_735;
     if (use_env) {
         NovaRes_Nova_Vec____nova_byte_p_NovaValue_IoError* _nv_tmp_736 = nova_fn_3std2os11env_blob_of(deduped);
-        if (_nv_tmp_736->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("proc.nv", 415); return nova_make_NovaRes_NovaValue_Child_NovaValue_IoError_Err(_nv_tmp_736->payload.Err._0); }
+        if (_nv_tmp_736->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("proc.nv", 417); return nova_make_NovaRes_NovaValue_Child_NovaValue_IoError_Err(_nv_tmp_736->payload.Err._0); }
         _nv_if_735 = (_nv_tmp_736->payload.Ok._0);
     } else {
         Nova_Vec____nova_byte* _nv_tmp_737;
