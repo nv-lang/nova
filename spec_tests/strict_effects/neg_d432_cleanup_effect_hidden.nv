@@ -1,0 +1,19 @@
+// D432 (amendment of 2026-08-04), --strict-effects fixture, NEGATIVE.
+// Diagnostic: E_UNDECLARED_TRANSITIVE_EFFECT.
+// Must compile CLEAN without --strict-effects. Must FAIL with it: the body of
+// `@cleanup` calls `@close()`, which declares `Io`, while the row of `@cleanup`
+// says `()`. The effect is hidden in an implicit position -- the compiler
+// inserts this call on every unconsumed binding. D432 (amendment of 2026-08-04)
+// allows an effectful cleanup WITH propagation: the row declares the effect.
+
+module strict_effects.neg_d432_cleanup_effect_hidden
+
+type Lamp { on bool }
+
+export fn Lamp consume @close() Io -> () {
+    println("close")
+}
+
+export fn Lamp consume @cleanup(_outcome ScopeOutcome) -> () {
+    @close()
+}

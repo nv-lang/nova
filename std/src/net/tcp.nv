@@ -190,7 +190,7 @@ export fn TcpListener consume @close() Net { Net.close_listener(@) }
 /// unconsumed listener at scope end closes automatically, like `TcpStream`
 /// (see below).
 #stable(since = "0.1")
-export fn TcpListener consume @cleanup(_outcome ScopeOutcome) -> () {
+export fn TcpListener consume @cleanup(_outcome ScopeOutcome) Net -> () {
     @close()
 }
 
@@ -360,7 +360,7 @@ export fn TcpStream consume @close() Net {
 /// Makes `TcpStream` usable in `consume s = … { … }` /
 /// `consume s { … }` scope blocks.
 #stable(since = "0.1")
-export fn TcpStream consume @cleanup(_outcome ScopeOutcome) -> () {
+export fn TcpStream consume @cleanup(_outcome ScopeOutcome) Net -> () {
     @close()
 }
 
@@ -432,7 +432,7 @@ export fn TcpReadHalf consume @close() Net {
 
 /// D432/Plan 217.1 `Cleanup[never]` implementation: cleanup = `@close()`.
 #stable(since = "0.1")
-export fn TcpReadHalf consume @cleanup(_outcome ScopeOutcome) -> () {
+export fn TcpReadHalf consume @cleanup(_outcome ScopeOutcome) Net -> () {
     @close()
 }
 
@@ -478,7 +478,7 @@ export fn TcpWriteHalf consume @close() Net {
 
 /// D432/Plan 217.1 `Cleanup[never]` implementation: cleanup = `@close()`.
 #stable(since = "0.1")
-export fn TcpWriteHalf consume @cleanup(_outcome ScopeOutcome) -> () {
+export fn TcpWriteHalf consume @cleanup(_outcome ScopeOutcome) Net -> () {
     @close()
 }
 

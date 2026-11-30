@@ -31,7 +31,7 @@ fn now_ms() -> int {
     Timestamp.now().unix_millis()
 }
 
-fn main() Io Time -> () {
+fn main() Io Time Net -> () {
     with Net = real_net() {
         consume lst = match TcpListener.bind(SocketAddr.loopback(0)) {
             Ok(consume l)  => l

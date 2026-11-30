@@ -86,6 +86,12 @@ for f in "$FIXTURES_DIR"/neg_1917_*.nv; do
     check_fail_with_code "$f" "E_UNDECLARED_TRANSITIVE_EFFECT"
 done
 
+# D432 (amendment of 2026-08-04): a cleanup that calls an effectful method
+# declares the effect (the propagation to the enclosing function is
+# conformance/neg/d432_effectful_cleanup_not_auto_neg.nv).
+check_pass "$FIXTURES_DIR/neg_d432_cleanup_effect_hidden.nv" "neg_d432_cleanup_effect_hidden.nv (no flag)"
+check_fail_with_code "$FIXTURES_DIR/neg_d432_cleanup_effect_hidden.nv" "E_UNDECLARED_TRANSITIVE_EFFECT"
+
 echo
 echo "===== strict_effects_smoke: $pass_count passed, $fail_count failed ====="
 rm -f /tmp/strict_effects_smoke.out

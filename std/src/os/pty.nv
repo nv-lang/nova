@@ -101,7 +101,7 @@ export fn PtyChild consume @close() Proc { Proc.pty_close(@) }
 
 /// `Cleanup[never]` (D188): leaving the scope closes the terminal, see `close`.
 #stable(since = "0.1")
-export fn PtyChild consume @cleanup(_outcome ScopeOutcome) -> () { @close() }
+export fn PtyChild consume @cleanup(_outcome ScopeOutcome) Proc -> () { @close() }
 
 // ─── real_proc's translators for the terminal operations (nova_rt/process.c) ──
 //

@@ -122,11 +122,11 @@ fn main() Net Os Time Upstream Io -> () {
 
 // ─── Per-connection handling ───────────────────────────────────────────────
 
-// Effects are inferred here, not declared: `Net` reaches this body through
-// `client.write`, and D28 ("вывод эффектов: private выводится, public
-// обязательно явно") infers it for a private function. An exported one would
-// have to spell `Net` out.
-fn respond(mut client TcpStream, status_line str) -> () {
+// `Net` is declared: it reaches this body through `client.write`, a transitive
+// effect, and D62 rule 1 makes an undeclared one an error under
+// --strict-effects -- in a private function as well (D28 infers DIRECT
+// effects only).
+fn respond(mut client TcpStream, status_line str) Net -> () {
     // nova:allow W_RESULT_DISCARDED -- every caller is already on a terminal path (400/431/502, or the 200 immediately before the pipe): if writing the status line fails, the peer is gone and there is nothing left to report it to. Propagating would only replace one dead connection with a second error nobody reads.
     ro _ = client.write("${status_line}\r\n\r\n")
 }

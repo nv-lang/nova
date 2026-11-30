@@ -1,0 +1,22 @@
+// D432 (amendment of 2026-08-04), --strict-effects fixture, POSITIVE.
+// The shape of neg_d432_cleanup_effect_hidden.nv with the row declaring the
+// effect, and the propagation D432 asks for: the function that leaves the
+// binding unconsumed declares `Io` too.
+// Must pass BOTH with and without --strict-effects.
+
+module strict_effects.pos_d432_cleanup_effect_declared
+
+type Lamp consume { on bool }
+
+export fn Lamp consume @close() Io -> () {
+    println("close")
+}
+
+export fn Lamp consume @cleanup(_outcome ScopeOutcome) Io -> () {
+    @close()
+}
+
+fn leave_it() Io -> () {
+    consume l = Lamp { on: true }
+    println("left unconsumed: the compiler inserts @cleanup")
+}

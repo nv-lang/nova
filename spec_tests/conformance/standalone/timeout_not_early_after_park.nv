@@ -20,7 +20,7 @@ module standalone.timeout_not_early_after_park
 import std.net.{TcpStream, TcpListener, SocketAddr, real_net}
 import std.time.duration
 
-fn main() -> () {
+fn main() Net -> () {
     with Net = real_net() {
         consume listener = TcpListener.bind(SocketAddr.loopback(0))!!
         ro port = listener.local_port()
