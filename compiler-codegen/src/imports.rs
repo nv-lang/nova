@@ -1689,7 +1689,7 @@ fn resolve_one(
     // only. Test mode's `include_test_peers` flag says "this session compiles
     // tests", but an import resolved into ANOTHER package (any
     // `[dependencies]` target, or a foreign package's reflexive own-name
-    // import) must never pull that package's test peers into the consumer's
+    // import) does not pull that package's test peers into the consumer's
     // CU — exactly as Go never compiles a dependency's `*_test.go` into the
     // importer's build (D78 §Test isolation). Before this, `nova test` on a
     // consumer merged the dependency's `*_test.nv` files (root peers AND
