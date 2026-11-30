@@ -32,7 +32,9 @@ fn via[T Ticker](v T) -> int => v.tk()
 
 fn sandbox() -> int {
     forbid Counter {
+        // nova:expect cannot install handler for `Counter` inside `forbid Counter` block (D63) -- a handler for a forbidden effect cannot be installed inside the block
         with Counter = effect Counter { next() -> int => 7 } {
+            // nova:expect function `tick` requires effect `Counter` -- the direct named call inside the forbidden block (D63)
             ro _ = tick()
         }
     }

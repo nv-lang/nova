@@ -33,6 +33,7 @@ fn via[T Ticker](v T) -> int => v.tk()
 fn sandbox() -> int {
     ro f fn() Counter -> int = fn() Counter -> int => Counter.next()
     forbid Counter {
+        // nova:expect function `f` requires effect `Counter` -- the closure body performs `Counter.next()` itself -- the `forbid` rule is D63 (registry 221.1 No. 1916, K1/P1)
         f()
     }
 }

@@ -32,6 +32,7 @@ fn via[T Ticker](v T) -> int => v.tk()
 
 fn sandbox(f fn() Counter -> int) -> int {
     forbid Counter {
+        // nova:expect function `f` requires effect `Counter` -- the fn-typed parameter states `Counter` in its type -- the `forbid` rule is D63 (registry 221.1 No. 1916, K1/P1)
         f()
     }
 }

@@ -32,6 +32,7 @@ fn via[T Ticker](v T) -> int => v.tk()
 
 fn sandbox(p Ticker) -> int {
     forbid Counter {
+        // nova:expect function `p.tk` requires effect `Counter` -- the protocol method declares `Counter` -- the `forbid` rule is D63 (registry 221.1 No. 1916, K1/P1)
         p.tk()
     }
 }

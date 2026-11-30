@@ -33,6 +33,7 @@ fn via[T Ticker](v T) -> int => v.tk()
 fn sandbox() -> () {
     ro l = Lamp { on: false }
     forbid Io {
+        // nova:expect function `l.emit` requires effect `Io` -- the instance method on a value receiver declares `Io` -- the `forbid` rule is D63 (registry 221.1 No. 1916, K1/P1)
         l.emit()
     }
 }
