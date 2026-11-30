@@ -1,4 +1,0 @@
-novac: /home/karkas/work/zn-carina-door/bin-final/novac (52d0b40270f2)
-rc=1 bytes=500 sha256=e43661dc816d87049a790d1ad6d3854273412995d6dee12cf69dd66bee3ee43f
-"code":"E_NOVAC_LANG","severity":"error","primary":{"file":"/home/karkas/work/zn-carina-door/nova/docs/dev/hunts/novac/probes/2026-11-29-c-name-door/p8-namesake-d//main.nv","start":255,"end":256},"message":"type name `D` is a single character -- a type name has at least 2 characters, single letters are the generic parameters' (D30, E_TYPE_NAME_TOO_SHORT): rename it, e.g. `DVal`"
-stderr lines: 0

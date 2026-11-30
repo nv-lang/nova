@@ -1,6 +1,0 @@
-novac: /home/karkas/work/zn-carina-door/bin-before/novac (05c637ca7977)
-rc=1 bytes=1067 sha256=9645a57626564c312e8a6db8e597bf6c8a4ba3820410099a0b32b8fdcb6d6185
-"code":"E_NOVAC_SUBSET","severity":"error","primary":{"file":"/home/karkas/work/zn-carina-door/nova/docs/dev/hunts/novac/probes/2026-11-29-c-name-door/p4-control-private-names//main.nv","start":99,"end":100},"message":"outside the E1 subset: generic parameters are not compiled yet (planned for E2-b2)"
-"code":"E_NOVAC_SUBSET","severity":"error","primary":{"file":"/home/karkas/work/zn-carina-door/nova/docs/dev/hunts/novac/probes/2026-11-29-c-name-door/p4-control-private-names//main.nv","start":193,"end":196},"message":"outside the subset: no such method in the declarations handed to novac"
-"code":"E_NOVAC_SUBSET","severity":"error","primary":{"file":"/home/karkas/work/zn-carina-door/nova/docs/dev/hunts/novac/probes/2026-11-29-c-name-door/p4-control-private-names//main.nv","start":312,"end":315},"message":"outside the subset: no such method in the declarations handed to novac"
-stderr lines: 0
