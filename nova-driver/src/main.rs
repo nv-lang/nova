@@ -265,7 +265,7 @@ mod strict_effects_refusal_tests {
         let raw = args(&["build", "hello.nv", "--strict-effects"]);
         let err = refuse_strict_effects_on_carina_build(&raw).unwrap_err();
         assert!(
-            err.to_string()
+            format!("{:#}", err)
                 .contains("--strict-effects is not supported by the Carina build path"),
             "the refusal must name the flag and the path: {err}"
         );
@@ -278,7 +278,7 @@ mod strict_effects_refusal_tests {
         let raw = args(&["--strict-effects", "build", "hello.nv"]);
         let err = refuse_strict_effects_on_carina_build(&raw).unwrap_err();
         assert!(
-            err.to_string()
+            format!("{:#}", err)
                 .contains("--strict-effects is not supported by the Carina build path"),
             "the refusal must name the flag and the path: {err}"
         );
