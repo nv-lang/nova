@@ -38,7 +38,7 @@ fn run(data int) Net -> () {
 }
 
 fn main() Net -> () {
-    assert(elsewhere(true).byte_len() > 0)
+    assert(elsewhere(true) != "")
     run(1)
     println("done")
 }

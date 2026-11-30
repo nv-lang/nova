@@ -51,6 +51,7 @@ fn r1916_ping_pong(c int) -> int {
     supervised {
         spawn {
             1.to_millis().sleep()
+            // nova:allow W_RESULT_DISCARDED -- the send only moves the value; the test judges the forbid barrier
             ro _ = h.send(c)
         }
     }

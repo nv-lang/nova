@@ -25,8 +25,8 @@ module standalone.m2211_2054_cancel_stalled_write
 import std.net.{TcpStream, TcpListener, SocketAddr, real_net}
 import std.time.duration
 
-const ROUNDS int = 300
-const WRITERS int = 4
+const ROUNDS = 300
+const WRITERS = 4
 
 fn stalled_io(mut stream TcpStream, data []u8) Net -> bool {
     for i in 0..1024 {

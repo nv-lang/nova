@@ -37,10 +37,7 @@ fn main() {
             }
         }
     }
-    ro msg = match done.rx.recv() {
-        Some(m) => m
-        None    => -1
-    }
+    ro msg = done.rx.recv() ?? (0 - 1)
     if msg == 7 {
         println("exact")
     } else {
