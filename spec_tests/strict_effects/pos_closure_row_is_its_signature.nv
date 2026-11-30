@@ -1,0 +1,36 @@
+// D22-rev / D62 rule 1 (--strict-effects fixture, POSITIVE).
+// A typed closure's effect row is its signature: what the closure declares,
+// its body may do -- in an enclosing function that declares nothing. Before
+// the fix the body was checked against the enclosing function's row only,
+// and both closures below were refused with E_UNDECLARED_TRANSITIVE_EFFECT
+// (the nova-polaris `@on_upgrade` hook, ws_upgrade.nv).
+// Must pass BOTH with and without --strict-effects.
+
+module strict_effects.pos_closure_row_is_its_signature
+
+type Lamp { on bool }
+
+fn Lamp @emit() Io -> () {
+    println("emit")
+}
+
+fn named(l Lamp) Io -> () {
+    l.emit()
+}
+
+type Box { on bool }
+
+export fn Box consume @on_hook(h fn(Lamp) Io -> ()) -> int {
+    ro hook = fn(l Lamp) Io -> () {
+        h(l)
+        named(l)
+        l.emit()
+    }
+    ro x = hook
+    1
+}
+
+fn main() Io -> () {
+    ro b = Box { on: true }
+    ro _ = b.on_hook(fn(l Lamp) Io -> () => named(l))
+}
