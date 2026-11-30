@@ -741,7 +741,14 @@ fn Cursor mut @atom() -> Node {
         // out as a second statement -- two diagnostics for one form, the cascade
         // class. The element type, the constructor's name and the arguments are
         // all children of the literal now, and check reads each by its slot.
-        if @peek() == TokenKind.Ident && @peek(skip: 1) == TokenKind.Dot {
+        // THE HEAD STANDS ON THE `[]`'S OWN LINE (D49: a newline is the
+        // statement separator, and nothing in its list of exceptions covers a
+        // name after `[]`). Without the line question `[]` at the end of a
+        // line took the NEXT statement -- `mut v []int = []` followed by
+        // `v.push(7)` -- for the head of `[]v.push(7)`, and check then refused
+        // the `push` as "not the literal form" (registry 2140). The same
+        // question the index form below asks of `[` (registry #1232).
+        if @peek() == TokenKind.Ident && @peek_same_line() && @peek(skip: 1) == TokenKind.Dot {
             kids.push(@take()) // element type
             kids.push(@take()) // '.'
             @push_expected(kids, TokenKind.Ident) // the constructor's name -- check judges it
