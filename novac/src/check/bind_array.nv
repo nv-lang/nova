@@ -26,7 +26,7 @@ import ../sem.{Ctx, CheckOut, param_name_at, param_type_at, branch_children, cal
 import ../sem.{leaf_kind, expr_leaf_name, subst_type, decl_name_at, coerce_row, param_mode_at, bind_mode_at, carrier_of}
 import ../sem.{representation_of, raw_row, FnRow, ArgSpec, ArgClass, ParamMode, raw_vrow, no_vrow, is_vrow, is_arg_node}
 import ../sem.{arg_expr_of, arg_name_of, bind_slots, identity_slots, arg_count, no_row, file_decls, generic_head_cnt}
-import ../sem.{literal_elems, literal_head_name, literal_ctor_name, slice_term_of}
+import ../sem.{literal_elems, literal_head_name, literal_ctor_name, slice_term_of, decl_of_ty}
 import ../sem.{c_instance_ctor, c_method_symbol, c_overload_symbol}
 import ../sem.{ty_source_name, variants_named, slice_shape_of, ctor_head_variant}
 import ../types.{TyId, no_ty, is_ty}
@@ -85,8 +85,26 @@ fn Checker mut @type_array_lit(init Node) -> TyId {
         // The bracket form has no constructor to judge.
     }
     if elems.len() == 0 {
-        @report_first_leaf_of(kids, "outside the subset: an empty array literal -- the oracle panics on it at run time (`${LITERAL_CTOR}` requires at least one element), and novac refuses rather than diverge (274.5 P3)")
-        return no_ty()
+        // THE TWO EMPTY FORMS, judged apart (measured 2026-12-01, oracle of
+        // integrate/red-runtime cb6384824). `mut out []T = []` is D38's first
+        // form of creating an array: the oracle builds it and the program runs,
+        // and so does the emitter here -- a literal is the constructor with the
+        // element count, so the empty one is `new(0)` with no push. Its element
+        // type is the POSITION's (the binding's written type), asked below.
+        // `[]T.of()` is the other form: std's contract wants an element
+        // (`Vec.of` requires `args.len() > 0`), and the oracle-built program
+        // panics on it. The one text used to refuse both and blame the oracle.
+        match literal_ctor_name(kids) {
+            Some(ctor) => {
+                // `${LITERAL_CTOR}` with no element: refused by its contract.
+                @report_first_leaf_of(kids, "outside the subset: `${ctor}` requires at least one element (its std contract does; the oracle-built program panics on none) -- write `[]T.${EMPTY_CTOR}()` for an empty vector (274.5 P3)")
+                return no_ty()
+            }
+            None => {
+                // The bracket form: typed by the position below.
+            }
+        }
+        return @type_empty_lit(kids)
     } else {
         // At least one element: its type leads.
     }
@@ -156,6 +174,31 @@ fn Checker mut @type_array_lit(init Node) -> TyId {
         // Carried: the emitter prints exactly these two names.
     }
     lit_t
+}
+
+/// The type of the EMPTY bracket literal `[]`: the vector of the type its
+/// POSITION writes (D38 form 1), or `no_ty()` after a NAMED refusal.
+///
+/// The expectation is whatever the position recorded (`@value_expect`: a
+/// binding's written type, a parameter, a field). Only the constructor is
+/// asked of the shell -- nothing is pushed into an empty literal; every later
+/// `push`/`len`/`for` on the value asks for its own method at its own site.
+fn Checker mut @type_empty_lit(kids []Node) -> TyId {
+    ro want = @value_expect
+    if !is_ty(want) || @ctx.tys.kind_of(want) != TypeKind.TkApp ||
+       decl_of_ty(@ctx, want).name != SLICE_HEAD || @ctx.tys.arg_count(want) != 1 {
+        @report_first_leaf_of(kids, "outside the subset: an empty array literal needs a type -- write one on the binding (`mut out []T = []`, D38) or write `[]T.${EMPTY_CTOR}()` (274.5 P3)")
+        return no_ty()
+    } else {
+        // A slice is written: it is the literal's own type.
+    }
+    if !@vec_op_carried(want, EMPTY_CTOR) {
+        @report_first_leaf_of(kids, no_shell_vec_msg(ty_source_name(@ctx, @ctx.tys.arg(want, 0))))
+        return no_ty()
+    } else {
+        // Carried: the emitter prints exactly this name.
+    }
+    want
 }
 
 /// An element type novac does not know -- the array literal and the empty

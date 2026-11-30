@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: pipeline_test.nv -- the acceptance habit (a test asserts the property,
+//   not the byte); NOT taken: golden-file assertions.
+// Role: acceptance tests of the EMPTY array literal `[]` (D38 form 1: a literal
+//   under a written type) -- the type comes from the position, the shell is
+//   asked for the constructor alone, and `[]T.of()` with no element is refused
+//   truthfully (its std contract wants one).
+// Used by: check-novac-module-tests (the one batch runner); nothing imports it.
+// Guarded by: the same guards as every test file.
+// novac/src/pipeline/empty_vec_test.nv -- `[]` under a written type, held.
+
+module novac.pipeline
+
+test "an empty array literal takes the type of its binding and builds through the shell's constructor (D38)" {
+    mut std = std_decls()
+    std.push("module std.v\n\
+export type Vec[T] { n int }")
+    // The shell here carries the constructor and no method, so nothing is
+    // called on the vector: the pushing program is the fixture's (novac/fixtures/empty_vec).
+    ro (d, c) = compile_to_c("fn main() {\n\
+ mut out []int = []\n\
+ println(1)\n\
+}", std)
+    assert(d.len() == 0, messages(d))
+    // The construction is the empty constructor with capacity zero and no push.
+    assert(c.contains("(0);"))
+}
+
+test "an empty array literal with no written type, and `[]T.of()` with no element, are each refused once by name" {
+    mut std = std_decls()
+    std.push("module std.v\n\
+export type Vec[T] { n int }")
+    ro (d1, _) = compile_to_c("fn main() {\n\
+ ro v = []\n\
+ println(1)\n\
+}", std)
+    assert(d1.len() == 1)
+    assert(d1[0].message.contains("empty array literal needs a type"))
+    ro (d2, _) = compile_to_c("fn main() {\n\
+ ro v = []int.of()\n\
+ println(1)\n\
+}", std)
+    assert(d2.len() == 1)
+    assert(d2[0].message.contains("requires at least one element"))
+    // The text no longer blames the oracle: it builds `[]` and so does novac.
+    assert(!d2[0].message.contains("oracle panics"))
+}
