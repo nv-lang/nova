@@ -89,6 +89,7 @@ impl CEmitter {
                     "{}const {} {} = {};",
                     self.top_level_storage(), ty_c, symbol, val
                 ));
+                self.note_file_const_value(&symbol, &ty_c, &ac.value);
                 self.var_types.insert(symbol, ty_c);
                 Ok(())
             }

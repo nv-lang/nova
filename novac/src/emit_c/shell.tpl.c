@@ -4477,8 +4477,8 @@ static const NovaValue_Duration Duration_ZERO = { .nanos = ((int64_t)0LL) };
 static const NovaValue_Duration Duration_SECOND = { .nanos = ((int64_t)1000000000LL) };
 static const NovaValue_Duration Duration_MINUTE = { .nanos = ((int64_t)60000000000LL) };
 static const NovaValue_Duration Duration_HOUR = { .nanos = ((int64_t)3600000000000LL) };
-static const nova_int Nova_const_runtime_fmt_buf_FLOAT_POW5_INV_BITCOUNT = ((Nova_const_runtime_fmt_buf_DOUBLE_POW5_INV_BITCOUNT) - (((nova_int)64LL)));
-static const nova_int Nova_const_runtime_fmt_buf_FLOAT_POW5_BITCOUNT = ((Nova_const_runtime_fmt_buf_DOUBLE_POW5_BITCOUNT) - (((nova_int)64LL)));
+static const nova_int Nova_const_runtime_fmt_buf_FLOAT_POW5_INV_BITCOUNT = ((((nova_int)125LL)) - (((nova_int)64LL)));
+static const nova_int Nova_const_runtime_fmt_buf_FLOAT_POW5_BITCOUNT = ((((nova_int)125LL)) - (((nova_int)64LL)));
 typedef enum {
     NOVA_TAG_Nova_Slot____nova_str__nova_int_Empty,
     NOVA_TAG_Nova_Slot____nova_str__nova_int_Tombstone,

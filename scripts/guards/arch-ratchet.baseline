@@ -1350,7 +1350,24 @@
 #   бинаре байт-в-байт — не регрессия).
 # 2026-11-19: measured on the 0.1.7 line (028891fc5 base): emit_c=68890;
 # the line carries the 0.1.6 shell, the old 68857 baseline was stale here.
-lines=69157
+# 2026-11-30 (№TBD, MSVC port, wave 1916): emit_c 69157 -> 69175 (+18).
+#   MSVC в режиме C не считает `const int`-переменную константным выражением
+#   инициализатора (C2099): `static const nova_int X = (Y) - ((nova_int)64LL);`
+#   -- строки 3709-3710 сгенерированного C фикстуры p1418_exit_process_immediate
+#   (FLOAT_POW5_*_BITCOUNT = DOUBLE_POW5_*_BITCOUNT - 64, std/runtime/fmt_buf),
+#   Windows CI под MSVC красный. Фикс: ссылка на файловую скалярную константу
+#   в const-инициализаторе эмитится её ЛИТЕРАЛОМ. Сам механизм (таблица значений,
+#   свёртка, 6 unit-тестов) -- ВНЕ emit_c.rs, в codegen/const_fold.rs (+~260);
+#   в emit_c.rs остались только точки подключения: импорт, два поля и их
+#   инициализация, запись в emit_const_decl, заглушка depth у scope-local const,
+#   ветка Ident у emit_const_expr, helpers вынесены в pub(super). Это форма
+#   C-вывода, а не семантика, о которой чекер мог бы рассказать: канал нести
+#   её не может. Верифицировано: nova test spec_tests std 703/9 до и после
+#   (9 FAIL побайтно те же), spec_tests --full --filter forbid 10/10,
+#   cargo test в compiler-codegen +6 (const_fold), 5 из 6 краснеют
+#   при снятии свёртки (шестой -- сам негативный); повторное сканирование 881 CU: ни одного идентификатора
+#   константы в файловом инициализаторе.
+lines=69175
 infer=247
 infer=247
 # 2026-08-06 (окно p172-lit-ctor-eq, репро-регресс `neg_str_from_retracted`):

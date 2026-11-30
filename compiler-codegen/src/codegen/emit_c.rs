@@ -1,6 +1,7 @@
 use crate::ast::*;
 use crate::diag::Span;
 use crate::parser::impl_spec_base_name;
+use super::const_fold::FileConstValue;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, BTreeMap};
 use std::fmt::Write as FmtWrite;
@@ -1936,6 +1937,10 @@ pub struct CEmitter {
     /// collision count. Empty for any CU without a same-name export-const
     /// collision → every lookup below is a no-op (byte-identical).
     colliding_const_names: HashSet<String>,
+    /// №TBD (MSVC port): file-scope scalar consts as foldable literals -- `codegen/const_fold.rs`.
+    pub(super) file_const_values: HashMap<String, (String, FileConstValue)>,
+    /// >0 while a SCOPE-local const is rendered: no folding there (`const_fold.rs`).
+    pub(super) file_const_fold_depth: u32,
     /// [fix №151] name → qualified C base for the MOST RECENTLY processed
     /// declaration of that (colliding) name (`emit_const_decl` overwrites this
     /// entry every time it processes a same-name colliding export const).
@@ -3023,6 +3028,8 @@ impl CEmitter {
             fn_module_map: HashMap::new(),
             private_const_c_names: HashMap::new(),
             colliding_const_names: HashSet::new(),
+            file_const_values: HashMap::new(),
+            file_const_fold_depth: 0,
             const_qualified_by_name: HashMap::new(),
             qualified_const_module: HashMap::new(),
             file_priv_fn_c_names: HashMap::new(),
@@ -10752,6 +10759,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             }
             Ok(val) => {
                 self.line(&format!("{}const {} {} = {};", self.top_level_storage(), ty_c, if c_name == c.name { Self::mangle_field_name(&c_name) } else { c_name.clone() }, val));
+                self.note_file_const_value(&if c_name == c.name { Self::mangle_field_name(&c_name).to_string() } else { c_name.clone() }, &ty_c, &c.value);
                 // Регистрируем тип const'а в var_types, чтобы Ident(name) на
                 // use-site инферился с правильным c-типом (например u32-const,
                 // используемый как `let mut h = FOO`, должен дать `uint32_t h`,
@@ -10861,7 +10869,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// name (#151); else the name through the C-name door (#1440/#1446), which is
     /// how an unqualified definition is emitted (#1498). The const initialiser used
     /// to stop after step one and emit the bare name -- `DAY_MS` against `nv_DAY_MS`.
-    fn const_ref_c_name(&self, file_id: crate::diag::FileId, name: &str) -> String {
+    pub(super) fn const_ref_c_name(&self, file_id: crate::diag::FileId, name: &str) -> String {
         if let Some(mangled) = self.private_const_c_names.get(&(file_id, name.to_string())) {
             return mangled.clone();
         }
@@ -11077,13 +11085,27 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         out
     }
 
+    /// The C text of a `double` literal (the `FloatLit` arm of `emit_const_expr`).
+    pub(super) fn format_const_float(f: &f64) -> String {
+        if f.is_finite() && (f.abs() >= 1e16 || (f.abs() != 0.0 && f.abs() < 1e-4)) {
+            format!("{:e}", f)
+        } else {
+            let raw = f.to_string();
+            if raw.contains('.') || raw.contains('e') || raw.contains('E') {
+                raw
+            } else {
+                format!("{}.0", raw)
+            }
+        }
+    }
+
     /// Эмит integer-литерала с правильным C-типом (suffix + cast).
     ///
     /// Для unsigned-целевых типов важно эмитить unsigned-литерал
     /// (`U` / `ULL` suffix), иначе signed `(nova_int)<N>LL` cast в
     /// беззнаковый — implementation-defined для значений вне диапазона
     /// int64 (например 0xCBF29CE484222325 как FNV-64 offset).
-    fn emit_typed_int_literal(n: i64, ty_c: &str) -> String {
+    pub(super) fn emit_typed_int_literal(n: i64, ty_c: &str) -> String {
         match ty_c {
             // Plan 70.4 Ф.4: nova_byte = typedef uint8_t — same U-suffix treatment.
             // Plan 152.8: nova_char = typedef uint32_t — also unsigned.
@@ -11256,7 +11278,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         Ok(format!("{{ {} }}", parts.join(", ")))
     }
 
-    fn emit_const_expr(&mut self, expr: &Expr) -> Result<String, String> {
+    pub(super) fn emit_const_expr(&mut self, expr: &Expr) -> Result<String, String> {
         match &expr.kind {
             ExprKind::IntLit(n) => Ok(format!("((nova_int){}LL)", n)),
             ExprKind::CharLit(cp) => Ok(format!("((nova_int){}LL)", cp)),
@@ -11274,17 +11296,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             ExprKind::FloatLit(f) => {
                 // То же что в emit_expr — гарантируем что C видит double-литерал,
                 // не integer (избегает overflow на 1e20 → "100000000000000000000").
-                let s = if f.is_finite() && (f.abs() >= 1e16 || (f.abs() != 0.0 && f.abs() < 1e-4)) {
-                    format!("{:e}", f)
-                } else {
-                    let raw = f.to_string();
-                    if raw.contains('.') || raw.contains('e') || raw.contains('E') {
-                        raw
-                    } else {
-                        format!("{}.0", raw)
-                    }
-                };
-                Ok(s)
+                Ok(Self::format_const_float(f))
             }
             ExprKind::Unary { op, operand } => {
                 let inner = self.emit_const_expr(operand)?;
@@ -11350,7 +11362,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             // The bare-name fallback here missed the C-name door (#1440/#1446), which
             // escapes an ALL-CAPS name: `export const WEEK_MS = 7 * DAY_MS` emitted
             // `nv_DAY_MS` for the definition and `DAY_MS` for this reference.
-            ExprKind::Ident(name) => Ok(self.const_ref_c_name(expr.span.file_id, name)),
+            ExprKind::Ident(name) => match self.fold_const_ident(expr) {
+                // №TBD (MSVC port): a recorded file-scope const reads as its literal.
+                Some(lit) => Ok(lit),
+                None => Ok(self.const_ref_c_name(expr.span.file_id, name)),
+            },
             // [M-d200-assoc-const-composite-value]: constructor-call RHS
             // (`= StatusCode.mk(200)`) is NOT extended to constexpr — a call
             // is a runtime dispatch regardless of purity; D200 composite
@@ -33969,8 +33985,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         name = decl.name
                     ));
                 }
-                let val = self.emit_const_expr_typed(&decl.value, Some(&ty_c))
-                    .map_err(|e| format!("scope-local const `{}` codegen failed: {:#}", decl.name, e))?;
+                self.file_const_fold_depth += 1; // a local const may shadow a recorded one
+                let val_r = self.emit_const_expr_typed(&decl.value, Some(&ty_c));
+                self.file_const_fold_depth -= 1;
+                let val = val_r.map_err(|e| format!("scope-local const `{}` codegen failed: {:#}", decl.name, e))?;
                 self.line(&format!("const {} {} = {};", ty_c, Self::mangle_field_name(&decl.name), val));
                 self.var_types.insert(decl.name.clone(), ty_c);
                 return Ok(());
