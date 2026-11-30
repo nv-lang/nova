@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT return: released
+// EXPECT_STDOUT value return: 42, released
+// EXPECT_STDOUT break: released
+//
+// An early exit from the body of a `supervised(timeout:)` block must not
+// leave its early-deadline timer armed. The timer is stopped by the block's
+// exit line; a `return`, a `return` of the block's own value, or a `break`
+// to a loop outside the block never reached it before commit 1280f98a5
+// (registry 221.1 #2050, #2032 -- this is the deadline twin of that fixture's
+// cancel latch). An armed orphan keeps its collectable block alive only
+// through the timer heap of the loop, which the collector does not scan: the
+// block is reclaimed and reused while the loop still holds it, and the next
+// timer pass dereferences the reused memory (SIGSEGV in uv_timer_stop;
+// carrier: Canopus front_routes_test on Oracle 0.1.9, a `return` from inside
+// `supervised(timeout:)` when the child cannot be started).
+//
+// Each form returns from the block before its 150 ms deadline, then the same
+// coroutine sleeps 400 ms. An orphan still armed fires inside that sleep and
+// cuts it short; with the fix every sleep takes its full term.
+// EXPECT_TIMEOUT_MS 60000
+
+module standalone.supervised_timeout_early_return_disarms_early_deadline
+
+import std.time.duration
+
+fn now_ms() -> int => Timestamp.now().unix_millis()
+
+fn sleeps_for_real(label str) -> () {
+    ro t1 = now_ms()
+    400.to_millis().sleep()
+    ro outside = now_ms() - t1
+    if outside >= 350 {
+        println("released")
+    } else {
+        println("leaked: ${outside} ms")
+    }
+    println("T-TIMING m2211 ${label} wall=${outside}ms of 400ms")
+}
+
+fn leaves_by_return() -> () {
+    supervised(timeout: 150.to_millis()) {
+        return
+    }
+    println("NOT REACHED")
+}
+
+fn leaves_by_value() -> int {
+    ro v = supervised(timeout: 150.to_millis()) {
+        return 42
+        0
+    }
+    println("NOT REACHED")
+    0
+}
+
+fn main() {
+    print("return: ")
+    leaves_by_return()
+    sleeps_for_real("ret")
+
+    print("value return: ${leaves_by_value()}, ")
+    sleeps_for_real("val")
+
+    // A break out of the loop that encloses the block leaves the block.
+    for _i in 0..3 {
+        supervised(timeout: 150.to_millis()) {
+            break
+        }
+    }
+    print("break: ")
+    sleeps_for_real("brk")
+}
