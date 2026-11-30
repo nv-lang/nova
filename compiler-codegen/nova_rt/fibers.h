@@ -3603,8 +3603,8 @@ static inline void _nova_scope_deadline_run_once(int64_t deadline_ns) {
  * design note this replaces a chain-walking coroutine-local-state
  * mechanism that would have needed touching the codegen-mirrored
  * NovaSpawnCtxBase/SpawnCtx_N layout; this is a narrower, additive-only
- * alternative): the timer's own payload is a SEPARATE, uncollectable heap
- * block (`NovaEarlyDl`) holding only a plain (owner_scope,owner_slot) VALUE
+ * alternative): the timer's own payload is a SEPARATE heap block
+ * (`NovaEarlyDl`, collectable since #165) holding only a plain (owner_scope,owner_slot) VALUE
  * copy — never a pointer back into `q`'s stack frame. `owner_scope` is by
  * construction something that outlives `q` (the scope that owns/resumes
  * the coroutine currently running q's body), so referencing it after `q`
@@ -3613,13 +3613,21 @@ static inline void _nova_scope_deadline_run_once(int64_t deadline_ns) {
  * style unconditional destructors, and wrapping the ENTIRE body in a new
  * try/finally purely to guarantee disarm was judged a materially higher-
  * risk change to emit_supervised than accepting this narrow residual: see
- * window report) is always memory-safe. The single behavioural residual in
- * that narrow scenario is a late, spurious nova_sched_cancel_pending_slot
- * call against whatever the SAME coroutine's owner_slot holds at the
- * (bounded, ≤ the user's own deadline) time the orphaned timer eventually
- * fires — self-correcting if it lands on a genuinely-parked, unrelated op
- * (predicate re-check/re-park, same as any other spurious wake) and a
- * memory-safe no-op if the slot is idle. Single-fire is CAS-guarded
+ * window report) leaves the timer armed until it fires. That is NOT
+ * memory-safe by itself: the loop's timer heap is then the only holder of
+ * `dl`, the collector does not scan it, and once the block is reclaimed
+ * and reused the next timer pass reads reused memory (measured: SIGSEGV in
+ * uv_timer_stop, Canopus front_routes_test on Oracle 0.1.9 -- a `return`
+ * from the body skipped the disarm; the codegen exit lines of commit
+ * 1280f98a5 now disarm on every early exit, held by the fixture
+ * supervised_timeout_early_return_disarms_early_deadline). The behavioural
+ * residual should a path without exit lines still orphan one is a late,
+ * spurious nova_sched_cancel_pending_slot call against whatever the SAME
+ * coroutine's owner_slot holds at the (bounded, ≤ the user's own deadline)
+ * time the orphaned timer eventually fires — self-correcting if it lands on
+ * a genuinely-parked, unrelated op (predicate re-check/re-park, same as any
+ * other spurious wake) and a memory-safe no-op if the slot is idle.
+ * Single-fire is CAS-guarded
  * (`fired`) against a racing normal disarm; the timer always closes/frees
  * itself exactly once, on whichever path (fire or disarm) wins the CAS. */
 typedef struct {
