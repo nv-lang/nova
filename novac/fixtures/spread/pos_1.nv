@@ -1,0 +1,30 @@
+module spread.pos_1
+
+// A SPREAD `...xs` inside an array literal (D60): several spreads in one
+// literal, spread and plain elements in any order, a leading spread naming
+// the element type, a copy `[...a]`. Built with the shell's own `len`, `index`
+// and `push`, left to right.
+// Behaviour byte-for-byte with the oracle (novac-e1-smoke).
+
+fn show(xs []int) -> () {
+    print("[")
+    for x in xs {
+        print(x)
+        print(" ")
+    }
+    println("]")
+}
+
+fn main() {
+    ro a = [1, 2, 3]
+    ro b = [4, 5]
+    show([0, ...a, 4])
+    show([...a, ...b])
+    show([0, ...a, ...b, 6])
+    show([...a])
+    show([...a, ...a])
+    ro words = ["x", "y"]
+    ro all = ["w", ...words, "z"]
+    println(all.len())
+    println(all[2])
+}

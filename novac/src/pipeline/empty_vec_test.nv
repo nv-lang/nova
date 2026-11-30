@@ -45,3 +45,19 @@ export type Vec[T] { n int }")
     // The text no longer blames the oracle: it builds `[]` and so does novac.
     assert(!d2[0].message.contains("oracle panics"))
 }
+
+test "a spread inside an array literal is typed by its source; a non-slice source is refused by name (D60)" {
+    // The positive form is the fixture's (novac/fixtures/spread/pos_1.nv,
+    // novac-e1-smoke): the shell of a module test carries no `len`/`index` to
+    // read a spread with. Here: the spread's own refusal, once, by name.
+    mut std = std_decls()
+    std.push("module std.v\n\
+export type Vec[T] { n int }")
+    ro (d, _) = compile_to_c("fn main() {\n\
+ ro n = 7\n\
+ ro v = [...n]\n\
+ println(1)\n\
+}", std)
+    assert(d.len() == 1, messages(d))
+    assert(d[0].message.contains("spread's source must be a slice"))
+}

@@ -109,10 +109,7 @@ fn Checker mut @type_array_lit(init Node) -> TyId {
         // At least one element: its type leads.
     }
     for e in elems {
-        if e.kind_of() == NodeKind.ArraySpread {
-            @report_first_leaf_of(kids, "outside the subset: a spread `...xs` inside an array literal is not compiled yet (274.5 P5)")
-            return no_ty()
-        } else if e.kind_of() == NodeKind.NamedArg {
+        if e.kind_of() == NodeKind.NamedArg {
             @report_first_leaf_of(kids, "outside the subset: an array literal takes positional elements only (274.5 P3)")
             return no_ty()
         } else {
@@ -132,8 +129,44 @@ fn Checker mut @type_array_lit(init Node) -> TyId {
     } else {
         // Bracket form: decided by the first element below.
     }
+    // A SPREAD `...xs` (D60) is typed here, before the loop: its source is a
+    // slice whose element is the literal's own, and a leading spread names it.
+    // How it is built is the emitter's (`@emit_array_lit`): the shell's `len`
+    // and `index` over the source, one `push` per element -- the three names
+    // the loop below already asks of the shell, no fourth one.
+    mut spread_seen = false
+    for e in elems {
+        if e.kind_of() != NodeKind.ArraySpread { continue }
+        spread_seen = true
+        ro inner = branch_children(e)[1]
+        ro before = @out.len()
+        @type_expr(inner)
+        if @out.len() > before { return no_ty() }
+        ro st = type_of(inner, @ctx, @scope, @chan)
+        if !is_ty(st) || @ctx.tys.kind_of(st) != TypeKind.TkApp ||
+           decl_of_ty(@ctx, st).name != SLICE_HEAD || @ctx.tys.arg_count(st) != 1 {
+            @report_first_leaf_of(kids, "outside the subset: a spread's source must be a slice -- `...xs` over a value of another type is not compiled yet (D60, 274.5 P5)")
+            return no_ty()
+        }
+        // RECORDED for the emitter: the spread's source is placed in a local of
+        // this type before the literal is built (`@emit_array_lit`).
+        @record(inner, st)
+        ro se = @ctx.tys.arg(st, 0)
+        if !is_ty(elem_t) {
+            elem_t = se
+        } else if se != elem_t {
+            @report_first_leaf_of(kids, "outside the subset: a spread's elements are ${ty_source_name(@ctx, se)}, but the literal's elements are ${ty_source_name(@ctx, elem_t)} (D60)")
+            return no_ty()
+        } else {
+            // The same element type as the literal's.
+        }
+    }
     mut i = 0
     for e in elems {
+        if e.kind_of() == NodeKind.ArraySpread {
+            // Typed above; its source is placed by the emitter.
+            continue
+        }
         ro before = @out.len()
         @type_expr(e)
         if @out.len() > before { return no_ty() }
@@ -172,6 +205,13 @@ fn Checker mut @type_array_lit(init Node) -> TyId {
         return no_ty()
     } else {
         // Carried: the emitter prints exactly these two names.
+    }
+    // A spread's source is READ through `len` and `index`: both must be carried.
+    if spread_seen && (!@vec_op_carried(lit_t, VEC_LEN_METHOD) || !@vec_op_carried(lit_t, VEC_INDEX_METHOD)) {
+        @report_first_leaf_of(kids, no_shell_vec_msg(ty_source_name(@ctx, elem_t)))
+        return no_ty()
+    } else {
+        // Carried, or no spread in the literal.
     }
     lit_t
 }
