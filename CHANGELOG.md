@@ -87,13 +87,19 @@ change, and compatibility is not guaranteed.
 - A bare enum variant declared in the calling file now resolves a
   same-arity function overload by argument type. Calls such as
   `flaw` in nova-alula 0.33.1 compile again (D84, row 2158).
+- **Breaking:** the deadline of `supervised(timeout:)` and
+  `supervised(deadline:)` now covers the tail expression of the block, which is
+  computed after the children are joined. A blocking tail, such as a `recv()`
+  on an open channel that never answers, used to wait forever; it now ends by
+  the deadline. A `Condvar` wait inside such a block receives the owner's
+  cancellation (row 2161).
 - On Windows a child process started by `Command.run` or `Command.start`
   from a program without a console session opened a terminal window per
   process. Both now hide the console and any GUI window (row 2157).
 
 ### Upgrading
 
-- Read the four **Breaking** lines above. A program that relied on the
+- Read the five **Breaking** lines above. A program that relied on the
   checker accepting a value of another type now stops with `E7301` at
   compile time; that program read memory as the wrong type before.
 - A closure written as `fn(..) ..` that uses an effect declared only by the
