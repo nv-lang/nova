@@ -506,8 +506,11 @@ nova test std nova_tests         # std/ + nova_tests/ together
 nova test nova_tests/plan118     # specific subdirectory
 ```
 
-**Display name** is relative to the current working directory (cwd):
-`nova_tests/plan118/t1_parse_ok` instead of an absolute path.
+**Display name** is the source path relative to the current working directory,
+with the `.nv` extension removed. For example, `src/alpha_test.nv` has the
+display name `src/alpha_test`. The string in an individual `test "…"` block
+labels that case in the report. The CLI filter uses the source display name
+for both directory and explicit file inputs.
 
 **Output formats:**
 

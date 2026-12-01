@@ -158,6 +158,45 @@ fn matching_filter_still_runs_and_exits_zero() {
     );
 }
 
+/// A package without a folder-module selects the same file by its runner
+/// display name whether the input is a directory or an explicit source path.
+#[test]
+fn filter_matches_the_runner_name_on_directory_and_file_inputs() {
+    let dir = std::env::temp_dir().join(format!("nova-filter-display-{}", std::process::id()));
+    fs::create_dir_all(dir.join("src")).expect("create test project");
+    fs::write(dir.join("nova.toml"), "[lib]\nsrc = \"src\"\n").expect("write manifest");
+    fs::write(
+        dir.join("src/alpha_test.nv"),
+        "test \"alpha: the quick brown fox\" { assert(1 + 1 == 2) }\n",
+    )
+    .expect("write alpha");
+    fs::write(
+        dir.join("src/beta_test.nv"),
+        "test \"beta: lazy dogs jump\" { assert(2 + 2 == 4) }\n",
+    )
+    .expect("write beta");
+
+    let root = repo_root();
+    let runs = ["src", "src/alpha_test.nv"].map(|input| {
+        nova()
+            .current_dir(&dir)
+            .env("NOVA_STD_PATH", root.join("std"))
+            .env("NOVA_CG_INCLUDE", root.join("compiler-codegen"))
+            .env("NOVA_RT_DIR", root.join("compiler-codegen/nova_rt"))
+            .args(["test", "--jobs", "1", "--filter", "src/alpha", input])
+            .output()
+    });
+    fs::remove_dir_all(&dir).expect("remove test project");
+
+    for out in runs {
+        let out = out.expect("run nova test with a matching filter");
+        let text = combined(&out);
+        assert!(out.status.success(), "{text}");
+        assert!(text.contains("src/alpha_test") && !text.contains("src/beta_test"), "{text}");
+        assert!(text.contains("PASS: 1  FAIL: 0"), "{text}");
+    }
+}
+
 /// POSITIVE: `--rerun-failed` against a results file with no failure is the
 /// named exception — "nothing to fix" is exit 0, and it is said out loud
 /// rather than left as a bare `PASS: 0  FAIL: 0`.
