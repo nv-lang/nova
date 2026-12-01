@@ -64,6 +64,12 @@ The streams are `io.Read` / `io.Write`, so `read_to_end`, `write_all` and `copy`
   in `raw_os`.
 * **Exit status.** A non-zero exit is `Ok(status)`, not `Err`. A POSIX signal death reports
   `128 + signal` in `code()` and the number in `signal()` (always `None` on Windows).
+* **Windows: no window for the child.** `Command.run()` and `Command.start()` create the child with its
+  console window and GUI windows hidden, whatever console session the parent has: a daemon without
+  one polling `git` opens none. The child's streams are not affected. The one exception is a stream
+  set to `Stdio.Inherit`: the child then writes to THIS process's console, whose window is the
+  parent's to show or hide. A PTY child (`start_pty`) is not affected either: its console is the
+  terminal you read.
 
 ## Pseudo terminal (PTY)
 

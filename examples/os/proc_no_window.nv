@@ -1,0 +1,37 @@
+// proc_no_window.nv - a background parent with a console session runs a short
+// child many times, the way a daemon polls `git` (registry 221.1 No.2157, D453).
+//
+//     proc_no_window [runs]
+//
+// On Windows every child is created with its console and GUI windows hidden
+// (UV_PROCESS_WINDOWS_HIDE_CONSOLE | UV_PROCESS_WINDOWS_HIDE_GUI in
+// nova_rt/process.c): the child's stdin/stdout/stderr are still set by libuv
+// (NUL, a pipe or the parent's descriptor), only the window is not shown.
+// Nothing here can see a window, so the check is from outside: start the
+// program, count the visible console windows while it runs, compare with the
+// count before. A parent whose own console is visible keeps that one window;
+// the children add none.
+//
+// Try it:  proc_no_window 20
+
+module os.proc_no_window
+
+import std.os.{args, real_os, Command}
+
+fn main() Os Io -> () {
+    ro argv = args()
+    mut runs = 1
+    if argv.len() > 1 { runs = argv[1].to_int() ?? 1 }
+    mut ok = 0
+    mut i = 0
+    while i < runs {
+        with Os = real_os() {
+            match Command.new("git").arg("--version").run() {
+                Ok(st) => { if st.success() { ok += 1 } else { println("run ${i}: exit code ${st.code()}") } }
+                Err(e) => println("run ${i}: ${e}")
+            }
+        }
+        i += 1
+    }
+    println("runs=${runs} ok=${ok}")
+}
