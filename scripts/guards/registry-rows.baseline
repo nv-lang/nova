@@ -2585,8 +2585,8 @@ gaps=174-208,210-215,653-654,743,1062,1103,1210-1211,1356,1497,1647,1650,1652,16
 # 2026-11-23, landing of task 320 (wake-loss) + runtime-diagnostic cleanup: rows 2023 (task 320 wake-loss; its text also carries the OPEN stolen-work dispatch window) and 2024 (driver sleep close_cb state UAF) numbered by the integrator; rows 1929->1931, max 2020->2024. 2021-2022 were declared gaps= for the E2-b3 convoy; the convoy arrives on top of this landing with its rows 2021/2022 and clears the gap in the same commit; rows 1931->1933 (2021, 2022), max stays 2024.
 # 2026-11-22, door A landing, plan B: row 2020 (novac-gate job-limit vs push-tier budget, both attempts measured)
 # 2026-11-22, convoy e11-2012-e2b3: row 2021 (oracle accepts flat_map_err with an int body, executor wave E2-b3), row 2022 (mirror-sync green no-op, integrator finding at the door A landing)
-rows=2057
-max=2148
+rows=2058
+max=2149
 
 # 2026-11-26, row 2035 filed by the integrator (local GC rebuild lacks LARGE_CONFIG,
 #   diverges from the release artifact; found by the release window answering Canopus):
@@ -2769,3 +2769,12 @@ max=2148
 # 2026-12-01, row 2148 filed with its fix on fix/2148-spread-source-once (the oracle evaluated a spread's source
 #   2n+1 times inside an array literal -- the C text of the source was pasted into the copy loop; door
 #   emit_c/spread_source.rs): rows 2056 -> 2057, max 2147 -> 2148.
+# 2026-12-01, merge of fix/2148 and integrate/canon-d22-empty-row by the integrator: both rows stand,
+#   rows 2057 -> 2058, max 2148 -> 2149; 2148 leaves gaps=.
+# 2026-12-01, row 2149 filed for the owner norm on the WRITTEN empty effect row of closure-full (a closure
+#   under --strict-effects is not checked; carriers nova-polaris auth.nv and the aggregator routes):
+#   rows 2056 -> 2057, max 2147 -> 2149. Hole 2148 is lawful: row 2148 (fix/2148 line) is reserved
+#   on a parallel branch, the integrator resolves the baseline conflict.
+# 2026-12-01, row 2149 is not the only number this line moves: 2148 is a LAWFUL HOLE here (the
+#   fix/2148 line files it on a parallel branch) -- the integrator resolves the baseline conflict
+#   and drops 2148 from gaps= with the move that lands row 2148.
