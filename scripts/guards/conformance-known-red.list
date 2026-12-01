@@ -34,7 +34,7 @@ spec_tests/conformance/neg/neg_read_oob  # №692: `!!` на типизиров�
 #   Канопуса (все PASS + exit 0) это не трогает — там фикстура остаётся
 #   красной, и №2048 остаётся блокером 0.1.10.
 #   УСЛОВИЕ СНЯТИЯ: по фиксу №2092 — запись удаляется той же посадкой.
-spec_tests/conformance/standalone/m2211_2050_early_return_releases_latch  # №2092 (носитель — фикстура №2050): main-поток
+spec_tests/conformance/standalone/m2211_2050_early_return_releases_latch  # №2092 [TIMEOUT] (носитель — фикстура №2050): main-поток
   # не выходит из сна/выхода из supervised(cancel:) после раннего return — TIMEOUT в лейне --timeout, только в CI.
 
 

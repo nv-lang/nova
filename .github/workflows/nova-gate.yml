@@ -530,7 +530,7 @@ jobs:
           # verdict for a known fixture, or an incomplete summary still fails.
           if [ "${code}" -eq 1 ] && sed -E $'s/\033\\[[0-9;]*m//g' "${log}" | awk '
             FILENAME == ARGV[1] {
-              if ($1 ~ /^spec_tests\// && $0 ~ /# №[0-9]+/) {
+              if ($1 ~ /^spec_tests\// && $0 ~ /# №[0-9]+ \[TIMEOUT\]/) {
                 bridge[$1] = $0
               }
               next
