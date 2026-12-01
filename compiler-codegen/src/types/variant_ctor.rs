@@ -42,7 +42,9 @@
 //! no one sum, #962); a sum whose NAME two files of the unit declare (the lookup
 //! may pick the wrong one -- measured on `std/src/net/error.nv`); a record variant (`record_lit_schema.rs` owns it); an
 //! expected type that is not the constructor's own sum (D55 auto-wrap and
-//! `#coerce` decide those, as before).
+//! `#coerce` decide those, as before), and a bare name that more than one sum
+//! declares -- save in the one place that reads such a name by the expected
+//! builtin sum anyway (`shared_builtin_ctor_payload_compat`, No.2151).
 
 use super::*;
 
@@ -172,6 +174,26 @@ impl<'a> TypeCheckCtx<'a> {
         let td = self.types_get_here(&sum)?;
         let TypeDeclKind::Sum(variants) = &td.kind else { return None };
         let v = variants.iter().find(|v| v.name == ctor.variant)?;
+        self.payload_against_instance(td, &v.name, args, &targs, expr_gs, exp_gs, scope)
+    }
+
+    /// The payload of a tuple variant's constructor against the field types of
+    /// one instance (`targs` = the instance's type arguments, in declaration
+    /// order). `None` = judged, nothing to refuse (the caller goes on as
+    /// before); `Some(Unknown)` = not this door's to judge (the count is door
+    /// 2's); `Some(Bad)` = a payload value does not fit its field.
+    fn payload_against_instance(
+        &self,
+        td: &TypeDecl,
+        variant: &str,
+        args: &[CallArg],
+        targs: &[TypeRef],
+        expr_gs: &GenericScope,
+        exp_gs: &GenericScope,
+        scope: &HashMap<String, TypeRef>,
+    ) -> Option<Compat> {
+        let TypeDeclKind::Sum(variants) = &td.kind else { return None };
+        let Some(v) = variants.iter().find(|v| v.name == variant) else { return None };
         let SumVariantKind::Tuple(fields) = &v.kind else { return None };
         if fields.len() != args.len() || args.iter().any(|a| !matches!(a, CallArg::Item(_))) {
             // The count is `check_variant_ctor_arity`'s; one reason, one report.
@@ -190,13 +212,53 @@ impl<'a> TypeCheckCtx<'a> {
                 Compat::Ok | Compat::Unknown => {}
                 Compat::Bad { found } => {
                     return Some(Compat::Bad {
-                        found: self.ctor_found_display(td, &ctor.variant, fields, &targs, i, &found),
+                        found: self.ctor_found_display(td, variant, fields, targs, i, &found),
                     });
                 }
                 other => return Some(other),
             }
         }
         None
+    }
+
+    /// №2151: a bare `Ok`/`Err`/`Some`/`None` call that D478 rule 2 reads by the
+    /// expected builtin sum (`expected_builtin_variant_sum`), one owner of the
+    /// name or several. `assignable_no_mono` answers for such a call only with
+    /// its payload's verdict against that instance, so a `Bad` the return door
+    /// (`check_return_compat`, #959) sees here is a precise one, to report.
+    pub(super) fn is_builtin_ctor_read_by_expected(
+        &self,
+        expr: &Expr,
+        expected: &TypeRef,
+        scope: &HashMap<String, TypeRef>,
+    ) -> bool {
+        self.expected_builtin_variant_sum(expr, expected, scope).is_some()
+    }
+
+    /// №2151: door 1 for a bare constructor of a builtin sum whose name MORE
+    /// THAN ONE visible sum declares (a file's own `Verdict.Ok` beside
+    /// `Result.Ok`). `variant_ctor_use` names no owner there (#962), so door 1
+    /// is silent; D478 rule 2 reads the call by the position's expected sum
+    /// (№1966), and then the payload is that instance's to judge, as in the
+    /// single-owner case. `Ok` = nothing to refuse (fits, no call, or a count
+    /// that is door 2's); the payload's own verdict (`Bad`, `Narrowing`,
+    /// `OutOfRange`) is returned as door 1 would.
+    pub(super) fn shared_builtin_ctor_payload_compat(
+        &self,
+        expr: &Expr,
+        expected: &TypeRef,
+        expr_gs: &GenericScope,
+        exp_gs: &GenericScope,
+        scope: &HashMap<String, TypeRef>,
+    ) -> Compat {
+        let ExprKind::Call { func, args, .. } = &expr.kind else { return Compat::Ok };
+        let ExprKind::Ident(variant) = &func.kind else { return Compat::Ok };
+        let Some((sum, targs)) = self.expected_sum_instance(expected, 0) else { return Compat::Ok };
+        let Some(td) = self.types_get_here(&sum) else { return Compat::Ok };
+        match self.payload_against_instance(td, variant, args, &targs, expr_gs, exp_gs, scope) {
+            None | Some(Compat::Unknown) => Compat::Ok,
+            Some(v) => v,
+        }
     }
 
     /// How a refused constructor is named in the position's `E7301`: the

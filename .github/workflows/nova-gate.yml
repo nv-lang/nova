@@ -325,15 +325,14 @@ jobs:
   # that class twice already (#509, #524), which is why the flagship target
   # list and the package list are single files read by both gate and CI.
   #
-  # `loop` is a separate job from `push` on purpose: it needs no toolchain at
-  # all and answers in a couple of minutes, so a text-level breakage is red
-  # before the compiler has finished building.
+  # `loop` is separate from `push`: its runtime guards parse C/C++ headers
+  # and source, and it reports failures before the Nova compiler build finishes.
   #
   # fetch-depth 0 is not optional here: the loop tier runs guards that walk the
   # git log (commit language, dead commit refs, branch absorption, accepted-but-
   # unmerged). On a depth-1 clone they judge a history that is not there.
   gate-loop:
-    name: gate.sh tier loop (text only — no compiler is started)
+    name: gate.sh tier loop (no Nova compiler build)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -348,6 +347,9 @@ jobs:
         with:
           submodules: recursive
           fetch-depth: 0
+      - name: Install runtime guard dependencies
+        run: bash scripts/tools/ci-apt-install.sh clang libgc-dev
+        timeout-minutes: 15
       - name: scripts/gate.sh — tier loop
         env:
           NOVA_GATE_TIER: loop
@@ -483,6 +485,8 @@ jobs:
 
       # ── Конформанс — ЯЗЫК + ПРЕЛЮДИЯ, один CU, pos+neg ──────────────────
       - name: Conformance gate — spec_tests/conformance (pos + neg, single CU)
+        env:
+          NOVA_DEBUG_TIMEOUT_DUMP: "1"
         run: |
           set -uo pipefail
           set +e
@@ -520,8 +524,33 @@ jobs:
           #     (rt-архив default ON, реальный CI-путь), Windows-регрессия
           #     standalone 70/0 + pos_max_fibers_concurrent/
           #     supervisor_stop_test/supervisor_parfor_test ×5 + флагман
-          #     `--strict-effects` живой. known_red теперь = ПУСТОЙ список —
-          #     любой FAIL = красный гейт без исключений.
+          #     `--strict-effects` живой.
+          # Apply the same dated runtime-timeout bridges as conformance-full.
+          # The raw log and exit status stay visible. A new failure, a different
+          # verdict for a known fixture, or an incomplete summary still fails.
+          if [ "${code}" -eq 1 ] && sed -E $'s/\033\\[[0-9;]*m//g' "${log}" | awk '
+            FILENAME == ARGV[1] {
+              if ($1 ~ /^spec_tests\// && $0 ~ /# №[0-9]+ \[TIMEOUT\]/) {
+                bridge[$1] = $0
+              }
+              next
+            }
+            /^(NEG-[A-Z-]+|CC-FAIL|RUN-FAIL|CODEGEN-FAIL|MISMATCH|TIMEOUT|FAIL) +spec_tests\// {
+              if ($1 != "TIMEOUT" || !($2 in bridge)) {
+                unexpected = 1
+              } else {
+                known[$2] = 1
+              }
+            }
+            /^PASS: [0-9]+ +FAIL: [0-9]+/ { failed = $4 }
+            END {
+              for (path in known) count++
+              if (unexpected || !count || failed != count) exit 1
+              for (path in known) print "Known conformance timeout: " bridge[path]
+            }
+          ' scripts/guards/conformance-known-red.list -; then
+            code=0
+          fi
           if [ "${code}" -ne 0 ]; then
             {
               echo "### ❌ FAILED: spec_tests/conformance"

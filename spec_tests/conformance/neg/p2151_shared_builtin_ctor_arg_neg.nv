@@ -1,0 +1,22 @@
+// EXPECT_COMPILE_ERROR E7301
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Registry 221.1 №2151, third carrier: the shared-name hole (`neg/
+// p2151_shared_builtin_ctor_name_neg.nv` tells it) at an ARGUMENT and an
+// annotated BINDING -- no return door on the way, `assignable_no_mono`'s own
+// answer is the verdict. `Ok("s")` for a `Result[P2151aRight, str]` parameter
+// passed `nova check`.
+module neg.p2151_shared_builtin_ctor_arg_neg
+
+type P2151aVerdict enum Ok(str) | P2151aNope
+type P2151aRight { b str }
+
+fn p2151a_take(r Result[P2151aRight, str]) -> int => 1
+
+fn main() {
+    // nova:expect E7301 -- argument position: the parameter's `T` is `P2151aRight`
+    println(p2151a_take(Ok("s")))
+    // nova:expect E7301 -- a binding with an annotation
+    ro r Result[P2151aRight, str] = Ok("s")
+    println(p2151a_take(r))
+}

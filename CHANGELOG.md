@@ -13,6 +13,116 @@ its own notes in `docs/dev/`.
 
 ## [Unreleased]
 
+## [0.1.10] - 2026-12-01
+
+A release over 0.1.9. The larger part is correctness: the checker refuses
+programs it used to accept and that then crashed at run time, cancellation
+reaches nested waits, and a spread no longer repeats the effects of its
+source. The language also gets its first cancellation-safe cleanup rule under
+`forbid`. Oracle compiles to C and then to a native binary; there is no
+interpreter. This is an early alpha: the language surface and APIs may
+change, and compatibility is not guaranteed.
+
+### Added
+
+- `forbid`: a scope whose body may not use an effect. A call through a value
+  is now checked under it, as a call by name already was (D448 amendment).
+- `TcpStream` and `TcpReadHalf` cleanups: an effectful `@cleanup` declares
+  its effect, as the D432 amendment of 2026-08-04 requires (row 2144).
+  `std.math.fma` is explicit (D498 amendment, rows 2056 and 2078).
+
+### Changed
+
+- **Breaking:** under `--strict-effects` a typed closure (`fn(..) ..`) is
+  checked against its own effect row, not the row of the function around it
+  (D22-rev, D62 rule 1). The written empty row means "no effects" by the
+  owner decision of 2026-12-01; its check arrives in 0.1.11 (row 2149).
+- **Breaking:** a value of a record or an array returned where a value of
+  another record or array type is declared is now `E7301` (row 2152).
+- **Breaking:** the payload of a bare `Ok`, `Err` or `Some` is checked
+  against the expected `Result` or `Option` in every position: a tail, a
+  `return`, a binding, an argument, a nested payload (row 2151).
+- Ten `@cleanup` declarations of std declare `Net` or `Proc`. Code that
+  leaves a `TcpStream` or a `Child` unconsumed in a function without that
+  effect is refused under `--strict-effects`.
+- Cancellation: an internal CANCEL of a direct wait ends the body of the
+  scope, also when the wait sits inside a called function (rows 2050, 2060,
+  D442 amendment). A cancel delivered before a direct-body wait registers is
+  latched, and an early return disarms the deadline timer of its scope (rows
+  2050, 2127).
+- `while x is T` narrows `x` inside the loop body (D54 amendment).
+- The effect row of a function type is a minimum: an empty row accepts any
+  compatible value (D448 amendment); `E_EFFECT_ERASED_IN_FN_TYPE` is
+  withdrawn.
+- A lock version the resolver drops is a warning, `W_LOCK_VERSION_DROPPED`,
+  with both versions and the `nova update` hint (D420 paragraph 4, rows
+  2123, 2125).
+- A file-scope integer or float const whose initializer is made of literals
+  is emitted as a value; MSVC compiles the conformance set again (row 2128).
+- The examples pin nova-http 0.3.3, nova-tls 0.3.2, nova-polaris 0.2.7 and
+  nova-compress 0.2.2.
+
+### Fixed
+
+- **Breaking:** the source of a spread in an array literal was evaluated once
+  per element, repeating its effects: `[item(1), ...src(), item(9)]` called
+  `src` five times for two elements. It is evaluated once, left to right
+  (D60, row 2148).
+- A `with`-block's value was typed with a stale same-name entry (row 2121).
+- A synthesized type reference was emitted by a bare name when two types
+  shared it across modules; Carina did not build (row 2131).
+- The early-deadline timer of a scope stayed armed after an early return and
+  crashed the next timer pass (row 2127).
+- A generic without type arguments (`HashMap.new()`) printed a wrong type
+  name and passed (row 2055). A float bit of a loop differed between release
+  and dev (row 2056).
+- `JsonValue` serialization: a per-character allocation and a quadratic copy
+  on large payloads are gone (row 2049).
+- A cancelled write's `uv_write_t` was released while libuv still used it.
+- Five entry points of the network runtime (`accept`, `connect`, `read`, `write`,
+  `udp recv_from`) read the wait mark, the scope and the slot on a fast exit
+  before they were set; on the GitHub runners that turned into an endless
+  spin at start (row 2133). A guard now compiles the runtime with clang's
+  uninitialized warnings, which the build itself silences.
+- A bare enum variant declared in the calling file now resolves a
+  same-arity function overload by argument type. Calls such as
+  `flaw` in nova-alula 0.33.1 compile again (D84, row 2158).
+- On Windows a child process started by `Command.run` or `Command.start`
+  from a program without a console session opened a terminal window per
+  process. Both now hide the console and any GUI window (row 2157).
+
+### Upgrading
+
+- Read the four **Breaking** lines above. A program that relied on the
+  checker accepting a value of another type now stops with `E7301` at
+  compile time; that program read memory as the wrong type before.
+- A closure written as `fn(..) ..` that uses an effect declared only by the
+  function around it must declare the effect itself under `--strict-effects`.
+- If you check packages with `--strict-effects`, rebuild them with this
+  release before you read the diagnostics: std itself changed.
+
+### Known issues
+
+- Cancellation inside a layer over `Net` (TLS over TCP): a CANCEL thrown
+  from a nested wait ends the body before the layer ran its own close, so a
+  graceful close of `TlsStream` is skipped. The fix is in progress; the
+  norm is the D442 amendment (row 2146).
+- A typed closure whose effect row is written empty is not checked under
+  `--strict-effects`; the strict mode is bypassed with an empty row until
+  0.1.11 (row 2149).
+- A direct sleep before cancel is accepted under some orders of events
+  (row 2050, rows 2091, 2092); the deadline timer of a scope can be cut
+  short (row 2051). The test runner keeps a negative fixture green when
+  only its first pinned error fires (row 2153).
+- A spread in a record literal whose source is a call is refused with
+  "cannot determine type for spread"; bind the call to a name first
+  (row 2154).
+- `nova build --no-field-cache` after a build of the same sources reuses the
+  cached C and the flag has no effect; set `NOVA_CACHE=0` (row 2156).
+- Norms written in the specification and not implemented yet: `while x is T`
+  outside the loop body, `TcpStream.connect_timeout` (D505), consume on the
+  fiber boundary (D503), D500 to D502.
+
 ## [0.1.9] - 2026-11-28
 
 Hotfix release over 0.1.8. It fixes a runtime defect that could hang a

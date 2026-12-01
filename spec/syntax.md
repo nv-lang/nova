@@ -342,6 +342,16 @@ ambient effect set (= the enclosing function's effects ∪ active
 `with`-blocks). If a closure body uses an effect unavailable in the parent —
 compile error. closure-full declares effects explicitly, like a named fn.
 
+A WRITTEN empty effect row on a closure-full (`fn(x T) -> R { ... }`) declares
+"nothing": the closure is judged as a function body of its own, and the
+enclosing function's effects do not enter its row (D22 amendment of 2026-12-01,
+owner's decision). An absent effect position means the same empty row: the
+body is checked by D62 against its own row (a direct effect not declared is an
+error, a transitive one is an error under `--strict-effects`). The short form
+`|a| a + 1` is untouched -- its effects are inferred fully automatically. An
+empty row in a function TYPE is different: there it is a
+minimum and admits any compatible value ([D448](decisions/04-effects.md#d448-эффекты-в-сигнатуре--нижняя-граница-совместимость-типов-функций-по-включению)).
+
 ## Trailing — a block/function argument after the call parentheses
 
 If the last parameter of a function is of functional type, the argument can

@@ -211,11 +211,29 @@ nova_int os_process_run(const uint8_t* program, nova_int program_len,
     opts.args    = args;
     opts.env     = envp;   /* NULL = inherit parent's environment (libuv default) */
     opts.cwd     = cwdz;   /* NULL = inherit parent's cwd */
-    /* stdio_count left at 0: libuv redirects the child's stdin/stdout/stderr
-     * to the OS null device by default (verified against src/unix/process.c —
-     * NOT inherited from the parent). Deliberate for this wave (D453 §4): no
-     * stdio redirection yet, and this default never blocks on a full pipe or
-     * leaks into the parent's own descriptors. */
+    /* stdio: the child's stdin/stdout/stderr go to the OS null device (NOT
+     * inherited from the parent). Deliberate for this wave (D453 §4): no stdio
+     * redirection yet, and this default never blocks on a full pipe or leaks
+     * into the parent's own descriptors. libuv does the same for stdio_count 0
+     * (verified against src/unix/process.c), but the slots are passed EXPLICITLY
+     * (UV_IGNORE = the null device): on Windows libuv adds CREATE_NO_WINDOW for
+     * UV_PROCESS_WINDOWS_HIDE_CONSOLE only when every slot it can see is not
+     * inherited, and with stdio_count 0 it sees none (№2157). */
+    uv_stdio_container_t io[3];
+    memset(io, 0, sizeof(io));
+    io[0].flags = UV_IGNORE;
+    io[1].flags = UV_IGNORE;
+    io[2].flags = UV_IGNORE;
+    opts.stdio_count = 3;
+    opts.stdio = io;
+#ifdef _WIN32
+    /* №2157: a child of a process without a console session gets a NEW console,
+     * and the default console host (Windows Terminal) shows a window for each
+     * one — a daemon polling git opened a window per run. Hide the console
+     * window and any GUI window; NOT UV_PROCESS_DETACHED: that would leave the
+     * child without the console the handles above may belong to. */
+    opts.flags |= UV_PROCESS_WINDOWS_HIDE_CONSOLE | UV_PROCESS_WINDOWS_HIDE_GUI;
+#endif
 
     req->wait_scope = scope;
     req->wait_slot  = slot;
@@ -807,6 +825,12 @@ void* proc_spawn(const uint8_t* program, nova_int program_len,
      * also its process group id and kill(-pid) reaches every descendant. The child
      * loses the parent's controlling terminal (plan 294, risk R4). */
     if (c->group) opts.flags |= UV_PROCESS_DETACHED;
+#else
+    /* №2157: no console window, no GUI window for the child (see os_process_run).
+     * With a Stdio.Inherit slot libuv keeps the inherited console (no
+     * CREATE_NO_WINDOW): the child writes to THIS process's console, whose
+     * window is the parent's to show or hide. */
+    opts.flags |= UV_PROCESS_WINDOWS_HIDE_CONSOLE | UV_PROCESS_WINDOWS_HIDE_GUI;
 #endif
 
     PROC_SPAWN_SHARED_BEGIN();

@@ -1,0 +1,11 @@
+// Registry 221.1 #2158 -- see the header of `p2158_same_name_fn_variant_arg_z.nv`.
+// The SECOND overload of `flaw`, in the alphabetically FIRST co-equal file of
+// the module: `(str, str) -> FlawDecode`, against the `(FlawKind, str) ->
+// FlawEval` of the peer file.
+module standalone.p2158_same_name_fn_variant_arg
+
+type FlawDecode { reason str }
+
+fn flaw(path str, reason str) -> FlawDecode => { reason: "${path}: ${reason}" }
+
+export fn decode_flaw(path str) -> str => flaw(path, "empty").reason

@@ -23138,10 +23138,10 @@ impl<'a> TypeCheckCtx<'a> {
                 // #1642: a function-typed return is judged too -- there is no D55
                 // coercion INTO a function type, and `assignable_direct` refuses a
                 // value there only when it is certainly not a function.
-                if !ResolvedType::from_type_ref(ret).is_primitive_lowerable()
-                    && !self.is_ctor_of_expected_sum(value, ret, scope)
-                    && !self.typeref_is_func_compatible(ret)
-                {
+                // №2151: a bare `Ok`/`Err`/`Some` read by the expected builtin sum
+                // behind a name several sums share is judged by its payload too
+                // (`is_builtin_ctor_read_by_expected`), as the single-owner door is.
+                if self.return_bad_not_judged(value, &found, ret, gs, scope) {
                     return;
                 }
                 errors.push(Diagnostic::new(
@@ -23182,6 +23182,105 @@ impl<'a> TypeCheckCtx<'a> {
                 errors.extend(faults.into_iter().map(|(m, s)| Diagnostic::new(m, s)));
             }
             Compat::Ok | Compat::Unknown => {}
+        }
+    }
+
+    /// №2152: the `Bad` verdicts of a return position that are NOT a type
+    /// mismatch, and so are not reported by `check_return_compat`. Everything
+    /// else -- records, sums, tuples, containers, a record against a sum -- is
+    /// judged by the existing E7301 of the position.
+    ///
+    /// These are the D55 doors that read the declared return and materialize
+    /// AFTER this judgement (`materialize_literal_coercion`, the rewrite pass),
+    /// so `assignable` still answers `Bad` for them here:
+    ///
+    /// * an operator expression: without a matching overload the checker types
+    ///   it as its left operand, and codegen reports the overload
+    ///   (`d124_monotonic_minus_timestamp_neg`). The price is said aloud: a
+    ///   binary expression of another type passes this door;
+    /// * a declared `#coerce` pair reaches the declared type (D429): `str`
+    ///   under `-> ro []u8` (D55 "Str -> `ro []u8`", No.1451/#1452);
+    /// * the D55 sum auto-wrap (No.1260): a value that fits the builtin sum's
+    ///   first payload is wrapped -- `()` under `-> Result[(), str]`;
+    /// * a bare constructor of the expected builtin sum: `None` under
+    ///   `-> Option[[]u8]`; its payload is door 1's (No.1517, No.2151);
+    /// * an anonymous record literal in a return typed by a record: `=> { 0 }`
+    ///   (the No.959 case proper, `d326_fluent_value_argpos.nv:27`) -- parsed
+    ///   as a block; `check_return_compat_tail` does not descend into it;
+    /// * the found type is a generic head WITHOUT its arguments, or the
+    ///   declared type names a type parameter (`Vec` under `-> Vec[T]`, under
+    ///   `-> []T`: a method call in a generic impl). The checker has not
+    ///   instantiated it, so it does not judge -- like `distinct_mono` (U.5.3)
+    ///   answers "no verdict" on `Any`. The price is said aloud: a bare `Vec`
+    ///   under `-> Vec[int]` passes here too.
+    ///
+    /// What this replaces: the No.959 second narrowing (2026-09-05), which
+    /// passed EVERY non-primitive declared return, records and sums included.
+    /// Measured by lifting it: the refusals on legal code were exactly the
+    /// forms above (std: `vec/restructure.nv:85`; spec_tests: `d326`, #1452,
+    /// #1480, `result_unit_fn_tail`; examples: `orm_demo`; nova-tls: a bare
+    /// `None`/`Some` in `Option[[]u8]`).
+    fn return_bad_not_judged(
+        &self,
+        value: &Expr,
+        found: &str,
+        ret: &TypeRef,
+        gs: &GenericScope,
+        scope: &HashMap<String, TypeRef>,
+    ) -> bool {
+        if matches!(value.kind, ExprKind::Binary { .. }) {
+            return true;
+        }
+        // The probe: this question is not a position, nothing is recorded.
+        let _probe = self.coerce_probe();
+        if matches!(self.coerce_verdict(value, ret, scope), Some(Ok(_))) {
+            return true;
+        }
+        let head = match ret {
+            TypeRef::Named { path, .. } => path.last().map(String::as_str).unwrap_or(""),
+            _ => "",
+        };
+        if matches!(head, "Option" | "Result") {
+            // Door 1 of the expected sum answers precisely (No.1517, No.2151):
+            // its `Bad` is a payload verdict, reported.
+            if self.is_ctor_of_expected_sum(value, ret, scope)
+                || self.is_builtin_ctor_read_by_expected(value, ret, scope)
+            {
+                return false;
+            }
+            // A bare constructor's payload is door 1's; the auto-wrap is judged
+            // by the payload it wraps.
+            match &value.kind {
+                // `None` is a bare name, not a call.
+                ExprKind::Ident(n) if n == "None" => return true,
+                ExprKind::Call { func, .. }
+                    if matches!(&func.kind, ExprKind::Ident(n)
+                        if matches!(n.as_str(), "Some" | "None" | "Ok" | "Err")) =>
+                {
+                    return true;
+                }
+                _ => {}
+            }
+            if let TypeRef::Named { generics, .. } = ret {
+                if let Some(payload) = generics.first() {
+                    return !matches!(
+                        self.assignable(value, payload, gs, gs, scope),
+                        Compat::Bad { .. }
+                    );
+                }
+            }
+            return false;
+        }
+        // `found` is the rendering of the value's type: a bare head has no
+        // bracket of its own.
+        let bare = !found.is_empty() && !found.contains(['[', '(', ' ', '.']);
+        if !bare {
+            return false;
+        }
+        match ret {
+            TypeRef::Array(inner, _) => typeref_mentions_any(inner, gs),
+            TypeRef::Named { generics, .. } => generics.iter().any(|g| typeref_mentions_any(g, gs)),
+            _ => false,
         }
     }
 
@@ -23247,7 +23346,17 @@ impl<'a> TypeCheckCtx<'a> {
                     }
                 }
             }
-            ExprKind::Block(b) => self.check_return_compat_tail_block(b, ret, gs, scope, errors),
+            ExprKind::Block(b) => {
+                // No.2152: `{ 0 }` is a positional record literal (D55) under a
+                // return typed by a record -- the block form of the No.959 case;
+                // the door below would see only its tail. The tail is judged
+                // when the block has statements, or the return is not a record.
+                let record_literal = b.stmts.is_empty()
+                    && matches!(ret, TypeRef::Named { generics, .. } if generics.is_empty());
+                if !record_literal {
+                    self.check_return_compat_tail_block(b, ret, gs, scope, errors);
+                }
+            }
             _ => self.check_return_compat(e, ret, gs, scope, errors),
         }
     }
@@ -24058,7 +24167,7 @@ impl<'a> TypeCheckCtx<'a> {
         scope: &HashMap<String, TypeRef>,
     ) -> Compat {
         let direct = self.assignable_direct(expr, expected, expr_gs, exp_gs, scope);
-        if let Compat::Bad { .. } = &direct {
+        if let Compat::Bad { found } = &direct {
             // №1647 (D478 rule 2, oracle regression 0.1.3): a bare
             // variant-ctor call resolves by the POSITION'S EXPECTED type when
             // that type is a generic builtin sum (Option/Result) declaring a
@@ -24072,8 +24181,28 @@ impl<'a> TypeCheckCtx<'a> {
             // returns on non-empty generics and `channel_variant_ctx` declines
             // generic sums; emit's own Result/Ok/Err special arm already
             // lowers the call once the checker stops rejecting it.
+            //
+            // №2151: this accepts the SUM the position names, nothing more. When
+            // the direct verdict is the payload's own (`Ok(x)` of the expected
+            // `Result` with an `x` that is not its `T`, #1517 door 1), it stands:
+            // the override used to take that `Bad` too, and `Ok(JsonValue)` under
+            // `-> Result[JsonObject, _]` reached the C compiler, which returned
+            // a tag where the caller read a pointer (SIGSEGV). The №1966 case
+            // has no such verdict: the name is the file's own sum's there, and
+            // door 1 names no owner (#962). A name that several sums share is
+            // judged against the expected instance here, as the single-owner
+            // door would (`shared_builtin_ctor_payload_compat`).
             if self.expected_builtin_variant_sum(expr, expected, scope).is_some() {
-                return Compat::Ok;
+                if self.is_ctor_of_expected_sum(expr, expected, scope) {
+                    return Compat::Bad { found: found.clone() };
+                }
+                return self.shared_builtin_ctor_payload_compat(
+                    expr,
+                    expected,
+                    expr_gs,
+                    exp_gs,
+                    scope,
+                );
             }
             let lookup = |n: &str| self.types_get_here(n).map(|td| td.kind.clone());
             let candidates = single_wrap_candidates(&lookup, expected);
@@ -26333,7 +26462,16 @@ impl<'a> TypeCheckCtx<'a> {
                     .collect();
                 if own_file.len() == 1 {
                     let (type_name, generic) = own_file.remove(0);
-                    return generic.then_some(TypeRef::Named {
+                    // #1610: a generic owner keeps the bare name untyped (the
+                    // instance is not known from the name); a NON-generic own
+                    // sum is the answer. The condition stood inverted
+                    // (`generic.then_some`, registry 221.1 No.2158): the own
+                    // file's non-generic sum typed as NOTHING and the return
+                    // skipped the module tie-break below, so an overload
+                    // applicability probe saw the argument as unknown, kept
+                    // every same-arity candidate, and the call reached
+                    // codegen with no resolved callee (alula's `flaw`).
+                    return (!generic).then_some(TypeRef::Named {
                         path: vec![type_name.clone()],
                         generics: Vec::new(),
                         span: expr.span,

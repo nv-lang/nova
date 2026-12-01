@@ -30,7 +30,7 @@ mod type_repr_early; mod generic_sum_schema; // #761: newtype/alias representati
 mod c_name; // #1440/#1446: the one door "Nova name -> C identifier", see its doc
 mod type_by_role; // #1545/#1527: a bare type name read by the kind its position admits, see its doc
 mod param_convention; // #1616: a call passes arguments as the RESOLVED callee declares, see its doc
-mod eval_order; mod type_identity; // No.1030: the identity key of a generic type in the C backend, see its doc
+mod eval_order; mod type_identity; mod spread_source; // No.1030: the identity key of a generic type in the C backend; #2148: a spread's source is evaluated once
  // #1627: the order of evaluation survives a form that writes statements, see its doc
 mod fn_value; // #1640: the result type of a function VALUE passed to a generic method, see its doc
 
@@ -54537,7 +54537,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 }
                 ArrayElem::Spread(expr) => {
                     // Spread another array: for each element, push
-                    let src = self.emit_expr(expr)?;
+                    let src = self.spread_source(expr)?;
                     let i = self.fresh_tmp();
                     self.line(&format!("{{ nova_int {} = 0; while ({} < {}->len) {{ nova_array_push_{}({}, {}->data[{}]); {}++; }} }}",
                         i, i, src, elem_ty, tmp, src, i, i));
@@ -54819,7 +54819,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     // The source is itself a `Vec[T]` (post-flip) or, in legacy
                     // mixed code, a `NovaArray_<T>`. Iterate by index over the
                     // shared {data,len} layout and push each element typed.
-                    let src = self.emit_expr(expr)?;
+                    let src = self.spread_source(expr)?; // read through a local: once (#2148)
                     let i = self.fresh_tmp();
                     self.line(&format!(
                         "{{ nova_int {i} = 0; while ({i} < {src}->len) {{ \
