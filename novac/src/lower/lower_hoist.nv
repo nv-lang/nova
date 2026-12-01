@@ -121,6 +121,13 @@ fn carried_expr(c Node) -> ro Node {
     if (k == NodeKind.NamedArg || k == NodeKind.CtorField) && branch_children(c).len() > 2 {
         return branch_children(c)[2]
     }
+    // A SPREAD `...xs` carries its SOURCE (D60): the source is the literal's
+    // element in evaluation order, like any other -- laid down here, between
+    // the elements before and after it (registry 2143: `[item(1), ...src(),
+    // item(9)]` ran both items first).
+    if k == NodeKind.ArraySpread && branch_children(c).len() > 1 {
+        return branch_children(c)[1]
+    }
     c
 }
 

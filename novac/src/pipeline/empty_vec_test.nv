@@ -61,3 +61,11 @@ export type Vec[T] { n int }")
     assert(d.len() == 1, messages(d))
     assert(d[0].message.contains("spread's source must be a slice"))
 }
+
+
+// The ORDER of a spread's source (`[item(1), ...src(), item(9)]`, registry 2143)
+// has no carrier here: a spread needs `len` and `index`, and the embedded
+// shell of a module test carries neither; the oracle-built program evaluates
+// the source five times, so it is no smoke fixture either. Its witness is the
+// emitted C of novac/fixtures/spread/order.nv (the lowering's comment in
+// `@carried_expr`).
