@@ -26462,7 +26462,16 @@ impl<'a> TypeCheckCtx<'a> {
                     .collect();
                 if own_file.len() == 1 {
                     let (type_name, generic) = own_file.remove(0);
-                    return generic.then_some(TypeRef::Named {
+                    // #1610: a generic owner keeps the bare name untyped (the
+                    // instance is not known from the name); a NON-generic own
+                    // sum is the answer. The condition stood inverted
+                    // (`generic.then_some`, registry 221.1 No.2158): the own
+                    // file's non-generic sum typed as NOTHING and the return
+                    // skipped the module tie-break below, so an overload
+                    // applicability probe saw the argument as unknown, kept
+                    // every same-arity candidate, and the call reached
+                    // codegen with no resolved callee (alula's `flaw`).
+                    return (!generic).then_some(TypeRef::Named {
                         path: vec![type_name.clone()],
                         generics: Vec::new(),
                         span: expr.span,
