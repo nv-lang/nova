@@ -1,0 +1,81 @@
+// EXPECT_COMPILE_ERROR E7301
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Registry 221.1 №2151: the payload of a bare `Ok`/`Err`/`Some` was not
+// judged against the expected builtin sum. Door 1 of №1517 did refuse it, but
+// the №1966 override in `assignable_no_mono` (D478 rule 2: a bare constructor
+// of `Option`/`Result` is read by the position's expected sum) took EVERY
+// direct `Bad` of such a call as "the file-local sum lost" and answered `Ok`.
+// The first cell is the carrier (a Canopus window, 2026-12-01): `nova check`
+// said `ok`, the program returned a JsonValue where the caller read a
+// JsonObject, took the tag 7 for a pointer and died with SIGSEGV. D55 (amend
+// 2026-10-01): the payload is compared with the field of the expected sum
+// INSTANCE. One line per cell, at the constructor. Not a cell here: `Some`
+// with a record payload, which the instancing door of №1015 refuses already
+// (a different message, on a line of its own). Positive half:
+// `standalone/p2151_builtin_ctor_payload_ok.nv`.
+module neg.p2151_builtin_ctor_payload_neg
+
+import std.encoding.json.{JsonValue, JsonObject}
+
+type P2151Left { a int }
+type P2151Right { b str }
+type P2151Holder { r Result[P2151Right, str] }
+
+fn p2151_left() -> P2151Left => { a: 1 }
+fn p2151_right() -> P2151Right => { b: "x" }
+fn p2151_take(r Result[P2151Right, str]) -> int => 1
+fn p2151_take2(o Option[str]) -> int => 1
+
+// nova:expect E7301 -- the carrier: `JsonValue.object(o)` where the instance's `T` is `JsonObject`
+fn p2151_carrier() -> Result[JsonObject, str] => Ok(JsonValue.object(JsonObject.new()))
+
+// nova:expect E7301 -- return tail, `Ok` payload against `T`
+fn p2151_ret_ok() -> Result[P2151Right, str] => Ok(p2151_left())
+
+// nova:expect E7301 -- return tail, `Err` payload against `E`
+fn p2151_ret_err() -> Result[int, P2151Right] => Err(p2151_left())
+
+// nova:expect E7301 -- a literal payload is judged too: `int` where `T = str`
+fn p2151_ret_lit() -> Result[str, str] => Ok(1)
+
+// nova:expect E7301 -- `Some(1)` against `Option[str]` (the D55 amend's own example)
+fn p2151_ret_some() -> Option[str] => Some(1)
+
+// nova:expect E7301 -- `Err` with a literal payload against `E = str`
+fn p2151_ret_err_lit() -> Result[int, str] => Err(1)
+
+// nova:expect E7301 -- a payload nested in another constructor
+fn p2151_nested() -> Result[Option[P2151Right], str] => Ok(Some(p2151_left()))
+
+fn p2151_stmt() -> Result[P2151Right, str] {
+    // nova:expect E7301 -- a `return` statement
+    return Ok(p2151_left())
+}
+
+fn p2151_if(c bool) -> Result[P2151Right, str] {
+    // nova:expect E7301 -- the tail of an `if` branch
+    if c { Ok(p2151_left()) } else { Err("e") }
+}
+
+fn p2151_match(c bool) -> Result[P2151Right, str] {
+    match c {
+        // nova:expect E7301 -- the tail of a `match` arm
+        true => Ok(p2151_left())
+        false => Err("e")
+    }
+}
+
+fn main() {
+    // nova:expect E7301 -- `let` with an annotation
+    ro a Result[P2151Right, str] = Ok(p2151_left())
+    // nova:expect E7301 -- argument position, `Err` payload against `E = str`
+    println(p2151_take(Err(p2151_left())))
+    // nova:expect E7301 -- argument position, `Some` against `Option`'s `T`
+    println(p2151_take2(Some(1)))
+    // nova:expect E7301 -- record field against `r Result[P2151Right, str]`
+    ro h = P2151Holder { r: Ok(p2151_left()) }
+    // nova:expect E7301 -- collection element against `[]Result[P2151Right, str]`
+    ro xs []Result[P2151Right, str] = [Ok(p2151_left())]
+    println("${p2151_take(a)}${h.r.is_ok()}${xs.len()}")
+}
