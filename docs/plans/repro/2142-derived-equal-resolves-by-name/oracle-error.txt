@@ -1,0 +1,4 @@
+error: compiler error:
+/tmp/nova_tests-3580891/build-9636e605b979/main.c:8873:54: error: no member named 'Val' in 'union Nova_5n21422na4Node::(unnamed at /tmp/nova_tests-3580891/build-9636e605b979/main.c:872:5)'
+/tmp/nova_tests-3580891/build-9636e605b979/main.c:8891:54: error: no member named 'Span' in 'union Nova_5n21422na4Node::(unnamed at /tmp/nova_tests-3580891/build-9636e605b979/main.c:872:5)'
+/tmp/nova_tests-3580891/build-9636e605b979/main.c:8892:54: error: no member named 'Span' in 'union Nova_5n21422na4Node::(unnamed at /tmp/nova_tests-3580891/build-9636e605b979/main.c:872:5)'
