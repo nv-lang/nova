@@ -1,0 +1,39 @@
+// EXPECT_STDOUT carrier=ok ok=3 err=4 shared=3 lit=y u8=200 nested=4 bind=4 mine=7
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Registry 221.1 №2151, positive half: what the payload judgement of a bare
+// `Ok`/`Err`/`Some` must keep accepting. The first check is the carrier's
+// control -- the same function with the right payload (`Ok(o)`), read by the
+// caller as a JsonObject; then the forms №1966 pinned (a file's own `Ok` beside
+// the language's `Result`), a record literal as a payload, a literal that
+// adapts to the field, a constructor nested in another (negatives:
+// `neg/p2151_builtin_ctor_payload_neg.nv`, `neg/p2151_shared_builtin_ctor_name_neg.nv`).
+module standalone.p2151_builtin_ctor_payload_ok
+
+import std.encoding.json.{JsonValue, JsonObject}
+
+type P2151oVerdict enum Ok(int) | P2151oNope
+type P2151oRight { b str }
+
+fn p2151o_make() -> Result[JsonObject, str] {
+    mut o = JsonObject.new()
+    ro x = o.insert("a", JsonValue.int(1))
+    Ok(o)
+}
+
+fn p2151o_take(r Result[int, int]) -> int => match r { Ok(v) => v, Err(e) => e }
+fn p2151o_take_r(r Result[P2151oRight, str]) -> str => match r { Ok(v) => v.b, Err(e) => e }
+fn p2151o_ret_shared() -> Result[int, int] => Ok(3)
+fn p2151o_mine() -> P2151oVerdict => Ok(7)
+fn p2151o_some_lit() -> Option[u8] => Some(200)
+fn p2151o_nested() -> Result[Option[int], str] => Ok(Some(4))
+
+fn main() {
+    ro carrier = match p2151o_make() {
+        Ok(value) => if JsonValue.object(value).to_str().byte_len() > 0 { "ok" } else { "empty" }
+        Err(e) => "err ${e}"
+    }
+    ro mine = match p2151o_mine() { Ok(x) => x, P2151oNope => 0 }
+    ro r Result[int, int] = Err(4)
+    println("carrier=${carrier} ok=${p2151o_take(Ok(3))} err=${p2151o_take(Err(4))} shared=${p2151o_take(p2151o_ret_shared())} lit=${p2151o_take_r(Ok({ b: "y" }))} u8=${p2151o_some_lit() ?? 0} nested=${(p2151o_nested() ?? None) ?? 0} bind=${p2151o_take(r)} mine=${mine}")
+}

@@ -1,0 +1,32 @@
+// EXPECT_COMPILE_ERROR E7301
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Registry 221.1 №2151, second carrier: the same hole behind a SHARED name.
+// The file declares its own `Ok`, so the bare name names no one sum (#962) and
+// door 1 of №1517 keeps silent; D478 rule 2 reads the call by the expected
+// `Result` (№1966) -- and then the payload is that instance's to
+// judge, as it is when the name has one owner. `Ok("s")` under
+// `Result[P2151sRight, str]` passed `nova check`. This file holds the RETURN
+// positions: there the №959 gate of `check_return_compat` must let the
+// payload's verdict through as well. Argument and binding positions:
+// `neg/p2151_shared_builtin_ctor_arg_neg.nv`. Positive half:
+// `standalone/p2151_builtin_ctor_payload_ok.nv`.
+module neg.p2151_shared_builtin_ctor_name_neg
+
+type P2151sVerdict enum Ok(str) | P2151sNope
+type P2151sRight { b str }
+
+// nova:expect E7301 -- return tail: the expected `Result`'s `T` is `P2151sRight`, the payload is the file's sum's `str`
+fn p2151s_ret() -> Result[P2151sRight, str] => Ok("s")
+
+fn p2151s_stmt() -> Result[P2151sRight, str] {
+    // nova:expect E7301 -- a `return` statement, same name, same judgement
+    return Ok("s")
+}
+
+fn main() {
+    match p2151s_ret() {
+        Ok(v) => println(v.b)
+        Err(e) => println(e)
+    }
+}

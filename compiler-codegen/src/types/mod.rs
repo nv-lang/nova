@@ -23138,8 +23138,12 @@ impl<'a> TypeCheckCtx<'a> {
                 // #1642: a function-typed return is judged too -- there is no D55
                 // coercion INTO a function type, and `assignable_direct` refuses a
                 // value there only when it is certainly not a function.
+                // №2151: a bare `Ok`/`Err`/`Some` read by the expected builtin sum
+                // behind a name several sums share is judged by its payload too
+                // (`is_builtin_ctor_read_by_expected`), as the single-owner door is.
                 if !ResolvedType::from_type_ref(ret).is_primitive_lowerable()
                     && !self.is_ctor_of_expected_sum(value, ret, scope)
+                    && !self.is_builtin_ctor_read_by_expected(value, ret, scope)
                     && !self.typeref_is_func_compatible(ret)
                 {
                     return;
@@ -24058,7 +24062,7 @@ impl<'a> TypeCheckCtx<'a> {
         scope: &HashMap<String, TypeRef>,
     ) -> Compat {
         let direct = self.assignable_direct(expr, expected, expr_gs, exp_gs, scope);
-        if let Compat::Bad { .. } = &direct {
+        if let Compat::Bad { found } = &direct {
             // №1647 (D478 rule 2, oracle regression 0.1.3): a bare
             // variant-ctor call resolves by the POSITION'S EXPECTED type when
             // that type is a generic builtin sum (Option/Result) declaring a
@@ -24072,8 +24076,28 @@ impl<'a> TypeCheckCtx<'a> {
             // returns on non-empty generics and `channel_variant_ctx` declines
             // generic sums; emit's own Result/Ok/Err special arm already
             // lowers the call once the checker stops rejecting it.
+            //
+            // №2151: this accepts the SUM the position names, nothing more. When
+            // the direct verdict is the payload's own (`Ok(x)` of the expected
+            // `Result` with an `x` that is not its `T`, #1517 door 1), it stands:
+            // the override used to take that `Bad` too, and `Ok(JsonValue)` under
+            // `-> Result[JsonObject, _]` reached the C compiler, which returned
+            // a tag where the caller read a pointer (SIGSEGV). The №1966 case
+            // has no such verdict: the name is the file's own sum's there, and
+            // door 1 names no owner (#962). A name that several sums share is
+            // judged against the expected instance here, as the single-owner
+            // door would (`shared_builtin_ctor_payload_compat`).
             if self.expected_builtin_variant_sum(expr, expected, scope).is_some() {
-                return Compat::Ok;
+                if self.is_ctor_of_expected_sum(expr, expected, scope) {
+                    return Compat::Bad { found: found.clone() };
+                }
+                return self.shared_builtin_ctor_payload_compat(
+                    expr,
+                    expected,
+                    expr_gs,
+                    exp_gs,
+                    scope,
+                );
             }
             let lookup = |n: &str| self.types_get_here(n).map(|td| td.kind.clone());
             let candidates = single_wrap_candidates(&lookup, expected);
