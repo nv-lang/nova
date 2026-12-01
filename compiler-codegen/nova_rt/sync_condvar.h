@@ -217,6 +217,46 @@ static void _condvar_unlock_both_rm_cb(void* ctx_ptr) {
     Nova_ReentrantMutex_method_unlock(rm);
 }
 
+/* A Condvar is a bare park. The owner-slot interrupt can wake it without
+ * setting the ambient scope's cancel_requested flag. Keep the mark from
+ * before enqueue, and check it again after publishing the park. */
+typedef struct {
+    NovaFiberQueue* scope;
+    int slot;
+    int mark;
+} NovaCondvarCancel;
+
+static inline NovaCondvarCancel _nova_condvar_cancel_mark(void) {
+    NovaCondvarCancel cancel = { _nova_active_scope, _nova_active_slot, 0 };
+    cancel.mark = nova_sched_wait_mark(cancel.scope, cancel.slot);
+    return cancel;
+}
+
+static nova_bool _nova_condvar_cancel_ready(void* ctx) {
+    NovaCondvarCancel* cancel = (NovaCondvarCancel*)ctx;
+    if (nova_sync_cancel_scope()) return true;
+    return nova_cancel_mask_load(mco_running()) == 0 &&
+           nova_sched_wait_interrupted(cancel->scope, cancel->slot, cancel->mark);
+}
+
+static inline void _nova_condvar_unlink_waiter(Nova_Condvar* cv, NovaCondvarWaiter* w) {
+    nova_mutex_lock(&cv->mu);
+    NovaCondvarWaiter* it = cv->head;
+    while (it && it != w) it = it->next;
+    if (it) {
+        if (w->prev) w->prev->next = w->next; else cv->head = w->next;
+        if (w->next) w->next->prev = w->prev; else cv->tail = w->prev;
+        if (w->tlf_handle) w->tlf_handle->waiter = NULL;
+    }
+    nova_mutex_unlock(&cv->mu);
+}
+
+static inline void _nova_condvar_throw_cancel(const NovaCondvarCancel* cancel) {
+    NovaFiberQueue* scope = nova_sync_cancel_scope();
+    if (scope) nova_sync_throw_cancel(scope);
+    nova_sched_wait_interrupt_throw(cancel->scope, cancel->slot, cancel->mark);
+}
+
 /* ── wait(m mut Mutex) ────────────────────────────────────────────────── */
 
 static inline nova_unit Nova_Condvar_method_wait_Mutex(Nova_Condvar* cv,
@@ -233,9 +273,10 @@ static inline nova_unit Nova_Condvar_method_wait_Mutex(Nova_Condvar* cv,
     }
 
     /* Register self as FIFO waiter (under cv->mu). */
+    NovaCondvarCancel cancel = _nova_condvar_cancel_mark();
     NovaCondvarWaiter w;
-    w.scope      = _nova_active_scope;
-    w.slot       = _nova_active_slot;
+    w.scope      = cancel.scope;
+    w.slot       = cancel.slot;
     w.next       = NULL;
     w.timed_out  = false;
     w.tlf_handle = NULL;
@@ -251,34 +292,16 @@ static inline nova_unit Nova_Condvar_method_wait_Mutex(Nova_Condvar* cv,
      * notify_one/all cannot dequeue+wake this fiber while parked[slot]==false
      * because they must lock cv->mu first (which we still hold). */
     _CondvarWaitMuCtx both_ctx = { cv, m };
-    nova_sched_park_with_unlock(_nova_active_scope, _nova_active_slot,
-                                 _condvar_unlock_both_mu_cb, &both_ctx);
-
-    /* Fiber resumed (either notify or spurious wake).
-     * Spurious wakeup contract: caller must use predicate loop or wait_until. */
+    nova_sched_park_with_unlock_or_ready(w.scope, w.slot,
+                                          _condvar_unlock_both_mu_cb, &both_ctx,
+                                          _nova_condvar_cancel_ready, &cancel);
+    _nova_condvar_unlink_waiter(cv, &w);
+    /* Restore the caller's ownership before its cleanup observes CANCEL. */
+    mco_coro* co = mco_running();
+    nova_cancel_mask_inc(co);
     Nova_Mutex_method_lock(m);
-    /* [item 19 root 3] observe scope cancel on resume: a bare cancel wake must
-     * throw CANCEL, not return into the caller's predicate loop (which would
-     * re-wait on an unchanged predicate and park forever). m is re-held here,
-     * so the caller's guard releases it on CANCEL unwind. Unlink the waiter
-     * from cv's list if still present (a cancel wake does not dequeue it) so a
-     * later notify cannot dereference a dangling stack waiter. Lock order
-     * m -> cv->mu matches the enqueue path above. */
-    {
-        NovaFiberQueue* _cs = nova_sync_cancel_scope();
-        if (_cs) {
-            nova_mutex_lock(&cv->mu);
-            NovaCondvarWaiter* it = cv->head;
-            bool linked = false;
-            while (it) { if (it == &w) { linked = true; break; } it = it->next; }
-            if (linked) {
-                if (w.prev) w.prev->next = w.next; else cv->head = w.next;
-                if (w.next) w.next->prev = w.prev; else cv->tail = w.prev;
-            }
-            nova_mutex_unlock(&cv->mu);
-            nova_sync_throw_cancel(_cs);
-        }
-    }
+    nova_cancel_mask_dec(co);
+    _nova_condvar_throw_cancel(&cancel);
     return NOVA_UNIT;
 }
 
@@ -305,9 +328,10 @@ static inline nova_unit Nova_Condvar_method_wait_ReentrantMutex(
     }
 
     /* Register self as FIFO waiter. */
+    NovaCondvarCancel cancel = _nova_condvar_cancel_mark();
     NovaCondvarWaiter w;
-    w.scope      = _nova_active_scope;
-    w.slot       = _nova_active_slot;
+    w.scope      = cancel.scope;
+    w.slot       = cancel.slot;
     w.next       = NULL;
     w.timed_out  = false;
     w.tlf_handle = NULL;
@@ -321,29 +345,16 @@ static inline nova_unit Nova_Condvar_method_wait_ReentrantMutex(
     /* Hold cv->mu through park — combined callback releases cv->mu AND rm
      * (all lock levels). Context lives on fiber's stack, valid while suspended. */
     _CondvarWaitRMCtx both_ctx = { cv, rm };
-    nova_sched_park_with_unlock(_nova_active_scope, _nova_active_slot,
-                                 _condvar_unlock_both_rm_cb, &both_ctx);
-
-    /* Re-acquire as count=1 (intentional: not restoring original count). */
+    nova_sched_park_with_unlock_or_ready(w.scope, w.slot,
+                                          _condvar_unlock_both_rm_cb, &both_ctx,
+                                          _nova_condvar_cancel_ready, &cancel);
+    _nova_condvar_unlink_waiter(cv, &w);
+    /* Restore the caller's ownership before its cleanup observes CANCEL. */
+    mco_coro* co = mco_running();
+    nova_cancel_mask_inc(co);
     Nova_ReentrantMutex_method_lock(rm);
-    /* [item 19 root 3] observe scope cancel on resume (see wait_Mutex): rm is
-     * re-held, caller cleanup releases it on CANCEL unwind; unlink a still-
-     * linked waiter so a later notify cannot deref a dangling stack waiter. */
-    {
-        NovaFiberQueue* _cs = nova_sync_cancel_scope();
-        if (_cs) {
-            nova_mutex_lock(&cv->mu);
-            NovaCondvarWaiter* it = cv->head;
-            bool linked = false;
-            while (it) { if (it == &w) { linked = true; break; } it = it->next; }
-            if (linked) {
-                if (w.prev) w.prev->next = w.next; else cv->head = w.next;
-                if (w.next) w.next->prev = w.prev; else cv->tail = w.prev;
-            }
-            nova_mutex_unlock(&cv->mu);
-            nova_sync_throw_cancel(_cs);
-        }
-    }
+    nova_cancel_mask_dec(co);
+    _nova_condvar_throw_cancel(&cancel);
     return NOVA_UNIT;
 }
 
@@ -400,9 +411,10 @@ static inline Nova_WaitResult* Nova_Condvar_method_wait_for(
     handle->timer.data = handle;
 
     /* Stack waiter (valid until fiber returns from this function). */
+    NovaCondvarCancel cancel = _nova_condvar_cancel_mark();
     NovaCondvarWaiter w;
-    w.scope      = _nova_active_scope;
-    w.slot       = _nova_active_slot;
+    w.scope      = cancel.scope;
+    w.slot       = cancel.slot;
     w.timed_out  = false;
     w.tlf_handle = handle;
     handle->waiter = &w;
@@ -441,29 +453,16 @@ static inline Nova_WaitResult* Nova_Condvar_method_wait_for(
 
     /* Park atomically — combined callback releases cv->mu AND user mutex. */
     _CondvarWaitMuCtx both_ctx = { cv, m };
-    nova_sched_park_with_unlock(_nova_active_scope, _nova_active_slot,
-                                 _condvar_unlock_both_mu_cb, &both_ctx);
-
-    /* Resumed: check which path fired (timer vs notify). Re-acquire m. */
+    nova_sched_park_with_unlock_or_ready(w.scope, w.slot,
+                                          _condvar_unlock_both_mu_cb, &both_ctx,
+                                          _nova_condvar_cancel_ready, &cancel);
+    _nova_condvar_unlink_waiter(cv, &w);
+    /* Restore the caller's ownership before its cleanup observes CANCEL. */
+    mco_coro* co = mco_running();
+    nova_cancel_mask_inc(co);
     Nova_Mutex_method_lock(m);
-    /* [item 19 root 3] observe scope cancel on resume (see wait_Mutex). Nullify
-     * handle->waiter under cv->mu so a pending timer_cb becomes a no-op. */
-    {
-        NovaFiberQueue* _cs = nova_sync_cancel_scope();
-        if (_cs) {
-            nova_mutex_lock(&cv->mu);
-            NovaCondvarWaiter* it = cv->head;
-            bool linked = false;
-            while (it) { if (it == &w) { linked = true; break; } it = it->next; }
-            if (linked) {
-                if (w.prev) w.prev->next = w.next; else cv->head = w.next;
-                if (w.next) w.next->prev = w.prev; else cv->tail = w.prev;
-            }
-            if (w.tlf_handle) w.tlf_handle->waiter = NULL;
-            nova_mutex_unlock(&cv->mu);
-            nova_sync_throw_cancel(_cs);
-        }
-    }
+    nova_cancel_mask_dec(co);
+    _nova_condvar_throw_cancel(&cancel);
     return w.timed_out
         ? nova_make_WaitResult_TimedOut()
         : nova_make_WaitResult_Notified();

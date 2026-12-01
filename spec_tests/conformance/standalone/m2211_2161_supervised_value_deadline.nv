@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // EXPECT_STDOUT empty reply timed out
+// EXPECT_STDOUT generic reply timed out
 // EXPECT_STDOUT child reply after join: 42
 // EXPECT_TIMEOUT_MS 5000
 module standalone.m2211_2161_supervised_value_deadline
 
 import std.time.duration
+import std.concurrency.nvchan.{Chan}
 
 fn main() {
     ro empty = Channel[int].new(1)
@@ -13,6 +15,13 @@ fn main() {
     }
     assert(missing == None)
     println("empty reply timed out")
+
+    ro generic = Chan[int].new(1)
+    ro generic_missing = supervised(timeout: 100.to_millis(), on_timeout: |_e| { None }) {
+        generic.rx.recv()
+    }
+    assert(generic_missing == None)
+    println("generic reply timed out")
 
     ro ready = Channel[int].new(1)
     ro answer = supervised(timeout: 1000.to_millis()) {

@@ -278,6 +278,7 @@ static inline void nova_gopark(void (*unlock_fn)(void*), void* unlock_arg,
                                 __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
             nova_fiber_state_store(co, NOVA_FIBER_STATE_RUNNING);
             nova_park_state_store(co, NOVA_PARK_NIL, __ATOMIC_RELEASE);
+            if (unlock_fn) unlock_fn(unlock_arg);
             return;
         }
         /* If a waker won the CAS, its queue entry requires this yield. */
@@ -393,9 +394,11 @@ static inline void nova_sched_park(NovaFiberQueue* scope, int slot) {
  * (spurious wakes are allowed). For Plan 44.1 channels/select, the state
  * is `BaseWaiter.fired` atomic — if 0 after park, retry try_immediate
  * or park again. This re-check is correctness, not optimization. */
-static inline void nova_sched_park_with_unlock(NovaFiberQueue* scope, int slot,
-                                                 void (*unlock_fn)(void*),
-                                                 void* unlock_arg) {
+static inline void nova_sched_park_with_unlock_or_ready(NovaFiberQueue* scope, int slot,
+                                                         void (*unlock_fn)(void*),
+                                                         void* unlock_arg,
+                                                         NovaParkPredicate ready,
+                                                         void* ready_ctx) {
     if (!scope || slot < 0 || slot >= scope->count) {
         /* Plan 221.1 №162: same situation as nova_sched_park above — see its
          * comment for the full explanation (self-slot vs stale scope/slot). */
@@ -419,8 +422,14 @@ static inline void nova_sched_park_with_unlock(NovaFiberQueue* scope, int slot,
      * held by the caller (gopark releases it only post-yield). A racing waker
      * thus observes parked_co before it can reach us via the unlocked resource. */
     _nova_park_mark_slot(scope, slot, co);
-    nova_gopark(unlock_fn, unlock_arg, NULL, NULL);
+    nova_gopark(unlock_fn, unlock_arg, ready, ready_ctx);
     _nova_park_clear_slot(scope, slot);
+}
+
+static inline void nova_sched_park_with_unlock(NovaFiberQueue* scope, int slot,
+                                                 void (*unlock_fn)(void*),
+                                                 void* unlock_arg) {
+    nova_sched_park_with_unlock_or_ready(scope, slot, unlock_fn, unlock_arg, NULL, NULL);
 }
 
 /* Wake parked fiber. Idempotent. Безопасно вызывать из libuv-callback'а.

@@ -10,7 +10,7 @@ use std::fmt::Write as FmtWrite;
 // `hoist_box_decl` helper live in a child module (arch-ratchet headroom —
 // scripts/guards/arch-ratchet.sh only measures this file). See that
 // module's doc comment.
-mod emit_detach;
+mod emit_detach; mod supervised_deadline_value;
 mod value_abi; // D488 rule 2: the one threshold of `ro` passing, see its doc
 mod capture_box; // #1559: capture boxes declared at the function top, see its doc
 mod detach_eager; // №2058: a detach-captured mut local boxed at its declaration, see its doc
@@ -16008,63 +16008,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // Restore previous active scope (may be NULL or outer scope).
         self.line(&format!("_nova_active_scope = {};", prev_scope_var));
 
-        // Plan 173.1 Ф.1: NOW (post-join — every spawned child has run to
-        // completion or the scope re-threw on failure/cancel above) evaluate the
-        // deferred trailing expression and store it into the outer-declared
-        // result var. Mutations/results children produced (mut-captures, or —
-        // for `parallel for`'s channel desugar, Ф.2 — a drain-fiber-populated
-        // accumulator) are visible here.
         if let Some(rv) = &result_var {
-            let trailing = body.trailing.as_ref()
-                .expect("result_var is Some only when body.trailing is Some");
-            if deadline.is_some() {
-                // D414 keeps the value after join. D442 still covers its
-                // direct waits, using the same absolute deadline as the join.
-                let tail_timer = format!("_nova_tail_dl_{}", id);
-                let tail_guard = format!("_nova_tail_guard_{}", id);
-                let disarm = format!("nova_scope_disarm_early_deadline({tail_timer});");
-                self.line(&format!("void* {tail_timer} = nova_scope_arm_early_deadline(&{queue_var});"));
-                self.line(&format!("NovaFailFrame {tail_guard};"));
-                self.line(&format!("nova_fail_push(&{tail_guard});"));
-                self.line(&format!("if (setjmp({tail_guard}.jmp) == 0) {{"));
-                self.indent += 1;
-
-                let mut exit_lines = vec![disarm.clone(), "nova_fail_pop();".to_string()];
-                if on_timeout_frame.is_some() {
-                    exit_lines.push("nova_fail_pop();".to_string());
-                }
-                self.sup_exits.push(SupExit {
-                    id,
-                    loop_depth: self.loop_scope_floor.len(),
-                    lines: exit_lines,
-                });
-                let v = self.emit_expr(trailing)?;
-                self.line(&format!("{rv} = {v};"));
-                self.sup_exits.pop();
-                self.line("nova_fail_pop();");
-                self.line(&disarm);
-
-                self.indent -= 1;
-                self.line("} else {");
-                self.indent += 1;
-                self.line("nova_fail_pop();");
-                self.line(&format!(
-                    "nova_bool _nova_tail_timed_out_{id} = {tail_guard}.error_kind == NOVA_THROW_CANCEL && nova_scope_early_deadline_fired({tail_timer});"
-                ));
-                self.line(&disarm);
-                self.line(&format!(
-                    "if (_nova_tail_timed_out_{id}) nova_throw_scope_timeout({queue_var}.deadline_ns);"
-                ));
-                self.line(&format!(
-                    "nova_rethrow_scope({tail_guard}.error_msg.ptr, {tail_guard}.error_kind, \
-                     {tail_guard}.error_user_payload, {tail_guard}.error_user_type_id, {tail_guard}.error_suppressed);"
-                ));
-                self.indent -= 1;
-                self.line("}");
-            } else {
-                let v = self.emit_expr(trailing)?;
-                self.line(&format!("{rv} = {v};"));
-            }
+            self.emit_supervised_value(id, &queue_var, rv, body, deadline.is_some(), on_timeout_frame.is_some())?;
         }
 
         // D449: close the outer on_timeout catch opened above. Catch
