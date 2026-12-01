@@ -84,6 +84,9 @@ change, and compatibility is not guaranteed.
   before they were set; on the GitHub runners that turned into an endless
   spin at start (row 2133). A guard now compiles the runtime with clang's
   uninitialized warnings, which the build itself silences.
+- A bare enum variant declared in the calling file now resolves a
+  same-arity function overload by argument type. Calls such as
+  `flaw` in nova-alula 0.33.1 compile again (D84, row 2158).
 - On Windows a child process started by `Command.run` or `Command.start`
   from a program without a console session opened a terminal window per
   process. Both now hide the console and any GUI window (row 2157).
