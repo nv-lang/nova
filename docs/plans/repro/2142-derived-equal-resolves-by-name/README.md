@@ -6,9 +6,9 @@
 
 ## Что в носителе
 
-- `n2142/na.nv` — `export type Node enum A(int) | B(int)`.
-- `n2142/nb.nv` — `#impl(Equal)` `export type Node enum Leaf | Val(int) | Span(int, int)`.
-- `n2142/main.nv` — зовёт `==` над обеими суммами через функции их модулей.
+- `n2142/na.nv.txt` — `export type Node enum A(int) | B(int)`.
+- `n2142/nb.nv.txt` — `#impl(Equal)` `export type Node enum Leaf | Val(int) | Span(int, int)`.
+- `n2142/main.nv.txt` — зовёт `==` над обеими суммами через функции их модулей.
 
 ## Замер (2026-12-01, Linux)
 
@@ -29,11 +29,14 @@ main.c:8891:54: error: no member named 'Span' in 'union Nova_5n21422na4Node'
 
 ## Как повторить
 
-Каталог носителя — внутри дерева репозитория (нужны std и рантайм), каталог
-собственного `nova.toml`:
+Файлы улики хранятся с суффиксом `.txt` (правило №695): чтобы повторить,
+скопируй их в рабочую копию рядом и сними суффикс. Нужны std и рантайм дерева
+репозитория:
 
 ```sh
 cd docs/plans/repro/2142-derived-equal-resolves-by-name/n2142
+mkdir -p n2142-run && cp n2142/*.nv.txt n2142-run/ && cd n2142-run
+mv main.nv.txt main.nv && mv na.nv.txt na.nv && mv nb.nv.txt nb.nv && mv nova.toml.txt nova.toml
 nova build main.nv
 ```
 
