@@ -1,0 +1,34 @@
+// Registry 221.1 #2158: two same-name free fns of one module, same arity,
+// different return types (D84 axis 2), and a call whose first argument is a
+// BARE UNIT VARIANT of a sum declared in the calling file itself.
+//
+// The overload probe types that argument through the bare-variant reading of
+// `infer_expr_type`. Its own-file shortcut stood inverted (`generic.then_some`
+// where `(!generic)` was meant, introduced by 4dd80e8fe, registry #1030 stage
+// 1): the own file's NON-generic sum answered NOTHING, the probe kept BOTH
+// overloads applicable, no candidate was recorded, and codegen refused with
+// an INTERNAL-PANIC E_CODEGEN_TYPE_UNKNOWN ("2 same-name free fns of arity 2
+// differ in return type and the checker resolved none", the #1390 refusal) --
+// alula 0.33.1 (`machine/eval.nv` + `machine/decode.nv`) did not build.
+// The file order is part of the carrier: the calling file sorts AFTER the
+// peer that declares the sibling overload (measured: with the calling file
+// first, an earlier pass annotates the argument and the defect stays hidden).
+module standalone.p2158_same_name_fn_variant_arg
+
+type FlawKind enum
+    | TypeMismatch
+    | Unreachable
+
+type FlawEval { kind FlawKind, message str }
+
+fn flaw(kind FlawKind, message str) -> FlawEval => { kind, message }
+
+fn eval_flaw(message str) -> str => flaw(TypeMismatch, message).message
+
+fn eval_flaw2(message str) -> str => flaw(Unreachable, "${message}!").message
+
+test "same-name same-arity free fns with different returns: a bare-variant argument resolves by D84 filter 2 (2158)" {
+    assert(eval_flaw("expected bool") == "expected bool")
+    assert(eval_flaw2("gone") == "gone!")
+    assert(decode_flaw("root") == "root: empty")
+}

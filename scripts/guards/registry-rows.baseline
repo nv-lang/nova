@@ -1,3 +1,8 @@
+# 2026-12-01, row 2158 filed and fixed on fix/2158-same-name-free-fn (the overload probe typed a bare
+#   unit-variant argument through the inverted own-file shortcut of No.1030 stage 1 -- 4dd80e8fe -- so a
+#   same-name same-arity overload pair with different returns reached codegen unresolved, INTERNAL-PANIC
+#   E_CODEGEN_TYPE_UNKNOWN; blocks oracle-v0.1.10: alula 0.33.1 did not build): rows 2064 -> 2065,
+#   max 2157 -> 2158. Hole 2155 stays lawful (the runtime window holds it).
 # 2026-12-01, row 2152 filed and closed by its fix on fix/2152-return-record-type (a non-primitive declared
 #   return -- a record, a sum, a tuple, a container -- was not judged against the body by the No.959 return
 #   door; `-> []str` with `[1, 2, 3]` built and died with SIGSEGV): rows 2057 -> 2058, max 2151 -> 2152.
@@ -2589,8 +2594,8 @@ gaps=174-208,210-215,653-654,743,1062,1103,1210-1211,1356,1497,1647,1650,1652,16
 # 2026-11-23, landing of task 320 (wake-loss) + runtime-diagnostic cleanup: rows 2023 (task 320 wake-loss; its text also carries the OPEN stolen-work dispatch window) and 2024 (driver sleep close_cb state UAF) numbered by the integrator; rows 1929->1931, max 2020->2024. 2021-2022 were declared gaps= for the E2-b3 convoy; the convoy arrives on top of this landing with its rows 2021/2022 and clears the gap in the same commit; rows 1931->1933 (2021, 2022), max stays 2024.
 # 2026-11-22, door A landing, plan B: row 2020 (novac-gate job-limit vs push-tier budget, both attempts measured)
 # 2026-11-22, convoy e11-2012-e2b3: row 2021 (oracle accepts flat_map_err with an int body, executor wave E2-b3), row 2022 (mirror-sync green no-op, integrator finding at the door A landing)
-rows=2064
-max=2157
+rows=2065
+max=2158
 
 # 2026-11-26, row 2035 filed by the integrator (local GC rebuild lacks LARGE_CONFIG,
 #   diverges from the release artifact; found by the release window answering Canopus):
