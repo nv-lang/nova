@@ -1,0 +1,17 @@
+module none_elem.pos_1
+
+// A bare `None` inside an array literal takes the literal's ELEMENT type (D489:
+// a literal takes the type of its position): from the elements before it, or,
+// under a written binding type, before the first element too. A leading bare
+// `None` in a literal with no written type names nothing and is refused.
+// Behaviour byte-for-byte with the oracle (novac-e1-smoke).
+
+fn main() {
+    ro a = [Some(1), None, Some(3)]
+    mut b []Option[int] = [None, None]
+    b.push(Some(4))
+    for o in a {
+        println(o.is_some())
+    }
+    println(b.len())
+}

@@ -87,6 +87,9 @@ test "a fluent `-> @` takes its receiver by POINTER at any size (#1654, the orac
 }
 
 // --- part 10/11 of p274-carina-k1: a temporary receiver spilled (D32), `-> @` by reference (R6/R8) ---
+// The SHELL's by-pointer row on a temporary (registry 2141, `temp_dir().len()`) has no
+// carrier here: the embedded shell of a module test carries no such symbol to call.
+// Its witnesses are the fixture novac/fixtures/recv_temp/pos_1.nv and novac-e1-smoke.
 
 /// A by-pointer `mut @` method, a `-> @` one, and a maker of the temporary.
 const PV_DECLS = "type Pv value {\n n int\n}\nfn Pv mut @bump() -> int {\n @n += 1\n @n\n}\n\

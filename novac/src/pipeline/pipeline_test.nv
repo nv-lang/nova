@@ -892,11 +892,12 @@ export type Vec[T] { n int }")
     ro (d3, _) = compile_to_c("fn main() {\n ro v = [1, \"s\"]\n println(1)\n}", std)
     assert(d3.len() == 1)
     assert(d3[0].message.contains("element 2 is str"))
-    // Empty: the oracle compiles it and panics at run time; novac refuses
-    // rather than diverge in behaviour.
+    // `of()` with no element: std's contract wants one and the oracle-built
+    // program panics on it; novac refuses, naming the contract (the empty
+    // bracket literal is the other form -- empty_vec_test.nv).
     ro (d4, _) = compile_to_c("fn main() {\n ro v = []int.of()\n println(1)\n}", std)
     assert(d4.len() == 1)
-    assert(d4[0].message.contains("empty array literal"))
+    assert(d4[0].message.contains("requires at least one element"))
     // Argument position is LEGAL since wave B8 -- the literal itself passes,
     // and the one diagnostic left is about the PRINTER: println covers the
     // four primitives, and a vector is not one of them. The wave moved the

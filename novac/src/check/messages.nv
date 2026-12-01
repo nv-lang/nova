@@ -739,10 +739,6 @@ const COND_BARE_NAME_MSG = "a bare name as the whole condition pattern needs `ro
 fn no_shell_instance_msg(head str, of str, arrives str) -> str =>
     "outside the subset: the shell novac links into carries no `${head}` instance for ${of} -- the interop surface is the probe program (novac/probe/shell_probe.nv, E2-b); ${arrives}"
 
-/// A method whose `value` record receiver crosses by POINTER (D488 R3/R5) needs a
-/// PLACE to take the address of; a temporary receiver (`mk().m()`) has none yet.
-const VALUE_RECV_TEMP_MSG = "outside the subset: this method takes its `value` record receiver by pointer (D488), and the receiver here is a temporary -- novac does not spill it to a place yet (E2-b3)"
-
 /// `with E = |args| body` over an effect with TWO OR MORE operations (E.13
 /// wave, D31): the language's own rule -- the handler-lambda form exists
 /// only for effects with exactly one operation; everything else writes the

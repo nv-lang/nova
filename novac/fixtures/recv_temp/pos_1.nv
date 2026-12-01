@@ -1,0 +1,17 @@
+module recv_temp.pos_1
+
+// A TEMPORARY as the receiver of a handed method that takes its `value` record
+// by POINTER (D488: the record is larger than the copy threshold): the compiler
+// spills the temporary into a slot itself ("временный слот ... компилятор заводит
+// сам", the consequence for a view of D488). `temp_dir()` returns `Path` by
+// value; `Path.posix(..)` builds one. Behaviour byte-for-byte with the oracle
+// (novac-e1-smoke).
+
+import std.fs.{Path}
+import std.os.{temp_dir}
+
+fn main() Io -> () {
+    println(temp_dir().len() > 0)
+    println(Path.posix("/tmp/a/b").len())
+    println(temp_dir().is_absolute())
+}
