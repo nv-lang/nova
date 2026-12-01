@@ -69,3 +69,24 @@ export type Vec[T] { n int }")
 // the source five times, so it is no smoke fixture either. Its witness is the
 // emitted C of novac/fixtures/spread/order.nv (the lowering's comment in
 // `@carried_expr`).
+
+test "a bare None in an array literal raises nothing of its own once an element names the type (D489)" {
+    mut std = std_decls()
+    std.push("module std.v\n\
+export type Vec[T] { n int }")
+    ro (d, _) = compile_to_c("fn main() {\n\
+ ro a = [Some(1), None, Some(3)]\n\
+ println(a.len())\n\
+}", std)
+    // The literal itself is typed (the `None` raised nothing); the ONE
+    // diagnostic left is the shell's -- the minimal shell here carries no
+    // vector of Option to build. The positive program is the fixture's.
+    assert(d.len() == 1, messages(d))
+    assert(!d[0].message.contains("bare `None`"), messages(d))
+    ro (d2, _) = compile_to_c("fn main() {\n\
+ ro a = [None, Some(1)]\n\
+ println(a.len())\n\
+}", std)
+    // A leading bare `None` with no written type: still one refusal, never clean.
+    assert(d2.len() == 1, messages(d2))
+}

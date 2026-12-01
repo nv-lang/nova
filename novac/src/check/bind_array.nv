@@ -161,6 +161,21 @@ fn Checker mut @type_array_lit(init Node) -> TyId {
             // The same element type as the literal's.
         }
     }
+    // THE ELEMENT'S POSITION HAS A TYPE (D489: a literal takes the type of its
+    // position): the element type the literal already names -- from its head,
+    // or from the elements before this one -- or, before the first element,
+    // the element of the slice the binding writes. A bare `None` or `Err(..)`
+    // reads exactly this expectation (`@type_bare_variant_value`); without it
+    // `[Some(1), None]` was refused about its second element.
+    mut elem_expect = no_ty()
+    if is_ty(elem_t) {
+        elem_expect = elem_t
+    } else if is_ty(@value_expect) && @ctx.tys.kind_of(@value_expect) == TypeKind.TkApp &&
+              decl_of_ty(@ctx, @value_expect).name == SLICE_HEAD && @ctx.tys.arg_count(@value_expect) == 1 {
+        elem_expect = @ctx.tys.arg(@value_expect, 0)
+    } else {
+        // No element type yet: the first element decides, with no expectation.
+    }
     mut i = 0
     for e in elems {
         if e.kind_of() == NodeKind.ArraySpread {
@@ -168,7 +183,10 @@ fn Checker mut @type_array_lit(init Node) -> TyId {
             continue
         }
         ro before = @out.len()
+        ro saved_expect = @value_expect
+        @value_expect = elem_expect
         @type_expr(e)
+        @value_expect = saved_expect
         if @out.len() > before { return no_ty() }
         ro et = type_of(e, @ctx, @scope, @chan)
         // THE ELEMENT'S TYPE IS RECORDED, as `??` records its left operand: the
@@ -188,6 +206,8 @@ fn Checker mut @type_array_lit(init Node) -> TyId {
         } else {
             // Same type as the literal's: fine.
         }
+        // From the first typed element on, THAT is the expectation of the rest.
+        if is_ty(elem_t) { elem_expect = elem_t }
         i += 1
     }
     ro lit_t = slice_term_of(elem_t, @ctx.types, @ctx.defs, @ctx.tys)
