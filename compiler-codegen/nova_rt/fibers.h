@@ -855,6 +855,11 @@ static inline void nova_sched_arm_deadline_interrupt(NovaFiberQueue* owner, int 
 static inline int  nova_sched_wait_mark(NovaFiberQueue* scope, int slot);
 static inline nova_bool nova_sched_wait_interrupted(NovaFiberQueue* scope, int slot, int mark);
 static inline void nova_sched_wait_interrupt_throw(NovaFiberQueue* scope, int slot, int mark);
+static inline void nova_sched_note_set(void);
+static inline void nova_sched_wait_interrupt_note(NovaFiberQueue* scope, int slot, int mark);
+static inline void nova_sched_direct_after(void);
+/* Registry 221.1 No.2155: runtime.c; the debug dump of the running fiber. */
+void nova_dbg_dump_current_fiber(const char* why);
 /* Plan 83.4.5.1 (2026-05-23): forward decl, definition in nova_sched.h. */
 static inline void nova_scope_cancel_wake_all(NovaFiberQueue* scope);
 static inline int  nova_sched_count_alive(NovaFiberQueue* scope);
@@ -4002,6 +4007,70 @@ static inline void nova_join_yield_to_resumer(void) {
     mco_yield(mco_running());
 }
 
+/* Registry 221.1 No.2155: WHERE the fibers stand when a join does not end.
+ * The supervised watchdog dumps only for STUCK fibers; a join whose children
+ * are all parked on I/O that nothing will complete reads as "healthy
+ * idle-on-IO" and is silent until the timeout (measured: nova-tls
+ * cancellation_test; the CI timeout of No.2133 has the same shape). A check
+ * inside the join loop cannot fire either: the loop blocks in uv_run. So the
+ * clock is a libuv timer of the loop itself. NOVA_WATCHDOG_DUMP_IDLE_SECS=N
+ * (0 = off, the default): the join loop notes on every pass how many
+ * children are alive; N seconds without a change in that number dump the
+ * runtime state once -- every live fiber with its pending handle and the
+ * return addresses on its stack. Diagnostics only: nothing is aborted and
+ * nothing is changed for a program that does not set the knob. */
+typedef struct NovaIdleDumpState {
+    uint64_t last_progress_ns;
+    int      last_alive;
+    int      secs;
+    int      fired;
+    int      armed;
+    struct NovaIdleDumpState* prev;
+} NovaIdleDumpState;
+static __thread struct NovaIdleDumpState* _nova_idledump_active = NULL;
+static __thread uv_timer_t _nova_idledump_timer;
+static __thread nova_bool _nova_idledump_timer_started = 0;
+static void _nova_idledump_tick(uv_timer_t* h) {
+    (void)h;
+    NovaIdleDumpState* st = _nova_idledump_active;
+    if (!st || !st->armed || st->fired || st->secs <= 0) return;
+    if ((uv_hrtime() - st->last_progress_ns) / 1000000000ULL < (uint64_t)st->secs) return;
+    st->fired = 1;
+    char buf[64];
+    snprintf(buf, sizeof(buf), "supervised-join-idle-%ds", st->secs);
+    nova_runtime_dump_state(buf);
+}
+static inline void _nova_idledump_touch(int alive) {
+    NovaIdleDumpState* st = _nova_idledump_active;
+    if (!st) return;
+    if (alive != st->last_alive) {
+        st->last_alive = alive;
+        st->last_progress_ns = uv_hrtime();
+    }
+    if (st->secs < 0) {
+        st->secs = 0;
+        const char* env = getenv("NOVA_WATCHDOG_DUMP_IDLE_SECS");
+        if (env && env[0]) {
+            int v = atoi(env);
+            if (v > 0) st->secs = v;
+        }
+        if (st->secs > 0 && !_nova_idledump_timer_started) {
+            _nova_idledump_timer_started = 1;
+            uv_timer_init(nova_current_loop(), &_nova_idledump_timer);
+            uv_timer_start(&_nova_idledump_timer, _nova_idledump_tick, 1000, 1000);
+        }
+    }
+}
+static inline void _nova_idledump_arm(NovaIdleDumpState* st) {
+    st->prev = _nova_idledump_active;
+    st->armed = 1;
+    _nova_idledump_active = st;
+}
+static inline void _nova_idledump_disarm(NovaIdleDumpState* st) {
+    st->armed = 0;
+    if (_nova_idledump_active == st) _nova_idledump_active = st->prev;
+}
+
 static inline void nova_supervised_run_impl(NovaFiberQueue* q,
                                             NovaCancelToken* tok) {
     /* Plan 83.11 Phase A diagnostics (Variant B, 2026-05-27): watchdog timer.
@@ -4010,6 +4079,8 @@ static inline void nova_supervised_run_impl(NovaFiberQueue* q,
      * runtime state once. Env-controlled: NOVA_WATCHDOG_DUMP_SECS=N (0=off). */
     uint64_t _watchdog_start = uv_hrtime();
     bool     _watchdog_fired = false;
+    NovaIdleDumpState _watchdog_idle_state = {0, -1, -1, 0, 0, NULL};  /* Registry 221.1 No.2155 */
+    _nova_idledump_arm(&_watchdog_idle_state);
     int      _watchdog_threshold_secs = 5;
     {
         const char* env = getenv("NOVA_WATCHDOG_DUMP_SECS");
@@ -4038,6 +4109,7 @@ static inline void nova_supervised_run_impl(NovaFiberQueue* q,
     q->_drain_started = true;
     for (;;) {
         int alive = nova_supervised_step(q);
+        _nova_idledump_touch(alive);  /* Registry 221.1 No.2155: every pass of the join */
         /* Plan 173.2: supervisor-mode scopes decide retained failures WHILE
          * siblings still run — serialized, on this (drive) thread. A failing
          * child's epilogue calls nova_runtime_signal_main(), so the uv_run
@@ -4198,6 +4270,7 @@ static inline void nova_supervised_run_impl(NovaFiberQueue* q,
             _nova_scope_deadline_run_once(_dl_ns);  /* Plan 174 (D349) */
         }
     }
+    _nova_idledump_disarm(&_watchdog_idle_state);  /* Registry 221.1 No.2155 */
     /* Plan 83.11 Phase A: clear watchdog scope before cleanup. */
     if (_watchdog_enabled) {
         nova_runtime_set_watchdog_scope(NULL);

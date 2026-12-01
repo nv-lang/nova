@@ -321,6 +321,92 @@ void nova_diag656_count_first_run(void) { nova_aint_inc(&_g656_first_run); }
 static NovaFiberQueue _nova_orphan_scope;
 static bool           _nova_orphan_scope_inited;
 
+/* Registry 221.1 No.2155: WHERE a parked fiber stands. A parked coroutine
+ * is on no OS thread, so `gdb`'s `thread apply all bt` never shows it. Its
+ * stack is a plain memory block and its saved stack pointer is the second
+ * word of the minicoro context on x86-64; the words from that pointer up to
+ * the top of the block that read as code addresses INSIDE a function of this
+ * program are, in order, the return addresses of its frames (innermost
+ * first). Function pointers stored on the stack point AT a function's first
+ * byte and are skipped. Called by nova_runtime_dump_state for every fiber. */
+#if defined(__x86_64__) && !defined(_MSC_VER)
+#include <dlfcn.h>
+#include <link.h>
+/* The executable segments of the process (PT_LOAD with PF_X), collected once:
+ * a word on a fiber's stack is a return address candidate only inside one of
+ * them. */
+#define NOVA_DBG_XSEG_MAX 512
+static struct { uintptr_t lo, hi; } _nova_dbg_xseg[NOVA_DBG_XSEG_MAX];
+static int _nova_dbg_xseg_n = -1;
+static int _nova_dbg_xseg_cb(struct dl_phdr_info* info, size_t size, void* data) {
+    (void)size; (void)data;
+    for (int i = 0; i < info->dlpi_phnum; i++) {
+        const ElfW(Phdr)* ph = &info->dlpi_phdr[i];
+        if (ph->p_type != PT_LOAD || !(ph->p_flags & PF_X)) continue;
+        if (_nova_dbg_xseg_n >= NOVA_DBG_XSEG_MAX) return 1;
+        uintptr_t lo = (uintptr_t)info->dlpi_addr + ph->p_vaddr;
+        _nova_dbg_xseg[_nova_dbg_xseg_n].lo = lo;
+        _nova_dbg_xseg[_nova_dbg_xseg_n].hi = lo + ph->p_memsz;
+        _nova_dbg_xseg_n++;
+    }
+    return 0;
+}
+static int _nova_dbg_in_text(uintptr_t a) {
+    if (_nova_dbg_xseg_n < 0) {
+        _nova_dbg_xseg_n = 0;
+        dl_iterate_phdr(_nova_dbg_xseg_cb, NULL);
+    }
+    for (int i = 0; i < _nova_dbg_xseg_n; i++) {
+        if (a >= _nova_dbg_xseg[i].lo && a < _nova_dbg_xseg[i].hi) return 1;
+    }
+    return 0;
+}
+static void _nova_dbg_frames_from(mco_coro* co, void* from_sp, const char* what);
+void nova_dbg_dump_current_fiber(const char* why) {
+    mco_coro* co = mco_running();
+    if (!co) return;
+    fprintf(stderr, "[fiber-dump] %s\n", why);
+    _nova_dbg_frames_from(co, __builtin_frame_address(0), why);
+}
+static void _nova_dbg_fiber_frames(mco_coro* co) {
+    if (!co || !co->context || !co->stack_base || co->stack_size == 0) return;
+    _nova_dbg_frames_from(co, ((void**)co->context)[1], NULL);
+}
+static void _nova_dbg_frames_from(mco_coro* co, void* from_sp, const char* what) {
+    void** rsp = (void**)from_sp;
+    char* top = (char*)co->stack_base + co->stack_size;
+    (void)what;
+    if ((char*)rsp < (char*)co->stack_base || (char*)rsp >= top) {
+        fprintf(stderr, "      frames: saved sp %p outside the stack block\n", (void*)rsp);
+        return;
+    }
+    fprintf(stderr, "      frames (innermost first; @off = from nova_runtime_dump_state, nm names it):");
+    int shown = 0;
+    for (uintptr_t* p = (uintptr_t*)(((uintptr_t)rsp + sizeof(void*) - 1) & ~(uintptr_t)(sizeof(void*) - 1));
+         (char*)p + sizeof(void*) <= top && shown < 40; p++) {
+        if (!_nova_dbg_in_text(*p)) continue;
+        Dl_info di;
+        if (dladdr((void*)*p, &di) && di.dli_sname) {
+            if (di.dli_saddr == (void*)*p) continue;  /* a function pointer, not a return address */
+            fprintf(stderr, " %s+0x%lx", di.dli_sname, (unsigned long)(*p - (uintptr_t)di.dli_saddr));
+        } else if (_nova_dbg_xseg_n > 0 && *p >= _nova_dbg_xseg[0].lo && *p < _nova_dbg_xseg[0].hi) {
+            /* Inside the program itself. Its generated C makes every function
+             * static, and such names live in the symbol table, not in the
+             * dynamic one: dladdr knows none of them. Printed as an offset
+             * from the anchor; `nm <program>` turns it back:
+             *   addr = <offset> + <nova_runtime_dump_state in nm>. */
+            fprintf(stderr, " @0x%lx", (unsigned long)((uintptr_t)*p - (uintptr_t)&nova_runtime_dump_state));
+        } else {
+            continue;
+        }
+        shown++;
+    }
+    fprintf(stderr, "%s\n", shown ? "" : " (none found)");
+}
+#else
+static void _nova_dbg_fiber_frames(mco_coro* co) { (void)co; }
+#endif
+
 void nova_runtime_dump_state(const char* reason) {
     fprintf(stderr, "=== NOVA_RUNTIME_DUMP === reason=%s\n",
             reason ? reason : "unspecified");
@@ -431,6 +517,7 @@ void nova_runtime_dump_state(const char* reason) {
                     nova_sched_pending_handle_at(st, i) ? *nova_sched_pending_handle_at(st, i) : NULL,
                     (void*)(uintptr_t)(nova_sched_pending_stop_cb_at(st, i) ? (void*)*nova_sched_pending_stop_cb_at(st, i) : NULL),
                     stuck_alive ? " ⚠ STUCK_ALIVE_NOT_PARKED" : "");
+                    _nova_dbg_fiber_frames(co);
             }
             if (alive_non_parked > 0) {
                 fprintf(stderr,
