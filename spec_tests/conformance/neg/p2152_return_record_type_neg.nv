@@ -1,0 +1,60 @@
+// EXPECT_COMPILE_ERROR E7301
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Registry 221.1 №2152: a function declared `-> Right` returned a `Left` and
+// passed `nova check`. The No.959 return door reported its `Bad` only for a
+// primitive declared return -- records, sums, tuples and containers passed, and
+// the C compiler was the first to refuse (for `[]str` => `[1, 2, 3]` it was not:
+// the C type is the same, SIGSEGV at run time). The tail and `return` of a
+// function with a declared return type are expected-type positions (02-types
+// "Что считается ОЖИДАЕМЫМ ТИПОМ"), judged by the position's own `E7301`.
+module neg.p2152_return_record_type_neg
+
+type P2152aLeft { a int }
+type P2152aRight { b str }
+type P2152aTwin { c int }
+type P2152aSum enum P2152aA | P2152aB
+
+fn p2152a_left() -> P2152aLeft => { a: 65 }
+fn p2152a_right() -> P2152aRight => { b: "ok" }
+fn p2152a_use(r P2152aRight) -> () => println(r.b)
+
+// nova:expect E7301 -- arrow-body tail: the carrier, a `Left` under `-> Right`
+fn p2152a_tail() -> P2152aRight => p2152a_left()
+// nova:expect E7301 -- explicit `return` in a block body
+fn p2152a_stmt() -> P2152aRight { return p2152a_left() }
+// nova:expect E7301 -- the tail of an `if` branch
+fn p2152a_if(x int) -> P2152aRight => if x > 0 { p2152a_left() } else { p2152a_right() }
+// nova:expect E7301 -- the tail of a `match` arm
+fn p2152a_match(x int) -> P2152aRight =>
+    match x {
+        0 => p2152a_left()
+        _ => p2152a_right()
+    }
+// nova:expect E7301 -- a record of the same shape, another name
+fn p2152a_twin() -> P2152aTwin => p2152a_left()
+// nova:expect E7301 -- a record under a sum
+fn p2152a_rec_sum() -> P2152aRight => P2152aSum.P2152aA
+// nova:expect E7301 -- a sum under a record
+fn p2152a_sum_rec() -> P2152aSum => p2152a_left()
+// nova:expect E7301 -- a tuple under a record
+fn p2152a_tuple_rec() -> P2152aRight => (1, 2)
+// nova:expect E7301 -- an int under a record
+fn p2152a_int_rec() -> P2152aRight => 7
+// nova:expect E7301 -- a record under an array
+fn p2152a_rec_arr() -> []int => p2152a_left()
+// nova:expect E7301 -- a record under a builtin sum
+fn p2152a_rec_opt() -> Option[P2152aRight] => p2152a_left()
+// nova:expect E7301 -- the same C type, another element: the run-time SIGSEGV
+fn p2152a_arr_arr() -> []str => [1, 2, 3]
+// nova:expect E7301 -- a method's tail
+fn P2152aLeft @get() -> P2152aRight => p2152a_left()
+// nova:expect E7301 -- the tail of a closure body
+fn p2152a_closure() -> () {
+    ro g fn() -> P2152aRight = fn() -> P2152aRight => p2152a_left()
+    p2152a_use(g())
+}
+
+fn main() {
+    println(1)
+}
