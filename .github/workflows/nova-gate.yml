@@ -325,15 +325,14 @@ jobs:
   # that class twice already (#509, #524), which is why the flagship target
   # list and the package list are single files read by both gate and CI.
   #
-  # `loop` is a separate job from `push` on purpose: it needs no toolchain at
-  # all and answers in a couple of minutes, so a text-level breakage is red
-  # before the compiler has finished building.
+  # `loop` is separate from `push`: its runtime guards parse C/C++ headers
+  # and source, and it reports failures before the Nova compiler build finishes.
   #
   # fetch-depth 0 is not optional here: the loop tier runs guards that walk the
   # git log (commit language, dead commit refs, branch absorption, accepted-but-
   # unmerged). On a depth-1 clone they judge a history that is not there.
   gate-loop:
-    name: gate.sh tier loop (text only — no compiler is started)
+    name: gate.sh tier loop (no Nova compiler build)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -348,6 +347,9 @@ jobs:
         with:
           submodules: recursive
           fetch-depth: 0
+      - name: Install runtime guard dependencies
+        run: bash scripts/tools/ci-apt-install.sh clang libgc-dev
+        timeout-minutes: 15
       - name: scripts/gate.sh — tier loop
         env:
           NOVA_GATE_TIER: loop
