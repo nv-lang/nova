@@ -1,0 +1,47 @@
+// EXPECT_STDOUT tail=ok right=ok lit=0 arg=65 wrap=1 none=none box=7
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Registry 221.1 №2152, positive half: what the return door must keep
+// accepting now that it judges a non-primitive declared return too. The
+// carrier's control (the same function with the right record), the D55 doors
+// of a return position (an anonymous positional record literal `=> { 0 }`, the
+// sum auto-wrap `()` under `Result`, a bare `None`), and a generic impl's
+// method tail (negative: `neg/p2152_return_record_type_neg.nv`).
+module standalone.p2152_return_record_type_ok
+
+type P2152oLeft { a int }
+type P2152oRight { b str }
+type P2152oSink { ro tag int }
+
+fn p2152o_right() -> P2152oRight => { b: "ok" }
+fn p2152o_use(r P2152oRight) -> str => r.b
+
+// The control of the carrier: a `Right` under `-> Right`.
+fn p2152o_tail() -> P2152oRight => p2152o_right()
+
+// D55: a positional record literal under a record return (the No.959 case),
+// judged by the checker here -- and not CALLED: its rewrite does not reach the
+// arrow tail yet (a separate defect, filed from the No.2152 report).
+fn P2152oSink.new_pos() -> P2152oSink => { 0 }
+fn P2152oSink.new() -> P2152oSink => { tag: 0 }
+
+// D55: the sum auto-wrap and a bare constructor, read by the declared sum.
+fn p2152o_wrap(x int) -> Result[(), str] =>
+    match x {
+        0 => return Err("zero")
+        _ => ()
+    }
+fn p2152o_none() -> Option[str] => None
+
+// A generic record: an instance's tail under its own declared type.
+type P2152oBox[T] { v T }
+fn P2152oBox[T] @same() -> P2152oBox[T] => { @v }
+
+fn p2152o_left_a(l P2152oLeft) -> int => l.a
+
+fn main() {
+    ro wrapped = match p2152o_wrap(1) { Ok(_) => 1, Err(_) => 0 }
+    ro shown = match p2152o_none() { Some(s) => s, None => "none" }
+    ro b P2152oBox[int] = { v: 7 }
+    println("tail=${p2152o_use(p2152o_tail())} right=${p2152o_use(p2152o_right())} lit=${P2152oSink.new().tag} arg=${p2152o_left_a({ a: 65 })} wrap=${wrapped} none=${shown} box=${b.same().v}")
+}
