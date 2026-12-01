@@ -1,0 +1,16 @@
+// №2165 regression probe — entry CU pulling BOTH `join` methods
+// (std.text `[]str @join` via srl_text, std.fs `Path @join` via srl_path)
+// and calling the slice one through a CALL receiver. Pre-fix this entry
+// failed with E_RECV_METHOD_MISMATCH (`.join` on `Vec` resolved to `Path`,
+// single-key last-wins) — a false rejection of a valid program.
+module slice_recv_method_lastwins.srl_entry
+
+import ./srl_text.{make_parts, join_via_call, join_via_ident}
+import ./srl_path.{path_probe}
+
+test "slice join through a call receiver resolves by receiver type, not by CU registration order (221.1 №2165)" {
+    assert(join_via_call() == "a, b")
+    assert(join_via_ident(["x", "y"]) == "x, y")
+    assert(make_parts().join(";") == "a;b")
+    assert(path_probe().contains("srl-probe"))
+}

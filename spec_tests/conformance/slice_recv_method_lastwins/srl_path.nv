@@ -1,0 +1,13 @@
+// №2165 regression probe — the TRIGGER: a second, unrelated `join`
+// (std.fs `Path @join`) in the same CU. Imported AFTER srl_text in the
+// entry, so pre-fix it won the single-key `method_receivers["join"]` slot
+// and every call-receiver slice join in the CU mis-dispatched to it.
+module slice_recv_method_lastwins.srl_path
+
+import std.fs.{Path}
+import std.os.{Os, real_os, temp_dir}
+
+export fn path_probe() -> str {
+    ro base = with Os = real_os() { temp_dir() }
+    base.join("srl-probe").display()
+}
