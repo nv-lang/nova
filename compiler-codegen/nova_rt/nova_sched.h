@@ -785,13 +785,65 @@ static inline nova_bool nova_sched_wait_interrupted(NovaFiberQueue* scope, int s
  * and shield rule as the post-wake checks of `_nova_sleep_via_libuv` /
  * `_nova_sleep_via_driver`. No reason: the slot knows the block's identity,
  * not its token. */
-static inline void nova_sched_wait_interrupt_throw(NovaFiberQueue* scope, int slot,
-                                                    int mark) {
+/* Registry 221.1 No.2146: the interrupt of a wait is NOT thrown where the
+ * wait stands. The wait may run frames deep inside a layer (tls close ->
+ * its backend -> Net.read); a throw from there skips the layer's protocol
+ * and cleanup on the way to the block. The op finishes its own protocol,
+ * returns by its contract (Err(Cancelled), a bare return for a sleep) and
+ * leaves a note; the frame that owns the interrupted block delivers the
+ * CANCEL right after the call it made (`NOVA_DIRECT_AFTER`, emitted by the
+ * code generator after every call of such a frame). The note lives in the
+ * coroutine's own storage (minicoro `storage`, NOVA_FIBER_NOTE_BYTES): it
+ * is the fiber's and nothing else's. It was a thread-local first -- and
+ * jumped to whatever fiber the thread ran next when the layer parked once
+ * more before returning; then the fiber's (scope, slot) pre-cancel record --
+ * and under M:N that pair is the WORKER's bookkeeping scope, one for all
+ * the children the worker runs, so one child's note killed the next
+ * (measured: supervised_deadline_test with one worker, 200 of 200). The
+ * shield of D188 R3 is honoured where the CANCEL is thrown. */
+static inline int* _nova_interrupt_note_slot(void) {
+    mco_coro* co = mco_running();
+    if (!co || !co->storage || co->storage_size < sizeof(int)) return NULL;
+    return (int*)co->storage;
+}
+
+/* Leaves the note for the frame that owns the scope the running fiber
+ * waits under -- for a wait that found its scope cancelled: at entry, or
+ * on its exit when the scope was cancelled while it waited. The child of a
+ * cancelled scope used to learn it by a throw from the wait; the note is
+ * what tells its own frame to deliver the CANCEL now (a child that only got
+ * `Err(Cancelled)` ran on into the rest of its body: measured on
+ * supervised_deadline_test with one worker). */
+static inline void nova_sched_note_set(void) {
+    int* note = _nova_interrupt_note_slot();
+    if (note) *note = 1;
+}
+
+static inline void nova_sched_wait_interrupt_note(NovaFiberQueue* scope, int slot,
+                                                  int mark) {
     if (!nova_sched_wait_interrupted(scope, slot, mark)) return;
+    nova_sched_note_set();
+}
+
+/* Takes the note of the fiber that runs now: 1 when there was one. */
+static inline int nova_sched_note_take(void) {
+    int* note = _nova_interrupt_note_slot();
+    if (!note || !*note) return 0;
+    *note = 0;
+    return 1;
+}
+
+/* The form the generated code writes after a call: nothing is done unless a
+ * note is pending. */
+#define NOVA_DIRECT_AFTER() (void)(nova_sched_note_take() ? (nova_sched_direct_after(), 1) : 0)
+
+static inline void nova_sched_direct_after(void) {
     if (nova_cancel_mask_load(mco_running()) != 0) return;
+    if (getenv("NOVA_DEBUG_DIRECT_THROW")) nova_dbg_dump_current_fiber("CANCEL delivered by the owning frame");
     nova_throw_cancel_reason(nova_str_from_cstr("scope cancelled"), NULL);
     /* unreachable */
 }
+
 
 /* Регистрация handle + stop_cb для cancel-wake. ОБЯЗАТЕЛЬНО перед park'ом
  * для cancel-correctness (D93 contract). Lazy-allocates sched_state.

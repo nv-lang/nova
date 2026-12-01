@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Registry 221.1 No.2146 -- the CANCEL of an interrupted wait is delivered by
+// the frame that owns the block, not thrown from the wait itself.
+//
+// A layer over a wait: `layer_wait` owns a `Layer` for the duration of a
+// `consume` block and waits inside it (a sleep stands for any wait op). The
+// block's cancel reaches the wait through the layer. Three things are
+// asserted, in the order the norm (D442, amendment of 2026-11-29, as the
+// owner worded it: the CANCEL is delivered at a safe exit, after the layer's
+// protocol and its own cleanup) asks for:
+//   1. the layer finishes its protocol: the line after the wait inside the
+//      layer runs (`after_wait` is 1) -- the interrupted wait returned to
+//      the layer by its contract, nothing was thrown through its frames;
+//   2. the layer's cleanup runs ("layer: cleanup" is printed);
+//   3. the owning body does not run past the call: `after` stays empty.
+// 1 and 3 are one "exact" line; the cleanup line is the second marker.
+//
+// Before the fix (the Oracle of the stack, 6d42b6fab) the CANCEL was thrown
+// from inside the sleep, landed on the `consume` block's own frame, ran the
+// cleanup and skipped the rest of the layer: "layer: cleanup" was printed
+// and then "after_wait:0 / ".
+//
+// EXPECT_STDOUT exact
+// EXPECT_STDOUT layer: cleanup
+module standalone.r2146_layer_cleanup_before_delivery
+
+import std.runtime.sync.{AtomicInt}
+import std.time.duration
+
+type Layer consume {
+    priv id int
+}
+
+fn Layer.new(id int) -> Layer => { id }
+
+fn Layer consume @cleanup(_outcome ScopeOutcome) -> () {
+    println("layer: cleanup")
+}
+
+// The layer: its own protocol around a wait, and its own cleanup at exit.
+fn layer_wait(consume l Layer, mut after_wait AtomicInt) -> () {
+    consume l {
+        3000.to_millis().sleep()
+        ro _done = after_wait.fetch_add(1)
+    }
+}
+
+fn main() -> () {
+    ro tok = CancelToken.new()
+    ro after_wait = AtomicInt.new(0)
+    mut after = ""
+    supervised(cancel: tok) {
+        spawn {
+            100.to_millis().sleep()
+            tok.cancel()
+        }
+        consume l = Layer.new(1)
+        layer_wait(l, after_wait)
+        after = "BODY RAN PAST THE CALL"
+    }
+    if after_wait.load() == 1 && after == "" {
+        println("exact")
+    } else {
+        println("after_wait:${after_wait.load()} / ${after}")
+    }
+}

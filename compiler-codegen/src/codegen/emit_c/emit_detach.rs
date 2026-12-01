@@ -381,11 +381,12 @@ impl CEmitter {
         self.indent += 1;
 
         let block_id = self.enter_defer_scope(body, false);
-        for stmt in &body.stmts {
-            self.emit_stmt(stmt)?;
-        }
+        // Registry 221.1 No.2146: a detached body owns its scope the way a
+        // spawned child does -- an interrupted wait in it returns by its
+        // contract, and the CANCEL is delivered right after the call.
+        self.emit_block_direct(body)?;
         if let Some(trailing) = &body.trailing {
-            let v = self.emit_expr(trailing)?;
+            let v = self.emit_expr_direct(trailing)?;
             self.line(&format!("(void)({});", v));
         }
         self.leave_defer_scope(block_id);

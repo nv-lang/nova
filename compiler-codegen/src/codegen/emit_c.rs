@@ -10,7 +10,7 @@ use std::fmt::Write as FmtWrite;
 // `hoist_box_decl` helper live in a child module (arch-ratchet headroom —
 // scripts/guards/arch-ratchet.sh only measures this file). See that
 // module's doc comment.
-mod emit_detach;
+mod emit_detach; mod direct_cancel; // No.2146: the CANCEL is delivered by the frame that owns the block, see its doc
 mod value_abi; // D488 rule 2: the one threshold of `ro` passing, see its doc
 mod capture_box; // #1559: capture boxes declared at the function top, see its doc
 mod detach_eager; // №2058: a detach-captured mut local boxed at its declaration, see its doc
@@ -14199,7 +14199,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             let op_scope = self.enter_capture_body(&m.params.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), !all_captures.is_empty(), |bd, fr| match &m.body { HandlerMethodBody::Expr(e) => crate::free_idents::collect_truly_free_idents(e, bd, fr), HandlerMethodBody::Block(b) => crate::free_idents::collect_truly_free_idents_block(b, bd, fr) }); // #1441
             match &m.body {
                 HandlerMethodBody::Expr(e) => {
-                    let v = self.emit_expr(e)?;
+                    let v = self.emit_expr_nested(e)?;
                     if ret_ty == "nova_unit" {
                         self.line(&format!("(void)({}); return NOVA_UNIT;", v));
                     } else if v == "NOVA_UNIT" {
@@ -14212,14 +14212,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 }
                 HandlerMethodBody::Block(b) => {
                     let hm_block_id = self.enter_defer_scope(b, false);
-                    for stmt in &b.stmts {
-                        self.emit_stmt(stmt)?;
-                    }
+                    self.emit_stmts_nested(b)?;
                     let last_is_return = b.stmts.last()
                         .map(|s| matches!(s, Stmt::Return { .. }))
                         .unwrap_or(false);
                     if let Some(trailing) = &b.trailing {
-                        let v = self.emit_expr(trailing)?;
+                        let v = self.emit_expr_nested(trailing)?;
                         self.leave_defer_scope(hm_block_id);
                         if ret_ty == "nova_unit" {
                             self.line(&format!("(void)({}); return NOVA_UNIT;", v));
@@ -14497,7 +14495,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
 
             match &m.body {
                 HandlerMethodBody::Expr(e) => {
-                    let v = self.emit_expr(e)?;
+                    let v = self.emit_expr_nested(e)?;
                     if ret_c == "nova_unit" {
                         self.line(&format!("(void)({}); return NOVA_UNIT;", v));
                     } else if v == "NOVA_UNIT" {
@@ -14509,14 +14507,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 }
                 HandlerMethodBody::Block(b) => {
                     let pm_block_id = self.enter_defer_scope(b, false);
-                    for stmt in &b.stmts {
-                        self.emit_stmt(stmt)?;
-                    }
+                    self.emit_stmts_nested(b)?;
                     let last_is_return = b.stmts.last()
                         .map(|s| matches!(s, Stmt::Return { .. }))
                         .unwrap_or(false);
                     if let Some(trailing) = &b.trailing {
-                        let v = self.emit_expr(trailing)?;
+                        let v = self.emit_expr_nested(trailing)?;
                         self.leave_defer_scope(pm_block_id);
                         if ret_c == "nova_unit" {
                             self.line(&format!("(void)({}); return NOVA_UNIT;", v));
@@ -15331,9 +15327,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // addresses) — only a BARE top-level spawn-body consume-let
                 // hit this second, independent gap.
                 let block_id = self.enter_defer_scope(b, false);
-                for stmt in &b.stmts {
-                    self.emit_stmt(stmt)?;
-                }
+                self.emit_block_direct(b)?;
                 if let Some(trailing) = &b.trailing {
                     let v = self.emit_expr(trailing)?;
                     emit_parfor_send(self, &v);
@@ -15348,7 +15342,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 } else {
                     None
                 };
-                let v = self.emit_expr(body)?;
+                let v = self.emit_expr_direct(body)?;
                 if let Some(ret_c) = callable_ret {
                     let call = self.emit_clos_call_dispatch(&v, &[], &ret_c, &[])?;
                     self.line(&format!("(void)({});", call));
@@ -15916,9 +15910,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 lines: exit_lines,
             });
         }
-        for stmt in &body.stmts {
-            self.emit_stmt(stmt)?;
-        }
+        self.emit_stmts_direct(body)?;
         if need_body_guard && self.sup_exits.last().map_or(false, |e| e.id == id) {
             self.sup_exits.pop();
         }
@@ -15928,7 +15920,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         if result_var.is_none() {
             if let Some(trailing) = &body.trailing {
                 let v = self.emit_expr(trailing)?;
-                self.line(&format!("(void)({});", v));
+                self.line(&format!("(void)({}); NOVA_DIRECT_AFTER();", v));  /* No.2146 */
             }
         }
         self.leave_defer_scope(block_id);
@@ -16018,7 +16010,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             let trailing = body.trailing.as_ref()
                 .expect("result_var is Some only when body.trailing is Some");
             let v = self.emit_expr(trailing)?;
-            self.line(&format!("{} = {};", rv, v));
+            self.line(&format!("{} = {}; NOVA_DIRECT_AFTER();", rv, v));  /* No.2146 */
         }
 
         // D449: close the outer on_timeout catch opened above. Catch
@@ -38537,12 +38529,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     );
                     let mut args_extended = args.clone();
                     args_extended.push(CallArg::Item(closure_expr));
-                    return self.emit_call_with_trailing(
+                    let _c = self.emit_call_with_trailing(
                         func,
                         &args_extended,
                         None,
                         expr.id, // U.4.3 c2.2: thread the Call-site ExprId for dispatch consume
                     );
+                    return self.emit_call_checked(_c?, expr);
                 }
                 let legacy_tb = trailing.as_ref().and_then(|t| match t {
                     crate::ast::Trailing::Block(b) => Some(crate::ast::TrailingBlock {
@@ -38558,7 +38551,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 let call_s = self.emit_call_with_trailing(func, args, legacy_tb.as_ref(), expr.id)?;
                 // Plan 172.14 (sret/_out §2-3): armed call-site / tail-проброс —
                 // единый потребитель переписывает прямую форму на __sret.
-                Ok(self.sret_maybe_rewrite_call(call_s, expr.id))
+                self.emit_call_checked(call_s, expr)
             }
 
             ExprKind::Member { obj, name } => {
@@ -41178,7 +41171,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     fn emit_block_stmts_trailing(&mut self, block: &Block, ret_ty: &str) -> Result<(), String> {
         let block_id = self.enter_defer_scope(block, false);
         for stmt in &block.stmts {
-            self.emit_stmt(stmt)?;
+            self.emit_stmt_in_frame(stmt)?;
         }
         if let Some(trailing) = &block.trailing {
             // Plan 217: same bare-consuming-receiver-call disarm as the
@@ -50243,7 +50236,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // structure, not side effects).
         let diverges = self.block_trailing_diverges(block);
         for stmt in &block.stmts {
-            self.emit_stmt(stmt)?;
+            self.emit_stmt_in_frame(stmt)?;
         }
         if let Some(trailing) = &block.trailing {
             // Plan 217: if/match/loop branch's trailing is often a bare
@@ -51431,7 +51424,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         if block.is_unsafe { self.unsafe_depth += 1; }
         let block_id = self.enter_defer_scope(block, false);
         for stmt in &block.stmts {
-            self.emit_stmt(stmt)?;
+            self.emit_stmt_in_frame(stmt)?;
         }
         if let Some(trailing) = &block.trailing {
             // Plan 217: same bare-consuming-receiver-call disarm as the
@@ -56588,7 +56581,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // #1397: the closure's own parameters are local in its body, whatever the module names.
         let ps: Vec<&str> = params.iter().map(|p| p.name.as_str()).collect();
         self.local_frames.push(crate::free_idents::frame_reads(&ps, |bd, fr| crate::free_idents::collect_truly_free_idents(body, bd, fr)));
-        let r = self.emit_lambda_inner(params, body, context_param_tys, return_type_ann, closure_id);
+        let r = self.emit_lambda_nested(params, body, context_param_tys, return_type_ann, closure_id);
         self.local_frames.pop();
         r
     }
