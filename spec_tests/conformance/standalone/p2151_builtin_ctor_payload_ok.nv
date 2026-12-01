@@ -30,7 +30,7 @@ fn p2151o_nested() -> Result[Option[int], str] => Ok(Some(4))
 
 fn main() {
     ro carrier = match p2151o_make() {
-        Ok(value) => if JsonValue.object(value).to_str().byte_len() > 0 { "ok" } else { "empty" }
+        Ok(value) => if JsonValue.object(value).to_str() != "" { "ok" } else { "empty" }
         Err(e) => "err ${e}"
     }
     ro mine = match p2151o_mine() { Ok(x) => x, P2151oNope => 0 }

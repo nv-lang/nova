@@ -41,7 +41,7 @@ fn p2152o_left_a(l P2152oLeft) -> int => l.a
 
 fn main() {
     ro wrapped = match p2152o_wrap(1) { Ok(_) => 1, Err(_) => 0 }
-    ro shown = match p2152o_none() { Some(s) => s, None => "none" }
+    ro shown = p2152o_none() ?? "none"
     ro b P2152oBox[int] = { v: 7 }
     println("tail=${p2152o_use(p2152o_tail())} right=${p2152o_use(p2152o_right())} lit=${P2152oSink.new().tag} arg=${p2152o_left_a({ a: 65 })} wrap=${wrapped} none=${shown} box=${b.same().v}")
 }
