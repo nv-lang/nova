@@ -79,6 +79,11 @@ change, and compatibility is not guaranteed.
 - `JsonValue` serialization: a per-character allocation and a quadratic copy
   on large payloads are gone (row 2049).
 - A cancelled write's `uv_write_t` was released while libuv still used it.
+- Five entry points of the network runtime (`accept`, `connect`, `read`, `write`,
+  `udp recv_from`) read the wait mark, the scope and the slot on a fast exit
+  before they were set; on the GitHub runners that turned into an endless
+  spin at start (row 2133). A guard now compiles the runtime with clang's
+  uninitialized warnings, which the build itself silences.
 
 ### Upgrading
 
@@ -99,9 +104,6 @@ change, and compatibility is not guaranteed.
 - A typed closure whose effect row is written empty is not checked under
   `--strict-effects`; the strict mode is bypassed with an empty row until
   0.1.11 (row 2149).
-- `spec_tests/conformance/standalone/m_net2stream_close_refcount_uaf` is
-  timed out on the GitHub runners, also alone, and passes on other hosts.
-  The thread snapshot of the timed-out run is in the registry (row 2133).
 - A direct sleep before cancel is accepted under some orders of events
   (row 2050, rows 2091, 2092); the deadline timer of a scope can be cut
   short (row 2051). The test runner keeps a negative fixture green when
