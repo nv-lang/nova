@@ -63,18 +63,18 @@ fn Emitter mut @emit_array_lit(init Node, vtype TyId) -> str {
     mut fixed = 0
     mut srcs = []str.new()
     for e in elems {
-        if e.kind_of() == NodeKind.ArraySpread {
-            ro inner = branch_children(e)[1]
-            @hoist_array_lits(inner)
-            ro src = "_novac_tmp_s${@fresh_uniq()}"
-            srcs.push(src)
-            ro st = @out.type_if_known(inner.id_of())
-            @body.append("    ${c_type(@ctx, st)} ${src} = ")
-            @emit_expr(inner)
-            @body.append(";\n")
-        } else {
+        if e.kind_of() != NodeKind.ArraySpread {
             fixed += 1
+            continue
         }
+        ro inner = branch_children(e)[1]
+        @hoist_array_lits(inner)
+        ro src = "_novac_tmp_s${@fresh_uniq()}"
+        srcs.push(src)
+        ro st = @out.type_if_known(inner.id_of())
+        @body.append("    ${c_type(@ctx, st)} ${src} = ")
+        @emit_expr(inner)
+        @body.append(";\n")
     }
     @body.append("    ${c_type(@ctx, vtype)} ${tmp} = ${vec_op_c(@ctx, vtype, EMPTY_CTOR, @out.vec_op_row(EMPTY_CTOR))}(${fixed});\n")
     mut k = 0

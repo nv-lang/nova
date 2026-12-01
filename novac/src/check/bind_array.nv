@@ -104,6 +104,7 @@ fn Checker mut @type_array_lit(init Node) -> TyId {
                 // The bracket form: typed by the position below.
             }
         }
+        // SILENT-OK: the empty literal helper returns a type or reports a refusal.
         return @type_empty_lit(kids)
     } else {
         // At least one element: its type leads.
@@ -155,7 +156,7 @@ fn Checker mut @type_array_lit(init Node) -> TyId {
         if !is_ty(elem_t) {
             elem_t = se
         } else if se != elem_t {
-            @report_first_leaf_of(kids, "outside the subset: a spread's elements are ${ty_source_name(@ctx, se)}, but the literal's elements are ${ty_source_name(@ctx, elem_t)} (D60)")
+            @report_first_leaf_of(kids, "outside the subset: a spread's elements are ${ty_source_name(@ctx, se)}, but the literal's elements are ${ty_source_name(@ctx, elem_t)} (D60, 274.5 P5)")
             return no_ty()
         } else {
             // The same element type as the literal's.
@@ -207,7 +208,7 @@ fn Checker mut @type_array_lit(init Node) -> TyId {
             // Same type as the literal's: fine.
         }
         // From the first typed element on, THAT is the expectation of the rest.
-        if is_ty(elem_t) { elem_expect = elem_t }
+        elem_expect = if is_ty(elem_t) { elem_t } else { elem_expect }
         i += 1
     }
     ro lit_t = slice_term_of(elem_t, @ctx.types, @ctx.defs, @ctx.tys)

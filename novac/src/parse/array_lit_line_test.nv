@@ -18,9 +18,8 @@ import ../tree.{Node, NodeKind, tree_reserialize}
 fn last_lit_width(n Node) -> int {
     mut w = 0 - 1
     if n.kind_of() == NodeKind.ArrayLit {
-        match n {
-            Branch { children, .. } =>
-                children.len()
+        w = match n {
+            Branch { children, .. } => children.len()
             Leaf(_) => 0
         }
     }
@@ -57,15 +56,15 @@ test "shape: a newline ends the empty array literal's statement; the next line i
     // refused the `push` as "not the literal form". Three separators are the
     // statement boundary by D49: a newline, a blank line and `;`. Each must
     // leave the literal with brackets only and the call a statement of its own.
-    // The LAST literal is the initializer; the binding's written type `[]int`
-    // is the one before it.
+    // The initializer is the only expression literal. The binding's written
+    // type `[]int` is part of the declaration, outside the expression tree.
     for sep in []str.of("\n", "\n\n", ";") {
         ro src = "fn main() {\n    mut v []int = []${sep}    v.push(7)\n    println(1)\n}\n"
         ro f = parse(lex(src))
         assert(tree_reserialize(f) == src)
         assert(last_lit_width(f) == 1)
         assert(count_kind(f, NodeKind.MethodCall) == 1)
-        assert(count_kind(f, NodeKind.ArrayLit) == 2)
+        assert(count_kind(f, NodeKind.ArrayLit) == 1)
     }
 }
 
