@@ -20,7 +20,7 @@ fn named(l Lamp) Io -> () {
 
 type Box { on bool }
 
-export fn Box consume @on_hook(h fn(Lamp) Io -> ()) -> int {
+export fn Box consume @into_on_hook(h fn(Lamp) Io -> ()) -> int {
     ro hook = fn(l Lamp) Io -> () {
         h(l)
         named(l)
@@ -32,5 +32,5 @@ export fn Box consume @on_hook(h fn(Lamp) Io -> ()) -> int {
 
 fn main() Io -> () {
     ro b = Box { on: true }
-    ro _ = b.on_hook(fn(l Lamp) Io -> () => named(l))
+    ro _ = b.into_on_hook(fn(l Lamp) Io -> () => named(l))
 }
