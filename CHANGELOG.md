@@ -84,6 +84,9 @@ change, and compatibility is not guaranteed.
   before they were set; on the GitHub runners that turned into an endless
   spin at start (row 2133). A guard now compiles the runtime with clang's
   uninitialized warnings, which the build itself silences.
+- On Windows a child process started by `Command.run` or `Command.start`
+  from a program without a console session opened a terminal window per
+  process. Both now hide the console and any GUI window (row 2157).
 
 ### Upgrading
 
@@ -113,8 +116,6 @@ change, and compatibility is not guaranteed.
   (row 2154).
 - `nova build --no-field-cache` after a build of the same sources reuses the
   cached C and the flag has no effect; set `NOVA_CACHE=0` (row 2156).
-- On Windows a background child process started from a process with a
-  console session can show a terminal window (row 2157).
 - Norms written in the specification and not implemented yet: `while x is T`
   outside the loop body, `TcpStream.connect_timeout` (D505), consume on the
   fiber boundary (D503), D500 to D502.
