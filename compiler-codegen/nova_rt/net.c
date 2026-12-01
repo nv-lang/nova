@@ -696,16 +696,25 @@ void* net_tcp_accept(void* lstv, nova_int* out_err) {
      * exit via the `out:` label. */
     _nn2_listener_acquire(lst);
 
+    /* [221.1 №2060] the deadline-interrupt count of this slot at entry: a
+     * `supervised(timeout:/deadline:)` block this op is written directly in
+     * the body of addresses its interrupt to the slot (nova_sched.h).
+     *
+     * [221.1 №2133] Taken at ENTRY, before any `goto out`: the exit lines
+     * read `scope`, `slot` and `_nv_wm` on EVERY path, and the fast-fail
+     * paths below (a handle already closing, an empty buffer) used to reach
+     * them with all three UNINITIALIZED -- the interrupt check then locked
+     * whatever the fiber's stack happened to hold at those slots (an infinite
+     * spin in `nova_sched_pre_cancel_lock` on a random address). Same order
+     * in accept / connect / read / write / recv_from. */
+    NovaFiberQueue* scope = _nova_active_scope;
+    int slot = _nova_active_slot;
+    int _nv_wm = nova_sched_wait_mark(scope, slot);
+
     int32_t s = nova_aint_load(&lst->stage);
     if (s >= NN2_CLOSING) { if (out_err) *out_err = UV_ECANCELED; result = NULL; goto out; }
 
-    NovaFiberQueue* scope = _nova_active_scope;
-    int slot = _nova_active_slot;
     if (!scope) { fprintf(stderr, "nova/net: accept outside scope\n"); abort(); }
-    /* [221.1 №2060] the deadline-interrupt count of this slot at entry: a
-     * `supervised(timeout:/deadline:)` block this op is written directly in
-     * the body of addresses its interrupt to the slot (nova_sched.h). */
-    int _nv_wm = nova_sched_wait_mark(scope, slot);
 
     NovaFiberQueue* cancel_sc = _nn2_cancel_scope(scope);
     if (nova_abool_load(&cancel_sc->cancel_requested)) {
@@ -931,16 +940,16 @@ void* net_tcp_connect(const NovaNetAddr* addr, nova_int* out_err) {
      * its fields. Released exactly once at every exit via `out:`. */
     _nn2_stream_acquire(s);
 
+    /* [221.1 №2060] The mark at entry, on every path -- see net_tcp_accept
+     * for why it precedes the first `goto out` ([221.1 №2133]). */
+    NovaFiberQueue* scope = _nova_active_scope;
+    int slot = _nova_active_slot;
+    int _nv_wm = nova_sched_wait_mark(scope, slot);
+
     int rc = uv_tcp_init(loop, &s->handle);
     if (rc != 0) { if (out_err) *out_err = rc; result = NULL; goto out; }
 
-    NovaFiberQueue* scope = _nova_active_scope;
-    int slot = _nova_active_slot;
     if (!scope) { fprintf(stderr, "nova/net: connect outside scope\n"); abort(); }
-    /* [221.1 №2060] the deadline-interrupt count of this slot at entry: a
-     * `supervised(timeout:/deadline:)` block this op is written directly in
-     * the body of addresses its interrupt to the slot (nova_sched.h). */
-    int _nv_wm = nova_sched_wait_mark(scope, slot);
 
     NovaFiberQueue* cancel_sc = _nn2_cancel_scope(scope);
     if (nova_abool_load(&cancel_sc->cancel_requested)) {
@@ -1078,17 +1087,17 @@ nova_int net_tcp_read(void* sv, uint8_t* buf, nova_int cap) {
      * exactly once at every exit via `out:`. */
     _nn2_stream_acquire(s);
 
+    /* [221.1 №2060] The mark at entry, on every path -- see net_tcp_accept
+     * for why it precedes the first `goto out` ([221.1 №2133]). */
+    NovaFiberQueue* scope = _nova_active_scope;
+    int slot = _nova_active_slot;
+    int _nv_wm = nova_sched_wait_mark(scope, slot);
+
     int32_t st = nova_aint_load(&s->stage);
     if (st >= NN2_CLOSING) { result = UV_ECANCELED; goto out; }
     if (cap <= 0) { result = 0; goto out; }
 
-    NovaFiberQueue* scope = _nova_active_scope;
-    int slot = _nova_active_slot;
     if (!scope) { fprintf(stderr, "nova/net: read outside scope\n"); abort(); }
-    /* [221.1 №2060] the deadline-interrupt count of this slot at entry: a
-     * `supervised(timeout:/deadline:)` block this op is written directly in
-     * the body of addresses its interrupt to the slot (nova_sched.h). */
-    int _nv_wm = nova_sched_wait_mark(scope, slot);
 
     NovaFiberQueue* cancel_sc = _nn2_cancel_scope(scope);
     if (nova_abool_load(&cancel_sc->cancel_requested)) { result = UV_ECANCELED; goto out; }
@@ -1200,17 +1209,17 @@ nova_int net_tcp_write(void* sv, const uint8_t* buf, nova_int len) {
      * Released exactly once at every exit via `out:`. */
     _nn2_stream_acquire(s);
 
+    /* [221.1 №2060] The mark at entry, on every path -- see net_tcp_accept
+     * for why it precedes the first `goto out` ([221.1 №2133]). */
+    NovaFiberQueue* scope = _nova_active_scope;
+    int slot = _nova_active_slot;
+    int _nv_wm = nova_sched_wait_mark(scope, slot);
+
     int32_t st = nova_aint_load(&s->stage);
     if (st >= NN2_CLOSING) { result = UV_ECANCELED; goto out; }
     if (len == 0) { result = 0; goto out; }
 
-    NovaFiberQueue* scope = _nova_active_scope;
-    int slot = _nova_active_slot;
     if (!scope) { fprintf(stderr, "nova/net: write outside scope\n"); abort(); }
-    /* [221.1 №2060] the deadline-interrupt count of this slot at entry: a
-     * `supervised(timeout:/deadline:)` block this op is written directly in
-     * the body of addresses its interrupt to the slot (nova_sched.h). */
-    int _nv_wm = nova_sched_wait_mark(scope, slot);
 
     NovaFiberQueue* cancel_sc = _nn2_cancel_scope(scope);
     if (nova_abool_load(&cancel_sc->cancel_requested)) { result = UV_ECANCELED; goto out; }
@@ -1865,17 +1874,17 @@ nova_int net_udp_recv_from(void* sockv, uint8_t* buf, nova_int cap,
      * Released exactly once at every exit via `out:`. */
     _nn2_udp_acquire(sock);
 
+    /* [221.1 №2060] The mark at entry, on every path -- see net_tcp_accept
+     * for why it precedes the first `goto out` ([221.1 №2133]). */
+    NovaFiberQueue* scope = _nova_active_scope;
+    int slot = _nova_active_slot;
+    int _nv_wm = nova_sched_wait_mark(scope, slot);
+
     int32_t s = nova_aint_load(&sock->stage);
     if (s >= NN2_CLOSING) { result = UV_ECANCELED; goto out; }
     if (cap <= 0) { result = 0; goto out; }
 
-    NovaFiberQueue* scope = _nova_active_scope;
-    int slot = _nova_active_slot;
     if (!scope) { fprintf(stderr, "nova/net: recv_from outside scope\n"); abort(); }
-    /* [221.1 №2060] the deadline-interrupt count of this slot at entry: a
-     * `supervised(timeout:/deadline:)` block this op is written directly in
-     * the body of addresses its interrupt to the slot (nova_sched.h). */
-    int _nv_wm = nova_sched_wait_mark(scope, slot);
 
     NovaFiberQueue* cancel_sc = _nn2_cancel_scope(scope);
     if (nova_abool_load(&cancel_sc->cancel_requested)) { result = UV_ECANCELED; goto out; }
