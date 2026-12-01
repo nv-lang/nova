@@ -23,15 +23,13 @@ fn main() Os Io -> () {
     mut runs = 1
     if argv.len() > 1 { runs = argv[1].to_int() ?? 1 }
     mut ok = 0
-    mut i = 0
-    while i < runs {
+    for i in 0..runs {
         with Os = real_os() {
             match Command.new("git").arg("--version").run() {
                 Ok(st) => { if st.success() { ok += 1 } else { println("run ${i}: exit code ${st.code()}") } }
                 Err(e) => println("run ${i}: ${e}")
             }
         }
-        i += 1
     }
     println("runs=${runs} ok=${ok}")
 }
