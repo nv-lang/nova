@@ -240,7 +240,14 @@ nova_int os_process_run(const uint8_t* program, nova_int program_len,
     nova_sched_register_pending(scope, slot, req, _proc_stop_cb);
 
     PROC_SPAWN_SHARED_BEGIN();
+#ifndef _WIN32
+    /* №2163: detach from the collector across the fork — see proc_spawn. */
+    int gc_detached = nova_gc_thread_detach();
+#endif
     int rc = uv_spawn(loop, &req->proc, &opts);
+#ifndef _WIN32
+    nova_gc_thread_reattach(gc_detached);
+#endif
     PROC_SPAWN_SHARED_END();
 
     /* uv_spawn (posix_spawn/fork+exec on Unix, CreateProcess on Windows) has
@@ -834,7 +841,22 @@ void* proc_spawn(const uint8_t* program, nova_int program_len,
 #endif
 
     PROC_SPAWN_SHARED_BEGIN();
+#ifndef _WIN32
+    /* №2163: glibc blocks all signals (including the GC suspend signal)
+     * across fork, and bdwgc's atfork prepare handler then waits on
+     * GC_lock, which a stop-the-world collection holds while waiting for
+     * THIS thread's ack — a deadlock the collector ends by aborting the
+     * process ("Signals delivery fails constantly"). Detach the calling
+     * thread from the collector across the spawn: it is never signaled,
+     * the collection completes without it, and the atfork handler proceeds
+     * once GC_lock is free. The window covers only uv_spawn — no GC
+     * allocation may happen inside it. */
+    int gc_detached = nova_gc_thread_detach();
+#endif
     int rc = uv_spawn(loop, &c->proc, &opts);
+#ifndef _WIN32
+    nova_gc_thread_reattach(gc_detached);
+#endif
     PROC_SPAWN_SHARED_END();
 
     free(progz); free(cwdz);
@@ -1819,11 +1841,15 @@ void* proc_pty_spawn(const uint8_t* program, nova_int program_len,
         sigdelset(&all, SIGKILL); sigdelset(&all, SIGSTOP); sigdelset(&all, SIGTRAP);
         sigdelset(&all, SIGSEGV); sigdelset(&all, SIGBUS);  sigdelset(&all, SIGILL);
         sigdelset(&all, SIGSYS);  sigdelset(&all, SIGABRT);
+        /* №2163: detach from the collector across the signal-blocked fork —
+         * see proc_spawn. */
+        int gc_detached = nova_gc_thread_detach();
         (void)pthread_sigmask(SIG_BLOCK, &all, &old);
         pid = fork();
         if (pid == 0) _pty_child_exec(slave, errpipe[1], progz, args, envp, cwdz);
         fork_errno = errno;
         (void)pthread_sigmask(SIG_SETMASK, &old, NULL);
+        nova_gc_thread_reattach(gc_detached);
     }
     (void)close(slave);
     (void)close(errpipe[1]);

@@ -73,6 +73,29 @@ void nova_gc_unregister_my_thread(void) {
     }
 }
 
+/* №2163: see alloc.h. The detach is exactly the explicit unregister above;
+ * the reattach repeats the explicit register. A failed reattach leaves the
+ * worker invisible to the collector — every later collection could free
+ * objects reachable only from its stack, so fail loudly instead. */
+int nova_gc_thread_detach(void) {
+    if (!_nova_gc_explicitly_registered) return 0;
+    GC_unregister_my_thread();
+    _nova_gc_explicitly_registered = 0;
+    return 1;
+}
+
+void nova_gc_thread_reattach(int detached) {
+    if (!detached) return;
+    struct GC_stack_base sb;
+    if (GC_get_stack_base(&sb) == GC_SUCCESS &&
+        GC_register_my_thread(&sb) == GC_SUCCESS) {
+        _nova_gc_explicitly_registered = 1;
+        return;
+    }
+    fprintf(stderr, "nova: GC re-attach failed after process spawn\n");
+    abort();
+}
+
 /* Plan 57.C.2: last GC pause длительность в наносекундах (monotonic timer
  * wraps GC_gcollect). Updated в nova_gc_collect; consumers (bench, gc.last_pause_ns)
  * читают через nova_gc_last_pause_ns(). */

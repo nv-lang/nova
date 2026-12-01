@@ -1,3 +1,4 @@
+# 2026-12-01, row 2163 blocks oracle-v0.1.10 pending attribution: blockers 117 -> 118.
 # 2026-11-29, integrator (ZCode): blockers 116 -> 117 -- new row 2093 BLOCKS TAG carina-v0.3.0:
 #   the Windows driver takes --strict-effects after build and ignores it (a silent
 #   knob; the Carina window with a second opinion of another agent family).
@@ -1723,7 +1724,7 @@ no_caveat=0
 #   load; not fixed in the 0.1.7 candidate). Adds one tag-blocker, blockers 116 -> 117; closure by measure lifts it.
 # 2026-11-25, integrator: row 2029 (a stalled op is not interrupted by the scope deadline) CLOSED by its landing -- the DNS lookup
 #   is interruptible now; the residual is filed as row 2031 (not a tag blocker). Tag blockers 117 -> 116, measured.
-blockers=117
+blockers=118
 # 2026-09-23, integrator: 92 -> 85, measured, not derived. The value sat at
 # 92 for two days although the chronicle below already records 92 -> 91:
 # the comment was written and the key was not moved, so the ratchet allowed

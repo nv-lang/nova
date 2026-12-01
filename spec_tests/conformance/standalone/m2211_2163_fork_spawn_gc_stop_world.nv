@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT fork-gc-stop-world ok
+// EXPECT_TIMEOUT_MS 60000
+//
+// Registry 221.1 №2163 — fork() from a GC-registered worker deadlocked with
+// the collector's stop-the-world. glibc blocks ALL signals (including the
+// GC suspend signal SIGPWR) across fork, and bdwgc's own atfork prepare
+// handler (fork_prepare_proc) then takes GC_lock — which the collecting
+// thread holds while it waits for THIS thread's suspend ack. Neither side
+// can move: after ~15 s of unanswered resends bdwgc aborted the whole
+// process ("Signals delivery fails constantly at GC #N", observed as a
+// silent exit of the Canopus hub ~38 min into the Oracle 0.1.10 live gate;
+// Oracle 0.1.9 carries the same latent race — attribution in the registry
+// row). The runtime now detaches the calling thread from the collector
+// across every spawn (nova_gc_thread_detach/reattach around uv_spawn/fork
+// in process.c), so a collection in flight completes without waiting for
+// the forking thread.
+//
+// The carrier stresses both POSIX spawn paths from several fibers while a
+// collector fiber forces full stop-the-world collections back to back:
+//   - Command.run()   -> os_process_run (uv_spawn)
+//   - Command.start() -> proc_spawn     (uv_spawn, the Canopus observe_git
+//     path that deadlocked)
+// A live ballast heap keeps every collection's stop-world long enough to
+// overlap the forks. Unfixed, the first overlapping collection wedges the
+// process and bdwgc aborts it (~15 s); fixed, the run prints the ok line.
+// Needs >= 2 M:N workers (any multi-core machine) — with one worker there
+// is no concurrent fork/collect pair to race. POSIX-only defect: the
+// Windows branch has no fork and nothing to stress.
+module standalone.m2211_2163_fork_spawn_gc_stop_world
+
+import std.os.{Command}
+import std.runtime.gc
+import std.time.duration
+
+#cfg(!target_os = "windows")
+fn main() Proc Io Os Time -> () {
+    mut ballast = []str.new()
+    for i in 0..200000 {
+        ballast.push("ballast-${i}")
+    }
+    ro deadline = Timestamp.now().unix_millis() + 8000
+    supervised {
+        for _ in 0..4 {
+            spawn {
+                while Timestamp.now().unix_millis() < deadline {
+                    match Command.new("true").run() {
+                        Ok(_) => {}
+                        Err(_) => { println("run failed") }
+                    }
+                }
+            }
+        }
+        for _ in 0..4 {
+            spawn {
+                while Timestamp.now().unix_millis() < deadline {
+                    match Command.new("true").start() {
+                        Err(_) => { println("start failed") }
+                        Ok(consume child) => {
+                            match child.wait() {
+                                Ok(_) => {}
+                                Err(_) => { println("wait failed") }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        spawn {
+            while Timestamp.now().unix_millis() < deadline {
+                gc.collect()
+            }
+        }
+    }
+    println("fork-gc-stop-world ok")
+}
+
+#cfg(target_os = "windows")
+fn main() Io -> () {
+    println("fork-gc-stop-world ok")
+}

@@ -112,6 +112,22 @@ int    nova_gc_register_my_thread(void);
  * nova_gc_register_my_thread returned success; otherwise a no-op. */
 void   nova_gc_unregister_my_thread(void);
 
+/* №2163: detach the calling thread from the collector across fork+exec.
+ * glibc blocks ALL signals (including the GC suspend signal) for the whole
+ * fork, and bdwgc's atfork prepare handler (fork_prepare_proc) then takes
+ * GC_lock — which a stop-the-world collection holds while waiting for THIS
+ * thread's suspend ack: a deadlock the collector resolves ~15 s later by
+ * aborting the process ("Signals delivery fails constantly"). An
+ * unregistered thread is never signaled, so the collection completes
+ * without it and the atfork handler proceeds once GC_lock is free.
+ * nova_gc_thread_detach returns non-zero iff the calling thread was
+ * explicitly registered and is now detached; pass that token to
+ * nova_gc_thread_reattach right after the spawn. Inside the detached
+ * window the thread must not touch GC-managed memory (libuv/malloc only).
+ * Under malloc: detach is a no-op returning 0, reattach a no-op. */
+int    nova_gc_thread_detach(void);
+void   nova_gc_thread_reattach(int detached);
+
 #ifdef __cplusplus
 }
 #endif
