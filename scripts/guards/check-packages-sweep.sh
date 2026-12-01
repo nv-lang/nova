@@ -100,9 +100,16 @@ for toml in "$PKGS_ROOT"/nova-*/nova.toml; do
 done
 
 echo "check-packages-sweep: проверено $checked, пропущено $skipped, отказов $failed"
-[ "$failed" -eq 0 ] || { echo "check-packages-sweep: FAIL — пакеты падают на этом тулчейне" >&2; exit 1; }
+[ "$failed" -eq 0 ] || { echo "check-packages-sweep FAIL: пакеты падают на этом тулчейне" >&2; exit 1; }
 if [ "$checked" -eq 0 ]; then
-    echo "check-packages-sweep ok (деградация): соседних пакетов под рукой нет — судить нечего; полный свип — в локальном полном гейте" >&2
+    # Registry 221.1 No.2147: two lines, two readers. The first is the
+    # machine form gate.sh reads (`ok:` -- the sweep did not fall, and on a
+    # machine without sibling packages that is all it can say); the second
+    # is for the human and names the degradation by its own word. One line
+    # with "ok (деградация)" was read by neither: the gate did not recognize
+    # an ok line and stopped at the early rubric.
+    echo "check-packages-sweep ok: свип не судился -- 0 пакетов под рукой (см. DEGRADED)"
+    echo "check-packages-sweep DEGRADED: соседних пакетов под рукой нет -- приёмка пакетов на этом тулчейне НЕ доказана; полный свип -- в локальном полном гейте" >&2
     exit 0
 fi
 echo "check-packages-sweep ok: все проверенные пакеты зелёные на этом тулчейне"

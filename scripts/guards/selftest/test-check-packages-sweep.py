@@ -55,5 +55,25 @@ class SweepVerdictTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0)
         self.assertIn("check-packages-sweep", result.stdout)
 
+    def test_absent_packages_print_the_ok_form_and_name_the_degradation(self):
+        # No.2147: gate.sh reads `ok:`; the degradation gets a line of its own.
+        result = self.run_guard("", 0, with_package=False)
+        self.assertEqual(result.returncode, 0)
+        self.assertRegex(result.stdout, r"(?m)^check-packages-sweep ok: .*\n$")
+        self.assertNotIn("(деградация)", result.stdout + result.stderr)
+        self.assertRegex(result.stderr, r"(?m)^check-packages-sweep DEGRADED: ")
+
+    def test_a_present_green_package_prints_the_ok_form(self):
+        result = self.run_guard("PASS: 1  FAIL: 0", 0)
+        self.assertEqual(result.returncode, 0)
+        self.assertRegex(result.stdout, r"(?m)^check-packages-sweep ok: .*\n$")
+        self.assertNotIn("DEGRADED", result.stdout + result.stderr)
+
+    def test_a_falling_package_prints_the_fail_form(self):
+        result = self.run_guard("PASS: 0  FAIL: 1", 1)
+        self.assertEqual(result.returncode, 1)
+        self.assertRegex(result.stderr, r"(?m)^check-packages-sweep FAIL: .*\n$")
+        self.assertNotIn("ok:", result.stdout)
+
 if __name__ == "__main__":
     unittest.main()
