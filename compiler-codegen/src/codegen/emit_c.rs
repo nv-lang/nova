@@ -33,6 +33,7 @@ mod param_convention; // #1616: a call passes arguments as the RESOLVED callee d
 mod eval_order; mod type_identity; mod spread_source; // No.1030: the identity key of a generic type in the C backend; #2148: a spread's source is evaluated once
  // #1627: the order of evaluation survives a form that writes statements, see its doc
 mod fn_value; // #1640: the result type of a function VALUE passed to a generic method, see its doc
+mod slice_recv_dispatch; // No.2165: a slice receiver re-routes to its own slice registration; the guard's rendered location, see its doc
 
 /// Plan 11 Ф.1: одна signature метода в multi-overload registry (`method_overloads`).
 ///
@@ -3493,35 +3494,6 @@ impl CEmitter {
     fn loc_for_span_raw(&self, span: crate::diag::Span) -> (String, usize) {
         let (name, line, _col) = self.loc_line_col_for_span_raw(span);
         (name, line)
-    }
-
-    /// `loc_for_span_raw` + колонка: нужна диагностикам codegen'а, которые
-    /// рендерятся в форме `file:line:col: error: …` (Diagnostic::render),
-    /// чтобы раннер мог пришпилить `nova:expect` к строке (№2165).
-    fn loc_line_col_for_span_raw(&self, span: crate::diag::Span) -> (String, usize, usize) {
-        if let Some(path) = self.peer_paths_by_id.get(&span.file_id) {
-            let mut cache = self.peer_src_cache.borrow_mut();
-            let src = cache
-                .entry(span.file_id)
-                .or_insert_with(|| std::fs::read_to_string(path).ok());
-            if let Some(src) = src.as_deref() {
-                let (line, col) = crate::diag::byte_to_line_col(src, span.start);
-                let name = path
-                    .file_name()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or(self.source_file_name.as_str());
-                return (name.to_string(), line, col);
-            }
-        }
-        // Файл неизвестен или не прочитался — прежнее поведение слово в слово.
-        // Это НЕ мёртвая ветка: одиночный `.nv` мимо folder-module-обхода и
-        // внутренние эмиттеры (`source_file_name == "<unknown>"`) карту не
-        // заполняют вовсе.
-        let (line, col) = match &self.annotation_source {
-            Some(src) => crate::diag::byte_to_line_col(src, span.start),
-            None => (0, 0),
-        };
-        (self.source_file_name.clone(), line, col)
     }
 
     /// [P67-LEGACY→honest-error] (окно p401b-p67-class, реестр 221.1 №401,
@@ -61429,33 +61401,6 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// None = «ресивер не типизирован здесь» (модульный namespace `runtime.init`,
     /// pre-pass до регистрации локала) → side-channel неприменим, БЕЗ захода в
     /// P67-LEGACY Ident-пробу. Не-Ident формы — обычный infer (как раньше).
-    /// №2165: if `obj`'s materialized C type is a slice (`Nova_Vec____<elem>*`
-    /// or `NovaArray_<elem>*`) and a slice registration `[]<elem> @<method>`
-    /// exists in `method_overloads` (keyed by the C ident, e.g.
-    /// `NovaArray_nova_str`), return the NOVA spelling of that slice type
-    /// (`[]str`). The caller re-routes the single-key name-map dispatch to
-    /// the RECEIVER's own slice type, so the outcome no longer depends on
-    /// which same-named method the CU's module order registered last.
-    /// `None` = not a slice receiver or no concrete slice registration —
-    /// legacy routing (and its foreign-layout guard) applies unchanged.
-    fn slice_method_registration_for_recv(&self, obj: &Expr, method: &str) -> Option<String> {
-        let recv_c = self.recv_c_type_materialized(obj).unwrap_or_default();
-        let stripped = recv_c.trim_end_matches('*').trim();
-        let elem_c = stripped
-            .strip_prefix("Nova_Vec____")
-            .or_else(|| Self::debt_strip_novaarray_prefix_opt(stripped))?;
-        let elem_c = elem_c.trim_end_matches('*').trim();
-        if elem_c.is_empty() {
-            return None;
-        }
-        let concrete = format!("[]{}", Self::debt_nova_type_name_from_c(elem_c));
-        let reg_key = Self::receiver_type_c_ident(&concrete);
-        if self.method_overloads.contains_key(&(reg_key, method.to_string())) {
-            return Some(concrete);
-        }
-        None
-    }
-
     fn recv_c_type_materialized(&self, obj: &Expr) -> Option<String> {
         match &obj.kind {
             // U.1.3b Gap A: explicit `self` — ресивер (C-параметр nova_self).
