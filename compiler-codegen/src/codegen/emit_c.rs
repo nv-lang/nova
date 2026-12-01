@@ -3491,29 +3491,37 @@ impl CEmitter {
     /// `source_file_name`. Две копии одного правила расходятся; здесь они
     /// разошлись бы ровно в тот день, когда одну из них поправят.
     fn loc_for_span_raw(&self, span: crate::diag::Span) -> (String, usize) {
+        let (name, line, _col) = self.loc_line_col_for_span_raw(span);
+        (name, line)
+    }
+
+    /// `loc_for_span_raw` + колонка: нужна диагностикам codegen'а, которые
+    /// рендерятся в форме `file:line:col: error: …` (Diagnostic::render),
+    /// чтобы раннер мог пришпилить `nova:expect` к строке (№2165).
+    fn loc_line_col_for_span_raw(&self, span: crate::diag::Span) -> (String, usize, usize) {
         if let Some(path) = self.peer_paths_by_id.get(&span.file_id) {
             let mut cache = self.peer_src_cache.borrow_mut();
             let src = cache
                 .entry(span.file_id)
                 .or_insert_with(|| std::fs::read_to_string(path).ok());
             if let Some(src) = src.as_deref() {
-                let line = crate::diag::byte_to_line_col(src, span.start).0;
+                let (line, col) = crate::diag::byte_to_line_col(src, span.start);
                 let name = path
                     .file_name()
                     .and_then(|s| s.to_str())
                     .unwrap_or(self.source_file_name.as_str());
-                return (name.to_string(), line);
+                return (name.to_string(), line, col);
             }
         }
         // Файл неизвестен или не прочитался — прежнее поведение слово в слово.
         // Это НЕ мёртвая ветка: одиночный `.nv` мимо folder-module-обхода и
         // внутренние эмиттеры (`source_file_name == "<unknown>"`) карту не
         // заполняют вовсе.
-        let line = match &self.annotation_source {
-            Some(src) => crate::diag::byte_to_line_col(src, span.start).0,
-            None => 0,
+        let (line, col) = match &self.annotation_source {
+            Some(src) => crate::diag::byte_to_line_col(src, span.start),
+            None => (0, 0),
         };
-        (self.source_file_name.clone(), line)
+        (self.source_file_name.clone(), line, col)
     }
 
     /// [P67-LEGACY→honest-error] (окно p401b-p67-class, реестр 221.1 №401,
@@ -47708,6 +47716,24 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 }
 
                 if let Some((type_name, is_instance)) = self.method_receivers.get(method).cloned() {
+                    // №2165: a slice receiver (`[]T`; C spelling `Nova_Vec____T` /
+                    // `NovaArray_T`) dispatches to the slice registration
+                    // (`[]T @m`), never to a same-named method that won the
+                    // single-key name map in this CU's composition (`Path @join`
+                    // hijacking `[]str @join` for a call receiver — the winner
+                    // depends on module order, so the same file compiled alone
+                    // and inside a package gave opposite outcomes). Re-route
+                    // BEFORE the foreign-layout guard below; when no slice
+                    // registration exists the legacy routing (and the guard)
+                    // stays exactly as it was.
+                    let (type_name, is_instance) = if is_instance && !type_name.starts_with("[]") {
+                        match self.slice_method_registration_for_recv(obj, method) {
+                            Some(slice_ty) => (slice_ty, true),
+                            None => (type_name, is_instance),
+                        }
+                    } else {
+                        (type_name, is_instance)
+                    };
                     // [M-codegen-cross-module-ctor-emission] fix: intercept an
                     // explicit-receiver payload-variant CALL (`Sum.Variant(x)`)
                     // before the static-method fallback mis-routes it to the
@@ -48083,8 +48109,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                     && !self.all_methods.contains(&(recv_base.clone(), method.to_string()))
                                     && self.all_method_recv_types.contains(&recv_base)
                                 {
+                                    let (loc_file, loc_line, loc_col) =
+                                        self.loc_line_col_for_span_raw(obj.span);
                                     return Err(format!(
-                                        "[E_RECV_METHOD_MISMATCH] `.{m}(...)` на ресивере \
+                                        "{loc_file}:{loc_line}:{loc_col}: error: \
+                                         [E_RECV_METHOD_MISMATCH] `.{m}(...)` на ресивере \
                                          типа `{recv}` — у `{recv}` нет метода `{m}`, а \
                                          single-key fallback резолвит имя в чужой тип \
                                          `{reg}` (last-wins) — вызов через чужой layout \
@@ -48092,6 +48121,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                          Подсказка: опечатка в имени метода, либо методу \
                                          `{recv}.{m}` нужна декларация/импорт.",
                                         m = method, recv = recv_base, reg = type_name,
+                                        loc_file = loc_file, loc_line = loc_line, loc_col = loc_col,
                                     ));
                                 }
                             }
@@ -61399,6 +61429,33 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// None = «ресивер не типизирован здесь» (модульный namespace `runtime.init`,
     /// pre-pass до регистрации локала) → side-channel неприменим, БЕЗ захода в
     /// P67-LEGACY Ident-пробу. Не-Ident формы — обычный infer (как раньше).
+    /// №2165: if `obj`'s materialized C type is a slice (`Nova_Vec____<elem>*`
+    /// or `NovaArray_<elem>*`) and a slice registration `[]<elem> @<method>`
+    /// exists in `method_overloads` (keyed by the C ident, e.g.
+    /// `NovaArray_nova_str`), return the NOVA spelling of that slice type
+    /// (`[]str`). The caller re-routes the single-key name-map dispatch to
+    /// the RECEIVER's own slice type, so the outcome no longer depends on
+    /// which same-named method the CU's module order registered last.
+    /// `None` = not a slice receiver or no concrete slice registration —
+    /// legacy routing (and its foreign-layout guard) applies unchanged.
+    fn slice_method_registration_for_recv(&self, obj: &Expr, method: &str) -> Option<String> {
+        let recv_c = self.recv_c_type_materialized(obj).unwrap_or_default();
+        let stripped = recv_c.trim_end_matches('*').trim();
+        let elem_c = stripped
+            .strip_prefix("Nova_Vec____")
+            .or_else(|| Self::debt_strip_novaarray_prefix_opt(stripped))?;
+        let elem_c = elem_c.trim_end_matches('*').trim();
+        if elem_c.is_empty() {
+            return None;
+        }
+        let concrete = format!("[]{}", Self::debt_nova_type_name_from_c(elem_c));
+        let reg_key = Self::receiver_type_c_ident(&concrete);
+        if self.method_overloads.contains_key(&(reg_key, method.to_string())) {
+            return Some(concrete);
+        }
+        None
+    }
+
     fn recv_c_type_materialized(&self, obj: &Expr) -> Option<String> {
         match &obj.kind {
             // U.1.3b Gap A: explicit `self` — ресивер (C-параметр nova_self).

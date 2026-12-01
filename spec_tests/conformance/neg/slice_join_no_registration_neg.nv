@@ -1,0 +1,18 @@
+// EXPECT_COMPILE_ERROR [E7320]
+//
+// №2165 (negative twin of slice_recv_method_lastwins/): a slice receiver
+// whose element type has NO registration for the called method is rejected
+// HONESTLY — `[E7320] no field or method` at the call site — never silently
+// re-routed to a same-named method of a foreign type (the pre-fix
+// single-key last-wins disease hijacked even this case into a
+// foreign-layout call whenever the checker stayed silent).
+module neg.slice_join_no_registration_neg
+
+import std.fs.{Path}
+
+fn make_ints() -> []int => [1, 2, 3]
+
+fn probe() -> () {
+    // nova:expect E7320 -- no []int @join anywhere in the CU: honest rejection
+    ro p = make_ints().join(",")
+}

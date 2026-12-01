@@ -1,0 +1,16 @@
+// №2165 regression probe — owner of the slice join: `[]str @join` comes from
+// std.text, and the joins below go through a CALL receiver, the shape whose
+// dispatch used to fall into codegen's single-key `method_receivers` table
+// (last-wins by method NAME across the whole CU). Whether `Path @join`
+// (registered later in this CU) hijacked the call depended on module order,
+// so the same file compiled alone and inside a package gave opposite
+// outcomes (E_RECV_METHOD_MISMATCH on a valid program).
+module slice_recv_method_lastwins.srl_text
+
+import std.text.{StringBuilder}
+
+export fn make_parts() -> []str => ["a", "b"]
+
+export fn join_via_call() -> str => make_parts().join(", ")
+
+export fn join_via_ident(parts []str) -> str => parts.join(", ")
