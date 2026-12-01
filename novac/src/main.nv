@@ -462,8 +462,11 @@ fn check_path(path str, decls []Node, interop InteropTable, mut embeds EmbedTabl
 }
 
 /// CLI entry: `novac check <file.nv>...` (batch: one process, per-file
-/// diagnostics; exit = worst of the files) or `novac emit <file.nv>` (one
-/// file: its C on stdout). Effects are handled here only. Batch check exists
+/// diagnostics; exit = worst of the files) or `novac emit <file.nv>...`
+/// (one file: its C on stdout; a LIST is the batch door — one process, each
+/// file's unit on stdout behind its `// novac:unit <path>` /
+/// `// novac:unit-end <path>` markers, exit = worst of the files). Effects
+/// are handled here only. Batch check exists
 /// for the cost of the loop (plan 274.2): the process start dominates a
 /// single check, so the fuzzer and the diff runner feed a LIST.
 /// The compiler runs in a CHILD FIBER under a supervisor, and this function
@@ -569,7 +572,7 @@ fn known_target_os(value str) -> bool =>
 fn run(a []str) -> int {
     with Fs = real_fs(), Os = real_os() {
         if a.len() < 3 || (a[1] != "check" && a[1] != "emit") {
-            println("usage: novac check <file.nv>... | novac emit [--target-os <windows|linux|macos>] <file.nv>")
+            println("usage: novac check <file.nv>... | novac emit [--target-os <windows|linux|macos>] <file.nv>...")
             return Verdict.DoorError.code()
         }
         mut files = []str.new()
@@ -592,7 +595,7 @@ fn run(a []str) -> int {
             }
         }
         if files.len() == 0 {
-            println("usage: novac check <file.nv>... | novac emit [--target-os <windows|linux|macos>] <file.nv>")
+            println("usage: novac check <file.nv>... | novac emit [--target-os <windows|linux|macos>] <file.nv>...")
             return Verdict.DoorError.code()
         }
         mut target_os = explicit_target
@@ -744,30 +747,74 @@ fn run(a []str) -> int {
         if in_program {
             // THE PROGRAM, not the file (274.11 E.10 step 2b): `nova build <entry>`
             // builds what the entry's imports reach, and so does this door.
+            if files.len() > 1 {
+                println("novac: NOVAC_SELF_PATH emits ONE program; a file list is not a batch here")
+                return Verdict.DoorError.code()
+            }
             return emit_program(path, self_paths, self_texts, decls, interop, embeds, target_os).code()
         } else {
             // One unit: the file alone, as before programs existed.
         }
-        match read(path.to_path()) {
-            Ok(bytes) => {
-                match bytes.to_str() {
-                    Ok(text) => {
-                        ro home = embed_dir_of(path)
-                        embeds.home = home
-                        embeds_of(text, path, home, embeds)
-                        return emit_one(text, path, decls, interop, embeds, target_os).code()
-                    }
-                    Err(_) => {
-                        println("novac: not UTF-8: ", path)
-                        return Verdict.DoorError.code()
+        if files.len() == 1 {
+            match read(path.to_path()) {
+                Ok(bytes) => {
+                    match bytes.to_str() {
+                        Ok(text) => {
+                            ro home = embed_dir_of(path)
+                            embeds.home = home
+                            embeds_of(text, path, home, embeds)
+                            return emit_one(text, path, decls, interop, embeds, target_os).code()
+                        }
+                        Err(_) => {
+                            println("novac: not UTF-8: ", path)
+                            return Verdict.DoorError.code()
+                        }
                     }
                 }
-            }
-            Err(_) => {
-                println("novac: cannot read ", path)
-                return Verdict.DoorError.code()
+                Err(_) => {
+                    println("novac: cannot read ", path)
+                    return Verdict.DoorError.code()
+                }
             }
         }
+        // BATCH EMIT (plan 274.2's answer to the process-start cost, applied
+        // to emit; №TBD): ONE process for the whole list -- the std interface
+        // above is parsed once per PROCESS, and a per-file process pays it
+        // every time (measured 2026-12-02: 3.2s per `novac emit` of one
+        // fixture, 338 fixtures -- check-novac-emitted-unique no longer fit
+        // its 542s step deadline on a 4-core CI VM). Each file's unit is
+        // framed by `// novac:unit <path>` / `// novac:unit-end <path>` and
+        // is byte-for-byte what `novac emit <path>` prints alone (the embed
+        // table is keyed by (dir, literal), so sharing it across the list
+        // changes no lookup -- sem/embeds.nv); the end marker is what lets a
+        // reader tell a whole unit from one truncated by a killed process.
+        // Exit = the worst file's verdict, as in batch check.
+        mut worst = Verdict.Clean
+        for f in files {
+            println(`// novac:unit ${f}`)
+            match read(f.to_path()) {
+                Ok(bytes) => {
+                    match bytes.to_str() {
+                        Ok(text) => {
+                            ro home = embed_dir_of(f)
+                            embeds.home = home
+                            embeds_of(text, f, home, embeds)
+                            worst = worse(worst, emit_one(text, f, decls, interop, embeds, target_os))
+                        }
+                        Err(_) => {
+                            println("novac: not UTF-8: ", f)
+                            worst = worse(worst, Verdict.DoorError)
+                        }
+                    }
+                }
+                Err(_) => {
+                    println("novac: cannot read ", f)
+                    worst = worse(worst, Verdict.DoorError)
+                }
+            }
+            println(`// novac:unit-end ${f}`)
+        }
+        return worst.code()
     }
     Verdict.DoorError.code()
 }

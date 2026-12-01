@@ -30,6 +30,17 @@ C11 повторный идентичный typedef разрешает. «Два
 ЧТО НЕ СУДИТСЯ: имена рантайма и оболочки (их существование судит
 mangle-fixed-point), локальные переменные, вызовы.
 
+ЭМИССИЯ — ПАЧКОЙ (2026-12-02, №TBD): `novac emit` получает СПИСОК файлов и
+печатает каждый юнит между маркерами `// novac:unit <path>` /
+`// novac:unit-end <path>` — байт-в-байт то, что напечатал бы пофайловый запуск.
+Страж делит фикстуры на min(8, ядер) пачек и платит разбор std ОДИН раз на пачку,
+а не на файл (замер 2026-12-02: 3.2с на процесс `novac emit` одной фикстуры —
+старт, разбор std, фронтенд; 338 фикстур по процессу на 4-ядерной CI-VM не
+влезали в предел шага 542с, run 46751739499 — снятый пределом шаг ничего не
+доказал, №475). Юнит без полной пары маркеров (пачку убили посреди) доигрывается
+пофайловым запуском: обрыв пачки не даёт молчаливого пропуска — та же норма,
+что NOVAC_BATCH=0 у дифф-раннера (274.2 §1б.1).
+
 ШОВ САМОТЕСТА: `$2` — директория с готовыми `.c`-юнитами; тогда novac не
 запускается вовсе. Без шва страж эмитит каждую `pos_*.nv` фикстуру и судит её
 эмиссию — то есть ровно то, что уедет в компилятор.
@@ -54,6 +65,9 @@ NAME = "check-novac-emitted-unique"
 
 RE_FN_DEF = re.compile(r"^(?:static\s+)?[A-Za-z_][A-Za-z0-9_ *]*\b(novac_[A-Za-z0-9_]+)\s*\(")
 RE_TAG = re.compile(r"\b(NOVAC_TAG_[A-Za-z0-9_]+)\b")
+
+MARK_BEGIN = "// novac:unit "
+MARK_END = "// novac:unit-end "
 
 
 def judge(unit_name, text, bad):
@@ -82,6 +96,42 @@ def judge(unit_name, text, bad):
     return total
 
 
+def emit_batch(novac, chunk):
+    """Один процесс novac на пачку файлов (batch-emit, см. шапку)."""
+    return chunk, subprocess.run([str(novac), "emit", *[str(f) for f in chunk]],
+                                 capture_output=True, text=True,
+                                 encoding="utf-8", errors="replace")
+
+
+def split_batch(chunk, out):
+    """Раскладывает stdout пачки по файлам: {str(path): юнит между маркерами}.
+
+    Юнит засчитывается только с ПОЛНОЙ парой маркеров: процесс, убитый посреди
+    юнита, оставляет обрыв без `unit-end`, и такой файл уходит в пофайловый
+    доигрыш — частично напечатанный юнит не судится никогда.
+    """
+    known = {str(f) for f in chunk}
+    texts = {}
+    cur = None
+    buf = []
+    for line in out.split("\n"):
+        if line.startswith(MARK_BEGIN) and line[len(MARK_BEGIN):] in known:
+            cur = line[len(MARK_BEGIN):]
+            buf = []
+        elif (cur is not None and line.startswith(MARK_END)
+              and line[len(MARK_END):] == cur):
+            # println(c_text) напечатал юнит с финальным `\n` — он же разделил
+            # юнит и маркер конца; возвращаем его, чтобы судимый текст был
+            # байт-в-байт stdout пофайлового запуска.
+            texts[cur] = "\n".join(buf) + ("\n" if buf else "")
+            cur = None
+            buf = []
+        elif cur is not None:
+            buf.append(line)
+    lost = [f for f in chunk if str(f) not in texts]
+    return texts, lost
+
+
 def main():
     a = sys.argv + [""] * 3
     root = pathlib.Path(a[1] if a[1] else ".").resolve()
@@ -98,24 +148,49 @@ def main():
         if not novac.is_file() or not fixtures:
             print(f"{NAME} ok: судить нечего (нет бинаря novac или фикстур)")
             return 0
-        # ПАРАЛЛЕЛЬНО ПО ЯДРАМ (2026-10-06): по одному процессу подряд на каждую
-        # фикстуру страж шёл ~298 с при пределе гейта 300 с (CI main f2b6517c7,
-        # 214 юнитов: каждый запуск заново читает std) и на следующем же коммите
-        # был убит пределом — тот же класс, что №1763. Процессы независимы;
-        # порядок результатов — порядок фикстур, поэтому вывод и вердикт прежние.
-        def emit(f):
-            return f, subprocess.run([str(novac), "emit", str(f)], capture_output=True,
-                                     text=True, encoding="utf-8", errors="replace")
+        # ПАЧКОЙ ПО ЯДРАМ (2026-12-02, №TBD; сменила «процесс на фикстуру» от
+        # 2026-10-06): по одному процессу на фикстуру страж платил разбор std
+        # 338 раз (3.2с каждый) и на 4-ядерной CI-VM не влезал в предел 542с
+        # (run 46751739499). Пачка платит разбор один раз; порядок судейства —
+        # порядок фикстур, поэтому вывод и вердикт прежние.
         workers = max(1, min(8, os.cpu_count() or 1))
+        chunks = [fixtures[i::workers] for i in range(min(workers, len(fixtures)))]
+        texts = {}
+        lost = []
         with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
-            done = list(pool.map(emit, fixtures))
-        for f, r in done:
-            if r.returncode != 0 or not r.stdout:
+            for chunk, r in pool.map(lambda c: emit_batch(novac, c), chunks):
+                t, l = split_batch(chunk, r.stdout or "")
+                texts.update(t)
+                lost.extend(l)
+        if lost:
+            # Пачка оборвалась (убита или упала посреди списка): недопечатанные
+            # файлы доигрываются пофайлово, как до 2026-12-02, — обрыв пачки
+            # не даёт молчаливого пропуска (NOVAC_BATCH=0 у дифф-раннера).
+            print(f"{NAME}: пачка оборвалась, доигрываю пофайлово: "
+                  f"{len(lost)} файлов", file=sys.stderr)
+
+            def emit_one(f):
+                return f, subprocess.run([str(novac), "emit", str(f)],
+                                         capture_output=True, text=True,
+                                         encoding="utf-8", errors="replace")
+            with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+                for f, r in pool.map(emit_one, lost):
+                    if r.returncode == 0 and r.stdout:
+                        texts[str(f)] = r.stdout
+        for f in fixtures:
+            text = texts.get(str(f))
+            if not text:
                 # Эмиссия не состоялась — это судит дифференциальный страж; здесь
                 # такой юнит просто не участвует, и молчания нет: юнит посчитан.
                 continue
+            first = text.lstrip("\n").split("\n", 1)[0]
+            if first.startswith('{"') or first.startswith("novac: "):
+                # Отказ (диагностики JSON вместо C) или дверь («novac: cannot
+                # read …»): C не напечатан — то же, что rc != 0 у пофайлового
+                # запуска до 2026-12-02.
+                continue
             units += 1
-            names += judge(f.name, r.stdout, bad)
+            names += judge(f.name, text, bad)
 
     if bad:
         print(f"{NAME}: FAIL — одно C-имя определено дважды в одном юните (274 §9.1д п.4):",
@@ -124,8 +199,10 @@ def main():
             print(b, file=sys.stderr)
         print("  Это НЕ «символа нет» (то судит mangle-fixed-point), а «символов два».",
               file=sys.stderr)
-        print("  Класс ловил clang дважды — перегрузки по типам и по режиму; путь", file=sys.stderr)
-        print("  модуля входит в идентичность декларации, и без него два модуля с", file=sys.stderr)
+        print("  Класс ловил clang дважды — перегрузки по типам и по режиму; путь",
+              file=sys.stderr)
+        print("  модуля входит в идентичность декларации, и без него два модуля с",
+              file=sys.stderr)
         print("  одноимённой функцией дают одно имя молча.", file=sys.stderr)
         return 1
 
