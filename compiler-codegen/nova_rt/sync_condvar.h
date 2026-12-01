@@ -113,6 +113,7 @@ typedef struct NovaCondvarWaiter {
     int                       slot;
     struct NovaCondvarWaiter* next;
     struct NovaCondvarWaiter* prev;
+    bool                      linked;       /* guarded by cv->mu */
     bool                      timed_out;    /* set by timer_cb before wake */
     NovaCondvarTLFHandle*     tlf_handle;   /* NULL for plain wait() waiters */
 } NovaCondvarWaiter;
@@ -144,6 +145,14 @@ static inline Nova_Condvar* Nova_Condvar_static_new(void) {
     return cv;
 }
 
+/* Caller holds cv->mu. A timer may retain its handle after the waiter exits. */
+static inline void _nova_condvar_dequeue_locked(Nova_Condvar* cv, NovaCondvarWaiter* w) {
+    if (w->prev) w->prev->next = w->next; else cv->head = w->next;
+    if (w->next) w->next->prev = w->prev; else cv->tail = w->prev;
+    w->linked = false;
+    if (w->tlf_handle) w->tlf_handle->waiter = NULL;
+}
+
 /* ── Timer callback (fires when wait_for timeout expires) ────────────── */
 
 static void _nova_condvar_tlf_timer_cb(uv_timer_t* h) {
@@ -153,12 +162,8 @@ static void _nova_condvar_tlf_timer_cb(uv_timer_t* h) {
     NovaCondvarWaiter* w = (NovaCondvarWaiter*)handle->waiter;
     if (w != NULL) {
         /* Timer won the race — dequeue waiter from cv's list. */
-        if (w->prev) w->prev->next = w->next;
-        else         cv->head = w->next;
-        if (w->next) w->next->prev = w->prev;
-        else         cv->tail = w->prev;
-        w->timed_out   = true;
-        handle->waiter = NULL;
+        _nova_condvar_dequeue_locked(cv, w);
+        w->timed_out = true;
         NovaFiberQueue* scope = w->scope;
         int slot = w->slot;
         nova_mutex_unlock(&cv->mu);
@@ -241,13 +246,7 @@ static nova_bool _nova_condvar_cancel_ready(void* ctx) {
 
 static inline void _nova_condvar_unlink_waiter(Nova_Condvar* cv, NovaCondvarWaiter* w) {
     nova_mutex_lock(&cv->mu);
-    NovaCondvarWaiter* it = cv->head;
-    while (it && it != w) it = it->next;
-    if (it) {
-        if (w->prev) w->prev->next = w->next; else cv->head = w->next;
-        if (w->next) w->next->prev = w->prev; else cv->tail = w->prev;
-        if (w->tlf_handle) w->tlf_handle->waiter = NULL;
-    }
+    if (w->linked) _nova_condvar_dequeue_locked(cv, w);
     nova_mutex_unlock(&cv->mu);
 }
 
@@ -286,6 +285,7 @@ static inline nova_unit Nova_Condvar_method_wait_Mutex(Nova_Condvar* cv,
     if (cv->tail) cv->tail->next = &w;
     else          cv->head = &w;
     cv->tail = &w;
+    w.linked = true;
 
     /* Hold cv->mu through park (lost-wakeup fix, Plan 103.4 §Ф.4):
      * Combined callback releases cv->mu AND user mutex atomically after yield.
@@ -341,6 +341,7 @@ static inline nova_unit Nova_Condvar_method_wait_ReentrantMutex(
     if (cv->tail) cv->tail->next = &w;
     else          cv->head = &w;
     cv->tail = &w;
+    w.linked = true;
 
     /* Hold cv->mu through park — combined callback releases cv->mu AND rm
      * (all lock levels). Context lives on fiber's stack, valid while suspended. */
@@ -429,13 +430,13 @@ static inline Nova_WaitResult* Nova_Condvar_method_wait_for(
     if (cv->tail) cv->tail->next = &w;
     else          cv->head = &w;
     cv->tail = &w;
+    w.linked = true;
 
     /* Arm timer (inside cv->mu — prevents race with immediate timeout). */
     int rc = uv_timer_init(nova_current_loop(), &handle->timer);
     if (rc != 0) {
         /* Timer init failed — dequeue waiter under cv->mu and return TimedOut. */
-        if (w.prev) w.prev->next = w.next; else cv->head = w.next;
-        if (w.next) w.next->prev = w.prev; else cv->tail = w.prev;
+        _nova_condvar_dequeue_locked(cv, &w);
         nova_mutex_unlock(&cv->mu);
         free(handle);
         Nova_Mutex_method_lock(m);
@@ -443,8 +444,7 @@ static inline Nova_WaitResult* Nova_Condvar_method_wait_for(
     }
     rc = nova_timer_start_rel(&handle->timer, _nova_condvar_tlf_timer_cb, delay_ms);
     if (rc != 0) {
-        if (w.prev) w.prev->next = w.next; else cv->head = w.next;
-        if (w.next) w.next->prev = w.prev; else cv->tail = w.prev;
+        _nova_condvar_dequeue_locked(cv, &w);
         nova_mutex_unlock(&cv->mu);
         uv_close((uv_handle_t*)&handle->timer, _nova_condvar_tlf_close_cb);
         Nova_Mutex_method_lock(m);
@@ -494,11 +494,7 @@ static inline nova_unit Nova_Condvar_method_notify_one(Nova_Condvar* cv) {
     NovaCondvarWaiter* w = cv->head;
     if (w != NULL) {
         /* Dequeue FIFO head (fair: oldest waiter woken first). */
-        cv->head = w->next;
-        if (cv->head) cv->head->prev = NULL;
-        else          cv->tail = NULL;
-        /* Nullify handle->waiter so timer_cb fires as no-op (Plan 103.3 pattern). */
-        if (w->tlf_handle) w->tlf_handle->waiter = NULL;
+        _nova_condvar_dequeue_locked(cv, w);
         NovaFiberQueue* scope = w->scope;
         int slot = w->slot;
         nova_mutex_unlock(&cv->mu);
@@ -513,18 +509,15 @@ static inline nova_unit Nova_Condvar_method_notify_one(Nova_Condvar* cv) {
 
 static inline nova_unit Nova_Condvar_method_notify_all(Nova_Condvar* cv) {
     nova_mutex_lock(&cv->mu);
-    /* Snapshot entire list under lock, then wake all outside lock. */
-    NovaCondvarWaiter* head = cv->head;
-    cv->head = NULL;
-    cv->tail = NULL;
-    nova_mutex_unlock(&cv->mu);
-    /* Wake all in FIFO order (head = oldest = first to wake). */
-    while (head != NULL) {
-        NovaCondvarWaiter* next = head->next;
-        if (head->tlf_handle) head->tlf_handle->waiter = NULL;
-        nova_sched_wake(head->scope, head->slot);
-        head = next;
+    /* Remove each waiter under the lock before waking it. Cancellation may
+     * independently wake a waiter, so a detached list of stack entries
+     * cannot be walked after releasing cv->mu. */
+    while (cv->head) {
+        NovaCondvarWaiter* w = cv->head;
+        _nova_condvar_dequeue_locked(cv, w);
+        nova_sched_wake(w->scope, w->slot);
     }
+    nova_mutex_unlock(&cv->mu);
     return NOVA_UNIT;
 }
 
