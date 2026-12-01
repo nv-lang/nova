@@ -1,0 +1,81 @@
+// EXPECT_STDOUT bare: s 2
+// EXPECT_STDOUT mid: i1 s i9 4
+// EXPECT_STDOUT three: s 3
+// EXPECT_STDOUT nested: s 2
+// EXPECT_STDOUT two: sa sb 4
+// EXPECT_STDOUT empty: s 0
+// EXPECT_STDOUT var: s i1 i9 4
+//
+// Registry 221.1 #2148 (K1): the source of a spread in an array literal is
+// evaluated EXACTLY ONCE, where it is written. D60 builds the literal from an
+// existing value, left to right; `...src()` is one element of the literal.
+//
+// Both array-literal lowerings pasted the C text of the source into the
+// `while` header of the copy loop (`src()->len`, `src()->data[i]`), so the C
+// re-ran the call at every read: 2n+1 times for a source of n elements. A
+// place hid it (a read has no effect); a call repeated its effects, silently.
+// Measured on the oracle before the fix (2026-12-01), the lines below came
+// out as `bare: s s s s s 2`, `mid: i1 s s s s s i9 4`, `three: s s s s s s s 3`,
+// `two: sa sa sa sa sa sb sb sb sb sb 4`; `empty: s 0` (nothing to copy),
+// `nested: s 2` (the inner literal is a temporary already) and `var: s i1 i9 4` were already
+// right and stay as controls. The values were right throughout --
+// the observable difference is exactly how many times the source ran, so the
+// fixture reads the journal, as №744 and #1627 do.
+module standalone.p2148_spread_source_once
+
+fn src() Io -> []int {
+    print("s ")
+    []int.of(1, 2)
+}
+
+fn src_tag(tag str) Io -> []int {
+    print("${tag} ")
+    []int.of(1, 2)
+}
+
+fn src3() Io -> []int {
+    print("s ")
+    []int.of(1, 2, 3)
+}
+
+fn none() Io -> []int {
+    print("s ")
+    []int.new()
+}
+
+fn item(n int) Io -> int {
+    print("i${n} ")
+    n
+}
+
+fn main() Io -> () {
+    print("bare: ")
+    ro v1 = [...src()]
+    println(v1.len())
+
+    print("mid: ")
+    ro v2 = [item(1), ...src(), item(9)]
+    println(v2.len())
+
+    print("three: ")
+    ro v3 = [...src3()]
+    println(v3.len())
+
+    print("nested: ")
+    ro a = src()
+    ro v4 = [...[...a]]
+    println(v4.len())
+
+    print("two: ")
+    ro v5 = [...src_tag("sa"), ...src_tag("sb")]
+    println(v5.len())
+
+    print("empty: ")
+    ro v6 = [...none()]
+    println(v6.len())
+
+    print("var: ")
+    ro b = src()
+    ro v7 = [item(1), ...b, item(9)]
+    println(v7.len())
+}
