@@ -3726,6 +3726,12 @@ static inline void* nova_scope_arm_early_deadline(NovaFiberQueue* q) {
     return dl;
 }
 
+/* Read before disarming: only the timer callback can have claimed it yet. */
+static inline nova_bool nova_scope_early_deadline_fired(void* handle) {
+    NovaEarlyDl* dl = (NovaEarlyDl*)handle;
+    return dl && nova_aint_load(&dl->fired) != 0;
+}
+
 /* Disarms a timer armed by nova_scope_arm_early_deadline (no-op on NULL, or
  * if the timer already fired — its own callback already closed itself).
  * Call right after the body finishes, BEFORE nova_supervised_run(_cancel):
