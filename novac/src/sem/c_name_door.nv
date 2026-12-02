@@ -55,7 +55,6 @@ module novac.sem
 import ../diag.{ice_at}
 import ../names.{raw_decl, DeclId, is_decl}
 import ../types.{TyId, is_ty, no_ty}
-import ../builtins.{TypeKind}
 
 /// WHAT a C name is asked FOR -- the role of the symbol in C. Part of the key:
 /// one declaration answers several names (a sum's struct, its tag enum, a
@@ -266,7 +265,10 @@ fn c_name_type_base(ctx Ctx, d DeclId) -> str
 fn handed_layout_module(ctx Ctx, d DeclId) -> Option[str] {
     if raw_decl(d) >= ctx.foreign_types_cnt { return None }
     ro td = ctx.types[raw_decl(d)]
-    if td.tparam_cnt > 0 || (td.kind != TypeKind.TkRecord && td.kind != TypeKind.TkSum) { return None }
+    if td.tparam_cnt > 0 { return None }
+    // Harvest also gives protocols nominal placeholders. Only a declaration
+    // with an actual field or variant range describes a concrete layout.
+    if field_range_of(td).is_none() && variant_range_of(td).is_none() { return None }
     if ctx.c_name_struct_taken(td.name) { return None }
     match handed_type_home(ctx, d, td.name) {
         Some(home) => if ctx.interop.has_module(home) { None } else { Some(home.replace(".", "_")) }
