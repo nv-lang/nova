@@ -256,7 +256,7 @@ fn empty_module() -> Module {
     Module {
         name: Vec::new(),
         imports: Vec::new(),
-        items: Vec::new(),
+        items: Default::default(),
         attrs: Vec::new(),
         doc_attrs: Vec::new(),
         span: Span::default(),

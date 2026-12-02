@@ -1422,7 +1422,7 @@ fn ensure_entry_peer_path(module: &mut nova_codegen::ast::Module, file_path: &Pa
         path: file_path.to_path_buf(),
         file_id: nova_codegen::diag::MAIN_FILE_ID,
         imports: module.imports.clone(),
-        items_here: module.items.clone(),
+        items_here: module.items.to_vec(),
         imported_item_names: std::collections::HashSet::new(),
         is_entry_module: true,
         module_name: module.name.clone(),

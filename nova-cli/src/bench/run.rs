@@ -788,7 +788,7 @@ pub fn expand_bench_sweeps(module: &mut nova_codegen::ast::Module) {
             other => new_items.push(other),
         }
     }
-    module.items = new_items;
+    module.items = new_items.into();
 }
 
 /// Deterministic content-free hash for tmp-dir naming. Не cryptographic.

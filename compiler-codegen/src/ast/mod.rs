@@ -10,6 +10,9 @@ pub mod pretty;
 
 pub use format_spec::FormatSpec;
 
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
 use crate::diag::Span;
 
 /// Корневой узел — модуль (файл).
@@ -17,7 +20,7 @@ use crate::diag::Span;
 pub struct Module {
     pub name: Vec<String>, // module a.b.c → ["a", "b", "c"]
     pub imports: Vec<Import>,
-    pub items: Vec<Item>,
+    pub items: ModuleItems,
     /// Plan 42 Sub-plan 42.A: module-level attributes (`#forbid X, Y`).
     /// `#requires` отвергнут — нарушает AI-first explicit principle.
     pub attrs: Vec<ModuleAttr>,
@@ -104,6 +107,104 @@ pub struct Module {
     /// even where the file's own module declares an `f` too. Tail field, as
     /// `prelude_missing` above explains.
     pub import_alias_refs: std::collections::HashMap<Span, ImportAliasRef>,
+}
+
+/// A module's ordered items and the lazily built first-declaration index.
+#[derive(Default)]
+pub struct ModuleItems {
+    items: Vec<Item>,
+    type_decls: OnceLock<HashMap<String, usize>>,
+}
+
+impl ModuleItems {
+    pub(crate) fn first_type_decl(&self, name: &str) -> Option<&TypeDecl> {
+        let index = self.type_decls.get_or_init(|| {
+            let mut index = HashMap::new();
+            for (position, item) in self.items.iter().enumerate() {
+                if let Item::Type(decl) = item {
+                    index.entry(decl.name.clone()).or_insert(position);
+                }
+            }
+            index
+        });
+        let Item::Type(decl) = &self.items[*index.get(name)?] else {
+            unreachable!("the type index only contains type declarations");
+        };
+        Some(decl)
+    }
+}
+
+impl From<Vec<Item>> for ModuleItems {
+    fn from(items: Vec<Item>) -> Self {
+        Self { items, type_decls: OnceLock::new() }
+    }
+}
+
+impl FromIterator<Item> for ModuleItems {
+    fn from_iter<I: IntoIterator<Item = Item>>(iter: I) -> Self {
+        Vec::from_iter(iter).into()
+    }
+}
+
+impl Clone for ModuleItems {
+    fn clone(&self) -> Self {
+        self.items.clone().into()
+    }
+}
+
+impl std::fmt::Debug for ModuleItems {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.items.fmt(f)
+    }
+}
+
+impl std::ops::Deref for ModuleItems {
+    type Target = Vec<Item>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.items
+    }
+}
+
+impl std::ops::DerefMut for ModuleItems {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        // Mutable access can change positions or rename a declaration in place.
+        self.type_decls.take();
+        &mut self.items
+    }
+}
+
+impl Extend<Item> for ModuleItems {
+    fn extend<I: IntoIterator<Item = Item>>(&mut self, iter: I) {
+        std::ops::DerefMut::deref_mut(self).extend(iter);
+    }
+}
+
+impl IntoIterator for ModuleItems {
+    type Item = Item;
+    type IntoIter = std::vec::IntoIter<Item>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.items.into_iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a ModuleItems {
+    type Item = &'a Item;
+    type IntoIter = std::slice::Iter<'a, Item>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a mut ModuleItems {
+    type Item = &'a mut Item;
+    type IntoIter = std::slice::IterMut<'a, Item>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter_mut()
+    }
 }
 
 /// Registry 221.1 #1419: the import a rewritten alias reference came from.

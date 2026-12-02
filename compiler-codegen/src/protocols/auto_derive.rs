@@ -4734,7 +4734,7 @@ mod tests {
         Module {
             name: vec![],
             imports: vec![],
-            items,
+            items: items.into(),
             attrs: vec![],
             doc_attrs: vec![],
             span: Span::dummy(),

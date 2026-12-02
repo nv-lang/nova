@@ -834,7 +834,7 @@ impl Parser {
         Ok(Module {
             name: module_name,
             imports,
-            items,
+            items: items.into(),
             attrs: all_attrs,
             doc_attrs: module_doc_attrs,
             span,
