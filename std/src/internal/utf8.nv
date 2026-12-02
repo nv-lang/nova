@@ -117,12 +117,3 @@ export unsafe fn utf8_previous_start(ptr *u8, lower int, end int) -> int
     while i > lower && utf8_is_continuation(ptr.read_at(i)) { i -= 1 }
     i
 }
-
-test "UTF-8 byte ranges permit an empty count and a short decode window" {
-    ro bytes []u8 = [0x41, 0xC2, 0xA2]
-    assert(utf8_count_starts(bytes, 3, 3) == 0)
-    assert(utf8_sequence_width(bytes, 1, 2) == 0)
-    assert(utf8_valid_prefix(bytes, 1, 0xC2, 2) == 2)
-    ro (cp, width) = utf8_decode_valid(bytes, 1, 2)
-    assert(cp == 0xFFFD && width == 1)
-}

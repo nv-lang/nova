@@ -1,0 +1,12 @@
+module std.internal.utf8_test
+
+import std.internal.utf8.{utf8_count_starts, utf8_sequence_width, utf8_valid_prefix, utf8_decode_valid}
+
+test "UTF-8 byte ranges permit an empty count and a short decode window" {
+    ro bytes []u8 = [0x41, 0xC2, 0xA2]
+    assert(utf8_count_starts(bytes, 3, 3) == 0)
+    assert(utf8_sequence_width(bytes, 1, 2) == 0)
+    assert(utf8_valid_prefix(bytes, 1, 0xC2, 2) == 2)
+    ro (cp, width) = utf8_decode_valid(bytes, 1, 2)
+    assert(cp == 0xFFFD && width == 1)
+}
