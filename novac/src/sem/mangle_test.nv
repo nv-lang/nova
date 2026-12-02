@@ -197,14 +197,13 @@ test "a HANDED row is named by ITS module, not the calling file's -- one symbol 
     assert(own.contains("novac_fn_novac_check_own"), own)
 }
 
-/// A generic RECORD head registered by hand -- the shape `harvest_types` builds
-/// for a handed-over `type Vec[T]`: a row that knows its arity, and a def that
-/// answers the name.
-fn seed_head(mut ctx Ctx, name str, arity int) -> DeclId {
+/// A handed generic head with its arity and a definition for its name.
+fn seed_head(mut ctx Ctx, name str, arity int, kind TypeKind = TypeKind.TkRecord) -> DeclId {
     ro id = DeclId(ctx.types.len())
     ctx.defs.add(name, DefTarget.DefType(id))
-    ctx.types.push(TypeDef { kind: TypeKind.TkRecord, shape: RecordShape.Record, tparam_cnt: arity,
-                             ty_id: ctx.tys.record(id), name, gate_off: 0, gate_cnt: 0,
+    ro ty_id = if kind == TypeKind.TkSum { ctx.tys.sum(id) } else { ctx.tys.record(id) }
+    ctx.types.push(TypeDef { kind, shape: RecordShape.Record, tparam_cnt: arity,
+                             ty_id, name, gate_off: 0, gate_cnt: 0,
                              copy_pinned: false,
                              must_consume: false, share: false, rows: TypeRows.NoRows })
     id
@@ -231,6 +230,16 @@ test "an INSTANCE is spelled the oracle's way -- interop named, measured off the
     assert(c_struct(ctx, of_p) == "Nova_Vec____Nova_P_p")
     ro of_of = ctx.tys.app(vec, []TyId.of(of_int))
     assert(c_struct(ctx, of_of) == "Nova_Vec____Nova_Vec____nova_int_p")
+}
+
+test "a vector of a generic sum uses the sum's applied C name" {
+    mut ctx = collect_types(empty_file())
+    ro vec = seed_head(ctx, "Vec", 1)
+    ro sum = seed_head(ctx, "Slot", 2, kind: TypeKind.TkSum)
+    ro slot = ctx.tys.app(sum, []TyId.of(ctx.prims.str_id, ctx.prims.int_id))
+    ro slots = ctx.tys.app(vec, []TyId.of(slot))
+    assert(c_type(ctx, slot) == "Nova_Slot____nova_str__nova_int*")
+    assert(c_struct(ctx, slots) == "Nova_Vec____Nova_Slot____nova_str__nova_int_p")
 }
 
 test "a literal's line continuation eats the break AND the next line's indentation (D467 section 3, registry 1324)" {

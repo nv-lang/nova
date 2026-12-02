@@ -34,7 +34,7 @@ import ../types.{TyId, no_ty, is_ty}
 /// mangle_spelling.nv: a pointer's struct with `_p`) -- the one rule both
 /// families share (`NovaOpt_Nova_Rec_p`, `..._Nova_Utf16Error_p`), built from
 /// the argument's term rather than by editing the C type it spells to.
-/// Every other generic sum still reaches the instance_body ice below by name.
+/// Other generic sums use the ordinary applied declaration spelling.
 /// WHETHER the instance travels by value or behind a pointer is the other
 /// question (`family_by_pointer`, read by `c_layout`): the struct name is the same.
 fn family_instance_name(ctx Ctx, t TyId) -> str {
@@ -297,14 +297,7 @@ fn overload_param_spelling(ctx Ctx, t TyId) -> Option[str] {
 fn instance_body(ctx Ctx, t TyId) -> str {
     ro head = decl_of_ty(ctx, t)
     match head.kind {
-        TkRecord => {}
-        // A SUM never reaches HERE any more: `c_instance_method` answers it with
-        // the family spelling above, without building a record-shaped body. The
-        // ice stays because this door is about the RECORD body specifically, and
-        // a caller that asks it for a sum is asking the wrong door.
-        TkSum => ice_at(
-            "novac/src/sem/mangle_instance.nv:305",
-            "mangle: the record-shaped instance body of a generic SUM -- ask `c_instance_method`, which spells a sum by its family")
+        TkRecord | TkSum => {}
         // A head is a declaration; these are not declarations a `[T]` can hang on.
         // TkEffect joins them: an effect head owns operations, not an instance body.
         TkPrim | TkApp | TkParam | TkInfer | TkNewtype | TkTuple | TkEffect | TkPtr | TkFn =>
@@ -315,9 +308,9 @@ fn instance_body(ctx Ctx, t TyId) -> str {
     applied_body_text(ctx, t)
 }
 
-/// The text of `<Head>____<arg>__<arg>` for an applied declaration -- a
-/// record's instance body, and a generic sum's in a STATIC symbol
-/// (`c_static_symbol`), the one place the oracle spells a sum that way.
+/// The text of `<Head>____<arg>__<arg>` for an applied declaration. The
+/// shell uses this spelling for both records and ordinary sums, including
+/// when the application is an argument of another application.
 fn applied_body_text(ctx Ctx, t TyId) -> str {
     ro head = decl_of_ty(ctx, t)
     consume s = StringBuilder.new(cap: 64)
@@ -420,16 +413,7 @@ fn static_scheme(ctx Ctx, row FnRow, args []TyId) -> str {
     ro owner_n = ctx.tys.arg_count(fd.owner)
     consume s = StringBuilder.new(cap: 64)
     s.append("Nova_")
-    if owner_n > 0 && decl_of_ty(ctx, fd.owner).kind == TypeKind.TkSum {
-        // A generic SUM's static is spelled per instance like a record's
-        // (measured: `LinkedList[int].from_array([1, 2, 3])` calls
-        // `Nova_LinkedList____nova_int_static_from_array`), not by the
-        // family spelling `c_instance_method` gives Option/Result methods.
-        // The oracle's bare `Nova_LinkedList_static_from_array` is the
-        // erased fallback it takes WITHOUT the turbofish -- and that program
-        // segfaults at run time; it is not copied.
-        s.append(applied_body_text(ctx, subst_type(ctx, fd.owner, args)))
-    } else if owner_n > 0 {
+    if owner_n > 0 {
         s.append(instance_body(ctx, subst_type(ctx, fd.owner, args)))
     } else if ctx.tys.names_a_decl(fd.owner) {
         s.append(decl_of_ty(ctx, fd.owner).name)
