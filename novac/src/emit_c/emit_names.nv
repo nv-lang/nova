@@ -6,6 +6,8 @@
 module novac.emit_c
 
 import ../tree.{Node, is_node}
+import ../types.{TyId, is_ty}
+import ../sem.{c_type}
 import ../sem.{expr_leaf_name, c_maker}
 import ../builtins.{is_bool_literal, is_true_literal, bool_c_literal}
 import ../diag.{ice_at}
@@ -29,7 +31,7 @@ fn Emitter mut @emit_name(e Node) -> () {
     }
     ro binding = @out.binding_read(e.id_of())
     if binding >= 0 {
-        @body.append(@lo.ir.binding_c_name(binding))
+        @body.append(if is_ty(@out.shared_capture_type(binding)) { "(*${capture_cell_name(binding)})" } else { @lo.ir.binding_c_name(binding) })
         return
     }
     match @out.const_of(e.id_of()) {
@@ -59,4 +61,15 @@ fn Emitter mut @emit_name(e Node) -> () {
             }
         }
     }
+}
+
+
+/// The C handle is unique by binding identity even when source names shadow.
+fn capture_cell_name(binding int) -> str => "_novac_cell_${binding}"
+
+fn Emitter mut @emit_capture_cell(binding int, ty TyId, initial str) -> () {
+    ro name = capture_cell_name(binding)
+    ro ct = c_type(@ctx, ty)
+    @body.append("    ${ct}* ${name} = (${ct}*)nova_alloc(sizeof(${ct}));\n")
+    @body.append("    *${name} = ${initial};\n")
 }

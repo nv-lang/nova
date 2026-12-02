@@ -420,7 +420,10 @@ fn Emitter @capture_source(c CaptureRow) -> str {
         if @out.capture_binding(oc) == binding { return "_novac_cap->${c_ident(oc.name)}" }
     }
     ro name = @lo.ir.binding_c_name(binding)
-    if c.by_ref { return "&${name}" }
+    if c.by_ref {
+        if is_ty(@out.shared_capture_type(binding)) { return capture_cell_name(binding) }
+        return "&${name}"
+    }
     name
 }
 

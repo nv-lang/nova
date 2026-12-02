@@ -6,6 +6,7 @@
 module novac.sem
 
 import ../tree.{NodeId, raw_node, is_node}
+import ../types.{no_ty}
 
 /// Metadata of one source binding, indexed by its stable identity in the channel.
 export type BindingDef value {
@@ -53,6 +54,7 @@ export fn CheckOut mut @record_binding(owner NodeId, site NodeId, scope NodeId, 
     }
     if identity < 0 {
         identity = @binding_defs.len()
+        @shared_capture_types.push(no_ty())
         @binding_defs.push(BindingDef { owner, site, scope, name, source_name_id })
         @binding_next.push(first)
         mut binding_site = @binding_sites[bucket]

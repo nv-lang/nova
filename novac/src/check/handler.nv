@@ -291,7 +291,7 @@ fn Checker mut @type_handler_op_in_scope(op Node, eff_name str, schema EffectDef
             }
             return
         }
-        @bind_source(c.id_of(), pname, @ctx.effects.op_params[sig.param_off + pcnt], param_mode_at(pk))
+        @bind_capture_param(c.id_of(), pname, @ctx.effects.op_params[sig.param_off + pcnt], param_mode_at(pk))
         pcnt += 1
     }
     if pcnt < sig.param_cnt {
@@ -535,4 +535,29 @@ fn Checker mut @type_with_handler_lambda_in_scope(lit Node, eff_name str, applie
             // SILENT-OK: the with-arm already refused the unknown name.
         }
     }
+}
+
+
+/// Mark escaping captures at their source binding, shared by every
+/// read, write and capture of that binding. Caller storage needs a separate
+/// lifetime contract before its address can escape.
+fn Checker mut @record_escaping_handler(e Node) -> bool {
+    ro captures = @chan.captures_of(e.id_of())
+    for c in captures {
+        if c.by_ref {
+            ro binding = @chan.capture_binding(c)
+            for borrowed in @chan.borrowed_params {
+                if borrowed == binding {
+                    @report_first_leaf_of([]Node.of(e), "outside the subset: an escaping handler cannot capture a caller-owned mutable value parameter (D326, D431)")
+                    return false
+                }
+            }
+        }
+    }
+    for c in captures {
+        if c.by_ref {
+            @chan.shared_capture_types[@chan.capture_binding(c)] = c.type_id
+        }
+    }
+    true
 }

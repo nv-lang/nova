@@ -631,7 +631,7 @@ fn concurrent_mut_capture_msg(name str) -> str =>
 
 /// A literal outside a supported value position. Held and returned
 /// literals that capture a mutable binding require a shared heap cell.
-const HANDLER_LIT_POSITION_MSG = "outside the subset: a handler literal is compiled only as a `with` handler, a local initializer or a direct function result. A held or returned handler with mutable captures requires a shared heap binding (D431, D474)"
+const HANDLER_LIT_POSITION_MSG = "outside the subset: a handler literal is compiled only as a `with` handler, a local initializer or a direct function result (D474)"
 
 /// A closure-light literal (D22) outside a context that gives it a signature
 /// (the supervised-value wave): `@type_closure_lit` types it only where the

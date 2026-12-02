@@ -203,6 +203,10 @@ fn Emitter mut @print_body(f Fn) -> () {
     ro parameters = @lo.ir.source_parameters
     @lo.ir.source_bindings = f.source_bindings
     @lo.ir.source_parameters = f.source_parameters
+    for p in f.source_parameters {
+        ro ty = @out.shared_capture_type(p.identity)
+        if is_ty(ty) { @emit_capture_cell(p.identity, ty, p.c_name) }
+    }
     // MARKING BLOCKS AS PRINTED removes TWO invariants of this section at once -- `every
     // block exactly once` and `the walk terminates` -- which is why it stands here rather
     // than being left for later. The technique is this compiler's own, from `mono/mono.nv`:

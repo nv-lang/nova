@@ -274,6 +274,8 @@ export type CheckOut {
     binding_defs []BindingDef /// source binding metadata, indexed by stable binding identity
     binding_aliases []BindingAlias /// (function owner, scope row) -> stable binding identity
     binding_at []int /// read NodeId -> binding identity, -1 when no source binding is read
+    shared_capture_types []TyId /// binding identity -> type of its D431 heap cell, or no_ty()
+    borrowed_params []int /// mutable formals whose storage belongs to the caller
     capture_binding_ids []int /// capture row -> binding identity, parallel to captures
     binding_name_texts []str /// canonical spelling text indexed by source-name identity
     binding_names NameTable /// source spelling -> canonical source-name identity (NsLocals)
@@ -343,7 +345,7 @@ export fn CheckOut.new(node_count int) -> CheckOut {
                contract_notes: []ContractNote.new(), mv_order: []int.new(),
                captures: []CaptureRow.new(), cap_at, coerce_at, cleanups: []CleanupRow.new(), cleanup_at, gone_at,
                binding_defs: []BindingDef.new(), binding_aliases: []BindingAlias.new(), binding_at,
-               capture_binding_ids: []int.new(),
+               capture_binding_ids: []int.new(), shared_capture_types: []TyId.new(), borrowed_params: []int.new(),
                binding_names: NameTable.new(NamespaceId.NsLocals), binding_name_cnt: 0,
                binding_name_texts: []str.new(),
                binding_site_index, binding_sites: []BindingSite.new(),
@@ -530,6 +532,9 @@ export fn CheckOut @coercion_at(id NodeId) -> FnRow {
     if !is_node(id) || raw_node(id) >= @coerce_at.len() { return no_row() }
     FnRow(@coerce_at[raw_node(id)])
 }
+
+/// The type stored in a D431 cell for this source binding, if it needs one.
+export fn CheckOut @shared_capture_type(binding int) -> TyId => @shared_capture_types[binding]
 
 /// The captures of one handler literal, in the order their first reads were met.
 export fn CheckOut @captures_of(lit NodeId) -> []CaptureRow {

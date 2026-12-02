@@ -1,0 +1,77 @@
+// D431: sibling handler values and the factory share each mutable binding.
+// EXPECT_STDOUT 21
+// EXPECT_STDOUT 21
+// EXPECT_STDOUT 71
+// EXPECT_STDOUT 71
+// EXPECT_STDOUT 21
+// EXPECT_STDOUT 23
+// EXPECT_STDOUT 24
+// EXPECT_STDOUT 24
+// EXPECT_STDOUT 41
+// EXPECT_STDOUT 41
+// EXPECT_STDOUT 71
+// EXPECT_STDOUT 71
+// EXPECT_STDOUT 41
+// EXPECT_STDOUT 43
+// EXPECT_STDOUT 44
+// EXPECT_STDOUT 44
+// EXPECT_STDOUT 26
+// EXPECT_STDOUT 46
+// EXPECT_STDOUT 28
+
+fn counter(start u64) Io -> Effect[Random] {
+    mut value = start
+    ro first = effect Random {
+        u64() -> u64 {
+            value += 1
+            value
+        }
+    }
+    ro second = effect Random {
+        u64() -> u64 {
+            value += 2
+            value
+        }
+    }
+    value += 10
+    with Random = first {
+        println(Random.u64())
+    }
+    println(value)
+    if true {
+        mut value u64 = 70
+        ro shadow = effect Random {
+            u64() -> u64 {
+                value += 1
+                value
+            }
+        }
+        with Random = shadow {
+            println(Random.u64())
+        }
+        println(value)
+    }
+    println(value)
+    with Random = second {
+        println(Random.u64())
+    }
+    with Random = first {
+        println(Random.u64())
+    }
+    println(value)
+    return second
+}
+
+fn main() Io -> () {
+    ro a = counter(10)
+    ro b = counter(30)
+    with Random = a {
+        println(Random.u64())
+    }
+    with Random = b {
+        println(Random.u64())
+    }
+    with Random = a {
+        println(Random.u64())
+    }
+}

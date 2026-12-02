@@ -7,7 +7,8 @@ module novac.check
 
 import ../tree.{Node, NodeKind, NodeId}
 import ../types.{TyId}
-import ../sem.{ParamMode, branch_children}
+import ../sem.{ParamMode, branch_children, carrier_of}
+import ../builtins.{TypeKind}
 
 /// The body's lexical scope, or the node itself when it has no body child.
 fn binding_scope_of(n Node) -> NodeId {
@@ -24,4 +25,16 @@ fn Checker mut @bind_source(site NodeId, name str, ty TyId, mode ParamMode) -> (
     ro row = @scope.row_count()
     @scope.bind(name, ty, mode)
     ro _ = @chan.record_binding(@scope.owner, site, @scope.lexical, row, name)
+}
+
+/// D326 mutable value formals borrow the caller's place. A heap formal owns
+/// its local handle slot even though it points to the caller's object.
+fn Checker mut @bind_capture_param(site NodeId, name str, ty TyId, mode ParamMode) -> () {
+    ro row = @scope.row_count()
+    @scope.bind(name, ty, mode)
+    ro binding = @chan.record_binding(@scope.owner, site, @scope.lexical, row, name)
+    if mode != ParamMode.ModeMut { return }
+    ro carrier = carrier_of(@ctx, ty)
+    if @is_heap_type(carrier) || @ctx.tys.kind_of(carrier) == TypeKind.TkFn { return }
+    @chan.borrowed_params.push(binding)
 }

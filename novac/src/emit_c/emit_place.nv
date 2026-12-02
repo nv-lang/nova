@@ -31,7 +31,7 @@ import ../sem.{branch_children, is_expr_kind, carrier_of, slice_shape_of}
 import ../sem.{FnRow, raw_row, c_callable, coerce_shell_symbol, c_shell_method, row_recv_by_pointer}
 import ../sem.{is_shell_outcome}
 import ../types.{TyId, is_ty}
-import ../lower.{Local, LocalDecl, AssignStmt, StoreStmt, Rvalue, Operand, OutputStmt, no_local}
+import ../lower.{Local, LocalDecl, AssignStmt, StoreStmt, Rvalue, Operand, OutputStmt, raw_local, no_local}
 import ../builtins.{VEC_INDEX_METHOD, VEC_INDEX_SET_OP, VEC_LEN_METHOD, NEXT_METHOD, bool_c_literal}
 
 
@@ -151,6 +151,23 @@ fn Emitter @expr_of(rv Rvalue) -> Node {
 /// ABI, INTEROP named in emit_option.nv. The line itself is spelled by the
 /// local's role (`emit_assign_head`).
 fn Emitter mut @emit_assign(a AssignStmt) -> () {
+    @emit_assign_value(a)
+    ro d = @lo.ir.decl_of(a.dest)
+    if d.decl_at != DeclAt.FirstAssign { return }
+    match d.kind {
+        Binding => {
+            for b in @lo.ir.source_bindings {
+                if raw_local(b.local) == raw_local(a.dest) && is_ty(@out.shared_capture_type(b.identity)) {
+                    @emit_capture_cell(b.identity, d.ty, d.name)
+                    return
+                }
+            }
+        }
+        Return | Temp => {}
+    }
+}
+
+fn Emitter mut @emit_assign_value(a AssignStmt) -> () {
     ro d = @lo.ir.decl_of(a.dest)
     match a.src {
         Expr(e) => {

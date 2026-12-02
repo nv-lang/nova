@@ -88,12 +88,7 @@ fn Checker mut @type_tail_value(e Node) -> () {
         ro before = @out.len()
         @type_handler_lit(e)
         if @out.len() > before { return }
-        for capture in @chan.captures_of(e.id_of()) {
-            if capture.by_ref {
-                @report_first_leaf_of([]Node.of(e), "outside the subset: returning a handler with a mutable capture requires a shared heap binding (D431)")
-                return
-            }
-        }
+        ro _ = @record_escaping_handler(e)
         return
     }
     if is_ty(@ret_expect) {

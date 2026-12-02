@@ -310,7 +310,7 @@ fn Checker mut @type_fn(f Node) -> () {
         if rfd.has_recv && rfd.param_cnt > 0 {
             // CONCRETE under an instance's substitution: `Vec[T]` is `Vec[Pt]`
             // in the instance of a handed `Vec[T] @len` (E.10 step 4c).
-            @bind_source(f.id_of(), RECV_BINDING, @concrete(@ctx.fns.params[rfd.param_off].type_id),
+            @bind_capture_param(f.id_of(), RECV_BINDING, @concrete(@ctx.fns.params[rfd.param_off].type_id),
                         @ctx.fns.params[rfd.param_off].mode)
         } else {
             // A free function: no receiver to bind.
