@@ -318,6 +318,13 @@ export fn Url @to_str() -> str {
 /// ```
 #stable(since = "0.1")
 export fn Url.encode_query(s str) -> str {
+    for c in s.chars() {
+        if !is_unreserved(c) { return encode_query_changed(s) }
+    }
+    s
+}
+
+fn encode_query_changed(s str) -> str {
     consume buf = StringBuilder.new(cap: s.byte_len() * 2)    // worst case
     for c in s.chars() {
         if is_unreserved(c) {
@@ -358,6 +365,13 @@ export fn Url.encode_query(s str) -> str {
 /// Percent-decode query string. `Err(InvalidPercentEncoding)` if `%XX` is malformed.
 #stable(since = "0.1")
 export fn Url.decode_query(s str) -> Result[str, ParseUrlError] {
+    for c in s.chars() {
+        if c == '%' || c == '+' { return decode_query_changed(s) }
+    }
+    Ok(s)
+}
+
+fn decode_query_changed(s str) -> Result[str, ParseUrlError] {
     mut buf = WriteBuffer.new(cap: s.byte_len())
     // Литеральные (не `%XX`) символы проходят через as-is (`write_char(c)`) —
     // могут быть произвольным Unicode, поэтому нужны реальные char-значения,

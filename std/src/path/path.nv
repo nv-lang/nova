@@ -43,24 +43,23 @@ module path.path
 /// ```
 #stable(since = "0.1")
 export fn Path.join(...parts []str) -> str {
-    consume buf = StringBuilder.new()
-    mut first = true
+    consume buf = StringBuilder.new(cap: 0)
+    mut first = ""
     for part in parts {
         if part == "" { continue }
-        // Между непустыми частями всегда вставляем "/"; для не-первой части,
-        // которая сама начинается с "/", strip лидирующий — иначе вышло бы "//".
-        // (Случай "/usr/" + "..." с trailing "/" не возникает в join'е — каждая
-        // часть передаётся отдельной строкой без своего trailing slash.)
-        if !first { buf.append('/') }
-        ro cleaned = if !first && part.starts_with("/") {
-            part[1..]
+        if first == "" {
+            first = part
         } else {
-            part
+            ro cleaned = if part.starts_with("/") { part[1..] } else { part }
+            if buf.is_empty() {
+                buf.cap((first.byte_len() + 1 + cleaned.byte_len()).max(16))
+                buf.append(first)
+            }
+            buf.append('/').append(cleaned)
         }
-        buf.append(cleaned)
-        first = false
     }
-    buf
+    ro result = buf.into_str()
+    if result.is_empty() { first } else { result }
 }
 
 /// The parent directory component. `None` if the path has no parent (`""`, `"/"`, bare basename).
@@ -184,6 +183,7 @@ export fn Path.normalize(p str) -> str {
             stack.push(part)
         }
     }
+    if normalized_path_matches(p, stack, absolute) { return p }
     consume buf = StringBuilder.new()
     if absolute { buf.append('/') }
     mut first = true
@@ -194,6 +194,22 @@ export fn Path.normalize(p str) -> str {
     }
     ro result = buf.into_str()
     if result == "" { "." } else { result }
+}
+
+// Compare the serialized components without materializing the result.
+fn normalized_path_matches(p str, components []str, absolute bool) -> bool {
+    if components.len() == 0 { return p == (if absolute { "/" } else { "." }) }
+    mut rest = if absolute { p[1..] } else { p }
+    for i in 0..components.len() {
+        if i > 0 {
+            if !rest.starts_with("/") { return false }
+            rest = rest[1..]
+        }
+        ro part = components[i]
+        if !rest.starts_with(part) { return false }
+        rest = rest[part.byte_len()..]
+    }
+    rest.is_empty()
 }
 
 // Helpers

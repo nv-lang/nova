@@ -38,6 +38,7 @@ module text.markdown_minimal
 /// ```
 #stable(since = "0.1")
 export fn Markdown.to_html(md str) -> str {
+    if md.is_empty() { return md }
     consume buf = StringBuilder.new(cap: md.byte_len() * 2)
     ro lines = md.split("\n").collect()
     mut i = 0
@@ -149,10 +150,11 @@ fn flush_paragraph(mut buf StringBuilder, consume paragraph StringBuilder) -> ()
 // [M-d73-d77-retraction-migration] обход: push-loop вместо .collect()
 // Далее — O(1) `Vec[char] @get(i)`.
 fn render_inline(s str) -> str {
-    consume buf = StringBuilder.new(cap: s.byte_len())
+    consume buf = StringBuilder.new(cap: 0)
     ro sc = to_chars(s)
     ro n = sc.len()
     mut i = 0
+    mut literal_prefix = 0
     while i < n {
         ro c = sc[i]
 
@@ -162,6 +164,7 @@ fn render_inline(s str) -> str {
             mut end = start
             while end < n && sc.get(end) != Some('`') { end += 1 }
             if end < n {
+                start_inline_output(buf, s, literal_prefix)
                 buf.append("<code>")
                 buf.append(escape_html(s[start..end]))
                 buf.append("</code>")
@@ -179,6 +182,7 @@ fn render_inline(s str) -> str {
                 end += 1
             }
             if end + 1 < n {
+                start_inline_output(buf, s, literal_prefix)
                 buf.append("<strong>")
                 buf.append(escape_html(s[start..end]))
                 buf.append("</strong>")
@@ -193,6 +197,7 @@ fn render_inline(s str) -> str {
             mut end = start
             while end < n && sc.get(end) != Some('*') { end += 1 }
             if end < n {
+                start_inline_output(buf, s, literal_prefix)
                 buf.append("<em>")
                 buf.append(escape_html(s[start..end]))
                 buf.append("</em>")
@@ -212,6 +217,7 @@ fn render_inline(s str) -> str {
                             Some(close_paren) => {
                                 ro text = s[i + 1..close_bracket]
                                 ro url = s[close_bracket + 2..close_paren]
+                                start_inline_output(buf, s, literal_prefix)
                                 buf.append("<a href=\"")
                                 buf.append(escape_html(url))
                                 buf.append("\">")
@@ -228,19 +234,27 @@ fn render_inline(s str) -> str {
             }
         }
 
-        // Литерал — экранируем HTML-спецсимволы (пропущенное экранирование
-        // здесь — pre-existing content-баг: escape_html() вызывался только
-        // для code/link сегментов, обычный текст проходил raw).
-        match c {
-            '<' => buf.append("&lt;")
-            '>' => buf.append("&gt;")
-            '&' => buf.append("&amp;")
-            '"' => buf.append("&quot;")
-            _   => buf.append(c)
+        match html_entity(c) {
+            Some(entity) => {
+                start_inline_output(buf, s, literal_prefix)
+                buf.append(entity)
+            }
+            None => {
+                if buf.is_empty() {
+                    literal_prefix += c.len_utf8()
+                } else {
+                    buf.append(c)
+                }
+            }
         }
         i += 1
     }
-    buf
+    ro result = buf.into_str()
+    if result.is_empty() { s } else { result }
+}
+
+fn start_inline_output(mut buf StringBuilder, s str, prefix int) {
+    if buf.is_empty() { buf.cap(s.byte_len()).append(s[..prefix]) }
 }
 
 // Push-loop materialisation of `s.chars()` — see `render_inline` doc.
@@ -259,18 +273,36 @@ fn find_in(sc []char, target char, start int) -> Option[int] {
     None
 }
 
+fn html_entity(c char) -> Option[str] {
+    match c {
+        '<' => Some("&lt;")
+        '>' => Some("&gt;")
+        '&' => Some("&amp;")
+        '"' => Some("&quot;")
+        _   => None
+    }
+}
+
 fn escape_html(s str) -> str {
-    consume buf = StringBuilder.new(cap: s.byte_len())
+    consume buf = StringBuilder.new(cap: 0)
+    mut prefix = 0
     for c in s.chars() {
-        match c {
-            '<' => buf.append("&lt;")
-            '>' => buf.append("&gt;")
-            '&' => buf.append("&amp;")
-            '"' => buf.append("&quot;")
-            _   => buf.append(c)
+        match html_entity(c) {
+            Some(entity) => {
+                start_inline_output(buf, s, prefix)
+                buf.append(entity)
+            }
+            None => {
+                if buf.is_empty() {
+                    prefix += c.len_utf8()
+                } else {
+                    buf.append(c)
+                }
+            }
         }
     }
-    buf
+    ro result = buf.into_str()
+    if result.is_empty() { s } else { result }
 }
 
 // Тесты — см. peer-файл markdown_minimal_test.nv (module text.markdown_minimal_test).

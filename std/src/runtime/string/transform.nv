@@ -82,47 +82,34 @@ export fn str @strip_suffix(suffix str) -> Option[str] {
     }
 }
 
-// ASCII lowercase копия. Bulk-copy then in-place patch: one alloc + memcpy,
-// then patch only the A-Z bytes. ASCII ops preserve UTF-8 validity.
-export fn str @to_ascii_lower() -> str {
-    ro (bytes, n) = (@bytes(), @byte_len())
-    mut out []u8 = []u8.new(cap: n)
-    out.append(bytes)
-    for i in 0..n {
-        ro b = out[i] as int
-        if b >= 65 && b <= 90 { out[i] = (b + 32) as u8 }
+// Copy and patch only after locating the first byte that changes.
+fn ascii_map(s str, low int, high int, delta int) -> str {
+    ro ptr = s.ptr()
+    ro n = s.byte_len()
+    mut first = 0
+    while first < n {
+        ro b = unsafe { ptr.read_at(first) } as int
+        if b >= low && b <= high { break }
+        first += 1
     }
-    // Zero-copy кража буфера: `out` валиден по построению — `alloc_copy` платил
-    // ВТОРУЮ полную копию; `into_str_unchecked` забирает буфер как есть (cap-хвост
-    // висит на той же GC-аллокации — как у SB @into_str).
+    if first == n { return s }
+    mut out []u8 = []u8.new(cap: n)
+    out.append(s.bytes())
+    for i in first..n {
+        ro b = out[i] as int
+        if b >= low && b <= high { out[i] = (b + delta) as u8 }
+    }
     unsafe { out.into_str_unchecked() }
 }
 
-// ASCII uppercase копия. Bulk-copy then in-place patch: one alloc + memcpy,
-// then patch only the a-z bytes. ASCII ops preserve UTF-8 validity.
-export fn str @to_ascii_upper() -> str {
-    ro (bytes, n) = (@bytes(), @byte_len())
-    mut out []u8 = []u8.new(cap: n)
-    out.append(bytes)
-    for i in 0..n {
-        ro b = out[i] as int
-        if b >= 97 && b <= 122 { out[i] = (b - 32) as u8 }
-    }
-    // Zero-copy кража буфера: `out` валиден по построению — `alloc_copy` платил
-    // ВТОРУЮ полную копию; `into_str_unchecked` забирает буфер как есть (cap-хвост
-    // висит на той же GC-аллокации — как у SB @into_str).
-    unsafe { out.into_str_unchecked() }
-}
+export fn str @to_ascii_lower() -> str => ascii_map(@, 'A' as int, 'Z' as int, 32)
 
-// Конкатенация двух строк (создаёт новую). O(a+b).
-// Nova-body: alloc `[]u8` размера `@byte_len() + other.len()`, копирует байты
-// обоих операндов через @bytes() (zero-copy view), затем
-// `str.from_bytes_unchecked`. Метод вызываем напрямую (`s.concat(t)`) и из
-// вызывающих в std. (Здесь стояло «и из `@plus` body. Оператор `+` лоуэрится
-// отдельно, напрямую в C» — обе половины описывали снятый мир: `@plus` у `str`
-// удалён 2026-09-07, а сам оператор ретрактирован 2026-07-21, реестр №1010.)
-// `nova_str_concat` (один memcpy-проход + один alloc) — оптимальнее push-loop.
+export fn str @to_ascii_upper() -> str => ascii_map(@, 'a' as int, 'z' as int, -32)
+
+// Concatenate two UTF-8 strings, reusing the nonempty operand when possible.
 export fn str @concat(other str) -> str {
+    if other.is_empty() { return @ }
+    if @is_empty() { return other }
     ro a = @bytes()
     ro b = other.bytes()
     // One alloc (cap a+b) + two bulk Vec.@append (RawMem.copy memmove) +
@@ -188,6 +175,7 @@ export fn str @pad_center(width int, fill char) -> str {
 export fn str @repeat(n int) -> str
     requires n >= 0
 {
+    if n == 1 || @is_empty() { return @ }
     if n <= 0 { return "" }
     StringBuilder.new(cap: @byte_len() * n).append_repeat(@, n).into_str()
 }
@@ -196,11 +184,15 @@ export fn str @repeat(n int) -> str
 // O(n) via StringBuilder: single scan with find, no concat-loop allocs.
 export fn str @replace(from str, to str) -> str {
     ro fn_len = from.byte_len()
-    if fn_len == 0 { return @ }
+    if fn_len == 0 || from == to { return @ }
+    ro first = match @find(from) {
+        Some(k) => k
+        None => return @
+    }
     ro to_len = to.byte_len()
     ro estimated = @byte_len() + (to_len - fn_len).max(0)
-    consume sb = StringBuilder.new(cap: estimated)
-    mut rest = @
+    consume sb = StringBuilder.new(cap: estimated).append(@[..first]).append(to)
+    mut rest = @[first + fn_len..]
     while true {
         match rest.find(from) {
             Some(k) => {
@@ -220,10 +212,14 @@ export fn str @replacen(from str, to str, n int) -> str
     requires n >= 0
 {
     ro fn_len = from.byte_len()
-    if n <= 0 || fn_len == 0 { return @ }
-    consume sb = StringBuilder.new(cap: @byte_len())
-    mut rest = @
-    mut count = 0
+    if n <= 0 || fn_len == 0 || from == to { return @ }
+    ro first = match @find(from) {
+        Some(k) => k
+        None => return @
+    }
+    consume sb = StringBuilder.new(cap: @byte_len()).append(@[..first]).append(to)
+    mut rest = @[first + fn_len..]
+    mut count = 1
     while count < n {
         match rest.find(from) {
             Some(k) => {
