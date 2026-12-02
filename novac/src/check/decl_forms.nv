@@ -16,9 +16,10 @@
 module novac.check
 
 import ../tree.{Node, NodeKind}
+import ../lex.{TokenKind}
 import ../builtins.{COERCE_ATTR, REALTIME_ATTR}
 import ../builtins.{IMPL_ATTR, DISPLAY_PROTO, EQUAL_PROTO, SERIALIZE_PROTO}
-import ../sem.{branch_children, attr_kids_name, attr_args_among, attr_has_args, leaf_text, cfg_attr_state, decl_fn_row}
+import ../sem.{branch_children, attr_kids_name, attr_args_among, attr_has_args, leaf_text, leaf_kind, cfg_attr_state, decl_fn_row}
 import ../sem.{FnRow, no_row, raw_row, decl_of_ty, c_name_of_program_type, RecordShape}
 import ../sem.{DeclShape, shape_of_decl, shape_of_record_decl, effect_marker_of}
 import ../sem.{generics_have_consume, generics_have_protocol_bound}
@@ -64,6 +65,68 @@ fn Checker mut @walk_import(children []Node) -> () {
             // The import's own tokens. This arm does not judge
             // the form, and saying so is the whole point above.
         }
+    }
+}
+
+/// D105's stable tier is metadata for documentation tooling. The lexer keeps
+/// newlines in trivia, while the named argument in this form is single-line.
+fn stable_metadata(kids []Node) -> bool {
+    if kids.len() != 2 && kids.len() != 7 { return false }
+    if leaf_text(kids[1]) != "stable" { return false }
+    for i in 1..kids.len() {
+        if Leaf(t) = kids[i] {
+            if t.leading.contains("\n") { return false }
+        }
+    }
+    if kids.len() == 2 { return true }
+    leaf_kind(kids[2]) == TokenKind.LParen && leaf_text(kids[3]) == "since" &&
+        leaf_kind(kids[4]) == TokenKind.Assign && leaf_kind(kids[5]) == TokenKind.StrLit &&
+        leaf_text(kids[5]).starts_with("\"") && leaf_kind(kids[6]) == TokenKind.RParen
+}
+
+fn stable_metadata_target(n Node) -> bool {
+    mut kind = n.kind_of()
+    if kind == NodeKind.ExportDecl {
+        ro kids = branch_children(n)
+        kind = kids[1].kind_of()
+    }
+    kind == NodeKind.ModuleDecl || kind == NodeKind.FnDecl || kind == NodeKind.TypeDecl ||
+        kind == NodeKind.SumDecl || kind == NodeKind.ConstDecl
+}
+
+/// A dangling `export` is recovered as an ExportDecl with an Err child,
+/// followed by the misplaced attribute as a sibling.
+fn after_dangling_export(kids []Node, start int) -> bool {
+    if start == 0 { return false }
+    ro prev = kids[start - 1]
+    prev.kind_of() == NodeKind.ExportDecl && branch_children(prev)[1].kind_of() == NodeKind.Err
+}
+
+/// Judge attributes in source order, with the following declaration available
+/// for D105 placement and the one-tier rule.
+fn Checker mut @walk_file_decls(kids []Node) -> () {
+    mut start = 0
+    while start < kids.len() {
+        mut end = start
+        mut tiers = 0
+        while end < kids.len() && kids[end].kind_of() == NodeKind.AttrDecl {
+            ro attr = branch_children(kids[end])
+            if attr.len() >= 2 {
+                ro name = leaf_text(attr[1])
+                if name == "stable" || name == "unstable" || name == "experimental" {
+                    tiers += 1
+                }
+            }
+            end += 1
+        }
+        ro stable_target = tiers == 1 && end < kids.len() &&
+            stable_metadata_target(kids[end]) && !after_dangling_export(kids, start)
+        for i in start..end {
+            if stable_target && stable_metadata(branch_children(kids[i])) { continue }
+            @walk(kids[i])
+        }
+        if end < kids.len() { @walk(kids[end]) }
+        start = end + 1
     }
 }
 
