@@ -70,7 +70,7 @@ fn Checker mut @type_array_lit(init Node) -> TyId {
     ro elems = literal_elems(kids)
     if Some(ctor) = literal_ctor_name(kids) {
         if ctor == EMPTY_CTOR {
-            // `[]T.new()`: the EMPTY vector (registry 221.1 #1457). Not a
+            // `[]T.new(cap: n)`: the EMPTY vector (registry 221.1 #1457). Not a
             // literal, so its door is its own -- but it builds through the
             // literal's emitter (constructor, zero elements, no push).
             // SILENT-OK: the empty vector's own door returns the type it decided or refused by name.
@@ -275,7 +275,7 @@ fn no_slice_head_msg() -> str =>
 fn no_shell_vec_msg(ty str) -> str =>
     no_shell_instance_msg(SLICE_HEAD, ty, "a vector of this element type arrives when the probe uses one, or with the prelude")
 
-/// The type of `[]T.new()`, the EMPTY vector constructor, or `no_ty()` after a
+/// The type of `[]T.new()` or `[]T.new(cap: n)`, or `no_ty()` after a
 /// NAMED refusal (registry 221.1 #1457).
 ///
 /// Before this door `new` fell into the literal's "not the literal form" refusal:
@@ -286,18 +286,23 @@ fn no_shell_vec_msg(ty str) -> str =>
 /// builds `[]T.new()` as `Vec[T].new(cap: 0)`, an empty vector, with no run-time
 /// question at all.
 ///
-/// Two refusals, each named: an argument (`new(cap)` -- a capacity, or the
-/// unsafe raw-parts overloads -- the emitter's capacity is the literal's
-/// element count, so a written one has nowhere to go yet), and an element type
-/// the shell carries no constructor for. Only the CONSTRUCTOR is asked of the
-/// shell: nothing here pushes, and every later `push`/`len`/`for` on the value
-/// asks the shell for its own method at its own call site.
+/// D372: the named capacity supplies the existing constructor's `int` slot.
+/// Raw-parts overloads need a separate door. No elements are pushed.
 fn Checker mut @type_empty_vec(kids []Node, elems []Node) -> TyId {
     if elems.len() > 0 {
-        @report_first_leaf_of(kids, "outside the subset: `[]T.${EMPTY_CTOR}(...)` takes no arguments here -- a capacity (or the raw-parts form) is not compiled yet; write `[]T.${EMPTY_CTOR}()` (274.5 P3, registry 221.1 #1457)")
-        return no_ty()
-    } else {
-        // The empty constructor: its element type is the written one.
+        if elems.len() != 1 || arg_name_of(elems[0]) != "cap" {
+            @report_first_leaf_of(kids, "outside the subset: the vector constructor takes no arguments or one named `cap` argument here (D372)")
+            return no_ty()
+        }
+        ro cap_expr = arg_expr_of(elems[0])
+        ro before = @out.len()
+        ro int_t = @ctx.prims.int_id
+        @type_arg_expecting(cap_expr, int_t)
+        if @out.len() > before { return no_ty() }
+        if type_of(cap_expr, @ctx, @scope, @chan) != int_t {
+            @report_first_leaf_of(elems, "vector constructor capacity must have type `int` (D372)")
+            return no_ty()
+        }
     }
     mut elem_t = no_ty()
     if Some(hn) = literal_head_name(kids) {

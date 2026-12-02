@@ -1,0 +1,16 @@
+module vec_new.pos_5
+
+fn measured_capacity() Io -> int {
+    println("capacity evaluated")
+    3
+}
+
+fn main() Io {
+    ro omitted = []int.new()
+    ro zero = []int.new(cap: 0)
+    ro sized = []int.new(cap: measured_capacity())
+    println(omitted.cap())
+    println(zero.cap())
+    println(sized.cap())
+    println(sized.len())
+}
