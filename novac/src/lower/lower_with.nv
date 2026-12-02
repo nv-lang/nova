@@ -152,21 +152,21 @@ fn Lowerer mut @lower_sup_body_non_tail(body Node, q int) -> () {
         }
         j += 1
     }
-    mut j = 0
+    mut body_index = 0
     for c in kids {
         match c {
             Leaf(_) => {} // the block's own braces -- trivia carriers, not statements
             Branch { .. } => {
                 // The last statement is the value; the emitter places it after
                 // the join, so only the statements before it are lowered here.
-                if j != last_branch {
+                if body_index != last_branch {
                     @lower_stmt(c)
                 } else {
                     // The value itself: it reaches the join block instead.
                 }
             }
         }
-        j += 1
+        body_index += 1
     }
     @ir.pop_sup_scope(at)
 }

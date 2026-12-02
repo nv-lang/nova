@@ -118,8 +118,7 @@ fn CheckOut @binding_of(owner NodeId, row int) -> int {
 
 /// Associate this read node with the exported identity of the scope row it resolves to.
 export fn CheckOut mut @record_binding_read(read NodeId, owner NodeId, row int) -> ()
-    requires is_node(read) &&
-        raw_node(read) < @binding_at.len(), "sem: channel binding read outside this file's id space"
+    requires is_node(read) && raw_node(read) < @binding_at.len(), "sem: channel binding read outside this file's id space"
 {
     ro at = @binding_of(owner, row)
     assert(at >= 0, "sem: binding read has no exported definition -- a hole in the channel")
