@@ -36,6 +36,7 @@ export type InteropTable {
     names NameTable /// identifier -> insertion index; presence is the fact, the index is incidental (NsInterop namespace)
     sym_cnt int /// how many identifiers were lifted; printed by the gate so a shell that lost its symbols is loud
     modules NameTable /// the PROGRAM's modules, dotted (`novac.sem`): files handed from the program's own root (NOVAC_SELF_PATH), whose bodies the program compiles -- std's are not here (274.11 E.10 step 2a) (NsInterop namespace)
+    program_types CNames /// bare type names declared in program trees, including names shadowed in the handed registry
     stubs NameTable /// functions whose shell BODY is a constant in place of a refusal (registry 1643): the erased generic layer `Nova_Vec_method_equal(..) { (void)..; return (nova_bool){0}; }` -- carried, never callable; `@has` answers no for them (NsInterop namespace)
     struct_bodies NameTable /// identifiers the shell defines a `struct <name> {` BODY for -- a forward typedef is NOT here (C11 allows repeating it), so the declaration judge refuses only the real one-unit redefinition (NsInterop namespace)
     decl_names []str /// per handed declaration tree (its index in the decls handed to `collect`): the file name it was read from -- a contract in a body instantiated from it prints that name (274.11 E.10 step 4c); empty when the decls were not described
@@ -70,7 +71,8 @@ export fn CNames @has(name str) -> bool => @names.find(name) >= 0
 /// An empty surface -- what a test builds when it wants no interop at all.
 export fn InteropTable.new() -> InteropTable =>
     { names: NameTable.new(NamespaceId.NsInterop), sym_cnt: 0,
-      modules: NameTable.new(NamespaceId.NsInterop), stubs: NameTable.new(NamespaceId.NsInterop),
+      modules: NameTable.new(NamespaceId.NsInterop), program_types: CNames.new(),
+      stubs: NameTable.new(NamespaceId.NsInterop),
       struct_bodies: NameTable.new(NamespaceId.NsInterop), decl_names: []str.new(), decl_texts: []str.new() }
 
 /// Register one identifier the shell carries. A repeat is a no-op: the shell

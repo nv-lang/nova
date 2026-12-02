@@ -49,7 +49,7 @@ import ../diag.{Diagnostic, ice_at}
 import ../emit_c.{emit, Instantiation, shell_surface}
 import ../mono.{Reach, reachable}
 import ../sem.{Ctx, collect, decl_fn_row, file_decls, InteropTable, module_dotted, raw_row}
-import ../sem.{EmbedTable}
+import ../sem.{EmbedTable, branch_children, leaf_text}
 import ../types.{TyId}
 
 /// A file's semantic context: the file's types + method signatures, READ
@@ -80,6 +80,13 @@ export fn interop_surface() -> InteropTable => shell_surface()
 export fn mark_program(mut link InteropTable, program_decls []Node) -> () {
     for d in program_decls {
         link.add_module(module_dotted(d))
+        for decl in file_decls(d) {
+            ro kind = decl.kind_of()
+            if kind != NodeKind.TypeDecl && kind != NodeKind.SumDecl { continue }
+            ro kids = branch_children(decl)
+            if kids.len() < 2 { continue }
+            ro _ = link.program_types.add(leaf_text(kids[1]))
+        }
     }
 }
 

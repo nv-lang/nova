@@ -268,7 +268,11 @@ fn handed_layout_module(ctx Ctx, d DeclId) -> Option[str] {
     if td.tparam_cnt > 0 { return None }
     // Harvest also gives protocols nominal placeholders. Only a declaration
     // with an actual field or variant range describes a concrete layout.
-    if field_range_of(td).is_none() && variant_range_of(td).is_none() { return None }
+    ro has_layout = match td.rows {
+        NoRows => false
+        FieldRows(_, _) | VariantRows(_, _) => true
+    }
+    if !has_layout { return None }
     if ctx.c_name_struct_taken(td.name) { return None }
     match handed_type_home(ctx, d, td.name) {
         Some(home) => if ctx.interop.has_module(home) { None } else { Some(home.replace(".", "_")) }
@@ -280,6 +284,7 @@ fn handed_layout_module(ctx Ctx, d DeclId) -> Option[str] {
 /// mode the handed registry includes declarations of every module, so other
 /// units make the same choice even when they do not declare the namesake.
 fn handed_layout_namesake(ctx Ctx, d DeclId, name str) -> bool {
+    if ctx.interop.program_types.has(name) { return true }
     mut i = ctx.defs.first_def(name)
     while i >= 0 {
         match ctx.defs.def_at(i).target {
