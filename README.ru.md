@@ -19,44 +19,31 @@
 
 ---
 
-Nova компилируется в C, а затем в нативный бинарь — без VM, без
-интерпретатора. Побочные эффекты каждой функции (`Db`, `Net`, `Io`, `Time`,
-...) — часть её типа, проверяется компилятором, так что ревьюер видит, чего
-касается функция, не читая её тело. Память по умолчанию управляется Boehm
-GC; для ресурсов, которым нужна детерминированная очистка без пауз (файлы,
-сокеты, блокировки) `consume`/владение даёт гарантированный `on_exit` при
-выходе из scope, без GC в цепочке. Конкурентность — структурная (`spawn`,
-`parallel for`, `supervised`) поверх M:N work-stealing файбер-планировщика —
-без `async`/`await`, без раскола по «цвету функции». Стандартная библиотека
-идёт с батарейками в комплекте: `std` (коллекции, IO, время, JSON, ...) плюс
-отдельно версионируемые пакеты `net`, `tls`, `http` и `compress`.
+Nova — компилируемый язык со строгой типизацией. Компилятор переводит
+программу в C, затем C-компилятор создаёт исполняемый файл.
+
+Сигнатура функции показывает, какие эффекты она объявляет. Например,
+`Db` означает доступ к базе данных, `Net` — сетевые операции, `Time` —
+доступ к часам, а `Fail` — возможность завершиться ошибкой.
 
 ```nova
 fn process_order(o Order) Db Net Time Fail -> Receipt
 ```
 
-Прочитав одну эту строчку, ты знаешь что функция:
+Компилятор проверяет использование эффектов. Обработчик определяет, как
+выполнять операции эффекта. Через `with` одна и та же функция может
+работать с базой данных в приложении и с данными в памяти в тесте.
 
-- ходит в **базу данных** (`Db`)
-- делает **сетевые запросы** (`Net`)
-- читает **время** (`Time`) — значит её результат зависит от часов
-- может **бросить ошибку** (`Fail`)
-- и больше **ничего**: не пишет файлы, не читает stdin, не использует
-  random — иначе это было бы в сигнатуре.
+Nova поддерживает структурированную конкурентность через `spawn`,
+`parallel for` и `supervised`. По умолчанию память освобождает сборщик
+мусора Boehm. Для ресурсов с явным временем освобождения используйте
+`consume`, чтобы вызвать очистку при выходе из области действия.
 
-Это **алгебраические эффекты** — идея из академического языка Koka,
-доведённая до прикладного состояния. Когда побочные действия видны в
-типе, ревью становится локальным: можно проверить функцию не читая её
-тело и тела всех её вызовов.
+Чтобы собрать первую программу, начните с [установки](#установка).
 
-> **Главная ставка Nova:** код будут писать всё чаще LLM, а ревьюить —
-> люди. Языки, спроектированные до AI-эпохи, оптимизированы под
-> обратную пропорцию. Nova — первый язык, явно оптимизированный под
-> пару «LLM пишет, человек ревьюит».
+## Примеры кода
 
-## Покажи код
-
-### 1. Эффект → handler → тест без моков
+### 1. Эффект и обработчик в тесте
 
 ```nova
 // Declare an effect — a contract of operations, no fields
@@ -130,7 +117,7 @@ scope ждёт всех, при ошибке хвост отменяется и 
 дистиллированная версия на 30 строк:
 [examples/mini_aggregator.nv](examples/mini_aggregator.nv).
 
-### 3. Детерминированный random в тесте
+### 3. Воспроизводимые случайные числа в тесте
 
 ```nova
 fn pick_winner(participants []str) Random -> str =>
@@ -150,7 +137,7 @@ test "winner is deterministic with seed" {
 `MockRandom`, никаких patch'ей. Тот же `pick_winner` работает в обоих
 случаях.
 
-### 4. Контракты — градиент от Go до F\*
+### 4. Контракты и проверка условий
 
 ```nova
 fn withdraw(mut acc Account, amount money) Fail -> ()
@@ -180,7 +167,7 @@ fn withdraw(mut acc Account, amount money) Fail -> ()
 | Erlang-style supervision | `supervised { spawn ... }` + restart-стратегия handler'а |
 | LLM-безопасный код | Побочные действия видны в сигнатуре функции |
 
-## Память: managed по умолчанию, real-time opt-in
+## Управление памятью и блок realtime
 
 **Программист пишет, GC работает.** Никаких префиксов памяти в обычном
 коде. Циклы освобождаются автоматически. По умолчанию используется Boehm GC — консервативный,
@@ -202,7 +189,7 @@ fn map_audio(samples []f32, gain f32) -> []f32 =>
 не утекающие значения остаются на стеке без аллокаций. Программист не
 пишет ничего особого.
 
-## Что выкинуто из обычных языков
+## Языковые решения
 
 - **Заголовочные файлы, `package`/`module` дуализм** — одно понятие
   модуля: модуль — это файл **или** папка peer-файлов с общим
@@ -251,80 +238,54 @@ fn map_audio(samples []f32, gain f32) -> []f32 =>
 
 ## Статус
 
-**v0.1.0 — первый публичный релиз.** Рано, но работает: компилятор
-(парсер, type-checker, C-backend codegen), CLI (`nova build`/`check`/
-`test`/`doc`), языковой сервер (`nova-lsp`) с расширением для VSCode, и
-стандартная библиотека, покрывающая коллекции, IO, время, JSON, а также —
-отдельными пакетами — сеть, TLS, HTTP и сжатие. Спецификация стабильна по
-ключевым возможностям (эффекты, handler'ы, синтаксис, память,
-конкурентность); некоторые участки (SMT-верификация контрактов за
-пределами тривиальных случаев, конкурентный GC) всё ещё в roadmap.
-Пользовательский CLI сейчас использует реализацию компилятора на Rust; в
-этом же репозитории также разрабатывается **Carina** — self-hosted
-компилятор Nova в [`novac/`](https://github.com/nv-lang/nova/tree/main/novac).
-Carina не является отдельно
-версионируемым пакетом; это упоминание не обещает поддержку всех примеров
-или пакетов.
+Оба компилятора публикуются как предварительные выпуски для Windows
+и Linux. Синтаксис и API могут меняться между версиями.
 
-- **compiler-codegen** — реализация на Rust с парсером, type-checker'ом и
-  C-backend codegen'ом. Компилирует Nova в C через нативный runtime
-  (эффекты, файберы, GC, каналы); обслуживает и тестовые прогоны (`test`),
-  и нативную компиляцию (`build`).
-- **nova-cli** — единственная пользовательская точка входа (`nova check`,
-  `nova build`, `nova test`, `nova regen-runtime`). Точка входа
-  интерпретатора `nova run` сейчас **не поддерживается** — Nova
-  компилируется в C, поэтому используйте `nova build` (нативный бинарь)
-  или `nova test`.
-  `nova-codegen` — внутренний крейт-компилятор (движок, который `nova`
-  вызывает изнутри) + несколько maintainer-only build-тулов
-  (`unicode`-таблицы UCD, `compile` Nova→C, `dump-runtime`). **Для любой
-  обычной работы — только `nova`** (nova-cli): `nova check / build / test /
-  test-build <file> / lint / regen-runtime`. У `nova` есть свой
-  `test-build` (один файл), так что вызывать `nova-codegen` напрямую не
-  нужно; его `test-build` берёт ОДИН файл (директория → «read: os error 5»).
-- **Carina (`novac/`)** — self-hosted реализация компилятора в этом
-  репозитории; её разрабатывают, сверяясь с компилятором на Rust как с oracle.
+| Компилятор | Для чего использовать | Выпуск |
+|---|---|---|
+| Oracle | Основной инструмент Nova. Используйте `nova check`, `nova build` и `nova test`. | [Oracle 0.1.10](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.10) |
+| Carina | Самокомпилируемый компилятор в [`novac/`](novac/). Поддержка языка и пакетов пока ограничена. | [Carina 0.2.3](https://github.com/nv-lang/nova/releases/tag/carina-v0.2.3) |
 
-Что работает сегодня (bootstrap):
+Oracle реализован на Rust. Парсер, проверка типов, генерация C и среда
+выполнения находятся в [`compiler-codegen/`](compiler-codegen/). Команда
+`nova` находится в [`nova-cli/`](nova-cli/).
 
-- Cross-file imports (`import X.Y.Z`, селективный `import X.{A, B}`,
-  `export import X`, prelude auto-import) с DFS cycle detection.
-- **Folder-modules** (D29 rev-3 / Plan 42): module = single-file `X.nv`
-  ИЛИ folder `X/` с peer-файлами (Go-style). Все peers объявляют тот
-  же `module parent.X` и share namespace. Internal helpers без `export`.
-  Test isolation через `_test.nv` suffix. `internal/` directory для
-  library boundaries. File-level `#forbid Net, Fs` capability
-  attribute (Nova-unique).
-- Эффекты + handlers (D61/D87): keyword'ы `effect`/`handler`,
-  `with X = h { body }`, `interrupt v`, `Effect[E, IRT]` first-class
-  тип. `forbid`, `realtime` capability-блоки.
-- Structured concurrency (D71/D75/D92): `spawn`, `supervised`,
-  `supervised(cancel: tok)`, `parallel for`, channels, `select`.
-- **M:N runtime** (Plans 44.1–44.7): work-stealing scheduler,
-  per-worker libuv event loop, preemption (D103), GC_THREADS.
-- Контракты (D24): `requires`/`ensures`/`old`/`result`/`invariant`/
-  `reads`/`modifies`/`decreases`/`ghost let`/`assume`/`assert_static`.
-  Bootstrap SMT через TrivialBackend (reflexive ensures); Z3 — milestone.
-- `defer` + cleanup consume-области (D90/D188): `defer { ... }`
-  выполняется при любом выходе из scope — включая `throw` и `panic` (в
-  отличие от Rust `Drop` при `panic=abort`). Ресурс, связанный через
-  `consume x = acquire() { ... }`, при выходе из scope запускает свой
-  `Consumable.on_exit(outcome)`, получая `ScopeOutcome` (`Success` /
-  `Failure` / `Panic`) для очистки, зависящей от исхода. (Более ранние
-  формы `errdefer` / `okdefer` / `defer |result|` были ретрагированы —
-  D189.)
-- Boehm GC default с introspection API (`heap_size`, `live_count`,
-  `collect`).
+### Возможности языка и среды выполнения
+
+- Импорт из других модулей. Формы `import X.Y.Z`, `import X.{A, B}`
+  и `export import X`. Компилятор автоматически импортирует прелюдию
+  и обнаруживает циклы в импортах.
+- Модуль может быть файлом `X.nv` или каталогом `X/` (D29 rev-3).
+  Файлы каталога объявляют один модуль `module parent.X` и используют
+  общее пространство имён. `export` открывает имена другим модулям.
+  Файлы `*_test.nv` изолируют тесты, а каталог `internal/` ограничивает
+  доступ к реализации. Атрибут `#forbid Net, Fs` запрещает эффекты в файле.
+- Эффекты и обработчики (D61/D87). Ключевые слова `effect` и `handler`,
+  выражение `with X = h { body }`, операция `interrupt v` и тип
+  `Effect[E, IRT]`. Блоки `forbid` и `realtime` ограничивают операции.
+- Структурированная конкурентность (D71/D75/D92). Формы `spawn`,
+  `supervised`, `supervised(cancel: tok)` и `parallel for`, каналы и `select`.
+- Планировщик M:N распределяет файберы между потоками. Каждый рабочий поток
+  использует цикл событий libuv. Планировщик поддерживает вытеснение (D103).
+- Контракты (D24). Условия `requires` и `ensures`, инварианты, ограничения
+  чтения и записи, утверждения и проверка убывания. Для более сложных
+  доказательств включите Z3.
+- `defer` выполняет код при выходе из области действия, включая выход по
+  `throw` или `panic` (D90). При выходе из блока `consume` вызывает
+  `Consumable.on_exit(outcome)` с результатом `Success`, `Failure` или
+  `Panic` (D188).
+- Сборщик мусора Boehm предоставляет `heap_size`, `live_count` и `collect`.
 
 ## Установка
 
-Самый простой способ начать на Windows x64 — предсобранный релизный архив
-(`nova.exe` + `nova-lsp.exe` + стандартная библиотека + C-рантайм, Rust
-toolchain не нужен — нужен только C-компилятор): скачайте его со
-[страницы релизов на GitHub](https://github.com/nv-lang/nova/releases),
-распакуйте и выполните `. .\setup-env.ps1`. Полное руководство, включая
-путь сборки из исходников на Linux и первую программу «Hello, Nova!»:
-**[docs/guide/quickstart.md](docs/guide/quickstart.md)**.
+1. Скачайте архив Oracle 0.1.10 для Windows x86-64 или Linux x86-64 и
+   распакуйте его. [Файлы выпуска](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.10)
+2. Откройте каталог распакованного архива. В Windows выполните
+   `. .\setup-env.ps1` в PowerShell. В Linux выполните
+   `source ./setup-env.sh` в Bash.
+3. Выполните `nova --version`. Команда должна вывести `nova 0.1.10`.
+4. Для сборки программ установите C-компилятор. Подготовьте первую
+   программу по [руководству быстрого старта](docs/guide/quickstart.md).
 
 ## Сборка из исходников
 
@@ -369,18 +330,14 @@ nova-cli/target/release/nova test examples/getting_started.nv
 
 ## Запуск тестов
 
-Соберите `nova` CLI, затем запустите полный набор тестов:
+Из корня репозитория запустите `nova test spec_tests std`, чтобы
+проверить корпус языка и стандартную библиотеку. Чтобы запустить один
+набор, укажите его путь. Чтобы выбрать тесты по имени, добавьте
+`--filter <подстрока>`.
 
-```sh
-# build nova CLI (one-time, or after changes)
-cd nova-cli && cargo build --release && cd ..
-
-# run all tests
-nova-cli/target/release/nova test
-```
-
-Флаги, отладка одиночного теста, настройка toolchain'а:
-[docs/guide/running-tests.ru.md](docs/guide/running-tests.ru.md).
+Команды, параметры и известные отказы описаны в
+[руководстве по запуску тестов](docs/guide/running-tests.ru.md) и
+[руководстве по сборке на Linux](docs/guide/linux-build.ru.md).
 
 ## Документация (`nova doc`)
 
@@ -440,7 +397,7 @@ Nova распространяется на условиях одной из дв
 Документация и спецификация языка распространяются под
 [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/).
 
-### Контрибуции
+### Вклад в проект
 
 Любой вклад, намеренно отправленный для включения в проект, по умолчанию
 лицензируется как `MIT OR Apache-2.0`, без каких-либо дополнительных
