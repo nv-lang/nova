@@ -1,5 +1,5 @@
 #no_prelude
-module internal.utf8
+module std.internal.utf8
 
 // The byte predicate alone says nothing about whether the surrounding
 // sequence is well-formed.
@@ -19,7 +19,9 @@ export fn utf8_lead_width(b u8) -> int {
 // otherwise return the number of bytes before a bad continuation, or zero
 // for a sequence that cannot encode a scalar in shortest form. The caller
 // checks that width bytes are available before calling.
-export fn utf8_valid_prefix(bytes []u8, start int, lead u8, width int) -> int {
+export fn utf8_valid_prefix(bytes []u8, start int, lead u8, width int) -> int
+    requires 0 <= start && 2 <= width && width <= 4 && width <= bytes.len() - start
+{
     for k in 1..width {
         if !utf8_is_continuation(bytes[start + k]) { return k }
     }
@@ -36,7 +38,9 @@ export fn utf8_valid_prefix(bytes []u8, start int, lead u8, width int) -> int {
 
 // Width of a well-formed sequence at start, or zero. start is within the
 // input. ASCII takes a single byte read and bypasses multibyte validation.
-export fn utf8_sequence_width(bytes []u8, start int, end int) -> int {
+export fn utf8_sequence_width(bytes []u8, start int, end int) -> int
+    requires 0 <= start && start < end && end <= bytes.len()
+{
     ro lead = bytes[start]
     if lead < 0x80 { return 1 }
     ro width = utf8_lead_width(lead)
@@ -47,7 +51,9 @@ export fn utf8_sequence_width(bytes []u8, start int, end int) -> int {
 
 // Decode at a codepoint boundary in an already valid UTF-8 byte view.
 // The defensive replacement is retained for invalid leads or short tails.
-export fn utf8_decode_valid(bytes []u8, i int, n int) -> (u32, int) {
+export fn utf8_decode_valid(bytes []u8, i int, n int) -> (u32, int)
+    requires 0 <= i && i < n && n <= bytes.len()
+{
     ro b = bytes[i] as u32
     if b < 0x80 { return (b, 1) }
     if ((b & 0xE0) == 0xC0) && i + 1 < n {
@@ -92,7 +98,9 @@ export fn utf8_encode_scalar(c char) -> ([4]u8, int) {
 
 // Count non-continuation bytes in a byte range. On a valid str this is
 // the number of codepoints, independent of how many bytes each uses.
-export fn utf8_count_starts(bytes []u8, start int, end int) -> int {
+export fn utf8_count_starts(bytes []u8, start int, end int) -> int
+    requires 0 <= start && start <= end && end <= bytes.len()
+{
     mut count = 0
     for i in start..end {
         if !utf8_is_continuation(bytes[i]) { count += 1 }
@@ -102,8 +110,19 @@ export fn utf8_count_starts(bytes []u8, start int, end int) -> int {
 
 // The buffer is readable over [lower, end), and lower < end. For valid
 // UTF-8, the result is the start of the codepoint immediately before end.
-export unsafe fn utf8_previous_start(ptr *u8, lower int, end int) -> int {
+export unsafe fn utf8_previous_start(ptr *u8, lower int, end int) -> int
+    requires 0 <= lower && lower < end
+{
     mut i = end - 1
     while i > lower && utf8_is_continuation(ptr.read_at(i)) { i -= 1 }
     i
+}
+
+test "UTF-8 byte ranges permit an empty count and a short decode window" {
+    ro bytes []u8 = [0x41, 0xC2, 0xA2]
+    assert(utf8_count_starts(bytes, 3, 3) == 0)
+    assert(utf8_sequence_width(bytes, 1, 2) == 0)
+    assert(utf8_valid_prefix(bytes, 1, 0xC2, 2) == 2)
+    ro (cp, width) = utf8_decode_valid(bytes, 1, 2)
+    assert(cp == 0xFFFD && width == 1)
 }
