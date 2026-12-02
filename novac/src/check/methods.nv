@@ -32,7 +32,7 @@ import ../sem.{is_arg_value_kind, leaf_text}
 import ../sem.{c_method_symbol, c_overload_symbol, impl_of_proto, ty_source_name, decl_of_ty}
 import ../sem.{option_payload, c_struct}
 import ../sem.{expr_leaf_name, type_admits}
-import ../sem.{EffectOpRef, identity_slots, effect_op_dispatcher_c}
+import ../sem.{EffectOpRef, identity_slots, effect_op_dispatcher_c, handled_effect_name}
 
 /// The lookup key of a method call: the receiver's type in position ZERO, then
 /// one slot per written argument, each carrying its TYPE (E2-b3 M1).
@@ -449,14 +449,9 @@ fn Checker mut @type_method_call(e Node) -> () {
     // variants") instead of asking the effect schema. Measured 2026-09-23:
     // without this door the call refused as "no such method" (walk) or as
     // a non-sum variant head (typing), while the oracle types it green.
-    if @type_effect_op_call(e, kids) {
-        // SILENT-OK: the door DECIDED -- it recorded the call's type, or
-        // refused by name (unknown operation, arity, an argument's type).
-        // The variant and ordinary-method paths below answer questions
-        // this shape does not ask.
+    if @effect_op_head(kids) {
+        @type_effect_op_call(e, kids, expr_leaf_name(kids[0]), false)
         return
-    } else {
-        // The head is no effect: an ordinary call, judged below.
     }
     // A STATIC method of a type (`RawMem.alloc(n)`, 274.11 E.10 step 4c-2)
     // wears the same spelling as a qualified variant: asked first, and it
@@ -489,6 +484,22 @@ fn Checker mut @type_method_call(e Node) -> () {
     @value_expect = no_ty()
     ro rmark = @out.len()
     @type_expr(kids[0])
+    if @out.len() == rmark {
+        ro recv_t = type_of(kids[0], @ctx, @scope, @chan)
+        if is_ty(recv_t) {
+            ro eff = handled_effect_name(@ctx, recv_t)
+            if eff != "" {
+                @record(kids[0], recv_t)
+                @value_expect = saved_expect
+                @type_effect_op_call(e, kids, eff, true)
+                return
+            }
+            if @report_if_unknown_method(kids) {
+                @value_expect = saved_expect
+                return
+            }
+        }
+    }
     // THE ONE ROW this receiver, name and arity can mean, asked once the
     // receiver is typed, so each argument meets its PARAMETER's type as its
     // expectation (part 7 of p274-carina-k1, arg_expect.nv); parameter zero is
@@ -611,37 +622,12 @@ fn Checker @effect_op_head(kids []Node) -> bool {
     }
 }
 
-/// AN EFFECT-OPERATION CALL, `Fs.read("p")` (E.4 item 2, plan 274.11): the
-/// method-call shape with an EFFECT name as its head. The head names no
-/// value -- it names the effect whose schema declares the operation -- so
-/// the ordinary method path (type the receiver as an expression, resolve
-/// the name on the callable table) has nothing to stand on. This door
-/// answers the three questions the schema CAN answer: the operation
-/// exists, the arity fits, the arguments fit the declared parameter types.
-///
-/// THE HANDLER QUESTION IS DELIBERATELY NOT ASKED. The oracle's acceptance
-/// (E.4 item 2) types the call with or WITHOUT an installed handler, and a
-/// missing handler is a RUNTIME panic there, not a check error -- a green
-/// check on `Fs.read("p")` with no `with` in sight is the acceptance, not a
-/// hole in it.
-///
-/// Returns true when THIS node was decided (recorded with the operation's
-/// return type, or refused by name); false when the head is no effect and
-/// the caller's ordinary paths apply. HOW THE CALL LOWERS (handler
-/// dispatch) is not this wave: like the with statement, the call is typed
-/// but not emitted, and an emit-side ice there is the same standing debt.
-fn Checker mut @type_effect_op_call(e Node, kids []Node) -> bool {
-    // SILENT-OK: a head that is no effect is not this door's subject --
-    // the caller's variant and ordinary-method paths decide that node, and
-    // returning false only hands the shape on, it decides nothing here.
-    if !@effect_op_head(kids) { return false }
-    ro head_name = expr_leaf_name(kids[0])
-    ro edecl = @ctx.defs.type_decl(head_name) ?? ice_at(
-        "novac/src/check/methods.nv:639",
-        "check: the effect-op head lost its declaration between two reads of one Option")
+/// Check both ambient `E.op(...)` and direct `handler.op(...)` against
+/// the same operation schema. Only ambient calls consult the active slot.
+fn Checker mut @type_effect_op_call(e Node, kids []Node, head_name str, direct bool) -> () {
     ro onm = match kids[2] {
         Leaf(t) => t
-        Branch { .. } => { return false }
+        Branch { .. } => { return }
     }
     ro opname = onm.text
     ro schema = @ctx.effects.def_of(head_name) ?? ice_at(
@@ -663,7 +649,7 @@ fn Checker mut @type_effect_op_call(e Node, kids []Node) -> bool {
     if sig_at < 0 {
         ro what = effect_op_list(@ctx.effects, schema)
         @refuse(onm, "`${head_name}.${opname}` is not an operation of effect `${head_name}` -- it declares: ${what}. An operation call may only name operations the effect declares: check the spelling, or the operation may have been removed from `${head_name}` while this call kept using it. (E4, wave 274.11)")
-        return true
+        return
     }
     ro sig = @ctx.effects.ops[sig_at]
     // ARGUMENTS FIRST, the free-call order of 2026-08-21: each argument is
@@ -695,13 +681,13 @@ fn Checker mut @type_effect_op_call(e Node, kids []Node) -> bool {
         // SILENT-OK: an argument's own refusal already spoke; the type a
         // comparison would use is not trustworthy, the same invariant the
         // ordinary call paths state at their own marks.
-        return true
+        return
     }
     // (b) ARITY, named with both counts -- a body judged against the wrong
     // arity would answer questions the operation never asked.
     if args.len() != sig.param_cnt {
         @refuse(onm, "effect operation `${head_name}.${opname}` takes ${sig.param_cnt} parameter(s), but this call passes ${args.len()} -- operation calls must match the effect's declaration exactly. (E4, wave 274.11)")
-        return true
+        return
     }
     // (c) EACH ARGUMENT against the schema's parameter type, through the
     // ONE unification door (`type_admits`) -- int where the operation
@@ -718,22 +704,21 @@ fn Checker mut @type_effect_op_call(e Node, kids []Node) -> bool {
             // SILENT-OK: an argument whose type never arrived was poisoned
             // by an earlier refusal at its own bind site; the mark above
             // stayed put, and comparing on no_ty would ice the lattice.
-            return true
+            return
         }
         ro want = @ctx.effects.op_params[sig.param_off + a]
         if is_ty(want) && !type_admits(@ctx.tys, want, got) {
             @refuse(onm, "effect operation `${head_name}.${opname}` argument ${a + 1} is `${ty_source_name(@ctx, got)}`, but the operation declares `${ty_source_name(@ctx, want)}` -- operation calls must match the effect's declaration exactly. (E4, wave 274.11)")
-            return true
+            return
         }
     }
-    // (d) THE LINK (E.9 step 2): the call is emitted as the SHELL's dispatcher
-    // of this operation, so the shell has to carry it -- W6's question, asked
-    // of the dispatcher's symbol, with W6's kind of sentence. The shell
-    // carries the dispatchers of the effects its probe uses.
+    // The shell's dispatcher is also the witness that this operation's
+    // vtable slot is available. Both paths use that ABI until custom
+    // effect tables are generated.
     ro disp = effect_op_dispatcher_c(head_name, opname)
     if !@ctx.interop.has(disp) {
         @refuse(onm, effect_without_runtime_msg(head_name))
-        return true
+        return
     } else {
         // The shell dispatches it: the call is recorded below.
     }
@@ -742,9 +727,8 @@ fn Checker mut @type_effect_op_call(e Node, kids []Node) -> bool {
     // operation it is -- the emitter prints the dispatcher from this record
     // and looks nothing up (274.4 rule E).
     @record(e, sig.ret_id)
-    @chan.record_callee(e.id_of(), CalleeTarget.CalleeEffectOp(EffectOpRef { eff: head_name, op: opname }),
+    @chan.record_callee(e.id_of(), CalleeTarget.CalleeEffectOp(EffectOpRef { eff: head_name, op: opname, direct, sig_at }),
         []TyId.new(), identity_slots(args.len()))
-    true
 }
 
 /// Whether `n` reads a name bound POISONED -- bound with no type after its own

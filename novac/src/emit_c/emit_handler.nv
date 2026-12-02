@@ -25,7 +25,7 @@ import ../lex.{TokenKind}
 import ../diag.{ice_at}
 import ../sem.{branch_children, leaf_text, leaf_kind, param_name_at, decl_fn_row, file_decls, c_type, is_unit_ty}
 import ../sem.{ty_source_name}
-import ../sem.{effect_vtable_c, CaptureRow, EffectDef, EffectOpSig}
+import ../sem.{effect_vtable_c, CaptureRow, EffectDef, EffectOpSig, EffectOpRef}
 import ../sem.{applied_args, subst_type, is_never_ty}
 import ../builtins.{TypeKind, UNIT_C_NAME, FAIL_EFFECT}
 import ../sem.{c_ident, c_is_pointer}
@@ -444,4 +444,42 @@ fn Emitter mut @emit_capture_read(c CaptureRow) -> () {
     } else {
         @body.append("_novac_cap->${c_ident(c.name)}")
     }
+}
+
+/// One direct-call helper per used operation in this unit. Passing the
+/// receiver as a C argument avoids repeating a computed receiver in the
+/// table lookup and context lookup, including inside short-circuit operands.
+fn Emitter mut @direct_effect_helper(op EffectOpRef) -> str {
+    ro name = @direct_effect_helper_name(op.sig_at)
+    for seen in @direct_effect_ops {
+        if seen.sig_at == op.sig_at { return name }
+    }
+    @direct_effect_ops.push(op)
+    name
+}
+
+fn Emitter @direct_effect_helper_name(sig_at int) -> str => "novac_direct_op_${@tag}${sig_at}"
+
+/// Printed with the prototypes, after the program's types and before the
+/// bodies that call them. These wrappers use the existing vtable ABI.
+fn Emitter @direct_effect_wrappers() -> str {
+    consume code = StringBuilder.new()
+    for op in @direct_effect_ops {
+        ro sig = @ctx.effects.ops[op.sig_at]
+        ro name = @direct_effect_helper_name(op.sig_at)
+        ro ret = c_type(@ctx, sig.ret_id)
+        ro slot = c_ident(op.op)
+        code.append("static inline ${ret} ${name}(${effect_vtable_c(op.eff)}* handler")
+        for i in 0..sig.param_cnt {
+            code.append(", ${c_type(@ctx, @ctx.effects.op_params[sig.param_off + i])} a${i}")
+        }
+        code.append(") {\n")
+        // Carina literals may leave operation slots empty. There is no
+        // ambient/default fallback for a direct call.
+        code.append("    if (!handler || !handler->${slot}) { nv_panic(nova_str_from_cstr(\"handler does not implement ${op.eff}.${op.op}\")); return (${ret}){0}; }\n")
+        code.append("    return handler->${slot}(handler->ctx")
+        for i in 0..sig.param_cnt { code.append(", a${i}") }
+        code.append("); }\n")
+    }
+    code
 }

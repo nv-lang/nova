@@ -91,12 +91,12 @@ export type CalleeTarget enum
     // calls through the value's NovaClosBase (fn/env), never by a symbol.
     | CalleeLocal(TyId)
 
-/// WHICH operation of WHICH effect a call names (E.9 step 2). Names, not rows:
-/// the dispatcher is the shell's, spelled from the two names
-/// (`effect_op_dispatcher_c`), and nothing of novac's is called.
+/// The operation schema and dispatch mode selected by the checker.
 export type EffectOpRef value {
     eff str /// the effect, as the call's head names it
     op str /// the operation
+    direct bool /// call through a handler value instead of the ambient slot
+    sig_at int /// operation schema row
 }
 
 /// What a resolved `Call` targets, plus the type arguments it was written with
@@ -166,7 +166,7 @@ fn same_target(a CalleeTarget, b CalleeTarget) -> bool {
         // operation of the same effect (E.9 step 2).
         CalleeEffectOp(x) => {
             match b {
-                CalleeEffectOp(y) => x.eff == y.eff && x.op == y.op
+                CalleeEffectOp(y) => x.eff == y.eff && x.op == y.op && x.direct == y.direct && x.sig_at == y.sig_at
                 CalleeFn(_) | CalleeVariant(_) | CalleeCtor(_) | CalleeSynthDisplay(_) | CalleeLocal(_) => false
             }
         }

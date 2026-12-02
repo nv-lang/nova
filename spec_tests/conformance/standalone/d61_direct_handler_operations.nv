@@ -1,0 +1,43 @@
+// D61: direct calls use the selected handler's context and evaluate its receiver once.
+// EXPECT_STDOUT 17
+// EXPECT_STDOUT 42
+// EXPECT_STDOUT receiver
+// EXPECT_STDOUT 63
+// EXPECT_STDOUT receiver
+// EXPECT_STDOUT argument
+// EXPECT_STDOUT 3
+// EXPECT_STDOUT 17
+
+fn make(answer u64) -> Effect[Random] => effect Random {
+    u64() -> u64 => answer
+    bytes(n) -> []u8 {
+        if n == 3 { return "abc".bytes() }
+        "".bytes()
+    }
+}
+
+fn receiver(answer u64) Io -> Effect[Random] {
+    println("receiver")
+    make(answer)
+}
+
+fn argument() Io -> int {
+    println("argument")
+    3
+}
+
+fn main() Io -> () {
+    ro first = make(17)
+    ro second = make(42)
+    with Random = first {
+        println(Random.u64())
+        println(second.u64())
+        println(receiver(63).u64())
+        ro bytes = receiver(64).bytes(argument())
+        println(bytes.len())
+        println(Random.u64())
+        if false && receiver(99).u64() == 99 {
+            println("unreachable")
+        }
+    }
+}

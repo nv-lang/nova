@@ -76,7 +76,7 @@ import ../sem.{c_struct, c_tag, c_tag_enum, c_maker, is_value_sum, VariantRow, r
 import ../sem.{field_range_of, variant_range_of, raw_frow, no_frow, file_decls, is_value_record, literal_elems}
 import ../sem.{recv_by_pointer_of}
 import ../sem.{vec_op_c}
-import ../sem.{decl_index_of_ty}
+import ../sem.{decl_index_of_ty, EffectOpRef}
 import ../builtins.{bool_c_literal, RECV_C_NAME, LITERAL_PUSH, EMPTY_CTOR}
 import ../builtins.{OPTION_SOME_TAG_C}
 import ../types.{TyId, is_ty, raw_ty}
@@ -182,7 +182,7 @@ export fn emit_unit(file Node, ctx Ctx, out CheckOut, reach Reach, insts []Insta
                           // empty pool found at runtime or never. Measured on
                           // this very field the day the pool was added.
                           pool: LitPool.new(), blobs: []int.new(), infos: []TyId.new(),
-                          tag, program, skip, made: []str.new(), tid_base }
+                          tag, program, skip, direct_effect_ops: []EffectOpRef.new(), made: []str.new(), tid_base }
     e.emit_type_decls(insts)
     // Module values (274.5 section 6): the cells before any function reads
     // them, the initializers after every function they may call, and the
@@ -241,9 +241,10 @@ export fn emit_unit(file Node, ctx Ctx, out CheckOut, reach Reach, insts []Insta
     // The type infos a boxing named, the same way (`Failure(e)` of `x?`, D314).
     ro infos = type_info_defs(e.ctx, e.infos, tag, tid_base)
     ro ninfos = e.infos.len()
+    ro direct_ops = e.direct_effect_wrappers()
     ro (lits, code, made) = e.into_unit_parts()
     UnitC { lits: strlit_defs(lits, tag), types: "${blobs}${infos}${code[..at_protos]}",
-            protos: code[at_protos..at_bodies], bodies: code[at_bodies..], init, made, infos: ninfos }
+            protos: "${code[at_protos..at_bodies]}${direct_ops}", bodies: code[at_bodies..], init, made, infos: ninfos }
 }
 
 /// The C file of a PROGRAM (274.11 E.10 step 2b): the shell once, every unit's

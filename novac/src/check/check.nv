@@ -170,7 +170,6 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
                     return
                 }
                 MethodCall => {
-                    @report_if_unknown_method(children)
                     @report_if_ordered_args(children)
                 }
                 Call => {

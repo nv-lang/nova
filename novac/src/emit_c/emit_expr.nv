@@ -524,15 +524,18 @@ fn Emitter mut @emit_expr(e Node) -> () {
                 "novac/src/emit_c/emit_expr.nv:523",
                 "emit: a method call resolved to a local fn callee -- door A records locals on free calls only; a method resolves by its receiver type's rows")
             CalleeEffectOp(op) => {
-                // `Os.arg_count()` (E.9 step 2): the shell's dispatcher, which
-                // runs the installed handler or the effect's default one --
-                // the handler is never looked up at the call site.
-                // A suspended unit operation leaves an interrupt note for
-                // its caller. Deliver it here even inside a called helper.
+                // A direct call supplies its table to a portable C helper.
+                // The receiver is evaluated once at the call site.
                 ro unit = @out.type_if_known(e.id_of()) == @ctx.prims.unit_id
                 if unit { @body.append("(") }
-                @body.append("${effect_op_dispatcher_c(op.eff, op.op)}(")
-                @emit_bound_args(kids, 3, false, e.id_of(), no_row(), false)
+                if op.direct {
+                    ro helper = @direct_effect_helper(op)
+                    @body.append("${helper}(")
+                    @emit_expr(kids[0])
+                } else {
+                    @body.append("${effect_op_dispatcher_c(op.eff, op.op)}(")
+                }
+                @emit_bound_args(kids, 3, false, e.id_of(), no_row(), op.direct)
                 @body.append(")")
                 if unit { @body.append(", NOVA_DIRECT_AFTER(), NOVA_UNIT)") }
                 return

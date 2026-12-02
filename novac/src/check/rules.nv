@@ -788,39 +788,16 @@ fn Checker @method_name_unknown(kids []Node) -> bool {
     }
 }
 
-/// Is the receiver a chain link that is itself broken -- a MethodCall whose
-/// own name is unknown, or one above such a link (registry 2037)? The
-/// innermost broken link is the chain's root: it is judged on its own visit,
-/// and every link above it stays silent (the 984 mark rule, chain form).
-fn Checker @recv_chain_broken(recv Node) -> bool {
-    if recv.kind_of() != NodeKind.MethodCall { return false }
-    ro rk = branch_children(recv)
-    if @method_name_unknown(rk) { return true }
-    if rk.len() >= 1 { return @recv_chain_broken(rk[0]) }
-    // A receiverless method call is a broken shape the parser already named.
-    return false
-}
-
-/// Refuse a method call whose name no door knows, unless its receiver
-/// chain already carries the root (registry 2037: one diagnostic per
-/// chain, on its innermost broken link).
-fn Checker mut @report_if_unknown_method(kids []Node) -> () {
-    if !@method_name_unknown(kids) { return }
-    // Registry 2037 (the 984 doctrine, chain form): a link standing on an
-    // already-broken receiver adds nothing -- one diagnostic per chain, on
-    // its innermost broken link. Measured before the fix:
-    // `refused_call().method().method()` gave two identical refusals, one
-    // per link, three links gave three.
-    if kids.len() >= 1 && @recv_chain_broken(kids[0]) { return }
+/// Called after the receiver was typed, so a failed chain link has already
+/// reported its own diagnostic and Effect[E] calls have their schema door.
+fn Checker mut @report_if_unknown_method(kids []Node) -> bool {
+    if !@method_name_unknown(kids) { return false }
     match kids[2] {
         Leaf(t) => {
-            // The parenthetical "(or the name is overloaded)" died with E2-b3
-            // M3: `has_name` answers existence alone, so an overloaded name
-            // never reaches this refusal -- the tail described a case this
-            // judge cannot see, and a diagnostic must not guess (D420).
             @refuse(t, "outside the subset: no such method in the declarations handed to novac")
+            true
         }
-        Branch { .. } => {}
+        Branch { .. } => false
     }
 }
 
