@@ -36,6 +36,11 @@
 после завершения дочерних файберов и очистки.
 [D75](../decisions/06-concurrency.md#current-d75) → [D455](../decisions/06-concurrency.md#current-d455)
 
+В действующей [прелюдии](../../std/src/prelude/concurrency.nv#L144)
+реализации используют имена `Finished(value)` и `Aborted`. В D455
+это расхождение отмечено отдельно. См.
+[вопросы к ревью](../decisions/README.md#consolidation-pilot).
+
 ## Сроки и исходы областей
 
 Указывайте абсолютный срок значением `Monotonic` в аргументе

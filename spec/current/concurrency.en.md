@@ -32,6 +32,11 @@ Normal completion returns `Done(value)`. If token cancellation determines
 the outcome, the scope returns `Cancelled` after its children and cleanup
 finish. [D75](../decisions/06-concurrency.md#current-d75) → [D455](../decisions/06-concurrency.md#current-d455)
 
+Current implementations use `Finished(value)` and `Aborted` in the
+[prelude](../../std/src/prelude/concurrency.nv#L144). D455 records that
+implementation difference. See the [pilot review](../decisions/README.md#consolidation-pilot)
+for its status.
+
 ## Deadlines and scope outcomes
 
 Use `deadline:` with an absolute `Monotonic` time. Use `timeout:` with a
