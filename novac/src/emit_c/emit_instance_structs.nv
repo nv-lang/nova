@@ -16,14 +16,14 @@
 
 module novac.emit_c
 
-import ../sem.{decl_of_ty, field_range_of, no_frow, raw_frow, c_type, subst_type, instance_struct_c}
+import ../sem.{decl_of_ty, field_range_of, no_frow, raw_frow, c_type, subst_type, instance_struct_c, c_name_of_program_type}
 import ../sem.{variant_range_of, raw_vrow, no_vrow}
 import ../sem.{c_ident}
 import ../types.{TyId, is_ty}
 import ../builtins.{TypeKind}
 
-/// The struct of every generic RECORD instance an instance this unit makes
-/// takes or returns, when the shell does not define it -- once each.
+/// Layouts used by callable instances or by expressions of a program record
+/// type, such as a constructor in a non-generic function.
 fn Emitter mut @emit_instance_structs(insts []Instantiation) -> () {
     mut done = []TyId.new()
     for inst in insts {
@@ -32,12 +32,17 @@ fn Emitter mut @emit_instance_structs(insts []Instantiation) -> () {
         }
         @emit_instance_struct_of(inst.ret_id, done)
     }
+    for t in @unit_types(insts) {
+        if @ctx.tys.kind_of(t) != TypeKind.TkApp || !c_name_of_program_type(@ctx, t) { continue }
+        @emit_instance_struct_of(t, done)
+    }
 }
 
 /// The struct of `t` when `t` is an instance of a generic record the shell does
 /// not define and this unit has not written yet.
 fn Emitter mut @emit_instance_struct_of(t TyId, mut done []TyId) -> () {
     if !is_ty(t) || @ctx.tys.kind_of(t) != TypeKind.TkApp { return }
+    if !@ctx.tys.is_concrete(t) { return }
     ro td = decl_of_ty(@ctx, t)
     if td.kind != TypeKind.TkRecord { return }
     ro sn = instance_struct_c(@ctx, t)
@@ -53,9 +58,15 @@ fn Emitter mut @emit_instance_struct_of(t TyId, mut done []TyId) -> () {
     for i in 0..@ctx.tys.arg_count(t) {
         args.push(@ctx.tys.arg(t, i))
     }
+    ro frange = field_range_of(td) ?? (no_frow(), 0)
+    if c_name_of_program_type(@ctx, t) {
+        mut names = []str.new()
+        for j in raw_frow(frange.0)..raw_frow(frange.0) + frange.1 {
+            @instance_forward_of(subst_type(@ctx, @ctx.fields.rows[j].type_id, args), names)
+        }
+    }
     @body.append("typedef struct ${sn} ${sn};\n")
     @body.append("struct ${sn} {\n")
-    ro frange = field_range_of(td) ?? (no_frow(), 0)
     for j in raw_frow(frange.0)..raw_frow(frange.0) + frange.1 {
         ro fd = @ctx.fields.rows[j]
         @body.append("    ${c_type(@ctx, subst_type(@ctx, fd.type_id, args))} ${c_ident(fd.name)};\n")
@@ -72,8 +83,12 @@ fn Emitter mut @emit_instance_struct_of(t TyId, mut done []TyId) -> () {
 /// beside `type Pt` was "unknown type name 'Nova_Vec____Nova_Pt_p'" at clang,
 /// alone and in a program alike. A typedef repeats legally (C11), so the one
 /// written here and the one written with the body agree.
-fn Emitter mut @emit_instance_forwards() -> () {
+fn Emitter mut @emit_instance_forwards(insts []Instantiation) -> () {
     mut done = []str.new()
+    for t in @unit_types(insts) {
+        if @ctx.tys.kind_of(t) != TypeKind.TkApp || !c_name_of_program_type(@ctx, t) { continue }
+        @instance_forward_of(t, done)
+    }
     for t in @ctx.foreign_types_cnt..@ctx.types.len() {
         ro td = @ctx.types[t]
         ro frange = field_range_of(td) ?? (no_frow(), 0)

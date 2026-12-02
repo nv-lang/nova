@@ -163,7 +163,7 @@ fn Emitter mut @emit_type_decls(insts []Instantiation) -> () {
         @emit_decl_kind(t, true)
     }
     // And the instance structs those declarations name, which come later.
-    @emit_instance_forwards()
+    @emit_instance_forwards(insts)
     // THE OPTION INSTANCES over the file's types (`Option[Addr]`): a field of a
     // record holds one BY VALUE (`NovaOpt_Nova_Addr_p home;`), so its typedef
     // must precede that record's body. Until E2-b3 step 6 they all came after
@@ -224,7 +224,7 @@ fn Emitter mut @emit_type_decls(insts []Instantiation) -> () {
     for t in 0..@ctx.types.len() {
         // A handed-over type is declared by the shell or by its owning unit
         // (see pass 1's note), so it counts as already done and never blocks anyone.
-        if t < @ctx.foreign_types_cnt {
+        if t < @ctx.foreign_types_cnt || @ctx.types[t].tparam_cnt > 0 {
             done[t] = true
         } else {
             left += 1
@@ -559,6 +559,7 @@ fn Emitter mut @emit_decl_kind(t int, fwd_only bool) -> () {
     // grew a `NovaValue_Pair` beside the file's own `Nova_Pair`. The day novac
     // emits the whole prelude it declares them itself.
     ro td = @ctx.types[t]
+    if td.tparam_cnt > 0 { return }
     match td.kind {
         TkPrim => {} // primitives own no declarations
         TkRecord => { if fwd_only { @emit_type_fwd(t) } else { @emit_record_decl(t) } }

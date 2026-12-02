@@ -219,7 +219,7 @@ fn c_name_is_abi(ctx Ctx, key CNameKey) -> bool {
 // program rather than by the shell? The one door `program_type_module` answers
 /// (sem/mangle_home.nv, #1786); a term that names no declaration (a primitive,
 /// a tuple) is not the program's.
-fn c_name_of_program_type(ctx Ctx, t TyId) -> bool {
+export fn c_name_of_program_type(ctx Ctx, t TyId) -> bool {
     if !is_ty(t) || !ctx.tys.names_a_decl(t) { return false }
     match program_type_module(ctx, ctx.tys.decl_head_of(t)) {
         Some(_) => true

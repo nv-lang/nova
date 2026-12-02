@@ -514,14 +514,7 @@ fn Checker mut @report_if_bad_for_head(kids []Node) -> () {
     }
 }
 
-/// Generic parameters are outside the subset -- and the refusal says so.
-///
-/// Until this wave the parser could not see `[T]`, so the signature derailed
-/// and the user was told the return type was missing while it was written
-/// right there. Class recorded in the divergence registry as "the refusal
-/// names the consequence, not the cause": a diagnostic that misattributes
-/// sends the reader to fix code that is correct. E2-b2 replaces this refusal
-/// with monomorphisation; the node it needs is already parsed.
+/// A free function declares its type parameters after its name.
 fn Checker mut @report_if_misplaced_generics(kids []Node) -> () {
     // Type parameters BEFORE the name of a FREE function are not a subset
     // limit, they are a misplaced form. `fn[T]` binds the RECEIVER -- the
@@ -605,37 +598,19 @@ fn Checker mut @report_if_effect_type(decl Node) -> () {
     }
 }
 
-/// The BLANKET refusal — for declarations where type parameters are not in the
-/// subset at all: a generic TYPE (`type Box[T]`) and a generic RECEIVER
-/// (`fn[T] []T @map`). A free function's own parameters are admitted with
-/// E2-b2 (mono over explicit type arguments) and do NOT come here.
+/// Refuse type parameters on declaration forms without a supported layout.
 fn Checker mut @report_if_generic_form(kids []Node) -> () {
     for c in kids {
         if c.kind_of() == NodeKind.Generics {
             @report_first_leaf_of([]Node.of(c), GENERIC_MSG)
             return
         }
-        if c.kind_of() != NodeKind.Recv { continue }
-        for r in branch_children(c) {
-            if r.kind_of() == NodeKind.Generics {
-                @report_first_leaf_of([]Node.of(r), GENERIC_MSG)
-                return
-            }
-        }
     }
 }
 
-/// A FN DECLARATION with type parameters: the FREE-function form is admitted
-/// with E2-b2, the receiver form is not.
-///
-/// `fn box_iter[T](..)` declares its parameters after the name, and that is the
-/// form mono over explicit type arguments needs. `fn[T] []T @map[U]` binds T to
-/// the RECEIVER, and a method's own parameters arrive with E2-b3: refusing it
-/// here keeps the boundary of the subset NAMED instead of guessed.
-///
-/// The POSITION rule runs first either way, so a misplaced form is told it is
-/// misplaced rather than unsupported.
-fn Checker mut @report_if_generic_decl(kids []Node) -> () {
+/// Check the parameter position before deciding whether the receiver's layout
+/// can be instantiated.
+fn Checker mut @report_if_generic_decl(kids []Node, generic_record_receiver bool) -> () {
     // RELATIVE to THIS call, not absolute (registry #1249, the #1242 class
     // grepped by a peer window, confirmed by this window with a real
     // carrier from std: `serde.nv:319`'s `fn[T Serialize] []T @serialize[S
@@ -651,12 +626,12 @@ fn Checker mut @report_if_generic_decl(kids []Node) -> () {
     if @out.len() > before {
         // The position rule already reported: one mistake, one diagnostic.
         return
-    } else {
-        // The position is fine, so the receiver form is the next question.
     }
     for c in kids {
         if c.kind_of() != NodeKind.Recv { continue }
-        for r in branch_children(c) {
+        ro recv = branch_children(c)
+        if generic_record_receiver && !generics_have_consume(recv) && !generics_have_protocol_bound(recv) { return }
+        for r in recv {
             if r.kind_of() == NodeKind.Generics {
                 @report_first_leaf_of([]Node.of(r), GENERIC_MSG)
                 return

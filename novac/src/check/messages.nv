@@ -578,6 +578,9 @@ const GENERIC_CONSUME_MSG = "outside the subset: a generic over a must-consume t
 /// wonder whether two wordings mean two different limits.
 const GENERIC_MSG = "outside the E1 subset: generic parameters are not compiled yet (planned for E2-b2)"
 
+/// A generic type was written where a concrete instance is needed.
+const GENERIC_INSTANCE_MSG = "outside the subset: this type is generic -- write its type arguments (for `Vec` the language spells the instance `[]int`, E2-b2)"
+
 /// A run the parser could not read at all.
 ///
 /// Every FORM of the language is parsed since S9.4a, so this is no longer

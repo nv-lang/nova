@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 7:11:11:payload
+
+module standalone.d119_generic_record_methods
+
+type Parcel[T] {
+    item T
+}
+
+fn Parcel[T] @unwrap() -> ro T => @item
+fn Parcel[T] @choose[U](_value U) -> int => 11
+fn Parcel[T].from(payload T) -> Self => { item: payload }
+
+fn int_parcel() -> Parcel[int] => { item: 7 }
+fn flag_parcel() -> Parcel[bool] => { item: true }
+
+fn main() Io -> () {
+    ro a = int_parcel()
+    ro b = Parcel[str].from("payload")
+    ro flag = flag_parcel()
+    assert(flag.item)
+    ro n = a.unwrap()
+    ro s = a.choose("seven")
+    ro k = a.choose(11)
+    ro p = b.unwrap()
+    println("${n}:${s}:${k}:${p}")
+}
