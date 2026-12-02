@@ -45361,46 +45361,39 @@ impl LinearityRegistry {
                 if !visited.insert(name.clone()) {
                     return level;
                 }
-                let field_level = (|| {
-                    for item in &module.items {
-                        if let Item::Type(td) = item {
-                            if td.name == name {
-                                return match &td.kind {
-                                    TypeDeclKind::Record(fields) =>
-                                        fields.iter().fold(None, |acc, f| {
+                let field_level = module.items.first_type_decl(&name).and_then(|td| {
+                    match &td.kind {
+                        TypeDeclKind::Record(fields) =>
+                            fields.iter().fold(None, |acc, f| {
+                                let f_level = if f.consume {
+                                    Some(ConsumeLevel::MustConsume)
+                                } else {
+                                    self.type_consume_level_v(&f.ty, module, visited)
+                                };
+                                Self::combine_consume_level(acc, f_level)
+                            }),
+                        TypeDeclKind::Sum(variants) =>
+                            variants.iter().fold(None, |acc, v| {
+                                let v_level = match &v.kind {
+                                    SumVariantKind::Tuple(payloads) =>
+                                        payloads.iter().fold(None, |a2, p|
+                                            Self::combine_consume_level(a2, self.type_consume_level_v(p, module, visited))),
+                                    SumVariantKind::Record(fields) =>
+                                        fields.iter().fold(None, |a2, f| {
                                             let f_level = if f.consume {
                                                 Some(ConsumeLevel::MustConsume)
                                             } else {
                                                 self.type_consume_level_v(&f.ty, module, visited)
                                             };
-                                            Self::combine_consume_level(acc, f_level)
+                                            Self::combine_consume_level(a2, f_level)
                                         }),
-                                    TypeDeclKind::Sum(variants) =>
-                                        variants.iter().fold(None, |acc, v| {
-                                            let v_level = match &v.kind {
-                                                SumVariantKind::Tuple(payloads) =>
-                                                    payloads.iter().fold(None, |a2, p|
-                                                        Self::combine_consume_level(a2, self.type_consume_level_v(p, module, visited))),
-                                                SumVariantKind::Record(fields) =>
-                                                    fields.iter().fold(None, |a2, f| {
-                                                        let f_level = if f.consume {
-                                                            Some(ConsumeLevel::MustConsume)
-                                                        } else {
-                                                            self.type_consume_level_v(&f.ty, module, visited)
-                                                        };
-                                                        Self::combine_consume_level(a2, f_level)
-                                                    }),
-                                                SumVariantKind::Unit => None,
-                                            };
-                                            Self::combine_consume_level(acc, v_level)
-                                        }),
-                                    _ => None,
+                                    SumVariantKind::Unit => None,
                                 };
-                            }
-                        }
+                                Self::combine_consume_level(acc, v_level)
+                            }),
+                        _ => None,
                     }
-                    None
-                })();
+                });
                 visited.remove(&name);
                 Self::combine_consume_level(level, field_level)
             }
@@ -62185,6 +62178,37 @@ mod p248_mech_no_copy_tests {
     }
 
     #[test]
+    fn type_consume_index_tracks_module_item_mutations() {
+        let mut module = parse_ok(
+            "type Res consume { n int }\n\
+             type Wrapper { n int }\n\
+             type Replacement { resource Res }\n",
+        );
+        let registry = LinearityRegistry::build(&module);
+        let wrapper = named("Wrapper");
+        assert_eq!(registry.type_consume_level(&wrapper, &module), None);
+
+        let Item::Type(replacement) = &mut module.items[2] else {
+            panic!("expected the replacement type declaration");
+        };
+        replacement.name = "Wrapper".into();
+        assert_eq!(
+            registry.type_consume_level(&named("Replacement"), &module),
+            None,
+        );
+        assert_eq!(registry.type_consume_level(&wrapper, &module), None);
+
+        module.items.swap(1, 2);
+        assert_eq!(
+            registry.type_consume_level(&wrapper, &module),
+            Some(ConsumeLevel::MustConsume),
+        );
+
+        module.items.remove(1);
+        assert_eq!(registry.type_consume_level(&wrapper, &module), None);
+    }
+
+    #[test]
     fn no_copy_attr_parses_and_sets_ast_flag() {
         let module = parse_ok("#no_copy\ntype Handle value priv { n u32 }\n");
         let td = module.items.iter().find_map(|it| match it {
@@ -62623,7 +62647,7 @@ mod named_tuple_ctor_infer_tests {
         let m = Module {
             name: vec!["test".to_string()],
             imports: Vec::new(),
-            items: vec![Item::Type(p), Item::Fn(user_equal)],
+            items: vec![Item::Type(p), Item::Fn(user_equal)].into(),
             attrs: Vec::new(),
             doc_attrs: Vec::new(),
             span: dummy_span(),

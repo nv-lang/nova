@@ -873,7 +873,7 @@ pub fn resolve_imports_inline_ex(
         path: entry_canon_for_peer,
         file_id: MAIN_FILE_ID,
         imports: module.imports.clone(),
-        items_here: module.items.clone(),
+        items_here: module.items.to_vec(),
         // Plan 42.15: заполнится после resolve entry's imports.
         imported_item_names: HashSet::new(),
         // Plan 42.15: entry — часть компилируемого module.
@@ -1079,7 +1079,7 @@ pub fn resolve_imports_inline_ex(
             path: sib.path.clone(),
             file_id: sib.file_id,
             imports: sib.module.imports.clone(),
-            items_here: sib.module.items.clone(),
+            items_here: sib.module.items.to_vec(),
             imported_item_names: HashSet::new(),
             is_entry_module: true,
             module_name: sib.module.name.clone(),
@@ -1386,7 +1386,7 @@ pub fn resolve_imports_inline_ex(
     for sib in siblings[entry_insert_at..].iter_mut() {
         new_items.append(&mut sib.module.items);
     }
-    module.items = new_items;
+    module.items = new_items.into();
     // Registry #1370: a side-table the PARSER fills per file does not survive
     // the merge unless it is carried here with the items. The only such
     // table on `Module` is `consume_match_scrutinees` (#1331, D157): before
@@ -2246,7 +2246,7 @@ fn resolve_one(
                 path: peer_canon,
                 file_id: peer_file_id,
                 imports: peer_module.imports.clone(),
-                items_here: peer_module.items.clone(),
+                items_here: peer_module.items.to_vec(),
                 imported_item_names: HashSet::new(),
                 is_entry_module: false,
                 // Plan 81 Ф.1: declared module name для group-isolation.
