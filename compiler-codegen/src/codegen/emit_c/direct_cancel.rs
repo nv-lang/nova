@@ -128,14 +128,6 @@ impl CEmitter {
         Ok(())
     }
 
-    /// A statement of a block: a delivery point after it when the block is
-    /// written inside the owning body.
-    pub(super) fn emit_stmt_direct(&mut self, stmt: &crate::ast::Stmt) -> Result<(), String> {
-        self.emit_stmt(stmt)?;
-        self.line("NOVA_DIRECT_AFTER();");
-        Ok(())
-    }
-
     /// A statement of a block: a delivery point after it when the block
     /// belongs to an owning frame.
     pub(super) fn emit_stmt_in_frame(&mut self, stmt: &crate::ast::Stmt) -> Result<(), String> {
