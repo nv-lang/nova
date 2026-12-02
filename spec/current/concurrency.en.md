@@ -1,0 +1,109 @@
+# Concurrency
+
+Pilot scope: structured cancellation, scope deadlines, and sharing across
+fiber boundaries. Cite sources as `[Dn](../decisions/<file>.md#current-dn)`.
+A source followed by `→` and another source records the scope of a revision.
+
+## Structured scopes and tokens
+
+Use `spawn` to start a child fiber in the enclosing `supervised` scope.
+The scope waits for its registered children before it exits. The entry
+point `main` has an implicit scope. [D92](../decisions/06-concurrency.md#current-d92)
+
+Use `detach` for a fiber that the enclosing scope does not join. [D50](../decisions/06-concurrency.md#current-d50)
+
+Use `supervised(cancel: tok) { … }` to make the scope externally cancellable.
+The caller creates `tok` with `CancelToken.new()` and retains it when the
+scope exits. A token can bind to only one live scope at a time. If a
+second live scope tries to bind the token, the runtime panics.
+[D75](../decisions/06-concurrency.md#current-d75)
+
+Use `tok.cancel()` to request cancellation. If the token is not bound yet,
+it retains the request. When the scope binds that token, the scope enters
+its body and delivers cancellation at the first suspension point. Repeated
+requests preserve the first request. Use `tok.is_cancelled()` to read the
+flag without suspending. If you call `child.cancelled_by(parent)`, cancellation
+of `parent` propagates to `child` only in that direction.
+[D75](../decisions/06-concurrency.md#current-d75) → [D442](../decisions/06-concurrency.md#current-d442)
+and [D188](../decisions/03-syntax.md#current-d188).
+
+With `cancel:`, a body of type `T` gives the scope type `Outcome[T]`.
+Normal completion returns `Done(value)`. If token cancellation determines
+the outcome, the scope returns `Cancelled` after its children and cleanup
+finish. [D75](../decisions/06-concurrency.md#current-d75) → [D455](../decisions/06-concurrency.md#current-d455)
+
+## Deadlines and scope outcomes
+
+Use `deadline:` with an absolute `Monotonic` time. Use `timeout:` with a
+`Duration` to set the deadline relative to `Monotonic.now()`. Specify each
+argument at most once. You can combine either form with `cancel:` in either
+order. You cannot combine `deadline:` with `timeout:`. The scope
+inherits its enclosing deadline and can shorten it. An already expired
+deadline requests cancellation immediately.
+[D75](../decisions/06-concurrency.md#current-d75) → [D408](../decisions/06-concurrency.md#current-d408)
+
+When a scope has both a token and a deadline, the first trigger determines
+the cancellation outcome. If the deadline expires first, the scope reports
+`Fail[TimeoutError]` after cleanup unless an `on_timeout:` handler applies.
+A real user failure takes precedence over cancellation. Panic takes
+precedence over user failure.
+[D408](../decisions/06-concurrency.md#current-d408),
+[D414](../decisions/06-concurrency.md#current-d414),
+[D455](../decisions/06-concurrency.md#current-d455)
+
+With a deadline and without `cancel:`, the scope has the type of its body.
+An `on_timeout:` handler receives `TimeoutError { deadline_ns i64 }` and
+returns a value of the body type in place of `Fail[TimeoutError]`.
+[D408](../decisions/06-concurrency.md#current-d408) → [D449](../decisions/06-concurrency.md#current-d449)
+
+With `cancel:`, the scope still has type `Outcome[T]` when you set a deadline.
+[D449](../decisions/06-concurrency.md#current-d449) → [D455](../decisions/06-concurrency.md#current-d455).
+See the [review notes](../decisions/README.md#consolidation-pilot)
+for the combined handler wording.
+
+## Delivery and cleanup
+
+The direct body of `supervised` runs in the calling fiber. Cancellation
+covers that body as well as the registered children.
+[D439](../decisions/06-concurrency.md#current-d439) → [D442](../decisions/06-concurrency.md#current-d442).
+[D408](../decisions/06-concurrency.md#current-d408) → [D442](../decisions/06-concurrency.md#current-d442)
+
+The scope retains the cancellation request until it finishes. If the runtime cancels
+queued work before it starts, that work does not run. If a running
+operation has a cancellation protocol, the runtime uses that protocol.
+If the work cannot be interrupted, the operation waits for completion and
+retains the resources the backend still uses. An operation may release the
+waiting fiber early if the remaining work owns all resources independently
+and the operation discards the late result.
+[D442](../decisions/06-concurrency.md#current-d442) → [D501](../decisions/06-concurrency.md#current-d501)
+
+When cancellation interrupts a wait, each layer completes its own cleanup
+and returns according to its contract. The owning frame (the body of
+`supervised`, `spawn`, or `detach`) delivers internal `CANCEL` after the call
+that entered the wait. Ordinary execution in that frame stops there.
+`Cleanup[E]` remains protected. Cancellation does not roll back external
+effects. A deadline sets the time of the request. Cleanup and the completion
+of uninterruptible work may take longer. If the compiler proves that a
+path in a scope with an explicit or inherited deadline cannot be interrupted,
+it issues a warning.
+[D442](../decisions/06-concurrency.md#current-d442),
+[D501](../decisions/06-concurrency.md#current-d501),
+[D188](../decisions/03-syntax.md#current-d188)
+
+## Fiber boundaries
+
+The capture check applies at `spawn`, `parallel for`, and `detach`.
+Immutable views can cross a fiber boundary for reading. A mutable capture
+requires a type that permits safe mutation through aliases. A mutable
+scalar alone does not meet that requirement. Shared mutable access requires verified safety. Function effect rows express
+safety at call boundaries. See the [review notes](../decisions/README.md#consolidation-pilot)
+for the status of the `#share` declaration.
+[D415](../decisions/06-concurrency.md#current-d415) → [D446](../decisions/06-concurrency.md#current-d446) → [D493](../decisions/04-effects.md#current-d493)
+
+Use `spawn consume` or `detach consume` to transfer tracked ownership to the
+child at launch. After the transfer, using the original binding is an
+error. The form with `=` also accepts an independent value snapshot. In
+that case, the child receives the snapshot at launch and the source remains
+available. If a copy gives access to shared mutable state, including
+through a field, the compiler rejects that source.
+[D415](../decisions/06-concurrency.md#current-d415) → [D503](../decisions/06-concurrency.md#current-d503)

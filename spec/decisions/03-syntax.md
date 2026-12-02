@@ -9446,6 +9446,9 @@ checker-overflow), см. `[M-181-pattern-var-rebind]`. Nested-scope double-consu
 ---
 
 ## D188. `Cleanup[E]` protocol + `consume X = expr { body }` scope-block {#d188}
+<a name="current-d188"></a>
+<!-- feature: concurrency; revised-by: -; revises: - -->
+
 > **Уточнено [D432](02-types.md#d432) (2026-11-29):** конструирование записи с consume-полем (в том
 > числе сокращённая запись `{ g }`) — точка передачи владения и снятия автоочистки источника.
 

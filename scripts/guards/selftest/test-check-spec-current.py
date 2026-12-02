@@ -1,0 +1,136 @@
+#!/usr/bin/env python3
+"""Exercise all four checks with a dated local Git history."""
+
+import importlib
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+GUARD = Path(__file__).resolve().parents[1] / "check-spec-current.py"
+sys.path.insert(0, str(GUARD.parent))
+guard = importlib.import_module("check-spec-current")
+
+
+class SpecCurrentTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.source = "spec/decisions/06-concurrency.md"
+        self.chapters = [f"spec/current/concurrency.{lang}.md" for lang in ("ru", "en")]
+        self.run_git("init", "-q")
+        self.rule = """## D1. First
+<a name="current-d1"></a>
+<!-- feature: concurrency; revised-by: D2; revises: -; status: superseded -->
+Old rule.
+
+## D2. Second
+<a name="current-d2"></a>
+<!-- feature: concurrency; revised-by: -; revises: D1 -->
+Revised rule.
+
+## D3. Neighbor
+A separate rule.
+"""
+        self.citation = "[D1](../decisions/06-concurrency.md#current-d1) → [D2](../decisions/06-concurrency.md#current-d2)"
+        self.write(self.source, self.rule)
+        for chapter in self.chapters:
+            self.write(chapter, self.citation + "\n")
+        self.check("--write-index")
+        self.check("--record-review", "concurrency")
+        self.commit("2020-01-01")
+        self.base = self.run_git("rev-parse", "HEAD").strip()
+
+    def write(self, name, content):
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+
+    def run_git(self, *args, env=None):
+        return subprocess.check_output(["git", "-C", str(self.root), *args], env=env, text=True)
+
+    def commit(self, day):
+        paths = [self.source, *self.chapters, str(guard.INDEX), str(guard.REVIEWS)]
+        self.run_git("add", "--", *paths)
+        env = dict(os.environ, GIT_AUTHOR_DATE=f"{day}T12:00:00+00:00",
+                   GIT_COMMITTER_DATE=f"{day}T12:00:00+00:00",
+                   GIT_AUTHOR_NAME="Selftest", GIT_COMMITTER_NAME="Selftest",
+                   GIT_AUTHOR_EMAIL="selftest@example.invalid", GIT_COMMITTER_EMAIL="selftest@example.invalid")
+        staged = self.run_git("diff", "--cached", "--name-only").splitlines()
+        scopes = [name for name in paths if name in staged]
+        self.run_git("-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null",
+                     "commit", "-s", "-qm", "Fixture revision", "--only", "--", *scopes, env=env)
+
+    def check(self, *args, error=None):
+        result = subprocess.run([sys.executable, str(GUARD), "--root", str(self.root), *args],
+                                capture_output=True, text=True)
+        if error is None:
+            self.assertEqual(result.returncode, 0, result.stderr)
+        else:
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn(error, result.stderr)
+
+    def test_language_pair_per_commit(self):
+        self.write(self.chapters[0], self.citation + "\nRU change\n")
+        self.check(error="working tree: change both languages")
+        self.commit("2020-01-02")
+        self.write(self.chapters[1], self.citation + "\nEN change\n")
+        self.commit("2020-01-03")
+        self.check("--base", self.base, error="change both languages")
+        pair_base = self.run_git("rev-parse", "HEAD").strip()
+        for chapter in self.chapters:
+            self.write(chapter, self.citation + "\nPaired change\n")
+        self.commit("2020-01-04")
+        self.check("--base", pair_base)
+
+    def test_provenance(self):
+        chapter = self.chapters[0]
+        self.write(chapter, self.citation.replace("#current-d2", "#missing"))
+        self.check(error="invalid decision link")
+        self.write(chapter, self.citation.replace(" → ", ", "))
+        self.check(error="record the successor of superseded D1")
+        self.write(chapter, self.citation + " [D9](../decisions/06-concurrency.md#current-d9)")
+        self.check(error="invalid decision link")
+        self.write(chapter, self.citation + "\n")
+        self.check()
+
+    def test_feature_index(self):
+        self.write(guard.INDEX, "Stale\n")
+        self.check(error="feature index is stale")
+        self.check("--write-index")
+        self.check()
+        self.write(self.source, self.rule.replace("revises: D1", "revises: -"))
+        self.check("--write-index", error="missing reciprocal revision metadata")
+        self.write(self.source, self.rule)
+        self.check()
+
+    def test_freshness(self):
+        self.write(self.source, self.rule.replace("A separate rule.", "An old unrelated edit."))
+        self.commit("2020-01-02")
+        self.check()
+        self.write(self.source, self.rule.replace("Revised rule.", "Changed rule."))
+        self.commit("2020-01-03")
+        decisions = guard.sources(self.root)
+        chapter_sources = guard.check_provenance(self.root, decisions)
+
+        def at(day):
+            instant = guard.datetime.fromisoformat(day + "T13:00:00+00:00")
+            guard.check_freshness(self.root, decisions, chapter_sources, instant)
+
+        at("2020-01-16")
+        with self.assertRaisesRegex(ValueError, "exceed 14 days: D2"):
+            at("2020-01-17")
+        self.check(error="exceed 14 days: D2")
+        self.check("--record-review", "concurrency")
+        self.commit("2020-01-17")
+        at("2020-01-17")
+        self.write(self.source, self.rule.replace("Revised rule.", "Changed again."))
+        self.commit("2020-01-18")
+        at("2020-01-28")
+
+
+if __name__ == "__main__":
+    unittest.main()

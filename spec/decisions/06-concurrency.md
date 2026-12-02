@@ -235,6 +235,9 @@ inverse-маркером.
 ---
 
 ## D50. Concurrency model: `spawn`, `detach`, `Blocking`
+<a name="current-d50"></a>
+<!-- feature: concurrency; revised-by: D501; revises: - -->
+
 > **Уточнено [D501](#d501) (2026-11-29):** запрос отмены во время блокирующей работы устойчив к состоянию слота
 > и доставляется на безопасной границе возврата; правило «in-flight работа не прерывается» §4 — его частный случай.
 > **Уточнено [D502](#d502) (2026-11-30, реестр 221.1 №2099):** блокирующая работа исполняется в пуле Nova, растущем
@@ -1214,6 +1217,8 @@ bootstrap-codegen (`compiler-codegen/`):
 ---
 
 ## D75. `supervised(cancel: tok)` — структурная отмена с внешним токеном
+<a name="current-d75"></a>
+<!-- feature: concurrency; revised-by: D408 D442 D455; revises: - -->
 
 > ⚠️ **REVISED (2026-05-14).** Раньше D75 вводил отдельный keyword
 > `cancel_scope { tok => body }`. Он **удалён**. Внешняя отмена теперь
@@ -2833,6 +2838,8 @@ unifies сейчас раздроблённые blocking-mechanism'ы.
 ---
 
 ## D92. Top-level `main` как implicit supervised scope
+<a name="current-d92"></a>
+<!-- feature: concurrency; revised-by: -; revises: - -->
 
 > **Введён:** Plan 22 Ф.5 (2026-05-11).
 > **Реализация:** `compiler-codegen/src/codegen/emit_c.rs` (emit_main_wrapper)
@@ -6985,6 +6992,8 @@ Cross-module callee-резолюция, точность str-literal-interning, 
 ---
 
 ## D408. `supervised(deadline:/timeout:)` — областной срок → отмена → `TimeoutError` (Plan 174)
+<a name="current-d408"></a>
+<!-- feature: concurrency; revised-by: D442 D449; revises: D75 -->
 
 > Расширяет [D50](#d50) / [D75](#d75) (`supervised` / `supervised(cancel: tok)`).
 > Нормативная база — план 173 §3a «Bounded-shutdown — дедлайн на SCOPE, не на
@@ -7083,6 +7092,8 @@ sleep(5000); абсолютный deadline; вложенность inner-can't-e
 earliest-of-two ×2; zero→immediate).
 
 ## D449. `supervised(on_timeout:)` — срок как ЗНАЧЕНИЕ, а не как эффект
+<a name="current-d449"></a>
+<!-- feature: concurrency; revised-by: D455; revises: D408 -->
 
 > Принято владельцем 2026-08-09 («`on_timeout: |_| Err(ReadFailed)` — ОК»).
 > Расширяет [D408](#d408) (`deadline:`/`timeout:`). Записано ДО реализации:
@@ -7153,6 +7164,8 @@ with Fail[TimeoutError] = |_e| Err(ReadFailed) {          // что делать
 №457, затем D449. Решение владельца: делать **до тега** безусловно.
 
 ## D414. Structured error propagation — primary-selection precedence, detach-policy, channel closed-vs-value (Plan 173 Ф.3)
+<a name="current-d414"></a>
+<!-- feature: concurrency; revised-by: -; revises: - -->
 
 > Дом Ф.3-остатка плана [173](../../docs/plans/173-error-system-unify-harden.md)
 > (structured-concurrency error handling), поверх субстрата [173.0](../../docs/plans/173.0-concurrency-runtime-substrate.md)
@@ -7332,6 +7345,9 @@ completion-плотность / N=2000 back-pressure / Escalate), `supervised_va
 (set-equality канон для user-тестов).
 
 ## D415. Data-race freedom — `#share`-атрибут, capture-check, consume-в-spawn (Plan 173.3)
+<a name="current-d415"></a>
+<!-- feature: concurrency; revised-by: D446 D503; revises: - -->
+
 > **Уточнено [D503](#d503) (2026-11-29):** форма с `=` допускает передачу отслеживаемого
 > consume-владения и снимок значения, копия которого не делит изменяемого состояния;
 > общий изменяемый хендл (контейнер, замок, буфер, в том числе внутри агрегата) — ошибка.
@@ -8177,6 +8193,8 @@ address-sized, `intptr_t`/`uintptr_t` — Plan 133), а `AtomicPtr` был
 ---
 
 ## D439. `supervised{}` — прямая блокирующая операция в теле без `spawn` (Plan 221.1 №162)
+<a name="current-d439"></a>
+<!-- feature: concurrency; revised-by: D442; revises: - -->
 
 > **Статус:** ✅ landed (реестр 221.1 №162, P1, 2026-07-30), **ограничение
 > «cancel:/timeout: не защищают прямую блокирующую операцию тела» (Правило,
@@ -8387,6 +8405,9 @@ runtime TLS), а `spawn`'нутый ребёнок получает СВОЮ к�
 ---
 
 ## D442. `supervised(cancel:/timeout:/deadline:)` покрывает ВЕСЬ блок, включая прямую блокирующую операцию тела (Plan 221.1 №165)
+<a name="current-d442"></a>
+<!-- feature: concurrency; revised-by: D501; revises: D75 D408 D439 -->
+
 > **Амендмент [D501](#d501) (2026-11-29):** запрос отмены устойчив к состоянию слота и доставляется
 > на безопасной границе возврата непрозрачного вызова; операция с протоколом отмены прерывается по нему.
 
@@ -8641,6 +8662,8 @@ out of its scope). `std/src/concurrency/supervised_deadline_test.nv`
 ---
 
 ## D446. Свойство «безопасен для одновременного использования» и требование на границах
+<a name="current-d446"></a>
+<!-- feature: concurrency; revised-by: D493; revises: D415 -->
 
 > **Путь закрытия принятого направления (2026-10-16):** типовая safety-бирка
 > функционального значения оформляется как эффект в декларации/строке, не как
@@ -9198,6 +9221,8 @@ SharedLog `#share`-vouch value-record легален).
 ---
 
 ## D455. Исход отмены выражен ЗНАЧЕНИЕМ области: `supervised(cancel:)` даёт `Outcome[T]` (2026-08-10)
+<a name="current-d455"></a>
+<!-- feature: concurrency; revised-by: -; revises: D75 D449 -->
 
 > **Status:** accepted (решение владельца, 2026-08-10, вариант «C» из четырёх
 > предложенных). Продолжает [D449](#d449) («срок как ЗНАЧЕНИЕ, а не как эффект»)
@@ -9308,6 +9333,8 @@ Rust: отменённость видна в ЗНАЧЕНИИ (`JoinError::is_ca
 выше. [D449](#d449) — наш собственный прецедент «срок как значение».
 
 ## D501. Доставка отмены во время блокирующей операции: устойчивый запрос и безопасная граница возврата (2026-11-29) {#d501}
+<a name="current-d501"></a>
+<!-- feature: concurrency; revised-by: -; revises: D50 D442 -->
 
 > **Уточнено — D442 (решение владельца, реестр 221.1 №2146):** безопасная граница возврата непрозрачного вызова — это CANCEL, доставляемый кадром-владельцем области после завершения протокола бэкенда и очистки самого слоя; код слоя после ожидания исполняется. Датированный текст — в шапке D442.
 
@@ -9478,6 +9505,8 @@ callback после отмены, вложенный срок, прямое те
 после на машине с дорогим созданием потока.
 
 ## D503. Что допускает `consume` на границе волокна: владение или независимый снимок — не общий изменяемый хендл (2026-11-29) {#d503}
+<a name="current-d503"></a>
+<!-- feature: concurrency; revised-by: -; revises: D415 -->
 
 **Дата:** 2026-11-29. **Статус:** ACTIVE (норма); реализация — отдельной
 посадкой после блока (сначала замер отказов по корпусу). **Основание:**
