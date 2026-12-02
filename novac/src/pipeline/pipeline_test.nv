@@ -917,10 +917,15 @@ test "the empty vector `[]T.new()` is built from the shell's constructor, as a v
 export type Vec[T] { n int }")
     ro (d1, _) = compile_to_c("fn take(xs []int) -> int => 1\nfn mk() -> []int => []int.new()\nfn main() {\n mut v = []int.new()\n v = []int.new()\n println(take(v))\n println(take([]int.new()))\n println(take(mk()))\n}", std)
     assert(d1.len() == 0)
-    // A capacity argument: the oracle takes it, the subset does not -- named.
+    // The positional spelling is outside this constructor door.
     ro (d2, _) = compile_to_c("fn main() {\n ro v = []int.new(4)\n println(1)\n}", std)
     assert(d2.len() == 1)
-    assert(d2[0].message.contains("takes no arguments"))
+    assert(d2[0].message.contains("one named `cap` argument"))
+    ro (dc, _) = compile_to_c("fn main() {\n ro v = []int.new(cap: 3)\n println(1)\n}\n", std)
+    assert(dc.len() == 0, messages(dc))
+    ro (db, _) = compile_to_c("fn main() {\n ro v = []int.new(cap: true)\n println(1)\n}\n", std)
+    assert(db.len() == 1, messages(db))
+    assert(db[0].message.contains("capacity must have type"))
     // An element type the shell carries no instance for: the shell's refusal,
     // not the form's.
     ro (d3, _) = compile_to_c("type Pt { n int }\nfn main() {\n ro v = []Pt.new()\n println(1)\n}", std)
