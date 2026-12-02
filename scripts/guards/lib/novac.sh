@@ -273,6 +273,19 @@ novac_program_root() {
 # модуль-соседа судится по сигнатуре владельца (шаг 2а); без переменной такой вход
 # отвергался бы как «необъявленный тип» — отказ раннера, а не компилятора.
 novac_run_check() {
+    # A fixture's .handed.nv.txt sidecar is std input for this check alone.
+    if [ -f "$2.handed.nv.txt" ]; then
+        (
+            _nc_std="${NOVA_STD_PATH:-std/src}"
+            _nc_overlay=$(mktemp -d "${TMPDIR:-/tmp}/novac-handed.XXXXXX") || exit 2
+            trap 'rm -rf "$_nc_overlay"' 0
+            cp -R "$_nc_std/." "$_nc_overlay/" &&
+                cp "$2.handed.nv.txt" "$_nc_overlay/fixture_handed.nv" || exit 2
+            unset NOVAC_SELF_PATH
+            NOVA_STD_PATH="$_nc_overlay" "$1" check "$2"
+        ) > "$3" 2> "$4" </dev/null
+        return $?
+    fi
     novac_program_root "$2"
     if [ -n "$NOVAC_PROG_ROOT" ]; then
         NOVAC_SELF_PATH="$NOVAC_PROG_ROOT" "$1" check "$2" > "$3" 2> "$4" </dev/null
@@ -281,8 +294,17 @@ novac_run_check() {
     fi
 }
 
-# novac_check_key FILE — имя записи кэша для пути (cksum пути и его длина).
+# Path keys identify ordinary checks. A handed fixture also depends on its
+# entry, sidecar and the std root selected for its private overlay.
 novac_check_key() {
+    if [ -f "$1.handed.nv.txt" ]; then
+        {
+            printf '%s\n' "$1" "${NOVA_STD_PATH:-std/src}"
+            sha256sum < "$1"
+            sha256sum < "$1.handed.nv.txt"
+        } | sha256sum | cut -d ' ' -f1
+        return
+    fi
     printf '%s' "$1" | cksum | tr ' ' '-'
 }
 

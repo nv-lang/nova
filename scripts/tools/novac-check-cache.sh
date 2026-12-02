@@ -74,6 +74,9 @@ while IFS= read -r _f; do
     if [ -n "$NOVAC_PROG_ROOT" ]; then
         NPROG=$((NPROG + 1))
         printf '%s\n' "$_f" >> "$B/prog"
+    elif [ -f "$_f.handed.nv.txt" ]; then
+        # Its std overlay must not be shared with a batch.
+        printf '%s\n' "$_f" >> "$B/prog"
     else
         printf '%s\n' "$_f" >> "$B/plain"
     fi
