@@ -1,0 +1,33 @@
+// EXPECT_COMPILE_ERROR E_TRY_PARSE_RETRACTED
+module neg.p1007_try_parse_retracted
+
+fn main() -> () {
+    // nova:expect E_TRY_PARSE_RETRACTED
+    ro _ = int.try_parse("1")
+    // nova:expect E_TRY_PARSE_RETRACTED
+    ro _ = i64.try_parse("1")
+    // nova:expect E_TRY_PARSE_RETRACTED
+    ro _ = i32.try_parse("1")
+    // nova:expect E_TRY_PARSE_RETRACTED
+    ro _ = i16.try_parse("1")
+    // nova:expect E_TRY_PARSE_RETRACTED
+    ro _ = i8.try_parse("1")
+    // nova:expect E_TRY_PARSE_RETRACTED
+    ro _ = uint.try_parse("1")
+    // nova:expect E_TRY_PARSE_RETRACTED
+    ro _ = u64.try_parse("1")
+    // nova:expect E_TRY_PARSE_RETRACTED
+    ro _ = u32.try_parse("1")
+    // nova:expect E_TRY_PARSE_RETRACTED
+    ro _ = u16.try_parse("1")
+    // nova:expect E_TRY_PARSE_RETRACTED
+    ro _ = u8.try_parse("1")
+    // nova:expect E_TRY_PARSE_RETRACTED
+    ro _ = f32.try_parse("1")
+    // nova:expect E_TRY_PARSE_RETRACTED
+    ro _ = f64.try_parse("1")
+    // nova:expect E_TRY_PARSE_RETRACTED
+    ro _ = bool.try_parse("1")
+    // nova:expect E_TRY_PARSE_RETRACTED
+    ro _ = char.try_parse("1")
+}

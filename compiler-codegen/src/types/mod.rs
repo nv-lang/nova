@@ -11549,6 +11549,27 @@ impl<'a> TypeCheckCtx<'a> {
         }
         match &e.kind {
             ExprKind::Call { func, args, trailing } => {
+                let parse_target = match &func.kind {
+                    ExprKind::Path(parts) if parts.len() == 2 && parts[1] == "try_parse" => {
+                        Some(parts[0].as_str())
+                    }
+                    ExprKind::Member { obj, name } if name == "try_parse" => match &obj.kind {
+                        ExprKind::Ident(target) if !scope.contains_key(target) => Some(target.as_str()),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                if let Some(target) = parse_target {
+                    if matches!(target, "int" | "uint" | "i8" | "i16" | "i32" | "i64"
+                        | "u8" | "u16" | "u32" | "u64" | "f32" | "f64" | "bool" | "char")
+                    {
+                        errors.push(Diagnostic::new(
+                            format!("[E_TRY_PARSE_RETRACTED] `{target}.try_parse(s)` has been removed. Use `s.to_{target}()` and handle its Result."),
+                            e.span,
+                        ));
+                        return;
+                    }
+                }
                 // #1517: a variant constructor's payload count (`variant_ctor.rs`).
                 self.check_variant_ctor_arity(e, scope, errors);
                 // 172.1.2 Шаг 2: func-позиция — Member здесь = метод-вызов, не field-read.
