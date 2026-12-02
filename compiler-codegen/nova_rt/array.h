@@ -531,12 +531,8 @@ static inline NovaOpt_nova_int nova_str_find(nova_str s, nova_str needle) {
             r.value = cp;
             return r;
         }
-        unsigned char b = (unsigned char)s.ptr[i];
-        if      (b < 0x80) i += 1;
-        else if ((b & 0xE0) == 0xC0) i += 2;
-        else if ((b & 0xF0) == 0xE0) i += 3;
-        else if ((b & 0xF8) == 0xF0) i += 4;
-        else                          i += 1;
+        size_t width = nova_utf8_lead_width(s.ptr[i]);
+        i += width ? width : 1;
         cp++;
     }
     r.tag = NOVA_TAG_Option_None; r.value = 0;
@@ -546,11 +542,7 @@ static inline NovaOpt_nova_int nova_str_find(nova_str s, nova_str needle) {
 static inline NovaOpt_nova_int nova_str_rfind(nova_str s, nova_str needle) {
     NovaOpt_nova_int r;
     /* Сначала посчитаем общее число codepoint'ов в s. */
-    nova_int total_cp = 0;
-    for (size_t i = 0; i < s.len; i++) {
-        unsigned char c = (unsigned char)s.ptr[i];
-        if ((c & 0xC0) != 0x80) total_cp++;
-    }
+    nova_int total_cp = nova_str_char_len(s);
     if (needle.len == 0) {
         r.tag = NOVA_TAG_Option_Some; r.value = total_cp; return r;
     }
@@ -564,12 +556,8 @@ static inline NovaOpt_nova_int nova_str_rfind(nova_str s, nova_str needle) {
         if (memcmp(s.ptr + i, needle.ptr, needle.len) == 0) {
             last_cp = cp;
         }
-        unsigned char b = (unsigned char)s.ptr[i];
-        if      (b < 0x80) i += 1;
-        else if ((b & 0xE0) == 0xC0) i += 2;
-        else if ((b & 0xF0) == 0xE0) i += 3;
-        else if ((b & 0xF8) == 0xF0) i += 4;
-        else                          i += 1;
+        size_t width = nova_utf8_lead_width(s.ptr[i]);
+        i += width ? width : 1;
         cp++;
     }
     if (last_cp < 0) { r.tag = NOVA_TAG_Option_None; r.value = 0; return r; }
@@ -598,10 +586,8 @@ static inline nova_int nova_str_byte_len(nova_str s) {
  * → no object-code change). The live O(1) primitives `nova_str_byte_len` /
  * `nova_str_char_at` above/below are untouched. */
 
-/* ---- nova_str_char_at: codepoint по codepoint-индексу.
- * Возвращает Option[char] = NovaOpt_nova_char (Plan 70.3: distinct typedef).
- * None если idx out-of-range или невалидный UTF-8. O(idx) — линейная
- * итерация по UTF-8. */
+/* Bootstrap codepoint indexing, O(idx). A malformed head or short tail
+ * is consumed as one byte, preserving the legacy fallback behavior. */
 static inline NovaOpt_nova_char nova_str_char_at(nova_str s, nova_int idx) {
     NovaOpt_nova_char r;
     r.tag = NOVA_TAG_Option_None;
@@ -609,28 +595,11 @@ static inline NovaOpt_nova_char nova_str_char_at(nova_str s, nova_int idx) {
     if (idx < 0) return r;
     nova_int cp_idx = 0;
     for (size_t i = 0; i < s.len; ) {
-        unsigned char b = (unsigned char)s.ptr[i];
-        nova_int cp = 0;
-        size_t step = 1;
-        if (b < 0x80) {
-            cp = b; step = 1;
-        } else if ((b & 0xE0) == 0xC0 && i + 1 < s.len) {
-            cp = ((nova_int)(b & 0x1F) << 6)
-               | ((nova_int)((unsigned char)s.ptr[i+1] & 0x3F));
-            step = 2;
-        } else if ((b & 0xF0) == 0xE0 && i + 2 < s.len) {
-            cp = ((nova_int)(b & 0x0F) << 12)
-               | ((nova_int)((unsigned char)s.ptr[i+1] & 0x3F) << 6)
-               | ((nova_int)((unsigned char)s.ptr[i+2] & 0x3F));
-            step = 3;
-        } else if ((b & 0xF8) == 0xF0 && i + 3 < s.len) {
-            cp = ((nova_int)(b & 0x07) << 18)
-               | ((nova_int)((unsigned char)s.ptr[i+1] & 0x3F) << 12)
-               | ((nova_int)((unsigned char)s.ptr[i+2] & 0x3F) << 6)
-               | ((nova_int)((unsigned char)s.ptr[i+3] & 0x3F));
-            step = 4;
-        } else {
-            cp = b; step = 1;
+        nova_int cp;
+        size_t step = nova_utf8_decode_head(s.ptr + i, s.len - i, &cp);
+        if (step == 0) {
+            cp = s.ptr[i];
+            step = 1;
         }
         if (cp_idx == idx) {
             r.tag = NOVA_TAG_Option_Some;
@@ -1056,12 +1025,8 @@ static inline nova_char nova_str_index_panic(nova_str s, nova_int idx) {
         /* Determine char_len for OOB message — iterate to count codepoints */
         nova_int char_len = 0;
         for (size_t i = 0; i < s.len; ) {
-            unsigned char b = (unsigned char)s.ptr[i];
-            if (b < 0x80) { i += 1; }
-            else if ((b & 0xE0) == 0xC0) { i += 2; }
-            else if ((b & 0xF0) == 0xE0) { i += 3; }
-            else if ((b & 0xF8) == 0xF0) { i += 4; }
-            else { i += 1; }
+            size_t width = nova_utf8_lead_width(s.ptr[i]);
+            i += width ? width : 1;
             char_len++;
         }
         nv_panic_index_oob(idx, char_len);

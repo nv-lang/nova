@@ -306,48 +306,39 @@ export fn Url @to_str() -> str {
 // Percent-encoding (RFC 3986 § 2.1)
 // ──────────────────────────────────────────────────────────────────────────
 
-// Кодирует строку для использования в query parameter.
-// Безопасные символы: ALPHA / DIGIT / "-" / "." / "_" / "~"
-// Всё остальное — `%XX` где XX — hex.
-/// Percent-encode query string value (RFC 3986 § 2.4). Alphanumeric + `-_.~` raw,
-/// everything else → `%XX`.
+/// Encode a query value as form data. ASCII unreserved bytes stay literal,
+/// space becomes `+`, and each other UTF-8 byte becomes `%XX`.
 ///
 /// # Examples
 /// ```nova
-/// assert(Url.encode_query("a b&c") == "a%20b%26c")
+/// assert(Url.encode_query("a b&c") == "a+b%26c")
+/// assert(Url.encode_query("é") == "%C3%A9")
 /// ```
 #stable(since = "0.1")
 export fn Url.encode_query(s str) -> str {
-    for c in s.chars() {
-        if !is_unreserved(c) { return encode_query_changed(s) }
-    }
-    s
-}
+    ro bytes = s.bytes()
+    ro n = s.byte_len()
+    mut start = 0
+    while start < n && is_unreserved(bytes[start]) { start += 1 }
+    if start == n { return s }
 
-fn encode_query_changed(s str) -> str {
-    consume buf = StringBuilder.new(cap: s.byte_len() * 2)    // worst case
-    for c in s.chars() {
-        if is_unreserved(c) {
-            buf.append(c)
-        } else if c == ' ' {
-            buf.append('+')                          // конвенция form-encoding
-        } else {
-            // UTF-8 encode и percent-encode каждый байт.
-            // Простая версия для ASCII; для unicode требуется UTF-8 u8 iteration.
-            ro n = c as int
-            if n < 128 {
-                buf.append('%')
-                buf.append(hex_upper((n / 16) as u8))
-                buf.append(hex_upper((n % 16) as u8))
+    consume buf = StringBuilder.new(cap: n * 2)
+    mut run = 0
+    for i in start..n {
+        ro b = bytes[i]
+        if !is_unreserved(b) {
+            if run < i { buf.append(s[run..i]) }
+            if b == 0x20 {
+                buf.append('+')
             } else {
-                // Multi-byte UTF-8: упрощённо через char.
-                // Production: перекодировать через UTF-8 u8 sequence.
                 buf.append('%')
-                buf.append(hex_upper((n / 16) as u8))
-                buf.append(hex_upper((n % 16) as u8))
+                buf.append(hex_upper(b >> 4))
+                buf.append(hex_upper(b & 0x0F))
             }
+            run = i + 1
         }
     }
+    if run < n { buf.append(s[run..n]) }
     buf
 }
 
@@ -409,8 +400,9 @@ fn decode_query_changed(s str) -> Result[str, ParseUrlError] {
     }
 }
 
-fn is_unreserved(c char) -> bool =>
-    is_alphanum(c) || c == '-' || c == '.' || c == '_' || c == '~'
+fn is_unreserved(b u8) -> bool =>
+    (b >= 0x41 && b <= 0x5A) || (b >= 0x61 && b <= 0x7A) ||
+    (b >= 0x30 && b <= 0x39) || b == 0x2D || b == 0x2E || b == 0x5F || b == 0x7E
 
 fn hex_upper(n u8) -> char {
     ro code = if n < 10 {

@@ -10,6 +10,7 @@ module runtime.string
 import std.prelude.core.{Result, Ok, Err}
 import std.collections.vec.{Vec}
 import std.runtime.raw_mem.{RawMem}
+import std.internal.utf8.{utf8_is_continuation, utf8_sequence_width}
 
 // `panic` used below is an always-available compiler intrinsic — no
 // redeclaration needed even under `#no_prelude`.
@@ -35,11 +36,9 @@ export fn str @is_empty() -> bool => @byte_len() == 0
 // Канонический дефолт. Возвращает пустую строку.
 export fn str.new() -> Self => ""
 
-// Convert a known-valid codepoint int → char. Return type `char` drives the
-// Ok-arm coercion (mirrors std/encoding/base64.nv encode_char). Invalid cp
-// cannot occur here — каждый cp получен из UTF-8 decode валидной строки.
-fn cp_to_char(cp int) -> char {
-    cp.to_char() ?? '\u{FFFD}'
+// Convert the decoded scalar to char, with the existing defensive fallback.
+fn cp_to_char(cp u32) -> char {
+    (cp as int).to_char() ?? '\u{FFFD}'
 }
 
 // Magic-методы @eq/@lt/@le/@gt/@ge удалены; `str.@compare` даёт все 6
@@ -81,9 +80,6 @@ export fn str @bytes() -> ro []u8 => unsafe { []u8.new(@ptr, @byte_len()) }
 // Primarily for `extern "C" fn` FFI that takes `const uint8_t* / size_t` pair.
 export fn str @ptr() -> *u8 => @ptr
 
-// Module-private: is the byte at `b` a UTF-8 continuation byte (0b10xxxxxx)?
-fn is_cont(b int) -> bool => (b & 0xC0) == 0x80
-
 // Module-private: return the byte offset of the FIRST ill-formed UTF-8 sequence
 // in `bytes[0..n]`, or `-1` if the whole range is well-formed UTF-8. The offset
 // points at the lead byte of the bad sequence (or, for an incomplete trailing
@@ -94,26 +90,8 @@ fn is_cont(b int) -> bool => (b & 0xC0) == 0x80
 fn first_invalid_utf8(bytes []u8, n int) -> int {
     mut i = 0
     while i < n {
-        ro c = bytes[i] as int
-        mut seq = 0
-        if c < 0x80 { seq = 1 }
-        else if (c & 0xE0) == 0xC0 && c >= 0xC2 { seq = 2 }
-        else if (c & 0xF0) == 0xE0 { seq = 3 }
-        else if (c & 0xF8) == 0xF0 && c <= 0xF4 { seq = 4 }
-        else { return i }
-        // Continuation bytes present + well-formed.
-        for k in 1..seq {
-            if i + k >= n || !is_cont(bytes[i + k] as int) { return i }
-        }
-        // Overlong / surrogate / range guards (mirror C lossy validator).
-        if seq == 3 {
-            if c == 0xE0 && (bytes[i+1] as int) < 0xA0 { return i }
-            if c == 0xED && (bytes[i+1] as int) >= 0xA0 { return i }
-        }
-        if seq == 4 {
-            if c == 0xF0 && (bytes[i+1] as int) < 0x90 { return i }
-            if c == 0xF4 && (bytes[i+1] as int) >= 0x90 { return i }
-        }
+        ro seq = utf8_sequence_width(bytes, i, n)
+        if seq == 0 { return i }
         i += seq
     }
     -1
@@ -191,29 +169,8 @@ export fn []u8 @to_str_lossy() -> str {
     mut out []u8 = []u8.new(cap: n * 3)
     mut i = 0
     while i < n {
-        ro c = @[i] as int
-        mut seq = 0
-        if c < 0x80 { seq = 1 }
-        else if (c & 0xE0) == 0xC0 && c >= 0xC2 { seq = 2 }
-        else if (c & 0xF0) == 0xE0 { seq = 3 }
-        else if (c & 0xF8) == 0xF0 && c <= 0xF4 { seq = 4 }
-        mut valid = seq > 0
-        if valid {
-            mut k = 1
-            while k < seq && valid {
-                if i + k >= n || !is_cont(@[i + k] as int) { valid = false }
-                k += 1
-            }
-        }
-        if valid && seq == 3 {
-            if c == 0xE0 && (@[i+1] as int) < 0xA0 { valid = false }
-            else if c == 0xED && (@[i+1] as int) >= 0xA0 { valid = false }
-        }
-        if valid && seq == 4 {
-            if c == 0xF0 && (@[i+1] as int) < 0x90 { valid = false }
-            else if c == 0xF4 && (@[i+1] as int) >= 0x90 { valid = false }
-        }
-        if valid {
+        ro seq = utf8_sequence_width(@, i, n)
+        if seq > 0 {
             for k in 0..seq {
                 out.push(@[i + k])
             }
@@ -339,7 +296,7 @@ export fn str @is_char_boundary(idx int) -> bool {
     ro n = @byte_len()
     if idx == 0 || idx == n { return true }
     if idx < 0 || idx > n { return false }
-    (unsafe { @ptr.read_at(idx) } as int & 0xC0) != 0x80
+    !utf8_is_continuation(unsafe { @ptr.read_at(idx) })
 }
 
 // `str.try_from_codepoint(cp int)` and its `InvalidCodepoint` error were retired

@@ -130,3 +130,61 @@ test "read_str Err — невалидный UTF-8" {
     mut rb = ReadBuffer.from(bytes)
     assert(rb.read_str(1).is_err())
 }
+
+fn assert_invalid_read_utf8(bytes []u8) -> () {
+    mut rb = ReadBuffer.from(bytes)
+    assert(rb.read_char().is_err())
+    assert(rb.position() == 0)
+    assert(rb.read_str(1).is_err())
+    assert(rb.position() == 0)
+    assert(bytes.to_str().is_err())
+}
+
+test "UTF-8 reads reject noncanonical encodings and invalid scalars" {
+    assert_invalid_read_utf8([0xC0, 0x80])
+    assert_invalid_read_utf8([0xE0, 0x9F, 0xBF])
+    assert_invalid_read_utf8([0xF0, 0x8F, 0xBF, 0xBF])
+    assert_invalid_read_utf8([0xED, 0xA0, 0x80])
+    assert_invalid_read_utf8([0xF4, 0x90, 0x80, 0x80])
+    assert_invalid_read_utf8([0xF5, 0x80, 0x80, 0x80])
+    assert_invalid_read_utf8([0x80])
+    assert_invalid_read_utf8([0xE2, 0x41, 0xA0])
+    assert_invalid_read_utf8([0xF0, 0x90, 0x80])
+}
+
+test "read_str leaves the whole requested range unread on error" {
+    ro bytes []u8 = [0x41, 0xC0, 0x80]
+    mut rb = ReadBuffer.from(bytes)
+    assert(rb.read_str(2).is_err())
+    assert(rb.position() == 0)
+    assert(rb.read_str(1)!! == "A")
+    assert(rb.position() == 1)
+}
+
+test "UTF-8 reads preserve scalar and byte boundaries" {
+    ro s = "A\u{7FF}\u{800}\u{D7FF}\u{E000}\u{FFFF}\u{10000}\u{10FFFF}"
+    mut rb = ReadBuffer.from(s.bytes())
+    for (offset, c) in s.chars().indices() {
+        assert(rb.position() == offset)
+        assert(rb.read_char()!! == c)
+    }
+    assert(rb.position() == s.byte_len())
+    assert(rb.read_char().is_err())
+    rb = ReadBuffer.from(s.bytes())
+    assert(rb.read_str(8)!! == s)
+}
+
+test "strict and lossy UTF-8 share validation while preserving error policy" {
+    ro bytes []u8 = [0x41, 0xC2, 0xA2, 0xED, 0xA0, 0x80, 0x5A]
+    match bytes.to_str() {
+        Err(e) => assert(e.byte_offset == 3)
+        Ok(_) => assert(false)
+    }
+    assert(bytes.to_str_lossy() == "A¢���Z")
+    ro truncated []u8 = [0x41, 0xF0, 0x90, 0x80]
+    match truncated.to_str() {
+        Err(e) => assert(e.byte_offset == 1)
+        Ok(_) => assert(false)
+    }
+    assert(truncated.to_str_lossy() == "A���")
+}

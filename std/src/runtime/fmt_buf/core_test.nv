@@ -300,3 +300,13 @@ test "char_debug_fmt: quote/backslash/control/passthrough" {
     ro n4 = char_debug_fmt('中', buf.ptr(), 8)
     assert(n4 == 5)  // ' + 3-byte UTF-8 + '
 }
+
+test "UTF-8 char formatting preserves bounded writes" {
+    mut buf []u8 = [0xAA, 0xAA, 0xAA, 0xAA]
+    assert(char_fmt('😀', buf.ptr(), 0) == 0)
+    assert(buf[0] == 0xAA)
+    assert(char_fmt('😀', buf.ptr(), 2) == 2)
+    assert(buf[0] == 0xF0 && buf[1] == 0x9F && buf[2] == 0xAA)
+    assert(char_debug_fmt('中', buf.ptr(), 3) == 3)
+    assert(buf[0] == 0x27 && buf[1] == 0xE4 && buf[2] == 0xB8 && buf[3] == 0xAA)
+}

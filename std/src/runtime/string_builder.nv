@@ -24,6 +24,7 @@ module runtime.string_builder
 // `*_display_spec` family further down (axis params default; `unsafe fn`).
 import std.runtime.fmt_buf.{Align, FloatKind, FmtSpec, int_fmt, u64_fmt, f64_fmt, bool_fmt, char_fmt, f32_fmt, str_debug_fmt, char_debug_fmt}
 import std.runtime.raw_mem.{RawMem}
+import std.internal.utf8.{utf8_count_starts}
 import std.prelude.core.{Result}
 import std.runtime.string.{Utf8Error}
 
@@ -277,17 +278,6 @@ export fn StringBuilder mut @advance(n int) -> @
     unsafe { @buf.advance(n) }
 }
 
-// UTF-8 codepoint count of a byte run ("width = кодпоинты") — counts
-// non-continuation bytes (top two bits != 0b10), mirroring `conv.h`'s
-// `nova_fmt_char_count`.
-fn utf8_char_count(bytes []u8) -> int {
-    mut n = 0
-    for b in bytes {
-        if (b & 0xC0) != 0x80 { n += 1 }
-    }
-    n
-}
-
 // Known-length primitive/str write with width/align/fill padding, WITHOUT a
 // shift ("известная длина... write_padded... без сдвига"): `bytes`
 // has not been written to the main buffer yet, so the fill run and the
@@ -295,7 +285,7 @@ fn utf8_char_count(bytes []u8) -> int {
 export fn StringBuilder mut @write_padded(bytes []u8, width int, fill char, align Align) -> ()
     requires width >= 0
 {
-    ro content_chars = utf8_char_count(bytes)
+    ro content_chars = utf8_count_starts(bytes, 0, bytes.len())
     ro pad_chars = (width - content_chars).max(0)
     match align {
         Align.Left => {
@@ -328,10 +318,7 @@ export fn StringBuilder mut @pad_in_place(mark int, width int, fill char, align 
 {
     ro end = @byte_len()
     ro content_len = end - mark
-    mut content_chars = 0
-    for i in mark..end {
-        if (@buf[i] & 0xC0) != 0x80 { content_chars += 1 }
-    }
+    ro content_chars = utf8_count_starts(@buf, mark, end)
     if content_chars >= width { return }
     ro pad_chars = width - content_chars
 

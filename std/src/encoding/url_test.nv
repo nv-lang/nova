@@ -122,3 +122,11 @@ test "decode_query: ошибка — обрезанное %X" {
         _                                  => false
     })
 }
+test "query form encoding uses UTF-8 bytes" {
+    assert(Url.encode_query("a b+c") == "a+b%2Bc")
+    assert(Url.encode_query("é") == "%C3%A9")
+    assert(Url.encode_query("Я") == "%D0%AF")
+    assert(Url.encode_query("😀") == "%F0%9F%98%80")
+    ro s = "A é Я 😀 +&"
+    assert(Url.decode_query(Url.encode_query(s))!! == s)
+}

@@ -24,6 +24,7 @@ module runtime.read_buffer
 // std/runtime/numeric.nv (like char.from/u8.try_from in
 // std/runtime/char.nv). `#no_prelude` files must import it explicitly.
 import std.runtime.numeric
+import std.internal.utf8.{utf8_lead_width, utf8_valid_prefix, utf8_decode_valid}
 
 // ─── Type ───
 
@@ -361,74 +362,36 @@ export fn ReadBuffer mut @read_f64_be() -> Result[f64, ReadBufferError] =>
 
 // ─── UTF-8 codepoint reads ───
 //
-// `read_char` / `read_str` — same UTF-8 walk pattern что
-// _nova_rb_decode_utf8_one в C runtime (read_buffer.h:376-396).
-//
-// Возможные ошибки:
-//   UnexpectedEnd — буфер пуст / неполный sequence на хвосте
-//   (InvalidUtf8 — bootstrap ограничение: ReadBufferError имеет только
-//   UnexpectedEnd variant; invalid UTF-8 трактуется как UnexpectedEnd
-//   per существующая семантика test fixtures).
-
-// Helper: decode один UTF-8 codepoint, не advance'ит pos.
-// Returns Result[(cp, consumed_bytes), ReadBufferError].
-fn ReadBuffer @decode_utf8_at(p int) -> Result[(int, int), ReadBufferError] {
-    ro avail = @data.len() - p
+// Validate the next sequence without advancing. Preserve the existing
+// UnexpectedEnd payload for missing bytes and malformed continuations.
+fn ReadBuffer @utf8_width_at(p int) -> Result[int, ReadBufferError] {
+    ro end = @data.len()
+    ro avail = end - p
     if avail <= 0 {
         return Err(UnexpectedEnd { wanted: 1, available: 0 })
     }
-    ro b0 = @data[p] as int
-    if b0 < 0x80 {
-        return Ok((b0, 1))
-    }
-    // [M-router-handler-mut-capture-escape-soundness] §2 field-launder
-    // энфорс (срочный пакет звучности, 2026-08-01) flagged `tup.0`/`tup.1`
-    // below: the if-expr tuple's element type doesn't resolve through
-    // `infer_expr_type` (no arm for tuple-typed if-branches), so the
-    // checker's stack-value predicate saw `None` and — combined with `tup`
-    // being `ro`-bound (L1) — conservatively rejected the read as
-    // "not provably fully-stack". The tuple genuinely IS `(int, int)`
-    // (fully-stack); `tup` binding itself is never reassigned, so `mut`
-    // here is a no-op besides opting `tup` out of the L1-ro-source check
-    // (mut-bound locals are never added to `ro_binding_names`).
-    mut tup = if (b0 & 0xE0) == 0xC0 {
-        (2, b0 & 0x1F)
-    } else if (b0 & 0xF0) == 0xE0 {
-        (3, b0 & 0x0F)
-    } else if (b0 & 0xF8) == 0xF0 {
-        (4, b0 & 0x07)
-    } else {
-        // Invalid UTF-8 leader byte — bootstrap: report как UnexpectedEnd.
-        return Err(UnexpectedEnd { wanted: 1, available: avail })
-    }
-    ro need = tup.0
-    mut cp = tup.1
-    if avail < need {
-        return Err(UnexpectedEnd { wanted: need, available: avail })
-    }
-    for i in 1..need {
-        ro bi = @data[p + i] as int
-        if (bi & 0xC0) != 0x80 {
-            // Invalid continuation byte — bootstrap: report как UnexpectedEnd.
-            return Err(UnexpectedEnd { wanted: need, available: i })
-        }
-        cp = (cp << 6) | (bi & 0x3F)
-    }
-    Ok((cp, need))
+    ro b = @data[p]
+    if b < 0x80 { return Ok(1) }
+    ro need = utf8_lead_width(b)
+    if need == 0 { return Err(UnexpectedEnd { wanted: 1, available: avail }) }
+    if avail < need { return Err(UnexpectedEnd { wanted: need, available: avail }) }
+    ro valid = utf8_valid_prefix(@data, p, b, need)
+    if valid != need { return Err(UnexpectedEnd { wanted: need, available: valid }) }
+    Ok(need)
 }
 
-// Один codepoint (UTF-8 1-4 байта). Result-форма.
-// Plan 34 Ф.5.2 / D54: `int as char` запрещён; используем n.to_char().
-// UTF-8 decoder уже валидирует range — from.Err() unreachable, но
-// нужно для well-typedness; surface как UnexpectedEnd для consistency.
+// Read exactly one Unicode scalar. Failed reads leave the cursor unchanged.
 export fn ReadBuffer mut @read_char() -> Result[char, ReadBufferError] =>
-    match @decode_utf8_at(@pos) {
-        Ok(tup) => match (tup.0).to_char() {
-            Ok(c) => {
-                @pos += tup.1
-                Ok(c)
+    match @utf8_width_at(@pos) {
+        Ok(width) => {
+            ro (cp, _) = utf8_decode_valid(@data, @pos, @pos + width)
+            match (cp as int).to_char() {
+                Ok(c) => {
+                    @pos += width
+                    Ok(c)
+                }
+                Err(_) => Err(UnexpectedEnd { wanted: width, available: 0 })
             }
-            Err(_) => Err(UnexpectedEnd { wanted: tup.1, available: 0 })
         }
         Err(e) => Err(e)
     }
@@ -441,13 +404,12 @@ export fn ReadBuffer mut @read_str(n int) -> Result[str, ReadBufferError] {
     ro start = @pos
     mut walked = start
     for i in 0..n {
-        match @decode_utf8_at(walked) {
-            Ok(tup) => { walked += tup.1 }
+        match @utf8_width_at(walked) {
+            Ok(width) => { walked += width }
             Err(e) => return Err(e)
         }
     }
-    // Copy bytes [start..walked] в свежий str. Слайс — zero-copy view,
-    // from_bytes_unchecked делает свою копию.
+    // The complete range was validated above; take one owned copy.
     ro bytes_slice = @data[start..walked]
     @pos = walked
     Ok(unsafe { bytes_slice.to_str_unchecked() })

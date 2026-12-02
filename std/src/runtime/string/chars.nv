@@ -10,27 +10,7 @@
 module runtime.string
 
 import std.prelude.core.{Option, Some, None}
-
-// Module-private: decode one UTF-8 codepoint at bytes[i].
-// Returns (codepoint, step_bytes). Assumes valid UTF-8.
-// On invalid lead byte / truncated tail: returns (U+FFFD, 1) — Unicode canon
-// (Rust from_utf8_lossy, Go range-over-string); повреждение ВИДИМО, а не
-// маскируется под легальный символ.
-// runtime.string decode; std.unicode has decode_at (intentional per-module copy).
-fn decode_utf8(bytes []u8, i int, n int) -> (int, int) {
-    ro b = bytes[i] as int
-    if b < 0x80 { return (b, 1) }
-    if (b & 0xE0) == 0xC0 && i + 1 < n {
-        return (((b & 0x1F) << 6) | (bytes[i+1] as int & 0x3F), 2)
-    }
-    if (b & 0xF0) == 0xE0 && i + 2 < n {
-        return (((b & 0x0F) << 12) | ((bytes[i+1] as int & 0x3F) << 6) | (bytes[i+2] as int & 0x3F), 3)
-    }
-    if (b & 0xF8) == 0xF0 && i + 3 < n {
-        return (((b & 0x07) << 18) | ((bytes[i+1] as int & 0x3F) << 12) | ((bytes[i+2] as int & 0x3F) << 6) | (bytes[i+3] as int & 0x3F), 4)
-    }
-    (0xFFFD, 1)
-}
+import std.internal.utf8.{utf8_decode_valid, utf8_count_starts}
 
 // ─── CharsIter — codepoint decoding lens ───
 //
@@ -73,7 +53,7 @@ fn CharsIter.new(buf str) -> CharsIter => { buf, pos: 0 }
 export fn CharsIter mut @next() -> Option[char] {
     ro (bytes, n) = (@buf.bytes(), @buf.byte_len())
     if @pos >= n { return None }
-    ro (cp, step) = decode_utf8(bytes, @pos, n)
+    ro (cp, step) = utf8_decode_valid(bytes, @pos, n)
     @pos += step
     Some(cp_to_char(cp))
 }
@@ -88,12 +68,7 @@ export fn CharsIter @iter() -> CharsIter => @
 // `s.chars()` (pos == 0) this is the full codepoint length of `s`.
 export fn CharsIter @count() -> int {
     ro (bytes, n) = (@buf.bytes(), @buf.byte_len())
-    mut count = 0
-    for i in @pos..n {
-        ro b = bytes[i] as int
-        if (b & 0xC0) != 0x80 { count += 1 }
-    }
-    count
+    utf8_count_starts(bytes, @pos, n)
 }
 
 // `@nth(idx int) -> Option[char]` — RETRACTED: a non-mut positional scan from
@@ -154,7 +129,7 @@ export fn CharIndicesIter mut @next() -> Option[(int, char)] {
     ro n = @buf.byte_len()
     if @pos >= n { return None }
     ro off = @pos
-    ro (cp, step) = decode_utf8(bytes, @pos, n)
+    ro (cp, step) = utf8_decode_valid(bytes, @pos, n)
     @pos += step
     Some((off, cp_to_char(cp)))
 }

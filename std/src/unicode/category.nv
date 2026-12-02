@@ -21,6 +21,7 @@
 module std.unicode
 
 import std.collections.vec.{Vec}
+import std.internal.utf8.{utf8_previous_start}
 
 // ─── General_Category codes (MUST match nova-codegen unicode `gc_cat_code`) ───
 // Canonical UCD order (TR44 Table 12); mirrors the generator's 1..=30 mapping.
@@ -231,8 +232,7 @@ fn str @trim_unicode() -> str {
     }
     mut end = n
     while end > start {
-        mut i = end - 1
-        while i > start && ((unsafe { @ptr().read_at(i) } as int) & 0xC0) == 0x80 { i -= 1 }
+        ro i = unsafe { utf8_previous_start(@ptr(), start, end) }
         ro (cp, _) = decode_at(@, i)
         if !is_whitespace(cp) { break }
         end = i
@@ -257,8 +257,7 @@ fn str @trim_unicode_end() -> str {
     ro n = @byte_len()
     mut end = n
     while end > 0 {
-        mut i = end - 1
-        while i > 0 && ((unsafe { @ptr().read_at(i) } as int) & 0xC0) == 0x80 { i -= 1 }
+        ro i = unsafe { utf8_previous_start(@ptr(), 0, end) }
         ro (cp, _) = decode_at(@, i)
         if !is_whitespace(cp) { break }
         end = i
