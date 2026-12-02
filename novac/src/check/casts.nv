@@ -7,7 +7,7 @@
 // NOT taken: rustc's cast kinds and its coercion lattice (D55 says widening is
 // not a cast in Nova, and the numeric family arrives with its own rules).
 // Role: layer 7 -- the ONE rule for `expr as T` in the subset.
-// Used by: typing.nv (the walk) and type_of.nv (the lattice reads the target).
+// Used by: typing.nv (the walk). The lattice reads the recorded result.
 // Guarded by: check-novac-file-size.py (this file exists because typing.nv crossed 1000 lines), the newtype fixtures,
 // check-novac-no-cascade.sh.
 // novac/src/check/casts.nv -- what a cast may do in the subset.
@@ -23,7 +23,7 @@ module novac.check
 import ../tree.{Node}
 import ../builtins.{TypeKind}
 import ../sem.{Ctx, carrier_of, decl_of_ty, representation_of, branch_children, ty_of_type_ref, raw_row}
-import ../sem.{leaf_kind, prim_row_of}
+import ../sem.{leaf_kind, leaf_text, prim_row_of, ty_source_name}
 import ../lex.{TokenKind}
 import ../types.{TyId, no_ty, is_ty}
 
@@ -72,17 +72,21 @@ fn Checker mut @type_cast(e Node) -> () {
     } else {
         // A named target: the newtype rule.
     }
-    ro target = cast_target_of(e, @ctx)
+    ro target = if kids[2].is_ident() { @ctx.ty_of_name(leaf_text(kids[2])) ?? no_ty() } else { no_ty() }
     if !is_ty(target) {
         @report_cast_target_unknown(kids)
         return
     } else {
         // A target the registry holds: the pair decides.
     }
-    // D216 address-to-integer cast. The integer has the target's pointer width.
-    if target == @ctx.prims.int_id && @ctx.tys.kind_of(from) == TypeKind.TkPtr {
-        @record(e, target)
-        // SILENT-OK: the address conversion recorded its result.
+    if @ctx.tys.kind_of(from) == TypeKind.TkPtr {
+        if target == @ctx.prims.int_id {
+            @record(e, target)
+        } else {
+            ro name = ty_source_name(@ctx, target)
+            @report_first_leaf_of(kids, "outside the subset: a raw pointer can be cast to int or to a raw pointer; casting it to `${name}` is not compiled")
+        }
+        // SILENT-OK: the pointer conversion recorded or refused its result.
         return
     }
     // TWO PRIMITIVES: the numeric family and its neighbours (D54's table),

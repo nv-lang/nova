@@ -46,7 +46,8 @@ fn Checker mut @type_declared_bind(kids []Node, dt TyId) -> () {
     } else {
         // The initializer was refused where it was typed: one cause.
     }
-    if @out.len() > before {
+    ro recorded = @chan.type_if_known(init.id_of())
+    if @out.len() > before || (!is_ty(recorded) && reads_poisoned(init, @scope)) {
         @bind_poisoned(vname, kids)
         return
     } else {
@@ -55,7 +56,7 @@ fn Checker mut @type_declared_bind(kids []Node, dt TyId) -> () {
     // The emitter reads the initializer's type from the channel, as the untyped
     // binding records it: a form whose door decided its type by the expectation
     // alone (a string literal under `str`) has no answer there yet.
-    if !is_ty(@chan.type_if_known(init.id_of())) {
+    if !is_ty(recorded) {
         @record(init, dt)
     } else {
         // The initializer's own door recorded it: one writer per node.

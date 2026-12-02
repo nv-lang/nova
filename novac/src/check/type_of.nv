@@ -405,39 +405,6 @@ fn numeric_rep(tys Interner, t TyId) -> TyId {
     cur
 }
 
-/// The TARGET type of a cast, resolved from the type written after `as`.
-///
-/// The subset's cast targets are plain identifiers (`r as int`), so the last
-/// identifier child IS the type. A target novac does not know is an ice here
-/// and a REFUSAL in the walk -- the walk runs first, so a refused cast never
-/// reaches this door.
-#realtime nogc
-fn cast_target_of(e Node, ctx Ctx) -> TyId {
-    mut found = no_ty()
-    for c in branch_children(e) {
-        if !c.is_ident() { continue }
-        // The registry answers with an Option, so the Option is what is read --
-        // not laundered through a sentinel and compared with it a line later.
-        // That detour was here until the owner pointed at it: it turns a real
-        // "absent" into a number somebody must remember to test, which is the
-        // no-silent-default class this compiler exists to refuse.
-        if Some(id) = ctx.ty_of_name(leaf_text(c)) {
-            found = id
-        } else {
-            // Not a type name: an identifier of the cast's own syntax, and the
-            // target is decided by the ones that do resolve.
-        }
-    }
-    if !is_ty(found) {
-        ice_at(
-            "novac/src/check/type_of.nv:432",
-            "check: a cast whose target type the registry does not know reached the lattice")
-    } else {
-        // A type the registry holds: that is the cast's value type.
-    }
-    found
-}
-
 /// Type of an expression over the tiny registry lattice. Every kind is
 /// judged positively; the residual is an ice, never an int (#652 class).
 ///
@@ -672,15 +639,9 @@ fn type_of(e Node, ctx Ctx, scope Scope, chan CheckOut) -> TyId {
         return ctx.prims.bool_id
     }
     if k == NodeKind.Cast {
-        // The value of a cast is the TARGET type -- resolved by name, because a
-        // cast writes the type it wants. Legality is the WALK's business
-        // (`type_cast`), so by the time the lattice is asked the pair has been
-        // judged and this is the answer it established.
-        // A POINTER target was typed through the reference door and RECORDED
-        // (`@type_ptr_cast`); the name door below cannot read `*mut T`.
-        ro recorded = chan.type_if_known(e.id_of())
-        if is_ty(recorded) { return recorded }
-        return cast_target_of(e, ctx)
+        // Only the cast checker can establish a result. A poisoned operand
+        // leaves this slot empty, even when the target is spelled explicitly.
+        return chan.type_if_known(e.id_of())
     }
     if k == NodeKind.Paren || k == NodeKind.Unary || k == NodeKind.Bin {
         // A CONSTANT EXPRESSION a position adapted (`k(40 + 2)` at `b u8`) was
