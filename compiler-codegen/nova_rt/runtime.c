@@ -329,7 +329,7 @@ static bool           _nova_orphan_scope_inited;
  * program are, in order, the return addresses of its frames (innermost
  * first). Function pointers stored on the stack point AT a function's first
  * byte and are skipped. Called by nova_runtime_dump_state for every fiber. */
-#if defined(__x86_64__) && !defined(_MSC_VER)
+#if defined(__x86_64__) && defined(__ELF__)
 #include <dlfcn.h>
 #include <link.h>
 /* The executable segments of the process (PT_LOAD with PF_X), collected once:
@@ -404,6 +404,8 @@ static void _nova_dbg_frames_from(mco_coro* co, void* from_sp, const char* what)
     fprintf(stderr, "%s\n", shown ? "" : " (none found)");
 }
 #else
+/* Keep the diagnostic hook linkable where the ELF stack walker is unavailable. */
+void nova_dbg_dump_current_fiber(const char* why) { (void)why; }
 static void _nova_dbg_fiber_frames(mco_coro* co) { (void)co; }
 #endif
 

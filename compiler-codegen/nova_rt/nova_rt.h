@@ -11,6 +11,12 @@
 #include <float.h>    /* Plan 38: f64.MAX (DBL_MAX) / f64.EPSILON / etc. */
 #include "cast.h"     /* План 07: float→int saturation helpers */
 
+#ifdef _MSC_VER
+#  define NOVA_THREAD_LOCAL __declspec(thread)
+#else
+#  define NOVA_THREAD_LOCAL __thread
+#endif
+
 /* ─── Effect-handler TLS slots: re-read the address on every access ───
  *
  * A `_nova_handler_<E>` slot is `__declspec(thread)` / `__thread`, i.e. it

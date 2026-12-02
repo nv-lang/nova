@@ -4038,9 +4038,9 @@ typedef struct NovaIdleDumpState {
     int      armed;
     struct NovaIdleDumpState* prev;
 } NovaIdleDumpState;
-static __thread struct NovaIdleDumpState* _nova_idledump_active = NULL;
-static __thread uv_timer_t _nova_idledump_timer;
-static __thread nova_bool _nova_idledump_timer_started = 0;
+static NOVA_THREAD_LOCAL struct NovaIdleDumpState* _nova_idledump_active = NULL;
+static NOVA_THREAD_LOCAL uv_timer_t _nova_idledump_timer;
+static NOVA_THREAD_LOCAL nova_bool _nova_idledump_timer_started = 0;
 static void _nova_idledump_tick(uv_timer_t* h) {
     (void)h;
     NovaIdleDumpState* st = _nova_idledump_active;

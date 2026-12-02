@@ -177,12 +177,6 @@ typedef struct {
     int64_t  alloc_bytes_delta;
 } NovaBenchState;
 
-#ifdef _MSC_VER
-#  define NOVA_THREAD_LOCAL __declspec(thread)
-#else
-#  define NOVA_THREAD_LOCAL __thread
-#endif
-
 extern NOVA_THREAD_LOCAL NovaBenchState _nova_bench_state;
 
 /* Definition — emitted once в codegen (emit_main_wrapper в bench-mode).
