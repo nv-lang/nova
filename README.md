@@ -19,48 +19,29 @@
 
 ---
 
-Nova compiles to C, then to a native binary — no VM, no interpreter.
-Every function's side effects (`Db`, `Net`, `Io`, `Time`, ...) are part of
-its type, checked by the compiler, so a reviewer can tell what a function
-touches without reading its body. Memory is managed by a Boehm GC by
-default; for resources that need deterministic, pause-free cleanup
-(files, sockets, locks) `consume`/ownership gives you a guaranteed
-`on_exit` at scope end, with no GC in the loop. Concurrency is
-structured (`spawn`, `parallel for`, `supervised`) on an M:N
-work-stealing fiber scheduler — no `async`/`await`, no function-colour
-split. The standard library ships with batteries included: `std`
-(collections, IO, time, JSON, ...) plus separately versioned `net`,
-`tls`, `http`, and `compress` packages.
+Nova is a statically typed programming language. The Nova compiler
+translates programs to C, then a C compiler produces a native executable.
+
+A function signature shows which effects the function declares. For
+example, `Db` means database access, `Net` means network operations,
+`Time` means clock access, and `Fail` means the function may raise an error.
 
 ```nova
 fn process_order(o Order) Db Net Time Fail -> Receipt
 ```
 
-Reading this single line, you know the function:
+The compiler checks effect use. A handler implements an effect's
+operations. Use `with` to run the same function against a database in an
+application and against in-memory data in a test.
 
-- talks to the **database** (`Db`)
-- makes **network requests** (`Net`)
-- reads **the clock** (`Time`) — so its result depends on time
-- can **throw an error** (`Fail`)
-- and **nothing else**: it doesn't write files, read stdin, or use
-  randomness — otherwise it would be in the signature.
+Nova supports structured concurrency with `spawn`, `parallel for`, and
+`supervised`. The Boehm garbage collector reclaims memory by default.
+Use `consume` for resources that need cleanup at the end of a scope.
 
-This is **algebraic effects** — an idea from the academic language
-Koka, brought to a practical form. When side effects are visible in
-the type, review becomes local: you can verify a function without
-reading its body or the bodies of all the things it calls.
+To build your first program, start with [Installation](#installation).
+The [full language specification](spec/) is available in Russian.
 
-> **Nova's main bet:** more and more code will be written by LLMs,
-> but humans will still review it. Languages designed before the AI
-> era are optimized for the opposite ratio. Nova is the first
-> language explicitly optimized for the «LLM writes, human reviews»
-> pair.
-
-> ⚠️ The full language specification is currently only available in
-> Russian. See [spec/decisions/](spec/decisions/) and [spec/](spec/).
-> This README gives an English overview of the core ideas.
-
-## Show me the code
+## Code examples
 
 ### 1. Effect → handler → tests without mocks
 
@@ -256,43 +237,19 @@ Some packages include native C components alongside Nova code.
 
 ## Status
 
-**v0.1.0 — the first public release.** Early, but working: the compiler
-(parser, type-checker, C-backend codegen), the CLI (`nova build`/`check`/
-`test`/`doc`), a language server (`nova-lsp`) with a VSCode extension, and
-a standard library covering collections, IO, time, JSON, and — as
-separate packages — networking, TLS, HTTP, and compression. The
-specification is stable across core features (effects, handlers, syntax,
-memory, concurrency); some corners (SMT-backed contract verification
-beyond trivial cases, a concurrent GC) are still on the roadmap. The
-user-facing CLI currently uses the Rust compiler implementation; the same
-repository also contains **Carina**, Nova's self-hosted compiler, under
-development in [`novac/`](https://github.com/nv-lang/nova/tree/main/novac).
-Carina is not a separately versioned
-package, and this mention does not imply full examples or package support.
-The Windows x86_64 Carina 0.2.1 alpha is documented in the
-[release notes](docs/dev/carina-release-notes-v0.2.1.md); it is an experimental
-B1 candidate, does not prove B/C fixed-point equality, and makes no
-Oracle-free-bootstrap claim. Linux is a separate future release track.
+Both compilers are available as prereleases for Windows and Linux.
+Language features and APIs can change between versions.
 
-- **compiler-codegen** — Rust implementation with parser,
-  type-checker, and C-backend codegen.
-  Compiles Nova to C via a native runtime (effects, fibers, GC, channels);
-  drives both test runs (`test`) and native compilation (`build`).
-- **nova-cli** — single user-facing entry point (`nova check`,
-  `nova build`, `nova test`, `nova regen-runtime`). The interpreter
-  entry point `nova run` is currently **unsupported** — Nova compiles
-  to C, so use `nova build` (native binary) or `nova test`.
-  `nova-codegen` is the internal compiler crate (the engine `nova` invokes
-  internally) plus a handful of maintainer-only build tools (`unicode` UCD
-  tables, `compile` Nova→C, `dump-runtime`). **For any ordinary work, use
-  only `nova`** (nova-cli): `nova check / build / test / test-build <file> /
-  lint / regen-runtime`. `nova` has its own `test-build` (single file), so
-  there's no need to call `nova-codegen` directly; its `test-build` takes
-  exactly ONE file (a directory → "read: os error 5").
-- **Carina (`novac/`)** — the self-hosted compiler implementation in this
-  repository; it is developed against the Rust compiler as oracle.
+| Compiler | Use | Release |
+|---|---|---|
+| Oracle | The primary Nova toolchain. Use `nova check`, `nova build`, and `nova test`. | [Oracle 0.1.10](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.10) |
+| Carina | The self-hosted compiler in [`novac/`](novac/). Its language and package coverage is limited. | [Carina 0.2.3](https://github.com/nv-lang/nova/releases/tag/carina-v0.2.3) |
 
-What works today (bootstrap):
+Oracle is written in Rust. The parser, type checker, C code generator,
+and runtime are in [`compiler-codegen/`](compiler-codegen/).
+The `nova` command is in [`nova-cli/`](nova-cli/).
+
+### Language and runtime features
 
 - Cross-file imports (`import X.Y.Z`, selective `import X.{A, B}`,
   `export import X`, prelude auto-import) with DFS cycle detection.
@@ -324,12 +281,13 @@ What works today (bootstrap):
 
 ## Installation
 
-The easiest way to get started on Windows x64 is the prebuilt release
-archive (`nova.exe` + `nova-lsp.exe` + standard library + C runtime, no
-Rust toolchain needed — just a C compiler): download it from
-[GitHub Releases](https://github.com/nv-lang/nova/releases), unzip, and
-`. .\setup-env.ps1`. Full walkthrough, including the from-source path on
-Linux, and a first "Hello, Nova!" program: **[docs/guide/quickstart.md](docs/guide/quickstart.md)**.
+1. Download the Oracle 0.1.10 archive for Windows x86-64 or Linux x86-64
+   and extract it. [Release downloads](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.10)
+2. Open the extracted directory. On Windows, run `. .\setup-env.ps1`
+   in PowerShell. On Linux, run `source ./setup-env.sh` in Bash.
+3. Run `nova --version`. The command should print `nova 0.1.10`.
+4. Install a C compiler to build programs. Follow the
+   [quickstart](docs/guide/quickstart.md) to create your first program.
 
 ## Building from source
 
@@ -372,18 +330,12 @@ tests need no mocking framework.
 
 ## Running tests
 
-Build `nova` CLI, then run the full test suite:
+From the repository root, run `nova test spec_tests std` to check the
+language corpus and the standard library. To run one suite, supply its
+path. To select tests by name, add `--filter <substring>`.
 
-```sh
-# build nova CLI (one-time, or after changes)
-cd nova-cli && cargo build --release && cd ..
-
-# run all tests
-nova-cli/target/release/nova test
-```
-
-Flags, single-test debugging, toolchain setup:
-[docs/guide/running-tests.md](docs/guide/running-tests.md).
+See the [test guide](docs/guide/running-tests.md) for commands and options,
+and the [Linux build guide](docs/guide/linux-build.md) for known failures.
 
 ## Documentation (`nova doc`)
 
