@@ -156,7 +156,7 @@ fn unicode_escape_value(b []u8, at int, close int) -> int {
     if cp > UESC_MAX || (cp >= UESC_SURROGATE_LO && cp <= UESC_SURROGATE_HI) { -1 } else { cp }
 }
 
-// Use the scalar append surface shared with the bootstrap runtime.
+/// Encode the scalar named by an escape using the bootstrap runtime's character append.
 fn escape_scalar(cp int) -> str {
     ro c = cp.to_char() ?? ice_at("novac/src/sem/literal_spelling.nv:161", "mangle: invalid Unicode scalar")
     consume out = StringBuilder.new(cap: 4)
