@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT vector element pointers
+module standalone.p2173_vec_element_ptr
+
+fn []u8 @second_byte() -> u8 {
+    ro p = @ptr()
+    unsafe { p.read_at(1) }
+}
+
+fn []i16 @second_word() -> i16 {
+    ro p = @ptr()
+    unsafe { p.read_at(1) }
+}
+
+fn main() Io -> () {
+    ro bytes []u8 = [0, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    mut words []i16 = [0, 511, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    assert(bytes.second_byte() == 7)
+    assert(words.second_word() == 511)
+    ro read_ptr = bytes.ptr()
+    assert(unsafe { read_ptr.read_at(1) } == 7)
+    ro write_ptr = words.ptr()
+    unsafe { write_ptr.write_at(1, 257) }
+    assert(words[1] == 257)
+    println("vector element pointers")
+}

@@ -167,7 +167,7 @@ export fn []u8 @to_str_lossy() -> str {
     }
     // Each input byte emits at most three bytes. Publish only the prefix
     // initialized by the loop.
-    ro src *u8 = @ptr()
+    ro src = @ptr()
     ro out = unsafe { RawMem.alloc(n * 3) }
     mut i = 0
     mut written = 0

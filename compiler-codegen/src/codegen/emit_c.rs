@@ -61028,6 +61028,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         }
     }
 
+    fn qualify_inferred_pointer_return(ret: String, readonly: bool) -> String {
+        if readonly && ret.ends_with('*') && !ret.starts_with("const ") {
+            return format!("const {ret}");
+        }
+        ret
+    }
+
     fn debt_is_generic_stub_c(&self, s: &str) -> bool {
         // [196.5 Stage-D волна-4] B12c: the SAME name set as `BUILTIN_RUNTIME_TYPES`
         // (emit_module forward-decl skip, ~5275 — function-local `const`, not
@@ -61057,8 +61064,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             "MutexGuard", "ReadGuard", "WriteGuard", "Permit", "OnceGuard",
             "Barrier", "Condvar", "WaitResult", "CountDownLatch", "Semaphore",
         ];
-        if let Some(inner) = s.strip_prefix("Nova_").and_then(|x| x.strip_suffix('*')) {
-            let name = inner.trim();
+        // Raw-pointer returns can wrap an erased type parameter in additional
+        // pointer layers and qualify its pointee as const.
+        let unqualified = s.trim_start_matches("const ");
+        if let Some(inner) = unqualified.strip_prefix("Nova_").filter(|s| s.ends_with('*')) {
+            let name = inner.trim_end_matches('*').trim();
             return !name.is_empty()
                 && !self.record_schemas.contains_key(name)
                 && !self.sum_schemas.contains_key(name)
@@ -64095,6 +64105,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             }
         }
         // Channel 1: resolved_callees → fn_ret_by_span (Call return type from checker-chosen callee)
+        let mut readonly_pointer_return = false;
         if expr.id.is_set() {
             if matches!(&expr.kind, ExprKind::Call { .. }) {
                 if let Some(span) = self.resolved_callees.get(&expr.id) {
@@ -64114,6 +64125,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         if !self.debt_is_generic_stub_c(ch_ret) {
                             return ch_ret.clone();
                         }
+                        readonly_pointer_return = ch_ret.starts_with("const ");
                     }
                 }
             }
@@ -64336,9 +64348,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     if matches!(&expr.kind, ExprKind::Call { .. })
                         && self.debt_is_generic_stub_c(&ir_c)
                     {
-                        // fall through to substitution-aware inference below
+                        readonly_pointer_return |= ir_c.starts_with("const ");
                     } else {
-                        return ir_c;
+                        return Self::qualify_inferred_pointer_return(ir_c, readonly_pointer_return);
                     }
                 }
             } }
@@ -64904,7 +64916,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // legacy-арма (~2200 строк: method-returns, turbofish, интринсики,
         // fn_ret_* реестры). Механический перенос; дети через dispatcher.
         if let ExprKind::Call { func, args, .. } = &expr.kind {
-            return self.infer_call_ret_c(expr, func, args);
+            let ret = self.infer_call_ret_c(expr, func, args);
+            return Self::qualify_inferred_pointer_return(ret, readonly_pointer_return);
         }
         // Channel 6o (2026-07-04): Ident — ДОСЛОВНЫЙ подъём legacy-арма
         // (unit-варианты, empty-sum, self, buf-фоллбеки).

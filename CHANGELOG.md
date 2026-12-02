@@ -28,6 +28,12 @@ its own notes in `docs/dev/`.
   (row 1007). Use the corresponding `str.to_*` method. User-defined methods
   named `try_parse` still work.
 
+### Fixed
+
+- Raw pointer results from methods on specialized vectors now use the
+  concrete element type in generated C, preserving read-only pointers and
+  scaling offsets by the element size (row 2173).
+
 ## [0.1.11] - 2026-12-02
 
 Oracle 0.1.11 (alpha) fixes cancellation through network layers, process
