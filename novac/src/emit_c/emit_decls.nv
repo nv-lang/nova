@@ -17,7 +17,7 @@
 
 module novac.emit_c
 
-import ../sem.{Ctx, branch_children, c_type, c_struct, c_tag_enum, c_tag, c_maker}
+import ../sem.{Ctx, CheckOut, branch_children, c_type, c_struct, c_tag_enum, c_tag, c_maker}
 import ../sem.{VariantRow, variant_range_of, raw_vrow, is_value_sum, is_value_record}
 import ../sem.{field_range_of, no_frow, raw_frow, no_vrow}
 import ../sem.{c_ident, c_name_needs_handed_layout, FnRow}
@@ -290,8 +290,9 @@ fn Emitter @type_declarations(insts []Instantiation) -> []bool {
     for _ in @ctx.types { selected.push(false) }
     mut pending = @unit_types(insts)
     for t in @ctx.foreign_types_cnt..@ctx.types.len() {
-        selected[t] = true
         ro td = @ctx.types[t]
+        if td.kind == TypeKind.TkEffect { continue }
+        selected[t] = true
         if td.kind == TypeKind.TkNewtype { pending.push(carrier_of(@ctx, td.ty_id)) }
         @append_decl_dependencies(t, pending)
     }
@@ -323,6 +324,7 @@ fn Emitter @type_declarations(insts []Instantiation) -> []bool {
         ro d = decl_index_of_ty(@ctx, t)
         if d < 0 || selected[d] { continue }
         ro td = @ctx.types[d]
+        if td.kind == TypeKind.TkEffect { continue }
         if td.kind == TypeKind.TkNewtype { pending.push(carrier_of(@ctx, t)) }
         if !c_name_needs_handed_layout(@ctx, td.ty_id) { continue }
         selected[d] = true
@@ -676,8 +678,10 @@ fn Emitter @unit_types(insts []Instantiation) -> []TyId {
     mut seen = []bool.new()
     mut ts = []TyId.new()
     @collect_types(@out.types, seen, ts)
+    @effect_signature_types(@out, ts)
     for inst in insts {
         @collect_types(inst.chan.types, seen, ts)
+        @effect_signature_types(inst.chan, ts)
     }
     ts
 }
@@ -692,5 +696,21 @@ fn Emitter @collect_types(from []TyId, mut seen []bool, mut ts []TyId) -> () {
         if seen[rid] { continue }
         seen[rid] = true
         ts.push(t)
+    }
+}
+
+/// Custom effect tables reference all operation types, even when a given
+/// unit only calls one of the operations.
+fn Emitter @effect_signature_types(chan CheckOut, mut ts []TyId) -> () {
+    for decl in chan.custom_effects {
+        if Some(schema) = @ctx.effects.def_of(decl) {
+            for i in schema.op_off..schema.op_off + schema.op_cnt {
+                ro op = @ctx.effects.ops[i]
+                ts.push(op.ret_id)
+                for p in op.param_off..op.param_off + op.param_cnt {
+                    ts.push(@ctx.effects.op_params[p])
+                }
+            }
+        }
     }
 }

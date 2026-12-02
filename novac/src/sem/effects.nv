@@ -36,7 +36,7 @@
 module novac.sem
 
 import ../types.{TyId, no_ty, Interner}
-import ../names.{NameTable, NamespaceId}
+import ../names.{DeclId, raw_decl, no_decl}
 import ../tree.{Node, NodeKind}
 import ../builtins.{UNIT_TYPE_NAME}
 import ../diag.{ice_at}
@@ -56,6 +56,8 @@ export type EffectOpSig value {
 /// One effect declaration: a NAME and the range of operations it declares.
 export type EffectDef value {
     name str /// the effect's spelling as declared
+    home str /// defining module, dotted, stable across unit contexts
+    decl DeclId /// nominal declaration within this context
     op_off int /// first operation in EffectTable.ops
     op_cnt int /// how many operations the effect declares
 }
@@ -71,7 +73,6 @@ export type EffectDef value {
 /// reason protocols have one: an effect name keys a contract, not a
 /// layout.
 export type EffectTable {
-    names NameTable /// effect name -> row index (NsEffects)
     rows []EffectDef /// one row per declared effect
     ops []EffectOpSig /// operations of every effect, grouped by EffectDef.op_off/cnt
     op_params []TyId /// parameter types of every operation, grouped by EffectOpSig.param_off/cnt
@@ -79,27 +80,22 @@ export type EffectTable {
 
 /// Empty effect registry with its own namespace.
 fn EffectTable.new() -> EffectTable =>
-    { names: NameTable.new(NamespaceId.NsEffects), rows: []EffectDef.new(),
+    { rows: []EffectDef.new(),
       ops: []EffectOpSig.new(), op_params: []TyId.new() }
 
 /// Register one effect and return its row index. `op_off` is the CURRENT
 /// `ops.len()` -- the caller appends the placeholder rows, exactly the
 /// ProtoTable pass-1/pass-2 contract.
-fn EffectTable mut @add(name str, op_off int, op_cnt int) -> int {
-    ro row = @rows.len()
-    @names.put(name, row)
-    @rows.push(EffectDef { name, op_off, op_cnt })
-    row
+fn EffectTable mut @add(name str, home str, decl DeclId, op_off int, op_cnt int) -> () {
+    @rows.push(EffectDef { name, home, decl, op_off, op_cnt })
 }
 
-/// The effect this name owns, or None when the registry knows no such
-/// schema: the ONE door callers ask, the ProtoTable.def_of lesson applied
-/// (the row, not an index that lives a line and a half).
-#realtime nogc
-export fn EffectTable @def_of(name str) -> Option[EffectDef] {
-    ro r = @names.find(name)
-    if r < 0 { return None }
-    Some(@rows[r])
+/// Look up the schema of a resolved declaration in this unit.
+export fn EffectTable @def_of(decl DeclId) -> Option[EffectDef] {
+    for row in @rows {
+        if raw_decl(row.decl) == raw_decl(decl) { return Some(row) }
+    }
+    None
 }
 
 /// Fill the operations of ONE effect declaration, HANDED side: the harvest
@@ -115,7 +111,7 @@ export fn EffectTable @def_of(name str) -> Option[EffectDef] {
 /// harvest_fn's own reading: the unit keeps its spelling, a mode before
 /// the type (`-> ro []u8`) is skipped, the type itself through the one
 /// reference door.
-fn fill_harvested_effect_ops(mut fx EffectTable, decl Node, tname str,
+fn fill_harvested_effect_ops(mut fx EffectTable, decl Node, tname str, home str, id DeclId,
                                     types []TypeDef, defs DefTable, mut tys Interner) -> () {
     ro start = fx.ops.len()
     // THE DECLARATION'S OWN TYPE PARAMETERS are the frame its operations are
@@ -145,10 +141,10 @@ fn fill_harvested_effect_ops(mut fx EffectTable, decl Node, tname str,
             pcnt += 1
         }
         fx.ops.push(EffectOpSig { name: leaf_text(mk[1]),
-                                  ret_id: effect_op_ret_type_of(mk, tps, prow, types, defs, tys),
+                                  ret_id: effect_signature_ret(mk, tps, prow, types, defs, tys),
                                   param_off: poff, param_cnt: pcnt })
     }
-    fx.add(tname, start, fx.ops.len() - start)
+    fx.add(tname, home, id, start, fx.ops.len() - start)
 }
 
 /// Fill the operations of ONE effect declaration, the FILE'S OWN side:
@@ -156,9 +152,9 @@ fn fill_harvested_effect_ops(mut fx EffectTable, decl Node, tname str,
 /// placeholder rows (a forward reference may sit in a signature type), and
 /// this pass-2 door REPLACES those rows in place, exactly like
 /// `fill_proto_sigs` -- the one place that knows the pass-1 contract.
-fn fill_own_effect_ops(mut fx EffectTable, decl Node, tname str,
+fn fill_own_effect_ops(mut fx EffectTable, decl Node, id DeclId,
                               types []TypeDef, defs DefTable, mut tys Interner) -> () {
-    mut oi = match fx.def_of(tname) {
+    mut oi = match fx.def_of(id) {
         Some(ed) => ed.op_off
         None => ice_at("novac/src/sem/effects.nv:163", "sem: pass 2 sees an effect pass 1 did not register")
     }
@@ -185,7 +181,7 @@ fn fill_own_effect_ops(mut fx EffectTable, decl Node, tname str,
             pcnt += 1
         }
         fx.ops[oi] = EffectOpSig { name: leaf_text(mk[1]),
-                                   ret_id: effect_op_ret_type_of(mk, tps, prow, types, defs, tys),
+                                   ret_id: effect_signature_ret(mk, tps, prow, types, defs, tys),
                                    param_off: poff, param_cnt: pcnt }
         oi += 1
     }
@@ -213,4 +209,44 @@ export fn effect_op_ret_type_of(mk []Node, tps []str, param_rows []TyId,
         return ty_of_type_ref(rk, from, no_ty(), tps, param_rows, types, defs, tys)
     }
     no_ty()
+}
+
+/// A declaration without an arrow has the implicit unit result (D483).
+fn effect_signature_ret(kids []Node, tps []str, params []TyId,
+                        types []TypeDef, defs DefTable, mut tys Interner) -> TyId {
+    for c in kids {
+        if c.kind_of() == NodeKind.RetType {
+            return effect_op_ret_type_of(kids, tps, params, types, defs, tys)
+        }
+    }
+    ty_or_none(types, defs, UNIT_TYPE_NAME)
+}
+
+/// A handler application identifies the declaration through its type term.
+export fn handler_effect_decl(ctx Ctx, t TyId) -> DeclId {
+    if handled_effect_name(ctx, t) == "" { return no_decl() }
+    ctx.tys.decl_head_of(ctx.tys.arg(t, 0))
+}
+
+/// The shell retains its original ABI. Program-owned schemas and handed
+/// schemas without shell tables use a separate namespace.
+export fn effect_uses_shell(ctx Ctx, row EffectDef) -> bool {
+    if raw_decl(row.decl) >= ctx.foreign_types_cnt { return false }
+    if row.home != "" && ctx.interop.has_module(row.home) { return false }
+    row.name == "Fail" || ctx.interop.has(effect_vtable_c(row.name))
+}
+
+/// Derive the ABI name from the defining module and declaration name, not
+/// the importing unit's local declaration index or a C symbol lookup.
+export fn effect_abi_base(ctx Ctx, decl DeclId) -> str {
+    ro row = ctx.effects.def_of(decl) ?? ice_at(
+        "novac/src/sem/effects.nv:252", "sem: effect ABI requested without a schema")
+    if effect_uses_shell(ctx, row) { return row.name }
+    consume name = StringBuilder.new()
+    name.append("_custom_")
+    for segment in row.home.split(".") {
+        name.append("${segment.byte_len()}_${segment}_")
+    }
+    name.append(row.name)
+    name
 }

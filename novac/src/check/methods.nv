@@ -24,7 +24,7 @@ import ../lex.{Token}
 import ../types.{TyId, is_ty, no_ty}
 import ../builtins.{TypeKind, RESULT_SUM}
 import ../diag.{ice_at}
-import ../names.{raw_decl}
+import ../names.{DeclId, raw_decl, is_decl}
 import ../resolve.{FnLookup}
 import ../sem.{is_arg_node, arg_expr_of}
 import ../sem.{LitArg, branch_children, ArgSpec, ArgClass, CallForm, FnRow, CalleeTarget, raw_row, no_row, bind_slots}
@@ -32,7 +32,7 @@ import ../sem.{is_arg_value_kind, leaf_text}
 import ../sem.{c_method_symbol, c_overload_symbol, impl_of_proto, ty_source_name, decl_of_ty}
 import ../sem.{option_payload, c_struct}
 import ../sem.{expr_leaf_name, type_admits}
-import ../sem.{EffectOpRef, identity_slots, effect_op_dispatcher_c, handled_effect_name}
+import ../sem.{EffectOpRef, identity_slots, effect_op_dispatcher_c, handler_effect_decl, effect_uses_shell}
 
 /// The lookup key of a method call: the receiver's type in position ZERO, then
 /// one slot per written argument, each carrying its TYPE (E2-b3 M1).
@@ -450,7 +450,9 @@ fn Checker mut @type_method_call(e Node) -> () {
     // without this door the call refused as "no such method" (walk) or as
     // a non-sum variant head (typing), while the oracle types it green.
     if @effect_op_head(kids) {
-        @type_effect_op_call(e, kids, expr_leaf_name(kids[0]), false)
+        if Some(decl) = @ctx.defs.type_decl(expr_leaf_name(kids[0])) {
+            @type_effect_op_call(e, kids, decl, false)
+        }
         return
     }
     // A STATIC method of a type (`RawMem.alloc(n)`, 274.11 E.10 step 4c-2)
@@ -487,8 +489,8 @@ fn Checker mut @type_method_call(e Node) -> () {
     if @out.len() == rmark {
         ro recv_t = type_of(kids[0], @ctx, @scope, @chan)
         if is_ty(recv_t) {
-            ro eff = handled_effect_name(@ctx, recv_t)
-            if eff != "" {
+            ro eff = handler_effect_decl(@ctx, recv_t)
+            if is_decl(eff) {
                 @record(kids[0], recv_t)
                 @value_expect = saved_expect
                 @type_effect_op_call(e, kids, eff, true)
@@ -624,15 +626,16 @@ fn Checker @effect_op_head(kids []Node) -> bool {
 
 /// Check both ambient `E.op(...)` and direct `handler.op(...)` against
 /// the same operation schema. Only ambient calls consult the active slot.
-fn Checker mut @type_effect_op_call(e Node, kids []Node, head_name str, direct bool) -> () {
+fn Checker mut @type_effect_op_call(e Node, kids []Node, decl DeclId, direct bool) -> () {
     ro onm = match kids[2] {
         Leaf(t) => t
         Branch { .. } => { return }
     }
     ro opname = onm.text
-    ro schema = @ctx.effects.def_of(head_name) ?? ice_at(
+    ro schema = @ctx.effects.def_of(decl) ?? ice_at(
         "novac/src/check/methods.nv:647",
         "check: an effect declaration with no op schema reached the effect-op call door")
+    ro head_name = schema.name
     // (a) THE OPERATION MUST BE IN THE SCHEMA -- the call-side sibling of
     // the handler literal's E_HANDLER_OP_UNKNOWN (one family, two
     // positions; the literal's door names the same shape). The oracle's
@@ -712,22 +715,22 @@ fn Checker mut @type_effect_op_call(e Node, kids []Node, head_name str, direct b
             return
         }
     }
-    // The shell's dispatcher is also the witness that this operation's
-    // vtable slot is available. Both paths use that ABI until custom
-    // effect tables are generated.
-    ro disp = effect_op_dispatcher_c(head_name, opname)
-    if !@ctx.interop.has(disp) {
-        @refuse(onm, effect_without_runtime_msg(head_name))
-        return
+    if effect_uses_shell(@ctx, schema) {
+        if !@ctx.interop.has(effect_op_dispatcher_c(head_name, opname)) {
+            @refuse(onm, effect_without_runtime_msg(head_name))
+            return
+        }
     } else {
-        // The shell dispatches it: the call is recorded below.
+        ro abi_mark = @out.len()
+        @require_effect_abi(decl, kids[2])
+        if @out.len() != abi_mark { return }
     }
     @record_arg_types(kids, 3)
     // THE CALL'S TYPE is the operation's declared return, and WHICH
     // operation it is -- the emitter prints the dispatcher from this record
     // and looks nothing up (274.4 rule E).
     @record(e, sig.ret_id)
-    @chan.record_callee(e.id_of(), CalleeTarget.CalleeEffectOp(EffectOpRef { eff: head_name, op: opname, direct, sig_at }),
+    @chan.record_callee(e.id_of(), CalleeTarget.CalleeEffectOp(EffectOpRef { eff: head_name, op: opname, direct, sig_at, decl }),
         []TyId.new(), identity_slots(args.len()))
 }
 

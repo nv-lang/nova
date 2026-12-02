@@ -249,7 +249,7 @@ fn harvest_in(n Node, handed_from str, own_module str, types []TypeDef, mut defs
 /// not compile (`iter.pos`), so reading them now would be a capability with no
 /// obligation (K7). The name and the KIND are what a type in a signature needs.
 fn harvest_types(decls []Node, mut types []TypeDef, mut gates []str, mut defs DefTable,
-                        mut tys Interner, mut fx EffectTable, own_module str) -> () {
+                        mut tys Interner, own_module str) -> () {
     // TWO PASSES (registry 221.1 #1567): the types the compiled file may name
     // first, then the PRIVATE types of other modules -- registered for their own
     // module's bodies, which this unit instantiates (`hp.geo`'s `Cell` in its
@@ -258,14 +258,14 @@ fn harvest_types(decls []Node, mut types []TypeDef, mut gates []str, mut defs De
     // (registry 1491, std's private json `Token` over novac's `lex.Token`) -- held by
     // the order below: the private pass runs second and registers a name only where
     // no visible type already holds it.
-    harvest_types_pass(decls, types, gates, defs, tys, fx, own_module, false)
-    harvest_types_pass(decls, types, gates, defs, tys, fx, own_module, true)
+    harvest_types_pass(decls, types, gates, defs, tys, own_module, false)
+    harvest_types_pass(decls, types, gates, defs, tys, own_module, true)
 }
 
 /// One pass of `harvest_types`: the visible declarations, or (`privates`) the
 /// private ones of other modules, each under its module (`DefTable` home).
 fn harvest_types_pass(decls []Node, mut types []TypeDef, mut gates []str, mut defs DefTable,
-                      mut tys Interner, mut fx EffectTable, own_module str, privates bool) -> () {
+                      mut tys Interner, own_module str, privates bool) -> () {
     for d in decls {
         // WHICH declarations of this file other modules may NAME (D281, registry
         // 221.1 #1491): the exported ones -- a type not exported is its module's
@@ -357,7 +357,6 @@ fn harvest_types_pass(decls []Node, mut types []TypeDef, mut gates []str, mut de
                                      gate_cnt: push_gates(gates, decls_here, c.id_of()),
                                      copy_pinned: false,
                                      must_consume: false, share: false, rows: TypeRows.NoRows })
-                fill_harvested_effect_ops(fx, c, tname, types, defs, tys)
                 continue
             }
             // AFTER the effect test on purpose: `type Fs effect { .. }` reads as a
@@ -768,6 +767,25 @@ fn fill_handed_newtypes(decls []Node, mut types []TypeDef, defs DefTable, mut ty
             }
         }
     }
+}
+
+/// Resolve handed operation signatures after all nominal type heads exist.
+fn fill_handed_effects(decls []Node, types []TypeDef, mut defs DefTable,
+                       mut tys Interner, mut fx EffectTable) -> () {
+    for d in decls {
+        ro home = module_dotted(d)
+        defs.read_as(home)
+        for c in file_decls(d) {
+            if c.kind_of() != NodeKind.TypeDecl || !effect_marker_of(c).is_some() { continue }
+            ro tname = leaf_text(branch_children(c)[1])
+            if Some(id) = defs.type_decl(tname) {
+                if (handed_type_home_in(defs, id, tname) ?? "") == home && !fx.def_of(id).is_some() {
+                    fill_harvested_effect_ops(fx, c, tname, home, id, types, defs, tys)
+                }
+            }
+        }
+    }
+    defs.read_as("")
 }
 
 /// The declarations a handed file EXPORTS (D281): the ones another module may

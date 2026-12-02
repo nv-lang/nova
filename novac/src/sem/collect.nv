@@ -315,7 +315,7 @@ export fn collect_types_with(file Node, decls []Node, target_os str = "") -> Ctx
     // harvest below, this file's own in pass 2, the ProtoTable two-pass
     // contract. Declared BEFORE the harvest because the harvest fills it.
     mut fx = EffectTable.new()
-    harvest_types(decls, types, gates, defs, tys, fx, module_dotted(file))
+    harvest_types(decls, types, gates, defs, tys, module_dotted(file))
     // THE HANDED CONSTANTS, beside the handed types and before the seal: a
     // file's own constant of the same name is registered after it, and the
     // last put wins -- the file shadows what it was handed.
@@ -330,6 +330,7 @@ export fn collect_types_with(file Node, decls []Node, target_os str = "") -> Ctx
     // no longer drops a position (registry 1512, `register_sum_variants`): one
     // whose type is still unread is kept and named in `VariantDef.lost_type`.
     fill_handed_newtypes(decls, types, defs, tys)
+    fill_handed_effects(decls, types, defs, tys, fx)
     // THE VARIANTS OF HANDED SUMS, through the same door the file's own sums
     // take below (274.5 wave "variants of handed sums", 2026-09-04). Until this
     // loop `harvest_types` registered a handed sum's NAME and skipped its
@@ -466,7 +467,7 @@ export fn collect_types_with(file Node, decls []Node, target_os str = "") -> Ctx
             for m in nk {
                 opcnt += if m.kind_of() == NodeKind.EffectOp { 1 } else { 0 }
             }
-            fx.add(tname, fx.ops.len(), opcnt)
+            fx.add(tname, module_dotted(file), d, fx.ops.len(), opcnt)
             for _ in 0..opcnt {
                 fx.ops.push(EffectOpSig { name: "", ret_id: no_ty(), param_off: 0, param_cnt: 0 })
             }
@@ -576,7 +577,7 @@ export fn collect_types_with(file Node, decls []Node, target_os str = "") -> Ctx
             // shape dispatch below would read the declaration as a newtype
             // tail and fill nothing: `effect` is unknown to `shape_of_decl`.)
             if effect_marker_of(c).is_some() {
-                fill_own_effect_ops(fx, c, tname, types, defs, tys)
+                fill_own_effect_ops(fx, c, defs.type_decl(tname) ?? no_decl(), types, defs, tys)
                 continue
             } else {
                 // Not an effect: the ordinary owner lookup below applies.

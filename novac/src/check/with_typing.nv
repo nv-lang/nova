@@ -16,13 +16,13 @@ module novac.check
 import ../lex.{TokenKind}
 import ../tree.{Node, NodeKind}
 import ../builtins.{TypeKind, TIMEOUT_ERROR_TYPE, CANCEL_TOKEN_TYPE, OUTCOME_TYPE}
-import ../names.{raw_decl}
+import ../names.{raw_decl, is_decl}
 import ../sem.{branch_children, leaf_text}
 import ../sem.{leaf_kind, expr_leaf_name}
 import ../sem.{ParamMode}
 import ../sem.{is_unit_ty, is_value_tail_kind, is_shell_outcome}
 import ../sem.{ty_source_name, decl_of_ty}
-import ../sem.{first_ident_of, ty_of_type_ref}
+import ../sem.{first_ident_of, ty_of_type_ref, handler_effect_decl}
 import ../types.{TyId, is_ty, no_ty}
 
 /// Answer the contextual handler-lambda form; ordinary expressions belong to `@type_expr`.
@@ -115,6 +115,7 @@ fn Checker mut @type_with_stmt(st Node) -> () {
                     // target, and the handler expression is typed below
                     // regardless of which arm of this match ran.
                     ro row = @ctx.types[raw_decl(d)]
+                    @require_effect_abi(d, name_leaf)
                     eff_tparams = row.tparam_cnt
                     eff_applied = ty_of_type_ref(branch_children(nm), 0, no_ty(),
                                                  []str.new(), []TyId.new(),
@@ -162,6 +163,11 @@ fn Checker mut @type_with_stmt(st Node) -> () {
         if @out.len() == hmark {
             ro hty = @tail_type_of(kids[hexpr_at])
             if is_ty(hty) {
+                ro eff_decl = handler_effect_decl(@ctx, hty)
+                if is_decl(eff_decl) && is_ty(eff_applied) &&
+                    raw_decl(eff_decl) != raw_decl(@ctx.tys.decl_head_of(eff_applied)) {
+                    @report_first_leaf_of(nk, "a `with` binding for `${name}` requires a handler of that effect")
+                }
                 ro hk = @ctx.tys.kind_of(hty)
                 // A VALUE-TYPE kind is refused. The condition names the kinds
                 // that MAY carry a handler instead, so a kind added later is

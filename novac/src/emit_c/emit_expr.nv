@@ -15,7 +15,7 @@
 module novac.emit_c
 
 import ../sem.{c_free_symbol, is_shell_outcome}
-import ../sem.{effect_op_dispatcher_c}
+import ../sem.{effect_op_dispatcher_c, effect_abi_base}
 // The absent local (F65): a node that was not hoisted.
 import ../lower.{no_local}
 
@@ -533,7 +533,7 @@ fn Emitter mut @emit_expr(e Node) -> () {
                     @body.append("${helper}(")
                     @emit_expr(kids[0])
                 } else {
-                    @body.append("${effect_op_dispatcher_c(op.eff, op.op)}(")
+                    @body.append("${effect_op_dispatcher_c(effect_abi_base(@ctx, op.decl), op.op)}(")
                 }
                 @emit_bound_args(kids, 3, false, e.id_of(), no_row(), op.direct)
                 @body.append(")")

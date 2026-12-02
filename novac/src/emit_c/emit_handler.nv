@@ -25,8 +25,8 @@ import ../lex.{TokenKind}
 import ../diag.{ice_at}
 import ../sem.{branch_children, leaf_text, leaf_kind, param_name_at, decl_fn_row, file_decls, c_type, is_unit_ty}
 import ../sem.{ty_source_name}
-import ../sem.{effect_vtable_c, CaptureRow, EffectDef, EffectOpSig, EffectOpRef}
-import ../sem.{applied_args, subst_type, is_never_ty}
+import ../sem.{effect_vtable_c, effect_slot_c, effect_op_dispatcher_c, CheckOut, CaptureRow, EffectDef, EffectOpSig, EffectOpRef}
+import ../sem.{applied_args, subst_type, is_never_ty, handler_effect_decl, effect_abi_base}
 import ../builtins.{TypeKind, UNIT_C_NAME, FAIL_EFFECT}
 import ../sem.{c_ident, c_is_pointer}
 import ../types.{TyId, is_ty}
@@ -150,7 +150,7 @@ fn Emitter @op_sig_at(schema EffectDef, op Node) -> int {
 
 /// The schema of the effect a literal handles.
 fn Emitter @lit_schema(lit Node) -> EffectDef =>
-    @ctx.effects.def_of(@lit_effect(lit)) ?? ice_at(
+    @ctx.effects.def_of(handler_effect_decl(@ctx, @out.type_of(lit.id_of()))) ?? ice_at(
         "novac/src/emit_c/emit_handler.nv:153",
         "emit: a handler literal of an effect with no schema")
 
@@ -375,7 +375,7 @@ fn Emitter mut @emit_hlam_op_fn(n int, lit Node, sig EffectOpSig, has_caps bool)
 /// the schema's order. Answers the C name of the table pointer.
 fn Emitter mut @emit_handler_lit(lit Node) -> str {
     ro n = @lit_number(lit)
-    ro vt = effect_vtable_c(@lit_effect(lit))
+    ro vt = effect_vtable_c(effect_abi_base(@ctx, handler_effect_decl(@ctx, @out.type_of(lit.id_of()))))
     ro caps = @out.captures_of(lit.id_of())
     ro v = "_novac_hv${@fresh_uniq()}"
     if caps.len() == 0 {
@@ -469,7 +469,7 @@ fn Emitter @direct_effect_wrappers() -> str {
         ro name = @direct_effect_helper_name(op.sig_at)
         ro ret = c_type(@ctx, sig.ret_id)
         ro slot = c_ident(op.op)
-        code.append("static inline ${ret} ${name}(${effect_vtable_c(op.eff)}* handler")
+        code.append("static inline ${ret} ${name}(${effect_vtable_c(effect_abi_base(@ctx, op.decl))}* handler")
         for i in 0..sig.param_cnt {
             code.append(", ${c_type(@ctx, @ctx.effects.op_params[sig.param_off + i])} a${i}")
         }
@@ -479,6 +479,66 @@ fn Emitter @direct_effect_wrappers() -> str {
         code.append("    if (!handler || !handler->${slot}) { nv_panic(nova_str_from_cstr(\"handler does not implement ${op.eff}.${op.op}\")); return (${ret}){0}; }\n")
         code.append("    return handler->${slot}(handler->ctx")
         for i in 0..sig.param_cnt { code.append(", a${i}") }
+        code.append("); }\n")
+    }
+    code
+}
+
+/// One concrete effect schema's generated code. The program merges matching
+/// names from its units before declaring tables and registering slots.
+export type CustomEffectC {
+    home str
+    name str
+    abi str
+    code str
+}
+
+fn Emitter @custom_effect_code(insts []Instantiation) -> []CustomEffectC {
+    mut effects = []CustomEffectC.new()
+    @append_custom_effect_code(@out, effects)
+    for inst in insts { @append_custom_effect_code(inst.chan, effects) }
+    effects
+}
+
+fn Emitter @append_custom_effect_code(chan CheckOut, mut effects []CustomEffectC) -> () {
+    for decl in chan.custom_effects {
+        ro schema = @ctx.effects.def_of(decl) ?? ice_at(
+            "novac/src/emit_c/emit_handler.nv:505", "emit: missing checked custom effect schema")
+        ro abi = effect_abi_base(@ctx, decl)
+        effects.push(CustomEffectC { home: schema.home, name: schema.name, abi, code: @custom_effect_definition(schema, abi) })
+    }
+}
+
+fn Emitter @custom_effect_definition(schema EffectDef, abi str) -> str {
+    ro vt = effect_vtable_c(abi)
+    ro slot = effect_slot_c(abi)
+    consume code = StringBuilder.new()
+    code.append("struct ${vt} {\n    void* ctx;\n")
+    for i in schema.op_off..schema.op_off + schema.op_cnt {
+        ro sig = @ctx.effects.ops[i]
+        code.append("    ${c_type(@ctx, sig.ret_id)} (*${c_ident(sig.name)})(void*")
+        for p in 0..sig.param_cnt {
+            code.append(", ${c_type(@ctx, @ctx.effects.op_params[sig.param_off + p])}")
+        }
+        code.append(");\n")
+    }
+    code.append("};\n#ifdef _MSC_VER\n__declspec(thread) ${vt}* ${slot}_tls = NULL;\n#else\n__thread ${vt}* ${slot}_tls = NULL;\n#endif\n")
+    code.append("static inline NOVA_NOINLINE ${vt}** ${slot}_slot(void) { NOVA_SLOT_BARRIER(); return &${slot}_tls; }\n")
+    code.append("#define ${slot} (*${slot}_slot())\n")
+    for i in schema.op_off..schema.op_off + schema.op_cnt {
+        ro sig = @ctx.effects.ops[i]
+        ro ret = c_type(@ctx, sig.ret_id)
+        ro op = c_ident(sig.name)
+        code.append("static inline ${ret} ${effect_op_dispatcher_c(abi, sig.name)}(")
+        if sig.param_cnt == 0 { code.append("void") }
+        for p in 0..sig.param_cnt {
+            if p > 0 { code.append(", ") }
+            code.append("${c_type(@ctx, @ctx.effects.op_params[sig.param_off + p])} a${p}")
+        }
+        code.append(") {\n    NOVA_FORBID_CHECK(\"${schema.name}\");\n    ${vt}* h = ${slot};\n")
+        code.append("    if (!h || !h->${op}) { nv_panic(nova_str_from_cstr(\"unhandled effect ${schema.name}.${sig.name}\")); return (${ret}){0}; }\n")
+        code.append("    return h->${op}(h->ctx")
+        for p in 0..sig.param_cnt { code.append(", a${p}") }
         code.append("); }\n")
     }
     code

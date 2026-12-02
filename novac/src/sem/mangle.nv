@@ -351,7 +351,7 @@ fn c_layout(ctx Ctx, t TyId) -> CLayout {
                 // the table and its registration live in the shell, novac only
                 // holds and installs the pointer.
                 ro eff = handled_effect_name(ctx, t)
-                if eff != "" { return CLayout { base: effect_vtable_c(eff), by_ptr: true } }
+                if eff != "" { return CLayout { base: effect_vtable_c(effect_abi_base(ctx, handler_effect_decl(ctx, t))), by_ptr: true } }
                 if is_shell_outcome(ctx, t) { return CLayout { base: "Nova_Outcome", by_ptr: true } }
                 ro fam = family_instance_name(ctx, t)
                 if fam != "" { return CLayout { base: fam, by_ptr: family_by_pointer(ctx, t) } }

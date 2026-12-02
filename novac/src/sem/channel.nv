@@ -51,7 +51,7 @@ module novac.sem
 import ../diag.{ice_at}
 import ../tree.{NodeId, raw_node, is_node}
 import ../types.{TyId, no_ty, is_ty}
-import ../names.{NameTable, NamespaceId}
+import ../names.{NameTable, NamespaceId, DeclId, raw_decl}
 
 /// WHAT a resolved call targets, and the target CARRIES ITS OWN ROW.
 ///
@@ -97,6 +97,7 @@ export type EffectOpRef value {
     op str /// the operation
     direct bool /// call through a handler value instead of the ambient slot
     sig_at int /// operation schema row
+    decl DeclId /// resolved effect declaration in this channel
 }
 
 /// What a resolved `Call` targets, plus the type arguments it was written with
@@ -166,7 +167,7 @@ fn same_target(a CalleeTarget, b CalleeTarget) -> bool {
         // operation of the same effect (E.9 step 2).
         CalleeEffectOp(x) => {
             match b {
-                CalleeEffectOp(y) => x.eff == y.eff && x.op == y.op && x.direct == y.direct && x.sig_at == y.sig_at
+                CalleeEffectOp(y) => x.eff == y.eff && x.op == y.op && x.direct == y.direct && x.sig_at == y.sig_at && raw_decl(x.decl) == raw_decl(y.decl)
                 CalleeFn(_) | CalleeVariant(_) | CalleeCtor(_) | CalleeSynthDisplay(_) | CalleeLocal(_) => false
             }
         }
@@ -275,6 +276,7 @@ export type CheckOut {
     binding_aliases []BindingAlias /// (function owner, scope row) -> stable binding identity
     binding_at []int /// read NodeId -> binding identity, -1 when no source binding is read
     shared_capture_types []TyId /// binding identity -> type of its D431 heap cell, or no_ty()
+    custom_effects []DeclId /// custom effect schemas needed in the generated program
     borrowed_params []int /// mutable formals whose storage belongs to the caller
     capture_binding_ids []int /// capture row -> binding identity, parallel to captures
     binding_name_texts []str /// canonical spelling text indexed by source-name identity
@@ -345,7 +347,7 @@ export fn CheckOut.new(node_count int) -> CheckOut {
                contract_notes: []ContractNote.new(), mv_order: []int.new(),
                captures: []CaptureRow.new(), cap_at, coerce_at, cleanups: []CleanupRow.new(), cleanup_at, gone_at,
                binding_defs: []BindingDef.new(), binding_aliases: []BindingAlias.new(), binding_at,
-               capture_binding_ids: []int.new(), shared_capture_types: []TyId.new(), borrowed_params: []int.new(),
+               capture_binding_ids: []int.new(), shared_capture_types: []TyId.new(), borrowed_params: []int.new(), custom_effects: []DeclId.new(),
                binding_names: NameTable.new(NamespaceId.NsLocals), binding_name_cnt: 0,
                binding_name_texts: []str.new(),
                binding_site_index, binding_sites: []BindingSite.new(),

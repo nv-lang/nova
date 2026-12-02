@@ -516,9 +516,7 @@ fn Cursor mut @fn_decl(lead []Node) -> Node {
     // Each becomes its own `EffectItem` sibling, the same way `Requires`
     // clauses stack below -- there is no wrapping list node to build or to
     // keep exhaustive.
-    while @peek() == TokenKind.Ident {
-        kids.push(@node(NodeKind.EffectItem, @type_ref()))
-    }
+    @signature_effects(kids)
     if @peek() == TokenKind.Arrow {
         mut rt = []Node.of(@take())
         rt.append(@type_ref())
@@ -613,4 +611,12 @@ fn Cursor mut @call_args(mut kids []Node) -> () {
     }
     @no_ctor = saved
     @push_expected(kids, TokenKind.RParen)
+}
+
+
+/// The effect row shared by function and operation signatures.
+fn Cursor mut @signature_effects(mut kids []Node) -> () {
+    while @peek() == TokenKind.Ident {
+        kids.push(@node(NodeKind.EffectItem, @type_ref()))
+    }
 }

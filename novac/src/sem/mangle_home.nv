@@ -84,14 +84,18 @@ fn program_type_module(ctx Ctx, d DeclId) -> Option[str] {
 /// row registering it, found along the chain of same-named rows (#1521), None
 /// when no row names it.
 fn handed_type_home(ctx Ctx, d DeclId, name str) -> Option[str] {
-    mut i = ctx.defs.first_def(name)
+    handed_type_home_in(ctx.defs, d, name)
+}
+
+fn handed_type_home_in(defs DefTable, d DeclId, name str) -> Option[str] {
+    mut i = defs.first_def(name)
     while i >= 0 {
-        ro hit = match ctx.defs.def_at(i).target {
+        ro hit = match defs.def_at(i).target {
             DefType(id) => id == d
             DefFn(_) | DefConst(_) => false
         }
-        if hit { return Some(ctx.defs.home_at(i)) }
-        i = ctx.defs.prev_def(i)
+        if hit { return Some(defs.home_at(i)) }
+        i = defs.prev_def(i)
     }
     None
 }

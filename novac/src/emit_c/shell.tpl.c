@@ -27168,6 +27168,7 @@ static void _nova_register_all_effects_(void) {
     nova_register_effect_storage((void**)&_nova_handler_ResourceTrace);
     nova_register_effect_storage((void**)&_nova_handler_Supervisor);
     nova_register_effect_storage((void**)&_nova_handler_Time);
+/*__NOVAC_EFFECT_REGISTRATION__*/
 }
 
 /* Plan 174 (D349): typed TimeoutError throw — assigned to

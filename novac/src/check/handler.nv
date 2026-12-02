@@ -38,7 +38,7 @@ import ../lex.{TokenKind}
 import ../diag.{ice_at}
 import ../builtins.{TypeKind, HANDLER_CTOR}
 import ../names.{raw_decl}
-import ../sem.{branch_children, leaf_text, leaf_kind, param_name_at, param_mode_at, ty_source_name, ParamMode}
+import ../sem.{effect_uses_shell, branch_children, leaf_text, leaf_kind, param_name_at, param_mode_at, ty_source_name, ParamMode}
 import ../sem.{EffectDef, EffectTable, effect_op_ret_type_of}
 import ../sem.{applied_args, subst_type, is_never_ty}
 import ../types.{TyId, no_ty, is_ty}
@@ -104,10 +104,12 @@ fn Checker mut @type_handler_lit(e Node) -> () {
 /// schema is asked and every op is judged against it. Split from the
 /// resolving door so that door stays the with-arm's statement-match shape.
 fn Checker mut @type_handler_resolved(e Node, kids []Node, name str, edecl DeclId) -> () {
-    ro schema = @ctx.effects.def_of(name) ?? ice_at(
+    ro schema = @ctx.effects.def_of(edecl) ?? ice_at(
         "novac/src/check/handler.nv:107",
         "check: an effect declaration with no op schema reached the handler-literal typist")
     ro before = @out.len()
+    @require_effect_abi(edecl, kids[1])
+    if @out.len() != before { return }
     // THE CAPTURE MARK (E.9 step 3): every binding that exists now is
     // outside this literal, so a read of one from an op body is a capture
     // (`exprs.nv`, the Name arm, records it). A STACK: a literal may stand
@@ -127,6 +129,21 @@ fn Checker mut @type_handler_resolved(e Node, kids []Node, name str, edecl DeclI
     ro _ = @cap_marks.pop()
     ro _ = @cap_owners.pop()
     if @out.len() > before { return }
+    if !effect_uses_shell(@ctx, schema) {
+        for i in schema.op_off..schema.op_off + schema.op_cnt {
+            ro opname = @ctx.effects.ops[i].name
+            mut count = 0
+            for c in kids {
+                if c.kind_of() == NodeKind.HandlerOp && leaf_text(branch_children(c)[0]) == opname {
+                    count += 1
+                }
+            }
+            if count != 1 {
+                @report_first_leaf_of([]Node.of(kids[1]), "handler for `${name}` must implement operation `${opname}` exactly once")
+                return
+            }
+        }
+    }
     // THE LITERAL'S OWN TYPE is the handler-type application `Effect[Fs]`,
     // interned through the one door (the Effect seed's row, the effect's
     // own head term as the argument) -- the same term a `make() ->
@@ -419,7 +436,7 @@ fn Checker mut @type_with_handler_lambda(lit Node, eff_name str, applied TyId) -
 
 /// Type the single-operation handler lambda inside its installed lexical scope.
 fn Checker mut @type_with_handler_lambda_in_scope(lit Node, eff_name str, applied TyId) -> () {
-    ro schema = @ctx.effects.def_of(eff_name) ?? ice_at(
+    ro schema = @ctx.effects.def_of(@ctx.tys.decl_head_of(applied)) ?? ice_at(
         "novac/src/check/handler.nv:422",
         "check: an effect declaration with no op schema reached the handler-lambda typist")
     if schema.op_cnt != 1 {

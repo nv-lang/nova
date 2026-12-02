@@ -475,6 +475,7 @@ fn Cursor mut @effect_op() -> Node {
         // No parameter list: broken input. The RParen is absent rather than
         // invented, and `check` sees the absence.
     }
+    @signature_effects(kids)
     if @peek() == TokenKind.Arrow {
         mut rt = []Node.of(@take())
         rt.append(@type_ref())

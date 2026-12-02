@@ -43,7 +43,7 @@ import ../lower.{IfCtx, LoopHead, Cond, Fn, Stmt, BlockId, SwitchTerm, no_block,
 import ../lower.{HandlerSwap, CleanupCall, raw_local}
 import ../sem.{c_callable, c_maker, variant_named_in, raw_vrow, any_tid_c, ty_source_name, Ctx}
 import ../types.{TyId, no_ty}
-import ../sem.{c_type, effect_slot_c, is_any_ty}
+import ../sem.{c_type, effect_slot_c, is_any_ty, effect_abi_base, handler_effect_decl}
 import ../sem.{c_ident}
 import ../builtins.{VEC_LEN_METHOD, RECV_C_NAME, SCOPE_OUTCOME_TYPE, SCOPE_OUTCOME_SUCCESS}
 import ../builtins.{SCOPE_OUTCOME_FAILURE, NOVAC_TID_BASE}
@@ -604,7 +604,7 @@ fn type_info_defs(ctx Ctx, tys []TyId, tag str, tid_base int) -> str {
 fn Emitter mut @emit_set_handler(s HandlerSwap) -> () {
     ro p = @lo.ir.decl_of(s.prev)
     ro h = @lo.ir.decl_of(s.handler)
-    ro slot = effect_slot_c(s.eff)
+    ro slot = effect_slot_c(effect_abi_base(@ctx, handler_effect_decl(@ctx, h.ty)))
     @body.append("    ${c_type(@ctx, p.ty)} ${p.name} = ${slot};\n")
     @body.append("    ${slot} = ${h.name};\n")
     @emit_handler_owner(s)
@@ -612,7 +612,9 @@ fn Emitter mut @emit_set_handler(s HandlerSwap) -> () {
 
 /// `slot = prev` -- a `with` exit.
 fn Emitter mut @emit_restore_handler(s HandlerSwap) -> () {
-    @body.append("    ${effect_slot_c(s.eff)} = ${@lo.ir.decl_of(s.prev).name};\n")
+    ro prev = @lo.ir.decl_of(s.prev)
+    ro slot = effect_slot_c(effect_abi_base(@ctx, handler_effect_decl(@ctx, prev.ty)))
+    @body.append("    ${slot} = ${prev.name};\n")
 }
 
 /// A `with Fail`'s handler is an OWNER too (registry 221.1 No.2052): the vtable the
