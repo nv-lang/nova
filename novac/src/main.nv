@@ -791,7 +791,7 @@ fn run(a []str) -> int {
         // Exit = the worst file's verdict, as in batch check.
         mut worst = Verdict.Clean
         for f in files {
-            println(`// novac:unit ${f}`)
+            println("// novac:unit ${f}")
             match read(f.to_path()) {
                 Ok(bytes) => {
                     match bytes.to_str() {
@@ -812,7 +812,7 @@ fn run(a []str) -> int {
                     worst = worse(worst, Verdict.DoorError)
                 }
             }
-            println(`// novac:unit-end ${f}`)
+            println("// novac:unit-end ${f}")
         }
         return worst.code()
     }
