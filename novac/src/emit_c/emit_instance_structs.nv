@@ -18,9 +18,9 @@ module novac.emit_c
 
 import ../sem.{decl_of_ty, field_range_of, no_frow, raw_frow, c_type, subst_type, instance_struct_c, c_name_of_program_type}
 import ../sem.{variant_range_of, raw_vrow, no_vrow}
-import ../sem.{c_ident}
+import ../sem.{c_ident, c_struct}
 import ../types.{TyId, is_ty}
-import ../builtins.{TypeKind}
+import ../builtins.{TypeKind, RESULT_SUM}
 
 /// Layouts used by callable instances or by expressions of a program record
 /// type, such as a constructor in a non-generic function.
@@ -86,8 +86,10 @@ fn Emitter mut @emit_instance_struct_of(t TyId, mut done []TyId) -> () {
 fn Emitter mut @emit_instance_forwards(insts []Instantiation, selected []bool) -> () {
     mut done = []str.new()
     for t in @unit_types(insts) {
-        if @ctx.tys.kind_of(t) != TypeKind.TkApp || !c_name_of_program_type(@ctx, t) { continue }
-        @instance_forward_of(t, done)
+        if @ctx.tys.kind_of(t) != TypeKind.TkApp { continue }
+        if c_name_of_program_type(@ctx, t) || @result_needs_forward(t) {
+            @instance_forward_of(t, done)
+        }
     }
     for t in 0..@ctx.types.len() {
         if !selected[t] { continue }
@@ -110,17 +112,30 @@ fn Emitter mut @emit_instance_forwards(insts []Instantiation, selected []bool) -
     }
 }
 
-/// The forward name of `t`'s struct, when `t` is a concrete instance of a
-/// generic record the shell does not define -- once each.
+/// Result[T, E] crosses the C ABI through a pointer. A signature only
+/// needs its nominal type, even if the shell supplies no payload layout.
+fn Emitter @result_needs_forward(t TyId) -> bool {
+    ro td = decl_of_ty(@ctx, t)
+    td.kind == TypeKind.TkSum && td.name == RESULT_SUM && @ctx.tys.arg_count(t) == 2
+}
+
+/// Forward names for concrete generic records and pointer-shaped Results.
 fn Emitter mut @instance_forward_of(t TyId, mut done []str) -> () {
     if !is_ty(t) || @ctx.tys.kind_of(t) != TypeKind.TkApp { return }
     // An instance over a parameter of the declaration has no struct of its own:
     // only a substitution makes one.
     if !@ctx.tys.is_concrete(t) { return }
     ro td = decl_of_ty(@ctx, t)
-    if td.kind != TypeKind.TkRecord { return }
-    ro sn = instance_struct_c(@ctx, t)
-    if @ctx.c_name_body_defined(sn) { return }
+    mut sn = ""
+    if td.kind == TypeKind.TkRecord {
+        sn = instance_struct_c(@ctx, t)
+        if @ctx.c_name_body_defined(sn) { return }
+    } else if @result_needs_forward(t) {
+        sn = c_struct(@ctx, t)
+        if @ctx.interop.carries(sn) { return }
+    } else {
+        return
+    }
     for d in done {
         if d == sn { return }
     }
