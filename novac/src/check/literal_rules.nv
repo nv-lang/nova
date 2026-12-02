@@ -592,17 +592,9 @@ fn Checker mut @judge_char_leaf(t Node, kids []Node) -> () {
         }
         return
     }
-    // A bare body is ONE codepoint exactly when its byte length equals the
-    // length its FIRST byte announces -- a second character, a stray
-    // continuation byte, or a truncated sequence all disagree. The bytes were
-    // taken once above; asking twice would be the second door in miniature.
-    ro head = bb[0]
-    ro want = if head < 128 { 1 }
-              else if head >= 240 { 4 }
-              else if head >= 224 { 3 }
-              else if head >= 192 { 2 }
-              else { 0 }
-    if body.byte_len() != want {
+    // Ask the str lens for one codepoint without scanning the rest.
+    mut chars = body.chars()
+    if chars.next().is_none() || !chars.is_empty() {
         @reject_first_leaf_of(kids, CHAR_WIDTH_MSG)
     } else {
         // One codepoint: the literal stands.
