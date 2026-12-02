@@ -114,16 +114,17 @@ export fn str @to_ascii_upper() -> str => ascii_map(@, 'a' as int, 'z' as int, -
 export fn str @concat(other str) -> str {
     if other.is_empty() { return @ }
     if @is_empty() { return other }
-    ro a = @bytes()
-    ro b = other.bytes()
-    // One alloc (cap a+b) + two bulk Vec.@append (RawMem.copy memmove) +
-    // steal-into-str (reuse buffer, no second memcpy). Zero push-loop.
-    // Chain-форма: точный pre-alloc + fluent-append (@append -> @).
-    mut out []u8 = []u8.new(cap: a.len() + b.len()).append(a).append(b)
-    // Zero-copy кража буфера: `out` валиден по построению — `alloc_copy` платил
-    // ВТОРУЮ полную копию; `into_str_unchecked` забирает буфер как есть (cap-хвост
-    // висит на той же GC-аллокации — как у SB @into_str).
-    unsafe { out.into_str_unchecked() }
+    ro a_len = @byte_len()
+    ro b_len = other.byte_len()
+    if b_len > int.MAX - a_len { panic("str.concat: byte length overflow") }
+    ro n = a_len + b_len
+    // Each copy writes into a distinct range of the freshly allocated buffer.
+    ro out = unsafe { RawMem.alloc(n) }
+    unsafe {
+        RawMem.copy_nonoverlapping(@ptr(), out, a_len)
+        RawMem.copy_nonoverlapping(other.ptr(), out.offset(a_len), b_len)
+    }
+    str.new(out as *u8, n)
 }
 
 // ЗДЕСЬ БЫЛ `export fn str @plus(other str) -> str => @concat(other)` — дверь
