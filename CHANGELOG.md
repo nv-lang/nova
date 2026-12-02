@@ -13,6 +13,67 @@ its own notes in `docs/dev/`.
 
 ## [Unreleased]
 
+## [0.1.11] - 2026-12-02
+
+Oracle 0.1.11 (alpha) fixes cancellation through network layers, process
+launches during garbage collection, and slice method calls in mixed modules.
+Oracle compiles Nova to C and then to a native binary.
+
+### Added
+
+- Set `NOVA_WATCHDOG_DUMP_IDLE_SECS` to dump runtime state once when a join
+  makes no progress for that many seconds, even if its children are parked
+  on I/O. The default is off. On Linux x86-64 the dump includes return
+  addresses for live fibers (row [2155](https://github.com/nv-lang/nova/blob/c77f41ed413c8733b240226002ad8ca35aabec83/docs/plans/221.1-bug-sweep.md#L2630)).
+
+### Changed
+
+- The CLI guide now explains how `nova test --filter` selects sources. Match
+  the path relative to the current directory without the `.nv` suffix.
+  This already applied to both directory and explicit file inputs. An empty
+  selection still exits with an error (rows [2164](https://github.com/nv-lang/nova/blob/c77f41ed413c8733b240226002ad8ca35aabec83/docs/plans/221.1-bug-sweep.md#L2645) and 1040).
+- The type checker indexes type declarations for `consume` checks and
+  rebuilds the index after edits to the module items. The index preserves
+  the first declaration in module order. The before-and-after corpus check on the
+  submitted build found identical diagnostics and generated C
+  ([Canopus task 363](https://github.com/nv-lang/nova/commit/feedb1237bd4ae412cdbb7ae62df3a174ff878bf)).
+
+### Fixed
+
+- A network wait or sleep interrupted by cancellation now completes its
+  own protocol. The cancellation reaches the owning supervised block,
+  spawned child, or detached body after the intervening layer has run its
+  cleanup. This lets a TLS layer over TCP finish closing its stream
+  (D442, row [2146](https://github.com/nv-lang/nova/blob/c77f41ed413c8733b240226002ad8ca35aabec83/docs/plans/221.1-bug-sweep.md#L2628)).
+- On POSIX, starting a subprocess while the Boehm collector was suspending
+  threads could deadlock and abort the whole program. Process runs, process
+  spawns and PTY starts now allow the collection to finish (row [2163](https://github.com/nv-lang/nova/blob/c77f41ed413c8733b240226002ad8ca35aabec83/docs/plans/221.1-bug-sweep.md#L2644)).
+- A call such as `words().join(", ")` on an imported `[]str` method now
+  resolves by the receiver type, even when the compilation unit also
+  contains `Path.join`. Import `std.text` to make the slice method visible
+  (D381, rows [2165](https://github.com/nv-lang/nova/blob/c77f41ed413c8733b240226002ad8ca35aabec83/docs/plans/221.1-bug-sweep.md#L2646) and [2034](https://github.com/nv-lang/nova/blob/c77f41ed413c8733b240226002ad8ca35aabec83/docs/plans/221.1-bug-sweep.md#L392)).
+
+### Known issues
+
+- Channel waits can still deliver cancellation before the caller's cleanup
+  runs. The network and sleep fix above covers those waits only (row [2159](https://github.com/nv-lang/nova/blob/c77f41ed413c8733b240226002ad8ca35aabec83/docs/plans/221.1-bug-sweep.md#L2631)).
+- All eight test modules of `nova-compress` 0.2.2 failed in the recorded
+  package sweep. The failures include cancellation, deadline and decode
+  outcomes (row [2160](https://github.com/nv-lang/nova/blob/c77f41ed413c8733b240226002ad8ca35aabec83/docs/plans/221.1-bug-sweep.md#L2632)).
+- A typed closure with an empty effect row can bypass `--strict-effects`
+  (row [2149](https://github.com/nv-lang/nova/blob/c77f41ed413c8733b240226002ad8ca35aabec83/docs/plans/221.1-bug-sweep.md#L2634)).
+- Direct sleep can race with cancellation, and a scope deadline can fire
+  early (rows [2050](https://github.com/nv-lang/nova/blob/c77f41ed413c8733b240226002ad8ca35aabec83/docs/plans/221.1-bug-sweep.md#L2541), [2051](https://github.com/nv-lang/nova/blob/c77f41ed413c8733b240226002ad8ca35aabec83/docs/plans/221.1-bug-sweep.md#L2545), [2091](https://github.com/nv-lang/nova/blob/c77f41ed413c8733b240226002ad8ca35aabec83/docs/plans/221.1-bug-sweep.md#L2573) and [2092](https://github.com/nv-lang/nova/blob/c77f41ed413c8733b240226002ad8ca35aabec83/docs/plans/221.1-bug-sweep.md#L2574)).
+- The test runner can pass a negative fixture when only the first of its
+  pinned errors fires (row [2153](https://github.com/nv-lang/nova/blob/c77f41ed413c8733b240226002ad8ca35aabec83/docs/plans/221.1-bug-sweep.md#L2637)).
+- A record spread can reject a call as its source. Bind the result of the
+  call to a name before spreading it (row [2154](https://github.com/nv-lang/nova/blob/c77f41ed413c8733b240226002ad8ca35aabec83/docs/plans/221.1-bug-sweep.md#L2638)).
+- A cached build can ignore `--no-field-cache`. Set `NOVA_CACHE=0` when
+  using that flag (row [2156](https://github.com/nv-lang/nova/blob/c77f41ed413c8733b240226002ad8ca35aabec83/docs/plans/221.1-bug-sweep.md#L2639)).
+- The compiler still lacks narrowing by `while x is T` outside the loop
+  body, `TcpStream.connect_timeout` (D505), `consume` on the fiber
+  boundary (D503), and D500 through D502.
+
 ## [0.1.10] - 2026-12-01
 
 A release over 0.1.9. The larger part is correctness: the checker refuses
@@ -469,5 +530,7 @@ tracks it.
   a timer was not measured, and the timer fix above does not close the item
   (row 2026).
 
-[Unreleased]: https://github.com/nv-lang/nova/compare/oracle-v0.1.7...HEAD
+[Unreleased]: https://github.com/nv-lang/nova/compare/oracle-v0.1.11...HEAD
+[0.1.11]: https://github.com/nv-lang/nova/compare/oracle-v0.1.10...oracle-v0.1.11
+[0.1.10]: https://github.com/nv-lang/nova/compare/oracle-v0.1.9...oracle-v0.1.10
 [0.1.7]: https://github.com/nv-lang/nova/compare/oracle-v0.1.6...oracle-v0.1.7
