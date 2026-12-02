@@ -20,7 +20,7 @@ module novac.emit_c
 import ../sem.{Ctx, branch_children, c_type, c_struct, c_tag_enum, c_tag, c_maker}
 import ../sem.{VariantRow, variant_range_of, raw_vrow, is_value_sum, is_value_record}
 import ../sem.{field_range_of, no_frow, raw_frow, no_vrow}
-import ../sem.{c_ident}
+import ../sem.{c_ident, c_name_needs_handed_layout, FnRow}
 import ../types.{TyId, is_ty, raw_ty}
 import ../sem.{decl_index_of_ty, carrier_of, shape_of, RecordShape}
 import ../diag.{ice_at}
@@ -140,21 +140,18 @@ fn Emitter mut @emit_sum_decl(sum_id int) -> () {
 // seam decls.nv and type_decl.nv came out of parse.nv; nothing is renamed.
 // ---------------------------------------------------------------------------
 
-/// Emit declarations for every user type of the file (shell owns the rest).
+/// Emit local declarations and any handed layouts the unit needs to supply.
 /// The dispatch is an EXHAUSTIVE match over TypeKind, not an if-chain ending
 /// in `else`: the owner's rule 2026-08-16. An `else` on a closed set means
 /// "everything I did not name is a sum", so a fourth kind would be emitted as
 /// a sum in silence — the #652 class again. With a match, a new variant is a
 /// compile error at exactly this line.
 fn Emitter mut @emit_type_decls(insts []Instantiation) -> () {
-    // PASS 1 -- every struct NAME before any body. C needs only the name to
-    // take a pointer, so this alone makes a heap-record field whose type is
-    // declared LOWER in the file legal. The same skip of handed-over types
-    // applies as below: the shell declares those -- or, in a program, the unit
-    // of the module that owns them. The row boundary answers "does THIS unit
-    // print it", not "is it the shell's" (`program_type_module`, #1786).
+    ro selected = @type_declarations(insts)
+    // PASS 1 -- every struct NAME before any body. A field that holds a
+    // pointer only needs the forward typedef, even if its type has a later body.
     for t in 0..@ctx.types.len() {
-        if t < @ctx.foreign_types_cnt { continue }
+        if !selected[t] { continue }
         // THROUGH THE SAME DOOR AS THE BODIES, with `fwd_only` telling which
         // half to write. A second exhaustive kind-match here would have been a
         // second dispatcher on one closed set (P18) -- and the word-rule guard
@@ -163,7 +160,7 @@ fn Emitter mut @emit_type_decls(insts []Instantiation) -> () {
         @emit_decl_kind(t, true)
     }
     // And the instance structs those declarations name, which come later.
-    @emit_instance_forwards(insts)
+    @emit_instance_forwards(insts, selected)
     // THE OPTION INSTANCES over the file's types (`Option[Addr]`): a field of a
     // record holds one BY VALUE (`NovaOpt_Nova_Addr_p home;`), so its typedef
     // must precede that record's body. Until E2-b3 step 6 they all came after
@@ -172,7 +169,7 @@ fn Emitter mut @emit_type_decls(insts []Instantiation) -> () {
     // compiled it. A POINTER-shaped one needs only its payload's name -- out
     // now, after pass 1; a value-shaped one embeds its payload's body and goes
     // right after it, inside pass 2 (`@dep_done` orders its holders).
-    ro opts = @option_typedef_ids(insts)
+    ro opts = @option_typedef_ids(insts, selected)
     mut opt_fwd = []str.new()
     mut opt_out = []bool.new()
     // A placeholder "nothing of pass 2 is done yet" row, asked of a
@@ -222,9 +219,8 @@ fn Emitter mut @emit_type_decls(insts []Instantiation) -> () {
     for _ in 0..@ctx.types.len() { done.push(false) }
     mut left = 0
     for t in 0..@ctx.types.len() {
-        // A handed-over type is declared by the shell or by its owning unit
-        // (see pass 1's note), so it counts as already done and never blocks anyone.
-        if t < @ctx.foreign_types_cnt || @ctx.types[t].tparam_cnt > 0 {
+        // Types supplied elsewhere never block the ordering within this unit.
+        if !selected[t] || @ctx.types[t].tparam_cnt > 0 {
             done[t] = true
         } else {
             left += 1
@@ -235,7 +231,9 @@ fn Emitter mut @emit_type_decls(insts []Instantiation) -> () {
         for t in 0..@ctx.types.len() {
             if done[t] { continue }
             if !@inline_deps_done(t, done) { continue }
+            if t < @ctx.foreign_types_cnt { @open_once(c_struct(@ctx, @ctx.types[t].ty_id)) }
             @emit_decl_kind(t, false)
+            if t < @ctx.foreign_types_cnt { @close_once() }
             done[t] = true
             moved += 1
             left -= 1
@@ -279,6 +277,71 @@ fn Emitter mut @emit_type_decls(insts []Instantiation) -> () {
             @emit_option_typedef(TyId(opts[i]), opt_fwd)
         } else {
             // already written: after the names, or after its payload's body
+        }
+    }
+}
+
+/// Keep local declarations and pull in handed records and sums needed by
+/// their fields, the typed bodies, and reachable signatures. A program
+/// module emits its own types. The shell's actual layouts cover the other
+/// handed declarations only when those layouts are present.
+fn Emitter @type_declarations(insts []Instantiation) -> []bool {
+    mut selected = []bool.new()
+    for _ in @ctx.types { selected.push(false) }
+    mut pending = @unit_types(insts)
+    for t in @ctx.foreign_types_cnt..@ctx.types.len() {
+        selected[t] = true
+        ro td = @ctx.types[t]
+        if td.kind == TypeKind.TkNewtype { pending.push(carrier_of(@ctx, td.ty_id)) }
+        @append_decl_dependencies(t, pending)
+    }
+    for r in 0..@ctx.fns.rows.len() {
+        if !@reach.has(FnRow(r)) { continue }
+        ro f = @ctx.fns.rows[r]
+        pending.push(f.ret_id)
+        for p in f.param_off..f.param_off + f.param_cnt {
+            pending.push(@ctx.fns.params[p].type_id)
+        }
+    }
+    for inst in insts {
+        pending.push(inst.ret_id)
+        for p in inst.ptypes { pending.push(p.type_id) }
+    }
+    mut visited = []bool.new()
+    mut i = 0
+    while i < pending.len() {
+        ro t = pending[i]
+        i += 1
+        if !is_ty(t) { continue }
+        ro id = raw_ty(t)
+        while visited.len() <= id { visited.push(false) }
+        if visited[id] { continue }
+        visited[id] = true
+        for a in 0..@ctx.tys.arg_count(t) {
+            pending.push(@ctx.tys.arg(t, a))
+        }
+        ro d = decl_index_of_ty(@ctx, t)
+        if d < 0 || selected[d] { continue }
+        ro td = @ctx.types[d]
+        if td.kind == TypeKind.TkNewtype { pending.push(carrier_of(@ctx, t)) }
+        if !c_name_needs_handed_layout(@ctx, td.ty_id) { continue }
+        selected[d] = true
+        @append_decl_dependencies(d, pending)
+    }
+    selected
+}
+
+fn Emitter @append_decl_dependencies(d int, mut pending []TyId) -> () {
+    ro td = @ctx.types[d]
+    ro frange = field_range_of(td) ?? (no_frow(), 0)
+    for j in raw_frow(frange.0)..raw_frow(frange.0) + frange.1 {
+        pending.push(@ctx.fields.rows[j].type_id)
+    }
+    ro vrange = variant_range_of(td) ?? (no_vrow(), 0)
+    for v in raw_vrow(vrange.0)..raw_vrow(vrange.0) + vrange.1 {
+        ro vd = @ctx.variant_rows[v]
+        for k in 0..vd.payload_cnt {
+            pending.push(@ctx.payload_types[vd.payload_off + k])
         }
     }
 }
@@ -379,22 +442,11 @@ fn Emitter mut @emit_one_structural_typedef(t TyId, mut fwd []str) -> () {
 /// (`@unit_types`, registry #1831) -- and, because a field type need not be the
 /// type of any expression, the fields of the file's records and the payloads
 /// of its sums.
-fn Emitter @option_typedef_ids(insts []Instantiation) -> []int {
+fn Emitter @option_typedef_ids(insts []Instantiation, selected []bool) -> []int {
     mut cands = []TyId.new()
     cands.append(@unit_types(insts))
-    for d in @ctx.foreign_types_cnt..@ctx.types.len() {
-        ro td = @ctx.types[d]
-        ro frange = field_range_of(td) ?? (no_frow(), 0)
-        for j in raw_frow(frange.0)..raw_frow(frange.0) + frange.1 {
-            cands.push(@ctx.fields.rows[j].type_id)
-        }
-        ro vrange = variant_range_of(td) ?? (no_vrow(), 0)
-        for v in raw_vrow(vrange.0)..raw_vrow(vrange.0) + vrange.1 {
-            ro vd = @ctx.variant_rows[v]
-            for k in 0..vd.payload_cnt {
-                cands.push(@ctx.payload_types[vd.payload_off + k])
-            }
-        }
+    for d in 0..@ctx.types.len() {
+        if selected[d] { @append_decl_dependencies(d, cands) }
     }
     mut ids = []int.new()
     for t in cands {

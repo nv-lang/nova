@@ -1,0 +1,24 @@
+// EXPECT_STDOUT SELECT ? WHERE name = ?
+// EXPECT_STDOUT SELECT ? WHERE name = ?
+//
+// Both calls need the record and sum from std.data.sql, including the sum
+// makers and the vector element layout. Neither type is in Carina's shell.
+module standalone.carina_imported_sql_types
+
+import std.data.sql.{SqlValue, sql}
+
+// This local declaration shares a source name with the imported return type.
+type Sql {
+    title str
+}
+
+fn main() Io -> () {
+    ro local = Sql { title: "local" }
+    assert(local.title == "local")
+    ro direct = sql(["SELECT ", " WHERE name = ", ""], [SqlValue.I64(1), SqlValue.Text("alice")])
+    ro tagged = sql`SELECT ${SqlValue.I64(1)} WHERE name = ${SqlValue.Text("alice")}`
+    assert(direct.args.len() == 2)
+    assert(tagged.args.len() == 2)
+    println(direct.template)
+    println(tagged.template)
+}

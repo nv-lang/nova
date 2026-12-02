@@ -83,13 +83,14 @@ fn Emitter mut @emit_instance_struct_of(t TyId, mut done []TyId) -> () {
 /// beside `type Pt` was "unknown type name 'Nova_Vec____Nova_Pt_p'" at clang,
 /// alone and in a program alike. A typedef repeats legally (C11), so the one
 /// written here and the one written with the body agree.
-fn Emitter mut @emit_instance_forwards(insts []Instantiation) -> () {
+fn Emitter mut @emit_instance_forwards(insts []Instantiation, selected []bool) -> () {
     mut done = []str.new()
     for t in @unit_types(insts) {
         if @ctx.tys.kind_of(t) != TypeKind.TkApp || !c_name_of_program_type(@ctx, t) { continue }
         @instance_forward_of(t, done)
     }
-    for t in @ctx.foreign_types_cnt..@ctx.types.len() {
+    for t in 0..@ctx.types.len() {
+        if !selected[t] { continue }
         ro td = @ctx.types[t]
         ro frange = field_range_of(td) ?? (no_frow(), 0)
         for j in raw_frow(frange.0)..raw_frow(frange.0) + frange.1 {

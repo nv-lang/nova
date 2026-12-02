@@ -55,6 +55,7 @@ module novac.sem
 import ../diag.{ice_at}
 import ../names.{raw_decl, DeclId, is_decl}
 import ../types.{TyId, is_ty, no_ty}
+import ../builtins.{TypeKind}
 
 /// WHAT a C name is asked FOR -- the role of the symbol in C. Part of the key:
 /// one declaration answers several names (a sum's struct, its tag enum, a
@@ -245,12 +246,61 @@ fn c_name_type_base(ctx Ctx, d DeclId) -> str
     requires is_decl(d) && raw_decl(d) < ctx.types.len(), "mangle: the C base of a declaration outside the registry"
 {
     ro td = ctx.types[raw_decl(d)]
-    if !ctx.c_name_struct_taken(td.name) { return td.name }
+    if !ctx.c_name_struct_taken(td.name) {
+        match handed_layout_module(ctx, d) {
+            Some(m) => {
+                if handed_layout_namesake(ctx, d, td.name) { return "${c_module_part(m)}${td.name}" }
+            }
+            None => {}
+        }
+        return td.name
+    }
     match program_type_module(ctx, d) {
         Some(m) => "${c_module_part(m)}${td.name}"
         None => td.name
     }
 }
+
+/// A handed concrete record or sum whose layout neither the shell nor a
+/// program module emits. Its source module supplies its C name on collision.
+fn handed_layout_module(ctx Ctx, d DeclId) -> Option[str] {
+    if raw_decl(d) >= ctx.foreign_types_cnt { return None }
+    ro td = ctx.types[raw_decl(d)]
+    if td.tparam_cnt > 0 || (td.kind != TypeKind.TkRecord && td.kind != TypeKind.TkSum) { return None }
+    if ctx.c_name_struct_taken(td.name) { return None }
+    match handed_type_home(ctx, d, td.name) {
+        Some(home) => if ctx.interop.has_module(home) { None } else { Some(home.replace(".", "_")) }
+        None => None
+    }
+}
+
+/// Whether another source declaration also holds this bare name. In program
+/// mode the handed registry includes declarations of every module, so other
+/// units make the same choice even when they do not declare the namesake.
+fn handed_layout_namesake(ctx Ctx, d DeclId, name str) -> bool {
+    mut i = ctx.defs.first_def(name)
+    while i >= 0 {
+        match ctx.defs.def_at(i).target {
+            DefType(other) => { if other != d { return true } }
+            DefFn(_) | DefConst(_) => {}
+        }
+        i = ctx.defs.prev_def(i)
+    }
+    false
+}
+
+/// Should this unit provide a handed layout when it uses the declaration?
+export fn c_name_needs_handed_layout(ctx Ctx, t TyId) -> bool {
+    ro d = ctx.tys.decl_head_of(t)
+    handed_layout_module(ctx, d).is_some()
+}
+
+/// The owner of a sum whose tags and makers Carina emits.
+fn emitted_sum_module(ctx Ctx, d DeclId) -> Option[str] =>
+    match program_type_module(ctx, d) {
+        Some(m) => Some(m)
+        None => handed_layout_module(ctx, d)
+    }
 
 /// Does the shell define a struct BODY under one of the C spellings of the
 /// simple name `base`? THE occupancy question of D381, asked through the door:

@@ -686,15 +686,15 @@ fn tag_scheme(ctx Ctx, vrow VariantRow) -> str {
     // The SHELL's sum's tags are the shell's (`NOVA_TAG_ScopeOutcome_Success`) -- the
     // split `c_maker` below makes for its maker. Spelled in our namespace, a test of
     // an auto-cleanup's outcome named an undeclared constant (registry 221.1 #1728).
-    // Which sum is the shell's is asked of `program_type_module`, not of the row
-    // boundary: in a program another module's sum is handed too (#1786).
+    // The owner also supplies the namespace when Carina emits a handed sum
+    // whose layout was absent from the shell.
     //
     // TWICE QUALIFIED, exactly as section 9.1d point 3 asks: the module, then the
     // sum, then the variant. Two same-named sums in one unit used to collapse
     // into one tag set -- and a tag is an enum constant, so C would have taken
     // the second definition as a redefinition or, worse, silently agreed. The
     // module is the sum's OWNER, so every unit naming the tag names one constant.
-    match program_type_module(ctx, ctx.tys.decl_head_of(vd.sum_id)) {
+    match emitted_sum_module(ctx, ctx.tys.decl_head_of(vd.sum_id)) {
         Some(m) => "NOVAC_TAG_${c_module_part(m)}${decl_of_ty(ctx, vd.sum_id).name}_${vd.name}"
         None => c_shell_tag(ctx, vrow)
     }
@@ -718,12 +718,12 @@ export fn c_maker(ctx Ctx, vrow VariantRow) -> str => ctx.c_name(c_key_variant(C
 fn maker_scheme(ctx Ctx, vrow VariantRow) -> str {
     ro vd = ctx.variant_rows[raw_vrow(vrow)]
     ro sname = decl_of_ty(ctx, vd.sum_id).name
-    // The SHELL's sum (`program_type_module` None): its maker answers to the
+    // The SHELL's sum: its maker answers to the
     // oracle's ABI (`nova_make_Decision_Stop`, E.9 step 4b -- an op of a std
     // effect returns one), never to our module prefix. The PROGRAM's -- this
     // file's or another module's of the program -- carries its OWNER's module,
     // the one its declaring unit printed (registry 221.1 #1786).
-    match program_type_module(ctx, ctx.tys.decl_head_of(vd.sum_id)) {
+    match emitted_sum_module(ctx, ctx.tys.decl_head_of(vd.sum_id)) {
         Some(m) => "novac_make_${c_module_part(m)}${sname}_${vd.name}"
         None => "nova_make_${sname}_${vd.name}"
     }
