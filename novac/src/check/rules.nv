@@ -83,7 +83,7 @@ fn Checker mut @report_if_missing_type(kids []Node, msg str) -> () {
                         // turned away wholesale here; door A (2026-11-20,
                         // plan 274.11) binds it at params.nv.
                         EmptyBrackets | KwFn |
-                        KwConsume | KwModule | KwIf | KwReturn | KwFor | KwIn | KwWhile | KwLoop | KwType | KwMatch |
+                        KwConsume | KwModule | KwIf | KwReturn | KwFor | KwParallel | KwIn | KwWhile | KwLoop | KwType | KwMatch |
                         KwAs | KwImport | KwUse | KwExport | KwTest | KwConst | KwElse | KwExtern |
                         KwIs | KwUnsafe | KwDefer | Hash | Ident | IntLit | FloatLit | StrLit | CharLit |
                         Question2 | Question |

@@ -562,7 +562,7 @@ test "a range loop keeps its variable -- a binding local -- and its bounds in th
     // `incl: false` -- this test's head is the EXCLUSIVE range; the inclusive
     // flag arrived with task 134 (`..=` lexed and lowered, both spellings
     // united in BinOp.Range).
-    ro c = b.begin_loop(LoopHead.Range(RangeHead { var: i, lo: stand_in_expr(), hi: h, incl: false }))
+    ro c = b.begin_loop(LoopHead.Range(RangeHead { var: i, lo: stand_in_expr(), hi: h, child_site: false, incl: false }))
     b.end_loop(c)
     b.end_body()
     ro f = b.finish()

@@ -81,6 +81,7 @@ export fn is_expr_kind(k NodeKind) -> bool {
     // `||` on the next line is parsed as something else entirely (the oracle
     // answered E_CLOSURE_SCALAR_RETURN), and parentheses around a multi-line
     // chain are refused outright.
+    k == NodeKind.ParallelFor ||
     k == NodeKind.Paren ||
     k == NodeKind.Unary ||
     k == NodeKind.Bin ||

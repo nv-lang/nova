@@ -1,0 +1,128 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module novac.emit_c
+
+import ../tree.{Node, NodeKind}
+import ../types.{TyId, no_ty, is_ty}
+import ../lex.{TokenKind}
+import ../sem.{branch_children, leaf_kind, c_type, c_type_by_pointer, vec_op_c, is_unit_ty, prim_row_of, carrier_of}
+import ../builtins.{EMPTY_CTOR, LITERAL_PUSH, UNIT_C_NAME, PrimFamily}
+import ../lower.{Terminator, BlockId}
+
+fn Emitter @parallel_result_elem(n int) -> TyId {
+    ro node = @spawns[n]
+    if node.kind_of() != NodeKind.ParallelFor { return no_ty() }
+    ro result = @out.type_of(node.id_of())
+    if is_unit_ty(@ctx, result) { return no_ty() }
+    @ctx.tys.arg(result, 0)
+}
+
+/// The producer and drain share the existing int-slot channel ABI.
+fn Emitter @parallel_transport(t TyId) -> int {
+    if c_type_by_pointer(@ctx, t) { return 1 }
+    match prim_row_of(@ctx.tys, carrier_of(@ctx, t)) {
+        Some(row) => {
+            if row.family == PrimFamily.PfInt || row.family == PrimFamily.PfBool ||
+               row.family == PrimFamily.PfChar { return 0 }
+        }
+        None => {}
+    }
+    2
+}
+
+/// Both modes run through the normal child entry guard and cleanup.
+fn Emitter mut @emit_parallel_worker(n int) -> () {
+    ro result = @out.type_of(@spawns[n].id_of())
+    ro elem = @ctx.tys.arg(result, 0)
+    ro c = c_type(@ctx, elem)
+    ro transport = @parallel_transport(elem)
+    ro push = vec_op_c(@ctx, result, LITERAL_PUSH, @out.vec_op_row(LITERAL_PUSH))
+    @body.append("            if (_c->_novac_tx) {\n")
+    @body.append("                ${c} _novac_value = novac_spawnbody_${@tag}${n}(_c);\n")
+    @body.append("                NOVA_DIRECT_AFTER();\n")
+    if transport == 0 {
+        @body.append("                (void)nova_chan_writer_send(_c->_novac_tx, (nova_int)_novac_value);\n")
+    } else if transport == 1 {
+        @body.append("                (void)nova_chan_writer_send(_c->_novac_tx, (nova_int)(intptr_t)_novac_value);\n")
+    } else {
+        @body.append("                ${c}* _novac_box = nova_alloc(sizeof(${c}));\n")
+        @body.append("                *_novac_box = _novac_value;\n")
+        @body.append("                (void)nova_chan_writer_send(_c->_novac_tx, (nova_int)(intptr_t)_novac_box);\n")
+    }
+    @body.append("            } else {\n                for (;;) {\n")
+    @body.append("                    NovaOpt_nova_int _novac_item = nova_chan_reader_recv(_c->_novac_rx);\n")
+    @body.append("                    NOVA_DIRECT_AFTER();\n")
+    @body.append("                    if (_novac_item.tag != NOVA_TAG_Option_Some) break;\n")
+    ro value = if transport == 0 { "(${c})_novac_item.value" }
+               else if transport == 1 { "(${c})(intptr_t)_novac_item.value" }
+               else { "*(${c}*)(intptr_t)_novac_item.value" }
+    @body.append("                    (void)${push}(_c->_novac_acc, ${value});\n")
+    @body.append("                }\n            }\n")
+}
+
+fn Emitter mut @emit_parallel_for(e Node, ty TyId) -> str {
+    ro kids = branch_children(e)
+    ro u = @fresh_uniq()
+    ro n = @spawn_number(e.id_of())
+    ro collecting = !is_unit_ty(@ctx, ty)
+    ro acc = if collecting { "_novac_pacc${u}" } else { "NOVA_UNIT" }
+    if collecting {
+        ro ctor = vec_op_c(@ctx, ty, EMPTY_CTOR, @out.vec_op_row(EMPTY_CTOR))
+        @body.append("    ${c_type(@ctx, ty)} ${acc} = ${ctor}(0);\n")
+    }
+    @body.append("    {\n")
+    @emit_sup_queue(kids, u, -1, -1)
+    @body.append("        int _novac_pcancel${u} = 0;\n")
+    @emit_sup_frames_open(u, has_outer: false)
+    @emit_parallel_schedule(e, kids, u, collecting)
+    if collecting {
+        @body.append("        nova_chan_writer_close(_novac_pchan${u}.tx);\n")
+        @emit_spawn_into(n, "&_novac_q${u}", "", "_novac_pchan${u}.rx", acc, "&_novac_pcancel${u}")
+    }
+    @emit_sup_join(u)
+    @emit_sup_end_ok(u, has_outer: false)
+    @emit_sup_outer_fail(u, -1, "", UNIT_C_NAME, has_outer: false)
+    @body.append("    }\n")
+    acc
+}
+
+/// Only the parent range iteration runs here. Its body enqueues a child
+/// using the range binding as a normal by-value capture.
+fn Emitter mut @emit_parallel_schedule(e Node, kids []Node, scope int, collecting bool) -> () {
+    ro saved = @lo.ir
+    @lo.ir = @body_builder(@ctx.prims.unit_id)
+    @lo.ir.inherit_source_bindings(saved)
+    @lo.seed_source_bindings(e)
+    ro bounds = branch_children(kids[4])
+    ro int_ty = @ctx.prims.int_id
+    ro lo = @lo.ir.temp(int_ty)
+    @lo.lower_place(bounds[0], lo)
+    @lo.ir.remember_hoist(bounds[0].id_of(), lo)
+    ro hi = @lo.ir.temp(int_ty)
+    @lo.lower_place(bounds[2], hi)
+    ro start = @lo.ir.reserve()
+    @lo.ir.seal(@lo.ir.current(), Terminator.Goto(start))
+    @lo.ir.goto_block(start)
+    ro at = @lo.ir.push_sup_scope(scope)
+    @lo.lower_for_range([]Node.of(kids[1], kids[2], kids[3], kids[4], kids[5]), e.id_of(), hi)
+    @lo.ir.pop_sup_scope(at)
+    ro end = @lo.ir.reserve()
+    @lo.ir.seal(@lo.ir.current(), Terminator.Goto(end))
+    @lo.ir.seal(end, Terminator.Return)
+    ro f = @lo.ir.finish()
+    @body_builder_done()
+    mut printed = []bool.new()
+    for _ in 0..f.blocks.len() { printed.push(false) }
+    @print_chain(f, BlockId(0), start, false, printed)
+    if collecting {
+        ro lower = @lo.ir.decl_of(lo).name
+        ro upper = @lo.ir.decl_of(hi).name
+        ro count = "_novac_pcount${scope}"
+        ro extra = if leaf_kind(bounds[1]) == TokenKind.DotDotEq { "1" } else { "0" }
+        @body.append("        uint64_t ${count} = ${upper} > ${lower} ? (uint64_t)${upper} - (uint64_t)${lower} : 0;\n")
+        @body.append("        ${count} = ${count} < 16 ? ${count} + ${extra} : 16;\n")
+        @body.append("        Nova_ChannelPair _novac_pchan${scope} = nova_channel_new(${count} ? (nova_int)${count} : 1);\n")
+    }
+    @print_chain(f, start, end, false, printed)
+    @lo.ir = saved
+    @body_builder_resume()
+}

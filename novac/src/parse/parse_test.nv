@@ -754,3 +754,12 @@ fn branch_children_of(n Node) -> []Node {
         Leaf(_) => []Node.new()
     }
 }
+
+test "parallel for preserves its keyword in an expression" {
+    ro src = "parallel for i in 0..5 { i * i }"
+    mut parser = Cursor { toks: lex(src), i: 0, no_ctor: false, next_id: 0, depth: 0, depth_told: false }
+    ro loop_expr = parser.expr()
+    assert(loop_expr.kind_of() == NodeKind.ParallelFor)
+    assert(tree_reserialize(loop_expr) == src)
+    assert(parser.at_eof())
+}

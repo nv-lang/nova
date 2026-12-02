@@ -33,6 +33,7 @@ export fn spelling_of(k TokenKind) -> Option[str] => match k {
     KwIf => Some("`if`")
     KwReturn => Some("`return`")
     KwFor => Some("`for`")
+    KwParallel => Some("`parallel`")
     KwIn => Some("`in`")
     KwMut => Some("`mut`")
     KwRo => Some("`ro`")

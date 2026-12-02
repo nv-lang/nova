@@ -394,22 +394,7 @@ fn Cursor mut @stmt() -> Node {
         return @node(NodeKind.WhileStmt, kids)
     }
     if @peek() == TokenKind.KwFor {
-        mut kids = []Node.of(@take())
-        // The header reads its pattern through the ONE door (wave P5, D486
-        // s1/s4: the for-header is a binding position, and no binding
-        // position has its own grammar) -- `for x`, `for (k, v)`, `for
-        // { a, .. }`, `for mut x` are the same tree the match arm reads.
-        kids.push(@pattern())
-        @push_expected(kids, TokenKind.KwIn)
-        kids.push(@head_expr())
-        if @peek() == TokenKind.LBrace {
-            kids.push(@block())
-        } else {
-            // `for x in r` with no body: the marker is the only thing that
-            // stops a bodyless loop from reaching the emitter unrefused.
-            kids.push(@error_node(TokenKind.ErrorTok))
-        }
-        return @node(NodeKind.ForStmt, kids)
+        return @for_form(false)
     }
     // WITH (wave 274.11 Э.4): `with Fs = real_fs(), Os = real_os() { ... }`.
     // `with` is a CONTEXTUAL word, not a lexer keyword (D61; the keyword
@@ -632,4 +617,22 @@ fn Cursor mut @stmt() -> Node {
         return @node(NodeKind.AssignStmt, kids)
     }
     e
+}
+
+/// The header and body are shared by the sequential and concurrent forms.
+/// Preserve the parallel token so diagnostics and lossless printing see it.
+fn Cursor mut @for_form(parallel_loop bool) -> Node {
+    mut kids = []Node.of(@take())
+    if parallel_loop {
+        @push_expected(kids, TokenKind.KwFor)
+    }
+    kids.push(@pattern())
+    @push_expected(kids, TokenKind.KwIn)
+    kids.push(@head_expr())
+    if @peek() == TokenKind.LBrace {
+        kids.push(@block())
+    } else {
+        kids.push(@error_node(TokenKind.ErrorTok))
+    }
+    @node(if parallel_loop { NodeKind.ParallelFor } else { NodeKind.ForStmt }, kids)
 }

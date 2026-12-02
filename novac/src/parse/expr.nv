@@ -565,6 +565,9 @@ fn Cursor mut @ctor_fields(mut kids []Node) -> () {
 
 /// Parse a literal, match, array/record constructor, call or name; recover otherwise.
 fn Cursor mut @atom() -> Node {
+    if @peek() == TokenKind.KwParallel {
+        return @for_form(true)
+    }
     if @peek() == TokenKind.KwUnsafe && @peek(skip: 1) == TokenKind.LBrace {
         // `unsafe { ... }` is an EXPRESSION whose value is the tail of its body
         // (D216 s8). The body is taken by `@block()` deliberately: left to the

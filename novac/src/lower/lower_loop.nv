@@ -10,7 +10,7 @@
 //   check-novac-differential.sh, check-novac-deps.py (the edges).
 
 module novac.lower
-import ../tree.{Node}
+import ../tree.{Node, NodeId, raw_node}
 import ../lex.{TokenKind}
 import ../sem.{branch_children, for_head_elem, narrowing_of}
 import ../sem.{whilelet_pattern_at, whilelet_init_at, whilelet_body_at}
@@ -102,12 +102,15 @@ fn Lowerer mut @lower_while_let(st Node) -> () {
 /// bound re-read per turn would be a second semantics): it is placed into a
 /// temporary BEFORE the loop, and the header spells the temporary. The lower
 /// bound stands in C's init clause, which is already once.
-fn Lowerer mut @lower_for_range(kids []Node) -> () {
+export fn Lowerer mut @lower_for_range(kids []Node, child_site NodeId, upper Local) -> () {
     ro pat = kids[1]
     ro range = branch_children(kids[3]) // Bin: [lo, .., hi]
-    @hoist_operand(range[0])
-    ro hi_l = @ir.temp(@ctx.prims.int_id)
-    @lower_place(range[2], hi_l)
+    mut hi_l = upper
+    if raw_local(upper) < 0 {
+        @hoist_operand(range[0])
+        hi_l = @ir.temp(@ctx.prims.int_id)
+        @lower_place(range[2], hi_l)
+    }
     // A plain binder keeps the author's name on the counter; a `_` header
     // binds nothing, and the counter is a temporary nobody spells. (A
     // structured pattern never reaches here against `int` -- the checker's
@@ -117,10 +120,15 @@ fn Lowerer mut @lower_for_range(kids []Node) -> () {
     } else {
         @ir.temp(@ctx.prims.int_id)
     }
+    ro concurrent = raw_node(child_site) >= 0
     ro head = LoopHead.Range(RangeHead { var: lv, lo: range[0], hi: hi_l,
-        incl: leaf_kind(range[1]) == TokenKind.DotDotEq })
+        child_site: concurrent, incl: leaf_kind(range[1]) == TokenKind.DotDotEq })
     ro c = @ir.begin_loop(head)
-    @lower_block_stmts_fn(kids[4], false)
+    if concurrent {
+        @ir.spawn_site(child_site)
+    } else {
+        @lower_block_stmts_fn(kids[4], false)
+    }
     @ir.end_loop(c)
 }
 

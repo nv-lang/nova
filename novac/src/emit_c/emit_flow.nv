@@ -137,7 +137,11 @@ fn Emitter mut @print_loop_head(head LoopHead) -> () {
             // 134, class B3). The bound itself is evaluated once either way
             // (the local the lowering placed it into), so only the sign
             // differs here.
-            if r.incl {
+            if r.incl && r.child_site {
+                // At the last element, leave the signed counter unchanged.
+                ro more = "_novac_more${@fresh_uniq()}"
+                @body.append(", ${more} = ${v} <= ${h}; ${more}; ${more} = ${v} < ${h}, ${v} += ${more}) {\n")
+            } else if r.incl {
                 @body.append("; ${v} <= ${h}; ${v}++) {\n")
             } else {
                 @body.append("; ${v} < ${h}; ${v}++) {\n")
@@ -509,6 +513,9 @@ fn Emitter mut @print_stmt(s Stmt) -> () {
         ScopeJoin(q) => @emit_scope_join(q)
         Spawn(s) => @emit_spawn_site(s)
         Cleanup(c) => @emit_cleanup(c)
+    }
+    if @cur_spawn >= 0 && @spawns[@cur_spawn].kind_of() == NodeKind.ParallelFor {
+        @body.append("    NOVA_DIRECT_AFTER();\n")
     }
 }
 

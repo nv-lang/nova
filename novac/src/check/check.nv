@@ -259,22 +259,18 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
                     // A newtype or an alias over a composite type (#1514).
                     @report_if_composite_repr(children)
                 }
+                ParallelFor => {
+                    @walk_parallel_for(children)
+                    @loop_depth = depth_before
+                    return
+                }
                 ForStmt => {
                     @report_if_bad_for_head(children)
                     @loop_depth += 1
-                    // The head is walked SEPARATELY, skipping index 3: a range
-                    // is legal there and nowhere else in the subset, and the
-                    // rule below would otherwise refuse the very form this
-                    // statement exists for.
+                    // A range is admitted at the for head, where the head judge owns it.
                     mut i = 0
                     for c in children {
-                        if i != 3 {
-                            @walk(c)
-                        } else {
-                            // Index 3 is the HEAD, and a range is legal
-                            // only there: walking it would hand it to the
-                            // rule that refuses ranges as values.
-                        }
+                        if i != 3 { @walk(c) }
                         i += 1
                     }
                     @loop_depth = depth_before

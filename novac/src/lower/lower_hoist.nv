@@ -31,7 +31,8 @@ import ../sem.{is_place_expr, row_recv_by_pointer, raw_row, no_row, call_returns
 
 /// A form whose value is laid down by blocks of the lowering and so cannot be
 /// printed inline from the tree.
-fn is_block_form(k NodeKind) -> bool => k == NodeKind.Coalesce || k == NodeKind.Try
+fn is_block_form(k NodeKind) -> bool =>
+    k == NodeKind.Coalesce || k == NodeKind.Try || k == NodeKind.ParallelFor
 
 /// A node whose expression children are OPERANDS it evaluates -- the carriers the
 /// two argument doors descend through (registries 1681, 1683). A closure, a block or

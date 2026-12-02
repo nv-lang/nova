@@ -383,6 +383,7 @@ export type RangeHead value {
     var Local /// the loop variable, a `Binding` local of the body
     lo Node /// the lower bound, inclusive
     hi Local /// the upper bound -- placed once, before the loop; exclusive or inclusive by `incl`
+    child_site bool /// this range schedules a child for each iteration
     incl bool /// the operator was `..=` (D144: the inclusive range runs THROUGH the upper bound)
 }
 

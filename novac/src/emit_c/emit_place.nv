@@ -524,6 +524,7 @@ fn Emitter mut @emit_store_src(st StoreStmt) -> () {
 /// single dispatch that no longer exists.
 fn Emitter mut @build_value(e Node, ty TyId) -> Option[str] {
     ro k = e.kind_of()
+    if k == NodeKind.ParallelFor { return Some(@emit_parallel_for(e, ty)) }
     if k == NodeKind.RecordCtor {
         // A record-form VARIANT's construction (`Branch { id, kind }`): the
         // checker recorded it as a variant callee, and its value is the

@@ -41,7 +41,7 @@
 
 module novac.lex
 
-import ../builtins.{DEFER_WORD, LOOP_WORD}
+import ../builtins.{DEFER_WORD, LOOP_WORD, PARALLEL_WORD}
 
 
 /// Every lexeme class of the subset; two-char operators lex BEFORE their
@@ -53,6 +53,7 @@ export type TokenKind enum
     | KwIf
     | KwReturn
     | KwFor
+    | KwParallel
     | KwIn
     | KwMut
     | KwRo
@@ -281,7 +282,7 @@ export fn paren_delta(k TokenKind) -> int {
     match k {
         LParen => 1
         RParen => -1
-        KwModule | KwFn | KwIf | KwReturn | KwFor | KwIn | KwMut | KwRo | KwConsume | KwWhile | KwLoop | KwType |
+        KwModule | KwFn | KwIf | KwReturn | KwFor | KwParallel | KwIn | KwMut | KwRo | KwConsume | KwWhile | KwLoop | KwType |
         KwMatch | KwAs | KwImport | KwUse | KwExport | KwTest | KwConst | KwElse | KwExtern | KwUnsafe | KwDefer |
         Hash | Ident | KwIs | KwBreak | KwContinue | IntLit | FloatLit | CharLit | StrFrag | InterpOpen |
         InterpClose |
@@ -299,7 +300,7 @@ export fn bracket_delta(k TokenKind) -> int {
     match k {
         LBracket => 1
         RBracket => -1
-        KwModule | KwFn | KwIf | KwReturn | KwFor | KwIn | KwMut | KwRo | KwConsume | KwWhile | KwLoop | KwType |
+        KwModule | KwFn | KwIf | KwReturn | KwFor | KwParallel | KwIn | KwMut | KwRo | KwConsume | KwWhile | KwLoop | KwType |
         KwMatch | KwAs | KwImport | KwUse | KwExport | KwTest | KwConst | KwElse | KwExtern | KwUnsafe | KwDefer |
         Hash | Ident | KwIs | KwBreak | KwContinue | IntLit | FloatLit | CharLit | StrFrag | InterpOpen |
         InterpClose |
@@ -318,7 +319,7 @@ export fn brace_delta(k TokenKind) -> int {
     match k {
         LBrace => 1
         RBrace => -1
-        KwModule | KwFn | KwIf | KwReturn | KwFor | KwIn | KwMut | KwRo | KwConsume | KwWhile | KwLoop | KwType |
+        KwModule | KwFn | KwIf | KwReturn | KwFor | KwParallel | KwIn | KwMut | KwRo | KwConsume | KwWhile | KwLoop | KwType |
         KwMatch | KwAs | KwImport | KwUse | KwExport | KwTest | KwConst | KwElse | KwExtern | KwUnsafe | KwDefer |
         Hash | Ident | KwIs | KwBreak | KwContinue | IntLit | FloatLit | CharLit | StrFrag | InterpOpen |
         InterpClose |
@@ -385,13 +386,13 @@ export fn brace_delta(k TokenKind) -> int {
 // KEYWORD-PARITY: realtime -- debt (E2, the effects/consume horizon)
 // KEYWORD-PARITY: spawn -- debt (E2, the effects/consume horizon)
 // KEYWORD-PARITY: supervised -- debt (E2, the effects/consume horizon)
-// KEYWORD-PARITY: parallel -- debt (E2, the effects/consume horizon)
 // KEYWORD-PARITY: detach -- debt (E2, the effects/consume horizon)
 // KEYWORD-PARITY: blocking -- debt (E2, the effects/consume horizon)
 // KEYWORD-PARITY: select -- debt (E2, the effects/consume horizon)
 // KEYWORD-PARITY: effect -- debt (E2, the effects/consume horizon)
 // KEYWORD-PARITY: handler -- debt (E2, the effects/consume horizon)
 // KEYWORD-PARITY: errdefer -- debt (E2, the effects/consume horizon)
+// KEYWORD-PARITY: parallel -- by design (lexed as a keyword via PARALLEL_WORD, D14)
 // KEYWORD-PARITY: loop -- by design (lexed since 2026-11-28, registry 1089: the word is in
 // builtins' RESERVED_WORDS, so P5 bars the literal arm here, exactly as for `defer` below;
 // it arrives by the LOOP_WORD comparison at the door's head, and the statement COMPILES --
@@ -417,12 +418,13 @@ export fn brace_delta(k TokenKind) -> int {
 
 /// Keyword kind for an identifier text, or Ident when it is not a keyword.
 fn keyword_kind(t str) -> TokenKind {
-    // `defer` (D90) is the ONE keyword not spelled in the table below: the
+    // `defer` (D90) is a keyword not spelled in the table below: the
     // word entered builtins' RESERVED_WORDS before the lexer learned it, so
     // P5 routes the name through DEFER_WORD -- and a CONSTANT arm in a match
     // over `str` type-checks but miscompiles (the measured detour the table
     // documents below), so the word arrives by comparison, not by pattern
     // (task 134, 2026-10-31).
+    if t == PARALLEL_WORD { return TokenKind.KwParallel }
     if t == DEFER_WORD { return TokenKind.KwDefer }
     // `loop` (registry 1089) arrives the same way as `defer` above: the word
     // lives in builtins' RESERVED_WORDS, P5 routes the name through

@@ -9,7 +9,7 @@
 //   shape lowered in the emitter instead of here), novac-tree-edges.py --split (the move's
 //   own criterion), lower_test.nv (the graph shapes), the corpus C diff.
 module novac.lower
-import ../tree.{Node, NodeKind, assign_op_of}
+import ../tree.{Node, NodeKind, assign_op_of, no_node}
 import ../lex.{TokenKind}
 import ../types.{TyId, is_ty}
 import ../diag.{ice_at}
@@ -433,7 +433,7 @@ fn Lowerer mut @lower_stmt(st Node) -> () {
         }
         // A RANGE head: a loop of the lowered body with the range as its
         // header form (274.8 M2b-1, emit_flow.nv).
-        @lower_for_range(kids)
+        @lower_for_range(kids, no_node(), no_local())
     } else if is_value_tail_kind(k) {
         // An expression in statement position -- a positional record
         // included -- is an EVALUATION of the lowered body (274.8 M2a): built
@@ -833,6 +833,11 @@ fn Lowerer mut @lower_value_source(e Node, ty TyId) -> Option[Local] {
     }
     // `x?` (D85) lays down the same Some-test, and its None branch RETURNS (lower_coalesce.nv).
     if k == NodeKind.Try { return Some(@lower_try(e)) }
+    if k == NodeKind.ParallelFor {
+        ro t = @ir.temp(ty)
+        @ir.place(e, t)
+        return Some(t)
+    }
     // `a && b` / `a || b` whose right side holds one: a branch (lower_hoist.nv, 1619).
     if needs_own_lowering(e) { return Some(@lower_short_circuit(e)) }
     if k == NodeKind.IfExpr || k == NodeKind.IfStmt {

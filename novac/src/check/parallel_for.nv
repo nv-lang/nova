@@ -1,0 +1,120 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module novac.check
+
+import ../lex.{TokenKind}
+import ../tree.{Node, NodeKind}
+import ../types.{is_ty, no_ty}
+import ../builtins.{EMPTY_CTOR, LITERAL_PUSH}
+import ../sem.{branch_children, leaf_kind, is_unit_ty, slice_term_of, ParamMode, pattern_mode_word}
+
+fn Checker mut @walk_parallel_for(kids []Node) -> () {
+    if kids.len() != 6 { return }
+    ro head = kids[4]
+    if head.kind_of() != NodeKind.Bin {
+        @report_first_leaf_of(kids, "outside the subset: parallel for currently requires a closed range (D14)")
+        return
+    }
+    ro bounds = branch_children(head)
+    if bounds.len() != 3 || (leaf_kind(bounds[1]) != TokenKind.DotDot && leaf_kind(bounds[1]) != TokenKind.DotDotEq) {
+        @report_first_leaf_of(kids, "outside the subset: parallel for currently requires a closed range (D14)")
+        return
+    }
+    @walk(kids[2])
+    @walk(bounds[0])
+    @walk(bounds[2])
+    @loop_depth = 0
+    @walk(kids[5])
+}
+
+fn Checker mut @type_parallel_for(e Node) -> () {
+    ro kids = branch_children(e)
+    if kids.len() != 6 || kids[4].kind_of() != NodeKind.Bin || kids[5].kind_of() != NodeKind.Block { return }
+    ro bounds = branch_children(kids[4])
+    if bounds.len() != 3 { return }
+    ro before = @out.len()
+    ro int_ty = @ctx.prims.int_id
+    @type_expr(bounds[0])
+    @type_expr(bounds[2])
+    if @out.len() > before { return }
+    if type_of(bounds[0], @ctx, @scope, @chan) != int_ty ||
+       type_of(bounds[2], @ctx, @scope, @chan) != int_ty {
+        @reject_first_leaf_of(bounds, "parallel for range bounds must be int")
+        return
+    }
+    match pattern_mode_word(kids[2]) {
+        Some(mode) => {
+            if mode != TokenKind.KwRo {
+                @reject_first_leaf_of(kids, "parallel for range iteration bindings are read-only (D71)")
+                return
+            }
+        }
+        None => {}
+    }
+    ro mark = @scope.mark()
+    if !@bind_pattern(kids[2], int_ty, kids, ParamMode.ModeRo, PatPos.PosFor) {
+        @scope.release(mark)
+        return
+    }
+    @cap_marks.push(@scope.row_count())
+    @cap_owners.push(e.id_of())
+    ro saved_tail = @tail_value_body
+    ro saved_expect = @ret_expect
+    ro saved_unit = @ret_unit
+    ro saved_ro = @ret_ro
+    ro saved_split = @sup_split_depth
+    ro saved_loops = @split_loops
+    @tail_value_body = kids[5].id_of()
+    @ret_expect = no_ty()
+    @ret_unit = false
+    @ret_ro = false
+    @sup_split_depth = 0
+    @split_loops = 0
+    @sup_depth += 1
+    @type_block(kids[5])
+    @sup_depth -= 1
+    @split_loops = saved_loops
+    @sup_split_depth = saved_split
+    @ret_unit = saved_unit
+    @ret_ro = saved_ro
+    @ret_expect = saved_expect
+    @tail_value_body = saved_tail
+    ro _ = @cap_owners.pop()
+    ro _ = @cap_marks.pop()
+    @validate_fiber_captures(e, kids)
+    @scope.release(mark)
+    if @out.len() > before { return }
+
+    ro tail = block_tail(kids[5])
+    ro elem = @chan.type_if_known(tail.id_of())
+    if !is_ty(elem) || is_unit_ty(@ctx, elem) || !block_tail_can_place_value(tail) || tail_is_stmt_only(tail) {
+        @record(e, @ctx.prims.unit_id)
+        return
+    }
+    ro vec = slice_term_of(elem, @ctx.types, @ctx.defs, @ctx.tys)
+    if !is_ty(vec) || !@vec_op_carried(vec, EMPTY_CTOR) || !@vec_op_carried(vec, LITERAL_PUSH) {
+        @report_first_leaf_of(kids, "outside the subset: parallel for cannot construct its result vector (D414)")
+        return
+    }
+    @record(e, vec)
+}
+
+/// Bounds execute in the parent. The repeated child cannot move the parent's
+/// owned values, and an exit in the child does not end the parent's path.
+fn Checker mut @flow_parallel_for(e Node, mut fl ConsumeFlow) -> () {
+    ro kids = branch_children(e)
+    ro bounds = branch_children(kids[4])
+    @flow_expr(bounds[0], fl, false)
+    @flow_expr(bounds[2], fl, false)
+    if fl.stopped || fl.dead { return }
+    ro body = kids[5]
+    ro mark = fl.owned_ty.len()
+    ro ty = @chan.type_if_known(e.id_of())
+    fl.depth += 1
+    @flow_block(body, fl, is_ty(ty) && !is_unit_ty(@ctx, ty))
+    fl.depth -= 1
+    if !fl.stopped && !fl.dead {
+        @flow_scope_end(fl, mark, body)
+    }
+    fl.dead = false
+    flow_drop_from(fl, mark)
+}

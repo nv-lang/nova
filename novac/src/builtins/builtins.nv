@@ -784,6 +784,8 @@ export const DEFER_WORD = "defer"
 /// `defer`: the word entered RESERVED_WORDS before the lexer, so the keyword
 /// door names it through this constant (P5).
 export const LOOP_WORD = "loop"
+/// `parallel for` (D14), read by the lexer.
+export const PARALLEL_WORD = "parallel"
 
 ro RESERVED_WORDS = []str.of("alias", "blocking", "defer", "detach", "effect", "errdefer", "external",
     "false", "forbid", "interrupt", "lemma", "let", "loop", "okdefer", "parallel", "priv", "protocol",

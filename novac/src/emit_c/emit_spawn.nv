@@ -30,6 +30,7 @@ import ../builtins.{SUPERVISOR_EFFECT}
 import ../sem.{branch_children, decl_fn_row, file_decls, c_type, effect_slot_c, CaptureRow}
 import ../sem.{c_ident}
 import ../lower.{FnBuilder, SpawnSite, raw_local}
+import ../types.{is_ty}
 
 /// Every `spawn` of the functions mono reached, in the order of the file --
 /// the index is the spawn's C number.
@@ -50,7 +51,7 @@ fn Emitter mut @collect_spawns(file Node) -> () {
 /// The `spawn` statements under `n`, pre-order.
 fn collect_spawn_nodes(n Node, mut out []Node) -> () {
     if n.kind_of() == NodeKind.LeafNode { return }
-    if n.kind_of() == NodeKind.SpawnStmt {
+    if n.kind_of() == NodeKind.SpawnStmt || n.kind_of() == NodeKind.ParallelFor {
         out.push(n)
     } else {
         // Not a spawn itself; one may stand below it.
@@ -78,8 +79,17 @@ fn Emitter mut @emit_spawn_protos() -> () {
             ro star = if c.by_ref { "*" } else { "" }
             @body.append("    ${c_type(@ctx, c.type_id)}${star} ${c_ident(c.name)};\n")
         }
+        if @spawns[n].kind_of() == NodeKind.ParallelFor {
+            @body.append("    int* _novac_cancel_sent;\n")
+        }
+        ro result = @parallel_result_elem(n)
+        if is_ty(result) {
+            @body.append("    Nova_ChanWriter* _novac_tx;\n    Nova_ChanReader* _novac_rx;\n")
+            @body.append("    ${c_type(@ctx, @out.type_of(@spawns[n].id_of()))} _novac_acc;\n")
+        }
         @body.append("    NovaFiberQueue* _nova_captured_scope_q;\n} novac_sctx_${@tag}${n};\n")
-        @body.append("static nova_unit novac_spawnbody_${@tag}${n}(novac_sctx_${@tag}${n}* _novac_cap);\n")
+        ro ret = if is_ty(result) { result } else { @ctx.prims.unit_id }
+        @body.append("static ${c_type(@ctx, ret)} novac_spawnbody_${@tag}${n}(novac_sctx_${@tag}${n}* _novac_cap);\n")
         @body.append("static void novac_spawn_${@tag}${n}(mco_coro* _co);\n")
     }
 }
@@ -99,12 +109,13 @@ fn Emitter mut @emit_spawn_body(n int) -> () {
     ro kids = branch_children(@spawns[n])
     ro body = kids[kids.len() - 1]
     assert(body.kind_of() == NodeKind.Block, "emit: a spawn without its body block reached the emitter")
-    ro unit = @ctx.prims.unit_id
-    @body.append("static nova_unit novac_spawnbody_${@tag}${n}(novac_sctx_${@tag}${n}* _novac_cap) {\n    (void)_novac_cap;\n")
-    @lo.ir = FnBuilder.new(unit)
+    ro result = @parallel_result_elem(n)
+    ro ret = if is_ty(result) { result } else { @ctx.prims.unit_id }
+    @body.append("static ${c_type(@ctx, ret)} novac_spawnbody_${@tag}${n}(novac_sctx_${@tag}${n}* _novac_cap) {\n    (void)_novac_cap;\n")
+    @lo.ir = FnBuilder.new(ret)
     @lo.seed_source_bindings(@spawns[n])
     @cur_spawn = n
-    @lo.lower_block_stmts_fn(body, false)
+    @lo.lower_block_stmts_fn(body, is_ty(result))
     @lo.ir.end_body()
     @print_body(@lo.ir.finish())
     @cur_spawn = 0 - 1
@@ -131,17 +142,31 @@ fn Emitter mut @emit_spawn_entry(n int) -> () {
     @body.append("                ${b}_nova_init_snapshot = NULL;\n            }\n")
     @body.append("        } else {\n            ${b}_nova_worker_slot = -1;\n        }\n")
     @body.append("        NovaFailFrame _ff;\n        nova_fail_push(&_ff);\n")
-    @body.append("        if (setjmp(_ff.jmp) == 0) {\n            (void)novac_spawnbody_${@tag}${n}(_c);\n            nova_fail_pop();\n")
+    @body.append("        if (setjmp(_ff.jmp) == 0) {\n")
+    if is_ty(@parallel_result_elem(n)) {
+        @emit_parallel_worker(n)
+    } else {
+        @body.append("            (void)novac_spawnbody_${@tag}${n}(_c);\n")
+    }
+    @body.append("            nova_fail_pop();\n")
     @body.append("        } else {\n            nova_fail_pop();\n")
     @body.append("            if (_ff.error_msg.ptr && _ff.error_msg.len == 18 && memcmp(_ff.error_msg.ptr, \"__nova_interrupt__\", 18) == 0) {\n")
     @body.append("                /* an interrupt: the scope already knows, the fiber dies cleanly */\n")
     @body.append("            } else if (${b}_nova_parent_scope) {\n")
     @body.append("                nova_fiber_report_child_diag(&_c->_nova_base, _ff.error_msg.ptr, _ff.error_kind, _ff.error_reason_ptr, _ff.error_user_payload, _ff.error_user_type_id, _ff.error_suppressed);\n")
+    if @spawns[n].kind_of() == NodeKind.ParallelFor {
+        // Publish the primary error before waking the parked siblings.
+        @body.append("                if (!${b}_nova_parent_scope->has_supervisor && _ff.error_kind != NOVA_THROW_CANCEL && !__atomic_exchange_n(_c->_novac_cancel_sent, 1, __ATOMIC_ACQ_REL)) {\n")
+        @body.append("                    nova_scope_deliver_cancel(${b}_nova_parent_scope, NULL);\n                }\n")
+    }
     @body.append("            } else {\n")
     @body.append("                nova_fiber_report_error_diag(_ff.error_msg.ptr, _ff.error_kind, _ff.error_reason_ptr, _ff.error_suppressed);\n")
     @body.append("            }\n        }\n")
     @body.append("    } else {\n        /* a late cancel with no handler: retire this fiber only */\n")
     @body.append("        _nova_fail_top = NULL;\n        _nova_interrupt_top = NULL;\n        _nova_current_handler_iframe = NULL;\n    }\n")
+    if is_ty(@parallel_result_elem(n)) {
+        @body.append("    if (_c->_novac_tx) nova_chan_writer_close(_c->_novac_tx);\n")
+    }
     @body.append("    ${b}_nova_fiber_anchor = NULL;\n    if (${b}_nova_parent_scope) {\n")
     @body.append("        if (${b}_nova_worker_slot >= 0) {\n")
     @body.append("            nova_scope_free_slot(_nova_active_scope, ${b}_nova_worker_slot);\n            _nova_active_slot = -1;\n        }\n")
@@ -185,12 +210,28 @@ fn Emitter @spawn_queue(s SpawnSite) -> str {
 /// bootstrap one.
 fn Emitter mut @emit_spawn_site(s SpawnSite) -> () {
     ro n = @spawn_number(s.node)
+    ro qe = @spawn_queue(s)
+    ro writer = if is_ty(@parallel_result_elem(n)) { "_novac_pchan${s.scope}.tx" } else { "" }
+    ro cancel = if @spawns[n].kind_of() == NodeKind.ParallelFor { "&_novac_pcancel${s.scope}" } else { "" }
+    @emit_spawn_into(n, qe, writer, "", "", cancel)
+}
+
+fn Emitter mut @emit_spawn_into(n int, qe str, writer str, drain str, acc str, cancel str) -> () {
     ro v = "_novac_sp${@fresh_uniq()}"
     ro cx = "novac_sctx_${@tag}${n}"
-    ro qe = @spawn_queue(s)
     @body.append("    nova_bool ${v}_init = nova_runtime_is_initialized();\n")
     @body.append("    ${cx}* ${v} = (${cx}*)(${v}_init ? nova_spawn_pool_acquire(sizeof(${cx})) : nova_alloc(sizeof(${cx})));\n")
-    for c in @out.captures_of(s.node) {
+    if cancel != "" {
+        @body.append("    ${v}->_novac_cancel_sent = ${cancel};\n")
+    }
+    if writer != "" {
+        @body.append("    ${v}->_novac_tx = nova_chan_writer_clone(${writer});\n")
+    } else if drain != "" {
+        @body.append("    ${v}->_novac_tx = NULL;\n    ${v}->_novac_rx = ${drain};\n    ${v}->_novac_acc = ${acc};\n")
+    }
+    ro node = @spawns[n].id_of()
+    for c in @out.captures_of(node) {
+        if drain != "" { continue }
         @body.append("    ${v}->${c_ident(c.name)} = ${@capture_source(c)};\n")
         // E12 (`spawn consume`): the fill IS the move of a listed binding --
         // when the parent's cleanup of it is conditional (D432 s5), its

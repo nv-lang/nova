@@ -78,6 +78,7 @@ export type NodeKind enum
     | BindStmt
     | AssignStmt
     | ForStmt /// `for <pattern> in expr { ... }` (wave P5, D486 s4's first column -- the header is a binding position): KwFor, Pattern, KwIn, head-expr, body-block. The pattern is read by the ONE door (`@pattern()`) and judged by the ONE binder; irrefutable forms only, the loop has no `else`
+    | ParallelFor /// D14: KwParallel, KwFor, Pattern, KwIn, head expression, body block.
     | WhileStmt
     /// `loop { body }` -- the condition-less loop (registry 1089): `loop`
     /// and `while true` are identical (owner 2026-08-09, No483). Children:

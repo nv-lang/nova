@@ -554,6 +554,8 @@ fn Checker mut @flow_stmt(st Node, mut fl ConsumeFlow, is_last bool) -> () {
         @flow_scope_block(st, fl)
     } else if k == NodeKind.Unsafe {
         @flow_scope_block(unsafe_block_of(st), fl)
+    } else if k == NodeKind.ParallelFor {
+        @flow_parallel_for(st, fl)
     } else if k == NodeKind.SpawnStmt && spawn_consume_name_leaves(st).len() > 0 {
         // `spawn consume ...` (E12): the listed bindings MOVE at this
         // statement -- its own door, not the plain nested-body walk.
@@ -713,6 +715,8 @@ fn Checker mut @flow_expr(e Node, mut fl ConsumeFlow, moved bool) -> () {
         @flow_branch(e, fl, moved)
     } else if is_short_circuit(e) {
         @flow_short_circuit(e, fl, moved && owned)
+    } else if k == NodeKind.ParallelFor {
+        @flow_parallel_for(e, fl)
     } else if k == NodeKind.RecordCtor {
         @flow_record_ctor(e, fl)
     } else if k == NodeKind.Block {

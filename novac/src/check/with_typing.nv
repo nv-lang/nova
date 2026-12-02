@@ -236,6 +236,10 @@ fn Checker mut @type_spawn_body(skids []Node, st Node, sbody Node) -> () {
     @sup_split_depth = saved_split
     ro _ = @cap_marks.pop()
     ro _ = @cap_owners.pop()
+    @validate_fiber_captures(st, skids)
+}
+
+fn Checker mut @validate_fiber_captures(st Node, skids []Node) -> () {
     for c in @chan.captures_of(st.id_of()) {
         // A POISONED binding (no type) was refused where it was bound: one
         // cause, one diagnostic -- "not safe" about it would be the second.

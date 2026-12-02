@@ -299,6 +299,9 @@ fn is_prelude_cancel_token(ctx Ctx, t TyId) -> bool {
     decl_of_ty(ctx, t).name == CANCEL_TOKEN_TYPE && program_type_module(ctx, decl).is_none()
 }
 
+/// Whether values of the type travel as a pointer in the C ABI.
+export fn c_type_by_pointer(ctx Ctx, t TyId) -> bool => c_layout(ctx, t).by_ptr
+
 /// The match `c_type` reads: every kind's spelling and whether it is a pointer.
 fn c_layout(ctx Ctx, t TyId) -> CLayout {
     if is_prelude_cancel_token(ctx, t) {

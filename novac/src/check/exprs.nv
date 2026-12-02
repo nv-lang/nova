@@ -190,6 +190,10 @@ fn Checker @display_row_of(key []ArgSpec) -> Option[FnRow] {
 
 /// One expression: record what the emitter asks about, walk what it emits.
 fn Checker mut @type_expr(e Node) -> () {
+    if e.kind_of() == NodeKind.ParallelFor {
+        @type_parallel_for(e)
+        return
+    }
     ro k = e.kind_of()
     if k == NodeKind.Try {
         // `a?` (D85): its own door, with `?? return` (try_rules.nv).
