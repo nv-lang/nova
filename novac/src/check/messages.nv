@@ -629,21 +629,9 @@ const SPAWN_OUTSIDE_SUPERVISED_MSG = "`spawn` is only allowed inside `supervised
 fn concurrent_mut_capture_msg(name str) -> str =>
     "a `spawn` body captures the `mut` binding `${name}`, whose type is not safe to mutate from two fibers -- a race; share it through a `#share` type (`AtomicInt`, `Mutex`, ...) or a channel (06-concurrency.md section 2, E_CONCURRENT_MUT_CAPTURE)"
 
-/// A handler literal outside the two positions whose doors judge it (registry 1312).
-/// `@type_handler_lit` is called by the `with` binding's handler slot and by a local
-/// binding's initializer, and by nothing else: in a `=>` body, after `return`, as a
-/// match arm, an argument, a block tail or an if branch no door typed the literal at
-/// all -- silent on an unknown op, an ICE on a legal literal, or somebody else's cause.
-/// The refusal is said by the walk gate, `@walk`'s HandlerLit arm (check/check.nv).
-/// The spec calls those positions legal (`04-effects.md`, `Effect[E]` as a value); the
-/// plan defers them (274.11 E.5), so the answer there is this name, not silence.
-/// ONE BOUNDARY, TWO DOORS (E.9 step 3): a literal HELD by a local binding is a
-/// handler value too, and one capturing a `mut` binding is refused by this same
-/// name (`@type_bind`, check/binds.nv). A `mut` capture is taken by ADDRESS, the
-/// `with` body ends inside the frame that address points into, a held value does
-/// not have to (`ro h = ...` and then `h` returned); the box that keeps it alive
-/// (D474 section 0, the closure scheme) is the handler-value wave's.
-const HANDLER_LIT_POSITION_MSG = "outside the subset: a handler literal is compiled only as a `with` binding's handler or a local binding's initializer (`ro h = effect E { ... }`) that captures no `mut` binding -- a handler value in any other position, and a held one whose `mut` capture would be an address into its frame, is not compiled yet (E4, boundary E.5 of plan 274.11)"
+/// A literal outside a supported value position. Held and returned
+/// literals that capture a mutable binding require a shared heap cell.
+const HANDLER_LIT_POSITION_MSG = "outside the subset: a handler literal is compiled only as a `with` handler, a local initializer or a direct function result. A held or returned handler with mutable captures requires a shared heap binding (D431, D474)"
 
 /// A closure-light literal (D22) outside a context that gives it a signature
 /// (the supervised-value wave): `@type_closure_lit` types it only where the

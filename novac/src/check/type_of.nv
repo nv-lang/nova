@@ -441,7 +441,7 @@ fn type_of(e Node, ctx Ctx, scope Scope, chan CheckOut) -> TyId {
         // fact of the grammar, not a decision anyone records.
         return ctx.prims.unit_id
     }
-    if k == NodeKind.Coalesce || k == NodeKind.Try {
+    if k == NodeKind.Coalesce || k == NodeKind.Try || k == NodeKind.HandlerLit {
         // DECIDED by the walk (the payload of the left side; of `x?`'s operand,
         // try_rules.nv), read here -- re-deriving it would be the second door
         // the channel exists to close.

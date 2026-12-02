@@ -53,7 +53,8 @@ export fn is_arg_value_kind(k NodeKind) -> bool => is_value_tail_kind(k)
 /// and a kind put into it moves silently into every general arm (B13).
 /// The literal is named once, in `is_printer_build_kind` below; the other three
 /// kinds of that list are expression kinds already, so the union is unchanged.
-export fn is_value_tail_kind(k NodeKind) -> bool => is_expr_kind(k) || is_printer_build_kind(k)
+export fn is_value_tail_kind(k NodeKind) -> bool =>
+    is_expr_kind(k) || is_printer_build_kind(k) || k == NodeKind.HandlerLit
 
 /// The kinds the PRINTER BUILDS in statements of its own before the line that
 /// reads them -- an array literal, a brace or positional record constructor, an

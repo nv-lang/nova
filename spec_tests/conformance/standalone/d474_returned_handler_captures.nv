@@ -1,0 +1,31 @@
+// EXPECT_STDOUT 17
+// EXPECT_STDOUT 42
+// EXPECT_STDOUT 17
+// EXPECT_STDOUT 63
+module standalone.d474_returned_handler_captures
+
+fn fixed(value u64) -> Effect[Random] => effect Random {
+    u64() -> u64 => value
+}
+
+fn fixed_return(value u64) -> Effect[Random] {
+    return effect Random {
+        u64() -> u64 => value
+    }
+}
+
+fn main() Io {
+    ro first = fixed(17)
+    ro second = fixed(42)
+    ro explicit = fixed_return(63)
+    with Random = first {
+        println(Random.u64())
+        with Random = second {
+            println(Random.u64())
+        }
+        println(Random.u64())
+    }
+    with Random = explicit {
+        println(Random.u64())
+    }
+}

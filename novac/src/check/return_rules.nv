@@ -84,6 +84,18 @@ fn Checker @return_expectation(row FnRow) -> TyId {
 /// applies, through the same two doors (`adapt_operand`, `lit_fits_or_refuse`).
 /// Anything else is typed as an expression and judged afterwards.
 fn Checker mut @type_tail_value(e Node) -> () {
+    if e.kind_of() == NodeKind.HandlerLit {
+        ro before = @out.len()
+        @type_handler_lit(e)
+        if @out.len() > before { return }
+        for capture in @chan.captures_of(e.id_of()) {
+            if capture.by_ref {
+                @report_first_leaf_of([]Node.of(e), "outside the subset: returning a handler with a mutable capture requires a shared heap binding (D431)")
+                return
+            }
+        }
+        return
+    }
     if is_ty(@ret_expect) {
         // Only a BARE LITERAL is asked about before it is typed: the lattice
         // ices on a name the registry does not carry (#902), so an unknown
@@ -304,7 +316,7 @@ fn ro_param_return_msg(name str) -> str =>
 fn Checker mut @walk_ret_stmt(children []Node) -> () {
     mut i = 0
     for c in children {
-        @walk(c, init_pos: i == children.len() - 1)
+        @walk(c, init_pos: i == children.len() - 1, handler_pos: i == children.len() - 1)
         i += 1
     }
 }
