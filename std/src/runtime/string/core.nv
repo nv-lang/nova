@@ -165,9 +165,8 @@ export fn []u8 @to_str_lossy() -> str {
     if validate_utf8(@, n) {
         return str.alloc_copy(@ptr(), n)
     }
-    // Each input byte emits at most three bytes. Check the bound before
-    // allocating, then publish only the prefix initialized by the loop.
-    if n > int.MAX / 3 { panic("to_str_lossy: byte length overflow") }
+    // Each input byte emits at most three bytes. Publish only the prefix
+    // initialized by the loop.
     ro src *u8 = @ptr()
     ro out = unsafe { RawMem.alloc(n * 3) }
     mut i = 0

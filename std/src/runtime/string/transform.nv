@@ -116,7 +116,6 @@ export fn str @concat(other str) -> str {
     if @is_empty() { return other }
     ro a_len = @byte_len()
     ro b_len = other.byte_len()
-    if b_len > int.MAX - a_len { panic("str.concat: byte length overflow") }
     ro n = a_len + b_len
     // Each copy writes into a distinct range of the freshly allocated buffer.
     ro out = unsafe { RawMem.alloc(n) }

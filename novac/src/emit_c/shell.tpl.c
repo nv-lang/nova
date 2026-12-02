@@ -12201,14 +12201,14 @@ static nova_str Nova_NovaArray_nova_byte_method_to_str_lossy(Nova_Vec____nova_by
         return Nova_str_static_alloc_copy(((nova_self)->data), n);
     }
     (void)(_nv_if_1010);
-    Nova_Vec____nova_byte* _nv_tmp_1011;
+    const nova_byte* src = ((nova_self)->data);
+    nova_byte* _nv_tmp_1011;
     {
-        nova_int __nova_arg_src0 = nova_int_checked_mul(n, ((nova_int)3LL));
-        nova_int __nova_bind_cap = __nova_arg_src0;
-        _nv_tmp_1011 = Nova_Vec____nova_byte_static_new(__nova_bind_cap);
+        _nv_tmp_1011 = (nova_byte*)(Nova_RawMem_static_alloc(nova_int_checked_mul(n, ((nova_int)3LL))));
     }
-    Nova_Vec____nova_byte* out = _nv_tmp_1011;
+    nova_byte* out = _nv_tmp_1011;
     nova_int i = ((nova_int)0LL);
+    nova_int written = ((nova_int)0LL);
     nova_unit _nv_while_1012;
     while (1) {
         if (!((i < n))) break;
@@ -12216,58 +12216,59 @@ static nova_str Nova_NovaArray_nova_byte_method_to_str_lossy(Nova_Vec____nova_by
         nova_int seq = nova_fn_3std8internal4utf819utf8_sequence_width(nova_self, i, n);
         nova_unit _nv_if_1013;
         if ((seq > ((nova_int)0LL))) {
-            nova_int _nv_tmp_1014 = seq;
-            nova_unit _nv_tmp_1015;
-            for (nova_int k = ((nova_int)0LL); k < _nv_tmp_1014; k++) {
-                nova_preempt_check();
-                (void)(Vec____nova_byte_method_push(out, (*(nova_byte*)nova_idx_chk((void*)(nova_self), (nova_int_checked_add(i, k)), sizeof(nova_byte)))));
+            nova_unit _nv_tmp_1014;
+            {
+                _nv_tmp_1014 = NOVA_UNIT; (void)(Nova_RawMem_static_copy_nonoverlapping(((src) + (i)), ((out) + (written)), seq));
             }
-            _nv_tmp_1015 = NOVA_UNIT;
-            (void)(_nv_tmp_1015);
-            nova_int* _nv_ca_1016 = &(i);
+            (void)(_nv_tmp_1014);
+            nova_int* _nv_ca_1015 = &(i);
+            *_nv_ca_1015 = nova_int_checked_add(*_nv_ca_1015, seq);
+            nova_int* _nv_ca_1016 = &(written);
             *_nv_ca_1016 = nova_int_checked_add(*_nv_ca_1016, seq);
             _nv_if_1013 = NOVA_UNIT;
         } else {
-            (void)(Vec____nova_byte_method_push__nova_byte(out, ((nova_byte)(((nova_int)239LL)))));
-            (void)(Vec____nova_byte_method_push__nova_byte(out, ((nova_byte)(((nova_int)191LL)))));
-            (void)(Vec____nova_byte_method_push__nova_byte(out, ((nova_byte)(((nova_int)189LL)))));
-            nova_int* _nv_ca_1017 = &(i);
-            *_nv_ca_1017 = nova_int_checked_add(*_nv_ca_1017, ((nova_int)1LL));
+            nova_unit _nv_tmp_1017;
+            {
+                (void)(((*((out) + (written))) = (((nova_byte)(((nova_int)239LL)))), NOVA_UNIT));
+                (void)(((*((out) + (nova_int_checked_add(written, ((nova_int)1LL))))) = (((nova_byte)(((nova_int)191LL)))), NOVA_UNIT));
+                _nv_tmp_1017 = NOVA_UNIT; (void)(((*((out) + (nova_int_checked_add(written, ((nova_int)2LL))))) = (((nova_byte)(((nova_int)189LL)))), NOVA_UNIT));
+            }
+            (void)(_nv_tmp_1017);
+            nova_int* _nv_ca_1018 = &(i);
+            *_nv_ca_1018 = nova_int_checked_add(*_nv_ca_1018, ((nova_int)1LL));
+            nova_int* _nv_ca_1019 = &(written);
+            *_nv_ca_1019 = nova_int_checked_add(*_nv_ca_1019, ((nova_int)3LL));
             _nv_if_1013 = NOVA_UNIT;
         }
         (void)(_nv_if_1013);
     }
     _nv_while_1012 = NOVA_UNIT;
     (void)(_nv_while_1012);
-    nova_str _nv_tmp_1018;
-    {
-        _nv_tmp_1018 = Nova_NovaArray_nova_byte_consume_into_str_unchecked(out);
-    }
-    nova_str _nv_tmp_1019 = _nv_tmp_1018;
-    return _nv_tmp_1019;
+    nova_str _nv_tmp_1020 = Nova_str_static_new__const_nova_byte_p_nova_int(((const nova_byte*)(out)), written);
+    return _nv_tmp_1020;
 }
 
 static nova_str Nova_NovaArray_nova_byte_consume_into_str_unchecked(Nova_Vec____nova_byte* nova_self) {
     nova_preempt_check();
     nova_int n = Vec____nova_byte_method_len(nova_self);
     nova_byte* buf = ((nova_self)->data);
-    nova_str _nv_tmp_1020 = Nova_str_static_new__const_nova_byte_p_nova_int(buf, n);
-    return _nv_tmp_1020;
+    nova_str _nv_tmp_1021 = Nova_str_static_new__const_nova_byte_p_nova_int(buf, n);
+    return _nv_tmp_1021;
 }
 
 static NovaRes_nova_str_NovaValue_Utf8Error* Nova_NovaArray_nova_byte_method_to_str(Nova_Vec____nova_byte* nova_self) {
     nova_preempt_check();
     nova_int n = Vec____nova_byte_method_len(nova_self);
     nova_int off = nova_fn_7runtime6string18first_invalid_utf8(nova_self, n);
-    nova_unit _nv_if_1021;
+    nova_unit _nv_if_1022;
     if ((off < ((nova_int)0LL))) {
         return nova_make_NovaRes_nova_str_NovaValue_Utf8Error_Ok(Nova_str_static_alloc_copy(((nova_self)->data), n));
     }
-    (void)(_nv_if_1021);
-    NovaValue_Utf8Error _nv_tmp_1022;
-    _nv_tmp_1022.byte_offset = off;
-    NovaRes_nova_str_NovaValue_Utf8Error* _nv_tmp_1023 = nova_make_NovaRes_nova_str_NovaValue_Utf8Error_Err(_nv_tmp_1022);
-    return _nv_tmp_1023;
+    (void)(_nv_if_1022);
+    NovaValue_Utf8Error _nv_tmp_1023;
+    _nv_tmp_1023.byte_offset = off;
+    NovaRes_nova_str_NovaValue_Utf8Error* _nv_tmp_1024 = nova_make_NovaRes_nova_str_NovaValue_Utf8Error_Err(_nv_tmp_1023);
+    return _nv_tmp_1024;
 }
 
 static nova_int Nova_str_method_compare(nova_str nova_self, nova_str other) {
@@ -12275,251 +12276,251 @@ static nova_int Nova_str_method_compare(nova_str nova_self, nova_str other) {
     nova_int an = Nova_str_method_byte_len(nova_self);
     nova_int bn = Nova_str_method_byte_len(other);
     nova_int nv_min = Nova_int_method_min(an, bn);
-    nova_int _nv_tmp_1024;
+    nova_int _nv_tmp_1025;
     {
-        _nv_tmp_1024 = (nova_int)(Nova_RawMem_static_compare((nova_self.ptr), (other.ptr), nv_min));
+        _nv_tmp_1025 = (nova_int)(Nova_RawMem_static_compare((nova_self.ptr), (other.ptr), nv_min));
     }
-    nova_int c = _nv_tmp_1024;
-    nova_unit _nv_if_1025;
+    nova_int c = _nv_tmp_1025;
+    nova_unit _nv_if_1026;
     if ((c != ((nova_int)0LL))) {
         return c;
     }
-    (void)(_nv_if_1025);
-    nova_unit _nv_if_1026;
+    (void)(_nv_if_1026);
+    nova_unit _nv_if_1027;
     if ((an < bn)) {
         return nova_int_checked_neg(((nova_int)1LL));
     }
-    (void)(_nv_if_1026);
-    nova_unit _nv_if_1027;
+    (void)(_nv_if_1027);
+    nova_unit _nv_if_1028;
     if ((an > bn)) {
         return ((nova_int)1LL);
     }
-    (void)(_nv_if_1027);
-    nova_int _nv_tmp_1028 = ((nova_int)0LL);
-    return _nv_tmp_1028;
+    (void)(_nv_if_1028);
+    nova_int _nv_tmp_1029 = ((nova_int)0LL);
+    return _nv_tmp_1029;
 }
 
 static nova_bool Nova_str_method_equal(nova_str nova_self, nova_str other) {
     nova_preempt_check();
     nova_int n = Nova_str_method_byte_len(nova_self);
-    nova_unit _nv_if_1029;
+    nova_unit _nv_if_1030;
     if ((n != Nova_str_method_byte_len(other))) {
         return false;
     }
-    (void)(_nv_if_1029);
-    nova_bool _nv_tmp_1030;
+    (void)(_nv_if_1030);
+    nova_bool _nv_tmp_1031;
     {
-        _nv_tmp_1030 = (nova_bool)((Nova_RawMem_static_compare((nova_self.ptr), (other.ptr), n) == ((nova_int)0LL)));
+        _nv_tmp_1031 = (nova_bool)((Nova_RawMem_static_compare((nova_self.ptr), (other.ptr), n) == ((nova_int)0LL)));
     }
-    nova_bool _nv_tmp_1031 = _nv_tmp_1030;
-    return _nv_tmp_1031;
+    nova_bool _nv_tmp_1032 = _nv_tmp_1031;
+    return _nv_tmp_1032;
 }
 
 static NovaRes_nova_int_Nova_ParseIntError_p* Nova_str_method_parse_int_core(nova_str nova_self, nova_int radix) {
     nova_preempt_check();
-    nova_unit _nv_if_1032;
+    nova_unit _nv_if_1033;
     if (((radix < ((nova_int)2LL)) || (radix > ((nova_int)36LL)))) {
         return nova_make_NovaRes_nova_int_Nova_ParseIntError_p_Err((nova_int)(intptr_t)nova_make_ParseIntError_InvalidRadix());
     }
-    (void)(_nv_if_1032);
+    (void)(_nv_if_1033);
     nova_int n = Nova_str_method_byte_len(nova_self);
-    nova_unit _nv_if_1033;
+    nova_unit _nv_if_1034;
     if ((n == ((nova_int)0LL))) {
         return nova_make_NovaRes_nova_int_Nova_ParseIntError_p_Err((nova_int)(intptr_t)nova_make_ParseIntError_Empty());
     }
-    (void)(_nv_if_1033);
+    (void)(_nv_if_1034);
     nova_bool neg = false;
     nova_int start = ((nova_int)0LL);
-    nova_byte _nv_tmp_1034;
+    nova_byte _nv_tmp_1035;
     {
-        _nv_tmp_1034 = (nova_byte)((*((Nova_str_method_ptr(nova_self)) + (((nova_int)0LL)))));
+        _nv_tmp_1035 = (nova_byte)((*((Nova_str_method_ptr(nova_self)) + (((nova_int)0LL)))));
     }
-    nova_unit _nv_if_1035;
-    if ((_nv_tmp_1034 == ((nova_char)45U))) {
+    nova_unit _nv_if_1036;
+    if ((_nv_tmp_1035 == ((nova_char)45U))) {
         neg = true;
         start = ((nova_int)1LL);
-        _nv_if_1035 = NOVA_UNIT;
+        _nv_if_1036 = NOVA_UNIT;
     } else {
-        nova_byte _nv_tmp_1036;
+        nova_byte _nv_tmp_1037;
         {
-            _nv_tmp_1036 = (nova_byte)((*((Nova_str_method_ptr(nova_self)) + (((nova_int)0LL)))));
+            _nv_tmp_1037 = (nova_byte)((*((Nova_str_method_ptr(nova_self)) + (((nova_int)0LL)))));
         }
-        nova_unit _nv_if_1037;
-        if ((_nv_tmp_1036 == ((nova_char)43U))) {
+        nova_unit _nv_if_1038;
+        if ((_nv_tmp_1037 == ((nova_char)43U))) {
             start = ((nova_int)1LL);
-            _nv_if_1037 = NOVA_UNIT;
+            _nv_if_1038 = NOVA_UNIT;
         }
-        _nv_if_1035 = NOVA_UNIT; (void)(_nv_if_1037);
+        _nv_if_1036 = NOVA_UNIT; (void)(_nv_if_1038);
     }
-    (void)(_nv_if_1035);
-    nova_unit _nv_if_1038;
+    (void)(_nv_if_1036);
+    nova_unit _nv_if_1039;
     if ((start >= n)) {
         return nova_make_NovaRes_nova_int_Nova_ParseIntError_p_Err((nova_int)(intptr_t)nova_make_ParseIntError_Empty());
     }
-    (void)(_nv_if_1038);
+    (void)(_nv_if_1039);
     nova_int acc = ((nova_int)0LL);
-    nova_int _nv_tmp_1039 = n;
-    nova_unit _nv_tmp_1040;
-    for (nova_int j = start; j < _nv_tmp_1039; j++) {
+    nova_int _nv_tmp_1040 = n;
+    nova_unit _nv_tmp_1041;
+    for (nova_int j = start; j < _nv_tmp_1040; j++) {
         nova_preempt_check();
-        nova_byte _nv_tmp_1041;
+        nova_byte _nv_tmp_1042;
         {
-            _nv_tmp_1041 = (nova_byte)((*((Nova_str_method_ptr(nova_self)) + (j))));
+            _nv_tmp_1042 = (nova_byte)((*((Nova_str_method_ptr(nova_self)) + (j))));
         }
-        nova_int c = ((nova_int)(_nv_tmp_1041));
+        nova_int c = ((nova_int)(_nv_tmp_1042));
         nova_int d = nova_int_checked_neg(((nova_int)1LL));
-        nova_unit _nv_if_1042;
+        nova_unit _nv_if_1043;
         if (((c >= ((nova_char)48U)) && (c <= ((nova_char)57U)))) {
             d = (c - ((nova_char)48U));
-            _nv_if_1042 = NOVA_UNIT;
+            _nv_if_1043 = NOVA_UNIT;
         } else {
-            nova_unit _nv_if_1043;
+            nova_unit _nv_if_1044;
             if (((c >= ((nova_char)97U)) && (c <= ((nova_char)122U)))) {
                 d = ((c - ((nova_char)97U)) + ((nova_int)10LL));
-                _nv_if_1043 = NOVA_UNIT;
+                _nv_if_1044 = NOVA_UNIT;
             } else {
-                nova_unit _nv_if_1044;
+                nova_unit _nv_if_1045;
                 if (((c >= ((nova_char)65U)) && (c <= ((nova_char)90U)))) {
                     d = ((c - ((nova_char)65U)) + ((nova_int)10LL));
-                    _nv_if_1044 = NOVA_UNIT;
+                    _nv_if_1045 = NOVA_UNIT;
                 }
-                _nv_if_1043 = NOVA_UNIT; (void)(_nv_if_1044);
+                _nv_if_1044 = NOVA_UNIT; (void)(_nv_if_1045);
             }
-            _nv_if_1042 = NOVA_UNIT; (void)(_nv_if_1043);
+            _nv_if_1043 = NOVA_UNIT; (void)(_nv_if_1044);
         }
-        (void)(_nv_if_1042);
-        nova_unit _nv_if_1045;
+        (void)(_nv_if_1043);
+        nova_unit _nv_if_1046;
         if (((d < ((nova_int)0LL)) || (d >= radix))) {
-            Nova_ParseIntError* _nv_tmp_1046 = nova_make_ParseIntError_InvalidDigit(j);
-            return nova_make_NovaRes_nova_int_Nova_ParseIntError_p_Err(_nv_tmp_1046);
+            Nova_ParseIntError* _nv_tmp_1047 = nova_make_ParseIntError_InvalidDigit(j);
+            return nova_make_NovaRes_nova_int_Nova_ParseIntError_p_Err(_nv_tmp_1047);
         }
-        (void)(_nv_if_1045);
-        nova_unit _nv_if_1047;
+        (void)(_nv_if_1046);
+        nova_unit _nv_if_1048;
         if (neg) {
-            nova_unit _nv_if_1048;
+            nova_unit _nv_if_1049;
             if ((acc < nova_int_checked_div(nova_int_checked_add(((nova_int)INT64_MIN), d), radix))) {
                 return nova_make_NovaRes_nova_int_Nova_ParseIntError_p_Err((nova_int)(intptr_t)nova_make_ParseIntError_BelowMin());
             }
-            (void)(_nv_if_1048);
+            (void)(_nv_if_1049);
             acc = nova_int_checked_sub(nova_int_checked_mul(acc, radix), d);
-            _nv_if_1047 = NOVA_UNIT;
+            _nv_if_1048 = NOVA_UNIT;
         } else {
-            nova_unit _nv_if_1049;
+            nova_unit _nv_if_1050;
             if ((acc > nova_int_checked_div(nova_int_checked_sub(((nova_int)INT64_MAX), d), radix))) {
                 return nova_make_NovaRes_nova_int_Nova_ParseIntError_p_Err((nova_int)(intptr_t)nova_make_ParseIntError_AboveMax());
             }
-            (void)(_nv_if_1049);
+            (void)(_nv_if_1050);
             acc = nova_int_checked_add(nova_int_checked_mul(acc, radix), d);
-            _nv_if_1047 = NOVA_UNIT;
+            _nv_if_1048 = NOVA_UNIT;
         }
-        (void)(_nv_if_1047);
+        (void)(_nv_if_1048);
     }
-    _nv_tmp_1040 = NOVA_UNIT;
-    (void)(_nv_tmp_1040);
-    NovaRes_nova_int_Nova_ParseIntError_p* _nv_tmp_1050 = nova_make_NovaRes_nova_int_Nova_ParseIntError_p_Ok(acc);
-    return _nv_tmp_1050;
+    _nv_tmp_1041 = NOVA_UNIT;
+    (void)(_nv_tmp_1041);
+    NovaRes_nova_int_Nova_ParseIntError_p* _nv_tmp_1051 = nova_make_NovaRes_nova_int_Nova_ParseIntError_p_Ok(acc);
+    return _nv_tmp_1051;
 }
 
 static NovaRes_nova_uint_Nova_ParseIntError_p* Nova_str_method_parse_uint_core(nova_str nova_self, nova_int radix) {
     nova_preempt_check();
-    nova_unit _nv_if_1051;
+    nova_unit _nv_if_1052;
     if (((radix < ((nova_int)2LL)) || (radix > ((nova_int)36LL)))) {
         return nova_make_NovaRes_nova_uint_Nova_ParseIntError_p_Err((nova_int)(intptr_t)nova_make_ParseIntError_InvalidRadix());
     }
-    (void)(_nv_if_1051);
+    (void)(_nv_if_1052);
     nova_int n = Nova_str_method_byte_len(nova_self);
-    nova_unit _nv_if_1052;
+    nova_unit _nv_if_1053;
     if ((n == ((nova_int)0LL))) {
         return nova_make_NovaRes_nova_uint_Nova_ParseIntError_p_Err((nova_int)(intptr_t)nova_make_ParseIntError_Empty());
     }
-    (void)(_nv_if_1052);
+    (void)(_nv_if_1053);
     nova_int start = ((nova_int)0LL);
-    nova_byte _nv_tmp_1053;
+    nova_byte _nv_tmp_1054;
     {
-        _nv_tmp_1053 = (nova_byte)((*((Nova_str_method_ptr(nova_self)) + (((nova_int)0LL)))));
+        _nv_tmp_1054 = (nova_byte)((*((Nova_str_method_ptr(nova_self)) + (((nova_int)0LL)))));
     }
-    nova_unit _nv_if_1054;
-    if ((_nv_tmp_1053 == ((nova_char)43U))) {
-        start = ((nova_int)1LL);
-        _nv_if_1054 = NOVA_UNIT;
-    }
-    (void)(_nv_if_1054);
     nova_unit _nv_if_1055;
+    if ((_nv_tmp_1054 == ((nova_char)43U))) {
+        start = ((nova_int)1LL);
+        _nv_if_1055 = NOVA_UNIT;
+    }
+    (void)(_nv_if_1055);
+    nova_unit _nv_if_1056;
     if ((start >= n)) {
         return nova_make_NovaRes_nova_uint_Nova_ParseIntError_p_Err((nova_int)(intptr_t)nova_make_ParseIntError_Empty());
     }
-    (void)(_nv_if_1055);
+    (void)(_nv_if_1056);
     nova_uint acc = ((nova_uint)0x0ULL);
     nova_uint uradix = ((nova_uint)(radix));
-    nova_int _nv_tmp_1056 = n;
-    nova_unit _nv_tmp_1057;
-    for (nova_int j = start; j < _nv_tmp_1056; j++) {
+    nova_int _nv_tmp_1057 = n;
+    nova_unit _nv_tmp_1058;
+    for (nova_int j = start; j < _nv_tmp_1057; j++) {
         nova_preempt_check();
-        nova_byte _nv_tmp_1058;
+        nova_byte _nv_tmp_1059;
         {
-            _nv_tmp_1058 = (nova_byte)((*((Nova_str_method_ptr(nova_self)) + (j))));
+            _nv_tmp_1059 = (nova_byte)((*((Nova_str_method_ptr(nova_self)) + (j))));
         }
-        nova_int c = ((nova_int)(_nv_tmp_1058));
+        nova_int c = ((nova_int)(_nv_tmp_1059));
         nova_int d = nova_int_checked_neg(((nova_int)1LL));
-        nova_unit _nv_if_1059;
+        nova_unit _nv_if_1060;
         if (((c >= ((nova_char)48U)) && (c <= ((nova_char)57U)))) {
             d = (c - ((nova_char)48U));
-            _nv_if_1059 = NOVA_UNIT;
+            _nv_if_1060 = NOVA_UNIT;
         } else {
-            nova_unit _nv_if_1060;
+            nova_unit _nv_if_1061;
             if (((c >= ((nova_char)97U)) && (c <= ((nova_char)122U)))) {
                 d = ((c - ((nova_char)97U)) + ((nova_int)10LL));
-                _nv_if_1060 = NOVA_UNIT;
+                _nv_if_1061 = NOVA_UNIT;
             } else {
-                nova_unit _nv_if_1061;
+                nova_unit _nv_if_1062;
                 if (((c >= ((nova_char)65U)) && (c <= ((nova_char)90U)))) {
                     d = ((c - ((nova_char)65U)) + ((nova_int)10LL));
-                    _nv_if_1061 = NOVA_UNIT;
+                    _nv_if_1062 = NOVA_UNIT;
                 }
-                _nv_if_1060 = NOVA_UNIT; (void)(_nv_if_1061);
+                _nv_if_1061 = NOVA_UNIT; (void)(_nv_if_1062);
             }
-            _nv_if_1059 = NOVA_UNIT; (void)(_nv_if_1060);
+            _nv_if_1060 = NOVA_UNIT; (void)(_nv_if_1061);
         }
-        (void)(_nv_if_1059);
-        nova_unit _nv_if_1062;
+        (void)(_nv_if_1060);
+        nova_unit _nv_if_1063;
         if (((d < ((nova_int)0LL)) || (d >= radix))) {
-            Nova_ParseIntError* _nv_tmp_1063 = nova_make_ParseIntError_InvalidDigit(j);
-            return nova_make_NovaRes_nova_uint_Nova_ParseIntError_p_Err(_nv_tmp_1063);
+            Nova_ParseIntError* _nv_tmp_1064 = nova_make_ParseIntError_InvalidDigit(j);
+            return nova_make_NovaRes_nova_uint_Nova_ParseIntError_p_Err(_nv_tmp_1064);
         }
-        (void)(_nv_if_1062);
+        (void)(_nv_if_1063);
         nova_uint ud = ((nova_uint)(d));
-        nova_unit _nv_if_1064;
+        nova_unit _nv_if_1065;
         if ((acc > nova_uint_checked_div(nova_uint_checked_sub(((nova_uint)UINT64_MAX), ud), uradix))) {
             return nova_make_NovaRes_nova_uint_Nova_ParseIntError_p_Err((nova_int)(intptr_t)nova_make_ParseIntError_AboveMax());
         }
-        (void)(_nv_if_1064);
+        (void)(_nv_if_1065);
         acc = nova_uint_checked_add(nova_uint_checked_mul(acc, uradix), ud);
     }
-    _nv_tmp_1057 = NOVA_UNIT;
-    (void)(_nv_tmp_1057);
-    NovaRes_nova_uint_Nova_ParseIntError_p* _nv_tmp_1065 = nova_make_NovaRes_nova_uint_Nova_ParseIntError_p_Ok(acc);
-    return _nv_tmp_1065;
+    _nv_tmp_1058 = NOVA_UNIT;
+    (void)(_nv_tmp_1058);
+    NovaRes_nova_uint_Nova_ParseIntError_p* _nv_tmp_1066 = nova_make_NovaRes_nova_uint_Nova_ParseIntError_p_Ok(acc);
+    return _nv_tmp_1066;
 }
 
 static NovaRes_nova_char_Nova_ParseCharError_p* Nova_str_method_to_char(nova_str nova_self) {
     nova_preempt_check();
     NovaValue_CharsIter it = Nova_str_method_chars(nova_self);
-    NovaRes_nova_char_Nova_ParseCharError_p* _nv_tmp_1066 = Nova_Option_consume_ok_or_nova_char____Nova_ParseCharError_p(Nova_CharsIter_method_next(&(it)), nova_make_ParseCharError_Empty());
-    if (_nv_tmp_1066->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("parse.nv", 145); return nova_make_NovaRes_nova_char_Nova_ParseCharError_p_Err(_nv_tmp_1066->payload.Err._0); }
-    nova_char c = (_nv_tmp_1066->payload.Ok._0);
-    NovaOpt_nova_char _nv_scr_1067 = Nova_CharsIter_method_next(&(it));
-    NovaRes_nova_char_Nova_ParseCharError_p* _nv_match_1068;
-    int _nv_matched_1069 = 0;
-    if (!_nv_matched_1069 && ((_nv_scr_1067.tag == NOVA_TAG_Option_None))) {
-        _nv_match_1068 = nova_make_NovaRes_nova_char_Nova_ParseCharError_p_Ok(c);
-        _nv_matched_1069 = 1;
+    NovaRes_nova_char_Nova_ParseCharError_p* _nv_tmp_1067 = Nova_Option_consume_ok_or_nova_char____Nova_ParseCharError_p(Nova_CharsIter_method_next(&(it)), nova_make_ParseCharError_Empty());
+    if (_nv_tmp_1067->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("parse.nv", 145); return nova_make_NovaRes_nova_char_Nova_ParseCharError_p_Err(_nv_tmp_1067->payload.Err._0); }
+    nova_char c = (_nv_tmp_1067->payload.Ok._0);
+    NovaOpt_nova_char _nv_scr_1068 = Nova_CharsIter_method_next(&(it));
+    NovaRes_nova_char_Nova_ParseCharError_p* _nv_match_1069;
+    int _nv_matched_1070 = 0;
+    if (!_nv_matched_1070 && ((_nv_scr_1068.tag == NOVA_TAG_Option_None))) {
+        _nv_match_1069 = nova_make_NovaRes_nova_char_Nova_ParseCharError_p_Ok(c);
+        _nv_matched_1070 = 1;
     }
-    if (!_nv_matched_1069 && ((_nv_scr_1067.tag == NOVA_TAG_Option_Some))) {
-        _nv_match_1068 = nova_make_NovaRes_nova_char_Nova_ParseCharError_p_Err(nova_make_ParseCharError_TooManyChars());
-        _nv_matched_1069 = 1;
+    if (!_nv_matched_1070 && ((_nv_scr_1068.tag == NOVA_TAG_Option_Some))) {
+        _nv_match_1069 = nova_make_NovaRes_nova_char_Nova_ParseCharError_p_Err(nova_make_ParseCharError_TooManyChars());
+        _nv_matched_1070 = 1;
     }
-    NovaRes_nova_char_Nova_ParseCharError_p* _nv_tmp_1070 = _nv_match_1068;
-    return _nv_tmp_1070;
+    NovaRes_nova_char_Nova_ParseCharError_p* _nv_tmp_1071 = _nv_match_1069;
+    return _nv_tmp_1071;
 }
 
 static NovaRes_nova_int_Nova_ParseIntError_p* Nova_str_method_to_int(nova_str nova_self, nova_int radix) {
@@ -12620,79 +12621,79 @@ static nova_unit Nova_Set_method_iter(Nova_Set* nova_self) {
 
 static NovaRes_nova_char_Nova_CharError_p* Nova_int_method_to_char(nova_int nova_self) {
     nova_preempt_check();
-    NovaRes_nova_char_Nova_CharError_p* _nv_if_1071;
+    NovaRes_nova_char_Nova_CharError_p* _nv_if_1072;
     if ((nova_self < ((nova_int)0LL))) {
-        _nv_if_1071 = (NovaRes_nova_char_Nova_CharError_p*)(nova_make_NovaRes_nova_char_Nova_CharError_p_Err(nova_make_CharError_BelowMin()));
+        _nv_if_1072 = (NovaRes_nova_char_Nova_CharError_p*)(nova_make_NovaRes_nova_char_Nova_CharError_p_Err(nova_make_CharError_BelowMin()));
     } else {
-        NovaRes_nova_char_Nova_CharError_p* _nv_if_1072;
+        NovaRes_nova_char_Nova_CharError_p* _nv_if_1073;
         if ((nova_self > ((nova_int)1114111LL))) {
-            _nv_if_1072 = (NovaRes_nova_char_Nova_CharError_p*)(nova_make_NovaRes_nova_char_Nova_CharError_p_Err(nova_make_CharError_AboveMax()));
+            _nv_if_1073 = (NovaRes_nova_char_Nova_CharError_p*)(nova_make_NovaRes_nova_char_Nova_CharError_p_Err(nova_make_CharError_AboveMax()));
         } else {
-            NovaRes_nova_char_Nova_CharError_p* _nv_if_1073;
+            NovaRes_nova_char_Nova_CharError_p* _nv_if_1074;
             if (((nova_self >= ((nova_int)55296LL)) && (nova_self <= ((nova_int)57343LL)))) {
-                _nv_if_1073 = (NovaRes_nova_char_Nova_CharError_p*)(nova_make_NovaRes_nova_char_Nova_CharError_p_Err(nova_make_CharError_Invalid()));
+                _nv_if_1074 = (NovaRes_nova_char_Nova_CharError_p*)(nova_make_NovaRes_nova_char_Nova_CharError_p_Err(nova_make_CharError_Invalid()));
             } else {
-                nova_char _nv_tmp_1074;
+                nova_char _nv_tmp_1075;
                 {
-                    _nv_tmp_1074 = (nova_char)(((nova_char)(nova_self)));
+                    _nv_tmp_1075 = (nova_char)(((nova_char)(nova_self)));
                 }
-                _nv_if_1073 = (NovaRes_nova_char_Nova_CharError_p*)(nova_make_NovaRes_nova_char_Nova_CharError_p_Ok(_nv_tmp_1074));
+                _nv_if_1074 = (NovaRes_nova_char_Nova_CharError_p*)(nova_make_NovaRes_nova_char_Nova_CharError_p_Ok(_nv_tmp_1075));
             }
-            _nv_if_1072 = (NovaRes_nova_char_Nova_CharError_p*)(_nv_if_1073);
+            _nv_if_1073 = (NovaRes_nova_char_Nova_CharError_p*)(_nv_if_1074);
         }
-        _nv_if_1071 = (NovaRes_nova_char_Nova_CharError_p*)(_nv_if_1072);
+        _nv_if_1072 = (NovaRes_nova_char_Nova_CharError_p*)(_nv_if_1073);
     }
-    NovaRes_nova_char_Nova_CharError_p* _nv_tmp_1075 = _nv_if_1071;
-    return _nv_tmp_1075;
+    NovaRes_nova_char_Nova_CharError_p* _nv_tmp_1076 = _nv_if_1072;
+    return _nv_tmp_1076;
 }
 
 static NovaOpt_nova_f64 nova_fn_7runtime11float_parse13try_fast_path(NovaTuple_Number n) {
     nova_preempt_check();
     nova_bool usable = ((((Nova_const_runtime_float_parse_F64_MIN_EXPONENT_FAST_PATH <= (n.exponent)) && ((n.exponent) <= Nova_const_runtime_float_parse_F64_MAX_EXPONENT_DISGUISED_FAST_PATH)) && ((n.mantissa) <= Nova_const_runtime_float_parse_F64_MAX_MANTISSA_FAST_PATH)) && (!(n.many_digits)));
-    nova_unit _nv_if_1076;
+    nova_unit _nv_if_1077;
     if ((!usable)) {
         return ((NovaOpt_nova_f64){.tag = NOVA_TAG_Option_None});
     }
-    (void)(_nv_if_1076);
+    (void)(_nv_if_1077);
     nova_f64 value = ((nova_f64)0.0);
-    nova_unit _nv_if_1077;
+    nova_unit _nv_if_1078;
     if (((n.exponent) <= Nova_const_runtime_float_parse_F64_MAX_EXPONENT_FAST_PATH)) {
         nova_f64 m = ((nova_f64)((n.mantissa)));
-        nova_f64 _nv_if_1078;
+        nova_f64 _nv_if_1079;
         if (((n.exponent) < ((nova_int)0LL))) {
-            _nv_if_1078 = (nova_f64)((m / (*(nova_f64*)nova_fixarr_idx_chk((void*)((_nova_const_Nova_const_runtime_float_parse_POW10_FAST_PATH_value).data), (nova_int_checked_neg((n.exponent))), ((nova_int)23), sizeof(nova_f64)))));
+            _nv_if_1079 = (nova_f64)((m / (*(nova_f64*)nova_fixarr_idx_chk((void*)((_nova_const_Nova_const_runtime_float_parse_POW10_FAST_PATH_value).data), (nova_int_checked_neg((n.exponent))), ((nova_int)23), sizeof(nova_f64)))));
         } else {
-            _nv_if_1078 = (nova_f64)((m * (*(nova_f64*)nova_fixarr_idx_chk((void*)((_nova_const_Nova_const_runtime_float_parse_POW10_FAST_PATH_value).data), ((n.exponent)), ((nova_int)23), sizeof(nova_f64)))));
+            _nv_if_1079 = (nova_f64)((m * (*(nova_f64*)nova_fixarr_idx_chk((void*)((_nova_const_Nova_const_runtime_float_parse_POW10_FAST_PATH_value).data), ((n.exponent)), ((nova_int)23), sizeof(nova_f64)))));
         }
-        value = _nv_if_1078;
-        _nv_if_1077 = NOVA_UNIT;
+        value = _nv_if_1079;
+        _nv_if_1078 = NOVA_UNIT;
     } else {
         nova_int shift = nova_int_checked_sub((n.exponent), Nova_const_runtime_float_parse_F64_MAX_EXPONENT_FAST_PATH);
-        _NovaTuple_2_8_uint64_t_8_uint64_t _nv_tmp_1079 = Nova_u64_method_widening_mul((n.mantissa), (*(uint64_t*)nova_fixarr_idx_chk((void*)((_nova_const_Nova_const_runtime_float_parse_INT_POW10_value).data), (shift), ((nova_int)16), sizeof(uint64_t))));
-        uint64_t hi = _nv_tmp_1079.f0;
-        uint64_t wide = _nv_tmp_1079.f1;
-        nova_unit _nv_if_1080;
+        _NovaTuple_2_8_uint64_t_8_uint64_t _nv_tmp_1080 = Nova_u64_method_widening_mul((n.mantissa), (*(uint64_t*)nova_fixarr_idx_chk((void*)((_nova_const_Nova_const_runtime_float_parse_INT_POW10_value).data), (shift), ((nova_int)16), sizeof(uint64_t))));
+        uint64_t hi = _nv_tmp_1080.f0;
+        uint64_t wide = _nv_tmp_1080.f1;
+        nova_unit _nv_if_1081;
         if ((hi != ((nova_int)0LL))) {
             return ((NovaOpt_nova_f64){.tag = NOVA_TAG_Option_None});
         }
-        (void)(_nv_if_1080);
-        nova_unit _nv_if_1081;
+        (void)(_nv_if_1081);
+        nova_unit _nv_if_1082;
         if ((wide > Nova_const_runtime_float_parse_F64_MAX_MANTISSA_FAST_PATH)) {
             return ((NovaOpt_nova_f64){.tag = NOVA_TAG_Option_None});
         }
-        (void)(_nv_if_1081);
+        (void)(_nv_if_1082);
         value = (((nova_f64)(wide)) * (*(nova_f64*)nova_fixarr_idx_chk((void*)((_nova_const_Nova_const_runtime_float_parse_POW10_FAST_PATH_value).data), (Nova_const_runtime_float_parse_F64_MAX_EXPONENT_FAST_PATH), ((nova_int)23), sizeof(nova_f64))));
-        _nv_if_1077 = NOVA_UNIT;
+        _nv_if_1078 = NOVA_UNIT;
     }
-    (void)(_nv_if_1077);
-    NovaOpt_nova_f64 _nv_if_1082;
+    (void)(_nv_if_1078);
+    NovaOpt_nova_f64 _nv_if_1083;
     if ((n.negative)) {
-        _nv_if_1082 = ((NovaOpt_nova_f64){.tag = NOVA_TAG_Option_Some, .value = ((-value))});
+        _nv_if_1083 = ((NovaOpt_nova_f64){.tag = NOVA_TAG_Option_Some, .value = ((-value))});
     } else {
-        _nv_if_1082 = ((NovaOpt_nova_f64){.tag = NOVA_TAG_Option_Some, .value = (value)});
+        _nv_if_1083 = ((NovaOpt_nova_f64){.tag = NOVA_TAG_Option_Some, .value = (value)});
     }
-    NovaOpt_nova_f64 _nv_tmp_1083 = _nv_if_1082;
-    return _nv_tmp_1083;
+    NovaOpt_nova_f64 _nv_tmp_1084 = _nv_if_1083;
+    return _nv_tmp_1084;
 }
 
 static NovaTuple_FloatSpec nova_fn_7runtime11float_parse8f64_spec(void) {
@@ -12703,54 +12704,54 @@ static NovaTuple_FloatSpec nova_fn_7runtime11float_parse8f64_spec(void) {
 static nova_int nova_fn_7runtime11float_parse5power(nova_int q) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
     nova_int p = nova_int_checked_mul(q, ((nova_int)217706LL));
-    nova_int _nv_if_1084;
+    nova_int _nv_if_1085;
     if ((p >= ((nova_int)0LL))) {
-        _nv_if_1084 = (nova_int)(nova_int_checked_div(p, ((nova_int)65536LL)));
+        _nv_if_1085 = (nova_int)(nova_int_checked_div(p, ((nova_int)65536LL)));
     } else {
-        _nv_if_1084 = (nova_int)(nova_int_checked_neg(nova_int_checked_div(nova_int_checked_add(nova_int_checked_neg(p), ((nova_int)65535LL)), ((nova_int)65536LL))));
+        _nv_if_1085 = (nova_int)(nova_int_checked_neg(nova_int_checked_div(nova_int_checked_add(nova_int_checked_neg(p), ((nova_int)65535LL)), ((nova_int)65536LL))));
     }
-    nova_int floored = _nv_if_1084;
-    nova_int _nv_tmp_1085 = nova_int_checked_add(floored, ((nova_int)63LL));
-    return _nv_tmp_1085;
+    nova_int floored = _nv_if_1085;
+    nova_int _nv_tmp_1086 = nova_int_checked_add(floored, ((nova_int)63LL));
+    return _nv_tmp_1086;
 }
 
 static _NovaTuple_2_8_uint64_t_8_uint64_t nova_fn_7runtime11float_parse22compute_product_approx(nova_int q, uint64_t w, nova_int precision) {
     nova_preempt_check();
     uint64_t all_ones = ((uint64_t)(((nova_int)-1LL)));
-    uint64_t _nv_if_1086;
+    uint64_t _nv_if_1087;
     if ((precision < ((nova_int)64LL))) {
-        _nv_if_1086 = (uint64_t)((all_ones >> precision));
+        _nv_if_1087 = (uint64_t)((all_ones >> precision));
     } else {
-        _nv_if_1086 = (uint64_t)(all_ones);
+        _nv_if_1087 = (uint64_t)(all_ones);
     }
-    uint64_t mask = _nv_if_1086;
+    uint64_t mask = _nv_if_1087;
     nova_int index = nova_int_checked_sub(q, Nova_const_runtime_float_parse_POW5_SMALLEST_Q);
     uint64_t hi5 = (*(uint64_t*)nova_fixarr_idx_chk((void*)((_nova_const_Nova_const_runtime_float_parse_POW5_HI_value).data), (index), ((nova_int)651), sizeof(uint64_t)));
     uint64_t lo5 = (*(uint64_t*)nova_fixarr_idx_chk((void*)((_nova_const_Nova_const_runtime_float_parse_POW5_LO_value).data), (index), ((nova_int)651), sizeof(uint64_t)));
-    _NovaTuple_2_8_uint64_t_8_uint64_t _nv_tmp_1087 = Nova_u64_method_widening_mul(w, hi5);
-    uint64_t first_hi_0 = _nv_tmp_1087.f0;
-    uint64_t first_lo_0 = _nv_tmp_1087.f1;
+    _NovaTuple_2_8_uint64_t_8_uint64_t _nv_tmp_1088 = Nova_u64_method_widening_mul(w, hi5);
+    uint64_t first_hi_0 = _nv_tmp_1088.f0;
+    uint64_t first_lo_0 = _nv_tmp_1088.f1;
     uint64_t first_lo = first_lo_0;
     uint64_t first_hi = first_hi_0;
-    nova_unit _nv_if_1088;
+    nova_unit _nv_if_1089;
     if (((first_hi & mask) == mask)) {
-        _NovaTuple_2_8_uint64_t_8_uint64_t _nv_tmp_1089 = Nova_u64_method_widening_mul(w, lo5);
-        uint64_t second_hi = _nv_tmp_1089.f0;
-        uint64_t nv__second_lo = _nv_tmp_1089.f1;
+        _NovaTuple_2_8_uint64_t_8_uint64_t _nv_tmp_1090 = Nova_u64_method_widening_mul(w, lo5);
+        uint64_t second_hi = _nv_tmp_1090.f0;
+        uint64_t nv__second_lo = _nv_tmp_1090.f1;
         first_lo = Nova_uint64_t_method_wrapping_add(first_lo, second_hi);
-        nova_unit _nv_if_1090;
+        nova_unit _nv_if_1091;
         if ((second_hi > first_lo)) {
             first_hi += ((nova_int)1LL);
-            _nv_if_1090 = NOVA_UNIT;
+            _nv_if_1091 = NOVA_UNIT;
         }
-        _nv_if_1088 = NOVA_UNIT; (void)(_nv_if_1090);
+        _nv_if_1089 = NOVA_UNIT; (void)(_nv_if_1091);
     }
-    (void)(_nv_if_1088);
-    _NovaTuple_2_8_uint64_t_8_uint64_t _nv_tmp_1091;
-    _nv_tmp_1091.f0 = first_lo;
-    _nv_tmp_1091.f1 = first_hi;
-    _NovaTuple_2_8_uint64_t_8_uint64_t _nv_tmp_1092 = _nv_tmp_1091;
-    return _nv_tmp_1092;
+    (void)(_nv_if_1089);
+    _NovaTuple_2_8_uint64_t_8_uint64_t _nv_tmp_1092;
+    _nv_tmp_1092.f0 = first_lo;
+    _nv_tmp_1092.f1 = first_hi;
+    _NovaTuple_2_8_uint64_t_8_uint64_t _nv_tmp_1093 = _nv_tmp_1092;
+    return _nv_tmp_1093;
 }
 
 static NovaTuple_BiasedFp nova_fn_7runtime11float_parse13compute_float(NovaTuple_FloatSpec* spec, nova_int q, uint64_t w_in) {
@@ -12758,91 +12759,91 @@ static NovaTuple_BiasedFp nova_fn_7runtime11float_parse13compute_float(NovaTuple
     NovaTuple_BiasedFp fp_zero = ((NovaTuple_BiasedFp){((nova_int)0LL), ((nova_int)0LL)});
     NovaTuple_BiasedFp fp_inf = ((NovaTuple_BiasedFp){((nova_int)0LL), ((*spec).infinite_power)});
     NovaTuple_BiasedFp fp_error = ((NovaTuple_BiasedFp){((nova_int)0LL), nova_int_checked_neg(((nova_int)1LL))});
-    nova_unit _nv_if_1093;
+    nova_unit _nv_if_1094;
     if (((w_in == ((nova_int)0LL)) || (q < ((*spec).smallest_pow10)))) {
         return fp_zero;
     }
-    (void)(_nv_if_1093);
-    nova_unit _nv_if_1094;
+    (void)(_nv_if_1094);
+    nova_unit _nv_if_1095;
     if ((q > ((*spec).largest_pow10))) {
         return fp_inf;
     }
-    (void)(_nv_if_1094);
+    (void)(_nv_if_1095);
     nova_int lz = Nova_u64_method_leading_zeros(w_in);
     uint64_t w = (w_in << lz);
-    _NovaTuple_2_8_uint64_t_8_uint64_t _nv_tmp_1095 = nova_fn_7runtime11float_parse22compute_product_approx(q, w, nova_int_checked_add(((*spec).sig_bits), ((nova_int)3LL)));
-    uint64_t lo = _nv_tmp_1095.f0;
-    uint64_t hi = _nv_tmp_1095.f1;
-    nova_unit _nv_if_1096;
+    _NovaTuple_2_8_uint64_t_8_uint64_t _nv_tmp_1096 = nova_fn_7runtime11float_parse22compute_product_approx(q, w, nova_int_checked_add(((*spec).sig_bits), ((nova_int)3LL)));
+    uint64_t lo = _nv_tmp_1096.f0;
+    uint64_t hi = _nv_tmp_1096.f1;
+    nova_unit _nv_if_1097;
     if ((lo == ((uint64_t)(((nova_int)-1LL))))) {
         nova_bool inside_safe_exponent = ((q >= nova_int_checked_neg(((nova_int)27LL))) && (q <= ((nova_int)55LL)));
-        nova_unit _nv_if_1097;
+        nova_unit _nv_if_1098;
         if ((!inside_safe_exponent)) {
             return fp_error;
         }
-        _nv_if_1096 = NOVA_UNIT; (void)(_nv_if_1097);
+        _nv_if_1097 = NOVA_UNIT; (void)(_nv_if_1098);
     }
-    (void)(_nv_if_1096);
+    (void)(_nv_if_1097);
     nova_int upperbit = ((nova_int)((hi >> ((nova_int)63LL))));
     uint64_t mantissa = (hi >> nova_u64_checked_sub(nova_u64_checked_sub(nova_u64_checked_add(upperbit, ((uint64_t)0x40ULL)), ((*spec).sig_bits)), ((uint64_t)0x3ULL)));
     nova_int power2 = nova_int_checked_add(nova_int_checked_sub(nova_int_checked_sub(nova_int_checked_add(nova_fn_7runtime11float_parse5power(q), upperbit), lz), ((*spec).exp_min)), ((nova_int)1LL));
-    nova_unit _nv_if_1098;
+    nova_unit _nv_if_1099;
     if ((power2 <= ((nova_int)0LL))) {
-        nova_unit _nv_if_1099;
+        nova_unit _nv_if_1100;
         if ((nova_int_checked_add(nova_int_checked_neg(power2), ((nova_int)1LL)) >= ((nova_int)64LL))) {
             return fp_zero;
         }
-        (void)(_nv_if_1099);
+        (void)(_nv_if_1100);
         mantissa >>= nova_int_checked_add(nova_int_checked_neg(power2), ((nova_int)1LL));
-        uint64_t* _nv_ca_1100 = &(mantissa);
-        *_nv_ca_1100 = nova_u64_checked_add(*_nv_ca_1100, (mantissa & ((nova_int)1LL)));
+        uint64_t* _nv_ca_1101 = &(mantissa);
+        *_nv_ca_1101 = nova_u64_checked_add(*_nv_ca_1101, (mantissa & ((nova_int)1LL)));
         mantissa >>= ((nova_int)1LL);
-        nova_int _nv_if_1101;
+        nova_int _nv_if_1102;
         if ((mantissa >= (((uint64_t)(((nova_int)1LL))) << ((*spec).sig_bits)))) {
-            _nv_if_1101 = (nova_int)(((nova_int)1LL));
+            _nv_if_1102 = (nova_int)(((nova_int)1LL));
         } else {
-            _nv_if_1101 = (nova_int)(((nova_int)0LL));
+            _nv_if_1102 = (nova_int)(((nova_int)0LL));
         }
-        power2 = _nv_if_1101;
+        power2 = _nv_if_1102;
         return ((NovaTuple_BiasedFp){mantissa, power2});
     }
-    (void)(_nv_if_1098);
-    nova_unit _nv_if_1102;
+    (void)(_nv_if_1099);
+    nova_unit _nv_if_1103;
     if ((((((lo <= ((nova_int)1LL)) && (q >= ((*spec).min_exp_rte))) && (q <= ((*spec).max_exp_rte))) && ((mantissa & ((nova_int)3LL)) == ((nova_int)1LL))) && ((mantissa << nova_int_checked_sub(nova_int_checked_sub(nova_int_checked_add(upperbit, ((nova_int)64LL)), ((*spec).sig_bits)), ((nova_int)3LL))) == hi))) {
         mantissa = (mantissa & ((uint64_t)(((nova_int)-2LL))));
-        _nv_if_1102 = NOVA_UNIT;
+        _nv_if_1103 = NOVA_UNIT;
     }
-    (void)(_nv_if_1102);
-    uint64_t* _nv_ca_1103 = &(mantissa);
-    *_nv_ca_1103 = nova_u64_checked_add(*_nv_ca_1103, (mantissa & ((nova_int)1LL)));
+    (void)(_nv_if_1103);
+    uint64_t* _nv_ca_1104 = &(mantissa);
+    *_nv_ca_1104 = nova_u64_checked_add(*_nv_ca_1104, (mantissa & ((nova_int)1LL)));
     mantissa >>= ((nova_int)1LL);
-    nova_unit _nv_if_1104;
+    nova_unit _nv_if_1105;
     if ((mantissa >= (((uint64_t)(((nova_int)2LL))) << ((*spec).sig_bits)))) {
         mantissa = (((uint64_t)(((nova_int)1LL))) << ((*spec).sig_bits));
-        nova_int* _nv_ca_1105 = &(power2);
-        *_nv_ca_1105 = nova_int_checked_add(*_nv_ca_1105, ((nova_int)1LL));
-        _nv_if_1104 = NOVA_UNIT;
+        nova_int* _nv_ca_1106 = &(power2);
+        *_nv_ca_1106 = nova_int_checked_add(*_nv_ca_1106, ((nova_int)1LL));
+        _nv_if_1105 = NOVA_UNIT;
     }
-    (void)(_nv_if_1104);
+    (void)(_nv_if_1105);
     mantissa = (mantissa & (((uint64_t)(((nova_int)-1LL))) ^ (((uint64_t)(((nova_int)1LL))) << ((*spec).sig_bits))));
-    nova_unit _nv_if_1106;
+    nova_unit _nv_if_1107;
     if ((power2 >= ((*spec).infinite_power))) {
         return fp_inf;
     }
-    (void)(_nv_if_1106);
-    NovaTuple_BiasedFp _nv_tmp_1107 = ((NovaTuple_BiasedFp){mantissa, power2});
-    return _nv_tmp_1107;
+    (void)(_nv_if_1107);
+    NovaTuple_BiasedFp _nv_tmp_1108 = ((NovaTuple_BiasedFp){mantissa, power2});
+    return _nv_tmp_1108;
 }
 
 static nova_int nova_fn_7runtime11float_parse14slow_shift_for(nova_int n) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    nova_int _nv_if_1108;
+    nova_int _nv_if_1109;
     if ((n < ((nova_int)19LL))) {
-        _nv_if_1108 = (nova_int)((*(nova_int*)nova_fixarr_idx_chk((void*)((_nova_const_Nova_const_runtime_float_parse_SLOW_POWERS_value).data), (n), ((nova_int)19), sizeof(nova_int))));
+        _nv_if_1109 = (nova_int)((*(nova_int*)nova_fixarr_idx_chk((void*)((_nova_const_Nova_const_runtime_float_parse_SLOW_POWERS_value).data), (n), ((nova_int)19), sizeof(nova_int))));
     } else {
-        _nv_if_1108 = (nova_int)(Nova_const_runtime_float_parse_SLOW_MAX_SHIFT);
+        _nv_if_1109 = (nova_int)(Nova_const_runtime_float_parse_SLOW_MAX_SHIFT);
     }
-    return _nv_if_1108;
+    return _nv_if_1109;
 }
 
 static NovaTuple_BiasedFp nova_fn_7runtime11float_parse19parse_long_mantissa(NovaTuple_FloatSpec* spec, nova_str s) {
@@ -12850,508 +12851,508 @@ static NovaTuple_BiasedFp nova_fn_7runtime11float_parse19parse_long_mantissa(Nov
     NovaTuple_BiasedFp fp_zero = ((NovaTuple_BiasedFp){((nova_int)0LL), ((nova_int)0LL)});
     NovaTuple_BiasedFp fp_inf = ((NovaTuple_BiasedFp){((nova_int)0LL), ((*spec).infinite_power)});
     Nova_DigitBuf* d = nova_fn_7runtime7decimal15parse_digit_buf(s);
-    nova_unit _nv_if_1109;
+    nova_unit _nv_if_1110;
     if ((((d->num_digits) == ((nova_int)0LL)) || ((d->decimal_point) < nova_int_checked_neg(((nova_int)324LL))))) {
         return fp_zero;
     }
-    (void)(_nv_if_1109);
-    nova_unit _nv_if_1110;
+    (void)(_nv_if_1110);
+    nova_unit _nv_if_1111;
     if (((d->decimal_point) >= ((nova_int)310LL))) {
         return fp_inf;
     }
-    (void)(_nv_if_1110);
+    (void)(_nv_if_1111);
     nova_int exp2 = ((nova_int)0LL);
-    nova_unit _nv_while_1111;
+    nova_unit _nv_while_1112;
     while (1) {
         if (!(((d->decimal_point) > ((nova_int)0LL)))) break;
         nova_preempt_check();
         nova_int shift = nova_fn_7runtime11float_parse14slow_shift_for((d->decimal_point));
         (void)(Nova_DigitBuf_method_right_shift(d, shift));
-        nova_unit _nv_if_1112;
+        nova_unit _nv_if_1113;
         if (((d->decimal_point) < nova_int_checked_neg(nv_DIGIT_BUF_DECIMAL_POINT_RANGE))) {
             return fp_zero;
         }
-        (void)(_nv_if_1112);
-        nova_int* _nv_ca_1113 = &(exp2);
-        *_nv_ca_1113 = nova_int_checked_add(*_nv_ca_1113, shift);
+        (void)(_nv_if_1113);
+        nova_int* _nv_ca_1114 = &(exp2);
+        *_nv_ca_1114 = nova_int_checked_add(*_nv_ca_1114, shift);
     }
-    _nv_while_1111 = NOVA_UNIT;
-    (void)(_nv_while_1111);
-    nova_unit _nv_while_1114;
+    _nv_while_1112 = NOVA_UNIT;
+    (void)(_nv_while_1112);
+    nova_unit _nv_while_1115;
     while (1) {
         if (!(((d->decimal_point) <= ((nova_int)0LL)))) break;
         nova_preempt_check();
         nova_int shift = ((nova_int)0LL);
-        nova_unit _nv_if_1115;
+        nova_unit _nv_if_1116;
         if (((d->decimal_point) == ((nova_int)0LL))) {
             nova_byte digit = (*(nova_byte*)nova_idx_chk((void*)((d->digits)), (((nova_int)0LL)), sizeof(nova_byte)));
-            nova_unit _nv_if_1116;
+            nova_unit _nv_if_1117;
             if ((digit >= ((nova_int)5LL))) {
                 break;
             }
-            (void)(_nv_if_1116);
-            nova_int _nv_if_1117;
+            (void)(_nv_if_1117);
+            nova_int _nv_if_1118;
             if (((digit == ((nova_int)0LL)) || (digit == ((nova_int)1LL)))) {
-                _nv_if_1117 = (nova_int)(((nova_int)2LL));
+                _nv_if_1118 = (nova_int)(((nova_int)2LL));
             } else {
-                _nv_if_1117 = (nova_int)(((nova_int)1LL));
+                _nv_if_1118 = (nova_int)(((nova_int)1LL));
             }
-            shift = _nv_if_1117;
-            _nv_if_1115 = NOVA_UNIT;
+            shift = _nv_if_1118;
+            _nv_if_1116 = NOVA_UNIT;
         } else {
             shift = nova_fn_7runtime11float_parse14slow_shift_for(nova_int_checked_neg((d->decimal_point)));
-            _nv_if_1115 = NOVA_UNIT;
+            _nv_if_1116 = NOVA_UNIT;
         }
-        (void)(_nv_if_1115);
+        (void)(_nv_if_1116);
         (void)(Nova_DigitBuf_method_left_shift(d, shift));
-        nova_unit _nv_if_1118;
+        nova_unit _nv_if_1119;
         if (((d->decimal_point) > nv_DIGIT_BUF_DECIMAL_POINT_RANGE)) {
             return fp_inf;
         }
-        (void)(_nv_if_1118);
-        nova_int* _nv_ca_1119 = &(exp2);
-        *_nv_ca_1119 = nova_int_checked_sub(*_nv_ca_1119, shift);
+        (void)(_nv_if_1119);
+        nova_int* _nv_ca_1120 = &(exp2);
+        *_nv_ca_1120 = nova_int_checked_sub(*_nv_ca_1120, shift);
     }
-    _nv_while_1114 = NOVA_UNIT;
-    (void)(_nv_while_1114);
-    nova_int* _nv_ca_1120 = &(exp2);
-    *_nv_ca_1120 = nova_int_checked_sub(*_nv_ca_1120, ((nova_int)1LL));
-    nova_unit _nv_while_1121;
+    _nv_while_1115 = NOVA_UNIT;
+    (void)(_nv_while_1115);
+    nova_int* _nv_ca_1121 = &(exp2);
+    *_nv_ca_1121 = nova_int_checked_sub(*_nv_ca_1121, ((nova_int)1LL));
+    nova_unit _nv_while_1122;
     while (1) {
         if (!((((*spec).exp_min) > exp2))) break;
         nova_preempt_check();
         nova_int n = Nova_int_method_min(nova_int_checked_sub(((*spec).exp_min), exp2), Nova_const_runtime_float_parse_SLOW_MAX_SHIFT);
         (void)(Nova_DigitBuf_method_right_shift(d, n));
-        nova_int* _nv_ca_1122 = &(exp2);
-        *_nv_ca_1122 = nova_int_checked_add(*_nv_ca_1122, n);
+        nova_int* _nv_ca_1123 = &(exp2);
+        *_nv_ca_1123 = nova_int_checked_add(*_nv_ca_1123, n);
     }
-    _nv_while_1121 = NOVA_UNIT;
-    (void)(_nv_while_1121);
-    nova_unit _nv_if_1123;
+    _nv_while_1122 = NOVA_UNIT;
+    (void)(_nv_while_1122);
+    nova_unit _nv_if_1124;
     if ((nova_int_checked_add(nova_int_checked_sub(exp2, ((*spec).exp_min)), ((nova_int)1LL)) >= ((*spec).infinite_power))) {
         return fp_inf;
     }
-    (void)(_nv_if_1123);
+    (void)(_nv_if_1124);
     (void)(Nova_DigitBuf_method_left_shift(d, nova_int_checked_add(((*spec).sig_bits), ((nova_int)1LL))));
     uint64_t mantissa = Nova_DigitBuf_method_round(d);
-    nova_unit _nv_if_1124;
+    nova_unit _nv_if_1125;
     if ((mantissa >= (((uint64_t)(((nova_int)1LL))) << nova_int_checked_add(((*spec).sig_bits), ((nova_int)1LL))))) {
         (void)(Nova_DigitBuf_method_right_shift(d, ((nova_int)1LL)));
-        nova_int* _nv_ca_1125 = &(exp2);
-        *_nv_ca_1125 = nova_int_checked_add(*_nv_ca_1125, ((nova_int)1LL));
+        nova_int* _nv_ca_1126 = &(exp2);
+        *_nv_ca_1126 = nova_int_checked_add(*_nv_ca_1126, ((nova_int)1LL));
         mantissa = Nova_DigitBuf_method_round(d);
-        nova_unit _nv_if_1126;
+        nova_unit _nv_if_1127;
         if ((nova_int_checked_add(nova_int_checked_sub(exp2, ((*spec).exp_min)), ((nova_int)1LL)) >= ((*spec).infinite_power))) {
             return fp_inf;
         }
-        _nv_if_1124 = NOVA_UNIT; (void)(_nv_if_1126);
+        _nv_if_1125 = NOVA_UNIT; (void)(_nv_if_1127);
     }
-    (void)(_nv_if_1124);
+    (void)(_nv_if_1125);
     nova_int power2 = nova_int_checked_add(nova_int_checked_sub(exp2, ((*spec).exp_min)), ((nova_int)1LL));
-    nova_unit _nv_if_1127;
+    nova_unit _nv_if_1128;
     if ((mantissa < (((uint64_t)(((nova_int)1LL))) << ((*spec).sig_bits)))) {
-        nova_int* _nv_ca_1128 = &(power2);
-        *_nv_ca_1128 = nova_int_checked_sub(*_nv_ca_1128, ((nova_int)1LL));
-        _nv_if_1127 = NOVA_UNIT;
+        nova_int* _nv_ca_1129 = &(power2);
+        *_nv_ca_1129 = nova_int_checked_sub(*_nv_ca_1129, ((nova_int)1LL));
+        _nv_if_1128 = NOVA_UNIT;
     }
-    (void)(_nv_if_1127);
+    (void)(_nv_if_1128);
     mantissa = (mantissa & nova_u64_checked_sub((((uint64_t)(((nova_int)1LL))) << ((*spec).sig_bits)), ((nova_int)1LL)));
-    NovaTuple_BiasedFp _nv_tmp_1129 = ((NovaTuple_BiasedFp){mantissa, power2});
-    return _nv_tmp_1129;
+    NovaTuple_BiasedFp _nv_tmp_1130 = ((NovaTuple_BiasedFp){mantissa, power2});
+    return _nv_tmp_1130;
 }
 
 static NovaOpt_nova_f64 nova_fn_7runtime11float_parse14fast_or_lemire(NovaTuple_Number n) {
     nova_preempt_check();
-    NovaOpt_nova_f64 _nv_scr_1130 = nova_fn_7runtime11float_parse13try_fast_path(n);
-    nova_unit _nv_if_let_1131;
-    if ((_nv_scr_1130.tag == NOVA_TAG_Option_Some)) {
-        nova_f64 v = _nv_scr_1130.value;
+    NovaOpt_nova_f64 _nv_scr_1131 = nova_fn_7runtime11float_parse13try_fast_path(n);
+    nova_unit _nv_if_let_1132;
+    if ((_nv_scr_1131.tag == NOVA_TAG_Option_Some)) {
+        nova_f64 v = _nv_scr_1131.value;
         return ((NovaOpt_nova_f64){.tag = NOVA_TAG_Option_Some, .value = (v)});
     }
-    (void)(_nv_if_let_1131);
+    (void)(_nv_if_let_1132);
     NovaTuple_FloatSpec spec = nova_fn_7runtime11float_parse8f64_spec();
     NovaTuple_BiasedFp fp = nova_fn_7runtime11float_parse13compute_float((&(spec)), (n.exponent), (n.mantissa));
-    nova_unit _nv_if_1132;
+    nova_unit _nv_if_1133;
     if (((n.many_digits) && ((fp.p) >= ((nova_int)0LL)))) {
         NovaTuple_BiasedFp fp_next = nova_fn_7runtime11float_parse13compute_float((&(spec)), (n.exponent), nova_u64_checked_add((n.mantissa), ((nova_int)1LL)));
-        nova_unit _nv_if_1133;
+        nova_unit _nv_if_1134;
         if ((((fp_next.m) != (fp.m)) || ((fp_next.p) != (fp.p)))) {
             fp = ((NovaTuple_BiasedFp){((nova_int)0LL), nova_int_checked_neg(((nova_int)1LL))});
-            _nv_if_1133 = NOVA_UNIT;
+            _nv_if_1134 = NOVA_UNIT;
         }
-        _nv_if_1132 = NOVA_UNIT; (void)(_nv_if_1133);
+        _nv_if_1133 = NOVA_UNIT; (void)(_nv_if_1134);
     }
-    (void)(_nv_if_1132);
-    nova_unit _nv_if_1134;
+    (void)(_nv_if_1133);
+    nova_unit _nv_if_1135;
     if (((fp.p) < ((nova_int)0LL))) {
         return ((NovaOpt_nova_f64){.tag = NOVA_TAG_Option_None});
     }
-    (void)(_nv_if_1134);
+    (void)(_nv_if_1135);
     uint64_t word = ((fp.m) | (((uint64_t)((fp.p))) << Nova_const_runtime_float_parse_F64_SIG_BITS));
     nova_f64 v = Nova_f64_static_from_bits(word);
-    NovaOpt_nova_f64 _nv_if_1135;
+    NovaOpt_nova_f64 _nv_if_1136;
     if ((n.negative)) {
-        _nv_if_1135 = ((NovaOpt_nova_f64){.tag = NOVA_TAG_Option_Some, .value = ((-v))});
+        _nv_if_1136 = ((NovaOpt_nova_f64){.tag = NOVA_TAG_Option_Some, .value = ((-v))});
     } else {
-        _nv_if_1135 = ((NovaOpt_nova_f64){.tag = NOVA_TAG_Option_Some, .value = (v)});
+        _nv_if_1136 = ((NovaOpt_nova_f64){.tag = NOVA_TAG_Option_Some, .value = (v)});
     }
-    NovaOpt_nova_f64 _nv_tmp_1136 = _nv_if_1135;
-    return _nv_tmp_1136;
+    NovaOpt_nova_f64 _nv_tmp_1137 = _nv_if_1136;
+    return _nv_tmp_1137;
 }
 
 static nova_f64 nova_fn_7runtime11float_parse14convert_number(NovaTuple_Number n, nova_str s) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    NovaOpt_nova_f64 _nv_scr_1137 = nova_fn_7runtime11float_parse14fast_or_lemire(n);
-    nova_unit _nv_if_let_1138;
-    if ((_nv_scr_1137.tag == NOVA_TAG_Option_Some)) {
-        nova_f64 v = _nv_scr_1137.value;
+    NovaOpt_nova_f64 _nv_scr_1138 = nova_fn_7runtime11float_parse14fast_or_lemire(n);
+    nova_unit _nv_if_let_1139;
+    if ((_nv_scr_1138.tag == NOVA_TAG_Option_Some)) {
+        nova_f64 v = _nv_scr_1138.value;
         return v;
     }
-    (void)(_nv_if_let_1138);
-    NovaTuple_FloatSpec _nv_tmp_1139;
+    (void)(_nv_if_let_1139);
+    NovaTuple_FloatSpec _nv_tmp_1140;
     {
-        _nv_tmp_1139 = nova_fn_7runtime11float_parse8f64_spec();
+        _nv_tmp_1140 = nova_fn_7runtime11float_parse8f64_spec();
     }
-    NovaTuple_BiasedFp fp = nova_fn_7runtime11float_parse19parse_long_mantissa((&_nv_tmp_1139), s);
+    NovaTuple_BiasedFp fp = nova_fn_7runtime11float_parse19parse_long_mantissa((&_nv_tmp_1140), s);
     uint64_t word = ((fp.m) | (((uint64_t)((fp.p))) << Nova_const_runtime_float_parse_F64_SIG_BITS));
     nova_f64 v = Nova_f64_static_from_bits(word);
-    nova_f64 _nv_if_1140;
+    nova_f64 _nv_if_1141;
     if ((n.negative)) {
-        _nv_if_1140 = (nova_f64)((-v));
+        _nv_if_1141 = (nova_f64)((-v));
     } else {
-        _nv_if_1140 = (nova_f64)(v);
+        _nv_if_1141 = (nova_f64)(v);
     }
-    nova_f64 _nv_tmp_1141 = _nv_if_1140;
-    return _nv_tmp_1141;
+    nova_f64 _nv_tmp_1142 = _nv_if_1141;
+    return _nv_tmp_1142;
 }
 
 static NovaRes_NovaTuple_Number_Nova_ParseFloatError_p* nova_fn_7runtime11float_parse12parse_number(nova_str s) {
     nova_preempt_check();
     const nova_byte* ptr = Nova_str_method_ptr(s);
     nova_int n = Nova_str_method_byte_len(s);
-    nova_unit _nv_if_1142;
+    nova_unit _nv_if_1143;
     if ((n == ((nova_int)0LL))) {
         return nova_make_NovaRes_NovaTuple_Number_Nova_ParseFloatError_p_Err((nova_int)(intptr_t)nova_make_ParseFloatError_Empty());
     }
-    (void)(_nv_if_1142);
+    (void)(_nv_if_1143);
     nova_int i = ((nova_int)0LL);
-    nova_byte _nv_tmp_1143;
-    {
-        _nv_tmp_1143 = (nova_byte)((*((ptr) + (((nova_int)0LL)))));
-    }
-    nova_bool negative = (_nv_tmp_1143 == ((nova_char)45U));
     nova_byte _nv_tmp_1144;
     {
         _nv_tmp_1144 = (nova_byte)((*((ptr) + (((nova_int)0LL)))));
     }
-    nova_bool _nv_tmp_1146 = ((_nv_tmp_1144 == ((nova_char)45U)));
-    if (!_nv_tmp_1146) {
-        nova_byte _nv_tmp_1145;
+    nova_bool negative = (_nv_tmp_1144 == ((nova_char)45U));
+    nova_byte _nv_tmp_1145;
+    {
+        _nv_tmp_1145 = (nova_byte)((*((ptr) + (((nova_int)0LL)))));
+    }
+    nova_bool _nv_tmp_1147 = ((_nv_tmp_1145 == ((nova_char)45U)));
+    if (!_nv_tmp_1147) {
+        nova_byte _nv_tmp_1146;
         {
-            _nv_tmp_1145 = (nova_byte)((*((ptr) + (((nova_int)0LL)))));
+            _nv_tmp_1146 = (nova_byte)((*((ptr) + (((nova_int)0LL)))));
         }
-        _nv_tmp_1146 = ((_nv_tmp_1145 == ((nova_char)43U)));
+        _nv_tmp_1147 = ((_nv_tmp_1146 == ((nova_char)43U)));
     }
-    nova_unit _nv_if_1147;
-    if (_nv_tmp_1146) {
+    nova_unit _nv_if_1148;
+    if (_nv_tmp_1147) {
         i = ((nova_int)1LL);
-        _nv_if_1147 = NOVA_UNIT;
+        _nv_if_1148 = NOVA_UNIT;
     }
-    (void)(_nv_if_1147);
+    (void)(_nv_if_1148);
     nova_int int_start = i;
     uint64_t mantissa = ((uint64_t)(((nova_int)0LL)));
     nova_int n_digits = ((nova_int)0LL);
-    nova_unit _nv_while_1148;
+    nova_unit _nv_while_1149;
     while (1) {
         if (!((i < n))) break;
         nova_preempt_check();
-        nova_byte _nv_tmp_1149;
+        nova_byte _nv_tmp_1150;
         {
-            _nv_tmp_1149 = (nova_byte)((*((ptr) + (i))));
+            _nv_tmp_1150 = (nova_byte)((*((ptr) + (i))));
         }
-        nova_int c = ((nova_int)(_nv_tmp_1149));
-        nova_unit _nv_if_1150;
+        nova_int c = ((nova_int)(_nv_tmp_1150));
+        nova_unit _nv_if_1151;
         if (((c >= ((nova_char)48U)) && (c <= ((nova_char)57U)))) {
             mantissa = Nova_uint64_t_method_wrapping_add(Nova_uint64_t_method_wrapping_mul(mantissa, ((nova_int)10LL)), ((uint64_t)(nova_int_checked_sub(c, ((nova_int)48LL)))));
-            nova_int* _nv_ca_1151 = &(i);
-            *_nv_ca_1151 = nova_int_checked_add(*_nv_ca_1151, ((nova_int)1LL));
-            nova_int* _nv_ca_1152 = &(n_digits);
+            nova_int* _nv_ca_1152 = &(i);
             *_nv_ca_1152 = nova_int_checked_add(*_nv_ca_1152, ((nova_int)1LL));
-            _nv_if_1150 = NOVA_UNIT;
+            nova_int* _nv_ca_1153 = &(n_digits);
+            *_nv_ca_1153 = nova_int_checked_add(*_nv_ca_1153, ((nova_int)1LL));
+            _nv_if_1151 = NOVA_UNIT;
         } else {
             break;
         }
-        (void)(_nv_if_1150);
+        (void)(_nv_if_1151);
     }
-    _nv_while_1148 = NOVA_UNIT;
-    (void)(_nv_while_1148);
+    _nv_while_1149 = NOVA_UNIT;
+    (void)(_nv_while_1149);
     nova_int int_end = i;
     nova_int frac_start = i;
     nova_int frac_end = i;
     nova_int exponent = ((nova_int)0LL);
-    nova_bool _nv_tmp_1154 = ((i < n));
-    if (_nv_tmp_1154) {
-        nova_byte _nv_tmp_1153;
+    nova_bool _nv_tmp_1155 = ((i < n));
+    if (_nv_tmp_1155) {
+        nova_byte _nv_tmp_1154;
         {
-            _nv_tmp_1153 = (nova_byte)((*((ptr) + (i))));
+            _nv_tmp_1154 = (nova_byte)((*((ptr) + (i))));
         }
-        _nv_tmp_1154 = ((_nv_tmp_1153 == ((nova_char)46U)));
+        _nv_tmp_1155 = ((_nv_tmp_1154 == ((nova_char)46U)));
     }
-    nova_unit _nv_if_1155;
-    if (_nv_tmp_1154) {
-        nova_int* _nv_ca_1156 = &(i);
-        *_nv_ca_1156 = nova_int_checked_add(*_nv_ca_1156, ((nova_int)1LL));
+    nova_unit _nv_if_1156;
+    if (_nv_tmp_1155) {
+        nova_int* _nv_ca_1157 = &(i);
+        *_nv_ca_1157 = nova_int_checked_add(*_nv_ca_1157, ((nova_int)1LL));
         frac_start = i;
-        nova_unit _nv_while_1157;
+        nova_unit _nv_while_1158;
         while (1) {
             if (!((i < n))) break;
             nova_preempt_check();
-            nova_byte _nv_tmp_1158;
+            nova_byte _nv_tmp_1159;
             {
-                _nv_tmp_1158 = (nova_byte)((*((ptr) + (i))));
+                _nv_tmp_1159 = (nova_byte)((*((ptr) + (i))));
             }
-            nova_int c = ((nova_int)(_nv_tmp_1158));
-            nova_unit _nv_if_1159;
+            nova_int c = ((nova_int)(_nv_tmp_1159));
+            nova_unit _nv_if_1160;
             if (((c >= ((nova_char)48U)) && (c <= ((nova_char)57U)))) {
                 mantissa = Nova_uint64_t_method_wrapping_add(Nova_uint64_t_method_wrapping_mul(mantissa, ((nova_int)10LL)), ((uint64_t)(nova_int_checked_sub(c, ((nova_int)48LL)))));
-                nova_int* _nv_ca_1160 = &(i);
-                *_nv_ca_1160 = nova_int_checked_add(*_nv_ca_1160, ((nova_int)1LL));
-                nova_int* _nv_ca_1161 = &(n_digits);
+                nova_int* _nv_ca_1161 = &(i);
                 *_nv_ca_1161 = nova_int_checked_add(*_nv_ca_1161, ((nova_int)1LL));
-                _nv_if_1159 = NOVA_UNIT;
+                nova_int* _nv_ca_1162 = &(n_digits);
+                *_nv_ca_1162 = nova_int_checked_add(*_nv_ca_1162, ((nova_int)1LL));
+                _nv_if_1160 = NOVA_UNIT;
             } else {
                 break;
             }
-            (void)(_nv_if_1159);
+            (void)(_nv_if_1160);
         }
-        _nv_while_1157 = NOVA_UNIT;
-        (void)(_nv_while_1157);
+        _nv_while_1158 = NOVA_UNIT;
+        (void)(_nv_while_1158);
         frac_end = i;
         exponent = nova_int_checked_neg(nova_int_checked_sub(frac_end, frac_start));
-        _nv_if_1155 = NOVA_UNIT;
+        _nv_if_1156 = NOVA_UNIT;
     }
-    (void)(_nv_if_1155);
-    nova_unit _nv_if_1162;
+    (void)(_nv_if_1156);
+    nova_unit _nv_if_1163;
     if ((n_digits == ((nova_int)0LL))) {
-        Nova_ParseFloatError* _nv_tmp_1163 = nova_make_ParseFloatError_Malformed(i);
-        return nova_make_NovaRes_NovaTuple_Number_Nova_ParseFloatError_p_Err(_nv_tmp_1163);
+        Nova_ParseFloatError* _nv_tmp_1164 = nova_make_ParseFloatError_Malformed(i);
+        return nova_make_NovaRes_NovaTuple_Number_Nova_ParseFloatError_p_Err(_nv_tmp_1164);
     }
-    (void)(_nv_if_1162);
+    (void)(_nv_if_1163);
     nova_int exp_number = ((nova_int)0LL);
-    nova_bool _nv_tmp_1167 = ((i < n));
-    if (_nv_tmp_1167) {
-        nova_byte _nv_tmp_1164;
+    nova_bool _nv_tmp_1168 = ((i < n));
+    if (_nv_tmp_1168) {
+        nova_byte _nv_tmp_1165;
         {
-            _nv_tmp_1164 = (nova_byte)((*((ptr) + (i))));
+            _nv_tmp_1165 = (nova_byte)((*((ptr) + (i))));
         }
-        nova_bool _nv_tmp_1166 = ((_nv_tmp_1164 == ((nova_char)101U)));
-        if (!_nv_tmp_1166) {
-            nova_byte _nv_tmp_1165;
+        nova_bool _nv_tmp_1167 = ((_nv_tmp_1165 == ((nova_char)101U)));
+        if (!_nv_tmp_1167) {
+            nova_byte _nv_tmp_1166;
             {
-                _nv_tmp_1165 = (nova_byte)((*((ptr) + (i))));
+                _nv_tmp_1166 = (nova_byte)((*((ptr) + (i))));
             }
-            _nv_tmp_1166 = ((_nv_tmp_1165 == ((nova_char)69U)));
+            _nv_tmp_1167 = ((_nv_tmp_1166 == ((nova_char)69U)));
         }
-        _nv_tmp_1167 = (_nv_tmp_1166);
+        _nv_tmp_1168 = (_nv_tmp_1167);
     }
-    nova_unit _nv_if_1168;
-    if (_nv_tmp_1167) {
-        nova_int* _nv_ca_1169 = &(i);
-        *_nv_ca_1169 = nova_int_checked_add(*_nv_ca_1169, ((nova_int)1LL));
+    nova_unit _nv_if_1169;
+    if (_nv_tmp_1168) {
+        nova_int* _nv_ca_1170 = &(i);
+        *_nv_ca_1170 = nova_int_checked_add(*_nv_ca_1170, ((nova_int)1LL));
         nova_bool exp_negative = false;
-        nova_bool _nv_tmp_1173 = ((i < n));
-        if (_nv_tmp_1173) {
-            nova_byte _nv_tmp_1170;
+        nova_bool _nv_tmp_1174 = ((i < n));
+        if (_nv_tmp_1174) {
+            nova_byte _nv_tmp_1171;
             {
-                _nv_tmp_1170 = (nova_byte)((*((ptr) + (i))));
+                _nv_tmp_1171 = (nova_byte)((*((ptr) + (i))));
             }
-            nova_bool _nv_tmp_1172 = ((_nv_tmp_1170 == ((nova_char)45U)));
-            if (!_nv_tmp_1172) {
-                nova_byte _nv_tmp_1171;
+            nova_bool _nv_tmp_1173 = ((_nv_tmp_1171 == ((nova_char)45U)));
+            if (!_nv_tmp_1173) {
+                nova_byte _nv_tmp_1172;
                 {
-                    _nv_tmp_1171 = (nova_byte)((*((ptr) + (i))));
+                    _nv_tmp_1172 = (nova_byte)((*((ptr) + (i))));
                 }
-                _nv_tmp_1172 = ((_nv_tmp_1171 == ((nova_char)43U)));
+                _nv_tmp_1173 = ((_nv_tmp_1172 == ((nova_char)43U)));
             }
-            _nv_tmp_1173 = (_nv_tmp_1172);
+            _nv_tmp_1174 = (_nv_tmp_1173);
         }
-        nova_unit _nv_if_1174;
-        if (_nv_tmp_1173) {
-            nova_byte _nv_tmp_1175;
+        nova_unit _nv_if_1175;
+        if (_nv_tmp_1174) {
+            nova_byte _nv_tmp_1176;
             {
-                _nv_tmp_1175 = (nova_byte)((*((ptr) + (i))));
+                _nv_tmp_1176 = (nova_byte)((*((ptr) + (i))));
             }
-            exp_negative = (_nv_tmp_1175 == ((nova_char)45U));
-            nova_int* _nv_ca_1176 = &(i);
-            *_nv_ca_1176 = nova_int_checked_add(*_nv_ca_1176, ((nova_int)1LL));
-            _nv_if_1174 = NOVA_UNIT;
+            exp_negative = (_nv_tmp_1176 == ((nova_char)45U));
+            nova_int* _nv_ca_1177 = &(i);
+            *_nv_ca_1177 = nova_int_checked_add(*_nv_ca_1177, ((nova_int)1LL));
+            _nv_if_1175 = NOVA_UNIT;
         }
-        (void)(_nv_if_1174);
+        (void)(_nv_if_1175);
         nova_int exponent_digits = ((nova_int)0LL);
-        nova_unit _nv_while_1177;
+        nova_unit _nv_while_1178;
         while (1) {
             if (!((i < n))) break;
             nova_preempt_check();
-            nova_byte _nv_tmp_1178;
+            nova_byte _nv_tmp_1179;
             {
-                _nv_tmp_1178 = (nova_byte)((*((ptr) + (i))));
+                _nv_tmp_1179 = (nova_byte)((*((ptr) + (i))));
             }
-            nova_int c = ((nova_int)(_nv_tmp_1178));
-            nova_unit _nv_if_1179;
+            nova_int c = ((nova_int)(_nv_tmp_1179));
+            nova_unit _nv_if_1180;
             if (((c >= ((nova_char)48U)) && (c <= ((nova_char)57U)))) {
-                nova_unit _nv_if_1180;
+                nova_unit _nv_if_1181;
                 if ((exp_number < ((nova_int)65536LL))) {
                     exp_number = nova_int_checked_add(nova_int_checked_mul(((nova_int)10LL), exp_number), nova_int_checked_sub(c, ((nova_int)48LL)));
-                    _nv_if_1180 = NOVA_UNIT;
+                    _nv_if_1181 = NOVA_UNIT;
                 }
-                (void)(_nv_if_1180);
-                nova_int* _nv_ca_1181 = &(i);
-                *_nv_ca_1181 = nova_int_checked_add(*_nv_ca_1181, ((nova_int)1LL));
-                nova_int* _nv_ca_1182 = &(exponent_digits);
+                (void)(_nv_if_1181);
+                nova_int* _nv_ca_1182 = &(i);
                 *_nv_ca_1182 = nova_int_checked_add(*_nv_ca_1182, ((nova_int)1LL));
-                _nv_if_1179 = NOVA_UNIT;
+                nova_int* _nv_ca_1183 = &(exponent_digits);
+                *_nv_ca_1183 = nova_int_checked_add(*_nv_ca_1183, ((nova_int)1LL));
+                _nv_if_1180 = NOVA_UNIT;
             } else {
                 break;
             }
-            (void)(_nv_if_1179);
+            (void)(_nv_if_1180);
         }
-        _nv_while_1177 = NOVA_UNIT;
-        (void)(_nv_while_1177);
-        nova_unit _nv_if_1183;
+        _nv_while_1178 = NOVA_UNIT;
+        (void)(_nv_while_1178);
+        nova_unit _nv_if_1184;
         if ((exponent_digits == ((nova_int)0LL))) {
-            Nova_ParseFloatError* _nv_tmp_1184 = nova_make_ParseFloatError_Malformed(i);
-            return nova_make_NovaRes_NovaTuple_Number_Nova_ParseFloatError_p_Err(_nv_tmp_1184);
+            Nova_ParseFloatError* _nv_tmp_1185 = nova_make_ParseFloatError_Malformed(i);
+            return nova_make_NovaRes_NovaTuple_Number_Nova_ParseFloatError_p_Err(_nv_tmp_1185);
         }
-        (void)(_nv_if_1183);
-        nova_unit _nv_if_1185;
+        (void)(_nv_if_1184);
+        nova_unit _nv_if_1186;
         if (exp_negative) {
             exp_number = nova_int_checked_neg(exp_number);
-            _nv_if_1185 = NOVA_UNIT;
+            _nv_if_1186 = NOVA_UNIT;
         }
-        _nv_if_1168 = NOVA_UNIT; (void)(_nv_if_1185);
+        _nv_if_1169 = NOVA_UNIT; (void)(_nv_if_1186);
     }
-    (void)(_nv_if_1168);
-    nova_unit _nv_if_1186;
+    (void)(_nv_if_1169);
+    nova_unit _nv_if_1187;
     if ((i < n)) {
-        Nova_ParseFloatError* _nv_tmp_1187 = nova_make_ParseFloatError_Malformed(i);
-        return nova_make_NovaRes_NovaTuple_Number_Nova_ParseFloatError_p_Err(_nv_tmp_1187);
+        Nova_ParseFloatError* _nv_tmp_1188 = nova_make_ParseFloatError_Malformed(i);
+        return nova_make_NovaRes_NovaTuple_Number_Nova_ParseFloatError_p_Err(_nv_tmp_1188);
     }
-    (void)(_nv_if_1186);
-    nova_int* _nv_ca_1188 = &(exponent);
-    *_nv_ca_1188 = nova_int_checked_add(*_nv_ca_1188, exp_number);
-    nova_unit _nv_if_1189;
+    (void)(_nv_if_1187);
+    nova_int* _nv_ca_1189 = &(exponent);
+    *_nv_ca_1189 = nova_int_checked_add(*_nv_ca_1189, exp_number);
+    nova_unit _nv_if_1190;
     if ((n_digits <= ((nova_int)19LL))) {
         return nova_make_NovaRes_NovaTuple_Number_Nova_ParseFloatError_p_Ok(((NovaTuple_Number){mantissa, exponent, negative, false}));
     }
-    (void)(_nv_if_1189);
+    (void)(_nv_if_1190);
     nova_int significant = nova_int_checked_sub(n_digits, ((nova_int)19LL));
     nova_int p = int_start;
-    nova_unit _nv_while_1190;
+    nova_unit _nv_while_1191;
     while (1) {
-        nova_bool _nv_tmp_1194 = ((p < frac_end));
-        if (_nv_tmp_1194) {
-            nova_byte _nv_tmp_1191;
+        nova_bool _nv_tmp_1195 = ((p < frac_end));
+        if (_nv_tmp_1195) {
+            nova_byte _nv_tmp_1192;
             {
-                _nv_tmp_1191 = (nova_byte)((*((ptr) + (p))));
+                _nv_tmp_1192 = (nova_byte)((*((ptr) + (p))));
             }
-            nova_bool _nv_tmp_1193 = ((_nv_tmp_1191 == ((nova_char)46U)));
-            if (!_nv_tmp_1193) {
-                nova_byte _nv_tmp_1192;
+            nova_bool _nv_tmp_1194 = ((_nv_tmp_1192 == ((nova_char)46U)));
+            if (!_nv_tmp_1194) {
+                nova_byte _nv_tmp_1193;
                 {
-                    _nv_tmp_1192 = (nova_byte)((*((ptr) + (p))));
+                    _nv_tmp_1193 = (nova_byte)((*((ptr) + (p))));
                 }
-                _nv_tmp_1193 = ((_nv_tmp_1192 == ((nova_char)48U)));
+                _nv_tmp_1194 = ((_nv_tmp_1193 == ((nova_char)48U)));
             }
-            _nv_tmp_1194 = (_nv_tmp_1193);
+            _nv_tmp_1195 = (_nv_tmp_1194);
         }
-        if (!(_nv_tmp_1194)) break;
+        if (!(_nv_tmp_1195)) break;
         nova_preempt_check();
-        nova_byte _nv_tmp_1195;
+        nova_byte _nv_tmp_1196;
         {
-            _nv_tmp_1195 = (nova_byte)((*((ptr) + (p))));
+            _nv_tmp_1196 = (nova_byte)((*((ptr) + (p))));
         }
-        nova_unit _nv_if_1196;
-        if ((_nv_tmp_1195 == ((nova_char)48U))) {
-            nova_int* _nv_ca_1197 = &(significant);
-            *_nv_ca_1197 = nova_int_checked_sub(*_nv_ca_1197, ((nova_int)1LL));
-            _nv_if_1196 = NOVA_UNIT;
+        nova_unit _nv_if_1197;
+        if ((_nv_tmp_1196 == ((nova_char)48U))) {
+            nova_int* _nv_ca_1198 = &(significant);
+            *_nv_ca_1198 = nova_int_checked_sub(*_nv_ca_1198, ((nova_int)1LL));
+            _nv_if_1197 = NOVA_UNIT;
         }
-        (void)(_nv_if_1196);
-        nova_int* _nv_ca_1198 = &(p);
-        *_nv_ca_1198 = nova_int_checked_add(*_nv_ca_1198, ((nova_int)1LL));
+        (void)(_nv_if_1197);
+        nova_int* _nv_ca_1199 = &(p);
+        *_nv_ca_1199 = nova_int_checked_add(*_nv_ca_1199, ((nova_int)1LL));
     }
-    _nv_while_1190 = NOVA_UNIT;
-    (void)(_nv_while_1190);
-    nova_unit _nv_if_1199;
+    _nv_while_1191 = NOVA_UNIT;
+    (void)(_nv_while_1191);
+    nova_unit _nv_if_1200;
     if ((significant <= ((nova_int)0LL))) {
         return nova_make_NovaRes_NovaTuple_Number_Nova_ParseFloatError_p_Ok(((NovaTuple_Number){mantissa, exponent, negative, false}));
     }
-    (void)(_nv_if_1199);
+    (void)(_nv_if_1200);
     mantissa = ((nova_int)0LL);
     nova_int j = int_start;
-    nova_unit _nv_while_1200;
+    nova_unit _nv_while_1201;
     while (1) {
         if (!(((j < int_end) && (mantissa < Nova_const_runtime_float_parse_MIN_19DIGIT_INT)))) break;
         nova_preempt_check();
-        uint64_t _nv_tmp_1202 = nova_u64_checked_mul(mantissa, ((nova_int)10LL));
-        nova_byte _nv_tmp_1201;
+        uint64_t _nv_tmp_1203 = nova_u64_checked_mul(mantissa, ((nova_int)10LL));
+        nova_byte _nv_tmp_1202;
         {
-            _nv_tmp_1201 = (nova_byte)((*((ptr) + (j))));
+            _nv_tmp_1202 = (nova_byte)((*((ptr) + (j))));
         }
-        mantissa = nova_u64_checked_add(_nv_tmp_1202, ((uint64_t)(nova_int_checked_sub(((nova_int)(_nv_tmp_1201)), ((nova_int)48LL)))));
-        nova_int* _nv_ca_1203 = &(j);
-        *_nv_ca_1203 = nova_int_checked_add(*_nv_ca_1203, ((nova_int)1LL));
+        mantissa = nova_u64_checked_add(_nv_tmp_1203, ((uint64_t)(nova_int_checked_sub(((nova_int)(_nv_tmp_1202)), ((nova_int)48LL)))));
+        nova_int* _nv_ca_1204 = &(j);
+        *_nv_ca_1204 = nova_int_checked_add(*_nv_ca_1204, ((nova_int)1LL));
     }
-    _nv_while_1200 = NOVA_UNIT;
-    (void)(_nv_while_1200);
+    _nv_while_1201 = NOVA_UNIT;
+    (void)(_nv_while_1201);
     nova_int exp_read = ((nova_int)0LL);
-    nova_unit _nv_if_1204;
+    nova_unit _nv_if_1205;
     if ((mantissa >= Nova_const_runtime_float_parse_MIN_19DIGIT_INT)) {
         exp_read = nova_int_checked_sub(int_end, j);
-        _nv_if_1204 = NOVA_UNIT;
+        _nv_if_1205 = NOVA_UNIT;
     } else {
         nova_int k = frac_start;
-        nova_unit _nv_while_1205;
+        nova_unit _nv_while_1206;
         while (1) {
             if (!(((k < frac_end) && (mantissa < Nova_const_runtime_float_parse_MIN_19DIGIT_INT)))) break;
             nova_preempt_check();
-            uint64_t _nv_tmp_1207 = nova_u64_checked_mul(mantissa, ((nova_int)10LL));
-            nova_byte _nv_tmp_1206;
+            uint64_t _nv_tmp_1208 = nova_u64_checked_mul(mantissa, ((nova_int)10LL));
+            nova_byte _nv_tmp_1207;
             {
-                _nv_tmp_1206 = (nova_byte)((*((ptr) + (k))));
+                _nv_tmp_1207 = (nova_byte)((*((ptr) + (k))));
             }
-            mantissa = nova_u64_checked_add(_nv_tmp_1207, ((uint64_t)(nova_int_checked_sub(((nova_int)(_nv_tmp_1206)), ((nova_int)48LL)))));
-            nova_int* _nv_ca_1208 = &(k);
-            *_nv_ca_1208 = nova_int_checked_add(*_nv_ca_1208, ((nova_int)1LL));
+            mantissa = nova_u64_checked_add(_nv_tmp_1208, ((uint64_t)(nova_int_checked_sub(((nova_int)(_nv_tmp_1207)), ((nova_int)48LL)))));
+            nova_int* _nv_ca_1209 = &(k);
+            *_nv_ca_1209 = nova_int_checked_add(*_nv_ca_1209, ((nova_int)1LL));
         }
-        _nv_while_1205 = NOVA_UNIT;
-        (void)(_nv_while_1205);
+        _nv_while_1206 = NOVA_UNIT;
+        (void)(_nv_while_1206);
         exp_read = nova_int_checked_neg(nova_int_checked_sub(k, frac_start));
-        _nv_if_1204 = NOVA_UNIT;
+        _nv_if_1205 = NOVA_UNIT;
     }
-    (void)(_nv_if_1204);
-    NovaRes_NovaTuple_Number_Nova_ParseFloatError_p* _nv_tmp_1209 = nova_make_NovaRes_NovaTuple_Number_Nova_ParseFloatError_p_Ok(((NovaTuple_Number){mantissa, nova_int_checked_add(exp_read, exp_number), negative, true}));
-    return _nv_tmp_1209;
+    (void)(_nv_if_1205);
+    NovaRes_NovaTuple_Number_Nova_ParseFloatError_p* _nv_tmp_1210 = nova_make_NovaRes_NovaTuple_Number_Nova_ParseFloatError_p_Ok(((NovaTuple_Number){mantissa, nova_int_checked_add(exp_read, exp_number), negative, true}));
+    return _nv_tmp_1210;
 }
 
 static NovaRes_nova_f64_Nova_ParseFloatError_p* Nova_str_method_to_f64(nova_str nova_self) {
     nova_preempt_check();
-    NovaRes_NovaTuple_Number_Nova_ParseFloatError_p* _nv_tmp_1210 = nova_fn_7runtime11float_parse12parse_number(nova_self);
-    if (_nv_tmp_1210->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("door.nv", 199); return nova_make_NovaRes_nova_f64_Nova_ParseFloatError_p_Err(_nv_tmp_1210->payload.Err._0); }
-    NovaTuple_Number n = (_nv_tmp_1210->payload.Ok._0);
+    NovaRes_NovaTuple_Number_Nova_ParseFloatError_p* _nv_tmp_1211 = nova_fn_7runtime11float_parse12parse_number(nova_self);
+    if (_nv_tmp_1211->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("door.nv", 199); return nova_make_NovaRes_nova_f64_Nova_ParseFloatError_p_Err(_nv_tmp_1211->payload.Err._0); }
+    NovaTuple_Number n = (_nv_tmp_1211->payload.Ok._0);
     nova_f64 v = nova_fn_7runtime11float_parse14convert_number(n, nova_self);
-    nova_unit _nv_if_1211;
+    nova_unit _nv_if_1212;
     if ((v > ((nova_f64)1.7976931348623157e308))) {
         return nova_make_NovaRes_nova_f64_Nova_ParseFloatError_p_Err((nova_int)(intptr_t)nova_make_ParseFloatError_TooLarge());
     }
-    (void)(_nv_if_1211);
-    nova_unit _nv_if_1212;
+    (void)(_nv_if_1212);
+    nova_unit _nv_if_1213;
     if ((v < (-((nova_f64)1.7976931348623157e308)))) {
         return nova_make_NovaRes_nova_f64_Nova_ParseFloatError_p_Err((nova_int)(intptr_t)nova_make_ParseFloatError_TooSmall());
     }
-    (void)(_nv_if_1212);
-    NovaRes_nova_f64_Nova_ParseFloatError_p* _nv_tmp_1213 = nova_make_NovaRes_nova_f64_Nova_ParseFloatError_p_Ok(v);
-    return _nv_tmp_1213;
+    (void)(_nv_if_1213);
+    NovaRes_nova_f64_Nova_ParseFloatError_p* _nv_tmp_1214 = nova_make_NovaRes_nova_f64_Nova_ParseFloatError_p_Ok(v);
+    return _nv_tmp_1214;
 }
 
 static nova_int Nova_int_static_new(void) {
@@ -13421,19 +13422,19 @@ static nova_bool Nova_bool_static_new(void) {
 
 static nova_int Nova_char_method_compare(nova_char nova_self, nova_char other) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    nova_int _nv_if_1214;
+    nova_int _nv_if_1215;
     if ((nova_self < other)) {
-        _nv_if_1214 = (nova_int)(nova_int_checked_neg(((nova_int)1LL)));
+        _nv_if_1215 = (nova_int)(nova_int_checked_neg(((nova_int)1LL)));
     } else {
-        nova_int _nv_if_1215;
+        nova_int _nv_if_1216;
         if ((nova_self > other)) {
-            _nv_if_1215 = (nova_int)(((nova_int)1LL));
+            _nv_if_1216 = (nova_int)(((nova_int)1LL));
         } else {
-            _nv_if_1215 = (nova_int)(((nova_int)0LL));
+            _nv_if_1216 = (nova_int)(((nova_int)0LL));
         }
-        _nv_if_1214 = (nova_int)(_nv_if_1215);
+        _nv_if_1215 = (nova_int)(_nv_if_1216);
     }
-    return _nv_if_1214;
+    return _nv_if_1215;
 }
 
 static _NovaTuple_2_25__NovaFixArr_4_9_nova_byte_8_nova_int Nova_char_method_encode_utf8(nova_char nova_self) {
@@ -13443,206 +13444,206 @@ static _NovaTuple_2_25__NovaFixArr_4_9_nova_byte_8_nova_int Nova_char_method_enc
 
 static nova_int Nova_int_method_compare(nova_int nova_self, nova_int other) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    nova_int _nv_if_1216;
+    nova_int _nv_if_1217;
     if ((nova_self < other)) {
-        _nv_if_1216 = (nova_int)(nova_int_checked_neg(((nova_int)1LL)));
+        _nv_if_1217 = (nova_int)(nova_int_checked_neg(((nova_int)1LL)));
     } else {
-        nova_int _nv_if_1217;
+        nova_int _nv_if_1218;
         if ((nova_self > other)) {
-            _nv_if_1217 = (nova_int)(((nova_int)1LL));
+            _nv_if_1218 = (nova_int)(((nova_int)1LL));
         } else {
-            _nv_if_1217 = (nova_int)(((nova_int)0LL));
+            _nv_if_1218 = (nova_int)(((nova_int)0LL));
         }
-        _nv_if_1216 = (nova_int)(_nv_if_1217);
+        _nv_if_1217 = (nova_int)(_nv_if_1218);
     }
-    return _nv_if_1216;
+    return _nv_if_1217;
 }
 
 static nova_int Nova_u8_method_compare(nova_byte nova_self, nova_byte other) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    nova_int _nv_if_1218;
+    nova_int _nv_if_1219;
     if ((nova_self < other)) {
-        _nv_if_1218 = (nova_int)(nova_int_checked_neg(((nova_int)1LL)));
+        _nv_if_1219 = (nova_int)(nova_int_checked_neg(((nova_int)1LL)));
     } else {
-        nova_int _nv_if_1219;
+        nova_int _nv_if_1220;
         if ((nova_self > other)) {
-            _nv_if_1219 = (nova_int)(((nova_int)1LL));
+            _nv_if_1220 = (nova_int)(((nova_int)1LL));
         } else {
-            _nv_if_1219 = (nova_int)(((nova_int)0LL));
+            _nv_if_1220 = (nova_int)(((nova_int)0LL));
         }
-        _nv_if_1218 = (nova_int)(_nv_if_1219);
+        _nv_if_1219 = (nova_int)(_nv_if_1220);
     }
-    return _nv_if_1218;
+    return _nv_if_1219;
 }
 
 static nova_int Nova_u16_method_compare(uint16_t nova_self, uint16_t other) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    nova_int _nv_if_1220;
+    nova_int _nv_if_1221;
     if ((nova_self < other)) {
-        _nv_if_1220 = (nova_int)(nova_int_checked_neg(((nova_int)1LL)));
+        _nv_if_1221 = (nova_int)(nova_int_checked_neg(((nova_int)1LL)));
     } else {
-        nova_int _nv_if_1221;
+        nova_int _nv_if_1222;
         if ((nova_self > other)) {
-            _nv_if_1221 = (nova_int)(((nova_int)1LL));
+            _nv_if_1222 = (nova_int)(((nova_int)1LL));
         } else {
-            _nv_if_1221 = (nova_int)(((nova_int)0LL));
+            _nv_if_1222 = (nova_int)(((nova_int)0LL));
         }
-        _nv_if_1220 = (nova_int)(_nv_if_1221);
+        _nv_if_1221 = (nova_int)(_nv_if_1222);
     }
-    return _nv_if_1220;
+    return _nv_if_1221;
 }
 
 static nova_int Nova_u32_method_compare(uint32_t nova_self, uint32_t other) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    nova_int _nv_if_1222;
+    nova_int _nv_if_1223;
     if ((nova_self < other)) {
-        _nv_if_1222 = (nova_int)(nova_int_checked_neg(((nova_int)1LL)));
+        _nv_if_1223 = (nova_int)(nova_int_checked_neg(((nova_int)1LL)));
     } else {
-        nova_int _nv_if_1223;
+        nova_int _nv_if_1224;
         if ((nova_self > other)) {
-            _nv_if_1223 = (nova_int)(((nova_int)1LL));
+            _nv_if_1224 = (nova_int)(((nova_int)1LL));
         } else {
-            _nv_if_1223 = (nova_int)(((nova_int)0LL));
+            _nv_if_1224 = (nova_int)(((nova_int)0LL));
         }
-        _nv_if_1222 = (nova_int)(_nv_if_1223);
+        _nv_if_1223 = (nova_int)(_nv_if_1224);
     }
-    return _nv_if_1222;
+    return _nv_if_1223;
 }
 
 static nova_int Nova_u64_method_compare(uint64_t nova_self, uint64_t other) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    nova_int _nv_if_1224;
+    nova_int _nv_if_1225;
     if ((nova_self < other)) {
-        _nv_if_1224 = (nova_int)(nova_int_checked_neg(((nova_int)1LL)));
+        _nv_if_1225 = (nova_int)(nova_int_checked_neg(((nova_int)1LL)));
     } else {
-        nova_int _nv_if_1225;
+        nova_int _nv_if_1226;
         if ((nova_self > other)) {
-            _nv_if_1225 = (nova_int)(((nova_int)1LL));
+            _nv_if_1226 = (nova_int)(((nova_int)1LL));
         } else {
-            _nv_if_1225 = (nova_int)(((nova_int)0LL));
+            _nv_if_1226 = (nova_int)(((nova_int)0LL));
         }
-        _nv_if_1224 = (nova_int)(_nv_if_1225);
+        _nv_if_1225 = (nova_int)(_nv_if_1226);
     }
-    return _nv_if_1224;
+    return _nv_if_1225;
 }
 
 static nova_int Nova_uint_method_compare(nova_uint nova_self, nova_uint other) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    nova_int _nv_if_1226;
+    nova_int _nv_if_1227;
     if ((nova_self < other)) {
-        _nv_if_1226 = (nova_int)(nova_int_checked_neg(((nova_int)1LL)));
+        _nv_if_1227 = (nova_int)(nova_int_checked_neg(((nova_int)1LL)));
     } else {
-        nova_int _nv_if_1227;
+        nova_int _nv_if_1228;
         if ((nova_self > other)) {
-            _nv_if_1227 = (nova_int)(((nova_int)1LL));
+            _nv_if_1228 = (nova_int)(((nova_int)1LL));
         } else {
-            _nv_if_1227 = (nova_int)(((nova_int)0LL));
+            _nv_if_1228 = (nova_int)(((nova_int)0LL));
         }
-        _nv_if_1226 = (nova_int)(_nv_if_1227);
+        _nv_if_1227 = (nova_int)(_nv_if_1228);
     }
-    return _nv_if_1226;
+    return _nv_if_1227;
 }
 
 static nova_int Nova_i8_method_compare(int8_t nova_self, int8_t other) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    nova_int _nv_if_1228;
+    nova_int _nv_if_1229;
     if ((nova_self < other)) {
-        _nv_if_1228 = (nova_int)(nova_int_checked_neg(((nova_int)1LL)));
+        _nv_if_1229 = (nova_int)(nova_int_checked_neg(((nova_int)1LL)));
     } else {
-        nova_int _nv_if_1229;
+        nova_int _nv_if_1230;
         if ((nova_self > other)) {
-            _nv_if_1229 = (nova_int)(((nova_int)1LL));
+            _nv_if_1230 = (nova_int)(((nova_int)1LL));
         } else {
-            _nv_if_1229 = (nova_int)(((nova_int)0LL));
+            _nv_if_1230 = (nova_int)(((nova_int)0LL));
         }
-        _nv_if_1228 = (nova_int)(_nv_if_1229);
+        _nv_if_1229 = (nova_int)(_nv_if_1230);
     }
-    return _nv_if_1228;
+    return _nv_if_1229;
 }
 
 static nova_int Nova_i16_method_compare(int16_t nova_self, int16_t other) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    nova_int _nv_if_1230;
+    nova_int _nv_if_1231;
     if ((nova_self < other)) {
-        _nv_if_1230 = (nova_int)(nova_int_checked_neg(((nova_int)1LL)));
+        _nv_if_1231 = (nova_int)(nova_int_checked_neg(((nova_int)1LL)));
     } else {
-        nova_int _nv_if_1231;
+        nova_int _nv_if_1232;
         if ((nova_self > other)) {
-            _nv_if_1231 = (nova_int)(((nova_int)1LL));
+            _nv_if_1232 = (nova_int)(((nova_int)1LL));
         } else {
-            _nv_if_1231 = (nova_int)(((nova_int)0LL));
+            _nv_if_1232 = (nova_int)(((nova_int)0LL));
         }
-        _nv_if_1230 = (nova_int)(_nv_if_1231);
+        _nv_if_1231 = (nova_int)(_nv_if_1232);
     }
-    return _nv_if_1230;
+    return _nv_if_1231;
 }
 
 static nova_int Nova_i32_method_compare(int32_t nova_self, int32_t other) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    nova_int _nv_if_1232;
+    nova_int _nv_if_1233;
     if ((nova_self < other)) {
-        _nv_if_1232 = (nova_int)(nova_int_checked_neg(((nova_int)1LL)));
+        _nv_if_1233 = (nova_int)(nova_int_checked_neg(((nova_int)1LL)));
     } else {
-        nova_int _nv_if_1233;
+        nova_int _nv_if_1234;
         if ((nova_self > other)) {
-            _nv_if_1233 = (nova_int)(((nova_int)1LL));
+            _nv_if_1234 = (nova_int)(((nova_int)1LL));
         } else {
-            _nv_if_1233 = (nova_int)(((nova_int)0LL));
+            _nv_if_1234 = (nova_int)(((nova_int)0LL));
         }
-        _nv_if_1232 = (nova_int)(_nv_if_1233);
+        _nv_if_1233 = (nova_int)(_nv_if_1234);
     }
-    return _nv_if_1232;
+    return _nv_if_1233;
 }
 
 static nova_int Nova_i64_method_compare(int64_t nova_self, int64_t other) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    nova_int _nv_if_1234;
+    nova_int _nv_if_1235;
     if ((nova_self < other)) {
-        _nv_if_1234 = (nova_int)(nova_int_checked_neg(((nova_int)1LL)));
+        _nv_if_1235 = (nova_int)(nova_int_checked_neg(((nova_int)1LL)));
     } else {
-        nova_int _nv_if_1235;
+        nova_int _nv_if_1236;
         if ((nova_self > other)) {
-            _nv_if_1235 = (nova_int)(((nova_int)1LL));
+            _nv_if_1236 = (nova_int)(((nova_int)1LL));
         } else {
-            _nv_if_1235 = (nova_int)(((nova_int)0LL));
+            _nv_if_1236 = (nova_int)(((nova_int)0LL));
         }
-        _nv_if_1234 = (nova_int)(_nv_if_1235);
+        _nv_if_1235 = (nova_int)(_nv_if_1236);
     }
-    return _nv_if_1234;
+    return _nv_if_1235;
 }
 
 static nova_int Nova_f32_method_compare(nova_f32 nova_self, nova_f32 other) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    nova_int _nv_if_1236;
+    nova_int _nv_if_1237;
     if ((nova_self < other)) {
-        _nv_if_1236 = (nova_int)(nova_int_checked_neg(((nova_int)1LL)));
+        _nv_if_1237 = (nova_int)(nova_int_checked_neg(((nova_int)1LL)));
     } else {
-        nova_int _nv_if_1237;
+        nova_int _nv_if_1238;
         if ((nova_self > other)) {
-            _nv_if_1237 = (nova_int)(((nova_int)1LL));
+            _nv_if_1238 = (nova_int)(((nova_int)1LL));
         } else {
-            _nv_if_1237 = (nova_int)(((nova_int)0LL));
+            _nv_if_1238 = (nova_int)(((nova_int)0LL));
         }
-        _nv_if_1236 = (nova_int)(_nv_if_1237);
+        _nv_if_1237 = (nova_int)(_nv_if_1238);
     }
-    return _nv_if_1236;
+    return _nv_if_1237;
 }
 
 static nova_int Nova_f64_method_compare(nova_f64 nova_self, nova_f64 other) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    nova_int _nv_if_1238;
+    nova_int _nv_if_1239;
     if ((nova_self < other)) {
-        _nv_if_1238 = (nova_int)(nova_int_checked_neg(((nova_int)1LL)));
+        _nv_if_1239 = (nova_int)(nova_int_checked_neg(((nova_int)1LL)));
     } else {
-        nova_int _nv_if_1239;
+        nova_int _nv_if_1240;
         if ((nova_self > other)) {
-            _nv_if_1239 = (nova_int)(((nova_int)1LL));
+            _nv_if_1240 = (nova_int)(((nova_int)1LL));
         } else {
-            _nv_if_1239 = (nova_int)(((nova_int)0LL));
+            _nv_if_1240 = (nova_int)(((nova_int)0LL));
         }
-        _nv_if_1238 = (nova_int)(_nv_if_1239);
+        _nv_if_1239 = (nova_int)(_nv_if_1240);
     }
-    return _nv_if_1238;
+    return _nv_if_1239;
 }
 
 static nova_int Nova_bool_method_compare(nova_bool nova_self, nova_bool other) {
@@ -13652,19 +13653,8 @@ static nova_int Nova_bool_method_compare(nova_bool nova_self, nova_bool other) {
 
 static nova_int Nova_int_method_min(nova_int nova_self, nova_int other) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    nova_int _nv_if_1240;
-    if ((nova_self < other)) {
-        _nv_if_1240 = (nova_int)(nova_self);
-    } else {
-        _nv_if_1240 = (nova_int)(other);
-    }
-    return _nv_if_1240;
-}
-
-static nova_int Nova_int_method_max(nova_int nova_self, nova_int other) {
-    /* preempt-check elided: provably-leaf (Plan 143.2) */
     nova_int _nv_if_1241;
-    if ((nova_self > other)) {
+    if ((nova_self < other)) {
         _nv_if_1241 = (nova_int)(nova_self);
     } else {
         _nv_if_1241 = (nova_int)(other);
@@ -13672,21 +13662,21 @@ static nova_int Nova_int_method_max(nova_int nova_self, nova_int other) {
     return _nv_if_1241;
 }
 
-static nova_byte Nova_u8_method_min(nova_byte nova_self, nova_byte other) {
+static nova_int Nova_int_method_max(nova_int nova_self, nova_int other) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    nova_byte _nv_if_1242;
-    if ((nova_self < other)) {
-        _nv_if_1242 = (nova_byte)(nova_self);
+    nova_int _nv_if_1242;
+    if ((nova_self > other)) {
+        _nv_if_1242 = (nova_int)(nova_self);
     } else {
-        _nv_if_1242 = (nova_byte)(other);
+        _nv_if_1242 = (nova_int)(other);
     }
     return _nv_if_1242;
 }
 
-static nova_byte Nova_u8_method_max(nova_byte nova_self, nova_byte other) {
+static nova_byte Nova_u8_method_min(nova_byte nova_self, nova_byte other) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
     nova_byte _nv_if_1243;
-    if ((nova_self > other)) {
+    if ((nova_self < other)) {
         _nv_if_1243 = (nova_byte)(nova_self);
     } else {
         _nv_if_1243 = (nova_byte)(other);
@@ -13694,21 +13684,21 @@ static nova_byte Nova_u8_method_max(nova_byte nova_self, nova_byte other) {
     return _nv_if_1243;
 }
 
-static uint16_t Nova_u16_method_min(uint16_t nova_self, uint16_t other) {
+static nova_byte Nova_u8_method_max(nova_byte nova_self, nova_byte other) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    uint16_t _nv_if_1244;
-    if ((nova_self < other)) {
-        _nv_if_1244 = (uint16_t)(nova_self);
+    nova_byte _nv_if_1244;
+    if ((nova_self > other)) {
+        _nv_if_1244 = (nova_byte)(nova_self);
     } else {
-        _nv_if_1244 = (uint16_t)(other);
+        _nv_if_1244 = (nova_byte)(other);
     }
     return _nv_if_1244;
 }
 
-static uint16_t Nova_u16_method_max(uint16_t nova_self, uint16_t other) {
+static uint16_t Nova_u16_method_min(uint16_t nova_self, uint16_t other) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
     uint16_t _nv_if_1245;
-    if ((nova_self > other)) {
+    if ((nova_self < other)) {
         _nv_if_1245 = (uint16_t)(nova_self);
     } else {
         _nv_if_1245 = (uint16_t)(other);
@@ -13716,21 +13706,21 @@ static uint16_t Nova_u16_method_max(uint16_t nova_self, uint16_t other) {
     return _nv_if_1245;
 }
 
-static uint32_t Nova_u32_method_min(uint32_t nova_self, uint32_t other) {
+static uint16_t Nova_u16_method_max(uint16_t nova_self, uint16_t other) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    uint32_t _nv_if_1246;
-    if ((nova_self < other)) {
-        _nv_if_1246 = (uint32_t)(nova_self);
+    uint16_t _nv_if_1246;
+    if ((nova_self > other)) {
+        _nv_if_1246 = (uint16_t)(nova_self);
     } else {
-        _nv_if_1246 = (uint32_t)(other);
+        _nv_if_1246 = (uint16_t)(other);
     }
     return _nv_if_1246;
 }
 
-static uint32_t Nova_u32_method_max(uint32_t nova_self, uint32_t other) {
+static uint32_t Nova_u32_method_min(uint32_t nova_self, uint32_t other) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
     uint32_t _nv_if_1247;
-    if ((nova_self > other)) {
+    if ((nova_self < other)) {
         _nv_if_1247 = (uint32_t)(nova_self);
     } else {
         _nv_if_1247 = (uint32_t)(other);
@@ -13738,21 +13728,21 @@ static uint32_t Nova_u32_method_max(uint32_t nova_self, uint32_t other) {
     return _nv_if_1247;
 }
 
-static uint64_t Nova_u64_method_min(uint64_t nova_self, uint64_t other) {
+static uint32_t Nova_u32_method_max(uint32_t nova_self, uint32_t other) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    uint64_t _nv_if_1248;
-    if ((nova_self < other)) {
-        _nv_if_1248 = (uint64_t)(nova_self);
+    uint32_t _nv_if_1248;
+    if ((nova_self > other)) {
+        _nv_if_1248 = (uint32_t)(nova_self);
     } else {
-        _nv_if_1248 = (uint64_t)(other);
+        _nv_if_1248 = (uint32_t)(other);
     }
     return _nv_if_1248;
 }
 
-static uint64_t Nova_u64_method_max(uint64_t nova_self, uint64_t other) {
+static uint64_t Nova_u64_method_min(uint64_t nova_self, uint64_t other) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
     uint64_t _nv_if_1249;
-    if ((nova_self > other)) {
+    if ((nova_self < other)) {
         _nv_if_1249 = (uint64_t)(nova_self);
     } else {
         _nv_if_1249 = (uint64_t)(other);
@@ -13760,21 +13750,21 @@ static uint64_t Nova_u64_method_max(uint64_t nova_self, uint64_t other) {
     return _nv_if_1249;
 }
 
-static nova_uint Nova_uint_method_min(nova_uint nova_self, nova_uint other) {
+static uint64_t Nova_u64_method_max(uint64_t nova_self, uint64_t other) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    nova_uint _nv_if_1250;
-    if ((nova_self < other)) {
-        _nv_if_1250 = (nova_uint)(nova_self);
+    uint64_t _nv_if_1250;
+    if ((nova_self > other)) {
+        _nv_if_1250 = (uint64_t)(nova_self);
     } else {
-        _nv_if_1250 = (nova_uint)(other);
+        _nv_if_1250 = (uint64_t)(other);
     }
     return _nv_if_1250;
 }
 
-static nova_uint Nova_uint_method_max(nova_uint nova_self, nova_uint other) {
+static nova_uint Nova_uint_method_min(nova_uint nova_self, nova_uint other) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
     nova_uint _nv_if_1251;
-    if ((nova_self > other)) {
+    if ((nova_self < other)) {
         _nv_if_1251 = (nova_uint)(nova_self);
     } else {
         _nv_if_1251 = (nova_uint)(other);
@@ -13782,21 +13772,21 @@ static nova_uint Nova_uint_method_max(nova_uint nova_self, nova_uint other) {
     return _nv_if_1251;
 }
 
-static int8_t Nova_i8_method_min(int8_t nova_self, int8_t other) {
+static nova_uint Nova_uint_method_max(nova_uint nova_self, nova_uint other) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    int8_t _nv_if_1252;
-    if ((nova_self < other)) {
-        _nv_if_1252 = (int8_t)(nova_self);
+    nova_uint _nv_if_1252;
+    if ((nova_self > other)) {
+        _nv_if_1252 = (nova_uint)(nova_self);
     } else {
-        _nv_if_1252 = (int8_t)(other);
+        _nv_if_1252 = (nova_uint)(other);
     }
     return _nv_if_1252;
 }
 
-static int8_t Nova_i8_method_max(int8_t nova_self, int8_t other) {
+static int8_t Nova_i8_method_min(int8_t nova_self, int8_t other) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
     int8_t _nv_if_1253;
-    if ((nova_self > other)) {
+    if ((nova_self < other)) {
         _nv_if_1253 = (int8_t)(nova_self);
     } else {
         _nv_if_1253 = (int8_t)(other);
@@ -13804,21 +13794,21 @@ static int8_t Nova_i8_method_max(int8_t nova_self, int8_t other) {
     return _nv_if_1253;
 }
 
-static int16_t Nova_i16_method_min(int16_t nova_self, int16_t other) {
+static int8_t Nova_i8_method_max(int8_t nova_self, int8_t other) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    int16_t _nv_if_1254;
-    if ((nova_self < other)) {
-        _nv_if_1254 = (int16_t)(nova_self);
+    int8_t _nv_if_1254;
+    if ((nova_self > other)) {
+        _nv_if_1254 = (int8_t)(nova_self);
     } else {
-        _nv_if_1254 = (int16_t)(other);
+        _nv_if_1254 = (int8_t)(other);
     }
     return _nv_if_1254;
 }
 
-static int16_t Nova_i16_method_max(int16_t nova_self, int16_t other) {
+static int16_t Nova_i16_method_min(int16_t nova_self, int16_t other) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
     int16_t _nv_if_1255;
-    if ((nova_self > other)) {
+    if ((nova_self < other)) {
         _nv_if_1255 = (int16_t)(nova_self);
     } else {
         _nv_if_1255 = (int16_t)(other);
@@ -13826,21 +13816,21 @@ static int16_t Nova_i16_method_max(int16_t nova_self, int16_t other) {
     return _nv_if_1255;
 }
 
-static int32_t Nova_i32_method_min(int32_t nova_self, int32_t other) {
+static int16_t Nova_i16_method_max(int16_t nova_self, int16_t other) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    int32_t _nv_if_1256;
-    if ((nova_self < other)) {
-        _nv_if_1256 = (int32_t)(nova_self);
+    int16_t _nv_if_1256;
+    if ((nova_self > other)) {
+        _nv_if_1256 = (int16_t)(nova_self);
     } else {
-        _nv_if_1256 = (int32_t)(other);
+        _nv_if_1256 = (int16_t)(other);
     }
     return _nv_if_1256;
 }
 
-static int32_t Nova_i32_method_max(int32_t nova_self, int32_t other) {
+static int32_t Nova_i32_method_min(int32_t nova_self, int32_t other) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
     int32_t _nv_if_1257;
-    if ((nova_self > other)) {
+    if ((nova_self < other)) {
         _nv_if_1257 = (int32_t)(nova_self);
     } else {
         _nv_if_1257 = (int32_t)(other);
@@ -13848,21 +13838,21 @@ static int32_t Nova_i32_method_max(int32_t nova_self, int32_t other) {
     return _nv_if_1257;
 }
 
-static int64_t Nova_i64_method_min(int64_t nova_self, int64_t other) {
+static int32_t Nova_i32_method_max(int32_t nova_self, int32_t other) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    int64_t _nv_if_1258;
-    if ((nova_self < other)) {
-        _nv_if_1258 = (int64_t)(nova_self);
+    int32_t _nv_if_1258;
+    if ((nova_self > other)) {
+        _nv_if_1258 = (int32_t)(nova_self);
     } else {
-        _nv_if_1258 = (int64_t)(other);
+        _nv_if_1258 = (int32_t)(other);
     }
     return _nv_if_1258;
 }
 
-static int64_t Nova_i64_method_max(int64_t nova_self, int64_t other) {
+static int64_t Nova_i64_method_min(int64_t nova_self, int64_t other) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
     int64_t _nv_if_1259;
-    if ((nova_self > other)) {
+    if ((nova_self < other)) {
         _nv_if_1259 = (int64_t)(nova_self);
     } else {
         _nv_if_1259 = (int64_t)(other);
@@ -13870,21 +13860,21 @@ static int64_t Nova_i64_method_max(int64_t nova_self, int64_t other) {
     return _nv_if_1259;
 }
 
-static nova_f32 Nova_f32_method_min(nova_f32 nova_self, nova_f32 other) {
+static int64_t Nova_i64_method_max(int64_t nova_self, int64_t other) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    nova_f32 _nv_if_1260;
-    if ((nova_self < other)) {
-        _nv_if_1260 = (nova_f32)(nova_self);
+    int64_t _nv_if_1260;
+    if ((nova_self > other)) {
+        _nv_if_1260 = (int64_t)(nova_self);
     } else {
-        _nv_if_1260 = (nova_f32)(other);
+        _nv_if_1260 = (int64_t)(other);
     }
     return _nv_if_1260;
 }
 
-static nova_f32 Nova_f32_method_max(nova_f32 nova_self, nova_f32 other) {
+static nova_f32 Nova_f32_method_min(nova_f32 nova_self, nova_f32 other) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
     nova_f32 _nv_if_1261;
-    if ((nova_self > other)) {
+    if ((nova_self < other)) {
         _nv_if_1261 = (nova_f32)(nova_self);
     } else {
         _nv_if_1261 = (nova_f32)(other);
@@ -13892,21 +13882,21 @@ static nova_f32 Nova_f32_method_max(nova_f32 nova_self, nova_f32 other) {
     return _nv_if_1261;
 }
 
-static nova_f64 Nova_f64_method_min(nova_f64 nova_self, nova_f64 other) {
+static nova_f32 Nova_f32_method_max(nova_f32 nova_self, nova_f32 other) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    nova_f64 _nv_if_1262;
-    if ((nova_self < other)) {
-        _nv_if_1262 = (nova_f64)(nova_self);
+    nova_f32 _nv_if_1262;
+    if ((nova_self > other)) {
+        _nv_if_1262 = (nova_f32)(nova_self);
     } else {
-        _nv_if_1262 = (nova_f64)(other);
+        _nv_if_1262 = (nova_f32)(other);
     }
     return _nv_if_1262;
 }
 
-static nova_f64 Nova_f64_method_max(nova_f64 nova_self, nova_f64 other) {
+static nova_f64 Nova_f64_method_min(nova_f64 nova_self, nova_f64 other) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
     nova_f64 _nv_if_1263;
-    if ((nova_self > other)) {
+    if ((nova_self < other)) {
         _nv_if_1263 = (nova_f64)(nova_self);
     } else {
         _nv_if_1263 = (nova_f64)(other);
@@ -13914,131 +13904,142 @@ static nova_f64 Nova_f64_method_max(nova_f64 nova_self, nova_f64 other) {
     return _nv_if_1263;
 }
 
-static nova_f64 Nova_f64_method_clamp(nova_f64 nova_self, nova_f64 lo, nova_f64 hi) {
+static nova_f64 Nova_f64_method_max(nova_f64 nova_self, nova_f64 other) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
     nova_f64 _nv_if_1264;
-    if ((nova_self < lo)) {
-        _nv_if_1264 = (nova_f64)(lo);
+    if ((nova_self > other)) {
+        _nv_if_1264 = (nova_f64)(nova_self);
     } else {
-        nova_f64 _nv_if_1265;
-        if ((nova_self > hi)) {
-            _nv_if_1265 = (nova_f64)(hi);
-        } else {
-            _nv_if_1265 = (nova_f64)(nova_self);
-        }
-        _nv_if_1264 = (nova_f64)(_nv_if_1265);
+        _nv_if_1264 = (nova_f64)(other);
     }
     return _nv_if_1264;
 }
 
+static nova_f64 Nova_f64_method_clamp(nova_f64 nova_self, nova_f64 lo, nova_f64 hi) {
+    /* preempt-check elided: provably-leaf (Plan 143.2) */
+    nova_f64 _nv_if_1265;
+    if ((nova_self < lo)) {
+        _nv_if_1265 = (nova_f64)(lo);
+    } else {
+        nova_f64 _nv_if_1266;
+        if ((nova_self > hi)) {
+            _nv_if_1266 = (nova_f64)(hi);
+        } else {
+            _nv_if_1266 = (nova_f64)(nova_self);
+        }
+        _nv_if_1265 = (nova_f64)(_nv_if_1266);
+    }
+    return _nv_if_1265;
+}
+
 static nova_f32 Nova_f32_method_clamp(nova_f32 nova_self, nova_f32 lo, nova_f32 hi) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    nova_f32 _nv_if_1266;
+    nova_f32 _nv_if_1267;
     if ((nova_self < lo)) {
-        _nv_if_1266 = (nova_f32)(lo);
+        _nv_if_1267 = (nova_f32)(lo);
     } else {
-        nova_f32 _nv_if_1267;
+        nova_f32 _nv_if_1268;
         if ((nova_self > hi)) {
-            _nv_if_1267 = (nova_f32)(hi);
+            _nv_if_1268 = (nova_f32)(hi);
         } else {
-            _nv_if_1267 = (nova_f32)(nova_self);
+            _nv_if_1268 = (nova_f32)(nova_self);
         }
-        _nv_if_1266 = (nova_f32)(_nv_if_1267);
+        _nv_if_1267 = (nova_f32)(_nv_if_1268);
     }
-    return _nv_if_1266;
+    return _nv_if_1267;
 }
 
 static Nova_Vec____nova_byte* nova_fn_7runtime14string_builder11sb_init_buf(nova_int cap) {
     nova_preempt_check();
-    Nova_Vec____nova_byte* _nv_tmp_1268;
+    Nova_Vec____nova_byte* _nv_tmp_1269;
     {
         nova_int __nova_arg_src0 = cap;
         nova_int __nova_bind_cap = __nova_arg_src0;
-        _nv_tmp_1268 = Nova_Vec____nova_byte_static_new(__nova_bind_cap);
+        _nv_tmp_1269 = Nova_Vec____nova_byte_static_new(__nova_bind_cap);
     }
-    return _nv_tmp_1268;
+    return _nv_tmp_1269;
 }
 
 static Nova_Vec____nova_byte* nova_fn_7runtime14string_builder12sb_clone_buf(Nova_Vec____nova_byte* src) {
     nova_preempt_check();
     Nova_Vec____nova_byte* b = nova_fn_7runtime14string_builder11sb_init_buf(Vec____nova_byte_method_len(src));
     (void)(Vec____nova_byte_method_append__Nova_Vec____nova_byte_p____Nova_Vec____nova_byte_p(b, src));
-    Nova_Vec____nova_byte* _nv_tmp_1269 = b;
-    return _nv_tmp_1269;
+    Nova_Vec____nova_byte* _nv_tmp_1270 = b;
+    return _nv_tmp_1270;
 }
 
 static Nova_StringBuilder* Nova_StringBuilder_static_new(nova_int cap) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
     if (!((cap >= ((nova_int)0LL)))) nova_contract_violation(NOVA_CONTRACT_PRE, "new", "cap >= 0", "string_builder.nv", 70, NULL);
-    Nova_StringBuilder* _nv_tmp_1270 = (Nova_StringBuilder*)nova_alloc(sizeof(Nova_StringBuilder));
-    _nv_tmp_1270->buf = nova_fn_7runtime14string_builder11sb_init_buf(cap);
-    return _nv_tmp_1270;
+    Nova_StringBuilder* _nv_tmp_1271 = (Nova_StringBuilder*)nova_alloc(sizeof(Nova_StringBuilder));
+    _nv_tmp_1271->buf = nova_fn_7runtime14string_builder11sb_init_buf(cap);
+    return _nv_tmp_1271;
 }
 
 static Nova_StringBuilder* Nova_StringBuilder_static_new__sret(nova_int cap, Nova_StringBuilder* _out) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
     if (!((cap >= ((nova_int)0LL)))) nova_contract_violation(NOVA_CONTRACT_PRE, "new", "cap >= 0", "string_builder.nv", 70, NULL);
-    Nova_StringBuilder* _nv_tmp_1271 = _out;
-    _nv_tmp_1271->buf = nova_fn_7runtime14string_builder11sb_init_buf(cap);
-    return _nv_tmp_1271;
+    Nova_StringBuilder* _nv_tmp_1272 = _out;
+    _nv_tmp_1272->buf = nova_fn_7runtime14string_builder11sb_init_buf(cap);
+    return _nv_tmp_1272;
 }
 
 static nova_int Nova_StringBuilder_method_byte_len(Nova_StringBuilder* nova_self) {
     nova_preempt_check();
-    nova_int _nv_tmp_1272 = Vec____nova_byte_method_len((nova_self->buf));
-    return _nv_tmp_1272;
+    nova_int _nv_tmp_1273 = Vec____nova_byte_method_len((nova_self->buf));
+    return _nv_tmp_1273;
 }
 
 static nova_int Nova_StringBuilder_method_cap(Nova_StringBuilder* nova_self) {
     nova_preempt_check();
-    nova_int _nv_tmp_1273 = Vec____nova_byte_method_cap((nova_self->buf));
-    return _nv_tmp_1273;
+    nova_int _nv_tmp_1274 = Vec____nova_byte_method_cap((nova_self->buf));
+    return _nv_tmp_1274;
 }
 
 static Nova_StringBuilder* Nova_StringBuilder_method_cap__nova_int(Nova_StringBuilder* nova_self, nova_int n) {
     nova_preempt_check();
     if (!((n >= Nova_StringBuilder_method_byte_len(nova_self)))) nova_contract_violation(NOVA_CONTRACT_PRE, "cap", "n >= @byte_len()", "string_builder.nv", 105, NULL);
     (void)(Vec____nova_byte_method_cap__nova_int((nova_self->buf), n));
-    Nova_StringBuilder* _nv_tmp_1274 = nova_self;
-    return _nv_tmp_1274;
+    Nova_StringBuilder* _nv_tmp_1275 = nova_self;
+    return _nv_tmp_1275;
 }
 
 static nova_bool Nova_StringBuilder_method_is_empty(Nova_StringBuilder* nova_self) {
     nova_preempt_check();
-    nova_bool _nv_tmp_1275 = Vec____nova_byte_method_is_empty((nova_self->buf));
-    return _nv_tmp_1275;
+    nova_bool _nv_tmp_1276 = Vec____nova_byte_method_is_empty((nova_self->buf));
+    return _nv_tmp_1276;
 }
 
 static Nova_StringBuilder* Nova_StringBuilder_method_clone(Nova_StringBuilder* nova_self) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    Nova_StringBuilder* _nv_tmp_1276 = (Nova_StringBuilder*)nova_alloc(sizeof(Nova_StringBuilder));
-    _nv_tmp_1276->buf = nova_fn_7runtime14string_builder12sb_clone_buf((nova_self->buf));
-    Nova_StringBuilder* _nv_tmp_1277 = _nv_tmp_1276;
-    return _nv_tmp_1277;
+    Nova_StringBuilder* _nv_tmp_1277 = (Nova_StringBuilder*)nova_alloc(sizeof(Nova_StringBuilder));
+    _nv_tmp_1277->buf = nova_fn_7runtime14string_builder12sb_clone_buf((nova_self->buf));
+    Nova_StringBuilder* _nv_tmp_1278 = _nv_tmp_1277;
+    return _nv_tmp_1278;
 }
 
 static Nova_StringBuilder* Nova_StringBuilder_method_clone__sret(Nova_StringBuilder* nova_self, Nova_StringBuilder* _out) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    Nova_StringBuilder* _nv_tmp_1278 = _out;
-    _nv_tmp_1278->buf = nova_fn_7runtime14string_builder12sb_clone_buf((nova_self->buf));
-    Nova_StringBuilder* _nv_tmp_1279 = _nv_tmp_1278;
-    return _nv_tmp_1279;
+    Nova_StringBuilder* _nv_tmp_1279 = _out;
+    _nv_tmp_1279->buf = nova_fn_7runtime14string_builder12sb_clone_buf((nova_self->buf));
+    Nova_StringBuilder* _nv_tmp_1280 = _nv_tmp_1279;
+    return _nv_tmp_1280;
 }
 
 static nova_bool Nova_StringBuilder_method_starts_with(Nova_StringBuilder* nova_self, nova_str prefix) {
     nova_preempt_check();
     Nova_Vec____nova_byte* pbytes = Nova_str_method_bytes(prefix);
     nova_int plen = Vec____nova_byte_method_len(pbytes);
-    nova_bool _nv_tmp_1282 = ((plen <= Vec____nova_byte_method_len((nova_self->buf))));
-    if (_nv_tmp_1282) {
-        Nova_Vec____nova_byte* _nv_tmp_1280 = (nova_self->buf);
-        NovaValue_Range _nv_tmp_1281;
-        _nv_tmp_1281.start = ((nova_int)0LL);
-        _nv_tmp_1281.end = plen;
-        _nv_tmp_1282 = ((Vec____nova_byte_method_compare(Vec____nova_byte_method_index__NovaValue_Range(_nv_tmp_1280, _nv_tmp_1281), pbytes) == ((nova_int)0LL)));
+    nova_bool _nv_tmp_1283 = ((plen <= Vec____nova_byte_method_len((nova_self->buf))));
+    if (_nv_tmp_1283) {
+        Nova_Vec____nova_byte* _nv_tmp_1281 = (nova_self->buf);
+        NovaValue_Range _nv_tmp_1282;
+        _nv_tmp_1282.start = ((nova_int)0LL);
+        _nv_tmp_1282.end = plen;
+        _nv_tmp_1283 = ((Vec____nova_byte_method_compare(Vec____nova_byte_method_index__NovaValue_Range(_nv_tmp_1281, _nv_tmp_1282), pbytes) == ((nova_int)0LL)));
     }
-    nova_bool _nv_tmp_1283 = _nv_tmp_1282;
-    return _nv_tmp_1283;
+    nova_bool _nv_tmp_1284 = _nv_tmp_1283;
+    return _nv_tmp_1284;
 }
 
 static nova_bool Nova_StringBuilder_method_ends_with(Nova_StringBuilder* nova_self, nova_str suffix) {
@@ -14046,49 +14047,49 @@ static nova_bool Nova_StringBuilder_method_ends_with(Nova_StringBuilder* nova_se
     Nova_Vec____nova_byte* sbytes = Nova_str_method_bytes(suffix);
     nova_int slen = Vec____nova_byte_method_len(sbytes);
     nova_int blen = Vec____nova_byte_method_len((nova_self->buf));
-    nova_bool _nv_tmp_1286 = ((slen <= blen));
-    if (_nv_tmp_1286) {
-        Nova_Vec____nova_byte* _nv_tmp_1284 = (nova_self->buf);
-        NovaValue_Range _nv_tmp_1285;
-        _nv_tmp_1285.start = nova_int_checked_sub(blen, slen);
-        _nv_tmp_1285.end = blen;
-        _nv_tmp_1286 = ((Vec____nova_byte_method_compare(Vec____nova_byte_method_index__NovaValue_Range(_nv_tmp_1284, _nv_tmp_1285), sbytes) == ((nova_int)0LL)));
+    nova_bool _nv_tmp_1287 = ((slen <= blen));
+    if (_nv_tmp_1287) {
+        Nova_Vec____nova_byte* _nv_tmp_1285 = (nova_self->buf);
+        NovaValue_Range _nv_tmp_1286;
+        _nv_tmp_1286.start = nova_int_checked_sub(blen, slen);
+        _nv_tmp_1286.end = blen;
+        _nv_tmp_1287 = ((Vec____nova_byte_method_compare(Vec____nova_byte_method_index__NovaValue_Range(_nv_tmp_1285, _nv_tmp_1286), sbytes) == ((nova_int)0LL)));
     }
-    nova_bool _nv_tmp_1287 = _nv_tmp_1286;
-    return _nv_tmp_1287;
+    nova_bool _nv_tmp_1288 = _nv_tmp_1287;
+    return _nv_tmp_1288;
 }
 
 static Nova_StringBuilder* Nova_StringBuilder_method_append(Nova_StringBuilder* nova_self, nova_str s) {
     nova_preempt_check();
     (void)(Vec____nova_byte_method_append((nova_self->buf), Nova_str_method_bytes(s)));
-    Nova_StringBuilder* _nv_tmp_1288 = nova_self;
-    return _nv_tmp_1288;
+    Nova_StringBuilder* _nv_tmp_1289 = nova_self;
+    return _nv_tmp_1289;
 }
 
 static Nova_StringBuilder* Nova_StringBuilder_method_append__nova_char(Nova_StringBuilder* nova_self, nova_char c) {
     nova_preempt_check();
-    _NovaTuple_2_25__NovaFixArr_4_9_nova_byte_8_nova_int _nv_tmp_1289 = Nova_char_method_encode_utf8(c);
-    _NovaFixArr_4_9_nova_byte b = _nv_tmp_1289.f0;
-    nova_int n = _nv_tmp_1289.f1;
-    _NovaFixArr_4_9_nova_byte _nv_tmp_1290 = b;
-    (void)(Vec____nova_byte_method_append__Nova_Vec____nova_byte_p____Nova_Vec____nova_byte_p((nova_self->buf), (Nova_Vec____nova_byte*)nova_fixarr_slice_copy((const void*)(_nv_tmp_1290.data), ((nova_int)4LL), (((nova_int)0LL)), (n), sizeof(nova_byte))));
-    Nova_StringBuilder* _nv_tmp_1291 = nova_self;
-    return _nv_tmp_1291;
+    _NovaTuple_2_25__NovaFixArr_4_9_nova_byte_8_nova_int _nv_tmp_1290 = Nova_char_method_encode_utf8(c);
+    _NovaFixArr_4_9_nova_byte b = _nv_tmp_1290.f0;
+    nova_int n = _nv_tmp_1290.f1;
+    _NovaFixArr_4_9_nova_byte _nv_tmp_1291 = b;
+    (void)(Vec____nova_byte_method_append__Nova_Vec____nova_byte_p____Nova_Vec____nova_byte_p((nova_self->buf), (Nova_Vec____nova_byte*)nova_fixarr_slice_copy((const void*)(_nv_tmp_1291.data), ((nova_int)4LL), (((nova_int)0LL)), (n), sizeof(nova_byte))));
+    Nova_StringBuilder* _nv_tmp_1292 = nova_self;
+    return _nv_tmp_1292;
 }
 
 static Nova_StringBuilder* Nova_StringBuilder_method_append__Nova_Vec____nova_byte_p(Nova_StringBuilder* nova_self, Nova_Vec____nova_byte* arr) {
     nova_preempt_check();
     (void)(Vec____nova_byte_method_append__Nova_Vec____nova_byte_p____Nova_Vec____nova_byte_p((nova_self->buf), arr));
-    Nova_StringBuilder* _nv_tmp_1292 = nova_self;
-    return _nv_tmp_1292;
+    Nova_StringBuilder* _nv_tmp_1293 = nova_self;
+    return _nv_tmp_1293;
 }
 
 static Nova_StringBuilder* Nova_StringBuilder_method_append__nova_int(Nova_StringBuilder* nova_self, nova_int x) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
     (void)(Nova_StringBuilder_method_reserve(nova_self, Nova_const_runtime_string_builder_INT_FMT_CAP));
-    Nova_StringBuilder* _nv_tmp_1293;
+    Nova_StringBuilder* _nv_tmp_1294;
     {
-        nova_int _nv_tmp_1294;
+        nova_int _nv_tmp_1295;
         {
             nova_int __nova_arg_src0 = x;
             nova_byte* __nova_arg_src1 = Nova_StringBuilder_method_spare(nova_self);
@@ -14097,21 +14098,21 @@ static Nova_StringBuilder* Nova_StringBuilder_method_append__nova_int(Nova_Strin
             nova_byte* __nova_bind_buf = __nova_arg_src1;
             nova_int __nova_bind_cap = __nova_arg_src2;
             NovaValue_FmtSpec __nova_bind_spec = Nova_FmtSpec_static_new();
-            _nv_tmp_1294 = (nova_int)(nova_fn_7runtime7fmt_buf7int_fmt(__nova_bind_v, __nova_bind_buf, __nova_bind_cap, __nova_bind_spec));
+            _nv_tmp_1295 = (nova_int)(nova_fn_7runtime7fmt_buf7int_fmt(__nova_bind_v, __nova_bind_buf, __nova_bind_cap, __nova_bind_spec));
         }
-        _nv_tmp_1293 = Nova_StringBuilder_method_advance(nova_self, _nv_tmp_1294);
+        _nv_tmp_1294 = Nova_StringBuilder_method_advance(nova_self, _nv_tmp_1295);
     }
-    (void)(_nv_tmp_1293);
-    Nova_StringBuilder* _nv_tmp_1295 = nova_self;
-    return _nv_tmp_1295;
+    (void)(_nv_tmp_1294);
+    Nova_StringBuilder* _nv_tmp_1296 = nova_self;
+    return _nv_tmp_1296;
 }
 
 static Nova_StringBuilder* Nova_StringBuilder_method_append__uint64_t(Nova_StringBuilder* nova_self, uint64_t x) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
     (void)(Nova_StringBuilder_method_reserve(nova_self, Nova_const_runtime_string_builder_U64_FMT_CAP));
-    Nova_StringBuilder* _nv_tmp_1296;
+    Nova_StringBuilder* _nv_tmp_1297;
     {
-        nova_int _nv_tmp_1297;
+        nova_int _nv_tmp_1298;
         {
             uint64_t __nova_arg_src0 = x;
             nova_byte* __nova_arg_src1 = Nova_StringBuilder_method_spare(nova_self);
@@ -14120,21 +14121,21 @@ static Nova_StringBuilder* Nova_StringBuilder_method_append__uint64_t(Nova_Strin
             nova_byte* __nova_bind_buf = __nova_arg_src1;
             nova_int __nova_bind_cap = __nova_arg_src2;
             NovaValue_FmtSpec __nova_bind_spec = Nova_FmtSpec_static_new();
-            _nv_tmp_1297 = (nova_int)(nova_fn_7runtime7fmt_buf7u64_fmt(__nova_bind_v, __nova_bind_buf, __nova_bind_cap, __nova_bind_spec));
+            _nv_tmp_1298 = (nova_int)(nova_fn_7runtime7fmt_buf7u64_fmt(__nova_bind_v, __nova_bind_buf, __nova_bind_cap, __nova_bind_spec));
         }
-        _nv_tmp_1296 = Nova_StringBuilder_method_advance(nova_self, _nv_tmp_1297);
+        _nv_tmp_1297 = Nova_StringBuilder_method_advance(nova_self, _nv_tmp_1298);
     }
-    (void)(_nv_tmp_1296);
-    Nova_StringBuilder* _nv_tmp_1298 = nova_self;
-    return _nv_tmp_1298;
+    (void)(_nv_tmp_1297);
+    Nova_StringBuilder* _nv_tmp_1299 = nova_self;
+    return _nv_tmp_1299;
 }
 
 static Nova_StringBuilder* Nova_StringBuilder_method_append__nova_f64(Nova_StringBuilder* nova_self, nova_f64 x) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
     (void)(Nova_StringBuilder_method_reserve(nova_self, Nova_const_runtime_string_builder_F64_FMT_CAP));
-    Nova_StringBuilder* _nv_tmp_1299;
+    Nova_StringBuilder* _nv_tmp_1300;
     {
-        nova_int _nv_tmp_1300;
+        nova_int _nv_tmp_1301;
         {
             nova_f64 __nova_arg_src0 = x;
             nova_byte* __nova_arg_src1 = Nova_StringBuilder_method_spare(nova_self);
@@ -14144,46 +14145,46 @@ static Nova_StringBuilder* Nova_StringBuilder_method_append__nova_f64(Nova_Strin
             nova_int __nova_bind_cap = __nova_arg_src2;
             NovaValue_FloatKind __nova_bind_kind = nova_make_FloatKind_Shortest();
             nova_int __nova_bind_prec = nova_int_checked_neg(((nova_int)1LL));
-            _nv_tmp_1300 = (nova_int)(nova_fn_7runtime7fmt_buf7f64_fmt(__nova_bind_v, __nova_bind_buf, __nova_bind_cap, __nova_bind_kind, __nova_bind_prec));
+            _nv_tmp_1301 = (nova_int)(nova_fn_7runtime7fmt_buf7f64_fmt(__nova_bind_v, __nova_bind_buf, __nova_bind_cap, __nova_bind_kind, __nova_bind_prec));
         }
-        _nv_tmp_1299 = Nova_StringBuilder_method_advance(nova_self, _nv_tmp_1300);
+        _nv_tmp_1300 = Nova_StringBuilder_method_advance(nova_self, _nv_tmp_1301);
     }
-    (void)(_nv_tmp_1299);
-    Nova_StringBuilder* _nv_tmp_1301 = nova_self;
-    return _nv_tmp_1301;
+    (void)(_nv_tmp_1300);
+    Nova_StringBuilder* _nv_tmp_1302 = nova_self;
+    return _nv_tmp_1302;
 }
 
 static Nova_StringBuilder* Nova_StringBuilder_method_append__nova_bool(Nova_StringBuilder* nova_self, nova_bool b) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    nova_unit _nv_if_1302;
+    nova_unit _nv_if_1303;
     if (b) {
-        _nv_if_1302 = NOVA_UNIT; (void)(Nova_StringBuilder_method_append(nova_self, _nova_strlit_5b5c98ef514dbfa5));
+        _nv_if_1303 = NOVA_UNIT; (void)(Nova_StringBuilder_method_append(nova_self, _nova_strlit_5b5c98ef514dbfa5));
     } else {
-        _nv_if_1302 = NOVA_UNIT; (void)(Nova_StringBuilder_method_append(nova_self, _nova_strlit_b5fae2c14238b978));
+        _nv_if_1303 = NOVA_UNIT; (void)(Nova_StringBuilder_method_append(nova_self, _nova_strlit_b5fae2c14238b978));
     }
-    (void)(_nv_if_1302);
-    Nova_StringBuilder* _nv_tmp_1303 = nova_self;
-    return _nv_tmp_1303;
+    (void)(_nv_if_1303);
+    Nova_StringBuilder* _nv_tmp_1304 = nova_self;
+    return _nv_tmp_1304;
 }
 
 static Nova_StringBuilder* Nova_StringBuilder_method_append__nova_f32(Nova_StringBuilder* nova_self, nova_f32 x) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
     (void)(Nova_StringBuilder_method_reserve(nova_self, Nova_const_runtime_string_builder_F32_FMT_CAP));
-    Nova_StringBuilder* _nv_tmp_1304;
+    Nova_StringBuilder* _nv_tmp_1305;
     {
-        _nv_tmp_1304 = Nova_StringBuilder_method_advance(nova_self, nova_fn_7runtime7fmt_buf7f32_fmt(x, Nova_StringBuilder_method_spare(nova_self), Nova_const_runtime_string_builder_F32_FMT_CAP));
+        _nv_tmp_1305 = Nova_StringBuilder_method_advance(nova_self, nova_fn_7runtime7fmt_buf7f32_fmt(x, Nova_StringBuilder_method_spare(nova_self), Nova_const_runtime_string_builder_F32_FMT_CAP));
     }
-    (void)(_nv_tmp_1304);
-    Nova_StringBuilder* _nv_tmp_1305 = nova_self;
-    return _nv_tmp_1305;
+    (void)(_nv_tmp_1305);
+    Nova_StringBuilder* _nv_tmp_1306 = nova_self;
+    return _nv_tmp_1306;
 }
 
 static Nova_StringBuilder* Nova_StringBuilder_method_truncate(Nova_StringBuilder* nova_self, nova_int len) {
     nova_preempt_check();
     if (!((len >= ((nova_int)0LL)))) nova_contract_violation(NOVA_CONTRACT_PRE, "truncate", "len >= 0", "string_builder.nv", 207, NULL);
     (void)(Vec____nova_byte_method_truncate((nova_self->buf), len));
-    Nova_StringBuilder* _nv_tmp_1306 = nova_self;
-    return _nv_tmp_1306;
+    Nova_StringBuilder* _nv_tmp_1307 = nova_self;
+    return _nv_tmp_1307;
 }
 
 static nova_unit Nova_StringBuilder_method_write(Nova_StringBuilder* nova_self, Nova_Vec____nova_byte* bytes) {
@@ -14194,42 +14195,42 @@ static nova_unit Nova_StringBuilder_method_write(Nova_StringBuilder* nova_self, 
 
 static nova_str Nova_StringBuilder_consume_into_str(Nova_StringBuilder* nova_self) {
     nova_preempt_check();
-    nova_str _nv_tmp_1307;
+    nova_str _nv_tmp_1308;
     {
-        _nv_tmp_1307 = Nova_NovaArray_nova_byte_consume_into_str_unchecked((nova_self->buf));
+        _nv_tmp_1308 = Nova_NovaArray_nova_byte_consume_into_str_unchecked((nova_self->buf));
     }
-    nova_str _nv_tmp_1308 = _nv_tmp_1307;
-    return _nv_tmp_1308;
+    nova_str _nv_tmp_1309 = _nv_tmp_1308;
+    return _nv_tmp_1309;
 }
 
 static Nova_StringBuilder* Nova_StringBuilder_method_reserve(Nova_StringBuilder* nova_self, nova_int n) {
     nova_preempt_check();
     if (!((n >= ((nova_int)0LL)))) nova_contract_violation(NOVA_CONTRACT_PRE, "reserve", "n >= 0", "string_builder.nv", 260, NULL);
     (void)(Vec____nova_byte_method_reserve((nova_self->buf), n));
-    Nova_StringBuilder* _nv_tmp_1309 = nova_self;
-    return _nv_tmp_1309;
+    Nova_StringBuilder* _nv_tmp_1310 = nova_self;
+    return _nv_tmp_1310;
 }
 
 static nova_byte* Nova_StringBuilder_method_spare(Nova_StringBuilder* nova_self) {
     nova_preempt_check();
-    nova_byte* _nv_tmp_1310;
+    nova_byte* _nv_tmp_1311;
     {
-        _nv_tmp_1310 = (nova_byte*)((((((nova_self->buf))->data)) + (Vec____nova_byte_method_len((nova_self->buf)))));
+        _nv_tmp_1311 = (nova_byte*)((((((nova_self->buf))->data)) + (Vec____nova_byte_method_len((nova_self->buf)))));
     }
-    nova_byte* _nv_tmp_1311 = _nv_tmp_1310;
-    return _nv_tmp_1311;
+    nova_byte* _nv_tmp_1312 = _nv_tmp_1311;
+    return _nv_tmp_1312;
 }
 
 static Nova_StringBuilder* Nova_StringBuilder_method_advance(Nova_StringBuilder* nova_self, nova_int n) {
     nova_preempt_check();
     if (!(((n >= ((nova_int)0LL)) && (n <= nova_int_checked_sub(Vec____nova_byte_method_cap((nova_self->buf)), Vec____nova_byte_method_len((nova_self->buf))))))) nova_contract_violation(NOVA_CONTRACT_PRE, "advance", "n >= 0 && n <= @buf.cap() - @buf.len()", "string_builder.nv", 276, NULL);
-    Nova_Vec____nova_byte* _nv_tmp_1312;
+    Nova_Vec____nova_byte* _nv_tmp_1313;
     {
-        _nv_tmp_1312 = Vec____nova_byte_method_advance((nova_self->buf), n);
+        _nv_tmp_1313 = Vec____nova_byte_method_advance((nova_self->buf), n);
     }
-    (void)(_nv_tmp_1312);
-    Nova_StringBuilder* _nv_tmp_1313 = nova_self;
-    return _nv_tmp_1313;
+    (void)(_nv_tmp_1313);
+    Nova_StringBuilder* _nv_tmp_1314 = nova_self;
+    return _nv_tmp_1314;
 }
 
 static nova_unit Nova_StringBuilder_method_pad_in_place(Nova_StringBuilder* nova_self, nova_int mark, nova_int width, nova_char fill, Nova_Align* align) {
@@ -14238,143 +14239,143 @@ static nova_unit Nova_StringBuilder_method_pad_in_place(Nova_StringBuilder* nova
     nova_int end = Nova_StringBuilder_method_byte_len(nova_self);
     nova_int content_len = nova_int_checked_sub(end, mark);
     nova_int content_chars = nova_fn_3std8internal4utf817utf8_count_starts((nova_self->buf), mark, end);
-    nova_unit _nv_if_1314;
+    nova_unit _nv_if_1315;
     if ((content_chars >= width)) {
         return NOVA_UNIT;
     }
-    (void)(_nv_if_1314);
+    (void)(_nv_if_1315);
     nova_int pad_chars = nova_int_checked_sub(width, content_chars);
     nova_int left_chars = ((nova_int)0LL);
     nova_int right_chars = ((nova_int)0LL);
-    Nova_Align* _nv_scr_1315 = align;
-    nova_unit _nv_match_1316;
-    int _nv_matched_1317 = 0;
-    if (!_nv_matched_1317 && ((_nv_scr_1315->tag == NOVA_TAG_Align_Left))) {
+    Nova_Align* _nv_scr_1316 = align;
+    nova_unit _nv_match_1317;
+    int _nv_matched_1318 = 0;
+    if (!_nv_matched_1318 && ((_nv_scr_1316->tag == NOVA_TAG_Align_Left))) {
         right_chars = pad_chars;
-        _nv_matched_1317 = 1;
+        _nv_matched_1318 = 1;
     }
-    if (!_nv_matched_1317 && ((_nv_scr_1315->tag == NOVA_TAG_Align_Right))) {
+    if (!_nv_matched_1318 && ((_nv_scr_1316->tag == NOVA_TAG_Align_Right))) {
         left_chars = pad_chars;
-        _nv_matched_1317 = 1;
+        _nv_matched_1318 = 1;
     }
-    if (!_nv_matched_1317 && ((_nv_scr_1315->tag == NOVA_TAG_Align_Center))) {
+    if (!_nv_matched_1318 && ((_nv_scr_1316->tag == NOVA_TAG_Align_Center))) {
         left_chars = nova_int_checked_div(pad_chars, ((nova_int)2LL));
         right_chars = nova_int_checked_sub(pad_chars, left_chars);
-        _nv_matched_1317 = 1;
+        _nv_matched_1318 = 1;
     }
-    (void)(_nv_match_1316);
-    nova_unit _nv_if_1318;
+    (void)(_nv_match_1317);
+    nova_unit _nv_if_1319;
     if ((left_chars > ((nova_int)0LL))) {
-        _NovaTuple_2_25__NovaFixArr_4_9_nova_byte_8_nova_int _nv_tmp_1319 = Nova_char_method_encode_utf8(fill);
-        _NovaFixArr_4_9_nova_byte fill_bytes = _nv_tmp_1319.f0;
-        nova_int fill_len = _nv_tmp_1319.f1;
+        _NovaTuple_2_25__NovaFixArr_4_9_nova_byte_8_nova_int _nv_tmp_1320 = Nova_char_method_encode_utf8(fill);
+        _NovaFixArr_4_9_nova_byte fill_bytes = _nv_tmp_1320.f0;
+        nova_int fill_len = _nv_tmp_1320.f1;
         nova_int left_bytes = nova_int_checked_mul(left_chars, fill_len);
         (void)(Vec____nova_byte_method_reserve((nova_self->buf), left_bytes));
-        Nova_Vec____nova_byte* _nv_tmp_1320;
+        Nova_Vec____nova_byte* _nv_tmp_1321;
         {
             (void)(Nova_RawMem_static_copy(((const nova_byte*)((((((nova_self->buf))->data)) + (mark)))), ((nova_byte*)((((((nova_self->buf))->data)) + (nova_int_checked_add(mark, left_bytes))))), content_len));
-            nova_unit _nv_if_1321;
+            nova_unit _nv_if_1322;
             if ((fill_len == ((nova_int)1LL))) {
-                _nv_if_1321 = NOVA_UNIT; (void)(Nova_RawMem_static_fill(((nova_byte*)((((((nova_self->buf))->data)) + (mark)))), (*(nova_byte*)nova_fixarr_idx_chk((void*)((fill_bytes).data), (((nova_int)0LL)), ((nova_int)4), sizeof(nova_byte))), left_chars));
+                _nv_if_1322 = NOVA_UNIT; (void)(Nova_RawMem_static_fill(((nova_byte*)((((((nova_self->buf))->data)) + (mark)))), (*(nova_byte*)nova_fixarr_idx_chk((void*)((fill_bytes).data), (((nova_int)0LL)), ((nova_int)4), sizeof(nova_byte))), left_chars));
             } else {
                 nova_int pos = mark;
-                nova_int _nv_tmp_1322 = left_chars;
-                nova_unit _nv_tmp_1323;
-                for (nova_int c = ((nova_int)0LL); c < _nv_tmp_1322; c++) {
+                nova_int _nv_tmp_1323 = left_chars;
+                nova_unit _nv_tmp_1324;
+                for (nova_int c = ((nova_int)0LL); c < _nv_tmp_1323; c++) {
                     nova_preempt_check();
-                    nova_int _nv_tmp_1324 = fill_len;
-                    nova_unit _nv_tmp_1325;
-                    for (nova_int b = ((nova_int)0LL); b < _nv_tmp_1324; b++) {
+                    nova_int _nv_tmp_1325 = fill_len;
+                    nova_unit _nv_tmp_1326;
+                    for (nova_int b = ((nova_int)0LL); b < _nv_tmp_1325; b++) {
                         nova_preempt_check();
                         (void)(((*(((((nova_self->buf))->data)) + (pos))) = ((*(nova_byte*)nova_fixarr_idx_chk((void*)((fill_bytes).data), (b), ((nova_int)4), sizeof(nova_byte)))), NOVA_UNIT));
-                        nova_int* _nv_ca_1326 = &(pos);
-                        *_nv_ca_1326 = nova_int_checked_add(*_nv_ca_1326, ((nova_int)1LL));
+                        nova_int* _nv_ca_1327 = &(pos);
+                        *_nv_ca_1327 = nova_int_checked_add(*_nv_ca_1327, ((nova_int)1LL));
                     }
-                    _nv_tmp_1325 = NOVA_UNIT;
-                    (void)(_nv_tmp_1325);
+                    _nv_tmp_1326 = NOVA_UNIT;
+                    (void)(_nv_tmp_1326);
                 }
-                _nv_tmp_1323 = NOVA_UNIT;
-                _nv_if_1321 = NOVA_UNIT; (void)(_nv_tmp_1323);
+                _nv_tmp_1324 = NOVA_UNIT;
+                _nv_if_1322 = NOVA_UNIT; (void)(_nv_tmp_1324);
             }
-            (void)(_nv_if_1321);
-            _nv_tmp_1320 = Vec____nova_byte_method_advance((nova_self->buf), left_bytes);
+            (void)(_nv_if_1322);
+            _nv_tmp_1321 = Vec____nova_byte_method_advance((nova_self->buf), left_bytes);
         }
-        _nv_if_1318 = NOVA_UNIT; (void)(_nv_tmp_1320);
+        _nv_if_1319 = NOVA_UNIT; (void)(_nv_tmp_1321);
     }
-    (void)(_nv_if_1318);
-    nova_unit _nv_if_1327;
+    (void)(_nv_if_1319);
+    nova_unit _nv_if_1328;
     if ((right_chars > ((nova_int)0LL))) {
-        _NovaTuple_2_25__NovaFixArr_4_9_nova_byte_8_nova_int _nv_tmp_1328 = Nova_char_method_encode_utf8(fill);
-        _NovaFixArr_4_9_nova_byte fill_bytes = _nv_tmp_1328.f0;
-        nova_int fill_len = _nv_tmp_1328.f1;
-        nova_unit _nv_if_1329;
+        _NovaTuple_2_25__NovaFixArr_4_9_nova_byte_8_nova_int _nv_tmp_1329 = Nova_char_method_encode_utf8(fill);
+        _NovaFixArr_4_9_nova_byte fill_bytes = _nv_tmp_1329.f0;
+        nova_int fill_len = _nv_tmp_1329.f1;
+        nova_unit _nv_if_1330;
         if ((fill_len == ((nova_int)1LL))) {
             (void)(Vec____nova_byte_method_reserve((nova_self->buf), right_chars));
-            Nova_Vec____nova_byte* _nv_tmp_1330;
+            Nova_Vec____nova_byte* _nv_tmp_1331;
             {
                 (void)(Nova_RawMem_static_fill(((nova_byte*)((((((nova_self->buf))->data)) + (Vec____nova_byte_method_len((nova_self->buf)))))), (*(nova_byte*)nova_fixarr_idx_chk((void*)((fill_bytes).data), (((nova_int)0LL)), ((nova_int)4), sizeof(nova_byte))), right_chars));
-                _nv_tmp_1330 = Vec____nova_byte_method_advance((nova_self->buf), right_chars);
+                _nv_tmp_1331 = Vec____nova_byte_method_advance((nova_self->buf), right_chars);
             }
-            _nv_if_1329 = NOVA_UNIT; (void)(_nv_tmp_1330);
+            _nv_if_1330 = NOVA_UNIT; (void)(_nv_tmp_1331);
         } else {
-            nova_int _nv_tmp_1331 = right_chars;
-            nova_unit _nv_tmp_1332;
-            for (nova_int k = ((nova_int)0LL); k < _nv_tmp_1331; k++) {
+            nova_int _nv_tmp_1332 = right_chars;
+            nova_unit _nv_tmp_1333;
+            for (nova_int k = ((nova_int)0LL); k < _nv_tmp_1332; k++) {
                 nova_preempt_check();
                 (void)(Nova_StringBuilder_method_append__nova_char(nova_self, fill));
             }
-            _nv_tmp_1332 = NOVA_UNIT;
-            _nv_if_1329 = NOVA_UNIT; (void)(_nv_tmp_1332);
+            _nv_tmp_1333 = NOVA_UNIT;
+            _nv_if_1330 = NOVA_UNIT; (void)(_nv_tmp_1333);
         }
-        _nv_if_1327 = NOVA_UNIT; (void)(_nv_if_1329);
+        _nv_if_1328 = NOVA_UNIT; (void)(_nv_if_1330);
     }
-    _nv_if_1327;
+    _nv_if_1328;
     return NOVA_UNIT;
 }
 
 static nova_int nova_fn_7runtime14string_builder23int_display_natural_cap(nova_int radix) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    nova_int _nv_if_1333;
+    nova_int _nv_if_1334;
     if ((radix == ((nova_int)2LL))) {
-        _nv_if_1333 = (nova_int)(((nova_int)66LL));
+        _nv_if_1334 = (nova_int)(((nova_int)66LL));
     } else {
-        nova_int _nv_if_1334;
+        nova_int _nv_if_1335;
         if ((radix == ((nova_int)8LL))) {
-            _nv_if_1334 = (nova_int)(((nova_int)24LL));
+            _nv_if_1335 = (nova_int)(((nova_int)24LL));
         } else {
-            nova_int _nv_if_1335;
+            nova_int _nv_if_1336;
             if ((radix == ((nova_int)16LL))) {
-                _nv_if_1335 = (nova_int)(((nova_int)18LL));
+                _nv_if_1336 = (nova_int)(((nova_int)18LL));
             } else {
-                _nv_if_1335 = (nova_int)(Nova_const_runtime_string_builder_DISPLAY_INT_CAP);
+                _nv_if_1336 = (nova_int)(Nova_const_runtime_string_builder_DISPLAY_INT_CAP);
             }
-            _nv_if_1334 = (nova_int)(_nv_if_1335);
+            _nv_if_1335 = (nova_int)(_nv_if_1336);
         }
-        _nv_if_1333 = (nova_int)(_nv_if_1334);
+        _nv_if_1334 = (nova_int)(_nv_if_1335);
     }
-    nova_int _nv_tmp_1336 = _nv_if_1333;
-    return _nv_tmp_1336;
+    nova_int _nv_tmp_1337 = _nv_if_1334;
+    return _nv_tmp_1337;
 }
 
 static nova_unit nova_fn_7runtime14string_builder16int_display_spec(Nova_StringBuilder* sb, nova_int v, nova_int width, nova_int radix, nova_bool upper, nova_bool zero_pad, nova_bool sign_plus, nova_bool alt, Nova_Align* align, nova_char fill) {
     nova_preempt_check();
     if (!(((((radix == ((nova_int)10LL)) || (radix == ((nova_int)16LL))) || (radix == ((nova_int)8LL))) || (radix == ((nova_int)2LL))))) nova_contract_violation(NOVA_CONTRACT_PRE, "int_display_spec", "radix == 10 || radix == 16 || radix == 8 || radix == 2", "string_builder.nv", 437, NULL);
     nova_int natural_cap = nova_fn_7runtime14string_builder23int_display_natural_cap(radix);
-    nova_unit _nv_if_1337;
+    nova_unit _nv_if_1338;
     if (zero_pad) {
         nova_int cap = Nova_int_method_max(width, natural_cap);
-        NovaValue_FmtSpec _nv_tmp_1338;
-        _nv_tmp_1338.width = width;
-        _nv_tmp_1338.radix = radix;
-        _nv_tmp_1338.upper = upper;
-        _nv_tmp_1338.zero_pad = true;
-        _nv_tmp_1338.sign_plus = sign_plus;
-        _nv_tmp_1338.alt = alt;
-        NovaValue_FmtSpec spec = _nv_tmp_1338;
+        NovaValue_FmtSpec _nv_tmp_1339;
+        _nv_tmp_1339.width = width;
+        _nv_tmp_1339.radix = radix;
+        _nv_tmp_1339.upper = upper;
+        _nv_tmp_1339.zero_pad = true;
+        _nv_tmp_1339.sign_plus = sign_plus;
+        _nv_tmp_1339.alt = alt;
+        NovaValue_FmtSpec spec = _nv_tmp_1339;
         (void)(Nova_StringBuilder_method_reserve(sb, cap));
-        Nova_StringBuilder* _nv_tmp_1339;
+        Nova_StringBuilder* _nv_tmp_1340;
         {
-            nova_int _nv_tmp_1340;
+            nova_int _nv_tmp_1341;
             {
                 nova_int __nova_arg_src0 = v;
                 nova_byte* __nova_arg_src1 = Nova_StringBuilder_method_spare(sb);
@@ -14384,25 +14385,25 @@ static nova_unit nova_fn_7runtime14string_builder16int_display_spec(Nova_StringB
                 nova_byte* __nova_bind_buf = __nova_arg_src1;
                 nova_int __nova_bind_cap = __nova_arg_src2;
                 NovaValue_FmtSpec __nova_bind_spec = __nova_arg_src3;
-                _nv_tmp_1340 = (nova_int)(nova_fn_7runtime7fmt_buf7int_fmt(__nova_bind_v, __nova_bind_buf, __nova_bind_cap, __nova_bind_spec));
+                _nv_tmp_1341 = (nova_int)(nova_fn_7runtime7fmt_buf7int_fmt(__nova_bind_v, __nova_bind_buf, __nova_bind_cap, __nova_bind_spec));
             }
-            _nv_tmp_1339 = Nova_StringBuilder_method_advance(sb, _nv_tmp_1340);
+            _nv_tmp_1340 = Nova_StringBuilder_method_advance(sb, _nv_tmp_1341);
         }
-        _nv_if_1337 = NOVA_UNIT; (void)(_nv_tmp_1339);
+        _nv_if_1338 = NOVA_UNIT; (void)(_nv_tmp_1340);
     } else {
         nova_int mark = Nova_StringBuilder_method_byte_len(sb);
-        NovaValue_FmtSpec _nv_tmp_1341;
-        _nv_tmp_1341.width = ((nova_int)0LL);
-        _nv_tmp_1341.radix = radix;
-        _nv_tmp_1341.upper = upper;
-        _nv_tmp_1341.zero_pad = false;
-        _nv_tmp_1341.sign_plus = sign_plus;
-        _nv_tmp_1341.alt = alt;
-        NovaValue_FmtSpec spec = _nv_tmp_1341;
+        NovaValue_FmtSpec _nv_tmp_1342;
+        _nv_tmp_1342.width = ((nova_int)0LL);
+        _nv_tmp_1342.radix = radix;
+        _nv_tmp_1342.upper = upper;
+        _nv_tmp_1342.zero_pad = false;
+        _nv_tmp_1342.sign_plus = sign_plus;
+        _nv_tmp_1342.alt = alt;
+        NovaValue_FmtSpec spec = _nv_tmp_1342;
         (void)(Nova_StringBuilder_method_reserve(sb, natural_cap));
-        Nova_StringBuilder* _nv_tmp_1342;
+        Nova_StringBuilder* _nv_tmp_1343;
         {
-            nova_int _nv_tmp_1343;
+            nova_int _nv_tmp_1344;
             {
                 nova_int __nova_arg_src0 = v;
                 nova_byte* __nova_arg_src1 = Nova_StringBuilder_method_spare(sb);
@@ -14412,14 +14413,14 @@ static nova_unit nova_fn_7runtime14string_builder16int_display_spec(Nova_StringB
                 nova_byte* __nova_bind_buf = __nova_arg_src1;
                 nova_int __nova_bind_cap = __nova_arg_src2;
                 NovaValue_FmtSpec __nova_bind_spec = __nova_arg_src3;
-                _nv_tmp_1343 = (nova_int)(nova_fn_7runtime7fmt_buf7int_fmt(__nova_bind_v, __nova_bind_buf, __nova_bind_cap, __nova_bind_spec));
+                _nv_tmp_1344 = (nova_int)(nova_fn_7runtime7fmt_buf7int_fmt(__nova_bind_v, __nova_bind_buf, __nova_bind_cap, __nova_bind_spec));
             }
-            _nv_tmp_1342 = Nova_StringBuilder_method_advance(sb, _nv_tmp_1343);
+            _nv_tmp_1343 = Nova_StringBuilder_method_advance(sb, _nv_tmp_1344);
         }
-        (void)(_nv_tmp_1342);
-        _nv_if_1337 = NOVA_UNIT; (void)(Nova_StringBuilder_method_pad_in_place(sb, mark, width, fill, align));
+        (void)(_nv_tmp_1343);
+        _nv_if_1338 = NOVA_UNIT; (void)(Nova_StringBuilder_method_pad_in_place(sb, mark, width, fill, align));
     }
-    _nv_if_1337;
+    _nv_if_1338;
     return NOVA_UNIT;
 }
 
@@ -14427,37 +14428,37 @@ static nova_unit nova_fn_7runtime14string_builder16f64_display_spec(Nova_StringB
     nova_preempt_check();
     nova_int mark = Nova_StringBuilder_method_byte_len(sb);
     nova_int prefix_len = ((nova_int)0LL);
-    nova_unit _nv_if_1344;
+    nova_unit _nv_if_1345;
     if (has_prec) {
         nova_bool mag_neg = (v < ((nova_f64)0.0));
         nova_bool prefix_neg = ((v < ((nova_f64)0.0)) || ((v == ((nova_f64)0.0)) && ((((nova_f64)1.0) / v) < ((nova_f64)0.0))));
-        nova_unit _nv_if_1345;
+        nova_unit _nv_if_1346;
         if (prefix_neg) {
             (void)(Nova_StringBuilder_method_append(sb, _nova_strlit_af63a04c86018698));
             prefix_len = ((nova_int)1LL);
-            _nv_if_1345 = NOVA_UNIT;
+            _nv_if_1346 = NOVA_UNIT;
         } else {
-            nova_unit _nv_if_1346;
+            nova_unit _nv_if_1347;
             if (sign_plus) {
                 (void)(Nova_StringBuilder_method_append(sb, _nova_strlit_af63a64c860190ca));
                 prefix_len = ((nova_int)1LL);
-                _nv_if_1346 = NOVA_UNIT;
+                _nv_if_1347 = NOVA_UNIT;
             }
-            _nv_if_1345 = NOVA_UNIT; (void)(_nv_if_1346);
+            _nv_if_1346 = NOVA_UNIT; (void)(_nv_if_1347);
         }
-        (void)(_nv_if_1345);
-        nova_f64 _nv_if_1347;
+        (void)(_nv_if_1346);
+        nova_f64 _nv_if_1348;
         if (mag_neg) {
-            _nv_if_1347 = (nova_f64)((-v));
+            _nv_if_1348 = (nova_f64)((-v));
         } else {
-            _nv_if_1347 = (nova_f64)(v);
+            _nv_if_1348 = (nova_f64)(v);
         }
-        nova_f64 mag = _nv_if_1347;
+        nova_f64 mag = _nv_if_1348;
         nova_int clamped_prec = Nova_int_method_min(Nova_int_method_max(prec, ((nova_int)0LL)), ((nova_int)64LL));
         (void)(Nova_StringBuilder_method_reserve(sb, Nova_const_runtime_string_builder_DISPLAY_F64_FIXED_CAP));
-        Nova_StringBuilder* _nv_tmp_1348;
+        Nova_StringBuilder* _nv_tmp_1349;
         {
-            nova_int _nv_tmp_1349;
+            nova_int _nv_tmp_1350;
             {
                 nova_f64 __nova_arg_src0 = mag;
                 nova_byte* __nova_arg_src1 = Nova_StringBuilder_method_spare(sb);
@@ -14469,23 +14470,23 @@ static nova_unit nova_fn_7runtime14string_builder16f64_display_spec(Nova_StringB
                 nova_int __nova_bind_cap = __nova_arg_src2;
                 NovaValue_FloatKind __nova_bind_kind = __nova_arg_src3;
                 nova_int __nova_bind_prec = __nova_arg_src4;
-                _nv_tmp_1349 = (nova_int)(nova_fn_7runtime7fmt_buf7f64_fmt(__nova_bind_v, __nova_bind_buf, __nova_bind_cap, __nova_bind_kind, __nova_bind_prec));
+                _nv_tmp_1350 = (nova_int)(nova_fn_7runtime7fmt_buf7f64_fmt(__nova_bind_v, __nova_bind_buf, __nova_bind_cap, __nova_bind_kind, __nova_bind_prec));
             }
-            _nv_tmp_1348 = Nova_StringBuilder_method_advance(sb, _nv_tmp_1349);
+            _nv_tmp_1349 = Nova_StringBuilder_method_advance(sb, _nv_tmp_1350);
         }
-        _nv_if_1344 = NOVA_UNIT; (void)(_nv_tmp_1348);
+        _nv_if_1345 = NOVA_UNIT; (void)(_nv_tmp_1349);
     } else {
-        nova_unit _nv_if_1350;
+        nova_unit _nv_if_1351;
         if ((sign_plus && (v >= ((nova_f64)0.0)))) {
             (void)(Nova_StringBuilder_method_append(sb, _nova_strlit_af63a64c860190ca));
             prefix_len = ((nova_int)1LL);
-            _nv_if_1350 = NOVA_UNIT;
+            _nv_if_1351 = NOVA_UNIT;
         }
-        (void)(_nv_if_1350);
+        (void)(_nv_if_1351);
         (void)(Nova_StringBuilder_method_reserve(sb, Nova_const_runtime_string_builder_DISPLAY_F64_SHORTEST_CAP));
-        Nova_StringBuilder* _nv_tmp_1351;
+        Nova_StringBuilder* _nv_tmp_1352;
         {
-            nova_int _nv_tmp_1352;
+            nova_int _nv_tmp_1353;
             {
                 nova_f64 __nova_arg_src0 = v;
                 nova_byte* __nova_arg_src1 = Nova_StringBuilder_method_spare(sb);
@@ -14495,21 +14496,21 @@ static nova_unit nova_fn_7runtime14string_builder16f64_display_spec(Nova_StringB
                 nova_int __nova_bind_cap = __nova_arg_src2;
                 NovaValue_FloatKind __nova_bind_kind = nova_make_FloatKind_Shortest();
                 nova_int __nova_bind_prec = nova_int_checked_neg(((nova_int)1LL));
-                _nv_tmp_1352 = (nova_int)(nova_fn_7runtime7fmt_buf7f64_fmt(__nova_bind_v, __nova_bind_buf, __nova_bind_cap, __nova_bind_kind, __nova_bind_prec));
+                _nv_tmp_1353 = (nova_int)(nova_fn_7runtime7fmt_buf7f64_fmt(__nova_bind_v, __nova_bind_buf, __nova_bind_cap, __nova_bind_kind, __nova_bind_prec));
             }
-            _nv_tmp_1351 = Nova_StringBuilder_method_advance(sb, _nv_tmp_1352);
+            _nv_tmp_1352 = Nova_StringBuilder_method_advance(sb, _nv_tmp_1353);
         }
-        _nv_if_1344 = NOVA_UNIT; (void)(_nv_tmp_1351);
+        _nv_if_1345 = NOVA_UNIT; (void)(_nv_tmp_1352);
     }
-    (void)(_nv_if_1344);
-    nova_unit _nv_if_1353;
+    (void)(_nv_if_1345);
+    nova_unit _nv_if_1354;
     if (zero_pad) {
         nova_int zp_width = Nova_int_method_max(nova_int_checked_sub(width, prefix_len), ((nova_int)0LL));
-        _nv_if_1353 = NOVA_UNIT; (void)(Nova_StringBuilder_method_pad_in_place(sb, nova_int_checked_add(mark, prefix_len), zp_width, ((nova_char)48U), (nova_int)(intptr_t)nova_make_Align_Right()));
+        _nv_if_1354 = NOVA_UNIT; (void)(Nova_StringBuilder_method_pad_in_place(sb, nova_int_checked_add(mark, prefix_len), zp_width, ((nova_char)48U), (nova_int)(intptr_t)nova_make_Align_Right()));
     } else {
-        _nv_if_1353 = NOVA_UNIT; (void)(Nova_StringBuilder_method_pad_in_place(sb, mark, width, fill, align));
+        _nv_if_1354 = NOVA_UNIT; (void)(Nova_StringBuilder_method_pad_in_place(sb, mark, width, fill, align));
     }
-    _nv_if_1353;
+    _nv_if_1354;
     return NOVA_UNIT;
 }
 
@@ -14517,11 +14518,11 @@ static nova_unit nova_fn_7runtime14string_builder16f32_display_spec(Nova_StringB
     nova_preempt_check();
     nova_int mark = Nova_StringBuilder_method_byte_len(sb);
     (void)(Nova_StringBuilder_method_reserve(sb, Nova_const_runtime_string_builder_DISPLAY_F32_CAP));
-    Nova_StringBuilder* _nv_tmp_1354;
+    Nova_StringBuilder* _nv_tmp_1355;
     {
-        _nv_tmp_1354 = Nova_StringBuilder_method_advance(sb, nova_fn_7runtime7fmt_buf7f32_fmt(v, Nova_StringBuilder_method_spare(sb), Nova_const_runtime_string_builder_DISPLAY_F32_CAP));
+        _nv_tmp_1355 = Nova_StringBuilder_method_advance(sb, nova_fn_7runtime7fmt_buf7f32_fmt(v, Nova_StringBuilder_method_spare(sb), Nova_const_runtime_string_builder_DISPLAY_F32_CAP));
     }
-    (void)(_nv_tmp_1354);
+    (void)(_nv_tmp_1355);
     Nova_StringBuilder_method_pad_in_place(sb, mark, width, fill, align);
     return NOVA_UNIT;
 }
@@ -14530,11 +14531,11 @@ static nova_unit nova_fn_7runtime14string_builder17bool_display_spec(Nova_String
     nova_preempt_check();
     nova_int mark = Nova_StringBuilder_method_byte_len(sb);
     (void)(Nova_StringBuilder_method_reserve(sb, Nova_const_runtime_string_builder_DISPLAY_BOOL_CAP));
-    Nova_StringBuilder* _nv_tmp_1355;
+    Nova_StringBuilder* _nv_tmp_1356;
     {
-        _nv_tmp_1355 = Nova_StringBuilder_method_advance(sb, nova_fn_7runtime7fmt_buf8bool_fmt(v, Nova_StringBuilder_method_spare(sb), Nova_const_runtime_string_builder_DISPLAY_BOOL_CAP));
+        _nv_tmp_1356 = Nova_StringBuilder_method_advance(sb, nova_fn_7runtime7fmt_buf8bool_fmt(v, Nova_StringBuilder_method_spare(sb), Nova_const_runtime_string_builder_DISPLAY_BOOL_CAP));
     }
-    (void)(_nv_tmp_1355);
+    (void)(_nv_tmp_1356);
     Nova_StringBuilder_method_pad_in_place(sb, mark, width, fill, align);
     return NOVA_UNIT;
 }
@@ -14543,11 +14544,11 @@ static nova_unit nova_fn_7runtime14string_builder17char_display_spec(Nova_String
     nova_preempt_check();
     nova_int mark = Nova_StringBuilder_method_byte_len(sb);
     (void)(Nova_StringBuilder_method_reserve(sb, Nova_const_runtime_string_builder_DISPLAY_CHAR_CAP));
-    Nova_StringBuilder* _nv_tmp_1356;
+    Nova_StringBuilder* _nv_tmp_1357;
     {
-        _nv_tmp_1356 = Nova_StringBuilder_method_advance(sb, nova_fn_7runtime7fmt_buf8char_fmt(v, Nova_StringBuilder_method_spare(sb), Nova_const_runtime_string_builder_DISPLAY_CHAR_CAP));
+        _nv_tmp_1357 = Nova_StringBuilder_method_advance(sb, nova_fn_7runtime7fmt_buf8char_fmt(v, Nova_StringBuilder_method_spare(sb), Nova_const_runtime_string_builder_DISPLAY_CHAR_CAP));
     }
-    (void)(_nv_tmp_1356);
+    (void)(_nv_tmp_1357);
     Nova_StringBuilder_method_pad_in_place(sb, mark, width, fill, align);
     return NOVA_UNIT;
 }
@@ -14556,84 +14557,84 @@ static nova_unit nova_fn_7runtime14string_builder23char_debug_display_spec(Nova_
     nova_preempt_check();
     nova_int mark = Nova_StringBuilder_method_byte_len(sb);
     (void)(Nova_StringBuilder_method_reserve(sb, Nova_const_runtime_string_builder_DISPLAY_CHAR_DEBUG_CAP));
-    Nova_StringBuilder* _nv_tmp_1357;
+    Nova_StringBuilder* _nv_tmp_1358;
     {
-        _nv_tmp_1357 = Nova_StringBuilder_method_advance(sb, nova_fn_7runtime7fmt_buf14char_debug_fmt(v, Nova_StringBuilder_method_spare(sb), Nova_const_runtime_string_builder_DISPLAY_CHAR_DEBUG_CAP));
+        _nv_tmp_1358 = Nova_StringBuilder_method_advance(sb, nova_fn_7runtime7fmt_buf14char_debug_fmt(v, Nova_StringBuilder_method_spare(sb), Nova_const_runtime_string_builder_DISPLAY_CHAR_DEBUG_CAP));
     }
-    (void)(_nv_tmp_1357);
+    (void)(_nv_tmp_1358);
     Nova_StringBuilder_method_pad_in_place(sb, mark, width, fill, align);
     return NOVA_UNIT;
 }
 
 static nova_int nova_fn_7runtime14string_builder28display_spec_bytes_for_chars(Nova_Vec____nova_byte* bytes, nova_int nchars) {
     nova_preempt_check();
-    nova_unit _nv_if_1358;
+    nova_unit _nv_if_1359;
     if ((nchars < ((nova_int)0LL))) {
         return Vec____nova_byte_method_len(bytes);
     }
-    (void)(_nv_if_1358);
+    (void)(_nv_if_1359);
     nova_int len = Vec____nova_byte_method_len(bytes);
     nova_int i = ((nova_int)0LL);
     nova_int seen = ((nova_int)0LL);
-    nova_unit _nv_while_1359;
+    nova_unit _nv_while_1360;
     while (1) {
         if (!(((i < len) && (seen < nchars)))) break;
         nova_preempt_check();
         nova_byte b = (*(nova_byte*)nova_idx_chk((void*)(bytes), (i), sizeof(nova_byte)));
         nova_int step = ((nova_int)1LL);
-        nova_unit _nv_if_1360;
+        nova_unit _nv_if_1361;
         if ((b >= ((nova_byte)(((nova_int)240LL))))) {
             step = ((nova_int)4LL);
-            _nv_if_1360 = NOVA_UNIT;
+            _nv_if_1361 = NOVA_UNIT;
         } else {
-            nova_unit _nv_if_1361;
+            nova_unit _nv_if_1362;
             if ((b >= ((nova_byte)(((nova_int)224LL))))) {
                 step = ((nova_int)3LL);
-                _nv_if_1361 = NOVA_UNIT;
+                _nv_if_1362 = NOVA_UNIT;
             } else {
-                nova_unit _nv_if_1362;
+                nova_unit _nv_if_1363;
                 if ((b >= ((nova_byte)(((nova_int)192LL))))) {
                     step = ((nova_int)2LL);
-                    _nv_if_1362 = NOVA_UNIT;
+                    _nv_if_1363 = NOVA_UNIT;
                 }
-                _nv_if_1361 = NOVA_UNIT; (void)(_nv_if_1362);
+                _nv_if_1362 = NOVA_UNIT; (void)(_nv_if_1363);
             }
-            _nv_if_1360 = NOVA_UNIT; (void)(_nv_if_1361);
+            _nv_if_1361 = NOVA_UNIT; (void)(_nv_if_1362);
         }
-        (void)(_nv_if_1360);
-        nova_unit _nv_if_1363;
+        (void)(_nv_if_1361);
+        nova_unit _nv_if_1364;
         if ((nova_int_checked_add(i, step) > len)) {
             step = nova_int_checked_sub(len, i);
-            _nv_if_1363 = NOVA_UNIT;
+            _nv_if_1364 = NOVA_UNIT;
         }
-        (void)(_nv_if_1363);
-        nova_int* _nv_ca_1364 = &(i);
-        *_nv_ca_1364 = nova_int_checked_add(*_nv_ca_1364, step);
-        nova_int* _nv_ca_1365 = &(seen);
-        *_nv_ca_1365 = nova_int_checked_add(*_nv_ca_1365, ((nova_int)1LL));
+        (void)(_nv_if_1364);
+        nova_int* _nv_ca_1365 = &(i);
+        *_nv_ca_1365 = nova_int_checked_add(*_nv_ca_1365, step);
+        nova_int* _nv_ca_1366 = &(seen);
+        *_nv_ca_1366 = nova_int_checked_add(*_nv_ca_1366, ((nova_int)1LL));
     }
-    _nv_while_1359 = NOVA_UNIT;
-    (void)(_nv_while_1359);
-    nova_int _nv_tmp_1366 = i;
-    return _nv_tmp_1366;
+    _nv_while_1360 = NOVA_UNIT;
+    (void)(_nv_while_1360);
+    nova_int _nv_tmp_1367 = i;
+    return _nv_tmp_1367;
 }
 
 static nova_unit nova_fn_7runtime14string_builder16str_display_spec(Nova_StringBuilder* sb, nova_str v, nova_int width, nova_bool has_prec, nova_int prec, Nova_Align* align, nova_char fill) {
     nova_preempt_check();
     nova_int mark = Nova_StringBuilder_method_byte_len(sb);
     Nova_Vec____nova_byte* vb = Nova_str_method_bytes(v);
-    nova_unit _nv_if_1367;
+    nova_unit _nv_if_1368;
     if (has_prec) {
         nova_int cut = nova_fn_7runtime14string_builder28display_spec_bytes_for_chars(vb, prec);
-        Nova_Vec____nova_byte* _nv_tmp_1368 = vb;
-        NovaValue_Range _nv_tmp_1369;
-        _nv_tmp_1369.start = ((nova_int)0LL);
-        _nv_tmp_1369.end = cut;
-        _nv_if_1367 = NOVA_UNIT; (void)(Nova_StringBuilder_method_write(sb, Vec____nova_byte_method_index__NovaValue_Range(_nv_tmp_1368, _nv_tmp_1369)));
+        Nova_Vec____nova_byte* _nv_tmp_1369 = vb;
+        NovaValue_Range _nv_tmp_1370;
+        _nv_tmp_1370.start = ((nova_int)0LL);
+        _nv_tmp_1370.end = cut;
+        _nv_if_1368 = NOVA_UNIT; (void)(Nova_StringBuilder_method_write(sb, Vec____nova_byte_method_index__NovaValue_Range(_nv_tmp_1369, _nv_tmp_1370)));
     } else {
-        _nv_if_1367 = NOVA_UNIT; (void)(Nova_StringBuilder_method_write(sb, vb));
+        _nv_if_1368 = NOVA_UNIT; (void)(Nova_StringBuilder_method_write(sb, vb));
     }
-    (void)(_nv_if_1367);
+    (void)(_nv_if_1368);
     Nova_StringBuilder_method_pad_in_place(sb, mark, width, fill, align);
     return NOVA_UNIT;
 }
@@ -14641,32 +14642,32 @@ static nova_unit nova_fn_7runtime14string_builder16str_display_spec(Nova_StringB
 static nova_unit nova_fn_7runtime14string_builder22str_debug_display_spec(Nova_StringBuilder* sb, nova_str v, nova_int width, nova_bool has_prec, nova_int prec, Nova_Align* align, nova_char fill) {
     nova_preempt_check();
     nova_int cap = nova_int_checked_add(nova_int_checked_mul(Nova_str_method_byte_len(v), ((nova_int)4LL)), ((nova_int)2LL));
-    Nova_Vec____nova_byte* _nv_tmp_1370;
+    Nova_Vec____nova_byte* _nv_tmp_1371;
     {
         nova_int __nova_arg_src0 = cap;
         nova_int __nova_bind_cap = __nova_arg_src0;
-        _nv_tmp_1370 = Nova_Vec____nova_byte_static_new(__nova_bind_cap);
+        _nv_tmp_1371 = Nova_Vec____nova_byte_static_new(__nova_bind_cap);
     }
-    Nova_Vec____nova_byte* scratch = _nv_tmp_1370;
+    Nova_Vec____nova_byte* scratch = _nv_tmp_1371;
     nova_int n = nova_fn_7runtime7fmt_buf13str_debug_fmt(v, ((scratch)->data), cap);
-    Nova_Vec____nova_byte* _nv_tmp_1371;
+    Nova_Vec____nova_byte* _nv_tmp_1372;
     {
-        _nv_tmp_1371 = Vec____nova_byte_method_advance(scratch, n);
+        _nv_tmp_1372 = Vec____nova_byte_method_advance(scratch, n);
     }
-    (void)(_nv_tmp_1371);
+    (void)(_nv_tmp_1372);
     nova_int mark = Nova_StringBuilder_method_byte_len(sb);
-    nova_unit _nv_if_1372;
+    nova_unit _nv_if_1373;
     if (has_prec) {
         nova_int cut = nova_fn_7runtime14string_builder28display_spec_bytes_for_chars(scratch, prec);
-        Nova_Vec____nova_byte* _nv_tmp_1373 = scratch;
-        NovaValue_Range _nv_tmp_1374;
-        _nv_tmp_1374.start = ((nova_int)0LL);
-        _nv_tmp_1374.end = cut;
-        _nv_if_1372 = NOVA_UNIT; (void)(Nova_StringBuilder_method_write(sb, Vec____nova_byte_method_index__NovaValue_Range(_nv_tmp_1373, _nv_tmp_1374)));
+        Nova_Vec____nova_byte* _nv_tmp_1374 = scratch;
+        NovaValue_Range _nv_tmp_1375;
+        _nv_tmp_1375.start = ((nova_int)0LL);
+        _nv_tmp_1375.end = cut;
+        _nv_if_1373 = NOVA_UNIT; (void)(Nova_StringBuilder_method_write(sb, Vec____nova_byte_method_index__NovaValue_Range(_nv_tmp_1374, _nv_tmp_1375)));
     } else {
-        _nv_if_1372 = NOVA_UNIT; (void)(Nova_StringBuilder_method_write(sb, scratch));
+        _nv_if_1373 = NOVA_UNIT; (void)(Nova_StringBuilder_method_write(sb, scratch));
     }
-    (void)(_nv_if_1372);
+    (void)(_nv_if_1373);
     Nova_StringBuilder_method_pad_in_place(sb, mark, width, fill, align);
     return NOVA_UNIT;
 }
@@ -14712,339 +14713,339 @@ static Nova_FilterIter* Nova_FilterMapIter_method_filter(NovaValue_FilterMapIter
 
 static NovaOpt_nova_str Nova_SplitIter_method_next(NovaValue_SplitIter* nova_self) {
     nova_preempt_check();
-    nova_unit _nv_if_1375;
+    nova_unit _nv_if_1376;
     if (((*nova_self).done)) {
         return ((NovaOpt_nova_str){.tag = NOVA_TAG_Option_None});
     }
-    (void)(_nv_if_1375);
-    nova_unit _nv_if_1376;
+    (void)(_nv_if_1376);
+    nova_unit _nv_if_1377;
     if ((((*nova_self).limit) == ((nova_int)0LL))) {
         ((*nova_self).done) = true;
         return ((NovaOpt_nova_str){.tag = NOVA_TAG_Option_None});
     }
-    (void)(_nv_if_1376);
+    (void)(_nv_if_1377);
     nova_int sn = Nova_str_method_byte_len(((*nova_self).src));
     nova_int sep_len = Nova_str_method_byte_len(((*nova_self).sep));
-    nova_unit _nv_if_1377;
+    nova_unit _nv_if_1378;
     if ((sep_len == ((nova_int)0LL))) {
         ((*nova_self).done) = true;
-        nova_str _nv_tmp_1378 = ((*nova_self).src);
-        NovaValue_Range _nv_tmp_1379;
-        _nv_tmp_1379.start = ((nova_int)0LL);
-        _nv_tmp_1379.end = sn;
-        return ((NovaOpt_nova_str){.tag = NOVA_TAG_Option_Some, .value = (Nova_str_method_index(_nv_tmp_1378, _nv_tmp_1379))});
+        nova_str _nv_tmp_1379 = ((*nova_self).src);
+        NovaValue_Range _nv_tmp_1380;
+        _nv_tmp_1380.start = ((nova_int)0LL);
+        _nv_tmp_1380.end = sn;
+        return ((NovaOpt_nova_str){.tag = NOVA_TAG_Option_Some, .value = (Nova_str_method_index(_nv_tmp_1379, _nv_tmp_1380))});
     }
-    (void)(_nv_if_1377);
-    nova_unit _nv_if_1380;
+    (void)(_nv_if_1378);
+    nova_unit _nv_if_1381;
     if (((((*nova_self).limit) >= ((nova_int)0LL)) && (((*nova_self).splits) >= nova_int_checked_sub(((*nova_self).limit), ((nova_int)1LL))))) {
         ((*nova_self).done) = true;
-        nova_unit _nv_if_1381;
+        nova_unit _nv_if_1382;
         if ((((*nova_self).terminator) && (((*nova_self).start) >= sn))) {
             return ((NovaOpt_nova_str){.tag = NOVA_TAG_Option_None});
         }
-        (void)(_nv_if_1381);
-        nova_str _nv_tmp_1382 = ((*nova_self).src);
-        NovaValue_Range _nv_tmp_1383;
-        _nv_tmp_1383.start = ((*nova_self).start);
-        _nv_tmp_1383.end = sn;
-        return ((NovaOpt_nova_str){.tag = NOVA_TAG_Option_Some, .value = (Nova_str_method_index(_nv_tmp_1382, _nv_tmp_1383))});
+        (void)(_nv_if_1382);
+        nova_str _nv_tmp_1383 = ((*nova_self).src);
+        NovaValue_Range _nv_tmp_1384;
+        _nv_tmp_1384.start = ((*nova_self).start);
+        _nv_tmp_1384.end = sn;
+        return ((NovaOpt_nova_str){.tag = NOVA_TAG_Option_Some, .value = (Nova_str_method_index(_nv_tmp_1383, _nv_tmp_1384))});
     }
-    (void)(_nv_if_1380);
+    (void)(_nv_if_1381);
     nova_int i = ((*nova_self).start);
-    nova_unit _nv_while_1384;
+    nova_unit _nv_while_1385;
     while (1) {
         if (!((nova_int_checked_add(i, sep_len) <= sn))) break;
         nova_preempt_check();
-        nova_bool _nv_tmp_1385;
+        nova_bool _nv_tmp_1386;
         {
-            _nv_tmp_1385 = (nova_bool)((Nova_RawMem_static_compare(((Nova_str_method_ptr(((*nova_self).src))) + (i)), Nova_str_method_ptr(((*nova_self).sep)), sep_len) == ((nova_int)0LL)));
+            _nv_tmp_1386 = (nova_bool)((Nova_RawMem_static_compare(((Nova_str_method_ptr(((*nova_self).src))) + (i)), Nova_str_method_ptr(((*nova_self).sep)), sep_len) == ((nova_int)0LL)));
         }
-        nova_unit _nv_if_1386;
-        if (_nv_tmp_1385) {
-            nova_str _nv_tmp_1387 = ((*nova_self).src);
-            NovaValue_Range _nv_tmp_1388;
-            _nv_tmp_1388.start = ((*nova_self).start);
-            _nv_tmp_1388.end = i;
-            nova_str seg = Nova_str_method_index(_nv_tmp_1387, _nv_tmp_1388);
+        nova_unit _nv_if_1387;
+        if (_nv_tmp_1386) {
+            nova_str _nv_tmp_1388 = ((*nova_self).src);
+            NovaValue_Range _nv_tmp_1389;
+            _nv_tmp_1389.start = ((*nova_self).start);
+            _nv_tmp_1389.end = i;
+            nova_str seg = Nova_str_method_index(_nv_tmp_1388, _nv_tmp_1389);
             ((*nova_self).start) = nova_int_checked_add(i, sep_len);
-            nova_int* _nv_ca_1389 = &(((*nova_self).splits));
-            *_nv_ca_1389 = nova_int_checked_add(*_nv_ca_1389, ((nova_int)1LL));
+            nova_int* _nv_ca_1390 = &(((*nova_self).splits));
+            *_nv_ca_1390 = nova_int_checked_add(*_nv_ca_1390, ((nova_int)1LL));
             return ((NovaOpt_nova_str){.tag = NOVA_TAG_Option_Some, .value = (seg)});
         }
-        (void)(_nv_if_1386);
-        nova_int* _nv_ca_1390 = &(i);
-        *_nv_ca_1390 = nova_int_checked_add(*_nv_ca_1390, ((nova_int)1LL));
+        (void)(_nv_if_1387);
+        nova_int* _nv_ca_1391 = &(i);
+        *_nv_ca_1391 = nova_int_checked_add(*_nv_ca_1391, ((nova_int)1LL));
     }
-    _nv_while_1384 = NOVA_UNIT;
-    (void)(_nv_while_1384);
+    _nv_while_1385 = NOVA_UNIT;
+    (void)(_nv_while_1385);
     ((*nova_self).done) = true;
-    nova_unit _nv_if_1391;
+    nova_unit _nv_if_1392;
     if ((((*nova_self).terminator) && (((*nova_self).start) >= sn))) {
         return ((NovaOpt_nova_str){.tag = NOVA_TAG_Option_None});
     }
-    (void)(_nv_if_1391);
-    nova_str _nv_tmp_1392 = ((*nova_self).src);
-    NovaValue_Range _nv_tmp_1393;
-    _nv_tmp_1393.start = ((*nova_self).start);
-    _nv_tmp_1393.end = sn;
-    NovaOpt_nova_str _nv_tmp_1394 = ((NovaOpt_nova_str){.tag = NOVA_TAG_Option_Some, .value = (Nova_str_method_index(_nv_tmp_1392, _nv_tmp_1393))});
-    return _nv_tmp_1394;
+    (void)(_nv_if_1392);
+    nova_str _nv_tmp_1393 = ((*nova_self).src);
+    NovaValue_Range _nv_tmp_1394;
+    _nv_tmp_1394.start = ((*nova_self).start);
+    _nv_tmp_1394.end = sn;
+    NovaOpt_nova_str _nv_tmp_1395 = ((NovaOpt_nova_str){.tag = NOVA_TAG_Option_Some, .value = (Nova_str_method_index(_nv_tmp_1393, _nv_tmp_1394))});
+    return _nv_tmp_1395;
 }
 
 static NovaValue_FilterIter____NovaValue_SplitIter__nova_str Nova_SplitIter_method_filter(NovaValue_SplitIter* nova_self, void* pred) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    NovaValue_FilterIter____NovaValue_SplitIter__nova_str _nv_tmp_1395;
-    _nv_tmp_1395.src = (*nova_self);
-    _nv_tmp_1395.pred = (void*)(intptr_t)(pred);
-    return _nv_tmp_1395;
+    NovaValue_FilterIter____NovaValue_SplitIter__nova_str _nv_tmp_1396;
+    _nv_tmp_1396.src = (*nova_self);
+    _nv_tmp_1396.pred = (void*)(intptr_t)(pred);
+    return _nv_tmp_1396;
 }
 
 static NovaOpt_nova_str Nova_RSplitIter_method_next(NovaValue_RSplitIter* nova_self) {
     nova_preempt_check();
-    nova_unit _nv_if_1396;
+    nova_unit _nv_if_1397;
     if (((*nova_self).done)) {
         return ((NovaOpt_nova_str){.tag = NOVA_TAG_Option_None});
     }
-    (void)(_nv_if_1396);
-    nova_unit _nv_if_1397;
+    (void)(_nv_if_1397);
+    nova_unit _nv_if_1398;
     if ((((*nova_self).limit) == ((nova_int)0LL))) {
         ((*nova_self).done) = true;
         return ((NovaOpt_nova_str){.tag = NOVA_TAG_Option_None});
     }
-    (void)(_nv_if_1397);
+    (void)(_nv_if_1398);
     nova_int sep_len = Nova_str_method_byte_len(((*nova_self).sep));
-    nova_unit _nv_if_1398;
+    nova_unit _nv_if_1399;
     if ((sep_len == ((nova_int)0LL))) {
         ((*nova_self).done) = true;
-        nova_str _nv_tmp_1399 = ((*nova_self).src);
-        NovaValue_Range _nv_tmp_1400;
-        _nv_tmp_1400.start = ((nova_int)0LL);
-        _nv_tmp_1400.end = ((*nova_self).end);
-        return ((NovaOpt_nova_str){.tag = NOVA_TAG_Option_Some, .value = (Nova_str_method_index(_nv_tmp_1399, _nv_tmp_1400))});
+        nova_str _nv_tmp_1400 = ((*nova_self).src);
+        NovaValue_Range _nv_tmp_1401;
+        _nv_tmp_1401.start = ((nova_int)0LL);
+        _nv_tmp_1401.end = ((*nova_self).end);
+        return ((NovaOpt_nova_str){.tag = NOVA_TAG_Option_Some, .value = (Nova_str_method_index(_nv_tmp_1400, _nv_tmp_1401))});
     }
-    (void)(_nv_if_1398);
-    nova_unit _nv_if_1401;
+    (void)(_nv_if_1399);
+    nova_unit _nv_if_1402;
     if (((((*nova_self).limit) >= ((nova_int)0LL)) && (((*nova_self).splits) >= nova_int_checked_sub(((*nova_self).limit), ((nova_int)1LL))))) {
         ((*nova_self).done) = true;
-        nova_str _nv_tmp_1402 = ((*nova_self).src);
-        NovaValue_Range _nv_tmp_1403;
-        _nv_tmp_1403.start = ((nova_int)0LL);
-        _nv_tmp_1403.end = ((*nova_self).end);
-        return ((NovaOpt_nova_str){.tag = NOVA_TAG_Option_Some, .value = (Nova_str_method_index(_nv_tmp_1402, _nv_tmp_1403))});
+        nova_str _nv_tmp_1403 = ((*nova_self).src);
+        NovaValue_Range _nv_tmp_1404;
+        _nv_tmp_1404.start = ((nova_int)0LL);
+        _nv_tmp_1404.end = ((*nova_self).end);
+        return ((NovaOpt_nova_str){.tag = NOVA_TAG_Option_Some, .value = (Nova_str_method_index(_nv_tmp_1403, _nv_tmp_1404))});
     }
-    (void)(_nv_if_1401);
+    (void)(_nv_if_1402);
     nova_int i = nova_int_checked_sub(((*nova_self).end), sep_len);
-    nova_unit _nv_while_1404;
+    nova_unit _nv_while_1405;
     while (1) {
         if (!((i >= ((nova_int)0LL)))) break;
         nova_preempt_check();
-        nova_bool _nv_tmp_1405;
+        nova_bool _nv_tmp_1406;
         {
-            _nv_tmp_1405 = (nova_bool)((Nova_RawMem_static_compare(((Nova_str_method_ptr(((*nova_self).src))) + (i)), Nova_str_method_ptr(((*nova_self).sep)), sep_len) == ((nova_int)0LL)));
+            _nv_tmp_1406 = (nova_bool)((Nova_RawMem_static_compare(((Nova_str_method_ptr(((*nova_self).src))) + (i)), Nova_str_method_ptr(((*nova_self).sep)), sep_len) == ((nova_int)0LL)));
         }
-        nova_unit _nv_if_1406;
-        if (_nv_tmp_1405) {
-            nova_str _nv_tmp_1407 = ((*nova_self).src);
-            NovaValue_Range _nv_tmp_1408;
-            _nv_tmp_1408.start = nova_int_checked_add(i, sep_len);
-            _nv_tmp_1408.end = ((*nova_self).end);
-            nova_str seg = Nova_str_method_index(_nv_tmp_1407, _nv_tmp_1408);
+        nova_unit _nv_if_1407;
+        if (_nv_tmp_1406) {
+            nova_str _nv_tmp_1408 = ((*nova_self).src);
+            NovaValue_Range _nv_tmp_1409;
+            _nv_tmp_1409.start = nova_int_checked_add(i, sep_len);
+            _nv_tmp_1409.end = ((*nova_self).end);
+            nova_str seg = Nova_str_method_index(_nv_tmp_1408, _nv_tmp_1409);
             ((*nova_self).end) = i;
-            nova_int* _nv_ca_1409 = &(((*nova_self).splits));
-            *_nv_ca_1409 = nova_int_checked_add(*_nv_ca_1409, ((nova_int)1LL));
+            nova_int* _nv_ca_1410 = &(((*nova_self).splits));
+            *_nv_ca_1410 = nova_int_checked_add(*_nv_ca_1410, ((nova_int)1LL));
             return ((NovaOpt_nova_str){.tag = NOVA_TAG_Option_Some, .value = (seg)});
         }
-        (void)(_nv_if_1406);
-        nova_int* _nv_ca_1410 = &(i);
-        *_nv_ca_1410 = nova_int_checked_sub(*_nv_ca_1410, ((nova_int)1LL));
+        (void)(_nv_if_1407);
+        nova_int* _nv_ca_1411 = &(i);
+        *_nv_ca_1411 = nova_int_checked_sub(*_nv_ca_1411, ((nova_int)1LL));
     }
-    _nv_while_1404 = NOVA_UNIT;
-    (void)(_nv_while_1404);
+    _nv_while_1405 = NOVA_UNIT;
+    (void)(_nv_while_1405);
     ((*nova_self).done) = true;
-    nova_str _nv_tmp_1411 = ((*nova_self).src);
-    NovaValue_Range _nv_tmp_1412;
-    _nv_tmp_1412.start = ((nova_int)0LL);
-    _nv_tmp_1412.end = ((*nova_self).end);
-    NovaOpt_nova_str _nv_tmp_1413 = ((NovaOpt_nova_str){.tag = NOVA_TAG_Option_Some, .value = (Nova_str_method_index(_nv_tmp_1411, _nv_tmp_1412))});
-    return _nv_tmp_1413;
+    nova_str _nv_tmp_1412 = ((*nova_self).src);
+    NovaValue_Range _nv_tmp_1413;
+    _nv_tmp_1413.start = ((nova_int)0LL);
+    _nv_tmp_1413.end = ((*nova_self).end);
+    NovaOpt_nova_str _nv_tmp_1414 = ((NovaOpt_nova_str){.tag = NOVA_TAG_Option_Some, .value = (Nova_str_method_index(_nv_tmp_1412, _nv_tmp_1413))});
+    return _nv_tmp_1414;
 }
 
 static NovaValue_FilterIter____NovaValue_RSplitIter__nova_str Nova_RSplitIter_method_filter(NovaValue_RSplitIter* nova_self, void* pred) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    NovaValue_FilterIter____NovaValue_RSplitIter__nova_str _nv_tmp_1414;
-    _nv_tmp_1414.src = (*nova_self);
-    _nv_tmp_1414.pred = (void*)(intptr_t)(pred);
-    return _nv_tmp_1414;
+    NovaValue_FilterIter____NovaValue_RSplitIter__nova_str _nv_tmp_1415;
+    _nv_tmp_1415.src = (*nova_self);
+    _nv_tmp_1415.pred = (void*)(intptr_t)(pred);
+    return _nv_tmp_1415;
 }
 
 static NovaOpt_nova_str Nova_AsciiWhitespaceIter_method_next(NovaValue_AsciiWhitespaceIter* nova_self) {
     nova_preempt_check();
     nova_int sn = Nova_str_method_byte_len(((*nova_self).src));
     nova_int i = ((*nova_self).start);
-    nova_unit _nv_while_1415;
+    nova_unit _nv_while_1416;
     while (1) {
-        nova_bool _nv_tmp_1417 = ((i < sn));
-        if (_nv_tmp_1417) {
-            nova_byte _nv_tmp_1416;
+        nova_bool _nv_tmp_1418 = ((i < sn));
+        if (_nv_tmp_1418) {
+            nova_byte _nv_tmp_1417;
             {
-                _nv_tmp_1416 = (nova_byte)((*((Nova_str_method_ptr(((*nova_self).src))) + (i))));
+                _nv_tmp_1417 = (nova_byte)((*((Nova_str_method_ptr(((*nova_self).src))) + (i))));
             }
-            _nv_tmp_1417 = (nova_fn_7runtime6string11is_ascii_ws(((nova_int)(_nv_tmp_1416))));
+            _nv_tmp_1418 = (nova_fn_7runtime6string11is_ascii_ws(((nova_int)(_nv_tmp_1417))));
         }
-        if (!(_nv_tmp_1417)) break;
+        if (!(_nv_tmp_1418)) break;
         nova_preempt_check();
-        nova_int* _nv_ca_1418 = &(i);
-        *_nv_ca_1418 = nova_int_checked_add(*_nv_ca_1418, ((nova_int)1LL));
+        nova_int* _nv_ca_1419 = &(i);
+        *_nv_ca_1419 = nova_int_checked_add(*_nv_ca_1419, ((nova_int)1LL));
     }
-    _nv_while_1415 = NOVA_UNIT;
-    (void)(_nv_while_1415);
-    nova_unit _nv_if_1419;
+    _nv_while_1416 = NOVA_UNIT;
+    (void)(_nv_while_1416);
+    nova_unit _nv_if_1420;
     if ((i >= sn)) {
         ((*nova_self).start) = sn;
         return ((NovaOpt_nova_str){.tag = NOVA_TAG_Option_None});
     }
-    (void)(_nv_if_1419);
+    (void)(_nv_if_1420);
     nova_int word_start = i;
-    nova_unit _nv_while_1420;
+    nova_unit _nv_while_1421;
     while (1) {
-        nova_bool _nv_tmp_1422 = ((i < sn));
-        if (_nv_tmp_1422) {
-            nova_byte _nv_tmp_1421;
+        nova_bool _nv_tmp_1423 = ((i < sn));
+        if (_nv_tmp_1423) {
+            nova_byte _nv_tmp_1422;
             {
-                _nv_tmp_1421 = (nova_byte)((*((Nova_str_method_ptr(((*nova_self).src))) + (i))));
+                _nv_tmp_1422 = (nova_byte)((*((Nova_str_method_ptr(((*nova_self).src))) + (i))));
             }
-            _nv_tmp_1422 = ((!nova_fn_7runtime6string11is_ascii_ws(((nova_int)(_nv_tmp_1421)))));
+            _nv_tmp_1423 = ((!nova_fn_7runtime6string11is_ascii_ws(((nova_int)(_nv_tmp_1422)))));
         }
-        if (!(_nv_tmp_1422)) break;
+        if (!(_nv_tmp_1423)) break;
         nova_preempt_check();
-        nova_int* _nv_ca_1423 = &(i);
-        *_nv_ca_1423 = nova_int_checked_add(*_nv_ca_1423, ((nova_int)1LL));
+        nova_int* _nv_ca_1424 = &(i);
+        *_nv_ca_1424 = nova_int_checked_add(*_nv_ca_1424, ((nova_int)1LL));
     }
-    _nv_while_1420 = NOVA_UNIT;
-    (void)(_nv_while_1420);
+    _nv_while_1421 = NOVA_UNIT;
+    (void)(_nv_while_1421);
     ((*nova_self).start) = i;
-    nova_str _nv_tmp_1424 = ((*nova_self).src);
-    NovaValue_Range _nv_tmp_1425;
-    _nv_tmp_1425.start = word_start;
-    _nv_tmp_1425.end = i;
-    NovaOpt_nova_str _nv_tmp_1426 = ((NovaOpt_nova_str){.tag = NOVA_TAG_Option_Some, .value = (Nova_str_method_index(_nv_tmp_1424, _nv_tmp_1425))});
-    return _nv_tmp_1426;
+    nova_str _nv_tmp_1425 = ((*nova_self).src);
+    NovaValue_Range _nv_tmp_1426;
+    _nv_tmp_1426.start = word_start;
+    _nv_tmp_1426.end = i;
+    NovaOpt_nova_str _nv_tmp_1427 = ((NovaOpt_nova_str){.tag = NOVA_TAG_Option_Some, .value = (Nova_str_method_index(_nv_tmp_1425, _nv_tmp_1426))});
+    return _nv_tmp_1427;
 }
 
 static NovaValue_FilterIter____NovaValue_AsciiWhitespaceIter__nova_str Nova_AsciiWhitespaceIter_method_filter(NovaValue_AsciiWhitespaceIter nova_self, void* pred) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    NovaValue_FilterIter____NovaValue_AsciiWhitespaceIter__nova_str _nv_tmp_1427;
-    _nv_tmp_1427.src = nova_self;
-    _nv_tmp_1427.pred = (void*)(intptr_t)(pred);
-    return _nv_tmp_1427;
+    NovaValue_FilterIter____NovaValue_AsciiWhitespaceIter__nova_str _nv_tmp_1428;
+    _nv_tmp_1428.src = nova_self;
+    _nv_tmp_1428.pred = (void*)(intptr_t)(pred);
+    return _nv_tmp_1428;
 }
 
 static nova_bool Nova_str_method_starts_with(nova_str nova_self, nova_str prefix) {
     nova_preempt_check();
     nova_int sn = Nova_str_method_byte_len(nova_self);
     nova_int pn = Nova_str_method_byte_len(prefix);
-    nova_unit _nv_if_1428;
+    nova_unit _nv_if_1429;
     if ((pn > sn)) {
         return false;
     }
-    (void)(_nv_if_1428);
-    nova_bool _nv_tmp_1429;
+    (void)(_nv_if_1429);
+    nova_bool _nv_tmp_1430;
     {
-        _nv_tmp_1429 = (nova_bool)((Nova_RawMem_static_compare((nova_self.ptr), (prefix.ptr), pn) == ((nova_int)0LL)));
+        _nv_tmp_1430 = (nova_bool)((Nova_RawMem_static_compare((nova_self.ptr), (prefix.ptr), pn) == ((nova_int)0LL)));
     }
-    nova_bool _nv_tmp_1430 = _nv_tmp_1429;
-    return _nv_tmp_1430;
+    nova_bool _nv_tmp_1431 = _nv_tmp_1430;
+    return _nv_tmp_1431;
 }
 
 static nova_bool Nova_str_method_ends_with(nova_str nova_self, nova_str suffix) {
     nova_preempt_check();
     nova_int sn = Nova_str_method_byte_len(nova_self);
     nova_int fn_len = Nova_str_method_byte_len(suffix);
-    nova_unit _nv_if_1431;
+    nova_unit _nv_if_1432;
     if ((fn_len > sn)) {
         return false;
     }
-    (void)(_nv_if_1431);
-    nova_bool _nv_tmp_1432;
+    (void)(_nv_if_1432);
+    nova_bool _nv_tmp_1433;
     {
-        _nv_tmp_1432 = (nova_bool)((Nova_RawMem_static_compare((((nova_self.ptr)) + (nova_int_checked_sub(sn, fn_len))), (suffix.ptr), fn_len) == ((nova_int)0LL)));
+        _nv_tmp_1433 = (nova_bool)((Nova_RawMem_static_compare((((nova_self.ptr)) + (nova_int_checked_sub(sn, fn_len))), (suffix.ptr), fn_len) == ((nova_int)0LL)));
     }
-    nova_bool _nv_tmp_1433 = _nv_tmp_1432;
-    return _nv_tmp_1433;
+    nova_bool _nv_tmp_1434 = _nv_tmp_1433;
+    return _nv_tmp_1434;
 }
 
 static nova_bool Nova_str_method_contains(nova_str nova_self, nova_str needle) {
     nova_preempt_check();
     nova_int nn = Nova_str_method_byte_len(needle);
-    nova_unit _nv_if_1434;
+    nova_unit _nv_if_1435;
     if ((nn == ((nova_int)0LL))) {
         return true;
     }
-    (void)(_nv_if_1434);
+    (void)(_nv_if_1435);
     nova_int sn = Nova_str_method_byte_len(nova_self);
-    nova_unit _nv_if_1435;
+    nova_unit _nv_if_1436;
     if ((nn > sn)) {
         return false;
     }
-    (void)(_nv_if_1435);
+    (void)(_nv_if_1436);
     nova_int i = ((nova_int)0LL);
-    nova_unit _nv_while_1436;
+    nova_unit _nv_while_1437;
     while (1) {
         if (!((nova_int_checked_add(i, nn) <= sn))) break;
         nova_preempt_check();
-        nova_bool _nv_tmp_1437;
+        nova_bool _nv_tmp_1438;
         {
-            _nv_tmp_1437 = (nova_bool)((Nova_RawMem_static_compare((((nova_self.ptr)) + (i)), (needle.ptr), nn) == ((nova_int)0LL)));
+            _nv_tmp_1438 = (nova_bool)((Nova_RawMem_static_compare((((nova_self.ptr)) + (i)), (needle.ptr), nn) == ((nova_int)0LL)));
         }
-        nova_unit _nv_if_1438;
-        if (_nv_tmp_1437) {
+        nova_unit _nv_if_1439;
+        if (_nv_tmp_1438) {
             return true;
         }
-        (void)(_nv_if_1438);
-        nova_int* _nv_ca_1439 = &(i);
-        *_nv_ca_1439 = nova_int_checked_add(*_nv_ca_1439, ((nova_int)1LL));
+        (void)(_nv_if_1439);
+        nova_int* _nv_ca_1440 = &(i);
+        *_nv_ca_1440 = nova_int_checked_add(*_nv_ca_1440, ((nova_int)1LL));
     }
-    _nv_while_1436 = NOVA_UNIT;
-    (void)(_nv_while_1436);
-    nova_bool _nv_tmp_1440 = false;
-    return _nv_tmp_1440;
+    _nv_while_1437 = NOVA_UNIT;
+    (void)(_nv_while_1437);
+    nova_bool _nv_tmp_1441 = false;
+    return _nv_tmp_1441;
 }
 
 static NovaOpt_nova_int Nova_str_method_find(nova_str nova_self, nova_str needle) {
     nova_preempt_check();
     nova_int nn = Nova_str_method_byte_len(needle);
-    nova_unit _nv_if_1441;
+    nova_unit _nv_if_1442;
     if ((nn == ((nova_int)0LL))) {
         return ((NovaOpt_nova_int){.tag = NOVA_TAG_Option_Some, .value = (((nova_int)0LL))});
     }
-    (void)(_nv_if_1441);
+    (void)(_nv_if_1442);
     nova_int sn = Nova_str_method_byte_len(nova_self);
-    nova_unit _nv_if_1442;
+    nova_unit _nv_if_1443;
     if ((nn > sn)) {
         return ((NovaOpt_nova_int){.tag = NOVA_TAG_Option_None});
     }
-    (void)(_nv_if_1442);
+    (void)(_nv_if_1443);
     nova_int i = ((nova_int)0LL);
-    nova_unit _nv_while_1443;
+    nova_unit _nv_while_1444;
     while (1) {
         if (!((nova_int_checked_add(i, nn) <= sn))) break;
         nova_preempt_check();
-        nova_bool _nv_tmp_1444;
+        nova_bool _nv_tmp_1445;
         {
-            _nv_tmp_1444 = (nova_bool)((Nova_RawMem_static_compare((((nova_self.ptr)) + (i)), (needle.ptr), nn) == ((nova_int)0LL)));
+            _nv_tmp_1445 = (nova_bool)((Nova_RawMem_static_compare((((nova_self.ptr)) + (i)), (needle.ptr), nn) == ((nova_int)0LL)));
         }
-        nova_unit _nv_if_1445;
-        if (_nv_tmp_1444) {
+        nova_unit _nv_if_1446;
+        if (_nv_tmp_1445) {
             return ((NovaOpt_nova_int){.tag = NOVA_TAG_Option_Some, .value = (i)});
         }
-        (void)(_nv_if_1445);
-        nova_int* _nv_ca_1446 = &(i);
-        *_nv_ca_1446 = nova_int_checked_add(*_nv_ca_1446, ((nova_int)1LL));
+        (void)(_nv_if_1446);
+        nova_int* _nv_ca_1447 = &(i);
+        *_nv_ca_1447 = nova_int_checked_add(*_nv_ca_1447, ((nova_int)1LL));
     }
-    _nv_while_1443 = NOVA_UNIT;
-    (void)(_nv_while_1443);
-    NovaOpt_nova_int _nv_tmp_1447 = ((NovaOpt_nova_int){.tag = NOVA_TAG_Option_None});
-    return _nv_tmp_1447;
+    _nv_while_1444 = NOVA_UNIT;
+    (void)(_nv_while_1444);
+    NovaOpt_nova_int _nv_tmp_1448 = ((NovaOpt_nova_int){.tag = NOVA_TAG_Option_None});
+    return _nv_tmp_1448;
 }
 
 static nova_bool nova_fn_7runtime6string11is_ascii_ws(nova_int b) {
@@ -15054,75 +15055,75 @@ static nova_bool nova_fn_7runtime6string11is_ascii_ws(nova_int b) {
 
 static Nova_Vec____nova_str* Nova_str_method_lines(nova_str nova_self) {
     nova_preempt_check();
-    Nova_Vec____nova_str* _nv_tmp_1448;
+    Nova_Vec____nova_str* _nv_tmp_1449;
     {
         nova_int cap = ((nova_int)0LL);
-        _nv_tmp_1448 = Nova_Vec____nova_str_static_new(cap);
+        _nv_tmp_1449 = Nova_Vec____nova_str_static_new(cap);
     }
-    Nova_Vec____nova_str* out = _nv_tmp_1448;
+    Nova_Vec____nova_str* out = _nv_tmp_1449;
     nova_int sn = Nova_str_method_byte_len(nova_self);
-    nova_unit _nv_if_1449;
+    nova_unit _nv_if_1450;
     if ((sn == ((nova_int)0LL))) {
         return out;
     }
-    (void)(_nv_if_1449);
+    (void)(_nv_if_1450);
     nova_int start = ((nova_int)0LL);
     nova_int i = ((nova_int)0LL);
-    nova_unit _nv_while_1450;
+    nova_unit _nv_while_1451;
     while (1) {
         if (!((i < sn))) break;
         nova_preempt_check();
-        nova_byte _nv_tmp_1451;
+        nova_byte _nv_tmp_1452;
         {
-            _nv_tmp_1451 = (nova_byte)((*(((nova_self.ptr)) + (i))));
+            _nv_tmp_1452 = (nova_byte)((*(((nova_self.ptr)) + (i))));
         }
-        nova_unit _nv_if_1452;
-        if ((((nova_int)(_nv_tmp_1451)) == ((nova_int)10LL))) {
+        nova_unit _nv_if_1453;
+        if ((((nova_int)(_nv_tmp_1452)) == ((nova_int)10LL))) {
             nova_int end = i;
-            nova_bool _nv_tmp_1454 = ((end > start));
-            if (_nv_tmp_1454) {
-                nova_byte _nv_tmp_1453;
+            nova_bool _nv_tmp_1455 = ((end > start));
+            if (_nv_tmp_1455) {
+                nova_byte _nv_tmp_1454;
                 {
-                    _nv_tmp_1453 = (nova_byte)((*(((nova_self.ptr)) + (nova_int_checked_sub(end, ((nova_int)1LL))))));
+                    _nv_tmp_1454 = (nova_byte)((*(((nova_self.ptr)) + (nova_int_checked_sub(end, ((nova_int)1LL))))));
                 }
-                _nv_tmp_1454 = ((((nova_int)(_nv_tmp_1453)) == ((nova_int)13LL)));
+                _nv_tmp_1455 = ((((nova_int)(_nv_tmp_1454)) == ((nova_int)13LL)));
             }
-            nova_unit _nv_if_1455;
-            if (_nv_tmp_1454) {
-                nova_int* _nv_ca_1456 = &(end);
-                *_nv_ca_1456 = nova_int_checked_sub(*_nv_ca_1456, ((nova_int)1LL));
-                _nv_if_1455 = NOVA_UNIT;
+            nova_unit _nv_if_1456;
+            if (_nv_tmp_1455) {
+                nova_int* _nv_ca_1457 = &(end);
+                *_nv_ca_1457 = nova_int_checked_sub(*_nv_ca_1457, ((nova_int)1LL));
+                _nv_if_1456 = NOVA_UNIT;
             }
-            (void)(_nv_if_1455);
-            nova_str _nv_tmp_1457 = nova_self;
-            NovaValue_Range _nv_tmp_1458;
-            _nv_tmp_1458.start = start;
-            _nv_tmp_1458.end = end;
-            (void)(Vec____nova_str_method_push(out, Nova_str_method_index(_nv_tmp_1457, _nv_tmp_1458)));
-            nova_int* _nv_ca_1459 = &(i);
-            *_nv_ca_1459 = nova_int_checked_add(*_nv_ca_1459, ((nova_int)1LL));
-            start = i;
-            _nv_if_1452 = NOVA_UNIT;
-        } else {
+            (void)(_nv_if_1456);
+            nova_str _nv_tmp_1458 = nova_self;
+            NovaValue_Range _nv_tmp_1459;
+            _nv_tmp_1459.start = start;
+            _nv_tmp_1459.end = end;
+            (void)(Vec____nova_str_method_push(out, Nova_str_method_index(_nv_tmp_1458, _nv_tmp_1459)));
             nova_int* _nv_ca_1460 = &(i);
             *_nv_ca_1460 = nova_int_checked_add(*_nv_ca_1460, ((nova_int)1LL));
-            _nv_if_1452 = NOVA_UNIT;
+            start = i;
+            _nv_if_1453 = NOVA_UNIT;
+        } else {
+            nova_int* _nv_ca_1461 = &(i);
+            *_nv_ca_1461 = nova_int_checked_add(*_nv_ca_1461, ((nova_int)1LL));
+            _nv_if_1453 = NOVA_UNIT;
         }
-        (void)(_nv_if_1452);
+        (void)(_nv_if_1453);
     }
-    _nv_while_1450 = NOVA_UNIT;
-    (void)(_nv_while_1450);
-    nova_unit _nv_if_1461;
+    _nv_while_1451 = NOVA_UNIT;
+    (void)(_nv_while_1451);
+    nova_unit _nv_if_1462;
     if ((start < sn)) {
-        nova_str _nv_tmp_1462 = nova_self;
-        NovaValue_Range _nv_tmp_1463;
-        _nv_tmp_1463.start = start;
-        _nv_tmp_1463.end = sn;
-        _nv_if_1461 = NOVA_UNIT; (void)(Vec____nova_str_method_push(out, Nova_str_method_index(_nv_tmp_1462, _nv_tmp_1463)));
+        nova_str _nv_tmp_1463 = nova_self;
+        NovaValue_Range _nv_tmp_1464;
+        _nv_tmp_1464.start = start;
+        _nv_tmp_1464.end = sn;
+        _nv_if_1462 = NOVA_UNIT; (void)(Vec____nova_str_method_push(out, Nova_str_method_index(_nv_tmp_1463, _nv_tmp_1464)));
     }
-    (void)(_nv_if_1461);
-    Nova_Vec____nova_str* _nv_tmp_1464 = out;
-    return _nv_tmp_1464;
+    (void)(_nv_if_1462);
+    Nova_Vec____nova_str* _nv_tmp_1465 = out;
+    return _nv_tmp_1465;
 }
 
 static nova_bool Nova_str_method_contains__nova_char(nova_str nova_self, nova_char c) {
@@ -15131,59 +15132,59 @@ static nova_bool Nova_str_method_contains__nova_char(nova_str nova_self, nova_ch
     nova_int n = Nova_str_method_byte_len(nova_self);
     uint32_t cp = ((uint32_t)(c));
     nova_int i = ((nova_int)0LL);
-    nova_unit _nv_while_1465;
+    nova_unit _nv_while_1466;
     while (1) {
         if (!((i < n))) break;
         nova_preempt_check();
-        _NovaTuple_2_8_uint32_t_8_nova_int _nv_tmp_1466 = nova_fn_3std8internal4utf817utf8_decode_valid(bytes, i, n);
-        uint32_t decoded = _nv_tmp_1466.f0;
-        nova_int step = _nv_tmp_1466.f1;
-        nova_unit _nv_if_1467;
+        _NovaTuple_2_8_uint32_t_8_nova_int _nv_tmp_1467 = nova_fn_3std8internal4utf817utf8_decode_valid(bytes, i, n);
+        uint32_t decoded = _nv_tmp_1467.f0;
+        nova_int step = _nv_tmp_1467.f1;
+        nova_unit _nv_if_1468;
         if ((decoded == cp)) {
             return true;
         }
-        (void)(_nv_if_1467);
-        nova_int* _nv_ca_1468 = &(i);
-        *_nv_ca_1468 = nova_int_checked_add(*_nv_ca_1468, step);
+        (void)(_nv_if_1468);
+        nova_int* _nv_ca_1469 = &(i);
+        *_nv_ca_1469 = nova_int_checked_add(*_nv_ca_1469, step);
     }
-    _nv_while_1465 = NOVA_UNIT;
-    (void)(_nv_while_1465);
-    nova_bool _nv_tmp_1469 = false;
-    return _nv_tmp_1469;
+    _nv_while_1466 = NOVA_UNIT;
+    (void)(_nv_while_1466);
+    nova_bool _nv_tmp_1470 = false;
+    return _nv_tmp_1470;
 }
 
 static nova_bool Nova_str_method_starts_with__nova_char(nova_str nova_self, nova_char c) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    nova_unit _nv_if_1470;
+    nova_unit _nv_if_1471;
     if (Nova_str_method_is_empty(nova_self)) {
         return false;
     }
-    (void)(_nv_if_1470);
+    (void)(_nv_if_1471);
     Nova_Vec____nova_byte* bytes = Nova_str_method_bytes(nova_self);
-    _NovaTuple_2_8_uint32_t_8_nova_int _nv_tmp_1471 = nova_fn_3std8internal4utf817utf8_decode_valid(bytes, ((nova_int)0LL), Nova_str_method_byte_len(nova_self));
-    uint32_t first_cp = _nv_tmp_1471.f0;
-    nova_bool _nv_tmp_1472 = (first_cp == ((uint32_t)(c)));
-    return _nv_tmp_1472;
+    _NovaTuple_2_8_uint32_t_8_nova_int _nv_tmp_1472 = nova_fn_3std8internal4utf817utf8_decode_valid(bytes, ((nova_int)0LL), Nova_str_method_byte_len(nova_self));
+    uint32_t first_cp = _nv_tmp_1472.f0;
+    nova_bool _nv_tmp_1473 = (first_cp == ((uint32_t)(c)));
+    return _nv_tmp_1473;
 }
 
 static nova_bool Nova_str_method_ends_with__nova_char(nova_str nova_self, nova_char c) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    nova_unit _nv_if_1473;
+    nova_unit _nv_if_1474;
     if (Nova_str_method_is_empty(nova_self)) {
         return false;
     }
-    (void)(_nv_if_1473);
+    (void)(_nv_if_1474);
     Nova_Vec____nova_byte* bytes = Nova_str_method_bytes(nova_self);
     nova_int n = Nova_str_method_byte_len(nova_self);
-    nova_int _nv_tmp_1474;
+    nova_int _nv_tmp_1475;
     {
-        _nv_tmp_1474 = (nova_int)(nova_fn_3std8internal4utf819utf8_previous_start((nova_self.ptr), ((nova_int)0LL), n));
+        _nv_tmp_1475 = (nova_int)(nova_fn_3std8internal4utf819utf8_previous_start((nova_self.ptr), ((nova_int)0LL), n));
     }
-    nova_int i = _nv_tmp_1474;
-    _NovaTuple_2_8_uint32_t_8_nova_int _nv_tmp_1475 = nova_fn_3std8internal4utf817utf8_decode_valid(bytes, i, n);
-    uint32_t last_cp = _nv_tmp_1475.f0;
-    nova_bool _nv_tmp_1476 = (last_cp == ((uint32_t)(c)));
-    return _nv_tmp_1476;
+    nova_int i = _nv_tmp_1475;
+    _NovaTuple_2_8_uint32_t_8_nova_int _nv_tmp_1476 = nova_fn_3std8internal4utf817utf8_decode_valid(bytes, i, n);
+    uint32_t last_cp = _nv_tmp_1476.f0;
+    nova_bool _nv_tmp_1477 = (last_cp == ((uint32_t)(c)));
+    return _nv_tmp_1477;
 }
 
 static nova_int Nova_str_method_end_index(nova_str nova_self) {
@@ -15194,74 +15195,74 @@ static nova_int Nova_str_method_end_index(nova_str nova_self) {
 static nova_str Nova_str_method_index(nova_str nova_self, NovaValue_Range r) {
     nova_preempt_check();
     if (!((((((nova_int)0LL) <= (r.start)) && ((r.start) <= (r.end))) && ((r.end) <= Nova_str_method_byte_len(nova_self))))) nova_contract_violation(NOVA_CONTRACT_PRE, "index", "0 <= r.start && r.start <= r.end && r.end <= @byte_len()", "slice.nv", 68, NULL);
-    nova_bool _nv_tmp_1478 = (((r.start) == Nova_str_method_byte_len(nova_self)));
-    if (!_nv_tmp_1478) {
-        nova_byte _nv_tmp_1477;
+    nova_bool _nv_tmp_1479 = (((r.start) == Nova_str_method_byte_len(nova_self)));
+    if (!_nv_tmp_1479) {
+        nova_byte _nv_tmp_1478;
         {
-            _nv_tmp_1477 = (nova_byte)((*((Nova_str_method_ptr(nova_self)) + ((r.start)))));
+            _nv_tmp_1478 = (nova_byte)((*((Nova_str_method_ptr(nova_self)) + ((r.start)))));
         }
-        _nv_tmp_1478 = ((!nova_fn_3std8internal4utf820utf8_is_continuation(_nv_tmp_1477)));
+        _nv_tmp_1479 = ((!nova_fn_3std8internal4utf820utf8_is_continuation(_nv_tmp_1478)));
     }
-    (void)((nova_assert_loc(_nv_tmp_1478, "r.start == @byte_len() || !utf8_is_continuation(<expr>)", "slice.nv", 70, "str: slice splits a UTF-8 codepoint"), NOVA_UNIT));
-    nova_bool _nv_tmp_1480 = (((r.end) == Nova_str_method_byte_len(nova_self)));
-    if (!_nv_tmp_1480) {
-        nova_byte _nv_tmp_1479;
+    (void)((nova_assert_loc(_nv_tmp_1479, "r.start == @byte_len() || !utf8_is_continuation(<expr>)", "slice.nv", 70, "str: slice splits a UTF-8 codepoint"), NOVA_UNIT));
+    nova_bool _nv_tmp_1481 = (((r.end) == Nova_str_method_byte_len(nova_self)));
+    if (!_nv_tmp_1481) {
+        nova_byte _nv_tmp_1480;
         {
-            _nv_tmp_1479 = (nova_byte)((*((Nova_str_method_ptr(nova_self)) + ((r.end)))));
+            _nv_tmp_1480 = (nova_byte)((*((Nova_str_method_ptr(nova_self)) + ((r.end)))));
         }
-        _nv_tmp_1480 = ((!nova_fn_3std8internal4utf820utf8_is_continuation(_nv_tmp_1479)));
+        _nv_tmp_1481 = ((!nova_fn_3std8internal4utf820utf8_is_continuation(_nv_tmp_1480)));
     }
-    (void)((nova_assert_loc(_nv_tmp_1480, "r.end == @byte_len() || !utf8_is_continuation(<expr>)", "slice.nv", 72, "str: slice splits a UTF-8 codepoint"), NOVA_UNIT));
-    const nova_byte* _nv_tmp_1481;
+    (void)((nova_assert_loc(_nv_tmp_1481, "r.end == @byte_len() || !utf8_is_continuation(<expr>)", "slice.nv", 72, "str: slice splits a UTF-8 codepoint"), NOVA_UNIT));
+    const nova_byte* _nv_tmp_1482;
     {
-        _nv_tmp_1481 = (const nova_byte*)(((Nova_str_method_ptr(nova_self)) + ((r.start))));
+        _nv_tmp_1482 = (const nova_byte*)(((Nova_str_method_ptr(nova_self)) + ((r.start))));
     }
-    const nova_byte* buf = _nv_tmp_1481;
-    nova_str _nv_tmp_1482 = Nova_str_static_new__const_nova_byte_p_nova_int(buf, nova_int_checked_sub((r.end), (r.start)));
-    return _nv_tmp_1482;
+    const nova_byte* buf = _nv_tmp_1482;
+    nova_str _nv_tmp_1483 = Nova_str_static_new__const_nova_byte_p_nova_int(buf, nova_int_checked_sub((r.end), (r.start)));
+    return _nv_tmp_1483;
 }
 
 static NovaOpt_nova_str Nova_str_method_get(nova_str nova_self, NovaValue_Range r) {
     nova_preempt_check();
     nova_int n = Nova_str_method_byte_len(nova_self);
-    nova_unit _nv_if_1483;
+    nova_unit _nv_if_1484;
     if (((((r.start) < ((nova_int)0LL)) || ((r.end) < (r.start))) || ((r.end) > n))) {
         return ((NovaOpt_nova_str){.tag = NOVA_TAG_Option_None});
     }
-    (void)(_nv_if_1483);
-    nova_bool _nv_tmp_1485 = (((r.start) < n));
-    if (_nv_tmp_1485) {
-        nova_byte _nv_tmp_1484;
+    (void)(_nv_if_1484);
+    nova_bool _nv_tmp_1486 = (((r.start) < n));
+    if (_nv_tmp_1486) {
+        nova_byte _nv_tmp_1485;
         {
-            _nv_tmp_1484 = (nova_byte)((*((Nova_str_method_ptr(nova_self)) + ((r.start)))));
+            _nv_tmp_1485 = (nova_byte)((*((Nova_str_method_ptr(nova_self)) + ((r.start)))));
         }
-        _nv_tmp_1485 = (nova_fn_3std8internal4utf820utf8_is_continuation(_nv_tmp_1484));
+        _nv_tmp_1486 = (nova_fn_3std8internal4utf820utf8_is_continuation(_nv_tmp_1485));
     }
-    nova_unit _nv_if_1486;
-    if (_nv_tmp_1485) {
+    nova_unit _nv_if_1487;
+    if (_nv_tmp_1486) {
         return ((NovaOpt_nova_str){.tag = NOVA_TAG_Option_None});
     }
-    (void)(_nv_if_1486);
-    nova_bool _nv_tmp_1488 = (((r.end) < n));
-    if (_nv_tmp_1488) {
-        nova_byte _nv_tmp_1487;
+    (void)(_nv_if_1487);
+    nova_bool _nv_tmp_1489 = (((r.end) < n));
+    if (_nv_tmp_1489) {
+        nova_byte _nv_tmp_1488;
         {
-            _nv_tmp_1487 = (nova_byte)((*((Nova_str_method_ptr(nova_self)) + ((r.end)))));
+            _nv_tmp_1488 = (nova_byte)((*((Nova_str_method_ptr(nova_self)) + ((r.end)))));
         }
-        _nv_tmp_1488 = (nova_fn_3std8internal4utf820utf8_is_continuation(_nv_tmp_1487));
+        _nv_tmp_1489 = (nova_fn_3std8internal4utf820utf8_is_continuation(_nv_tmp_1488));
     }
-    nova_unit _nv_if_1489;
-    if (_nv_tmp_1488) {
+    nova_unit _nv_if_1490;
+    if (_nv_tmp_1489) {
         return ((NovaOpt_nova_str){.tag = NOVA_TAG_Option_None});
     }
-    (void)(_nv_if_1489);
-    const nova_byte* _nv_tmp_1490;
+    (void)(_nv_if_1490);
+    const nova_byte* _nv_tmp_1491;
     {
-        _nv_tmp_1490 = (const nova_byte*)(((Nova_str_method_ptr(nova_self)) + ((r.start))));
+        _nv_tmp_1491 = (const nova_byte*)(((Nova_str_method_ptr(nova_self)) + ((r.start))));
     }
-    const nova_byte* buf = _nv_tmp_1490;
-    NovaOpt_nova_str _nv_tmp_1491 = ((NovaOpt_nova_str){.tag = NOVA_TAG_Option_Some, .value = (Nova_str_static_new__const_nova_byte_p_nova_int(buf, nova_int_checked_sub((r.end), (r.start))))});
-    return _nv_tmp_1491;
+    const nova_byte* buf = _nv_tmp_1491;
+    NovaOpt_nova_str _nv_tmp_1492 = ((NovaOpt_nova_str){.tag = NOVA_TAG_Option_Some, .value = (Nova_str_static_new__const_nova_byte_p_nova_int(buf, nova_int_checked_sub((r.end), (r.start))))});
+    return _nv_tmp_1492;
 }
 
 static nova_str nova_fn_7runtime6string9ascii_map(nova_str s, nova_int low, nova_int high, nova_int delta) {
@@ -15269,58 +15270,63 @@ static nova_str nova_fn_7runtime6string9ascii_map(nova_str s, nova_int low, nova
     const nova_byte* ptr = Nova_str_method_ptr(s);
     nova_int n = Nova_str_method_byte_len(s);
     nova_int first = ((nova_int)0LL);
-    nova_unit _nv_while_1492;
+    nova_unit _nv_while_1493;
     while (1) {
         if (!((first < n))) break;
         nova_preempt_check();
-        nova_byte _nv_tmp_1493;
+        nova_byte _nv_tmp_1494;
         {
-            _nv_tmp_1493 = (nova_byte)((*((ptr) + (first))));
+            _nv_tmp_1494 = (nova_byte)((*((ptr) + (first))));
         }
-        nova_int b = ((nova_int)(_nv_tmp_1493));
-        nova_unit _nv_if_1494;
+        nova_int b = ((nova_int)(_nv_tmp_1494));
+        nova_unit _nv_if_1495;
         if (((b >= low) && (b <= high))) {
             break;
         }
-        (void)(_nv_if_1494);
-        nova_int* _nv_ca_1495 = &(first);
-        *_nv_ca_1495 = nova_int_checked_add(*_nv_ca_1495, ((nova_int)1LL));
+        (void)(_nv_if_1495);
+        nova_int* _nv_ca_1496 = &(first);
+        *_nv_ca_1496 = nova_int_checked_add(*_nv_ca_1496, ((nova_int)1LL));
     }
-    _nv_while_1492 = NOVA_UNIT;
-    (void)(_nv_while_1492);
-    nova_unit _nv_if_1496;
+    _nv_while_1493 = NOVA_UNIT;
+    (void)(_nv_while_1493);
+    nova_unit _nv_if_1497;
     if ((first == n)) {
         return s;
     }
-    (void)(_nv_if_1496);
-    Nova_Vec____nova_byte* _nv_tmp_1497;
+    (void)(_nv_if_1497);
+    nova_byte* _nv_tmp_1498;
     {
-        nova_int __nova_arg_src0 = n;
-        nova_int __nova_bind_cap = __nova_arg_src0;
-        _nv_tmp_1497 = Nova_Vec____nova_byte_static_new(__nova_bind_cap);
+        _nv_tmp_1498 = (nova_byte*)(Nova_RawMem_static_alloc(n));
     }
-    Nova_Vec____nova_byte* out = _nv_tmp_1497;
-    (void)(Vec____nova_byte_method_append(out, Nova_str_method_bytes(s)));
-    nova_int _nv_tmp_1498 = n;
+    nova_byte* out = _nv_tmp_1498;
     nova_unit _nv_tmp_1499;
-    for (nova_int i = first; i < _nv_tmp_1498; i++) {
-        nova_preempt_check();
-        nova_int b = ((nova_int)((*(nova_byte*)nova_idx_chk((void*)(out), (i), sizeof(nova_byte)))));
-        nova_unit _nv_if_1500;
-        if (((b >= low) && (b <= high))) {
-            { nova_byte _nv_set = (((nova_byte)(nova_int_checked_add(b, delta)))); memcpy(nova_idx_chk((void*)(out), (i), sizeof(nova_byte)), &_nv_set, sizeof(nova_byte)); }
-            _nv_if_1500 = NOVA_UNIT;
-        }
-        (void)(_nv_if_1500);
-    }
-    _nv_tmp_1499 = NOVA_UNIT;
-    (void)(_nv_tmp_1499);
-    nova_str _nv_tmp_1501;
     {
-        _nv_tmp_1501 = Nova_NovaArray_nova_byte_consume_into_str_unchecked(out);
+        _nv_tmp_1499 = NOVA_UNIT; (void)(Nova_RawMem_static_copy_nonoverlapping(ptr, out, n));
     }
-    nova_str _nv_tmp_1502 = _nv_tmp_1501;
-    return _nv_tmp_1502;
+    (void)(_nv_tmp_1499);
+    nova_int _nv_tmp_1500 = n;
+    nova_unit _nv_tmp_1501;
+    for (nova_int i = first; i < _nv_tmp_1500; i++) {
+        nova_preempt_check();
+        nova_byte _nv_tmp_1502;
+        {
+            _nv_tmp_1502 = (nova_byte)((*((out) + (i))));
+        }
+        nova_int b = ((nova_int)(_nv_tmp_1502));
+        nova_unit _nv_if_1503;
+        if (((b >= low) && (b <= high))) {
+            nova_unit _nv_tmp_1504;
+            {
+                _nv_tmp_1504 = NOVA_UNIT; (void)(((*((out) + (i))) = (((nova_byte)(nova_int_checked_add(b, delta)))), NOVA_UNIT));
+            }
+            _nv_if_1503 = NOVA_UNIT; (void)(_nv_tmp_1504);
+        }
+        (void)(_nv_if_1503);
+    }
+    _nv_tmp_1501 = NOVA_UNIT;
+    (void)(_nv_tmp_1501);
+    nova_str _nv_tmp_1505 = Nova_str_static_new__const_nova_byte_p_nova_int(((const nova_byte*)(out)), n);
+    return _nv_tmp_1505;
 }
 
 static nova_str Nova_str_method_to_ascii_upper(nova_str nova_self) {
@@ -15330,223 +15336,224 @@ static nova_str Nova_str_method_to_ascii_upper(nova_str nova_self) {
 
 static nova_str Nova_str_method_concat(nova_str nova_self, nova_str other) {
     nova_preempt_check();
-    nova_unit _nv_if_1503;
+    nova_unit _nv_if_1506;
     if (Nova_str_method_is_empty(other)) {
         return nova_self;
     }
-    (void)(_nv_if_1503);
-    nova_unit _nv_if_1504;
+    (void)(_nv_if_1506);
+    nova_unit _nv_if_1507;
     if (Nova_str_method_is_empty(nova_self)) {
         return other;
     }
-    (void)(_nv_if_1504);
-    Nova_Vec____nova_byte* a = Nova_str_method_bytes(nova_self);
-    Nova_Vec____nova_byte* b = Nova_str_method_bytes(other);
-    Nova_Vec____nova_byte* _nv_tmp_1505;
+    (void)(_nv_if_1507);
+    nova_int a_len = Nova_str_method_byte_len(nova_self);
+    nova_int b_len = Nova_str_method_byte_len(other);
+    nova_int n = nova_int_checked_add(a_len, b_len);
+    nova_byte* _nv_tmp_1508;
     {
-        nova_int __nova_arg_src0 = nova_int_checked_add(Vec____nova_byte_method_len(a), Vec____nova_byte_method_len(b));
-        nova_int __nova_bind_cap = __nova_arg_src0;
-        _nv_tmp_1505 = Nova_Vec____nova_byte_static_new(__nova_bind_cap);
+        _nv_tmp_1508 = (nova_byte*)(Nova_RawMem_static_alloc(n));
     }
-    Nova_Vec____nova_byte* out = Vec____nova_byte_method_append(Vec____nova_byte_method_append__Nova_Vec____nova_byte_p____Nova_Vec____nova_byte_p(_nv_tmp_1505, a), b);
-    nova_str _nv_tmp_1506;
+    nova_byte* out = _nv_tmp_1508;
+    nova_unit _nv_tmp_1509;
     {
-        _nv_tmp_1506 = Nova_NovaArray_nova_byte_consume_into_str_unchecked(out);
+        (void)(Nova_RawMem_static_copy_nonoverlapping(Nova_str_method_ptr(nova_self), out, a_len));
+        _nv_tmp_1509 = NOVA_UNIT; (void)(Nova_RawMem_static_copy_nonoverlapping(Nova_str_method_ptr(other), ((out) + (a_len)), b_len));
     }
-    nova_str _nv_tmp_1507 = _nv_tmp_1506;
-    return _nv_tmp_1507;
+    (void)(_nv_tmp_1509);
+    nova_str _nv_tmp_1510 = Nova_str_static_new__const_nova_byte_p_nova_int(((const nova_byte*)(out)), n);
+    return _nv_tmp_1510;
 }
 
 static nova_str Nova_str_method_replace(nova_str nova_self, nova_str from, nova_str to) {
     nova_preempt_check();
     nova_int fn_len = Nova_str_method_byte_len(from);
-    nova_unit _nv_if_1508;
+    nova_unit _nv_if_1511;
     if (((fn_len == ((nova_int)0LL)) || (Nova_str_method_equal(from, to)))) {
         return nova_self;
     }
-    (void)(_nv_if_1508);
-    NovaOpt_nova_int _nv_scr_1509 = Nova_str_method_find(nova_self, from);
-    nova_int _nv_match_1510;
-    int _nv_matched_1511 = 0;
-    if (!_nv_matched_1511 && ((_nv_scr_1509.tag == NOVA_TAG_Option_Some))) {
-        nova_int k = _nv_scr_1509.value;
-        _nv_match_1510 = k;
-        _nv_matched_1511 = 1;
+    (void)(_nv_if_1511);
+    NovaOpt_nova_int _nv_scr_1512 = Nova_str_method_find(nova_self, from);
+    nova_int _nv_match_1513;
+    int _nv_matched_1514 = 0;
+    if (!_nv_matched_1514 && ((_nv_scr_1512.tag == NOVA_TAG_Option_Some))) {
+        nova_int k = _nv_scr_1512.value;
+        _nv_match_1513 = k;
+        _nv_matched_1514 = 1;
     }
-    if (!_nv_matched_1511 && ((_nv_scr_1509.tag == NOVA_TAG_Option_None))) {
+    if (!_nv_matched_1514 && ((_nv_scr_1512.tag == NOVA_TAG_Option_None))) {
         return nova_self;
-        _nv_matched_1511 = 1;
+        _nv_matched_1514 = 1;
     }
-    nova_int first = _nv_match_1510;
+    nova_int first = _nv_match_1513;
     nova_int to_len = Nova_str_method_byte_len(to);
     nova_int estimated = nova_int_checked_add(Nova_str_method_byte_len(nova_self), Nova_int_method_max(nova_int_checked_sub(to_len, fn_len), ((nova_int)0LL)));
-    nova_str _nv_tmp_1512 = nova_self;
-    NovaValue_Range _nv_tmp_1513;
-    _nv_tmp_1513.start = ((nova_int)0LL);
-    _nv_tmp_1513.end = first;
-    Nova_StringBuilder* _nv_tmp_1514;
+    nova_str _nv_tmp_1515 = nova_self;
+    NovaValue_Range _nv_tmp_1516;
+    _nv_tmp_1516.start = ((nova_int)0LL);
+    _nv_tmp_1516.end = first;
+    Nova_StringBuilder* _nv_tmp_1517;
     {
         nova_int __nova_arg_src0 = estimated;
         nova_int __nova_bind_cap = __nova_arg_src0;
-        _nv_tmp_1514 = Nova_StringBuilder_static_new(__nova_bind_cap);
+        _nv_tmp_1517 = Nova_StringBuilder_static_new(__nova_bind_cap);
     }
-    Nova_StringBuilder* sb = Nova_StringBuilder_method_append(Nova_StringBuilder_method_append(_nv_tmp_1514, Nova_str_method_index(_nv_tmp_1512, _nv_tmp_1513)), to);
-    nova_str _nv_tmp_1515 = nova_self;
-    nova_int _nv_tmp_1516 = (Nova_str_method_end_index(_nv_tmp_1515));
-    NovaValue_Range _nv_tmp_1517;
-    _nv_tmp_1517.start = nova_int_checked_add(first, fn_len);
-    _nv_tmp_1517.end = _nv_tmp_1516;
-    nova_str rest = Nova_str_method_index(_nv_tmp_1515, _nv_tmp_1517);
-    nova_unit _nv_while_1518;
+    Nova_StringBuilder* sb = Nova_StringBuilder_method_append(Nova_StringBuilder_method_append(_nv_tmp_1517, Nova_str_method_index(_nv_tmp_1515, _nv_tmp_1516)), to);
+    nova_str _nv_tmp_1518 = nova_self;
+    nova_int _nv_tmp_1519 = (Nova_str_method_end_index(_nv_tmp_1518));
+    NovaValue_Range _nv_tmp_1520;
+    _nv_tmp_1520.start = nova_int_checked_add(first, fn_len);
+    _nv_tmp_1520.end = _nv_tmp_1519;
+    nova_str rest = Nova_str_method_index(_nv_tmp_1518, _nv_tmp_1520);
+    nova_unit _nv_while_1521;
     while (1) {
         if (!(true)) break;
         nova_preempt_check();
-        NovaOpt_nova_int _nv_scr_1519 = Nova_str_method_find(rest, from);
-        nova_unit _nv_match_1520;
-        int _nv_matched_1521 = 0;
-        if (!_nv_matched_1521 && ((_nv_scr_1519.tag == NOVA_TAG_Option_Some))) {
-            nova_int k = _nv_scr_1519.value;
-            Nova_StringBuilder* _nv_tmp_1522;
+        NovaOpt_nova_int _nv_scr_1522 = Nova_str_method_find(rest, from);
+        nova_unit _nv_match_1523;
+        int _nv_matched_1524 = 0;
+        if (!_nv_matched_1524 && ((_nv_scr_1522.tag == NOVA_TAG_Option_Some))) {
+            nova_int k = _nv_scr_1522.value;
+            Nova_StringBuilder* _nv_tmp_1525;
             {
                 Nova_StringBuilder* nv__chain_root_12_sb = sb;
-                nova_str _nv_tmp_1523 = rest;
-                NovaValue_Range _nv_tmp_1524;
-                _nv_tmp_1524.start = ((nova_int)0LL);
-                _nv_tmp_1524.end = k;
-                (void)(Nova_StringBuilder_method_append(nv__chain_root_12_sb, Nova_str_method_index(_nv_tmp_1523, _nv_tmp_1524)));
+                nova_str _nv_tmp_1526 = rest;
+                NovaValue_Range _nv_tmp_1527;
+                _nv_tmp_1527.start = ((nova_int)0LL);
+                _nv_tmp_1527.end = k;
+                (void)(Nova_StringBuilder_method_append(nv__chain_root_12_sb, Nova_str_method_index(_nv_tmp_1526, _nv_tmp_1527)));
                 (void)(Nova_StringBuilder_method_append(nv__chain_root_12_sb, to));
-                _nv_tmp_1522 = nv__chain_root_12_sb;
+                _nv_tmp_1525 = nv__chain_root_12_sb;
             }
-            (void)(_nv_tmp_1522);
-            nova_str _nv_tmp_1525 = rest;
-            nova_int _nv_tmp_1526 = (Nova_str_method_end_index(_nv_tmp_1525));
-            NovaValue_Range _nv_tmp_1527;
-            _nv_tmp_1527.start = nova_int_checked_add(k, fn_len);
-            _nv_tmp_1527.end = _nv_tmp_1526;
-            rest = Nova_str_method_index(_nv_tmp_1525, _nv_tmp_1527);
-            _nv_matched_1521 = 1;
+            (void)(_nv_tmp_1525);
+            nova_str _nv_tmp_1528 = rest;
+            nova_int _nv_tmp_1529 = (Nova_str_method_end_index(_nv_tmp_1528));
+            NovaValue_Range _nv_tmp_1530;
+            _nv_tmp_1530.start = nova_int_checked_add(k, fn_len);
+            _nv_tmp_1530.end = _nv_tmp_1529;
+            rest = Nova_str_method_index(_nv_tmp_1528, _nv_tmp_1530);
+            _nv_matched_1524 = 1;
         }
-        if (!_nv_matched_1521 && ((_nv_scr_1519.tag == NOVA_TAG_Option_None))) {
+        if (!_nv_matched_1524 && ((_nv_scr_1522.tag == NOVA_TAG_Option_None))) {
             break;
-            _nv_matched_1521 = 1;
+            _nv_matched_1524 = 1;
         }
-        (void)(_nv_match_1520);
+        (void)(_nv_match_1523);
     }
-    _nv_while_1518 = NOVA_UNIT;
-    (void)(_nv_while_1518);
-    nova_str _nv_tmp_1528 = Nova_StringBuilder_consume_into_str(Nova_StringBuilder_method_append(sb, rest));
-    return _nv_tmp_1528;
+    _nv_while_1521 = NOVA_UNIT;
+    (void)(_nv_while_1521);
+    nova_str _nv_tmp_1531 = Nova_StringBuilder_consume_into_str(Nova_StringBuilder_method_append(sb, rest));
+    return _nv_tmp_1531;
 }
 
 static Nova_Vec____nova_byte* nova_fn_7runtime7decimal13zeroed_digits(nova_int n) {
     nova_preempt_check();
-    Nova_Vec____nova_byte* _nv_tmp_1529;
+    Nova_Vec____nova_byte* _nv_tmp_1532;
     {
         nova_int __nova_arg_src0 = n;
         nova_int __nova_bind_cap = __nova_arg_src0;
-        _nv_tmp_1529 = Nova_Vec____nova_byte_static_new(__nova_bind_cap);
+        _nv_tmp_1532 = Nova_Vec____nova_byte_static_new(__nova_bind_cap);
     }
-    Nova_Vec____nova_byte* digits = _nv_tmp_1529;
-    nova_int _nv_tmp_1530 = n;
-    nova_unit _nv_tmp_1531;
-    for (nova_int nv__i = ((nova_int)0LL); nv__i < _nv_tmp_1530; nv__i++) {
+    Nova_Vec____nova_byte* digits = _nv_tmp_1532;
+    nova_int _nv_tmp_1533 = n;
+    nova_unit _nv_tmp_1534;
+    for (nova_int nv__i = ((nova_int)0LL); nv__i < _nv_tmp_1533; nv__i++) {
         nova_preempt_check();
         (void)(Vec____nova_byte_method_push__nova_byte(digits, ((nova_byte)0U)));
     }
-    _nv_tmp_1531 = NOVA_UNIT;
-    (void)(_nv_tmp_1531);
-    Nova_Vec____nova_byte* _nv_tmp_1532 = digits;
-    return _nv_tmp_1532;
+    _nv_tmp_1534 = NOVA_UNIT;
+    (void)(_nv_tmp_1534);
+    Nova_Vec____nova_byte* _nv_tmp_1535 = digits;
+    return _nv_tmp_1535;
 }
 
 static Nova_DigitBuf* Nova_DigitBuf_static_new(nova_int keep) {
     nova_preempt_check();
-    nova_int _nv_if_1533;
+    nova_int _nv_if_1536;
     if ((keep > ((nova_int)0LL))) {
-        _nv_if_1533 = (nova_int)(Nova_int_method_min(Nova_int_method_max(keep, Nova_const_runtime_decimal_DIGIT_BUF_MAX_DIGITS_WITHOUT_OVERFLOW), Nova_const_runtime_decimal_DIGIT_BUF_MAX_DIGITS));
+        _nv_if_1536 = (nova_int)(Nova_int_method_min(Nova_int_method_max(keep, Nova_const_runtime_decimal_DIGIT_BUF_MAX_DIGITS_WITHOUT_OVERFLOW), Nova_const_runtime_decimal_DIGIT_BUF_MAX_DIGITS));
     } else {
-        _nv_if_1533 = (nova_int)(Nova_const_runtime_decimal_DIGIT_BUF_MAX_DIGITS);
+        _nv_if_1536 = (nova_int)(Nova_const_runtime_decimal_DIGIT_BUF_MAX_DIGITS);
     }
-    nova_int n = _nv_if_1533;
-    Nova_DigitBuf* _nv_tmp_1534 = (Nova_DigitBuf*)nova_alloc(sizeof(Nova_DigitBuf));
-    _nv_tmp_1534->num_digits = ((nova_int)0LL);
-    _nv_tmp_1534->decimal_point = ((nova_int)0LL);
-    _nv_tmp_1534->truncated = false;
-    nova_int _nv_if_1535;
+    nova_int n = _nv_if_1536;
+    Nova_DigitBuf* _nv_tmp_1537 = (Nova_DigitBuf*)nova_alloc(sizeof(Nova_DigitBuf));
+    _nv_tmp_1537->num_digits = ((nova_int)0LL);
+    _nv_tmp_1537->decimal_point = ((nova_int)0LL);
+    _nv_tmp_1537->truncated = false;
+    nova_int _nv_if_1538;
     if ((keep > ((nova_int)0LL))) {
-        _nv_if_1535 = (nova_int)(n);
+        _nv_if_1538 = (nova_int)(n);
     } else {
-        _nv_if_1535 = (nova_int)(((nova_int)0LL));
+        _nv_if_1538 = (nova_int)(((nova_int)0LL));
     }
-    _nv_tmp_1534->keep_digits = _nv_if_1535;
-    _nv_tmp_1534->digits = nova_fn_7runtime7decimal13zeroed_digits(n);
-    Nova_DigitBuf* _nv_tmp_1536 = _nv_tmp_1534;
-    return _nv_tmp_1536;
+    _nv_tmp_1537->keep_digits = _nv_if_1538;
+    _nv_tmp_1537->digits = nova_fn_7runtime7decimal13zeroed_digits(n);
+    Nova_DigitBuf* _nv_tmp_1539 = _nv_tmp_1537;
+    return _nv_tmp_1539;
 }
 
 static Nova_DigitBuf* Nova_DigitBuf_static_new__sret(nova_int keep, Nova_DigitBuf* _out) {
     nova_preempt_check();
-    nova_int _nv_if_1537;
+    nova_int _nv_if_1540;
     if ((keep > ((nova_int)0LL))) {
-        _nv_if_1537 = (nova_int)(Nova_int_method_min(Nova_int_method_max(keep, Nova_const_runtime_decimal_DIGIT_BUF_MAX_DIGITS_WITHOUT_OVERFLOW), Nova_const_runtime_decimal_DIGIT_BUF_MAX_DIGITS));
+        _nv_if_1540 = (nova_int)(Nova_int_method_min(Nova_int_method_max(keep, Nova_const_runtime_decimal_DIGIT_BUF_MAX_DIGITS_WITHOUT_OVERFLOW), Nova_const_runtime_decimal_DIGIT_BUF_MAX_DIGITS));
     } else {
-        _nv_if_1537 = (nova_int)(Nova_const_runtime_decimal_DIGIT_BUF_MAX_DIGITS);
+        _nv_if_1540 = (nova_int)(Nova_const_runtime_decimal_DIGIT_BUF_MAX_DIGITS);
     }
-    nova_int n = _nv_if_1537;
-    Nova_DigitBuf* _nv_tmp_1538 = _out;
-    _nv_tmp_1538->num_digits = ((nova_int)0LL);
-    _nv_tmp_1538->decimal_point = ((nova_int)0LL);
-    _nv_tmp_1538->truncated = false;
-    nova_int _nv_if_1539;
+    nova_int n = _nv_if_1540;
+    Nova_DigitBuf* _nv_tmp_1541 = _out;
+    _nv_tmp_1541->num_digits = ((nova_int)0LL);
+    _nv_tmp_1541->decimal_point = ((nova_int)0LL);
+    _nv_tmp_1541->truncated = false;
+    nova_int _nv_if_1542;
     if ((keep > ((nova_int)0LL))) {
-        _nv_if_1539 = (nova_int)(n);
+        _nv_if_1542 = (nova_int)(n);
     } else {
-        _nv_if_1539 = (nova_int)(((nova_int)0LL));
+        _nv_if_1542 = (nova_int)(((nova_int)0LL));
     }
-    _nv_tmp_1538->keep_digits = _nv_if_1539;
-    _nv_tmp_1538->digits = nova_fn_7runtime7decimal13zeroed_digits(n);
-    Nova_DigitBuf* _nv_tmp_1540 = _nv_tmp_1538;
-    return _nv_tmp_1540;
+    _nv_tmp_1541->keep_digits = _nv_if_1542;
+    _nv_tmp_1541->digits = nova_fn_7runtime7decimal13zeroed_digits(n);
+    Nova_DigitBuf* _nv_tmp_1543 = _nv_tmp_1541;
+    return _nv_tmp_1543;
 }
 
 static nova_int Nova_DigitBuf_method_digit_cap(Nova_DigitBuf* nova_self) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
     nova_int _at_keep_digits = (nova_self->keep_digits);
-    nova_int _nv_if_1541;
+    nova_int _nv_if_1544;
     if (((_at_keep_digits > ((nova_int)0LL)) && (_at_keep_digits < Nova_const_runtime_decimal_DIGIT_BUF_MAX_DIGITS))) {
-        _nv_if_1541 = (nova_int)(_at_keep_digits);
+        _nv_if_1544 = (nova_int)(_at_keep_digits);
     } else {
-        _nv_if_1541 = (nova_int)(Nova_const_runtime_decimal_DIGIT_BUF_MAX_DIGITS);
+        _nv_if_1544 = (nova_int)(Nova_const_runtime_decimal_DIGIT_BUF_MAX_DIGITS);
     }
-    nova_int _nv_tmp_1542 = _nv_if_1541;
-    return _nv_tmp_1542;
+    nova_int _nv_tmp_1545 = _nv_if_1544;
+    return _nv_tmp_1545;
 }
 
 static nova_unit Nova_DigitBuf_method_try_add_digit(Nova_DigitBuf* nova_self, nova_byte digit) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
     nova_int _at_num_digits = (nova_self->num_digits);
-    nova_unit _nv_if_1543;
+    nova_unit _nv_if_1546;
     if ((_at_num_digits < Nova_DigitBuf_method_digit_cap(nova_self))) {
         { nova_byte _nv_set = (digit); memcpy(nova_idx_chk((void*)((nova_self->digits)), (_at_num_digits), sizeof(nova_byte)), &_nv_set, sizeof(nova_byte)); }
-        _nv_if_1543 = NOVA_UNIT;
+        _nv_if_1546 = NOVA_UNIT;
     }
-    (void)(_nv_if_1543);
-    nova_int* _nv_ca_1544 = &((nova_self->num_digits));
-    *_nv_ca_1544 = nova_int_checked_add(*_nv_ca_1544, ((nova_int)1LL));
+    (void)(_nv_if_1546);
+    nova_int* _nv_ca_1547 = &((nova_self->num_digits));
+    *_nv_ca_1547 = nova_int_checked_add(*_nv_ca_1547, ((nova_int)1LL));
     return NOVA_UNIT;
 }
 
 static nova_unit Nova_DigitBuf_method_trim(Nova_DigitBuf* nova_self) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    nova_unit _nv_while_1545;
+    nova_unit _nv_while_1548;
     while (1) {
         if (!((((nova_self->num_digits) != ((nova_int)0LL)) && ((*(nova_byte*)nova_idx_chk((void*)((nova_self->digits)), (nova_int_checked_sub((nova_self->num_digits), ((nova_int)1LL))), sizeof(nova_byte))) == ((nova_int)0LL))))) break;
         nova_preempt_check();
-        nova_int* _nv_ca_1546 = &((nova_self->num_digits));
-        *_nv_ca_1546 = nova_int_checked_sub(*_nv_ca_1546, ((nova_int)1LL));
+        nova_int* _nv_ca_1549 = &((nova_self->num_digits));
+        *_nv_ca_1549 = nova_int_checked_sub(*_nv_ca_1549, ((nova_int)1LL));
     }
-    _nv_while_1545 = NOVA_UNIT;
-    _nv_while_1545;
+    _nv_while_1548 = NOVA_UNIT;
+    _nv_while_1548;
     return NOVA_UNIT;
 }
 
@@ -15555,128 +15562,128 @@ static uint64_t Nova_DigitBuf_method_round(Nova_DigitBuf* nova_self) {
     nova_int _at_decimal_point = (nova_self->decimal_point);
     Nova_Vec____nova_byte* _at_digits = (nova_self->digits);
     nova_int _at_num_digits = (nova_self->num_digits);
-    nova_unit _nv_if_1547;
+    nova_unit _nv_if_1550;
     if (((_at_num_digits == ((nova_int)0LL)) || (_at_decimal_point < ((nova_int)0LL)))) {
         return ((uint64_t)(((nova_int)0LL)));
     }
-    (void)(_nv_if_1547);
-    nova_unit _nv_if_1548;
+    (void)(_nv_if_1550);
+    nova_unit _nv_if_1551;
     if ((_at_decimal_point >= Nova_const_runtime_decimal_DIGIT_BUF_MAX_DIGITS_WITHOUT_OVERFLOW)) {
         return ((uint64_t)(((nova_int)-1LL)));
     }
-    (void)(_nv_if_1548);
+    (void)(_nv_if_1551);
     nova_int dp = _at_decimal_point;
     uint64_t n = ((uint64_t)(((nova_int)0LL)));
-    nova_int _nv_tmp_1549 = dp;
-    nova_unit _nv_tmp_1550;
-    for (nova_int i = ((nova_int)0LL); i < _nv_tmp_1549; i++) {
+    nova_int _nv_tmp_1552 = dp;
+    nova_unit _nv_tmp_1553;
+    for (nova_int i = ((nova_int)0LL); i < _nv_tmp_1552; i++) {
         nova_preempt_check();
         n = nova_u64_checked_mul(n, ((nova_int)10LL));
-        nova_unit _nv_if_1551;
-        if ((i < _at_num_digits)) {
-            uint64_t* _nv_ca_1552 = &(n);
-            *_nv_ca_1552 = nova_u64_checked_add(*_nv_ca_1552, ((uint64_t)((*(nova_byte*)nova_idx_chk((void*)(_at_digits), (i), sizeof(nova_byte))))));
-            _nv_if_1551 = NOVA_UNIT;
-        }
-        (void)(_nv_if_1551);
-    }
-    _nv_tmp_1550 = NOVA_UNIT;
-    (void)(_nv_tmp_1550);
-    nova_bool round_up = false;
-    nova_unit _nv_if_1553;
-    if ((dp < _at_num_digits)) {
-        round_up = ((*(nova_byte*)nova_idx_chk((void*)(_at_digits), (dp), sizeof(nova_byte))) >= ((nova_int)5LL));
         nova_unit _nv_if_1554;
-        if ((((*(nova_byte*)nova_idx_chk((void*)(_at_digits), (dp), sizeof(nova_byte))) == ((nova_int)5LL)) && (nova_int_checked_add(dp, ((nova_int)1LL)) == _at_num_digits))) {
-            round_up = ((nova_self->truncated) || ((dp != ((nova_int)0LL)) && ((((nova_int)((*(nova_byte*)nova_idx_chk((void*)(_at_digits), (nova_int_checked_sub(dp, ((nova_int)1LL))), sizeof(nova_byte))))) & ((nova_int)1LL)) != ((nova_int)0LL))));
+        if ((i < _at_num_digits)) {
+            uint64_t* _nv_ca_1555 = &(n);
+            *_nv_ca_1555 = nova_u64_checked_add(*_nv_ca_1555, ((uint64_t)((*(nova_byte*)nova_idx_chk((void*)(_at_digits), (i), sizeof(nova_byte))))));
             _nv_if_1554 = NOVA_UNIT;
         }
-        _nv_if_1553 = NOVA_UNIT; (void)(_nv_if_1554);
+        (void)(_nv_if_1554);
     }
-    (void)(_nv_if_1553);
-    nova_unit _nv_if_1555;
+    _nv_tmp_1553 = NOVA_UNIT;
+    (void)(_nv_tmp_1553);
+    nova_bool round_up = false;
+    nova_unit _nv_if_1556;
+    if ((dp < _at_num_digits)) {
+        round_up = ((*(nova_byte*)nova_idx_chk((void*)(_at_digits), (dp), sizeof(nova_byte))) >= ((nova_int)5LL));
+        nova_unit _nv_if_1557;
+        if ((((*(nova_byte*)nova_idx_chk((void*)(_at_digits), (dp), sizeof(nova_byte))) == ((nova_int)5LL)) && (nova_int_checked_add(dp, ((nova_int)1LL)) == _at_num_digits))) {
+            round_up = ((nova_self->truncated) || ((dp != ((nova_int)0LL)) && ((((nova_int)((*(nova_byte*)nova_idx_chk((void*)(_at_digits), (nova_int_checked_sub(dp, ((nova_int)1LL))), sizeof(nova_byte))))) & ((nova_int)1LL)) != ((nova_int)0LL))));
+            _nv_if_1557 = NOVA_UNIT;
+        }
+        _nv_if_1556 = NOVA_UNIT; (void)(_nv_if_1557);
+    }
+    (void)(_nv_if_1556);
+    nova_unit _nv_if_1558;
     if (round_up) {
         n += ((nova_int)1LL);
-        _nv_if_1555 = NOVA_UNIT;
+        _nv_if_1558 = NOVA_UNIT;
     }
-    (void)(_nv_if_1555);
-    uint64_t _nv_tmp_1556 = n;
-    return _nv_tmp_1556;
+    (void)(_nv_if_1558);
+    uint64_t _nv_tmp_1559 = n;
+    return _nv_tmp_1559;
 }
 
 static nova_unit Nova_DigitBuf_method_left_shift(Nova_DigitBuf* nova_self, nova_int shift) {
     nova_preempt_check();
     Nova_Vec____nova_byte* _at_digits = (nova_self->digits);
     nova_int _at_num_digits = (nova_self->num_digits);
-    nova_unit _nv_if_1557;
+    nova_unit _nv_if_1560;
     if ((_at_num_digits == ((nova_int)0LL))) {
         return NOVA_UNIT;
     }
-    (void)(_nv_if_1557);
+    (void)(_nv_if_1560);
     nova_int num_new_digits = Nova_DigitBuf_method_number_of_digits_decimal_left_shift(nova_self, shift);
     nova_int read_index = _at_num_digits;
     nova_int write_index = nova_int_checked_add(_at_num_digits, num_new_digits);
     uint64_t n = ((uint64_t)(((nova_int)0LL)));
     Nova_Vec____nova_byte* _at_digits_loop = _at_digits;
-    nova_unit _nv_while_1558;
+    nova_unit _nv_while_1561;
     while (1) {
         if (!((read_index != ((nova_int)0LL)))) break;
         nova_preempt_check();
-        nova_int* _nv_ca_1559 = &(read_index);
-        *_nv_ca_1559 = nova_int_checked_sub(*_nv_ca_1559, ((nova_int)1LL));
-        nova_int* _nv_ca_1560 = &(write_index);
-        *_nv_ca_1560 = nova_int_checked_sub(*_nv_ca_1560, ((nova_int)1LL));
-        uint64_t* _nv_ca_1561 = &(n);
-        *_nv_ca_1561 = nova_u64_checked_add(*_nv_ca_1561, (((uint64_t)((*(nova_byte*)nova_idx_chk((void*)(_at_digits_loop), (read_index), sizeof(nova_byte))))) << shift));
+        nova_int* _nv_ca_1562 = &(read_index);
+        *_nv_ca_1562 = nova_int_checked_sub(*_nv_ca_1562, ((nova_int)1LL));
+        nova_int* _nv_ca_1563 = &(write_index);
+        *_nv_ca_1563 = nova_int_checked_sub(*_nv_ca_1563, ((nova_int)1LL));
+        uint64_t* _nv_ca_1564 = &(n);
+        *_nv_ca_1564 = nova_u64_checked_add(*_nv_ca_1564, (((uint64_t)((*(nova_byte*)nova_idx_chk((void*)(_at_digits_loop), (read_index), sizeof(nova_byte))))) << shift));
         uint64_t quotient = nova_u64_checked_div(n, ((uint64_t)0xAULL));
         uint64_t remainder = nova_u64_checked_sub(n, nova_u64_checked_mul(((uint64_t)0xAULL), quotient));
-        nova_unit _nv_if_1562;
+        nova_unit _nv_if_1565;
         if ((write_index < Nova_DigitBuf_method_digit_cap(nova_self))) {
             { nova_byte _nv_set = (((nova_byte)(remainder))); memcpy(nova_idx_chk((void*)(_at_digits_loop), (write_index), sizeof(nova_byte)), &_nv_set, sizeof(nova_byte)); }
-            _nv_if_1562 = NOVA_UNIT;
+            _nv_if_1565 = NOVA_UNIT;
         } else {
-            nova_unit _nv_if_1563;
+            nova_unit _nv_if_1566;
             if ((remainder > ((nova_int)0LL))) {
                 (nova_self->truncated) = true;
-                _nv_if_1563 = NOVA_UNIT;
+                _nv_if_1566 = NOVA_UNIT;
             }
-            _nv_if_1562 = NOVA_UNIT; (void)(_nv_if_1563);
+            _nv_if_1565 = NOVA_UNIT; (void)(_nv_if_1566);
         }
-        (void)(_nv_if_1562);
+        (void)(_nv_if_1565);
         n = quotient;
     }
-    _nv_while_1558 = NOVA_UNIT;
-    (void)(_nv_while_1558);
-    nova_unit _nv_while_1564;
+    _nv_while_1561 = NOVA_UNIT;
+    (void)(_nv_while_1561);
+    nova_unit _nv_while_1567;
     while (1) {
         if (!((n > ((nova_int)0LL)))) break;
         nova_preempt_check();
-        nova_int* _nv_ca_1565 = &(write_index);
-        *_nv_ca_1565 = nova_int_checked_sub(*_nv_ca_1565, ((nova_int)1LL));
+        nova_int* _nv_ca_1568 = &(write_index);
+        *_nv_ca_1568 = nova_int_checked_sub(*_nv_ca_1568, ((nova_int)1LL));
         uint64_t quotient = nova_u64_checked_div(n, ((uint64_t)0xAULL));
         uint64_t remainder = nova_u64_checked_sub(n, nova_u64_checked_mul(((uint64_t)0xAULL), quotient));
-        nova_unit _nv_if_1566;
+        nova_unit _nv_if_1569;
         if ((write_index < Nova_DigitBuf_method_digit_cap(nova_self))) {
             { nova_byte _nv_set = (((nova_byte)(remainder))); memcpy(nova_idx_chk((void*)(_at_digits), (write_index), sizeof(nova_byte)), &_nv_set, sizeof(nova_byte)); }
-            _nv_if_1566 = NOVA_UNIT;
+            _nv_if_1569 = NOVA_UNIT;
         } else {
-            nova_unit _nv_if_1567;
+            nova_unit _nv_if_1570;
             if ((remainder > ((nova_int)0LL))) {
                 (nova_self->truncated) = true;
-                _nv_if_1567 = NOVA_UNIT;
+                _nv_if_1570 = NOVA_UNIT;
             }
-            _nv_if_1566 = NOVA_UNIT; (void)(_nv_if_1567);
+            _nv_if_1569 = NOVA_UNIT; (void)(_nv_if_1570);
         }
-        (void)(_nv_if_1566);
+        (void)(_nv_if_1569);
         n = quotient;
     }
-    _nv_while_1564 = NOVA_UNIT;
-    (void)(_nv_while_1564);
-    nova_int* _nv_ca_1568 = &((nova_self->num_digits));
-    *_nv_ca_1568 = nova_int_checked_add(*_nv_ca_1568, num_new_digits);
+    _nv_while_1567 = NOVA_UNIT;
+    (void)(_nv_while_1567);
+    nova_int* _nv_ca_1571 = &((nova_self->num_digits));
+    *_nv_ca_1571 = nova_int_checked_add(*_nv_ca_1571, num_new_digits);
     (nova_self->num_digits) = Nova_int_method_min((nova_self->num_digits), Nova_DigitBuf_method_digit_cap(nova_self));
-    nova_int* _nv_ca_1569 = &((nova_self->decimal_point));
-    *_nv_ca_1569 = nova_int_checked_add(*_nv_ca_1569, num_new_digits);
+    nova_int* _nv_ca_1572 = &((nova_self->decimal_point));
+    *_nv_ca_1572 = nova_int_checked_add(*_nv_ca_1572, num_new_digits);
     Nova_DigitBuf_method_trim(nova_self);
     return NOVA_UNIT;
 }
@@ -15688,89 +15695,89 @@ static nova_unit Nova_DigitBuf_method_right_shift(Nova_DigitBuf* nova_self, nova
     nova_int read_index = ((nova_int)0LL);
     nova_int write_index = ((nova_int)0LL);
     uint64_t n = ((uint64_t)(((nova_int)0LL)));
-    nova_unit _nv_while_1570;
+    nova_unit _nv_while_1573;
     while (1) {
         if (!(((n >> shift) == ((nova_int)0LL)))) break;
         nova_preempt_check();
-        nova_unit _nv_if_1571;
+        nova_unit _nv_if_1574;
         if ((read_index < _at_num_digits)) {
             n = nova_u64_checked_add(nova_u64_checked_mul(((nova_int)10LL), n), ((uint64_t)((*(nova_byte*)nova_idx_chk((void*)(_at_digits), (read_index), sizeof(nova_byte))))));
-            nova_int* _nv_ca_1572 = &(read_index);
-            *_nv_ca_1572 = nova_int_checked_add(*_nv_ca_1572, ((nova_int)1LL));
-            _nv_if_1571 = NOVA_UNIT;
+            nova_int* _nv_ca_1575 = &(read_index);
+            *_nv_ca_1575 = nova_int_checked_add(*_nv_ca_1575, ((nova_int)1LL));
+            _nv_if_1574 = NOVA_UNIT;
         } else {
-            nova_unit _nv_if_1573;
+            nova_unit _nv_if_1576;
             if ((n == ((nova_int)0LL))) {
                 return NOVA_UNIT;
             } else {
-                nova_unit _nv_while_1574;
+                nova_unit _nv_while_1577;
                 while (1) {
                     if (!(((n >> shift) == ((nova_int)0LL)))) break;
                     nova_preempt_check();
                     n = nova_u64_checked_mul(n, ((nova_int)10LL));
-                    nova_int* _nv_ca_1575 = &(read_index);
-                    *_nv_ca_1575 = nova_int_checked_add(*_nv_ca_1575, ((nova_int)1LL));
+                    nova_int* _nv_ca_1578 = &(read_index);
+                    *_nv_ca_1578 = nova_int_checked_add(*_nv_ca_1578, ((nova_int)1LL));
                 }
-                _nv_while_1574 = NOVA_UNIT;
-                (void)(_nv_while_1574);
+                _nv_while_1577 = NOVA_UNIT;
+                (void)(_nv_while_1577);
                 break;
             }
-            (void)(_nv_if_1573);
+            (void)(_nv_if_1576);
         }
-        (void)(_nv_if_1571);
+        (void)(_nv_if_1574);
     }
-    _nv_while_1570 = NOVA_UNIT;
-    (void)(_nv_while_1570);
-    nova_int* _nv_ca_1576 = &((nova_self->decimal_point));
-    *_nv_ca_1576 = nova_int_checked_sub(*_nv_ca_1576, nova_int_checked_sub(read_index, ((nova_int)1LL)));
-    nova_unit _nv_if_1577;
+    _nv_while_1573 = NOVA_UNIT;
+    (void)(_nv_while_1573);
+    nova_int* _nv_ca_1579 = &((nova_self->decimal_point));
+    *_nv_ca_1579 = nova_int_checked_sub(*_nv_ca_1579, nova_int_checked_sub(read_index, ((nova_int)1LL)));
+    nova_unit _nv_if_1580;
     if (((nova_self->decimal_point) < nova_int_checked_neg(nv_DIGIT_BUF_DECIMAL_POINT_RANGE))) {
         (nova_self->num_digits) = ((nova_int)0LL);
         (nova_self->decimal_point) = ((nova_int)0LL);
         (nova_self->truncated) = false;
         return NOVA_UNIT;
     }
-    (void)(_nv_if_1577);
+    (void)(_nv_if_1580);
     uint64_t mask = nova_u64_checked_sub((((uint64_t)(((nova_int)1LL))) << shift), ((uint64_t)0x1ULL));
     Nova_Vec____nova_byte* _at_digits_loop = _at_digits;
-    nova_unit _nv_while_1578;
+    nova_unit _nv_while_1581;
     while (1) {
         if (!((read_index < (nova_self->num_digits)))) break;
         nova_preempt_check();
         nova_byte new_digit = ((nova_byte)((n >> shift)));
         n = nova_u64_checked_add(nova_u64_checked_mul(((nova_int)10LL), (n & mask)), ((uint64_t)((*(nova_byte*)nova_idx_chk((void*)(_at_digits_loop), (read_index), sizeof(nova_byte))))));
-        nova_int* _nv_ca_1579 = &(read_index);
-        *_nv_ca_1579 = nova_int_checked_add(*_nv_ca_1579, ((nova_int)1LL));
+        nova_int* _nv_ca_1582 = &(read_index);
+        *_nv_ca_1582 = nova_int_checked_add(*_nv_ca_1582, ((nova_int)1LL));
         { nova_byte _nv_set = (new_digit); memcpy(nova_idx_chk((void*)(_at_digits_loop), (write_index), sizeof(nova_byte)), &_nv_set, sizeof(nova_byte)); }
-        nova_int* _nv_ca_1580 = &(write_index);
-        *_nv_ca_1580 = nova_int_checked_add(*_nv_ca_1580, ((nova_int)1LL));
+        nova_int* _nv_ca_1583 = &(write_index);
+        *_nv_ca_1583 = nova_int_checked_add(*_nv_ca_1583, ((nova_int)1LL));
     }
-    _nv_while_1578 = NOVA_UNIT;
-    (void)(_nv_while_1578);
-    nova_unit _nv_while_1581;
+    _nv_while_1581 = NOVA_UNIT;
+    (void)(_nv_while_1581);
+    nova_unit _nv_while_1584;
     while (1) {
         if (!((n > ((nova_int)0LL)))) break;
         nova_preempt_check();
         nova_byte new_digit = ((nova_byte)((n >> shift)));
         n = nova_u64_checked_mul(((nova_int)10LL), (n & mask));
-        nova_unit _nv_if_1582;
+        nova_unit _nv_if_1585;
         if ((write_index < Nova_DigitBuf_method_digit_cap(nova_self))) {
             { nova_byte _nv_set = (new_digit); memcpy(nova_idx_chk((void*)(_at_digits), (write_index), sizeof(nova_byte)), &_nv_set, sizeof(nova_byte)); }
-            nova_int* _nv_ca_1583 = &(write_index);
-            *_nv_ca_1583 = nova_int_checked_add(*_nv_ca_1583, ((nova_int)1LL));
-            _nv_if_1582 = NOVA_UNIT;
+            nova_int* _nv_ca_1586 = &(write_index);
+            *_nv_ca_1586 = nova_int_checked_add(*_nv_ca_1586, ((nova_int)1LL));
+            _nv_if_1585 = NOVA_UNIT;
         } else {
-            nova_unit _nv_if_1584;
+            nova_unit _nv_if_1587;
             if ((new_digit > ((nova_int)0LL))) {
                 (nova_self->truncated) = true;
-                _nv_if_1584 = NOVA_UNIT;
+                _nv_if_1587 = NOVA_UNIT;
             }
-            _nv_if_1582 = NOVA_UNIT; (void)(_nv_if_1584);
+            _nv_if_1585 = NOVA_UNIT; (void)(_nv_if_1587);
         }
-        (void)(_nv_if_1582);
+        (void)(_nv_if_1585);
     }
-    _nv_while_1581 = NOVA_UNIT;
-    (void)(_nv_while_1581);
+    _nv_while_1584 = NOVA_UNIT;
+    (void)(_nv_while_1584);
     (nova_self->num_digits) = write_index;
     Nova_DigitBuf_method_trim(nova_self);
     return NOVA_UNIT;
@@ -15781,322 +15788,322 @@ static nova_unit Nova_DigitBuf_method_parse_from(Nova_DigitBuf* nova_self, nova_
     const nova_byte* p = Nova_str_method_ptr(s);
     nova_int n = Nova_str_method_byte_len(s);
     nova_int i = ((nova_int)0LL);
-    nova_bool _nv_tmp_1588 = ((i < n));
-    if (_nv_tmp_1588) {
-        nova_byte _nv_tmp_1585;
+    nova_bool _nv_tmp_1591 = ((i < n));
+    if (_nv_tmp_1591) {
+        nova_byte _nv_tmp_1588;
         {
-            _nv_tmp_1585 = (nova_byte)((*((p) + (i))));
+            _nv_tmp_1588 = (nova_byte)((*((p) + (i))));
         }
-        nova_bool _nv_tmp_1587 = ((_nv_tmp_1585 == ((nova_char)45U)));
-        if (!_nv_tmp_1587) {
-            nova_byte _nv_tmp_1586;
+        nova_bool _nv_tmp_1590 = ((_nv_tmp_1588 == ((nova_char)45U)));
+        if (!_nv_tmp_1590) {
+            nova_byte _nv_tmp_1589;
             {
-                _nv_tmp_1586 = (nova_byte)((*((p) + (i))));
+                _nv_tmp_1589 = (nova_byte)((*((p) + (i))));
             }
-            _nv_tmp_1587 = ((_nv_tmp_1586 == ((nova_char)43U)));
+            _nv_tmp_1590 = ((_nv_tmp_1589 == ((nova_char)43U)));
         }
-        _nv_tmp_1588 = (_nv_tmp_1587);
+        _nv_tmp_1591 = (_nv_tmp_1590);
     }
-    nova_unit _nv_if_1589;
-    if (_nv_tmp_1588) {
-        nova_int* _nv_ca_1590 = &(i);
-        *_nv_ca_1590 = nova_int_checked_add(*_nv_ca_1590, ((nova_int)1LL));
-        _nv_if_1589 = NOVA_UNIT;
+    nova_unit _nv_if_1592;
+    if (_nv_tmp_1591) {
+        nova_int* _nv_ca_1593 = &(i);
+        *_nv_ca_1593 = nova_int_checked_add(*_nv_ca_1593, ((nova_int)1LL));
+        _nv_if_1592 = NOVA_UNIT;
     }
-    (void)(_nv_if_1589);
+    (void)(_nv_if_1592);
     nova_int start = i;
-    nova_unit _nv_while_1591;
+    nova_unit _nv_while_1594;
     while (1) {
-        nova_bool _nv_tmp_1593 = ((i < n));
-        if (_nv_tmp_1593) {
-            nova_byte _nv_tmp_1592;
+        nova_bool _nv_tmp_1596 = ((i < n));
+        if (_nv_tmp_1596) {
+            nova_byte _nv_tmp_1595;
             {
-                _nv_tmp_1592 = (nova_byte)((*((p) + (i))));
+                _nv_tmp_1595 = (nova_byte)((*((p) + (i))));
             }
-            _nv_tmp_1593 = ((_nv_tmp_1592 == ((nova_char)48U)));
+            _nv_tmp_1596 = ((_nv_tmp_1595 == ((nova_char)48U)));
         }
-        if (!(_nv_tmp_1593)) break;
+        if (!(_nv_tmp_1596)) break;
         nova_preempt_check();
-        nova_int* _nv_ca_1594 = &(i);
-        *_nv_ca_1594 = nova_int_checked_add(*_nv_ca_1594, ((nova_int)1LL));
+        nova_int* _nv_ca_1597 = &(i);
+        *_nv_ca_1597 = nova_int_checked_add(*_nv_ca_1597, ((nova_int)1LL));
     }
-    _nv_while_1591 = NOVA_UNIT;
-    (void)(_nv_while_1591);
-    nova_unit _nv_while_1595;
+    _nv_while_1594 = NOVA_UNIT;
+    (void)(_nv_while_1594);
+    nova_unit _nv_while_1598;
     while (1) {
         if (!((i < n))) break;
         nova_preempt_check();
-        nova_byte _nv_tmp_1596;
-        {
-            _nv_tmp_1596 = (nova_byte)((*((p) + (i))));
-        }
-        nova_int c = ((nova_int)(_nv_tmp_1596));
-        nova_unit _nv_if_1597;
-        if (((c >= ((nova_char)48U)) && (c <= ((nova_char)57U)))) {
-            (void)(Nova_DigitBuf_method_try_add_digit(nova_self, ((nova_byte)(nova_int_checked_sub(c, ((nova_int)48LL))))));
-            nova_int* _nv_ca_1598 = &(i);
-            *_nv_ca_1598 = nova_int_checked_add(*_nv_ca_1598, ((nova_int)1LL));
-            _nv_if_1597 = NOVA_UNIT;
-        } else {
-            break;
-        }
-        (void)(_nv_if_1597);
-    }
-    _nv_while_1595 = NOVA_UNIT;
-    (void)(_nv_while_1595);
-    nova_bool _nv_tmp_1600 = ((i < n));
-    if (_nv_tmp_1600) {
         nova_byte _nv_tmp_1599;
         {
             _nv_tmp_1599 = (nova_byte)((*((p) + (i))));
         }
-        _nv_tmp_1600 = ((_nv_tmp_1599 == ((nova_char)46U)));
-    }
-    nova_unit _nv_if_1601;
-    if (_nv_tmp_1600) {
-        nova_int* _nv_ca_1602 = &(i);
-        *_nv_ca_1602 = nova_int_checked_add(*_nv_ca_1602, ((nova_int)1LL));
-        nova_int first = i;
-        nova_unit _nv_if_1603;
-        if (((nova_self->num_digits) == ((nova_int)0LL))) {
-            nova_unit _nv_while_1604;
-            while (1) {
-                nova_bool _nv_tmp_1606 = ((i < n));
-                if (_nv_tmp_1606) {
-                    nova_byte _nv_tmp_1605;
-                    {
-                        _nv_tmp_1605 = (nova_byte)((*((p) + (i))));
-                    }
-                    _nv_tmp_1606 = ((_nv_tmp_1605 == ((nova_char)48U)));
-                }
-                if (!(_nv_tmp_1606)) break;
-                nova_preempt_check();
-                nova_int* _nv_ca_1607 = &(i);
-                *_nv_ca_1607 = nova_int_checked_add(*_nv_ca_1607, ((nova_int)1LL));
-            }
-            _nv_while_1604 = NOVA_UNIT;
-            _nv_if_1603 = NOVA_UNIT; (void)(_nv_while_1604);
+        nova_int c = ((nova_int)(_nv_tmp_1599));
+        nova_unit _nv_if_1600;
+        if (((c >= ((nova_char)48U)) && (c <= ((nova_char)57U)))) {
+            (void)(Nova_DigitBuf_method_try_add_digit(nova_self, ((nova_byte)(nova_int_checked_sub(c, ((nova_int)48LL))))));
+            nova_int* _nv_ca_1601 = &(i);
+            *_nv_ca_1601 = nova_int_checked_add(*_nv_ca_1601, ((nova_int)1LL));
+            _nv_if_1600 = NOVA_UNIT;
+        } else {
+            break;
         }
-        (void)(_nv_if_1603);
-        nova_unit _nv_while_1608;
+        (void)(_nv_if_1600);
+    }
+    _nv_while_1598 = NOVA_UNIT;
+    (void)(_nv_while_1598);
+    nova_bool _nv_tmp_1603 = ((i < n));
+    if (_nv_tmp_1603) {
+        nova_byte _nv_tmp_1602;
+        {
+            _nv_tmp_1602 = (nova_byte)((*((p) + (i))));
+        }
+        _nv_tmp_1603 = ((_nv_tmp_1602 == ((nova_char)46U)));
+    }
+    nova_unit _nv_if_1604;
+    if (_nv_tmp_1603) {
+        nova_int* _nv_ca_1605 = &(i);
+        *_nv_ca_1605 = nova_int_checked_add(*_nv_ca_1605, ((nova_int)1LL));
+        nova_int first = i;
+        nova_unit _nv_if_1606;
+        if (((nova_self->num_digits) == ((nova_int)0LL))) {
+            nova_unit _nv_while_1607;
+            while (1) {
+                nova_bool _nv_tmp_1609 = ((i < n));
+                if (_nv_tmp_1609) {
+                    nova_byte _nv_tmp_1608;
+                    {
+                        _nv_tmp_1608 = (nova_byte)((*((p) + (i))));
+                    }
+                    _nv_tmp_1609 = ((_nv_tmp_1608 == ((nova_char)48U)));
+                }
+                if (!(_nv_tmp_1609)) break;
+                nova_preempt_check();
+                nova_int* _nv_ca_1610 = &(i);
+                *_nv_ca_1610 = nova_int_checked_add(*_nv_ca_1610, ((nova_int)1LL));
+            }
+            _nv_while_1607 = NOVA_UNIT;
+            _nv_if_1606 = NOVA_UNIT; (void)(_nv_while_1607);
+        }
+        (void)(_nv_if_1606);
+        nova_unit _nv_while_1611;
         while (1) {
             if (!((i < n))) break;
             nova_preempt_check();
-            nova_byte _nv_tmp_1609;
+            nova_byte _nv_tmp_1612;
             {
-                _nv_tmp_1609 = (nova_byte)((*((p) + (i))));
+                _nv_tmp_1612 = (nova_byte)((*((p) + (i))));
             }
-            nova_int c = ((nova_int)(_nv_tmp_1609));
-            nova_unit _nv_if_1610;
+            nova_int c = ((nova_int)(_nv_tmp_1612));
+            nova_unit _nv_if_1613;
             if (((c >= ((nova_char)48U)) && (c <= ((nova_char)57U)))) {
                 (void)(Nova_DigitBuf_method_try_add_digit(nova_self, ((nova_byte)(nova_int_checked_sub(c, ((nova_int)48LL))))));
-                nova_int* _nv_ca_1611 = &(i);
-                *_nv_ca_1611 = nova_int_checked_add(*_nv_ca_1611, ((nova_int)1LL));
-                _nv_if_1610 = NOVA_UNIT;
+                nova_int* _nv_ca_1614 = &(i);
+                *_nv_ca_1614 = nova_int_checked_add(*_nv_ca_1614, ((nova_int)1LL));
+                _nv_if_1613 = NOVA_UNIT;
             } else {
                 break;
             }
-            (void)(_nv_if_1610);
+            (void)(_nv_if_1613);
         }
-        _nv_while_1608 = NOVA_UNIT;
-        (void)(_nv_while_1608);
+        _nv_while_1611 = NOVA_UNIT;
+        (void)(_nv_while_1611);
         (nova_self->decimal_point) = nova_int_checked_neg(nova_int_checked_sub(i, first));
-        _nv_if_1601 = NOVA_UNIT;
+        _nv_if_1604 = NOVA_UNIT;
     }
-    (void)(_nv_if_1601);
-    nova_unit _nv_if_1612;
+    (void)(_nv_if_1604);
+    nova_unit _nv_if_1615;
     if (((nova_self->num_digits) != ((nova_int)0LL))) {
         nova_int n_trailing_zeros = ((nova_int)0LL);
         nova_int q = nova_int_checked_sub(i, ((nova_int)1LL));
-        nova_unit _nv_while_1613;
+        nova_unit _nv_while_1616;
         while (1) {
             if (!((q >= start))) break;
             nova_preempt_check();
-            nova_byte _nv_tmp_1614;
+            nova_byte _nv_tmp_1617;
             {
-                _nv_tmp_1614 = (nova_byte)((*((p) + (q))));
+                _nv_tmp_1617 = (nova_byte)((*((p) + (q))));
             }
-            nova_unit _nv_if_1615;
-            if ((_nv_tmp_1614 == ((nova_char)48U))) {
-                nova_int* _nv_ca_1616 = &(n_trailing_zeros);
-                *_nv_ca_1616 = nova_int_checked_add(*_nv_ca_1616, ((nova_int)1LL));
-                _nv_if_1615 = NOVA_UNIT;
+            nova_unit _nv_if_1618;
+            if ((_nv_tmp_1617 == ((nova_char)48U))) {
+                nova_int* _nv_ca_1619 = &(n_trailing_zeros);
+                *_nv_ca_1619 = nova_int_checked_add(*_nv_ca_1619, ((nova_int)1LL));
+                _nv_if_1618 = NOVA_UNIT;
             } else {
-                nova_byte _nv_tmp_1617;
+                nova_byte _nv_tmp_1620;
                 {
-                    _nv_tmp_1617 = (nova_byte)((*((p) + (q))));
+                    _nv_tmp_1620 = (nova_byte)((*((p) + (q))));
                 }
-                nova_unit _nv_if_1618;
-                if ((_nv_tmp_1617 != ((nova_char)46U))) {
+                nova_unit _nv_if_1621;
+                if ((_nv_tmp_1620 != ((nova_char)46U))) {
                     break;
                 }
-                _nv_if_1615 = NOVA_UNIT; (void)(_nv_if_1618);
+                _nv_if_1618 = NOVA_UNIT; (void)(_nv_if_1621);
             }
-            (void)(_nv_if_1615);
-            nova_int* _nv_ca_1619 = &(q);
-            *_nv_ca_1619 = nova_int_checked_sub(*_nv_ca_1619, ((nova_int)1LL));
+            (void)(_nv_if_1618);
+            nova_int* _nv_ca_1622 = &(q);
+            *_nv_ca_1622 = nova_int_checked_sub(*_nv_ca_1622, ((nova_int)1LL));
         }
-        _nv_while_1613 = NOVA_UNIT;
-        (void)(_nv_while_1613);
-        nova_int* _nv_ca_1620 = &((nova_self->decimal_point));
-        *_nv_ca_1620 = nova_int_checked_add(*_nv_ca_1620, n_trailing_zeros);
-        nova_int* _nv_ca_1621 = &((nova_self->num_digits));
-        *_nv_ca_1621 = nova_int_checked_sub(*_nv_ca_1621, n_trailing_zeros);
-        nova_int* _nv_ca_1622 = &((nova_self->decimal_point));
-        *_nv_ca_1622 = nova_int_checked_add(*_nv_ca_1622, (nova_self->num_digits));
-        nova_unit _nv_if_1623;
+        _nv_while_1616 = NOVA_UNIT;
+        (void)(_nv_while_1616);
+        nova_int* _nv_ca_1623 = &((nova_self->decimal_point));
+        *_nv_ca_1623 = nova_int_checked_add(*_nv_ca_1623, n_trailing_zeros);
+        nova_int* _nv_ca_1624 = &((nova_self->num_digits));
+        *_nv_ca_1624 = nova_int_checked_sub(*_nv_ca_1624, n_trailing_zeros);
+        nova_int* _nv_ca_1625 = &((nova_self->decimal_point));
+        *_nv_ca_1625 = nova_int_checked_add(*_nv_ca_1625, (nova_self->num_digits));
+        nova_unit _nv_if_1626;
         if (((nova_self->num_digits) > Nova_DigitBuf_method_digit_cap(nova_self))) {
             (nova_self->truncated) = true;
             (nova_self->num_digits) = Nova_DigitBuf_method_digit_cap(nova_self);
-            _nv_if_1623 = NOVA_UNIT;
+            _nv_if_1626 = NOVA_UNIT;
         }
-        _nv_if_1612 = NOVA_UNIT; (void)(_nv_if_1623);
+        _nv_if_1615 = NOVA_UNIT; (void)(_nv_if_1626);
     }
-    (void)(_nv_if_1612);
-    nova_bool _nv_tmp_1627 = ((i < n));
-    if (_nv_tmp_1627) {
-        nova_byte _nv_tmp_1624;
+    (void)(_nv_if_1615);
+    nova_bool _nv_tmp_1630 = ((i < n));
+    if (_nv_tmp_1630) {
+        nova_byte _nv_tmp_1627;
         {
-            _nv_tmp_1624 = (nova_byte)((*((p) + (i))));
+            _nv_tmp_1627 = (nova_byte)((*((p) + (i))));
         }
-        nova_bool _nv_tmp_1626 = ((_nv_tmp_1624 == ((nova_char)101U)));
-        if (!_nv_tmp_1626) {
-            nova_byte _nv_tmp_1625;
+        nova_bool _nv_tmp_1629 = ((_nv_tmp_1627 == ((nova_char)101U)));
+        if (!_nv_tmp_1629) {
+            nova_byte _nv_tmp_1628;
             {
-                _nv_tmp_1625 = (nova_byte)((*((p) + (i))));
+                _nv_tmp_1628 = (nova_byte)((*((p) + (i))));
             }
-            _nv_tmp_1626 = ((_nv_tmp_1625 == ((nova_char)69U)));
+            _nv_tmp_1629 = ((_nv_tmp_1628 == ((nova_char)69U)));
         }
-        _nv_tmp_1627 = (_nv_tmp_1626);
+        _nv_tmp_1630 = (_nv_tmp_1629);
     }
-    nova_unit _nv_if_1628;
-    if (_nv_tmp_1627) {
-        nova_int* _nv_ca_1629 = &(i);
-        *_nv_ca_1629 = nova_int_checked_add(*_nv_ca_1629, ((nova_int)1LL));
+    nova_unit _nv_if_1631;
+    if (_nv_tmp_1630) {
+        nova_int* _nv_ca_1632 = &(i);
+        *_nv_ca_1632 = nova_int_checked_add(*_nv_ca_1632, ((nova_int)1LL));
         nova_bool neg_exp = false;
-        nova_bool _nv_tmp_1633 = ((i < n));
-        if (_nv_tmp_1633) {
-            nova_byte _nv_tmp_1630;
+        nova_bool _nv_tmp_1636 = ((i < n));
+        if (_nv_tmp_1636) {
+            nova_byte _nv_tmp_1633;
             {
-                _nv_tmp_1630 = (nova_byte)((*((p) + (i))));
+                _nv_tmp_1633 = (nova_byte)((*((p) + (i))));
             }
-            nova_bool _nv_tmp_1632 = ((_nv_tmp_1630 == ((nova_char)45U)));
-            if (!_nv_tmp_1632) {
-                nova_byte _nv_tmp_1631;
+            nova_bool _nv_tmp_1635 = ((_nv_tmp_1633 == ((nova_char)45U)));
+            if (!_nv_tmp_1635) {
+                nova_byte _nv_tmp_1634;
                 {
-                    _nv_tmp_1631 = (nova_byte)((*((p) + (i))));
+                    _nv_tmp_1634 = (nova_byte)((*((p) + (i))));
                 }
-                _nv_tmp_1632 = ((_nv_tmp_1631 == ((nova_char)43U)));
+                _nv_tmp_1635 = ((_nv_tmp_1634 == ((nova_char)43U)));
             }
-            _nv_tmp_1633 = (_nv_tmp_1632);
+            _nv_tmp_1636 = (_nv_tmp_1635);
         }
-        nova_unit _nv_if_1634;
-        if (_nv_tmp_1633) {
-            nova_byte _nv_tmp_1635;
-            {
-                _nv_tmp_1635 = (nova_byte)((*((p) + (i))));
-            }
-            neg_exp = (_nv_tmp_1635 == ((nova_char)45U));
-            nova_int* _nv_ca_1636 = &(i);
-            *_nv_ca_1636 = nova_int_checked_add(*_nv_ca_1636, ((nova_int)1LL));
-            _nv_if_1634 = NOVA_UNIT;
-        }
-        (void)(_nv_if_1634);
-        nova_int exp_num = ((nova_int)0LL);
-        nova_unit _nv_while_1637;
-        while (1) {
-            if (!((i < n))) break;
-            nova_preempt_check();
+        nova_unit _nv_if_1637;
+        if (_nv_tmp_1636) {
             nova_byte _nv_tmp_1638;
             {
                 _nv_tmp_1638 = (nova_byte)((*((p) + (i))));
             }
-            nova_int c = ((nova_int)(_nv_tmp_1638));
-            nova_unit _nv_if_1639;
+            neg_exp = (_nv_tmp_1638 == ((nova_char)45U));
+            nova_int* _nv_ca_1639 = &(i);
+            *_nv_ca_1639 = nova_int_checked_add(*_nv_ca_1639, ((nova_int)1LL));
+            _nv_if_1637 = NOVA_UNIT;
+        }
+        (void)(_nv_if_1637);
+        nova_int exp_num = ((nova_int)0LL);
+        nova_unit _nv_while_1640;
+        while (1) {
+            if (!((i < n))) break;
+            nova_preempt_check();
+            nova_byte _nv_tmp_1641;
+            {
+                _nv_tmp_1641 = (nova_byte)((*((p) + (i))));
+            }
+            nova_int c = ((nova_int)(_nv_tmp_1641));
+            nova_unit _nv_if_1642;
             if (((c >= ((nova_char)48U)) && (c <= ((nova_char)57U)))) {
-                nova_unit _nv_if_1640;
+                nova_unit _nv_if_1643;
                 if ((exp_num < ((nova_int)65536LL))) {
                     exp_num = nova_int_checked_add(nova_int_checked_mul(((nova_int)10LL), exp_num), nova_int_checked_sub(c, ((nova_int)48LL)));
-                    _nv_if_1640 = NOVA_UNIT;
+                    _nv_if_1643 = NOVA_UNIT;
                 }
-                (void)(_nv_if_1640);
-                nova_int* _nv_ca_1641 = &(i);
-                *_nv_ca_1641 = nova_int_checked_add(*_nv_ca_1641, ((nova_int)1LL));
-                _nv_if_1639 = NOVA_UNIT;
+                (void)(_nv_if_1643);
+                nova_int* _nv_ca_1644 = &(i);
+                *_nv_ca_1644 = nova_int_checked_add(*_nv_ca_1644, ((nova_int)1LL));
+                _nv_if_1642 = NOVA_UNIT;
             } else {
                 break;
             }
-            (void)(_nv_if_1639);
+            (void)(_nv_if_1642);
         }
-        _nv_while_1637 = NOVA_UNIT;
-        (void)(_nv_while_1637);
-        nova_int _nv_if_1642;
+        _nv_while_1640 = NOVA_UNIT;
+        (void)(_nv_while_1640);
+        nova_int _nv_if_1645;
         if (neg_exp) {
-            _nv_if_1642 = (nova_int)(nova_int_checked_neg(exp_num));
+            _nv_if_1645 = (nova_int)(nova_int_checked_neg(exp_num));
         } else {
-            _nv_if_1642 = (nova_int)(exp_num);
+            _nv_if_1645 = (nova_int)(exp_num);
         }
-        nova_int* _nv_ca_1643 = &((nova_self->decimal_point));
-        *_nv_ca_1643 = nova_int_checked_add(*_nv_ca_1643, _nv_if_1642);
-        _nv_if_1628 = NOVA_UNIT;
+        nova_int* _nv_ca_1646 = &((nova_self->decimal_point));
+        *_nv_ca_1646 = nova_int_checked_add(*_nv_ca_1646, _nv_if_1645);
+        _nv_if_1631 = NOVA_UNIT;
     }
-    (void)(_nv_if_1628);
+    (void)(_nv_if_1631);
     Nova_Vec____nova_byte* _at_digits = (nova_self->digits);
     nova_int _at_num_digits = (nova_self->num_digits);
-    nova_unit _nv_if_1644;
+    nova_unit _nv_if_1647;
     if ((_at_num_digits < Nova_const_runtime_decimal_DIGIT_BUF_MAX_DIGITS_WITHOUT_OVERFLOW)) {
-        nova_int _nv_tmp_1645 = Nova_const_runtime_decimal_DIGIT_BUF_MAX_DIGITS_WITHOUT_OVERFLOW;
-        nova_unit _nv_tmp_1646;
-        for (nova_int k = _at_num_digits; k < _nv_tmp_1645; k++) {
+        nova_int _nv_tmp_1648 = Nova_const_runtime_decimal_DIGIT_BUF_MAX_DIGITS_WITHOUT_OVERFLOW;
+        nova_unit _nv_tmp_1649;
+        for (nova_int k = _at_num_digits; k < _nv_tmp_1648; k++) {
             nova_preempt_check();
             { nova_byte _nv_set = (((nova_int)0LL)); memcpy(nova_idx_chk((void*)(_at_digits), (k), sizeof(nova_byte)), &_nv_set, sizeof(nova_byte)); }
         }
-        _nv_tmp_1646 = NOVA_UNIT;
-        _nv_if_1644 = NOVA_UNIT; (void)(_nv_tmp_1646);
+        _nv_tmp_1649 = NOVA_UNIT;
+        _nv_if_1647 = NOVA_UNIT; (void)(_nv_tmp_1649);
     }
-    _nv_if_1644;
+    _nv_if_1647;
     return NOVA_UNIT;
 }
 
 static Nova_DigitBuf* nova_fn_7runtime7decimal15parse_digit_buf(nova_str s) {
     nova_preempt_check();
-    Nova_DigitBuf* _nv_tmp_1647;
+    Nova_DigitBuf* _nv_tmp_1650;
     {
         nova_int keep = ((nova_int)0LL);
-        _nv_tmp_1647 = Nova_DigitBuf_static_new(keep);
+        _nv_tmp_1650 = Nova_DigitBuf_static_new(keep);
     }
-    Nova_DigitBuf* d = _nv_tmp_1647;
+    Nova_DigitBuf* d = _nv_tmp_1650;
     (void)(Nova_DigitBuf_method_parse_from(d, s));
-    Nova_DigitBuf* _nv_tmp_1648 = d;
-    return _nv_tmp_1648;
+    Nova_DigitBuf* _nv_tmp_1651 = d;
+    return _nv_tmp_1651;
 }
 
 static nova_unit Nova_DigitBuf_method_shift_pow2(Nova_DigitBuf* nova_self, nova_int e) {
     nova_preempt_check();
-    nova_int _nv_if_1649;
+    nova_int _nv_if_1652;
     if ((e < ((nova_int)0LL))) {
-        _nv_if_1649 = (nova_int)(nova_int_checked_neg(e));
+        _nv_if_1652 = (nova_int)(nova_int_checked_neg(e));
     } else {
-        _nv_if_1649 = (nova_int)(e);
+        _nv_if_1652 = (nova_int)(e);
     }
-    nova_int left = _nv_if_1649;
-    nova_unit _nv_while_1650;
+    nova_int left = _nv_if_1652;
+    nova_unit _nv_while_1653;
     while (1) {
         if (!((left > ((nova_int)0LL)))) break;
         nova_preempt_check();
         nova_int step = Nova_int_method_min(left, nv_DECIMAL_MAX_SHIFT);
-        nova_unit _nv_if_1651;
+        nova_unit _nv_if_1654;
         if ((e > ((nova_int)0LL))) {
-            _nv_if_1651 = NOVA_UNIT; (void)(Nova_DigitBuf_method_left_shift(nova_self, step));
+            _nv_if_1654 = NOVA_UNIT; (void)(Nova_DigitBuf_method_left_shift(nova_self, step));
         } else {
-            _nv_if_1651 = NOVA_UNIT; (void)(Nova_DigitBuf_method_right_shift(nova_self, step));
+            _nv_if_1654 = NOVA_UNIT; (void)(Nova_DigitBuf_method_right_shift(nova_self, step));
         }
-        (void)(_nv_if_1651);
-        nova_int* _nv_ca_1652 = &(left);
-        *_nv_ca_1652 = nova_int_checked_sub(*_nv_ca_1652, step);
+        (void)(_nv_if_1654);
+        nova_int* _nv_ca_1655 = &(left);
+        *_nv_ca_1655 = nova_int_checked_sub(*_nv_ca_1655, step);
     }
-    _nv_while_1650 = NOVA_UNIT;
-    _nv_while_1650;
+    _nv_while_1653 = NOVA_UNIT;
+    _nv_while_1653;
     return NOVA_UNIT;
 }
 
@@ -16105,138 +16112,138 @@ static nova_unit Nova_DigitBuf_method_round_to_digits(Nova_DigitBuf* nova_self, 
     Nova_Vec____nova_byte* _at_digits = (nova_self->digits);
     nova_int _at_num_digits = (nova_self->num_digits);
     nova_bool _at_truncated = (nova_self->truncated);
-    nova_unit _nv_if_1653;
+    nova_unit _nv_if_1656;
     if ((_at_num_digits == ((nova_int)0LL))) {
         return NOVA_UNIT;
     }
-    (void)(_nv_if_1653);
-    nova_unit _nv_if_1654;
+    (void)(_nv_if_1656);
+    nova_unit _nv_if_1657;
     if ((keep >= _at_num_digits)) {
         return NOVA_UNIT;
     }
-    (void)(_nv_if_1654);
+    (void)(_nv_if_1657);
     nova_bool round_up = false;
-    nova_unit _nv_if_1655;
+    nova_unit _nv_if_1658;
     if ((keep < ((nova_int)0LL))) {
         round_up = false;
-        _nv_if_1655 = NOVA_UNIT;
+        _nv_if_1658 = NOVA_UNIT;
     } else {
-        nova_unit _nv_if_1656;
+        nova_unit _nv_if_1659;
         if ((keep == ((nova_int)0LL))) {
             round_up = ((*(nova_byte*)nova_idx_chk((void*)(_at_digits), (((nova_int)0LL)), sizeof(nova_byte))) > ((nova_int)5LL));
-            nova_unit _nv_if_1657;
+            nova_unit _nv_if_1660;
             if (((*(nova_byte*)nova_idx_chk((void*)(_at_digits), (((nova_int)0LL)), sizeof(nova_byte))) == ((nova_int)5LL))) {
                 round_up = (_at_truncated || (_at_num_digits > ((nova_int)1LL)));
-                _nv_if_1657 = NOVA_UNIT;
+                _nv_if_1660 = NOVA_UNIT;
             }
-            _nv_if_1656 = NOVA_UNIT; (void)(_nv_if_1657);
+            _nv_if_1659 = NOVA_UNIT; (void)(_nv_if_1660);
         } else {
             nova_byte first_dropped = (*(nova_byte*)nova_idx_chk((void*)(_at_digits), (keep), sizeof(nova_byte)));
             round_up = (first_dropped > ((nova_int)5LL));
-            nova_unit _nv_if_1658;
+            nova_unit _nv_if_1661;
             if ((first_dropped == ((nova_int)5LL))) {
                 nova_bool anything_after = ((nova_int_checked_add(keep, ((nova_int)1LL)) < _at_num_digits) || _at_truncated);
                 round_up = (anything_after || ((((nova_int)((*(nova_byte*)nova_idx_chk((void*)(_at_digits), (nova_int_checked_sub(keep, ((nova_int)1LL))), sizeof(nova_byte))))) & ((nova_int)1LL)) != ((nova_int)0LL)));
-                _nv_if_1658 = NOVA_UNIT;
+                _nv_if_1661 = NOVA_UNIT;
             }
-            _nv_if_1656 = NOVA_UNIT; (void)(_nv_if_1658);
+            _nv_if_1659 = NOVA_UNIT; (void)(_nv_if_1661);
         }
-        _nv_if_1655 = NOVA_UNIT; (void)(_nv_if_1656);
+        _nv_if_1658 = NOVA_UNIT; (void)(_nv_if_1659);
     }
-    (void)(_nv_if_1655);
-    nova_unit _nv_if_1659;
+    (void)(_nv_if_1658);
+    nova_unit _nv_if_1662;
     if ((keep <= ((nova_int)0LL))) {
         (nova_self->num_digits) = ((nova_int)0LL);
-        nova_unit _nv_if_1660;
+        nova_unit _nv_if_1663;
         if (round_up) {
             { nova_byte _nv_set = (((nova_int)1LL)); memcpy(nova_idx_chk((void*)(_at_digits), (((nova_int)0LL)), sizeof(nova_byte)), &_nv_set, sizeof(nova_byte)); }
             (nova_self->num_digits) = ((nova_int)1LL);
-            nova_int* _nv_ca_1661 = &((nova_self->decimal_point));
-            *_nv_ca_1661 = nova_int_checked_add(*_nv_ca_1661, ((nova_int)1LL));
-            _nv_if_1660 = NOVA_UNIT;
+            nova_int* _nv_ca_1664 = &((nova_self->decimal_point));
+            *_nv_ca_1664 = nova_int_checked_add(*_nv_ca_1664, ((nova_int)1LL));
+            _nv_if_1663 = NOVA_UNIT;
         }
-        (void)(_nv_if_1660);
+        (void)(_nv_if_1663);
         (nova_self->truncated) = false;
         return NOVA_UNIT;
     }
-    (void)(_nv_if_1659);
+    (void)(_nv_if_1662);
     (nova_self->num_digits) = keep;
     (nova_self->truncated) = false;
-    nova_unit _nv_if_1662;
+    nova_unit _nv_if_1665;
     if ((!round_up)) {
         (void)(Nova_DigitBuf_method_trim(nova_self));
         return NOVA_UNIT;
     }
-    (void)(_nv_if_1662);
+    (void)(_nv_if_1665);
     nova_int i = nova_int_checked_sub(keep, ((nova_int)1LL));
     Nova_Vec____nova_byte* _at_digits_loop = _at_digits;
-    nova_unit _nv_while_1663;
+    nova_unit _nv_while_1666;
     while (1) {
         if (!((i >= ((nova_int)0LL)))) break;
         nova_preempt_check();
-        nova_unit _nv_if_1664;
+        nova_unit _nv_if_1667;
         if (((*(nova_byte*)nova_idx_chk((void*)(_at_digits_loop), (i), sizeof(nova_byte))) < ((nova_int)9LL))) {
             (*(nova_byte*)nova_idx_chk((void*)(_at_digits_loop), (i), sizeof(nova_byte))) += ((nova_int)1LL);
             (void)(Nova_DigitBuf_method_trim(nova_self));
             return NOVA_UNIT;
         }
-        (void)(_nv_if_1664);
+        (void)(_nv_if_1667);
         { nova_byte _nv_set = (((nova_int)0LL)); memcpy(nova_idx_chk((void*)(_at_digits_loop), (i), sizeof(nova_byte)), &_nv_set, sizeof(nova_byte)); }
-        nova_int* _nv_ca_1665 = &(i);
-        *_nv_ca_1665 = nova_int_checked_sub(*_nv_ca_1665, ((nova_int)1LL));
+        nova_int* _nv_ca_1668 = &(i);
+        *_nv_ca_1668 = nova_int_checked_sub(*_nv_ca_1668, ((nova_int)1LL));
     }
-    _nv_while_1663 = NOVA_UNIT;
-    (void)(_nv_while_1663);
+    _nv_while_1666 = NOVA_UNIT;
+    (void)(_nv_while_1666);
     { nova_byte _nv_set = (((nova_int)1LL)); memcpy(nova_idx_chk((void*)(_at_digits), (((nova_int)0LL)), sizeof(nova_byte)), &_nv_set, sizeof(nova_byte)); }
     (nova_self->num_digits) = ((nova_int)1LL);
-    nova_int* _nv_ca_1666 = &((nova_self->decimal_point));
-    *_nv_ca_1666 = nova_int_checked_add(*_nv_ca_1666, ((nova_int)1LL));
+    nova_int* _nv_ca_1669 = &((nova_self->decimal_point));
+    *_nv_ca_1669 = nova_int_checked_add(*_nv_ca_1669, ((nova_int)1LL));
     return NOVA_UNIT;
 }
 
 static Nova_DigitBuf* Nova_DigitBuf_static_from_u64_keeping(uint64_t m, nova_int keep) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    Nova_DigitBuf* _nv_tmp_1667;
+    Nova_DigitBuf* _nv_tmp_1670;
     {
         nova_int __nova_arg_src0 = keep;
         nova_int __nova_bind_keep = __nova_arg_src0;
-        _nv_tmp_1667 = Nova_DigitBuf_static_new(__nova_bind_keep);
+        _nv_tmp_1670 = Nova_DigitBuf_static_new(__nova_bind_keep);
     }
-    Nova_DigitBuf* d = _nv_tmp_1667;
-    nova_unit _nv_if_1668;
+    Nova_DigitBuf* d = _nv_tmp_1670;
+    nova_unit _nv_if_1671;
     if ((m == ((nova_int)0LL))) {
         return d;
     }
-    (void)(_nv_if_1668);
+    (void)(_nv_if_1671);
     nova_int n = ((nova_int)0LL);
     uint64_t t = m;
-    nova_unit _nv_while_1669;
+    nova_unit _nv_while_1672;
     while (1) {
         if (!((t > ((nova_int)0LL)))) break;
         nova_preempt_check();
-        nova_int* _nv_ca_1670 = &(n);
-        *_nv_ca_1670 = nova_int_checked_add(*_nv_ca_1670, ((nova_int)1LL));
+        nova_int* _nv_ca_1673 = &(n);
+        *_nv_ca_1673 = nova_int_checked_add(*_nv_ca_1673, ((nova_int)1LL));
         t = nova_u64_checked_div(t, ((nova_int)10LL));
     }
-    _nv_while_1669 = NOVA_UNIT;
-    (void)(_nv_while_1669);
+    _nv_while_1672 = NOVA_UNIT;
+    (void)(_nv_while_1672);
     (d->num_digits) = n;
     (d->decimal_point) = n;
     uint64_t v = m;
     nova_int i = nova_int_checked_sub(n, ((nova_int)1LL));
-    nova_unit _nv_while_1671;
+    nova_unit _nv_while_1674;
     while (1) {
         if (!((i >= ((nova_int)0LL)))) break;
         nova_preempt_check();
         { nova_byte _nv_set = (((nova_byte)(nova_u64_checked_sub(v, nova_u64_checked_mul(((nova_int)10LL), nova_u64_checked_div(v, ((nova_int)10LL))))))); memcpy(nova_idx_chk((void*)((d->digits)), (i), sizeof(nova_byte)), &_nv_set, sizeof(nova_byte)); }
         v = nova_u64_checked_div(v, ((nova_int)10LL));
-        nova_int* _nv_ca_1672 = &(i);
-        *_nv_ca_1672 = nova_int_checked_sub(*_nv_ca_1672, ((nova_int)1LL));
+        nova_int* _nv_ca_1675 = &(i);
+        *_nv_ca_1675 = nova_int_checked_sub(*_nv_ca_1675, ((nova_int)1LL));
     }
-    _nv_while_1671 = NOVA_UNIT;
-    (void)(_nv_while_1671);
-    Nova_DigitBuf* _nv_tmp_1673 = d;
-    return _nv_tmp_1673;
+    _nv_while_1674 = NOVA_UNIT;
+    (void)(_nv_while_1674);
+    Nova_DigitBuf* _nv_tmp_1676 = d;
+    return _nv_tmp_1676;
 }
 
 static nova_int Nova_DigitBuf_method_number_of_digits_decimal_left_shift(Nova_DigitBuf* nova_self, nova_int shift_in) {
@@ -16250,31 +16257,31 @@ static nova_int Nova_DigitBuf_method_number_of_digits_decimal_left_shift(Nova_Di
     nova_int pow5_b = (((nova_int)2047LL) & x_b);
     nova_int count = nova_int_checked_sub(pow5_b, pow5_a);
     Nova_Vec____nova_byte* _at_digits_loop = (nova_self->digits);
-    nova_int _nv_tmp_1674 = count;
-    nova_unit _nv_tmp_1675;
-    for (nova_int i = ((nova_int)0LL); i < _nv_tmp_1674; i++) {
+    nova_int _nv_tmp_1677 = count;
+    nova_unit _nv_tmp_1678;
+    for (nova_int i = ((nova_int)0LL); i < _nv_tmp_1677; i++) {
         nova_preempt_check();
-        nova_unit _nv_if_1676;
+        nova_unit _nv_if_1679;
         if ((i >= _at_num_digits)) {
             return nova_int_checked_sub(num_new_digits, ((nova_int)1LL));
         }
-        (void)(_nv_if_1676);
+        (void)(_nv_if_1679);
         nova_byte p5 = (*(nova_byte*)nova_fixarr_idx_chk((void*)((_nova_const_Nova_const_runtime_decimal_TABLE_POW5_value).data), (nova_int_checked_add(pow5_a, i)), ((nova_int)1308), sizeof(nova_byte)));
-        nova_unit _nv_if_1677;
+        nova_unit _nv_if_1680;
         if (((*(nova_byte*)nova_idx_chk((void*)(_at_digits_loop), (i), sizeof(nova_byte))) < p5)) {
             return nova_int_checked_sub(num_new_digits, ((nova_int)1LL));
         }
-        (void)(_nv_if_1677);
-        nova_unit _nv_if_1678;
+        (void)(_nv_if_1680);
+        nova_unit _nv_if_1681;
         if (((*(nova_byte*)nova_idx_chk((void*)(_at_digits_loop), (i), sizeof(nova_byte))) > p5)) {
             return num_new_digits;
         }
-        (void)(_nv_if_1678);
+        (void)(_nv_if_1681);
     }
-    _nv_tmp_1675 = NOVA_UNIT;
-    (void)(_nv_tmp_1675);
-    nova_int _nv_tmp_1679 = num_new_digits;
-    return _nv_tmp_1679;
+    _nv_tmp_1678 = NOVA_UNIT;
+    (void)(_nv_tmp_1678);
+    nova_int _nv_tmp_1682 = num_new_digits;
+    return _nv_tmp_1682;
 }
 
 static _NovaTuple_2_8_uint64_t_8_nova_int nova_fn_7runtime7fmt_buf13decode_binary(nova_f64 v) {
@@ -16283,47 +16290,47 @@ static _NovaTuple_2_8_uint64_t_8_nova_int nova_fn_7runtime7fmt_buf13decode_binar
     uint64_t ieee_mantissa = (bits & nova_u64_checked_sub((((uint64_t)(((nova_int)1LL))) << Nova_const_runtime_fmt_buf_DOUBLE_MANTISSA_BITS), ((uint64_t)0x1ULL)));
     uint64_t exp_mask = nova_u64_checked_sub((((uint64_t)(((nova_int)1LL))) << Nova_const_runtime_fmt_buf_DOUBLE_EXPONENT_BITS), ((uint64_t)0x1ULL));
     nova_int ieee_exponent = ((nova_int)(((bits >> Nova_const_runtime_fmt_buf_DOUBLE_MANTISSA_BITS) & exp_mask)));
-    _NovaTuple_2_8_uint64_t_8_nova_int _nv_if_1680;
+    _NovaTuple_2_8_uint64_t_8_nova_int _nv_if_1683;
     if ((ieee_exponent == ((nova_int)0LL))) {
-        _NovaTuple_2_8_uint64_t_8_nova_int _nv_tmp_1681;
-        _nv_tmp_1681.f0 = ieee_mantissa;
-        _nv_tmp_1681.f1 = nova_int_checked_sub(nova_int_checked_sub(((nova_int)1LL), Nova_const_runtime_fmt_buf_DOUBLE_BIAS), Nova_const_runtime_fmt_buf_DOUBLE_MANTISSA_BITS);
-        _nv_if_1680 = _nv_tmp_1681;
+        _NovaTuple_2_8_uint64_t_8_nova_int _nv_tmp_1684;
+        _nv_tmp_1684.f0 = ieee_mantissa;
+        _nv_tmp_1684.f1 = nova_int_checked_sub(nova_int_checked_sub(((nova_int)1LL), Nova_const_runtime_fmt_buf_DOUBLE_BIAS), Nova_const_runtime_fmt_buf_DOUBLE_MANTISSA_BITS);
+        _nv_if_1683 = _nv_tmp_1684;
     } else {
-        _NovaTuple_2_8_uint64_t_8_nova_int _nv_tmp_1682;
-        _nv_tmp_1682.f0 = ((((uint64_t)(((nova_int)1LL))) << Nova_const_runtime_fmt_buf_DOUBLE_MANTISSA_BITS) | ieee_mantissa);
-        _nv_tmp_1682.f1 = nova_int_checked_sub(nova_int_checked_sub(ieee_exponent, Nova_const_runtime_fmt_buf_DOUBLE_BIAS), Nova_const_runtime_fmt_buf_DOUBLE_MANTISSA_BITS);
-        _nv_if_1680 = _nv_tmp_1682;
+        _NovaTuple_2_8_uint64_t_8_nova_int _nv_tmp_1685;
+        _nv_tmp_1685.f0 = ((((uint64_t)(((nova_int)1LL))) << Nova_const_runtime_fmt_buf_DOUBLE_MANTISSA_BITS) | ieee_mantissa);
+        _nv_tmp_1685.f1 = nova_int_checked_sub(nova_int_checked_sub(ieee_exponent, Nova_const_runtime_fmt_buf_DOUBLE_BIAS), Nova_const_runtime_fmt_buf_DOUBLE_MANTISSA_BITS);
+        _nv_if_1683 = _nv_tmp_1685;
     }
-    _NovaTuple_2_8_uint64_t_8_nova_int _nv_tmp_1683 = _nv_if_1680;
-    return _nv_tmp_1683;
+    _NovaTuple_2_8_uint64_t_8_nova_int _nv_tmp_1686 = _nv_if_1683;
+    return _nv_tmp_1686;
 }
 
 static nova_int nova_fn_7runtime7fmt_buf17digits_needed_for(nova_int e2, nova_int mantissa_len, nova_int prec) {
     nova_preempt_check();
     nova_int guard = ((nova_int)10LL);
-    nova_int _nv_if_1684;
+    nova_int _nv_if_1687;
     if ((e2 >= ((nova_int)0LL))) {
-        _nv_if_1684 = (nova_int)(nova_fn_7runtime7fmt_buf10log10_pow2(e2));
+        _nv_if_1687 = (nova_int)(nova_fn_7runtime7fmt_buf10log10_pow2(e2));
     } else {
-        _nv_if_1684 = (nova_int)(nova_int_checked_neg(nova_fn_7runtime7fmt_buf10log10_pow2(nova_int_checked_neg(e2))));
+        _nv_if_1687 = (nova_int)(nova_int_checked_neg(nova_fn_7runtime7fmt_buf10log10_pow2(nova_int_checked_neg(e2))));
     }
-    nova_int scale = _nv_if_1684;
+    nova_int scale = _nv_if_1687;
     nova_int dp = nova_int_checked_add(mantissa_len, scale);
-    nova_int _nv_tmp_1685 = Nova_int_method_max(nova_int_checked_add(nova_int_checked_add(dp, prec), guard), guard);
-    return _nv_tmp_1685;
+    nova_int _nv_tmp_1688 = Nova_int_method_max(nova_int_checked_add(nova_int_checked_add(dp, prec), guard), guard);
+    return _nv_tmp_1688;
 }
 
 static Nova_DigitBuf* nova_fn_7runtime7fmt_buf16exact_decimal_of(nova_f64 v, nova_int keep) {
     nova_preempt_check();
-    _NovaTuple_2_8_uint64_t_8_nova_int _nv_tmp_1686 = nova_fn_7runtime7fmt_buf13decode_binary(v);
-    uint64_t m = _nv_tmp_1686.f0;
-    nova_int e2 = _nv_tmp_1686.f1;
+    _NovaTuple_2_8_uint64_t_8_nova_int _nv_tmp_1689 = nova_fn_7runtime7fmt_buf13decode_binary(v);
+    uint64_t m = _nv_tmp_1689.f0;
+    nova_int e2 = _nv_tmp_1689.f1;
     Nova_DigitBuf* d = Nova_DigitBuf_static_from_u64_keeping(m, keep);
     (d->keep_digits) = keep;
     (void)(Nova_DigitBuf_method_shift_pow2(d, e2));
-    Nova_DigitBuf* _nv_tmp_1687 = d;
-    return _nv_tmp_1687;
+    Nova_DigitBuf* _nv_tmp_1690 = d;
+    return _nv_tmp_1690;
 }
 
 static nova_int nova_fn_7runtime7fmt_buf14put_non_finite(nova_f64 v, nova_byte* buf, nova_int cap) {
@@ -16331,33 +16338,33 @@ static nova_int nova_fn_7runtime7fmt_buf14put_non_finite(nova_f64 v, nova_byte* 
     uint64_t bits = Nova_f64_method_to_bits(v);
     uint64_t exp_mask = nova_u64_checked_sub((((uint64_t)(((nova_int)1LL))) << Nova_const_runtime_fmt_buf_DOUBLE_EXPONENT_BITS), ((uint64_t)0x1ULL));
     nova_int ieee_exponent = ((nova_int)(((bits >> Nova_const_runtime_fmt_buf_DOUBLE_MANTISSA_BITS) & exp_mask)));
-    nova_unit _nv_if_1688;
+    nova_unit _nv_if_1691;
     if ((ieee_exponent != nova_int_checked_sub((((nova_int)1LL) << Nova_const_runtime_fmt_buf_DOUBLE_EXPONENT_BITS), ((nova_int)1LL)))) {
         return nova_int_checked_neg(((nova_int)1LL));
     }
-    (void)(_nv_if_1688);
+    (void)(_nv_if_1691);
     uint64_t ieee_mantissa = (bits & nova_u64_checked_sub((((uint64_t)(((nova_int)1LL))) << Nova_const_runtime_fmt_buf_DOUBLE_MANTISSA_BITS), ((uint64_t)0x1ULL)));
-    nova_unit _nv_if_1689;
+    nova_unit _nv_if_1692;
     if ((ieee_mantissa != ((nova_int)0LL))) {
         (void)(nova_fn_7runtime7fmt_buf6put_at(buf, cap, ((nova_int)0LL), ((nova_byte)(((nova_char)110U)))));
         (void)(nova_fn_7runtime7fmt_buf6put_at(buf, cap, ((nova_int)1LL), ((nova_byte)(((nova_char)97U)))));
         (void)(nova_fn_7runtime7fmt_buf6put_at(buf, cap, ((nova_int)2LL), ((nova_byte)(((nova_char)110U)))));
         return ((nova_int)3LL);
     }
-    (void)(_nv_if_1689);
+    (void)(_nv_if_1692);
     nova_int index = ((nova_int)0LL);
-    nova_unit _nv_if_1690;
+    nova_unit _nv_if_1693;
     if (((bits >> ((nova_int)63LL)) != ((nova_int)0LL))) {
         (void)(nova_fn_7runtime7fmt_buf6put_at(buf, cap, ((nova_int)0LL), ((nova_byte)(((nova_char)45U)))));
         index = ((nova_int)1LL);
-        _nv_if_1690 = NOVA_UNIT;
+        _nv_if_1693 = NOVA_UNIT;
     }
-    (void)(_nv_if_1690);
+    (void)(_nv_if_1693);
     (void)(nova_fn_7runtime7fmt_buf6put_at(buf, cap, index, ((nova_byte)(((nova_char)105U)))));
     (void)(nova_fn_7runtime7fmt_buf6put_at(buf, cap, nova_int_checked_add(index, ((nova_int)1LL)), ((nova_byte)(((nova_char)110U)))));
     (void)(nova_fn_7runtime7fmt_buf6put_at(buf, cap, nova_int_checked_add(index, ((nova_int)2LL)), ((nova_byte)(((nova_char)102U)))));
-    nova_int _nv_tmp_1691 = nova_int_checked_add(index, ((nova_int)3LL));
-    return _nv_tmp_1691;
+    nova_int _nv_tmp_1694 = nova_int_checked_add(index, ((nova_int)3LL));
+    return _nv_tmp_1694;
 }
 
 static nova_int nova_fn_7runtime7fmt_buf13f64_fixed_fmt(nova_f64 v, nova_byte* buf, nova_int cap, nova_int prec) {
@@ -16370,79 +16377,79 @@ static nova_int nova_fn_7runtime7fmt_buf16f64_fixed_needed(nova_f64 v, nova_byte
     nova_preempt_check();
     if (!((cap >= ((nova_int)0LL)))) nova_contract_violation(NOVA_CONTRACT_PRE, "f64_fixed_needed", "cap >= 0", "fixed.nv", 139, NULL);
     nova_int special = nova_fn_7runtime7fmt_buf14put_non_finite(v, buf, cap);
-    nova_unit _nv_if_1692;
+    nova_unit _nv_if_1695;
     if ((special >= ((nova_int)0LL))) {
         return special;
     }
-    (void)(_nv_if_1692);
+    (void)(_nv_if_1695);
     nova_int index = ((nova_int)0LL);
-    nova_unit _nv_if_1693;
+    nova_unit _nv_if_1696;
     if (((Nova_f64_method_to_bits(v) >> ((nova_int)63LL)) != ((nova_int)0LL))) {
         (void)(nova_fn_7runtime7fmt_buf6put_at(buf, cap, index, ((nova_byte)(((nova_char)45U)))));
-        nova_int* _nv_ca_1694 = &(index);
-        *_nv_ca_1694 = nova_int_checked_add(*_nv_ca_1694, ((nova_int)1LL));
-        _nv_if_1693 = NOVA_UNIT;
-    }
-    (void)(_nv_if_1693);
-    _NovaTuple_2_8_uint64_t_8_nova_int _nv_tmp_1695 = nova_fn_7runtime7fmt_buf13decode_binary(v);
-    uint64_t nv__m = _nv_tmp_1695.f0;
-    nova_int e2 = _nv_tmp_1695.f1;
-    Nova_DigitBuf* d = nova_fn_7runtime7fmt_buf16exact_decimal_of(v, nova_fn_7runtime7fmt_buf17digits_needed_for(e2, ((nova_int)17LL), prec));
-    (void)(Nova_DigitBuf_method_round_to_digits(d, nova_int_checked_add((d->decimal_point), prec)));
-    nova_int dp = (d->decimal_point);
-    nova_unit _nv_if_1696;
-    if ((dp <= ((nova_int)0LL))) {
-        (void)(nova_fn_7runtime7fmt_buf6put_at(buf, cap, index, ((nova_byte)(((nova_char)48U)))));
         nova_int* _nv_ca_1697 = &(index);
         *_nv_ca_1697 = nova_int_checked_add(*_nv_ca_1697, ((nova_int)1LL));
         _nv_if_1696 = NOVA_UNIT;
-    } else {
-        nova_int _nv_tmp_1698 = dp;
-        nova_unit _nv_tmp_1699;
-        for (nova_int i = ((nova_int)0LL); i < _nv_tmp_1698; i++) {
-            nova_preempt_check();
-            nova_byte _nv_if_1700;
-            if ((i < (d->num_digits))) {
-                _nv_if_1700 = (nova_byte)((*(nova_byte*)nova_idx_chk((void*)((d->digits)), (i), sizeof(nova_byte))));
-            } else {
-                _nv_if_1700 = (nova_byte)(((nova_byte)(((nova_int)0LL))));
-            }
-            nova_byte digit = _nv_if_1700;
-            (void)(nova_fn_7runtime7fmt_buf6put_at(buf, cap, index, nova_u8_checked_add(((nova_int)48LL), digit)));
-            nova_int* _nv_ca_1701 = &(index);
-            *_nv_ca_1701 = nova_int_checked_add(*_nv_ca_1701, ((nova_int)1LL));
-        }
-        _nv_tmp_1699 = NOVA_UNIT;
-        _nv_if_1696 = NOVA_UNIT; (void)(_nv_tmp_1699);
     }
     (void)(_nv_if_1696);
-    nova_unit _nv_if_1702;
+    _NovaTuple_2_8_uint64_t_8_nova_int _nv_tmp_1698 = nova_fn_7runtime7fmt_buf13decode_binary(v);
+    uint64_t nv__m = _nv_tmp_1698.f0;
+    nova_int e2 = _nv_tmp_1698.f1;
+    Nova_DigitBuf* d = nova_fn_7runtime7fmt_buf16exact_decimal_of(v, nova_fn_7runtime7fmt_buf17digits_needed_for(e2, ((nova_int)17LL), prec));
+    (void)(Nova_DigitBuf_method_round_to_digits(d, nova_int_checked_add((d->decimal_point), prec)));
+    nova_int dp = (d->decimal_point);
+    nova_unit _nv_if_1699;
+    if ((dp <= ((nova_int)0LL))) {
+        (void)(nova_fn_7runtime7fmt_buf6put_at(buf, cap, index, ((nova_byte)(((nova_char)48U)))));
+        nova_int* _nv_ca_1700 = &(index);
+        *_nv_ca_1700 = nova_int_checked_add(*_nv_ca_1700, ((nova_int)1LL));
+        _nv_if_1699 = NOVA_UNIT;
+    } else {
+        nova_int _nv_tmp_1701 = dp;
+        nova_unit _nv_tmp_1702;
+        for (nova_int i = ((nova_int)0LL); i < _nv_tmp_1701; i++) {
+            nova_preempt_check();
+            nova_byte _nv_if_1703;
+            if ((i < (d->num_digits))) {
+                _nv_if_1703 = (nova_byte)((*(nova_byte*)nova_idx_chk((void*)((d->digits)), (i), sizeof(nova_byte))));
+            } else {
+                _nv_if_1703 = (nova_byte)(((nova_byte)(((nova_int)0LL))));
+            }
+            nova_byte digit = _nv_if_1703;
+            (void)(nova_fn_7runtime7fmt_buf6put_at(buf, cap, index, nova_u8_checked_add(((nova_int)48LL), digit)));
+            nova_int* _nv_ca_1704 = &(index);
+            *_nv_ca_1704 = nova_int_checked_add(*_nv_ca_1704, ((nova_int)1LL));
+        }
+        _nv_tmp_1702 = NOVA_UNIT;
+        _nv_if_1699 = NOVA_UNIT; (void)(_nv_tmp_1702);
+    }
+    (void)(_nv_if_1699);
+    nova_unit _nv_if_1705;
     if ((prec > ((nova_int)0LL))) {
         (void)(nova_fn_7runtime7fmt_buf6put_at(buf, cap, index, ((nova_byte)(((nova_char)46U)))));
-        nova_int* _nv_ca_1703 = &(index);
-        *_nv_ca_1703 = nova_int_checked_add(*_nv_ca_1703, ((nova_int)1LL));
-        nova_int _nv_tmp_1704 = prec;
-        nova_unit _nv_tmp_1705;
-        for (nova_int k = ((nova_int)0LL); k < _nv_tmp_1704; k++) {
+        nova_int* _nv_ca_1706 = &(index);
+        *_nv_ca_1706 = nova_int_checked_add(*_nv_ca_1706, ((nova_int)1LL));
+        nova_int _nv_tmp_1707 = prec;
+        nova_unit _nv_tmp_1708;
+        for (nova_int k = ((nova_int)0LL); k < _nv_tmp_1707; k++) {
             nova_preempt_check();
             nova_int pos = nova_int_checked_add(dp, k);
-            nova_byte _nv_if_1706;
+            nova_byte _nv_if_1709;
             if (((pos >= ((nova_int)0LL)) && (pos < (d->num_digits)))) {
-                _nv_if_1706 = (nova_byte)((*(nova_byte*)nova_idx_chk((void*)((d->digits)), (pos), sizeof(nova_byte))));
+                _nv_if_1709 = (nova_byte)((*(nova_byte*)nova_idx_chk((void*)((d->digits)), (pos), sizeof(nova_byte))));
             } else {
-                _nv_if_1706 = (nova_byte)(((nova_byte)(((nova_int)0LL))));
+                _nv_if_1709 = (nova_byte)(((nova_byte)(((nova_int)0LL))));
             }
-            nova_byte digit = _nv_if_1706;
+            nova_byte digit = _nv_if_1709;
             (void)(nova_fn_7runtime7fmt_buf6put_at(buf, cap, index, nova_u8_checked_add(((nova_int)48LL), digit)));
-            nova_int* _nv_ca_1707 = &(index);
-            *_nv_ca_1707 = nova_int_checked_add(*_nv_ca_1707, ((nova_int)1LL));
+            nova_int* _nv_ca_1710 = &(index);
+            *_nv_ca_1710 = nova_int_checked_add(*_nv_ca_1710, ((nova_int)1LL));
         }
-        _nv_tmp_1705 = NOVA_UNIT;
-        _nv_if_1702 = NOVA_UNIT; (void)(_nv_tmp_1705);
+        _nv_tmp_1708 = NOVA_UNIT;
+        _nv_if_1705 = NOVA_UNIT; (void)(_nv_tmp_1708);
     }
-    (void)(_nv_if_1702);
-    nova_int _nv_tmp_1708 = index;
-    return _nv_tmp_1708;
+    (void)(_nv_if_1705);
+    nova_int _nv_tmp_1711 = index;
+    return _nv_tmp_1711;
 }
 
 static nova_int nova_fn_7runtime7fmt_buf11f64_sci_fmt(nova_f64 v, nova_byte* buf, nova_int cap, nova_int prec) {
@@ -16455,70 +16462,70 @@ static nova_int nova_fn_7runtime7fmt_buf14f64_sci_needed(nova_f64 v, nova_byte* 
     nova_preempt_check();
     if (!((cap >= ((nova_int)0LL)))) nova_contract_violation(NOVA_CONTRACT_PRE, "f64_sci_needed", "cap >= 0", "fixed.nv", 197, NULL);
     nova_int special = nova_fn_7runtime7fmt_buf14put_non_finite(v, buf, cap);
-    nova_unit _nv_if_1709;
+    nova_unit _nv_if_1712;
     if ((special >= ((nova_int)0LL))) {
         return special;
     }
-    (void)(_nv_if_1709);
+    (void)(_nv_if_1712);
     nova_int index = ((nova_int)0LL);
-    nova_unit _nv_if_1710;
+    nova_unit _nv_if_1713;
     if (((Nova_f64_method_to_bits(v) >> ((nova_int)63LL)) != ((nova_int)0LL))) {
         (void)(nova_fn_7runtime7fmt_buf6put_at(buf, cap, index, ((nova_byte)(((nova_char)45U)))));
-        nova_int* _nv_ca_1711 = &(index);
-        *_nv_ca_1711 = nova_int_checked_add(*_nv_ca_1711, ((nova_int)1LL));
-        _nv_if_1710 = NOVA_UNIT;
+        nova_int* _nv_ca_1714 = &(index);
+        *_nv_ca_1714 = nova_int_checked_add(*_nv_ca_1714, ((nova_int)1LL));
+        _nv_if_1713 = NOVA_UNIT;
     }
-    (void)(_nv_if_1710);
+    (void)(_nv_if_1713);
     Nova_DigitBuf* d = nova_fn_7runtime7fmt_buf16exact_decimal_of(v, nova_int_checked_add(nova_int_checked_add(prec, ((nova_int)1LL)), ((nova_int)10LL)));
     nova_bool is_zero = ((d->num_digits) == ((nova_int)0LL));
-    nova_unit _nv_if_1712;
+    nova_unit _nv_if_1715;
     if ((!is_zero)) {
-        _nv_if_1712 = NOVA_UNIT; (void)(Nova_DigitBuf_method_round_to_digits(d, nova_int_checked_add(prec, ((nova_int)1LL))));
+        _nv_if_1715 = NOVA_UNIT; (void)(Nova_DigitBuf_method_round_to_digits(d, nova_int_checked_add(prec, ((nova_int)1LL))));
     }
-    (void)(_nv_if_1712);
-    nova_int _nv_if_1713;
+    (void)(_nv_if_1715);
+    nova_int _nv_if_1716;
     if (is_zero) {
-        _nv_if_1713 = (nova_int)(((nova_int)0LL));
+        _nv_if_1716 = (nova_int)(((nova_int)0LL));
     } else {
-        _nv_if_1713 = (nova_int)(nova_int_checked_sub((d->decimal_point), ((nova_int)1LL)));
+        _nv_if_1716 = (nova_int)(nova_int_checked_sub((d->decimal_point), ((nova_int)1LL)));
     }
-    nova_int x = _nv_if_1713;
-    nova_byte _nv_if_1714;
+    nova_int x = _nv_if_1716;
+    nova_byte _nv_if_1717;
     if ((is_zero || ((d->num_digits) == ((nova_int)0LL)))) {
-        _nv_if_1714 = (nova_byte)(((nova_byte)(((nova_int)0LL))));
+        _nv_if_1717 = (nova_byte)(((nova_byte)(((nova_int)0LL))));
     } else {
-        _nv_if_1714 = (nova_byte)((*(nova_byte*)nova_idx_chk((void*)((d->digits)), (((nova_int)0LL)), sizeof(nova_byte))));
+        _nv_if_1717 = (nova_byte)((*(nova_byte*)nova_idx_chk((void*)((d->digits)), (((nova_int)0LL)), sizeof(nova_byte))));
     }
-    nova_byte lead = _nv_if_1714;
+    nova_byte lead = _nv_if_1717;
     (void)(nova_fn_7runtime7fmt_buf6put_at(buf, cap, index, nova_u8_checked_add(((nova_int)48LL), lead)));
-    nova_int* _nv_ca_1715 = &(index);
-    *_nv_ca_1715 = nova_int_checked_add(*_nv_ca_1715, ((nova_int)1LL));
-    nova_unit _nv_if_1716;
+    nova_int* _nv_ca_1718 = &(index);
+    *_nv_ca_1718 = nova_int_checked_add(*_nv_ca_1718, ((nova_int)1LL));
+    nova_unit _nv_if_1719;
     if ((prec > ((nova_int)0LL))) {
         (void)(nova_fn_7runtime7fmt_buf6put_at(buf, cap, index, ((nova_byte)(((nova_char)46U)))));
-        nova_int* _nv_ca_1717 = &(index);
-        *_nv_ca_1717 = nova_int_checked_add(*_nv_ca_1717, ((nova_int)1LL));
-        nova_int _nv_tmp_1718 = prec;
-        nova_unit _nv_tmp_1719;
-        for (nova_int k = ((nova_int)1LL); k <= _nv_tmp_1718; k++) {
+        nova_int* _nv_ca_1720 = &(index);
+        *_nv_ca_1720 = nova_int_checked_add(*_nv_ca_1720, ((nova_int)1LL));
+        nova_int _nv_tmp_1721 = prec;
+        nova_unit _nv_tmp_1722;
+        for (nova_int k = ((nova_int)1LL); k <= _nv_tmp_1721; k++) {
             nova_preempt_check();
-            nova_byte _nv_if_1720;
+            nova_byte _nv_if_1723;
             if (((!is_zero) && (k < (d->num_digits)))) {
-                _nv_if_1720 = (nova_byte)((*(nova_byte*)nova_idx_chk((void*)((d->digits)), (k), sizeof(nova_byte))));
+                _nv_if_1723 = (nova_byte)((*(nova_byte*)nova_idx_chk((void*)((d->digits)), (k), sizeof(nova_byte))));
             } else {
-                _nv_if_1720 = (nova_byte)(((nova_byte)(((nova_int)0LL))));
+                _nv_if_1723 = (nova_byte)(((nova_byte)(((nova_int)0LL))));
             }
-            nova_byte digit = _nv_if_1720;
+            nova_byte digit = _nv_if_1723;
             (void)(nova_fn_7runtime7fmt_buf6put_at(buf, cap, index, nova_u8_checked_add(((nova_int)48LL), digit)));
-            nova_int* _nv_ca_1721 = &(index);
-            *_nv_ca_1721 = nova_int_checked_add(*_nv_ca_1721, ((nova_int)1LL));
+            nova_int* _nv_ca_1724 = &(index);
+            *_nv_ca_1724 = nova_int_checked_add(*_nv_ca_1724, ((nova_int)1LL));
         }
-        _nv_tmp_1719 = NOVA_UNIT;
-        _nv_if_1716 = NOVA_UNIT; (void)(_nv_tmp_1719);
+        _nv_tmp_1722 = NOVA_UNIT;
+        _nv_if_1719 = NOVA_UNIT; (void)(_nv_tmp_1722);
     }
-    (void)(_nv_if_1716);
-    nova_int _nv_tmp_1722 = nova_int_checked_add(index, nova_fn_7runtime7fmt_buf12put_exponent(buf, cap, index, x));
-    return _nv_tmp_1722;
+    (void)(_nv_if_1719);
+    nova_int _nv_tmp_1725 = nova_int_checked_add(index, nova_fn_7runtime7fmt_buf12put_exponent(buf, cap, index, x));
+    return _nv_tmp_1725;
 }
 
 static nova_int nova_fn_7runtime7fmt_buf9log2_pow5(nova_int e) {
@@ -16562,23 +16569,23 @@ static nova_int nova_fn_7runtime7fmt_buf11pow5_factor(uint64_t value_in) {
     uint64_t n_div_5 = ((uint64_t)(((nova_int)3689348814741910323LL)));
     uint64_t value = value_in;
     nova_int count = ((nova_int)0LL);
-    nova_unit _nv_while_1723;
+    nova_unit _nv_while_1726;
     while (1) {
         if (!(true)) break;
         nova_preempt_check();
         value = Nova_uint64_t_method_wrapping_mul(value, m_inv_5);
-        nova_unit _nv_if_1724;
+        nova_unit _nv_if_1727;
         if ((value > n_div_5)) {
             break;
         }
-        (void)(_nv_if_1724);
-        nova_int* _nv_ca_1725 = &(count);
-        *_nv_ca_1725 = nova_int_checked_add(*_nv_ca_1725, ((nova_int)1LL));
+        (void)(_nv_if_1727);
+        nova_int* _nv_ca_1728 = &(count);
+        *_nv_ca_1728 = nova_int_checked_add(*_nv_ca_1728, ((nova_int)1LL));
     }
-    _nv_while_1723 = NOVA_UNIT;
-    (void)(_nv_while_1723);
-    nova_int _nv_tmp_1726 = count;
-    return _nv_tmp_1726;
+    _nv_while_1726 = NOVA_UNIT;
+    (void)(_nv_while_1726);
+    nova_int _nv_tmp_1729 = count;
+    return _nv_tmp_1729;
 }
 
 static nova_bool nova_fn_7runtime7fmt_buf22multiple_of_power_of_5(uint64_t value, nova_int p) {
@@ -16598,22 +16605,22 @@ static uint64_t nova_fn_7runtime7fmt_buf15shift_right_128(uint64_t lo, uint64_t 
 
 static uint64_t nova_fn_7runtime7fmt_buf12mul_shift_64(uint64_t m, uint64_t mul_lo, uint64_t mul_hi, nova_int j) {
     nova_preempt_check();
-    _NovaTuple_2_8_uint64_t_8_uint64_t _nv_tmp_1727 = Nova_u64_method_widening_mul(m, mul_lo);
-    uint64_t b0_hi = _nv_tmp_1727.f0;
-    uint64_t nv__b0_lo = _nv_tmp_1727.f1;
-    _NovaTuple_2_8_uint64_t_8_uint64_t _nv_tmp_1728 = Nova_u64_method_widening_mul(m, mul_hi);
-    uint64_t b2_hi = _nv_tmp_1728.f0;
-    uint64_t b2_lo = _nv_tmp_1728.f1;
+    _NovaTuple_2_8_uint64_t_8_uint64_t _nv_tmp_1730 = Nova_u64_method_widening_mul(m, mul_lo);
+    uint64_t b0_hi = _nv_tmp_1730.f0;
+    uint64_t nv__b0_lo = _nv_tmp_1730.f1;
+    _NovaTuple_2_8_uint64_t_8_uint64_t _nv_tmp_1731 = Nova_u64_method_widening_mul(m, mul_hi);
+    uint64_t b2_hi = _nv_tmp_1731.f0;
+    uint64_t b2_lo = _nv_tmp_1731.f1;
     uint64_t sum = Nova_uint64_t_method_wrapping_add(b0_hi, b2_lo);
     uint64_t high = b2_hi;
-    nova_unit _nv_if_1729;
+    nova_unit _nv_if_1732;
     if ((sum < b0_hi)) {
         high += ((nova_int)1LL);
-        _nv_if_1729 = NOVA_UNIT;
+        _nv_if_1732 = NOVA_UNIT;
     }
-    (void)(_nv_if_1729);
-    uint64_t _nv_tmp_1730 = nova_fn_7runtime7fmt_buf15shift_right_128(sum, high, nova_int_checked_sub(j, ((nova_int)64LL)));
-    return _nv_tmp_1730;
+    (void)(_nv_if_1732);
+    uint64_t _nv_tmp_1733 = nova_fn_7runtime7fmt_buf15shift_right_128(sum, high, nova_int_checked_sub(j, ((nova_int)64LL)));
+    return _nv_tmp_1733;
 }
 
 static _NovaTuple_3_8_uint64_t_8_uint64_t_8_uint64_t nova_fn_7runtime7fmt_buf16mul_shift_all_64(uint64_t m, uint64_t mul_lo, uint64_t mul_hi, nova_int j, nova_int mm_shift) {
@@ -16621,259 +16628,259 @@ static _NovaTuple_3_8_uint64_t_8_uint64_t_8_uint64_t nova_fn_7runtime7fmt_buf16m
     uint64_t vr = nova_fn_7runtime7fmt_buf12mul_shift_64(nova_u64_checked_mul(((nova_int)4LL), m), mul_lo, mul_hi, j);
     uint64_t vp = nova_fn_7runtime7fmt_buf12mul_shift_64(nova_u64_checked_add(nova_u64_checked_mul(((nova_int)4LL), m), ((nova_int)2LL)), mul_lo, mul_hi, j);
     uint64_t vm = nova_fn_7runtime7fmt_buf12mul_shift_64(nova_u64_checked_sub(nova_u64_checked_sub(nova_u64_checked_mul(((nova_int)4LL), m), ((nova_int)1LL)), ((uint64_t)(mm_shift))), mul_lo, mul_hi, j);
-    _NovaTuple_3_8_uint64_t_8_uint64_t_8_uint64_t _nv_tmp_1731;
-    _nv_tmp_1731.f0 = vr;
-    _nv_tmp_1731.f1 = vp;
-    _nv_tmp_1731.f2 = vm;
-    _NovaTuple_3_8_uint64_t_8_uint64_t_8_uint64_t _nv_tmp_1732 = _nv_tmp_1731;
-    return _nv_tmp_1732;
+    _NovaTuple_3_8_uint64_t_8_uint64_t_8_uint64_t _nv_tmp_1734;
+    _nv_tmp_1734.f0 = vr;
+    _nv_tmp_1734.f1 = vp;
+    _nv_tmp_1734.f2 = vm;
+    _NovaTuple_3_8_uint64_t_8_uint64_t_8_uint64_t _nv_tmp_1735 = _nv_tmp_1734;
+    return _nv_tmp_1735;
 }
 
 static nova_int nova_fn_7runtime7fmt_buf16decimal_length17(uint64_t v) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    nova_unit _nv_if_1733;
+    nova_unit _nv_if_1736;
     if ((v >= ((nova_int)10000000000000000LL))) {
         return ((nova_int)17LL);
     }
-    (void)(_nv_if_1733);
-    nova_unit _nv_if_1734;
+    (void)(_nv_if_1736);
+    nova_unit _nv_if_1737;
     if ((v >= ((nova_int)1000000000000000LL))) {
         return ((nova_int)16LL);
     }
-    (void)(_nv_if_1734);
-    nova_unit _nv_if_1735;
+    (void)(_nv_if_1737);
+    nova_unit _nv_if_1738;
     if ((v >= ((nova_int)100000000000000LL))) {
         return ((nova_int)15LL);
     }
-    (void)(_nv_if_1735);
-    nova_unit _nv_if_1736;
+    (void)(_nv_if_1738);
+    nova_unit _nv_if_1739;
     if ((v >= ((nova_int)10000000000000LL))) {
         return ((nova_int)14LL);
     }
-    (void)(_nv_if_1736);
-    nova_unit _nv_if_1737;
+    (void)(_nv_if_1739);
+    nova_unit _nv_if_1740;
     if ((v >= ((nova_int)1000000000000LL))) {
         return ((nova_int)13LL);
     }
-    (void)(_nv_if_1737);
-    nova_unit _nv_if_1738;
+    (void)(_nv_if_1740);
+    nova_unit _nv_if_1741;
     if ((v >= ((nova_int)100000000000LL))) {
         return ((nova_int)12LL);
     }
-    (void)(_nv_if_1738);
-    nova_unit _nv_if_1739;
+    (void)(_nv_if_1741);
+    nova_unit _nv_if_1742;
     if ((v >= ((nova_int)10000000000LL))) {
         return ((nova_int)11LL);
     }
-    (void)(_nv_if_1739);
-    nova_unit _nv_if_1740;
+    (void)(_nv_if_1742);
+    nova_unit _nv_if_1743;
     if ((v >= ((nova_int)1000000000LL))) {
         return ((nova_int)10LL);
     }
-    (void)(_nv_if_1740);
-    nova_unit _nv_if_1741;
+    (void)(_nv_if_1743);
+    nova_unit _nv_if_1744;
     if ((v >= ((nova_int)100000000LL))) {
         return ((nova_int)9LL);
     }
-    (void)(_nv_if_1741);
-    nova_unit _nv_if_1742;
+    (void)(_nv_if_1744);
+    nova_unit _nv_if_1745;
     if ((v >= ((nova_int)10000000LL))) {
         return ((nova_int)8LL);
     }
-    (void)(_nv_if_1742);
-    nova_unit _nv_if_1743;
+    (void)(_nv_if_1745);
+    nova_unit _nv_if_1746;
     if ((v >= ((nova_int)1000000LL))) {
         return ((nova_int)7LL);
     }
-    (void)(_nv_if_1743);
-    nova_unit _nv_if_1744;
+    (void)(_nv_if_1746);
+    nova_unit _nv_if_1747;
     if ((v >= ((nova_int)100000LL))) {
         return ((nova_int)6LL);
     }
-    (void)(_nv_if_1744);
-    nova_unit _nv_if_1745;
+    (void)(_nv_if_1747);
+    nova_unit _nv_if_1748;
     if ((v >= ((nova_int)10000LL))) {
         return ((nova_int)5LL);
     }
-    (void)(_nv_if_1745);
-    nova_unit _nv_if_1746;
+    (void)(_nv_if_1748);
+    nova_unit _nv_if_1749;
     if ((v >= ((nova_int)1000LL))) {
         return ((nova_int)4LL);
     }
-    (void)(_nv_if_1746);
-    nova_unit _nv_if_1747;
+    (void)(_nv_if_1749);
+    nova_unit _nv_if_1750;
     if ((v >= ((nova_int)100LL))) {
         return ((nova_int)3LL);
     }
-    (void)(_nv_if_1747);
-    nova_unit _nv_if_1748;
+    (void)(_nv_if_1750);
+    nova_unit _nv_if_1751;
     if ((v >= ((nova_int)10LL))) {
         return ((nova_int)2LL);
     }
-    (void)(_nv_if_1748);
-    nova_int _nv_tmp_1749 = ((nova_int)1LL);
-    return _nv_tmp_1749;
+    (void)(_nv_if_1751);
+    nova_int _nv_tmp_1752 = ((nova_int)1LL);
+    return _nv_tmp_1752;
 }
 
 static NovaOpt_NovaTuple_FloatingDecimal64 nova_fn_7runtime7fmt_buf13d2d_small_int(uint64_t ieee_mantissa, nova_int ieee_exponent) {
     nova_preempt_check();
     uint64_t m2 = ((((uint64_t)(((nova_int)1LL))) << Nova_const_runtime_fmt_buf_DOUBLE_MANTISSA_BITS) | ieee_mantissa);
     nova_int e2 = nova_int_checked_sub(nova_int_checked_sub(ieee_exponent, Nova_const_runtime_fmt_buf_DOUBLE_BIAS), Nova_const_runtime_fmt_buf_DOUBLE_MANTISSA_BITS);
-    nova_unit _nv_if_1750;
+    nova_unit _nv_if_1753;
     if ((e2 > ((nova_int)0LL))) {
         return ((NovaOpt_NovaTuple_FloatingDecimal64){.tag = NOVA_TAG_Option_None});
     }
-    (void)(_nv_if_1750);
-    nova_unit _nv_if_1751;
+    (void)(_nv_if_1753);
+    nova_unit _nv_if_1754;
     if ((e2 < nova_int_checked_neg(((nova_int)52LL)))) {
         return ((NovaOpt_NovaTuple_FloatingDecimal64){.tag = NOVA_TAG_Option_None});
     }
-    (void)(_nv_if_1751);
+    (void)(_nv_if_1754);
     uint64_t mask = nova_u64_checked_sub((((uint64_t)(((nova_int)1LL))) << (-e2)), ((uint64_t)0x1ULL));
-    nova_unit _nv_if_1752;
+    nova_unit _nv_if_1755;
     if (((m2 & mask) != ((nova_int)0LL))) {
         return ((NovaOpt_NovaTuple_FloatingDecimal64){.tag = NOVA_TAG_Option_None});
     }
-    (void)(_nv_if_1752);
-    NovaOpt_NovaTuple_FloatingDecimal64 _nv_tmp_1753 = ((NovaOpt_NovaTuple_FloatingDecimal64){.tag = NOVA_TAG_Option_Some, .value = (((NovaTuple_FloatingDecimal64){(m2 >> nova_int_checked_neg(e2)), ((nova_int)0LL)}))});
-    return _nv_tmp_1753;
+    (void)(_nv_if_1755);
+    NovaOpt_NovaTuple_FloatingDecimal64 _nv_tmp_1756 = ((NovaOpt_NovaTuple_FloatingDecimal64){.tag = NOVA_TAG_Option_Some, .value = (((NovaTuple_FloatingDecimal64){(m2 >> nova_int_checked_neg(e2)), ((nova_int)0LL)}))});
+    return _nv_tmp_1756;
 }
 
 static NovaTuple_FloatingDecimal64 nova_fn_7runtime7fmt_buf3d2d(uint64_t ieee_mantissa, nova_int ieee_exponent) {
     nova_preempt_check();
     nova_int e2 = ((nova_int)0LL);
     uint64_t m2 = ((uint64_t)(((nova_int)0LL)));
-    nova_unit _nv_if_1754;
+    nova_unit _nv_if_1757;
     if ((ieee_exponent == ((nova_int)0LL))) {
         e2 = nova_int_checked_sub(nova_int_checked_sub(nova_int_checked_sub(((nova_int)1LL), Nova_const_runtime_fmt_buf_DOUBLE_BIAS), Nova_const_runtime_fmt_buf_DOUBLE_MANTISSA_BITS), ((nova_int)2LL));
         m2 = ieee_mantissa;
-        _nv_if_1754 = NOVA_UNIT;
+        _nv_if_1757 = NOVA_UNIT;
     } else {
         e2 = nova_int_checked_sub(nova_int_checked_sub(nova_int_checked_sub(ieee_exponent, Nova_const_runtime_fmt_buf_DOUBLE_BIAS), Nova_const_runtime_fmt_buf_DOUBLE_MANTISSA_BITS), ((nova_int)2LL));
         m2 = ((((uint64_t)(((nova_int)1LL))) << Nova_const_runtime_fmt_buf_DOUBLE_MANTISSA_BITS) | ieee_mantissa);
-        _nv_if_1754 = NOVA_UNIT;
+        _nv_if_1757 = NOVA_UNIT;
     }
-    (void)(_nv_if_1754);
+    (void)(_nv_if_1757);
     nova_bool even = ((m2 & ((nova_int)1LL)) == ((nova_int)0LL));
     nova_bool accept_bounds = even;
     uint64_t mv = nova_u64_checked_mul(((uint64_t)0x4ULL), m2);
-    nova_int _nv_if_1755;
+    nova_int _nv_if_1758;
     if (((ieee_mantissa != ((nova_int)0LL)) || (ieee_exponent <= ((nova_int)1LL)))) {
-        _nv_if_1755 = (nova_int)(((nova_int)1LL));
+        _nv_if_1758 = (nova_int)(((nova_int)1LL));
     } else {
-        _nv_if_1755 = (nova_int)(((nova_int)0LL));
+        _nv_if_1758 = (nova_int)(((nova_int)0LL));
     }
-    nova_int mm_shift = _nv_if_1755;
+    nova_int mm_shift = _nv_if_1758;
     uint64_t vr = ((uint64_t)(((nova_int)0LL)));
     uint64_t vp = ((uint64_t)(((nova_int)0LL)));
     uint64_t vm = ((uint64_t)(((nova_int)0LL)));
     nova_int e10 = ((nova_int)0LL);
     nova_bool vm_is_trailing_zeros = false;
     nova_bool vr_is_trailing_zeros = false;
-    nova_unit _nv_if_1756;
+    nova_unit _nv_if_1759;
     if ((e2 >= ((nova_int)0LL))) {
-        nova_int _nv_tmp_1758 = nova_fn_7runtime7fmt_buf10log10_pow2(e2);
-        nova_int _nv_if_1757;
+        nova_int _nv_tmp_1761 = nova_fn_7runtime7fmt_buf10log10_pow2(e2);
+        nova_int _nv_if_1760;
         if ((e2 > ((nova_int)3LL))) {
-            _nv_if_1757 = (nova_int)(((nova_int)1LL));
+            _nv_if_1760 = (nova_int)(((nova_int)1LL));
         } else {
-            _nv_if_1757 = (nova_int)(((nova_int)0LL));
+            _nv_if_1760 = (nova_int)(((nova_int)0LL));
         }
-        nova_int q = nova_int_checked_sub(_nv_tmp_1758, _nv_if_1757);
+        nova_int q = nova_int_checked_sub(_nv_tmp_1761, _nv_if_1760);
         e10 = q;
         nova_int k = nova_int_checked_sub(nova_int_checked_add(Nova_const_runtime_fmt_buf_DOUBLE_POW5_INV_BITCOUNT, nova_fn_7runtime7fmt_buf9pow5_bits(q)), ((nova_int)1LL));
         nova_int i = nova_int_checked_add(nova_int_checked_add(nova_int_checked_neg(e2), q), k);
-        _NovaTuple_3_8_uint64_t_8_uint64_t_8_uint64_t _nv_tmp_1759 = nova_fn_7runtime7fmt_buf16mul_shift_all_64(m2, (*(uint64_t*)nova_fixarr_idx_chk((void*)((_nova_const_Nova_const_runtime_fmt_buf_DOUBLE_POW5_INV_SPLIT_LO_value).data), (q), ((nova_int)342), sizeof(uint64_t))), (*(uint64_t*)nova_fixarr_idx_chk((void*)((_nova_const_Nova_const_runtime_fmt_buf_DOUBLE_POW5_INV_SPLIT_HI_value).data), (q), ((nova_int)342), sizeof(uint64_t))), i, mm_shift);
-        uint64_t r_vr = _nv_tmp_1759.f0;
-        uint64_t r_vp = _nv_tmp_1759.f1;
-        uint64_t r_vm = _nv_tmp_1759.f2;
+        _NovaTuple_3_8_uint64_t_8_uint64_t_8_uint64_t _nv_tmp_1762 = nova_fn_7runtime7fmt_buf16mul_shift_all_64(m2, (*(uint64_t*)nova_fixarr_idx_chk((void*)((_nova_const_Nova_const_runtime_fmt_buf_DOUBLE_POW5_INV_SPLIT_LO_value).data), (q), ((nova_int)342), sizeof(uint64_t))), (*(uint64_t*)nova_fixarr_idx_chk((void*)((_nova_const_Nova_const_runtime_fmt_buf_DOUBLE_POW5_INV_SPLIT_HI_value).data), (q), ((nova_int)342), sizeof(uint64_t))), i, mm_shift);
+        uint64_t r_vr = _nv_tmp_1762.f0;
+        uint64_t r_vp = _nv_tmp_1762.f1;
+        uint64_t r_vm = _nv_tmp_1762.f2;
         vr = r_vr;
         vp = r_vp;
         vm = r_vm;
-        nova_unit _nv_if_1760;
+        nova_unit _nv_if_1763;
         if ((q <= ((nova_int)21LL))) {
             uint64_t mv_mod5 = nova_u64_checked_sub(mv, nova_u64_checked_mul(((uint64_t)0x5ULL), nova_fn_7runtime7fmt_buf4div5(mv)));
-            nova_unit _nv_if_1761;
+            nova_unit _nv_if_1764;
             if ((mv_mod5 == ((nova_int)0LL))) {
                 vr_is_trailing_zeros = nova_fn_7runtime7fmt_buf22multiple_of_power_of_5(mv, q);
-                _nv_if_1761 = NOVA_UNIT;
+                _nv_if_1764 = NOVA_UNIT;
             } else {
-                nova_unit _nv_if_1762;
+                nova_unit _nv_if_1765;
                 if (accept_bounds) {
                     vm_is_trailing_zeros = nova_fn_7runtime7fmt_buf22multiple_of_power_of_5(nova_u64_checked_sub(nova_u64_checked_sub(mv, ((nova_int)1LL)), ((uint64_t)(mm_shift))), q);
-                    _nv_if_1762 = NOVA_UNIT;
+                    _nv_if_1765 = NOVA_UNIT;
                 } else {
-                    nova_unit _nv_if_1763;
+                    nova_unit _nv_if_1766;
                     if (nova_fn_7runtime7fmt_buf22multiple_of_power_of_5(nova_u64_checked_add(mv, ((nova_int)2LL)), q)) {
                         vp -= ((nova_int)1LL);
-                        _nv_if_1763 = NOVA_UNIT;
+                        _nv_if_1766 = NOVA_UNIT;
                     }
-                    _nv_if_1762 = NOVA_UNIT; (void)(_nv_if_1763);
+                    _nv_if_1765 = NOVA_UNIT; (void)(_nv_if_1766);
                 }
-                _nv_if_1761 = NOVA_UNIT; (void)(_nv_if_1762);
+                _nv_if_1764 = NOVA_UNIT; (void)(_nv_if_1765);
             }
-            _nv_if_1760 = NOVA_UNIT; (void)(_nv_if_1761);
+            _nv_if_1763 = NOVA_UNIT; (void)(_nv_if_1764);
         }
-        _nv_if_1756 = NOVA_UNIT; (void)(_nv_if_1760);
+        _nv_if_1759 = NOVA_UNIT; (void)(_nv_if_1763);
     } else {
-        nova_int _nv_tmp_1765 = nova_fn_7runtime7fmt_buf10log10_pow5(nova_int_checked_neg(e2));
-        nova_int _nv_if_1764;
+        nova_int _nv_tmp_1768 = nova_fn_7runtime7fmt_buf10log10_pow5(nova_int_checked_neg(e2));
+        nova_int _nv_if_1767;
         if ((nova_int_checked_neg(e2) > ((nova_int)1LL))) {
-            _nv_if_1764 = (nova_int)(((nova_int)1LL));
+            _nv_if_1767 = (nova_int)(((nova_int)1LL));
         } else {
-            _nv_if_1764 = (nova_int)(((nova_int)0LL));
+            _nv_if_1767 = (nova_int)(((nova_int)0LL));
         }
-        nova_int q = nova_int_checked_sub(_nv_tmp_1765, _nv_if_1764);
+        nova_int q = nova_int_checked_sub(_nv_tmp_1768, _nv_if_1767);
         e10 = nova_int_checked_add(q, e2);
         nova_int i = nova_int_checked_sub(nova_int_checked_neg(e2), q);
         nova_int k = nova_int_checked_sub(nova_fn_7runtime7fmt_buf9pow5_bits(i), Nova_const_runtime_fmt_buf_DOUBLE_POW5_BITCOUNT);
         nova_int j = nova_int_checked_sub(q, k);
-        _NovaTuple_3_8_uint64_t_8_uint64_t_8_uint64_t _nv_tmp_1766 = nova_fn_7runtime7fmt_buf16mul_shift_all_64(m2, (*(uint64_t*)nova_fixarr_idx_chk((void*)((_nova_const_Nova_const_runtime_fmt_buf_DOUBLE_POW5_SPLIT_LO_value).data), (i), ((nova_int)326), sizeof(uint64_t))), (*(uint64_t*)nova_fixarr_idx_chk((void*)((_nova_const_Nova_const_runtime_fmt_buf_DOUBLE_POW5_SPLIT_HI_value).data), (i), ((nova_int)326), sizeof(uint64_t))), j, mm_shift);
-        uint64_t r_vr = _nv_tmp_1766.f0;
-        uint64_t r_vp = _nv_tmp_1766.f1;
-        uint64_t r_vm = _nv_tmp_1766.f2;
+        _NovaTuple_3_8_uint64_t_8_uint64_t_8_uint64_t _nv_tmp_1769 = nova_fn_7runtime7fmt_buf16mul_shift_all_64(m2, (*(uint64_t*)nova_fixarr_idx_chk((void*)((_nova_const_Nova_const_runtime_fmt_buf_DOUBLE_POW5_SPLIT_LO_value).data), (i), ((nova_int)326), sizeof(uint64_t))), (*(uint64_t*)nova_fixarr_idx_chk((void*)((_nova_const_Nova_const_runtime_fmt_buf_DOUBLE_POW5_SPLIT_HI_value).data), (i), ((nova_int)326), sizeof(uint64_t))), j, mm_shift);
+        uint64_t r_vr = _nv_tmp_1769.f0;
+        uint64_t r_vp = _nv_tmp_1769.f1;
+        uint64_t r_vm = _nv_tmp_1769.f2;
         vr = r_vr;
         vp = r_vp;
         vm = r_vm;
-        nova_unit _nv_if_1767;
+        nova_unit _nv_if_1770;
         if ((q <= ((nova_int)1LL))) {
             vr_is_trailing_zeros = true;
-            nova_unit _nv_if_1768;
+            nova_unit _nv_if_1771;
             if (accept_bounds) {
                 vm_is_trailing_zeros = (mm_shift == ((nova_int)1LL));
-                _nv_if_1768 = NOVA_UNIT;
+                _nv_if_1771 = NOVA_UNIT;
             } else {
                 vp -= ((nova_int)1LL);
-                _nv_if_1768 = NOVA_UNIT;
+                _nv_if_1771 = NOVA_UNIT;
             }
-            _nv_if_1767 = NOVA_UNIT; (void)(_nv_if_1768);
+            _nv_if_1770 = NOVA_UNIT; (void)(_nv_if_1771);
         } else {
-            nova_unit _nv_if_1769;
+            nova_unit _nv_if_1772;
             if ((q < ((nova_int)63LL))) {
                 vr_is_trailing_zeros = nova_fn_7runtime7fmt_buf22multiple_of_power_of_2(mv, q);
-                _nv_if_1769 = NOVA_UNIT;
+                _nv_if_1772 = NOVA_UNIT;
             }
-            _nv_if_1767 = NOVA_UNIT; (void)(_nv_if_1769);
+            _nv_if_1770 = NOVA_UNIT; (void)(_nv_if_1772);
         }
-        _nv_if_1756 = NOVA_UNIT; (void)(_nv_if_1767);
+        _nv_if_1759 = NOVA_UNIT; (void)(_nv_if_1770);
     }
-    (void)(_nv_if_1756);
+    (void)(_nv_if_1759);
     nova_int removed = ((nova_int)0LL);
     uint64_t last_removed_digit = ((uint64_t)(((nova_int)0LL)));
     uint64_t output = ((uint64_t)(((nova_int)0LL)));
-    nova_unit _nv_if_1770;
+    nova_unit _nv_if_1773;
     if ((vm_is_trailing_zeros || vr_is_trailing_zeros)) {
-        nova_unit _nv_while_1771;
+        nova_unit _nv_while_1774;
         while (1) {
             if (!(true)) break;
             nova_preempt_check();
             uint64_t vp_div10 = nova_fn_7runtime7fmt_buf5div10(vp);
             uint64_t vm_div10 = nova_fn_7runtime7fmt_buf5div10(vm);
-            nova_unit _nv_if_1772;
+            nova_unit _nv_if_1775;
             if ((vp_div10 <= vm_div10)) {
                 break;
             }
-            (void)(_nv_if_1772);
+            (void)(_nv_if_1775);
             uint64_t vm_mod10 = nova_u64_checked_sub(vm, nova_u64_checked_mul(((uint64_t)0xAULL), vm_div10));
             uint64_t vr_div10 = nova_fn_7runtime7fmt_buf5div10(vr);
             uint64_t vr_mod10 = nova_u64_checked_sub(vr, nova_u64_checked_mul(((uint64_t)0xAULL), vr_div10));
@@ -16883,24 +16890,24 @@ static NovaTuple_FloatingDecimal64 nova_fn_7runtime7fmt_buf3d2d(uint64_t ieee_ma
             vr = vr_div10;
             vp = vp_div10;
             vm = vm_div10;
-            nova_int* _nv_ca_1773 = &(removed);
-            *_nv_ca_1773 = nova_int_checked_add(*_nv_ca_1773, ((nova_int)1LL));
+            nova_int* _nv_ca_1776 = &(removed);
+            *_nv_ca_1776 = nova_int_checked_add(*_nv_ca_1776, ((nova_int)1LL));
         }
-        _nv_while_1771 = NOVA_UNIT;
-        (void)(_nv_while_1771);
-        nova_unit _nv_if_1774;
+        _nv_while_1774 = NOVA_UNIT;
+        (void)(_nv_while_1774);
+        nova_unit _nv_if_1777;
         if (vm_is_trailing_zeros) {
-            nova_unit _nv_while_1775;
+            nova_unit _nv_while_1778;
             while (1) {
                 if (!(true)) break;
                 nova_preempt_check();
                 uint64_t vm_div10 = nova_fn_7runtime7fmt_buf5div10(vm);
                 uint64_t vm_mod10 = nova_u64_checked_sub(vm, nova_u64_checked_mul(((uint64_t)0xAULL), vm_div10));
-                nova_unit _nv_if_1776;
+                nova_unit _nv_if_1779;
                 if ((vm_mod10 != ((nova_int)0LL))) {
                     break;
                 }
-                (void)(_nv_if_1776);
+                (void)(_nv_if_1779);
                 uint64_t vp_div10 = nova_fn_7runtime7fmt_buf5div10(vp);
                 uint64_t vr_div10 = nova_fn_7runtime7fmt_buf5div10(vr);
                 uint64_t vr_mod10 = nova_u64_checked_sub(vr, nova_u64_checked_mul(((uint64_t)0xAULL), vr_div10));
@@ -16909,34 +16916,34 @@ static NovaTuple_FloatingDecimal64 nova_fn_7runtime7fmt_buf3d2d(uint64_t ieee_ma
                 vr = vr_div10;
                 vp = vp_div10;
                 vm = vm_div10;
-                nova_int* _nv_ca_1777 = &(removed);
-                *_nv_ca_1777 = nova_int_checked_add(*_nv_ca_1777, ((nova_int)1LL));
+                nova_int* _nv_ca_1780 = &(removed);
+                *_nv_ca_1780 = nova_int_checked_add(*_nv_ca_1780, ((nova_int)1LL));
             }
-            _nv_while_1775 = NOVA_UNIT;
-            _nv_if_1774 = NOVA_UNIT; (void)(_nv_while_1775);
+            _nv_while_1778 = NOVA_UNIT;
+            _nv_if_1777 = NOVA_UNIT; (void)(_nv_while_1778);
         }
-        (void)(_nv_if_1774);
-        nova_unit _nv_if_1778;
+        (void)(_nv_if_1777);
+        nova_unit _nv_if_1781;
         if (((vr_is_trailing_zeros && (last_removed_digit == ((nova_int)5LL))) && (nova_u64_checked_rem(vr, ((nova_int)2LL)) == ((nova_int)0LL)))) {
             last_removed_digit = ((nova_int)4LL);
-            _nv_if_1778 = NOVA_UNIT;
+            _nv_if_1781 = NOVA_UNIT;
         }
-        (void)(_nv_if_1778);
+        (void)(_nv_if_1781);
         nova_bool outside = ((vr == vm) && ((!accept_bounds) || (!vm_is_trailing_zeros)));
-        uint64_t _nv_tmp_1780 = vr;
-        uint64_t _nv_if_1779;
+        uint64_t _nv_tmp_1783 = vr;
+        uint64_t _nv_if_1782;
         if ((outside || (last_removed_digit >= ((nova_int)5LL)))) {
-            _nv_if_1779 = (uint64_t)(((uint64_t)(((nova_int)1LL))));
+            _nv_if_1782 = (uint64_t)(((uint64_t)(((nova_int)1LL))));
         } else {
-            _nv_if_1779 = (uint64_t)(((uint64_t)(((nova_int)0LL))));
+            _nv_if_1782 = (uint64_t)(((uint64_t)(((nova_int)0LL))));
         }
-        output = nova_u64_checked_add(_nv_tmp_1780, _nv_if_1779);
-        _nv_if_1770 = NOVA_UNIT;
+        output = nova_u64_checked_add(_nv_tmp_1783, _nv_if_1782);
+        _nv_if_1773 = NOVA_UNIT;
     } else {
         nova_bool round_up = false;
         uint64_t vp_div100 = nova_fn_7runtime7fmt_buf6div100(vp);
         uint64_t vm_div100 = nova_fn_7runtime7fmt_buf6div100(vm);
-        nova_unit _nv_if_1781;
+        nova_unit _nv_if_1784;
         if ((vp_div100 > vm_div100)) {
             uint64_t vr_div100 = nova_fn_7runtime7fmt_buf6div100(vr);
             uint64_t vr_mod100 = nova_u64_checked_sub(vr, nova_u64_checked_mul(((uint64_t)0x64ULL), vr_div100));
@@ -16944,46 +16951,46 @@ static NovaTuple_FloatingDecimal64 nova_fn_7runtime7fmt_buf3d2d(uint64_t ieee_ma
             vr = vr_div100;
             vp = vp_div100;
             vm = vm_div100;
-            nova_int* _nv_ca_1782 = &(removed);
-            *_nv_ca_1782 = nova_int_checked_add(*_nv_ca_1782, ((nova_int)2LL));
-            _nv_if_1781 = NOVA_UNIT;
+            nova_int* _nv_ca_1785 = &(removed);
+            *_nv_ca_1785 = nova_int_checked_add(*_nv_ca_1785, ((nova_int)2LL));
+            _nv_if_1784 = NOVA_UNIT;
         }
-        (void)(_nv_if_1781);
-        nova_unit _nv_while_1783;
+        (void)(_nv_if_1784);
+        nova_unit _nv_while_1786;
         while (1) {
             if (!(true)) break;
             nova_preempt_check();
             uint64_t vp_div10 = nova_fn_7runtime7fmt_buf5div10(vp);
             uint64_t vm_div10 = nova_fn_7runtime7fmt_buf5div10(vm);
-            nova_unit _nv_if_1784;
+            nova_unit _nv_if_1787;
             if ((vp_div10 <= vm_div10)) {
                 break;
             }
-            (void)(_nv_if_1784);
+            (void)(_nv_if_1787);
             uint64_t vr_div10 = nova_fn_7runtime7fmt_buf5div10(vr);
             uint64_t vr_mod10 = nova_u64_checked_sub(vr, nova_u64_checked_mul(((uint64_t)0xAULL), vr_div10));
             round_up = (vr_mod10 >= ((nova_int)5LL));
             vr = vr_div10;
             vp = vp_div10;
             vm = vm_div10;
-            nova_int* _nv_ca_1785 = &(removed);
-            *_nv_ca_1785 = nova_int_checked_add(*_nv_ca_1785, ((nova_int)1LL));
+            nova_int* _nv_ca_1788 = &(removed);
+            *_nv_ca_1788 = nova_int_checked_add(*_nv_ca_1788, ((nova_int)1LL));
         }
-        _nv_while_1783 = NOVA_UNIT;
-        (void)(_nv_while_1783);
-        uint64_t _nv_tmp_1787 = vr;
-        uint64_t _nv_if_1786;
+        _nv_while_1786 = NOVA_UNIT;
+        (void)(_nv_while_1786);
+        uint64_t _nv_tmp_1790 = vr;
+        uint64_t _nv_if_1789;
         if (((vr == vm) || round_up)) {
-            _nv_if_1786 = (uint64_t)(((uint64_t)(((nova_int)1LL))));
+            _nv_if_1789 = (uint64_t)(((uint64_t)(((nova_int)1LL))));
         } else {
-            _nv_if_1786 = (uint64_t)(((uint64_t)(((nova_int)0LL))));
+            _nv_if_1789 = (uint64_t)(((uint64_t)(((nova_int)0LL))));
         }
-        output = nova_u64_checked_add(_nv_tmp_1787, _nv_if_1786);
-        _nv_if_1770 = NOVA_UNIT;
+        output = nova_u64_checked_add(_nv_tmp_1790, _nv_if_1789);
+        _nv_if_1773 = NOVA_UNIT;
     }
-    (void)(_nv_if_1770);
-    NovaTuple_FloatingDecimal64 _nv_tmp_1788 = ((NovaTuple_FloatingDecimal64){output, nova_int_checked_add(e10, removed)});
-    return _nv_tmp_1788;
+    (void)(_nv_if_1773);
+    NovaTuple_FloatingDecimal64 _nv_tmp_1791 = ((NovaTuple_FloatingDecimal64){output, nova_int_checked_add(e10, removed)});
+    return _nv_tmp_1791;
 }
 
 static NovaOpt_NovaTuple_FloatingDecimal64 nova_fn_7runtime7fmt_buf19f64_shortest_digits(nova_f64 v) {
@@ -16993,63 +17000,63 @@ static NovaOpt_NovaTuple_FloatingDecimal64 nova_fn_7runtime7fmt_buf19f64_shortes
     uint64_t exp_mask = nova_u64_checked_sub((((uint64_t)(((nova_int)1LL))) << Nova_const_runtime_fmt_buf_DOUBLE_EXPONENT_BITS), ((uint64_t)0x1ULL));
     nova_int ieee_exponent = ((nova_int)(((bits >> Nova_const_runtime_fmt_buf_DOUBLE_MANTISSA_BITS) & exp_mask)));
     nova_int all_ones = nova_int_checked_sub((((nova_int)1LL) << Nova_const_runtime_fmt_buf_DOUBLE_EXPONENT_BITS), ((nova_int)1LL));
-    nova_unit _nv_if_1789;
+    nova_unit _nv_if_1792;
     if ((ieee_exponent == all_ones)) {
         return ((NovaOpt_NovaTuple_FloatingDecimal64){.tag = NOVA_TAG_Option_None});
     }
-    (void)(_nv_if_1789);
-    nova_unit _nv_if_1790;
+    (void)(_nv_if_1792);
+    nova_unit _nv_if_1793;
     if (((ieee_exponent == ((nova_int)0LL)) && (ieee_mantissa == ((nova_int)0LL)))) {
         return ((NovaOpt_NovaTuple_FloatingDecimal64){.tag = NOVA_TAG_Option_None});
     }
-    (void)(_nv_if_1790);
-    NovaOpt_NovaTuple_FloatingDecimal64 _nv_scr_1791 = nova_fn_7runtime7fmt_buf13d2d_small_int(ieee_mantissa, ieee_exponent);
-    NovaOpt_NovaTuple_FloatingDecimal64 _nv_match_1792;
-    int _nv_matched_1793 = 0;
-    if (!_nv_matched_1793 && ((_nv_scr_1791.tag == NOVA_TAG_Option_Some))) {
-        NovaTuple_FloatingDecimal64 nv_small = _nv_scr_1791.value;
-        NovaTuple_FloatingDecimal64 _nv_tmp_1794 = nv_small;
-        uint64_t mantissa = _nv_tmp_1794.mantissa;
-        nova_int exponent = _nv_tmp_1794.exponent;
-        nova_unit _nv_while_1795;
+    (void)(_nv_if_1793);
+    NovaOpt_NovaTuple_FloatingDecimal64 _nv_scr_1794 = nova_fn_7runtime7fmt_buf13d2d_small_int(ieee_mantissa, ieee_exponent);
+    NovaOpt_NovaTuple_FloatingDecimal64 _nv_match_1795;
+    int _nv_matched_1796 = 0;
+    if (!_nv_matched_1796 && ((_nv_scr_1794.tag == NOVA_TAG_Option_Some))) {
+        NovaTuple_FloatingDecimal64 nv_small = _nv_scr_1794.value;
+        NovaTuple_FloatingDecimal64 _nv_tmp_1797 = nv_small;
+        uint64_t mantissa = _nv_tmp_1797.mantissa;
+        nova_int exponent = _nv_tmp_1797.exponent;
+        nova_unit _nv_while_1798;
         while (1) {
             if (!(true)) break;
             nova_preempt_check();
             uint64_t q = nova_fn_7runtime7fmt_buf5div10(mantissa);
             uint64_t r = nova_u64_checked_sub(mantissa, nova_u64_checked_mul(((uint64_t)0xAULL), q));
-            nova_unit _nv_if_1796;
+            nova_unit _nv_if_1799;
             if ((r != ((nova_int)0LL))) {
                 break;
             }
-            (void)(_nv_if_1796);
+            (void)(_nv_if_1799);
             mantissa = q;
-            nova_int* _nv_ca_1797 = &(exponent);
-            *_nv_ca_1797 = nova_int_checked_add(*_nv_ca_1797, ((nova_int)1LL));
+            nova_int* _nv_ca_1800 = &(exponent);
+            *_nv_ca_1800 = nova_int_checked_add(*_nv_ca_1800, ((nova_int)1LL));
         }
-        _nv_while_1795 = NOVA_UNIT;
-        (void)(_nv_while_1795);
-        _nv_match_1792 = ((NovaOpt_NovaTuple_FloatingDecimal64){.tag = NOVA_TAG_Option_Some, .value = (((NovaTuple_FloatingDecimal64){mantissa, exponent}))});
-        _nv_matched_1793 = 1;
+        _nv_while_1798 = NOVA_UNIT;
+        (void)(_nv_while_1798);
+        _nv_match_1795 = ((NovaOpt_NovaTuple_FloatingDecimal64){.tag = NOVA_TAG_Option_Some, .value = (((NovaTuple_FloatingDecimal64){mantissa, exponent}))});
+        _nv_matched_1796 = 1;
     }
-    if (!_nv_matched_1793 && ((_nv_scr_1791.tag == NOVA_TAG_Option_None))) {
-        _nv_match_1792 = ((NovaOpt_NovaTuple_FloatingDecimal64){.tag = NOVA_TAG_Option_Some, .value = (nova_fn_7runtime7fmt_buf3d2d(ieee_mantissa, ieee_exponent))});
-        _nv_matched_1793 = 1;
+    if (!_nv_matched_1796 && ((_nv_scr_1794.tag == NOVA_TAG_Option_None))) {
+        _nv_match_1795 = ((NovaOpt_NovaTuple_FloatingDecimal64){.tag = NOVA_TAG_Option_Some, .value = (nova_fn_7runtime7fmt_buf3d2d(ieee_mantissa, ieee_exponent))});
+        _nv_matched_1796 = 1;
     }
-    NovaOpt_NovaTuple_FloatingDecimal64 _nv_tmp_1798 = _nv_match_1792;
-    return _nv_tmp_1798;
+    NovaOpt_NovaTuple_FloatingDecimal64 _nv_tmp_1801 = _nv_match_1795;
+    return _nv_tmp_1801;
 }
 
 static nova_unit nova_fn_7runtime7fmt_buf6put_at(nova_byte* buf, nova_int cap, nova_int pos, nova_byte b) {
     nova_preempt_check();
-    nova_unit _nv_if_1799;
+    nova_unit _nv_if_1802;
     if (((pos >= ((nova_int)0LL)) && (pos < cap))) {
-        nova_unit _nv_tmp_1800;
+        nova_unit _nv_tmp_1803;
         {
-            _nv_tmp_1800 = NOVA_UNIT; (void)(((*((buf) + (pos))) = (b), NOVA_UNIT));
+            _nv_tmp_1803 = NOVA_UNIT; (void)(((*((buf) + (pos))) = (b), NOVA_UNIT));
         }
-        _nv_if_1799 = NOVA_UNIT; (void)(_nv_tmp_1800);
+        _nv_if_1802 = NOVA_UNIT; (void)(_nv_tmp_1803);
     }
-    _nv_if_1799;
+    _nv_if_1802;
     return NOVA_UNIT;
 }
 
@@ -17058,20 +17065,20 @@ static nova_unit nova_fn_7runtime7fmt_buf15put_digits_back(nova_byte* buf, nova_
     uint64_t v = value;
     nova_int pos = nova_int_checked_sub(end, ((nova_int)1LL));
     nova_int left = n;
-    nova_unit _nv_while_1801;
+    nova_unit _nv_while_1804;
     while (1) {
         if (!((left > ((nova_int)0LL)))) break;
         nova_preempt_check();
         uint64_t d = nova_u64_checked_rem(v, ((uint64_t)0xAULL));
         (void)(nova_fn_7runtime7fmt_buf6put_at(buf, cap, pos, ((nova_byte)(nova_u64_checked_add(((nova_int)48LL), d)))));
         v = nova_u64_checked_div(v, ((nova_int)10LL));
-        nova_int* _nv_ca_1802 = &(pos);
-        *_nv_ca_1802 = nova_int_checked_sub(*_nv_ca_1802, ((nova_int)1LL));
-        nova_int* _nv_ca_1803 = &(left);
-        *_nv_ca_1803 = nova_int_checked_sub(*_nv_ca_1803, ((nova_int)1LL));
+        nova_int* _nv_ca_1805 = &(pos);
+        *_nv_ca_1805 = nova_int_checked_sub(*_nv_ca_1805, ((nova_int)1LL));
+        nova_int* _nv_ca_1806 = &(left);
+        *_nv_ca_1806 = nova_int_checked_sub(*_nv_ca_1806, ((nova_int)1LL));
     }
-    _nv_while_1801 = NOVA_UNIT;
-    _nv_while_1801;
+    _nv_while_1804 = NOVA_UNIT;
+    _nv_while_1804;
     return NOVA_UNIT;
 }
 
@@ -17080,27 +17087,27 @@ static nova_int nova_fn_7runtime7fmt_buf12put_exponent(nova_byte* buf, nova_int 
     (void)(nova_fn_7runtime7fmt_buf6put_at(buf, cap, start, ((nova_byte)(((nova_char)101U)))));
     nova_int pos = nova_int_checked_add(start, ((nova_int)1LL));
     nova_int mag = x;
-    nova_unit _nv_if_1804;
+    nova_unit _nv_if_1807;
     if ((x < ((nova_int)0LL))) {
         (void)(nova_fn_7runtime7fmt_buf6put_at(buf, cap, pos, ((nova_byte)(((nova_char)45U)))));
         mag = nova_int_checked_neg(x);
-        _nv_if_1804 = NOVA_UNIT;
+        _nv_if_1807 = NOVA_UNIT;
     } else {
-        _nv_if_1804 = NOVA_UNIT; (void)(nova_fn_7runtime7fmt_buf6put_at(buf, cap, pos, ((nova_byte)(((nova_char)43U)))));
+        _nv_if_1807 = NOVA_UNIT; (void)(nova_fn_7runtime7fmt_buf6put_at(buf, cap, pos, ((nova_byte)(((nova_char)43U)))));
     }
-    (void)(_nv_if_1804);
-    nova_int* _nv_ca_1805 = &(pos);
-    *_nv_ca_1805 = nova_int_checked_add(*_nv_ca_1805, ((nova_int)1LL));
-    nova_int _nv_if_1806;
+    (void)(_nv_if_1807);
+    nova_int* _nv_ca_1808 = &(pos);
+    *_nv_ca_1808 = nova_int_checked_add(*_nv_ca_1808, ((nova_int)1LL));
+    nova_int _nv_if_1809;
     if ((mag >= ((nova_int)100LL))) {
-        _nv_if_1806 = (nova_int)(((nova_int)3LL));
+        _nv_if_1809 = (nova_int)(((nova_int)3LL));
     } else {
-        _nv_if_1806 = (nova_int)(((nova_int)2LL));
+        _nv_if_1809 = (nova_int)(((nova_int)2LL));
     }
-    nova_int width = _nv_if_1806;
+    nova_int width = _nv_if_1809;
     (void)(nova_fn_7runtime7fmt_buf15put_digits_back(buf, cap, nova_int_checked_add(pos, width), width, ((uint64_t)(mag))));
-    nova_int _nv_tmp_1807 = nova_int_checked_sub(nova_int_checked_add(pos, width), start);
-    return _nv_tmp_1807;
+    nova_int _nv_tmp_1810 = nova_int_checked_sub(nova_int_checked_add(pos, width), start);
+    return _nv_tmp_1810;
 }
 
 static nova_int nova_fn_7runtime7fmt_buf16f64_shortest_fmt(nova_f64 v, nova_byte* buf, nova_int cap) {
@@ -17115,134 +17122,134 @@ static nova_int nova_fn_7runtime7fmt_buf19f64_shortest_needed(nova_f64 v, nova_b
     uint64_t bits = Nova_f64_method_to_bits(v);
     nova_bool negative = ((bits >> ((nova_int)63LL)) != ((nova_int)0LL));
     nova_int index = ((nova_int)0LL);
-    NovaOpt_NovaTuple_FloatingDecimal64 _nv_scr_1808 = nova_fn_7runtime7fmt_buf19f64_shortest_digits(v);
-    nova_int _nv_match_1809;
-    int _nv_matched_1810 = 0;
-    if (!_nv_matched_1810 && ((_nv_scr_1808.tag == NOVA_TAG_Option_None))) {
+    NovaOpt_NovaTuple_FloatingDecimal64 _nv_scr_1811 = nova_fn_7runtime7fmt_buf19f64_shortest_digits(v);
+    nova_int _nv_match_1812;
+    int _nv_matched_1813 = 0;
+    if (!_nv_matched_1813 && ((_nv_scr_1811.tag == NOVA_TAG_Option_None))) {
         uint64_t exp_mask = nova_u64_checked_sub((((uint64_t)(((nova_int)1LL))) << Nova_const_runtime_fmt_buf_DOUBLE_EXPONENT_BITS), ((uint64_t)0x1ULL));
         nova_int ieee_exponent = ((nova_int)(((bits >> Nova_const_runtime_fmt_buf_DOUBLE_MANTISSA_BITS) & exp_mask)));
         uint64_t ieee_mantissa = (bits & nova_u64_checked_sub((((uint64_t)(((nova_int)1LL))) << Nova_const_runtime_fmt_buf_DOUBLE_MANTISSA_BITS), ((uint64_t)0x1ULL)));
-        nova_unit _nv_if_1811;
+        nova_unit _nv_if_1814;
         if ((ieee_exponent == nova_int_checked_sub((((nova_int)1LL) << Nova_const_runtime_fmt_buf_DOUBLE_EXPONENT_BITS), ((nova_int)1LL)))) {
-            nova_unit _nv_if_1812;
+            nova_unit _nv_if_1815;
             if ((ieee_mantissa != ((nova_int)0LL))) {
                 (void)(nova_fn_7runtime7fmt_buf6put_at(buf, cap, ((nova_int)0LL), ((nova_byte)(((nova_char)110U)))));
                 (void)(nova_fn_7runtime7fmt_buf6put_at(buf, cap, ((nova_int)1LL), ((nova_byte)(((nova_char)97U)))));
                 (void)(nova_fn_7runtime7fmt_buf6put_at(buf, cap, ((nova_int)2LL), ((nova_byte)(((nova_char)110U)))));
                 return ((nova_int)3LL);
             }
-            (void)(_nv_if_1812);
-            nova_unit _nv_if_1813;
+            (void)(_nv_if_1815);
+            nova_unit _nv_if_1816;
             if (negative) {
                 (void)(nova_fn_7runtime7fmt_buf6put_at(buf, cap, index, ((nova_byte)(((nova_char)45U)))));
-                nova_int* _nv_ca_1814 = &(index);
-                *_nv_ca_1814 = nova_int_checked_add(*_nv_ca_1814, ((nova_int)1LL));
-                _nv_if_1813 = NOVA_UNIT;
+                nova_int* _nv_ca_1817 = &(index);
+                *_nv_ca_1817 = nova_int_checked_add(*_nv_ca_1817, ((nova_int)1LL));
+                _nv_if_1816 = NOVA_UNIT;
             }
-            (void)(_nv_if_1813);
+            (void)(_nv_if_1816);
             (void)(nova_fn_7runtime7fmt_buf6put_at(buf, cap, index, ((nova_byte)(((nova_char)105U)))));
             (void)(nova_fn_7runtime7fmt_buf6put_at(buf, cap, nova_int_checked_add(index, ((nova_int)1LL)), ((nova_byte)(((nova_char)110U)))));
             (void)(nova_fn_7runtime7fmt_buf6put_at(buf, cap, nova_int_checked_add(index, ((nova_int)2LL)), ((nova_byte)(((nova_char)102U)))));
             return nova_int_checked_add(index, ((nova_int)3LL));
         }
-        (void)(_nv_if_1811);
-        nova_unit _nv_if_1815;
+        (void)(_nv_if_1814);
+        nova_unit _nv_if_1818;
         if (negative) {
             (void)(nova_fn_7runtime7fmt_buf6put_at(buf, cap, index, ((nova_byte)(((nova_char)45U)))));
-            nova_int* _nv_ca_1816 = &(index);
-            *_nv_ca_1816 = nova_int_checked_add(*_nv_ca_1816, ((nova_int)1LL));
-            _nv_if_1815 = NOVA_UNIT;
+            nova_int* _nv_ca_1819 = &(index);
+            *_nv_ca_1819 = nova_int_checked_add(*_nv_ca_1819, ((nova_int)1LL));
+            _nv_if_1818 = NOVA_UNIT;
         }
-        (void)(_nv_if_1815);
+        (void)(_nv_if_1818);
         (void)(nova_fn_7runtime7fmt_buf6put_at(buf, cap, index, ((nova_byte)(((nova_char)48U)))));
-        _nv_match_1809 = nova_int_checked_add(index, ((nova_int)1LL));
-        _nv_matched_1810 = 1;
+        _nv_match_1812 = nova_int_checked_add(index, ((nova_int)1LL));
+        _nv_matched_1813 = 1;
     }
-    if (!_nv_matched_1810 && ((_nv_scr_1808.tag == NOVA_TAG_Option_Some))) {
-        NovaTuple_FloatingDecimal64 fd = _nv_scr_1808.value;
-        nova_unit _nv_if_1817;
+    if (!_nv_matched_1813 && ((_nv_scr_1811.tag == NOVA_TAG_Option_Some))) {
+        NovaTuple_FloatingDecimal64 fd = _nv_scr_1811.value;
+        nova_unit _nv_if_1820;
         if (negative) {
             (void)(nova_fn_7runtime7fmt_buf6put_at(buf, cap, index, ((nova_byte)(((nova_char)45U)))));
-            nova_int* _nv_ca_1818 = &(index);
-            *_nv_ca_1818 = nova_int_checked_add(*_nv_ca_1818, ((nova_int)1LL));
-            _nv_if_1817 = NOVA_UNIT;
+            nova_int* _nv_ca_1821 = &(index);
+            *_nv_ca_1821 = nova_int_checked_add(*_nv_ca_1821, ((nova_int)1LL));
+            _nv_if_1820 = NOVA_UNIT;
         }
-        (void)(_nv_if_1817);
+        (void)(_nv_if_1820);
         nova_int digits = nova_fn_7runtime7fmt_buf16decimal_length17((fd.mantissa));
         nova_int x = nova_int_checked_sub(nova_int_checked_add((fd.exponent), digits), ((nova_int)1LL));
         nova_int precision = Nova_int_method_max(digits, ((nova_int)6LL));
-        nova_int _nv_if_1819;
+        nova_int _nv_if_1822;
         if (((x < nova_int_checked_neg(((nova_int)4LL))) || (x >= precision))) {
-            nova_unit _nv_if_1820;
+            nova_unit _nv_if_1823;
             if ((digits == ((nova_int)1LL))) {
                 (void)(nova_fn_7runtime7fmt_buf15put_digits_back(buf, cap, nova_int_checked_add(index, ((nova_int)1LL)), ((nova_int)1LL), (fd.mantissa)));
-                nova_int* _nv_ca_1821 = &(index);
-                *_nv_ca_1821 = nova_int_checked_add(*_nv_ca_1821, ((nova_int)1LL));
-                _nv_if_1820 = NOVA_UNIT;
+                nova_int* _nv_ca_1824 = &(index);
+                *_nv_ca_1824 = nova_int_checked_add(*_nv_ca_1824, ((nova_int)1LL));
+                _nv_if_1823 = NOVA_UNIT;
             } else {
                 (void)(nova_fn_7runtime7fmt_buf15put_digits_back(buf, cap, nova_int_checked_add(nova_int_checked_add(index, digits), ((nova_int)1LL)), nova_int_checked_sub(digits, ((nova_int)1LL)), (fd.mantissa)));
                 nova_byte lead = nova_fn_7runtime7fmt_buf13leading_digit((fd.mantissa), digits);
                 (void)(nova_fn_7runtime7fmt_buf6put_at(buf, cap, index, lead));
                 (void)(nova_fn_7runtime7fmt_buf6put_at(buf, cap, nova_int_checked_add(index, ((nova_int)1LL)), ((nova_byte)(((nova_char)46U)))));
-                nova_int* _nv_ca_1822 = &(index);
-                *_nv_ca_1822 = nova_int_checked_add(*_nv_ca_1822, nova_int_checked_add(digits, ((nova_int)1LL)));
-                _nv_if_1820 = NOVA_UNIT;
+                nova_int* _nv_ca_1825 = &(index);
+                *_nv_ca_1825 = nova_int_checked_add(*_nv_ca_1825, nova_int_checked_add(digits, ((nova_int)1LL)));
+                _nv_if_1823 = NOVA_UNIT;
             }
-            (void)(_nv_if_1820);
-            _nv_if_1819 = (nova_int)(nova_int_checked_add(index, nova_fn_7runtime7fmt_buf12put_exponent(buf, cap, index, x)));
+            (void)(_nv_if_1823);
+            _nv_if_1822 = (nova_int)(nova_int_checked_add(index, nova_fn_7runtime7fmt_buf12put_exponent(buf, cap, index, x)));
         } else {
-            nova_int _nv_if_1823;
+            nova_int _nv_if_1826;
             if ((x >= ((nova_int)0LL))) {
                 nova_int int_digits = nova_int_checked_add(x, ((nova_int)1LL));
-                nova_int _nv_if_1824;
+                nova_int _nv_if_1827;
                 if ((digits <= int_digits)) {
                     (void)(nova_fn_7runtime7fmt_buf15put_digits_back(buf, cap, nova_int_checked_add(index, digits), digits, (fd.mantissa)));
                     nova_int z = nova_int_checked_add(index, digits);
-                    nova_unit _nv_while_1825;
+                    nova_unit _nv_while_1828;
                     while (1) {
                         if (!((z < nova_int_checked_add(index, int_digits)))) break;
                         nova_preempt_check();
                         (void)(nova_fn_7runtime7fmt_buf6put_at(buf, cap, z, ((nova_byte)(((nova_char)48U)))));
-                        nova_int* _nv_ca_1826 = &(z);
-                        *_nv_ca_1826 = nova_int_checked_add(*_nv_ca_1826, ((nova_int)1LL));
+                        nova_int* _nv_ca_1829 = &(z);
+                        *_nv_ca_1829 = nova_int_checked_add(*_nv_ca_1829, ((nova_int)1LL));
                     }
-                    _nv_while_1825 = NOVA_UNIT;
-                    (void)(_nv_while_1825);
-                    _nv_if_1824 = (nova_int)(nova_int_checked_add(index, int_digits));
+                    _nv_while_1828 = NOVA_UNIT;
+                    (void)(_nv_while_1828);
+                    _nv_if_1827 = (nova_int)(nova_int_checked_add(index, int_digits));
                 } else {
                     nova_int frac_digits = nova_int_checked_sub(digits, int_digits);
                     (void)(nova_fn_7runtime7fmt_buf15put_digits_back(buf, cap, nova_int_checked_add(nova_int_checked_add(nova_int_checked_add(index, int_digits), ((nova_int)1LL)), frac_digits), frac_digits, (fd.mantissa)));
                     uint64_t whole = nova_u64_checked_div((fd.mantissa), nova_fn_7runtime7fmt_buf5pow10(frac_digits));
                     (void)(nova_fn_7runtime7fmt_buf15put_digits_back(buf, cap, nova_int_checked_add(index, int_digits), int_digits, whole));
                     (void)(nova_fn_7runtime7fmt_buf6put_at(buf, cap, nova_int_checked_add(index, int_digits), ((nova_byte)(((nova_char)46U)))));
-                    _nv_if_1824 = (nova_int)(nova_int_checked_add(nova_int_checked_add(index, digits), ((nova_int)1LL)));
+                    _nv_if_1827 = (nova_int)(nova_int_checked_add(nova_int_checked_add(index, digits), ((nova_int)1LL)));
                 }
-                _nv_if_1823 = (nova_int)(_nv_if_1824);
+                _nv_if_1826 = (nova_int)(_nv_if_1827);
             } else {
                 nova_int zeros = nova_int_checked_sub(nova_int_checked_neg(x), ((nova_int)1LL));
                 (void)(nova_fn_7runtime7fmt_buf6put_at(buf, cap, index, ((nova_byte)(((nova_char)48U)))));
                 (void)(nova_fn_7runtime7fmt_buf6put_at(buf, cap, nova_int_checked_add(index, ((nova_int)1LL)), ((nova_byte)(((nova_char)46U)))));
                 nova_int z = nova_int_checked_add(index, ((nova_int)2LL));
-                nova_unit _nv_while_1827;
+                nova_unit _nv_while_1830;
                 while (1) {
                     if (!((z < nova_int_checked_add(nova_int_checked_add(index, ((nova_int)2LL)), zeros)))) break;
                     nova_preempt_check();
                     (void)(nova_fn_7runtime7fmt_buf6put_at(buf, cap, z, ((nova_byte)(((nova_char)48U)))));
-                    nova_int* _nv_ca_1828 = &(z);
-                    *_nv_ca_1828 = nova_int_checked_add(*_nv_ca_1828, ((nova_int)1LL));
+                    nova_int* _nv_ca_1831 = &(z);
+                    *_nv_ca_1831 = nova_int_checked_add(*_nv_ca_1831, ((nova_int)1LL));
                 }
-                _nv_while_1827 = NOVA_UNIT;
-                (void)(_nv_while_1827);
+                _nv_while_1830 = NOVA_UNIT;
+                (void)(_nv_while_1830);
                 (void)(nova_fn_7runtime7fmt_buf15put_digits_back(buf, cap, nova_int_checked_add(nova_int_checked_add(nova_int_checked_add(index, ((nova_int)2LL)), zeros), digits), digits, (fd.mantissa)));
-                _nv_if_1823 = (nova_int)(nova_int_checked_add(nova_int_checked_add(nova_int_checked_add(index, ((nova_int)2LL)), zeros), digits));
+                _nv_if_1826 = (nova_int)(nova_int_checked_add(nova_int_checked_add(nova_int_checked_add(index, ((nova_int)2LL)), zeros), digits));
             }
-            _nv_if_1819 = (nova_int)(_nv_if_1823);
+            _nv_if_1822 = (nova_int)(_nv_if_1826);
         }
-        _nv_match_1809 = _nv_if_1819;
-        _nv_matched_1810 = 1;
+        _nv_match_1812 = _nv_if_1822;
+        _nv_matched_1813 = 1;
     }
-    nova_int _nv_tmp_1829 = _nv_match_1809;
-    return _nv_tmp_1829;
+    nova_int _nv_tmp_1832 = _nv_match_1812;
+    return _nv_tmp_1832;
 }
 
 static nova_byte nova_fn_7runtime7fmt_buf13leading_digit(uint64_t value, nova_int digits) {
@@ -17253,62 +17260,62 @@ static nova_byte nova_fn_7runtime7fmt_buf13leading_digit(uint64_t value, nova_in
 static uint64_t nova_fn_7runtime7fmt_buf5pow10(nova_int n) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
     uint64_t r = ((uint64_t)(((nova_int)1LL)));
-    nova_int _nv_tmp_1831 = n;
-    nova_unit _nv_tmp_1832;
-    for (nova_int _nv_tmp_1830 = ((nova_int)0LL); _nv_tmp_1830 < _nv_tmp_1831; _nv_tmp_1830++) {
+    nova_int _nv_tmp_1834 = n;
+    nova_unit _nv_tmp_1835;
+    for (nova_int _nv_tmp_1833 = ((nova_int)0LL); _nv_tmp_1833 < _nv_tmp_1834; _nv_tmp_1833++) {
         nova_preempt_check();
         r = nova_u64_checked_mul(r, ((nova_int)10LL));
     }
-    _nv_tmp_1832 = NOVA_UNIT;
-    (void)(_nv_tmp_1832);
-    uint64_t _nv_tmp_1833 = r;
-    return _nv_tmp_1833;
+    _nv_tmp_1835 = NOVA_UNIT;
+    (void)(_nv_tmp_1835);
+    uint64_t _nv_tmp_1836 = r;
+    return _nv_tmp_1836;
 }
 
 static nova_int nova_fn_7runtime7fmt_buf15decimal_length9(uint32_t v) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    nova_unit _nv_if_1834;
+    nova_unit _nv_if_1837;
     if ((v >= ((nova_int)100000000LL))) {
         return ((nova_int)9LL);
     }
-    (void)(_nv_if_1834);
-    nova_unit _nv_if_1835;
+    (void)(_nv_if_1837);
+    nova_unit _nv_if_1838;
     if ((v >= ((nova_int)10000000LL))) {
         return ((nova_int)8LL);
     }
-    (void)(_nv_if_1835);
-    nova_unit _nv_if_1836;
+    (void)(_nv_if_1838);
+    nova_unit _nv_if_1839;
     if ((v >= ((nova_int)1000000LL))) {
         return ((nova_int)7LL);
     }
-    (void)(_nv_if_1836);
-    nova_unit _nv_if_1837;
+    (void)(_nv_if_1839);
+    nova_unit _nv_if_1840;
     if ((v >= ((nova_int)100000LL))) {
         return ((nova_int)6LL);
     }
-    (void)(_nv_if_1837);
-    nova_unit _nv_if_1838;
+    (void)(_nv_if_1840);
+    nova_unit _nv_if_1841;
     if ((v >= ((nova_int)10000LL))) {
         return ((nova_int)5LL);
     }
-    (void)(_nv_if_1838);
-    nova_unit _nv_if_1839;
+    (void)(_nv_if_1841);
+    nova_unit _nv_if_1842;
     if ((v >= ((nova_int)1000LL))) {
         return ((nova_int)4LL);
     }
-    (void)(_nv_if_1839);
-    nova_unit _nv_if_1840;
+    (void)(_nv_if_1842);
+    nova_unit _nv_if_1843;
     if ((v >= ((nova_int)100LL))) {
         return ((nova_int)3LL);
     }
-    (void)(_nv_if_1840);
-    nova_unit _nv_if_1841;
+    (void)(_nv_if_1843);
+    nova_unit _nv_if_1844;
     if ((v >= ((nova_int)10LL))) {
         return ((nova_int)2LL);
     }
-    (void)(_nv_if_1841);
-    nova_int _nv_tmp_1842 = ((nova_int)1LL);
-    return _nv_tmp_1842;
+    (void)(_nv_if_1844);
+    nova_int _nv_tmp_1845 = ((nova_int)1LL);
+    return _nv_tmp_1845;
 }
 
 static uint32_t nova_fn_7runtime7fmt_buf12mul_shift_32(uint32_t m, uint64_t factor, nova_int shift) {
@@ -17319,8 +17326,8 @@ static uint32_t nova_fn_7runtime7fmt_buf12mul_shift_32(uint32_t m, uint64_t fact
     uint64_t bits0 = nova_u64_checked_mul(((uint64_t)(m)), factor_lo);
     uint64_t bits1 = nova_u64_checked_mul(((uint64_t)(m)), factor_hi);
     uint64_t sum = nova_u64_checked_add((bits0 >> ((uint64_t)0x20ULL)), bits1);
-    uint32_t _nv_tmp_1843 = ((uint32_t)((sum >> nova_int_checked_sub(shift, ((nova_int)32LL)))));
-    return _nv_tmp_1843;
+    uint32_t _nv_tmp_1846 = ((uint32_t)((sum >> nova_int_checked_sub(shift, ((nova_int)32LL)))));
+    return _nv_tmp_1846;
 }
 
 static uint32_t nova_fn_7runtime7fmt_buf21mul_pow5_inv_div_pow2(uint32_t m, nova_int q, nova_int j) {
@@ -17337,25 +17344,25 @@ static nova_int nova_fn_7runtime7fmt_buf14pow5_factor_32(uint32_t value_in) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
     uint32_t value = value_in;
     nova_int count = ((nova_int)0LL);
-    nova_unit _nv_while_1844;
+    nova_unit _nv_while_1847;
     while (1) {
         if (!(true)) break;
         nova_preempt_check();
         uint32_t q = nova_u32_checked_div(value, ((uint32_t)5U));
         uint32_t r = nova_u32_checked_sub(value, nova_u32_checked_mul(((uint32_t)5U), q));
-        nova_unit _nv_if_1845;
+        nova_unit _nv_if_1848;
         if ((r != ((nova_int)0LL))) {
             break;
         }
-        (void)(_nv_if_1845);
+        (void)(_nv_if_1848);
         value = q;
-        nova_int* _nv_ca_1846 = &(count);
-        *_nv_ca_1846 = nova_int_checked_add(*_nv_ca_1846, ((nova_int)1LL));
+        nova_int* _nv_ca_1849 = &(count);
+        *_nv_ca_1849 = nova_int_checked_add(*_nv_ca_1849, ((nova_int)1LL));
     }
-    _nv_while_1844 = NOVA_UNIT;
-    (void)(_nv_while_1844);
-    nova_int _nv_tmp_1847 = count;
-    return _nv_tmp_1847;
+    _nv_while_1847 = NOVA_UNIT;
+    (void)(_nv_while_1847);
+    nova_int _nv_tmp_1850 = count;
+    return _nv_tmp_1850;
 }
 
 static nova_bool nova_fn_7runtime7fmt_buf25multiple_of_power_of_5_32(uint32_t value, nova_int p) {
@@ -17372,28 +17379,28 @@ static NovaTuple_FloatingDecimal32 nova_fn_7runtime7fmt_buf3f2d(uint32_t ieee_ma
     nova_preempt_check();
     nova_int e2 = ((nova_int)0LL);
     uint32_t m2 = ((uint32_t)(((nova_int)0LL)));
-    nova_unit _nv_if_1848;
+    nova_unit _nv_if_1851;
     if ((ieee_exponent == ((nova_int)0LL))) {
         e2 = nova_int_checked_sub(nova_int_checked_sub(nova_int_checked_sub(((nova_int)1LL), Nova_const_runtime_fmt_buf_FLOAT_BIAS), Nova_const_runtime_fmt_buf_FLOAT_MANTISSA_BITS), ((nova_int)2LL));
         m2 = ieee_mantissa;
-        _nv_if_1848 = NOVA_UNIT;
+        _nv_if_1851 = NOVA_UNIT;
     } else {
         e2 = nova_int_checked_sub(nova_int_checked_sub(nova_int_checked_sub(ieee_exponent, Nova_const_runtime_fmt_buf_FLOAT_BIAS), Nova_const_runtime_fmt_buf_FLOAT_MANTISSA_BITS), ((nova_int)2LL));
         m2 = ((((uint32_t)(((nova_int)1LL))) << Nova_const_runtime_fmt_buf_FLOAT_MANTISSA_BITS) | ieee_mantissa);
-        _nv_if_1848 = NOVA_UNIT;
+        _nv_if_1851 = NOVA_UNIT;
     }
-    (void)(_nv_if_1848);
+    (void)(_nv_if_1851);
     nova_bool even = ((m2 & ((nova_int)1LL)) == ((nova_int)0LL));
     nova_bool accept_bounds = even;
     uint32_t mv = nova_u32_checked_mul(((uint32_t)4U), m2);
     uint32_t mp = nova_u32_checked_add(nova_u32_checked_mul(((uint32_t)4U), m2), ((uint32_t)2U));
-    nova_int _nv_if_1849;
+    nova_int _nv_if_1852;
     if (((ieee_mantissa != ((nova_int)0LL)) || (ieee_exponent <= ((nova_int)1LL)))) {
-        _nv_if_1849 = (nova_int)(((nova_int)1LL));
+        _nv_if_1852 = (nova_int)(((nova_int)1LL));
     } else {
-        _nv_if_1849 = (nova_int)(((nova_int)0LL));
+        _nv_if_1852 = (nova_int)(((nova_int)0LL));
     }
-    nova_int mm_shift = _nv_if_1849;
+    nova_int mm_shift = _nv_if_1852;
     uint32_t mm = nova_u32_checked_sub(nova_u32_checked_sub(nova_u32_checked_mul(((uint32_t)4U), m2), ((uint32_t)1U)), ((uint32_t)(mm_shift)));
     uint32_t vr = ((uint32_t)(((nova_int)0LL)));
     uint32_t vp = ((uint32_t)(((nova_int)0LL)));
@@ -17402,7 +17409,7 @@ static NovaTuple_FloatingDecimal32 nova_fn_7runtime7fmt_buf3f2d(uint32_t ieee_ma
     nova_bool vm_is_trailing_zeros = false;
     nova_bool vr_is_trailing_zeros = false;
     uint32_t last_removed_digit = ((uint32_t)(((nova_int)0LL)));
-    nova_unit _nv_if_1850;
+    nova_unit _nv_if_1853;
     if ((e2 >= ((nova_int)0LL))) {
         nova_int q = nova_fn_7runtime7fmt_buf10log10_pow2(e2);
         e10 = q;
@@ -17411,38 +17418,38 @@ static NovaTuple_FloatingDecimal32 nova_fn_7runtime7fmt_buf3f2d(uint32_t ieee_ma
         vr = nova_fn_7runtime7fmt_buf21mul_pow5_inv_div_pow2(mv, q, i);
         vp = nova_fn_7runtime7fmt_buf21mul_pow5_inv_div_pow2(mp, q, i);
         vm = nova_fn_7runtime7fmt_buf21mul_pow5_inv_div_pow2(mm, q, i);
-        nova_unit _nv_if_1851;
+        nova_unit _nv_if_1854;
         if (((q != ((nova_int)0LL)) && (nova_u32_checked_div(nova_u32_checked_sub(vp, ((nova_int)1LL)), ((nova_int)10LL)) <= nova_u32_checked_div(vm, ((nova_int)10LL))))) {
             nova_int l = nova_int_checked_sub(nova_int_checked_add(Nova_const_runtime_fmt_buf_FLOAT_POW5_INV_BITCOUNT, nova_fn_7runtime7fmt_buf9pow5_bits(nova_int_checked_sub(q, ((nova_int)1LL)))), ((nova_int)1LL));
             uint32_t d = nova_fn_7runtime7fmt_buf21mul_pow5_inv_div_pow2(mv, nova_int_checked_sub(q, ((nova_int)1LL)), nova_int_checked_add(nova_int_checked_sub(nova_int_checked_add(nova_int_checked_neg(e2), q), ((nova_int)1LL)), l));
             last_removed_digit = nova_u32_checked_sub(d, nova_u32_checked_mul(((nova_int)10LL), nova_u32_checked_div(d, ((nova_int)10LL))));
-            _nv_if_1851 = NOVA_UNIT;
+            _nv_if_1854 = NOVA_UNIT;
         }
-        (void)(_nv_if_1851);
-        nova_unit _nv_if_1852;
+        (void)(_nv_if_1854);
+        nova_unit _nv_if_1855;
         if ((q <= ((nova_int)9LL))) {
-            nova_unit _nv_if_1853;
+            nova_unit _nv_if_1856;
             if ((nova_u32_checked_sub(mv, nova_u32_checked_mul(((nova_int)5LL), nova_u32_checked_div(mv, ((nova_int)5LL)))) == ((nova_int)0LL))) {
                 vr_is_trailing_zeros = nova_fn_7runtime7fmt_buf25multiple_of_power_of_5_32(mv, q);
-                _nv_if_1853 = NOVA_UNIT;
+                _nv_if_1856 = NOVA_UNIT;
             } else {
-                nova_unit _nv_if_1854;
+                nova_unit _nv_if_1857;
                 if (accept_bounds) {
                     vm_is_trailing_zeros = nova_fn_7runtime7fmt_buf25multiple_of_power_of_5_32(mm, q);
-                    _nv_if_1854 = NOVA_UNIT;
+                    _nv_if_1857 = NOVA_UNIT;
                 } else {
-                    nova_unit _nv_if_1855;
+                    nova_unit _nv_if_1858;
                     if (nova_fn_7runtime7fmt_buf25multiple_of_power_of_5_32(mp, q)) {
                         vp -= ((nova_int)1LL);
-                        _nv_if_1855 = NOVA_UNIT;
+                        _nv_if_1858 = NOVA_UNIT;
                     }
-                    _nv_if_1854 = NOVA_UNIT; (void)(_nv_if_1855);
+                    _nv_if_1857 = NOVA_UNIT; (void)(_nv_if_1858);
                 }
-                _nv_if_1853 = NOVA_UNIT; (void)(_nv_if_1854);
+                _nv_if_1856 = NOVA_UNIT; (void)(_nv_if_1857);
             }
-            _nv_if_1852 = NOVA_UNIT; (void)(_nv_if_1853);
+            _nv_if_1855 = NOVA_UNIT; (void)(_nv_if_1856);
         }
-        _nv_if_1850 = NOVA_UNIT; (void)(_nv_if_1852);
+        _nv_if_1853 = NOVA_UNIT; (void)(_nv_if_1855);
     } else {
         nova_int q = nova_fn_7runtime7fmt_buf10log10_pow5(nova_int_checked_neg(e2));
         e10 = nova_int_checked_add(q, e2);
@@ -17452,42 +17459,42 @@ static NovaTuple_FloatingDecimal32 nova_fn_7runtime7fmt_buf3f2d(uint32_t ieee_ma
         vr = nova_fn_7runtime7fmt_buf17mul_pow5_div_pow2(mv, i, j);
         vp = nova_fn_7runtime7fmt_buf17mul_pow5_div_pow2(mp, i, j);
         vm = nova_fn_7runtime7fmt_buf17mul_pow5_div_pow2(mm, i, j);
-        nova_unit _nv_if_1856;
+        nova_unit _nv_if_1859;
         if (((q != ((nova_int)0LL)) && (nova_u32_checked_div(nova_u32_checked_sub(vp, ((nova_int)1LL)), ((nova_int)10LL)) <= nova_u32_checked_div(vm, ((nova_int)10LL))))) {
             j = nova_int_checked_sub(nova_int_checked_sub(q, ((nova_int)1LL)), nova_int_checked_sub(nova_fn_7runtime7fmt_buf9pow5_bits(nova_int_checked_add(i, ((nova_int)1LL))), Nova_const_runtime_fmt_buf_FLOAT_POW5_BITCOUNT));
             uint32_t d = nova_fn_7runtime7fmt_buf17mul_pow5_div_pow2(mv, nova_int_checked_add(i, ((nova_int)1LL)), j);
             last_removed_digit = nova_u32_checked_sub(d, nova_u32_checked_mul(((nova_int)10LL), nova_u32_checked_div(d, ((nova_int)10LL))));
-            _nv_if_1856 = NOVA_UNIT;
+            _nv_if_1859 = NOVA_UNIT;
         }
-        (void)(_nv_if_1856);
-        nova_unit _nv_if_1857;
+        (void)(_nv_if_1859);
+        nova_unit _nv_if_1860;
         if ((q <= ((nova_int)1LL))) {
             vr_is_trailing_zeros = true;
-            nova_unit _nv_if_1858;
+            nova_unit _nv_if_1861;
             if (accept_bounds) {
                 vm_is_trailing_zeros = (mm_shift == ((nova_int)1LL));
-                _nv_if_1858 = NOVA_UNIT;
+                _nv_if_1861 = NOVA_UNIT;
             } else {
                 vp -= ((nova_int)1LL);
-                _nv_if_1858 = NOVA_UNIT;
+                _nv_if_1861 = NOVA_UNIT;
             }
-            _nv_if_1857 = NOVA_UNIT; (void)(_nv_if_1858);
+            _nv_if_1860 = NOVA_UNIT; (void)(_nv_if_1861);
         } else {
-            nova_unit _nv_if_1859;
+            nova_unit _nv_if_1862;
             if ((q < ((nova_int)31LL))) {
                 vr_is_trailing_zeros = nova_fn_7runtime7fmt_buf25multiple_of_power_of_2_32(mv, nova_int_checked_sub(q, ((nova_int)1LL)));
-                _nv_if_1859 = NOVA_UNIT;
+                _nv_if_1862 = NOVA_UNIT;
             }
-            _nv_if_1857 = NOVA_UNIT; (void)(_nv_if_1859);
+            _nv_if_1860 = NOVA_UNIT; (void)(_nv_if_1862);
         }
-        _nv_if_1850 = NOVA_UNIT; (void)(_nv_if_1857);
+        _nv_if_1853 = NOVA_UNIT; (void)(_nv_if_1860);
     }
-    (void)(_nv_if_1850);
+    (void)(_nv_if_1853);
     nova_int removed = ((nova_int)0LL);
     uint32_t output = ((uint32_t)(((nova_int)0LL)));
-    nova_unit _nv_if_1860;
+    nova_unit _nv_if_1863;
     if ((vm_is_trailing_zeros || vr_is_trailing_zeros)) {
-        nova_unit _nv_while_1861;
+        nova_unit _nv_while_1864;
         while (1) {
             if (!((nova_u32_checked_div(vp, ((nova_int)10LL)) > nova_u32_checked_div(vm, ((nova_int)10LL))))) break;
             nova_preempt_check();
@@ -17497,14 +17504,14 @@ static NovaTuple_FloatingDecimal32 nova_fn_7runtime7fmt_buf3f2d(uint32_t ieee_ma
             vr = nova_u32_checked_div(vr, ((nova_int)10LL));
             vp = nova_u32_checked_div(vp, ((nova_int)10LL));
             vm = nova_u32_checked_div(vm, ((nova_int)10LL));
-            nova_int* _nv_ca_1862 = &(removed);
-            *_nv_ca_1862 = nova_int_checked_add(*_nv_ca_1862, ((nova_int)1LL));
+            nova_int* _nv_ca_1865 = &(removed);
+            *_nv_ca_1865 = nova_int_checked_add(*_nv_ca_1865, ((nova_int)1LL));
         }
-        _nv_while_1861 = NOVA_UNIT;
-        (void)(_nv_while_1861);
-        nova_unit _nv_if_1863;
+        _nv_while_1864 = NOVA_UNIT;
+        (void)(_nv_while_1864);
+        nova_unit _nv_if_1866;
         if (vm_is_trailing_zeros) {
-            nova_unit _nv_while_1864;
+            nova_unit _nv_while_1867;
             while (1) {
                 if (!((nova_u32_checked_sub(vm, nova_u32_checked_mul(((nova_int)10LL), nova_u32_checked_div(vm, ((nova_int)10LL)))) == ((nova_int)0LL)))) break;
                 nova_preempt_check();
@@ -17513,31 +17520,31 @@ static NovaTuple_FloatingDecimal32 nova_fn_7runtime7fmt_buf3f2d(uint32_t ieee_ma
                 vr = nova_u32_checked_div(vr, ((nova_int)10LL));
                 vp = nova_u32_checked_div(vp, ((nova_int)10LL));
                 vm = nova_u32_checked_div(vm, ((nova_int)10LL));
-                nova_int* _nv_ca_1865 = &(removed);
-                *_nv_ca_1865 = nova_int_checked_add(*_nv_ca_1865, ((nova_int)1LL));
+                nova_int* _nv_ca_1868 = &(removed);
+                *_nv_ca_1868 = nova_int_checked_add(*_nv_ca_1868, ((nova_int)1LL));
             }
-            _nv_while_1864 = NOVA_UNIT;
-            _nv_if_1863 = NOVA_UNIT; (void)(_nv_while_1864);
-        }
-        (void)(_nv_if_1863);
-        nova_unit _nv_if_1866;
-        if (((vr_is_trailing_zeros && (last_removed_digit == ((nova_int)5LL))) && (nova_u32_checked_sub(vr, nova_u32_checked_mul(((nova_int)2LL), nova_u32_checked_div(vr, ((nova_int)2LL)))) == ((nova_int)0LL)))) {
-            last_removed_digit = ((nova_int)4LL);
-            _nv_if_1866 = NOVA_UNIT;
+            _nv_while_1867 = NOVA_UNIT;
+            _nv_if_1866 = NOVA_UNIT; (void)(_nv_while_1867);
         }
         (void)(_nv_if_1866);
-        nova_bool outside = ((vr == vm) && ((!accept_bounds) || (!vm_is_trailing_zeros)));
-        uint32_t _nv_tmp_1868 = vr;
-        uint32_t _nv_if_1867;
-        if ((outside || (last_removed_digit >= ((nova_int)5LL)))) {
-            _nv_if_1867 = (uint32_t)(((uint32_t)(((nova_int)1LL))));
-        } else {
-            _nv_if_1867 = (uint32_t)(((uint32_t)(((nova_int)0LL))));
+        nova_unit _nv_if_1869;
+        if (((vr_is_trailing_zeros && (last_removed_digit == ((nova_int)5LL))) && (nova_u32_checked_sub(vr, nova_u32_checked_mul(((nova_int)2LL), nova_u32_checked_div(vr, ((nova_int)2LL)))) == ((nova_int)0LL)))) {
+            last_removed_digit = ((nova_int)4LL);
+            _nv_if_1869 = NOVA_UNIT;
         }
-        output = nova_u32_checked_add(_nv_tmp_1868, _nv_if_1867);
-        _nv_if_1860 = NOVA_UNIT;
+        (void)(_nv_if_1869);
+        nova_bool outside = ((vr == vm) && ((!accept_bounds) || (!vm_is_trailing_zeros)));
+        uint32_t _nv_tmp_1871 = vr;
+        uint32_t _nv_if_1870;
+        if ((outside || (last_removed_digit >= ((nova_int)5LL)))) {
+            _nv_if_1870 = (uint32_t)(((uint32_t)(((nova_int)1LL))));
+        } else {
+            _nv_if_1870 = (uint32_t)(((uint32_t)(((nova_int)0LL))));
+        }
+        output = nova_u32_checked_add(_nv_tmp_1871, _nv_if_1870);
+        _nv_if_1863 = NOVA_UNIT;
     } else {
-        nova_unit _nv_while_1869;
+        nova_unit _nv_while_1872;
         while (1) {
             if (!((nova_u32_checked_div(vp, ((nova_int)10LL)) > nova_u32_checked_div(vm, ((nova_int)10LL))))) break;
             nova_preempt_check();
@@ -17545,24 +17552,24 @@ static NovaTuple_FloatingDecimal32 nova_fn_7runtime7fmt_buf3f2d(uint32_t ieee_ma
             vr = nova_u32_checked_div(vr, ((nova_int)10LL));
             vp = nova_u32_checked_div(vp, ((nova_int)10LL));
             vm = nova_u32_checked_div(vm, ((nova_int)10LL));
-            nova_int* _nv_ca_1870 = &(removed);
-            *_nv_ca_1870 = nova_int_checked_add(*_nv_ca_1870, ((nova_int)1LL));
+            nova_int* _nv_ca_1873 = &(removed);
+            *_nv_ca_1873 = nova_int_checked_add(*_nv_ca_1873, ((nova_int)1LL));
         }
-        _nv_while_1869 = NOVA_UNIT;
-        (void)(_nv_while_1869);
-        uint32_t _nv_tmp_1872 = vr;
-        uint32_t _nv_if_1871;
+        _nv_while_1872 = NOVA_UNIT;
+        (void)(_nv_while_1872);
+        uint32_t _nv_tmp_1875 = vr;
+        uint32_t _nv_if_1874;
         if (((vr == vm) || (last_removed_digit >= ((nova_int)5LL)))) {
-            _nv_if_1871 = (uint32_t)(((uint32_t)(((nova_int)1LL))));
+            _nv_if_1874 = (uint32_t)(((uint32_t)(((nova_int)1LL))));
         } else {
-            _nv_if_1871 = (uint32_t)(((uint32_t)(((nova_int)0LL))));
+            _nv_if_1874 = (uint32_t)(((uint32_t)(((nova_int)0LL))));
         }
-        output = nova_u32_checked_add(_nv_tmp_1872, _nv_if_1871);
-        _nv_if_1860 = NOVA_UNIT;
+        output = nova_u32_checked_add(_nv_tmp_1875, _nv_if_1874);
+        _nv_if_1863 = NOVA_UNIT;
     }
-    (void)(_nv_if_1860);
-    NovaTuple_FloatingDecimal32 _nv_tmp_1873 = ((NovaTuple_FloatingDecimal32){output, nova_int_checked_add(e10, removed)});
-    return _nv_tmp_1873;
+    (void)(_nv_if_1863);
+    NovaTuple_FloatingDecimal32 _nv_tmp_1876 = ((NovaTuple_FloatingDecimal32){output, nova_int_checked_add(e10, removed)});
+    return _nv_tmp_1876;
 }
 
 static NovaOpt_NovaTuple_FloatingDecimal32 nova_fn_7runtime7fmt_buf19f32_shortest_digits(nova_f32 v) {
@@ -17571,18 +17578,18 @@ static NovaOpt_NovaTuple_FloatingDecimal32 nova_fn_7runtime7fmt_buf19f32_shortes
     uint32_t ieee_mantissa = (bits & nova_u32_checked_sub((((uint32_t)(((nova_int)1LL))) << Nova_const_runtime_fmt_buf_FLOAT_MANTISSA_BITS), ((uint32_t)1U)));
     uint32_t exp_mask = nova_u32_checked_sub((((uint32_t)(((nova_int)1LL))) << Nova_const_runtime_fmt_buf_FLOAT_EXPONENT_BITS), ((uint32_t)1U));
     nova_int ieee_exponent = ((nova_int)(((bits >> Nova_const_runtime_fmt_buf_FLOAT_MANTISSA_BITS) & exp_mask)));
-    nova_unit _nv_if_1874;
+    nova_unit _nv_if_1877;
     if ((ieee_exponent == nova_int_checked_sub((((nova_int)1LL) << Nova_const_runtime_fmt_buf_FLOAT_EXPONENT_BITS), ((nova_int)1LL)))) {
         return ((NovaOpt_NovaTuple_FloatingDecimal32){.tag = NOVA_TAG_Option_None});
     }
-    (void)(_nv_if_1874);
-    nova_unit _nv_if_1875;
+    (void)(_nv_if_1877);
+    nova_unit _nv_if_1878;
     if (((ieee_exponent == ((nova_int)0LL)) && (ieee_mantissa == ((nova_int)0LL)))) {
         return ((NovaOpt_NovaTuple_FloatingDecimal32){.tag = NOVA_TAG_Option_None});
     }
-    (void)(_nv_if_1875);
-    NovaOpt_NovaTuple_FloatingDecimal32 _nv_tmp_1876 = ((NovaOpt_NovaTuple_FloatingDecimal32){.tag = NOVA_TAG_Option_Some, .value = (nova_fn_7runtime7fmt_buf3f2d(ieee_mantissa, ieee_exponent))});
-    return _nv_tmp_1876;
+    (void)(_nv_if_1878);
+    NovaOpt_NovaTuple_FloatingDecimal32 _nv_tmp_1879 = ((NovaOpt_NovaTuple_FloatingDecimal32){.tag = NOVA_TAG_Option_Some, .value = (nova_fn_7runtime7fmt_buf3f2d(ieee_mantissa, ieee_exponent))});
+    return _nv_tmp_1879;
 }
 
 static nova_int nova_fn_7runtime7fmt_buf16f32_shortest_fmt(nova_f32 v, nova_byte* buf, nova_int cap) {
@@ -17597,134 +17604,134 @@ static nova_int nova_fn_7runtime7fmt_buf19f32_shortest_needed(nova_f32 v, nova_b
     uint32_t bits = Nova_f32_method_to_bits(v);
     nova_bool negative = ((bits >> ((nova_int)31LL)) != ((nova_int)0LL));
     nova_int index = ((nova_int)0LL);
-    NovaOpt_NovaTuple_FloatingDecimal32 _nv_scr_1877 = nova_fn_7runtime7fmt_buf19f32_shortest_digits(v);
-    nova_int _nv_match_1878;
-    int _nv_matched_1879 = 0;
-    if (!_nv_matched_1879 && ((_nv_scr_1877.tag == NOVA_TAG_Option_None))) {
+    NovaOpt_NovaTuple_FloatingDecimal32 _nv_scr_1880 = nova_fn_7runtime7fmt_buf19f32_shortest_digits(v);
+    nova_int _nv_match_1881;
+    int _nv_matched_1882 = 0;
+    if (!_nv_matched_1882 && ((_nv_scr_1880.tag == NOVA_TAG_Option_None))) {
         uint32_t exp_mask = nova_u32_checked_sub((((uint32_t)(((nova_int)1LL))) << Nova_const_runtime_fmt_buf_FLOAT_EXPONENT_BITS), ((uint32_t)1U));
         nova_int ieee_exponent = ((nova_int)(((bits >> Nova_const_runtime_fmt_buf_FLOAT_MANTISSA_BITS) & exp_mask)));
         uint32_t ieee_mantissa = (bits & nova_u32_checked_sub((((uint32_t)(((nova_int)1LL))) << Nova_const_runtime_fmt_buf_FLOAT_MANTISSA_BITS), ((uint32_t)1U)));
-        nova_unit _nv_if_1880;
+        nova_unit _nv_if_1883;
         if ((ieee_exponent == nova_int_checked_sub((((nova_int)1LL) << Nova_const_runtime_fmt_buf_FLOAT_EXPONENT_BITS), ((nova_int)1LL)))) {
-            nova_unit _nv_if_1881;
+            nova_unit _nv_if_1884;
             if ((ieee_mantissa != ((nova_int)0LL))) {
                 (void)(nova_fn_7runtime7fmt_buf6put_at(buf, cap, ((nova_int)0LL), ((nova_byte)(((nova_char)110U)))));
                 (void)(nova_fn_7runtime7fmt_buf6put_at(buf, cap, ((nova_int)1LL), ((nova_byte)(((nova_char)97U)))));
                 (void)(nova_fn_7runtime7fmt_buf6put_at(buf, cap, ((nova_int)2LL), ((nova_byte)(((nova_char)110U)))));
                 return ((nova_int)3LL);
             }
-            (void)(_nv_if_1881);
-            nova_unit _nv_if_1882;
+            (void)(_nv_if_1884);
+            nova_unit _nv_if_1885;
             if (negative) {
                 (void)(nova_fn_7runtime7fmt_buf6put_at(buf, cap, index, ((nova_byte)(((nova_char)45U)))));
-                nova_int* _nv_ca_1883 = &(index);
-                *_nv_ca_1883 = nova_int_checked_add(*_nv_ca_1883, ((nova_int)1LL));
-                _nv_if_1882 = NOVA_UNIT;
+                nova_int* _nv_ca_1886 = &(index);
+                *_nv_ca_1886 = nova_int_checked_add(*_nv_ca_1886, ((nova_int)1LL));
+                _nv_if_1885 = NOVA_UNIT;
             }
-            (void)(_nv_if_1882);
+            (void)(_nv_if_1885);
             (void)(nova_fn_7runtime7fmt_buf6put_at(buf, cap, index, ((nova_byte)(((nova_char)105U)))));
             (void)(nova_fn_7runtime7fmt_buf6put_at(buf, cap, nova_int_checked_add(index, ((nova_int)1LL)), ((nova_byte)(((nova_char)110U)))));
             (void)(nova_fn_7runtime7fmt_buf6put_at(buf, cap, nova_int_checked_add(index, ((nova_int)2LL)), ((nova_byte)(((nova_char)102U)))));
             return nova_int_checked_add(index, ((nova_int)3LL));
         }
-        (void)(_nv_if_1880);
-        nova_unit _nv_if_1884;
+        (void)(_nv_if_1883);
+        nova_unit _nv_if_1887;
         if (negative) {
             (void)(nova_fn_7runtime7fmt_buf6put_at(buf, cap, index, ((nova_byte)(((nova_char)45U)))));
-            nova_int* _nv_ca_1885 = &(index);
-            *_nv_ca_1885 = nova_int_checked_add(*_nv_ca_1885, ((nova_int)1LL));
-            _nv_if_1884 = NOVA_UNIT;
+            nova_int* _nv_ca_1888 = &(index);
+            *_nv_ca_1888 = nova_int_checked_add(*_nv_ca_1888, ((nova_int)1LL));
+            _nv_if_1887 = NOVA_UNIT;
         }
-        (void)(_nv_if_1884);
+        (void)(_nv_if_1887);
         (void)(nova_fn_7runtime7fmt_buf6put_at(buf, cap, index, ((nova_byte)(((nova_char)48U)))));
-        _nv_match_1878 = nova_int_checked_add(index, ((nova_int)1LL));
-        _nv_matched_1879 = 1;
+        _nv_match_1881 = nova_int_checked_add(index, ((nova_int)1LL));
+        _nv_matched_1882 = 1;
     }
-    if (!_nv_matched_1879 && ((_nv_scr_1877.tag == NOVA_TAG_Option_Some))) {
-        NovaTuple_FloatingDecimal32 fd = _nv_scr_1877.value;
-        nova_unit _nv_if_1886;
+    if (!_nv_matched_1882 && ((_nv_scr_1880.tag == NOVA_TAG_Option_Some))) {
+        NovaTuple_FloatingDecimal32 fd = _nv_scr_1880.value;
+        nova_unit _nv_if_1889;
         if (negative) {
             (void)(nova_fn_7runtime7fmt_buf6put_at(buf, cap, index, ((nova_byte)(((nova_char)45U)))));
-            nova_int* _nv_ca_1887 = &(index);
-            *_nv_ca_1887 = nova_int_checked_add(*_nv_ca_1887, ((nova_int)1LL));
-            _nv_if_1886 = NOVA_UNIT;
+            nova_int* _nv_ca_1890 = &(index);
+            *_nv_ca_1890 = nova_int_checked_add(*_nv_ca_1890, ((nova_int)1LL));
+            _nv_if_1889 = NOVA_UNIT;
         }
-        (void)(_nv_if_1886);
+        (void)(_nv_if_1889);
         uint64_t mantissa = ((uint64_t)((fd.mantissa)));
         nova_int digits = nova_fn_7runtime7fmt_buf15decimal_length9((fd.mantissa));
         nova_int x = nova_int_checked_sub(nova_int_checked_add((fd.exponent), digits), ((nova_int)1LL));
         nova_int precision = Nova_int_method_max(digits, ((nova_int)6LL));
-        nova_int _nv_if_1888;
+        nova_int _nv_if_1891;
         if (((x < nova_int_checked_neg(((nova_int)4LL))) || (x >= precision))) {
-            nova_unit _nv_if_1889;
+            nova_unit _nv_if_1892;
             if ((digits == ((nova_int)1LL))) {
                 (void)(nova_fn_7runtime7fmt_buf15put_digits_back(buf, cap, nova_int_checked_add(index, ((nova_int)1LL)), ((nova_int)1LL), mantissa));
-                nova_int* _nv_ca_1890 = &(index);
-                *_nv_ca_1890 = nova_int_checked_add(*_nv_ca_1890, ((nova_int)1LL));
-                _nv_if_1889 = NOVA_UNIT;
+                nova_int* _nv_ca_1893 = &(index);
+                *_nv_ca_1893 = nova_int_checked_add(*_nv_ca_1893, ((nova_int)1LL));
+                _nv_if_1892 = NOVA_UNIT;
             } else {
                 (void)(nova_fn_7runtime7fmt_buf15put_digits_back(buf, cap, nova_int_checked_add(nova_int_checked_add(index, digits), ((nova_int)1LL)), nova_int_checked_sub(digits, ((nova_int)1LL)), mantissa));
                 (void)(nova_fn_7runtime7fmt_buf6put_at(buf, cap, index, nova_fn_7runtime7fmt_buf13leading_digit(mantissa, digits)));
                 (void)(nova_fn_7runtime7fmt_buf6put_at(buf, cap, nova_int_checked_add(index, ((nova_int)1LL)), ((nova_byte)(((nova_char)46U)))));
-                nova_int* _nv_ca_1891 = &(index);
-                *_nv_ca_1891 = nova_int_checked_add(*_nv_ca_1891, nova_int_checked_add(digits, ((nova_int)1LL)));
-                _nv_if_1889 = NOVA_UNIT;
+                nova_int* _nv_ca_1894 = &(index);
+                *_nv_ca_1894 = nova_int_checked_add(*_nv_ca_1894, nova_int_checked_add(digits, ((nova_int)1LL)));
+                _nv_if_1892 = NOVA_UNIT;
             }
-            (void)(_nv_if_1889);
-            _nv_if_1888 = (nova_int)(nova_int_checked_add(index, nova_fn_7runtime7fmt_buf12put_exponent(buf, cap, index, x)));
+            (void)(_nv_if_1892);
+            _nv_if_1891 = (nova_int)(nova_int_checked_add(index, nova_fn_7runtime7fmt_buf12put_exponent(buf, cap, index, x)));
         } else {
-            nova_int _nv_if_1892;
+            nova_int _nv_if_1895;
             if ((x >= ((nova_int)0LL))) {
                 nova_int int_digits = nova_int_checked_add(x, ((nova_int)1LL));
-                nova_int _nv_if_1893;
+                nova_int _nv_if_1896;
                 if ((digits <= int_digits)) {
                     (void)(nova_fn_7runtime7fmt_buf15put_digits_back(buf, cap, nova_int_checked_add(index, digits), digits, mantissa));
                     nova_int z = nova_int_checked_add(index, digits);
-                    nova_unit _nv_while_1894;
+                    nova_unit _nv_while_1897;
                     while (1) {
                         if (!((z < nova_int_checked_add(index, int_digits)))) break;
                         nova_preempt_check();
                         (void)(nova_fn_7runtime7fmt_buf6put_at(buf, cap, z, ((nova_byte)(((nova_char)48U)))));
-                        nova_int* _nv_ca_1895 = &(z);
-                        *_nv_ca_1895 = nova_int_checked_add(*_nv_ca_1895, ((nova_int)1LL));
+                        nova_int* _nv_ca_1898 = &(z);
+                        *_nv_ca_1898 = nova_int_checked_add(*_nv_ca_1898, ((nova_int)1LL));
                     }
-                    _nv_while_1894 = NOVA_UNIT;
-                    (void)(_nv_while_1894);
-                    _nv_if_1893 = (nova_int)(nova_int_checked_add(index, int_digits));
+                    _nv_while_1897 = NOVA_UNIT;
+                    (void)(_nv_while_1897);
+                    _nv_if_1896 = (nova_int)(nova_int_checked_add(index, int_digits));
                 } else {
                     nova_int frac_digits = nova_int_checked_sub(digits, int_digits);
                     (void)(nova_fn_7runtime7fmt_buf15put_digits_back(buf, cap, nova_int_checked_add(nova_int_checked_add(nova_int_checked_add(index, int_digits), ((nova_int)1LL)), frac_digits), frac_digits, mantissa));
                     uint64_t whole = nova_u64_checked_div(mantissa, nova_fn_7runtime7fmt_buf5pow10(frac_digits));
                     (void)(nova_fn_7runtime7fmt_buf15put_digits_back(buf, cap, nova_int_checked_add(index, int_digits), int_digits, whole));
                     (void)(nova_fn_7runtime7fmt_buf6put_at(buf, cap, nova_int_checked_add(index, int_digits), ((nova_byte)(((nova_char)46U)))));
-                    _nv_if_1893 = (nova_int)(nova_int_checked_add(nova_int_checked_add(index, digits), ((nova_int)1LL)));
+                    _nv_if_1896 = (nova_int)(nova_int_checked_add(nova_int_checked_add(index, digits), ((nova_int)1LL)));
                 }
-                _nv_if_1892 = (nova_int)(_nv_if_1893);
+                _nv_if_1895 = (nova_int)(_nv_if_1896);
             } else {
                 nova_int zeros = nova_int_checked_sub(nova_int_checked_neg(x), ((nova_int)1LL));
                 (void)(nova_fn_7runtime7fmt_buf6put_at(buf, cap, index, ((nova_byte)(((nova_char)48U)))));
                 (void)(nova_fn_7runtime7fmt_buf6put_at(buf, cap, nova_int_checked_add(index, ((nova_int)1LL)), ((nova_byte)(((nova_char)46U)))));
                 nova_int z = nova_int_checked_add(index, ((nova_int)2LL));
-                nova_unit _nv_while_1896;
+                nova_unit _nv_while_1899;
                 while (1) {
                     if (!((z < nova_int_checked_add(nova_int_checked_add(index, ((nova_int)2LL)), zeros)))) break;
                     nova_preempt_check();
                     (void)(nova_fn_7runtime7fmt_buf6put_at(buf, cap, z, ((nova_byte)(((nova_char)48U)))));
-                    nova_int* _nv_ca_1897 = &(z);
-                    *_nv_ca_1897 = nova_int_checked_add(*_nv_ca_1897, ((nova_int)1LL));
+                    nova_int* _nv_ca_1900 = &(z);
+                    *_nv_ca_1900 = nova_int_checked_add(*_nv_ca_1900, ((nova_int)1LL));
                 }
-                _nv_while_1896 = NOVA_UNIT;
-                (void)(_nv_while_1896);
+                _nv_while_1899 = NOVA_UNIT;
+                (void)(_nv_while_1899);
                 (void)(nova_fn_7runtime7fmt_buf15put_digits_back(buf, cap, nova_int_checked_add(nova_int_checked_add(nova_int_checked_add(index, ((nova_int)2LL)), zeros), digits), digits, mantissa));
-                _nv_if_1892 = (nova_int)(nova_int_checked_add(nova_int_checked_add(nova_int_checked_add(index, ((nova_int)2LL)), zeros), digits));
+                _nv_if_1895 = (nova_int)(nova_int_checked_add(nova_int_checked_add(nova_int_checked_add(index, ((nova_int)2LL)), zeros), digits));
             }
-            _nv_if_1888 = (nova_int)(_nv_if_1892);
+            _nv_if_1891 = (nova_int)(_nv_if_1895);
         }
-        _nv_match_1878 = _nv_if_1888;
-        _nv_matched_1879 = 1;
+        _nv_match_1881 = _nv_if_1891;
+        _nv_matched_1882 = 1;
     }
-    nova_int _nv_tmp_1898 = _nv_match_1878;
-    return _nv_tmp_1898;
+    nova_int _nv_tmp_1901 = _nv_match_1881;
+    return _nv_tmp_1901;
 }
 
 static Nova_IndexMap* Nova_IndexMap_static_new(nova_int cap) {
@@ -17795,50 +17802,50 @@ static NovaOpt_nova_int Nova_IndexMapIter_method_next(Nova_IndexMapIter* nova_se
 
 static Nova_IndexMap____nova_str__Nova_JsonValue_p* Nova_JsonObject_static_new(void) {
     nova_preempt_check();
-    Nova_IndexMap____nova_str__Nova_JsonValue_p* _nv_tmp_1899;
+    Nova_IndexMap____nova_str__Nova_JsonValue_p* _nv_tmp_1902;
     {
         nova_int cap = ((nova_int)0LL);
-        _nv_tmp_1899 = Nova_IndexMap____nova_str__Nova_JsonValue_p_static_new(cap);
+        _nv_tmp_1902 = Nova_IndexMap____nova_str__Nova_JsonValue_p_static_new(cap);
     }
-    return _nv_tmp_1899;
+    return _nv_tmp_1902;
 }
 
 static Nova_IndexMap____nova_str__Nova_JsonValue_p* Nova_JsonObject_static_new__sret(Nova_IndexMap____nova_str__Nova_JsonValue_p* _out) {
     nova_preempt_check();
-    Nova_IndexMap____nova_str__Nova_JsonValue_p* _nv_tmp_1900;
+    Nova_IndexMap____nova_str__Nova_JsonValue_p* _nv_tmp_1903;
     {
         nova_int cap = ((nova_int)0LL);
-        _nv_tmp_1900 = Nova_IndexMap____nova_str__Nova_JsonValue_p_static_new(cap);
+        _nv_tmp_1903 = Nova_IndexMap____nova_str__Nova_JsonValue_p_static_new(cap);
     }
-    return _nv_tmp_1900;
+    return _nv_tmp_1903;
 }
 
 static nova_int Nova_JsonObject_method_len(Nova_JsonObject* nova_self) {
     nova_preempt_check();
     Nova_IndexMap____nova_str__Nova_JsonValue_p* m = nova_self;
-    nova_int _nv_tmp_1901 = IndexMap____nova_str__Nova_JsonValue_p_method_len(m);
-    return _nv_tmp_1901;
+    nova_int _nv_tmp_1904 = IndexMap____nova_str__Nova_JsonValue_p_method_len(m);
+    return _nv_tmp_1904;
 }
 
 static nova_bool Nova_JsonObject_method_is_empty(Nova_JsonObject* nova_self) {
     nova_preempt_check();
     Nova_IndexMap____nova_str__Nova_JsonValue_p* m = nova_self;
-    nova_bool _nv_tmp_1902 = IndexMap____nova_str__Nova_JsonValue_p_method_is_empty(m);
-    return _nv_tmp_1902;
+    nova_bool _nv_tmp_1905 = IndexMap____nova_str__Nova_JsonValue_p_method_is_empty(m);
+    return _nv_tmp_1905;
 }
 
 static NovaOpt_Nova_JsonValue_p Nova_JsonObject_method_get(Nova_JsonObject* nova_self, nova_str key) {
     nova_preempt_check();
     Nova_IndexMap____nova_str__Nova_JsonValue_p* m = nova_self;
-    NovaOpt_Nova_JsonValue_p _nv_tmp_1903 = IndexMap____nova_str__Nova_JsonValue_p_method_get(m, key);
-    return _nv_tmp_1903;
+    NovaOpt_Nova_JsonValue_p _nv_tmp_1906 = IndexMap____nova_str__Nova_JsonValue_p_method_get(m, key);
+    return _nv_tmp_1906;
 }
 
 static nova_bool Nova_JsonObject_method_contains(Nova_JsonObject* nova_self, nova_str key) {
     nova_preempt_check();
     Nova_IndexMap____nova_str__Nova_JsonValue_p* m = nova_self;
-    nova_bool _nv_tmp_1904 = IndexMap____nova_str__Nova_JsonValue_p_method_contains(m, key);
-    return _nv_tmp_1904;
+    nova_bool _nv_tmp_1907 = IndexMap____nova_str__Nova_JsonValue_p_method_contains(m, key);
+    return _nv_tmp_1907;
 }
 
 static NovaOpt_Nova_JsonValue_p Nova_JsonObject_method_insert(Nova_JsonObject* nova_self, nova_str key, Nova_JsonValue* value) {
@@ -17846,23 +17853,23 @@ static NovaOpt_Nova_JsonValue_p Nova_JsonObject_method_insert(Nova_JsonObject* n
     Nova_IndexMap____nova_str__Nova_JsonValue_p* m = nova_self;
     NovaOpt_Nova_JsonValue_p old = IndexMap____nova_str__Nova_JsonValue_p_method_insert(m, key, value);
     nova_self = m;
-    NovaOpt_Nova_JsonValue_p _nv_tmp_1905 = old;
-    return _nv_tmp_1905;
+    NovaOpt_Nova_JsonValue_p _nv_tmp_1908 = old;
+    return _nv_tmp_1908;
 }
 
 static nova_bool Nova_JsonObject_method_equal(Nova_JsonObject* nova_self, Nova_IndexMap____nova_str__Nova_JsonValue_p* other) {
     nova_preempt_check();
     Nova_IndexMap____nova_str__Nova_JsonValue_p* m = nova_self;
     Nova_IndexMap____nova_str__Nova_JsonValue_p* om = other;
-    nova_bool _nv_tmp_1906 = IndexMap____nova_str__Nova_JsonValue_p_method_equal(m, om);
-    return _nv_tmp_1906;
+    nova_bool _nv_tmp_1909 = IndexMap____nova_str__Nova_JsonValue_p_method_equal(m, om);
+    return _nv_tmp_1909;
 }
 
 static Nova_IndexMapIter____nova_str__Nova_JsonValue_p* Nova_JsonObject_method_iter(Nova_JsonObject* nova_self) {
     nova_preempt_check();
     Nova_IndexMap____nova_str__Nova_JsonValue_p* m = nova_self;
-    Nova_IndexMapIter____nova_str__Nova_JsonValue_p* _nv_tmp_1907 = IndexMap____nova_str__Nova_JsonValue_p_method_iter(m);
-    return _nv_tmp_1907;
+    Nova_IndexMapIter____nova_str__Nova_JsonValue_p* _nv_tmp_1910 = IndexMap____nova_str__Nova_JsonValue_p_method_iter(m);
+    return _nv_tmp_1910;
 }
 
 static NovaOpt__NovaTuple_2_8_nova_str_16_Nova_JsonValue_p Nova_JsonObjectIter_method_next(Nova_JsonObjectIter* nova_self) {
@@ -17870,8 +17877,8 @@ static NovaOpt__NovaTuple_2_8_nova_str_16_Nova_JsonValue_p Nova_JsonObjectIter_m
     Nova_IndexMapIter____nova_str__Nova_JsonValue_p* it = nova_self;
     NovaOpt__NovaTuple_2_8_nova_str_16_Nova_JsonValue_p r = IndexMapIter____nova_str__Nova_JsonValue_p_method_next(it);
     nova_self = it;
-    NovaOpt__NovaTuple_2_8_nova_str_16_Nova_JsonValue_p _nv_tmp_1908 = r;
-    return _nv_tmp_1908;
+    NovaOpt__NovaTuple_2_8_nova_str_16_Nova_JsonValue_p _nv_tmp_1911 = r;
+    return _nv_tmp_1911;
 }
 
 static Nova_JsonValue* Nova_JsonValue_static_null(void) {
@@ -17911,26 +17918,10 @@ static Nova_JsonValue* Nova_JsonValue_static_object(Nova_IndexMap____nova_str__N
 
 static nova_bool Nova_JsonValue_method_is_null(Nova_JsonValue* nova_self) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    Nova_JsonValue* _nv_scr_1909 = nova_self;
-    nova_bool _nv_match_1910;
-    int _nv_matched_1911 = 0;
-    if (!_nv_matched_1911 && ((_nv_scr_1909->tag == NOVA_TAG_JsonValue_Null))) {
-        _nv_match_1910 = true;
-        _nv_matched_1911 = 1;
-    }
-    if (!_nv_matched_1911 && (true)) {
-        _nv_match_1910 = false;
-        _nv_matched_1911 = 1;
-    }
-    return _nv_match_1910;
-}
-
-static nova_bool Nova_JsonValue_method_is_bool(Nova_JsonValue* nova_self) {
-    /* preempt-check elided: provably-leaf (Plan 143.2) */
     Nova_JsonValue* _nv_scr_1912 = nova_self;
     nova_bool _nv_match_1913;
     int _nv_matched_1914 = 0;
-    if (!_nv_matched_1914 && ((_nv_scr_1912->tag == NOVA_TAG_JsonValue_Bool))) {
+    if (!_nv_matched_1914 && ((_nv_scr_1912->tag == NOVA_TAG_JsonValue_Null))) {
         _nv_match_1913 = true;
         _nv_matched_1914 = 1;
     }
@@ -17941,12 +17932,12 @@ static nova_bool Nova_JsonValue_method_is_bool(Nova_JsonValue* nova_self) {
     return _nv_match_1913;
 }
 
-static nova_bool Nova_JsonValue_method_is_num(Nova_JsonValue* nova_self) {
+static nova_bool Nova_JsonValue_method_is_bool(Nova_JsonValue* nova_self) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
     Nova_JsonValue* _nv_scr_1915 = nova_self;
     nova_bool _nv_match_1916;
     int _nv_matched_1917 = 0;
-    if (!_nv_matched_1917 && (((_nv_scr_1915->tag == NOVA_TAG_JsonValue_Int) || (_nv_scr_1915->tag == NOVA_TAG_JsonValue_U64) || (_nv_scr_1915->tag == NOVA_TAG_JsonValue_F64)))) {
+    if (!_nv_matched_1917 && ((_nv_scr_1915->tag == NOVA_TAG_JsonValue_Bool))) {
         _nv_match_1916 = true;
         _nv_matched_1917 = 1;
     }
@@ -17957,12 +17948,12 @@ static nova_bool Nova_JsonValue_method_is_num(Nova_JsonValue* nova_self) {
     return _nv_match_1916;
 }
 
-static nova_bool Nova_JsonValue_method_is_str(Nova_JsonValue* nova_self) {
+static nova_bool Nova_JsonValue_method_is_num(Nova_JsonValue* nova_self) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
     Nova_JsonValue* _nv_scr_1918 = nova_self;
     nova_bool _nv_match_1919;
     int _nv_matched_1920 = 0;
-    if (!_nv_matched_1920 && ((_nv_scr_1918->tag == NOVA_TAG_JsonValue_Str))) {
+    if (!_nv_matched_1920 && (((_nv_scr_1918->tag == NOVA_TAG_JsonValue_Int) || (_nv_scr_1918->tag == NOVA_TAG_JsonValue_U64) || (_nv_scr_1918->tag == NOVA_TAG_JsonValue_F64)))) {
         _nv_match_1919 = true;
         _nv_matched_1920 = 1;
     }
@@ -17973,12 +17964,12 @@ static nova_bool Nova_JsonValue_method_is_str(Nova_JsonValue* nova_self) {
     return _nv_match_1919;
 }
 
-static nova_bool Nova_JsonValue_method_is_array(Nova_JsonValue* nova_self) {
+static nova_bool Nova_JsonValue_method_is_str(Nova_JsonValue* nova_self) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
     Nova_JsonValue* _nv_scr_1921 = nova_self;
     nova_bool _nv_match_1922;
     int _nv_matched_1923 = 0;
-    if (!_nv_matched_1923 && ((_nv_scr_1921->tag == NOVA_TAG_JsonValue_Array))) {
+    if (!_nv_matched_1923 && ((_nv_scr_1921->tag == NOVA_TAG_JsonValue_Str))) {
         _nv_match_1922 = true;
         _nv_matched_1923 = 1;
     }
@@ -17989,460 +17980,476 @@ static nova_bool Nova_JsonValue_method_is_array(Nova_JsonValue* nova_self) {
     return _nv_match_1922;
 }
 
-static NovaOpt_nova_bool Nova_JsonValue_method_bool__ro(Nova_JsonValue* nova_self) {
-    nova_preempt_check();
+static nova_bool Nova_JsonValue_method_is_array(Nova_JsonValue* nova_self) {
+    /* preempt-check elided: provably-leaf (Plan 143.2) */
     Nova_JsonValue* _nv_scr_1924 = nova_self;
-    NovaOpt_nova_bool _nv_match_1925;
+    nova_bool _nv_match_1925;
     int _nv_matched_1926 = 0;
-    if (!_nv_matched_1926 && ((_nv_scr_1924->tag == NOVA_TAG_JsonValue_Bool))) {
-        nova_bool b = _nv_scr_1924->payload.Bool._0;
-        _nv_match_1925 = ((NovaOpt_nova_bool){.tag = NOVA_TAG_Option_Some, .value = (b)});
+    if (!_nv_matched_1926 && ((_nv_scr_1924->tag == NOVA_TAG_JsonValue_Array))) {
+        _nv_match_1925 = true;
         _nv_matched_1926 = 1;
     }
     if (!_nv_matched_1926 && (true)) {
-        _nv_match_1925 = ((NovaOpt_nova_bool){.tag = NOVA_TAG_Option_None});
+        _nv_match_1925 = false;
         _nv_matched_1926 = 1;
     }
     return _nv_match_1925;
 }
 
-static NovaOpt_nova_f64 Nova_JsonValue_method_num__ro(Nova_JsonValue* nova_self) {
+static NovaOpt_nova_bool Nova_JsonValue_method_bool__ro(Nova_JsonValue* nova_self) {
     nova_preempt_check();
     Nova_JsonValue* _nv_scr_1927 = nova_self;
-    NovaOpt_nova_f64 _nv_match_1928;
+    NovaOpt_nova_bool _nv_match_1928;
     int _nv_matched_1929 = 0;
-    if (!_nv_matched_1929 && ((_nv_scr_1927->tag == NOVA_TAG_JsonValue_F64))) {
-        nova_f64 x = _nv_scr_1927->payload.nv_F64._0;
-        _nv_match_1928 = ((NovaOpt_nova_f64){.tag = NOVA_TAG_Option_Some, .value = (x)});
-        _nv_matched_1929 = 1;
-    }
-    if (!_nv_matched_1929 && ((_nv_scr_1927->tag == NOVA_TAG_JsonValue_Int))) {
-        nova_int n = _nv_scr_1927->payload.Int._0;
-        _nv_match_1928 = nova_fn_8encoding4json16int_as_exact_f64(n);
-        _nv_matched_1929 = 1;
-    }
-    if (!_nv_matched_1929 && ((_nv_scr_1927->tag == NOVA_TAG_JsonValue_U64))) {
-        uint64_t n = _nv_scr_1927->payload.nv_U64._0;
-        _nv_match_1928 = nova_fn_8encoding4json16u64_as_exact_f64(n);
+    if (!_nv_matched_1929 && ((_nv_scr_1927->tag == NOVA_TAG_JsonValue_Bool))) {
+        nova_bool b = _nv_scr_1927->payload.Bool._0;
+        _nv_match_1928 = ((NovaOpt_nova_bool){.tag = NOVA_TAG_Option_Some, .value = (b)});
         _nv_matched_1929 = 1;
     }
     if (!_nv_matched_1929 && (true)) {
-        _nv_match_1928 = ((NovaOpt_nova_f64){.tag = NOVA_TAG_Option_None});
+        _nv_match_1928 = ((NovaOpt_nova_bool){.tag = NOVA_TAG_Option_None});
         _nv_matched_1929 = 1;
     }
     return _nv_match_1928;
 }
 
-static NovaOpt_nova_int Nova_JsonValue_method_int__ro(Nova_JsonValue* nova_self) {
+static NovaOpt_nova_f64 Nova_JsonValue_method_num__ro(Nova_JsonValue* nova_self) {
     nova_preempt_check();
     Nova_JsonValue* _nv_scr_1930 = nova_self;
-    NovaOpt_nova_int _nv_match_1931;
+    NovaOpt_nova_f64 _nv_match_1931;
     int _nv_matched_1932 = 0;
+    if (!_nv_matched_1932 && ((_nv_scr_1930->tag == NOVA_TAG_JsonValue_F64))) {
+        nova_f64 x = _nv_scr_1930->payload.nv_F64._0;
+        _nv_match_1931 = ((NovaOpt_nova_f64){.tag = NOVA_TAG_Option_Some, .value = (x)});
+        _nv_matched_1932 = 1;
+    }
     if (!_nv_matched_1932 && ((_nv_scr_1930->tag == NOVA_TAG_JsonValue_Int))) {
         nova_int n = _nv_scr_1930->payload.Int._0;
-        _nv_match_1931 = ((NovaOpt_nova_int){.tag = NOVA_TAG_Option_Some, .value = (n)});
+        _nv_match_1931 = nova_fn_8encoding4json16int_as_exact_f64(n);
         _nv_matched_1932 = 1;
     }
     if (!_nv_matched_1932 && ((_nv_scr_1930->tag == NOVA_TAG_JsonValue_U64))) {
         uint64_t n = _nv_scr_1930->payload.nv_U64._0;
-        NovaOpt_nova_int _nv_if_1933;
-        if ((n <= ((uint64_t)(((nova_int)INT64_MAX))))) {
-            _nv_if_1933 = ((NovaOpt_nova_int){.tag = NOVA_TAG_Option_Some, .value = (((nova_int)(n)))});
-        } else {
-            _nv_if_1933 = ((NovaOpt_nova_int){.tag = NOVA_TAG_Option_None});
-        }
-        _nv_match_1931 = _nv_if_1933;
+        _nv_match_1931 = nova_fn_8encoding4json16u64_as_exact_f64(n);
         _nv_matched_1932 = 1;
     }
     if (!_nv_matched_1932 && (true)) {
-        _nv_match_1931 = ((NovaOpt_nova_int){.tag = NOVA_TAG_Option_None});
+        _nv_match_1931 = ((NovaOpt_nova_f64){.tag = NOVA_TAG_Option_None});
         _nv_matched_1932 = 1;
     }
     return _nv_match_1931;
 }
 
+static NovaOpt_nova_int Nova_JsonValue_method_int__ro(Nova_JsonValue* nova_self) {
+    nova_preempt_check();
+    Nova_JsonValue* _nv_scr_1933 = nova_self;
+    NovaOpt_nova_int _nv_match_1934;
+    int _nv_matched_1935 = 0;
+    if (!_nv_matched_1935 && ((_nv_scr_1933->tag == NOVA_TAG_JsonValue_Int))) {
+        nova_int n = _nv_scr_1933->payload.Int._0;
+        _nv_match_1934 = ((NovaOpt_nova_int){.tag = NOVA_TAG_Option_Some, .value = (n)});
+        _nv_matched_1935 = 1;
+    }
+    if (!_nv_matched_1935 && ((_nv_scr_1933->tag == NOVA_TAG_JsonValue_U64))) {
+        uint64_t n = _nv_scr_1933->payload.nv_U64._0;
+        NovaOpt_nova_int _nv_if_1936;
+        if ((n <= ((uint64_t)(((nova_int)INT64_MAX))))) {
+            _nv_if_1936 = ((NovaOpt_nova_int){.tag = NOVA_TAG_Option_Some, .value = (((nova_int)(n)))});
+        } else {
+            _nv_if_1936 = ((NovaOpt_nova_int){.tag = NOVA_TAG_Option_None});
+        }
+        _nv_match_1934 = _nv_if_1936;
+        _nv_matched_1935 = 1;
+    }
+    if (!_nv_matched_1935 && (true)) {
+        _nv_match_1934 = ((NovaOpt_nova_int){.tag = NOVA_TAG_Option_None});
+        _nv_matched_1935 = 1;
+    }
+    return _nv_match_1934;
+}
+
 static NovaOpt_uint64_t Nova_JsonValue_method_u64(Nova_JsonValue* nova_self) {
     nova_preempt_check();
-    Nova_JsonValue* _nv_scr_1934 = nova_self;
-    NovaOpt_uint64_t _nv_match_1935;
-    int _nv_matched_1936 = 0;
-    if (!_nv_matched_1936 && ((_nv_scr_1934->tag == NOVA_TAG_JsonValue_U64))) {
-        uint64_t n = _nv_scr_1934->payload.nv_U64._0;
-        _nv_match_1935 = ((NovaOpt_uint64_t){.tag = NOVA_TAG_Option_Some, .value = (n)});
-        _nv_matched_1936 = 1;
+    Nova_JsonValue* _nv_scr_1937 = nova_self;
+    NovaOpt_uint64_t _nv_match_1938;
+    int _nv_matched_1939 = 0;
+    if (!_nv_matched_1939 && ((_nv_scr_1937->tag == NOVA_TAG_JsonValue_U64))) {
+        uint64_t n = _nv_scr_1937->payload.nv_U64._0;
+        _nv_match_1938 = ((NovaOpt_uint64_t){.tag = NOVA_TAG_Option_Some, .value = (n)});
+        _nv_matched_1939 = 1;
     }
-    if (!_nv_matched_1936 && ((_nv_scr_1934->tag == NOVA_TAG_JsonValue_Int))) {
-        nova_int n = _nv_scr_1934->payload.Int._0;
-        NovaOpt_uint64_t _nv_if_1937;
+    if (!_nv_matched_1939 && ((_nv_scr_1937->tag == NOVA_TAG_JsonValue_Int))) {
+        nova_int n = _nv_scr_1937->payload.Int._0;
+        NovaOpt_uint64_t _nv_if_1940;
         if ((n >= ((nova_int)0LL))) {
-            _nv_if_1937 = ((NovaOpt_uint64_t){.tag = NOVA_TAG_Option_Some, .value = (((uint64_t)(n)))});
+            _nv_if_1940 = ((NovaOpt_uint64_t){.tag = NOVA_TAG_Option_Some, .value = (((uint64_t)(n)))});
         } else {
-            _nv_if_1937 = ((NovaOpt_uint64_t){.tag = NOVA_TAG_Option_None});
+            _nv_if_1940 = ((NovaOpt_uint64_t){.tag = NOVA_TAG_Option_None});
         }
-        _nv_match_1935 = _nv_if_1937;
-        _nv_matched_1936 = 1;
+        _nv_match_1938 = _nv_if_1940;
+        _nv_matched_1939 = 1;
     }
-    if (!_nv_matched_1936 && (true)) {
-        _nv_match_1935 = ((NovaOpt_uint64_t){.tag = NOVA_TAG_Option_None});
-        _nv_matched_1936 = 1;
+    if (!_nv_matched_1939 && (true)) {
+        _nv_match_1938 = ((NovaOpt_uint64_t){.tag = NOVA_TAG_Option_None});
+        _nv_matched_1939 = 1;
     }
-    return _nv_match_1935;
+    return _nv_match_1938;
 }
 
 static NovaOpt_nova_f64 nova_fn_8encoding4json16int_as_exact_f64(nova_int n) {
     nova_preempt_check();
     nova_f64 x = ((nova_f64)(n));
-    NovaOpt_nova_f64 _nv_if_1938;
+    NovaOpt_nova_f64 _nv_if_1941;
     if ((((x >= (-((nova_f64)9.223372036854776e18))) && (x < ((nova_f64)9.223372036854776e18))) && (nova_f64_to_i64(x) == n))) {
-        _nv_if_1938 = ((NovaOpt_nova_f64){.tag = NOVA_TAG_Option_Some, .value = (x)});
+        _nv_if_1941 = ((NovaOpt_nova_f64){.tag = NOVA_TAG_Option_Some, .value = (x)});
     } else {
-        _nv_if_1938 = ((NovaOpt_nova_f64){.tag = NOVA_TAG_Option_None});
+        _nv_if_1941 = ((NovaOpt_nova_f64){.tag = NOVA_TAG_Option_None});
     }
-    NovaOpt_nova_f64 _nv_tmp_1939 = _nv_if_1938;
-    return _nv_tmp_1939;
+    NovaOpt_nova_f64 _nv_tmp_1942 = _nv_if_1941;
+    return _nv_tmp_1942;
 }
 
 static NovaOpt_nova_f64 nova_fn_8encoding4json16u64_as_exact_f64(uint64_t n) {
     nova_preempt_check();
     nova_f64 x = ((nova_f64)(n));
-    NovaOpt_nova_f64 _nv_if_1940;
+    NovaOpt_nova_f64 _nv_if_1943;
     if (((x < ((nova_f64)1.8446744073709552e19)) && (nova_f64_to_u64(x) == n))) {
-        _nv_if_1940 = ((NovaOpt_nova_f64){.tag = NOVA_TAG_Option_Some, .value = (x)});
+        _nv_if_1943 = ((NovaOpt_nova_f64){.tag = NOVA_TAG_Option_Some, .value = (x)});
     } else {
-        _nv_if_1940 = ((NovaOpt_nova_f64){.tag = NOVA_TAG_Option_None});
+        _nv_if_1943 = ((NovaOpt_nova_f64){.tag = NOVA_TAG_Option_None});
     }
-    NovaOpt_nova_f64 _nv_tmp_1941 = _nv_if_1940;
-    return _nv_tmp_1941;
+    NovaOpt_nova_f64 _nv_tmp_1944 = _nv_if_1943;
+    return _nv_tmp_1944;
 }
 
 static NovaOpt_nova_str Nova_JsonValue_method_str__ro(Nova_JsonValue* nova_self) {
     nova_preempt_check();
-    Nova_JsonValue* _nv_scr_1942 = nova_self;
-    NovaOpt_nova_str _nv_match_1943;
-    int _nv_matched_1944 = 0;
-    if (!_nv_matched_1944 && ((_nv_scr_1942->tag == NOVA_TAG_JsonValue_Str))) {
-        nova_str s = _nv_scr_1942->payload.Str._0;
-        _nv_match_1943 = ((NovaOpt_nova_str){.tag = NOVA_TAG_Option_Some, .value = (s)});
-        _nv_matched_1944 = 1;
-    }
-    if (!_nv_matched_1944 && (true)) {
-        _nv_match_1943 = ((NovaOpt_nova_str){.tag = NOVA_TAG_Option_None});
-        _nv_matched_1944 = 1;
-    }
-    return _nv_match_1943;
-}
-
-static NovaOpt_Nova_Vec____Nova_JsonValue_p_p Nova_JsonValue_method_array__ro(Nova_JsonValue* nova_self) {
-    nova_preempt_check();
     Nova_JsonValue* _nv_scr_1945 = nova_self;
-    NovaOpt_Nova_Vec____Nova_JsonValue_p_p _nv_match_1946;
+    NovaOpt_nova_str _nv_match_1946;
     int _nv_matched_1947 = 0;
-    if (!_nv_matched_1947 && ((_nv_scr_1945->tag == NOVA_TAG_JsonValue_Array))) {
-        Nova_Vec____Nova_JsonValue_p* xs = _nv_scr_1945->payload.Array._0;
-        _nv_match_1946 = ((NovaOpt_Nova_Vec____Nova_JsonValue_p_p){.value = (xs)});
+    if (!_nv_matched_1947 && ((_nv_scr_1945->tag == NOVA_TAG_JsonValue_Str))) {
+        nova_str s = _nv_scr_1945->payload.Str._0;
+        _nv_match_1946 = ((NovaOpt_nova_str){.tag = NOVA_TAG_Option_Some, .value = (s)});
         _nv_matched_1947 = 1;
     }
     if (!_nv_matched_1947 && (true)) {
-        _nv_match_1946 = ((NovaOpt_Nova_Vec____Nova_JsonValue_p_p){.value = NULL});
+        _nv_match_1946 = ((NovaOpt_nova_str){.tag = NOVA_TAG_Option_None});
         _nv_matched_1947 = 1;
     }
     return _nv_match_1946;
 }
 
-static NovaOpt_Nova_IndexMap____nova_str__Nova_JsonValue_p_p Nova_JsonValue_method_object__ro(Nova_JsonValue* nova_self) {
+static NovaOpt_Nova_Vec____Nova_JsonValue_p_p Nova_JsonValue_method_array__ro(Nova_JsonValue* nova_self) {
     nova_preempt_check();
     Nova_JsonValue* _nv_scr_1948 = nova_self;
-    NovaOpt_Nova_IndexMap____nova_str__Nova_JsonValue_p_p _nv_match_1949;
+    NovaOpt_Nova_Vec____Nova_JsonValue_p_p _nv_match_1949;
     int _nv_matched_1950 = 0;
-    if (!_nv_matched_1950 && ((_nv_scr_1948->tag == NOVA_TAG_JsonValue_Object))) {
-        Nova_IndexMap____nova_str__Nova_JsonValue_p* m = _nv_scr_1948->payload.Object._0;
-        _nv_match_1949 = ((NovaOpt_Nova_IndexMap____nova_str__Nova_JsonValue_p_p){.value = (m)});
+    if (!_nv_matched_1950 && ((_nv_scr_1948->tag == NOVA_TAG_JsonValue_Array))) {
+        Nova_Vec____Nova_JsonValue_p* xs = _nv_scr_1948->payload.Array._0;
+        _nv_match_1949 = ((NovaOpt_Nova_Vec____Nova_JsonValue_p_p){.value = (xs)});
         _nv_matched_1950 = 1;
     }
     if (!_nv_matched_1950 && (true)) {
-        _nv_match_1949 = ((NovaOpt_Nova_IndexMap____nova_str__Nova_JsonValue_p_p){.value = NULL});
+        _nv_match_1949 = ((NovaOpt_Nova_Vec____Nova_JsonValue_p_p){.value = NULL});
         _nv_matched_1950 = 1;
     }
     return _nv_match_1949;
 }
 
+static NovaOpt_Nova_IndexMap____nova_str__Nova_JsonValue_p_p Nova_JsonValue_method_object__ro(Nova_JsonValue* nova_self) {
+    nova_preempt_check();
+    Nova_JsonValue* _nv_scr_1951 = nova_self;
+    NovaOpt_Nova_IndexMap____nova_str__Nova_JsonValue_p_p _nv_match_1952;
+    int _nv_matched_1953 = 0;
+    if (!_nv_matched_1953 && ((_nv_scr_1951->tag == NOVA_TAG_JsonValue_Object))) {
+        Nova_IndexMap____nova_str__Nova_JsonValue_p* m = _nv_scr_1951->payload.Object._0;
+        _nv_match_1952 = ((NovaOpt_Nova_IndexMap____nova_str__Nova_JsonValue_p_p){.value = (m)});
+        _nv_matched_1953 = 1;
+    }
+    if (!_nv_matched_1953 && (true)) {
+        _nv_match_1952 = ((NovaOpt_Nova_IndexMap____nova_str__Nova_JsonValue_p_p){.value = NULL});
+        _nv_matched_1953 = 1;
+    }
+    return _nv_match_1952;
+}
+
 static Nova_Lexer* Nova_Lexer_static_new(nova_str input) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    Nova_Lexer* _nv_tmp_1951 = (Nova_Lexer*)nova_alloc(sizeof(Nova_Lexer));
-    _nv_tmp_1951->input = input;
-    _nv_tmp_1951->pos = ((nova_int)0LL);
-    _nv_tmp_1951->line = ((nova_int)1LL);
-    _nv_tmp_1951->col = ((nova_int)1LL);
-    return _nv_tmp_1951;
+    Nova_Lexer* _nv_tmp_1954 = (Nova_Lexer*)nova_alloc(sizeof(Nova_Lexer));
+    _nv_tmp_1954->input = input;
+    _nv_tmp_1954->pos = ((nova_int)0LL);
+    _nv_tmp_1954->line = ((nova_int)1LL);
+    _nv_tmp_1954->col = ((nova_int)1LL);
+    return _nv_tmp_1954;
 }
 
 static Nova_Lexer* Nova_Lexer_static_new__sret(nova_str input, Nova_Lexer* _out) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    Nova_Lexer* _nv_tmp_1952 = _out;
-    _nv_tmp_1952->input = input;
-    _nv_tmp_1952->pos = ((nova_int)0LL);
-    _nv_tmp_1952->line = ((nova_int)1LL);
-    _nv_tmp_1952->col = ((nova_int)1LL);
-    return _nv_tmp_1952;
+    Nova_Lexer* _nv_tmp_1955 = _out;
+    _nv_tmp_1955->input = input;
+    _nv_tmp_1955->pos = ((nova_int)0LL);
+    _nv_tmp_1955->line = ((nova_int)1LL);
+    _nv_tmp_1955->col = ((nova_int)1LL);
+    return _nv_tmp_1955;
 }
 
 static NovaOpt_nova_byte Nova_Lexer_method_peek(Nova_Lexer* nova_self) {
     nova_preempt_check();
     nova_str _at_input = (nova_self->input);
-    NovaOpt_nova_byte _nv_if_1953;
+    NovaOpt_nova_byte _nv_if_1956;
     if (((nova_self->pos) >= Nova_str_method_byte_len(_at_input))) {
-        _nv_if_1953 = ((NovaOpt_nova_byte){.tag = NOVA_TAG_Option_None});
+        _nv_if_1956 = ((NovaOpt_nova_byte){.tag = NOVA_TAG_Option_None});
     } else {
-        nova_byte _nv_tmp_1954;
+        nova_byte _nv_tmp_1957;
         {
-            _nv_tmp_1954 = (nova_byte)((*((Nova_str_method_ptr(_at_input)) + ((nova_self->pos)))));
+            _nv_tmp_1957 = (nova_byte)((*((Nova_str_method_ptr(_at_input)) + ((nova_self->pos)))));
         }
-        _nv_if_1953 = ((NovaOpt_nova_byte){.tag = NOVA_TAG_Option_Some, .value = (_nv_tmp_1954)});
+        _nv_if_1956 = ((NovaOpt_nova_byte){.tag = NOVA_TAG_Option_Some, .value = (_nv_tmp_1957)});
     }
-    NovaOpt_nova_byte _nv_tmp_1955 = _nv_if_1953;
-    return _nv_tmp_1955;
+    NovaOpt_nova_byte _nv_tmp_1958 = _nv_if_1956;
+    return _nv_tmp_1958;
 }
 
 static nova_unit Nova_Lexer_method_bump(Nova_Lexer* nova_self, nova_byte b) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    nova_unit _nv_if_1956;
+    nova_unit _nv_if_1959;
     if ((b == ((nova_int)10LL))) {
-        nova_int* _nv_ca_1957 = &((nova_self->line));
-        *_nv_ca_1957 = nova_int_checked_add(*_nv_ca_1957, ((nova_int)1LL));
+        nova_int* _nv_ca_1960 = &((nova_self->line));
+        *_nv_ca_1960 = nova_int_checked_add(*_nv_ca_1960, ((nova_int)1LL));
         (nova_self->col) = ((nova_int)1LL);
-        _nv_if_1956 = NOVA_UNIT;
+        _nv_if_1959 = NOVA_UNIT;
     } else {
-        nova_unit _nv_if_1958;
+        nova_unit _nv_if_1961;
         if ((!nova_fn_3std8internal4utf820utf8_is_continuation(b))) {
-            nova_int* _nv_ca_1959 = &((nova_self->col));
-            *_nv_ca_1959 = nova_int_checked_add(*_nv_ca_1959, ((nova_int)1LL));
-            _nv_if_1958 = NOVA_UNIT;
+            nova_int* _nv_ca_1962 = &((nova_self->col));
+            *_nv_ca_1962 = nova_int_checked_add(*_nv_ca_1962, ((nova_int)1LL));
+            _nv_if_1961 = NOVA_UNIT;
         }
-        _nv_if_1956 = NOVA_UNIT; (void)(_nv_if_1958);
+        _nv_if_1959 = NOVA_UNIT; (void)(_nv_if_1961);
     }
-    (void)(_nv_if_1956);
-    nova_int* _nv_ca_1960 = &((nova_self->pos));
-    *_nv_ca_1960 = nova_int_checked_add(*_nv_ca_1960, ((nova_int)1LL));
+    (void)(_nv_if_1959);
+    nova_int* _nv_ca_1963 = &((nova_self->pos));
+    *_nv_ca_1963 = nova_int_checked_add(*_nv_ca_1963, ((nova_int)1LL));
     return NOVA_UNIT;
 }
 
 static NovaOpt_nova_byte Nova_Lexer_method_advance(Nova_Lexer* nova_self) {
     nova_preempt_check();
     nova_str _at_input = (nova_self->input);
-    nova_unit _nv_if_1961;
+    nova_unit _nv_if_1964;
     if (((nova_self->pos) >= Nova_str_method_byte_len(_at_input))) {
         return ((NovaOpt_nova_byte){.tag = NOVA_TAG_Option_None});
     }
-    (void)(_nv_if_1961);
-    nova_byte _nv_tmp_1962;
+    (void)(_nv_if_1964);
+    nova_byte _nv_tmp_1965;
     {
-        _nv_tmp_1962 = (nova_byte)((*((Nova_str_method_ptr(_at_input)) + ((nova_self->pos)))));
+        _nv_tmp_1965 = (nova_byte)((*((Nova_str_method_ptr(_at_input)) + ((nova_self->pos)))));
     }
-    nova_byte b = _nv_tmp_1962;
+    nova_byte b = _nv_tmp_1965;
     (void)(Nova_Lexer_method_bump(nova_self, b));
-    NovaOpt_nova_byte _nv_tmp_1963 = ((NovaOpt_nova_byte){.tag = NOVA_TAG_Option_Some, .value = (b)});
-    return _nv_tmp_1963;
+    NovaOpt_nova_byte _nv_tmp_1966 = ((NovaOpt_nova_byte){.tag = NOVA_TAG_Option_Some, .value = (b)});
+    return _nv_tmp_1966;
 }
 
 static NovaOpt_nova_char Nova_Lexer_method_char_at(Nova_Lexer* nova_self, nova_int p) {
     nova_preempt_check();
-    nova_str _nv_tmp_1964 = (nova_self->input);
-    nova_int _nv_tmp_1965 = (Nova_str_method_end_index(_nv_tmp_1964));
-    NovaValue_Range _nv_tmp_1966;
-    _nv_tmp_1966.start = p;
-    _nv_tmp_1966.end = _nv_tmp_1965;
-    NovaValue_CharsIter _nv_tmp_1967 = Nova_str_method_chars(Nova_str_method_index(_nv_tmp_1964, _nv_tmp_1966));
-    return Nova_CharsIter_method_next(&_nv_tmp_1967);
+    nova_str _nv_tmp_1967 = (nova_self->input);
+    nova_int _nv_tmp_1968 = (Nova_str_method_end_index(_nv_tmp_1967));
+    NovaValue_Range _nv_tmp_1969;
+    _nv_tmp_1969.start = p;
+    _nv_tmp_1969.end = _nv_tmp_1968;
+    NovaValue_CharsIter _nv_tmp_1970 = Nova_str_method_chars(Nova_str_method_index(_nv_tmp_1967, _nv_tmp_1969));
+    return Nova_CharsIter_method_next(&_nv_tmp_1970);
 }
 
 static nova_unit Nova_Lexer_method_skip_whitespace(Nova_Lexer* nova_self) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
     nova_bool done = false;
-    nova_unit _nv_while_1968;
+    nova_unit _nv_while_1971;
     while (1) {
         if (!((!done))) break;
         nova_preempt_check();
-        NovaOpt_nova_byte _nv_scr_1969 = Nova_Lexer_method_peek(nova_self);
-        nova_unit _nv_match_1970;
-        int _nv_matched_1971 = 0;
-        if (!_nv_matched_1971 && ((_nv_scr_1969.tag == NOVA_TAG_Option_Some))) {
-            nova_byte b = _nv_scr_1969.value;
+        NovaOpt_nova_byte _nv_scr_1972 = Nova_Lexer_method_peek(nova_self);
+        nova_unit _nv_match_1973;
+        int _nv_matched_1974 = 0;
+        if (!_nv_matched_1974 && ((_nv_scr_1972.tag == NOVA_TAG_Option_Some))) {
+            nova_byte b = _nv_scr_1972.value;
             if (((((b == Nova_const_encoding_json_B_SPACE) || (b == Nova_const_encoding_json_B_TAB)) || (b == Nova_const_encoding_json_B_LF)) || (b == Nova_const_encoding_json_B_CR))) {
-                _nv_match_1970 = ((void)(Nova_Lexer_method_advance(nova_self)), NOVA_UNIT);
-                _nv_matched_1971 = 1;
+                _nv_match_1973 = ((void)(Nova_Lexer_method_advance(nova_self)), NOVA_UNIT);
+                _nv_matched_1974 = 1;
             }
         }
-        if (!_nv_matched_1971 && (true)) {
+        if (!_nv_matched_1974 && (true)) {
             done = true;
-            _nv_matched_1971 = 1;
+            _nv_matched_1974 = 1;
         }
-        (void)(_nv_match_1970);
+        (void)(_nv_match_1973);
     }
-    _nv_while_1968 = NOVA_UNIT;
-    _nv_while_1968;
+    _nv_while_1971 = NOVA_UNIT;
+    _nv_while_1971;
     return NOVA_UNIT;
 }
 
 static NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* Nova_Lexer_method_next_token(Nova_Lexer* nova_self) {
     nova_preempt_check();
     (void)(Nova_Lexer_method_skip_whitespace(nova_self));
-    Nova_Lexer* _nv_tmp_1972 = nova_self;
-    nova_int line = _nv_tmp_1972->line;
-    nova_int col = _nv_tmp_1972->col;
-    NovaOpt_nova_byte _nv_scr_1973 = Nova_Lexer_method_peek(nova_self);
-    NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* _nv_match_1974;
-    int _nv_matched_1975 = 0;
-    if (!_nv_matched_1975 && ((_nv_scr_1973.tag == NOVA_TAG_Option_None))) {
-        Nova_TokenWithPos* _nv_tmp_1976 = (Nova_TokenWithPos*)nova_alloc(sizeof(Nova_TokenWithPos));
-        _nv_tmp_1976->tok = nova_make_Token_EofTok();
-        _nv_tmp_1976->line = line;
-        _nv_tmp_1976->col = col;
-        _nv_match_1974 = nova_make_NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p_Ok(_nv_tmp_1976);
-        _nv_matched_1975 = 1;
+    Nova_Lexer* _nv_tmp_1975 = nova_self;
+    nova_int line = _nv_tmp_1975->line;
+    nova_int col = _nv_tmp_1975->col;
+    NovaOpt_nova_byte _nv_scr_1976 = Nova_Lexer_method_peek(nova_self);
+    NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* _nv_match_1977;
+    int _nv_matched_1978 = 0;
+    if (!_nv_matched_1978 && ((_nv_scr_1976.tag == NOVA_TAG_Option_None))) {
+        Nova_TokenWithPos* _nv_tmp_1979 = (Nova_TokenWithPos*)nova_alloc(sizeof(Nova_TokenWithPos));
+        _nv_tmp_1979->tok = nova_make_Token_EofTok();
+        _nv_tmp_1979->line = line;
+        _nv_tmp_1979->col = col;
+        _nv_match_1977 = nova_make_NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p_Ok(_nv_tmp_1979);
+        _nv_matched_1978 = 1;
     }
-    if (!_nv_matched_1975 && ((_nv_scr_1973.tag == NOVA_TAG_Option_Some))) {
-        nova_byte b = _nv_scr_1973.value;
+    if (!_nv_matched_1978 && ((_nv_scr_1976.tag == NOVA_TAG_Option_Some))) {
+        nova_byte b = _nv_scr_1976.value;
         if ((b == Nova_const_encoding_json_B_LBRACE)) {
             (void)(Nova_Lexer_method_advance(nova_self));
-            Nova_TokenWithPos* _nv_tmp_1977 = (Nova_TokenWithPos*)nova_alloc(sizeof(Nova_TokenWithPos));
-            _nv_tmp_1977->tok = nova_make_Token_LBrace();
-            _nv_tmp_1977->line = line;
-            _nv_tmp_1977->col = col;
-            _nv_match_1974 = nova_make_NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p_Ok(_nv_tmp_1977);
-            _nv_matched_1975 = 1;
-        }
-    }
-    if (!_nv_matched_1975 && ((_nv_scr_1973.tag == NOVA_TAG_Option_Some))) {
-        nova_byte b = _nv_scr_1973.value;
-        if ((b == Nova_const_encoding_json_B_RBRACE)) {
-            (void)(Nova_Lexer_method_advance(nova_self));
-            Nova_TokenWithPos* _nv_tmp_1978 = (Nova_TokenWithPos*)nova_alloc(sizeof(Nova_TokenWithPos));
-            _nv_tmp_1978->tok = nova_make_Token_RBrace();
-            _nv_tmp_1978->line = line;
-            _nv_tmp_1978->col = col;
-            _nv_match_1974 = nova_make_NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p_Ok(_nv_tmp_1978);
-            _nv_matched_1975 = 1;
-        }
-    }
-    if (!_nv_matched_1975 && ((_nv_scr_1973.tag == NOVA_TAG_Option_Some))) {
-        nova_byte b = _nv_scr_1973.value;
-        if ((b == Nova_const_encoding_json_B_LBRACKET)) {
-            (void)(Nova_Lexer_method_advance(nova_self));
-            Nova_TokenWithPos* _nv_tmp_1979 = (Nova_TokenWithPos*)nova_alloc(sizeof(Nova_TokenWithPos));
-            _nv_tmp_1979->tok = nova_make_Token_LBracket();
-            _nv_tmp_1979->line = line;
-            _nv_tmp_1979->col = col;
-            _nv_match_1974 = nova_make_NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p_Ok(_nv_tmp_1979);
-            _nv_matched_1975 = 1;
-        }
-    }
-    if (!_nv_matched_1975 && ((_nv_scr_1973.tag == NOVA_TAG_Option_Some))) {
-        nova_byte b = _nv_scr_1973.value;
-        if ((b == Nova_const_encoding_json_B_RBRACKET)) {
-            (void)(Nova_Lexer_method_advance(nova_self));
             Nova_TokenWithPos* _nv_tmp_1980 = (Nova_TokenWithPos*)nova_alloc(sizeof(Nova_TokenWithPos));
-            _nv_tmp_1980->tok = nova_make_Token_RBracket();
+            _nv_tmp_1980->tok = nova_make_Token_LBrace();
             _nv_tmp_1980->line = line;
             _nv_tmp_1980->col = col;
-            _nv_match_1974 = nova_make_NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p_Ok(_nv_tmp_1980);
-            _nv_matched_1975 = 1;
+            _nv_match_1977 = nova_make_NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p_Ok(_nv_tmp_1980);
+            _nv_matched_1978 = 1;
         }
     }
-    if (!_nv_matched_1975 && ((_nv_scr_1973.tag == NOVA_TAG_Option_Some))) {
-        nova_byte b = _nv_scr_1973.value;
-        if ((b == Nova_const_encoding_json_B_COMMA)) {
+    if (!_nv_matched_1978 && ((_nv_scr_1976.tag == NOVA_TAG_Option_Some))) {
+        nova_byte b = _nv_scr_1976.value;
+        if ((b == Nova_const_encoding_json_B_RBRACE)) {
             (void)(Nova_Lexer_method_advance(nova_self));
             Nova_TokenWithPos* _nv_tmp_1981 = (Nova_TokenWithPos*)nova_alloc(sizeof(Nova_TokenWithPos));
-            _nv_tmp_1981->tok = nova_make_Token_Comma();
+            _nv_tmp_1981->tok = nova_make_Token_RBrace();
             _nv_tmp_1981->line = line;
             _nv_tmp_1981->col = col;
-            _nv_match_1974 = nova_make_NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p_Ok(_nv_tmp_1981);
-            _nv_matched_1975 = 1;
+            _nv_match_1977 = nova_make_NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p_Ok(_nv_tmp_1981);
+            _nv_matched_1978 = 1;
         }
     }
-    if (!_nv_matched_1975 && ((_nv_scr_1973.tag == NOVA_TAG_Option_Some))) {
-        nova_byte b = _nv_scr_1973.value;
-        if ((b == Nova_const_encoding_json_B_COLON)) {
+    if (!_nv_matched_1978 && ((_nv_scr_1976.tag == NOVA_TAG_Option_Some))) {
+        nova_byte b = _nv_scr_1976.value;
+        if ((b == Nova_const_encoding_json_B_LBRACKET)) {
             (void)(Nova_Lexer_method_advance(nova_self));
             Nova_TokenWithPos* _nv_tmp_1982 = (Nova_TokenWithPos*)nova_alloc(sizeof(Nova_TokenWithPos));
-            _nv_tmp_1982->tok = nova_make_Token_Colon();
+            _nv_tmp_1982->tok = nova_make_Token_LBracket();
             _nv_tmp_1982->line = line;
             _nv_tmp_1982->col = col;
-            _nv_match_1974 = nova_make_NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p_Ok(_nv_tmp_1982);
-            _nv_matched_1975 = 1;
+            _nv_match_1977 = nova_make_NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p_Ok(_nv_tmp_1982);
+            _nv_matched_1978 = 1;
         }
     }
-    if (!_nv_matched_1975 && ((_nv_scr_1973.tag == NOVA_TAG_Option_Some))) {
-        nova_byte b = _nv_scr_1973.value;
-        if ((b == Nova_const_encoding_json_B_QUOTE)) {
+    if (!_nv_matched_1978 && ((_nv_scr_1976.tag == NOVA_TAG_Option_Some))) {
+        nova_byte b = _nv_scr_1976.value;
+        if ((b == Nova_const_encoding_json_B_RBRACKET)) {
+            (void)(Nova_Lexer_method_advance(nova_self));
             Nova_TokenWithPos* _nv_tmp_1983 = (Nova_TokenWithPos*)nova_alloc(sizeof(Nova_TokenWithPos));
-            NovaRes_nova_str_Nova_ParseJsonError_p* _nv_tmp_1984 = Nova_Lexer_method_read_string(nova_self);
-            if (_nv_tmp_1984->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 578); return nova_make_NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p_Err(_nv_tmp_1984->payload.Err._0); }
-            _nv_tmp_1983->tok = nova_make_Token_StrTok((_nv_tmp_1984->payload.Ok._0));
+            _nv_tmp_1983->tok = nova_make_Token_RBracket();
             _nv_tmp_1983->line = line;
             _nv_tmp_1983->col = col;
-            _nv_match_1974 = nova_make_NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p_Ok(_nv_tmp_1983);
-            _nv_matched_1975 = 1;
+            _nv_match_1977 = nova_make_NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p_Ok(_nv_tmp_1983);
+            _nv_matched_1978 = 1;
         }
     }
-    if (!_nv_matched_1975 && ((_nv_scr_1973.tag == NOVA_TAG_Option_Some))) {
-        nova_byte b = _nv_scr_1973.value;
-        if ((b == Nova_const_encoding_json_B_LOWER_T)) {
-            _nv_match_1974 = Nova_Lexer_method_read_keyword(nova_self, _nova_strlit_5b5c98ef514dbfa5, nova_make_Token_TrueTok(), line, col);
-            _nv_matched_1975 = 1;
+    if (!_nv_matched_1978 && ((_nv_scr_1976.tag == NOVA_TAG_Option_Some))) {
+        nova_byte b = _nv_scr_1976.value;
+        if ((b == Nova_const_encoding_json_B_COMMA)) {
+            (void)(Nova_Lexer_method_advance(nova_self));
+            Nova_TokenWithPos* _nv_tmp_1984 = (Nova_TokenWithPos*)nova_alloc(sizeof(Nova_TokenWithPos));
+            _nv_tmp_1984->tok = nova_make_Token_Comma();
+            _nv_tmp_1984->line = line;
+            _nv_tmp_1984->col = col;
+            _nv_match_1977 = nova_make_NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p_Ok(_nv_tmp_1984);
+            _nv_matched_1978 = 1;
         }
     }
-    if (!_nv_matched_1975 && ((_nv_scr_1973.tag == NOVA_TAG_Option_Some))) {
-        nova_byte b = _nv_scr_1973.value;
-        if ((b == Nova_const_encoding_json_B_LOWER_F)) {
-            _nv_match_1974 = Nova_Lexer_method_read_keyword(nova_self, _nova_strlit_b5fae2c14238b978, nova_make_Token_FalseTok(), line, col);
-            _nv_matched_1975 = 1;
-        }
-    }
-    if (!_nv_matched_1975 && ((_nv_scr_1973.tag == NOVA_TAG_Option_Some))) {
-        nova_byte b = _nv_scr_1973.value;
-        if ((b == Nova_const_encoding_json_B_LOWER_N)) {
-            _nv_match_1974 = Nova_Lexer_method_read_keyword(nova_self, _nova_strlit_5b9bc4ba528108e4, nova_make_Token_NullTok(), line, col);
-            _nv_matched_1975 = 1;
-        }
-    }
-    if (!_nv_matched_1975 && ((_nv_scr_1973.tag == NOVA_TAG_Option_Some))) {
-        nova_byte b = _nv_scr_1973.value;
-        if (nova_fn_8encoding4json12is_num_start(b)) {
+    if (!_nv_matched_1978 && ((_nv_scr_1976.tag == NOVA_TAG_Option_Some))) {
+        nova_byte b = _nv_scr_1976.value;
+        if ((b == Nova_const_encoding_json_B_COLON)) {
+            (void)(Nova_Lexer_method_advance(nova_self));
             Nova_TokenWithPos* _nv_tmp_1985 = (Nova_TokenWithPos*)nova_alloc(sizeof(Nova_TokenWithPos));
-            NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p* _nv_tmp_1986 = Nova_Lexer_method_read_number(nova_self);
-            if (_nv_tmp_1986->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 582); return nova_make_NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p_Err(_nv_tmp_1986->payload.Err._0); }
-            _nv_tmp_1985->tok = nova_make_Token_NumTok((_nv_tmp_1986->payload.Ok._0));
+            _nv_tmp_1985->tok = nova_make_Token_Colon();
             _nv_tmp_1985->line = line;
             _nv_tmp_1985->col = col;
-            _nv_match_1974 = nova_make_NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p_Ok(_nv_tmp_1985);
-            _nv_matched_1975 = 1;
+            _nv_match_1977 = nova_make_NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p_Ok(_nv_tmp_1985);
+            _nv_matched_1978 = 1;
         }
     }
-    if (!_nv_matched_1975 && ((_nv_scr_1973.tag == NOVA_TAG_Option_Some))) {
-        NovaOpt_nova_char _nv_scr_1987 = Nova_Lexer_method_char_at(nova_self, (nova_self->pos));
-        NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* _nv_match_1988;
-        int _nv_matched_1989 = 0;
-        if (!_nv_matched_1989 && ((_nv_scr_1987.tag == NOVA_TAG_Option_Some))) {
-            nova_char bad_char = _nv_scr_1987.value;
+    if (!_nv_matched_1978 && ((_nv_scr_1976.tag == NOVA_TAG_Option_Some))) {
+        nova_byte b = _nv_scr_1976.value;
+        if ((b == Nova_const_encoding_json_B_QUOTE)) {
+            Nova_TokenWithPos* _nv_tmp_1986 = (Nova_TokenWithPos*)nova_alloc(sizeof(Nova_TokenWithPos));
+            NovaRes_nova_str_Nova_ParseJsonError_p* _nv_tmp_1987 = Nova_Lexer_method_read_string(nova_self);
+            if (_nv_tmp_1987->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 578); return nova_make_NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p_Err(_nv_tmp_1987->payload.Err._0); }
+            _nv_tmp_1986->tok = nova_make_Token_StrTok((_nv_tmp_1987->payload.Ok._0));
+            _nv_tmp_1986->line = line;
+            _nv_tmp_1986->col = col;
+            _nv_match_1977 = nova_make_NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p_Ok(_nv_tmp_1986);
+            _nv_matched_1978 = 1;
+        }
+    }
+    if (!_nv_matched_1978 && ((_nv_scr_1976.tag == NOVA_TAG_Option_Some))) {
+        nova_byte b = _nv_scr_1976.value;
+        if ((b == Nova_const_encoding_json_B_LOWER_T)) {
+            _nv_match_1977 = Nova_Lexer_method_read_keyword(nova_self, _nova_strlit_5b5c98ef514dbfa5, nova_make_Token_TrueTok(), line, col);
+            _nv_matched_1978 = 1;
+        }
+    }
+    if (!_nv_matched_1978 && ((_nv_scr_1976.tag == NOVA_TAG_Option_Some))) {
+        nova_byte b = _nv_scr_1976.value;
+        if ((b == Nova_const_encoding_json_B_LOWER_F)) {
+            _nv_match_1977 = Nova_Lexer_method_read_keyword(nova_self, _nova_strlit_b5fae2c14238b978, nova_make_Token_FalseTok(), line, col);
+            _nv_matched_1978 = 1;
+        }
+    }
+    if (!_nv_matched_1978 && ((_nv_scr_1976.tag == NOVA_TAG_Option_Some))) {
+        nova_byte b = _nv_scr_1976.value;
+        if ((b == Nova_const_encoding_json_B_LOWER_N)) {
+            _nv_match_1977 = Nova_Lexer_method_read_keyword(nova_self, _nova_strlit_5b9bc4ba528108e4, nova_make_Token_NullTok(), line, col);
+            _nv_matched_1978 = 1;
+        }
+    }
+    if (!_nv_matched_1978 && ((_nv_scr_1976.tag == NOVA_TAG_Option_Some))) {
+        nova_byte b = _nv_scr_1976.value;
+        if (nova_fn_8encoding4json12is_num_start(b)) {
+            Nova_TokenWithPos* _nv_tmp_1988 = (Nova_TokenWithPos*)nova_alloc(sizeof(Nova_TokenWithPos));
+            NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p* _nv_tmp_1989 = Nova_Lexer_method_read_number(nova_self);
+            if (_nv_tmp_1989->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 582); return nova_make_NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p_Err(_nv_tmp_1989->payload.Err._0); }
+            _nv_tmp_1988->tok = nova_make_Token_NumTok((_nv_tmp_1989->payload.Ok._0));
+            _nv_tmp_1988->line = line;
+            _nv_tmp_1988->col = col;
+            _nv_match_1977 = nova_make_NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p_Ok(_nv_tmp_1988);
+            _nv_matched_1978 = 1;
+        }
+    }
+    if (!_nv_matched_1978 && ((_nv_scr_1976.tag == NOVA_TAG_Option_Some))) {
+        NovaOpt_nova_char _nv_scr_1990 = Nova_Lexer_method_char_at(nova_self, (nova_self->pos));
+        NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* _nv_match_1991;
+        int _nv_matched_1992 = 0;
+        if (!_nv_matched_1992 && ((_nv_scr_1990.tag == NOVA_TAG_Option_Some))) {
+            nova_char bad_char = _nv_scr_1990.value;
             (void)(Nova_Lexer_method_advance(nova_self));
-            Nova_TokenWithPos* _nv_tmp_1990 = (Nova_TokenWithPos*)nova_alloc(sizeof(Nova_TokenWithPos));
-            _nv_tmp_1990->tok = nova_make_Token_BadTok(bad_char);
-            _nv_tmp_1990->line = line;
-            _nv_tmp_1990->col = col;
-            _nv_match_1988 = nova_make_NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p_Ok(_nv_tmp_1990);
-            _nv_matched_1989 = 1;
+            Nova_TokenWithPos* _nv_tmp_1993 = (Nova_TokenWithPos*)nova_alloc(sizeof(Nova_TokenWithPos));
+            _nv_tmp_1993->tok = nova_make_Token_BadTok(bad_char);
+            _nv_tmp_1993->line = line;
+            _nv_tmp_1993->col = col;
+            _nv_match_1991 = nova_make_NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p_Ok(_nv_tmp_1993);
+            _nv_matched_1992 = 1;
         }
-        if (!_nv_matched_1989 && ((_nv_scr_1987.tag == NOVA_TAG_Option_None))) {
-            Nova_ParseJsonError* _nv_tmp_1991 = nova_make_ParseJsonError_UnexpectedEof((nova_self->line), (nova_self->col));
-            _nv_match_1988 = nova_make_NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p_Err(_nv_tmp_1991);
-            _nv_matched_1989 = 1;
+        if (!_nv_matched_1992 && ((_nv_scr_1990.tag == NOVA_TAG_Option_None))) {
+            Nova_ParseJsonError* _nv_tmp_1994 = nova_make_ParseJsonError_UnexpectedEof((nova_self->line), (nova_self->col));
+            _nv_match_1991 = nova_make_NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p_Err(_nv_tmp_1994);
+            _nv_matched_1992 = 1;
         }
-        _nv_match_1974 = _nv_match_1988;
-        _nv_matched_1975 = 1;
+        _nv_match_1977 = _nv_match_1991;
+        _nv_matched_1978 = 1;
     }
-    NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* _nv_tmp_1992 = _nv_match_1974;
-    return _nv_tmp_1992;
+    NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* _nv_tmp_1995 = _nv_match_1977;
+    return _nv_tmp_1995;
 }
 
 static nova_bool nova_fn_8encoding4json12is_num_start(nova_byte b) {
@@ -18462,921 +18469,921 @@ static nova_bool nova_fn_8encoding4json12is_hex_digit(nova_byte b) {
 
 static nova_int nova_fn_8encoding4json13hex_digit_val(nova_byte b) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    nova_int _nv_if_1993;
+    nova_int _nv_if_1996;
     if (((b >= Nova_const_encoding_json_B_DIGIT_0) && (b <= Nova_const_encoding_json_B_DIGIT_9))) {
-        _nv_if_1993 = (nova_int)(nova_int_checked_sub(((nova_int)(b)), ((nova_int)(Nova_const_encoding_json_B_DIGIT_0))));
+        _nv_if_1996 = (nova_int)(nova_int_checked_sub(((nova_int)(b)), ((nova_int)(Nova_const_encoding_json_B_DIGIT_0))));
     } else {
-        nova_int _nv_if_1994;
+        nova_int _nv_if_1997;
         if (((b >= Nova_const_encoding_json_B_LOWER_A) && (b <= Nova_const_encoding_json_B_LOWER_F))) {
-            _nv_if_1994 = (nova_int)(nova_int_checked_sub(nova_int_checked_add(((nova_int)10LL), ((nova_int)(b))), ((nova_int)(Nova_const_encoding_json_B_LOWER_A))));
+            _nv_if_1997 = (nova_int)(nova_int_checked_sub(nova_int_checked_add(((nova_int)10LL), ((nova_int)(b))), ((nova_int)(Nova_const_encoding_json_B_LOWER_A))));
         } else {
-            _nv_if_1994 = (nova_int)(nova_int_checked_sub(nova_int_checked_add(((nova_int)10LL), ((nova_int)(b))), ((nova_int)(Nova_const_encoding_json_B_UPPER_A))));
+            _nv_if_1997 = (nova_int)(nova_int_checked_sub(nova_int_checked_add(((nova_int)10LL), ((nova_int)(b))), ((nova_int)(Nova_const_encoding_json_B_UPPER_A))));
         }
-        _nv_if_1993 = (nova_int)(_nv_if_1994);
+        _nv_if_1996 = (nova_int)(_nv_if_1997);
     }
-    nova_int _nv_tmp_1995 = _nv_if_1993;
-    return _nv_tmp_1995;
+    nova_int _nv_tmp_1998 = _nv_if_1996;
+    return _nv_tmp_1998;
 }
 
 static NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* Nova_Lexer_method_read_keyword(Nova_Lexer* nova_self, nova_str kw, Nova_Token* t, nova_int line, nova_int col) {
     nova_preempt_check();
-    NovaValue_VecIter____nova_byte _nv_tmp_1996 = Vec____nova_byte_method_iter(Nova_str_method_bytes(kw));
-    nova_unit _nv_tmp_1998;
+    NovaValue_VecIter____nova_byte _nv_tmp_1999 = Vec____nova_byte_method_iter(Nova_str_method_bytes(kw));
+    nova_unit _nv_tmp_2001;
     for (;;) {
-        NovaOpt_nova_byte _nv_tmp_1997 = Nova_VecIter____nova_byte_method_next(&_nv_tmp_1996);
-        if (_nv_tmp_1997.tag == NOVA_TAG_Option_None) break;
-        nova_byte expected = _nv_tmp_1997.value;
+        NovaOpt_nova_byte _nv_tmp_2000 = Nova_VecIter____nova_byte_method_next(&_nv_tmp_1999);
+        if (_nv_tmp_2000.tag == NOVA_TAG_Option_None) break;
+        nova_byte expected = _nv_tmp_2000.value;
         nova_preempt_check();
-        NovaOpt_nova_byte _nv_scr_1999 = Nova_Lexer_method_peek(nova_self);
-        NovaOpt_nova_byte _nv_match_2000;
-        int _nv_matched_2001 = 0;
-        if (!_nv_matched_2001 && ((_nv_scr_1999.tag == NOVA_TAG_Option_Some))) {
-            nova_byte b = _nv_scr_1999.value;
+        NovaOpt_nova_byte _nv_scr_2002 = Nova_Lexer_method_peek(nova_self);
+        NovaOpt_nova_byte _nv_match_2003;
+        int _nv_matched_2004 = 0;
+        if (!_nv_matched_2004 && ((_nv_scr_2002.tag == NOVA_TAG_Option_Some))) {
+            nova_byte b = _nv_scr_2002.value;
             if ((b == expected)) {
-                _nv_match_2000 = Nova_Lexer_method_advance(nova_self);
-                _nv_matched_2001 = 1;
-            }
-        }
-        if (!_nv_matched_2001 && ((_nv_scr_1999.tag == NOVA_TAG_Option_Some))) {
-            NovaOpt_nova_char _nv_scr_2002 = Nova_Lexer_method_char_at(nova_self, (nova_self->pos));
-            NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* _nv_match_2003;
-            int _nv_matched_2004 = 0;
-            if (!_nv_matched_2004 && ((_nv_scr_2002.tag == NOVA_TAG_Option_Some))) {
-                nova_char c = _nv_scr_2002.value;
-                Nova_ParseJsonError* _nv_tmp_2005 = nova_make_ParseJsonError_UnexpectedChar((nova_self->line), (nova_self->col), c);
-                _nv_match_2003 = nova_make_NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p_Err(_nv_tmp_2005);
+                _nv_match_2003 = Nova_Lexer_method_advance(nova_self);
                 _nv_matched_2004 = 1;
             }
-            if (!_nv_matched_2004 && ((_nv_scr_2002.tag == NOVA_TAG_Option_None))) {
-                Nova_ParseJsonError* _nv_tmp_2006 = nova_make_ParseJsonError_UnexpectedEof((nova_self->line), (nova_self->col));
-                _nv_match_2003 = nova_make_NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p_Err(_nv_tmp_2006);
-                _nv_matched_2004 = 1;
+        }
+        if (!_nv_matched_2004 && ((_nv_scr_2002.tag == NOVA_TAG_Option_Some))) {
+            NovaOpt_nova_char _nv_scr_2005 = Nova_Lexer_method_char_at(nova_self, (nova_self->pos));
+            NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* _nv_match_2006;
+            int _nv_matched_2007 = 0;
+            if (!_nv_matched_2007 && ((_nv_scr_2005.tag == NOVA_TAG_Option_Some))) {
+                nova_char c = _nv_scr_2005.value;
+                Nova_ParseJsonError* _nv_tmp_2008 = nova_make_ParseJsonError_UnexpectedChar((nova_self->line), (nova_self->col), c);
+                _nv_match_2006 = nova_make_NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p_Err(_nv_tmp_2008);
+                _nv_matched_2007 = 1;
             }
-            return _nv_match_2003;
-            _nv_matched_2001 = 1;
+            if (!_nv_matched_2007 && ((_nv_scr_2005.tag == NOVA_TAG_Option_None))) {
+                Nova_ParseJsonError* _nv_tmp_2009 = nova_make_ParseJsonError_UnexpectedEof((nova_self->line), (nova_self->col));
+                _nv_match_2006 = nova_make_NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p_Err(_nv_tmp_2009);
+                _nv_matched_2007 = 1;
+            }
+            return _nv_match_2006;
+            _nv_matched_2004 = 1;
         }
-        if (!_nv_matched_2001 && ((_nv_scr_1999.tag == NOVA_TAG_Option_None))) {
-            Nova_ParseJsonError* _nv_tmp_2007 = nova_make_ParseJsonError_UnexpectedChar((nova_self->line), (nova_self->col), ((nova_char)32U));
-            return nova_make_NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p_Err(_nv_tmp_2007);
-            _nv_matched_2001 = 1;
+        if (!_nv_matched_2004 && ((_nv_scr_2002.tag == NOVA_TAG_Option_None))) {
+            Nova_ParseJsonError* _nv_tmp_2010 = nova_make_ParseJsonError_UnexpectedChar((nova_self->line), (nova_self->col), ((nova_char)32U));
+            return nova_make_NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p_Err(_nv_tmp_2010);
+            _nv_matched_2004 = 1;
         }
-        (void)(_nv_match_2000);
+        (void)(_nv_match_2003);
     }
-    _nv_tmp_1998 = NOVA_UNIT;
-    (void)(_nv_tmp_1998);
-    Nova_TokenWithPos* _nv_tmp_2008 = (Nova_TokenWithPos*)nova_alloc(sizeof(Nova_TokenWithPos));
-    _nv_tmp_2008->tok = t;
-    _nv_tmp_2008->line = line;
-    _nv_tmp_2008->col = col;
-    NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* _nv_tmp_2009 = nova_make_NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p_Ok(_nv_tmp_2008);
-    return _nv_tmp_2009;
+    _nv_tmp_2001 = NOVA_UNIT;
+    (void)(_nv_tmp_2001);
+    Nova_TokenWithPos* _nv_tmp_2011 = (Nova_TokenWithPos*)nova_alloc(sizeof(Nova_TokenWithPos));
+    _nv_tmp_2011->tok = t;
+    _nv_tmp_2011->line = line;
+    _nv_tmp_2011->col = col;
+    NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* _nv_tmp_2012 = nova_make_NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p_Ok(_nv_tmp_2011);
+    return _nv_tmp_2012;
 }
 
 static NovaRes_nova_str_Nova_ParseJsonError_p* Nova_Lexer_method_read_string(Nova_Lexer* nova_self) {
     nova_preempt_check();
     nova_str _at_input = (nova_self->input);
     (void)(Nova_Lexer_method_advance(nova_self));
-    Nova_StringBuilder* _nv_tmp_2010;
+    Nova_StringBuilder* _nv_tmp_2013;
     {
         nova_int cap = Nova_const_runtime_string_builder_INITIAL_CAPACITY;
-        _nv_tmp_2010 = Nova_StringBuilder_static_new(cap);
+        _nv_tmp_2013 = Nova_StringBuilder_static_new(cap);
     }
-    Nova_StringBuilder* buf = _nv_tmp_2010;
-    Nova_Vec____nova_byte _nv_tmp_2011 = {0};
+    Nova_StringBuilder* buf = _nv_tmp_2013;
+    Nova_Vec____nova_byte _nv_tmp_2014 = {0};
     Nova_Vec____nova_byte* bytes = Nova_str_method_bytes(_at_input);
     nova_int run_start = (nova_self->pos);
     NovaOpt_Nova_ParseJsonError_p err = ((NovaOpt_Nova_ParseJsonError_p){.value = NULL});
     nova_bool done = false;
-    nova_unit _nv_while_2012;
+    nova_unit _nv_while_2015;
     while (1) {
         if (!((!done))) break;
         nova_preempt_check();
-        nova_unit _nv_if_2013;
+        nova_unit _nv_if_2016;
         if (((nova_self->pos) >= Vec____nova_byte_method_len(bytes))) {
-            Nova_ParseJsonError* _nv_tmp_2014 = nova_make_ParseJsonError_UnexpectedEof((nova_self->line), (nova_self->col));
-            err = ((NovaOpt_Nova_ParseJsonError_p){.value = (_nv_tmp_2014)});
+            Nova_ParseJsonError* _nv_tmp_2017 = nova_make_ParseJsonError_UnexpectedEof((nova_self->line), (nova_self->col));
+            err = ((NovaOpt_Nova_ParseJsonError_p){.value = (_nv_tmp_2017)});
             done = true;
-            _nv_if_2013 = NOVA_UNIT;
+            _nv_if_2016 = NOVA_UNIT;
         } else {
-            nova_byte _nv_tmp_2015;
+            nova_byte _nv_tmp_2018;
             {
-                _nv_tmp_2015 = (nova_byte)((*((Nova_str_method_ptr(_at_input)) + ((nova_self->pos)))));
+                _nv_tmp_2018 = (nova_byte)((*((Nova_str_method_ptr(_at_input)) + ((nova_self->pos)))));
             }
-            nova_byte b = _nv_tmp_2015;
-            nova_unit _nv_if_2016;
+            nova_byte b = _nv_tmp_2018;
+            nova_unit _nv_if_2019;
             if ((b == ((nova_int)34LL))) {
-                nova_unit _nv_if_2017;
+                nova_unit _nv_if_2020;
                 if (((nova_self->pos) > run_start)) {
-                    Nova_Vec____nova_byte* _nv_tmp_2018 = bytes;
-                    NovaValue_Range _nv_tmp_2019;
-                    _nv_tmp_2019.start = run_start;
-                    _nv_tmp_2019.end = (nova_self->pos);
-                    _nv_if_2017 = NOVA_UNIT; (void)(Nova_StringBuilder_method_append__Nova_Vec____nova_byte_p(buf, Vec____nova_byte_method_index__NovaValue_Range(_nv_tmp_2018, _nv_tmp_2019)));
+                    Nova_Vec____nova_byte* _nv_tmp_2021 = bytes;
+                    NovaValue_Range _nv_tmp_2022;
+                    _nv_tmp_2022.start = run_start;
+                    _nv_tmp_2022.end = (nova_self->pos);
+                    _nv_if_2020 = NOVA_UNIT; (void)(Nova_StringBuilder_method_append__Nova_Vec____nova_byte_p(buf, Vec____nova_byte_method_index__NovaValue_Range(_nv_tmp_2021, _nv_tmp_2022)));
                 }
-                (void)(_nv_if_2017);
+                (void)(_nv_if_2020);
                 (void)(Nova_Lexer_method_bump(nova_self, b));
                 done = true;
-                _nv_if_2016 = NOVA_UNIT;
+                _nv_if_2019 = NOVA_UNIT;
             } else {
-                nova_unit _nv_if_2020;
+                nova_unit _nv_if_2023;
                 if ((b == ((nova_int)92LL))) {
-                    nova_unit _nv_if_2021;
+                    nova_unit _nv_if_2024;
                     if (((nova_self->pos) > run_start)) {
-                        Nova_Vec____nova_byte* _nv_tmp_2022 = bytes;
-                        NovaValue_Range _nv_tmp_2023;
-                        _nv_tmp_2023.start = run_start;
-                        _nv_tmp_2023.end = (nova_self->pos);
-                        _nv_if_2021 = NOVA_UNIT; (void)(Nova_StringBuilder_method_append__Nova_Vec____nova_byte_p(buf, Vec____nova_byte_method_index__NovaValue_Range(_nv_tmp_2022, _nv_tmp_2023)));
+                        Nova_Vec____nova_byte* _nv_tmp_2025 = bytes;
+                        NovaValue_Range _nv_tmp_2026;
+                        _nv_tmp_2026.start = run_start;
+                        _nv_tmp_2026.end = (nova_self->pos);
+                        _nv_if_2024 = NOVA_UNIT; (void)(Nova_StringBuilder_method_append__Nova_Vec____nova_byte_p(buf, Vec____nova_byte_method_index__NovaValue_Range(_nv_tmp_2025, _nv_tmp_2026)));
                     }
-                    (void)(_nv_if_2021);
+                    (void)(_nv_if_2024);
                     (void)(Nova_Lexer_method_bump(nova_self, b));
-                    NovaRes_nova_str_Nova_ParseJsonError_p* _nv_scr_2024 = Nova_Lexer_method_read_escape(nova_self);
-                    nova_unit _nv_match_2025;
-                    int _nv_matched_2026 = 0;
-                    if (!_nv_matched_2026 && ((_nv_scr_2024->tag == NOVA_TAG_Result_Ok))) {
-                        nova_str s = _nv_scr_2024->payload.Ok._0;
+                    NovaRes_nova_str_Nova_ParseJsonError_p* _nv_scr_2027 = Nova_Lexer_method_read_escape(nova_self);
+                    nova_unit _nv_match_2028;
+                    int _nv_matched_2029 = 0;
+                    if (!_nv_matched_2029 && ((_nv_scr_2027->tag == NOVA_TAG_Result_Ok))) {
+                        nova_str s = _nv_scr_2027->payload.Ok._0;
                         (void)(Nova_StringBuilder_method_append(buf, s));
                         run_start = (nova_self->pos);
-                        _nv_matched_2026 = 1;
+                        _nv_matched_2029 = 1;
                     }
-                    if (!_nv_matched_2026 && ((_nv_scr_2024->tag == NOVA_TAG_Result_Err))) {
-                        Nova_ParseJsonError* e = _nv_scr_2024->payload.Err._0;
+                    if (!_nv_matched_2029 && ((_nv_scr_2027->tag == NOVA_TAG_Result_Err))) {
+                        Nova_ParseJsonError* e = _nv_scr_2027->payload.Err._0;
                         err = ((NovaOpt_Nova_ParseJsonError_p){.value = (e)});
                         done = true;
-                        _nv_matched_2026 = 1;
+                        _nv_matched_2029 = 1;
                     }
-                    _nv_if_2020 = NOVA_UNIT; (void)(_nv_match_2025);
+                    _nv_if_2023 = NOVA_UNIT; (void)(_nv_match_2028);
                 } else {
-                    _nv_if_2020 = NOVA_UNIT; (void)(Nova_Lexer_method_bump(nova_self, b));
+                    _nv_if_2023 = NOVA_UNIT; (void)(Nova_Lexer_method_bump(nova_self, b));
                 }
-                _nv_if_2016 = NOVA_UNIT; (void)(_nv_if_2020);
+                _nv_if_2019 = NOVA_UNIT; (void)(_nv_if_2023);
             }
-            _nv_if_2013 = NOVA_UNIT; (void)(_nv_if_2016);
+            _nv_if_2016 = NOVA_UNIT; (void)(_nv_if_2019);
         }
-        (void)(_nv_if_2013);
+        (void)(_nv_if_2016);
     }
-    _nv_while_2012 = NOVA_UNIT;
-    (void)(_nv_while_2012);
+    _nv_while_2015 = NOVA_UNIT;
+    (void)(_nv_while_2015);
     nova_str s = Nova_StringBuilder_consume_into_str(buf);
-    NovaOpt_Nova_ParseJsonError_p _nv_scr_2027 = err;
-    NovaRes_nova_str_Nova_ParseJsonError_p* _nv_match_2028;
-    int _nv_matched_2029 = 0;
-    if (!_nv_matched_2029 && ((_nv_scr_2027.value != NULL))) {
-        Nova_ParseJsonError* e = _nv_scr_2027.value;
-        _nv_match_2028 = nova_make_NovaRes_nova_str_Nova_ParseJsonError_p_Err(e);
-        _nv_matched_2029 = 1;
+    NovaOpt_Nova_ParseJsonError_p _nv_scr_2030 = err;
+    NovaRes_nova_str_Nova_ParseJsonError_p* _nv_match_2031;
+    int _nv_matched_2032 = 0;
+    if (!_nv_matched_2032 && ((_nv_scr_2030.value != NULL))) {
+        Nova_ParseJsonError* e = _nv_scr_2030.value;
+        _nv_match_2031 = nova_make_NovaRes_nova_str_Nova_ParseJsonError_p_Err(e);
+        _nv_matched_2032 = 1;
     }
-    if (!_nv_matched_2029 && ((_nv_scr_2027.value == NULL))) {
-        _nv_match_2028 = nova_make_NovaRes_nova_str_Nova_ParseJsonError_p_Ok(s);
-        _nv_matched_2029 = 1;
+    if (!_nv_matched_2032 && ((_nv_scr_2030.value == NULL))) {
+        _nv_match_2031 = nova_make_NovaRes_nova_str_Nova_ParseJsonError_p_Ok(s);
+        _nv_matched_2032 = 1;
     }
-    NovaRes_nova_str_Nova_ParseJsonError_p* _nv_tmp_2030 = _nv_match_2028;
-    return _nv_tmp_2030;
+    NovaRes_nova_str_Nova_ParseJsonError_p* _nv_tmp_2033 = _nv_match_2031;
+    return _nv_tmp_2033;
 }
 
 static NovaRes_nova_str_Nova_ParseJsonError_p* Nova_Lexer_method_read_escape(Nova_Lexer* nova_self) {
     nova_preempt_check();
-    NovaOpt_nova_byte _nv_scr_2031 = Nova_Lexer_method_advance(nova_self);
-    NovaRes_nova_str_Nova_ParseJsonError_p* _nv_match_2032;
-    int _nv_matched_2033 = 0;
-    if (!_nv_matched_2033 && ((_nv_scr_2031.tag == NOVA_TAG_Option_None))) {
-        Nova_ParseJsonError* _nv_tmp_2034 = nova_make_ParseJsonError_UnexpectedEof((nova_self->line), (nova_self->col));
-        _nv_match_2032 = nova_make_NovaRes_nova_str_Nova_ParseJsonError_p_Err(_nv_tmp_2034);
-        _nv_matched_2033 = 1;
+    NovaOpt_nova_byte _nv_scr_2034 = Nova_Lexer_method_advance(nova_self);
+    NovaRes_nova_str_Nova_ParseJsonError_p* _nv_match_2035;
+    int _nv_matched_2036 = 0;
+    if (!_nv_matched_2036 && ((_nv_scr_2034.tag == NOVA_TAG_Option_None))) {
+        Nova_ParseJsonError* _nv_tmp_2037 = nova_make_ParseJsonError_UnexpectedEof((nova_self->line), (nova_self->col));
+        _nv_match_2035 = nova_make_NovaRes_nova_str_Nova_ParseJsonError_p_Err(_nv_tmp_2037);
+        _nv_matched_2036 = 1;
     }
-    if (!_nv_matched_2033 && ((_nv_scr_2031.tag == NOVA_TAG_Option_Some))) {
-        nova_byte b = _nv_scr_2031.value;
+    if (!_nv_matched_2036 && ((_nv_scr_2034.tag == NOVA_TAG_Option_Some))) {
+        nova_byte b = _nv_scr_2034.value;
         if ((b == Nova_const_encoding_json_B_QUOTE)) {
-            _nv_match_2032 = nova_make_NovaRes_nova_str_Nova_ParseJsonError_p_Ok(_nova_strlit_af639f4c860184e5);
-            _nv_matched_2033 = 1;
+            _nv_match_2035 = nova_make_NovaRes_nova_str_Nova_ParseJsonError_p_Ok(_nova_strlit_af639f4c860184e5);
+            _nv_matched_2036 = 1;
         }
     }
-    if (!_nv_matched_2033 && ((_nv_scr_2031.tag == NOVA_TAG_Option_Some))) {
-        nova_byte b = _nv_scr_2031.value;
+    if (!_nv_matched_2036 && ((_nv_scr_2034.tag == NOVA_TAG_Option_Some))) {
+        nova_byte b = _nv_scr_2034.value;
         if ((b == Nova_const_encoding_json_B_BACKSLASH)) {
-            _nv_match_2032 = nova_make_NovaRes_nova_str_Nova_ParseJsonError_p_Ok(_nova_strlit_af64114c8602469b);
-            _nv_matched_2033 = 1;
+            _nv_match_2035 = nova_make_NovaRes_nova_str_Nova_ParseJsonError_p_Ok(_nova_strlit_af64114c8602469b);
+            _nv_matched_2036 = 1;
         }
     }
-    if (!_nv_matched_2033 && ((_nv_scr_2031.tag == NOVA_TAG_Option_Some))) {
-        nova_byte b = _nv_scr_2031.value;
+    if (!_nv_matched_2036 && ((_nv_scr_2034.tag == NOVA_TAG_Option_Some))) {
+        nova_byte b = _nv_scr_2034.value;
         if ((b == Nova_const_encoding_json_B_SLASH)) {
-            _nv_match_2032 = nova_make_NovaRes_nova_str_Nova_ParseJsonError_p_Ok(_nova_strlit_af63a24c860189fe);
-            _nv_matched_2033 = 1;
+            _nv_match_2035 = nova_make_NovaRes_nova_str_Nova_ParseJsonError_p_Ok(_nova_strlit_af63a24c860189fe);
+            _nv_matched_2036 = 1;
         }
     }
-    if (!_nv_matched_2033 && ((_nv_scr_2031.tag == NOVA_TAG_Option_Some))) {
-        nova_byte b = _nv_scr_2031.value;
+    if (!_nv_matched_2036 && ((_nv_scr_2034.tag == NOVA_TAG_Option_Some))) {
+        nova_byte b = _nv_scr_2034.value;
         if ((b == Nova_const_encoding_json_B_LOWER_B)) {
-            _nv_match_2032 = nova_make_NovaRes_nova_str_Nova_ParseJsonError_p_Ok(_nova_strlit_af63c54c8601c577);
-            _nv_matched_2033 = 1;
+            _nv_match_2035 = nova_make_NovaRes_nova_str_Nova_ParseJsonError_p_Ok(_nova_strlit_af63c54c8601c577);
+            _nv_matched_2036 = 1;
         }
     }
-    if (!_nv_matched_2033 && ((_nv_scr_2031.tag == NOVA_TAG_Option_Some))) {
-        nova_byte b = _nv_scr_2031.value;
+    if (!_nv_matched_2036 && ((_nv_scr_2034.tag == NOVA_TAG_Option_Some))) {
+        nova_byte b = _nv_scr_2034.value;
         if ((b == Nova_const_encoding_json_B_LOWER_F)) {
-            _nv_match_2032 = nova_make_NovaRes_nova_str_Nova_ParseJsonError_p_Ok(_nova_strlit_af63c14c8601beab);
-            _nv_matched_2033 = 1;
+            _nv_match_2035 = nova_make_NovaRes_nova_str_Nova_ParseJsonError_p_Ok(_nova_strlit_af63c14c8601beab);
+            _nv_matched_2036 = 1;
         }
     }
-    if (!_nv_matched_2033 && ((_nv_scr_2031.tag == NOVA_TAG_Option_Some))) {
-        nova_byte b = _nv_scr_2031.value;
+    if (!_nv_matched_2036 && ((_nv_scr_2034.tag == NOVA_TAG_Option_Some))) {
+        nova_byte b = _nv_scr_2034.value;
         if ((b == Nova_const_encoding_json_B_LOWER_N)) {
-            _nv_match_2032 = nova_make_NovaRes_nova_str_Nova_ParseJsonError_p_Ok(_nova_strlit_af63c74c8601c8dd);
-            _nv_matched_2033 = 1;
+            _nv_match_2035 = nova_make_NovaRes_nova_str_Nova_ParseJsonError_p_Ok(_nova_strlit_af63c74c8601c8dd);
+            _nv_matched_2036 = 1;
         }
     }
-    if (!_nv_matched_2033 && ((_nv_scr_2031.tag == NOVA_TAG_Option_Some))) {
-        nova_byte b = _nv_scr_2031.value;
+    if (!_nv_matched_2036 && ((_nv_scr_2034.tag == NOVA_TAG_Option_Some))) {
+        nova_byte b = _nv_scr_2034.value;
         if ((b == Nova_const_encoding_json_B_LOWER_R)) {
-            _nv_match_2032 = nova_make_NovaRes_nova_str_Nova_ParseJsonError_p_Ok(_nova_strlit_af63c04c8601bcf8);
-            _nv_matched_2033 = 1;
+            _nv_match_2035 = nova_make_NovaRes_nova_str_Nova_ParseJsonError_p_Ok(_nova_strlit_af63c04c8601bcf8);
+            _nv_matched_2036 = 1;
         }
     }
-    if (!_nv_matched_2033 && ((_nv_scr_2031.tag == NOVA_TAG_Option_Some))) {
-        nova_byte b = _nv_scr_2031.value;
+    if (!_nv_matched_2036 && ((_nv_scr_2034.tag == NOVA_TAG_Option_Some))) {
+        nova_byte b = _nv_scr_2034.value;
         if ((b == Nova_const_encoding_json_B_LOWER_T)) {
-            _nv_match_2032 = nova_make_NovaRes_nova_str_Nova_ParseJsonError_p_Ok(_nova_strlit_af63c44c8601c3c4);
-            _nv_matched_2033 = 1;
+            _nv_match_2035 = nova_make_NovaRes_nova_str_Nova_ParseJsonError_p_Ok(_nova_strlit_af63c44c8601c3c4);
+            _nv_matched_2036 = 1;
         }
     }
-    if (!_nv_matched_2033 && ((_nv_scr_2031.tag == NOVA_TAG_Option_Some))) {
-        nova_byte b = _nv_scr_2031.value;
+    if (!_nv_matched_2036 && ((_nv_scr_2034.tag == NOVA_TAG_Option_Some))) {
+        nova_byte b = _nv_scr_2034.value;
         if ((b == Nova_const_encoding_json_B_LOWER_U)) {
-            _nv_match_2032 = Nova_Lexer_method_read_unicode_escape(nova_self);
-            _nv_matched_2033 = 1;
+            _nv_match_2035 = Nova_Lexer_method_read_unicode_escape(nova_self);
+            _nv_matched_2036 = 1;
         }
     }
-    if (!_nv_matched_2033 && ((_nv_scr_2031.tag == NOVA_TAG_Option_Some))) {
-        NovaOpt_nova_char _nv_scr_2035 = Nova_Lexer_method_char_at(nova_self, nova_int_checked_sub((nova_self->pos), ((nova_int)1LL)));
-        NovaRes_nova_str_Nova_ParseJsonError_p* _nv_match_2036;
-        int _nv_matched_2037 = 0;
-        if (!_nv_matched_2037 && ((_nv_scr_2035.tag == NOVA_TAG_Option_Some))) {
-            nova_char c = _nv_scr_2035.value;
-            Nova_StringBuilder* _nv_interp_sb_2039 = Nova_StringBuilder_static_new(17);
-            Nova_StringBuilder_method_append(_nv_interp_sb_2039, nova_str_of((const uint8_t*)"\\", 1));
-            nova_fn_7runtime14string_builder17char_display_spec(_nv_interp_sb_2039, (c), ((nova_int)0LL), nova_make_Align_Left(), (nova_char)(32U));
-            nova_str _nv_interp_str_2040 = Nova_StringBuilder_consume_into_str(_nv_interp_sb_2039);
-            Nova_ParseJsonError* _nv_tmp_2038 = nova_make_ParseJsonError_InvalidEscape((nova_self->line), (nova_self->col), _nv_interp_str_2040);
-            _nv_match_2036 = nova_make_NovaRes_nova_str_Nova_ParseJsonError_p_Err(_nv_tmp_2038);
-            _nv_matched_2037 = 1;
+    if (!_nv_matched_2036 && ((_nv_scr_2034.tag == NOVA_TAG_Option_Some))) {
+        NovaOpt_nova_char _nv_scr_2038 = Nova_Lexer_method_char_at(nova_self, nova_int_checked_sub((nova_self->pos), ((nova_int)1LL)));
+        NovaRes_nova_str_Nova_ParseJsonError_p* _nv_match_2039;
+        int _nv_matched_2040 = 0;
+        if (!_nv_matched_2040 && ((_nv_scr_2038.tag == NOVA_TAG_Option_Some))) {
+            nova_char c = _nv_scr_2038.value;
+            Nova_StringBuilder* _nv_interp_sb_2042 = Nova_StringBuilder_static_new(17);
+            Nova_StringBuilder_method_append(_nv_interp_sb_2042, nova_str_of((const uint8_t*)"\\", 1));
+            nova_fn_7runtime14string_builder17char_display_spec(_nv_interp_sb_2042, (c), ((nova_int)0LL), nova_make_Align_Left(), (nova_char)(32U));
+            nova_str _nv_interp_str_2043 = Nova_StringBuilder_consume_into_str(_nv_interp_sb_2042);
+            Nova_ParseJsonError* _nv_tmp_2041 = nova_make_ParseJsonError_InvalidEscape((nova_self->line), (nova_self->col), _nv_interp_str_2043);
+            _nv_match_2039 = nova_make_NovaRes_nova_str_Nova_ParseJsonError_p_Err(_nv_tmp_2041);
+            _nv_matched_2040 = 1;
         }
-        if (!_nv_matched_2037 && ((_nv_scr_2035.tag == NOVA_TAG_Option_None))) {
-            Nova_ParseJsonError* _nv_tmp_2041 = nova_make_ParseJsonError_UnexpectedEof((nova_self->line), (nova_self->col));
-            _nv_match_2036 = nova_make_NovaRes_nova_str_Nova_ParseJsonError_p_Err(_nv_tmp_2041);
-            _nv_matched_2037 = 1;
+        if (!_nv_matched_2040 && ((_nv_scr_2038.tag == NOVA_TAG_Option_None))) {
+            Nova_ParseJsonError* _nv_tmp_2044 = nova_make_ParseJsonError_UnexpectedEof((nova_self->line), (nova_self->col));
+            _nv_match_2039 = nova_make_NovaRes_nova_str_Nova_ParseJsonError_p_Err(_nv_tmp_2044);
+            _nv_matched_2040 = 1;
         }
-        _nv_match_2032 = _nv_match_2036;
-        _nv_matched_2033 = 1;
+        _nv_match_2035 = _nv_match_2039;
+        _nv_matched_2036 = 1;
     }
-    NovaRes_nova_str_Nova_ParseJsonError_p* _nv_tmp_2042 = _nv_match_2032;
-    return _nv_tmp_2042;
+    NovaRes_nova_str_Nova_ParseJsonError_p* _nv_tmp_2045 = _nv_match_2035;
+    return _nv_tmp_2045;
 }
 
 static NovaRes_nova_str_Nova_ParseJsonError_p* Nova_Lexer_method_read_unicode_escape(Nova_Lexer* nova_self) {
     nova_preempt_check();
     nova_str _at_input = (nova_self->input);
     nova_int hi_start = (nova_self->pos);
-    NovaRes_nova_int_Nova_ParseJsonError_p* _nv_tmp_2043 = Nova_Lexer_method_read_hex_quad(nova_self);
-    if (_nv_tmp_2043->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 730); return nova_make_NovaRes_nova_str_Nova_ParseJsonError_p_Err(_nv_tmp_2043->payload.Err._0); }
-    nova_int code = (_nv_tmp_2043->payload.Ok._0);
-    NovaRes_nova_str_Nova_ParseJsonError_p* _nv_if_2044;
+    NovaRes_nova_int_Nova_ParseJsonError_p* _nv_tmp_2046 = Nova_Lexer_method_read_hex_quad(nova_self);
+    if (_nv_tmp_2046->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 730); return nova_make_NovaRes_nova_str_Nova_ParseJsonError_p_Err(_nv_tmp_2046->payload.Err._0); }
+    nova_int code = (_nv_tmp_2046->payload.Ok._0);
+    NovaRes_nova_str_Nova_ParseJsonError_p* _nv_if_2047;
     if (nova_fn_8encoding5utf1617is_high_surrogate(code)) {
         NovaOpt_nova_byte next = Nova_Lexer_method_advance(nova_self);
         NovaOpt_nova_byte next2 = Nova_Lexer_method_advance(nova_self);
-        nova_unit _nv_if_2045;
+        nova_unit _nv_if_2048;
         if (((!nova_opt_eq_nova_byte(next, ((NovaOpt_nova_byte){.tag = NOVA_TAG_Option_Some, .value = (Nova_const_encoding_json_B_BACKSLASH)}))) || (!nova_opt_eq_nova_byte(next2, ((NovaOpt_nova_byte){.tag = NOVA_TAG_Option_Some, .value = (Nova_const_encoding_json_B_LOWER_U)}))))) {
-            nova_str _nv_tmp_2047 = _at_input;
-            NovaValue_Range _nv_tmp_2048;
-            _nv_tmp_2048.start = hi_start;
-            _nv_tmp_2048.end = nova_int_checked_add(hi_start, ((nova_int)4LL));
-            Nova_ParseJsonError* _nv_tmp_2046 = nova_make_ParseJsonError_InvalidUnicode((nova_self->line), (nova_self->col), Nova_str_method_index(_nv_tmp_2047, _nv_tmp_2048));
-            return nova_make_NovaRes_nova_str_Nova_ParseJsonError_p_Err(_nv_tmp_2046);
+            nova_str _nv_tmp_2050 = _at_input;
+            NovaValue_Range _nv_tmp_2051;
+            _nv_tmp_2051.start = hi_start;
+            _nv_tmp_2051.end = nova_int_checked_add(hi_start, ((nova_int)4LL));
+            Nova_ParseJsonError* _nv_tmp_2049 = nova_make_ParseJsonError_InvalidUnicode((nova_self->line), (nova_self->col), Nova_str_method_index(_nv_tmp_2050, _nv_tmp_2051));
+            return nova_make_NovaRes_nova_str_Nova_ParseJsonError_p_Err(_nv_tmp_2049);
         }
-        (void)(_nv_if_2045);
+        (void)(_nv_if_2048);
         nova_int lo_start = (nova_self->pos);
-        NovaRes_nova_int_Nova_ParseJsonError_p* _nv_tmp_2049 = Nova_Lexer_method_read_hex_quad(nova_self);
-        if (_nv_tmp_2049->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 740); return nova_make_NovaRes_nova_str_Nova_ParseJsonError_p_Err(_nv_tmp_2049->payload.Err._0); }
-        nova_int low = (_nv_tmp_2049->payload.Ok._0);
-        nova_unit _nv_if_2050;
+        NovaRes_nova_int_Nova_ParseJsonError_p* _nv_tmp_2052 = Nova_Lexer_method_read_hex_quad(nova_self);
+        if (_nv_tmp_2052->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 740); return nova_make_NovaRes_nova_str_Nova_ParseJsonError_p_Err(_nv_tmp_2052->payload.Err._0); }
+        nova_int low = (_nv_tmp_2052->payload.Ok._0);
+        nova_unit _nv_if_2053;
         if ((!nova_fn_8encoding5utf1616is_low_surrogate(low))) {
-            nova_str _nv_tmp_2052 = _at_input;
-            NovaValue_Range _nv_tmp_2053;
-            _nv_tmp_2053.start = lo_start;
-            _nv_tmp_2053.end = nova_int_checked_add(lo_start, ((nova_int)4LL));
-            Nova_ParseJsonError* _nv_tmp_2051 = nova_make_ParseJsonError_InvalidUnicode((nova_self->line), (nova_self->col), Nova_str_method_index(_nv_tmp_2052, _nv_tmp_2053));
-            return nova_make_NovaRes_nova_str_Nova_ParseJsonError_p_Err(_nv_tmp_2051);
+            nova_str _nv_tmp_2055 = _at_input;
+            NovaValue_Range _nv_tmp_2056;
+            _nv_tmp_2056.start = lo_start;
+            _nv_tmp_2056.end = nova_int_checked_add(lo_start, ((nova_int)4LL));
+            Nova_ParseJsonError* _nv_tmp_2054 = nova_make_ParseJsonError_InvalidUnicode((nova_self->line), (nova_self->col), Nova_str_method_index(_nv_tmp_2055, _nv_tmp_2056));
+            return nova_make_NovaRes_nova_str_Nova_ParseJsonError_p_Err(_nv_tmp_2054);
         }
-        (void)(_nv_if_2050);
-        NovaRes_nova_char_Nova_CharError_p* _nv_scr_2054 = Nova_int_method_to_char(nova_fn_8encoding5utf1621decode_surrogate_pair(code, low));
-        NovaRes_nova_str_Nova_ParseJsonError_p* _nv_match_2055;
-        int _nv_matched_2056 = 0;
-        if (!_nv_matched_2056 && ((_nv_scr_2054->tag == NOVA_TAG_Result_Ok))) {
-            nova_char c = _nv_scr_2054->payload.Ok._0;
-            _nv_match_2055 = nova_make_NovaRes_nova_str_Nova_ParseJsonError_p_Ok(Nova_nova_char_method_to_str(c));
-            _nv_matched_2056 = 1;
+        (void)(_nv_if_2053);
+        NovaRes_nova_char_Nova_CharError_p* _nv_scr_2057 = Nova_int_method_to_char(nova_fn_8encoding5utf1621decode_surrogate_pair(code, low));
+        NovaRes_nova_str_Nova_ParseJsonError_p* _nv_match_2058;
+        int _nv_matched_2059 = 0;
+        if (!_nv_matched_2059 && ((_nv_scr_2057->tag == NOVA_TAG_Result_Ok))) {
+            nova_char c = _nv_scr_2057->payload.Ok._0;
+            _nv_match_2058 = nova_make_NovaRes_nova_str_Nova_ParseJsonError_p_Ok(Nova_nova_char_method_to_str(c));
+            _nv_matched_2059 = 1;
         }
-        if (!_nv_matched_2056 && ((_nv_scr_2054->tag == NOVA_TAG_Result_Err))) {
-            nova_str _nv_tmp_2058 = _at_input;
-            NovaValue_Range _nv_tmp_2059;
-            _nv_tmp_2059.start = hi_start;
-            _nv_tmp_2059.end = nova_int_checked_add(hi_start, ((nova_int)4LL));
-            Nova_ParseJsonError* _nv_tmp_2057 = nova_make_ParseJsonError_InvalidUnicode((nova_self->line), (nova_self->col), Nova_str_method_index(_nv_tmp_2058, _nv_tmp_2059));
-            _nv_match_2055 = nova_make_NovaRes_nova_str_Nova_ParseJsonError_p_Err(_nv_tmp_2057);
-            _nv_matched_2056 = 1;
+        if (!_nv_matched_2059 && ((_nv_scr_2057->tag == NOVA_TAG_Result_Err))) {
+            nova_str _nv_tmp_2061 = _at_input;
+            NovaValue_Range _nv_tmp_2062;
+            _nv_tmp_2062.start = hi_start;
+            _nv_tmp_2062.end = nova_int_checked_add(hi_start, ((nova_int)4LL));
+            Nova_ParseJsonError* _nv_tmp_2060 = nova_make_ParseJsonError_InvalidUnicode((nova_self->line), (nova_self->col), Nova_str_method_index(_nv_tmp_2061, _nv_tmp_2062));
+            _nv_match_2058 = nova_make_NovaRes_nova_str_Nova_ParseJsonError_p_Err(_nv_tmp_2060);
+            _nv_matched_2059 = 1;
         }
-        _nv_if_2044 = _nv_match_2055;
+        _nv_if_2047 = _nv_match_2058;
     } else {
-        NovaRes_nova_str_Nova_ParseJsonError_p* _nv_if_2060;
+        NovaRes_nova_str_Nova_ParseJsonError_p* _nv_if_2063;
         if (nova_fn_8encoding5utf1616is_low_surrogate(code)) {
-            nova_str _nv_tmp_2062 = _at_input;
-            NovaValue_Range _nv_tmp_2063;
-            _nv_tmp_2063.start = hi_start;
-            _nv_tmp_2063.end = nova_int_checked_add(hi_start, ((nova_int)4LL));
-            Nova_ParseJsonError* _nv_tmp_2061 = nova_make_ParseJsonError_InvalidUnicode((nova_self->line), (nova_self->col), Nova_str_method_index(_nv_tmp_2062, _nv_tmp_2063));
-            _nv_if_2060 = nova_make_NovaRes_nova_str_Nova_ParseJsonError_p_Err(_nv_tmp_2061);
+            nova_str _nv_tmp_2065 = _at_input;
+            NovaValue_Range _nv_tmp_2066;
+            _nv_tmp_2066.start = hi_start;
+            _nv_tmp_2066.end = nova_int_checked_add(hi_start, ((nova_int)4LL));
+            Nova_ParseJsonError* _nv_tmp_2064 = nova_make_ParseJsonError_InvalidUnicode((nova_self->line), (nova_self->col), Nova_str_method_index(_nv_tmp_2065, _nv_tmp_2066));
+            _nv_if_2063 = nova_make_NovaRes_nova_str_Nova_ParseJsonError_p_Err(_nv_tmp_2064);
         } else {
-            NovaRes_nova_char_Nova_CharError_p* _nv_scr_2064 = Nova_int_method_to_char(code);
-            NovaRes_nova_str_Nova_ParseJsonError_p* _nv_match_2065;
-            int _nv_matched_2066 = 0;
-            if (!_nv_matched_2066 && ((_nv_scr_2064->tag == NOVA_TAG_Result_Ok))) {
-                nova_char c = _nv_scr_2064->payload.Ok._0;
-                _nv_match_2065 = nova_make_NovaRes_nova_str_Nova_ParseJsonError_p_Ok(Nova_nova_char_method_to_str(c));
-                _nv_matched_2066 = 1;
+            NovaRes_nova_char_Nova_CharError_p* _nv_scr_2067 = Nova_int_method_to_char(code);
+            NovaRes_nova_str_Nova_ParseJsonError_p* _nv_match_2068;
+            int _nv_matched_2069 = 0;
+            if (!_nv_matched_2069 && ((_nv_scr_2067->tag == NOVA_TAG_Result_Ok))) {
+                nova_char c = _nv_scr_2067->payload.Ok._0;
+                _nv_match_2068 = nova_make_NovaRes_nova_str_Nova_ParseJsonError_p_Ok(Nova_nova_char_method_to_str(c));
+                _nv_matched_2069 = 1;
             }
-            if (!_nv_matched_2066 && ((_nv_scr_2064->tag == NOVA_TAG_Result_Err))) {
-                nova_str _nv_tmp_2068 = _at_input;
-                NovaValue_Range _nv_tmp_2069;
-                _nv_tmp_2069.start = hi_start;
-                _nv_tmp_2069.end = nova_int_checked_add(hi_start, ((nova_int)4LL));
-                Nova_ParseJsonError* _nv_tmp_2067 = nova_make_ParseJsonError_InvalidUnicode((nova_self->line), (nova_self->col), Nova_str_method_index(_nv_tmp_2068, _nv_tmp_2069));
-                _nv_match_2065 = nova_make_NovaRes_nova_str_Nova_ParseJsonError_p_Err(_nv_tmp_2067);
-                _nv_matched_2066 = 1;
+            if (!_nv_matched_2069 && ((_nv_scr_2067->tag == NOVA_TAG_Result_Err))) {
+                nova_str _nv_tmp_2071 = _at_input;
+                NovaValue_Range _nv_tmp_2072;
+                _nv_tmp_2072.start = hi_start;
+                _nv_tmp_2072.end = nova_int_checked_add(hi_start, ((nova_int)4LL));
+                Nova_ParseJsonError* _nv_tmp_2070 = nova_make_ParseJsonError_InvalidUnicode((nova_self->line), (nova_self->col), Nova_str_method_index(_nv_tmp_2071, _nv_tmp_2072));
+                _nv_match_2068 = nova_make_NovaRes_nova_str_Nova_ParseJsonError_p_Err(_nv_tmp_2070);
+                _nv_matched_2069 = 1;
             }
-            _nv_if_2060 = _nv_match_2065;
+            _nv_if_2063 = _nv_match_2068;
         }
-        _nv_if_2044 = _nv_if_2060;
+        _nv_if_2047 = _nv_if_2063;
     }
-    NovaRes_nova_str_Nova_ParseJsonError_p* _nv_tmp_2070 = _nv_if_2044;
-    return _nv_tmp_2070;
+    NovaRes_nova_str_Nova_ParseJsonError_p* _nv_tmp_2073 = _nv_if_2047;
+    return _nv_tmp_2073;
 }
 
 static NovaRes_nova_int_Nova_ParseJsonError_p* Nova_Lexer_method_read_hex_quad(Nova_Lexer* nova_self) {
     nova_preempt_check();
     nova_int start = (nova_self->pos);
     nova_int code = ((nova_int)0LL);
-    nova_unit _nv_tmp_2071;
+    nova_unit _nv_tmp_2074;
     for (nova_int i = ((nova_int)0LL); i < ((nova_int)4LL); i++) {
-        NovaOpt_nova_byte _nv_scr_2072 = Nova_Lexer_method_advance(nova_self);
-        nova_unit _nv_match_2073;
-        int _nv_matched_2074 = 0;
-        if (!_nv_matched_2074 && ((_nv_scr_2072.tag == NOVA_TAG_Option_None))) {
-            Nova_ParseJsonError* _nv_tmp_2075 = nova_make_ParseJsonError_UnexpectedEof((nova_self->line), (nova_self->col));
-            return nova_make_NovaRes_nova_int_Nova_ParseJsonError_p_Err(_nv_tmp_2075);
-            _nv_matched_2074 = 1;
+        NovaOpt_nova_byte _nv_scr_2075 = Nova_Lexer_method_advance(nova_self);
+        nova_unit _nv_match_2076;
+        int _nv_matched_2077 = 0;
+        if (!_nv_matched_2077 && ((_nv_scr_2075.tag == NOVA_TAG_Option_None))) {
+            Nova_ParseJsonError* _nv_tmp_2078 = nova_make_ParseJsonError_UnexpectedEof((nova_self->line), (nova_self->col));
+            return nova_make_NovaRes_nova_int_Nova_ParseJsonError_p_Err(_nv_tmp_2078);
+            _nv_matched_2077 = 1;
         }
-        if (!_nv_matched_2074 && ((_nv_scr_2072.tag == NOVA_TAG_Option_Some))) {
-            nova_byte b = _nv_scr_2072.value;
+        if (!_nv_matched_2077 && ((_nv_scr_2075.tag == NOVA_TAG_Option_Some))) {
+            nova_byte b = _nv_scr_2075.value;
             if (nova_fn_8encoding4json12is_hex_digit(b)) {
                 code = nova_int_checked_add(nova_int_checked_mul(code, ((nova_int)16LL)), nova_fn_8encoding4json13hex_digit_val(b));
-                _nv_matched_2074 = 1;
+                _nv_matched_2077 = 1;
             }
         }
-        if (!_nv_matched_2074 && ((_nv_scr_2072.tag == NOVA_TAG_Option_Some))) {
-            nova_str _nv_tmp_2077 = (nova_self->input);
-            NovaValue_Range _nv_tmp_2078;
-            _nv_tmp_2078.start = start;
-            _nv_tmp_2078.end = (nova_self->pos);
-            Nova_ParseJsonError* _nv_tmp_2076 = nova_make_ParseJsonError_InvalidUnicode((nova_self->line), (nova_self->col), Nova_str_method_index(_nv_tmp_2077, _nv_tmp_2078));
-            return nova_make_NovaRes_nova_int_Nova_ParseJsonError_p_Err(_nv_tmp_2076);
-            _nv_matched_2074 = 1;
+        if (!_nv_matched_2077 && ((_nv_scr_2075.tag == NOVA_TAG_Option_Some))) {
+            nova_str _nv_tmp_2080 = (nova_self->input);
+            NovaValue_Range _nv_tmp_2081;
+            _nv_tmp_2081.start = start;
+            _nv_tmp_2081.end = (nova_self->pos);
+            Nova_ParseJsonError* _nv_tmp_2079 = nova_make_ParseJsonError_InvalidUnicode((nova_self->line), (nova_self->col), Nova_str_method_index(_nv_tmp_2080, _nv_tmp_2081));
+            return nova_make_NovaRes_nova_int_Nova_ParseJsonError_p_Err(_nv_tmp_2079);
+            _nv_matched_2077 = 1;
         }
-        (void)(_nv_match_2073);
+        (void)(_nv_match_2076);
     }
-    _nv_tmp_2071 = NOVA_UNIT;
-    (void)(_nv_tmp_2071);
-    NovaRes_nova_int_Nova_ParseJsonError_p* _nv_tmp_2079 = nova_make_NovaRes_nova_int_Nova_ParseJsonError_p_Ok(code);
-    return _nv_tmp_2079;
+    _nv_tmp_2074 = NOVA_UNIT;
+    (void)(_nv_tmp_2074);
+    NovaRes_nova_int_Nova_ParseJsonError_p* _nv_tmp_2082 = nova_make_NovaRes_nova_int_Nova_ParseJsonError_p_Ok(code);
+    return _nv_tmp_2082;
 }
 
 static NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p* Nova_Lexer_method_read_number(Nova_Lexer* nova_self) {
     nova_preempt_check();
     nova_str _at_input = (nova_self->input);
-    Nova_Lexer* _nv_tmp_2080 = nova_self;
-    nova_int start = _nv_tmp_2080->pos;
-    nova_int start_line = _nv_tmp_2080->line;
-    nova_int start_col = _nv_tmp_2080->col;
-    nova_unit _nv_if_2081;
+    Nova_Lexer* _nv_tmp_2083 = nova_self;
+    nova_int start = _nv_tmp_2083->pos;
+    nova_int start_line = _nv_tmp_2083->line;
+    nova_int start_col = _nv_tmp_2083->col;
+    nova_unit _nv_if_2084;
     if ((nova_opt_eq_nova_byte(Nova_Lexer_method_peek(nova_self), ((NovaOpt_nova_byte){.tag = NOVA_TAG_Option_Some, .value = (Nova_const_encoding_json_B_MINUS)})))) {
-        _nv_if_2081 = NOVA_UNIT; (void)(Nova_Lexer_method_advance(nova_self));
+        _nv_if_2084 = NOVA_UNIT; (void)(Nova_Lexer_method_advance(nova_self));
     }
-    (void)(_nv_if_2081);
-    NovaOpt_nova_byte _nv_scr_2082 = Nova_Lexer_method_peek(nova_self);
-    nova_unit _nv_match_2083;
-    int _nv_matched_2084 = 0;
-    if (!_nv_matched_2084 && ((_nv_scr_2082.tag == NOVA_TAG_Option_Some))) {
-        nova_byte b = _nv_scr_2082.value;
+    (void)(_nv_if_2084);
+    NovaOpt_nova_byte _nv_scr_2085 = Nova_Lexer_method_peek(nova_self);
+    nova_unit _nv_match_2086;
+    int _nv_matched_2087 = 0;
+    if (!_nv_matched_2087 && ((_nv_scr_2085.tag == NOVA_TAG_Option_Some))) {
+        nova_byte b = _nv_scr_2085.value;
         if ((b == Nova_const_encoding_json_B_DIGIT_0)) {
-            _nv_match_2083 = ((void)(Nova_Lexer_method_advance(nova_self)), NOVA_UNIT);
-            _nv_matched_2084 = 1;
+            _nv_match_2086 = ((void)(Nova_Lexer_method_advance(nova_self)), NOVA_UNIT);
+            _nv_matched_2087 = 1;
         }
     }
-    if (!_nv_matched_2084 && ((_nv_scr_2082.tag == NOVA_TAG_Option_Some))) {
-        nova_byte b = _nv_scr_2082.value;
+    if (!_nv_matched_2087 && ((_nv_scr_2085.tag == NOVA_TAG_Option_Some))) {
+        nova_byte b = _nv_scr_2085.value;
         if (((b >= Nova_const_encoding_json_B_DIGIT_1) && (b <= Nova_const_encoding_json_B_DIGIT_9))) {
             (void)(Nova_Lexer_method_advance(nova_self));
-            nova_unit _nv_while_2085;
+            nova_unit _nv_while_2088;
             while (1) {
                 if (!(nova_fn_8encoding4json10digit_here(Nova_Lexer_method_peek(nova_self)))) break;
                 nova_preempt_check();
                 (void)(Nova_Lexer_method_advance(nova_self));
             }
-            _nv_while_2085 = NOVA_UNIT;
-            _nv_match_2083 = _nv_while_2085;
-            _nv_matched_2084 = 1;
+            _nv_while_2088 = NOVA_UNIT;
+            _nv_match_2086 = _nv_while_2088;
+            _nv_matched_2087 = 1;
         }
     }
-    if (!_nv_matched_2084 && (true)) {
-        nova_str _nv_tmp_2087 = _at_input;
-        NovaValue_Range _nv_tmp_2088;
-        _nv_tmp_2088.start = start;
-        _nv_tmp_2088.end = (nova_self->pos);
-        Nova_ParseJsonError* _nv_tmp_2086 = nova_make_ParseJsonError_InvalidNumber(start_line, start_col, Nova_str_method_index(_nv_tmp_2087, _nv_tmp_2088));
-        return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2086);
-        _nv_matched_2084 = 1;
+    if (!_nv_matched_2087 && (true)) {
+        nova_str _nv_tmp_2090 = _at_input;
+        NovaValue_Range _nv_tmp_2091;
+        _nv_tmp_2091.start = start;
+        _nv_tmp_2091.end = (nova_self->pos);
+        Nova_ParseJsonError* _nv_tmp_2089 = nova_make_ParseJsonError_InvalidNumber(start_line, start_col, Nova_str_method_index(_nv_tmp_2090, _nv_tmp_2091));
+        return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2089);
+        _nv_matched_2087 = 1;
     }
-    (void)(_nv_match_2083);
+    (void)(_nv_match_2086);
     nova_bool integral = true;
-    nova_unit _nv_if_2089;
+    nova_unit _nv_if_2092;
     if ((nova_opt_eq_nova_byte(Nova_Lexer_method_peek(nova_self), ((NovaOpt_nova_byte){.tag = NOVA_TAG_Option_Some, .value = (Nova_const_encoding_json_B_DOT)})))) {
         integral = false;
         (void)(Nova_Lexer_method_advance(nova_self));
-        nova_unit _nv_if_2090;
+        nova_unit _nv_if_2093;
         if ((!nova_fn_8encoding4json10digit_here(Nova_Lexer_method_peek(nova_self)))) {
-            nova_str _nv_tmp_2092 = _at_input;
-            NovaValue_Range _nv_tmp_2093;
-            _nv_tmp_2093.start = start;
-            _nv_tmp_2093.end = (nova_self->pos);
-            Nova_ParseJsonError* _nv_tmp_2091 = nova_make_ParseJsonError_InvalidNumber(start_line, start_col, Nova_str_method_index(_nv_tmp_2092, _nv_tmp_2093));
-            return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2091);
+            nova_str _nv_tmp_2095 = _at_input;
+            NovaValue_Range _nv_tmp_2096;
+            _nv_tmp_2096.start = start;
+            _nv_tmp_2096.end = (nova_self->pos);
+            Nova_ParseJsonError* _nv_tmp_2094 = nova_make_ParseJsonError_InvalidNumber(start_line, start_col, Nova_str_method_index(_nv_tmp_2095, _nv_tmp_2096));
+            return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2094);
         }
-        (void)(_nv_if_2090);
-        nova_unit _nv_while_2094;
+        (void)(_nv_if_2093);
+        nova_unit _nv_while_2097;
         while (1) {
             if (!(nova_fn_8encoding4json10digit_here(Nova_Lexer_method_peek(nova_self)))) break;
             nova_preempt_check();
             (void)(Nova_Lexer_method_advance(nova_self));
         }
-        _nv_while_2094 = NOVA_UNIT;
-        _nv_if_2089 = NOVA_UNIT; (void)(_nv_while_2094);
+        _nv_while_2097 = NOVA_UNIT;
+        _nv_if_2092 = NOVA_UNIT; (void)(_nv_while_2097);
     }
-    (void)(_nv_if_2089);
-    NovaOpt_nova_byte _nv_scr_2095 = Nova_Lexer_method_peek(nova_self);
-    nova_unit _nv_match_2096;
-    int _nv_matched_2097 = 0;
-    if (!_nv_matched_2097 && ((_nv_scr_2095.tag == NOVA_TAG_Option_Some))) {
-        nova_byte b = _nv_scr_2095.value;
+    (void)(_nv_if_2092);
+    NovaOpt_nova_byte _nv_scr_2098 = Nova_Lexer_method_peek(nova_self);
+    nova_unit _nv_match_2099;
+    int _nv_matched_2100 = 0;
+    if (!_nv_matched_2100 && ((_nv_scr_2098.tag == NOVA_TAG_Option_Some))) {
+        nova_byte b = _nv_scr_2098.value;
         if (((b == Nova_const_encoding_json_B_LOWER_E) || (b == Nova_const_encoding_json_B_UPPER_E))) {
             integral = false;
             (void)(Nova_Lexer_method_advance(nova_self));
-            NovaOpt_nova_byte _nv_scr_2098 = Nova_Lexer_method_peek(nova_self);
-            nova_unit _nv_match_2099;
-            int _nv_matched_2100 = 0;
-            if (!_nv_matched_2100 && ((_nv_scr_2098.tag == NOVA_TAG_Option_Some))) {
-                nova_byte b2 = _nv_scr_2098.value;
+            NovaOpt_nova_byte _nv_scr_2101 = Nova_Lexer_method_peek(nova_self);
+            nova_unit _nv_match_2102;
+            int _nv_matched_2103 = 0;
+            if (!_nv_matched_2103 && ((_nv_scr_2101.tag == NOVA_TAG_Option_Some))) {
+                nova_byte b2 = _nv_scr_2101.value;
                 if (((b2 == Nova_const_encoding_json_B_PLUS) || (b2 == Nova_const_encoding_json_B_MINUS))) {
-                    _nv_match_2099 = ((void)(Nova_Lexer_method_advance(nova_self)), NOVA_UNIT);
-                    _nv_matched_2100 = 1;
+                    _nv_match_2102 = ((void)(Nova_Lexer_method_advance(nova_self)), NOVA_UNIT);
+                    _nv_matched_2103 = 1;
                 }
             }
-            if (!_nv_matched_2100 && (true)) {
-                _nv_match_2099 = NOVA_UNIT;
-                _nv_matched_2100 = 1;
+            if (!_nv_matched_2103 && (true)) {
+                _nv_match_2102 = NOVA_UNIT;
+                _nv_matched_2103 = 1;
             }
-            (void)(_nv_match_2099);
-            nova_unit _nv_if_2101;
+            (void)(_nv_match_2102);
+            nova_unit _nv_if_2104;
             if ((!nova_fn_8encoding4json10digit_here(Nova_Lexer_method_peek(nova_self)))) {
-                nova_str _nv_tmp_2103 = _at_input;
-                NovaValue_Range _nv_tmp_2104;
-                _nv_tmp_2104.start = start;
-                _nv_tmp_2104.end = (nova_self->pos);
-                Nova_ParseJsonError* _nv_tmp_2102 = nova_make_ParseJsonError_InvalidNumber(start_line, start_col, Nova_str_method_index(_nv_tmp_2103, _nv_tmp_2104));
-                return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2102);
+                nova_str _nv_tmp_2106 = _at_input;
+                NovaValue_Range _nv_tmp_2107;
+                _nv_tmp_2107.start = start;
+                _nv_tmp_2107.end = (nova_self->pos);
+                Nova_ParseJsonError* _nv_tmp_2105 = nova_make_ParseJsonError_InvalidNumber(start_line, start_col, Nova_str_method_index(_nv_tmp_2106, _nv_tmp_2107));
+                return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2105);
             }
-            (void)(_nv_if_2101);
-            nova_unit _nv_while_2105;
+            (void)(_nv_if_2104);
+            nova_unit _nv_while_2108;
             while (1) {
                 if (!(nova_fn_8encoding4json10digit_here(Nova_Lexer_method_peek(nova_self)))) break;
                 nova_preempt_check();
                 (void)(Nova_Lexer_method_advance(nova_self));
             }
-            _nv_while_2105 = NOVA_UNIT;
-            _nv_match_2096 = _nv_while_2105;
-            _nv_matched_2097 = 1;
+            _nv_while_2108 = NOVA_UNIT;
+            _nv_match_2099 = _nv_while_2108;
+            _nv_matched_2100 = 1;
         }
     }
-    if (!_nv_matched_2097 && (true)) {
-        _nv_match_2096 = NOVA_UNIT;
-        _nv_matched_2097 = 1;
+    if (!_nv_matched_2100 && (true)) {
+        _nv_match_2099 = NOVA_UNIT;
+        _nv_matched_2100 = 1;
     }
-    (void)(_nv_match_2096);
-    nova_str _nv_tmp_2106 = _at_input;
-    NovaValue_Range _nv_tmp_2107;
-    _nv_tmp_2107.start = start;
-    _nv_tmp_2107.end = (nova_self->pos);
-    nova_str text = Nova_str_method_index(_nv_tmp_2106, _nv_tmp_2107);
-    nova_unit _nv_if_2108;
+    (void)(_nv_match_2099);
+    nova_str _nv_tmp_2109 = _at_input;
+    NovaValue_Range _nv_tmp_2110;
+    _nv_tmp_2110.start = start;
+    _nv_tmp_2110.end = (nova_self->pos);
+    nova_str text = Nova_str_method_index(_nv_tmp_2109, _nv_tmp_2110);
+    nova_unit _nv_if_2111;
     if (integral) {
-        NovaRes_nova_int_Nova_ParseIntError_p* _nv_tmp_2109;
+        NovaRes_nova_int_Nova_ParseIntError_p* _nv_tmp_2112;
         {
             nova_int radix = ((nova_int)10LL);
-            _nv_tmp_2109 = (NovaRes_nova_int_Nova_ParseIntError_p*)(Nova_str_method_to_int(text, radix));
+            _nv_tmp_2112 = (NovaRes_nova_int_Nova_ParseIntError_p*)(Nova_str_method_to_int(text, radix));
         }
-        NovaRes_nova_int_Nova_ParseIntError_p* _nv_scr_2110 = _nv_tmp_2109;
-        nova_unit _nv_if_let_2111;
-        if ((_nv_scr_2110->tag == NOVA_TAG_Result_Ok)) {
-            nova_int n = _nv_scr_2110->payload.Ok._0;
-            return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Ok(nova_make_JsonValue_Int(n));
-        }
-        (void)(_nv_if_let_2111);
-        NovaRes_uint64_t_Nova_ParseIntError_p* _nv_tmp_2112;
-        {
-            nova_int radix = ((nova_int)10LL);
-            _nv_tmp_2112 = (NovaRes_uint64_t_Nova_ParseIntError_p*)(Nova_str_method_to_u64(text, radix));
-        }
-        NovaRes_uint64_t_Nova_ParseIntError_p* _nv_scr_2113 = _nv_tmp_2112;
+        NovaRes_nova_int_Nova_ParseIntError_p* _nv_scr_2113 = _nv_tmp_2112;
         nova_unit _nv_if_let_2114;
         if ((_nv_scr_2113->tag == NOVA_TAG_Result_Ok)) {
-            uint64_t n = _nv_scr_2113->payload.Ok._0;
+            nova_int n = _nv_scr_2113->payload.Ok._0;
+            return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Ok(nova_make_JsonValue_Int(n));
+        }
+        (void)(_nv_if_let_2114);
+        NovaRes_uint64_t_Nova_ParseIntError_p* _nv_tmp_2115;
+        {
+            nova_int radix = ((nova_int)10LL);
+            _nv_tmp_2115 = (NovaRes_uint64_t_Nova_ParseIntError_p*)(Nova_str_method_to_u64(text, radix));
+        }
+        NovaRes_uint64_t_Nova_ParseIntError_p* _nv_scr_2116 = _nv_tmp_2115;
+        nova_unit _nv_if_let_2117;
+        if ((_nv_scr_2116->tag == NOVA_TAG_Result_Ok)) {
+            uint64_t n = _nv_scr_2116->payload.Ok._0;
             return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Ok(nova_make_JsonValue_U64(n));
         }
-        _nv_if_2108 = NOVA_UNIT; (void)(_nv_if_let_2114);
+        _nv_if_2111 = NOVA_UNIT; (void)(_nv_if_let_2117);
     }
-    (void)(_nv_if_2108);
-    NovaRes_nova_f64_Nova_ParseFloatError_p* _nv_scr_2115 = Nova_str_method_to_f64(text);
-    NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p* _nv_match_2116;
-    int _nv_matched_2117 = 0;
-    if (!_nv_matched_2117 && ((_nv_scr_2115->tag == NOVA_TAG_Result_Ok))) {
-        nova_f64 n = _nv_scr_2115->payload.Ok._0;
-        _nv_match_2116 = nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Ok(nova_make_JsonValue_F64(n));
-        _nv_matched_2117 = 1;
+    (void)(_nv_if_2111);
+    NovaRes_nova_f64_Nova_ParseFloatError_p* _nv_scr_2118 = Nova_str_method_to_f64(text);
+    NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p* _nv_match_2119;
+    int _nv_matched_2120 = 0;
+    if (!_nv_matched_2120 && ((_nv_scr_2118->tag == NOVA_TAG_Result_Ok))) {
+        nova_f64 n = _nv_scr_2118->payload.Ok._0;
+        _nv_match_2119 = nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Ok(nova_make_JsonValue_F64(n));
+        _nv_matched_2120 = 1;
     }
-    if (!_nv_matched_2117 && ((_nv_scr_2115->tag == NOVA_TAG_Result_Err))) {
-        Nova_ParseJsonError* _nv_tmp_2118 = nova_make_ParseJsonError_InvalidNumber(start_line, start_col, text);
-        _nv_match_2116 = nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2118);
-        _nv_matched_2117 = 1;
+    if (!_nv_matched_2120 && ((_nv_scr_2118->tag == NOVA_TAG_Result_Err))) {
+        Nova_ParseJsonError* _nv_tmp_2121 = nova_make_ParseJsonError_InvalidNumber(start_line, start_col, text);
+        _nv_match_2119 = nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2121);
+        _nv_matched_2120 = 1;
     }
-    NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p* _nv_tmp_2119 = _nv_match_2116;
-    return _nv_tmp_2119;
+    NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p* _nv_tmp_2122 = _nv_match_2119;
+    return _nv_tmp_2122;
 }
 
 static nova_bool nova_fn_8encoding4json10digit_here(NovaOpt_nova_byte b) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    NovaOpt_nova_byte _nv_scr_2120 = b;
-    nova_bool _nv_match_2121;
-    int _nv_matched_2122 = 0;
-    if (!_nv_matched_2122 && ((_nv_scr_2120.tag == NOVA_TAG_Option_Some))) {
-        nova_byte x = _nv_scr_2120.value;
-        _nv_match_2121 = nova_fn_8encoding4json8is_digit(x);
-        _nv_matched_2122 = 1;
+    NovaOpt_nova_byte _nv_scr_2123 = b;
+    nova_bool _nv_match_2124;
+    int _nv_matched_2125 = 0;
+    if (!_nv_matched_2125 && ((_nv_scr_2123.tag == NOVA_TAG_Option_Some))) {
+        nova_byte x = _nv_scr_2123.value;
+        _nv_match_2124 = nova_fn_8encoding4json8is_digit(x);
+        _nv_matched_2125 = 1;
     }
-    if (!_nv_matched_2122 && ((_nv_scr_2120.tag == NOVA_TAG_Option_None))) {
-        _nv_match_2121 = false;
-        _nv_matched_2122 = 1;
+    if (!_nv_matched_2125 && ((_nv_scr_2123.tag == NOVA_TAG_Option_None))) {
+        _nv_match_2124 = false;
+        _nv_matched_2125 = 1;
     }
-    return _nv_match_2121;
+    return _nv_match_2124;
 }
 
 static NovaRes_Nova_Parser_p_Nova_ParseJsonError_p* Nova_Parser_static_new(nova_str input) {
     nova_preempt_check();
     Nova_Lexer* lex = Nova_Lexer_static_new(input);
-    NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* _nv_tmp_2123 = Nova_Lexer_method_next_token(lex);
-    if (_nv_tmp_2123->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 865); return nova_make_NovaRes_Nova_Parser_p_Nova_ParseJsonError_p_Err(_nv_tmp_2123->payload.Err._0); }
-    Nova_TokenWithPos* cur = (_nv_tmp_2123->payload.Ok._0);
-    Nova_Parser* _nv_tmp_2124 = (Nova_Parser*)nova_alloc(sizeof(Nova_Parser));
-    _nv_tmp_2124->lex = lex;
-    _nv_tmp_2124->cur = cur;
-    NovaRes_Nova_Parser_p_Nova_ParseJsonError_p* _nv_tmp_2125 = nova_make_NovaRes_Nova_Parser_p_Nova_ParseJsonError_p_Ok(_nv_tmp_2124);
-    return _nv_tmp_2125;
+    NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* _nv_tmp_2126 = Nova_Lexer_method_next_token(lex);
+    if (_nv_tmp_2126->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 865); return nova_make_NovaRes_Nova_Parser_p_Nova_ParseJsonError_p_Err(_nv_tmp_2126->payload.Err._0); }
+    Nova_TokenWithPos* cur = (_nv_tmp_2126->payload.Ok._0);
+    Nova_Parser* _nv_tmp_2127 = (Nova_Parser*)nova_alloc(sizeof(Nova_Parser));
+    _nv_tmp_2127->lex = lex;
+    _nv_tmp_2127->cur = cur;
+    NovaRes_Nova_Parser_p_Nova_ParseJsonError_p* _nv_tmp_2128 = nova_make_NovaRes_Nova_Parser_p_Nova_ParseJsonError_p_Ok(_nv_tmp_2127);
+    return _nv_tmp_2128;
 }
 
 static NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* Nova_Parser_method_advance(Nova_Parser* nova_self) {
     nova_preempt_check();
     Nova_TokenWithPos* prev = (nova_self->cur);
-    NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* _nv_tmp_2126 = Nova_Lexer_method_next_token((nova_self->lex));
-    if (_nv_tmp_2126->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 871); return nova_make_NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p_Err(_nv_tmp_2126->payload.Err._0); }
-    (nova_self->cur) = (_nv_tmp_2126->payload.Ok._0);
-    NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* _nv_tmp_2127 = nova_make_NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p_Ok(prev);
-    return _nv_tmp_2127;
+    NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* _nv_tmp_2129 = Nova_Lexer_method_next_token((nova_self->lex));
+    if (_nv_tmp_2129->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 871); return nova_make_NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p_Err(_nv_tmp_2129->payload.Err._0); }
+    (nova_self->cur) = (_nv_tmp_2129->payload.Ok._0);
+    NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* _nv_tmp_2130 = nova_make_NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p_Ok(prev);
+    return _nv_tmp_2130;
 }
 
 static NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p* Nova_Parser_method_parse_value(Nova_Parser* nova_self) {
     nova_preempt_check();
     Nova_TokenWithPos* tp = (nova_self->cur);
-    Nova_Token* _nv_scr_2128 = (tp->tok);
-    NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p* _nv_match_2129;
-    int _nv_matched_2130 = 0;
-    if (!_nv_matched_2130 && ((_nv_scr_2128->tag == NOVA_TAG_Token_NullTok))) {
-        NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* _nv_tmp_2131 = Nova_Parser_method_advance(nova_self);
-        if (_nv_tmp_2131->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 878); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2131->payload.Err._0); }
-        (void)((_nv_tmp_2131->payload.Ok._0));
-        _nv_match_2129 = nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Ok(nova_make_JsonValue_Null());
-        _nv_matched_2130 = 1;
-    }
-    if (!_nv_matched_2130 && ((_nv_scr_2128->tag == NOVA_TAG_Token_TrueTok))) {
-        NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* _nv_tmp_2132 = Nova_Parser_method_advance(nova_self);
-        if (_nv_tmp_2132->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 879); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2132->payload.Err._0); }
-        (void)((_nv_tmp_2132->payload.Ok._0));
-        _nv_match_2129 = nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Ok(nova_make_JsonValue_Bool(true));
-        _nv_matched_2130 = 1;
-    }
-    if (!_nv_matched_2130 && ((_nv_scr_2128->tag == NOVA_TAG_Token_FalseTok))) {
-        NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* _nv_tmp_2133 = Nova_Parser_method_advance(nova_self);
-        if (_nv_tmp_2133->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 880); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2133->payload.Err._0); }
-        (void)((_nv_tmp_2133->payload.Ok._0));
-        _nv_match_2129 = nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Ok(nova_make_JsonValue_Bool(false));
-        _nv_matched_2130 = 1;
-    }
-    if (!_nv_matched_2130 && ((_nv_scr_2128->tag == NOVA_TAG_Token_NumTok))) {
-        Nova_JsonValue* n = _nv_scr_2128->payload.NumTok._0;
+    Nova_Token* _nv_scr_2131 = (tp->tok);
+    NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p* _nv_match_2132;
+    int _nv_matched_2133 = 0;
+    if (!_nv_matched_2133 && ((_nv_scr_2131->tag == NOVA_TAG_Token_NullTok))) {
         NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* _nv_tmp_2134 = Nova_Parser_method_advance(nova_self);
-        if (_nv_tmp_2134->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 881); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2134->payload.Err._0); }
+        if (_nv_tmp_2134->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 878); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2134->payload.Err._0); }
         (void)((_nv_tmp_2134->payload.Ok._0));
-        _nv_match_2129 = nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Ok(n);
-        _nv_matched_2130 = 1;
+        _nv_match_2132 = nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Ok(nova_make_JsonValue_Null());
+        _nv_matched_2133 = 1;
     }
-    if (!_nv_matched_2130 && ((_nv_scr_2128->tag == NOVA_TAG_Token_StrTok))) {
-        nova_str s = _nv_scr_2128->payload.StrTok._0;
+    if (!_nv_matched_2133 && ((_nv_scr_2131->tag == NOVA_TAG_Token_TrueTok))) {
         NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* _nv_tmp_2135 = Nova_Parser_method_advance(nova_self);
-        if (_nv_tmp_2135->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 882); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2135->payload.Err._0); }
+        if (_nv_tmp_2135->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 879); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2135->payload.Err._0); }
         (void)((_nv_tmp_2135->payload.Ok._0));
-        _nv_match_2129 = nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Ok(nova_make_JsonValue_Str(s));
-        _nv_matched_2130 = 1;
+        _nv_match_2132 = nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Ok(nova_make_JsonValue_Bool(true));
+        _nv_matched_2133 = 1;
     }
-    if (!_nv_matched_2130 && ((_nv_scr_2128->tag == NOVA_TAG_Token_LBracket))) {
-        _nv_match_2129 = Nova_Parser_method_parse_array(nova_self);
-        _nv_matched_2130 = 1;
+    if (!_nv_matched_2133 && ((_nv_scr_2131->tag == NOVA_TAG_Token_FalseTok))) {
+        NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* _nv_tmp_2136 = Nova_Parser_method_advance(nova_self);
+        if (_nv_tmp_2136->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 880); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2136->payload.Err._0); }
+        (void)((_nv_tmp_2136->payload.Ok._0));
+        _nv_match_2132 = nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Ok(nova_make_JsonValue_Bool(false));
+        _nv_matched_2133 = 1;
     }
-    if (!_nv_matched_2130 && ((_nv_scr_2128->tag == NOVA_TAG_Token_LBrace))) {
-        _nv_match_2129 = Nova_Parser_method_parse_object(nova_self);
-        _nv_matched_2130 = 1;
+    if (!_nv_matched_2133 && ((_nv_scr_2131->tag == NOVA_TAG_Token_NumTok))) {
+        Nova_JsonValue* n = _nv_scr_2131->payload.NumTok._0;
+        NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* _nv_tmp_2137 = Nova_Parser_method_advance(nova_self);
+        if (_nv_tmp_2137->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 881); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2137->payload.Err._0); }
+        (void)((_nv_tmp_2137->payload.Ok._0));
+        _nv_match_2132 = nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Ok(n);
+        _nv_matched_2133 = 1;
     }
-    if (!_nv_matched_2130 && ((_nv_scr_2128->tag == NOVA_TAG_Token_EofTok))) {
-        Nova_ParseJsonError* _nv_tmp_2136 = nova_make_ParseJsonError_UnexpectedEof((tp->line), (tp->col));
-        _nv_match_2129 = nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2136);
-        _nv_matched_2130 = 1;
+    if (!_nv_matched_2133 && ((_nv_scr_2131->tag == NOVA_TAG_Token_StrTok))) {
+        nova_str s = _nv_scr_2131->payload.StrTok._0;
+        NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* _nv_tmp_2138 = Nova_Parser_method_advance(nova_self);
+        if (_nv_tmp_2138->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 882); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2138->payload.Err._0); }
+        (void)((_nv_tmp_2138->payload.Ok._0));
+        _nv_match_2132 = nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Ok(nova_make_JsonValue_Str(s));
+        _nv_matched_2133 = 1;
     }
-    if (!_nv_matched_2130 && (true)) {
-        Nova_ParseJsonError* _nv_tmp_2137 = nova_make_ParseJsonError_UnexpectedChar((tp->line), (tp->col), nova_fn_8encoding4json14tok_first_char((tp->tok)));
-        _nv_match_2129 = nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2137);
-        _nv_matched_2130 = 1;
+    if (!_nv_matched_2133 && ((_nv_scr_2131->tag == NOVA_TAG_Token_LBracket))) {
+        _nv_match_2132 = Nova_Parser_method_parse_array(nova_self);
+        _nv_matched_2133 = 1;
     }
-    NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p* _nv_tmp_2138 = _nv_match_2129;
-    return _nv_tmp_2138;
+    if (!_nv_matched_2133 && ((_nv_scr_2131->tag == NOVA_TAG_Token_LBrace))) {
+        _nv_match_2132 = Nova_Parser_method_parse_object(nova_self);
+        _nv_matched_2133 = 1;
+    }
+    if (!_nv_matched_2133 && ((_nv_scr_2131->tag == NOVA_TAG_Token_EofTok))) {
+        Nova_ParseJsonError* _nv_tmp_2139 = nova_make_ParseJsonError_UnexpectedEof((tp->line), (tp->col));
+        _nv_match_2132 = nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2139);
+        _nv_matched_2133 = 1;
+    }
+    if (!_nv_matched_2133 && (true)) {
+        Nova_ParseJsonError* _nv_tmp_2140 = nova_make_ParseJsonError_UnexpectedChar((tp->line), (tp->col), nova_fn_8encoding4json14tok_first_char((tp->tok)));
+        _nv_match_2132 = nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2140);
+        _nv_matched_2133 = 1;
+    }
+    NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p* _nv_tmp_2141 = _nv_match_2132;
+    return _nv_tmp_2141;
 }
 
 static nova_char nova_fn_8encoding4json14tok_first_char(Nova_Token* t) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    Nova_Token* _nv_scr_2139 = t;
-    nova_char _nv_match_2140;
-    int _nv_matched_2141 = 0;
-    if (!_nv_matched_2141 && ((_nv_scr_2139->tag == NOVA_TAG_Token_LBrace))) {
-        _nv_match_2140 = ((nova_char)123U);
-        _nv_matched_2141 = 1;
+    Nova_Token* _nv_scr_2142 = t;
+    nova_char _nv_match_2143;
+    int _nv_matched_2144 = 0;
+    if (!_nv_matched_2144 && ((_nv_scr_2142->tag == NOVA_TAG_Token_LBrace))) {
+        _nv_match_2143 = ((nova_char)123U);
+        _nv_matched_2144 = 1;
     }
-    if (!_nv_matched_2141 && ((_nv_scr_2139->tag == NOVA_TAG_Token_RBrace))) {
-        _nv_match_2140 = ((nova_char)125U);
-        _nv_matched_2141 = 1;
+    if (!_nv_matched_2144 && ((_nv_scr_2142->tag == NOVA_TAG_Token_RBrace))) {
+        _nv_match_2143 = ((nova_char)125U);
+        _nv_matched_2144 = 1;
     }
-    if (!_nv_matched_2141 && ((_nv_scr_2139->tag == NOVA_TAG_Token_LBracket))) {
-        _nv_match_2140 = ((nova_char)91U);
-        _nv_matched_2141 = 1;
+    if (!_nv_matched_2144 && ((_nv_scr_2142->tag == NOVA_TAG_Token_LBracket))) {
+        _nv_match_2143 = ((nova_char)91U);
+        _nv_matched_2144 = 1;
     }
-    if (!_nv_matched_2141 && ((_nv_scr_2139->tag == NOVA_TAG_Token_RBracket))) {
-        _nv_match_2140 = ((nova_char)93U);
-        _nv_matched_2141 = 1;
+    if (!_nv_matched_2144 && ((_nv_scr_2142->tag == NOVA_TAG_Token_RBracket))) {
+        _nv_match_2143 = ((nova_char)93U);
+        _nv_matched_2144 = 1;
     }
-    if (!_nv_matched_2141 && ((_nv_scr_2139->tag == NOVA_TAG_Token_Comma))) {
-        _nv_match_2140 = ((nova_char)44U);
-        _nv_matched_2141 = 1;
+    if (!_nv_matched_2144 && ((_nv_scr_2142->tag == NOVA_TAG_Token_Comma))) {
+        _nv_match_2143 = ((nova_char)44U);
+        _nv_matched_2144 = 1;
     }
-    if (!_nv_matched_2141 && ((_nv_scr_2139->tag == NOVA_TAG_Token_Colon))) {
-        _nv_match_2140 = ((nova_char)58U);
-        _nv_matched_2141 = 1;
+    if (!_nv_matched_2144 && ((_nv_scr_2142->tag == NOVA_TAG_Token_Colon))) {
+        _nv_match_2143 = ((nova_char)58U);
+        _nv_matched_2144 = 1;
     }
-    if (!_nv_matched_2141 && ((_nv_scr_2139->tag == NOVA_TAG_Token_BadTok))) {
-        nova_char c = _nv_scr_2139->payload.BadTok._0;
-        _nv_match_2140 = c;
-        _nv_matched_2141 = 1;
+    if (!_nv_matched_2144 && ((_nv_scr_2142->tag == NOVA_TAG_Token_BadTok))) {
+        nova_char c = _nv_scr_2142->payload.BadTok._0;
+        _nv_match_2143 = c;
+        _nv_matched_2144 = 1;
     }
-    if (!_nv_matched_2141 && (true)) {
-        _nv_match_2140 = ((nova_char)63U);
-        _nv_matched_2141 = 1;
+    if (!_nv_matched_2144 && (true)) {
+        _nv_match_2143 = ((nova_char)63U);
+        _nv_matched_2144 = 1;
     }
-    return _nv_match_2140;
+    return _nv_match_2143;
 }
 
 static NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p* Nova_Parser_method_parse_array(Nova_Parser* nova_self) {
     nova_preempt_check();
-    NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* _nv_tmp_2142 = Nova_Parser_method_advance(nova_self);
-    if (_nv_tmp_2142->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 907); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2142->payload.Err._0); }
-    (void)((_nv_tmp_2142->payload.Ok._0));
-    Nova_Vec____Nova_JsonValue_p* _nv_tmp_2143 = Nova_Vec____Nova_JsonValue_p_static_new(0);
-    Nova_Vec____Nova_JsonValue_p* items = _nv_tmp_2143;
-    nova_unit _nv_if_2144;
+    NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* _nv_tmp_2145 = Nova_Parser_method_advance(nova_self);
+    if (_nv_tmp_2145->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 907); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2145->payload.Err._0); }
+    (void)((_nv_tmp_2145->payload.Ok._0));
+    Nova_Vec____Nova_JsonValue_p* _nv_tmp_2146 = Nova_Vec____Nova_JsonValue_p_static_new(0);
+    Nova_Vec____Nova_JsonValue_p* items = _nv_tmp_2146;
+    nova_unit _nv_if_2147;
     if (Nova_Token_method_equal(((nova_self->cur)->tok), nova_make_Token_RBracket())) {
-        NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* _nv_tmp_2145 = Nova_Parser_method_advance(nova_self);
-        if (_nv_tmp_2145->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 912); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2145->payload.Err._0); }
-        (void)((_nv_tmp_2145->payload.Ok._0));
+        NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* _nv_tmp_2148 = Nova_Parser_method_advance(nova_self);
+        if (_nv_tmp_2148->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 912); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2148->payload.Err._0); }
+        (void)((_nv_tmp_2148->payload.Ok._0));
         return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Ok(nova_make_JsonValue_Array(items));
     }
-    (void)(_nv_if_2144);
-    NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p* _nv_tmp_2146 = Nova_Parser_method_parse_value(nova_self);
-    if (_nv_tmp_2146->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 916); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2146->payload.Err._0); }
-    (void)(Vec____Nova_JsonValue_p_method_push__Nova_JsonValue_p(items, (_nv_tmp_2146->payload.Ok._0)));
+    (void)(_nv_if_2147);
+    NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p* _nv_tmp_2149 = Nova_Parser_method_parse_value(nova_self);
+    if (_nv_tmp_2149->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 916); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2149->payload.Err._0); }
+    (void)(Vec____Nova_JsonValue_p_method_push__Nova_JsonValue_p(items, (_nv_tmp_2149->payload.Ok._0)));
     nova_bool done = false;
-    nova_unit _nv_while_2147;
+    nova_unit _nv_while_2150;
     while (1) {
         if (!((!done))) break;
         nova_preempt_check();
-        Nova_Token* _nv_scr_2148 = ((nova_self->cur)->tok);
-        nova_unit _nv_match_2149;
-        int _nv_matched_2150 = 0;
-        if (!_nv_matched_2150 && ((_nv_scr_2148->tag == NOVA_TAG_Token_Comma))) {
-            NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* _nv_tmp_2151 = Nova_Parser_method_advance(nova_self);
-            if (_nv_tmp_2151->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 921); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2151->payload.Err._0); }
-            (void)((_nv_tmp_2151->payload.Ok._0));
-            NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p* _nv_tmp_2152 = Nova_Parser_method_parse_value(nova_self);
-            if (_nv_tmp_2152->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 922); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2152->payload.Err._0); }
-            _nv_match_2149 = ((void)(Vec____Nova_JsonValue_p_method_push__Nova_JsonValue_p(items, (_nv_tmp_2152->payload.Ok._0))), NOVA_UNIT);
-            _nv_matched_2150 = 1;
+        Nova_Token* _nv_scr_2151 = ((nova_self->cur)->tok);
+        nova_unit _nv_match_2152;
+        int _nv_matched_2153 = 0;
+        if (!_nv_matched_2153 && ((_nv_scr_2151->tag == NOVA_TAG_Token_Comma))) {
+            NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* _nv_tmp_2154 = Nova_Parser_method_advance(nova_self);
+            if (_nv_tmp_2154->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 921); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2154->payload.Err._0); }
+            (void)((_nv_tmp_2154->payload.Ok._0));
+            NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p* _nv_tmp_2155 = Nova_Parser_method_parse_value(nova_self);
+            if (_nv_tmp_2155->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 922); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2155->payload.Err._0); }
+            _nv_match_2152 = ((void)(Vec____Nova_JsonValue_p_method_push__Nova_JsonValue_p(items, (_nv_tmp_2155->payload.Ok._0))), NOVA_UNIT);
+            _nv_matched_2153 = 1;
         }
-        if (!_nv_matched_2150 && ((_nv_scr_2148->tag == NOVA_TAG_Token_RBracket))) {
-            NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* _nv_tmp_2153 = Nova_Parser_method_advance(nova_self);
-            if (_nv_tmp_2153->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 925); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2153->payload.Err._0); }
-            (void)((_nv_tmp_2153->payload.Ok._0));
+        if (!_nv_matched_2153 && ((_nv_scr_2151->tag == NOVA_TAG_Token_RBracket))) {
+            NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* _nv_tmp_2156 = Nova_Parser_method_advance(nova_self);
+            if (_nv_tmp_2156->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 925); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2156->payload.Err._0); }
+            (void)((_nv_tmp_2156->payload.Ok._0));
             done = true;
-            _nv_matched_2150 = 1;
+            _nv_matched_2153 = 1;
         }
-        if (!_nv_matched_2150 && (true)) {
-            Nova_ParseJsonError* _nv_tmp_2154 = nova_make_ParseJsonError_UnexpectedChar(((nova_self->cur)->line), ((nova_self->cur)->col), nova_fn_8encoding4json14tok_first_char(((nova_self->cur)->tok)));
-            return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2154);
-            _nv_matched_2150 = 1;
+        if (!_nv_matched_2153 && (true)) {
+            Nova_ParseJsonError* _nv_tmp_2157 = nova_make_ParseJsonError_UnexpectedChar(((nova_self->cur)->line), ((nova_self->cur)->col), nova_fn_8encoding4json14tok_first_char(((nova_self->cur)->tok)));
+            return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2157);
+            _nv_matched_2153 = 1;
         }
-        (void)(_nv_match_2149);
+        (void)(_nv_match_2152);
     }
-    _nv_while_2147 = NOVA_UNIT;
-    (void)(_nv_while_2147);
-    NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p* _nv_tmp_2155 = nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Ok(nova_make_JsonValue_Array(items));
-    return _nv_tmp_2155;
+    _nv_while_2150 = NOVA_UNIT;
+    (void)(_nv_while_2150);
+    NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p* _nv_tmp_2158 = nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Ok(nova_make_JsonValue_Array(items));
+    return _nv_tmp_2158;
 }
 
 static NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p* Nova_Parser_method_parse_object(Nova_Parser* nova_self) {
     nova_preempt_check();
-    NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* _nv_tmp_2156 = Nova_Parser_method_advance(nova_self);
-    if (_nv_tmp_2156->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 938); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2156->payload.Err._0); }
-    (void)((_nv_tmp_2156->payload.Ok._0));
+    NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* _nv_tmp_2159 = Nova_Parser_method_advance(nova_self);
+    if (_nv_tmp_2159->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 938); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2159->payload.Err._0); }
+    (void)((_nv_tmp_2159->payload.Ok._0));
     Nova_IndexMap____nova_str__Nova_JsonValue_p* fields = Nova_JsonObject_static_new();
-    nova_unit _nv_if_2157;
+    nova_unit _nv_if_2160;
     if (Nova_Token_method_equal(((nova_self->cur)->tok), nova_make_Token_RBrace())) {
-        NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* _nv_tmp_2158 = Nova_Parser_method_advance(nova_self);
-        if (_nv_tmp_2158->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 943); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2158->payload.Err._0); }
-        (void)((_nv_tmp_2158->payload.Ok._0));
+        NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* _nv_tmp_2161 = Nova_Parser_method_advance(nova_self);
+        if (_nv_tmp_2161->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 943); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2161->payload.Err._0); }
+        (void)((_nv_tmp_2161->payload.Ok._0));
         return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Ok(nova_make_JsonValue_Object(fields));
     }
-    (void)(_nv_if_2157);
-    NovaRes_nova_unit_Nova_ParseJsonError_p* _nv_tmp_2159 = Nova_Parser_method_parse_member(nova_self, fields);
-    if (_nv_tmp_2159->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 947); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2159->payload.Err._0); }
-    (void)((_nv_tmp_2159->payload.Ok._0));
+    (void)(_nv_if_2160);
+    NovaRes_nova_unit_Nova_ParseJsonError_p* _nv_tmp_2162 = Nova_Parser_method_parse_member(nova_self, fields);
+    if (_nv_tmp_2162->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 947); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2162->payload.Err._0); }
+    (void)((_nv_tmp_2162->payload.Ok._0));
     nova_bool done = false;
-    nova_unit _nv_while_2160;
+    nova_unit _nv_while_2163;
     while (1) {
         if (!((!done))) break;
         nova_preempt_check();
-        Nova_Token* _nv_scr_2161 = ((nova_self->cur)->tok);
-        nova_unit _nv_match_2162;
-        int _nv_matched_2163 = 0;
-        if (!_nv_matched_2163 && ((_nv_scr_2161->tag == NOVA_TAG_Token_Comma))) {
-            NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* _nv_tmp_2164 = Nova_Parser_method_advance(nova_self);
-            if (_nv_tmp_2164->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 952); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2164->payload.Err._0); }
-            (void)((_nv_tmp_2164->payload.Ok._0));
-            NovaRes_nova_unit_Nova_ParseJsonError_p* _nv_tmp_2165 = Nova_Parser_method_parse_member(nova_self, fields);
-            if (_nv_tmp_2165->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 953); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2165->payload.Err._0); }
-            _nv_match_2162 = (_nv_tmp_2165->payload.Ok._0);
-            _nv_matched_2163 = 1;
+        Nova_Token* _nv_scr_2164 = ((nova_self->cur)->tok);
+        nova_unit _nv_match_2165;
+        int _nv_matched_2166 = 0;
+        if (!_nv_matched_2166 && ((_nv_scr_2164->tag == NOVA_TAG_Token_Comma))) {
+            NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* _nv_tmp_2167 = Nova_Parser_method_advance(nova_self);
+            if (_nv_tmp_2167->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 952); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2167->payload.Err._0); }
+            (void)((_nv_tmp_2167->payload.Ok._0));
+            NovaRes_nova_unit_Nova_ParseJsonError_p* _nv_tmp_2168 = Nova_Parser_method_parse_member(nova_self, fields);
+            if (_nv_tmp_2168->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 953); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2168->payload.Err._0); }
+            _nv_match_2165 = (_nv_tmp_2168->payload.Ok._0);
+            _nv_matched_2166 = 1;
         }
-        if (!_nv_matched_2163 && ((_nv_scr_2161->tag == NOVA_TAG_Token_RBrace))) {
-            NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* _nv_tmp_2166 = Nova_Parser_method_advance(nova_self);
-            if (_nv_tmp_2166->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 956); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2166->payload.Err._0); }
-            (void)((_nv_tmp_2166->payload.Ok._0));
+        if (!_nv_matched_2166 && ((_nv_scr_2164->tag == NOVA_TAG_Token_RBrace))) {
+            NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* _nv_tmp_2169 = Nova_Parser_method_advance(nova_self);
+            if (_nv_tmp_2169->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 956); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2169->payload.Err._0); }
+            (void)((_nv_tmp_2169->payload.Ok._0));
             done = true;
-            _nv_matched_2163 = 1;
+            _nv_matched_2166 = 1;
         }
-        if (!_nv_matched_2163 && (true)) {
-            Nova_ParseJsonError* _nv_tmp_2167 = nova_make_ParseJsonError_UnexpectedChar(((nova_self->cur)->line), ((nova_self->cur)->col), nova_fn_8encoding4json14tok_first_char(((nova_self->cur)->tok)));
-            return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2167);
-            _nv_matched_2163 = 1;
+        if (!_nv_matched_2166 && (true)) {
+            Nova_ParseJsonError* _nv_tmp_2170 = nova_make_ParseJsonError_UnexpectedChar(((nova_self->cur)->line), ((nova_self->cur)->col), nova_fn_8encoding4json14tok_first_char(((nova_self->cur)->tok)));
+            return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2170);
+            _nv_matched_2166 = 1;
         }
-        (void)(_nv_match_2162);
+        (void)(_nv_match_2165);
     }
-    _nv_while_2160 = NOVA_UNIT;
-    (void)(_nv_while_2160);
-    NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p* _nv_tmp_2168 = nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Ok(nova_make_JsonValue_Object(fields));
-    return _nv_tmp_2168;
+    _nv_while_2163 = NOVA_UNIT;
+    (void)(_nv_while_2163);
+    NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p* _nv_tmp_2171 = nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Ok(nova_make_JsonValue_Object(fields));
+    return _nv_tmp_2171;
 }
 
 static NovaRes_nova_unit_Nova_ParseJsonError_p* Nova_Parser_method_parse_member(Nova_Parser* nova_self, Nova_IndexMap____nova_str__Nova_JsonValue_p* fields) {
     nova_preempt_check();
     Nova_TokenWithPos* key_tp = (nova_self->cur);
-    Nova_Token* _nv_scr_2169 = (key_tp->tok);
-    nova_str _nv_match_2170;
-    int _nv_matched_2171 = 0;
-    if (!_nv_matched_2171 && ((_nv_scr_2169->tag == NOVA_TAG_Token_StrTok))) {
-        nova_str s = _nv_scr_2169->payload.StrTok._0;
-        _nv_match_2170 = s;
-        _nv_matched_2171 = 1;
+    Nova_Token* _nv_scr_2172 = (key_tp->tok);
+    nova_str _nv_match_2173;
+    int _nv_matched_2174 = 0;
+    if (!_nv_matched_2174 && ((_nv_scr_2172->tag == NOVA_TAG_Token_StrTok))) {
+        nova_str s = _nv_scr_2172->payload.StrTok._0;
+        _nv_match_2173 = s;
+        _nv_matched_2174 = 1;
     }
-    if (!_nv_matched_2171 && (true)) {
-        Nova_ParseJsonError* _nv_tmp_2172 = nova_make_ParseJsonError_UnexpectedChar((key_tp->line), (key_tp->col), nova_fn_8encoding4json14tok_first_char((key_tp->tok)));
-        return nova_make_NovaRes_nova_unit_Nova_ParseJsonError_p_Err(_nv_tmp_2172);
-        _nv_matched_2171 = 1;
+    if (!_nv_matched_2174 && (true)) {
+        Nova_ParseJsonError* _nv_tmp_2175 = nova_make_ParseJsonError_UnexpectedChar((key_tp->line), (key_tp->col), nova_fn_8encoding4json14tok_first_char((key_tp->tok)));
+        return nova_make_NovaRes_nova_unit_Nova_ParseJsonError_p_Err(_nv_tmp_2175);
+        _nv_matched_2174 = 1;
     }
-    nova_str key = _nv_match_2170;
-    NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* _nv_tmp_2173 = Nova_Parser_method_advance(nova_self);
-    if (_nv_tmp_2173->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 978); return nova_make_NovaRes_nova_unit_Nova_ParseJsonError_p_Err(_nv_tmp_2173->payload.Err._0); }
-    (void)((_nv_tmp_2173->payload.Ok._0));
-    Nova_Token* _nv_scr_2174 = ((nova_self->cur)->tok);
-    nova_unit _nv_match_2175;
-    int _nv_matched_2176 = 0;
-    if (!_nv_matched_2176 && ((_nv_scr_2174->tag == NOVA_TAG_Token_Colon))) {
-        NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* _nv_tmp_2177 = Nova_Parser_method_advance(nova_self);
-        if (_nv_tmp_2177->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 982); return nova_make_NovaRes_nova_unit_Nova_ParseJsonError_p_Err(_nv_tmp_2177->payload.Err._0); }
-        _nv_match_2175 = ((void)((_nv_tmp_2177->payload.Ok._0)), NOVA_UNIT);
-        _nv_matched_2176 = 1;
+    nova_str key = _nv_match_2173;
+    NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* _nv_tmp_2176 = Nova_Parser_method_advance(nova_self);
+    if (_nv_tmp_2176->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 978); return nova_make_NovaRes_nova_unit_Nova_ParseJsonError_p_Err(_nv_tmp_2176->payload.Err._0); }
+    (void)((_nv_tmp_2176->payload.Ok._0));
+    Nova_Token* _nv_scr_2177 = ((nova_self->cur)->tok);
+    nova_unit _nv_match_2178;
+    int _nv_matched_2179 = 0;
+    if (!_nv_matched_2179 && ((_nv_scr_2177->tag == NOVA_TAG_Token_Colon))) {
+        NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* _nv_tmp_2180 = Nova_Parser_method_advance(nova_self);
+        if (_nv_tmp_2180->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 982); return nova_make_NovaRes_nova_unit_Nova_ParseJsonError_p_Err(_nv_tmp_2180->payload.Err._0); }
+        _nv_match_2178 = ((void)((_nv_tmp_2180->payload.Ok._0)), NOVA_UNIT);
+        _nv_matched_2179 = 1;
     }
-    if (!_nv_matched_2176 && (true)) {
-        Nova_ParseJsonError* _nv_tmp_2178 = nova_make_ParseJsonError_UnexpectedChar(((nova_self->cur)->line), ((nova_self->cur)->col), nova_fn_8encoding4json14tok_first_char(((nova_self->cur)->tok)));
-        return nova_make_NovaRes_nova_unit_Nova_ParseJsonError_p_Err(_nv_tmp_2178);
-        _nv_matched_2176 = 1;
-    }
-    (void)(_nv_match_2175);
-    NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p* _nv_tmp_2179 = Nova_Parser_method_parse_value(nova_self);
-    if (_nv_tmp_2179->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 990); return nova_make_NovaRes_nova_unit_Nova_ParseJsonError_p_Err(_nv_tmp_2179->payload.Err._0); }
-    Nova_JsonValue* value = (_nv_tmp_2179->payload.Ok._0);
-    nova_unit _nv_if_2180;
-    if (IndexMap____nova_str__Nova_JsonValue_p_method_contains(fields, key)) {
-        Nova_ParseJsonError* _nv_tmp_2181 = nova_make_ParseJsonError_DuplicateKey((key_tp->line), (key_tp->col), key);
+    if (!_nv_matched_2179 && (true)) {
+        Nova_ParseJsonError* _nv_tmp_2181 = nova_make_ParseJsonError_UnexpectedChar(((nova_self->cur)->line), ((nova_self->cur)->col), nova_fn_8encoding4json14tok_first_char(((nova_self->cur)->tok)));
         return nova_make_NovaRes_nova_unit_Nova_ParseJsonError_p_Err(_nv_tmp_2181);
+        _nv_matched_2179 = 1;
     }
-    (void)(_nv_if_2180);
+    (void)(_nv_match_2178);
+    NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p* _nv_tmp_2182 = Nova_Parser_method_parse_value(nova_self);
+    if (_nv_tmp_2182->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 990); return nova_make_NovaRes_nova_unit_Nova_ParseJsonError_p_Err(_nv_tmp_2182->payload.Err._0); }
+    Nova_JsonValue* value = (_nv_tmp_2182->payload.Ok._0);
+    nova_unit _nv_if_2183;
+    if (IndexMap____nova_str__Nova_JsonValue_p_method_contains(fields, key)) {
+        Nova_ParseJsonError* _nv_tmp_2184 = nova_make_ParseJsonError_DuplicateKey((key_tp->line), (key_tp->col), key);
+        return nova_make_NovaRes_nova_unit_Nova_ParseJsonError_p_Err(_nv_tmp_2184);
+    }
+    (void)(_nv_if_2183);
     (void)(IndexMap____nova_str__Nova_JsonValue_p_method_insert(fields, key, value));
-    NovaRes_nova_unit_Nova_ParseJsonError_p* _nv_tmp_2182 = nova_make_NovaRes_nova_unit_Nova_ParseJsonError_p_Ok(NOVA_UNIT);
-    return _nv_tmp_2182;
+    NovaRes_nova_unit_Nova_ParseJsonError_p* _nv_tmp_2185 = nova_make_NovaRes_nova_unit_Nova_ParseJsonError_p_Ok(NOVA_UNIT);
+    return _nv_tmp_2185;
 }
 
 static NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p* Nova_Json_static_parse(nova_str s) {
     nova_preempt_check();
-    NovaRes_Nova_Parser_p_Nova_ParseJsonError_p* _nv_tmp_2183 = Nova_Parser_static_new(s);
-    if (_nv_tmp_2183->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 1019); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2183->payload.Err._0); }
-    Nova_Parser* p = (_nv_tmp_2183->payload.Ok._0);
-    NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p* _nv_tmp_2184 = Nova_Parser_method_parse_value(p);
-    if (_nv_tmp_2184->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 1020); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2184->payload.Err._0); }
-    Nova_JsonValue* v = (_nv_tmp_2184->payload.Ok._0);
-    Nova_Token* _nv_scr_2185 = ((p->cur)->tok);
-    NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p* _nv_match_2186;
-    int _nv_matched_2187 = 0;
-    if (!_nv_matched_2187 && ((_nv_scr_2185->tag == NOVA_TAG_Token_EofTok))) {
-        _nv_match_2186 = nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Ok(v);
-        _nv_matched_2187 = 1;
+    NovaRes_Nova_Parser_p_Nova_ParseJsonError_p* _nv_tmp_2186 = Nova_Parser_static_new(s);
+    if (_nv_tmp_2186->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 1019); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2186->payload.Err._0); }
+    Nova_Parser* p = (_nv_tmp_2186->payload.Ok._0);
+    NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p* _nv_tmp_2187 = Nova_Parser_method_parse_value(p);
+    if (_nv_tmp_2187->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 1020); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2187->payload.Err._0); }
+    Nova_JsonValue* v = (_nv_tmp_2187->payload.Ok._0);
+    Nova_Token* _nv_scr_2188 = ((p->cur)->tok);
+    NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p* _nv_match_2189;
+    int _nv_matched_2190 = 0;
+    if (!_nv_matched_2190 && ((_nv_scr_2188->tag == NOVA_TAG_Token_EofTok))) {
+        _nv_match_2189 = nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Ok(v);
+        _nv_matched_2190 = 1;
     }
-    if (!_nv_matched_2187 && (true)) {
-        Nova_ParseJsonError* _nv_tmp_2188 = nova_make_ParseJsonError_TrailingContent(((p->cur)->line), ((p->cur)->col));
-        _nv_match_2186 = nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2188);
-        _nv_matched_2187 = 1;
+    if (!_nv_matched_2190 && (true)) {
+        Nova_ParseJsonError* _nv_tmp_2191 = nova_make_ParseJsonError_TrailingContent(((p->cur)->line), ((p->cur)->col));
+        _nv_match_2189 = nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2191);
+        _nv_matched_2190 = 1;
     }
-    NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p* _nv_tmp_2189 = _nv_match_2186;
-    return _nv_tmp_2189;
+    NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p* _nv_tmp_2192 = _nv_match_2189;
+    return _nv_tmp_2192;
 }
 
 static nova_str Nova_JsonValue_method_to_str(Nova_JsonValue* nova_self) {
     nova_preempt_check();
-    Nova_StringBuilder* _nv_tmp_2190;
+    Nova_StringBuilder* _nv_tmp_2193;
     {
         nova_int cap = Nova_const_runtime_string_builder_INITIAL_CAPACITY;
-        _nv_tmp_2190 = Nova_StringBuilder_static_new(cap);
+        _nv_tmp_2193 = Nova_StringBuilder_static_new(cap);
     }
-    Nova_StringBuilder* buf = _nv_tmp_2190;
+    Nova_StringBuilder* buf = _nv_tmp_2193;
     (void)(nova_fn_8encoding4json11write_value(buf, nova_self));
-    nova_str _nv_tmp_2191 = Nova_StringBuilder_consume_into_str(buf);
-    return _nv_tmp_2191;
+    nova_str _nv_tmp_2194 = Nova_StringBuilder_consume_into_str(buf);
+    return _nv_tmp_2194;
 }
 
 static nova_unit nova_fn_8encoding4json9write_f64(Nova_StringBuilder* buf, nova_f64 n) {
     nova_preempt_check();
     (void)(Nova_StringBuilder_method_reserve(buf, nova_int_checked_add(Nova_const_encoding_json_F64_RENDER_CAP, ((nova_int)2LL))));
-    nova_unit _nv_tmp_2192;
+    nova_unit _nv_tmp_2195;
     {
-        nova_int _nv_tmp_2193;
+        nova_int _nv_tmp_2196;
         {
             nova_f64 __nova_arg_src0 = n;
             nova_byte* __nova_arg_src1 = Nova_StringBuilder_method_spare(buf);
@@ -19386,32 +19393,32 @@ static nova_unit nova_fn_8encoding4json9write_f64(Nova_StringBuilder* buf, nova_
             nova_int __nova_bind_cap = __nova_arg_src2;
             NovaValue_FloatKind __nova_bind_kind = nova_make_FloatKind_Shortest();
             nova_int __nova_bind_prec = nova_int_checked_neg(((nova_int)1LL));
-            _nv_tmp_2193 = (nova_int)(nova_fn_7runtime7fmt_buf7f64_fmt(__nova_bind_v, __nova_bind_buf, __nova_bind_cap, __nova_bind_kind, __nova_bind_prec));
+            _nv_tmp_2196 = (nova_int)(nova_fn_7runtime7fmt_buf7f64_fmt(__nova_bind_v, __nova_bind_buf, __nova_bind_cap, __nova_bind_kind, __nova_bind_prec));
         }
-        nova_int len = _nv_tmp_2193;
+        nova_int len = _nv_tmp_2196;
         nova_bool has_mark = false;
-        nova_int _nv_tmp_2194 = len;
-        nova_unit _nv_tmp_2195;
-        for (nova_int i = ((nova_int)0LL); i < _nv_tmp_2194; i++) {
+        nova_int _nv_tmp_2197 = len;
+        nova_unit _nv_tmp_2198;
+        for (nova_int i = ((nova_int)0LL); i < _nv_tmp_2197; i++) {
             nova_preempt_check();
             nova_int c = ((nova_int)((*((Nova_StringBuilder_method_spare(buf)) + (i)))));
-            nova_unit _nv_if_2196;
+            nova_unit _nv_if_2199;
             if ((((c == ((nova_int)46LL)) || (c == ((nova_int)101LL))) || (c == ((nova_int)69LL)))) {
                 has_mark = true;
-                _nv_if_2196 = NOVA_UNIT;
+                _nv_if_2199 = NOVA_UNIT;
             }
-            (void)(_nv_if_2196);
+            (void)(_nv_if_2199);
         }
-        _nv_tmp_2195 = NOVA_UNIT;
-        (void)(_nv_tmp_2195);
+        _nv_tmp_2198 = NOVA_UNIT;
+        (void)(_nv_tmp_2198);
         (void)(Nova_StringBuilder_method_advance(buf, len));
-        nova_unit _nv_if_2197;
+        nova_unit _nv_if_2200;
         if (((!has_mark) && isfinite(n))) {
-            _nv_if_2197 = NOVA_UNIT; (void)(Nova_StringBuilder_method_append(buf, _nova_strlit_07d9fc07b4a00c33));
+            _nv_if_2200 = NOVA_UNIT; (void)(Nova_StringBuilder_method_append(buf, _nova_strlit_07d9fc07b4a00c33));
         }
-        _nv_tmp_2192 = NOVA_UNIT; (void)(_nv_if_2197);
+        _nv_tmp_2195 = NOVA_UNIT; (void)(_nv_if_2200);
     }
-    _nv_tmp_2192;
+    _nv_tmp_2195;
     return NOVA_UNIT;
 }
 
@@ -19425,195 +19432,195 @@ static nova_unit nova_fn_8encoding4json12write_string(Nova_StringBuilder* buf, n
 
 static nova_str nova_fn_8encoding4json13format_string(nova_str s) {
     nova_preempt_check();
-    Nova_StringBuilder* _nv_tmp_2198;
+    Nova_StringBuilder* _nv_tmp_2201;
     {
         nova_int cap = Nova_const_runtime_string_builder_INITIAL_CAPACITY;
-        _nv_tmp_2198 = Nova_StringBuilder_static_new(cap);
+        _nv_tmp_2201 = Nova_StringBuilder_static_new(cap);
     }
-    Nova_StringBuilder* buf = _nv_tmp_2198;
+    Nova_StringBuilder* buf = _nv_tmp_2201;
     (void)(nova_fn_8encoding4json12write_string(buf, s));
-    nova_str _nv_tmp_2199 = Nova_StringBuilder_consume_into_str(buf);
-    return _nv_tmp_2199;
+    nova_str _nv_tmp_2202 = Nova_StringBuilder_consume_into_str(buf);
+    return _nv_tmp_2202;
 }
 
 static nova_unit nova_fn_8encoding4json11escape_into(Nova_StringBuilder* buf, nova_str s) {
     nova_preempt_check();
-    Nova_Vec____nova_byte _nv_tmp_2200 = {0};
+    Nova_Vec____nova_byte _nv_tmp_2203 = {0};
     Nova_Vec____nova_byte* b = Nova_str_method_bytes(s);
     nova_int start = ((nova_int)0LL);
     nova_int i = ((nova_int)0LL);
-    nova_unit _nv_while_2201;
+    nova_unit _nv_while_2204;
     while (1) {
         if (!((i < Vec____nova_byte_method_len(b)))) break;
         nova_preempt_check();
         nova_int c = ((nova_int)((*(nova_byte*)nova_idx_chk((void*)(b), (i), sizeof(nova_byte)))));
         nova_bool esc = ((((((((c == ((nova_int)34LL)) || (c == ((nova_int)92LL))) || (c == ((nova_int)10LL))) || (c == ((nova_int)13LL))) || (c == ((nova_int)9LL))) || (c == ((nova_int)8LL))) || (c == ((nova_int)12LL))) || (c < ((nova_int)32LL)));
-        nova_unit _nv_if_2202;
+        nova_unit _nv_if_2205;
         if (esc) {
-            nova_unit _nv_if_2203;
-            if ((start < i)) {
-                Nova_Vec____nova_byte* _nv_tmp_2204 = b;
-                NovaValue_Range _nv_tmp_2205;
-                _nv_tmp_2205.start = start;
-                _nv_tmp_2205.end = i;
-                _nv_if_2203 = NOVA_UNIT; (void)(Nova_StringBuilder_method_append__Nova_Vec____nova_byte_p(buf, Vec____nova_byte_method_index__NovaValue_Range(_nv_tmp_2204, _nv_tmp_2205)));
-            }
-            (void)(_nv_if_2203);
             nova_unit _nv_if_2206;
-            if ((c == ((nova_int)34LL))) {
-                _nv_if_2206 = NOVA_UNIT; (void)(Nova_StringBuilder_method_append(buf, _nova_strlit_09501e07b5de2c5b));
-            } else {
-                nova_unit _nv_if_2207;
-                if ((c == ((nova_int)92LL))) {
-                    _nv_if_2207 = NOVA_UNIT; (void)(Nova_StringBuilder_method_append(buf, _nova_strlit_09502c07b5de4425));
-                } else {
-                    nova_unit _nv_if_2208;
-                    if ((c == ((nova_int)10LL))) {
-                        _nv_if_2208 = NOVA_UNIT; (void)(Nova_StringBuilder_method_append(buf, _nova_strlit_09505a07b5de924f));
-                    } else {
-                        nova_unit _nv_if_2209;
-                        if ((c == ((nova_int)13LL))) {
-                            _nv_if_2209 = NOVA_UNIT; (void)(Nova_StringBuilder_method_append(buf, _nova_strlit_09504e07b5de7deb));
-                        } else {
-                            nova_unit _nv_if_2210;
-                            if ((c == ((nova_int)9LL))) {
-                                _nv_if_2210 = NOVA_UNIT; (void)(Nova_StringBuilder_method_append(buf, _nova_strlit_09505407b5de881d));
-                            } else {
-                                nova_unit _nv_if_2211;
-                                if ((c == ((nova_int)8LL))) {
-                                    _nv_if_2211 = NOVA_UNIT; (void)(Nova_StringBuilder_method_append(buf, _nova_strlit_09505e07b5de991b));
-                                } else {
-                                    nova_unit _nv_if_2212;
-                                    if ((c == ((nova_int)12LL))) {
-                                        _nv_if_2212 = NOVA_UNIT; (void)(Nova_StringBuilder_method_append(buf, _nova_strlit_09506207b5de9fe7));
-                                    } else {
-                                        _nv_if_2212 = NOVA_UNIT; (void)(Nova_StringBuilder_method_append(buf, nova_fn_8encoding4json14unicode_escape(c)));
-                                    }
-                                    _nv_if_2211 = NOVA_UNIT; (void)(_nv_if_2212);
-                                }
-                                _nv_if_2210 = NOVA_UNIT; (void)(_nv_if_2211);
-                            }
-                            _nv_if_2209 = NOVA_UNIT; (void)(_nv_if_2210);
-                        }
-                        _nv_if_2208 = NOVA_UNIT; (void)(_nv_if_2209);
-                    }
-                    _nv_if_2207 = NOVA_UNIT; (void)(_nv_if_2208);
-                }
-                _nv_if_2206 = NOVA_UNIT; (void)(_nv_if_2207);
+            if ((start < i)) {
+                Nova_Vec____nova_byte* _nv_tmp_2207 = b;
+                NovaValue_Range _nv_tmp_2208;
+                _nv_tmp_2208.start = start;
+                _nv_tmp_2208.end = i;
+                _nv_if_2206 = NOVA_UNIT; (void)(Nova_StringBuilder_method_append__Nova_Vec____nova_byte_p(buf, Vec____nova_byte_method_index__NovaValue_Range(_nv_tmp_2207, _nv_tmp_2208)));
             }
             (void)(_nv_if_2206);
+            nova_unit _nv_if_2209;
+            if ((c == ((nova_int)34LL))) {
+                _nv_if_2209 = NOVA_UNIT; (void)(Nova_StringBuilder_method_append(buf, _nova_strlit_09501e07b5de2c5b));
+            } else {
+                nova_unit _nv_if_2210;
+                if ((c == ((nova_int)92LL))) {
+                    _nv_if_2210 = NOVA_UNIT; (void)(Nova_StringBuilder_method_append(buf, _nova_strlit_09502c07b5de4425));
+                } else {
+                    nova_unit _nv_if_2211;
+                    if ((c == ((nova_int)10LL))) {
+                        _nv_if_2211 = NOVA_UNIT; (void)(Nova_StringBuilder_method_append(buf, _nova_strlit_09505a07b5de924f));
+                    } else {
+                        nova_unit _nv_if_2212;
+                        if ((c == ((nova_int)13LL))) {
+                            _nv_if_2212 = NOVA_UNIT; (void)(Nova_StringBuilder_method_append(buf, _nova_strlit_09504e07b5de7deb));
+                        } else {
+                            nova_unit _nv_if_2213;
+                            if ((c == ((nova_int)9LL))) {
+                                _nv_if_2213 = NOVA_UNIT; (void)(Nova_StringBuilder_method_append(buf, _nova_strlit_09505407b5de881d));
+                            } else {
+                                nova_unit _nv_if_2214;
+                                if ((c == ((nova_int)8LL))) {
+                                    _nv_if_2214 = NOVA_UNIT; (void)(Nova_StringBuilder_method_append(buf, _nova_strlit_09505e07b5de991b));
+                                } else {
+                                    nova_unit _nv_if_2215;
+                                    if ((c == ((nova_int)12LL))) {
+                                        _nv_if_2215 = NOVA_UNIT; (void)(Nova_StringBuilder_method_append(buf, _nova_strlit_09506207b5de9fe7));
+                                    } else {
+                                        _nv_if_2215 = NOVA_UNIT; (void)(Nova_StringBuilder_method_append(buf, nova_fn_8encoding4json14unicode_escape(c)));
+                                    }
+                                    _nv_if_2214 = NOVA_UNIT; (void)(_nv_if_2215);
+                                }
+                                _nv_if_2213 = NOVA_UNIT; (void)(_nv_if_2214);
+                            }
+                            _nv_if_2212 = NOVA_UNIT; (void)(_nv_if_2213);
+                        }
+                        _nv_if_2211 = NOVA_UNIT; (void)(_nv_if_2212);
+                    }
+                    _nv_if_2210 = NOVA_UNIT; (void)(_nv_if_2211);
+                }
+                _nv_if_2209 = NOVA_UNIT; (void)(_nv_if_2210);
+            }
+            (void)(_nv_if_2209);
             start = nova_int_checked_add(i, ((nova_int)1LL));
-            _nv_if_2202 = NOVA_UNIT;
+            _nv_if_2205 = NOVA_UNIT;
         }
-        (void)(_nv_if_2202);
-        nova_int* _nv_ca_2213 = &(i);
-        *_nv_ca_2213 = nova_int_checked_add(*_nv_ca_2213, ((nova_int)1LL));
+        (void)(_nv_if_2205);
+        nova_int* _nv_ca_2216 = &(i);
+        *_nv_ca_2216 = nova_int_checked_add(*_nv_ca_2216, ((nova_int)1LL));
     }
-    _nv_while_2201 = NOVA_UNIT;
-    (void)(_nv_while_2201);
-    nova_unit _nv_if_2214;
+    _nv_while_2204 = NOVA_UNIT;
+    (void)(_nv_while_2204);
+    nova_unit _nv_if_2217;
     if ((start < Vec____nova_byte_method_len(b))) {
-        Nova_Vec____nova_byte* _nv_tmp_2215 = b;
-        nova_int _nv_tmp_2216 = (Vec____nova_byte_method_end_index(_nv_tmp_2215));
-        NovaValue_Range _nv_tmp_2217;
-        _nv_tmp_2217.start = start;
-        _nv_tmp_2217.end = _nv_tmp_2216;
-        _nv_if_2214 = NOVA_UNIT; (void)(Nova_StringBuilder_method_append__Nova_Vec____nova_byte_p(buf, Vec____nova_byte_method_index__NovaValue_Range(_nv_tmp_2215, _nv_tmp_2217)));
+        Nova_Vec____nova_byte* _nv_tmp_2218 = b;
+        nova_int _nv_tmp_2219 = (Vec____nova_byte_method_end_index(_nv_tmp_2218));
+        NovaValue_Range _nv_tmp_2220;
+        _nv_tmp_2220.start = start;
+        _nv_tmp_2220.end = _nv_tmp_2219;
+        _nv_if_2217 = NOVA_UNIT; (void)(Nova_StringBuilder_method_append__Nova_Vec____nova_byte_p(buf, Vec____nova_byte_method_index__NovaValue_Range(_nv_tmp_2218, _nv_tmp_2220)));
     }
-    _nv_if_2214;
+    _nv_if_2217;
     return NOVA_UNIT;
 }
 
 static nova_str nova_fn_8encoding4json14unicode_escape(nova_int code) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
     nova_str hex = nova_fn_8encoding4json8to_hex_4(code);
-    Nova_StringBuilder* _nv_interp_sb_2218 = Nova_StringBuilder_static_new(18);
-    Nova_StringBuilder_method_append(_nv_interp_sb_2218, nova_str_of((const uint8_t*)"\\u", 2));
-    nova_fn_7runtime14string_builder16str_display_spec(_nv_interp_sb_2218, (hex), ((nova_int)0LL), false, ((nova_int)0LL), nova_make_Align_Left(), (nova_char)(32U));
-    nova_str _nv_interp_str_2219 = Nova_StringBuilder_consume_into_str(_nv_interp_sb_2218);
-    nova_str _nv_tmp_2220 = _nv_interp_str_2219;
-    return _nv_tmp_2220;
+    Nova_StringBuilder* _nv_interp_sb_2221 = Nova_StringBuilder_static_new(18);
+    Nova_StringBuilder_method_append(_nv_interp_sb_2221, nova_str_of((const uint8_t*)"\\u", 2));
+    nova_fn_7runtime14string_builder16str_display_spec(_nv_interp_sb_2221, (hex), ((nova_int)0LL), false, ((nova_int)0LL), nova_make_Align_Left(), (nova_char)(32U));
+    nova_str _nv_interp_str_2222 = Nova_StringBuilder_consume_into_str(_nv_interp_sb_2221);
+    nova_str _nv_tmp_2223 = _nv_interp_str_2222;
+    return _nv_tmp_2223;
 }
 
 static nova_str nova_fn_8encoding4json8to_hex_4(nova_int n) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    Nova_Vec____nova_char* _nv_tmp_2221 = Nova_Vec____nova_char_static_new(0);
-    (void)Vec____nova_char_method_push(_nv_tmp_2221, ((nova_char)48U));
-    (void)Vec____nova_char_method_push(_nv_tmp_2221, ((nova_char)49U));
-    (void)Vec____nova_char_method_push(_nv_tmp_2221, ((nova_char)50U));
-    (void)Vec____nova_char_method_push(_nv_tmp_2221, ((nova_char)51U));
-    (void)Vec____nova_char_method_push(_nv_tmp_2221, ((nova_char)52U));
-    (void)Vec____nova_char_method_push(_nv_tmp_2221, ((nova_char)53U));
-    (void)Vec____nova_char_method_push(_nv_tmp_2221, ((nova_char)54U));
-    (void)Vec____nova_char_method_push(_nv_tmp_2221, ((nova_char)55U));
-    (void)Vec____nova_char_method_push(_nv_tmp_2221, ((nova_char)56U));
-    (void)Vec____nova_char_method_push(_nv_tmp_2221, ((nova_char)57U));
-    (void)Vec____nova_char_method_push(_nv_tmp_2221, ((nova_char)97U));
-    (void)Vec____nova_char_method_push(_nv_tmp_2221, ((nova_char)98U));
-    (void)Vec____nova_char_method_push(_nv_tmp_2221, ((nova_char)99U));
-    (void)Vec____nova_char_method_push(_nv_tmp_2221, ((nova_char)100U));
-    (void)Vec____nova_char_method_push(_nv_tmp_2221, ((nova_char)101U));
-    (void)Vec____nova_char_method_push(_nv_tmp_2221, ((nova_char)102U));
-    Nova_Vec____nova_char* chars = _nv_tmp_2221;
+    Nova_Vec____nova_char* _nv_tmp_2224 = Nova_Vec____nova_char_static_new(0);
+    (void)Vec____nova_char_method_push(_nv_tmp_2224, ((nova_char)48U));
+    (void)Vec____nova_char_method_push(_nv_tmp_2224, ((nova_char)49U));
+    (void)Vec____nova_char_method_push(_nv_tmp_2224, ((nova_char)50U));
+    (void)Vec____nova_char_method_push(_nv_tmp_2224, ((nova_char)51U));
+    (void)Vec____nova_char_method_push(_nv_tmp_2224, ((nova_char)52U));
+    (void)Vec____nova_char_method_push(_nv_tmp_2224, ((nova_char)53U));
+    (void)Vec____nova_char_method_push(_nv_tmp_2224, ((nova_char)54U));
+    (void)Vec____nova_char_method_push(_nv_tmp_2224, ((nova_char)55U));
+    (void)Vec____nova_char_method_push(_nv_tmp_2224, ((nova_char)56U));
+    (void)Vec____nova_char_method_push(_nv_tmp_2224, ((nova_char)57U));
+    (void)Vec____nova_char_method_push(_nv_tmp_2224, ((nova_char)97U));
+    (void)Vec____nova_char_method_push(_nv_tmp_2224, ((nova_char)98U));
+    (void)Vec____nova_char_method_push(_nv_tmp_2224, ((nova_char)99U));
+    (void)Vec____nova_char_method_push(_nv_tmp_2224, ((nova_char)100U));
+    (void)Vec____nova_char_method_push(_nv_tmp_2224, ((nova_char)101U));
+    (void)Vec____nova_char_method_push(_nv_tmp_2224, ((nova_char)102U));
+    Nova_Vec____nova_char* chars = _nv_tmp_2224;
     nova_char h0 = (*(nova_char*)nova_idx_chk((void*)(chars), (nova_int_checked_rem(nova_int_checked_div(n, ((nova_int)4096LL)), ((nova_int)16LL))), sizeof(nova_char)));
     nova_char h1 = (*(nova_char*)nova_idx_chk((void*)(chars), (nova_int_checked_rem(nova_int_checked_div(n, ((nova_int)256LL)), ((nova_int)16LL))), sizeof(nova_char)));
     nova_char h2 = (*(nova_char*)nova_idx_chk((void*)(chars), (nova_int_checked_rem(nova_int_checked_div(n, ((nova_int)16LL)), ((nova_int)16LL))), sizeof(nova_char)));
     nova_char h3 = (*(nova_char*)nova_idx_chk((void*)(chars), (nova_int_checked_rem(n, ((nova_int)16LL))), sizeof(nova_char)));
-    Nova_StringBuilder* _nv_interp_sb_2222 = Nova_StringBuilder_static_new(64);
-    nova_fn_7runtime14string_builder17char_display_spec(_nv_interp_sb_2222, (h0), ((nova_int)0LL), nova_make_Align_Left(), (nova_char)(32U));
-    nova_fn_7runtime14string_builder17char_display_spec(_nv_interp_sb_2222, (h1), ((nova_int)0LL), nova_make_Align_Left(), (nova_char)(32U));
-    nova_fn_7runtime14string_builder17char_display_spec(_nv_interp_sb_2222, (h2), ((nova_int)0LL), nova_make_Align_Left(), (nova_char)(32U));
-    nova_fn_7runtime14string_builder17char_display_spec(_nv_interp_sb_2222, (h3), ((nova_int)0LL), nova_make_Align_Left(), (nova_char)(32U));
-    nova_str _nv_interp_str_2223 = Nova_StringBuilder_consume_into_str(_nv_interp_sb_2222);
-    nova_str _nv_tmp_2224 = _nv_interp_str_2223;
-    return _nv_tmp_2224;
+    Nova_StringBuilder* _nv_interp_sb_2225 = Nova_StringBuilder_static_new(64);
+    nova_fn_7runtime14string_builder17char_display_spec(_nv_interp_sb_2225, (h0), ((nova_int)0LL), nova_make_Align_Left(), (nova_char)(32U));
+    nova_fn_7runtime14string_builder17char_display_spec(_nv_interp_sb_2225, (h1), ((nova_int)0LL), nova_make_Align_Left(), (nova_char)(32U));
+    nova_fn_7runtime14string_builder17char_display_spec(_nv_interp_sb_2225, (h2), ((nova_int)0LL), nova_make_Align_Left(), (nova_char)(32U));
+    nova_fn_7runtime14string_builder17char_display_spec(_nv_interp_sb_2225, (h3), ((nova_int)0LL), nova_make_Align_Left(), (nova_char)(32U));
+    nova_str _nv_interp_str_2226 = Nova_StringBuilder_consume_into_str(_nv_interp_sb_2225);
+    nova_str _nv_tmp_2227 = _nv_interp_str_2226;
+    return _nv_tmp_2227;
 }
 
 static nova_unit nova_fn_8encoding4json11write_value(Nova_StringBuilder* buf, Nova_JsonValue* v) {
     nova_preempt_check();
-    Nova_JsonValue* _nv_scr_2226 = v;
-    nova_unit _nv_match_2227;
-    int _nv_matched_2228 = 0;
-    if (!_nv_matched_2228 && ((_nv_scr_2226->tag == NOVA_TAG_JsonValue_Null))) {
-        _nv_match_2227 = ((void)(Nova_StringBuilder_method_append(buf, _nova_strlit_5b9bc4ba528108e4)), NOVA_UNIT);
-        _nv_matched_2228 = 1;
+    Nova_JsonValue* _nv_scr_2229 = v;
+    nova_unit _nv_match_2230;
+    int _nv_matched_2231 = 0;
+    if (!_nv_matched_2231 && ((_nv_scr_2229->tag == NOVA_TAG_JsonValue_Null))) {
+        _nv_match_2230 = ((void)(Nova_StringBuilder_method_append(buf, _nova_strlit_5b9bc4ba528108e4)), NOVA_UNIT);
+        _nv_matched_2231 = 1;
     }
-    if (!_nv_matched_2228 && ((_nv_scr_2226->tag == NOVA_TAG_JsonValue_Bool))) {
-        nova_bool b = _nv_scr_2226->payload.Bool._0;
-        _nv_match_2227 = ((void)(Nova_StringBuilder_method_append__nova_bool(buf, b)), NOVA_UNIT);
-        _nv_matched_2228 = 1;
+    if (!_nv_matched_2231 && ((_nv_scr_2229->tag == NOVA_TAG_JsonValue_Bool))) {
+        nova_bool b = _nv_scr_2229->payload.Bool._0;
+        _nv_match_2230 = ((void)(Nova_StringBuilder_method_append__nova_bool(buf, b)), NOVA_UNIT);
+        _nv_matched_2231 = 1;
     }
-    if (!_nv_matched_2228 && ((_nv_scr_2226->tag == NOVA_TAG_JsonValue_Int))) {
-        nova_int n = _nv_scr_2226->payload.Int._0;
-        _nv_match_2227 = ((void)(Nova_StringBuilder_method_append__nova_int(buf, n)), NOVA_UNIT);
-        _nv_matched_2228 = 1;
+    if (!_nv_matched_2231 && ((_nv_scr_2229->tag == NOVA_TAG_JsonValue_Int))) {
+        nova_int n = _nv_scr_2229->payload.Int._0;
+        _nv_match_2230 = ((void)(Nova_StringBuilder_method_append__nova_int(buf, n)), NOVA_UNIT);
+        _nv_matched_2231 = 1;
     }
-    if (!_nv_matched_2228 && ((_nv_scr_2226->tag == NOVA_TAG_JsonValue_U64))) {
-        uint64_t n = _nv_scr_2226->payload.nv_U64._0;
-        _nv_match_2227 = ((void)(Nova_StringBuilder_method_append__uint64_t(buf, n)), NOVA_UNIT);
-        _nv_matched_2228 = 1;
+    if (!_nv_matched_2231 && ((_nv_scr_2229->tag == NOVA_TAG_JsonValue_U64))) {
+        uint64_t n = _nv_scr_2229->payload.nv_U64._0;
+        _nv_match_2230 = ((void)(Nova_StringBuilder_method_append__uint64_t(buf, n)), NOVA_UNIT);
+        _nv_matched_2231 = 1;
     }
-    if (!_nv_matched_2228 && ((_nv_scr_2226->tag == NOVA_TAG_JsonValue_F64))) {
-        nova_f64 n = _nv_scr_2226->payload.nv_F64._0;
-        _nv_match_2227 = nova_fn_8encoding4json9write_f64(buf, n);
-        _nv_matched_2228 = 1;
+    if (!_nv_matched_2231 && ((_nv_scr_2229->tag == NOVA_TAG_JsonValue_F64))) {
+        nova_f64 n = _nv_scr_2229->payload.nv_F64._0;
+        _nv_match_2230 = nova_fn_8encoding4json9write_f64(buf, n);
+        _nv_matched_2231 = 1;
     }
-    if (!_nv_matched_2228 && ((_nv_scr_2226->tag == NOVA_TAG_JsonValue_Str))) {
-        nova_str s = _nv_scr_2226->payload.Str._0;
-        _nv_match_2227 = nova_fn_8encoding4json12write_string(buf, s);
-        _nv_matched_2228 = 1;
+    if (!_nv_matched_2231 && ((_nv_scr_2229->tag == NOVA_TAG_JsonValue_Str))) {
+        nova_str s = _nv_scr_2229->payload.Str._0;
+        _nv_match_2230 = nova_fn_8encoding4json12write_string(buf, s);
+        _nv_matched_2231 = 1;
     }
-    if (!_nv_matched_2228 && ((_nv_scr_2226->tag == NOVA_TAG_JsonValue_Array))) {
-        Nova_Vec____Nova_JsonValue_p* xs = _nv_scr_2226->payload.Array._0;
-        _nv_match_2227 = nova_fn_8encoding4json11write_array(buf, xs);
-        _nv_matched_2228 = 1;
+    if (!_nv_matched_2231 && ((_nv_scr_2229->tag == NOVA_TAG_JsonValue_Array))) {
+        Nova_Vec____Nova_JsonValue_p* xs = _nv_scr_2229->payload.Array._0;
+        _nv_match_2230 = nova_fn_8encoding4json11write_array(buf, xs);
+        _nv_matched_2231 = 1;
     }
-    if (!_nv_matched_2228 && ((_nv_scr_2226->tag == NOVA_TAG_JsonValue_Object))) {
-        Nova_IndexMap____nova_str__Nova_JsonValue_p* m = _nv_scr_2226->payload.Object._0;
-        _nv_match_2227 = nova_fn_8encoding4json12write_object(buf, m);
-        _nv_matched_2228 = 1;
+    if (!_nv_matched_2231 && ((_nv_scr_2229->tag == NOVA_TAG_JsonValue_Object))) {
+        Nova_IndexMap____nova_str__Nova_JsonValue_p* m = _nv_scr_2229->payload.Object._0;
+        _nv_match_2230 = nova_fn_8encoding4json12write_object(buf, m);
+        _nv_matched_2231 = 1;
     }
-    nova_unit _nv_tmp_2225 = _nv_match_2227;
+    nova_unit _nv_tmp_2228 = _nv_match_2230;
     return NOVA_UNIT;
 }
 
@@ -19621,23 +19628,23 @@ static nova_unit nova_fn_8encoding4json11write_array(Nova_StringBuilder* buf, No
     nova_preempt_check();
     (void)(Nova_StringBuilder_method_append(buf, _nova_strlit_af64164c86024f1a));
     nova_bool first = true;
-    NovaValue_VecIter____Nova_JsonValue_p _nv_tmp_2229 = Vec____Nova_JsonValue_p_method_iter(xs);
-    nova_unit _nv_tmp_2231;
+    NovaValue_VecIter____Nova_JsonValue_p _nv_tmp_2232 = Vec____Nova_JsonValue_p_method_iter(xs);
+    nova_unit _nv_tmp_2234;
     for (;;) {
-        NovaOpt_Nova_JsonValue_p _nv_tmp_2230 = Nova_VecIter____Nova_JsonValue_p_method_next(&_nv_tmp_2229);
-        if (_nv_tmp_2230.value == NULL) break;
-        Nova_JsonValue* x = _nv_tmp_2230.value;
+        NovaOpt_Nova_JsonValue_p _nv_tmp_2233 = Nova_VecIter____Nova_JsonValue_p_method_next(&_nv_tmp_2232);
+        if (_nv_tmp_2233.value == NULL) break;
+        Nova_JsonValue* x = _nv_tmp_2233.value;
         nova_preempt_check();
-        nova_unit _nv_if_2232;
+        nova_unit _nv_if_2235;
         if ((!first)) {
-            _nv_if_2232 = NOVA_UNIT; (void)(Nova_StringBuilder_method_append(buf, _nova_strlit_af63a14c8601884b));
+            _nv_if_2235 = NOVA_UNIT; (void)(Nova_StringBuilder_method_append(buf, _nova_strlit_af63a14c8601884b));
         }
-        (void)(_nv_if_2232);
+        (void)(_nv_if_2235);
         (void)(nova_fn_8encoding4json11write_value(buf, x));
         first = false;
     }
-    _nv_tmp_2231 = NOVA_UNIT;
-    (void)(_nv_tmp_2231);
+    _nv_tmp_2234 = NOVA_UNIT;
+    (void)(_nv_tmp_2234);
     Nova_StringBuilder_method_append(buf, _nova_strlit_af64104c860244e8);
     return NOVA_UNIT;
 }
@@ -19646,27 +19653,27 @@ static nova_unit nova_fn_8encoding4json12write_object(Nova_StringBuilder* buf, N
     nova_preempt_check();
     (void)(Nova_StringBuilder_method_append(buf, _nova_strlit_af63f64c860218ba));
     nova_bool first = true;
-    Nova_IndexMapIter____nova_str__Nova_JsonValue_p* _nv_tmp_2234 = IndexMap____nova_str__Nova_JsonValue_p_method_iter(m);
-    nova_unit _nv_tmp_2236;
+    Nova_IndexMapIter____nova_str__Nova_JsonValue_p* _nv_tmp_2237 = IndexMap____nova_str__Nova_JsonValue_p_method_iter(m);
+    nova_unit _nv_tmp_2239;
     for (;;) {
-        NovaOpt__NovaTuple_2_8_nova_str_16_Nova_JsonValue_p _nv_tmp_2235 = Nova_IndexMapIter____nova_str__Nova_JsonValue_p_method_next(_nv_tmp_2234);
-        if (_nv_tmp_2235.tag == NOVA_TAG_Option_None) break;
-        _NovaTuple_2_8_nova_str_16_Nova_JsonValue_p _nv_tmp_2233 = _nv_tmp_2235.value;
-        nova_str k = _nv_tmp_2233.f0;
-        Nova_JsonValue* v = (Nova_JsonValue*)_nv_tmp_2233.f1;
+        NovaOpt__NovaTuple_2_8_nova_str_16_Nova_JsonValue_p _nv_tmp_2238 = Nova_IndexMapIter____nova_str__Nova_JsonValue_p_method_next(_nv_tmp_2237);
+        if (_nv_tmp_2238.tag == NOVA_TAG_Option_None) break;
+        _NovaTuple_2_8_nova_str_16_Nova_JsonValue_p _nv_tmp_2236 = _nv_tmp_2238.value;
+        nova_str k = _nv_tmp_2236.f0;
+        Nova_JsonValue* v = (Nova_JsonValue*)_nv_tmp_2236.f1;
         nova_preempt_check();
-        nova_unit _nv_if_2237;
+        nova_unit _nv_if_2240;
         if ((!first)) {
-            _nv_if_2237 = NOVA_UNIT; (void)(Nova_StringBuilder_method_append(buf, _nova_strlit_af63a14c8601884b));
+            _nv_if_2240 = NOVA_UNIT; (void)(Nova_StringBuilder_method_append(buf, _nova_strlit_af63a14c8601884b));
         }
-        (void)(_nv_if_2237);
+        (void)(_nv_if_2240);
         (void)(nova_fn_8encoding4json12write_string(buf, k));
         (void)(Nova_StringBuilder_method_append(buf, _nova_strlit_af63b74c8601adad));
         (void)(nova_fn_8encoding4json11write_value(buf, v));
         first = false;
     }
-    _nv_tmp_2236 = NOVA_UNIT;
-    (void)(_nv_tmp_2236);
+    _nv_tmp_2239 = NOVA_UNIT;
+    (void)(_nv_tmp_2239);
     Nova_StringBuilder_method_append(buf, _nova_strlit_af63f04c86020e88);
     return NOVA_UNIT;
 }
@@ -19678,300 +19685,300 @@ static nova_str Nova_JsonValue_method_to_str_pretty(Nova_JsonValue* nova_self) {
 
 static nova_unit Nova_JsonValue_method_display(Nova_JsonValue* nova_self, Nova_FmtCtx* f) {
     nova_preempt_check();
-    nova_unit _nv_if_2238;
+    nova_unit _nv_if_2241;
     if (Nova_FmtCtx_method_alternate(f)) {
-        _nv_if_2238 = NOVA_UNIT; (void)(Nova_FmtCtx_method_write(f, Nova_str_method_bytes(Nova_JsonValue_method_to_str_pretty(nova_self))));
+        _nv_if_2241 = NOVA_UNIT; (void)(Nova_FmtCtx_method_write(f, Nova_str_method_bytes(Nova_JsonValue_method_to_str_pretty(nova_self))));
     } else {
-        _nv_if_2238 = NOVA_UNIT; (void)(Nova_FmtCtx_method_write(f, Nova_str_method_bytes(Nova_JsonValue_method_to_str(nova_self))));
+        _nv_if_2241 = NOVA_UNIT; (void)(Nova_FmtCtx_method_write(f, Nova_str_method_bytes(Nova_JsonValue_method_to_str(nova_self))));
     }
-    _nv_if_2238;
+    _nv_if_2241;
     return NOVA_UNIT;
 }
 
 static nova_str nova_fn_8encoding4json9pretty_at(Nova_JsonValue* v, nova_int depth) {
     nova_preempt_check();
-    Nova_JsonValue* _nv_scr_2239 = v;
-    nova_str _nv_match_2240;
-    int _nv_matched_2241 = 0;
-    if (!_nv_matched_2241 && ((_nv_scr_2239->tag == NOVA_TAG_JsonValue_Array))) {
-        Nova_Vec____Nova_JsonValue_p* xs = _nv_scr_2239->payload.Array._0;
+    Nova_JsonValue* _nv_scr_2242 = v;
+    nova_str _nv_match_2243;
+    int _nv_matched_2244 = 0;
+    if (!_nv_matched_2244 && ((_nv_scr_2242->tag == NOVA_TAG_JsonValue_Array))) {
+        Nova_Vec____Nova_JsonValue_p* xs = _nv_scr_2242->payload.Array._0;
         if ((Vec____Nova_JsonValue_p_method_len(xs) == ((nova_int)0LL))) {
-            _nv_match_2240 = _nova_strlit_09612b07b5ecb5a5;
-            _nv_matched_2241 = 1;
+            _nv_match_2243 = _nova_strlit_09612b07b5ecb5a5;
+            _nv_matched_2244 = 1;
         }
     }
-    if (!_nv_matched_2241 && ((_nv_scr_2239->tag == NOVA_TAG_JsonValue_Array))) {
-        Nova_Vec____Nova_JsonValue_p* xs = _nv_scr_2239->payload.Array._0;
-        _nv_match_2240 = nova_fn_8encoding4json12pretty_array(xs, depth);
-        _nv_matched_2241 = 1;
+    if (!_nv_matched_2244 && ((_nv_scr_2242->tag == NOVA_TAG_JsonValue_Array))) {
+        Nova_Vec____Nova_JsonValue_p* xs = _nv_scr_2242->payload.Array._0;
+        _nv_match_2243 = nova_fn_8encoding4json12pretty_array(xs, depth);
+        _nv_matched_2244 = 1;
     }
-    if (!_nv_matched_2241 && ((_nv_scr_2239->tag == NOVA_TAG_JsonValue_Object))) {
-        Nova_IndexMap____nova_str__Nova_JsonValue_p* m = _nv_scr_2239->payload.Object._0;
+    if (!_nv_matched_2244 && ((_nv_scr_2242->tag == NOVA_TAG_JsonValue_Object))) {
+        Nova_IndexMap____nova_str__Nova_JsonValue_p* m = _nv_scr_2242->payload.Object._0;
         if ((IndexMap____nova_str__Nova_JsonValue_p_method_len(m) == ((nova_int)0LL))) {
-            _nv_match_2240 = _nova_strlit_08f44b07b5901a25;
-            _nv_matched_2241 = 1;
+            _nv_match_2243 = _nova_strlit_08f44b07b5901a25;
+            _nv_matched_2244 = 1;
         }
     }
-    if (!_nv_matched_2241 && ((_nv_scr_2239->tag == NOVA_TAG_JsonValue_Object))) {
-        Nova_IndexMap____nova_str__Nova_JsonValue_p* m = _nv_scr_2239->payload.Object._0;
-        _nv_match_2240 = nova_fn_8encoding4json13pretty_object(m, depth);
-        _nv_matched_2241 = 1;
+    if (!_nv_matched_2244 && ((_nv_scr_2242->tag == NOVA_TAG_JsonValue_Object))) {
+        Nova_IndexMap____nova_str__Nova_JsonValue_p* m = _nv_scr_2242->payload.Object._0;
+        _nv_match_2243 = nova_fn_8encoding4json13pretty_object(m, depth);
+        _nv_matched_2244 = 1;
     }
-    if (!_nv_matched_2241 && (true)) {
-        _nv_match_2240 = Nova_JsonValue_method_to_str(v);
-        _nv_matched_2241 = 1;
+    if (!_nv_matched_2244 && (true)) {
+        _nv_match_2243 = Nova_JsonValue_method_to_str(v);
+        _nv_matched_2244 = 1;
     }
-    return _nv_match_2240;
+    return _nv_match_2243;
 }
 
 static nova_str nova_fn_8encoding4json12pretty_array(Nova_Vec____Nova_JsonValue_p* xs, nova_int depth) {
     nova_preempt_check();
     nova_str inner_indent = nova_fn_8encoding4json6indent(nova_int_checked_add(depth, ((nova_int)1LL)));
     nova_str outer_indent = nova_fn_8encoding4json6indent(depth);
-    Nova_StringBuilder* _nv_tmp_2242;
+    Nova_StringBuilder* _nv_tmp_2245;
     {
         nova_int cap = Nova_const_runtime_string_builder_INITIAL_CAPACITY;
-        _nv_tmp_2242 = Nova_StringBuilder_static_new(cap);
+        _nv_tmp_2245 = Nova_StringBuilder_static_new(cap);
     }
-    Nova_StringBuilder* buf = _nv_tmp_2242;
+    Nova_StringBuilder* buf = _nv_tmp_2245;
     (void)(Nova_StringBuilder_method_append(buf, _nova_strlit_0960f407b5ec5830));
     nova_bool first = true;
-    NovaValue_VecIter____Nova_JsonValue_p _nv_tmp_2243 = Vec____Nova_JsonValue_p_method_iter(xs);
-    nova_unit _nv_tmp_2245;
+    NovaValue_VecIter____Nova_JsonValue_p _nv_tmp_2246 = Vec____Nova_JsonValue_p_method_iter(xs);
+    nova_unit _nv_tmp_2248;
     for (;;) {
-        NovaOpt_Nova_JsonValue_p _nv_tmp_2244 = Nova_VecIter____Nova_JsonValue_p_method_next(&_nv_tmp_2243);
-        if (_nv_tmp_2244.value == NULL) break;
-        Nova_JsonValue* x = _nv_tmp_2244.value;
+        NovaOpt_Nova_JsonValue_p _nv_tmp_2247 = Nova_VecIter____Nova_JsonValue_p_method_next(&_nv_tmp_2246);
+        if (_nv_tmp_2247.value == NULL) break;
+        Nova_JsonValue* x = _nv_tmp_2247.value;
         nova_preempt_check();
-        nova_unit _nv_if_2246;
+        nova_unit _nv_if_2249;
         if ((!first)) {
-            _nv_if_2246 = NOVA_UNIT; (void)(Nova_StringBuilder_method_append(buf, _nova_strlit_07d35607b49a8673));
+            _nv_if_2249 = NOVA_UNIT; (void)(Nova_StringBuilder_method_append(buf, _nova_strlit_07d35607b49a8673));
         }
-        (void)(_nv_if_2246);
+        (void)(_nv_if_2249);
         (void)(Nova_StringBuilder_method_append(buf, inner_indent));
         (void)(Nova_StringBuilder_method_append(buf, nova_fn_8encoding4json9pretty_at(x, nova_int_checked_add(depth, ((nova_int)1LL)))));
         first = false;
     }
-    _nv_tmp_2245 = NOVA_UNIT;
-    (void)(_nv_tmp_2245);
+    _nv_tmp_2248 = NOVA_UNIT;
+    (void)(_nv_tmp_2248);
     (void)(Nova_StringBuilder_method_append(buf, _nova_strlit_af63c74c8601c8dd));
     (void)(Nova_StringBuilder_method_append(buf, outer_indent));
     (void)(Nova_StringBuilder_method_append(buf, _nova_strlit_af64104c860244e8));
-    nova_str _nv_tmp_2247 = Nova_StringBuilder_consume_into_str(buf);
-    return _nv_tmp_2247;
+    nova_str _nv_tmp_2250 = Nova_StringBuilder_consume_into_str(buf);
+    return _nv_tmp_2250;
 }
 
 static nova_str nova_fn_8encoding4json13pretty_object(Nova_IndexMap____nova_str__Nova_JsonValue_p* m, nova_int depth) {
     nova_preempt_check();
     nova_str inner_indent = nova_fn_8encoding4json6indent(nova_int_checked_add(depth, ((nova_int)1LL)));
     nova_str outer_indent = nova_fn_8encoding4json6indent(depth);
-    Nova_StringBuilder* _nv_tmp_2248;
+    Nova_StringBuilder* _nv_tmp_2251;
     {
         nova_int cap = Nova_const_runtime_string_builder_INITIAL_CAPACITY;
-        _nv_tmp_2248 = Nova_StringBuilder_static_new(cap);
+        _nv_tmp_2251 = Nova_StringBuilder_static_new(cap);
     }
-    Nova_StringBuilder* buf = _nv_tmp_2248;
+    Nova_StringBuilder* buf = _nv_tmp_2251;
     (void)(Nova_StringBuilder_method_append(buf, _nova_strlit_08f43407b58ff310));
     nova_bool first = true;
-    Nova_IndexMapIter____nova_str__Nova_JsonValue_p* _nv_tmp_2250 = IndexMap____nova_str__Nova_JsonValue_p_method_iter(m);
-    nova_unit _nv_tmp_2252;
+    Nova_IndexMapIter____nova_str__Nova_JsonValue_p* _nv_tmp_2253 = IndexMap____nova_str__Nova_JsonValue_p_method_iter(m);
+    nova_unit _nv_tmp_2255;
     for (;;) {
-        NovaOpt__NovaTuple_2_8_nova_str_16_Nova_JsonValue_p _nv_tmp_2251 = Nova_IndexMapIter____nova_str__Nova_JsonValue_p_method_next(_nv_tmp_2250);
-        if (_nv_tmp_2251.tag == NOVA_TAG_Option_None) break;
-        _NovaTuple_2_8_nova_str_16_Nova_JsonValue_p _nv_tmp_2249 = _nv_tmp_2251.value;
-        nova_str k = _nv_tmp_2249.f0;
-        Nova_JsonValue* v = (Nova_JsonValue*)_nv_tmp_2249.f1;
+        NovaOpt__NovaTuple_2_8_nova_str_16_Nova_JsonValue_p _nv_tmp_2254 = Nova_IndexMapIter____nova_str__Nova_JsonValue_p_method_next(_nv_tmp_2253);
+        if (_nv_tmp_2254.tag == NOVA_TAG_Option_None) break;
+        _NovaTuple_2_8_nova_str_16_Nova_JsonValue_p _nv_tmp_2252 = _nv_tmp_2254.value;
+        nova_str k = _nv_tmp_2252.f0;
+        Nova_JsonValue* v = (Nova_JsonValue*)_nv_tmp_2252.f1;
         nova_preempt_check();
-        nova_unit _nv_if_2253;
+        nova_unit _nv_if_2256;
         if ((!first)) {
-            _nv_if_2253 = NOVA_UNIT; (void)(Nova_StringBuilder_method_append(buf, _nova_strlit_07d35607b49a8673));
+            _nv_if_2256 = NOVA_UNIT; (void)(Nova_StringBuilder_method_append(buf, _nova_strlit_07d35607b49a8673));
         }
-        (void)(_nv_if_2253);
+        (void)(_nv_if_2256);
         (void)(Nova_StringBuilder_method_append(buf, inner_indent));
         (void)(Nova_StringBuilder_method_append(buf, nova_fn_8encoding4json13format_string(k)));
         (void)(Nova_StringBuilder_method_append(buf, _nova_strlit_081e0407b4d9e697));
         (void)(Nova_StringBuilder_method_append(buf, nova_fn_8encoding4json9pretty_at(v, nova_int_checked_add(depth, ((nova_int)1LL)))));
         first = false;
     }
-    _nv_tmp_2252 = NOVA_UNIT;
-    (void)(_nv_tmp_2252);
+    _nv_tmp_2255 = NOVA_UNIT;
+    (void)(_nv_tmp_2255);
     (void)(Nova_StringBuilder_method_append(buf, _nova_strlit_af63c74c8601c8dd));
     (void)(Nova_StringBuilder_method_append(buf, outer_indent));
     (void)(Nova_StringBuilder_method_append(buf, _nova_strlit_af63f04c86020e88));
-    nova_str _nv_tmp_2254 = Nova_StringBuilder_consume_into_str(buf);
-    return _nv_tmp_2254;
+    nova_str _nv_tmp_2257 = Nova_StringBuilder_consume_into_str(buf);
+    return _nv_tmp_2257;
 }
 
 static nova_str nova_fn_8encoding4json6indent(nova_int depth) {
     nova_preempt_check();
-    Nova_StringBuilder* _nv_tmp_2255;
+    Nova_StringBuilder* _nv_tmp_2258;
     {
         nova_int cap = Nova_const_runtime_string_builder_INITIAL_CAPACITY;
-        _nv_tmp_2255 = Nova_StringBuilder_static_new(cap);
+        _nv_tmp_2258 = Nova_StringBuilder_static_new(cap);
     }
-    Nova_StringBuilder* buf = _nv_tmp_2255;
-    nova_int _nv_tmp_2256 = depth;
-    nova_unit _nv_tmp_2257;
-    for (nova_int i = ((nova_int)0LL); i < _nv_tmp_2256; i++) {
+    Nova_StringBuilder* buf = _nv_tmp_2258;
+    nova_int _nv_tmp_2259 = depth;
+    nova_unit _nv_tmp_2260;
+    for (nova_int i = ((nova_int)0LL); i < _nv_tmp_2259; i++) {
         nova_preempt_check();
         (void)(Nova_StringBuilder_method_append(buf, _nova_strlit_07c5a807b48ed46d));
     }
-    _nv_tmp_2257 = NOVA_UNIT;
-    (void)(_nv_tmp_2257);
-    nova_str _nv_tmp_2258 = Nova_StringBuilder_consume_into_str(buf);
-    return _nv_tmp_2258;
+    _nv_tmp_2260 = NOVA_UNIT;
+    (void)(_nv_tmp_2260);
+    nova_str _nv_tmp_2261 = Nova_StringBuilder_consume_into_str(buf);
+    return _nv_tmp_2261;
 }
 
 static Nova_SerFrame* Nova_SerFrame_static_obj_frame(void) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    Nova_SerFrame* _nv_tmp_2259 = (Nova_SerFrame*)nova_alloc(sizeof(Nova_SerFrame));
-    _nv_tmp_2259->is_obj = true;
-    _nv_tmp_2259->obj = Nova_JsonObject_static_new();
-    Nova_Vec____Nova_JsonValue_p* _nv_tmp_2260 = Nova_Vec____Nova_JsonValue_p_static_new(0);
-    _nv_tmp_2259->arr = _nv_tmp_2260;
-    _nv_tmp_2259->pending = nova_str_of((const uint8_t*)"", 0);
-    return _nv_tmp_2259;
+    Nova_SerFrame* _nv_tmp_2262 = (Nova_SerFrame*)nova_alloc(sizeof(Nova_SerFrame));
+    _nv_tmp_2262->is_obj = true;
+    _nv_tmp_2262->obj = Nova_JsonObject_static_new();
+    Nova_Vec____Nova_JsonValue_p* _nv_tmp_2263 = Nova_Vec____Nova_JsonValue_p_static_new(0);
+    _nv_tmp_2262->arr = _nv_tmp_2263;
+    _nv_tmp_2262->pending = nova_str_of((const uint8_t*)"", 0);
+    return _nv_tmp_2262;
 }
 
 static Nova_SerFrame* Nova_SerFrame_static_obj_frame__sret(Nova_SerFrame* _out) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    Nova_SerFrame* _nv_tmp_2261 = _out;
-    _nv_tmp_2261->is_obj = true;
-    _nv_tmp_2261->obj = Nova_JsonObject_static_new();
-    Nova_Vec____Nova_JsonValue_p* _nv_tmp_2262 = Nova_Vec____Nova_JsonValue_p_static_new(0);
-    _nv_tmp_2261->arr = _nv_tmp_2262;
-    _nv_tmp_2261->pending = nova_str_of((const uint8_t*)"", 0);
-    return _nv_tmp_2261;
+    Nova_SerFrame* _nv_tmp_2264 = _out;
+    _nv_tmp_2264->is_obj = true;
+    _nv_tmp_2264->obj = Nova_JsonObject_static_new();
+    Nova_Vec____Nova_JsonValue_p* _nv_tmp_2265 = Nova_Vec____Nova_JsonValue_p_static_new(0);
+    _nv_tmp_2264->arr = _nv_tmp_2265;
+    _nv_tmp_2264->pending = nova_str_of((const uint8_t*)"", 0);
+    return _nv_tmp_2264;
 }
 
 static Nova_SerFrame* Nova_SerFrame_static_arr_frame(void) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    Nova_SerFrame* _nv_tmp_2263 = (Nova_SerFrame*)nova_alloc(sizeof(Nova_SerFrame));
-    _nv_tmp_2263->is_obj = false;
-    _nv_tmp_2263->obj = Nova_JsonObject_static_new();
-    Nova_Vec____Nova_JsonValue_p* _nv_tmp_2264 = Nova_Vec____Nova_JsonValue_p_static_new(0);
-    _nv_tmp_2263->arr = _nv_tmp_2264;
-    _nv_tmp_2263->pending = nova_str_of((const uint8_t*)"", 0);
-    return _nv_tmp_2263;
+    Nova_SerFrame* _nv_tmp_2266 = (Nova_SerFrame*)nova_alloc(sizeof(Nova_SerFrame));
+    _nv_tmp_2266->is_obj = false;
+    _nv_tmp_2266->obj = Nova_JsonObject_static_new();
+    Nova_Vec____Nova_JsonValue_p* _nv_tmp_2267 = Nova_Vec____Nova_JsonValue_p_static_new(0);
+    _nv_tmp_2266->arr = _nv_tmp_2267;
+    _nv_tmp_2266->pending = nova_str_of((const uint8_t*)"", 0);
+    return _nv_tmp_2266;
 }
 
 static Nova_SerFrame* Nova_SerFrame_static_arr_frame__sret(Nova_SerFrame* _out) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    Nova_SerFrame* _nv_tmp_2265 = _out;
-    _nv_tmp_2265->is_obj = false;
-    _nv_tmp_2265->obj = Nova_JsonObject_static_new();
-    Nova_Vec____Nova_JsonValue_p* _nv_tmp_2266 = Nova_Vec____Nova_JsonValue_p_static_new(0);
-    _nv_tmp_2265->arr = _nv_tmp_2266;
-    _nv_tmp_2265->pending = nova_str_of((const uint8_t*)"", 0);
-    return _nv_tmp_2265;
+    Nova_SerFrame* _nv_tmp_2268 = _out;
+    _nv_tmp_2268->is_obj = false;
+    _nv_tmp_2268->obj = Nova_JsonObject_static_new();
+    Nova_Vec____Nova_JsonValue_p* _nv_tmp_2269 = Nova_Vec____Nova_JsonValue_p_static_new(0);
+    _nv_tmp_2268->arr = _nv_tmp_2269;
+    _nv_tmp_2268->pending = nova_str_of((const uint8_t*)"", 0);
+    return _nv_tmp_2268;
 }
 
 static Nova_JsonSerializer* Nova_JsonSerializer_static_new(void) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    Nova_JsonSerializer* _nv_tmp_2267 = (Nova_JsonSerializer*)nova_alloc(sizeof(Nova_JsonSerializer));
-    _nv_tmp_2267->root = Nova_JsonValue_static_null();
-    _nv_tmp_2267->has_root = false;
-    Nova_Vec____Nova_SerFrame_p* _nv_tmp_2268 = Nova_Vec____Nova_SerFrame_p_static_new(0);
-    _nv_tmp_2267->stack = _nv_tmp_2268;
-    _nv_tmp_2267->depth = ((nova_int)0LL);
-    _nv_tmp_2267->max_depth = ((nova_int)128LL);
-    return _nv_tmp_2267;
+    Nova_JsonSerializer* _nv_tmp_2270 = (Nova_JsonSerializer*)nova_alloc(sizeof(Nova_JsonSerializer));
+    _nv_tmp_2270->root = Nova_JsonValue_static_null();
+    _nv_tmp_2270->has_root = false;
+    Nova_Vec____Nova_SerFrame_p* _nv_tmp_2271 = Nova_Vec____Nova_SerFrame_p_static_new(0);
+    _nv_tmp_2270->stack = _nv_tmp_2271;
+    _nv_tmp_2270->depth = ((nova_int)0LL);
+    _nv_tmp_2270->max_depth = ((nova_int)128LL);
+    return _nv_tmp_2270;
 }
 
 static Nova_JsonSerializer* Nova_JsonSerializer_static_new__sret(Nova_JsonSerializer* _out) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    Nova_JsonSerializer* _nv_tmp_2269 = _out;
-    _nv_tmp_2269->root = Nova_JsonValue_static_null();
-    _nv_tmp_2269->has_root = false;
-    Nova_Vec____Nova_SerFrame_p* _nv_tmp_2270 = Nova_Vec____Nova_SerFrame_p_static_new(0);
-    _nv_tmp_2269->stack = _nv_tmp_2270;
-    _nv_tmp_2269->depth = ((nova_int)0LL);
-    _nv_tmp_2269->max_depth = ((nova_int)128LL);
-    return _nv_tmp_2269;
+    Nova_JsonSerializer* _nv_tmp_2272 = _out;
+    _nv_tmp_2272->root = Nova_JsonValue_static_null();
+    _nv_tmp_2272->has_root = false;
+    Nova_Vec____Nova_SerFrame_p* _nv_tmp_2273 = Nova_Vec____Nova_SerFrame_p_static_new(0);
+    _nv_tmp_2272->stack = _nv_tmp_2273;
+    _nv_tmp_2272->depth = ((nova_int)0LL);
+    _nv_tmp_2272->max_depth = ((nova_int)128LL);
+    return _nv_tmp_2272;
 }
 
 static NovaRes_nova_unit_NovaValue_SerError* Nova_JsonSerializer_method_put(Nova_JsonSerializer* nova_self, Nova_JsonValue* v) {
     nova_preempt_check();
-    NovaOpt_Nova_SerFrame_p _nv_scr_2271 = Vec____Nova_SerFrame_p_method_pop((nova_self->stack));
-    NovaRes_nova_unit_NovaValue_SerError* _nv_match_2272;
-    int _nv_matched_2273 = 0;
-    if (!_nv_matched_2273 && ((_nv_scr_2271.value == NULL))) {
+    NovaOpt_Nova_SerFrame_p _nv_scr_2274 = Vec____Nova_SerFrame_p_method_pop((nova_self->stack));
+    NovaRes_nova_unit_NovaValue_SerError* _nv_match_2275;
+    int _nv_matched_2276 = 0;
+    if (!_nv_matched_2276 && ((_nv_scr_2274.value == NULL))) {
         (nova_self->root) = v;
         (nova_self->has_root) = true;
-        _nv_match_2272 = nova_make_NovaRes_nova_unit_NovaValue_SerError_Ok(NOVA_UNIT);
-        _nv_matched_2273 = 1;
+        _nv_match_2275 = nova_make_NovaRes_nova_unit_NovaValue_SerError_Ok(NOVA_UNIT);
+        _nv_matched_2276 = 1;
     }
-    if (!_nv_matched_2273 && ((_nv_scr_2271.value != NULL))) {
-        Nova_SerFrame* fr = _nv_scr_2271.value;
-        nova_unit _nv_if_2274;
+    if (!_nv_matched_2276 && ((_nv_scr_2274.value != NULL))) {
+        Nova_SerFrame* fr = _nv_scr_2274.value;
+        nova_unit _nv_if_2277;
         if ((fr->is_obj)) {
             (void)(IndexMap____nova_str__Nova_JsonValue_p_method_insert((fr->obj), (fr->pending), v));
             (fr->pending) = nova_str_of((const uint8_t*)"", 0);
-            _nv_if_2274 = NOVA_UNIT;
+            _nv_if_2277 = NOVA_UNIT;
         } else {
-            _nv_if_2274 = NOVA_UNIT; (void)(Vec____Nova_JsonValue_p_method_push((fr->arr), v));
+            _nv_if_2277 = NOVA_UNIT; (void)(Vec____Nova_JsonValue_p_method_push((fr->arr), v));
         }
-        (void)(_nv_if_2274);
+        (void)(_nv_if_2277);
         (void)(Vec____Nova_SerFrame_p_method_push((nova_self->stack), fr));
-        _nv_match_2272 = nova_make_NovaRes_nova_unit_NovaValue_SerError_Ok(NOVA_UNIT);
-        _nv_matched_2273 = 1;
+        _nv_match_2275 = nova_make_NovaRes_nova_unit_NovaValue_SerError_Ok(NOVA_UNIT);
+        _nv_matched_2276 = 1;
     }
-    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_2275 = _nv_match_2272;
-    return _nv_tmp_2275;
+    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_2278 = _nv_match_2275;
+    return _nv_tmp_2278;
 }
 
 static NovaRes_nova_unit_NovaValue_SerError* Nova_JsonSerializer_method_remember_key(Nova_JsonSerializer* nova_self, nova_str key) {
     nova_preempt_check();
-    NovaOpt_Nova_SerFrame_p _nv_scr_2276 = Vec____Nova_SerFrame_p_method_pop((nova_self->stack));
-    NovaRes_nova_unit_NovaValue_SerError* _nv_match_2277;
-    int _nv_matched_2278 = 0;
-    if (!_nv_matched_2278 && ((_nv_scr_2276.value == NULL))) {
-        NovaValue_SerError _nv_tmp_2279;
+    NovaOpt_Nova_SerFrame_p _nv_scr_2279 = Vec____Nova_SerFrame_p_method_pop((nova_self->stack));
+    NovaRes_nova_unit_NovaValue_SerError* _nv_match_2280;
+    int _nv_matched_2281 = 0;
+    if (!_nv_matched_2281 && ((_nv_scr_2279.value == NULL))) {
+        NovaValue_SerError _nv_tmp_2282;
         {
             Nova_SerErrorKind* __nova_arg_src0 = nova_make_SerErrorKind_SerOther(_nova_strlit_c877b3ca7bfd2c2c);
             Nova_SerErrorKind* __nova_bind_kind = __nova_arg_src0;
             nova_str __nova_bind_path = nova_str_of((const uint8_t*)"", 0);
-            _nv_tmp_2279 = Nova_SerError_static_new(__nova_bind_kind, __nova_bind_path);
+            _nv_tmp_2282 = Nova_SerError_static_new(__nova_bind_kind, __nova_bind_path);
         }
-        _nv_match_2277 = nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_2279);
-        _nv_matched_2278 = 1;
+        _nv_match_2280 = nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_2282);
+        _nv_matched_2281 = 1;
     }
-    if (!_nv_matched_2278 && ((_nv_scr_2276.value != NULL))) {
-        Nova_SerFrame* fr = _nv_scr_2276.value;
+    if (!_nv_matched_2281 && ((_nv_scr_2279.value != NULL))) {
+        Nova_SerFrame* fr = _nv_scr_2279.value;
         (fr->pending) = key;
         (void)(Vec____Nova_SerFrame_p_method_push((nova_self->stack), fr));
-        _nv_match_2277 = nova_make_NovaRes_nova_unit_NovaValue_SerError_Ok(NOVA_UNIT);
-        _nv_matched_2278 = 1;
+        _nv_match_2280 = nova_make_NovaRes_nova_unit_NovaValue_SerError_Ok(NOVA_UNIT);
+        _nv_matched_2281 = 1;
     }
-    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_2280 = _nv_match_2277;
-    return _nv_tmp_2280;
+    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_2283 = _nv_match_2280;
+    return _nv_tmp_2283;
 }
 
 static NovaRes_nova_unit_NovaValue_SerError* Nova_JsonSerializer_method_finish_obj(Nova_JsonSerializer* nova_self) {
     nova_preempt_check();
-    nova_int* _nv_ca_2281 = &((nova_self->depth));
-    *_nv_ca_2281 = nova_int_checked_sub(*_nv_ca_2281, ((nova_int)1LL));
-    NovaOpt_Nova_SerFrame_p _nv_scr_2282 = Vec____Nova_SerFrame_p_method_pop((nova_self->stack));
-    NovaRes_nova_unit_NovaValue_SerError* _nv_match_2283;
-    int _nv_matched_2284 = 0;
-    if (!_nv_matched_2284 && ((_nv_scr_2282.value == NULL))) {
-        NovaValue_SerError _nv_tmp_2285;
+    nova_int* _nv_ca_2284 = &((nova_self->depth));
+    *_nv_ca_2284 = nova_int_checked_sub(*_nv_ca_2284, ((nova_int)1LL));
+    NovaOpt_Nova_SerFrame_p _nv_scr_2285 = Vec____Nova_SerFrame_p_method_pop((nova_self->stack));
+    NovaRes_nova_unit_NovaValue_SerError* _nv_match_2286;
+    int _nv_matched_2287 = 0;
+    if (!_nv_matched_2287 && ((_nv_scr_2285.value == NULL))) {
+        NovaValue_SerError _nv_tmp_2288;
         {
             Nova_SerErrorKind* __nova_arg_src0 = nova_make_SerErrorKind_SerOther(_nova_strlit_91d335c9fe4ba2bf);
             Nova_SerErrorKind* __nova_bind_kind = __nova_arg_src0;
             nova_str __nova_bind_path = nova_str_of((const uint8_t*)"", 0);
-            _nv_tmp_2285 = Nova_SerError_static_new(__nova_bind_kind, __nova_bind_path);
+            _nv_tmp_2288 = Nova_SerError_static_new(__nova_bind_kind, __nova_bind_path);
         }
-        _nv_match_2283 = nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_2285);
-        _nv_matched_2284 = 1;
+        _nv_match_2286 = nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_2288);
+        _nv_matched_2287 = 1;
     }
-    if (!_nv_matched_2284 && ((_nv_scr_2282.value != NULL))) {
-        Nova_SerFrame* fr = _nv_scr_2282.value;
-        _nv_match_2283 = Nova_JsonSerializer_method_put(nova_self, nova_make_JsonValue_Object((fr->obj)));
-        _nv_matched_2284 = 1;
+    if (!_nv_matched_2287 && ((_nv_scr_2285.value != NULL))) {
+        Nova_SerFrame* fr = _nv_scr_2285.value;
+        _nv_match_2286 = Nova_JsonSerializer_method_put(nova_self, nova_make_JsonValue_Object((fr->obj)));
+        _nv_matched_2287 = 1;
     }
-    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_2286 = _nv_match_2283;
-    return _nv_tmp_2286;
+    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_2289 = _nv_match_2286;
+    return _nv_tmp_2289;
 }
 
 static NovaRes_nova_unit_NovaValue_SerError* Nova_JsonSerializer_method_serialize_bool(Nova_JsonSerializer* nova_self, nova_bool v) {
@@ -19981,29 +19988,11 @@ static NovaRes_nova_unit_NovaValue_SerError* Nova_JsonSerializer_method_serializ
 
 static NovaRes_nova_unit_NovaValue_SerError* Nova_JsonSerializer_method_serialize_int(Nova_JsonSerializer* nova_self, nova_int v) {
     nova_preempt_check();
-    nova_unit _nv_if_2287;
-    if (((v >= ((nova_int)9007199254740992LL)) || (v <= nova_int_checked_neg(((nova_int)9007199254740992LL))))) {
-        NovaValue_SerError _nv_tmp_2288;
-        {
-            Nova_SerErrorKind* __nova_arg_src0 = nova_make_SerErrorKind_SerLossyInteger(Nova_nova_int_method_to_str(v));
-            Nova_SerErrorKind* __nova_bind_kind = __nova_arg_src0;
-            nova_str __nova_bind_path = nova_str_of((const uint8_t*)"", 0);
-            _nv_tmp_2288 = Nova_SerError_static_new(__nova_bind_kind, __nova_bind_path);
-        }
-        return nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_2288);
-    }
-    (void)(_nv_if_2287);
-    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_2289 = Nova_JsonSerializer_method_put(nova_self, nova_make_JsonValue_Int(v));
-    return _nv_tmp_2289;
-}
-
-static NovaRes_nova_unit_NovaValue_SerError* Nova_JsonSerializer_method_serialize_uint(Nova_JsonSerializer* nova_self, uint64_t v) {
-    nova_preempt_check();
     nova_unit _nv_if_2290;
-    if ((v >= ((nova_int)9007199254740992LL))) {
+    if (((v >= ((nova_int)9007199254740992LL)) || (v <= nova_int_checked_neg(((nova_int)9007199254740992LL))))) {
         NovaValue_SerError _nv_tmp_2291;
         {
-            Nova_SerErrorKind* __nova_arg_src0 = nova_make_SerErrorKind_SerLossyInteger(Nova_uint64_t_method_to_str(v));
+            Nova_SerErrorKind* __nova_arg_src0 = nova_make_SerErrorKind_SerLossyInteger(Nova_nova_int_method_to_str(v));
             Nova_SerErrorKind* __nova_bind_kind = __nova_arg_src0;
             nova_str __nova_bind_path = nova_str_of((const uint8_t*)"", 0);
             _nv_tmp_2291 = Nova_SerError_static_new(__nova_bind_kind, __nova_bind_path);
@@ -20011,17 +20000,17 @@ static NovaRes_nova_unit_NovaValue_SerError* Nova_JsonSerializer_method_serializ
         return nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_2291);
     }
     (void)(_nv_if_2290);
-    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_2292 = Nova_JsonSerializer_method_put(nova_self, nova_make_JsonValue_Int(((nova_int)(v))));
+    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_2292 = Nova_JsonSerializer_method_put(nova_self, nova_make_JsonValue_Int(v));
     return _nv_tmp_2292;
 }
 
-static NovaRes_nova_unit_NovaValue_SerError* Nova_JsonSerializer_method_serialize_float(Nova_JsonSerializer* nova_self, nova_f64 v) {
+static NovaRes_nova_unit_NovaValue_SerError* Nova_JsonSerializer_method_serialize_uint(Nova_JsonSerializer* nova_self, uint64_t v) {
     nova_preempt_check();
     nova_unit _nv_if_2293;
-    if ((isnan(v) || isinf(v))) {
+    if ((v >= ((nova_int)9007199254740992LL))) {
         NovaValue_SerError _nv_tmp_2294;
         {
-            Nova_SerErrorKind* __nova_arg_src0 = nova_make_SerErrorKind_NonFiniteFloat();
+            Nova_SerErrorKind* __nova_arg_src0 = nova_make_SerErrorKind_SerLossyInteger(Nova_uint64_t_method_to_str(v));
             Nova_SerErrorKind* __nova_bind_kind = __nova_arg_src0;
             nova_str __nova_bind_path = nova_str_of((const uint8_t*)"", 0);
             _nv_tmp_2294 = Nova_SerError_static_new(__nova_bind_kind, __nova_bind_path);
@@ -20029,8 +20018,26 @@ static NovaRes_nova_unit_NovaValue_SerError* Nova_JsonSerializer_method_serializ
         return nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_2294);
     }
     (void)(_nv_if_2293);
-    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_2295 = Nova_JsonSerializer_method_put(nova_self, Nova_JsonValue_static_num(v));
+    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_2295 = Nova_JsonSerializer_method_put(nova_self, nova_make_JsonValue_Int(((nova_int)(v))));
     return _nv_tmp_2295;
+}
+
+static NovaRes_nova_unit_NovaValue_SerError* Nova_JsonSerializer_method_serialize_float(Nova_JsonSerializer* nova_self, nova_f64 v) {
+    nova_preempt_check();
+    nova_unit _nv_if_2296;
+    if ((isnan(v) || isinf(v))) {
+        NovaValue_SerError _nv_tmp_2297;
+        {
+            Nova_SerErrorKind* __nova_arg_src0 = nova_make_SerErrorKind_NonFiniteFloat();
+            Nova_SerErrorKind* __nova_bind_kind = __nova_arg_src0;
+            nova_str __nova_bind_path = nova_str_of((const uint8_t*)"", 0);
+            _nv_tmp_2297 = Nova_SerError_static_new(__nova_bind_kind, __nova_bind_path);
+        }
+        return nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_2297);
+    }
+    (void)(_nv_if_2296);
+    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_2298 = Nova_JsonSerializer_method_put(nova_self, Nova_JsonValue_static_num(v));
+    return _nv_tmp_2298;
 }
 
 static NovaRes_nova_unit_NovaValue_SerError* Nova_JsonSerializer_method_serialize_str(Nova_JsonSerializer* nova_self, nova_str v) {
@@ -20045,23 +20052,23 @@ static NovaRes_nova_unit_NovaValue_SerError* Nova_JsonSerializer_method_serializ
 
 static NovaRes_nova_unit_NovaValue_SerError* Nova_JsonSerializer_method_begin_struct(Nova_JsonSerializer* nova_self, nova_str name, nova_int len) {
     nova_preempt_check();
-    nova_int* _nv_ca_2296 = &((nova_self->depth));
-    *_nv_ca_2296 = nova_int_checked_add(*_nv_ca_2296, ((nova_int)1LL));
-    nova_unit _nv_if_2297;
+    nova_int* _nv_ca_2299 = &((nova_self->depth));
+    *_nv_ca_2299 = nova_int_checked_add(*_nv_ca_2299, ((nova_int)1LL));
+    nova_unit _nv_if_2300;
     if (((nova_self->depth) > (nova_self->max_depth))) {
-        NovaValue_SerError _nv_tmp_2298;
+        NovaValue_SerError _nv_tmp_2301;
         {
             Nova_SerErrorKind* __nova_arg_src0 = nova_make_SerErrorKind_SerDepthLimit();
             Nova_SerErrorKind* __nova_bind_kind = __nova_arg_src0;
             nova_str __nova_bind_path = nova_str_of((const uint8_t*)"", 0);
-            _nv_tmp_2298 = Nova_SerError_static_new(__nova_bind_kind, __nova_bind_path);
+            _nv_tmp_2301 = Nova_SerError_static_new(__nova_bind_kind, __nova_bind_path);
         }
-        return nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_2298);
+        return nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_2301);
     }
-    (void)(_nv_if_2297);
+    (void)(_nv_if_2300);
     (void)(Vec____Nova_SerFrame_p_method_push__Nova_SerFrame_p((nova_self->stack), Nova_SerFrame_static_obj_frame()));
-    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_2299 = nova_make_NovaRes_nova_unit_NovaValue_SerError_Ok(NOVA_UNIT);
-    return _nv_tmp_2299;
+    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_2302 = nova_make_NovaRes_nova_unit_NovaValue_SerError_Ok(NOVA_UNIT);
+    return _nv_tmp_2302;
 }
 
 static NovaRes_nova_unit_NovaValue_SerError* Nova_JsonSerializer_method_struct_field(Nova_JsonSerializer* nova_self, nova_str key) {
@@ -20076,23 +20083,23 @@ static NovaRes_nova_unit_NovaValue_SerError* Nova_JsonSerializer_method_end_stru
 
 static NovaRes_nova_unit_NovaValue_SerError* Nova_JsonSerializer_method_begin_map(Nova_JsonSerializer* nova_self, nova_int len) {
     nova_preempt_check();
-    nova_int* _nv_ca_2300 = &((nova_self->depth));
-    *_nv_ca_2300 = nova_int_checked_add(*_nv_ca_2300, ((nova_int)1LL));
-    nova_unit _nv_if_2301;
+    nova_int* _nv_ca_2303 = &((nova_self->depth));
+    *_nv_ca_2303 = nova_int_checked_add(*_nv_ca_2303, ((nova_int)1LL));
+    nova_unit _nv_if_2304;
     if (((nova_self->depth) > (nova_self->max_depth))) {
-        NovaValue_SerError _nv_tmp_2302;
+        NovaValue_SerError _nv_tmp_2305;
         {
             Nova_SerErrorKind* __nova_arg_src0 = nova_make_SerErrorKind_SerDepthLimit();
             Nova_SerErrorKind* __nova_bind_kind = __nova_arg_src0;
             nova_str __nova_bind_path = nova_str_of((const uint8_t*)"", 0);
-            _nv_tmp_2302 = Nova_SerError_static_new(__nova_bind_kind, __nova_bind_path);
+            _nv_tmp_2305 = Nova_SerError_static_new(__nova_bind_kind, __nova_bind_path);
         }
-        return nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_2302);
+        return nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_2305);
     }
-    (void)(_nv_if_2301);
+    (void)(_nv_if_2304);
     (void)(Vec____Nova_SerFrame_p_method_push__Nova_SerFrame_p((nova_self->stack), Nova_SerFrame_static_obj_frame()));
-    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_2303 = nova_make_NovaRes_nova_unit_NovaValue_SerError_Ok(NOVA_UNIT);
-    return _nv_tmp_2303;
+    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_2306 = nova_make_NovaRes_nova_unit_NovaValue_SerError_Ok(NOVA_UNIT);
+    return _nv_tmp_2306;
 }
 
 static NovaRes_nova_unit_NovaValue_SerError* Nova_JsonSerializer_method_map_key(Nova_JsonSerializer* nova_self, nova_str key) {
@@ -20107,104 +20114,104 @@ static NovaRes_nova_unit_NovaValue_SerError* Nova_JsonSerializer_method_end_map(
 
 static NovaRes_nova_unit_NovaValue_SerError* Nova_JsonSerializer_method_begin_seq(Nova_JsonSerializer* nova_self, nova_int len) {
     nova_preempt_check();
-    nova_int* _nv_ca_2304 = &((nova_self->depth));
-    *_nv_ca_2304 = nova_int_checked_add(*_nv_ca_2304, ((nova_int)1LL));
-    nova_unit _nv_if_2305;
+    nova_int* _nv_ca_2307 = &((nova_self->depth));
+    *_nv_ca_2307 = nova_int_checked_add(*_nv_ca_2307, ((nova_int)1LL));
+    nova_unit _nv_if_2308;
     if (((nova_self->depth) > (nova_self->max_depth))) {
-        NovaValue_SerError _nv_tmp_2306;
+        NovaValue_SerError _nv_tmp_2309;
         {
             Nova_SerErrorKind* __nova_arg_src0 = nova_make_SerErrorKind_SerDepthLimit();
             Nova_SerErrorKind* __nova_bind_kind = __nova_arg_src0;
             nova_str __nova_bind_path = nova_str_of((const uint8_t*)"", 0);
-            _nv_tmp_2306 = Nova_SerError_static_new(__nova_bind_kind, __nova_bind_path);
+            _nv_tmp_2309 = Nova_SerError_static_new(__nova_bind_kind, __nova_bind_path);
         }
-        return nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_2306);
+        return nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_2309);
     }
-    (void)(_nv_if_2305);
+    (void)(_nv_if_2308);
     (void)(Vec____Nova_SerFrame_p_method_push__Nova_SerFrame_p((nova_self->stack), Nova_SerFrame_static_arr_frame()));
-    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_2307 = nova_make_NovaRes_nova_unit_NovaValue_SerError_Ok(NOVA_UNIT);
-    return _nv_tmp_2307;
+    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_2310 = nova_make_NovaRes_nova_unit_NovaValue_SerError_Ok(NOVA_UNIT);
+    return _nv_tmp_2310;
 }
 
 static NovaRes_nova_unit_NovaValue_SerError* Nova_JsonSerializer_method_end_seq(Nova_JsonSerializer* nova_self) {
     nova_preempt_check();
-    nova_int* _nv_ca_2308 = &((nova_self->depth));
-    *_nv_ca_2308 = nova_int_checked_sub(*_nv_ca_2308, ((nova_int)1LL));
-    NovaOpt_Nova_SerFrame_p _nv_scr_2309 = Vec____Nova_SerFrame_p_method_pop((nova_self->stack));
-    NovaRes_nova_unit_NovaValue_SerError* _nv_match_2310;
-    int _nv_matched_2311 = 0;
-    if (!_nv_matched_2311 && ((_nv_scr_2309.value == NULL))) {
-        NovaValue_SerError _nv_tmp_2312;
+    nova_int* _nv_ca_2311 = &((nova_self->depth));
+    *_nv_ca_2311 = nova_int_checked_sub(*_nv_ca_2311, ((nova_int)1LL));
+    NovaOpt_Nova_SerFrame_p _nv_scr_2312 = Vec____Nova_SerFrame_p_method_pop((nova_self->stack));
+    NovaRes_nova_unit_NovaValue_SerError* _nv_match_2313;
+    int _nv_matched_2314 = 0;
+    if (!_nv_matched_2314 && ((_nv_scr_2312.value == NULL))) {
+        NovaValue_SerError _nv_tmp_2315;
         {
             Nova_SerErrorKind* __nova_arg_src0 = nova_make_SerErrorKind_SerOther(_nova_strlit_392b087e5487656b);
             Nova_SerErrorKind* __nova_bind_kind = __nova_arg_src0;
             nova_str __nova_bind_path = nova_str_of((const uint8_t*)"", 0);
-            _nv_tmp_2312 = Nova_SerError_static_new(__nova_bind_kind, __nova_bind_path);
+            _nv_tmp_2315 = Nova_SerError_static_new(__nova_bind_kind, __nova_bind_path);
         }
-        _nv_match_2310 = nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_2312);
-        _nv_matched_2311 = 1;
+        _nv_match_2313 = nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_2315);
+        _nv_matched_2314 = 1;
     }
-    if (!_nv_matched_2311 && ((_nv_scr_2309.value != NULL))) {
-        Nova_SerFrame* fr = _nv_scr_2309.value;
-        _nv_match_2310 = Nova_JsonSerializer_method_put(nova_self, Nova_JsonValue_static_array((fr->arr)));
-        _nv_matched_2311 = 1;
+    if (!_nv_matched_2314 && ((_nv_scr_2312.value != NULL))) {
+        Nova_SerFrame* fr = _nv_scr_2312.value;
+        _nv_match_2313 = Nova_JsonSerializer_method_put(nova_self, Nova_JsonValue_static_array((fr->arr)));
+        _nv_matched_2314 = 1;
     }
-    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_2313 = _nv_match_2310;
-    return _nv_tmp_2313;
+    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_2316 = _nv_match_2313;
+    return _nv_tmp_2316;
 }
 
 static Nova_JsonDeserializer* Nova_JsonDeserializer_static_new(Nova_JsonValue* v, nova_int depth, nova_int max_depth) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    Nova_JsonDeserializer* _nv_tmp_2314 = (Nova_JsonDeserializer*)nova_alloc(sizeof(Nova_JsonDeserializer));
-    _nv_tmp_2314->cur = v;
-    _nv_tmp_2314->depth = depth;
-    _nv_tmp_2314->max_depth = max_depth;
-    return _nv_tmp_2314;
+    Nova_JsonDeserializer* _nv_tmp_2317 = (Nova_JsonDeserializer*)nova_alloc(sizeof(Nova_JsonDeserializer));
+    _nv_tmp_2317->cur = v;
+    _nv_tmp_2317->depth = depth;
+    _nv_tmp_2317->max_depth = max_depth;
+    return _nv_tmp_2317;
 }
 
 static Nova_JsonDeserializer* Nova_JsonDeserializer_static_new__sret(Nova_JsonValue* v, nova_int depth, nova_int max_depth, Nova_JsonDeserializer* _out) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    Nova_JsonDeserializer* _nv_tmp_2315 = _out;
-    _nv_tmp_2315->cur = v;
-    _nv_tmp_2315->depth = depth;
-    _nv_tmp_2315->max_depth = max_depth;
-    return _nv_tmp_2315;
+    Nova_JsonDeserializer* _nv_tmp_2318 = _out;
+    _nv_tmp_2318->cur = v;
+    _nv_tmp_2318->depth = depth;
+    _nv_tmp_2318->max_depth = max_depth;
+    return _nv_tmp_2318;
 }
 
 static nova_str nova_fn_8encoding5serde9json_kind(Nova_JsonValue* v) {
     nova_preempt_check();
-    nova_str _nv_if_2316;
+    nova_str _nv_if_2319;
     if (Nova_JsonValue_method_is_null(v)) {
-        _nv_if_2316 = _nova_strlit_5b9bc4ba528108e4;
+        _nv_if_2319 = _nova_strlit_5b9bc4ba528108e4;
     } else {
-        nova_str _nv_if_2317;
+        nova_str _nv_if_2320;
         if (Nova_JsonValue_method_is_bool(v)) {
-            _nv_if_2317 = _nova_strlit_cd2fd49bc6b014bd;
+            _nv_if_2320 = _nova_strlit_cd2fd49bc6b014bd;
         } else {
-            nova_str _nv_if_2318;
+            nova_str _nv_if_2321;
             if (Nova_JsonValue_method_is_num(v)) {
-                _nv_if_2318 = _nova_strlit_8031a80d73f6ebe0;
+                _nv_if_2321 = _nova_strlit_8031a80d73f6ebe0;
             } else {
-                nova_str _nv_if_2319;
+                nova_str _nv_if_2322;
                 if (Nova_JsonValue_method_is_str(v)) {
-                    _nv_if_2319 = _nova_strlit_704be0d8faaffc58;
+                    _nv_if_2322 = _nova_strlit_704be0d8faaffc58;
                 } else {
-                    nova_str _nv_if_2320;
+                    nova_str _nv_if_2323;
                     if (Nova_JsonValue_method_is_array(v)) {
-                        _nv_if_2320 = _nova_strlit_4f9e14b634c6b026;
+                        _nv_if_2323 = _nova_strlit_4f9e14b634c6b026;
                     } else {
-                        _nv_if_2320 = _nova_strlit_8dfeaf9950df0ffa;
+                        _nv_if_2323 = _nova_strlit_8dfeaf9950df0ffa;
                     }
-                    _nv_if_2319 = _nv_if_2320;
+                    _nv_if_2322 = _nv_if_2323;
                 }
-                _nv_if_2318 = _nv_if_2319;
+                _nv_if_2321 = _nv_if_2322;
             }
-            _nv_if_2317 = _nv_if_2318;
+            _nv_if_2320 = _nv_if_2321;
         }
-        _nv_if_2316 = _nv_if_2317;
+        _nv_if_2319 = _nv_if_2320;
     }
-    nova_str _nv_tmp_2321 = _nv_if_2316;
-    return _nv_tmp_2321;
+    nova_str _nv_tmp_2324 = _nv_if_2319;
+    return _nv_tmp_2324;
 }
 
 static nova_bool nova_fn_8encoding5serde12is_exact_int(nova_f64 n) {
@@ -20214,342 +20221,342 @@ static nova_bool nova_fn_8encoding5serde12is_exact_int(nova_f64 n) {
 
 static NovaRes_nova_bool_NovaValue_DeError* Nova_JsonDeserializer_method_deser_bool(Nova_JsonDeserializer* nova_self) {
     nova_preempt_check();
-    NovaOpt_nova_bool _nv_scr_2322 = Nova_JsonValue_method_bool__ro((nova_self->cur));
-    NovaRes_nova_bool_NovaValue_DeError* _nv_match_2323;
-    int _nv_matched_2324 = 0;
-    if (!_nv_matched_2324 && ((_nv_scr_2322.tag == NOVA_TAG_Option_Some))) {
-        nova_bool b = _nv_scr_2322.value;
-        _nv_match_2323 = nova_make_NovaRes_nova_bool_NovaValue_DeError_Ok(b);
-        _nv_matched_2324 = 1;
+    NovaOpt_nova_bool _nv_scr_2325 = Nova_JsonValue_method_bool__ro((nova_self->cur));
+    NovaRes_nova_bool_NovaValue_DeError* _nv_match_2326;
+    int _nv_matched_2327 = 0;
+    if (!_nv_matched_2327 && ((_nv_scr_2325.tag == NOVA_TAG_Option_Some))) {
+        nova_bool b = _nv_scr_2325.value;
+        _nv_match_2326 = nova_make_NovaRes_nova_bool_NovaValue_DeError_Ok(b);
+        _nv_matched_2327 = 1;
     }
-    if (!_nv_matched_2324 && ((_nv_scr_2322.tag == NOVA_TAG_Option_None))) {
-        _nv_match_2323 = nova_make_NovaRes_nova_bool_NovaValue_DeError_Err(Nova_DeError_static_unexpected(_nova_strlit_cd2fd49bc6b014bd, nova_fn_8encoding5serde9json_kind((nova_self->cur))));
-        _nv_matched_2324 = 1;
+    if (!_nv_matched_2327 && ((_nv_scr_2325.tag == NOVA_TAG_Option_None))) {
+        _nv_match_2326 = nova_make_NovaRes_nova_bool_NovaValue_DeError_Err(Nova_DeError_static_unexpected(_nova_strlit_cd2fd49bc6b014bd, nova_fn_8encoding5serde9json_kind((nova_self->cur))));
+        _nv_matched_2327 = 1;
     }
-    NovaRes_nova_bool_NovaValue_DeError* _nv_tmp_2325 = _nv_match_2323;
-    return _nv_tmp_2325;
+    NovaRes_nova_bool_NovaValue_DeError* _nv_tmp_2328 = _nv_match_2326;
+    return _nv_tmp_2328;
 }
 
 static NovaRes_nova_str_NovaValue_DeError* Nova_JsonDeserializer_method_deser_str(Nova_JsonDeserializer* nova_self) {
     nova_preempt_check();
-    NovaOpt_nova_str _nv_scr_2326 = Nova_JsonValue_method_str__ro((nova_self->cur));
-    NovaRes_nova_str_NovaValue_DeError* _nv_match_2327;
-    int _nv_matched_2328 = 0;
-    if (!_nv_matched_2328 && ((_nv_scr_2326.tag == NOVA_TAG_Option_Some))) {
-        nova_str s = _nv_scr_2326.value;
-        _nv_match_2327 = nova_make_NovaRes_nova_str_NovaValue_DeError_Ok(s);
-        _nv_matched_2328 = 1;
+    NovaOpt_nova_str _nv_scr_2329 = Nova_JsonValue_method_str__ro((nova_self->cur));
+    NovaRes_nova_str_NovaValue_DeError* _nv_match_2330;
+    int _nv_matched_2331 = 0;
+    if (!_nv_matched_2331 && ((_nv_scr_2329.tag == NOVA_TAG_Option_Some))) {
+        nova_str s = _nv_scr_2329.value;
+        _nv_match_2330 = nova_make_NovaRes_nova_str_NovaValue_DeError_Ok(s);
+        _nv_matched_2331 = 1;
     }
-    if (!_nv_matched_2328 && ((_nv_scr_2326.tag == NOVA_TAG_Option_None))) {
-        _nv_match_2327 = nova_make_NovaRes_nova_str_NovaValue_DeError_Err(Nova_DeError_static_unexpected(_nova_strlit_704be0d8faaffc58, nova_fn_8encoding5serde9json_kind((nova_self->cur))));
-        _nv_matched_2328 = 1;
+    if (!_nv_matched_2331 && ((_nv_scr_2329.tag == NOVA_TAG_Option_None))) {
+        _nv_match_2330 = nova_make_NovaRes_nova_str_NovaValue_DeError_Err(Nova_DeError_static_unexpected(_nova_strlit_704be0d8faaffc58, nova_fn_8encoding5serde9json_kind((nova_self->cur))));
+        _nv_matched_2331 = 1;
     }
-    NovaRes_nova_str_NovaValue_DeError* _nv_tmp_2329 = _nv_match_2327;
-    return _nv_tmp_2329;
+    NovaRes_nova_str_NovaValue_DeError* _nv_tmp_2332 = _nv_match_2330;
+    return _nv_tmp_2332;
 }
 
 static NovaRes_nova_f64_NovaValue_DeError* Nova_JsonDeserializer_method_deser_float(Nova_JsonDeserializer* nova_self) {
     nova_preempt_check();
-    NovaOpt_nova_f64 _nv_scr_2330 = Nova_JsonValue_method_num__ro((nova_self->cur));
-    NovaRes_nova_f64_NovaValue_DeError* _nv_match_2331;
-    int _nv_matched_2332 = 0;
-    if (!_nv_matched_2332 && ((_nv_scr_2330.tag == NOVA_TAG_Option_Some))) {
-        nova_f64 n = _nv_scr_2330.value;
-        _nv_match_2331 = nova_make_NovaRes_nova_f64_NovaValue_DeError_Ok(n);
-        _nv_matched_2332 = 1;
+    NovaOpt_nova_f64 _nv_scr_2333 = Nova_JsonValue_method_num__ro((nova_self->cur));
+    NovaRes_nova_f64_NovaValue_DeError* _nv_match_2334;
+    int _nv_matched_2335 = 0;
+    if (!_nv_matched_2335 && ((_nv_scr_2333.tag == NOVA_TAG_Option_Some))) {
+        nova_f64 n = _nv_scr_2333.value;
+        _nv_match_2334 = nova_make_NovaRes_nova_f64_NovaValue_DeError_Ok(n);
+        _nv_matched_2335 = 1;
     }
-    if (!_nv_matched_2332 && ((_nv_scr_2330.tag == NOVA_TAG_Option_None))) {
-        NovaRes_nova_f64_NovaValue_DeError* _nv_if_2333;
+    if (!_nv_matched_2335 && ((_nv_scr_2333.tag == NOVA_TAG_Option_None))) {
+        NovaRes_nova_f64_NovaValue_DeError* _nv_if_2336;
         if (Nova_JsonValue_method_is_num((nova_self->cur))) {
-            NovaValue_DeError _nv_tmp_2334;
+            NovaValue_DeError _nv_tmp_2337;
             {
                 Nova_DeErrorKind* __nova_arg_src0 = nova_make_DeErrorKind_LossyInteger(Nova_JsonValue_method_to_str((nova_self->cur)));
                 Nova_DeErrorKind* __nova_bind_kind = __nova_arg_src0;
                 nova_str __nova_bind_path = nova_str_of((const uint8_t*)"", 0);
-                _nv_tmp_2334 = Nova_DeError_static_new(__nova_bind_kind, __nova_bind_path);
+                _nv_tmp_2337 = Nova_DeError_static_new(__nova_bind_kind, __nova_bind_path);
             }
-            _nv_if_2333 = (NovaRes_nova_f64_NovaValue_DeError*)(nova_make_NovaRes_nova_f64_NovaValue_DeError_Err(_nv_tmp_2334));
+            _nv_if_2336 = (NovaRes_nova_f64_NovaValue_DeError*)(nova_make_NovaRes_nova_f64_NovaValue_DeError_Err(_nv_tmp_2337));
         } else {
-            _nv_if_2333 = (NovaRes_nova_f64_NovaValue_DeError*)(nova_make_NovaRes_nova_f64_NovaValue_DeError_Err(Nova_DeError_static_unexpected(_nova_strlit_8031a80d73f6ebe0, nova_fn_8encoding5serde9json_kind((nova_self->cur)))));
+            _nv_if_2336 = (NovaRes_nova_f64_NovaValue_DeError*)(nova_make_NovaRes_nova_f64_NovaValue_DeError_Err(Nova_DeError_static_unexpected(_nova_strlit_8031a80d73f6ebe0, nova_fn_8encoding5serde9json_kind((nova_self->cur)))));
         }
-        _nv_match_2331 = _nv_if_2333;
-        _nv_matched_2332 = 1;
+        _nv_match_2334 = _nv_if_2336;
+        _nv_matched_2335 = 1;
     }
-    NovaRes_nova_f64_NovaValue_DeError* _nv_tmp_2335 = _nv_match_2331;
-    return _nv_tmp_2335;
+    NovaRes_nova_f64_NovaValue_DeError* _nv_tmp_2338 = _nv_match_2334;
+    return _nv_tmp_2338;
 }
 
 static NovaRes_nova_int_NovaValue_DeError* Nova_JsonDeserializer_method_deser_int(Nova_JsonDeserializer* nova_self) {
     nova_preempt_check();
-    Nova_JsonValue* _nv_scr_2336 = (nova_self->cur);
-    NovaRes_nova_int_NovaValue_DeError* _nv_match_2337;
-    int _nv_matched_2338 = 0;
-    if (!_nv_matched_2338 && ((_nv_scr_2336->tag == NOVA_TAG_JsonValue_Int))) {
-        nova_int n = _nv_scr_2336->payload.Int._0;
-        _nv_match_2337 = nova_make_NovaRes_nova_int_NovaValue_DeError_Ok(n);
-        _nv_matched_2338 = 1;
+    Nova_JsonValue* _nv_scr_2339 = (nova_self->cur);
+    NovaRes_nova_int_NovaValue_DeError* _nv_match_2340;
+    int _nv_matched_2341 = 0;
+    if (!_nv_matched_2341 && ((_nv_scr_2339->tag == NOVA_TAG_JsonValue_Int))) {
+        nova_int n = _nv_scr_2339->payload.Int._0;
+        _nv_match_2340 = nova_make_NovaRes_nova_int_NovaValue_DeError_Ok(n);
+        _nv_matched_2341 = 1;
     }
-    if (!_nv_matched_2338 && ((_nv_scr_2336->tag == NOVA_TAG_JsonValue_U64))) {
-        uint64_t n = _nv_scr_2336->payload.nv_U64._0;
-        NovaRes_nova_int_NovaValue_DeError* _nv_if_2339;
+    if (!_nv_matched_2341 && ((_nv_scr_2339->tag == NOVA_TAG_JsonValue_U64))) {
+        uint64_t n = _nv_scr_2339->payload.nv_U64._0;
+        NovaRes_nova_int_NovaValue_DeError* _nv_if_2342;
         if ((n <= ((uint64_t)(((nova_int)INT64_MAX))))) {
-            _nv_if_2339 = (NovaRes_nova_int_NovaValue_DeError*)(nova_make_NovaRes_nova_int_NovaValue_DeError_Ok(((nova_int)(n))));
+            _nv_if_2342 = (NovaRes_nova_int_NovaValue_DeError*)(nova_make_NovaRes_nova_int_NovaValue_DeError_Ok(((nova_int)(n))));
         } else {
-            NovaValue_DeError _nv_tmp_2340;
+            NovaValue_DeError _nv_tmp_2343;
             {
                 Nova_DeErrorKind* __nova_arg_src0 = nova_make_DeErrorKind_OutOfRange(Nova_uint64_t_method_to_str(n));
                 Nova_DeErrorKind* __nova_bind_kind = __nova_arg_src0;
                 nova_str __nova_bind_path = nova_str_of((const uint8_t*)"", 0);
-                _nv_tmp_2340 = Nova_DeError_static_new(__nova_bind_kind, __nova_bind_path);
+                _nv_tmp_2343 = Nova_DeError_static_new(__nova_bind_kind, __nova_bind_path);
             }
-            _nv_if_2339 = (NovaRes_nova_int_NovaValue_DeError*)(nova_make_NovaRes_nova_int_NovaValue_DeError_Err(_nv_tmp_2340));
+            _nv_if_2342 = (NovaRes_nova_int_NovaValue_DeError*)(nova_make_NovaRes_nova_int_NovaValue_DeError_Err(_nv_tmp_2343));
         }
-        _nv_match_2337 = _nv_if_2339;
-        _nv_matched_2338 = 1;
+        _nv_match_2340 = _nv_if_2342;
+        _nv_matched_2341 = 1;
     }
-    if (!_nv_matched_2338 && ((_nv_scr_2336->tag == NOVA_TAG_JsonValue_F64))) {
-        nova_f64 n = _nv_scr_2336->payload.nv_F64._0;
-        NovaRes_nova_int_NovaValue_DeError* _nv_if_2341;
+    if (!_nv_matched_2341 && ((_nv_scr_2339->tag == NOVA_TAG_JsonValue_F64))) {
+        nova_f64 n = _nv_scr_2339->payload.nv_F64._0;
+        NovaRes_nova_int_NovaValue_DeError* _nv_if_2344;
         if ((!nova_fn_8encoding5serde12is_exact_int(n))) {
-            NovaValue_DeError _nv_tmp_2342;
+            NovaValue_DeError _nv_tmp_2345;
             {
                 Nova_DeErrorKind* __nova_arg_src0 = nova_make_DeErrorKind_LossyInteger(Nova_nova_f64_method_to_str(n));
                 Nova_DeErrorKind* __nova_bind_kind = __nova_arg_src0;
                 nova_str __nova_bind_path = nova_str_of((const uint8_t*)"", 0);
-                _nv_tmp_2342 = Nova_DeError_static_new(__nova_bind_kind, __nova_bind_path);
+                _nv_tmp_2345 = Nova_DeError_static_new(__nova_bind_kind, __nova_bind_path);
             }
-            _nv_if_2341 = (NovaRes_nova_int_NovaValue_DeError*)(nova_make_NovaRes_nova_int_NovaValue_DeError_Err(_nv_tmp_2342));
+            _nv_if_2344 = (NovaRes_nova_int_NovaValue_DeError*)(nova_make_NovaRes_nova_int_NovaValue_DeError_Err(_nv_tmp_2345));
         } else {
-            _nv_if_2341 = (NovaRes_nova_int_NovaValue_DeError*)(nova_make_NovaRes_nova_int_NovaValue_DeError_Ok(nova_f64_to_i64(n)));
+            _nv_if_2344 = (NovaRes_nova_int_NovaValue_DeError*)(nova_make_NovaRes_nova_int_NovaValue_DeError_Ok(nova_f64_to_i64(n)));
         }
-        _nv_match_2337 = _nv_if_2341;
-        _nv_matched_2338 = 1;
+        _nv_match_2340 = _nv_if_2344;
+        _nv_matched_2341 = 1;
     }
-    if (!_nv_matched_2338 && (true)) {
-        _nv_match_2337 = nova_make_NovaRes_nova_int_NovaValue_DeError_Err(Nova_DeError_static_unexpected(_nova_strlit_2b9fff192bd4c83e, nova_fn_8encoding5serde9json_kind((nova_self->cur))));
-        _nv_matched_2338 = 1;
+    if (!_nv_matched_2341 && (true)) {
+        _nv_match_2340 = nova_make_NovaRes_nova_int_NovaValue_DeError_Err(Nova_DeError_static_unexpected(_nova_strlit_2b9fff192bd4c83e, nova_fn_8encoding5serde9json_kind((nova_self->cur))));
+        _nv_matched_2341 = 1;
     }
-    NovaRes_nova_int_NovaValue_DeError* _nv_tmp_2343 = _nv_match_2337;
-    return _nv_tmp_2343;
+    NovaRes_nova_int_NovaValue_DeError* _nv_tmp_2346 = _nv_match_2340;
+    return _nv_tmp_2346;
 }
 
 static NovaRes_uint64_t_NovaValue_DeError* Nova_JsonDeserializer_method_deser_uint(Nova_JsonDeserializer* nova_self) {
     nova_preempt_check();
-    Nova_JsonValue* _nv_scr_2344 = (nova_self->cur);
-    NovaRes_uint64_t_NovaValue_DeError* _nv_match_2345;
-    int _nv_matched_2346 = 0;
-    if (!_nv_matched_2346 && ((_nv_scr_2344->tag == NOVA_TAG_JsonValue_U64))) {
-        uint64_t n = _nv_scr_2344->payload.nv_U64._0;
-        _nv_match_2345 = nova_make_NovaRes_uint64_t_NovaValue_DeError_Ok(n);
-        _nv_matched_2346 = 1;
+    Nova_JsonValue* _nv_scr_2347 = (nova_self->cur);
+    NovaRes_uint64_t_NovaValue_DeError* _nv_match_2348;
+    int _nv_matched_2349 = 0;
+    if (!_nv_matched_2349 && ((_nv_scr_2347->tag == NOVA_TAG_JsonValue_U64))) {
+        uint64_t n = _nv_scr_2347->payload.nv_U64._0;
+        _nv_match_2348 = nova_make_NovaRes_uint64_t_NovaValue_DeError_Ok(n);
+        _nv_matched_2349 = 1;
     }
-    if (!_nv_matched_2346 && ((_nv_scr_2344->tag == NOVA_TAG_JsonValue_Int))) {
-        nova_int n = _nv_scr_2344->payload.Int._0;
-        NovaRes_uint64_t_NovaValue_DeError* _nv_if_2347;
+    if (!_nv_matched_2349 && ((_nv_scr_2347->tag == NOVA_TAG_JsonValue_Int))) {
+        nova_int n = _nv_scr_2347->payload.Int._0;
+        NovaRes_uint64_t_NovaValue_DeError* _nv_if_2350;
         if ((n < ((nova_int)0LL))) {
-            NovaValue_DeError _nv_tmp_2348;
+            NovaValue_DeError _nv_tmp_2351;
             {
                 Nova_DeErrorKind* __nova_arg_src0 = nova_make_DeErrorKind_OutOfRange(Nova_nova_int_method_to_str(n));
                 Nova_DeErrorKind* __nova_bind_kind = __nova_arg_src0;
                 nova_str __nova_bind_path = nova_str_of((const uint8_t*)"", 0);
-                _nv_tmp_2348 = Nova_DeError_static_new(__nova_bind_kind, __nova_bind_path);
+                _nv_tmp_2351 = Nova_DeError_static_new(__nova_bind_kind, __nova_bind_path);
             }
-            _nv_if_2347 = (NovaRes_uint64_t_NovaValue_DeError*)(nova_make_NovaRes_uint64_t_NovaValue_DeError_Err(_nv_tmp_2348));
+            _nv_if_2350 = (NovaRes_uint64_t_NovaValue_DeError*)(nova_make_NovaRes_uint64_t_NovaValue_DeError_Err(_nv_tmp_2351));
         } else {
-            _nv_if_2347 = (NovaRes_uint64_t_NovaValue_DeError*)(nova_make_NovaRes_uint64_t_NovaValue_DeError_Ok(((uint64_t)(n))));
+            _nv_if_2350 = (NovaRes_uint64_t_NovaValue_DeError*)(nova_make_NovaRes_uint64_t_NovaValue_DeError_Ok(((uint64_t)(n))));
         }
-        _nv_match_2345 = _nv_if_2347;
-        _nv_matched_2346 = 1;
+        _nv_match_2348 = _nv_if_2350;
+        _nv_matched_2349 = 1;
     }
-    if (!_nv_matched_2346 && ((_nv_scr_2344->tag == NOVA_TAG_JsonValue_F64))) {
-        nova_f64 n = _nv_scr_2344->payload.nv_F64._0;
-        NovaRes_uint64_t_NovaValue_DeError* _nv_if_2349;
+    if (!_nv_matched_2349 && ((_nv_scr_2347->tag == NOVA_TAG_JsonValue_F64))) {
+        nova_f64 n = _nv_scr_2347->payload.nv_F64._0;
+        NovaRes_uint64_t_NovaValue_DeError* _nv_if_2352;
         if ((n < ((nova_f64)0.0))) {
-            NovaValue_DeError _nv_tmp_2350;
+            NovaValue_DeError _nv_tmp_2353;
             {
                 Nova_DeErrorKind* __nova_arg_src0 = nova_make_DeErrorKind_OutOfRange(Nova_nova_f64_method_to_str(n));
                 Nova_DeErrorKind* __nova_bind_kind = __nova_arg_src0;
                 nova_str __nova_bind_path = nova_str_of((const uint8_t*)"", 0);
-                _nv_tmp_2350 = Nova_DeError_static_new(__nova_bind_kind, __nova_bind_path);
+                _nv_tmp_2353 = Nova_DeError_static_new(__nova_bind_kind, __nova_bind_path);
             }
-            _nv_if_2349 = (NovaRes_uint64_t_NovaValue_DeError*)(nova_make_NovaRes_uint64_t_NovaValue_DeError_Err(_nv_tmp_2350));
+            _nv_if_2352 = (NovaRes_uint64_t_NovaValue_DeError*)(nova_make_NovaRes_uint64_t_NovaValue_DeError_Err(_nv_tmp_2353));
         } else {
-            NovaRes_uint64_t_NovaValue_DeError* _nv_if_2351;
+            NovaRes_uint64_t_NovaValue_DeError* _nv_if_2354;
             if ((!nova_fn_8encoding5serde12is_exact_int(n))) {
-                NovaValue_DeError _nv_tmp_2352;
+                NovaValue_DeError _nv_tmp_2355;
                 {
                     Nova_DeErrorKind* __nova_arg_src0 = nova_make_DeErrorKind_LossyInteger(Nova_nova_f64_method_to_str(n));
                     Nova_DeErrorKind* __nova_bind_kind = __nova_arg_src0;
                     nova_str __nova_bind_path = nova_str_of((const uint8_t*)"", 0);
-                    _nv_tmp_2352 = Nova_DeError_static_new(__nova_bind_kind, __nova_bind_path);
+                    _nv_tmp_2355 = Nova_DeError_static_new(__nova_bind_kind, __nova_bind_path);
                 }
-                _nv_if_2351 = (NovaRes_uint64_t_NovaValue_DeError*)(nova_make_NovaRes_uint64_t_NovaValue_DeError_Err(_nv_tmp_2352));
+                _nv_if_2354 = (NovaRes_uint64_t_NovaValue_DeError*)(nova_make_NovaRes_uint64_t_NovaValue_DeError_Err(_nv_tmp_2355));
             } else {
-                _nv_if_2351 = (NovaRes_uint64_t_NovaValue_DeError*)(nova_make_NovaRes_uint64_t_NovaValue_DeError_Ok(nova_f64_to_u64(n)));
+                _nv_if_2354 = (NovaRes_uint64_t_NovaValue_DeError*)(nova_make_NovaRes_uint64_t_NovaValue_DeError_Ok(nova_f64_to_u64(n)));
             }
-            _nv_if_2349 = (NovaRes_uint64_t_NovaValue_DeError*)(_nv_if_2351);
+            _nv_if_2352 = (NovaRes_uint64_t_NovaValue_DeError*)(_nv_if_2354);
         }
-        _nv_match_2345 = _nv_if_2349;
-        _nv_matched_2346 = 1;
+        _nv_match_2348 = _nv_if_2352;
+        _nv_matched_2349 = 1;
     }
-    if (!_nv_matched_2346 && (true)) {
-        _nv_match_2345 = nova_make_NovaRes_uint64_t_NovaValue_DeError_Err(Nova_DeError_static_unexpected(_nova_strlit_394d16e46cd6fca1, nova_fn_8encoding5serde9json_kind((nova_self->cur))));
-        _nv_matched_2346 = 1;
+    if (!_nv_matched_2349 && (true)) {
+        _nv_match_2348 = nova_make_NovaRes_uint64_t_NovaValue_DeError_Err(Nova_DeError_static_unexpected(_nova_strlit_394d16e46cd6fca1, nova_fn_8encoding5serde9json_kind((nova_self->cur))));
+        _nv_matched_2349 = 1;
     }
-    NovaRes_uint64_t_NovaValue_DeError* _nv_tmp_2353 = _nv_match_2345;
-    return _nv_tmp_2353;
+    NovaRes_uint64_t_NovaValue_DeError* _nv_tmp_2356 = _nv_match_2348;
+    return _nv_tmp_2356;
 }
 
 static NovaRes_nova_bool_NovaValue_DeError* Nova_JsonDeserializer_method_is_null(Nova_JsonDeserializer* nova_self) {
     nova_preempt_check();
-    NovaRes_nova_bool_NovaValue_DeError* _nv_tmp_2354 = nova_make_NovaRes_nova_bool_NovaValue_DeError_Ok(Nova_JsonValue_method_is_null((nova_self->cur)));
-    return _nv_tmp_2354;
+    NovaRes_nova_bool_NovaValue_DeError* _nv_tmp_2357 = nova_make_NovaRes_nova_bool_NovaValue_DeError_Ok(Nova_JsonValue_method_is_null((nova_self->cur)));
+    return _nv_tmp_2357;
 }
 
 static NovaRes_nova_bool_NovaValue_DeError* Nova_JsonDeserializer_method_is_str(Nova_JsonDeserializer* nova_self) {
     nova_preempt_check();
-    NovaRes_nova_bool_NovaValue_DeError* _nv_tmp_2355 = nova_make_NovaRes_nova_bool_NovaValue_DeError_Ok(Nova_JsonValue_method_is_str((nova_self->cur)));
-    return _nv_tmp_2355;
+    NovaRes_nova_bool_NovaValue_DeError* _nv_tmp_2358 = nova_make_NovaRes_nova_bool_NovaValue_DeError_Ok(Nova_JsonValue_method_is_str((nova_self->cur)));
+    return _nv_tmp_2358;
 }
 
 static NovaRes_Nova_JsonDeserializer_p_NovaValue_DeError* Nova_JsonDeserializer_method_enter_field(Nova_JsonDeserializer* nova_self, nova_str key) {
     nova_preempt_check();
-    nova_unit _nv_if_2356;
+    nova_unit _nv_if_2359;
     if ((nova_int_checked_add((nova_self->depth), ((nova_int)1LL)) > (nova_self->max_depth))) {
-        NovaValue_DeError _nv_tmp_2357;
+        NovaValue_DeError _nv_tmp_2360;
         {
             Nova_DeErrorKind* __nova_arg_src0 = nova_make_DeErrorKind_DepthLimitExceeded();
             Nova_DeErrorKind* __nova_bind_kind = __nova_arg_src0;
             nova_str __nova_bind_path = nova_str_of((const uint8_t*)"", 0);
-            _nv_tmp_2357 = Nova_DeError_static_new(__nova_bind_kind, __nova_bind_path);
+            _nv_tmp_2360 = Nova_DeError_static_new(__nova_bind_kind, __nova_bind_path);
         }
-        return nova_make_NovaRes_Nova_JsonDeserializer_p_NovaValue_DeError_Err(_nv_tmp_2357);
+        return nova_make_NovaRes_Nova_JsonDeserializer_p_NovaValue_DeError_Err(_nv_tmp_2360);
     }
-    (void)(_nv_if_2356);
-    NovaOpt_Nova_IndexMap____nova_str__Nova_JsonValue_p_p _nv_scr_2358 = Nova_JsonValue_method_object__ro((nova_self->cur));
-    NovaRes_Nova_JsonDeserializer_p_NovaValue_DeError* _nv_match_2359;
-    int _nv_matched_2360 = 0;
-    if (!_nv_matched_2360 && ((_nv_scr_2358.value == NULL))) {
-        _nv_match_2359 = nova_make_NovaRes_Nova_JsonDeserializer_p_NovaValue_DeError_Err(Nova_DeError_static_unexpected(_nova_strlit_8dfeaf9950df0ffa, nova_fn_8encoding5serde9json_kind((nova_self->cur))));
-        _nv_matched_2360 = 1;
+    (void)(_nv_if_2359);
+    NovaOpt_Nova_IndexMap____nova_str__Nova_JsonValue_p_p _nv_scr_2361 = Nova_JsonValue_method_object__ro((nova_self->cur));
+    NovaRes_Nova_JsonDeserializer_p_NovaValue_DeError* _nv_match_2362;
+    int _nv_matched_2363 = 0;
+    if (!_nv_matched_2363 && ((_nv_scr_2361.value == NULL))) {
+        _nv_match_2362 = nova_make_NovaRes_Nova_JsonDeserializer_p_NovaValue_DeError_Err(Nova_DeError_static_unexpected(_nova_strlit_8dfeaf9950df0ffa, nova_fn_8encoding5serde9json_kind((nova_self->cur))));
+        _nv_matched_2363 = 1;
     }
-    if (!_nv_matched_2360 && ((_nv_scr_2358.value != NULL))) {
-        Nova_IndexMap____nova_str__Nova_JsonValue_p* m = _nv_scr_2358.value;
-        NovaOpt_Nova_JsonValue_p _nv_scr_2361 = IndexMap____nova_str__Nova_JsonValue_p_method_get(m, key);
-        NovaRes_Nova_JsonDeserializer_p_NovaValue_DeError* _nv_match_2362;
-        int _nv_matched_2363 = 0;
-        if (!_nv_matched_2363 && ((_nv_scr_2361.value == NULL))) {
-            NovaValue_DeError _nv_tmp_2364;
+    if (!_nv_matched_2363 && ((_nv_scr_2361.value != NULL))) {
+        Nova_IndexMap____nova_str__Nova_JsonValue_p* m = _nv_scr_2361.value;
+        NovaOpt_Nova_JsonValue_p _nv_scr_2364 = IndexMap____nova_str__Nova_JsonValue_p_method_get(m, key);
+        NovaRes_Nova_JsonDeserializer_p_NovaValue_DeError* _nv_match_2365;
+        int _nv_matched_2366 = 0;
+        if (!_nv_matched_2366 && ((_nv_scr_2364.value == NULL))) {
+            NovaValue_DeError _nv_tmp_2367;
             {
                 Nova_DeErrorKind* __nova_arg_src0 = nova_make_DeErrorKind_MissingField(key);
-                Nova_StringBuilder* _nv_interp_sb_2365 = Nova_StringBuilder_static_new(18);
-                Nova_StringBuilder_method_append(_nv_interp_sb_2365, nova_str_of((const uint8_t*)"$.", 2));
-                nova_fn_7runtime14string_builder16str_display_spec(_nv_interp_sb_2365, (key), ((nova_int)0LL), false, ((nova_int)0LL), nova_make_Align_Left(), (nova_char)(32U));
-                nova_str _nv_interp_str_2366 = Nova_StringBuilder_consume_into_str(_nv_interp_sb_2365);
-                nova_str __nova_arg_src1 = _nv_interp_str_2366;
+                Nova_StringBuilder* _nv_interp_sb_2368 = Nova_StringBuilder_static_new(18);
+                Nova_StringBuilder_method_append(_nv_interp_sb_2368, nova_str_of((const uint8_t*)"$.", 2));
+                nova_fn_7runtime14string_builder16str_display_spec(_nv_interp_sb_2368, (key), ((nova_int)0LL), false, ((nova_int)0LL), nova_make_Align_Left(), (nova_char)(32U));
+                nova_str _nv_interp_str_2369 = Nova_StringBuilder_consume_into_str(_nv_interp_sb_2368);
+                nova_str __nova_arg_src1 = _nv_interp_str_2369;
                 Nova_DeErrorKind* __nova_bind_kind = __nova_arg_src0;
                 nova_str __nova_bind_path = __nova_arg_src1;
-                _nv_tmp_2364 = Nova_DeError_static_new(__nova_bind_kind, __nova_bind_path);
+                _nv_tmp_2367 = Nova_DeError_static_new(__nova_bind_kind, __nova_bind_path);
             }
-            _nv_match_2362 = nova_make_NovaRes_Nova_JsonDeserializer_p_NovaValue_DeError_Err(_nv_tmp_2364);
-            _nv_matched_2363 = 1;
+            _nv_match_2365 = nova_make_NovaRes_Nova_JsonDeserializer_p_NovaValue_DeError_Err(_nv_tmp_2367);
+            _nv_matched_2366 = 1;
         }
-        if (!_nv_matched_2363 && ((_nv_scr_2361.value != NULL))) {
-            Nova_JsonValue* v = _nv_scr_2361.value;
-            _nv_match_2362 = nova_make_NovaRes_Nova_JsonDeserializer_p_NovaValue_DeError_Ok(Nova_JsonDeserializer_static_new(v, nova_int_checked_add((nova_self->depth), ((nova_int)1LL)), (nova_self->max_depth)));
-            _nv_matched_2363 = 1;
+        if (!_nv_matched_2366 && ((_nv_scr_2364.value != NULL))) {
+            Nova_JsonValue* v = _nv_scr_2364.value;
+            _nv_match_2365 = nova_make_NovaRes_Nova_JsonDeserializer_p_NovaValue_DeError_Ok(Nova_JsonDeserializer_static_new(v, nova_int_checked_add((nova_self->depth), ((nova_int)1LL)), (nova_self->max_depth)));
+            _nv_matched_2366 = 1;
         }
-        _nv_match_2359 = _nv_match_2362;
-        _nv_matched_2360 = 1;
+        _nv_match_2362 = _nv_match_2365;
+        _nv_matched_2363 = 1;
     }
-    NovaRes_Nova_JsonDeserializer_p_NovaValue_DeError* _nv_tmp_2367 = _nv_match_2359;
-    return _nv_tmp_2367;
+    NovaRes_Nova_JsonDeserializer_p_NovaValue_DeError* _nv_tmp_2370 = _nv_match_2362;
+    return _nv_tmp_2370;
 }
 
 static NovaRes_nova_int_NovaValue_DeError* Nova_JsonDeserializer_method_seq_len(Nova_JsonDeserializer* nova_self) {
     nova_preempt_check();
-    NovaOpt_Nova_Vec____Nova_JsonValue_p_p _nv_scr_2368 = Nova_JsonValue_method_array__ro((nova_self->cur));
-    NovaRes_nova_int_NovaValue_DeError* _nv_match_2369;
-    int _nv_matched_2370 = 0;
-    if (!_nv_matched_2370 && ((_nv_scr_2368.value == NULL))) {
-        _nv_match_2369 = nova_make_NovaRes_nova_int_NovaValue_DeError_Err(Nova_DeError_static_unexpected(_nova_strlit_4f9e14b634c6b026, nova_fn_8encoding5serde9json_kind((nova_self->cur))));
-        _nv_matched_2370 = 1;
+    NovaOpt_Nova_Vec____Nova_JsonValue_p_p _nv_scr_2371 = Nova_JsonValue_method_array__ro((nova_self->cur));
+    NovaRes_nova_int_NovaValue_DeError* _nv_match_2372;
+    int _nv_matched_2373 = 0;
+    if (!_nv_matched_2373 && ((_nv_scr_2371.value == NULL))) {
+        _nv_match_2372 = nova_make_NovaRes_nova_int_NovaValue_DeError_Err(Nova_DeError_static_unexpected(_nova_strlit_4f9e14b634c6b026, nova_fn_8encoding5serde9json_kind((nova_self->cur))));
+        _nv_matched_2373 = 1;
     }
-    if (!_nv_matched_2370 && ((_nv_scr_2368.value != NULL))) {
-        Nova_Vec____Nova_JsonValue_p* a = _nv_scr_2368.value;
-        _nv_match_2369 = nova_make_NovaRes_nova_int_NovaValue_DeError_Ok(Vec____Nova_JsonValue_p_method_len(a));
-        _nv_matched_2370 = 1;
+    if (!_nv_matched_2373 && ((_nv_scr_2371.value != NULL))) {
+        Nova_Vec____Nova_JsonValue_p* a = _nv_scr_2371.value;
+        _nv_match_2372 = nova_make_NovaRes_nova_int_NovaValue_DeError_Ok(Vec____Nova_JsonValue_p_method_len(a));
+        _nv_matched_2373 = 1;
     }
-    NovaRes_nova_int_NovaValue_DeError* _nv_tmp_2371 = _nv_match_2369;
-    return _nv_tmp_2371;
+    NovaRes_nova_int_NovaValue_DeError* _nv_tmp_2374 = _nv_match_2372;
+    return _nv_tmp_2374;
 }
 
 static NovaRes_Nova_JsonDeserializer_p_NovaValue_DeError* Nova_JsonDeserializer_method_enter_index(Nova_JsonDeserializer* nova_self, nova_int i) {
     nova_preempt_check();
-    nova_unit _nv_if_2372;
+    nova_unit _nv_if_2375;
     if ((nova_int_checked_add((nova_self->depth), ((nova_int)1LL)) > (nova_self->max_depth))) {
-        NovaValue_DeError _nv_tmp_2373;
+        NovaValue_DeError _nv_tmp_2376;
         {
             Nova_DeErrorKind* __nova_arg_src0 = nova_make_DeErrorKind_DepthLimitExceeded();
             Nova_DeErrorKind* __nova_bind_kind = __nova_arg_src0;
             nova_str __nova_bind_path = nova_str_of((const uint8_t*)"", 0);
-            _nv_tmp_2373 = Nova_DeError_static_new(__nova_bind_kind, __nova_bind_path);
+            _nv_tmp_2376 = Nova_DeError_static_new(__nova_bind_kind, __nova_bind_path);
         }
-        return nova_make_NovaRes_Nova_JsonDeserializer_p_NovaValue_DeError_Err(_nv_tmp_2373);
+        return nova_make_NovaRes_Nova_JsonDeserializer_p_NovaValue_DeError_Err(_nv_tmp_2376);
     }
-    (void)(_nv_if_2372);
-    NovaOpt_Nova_Vec____Nova_JsonValue_p_p _nv_scr_2374 = Nova_JsonValue_method_array__ro((nova_self->cur));
-    NovaRes_Nova_JsonDeserializer_p_NovaValue_DeError* _nv_match_2375;
-    int _nv_matched_2376 = 0;
-    if (!_nv_matched_2376 && ((_nv_scr_2374.value == NULL))) {
-        _nv_match_2375 = nova_make_NovaRes_Nova_JsonDeserializer_p_NovaValue_DeError_Err(Nova_DeError_static_unexpected(_nova_strlit_4f9e14b634c6b026, nova_fn_8encoding5serde9json_kind((nova_self->cur))));
-        _nv_matched_2376 = 1;
+    (void)(_nv_if_2375);
+    NovaOpt_Nova_Vec____Nova_JsonValue_p_p _nv_scr_2377 = Nova_JsonValue_method_array__ro((nova_self->cur));
+    NovaRes_Nova_JsonDeserializer_p_NovaValue_DeError* _nv_match_2378;
+    int _nv_matched_2379 = 0;
+    if (!_nv_matched_2379 && ((_nv_scr_2377.value == NULL))) {
+        _nv_match_2378 = nova_make_NovaRes_Nova_JsonDeserializer_p_NovaValue_DeError_Err(Nova_DeError_static_unexpected(_nova_strlit_4f9e14b634c6b026, nova_fn_8encoding5serde9json_kind((nova_self->cur))));
+        _nv_matched_2379 = 1;
     }
-    if (!_nv_matched_2376 && ((_nv_scr_2374.value != NULL))) {
-        Nova_Vec____Nova_JsonValue_p* a = _nv_scr_2374.value;
-        NovaOpt_Nova_JsonValue_p _nv_scr_2377 = Vec____Nova_JsonValue_p_method_get(a, i);
-        NovaRes_Nova_JsonDeserializer_p_NovaValue_DeError* _nv_match_2378;
-        int _nv_matched_2379 = 0;
-        if (!_nv_matched_2379 && ((_nv_scr_2377.value != NULL))) {
-            Nova_JsonValue* v = _nv_scr_2377.value;
-            _nv_match_2378 = nova_make_NovaRes_Nova_JsonDeserializer_p_NovaValue_DeError_Ok(Nova_JsonDeserializer_static_new(v, nova_int_checked_add((nova_self->depth), ((nova_int)1LL)), (nova_self->max_depth)));
-            _nv_matched_2379 = 1;
+    if (!_nv_matched_2379 && ((_nv_scr_2377.value != NULL))) {
+        Nova_Vec____Nova_JsonValue_p* a = _nv_scr_2377.value;
+        NovaOpt_Nova_JsonValue_p _nv_scr_2380 = Vec____Nova_JsonValue_p_method_get(a, i);
+        NovaRes_Nova_JsonDeserializer_p_NovaValue_DeError* _nv_match_2381;
+        int _nv_matched_2382 = 0;
+        if (!_nv_matched_2382 && ((_nv_scr_2380.value != NULL))) {
+            Nova_JsonValue* v = _nv_scr_2380.value;
+            _nv_match_2381 = nova_make_NovaRes_Nova_JsonDeserializer_p_NovaValue_DeError_Ok(Nova_JsonDeserializer_static_new(v, nova_int_checked_add((nova_self->depth), ((nova_int)1LL)), (nova_self->max_depth)));
+            _nv_matched_2382 = 1;
         }
-        if (!_nv_matched_2379 && ((_nv_scr_2377.value == NULL))) {
-            NovaValue_DeError _nv_tmp_2380;
+        if (!_nv_matched_2382 && ((_nv_scr_2380.value == NULL))) {
+            NovaValue_DeError _nv_tmp_2383;
             {
                 Nova_DeErrorKind* __nova_arg_src0 = nova_make_DeErrorKind_Other(_nova_strlit_7a0c200774448288);
                 Nova_DeErrorKind* __nova_bind_kind = __nova_arg_src0;
                 nova_str __nova_bind_path = nova_str_of((const uint8_t*)"", 0);
-                _nv_tmp_2380 = Nova_DeError_static_new(__nova_bind_kind, __nova_bind_path);
+                _nv_tmp_2383 = Nova_DeError_static_new(__nova_bind_kind, __nova_bind_path);
             }
-            _nv_match_2378 = nova_make_NovaRes_Nova_JsonDeserializer_p_NovaValue_DeError_Err(_nv_tmp_2380);
-            _nv_matched_2379 = 1;
+            _nv_match_2381 = nova_make_NovaRes_Nova_JsonDeserializer_p_NovaValue_DeError_Err(_nv_tmp_2383);
+            _nv_matched_2382 = 1;
         }
-        _nv_match_2375 = _nv_match_2378;
-        _nv_matched_2376 = 1;
+        _nv_match_2378 = _nv_match_2381;
+        _nv_matched_2379 = 1;
     }
-    NovaRes_Nova_JsonDeserializer_p_NovaValue_DeError* _nv_tmp_2381 = _nv_match_2375;
-    return _nv_tmp_2381;
+    NovaRes_Nova_JsonDeserializer_p_NovaValue_DeError* _nv_tmp_2384 = _nv_match_2378;
+    return _nv_tmp_2384;
 }
 
 static NovaRes_Nova_Vec____nova_str_p_NovaValue_DeError* Nova_JsonDeserializer_method_map_keys(Nova_JsonDeserializer* nova_self) {
     nova_preempt_check();
-    NovaOpt_Nova_IndexMap____nova_str__Nova_JsonValue_p_p _nv_scr_2382 = Nova_JsonValue_method_object__ro((nova_self->cur));
-    NovaRes_Nova_Vec____nova_str_p_NovaValue_DeError* _nv_match_2383;
-    int _nv_matched_2384 = 0;
-    if (!_nv_matched_2384 && ((_nv_scr_2382.value == NULL))) {
-        _nv_match_2383 = nova_make_NovaRes_Nova_Vec____nova_str_p_NovaValue_DeError_Err(Nova_DeError_static_unexpected(_nova_strlit_8dfeaf9950df0ffa, nova_fn_8encoding5serde9json_kind((nova_self->cur))));
-        _nv_matched_2384 = 1;
+    NovaOpt_Nova_IndexMap____nova_str__Nova_JsonValue_p_p _nv_scr_2385 = Nova_JsonValue_method_object__ro((nova_self->cur));
+    NovaRes_Nova_Vec____nova_str_p_NovaValue_DeError* _nv_match_2386;
+    int _nv_matched_2387 = 0;
+    if (!_nv_matched_2387 && ((_nv_scr_2385.value == NULL))) {
+        _nv_match_2386 = nova_make_NovaRes_Nova_Vec____nova_str_p_NovaValue_DeError_Err(Nova_DeError_static_unexpected(_nova_strlit_8dfeaf9950df0ffa, nova_fn_8encoding5serde9json_kind((nova_self->cur))));
+        _nv_matched_2387 = 1;
     }
-    if (!_nv_matched_2384 && ((_nv_scr_2382.value != NULL))) {
-        Nova_IndexMap____nova_str__Nova_JsonValue_p* m = _nv_scr_2382.value;
+    if (!_nv_matched_2387 && ((_nv_scr_2385.value != NULL))) {
+        Nova_IndexMap____nova_str__Nova_JsonValue_p* m = _nv_scr_2385.value;
         Nova_Vec____nova_str* ks = Nova_Nova_Vec____nova_str_method_collect(IndexMap____nova_str__Nova_JsonValue_p_method_keys(m));
-        _nv_match_2383 = nova_make_NovaRes_Nova_Vec____nova_str_p_NovaValue_DeError_Ok(ks);
-        _nv_matched_2384 = 1;
+        _nv_match_2386 = nova_make_NovaRes_Nova_Vec____nova_str_p_NovaValue_DeError_Ok(ks);
+        _nv_matched_2387 = 1;
     }
-    NovaRes_Nova_Vec____nova_str_p_NovaValue_DeError* _nv_tmp_2385 = _nv_match_2383;
-    return _nv_tmp_2385;
+    NovaRes_Nova_Vec____nova_str_p_NovaValue_DeError* _nv_tmp_2388 = _nv_match_2386;
+    return _nv_tmp_2388;
 }
 
 static NovaRes_Nova_JsonDeserializer_p_NovaValue_DeError* Nova_JsonDeserializer_method_enter_key(Nova_JsonDeserializer* nova_self, nova_str key) {
@@ -20559,471 +20566,471 @@ static NovaRes_Nova_JsonDeserializer_p_NovaValue_DeError* Nova_JsonDeserializer_
 
 static nova_str nova_fn_8encoding5serde13parse_err_msg(Nova_ParseJsonError* e) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    Nova_ParseJsonError* _nv_scr_2386 = e;
-    nova_str _nv_match_2387;
-    int _nv_matched_2388 = 0;
-    if (!_nv_matched_2388 && (((_nv_scr_2386->tag == NOVA_TAG_ParseJsonError_UnexpectedChar)))) {
-        nova_int line = _nv_scr_2386->payload.UnexpectedChar.line;
-        nova_int col = _nv_scr_2386->payload.UnexpectedChar.col;
-        nova_char found = _nv_scr_2386->payload.UnexpectedChar.found;
-        Nova_StringBuilder* _nv_interp_sb_2389 = Nova_StringBuilder_static_new(86);
-        Nova_StringBuilder_method_append(_nv_interp_sb_2389, nova_str_of((const uint8_t*)"unexpected character '", 22));
-        nova_fn_7runtime14string_builder17char_display_spec(_nv_interp_sb_2389, (found), ((nova_int)0LL), nova_make_Align_Left(), (nova_char)(32U));
-        Nova_StringBuilder_method_append(_nv_interp_sb_2389, nova_str_of((const uint8_t*)"' at line ", 10));
-        nova_fn_7runtime14string_builder16int_display_spec(_nv_interp_sb_2389, (nova_int)(line), ((nova_int)0LL), ((nova_int)10LL), false, false, false, false, nova_make_Align_Left(), (nova_char)(32U));
-        Nova_StringBuilder_method_append(_nv_interp_sb_2389, nova_str_of((const uint8_t*)", col ", 6));
-        nova_fn_7runtime14string_builder16int_display_spec(_nv_interp_sb_2389, (nova_int)(col), ((nova_int)0LL), ((nova_int)10LL), false, false, false, false, nova_make_Align_Left(), (nova_char)(32U));
-        nova_str _nv_interp_str_2390 = Nova_StringBuilder_consume_into_str(_nv_interp_sb_2389);
-        _nv_match_2387 = _nv_interp_str_2390;
-        _nv_matched_2388 = 1;
+    Nova_ParseJsonError* _nv_scr_2389 = e;
+    nova_str _nv_match_2390;
+    int _nv_matched_2391 = 0;
+    if (!_nv_matched_2391 && (((_nv_scr_2389->tag == NOVA_TAG_ParseJsonError_UnexpectedChar)))) {
+        nova_int line = _nv_scr_2389->payload.UnexpectedChar.line;
+        nova_int col = _nv_scr_2389->payload.UnexpectedChar.col;
+        nova_char found = _nv_scr_2389->payload.UnexpectedChar.found;
+        Nova_StringBuilder* _nv_interp_sb_2392 = Nova_StringBuilder_static_new(86);
+        Nova_StringBuilder_method_append(_nv_interp_sb_2392, nova_str_of((const uint8_t*)"unexpected character '", 22));
+        nova_fn_7runtime14string_builder17char_display_spec(_nv_interp_sb_2392, (found), ((nova_int)0LL), nova_make_Align_Left(), (nova_char)(32U));
+        Nova_StringBuilder_method_append(_nv_interp_sb_2392, nova_str_of((const uint8_t*)"' at line ", 10));
+        nova_fn_7runtime14string_builder16int_display_spec(_nv_interp_sb_2392, (nova_int)(line), ((nova_int)0LL), ((nova_int)10LL), false, false, false, false, nova_make_Align_Left(), (nova_char)(32U));
+        Nova_StringBuilder_method_append(_nv_interp_sb_2392, nova_str_of((const uint8_t*)", col ", 6));
+        nova_fn_7runtime14string_builder16int_display_spec(_nv_interp_sb_2392, (nova_int)(col), ((nova_int)0LL), ((nova_int)10LL), false, false, false, false, nova_make_Align_Left(), (nova_char)(32U));
+        nova_str _nv_interp_str_2393 = Nova_StringBuilder_consume_into_str(_nv_interp_sb_2392);
+        _nv_match_2390 = _nv_interp_str_2393;
+        _nv_matched_2391 = 1;
     }
-    if (!_nv_matched_2388 && (((_nv_scr_2386->tag == NOVA_TAG_ParseJsonError_UnexpectedEof)))) {
-        nova_int line = _nv_scr_2386->payload.UnexpectedEof.line;
-        nova_int col = _nv_scr_2386->payload.UnexpectedEof.col;
-        Nova_StringBuilder* _nv_interp_sb_2391 = Nova_StringBuilder_static_new(70);
-        Nova_StringBuilder_method_append(_nv_interp_sb_2391, nova_str_of((const uint8_t*)"unexpected end of input at line ", 32));
-        nova_fn_7runtime14string_builder16int_display_spec(_nv_interp_sb_2391, (nova_int)(line), ((nova_int)0LL), ((nova_int)10LL), false, false, false, false, nova_make_Align_Left(), (nova_char)(32U));
-        Nova_StringBuilder_method_append(_nv_interp_sb_2391, nova_str_of((const uint8_t*)", col ", 6));
-        nova_fn_7runtime14string_builder16int_display_spec(_nv_interp_sb_2391, (nova_int)(col), ((nova_int)0LL), ((nova_int)10LL), false, false, false, false, nova_make_Align_Left(), (nova_char)(32U));
-        nova_str _nv_interp_str_2392 = Nova_StringBuilder_consume_into_str(_nv_interp_sb_2391);
-        _nv_match_2387 = _nv_interp_str_2392;
-        _nv_matched_2388 = 1;
+    if (!_nv_matched_2391 && (((_nv_scr_2389->tag == NOVA_TAG_ParseJsonError_UnexpectedEof)))) {
+        nova_int line = _nv_scr_2389->payload.UnexpectedEof.line;
+        nova_int col = _nv_scr_2389->payload.UnexpectedEof.col;
+        Nova_StringBuilder* _nv_interp_sb_2394 = Nova_StringBuilder_static_new(70);
+        Nova_StringBuilder_method_append(_nv_interp_sb_2394, nova_str_of((const uint8_t*)"unexpected end of input at line ", 32));
+        nova_fn_7runtime14string_builder16int_display_spec(_nv_interp_sb_2394, (nova_int)(line), ((nova_int)0LL), ((nova_int)10LL), false, false, false, false, nova_make_Align_Left(), (nova_char)(32U));
+        Nova_StringBuilder_method_append(_nv_interp_sb_2394, nova_str_of((const uint8_t*)", col ", 6));
+        nova_fn_7runtime14string_builder16int_display_spec(_nv_interp_sb_2394, (nova_int)(col), ((nova_int)0LL), ((nova_int)10LL), false, false, false, false, nova_make_Align_Left(), (nova_char)(32U));
+        nova_str _nv_interp_str_2395 = Nova_StringBuilder_consume_into_str(_nv_interp_sb_2394);
+        _nv_match_2390 = _nv_interp_str_2395;
+        _nv_matched_2391 = 1;
     }
-    if (!_nv_matched_2388 && (((_nv_scr_2386->tag == NOVA_TAG_ParseJsonError_InvalidEscape)))) {
-        nova_int line = _nv_scr_2386->payload.InvalidEscape.line;
-        nova_int col = _nv_scr_2386->payload.InvalidEscape.col;
-        nova_str seq = _nv_scr_2386->payload.InvalidEscape.seq;
-        Nova_StringBuilder* _nv_interp_sb_2393 = Nova_StringBuilder_static_new(80);
-        Nova_StringBuilder_method_append(_nv_interp_sb_2393, nova_str_of((const uint8_t*)"invalid escape '", 16));
-        nova_fn_7runtime14string_builder16str_display_spec(_nv_interp_sb_2393, (seq), ((nova_int)0LL), false, ((nova_int)0LL), nova_make_Align_Left(), (nova_char)(32U));
-        Nova_StringBuilder_method_append(_nv_interp_sb_2393, nova_str_of((const uint8_t*)"' at line ", 10));
-        nova_fn_7runtime14string_builder16int_display_spec(_nv_interp_sb_2393, (nova_int)(line), ((nova_int)0LL), ((nova_int)10LL), false, false, false, false, nova_make_Align_Left(), (nova_char)(32U));
-        Nova_StringBuilder_method_append(_nv_interp_sb_2393, nova_str_of((const uint8_t*)", col ", 6));
-        nova_fn_7runtime14string_builder16int_display_spec(_nv_interp_sb_2393, (nova_int)(col), ((nova_int)0LL), ((nova_int)10LL), false, false, false, false, nova_make_Align_Left(), (nova_char)(32U));
-        nova_str _nv_interp_str_2394 = Nova_StringBuilder_consume_into_str(_nv_interp_sb_2393);
-        _nv_match_2387 = _nv_interp_str_2394;
-        _nv_matched_2388 = 1;
+    if (!_nv_matched_2391 && (((_nv_scr_2389->tag == NOVA_TAG_ParseJsonError_InvalidEscape)))) {
+        nova_int line = _nv_scr_2389->payload.InvalidEscape.line;
+        nova_int col = _nv_scr_2389->payload.InvalidEscape.col;
+        nova_str seq = _nv_scr_2389->payload.InvalidEscape.seq;
+        Nova_StringBuilder* _nv_interp_sb_2396 = Nova_StringBuilder_static_new(80);
+        Nova_StringBuilder_method_append(_nv_interp_sb_2396, nova_str_of((const uint8_t*)"invalid escape '", 16));
+        nova_fn_7runtime14string_builder16str_display_spec(_nv_interp_sb_2396, (seq), ((nova_int)0LL), false, ((nova_int)0LL), nova_make_Align_Left(), (nova_char)(32U));
+        Nova_StringBuilder_method_append(_nv_interp_sb_2396, nova_str_of((const uint8_t*)"' at line ", 10));
+        nova_fn_7runtime14string_builder16int_display_spec(_nv_interp_sb_2396, (nova_int)(line), ((nova_int)0LL), ((nova_int)10LL), false, false, false, false, nova_make_Align_Left(), (nova_char)(32U));
+        Nova_StringBuilder_method_append(_nv_interp_sb_2396, nova_str_of((const uint8_t*)", col ", 6));
+        nova_fn_7runtime14string_builder16int_display_spec(_nv_interp_sb_2396, (nova_int)(col), ((nova_int)0LL), ((nova_int)10LL), false, false, false, false, nova_make_Align_Left(), (nova_char)(32U));
+        nova_str _nv_interp_str_2397 = Nova_StringBuilder_consume_into_str(_nv_interp_sb_2396);
+        _nv_match_2390 = _nv_interp_str_2397;
+        _nv_matched_2391 = 1;
     }
-    if (!_nv_matched_2388 && (((_nv_scr_2386->tag == NOVA_TAG_ParseJsonError_InvalidUnicode)))) {
-        nova_int line = _nv_scr_2386->payload.InvalidUnicode.line;
-        nova_int col = _nv_scr_2386->payload.InvalidUnicode.col;
-        nova_str hex = _nv_scr_2386->payload.InvalidUnicode.hex;
-        Nova_StringBuilder* _nv_interp_sb_2395 = Nova_StringBuilder_static_new(81);
-        Nova_StringBuilder_method_append(_nv_interp_sb_2395, nova_str_of((const uint8_t*)"invalid unicode '", 17));
-        nova_fn_7runtime14string_builder16str_display_spec(_nv_interp_sb_2395, (hex), ((nova_int)0LL), false, ((nova_int)0LL), nova_make_Align_Left(), (nova_char)(32U));
-        Nova_StringBuilder_method_append(_nv_interp_sb_2395, nova_str_of((const uint8_t*)"' at line ", 10));
-        nova_fn_7runtime14string_builder16int_display_spec(_nv_interp_sb_2395, (nova_int)(line), ((nova_int)0LL), ((nova_int)10LL), false, false, false, false, nova_make_Align_Left(), (nova_char)(32U));
-        Nova_StringBuilder_method_append(_nv_interp_sb_2395, nova_str_of((const uint8_t*)", col ", 6));
-        nova_fn_7runtime14string_builder16int_display_spec(_nv_interp_sb_2395, (nova_int)(col), ((nova_int)0LL), ((nova_int)10LL), false, false, false, false, nova_make_Align_Left(), (nova_char)(32U));
-        nova_str _nv_interp_str_2396 = Nova_StringBuilder_consume_into_str(_nv_interp_sb_2395);
-        _nv_match_2387 = _nv_interp_str_2396;
-        _nv_matched_2388 = 1;
+    if (!_nv_matched_2391 && (((_nv_scr_2389->tag == NOVA_TAG_ParseJsonError_InvalidUnicode)))) {
+        nova_int line = _nv_scr_2389->payload.InvalidUnicode.line;
+        nova_int col = _nv_scr_2389->payload.InvalidUnicode.col;
+        nova_str hex = _nv_scr_2389->payload.InvalidUnicode.hex;
+        Nova_StringBuilder* _nv_interp_sb_2398 = Nova_StringBuilder_static_new(81);
+        Nova_StringBuilder_method_append(_nv_interp_sb_2398, nova_str_of((const uint8_t*)"invalid unicode '", 17));
+        nova_fn_7runtime14string_builder16str_display_spec(_nv_interp_sb_2398, (hex), ((nova_int)0LL), false, ((nova_int)0LL), nova_make_Align_Left(), (nova_char)(32U));
+        Nova_StringBuilder_method_append(_nv_interp_sb_2398, nova_str_of((const uint8_t*)"' at line ", 10));
+        nova_fn_7runtime14string_builder16int_display_spec(_nv_interp_sb_2398, (nova_int)(line), ((nova_int)0LL), ((nova_int)10LL), false, false, false, false, nova_make_Align_Left(), (nova_char)(32U));
+        Nova_StringBuilder_method_append(_nv_interp_sb_2398, nova_str_of((const uint8_t*)", col ", 6));
+        nova_fn_7runtime14string_builder16int_display_spec(_nv_interp_sb_2398, (nova_int)(col), ((nova_int)0LL), ((nova_int)10LL), false, false, false, false, nova_make_Align_Left(), (nova_char)(32U));
+        nova_str _nv_interp_str_2399 = Nova_StringBuilder_consume_into_str(_nv_interp_sb_2398);
+        _nv_match_2390 = _nv_interp_str_2399;
+        _nv_matched_2391 = 1;
     }
-    if (!_nv_matched_2388 && (((_nv_scr_2386->tag == NOVA_TAG_ParseJsonError_InvalidNumber)))) {
-        nova_int line = _nv_scr_2386->payload.InvalidNumber.line;
-        nova_int col = _nv_scr_2386->payload.InvalidNumber.col;
-        nova_str text = _nv_scr_2386->payload.InvalidNumber.text;
-        Nova_StringBuilder* _nv_interp_sb_2397 = Nova_StringBuilder_static_new(80);
-        Nova_StringBuilder_method_append(_nv_interp_sb_2397, nova_str_of((const uint8_t*)"invalid number '", 16));
-        nova_fn_7runtime14string_builder16str_display_spec(_nv_interp_sb_2397, (text), ((nova_int)0LL), false, ((nova_int)0LL), nova_make_Align_Left(), (nova_char)(32U));
-        Nova_StringBuilder_method_append(_nv_interp_sb_2397, nova_str_of((const uint8_t*)"' at line ", 10));
-        nova_fn_7runtime14string_builder16int_display_spec(_nv_interp_sb_2397, (nova_int)(line), ((nova_int)0LL), ((nova_int)10LL), false, false, false, false, nova_make_Align_Left(), (nova_char)(32U));
-        Nova_StringBuilder_method_append(_nv_interp_sb_2397, nova_str_of((const uint8_t*)", col ", 6));
-        nova_fn_7runtime14string_builder16int_display_spec(_nv_interp_sb_2397, (nova_int)(col), ((nova_int)0LL), ((nova_int)10LL), false, false, false, false, nova_make_Align_Left(), (nova_char)(32U));
-        nova_str _nv_interp_str_2398 = Nova_StringBuilder_consume_into_str(_nv_interp_sb_2397);
-        _nv_match_2387 = _nv_interp_str_2398;
-        _nv_matched_2388 = 1;
+    if (!_nv_matched_2391 && (((_nv_scr_2389->tag == NOVA_TAG_ParseJsonError_InvalidNumber)))) {
+        nova_int line = _nv_scr_2389->payload.InvalidNumber.line;
+        nova_int col = _nv_scr_2389->payload.InvalidNumber.col;
+        nova_str text = _nv_scr_2389->payload.InvalidNumber.text;
+        Nova_StringBuilder* _nv_interp_sb_2400 = Nova_StringBuilder_static_new(80);
+        Nova_StringBuilder_method_append(_nv_interp_sb_2400, nova_str_of((const uint8_t*)"invalid number '", 16));
+        nova_fn_7runtime14string_builder16str_display_spec(_nv_interp_sb_2400, (text), ((nova_int)0LL), false, ((nova_int)0LL), nova_make_Align_Left(), (nova_char)(32U));
+        Nova_StringBuilder_method_append(_nv_interp_sb_2400, nova_str_of((const uint8_t*)"' at line ", 10));
+        nova_fn_7runtime14string_builder16int_display_spec(_nv_interp_sb_2400, (nova_int)(line), ((nova_int)0LL), ((nova_int)10LL), false, false, false, false, nova_make_Align_Left(), (nova_char)(32U));
+        Nova_StringBuilder_method_append(_nv_interp_sb_2400, nova_str_of((const uint8_t*)", col ", 6));
+        nova_fn_7runtime14string_builder16int_display_spec(_nv_interp_sb_2400, (nova_int)(col), ((nova_int)0LL), ((nova_int)10LL), false, false, false, false, nova_make_Align_Left(), (nova_char)(32U));
+        nova_str _nv_interp_str_2401 = Nova_StringBuilder_consume_into_str(_nv_interp_sb_2400);
+        _nv_match_2390 = _nv_interp_str_2401;
+        _nv_matched_2391 = 1;
     }
-    if (!_nv_matched_2388 && (((_nv_scr_2386->tag == NOVA_TAG_ParseJsonError_DuplicateKey)))) {
-        nova_int line = _nv_scr_2386->payload.DuplicateKey.line;
-        nova_int col = _nv_scr_2386->payload.DuplicateKey.col;
-        nova_str key = _nv_scr_2386->payload.DuplicateKey.key;
-        Nova_StringBuilder* _nv_interp_sb_2399 = Nova_StringBuilder_static_new(79);
-        Nova_StringBuilder_method_append(_nv_interp_sb_2399, nova_str_of((const uint8_t*)"duplicate key '", 15));
-        nova_fn_7runtime14string_builder16str_display_spec(_nv_interp_sb_2399, (key), ((nova_int)0LL), false, ((nova_int)0LL), nova_make_Align_Left(), (nova_char)(32U));
-        Nova_StringBuilder_method_append(_nv_interp_sb_2399, nova_str_of((const uint8_t*)"' at line ", 10));
-        nova_fn_7runtime14string_builder16int_display_spec(_nv_interp_sb_2399, (nova_int)(line), ((nova_int)0LL), ((nova_int)10LL), false, false, false, false, nova_make_Align_Left(), (nova_char)(32U));
-        Nova_StringBuilder_method_append(_nv_interp_sb_2399, nova_str_of((const uint8_t*)", col ", 6));
-        nova_fn_7runtime14string_builder16int_display_spec(_nv_interp_sb_2399, (nova_int)(col), ((nova_int)0LL), ((nova_int)10LL), false, false, false, false, nova_make_Align_Left(), (nova_char)(32U));
-        nova_str _nv_interp_str_2400 = Nova_StringBuilder_consume_into_str(_nv_interp_sb_2399);
-        _nv_match_2387 = _nv_interp_str_2400;
-        _nv_matched_2388 = 1;
+    if (!_nv_matched_2391 && (((_nv_scr_2389->tag == NOVA_TAG_ParseJsonError_DuplicateKey)))) {
+        nova_int line = _nv_scr_2389->payload.DuplicateKey.line;
+        nova_int col = _nv_scr_2389->payload.DuplicateKey.col;
+        nova_str key = _nv_scr_2389->payload.DuplicateKey.key;
+        Nova_StringBuilder* _nv_interp_sb_2402 = Nova_StringBuilder_static_new(79);
+        Nova_StringBuilder_method_append(_nv_interp_sb_2402, nova_str_of((const uint8_t*)"duplicate key '", 15));
+        nova_fn_7runtime14string_builder16str_display_spec(_nv_interp_sb_2402, (key), ((nova_int)0LL), false, ((nova_int)0LL), nova_make_Align_Left(), (nova_char)(32U));
+        Nova_StringBuilder_method_append(_nv_interp_sb_2402, nova_str_of((const uint8_t*)"' at line ", 10));
+        nova_fn_7runtime14string_builder16int_display_spec(_nv_interp_sb_2402, (nova_int)(line), ((nova_int)0LL), ((nova_int)10LL), false, false, false, false, nova_make_Align_Left(), (nova_char)(32U));
+        Nova_StringBuilder_method_append(_nv_interp_sb_2402, nova_str_of((const uint8_t*)", col ", 6));
+        nova_fn_7runtime14string_builder16int_display_spec(_nv_interp_sb_2402, (nova_int)(col), ((nova_int)0LL), ((nova_int)10LL), false, false, false, false, nova_make_Align_Left(), (nova_char)(32U));
+        nova_str _nv_interp_str_2403 = Nova_StringBuilder_consume_into_str(_nv_interp_sb_2402);
+        _nv_match_2390 = _nv_interp_str_2403;
+        _nv_matched_2391 = 1;
     }
-    if (!_nv_matched_2388 && (((_nv_scr_2386->tag == NOVA_TAG_ParseJsonError_TrailingContent)))) {
-        nova_int line = _nv_scr_2386->payload.TrailingContent.line;
-        nova_int col = _nv_scr_2386->payload.TrailingContent.col;
-        Nova_StringBuilder* _nv_interp_sb_2401 = Nova_StringBuilder_static_new(63);
-        Nova_StringBuilder_method_append(_nv_interp_sb_2401, nova_str_of((const uint8_t*)"trailing content at line ", 25));
-        nova_fn_7runtime14string_builder16int_display_spec(_nv_interp_sb_2401, (nova_int)(line), ((nova_int)0LL), ((nova_int)10LL), false, false, false, false, nova_make_Align_Left(), (nova_char)(32U));
-        Nova_StringBuilder_method_append(_nv_interp_sb_2401, nova_str_of((const uint8_t*)", col ", 6));
-        nova_fn_7runtime14string_builder16int_display_spec(_nv_interp_sb_2401, (nova_int)(col), ((nova_int)0LL), ((nova_int)10LL), false, false, false, false, nova_make_Align_Left(), (nova_char)(32U));
-        nova_str _nv_interp_str_2402 = Nova_StringBuilder_consume_into_str(_nv_interp_sb_2401);
-        _nv_match_2387 = _nv_interp_str_2402;
-        _nv_matched_2388 = 1;
+    if (!_nv_matched_2391 && (((_nv_scr_2389->tag == NOVA_TAG_ParseJsonError_TrailingContent)))) {
+        nova_int line = _nv_scr_2389->payload.TrailingContent.line;
+        nova_int col = _nv_scr_2389->payload.TrailingContent.col;
+        Nova_StringBuilder* _nv_interp_sb_2404 = Nova_StringBuilder_static_new(63);
+        Nova_StringBuilder_method_append(_nv_interp_sb_2404, nova_str_of((const uint8_t*)"trailing content at line ", 25));
+        nova_fn_7runtime14string_builder16int_display_spec(_nv_interp_sb_2404, (nova_int)(line), ((nova_int)0LL), ((nova_int)10LL), false, false, false, false, nova_make_Align_Left(), (nova_char)(32U));
+        Nova_StringBuilder_method_append(_nv_interp_sb_2404, nova_str_of((const uint8_t*)", col ", 6));
+        nova_fn_7runtime14string_builder16int_display_spec(_nv_interp_sb_2404, (nova_int)(col), ((nova_int)0LL), ((nova_int)10LL), false, false, false, false, nova_make_Align_Left(), (nova_char)(32U));
+        nova_str _nv_interp_str_2405 = Nova_StringBuilder_consume_into_str(_nv_interp_sb_2404);
+        _nv_match_2390 = _nv_interp_str_2405;
+        _nv_matched_2391 = 1;
     }
-    nova_str _nv_tmp_2403 = _nv_match_2387;
-    return _nv_tmp_2403;
+    nova_str _nv_tmp_2406 = _nv_match_2390;
+    return _nv_tmp_2406;
 }
 
 static NovaValue_SerError Nova_SerError_static_new(Nova_SerErrorKind* kind, nova_str path) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    NovaValue_SerError _nv_tmp_2404;
-    _nv_tmp_2404.kind = kind;
-    _nv_tmp_2404.path = path;
-    return _nv_tmp_2404;
+    NovaValue_SerError _nv_tmp_2407;
+    _nv_tmp_2407.kind = kind;
+    _nv_tmp_2407.path = path;
+    return _nv_tmp_2407;
 }
 
 static nova_str Nova_SerError_method_to_str(NovaValue_SerError nova_self) {
     nova_preempt_check();
     nova_str _at_path = (nova_self.path);
-    Nova_SerErrorKind* _nv_scr_2405 = (nova_self.kind);
-    nova_str _nv_match_2406;
-    int _nv_matched_2407 = 0;
-    if (!_nv_matched_2407 && ((_nv_scr_2405->tag == NOVA_TAG_SerErrorKind_NonFiniteFloat))) {
-        _nv_match_2406 = _nova_strlit_8ac36b477abb5504;
-        _nv_matched_2407 = 1;
+    Nova_SerErrorKind* _nv_scr_2408 = (nova_self.kind);
+    nova_str _nv_match_2409;
+    int _nv_matched_2410 = 0;
+    if (!_nv_matched_2410 && ((_nv_scr_2408->tag == NOVA_TAG_SerErrorKind_NonFiniteFloat))) {
+        _nv_match_2409 = _nova_strlit_8ac36b477abb5504;
+        _nv_matched_2410 = 1;
     }
-    if (!_nv_matched_2407 && ((_nv_scr_2405->tag == NOVA_TAG_SerErrorKind_SerDepthLimit))) {
-        _nv_match_2406 = _nova_strlit_f658f81da429082c;
-        _nv_matched_2407 = 1;
+    if (!_nv_matched_2410 && ((_nv_scr_2408->tag == NOVA_TAG_SerErrorKind_SerDepthLimit))) {
+        _nv_match_2409 = _nova_strlit_f658f81da429082c;
+        _nv_matched_2410 = 1;
     }
-    if (!_nv_matched_2407 && ((_nv_scr_2405->tag == NOVA_TAG_SerErrorKind_SerLossyInteger))) {
-        nova_str v = _nv_scr_2405->payload.SerLossyInteger._0;
-        Nova_StringBuilder* _nv_interp_sb_2408 = Nova_StringBuilder_static_new(73);
-        Nova_StringBuilder_method_append(_nv_interp_sb_2408, nova_str_of((const uint8_t*)"integer ", 8));
-        nova_fn_7runtime14string_builder16str_display_spec(_nv_interp_sb_2408, (v), ((nova_int)0LL), false, ((nova_int)0LL), nova_make_Align_Left(), (nova_char)(32U));
-        Nova_StringBuilder_method_append(_nv_interp_sb_2408, nova_str_of((const uint8_t*)" is not losslessly representable in a JSON number", 49));
-        nova_str _nv_interp_str_2409 = Nova_StringBuilder_consume_into_str(_nv_interp_sb_2408);
-        _nv_match_2406 = _nv_interp_str_2409;
-        _nv_matched_2407 = 1;
-    }
-    if (!_nv_matched_2407 && ((_nv_scr_2405->tag == NOVA_TAG_SerErrorKind_SerCustom))) {
-        nova_str m = _nv_scr_2405->payload.SerCustom._0;
-        _nv_match_2406 = m;
-        _nv_matched_2407 = 1;
-    }
-    if (!_nv_matched_2407 && ((_nv_scr_2405->tag == NOVA_TAG_SerErrorKind_SerOther))) {
-        nova_str m = _nv_scr_2405->payload.SerOther._0;
-        _nv_match_2406 = m;
-        _nv_matched_2407 = 1;
-    }
-    nova_str base = _nv_match_2406;
-    nova_str _nv_if_2410;
-    if (Nova_str_method_is_empty(_at_path)) {
-        _nv_if_2410 = base;
-    } else {
-        Nova_StringBuilder* _nv_interp_sb_2411 = Nova_StringBuilder_static_new(37);
-        Nova_StringBuilder_method_append(_nv_interp_sb_2411, nova_str_of((const uint8_t*)"at ", 3));
-        nova_fn_7runtime14string_builder16str_display_spec(_nv_interp_sb_2411, (_at_path), ((nova_int)0LL), false, ((nova_int)0LL), nova_make_Align_Left(), (nova_char)(32U));
-        Nova_StringBuilder_method_append(_nv_interp_sb_2411, nova_str_of((const uint8_t*)": ", 2));
-        nova_fn_7runtime14string_builder16str_display_spec(_nv_interp_sb_2411, (base), ((nova_int)0LL), false, ((nova_int)0LL), nova_make_Align_Left(), (nova_char)(32U));
+    if (!_nv_matched_2410 && ((_nv_scr_2408->tag == NOVA_TAG_SerErrorKind_SerLossyInteger))) {
+        nova_str v = _nv_scr_2408->payload.SerLossyInteger._0;
+        Nova_StringBuilder* _nv_interp_sb_2411 = Nova_StringBuilder_static_new(73);
+        Nova_StringBuilder_method_append(_nv_interp_sb_2411, nova_str_of((const uint8_t*)"integer ", 8));
+        nova_fn_7runtime14string_builder16str_display_spec(_nv_interp_sb_2411, (v), ((nova_int)0LL), false, ((nova_int)0LL), nova_make_Align_Left(), (nova_char)(32U));
+        Nova_StringBuilder_method_append(_nv_interp_sb_2411, nova_str_of((const uint8_t*)" is not losslessly representable in a JSON number", 49));
         nova_str _nv_interp_str_2412 = Nova_StringBuilder_consume_into_str(_nv_interp_sb_2411);
-        _nv_if_2410 = _nv_interp_str_2412;
+        _nv_match_2409 = _nv_interp_str_2412;
+        _nv_matched_2410 = 1;
     }
-    nova_str _nv_tmp_2413 = _nv_if_2410;
-    return _nv_tmp_2413;
+    if (!_nv_matched_2410 && ((_nv_scr_2408->tag == NOVA_TAG_SerErrorKind_SerCustom))) {
+        nova_str m = _nv_scr_2408->payload.SerCustom._0;
+        _nv_match_2409 = m;
+        _nv_matched_2410 = 1;
+    }
+    if (!_nv_matched_2410 && ((_nv_scr_2408->tag == NOVA_TAG_SerErrorKind_SerOther))) {
+        nova_str m = _nv_scr_2408->payload.SerOther._0;
+        _nv_match_2409 = m;
+        _nv_matched_2410 = 1;
+    }
+    nova_str base = _nv_match_2409;
+    nova_str _nv_if_2413;
+    if (Nova_str_method_is_empty(_at_path)) {
+        _nv_if_2413 = base;
+    } else {
+        Nova_StringBuilder* _nv_interp_sb_2414 = Nova_StringBuilder_static_new(37);
+        Nova_StringBuilder_method_append(_nv_interp_sb_2414, nova_str_of((const uint8_t*)"at ", 3));
+        nova_fn_7runtime14string_builder16str_display_spec(_nv_interp_sb_2414, (_at_path), ((nova_int)0LL), false, ((nova_int)0LL), nova_make_Align_Left(), (nova_char)(32U));
+        Nova_StringBuilder_method_append(_nv_interp_sb_2414, nova_str_of((const uint8_t*)": ", 2));
+        nova_fn_7runtime14string_builder16str_display_spec(_nv_interp_sb_2414, (base), ((nova_int)0LL), false, ((nova_int)0LL), nova_make_Align_Left(), (nova_char)(32U));
+        nova_str _nv_interp_str_2415 = Nova_StringBuilder_consume_into_str(_nv_interp_sb_2414);
+        _nv_if_2413 = _nv_interp_str_2415;
+    }
+    nova_str _nv_tmp_2416 = _nv_if_2413;
+    return _nv_tmp_2416;
 }
 
 static NovaValue_DeError Nova_DeError_static_new(Nova_DeErrorKind* kind, nova_str path) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    NovaValue_DeError _nv_tmp_2414;
-    _nv_tmp_2414.kind = kind;
-    _nv_tmp_2414.path = path;
-    return _nv_tmp_2414;
+    NovaValue_DeError _nv_tmp_2417;
+    _nv_tmp_2417.kind = kind;
+    _nv_tmp_2417.path = path;
+    return _nv_tmp_2417;
 }
 
 static NovaValue_DeError Nova_DeError_static_unexpected(nova_str expected, nova_str found) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    NovaValue_DeError _nv_tmp_2415;
-    Nova_DeErrorKind* _nv_tmp_2416 = nova_make_DeErrorKind_UnexpectedType(expected, found);
-    _nv_tmp_2415.kind = _nv_tmp_2416;
-    _nv_tmp_2415.path = nova_str_of((const uint8_t*)"", 0);
-    return _nv_tmp_2415;
+    NovaValue_DeError _nv_tmp_2418;
+    Nova_DeErrorKind* _nv_tmp_2419 = nova_make_DeErrorKind_UnexpectedType(expected, found);
+    _nv_tmp_2418.kind = _nv_tmp_2419;
+    _nv_tmp_2418.path = nova_str_of((const uint8_t*)"", 0);
+    return _nv_tmp_2418;
 }
 
 static nova_str Nova_DeError_method_to_str(NovaValue_DeError nova_self) {
     nova_preempt_check();
     nova_str _at_path = (nova_self.path);
-    Nova_DeErrorKind* _nv_scr_2417 = (nova_self.kind);
-    nova_str _nv_match_2418;
-    int _nv_matched_2419 = 0;
-    if (!_nv_matched_2419 && (((_nv_scr_2417->tag == NOVA_TAG_DeErrorKind_UnexpectedType)))) {
-        nova_str expected = _nv_scr_2417->payload.UnexpectedType.expected;
-        nova_str found = _nv_scr_2417->payload.UnexpectedType.found;
-        Nova_StringBuilder* _nv_interp_sb_2420 = Nova_StringBuilder_static_new(49);
-        Nova_StringBuilder_method_append(_nv_interp_sb_2420, nova_str_of((const uint8_t*)"expected ", 9));
-        nova_fn_7runtime14string_builder16str_display_spec(_nv_interp_sb_2420, (expected), ((nova_int)0LL), false, ((nova_int)0LL), nova_make_Align_Left(), (nova_char)(32U));
-        Nova_StringBuilder_method_append(_nv_interp_sb_2420, nova_str_of((const uint8_t*)", found ", 8));
-        nova_fn_7runtime14string_builder16str_display_spec(_nv_interp_sb_2420, (found), ((nova_int)0LL), false, ((nova_int)0LL), nova_make_Align_Left(), (nova_char)(32U));
-        nova_str _nv_interp_str_2421 = Nova_StringBuilder_consume_into_str(_nv_interp_sb_2420);
-        _nv_match_2418 = _nv_interp_str_2421;
-        _nv_matched_2419 = 1;
+    Nova_DeErrorKind* _nv_scr_2420 = (nova_self.kind);
+    nova_str _nv_match_2421;
+    int _nv_matched_2422 = 0;
+    if (!_nv_matched_2422 && (((_nv_scr_2420->tag == NOVA_TAG_DeErrorKind_UnexpectedType)))) {
+        nova_str expected = _nv_scr_2420->payload.UnexpectedType.expected;
+        nova_str found = _nv_scr_2420->payload.UnexpectedType.found;
+        Nova_StringBuilder* _nv_interp_sb_2423 = Nova_StringBuilder_static_new(49);
+        Nova_StringBuilder_method_append(_nv_interp_sb_2423, nova_str_of((const uint8_t*)"expected ", 9));
+        nova_fn_7runtime14string_builder16str_display_spec(_nv_interp_sb_2423, (expected), ((nova_int)0LL), false, ((nova_int)0LL), nova_make_Align_Left(), (nova_char)(32U));
+        Nova_StringBuilder_method_append(_nv_interp_sb_2423, nova_str_of((const uint8_t*)", found ", 8));
+        nova_fn_7runtime14string_builder16str_display_spec(_nv_interp_sb_2423, (found), ((nova_int)0LL), false, ((nova_int)0LL), nova_make_Align_Left(), (nova_char)(32U));
+        nova_str _nv_interp_str_2424 = Nova_StringBuilder_consume_into_str(_nv_interp_sb_2423);
+        _nv_match_2421 = _nv_interp_str_2424;
+        _nv_matched_2422 = 1;
     }
-    if (!_nv_matched_2419 && ((_nv_scr_2417->tag == NOVA_TAG_DeErrorKind_MissingField))) {
-        nova_str f = _nv_scr_2417->payload.MissingField._0;
-        Nova_StringBuilder* _nv_interp_sb_2422 = Nova_StringBuilder_static_new(41);
-        Nova_StringBuilder_method_append(_nv_interp_sb_2422, nova_str_of((const uint8_t*)"missing required field `", 24));
-        nova_fn_7runtime14string_builder16str_display_spec(_nv_interp_sb_2422, (f), ((nova_int)0LL), false, ((nova_int)0LL), nova_make_Align_Left(), (nova_char)(32U));
-        Nova_StringBuilder_method_append(_nv_interp_sb_2422, nova_str_of((const uint8_t*)"`", 1));
-        nova_str _nv_interp_str_2423 = Nova_StringBuilder_consume_into_str(_nv_interp_sb_2422);
-        _nv_match_2418 = _nv_interp_str_2423;
-        _nv_matched_2419 = 1;
+    if (!_nv_matched_2422 && ((_nv_scr_2420->tag == NOVA_TAG_DeErrorKind_MissingField))) {
+        nova_str f = _nv_scr_2420->payload.MissingField._0;
+        Nova_StringBuilder* _nv_interp_sb_2425 = Nova_StringBuilder_static_new(41);
+        Nova_StringBuilder_method_append(_nv_interp_sb_2425, nova_str_of((const uint8_t*)"missing required field `", 24));
+        nova_fn_7runtime14string_builder16str_display_spec(_nv_interp_sb_2425, (f), ((nova_int)0LL), false, ((nova_int)0LL), nova_make_Align_Left(), (nova_char)(32U));
+        Nova_StringBuilder_method_append(_nv_interp_sb_2425, nova_str_of((const uint8_t*)"`", 1));
+        nova_str _nv_interp_str_2426 = Nova_StringBuilder_consume_into_str(_nv_interp_sb_2425);
+        _nv_match_2421 = _nv_interp_str_2426;
+        _nv_matched_2422 = 1;
     }
-    if (!_nv_matched_2419 && ((_nv_scr_2417->tag == NOVA_TAG_DeErrorKind_UnknownField))) {
-        nova_str f = _nv_scr_2417->payload.UnknownField._0;
-        Nova_StringBuilder* _nv_interp_sb_2424 = Nova_StringBuilder_static_new(32);
-        Nova_StringBuilder_method_append(_nv_interp_sb_2424, nova_str_of((const uint8_t*)"unknown field `", 15));
-        nova_fn_7runtime14string_builder16str_display_spec(_nv_interp_sb_2424, (f), ((nova_int)0LL), false, ((nova_int)0LL), nova_make_Align_Left(), (nova_char)(32U));
-        Nova_StringBuilder_method_append(_nv_interp_sb_2424, nova_str_of((const uint8_t*)"`", 1));
-        nova_str _nv_interp_str_2425 = Nova_StringBuilder_consume_into_str(_nv_interp_sb_2424);
-        _nv_match_2418 = _nv_interp_str_2425;
-        _nv_matched_2419 = 1;
+    if (!_nv_matched_2422 && ((_nv_scr_2420->tag == NOVA_TAG_DeErrorKind_UnknownField))) {
+        nova_str f = _nv_scr_2420->payload.UnknownField._0;
+        Nova_StringBuilder* _nv_interp_sb_2427 = Nova_StringBuilder_static_new(32);
+        Nova_StringBuilder_method_append(_nv_interp_sb_2427, nova_str_of((const uint8_t*)"unknown field `", 15));
+        nova_fn_7runtime14string_builder16str_display_spec(_nv_interp_sb_2427, (f), ((nova_int)0LL), false, ((nova_int)0LL), nova_make_Align_Left(), (nova_char)(32U));
+        Nova_StringBuilder_method_append(_nv_interp_sb_2427, nova_str_of((const uint8_t*)"`", 1));
+        nova_str _nv_interp_str_2428 = Nova_StringBuilder_consume_into_str(_nv_interp_sb_2427);
+        _nv_match_2421 = _nv_interp_str_2428;
+        _nv_matched_2422 = 1;
     }
-    if (!_nv_matched_2419 && (((_nv_scr_2417->tag == NOVA_TAG_DeErrorKind_UnknownVariant)))) {
-        nova_str name = _nv_scr_2417->payload.UnknownVariant.name;
-        Nova_Vec____nova_str* expected = _nv_scr_2417->payload.UnknownVariant.expected;
-        Nova_StringBuilder* _nv_interp_sb_2426 = Nova_StringBuilder_static_new(74);
-        Nova_StringBuilder_method_append(_nv_interp_sb_2426, nova_str_of((const uint8_t*)"unknown enum variant `", 22));
-        nova_fn_7runtime14string_builder16str_display_spec(_nv_interp_sb_2426, (name), ((nova_int)0LL), false, ((nova_int)0LL), nova_make_Align_Left(), (nova_char)(32U));
-        Nova_StringBuilder_method_append(_nv_interp_sb_2426, nova_str_of((const uint8_t*)"` (expected one of ", 19));
-        nova_fn_7runtime14string_builder16int_display_spec(_nv_interp_sb_2426, (nova_int)(Vec____nova_str_method_len(expected)), ((nova_int)0LL), ((nova_int)10LL), false, false, false, false, nova_make_Align_Left(), (nova_char)(32U));
-        Nova_StringBuilder_method_append(_nv_interp_sb_2426, nova_str_of((const uint8_t*)")", 1));
-        nova_str _nv_interp_str_2427 = Nova_StringBuilder_consume_into_str(_nv_interp_sb_2426);
-        _nv_match_2418 = _nv_interp_str_2427;
-        _nv_matched_2419 = 1;
+    if (!_nv_matched_2422 && (((_nv_scr_2420->tag == NOVA_TAG_DeErrorKind_UnknownVariant)))) {
+        nova_str name = _nv_scr_2420->payload.UnknownVariant.name;
+        Nova_Vec____nova_str* expected = _nv_scr_2420->payload.UnknownVariant.expected;
+        Nova_StringBuilder* _nv_interp_sb_2429 = Nova_StringBuilder_static_new(74);
+        Nova_StringBuilder_method_append(_nv_interp_sb_2429, nova_str_of((const uint8_t*)"unknown enum variant `", 22));
+        nova_fn_7runtime14string_builder16str_display_spec(_nv_interp_sb_2429, (name), ((nova_int)0LL), false, ((nova_int)0LL), nova_make_Align_Left(), (nova_char)(32U));
+        Nova_StringBuilder_method_append(_nv_interp_sb_2429, nova_str_of((const uint8_t*)"` (expected one of ", 19));
+        nova_fn_7runtime14string_builder16int_display_spec(_nv_interp_sb_2429, (nova_int)(Vec____nova_str_method_len(expected)), ((nova_int)0LL), ((nova_int)10LL), false, false, false, false, nova_make_Align_Left(), (nova_char)(32U));
+        Nova_StringBuilder_method_append(_nv_interp_sb_2429, nova_str_of((const uint8_t*)")", 1));
+        nova_str _nv_interp_str_2430 = Nova_StringBuilder_consume_into_str(_nv_interp_sb_2429);
+        _nv_match_2421 = _nv_interp_str_2430;
+        _nv_matched_2422 = 1;
     }
-    if (!_nv_matched_2419 && ((_nv_scr_2417->tag == NOVA_TAG_DeErrorKind_NoVariantMatched))) {
-        _nv_match_2418 = _nova_strlit_90c21aa462334928;
-        _nv_matched_2419 = 1;
+    if (!_nv_matched_2422 && ((_nv_scr_2420->tag == NOVA_TAG_DeErrorKind_NoVariantMatched))) {
+        _nv_match_2421 = _nova_strlit_90c21aa462334928;
+        _nv_matched_2422 = 1;
     }
-    if (!_nv_matched_2419 && ((_nv_scr_2417->tag == NOVA_TAG_DeErrorKind_OutOfRange))) {
-        nova_str v = _nv_scr_2417->payload.OutOfRange._0;
-        Nova_StringBuilder* _nv_interp_sb_2428 = Nova_StringBuilder_static_new(36);
-        Nova_StringBuilder_method_append(_nv_interp_sb_2428, nova_str_of((const uint8_t*)"number ", 7));
-        nova_fn_7runtime14string_builder16str_display_spec(_nv_interp_sb_2428, (v), ((nova_int)0LL), false, ((nova_int)0LL), nova_make_Align_Left(), (nova_char)(32U));
-        Nova_StringBuilder_method_append(_nv_interp_sb_2428, nova_str_of((const uint8_t*)" out of range", 13));
-        nova_str _nv_interp_str_2429 = Nova_StringBuilder_consume_into_str(_nv_interp_sb_2428);
-        _nv_match_2418 = _nv_interp_str_2429;
-        _nv_matched_2419 = 1;
+    if (!_nv_matched_2422 && ((_nv_scr_2420->tag == NOVA_TAG_DeErrorKind_OutOfRange))) {
+        nova_str v = _nv_scr_2420->payload.OutOfRange._0;
+        Nova_StringBuilder* _nv_interp_sb_2431 = Nova_StringBuilder_static_new(36);
+        Nova_StringBuilder_method_append(_nv_interp_sb_2431, nova_str_of((const uint8_t*)"number ", 7));
+        nova_fn_7runtime14string_builder16str_display_spec(_nv_interp_sb_2431, (v), ((nova_int)0LL), false, ((nova_int)0LL), nova_make_Align_Left(), (nova_char)(32U));
+        Nova_StringBuilder_method_append(_nv_interp_sb_2431, nova_str_of((const uint8_t*)" out of range", 13));
+        nova_str _nv_interp_str_2432 = Nova_StringBuilder_consume_into_str(_nv_interp_sb_2431);
+        _nv_match_2421 = _nv_interp_str_2432;
+        _nv_matched_2422 = 1;
     }
-    if (!_nv_matched_2419 && ((_nv_scr_2417->tag == NOVA_TAG_DeErrorKind_LossyInteger))) {
-        nova_str v = _nv_scr_2417->payload.LossyInteger._0;
-        Nova_StringBuilder* _nv_interp_sb_2430 = Nova_StringBuilder_static_new(49);
-        Nova_StringBuilder_method_append(_nv_interp_sb_2430, nova_str_of((const uint8_t*)"number ", 7));
-        nova_fn_7runtime14string_builder16str_display_spec(_nv_interp_sb_2430, (v), ((nova_int)0LL), false, ((nova_int)0LL), nova_make_Align_Left(), (nova_char)(32U));
-        Nova_StringBuilder_method_append(_nv_interp_sb_2430, nova_str_of((const uint8_t*)" is not a lossless integer", 26));
-        nova_str _nv_interp_str_2431 = Nova_StringBuilder_consume_into_str(_nv_interp_sb_2430);
-        _nv_match_2418 = _nv_interp_str_2431;
-        _nv_matched_2419 = 1;
+    if (!_nv_matched_2422 && ((_nv_scr_2420->tag == NOVA_TAG_DeErrorKind_LossyInteger))) {
+        nova_str v = _nv_scr_2420->payload.LossyInteger._0;
+        Nova_StringBuilder* _nv_interp_sb_2433 = Nova_StringBuilder_static_new(49);
+        Nova_StringBuilder_method_append(_nv_interp_sb_2433, nova_str_of((const uint8_t*)"number ", 7));
+        nova_fn_7runtime14string_builder16str_display_spec(_nv_interp_sb_2433, (v), ((nova_int)0LL), false, ((nova_int)0LL), nova_make_Align_Left(), (nova_char)(32U));
+        Nova_StringBuilder_method_append(_nv_interp_sb_2433, nova_str_of((const uint8_t*)" is not a lossless integer", 26));
+        nova_str _nv_interp_str_2434 = Nova_StringBuilder_consume_into_str(_nv_interp_sb_2433);
+        _nv_match_2421 = _nv_interp_str_2434;
+        _nv_matched_2422 = 1;
     }
-    if (!_nv_matched_2419 && ((_nv_scr_2417->tag == NOVA_TAG_DeErrorKind_DepthLimitExceeded))) {
-        _nv_match_2418 = _nova_strlit_53ee23209b43a047;
-        _nv_matched_2419 = 1;
+    if (!_nv_matched_2422 && ((_nv_scr_2420->tag == NOVA_TAG_DeErrorKind_DepthLimitExceeded))) {
+        _nv_match_2421 = _nova_strlit_53ee23209b43a047;
+        _nv_matched_2422 = 1;
     }
-    if (!_nv_matched_2419 && ((_nv_scr_2417->tag == NOVA_TAG_DeErrorKind_Syntax))) {
-        nova_str m = _nv_scr_2417->payload.Syntax._0;
-        Nova_StringBuilder* _nv_interp_sb_2432 = Nova_StringBuilder_static_new(30);
-        Nova_StringBuilder_method_append(_nv_interp_sb_2432, nova_str_of((const uint8_t*)"syntax error: ", 14));
-        nova_fn_7runtime14string_builder16str_display_spec(_nv_interp_sb_2432, (m), ((nova_int)0LL), false, ((nova_int)0LL), nova_make_Align_Left(), (nova_char)(32U));
-        nova_str _nv_interp_str_2433 = Nova_StringBuilder_consume_into_str(_nv_interp_sb_2432);
-        _nv_match_2418 = _nv_interp_str_2433;
-        _nv_matched_2419 = 1;
-    }
-    if (!_nv_matched_2419 && ((_nv_scr_2417->tag == NOVA_TAG_DeErrorKind_Custom))) {
-        nova_str m = _nv_scr_2417->payload.Custom._0;
-        _nv_match_2418 = m;
-        _nv_matched_2419 = 1;
-    }
-    if (!_nv_matched_2419 && ((_nv_scr_2417->tag == NOVA_TAG_DeErrorKind_Other))) {
-        nova_str m = _nv_scr_2417->payload.Other._0;
-        _nv_match_2418 = m;
-        _nv_matched_2419 = 1;
-    }
-    nova_str base = _nv_match_2418;
-    nova_str _nv_if_2434;
-    if (Nova_str_method_is_empty(_at_path)) {
-        _nv_if_2434 = base;
-    } else {
-        Nova_StringBuilder* _nv_interp_sb_2435 = Nova_StringBuilder_static_new(37);
-        Nova_StringBuilder_method_append(_nv_interp_sb_2435, nova_str_of((const uint8_t*)"at ", 3));
-        nova_fn_7runtime14string_builder16str_display_spec(_nv_interp_sb_2435, (_at_path), ((nova_int)0LL), false, ((nova_int)0LL), nova_make_Align_Left(), (nova_char)(32U));
-        Nova_StringBuilder_method_append(_nv_interp_sb_2435, nova_str_of((const uint8_t*)": ", 2));
-        nova_fn_7runtime14string_builder16str_display_spec(_nv_interp_sb_2435, (base), ((nova_int)0LL), false, ((nova_int)0LL), nova_make_Align_Left(), (nova_char)(32U));
+    if (!_nv_matched_2422 && ((_nv_scr_2420->tag == NOVA_TAG_DeErrorKind_Syntax))) {
+        nova_str m = _nv_scr_2420->payload.Syntax._0;
+        Nova_StringBuilder* _nv_interp_sb_2435 = Nova_StringBuilder_static_new(30);
+        Nova_StringBuilder_method_append(_nv_interp_sb_2435, nova_str_of((const uint8_t*)"syntax error: ", 14));
+        nova_fn_7runtime14string_builder16str_display_spec(_nv_interp_sb_2435, (m), ((nova_int)0LL), false, ((nova_int)0LL), nova_make_Align_Left(), (nova_char)(32U));
         nova_str _nv_interp_str_2436 = Nova_StringBuilder_consume_into_str(_nv_interp_sb_2435);
-        _nv_if_2434 = _nv_interp_str_2436;
+        _nv_match_2421 = _nv_interp_str_2436;
+        _nv_matched_2422 = 1;
     }
-    nova_str _nv_tmp_2437 = _nv_if_2434;
-    return _nv_tmp_2437;
+    if (!_nv_matched_2422 && ((_nv_scr_2420->tag == NOVA_TAG_DeErrorKind_Custom))) {
+        nova_str m = _nv_scr_2420->payload.Custom._0;
+        _nv_match_2421 = m;
+        _nv_matched_2422 = 1;
+    }
+    if (!_nv_matched_2422 && ((_nv_scr_2420->tag == NOVA_TAG_DeErrorKind_Other))) {
+        nova_str m = _nv_scr_2420->payload.Other._0;
+        _nv_match_2421 = m;
+        _nv_matched_2422 = 1;
+    }
+    nova_str base = _nv_match_2421;
+    nova_str _nv_if_2437;
+    if (Nova_str_method_is_empty(_at_path)) {
+        _nv_if_2437 = base;
+    } else {
+        Nova_StringBuilder* _nv_interp_sb_2438 = Nova_StringBuilder_static_new(37);
+        Nova_StringBuilder_method_append(_nv_interp_sb_2438, nova_str_of((const uint8_t*)"at ", 3));
+        nova_fn_7runtime14string_builder16str_display_spec(_nv_interp_sb_2438, (_at_path), ((nova_int)0LL), false, ((nova_int)0LL), nova_make_Align_Left(), (nova_char)(32U));
+        Nova_StringBuilder_method_append(_nv_interp_sb_2438, nova_str_of((const uint8_t*)": ", 2));
+        nova_fn_7runtime14string_builder16str_display_spec(_nv_interp_sb_2438, (base), ((nova_int)0LL), false, ((nova_int)0LL), nova_make_Align_Left(), (nova_char)(32U));
+        nova_str _nv_interp_str_2439 = Nova_StringBuilder_consume_into_str(_nv_interp_sb_2438);
+        _nv_if_2437 = _nv_interp_str_2439;
+    }
+    nova_str _nv_tmp_2440 = _nv_if_2437;
+    return _nv_tmp_2440;
 }
 
 static Nova_FmtCtx* Nova_FmtCtx_static_bare(Nova_StringBuilder* sink, nova_int mark, nova_bool is_debug) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    Nova_FmtCtx* _nv_tmp_2438 = (Nova_FmtCtx*)nova_alloc(sizeof(Nova_FmtCtx));
-    _nv_tmp_2438->sink = sink;
-    _nv_tmp_2438->mark = mark;
-    _nv_tmp_2438->width = ((NovaOpt_nova_int){.tag = NOVA_TAG_Option_None});
-    _nv_tmp_2438->precision = ((NovaOpt_nova_int){.tag = NOVA_TAG_Option_None});
-    _nv_tmp_2438->align = ((NovaOpt_Nova_Align_p){.value = NULL});
-    _nv_tmp_2438->fill = ((nova_char)32U);
-    _nv_tmp_2438->sign = nova_make_Sign_Minus();
-    _nv_tmp_2438->alternate = false;
-    NovaValue_FmtKind _nv_if_2439;
+    Nova_FmtCtx* _nv_tmp_2441 = (Nova_FmtCtx*)nova_alloc(sizeof(Nova_FmtCtx));
+    _nv_tmp_2441->sink = sink;
+    _nv_tmp_2441->mark = mark;
+    _nv_tmp_2441->width = ((NovaOpt_nova_int){.tag = NOVA_TAG_Option_None});
+    _nv_tmp_2441->precision = ((NovaOpt_nova_int){.tag = NOVA_TAG_Option_None});
+    _nv_tmp_2441->align = ((NovaOpt_Nova_Align_p){.value = NULL});
+    _nv_tmp_2441->fill = ((nova_char)32U);
+    _nv_tmp_2441->sign = nova_make_Sign_Minus();
+    _nv_tmp_2441->alternate = false;
+    NovaValue_FmtKind _nv_if_2442;
     if (is_debug) {
-        _nv_if_2439 = nova_make_FmtKind_Debug();
+        _nv_if_2442 = nova_make_FmtKind_Debug();
     } else {
-        _nv_if_2439 = nova_make_FmtKind_Display();
+        _nv_if_2442 = nova_make_FmtKind_Display();
     }
-    _nv_tmp_2438->kind = _nv_if_2439;
-    _nv_tmp_2438->pad_consumed = false;
-    _nv_tmp_2438->prec_consumed = false;
-    return _nv_tmp_2438;
+    _nv_tmp_2441->kind = _nv_if_2442;
+    _nv_tmp_2441->pad_consumed = false;
+    _nv_tmp_2441->prec_consumed = false;
+    return _nv_tmp_2441;
 }
 
 static Nova_FmtCtx* Nova_FmtCtx_static_bare__sret(Nova_StringBuilder* sink, nova_int mark, nova_bool is_debug, Nova_FmtCtx* _out) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    Nova_FmtCtx* _nv_tmp_2440 = _out;
-    _nv_tmp_2440->sink = sink;
-    _nv_tmp_2440->mark = mark;
-    _nv_tmp_2440->width = ((NovaOpt_nova_int){.tag = NOVA_TAG_Option_None});
-    _nv_tmp_2440->precision = ((NovaOpt_nova_int){.tag = NOVA_TAG_Option_None});
-    _nv_tmp_2440->align = ((NovaOpt_Nova_Align_p){.value = NULL});
-    _nv_tmp_2440->fill = ((nova_char)32U);
-    _nv_tmp_2440->sign = nova_make_Sign_Minus();
-    _nv_tmp_2440->alternate = false;
-    NovaValue_FmtKind _nv_if_2441;
+    Nova_FmtCtx* _nv_tmp_2443 = _out;
+    _nv_tmp_2443->sink = sink;
+    _nv_tmp_2443->mark = mark;
+    _nv_tmp_2443->width = ((NovaOpt_nova_int){.tag = NOVA_TAG_Option_None});
+    _nv_tmp_2443->precision = ((NovaOpt_nova_int){.tag = NOVA_TAG_Option_None});
+    _nv_tmp_2443->align = ((NovaOpt_Nova_Align_p){.value = NULL});
+    _nv_tmp_2443->fill = ((nova_char)32U);
+    _nv_tmp_2443->sign = nova_make_Sign_Minus();
+    _nv_tmp_2443->alternate = false;
+    NovaValue_FmtKind _nv_if_2444;
     if (is_debug) {
-        _nv_if_2441 = nova_make_FmtKind_Debug();
+        _nv_if_2444 = nova_make_FmtKind_Debug();
     } else {
-        _nv_if_2441 = nova_make_FmtKind_Display();
+        _nv_if_2444 = nova_make_FmtKind_Display();
     }
-    _nv_tmp_2440->kind = _nv_if_2441;
-    _nv_tmp_2440->pad_consumed = false;
-    _nv_tmp_2440->prec_consumed = false;
-    return _nv_tmp_2440;
+    _nv_tmp_2443->kind = _nv_if_2444;
+    _nv_tmp_2443->pad_consumed = false;
+    _nv_tmp_2443->prec_consumed = false;
+    return _nv_tmp_2443;
 }
 
 static Nova_FmtCtx* Nova_FmtCtx_static_rich(Nova_StringBuilder* sink, nova_int mark, nova_bool has_width, nova_int width, nova_bool has_precision, nova_int precision, nova_int align_code, nova_int fill_cp, nova_bool sign_plus, nova_bool alternate, nova_bool is_debug) {
     nova_preempt_check();
-    NovaRes_nova_char_Nova_CharError_p* _nv_tmp_2442 = Nova_int_method_to_char(fill_cp);
-    nova_char fill_c = (_nv_tmp_2442->tag == NOVA_TAG_Result_Ok ? _nv_tmp_2442->payload.Ok._0 : ((nova_char)32U));
-    Nova_FmtCtx* _nv_tmp_2444 = (Nova_FmtCtx*)nova_alloc(sizeof(Nova_FmtCtx));
-    _nv_tmp_2444->sink = sink;
-    _nv_tmp_2444->mark = mark;
-    NovaOpt_nova_int _nv_if_2445;
+    NovaRes_nova_char_Nova_CharError_p* _nv_tmp_2445 = Nova_int_method_to_char(fill_cp);
+    nova_char fill_c = (_nv_tmp_2445->tag == NOVA_TAG_Result_Ok ? _nv_tmp_2445->payload.Ok._0 : ((nova_char)32U));
+    Nova_FmtCtx* _nv_tmp_2447 = (Nova_FmtCtx*)nova_alloc(sizeof(Nova_FmtCtx));
+    _nv_tmp_2447->sink = sink;
+    _nv_tmp_2447->mark = mark;
+    NovaOpt_nova_int _nv_if_2448;
     if (has_width) {
-        _nv_if_2445 = ((NovaOpt_nova_int){.tag = NOVA_TAG_Option_Some, .value = (width)});
+        _nv_if_2448 = ((NovaOpt_nova_int){.tag = NOVA_TAG_Option_Some, .value = (width)});
     } else {
-        _nv_if_2445 = ((NovaOpt_nova_int){.tag = NOVA_TAG_Option_None});
+        _nv_if_2448 = ((NovaOpt_nova_int){.tag = NOVA_TAG_Option_None});
     }
-    _nv_tmp_2444->width = _nv_if_2445;
-    NovaOpt_nova_int _nv_if_2446;
+    _nv_tmp_2447->width = _nv_if_2448;
+    NovaOpt_nova_int _nv_if_2449;
     if (has_precision) {
-        _nv_if_2446 = ((NovaOpt_nova_int){.tag = NOVA_TAG_Option_Some, .value = (precision)});
+        _nv_if_2449 = ((NovaOpt_nova_int){.tag = NOVA_TAG_Option_Some, .value = (precision)});
     } else {
-        _nv_if_2446 = ((NovaOpt_nova_int){.tag = NOVA_TAG_Option_None});
+        _nv_if_2449 = ((NovaOpt_nova_int){.tag = NOVA_TAG_Option_None});
     }
-    _nv_tmp_2444->precision = _nv_if_2446;
-    NovaOpt_Nova_Align_p _nv_if_2447;
+    _nv_tmp_2447->precision = _nv_if_2449;
+    NovaOpt_Nova_Align_p _nv_if_2450;
     if ((align_code == ((nova_int)0LL))) {
-        _nv_if_2447 = ((NovaOpt_Nova_Align_p){.value = ((nova_int)(intptr_t)nova_make_Align_Left())});
+        _nv_if_2450 = ((NovaOpt_Nova_Align_p){.value = ((nova_int)(intptr_t)nova_make_Align_Left())});
     } else {
-        NovaOpt_Nova_Align_p _nv_if_2448;
+        NovaOpt_Nova_Align_p _nv_if_2451;
         if ((align_code == ((nova_int)1LL))) {
-            _nv_if_2448 = ((NovaOpt_Nova_Align_p){.value = ((nova_int)(intptr_t)nova_make_Align_Right())});
+            _nv_if_2451 = ((NovaOpt_Nova_Align_p){.value = ((nova_int)(intptr_t)nova_make_Align_Right())});
         } else {
-            NovaOpt_Nova_Align_p _nv_if_2449;
+            NovaOpt_Nova_Align_p _nv_if_2452;
             if ((align_code == ((nova_int)2LL))) {
-                _nv_if_2449 = ((NovaOpt_Nova_Align_p){.value = ((nova_int)(intptr_t)nova_make_Align_Center())});
+                _nv_if_2452 = ((NovaOpt_Nova_Align_p){.value = ((nova_int)(intptr_t)nova_make_Align_Center())});
             } else {
-                _nv_if_2449 = ((NovaOpt_Nova_Align_p){.value = NULL});
+                _nv_if_2452 = ((NovaOpt_Nova_Align_p){.value = NULL});
             }
-            _nv_if_2448 = _nv_if_2449;
+            _nv_if_2451 = _nv_if_2452;
         }
-        _nv_if_2447 = _nv_if_2448;
+        _nv_if_2450 = _nv_if_2451;
     }
-    _nv_tmp_2444->align = _nv_if_2447;
-    _nv_tmp_2444->fill = fill_c;
-    NovaValue_Sign _nv_if_2450;
+    _nv_tmp_2447->align = _nv_if_2450;
+    _nv_tmp_2447->fill = fill_c;
+    NovaValue_Sign _nv_if_2453;
     if (sign_plus) {
-        _nv_if_2450 = nova_make_Sign_Plus();
+        _nv_if_2453 = nova_make_Sign_Plus();
     } else {
-        _nv_if_2450 = nova_make_Sign_Minus();
+        _nv_if_2453 = nova_make_Sign_Minus();
     }
-    _nv_tmp_2444->sign = _nv_if_2450;
-    _nv_tmp_2444->alternate = alternate;
-    NovaValue_FmtKind _nv_if_2451;
+    _nv_tmp_2447->sign = _nv_if_2453;
+    _nv_tmp_2447->alternate = alternate;
+    NovaValue_FmtKind _nv_if_2454;
     if (is_debug) {
-        _nv_if_2451 = nova_make_FmtKind_Debug();
+        _nv_if_2454 = nova_make_FmtKind_Debug();
     } else {
-        _nv_if_2451 = nova_make_FmtKind_Display();
+        _nv_if_2454 = nova_make_FmtKind_Display();
     }
-    _nv_tmp_2444->kind = _nv_if_2451;
-    _nv_tmp_2444->pad_consumed = false;
-    _nv_tmp_2444->prec_consumed = false;
-    Nova_FmtCtx* _nv_tmp_2452 = _nv_tmp_2444;
-    return _nv_tmp_2452;
+    _nv_tmp_2447->kind = _nv_if_2454;
+    _nv_tmp_2447->pad_consumed = false;
+    _nv_tmp_2447->prec_consumed = false;
+    Nova_FmtCtx* _nv_tmp_2455 = _nv_tmp_2447;
+    return _nv_tmp_2455;
 }
 
 static Nova_FmtCtx* Nova_FmtCtx_static_rich__sret(Nova_StringBuilder* sink, nova_int mark, nova_bool has_width, nova_int width, nova_bool has_precision, nova_int precision, nova_int align_code, nova_int fill_cp, nova_bool sign_plus, nova_bool alternate, nova_bool is_debug, Nova_FmtCtx* _out) {
     nova_preempt_check();
-    NovaRes_nova_char_Nova_CharError_p* _nv_tmp_2453 = Nova_int_method_to_char(fill_cp);
-    nova_char fill_c = (_nv_tmp_2453->tag == NOVA_TAG_Result_Ok ? _nv_tmp_2453->payload.Ok._0 : ((nova_char)32U));
-    Nova_FmtCtx* _nv_tmp_2455 = _out;
-    _nv_tmp_2455->sink = sink;
-    _nv_tmp_2455->mark = mark;
-    NovaOpt_nova_int _nv_if_2456;
+    NovaRes_nova_char_Nova_CharError_p* _nv_tmp_2456 = Nova_int_method_to_char(fill_cp);
+    nova_char fill_c = (_nv_tmp_2456->tag == NOVA_TAG_Result_Ok ? _nv_tmp_2456->payload.Ok._0 : ((nova_char)32U));
+    Nova_FmtCtx* _nv_tmp_2458 = _out;
+    _nv_tmp_2458->sink = sink;
+    _nv_tmp_2458->mark = mark;
+    NovaOpt_nova_int _nv_if_2459;
     if (has_width) {
-        _nv_if_2456 = ((NovaOpt_nova_int){.tag = NOVA_TAG_Option_Some, .value = (width)});
+        _nv_if_2459 = ((NovaOpt_nova_int){.tag = NOVA_TAG_Option_Some, .value = (width)});
     } else {
-        _nv_if_2456 = ((NovaOpt_nova_int){.tag = NOVA_TAG_Option_None});
+        _nv_if_2459 = ((NovaOpt_nova_int){.tag = NOVA_TAG_Option_None});
     }
-    _nv_tmp_2455->width = _nv_if_2456;
-    NovaOpt_nova_int _nv_if_2457;
+    _nv_tmp_2458->width = _nv_if_2459;
+    NovaOpt_nova_int _nv_if_2460;
     if (has_precision) {
-        _nv_if_2457 = ((NovaOpt_nova_int){.tag = NOVA_TAG_Option_Some, .value = (precision)});
+        _nv_if_2460 = ((NovaOpt_nova_int){.tag = NOVA_TAG_Option_Some, .value = (precision)});
     } else {
-        _nv_if_2457 = ((NovaOpt_nova_int){.tag = NOVA_TAG_Option_None});
+        _nv_if_2460 = ((NovaOpt_nova_int){.tag = NOVA_TAG_Option_None});
     }
-    _nv_tmp_2455->precision = _nv_if_2457;
-    NovaOpt_Nova_Align_p _nv_if_2458;
+    _nv_tmp_2458->precision = _nv_if_2460;
+    NovaOpt_Nova_Align_p _nv_if_2461;
     if ((align_code == ((nova_int)0LL))) {
-        _nv_if_2458 = ((NovaOpt_Nova_Align_p){.value = ((nova_int)(intptr_t)nova_make_Align_Left())});
+        _nv_if_2461 = ((NovaOpt_Nova_Align_p){.value = ((nova_int)(intptr_t)nova_make_Align_Left())});
     } else {
-        NovaOpt_Nova_Align_p _nv_if_2459;
+        NovaOpt_Nova_Align_p _nv_if_2462;
         if ((align_code == ((nova_int)1LL))) {
-            _nv_if_2459 = ((NovaOpt_Nova_Align_p){.value = ((nova_int)(intptr_t)nova_make_Align_Right())});
+            _nv_if_2462 = ((NovaOpt_Nova_Align_p){.value = ((nova_int)(intptr_t)nova_make_Align_Right())});
         } else {
-            NovaOpt_Nova_Align_p _nv_if_2460;
+            NovaOpt_Nova_Align_p _nv_if_2463;
             if ((align_code == ((nova_int)2LL))) {
-                _nv_if_2460 = ((NovaOpt_Nova_Align_p){.value = ((nova_int)(intptr_t)nova_make_Align_Center())});
+                _nv_if_2463 = ((NovaOpt_Nova_Align_p){.value = ((nova_int)(intptr_t)nova_make_Align_Center())});
             } else {
-                _nv_if_2460 = ((NovaOpt_Nova_Align_p){.value = NULL});
+                _nv_if_2463 = ((NovaOpt_Nova_Align_p){.value = NULL});
             }
-            _nv_if_2459 = _nv_if_2460;
+            _nv_if_2462 = _nv_if_2463;
         }
-        _nv_if_2458 = _nv_if_2459;
+        _nv_if_2461 = _nv_if_2462;
     }
-    _nv_tmp_2455->align = _nv_if_2458;
-    _nv_tmp_2455->fill = fill_c;
-    NovaValue_Sign _nv_if_2461;
+    _nv_tmp_2458->align = _nv_if_2461;
+    _nv_tmp_2458->fill = fill_c;
+    NovaValue_Sign _nv_if_2464;
     if (sign_plus) {
-        _nv_if_2461 = nova_make_Sign_Plus();
+        _nv_if_2464 = nova_make_Sign_Plus();
     } else {
-        _nv_if_2461 = nova_make_Sign_Minus();
+        _nv_if_2464 = nova_make_Sign_Minus();
     }
-    _nv_tmp_2455->sign = _nv_if_2461;
-    _nv_tmp_2455->alternate = alternate;
-    NovaValue_FmtKind _nv_if_2462;
+    _nv_tmp_2458->sign = _nv_if_2464;
+    _nv_tmp_2458->alternate = alternate;
+    NovaValue_FmtKind _nv_if_2465;
     if (is_debug) {
-        _nv_if_2462 = nova_make_FmtKind_Debug();
+        _nv_if_2465 = nova_make_FmtKind_Debug();
     } else {
-        _nv_if_2462 = nova_make_FmtKind_Display();
+        _nv_if_2465 = nova_make_FmtKind_Display();
     }
-    _nv_tmp_2455->kind = _nv_if_2462;
-    _nv_tmp_2455->pad_consumed = false;
-    _nv_tmp_2455->prec_consumed = false;
-    Nova_FmtCtx* _nv_tmp_2463 = _nv_tmp_2455;
-    return _nv_tmp_2463;
+    _nv_tmp_2458->kind = _nv_if_2465;
+    _nv_tmp_2458->pad_consumed = false;
+    _nv_tmp_2458->prec_consumed = false;
+    Nova_FmtCtx* _nv_tmp_2466 = _nv_tmp_2458;
+    return _nv_tmp_2466;
 }
 
 static nova_unit Nova_FmtCtx_method_write(Nova_FmtCtx* nova_self, Nova_Vec____nova_byte* bytes) {
@@ -21034,44 +21041,44 @@ static nova_unit Nova_FmtCtx_method_write(Nova_FmtCtx* nova_self, Nova_Vec____no
 
 static NovaOpt_nova_int Nova_FmtCtx_method_width(Nova_FmtCtx* nova_self) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    NovaOpt_nova_int _nv_tmp_2464 = (nova_self->width);
-    return _nv_tmp_2464;
+    NovaOpt_nova_int _nv_tmp_2467 = (nova_self->width);
+    return _nv_tmp_2467;
 }
 
 static NovaOpt_nova_int Nova_FmtCtx_method_precision(Nova_FmtCtx* nova_self) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    NovaOpt_nova_int _nv_tmp_2465 = (nova_self->precision);
-    return _nv_tmp_2465;
+    NovaOpt_nova_int _nv_tmp_2468 = (nova_self->precision);
+    return _nv_tmp_2468;
 }
 
 static NovaOpt_Nova_Align_p Nova_FmtCtx_method_align(Nova_FmtCtx* nova_self) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    NovaOpt_Nova_Align_p _nv_tmp_2466 = (nova_self->align);
-    return _nv_tmp_2466;
+    NovaOpt_Nova_Align_p _nv_tmp_2469 = (nova_self->align);
+    return _nv_tmp_2469;
 }
 
 static nova_char Nova_FmtCtx_method_fill(Nova_FmtCtx* nova_self) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    nova_char _nv_tmp_2467 = (nova_self->fill);
-    return _nv_tmp_2467;
+    nova_char _nv_tmp_2470 = (nova_self->fill);
+    return _nv_tmp_2470;
 }
 
 static NovaValue_Sign Nova_FmtCtx_method_sign(Nova_FmtCtx* nova_self) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    NovaValue_Sign _nv_tmp_2468 = (nova_self->sign);
-    return _nv_tmp_2468;
+    NovaValue_Sign _nv_tmp_2471 = (nova_self->sign);
+    return _nv_tmp_2471;
 }
 
 static nova_bool Nova_FmtCtx_method_alternate(Nova_FmtCtx* nova_self) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    nova_bool _nv_tmp_2469 = (nova_self->alternate);
-    return _nv_tmp_2469;
+    nova_bool _nv_tmp_2472 = (nova_self->alternate);
+    return _nv_tmp_2472;
 }
 
 static NovaValue_FmtKind Nova_FmtCtx_method_kind(Nova_FmtCtx* nova_self) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    NovaValue_FmtKind _nv_tmp_2470 = (nova_self->kind);
-    return _nv_tmp_2470;
+    NovaValue_FmtKind _nv_tmp_2473 = (nova_self->kind);
+    return _nv_tmp_2473;
 }
 
 static nova_unit Nova_FmtCtx_method_pad(Nova_FmtCtx* nova_self, Nova_Vec____nova_byte* bytes) {
@@ -21083,12 +21090,12 @@ static nova_unit Nova_FmtCtx_method_pad(Nova_FmtCtx* nova_self, Nova_Vec____nova
 
 static nova_unit Nova_int_method_display(nova_int nova_self, Nova_FmtCtx* f) {
     nova_preempt_check();
-    Nova_StringBuilder* _nv_tmp_2471;
+    Nova_StringBuilder* _nv_tmp_2474;
     {
         nova_int cap = Nova_const_runtime_string_builder_INITIAL_CAPACITY;
-        _nv_tmp_2471 = Nova_StringBuilder_static_new(cap);
+        _nv_tmp_2474 = Nova_StringBuilder_static_new(cap);
     }
-    Nova_StringBuilder* sb = _nv_tmp_2471;
+    Nova_StringBuilder* sb = _nv_tmp_2474;
     (void)(nova_fn_7runtime14string_builder16int_display_spec(sb, nova_self, ((nova_int)0LL), ((nova_int)10LL), false, false, false, false, (nova_int)(intptr_t)nova_make_Align_Left(), ((nova_char)32U)));
     Nova_FmtCtx_method_write(f, Nova_str_method_bytes(Nova_StringBuilder_consume_into_str(sb)));
     return NOVA_UNIT;
@@ -21096,12 +21103,12 @@ static nova_unit Nova_int_method_display(nova_int nova_self, Nova_FmtCtx* f) {
 
 static nova_unit Nova_int_method_debug(nova_int nova_self, Nova_FmtCtx* f) {
     nova_preempt_check();
-    Nova_StringBuilder* _nv_tmp_2472;
+    Nova_StringBuilder* _nv_tmp_2475;
     {
         nova_int cap = Nova_const_runtime_string_builder_INITIAL_CAPACITY;
-        _nv_tmp_2472 = Nova_StringBuilder_static_new(cap);
+        _nv_tmp_2475 = Nova_StringBuilder_static_new(cap);
     }
-    Nova_StringBuilder* sb = _nv_tmp_2472;
+    Nova_StringBuilder* sb = _nv_tmp_2475;
     (void)(nova_fn_7runtime14string_builder16int_display_spec(sb, nova_self, ((nova_int)0LL), ((nova_int)10LL), false, false, false, false, (nova_int)(intptr_t)nova_make_Align_Left(), ((nova_char)32U)));
     Nova_FmtCtx_method_write(f, Nova_str_method_bytes(Nova_StringBuilder_consume_into_str(sb)));
     return NOVA_UNIT;
@@ -21109,12 +21116,12 @@ static nova_unit Nova_int_method_debug(nova_int nova_self, Nova_FmtCtx* f) {
 
 static nova_unit Nova_f64_method_display(nova_f64 nova_self, Nova_FmtCtx* f) {
     nova_preempt_check();
-    Nova_StringBuilder* _nv_tmp_2473;
+    Nova_StringBuilder* _nv_tmp_2476;
     {
         nova_int cap = Nova_const_runtime_string_builder_INITIAL_CAPACITY;
-        _nv_tmp_2473 = Nova_StringBuilder_static_new(cap);
+        _nv_tmp_2476 = Nova_StringBuilder_static_new(cap);
     }
-    Nova_StringBuilder* sb = _nv_tmp_2473;
+    Nova_StringBuilder* sb = _nv_tmp_2476;
     (void)(nova_fn_7runtime14string_builder16f64_display_spec(sb, nova_self, ((nova_int)0LL), false, nova_int_checked_neg(((nova_int)1LL)), false, false, (nova_int)(intptr_t)nova_make_Align_Left(), ((nova_char)32U)));
     Nova_FmtCtx_method_write(f, Nova_str_method_bytes(Nova_StringBuilder_consume_into_str(sb)));
     return NOVA_UNIT;
@@ -21122,12 +21129,12 @@ static nova_unit Nova_f64_method_display(nova_f64 nova_self, Nova_FmtCtx* f) {
 
 static nova_unit Nova_f64_method_debug(nova_f64 nova_self, Nova_FmtCtx* f) {
     nova_preempt_check();
-    Nova_StringBuilder* _nv_tmp_2474;
+    Nova_StringBuilder* _nv_tmp_2477;
     {
         nova_int cap = Nova_const_runtime_string_builder_INITIAL_CAPACITY;
-        _nv_tmp_2474 = Nova_StringBuilder_static_new(cap);
+        _nv_tmp_2477 = Nova_StringBuilder_static_new(cap);
     }
-    Nova_StringBuilder* sb = _nv_tmp_2474;
+    Nova_StringBuilder* sb = _nv_tmp_2477;
     (void)(nova_fn_7runtime14string_builder16f64_display_spec(sb, nova_self, ((nova_int)0LL), false, nova_int_checked_neg(((nova_int)1LL)), false, false, (nova_int)(intptr_t)nova_make_Align_Left(), ((nova_char)32U)));
     Nova_FmtCtx_method_write(f, Nova_str_method_bytes(Nova_StringBuilder_consume_into_str(sb)));
     return NOVA_UNIT;
@@ -21135,12 +21142,12 @@ static nova_unit Nova_f64_method_debug(nova_f64 nova_self, Nova_FmtCtx* f) {
 
 static nova_unit Nova_f32_method_display(nova_f32 nova_self, Nova_FmtCtx* f) {
     nova_preempt_check();
-    Nova_StringBuilder* _nv_tmp_2475;
+    Nova_StringBuilder* _nv_tmp_2478;
     {
         nova_int cap = Nova_const_runtime_string_builder_INITIAL_CAPACITY;
-        _nv_tmp_2475 = Nova_StringBuilder_static_new(cap);
+        _nv_tmp_2478 = Nova_StringBuilder_static_new(cap);
     }
-    Nova_StringBuilder* sb = _nv_tmp_2475;
+    Nova_StringBuilder* sb = _nv_tmp_2478;
     (void)(nova_fn_7runtime14string_builder16f32_display_spec(sb, nova_self, ((nova_int)0LL), (nova_int)(intptr_t)nova_make_Align_Left(), ((nova_char)32U)));
     Nova_FmtCtx_method_write(f, Nova_str_method_bytes(Nova_StringBuilder_consume_into_str(sb)));
     return NOVA_UNIT;
@@ -21148,12 +21155,12 @@ static nova_unit Nova_f32_method_display(nova_f32 nova_self, Nova_FmtCtx* f) {
 
 static nova_unit Nova_f32_method_debug(nova_f32 nova_self, Nova_FmtCtx* f) {
     nova_preempt_check();
-    Nova_StringBuilder* _nv_tmp_2476;
+    Nova_StringBuilder* _nv_tmp_2479;
     {
         nova_int cap = Nova_const_runtime_string_builder_INITIAL_CAPACITY;
-        _nv_tmp_2476 = Nova_StringBuilder_static_new(cap);
+        _nv_tmp_2479 = Nova_StringBuilder_static_new(cap);
     }
-    Nova_StringBuilder* sb = _nv_tmp_2476;
+    Nova_StringBuilder* sb = _nv_tmp_2479;
     (void)(nova_fn_7runtime14string_builder16f32_display_spec(sb, nova_self, ((nova_int)0LL), (nova_int)(intptr_t)nova_make_Align_Left(), ((nova_char)32U)));
     Nova_FmtCtx_method_write(f, Nova_str_method_bytes(Nova_StringBuilder_consume_into_str(sb)));
     return NOVA_UNIT;
@@ -21161,12 +21168,12 @@ static nova_unit Nova_f32_method_debug(nova_f32 nova_self, Nova_FmtCtx* f) {
 
 static nova_unit Nova_bool_method_display(nova_bool nova_self, Nova_FmtCtx* f) {
     nova_preempt_check();
-    Nova_StringBuilder* _nv_tmp_2477;
+    Nova_StringBuilder* _nv_tmp_2480;
     {
         nova_int cap = Nova_const_runtime_string_builder_INITIAL_CAPACITY;
-        _nv_tmp_2477 = Nova_StringBuilder_static_new(cap);
+        _nv_tmp_2480 = Nova_StringBuilder_static_new(cap);
     }
-    Nova_StringBuilder* sb = _nv_tmp_2477;
+    Nova_StringBuilder* sb = _nv_tmp_2480;
     (void)(nova_fn_7runtime14string_builder17bool_display_spec(sb, nova_self, ((nova_int)0LL), (nova_int)(intptr_t)nova_make_Align_Left(), ((nova_char)32U)));
     Nova_FmtCtx_method_write(f, Nova_str_method_bytes(Nova_StringBuilder_consume_into_str(sb)));
     return NOVA_UNIT;
@@ -21174,12 +21181,12 @@ static nova_unit Nova_bool_method_display(nova_bool nova_self, Nova_FmtCtx* f) {
 
 static nova_unit Nova_bool_method_debug(nova_bool nova_self, Nova_FmtCtx* f) {
     nova_preempt_check();
-    Nova_StringBuilder* _nv_tmp_2478;
+    Nova_StringBuilder* _nv_tmp_2481;
     {
         nova_int cap = Nova_const_runtime_string_builder_INITIAL_CAPACITY;
-        _nv_tmp_2478 = Nova_StringBuilder_static_new(cap);
+        _nv_tmp_2481 = Nova_StringBuilder_static_new(cap);
     }
-    Nova_StringBuilder* sb = _nv_tmp_2478;
+    Nova_StringBuilder* sb = _nv_tmp_2481;
     (void)(nova_fn_7runtime14string_builder17bool_display_spec(sb, nova_self, ((nova_int)0LL), (nova_int)(intptr_t)nova_make_Align_Left(), ((nova_char)32U)));
     Nova_FmtCtx_method_write(f, Nova_str_method_bytes(Nova_StringBuilder_consume_into_str(sb)));
     return NOVA_UNIT;
@@ -21187,12 +21194,12 @@ static nova_unit Nova_bool_method_debug(nova_bool nova_self, Nova_FmtCtx* f) {
 
 static nova_unit Nova_char_method_display(nova_char nova_self, Nova_FmtCtx* f) {
     nova_preempt_check();
-    Nova_StringBuilder* _nv_tmp_2479;
+    Nova_StringBuilder* _nv_tmp_2482;
     {
         nova_int cap = Nova_const_runtime_string_builder_INITIAL_CAPACITY;
-        _nv_tmp_2479 = Nova_StringBuilder_static_new(cap);
+        _nv_tmp_2482 = Nova_StringBuilder_static_new(cap);
     }
-    Nova_StringBuilder* sb = _nv_tmp_2479;
+    Nova_StringBuilder* sb = _nv_tmp_2482;
     (void)(nova_fn_7runtime14string_builder17char_display_spec(sb, nova_self, ((nova_int)0LL), (nova_int)(intptr_t)nova_make_Align_Left(), ((nova_char)32U)));
     Nova_FmtCtx_method_write(f, Nova_str_method_bytes(Nova_StringBuilder_consume_into_str(sb)));
     return NOVA_UNIT;
@@ -21200,12 +21207,12 @@ static nova_unit Nova_char_method_display(nova_char nova_self, Nova_FmtCtx* f) {
 
 static nova_unit Nova_char_method_debug(nova_char nova_self, Nova_FmtCtx* f) {
     nova_preempt_check();
-    Nova_StringBuilder* _nv_tmp_2480;
+    Nova_StringBuilder* _nv_tmp_2483;
     {
         nova_int cap = Nova_const_runtime_string_builder_INITIAL_CAPACITY;
-        _nv_tmp_2480 = Nova_StringBuilder_static_new(cap);
+        _nv_tmp_2483 = Nova_StringBuilder_static_new(cap);
     }
-    Nova_StringBuilder* sb = _nv_tmp_2480;
+    Nova_StringBuilder* sb = _nv_tmp_2483;
     (void)(nova_fn_7runtime14string_builder23char_debug_display_spec(sb, nova_self, ((nova_int)0LL), (nova_int)(intptr_t)nova_make_Align_Left(), ((nova_char)32U)));
     Nova_FmtCtx_method_write(f, Nova_str_method_bytes(Nova_StringBuilder_consume_into_str(sb)));
     return NOVA_UNIT;
@@ -21219,12 +21226,12 @@ static nova_unit Nova_str_method_display(nova_str nova_self, Nova_FmtCtx* f) {
 
 static nova_unit Nova_str_method_debug(nova_str nova_self, Nova_FmtCtx* f) {
     nova_preempt_check();
-    Nova_StringBuilder* _nv_tmp_2481;
+    Nova_StringBuilder* _nv_tmp_2484;
     {
         nova_int cap = Nova_const_runtime_string_builder_INITIAL_CAPACITY;
-        _nv_tmp_2481 = Nova_StringBuilder_static_new(cap);
+        _nv_tmp_2484 = Nova_StringBuilder_static_new(cap);
     }
-    Nova_StringBuilder* sb = _nv_tmp_2481;
+    Nova_StringBuilder* sb = _nv_tmp_2484;
     (void)(nova_fn_7runtime14string_builder22str_debug_display_spec(sb, nova_self, ((nova_int)0LL), false, nova_int_checked_neg(((nova_int)1LL)), (nova_int)(intptr_t)nova_make_Align_Left(), ((nova_char)32U)));
     Nova_FmtCtx_method_write(f, Nova_str_method_bytes(Nova_StringBuilder_consume_into_str(sb)));
     return NOVA_UNIT;
@@ -21242,9 +21249,9 @@ static NovaVtable_Random* nova_fn_7prelude7effects11real_random(void) {
     _nova_handler_lit_5_vtable->ctx = _nova_handler_lit_5_ctx;
     _nova_handler_lit_5_vtable->u64 = _nova_handler_lit_5_impl_Random_u64;
     _nova_handler_lit_5_vtable->bytes = _nova_handler_lit_5_impl_Random_bytes;
-    NovaVtable_Random* _nv_tmp_2482 = _nova_handler_lit_5_vtable;
-    NovaVtable_Random* _nv_tmp_2486 = _nv_tmp_2482;
-    return _nv_tmp_2486;
+    NovaVtable_Random* _nv_tmp_2485 = _nova_handler_lit_5_vtable;
+    NovaVtable_Random* _nv_tmp_2489 = _nv_tmp_2485;
+    return _nv_tmp_2489;
 }
 
 /*__NOVAC_STRLITS__*/
@@ -21253,57 +21260,57 @@ static NovaVtable_Random* nova_fn_7prelude7effects11real_random(void) {
 static nova_str nova_fn_11shell_probe11serde_probe(void) {
     nova_preempt_check();
     /* SRC: ro shapes = []ProbeShape.of(PsDot, PsCircle(5), PsRect(1, 2), PsNamed { title: "q", w: 3 }) */
-    Nova_ProbeShape* _nv_tmp_2628 = nova_make_ProbeShape_PsCircle(((nova_int)5LL));
-    Nova_ProbeShape* _nv_tmp_2629 = nova_make_ProbeShape_PsRect(((nova_int)1LL), ((nova_int)2LL));
-    Nova_Vec____Nova_ProbeShape_p* _nv_tmp_2630 = Nova_Vec____Nova_ProbeShape_p_static_new(0);
-    (void)Vec____Nova_ProbeShape_p_method_push(_nv_tmp_2630, nova_make_ProbeShape_PsDot());
-    (void)Vec____Nova_ProbeShape_p_method_push(_nv_tmp_2630, _nv_tmp_2628);
-    (void)Vec____Nova_ProbeShape_p_method_push(_nv_tmp_2630, _nv_tmp_2629);
-    Nova_ProbeShape* _nv_tmp_2631 = nova_make_ProbeShape_PsNamed(_nova_strlit_af63ec4c860207bc, ((nova_int)3LL));
-    (void)Vec____Nova_ProbeShape_p_method_push(_nv_tmp_2630, _nv_tmp_2631);
-    Nova_Vec____Nova_ProbeShape_p* shapes = Nova_Vec____Nova_ProbeShape_p_static_of(_nv_tmp_2630);
+    Nova_ProbeShape* _nv_tmp_2631 = nova_make_ProbeShape_PsCircle(((nova_int)5LL));
+    Nova_ProbeShape* _nv_tmp_2632 = nova_make_ProbeShape_PsRect(((nova_int)1LL), ((nova_int)2LL));
+    Nova_Vec____Nova_ProbeShape_p* _nv_tmp_2633 = Nova_Vec____Nova_ProbeShape_p_static_new(0);
+    (void)Vec____Nova_ProbeShape_p_method_push(_nv_tmp_2633, nova_make_ProbeShape_PsDot());
+    (void)Vec____Nova_ProbeShape_p_method_push(_nv_tmp_2633, _nv_tmp_2631);
+    (void)Vec____Nova_ProbeShape_p_method_push(_nv_tmp_2633, _nv_tmp_2632);
+    Nova_ProbeShape* _nv_tmp_2634 = nova_make_ProbeShape_PsNamed(_nova_strlit_af63ec4c860207bc, ((nova_int)3LL));
+    (void)Vec____Nova_ProbeShape_p_method_push(_nv_tmp_2633, _nv_tmp_2634);
+    Nova_Vec____Nova_ProbeShape_p* shapes = Nova_Vec____Nova_ProbeShape_p_static_of(_nv_tmp_2633);
     /* SRC: ro dto = ProbeDto { id: "a\"b", n: 7, ok: true, ratio: 1.5, tag: Some("t"), none: None, */
-    Nova_ProbeDto* _nv_tmp_2632 = (Nova_ProbeDto*)nova_alloc(sizeof(Nova_ProbeDto));
-    _nv_tmp_2632->id = _nova_strlit_e646a119048964d8;
-    _nv_tmp_2632->n = ((nova_int)7LL);
-    _nv_tmp_2632->ok = true;
-    _nv_tmp_2632->ratio = ((nova_f64)1.5);
-    _nv_tmp_2632->tag = ((NovaOpt_nova_str){.tag = NOVA_TAG_Option_Some, .value = (_nova_strlit_af63e94c860202a3)});
-    _nv_tmp_2632->none = ((NovaOpt_nova_str){.tag = NOVA_TAG_Option_None});
-    Nova_ProbeSpan* _nv_tmp_2633 = (Nova_ProbeSpan*)nova_alloc(sizeof(Nova_ProbeSpan));
-    _nv_tmp_2633->file = _nova_strlit_af63db4c8601ead9;
-    _nv_tmp_2633->start = ((nova_int)1LL);
-    _nv_tmp_2632->span = _nv_tmp_2633;
-    _nv_tmp_2632->shapes = shapes;
-    Nova_ProbeDto* dto = _nv_tmp_2632;
+    Nova_ProbeDto* _nv_tmp_2635 = (Nova_ProbeDto*)nova_alloc(sizeof(Nova_ProbeDto));
+    _nv_tmp_2635->id = _nova_strlit_e646a119048964d8;
+    _nv_tmp_2635->n = ((nova_int)7LL);
+    _nv_tmp_2635->ok = true;
+    _nv_tmp_2635->ratio = ((nova_f64)1.5);
+    _nv_tmp_2635->tag = ((NovaOpt_nova_str){.tag = NOVA_TAG_Option_Some, .value = (_nova_strlit_af63e94c860202a3)});
+    _nv_tmp_2635->none = ((NovaOpt_nova_str){.tag = NOVA_TAG_Option_None});
+    Nova_ProbeSpan* _nv_tmp_2636 = (Nova_ProbeSpan*)nova_alloc(sizeof(Nova_ProbeSpan));
+    _nv_tmp_2636->file = _nova_strlit_af63db4c8601ead9;
+    _nv_tmp_2636->start = ((nova_int)1LL);
+    _nv_tmp_2635->span = _nv_tmp_2636;
+    _nv_tmp_2635->shapes = shapes;
+    Nova_ProbeDto* dto = _nv_tmp_2635;
     /* SRC: json_encode(dto) ?? "fail" */
-    NovaRes_nova_str_NovaValue_SerError* _nv_tmp_2634 = nova_fn_8encoding5serde11json_encode____Nova_ProbeDto_p(dto);
-    nova_str _nv_tmp_2636 = (_nv_tmp_2634->tag == NOVA_TAG_Result_Ok ? _nv_tmp_2634->payload.Ok._0 : _nova_strlit_ef0166791679f92d);
-    return _nv_tmp_2636;
+    NovaRes_nova_str_NovaValue_SerError* _nv_tmp_2637 = nova_fn_8encoding5serde11json_encode____Nova_ProbeDto_p(dto);
+    nova_str _nv_tmp_2639 = (_nv_tmp_2637->tag == NOVA_TAG_Result_Ok ? _nv_tmp_2637->payload.Ok._0 : _nova_strlit_ef0166791679f92d);
+    return _nv_tmp_2639;
 }
 
 static nova_int nova_fn_11shell_probe14name_map_probe(nova_str k) {
     nova_preempt_check();
     /* SRC: mut m = HashMap[str, int].new() */
-    Nova_HashMap____nova_str__nova_int* _nv_tmp_2637;
+    Nova_HashMap____nova_str__nova_int* _nv_tmp_2640;
     {
         /* SRC: HashMap[str, int].new() */
         nova_int cap = ((nova_int)16LL);
-        _nv_tmp_2637 = Nova_HashMap____nova_str__nova_int_static_new(cap);
+        _nv_tmp_2640 = Nova_HashMap____nova_str__nova_int_static_new(cap);
     }
-    Nova_HashMap____nova_str__nova_int* m = _nv_tmp_2637;
+    Nova_HashMap____nova_str__nova_int* m = _nv_tmp_2640;
     /* SRC: m.insert(k, 7) */
     (void)(HashMap____nova_str__nova_int_method_insert(m, k, ((nova_int)7LL)));
     /* SRC: ro hit = m.get(k) ?? -1 */
-    NovaOpt_nova_int _nv_tmp_2638 = HashMap____nova_str__nova_int_method_get(m, k);
-    nova_int hit = (_nv_tmp_2638.tag == NOVA_TAG_Option_Some ? _nv_tmp_2638.value : nova_int_checked_neg(((nova_int)1LL)));
+    NovaOpt_nova_int _nv_tmp_2641 = HashMap____nova_str__nova_int_method_get(m, k);
+    nova_int hit = (_nv_tmp_2641.tag == NOVA_TAG_Option_Some ? _nv_tmp_2641.value : nova_int_checked_neg(((nova_int)1LL)));
     /* SRC: m.clear() */
     (void)(HashMap____nova_str__nova_int_method_clear(m));
     /* SRC: hit + (m.get(k) ?? -1 */
-    nova_int _nv_tmp_2642 = hit;
-    NovaOpt_nova_int _nv_tmp_2640 = HashMap____nova_str__nova_int_method_get(m, k);
-    nova_int _nv_tmp_2643 = nova_int_checked_add(_nv_tmp_2642, (_nv_tmp_2640.tag == NOVA_TAG_Option_Some ? _nv_tmp_2640.value : nova_int_checked_neg(((nova_int)1LL))));
-    return _nv_tmp_2643;
+    nova_int _nv_tmp_2645 = hit;
+    NovaOpt_nova_int _nv_tmp_2643 = HashMap____nova_str__nova_int_method_get(m, k);
+    nova_int _nv_tmp_2646 = nova_int_checked_add(_nv_tmp_2645, (_nv_tmp_2643.tag == NOVA_TAG_Option_Some ? _nv_tmp_2643.value : nova_int_checked_neg(((nova_int)1LL))));
+    return _nv_tmp_2646;
 }
 
 static nova_bool nova_fn_11shell_probe14slice_eq_probe(Nova_Vec____nova_int* xs, Nova_Vec____nova_int* want) {
@@ -21317,125 +21324,125 @@ static nova_int nova_fn_11shell_probe11slice_probe(Nova_Vec____nova_str* a, nova
     /* SRC: mut n = 0 */
     nova_int n = ((nova_int)0LL);
     /* SRC: for s in a[from..] { */
-    Nova_Vec____nova_str* _nv_tmp_2647 = a;
-    nova_int _nv_tmp_2648 = (Vec____nova_str_method_end_index(_nv_tmp_2647));
-    NovaValue_Range _nv_tmp_2649;
-    _nv_tmp_2649.start = from;
-    _nv_tmp_2649.end = _nv_tmp_2648;
-    NovaValue_VecIter____nova_str _nv_tmp_2644 = Vec____nova_str_method_iter(Vec____nova_str_method_index__NovaValue_Range(_nv_tmp_2647, _nv_tmp_2649));
-    nova_unit _nv_tmp_2646;
+    Nova_Vec____nova_str* _nv_tmp_2650 = a;
+    nova_int _nv_tmp_2651 = (Vec____nova_str_method_end_index(_nv_tmp_2650));
+    NovaValue_Range _nv_tmp_2652;
+    _nv_tmp_2652.start = from;
+    _nv_tmp_2652.end = _nv_tmp_2651;
+    NovaValue_VecIter____nova_str _nv_tmp_2647 = Vec____nova_str_method_iter(Vec____nova_str_method_index__NovaValue_Range(_nv_tmp_2650, _nv_tmp_2652));
+    nova_unit _nv_tmp_2649;
     for (;;) {
-        NovaOpt_nova_str _nv_tmp_2645 = Nova_VecIter____nova_str_method_next(&_nv_tmp_2644);
-        if (_nv_tmp_2645.tag == NOVA_TAG_Option_None) break;
-        nova_str s = _nv_tmp_2645.value;
+        NovaOpt_nova_str _nv_tmp_2648 = Nova_VecIter____nova_str_method_next(&_nv_tmp_2647);
+        if (_nv_tmp_2648.tag == NOVA_TAG_Option_None) break;
+        nova_str s = _nv_tmp_2648.value;
         nova_preempt_check();
         /* SRC: n += s.byte_len() */
-        nova_int* _nv_ca_2650 = &(n);
-        *_nv_ca_2650 = nova_int_checked_add(*_nv_ca_2650, Nova_str_method_byte_len(s));
+        nova_int* _nv_ca_2653 = &(n);
+        *_nv_ca_2653 = nova_int_checked_add(*_nv_ca_2653, Nova_str_method_byte_len(s));
     }
-    _nv_tmp_2646 = NOVA_UNIT;
-    (void)(_nv_tmp_2646);
+    _nv_tmp_2649 = NOVA_UNIT;
+    (void)(_nv_tmp_2649);
     /* SRC: ro head = a[0..0] */
-    Nova_Vec____nova_str _nv_tmp_2651 = {0};
-    Nova_Vec____nova_str* _nv_tmp_2652 = a;
-    NovaValue_Range _nv_tmp_2653;
-    _nv_tmp_2653.start = ((nova_int)0LL);
-    _nv_tmp_2653.end = ((nova_int)0LL);
-    Nova_Vec____nova_str* head = Vec____nova_str_method_index__NovaValue_Range__sret(_nv_tmp_2652, _nv_tmp_2653, (&_nv_tmp_2651));
+    Nova_Vec____nova_str _nv_tmp_2654 = {0};
+    Nova_Vec____nova_str* _nv_tmp_2655 = a;
+    NovaValue_Range _nv_tmp_2656;
+    _nv_tmp_2656.start = ((nova_int)0LL);
+    _nv_tmp_2656.end = ((nova_int)0LL);
+    Nova_Vec____nova_str* head = Vec____nova_str_method_index__NovaValue_Range__sret(_nv_tmp_2655, _nv_tmp_2656, (&_nv_tmp_2654));
     /* SRC: ro first = if a.len() > 0 { a.index(0).byte_len() } */
-    nova_int _nv_if_2654;
+    nova_int _nv_if_2657;
     if ((Vec____nova_str_method_len(a) > ((nova_int)0LL))) {
-        _nv_if_2654 = (nova_int)(Nova_str_method_byte_len(Vec____nova_str_method_index(a, ((nova_int)0LL))));
+        _nv_if_2657 = (nova_int)(Nova_str_method_byte_len(Vec____nova_str_method_index(a, ((nova_int)0LL))));
     } else {
-        _nv_if_2654 = (nova_int)(((nova_int)0LL));
+        _nv_if_2657 = (nova_int)(((nova_int)0LL));
     }
-    nova_int first = _nv_if_2654;
+    nova_int first = _nv_if_2657;
     /* SRC: n + head.len() + first */
-    nova_int _nv_tmp_2655 = nova_int_checked_add(nova_int_checked_add(n, Vec____nova_str_method_len(head)), first);
-    return _nv_tmp_2655;
+    nova_int _nv_tmp_2658 = nova_int_checked_add(nova_int_checked_add(n, Vec____nova_str_method_len(head)), first);
+    return _nv_tmp_2658;
 }
 
 static nova_int nova_fn_11shell_probe10last_slash(nova_str path) {
     nova_preempt_check();
     /* SRC: ro b = path.bytes() */
-    Nova_Vec____nova_byte _nv_tmp_2656 = {0};
+    Nova_Vec____nova_byte _nv_tmp_2659 = {0};
     Nova_Vec____nova_byte* b = Nova_str_method_bytes(path);
     /* SRC: mut cut = 0 */
     nova_int cut = ((nova_int)0LL);
     /* SRC: for i in 0..b.len() { */
-    nova_int _nv_tmp_2657 = Vec____nova_byte_method_len(b);
-    nova_unit _nv_tmp_2658;
-    for (nova_int i = ((nova_int)0LL); i < _nv_tmp_2657; i++) {
+    nova_int _nv_tmp_2660 = Vec____nova_byte_method_len(b);
+    nova_unit _nv_tmp_2661;
+    for (nova_int i = ((nova_int)0LL); i < _nv_tmp_2660; i++) {
         nova_preempt_check();
-        nova_unit _nv_if_2659;
+        nova_unit _nv_if_2662;
         if ((Vec____nova_byte_method_index(b, i) == ((nova_int)47LL))) {
             /* SRC: cut = i + 1 */
             cut = nova_int_checked_add(i, ((nova_int)1LL));
-            _nv_if_2659 = NOVA_UNIT;
+            _nv_if_2662 = NOVA_UNIT;
         } else {
-            _nv_if_2659 = NOVA_UNIT;
+            _nv_if_2662 = NOVA_UNIT;
         }
-        (void)(_nv_if_2659);
+        (void)(_nv_if_2662);
     }
-    _nv_tmp_2658 = NOVA_UNIT;
-    (void)(_nv_tmp_2658);
+    _nv_tmp_2661 = NOVA_UNIT;
+    (void)(_nv_tmp_2661);
     /* SRC: cut */
-    nova_int _nv_tmp_2660 = cut;
-    return _nv_tmp_2660;
+    nova_int _nv_tmp_2663 = cut;
+    return _nv_tmp_2663;
 }
 
 static Nova_Vec____nova_str* nova_fn_11shell_probe10argv_probe(void) {
     nova_preempt_check();
     /* SRC: with Os = real_os() { */
-    NovaVtable_Os* _nv_tmp_2661 = nova_fn_3std2os7real_os(); /* GC root pin (TLS not scanned) */
-    NovaVtable_Os* _nv_tmp_2662 = _nova_handler_Os;
-    _nova_handler_Os = _nv_tmp_2661;
-    NovaInterruptFrame _nv_tmp_2663;
-    nova_int _nv_tmp_2664;
-    void* _nv_tmp_2663_prevs[] = { _nv_tmp_2662 };
-    extern void _nv_with_restore__nv_tmp_2663(void** p);
-    nova_interrupt_push_with(&_nv_tmp_2663, _nv_with_restore__nv_tmp_2663, _nv_tmp_2663_prevs);
-    if (setjmp(_nv_tmp_2663.jmp) == 0) {
+    NovaVtable_Os* _nv_tmp_2664 = nova_fn_3std2os7real_os(); /* GC root pin (TLS not scanned) */
+    NovaVtable_Os* _nv_tmp_2665 = _nova_handler_Os;
+    _nova_handler_Os = _nv_tmp_2664;
+    NovaInterruptFrame _nv_tmp_2666;
+    nova_int _nv_tmp_2667;
+    void* _nv_tmp_2666_prevs[] = { _nv_tmp_2665 };
+    extern void _nv_with_restore__nv_tmp_2666(void** p);
+    nova_interrupt_push_with(&_nv_tmp_2666, _nv_with_restore__nv_tmp_2666, _nv_tmp_2666_prevs);
+    if (setjmp(_nv_tmp_2666.jmp) == 0) {
         {
             /* SRC: return args() */
-            Nova_Vec____nova_str* _nv_tmp_2665 = nova_fn_3std2os4args();
-            nova_interrupt_leave(&_nv_tmp_2663);
+            Nova_Vec____nova_str* _nv_tmp_2668 = nova_fn_3std2os4args();
+            nova_interrupt_leave(&_nv_tmp_2666);
             _nova_forbid_top = NULL;
-            return _nv_tmp_2665;
-            _nv_tmp_2664 = ((nova_int)0LL);
+            return _nv_tmp_2668;
+            _nv_tmp_2667 = ((nova_int)0LL);
         }
     } else {
-        _nv_tmp_2664 = _nv_tmp_2663.value;
+        _nv_tmp_2667 = _nv_tmp_2666.value;
     }
-    nova_interrupt_leave(&_nv_tmp_2663);
+    nova_interrupt_leave(&_nv_tmp_2666);
     _nova_forbid_top = NULL;
-    Nova_Vec____nova_str* _nv_tmp_2666 = _nv_tmp_2664;
-    return _nv_tmp_2666;
+    Nova_Vec____nova_str* _nv_tmp_2669 = _nv_tmp_2667;
+    return _nv_tmp_2669;
 }
 
 static nova_int nova_fn_11shell_probe8eff_door(Nova_Vec____nova_str* a) {
     nova_preempt_check();
     /* SRC: with Fs = real_fs(), Os = real_os() { */
-    NovaVtable_Fs* _nv_tmp_2667 = nova_fn_3std2fs7real_fs(); /* GC root pin (TLS not scanned) */
-    NovaVtable_Fs* _nv_tmp_2668 = _nova_handler_Fs;
-    _nova_handler_Fs = _nv_tmp_2667;
-    NovaVtable_Os* _nv_tmp_2669 = nova_fn_3std2os7real_os(); /* GC root pin (TLS not scanned) */
-    NovaVtable_Os* _nv_tmp_2670 = _nova_handler_Os;
-    _nova_handler_Os = _nv_tmp_2669;
-    NovaInterruptFrame _nv_tmp_2671;
-    nova_int _nv_tmp_2672;
-    void* _nv_tmp_2671_prevs[] = { _nv_tmp_2668, _nv_tmp_2670 };
-    extern void _nv_with_restore__nv_tmp_2671(void** p);
-    nova_interrupt_push_with(&_nv_tmp_2671, _nv_with_restore__nv_tmp_2671, _nv_tmp_2671_prevs);
-    if (setjmp(_nv_tmp_2671.jmp) == 0) {
+    NovaVtable_Fs* _nv_tmp_2670 = nova_fn_3std2fs7real_fs(); /* GC root pin (TLS not scanned) */
+    NovaVtable_Fs* _nv_tmp_2671 = _nova_handler_Fs;
+    _nova_handler_Fs = _nv_tmp_2670;
+    NovaVtable_Os* _nv_tmp_2672 = nova_fn_3std2os7real_os(); /* GC root pin (TLS not scanned) */
+    NovaVtable_Os* _nv_tmp_2673 = _nova_handler_Os;
+    _nova_handler_Os = _nv_tmp_2672;
+    NovaInterruptFrame _nv_tmp_2674;
+    nova_int _nv_tmp_2675;
+    void* _nv_tmp_2674_prevs[] = { _nv_tmp_2671, _nv_tmp_2673 };
+    extern void _nv_with_restore__nv_tmp_2674(void** p);
+    nova_interrupt_push_with(&_nv_tmp_2674, _nv_with_restore__nv_tmp_2674, _nv_tmp_2674_prevs);
+    if (setjmp(_nv_tmp_2674.jmp) == 0) {
         {
             /* SRC: ro dir = env("NOVA_STD_PATH") ?? "std/src" */
-            NovaOpt_nova_str _nv_tmp_2673 = nova_fn_3std2os3env(_nova_strlit_29ed49fc220edcd1);
-            nova_str dir = (_nv_tmp_2673.tag == NOVA_TAG_Option_Some ? _nv_tmp_2673.value : _nova_strlit_6528993359a5154b);
+            NovaOpt_nova_str _nv_tmp_2676 = nova_fn_3std2os3env(_nova_strlit_29ed49fc220edcd1);
+            nova_str dir = (_nv_tmp_2676.tag == NOVA_TAG_Option_Some ? _nv_tmp_2676.value : _nova_strlit_6528993359a5154b);
             /* SRC: mut n = a.len() + Os.arg_count() */
             nova_int n = nova_int_checked_add(Vec____nova_str_method_len(a), Nova_Os_arg_count());
             /* SRC: match read(dir.to_path()) { */
-            NovaRes_Nova_Vec____nova_byte_p_NovaValue_IoError* _nv_tmp_2675;
+            NovaRes_Nova_Vec____nova_byte_p_NovaValue_IoError* _nv_tmp_2678;
             {
                 /* SRC: read(dir.to_path()) */
                 NovaValue_Path __nova_arg_src0 = Nova_str_method_to_path(dir);
@@ -21443,88 +21450,88 @@ static nova_int nova_fn_11shell_probe8eff_door(Nova_Vec____nova_str* a) {
                 NovaValue_Path __nova_bind_path = __nova_arg_src0;
                 /* SRC: read(dir.to_path()) */
                 nova_int __nova_bind_buffer_size = ((nova_int)8192LL);
-                _nv_tmp_2675 = (NovaRes_Nova_Vec____nova_byte_p_NovaValue_IoError*)(nova_fn_3std2fs4read(__nova_bind_path, __nova_bind_buffer_size));
+                _nv_tmp_2678 = (NovaRes_Nova_Vec____nova_byte_p_NovaValue_IoError*)(nova_fn_3std2fs4read(__nova_bind_path, __nova_bind_buffer_size));
             }
-            NovaRes_Nova_Vec____nova_byte_p_NovaValue_IoError* _nv_scr_2676 = _nv_tmp_2675;
-            nova_unit _nv_match_2677;
-            int _nv_matched_2678 = 0;
-            if (!_nv_matched_2678 && ((_nv_scr_2676->tag == NOVA_TAG_Result_Ok))) {
-                Nova_Vec____nova_byte* bytes = _nv_scr_2676->payload.Ok._0;
+            NovaRes_Nova_Vec____nova_byte_p_NovaValue_IoError* _nv_scr_2679 = _nv_tmp_2678;
+            nova_unit _nv_match_2680;
+            int _nv_matched_2681 = 0;
+            if (!_nv_matched_2681 && ((_nv_scr_2679->tag == NOVA_TAG_Result_Ok))) {
+                Nova_Vec____nova_byte* bytes = _nv_scr_2679->payload.Ok._0;
                 /* SRC: n += bytes.len() + (bytes.to_str() ?? "").byte_len() */
-                nova_int _nv_tmp_2681 = Vec____nova_byte_method_len(bytes);
-                NovaRes_nova_str_NovaValue_Utf8Error* _nv_tmp_2679 = Nova_NovaArray_nova_byte_method_to_str(bytes);
-                nova_int* _nv_ca_2682 = &(n);
-                *_nv_ca_2682 = nova_int_checked_add(*_nv_ca_2682, nova_int_checked_add(_nv_tmp_2681, Nova_str_method_byte_len((_nv_tmp_2679->tag == NOVA_TAG_Result_Ok ? _nv_tmp_2679->payload.Ok._0 : nova_str_of((const uint8_t*)"", 0)))));
-                _nv_matched_2678 = 1;
+                nova_int _nv_tmp_2684 = Vec____nova_byte_method_len(bytes);
+                NovaRes_nova_str_NovaValue_Utf8Error* _nv_tmp_2682 = Nova_NovaArray_nova_byte_method_to_str(bytes);
+                nova_int* _nv_ca_2685 = &(n);
+                *_nv_ca_2685 = nova_int_checked_add(*_nv_ca_2685, nova_int_checked_add(_nv_tmp_2684, Nova_str_method_byte_len((_nv_tmp_2682->tag == NOVA_TAG_Result_Ok ? _nv_tmp_2682->payload.Ok._0 : nova_str_of((const uint8_t*)"", 0)))));
+                _nv_matched_2681 = 1;
             }
-            if (!_nv_matched_2678 && ((_nv_scr_2676->tag == NOVA_TAG_Result_Err))) {
+            if (!_nv_matched_2681 && ((_nv_scr_2679->tag == NOVA_TAG_Result_Err))) {
                 /* SRC: n += 1 */
-                nova_int* _nv_ca_2683 = &(n);
-                *_nv_ca_2683 = nova_int_checked_add(*_nv_ca_2683, ((nova_int)1LL));
-                _nv_matched_2678 = 1;
+                nova_int* _nv_ca_2686 = &(n);
+                *_nv_ca_2686 = nova_int_checked_add(*_nv_ca_2686, ((nova_int)1LL));
+                _nv_matched_2681 = 1;
             }
-            (void)(_nv_match_2677);
+            (void)(_nv_match_2680);
             /* SRC: match read_dir(dir.to_path()) { */
-            NovaRes_Nova_Vec____Nova_DirEntry_p_p_NovaValue_IoError* _nv_scr_2684 = nova_fn_3std2fs8read_dir(Nova_str_method_to_path(dir));
-            nova_unit _nv_match_2685;
-            int _nv_matched_2686 = 0;
-            if (!_nv_matched_2686 && ((_nv_scr_2684->tag == NOVA_TAG_Result_Ok))) {
-                Nova_Vec____Nova_DirEntry_p* entries = _nv_scr_2684->payload.Ok._0;
-                NovaValue_VecIter____Nova_DirEntry_p _nv_tmp_2687 = Vec____Nova_DirEntry_p_method_iter(entries);
-                nova_unit _nv_tmp_2689;
+            NovaRes_Nova_Vec____Nova_DirEntry_p_p_NovaValue_IoError* _nv_scr_2687 = nova_fn_3std2fs8read_dir(Nova_str_method_to_path(dir));
+            nova_unit _nv_match_2688;
+            int _nv_matched_2689 = 0;
+            if (!_nv_matched_2689 && ((_nv_scr_2687->tag == NOVA_TAG_Result_Ok))) {
+                Nova_Vec____Nova_DirEntry_p* entries = _nv_scr_2687->payload.Ok._0;
+                NovaValue_VecIter____Nova_DirEntry_p _nv_tmp_2690 = Vec____Nova_DirEntry_p_method_iter(entries);
+                nova_unit _nv_tmp_2692;
                 for (;;) {
-                    NovaOpt_Nova_DirEntry_p _nv_tmp_2688 = Nova_VecIter____Nova_DirEntry_p_method_next(&_nv_tmp_2687);
-                    if (_nv_tmp_2688.value == NULL) break;
-                    Nova_DirEntry* e = _nv_tmp_2688.value;
+                    NovaOpt_Nova_DirEntry_p _nv_tmp_2691 = Nova_VecIter____Nova_DirEntry_p_method_next(&_nv_tmp_2690);
+                    if (_nv_tmp_2691.value == NULL) break;
+                    Nova_DirEntry* e = _nv_tmp_2691.value;
                     nova_preempt_check();
                     /* SRC: n += (e.name.os_bytes().to_str() ?? "").byte_len() */
-                    NovaRes_nova_str_NovaValue_Utf8Error* _nv_tmp_2690 = Nova_NovaArray_nova_byte_method_to_str(Nova_Path_method_os_bytes(&((e->name))));
-                    nova_int* _nv_ca_2692 = &(n);
-                    *_nv_ca_2692 = nova_int_checked_add(*_nv_ca_2692, Nova_str_method_byte_len((_nv_tmp_2690->tag == NOVA_TAG_Result_Ok ? _nv_tmp_2690->payload.Ok._0 : nova_str_of((const uint8_t*)"", 0))));
-                    nova_unit _nv_if_2693;
+                    NovaRes_nova_str_NovaValue_Utf8Error* _nv_tmp_2693 = Nova_NovaArray_nova_byte_method_to_str(Nova_Path_method_os_bytes(&((e->name))));
+                    nova_int* _nv_ca_2695 = &(n);
+                    *_nv_ca_2695 = nova_int_checked_add(*_nv_ca_2695, Nova_str_method_byte_len((_nv_tmp_2693->tag == NOVA_TAG_Result_Ok ? _nv_tmp_2693->payload.Ok._0 : nova_str_of((const uint8_t*)"", 0))));
+                    nova_unit _nv_if_2696;
                     if (Nova_FileType_method_is_dir((e->kind))) {
                         /* SRC: n += 1 */
-                        nova_int* _nv_ca_2694 = &(n);
-                        *_nv_ca_2694 = nova_int_checked_add(*_nv_ca_2694, ((nova_int)1LL));
-                        _nv_if_2693 = NOVA_UNIT;
+                        nova_int* _nv_ca_2697 = &(n);
+                        *_nv_ca_2697 = nova_int_checked_add(*_nv_ca_2697, ((nova_int)1LL));
+                        _nv_if_2696 = NOVA_UNIT;
                     } else {
-                        _nv_if_2693 = NOVA_UNIT;
+                        _nv_if_2696 = NOVA_UNIT;
                     }
-                    (void)(_nv_if_2693);
+                    (void)(_nv_if_2696);
                 }
-                _nv_tmp_2689 = NOVA_UNIT;
-                _nv_match_2685 = _nv_tmp_2689;
-                _nv_matched_2686 = 1;
+                _nv_tmp_2692 = NOVA_UNIT;
+                _nv_match_2688 = _nv_tmp_2692;
+                _nv_matched_2689 = 1;
             }
-            if (!_nv_matched_2686 && ((_nv_scr_2684->tag == NOVA_TAG_Result_Err))) {
+            if (!_nv_matched_2689 && ((_nv_scr_2687->tag == NOVA_TAG_Result_Err))) {
                 /* SRC: n += 2 */
-                nova_int* _nv_ca_2695 = &(n);
-                *_nv_ca_2695 = nova_int_checked_add(*_nv_ca_2695, ((nova_int)2LL));
-                _nv_matched_2686 = 1;
+                nova_int* _nv_ca_2698 = &(n);
+                *_nv_ca_2698 = nova_int_checked_add(*_nv_ca_2698, ((nova_int)2LL));
+                _nv_matched_2689 = 1;
             }
-            (void)(_nv_match_2685);
+            (void)(_nv_match_2688);
             /* SRC: if n < 0 { */
-            nova_unit _nv_if_2696;
+            nova_unit _nv_if_2699;
             if ((n < ((nova_int)0LL))) {
-                _nv_if_2696 = NOVA_UNIT; (void)(nova_fn_3std2os12exit_process(((nova_int)3LL)));
+                _nv_if_2699 = NOVA_UNIT; (void)(nova_fn_3std2os12exit_process(((nova_int)3LL)));
             } else {
-                _nv_if_2696 = NOVA_UNIT;
+                _nv_if_2699 = NOVA_UNIT;
             }
-            (void)(_nv_if_2696);
+            (void)(_nv_if_2699);
             /* SRC: return n */
-            nova_int _nv_tmp_2697 = n;
-            nova_interrupt_leave(&_nv_tmp_2671);
+            nova_int _nv_tmp_2700 = n;
+            nova_interrupt_leave(&_nv_tmp_2674);
             _nova_forbid_top = NULL;
-            return _nv_tmp_2697;
-            _nv_tmp_2672 = ((nova_int)0LL);
+            return _nv_tmp_2700;
+            _nv_tmp_2675 = ((nova_int)0LL);
         }
     } else {
-        _nv_tmp_2672 = _nv_tmp_2671.value;
+        _nv_tmp_2675 = _nv_tmp_2674.value;
     }
-    nova_interrupt_leave(&_nv_tmp_2671);
+    nova_interrupt_leave(&_nv_tmp_2674);
     _nova_forbid_top = NULL;
-    nova_int _nv_tmp_2698 = _nv_tmp_2672;
-    return _nv_tmp_2698;
+    nova_int _nv_tmp_2701 = _nv_tmp_2675;
+    return _nv_tmp_2701;
 }
 
 static Nova_Decision* _nova_handler_lit_6_impl_Supervisor_on_child_fail(void* _ctx, nova_int idx, void* err);
@@ -21563,16 +21570,16 @@ static nova_unit nova_fn_11shell_probe15supervise_probe(void) {
     _nova_handler_lit_6_ctx->_nv_fv__nova_handler_lit_6_died = &died;
     _nova_handler_lit_6_vtable->ctx = _nova_handler_lit_6_ctx;
     _nova_handler_lit_6_vtable->on_child_fail = _nova_handler_lit_6_impl_Supervisor_on_child_fail;
-    NovaVtable_Supervisor* _nv_tmp_2699 = _nova_handler_lit_6_vtable;
-    NovaVtable_Supervisor* _nv_tmp_2707 = _nv_tmp_2699; /* GC root pin (TLS not scanned) */
-    NovaVtable_Supervisor* _nv_tmp_2708 = _nova_handler_Supervisor;
-    _nova_handler_Supervisor = _nv_tmp_2707;
-    NovaInterruptFrame _nv_tmp_2709;
-    nova_int _nv_tmp_2710;
-    void* _nv_tmp_2709_prevs[] = { _nv_tmp_2708 };
-    extern void _nv_with_restore__nv_tmp_2709(void** p);
-    nova_interrupt_push_with(&_nv_tmp_2709, _nv_with_restore__nv_tmp_2709, _nv_tmp_2709_prevs);
-    if (setjmp(_nv_tmp_2709.jmp) == 0) {
+    NovaVtable_Supervisor* _nv_tmp_2702 = _nova_handler_lit_6_vtable;
+    NovaVtable_Supervisor* _nv_tmp_2710 = _nv_tmp_2702; /* GC root pin (TLS not scanned) */
+    NovaVtable_Supervisor* _nv_tmp_2711 = _nova_handler_Supervisor;
+    _nova_handler_Supervisor = _nv_tmp_2710;
+    NovaInterruptFrame _nv_tmp_2712;
+    nova_int _nv_tmp_2713;
+    void* _nv_tmp_2712_prevs[] = { _nv_tmp_2711 };
+    extern void _nv_with_restore__nv_tmp_2712(void** p);
+    nova_interrupt_push_with(&_nv_tmp_2712, _nv_with_restore__nv_tmp_2712, _nv_tmp_2712_prevs);
+    if (setjmp(_nv_tmp_2712.jmp) == 0) {
         {
             /* SRC: supervised { */
             {
@@ -21603,31 +21610,31 @@ static nova_unit nova_fn_11shell_probe15supervise_probe(void) {
                 _nova_active_scope = _nova_prev_scope_1;
             }
             (void)(NOVA_UNIT);
-            _nv_tmp_2710 = ((nova_int)0LL);
+            _nv_tmp_2713 = ((nova_int)0LL);
         }
     } else {
-        _nv_tmp_2710 = _nv_tmp_2709.value;
+        _nv_tmp_2713 = _nv_tmp_2712.value;
     }
-    nova_interrupt_leave(&_nv_tmp_2709);
+    nova_interrupt_leave(&_nv_tmp_2712);
     _nova_forbid_top = NULL;
-    (void)(_nv_tmp_2710);
+    (void)(_nv_tmp_2713);
     /* SRC: if died.load() > 0 { */
-    nova_unit _nv_if_2711;
+    nova_unit _nv_if_2714;
     if ((Nova_AtomicInt_method_load(&(died)) > ((nova_int)0LL))) {
-        _nv_if_2711 = NOVA_UNIT; (void)(nova_fn_3std2os12exit_process(((nova_int)2LL)));
+        _nv_if_2714 = NOVA_UNIT; (void)(nova_fn_3std2os12exit_process(((nova_int)2LL)));
     } else {
-        _nv_if_2711 = NOVA_UNIT;
+        _nv_if_2714 = NOVA_UNIT;
     }
-    (void)(_nv_if_2711);
+    (void)(_nv_if_2714);
     /* SRC: println("code = ", code.load()) */
-    Nova_StringBuilder* _nv_interp_sb_2712 = Nova_StringBuilder_static_new(24);
-    Nova_StringBuilder_method_append(_nv_interp_sb_2712, nova_str_of((const uint8_t*)"code = ", 7));
-    nova_fn_7runtime14string_builder16int_display_spec(_nv_interp_sb_2712, (nova_int)(Nova_AtomicInt_method_load(&(code))), ((nova_int)0LL), ((nova_int)10LL), false, false, false, false, nova_make_Align_Left(), (nova_char)(32U));
-    Nova_StringBuilder_method_append(_nv_interp_sb_2712, nova_str_of((const uint8_t*)"\n", 1));
-    nova_str _nv_interp_str_2713 = Nova_StringBuilder_consume_into_str(_nv_interp_sb_2712);
-    Nova_Io_write_out(Nova_str_method_bytes(_nv_interp_str_2713));
-    nova_unit _nv_println_2714 = NOVA_UNIT;
-    _nv_println_2714;
+    Nova_StringBuilder* _nv_interp_sb_2715 = Nova_StringBuilder_static_new(24);
+    Nova_StringBuilder_method_append(_nv_interp_sb_2715, nova_str_of((const uint8_t*)"code = ", 7));
+    nova_fn_7runtime14string_builder16int_display_spec(_nv_interp_sb_2715, (nova_int)(Nova_AtomicInt_method_load(&(code))), ((nova_int)0LL), ((nova_int)10LL), false, false, false, false, nova_make_Align_Left(), (nova_char)(32U));
+    Nova_StringBuilder_method_append(_nv_interp_sb_2715, nova_str_of((const uint8_t*)"\n", 1));
+    nova_str _nv_interp_str_2716 = Nova_StringBuilder_consume_into_str(_nv_interp_sb_2715);
+    Nova_Io_write_out(Nova_str_method_bytes(_nv_interp_str_2716));
+    nova_unit _nv_println_2717 = NOVA_UNIT;
+    _nv_println_2717;
     return NOVA_UNIT;
 }
 
@@ -21674,14 +21681,14 @@ static nova_unit nova_fn_11shell_probe18cancel_token_probe(void) {
     }
     (void)(_nova_sup_outcome_2);
     /* SRC: println("cancelled = ", cancel_token_requested(child)) */
-    Nova_StringBuilder* _nv_interp_sb_2715 = Nova_StringBuilder_static_new(29);
-    Nova_StringBuilder_method_append(_nv_interp_sb_2715, nova_str_of((const uint8_t*)"cancelled = ", 12));
-    nova_fn_7runtime14string_builder17bool_display_spec(_nv_interp_sb_2715, (nova_fn_11shell_probe22cancel_token_requested(child)), ((nova_int)0LL), nova_make_Align_Left(), (nova_char)(32U));
-    Nova_StringBuilder_method_append(_nv_interp_sb_2715, nova_str_of((const uint8_t*)"\n", 1));
-    nova_str _nv_interp_str_2716 = Nova_StringBuilder_consume_into_str(_nv_interp_sb_2715);
-    Nova_Io_write_out(Nova_str_method_bytes(_nv_interp_str_2716));
-    nova_unit _nv_println_2717 = NOVA_UNIT;
-    _nv_println_2717;
+    Nova_StringBuilder* _nv_interp_sb_2718 = Nova_StringBuilder_static_new(29);
+    Nova_StringBuilder_method_append(_nv_interp_sb_2718, nova_str_of((const uint8_t*)"cancelled = ", 12));
+    nova_fn_7runtime14string_builder17bool_display_spec(_nv_interp_sb_2718, (nova_fn_11shell_probe22cancel_token_requested(child)), ((nova_int)0LL), nova_make_Align_Left(), (nova_char)(32U));
+    Nova_StringBuilder_method_append(_nv_interp_sb_2718, nova_str_of((const uint8_t*)"\n", 1));
+    nova_str _nv_interp_str_2719 = Nova_StringBuilder_consume_into_str(_nv_interp_sb_2718);
+    Nova_Io_write_out(Nova_str_method_bytes(_nv_interp_str_2719));
+    nova_unit _nv_println_2720 = NOVA_UNIT;
+    _nv_println_2720;
     return NOVA_UNIT;
 }
 
@@ -21714,27 +21721,27 @@ static nova_unit nova_fn_11shell_probe17cancel_token_link(NovaCancelToken* child
 static NovaRes_nova_int_nova_str* nova_fn_11shell_probe7res_int(nova_bool f) {
     nova_preempt_check();
     /* SRC: if f { */
-    nova_unit _nv_if_2718;
+    nova_unit _nv_if_2721;
     if (f) {
         /* SRC: return Ok(1) */
         return nova_make_NovaRes_nova_int_nova_str_Ok(((nova_int)1LL));
     }
-    (void)(_nv_if_2718);
+    (void)(_nv_if_2721);
     /* SRC: Err("oops") */
-    NovaRes_nova_int_nova_str* _nv_tmp_2719 = nova_make_NovaRes_nova_int_nova_str_Err(_nova_strlit_119805b47155934e);
-    return _nv_tmp_2719;
+    NovaRes_nova_int_nova_str* _nv_tmp_2722 = nova_make_NovaRes_nova_int_nova_str_Err(_nova_strlit_119805b47155934e);
+    return _nv_tmp_2722;
 }
 
 static Nova_Vec____nova_int* nova_fn_11shell_probe5three(void) {
     nova_preempt_check();
     /* SRC: mut v = []int.new() */
-    Nova_Vec____nova_int* _nv_tmp_2720;
+    Nova_Vec____nova_int* _nv_tmp_2723;
     {
         /* SRC: []int.new() */
         nova_int cap = ((nova_int)0LL);
-        _nv_tmp_2720 = Nova_Vec____nova_int_static_new(cap);
+        _nv_tmp_2723 = Nova_Vec____nova_int_static_new(cap);
     }
-    Nova_Vec____nova_int* v = _nv_tmp_2720;
+    Nova_Vec____nova_int* v = _nv_tmp_2723;
     /* SRC: v.push(1) */
     (void)(Vec____nova_int_method_push__nova_int(v, ((nova_int)1LL)));
     /* SRC: v.push(2) */
@@ -21742,116 +21749,99 @@ static Nova_Vec____nova_int* nova_fn_11shell_probe5three(void) {
     /* SRC: v.push(3) */
     (void)(Vec____nova_int_method_push__nova_int(v, ((nova_int)3LL)));
     /* SRC: v */
-    Nova_Vec____nova_int* _nv_tmp_2721 = v;
-    return _nv_tmp_2721;
+    Nova_Vec____nova_int* _nv_tmp_2724 = v;
+    return _nv_tmp_2724;
 }
 
 static NovaOpt_nova_str nova_fn_11shell_probe7opt_str(nova_bool f) {
     nova_preempt_check();
     /* SRC: if f { */
-    nova_unit _nv_if_2722;
+    nova_unit _nv_if_2725;
     if (f) {
         /* SRC: return Some("yes") */
         return ((NovaOpt_nova_str){.tag = NOVA_TAG_Option_Some, .value = (_nova_strlit_b53f7a197981b790)});
     }
-    (void)(_nv_if_2722);
+    (void)(_nv_if_2725);
     /* SRC: None */
-    NovaOpt_nova_str _nv_tmp_2723 = ((NovaOpt_nova_str){.tag = NOVA_TAG_Option_None});
-    return _nv_tmp_2723;
+    NovaOpt_nova_str _nv_tmp_2726 = ((NovaOpt_nova_str){.tag = NOVA_TAG_Option_None});
+    return _nv_tmp_2726;
 }
 
 static NovaOpt_nova_int nova_fn_11shell_probe7opt_int(nova_bool f) {
     nova_preempt_check();
     /* SRC: if f { */
-    nova_unit _nv_if_2724;
+    nova_unit _nv_if_2727;
     if (f) {
         /* SRC: return Some(7) */
         return ((NovaOpt_nova_int){.tag = NOVA_TAG_Option_Some, .value = (((nova_int)7LL))});
     }
-    (void)(_nv_if_2724);
+    (void)(_nv_if_2727);
     /* SRC: None */
-    NovaOpt_nova_int _nv_tmp_2725 = ((NovaOpt_nova_int){.tag = NOVA_TAG_Option_None});
-    return _nv_tmp_2725;
+    NovaOpt_nova_int _nv_tmp_2728 = ((NovaOpt_nova_int){.tag = NOVA_TAG_Option_None});
+    return _nv_tmp_2728;
 }
 
 static NovaOpt_nova_f64 nova_fn_11shell_probe7opt_f64(nova_bool f) {
     nova_preempt_check();
     /* SRC: if f { */
-    nova_unit _nv_if_2726;
+    nova_unit _nv_if_2729;
     if (f) {
         /* SRC: return Some(1.5) */
         return ((NovaOpt_nova_f64){.tag = NOVA_TAG_Option_Some, .value = (((nova_f64)1.5))});
     }
-    (void)(_nv_if_2726);
+    (void)(_nv_if_2729);
     /* SRC: None */
-    NovaOpt_nova_f64 _nv_tmp_2727 = ((NovaOpt_nova_f64){.tag = NOVA_TAG_Option_None});
-    return _nv_tmp_2727;
+    NovaOpt_nova_f64 _nv_tmp_2730 = ((NovaOpt_nova_f64){.tag = NOVA_TAG_Option_None});
+    return _nv_tmp_2730;
 }
 
 static NovaOpt_nova_bool nova_fn_11shell_probe8opt_bool(nova_bool f) {
     nova_preempt_check();
     /* SRC: if f { */
-    nova_unit _nv_if_2728;
+    nova_unit _nv_if_2731;
     if (f) {
         /* SRC: return Some(true) */
         return ((NovaOpt_nova_bool){.tag = NOVA_TAG_Option_Some, .value = (true)});
     }
-    (void)(_nv_if_2728);
+    (void)(_nv_if_2731);
     /* SRC: None */
-    NovaOpt_nova_bool _nv_tmp_2729 = ((NovaOpt_nova_bool){.tag = NOVA_TAG_Option_None});
-    return _nv_tmp_2729;
+    NovaOpt_nova_bool _nv_tmp_2732 = ((NovaOpt_nova_bool){.tag = NOVA_TAG_Option_None});
+    return _nv_tmp_2732;
 }
 
 static nova_bool Nova_Duration_method_equal(NovaValue_Duration nova_self, NovaValue_Duration other) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    nova_bool _nv_tmp_2730 = ((nova_self.nanos) == (other.nanos));
-    return _nv_tmp_2730;
+    nova_bool _nv_tmp_2733 = ((nova_self.nanos) == (other.nanos));
+    return _nv_tmp_2733;
 }
 
 static nova_bool Nova_JsonValue_method_equal(Nova_JsonValue* nova_self, Nova_JsonValue* other) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    Nova_JsonValue* _nv_scr_2731 = nova_self;
-    nova_bool _nv_match_2732;
-    int _nv_matched_2733 = 0;
-    if (!_nv_matched_2733 && ((_nv_scr_2731->tag == NOVA_TAG_JsonValue_Null))) {
-        Nova_JsonValue* _nv_scr_2734 = other;
-        nova_bool _nv_match_2735;
-        int _nv_matched_2736 = 0;
-        if (!_nv_matched_2736 && ((_nv_scr_2734->tag == NOVA_TAG_JsonValue_Null))) {
-            _nv_match_2735 = true;
-            _nv_matched_2736 = 1;
-        }
-        if (!_nv_matched_2736 && (true)) {
-            _nv_match_2735 = false;
-            _nv_matched_2736 = 1;
-        }
-        _nv_match_2732 = _nv_match_2735;
-        _nv_matched_2733 = 1;
-    }
-    if (!_nv_matched_2733 && ((_nv_scr_2731->tag == NOVA_TAG_JsonValue_Bool))) {
-        nova_bool __nv_a_0 = _nv_scr_2731->payload.Bool._0;
+    Nova_JsonValue* _nv_scr_2734 = nova_self;
+    nova_bool _nv_match_2735;
+    int _nv_matched_2736 = 0;
+    if (!_nv_matched_2736 && ((_nv_scr_2734->tag == NOVA_TAG_JsonValue_Null))) {
         Nova_JsonValue* _nv_scr_2737 = other;
         nova_bool _nv_match_2738;
         int _nv_matched_2739 = 0;
-        if (!_nv_matched_2739 && ((_nv_scr_2737->tag == NOVA_TAG_JsonValue_Bool))) {
-            nova_bool __nv_b_0 = _nv_scr_2737->payload.Bool._0;
-            _nv_match_2738 = (__nv_a_0 == __nv_b_0);
+        if (!_nv_matched_2739 && ((_nv_scr_2737->tag == NOVA_TAG_JsonValue_Null))) {
+            _nv_match_2738 = true;
             _nv_matched_2739 = 1;
         }
         if (!_nv_matched_2739 && (true)) {
             _nv_match_2738 = false;
             _nv_matched_2739 = 1;
         }
-        _nv_match_2732 = _nv_match_2738;
-        _nv_matched_2733 = 1;
+        _nv_match_2735 = _nv_match_2738;
+        _nv_matched_2736 = 1;
     }
-    if (!_nv_matched_2733 && ((_nv_scr_2731->tag == NOVA_TAG_JsonValue_Int))) {
-        nova_int __nv_a_0 = _nv_scr_2731->payload.Int._0;
+    if (!_nv_matched_2736 && ((_nv_scr_2734->tag == NOVA_TAG_JsonValue_Bool))) {
+        nova_bool __nv_a_0 = _nv_scr_2734->payload.Bool._0;
         Nova_JsonValue* _nv_scr_2740 = other;
         nova_bool _nv_match_2741;
         int _nv_matched_2742 = 0;
-        if (!_nv_matched_2742 && ((_nv_scr_2740->tag == NOVA_TAG_JsonValue_Int))) {
-            nova_int __nv_b_0 = _nv_scr_2740->payload.Int._0;
+        if (!_nv_matched_2742 && ((_nv_scr_2740->tag == NOVA_TAG_JsonValue_Bool))) {
+            nova_bool __nv_b_0 = _nv_scr_2740->payload.Bool._0;
             _nv_match_2741 = (__nv_a_0 == __nv_b_0);
             _nv_matched_2742 = 1;
         }
@@ -21859,16 +21849,16 @@ static nova_bool Nova_JsonValue_method_equal(Nova_JsonValue* nova_self, Nova_Jso
             _nv_match_2741 = false;
             _nv_matched_2742 = 1;
         }
-        _nv_match_2732 = _nv_match_2741;
-        _nv_matched_2733 = 1;
+        _nv_match_2735 = _nv_match_2741;
+        _nv_matched_2736 = 1;
     }
-    if (!_nv_matched_2733 && ((_nv_scr_2731->tag == NOVA_TAG_JsonValue_U64))) {
-        uint64_t __nv_a_0 = _nv_scr_2731->payload.nv_U64._0;
+    if (!_nv_matched_2736 && ((_nv_scr_2734->tag == NOVA_TAG_JsonValue_Int))) {
+        nova_int __nv_a_0 = _nv_scr_2734->payload.Int._0;
         Nova_JsonValue* _nv_scr_2743 = other;
         nova_bool _nv_match_2744;
         int _nv_matched_2745 = 0;
-        if (!_nv_matched_2745 && ((_nv_scr_2743->tag == NOVA_TAG_JsonValue_U64))) {
-            uint64_t __nv_b_0 = _nv_scr_2743->payload.nv_U64._0;
+        if (!_nv_matched_2745 && ((_nv_scr_2743->tag == NOVA_TAG_JsonValue_Int))) {
+            nova_int __nv_b_0 = _nv_scr_2743->payload.Int._0;
             _nv_match_2744 = (__nv_a_0 == __nv_b_0);
             _nv_matched_2745 = 1;
         }
@@ -21876,16 +21866,16 @@ static nova_bool Nova_JsonValue_method_equal(Nova_JsonValue* nova_self, Nova_Jso
             _nv_match_2744 = false;
             _nv_matched_2745 = 1;
         }
-        _nv_match_2732 = _nv_match_2744;
-        _nv_matched_2733 = 1;
+        _nv_match_2735 = _nv_match_2744;
+        _nv_matched_2736 = 1;
     }
-    if (!_nv_matched_2733 && ((_nv_scr_2731->tag == NOVA_TAG_JsonValue_F64))) {
-        nova_f64 __nv_a_0 = _nv_scr_2731->payload.nv_F64._0;
+    if (!_nv_matched_2736 && ((_nv_scr_2734->tag == NOVA_TAG_JsonValue_U64))) {
+        uint64_t __nv_a_0 = _nv_scr_2734->payload.nv_U64._0;
         Nova_JsonValue* _nv_scr_2746 = other;
         nova_bool _nv_match_2747;
         int _nv_matched_2748 = 0;
-        if (!_nv_matched_2748 && ((_nv_scr_2746->tag == NOVA_TAG_JsonValue_F64))) {
-            nova_f64 __nv_b_0 = _nv_scr_2746->payload.nv_F64._0;
+        if (!_nv_matched_2748 && ((_nv_scr_2746->tag == NOVA_TAG_JsonValue_U64))) {
+            uint64_t __nv_b_0 = _nv_scr_2746->payload.nv_U64._0;
             _nv_match_2747 = (__nv_a_0 == __nv_b_0);
             _nv_matched_2748 = 1;
         }
@@ -21893,100 +21883,102 @@ static nova_bool Nova_JsonValue_method_equal(Nova_JsonValue* nova_self, Nova_Jso
             _nv_match_2747 = false;
             _nv_matched_2748 = 1;
         }
-        _nv_match_2732 = _nv_match_2747;
-        _nv_matched_2733 = 1;
+        _nv_match_2735 = _nv_match_2747;
+        _nv_matched_2736 = 1;
     }
-    if (!_nv_matched_2733 && ((_nv_scr_2731->tag == NOVA_TAG_JsonValue_Str))) {
-        nova_str __nv_a_0 = _nv_scr_2731->payload.Str._0;
+    if (!_nv_matched_2736 && ((_nv_scr_2734->tag == NOVA_TAG_JsonValue_F64))) {
+        nova_f64 __nv_a_0 = _nv_scr_2734->payload.nv_F64._0;
         Nova_JsonValue* _nv_scr_2749 = other;
         nova_bool _nv_match_2750;
         int _nv_matched_2751 = 0;
-        if (!_nv_matched_2751 && ((_nv_scr_2749->tag == NOVA_TAG_JsonValue_Str))) {
-            nova_str __nv_b_0 = _nv_scr_2749->payload.Str._0;
-            _nv_match_2750 = (Nova_str_method_equal(__nv_a_0, __nv_b_0));
+        if (!_nv_matched_2751 && ((_nv_scr_2749->tag == NOVA_TAG_JsonValue_F64))) {
+            nova_f64 __nv_b_0 = _nv_scr_2749->payload.nv_F64._0;
+            _nv_match_2750 = (__nv_a_0 == __nv_b_0);
             _nv_matched_2751 = 1;
         }
         if (!_nv_matched_2751 && (true)) {
             _nv_match_2750 = false;
             _nv_matched_2751 = 1;
         }
-        _nv_match_2732 = _nv_match_2750;
-        _nv_matched_2733 = 1;
+        _nv_match_2735 = _nv_match_2750;
+        _nv_matched_2736 = 1;
     }
-    if (!_nv_matched_2733 && ((_nv_scr_2731->tag == NOVA_TAG_JsonValue_Array))) {
-        Nova_Vec____Nova_JsonValue_p* __nv_a_0 = _nv_scr_2731->payload.Array._0;
+    if (!_nv_matched_2736 && ((_nv_scr_2734->tag == NOVA_TAG_JsonValue_Str))) {
+        nova_str __nv_a_0 = _nv_scr_2734->payload.Str._0;
         Nova_JsonValue* _nv_scr_2752 = other;
         nova_bool _nv_match_2753;
         int _nv_matched_2754 = 0;
-        if (!_nv_matched_2754 && ((_nv_scr_2752->tag == NOVA_TAG_JsonValue_Array))) {
-            Nova_Vec____Nova_JsonValue_p* __nv_b_0 = _nv_scr_2752->payload.Array._0;
-            _nv_match_2753 = (Vec____Nova_JsonValue_p_method_equal(__nv_a_0, __nv_b_0));
+        if (!_nv_matched_2754 && ((_nv_scr_2752->tag == NOVA_TAG_JsonValue_Str))) {
+            nova_str __nv_b_0 = _nv_scr_2752->payload.Str._0;
+            _nv_match_2753 = (Nova_str_method_equal(__nv_a_0, __nv_b_0));
             _nv_matched_2754 = 1;
         }
         if (!_nv_matched_2754 && (true)) {
             _nv_match_2753 = false;
             _nv_matched_2754 = 1;
         }
-        _nv_match_2732 = _nv_match_2753;
-        _nv_matched_2733 = 1;
+        _nv_match_2735 = _nv_match_2753;
+        _nv_matched_2736 = 1;
     }
-    if (!_nv_matched_2733 && ((_nv_scr_2731->tag == NOVA_TAG_JsonValue_Object))) {
-        Nova_IndexMap____nova_str__Nova_JsonValue_p* __nv_a_0 = _nv_scr_2731->payload.Object._0;
+    if (!_nv_matched_2736 && ((_nv_scr_2734->tag == NOVA_TAG_JsonValue_Array))) {
+        Nova_Vec____Nova_JsonValue_p* __nv_a_0 = _nv_scr_2734->payload.Array._0;
         Nova_JsonValue* _nv_scr_2755 = other;
         nova_bool _nv_match_2756;
         int _nv_matched_2757 = 0;
-        if (!_nv_matched_2757 && ((_nv_scr_2755->tag == NOVA_TAG_JsonValue_Object))) {
-            Nova_IndexMap____nova_str__Nova_JsonValue_p* __nv_b_0 = _nv_scr_2755->payload.Object._0;
-            _nv_match_2756 = ((Vec_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p_method_equal(((Nova_Vec_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p*)((((Nova_IndexMap____nova_str__Nova_JsonValue_p*)(__nv_a_0)))->entries)), ((Nova_Vec_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p*)((((Nova_IndexMap____nova_str__Nova_JsonValue_p*)(__nv_b_0)))->entries))) && HashMap____nova_str__nova_int_method_equal(((Nova_HashMap____nova_str__nova_int*)((((Nova_IndexMap____nova_str__Nova_JsonValue_p*)(__nv_a_0)))->index)), ((Nova_HashMap____nova_str__nova_int*)((((Nova_IndexMap____nova_str__Nova_JsonValue_p*)(__nv_b_0)))->index)))));
+        if (!_nv_matched_2757 && ((_nv_scr_2755->tag == NOVA_TAG_JsonValue_Array))) {
+            Nova_Vec____Nova_JsonValue_p* __nv_b_0 = _nv_scr_2755->payload.Array._0;
+            _nv_match_2756 = (Vec____Nova_JsonValue_p_method_equal(__nv_a_0, __nv_b_0));
             _nv_matched_2757 = 1;
         }
         if (!_nv_matched_2757 && (true)) {
             _nv_match_2756 = false;
             _nv_matched_2757 = 1;
         }
-        _nv_match_2732 = _nv_match_2756;
-        _nv_matched_2733 = 1;
+        _nv_match_2735 = _nv_match_2756;
+        _nv_matched_2736 = 1;
     }
-    return _nv_match_2732;
+    if (!_nv_matched_2736 && ((_nv_scr_2734->tag == NOVA_TAG_JsonValue_Object))) {
+        Nova_IndexMap____nova_str__Nova_JsonValue_p* __nv_a_0 = _nv_scr_2734->payload.Object._0;
+        Nova_JsonValue* _nv_scr_2758 = other;
+        nova_bool _nv_match_2759;
+        int _nv_matched_2760 = 0;
+        if (!_nv_matched_2760 && ((_nv_scr_2758->tag == NOVA_TAG_JsonValue_Object))) {
+            Nova_IndexMap____nova_str__Nova_JsonValue_p* __nv_b_0 = _nv_scr_2758->payload.Object._0;
+            _nv_match_2759 = ((Vec_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p_method_equal(((Nova_Vec_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p*)((((Nova_IndexMap____nova_str__Nova_JsonValue_p*)(__nv_a_0)))->entries)), ((Nova_Vec_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p*)((((Nova_IndexMap____nova_str__Nova_JsonValue_p*)(__nv_b_0)))->entries))) && HashMap____nova_str__nova_int_method_equal(((Nova_HashMap____nova_str__nova_int*)((((Nova_IndexMap____nova_str__Nova_JsonValue_p*)(__nv_a_0)))->index)), ((Nova_HashMap____nova_str__nova_int*)((((Nova_IndexMap____nova_str__Nova_JsonValue_p*)(__nv_b_0)))->index)))));
+            _nv_matched_2760 = 1;
+        }
+        if (!_nv_matched_2760 && (true)) {
+            _nv_match_2759 = false;
+            _nv_matched_2760 = 1;
+        }
+        _nv_match_2735 = _nv_match_2759;
+        _nv_matched_2736 = 1;
+    }
+    return _nv_match_2735;
 }
 
 static nova_bool Nova_Monotonic_method_equal(NovaValue_Monotonic nova_self, NovaValue_Monotonic other) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    nova_bool _nv_tmp_2758 = ((nova_self.nanos) == (other.nanos));
-    return _nv_tmp_2758;
+    nova_bool _nv_tmp_2761 = ((nova_self.nanos) == (other.nanos));
+    return _nv_tmp_2761;
 }
 
 static nova_bool Nova_Timestamp_method_equal(NovaValue_Timestamp nova_self, NovaValue_Timestamp other) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    nova_bool _nv_tmp_2759 = ((nova_self.nanos) == (other.nanos));
-    return _nv_tmp_2759;
+    nova_bool _nv_tmp_2762 = ((nova_self.nanos) == (other.nanos));
+    return _nv_tmp_2762;
 }
 
 static nova_bool Nova_Token_method_equal(Nova_Token* nova_self, Nova_Token* other) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    Nova_Token* _nv_scr_2760 = nova_self;
-    nova_bool _nv_match_2761;
-    int _nv_matched_2762 = 0;
-    if (!_nv_matched_2762 && ((_nv_scr_2760->tag == NOVA_TAG_Token_LBrace))) {
-        Nova_Token* _nv_scr_2763 = other;
-        nova_bool _nv_match_2764;
-        int _nv_matched_2765 = 0;
-        if (!_nv_matched_2765 && ((_nv_scr_2763->tag == NOVA_TAG_Token_LBrace))) {
-            _nv_match_2764 = true;
-            _nv_matched_2765 = 1;
-        }
-        if (!_nv_matched_2765 && (true)) {
-            _nv_match_2764 = false;
-            _nv_matched_2765 = 1;
-        }
-        _nv_match_2761 = _nv_match_2764;
-        _nv_matched_2762 = 1;
-    }
-    if (!_nv_matched_2762 && ((_nv_scr_2760->tag == NOVA_TAG_Token_RBrace))) {
+    Nova_Token* _nv_scr_2763 = nova_self;
+    nova_bool _nv_match_2764;
+    int _nv_matched_2765 = 0;
+    if (!_nv_matched_2765 && ((_nv_scr_2763->tag == NOVA_TAG_Token_LBrace))) {
         Nova_Token* _nv_scr_2766 = other;
         nova_bool _nv_match_2767;
         int _nv_matched_2768 = 0;
-        if (!_nv_matched_2768 && ((_nv_scr_2766->tag == NOVA_TAG_Token_RBrace))) {
+        if (!_nv_matched_2768 && ((_nv_scr_2766->tag == NOVA_TAG_Token_LBrace))) {
             _nv_match_2767 = true;
             _nv_matched_2768 = 1;
         }
@@ -21994,14 +21986,14 @@ static nova_bool Nova_Token_method_equal(Nova_Token* nova_self, Nova_Token* othe
             _nv_match_2767 = false;
             _nv_matched_2768 = 1;
         }
-        _nv_match_2761 = _nv_match_2767;
-        _nv_matched_2762 = 1;
+        _nv_match_2764 = _nv_match_2767;
+        _nv_matched_2765 = 1;
     }
-    if (!_nv_matched_2762 && ((_nv_scr_2760->tag == NOVA_TAG_Token_LBracket))) {
+    if (!_nv_matched_2765 && ((_nv_scr_2763->tag == NOVA_TAG_Token_RBrace))) {
         Nova_Token* _nv_scr_2769 = other;
         nova_bool _nv_match_2770;
         int _nv_matched_2771 = 0;
-        if (!_nv_matched_2771 && ((_nv_scr_2769->tag == NOVA_TAG_Token_LBracket))) {
+        if (!_nv_matched_2771 && ((_nv_scr_2769->tag == NOVA_TAG_Token_RBrace))) {
             _nv_match_2770 = true;
             _nv_matched_2771 = 1;
         }
@@ -22009,14 +22001,14 @@ static nova_bool Nova_Token_method_equal(Nova_Token* nova_self, Nova_Token* othe
             _nv_match_2770 = false;
             _nv_matched_2771 = 1;
         }
-        _nv_match_2761 = _nv_match_2770;
-        _nv_matched_2762 = 1;
+        _nv_match_2764 = _nv_match_2770;
+        _nv_matched_2765 = 1;
     }
-    if (!_nv_matched_2762 && ((_nv_scr_2760->tag == NOVA_TAG_Token_RBracket))) {
+    if (!_nv_matched_2765 && ((_nv_scr_2763->tag == NOVA_TAG_Token_LBracket))) {
         Nova_Token* _nv_scr_2772 = other;
         nova_bool _nv_match_2773;
         int _nv_matched_2774 = 0;
-        if (!_nv_matched_2774 && ((_nv_scr_2772->tag == NOVA_TAG_Token_RBracket))) {
+        if (!_nv_matched_2774 && ((_nv_scr_2772->tag == NOVA_TAG_Token_LBracket))) {
             _nv_match_2773 = true;
             _nv_matched_2774 = 1;
         }
@@ -22024,14 +22016,14 @@ static nova_bool Nova_Token_method_equal(Nova_Token* nova_self, Nova_Token* othe
             _nv_match_2773 = false;
             _nv_matched_2774 = 1;
         }
-        _nv_match_2761 = _nv_match_2773;
-        _nv_matched_2762 = 1;
+        _nv_match_2764 = _nv_match_2773;
+        _nv_matched_2765 = 1;
     }
-    if (!_nv_matched_2762 && ((_nv_scr_2760->tag == NOVA_TAG_Token_Comma))) {
+    if (!_nv_matched_2765 && ((_nv_scr_2763->tag == NOVA_TAG_Token_RBracket))) {
         Nova_Token* _nv_scr_2775 = other;
         nova_bool _nv_match_2776;
         int _nv_matched_2777 = 0;
-        if (!_nv_matched_2777 && ((_nv_scr_2775->tag == NOVA_TAG_Token_Comma))) {
+        if (!_nv_matched_2777 && ((_nv_scr_2775->tag == NOVA_TAG_Token_RBracket))) {
             _nv_match_2776 = true;
             _nv_matched_2777 = 1;
         }
@@ -22039,14 +22031,14 @@ static nova_bool Nova_Token_method_equal(Nova_Token* nova_self, Nova_Token* othe
             _nv_match_2776 = false;
             _nv_matched_2777 = 1;
         }
-        _nv_match_2761 = _nv_match_2776;
-        _nv_matched_2762 = 1;
+        _nv_match_2764 = _nv_match_2776;
+        _nv_matched_2765 = 1;
     }
-    if (!_nv_matched_2762 && ((_nv_scr_2760->tag == NOVA_TAG_Token_Colon))) {
+    if (!_nv_matched_2765 && ((_nv_scr_2763->tag == NOVA_TAG_Token_Comma))) {
         Nova_Token* _nv_scr_2778 = other;
         nova_bool _nv_match_2779;
         int _nv_matched_2780 = 0;
-        if (!_nv_matched_2780 && ((_nv_scr_2778->tag == NOVA_TAG_Token_Colon))) {
+        if (!_nv_matched_2780 && ((_nv_scr_2778->tag == NOVA_TAG_Token_Comma))) {
             _nv_match_2779 = true;
             _nv_matched_2780 = 1;
         }
@@ -22054,14 +22046,14 @@ static nova_bool Nova_Token_method_equal(Nova_Token* nova_self, Nova_Token* othe
             _nv_match_2779 = false;
             _nv_matched_2780 = 1;
         }
-        _nv_match_2761 = _nv_match_2779;
-        _nv_matched_2762 = 1;
+        _nv_match_2764 = _nv_match_2779;
+        _nv_matched_2765 = 1;
     }
-    if (!_nv_matched_2762 && ((_nv_scr_2760->tag == NOVA_TAG_Token_TrueTok))) {
+    if (!_nv_matched_2765 && ((_nv_scr_2763->tag == NOVA_TAG_Token_Colon))) {
         Nova_Token* _nv_scr_2781 = other;
         nova_bool _nv_match_2782;
         int _nv_matched_2783 = 0;
-        if (!_nv_matched_2783 && ((_nv_scr_2781->tag == NOVA_TAG_Token_TrueTok))) {
+        if (!_nv_matched_2783 && ((_nv_scr_2781->tag == NOVA_TAG_Token_Colon))) {
             _nv_match_2782 = true;
             _nv_matched_2783 = 1;
         }
@@ -22069,14 +22061,14 @@ static nova_bool Nova_Token_method_equal(Nova_Token* nova_self, Nova_Token* othe
             _nv_match_2782 = false;
             _nv_matched_2783 = 1;
         }
-        _nv_match_2761 = _nv_match_2782;
-        _nv_matched_2762 = 1;
+        _nv_match_2764 = _nv_match_2782;
+        _nv_matched_2765 = 1;
     }
-    if (!_nv_matched_2762 && ((_nv_scr_2760->tag == NOVA_TAG_Token_FalseTok))) {
+    if (!_nv_matched_2765 && ((_nv_scr_2763->tag == NOVA_TAG_Token_TrueTok))) {
         Nova_Token* _nv_scr_2784 = other;
         nova_bool _nv_match_2785;
         int _nv_matched_2786 = 0;
-        if (!_nv_matched_2786 && ((_nv_scr_2784->tag == NOVA_TAG_Token_FalseTok))) {
+        if (!_nv_matched_2786 && ((_nv_scr_2784->tag == NOVA_TAG_Token_TrueTok))) {
             _nv_match_2785 = true;
             _nv_matched_2786 = 1;
         }
@@ -22084,14 +22076,14 @@ static nova_bool Nova_Token_method_equal(Nova_Token* nova_self, Nova_Token* othe
             _nv_match_2785 = false;
             _nv_matched_2786 = 1;
         }
-        _nv_match_2761 = _nv_match_2785;
-        _nv_matched_2762 = 1;
+        _nv_match_2764 = _nv_match_2785;
+        _nv_matched_2765 = 1;
     }
-    if (!_nv_matched_2762 && ((_nv_scr_2760->tag == NOVA_TAG_Token_NullTok))) {
+    if (!_nv_matched_2765 && ((_nv_scr_2763->tag == NOVA_TAG_Token_FalseTok))) {
         Nova_Token* _nv_scr_2787 = other;
         nova_bool _nv_match_2788;
         int _nv_matched_2789 = 0;
-        if (!_nv_matched_2789 && ((_nv_scr_2787->tag == NOVA_TAG_Token_NullTok))) {
+        if (!_nv_matched_2789 && ((_nv_scr_2787->tag == NOVA_TAG_Token_FalseTok))) {
             _nv_match_2788 = true;
             _nv_matched_2789 = 1;
         }
@@ -22099,76 +22091,91 @@ static nova_bool Nova_Token_method_equal(Nova_Token* nova_self, Nova_Token* othe
             _nv_match_2788 = false;
             _nv_matched_2789 = 1;
         }
-        _nv_match_2761 = _nv_match_2788;
-        _nv_matched_2762 = 1;
+        _nv_match_2764 = _nv_match_2788;
+        _nv_matched_2765 = 1;
     }
-    if (!_nv_matched_2762 && ((_nv_scr_2760->tag == NOVA_TAG_Token_NumTok))) {
-        Nova_JsonValue* __nv_a_0 = _nv_scr_2760->payload.NumTok._0;
+    if (!_nv_matched_2765 && ((_nv_scr_2763->tag == NOVA_TAG_Token_NullTok))) {
         Nova_Token* _nv_scr_2790 = other;
         nova_bool _nv_match_2791;
         int _nv_matched_2792 = 0;
-        if (!_nv_matched_2792 && ((_nv_scr_2790->tag == NOVA_TAG_Token_NumTok))) {
-            Nova_JsonValue* __nv_b_0 = _nv_scr_2790->payload.NumTok._0;
-            _nv_match_2791 = Nova_JsonValue_method_equal(__nv_a_0, __nv_b_0);
+        if (!_nv_matched_2792 && ((_nv_scr_2790->tag == NOVA_TAG_Token_NullTok))) {
+            _nv_match_2791 = true;
             _nv_matched_2792 = 1;
         }
         if (!_nv_matched_2792 && (true)) {
             _nv_match_2791 = false;
             _nv_matched_2792 = 1;
         }
-        _nv_match_2761 = _nv_match_2791;
-        _nv_matched_2762 = 1;
+        _nv_match_2764 = _nv_match_2791;
+        _nv_matched_2765 = 1;
     }
-    if (!_nv_matched_2762 && ((_nv_scr_2760->tag == NOVA_TAG_Token_StrTok))) {
-        nova_str __nv_a_0 = _nv_scr_2760->payload.StrTok._0;
+    if (!_nv_matched_2765 && ((_nv_scr_2763->tag == NOVA_TAG_Token_NumTok))) {
+        Nova_JsonValue* __nv_a_0 = _nv_scr_2763->payload.NumTok._0;
         Nova_Token* _nv_scr_2793 = other;
         nova_bool _nv_match_2794;
         int _nv_matched_2795 = 0;
-        if (!_nv_matched_2795 && ((_nv_scr_2793->tag == NOVA_TAG_Token_StrTok))) {
-            nova_str __nv_b_0 = _nv_scr_2793->payload.StrTok._0;
-            _nv_match_2794 = (Nova_str_method_equal(__nv_a_0, __nv_b_0));
+        if (!_nv_matched_2795 && ((_nv_scr_2793->tag == NOVA_TAG_Token_NumTok))) {
+            Nova_JsonValue* __nv_b_0 = _nv_scr_2793->payload.NumTok._0;
+            _nv_match_2794 = Nova_JsonValue_method_equal(__nv_a_0, __nv_b_0);
             _nv_matched_2795 = 1;
         }
         if (!_nv_matched_2795 && (true)) {
             _nv_match_2794 = false;
             _nv_matched_2795 = 1;
         }
-        _nv_match_2761 = _nv_match_2794;
-        _nv_matched_2762 = 1;
+        _nv_match_2764 = _nv_match_2794;
+        _nv_matched_2765 = 1;
     }
-    if (!_nv_matched_2762 && ((_nv_scr_2760->tag == NOVA_TAG_Token_EofTok))) {
+    if (!_nv_matched_2765 && ((_nv_scr_2763->tag == NOVA_TAG_Token_StrTok))) {
+        nova_str __nv_a_0 = _nv_scr_2763->payload.StrTok._0;
         Nova_Token* _nv_scr_2796 = other;
         nova_bool _nv_match_2797;
         int _nv_matched_2798 = 0;
-        if (!_nv_matched_2798 && ((_nv_scr_2796->tag == NOVA_TAG_Token_EofTok))) {
-            _nv_match_2797 = true;
+        if (!_nv_matched_2798 && ((_nv_scr_2796->tag == NOVA_TAG_Token_StrTok))) {
+            nova_str __nv_b_0 = _nv_scr_2796->payload.StrTok._0;
+            _nv_match_2797 = (Nova_str_method_equal(__nv_a_0, __nv_b_0));
             _nv_matched_2798 = 1;
         }
         if (!_nv_matched_2798 && (true)) {
             _nv_match_2797 = false;
             _nv_matched_2798 = 1;
         }
-        _nv_match_2761 = _nv_match_2797;
-        _nv_matched_2762 = 1;
+        _nv_match_2764 = _nv_match_2797;
+        _nv_matched_2765 = 1;
     }
-    if (!_nv_matched_2762 && ((_nv_scr_2760->tag == NOVA_TAG_Token_BadTok))) {
-        nova_char __nv_a_0 = _nv_scr_2760->payload.BadTok._0;
+    if (!_nv_matched_2765 && ((_nv_scr_2763->tag == NOVA_TAG_Token_EofTok))) {
         Nova_Token* _nv_scr_2799 = other;
         nova_bool _nv_match_2800;
         int _nv_matched_2801 = 0;
-        if (!_nv_matched_2801 && ((_nv_scr_2799->tag == NOVA_TAG_Token_BadTok))) {
-            nova_char __nv_b_0 = _nv_scr_2799->payload.BadTok._0;
-            _nv_match_2800 = (__nv_a_0 == __nv_b_0);
+        if (!_nv_matched_2801 && ((_nv_scr_2799->tag == NOVA_TAG_Token_EofTok))) {
+            _nv_match_2800 = true;
             _nv_matched_2801 = 1;
         }
         if (!_nv_matched_2801 && (true)) {
             _nv_match_2800 = false;
             _nv_matched_2801 = 1;
         }
-        _nv_match_2761 = _nv_match_2800;
-        _nv_matched_2762 = 1;
+        _nv_match_2764 = _nv_match_2800;
+        _nv_matched_2765 = 1;
     }
-    return _nv_match_2761;
+    if (!_nv_matched_2765 && ((_nv_scr_2763->tag == NOVA_TAG_Token_BadTok))) {
+        nova_char __nv_a_0 = _nv_scr_2763->payload.BadTok._0;
+        Nova_Token* _nv_scr_2802 = other;
+        nova_bool _nv_match_2803;
+        int _nv_matched_2804 = 0;
+        if (!_nv_matched_2804 && ((_nv_scr_2802->tag == NOVA_TAG_Token_BadTok))) {
+            nova_char __nv_b_0 = _nv_scr_2802->payload.BadTok._0;
+            _nv_match_2803 = (__nv_a_0 == __nv_b_0);
+            _nv_matched_2804 = 1;
+        }
+        if (!_nv_matched_2804 && (true)) {
+            _nv_match_2803 = false;
+            _nv_matched_2804 = 1;
+        }
+        _nv_match_2764 = _nv_match_2803;
+        _nv_matched_2765 = 1;
+    }
+    return _nv_match_2764;
 }
 
 static nova_bool Nova_Set_method_equal(Nova_Set* nova_self, Nova_HashMap* arg0);
@@ -22242,183 +22249,183 @@ static nova_int Vec____nova_byte_method_len(Nova_Vec____nova_byte* nova_self) {
 
 static NovaOpt_int64_t Nova_int64_t_method_checked_add(int64_t nova_self, int64_t rhs) {
     nova_preempt_check();
-    int64_t _nv_tmp_2803;
-    nova_bool _nv_tmp_2804 = (nova_bool)__builtin_add_overflow(nova_self, rhs, &_nv_tmp_2803);
-    _NovaTuple_2_7_int64_t_9_nova_bool _nv_tmp_2805;
-    _nv_tmp_2805.f0 = _nv_tmp_2803;
-    _nv_tmp_2805.f1 = _nv_tmp_2804;
-    _NovaTuple_2_7_int64_t_9_nova_bool _nv_tmp_2802 = _nv_tmp_2805;
-    int64_t wrapped = _nv_tmp_2802.f0;
-    nova_bool overflowed = _nv_tmp_2802.f1;
-    NovaOpt_int64_t _nv_if_2806;
+    int64_t _nv_tmp_2806;
+    nova_bool _nv_tmp_2807 = (nova_bool)__builtin_add_overflow(nova_self, rhs, &_nv_tmp_2806);
+    _NovaTuple_2_7_int64_t_9_nova_bool _nv_tmp_2808;
+    _nv_tmp_2808.f0 = _nv_tmp_2806;
+    _nv_tmp_2808.f1 = _nv_tmp_2807;
+    _NovaTuple_2_7_int64_t_9_nova_bool _nv_tmp_2805 = _nv_tmp_2808;
+    int64_t wrapped = _nv_tmp_2805.f0;
+    nova_bool overflowed = _nv_tmp_2805.f1;
+    NovaOpt_int64_t _nv_if_2809;
     if (overflowed) {
-        _nv_if_2806 = ((NovaOpt_int64_t){.tag = NOVA_TAG_Option_None});
+        _nv_if_2809 = ((NovaOpt_int64_t){.tag = NOVA_TAG_Option_None});
     } else {
-        _nv_if_2806 = ((NovaOpt_int64_t){.tag = NOVA_TAG_Option_Some, .value = (wrapped)});
+        _nv_if_2809 = ((NovaOpt_int64_t){.tag = NOVA_TAG_Option_Some, .value = (wrapped)});
     }
-    return _nv_if_2806;
+    return _nv_if_2809;
 }
 
 static int64_t Nova_int64_t_method_clamp(int64_t nova_self, int64_t lo, int64_t hi) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    int64_t _nv_if_2807;
+    int64_t _nv_if_2810;
     if ((nova_self < lo)) {
-        _nv_if_2807 = (int64_t)(lo);
+        _nv_if_2810 = (int64_t)(lo);
     } else {
-        int64_t _nv_if_2808;
+        int64_t _nv_if_2811;
         if ((nova_self > hi)) {
-            _nv_if_2808 = (int64_t)(hi);
+            _nv_if_2811 = (int64_t)(hi);
         } else {
-            _nv_if_2808 = (int64_t)(nova_self);
+            _nv_if_2811 = (int64_t)(nova_self);
         }
-        _nv_if_2807 = (int64_t)(_nv_if_2808);
+        _nv_if_2810 = (int64_t)(_nv_if_2811);
     }
-    return _nv_if_2807;
+    return _nv_if_2810;
 }
 
 static NovaOpt_int64_t Nova_int64_t_method_checked_sub(int64_t nova_self, int64_t rhs) {
     nova_preempt_check();
-    int64_t _nv_tmp_2810;
-    nova_bool _nv_tmp_2811 = (nova_bool)__builtin_sub_overflow(nova_self, rhs, &_nv_tmp_2810);
-    _NovaTuple_2_7_int64_t_9_nova_bool _nv_tmp_2812;
-    _nv_tmp_2812.f0 = _nv_tmp_2810;
-    _nv_tmp_2812.f1 = _nv_tmp_2811;
-    _NovaTuple_2_7_int64_t_9_nova_bool _nv_tmp_2809 = _nv_tmp_2812;
-    int64_t wrapped = _nv_tmp_2809.f0;
-    nova_bool overflowed = _nv_tmp_2809.f1;
-    NovaOpt_int64_t _nv_if_2813;
+    int64_t _nv_tmp_2813;
+    nova_bool _nv_tmp_2814 = (nova_bool)__builtin_sub_overflow(nova_self, rhs, &_nv_tmp_2813);
+    _NovaTuple_2_7_int64_t_9_nova_bool _nv_tmp_2815;
+    _nv_tmp_2815.f0 = _nv_tmp_2813;
+    _nv_tmp_2815.f1 = _nv_tmp_2814;
+    _NovaTuple_2_7_int64_t_9_nova_bool _nv_tmp_2812 = _nv_tmp_2815;
+    int64_t wrapped = _nv_tmp_2812.f0;
+    nova_bool overflowed = _nv_tmp_2812.f1;
+    NovaOpt_int64_t _nv_if_2816;
     if (overflowed) {
-        _nv_if_2813 = ((NovaOpt_int64_t){.tag = NOVA_TAG_Option_None});
+        _nv_if_2816 = ((NovaOpt_int64_t){.tag = NOVA_TAG_Option_None});
     } else {
-        _nv_if_2813 = ((NovaOpt_int64_t){.tag = NOVA_TAG_Option_Some, .value = (wrapped)});
+        _nv_if_2816 = ((NovaOpt_int64_t){.tag = NOVA_TAG_Option_Some, .value = (wrapped)});
     }
-    return _nv_if_2813;
+    return _nv_if_2816;
 }
 
 static NovaOpt_int64_t Nova_int64_t_method_checked_mul(int64_t nova_self, int64_t rhs) {
     nova_preempt_check();
-    int64_t _nv_tmp_2815;
-    nova_bool _nv_tmp_2816 = (nova_bool)__builtin_mul_overflow(nova_self, rhs, &_nv_tmp_2815);
-    _NovaTuple_2_7_int64_t_9_nova_bool _nv_tmp_2817;
-    _nv_tmp_2817.f0 = _nv_tmp_2815;
-    _nv_tmp_2817.f1 = _nv_tmp_2816;
-    _NovaTuple_2_7_int64_t_9_nova_bool _nv_tmp_2814 = _nv_tmp_2817;
-    int64_t wrapped = _nv_tmp_2814.f0;
-    nova_bool overflowed = _nv_tmp_2814.f1;
-    NovaOpt_int64_t _nv_if_2818;
+    int64_t _nv_tmp_2818;
+    nova_bool _nv_tmp_2819 = (nova_bool)__builtin_mul_overflow(nova_self, rhs, &_nv_tmp_2818);
+    _NovaTuple_2_7_int64_t_9_nova_bool _nv_tmp_2820;
+    _nv_tmp_2820.f0 = _nv_tmp_2818;
+    _nv_tmp_2820.f1 = _nv_tmp_2819;
+    _NovaTuple_2_7_int64_t_9_nova_bool _nv_tmp_2817 = _nv_tmp_2820;
+    int64_t wrapped = _nv_tmp_2817.f0;
+    nova_bool overflowed = _nv_tmp_2817.f1;
+    NovaOpt_int64_t _nv_if_2821;
     if (overflowed) {
-        _nv_if_2818 = ((NovaOpt_int64_t){.tag = NOVA_TAG_Option_None});
+        _nv_if_2821 = ((NovaOpt_int64_t){.tag = NOVA_TAG_Option_None});
     } else {
-        _nv_if_2818 = ((NovaOpt_int64_t){.tag = NOVA_TAG_Option_Some, .value = (wrapped)});
+        _nv_if_2821 = ((NovaOpt_int64_t){.tag = NOVA_TAG_Option_Some, .value = (wrapped)});
     }
-    return _nv_if_2818;
+    return _nv_if_2821;
 }
 
 static NovaValue_Duration Nova_int64_t_method_to_nanos(int64_t nova_self) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    NovaValue_Duration _nv_tmp_2819;
-    _nv_tmp_2819.nanos = ((int64_t)(nova_self));
-    return _nv_tmp_2819;
+    NovaValue_Duration _nv_tmp_2822;
+    _nv_tmp_2822.nanos = ((int64_t)(nova_self));
+    return _nv_tmp_2822;
 }
 
 static nova_str Nova_int64_t_method_to_str(int64_t nova_self) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    Nova_StringBuilder* _nv_interp_sb_2820 = Nova_StringBuilder_static_new(16);
-    Nova_StringBuilder_method_append(_nv_interp_sb_2820, nova_int_to_str((nova_int)(nova_self)));
-    nova_str _nv_interp_str_2821 = Nova_StringBuilder_consume_into_str(_nv_interp_sb_2820);
-    return _nv_interp_str_2821;
+    Nova_StringBuilder* _nv_interp_sb_2823 = Nova_StringBuilder_static_new(16);
+    Nova_StringBuilder_method_append(_nv_interp_sb_2823, nova_int_to_str((nova_int)(nova_self)));
+    nova_str _nv_interp_str_2824 = Nova_StringBuilder_consume_into_str(_nv_interp_sb_2823);
+    return _nv_interp_str_2824;
 }
 
 static NovaValue_Timestamp Nova_int64_t_method_to_unix_nanos(int64_t nova_self) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    NovaValue_Timestamp _nv_tmp_2822;
-    _nv_tmp_2822.nanos = ((int64_t)(nova_self));
-    return _nv_tmp_2822;
+    NovaValue_Timestamp _nv_tmp_2825;
+    _nv_tmp_2825.nanos = ((int64_t)(nova_self));
+    return _nv_tmp_2825;
 }
 
 static Nova_Vec____nova_byte* Vec____nova_byte_method_resize(Nova_Vec____nova_byte* nova_self, nova_int n, nova_byte v) {
     nova_preempt_check();
     if (!((n >= ((nova_int)0LL)))) nova_contract_violation(NOVA_CONTRACT_PRE, "resize", "n >= 0", "mutate.nv", 350, NULL);
-    nova_unit _nv_if_2823;
+    nova_unit _nv_if_2826;
     if ((n < (nova_self->len))) {
         (nova_self->len) = n;
-        _nv_if_2823 = NOVA_UNIT;
+        _nv_if_2826 = NOVA_UNIT;
     } else {
-        nova_unit _nv_if_2824;
+        nova_unit _nv_if_2827;
         if ((n > (nova_self->len))) {
             nova_int _at_len_n1 = (nova_self->len);
             nova_int start = _at_len_n1;
             (void)(Vec____nova_byte_method_reserve(nova_self, nova_int_checked_sub(n, _at_len_n1)));
             nova_byte* _at_data_n0 = (nova_self->data);
-            nova_int _nv_tmp_2825 = n;
-            nova_unit _nv_tmp_2826;
-            for (nova_int i = start; i < _nv_tmp_2825; i++) {
+            nova_int _nv_tmp_2828 = n;
+            nova_unit _nv_tmp_2829;
+            for (nova_int i = start; i < _nv_tmp_2828; i++) {
                 nova_preempt_check();
-                nova_unit _nv_tmp_2827;
+                nova_unit _nv_tmp_2830;
                 {
-                    _nv_tmp_2827 = NOVA_UNIT; (void)(((*((_at_data_n0) + (i))) = (v), NOVA_UNIT));
+                    _nv_tmp_2830 = NOVA_UNIT; (void)(((*((_at_data_n0) + (i))) = (v), NOVA_UNIT));
                 }
-                (void)(_nv_tmp_2827);
+                (void)(_nv_tmp_2830);
             }
-            _nv_tmp_2826 = NOVA_UNIT;
-            (void)(_nv_tmp_2826);
+            _nv_tmp_2829 = NOVA_UNIT;
+            (void)(_nv_tmp_2829);
             (nova_self->len) = n;
-            _nv_if_2824 = NOVA_UNIT;
+            _nv_if_2827 = NOVA_UNIT;
         }
-        _nv_if_2823 = NOVA_UNIT; (void)(_nv_if_2824);
+        _nv_if_2826 = NOVA_UNIT; (void)(_nv_if_2827);
     }
-    (void)(_nv_if_2823);
+    (void)(_nv_if_2826);
     return nova_self;
 }
 
 static Nova_Vec____nova_byte* Nova_Vec____nova_byte_static_new(nova_int cap) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
     if (!((cap >= ((nova_int)0LL)))) nova_contract_violation(NOVA_CONTRACT_PRE, "new", "cap >= 0", "core.nv", 117, NULL);
-    nova_unit _nv_if_2828;
+    nova_unit _nv_if_2831;
     if ((cap == ((nova_int)0LL))) {
-        Nova_Vec____nova_byte* _nv_tmp_2829 = (Nova_Vec____nova_byte*)nova_alloc(sizeof(Nova_Vec____nova_byte));
-        _nv_tmp_2829->data = ((nova_byte*)(((nova_int)0LL)));
-        _nv_tmp_2829->len = ((nova_int)0LL);
-        _nv_tmp_2829->cap = ((nova_int)0LL);
-        return _nv_tmp_2829;
+        Nova_Vec____nova_byte* _nv_tmp_2832 = (Nova_Vec____nova_byte*)nova_alloc(sizeof(Nova_Vec____nova_byte));
+        _nv_tmp_2832->data = ((nova_byte*)(((nova_int)0LL)));
+        _nv_tmp_2832->len = ((nova_int)0LL);
+        _nv_tmp_2832->cap = ((nova_int)0LL);
+        return _nv_tmp_2832;
     }
-    (void)(_nv_if_2828);
-    Nova_Vec____nova_byte* _nv_tmp_2830 = (Nova_Vec____nova_byte*)nova_alloc(sizeof(Nova_Vec____nova_byte));
-    _nv_tmp_2830->data = nova_fn_11collections3vec9alloc_buf____nova_byte(cap);
-    _nv_tmp_2830->len = ((nova_int)0LL);
-    _nv_tmp_2830->cap = cap;
-    return _nv_tmp_2830;
+    (void)(_nv_if_2831);
+    Nova_Vec____nova_byte* _nv_tmp_2833 = (Nova_Vec____nova_byte*)nova_alloc(sizeof(Nova_Vec____nova_byte));
+    _nv_tmp_2833->data = nova_fn_11collections3vec9alloc_buf____nova_byte(cap);
+    _nv_tmp_2833->len = ((nova_int)0LL);
+    _nv_tmp_2833->cap = cap;
+    return _nv_tmp_2833;
 }
 
 static Nova_Vec____nova_byte* Vec____nova_byte_method_append__Nova_Vec____nova_byte_p____Nova_Vec____nova_byte_p(Nova_Vec____nova_byte* nova_self, Nova_Vec____nova_byte* other) {
     nova_preempt_check();
     nova_int m = Vec____nova_byte_method_len(other);
-    nova_unit _nv_if_2831;
+    nova_unit _nv_if_2834;
     if ((m > ((nova_int)0LL))) {
         (void)(Vec____nova_byte_method_reserve(nova_self, m));
-        nova_unit _nv_tmp_2832;
+        nova_unit _nv_tmp_2835;
         {
-            _nv_tmp_2832 = NOVA_UNIT; (void)(Nova_RawMem_static_copy_n____nova_byte(((other)->data), (((nova_self->data)) + ((nova_self->len))), m));
+            _nv_tmp_2835 = NOVA_UNIT; (void)(Nova_RawMem_static_copy_n____nova_byte(((other)->data), (((nova_self->data)) + ((nova_self->len))), m));
         }
-        (void)(_nv_tmp_2832);
-        nova_int* _nv_ca_2833 = &((nova_self->len));
-        *_nv_ca_2833 = nova_int_checked_add(*_nv_ca_2833, m);
-        _nv_if_2831 = NOVA_UNIT;
+        (void)(_nv_tmp_2835);
+        nova_int* _nv_ca_2836 = &((nova_self->len));
+        *_nv_ca_2836 = nova_int_checked_add(*_nv_ca_2836, m);
+        _nv_if_2834 = NOVA_UNIT;
     }
-    (void)(_nv_if_2831);
+    (void)(_nv_if_2834);
     return nova_self;
 }
 
 static Nova_Vec____nova_byte* Vec____nova_byte_method_push__nova_byte(Nova_Vec____nova_byte* nova_self, nova_byte v) {
     nova_preempt_check();
     (void)(Vec____nova_byte_method_reserve(nova_self, ((nova_int)1LL)));
-    nova_unit _nv_tmp_2834;
+    nova_unit _nv_tmp_2837;
     {
-        _nv_tmp_2834 = NOVA_UNIT; (void)(((*(((nova_self->data)) + ((nova_self->len)))) = (v), NOVA_UNIT));
+        _nv_tmp_2837 = NOVA_UNIT; (void)(((*(((nova_self->data)) + ((nova_self->len)))) = (v), NOVA_UNIT));
     }
-    (void)(_nv_tmp_2834);
-    nova_int* _nv_ca_2835 = &((nova_self->len));
-    *_nv_ca_2835 = nova_int_checked_add(*_nv_ca_2835, ((nova_int)1LL));
+    (void)(_nv_tmp_2837);
+    nova_int* _nv_ca_2838 = &((nova_self->len));
+    *_nv_ca_2838 = nova_int_checked_add(*_nv_ca_2838, ((nova_int)1LL));
     return nova_self;
 }
 
@@ -22426,146 +22433,146 @@ static Nova_Vec____nova_byte* Vec____nova_byte_method_index__NovaValue_Range(Nov
     nova_preempt_check();
     if (!(((((r.start) >= ((nova_int)0LL)) && ((r.end) >= (r.start))) && ((r.end) <= (nova_self->len))))) nova_contract_violation(NOVA_CONTRACT_PRE, "index", "r.start >= 0 && r.end >= r.start && r.end <= @len", "slice.nv", 40, NULL);
     nova_int n = nova_int_checked_sub((r.end), (r.start));
-    Nova_Vec____nova_byte* _nv_tmp_2836 = (Nova_Vec____nova_byte*)nova_alloc(sizeof(Nova_Vec____nova_byte));
-    nova_byte* _nv_tmp_2837;
+    Nova_Vec____nova_byte* _nv_tmp_2839 = (Nova_Vec____nova_byte*)nova_alloc(sizeof(Nova_Vec____nova_byte));
+    nova_byte* _nv_tmp_2840;
     {
-        _nv_tmp_2837 = (nova_byte*)((((nova_self->data)) + ((r.start))));
+        _nv_tmp_2840 = (nova_byte*)((((nova_self->data)) + ((r.start))));
     }
-    _nv_tmp_2836->data = _nv_tmp_2837;
-    _nv_tmp_2836->len = n;
-    _nv_tmp_2836->cap = n;
-    return _nv_tmp_2836;
+    _nv_tmp_2839->data = _nv_tmp_2840;
+    _nv_tmp_2839->len = n;
+    _nv_tmp_2839->cap = n;
+    return _nv_tmp_2839;
 }
 
 static Nova_Vec____nova_byte* Vec____nova_byte_method_index__NovaValue_Range__sret(Nova_Vec____nova_byte* nova_self, NovaValue_Range r, Nova_Vec____nova_byte* _out) {
     nova_preempt_check();
     if (!(((((r.start) >= ((nova_int)0LL)) && ((r.end) >= (r.start))) && ((r.end) <= (nova_self->len))))) nova_contract_violation(NOVA_CONTRACT_PRE, "index", "r.start >= 0 && r.end >= r.start && r.end <= @len", "slice.nv", 40, NULL);
     nova_int n = nova_int_checked_sub((r.end), (r.start));
-    Nova_Vec____nova_byte* _nv_tmp_2838 = _out;
-    nova_byte* _nv_tmp_2839;
+    Nova_Vec____nova_byte* _nv_tmp_2841 = _out;
+    nova_byte* _nv_tmp_2842;
     {
-        _nv_tmp_2839 = (nova_byte*)((((nova_self->data)) + ((r.start))));
+        _nv_tmp_2842 = (nova_byte*)((((nova_self->data)) + ((r.start))));
     }
-    _nv_tmp_2838->data = _nv_tmp_2839;
-    _nv_tmp_2838->len = n;
-    _nv_tmp_2838->cap = n;
-    return _nv_tmp_2838;
+    _nv_tmp_2841->data = _nv_tmp_2842;
+    _nv_tmp_2841->len = n;
+    _nv_tmp_2841->cap = n;
+    return _nv_tmp_2841;
 }
 
 static Nova_Vec____Nova_DirEntry_p* Nova_Vec____Nova_DirEntry_p_static_new(nova_int cap) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
     if (!((cap >= ((nova_int)0LL)))) nova_contract_violation(NOVA_CONTRACT_PRE, "new", "cap >= 0", "core.nv", 117, NULL);
-    nova_unit _nv_if_2840;
+    nova_unit _nv_if_2843;
     if ((cap == ((nova_int)0LL))) {
-        Nova_Vec____Nova_DirEntry_p* _nv_tmp_2841 = (Nova_Vec____Nova_DirEntry_p*)nova_alloc(sizeof(Nova_Vec____Nova_DirEntry_p));
-        _nv_tmp_2841->data = ((Nova_DirEntry**)(((nova_int)0LL)));
-        _nv_tmp_2841->len = ((nova_int)0LL);
-        _nv_tmp_2841->cap = ((nova_int)0LL);
-        return _nv_tmp_2841;
+        Nova_Vec____Nova_DirEntry_p* _nv_tmp_2844 = (Nova_Vec____Nova_DirEntry_p*)nova_alloc(sizeof(Nova_Vec____Nova_DirEntry_p));
+        _nv_tmp_2844->data = ((Nova_DirEntry**)(((nova_int)0LL)));
+        _nv_tmp_2844->len = ((nova_int)0LL);
+        _nv_tmp_2844->cap = ((nova_int)0LL);
+        return _nv_tmp_2844;
     }
-    (void)(_nv_if_2840);
-    Nova_Vec____Nova_DirEntry_p* _nv_tmp_2842 = (Nova_Vec____Nova_DirEntry_p*)nova_alloc(sizeof(Nova_Vec____Nova_DirEntry_p));
-    _nv_tmp_2842->data = nova_fn_11collections3vec9alloc_buf____Nova_DirEntry_p(cap);
-    _nv_tmp_2842->len = ((nova_int)0LL);
-    _nv_tmp_2842->cap = cap;
-    return _nv_tmp_2842;
+    (void)(_nv_if_2843);
+    Nova_Vec____Nova_DirEntry_p* _nv_tmp_2845 = (Nova_Vec____Nova_DirEntry_p*)nova_alloc(sizeof(Nova_Vec____Nova_DirEntry_p));
+    _nv_tmp_2845->data = nova_fn_11collections3vec9alloc_buf____Nova_DirEntry_p(cap);
+    _nv_tmp_2845->len = ((nova_int)0LL);
+    _nv_tmp_2845->cap = cap;
+    return _nv_tmp_2845;
 }
 
 static Nova_Vec____Nova_DirEntry_p* Vec____Nova_DirEntry_p_method_push(Nova_Vec____Nova_DirEntry_p* nova_self, Nova_DirEntry* v) {
     nova_preempt_check();
     (void)(Vec____Nova_DirEntry_p_method_reserve(nova_self, ((nova_int)1LL)));
-    nova_unit _nv_tmp_2843;
+    nova_unit _nv_tmp_2846;
     {
-        _nv_tmp_2843 = NOVA_UNIT; (void)(((*(((nova_self->data)) + ((nova_self->len)))) = (v), NOVA_UNIT));
+        _nv_tmp_2846 = NOVA_UNIT; (void)(((*(((nova_self->data)) + ((nova_self->len)))) = (v), NOVA_UNIT));
     }
-    (void)(_nv_tmp_2843);
-    nova_int* _nv_ca_2844 = &((nova_self->len));
-    *_nv_ca_2844 = nova_int_checked_add(*_nv_ca_2844, ((nova_int)1LL));
+    (void)(_nv_tmp_2846);
+    nova_int* _nv_ca_2847 = &((nova_self->len));
+    *_nv_ca_2847 = nova_int_checked_add(*_nv_ca_2847, ((nova_int)1LL));
     return nova_self;
 }
 
 static Nova_Vec____Nova_DirEntry_p* Vec____Nova_DirEntry_p_method_push__Nova_DirEntry_p(Nova_Vec____Nova_DirEntry_p* nova_self, Nova_DirEntry* v) {
     nova_preempt_check();
     (void)(Vec____Nova_DirEntry_p_method_reserve(nova_self, ((nova_int)1LL)));
-    nova_unit _nv_tmp_2845;
+    nova_unit _nv_tmp_2848;
     {
-        _nv_tmp_2845 = NOVA_UNIT; (void)(((*(((nova_self->data)) + ((nova_self->len)))) = (v), NOVA_UNIT));
+        _nv_tmp_2848 = NOVA_UNIT; (void)(((*(((nova_self->data)) + ((nova_self->len)))) = (v), NOVA_UNIT));
     }
-    (void)(_nv_tmp_2845);
-    nova_int* _nv_ca_2846 = &((nova_self->len));
-    *_nv_ca_2846 = nova_int_checked_add(*_nv_ca_2846, ((nova_int)1LL));
+    (void)(_nv_tmp_2848);
+    nova_int* _nv_ca_2849 = &((nova_self->len));
+    *_nv_ca_2849 = nova_int_checked_add(*_nv_ca_2849, ((nova_int)1LL));
     return nova_self;
 }
 
 static Nova_Vec____nova_byte* Vec____nova_byte_method_push(Nova_Vec____nova_byte* nova_self, nova_byte v) {
     nova_preempt_check();
     (void)(Vec____nova_byte_method_reserve(nova_self, ((nova_int)1LL)));
-    nova_unit _nv_tmp_2847;
+    nova_unit _nv_tmp_2850;
     {
-        _nv_tmp_2847 = NOVA_UNIT; (void)(((*(((nova_self->data)) + ((nova_self->len)))) = (v), NOVA_UNIT));
+        _nv_tmp_2850 = NOVA_UNIT; (void)(((*(((nova_self->data)) + ((nova_self->len)))) = (v), NOVA_UNIT));
     }
-    (void)(_nv_tmp_2847);
-    nova_int* _nv_ca_2848 = &((nova_self->len));
-    *_nv_ca_2848 = nova_int_checked_add(*_nv_ca_2848, ((nova_int)1LL));
+    (void)(_nv_tmp_2850);
+    nova_int* _nv_ca_2851 = &((nova_self->len));
+    *_nv_ca_2851 = nova_int_checked_add(*_nv_ca_2851, ((nova_int)1LL));
     return nova_self;
 }
 
 static Nova_Vec____Nova_Vec____nova_byte_p* Nova_Vec____Nova_Vec____nova_byte_p_static_new(nova_int cap) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
     if (!((cap >= ((nova_int)0LL)))) nova_contract_violation(NOVA_CONTRACT_PRE, "new", "cap >= 0", "core.nv", 117, NULL);
-    nova_unit _nv_if_2849;
+    nova_unit _nv_if_2852;
     if ((cap == ((nova_int)0LL))) {
-        Nova_Vec____Nova_Vec____nova_byte_p* _nv_tmp_2850 = (Nova_Vec____Nova_Vec____nova_byte_p*)nova_alloc(sizeof(Nova_Vec____Nova_Vec____nova_byte_p));
-        _nv_tmp_2850->data = ((Nova_Vec____nova_byte**)(((nova_int)0LL)));
-        _nv_tmp_2850->len = ((nova_int)0LL);
-        _nv_tmp_2850->cap = ((nova_int)0LL);
-        return _nv_tmp_2850;
+        Nova_Vec____Nova_Vec____nova_byte_p* _nv_tmp_2853 = (Nova_Vec____Nova_Vec____nova_byte_p*)nova_alloc(sizeof(Nova_Vec____Nova_Vec____nova_byte_p));
+        _nv_tmp_2853->data = ((Nova_Vec____nova_byte**)(((nova_int)0LL)));
+        _nv_tmp_2853->len = ((nova_int)0LL);
+        _nv_tmp_2853->cap = ((nova_int)0LL);
+        return _nv_tmp_2853;
     }
-    (void)(_nv_if_2849);
-    Nova_Vec____Nova_Vec____nova_byte_p* _nv_tmp_2851 = (Nova_Vec____Nova_Vec____nova_byte_p*)nova_alloc(sizeof(Nova_Vec____Nova_Vec____nova_byte_p));
-    _nv_tmp_2851->data = nova_fn_11collections3vec9alloc_buf____Nova_Vec____nova_byte_p(cap);
-    _nv_tmp_2851->len = ((nova_int)0LL);
-    _nv_tmp_2851->cap = cap;
-    return _nv_tmp_2851;
+    (void)(_nv_if_2852);
+    Nova_Vec____Nova_Vec____nova_byte_p* _nv_tmp_2854 = (Nova_Vec____Nova_Vec____nova_byte_p*)nova_alloc(sizeof(Nova_Vec____Nova_Vec____nova_byte_p));
+    _nv_tmp_2854->data = nova_fn_11collections3vec9alloc_buf____Nova_Vec____nova_byte_p(cap);
+    _nv_tmp_2854->len = ((nova_int)0LL);
+    _nv_tmp_2854->cap = cap;
+    return _nv_tmp_2854;
 }
 
 static Nova_Vec____Nova_Vec____nova_byte_p* Vec____Nova_Vec____nova_byte_p_method_push(Nova_Vec____Nova_Vec____nova_byte_p* nova_self, Nova_Vec____nova_byte* v) {
     nova_preempt_check();
     (void)(Vec____Nova_Vec____nova_byte_p_method_reserve(nova_self, ((nova_int)1LL)));
-    nova_unit _nv_tmp_2852;
+    nova_unit _nv_tmp_2855;
     {
-        _nv_tmp_2852 = NOVA_UNIT; (void)(((*(((nova_self->data)) + ((nova_self->len)))) = (v), NOVA_UNIT));
+        _nv_tmp_2855 = NOVA_UNIT; (void)(((*(((nova_self->data)) + ((nova_self->len)))) = (v), NOVA_UNIT));
     }
-    (void)(_nv_tmp_2852);
-    nova_int* _nv_ca_2853 = &((nova_self->len));
-    *_nv_ca_2853 = nova_int_checked_add(*_nv_ca_2853, ((nova_int)1LL));
+    (void)(_nv_tmp_2855);
+    nova_int* _nv_ca_2856 = &((nova_self->len));
+    *_nv_ca_2856 = nova_int_checked_add(*_nv_ca_2856, ((nova_int)1LL));
     return nova_self;
 }
 
 static NovaValue_VecIter____Nova_Vec____nova_byte_p Vec____Nova_Vec____nova_byte_p_method_iter(Nova_Vec____Nova_Vec____nova_byte_p* nova_self) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    NovaValue_VecIter____Nova_Vec____nova_byte_p _nv_tmp_2854;
-    _nv_tmp_2854.data = (nova_self->data);
-    _nv_tmp_2854.idx = ((nova_int)0LL);
-    _nv_tmp_2854.len = (nova_self->len);
-    return _nv_tmp_2854;
+    NovaValue_VecIter____Nova_Vec____nova_byte_p _nv_tmp_2857;
+    _nv_tmp_2857.data = (nova_self->data);
+    _nv_tmp_2857.idx = ((nova_int)0LL);
+    _nv_tmp_2857.len = (nova_self->len);
+    return _nv_tmp_2857;
 }
 
 static NovaOpt_Nova_Vec____nova_byte_p Nova_VecIter____Nova_Vec____nova_byte_p_method_next(NovaValue_VecIter____Nova_Vec____nova_byte_p* nova_self) {
     nova_preempt_check();
     nova_int _at_idx = ((*nova_self).idx);
-    nova_unit _nv_if_2855;
+    nova_unit _nv_if_2858;
     if ((_at_idx >= ((*nova_self).len))) {
         return ((NovaOpt_Nova_Vec____nova_byte_p){.value = NULL});
     }
-    (void)(_nv_if_2855);
-    Nova_Vec____nova_byte* _nv_tmp_2856;
+    (void)(_nv_if_2858);
+    Nova_Vec____nova_byte* _nv_tmp_2859;
     {
-        _nv_tmp_2856 = (*((((*nova_self).data)) + (_at_idx)));
+        _nv_tmp_2859 = (*((((*nova_self).data)) + (_at_idx)));
     }
-    Nova_Vec____nova_byte* v = _nv_tmp_2856;
-    nova_int* _nv_ca_2857 = &(((*nova_self).idx));
-    *_nv_ca_2857 = nova_int_checked_add(*_nv_ca_2857, ((nova_int)1LL));
+    Nova_Vec____nova_byte* v = _nv_tmp_2859;
+    nova_int* _nv_ca_2860 = &(((*nova_self).idx));
+    *_nv_ca_2860 = nova_int_checked_add(*_nv_ca_2860, ((nova_int)1LL));
     return ((NovaOpt_Nova_Vec____nova_byte_p){.value = (v)});
 }
 
@@ -22576,148 +22583,148 @@ static nova_int Vec____Nova_Vec____nova_byte_p_method_len(Nova_Vec____Nova_Vec__
 
 static NovaOpt_Nova_Vec____nova_byte_p Vec____Nova_Vec____nova_byte_p_method_pop(Nova_Vec____Nova_Vec____nova_byte_p* nova_self) {
     nova_preempt_check();
-    nova_unit _nv_if_2858;
+    nova_unit _nv_if_2861;
     if (((nova_self->len) == ((nova_int)0LL))) {
         return ((NovaOpt_Nova_Vec____nova_byte_p){.value = NULL});
     }
-    (void)(_nv_if_2858);
-    nova_int* _nv_ca_2859 = &((nova_self->len));
-    *_nv_ca_2859 = nova_int_checked_sub(*_nv_ca_2859, ((nova_int)1LL));
-    Nova_Vec____nova_byte* _nv_tmp_2860;
+    (void)(_nv_if_2861);
+    nova_int* _nv_ca_2862 = &((nova_self->len));
+    *_nv_ca_2862 = nova_int_checked_sub(*_nv_ca_2862, ((nova_int)1LL));
+    Nova_Vec____nova_byte* _nv_tmp_2863;
     {
-        _nv_tmp_2860 = (*(((nova_self->data)) + ((nova_self->len))));
+        _nv_tmp_2863 = (*(((nova_self->data)) + ((nova_self->len))));
     }
-    return ((NovaOpt_Nova_Vec____nova_byte_p){.value = (_nv_tmp_2860)});
+    return ((NovaOpt_Nova_Vec____nova_byte_p){.value = (_nv_tmp_2863)});
 }
 
 static Nova_Vec____nova_str* Nova_Vec____nova_str_static_new(nova_int cap) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
     if (!((cap >= ((nova_int)0LL)))) nova_contract_violation(NOVA_CONTRACT_PRE, "new", "cap >= 0", "core.nv", 117, NULL);
-    nova_unit _nv_if_2861;
+    nova_unit _nv_if_2864;
     if ((cap == ((nova_int)0LL))) {
-        Nova_Vec____nova_str* _nv_tmp_2862 = (Nova_Vec____nova_str*)nova_alloc(sizeof(Nova_Vec____nova_str));
-        _nv_tmp_2862->data = ((nova_str*)(((nova_int)0LL)));
-        _nv_tmp_2862->len = ((nova_int)0LL);
-        _nv_tmp_2862->cap = ((nova_int)0LL);
-        return _nv_tmp_2862;
+        Nova_Vec____nova_str* _nv_tmp_2865 = (Nova_Vec____nova_str*)nova_alloc(sizeof(Nova_Vec____nova_str));
+        _nv_tmp_2865->data = ((nova_str*)(((nova_int)0LL)));
+        _nv_tmp_2865->len = ((nova_int)0LL);
+        _nv_tmp_2865->cap = ((nova_int)0LL);
+        return _nv_tmp_2865;
     }
-    (void)(_nv_if_2861);
-    Nova_Vec____nova_str* _nv_tmp_2863 = (Nova_Vec____nova_str*)nova_alloc(sizeof(Nova_Vec____nova_str));
-    _nv_tmp_2863->data = nova_fn_11collections3vec9alloc_buf____nova_str(cap);
-    _nv_tmp_2863->len = ((nova_int)0LL);
-    _nv_tmp_2863->cap = cap;
-    return _nv_tmp_2863;
+    (void)(_nv_if_2864);
+    Nova_Vec____nova_str* _nv_tmp_2866 = (Nova_Vec____nova_str*)nova_alloc(sizeof(Nova_Vec____nova_str));
+    _nv_tmp_2866->data = nova_fn_11collections3vec9alloc_buf____nova_str(cap);
+    _nv_tmp_2866->len = ((nova_int)0LL);
+    _nv_tmp_2866->cap = cap;
+    return _nv_tmp_2866;
 }
 
 static Nova_Vec____nova_str* Vec____nova_str_method_push(Nova_Vec____nova_str* nova_self, nova_str v) {
     nova_preempt_check();
     (void)(Vec____nova_str_method_reserve(nova_self, ((nova_int)1LL)));
-    nova_unit _nv_tmp_2864;
+    nova_unit _nv_tmp_2867;
     {
-        _nv_tmp_2864 = NOVA_UNIT; (void)(((*(((nova_self->data)) + ((nova_self->len)))) = (v), NOVA_UNIT));
+        _nv_tmp_2867 = NOVA_UNIT; (void)(((*(((nova_self->data)) + ((nova_self->len)))) = (v), NOVA_UNIT));
     }
-    (void)(_nv_tmp_2864);
-    nova_int* _nv_ca_2865 = &((nova_self->len));
-    *_nv_ca_2865 = nova_int_checked_add(*_nv_ca_2865, ((nova_int)1LL));
+    (void)(_nv_tmp_2867);
+    nova_int* _nv_ca_2868 = &((nova_self->len));
+    *_nv_ca_2868 = nova_int_checked_add(*_nv_ca_2868, ((nova_int)1LL));
     return nova_self;
 }
 
 static Nova_Vec____nova_str* Vec____nova_str_method_push__nova_str(Nova_Vec____nova_str* nova_self, nova_str v) {
     nova_preempt_check();
     (void)(Vec____nova_str_method_reserve(nova_self, ((nova_int)1LL)));
-    nova_unit _nv_tmp_2866;
+    nova_unit _nv_tmp_2869;
     {
-        _nv_tmp_2866 = NOVA_UNIT; (void)(((*(((nova_self->data)) + ((nova_self->len)))) = (v), NOVA_UNIT));
+        _nv_tmp_2869 = NOVA_UNIT; (void)(((*(((nova_self->data)) + ((nova_self->len)))) = (v), NOVA_UNIT));
     }
-    (void)(_nv_tmp_2866);
-    nova_int* _nv_ca_2867 = &((nova_self->len));
-    *_nv_ca_2867 = nova_int_checked_add(*_nv_ca_2867, ((nova_int)1LL));
+    (void)(_nv_tmp_2869);
+    nova_int* _nv_ca_2870 = &((nova_self->len));
+    *_nv_ca_2870 = nova_int_checked_add(*_nv_ca_2870, ((nova_int)1LL));
     return nova_self;
 }
 
 static NovaValue_VecIter____nova_str Vec____nova_str_method_iter(Nova_Vec____nova_str* nova_self) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    NovaValue_VecIter____nova_str _nv_tmp_2868;
-    _nv_tmp_2868.data = (nova_self->data);
-    _nv_tmp_2868.idx = ((nova_int)0LL);
-    _nv_tmp_2868.len = (nova_self->len);
-    return _nv_tmp_2868;
+    NovaValue_VecIter____nova_str _nv_tmp_2871;
+    _nv_tmp_2871.data = (nova_self->data);
+    _nv_tmp_2871.idx = ((nova_int)0LL);
+    _nv_tmp_2871.len = (nova_self->len);
+    return _nv_tmp_2871;
 }
 
 static NovaOpt_nova_str Nova_VecIter____nova_str_method_next(NovaValue_VecIter____nova_str* nova_self) {
     nova_preempt_check();
     nova_int _at_idx = ((*nova_self).idx);
-    nova_unit _nv_if_2869;
+    nova_unit _nv_if_2872;
     if ((_at_idx >= ((*nova_self).len))) {
         return ((NovaOpt_nova_str){.tag = NOVA_TAG_Option_None});
     }
-    (void)(_nv_if_2869);
-    nova_str _nv_tmp_2870;
+    (void)(_nv_if_2872);
+    nova_str _nv_tmp_2873;
     {
-        _nv_tmp_2870 = (*((((*nova_self).data)) + (_at_idx)));
+        _nv_tmp_2873 = (*((((*nova_self).data)) + (_at_idx)));
     }
-    nova_str v = _nv_tmp_2870;
-    nova_int* _nv_ca_2871 = &(((*nova_self).idx));
-    *_nv_ca_2871 = nova_int_checked_add(*_nv_ca_2871, ((nova_int)1LL));
+    nova_str v = _nv_tmp_2873;
+    nova_int* _nv_ca_2874 = &(((*nova_self).idx));
+    *_nv_ca_2874 = nova_int_checked_add(*_nv_ca_2874, ((nova_int)1LL));
     return ((NovaOpt_nova_str){.tag = NOVA_TAG_Option_Some, .value = (v)});
 }
 
 static Nova_Vec____NovaValue_EnvVar* Nova_Vec____NovaValue_EnvVar_static_new(nova_int cap) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
     if (!((cap >= ((nova_int)0LL)))) nova_contract_violation(NOVA_CONTRACT_PRE, "new", "cap >= 0", "core.nv", 117, NULL);
-    nova_unit _nv_if_2872;
+    nova_unit _nv_if_2875;
     if ((cap == ((nova_int)0LL))) {
-        Nova_Vec____NovaValue_EnvVar* _nv_tmp_2873 = (Nova_Vec____NovaValue_EnvVar*)nova_alloc(sizeof(Nova_Vec____NovaValue_EnvVar));
-        _nv_tmp_2873->data = ((NovaValue_EnvVar*)(((nova_int)0LL)));
-        _nv_tmp_2873->len = ((nova_int)0LL);
-        _nv_tmp_2873->cap = ((nova_int)0LL);
-        return _nv_tmp_2873;
+        Nova_Vec____NovaValue_EnvVar* _nv_tmp_2876 = (Nova_Vec____NovaValue_EnvVar*)nova_alloc(sizeof(Nova_Vec____NovaValue_EnvVar));
+        _nv_tmp_2876->data = ((NovaValue_EnvVar*)(((nova_int)0LL)));
+        _nv_tmp_2876->len = ((nova_int)0LL);
+        _nv_tmp_2876->cap = ((nova_int)0LL);
+        return _nv_tmp_2876;
     }
-    (void)(_nv_if_2872);
-    Nova_Vec____NovaValue_EnvVar* _nv_tmp_2874 = (Nova_Vec____NovaValue_EnvVar*)nova_alloc(sizeof(Nova_Vec____NovaValue_EnvVar));
-    _nv_tmp_2874->data = nova_fn_11collections3vec9alloc_buf____NovaValue_EnvVar(cap);
-    _nv_tmp_2874->len = ((nova_int)0LL);
-    _nv_tmp_2874->cap = cap;
-    return _nv_tmp_2874;
+    (void)(_nv_if_2875);
+    Nova_Vec____NovaValue_EnvVar* _nv_tmp_2877 = (Nova_Vec____NovaValue_EnvVar*)nova_alloc(sizeof(Nova_Vec____NovaValue_EnvVar));
+    _nv_tmp_2877->data = nova_fn_11collections3vec9alloc_buf____NovaValue_EnvVar(cap);
+    _nv_tmp_2877->len = ((nova_int)0LL);
+    _nv_tmp_2877->cap = cap;
+    return _nv_tmp_2877;
 }
 
 static Nova_Vec____NovaValue_EnvVar* Vec____NovaValue_EnvVar_method_push(Nova_Vec____NovaValue_EnvVar* nova_self, NovaValue_EnvVar v) {
     nova_preempt_check();
     (void)(Vec____NovaValue_EnvVar_method_reserve(nova_self, ((nova_int)1LL)));
-    nova_unit _nv_tmp_2875;
+    nova_unit _nv_tmp_2878;
     {
-        _nv_tmp_2875 = NOVA_UNIT; (void)(((*(((nova_self->data)) + ((nova_self->len)))) = (v), NOVA_UNIT));
+        _nv_tmp_2878 = NOVA_UNIT; (void)(((*(((nova_self->data)) + ((nova_self->len)))) = (v), NOVA_UNIT));
     }
-    (void)(_nv_tmp_2875);
-    nova_int* _nv_ca_2876 = &((nova_self->len));
-    *_nv_ca_2876 = nova_int_checked_add(*_nv_ca_2876, ((nova_int)1LL));
+    (void)(_nv_tmp_2878);
+    nova_int* _nv_ca_2879 = &((nova_self->len));
+    *_nv_ca_2879 = nova_int_checked_add(*_nv_ca_2879, ((nova_int)1LL));
     return nova_self;
 }
 
 static NovaValue_VecIter____NovaValue_EnvVar Vec____NovaValue_EnvVar_method_iter(Nova_Vec____NovaValue_EnvVar* nova_self) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    NovaValue_VecIter____NovaValue_EnvVar _nv_tmp_2877;
-    _nv_tmp_2877.data = (nova_self->data);
-    _nv_tmp_2877.idx = ((nova_int)0LL);
-    _nv_tmp_2877.len = (nova_self->len);
-    return _nv_tmp_2877;
+    NovaValue_VecIter____NovaValue_EnvVar _nv_tmp_2880;
+    _nv_tmp_2880.data = (nova_self->data);
+    _nv_tmp_2880.idx = ((nova_int)0LL);
+    _nv_tmp_2880.len = (nova_self->len);
+    return _nv_tmp_2880;
 }
 
 static NovaOpt_NovaValue_EnvVar Nova_VecIter____NovaValue_EnvVar_method_next(NovaValue_VecIter____NovaValue_EnvVar* nova_self) {
     nova_preempt_check();
     nova_int _at_idx = ((*nova_self).idx);
-    nova_unit _nv_if_2878;
+    nova_unit _nv_if_2881;
     if ((_at_idx >= ((*nova_self).len))) {
         return ((NovaOpt_NovaValue_EnvVar){.tag = NOVA_TAG_Option_None});
     }
-    (void)(_nv_if_2878);
-    NovaValue_EnvVar _nv_tmp_2879;
+    (void)(_nv_if_2881);
+    NovaValue_EnvVar _nv_tmp_2882;
     {
-        _nv_tmp_2879 = (*((((*nova_self).data)) + (_at_idx)));
+        _nv_tmp_2882 = (*((((*nova_self).data)) + (_at_idx)));
     }
-    NovaValue_EnvVar v = _nv_tmp_2879;
-    nova_int* _nv_ca_2880 = &(((*nova_self).idx));
-    *_nv_ca_2880 = nova_int_checked_add(*_nv_ca_2880, ((nova_int)1LL));
+    NovaValue_EnvVar v = _nv_tmp_2882;
+    nova_int* _nv_ca_2883 = &(((*nova_self).idx));
+    *_nv_ca_2883 = nova_int_checked_add(*_nv_ca_2883, ((nova_int)1LL));
     return ((NovaOpt_NovaValue_EnvVar){.tag = NOVA_TAG_Option_Some, .value = (v)});
 }
 
@@ -22729,134 +22736,134 @@ static nova_int Vec____NovaValue_EnvVar_method_len(Nova_Vec____NovaValue_EnvVar*
 static Nova_Vec____nova_str* Vec____nova_str_method_append__Nova_Vec____nova_str_p____Nova_Vec____nova_str_p(Nova_Vec____nova_str* nova_self, Nova_Vec____nova_str* other) {
     nova_preempt_check();
     nova_int m = Vec____nova_str_method_len(other);
-    nova_unit _nv_if_2881;
+    nova_unit _nv_if_2884;
     if ((m > ((nova_int)0LL))) {
         (void)(Vec____nova_str_method_reserve(nova_self, m));
-        nova_unit _nv_tmp_2882;
+        nova_unit _nv_tmp_2885;
         {
-            _nv_tmp_2882 = NOVA_UNIT; (void)(Nova_RawMem_static_copy_n____nova_str(((other)->data), (((nova_self->data)) + ((nova_self->len))), m));
+            _nv_tmp_2885 = NOVA_UNIT; (void)(Nova_RawMem_static_copy_n____nova_str(((other)->data), (((nova_self->data)) + ((nova_self->len))), m));
         }
-        (void)(_nv_tmp_2882);
-        nova_int* _nv_ca_2883 = &((nova_self->len));
-        *_nv_ca_2883 = nova_int_checked_add(*_nv_ca_2883, m);
-        _nv_if_2881 = NOVA_UNIT;
+        (void)(_nv_tmp_2885);
+        nova_int* _nv_ca_2886 = &((nova_self->len));
+        *_nv_ca_2886 = nova_int_checked_add(*_nv_ca_2886, m);
+        _nv_if_2884 = NOVA_UNIT;
     }
-    (void)(_nv_if_2881);
+    (void)(_nv_if_2884);
     return nova_self;
 }
 
 static Nova_Vec____NovaValue_EnvVar* Vec____NovaValue_EnvVar_method_push__NovaValue_EnvVar(Nova_Vec____NovaValue_EnvVar* nova_self, NovaValue_EnvVar v) {
     nova_preempt_check();
     (void)(Vec____NovaValue_EnvVar_method_reserve(nova_self, ((nova_int)1LL)));
-    nova_unit _nv_tmp_2884;
+    nova_unit _nv_tmp_2887;
     {
-        _nv_tmp_2884 = NOVA_UNIT; (void)(((*(((nova_self->data)) + ((nova_self->len)))) = (v), NOVA_UNIT));
+        _nv_tmp_2887 = NOVA_UNIT; (void)(((*(((nova_self->data)) + ((nova_self->len)))) = (v), NOVA_UNIT));
     }
-    (void)(_nv_tmp_2884);
-    nova_int* _nv_ca_2885 = &((nova_self->len));
-    *_nv_ca_2885 = nova_int_checked_add(*_nv_ca_2885, ((nova_int)1LL));
+    (void)(_nv_tmp_2887);
+    nova_int* _nv_ca_2888 = &((nova_self->len));
+    *_nv_ca_2888 = nova_int_checked_add(*_nv_ca_2888, ((nova_int)1LL));
     return nova_self;
 }
 
 static NovaRes_Nova_Vec____nova_byte_p_NovaValue_IoError* nova_fn_3std2io11read_to_end____NovaValue_ChildStderr(NovaValue_ChildStderr r) {
     nova_preempt_check();
-    Nova_Vec____nova_byte* _nv_tmp_2886;
+    Nova_Vec____nova_byte* _nv_tmp_2889;
     {
         nova_int cap = ((nova_int)0LL);
-        _nv_tmp_2886 = Nova_Vec____nova_byte_static_new(cap);
+        _nv_tmp_2889 = Nova_Vec____nova_byte_static_new(cap);
     }
-    Nova_Vec____nova_byte* out = _nv_tmp_2886;
-    Nova_Vec____nova_byte* _nv_tmp_2887;
+    Nova_Vec____nova_byte* out = _nv_tmp_2889;
+    Nova_Vec____nova_byte* _nv_tmp_2890;
     {
         nova_int cap = ((nova_int)0LL);
-        _nv_tmp_2887 = Nova_Vec____nova_byte_static_new(cap);
+        _nv_tmp_2890 = Nova_Vec____nova_byte_static_new(cap);
     }
-    Nova_Vec____nova_byte* chunk = _nv_tmp_2887;
+    Nova_Vec____nova_byte* chunk = _nv_tmp_2890;
     (void)(Vec____nova_byte_method_resize(chunk, Nova_const_std_io_DEFAULT_CHUNK, ((nova_byte)(((nova_int)0LL)))));
-    nova_unit _nv_loop_2888;
+    nova_unit _nv_loop_2891;
     for (;;) {
         nova_preempt_check();
-        NovaRes_nova_int_NovaValue_IoError* _nv_scr_2889 = Nova_ChildStderr_method_read(&(r), chunk);
-        Nova_Vec____nova_byte* _nv_match_2890;
-        int _nv_matched_2891 = 0;
-        if (!_nv_matched_2891 && (((_nv_scr_2889->tag == NOVA_TAG_Result_Ok) && (_nv_scr_2889->payload.Ok._0 == 0LL)))) {
+        NovaRes_nova_int_NovaValue_IoError* _nv_scr_2892 = Nova_ChildStderr_method_read(&(r), chunk);
+        Nova_Vec____nova_byte* _nv_match_2893;
+        int _nv_matched_2894 = 0;
+        if (!_nv_matched_2894 && (((_nv_scr_2892->tag == NOVA_TAG_Result_Ok) && (_nv_scr_2892->payload.Ok._0 == 0LL)))) {
             return nova_make_NovaRes_Nova_Vec____nova_byte_p_NovaValue_IoError_Ok(out);
-            _nv_matched_2891 = 1;
+            _nv_matched_2894 = 1;
         }
-        if (!_nv_matched_2891 && ((_nv_scr_2889->tag == NOVA_TAG_Result_Ok))) {
-            nova_int n = _nv_scr_2889->payload.Ok._0;
-            Nova_Vec____nova_byte* _nv_tmp_2892 = chunk;
-            NovaValue_Range _nv_tmp_2893;
-            _nv_tmp_2893.start = ((nova_int)0LL);
-            _nv_tmp_2893.end = n;
-            _nv_match_2890 = Vec____nova_byte_method_append__Nova_Vec____nova_byte_p____Nova_Vec____nova_byte_p(out, Vec____nova_byte_method_index__NovaValue_Range(_nv_tmp_2892, _nv_tmp_2893));
-            _nv_matched_2891 = 1;
+        if (!_nv_matched_2894 && ((_nv_scr_2892->tag == NOVA_TAG_Result_Ok))) {
+            nova_int n = _nv_scr_2892->payload.Ok._0;
+            Nova_Vec____nova_byte* _nv_tmp_2895 = chunk;
+            NovaValue_Range _nv_tmp_2896;
+            _nv_tmp_2896.start = ((nova_int)0LL);
+            _nv_tmp_2896.end = n;
+            _nv_match_2893 = Vec____nova_byte_method_append__Nova_Vec____nova_byte_p____Nova_Vec____nova_byte_p(out, Vec____nova_byte_method_index__NovaValue_Range(_nv_tmp_2895, _nv_tmp_2896));
+            _nv_matched_2894 = 1;
         }
-        if (!_nv_matched_2891 && ((_nv_scr_2889->tag == NOVA_TAG_Result_Err))) {
-            NovaValue_IoError e = _nv_scr_2889->payload.Err._0;
-            nova_unit _nv_if_2894;
+        if (!_nv_matched_2894 && ((_nv_scr_2892->tag == NOVA_TAG_Result_Err))) {
+            NovaValue_IoError e = _nv_scr_2892->payload.Err._0;
+            nova_unit _nv_if_2897;
             if (Nova_IoError_method_is_interrupted(&(e))) {
                 continue;
             }
-            (void)(_nv_if_2894);
+            (void)(_nv_if_2897);
             return nova_make_NovaRes_Nova_Vec____nova_byte_p_NovaValue_IoError_Err(e);
-            _nv_matched_2891 = 1;
+            _nv_matched_2894 = 1;
         }
-        (void)(_nv_match_2890);
+        (void)(_nv_match_2893);
     }
-    _nv_loop_2888 = NOVA_UNIT;
-    ((_nv_loop_2888), ((NovaRes_Nova_Vec____nova_byte_p_NovaValue_IoError*)NULL));
+    _nv_loop_2891 = NOVA_UNIT;
+    ((_nv_loop_2891), ((NovaRes_Nova_Vec____nova_byte_p_NovaValue_IoError*)NULL));
     return (NovaRes_Nova_Vec____nova_byte_p_NovaValue_IoError*)0; /* unreachable */
 }
 
 static NovaRes_Nova_Vec____nova_byte_p_NovaValue_IoError* nova_fn_3std2io11read_to_end____NovaValue_ChildStdout(NovaValue_ChildStdout r) {
     nova_preempt_check();
-    Nova_Vec____nova_byte* _nv_tmp_2895;
+    Nova_Vec____nova_byte* _nv_tmp_2898;
     {
         nova_int cap = ((nova_int)0LL);
-        _nv_tmp_2895 = Nova_Vec____nova_byte_static_new(cap);
+        _nv_tmp_2898 = Nova_Vec____nova_byte_static_new(cap);
     }
-    Nova_Vec____nova_byte* out = _nv_tmp_2895;
-    Nova_Vec____nova_byte* _nv_tmp_2896;
+    Nova_Vec____nova_byte* out = _nv_tmp_2898;
+    Nova_Vec____nova_byte* _nv_tmp_2899;
     {
         nova_int cap = ((nova_int)0LL);
-        _nv_tmp_2896 = Nova_Vec____nova_byte_static_new(cap);
+        _nv_tmp_2899 = Nova_Vec____nova_byte_static_new(cap);
     }
-    Nova_Vec____nova_byte* chunk = _nv_tmp_2896;
+    Nova_Vec____nova_byte* chunk = _nv_tmp_2899;
     (void)(Vec____nova_byte_method_resize(chunk, Nova_const_std_io_DEFAULT_CHUNK, ((nova_byte)(((nova_int)0LL)))));
-    nova_unit _nv_loop_2897;
+    nova_unit _nv_loop_2900;
     for (;;) {
         nova_preempt_check();
-        NovaRes_nova_int_NovaValue_IoError* _nv_scr_2898 = Nova_ChildStdout_method_read(&(r), chunk);
-        Nova_Vec____nova_byte* _nv_match_2899;
-        int _nv_matched_2900 = 0;
-        if (!_nv_matched_2900 && (((_nv_scr_2898->tag == NOVA_TAG_Result_Ok) && (_nv_scr_2898->payload.Ok._0 == 0LL)))) {
+        NovaRes_nova_int_NovaValue_IoError* _nv_scr_2901 = Nova_ChildStdout_method_read(&(r), chunk);
+        Nova_Vec____nova_byte* _nv_match_2902;
+        int _nv_matched_2903 = 0;
+        if (!_nv_matched_2903 && (((_nv_scr_2901->tag == NOVA_TAG_Result_Ok) && (_nv_scr_2901->payload.Ok._0 == 0LL)))) {
             return nova_make_NovaRes_Nova_Vec____nova_byte_p_NovaValue_IoError_Ok(out);
-            _nv_matched_2900 = 1;
+            _nv_matched_2903 = 1;
         }
-        if (!_nv_matched_2900 && ((_nv_scr_2898->tag == NOVA_TAG_Result_Ok))) {
-            nova_int n = _nv_scr_2898->payload.Ok._0;
-            Nova_Vec____nova_byte* _nv_tmp_2901 = chunk;
-            NovaValue_Range _nv_tmp_2902;
-            _nv_tmp_2902.start = ((nova_int)0LL);
-            _nv_tmp_2902.end = n;
-            _nv_match_2899 = Vec____nova_byte_method_append__Nova_Vec____nova_byte_p____Nova_Vec____nova_byte_p(out, Vec____nova_byte_method_index__NovaValue_Range(_nv_tmp_2901, _nv_tmp_2902));
-            _nv_matched_2900 = 1;
+        if (!_nv_matched_2903 && ((_nv_scr_2901->tag == NOVA_TAG_Result_Ok))) {
+            nova_int n = _nv_scr_2901->payload.Ok._0;
+            Nova_Vec____nova_byte* _nv_tmp_2904 = chunk;
+            NovaValue_Range _nv_tmp_2905;
+            _nv_tmp_2905.start = ((nova_int)0LL);
+            _nv_tmp_2905.end = n;
+            _nv_match_2902 = Vec____nova_byte_method_append__Nova_Vec____nova_byte_p____Nova_Vec____nova_byte_p(out, Vec____nova_byte_method_index__NovaValue_Range(_nv_tmp_2904, _nv_tmp_2905));
+            _nv_matched_2903 = 1;
         }
-        if (!_nv_matched_2900 && ((_nv_scr_2898->tag == NOVA_TAG_Result_Err))) {
-            NovaValue_IoError e = _nv_scr_2898->payload.Err._0;
-            nova_unit _nv_if_2903;
+        if (!_nv_matched_2903 && ((_nv_scr_2901->tag == NOVA_TAG_Result_Err))) {
+            NovaValue_IoError e = _nv_scr_2901->payload.Err._0;
+            nova_unit _nv_if_2906;
             if (Nova_IoError_method_is_interrupted(&(e))) {
                 continue;
             }
-            (void)(_nv_if_2903);
+            (void)(_nv_if_2906);
             return nova_make_NovaRes_Nova_Vec____nova_byte_p_NovaValue_IoError_Err(e);
-            _nv_matched_2900 = 1;
+            _nv_matched_2903 = 1;
         }
-        (void)(_nv_match_2899);
+        (void)(_nv_match_2902);
     }
-    _nv_loop_2897 = NOVA_UNIT;
-    ((_nv_loop_2897), ((NovaRes_Nova_Vec____nova_byte_p_NovaValue_IoError*)NULL));
+    _nv_loop_2900 = NOVA_UNIT;
+    ((_nv_loop_2900), ((NovaRes_Nova_Vec____nova_byte_p_NovaValue_IoError*)NULL));
     return (NovaRes_Nova_Vec____nova_byte_p_NovaValue_IoError*)0; /* unreachable */
 }
 
@@ -22873,19 +22880,19 @@ static nova_int Vec____nova_str_method_len(Nova_Vec____nova_str* nova_self) {
 static Nova_Vec____nova_byte* Vec____nova_byte_method_append(Nova_Vec____nova_byte* nova_self, Nova_Vec____nova_byte* other) {
     nova_preempt_check();
     nova_int m = Vec____nova_byte_method_len(other);
-    nova_unit _nv_if_2904;
+    nova_unit _nv_if_2907;
     if ((m > ((nova_int)0LL))) {
         (void)(Vec____nova_byte_method_reserve(nova_self, m));
-        nova_unit _nv_tmp_2905;
+        nova_unit _nv_tmp_2908;
         {
-            _nv_tmp_2905 = NOVA_UNIT; (void)(Nova_RawMem_static_copy_n____nova_byte((other->data), (((nova_self->data)) + ((nova_self->len))), m));
+            _nv_tmp_2908 = NOVA_UNIT; (void)(Nova_RawMem_static_copy_n____nova_byte((other->data), (((nova_self->data)) + ((nova_self->len))), m));
         }
-        (void)(_nv_tmp_2905);
-        nova_int* _nv_ca_2906 = &((nova_self->len));
-        *_nv_ca_2906 = nova_int_checked_add(*_nv_ca_2906, m);
-        _nv_if_2904 = NOVA_UNIT;
+        (void)(_nv_tmp_2908);
+        nova_int* _nv_ca_2909 = &((nova_self->len));
+        *_nv_ca_2909 = nova_int_checked_add(*_nv_ca_2909, m);
+        _nv_if_2907 = NOVA_UNIT;
     }
-    (void)(_nv_if_2904);
+    (void)(_nv_if_2907);
     (void)(Vec____nova_byte_method_forget_moved(other));
     (void)(Vec____nova_byte_method_destroy_empty(other));
     return nova_self;
@@ -22894,89 +22901,89 @@ static Nova_Vec____nova_byte* Vec____nova_byte_method_append(Nova_Vec____nova_by
 static Nova_Vec____nova_byte* Nova_Vec____nova_byte_static_new__const_nova_byte_p_nova_int(const nova_byte* ptr, nova_int len) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
     if (!((len >= ((nova_int)0LL)))) nova_contract_violation(NOVA_CONTRACT_PRE, "new", "len >= 0", "core.nv", 134, NULL);
-    Nova_Vec____nova_byte* _nv_tmp_2907 = (Nova_Vec____nova_byte*)nova_alloc(sizeof(Nova_Vec____nova_byte));
-    nova_byte* _nv_tmp_2908;
+    Nova_Vec____nova_byte* _nv_tmp_2910 = (Nova_Vec____nova_byte*)nova_alloc(sizeof(Nova_Vec____nova_byte));
+    nova_byte* _nv_tmp_2911;
     {
-        _nv_tmp_2908 = (nova_byte*)(((nova_byte*)(ptr)));
+        _nv_tmp_2911 = (nova_byte*)(((nova_byte*)(ptr)));
     }
-    _nv_tmp_2907->data = _nv_tmp_2908;
-    _nv_tmp_2907->len = len;
-    _nv_tmp_2907->cap = len;
-    return _nv_tmp_2907;
+    _nv_tmp_2910->data = _nv_tmp_2911;
+    _nv_tmp_2910->len = len;
+    _nv_tmp_2910->cap = len;
+    return _nv_tmp_2910;
 }
 
 static Nova_Vec____nova_byte* Nova_Vec____nova_byte_static_new__const_nova_byte_p_nova_int__sret(const nova_byte* ptr, nova_int len, Nova_Vec____nova_byte* _out) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
     if (!((len >= ((nova_int)0LL)))) nova_contract_violation(NOVA_CONTRACT_PRE, "new", "len >= 0", "core.nv", 134, NULL);
-    Nova_Vec____nova_byte* _nv_tmp_2909 = _out;
-    nova_byte* _nv_tmp_2910;
+    Nova_Vec____nova_byte* _nv_tmp_2912 = _out;
+    nova_byte* _nv_tmp_2913;
     {
-        _nv_tmp_2910 = (nova_byte*)(((nova_byte*)(ptr)));
+        _nv_tmp_2913 = (nova_byte*)(((nova_byte*)(ptr)));
     }
-    _nv_tmp_2909->data = _nv_tmp_2910;
-    _nv_tmp_2909->len = len;
-    _nv_tmp_2909->cap = len;
-    return _nv_tmp_2909;
+    _nv_tmp_2912->data = _nv_tmp_2913;
+    _nv_tmp_2912->len = len;
+    _nv_tmp_2912->cap = len;
+    return _nv_tmp_2912;
 }
 
 static NovaRes_nova_char_Nova_ParseCharError_p* Nova_Option_consume_ok_or_nova_char____Nova_ParseCharError_p(NovaOpt_nova_char nova_self, Nova_ParseCharError* err) {
     nova_preempt_check();
-    NovaOpt_nova_char _nv_scr_2911 = nova_self;
-    NovaRes_nova_char_Nova_ParseCharError_p* _nv_match_2912;
-    int _nv_matched_2913 = 0;
-    if (!_nv_matched_2913 && ((_nv_scr_2911.tag == NOVA_TAG_Option_Some))) {
-        nova_char v = _nv_scr_2911.value;
-        _nv_match_2912 = nova_make_NovaRes_nova_char_Nova_ParseCharError_p_Ok(v);
-        _nv_matched_2913 = 1;
-    }
-    if (!_nv_matched_2913 && ((_nv_scr_2911.tag == NOVA_TAG_Option_None))) {
-        _nv_match_2912 = nova_make_NovaRes_nova_char_Nova_ParseCharError_p_Err(err);
-        _nv_matched_2913 = 1;
-    }
-    return _nv_match_2912;
-}
-
-static NovaRes_uint64_t_Nova_ParseIntError_p* Nova_Result_consume_map_nova_uint_Nova_ParseIntError_p____uint64_t(NovaRes_nova_uint_Nova_ParseIntError_p* nova_self, void* map_fn) {
-    nova_preempt_check();
-    NovaRes_nova_uint_Nova_ParseIntError_p* _nv_scr_2914 = nova_self;
-    NovaRes_uint64_t_Nova_ParseIntError_p* _nv_match_2915;
+    NovaOpt_nova_char _nv_scr_2914 = nova_self;
+    NovaRes_nova_char_Nova_ParseCharError_p* _nv_match_2915;
     int _nv_matched_2916 = 0;
-    if (!_nv_matched_2916 && ((_nv_scr_2914->tag == NOVA_TAG_Result_Ok))) {
-        nova_uint v = _nv_scr_2914->payload.Ok._0;
-        _nv_match_2915 = nova_make_NovaRes_uint64_t_Nova_ParseIntError_p_Ok(((uint64_t(*)(void*, nova_uint))(((NovaClosBase*)(map_fn))->fn))(((NovaClosBase*)(map_fn))->env, v));
+    if (!_nv_matched_2916 && ((_nv_scr_2914.tag == NOVA_TAG_Option_Some))) {
+        nova_char v = _nv_scr_2914.value;
+        _nv_match_2915 = nova_make_NovaRes_nova_char_Nova_ParseCharError_p_Ok(v);
         _nv_matched_2916 = 1;
     }
-    if (!_nv_matched_2916 && ((_nv_scr_2914->tag == NOVA_TAG_Result_Err))) {
-        Nova_ParseIntError* e = _nv_scr_2914->payload.Err._0;
-        _nv_match_2915 = nova_make_NovaRes_uint64_t_Nova_ParseIntError_p_Err(e);
+    if (!_nv_matched_2916 && ((_nv_scr_2914.tag == NOVA_TAG_Option_None))) {
+        _nv_match_2915 = nova_make_NovaRes_nova_char_Nova_ParseCharError_p_Err(err);
         _nv_matched_2916 = 1;
     }
     return _nv_match_2915;
 }
 
+static NovaRes_uint64_t_Nova_ParseIntError_p* Nova_Result_consume_map_nova_uint_Nova_ParseIntError_p____uint64_t(NovaRes_nova_uint_Nova_ParseIntError_p* nova_self, void* map_fn) {
+    nova_preempt_check();
+    NovaRes_nova_uint_Nova_ParseIntError_p* _nv_scr_2917 = nova_self;
+    NovaRes_uint64_t_Nova_ParseIntError_p* _nv_match_2918;
+    int _nv_matched_2919 = 0;
+    if (!_nv_matched_2919 && ((_nv_scr_2917->tag == NOVA_TAG_Result_Ok))) {
+        nova_uint v = _nv_scr_2917->payload.Ok._0;
+        _nv_match_2918 = nova_make_NovaRes_uint64_t_Nova_ParseIntError_p_Ok(((uint64_t(*)(void*, nova_uint))(((NovaClosBase*)(map_fn))->fn))(((NovaClosBase*)(map_fn))->env, v));
+        _nv_matched_2919 = 1;
+    }
+    if (!_nv_matched_2919 && ((_nv_scr_2917->tag == NOVA_TAG_Result_Err))) {
+        Nova_ParseIntError* e = _nv_scr_2917->payload.Err._0;
+        _nv_match_2918 = nova_make_NovaRes_uint64_t_Nova_ParseIntError_p_Err(e);
+        _nv_matched_2919 = 1;
+    }
+    return _nv_match_2918;
+}
+
 static uint64_t Nova_uint64_t_method_wrapping_add(uint64_t nova_self, uint64_t rhs) {
     nova_preempt_check();
-    uint64_t _nv_tmp_2918;
-    nova_bool _nv_tmp_2919 = (nova_bool)__builtin_add_overflow(nova_self, rhs, &_nv_tmp_2918);
-    _NovaTuple_2_8_uint64_t_9_nova_bool _nv_tmp_2920;
-    _nv_tmp_2920.f0 = _nv_tmp_2918;
-    _nv_tmp_2920.f1 = _nv_tmp_2919;
-    _NovaTuple_2_8_uint64_t_9_nova_bool _nv_tmp_2917 = _nv_tmp_2920;
-    uint64_t wrapped = _nv_tmp_2917.f0;
-    nova_bool nv__overflowed = _nv_tmp_2917.f1;
+    uint64_t _nv_tmp_2921;
+    nova_bool _nv_tmp_2922 = (nova_bool)__builtin_add_overflow(nova_self, rhs, &_nv_tmp_2921);
+    _NovaTuple_2_8_uint64_t_9_nova_bool _nv_tmp_2923;
+    _nv_tmp_2923.f0 = _nv_tmp_2921;
+    _nv_tmp_2923.f1 = _nv_tmp_2922;
+    _NovaTuple_2_8_uint64_t_9_nova_bool _nv_tmp_2920 = _nv_tmp_2923;
+    uint64_t wrapped = _nv_tmp_2920.f0;
+    nova_bool nv__overflowed = _nv_tmp_2920.f1;
     return wrapped;
 }
 
 static uint64_t Nova_uint64_t_method_wrapping_mul(uint64_t nova_self, uint64_t rhs) {
     nova_preempt_check();
-    uint64_t _nv_tmp_2922;
-    nova_bool _nv_tmp_2923 = (nova_bool)__builtin_mul_overflow(nova_self, rhs, &_nv_tmp_2922);
-    _NovaTuple_2_8_uint64_t_9_nova_bool _nv_tmp_2924;
-    _nv_tmp_2924.f0 = _nv_tmp_2922;
-    _nv_tmp_2924.f1 = _nv_tmp_2923;
-    _NovaTuple_2_8_uint64_t_9_nova_bool _nv_tmp_2921 = _nv_tmp_2924;
-    uint64_t wrapped = _nv_tmp_2921.f0;
-    nova_bool nv__overflowed = _nv_tmp_2921.f1;
+    uint64_t _nv_tmp_2925;
+    nova_bool _nv_tmp_2926 = (nova_bool)__builtin_mul_overflow(nova_self, rhs, &_nv_tmp_2925);
+    _NovaTuple_2_8_uint64_t_9_nova_bool _nv_tmp_2927;
+    _nv_tmp_2927.f0 = _nv_tmp_2925;
+    _nv_tmp_2927.f1 = _nv_tmp_2926;
+    _NovaTuple_2_8_uint64_t_9_nova_bool _nv_tmp_2924 = _nv_tmp_2927;
+    uint64_t wrapped = _nv_tmp_2924.f0;
+    nova_bool nv__overflowed = _nv_tmp_2924.f1;
     return wrapped;
 }
 
@@ -22988,28 +22995,28 @@ static nova_int Vec____nova_byte_method_cap(Nova_Vec____nova_byte* nova_self) {
 static Nova_Vec____nova_byte* Vec____nova_byte_method_cap__nova_int(Nova_Vec____nova_byte* nova_self, nova_int n) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
     if (!((n >= (nova_self->len)))) nova_contract_violation(NOVA_CONTRACT_PRE, "cap", "n >= @len", "core.nv", 244, NULL);
-    nova_unit _nv_if_2925;
+    nova_unit _nv_if_2928;
     if ((n == (nova_self->cap))) {
         return nova_self;
     }
-    (void)(_nv_if_2925);
-    nova_unit _nv_if_2926;
+    (void)(_nv_if_2928);
+    nova_unit _nv_if_2929;
     if ((n == ((nova_int)0LL))) {
         (nova_self->data) = ((nova_byte*)(((nova_int)0LL)));
         (nova_self->cap) = ((nova_int)0LL);
         return nova_self;
     }
-    (void)(_nv_if_2926);
+    (void)(_nv_if_2929);
     nova_byte* dst = nova_fn_11collections3vec9alloc_buf____nova_byte(n);
-    nova_unit _nv_if_2927;
+    nova_unit _nv_if_2930;
     if (((nova_self->len) > ((nova_int)0LL))) {
-        nova_unit _nv_tmp_2928;
+        nova_unit _nv_tmp_2931;
         {
-            _nv_tmp_2928 = NOVA_UNIT; (void)(Nova_RawMem_static_copy_n_nonoverlapping____nova_byte((nova_self->data), dst, (nova_self->len)));
+            _nv_tmp_2931 = NOVA_UNIT; (void)(Nova_RawMem_static_copy_n_nonoverlapping____nova_byte((nova_self->data), dst, (nova_self->len)));
         }
-        _nv_if_2927 = NOVA_UNIT; (void)(_nv_tmp_2928);
+        _nv_if_2930 = NOVA_UNIT; (void)(_nv_tmp_2931);
     }
-    (void)(_nv_if_2927);
+    (void)(_nv_if_2930);
     (nova_self->data) = dst;
     (nova_self->cap) = n;
     return nova_self;
@@ -23022,76 +23029,76 @@ static nova_bool Vec____nova_byte_method_is_empty(Nova_Vec____nova_byte* nova_se
 
 static nova_int Vec____nova_byte_method_compare(Nova_Vec____nova_byte* nova_self, Nova_Vec____nova_byte* other) {
     nova_preempt_check();
-    nova_int _nv_if_2929;
+    nova_int _nv_if_2932;
     if (((nova_self->len) < Vec____nova_byte_method_len(other))) {
-        _nv_if_2929 = (nova_int)((nova_self->len));
+        _nv_if_2932 = (nova_int)((nova_self->len));
     } else {
-        _nv_if_2929 = (nova_int)(Vec____nova_byte_method_len(other));
+        _nv_if_2932 = (nova_int)(Vec____nova_byte_method_len(other));
     }
-    nova_int n = _nv_if_2929;
+    nova_int n = _nv_if_2932;
     nova_byte* mine = (nova_self->data);
     nova_byte* theirs = (other->data);
-    nova_int _nv_tmp_2930 = n;
-    nova_unit _nv_tmp_2931;
-    for (nova_int i = ((nova_int)0LL); i < _nv_tmp_2930; i++) {
+    nova_int _nv_tmp_2933 = n;
+    nova_unit _nv_tmp_2934;
+    for (nova_int i = ((nova_int)0LL); i < _nv_tmp_2933; i++) {
         nova_preempt_check();
-        nova_int _nv_tmp_2932;
+        nova_int _nv_tmp_2935;
         {
-            nova_int _nv_tmp_2934;
+            nova_int _nv_tmp_2937;
             {
-                nova_byte __nova_view_e_nv_view_2933 = (*((mine) + (i)));
-                nova_byte a = __nova_view_e_nv_view_2933;
-                nova_int _nv_tmp_2936;
+                nova_byte __nova_view_e_nv_view_2936 = (*((mine) + (i)));
+                nova_byte a = __nova_view_e_nv_view_2936;
+                nova_int _nv_tmp_2939;
                 {
-                    nova_byte __nova_view_e_nv_view_2935 = (*((theirs) + (i)));
-                    nova_byte b = __nova_view_e_nv_view_2935;
-                    _nv_tmp_2936 = (nova_int)(Nova_u8_method_compare(a, b));
+                    nova_byte __nova_view_e_nv_view_2938 = (*((theirs) + (i)));
+                    nova_byte b = __nova_view_e_nv_view_2938;
+                    _nv_tmp_2939 = (nova_int)(Nova_u8_method_compare(a, b));
                 }
-                _nv_tmp_2934 = (nova_int)(_nv_tmp_2936);
+                _nv_tmp_2937 = (nova_int)(_nv_tmp_2939);
             }
-            _nv_tmp_2932 = (nova_int)(_nv_tmp_2934);
+            _nv_tmp_2935 = (nova_int)(_nv_tmp_2937);
         }
-        nova_int c = _nv_tmp_2932;
-        nova_unit _nv_if_2937;
+        nova_int c = _nv_tmp_2935;
+        nova_unit _nv_if_2940;
         if ((c != ((nova_int)0LL))) {
             return c;
         }
-        (void)(_nv_if_2937);
+        (void)(_nv_if_2940);
     }
-    _nv_tmp_2931 = NOVA_UNIT;
-    (void)(_nv_tmp_2931);
-    nova_unit _nv_if_2938;
+    _nv_tmp_2934 = NOVA_UNIT;
+    (void)(_nv_tmp_2934);
+    nova_unit _nv_if_2941;
     if (((nova_self->len) < Vec____nova_byte_method_len(other))) {
         return nova_int_checked_neg(((nova_int)1LL));
     }
-    (void)(_nv_if_2938);
-    nova_unit _nv_if_2939;
+    (void)(_nv_if_2941);
+    nova_unit _nv_if_2942;
     if (((nova_self->len) > Vec____nova_byte_method_len(other))) {
         return ((nova_int)1LL);
     }
-    (void)(_nv_if_2939);
+    (void)(_nv_if_2942);
     return ((nova_int)0LL);
 }
 
 static Nova_Vec____nova_byte* Vec____nova_byte_method_truncate(Nova_Vec____nova_byte* nova_self, nova_int n) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    nova_unit _nv_if_2940;
+    nova_unit _nv_if_2943;
     if (((n >= ((nova_int)0LL)) && (n < (nova_self->len)))) {
         (nova_self->len) = n;
-        _nv_if_2940 = NOVA_UNIT;
+        _nv_if_2943 = NOVA_UNIT;
     }
-    (void)(_nv_if_2940);
+    (void)(_nv_if_2943);
     return nova_self;
 }
 
 static Nova_Vec____nova_byte* Vec____nova_byte_method_reserve(Nova_Vec____nova_byte* nova_self, nova_int additional) {
     nova_preempt_check();
     nova_int needed = nova_int_checked_add((nova_self->len), additional);
-    nova_unit _nv_if_2941;
+    nova_unit _nv_if_2944;
     if ((needed <= (nova_self->cap))) {
         return nova_self;
     }
-    (void)(_nv_if_2941);
+    (void)(_nv_if_2944);
     (void)(Vec____nova_byte_method_cap__nova_int(nova_self, Nova_int_method_max(Nova_int_method_max(nova_int_checked_mul((nova_self->cap), ((nova_int)2LL)), ((nova_int)8LL)), needed)));
     return nova_self;
 }
@@ -23099,36 +23106,15 @@ static Nova_Vec____nova_byte* Vec____nova_byte_method_reserve(Nova_Vec____nova_b
 static Nova_Vec____nova_byte* Vec____nova_byte_method_advance(Nova_Vec____nova_byte* nova_self, nova_int n) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
     if (!(((n >= ((nova_int)0LL)) && (n <= nova_int_checked_sub((nova_self->cap), (nova_self->len)))))) nova_contract_violation(NOVA_CONTRACT_PRE, "advance", "n >= 0 && n <= @cap - @len", "mutate.nv", 142, NULL);
-    nova_int* _nv_ca_2942 = &((nova_self->len));
-    *_nv_ca_2942 = nova_int_checked_add(*_nv_ca_2942, n);
+    nova_int* _nv_ca_2945 = &((nova_self->len));
+    *_nv_ca_2945 = nova_int_checked_add(*_nv_ca_2945, n);
     return nova_self;
 }
 
 static Nova_IndexMap____nova_str__Nova_JsonValue_p* Nova_IndexMap____nova_str__Nova_JsonValue_p_static_new(nova_int cap) {
     nova_preempt_check();
     if (!((cap >= ((nova_int)0LL)))) nova_contract_violation(NOVA_CONTRACT_PRE, "new", "cap >= 0", "core.nv", 90, NULL);
-    Nova_IndexMap____nova_str__Nova_JsonValue_p* _nv_tmp_2943 = (Nova_IndexMap____nova_str__Nova_JsonValue_p*)nova_alloc(sizeof(Nova_IndexMap____nova_str__Nova_JsonValue_p));
-    Nova_Vec_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p* _nv_tmp_2944;
-    {
-        nova_int __nova_arg_src0 = cap;
-        nova_int __nova_bind_cap = __nova_arg_src0;
-        _nv_tmp_2944 = Nova_Vec_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p_static_new(__nova_bind_cap);
-    }
-    _nv_tmp_2943->entries = _nv_tmp_2944;
-    Nova_HashMap____nova_str__nova_int* _nv_tmp_2945;
-    {
-        nova_int __nova_arg_src0 = cap;
-        nova_int __nova_bind_cap = __nova_arg_src0;
-        _nv_tmp_2945 = Nova_HashMap____nova_str__nova_int_static_new(__nova_bind_cap);
-    }
-    _nv_tmp_2943->index = _nv_tmp_2945;
-    return _nv_tmp_2943;
-}
-
-static Nova_IndexMap____nova_str__Nova_JsonValue_p* Nova_IndexMap____nova_str__Nova_JsonValue_p_static_new__sret(nova_int cap, Nova_IndexMap____nova_str__Nova_JsonValue_p* _out) {
-    nova_preempt_check();
-    if (!((cap >= ((nova_int)0LL)))) nova_contract_violation(NOVA_CONTRACT_PRE, "new", "cap >= 0", "core.nv", 90, NULL);
-    Nova_IndexMap____nova_str__Nova_JsonValue_p* _nv_tmp_2946 = _out;
+    Nova_IndexMap____nova_str__Nova_JsonValue_p* _nv_tmp_2946 = (Nova_IndexMap____nova_str__Nova_JsonValue_p*)nova_alloc(sizeof(Nova_IndexMap____nova_str__Nova_JsonValue_p));
     Nova_Vec_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p* _nv_tmp_2947;
     {
         nova_int __nova_arg_src0 = cap;
@@ -23146,6 +23132,27 @@ static Nova_IndexMap____nova_str__Nova_JsonValue_p* Nova_IndexMap____nova_str__N
     return _nv_tmp_2946;
 }
 
+static Nova_IndexMap____nova_str__Nova_JsonValue_p* Nova_IndexMap____nova_str__Nova_JsonValue_p_static_new__sret(nova_int cap, Nova_IndexMap____nova_str__Nova_JsonValue_p* _out) {
+    nova_preempt_check();
+    if (!((cap >= ((nova_int)0LL)))) nova_contract_violation(NOVA_CONTRACT_PRE, "new", "cap >= 0", "core.nv", 90, NULL);
+    Nova_IndexMap____nova_str__Nova_JsonValue_p* _nv_tmp_2949 = _out;
+    Nova_Vec_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p* _nv_tmp_2950;
+    {
+        nova_int __nova_arg_src0 = cap;
+        nova_int __nova_bind_cap = __nova_arg_src0;
+        _nv_tmp_2950 = Nova_Vec_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p_static_new(__nova_bind_cap);
+    }
+    _nv_tmp_2949->entries = _nv_tmp_2950;
+    Nova_HashMap____nova_str__nova_int* _nv_tmp_2951;
+    {
+        nova_int __nova_arg_src0 = cap;
+        nova_int __nova_bind_cap = __nova_arg_src0;
+        _nv_tmp_2951 = Nova_HashMap____nova_str__nova_int_static_new(__nova_bind_cap);
+    }
+    _nv_tmp_2949->index = _nv_tmp_2951;
+    return _nv_tmp_2949;
+}
+
 static nova_int IndexMap____nova_str__Nova_JsonValue_p_method_len(Nova_IndexMap____nova_str__Nova_JsonValue_p* nova_self) {
     nova_preempt_check();
     return Vec_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p_method_len((nova_self->entries));
@@ -23158,19 +23165,19 @@ static nova_bool IndexMap____nova_str__Nova_JsonValue_p_method_is_empty(Nova_Ind
 
 static NovaOpt_Nova_JsonValue_p IndexMap____nova_str__Nova_JsonValue_p_method_get(Nova_IndexMap____nova_str__Nova_JsonValue_p* nova_self, nova_str key) {
     nova_preempt_check();
-    NovaOpt_nova_int _nv_scr_2949 = HashMap____nova_str__nova_int_method_get((nova_self->index), key);
-    NovaOpt_Nova_JsonValue_p _nv_match_2950;
-    int _nv_matched_2951 = 0;
-    if (!_nv_matched_2951 && ((_nv_scr_2949.tag == NOVA_TAG_Option_Some))) {
-        nova_int i = _nv_scr_2949.value;
-        _nv_match_2950 = ((NovaOpt_Nova_JsonValue_p){.value = (((Nova_JsonValue*)((*(_NovaTuple_2_8_nova_str_16_Nova_JsonValue_p*)nova_idx_chk((void*)((nova_self->entries)), (i), sizeof(_NovaTuple_2_8_nova_str_16_Nova_JsonValue_p))).f1)))});
-        _nv_matched_2951 = 1;
+    NovaOpt_nova_int _nv_scr_2952 = HashMap____nova_str__nova_int_method_get((nova_self->index), key);
+    NovaOpt_Nova_JsonValue_p _nv_match_2953;
+    int _nv_matched_2954 = 0;
+    if (!_nv_matched_2954 && ((_nv_scr_2952.tag == NOVA_TAG_Option_Some))) {
+        nova_int i = _nv_scr_2952.value;
+        _nv_match_2953 = ((NovaOpt_Nova_JsonValue_p){.value = (((Nova_JsonValue*)((*(_NovaTuple_2_8_nova_str_16_Nova_JsonValue_p*)nova_idx_chk((void*)((nova_self->entries)), (i), sizeof(_NovaTuple_2_8_nova_str_16_Nova_JsonValue_p))).f1)))});
+        _nv_matched_2954 = 1;
     }
-    if (!_nv_matched_2951 && ((_nv_scr_2949.tag == NOVA_TAG_Option_None))) {
-        _nv_match_2950 = ((NovaOpt_Nova_JsonValue_p){.value = NULL});
-        _nv_matched_2951 = 1;
+    if (!_nv_matched_2954 && ((_nv_scr_2952.tag == NOVA_TAG_Option_None))) {
+        _nv_match_2953 = ((NovaOpt_Nova_JsonValue_p){.value = NULL});
+        _nv_matched_2954 = 1;
     }
-    return _nv_match_2950;
+    return _nv_match_2953;
 }
 
 static nova_bool IndexMap____nova_str__Nova_JsonValue_p_method_contains(Nova_IndexMap____nova_str__Nova_JsonValue_p* nova_self, nova_str key) {
@@ -23180,31 +23187,31 @@ static nova_bool IndexMap____nova_str__Nova_JsonValue_p_method_contains(Nova_Ind
 
 static NovaOpt_Nova_JsonValue_p IndexMap____nova_str__Nova_JsonValue_p_method_insert(Nova_IndexMap____nova_str__Nova_JsonValue_p* nova_self, nova_str key, Nova_JsonValue* value) {
     nova_preempt_check();
-    NovaOpt_nova_int _nv_scr_2952 = HashMap____nova_str__nova_int_method_get((nova_self->index), key);
-    NovaOpt_Nova_JsonValue_p _nv_match_2953;
-    int _nv_matched_2954 = 0;
-    if (!_nv_matched_2954 && ((_nv_scr_2952.tag == NOVA_TAG_Option_Some))) {
-        nova_int i = _nv_scr_2952.value;
+    NovaOpt_nova_int _nv_scr_2955 = HashMap____nova_str__nova_int_method_get((nova_self->index), key);
+    NovaOpt_Nova_JsonValue_p _nv_match_2956;
+    int _nv_matched_2957 = 0;
+    if (!_nv_matched_2957 && ((_nv_scr_2955.tag == NOVA_TAG_Option_Some))) {
+        nova_int i = _nv_scr_2955.value;
         Nova_Vec_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p* _at_entries_n0 = (nova_self->entries);
         Nova_JsonValue* old = ((Nova_JsonValue*)((*(_NovaTuple_2_8_nova_str_16_Nova_JsonValue_p*)nova_idx_chk((void*)(_at_entries_n0), (i), sizeof(_NovaTuple_2_8_nova_str_16_Nova_JsonValue_p))).f1));
-        _NovaTuple_2_8_nova_str_16_Nova_JsonValue_p _nv_tmp_2955;
-        _nv_tmp_2955.f0 = key;
-        _nv_tmp_2955.f1 = value;
-        { _NovaTuple_2_8_nova_str_16_Nova_JsonValue_p _nv_set = (_nv_tmp_2955); memcpy(nova_idx_chk((void*)(_at_entries_n0), (i), sizeof(_NovaTuple_2_8_nova_str_16_Nova_JsonValue_p)), &_nv_set, sizeof(_NovaTuple_2_8_nova_str_16_Nova_JsonValue_p)); }
-        _nv_match_2953 = ((NovaOpt_Nova_JsonValue_p){.value = (old)});
-        _nv_matched_2954 = 1;
+        _NovaTuple_2_8_nova_str_16_Nova_JsonValue_p _nv_tmp_2958;
+        _nv_tmp_2958.f0 = key;
+        _nv_tmp_2958.f1 = value;
+        { _NovaTuple_2_8_nova_str_16_Nova_JsonValue_p _nv_set = (_nv_tmp_2958); memcpy(nova_idx_chk((void*)(_at_entries_n0), (i), sizeof(_NovaTuple_2_8_nova_str_16_Nova_JsonValue_p)), &_nv_set, sizeof(_NovaTuple_2_8_nova_str_16_Nova_JsonValue_p)); }
+        _nv_match_2956 = ((NovaOpt_Nova_JsonValue_p){.value = (old)});
+        _nv_matched_2957 = 1;
     }
-    if (!_nv_matched_2954 && ((_nv_scr_2952.tag == NOVA_TAG_Option_None))) {
+    if (!_nv_matched_2957 && ((_nv_scr_2955.tag == NOVA_TAG_Option_None))) {
         Nova_Vec_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p* _at_entries_n1 = (nova_self->entries);
         (void)(HashMap____nova_str__nova_int_method_insert((nova_self->index), key, Vec_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p_method_len(_at_entries_n1)));
-        _NovaTuple_2_8_nova_str_16_Nova_JsonValue_p _nv_tmp_2956;
-        _nv_tmp_2956.f0 = key;
-        _nv_tmp_2956.f1 = value;
-        (void)(Vec_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p_method_push___NovaTuple_2_8_nova_str_16_Nova_JsonValue_p(_at_entries_n1, _nv_tmp_2956));
-        _nv_match_2953 = ((NovaOpt_Nova_JsonValue_p){.value = NULL});
-        _nv_matched_2954 = 1;
+        _NovaTuple_2_8_nova_str_16_Nova_JsonValue_p _nv_tmp_2959;
+        _nv_tmp_2959.f0 = key;
+        _nv_tmp_2959.f1 = value;
+        (void)(Vec_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p_method_push___NovaTuple_2_8_nova_str_16_Nova_JsonValue_p(_at_entries_n1, _nv_tmp_2959));
+        _nv_match_2956 = ((NovaOpt_Nova_JsonValue_p){.value = NULL});
+        _nv_matched_2957 = 1;
     }
-    return _nv_match_2953;
+    return _nv_match_2956;
 }
 
 static nova_bool IndexMap____nova_str__Nova_JsonValue_p_method_equal(Nova_IndexMap____nova_str__Nova_JsonValue_p* nova_self, Nova_IndexMap____nova_str__Nova_JsonValue_p* other) {
@@ -23214,111 +23221,111 @@ static nova_bool IndexMap____nova_str__Nova_JsonValue_p_method_equal(Nova_IndexM
 
 static Nova_IndexMapIter____nova_str__Nova_JsonValue_p* IndexMap____nova_str__Nova_JsonValue_p_method_iter(Nova_IndexMap____nova_str__Nova_JsonValue_p* nova_self) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    Nova_IndexMapIter____nova_str__Nova_JsonValue_p* _nv_tmp_2957 = (Nova_IndexMapIter____nova_str__Nova_JsonValue_p*)nova_alloc(sizeof(Nova_IndexMapIter____nova_str__Nova_JsonValue_p));
-    _nv_tmp_2957->map = nova_self;
-    _nv_tmp_2957->pos = ((nova_int)0LL);
-    return _nv_tmp_2957;
+    Nova_IndexMapIter____nova_str__Nova_JsonValue_p* _nv_tmp_2960 = (Nova_IndexMapIter____nova_str__Nova_JsonValue_p*)nova_alloc(sizeof(Nova_IndexMapIter____nova_str__Nova_JsonValue_p));
+    _nv_tmp_2960->map = nova_self;
+    _nv_tmp_2960->pos = ((nova_int)0LL);
+    return _nv_tmp_2960;
 }
 
 static Nova_IndexMapIter____nova_str__Nova_JsonValue_p* IndexMap____nova_str__Nova_JsonValue_p_method_iter__sret(Nova_IndexMap____nova_str__Nova_JsonValue_p* nova_self, Nova_IndexMapIter____nova_str__Nova_JsonValue_p* _out) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    Nova_IndexMapIter____nova_str__Nova_JsonValue_p* _nv_tmp_2958 = _out;
-    _nv_tmp_2958->map = nova_self;
-    _nv_tmp_2958->pos = ((nova_int)0LL);
-    return _nv_tmp_2958;
+    Nova_IndexMapIter____nova_str__Nova_JsonValue_p* _nv_tmp_2961 = _out;
+    _nv_tmp_2961->map = nova_self;
+    _nv_tmp_2961->pos = ((nova_int)0LL);
+    return _nv_tmp_2961;
 }
 
 static NovaOpt__NovaTuple_2_8_nova_str_16_Nova_JsonValue_p IndexMapIter____nova_str__Nova_JsonValue_p_method_next(Nova_IndexMapIter____nova_str__Nova_JsonValue_p* nova_self) {
     nova_preempt_check();
-    NovaOpt__NovaTuple_2_8_nova_str_16_Nova_JsonValue_p _nv_if_2959;
+    NovaOpt__NovaTuple_2_8_nova_str_16_Nova_JsonValue_p _nv_if_2962;
     if (((nova_self->pos) >= Vec_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p_method_len(((nova_self->map)->entries)))) {
-        _nv_if_2959 = ((NovaOpt__NovaTuple_2_8_nova_str_16_Nova_JsonValue_p){.tag = NOVA_TAG_Option_None});
+        _nv_if_2962 = ((NovaOpt__NovaTuple_2_8_nova_str_16_Nova_JsonValue_p){.tag = NOVA_TAG_Option_None});
     } else {
         _NovaTuple_2_8_nova_str_16_Nova_JsonValue_p pair = (*(_NovaTuple_2_8_nova_str_16_Nova_JsonValue_p*)nova_idx_chk((void*)(((nova_self->map)->entries)), ((nova_self->pos)), sizeof(_NovaTuple_2_8_nova_str_16_Nova_JsonValue_p)));
-        nova_int* _nv_ca_2960 = &((nova_self->pos));
-        *_nv_ca_2960 = nova_int_checked_add(*_nv_ca_2960, ((nova_int)1LL));
-        _nv_if_2959 = ((NovaOpt__NovaTuple_2_8_nova_str_16_Nova_JsonValue_p){.tag = NOVA_TAG_Option_Some, .value = (pair)});
+        nova_int* _nv_ca_2963 = &((nova_self->pos));
+        *_nv_ca_2963 = nova_int_checked_add(*_nv_ca_2963, ((nova_int)1LL));
+        _nv_if_2962 = ((NovaOpt__NovaTuple_2_8_nova_str_16_Nova_JsonValue_p){.tag = NOVA_TAG_Option_Some, .value = (pair)});
     }
-    return _nv_if_2959;
+    return _nv_if_2962;
 }
 
 static NovaValue_VecIter____nova_byte Vec____nova_byte_method_iter(Nova_Vec____nova_byte* nova_self) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    NovaValue_VecIter____nova_byte _nv_tmp_2961;
-    _nv_tmp_2961.data = (nova_self->data);
-    _nv_tmp_2961.idx = ((nova_int)0LL);
-    _nv_tmp_2961.len = (nova_self->len);
-    return _nv_tmp_2961;
+    NovaValue_VecIter____nova_byte _nv_tmp_2964;
+    _nv_tmp_2964.data = (nova_self->data);
+    _nv_tmp_2964.idx = ((nova_int)0LL);
+    _nv_tmp_2964.len = (nova_self->len);
+    return _nv_tmp_2964;
 }
 
 static NovaOpt_nova_byte Nova_VecIter____nova_byte_method_next(NovaValue_VecIter____nova_byte* nova_self) {
     nova_preempt_check();
     nova_int _at_idx = ((*nova_self).idx);
-    nova_unit _nv_if_2962;
+    nova_unit _nv_if_2965;
     if ((_at_idx >= ((*nova_self).len))) {
         return ((NovaOpt_nova_byte){.tag = NOVA_TAG_Option_None});
     }
-    (void)(_nv_if_2962);
-    nova_byte _nv_tmp_2963;
+    (void)(_nv_if_2965);
+    nova_byte _nv_tmp_2966;
     {
-        _nv_tmp_2963 = (nova_byte)((*((((*nova_self).data)) + (_at_idx))));
+        _nv_tmp_2966 = (nova_byte)((*((((*nova_self).data)) + (_at_idx))));
     }
-    nova_byte v = _nv_tmp_2963;
-    nova_int* _nv_ca_2964 = &(((*nova_self).idx));
-    *_nv_ca_2964 = nova_int_checked_add(*_nv_ca_2964, ((nova_int)1LL));
+    nova_byte v = _nv_tmp_2966;
+    nova_int* _nv_ca_2967 = &(((*nova_self).idx));
+    *_nv_ca_2967 = nova_int_checked_add(*_nv_ca_2967, ((nova_int)1LL));
     return ((NovaOpt_nova_byte){.tag = NOVA_TAG_Option_Some, .value = (v)});
 }
 
 static nova_str Nova_nova_char_method_to_str(nova_char nova_self) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    Nova_StringBuilder* _nv_interp_sb_2965 = Nova_StringBuilder_static_new(16);
-    nova_fn_7runtime14string_builder17char_display_spec(_nv_interp_sb_2965, (nova_self), ((nova_int)0LL), nova_make_Align_Left(), (nova_char)(32U));
-    nova_str _nv_interp_str_2966 = Nova_StringBuilder_consume_into_str(_nv_interp_sb_2965);
-    return _nv_interp_str_2966;
+    Nova_StringBuilder* _nv_interp_sb_2968 = Nova_StringBuilder_static_new(16);
+    nova_fn_7runtime14string_builder17char_display_spec(_nv_interp_sb_2968, (nova_self), ((nova_int)0LL), nova_make_Align_Left(), (nova_char)(32U));
+    nova_str _nv_interp_str_2969 = Nova_StringBuilder_consume_into_str(_nv_interp_sb_2968);
+    return _nv_interp_str_2969;
 }
 
 static Nova_Vec____Nova_JsonValue_p* Nova_Vec____Nova_JsonValue_p_static_new(nova_int cap) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
     if (!((cap >= ((nova_int)0LL)))) nova_contract_violation(NOVA_CONTRACT_PRE, "new", "cap >= 0", "core.nv", 117, NULL);
-    nova_unit _nv_if_2967;
+    nova_unit _nv_if_2970;
     if ((cap == ((nova_int)0LL))) {
-        Nova_Vec____Nova_JsonValue_p* _nv_tmp_2968 = (Nova_Vec____Nova_JsonValue_p*)nova_alloc(sizeof(Nova_Vec____Nova_JsonValue_p));
-        _nv_tmp_2968->data = ((Nova_JsonValue**)(((nova_int)0LL)));
-        _nv_tmp_2968->len = ((nova_int)0LL);
-        _nv_tmp_2968->cap = ((nova_int)0LL);
-        return _nv_tmp_2968;
+        Nova_Vec____Nova_JsonValue_p* _nv_tmp_2971 = (Nova_Vec____Nova_JsonValue_p*)nova_alloc(sizeof(Nova_Vec____Nova_JsonValue_p));
+        _nv_tmp_2971->data = ((Nova_JsonValue**)(((nova_int)0LL)));
+        _nv_tmp_2971->len = ((nova_int)0LL);
+        _nv_tmp_2971->cap = ((nova_int)0LL);
+        return _nv_tmp_2971;
     }
-    (void)(_nv_if_2967);
-    Nova_Vec____Nova_JsonValue_p* _nv_tmp_2969 = (Nova_Vec____Nova_JsonValue_p*)nova_alloc(sizeof(Nova_Vec____Nova_JsonValue_p));
-    _nv_tmp_2969->data = nova_fn_11collections3vec9alloc_buf____Nova_JsonValue_p(cap);
-    _nv_tmp_2969->len = ((nova_int)0LL);
-    _nv_tmp_2969->cap = cap;
-    return _nv_tmp_2969;
+    (void)(_nv_if_2970);
+    Nova_Vec____Nova_JsonValue_p* _nv_tmp_2972 = (Nova_Vec____Nova_JsonValue_p*)nova_alloc(sizeof(Nova_Vec____Nova_JsonValue_p));
+    _nv_tmp_2972->data = nova_fn_11collections3vec9alloc_buf____Nova_JsonValue_p(cap);
+    _nv_tmp_2972->len = ((nova_int)0LL);
+    _nv_tmp_2972->cap = cap;
+    return _nv_tmp_2972;
 }
 
 static Nova_Vec____Nova_JsonValue_p* Vec____Nova_JsonValue_p_method_push(Nova_Vec____Nova_JsonValue_p* nova_self, Nova_JsonValue* v) {
     nova_preempt_check();
     (void)(Vec____Nova_JsonValue_p_method_reserve(nova_self, ((nova_int)1LL)));
-    nova_unit _nv_tmp_2970;
+    nova_unit _nv_tmp_2973;
     {
-        _nv_tmp_2970 = NOVA_UNIT; (void)(((*(((nova_self->data)) + ((nova_self->len)))) = (v), NOVA_UNIT));
+        _nv_tmp_2973 = NOVA_UNIT; (void)(((*(((nova_self->data)) + ((nova_self->len)))) = (v), NOVA_UNIT));
     }
-    (void)(_nv_tmp_2970);
-    nova_int* _nv_ca_2971 = &((nova_self->len));
-    *_nv_ca_2971 = nova_int_checked_add(*_nv_ca_2971, ((nova_int)1LL));
+    (void)(_nv_tmp_2973);
+    nova_int* _nv_ca_2974 = &((nova_self->len));
+    *_nv_ca_2974 = nova_int_checked_add(*_nv_ca_2974, ((nova_int)1LL));
     return nova_self;
 }
 
 static Nova_Vec____Nova_JsonValue_p* Vec____Nova_JsonValue_p_method_push__Nova_JsonValue_p(Nova_Vec____Nova_JsonValue_p* nova_self, Nova_JsonValue* v) {
     nova_preempt_check();
     (void)(Vec____Nova_JsonValue_p_method_reserve(nova_self, ((nova_int)1LL)));
-    nova_unit _nv_tmp_2972;
+    nova_unit _nv_tmp_2975;
     {
-        _nv_tmp_2972 = NOVA_UNIT; (void)(((*(((nova_self->data)) + ((nova_self->len)))) = (v), NOVA_UNIT));
+        _nv_tmp_2975 = NOVA_UNIT; (void)(((*(((nova_self->data)) + ((nova_self->len)))) = (v), NOVA_UNIT));
     }
-    (void)(_nv_tmp_2972);
-    nova_int* _nv_ca_2973 = &((nova_self->len));
-    *_nv_ca_2973 = nova_int_checked_add(*_nv_ca_2973, ((nova_int)1LL));
+    (void)(_nv_tmp_2975);
+    nova_int* _nv_ca_2976 = &((nova_self->len));
+    *_nv_ca_2976 = nova_int_checked_add(*_nv_ca_2976, ((nova_int)1LL));
     return nova_self;
 }
 
@@ -23330,74 +23337,74 @@ static nova_int Vec____nova_byte_method_end_index(Nova_Vec____nova_byte* nova_se
 static Nova_Vec____nova_char* Nova_Vec____nova_char_static_new(nova_int cap) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
     if (!((cap >= ((nova_int)0LL)))) nova_contract_violation(NOVA_CONTRACT_PRE, "new", "cap >= 0", "core.nv", 117, NULL);
-    nova_unit _nv_if_2974;
+    nova_unit _nv_if_2977;
     if ((cap == ((nova_int)0LL))) {
-        Nova_Vec____nova_char* _nv_tmp_2975 = (Nova_Vec____nova_char*)nova_alloc(sizeof(Nova_Vec____nova_char));
-        _nv_tmp_2975->data = ((nova_char*)(((nova_int)0LL)));
-        _nv_tmp_2975->len = ((nova_int)0LL);
-        _nv_tmp_2975->cap = ((nova_int)0LL);
-        return _nv_tmp_2975;
+        Nova_Vec____nova_char* _nv_tmp_2978 = (Nova_Vec____nova_char*)nova_alloc(sizeof(Nova_Vec____nova_char));
+        _nv_tmp_2978->data = ((nova_char*)(((nova_int)0LL)));
+        _nv_tmp_2978->len = ((nova_int)0LL);
+        _nv_tmp_2978->cap = ((nova_int)0LL);
+        return _nv_tmp_2978;
     }
-    (void)(_nv_if_2974);
-    Nova_Vec____nova_char* _nv_tmp_2976 = (Nova_Vec____nova_char*)nova_alloc(sizeof(Nova_Vec____nova_char));
-    _nv_tmp_2976->data = nova_fn_11collections3vec9alloc_buf____nova_char(cap);
-    _nv_tmp_2976->len = ((nova_int)0LL);
-    _nv_tmp_2976->cap = cap;
-    return _nv_tmp_2976;
+    (void)(_nv_if_2977);
+    Nova_Vec____nova_char* _nv_tmp_2979 = (Nova_Vec____nova_char*)nova_alloc(sizeof(Nova_Vec____nova_char));
+    _nv_tmp_2979->data = nova_fn_11collections3vec9alloc_buf____nova_char(cap);
+    _nv_tmp_2979->len = ((nova_int)0LL);
+    _nv_tmp_2979->cap = cap;
+    return _nv_tmp_2979;
 }
 
 static Nova_Vec____nova_char* Vec____nova_char_method_push(Nova_Vec____nova_char* nova_self, nova_char v) {
     nova_preempt_check();
     (void)(Vec____nova_char_method_reserve(nova_self, ((nova_int)1LL)));
-    nova_unit _nv_tmp_2977;
+    nova_unit _nv_tmp_2980;
     {
-        _nv_tmp_2977 = NOVA_UNIT; (void)(((*(((nova_self->data)) + ((nova_self->len)))) = (v), NOVA_UNIT));
+        _nv_tmp_2980 = NOVA_UNIT; (void)(((*(((nova_self->data)) + ((nova_self->len)))) = (v), NOVA_UNIT));
     }
-    (void)(_nv_tmp_2977);
-    nova_int* _nv_ca_2978 = &((nova_self->len));
-    *_nv_ca_2978 = nova_int_checked_add(*_nv_ca_2978, ((nova_int)1LL));
+    (void)(_nv_tmp_2980);
+    nova_int* _nv_ca_2981 = &((nova_self->len));
+    *_nv_ca_2981 = nova_int_checked_add(*_nv_ca_2981, ((nova_int)1LL));
     return nova_self;
 }
 
 static NovaValue_VecIter____Nova_JsonValue_p Vec____Nova_JsonValue_p_method_iter(Nova_Vec____Nova_JsonValue_p* nova_self) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    NovaValue_VecIter____Nova_JsonValue_p _nv_tmp_2979;
-    _nv_tmp_2979.data = (nova_self->data);
-    _nv_tmp_2979.idx = ((nova_int)0LL);
-    _nv_tmp_2979.len = (nova_self->len);
-    return _nv_tmp_2979;
+    NovaValue_VecIter____Nova_JsonValue_p _nv_tmp_2982;
+    _nv_tmp_2982.data = (nova_self->data);
+    _nv_tmp_2982.idx = ((nova_int)0LL);
+    _nv_tmp_2982.len = (nova_self->len);
+    return _nv_tmp_2982;
 }
 
 static NovaOpt_Nova_JsonValue_p Nova_VecIter____Nova_JsonValue_p_method_next(NovaValue_VecIter____Nova_JsonValue_p* nova_self) {
     nova_preempt_check();
     nova_int _at_idx = ((*nova_self).idx);
-    nova_unit _nv_if_2980;
+    nova_unit _nv_if_2983;
     if ((_at_idx >= ((*nova_self).len))) {
         return ((NovaOpt_Nova_JsonValue_p){.value = NULL});
     }
-    (void)(_nv_if_2980);
-    Nova_JsonValue* _nv_tmp_2981;
+    (void)(_nv_if_2983);
+    Nova_JsonValue* _nv_tmp_2984;
     {
-        _nv_tmp_2981 = (*((((*nova_self).data)) + (_at_idx)));
+        _nv_tmp_2984 = (*((((*nova_self).data)) + (_at_idx)));
     }
-    Nova_JsonValue* v = _nv_tmp_2981;
-    nova_int* _nv_ca_2982 = &(((*nova_self).idx));
-    *_nv_ca_2982 = nova_int_checked_add(*_nv_ca_2982, ((nova_int)1LL));
+    Nova_JsonValue* v = _nv_tmp_2984;
+    nova_int* _nv_ca_2985 = &(((*nova_self).idx));
+    *_nv_ca_2985 = nova_int_checked_add(*_nv_ca_2985, ((nova_int)1LL));
     return ((NovaOpt_Nova_JsonValue_p){.value = (v)});
 }
 
 static NovaOpt__NovaTuple_2_8_nova_str_16_Nova_JsonValue_p Nova_IndexMapIter____nova_str__Nova_JsonValue_p_method_next(Nova_IndexMapIter____nova_str__Nova_JsonValue_p* nova_self) {
     nova_preempt_check();
-    NovaOpt__NovaTuple_2_8_nova_str_16_Nova_JsonValue_p _nv_if_2983;
+    NovaOpt__NovaTuple_2_8_nova_str_16_Nova_JsonValue_p _nv_if_2986;
     if (((nova_self->pos) >= Vec_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p_method_len(((nova_self->map)->entries)))) {
-        _nv_if_2983 = ((NovaOpt__NovaTuple_2_8_nova_str_16_Nova_JsonValue_p){.tag = NOVA_TAG_Option_None});
+        _nv_if_2986 = ((NovaOpt__NovaTuple_2_8_nova_str_16_Nova_JsonValue_p){.tag = NOVA_TAG_Option_None});
     } else {
         _NovaTuple_2_8_nova_str_16_Nova_JsonValue_p pair = (*(_NovaTuple_2_8_nova_str_16_Nova_JsonValue_p*)nova_idx_chk((void*)(((nova_self->map)->entries)), ((nova_self->pos)), sizeof(_NovaTuple_2_8_nova_str_16_Nova_JsonValue_p)));
-        nova_int* _nv_ca_2984 = &((nova_self->pos));
-        *_nv_ca_2984 = nova_int_checked_add(*_nv_ca_2984, ((nova_int)1LL));
-        _nv_if_2983 = ((NovaOpt__NovaTuple_2_8_nova_str_16_Nova_JsonValue_p){.tag = NOVA_TAG_Option_Some, .value = (pair)});
+        nova_int* _nv_ca_2987 = &((nova_self->pos));
+        *_nv_ca_2987 = nova_int_checked_add(*_nv_ca_2987, ((nova_int)1LL));
+        _nv_if_2986 = ((NovaOpt__NovaTuple_2_8_nova_str_16_Nova_JsonValue_p){.tag = NOVA_TAG_Option_Some, .value = (pair)});
     }
-    return _nv_if_2983;
+    return _nv_if_2986;
 }
 
 static nova_int Vec____Nova_JsonValue_p_method_len(Nova_Vec____Nova_JsonValue_p* nova_self) {
@@ -23408,99 +23415,99 @@ static nova_int Vec____Nova_JsonValue_p_method_len(Nova_Vec____Nova_JsonValue_p*
 static Nova_Vec____Nova_SerFrame_p* Nova_Vec____Nova_SerFrame_p_static_new(nova_int cap) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
     if (!((cap >= ((nova_int)0LL)))) nova_contract_violation(NOVA_CONTRACT_PRE, "new", "cap >= 0", "core.nv", 117, NULL);
-    nova_unit _nv_if_2985;
+    nova_unit _nv_if_2988;
     if ((cap == ((nova_int)0LL))) {
-        Nova_Vec____Nova_SerFrame_p* _nv_tmp_2986 = (Nova_Vec____Nova_SerFrame_p*)nova_alloc(sizeof(Nova_Vec____Nova_SerFrame_p));
-        _nv_tmp_2986->data = ((Nova_SerFrame**)(((nova_int)0LL)));
-        _nv_tmp_2986->len = ((nova_int)0LL);
-        _nv_tmp_2986->cap = ((nova_int)0LL);
-        return _nv_tmp_2986;
+        Nova_Vec____Nova_SerFrame_p* _nv_tmp_2989 = (Nova_Vec____Nova_SerFrame_p*)nova_alloc(sizeof(Nova_Vec____Nova_SerFrame_p));
+        _nv_tmp_2989->data = ((Nova_SerFrame**)(((nova_int)0LL)));
+        _nv_tmp_2989->len = ((nova_int)0LL);
+        _nv_tmp_2989->cap = ((nova_int)0LL);
+        return _nv_tmp_2989;
     }
-    (void)(_nv_if_2985);
-    Nova_Vec____Nova_SerFrame_p* _nv_tmp_2987 = (Nova_Vec____Nova_SerFrame_p*)nova_alloc(sizeof(Nova_Vec____Nova_SerFrame_p));
-    _nv_tmp_2987->data = nova_fn_11collections3vec9alloc_buf____Nova_SerFrame_p(cap);
-    _nv_tmp_2987->len = ((nova_int)0LL);
-    _nv_tmp_2987->cap = cap;
-    return _nv_tmp_2987;
+    (void)(_nv_if_2988);
+    Nova_Vec____Nova_SerFrame_p* _nv_tmp_2990 = (Nova_Vec____Nova_SerFrame_p*)nova_alloc(sizeof(Nova_Vec____Nova_SerFrame_p));
+    _nv_tmp_2990->data = nova_fn_11collections3vec9alloc_buf____Nova_SerFrame_p(cap);
+    _nv_tmp_2990->len = ((nova_int)0LL);
+    _nv_tmp_2990->cap = cap;
+    return _nv_tmp_2990;
 }
 
 static Nova_Vec____Nova_SerFrame_p* Vec____Nova_SerFrame_p_method_push(Nova_Vec____Nova_SerFrame_p* nova_self, Nova_SerFrame* v) {
     nova_preempt_check();
     (void)(Vec____Nova_SerFrame_p_method_reserve(nova_self, ((nova_int)1LL)));
-    nova_unit _nv_tmp_2988;
+    nova_unit _nv_tmp_2991;
     {
-        _nv_tmp_2988 = NOVA_UNIT; (void)(((*(((nova_self->data)) + ((nova_self->len)))) = (v), NOVA_UNIT));
+        _nv_tmp_2991 = NOVA_UNIT; (void)(((*(((nova_self->data)) + ((nova_self->len)))) = (v), NOVA_UNIT));
     }
-    (void)(_nv_tmp_2988);
-    nova_int* _nv_ca_2989 = &((nova_self->len));
-    *_nv_ca_2989 = nova_int_checked_add(*_nv_ca_2989, ((nova_int)1LL));
+    (void)(_nv_tmp_2991);
+    nova_int* _nv_ca_2992 = &((nova_self->len));
+    *_nv_ca_2992 = nova_int_checked_add(*_nv_ca_2992, ((nova_int)1LL));
     return nova_self;
 }
 
 static NovaOpt_Nova_SerFrame_p Vec____Nova_SerFrame_p_method_pop(Nova_Vec____Nova_SerFrame_p* nova_self) {
     nova_preempt_check();
-    nova_unit _nv_if_2990;
+    nova_unit _nv_if_2993;
     if (((nova_self->len) == ((nova_int)0LL))) {
         return ((NovaOpt_Nova_SerFrame_p){.value = NULL});
     }
-    (void)(_nv_if_2990);
-    nova_int* _nv_ca_2991 = &((nova_self->len));
-    *_nv_ca_2991 = nova_int_checked_sub(*_nv_ca_2991, ((nova_int)1LL));
-    Nova_SerFrame* _nv_tmp_2992;
+    (void)(_nv_if_2993);
+    nova_int* _nv_ca_2994 = &((nova_self->len));
+    *_nv_ca_2994 = nova_int_checked_sub(*_nv_ca_2994, ((nova_int)1LL));
+    Nova_SerFrame* _nv_tmp_2995;
     {
-        _nv_tmp_2992 = (*(((nova_self->data)) + ((nova_self->len))));
+        _nv_tmp_2995 = (*(((nova_self->data)) + ((nova_self->len))));
     }
-    return ((NovaOpt_Nova_SerFrame_p){.value = (_nv_tmp_2992)});
+    return ((NovaOpt_Nova_SerFrame_p){.value = (_nv_tmp_2995)});
 }
 
 static nova_str Nova_nova_int_method_to_str(nova_int nova_self) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    Nova_StringBuilder* _nv_interp_sb_2993 = Nova_StringBuilder_static_new(16);
-    nova_fn_7runtime14string_builder16int_display_spec(_nv_interp_sb_2993, (nova_int)(nova_self), ((nova_int)0LL), ((nova_int)10LL), false, false, false, false, nova_make_Align_Left(), (nova_char)(32U));
-    nova_str _nv_interp_str_2994 = Nova_StringBuilder_consume_into_str(_nv_interp_sb_2993);
-    return _nv_interp_str_2994;
+    Nova_StringBuilder* _nv_interp_sb_2996 = Nova_StringBuilder_static_new(16);
+    nova_fn_7runtime14string_builder16int_display_spec(_nv_interp_sb_2996, (nova_int)(nova_self), ((nova_int)0LL), ((nova_int)10LL), false, false, false, false, nova_make_Align_Left(), (nova_char)(32U));
+    nova_str _nv_interp_str_2997 = Nova_StringBuilder_consume_into_str(_nv_interp_sb_2996);
+    return _nv_interp_str_2997;
 }
 
 static nova_str Nova_uint64_t_method_to_str(uint64_t nova_self) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    Nova_StringBuilder* _nv_interp_sb_2995 = Nova_StringBuilder_static_new(16);
-    Nova_StringBuilder_method_append(_nv_interp_sb_2995, nova_uint_to_str((nova_self)));
-    nova_str _nv_interp_str_2996 = Nova_StringBuilder_consume_into_str(_nv_interp_sb_2995);
-    return _nv_interp_str_2996;
+    Nova_StringBuilder* _nv_interp_sb_2998 = Nova_StringBuilder_static_new(16);
+    Nova_StringBuilder_method_append(_nv_interp_sb_2998, nova_uint_to_str((nova_self)));
+    nova_str _nv_interp_str_2999 = Nova_StringBuilder_consume_into_str(_nv_interp_sb_2998);
+    return _nv_interp_str_2999;
 }
 
 static Nova_Vec____Nova_SerFrame_p* Vec____Nova_SerFrame_p_method_push__Nova_SerFrame_p(Nova_Vec____Nova_SerFrame_p* nova_self, Nova_SerFrame* v) {
     nova_preempt_check();
     (void)(Vec____Nova_SerFrame_p_method_reserve(nova_self, ((nova_int)1LL)));
-    nova_unit _nv_tmp_2997;
+    nova_unit _nv_tmp_3000;
     {
-        _nv_tmp_2997 = NOVA_UNIT; (void)(((*(((nova_self->data)) + ((nova_self->len)))) = (v), NOVA_UNIT));
+        _nv_tmp_3000 = NOVA_UNIT; (void)(((*(((nova_self->data)) + ((nova_self->len)))) = (v), NOVA_UNIT));
     }
-    (void)(_nv_tmp_2997);
-    nova_int* _nv_ca_2998 = &((nova_self->len));
-    *_nv_ca_2998 = nova_int_checked_add(*_nv_ca_2998, ((nova_int)1LL));
+    (void)(_nv_tmp_3000);
+    nova_int* _nv_ca_3001 = &((nova_self->len));
+    *_nv_ca_3001 = nova_int_checked_add(*_nv_ca_3001, ((nova_int)1LL));
     return nova_self;
 }
 
 static nova_str Nova_nova_f64_method_to_str(nova_f64 nova_self) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    Nova_StringBuilder* _nv_interp_sb_2999 = Nova_StringBuilder_static_new(16);
-    nova_fn_7runtime14string_builder16f64_display_spec(_nv_interp_sb_2999, (double)(nova_self), ((nova_int)0LL), false, ((nova_int)0LL), false, false, nova_make_Align_Left(), (nova_char)(32U));
-    nova_str _nv_interp_str_3000 = Nova_StringBuilder_consume_into_str(_nv_interp_sb_2999);
-    return _nv_interp_str_3000;
+    Nova_StringBuilder* _nv_interp_sb_3002 = Nova_StringBuilder_static_new(16);
+    nova_fn_7runtime14string_builder16f64_display_spec(_nv_interp_sb_3002, (double)(nova_self), ((nova_int)0LL), false, ((nova_int)0LL), false, false, nova_make_Align_Left(), (nova_char)(32U));
+    nova_str _nv_interp_str_3003 = Nova_StringBuilder_consume_into_str(_nv_interp_sb_3002);
+    return _nv_interp_str_3003;
 }
 
 static NovaOpt_Nova_JsonValue_p Vec____Nova_JsonValue_p_method_get(Nova_Vec____Nova_JsonValue_p* nova_self, nova_int i) {
     nova_preempt_check();
-    nova_unit _nv_if_3001;
+    nova_unit _nv_if_3004;
     if (((((nova_int)0LL) <= i) && (i < (nova_self->len)))) {
-        Nova_JsonValue* _nv_tmp_3002;
+        Nova_JsonValue* _nv_tmp_3005;
         {
-            _nv_tmp_3002 = (*(((nova_self->data)) + (i)));
+            _nv_tmp_3005 = (*(((nova_self->data)) + (i)));
         }
-        return ((NovaOpt_Nova_JsonValue_p){.value = (_nv_tmp_3002)});
+        return ((NovaOpt_Nova_JsonValue_p){.value = (_nv_tmp_3005)});
     }
-    (void)(_nv_if_3001);
+    (void)(_nv_if_3004);
     return ((NovaOpt_Nova_JsonValue_p){.value = NULL});
 }
 
@@ -23512,51 +23519,51 @@ static Nova_Vec____nova_str* Nova_Nova_Vec____nova_str_method_collect(Nova_Vec__
 
 static Nova_Vec____nova_str* IndexMap____nova_str__Nova_JsonValue_p_method_keys(Nova_IndexMap____nova_str__Nova_JsonValue_p* nova_self) {
     nova_preempt_check();
-    Nova_Vec____nova_str* _nv_tmp_3003 = Nova_Vec____nova_str_static_new(0);
-    Nova_Vec____nova_str* result = _nv_tmp_3003;
-    NovaValue_VecIter_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p _nv_tmp_3004 = Vec_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p_method_iter((nova_self->entries));
-    nova_unit _nv_tmp_3006;
+    Nova_Vec____nova_str* _nv_tmp_3006 = Nova_Vec____nova_str_static_new(0);
+    Nova_Vec____nova_str* result = _nv_tmp_3006;
+    NovaValue_VecIter_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p _nv_tmp_3007 = Vec_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p_method_iter((nova_self->entries));
+    nova_unit _nv_tmp_3009;
     for (;;) {
-        NovaOpt__NovaTuple_2_8_nova_str_16_Nova_JsonValue_p _nv_tmp_3005 = Nova_VecIter_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p_method_next(&_nv_tmp_3004);
-        if (_nv_tmp_3005.tag == NOVA_TAG_Option_None) break;
-        _NovaTuple_2_8_nova_str_16_Nova_JsonValue_p pair = _nv_tmp_3005.value;
+        NovaOpt__NovaTuple_2_8_nova_str_16_Nova_JsonValue_p _nv_tmp_3008 = Nova_VecIter_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p_method_next(&_nv_tmp_3007);
+        if (_nv_tmp_3008.tag == NOVA_TAG_Option_None) break;
+        _NovaTuple_2_8_nova_str_16_Nova_JsonValue_p pair = _nv_tmp_3008.value;
         nova_preempt_check();
         (void)(Vec____nova_str_method_push(result, (pair.f0)));
     }
-    _nv_tmp_3006 = NOVA_UNIT;
-    (void)(_nv_tmp_3006);
+    _nv_tmp_3009 = NOVA_UNIT;
+    (void)(_nv_tmp_3009);
     return result;
 }
 
 static Nova_Vec____nova_int* Nova_Vec____nova_int_static_new(nova_int cap) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
     if (!((cap >= ((nova_int)0LL)))) nova_contract_violation(NOVA_CONTRACT_PRE, "new", "cap >= 0", "core.nv", 117, NULL);
-    nova_unit _nv_if_3007;
+    nova_unit _nv_if_3010;
     if ((cap == ((nova_int)0LL))) {
-        Nova_Vec____nova_int* _nv_tmp_3008 = (Nova_Vec____nova_int*)nova_alloc(sizeof(Nova_Vec____nova_int));
-        _nv_tmp_3008->data = ((nova_int*)(((nova_int)0LL)));
-        _nv_tmp_3008->len = ((nova_int)0LL);
-        _nv_tmp_3008->cap = ((nova_int)0LL);
-        return _nv_tmp_3008;
+        Nova_Vec____nova_int* _nv_tmp_3011 = (Nova_Vec____nova_int*)nova_alloc(sizeof(Nova_Vec____nova_int));
+        _nv_tmp_3011->data = ((nova_int*)(((nova_int)0LL)));
+        _nv_tmp_3011->len = ((nova_int)0LL);
+        _nv_tmp_3011->cap = ((nova_int)0LL);
+        return _nv_tmp_3011;
     }
-    (void)(_nv_if_3007);
-    Nova_Vec____nova_int* _nv_tmp_3009 = (Nova_Vec____nova_int*)nova_alloc(sizeof(Nova_Vec____nova_int));
-    _nv_tmp_3009->data = nova_fn_11collections3vec9alloc_buf____nova_int(cap);
-    _nv_tmp_3009->len = ((nova_int)0LL);
-    _nv_tmp_3009->cap = cap;
-    return _nv_tmp_3009;
+    (void)(_nv_if_3010);
+    Nova_Vec____nova_int* _nv_tmp_3012 = (Nova_Vec____nova_int*)nova_alloc(sizeof(Nova_Vec____nova_int));
+    _nv_tmp_3012->data = nova_fn_11collections3vec9alloc_buf____nova_int(cap);
+    _nv_tmp_3012->len = ((nova_int)0LL);
+    _nv_tmp_3012->cap = cap;
+    return _nv_tmp_3012;
 }
 
 static Nova_Vec____nova_int* Vec____nova_int_method_push(Nova_Vec____nova_int* nova_self, nova_int v) {
     nova_preempt_check();
     (void)(Vec____nova_int_method_reserve(nova_self, ((nova_int)1LL)));
-    nova_unit _nv_tmp_3010;
+    nova_unit _nv_tmp_3013;
     {
-        _nv_tmp_3010 = NOVA_UNIT; (void)(((*(((nova_self->data)) + ((nova_self->len)))) = (v), NOVA_UNIT));
+        _nv_tmp_3013 = NOVA_UNIT; (void)(((*(((nova_self->data)) + ((nova_self->len)))) = (v), NOVA_UNIT));
     }
-    (void)(_nv_tmp_3010);
-    nova_int* _nv_ca_3011 = &((nova_self->len));
-    *_nv_ca_3011 = nova_int_checked_add(*_nv_ca_3011, ((nova_int)1LL));
+    (void)(_nv_tmp_3013);
+    nova_int* _nv_ca_3014 = &((nova_self->len));
+    *_nv_ca_3014 = nova_int_checked_add(*_nv_ca_3014, ((nova_int)1LL));
     return nova_self;
 }
 
@@ -23568,32 +23575,32 @@ static nova_int Vec____nova_int_method_len(Nova_Vec____nova_int* nova_self) {
 static Nova_Vec____nova_f64* Nova_Vec____nova_f64_static_new(nova_int cap) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
     if (!((cap >= ((nova_int)0LL)))) nova_contract_violation(NOVA_CONTRACT_PRE, "new", "cap >= 0", "core.nv", 117, NULL);
-    nova_unit _nv_if_3012;
+    nova_unit _nv_if_3015;
     if ((cap == ((nova_int)0LL))) {
-        Nova_Vec____nova_f64* _nv_tmp_3013 = (Nova_Vec____nova_f64*)nova_alloc(sizeof(Nova_Vec____nova_f64));
-        _nv_tmp_3013->data = ((nova_f64*)(((nova_int)0LL)));
-        _nv_tmp_3013->len = ((nova_int)0LL);
-        _nv_tmp_3013->cap = ((nova_int)0LL);
-        return _nv_tmp_3013;
+        Nova_Vec____nova_f64* _nv_tmp_3016 = (Nova_Vec____nova_f64*)nova_alloc(sizeof(Nova_Vec____nova_f64));
+        _nv_tmp_3016->data = ((nova_f64*)(((nova_int)0LL)));
+        _nv_tmp_3016->len = ((nova_int)0LL);
+        _nv_tmp_3016->cap = ((nova_int)0LL);
+        return _nv_tmp_3016;
     }
-    (void)(_nv_if_3012);
-    Nova_Vec____nova_f64* _nv_tmp_3014 = (Nova_Vec____nova_f64*)nova_alloc(sizeof(Nova_Vec____nova_f64));
-    _nv_tmp_3014->data = nova_fn_11collections3vec9alloc_buf____nova_f64(cap);
-    _nv_tmp_3014->len = ((nova_int)0LL);
-    _nv_tmp_3014->cap = cap;
-    return _nv_tmp_3014;
+    (void)(_nv_if_3015);
+    Nova_Vec____nova_f64* _nv_tmp_3017 = (Nova_Vec____nova_f64*)nova_alloc(sizeof(Nova_Vec____nova_f64));
+    _nv_tmp_3017->data = nova_fn_11collections3vec9alloc_buf____nova_f64(cap);
+    _nv_tmp_3017->len = ((nova_int)0LL);
+    _nv_tmp_3017->cap = cap;
+    return _nv_tmp_3017;
 }
 
 static Nova_Vec____nova_f64* Vec____nova_f64_method_push(Nova_Vec____nova_f64* nova_self, nova_f64 v) {
     nova_preempt_check();
     (void)(Vec____nova_f64_method_reserve(nova_self, ((nova_int)1LL)));
-    nova_unit _nv_tmp_3015;
+    nova_unit _nv_tmp_3018;
     {
-        _nv_tmp_3015 = NOVA_UNIT; (void)(((*(((nova_self->data)) + ((nova_self->len)))) = (v), NOVA_UNIT));
+        _nv_tmp_3018 = NOVA_UNIT; (void)(((*(((nova_self->data)) + ((nova_self->len)))) = (v), NOVA_UNIT));
     }
-    (void)(_nv_tmp_3015);
-    nova_int* _nv_ca_3016 = &((nova_self->len));
-    *_nv_ca_3016 = nova_int_checked_add(*_nv_ca_3016, ((nova_int)1LL));
+    (void)(_nv_tmp_3018);
+    nova_int* _nv_ca_3019 = &((nova_self->len));
+    *_nv_ca_3019 = nova_int_checked_add(*_nv_ca_3019, ((nova_int)1LL));
     return nova_self;
 }
 
@@ -23609,47 +23616,27 @@ static nova_int Vec____nova_int_method_cap(Nova_Vec____nova_int* nova_self) {
 
 static NovaOpt_nova_int Vec____nova_int_method_get(Nova_Vec____nova_int* nova_self, nova_int i) {
     nova_preempt_check();
-    nova_unit _nv_if_3017;
+    nova_unit _nv_if_3020;
     if (((((nova_int)0LL) <= i) && (i < (nova_self->len)))) {
-        nova_int _nv_tmp_3018;
+        nova_int _nv_tmp_3021;
         {
-            _nv_tmp_3018 = (nova_int)((*(((nova_self->data)) + (i))));
+            _nv_tmp_3021 = (nova_int)((*(((nova_self->data)) + (i))));
         }
-        return ((NovaOpt_nova_int){.tag = NOVA_TAG_Option_Some, .value = (_nv_tmp_3018)});
+        return ((NovaOpt_nova_int){.tag = NOVA_TAG_Option_Some, .value = (_nv_tmp_3021)});
     }
-    (void)(_nv_if_3017);
+    (void)(_nv_if_3020);
     return ((NovaOpt_nova_int){.tag = NOVA_TAG_Option_None});
 }
 
 static nova_unit Nova_Option_method_display_nova_str(NovaOpt_nova_str nova_self, Nova_FmtCtx* f) {
     nova_preempt_check();
-    NovaOpt_nova_str _nv_scr_3019 = nova_self;
-    nova_unit _nv_match_3020;
-    int _nv_matched_3021 = 0;
-    if (!_nv_matched_3021 && ((_nv_scr_3019.tag == NOVA_TAG_Option_Some))) {
-        nova_str v = _nv_scr_3019.value;
-        (void)(Nova_FmtCtx_method_write(f, Nova_str_method_bytes(_nova_strlit_f3b35ec77e5c32fb)));
-        (void)(Nova_str_method_display(v, f));
-        _nv_match_3020 = Nova_FmtCtx_method_write(f, Nova_str_method_bytes(_nova_strlit_af63a44c86018d64));
-        _nv_matched_3021 = 1;
-    }
-    if (!_nv_matched_3021 && ((_nv_scr_3019.tag == NOVA_TAG_Option_None))) {
-        _nv_match_3020 = Nova_FmtCtx_method_write(f, Nova_str_method_bytes(_nova_strlit_669b18c6d2d9c95b));
-        _nv_matched_3021 = 1;
-    }
-    _nv_match_3020;
-    return NOVA_UNIT;
-}
-
-static nova_unit Nova_Option_method_display_nova_int(NovaOpt_nova_int nova_self, Nova_FmtCtx* f) {
-    nova_preempt_check();
-    NovaOpt_nova_int _nv_scr_3022 = nova_self;
+    NovaOpt_nova_str _nv_scr_3022 = nova_self;
     nova_unit _nv_match_3023;
     int _nv_matched_3024 = 0;
     if (!_nv_matched_3024 && ((_nv_scr_3022.tag == NOVA_TAG_Option_Some))) {
-        nova_int v = _nv_scr_3022.value;
+        nova_str v = _nv_scr_3022.value;
         (void)(Nova_FmtCtx_method_write(f, Nova_str_method_bytes(_nova_strlit_f3b35ec77e5c32fb)));
-        (void)(Nova_int_method_display(v, f));
+        (void)(Nova_str_method_display(v, f));
         _nv_match_3023 = Nova_FmtCtx_method_write(f, Nova_str_method_bytes(_nova_strlit_af63a44c86018d64));
         _nv_matched_3024 = 1;
     }
@@ -23661,55 +23648,75 @@ static nova_unit Nova_Option_method_display_nova_int(NovaOpt_nova_int nova_self,
     return NOVA_UNIT;
 }
 
-static nova_unit Nova_Result_method_display_nova_int_nova_str(NovaRes_nova_int_nova_str* nova_self, Nova_FmtCtx* f) {
+static nova_unit Nova_Option_method_display_nova_int(NovaOpt_nova_int nova_self, Nova_FmtCtx* f) {
     nova_preempt_check();
-    NovaRes_nova_int_nova_str* _nv_scr_3025 = nova_self;
+    NovaOpt_nova_int _nv_scr_3025 = nova_self;
     nova_unit _nv_match_3026;
     int _nv_matched_3027 = 0;
-    if (!_nv_matched_3027 && ((_nv_scr_3025->tag == NOVA_TAG_Result_Ok))) {
-        nova_int v = _nv_scr_3025->payload.Ok._0;
-        (void)(Nova_FmtCtx_method_write(f, Nova_str_method_bytes(_nova_strlit_3022fb19bf922f85)));
+    if (!_nv_matched_3027 && ((_nv_scr_3025.tag == NOVA_TAG_Option_Some))) {
+        nova_int v = _nv_scr_3025.value;
+        (void)(Nova_FmtCtx_method_write(f, Nova_str_method_bytes(_nova_strlit_f3b35ec77e5c32fb)));
         (void)(Nova_int_method_display(v, f));
         _nv_match_3026 = Nova_FmtCtx_method_write(f, Nova_str_method_bytes(_nova_strlit_af63a44c86018d64));
         _nv_matched_3027 = 1;
     }
-    if (!_nv_matched_3027 && ((_nv_scr_3025->tag == NOVA_TAG_Result_Err))) {
-        nova_str e = _nv_scr_3025->payload.Err._0;
-        (void)(Nova_FmtCtx_method_write(f, Nova_str_method_bytes(_nova_strlit_dc5b0e6c70efa4cc)));
-        (void)(Nova_str_method_display(e, f));
-        _nv_match_3026 = Nova_FmtCtx_method_write(f, Nova_str_method_bytes(_nova_strlit_af63a44c86018d64));
+    if (!_nv_matched_3027 && ((_nv_scr_3025.tag == NOVA_TAG_Option_None))) {
+        _nv_match_3026 = Nova_FmtCtx_method_write(f, Nova_str_method_bytes(_nova_strlit_669b18c6d2d9c95b));
         _nv_matched_3027 = 1;
     }
     _nv_match_3026;
     return NOVA_UNIT;
 }
 
+static nova_unit Nova_Result_method_display_nova_int_nova_str(NovaRes_nova_int_nova_str* nova_self, Nova_FmtCtx* f) {
+    nova_preempt_check();
+    NovaRes_nova_int_nova_str* _nv_scr_3028 = nova_self;
+    nova_unit _nv_match_3029;
+    int _nv_matched_3030 = 0;
+    if (!_nv_matched_3030 && ((_nv_scr_3028->tag == NOVA_TAG_Result_Ok))) {
+        nova_int v = _nv_scr_3028->payload.Ok._0;
+        (void)(Nova_FmtCtx_method_write(f, Nova_str_method_bytes(_nova_strlit_3022fb19bf922f85)));
+        (void)(Nova_int_method_display(v, f));
+        _nv_match_3029 = Nova_FmtCtx_method_write(f, Nova_str_method_bytes(_nova_strlit_af63a44c86018d64));
+        _nv_matched_3030 = 1;
+    }
+    if (!_nv_matched_3030 && ((_nv_scr_3028->tag == NOVA_TAG_Result_Err))) {
+        nova_str e = _nv_scr_3028->payload.Err._0;
+        (void)(Nova_FmtCtx_method_write(f, Nova_str_method_bytes(_nova_strlit_dc5b0e6c70efa4cc)));
+        (void)(Nova_str_method_display(e, f));
+        _nv_match_3029 = Nova_FmtCtx_method_write(f, Nova_str_method_bytes(_nova_strlit_af63a44c86018d64));
+        _nv_matched_3030 = 1;
+    }
+    _nv_match_3029;
+    return NOVA_UNIT;
+}
+
 static nova_unit Vec____nova_int_method_display(Nova_Vec____nova_int* nova_self, Nova_FmtCtx* f) {
     nova_preempt_check();
     (void)(Nova_FmtCtx_method_write(f, Nova_str_method_bytes(_nova_strlit_e4b7fd0818d93bda)));
-    nova_int _nv_tmp_3028 = (nova_self->len);
-    nova_unit _nv_tmp_3029;
-    for (nova_int i = ((nova_int)0LL); i < _nv_tmp_3028; i++) {
+    nova_int _nv_tmp_3031 = (nova_self->len);
+    nova_unit _nv_tmp_3032;
+    for (nova_int i = ((nova_int)0LL); i < _nv_tmp_3031; i++) {
         nova_preempt_check();
-        nova_unit _nv_if_3030;
+        nova_unit _nv_if_3033;
         if ((i > ((nova_int)0LL))) {
-            _nv_if_3030 = NOVA_UNIT; (void)(Nova_FmtCtx_method_write(f, Nova_str_method_bytes(_nova_strlit_07d38007b49acdd1)));
+            _nv_if_3033 = NOVA_UNIT; (void)(Nova_FmtCtx_method_write(f, Nova_str_method_bytes(_nova_strlit_07d38007b49acdd1)));
         }
-        (void)(_nv_if_3030);
-        nova_unit _nv_tmp_3031;
+        (void)(_nv_if_3033);
+        nova_unit _nv_tmp_3034;
         {
-            nova_unit _nv_tmp_3033;
+            nova_unit _nv_tmp_3036;
             {
-                nova_int __nova_view_e_nv_view_3032 = (*(((nova_self->data)) + (i)));
-                nova_int e = __nova_view_e_nv_view_3032;
-                _nv_tmp_3033 = NOVA_UNIT; (void)(Nova_int_method_display(e, f));
+                nova_int __nova_view_e_nv_view_3035 = (*(((nova_self->data)) + (i)));
+                nova_int e = __nova_view_e_nv_view_3035;
+                _nv_tmp_3036 = NOVA_UNIT; (void)(Nova_int_method_display(e, f));
             }
-            _nv_tmp_3031 = NOVA_UNIT; (void)(_nv_tmp_3033);
+            _nv_tmp_3034 = NOVA_UNIT; (void)(_nv_tmp_3036);
         }
-        (void)(_nv_tmp_3031);
+        (void)(_nv_tmp_3034);
     }
-    _nv_tmp_3029 = NOVA_UNIT;
-    (void)(_nv_tmp_3029);
+    _nv_tmp_3032 = NOVA_UNIT;
+    (void)(_nv_tmp_3032);
     Nova_FmtCtx_method_write(f, Nova_str_method_bytes(_nova_strlit_af64104c860244e8));
     return NOVA_UNIT;
 }
@@ -23717,11 +23724,11 @@ static nova_unit Vec____nova_int_method_display(Nova_Vec____nova_int* nova_self,
 static nova_int Vec____nova_int_method_index(Nova_Vec____nova_int* nova_self, nova_int i) {
     nova_preempt_check();
     if (!(((((nova_int)0LL) <= i) && (i < (nova_self->len))))) nova_contract_violation(NOVA_CONTRACT_PRE, "index", "0 <= i && i < @len", "access.nv", 31, NULL);
-    nova_int _nv_tmp_3034;
+    nova_int _nv_tmp_3037;
     {
-        _nv_tmp_3034 = (nova_int)((*(((nova_self->data)) + (i))));
+        _nv_tmp_3037 = (nova_int)((*(((nova_self->data)) + (i))));
     }
-    return _nv_tmp_3034;
+    return _nv_tmp_3037;
 }
 
 static Nova_Vec____nova_int* Nova_Vec____nova_int_static_of(Nova_Vec____nova_int* args) {
@@ -23733,32 +23740,32 @@ static Nova_Vec____nova_int* Nova_Vec____nova_int_static_of(Nova_Vec____nova_int
 static Nova_Vec____Nova_ProbeShape_p* Nova_Vec____Nova_ProbeShape_p_static_new(nova_int cap) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
     if (!((cap >= ((nova_int)0LL)))) nova_contract_violation(NOVA_CONTRACT_PRE, "new", "cap >= 0", "core.nv", 117, NULL);
-    nova_unit _nv_if_3035;
+    nova_unit _nv_if_3038;
     if ((cap == ((nova_int)0LL))) {
-        Nova_Vec____Nova_ProbeShape_p* _nv_tmp_3036 = (Nova_Vec____Nova_ProbeShape_p*)nova_alloc(sizeof(Nova_Vec____Nova_ProbeShape_p));
-        _nv_tmp_3036->data = ((Nova_ProbeShape**)(((nova_int)0LL)));
-        _nv_tmp_3036->len = ((nova_int)0LL);
-        _nv_tmp_3036->cap = ((nova_int)0LL);
-        return _nv_tmp_3036;
+        Nova_Vec____Nova_ProbeShape_p* _nv_tmp_3039 = (Nova_Vec____Nova_ProbeShape_p*)nova_alloc(sizeof(Nova_Vec____Nova_ProbeShape_p));
+        _nv_tmp_3039->data = ((Nova_ProbeShape**)(((nova_int)0LL)));
+        _nv_tmp_3039->len = ((nova_int)0LL);
+        _nv_tmp_3039->cap = ((nova_int)0LL);
+        return _nv_tmp_3039;
     }
-    (void)(_nv_if_3035);
-    Nova_Vec____Nova_ProbeShape_p* _nv_tmp_3037 = (Nova_Vec____Nova_ProbeShape_p*)nova_alloc(sizeof(Nova_Vec____Nova_ProbeShape_p));
-    _nv_tmp_3037->data = nova_fn_11collections3vec9alloc_buf____Nova_ProbeShape_p(cap);
-    _nv_tmp_3037->len = ((nova_int)0LL);
-    _nv_tmp_3037->cap = cap;
-    return _nv_tmp_3037;
+    (void)(_nv_if_3038);
+    Nova_Vec____Nova_ProbeShape_p* _nv_tmp_3040 = (Nova_Vec____Nova_ProbeShape_p*)nova_alloc(sizeof(Nova_Vec____Nova_ProbeShape_p));
+    _nv_tmp_3040->data = nova_fn_11collections3vec9alloc_buf____Nova_ProbeShape_p(cap);
+    _nv_tmp_3040->len = ((nova_int)0LL);
+    _nv_tmp_3040->cap = cap;
+    return _nv_tmp_3040;
 }
 
 static Nova_Vec____Nova_ProbeShape_p* Vec____Nova_ProbeShape_p_method_push(Nova_Vec____Nova_ProbeShape_p* nova_self, Nova_ProbeShape* v) {
     nova_preempt_check();
     (void)(Vec____Nova_ProbeShape_p_method_reserve(nova_self, ((nova_int)1LL)));
-    nova_unit _nv_tmp_3038;
+    nova_unit _nv_tmp_3041;
     {
-        _nv_tmp_3038 = NOVA_UNIT; (void)(((*(((nova_self->data)) + ((nova_self->len)))) = (v), NOVA_UNIT));
+        _nv_tmp_3041 = NOVA_UNIT; (void)(((*(((nova_self->data)) + ((nova_self->len)))) = (v), NOVA_UNIT));
     }
-    (void)(_nv_tmp_3038);
-    nova_int* _nv_ca_3039 = &((nova_self->len));
-    *_nv_ca_3039 = nova_int_checked_add(*_nv_ca_3039, ((nova_int)1LL));
+    (void)(_nv_tmp_3041);
+    nova_int* _nv_ca_3042 = &((nova_self->len));
+    *_nv_ca_3042 = nova_int_checked_add(*_nv_ca_3042, ((nova_int)1LL));
     return nova_self;
 }
 
@@ -23771,102 +23778,102 @@ static Nova_Vec____Nova_ProbeShape_p* Nova_Vec____Nova_ProbeShape_p_static_of(No
 static NovaRes_nova_str_NovaValue_SerError* nova_fn_8encoding5serde11json_encode____Nova_ProbeDto_p(Nova_ProbeDto* v) {
     nova_preempt_check();
     Nova_JsonSerializer* s = Nova_JsonSerializer_static_new();
-    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3040 = Nova_ProbeDto_method_serialize____Nova_JsonSerializer_p(v, s);
-    if (_nv_tmp_3040->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 395); return nova_make_NovaRes_nova_str_NovaValue_SerError_Err(_nv_tmp_3040->payload.Err._0); }
-    (void)((_nv_tmp_3040->payload.Ok._0));
-    NovaRes_nova_str_NovaValue_SerError* _nv_if_3041;
+    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3043 = Nova_ProbeDto_method_serialize____Nova_JsonSerializer_p(v, s);
+    if (_nv_tmp_3043->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 395); return nova_make_NovaRes_nova_str_NovaValue_SerError_Err(_nv_tmp_3043->payload.Err._0); }
+    (void)((_nv_tmp_3043->payload.Ok._0));
+    NovaRes_nova_str_NovaValue_SerError* _nv_if_3044;
     if ((s->has_root)) {
-        _nv_if_3041 = nova_make_NovaRes_nova_str_NovaValue_SerError_Ok(Nova_JsonValue_method_to_str((s->root)));
+        _nv_if_3044 = nova_make_NovaRes_nova_str_NovaValue_SerError_Ok(Nova_JsonValue_method_to_str((s->root)));
     } else {
-        _nv_if_3041 = nova_make_NovaRes_nova_str_NovaValue_SerError_Ok(Nova_JsonValue_method_to_str(Nova_JsonValue_static_null()));
+        _nv_if_3044 = nova_make_NovaRes_nova_str_NovaValue_SerError_Ok(Nova_JsonValue_method_to_str(Nova_JsonValue_static_null()));
     }
-    return _nv_if_3041;
+    return _nv_if_3044;
 }
 
 static Nova_HashMap____nova_str__nova_int* Nova_HashMap____nova_str__nova_int_static_new(nova_int cap) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
     if (!((cap >= ((nova_int)0LL)))) nova_contract_violation(NOVA_CONTRACT_PRE, "new", "cap >= 0", "core.nv", 124, NULL);
-    Nova_HashMap____nova_str__nova_int* _nv_tmp_3042 = (Nova_HashMap____nova_str__nova_int*)nova_alloc(sizeof(Nova_HashMap____nova_str__nova_int));
-    _nv_tmp_3042->buckets = nova_fn_11collections8hash_map11new_buckets____nova_str__nova_int(nova_fn_11collections8hash_map24hashmap_bucket_count_for(cap));
-    _nv_tmp_3042->count = ((nova_int)0LL);
-    _nv_tmp_3042->tombstones = ((nova_int)0LL);
-    return _nv_tmp_3042;
+    Nova_HashMap____nova_str__nova_int* _nv_tmp_3045 = (Nova_HashMap____nova_str__nova_int*)nova_alloc(sizeof(Nova_HashMap____nova_str__nova_int));
+    _nv_tmp_3045->buckets = nova_fn_11collections8hash_map11new_buckets____nova_str__nova_int(nova_fn_11collections8hash_map24hashmap_bucket_count_for(cap));
+    _nv_tmp_3045->count = ((nova_int)0LL);
+    _nv_tmp_3045->tombstones = ((nova_int)0LL);
+    return _nv_tmp_3045;
 }
 
 static Nova_HashMap____nova_str__nova_int* Nova_HashMap____nova_str__nova_int_static_new__sret(nova_int cap, Nova_HashMap____nova_str__nova_int* _out) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
     if (!((cap >= ((nova_int)0LL)))) nova_contract_violation(NOVA_CONTRACT_PRE, "new", "cap >= 0", "core.nv", 124, NULL);
-    Nova_HashMap____nova_str__nova_int* _nv_tmp_3043 = _out;
-    _nv_tmp_3043->buckets = nova_fn_11collections8hash_map11new_buckets____nova_str__nova_int(nova_fn_11collections8hash_map24hashmap_bucket_count_for(cap));
-    _nv_tmp_3043->count = ((nova_int)0LL);
-    _nv_tmp_3043->tombstones = ((nova_int)0LL);
-    return _nv_tmp_3043;
+    Nova_HashMap____nova_str__nova_int* _nv_tmp_3046 = _out;
+    _nv_tmp_3046->buckets = nova_fn_11collections8hash_map11new_buckets____nova_str__nova_int(nova_fn_11collections8hash_map24hashmap_bucket_count_for(cap));
+    _nv_tmp_3046->count = ((nova_int)0LL);
+    _nv_tmp_3046->tombstones = ((nova_int)0LL);
+    return _nv_tmp_3046;
 }
 
 static NovaOpt_nova_int HashMap____nova_str__nova_int_method_insert(Nova_HashMap____nova_str__nova_int* nova_self, nova_str key, nova_int value) {
     nova_preempt_check();
     (void)(HashMap____nova_str__nova_int_method_maybe_grow(nova_self));
     nova_int idx = HashMap____nova_str__nova_int_method_find_slot(nova_self, key);
-    Nova_Slot____nova_str__nova_int* _nv_scr_3044 = ((Nova_Slot____nova_str__nova_int*)((*(nova_int*)nova_idx_chk((void*)((nova_self->buckets)), (idx), sizeof(nova_int)))));
-    NovaOpt_nova_int _nv_match_3045;
-    int _nv_matched_3046 = 0;
-    if (!_nv_matched_3046 && (((_nv_scr_3044->tag == NOVA_TAG_Nova_Slot____nova_str__nova_int_Occupied)))) {
-        nova_int old = _nv_scr_3044->payload.Occupied.value;
-        Nova_Slot____nova_str__nova_int* _nv_tmp_3047 = nova_make_Nova_Slot____nova_str__nova_int_Occupied(key, value);
-        { nova_int _wi = (idx); if (_wi < 0 || _wi >= ((nova_self->buckets))->len) nv_panic_index_oob(_wi, ((nova_self->buckets))->len); (((nova_self->buckets))->data)[_wi] = (Nova_Slot____nova_str__nova_int*)(_nv_tmp_3047); }
-        _nv_match_3045 = ((NovaOpt_nova_int){.tag = NOVA_TAG_Option_Some, .value = (old)});
-        _nv_matched_3046 = 1;
+    Nova_Slot____nova_str__nova_int* _nv_scr_3047 = ((Nova_Slot____nova_str__nova_int*)((*(nova_int*)nova_idx_chk((void*)((nova_self->buckets)), (idx), sizeof(nova_int)))));
+    NovaOpt_nova_int _nv_match_3048;
+    int _nv_matched_3049 = 0;
+    if (!_nv_matched_3049 && (((_nv_scr_3047->tag == NOVA_TAG_Nova_Slot____nova_str__nova_int_Occupied)))) {
+        nova_int old = _nv_scr_3047->payload.Occupied.value;
+        Nova_Slot____nova_str__nova_int* _nv_tmp_3050 = nova_make_Nova_Slot____nova_str__nova_int_Occupied(key, value);
+        { nova_int _wi = (idx); if (_wi < 0 || _wi >= ((nova_self->buckets))->len) nv_panic_index_oob(_wi, ((nova_self->buckets))->len); (((nova_self->buckets))->data)[_wi] = (Nova_Slot____nova_str__nova_int*)(_nv_tmp_3050); }
+        _nv_match_3048 = ((NovaOpt_nova_int){.tag = NOVA_TAG_Option_Some, .value = (old)});
+        _nv_matched_3049 = 1;
     }
-    if (!_nv_matched_3046 && ((_nv_scr_3044->tag == NOVA_TAG_Nova_Slot____nova_str__nova_int_Tombstone))) {
-        Nova_Slot____nova_str__nova_int* _nv_tmp_3048 = nova_make_Nova_Slot____nova_str__nova_int_Occupied(key, value);
-        { nova_int _wi = (idx); if (_wi < 0 || _wi >= ((nova_self->buckets))->len) nv_panic_index_oob(_wi, ((nova_self->buckets))->len); (((nova_self->buckets))->data)[_wi] = (Nova_Slot____nova_str__nova_int*)(_nv_tmp_3048); }
-        nova_int* _nv_ca_3049 = &((nova_self->count));
-        *_nv_ca_3049 = nova_int_checked_add(*_nv_ca_3049, ((nova_int)1LL));
-        nova_int* _nv_ca_3050 = &((nova_self->tombstones));
-        *_nv_ca_3050 = nova_int_checked_sub(*_nv_ca_3050, ((nova_int)1LL));
-        _nv_match_3045 = ((NovaOpt_nova_int){.tag = NOVA_TAG_Option_None});
-        _nv_matched_3046 = 1;
-    }
-    if (!_nv_matched_3046 && ((_nv_scr_3044->tag == NOVA_TAG_Nova_Slot____nova_str__nova_int_Empty))) {
+    if (!_nv_matched_3049 && ((_nv_scr_3047->tag == NOVA_TAG_Nova_Slot____nova_str__nova_int_Tombstone))) {
         Nova_Slot____nova_str__nova_int* _nv_tmp_3051 = nova_make_Nova_Slot____nova_str__nova_int_Occupied(key, value);
         { nova_int _wi = (idx); if (_wi < 0 || _wi >= ((nova_self->buckets))->len) nv_panic_index_oob(_wi, ((nova_self->buckets))->len); (((nova_self->buckets))->data)[_wi] = (Nova_Slot____nova_str__nova_int*)(_nv_tmp_3051); }
         nova_int* _nv_ca_3052 = &((nova_self->count));
         *_nv_ca_3052 = nova_int_checked_add(*_nv_ca_3052, ((nova_int)1LL));
-        _nv_match_3045 = ((NovaOpt_nova_int){.tag = NOVA_TAG_Option_None});
-        _nv_matched_3046 = 1;
+        nova_int* _nv_ca_3053 = &((nova_self->tombstones));
+        *_nv_ca_3053 = nova_int_checked_sub(*_nv_ca_3053, ((nova_int)1LL));
+        _nv_match_3048 = ((NovaOpt_nova_int){.tag = NOVA_TAG_Option_None});
+        _nv_matched_3049 = 1;
     }
-    return _nv_match_3045;
+    if (!_nv_matched_3049 && ((_nv_scr_3047->tag == NOVA_TAG_Nova_Slot____nova_str__nova_int_Empty))) {
+        Nova_Slot____nova_str__nova_int* _nv_tmp_3054 = nova_make_Nova_Slot____nova_str__nova_int_Occupied(key, value);
+        { nova_int _wi = (idx); if (_wi < 0 || _wi >= ((nova_self->buckets))->len) nv_panic_index_oob(_wi, ((nova_self->buckets))->len); (((nova_self->buckets))->data)[_wi] = (Nova_Slot____nova_str__nova_int*)(_nv_tmp_3054); }
+        nova_int* _nv_ca_3055 = &((nova_self->count));
+        *_nv_ca_3055 = nova_int_checked_add(*_nv_ca_3055, ((nova_int)1LL));
+        _nv_match_3048 = ((NovaOpt_nova_int){.tag = NOVA_TAG_Option_None});
+        _nv_matched_3049 = 1;
+    }
+    return _nv_match_3048;
 }
 
 static NovaOpt_nova_int HashMap____nova_str__nova_int_method_get(Nova_HashMap____nova_str__nova_int* nova_self, nova_str key) {
     nova_preempt_check();
     nova_int idx = HashMap____nova_str__nova_int_method_find_slot(nova_self, key);
-    Nova_Slot____nova_str__nova_int* _nv_scr_3053 = ((Nova_Slot____nova_str__nova_int*)((*(nova_int*)nova_idx_chk((void*)((nova_self->buckets)), (idx), sizeof(nova_int)))));
-    NovaOpt_nova_int _nv_match_3054;
-    int _nv_matched_3055 = 0;
-    if (!_nv_matched_3055 && (((_nv_scr_3053->tag == NOVA_TAG_Nova_Slot____nova_str__nova_int_Occupied)))) {
-        nova_int value = _nv_scr_3053->payload.Occupied.value;
-        _nv_match_3054 = ((NovaOpt_nova_int){.tag = NOVA_TAG_Option_Some, .value = (value)});
-        _nv_matched_3055 = 1;
+    Nova_Slot____nova_str__nova_int* _nv_scr_3056 = ((Nova_Slot____nova_str__nova_int*)((*(nova_int*)nova_idx_chk((void*)((nova_self->buckets)), (idx), sizeof(nova_int)))));
+    NovaOpt_nova_int _nv_match_3057;
+    int _nv_matched_3058 = 0;
+    if (!_nv_matched_3058 && (((_nv_scr_3056->tag == NOVA_TAG_Nova_Slot____nova_str__nova_int_Occupied)))) {
+        nova_int value = _nv_scr_3056->payload.Occupied.value;
+        _nv_match_3057 = ((NovaOpt_nova_int){.tag = NOVA_TAG_Option_Some, .value = (value)});
+        _nv_matched_3058 = 1;
     }
-    if (!_nv_matched_3055 && (true)) {
-        _nv_match_3054 = ((NovaOpt_nova_int){.tag = NOVA_TAG_Option_None});
-        _nv_matched_3055 = 1;
+    if (!_nv_matched_3058 && (true)) {
+        _nv_match_3057 = ((NovaOpt_nova_int){.tag = NOVA_TAG_Option_None});
+        _nv_matched_3058 = 1;
     }
-    return _nv_match_3054;
+    return _nv_match_3057;
 }
 
 static nova_unit HashMap____nova_str__nova_int_method_clear(Nova_HashMap____nova_str__nova_int* nova_self) {
     nova_preempt_check();
     Nova_Vec____Nova_Slot____nova_str__nova_int_p* _at_buckets = (nova_self->buckets);
-    nova_int _nv_tmp_3056 = Vec____Nova_Slot____nova_str__nova_int_p_method_len(_at_buckets);
-    nova_unit _nv_tmp_3057;
-    for (nova_int i = ((nova_int)0LL); i < _nv_tmp_3056; i++) {
+    nova_int _nv_tmp_3059 = Vec____Nova_Slot____nova_str__nova_int_p_method_len(_at_buckets);
+    nova_unit _nv_tmp_3060;
+    for (nova_int i = ((nova_int)0LL); i < _nv_tmp_3059; i++) {
         nova_preempt_check();
         { nova_int _wi = (i); if (_wi < 0 || _wi >= (_at_buckets)->len) nv_panic_index_oob(_wi, (_at_buckets)->len); ((_at_buckets)->data)[_wi] = (Nova_Slot____nova_str__nova_int*)(nova_make_Slot_Empty()); }
     }
-    _nv_tmp_3057 = NOVA_UNIT;
-    (void)(_nv_tmp_3057);
+    _nv_tmp_3060 = NOVA_UNIT;
+    (void)(_nv_tmp_3060);
     (nova_self->count) = ((nova_int)0LL);
     (nova_self->tombstones) = ((nova_int)0LL);
     return NOVA_UNIT;
@@ -23874,41 +23881,41 @@ static nova_unit HashMap____nova_str__nova_int_method_clear(Nova_HashMap____nova
 
 static nova_bool Vec____nova_int_method_equal(Nova_Vec____nova_int* nova_self, Nova_Vec____nova_int* other) {
     nova_preempt_check();
-    nova_unit _nv_if_3058;
+    nova_unit _nv_if_3061;
     if (((nova_self->len) != Vec____nova_int_method_len(other))) {
         return false;
     }
-    (void)(_nv_if_3058);
+    (void)(_nv_if_3061);
     nova_int* mine = (nova_self->data);
     nova_int* theirs = (other->data);
-    nova_int _nv_tmp_3059 = (nova_self->len);
-    nova_unit _nv_tmp_3060;
-    for (nova_int i = ((nova_int)0LL); i < _nv_tmp_3059; i++) {
+    nova_int _nv_tmp_3062 = (nova_self->len);
+    nova_unit _nv_tmp_3063;
+    for (nova_int i = ((nova_int)0LL); i < _nv_tmp_3062; i++) {
         nova_preempt_check();
-        nova_bool _nv_tmp_3061;
+        nova_bool _nv_tmp_3064;
         {
-            nova_bool _nv_tmp_3063;
+            nova_bool _nv_tmp_3066;
             {
-                nova_int __nova_view_e_nv_view_3062 = (*((mine) + (i)));
-                nova_int a = __nova_view_e_nv_view_3062;
-                nova_bool _nv_tmp_3065;
+                nova_int __nova_view_e_nv_view_3065 = (*((mine) + (i)));
+                nova_int a = __nova_view_e_nv_view_3065;
+                nova_bool _nv_tmp_3068;
                 {
-                    nova_int __nova_view_e_nv_view_3064 = (*((theirs) + (i)));
-                    nova_int b = __nova_view_e_nv_view_3064;
-                    _nv_tmp_3065 = (nova_bool)((a != b));
+                    nova_int __nova_view_e_nv_view_3067 = (*((theirs) + (i)));
+                    nova_int b = __nova_view_e_nv_view_3067;
+                    _nv_tmp_3068 = (nova_bool)((a != b));
                 }
-                _nv_tmp_3063 = (nova_bool)(_nv_tmp_3065);
+                _nv_tmp_3066 = (nova_bool)(_nv_tmp_3068);
             }
-            _nv_tmp_3061 = (nova_bool)(_nv_tmp_3063);
+            _nv_tmp_3064 = (nova_bool)(_nv_tmp_3066);
         }
-        nova_unit _nv_if_3066;
-        if (_nv_tmp_3061) {
+        nova_unit _nv_if_3069;
+        if (_nv_tmp_3064) {
             return false;
         }
-        (void)(_nv_if_3066);
+        (void)(_nv_if_3069);
     }
-    _nv_tmp_3060 = NOVA_UNIT;
-    (void)(_nv_tmp_3060);
+    _nv_tmp_3063 = NOVA_UNIT;
+    (void)(_nv_tmp_3063);
     return true;
 }
 
@@ -23921,378 +23928,378 @@ static Nova_Vec____nova_str* Vec____nova_str_method_index__NovaValue_Range(Nova_
     nova_preempt_check();
     if (!(((((r.start) >= ((nova_int)0LL)) && ((r.end) >= (r.start))) && ((r.end) <= (nova_self->len))))) nova_contract_violation(NOVA_CONTRACT_PRE, "index", "r.start >= 0 && r.end >= r.start && r.end <= @len", "slice.nv", 40, NULL);
     nova_int n = nova_int_checked_sub((r.end), (r.start));
-    Nova_Vec____nova_str* _nv_tmp_3067 = (Nova_Vec____nova_str*)nova_alloc(sizeof(Nova_Vec____nova_str));
-    nova_str* _nv_tmp_3068;
+    Nova_Vec____nova_str* _nv_tmp_3070 = (Nova_Vec____nova_str*)nova_alloc(sizeof(Nova_Vec____nova_str));
+    nova_str* _nv_tmp_3071;
     {
-        _nv_tmp_3068 = (((nova_self->data)) + ((r.start)));
+        _nv_tmp_3071 = (((nova_self->data)) + ((r.start)));
     }
-    _nv_tmp_3067->data = _nv_tmp_3068;
-    _nv_tmp_3067->len = n;
-    _nv_tmp_3067->cap = n;
-    return _nv_tmp_3067;
+    _nv_tmp_3070->data = _nv_tmp_3071;
+    _nv_tmp_3070->len = n;
+    _nv_tmp_3070->cap = n;
+    return _nv_tmp_3070;
 }
 
 static Nova_Vec____nova_str* Vec____nova_str_method_index__NovaValue_Range__sret(Nova_Vec____nova_str* nova_self, NovaValue_Range r, Nova_Vec____nova_str* _out) {
     nova_preempt_check();
     if (!(((((r.start) >= ((nova_int)0LL)) && ((r.end) >= (r.start))) && ((r.end) <= (nova_self->len))))) nova_contract_violation(NOVA_CONTRACT_PRE, "index", "r.start >= 0 && r.end >= r.start && r.end <= @len", "slice.nv", 40, NULL);
     nova_int n = nova_int_checked_sub((r.end), (r.start));
-    Nova_Vec____nova_str* _nv_tmp_3069 = _out;
-    nova_str* _nv_tmp_3070;
+    Nova_Vec____nova_str* _nv_tmp_3072 = _out;
+    nova_str* _nv_tmp_3073;
     {
-        _nv_tmp_3070 = (((nova_self->data)) + ((r.start)));
+        _nv_tmp_3073 = (((nova_self->data)) + ((r.start)));
     }
-    _nv_tmp_3069->data = _nv_tmp_3070;
-    _nv_tmp_3069->len = n;
-    _nv_tmp_3069->cap = n;
-    return _nv_tmp_3069;
+    _nv_tmp_3072->data = _nv_tmp_3073;
+    _nv_tmp_3072->len = n;
+    _nv_tmp_3072->cap = n;
+    return _nv_tmp_3072;
 }
 
 static nova_str Vec____nova_str_method_index(Nova_Vec____nova_str* nova_self, nova_int i) {
     nova_preempt_check();
     if (!(((((nova_int)0LL) <= i) && (i < (nova_self->len))))) nova_contract_violation(NOVA_CONTRACT_PRE, "index", "0 <= i && i < @len", "access.nv", 31, NULL);
-    nova_str _nv_tmp_3071;
+    nova_str _nv_tmp_3074;
     {
-        _nv_tmp_3071 = (*(((nova_self->data)) + (i)));
+        _nv_tmp_3074 = (*(((nova_self->data)) + (i)));
     }
-    return _nv_tmp_3071;
+    return _nv_tmp_3074;
 }
 
 static nova_byte Vec____nova_byte_method_index(Nova_Vec____nova_byte* nova_self, nova_int i) {
     nova_preempt_check();
     if (!(((((nova_int)0LL) <= i) && (i < (nova_self->len))))) nova_contract_violation(NOVA_CONTRACT_PRE, "index", "0 <= i && i < @len", "access.nv", 31, NULL);
-    nova_byte _nv_tmp_3072;
+    nova_byte _nv_tmp_3075;
     {
-        _nv_tmp_3072 = (nova_byte)((*(((nova_self->data)) + (i))));
+        _nv_tmp_3075 = (nova_byte)((*(((nova_self->data)) + (i))));
     }
-    return _nv_tmp_3072;
+    return _nv_tmp_3075;
 }
 
 static NovaValue_VecIter____Nova_DirEntry_p Vec____Nova_DirEntry_p_method_iter(Nova_Vec____Nova_DirEntry_p* nova_self) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    NovaValue_VecIter____Nova_DirEntry_p _nv_tmp_3073;
-    _nv_tmp_3073.data = (nova_self->data);
-    _nv_tmp_3073.idx = ((nova_int)0LL);
-    _nv_tmp_3073.len = (nova_self->len);
-    return _nv_tmp_3073;
+    NovaValue_VecIter____Nova_DirEntry_p _nv_tmp_3076;
+    _nv_tmp_3076.data = (nova_self->data);
+    _nv_tmp_3076.idx = ((nova_int)0LL);
+    _nv_tmp_3076.len = (nova_self->len);
+    return _nv_tmp_3076;
 }
 
 static NovaOpt_Nova_DirEntry_p Nova_VecIter____Nova_DirEntry_p_method_next(NovaValue_VecIter____Nova_DirEntry_p* nova_self) {
     nova_preempt_check();
     nova_int _at_idx = ((*nova_self).idx);
-    nova_unit _nv_if_3074;
+    nova_unit _nv_if_3077;
     if ((_at_idx >= ((*nova_self).len))) {
         return ((NovaOpt_Nova_DirEntry_p){.value = NULL});
     }
-    (void)(_nv_if_3074);
-    Nova_DirEntry* _nv_tmp_3075;
+    (void)(_nv_if_3077);
+    Nova_DirEntry* _nv_tmp_3078;
     {
-        _nv_tmp_3075 = (*((((*nova_self).data)) + (_at_idx)));
+        _nv_tmp_3078 = (*((((*nova_self).data)) + (_at_idx)));
     }
-    Nova_DirEntry* v = _nv_tmp_3075;
-    nova_int* _nv_ca_3076 = &(((*nova_self).idx));
-    *_nv_ca_3076 = nova_int_checked_add(*_nv_ca_3076, ((nova_int)1LL));
+    Nova_DirEntry* v = _nv_tmp_3078;
+    nova_int* _nv_ca_3079 = &(((*nova_self).idx));
+    *_nv_ca_3079 = nova_int_checked_add(*_nv_ca_3079, ((nova_int)1LL));
     return ((NovaOpt_Nova_DirEntry_p){.value = (v)});
 }
 
 static Nova_Vec____nova_int* Vec____nova_int_method_push__nova_int(Nova_Vec____nova_int* nova_self, nova_int v) {
     nova_preempt_check();
     (void)(Vec____nova_int_method_reserve(nova_self, ((nova_int)1LL)));
-    nova_unit _nv_tmp_3077;
+    nova_unit _nv_tmp_3080;
     {
-        _nv_tmp_3077 = NOVA_UNIT; (void)(((*(((nova_self->data)) + ((nova_self->len)))) = (v), NOVA_UNIT));
+        _nv_tmp_3080 = NOVA_UNIT; (void)(((*(((nova_self->data)) + ((nova_self->len)))) = (v), NOVA_UNIT));
     }
-    (void)(_nv_tmp_3077);
-    nova_int* _nv_ca_3078 = &((nova_self->len));
-    *_nv_ca_3078 = nova_int_checked_add(*_nv_ca_3078, ((nova_int)1LL));
+    (void)(_nv_tmp_3080);
+    nova_int* _nv_ca_3081 = &((nova_self->len));
+    *_nv_ca_3081 = nova_int_checked_add(*_nv_ca_3081, ((nova_int)1LL));
     return nova_self;
 }
 
 static nova_bool Vec____Nova_JsonValue_p_method_equal(Nova_Vec____Nova_JsonValue_p* nova_self, Nova_Vec____Nova_JsonValue_p* other) {
     nova_preempt_check();
-    nova_unit _nv_if_3079;
+    nova_unit _nv_if_3082;
     if (((nova_self->len) != Vec____Nova_JsonValue_p_method_len(other))) {
         return false;
     }
-    (void)(_nv_if_3079);
+    (void)(_nv_if_3082);
     Nova_JsonValue** mine = (nova_self->data);
     Nova_JsonValue** theirs = (other->data);
-    nova_int _nv_tmp_3080 = (nova_self->len);
-    nova_unit _nv_tmp_3081;
-    for (nova_int i = ((nova_int)0LL); i < _nv_tmp_3080; i++) {
+    nova_int _nv_tmp_3083 = (nova_self->len);
+    nova_unit _nv_tmp_3084;
+    for (nova_int i = ((nova_int)0LL); i < _nv_tmp_3083; i++) {
         nova_preempt_check();
-        nova_bool _nv_tmp_3082;
+        nova_bool _nv_tmp_3085;
         {
-            nova_bool _nv_tmp_3084;
+            nova_bool _nv_tmp_3087;
             {
-                Nova_JsonValue* __nova_view_e_nv_view_3083 = (*((mine) + (i)));
-                Nova_JsonValue* a = __nova_view_e_nv_view_3083;
-                nova_bool _nv_tmp_3086;
+                Nova_JsonValue* __nova_view_e_nv_view_3086 = (*((mine) + (i)));
+                Nova_JsonValue* a = __nova_view_e_nv_view_3086;
+                nova_bool _nv_tmp_3089;
                 {
-                    Nova_JsonValue* __nova_view_e_nv_view_3085 = (*((theirs) + (i)));
-                    Nova_JsonValue* b = __nova_view_e_nv_view_3085;
-                    _nv_tmp_3086 = (nova_bool)((!Nova_JsonValue_method_equal(a, b)));
+                    Nova_JsonValue* __nova_view_e_nv_view_3088 = (*((theirs) + (i)));
+                    Nova_JsonValue* b = __nova_view_e_nv_view_3088;
+                    _nv_tmp_3089 = (nova_bool)((!Nova_JsonValue_method_equal(a, b)));
                 }
-                _nv_tmp_3084 = (nova_bool)(_nv_tmp_3086);
+                _nv_tmp_3087 = (nova_bool)(_nv_tmp_3089);
             }
-            _nv_tmp_3082 = (nova_bool)(_nv_tmp_3084);
+            _nv_tmp_3085 = (nova_bool)(_nv_tmp_3087);
         }
-        nova_unit _nv_if_3087;
-        if (_nv_tmp_3082) {
+        nova_unit _nv_if_3090;
+        if (_nv_tmp_3085) {
             return false;
         }
-        (void)(_nv_if_3087);
+        (void)(_nv_if_3090);
     }
-    _nv_tmp_3081 = NOVA_UNIT;
-    (void)(_nv_tmp_3081);
+    _nv_tmp_3084 = NOVA_UNIT;
+    (void)(_nv_tmp_3084);
     return true;
 }
 
 static nova_bool Vec____nova_byte_method_equal(Nova_Vec____nova_byte* nova_self, Nova_Vec____nova_byte* other) {
     nova_preempt_check();
-    nova_unit _nv_if_3088;
+    nova_unit _nv_if_3091;
     if (((nova_self->len) != Vec____nova_byte_method_len(other))) {
         return false;
     }
-    (void)(_nv_if_3088);
+    (void)(_nv_if_3091);
     nova_byte* mine = (nova_self->data);
     nova_byte* theirs = (other->data);
-    nova_int _nv_tmp_3089 = (nova_self->len);
-    nova_unit _nv_tmp_3090;
-    for (nova_int i = ((nova_int)0LL); i < _nv_tmp_3089; i++) {
+    nova_int _nv_tmp_3092 = (nova_self->len);
+    nova_unit _nv_tmp_3093;
+    for (nova_int i = ((nova_int)0LL); i < _nv_tmp_3092; i++) {
         nova_preempt_check();
-        nova_bool _nv_tmp_3091;
+        nova_bool _nv_tmp_3094;
         {
-            nova_bool _nv_tmp_3093;
+            nova_bool _nv_tmp_3096;
             {
-                nova_byte __nova_view_e_nv_view_3092 = (*((mine) + (i)));
-                nova_byte a = __nova_view_e_nv_view_3092;
-                nova_bool _nv_tmp_3095;
+                nova_byte __nova_view_e_nv_view_3095 = (*((mine) + (i)));
+                nova_byte a = __nova_view_e_nv_view_3095;
+                nova_bool _nv_tmp_3098;
                 {
-                    nova_byte __nova_view_e_nv_view_3094 = (*((theirs) + (i)));
-                    nova_byte b = __nova_view_e_nv_view_3094;
-                    _nv_tmp_3095 = (nova_bool)((a != b));
+                    nova_byte __nova_view_e_nv_view_3097 = (*((theirs) + (i)));
+                    nova_byte b = __nova_view_e_nv_view_3097;
+                    _nv_tmp_3098 = (nova_bool)((a != b));
                 }
-                _nv_tmp_3093 = (nova_bool)(_nv_tmp_3095);
+                _nv_tmp_3096 = (nova_bool)(_nv_tmp_3098);
             }
-            _nv_tmp_3091 = (nova_bool)(_nv_tmp_3093);
+            _nv_tmp_3094 = (nova_bool)(_nv_tmp_3096);
         }
-        nova_unit _nv_if_3096;
-        if (_nv_tmp_3091) {
+        nova_unit _nv_if_3099;
+        if (_nv_tmp_3094) {
             return false;
         }
-        (void)(_nv_if_3096);
+        (void)(_nv_if_3099);
     }
-    _nv_tmp_3090 = NOVA_UNIT;
-    (void)(_nv_tmp_3090);
+    _nv_tmp_3093 = NOVA_UNIT;
+    (void)(_nv_tmp_3093);
     return true;
 }
 
 static nova_bool Vec____nova_str_method_equal(Nova_Vec____nova_str* nova_self, Nova_Vec____nova_str* other) {
     nova_preempt_check();
-    nova_unit _nv_if_3097;
+    nova_unit _nv_if_3100;
     if (((nova_self->len) != Vec____nova_str_method_len(other))) {
         return false;
     }
-    (void)(_nv_if_3097);
+    (void)(_nv_if_3100);
     nova_str* mine = (nova_self->data);
     nova_str* theirs = (other->data);
-    nova_int _nv_tmp_3098 = (nova_self->len);
-    nova_unit _nv_tmp_3099;
-    for (nova_int i = ((nova_int)0LL); i < _nv_tmp_3098; i++) {
+    nova_int _nv_tmp_3101 = (nova_self->len);
+    nova_unit _nv_tmp_3102;
+    for (nova_int i = ((nova_int)0LL); i < _nv_tmp_3101; i++) {
         nova_preempt_check();
-        nova_bool _nv_tmp_3100;
+        nova_bool _nv_tmp_3103;
         {
-            nova_bool _nv_tmp_3102;
+            nova_bool _nv_tmp_3105;
             {
-                nova_str __nova_view_e_nv_view_3101 = (*((mine) + (i)));
-                nova_str a = __nova_view_e_nv_view_3101;
-                nova_bool _nv_tmp_3104;
+                nova_str __nova_view_e_nv_view_3104 = (*((mine) + (i)));
+                nova_str a = __nova_view_e_nv_view_3104;
+                nova_bool _nv_tmp_3107;
                 {
-                    nova_str __nova_view_e_nv_view_3103 = (*((theirs) + (i)));
-                    nova_str b = __nova_view_e_nv_view_3103;
-                    _nv_tmp_3104 = (nova_bool)((!Nova_str_method_equal(a, b)));
+                    nova_str __nova_view_e_nv_view_3106 = (*((theirs) + (i)));
+                    nova_str b = __nova_view_e_nv_view_3106;
+                    _nv_tmp_3107 = (nova_bool)((!Nova_str_method_equal(a, b)));
                 }
-                _nv_tmp_3102 = (nova_bool)(_nv_tmp_3104);
+                _nv_tmp_3105 = (nova_bool)(_nv_tmp_3107);
             }
-            _nv_tmp_3100 = (nova_bool)(_nv_tmp_3102);
+            _nv_tmp_3103 = (nova_bool)(_nv_tmp_3105);
         }
-        nova_unit _nv_if_3105;
-        if (_nv_tmp_3100) {
+        nova_unit _nv_if_3108;
+        if (_nv_tmp_3103) {
             return false;
         }
-        (void)(_nv_if_3105);
+        (void)(_nv_if_3108);
     }
-    _nv_tmp_3099 = NOVA_UNIT;
-    (void)(_nv_tmp_3099);
+    _nv_tmp_3102 = NOVA_UNIT;
+    (void)(_nv_tmp_3102);
     return true;
 }
 
 static nova_bool Vec____Nova_Vec____nova_byte_p_method_equal(Nova_Vec____Nova_Vec____nova_byte_p* nova_self, Nova_Vec____Nova_Vec____nova_byte_p* other) {
     nova_preempt_check();
-    nova_unit _nv_if_3106;
+    nova_unit _nv_if_3109;
     if (((nova_self->len) != Vec____Nova_Vec____nova_byte_p_method_len(other))) {
         return false;
     }
-    (void)(_nv_if_3106);
+    (void)(_nv_if_3109);
     Nova_Vec____nova_byte** mine = (nova_self->data);
     Nova_Vec____nova_byte** theirs = (other->data);
-    nova_int _nv_tmp_3107 = (nova_self->len);
-    nova_unit _nv_tmp_3108;
-    for (nova_int i = ((nova_int)0LL); i < _nv_tmp_3107; i++) {
+    nova_int _nv_tmp_3110 = (nova_self->len);
+    nova_unit _nv_tmp_3111;
+    for (nova_int i = ((nova_int)0LL); i < _nv_tmp_3110; i++) {
         nova_preempt_check();
-        nova_bool _nv_tmp_3109;
+        nova_bool _nv_tmp_3112;
         {
-            nova_bool _nv_tmp_3111;
+            nova_bool _nv_tmp_3114;
             {
-                Nova_Vec____nova_byte* __nova_view_e_nv_view_3110 = (*((mine) + (i)));
-                Nova_Vec____nova_byte* a = __nova_view_e_nv_view_3110;
-                nova_bool _nv_tmp_3113;
+                Nova_Vec____nova_byte* __nova_view_e_nv_view_3113 = (*((mine) + (i)));
+                Nova_Vec____nova_byte* a = __nova_view_e_nv_view_3113;
+                nova_bool _nv_tmp_3116;
                 {
-                    Nova_Vec____nova_byte* __nova_view_e_nv_view_3112 = (*((theirs) + (i)));
-                    Nova_Vec____nova_byte* b = __nova_view_e_nv_view_3112;
-                    _nv_tmp_3113 = (nova_bool)((!(Vec____nova_byte_method_equal(a, b))));
+                    Nova_Vec____nova_byte* __nova_view_e_nv_view_3115 = (*((theirs) + (i)));
+                    Nova_Vec____nova_byte* b = __nova_view_e_nv_view_3115;
+                    _nv_tmp_3116 = (nova_bool)((!(Vec____nova_byte_method_equal(a, b))));
                 }
-                _nv_tmp_3111 = (nova_bool)(_nv_tmp_3113);
+                _nv_tmp_3114 = (nova_bool)(_nv_tmp_3116);
             }
-            _nv_tmp_3109 = (nova_bool)(_nv_tmp_3111);
+            _nv_tmp_3112 = (nova_bool)(_nv_tmp_3114);
         }
-        nova_unit _nv_if_3114;
-        if (_nv_tmp_3109) {
+        nova_unit _nv_if_3117;
+        if (_nv_tmp_3112) {
             return false;
         }
-        (void)(_nv_if_3114);
+        (void)(_nv_if_3117);
     }
-    _nv_tmp_3108 = NOVA_UNIT;
-    (void)(_nv_tmp_3108);
+    _nv_tmp_3111 = NOVA_UNIT;
+    (void)(_nv_tmp_3111);
     return true;
 }
 
 static nova_bool Vec____Nova_DirEntry_p_method_equal(Nova_Vec____Nova_DirEntry_p* nova_self, Nova_Vec____Nova_DirEntry_p* other) {
     nova_preempt_check();
-    nova_unit _nv_if_3115;
+    nova_unit _nv_if_3118;
     if (((nova_self->len) != Vec____Nova_DirEntry_p_method_len(other))) {
         return false;
     }
-    (void)(_nv_if_3115);
+    (void)(_nv_if_3118);
     Nova_DirEntry** mine = (nova_self->data);
     Nova_DirEntry** theirs = (other->data);
-    nova_int _nv_tmp_3116 = (nova_self->len);
-    nova_unit _nv_tmp_3117;
-    for (nova_int i = ((nova_int)0LL); i < _nv_tmp_3116; i++) {
+    nova_int _nv_tmp_3119 = (nova_self->len);
+    nova_unit _nv_tmp_3120;
+    for (nova_int i = ((nova_int)0LL); i < _nv_tmp_3119; i++) {
         nova_preempt_check();
-        nova_bool _nv_tmp_3118;
+        nova_bool _nv_tmp_3121;
         {
-            nova_bool _nv_tmp_3120;
+            nova_bool _nv_tmp_3123;
             {
-                Nova_DirEntry* __nova_view_e_nv_view_3119 = (*((mine) + (i)));
-                Nova_DirEntry* a = __nova_view_e_nv_view_3119;
-                nova_bool _nv_tmp_3122;
+                Nova_DirEntry* __nova_view_e_nv_view_3122 = (*((mine) + (i)));
+                Nova_DirEntry* a = __nova_view_e_nv_view_3122;
+                nova_bool _nv_tmp_3125;
                 {
-                    Nova_DirEntry* __nova_view_e_nv_view_3121 = (*((theirs) + (i)));
-                    Nova_DirEntry* b = __nova_view_e_nv_view_3121;
-                    _nv_tmp_3122 = (nova_bool)((!(((Vec____nova_byte_method_equal(((Nova_Vec____nova_byte*)(((((Nova_DirEntry*)(a)))->name).bytes)), ((Nova_Vec____nova_byte*)(((((Nova_DirEntry*)(b)))->name).bytes))) && ((((((Nova_DirEntry*)(a)))->name).style).tag == (((((Nova_DirEntry*)(b)))->name).style).tag)) && (((((((Nova_DirEntry*)(a)))->kind).k) == (((((Nova_DirEntry*)(b)))->kind).k)))))));
+                    Nova_DirEntry* __nova_view_e_nv_view_3124 = (*((theirs) + (i)));
+                    Nova_DirEntry* b = __nova_view_e_nv_view_3124;
+                    _nv_tmp_3125 = (nova_bool)((!(((Vec____nova_byte_method_equal(((Nova_Vec____nova_byte*)(((((Nova_DirEntry*)(a)))->name).bytes)), ((Nova_Vec____nova_byte*)(((((Nova_DirEntry*)(b)))->name).bytes))) && ((((((Nova_DirEntry*)(a)))->name).style).tag == (((((Nova_DirEntry*)(b)))->name).style).tag)) && (((((((Nova_DirEntry*)(a)))->kind).k) == (((((Nova_DirEntry*)(b)))->kind).k)))))));
                 }
-                _nv_tmp_3120 = (nova_bool)(_nv_tmp_3122);
+                _nv_tmp_3123 = (nova_bool)(_nv_tmp_3125);
             }
-            _nv_tmp_3118 = (nova_bool)(_nv_tmp_3120);
+            _nv_tmp_3121 = (nova_bool)(_nv_tmp_3123);
         }
-        nova_unit _nv_if_3123;
-        if (_nv_tmp_3118) {
+        nova_unit _nv_if_3126;
+        if (_nv_tmp_3121) {
             return false;
         }
-        (void)(_nv_if_3123);
+        (void)(_nv_if_3126);
     }
-    _nv_tmp_3117 = NOVA_UNIT;
-    (void)(_nv_tmp_3117);
+    _nv_tmp_3120 = NOVA_UNIT;
+    (void)(_nv_tmp_3120);
     return true;
 }
 
 static nova_bool Vec_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p_method_equal(Nova_Vec_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p* nova_self, Nova_Vec_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p* other) {
     nova_preempt_check();
-    nova_unit _nv_if_3124;
+    nova_unit _nv_if_3127;
     if (((nova_self->len) != Vec_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p_method_len(other))) {
         return false;
     }
-    (void)(_nv_if_3124);
+    (void)(_nv_if_3127);
     _NovaTuple_2_8_nova_str_16_Nova_JsonValue_p* mine = (nova_self->data);
     _NovaTuple_2_8_nova_str_16_Nova_JsonValue_p* theirs = (other->data);
-    nova_int _nv_tmp_3125 = (nova_self->len);
-    nova_unit _nv_tmp_3126;
-    for (nova_int i = ((nova_int)0LL); i < _nv_tmp_3125; i++) {
+    nova_int _nv_tmp_3128 = (nova_self->len);
+    nova_unit _nv_tmp_3129;
+    for (nova_int i = ((nova_int)0LL); i < _nv_tmp_3128; i++) {
         nova_preempt_check();
-        nova_bool _nv_tmp_3127;
+        nova_bool _nv_tmp_3130;
         {
-            nova_bool _nv_tmp_3129;
+            nova_bool _nv_tmp_3132;
             {
-                _NovaTuple_2_8_nova_str_16_Nova_JsonValue_p __nova_view_e_nv_view_3128 = (*((mine) + (i)));
-                _NovaTuple_2_8_nova_str_16_Nova_JsonValue_p a = __nova_view_e_nv_view_3128;
-                nova_bool _nv_tmp_3131;
+                _NovaTuple_2_8_nova_str_16_Nova_JsonValue_p __nova_view_e_nv_view_3131 = (*((mine) + (i)));
+                _NovaTuple_2_8_nova_str_16_Nova_JsonValue_p a = __nova_view_e_nv_view_3131;
+                nova_bool _nv_tmp_3134;
                 {
-                    _NovaTuple_2_8_nova_str_16_Nova_JsonValue_p __nova_view_e_nv_view_3130 = (*((theirs) + (i)));
-                    _NovaTuple_2_8_nova_str_16_Nova_JsonValue_p b = __nova_view_e_nv_view_3130;
-                    _nv_tmp_3131 = (nova_bool)((!((nova_str_eq((a).f0, (b).f0) && Nova_JsonValue_method_equal(((Nova_JsonValue*)((a).f1)), ((Nova_JsonValue*)((b).f1)))))));
+                    _NovaTuple_2_8_nova_str_16_Nova_JsonValue_p __nova_view_e_nv_view_3133 = (*((theirs) + (i)));
+                    _NovaTuple_2_8_nova_str_16_Nova_JsonValue_p b = __nova_view_e_nv_view_3133;
+                    _nv_tmp_3134 = (nova_bool)((!((nova_str_eq((a).f0, (b).f0) && Nova_JsonValue_method_equal(((Nova_JsonValue*)((a).f1)), ((Nova_JsonValue*)((b).f1)))))));
                 }
-                _nv_tmp_3129 = (nova_bool)(_nv_tmp_3131);
+                _nv_tmp_3132 = (nova_bool)(_nv_tmp_3134);
             }
-            _nv_tmp_3127 = (nova_bool)(_nv_tmp_3129);
+            _nv_tmp_3130 = (nova_bool)(_nv_tmp_3132);
         }
-        nova_unit _nv_if_3132;
-        if (_nv_tmp_3127) {
+        nova_unit _nv_if_3135;
+        if (_nv_tmp_3130) {
             return false;
         }
-        (void)(_nv_if_3132);
+        (void)(_nv_if_3135);
     }
-    _nv_tmp_3126 = NOVA_UNIT;
-    (void)(_nv_tmp_3126);
+    _nv_tmp_3129 = NOVA_UNIT;
+    (void)(_nv_tmp_3129);
     return true;
 }
 
 static nova_bool HashMap____nova_str__nova_int_method_equal(Nova_HashMap____nova_str__nova_int* nova_self, Nova_HashMap____nova_str__nova_int* other) {
     nova_preempt_check();
-    nova_unit _nv_if_3133;
+    nova_unit _nv_if_3136;
     if ((HashMap____nova_str__nova_int_method_len(nova_self) != HashMap____nova_str__nova_int_method_len(other))) {
         return false;
     }
-    (void)(_nv_if_3133);
-    Nova_HashMapIter____nova_str__nova_int* _nv_tmp_3135 = HashMap____nova_str__nova_int_method_iter(nova_self);
-    nova_unit _nv_tmp_3137;
+    (void)(_nv_if_3136);
+    Nova_HashMapIter____nova_str__nova_int* _nv_tmp_3138 = HashMap____nova_str__nova_int_method_iter(nova_self);
+    nova_unit _nv_tmp_3140;
     for (;;) {
-        NovaOpt__NovaTuple_2_8_nova_str_8_nova_int _nv_tmp_3136 = Nova_HashMapIter____nova_str__nova_int_method_next(_nv_tmp_3135);
-        if (_nv_tmp_3136.tag == NOVA_TAG_Option_None) break;
-        _NovaTuple_2_8_nova_str_8_nova_int _nv_tmp_3134 = _nv_tmp_3136.value;
-        nova_str k = _nv_tmp_3134.f0;
-        nova_int v = _nv_tmp_3134.f1;
+        NovaOpt__NovaTuple_2_8_nova_str_8_nova_int _nv_tmp_3139 = Nova_HashMapIter____nova_str__nova_int_method_next(_nv_tmp_3138);
+        if (_nv_tmp_3139.tag == NOVA_TAG_Option_None) break;
+        _NovaTuple_2_8_nova_str_8_nova_int _nv_tmp_3137 = _nv_tmp_3139.value;
+        nova_str k = _nv_tmp_3137.f0;
+        nova_int v = _nv_tmp_3137.f1;
         nova_preempt_check();
-        NovaOpt_nova_int _nv_scr_3138 = HashMap____nova_str__nova_int_method_get(other, k);
-        nova_unit _nv_match_3139;
-        int _nv_matched_3140 = 0;
-        if (!_nv_matched_3140 && ((_nv_scr_3138.tag == NOVA_TAG_Option_Some))) {
-            nova_int ov = _nv_scr_3138.value;
-            nova_unit _nv_if_3141;
+        NovaOpt_nova_int _nv_scr_3141 = HashMap____nova_str__nova_int_method_get(other, k);
+        nova_unit _nv_match_3142;
+        int _nv_matched_3143 = 0;
+        if (!_nv_matched_3143 && ((_nv_scr_3141.tag == NOVA_TAG_Option_Some))) {
+            nova_int ov = _nv_scr_3141.value;
+            nova_unit _nv_if_3144;
             if ((v != ov)) {
                 return false;
             }
-            _nv_match_3139 = _nv_if_3141;
-            _nv_matched_3140 = 1;
+            _nv_match_3142 = _nv_if_3144;
+            _nv_matched_3143 = 1;
         }
-        if (!_nv_matched_3140 && ((_nv_scr_3138.tag == NOVA_TAG_Option_None))) {
+        if (!_nv_matched_3143 && ((_nv_scr_3141.tag == NOVA_TAG_Option_None))) {
             return false;
-            _nv_matched_3140 = 1;
+            _nv_matched_3143 = 1;
         }
-        (void)(_nv_match_3139);
+        (void)(_nv_match_3142);
     }
-    _nv_tmp_3137 = NOVA_UNIT;
-    (void)(_nv_tmp_3137);
+    _nv_tmp_3140 = NOVA_UNIT;
+    (void)(_nv_tmp_3140);
     return true;
 }
 
 static nova_byte* nova_fn_11collections3vec9alloc_buf____nova_byte(nova_int n) {
     nova_preempt_check();
-    nova_byte* _nv_tmp_3142;
+    nova_byte* _nv_tmp_3145;
     {
-        _nv_tmp_3142 = (nova_byte*)(((nova_byte*)(Nova_RawMem_static_alloc(nova_int_checked_mul(n, ((nova_int)sizeof(nova_byte)))))));
+        _nv_tmp_3145 = (nova_byte*)(((nova_byte*)(Nova_RawMem_static_alloc(nova_int_checked_mul(n, ((nova_int)sizeof(nova_byte)))))));
     }
-    return _nv_tmp_3142;
+    return _nv_tmp_3145;
 }
 
 static nova_unit Nova_RawMem_static_copy_n____nova_byte(const nova_byte* src, nova_byte* dst, nova_int count) {
@@ -24304,84 +24311,84 @@ static nova_unit Nova_RawMem_static_copy_n____nova_byte(const nova_byte* src, no
 
 static Nova_DirEntry** nova_fn_11collections3vec9alloc_buf____Nova_DirEntry_p(nova_int n) {
     nova_preempt_check();
-    Nova_DirEntry** _nv_tmp_3143;
+    Nova_DirEntry** _nv_tmp_3146;
     {
-        _nv_tmp_3143 = ((Nova_DirEntry**)(Nova_RawMem_static_alloc(nova_int_checked_mul(n, ((nova_int)sizeof(Nova_DirEntry*))))));
+        _nv_tmp_3146 = ((Nova_DirEntry**)(Nova_RawMem_static_alloc(nova_int_checked_mul(n, ((nova_int)sizeof(Nova_DirEntry*))))));
     }
-    return _nv_tmp_3143;
+    return _nv_tmp_3146;
 }
 
 static Nova_Vec____Nova_DirEntry_p* Vec____Nova_DirEntry_p_method_reserve(Nova_Vec____Nova_DirEntry_p* nova_self, nova_int additional) {
     nova_preempt_check();
     nova_int needed = nova_int_checked_add((nova_self->len), additional);
-    nova_unit _nv_if_3144;
+    nova_unit _nv_if_3147;
     if ((needed <= (nova_self->cap))) {
         return nova_self;
     }
-    (void)(_nv_if_3144);
+    (void)(_nv_if_3147);
     (void)(Vec____Nova_DirEntry_p_method_cap__nova_int(nova_self, Nova_int_method_max(Nova_int_method_max(nova_int_checked_mul((nova_self->cap), ((nova_int)2LL)), ((nova_int)8LL)), needed)));
     return nova_self;
 }
 
 static Nova_Vec____nova_byte** nova_fn_11collections3vec9alloc_buf____Nova_Vec____nova_byte_p(nova_int n) {
     nova_preempt_check();
-    Nova_Vec____nova_byte** _nv_tmp_3145;
+    Nova_Vec____nova_byte** _nv_tmp_3148;
     {
-        _nv_tmp_3145 = ((Nova_Vec____nova_byte**)(Nova_RawMem_static_alloc(nova_int_checked_mul(n, ((nova_int)sizeof(Nova_Vec____nova_byte*))))));
+        _nv_tmp_3148 = ((Nova_Vec____nova_byte**)(Nova_RawMem_static_alloc(nova_int_checked_mul(n, ((nova_int)sizeof(Nova_Vec____nova_byte*))))));
     }
-    return _nv_tmp_3145;
+    return _nv_tmp_3148;
 }
 
 static Nova_Vec____Nova_Vec____nova_byte_p* Vec____Nova_Vec____nova_byte_p_method_reserve(Nova_Vec____Nova_Vec____nova_byte_p* nova_self, nova_int additional) {
     nova_preempt_check();
     nova_int needed = nova_int_checked_add((nova_self->len), additional);
-    nova_unit _nv_if_3146;
+    nova_unit _nv_if_3149;
     if ((needed <= (nova_self->cap))) {
         return nova_self;
     }
-    (void)(_nv_if_3146);
+    (void)(_nv_if_3149);
     (void)(Vec____Nova_Vec____nova_byte_p_method_cap__nova_int(nova_self, Nova_int_method_max(Nova_int_method_max(nova_int_checked_mul((nova_self->cap), ((nova_int)2LL)), ((nova_int)8LL)), needed)));
     return nova_self;
 }
 
 static nova_str* nova_fn_11collections3vec9alloc_buf____nova_str(nova_int n) {
     nova_preempt_check();
-    nova_str* _nv_tmp_3147;
+    nova_str* _nv_tmp_3150;
     {
-        _nv_tmp_3147 = ((nova_str*)(Nova_RawMem_static_alloc(nova_int_checked_mul(n, ((nova_int)sizeof(nova_str))))));
+        _nv_tmp_3150 = ((nova_str*)(Nova_RawMem_static_alloc(nova_int_checked_mul(n, ((nova_int)sizeof(nova_str))))));
     }
-    return _nv_tmp_3147;
+    return _nv_tmp_3150;
 }
 
 static Nova_Vec____nova_str* Vec____nova_str_method_reserve(Nova_Vec____nova_str* nova_self, nova_int additional) {
     nova_preempt_check();
     nova_int needed = nova_int_checked_add((nova_self->len), additional);
-    nova_unit _nv_if_3148;
+    nova_unit _nv_if_3151;
     if ((needed <= (nova_self->cap))) {
         return nova_self;
     }
-    (void)(_nv_if_3148);
+    (void)(_nv_if_3151);
     (void)(Vec____nova_str_method_cap__nova_int(nova_self, Nova_int_method_max(Nova_int_method_max(nova_int_checked_mul((nova_self->cap), ((nova_int)2LL)), ((nova_int)8LL)), needed)));
     return nova_self;
 }
 
 static NovaValue_EnvVar* nova_fn_11collections3vec9alloc_buf____NovaValue_EnvVar(nova_int n) {
     nova_preempt_check();
-    NovaValue_EnvVar* _nv_tmp_3149;
+    NovaValue_EnvVar* _nv_tmp_3152;
     {
-        _nv_tmp_3149 = ((NovaValue_EnvVar*)(Nova_RawMem_static_alloc(nova_int_checked_mul(n, ((nova_int)sizeof(NovaValue_EnvVar))))));
+        _nv_tmp_3152 = ((NovaValue_EnvVar*)(Nova_RawMem_static_alloc(nova_int_checked_mul(n, ((nova_int)sizeof(NovaValue_EnvVar))))));
     }
-    return _nv_tmp_3149;
+    return _nv_tmp_3152;
 }
 
 static Nova_Vec____NovaValue_EnvVar* Vec____NovaValue_EnvVar_method_reserve(Nova_Vec____NovaValue_EnvVar* nova_self, nova_int additional) {
     nova_preempt_check();
     nova_int needed = nova_int_checked_add((nova_self->len), additional);
-    nova_unit _nv_if_3150;
+    nova_unit _nv_if_3153;
     if ((needed <= (nova_self->cap))) {
         return nova_self;
     }
-    (void)(_nv_if_3150);
+    (void)(_nv_if_3153);
     (void)(Vec____NovaValue_EnvVar_method_cap__nova_int(nova_self, Nova_int_method_max(Nova_int_method_max(nova_int_checked_mul((nova_self->cap), ((nova_int)2LL)), ((nova_int)8LL)), needed)));
     return nova_self;
 }
@@ -24415,20 +24422,20 @@ static nova_unit Nova_RawMem_static_copy_n_nonoverlapping____nova_byte(const nov
 static Nova_Vec_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p* Nova_Vec_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p_static_new(nova_int cap) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
     if (!((cap >= ((nova_int)0LL)))) nova_contract_violation(NOVA_CONTRACT_PRE, "new", "cap >= 0", "core.nv", 117, NULL);
-    nova_unit _nv_if_3151;
+    nova_unit _nv_if_3154;
     if ((cap == ((nova_int)0LL))) {
-        Nova_Vec_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p* _nv_tmp_3152 = (Nova_Vec_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p*)nova_alloc(sizeof(Nova_Vec_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p));
-        _nv_tmp_3152->data = ((_NovaTuple_2_8_nova_str_16_Nova_JsonValue_p*)(((nova_int)0LL)));
-        _nv_tmp_3152->len = ((nova_int)0LL);
-        _nv_tmp_3152->cap = ((nova_int)0LL);
-        return _nv_tmp_3152;
+        Nova_Vec_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p* _nv_tmp_3155 = (Nova_Vec_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p*)nova_alloc(sizeof(Nova_Vec_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p));
+        _nv_tmp_3155->data = ((_NovaTuple_2_8_nova_str_16_Nova_JsonValue_p*)(((nova_int)0LL)));
+        _nv_tmp_3155->len = ((nova_int)0LL);
+        _nv_tmp_3155->cap = ((nova_int)0LL);
+        return _nv_tmp_3155;
     }
-    (void)(_nv_if_3151);
-    Nova_Vec_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p* _nv_tmp_3153 = (Nova_Vec_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p*)nova_alloc(sizeof(Nova_Vec_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p));
-    _nv_tmp_3153->data = nova_fn_11collections3vec9alloc_buf_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p(cap);
-    _nv_tmp_3153->len = ((nova_int)0LL);
-    _nv_tmp_3153->cap = cap;
-    return _nv_tmp_3153;
+    (void)(_nv_if_3154);
+    Nova_Vec_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p* _nv_tmp_3156 = (Nova_Vec_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p*)nova_alloc(sizeof(Nova_Vec_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p));
+    _nv_tmp_3156->data = nova_fn_11collections3vec9alloc_buf_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p(cap);
+    _nv_tmp_3156->len = ((nova_int)0LL);
+    _nv_tmp_3156->cap = cap;
+    return _nv_tmp_3156;
 }
 
 static nova_int Vec_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p_method_len(Nova_Vec_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p* nova_self) {
@@ -24438,209 +24445,209 @@ static nova_int Vec_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p_method_len(No
 
 static nova_bool HashMap____nova_str__nova_int_method_contains(Nova_HashMap____nova_str__nova_int* nova_self, nova_str key) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    NovaOpt_nova_int _nv_scr_3154 = HashMap____nova_str__nova_int_method_get(nova_self, key);
-    nova_bool _nv_if_let_3155;
-    if ((_nv_scr_3154.tag == NOVA_TAG_Option_Some)) {
-        _nv_if_let_3155 = (nova_bool)(true);
+    NovaOpt_nova_int _nv_scr_3157 = HashMap____nova_str__nova_int_method_get(nova_self, key);
+    nova_bool _nv_if_let_3158;
+    if ((_nv_scr_3157.tag == NOVA_TAG_Option_Some)) {
+        _nv_if_let_3158 = (nova_bool)(true);
     } else {
-        _nv_if_let_3155 = (nova_bool)(false);
+        _nv_if_let_3158 = (nova_bool)(false);
     }
-    return _nv_if_let_3155;
+    return _nv_if_let_3158;
 }
 
 static Nova_Vec_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p* Vec_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p_method_push___NovaTuple_2_8_nova_str_16_Nova_JsonValue_p(Nova_Vec_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p* nova_self, _NovaTuple_2_8_nova_str_16_Nova_JsonValue_p v) {
     nova_preempt_check();
     (void)(Vec_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p_method_reserve(nova_self, ((nova_int)1LL)));
-    nova_unit _nv_tmp_3156;
+    nova_unit _nv_tmp_3159;
     {
-        _nv_tmp_3156 = NOVA_UNIT; (void)(((*(((nova_self->data)) + ((nova_self->len)))) = (v), NOVA_UNIT));
+        _nv_tmp_3159 = NOVA_UNIT; (void)(((*(((nova_self->data)) + ((nova_self->len)))) = (v), NOVA_UNIT));
     }
-    (void)(_nv_tmp_3156);
-    nova_int* _nv_ca_3157 = &((nova_self->len));
-    *_nv_ca_3157 = nova_int_checked_add(*_nv_ca_3157, ((nova_int)1LL));
+    (void)(_nv_tmp_3159);
+    nova_int* _nv_ca_3160 = &((nova_self->len));
+    *_nv_ca_3160 = nova_int_checked_add(*_nv_ca_3160, ((nova_int)1LL));
     return nova_self;
 }
 
 static Nova_JsonValue** nova_fn_11collections3vec9alloc_buf____Nova_JsonValue_p(nova_int n) {
     nova_preempt_check();
-    Nova_JsonValue** _nv_tmp_3158;
+    Nova_JsonValue** _nv_tmp_3161;
     {
-        _nv_tmp_3158 = ((Nova_JsonValue**)(Nova_RawMem_static_alloc(nova_int_checked_mul(n, ((nova_int)sizeof(Nova_JsonValue*))))));
+        _nv_tmp_3161 = ((Nova_JsonValue**)(Nova_RawMem_static_alloc(nova_int_checked_mul(n, ((nova_int)sizeof(Nova_JsonValue*))))));
     }
-    return _nv_tmp_3158;
+    return _nv_tmp_3161;
 }
 
 static Nova_Vec____Nova_JsonValue_p* Vec____Nova_JsonValue_p_method_reserve(Nova_Vec____Nova_JsonValue_p* nova_self, nova_int additional) {
     nova_preempt_check();
     nova_int needed = nova_int_checked_add((nova_self->len), additional);
-    nova_unit _nv_if_3159;
+    nova_unit _nv_if_3162;
     if ((needed <= (nova_self->cap))) {
         return nova_self;
     }
-    (void)(_nv_if_3159);
+    (void)(_nv_if_3162);
     (void)(Vec____Nova_JsonValue_p_method_cap__nova_int(nova_self, Nova_int_method_max(Nova_int_method_max(nova_int_checked_mul((nova_self->cap), ((nova_int)2LL)), ((nova_int)8LL)), needed)));
     return nova_self;
 }
 
 static nova_char* nova_fn_11collections3vec9alloc_buf____nova_char(nova_int n) {
     nova_preempt_check();
-    nova_char* _nv_tmp_3160;
+    nova_char* _nv_tmp_3163;
     {
-        _nv_tmp_3160 = (nova_char*)(((nova_char*)(Nova_RawMem_static_alloc(nova_int_checked_mul(n, ((nova_int)sizeof(nova_char)))))));
+        _nv_tmp_3163 = (nova_char*)(((nova_char*)(Nova_RawMem_static_alloc(nova_int_checked_mul(n, ((nova_int)sizeof(nova_char)))))));
     }
-    return _nv_tmp_3160;
+    return _nv_tmp_3163;
 }
 
 static Nova_Vec____nova_char* Vec____nova_char_method_reserve(Nova_Vec____nova_char* nova_self, nova_int additional) {
     nova_preempt_check();
     nova_int needed = nova_int_checked_add((nova_self->len), additional);
-    nova_unit _nv_if_3161;
+    nova_unit _nv_if_3164;
     if ((needed <= (nova_self->cap))) {
         return nova_self;
     }
-    (void)(_nv_if_3161);
+    (void)(_nv_if_3164);
     (void)(Vec____nova_char_method_cap__nova_int(nova_self, Nova_int_method_max(Nova_int_method_max(nova_int_checked_mul((nova_self->cap), ((nova_int)2LL)), ((nova_int)8LL)), needed)));
     return nova_self;
 }
 
 static Nova_SerFrame** nova_fn_11collections3vec9alloc_buf____Nova_SerFrame_p(nova_int n) {
     nova_preempt_check();
-    Nova_SerFrame** _nv_tmp_3162;
+    Nova_SerFrame** _nv_tmp_3165;
     {
-        _nv_tmp_3162 = ((Nova_SerFrame**)(Nova_RawMem_static_alloc(nova_int_checked_mul(n, ((nova_int)sizeof(Nova_SerFrame*))))));
+        _nv_tmp_3165 = ((Nova_SerFrame**)(Nova_RawMem_static_alloc(nova_int_checked_mul(n, ((nova_int)sizeof(Nova_SerFrame*))))));
     }
-    return _nv_tmp_3162;
+    return _nv_tmp_3165;
 }
 
 static Nova_Vec____Nova_SerFrame_p* Vec____Nova_SerFrame_p_method_reserve(Nova_Vec____Nova_SerFrame_p* nova_self, nova_int additional) {
     nova_preempt_check();
     nova_int needed = nova_int_checked_add((nova_self->len), additional);
-    nova_unit _nv_if_3163;
+    nova_unit _nv_if_3166;
     if ((needed <= (nova_self->cap))) {
         return nova_self;
     }
-    (void)(_nv_if_3163);
+    (void)(_nv_if_3166);
     (void)(Vec____Nova_SerFrame_p_method_cap__nova_int(nova_self, Nova_int_method_max(Nova_int_method_max(nova_int_checked_mul((nova_self->cap), ((nova_int)2LL)), ((nova_int)8LL)), needed)));
     return nova_self;
 }
 
 static Nova_Vec____nova_str* Nova_NovaValue_VecIter____nova_str_method_collect(NovaValue_VecIter____nova_str nova_self) {
     nova_preempt_check();
-    Nova_Vec____nova_str* _nv_tmp_3164;
+    Nova_Vec____nova_str* _nv_tmp_3167;
     {
         nova_int cap = ((nova_int)0LL);
-        _nv_tmp_3164 = Nova_Vec____nova_str_static_new(cap);
+        _nv_tmp_3167 = Nova_Vec____nova_str_static_new(cap);
     }
-    Nova_Vec____nova_str* out = _nv_tmp_3164;
-    nova_unit _nv_while_3165;
+    Nova_Vec____nova_str* out = _nv_tmp_3167;
+    nova_unit _nv_while_3168;
     while (1) {
         if (!(true)) break;
         nova_preempt_check();
-        NovaOpt_nova_str _nv_scr_3166 = VecIter____nova_str_method_next(&(nova_self));
-        Nova_Vec____nova_str* _nv_match_3167;
-        int _nv_matched_3168 = 0;
-        if (!_nv_matched_3168 && ((_nv_scr_3166.tag == NOVA_TAG_Option_Some))) {
-            nova_str x = _nv_scr_3166.value;
-            _nv_match_3167 = Vec____nova_str_method_push(out, x);
-            _nv_matched_3168 = 1;
+        NovaOpt_nova_str _nv_scr_3169 = VecIter____nova_str_method_next(&(nova_self));
+        Nova_Vec____nova_str* _nv_match_3170;
+        int _nv_matched_3171 = 0;
+        if (!_nv_matched_3171 && ((_nv_scr_3169.tag == NOVA_TAG_Option_Some))) {
+            nova_str x = _nv_scr_3169.value;
+            _nv_match_3170 = Vec____nova_str_method_push(out, x);
+            _nv_matched_3171 = 1;
         }
-        if (!_nv_matched_3168 && ((_nv_scr_3166.tag == NOVA_TAG_Option_None))) {
+        if (!_nv_matched_3171 && ((_nv_scr_3169.tag == NOVA_TAG_Option_None))) {
             return out;
-            _nv_matched_3168 = 1;
+            _nv_matched_3171 = 1;
         }
-        (void)(_nv_match_3167);
+        (void)(_nv_match_3170);
     }
-    _nv_while_3165 = NOVA_UNIT;
-    (void)(_nv_while_3165);
+    _nv_while_3168 = NOVA_UNIT;
+    (void)(_nv_while_3168);
     return out;
 }
 
 static NovaValue_VecIter_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p Vec_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p_method_iter(Nova_Vec_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p* nova_self) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    NovaValue_VecIter_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p _nv_tmp_3169;
-    _nv_tmp_3169.data = (nova_self->data);
-    _nv_tmp_3169.idx = ((nova_int)0LL);
-    _nv_tmp_3169.len = (nova_self->len);
-    return _nv_tmp_3169;
+    NovaValue_VecIter_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p _nv_tmp_3172;
+    _nv_tmp_3172.data = (nova_self->data);
+    _nv_tmp_3172.idx = ((nova_int)0LL);
+    _nv_tmp_3172.len = (nova_self->len);
+    return _nv_tmp_3172;
 }
 
 static NovaOpt__NovaTuple_2_8_nova_str_16_Nova_JsonValue_p Nova_VecIter_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p_method_next(NovaValue_VecIter_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p* nova_self) {
     nova_preempt_check();
     nova_int _at_idx = ((*nova_self).idx);
-    nova_unit _nv_if_3170;
+    nova_unit _nv_if_3173;
     if ((_at_idx >= ((*nova_self).len))) {
         return ((NovaOpt__NovaTuple_2_8_nova_str_16_Nova_JsonValue_p){.tag = NOVA_TAG_Option_None});
     }
-    (void)(_nv_if_3170);
-    _NovaTuple_2_8_nova_str_16_Nova_JsonValue_p _nv_tmp_3171;
+    (void)(_nv_if_3173);
+    _NovaTuple_2_8_nova_str_16_Nova_JsonValue_p _nv_tmp_3174;
     {
-        _nv_tmp_3171 = (*((((*nova_self).data)) + (_at_idx)));
+        _nv_tmp_3174 = (*((((*nova_self).data)) + (_at_idx)));
     }
-    _NovaTuple_2_8_nova_str_16_Nova_JsonValue_p v = _nv_tmp_3171;
-    nova_int* _nv_ca_3172 = &(((*nova_self).idx));
-    *_nv_ca_3172 = nova_int_checked_add(*_nv_ca_3172, ((nova_int)1LL));
+    _NovaTuple_2_8_nova_str_16_Nova_JsonValue_p v = _nv_tmp_3174;
+    nova_int* _nv_ca_3175 = &(((*nova_self).idx));
+    *_nv_ca_3175 = nova_int_checked_add(*_nv_ca_3175, ((nova_int)1LL));
     return ((NovaOpt__NovaTuple_2_8_nova_str_16_Nova_JsonValue_p){.tag = NOVA_TAG_Option_Some, .value = (v)});
 }
 
 static nova_int* nova_fn_11collections3vec9alloc_buf____nova_int(nova_int n) {
     nova_preempt_check();
-    nova_int* _nv_tmp_3173;
+    nova_int* _nv_tmp_3176;
     {
-        _nv_tmp_3173 = (nova_int*)(((nova_int*)(Nova_RawMem_static_alloc(nova_int_checked_mul(n, ((nova_int)sizeof(nova_int)))))));
+        _nv_tmp_3176 = (nova_int*)(((nova_int*)(Nova_RawMem_static_alloc(nova_int_checked_mul(n, ((nova_int)sizeof(nova_int)))))));
     }
-    return _nv_tmp_3173;
+    return _nv_tmp_3176;
 }
 
 static Nova_Vec____nova_int* Vec____nova_int_method_reserve(Nova_Vec____nova_int* nova_self, nova_int additional) {
     nova_preempt_check();
     nova_int needed = nova_int_checked_add((nova_self->len), additional);
-    nova_unit _nv_if_3174;
+    nova_unit _nv_if_3177;
     if ((needed <= (nova_self->cap))) {
         return nova_self;
     }
-    (void)(_nv_if_3174);
+    (void)(_nv_if_3177);
     (void)(Vec____nova_int_method_cap__nova_int(nova_self, Nova_int_method_max(Nova_int_method_max(nova_int_checked_mul((nova_self->cap), ((nova_int)2LL)), ((nova_int)8LL)), needed)));
     return nova_self;
 }
 
 static nova_f64* nova_fn_11collections3vec9alloc_buf____nova_f64(nova_int n) {
     nova_preempt_check();
-    nova_f64* _nv_tmp_3175;
+    nova_f64* _nv_tmp_3178;
     {
-        _nv_tmp_3175 = (nova_f64*)(((nova_f64*)(Nova_RawMem_static_alloc(nova_int_checked_mul(n, ((nova_int)sizeof(nova_f64)))))));
+        _nv_tmp_3178 = (nova_f64*)(((nova_f64*)(Nova_RawMem_static_alloc(nova_int_checked_mul(n, ((nova_int)sizeof(nova_f64)))))));
     }
-    return _nv_tmp_3175;
+    return _nv_tmp_3178;
 }
 
 static Nova_Vec____nova_f64* Vec____nova_f64_method_reserve(Nova_Vec____nova_f64* nova_self, nova_int additional) {
     nova_preempt_check();
     nova_int needed = nova_int_checked_add((nova_self->len), additional);
-    nova_unit _nv_if_3176;
+    nova_unit _nv_if_3179;
     if ((needed <= (nova_self->cap))) {
         return nova_self;
     }
-    (void)(_nv_if_3176);
+    (void)(_nv_if_3179);
     (void)(Vec____nova_f64_method_cap__nova_int(nova_self, Nova_int_method_max(Nova_int_method_max(nova_int_checked_mul((nova_self->cap), ((nova_int)2LL)), ((nova_int)8LL)), needed)));
     return nova_self;
 }
 
 static Nova_ProbeShape** nova_fn_11collections3vec9alloc_buf____Nova_ProbeShape_p(nova_int n) {
     nova_preempt_check();
-    Nova_ProbeShape** _nv_tmp_3177;
+    Nova_ProbeShape** _nv_tmp_3180;
     {
-        _nv_tmp_3177 = ((Nova_ProbeShape**)(Nova_RawMem_static_alloc(nova_int_checked_mul(n, ((nova_int)sizeof(Nova_ProbeShape*))))));
+        _nv_tmp_3180 = ((Nova_ProbeShape**)(Nova_RawMem_static_alloc(nova_int_checked_mul(n, ((nova_int)sizeof(Nova_ProbeShape*))))));
     }
-    return _nv_tmp_3177;
+    return _nv_tmp_3180;
 }
 
 static Nova_Vec____Nova_ProbeShape_p* Vec____Nova_ProbeShape_p_method_reserve(Nova_Vec____Nova_ProbeShape_p* nova_self, nova_int additional) {
     nova_preempt_check();
     nova_int needed = nova_int_checked_add((nova_self->len), additional);
-    nova_unit _nv_if_3178;
+    nova_unit _nv_if_3181;
     if ((needed <= (nova_self->cap))) {
         return nova_self;
     }
-    (void)(_nv_if_3178);
+    (void)(_nv_if_3181);
     (void)(Vec____Nova_ProbeShape_p_method_cap__nova_int(nova_self, Nova_int_method_max(Nova_int_method_max(nova_int_checked_mul((nova_self->cap), ((nova_int)2LL)), ((nova_int)8LL)), needed)));
     return nova_self;
 }
@@ -24652,77 +24659,77 @@ static nova_int Vec____Nova_ProbeShape_p_method_len(Nova_Vec____Nova_ProbeShape_
 
 static NovaRes_nova_unit_NovaValue_SerError* Nova_ProbeDto_method_serialize____Nova_JsonSerializer_p(Nova_ProbeDto* nova_self, Nova_JsonSerializer* s) {
     nova_preempt_check();
-    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3179 = Nova_JsonSerializer_method_begin_struct(s, _nova_strlit_812b26e7fa7dce8a, ((nova_int)8LL));
-    if (_nv_tmp_3179->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("shell_probe.nv", 1); return nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_3179->payload.Err._0); }
-    (void)((_nv_tmp_3179->payload.Ok._0));
-    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3180 = Nova_JsonSerializer_method_struct_field(s, _nova_strlit_08b72e07b55c3ac0);
-    if (_nv_tmp_3180->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("shell_probe.nv", 1); return nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_3180->payload.Err._0); }
-    (void)((_nv_tmp_3180->payload.Ok._0));
-    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3181 = Nova_JsonSerializer_method_serialize_str(s, (nova_self->id));
-    if (_nv_tmp_3181->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("shell_probe.nv", 1); return nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_3181->payload.Err._0); }
-    (void)((_nv_tmp_3181->payload.Ok._0));
-    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3182 = Nova_JsonSerializer_method_struct_field(s, _nova_strlit_af63e34c8601f871);
+    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3182 = Nova_JsonSerializer_method_begin_struct(s, _nova_strlit_812b26e7fa7dce8a, ((nova_int)8LL));
     if (_nv_tmp_3182->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("shell_probe.nv", 1); return nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_3182->payload.Err._0); }
     (void)((_nv_tmp_3182->payload.Ok._0));
-    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3183 = Nova_JsonSerializer_method_serialize_int(s, (nova_self->n));
+    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3183 = Nova_JsonSerializer_method_struct_field(s, _nova_strlit_08b72e07b55c3ac0);
     if (_nv_tmp_3183->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("shell_probe.nv", 1); return nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_3183->payload.Err._0); }
     (void)((_nv_tmp_3183->payload.Ok._0));
-    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3184 = Nova_JsonSerializer_method_struct_field(s, _nova_strlit_08b05d07b5566bef);
+    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3184 = Nova_JsonSerializer_method_serialize_str(s, (nova_self->id));
     if (_nv_tmp_3184->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("shell_probe.nv", 1); return nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_3184->payload.Err._0); }
     (void)((_nv_tmp_3184->payload.Ok._0));
-    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3185 = Nova_JsonSerializer_method_serialize_bool(s, (nova_self->ok));
+    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3185 = Nova_JsonSerializer_method_struct_field(s, _nova_strlit_af63e34c8601f871);
     if (_nv_tmp_3185->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("shell_probe.nv", 1); return nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_3185->payload.Err._0); }
     (void)((_nv_tmp_3185->payload.Ok._0));
-    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3186 = Nova_JsonSerializer_method_struct_field(s, _nova_strlit_fbc924118177ade4);
+    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3186 = Nova_JsonSerializer_method_serialize_int(s, (nova_self->n));
     if (_nv_tmp_3186->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("shell_probe.nv", 1); return nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_3186->payload.Err._0); }
     (void)((_nv_tmp_3186->payload.Ok._0));
-    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3187 = Nova_JsonSerializer_method_serialize_float(s, (nova_self->ratio));
+    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3187 = Nova_JsonSerializer_method_struct_field(s, _nova_strlit_08b05d07b5566bef);
     if (_nv_tmp_3187->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("shell_probe.nv", 1); return nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_3187->payload.Err._0); }
     (void)((_nv_tmp_3187->payload.Ok._0));
-    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3188 = Nova_JsonSerializer_method_struct_field(s, _nova_strlit_56d7ab194448a4f3);
+    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3188 = Nova_JsonSerializer_method_serialize_bool(s, (nova_self->ok));
     if (_nv_tmp_3188->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("shell_probe.nv", 1); return nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_3188->payload.Err._0); }
     (void)((_nv_tmp_3188->payload.Ok._0));
-    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3189 = Nova_Option_method_serialize_nova_str____Nova_JsonSerializer_p((nova_self->tag), s);
+    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3189 = Nova_JsonSerializer_method_struct_field(s, _nova_strlit_fbc924118177ade4);
     if (_nv_tmp_3189->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("shell_probe.nv", 1); return nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_3189->payload.Err._0); }
     (void)((_nv_tmp_3189->payload.Ok._0));
-    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3190 = Nova_JsonSerializer_method_struct_field(s, _nova_strlit_3c0d17bad169557b);
+    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3190 = Nova_JsonSerializer_method_serialize_float(s, (nova_self->ratio));
     if (_nv_tmp_3190->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("shell_probe.nv", 1); return nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_3190->payload.Err._0); }
     (void)((_nv_tmp_3190->payload.Ok._0));
-    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3191 = Nova_Option_method_serialize_nova_str____Nova_JsonSerializer_p((nova_self->none), s);
+    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3191 = Nova_JsonSerializer_method_struct_field(s, _nova_strlit_56d7ab194448a4f3);
     if (_nv_tmp_3191->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("shell_probe.nv", 1); return nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_3191->payload.Err._0); }
     (void)((_nv_tmp_3191->payload.Ok._0));
-    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3192 = Nova_JsonSerializer_method_struct_field(s, _nova_strlit_8b7dc019093cd0e1);
+    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3192 = Nova_Option_method_serialize_nova_str____Nova_JsonSerializer_p((nova_self->tag), s);
     if (_nv_tmp_3192->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("shell_probe.nv", 1); return nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_3192->payload.Err._0); }
     (void)((_nv_tmp_3192->payload.Ok._0));
-    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3193 = Nova_ProbeSpan_method_serialize____Nova_JsonSerializer_p((nova_self->span), s);
+    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3193 = Nova_JsonSerializer_method_struct_field(s, _nova_strlit_3c0d17bad169557b);
     if (_nv_tmp_3193->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("shell_probe.nv", 1); return nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_3193->payload.Err._0); }
     (void)((_nv_tmp_3193->payload.Ok._0));
-    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3194 = Nova_JsonSerializer_method_struct_field(s, _nova_strlit_f5dd976edd4fc90f);
+    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3194 = Nova_Option_method_serialize_nova_str____Nova_JsonSerializer_p((nova_self->none), s);
     if (_nv_tmp_3194->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("shell_probe.nv", 1); return nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_3194->payload.Err._0); }
     (void)((_nv_tmp_3194->payload.Ok._0));
-    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3195 = Nova_Vec____Nova_ProbeShape_p_method_serialize____Nova_ProbeShape_p__Nova_JsonSerializer_p((nova_self->shapes), s);
+    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3195 = Nova_JsonSerializer_method_struct_field(s, _nova_strlit_8b7dc019093cd0e1);
     if (_nv_tmp_3195->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("shell_probe.nv", 1); return nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_3195->payload.Err._0); }
     (void)((_nv_tmp_3195->payload.Ok._0));
+    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3196 = Nova_ProbeSpan_method_serialize____Nova_JsonSerializer_p((nova_self->span), s);
+    if (_nv_tmp_3196->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("shell_probe.nv", 1); return nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_3196->payload.Err._0); }
+    (void)((_nv_tmp_3196->payload.Ok._0));
+    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3197 = Nova_JsonSerializer_method_struct_field(s, _nova_strlit_f5dd976edd4fc90f);
+    if (_nv_tmp_3197->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("shell_probe.nv", 1); return nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_3197->payload.Err._0); }
+    (void)((_nv_tmp_3197->payload.Ok._0));
+    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3198 = Nova_Vec____Nova_ProbeShape_p_method_serialize____Nova_ProbeShape_p__Nova_JsonSerializer_p((nova_self->shapes), s);
+    if (_nv_tmp_3198->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("shell_probe.nv", 1); return nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_3198->payload.Err._0); }
+    (void)((_nv_tmp_3198->payload.Ok._0));
     return Nova_JsonSerializer_method_end_struct(s);
 }
 
 static Nova_Vec____Nova_Slot____nova_str__nova_int_p* nova_fn_11collections8hash_map11new_buckets____nova_str__nova_int(nova_int cap) {
     nova_preempt_check();
-    Nova_Vec____Nova_Slot____nova_str__nova_int_p* _nv_tmp_3196;
+    Nova_Vec____Nova_Slot____nova_str__nova_int_p* _nv_tmp_3199;
     {
         nova_int __nova_arg_src0 = cap;
         nova_int __nova_bind_cap = __nova_arg_src0;
-        _nv_tmp_3196 = Nova_Vec____Nova_Slot____nova_str__nova_int_p_static_new(__nova_bind_cap);
+        _nv_tmp_3199 = Nova_Vec____Nova_Slot____nova_str__nova_int_p_static_new(__nova_bind_cap);
     }
-    Nova_Vec____Nova_Slot____nova_str__nova_int_p* buckets = _nv_tmp_3196;
-    nova_int _nv_tmp_3198 = cap;
-    nova_unit _nv_tmp_3199;
-    for (nova_int _nv_tmp_3197 = ((nova_int)0LL); _nv_tmp_3197 < _nv_tmp_3198; _nv_tmp_3197++) {
+    Nova_Vec____Nova_Slot____nova_str__nova_int_p* buckets = _nv_tmp_3199;
+    nova_int _nv_tmp_3201 = cap;
+    nova_unit _nv_tmp_3202;
+    for (nova_int _nv_tmp_3200 = ((nova_int)0LL); _nv_tmp_3200 < _nv_tmp_3201; _nv_tmp_3200++) {
         nova_preempt_check();
         (void)(Vec____Nova_Slot____nova_str__nova_int_p_method_push__Nova_Slot____nova_str__nova_int_p(buckets, (nova_int)(intptr_t)nova_make_Nova_Slot____nova_str__nova_int_Empty()));
     }
-    _nv_tmp_3199 = NOVA_UNIT;
-    (void)(_nv_tmp_3199);
+    _nv_tmp_3202 = NOVA_UNIT;
+    (void)(_nv_tmp_3202);
     return buckets;
 }
 
@@ -24732,18 +24739,18 @@ static nova_unit HashMap____nova_str__nova_int_method_maybe_grow(Nova_HashMap___
     nova_int _at_count = (nova_self->count);
     nova_int _at_tombstones = (nova_self->tombstones);
     nova_int used = nova_int_checked_add(_at_count, _at_tombstones);
-    nova_unit _nv_if_3200;
+    nova_unit _nv_if_3203;
     if ((nova_int_checked_mul(used, ((nova_int)4LL)) < nova_int_checked_mul(Vec____Nova_Slot____nova_str__nova_int_p_method_len(_at_buckets), ((nova_int)3LL)))) {
         return NOVA_UNIT;
     }
-    (void)(_nv_if_3200);
-    nova_int _nv_if_3201;
+    (void)(_nv_if_3203);
+    nova_int _nv_if_3204;
     if ((nova_int_checked_mul(_at_tombstones, ((nova_int)2LL)) > _at_count)) {
-        _nv_if_3201 = (nova_int)(Vec____Nova_Slot____nova_str__nova_int_p_method_len(_at_buckets));
+        _nv_if_3204 = (nova_int)(Vec____Nova_Slot____nova_str__nova_int_p_method_len(_at_buckets));
     } else {
-        _nv_if_3201 = (nova_int)(nova_int_checked_mul(Vec____Nova_Slot____nova_str__nova_int_p_method_len(_at_buckets), ((nova_int)2LL)));
+        _nv_if_3204 = (nova_int)(nova_int_checked_mul(Vec____Nova_Slot____nova_str__nova_int_p_method_len(_at_buckets), ((nova_int)2LL)));
     }
-    nova_int new_cap = _nv_if_3201;
+    nova_int new_cap = _nv_if_3204;
     HashMap____nova_str__nova_int_method_rehash(nova_self, new_cap);
     return NOVA_UNIT;
 }
@@ -24754,45 +24761,45 @@ static nova_int HashMap____nova_str__nova_int_method_find_slot(Nova_HashMap____n
     nova_int idx = (((nova_int)(nova_str_hash(key))) & mask);
     Nova_Vec____Nova_Slot____nova_str__nova_int_p* _at_buckets = (nova_self->buckets);
     nova_int first_tombstone = nova_int_checked_neg(((nova_int)1LL));
-    nova_unit _nv_loop_3202;
+    nova_unit _nv_loop_3205;
     for (;;) {
         nova_preempt_check();
-        Nova_Slot____nova_str__nova_int* _nv_scr_3203 = (*(Nova_Slot____nova_str__nova_int**)nova_idx_chk((void*)(_at_buckets), (idx), sizeof(Nova_Slot____nova_str__nova_int*)));
-        nova_unit _nv_match_3204;
-        int _nv_matched_3205 = 0;
-        if (!_nv_matched_3205 && ((_nv_scr_3203->tag == NOVA_TAG_Nova_Slot____nova_str__nova_int_Empty))) {
-            nova_int _nv_if_3206;
+        Nova_Slot____nova_str__nova_int* _nv_scr_3206 = (*(Nova_Slot____nova_str__nova_int**)nova_idx_chk((void*)(_at_buckets), (idx), sizeof(Nova_Slot____nova_str__nova_int*)));
+        nova_unit _nv_match_3207;
+        int _nv_matched_3208 = 0;
+        if (!_nv_matched_3208 && ((_nv_scr_3206->tag == NOVA_TAG_Nova_Slot____nova_str__nova_int_Empty))) {
+            nova_int _nv_if_3209;
             if ((first_tombstone >= ((nova_int)0LL))) {
-                _nv_if_3206 = (nova_int)(first_tombstone);
+                _nv_if_3209 = (nova_int)(first_tombstone);
             } else {
-                _nv_if_3206 = (nova_int)(idx);
+                _nv_if_3209 = (nova_int)(idx);
             }
-            return _nv_if_3206;
-            _nv_matched_3205 = 1;
+            return _nv_if_3209;
+            _nv_matched_3208 = 1;
         }
-        if (!_nv_matched_3205 && ((_nv_scr_3203->tag == NOVA_TAG_Nova_Slot____nova_str__nova_int_Tombstone))) {
-            nova_unit _nv_if_3207;
+        if (!_nv_matched_3208 && ((_nv_scr_3206->tag == NOVA_TAG_Nova_Slot____nova_str__nova_int_Tombstone))) {
+            nova_unit _nv_if_3210;
             if ((first_tombstone < ((nova_int)0LL))) {
                 first_tombstone = idx;
-                _nv_if_3207 = NOVA_UNIT;
+                _nv_if_3210 = NOVA_UNIT;
             }
-            _nv_match_3204 = _nv_if_3207;
-            _nv_matched_3205 = 1;
+            _nv_match_3207 = _nv_if_3210;
+            _nv_matched_3208 = 1;
         }
-        if (!_nv_matched_3205 && (((_nv_scr_3203->tag == NOVA_TAG_Nova_Slot____nova_str__nova_int_Occupied)))) {
-            nova_str k = _nv_scr_3203->payload.Occupied.key;
-            nova_unit _nv_if_3208;
+        if (!_nv_matched_3208 && (((_nv_scr_3206->tag == NOVA_TAG_Nova_Slot____nova_str__nova_int_Occupied)))) {
+            nova_str k = _nv_scr_3206->payload.Occupied.key;
+            nova_unit _nv_if_3211;
             if ((Nova_str_method_equal(k, key))) {
                 return idx;
             }
-            _nv_match_3204 = _nv_if_3208;
-            _nv_matched_3205 = 1;
+            _nv_match_3207 = _nv_if_3211;
+            _nv_matched_3208 = 1;
         }
-        (void)(_nv_match_3204);
+        (void)(_nv_match_3207);
         idx = (nova_int_checked_add(idx, ((nova_int)1LL)) & mask);
     }
-    _nv_loop_3202 = NOVA_UNIT;
-    _nv_loop_3202;
+    _nv_loop_3205 = NOVA_UNIT;
+    _nv_loop_3205;
     return (nova_int)0; /* unreachable */
 }
 
@@ -24813,71 +24820,71 @@ static nova_int HashMap____nova_str__nova_int_method_len(Nova_HashMap____nova_st
 
 static Nova_HashMapIter____nova_str__nova_int* HashMap____nova_str__nova_int_method_iter(Nova_HashMap____nova_str__nova_int* nova_self) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    Nova_HashMapIter____nova_str__nova_int* _nv_tmp_3209 = (Nova_HashMapIter____nova_str__nova_int*)nova_alloc(sizeof(Nova_HashMapIter____nova_str__nova_int));
-    _nv_tmp_3209->map = nova_self;
-    _nv_tmp_3209->pos = ((nova_int)0LL);
-    return _nv_tmp_3209;
+    Nova_HashMapIter____nova_str__nova_int* _nv_tmp_3212 = (Nova_HashMapIter____nova_str__nova_int*)nova_alloc(sizeof(Nova_HashMapIter____nova_str__nova_int));
+    _nv_tmp_3212->map = nova_self;
+    _nv_tmp_3212->pos = ((nova_int)0LL);
+    return _nv_tmp_3212;
 }
 
 static Nova_HashMapIter____nova_str__nova_int* HashMap____nova_str__nova_int_method_iter__sret(Nova_HashMap____nova_str__nova_int* nova_self, Nova_HashMapIter____nova_str__nova_int* _out) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    Nova_HashMapIter____nova_str__nova_int* _nv_tmp_3210 = _out;
-    _nv_tmp_3210->map = nova_self;
-    _nv_tmp_3210->pos = ((nova_int)0LL);
-    return _nv_tmp_3210;
+    Nova_HashMapIter____nova_str__nova_int* _nv_tmp_3213 = _out;
+    _nv_tmp_3213->map = nova_self;
+    _nv_tmp_3213->pos = ((nova_int)0LL);
+    return _nv_tmp_3213;
 }
 
 static NovaOpt__NovaTuple_2_8_nova_str_8_nova_int Nova_HashMapIter____nova_str__nova_int_method_next(Nova_HashMapIter____nova_str__nova_int* nova_self) {
     nova_preempt_check();
-    nova_unit _nv_while_3211;
+    nova_unit _nv_while_3214;
     while (1) {
         if (!(((nova_self->pos) < Vec____Nova_Slot____nova_str__nova_int_p_method_len(((nova_self->map)->buckets))))) break;
         nova_preempt_check();
         Nova_Slot____nova_str__nova_int* slot = (*(Nova_Slot____nova_str__nova_int**)nova_idx_chk((void*)(((nova_self->map)->buckets)), ((nova_self->pos)), sizeof(Nova_Slot____nova_str__nova_int*)));
-        nova_int* _nv_ca_3212 = &((nova_self->pos));
-        *_nv_ca_3212 = nova_int_checked_add(*_nv_ca_3212, ((nova_int)1LL));
-        Nova_Slot____nova_str__nova_int* _nv_scr_3213 = slot;
-        nova_unit _nv_if_let_3214;
-        if (((_nv_scr_3213->tag == NOVA_TAG_Nova_Slot____nova_str__nova_int_Occupied))) {
-            nova_str key = _nv_scr_3213->payload.Occupied.key;
-            nova_int value = _nv_scr_3213->payload.Occupied.value;
-            _NovaTuple_2_8_nova_str_8_nova_int _nv_tmp_3215;
-            _nv_tmp_3215.f0 = key;
-            _nv_tmp_3215.f1 = value;
-            return ((NovaOpt__NovaTuple_2_8_nova_str_8_nova_int){.tag = NOVA_TAG_Option_Some, .value = (_nv_tmp_3215)});
+        nova_int* _nv_ca_3215 = &((nova_self->pos));
+        *_nv_ca_3215 = nova_int_checked_add(*_nv_ca_3215, ((nova_int)1LL));
+        Nova_Slot____nova_str__nova_int* _nv_scr_3216 = slot;
+        nova_unit _nv_if_let_3217;
+        if (((_nv_scr_3216->tag == NOVA_TAG_Nova_Slot____nova_str__nova_int_Occupied))) {
+            nova_str key = _nv_scr_3216->payload.Occupied.key;
+            nova_int value = _nv_scr_3216->payload.Occupied.value;
+            _NovaTuple_2_8_nova_str_8_nova_int _nv_tmp_3218;
+            _nv_tmp_3218.f0 = key;
+            _nv_tmp_3218.f1 = value;
+            return ((NovaOpt__NovaTuple_2_8_nova_str_8_nova_int){.tag = NOVA_TAG_Option_Some, .value = (_nv_tmp_3218)});
         }
-        (void)(_nv_if_let_3214);
+        (void)(_nv_if_let_3217);
     }
-    _nv_while_3211 = NOVA_UNIT;
-    (void)(_nv_while_3211);
+    _nv_while_3214 = NOVA_UNIT;
+    (void)(_nv_while_3214);
     return ((NovaOpt__NovaTuple_2_8_nova_str_8_nova_int){.tag = NOVA_TAG_Option_None});
 }
 
 static Nova_Vec____Nova_DirEntry_p* Vec____Nova_DirEntry_p_method_cap__nova_int(Nova_Vec____Nova_DirEntry_p* nova_self, nova_int n) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
     if (!((n >= (nova_self->len)))) nova_contract_violation(NOVA_CONTRACT_PRE, "cap", "n >= @len", "core.nv", 244, NULL);
-    nova_unit _nv_if_3216;
+    nova_unit _nv_if_3219;
     if ((n == (nova_self->cap))) {
         return nova_self;
     }
-    (void)(_nv_if_3216);
-    nova_unit _nv_if_3217;
+    (void)(_nv_if_3219);
+    nova_unit _nv_if_3220;
     if ((n == ((nova_int)0LL))) {
         (nova_self->data) = ((Nova_DirEntry**)(((nova_int)0LL)));
         (nova_self->cap) = ((nova_int)0LL);
         return nova_self;
     }
-    (void)(_nv_if_3217);
+    (void)(_nv_if_3220);
     Nova_DirEntry** dst = nova_fn_11collections3vec9alloc_buf____Nova_DirEntry_p(n);
-    nova_unit _nv_if_3218;
+    nova_unit _nv_if_3221;
     if (((nova_self->len) > ((nova_int)0LL))) {
-        nova_unit _nv_tmp_3219;
+        nova_unit _nv_tmp_3222;
         {
-            _nv_tmp_3219 = NOVA_UNIT; (void)(Nova_RawMem_static_copy_n_nonoverlapping____Nova_DirEntry_p((nova_self->data), dst, (nova_self->len)));
+            _nv_tmp_3222 = NOVA_UNIT; (void)(Nova_RawMem_static_copy_n_nonoverlapping____Nova_DirEntry_p((nova_self->data), dst, (nova_self->len)));
         }
-        _nv_if_3218 = NOVA_UNIT; (void)(_nv_tmp_3219);
+        _nv_if_3221 = NOVA_UNIT; (void)(_nv_tmp_3222);
     }
-    (void)(_nv_if_3218);
+    (void)(_nv_if_3221);
     (nova_self->data) = dst;
     (nova_self->cap) = n;
     return nova_self;
@@ -24886,28 +24893,28 @@ static Nova_Vec____Nova_DirEntry_p* Vec____Nova_DirEntry_p_method_cap__nova_int(
 static Nova_Vec____Nova_Vec____nova_byte_p* Vec____Nova_Vec____nova_byte_p_method_cap__nova_int(Nova_Vec____Nova_Vec____nova_byte_p* nova_self, nova_int n) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
     if (!((n >= (nova_self->len)))) nova_contract_violation(NOVA_CONTRACT_PRE, "cap", "n >= @len", "core.nv", 244, NULL);
-    nova_unit _nv_if_3220;
+    nova_unit _nv_if_3223;
     if ((n == (nova_self->cap))) {
         return nova_self;
     }
-    (void)(_nv_if_3220);
-    nova_unit _nv_if_3221;
+    (void)(_nv_if_3223);
+    nova_unit _nv_if_3224;
     if ((n == ((nova_int)0LL))) {
         (nova_self->data) = ((Nova_Vec____nova_byte**)(((nova_int)0LL)));
         (nova_self->cap) = ((nova_int)0LL);
         return nova_self;
     }
-    (void)(_nv_if_3221);
+    (void)(_nv_if_3224);
     Nova_Vec____nova_byte** dst = nova_fn_11collections3vec9alloc_buf____Nova_Vec____nova_byte_p(n);
-    nova_unit _nv_if_3222;
+    nova_unit _nv_if_3225;
     if (((nova_self->len) > ((nova_int)0LL))) {
-        nova_unit _nv_tmp_3223;
+        nova_unit _nv_tmp_3226;
         {
-            _nv_tmp_3223 = NOVA_UNIT; (void)(Nova_RawMem_static_copy_n_nonoverlapping____Nova_Vec____nova_byte_p((nova_self->data), dst, (nova_self->len)));
+            _nv_tmp_3226 = NOVA_UNIT; (void)(Nova_RawMem_static_copy_n_nonoverlapping____Nova_Vec____nova_byte_p((nova_self->data), dst, (nova_self->len)));
         }
-        _nv_if_3222 = NOVA_UNIT; (void)(_nv_tmp_3223);
+        _nv_if_3225 = NOVA_UNIT; (void)(_nv_tmp_3226);
     }
-    (void)(_nv_if_3222);
+    (void)(_nv_if_3225);
     (nova_self->data) = dst;
     (nova_self->cap) = n;
     return nova_self;
@@ -24916,28 +24923,28 @@ static Nova_Vec____Nova_Vec____nova_byte_p* Vec____Nova_Vec____nova_byte_p_metho
 static Nova_Vec____nova_str* Vec____nova_str_method_cap__nova_int(Nova_Vec____nova_str* nova_self, nova_int n) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
     if (!((n >= (nova_self->len)))) nova_contract_violation(NOVA_CONTRACT_PRE, "cap", "n >= @len", "core.nv", 244, NULL);
-    nova_unit _nv_if_3224;
+    nova_unit _nv_if_3227;
     if ((n == (nova_self->cap))) {
         return nova_self;
     }
-    (void)(_nv_if_3224);
-    nova_unit _nv_if_3225;
+    (void)(_nv_if_3227);
+    nova_unit _nv_if_3228;
     if ((n == ((nova_int)0LL))) {
         (nova_self->data) = ((nova_str*)(((nova_int)0LL)));
         (nova_self->cap) = ((nova_int)0LL);
         return nova_self;
     }
-    (void)(_nv_if_3225);
+    (void)(_nv_if_3228);
     nova_str* dst = nova_fn_11collections3vec9alloc_buf____nova_str(n);
-    nova_unit _nv_if_3226;
+    nova_unit _nv_if_3229;
     if (((nova_self->len) > ((nova_int)0LL))) {
-        nova_unit _nv_tmp_3227;
+        nova_unit _nv_tmp_3230;
         {
-            _nv_tmp_3227 = NOVA_UNIT; (void)(Nova_RawMem_static_copy_n_nonoverlapping____nova_str((nova_self->data), dst, (nova_self->len)));
+            _nv_tmp_3230 = NOVA_UNIT; (void)(Nova_RawMem_static_copy_n_nonoverlapping____nova_str((nova_self->data), dst, (nova_self->len)));
         }
-        _nv_if_3226 = NOVA_UNIT; (void)(_nv_tmp_3227);
+        _nv_if_3229 = NOVA_UNIT; (void)(_nv_tmp_3230);
     }
-    (void)(_nv_if_3226);
+    (void)(_nv_if_3229);
     (nova_self->data) = dst;
     (nova_self->cap) = n;
     return nova_self;
@@ -24946,28 +24953,28 @@ static Nova_Vec____nova_str* Vec____nova_str_method_cap__nova_int(Nova_Vec____no
 static Nova_Vec____NovaValue_EnvVar* Vec____NovaValue_EnvVar_method_cap__nova_int(Nova_Vec____NovaValue_EnvVar* nova_self, nova_int n) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
     if (!((n >= (nova_self->len)))) nova_contract_violation(NOVA_CONTRACT_PRE, "cap", "n >= @len", "core.nv", 244, NULL);
-    nova_unit _nv_if_3228;
+    nova_unit _nv_if_3231;
     if ((n == (nova_self->cap))) {
         return nova_self;
     }
-    (void)(_nv_if_3228);
-    nova_unit _nv_if_3229;
+    (void)(_nv_if_3231);
+    nova_unit _nv_if_3232;
     if ((n == ((nova_int)0LL))) {
         (nova_self->data) = ((NovaValue_EnvVar*)(((nova_int)0LL)));
         (nova_self->cap) = ((nova_int)0LL);
         return nova_self;
     }
-    (void)(_nv_if_3229);
+    (void)(_nv_if_3232);
     NovaValue_EnvVar* dst = nova_fn_11collections3vec9alloc_buf____NovaValue_EnvVar(n);
-    nova_unit _nv_if_3230;
+    nova_unit _nv_if_3233;
     if (((nova_self->len) > ((nova_int)0LL))) {
-        nova_unit _nv_tmp_3231;
+        nova_unit _nv_tmp_3234;
         {
-            _nv_tmp_3231 = NOVA_UNIT; (void)(Nova_RawMem_static_copy_n_nonoverlapping____NovaValue_EnvVar((nova_self->data), dst, (nova_self->len)));
+            _nv_tmp_3234 = NOVA_UNIT; (void)(Nova_RawMem_static_copy_n_nonoverlapping____NovaValue_EnvVar((nova_self->data), dst, (nova_self->len)));
         }
-        _nv_if_3230 = NOVA_UNIT; (void)(_nv_tmp_3231);
+        _nv_if_3233 = NOVA_UNIT; (void)(_nv_tmp_3234);
     }
-    (void)(_nv_if_3230);
+    (void)(_nv_if_3233);
     (nova_self->data) = dst;
     (nova_self->cap) = n;
     return nova_self;
@@ -24975,21 +24982,21 @@ static Nova_Vec____NovaValue_EnvVar* Vec____NovaValue_EnvVar_method_cap__nova_in
 
 static _NovaTuple_2_8_nova_str_16_Nova_JsonValue_p* nova_fn_11collections3vec9alloc_buf_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p(nova_int n) {
     nova_preempt_check();
-    _NovaTuple_2_8_nova_str_16_Nova_JsonValue_p* _nv_tmp_3232;
+    _NovaTuple_2_8_nova_str_16_Nova_JsonValue_p* _nv_tmp_3235;
     {
-        _nv_tmp_3232 = ((_NovaTuple_2_8_nova_str_16_Nova_JsonValue_p*)(Nova_RawMem_static_alloc(nova_int_checked_mul(n, ((nova_int)sizeof(_NovaTuple_2_8_nova_str_16_Nova_JsonValue_p))))));
+        _nv_tmp_3235 = ((_NovaTuple_2_8_nova_str_16_Nova_JsonValue_p*)(Nova_RawMem_static_alloc(nova_int_checked_mul(n, ((nova_int)sizeof(_NovaTuple_2_8_nova_str_16_Nova_JsonValue_p))))));
     }
-    return _nv_tmp_3232;
+    return _nv_tmp_3235;
 }
 
 static Nova_Vec_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p* Vec_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p_method_reserve(Nova_Vec_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p* nova_self, nova_int additional) {
     nova_preempt_check();
     nova_int needed = nova_int_checked_add((nova_self->len), additional);
-    nova_unit _nv_if_3233;
+    nova_unit _nv_if_3236;
     if ((needed <= (nova_self->cap))) {
         return nova_self;
     }
-    (void)(_nv_if_3233);
+    (void)(_nv_if_3236);
     (void)(Vec_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p_method_cap__nova_int(nova_self, Nova_int_method_max(Nova_int_method_max(nova_int_checked_mul((nova_self->cap), ((nova_int)2LL)), ((nova_int)8LL)), needed)));
     return nova_self;
 }
@@ -24997,28 +25004,28 @@ static Nova_Vec_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p* Vec_____NovaTupl
 static Nova_Vec____Nova_JsonValue_p* Vec____Nova_JsonValue_p_method_cap__nova_int(Nova_Vec____Nova_JsonValue_p* nova_self, nova_int n) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
     if (!((n >= (nova_self->len)))) nova_contract_violation(NOVA_CONTRACT_PRE, "cap", "n >= @len", "core.nv", 244, NULL);
-    nova_unit _nv_if_3234;
+    nova_unit _nv_if_3237;
     if ((n == (nova_self->cap))) {
         return nova_self;
     }
-    (void)(_nv_if_3234);
-    nova_unit _nv_if_3235;
+    (void)(_nv_if_3237);
+    nova_unit _nv_if_3238;
     if ((n == ((nova_int)0LL))) {
         (nova_self->data) = ((Nova_JsonValue**)(((nova_int)0LL)));
         (nova_self->cap) = ((nova_int)0LL);
         return nova_self;
     }
-    (void)(_nv_if_3235);
+    (void)(_nv_if_3238);
     Nova_JsonValue** dst = nova_fn_11collections3vec9alloc_buf____Nova_JsonValue_p(n);
-    nova_unit _nv_if_3236;
+    nova_unit _nv_if_3239;
     if (((nova_self->len) > ((nova_int)0LL))) {
-        nova_unit _nv_tmp_3237;
+        nova_unit _nv_tmp_3240;
         {
-            _nv_tmp_3237 = NOVA_UNIT; (void)(Nova_RawMem_static_copy_n_nonoverlapping____Nova_JsonValue_p((nova_self->data), dst, (nova_self->len)));
+            _nv_tmp_3240 = NOVA_UNIT; (void)(Nova_RawMem_static_copy_n_nonoverlapping____Nova_JsonValue_p((nova_self->data), dst, (nova_self->len)));
         }
-        _nv_if_3236 = NOVA_UNIT; (void)(_nv_tmp_3237);
+        _nv_if_3239 = NOVA_UNIT; (void)(_nv_tmp_3240);
     }
-    (void)(_nv_if_3236);
+    (void)(_nv_if_3239);
     (nova_self->data) = dst;
     (nova_self->cap) = n;
     return nova_self;
@@ -25027,28 +25034,28 @@ static Nova_Vec____Nova_JsonValue_p* Vec____Nova_JsonValue_p_method_cap__nova_in
 static Nova_Vec____nova_char* Vec____nova_char_method_cap__nova_int(Nova_Vec____nova_char* nova_self, nova_int n) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
     if (!((n >= (nova_self->len)))) nova_contract_violation(NOVA_CONTRACT_PRE, "cap", "n >= @len", "core.nv", 244, NULL);
-    nova_unit _nv_if_3238;
+    nova_unit _nv_if_3241;
     if ((n == (nova_self->cap))) {
         return nova_self;
     }
-    (void)(_nv_if_3238);
-    nova_unit _nv_if_3239;
+    (void)(_nv_if_3241);
+    nova_unit _nv_if_3242;
     if ((n == ((nova_int)0LL))) {
         (nova_self->data) = ((nova_char*)(((nova_int)0LL)));
         (nova_self->cap) = ((nova_int)0LL);
         return nova_self;
     }
-    (void)(_nv_if_3239);
+    (void)(_nv_if_3242);
     nova_char* dst = nova_fn_11collections3vec9alloc_buf____nova_char(n);
-    nova_unit _nv_if_3240;
+    nova_unit _nv_if_3243;
     if (((nova_self->len) > ((nova_int)0LL))) {
-        nova_unit _nv_tmp_3241;
+        nova_unit _nv_tmp_3244;
         {
-            _nv_tmp_3241 = NOVA_UNIT; (void)(Nova_RawMem_static_copy_n_nonoverlapping____nova_char((nova_self->data), dst, (nova_self->len)));
+            _nv_tmp_3244 = NOVA_UNIT; (void)(Nova_RawMem_static_copy_n_nonoverlapping____nova_char((nova_self->data), dst, (nova_self->len)));
         }
-        _nv_if_3240 = NOVA_UNIT; (void)(_nv_tmp_3241);
+        _nv_if_3243 = NOVA_UNIT; (void)(_nv_tmp_3244);
     }
-    (void)(_nv_if_3240);
+    (void)(_nv_if_3243);
     (nova_self->data) = dst;
     (nova_self->cap) = n;
     return nova_self;
@@ -25057,28 +25064,28 @@ static Nova_Vec____nova_char* Vec____nova_char_method_cap__nova_int(Nova_Vec____
 static Nova_Vec____Nova_SerFrame_p* Vec____Nova_SerFrame_p_method_cap__nova_int(Nova_Vec____Nova_SerFrame_p* nova_self, nova_int n) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
     if (!((n >= (nova_self->len)))) nova_contract_violation(NOVA_CONTRACT_PRE, "cap", "n >= @len", "core.nv", 244, NULL);
-    nova_unit _nv_if_3242;
+    nova_unit _nv_if_3245;
     if ((n == (nova_self->cap))) {
         return nova_self;
     }
-    (void)(_nv_if_3242);
-    nova_unit _nv_if_3243;
+    (void)(_nv_if_3245);
+    nova_unit _nv_if_3246;
     if ((n == ((nova_int)0LL))) {
         (nova_self->data) = ((Nova_SerFrame**)(((nova_int)0LL)));
         (nova_self->cap) = ((nova_int)0LL);
         return nova_self;
     }
-    (void)(_nv_if_3243);
+    (void)(_nv_if_3246);
     Nova_SerFrame** dst = nova_fn_11collections3vec9alloc_buf____Nova_SerFrame_p(n);
-    nova_unit _nv_if_3244;
+    nova_unit _nv_if_3247;
     if (((nova_self->len) > ((nova_int)0LL))) {
-        nova_unit _nv_tmp_3245;
+        nova_unit _nv_tmp_3248;
         {
-            _nv_tmp_3245 = NOVA_UNIT; (void)(Nova_RawMem_static_copy_n_nonoverlapping____Nova_SerFrame_p((nova_self->data), dst, (nova_self->len)));
+            _nv_tmp_3248 = NOVA_UNIT; (void)(Nova_RawMem_static_copy_n_nonoverlapping____Nova_SerFrame_p((nova_self->data), dst, (nova_self->len)));
         }
-        _nv_if_3244 = NOVA_UNIT; (void)(_nv_tmp_3245);
+        _nv_if_3247 = NOVA_UNIT; (void)(_nv_tmp_3248);
     }
-    (void)(_nv_if_3244);
+    (void)(_nv_if_3247);
     (nova_self->data) = dst;
     (nova_self->cap) = n;
     return nova_self;
@@ -25087,46 +25094,46 @@ static Nova_Vec____Nova_SerFrame_p* Vec____Nova_SerFrame_p_method_cap__nova_int(
 static NovaOpt_nova_str VecIter____nova_str_method_next(NovaValue_VecIter____nova_str* nova_self) {
     nova_preempt_check();
     nova_int _at_idx = ((*nova_self).idx);
-    nova_unit _nv_if_3246;
+    nova_unit _nv_if_3249;
     if ((_at_idx >= ((*nova_self).len))) {
         return ((NovaOpt_nova_str){.tag = NOVA_TAG_Option_None});
     }
-    (void)(_nv_if_3246);
-    nova_str _nv_tmp_3247;
+    (void)(_nv_if_3249);
+    nova_str _nv_tmp_3250;
     {
-        _nv_tmp_3247 = (*((((*nova_self).data)) + (_at_idx)));
+        _nv_tmp_3250 = (*((((*nova_self).data)) + (_at_idx)));
     }
-    nova_str v = _nv_tmp_3247;
-    nova_int* _nv_ca_3248 = &(((*nova_self).idx));
-    *_nv_ca_3248 = nova_int_checked_add(*_nv_ca_3248, ((nova_int)1LL));
+    nova_str v = _nv_tmp_3250;
+    nova_int* _nv_ca_3251 = &(((*nova_self).idx));
+    *_nv_ca_3251 = nova_int_checked_add(*_nv_ca_3251, ((nova_int)1LL));
     return ((NovaOpt_nova_str){.tag = NOVA_TAG_Option_Some, .value = (v)});
 }
 
 static Nova_Vec____nova_int* Vec____nova_int_method_cap__nova_int(Nova_Vec____nova_int* nova_self, nova_int n) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
     if (!((n >= (nova_self->len)))) nova_contract_violation(NOVA_CONTRACT_PRE, "cap", "n >= @len", "core.nv", 244, NULL);
-    nova_unit _nv_if_3249;
+    nova_unit _nv_if_3252;
     if ((n == (nova_self->cap))) {
         return nova_self;
     }
-    (void)(_nv_if_3249);
-    nova_unit _nv_if_3250;
+    (void)(_nv_if_3252);
+    nova_unit _nv_if_3253;
     if ((n == ((nova_int)0LL))) {
         (nova_self->data) = ((nova_int*)(((nova_int)0LL)));
         (nova_self->cap) = ((nova_int)0LL);
         return nova_self;
     }
-    (void)(_nv_if_3250);
+    (void)(_nv_if_3253);
     nova_int* dst = nova_fn_11collections3vec9alloc_buf____nova_int(n);
-    nova_unit _nv_if_3251;
+    nova_unit _nv_if_3254;
     if (((nova_self->len) > ((nova_int)0LL))) {
-        nova_unit _nv_tmp_3252;
+        nova_unit _nv_tmp_3255;
         {
-            _nv_tmp_3252 = NOVA_UNIT; (void)(Nova_RawMem_static_copy_n_nonoverlapping____nova_int((nova_self->data), dst, (nova_self->len)));
+            _nv_tmp_3255 = NOVA_UNIT; (void)(Nova_RawMem_static_copy_n_nonoverlapping____nova_int((nova_self->data), dst, (nova_self->len)));
         }
-        _nv_if_3251 = NOVA_UNIT; (void)(_nv_tmp_3252);
+        _nv_if_3254 = NOVA_UNIT; (void)(_nv_tmp_3255);
     }
-    (void)(_nv_if_3251);
+    (void)(_nv_if_3254);
     (nova_self->data) = dst;
     (nova_self->cap) = n;
     return nova_self;
@@ -25135,28 +25142,28 @@ static Nova_Vec____nova_int* Vec____nova_int_method_cap__nova_int(Nova_Vec____no
 static Nova_Vec____nova_f64* Vec____nova_f64_method_cap__nova_int(Nova_Vec____nova_f64* nova_self, nova_int n) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
     if (!((n >= (nova_self->len)))) nova_contract_violation(NOVA_CONTRACT_PRE, "cap", "n >= @len", "core.nv", 244, NULL);
-    nova_unit _nv_if_3253;
+    nova_unit _nv_if_3256;
     if ((n == (nova_self->cap))) {
         return nova_self;
     }
-    (void)(_nv_if_3253);
-    nova_unit _nv_if_3254;
+    (void)(_nv_if_3256);
+    nova_unit _nv_if_3257;
     if ((n == ((nova_int)0LL))) {
         (nova_self->data) = ((nova_f64*)(((nova_int)0LL)));
         (nova_self->cap) = ((nova_int)0LL);
         return nova_self;
     }
-    (void)(_nv_if_3254);
+    (void)(_nv_if_3257);
     nova_f64* dst = nova_fn_11collections3vec9alloc_buf____nova_f64(n);
-    nova_unit _nv_if_3255;
+    nova_unit _nv_if_3258;
     if (((nova_self->len) > ((nova_int)0LL))) {
-        nova_unit _nv_tmp_3256;
+        nova_unit _nv_tmp_3259;
         {
-            _nv_tmp_3256 = NOVA_UNIT; (void)(Nova_RawMem_static_copy_n_nonoverlapping____nova_f64((nova_self->data), dst, (nova_self->len)));
+            _nv_tmp_3259 = NOVA_UNIT; (void)(Nova_RawMem_static_copy_n_nonoverlapping____nova_f64((nova_self->data), dst, (nova_self->len)));
         }
-        _nv_if_3255 = NOVA_UNIT; (void)(_nv_tmp_3256);
+        _nv_if_3258 = NOVA_UNIT; (void)(_nv_tmp_3259);
     }
-    (void)(_nv_if_3255);
+    (void)(_nv_if_3258);
     (nova_self->data) = dst;
     (nova_self->cap) = n;
     return nova_self;
@@ -25165,28 +25172,28 @@ static Nova_Vec____nova_f64* Vec____nova_f64_method_cap__nova_int(Nova_Vec____no
 static Nova_Vec____Nova_ProbeShape_p* Vec____Nova_ProbeShape_p_method_cap__nova_int(Nova_Vec____Nova_ProbeShape_p* nova_self, nova_int n) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
     if (!((n >= (nova_self->len)))) nova_contract_violation(NOVA_CONTRACT_PRE, "cap", "n >= @len", "core.nv", 244, NULL);
-    nova_unit _nv_if_3257;
+    nova_unit _nv_if_3260;
     if ((n == (nova_self->cap))) {
         return nova_self;
     }
-    (void)(_nv_if_3257);
-    nova_unit _nv_if_3258;
+    (void)(_nv_if_3260);
+    nova_unit _nv_if_3261;
     if ((n == ((nova_int)0LL))) {
         (nova_self->data) = ((Nova_ProbeShape**)(((nova_int)0LL)));
         (nova_self->cap) = ((nova_int)0LL);
         return nova_self;
     }
-    (void)(_nv_if_3258);
+    (void)(_nv_if_3261);
     Nova_ProbeShape** dst = nova_fn_11collections3vec9alloc_buf____Nova_ProbeShape_p(n);
-    nova_unit _nv_if_3259;
+    nova_unit _nv_if_3262;
     if (((nova_self->len) > ((nova_int)0LL))) {
-        nova_unit _nv_tmp_3260;
+        nova_unit _nv_tmp_3263;
         {
-            _nv_tmp_3260 = NOVA_UNIT; (void)(Nova_RawMem_static_copy_n_nonoverlapping____Nova_ProbeShape_p((nova_self->data), dst, (nova_self->len)));
+            _nv_tmp_3263 = NOVA_UNIT; (void)(Nova_RawMem_static_copy_n_nonoverlapping____Nova_ProbeShape_p((nova_self->data), dst, (nova_self->len)));
         }
-        _nv_if_3259 = NOVA_UNIT; (void)(_nv_tmp_3260);
+        _nv_if_3262 = NOVA_UNIT; (void)(_nv_tmp_3263);
     }
-    (void)(_nv_if_3259);
+    (void)(_nv_if_3262);
     (nova_self->data) = dst;
     (nova_self->cap) = n;
     return nova_self;
@@ -25194,91 +25201,91 @@ static Nova_Vec____Nova_ProbeShape_p* Vec____Nova_ProbeShape_p_method_cap__nova_
 
 static NovaRes_nova_unit_NovaValue_SerError* Nova_Option_method_serialize_nova_str____Nova_JsonSerializer_p(NovaOpt_nova_str nova_self, Nova_JsonSerializer* s) {
     nova_preempt_check();
-    NovaOpt_nova_str _nv_scr_3261 = nova_self;
-    NovaRes_nova_unit_NovaValue_SerError* _nv_match_3262;
-    int _nv_matched_3263 = 0;
-    if (!_nv_matched_3263 && ((_nv_scr_3261.tag == NOVA_TAG_Option_None))) {
-        _nv_match_3262 = Nova_JsonSerializer_method_serialize_none(s);
-        _nv_matched_3263 = 1;
+    NovaOpt_nova_str _nv_scr_3264 = nova_self;
+    NovaRes_nova_unit_NovaValue_SerError* _nv_match_3265;
+    int _nv_matched_3266 = 0;
+    if (!_nv_matched_3266 && ((_nv_scr_3264.tag == NOVA_TAG_Option_None))) {
+        _nv_match_3265 = Nova_JsonSerializer_method_serialize_none(s);
+        _nv_matched_3266 = 1;
     }
-    if (!_nv_matched_3263 && ((_nv_scr_3261.tag == NOVA_TAG_Option_Some))) {
-        nova_str v = _nv_scr_3261.value;
-        _nv_match_3262 = Nova_str_method_serialize____Nova_JsonSerializer_p(v, s);
-        _nv_matched_3263 = 1;
+    if (!_nv_matched_3266 && ((_nv_scr_3264.tag == NOVA_TAG_Option_Some))) {
+        nova_str v = _nv_scr_3264.value;
+        _nv_match_3265 = Nova_str_method_serialize____Nova_JsonSerializer_p(v, s);
+        _nv_matched_3266 = 1;
     }
-    return _nv_match_3262;
+    return _nv_match_3265;
 }
 
 static NovaRes_nova_unit_NovaValue_SerError* Nova_ProbeSpan_method_serialize____Nova_JsonSerializer_p(Nova_ProbeSpan* nova_self, Nova_JsonSerializer* s) {
     nova_preempt_check();
-    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3264 = Nova_JsonSerializer_method_begin_struct(s, _nova_strlit_e693e38ddbd60035, ((nova_int)2LL));
-    if (_nv_tmp_3264->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("shell_probe.nv", 1); return nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_3264->payload.Err._0); }
-    (void)((_nv_tmp_3264->payload.Ok._0));
-    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3265 = Nova_JsonSerializer_method_struct_field(s, _nova_strlit_aad01178f02a6a23);
-    if (_nv_tmp_3265->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("shell_probe.nv", 1); return nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_3265->payload.Err._0); }
-    (void)((_nv_tmp_3265->payload.Ok._0));
-    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3266 = Nova_JsonSerializer_method_serialize_str(s, (nova_self->file));
-    if (_nv_tmp_3266->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("shell_probe.nv", 1); return nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_3266->payload.Err._0); }
-    (void)((_nv_tmp_3266->payload.Ok._0));
-    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3267 = Nova_JsonSerializer_method_struct_field(s, _nova_strlit_ee5d97ad45ad251f);
+    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3267 = Nova_JsonSerializer_method_begin_struct(s, _nova_strlit_e693e38ddbd60035, ((nova_int)2LL));
     if (_nv_tmp_3267->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("shell_probe.nv", 1); return nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_3267->payload.Err._0); }
     (void)((_nv_tmp_3267->payload.Ok._0));
-    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3268 = Nova_JsonSerializer_method_serialize_int(s, (nova_self->start));
+    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3268 = Nova_JsonSerializer_method_struct_field(s, _nova_strlit_aad01178f02a6a23);
     if (_nv_tmp_3268->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("shell_probe.nv", 1); return nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_3268->payload.Err._0); }
     (void)((_nv_tmp_3268->payload.Ok._0));
+    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3269 = Nova_JsonSerializer_method_serialize_str(s, (nova_self->file));
+    if (_nv_tmp_3269->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("shell_probe.nv", 1); return nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_3269->payload.Err._0); }
+    (void)((_nv_tmp_3269->payload.Ok._0));
+    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3270 = Nova_JsonSerializer_method_struct_field(s, _nova_strlit_ee5d97ad45ad251f);
+    if (_nv_tmp_3270->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("shell_probe.nv", 1); return nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_3270->payload.Err._0); }
+    (void)((_nv_tmp_3270->payload.Ok._0));
+    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3271 = Nova_JsonSerializer_method_serialize_int(s, (nova_self->start));
+    if (_nv_tmp_3271->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("shell_probe.nv", 1); return nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_3271->payload.Err._0); }
+    (void)((_nv_tmp_3271->payload.Ok._0));
     return Nova_JsonSerializer_method_end_struct(s);
 }
 
 static NovaRes_nova_unit_NovaValue_SerError* Nova_Vec____Nova_ProbeShape_p_method_serialize____Nova_ProbeShape_p__Nova_JsonSerializer_p(Nova_Vec____Nova_ProbeShape_p* nova_self, Nova_JsonSerializer* s) {
     nova_preempt_check();
-    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3269 = Nova_JsonSerializer_method_begin_seq(s, Vec____Nova_ProbeShape_p_method_len(nova_self));
-    if (_nv_tmp_3269->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("serde.nv", 320); return nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_3269->payload.Err._0); }
-    (void)((_nv_tmp_3269->payload.Ok._0));
-    NovaValue_VecIter____Nova_ProbeShape_p _nv_tmp_3270 = Vec____Nova_ProbeShape_p_method_iter(nova_self);
-    nova_unit _nv_tmp_3272;
+    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3272 = Nova_JsonSerializer_method_begin_seq(s, Vec____Nova_ProbeShape_p_method_len(nova_self));
+    if (_nv_tmp_3272->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("serde.nv", 320); return nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_3272->payload.Err._0); }
+    (void)((_nv_tmp_3272->payload.Ok._0));
+    NovaValue_VecIter____Nova_ProbeShape_p _nv_tmp_3273 = Vec____Nova_ProbeShape_p_method_iter(nova_self);
+    nova_unit _nv_tmp_3275;
     for (;;) {
-        NovaOpt_Nova_ProbeShape_p _nv_tmp_3271 = Nova_VecIter____Nova_ProbeShape_p_method_next(&_nv_tmp_3270);
-        if (_nv_tmp_3271.value == NULL) break;
-        Nova_ProbeShape* v = _nv_tmp_3271.value;
+        NovaOpt_Nova_ProbeShape_p _nv_tmp_3274 = Nova_VecIter____Nova_ProbeShape_p_method_next(&_nv_tmp_3273);
+        if (_nv_tmp_3274.value == NULL) break;
+        Nova_ProbeShape* v = _nv_tmp_3274.value;
         nova_preempt_check();
-        NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3273 = Nova_ProbeShape_method_serialize____Nova_JsonSerializer_p(v, s);
-        if (_nv_tmp_3273->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("serde.nv", 322); return nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_3273->payload.Err._0); }
-        (void)((_nv_tmp_3273->payload.Ok._0));
+        NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3276 = Nova_ProbeShape_method_serialize____Nova_JsonSerializer_p(v, s);
+        if (_nv_tmp_3276->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("serde.nv", 322); return nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_3276->payload.Err._0); }
+        (void)((_nv_tmp_3276->payload.Ok._0));
     }
-    _nv_tmp_3272 = NOVA_UNIT;
-    (void)(_nv_tmp_3272);
+    _nv_tmp_3275 = NOVA_UNIT;
+    (void)(_nv_tmp_3275);
     return Nova_JsonSerializer_method_end_seq(s);
 }
 
 static Nova_Vec____Nova_Slot____nova_str__nova_int_p* Nova_Vec____Nova_Slot____nova_str__nova_int_p_static_new(nova_int cap) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
     if (!((cap >= ((nova_int)0LL)))) nova_contract_violation(NOVA_CONTRACT_PRE, "new", "cap >= 0", "core.nv", 117, NULL);
-    nova_unit _nv_if_3274;
+    nova_unit _nv_if_3277;
     if ((cap == ((nova_int)0LL))) {
-        Nova_Vec____Nova_Slot____nova_str__nova_int_p* _nv_tmp_3275 = (Nova_Vec____Nova_Slot____nova_str__nova_int_p*)nova_alloc(sizeof(Nova_Vec____Nova_Slot____nova_str__nova_int_p));
-        _nv_tmp_3275->data = ((Nova_Slot____nova_str__nova_int**)(((nova_int)0LL)));
-        _nv_tmp_3275->len = ((nova_int)0LL);
-        _nv_tmp_3275->cap = ((nova_int)0LL);
-        return _nv_tmp_3275;
+        Nova_Vec____Nova_Slot____nova_str__nova_int_p* _nv_tmp_3278 = (Nova_Vec____Nova_Slot____nova_str__nova_int_p*)nova_alloc(sizeof(Nova_Vec____Nova_Slot____nova_str__nova_int_p));
+        _nv_tmp_3278->data = ((Nova_Slot____nova_str__nova_int**)(((nova_int)0LL)));
+        _nv_tmp_3278->len = ((nova_int)0LL);
+        _nv_tmp_3278->cap = ((nova_int)0LL);
+        return _nv_tmp_3278;
     }
-    (void)(_nv_if_3274);
-    Nova_Vec____Nova_Slot____nova_str__nova_int_p* _nv_tmp_3276 = (Nova_Vec____Nova_Slot____nova_str__nova_int_p*)nova_alloc(sizeof(Nova_Vec____Nova_Slot____nova_str__nova_int_p));
-    _nv_tmp_3276->data = nova_fn_11collections3vec9alloc_buf____Nova_Slot____nova_str__nova_int_p(cap);
-    _nv_tmp_3276->len = ((nova_int)0LL);
-    _nv_tmp_3276->cap = cap;
-    return _nv_tmp_3276;
+    (void)(_nv_if_3277);
+    Nova_Vec____Nova_Slot____nova_str__nova_int_p* _nv_tmp_3279 = (Nova_Vec____Nova_Slot____nova_str__nova_int_p*)nova_alloc(sizeof(Nova_Vec____Nova_Slot____nova_str__nova_int_p));
+    _nv_tmp_3279->data = nova_fn_11collections3vec9alloc_buf____Nova_Slot____nova_str__nova_int_p(cap);
+    _nv_tmp_3279->len = ((nova_int)0LL);
+    _nv_tmp_3279->cap = cap;
+    return _nv_tmp_3279;
 }
 
 static Nova_Vec____Nova_Slot____nova_str__nova_int_p* Vec____Nova_Slot____nova_str__nova_int_p_method_push__Nova_Slot____nova_str__nova_int_p(Nova_Vec____Nova_Slot____nova_str__nova_int_p* nova_self, Nova_Slot____nova_str__nova_int* v) {
     nova_preempt_check();
     (void)(Vec____Nova_Slot____nova_str__nova_int_p_method_reserve(nova_self, ((nova_int)1LL)));
-    nova_unit _nv_tmp_3277;
+    nova_unit _nv_tmp_3280;
     {
-        _nv_tmp_3277 = NOVA_UNIT; (void)(((*(((nova_self->data)) + ((nova_self->len)))) = (v), NOVA_UNIT));
+        _nv_tmp_3280 = NOVA_UNIT; (void)(((*(((nova_self->data)) + ((nova_self->len)))) = (v), NOVA_UNIT));
     }
-    (void)(_nv_tmp_3277);
-    nova_int* _nv_ca_3278 = &((nova_self->len));
-    *_nv_ca_3278 = nova_int_checked_add(*_nv_ca_3278, ((nova_int)1LL));
+    (void)(_nv_tmp_3280);
+    nova_int* _nv_ca_3281 = &((nova_self->len));
+    *_nv_ca_3281 = nova_int_checked_add(*_nv_ca_3281, ((nova_int)1LL));
     return nova_self;
 }
 
@@ -25288,24 +25295,24 @@ static nova_unit HashMap____nova_str__nova_int_method_rehash(Nova_HashMap____nov
     (nova_self->buckets) = nova_fn_11collections8hash_map11new_buckets____nova_str__nova_int(new_cap);
     (nova_self->count) = ((nova_int)0LL);
     (nova_self->tombstones) = ((nova_int)0LL);
-    NovaValue_VecIter____Nova_Slot____nova_str__nova_int_p _nv_tmp_3279 = Vec____Nova_Slot____nova_str__nova_int_p_method_iter(old_buckets);
-    nova_unit _nv_tmp_3281;
+    NovaValue_VecIter____Nova_Slot____nova_str__nova_int_p _nv_tmp_3282 = Vec____Nova_Slot____nova_str__nova_int_p_method_iter(old_buckets);
+    nova_unit _nv_tmp_3284;
     for (;;) {
-        NovaOpt_Nova_Slot____nova_str__nova_int_p _nv_tmp_3280 = Nova_VecIter____Nova_Slot____nova_str__nova_int_p_method_next(&_nv_tmp_3279);
-        if (_nv_tmp_3280.value == NULL) break;
-        Nova_Slot____nova_str__nova_int* slot = _nv_tmp_3280.value;
+        NovaOpt_Nova_Slot____nova_str__nova_int_p _nv_tmp_3283 = Nova_VecIter____Nova_Slot____nova_str__nova_int_p_method_next(&_nv_tmp_3282);
+        if (_nv_tmp_3283.value == NULL) break;
+        Nova_Slot____nova_str__nova_int* slot = _nv_tmp_3283.value;
         nova_preempt_check();
-        Nova_Slot____nova_str__nova_int* _nv_scr_3282 = slot;
-        nova_unit _nv_if_let_3283;
-        if (((_nv_scr_3282->tag == NOVA_TAG_Nova_Slot____nova_str__nova_int_Occupied))) {
-            nova_str key = _nv_scr_3282->payload.Occupied.key;
-            nova_int value = _nv_scr_3282->payload.Occupied.value;
-            _nv_if_let_3283 = NOVA_UNIT; (void)(HashMap____nova_str__nova_int_method_insert(nova_self, key, value));
+        Nova_Slot____nova_str__nova_int* _nv_scr_3285 = slot;
+        nova_unit _nv_if_let_3286;
+        if (((_nv_scr_3285->tag == NOVA_TAG_Nova_Slot____nova_str__nova_int_Occupied))) {
+            nova_str key = _nv_scr_3285->payload.Occupied.key;
+            nova_int value = _nv_scr_3285->payload.Occupied.value;
+            _nv_if_let_3286 = NOVA_UNIT; (void)(HashMap____nova_str__nova_int_method_insert(nova_self, key, value));
         }
-        (void)(_nv_if_let_3283);
+        (void)(_nv_if_let_3286);
     }
-    _nv_tmp_3281 = NOVA_UNIT;
-    _nv_tmp_3281;
+    _nv_tmp_3284 = NOVA_UNIT;
+    _nv_tmp_3284;
     return NOVA_UNIT;
 }
 
@@ -25340,28 +25347,28 @@ static nova_unit Nova_RawMem_static_copy_n_nonoverlapping____NovaValue_EnvVar(co
 static Nova_Vec_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p* Vec_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p_method_cap__nova_int(Nova_Vec_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p* nova_self, nova_int n) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
     if (!((n >= (nova_self->len)))) nova_contract_violation(NOVA_CONTRACT_PRE, "cap", "n >= @len", "core.nv", 244, NULL);
-    nova_unit _nv_if_3284;
+    nova_unit _nv_if_3287;
     if ((n == (nova_self->cap))) {
         return nova_self;
     }
-    (void)(_nv_if_3284);
-    nova_unit _nv_if_3285;
+    (void)(_nv_if_3287);
+    nova_unit _nv_if_3288;
     if ((n == ((nova_int)0LL))) {
         (nova_self->data) = ((_NovaTuple_2_8_nova_str_16_Nova_JsonValue_p*)(((nova_int)0LL)));
         (nova_self->cap) = ((nova_int)0LL);
         return nova_self;
     }
-    (void)(_nv_if_3285);
+    (void)(_nv_if_3288);
     _NovaTuple_2_8_nova_str_16_Nova_JsonValue_p* dst = nova_fn_11collections3vec9alloc_buf_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p(n);
-    nova_unit _nv_if_3286;
+    nova_unit _nv_if_3289;
     if (((nova_self->len) > ((nova_int)0LL))) {
-        nova_unit _nv_tmp_3287;
+        nova_unit _nv_tmp_3290;
         {
-            _nv_tmp_3287 = NOVA_UNIT; (void)(Nova_RawMem_static_copy_n_nonoverlapping_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p((nova_self->data), dst, (nova_self->len)));
+            _nv_tmp_3290 = NOVA_UNIT; (void)(Nova_RawMem_static_copy_n_nonoverlapping_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p((nova_self->data), dst, (nova_self->len)));
         }
-        _nv_if_3286 = NOVA_UNIT; (void)(_nv_tmp_3287);
+        _nv_if_3289 = NOVA_UNIT; (void)(_nv_tmp_3290);
     }
-    (void)(_nv_if_3286);
+    (void)(_nv_if_3289);
     (nova_self->data) = dst;
     (nova_self->cap) = n;
     return nova_self;
@@ -25416,156 +25423,156 @@ static NovaRes_nova_unit_NovaValue_SerError* Nova_str_method_serialize____Nova_J
 
 static NovaValue_VecIter____Nova_ProbeShape_p Vec____Nova_ProbeShape_p_method_iter(Nova_Vec____Nova_ProbeShape_p* nova_self) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    NovaValue_VecIter____Nova_ProbeShape_p _nv_tmp_3288;
-    _nv_tmp_3288.data = (nova_self->data);
-    _nv_tmp_3288.idx = ((nova_int)0LL);
-    _nv_tmp_3288.len = (nova_self->len);
-    return _nv_tmp_3288;
+    NovaValue_VecIter____Nova_ProbeShape_p _nv_tmp_3291;
+    _nv_tmp_3291.data = (nova_self->data);
+    _nv_tmp_3291.idx = ((nova_int)0LL);
+    _nv_tmp_3291.len = (nova_self->len);
+    return _nv_tmp_3291;
 }
 
 static NovaOpt_Nova_ProbeShape_p Nova_VecIter____Nova_ProbeShape_p_method_next(NovaValue_VecIter____Nova_ProbeShape_p* nova_self) {
     nova_preempt_check();
     nova_int _at_idx = ((*nova_self).idx);
-    nova_unit _nv_if_3289;
+    nova_unit _nv_if_3292;
     if ((_at_idx >= ((*nova_self).len))) {
         return ((NovaOpt_Nova_ProbeShape_p){.value = NULL});
     }
-    (void)(_nv_if_3289);
-    Nova_ProbeShape* _nv_tmp_3290;
+    (void)(_nv_if_3292);
+    Nova_ProbeShape* _nv_tmp_3293;
     {
-        _nv_tmp_3290 = (*((((*nova_self).data)) + (_at_idx)));
+        _nv_tmp_3293 = (*((((*nova_self).data)) + (_at_idx)));
     }
-    Nova_ProbeShape* v = _nv_tmp_3290;
-    nova_int* _nv_ca_3291 = &(((*nova_self).idx));
-    *_nv_ca_3291 = nova_int_checked_add(*_nv_ca_3291, ((nova_int)1LL));
+    Nova_ProbeShape* v = _nv_tmp_3293;
+    nova_int* _nv_ca_3294 = &(((*nova_self).idx));
+    *_nv_ca_3294 = nova_int_checked_add(*_nv_ca_3294, ((nova_int)1LL));
     return ((NovaOpt_Nova_ProbeShape_p){.value = (v)});
 }
 
 static NovaRes_nova_unit_NovaValue_SerError* Nova_ProbeShape_method_serialize____Nova_JsonSerializer_p(Nova_ProbeShape* nova_self, Nova_JsonSerializer* s) {
     nova_preempt_check();
-    Nova_ProbeShape* _nv_scr_3292 = nova_self;
-    NovaRes_nova_unit_NovaValue_SerError* _nv_match_3293;
-    int _nv_matched_3294 = 0;
-    if (!_nv_matched_3294 && ((_nv_scr_3292->tag == NOVA_TAG_ProbeShape_PsDot))) {
-        _nv_match_3293 = Nova_JsonSerializer_method_serialize_str(s, _nova_strlit_b03d02809ba0e0db);
-        _nv_matched_3294 = 1;
+    Nova_ProbeShape* _nv_scr_3295 = nova_self;
+    NovaRes_nova_unit_NovaValue_SerError* _nv_match_3296;
+    int _nv_matched_3297 = 0;
+    if (!_nv_matched_3297 && ((_nv_scr_3295->tag == NOVA_TAG_ProbeShape_PsDot))) {
+        _nv_match_3296 = Nova_JsonSerializer_method_serialize_str(s, _nova_strlit_b03d02809ba0e0db);
+        _nv_matched_3297 = 1;
     }
-    if (!_nv_matched_3294 && ((_nv_scr_3292->tag == NOVA_TAG_ProbeShape_PsCircle))) {
-        nova_int __nv_s_0 = _nv_scr_3292->payload.PsCircle._0;
-        NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3295 = Nova_JsonSerializer_method_begin_struct(s, _nova_strlit_cda58dcb14cb82c2, ((nova_int)1LL));
-        if (_nv_tmp_3295->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("shell_probe.nv", 1); return nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_3295->payload.Err._0); }
-        (void)((_nv_tmp_3295->payload.Ok._0));
-        NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3296 = Nova_JsonSerializer_method_struct_field(s, _nova_strlit_d992488438051a28);
-        if (_nv_tmp_3296->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("shell_probe.nv", 1); return nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_3296->payload.Err._0); }
-        (void)((_nv_tmp_3296->payload.Ok._0));
-        NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3297 = Nova_JsonSerializer_method_serialize_int(s, __nv_s_0);
-        if (_nv_tmp_3297->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("shell_probe.nv", 1); return nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_3297->payload.Err._0); }
-        (void)((_nv_tmp_3297->payload.Ok._0));
-        _nv_match_3293 = Nova_JsonSerializer_method_end_struct(s);
-        _nv_matched_3294 = 1;
-    }
-    if (!_nv_matched_3294 && ((_nv_scr_3292->tag == NOVA_TAG_ProbeShape_PsRect))) {
-        nova_int __nv_s_0 = _nv_scr_3292->payload.PsRect._0;
-        nova_int __nv_s_1 = _nv_scr_3292->payload.PsRect._1;
+    if (!_nv_matched_3297 && ((_nv_scr_3295->tag == NOVA_TAG_ProbeShape_PsCircle))) {
+        nova_int __nv_s_0 = _nv_scr_3295->payload.PsCircle._0;
         NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3298 = Nova_JsonSerializer_method_begin_struct(s, _nova_strlit_cda58dcb14cb82c2, ((nova_int)1LL));
         if (_nv_tmp_3298->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("shell_probe.nv", 1); return nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_3298->payload.Err._0); }
         (void)((_nv_tmp_3298->payload.Ok._0));
-        NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3299 = Nova_JsonSerializer_method_struct_field(s, _nova_strlit_82d6e734e3ce23a2);
+        NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3299 = Nova_JsonSerializer_method_struct_field(s, _nova_strlit_d992488438051a28);
         if (_nv_tmp_3299->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("shell_probe.nv", 1); return nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_3299->payload.Err._0); }
         (void)((_nv_tmp_3299->payload.Ok._0));
-        NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3300 = Nova_JsonSerializer_method_begin_seq(s, ((nova_int)2LL));
+        NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3300 = Nova_JsonSerializer_method_serialize_int(s, __nv_s_0);
         if (_nv_tmp_3300->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("shell_probe.nv", 1); return nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_3300->payload.Err._0); }
         (void)((_nv_tmp_3300->payload.Ok._0));
-        NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3301 = Nova_JsonSerializer_method_serialize_int(s, __nv_s_0);
+        _nv_match_3296 = Nova_JsonSerializer_method_end_struct(s);
+        _nv_matched_3297 = 1;
+    }
+    if (!_nv_matched_3297 && ((_nv_scr_3295->tag == NOVA_TAG_ProbeShape_PsRect))) {
+        nova_int __nv_s_0 = _nv_scr_3295->payload.PsRect._0;
+        nova_int __nv_s_1 = _nv_scr_3295->payload.PsRect._1;
+        NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3301 = Nova_JsonSerializer_method_begin_struct(s, _nova_strlit_cda58dcb14cb82c2, ((nova_int)1LL));
         if (_nv_tmp_3301->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("shell_probe.nv", 1); return nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_3301->payload.Err._0); }
         (void)((_nv_tmp_3301->payload.Ok._0));
-        NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3302 = Nova_JsonSerializer_method_serialize_int(s, __nv_s_1);
+        NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3302 = Nova_JsonSerializer_method_struct_field(s, _nova_strlit_82d6e734e3ce23a2);
         if (_nv_tmp_3302->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("shell_probe.nv", 1); return nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_3302->payload.Err._0); }
         (void)((_nv_tmp_3302->payload.Ok._0));
-        NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3303 = Nova_JsonSerializer_method_end_seq(s);
+        NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3303 = Nova_JsonSerializer_method_begin_seq(s, ((nova_int)2LL));
         if (_nv_tmp_3303->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("shell_probe.nv", 1); return nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_3303->payload.Err._0); }
         (void)((_nv_tmp_3303->payload.Ok._0));
-        _nv_match_3293 = Nova_JsonSerializer_method_end_struct(s);
-        _nv_matched_3294 = 1;
-    }
-    if (!_nv_matched_3294 && (((_nv_scr_3292->tag == NOVA_TAG_ProbeShape_PsNamed)))) {
-        nova_str __nv_s_title = _nv_scr_3292->payload.PsNamed.title;
-        nova_int __nv_s_w = _nv_scr_3292->payload.PsNamed.w;
-        NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3304 = Nova_JsonSerializer_method_begin_struct(s, _nova_strlit_cda58dcb14cb82c2, ((nova_int)1LL));
+        NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3304 = Nova_JsonSerializer_method_serialize_int(s, __nv_s_0);
         if (_nv_tmp_3304->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("shell_probe.nv", 1); return nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_3304->payload.Err._0); }
         (void)((_nv_tmp_3304->payload.Ok._0));
-        NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3305 = Nova_JsonSerializer_method_struct_field(s, _nova_strlit_4f1b78107d1029d1);
+        NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3305 = Nova_JsonSerializer_method_serialize_int(s, __nv_s_1);
         if (_nv_tmp_3305->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("shell_probe.nv", 1); return nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_3305->payload.Err._0); }
         (void)((_nv_tmp_3305->payload.Ok._0));
-        NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3306 = Nova_JsonSerializer_method_begin_struct(s, _nova_strlit_4f1b78107d1029d1, ((nova_int)2LL));
+        NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3306 = Nova_JsonSerializer_method_end_seq(s);
         if (_nv_tmp_3306->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("shell_probe.nv", 1); return nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_3306->payload.Err._0); }
         (void)((_nv_tmp_3306->payload.Ok._0));
-        NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3307 = Nova_JsonSerializer_method_struct_field(s, _nova_strlit_da31296c0c1b6029);
+        _nv_match_3296 = Nova_JsonSerializer_method_end_struct(s);
+        _nv_matched_3297 = 1;
+    }
+    if (!_nv_matched_3297 && (((_nv_scr_3295->tag == NOVA_TAG_ProbeShape_PsNamed)))) {
+        nova_str __nv_s_title = _nv_scr_3295->payload.PsNamed.title;
+        nova_int __nv_s_w = _nv_scr_3295->payload.PsNamed.w;
+        NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3307 = Nova_JsonSerializer_method_begin_struct(s, _nova_strlit_cda58dcb14cb82c2, ((nova_int)1LL));
         if (_nv_tmp_3307->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("shell_probe.nv", 1); return nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_3307->payload.Err._0); }
         (void)((_nv_tmp_3307->payload.Ok._0));
-        NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3308 = Nova_JsonSerializer_method_serialize_str(s, __nv_s_title);
+        NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3308 = Nova_JsonSerializer_method_struct_field(s, _nova_strlit_4f1b78107d1029d1);
         if (_nv_tmp_3308->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("shell_probe.nv", 1); return nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_3308->payload.Err._0); }
         (void)((_nv_tmp_3308->payload.Ok._0));
-        NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3309 = Nova_JsonSerializer_method_struct_field(s, _nova_strlit_af63ea4c86020456);
+        NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3309 = Nova_JsonSerializer_method_begin_struct(s, _nova_strlit_4f1b78107d1029d1, ((nova_int)2LL));
         if (_nv_tmp_3309->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("shell_probe.nv", 1); return nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_3309->payload.Err._0); }
         (void)((_nv_tmp_3309->payload.Ok._0));
-        NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3310 = Nova_JsonSerializer_method_serialize_int(s, __nv_s_w);
+        NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3310 = Nova_JsonSerializer_method_struct_field(s, _nova_strlit_da31296c0c1b6029);
         if (_nv_tmp_3310->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("shell_probe.nv", 1); return nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_3310->payload.Err._0); }
         (void)((_nv_tmp_3310->payload.Ok._0));
-        NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3311 = Nova_JsonSerializer_method_end_struct(s);
+        NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3311 = Nova_JsonSerializer_method_serialize_str(s, __nv_s_title);
         if (_nv_tmp_3311->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("shell_probe.nv", 1); return nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_3311->payload.Err._0); }
         (void)((_nv_tmp_3311->payload.Ok._0));
-        _nv_match_3293 = Nova_JsonSerializer_method_end_struct(s);
-        _nv_matched_3294 = 1;
+        NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3312 = Nova_JsonSerializer_method_struct_field(s, _nova_strlit_af63ea4c86020456);
+        if (_nv_tmp_3312->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("shell_probe.nv", 1); return nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_3312->payload.Err._0); }
+        (void)((_nv_tmp_3312->payload.Ok._0));
+        NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3313 = Nova_JsonSerializer_method_serialize_int(s, __nv_s_w);
+        if (_nv_tmp_3313->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("shell_probe.nv", 1); return nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_3313->payload.Err._0); }
+        (void)((_nv_tmp_3313->payload.Ok._0));
+        NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3314 = Nova_JsonSerializer_method_end_struct(s);
+        if (_nv_tmp_3314->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("shell_probe.nv", 1); return nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_3314->payload.Err._0); }
+        (void)((_nv_tmp_3314->payload.Ok._0));
+        _nv_match_3296 = Nova_JsonSerializer_method_end_struct(s);
+        _nv_matched_3297 = 1;
     }
-    return _nv_match_3293;
+    return _nv_match_3296;
 }
 
 static Nova_Slot____nova_str__nova_int** nova_fn_11collections3vec9alloc_buf____Nova_Slot____nova_str__nova_int_p(nova_int n) {
     nova_preempt_check();
-    Nova_Slot____nova_str__nova_int** _nv_tmp_3312;
+    Nova_Slot____nova_str__nova_int** _nv_tmp_3315;
     {
-        _nv_tmp_3312 = ((Nova_Slot____nova_str__nova_int**)(Nova_RawMem_static_alloc(nova_int_checked_mul(n, ((nova_int)sizeof(Nova_Slot____nova_str__nova_int*))))));
+        _nv_tmp_3315 = ((Nova_Slot____nova_str__nova_int**)(Nova_RawMem_static_alloc(nova_int_checked_mul(n, ((nova_int)sizeof(Nova_Slot____nova_str__nova_int*))))));
     }
-    return _nv_tmp_3312;
+    return _nv_tmp_3315;
 }
 
 static Nova_Vec____Nova_Slot____nova_str__nova_int_p* Vec____Nova_Slot____nova_str__nova_int_p_method_reserve(Nova_Vec____Nova_Slot____nova_str__nova_int_p* nova_self, nova_int additional) {
     nova_preempt_check();
     nova_int needed = nova_int_checked_add((nova_self->len), additional);
-    nova_unit _nv_if_3313;
+    nova_unit _nv_if_3316;
     if ((needed <= (nova_self->cap))) {
         return nova_self;
     }
-    (void)(_nv_if_3313);
+    (void)(_nv_if_3316);
     (void)(Vec____Nova_Slot____nova_str__nova_int_p_method_cap__nova_int(nova_self, Nova_int_method_max(Nova_int_method_max(nova_int_checked_mul((nova_self->cap), ((nova_int)2LL)), ((nova_int)8LL)), needed)));
     return nova_self;
 }
 
 static NovaValue_VecIter____Nova_Slot____nova_str__nova_int_p Vec____Nova_Slot____nova_str__nova_int_p_method_iter(Nova_Vec____Nova_Slot____nova_str__nova_int_p* nova_self) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
-    NovaValue_VecIter____Nova_Slot____nova_str__nova_int_p _nv_tmp_3314;
-    _nv_tmp_3314.data = (nova_self->data);
-    _nv_tmp_3314.idx = ((nova_int)0LL);
-    _nv_tmp_3314.len = (nova_self->len);
-    return _nv_tmp_3314;
+    NovaValue_VecIter____Nova_Slot____nova_str__nova_int_p _nv_tmp_3317;
+    _nv_tmp_3317.data = (nova_self->data);
+    _nv_tmp_3317.idx = ((nova_int)0LL);
+    _nv_tmp_3317.len = (nova_self->len);
+    return _nv_tmp_3317;
 }
 
 static NovaOpt_Nova_Slot____nova_str__nova_int_p Nova_VecIter____Nova_Slot____nova_str__nova_int_p_method_next(NovaValue_VecIter____Nova_Slot____nova_str__nova_int_p* nova_self) {
     nova_preempt_check();
     nova_int _at_idx = ((*nova_self).idx);
-    nova_unit _nv_if_3315;
+    nova_unit _nv_if_3318;
     if ((_at_idx >= ((*nova_self).len))) {
         return ((NovaOpt_Nova_Slot____nova_str__nova_int_p){.value = NULL});
     }
-    (void)(_nv_if_3315);
-    Nova_Slot____nova_str__nova_int* _nv_tmp_3316;
+    (void)(_nv_if_3318);
+    Nova_Slot____nova_str__nova_int* _nv_tmp_3319;
     {
-        _nv_tmp_3316 = (*((((*nova_self).data)) + (_at_idx)));
+        _nv_tmp_3319 = (*((((*nova_self).data)) + (_at_idx)));
     }
-    Nova_Slot____nova_str__nova_int* v = _nv_tmp_3316;
-    nova_int* _nv_ca_3317 = &(((*nova_self).idx));
-    *_nv_ca_3317 = nova_int_checked_add(*_nv_ca_3317, ((nova_int)1LL));
+    Nova_Slot____nova_str__nova_int* v = _nv_tmp_3319;
+    nova_int* _nv_ca_3320 = &(((*nova_self).idx));
+    *_nv_ca_3320 = nova_int_checked_add(*_nv_ca_3320, ((nova_int)1LL));
     return ((NovaOpt_Nova_Slot____nova_str__nova_int_p){.value = (v)});
 }
 
@@ -25579,28 +25586,28 @@ static nova_unit Nova_RawMem_static_copy_n_nonoverlapping_____NovaTuple_2_8_nova
 static Nova_Vec____Nova_Slot____nova_str__nova_int_p* Vec____Nova_Slot____nova_str__nova_int_p_method_cap__nova_int(Nova_Vec____Nova_Slot____nova_str__nova_int_p* nova_self, nova_int n) {
     /* preempt-check elided: provably-leaf (Plan 143.2) */
     if (!((n >= (nova_self->len)))) nova_contract_violation(NOVA_CONTRACT_PRE, "cap", "n >= @len", "core.nv", 244, NULL);
-    nova_unit _nv_if_3318;
+    nova_unit _nv_if_3321;
     if ((n == (nova_self->cap))) {
         return nova_self;
     }
-    (void)(_nv_if_3318);
-    nova_unit _nv_if_3319;
+    (void)(_nv_if_3321);
+    nova_unit _nv_if_3322;
     if ((n == ((nova_int)0LL))) {
         (nova_self->data) = ((Nova_Slot____nova_str__nova_int**)(((nova_int)0LL)));
         (nova_self->cap) = ((nova_int)0LL);
         return nova_self;
     }
-    (void)(_nv_if_3319);
+    (void)(_nv_if_3322);
     Nova_Slot____nova_str__nova_int** dst = nova_fn_11collections3vec9alloc_buf____Nova_Slot____nova_str__nova_int_p(n);
-    nova_unit _nv_if_3320;
+    nova_unit _nv_if_3323;
     if (((nova_self->len) > ((nova_int)0LL))) {
-        nova_unit _nv_tmp_3321;
+        nova_unit _nv_tmp_3324;
         {
-            _nv_tmp_3321 = NOVA_UNIT; (void)(Nova_RawMem_static_copy_n_nonoverlapping____Nova_Slot____nova_str__nova_int_p((nova_self->data), dst, (nova_self->len)));
+            _nv_tmp_3324 = NOVA_UNIT; (void)(Nova_RawMem_static_copy_n_nonoverlapping____Nova_Slot____nova_str__nova_int_p((nova_self->data), dst, (nova_self->len)));
         }
-        _nv_if_3320 = NOVA_UNIT; (void)(_nv_tmp_3321);
+        _nv_if_3323 = NOVA_UNIT; (void)(_nv_tmp_3324);
     }
-    (void)(_nv_if_3320);
+    (void)(_nv_if_3323);
     (nova_self->data) = dst;
     (nova_self->cap) = n;
     return nova_self;
@@ -26831,37 +26838,37 @@ static uint64_t _nova_handler_lit_5_impl_Random_u64(void* _ctx) {
 
 static Nova_Vec____nova_byte* _nova_handler_lit_5_impl_Random_bytes(void* _ctx, nova_int n) {
     NovaCtx__nova_handler_lit_5* _c = (NovaCtx__nova_handler_lit_5*)_ctx;
-    Nova_Vec____nova_byte* _nv_tmp_2483 = Nova_Vec____nova_byte_static_new(0);
-    Nova_Vec____nova_byte* out = _nv_tmp_2483;
+    Nova_Vec____nova_byte* _nv_tmp_2486 = Nova_Vec____nova_byte_static_new(0);
+    Nova_Vec____nova_byte* out = _nv_tmp_2486;
     nova_int i = ((nova_int)0LL);
     nova_int buf_remaining = ((nova_int)0LL);
     uint64_t buf = ((uint64_t)0x0ULL);
-    nova_unit _nv_while_2484;
+    nova_unit _nv_while_2487;
     while (1) {
         if (!((i < n))) break;
         nova_preempt_check();
-        nova_unit _nv_if_2485;
+        nova_unit _nv_if_2488;
         if ((buf_remaining == ((nova_int)0LL))) {
             buf = random_secure_u64();
             buf_remaining = ((nova_int)8LL);
-            _nv_if_2485 = NOVA_UNIT;
+            _nv_if_2488 = NOVA_UNIT;
         }
-        (void)(_nv_if_2485);
+        (void)(_nv_if_2488);
         (void)(Vec____nova_byte_method_push__nova_byte(out, ((nova_byte)((buf & ((nova_int)255LL))))));
         buf = (buf >> ((nova_int)8LL));
         buf_remaining = nova_int_checked_sub(buf_remaining, ((nova_int)1LL));
         i = nova_int_checked_add(i, ((nova_int)1LL));
     }
-    _nv_while_2484 = NOVA_UNIT;
-    (void)(_nv_while_2484);
+    _nv_while_2487 = NOVA_UNIT;
+    (void)(_nv_while_2487);
     return out;
 }
 
-void _nv_with_restore__nv_tmp_2663(void** p) {
+void _nv_with_restore__nv_tmp_2666(void** p) {
     _nova_handler_Os = (NovaVtable_Os*)p[0];
 }
 
-void _nv_with_restore__nv_tmp_2671(void** p) {
+void _nv_with_restore__nv_tmp_2674(void** p) {
     _nova_handler_Os = (NovaVtable_Os*)p[1];
     _nova_handler_Fs = (NovaVtable_Fs*)p[0];
 }
@@ -26874,32 +26881,32 @@ static Nova_Decision* _nova_handler_lit_6_impl_Supervisor_on_child_fail(void* _c
     NovaCtx__nova_handler_lit_6* _c = (NovaCtx__nova_handler_lit_6*)_ctx;
     {
     /* SRC: ro _ = died.fetch_add(1) */
-    nova_int _nv_tmp_2700 = Nova_AtomicInt_method_fetch_add_int(&((*_c->_nv_fv__nova_handler_lit_6_died)), ((nova_int)1LL));
+    nova_int _nv_tmp_2703 = Nova_AtomicInt_method_fetch_add_int(&((*_c->_nv_fv__nova_handler_lit_6_died)), ((nova_int)1LL));
     /* SRC: if err is str { */
-    nova_unit _nv_if_2701;
+    nova_unit _nv_if_2704;
     if (nova_any_is(err, NOVA_TID_nova_str)) {
-        nova_str _nv_tmp_2702 = *(nova_str*)nova_any_data(err);
-        #define err _nv_tmp_2702
-        Nova_StringBuilder* _nv_interp_sb_2703 = Nova_StringBuilder_static_new(17);
-        nova_fn_7runtime14string_builder16str_display_spec(_nv_interp_sb_2703, (err), ((nova_int)0LL), false, ((nova_int)0LL), nova_make_Align_Left(), (nova_char)(32U));
-        Nova_StringBuilder_method_append(_nv_interp_sb_2703, nova_str_of((const uint8_t*)"\n", 1));
-        nova_str _nv_interp_str_2704 = Nova_StringBuilder_consume_into_str(_nv_interp_sb_2703);
-        Nova_Io_write_out(Nova_str_method_bytes(_nv_interp_str_2704));
-        nova_unit _nv_println_2705 = NOVA_UNIT;
-        _nv_if_2701 = NOVA_UNIT; (void)(_nv_println_2705);
+        nova_str _nv_tmp_2705 = *(nova_str*)nova_any_data(err);
+        #define err _nv_tmp_2705
+        Nova_StringBuilder* _nv_interp_sb_2706 = Nova_StringBuilder_static_new(17);
+        nova_fn_7runtime14string_builder16str_display_spec(_nv_interp_sb_2706, (err), ((nova_int)0LL), false, ((nova_int)0LL), nova_make_Align_Left(), (nova_char)(32U));
+        Nova_StringBuilder_method_append(_nv_interp_sb_2706, nova_str_of((const uint8_t*)"\n", 1));
+        nova_str _nv_interp_str_2707 = Nova_StringBuilder_consume_into_str(_nv_interp_sb_2706);
+        Nova_Io_write_out(Nova_str_method_bytes(_nv_interp_str_2707));
+        nova_unit _nv_println_2708 = NOVA_UNIT;
+        _nv_if_2704 = NOVA_UNIT; (void)(_nv_println_2708);
         #undef err
     } else {
         Nova_Io_write_out(Nova_str_method_bytes(nova_str_of((const uint8_t*)"not text\n", 9)));
-        nova_unit _nv_println_2706 = NOVA_UNIT;
-        _nv_if_2701 = NOVA_UNIT; (void)(_nv_println_2706);
+        nova_unit _nv_println_2709 = NOVA_UNIT;
+        _nv_if_2704 = NOVA_UNIT; (void)(_nv_println_2709);
     }
-    (void)(_nv_if_2701);
+    (void)(_nv_if_2704);
     /* SRC: return Decision.Stop */
     return (nova_int)(intptr_t)nova_make_Decision_Stop();
     }
 }
 
-void _nv_with_restore__nv_tmp_2709(void** p) {
+void _nv_with_restore__nv_tmp_2712(void** p) {
     _nova_handler_Supervisor = (NovaVtable_Supervisor*)p[0];
 }
 
