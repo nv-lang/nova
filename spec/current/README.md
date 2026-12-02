@@ -1,12 +1,8 @@
-# Consolidated language specification
+# Maintaining the consolidated specification
 
-| Chapter | Russian | English |
-| --- | --- | --- |
-| Concurrency (pilot) | [Конкурентность](concurrency.ru.md) | [Concurrency](concurrency.en.md) |
-
+See the [language specification](../README.md) for the chapter list.
 The two editions carry equal authority. See the [decision journal](../decisions/README.md)
 and the [feature index](../decisions/INDEX-by-feature.md) for source decisions.
-The pilot covers the tagged decisions and the rules cited in both editions.
 The [pilot report](../decisions/README.md#consolidation-pilot)
 records questions for the owner.
 
