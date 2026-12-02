@@ -180,11 +180,11 @@ test "strict and lossy UTF-8 share validation while preserving error policy" {
         Err(e) => assert(e.byte_offset == 3)
         Ok(_) => assert(false)
     }
-    assert(bytes.to_str_lossy() == "A¢���Z")
+    assert(bytes.to_str_lossy() == "A¢\u{FFFD}\u{FFFD}\u{FFFD}Z")
     ro truncated []u8 = [0x41, 0xF0, 0x90, 0x80]
     match truncated.to_str() {
         Err(e) => assert(e.byte_offset == 1)
         Ok(_) => assert(false)
     }
-    assert(truncated.to_str_lossy() == "A���")
+    assert(truncated.to_str_lossy() == "A\u{FFFD}\u{FFFD}\u{FFFD}")
 }
