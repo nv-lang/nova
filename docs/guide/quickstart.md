@@ -15,8 +15,8 @@ are the two commands you'll use.
 
 ## Install (Windows x64)
 
-1. Download [`nova-oracle-0.1.3-windows-x86_64.zip`](https://github.com/nv-lang/nova/releases/download/oracle-v0.1.3/nova-oracle-0.1.3-windows-x86_64.zip)
-   from the [Oracle 0.1.3 release](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.3) and
+1. Download [`nova-oracle-0.1.10-windows-x86_64.zip`](https://github.com/nv-lang/nova/releases/download/oracle-v0.1.10/nova-oracle-0.1.10-windows-x86_64.zip)
+   from the [Oracle 0.1.10 release](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.10) and
    unzip it anywhere, e.g. `C:\nova`.
 2. In a PowerShell session, from the folder you unzipped into, **dot-source**
    the setup script (the leading `. ` matters — without it the environment
@@ -38,7 +38,7 @@ are the two commands you'll use.
 
    ```powershell
    nova --version
-   # nova 0.1.3
+   # nova 0.1.10
    ```
 
 4. You also need a C compiler on your machine — Nova compiles to C, not
@@ -46,17 +46,26 @@ are the two commands you'll use.
    automatically via `vcvars64.bat`; Clang or GCC also work via
    `--toolchain`.
 
-### Install (Linux)
+### Install (Linux x86-64)
 
-Oracle 0.1.3 has a prebuilt Linux x86_64 archive:
-[`nova-oracle-0.1.3-linux-x86_64.tar.gz`](https://github.com/nv-lang/nova/releases/download/oracle-v0.1.3/nova-oracle-0.1.3-linux-x86_64.tar.gz).
-See the [Oracle 0.1.3 release](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.3)
-for the published assets. To build from source instead, see
-[docs/guide/linux-build.md](linux-build.md).
+1. Download and extract the [Oracle 0.1.10 Linux archive](https://github.com/nv-lang/nova/releases/download/oracle-v0.1.10/nova-oracle-0.1.10-linux-x86_64.tar.gz).
+2. In Bash, open the extracted directory and run these commands.
 
-The separate [Carina 0.2.0 release](https://github.com/nv-lang/nova/releases/tag/carina-v0.2.0)
-provides [`nova-carina-0.2.0-windows-x86_64.zip`](https://github.com/nv-lang/nova/releases/download/carina-v0.2.0/nova-carina-0.2.0-windows-x86_64.zip)
-for Windows x86_64; it does not publish a Linux binary.
+   ```bash
+   source ./setup-env.sh
+   nova --version
+   # nova 0.1.10
+   ```
+
+3. Install a C compiler to build programs. To build Oracle itself from
+   source, follow the [Linux build guide](linux-build.md).
+
+### Experimental Carina compiler
+
+[Carina 0.2.3](https://github.com/nv-lang/nova/releases/tag/carina-v0.2.3) is available for
+[Windows x86-64](https://github.com/nv-lang/nova/releases/download/carina-v0.2.3/nova-carina-0.2.3-windows-x86_64.zip)
+and [Linux x86-64](https://github.com/nv-lang/nova/releases/download/carina-v0.2.3/nova-carina-0.2.3-linux-x86_64.tar.gz).
+Use Oracle for the commands in the following sections.
 
 ## Hello, Nova
 

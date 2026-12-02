@@ -20,8 +20,8 @@ Nova — компилируемый язык: `nova build` превращает 
 
 ## Установка (Windows x64)
 
-1. Скачайте [`nova-oracle-0.1.3-windows-x86_64.zip`](https://github.com/nv-lang/nova/releases/download/oracle-v0.1.3/nova-oracle-0.1.3-windows-x86_64.zip)
-   из [релиза Oracle 0.1.3](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.3) и
+1. Скачайте [`nova-oracle-0.1.10-windows-x86_64.zip`](https://github.com/nv-lang/nova/releases/download/oracle-v0.1.10/nova-oracle-0.1.10-windows-x86_64.zip)
+   из [релиза Oracle 0.1.10](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.10) и
    распакуйте куда угодно, например в `C:\nova`.
 2. В сессии PowerShell, из папки, куда вы распаковали архив, выполните
    **dot-source** скрипта настройки (ведущее `. ` важно — без него переменные
@@ -43,7 +43,7 @@ Nova — компилируемый язык: `nova build` превращает 
 
    ```powershell
    nova --version
-   # nova 0.1.3
+   # nova 0.1.10
    ```
 
 4. Вам также понадобится C-компилятор на машине — Nova компилирует в C, а не
@@ -51,16 +51,26 @@ Nova — компилируемый язык: `nova build` превращает 
    автоматически через `vcvars64.bat`; Clang или GCC тоже работают через
    `--toolchain`.
 
-### Установка (Linux)
+### Установка (Linux x86-64)
 
-В Oracle 0.1.3 есть готовый архив для Linux x86_64:
-[`nova-oracle-0.1.3-linux-x86_64.tar.gz`](https://github.com/nv-lang/nova/releases/download/oracle-v0.1.3/nova-oracle-0.1.3-linux-x86_64.tar.gz).
-Полный список опубликованных файлов — в [релизе Oracle 0.1.3](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.3).
-Если вы предпочитаете сборку из исходников, см. [docs/guide/linux-build.md](linux-build.md).
+1. Скачайте и распакуйте [архив Oracle 0.1.10 для Linux](https://github.com/nv-lang/nova/releases/download/oracle-v0.1.10/nova-oracle-0.1.10-linux-x86_64.tar.gz).
+2. В Bash перейдите в каталог распакованного архива и выполните команды.
 
-Отдельный [релиз Carina 0.2.0](https://github.com/nv-lang/nova/releases/tag/carina-v0.2.0)
-содержит [`nova-carina-0.2.0-windows-x86_64.zip`](https://github.com/nv-lang/nova/releases/download/carina-v0.2.0/nova-carina-0.2.0-windows-x86_64.zip)
-для Windows x86_64; бинарника для Linux в нём нет.
+   ```bash
+   source ./setup-env.sh
+   nova --version
+   # nova 0.1.10
+   ```
+
+3. Установите C-компилятор, чтобы собирать программы. Если вы собираете
+   сам Oracle из исходников, следуйте [руководству для Linux](linux-build.ru.md).
+
+### Экспериментальный компилятор Carina
+
+[Carina 0.2.3](https://github.com/nv-lang/nova/releases/tag/carina-v0.2.3) доступна для
+[Windows x86-64](https://github.com/nv-lang/nova/releases/download/carina-v0.2.3/nova-carina-0.2.3-windows-x86_64.zip)
+и [Linux x86-64](https://github.com/nv-lang/nova/releases/download/carina-v0.2.3/nova-carina-0.2.3-linux-x86_64.tar.gz).
+Для команд из следующих разделов используйте Oracle.
 
 ## Привет, Nova
 

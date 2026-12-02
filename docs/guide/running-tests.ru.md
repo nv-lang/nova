@@ -3,28 +3,28 @@
 
 [English](running-tests.md) | **Русский**
 
-Соберите `nova` CLI, затем запустите полный набор тестов:
+Соберите команду `nova` из корня репозитория. Укажите оба пути, чтобы
+запустить тесты языка и стандартной библиотеки.
 
 ```sh
 # build nova CLI (one-time, or after changes)
 cd nova-cli && cargo build --release && cd ..
 
-# run all tests
-nova-cli/target/release/nova test
+# Run the language and standard library tests.
+nova-cli/target/release/nova test spec_tests std
 ```
 
 ## Частые флаги
 
 ```sh
-nova test spec_tests --filter p546       # subset of tests (a filter that selects nothing is an error)
-nova test --mode release                 # -O3 -flto compilation
-nova test --toolchain clang              # force toolchain
-nova test --timeout 60                   # timeout per test
-nova test --format json                  # JSON events (one per line)
-nova test --format junit > results.xml   # JUnit XML for CI parsers
-nova test --retries 2                    # retry transient AV/race fails
-nova test --rerun-failed                 # only failed-last-time
-nova test --include-stdlib               # include std/* alongside nova_tests/*
+nova test spec_tests --filter p546       # Select tests whose names contain p546.
+nova test spec_tests std --mode release                 # -O3 -flto compilation
+nova test spec_tests std --toolchain clang              # force toolchain
+nova test spec_tests std --timeout 60                   # timeout per test
+nova test spec_tests std --format json                  # JSON events (one per line)
+nova test spec_tests std --format junit > results.xml   # JUnit XML for CI parsers
+nova test spec_tests std --retries 2                    # retry transient AV/race fails
+nova test spec_tests std --rerun-failed                 # only failed-last-time
 ```
 
 ## Отладка одиночного теста
