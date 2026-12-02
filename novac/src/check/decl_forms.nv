@@ -19,7 +19,10 @@ import ../tree.{Node, NodeKind}
 import ../builtins.{COERCE_ATTR, REALTIME_ATTR}
 import ../builtins.{IMPL_ATTR, DISPLAY_PROTO, EQUAL_PROTO, SERIALIZE_PROTO}
 import ../sem.{branch_children, attr_kids_name, attr_args_among, attr_has_args, leaf_text, cfg_attr_state, decl_fn_row}
-import ../sem.{FnRow, no_row}
+import ../sem.{FnRow, no_row, raw_row, decl_of_ty, c_name_of_program_type, RecordShape}
+import ../sem.{DeclShape, shape_of_decl, shape_of_record_decl, effect_marker_of}
+import ../sem.{generics_have_consume, generics_have_protocol_bound}
+import ../builtins.{TypeKind}
 
 /// An `import` declaration, judged by the subset walk.
 fn Checker mut @walk_import(children []Node) -> () {
@@ -148,12 +151,33 @@ fn Checker mut @judge_fn_decl(n Node, children []Node) -> bool {
     // by copy or by pointer (sem/value_recv.nv).
     @tail_value_body = value_body_of(children)
     @report_if_default_order(children)
-    @report_if_generic_decl(children)
+    @report_if_generic_decl(children, @has_generic_record_receiver(n))
     @report_if_tail_has_no_value(children)
     @report_if_explicit_self_return(children)
     @report_if_return_type_undeclared(children)
     @report_if_decl_types_undeclared(children)
     false
+}
+
+/// Unconstrained named heap records have a layout after substitution.
+fn Checker mut @report_if_generic_type(n Node, kids []Node) -> () {
+    @report_if_misplaced_generics(kids)
+    if n.kind_of() == NodeKind.TypeDecl && shape_of_decl(n) == DeclShape.ShapeRecord &&
+        shape_of_record_decl(n) == RecordShape.Record && effect_marker_of(n).is_none() && !decl_marked_consume(n) &&
+        !generics_have_consume(kids) && !generics_have_protocol_bound(kids) { return }
+    @report_if_generic_form(kids)
+}
+
+/// Methods on a record template declared in the program use the same
+/// substitution and body compilation as methods handed over from std.
+fn Checker @has_generic_record_receiver(n Node) -> bool {
+    ro row = decl_fn_row(n, @ctx) ?? no_row()
+    if raw_row(row) < 0 { return false }
+    ro fd = @ctx.fns.rows[raw_row(row)]
+    ro recv = if fd.has_recv { @ctx.fns.params[fd.param_off].type_id } else { fd.owner }
+    if !c_name_of_program_type(@ctx, recv) { return false }
+    ro td = decl_of_ty(@ctx, recv)
+    td.kind == TypeKind.TkRecord && td.shape == RecordShape.Record && td.tparam_cnt > 0 && !td.must_consume
 }
 
 /// Preserve parser diagnostics inside an inactive platform function without

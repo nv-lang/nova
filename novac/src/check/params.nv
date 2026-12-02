@@ -122,7 +122,7 @@ fn Checker mut @bind_typed_param(pm Node, pk []Node, tat int, row FnRow, slot in
             // 2026-08-26); this refusal is deliberately stricter, and it says
             // what to write.
             Leaf(tt) => @refuse(tt, if generic_head_cnt(@ctx.types, @ctx.defs, tt.text) > 0 {
-                "outside the subset: this type is generic -- write its type arguments (for `Vec` the language spells the instance `[]int`)"
+                GENERIC_INSTANCE_MSG
             } else {
                 "outside the subset: novac does not know this type yet (its universe is int, str, bool, f64 and the types of this file)"
             })

@@ -33,7 +33,7 @@ import ../sem.{leaf_kind, expr_leaf_name, subst_type, decl_name_at, coerce_row, 
 import ../sem.{representation_of, raw_row, FnRow, ArgSpec, ArgClass, ParamMode, raw_vrow, no_vrow, is_vrow, is_arg_node}
 import ../sem.{arg_expr_of, arg_name_of, bind_slots, identity_slots, arg_count, no_row, file_decls, generic_head_cnt}
 import ../sem.{literal_elems, literal_head_name, literal_ctor_name, slice_term_of}
-import ../sem.{c_instance_ctor, c_method_symbol, c_overload_symbol}
+import ../sem.{c_instance_ctor, c_method_symbol, c_overload_symbol, c_name_of_program_type}
 import ../sem.{ty_source_name, variants_named, slice_shape_of, ctor_head_variant}
 import ../types.{TyId, no_ty, is_ty}
 
@@ -620,6 +620,7 @@ fn Checker mut @settle_anon_ctor(e Node) -> () {
         // construction has none, and its readers act on `no_ty()`.
         return
     }
+    if c_name_of_program_type(@ctx, want) { @intern_record_layout(want) }
     @record(e, want)
 }
 

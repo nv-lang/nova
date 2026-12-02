@@ -399,46 +399,15 @@ test "escaped interpolation is a literal, not a refusal" {
     assert(n_diags(src) == 0)
 }
 
-test "a static method on a GENERIC type is refused by name, never iced" {
-    // FOUND BY THE CORPUS BATCH 2026-08-23, and only because a batch that dies
-    // is not read as "all accepted": `novac check` over the 61 corpus files
-    // exited rc=2 with `E_NOVAC_ICE ... leaf_kind on a branch node`. Carrier:
-    // `examples/.../serde_encode_pointer_op.nv`, line 46.
-    //
-    // CAUSE: `fn P[A].mk()` puts the receiver's TYPE ARGUMENTS -- a branch --
-    // exactly where the three mode readers expected a word, and they asked
-    // `leaf_kind` of it. The form became reachable when wave 3g taught the
-    // collector to read a method declared in the compiled file; before that
-    // every non-leaf declaration head was dropped, so the ice had nowhere to
-    // happen. Fixed at the class: what a mode word IS lives in one door
-    // (`mode_of_leaf`), and the guard against a branch lives inside it.
-    //
-    // PINNED HERE AND NOT AS A FIXTURE, with the reason: the oracle COMPILES
-    // this form, so a `neg_*` pair would assert a divergence as if it were a
-    // rule. [INV-GUARD: check-novac-module-tests.sh] The ICE not coming back is
-    // held by THIS test and by the gate step that runs it, not by anyone's
-    // memory: revert the door and this file fails. That is a property of
-    // novac alone -- exactly what a module test is for.
+test "a static method on a generic record is instantiated and emitted" {
+    // The type-argument branch used to reach a mode reader as a leaf
+    // (serde_encode_pointer_op.nv). Exercise it through a concrete call.
     ro src = "type Pg[A] { fst A }\n\
 fn Pg[A].mk(a A) -> int => 1\n\
-fn main() { println(1) }"
-    ro (diags, _) = compile_to_c(src, std_decls())
-    // Named, and named per FORM: an ice would be `E_NOVAC_ICE`, and a
-    // cascade would be a SECOND diagnostic about the SAME form. `type P[A]`'s
-    // own generic declaration and `fn P[A].mk`'s generic receiver are two
-    // distinct forms, each refused once -- `type P[A]` alone (no method)
-    // already produces its own diagnostic, confirmed by isolating it.
-    // Before registry #1249's fix (each declaration's own gate threads its
-    // own `before` mark instead of comparing against an absolute
-    // `@out.len() > 0`), the type's diagnostic firing first silently
-    // swallowed the method's -- this test's old count of 1 was pinning that
-    // swallow, not the ICE guard the comment above describes; #1249 restored
-    // the method's own diagnostic without reintroducing the ICE.
-    assert(diags.len() == 2)
-    for d in diags {
-        assert(!d.message.contains("internal compiler error"))
-        assert(d.message.contains("generic parameters are not compiled yet"))
-    }
+fn main() { println(Pg[int].mk(7)) }"
+    ro (diags, code) = compile_to_c(src, std_decls())
+    assert(diags.len() == 0)
+    assert(code.contains("novac_fn_mk"))
 }
 
 test "a handed-over type is KNOWN, and the file's own declaration of that name wins" {
