@@ -87,6 +87,10 @@ export fn char_literal_code(t str) -> str {
         if e == ('\'' as u8) { return "39" }
         if e == ('"' as u8) { return "34" }
         if e == ('0' as u8) { return "0" }
+        if e == UESC_LOWER_U {
+            ro cp = char_unicode_escape_value(b)
+            if cp >= 0 { return "${cp}" }
+        }
         ice_at("novac/src/sem/literal_spelling.nv:90", "mangle: a char escape the judge let through")
     }
     // One UTF-8 codepoint, 1-4 bytes: the head byte announces the length and
@@ -141,6 +145,14 @@ export fn quoted_fragment_c_text(s str) -> str =>
 export fn unicode_escape_end(b []u8, at int) -> int {
     ro close = unicode_escape_close(b, at)
     if close < 0 || unicode_escape_value(b, at, close) < 0 { -1 } else { close }
+}
+
+/// D481: decode a char body starting with `\u`. Return its scalar value,
+/// or -1 for a malformed escape, a non-scalar or trailing text.
+export fn char_unicode_escape_value(body []u8) -> int {
+    ro close = unicode_escape_close(body, 1)
+    if close < 0 || close + 1 != body.len() { return -1 }
+    unicode_escape_value(body, 1, close)
 }
 
 /// The SHAPE of the escape: one or more hex digits of either case between

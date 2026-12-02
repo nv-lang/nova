@@ -854,7 +854,7 @@ fn main() {\n\
     assert(dch.len() == 0)
     assert(c.contains("((nova_char)120U)"))
 
-    // The judge's three refusals: width, unknown escape, deferred unicode.
+    // The judge rejects bad width, undefined escapes and invalid Unicode.
     ro (dw, _) = compile_to_c("fn main() {\n\
  ro a = 'ab'\n\
  println(1)\n\
@@ -867,12 +867,24 @@ fn main() {\n\
 }", std)
     assert(dq.len() == 1)
     assert(dq[0].message.contains("not one the language defines"))
-    ro (du, _) = compile_to_c("fn main() {\n\
- ro u = '\\u{41}'\n\
- println(1)\n\
-}", std)
-    assert(du.len() == 1)
-    assert(du[0].message.contains("unicode char escape"))
+    ro (du, cu) = compile_to_c("fn main() { println('\\u{FFFD}') }", std)
+    assert(du.len() == 0)
+    assert(cu.contains("((nova_char)65533U)"))
+    for source in [
+        "fn main() { println('\\u{D800}') }",
+        "fn main() { println('\\u{DFFF}') }",
+        "fn main() { println('\\u{110000}') }",
+        "fn main() { println('\\u{FFFFFFFFFFFFFFFFFFFFFFFF}') }",
+        "fn main() { println('\\u{}') }",
+        "fn main() { println('\\u{GG}') }",
+        "fn main() { println('\\u{41}x') }",
+        "fn main() { ro c = '\\u{D800}'\n println(c) }",
+        "fn main() { println('\\u{110000}' as int) }",
+    ] {
+        ro (bad, _) = compile_to_c(source, std)
+        assert(bad.len() == 1)
+        assert(bad[0].message.contains("braced hexadecimal Unicode scalar value"))
+    }
 }
 
 test "bare self is the receiver's value; outside a method it refuses (self wave)" {

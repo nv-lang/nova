@@ -1,0 +1,8 @@
+// EXPECT_STDOUT �Aé
+module standalone.d481_unicode_char_escape
+
+fn main() Io {
+    print('\u{FFFD}')
+    print('A')
+    println('é')
+}

@@ -21,7 +21,7 @@ import ../tree.{Node, NodeKind}
 import ../sem.{branch_children, leaf_text, leaf_kind, decl_of_ty, field_range_of}
 import ../sem.{raw_frow, no_frow, ctor_field_name}
 // The interpolation slicer comes with the judge moved here on 2026-09-20.
-import ../sem.{subst_type, literal_digits}
+import ../sem.{subst_type, literal_digits, char_unicode_escape_value}
 import ../sem.{prim_row_of, lit_admits, call_arg_at, raw_row, no_row, CalleeTarget}
 import ../sem.{const_int_value}
 import ../diag.{ice_at}
@@ -487,7 +487,7 @@ const DECL_POSITIONAL_PROJ_MSG = "outside the subset: projection by position on 
 
 const CHAR_WIDTH_MSG = "a char literal holds exactly one character (or one escape)"
 const CHAR_ESCAPE_MSG = "this char escape is not one the language defines"
-const CHAR_UNICODE_MSG = "outside the subset: the unicode char escape (backslash-u) is not compiled yet (E2-b3) -- write the character itself"
+const CHAR_UNICODE_MSG = "a Unicode char escape must be exactly one braced hexadecimal Unicode scalar value (D481)"
 
 /// `??` unwraps a container, and this left side is not one. NOT a subset refusal:
 /// D86 gives exactly two containers and novac now implements both, so a left side
@@ -526,7 +526,7 @@ const PAREN_FORM_BRACE_MSG = "this type is declared in the parenthesised form, s
 /// token, and the oracle refuses it at its own lexer -- this walk is novac's
 /// stage for the same verdict, and its door is the width test inside
 /// `@judge_char_lit(e)` below. Legal: one codepoint (any UTF-8 length), or
-/// one simple escape; the unicode escape is legal Nova the subset defers.
+/// one escape, including a braced Unicode scalar (D481).
 fn Checker mut @judge_char_lit(e Node) -> () {
     ro kids = branch_children(e)
     ro t = kids[kids.len() - 1]
@@ -555,7 +555,9 @@ fn Checker mut @judge_char_leaf(t Node, kids []Node) -> () {
     if bb.len() >= 2 && bb[0] == BACKSLASH {
         ro esc = bb[1]
         if esc == ('u' as u8) {
-            @report_first_leaf_of(kids, CHAR_UNICODE_MSG)
+            if char_unicode_escape_value(bb) < 0 {
+                @reject_first_leaf_of(kids, CHAR_UNICODE_MSG)
+            }
             return
         }
         ro legal = esc == LOWER_N || esc == LOWER_T || esc == LOWER_R ||

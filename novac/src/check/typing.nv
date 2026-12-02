@@ -751,6 +751,9 @@ fn Checker mut @type_call_stmt(call Node) -> () {
             if leaf_kind(branch_children(c)[0]) == TokenKind.StrLit {
                 continue
             }
+            ro before = @out.len()
+            @judge_char_lit(c)
+            if @out.len() > before { return }
             @record(c, type_of(c, @ctx, @scope, @chan))
         } else if is_expr_kind(ck) {
             // Children FIRST: the walk is what verifies that every name and
