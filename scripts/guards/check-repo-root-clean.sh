@@ -62,6 +62,7 @@ nova.toml
 # Каталоги корня. Закрытый список — каждая строка отвечает на вопрос «что это
 # делает на первой странице репозитория». Расширять только осознанно.
 ALLOWED_DIRS='
+.bb
 .claude
 .githooks
 .kimi-code
@@ -94,6 +95,9 @@ THIRD_PARTY
 '
 # doc — штатные папки задач crew-harness (doc/tasks/NNN-*/task/message.md),
 # включены для запуска отдельно разрешённой совместимости seed, задача 116.
+# .bb — проектные навыки bb, как .claude/agents для Claude Code (2026-12-02):
+# только .bb/skills/<name>/SKILL.md, остальное под .bb/ страж отказывает ниже.
+# Навык обновления сайта должен встречать гостя вместе с репой.
 # .claude — обвязка хуков Claude Code. Весь каталог был игнорируем и стражу
 # не виден до 2026-08-22, когда `.claude/settings.json` был взят под
 # версию СОЗНАТЕЛЬНО: хуки, которые держат правила этого дерева,
@@ -131,7 +135,15 @@ for d in $FOUND_DIRS; do
         "") BAD_DIRS="$BAD_DIRS $d" ;;
     esac
 done
+# .bb — только проектные навыки: остальное под .bb/ в репозиторий не едет.
+BB_OTHER=$(git -C "$ROOT" ls-files --full-name -- .bb 2>/dev/null | grep -v '^.bb/skills/')
 
+if [ -n "$BB_OTHER" ]; then
+    echo "check-repo-root-clean: под .bb/ отслеживается не навык (нужен путь .bb/skills/...):" >&2
+    for f in $BB_OTHER; do echo "    $f" >&2; done
+    echo "check-repo-root-clean: FAIL" >&2
+    exit 1
+fi
 if [ -n "$BAD" ]; then
     echo "check-repo-root-clean: в корне лежит непредусмотренное:" >&2
     for f in $BAD; do echo "    $f" >&2; done
