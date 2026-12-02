@@ -295,13 +295,14 @@ fn Checker mut @report_if_operator_needs_protocol(kids []Node) -> bool {
     // callee is recorded by `@record_operator_callee`, which refuses by name
     // when the shell carries no instance of it.
     ro vec_eq = lt == rt && @is_vec_inst(lt)
+    ro ptr_eq = lt == rt && @ctx.tys.kind_of(lt) == TypeKind.TkPtr
     // Each operator states WHICH operands the subset can emit for it. The
     // match is exhaustive, so a new operator cannot slip in without an
     // answer -- and the answer is a refusal, never a guess.
     match op {
         Add | Sub | Mul | Div | Modulo => { if numeric || same_nt { return false } }
         Less | LessEq | Greater | GreaterEq => { if numeric || same_nt || @is_str_pair(kids) { return false } }
-        Equal | NotEqual => { if same_prim || same_nt || tag_eq || vec_eq { return false } }
+        Equal | NotEqual => { if same_prim || same_nt || tag_eq || vec_eq || ptr_eq { return false } }
         AndAlso | OrElse => { if bools { return false } }
         BitAnd | BitOr | BitXor | ShiftLeft | ShiftRight => { if ints { return false } }
         Range => { if numeric { return false } }

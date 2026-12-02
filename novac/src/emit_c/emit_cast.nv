@@ -27,7 +27,7 @@ import ../diag.{ice_at}
 /// A cast. What arrives is what the checker admitted, and the checker recorded
 /// the operand's type beside the target's for every primitive pair.
 ///
-/// - A POINTER target is a C cast (`0 as *mut T`, 274.11 E.10 step 4c-2).
+/// - Pointer casts use C casts, including the address-to-`int` conversion (D216).
 /// - Two primitives of different types: a float into an integer goes through
 ///   the runtime's saturating helper (D54: out of range saturates, NaN is 0);
 ///   every other pair is a C cast, which IS D54's semantics for them -- the
@@ -39,7 +39,7 @@ import ../diag.{ice_at}
 ///   typedef and its underlying type.
 fn Emitter mut @emit_cast(e Node) -> () {
     ro kids = branch_children(e)
-    if @is_ptr_receiver(e) {
+    if @is_ptr_receiver(e) || @is_ptr_receiver(kids[0]) {
         @body.append("((${c_type(@ctx, @out.type_of(e.id_of()))})(")
         @emit_expr(kids[0])
         @body.append("))")

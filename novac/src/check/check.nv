@@ -49,7 +49,7 @@ import ../lex.{TokenKind}
 import ../tree.{template_parts, Node, NodeKind, NodeId, bin_op_of, un_op_of}
 import ../diag.{Diagnostic, ice_at}
 import ../sem.{Ctx, CheckOut, param_type_at, branch_children, call_callee_text, is_expr_kind, leaf_text, leaf_kind}
-import ../sem.{expr_leaf_name, is_value_record}
+import ../sem.{expr_leaf_name, is_value_record, field_type_at}
 import ../sem.{file_decls, sole_expr_of_unsafe}
 import ../sem.{slice_shape_of, ctor_head_variant}
 // Where an arm keeps its body -- the door the lowering has read for waves.
@@ -295,8 +295,12 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
                 }
                 Field => {
                     ro fk = past_field_ro(past_field_visibility(children))
-                    @report_if_missing_type(fk,
-                        "outside the E1 subset: field must declare a type")
+                    ro type_at = field_type_at(fk) ?? -1
+                    if type_at < 0 || fk[type_at].kind_of() != NodeKind.LeafNode ||
+                        leaf_kind(fk[type_at]) != TokenKind.Star {
+                        @report_if_missing_type(fk,
+                            "outside the E1 subset: field must declare a type")
+                    }
                     // A FN-TYPED field (task 134, the parameter door's own
                     // class): the type READS (D43) as a flat leaf run whose
                     // first leaf is KwFn, and an own record's every field is

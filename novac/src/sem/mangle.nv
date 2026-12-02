@@ -374,7 +374,10 @@ fn c_layout(ctx Ctx, t TyId) -> CLayout {
             // `*T` is `const T*` (the oracle's spelling, read off the shell:
             // `copy_n_nonoverlapping(const nova_int* src, nova_int* dst, ..)`).
             TkPtr => {
-                ro under = c_type(ctx, ctx.tys.arg(t, 0))
+                ro pointee = ctx.tys.arg(t, 0)
+                // D214: the opaque handle uses the C ABI's void pointer.
+                if is_unit_ty(ctx, pointee) { return CLayout { base: "void", by_ptr: true } }
+                ro under = c_type(ctx, pointee)
                 return CLayout { base: if ctx.tys.ptr_is_mut(t) { under } else { "const ${under}" }, by_ptr: true }
             }
             // A FUNCTION type is the runtime's closure pointer (the
