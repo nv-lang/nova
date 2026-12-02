@@ -1,0 +1,13 @@
+module n2142.nb
+
+#impl(Equal)
+export type Node enum
+    | Leaf
+    | Val(int)
+    | Span(int, int)
+
+export fn same_b(x Node, y Node) -> bool => x == y
+
+export fn unit() -> Node => Leaf
+
+export fn pair() -> Node => Span(1, 2)

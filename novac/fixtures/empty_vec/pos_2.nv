@@ -1,0 +1,19 @@
+module empty_vec.pos_2
+
+// `[]` at the END of a line -- the statement boundary of D49 (registry
+// 2140). Three empty vectors are built and the NEXT statement is a call on
+// each: after a newline, after a blank line, and after `;` on one line.
+// Each call is its own statement: before the fix the parser took the head of
+// `[]v.push(7)` for a typed literal and the checker refused the `push`.
+// Behaviour byte-for-byte with the oracle (novac-e1-smoke).
+
+fn main() {
+    mut a []int = []
+    a.push(7)
+
+    mut b []int = []
+
+    b.push(8)
+    mut c []int = []; c.push(9)
+    println(a.len() + b.len() + c.len())
+}

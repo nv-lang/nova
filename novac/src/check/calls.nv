@@ -49,16 +49,6 @@ import ../resolve.{FnLookup, FieldIndex}
 // not guessed, and then verified by building: the compiler named the first missing one.
 import ../sem.{no_vrow, ty_of_decl, variant_named_in, is_vrow}
 
-/// The lookup key of a free call: one slot per written argument, no position
-/// zero. Same shape, same door, one position fewer.
-///
-/// The UNTYPED key is now the DIAGNOSTIC's tool rather than resolution's: it
-/// answers "does any row of this name take this many arguments", which is what
-/// separates a wrong arity from a wrong type when the typed key fit nothing.
-fn free_call_key(kids []Node, scope Scope) -> []ArgSpec {
-    unknown_args(kids, 1, scope)
-}
-
 /// The TYPED key of a free call: one slot per argument, each its own type.
 fn typed_free_key(kids []Node, ctx Ctx, scope Scope, chan CheckOut, fres FieldIndex) -> []ArgSpec {
     typed_args(kids, 1, ctx, scope, chan, fres)
@@ -142,7 +132,7 @@ fn Checker mut @refuse_free_call(kids []Node, cname str, key []ArgSpec) -> () {
 fn mode_refusal_msg(p ParamDef, got ArgClass) -> str {
     match p.mode {
         ModeRo => ice_at(
-            "novac/src/check/calls.nv:144",
+            "novac/src/check/calls.nv:134",
             "check: a `ro` parameter's mode never refuses an argument's class (P14)")
         // The RECEIVER of a `mut` method says what the receiver door says
         // (`@refuse_method_call`, methods.nv): one fact, one sentence.
@@ -256,7 +246,7 @@ fn Checker mut @refuse_arg_type(kids []Node, row FnRow, key []ArgSpec, form Call
     }
     // Every slot matched, so `fits` refused for a reason the slots cannot
     // explain -- and it judges only the form, the binding and the slots.
-    ice_at("novac/src/check/calls.nv:259", "check: a candidate of the right arity refused with every position matching")
+    ice_at("novac/src/check/calls.nv:249", "check: a candidate of the right arity refused with every position matching")
 }
 
 /// WHY this call does not bind to this declaration -- or `None` when it binds
@@ -594,15 +584,21 @@ fn Checker mut @record_free_callee(e Node, kids []Node, row FnRow, key []ArgSpec
     // and asking `!= ""` skipped the shell question for every such function --
     // a call printed under a shell name the shell does not carry (task 4).
     if !@ctx.fns.compiles_body(row) && @ctx.handed.decl_of(row).is_some() && hfd.tparam_cnt == 0 {
-        ro sym = c_free_symbol(@ctx, row)
-        if @ctx.in_program(row) {
+        // A HANDED `extern "C" fn` (std's own FFI layer, E2-b2 wave 1): its body
+        // is the LIBRARY's and the call names the declaration's literal C symbol
+        // (D282 rule 3, task 131) -- the same fact the emitter reads. Neither the
+        // shell nor an instance is asked: `nova_fn_...` is not the symbol here.
+        if @ctx.fns.extern_c(row) {
+            // Reached: the prototype walk prints the declaration from the row.
+        } else if @ctx.in_program(row) {
             // A function of ANOTHER MODULE OF THE PROGRAM (274.11 E.10 step 2a):
             // its body is the program's, named by its owner's module; the call is
             // judged by the owner's signature like an own call.
         } else if @ctx.is_host_os_bridge(row) {
             // The one approved bootstrap row uses the existing header-backed
             // host hook; the exact row and ordinary call checks are preserved.
-        } else if !@ctx.interop.has(sym) && !@ctx.instantiates(row, []TyId.new()) {
+        } else if !@ctx.interop.has(c_free_symbol(@ctx, row)) && !@ctx.instantiates(row, []TyId.new()) {
+            ro sym = c_free_symbol(@ctx, row)
             @report_first_leaf_of(kids,
                 "outside the subset: `${hfd.name}` is declared in module `${hfd.handed_from}`, whose bodies novac does not compile into this unit yet (E2-b2 multi-file), and the shell novac links into carries no `${sym}` for it")
             return
@@ -923,7 +919,7 @@ fn Checker mut @type_free_call(e Node) -> () {
     // exhaustive by construction, so a fourth arm of `DefTarget` cannot slip
     // past silently.
     ro def = found ?? ice_at(
-        "novac/src/check/calls.nv:925",
+        "novac/src/check/calls.nv:921",
         "check: the callee row vanished between two reads of one Option")
     match def.target {
         DefFn(_) => {

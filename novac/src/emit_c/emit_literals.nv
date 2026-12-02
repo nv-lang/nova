@@ -28,7 +28,7 @@ import ../sem.{field_range_of, variant_range_of, raw_frow, no_frow, file_decls, 
 import ../sem.{recv_by_pointer_of}
 import ../sem.{vec_op_c}
 import ../sem.{decl_index_of_ty}
-import ../builtins.{bool_c_literal, RECV_C_NAME, LITERAL_PUSH, EMPTY_CTOR}
+import ../builtins.{bool_c_literal, RECV_C_NAME, LITERAL_PUSH, EMPTY_CTOR, VEC_LEN_METHOD, VEC_INDEX_METHOD}
 import ../builtins.{OPTION_SOME_TAG_C}
 import ../types.{TyId, is_ty, raw_ty}
 import ../types.{no_ty}
@@ -57,8 +57,42 @@ fn Emitter mut @emit_array_lit(init Node, vtype TyId) -> str {
     // form with an unknown count arrives (spread), its cap becomes an
     // estimate -- the rule is "exact when known, approximate otherwise".
     ro elems = literal_elems(branch_children(init))
-    @body.append("    ${c_type(@ctx, vtype)} ${tmp} = ${vec_op_c(@ctx, vtype, EMPTY_CTOR, @out.vec_op_row(EMPTY_CTOR))}(${elems.len()});\n")
+    // A SPREAD's source (D60) is read twice -- its length for the capacity, its
+    // elements for the pushes -- so it is placed in a local first; the
+    // literal's plain elements are counted, the spread ones added at run time.
+    mut fixed = 0
+    mut srcs = []str.new()
     for e in elems {
+        if e.kind_of() != NodeKind.ArraySpread {
+            fixed += 1
+            continue
+        }
+        ro inner = branch_children(e)[1]
+        @hoist_array_lits(inner)
+        ro src = "_novac_tmp_s${@fresh_uniq()}"
+        srcs.push(src)
+        ro st = @out.type_if_known(inner.id_of())
+        @body.append("    ${c_type(@ctx, st)} ${src} = ")
+        @emit_expr(inner)
+        @body.append(";\n")
+    }
+    @body.append("    ${c_type(@ctx, vtype)} ${tmp} = ${vec_op_c(@ctx, vtype, EMPTY_CTOR, @out.vec_op_row(EMPTY_CTOR))}(${fixed});\n")
+    mut k = 0
+    for e in elems {
+        if e.kind_of() == NodeKind.ArraySpread {
+            // `for (i = 0; i < len(src); i++) push(tmp, index(src, i))` -- the
+            // shell's own `len` and `index`, checked carried where the literal
+            // was typed. The sources were placed in the loop above, in order.
+            ro src = srcs[k]
+            k += 1
+            ro i = "_novac_i${@fresh_uniq()}"
+            ro len_c = vec_op_c(@ctx, vtype, VEC_LEN_METHOD, @out.vec_op_row(VEC_LEN_METHOD))
+            ro idx_c = vec_op_c(@ctx, vtype, VEC_INDEX_METHOD, @out.vec_op_row(VEC_INDEX_METHOD))
+            @body.append("    for (nova_int ${i} = 0; ${i} < ${len_c}(${src}); ${i}++) {\n")
+            @body.append("        (void)${vec_op_c(@ctx, vtype, LITERAL_PUSH, @out.vec_op_row(LITERAL_PUSH))}(${tmp}, ${idx_c}(${src}, ${i}));\n")
+            @body.append("    }\n")
+            continue
+        }
         // The element may itself be a construction; the walk above no longer
         // descends into this literal (H2), so its OWN emitter hoists what its
         // elements need -- the same line the record constructor has carried

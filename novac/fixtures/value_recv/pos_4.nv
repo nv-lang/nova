@@ -1,0 +1,10 @@
+// EXPECT_STDOUT a/b.txt
+module value_recv.pos_4
+
+import std.fs.{Path}
+
+// The shell's D488 by-pointer method reads the spilled temporary Path.
+// Registry 2141: the receiver used to be refused because it had no place.
+fn main() {
+    println(Path.posix("a/b.txt").to_str() ?? "-")
+}

@@ -27,7 +27,6 @@ import ../diag.{ice_at}
 import ../names.{raw_decl}
 import ../resolve.{FnLookup}
 import ../sem.{is_arg_node, arg_expr_of}
-import ../sem.{row_recv_by_pointer, is_place_expr}
 import ../sem.{LitArg, branch_children, ArgSpec, ArgClass, CallForm, FnRow, CalleeTarget, raw_row, no_row, bind_slots}
 import ../sem.{is_arg_value_kind, leaf_text}
 import ../sem.{c_method_symbol, c_overload_symbol, impl_of_proto, ty_source_name, decl_of_ty}
@@ -321,14 +320,11 @@ fn Checker mut @judge_method_lookup(e Node, t Token, key []ArgSpec, found FnLook
                 // was handed and novac compiles it), exactly as a generic
                 // method's instance is made; `Ctx @instantiates` is the one door.
                 ro callable = @ctx.interop.has(sym) || @ctx.instantiates(row, []TyId.new())
-                if callable && row_recv_by_pointer(@ctx, row) && !is_place_expr(branch_children(e)[0]) {
-                    // The SHELL's receiver by pointer on a temporary (1654): the program's
-                    // rows are spilled into a local (D32, part 10 of p274-carina-k1), the
-                    // shell's are not yet -- `Path.posix(..).to_str()` reached clang as
-                    // `&` of an rvalue when this refusal was dropped at the merge.
-                    @refuse(t, VALUE_RECV_TEMP_MSG)
-                    @chan.record_type(e.id_of(), mfd.ret_id)
-                } else if callable {
+                if callable {
+                    // A TEMPORARY receiver of a by-pointer row is spilled into a
+                    // local by the lowering -- for the shell's rows as for the
+                    // program's (`@spill_value_receiver`, registry 2141; D488:
+                    // the compiler opens the temporary slot itself).
                     @chan.record_callee(e.id_of(), CalleeTarget.CalleeFn(row), []TyId.new(),
                         bind_slots(@ctx.fns.params, mfd.param_off, mfd.param_cnt, key))
                     @record(e, mfd.ret_id)
@@ -641,7 +637,7 @@ fn Checker mut @type_effect_op_call(e Node, kids []Node) -> bool {
     if !@effect_op_head(kids) { return false }
     ro head_name = expr_leaf_name(kids[0])
     ro edecl = @ctx.defs.type_decl(head_name) ?? ice_at(
-        "novac/src/check/methods.nv:643",
+        "novac/src/check/methods.nv:639",
         "check: the effect-op head lost its declaration between two reads of one Option")
     ro onm = match kids[2] {
         Leaf(t) => t
@@ -649,7 +645,7 @@ fn Checker mut @type_effect_op_call(e Node, kids []Node) -> bool {
     }
     ro opname = onm.text
     ro schema = @ctx.effects.def_of(head_name) ?? ice_at(
-        "novac/src/check/methods.nv:651",
+        "novac/src/check/methods.nv:647",
         "check: an effect declaration with no op schema reached the effect-op call door")
     // (a) THE OPERATION MUST BE IN THE SCHEMA -- the call-side sibling of
     // the handler literal's E_HANDLER_OP_UNKNOWN (one family, two

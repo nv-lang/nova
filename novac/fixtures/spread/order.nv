@@ -1,0 +1,18 @@
+// No EXPECT marker: the oracle-built program prints `spread` five times
+// (the spread source is evaluated per read), Carina once, in source order.
+// A carrier for the emitted order, not a behaviour comparison.
+
+fn src() Io -> []int {
+    println("spread")
+    []int.of(1, 2)
+}
+
+fn item(n int) Io -> int {
+    println("item ${n}")
+    n
+}
+
+fn main() Io -> () {
+    ro v = [item(1), ...src(), item(9)]
+    println(v.len())
+}

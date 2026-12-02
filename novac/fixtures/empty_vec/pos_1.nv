@@ -1,0 +1,22 @@
+module empty_vec.pos_1
+
+// `[]` -- the EMPTY array literal under a written type (D38 form 1) -- in the
+// value positions novac reads: a binding's initializer (`ro` and `mut`, under a written type),
+// the right side of a call argument. Each vector is built empty, counted,
+// pushed to and counted again; one stays empty and is only counted.
+// `[]int.of()` is NOT here: its std contract wants an element and the
+// oracle-built program panics on it (pipeline/empty_vec_test.nv holds the
+// refusal). Behaviour byte-for-byte with the oracle (novac-e1-smoke).
+
+fn count(xs []int) -> int => xs.len()
+
+fn main() {
+    mut out []int = []
+    println(out.len())
+    ro ro_copy []int = []
+    println(ro_copy.len())
+    println(count([]))
+    out.push(7)
+    out.push(8)
+    println(out.len())
+}

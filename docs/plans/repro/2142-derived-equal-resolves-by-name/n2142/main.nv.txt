@@ -1,0 +1,10 @@
+module n2142.main
+
+import ./na.{Node, same}
+import ./nb.{same_b, unit, pair}
+
+fn main() {
+    println(same(Node.A(1), Node.A(1)))
+    println(same_b(unit(), unit()))
+    println(same_b(unit(), pair()))
+}

@@ -21,6 +21,7 @@ assign_rules.nv	@assigned_operand_type	2	type_of	C	the caller returns on a refus
 assign_rules.nv	@assigned_value_type	1	type_of	C	the caller returns on a refusal before calling: assigned_operand_type, itself called after the caller mark
 bind_array.nv	@type_array_lit	1	type_if_known	K	channel read: absence is an answer and the consumer branches on it; a leafless literal takes the type the call site recorded
 bind_array.nv	@type_array_lit	2	type_of	M	refusal mark compared above in this function on the dominating path
+bind_array.nv	@type_array_lit	3	type_of	M	refusal mark after typing the element, on the dominating path (E2-b2 wave 2, integrate/carina-w12)
 binds.nv	@type_untyped_bind	1	type_if_known	M	refusal mark compared above in this function on the dominating path
 binds.nv	@type_untyped_bind	2	type_if_known	M	refusal mark compared above in this function on the dominating path
 binds.nv	@type_untyped_bind	3	type_if_known	K	channel read: absence is an answer and the consumer branches on it; after the supervised-value door; absence binds the name poisoned
