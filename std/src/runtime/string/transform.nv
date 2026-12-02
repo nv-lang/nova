@@ -8,6 +8,7 @@
 module runtime.string
 
 import std.prelude.core.{Option, Some, None}
+import std.runtime.raw_mem.{RawMem}
 import std.runtime.string_builder.{StringBuilder}
 
 // Убирает ASCII whitespace с начала и конца. ZERO-COPY sub-view через
@@ -93,13 +94,16 @@ fn ascii_map(s str, low int, high int, delta int) -> str {
         first += 1
     }
     if first == n { return s }
-    mut out []u8 = []u8.new(cap: n)
-    out.append(s.bytes())
+    // The destination is newly allocated, and both buffers hold n bytes.
+    ro out = unsafe { RawMem.alloc(n) }
+    unsafe { RawMem.copy_nonoverlapping(ptr, out, n) }
     for i in first..n {
-        ro b = out[i] as int
-        if b >= low && b <= high { out[i] = (b + delta) as u8 }
+        ro b = unsafe { out.read_at(i) } as int
+        if b >= low && b <= high {
+            unsafe { out.write_at(i, (b + delta) as u8) }
+        }
     }
-    unsafe { out.into_str_unchecked() }
+    str.new(out as *u8, n)
 }
 
 export fn str @to_ascii_lower() -> str => ascii_map(@, 'A' as int, 'Z' as int, 32)
