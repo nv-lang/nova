@@ -266,7 +266,7 @@ export fn decl_name_at(kids []Node) -> Option[int] {
 /// the keyword -- every plain `fn`.
 ///
 /// ONE door for the question every reader of the form asks (check's refusal,
-/// the collector's row mark, the emitter's literal name), so the three can
+/// the collector's row mark, the emitter's symbol), so the three can
 /// never disagree about which declaration is FFI. The leads are leaves of the
 /// FnDecl itself (parse/decls.nv `@extern_decl`): the keyword, then the ABI
 /// string, then the optional `unsafe` -- never a wrapper node.
@@ -307,17 +307,6 @@ fn unquote_abi(text str) -> str {
 
 /// The byte a double quote is.
 const QUOTE_BYTE u8 = 0x22 // "
-
-/// Does this declaration carry `extern "C" fn`'s lead -- the ABI the emitter
-/// calls by the declaration's LITERAL name (D282 rule 3)? Asked of a row's
-/// registration (collect, harvest) so every later reader -- the call site's
-/// spelling, the prototype walk -- holds ONE fact, not three readings.
-export fn is_extern_c(kids []Node) -> bool {
-    match extern_abi_at(kids) {
-        Some(a) => a == "C"
-        None => false
-    }
-}
 
 /// The parameter MODES, and the set is measured rather than assumed
 /// (2026-08-17, after the owner asked why only `consume` was skipped):

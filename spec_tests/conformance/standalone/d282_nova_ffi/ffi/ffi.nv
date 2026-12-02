@@ -1,0 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module d282_nova_ffi.ffi
+
+export extern "nova" fn p139_make_str() -> str

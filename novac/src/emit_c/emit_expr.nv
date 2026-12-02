@@ -650,13 +650,10 @@ fn Emitter mut @emit_expr(e Node) -> () {
                 } else {
                     // An ordinary callable: its C name opens below.
                 }
-                // THE NAME BY WHOSE BODY IT IS (wave W6) -- with one owner
-                // fewer: an extern-C row's body is the LIBRARY's (D282 rule
-                // 3, task 131) -- a LITERAL C symbol, prototype by
-                // `emit_extern_c_protos`; handed rows spell by the shell,
-                // ours by `c_callable` (instances: `body_ours`).
-                if @ctx.fns.extern_c(row) {
-                    @body.append("${extern_c_symbol(@ctx, row)}(")
+                // Externs use their ABI's symbol and the prototype emitted
+                // from the declaration. Other calls use the body owner's name.
+                if @ctx.fns.is_extern(row) {
+                    @body.append("${extern_symbol(@ctx, row)}(")
                 } else if !@ctx.body_ours(row, @out.callee_subst_of(e.id_of())) {
                     @body.append("${c_free_symbol(@ctx, row)}(")
                 } else {

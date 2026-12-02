@@ -51,7 +51,7 @@ test "an extern C fn is admitted, prototyped and called by its literal name (D28
     assert(c.contains("abs("), c)
 }
 
-test "an extern C fn returning unit is declared void (D282 rule 5)" {
+test "an extern C fn returning unit is declared void (D282 rule 2)" {
     ro text = "module extern_c.unit\nextern \"C\" fn noop(v int) -> ()\nfn main() { noop(3) }"
     ro (ediags, c) = compile_to_c_with_embeds(text, []Node.new(), InteropTable.new(),
                                               "extern_c_test.nv", EmbedTable.new())
@@ -72,11 +72,11 @@ test "an extern C fn over a handle newtype crosses by its representation (D364)"
 }
 
 test "an extern declaration outside the class is refused by name, once per form (D282, task 131)" {
-    ro nova_abi = "module extern_c.neg1\nextern \"nova\" fn rt_read() -> int\nfn main() { }"
-    ro d1 = front(nova_abi, []Node.new(), InteropTable.new(), EmbedTable.new())
+    ro nova_ptr = "module extern_c.neg1\nextern \"nova\" fn raw(p *u8) -> int\nfn main() { }"
+    ro d1 = front(nova_ptr, []Node.new(), InteropTable.new(), EmbedTable.new())
     ro (nova_diags, _) = check(d1.tree, d1.src, d1.ctx)
     assert(nova_diags.len() == 1, messages(nova_diags))
-    assert(messages(nova_diags).contains("only the C ABI is compiled yet"), messages(nova_diags))
+    assert(messages(nova_diags).contains("requires ABI lowering beyond"), messages(nova_diags))
 
     ro unsafe_lead = "module extern_c.neg2\nextern \"C\" unsafe fn raw(p *u8) -> int\nfn main() { }"
     ro d2 = front(unsafe_lead, []Node.new(), InteropTable.new(), EmbedTable.new())
@@ -146,4 +146,24 @@ test "a HANDED extern C fn of std is called by its literal name; the shell is no
     assert(d1.len() == 0, messages(d1))
     assert(extern_proto_line(c1, "probe_host_os") != "", c1)
     assert(c1.contains("probe_host_os()"), c1)
+}
+
+test "D282 Nova externs use the runtime symbol in local and imported calls" {
+    ro ffi_text = "module prog.ffi\nexport extern \"nova\" fn native_text() -> str\n"
+    ro main_text = "module prog.main\nimport ./ffi.{native_text}\nextern \"nova\" fn native_size(s str) -> int\nfn main() -> int { native_size(native_text()) }"
+    ro ffi_unit = unit_of([]str.of("ffi/ffi.nv"), []str.of(ffi_text))
+    ro main_unit = unit_of([]str.of("main.nv"), []str.of(main_text))
+    ro decls = parse_decls([]str.of(ffi_text))
+    mut interop = InteropTable.new()
+    mark_program(interop, decls)
+    ro (diags, c) = compile_program_to_c([]Unit.of(ffi_unit, main_unit), 1, decls, interop, EmbedTable.new())
+    assert(diags.len() == 0, messages(diags))
+    assert(extern_proto_line(c, "nova_fn_native_text") == "extern nova_str nova_fn_native_text(void);", c)
+    assert(extern_proto_line(c, "nova_fn_native_size") == "extern nova_int nova_fn_native_size(nova_str s);", c)
+    ro body = c.replace(extern_proto_line(c, "nova_fn_native_text"), "")
+               .replace(extern_proto_line(c, "nova_fn_native_size"), "")
+    assert(body.contains("nova_fn_native_text()"), c)
+    assert(body.contains("nova_fn_native_size("), c)
+    assert(!has_c_definition(c, "nova_fn_native_text"), c)
+    assert(!has_c_definition(c, "nova_fn_native_size"), c)
 }

@@ -537,7 +537,7 @@ export fn collect(file Node, decls []Node, interop InteropTable, target_os str =
     // Methods after types, for the neighbouring reason: `harvest_methods` drops a
     // signature whose parameter or return type the registry does not know.
     harvest_methods(decls, module_dotted(file), ctx.types, ctx.defs, ctx.tys, ctx.fns,
-                    ctx.coerces, ctx.handed, target_os)
+                    ctx.coerces, ctx.handed, interop, target_os)
     // CONSTRUCTORS of the parenthesised record form, and AFTER the collector
     // on purpose: `own_cnt` is fixed inside `collect_types_with` (the last
     // line of it), so a row added there would answer `compiles_body == true`

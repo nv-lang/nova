@@ -16,26 +16,12 @@ import ../tree.{Node, NodeKind}
 import ../builtins.{TypeKind, PrimFamily, BuiltinType}
 import ../sem.{declares_receiver, generic_names, prim_row_of, representation_of, extern_abi_at}
 import ../sem.{leaf_kind, leaf_text, branch_children}
-import ../sem.{FnRow, raw_row}
+import ../sem.{FnRow, ParamMode, raw_row}
 import ../types.{TyId, is_ty}
 
-/// An `extern "ABI" fn` declaration: READ by the parser since 2026-10-20,
-/// and since task 131 (D282) COMPILED in the minimal class the measured
-/// package inputs use -- an ABI of `"C"`, a free function, no `unsafe`, no
-/// generics, and a signature of C-ABI types. Everything else the form can say
-/// is still refused BY NAME, one diagnostic per form, at the keyword the
-/// reader wrote: `extern "nova"` (the registry's spelling, the shell's
-/// question), `unsafe` (no unsafe-call door yet), a receiver, type
-/// parameters, a body (D282 rule 1: the form declares a symbol, it owns no
-/// body), and a signature type whose C ABI novac does not emit.
-///
-/// The EMISSION this gate now admits exists: the call site spells the
-/// declaration's LITERAL name (D282 rule 3) and the prototype comes from the
-/// row's own types -- see emit_expr.nv's CalleeFn arm and emit_c.nv's
-/// extern-prototype walk. Refusing the DECLARATION rather than its calls
-/// stays deliberate: the declaration is where the reader wrote the form, and
-/// one diagnostic at the form beats one per call site.
-///
+/// D282 free, bodyless FFI declarations. The C ABI admits the existing
+/// package signatures. The Nova ABI uses the runtime symbol prefix for
+/// non-overloaded scalar and str signatures with ordinary value parameters.
 /// Answers `true` when it reported, so the caller can skip the rules that judge
 /// PARTS of a declaration novac will not compile at all: a second diagnostic
 /// about a part of a refused form is the cascade the no-cascade guard forbids.
@@ -55,21 +41,14 @@ fn Checker mut @report_if_extern_decl(kids []Node, row FnRow) -> bool {
                 Some(kw) => kw
                 None => return false
             }
-            if abi != "C" {
-                @refuse(t,
-                    "outside the subset: an extern ${abi} fn declaration -- only the C ABI is compiled yet, by the declaration's literal name; the registry-spelled runtime symbol arrives with the shell wave (D282, E2-b2)")
+            if abi != "C" && abi != "nova" {
+                @refuse(t, "outside the subset: unsupported extern ABI `${abi}` (D282)")
                 return true
-            } else {
-                // The C ABI: the minimal class below is what the measured
-                // package FFI layers (nova-duckdb, nova-tls via nova-postgres)
-                // declare -- no more of D282 than those signatures use.
             }
             if has_unsafe_lead(kids) {
                 @refuse(t,
-                    "outside the subset: an extern C unsafe fn declaration -- novac reads the unsafe leaf but compiles no unsafe-call door yet (D424, E4)")
+                    "outside the subset: an extern ${abi} unsafe fn declaration -- novac reads the unsafe leaf but compiles no unsafe-call door yet (D424, E4)")
                 return true
-            } else {
-                // No `unsafe` leaf: the measured layers declare none either.
             }
             if declares_receiver(kids) {
                 @refuse(t,
@@ -80,19 +59,26 @@ fn Checker mut @report_if_extern_decl(kids []Node, row FnRow) -> bool {
             }
             if generic_names(kids).len() > 0 {
                 @refuse(t,
-                    "outside the subset: a generic extern C fn declaration -- one literal C symbol cannot name an instantiation (D282, E2-b3)")
+                    "outside the subset: a generic extern ${abi} fn declaration -- one native symbol cannot name an instantiation (D282, E2-b3)")
                 return true
             } else {
                 // Not generic: the C symbol is one.
             }
             if extern_has_body(kids) {
-                @refuse(t,
-                    "outside the subset: an extern declaration with a body -- the form declares a symbol the library owns, and a body contradicts it (D282 rule 1, E2)")
+                if abi == "nova" {
+                    @reject(t, "an extern declaration with a body is invalid (D282 rule 1)")
+                } else {
+                    @refuse(t,
+                        "outside the subset: an extern declaration with a body -- the form declares a symbol the library owns, and a body contradicts it (D282 rule 1, E2)")
+                }
                 return true
             } else {
                 // Bodyless, as the language writes it.
             }
-            if !@extern_sig_is_c_abi(row) {
+            if abi == "nova" {
+                return @report_nova_extern_sig(t, row)
+            }
+            if !@extern_sig_fits(row, true) {
                 @refuse(t,
                     "outside the subset: this extern C fn signature names a type whose C ABI novac does not emit yet (E2): the compiled class is integer, float, bool, char and str scalars, raw pointers, a newtype over one of those, and the unit as the return (D282 rule 2)")
                 return true
@@ -154,45 +140,66 @@ fn extern_has_body(kids []Node) -> bool {
     false
 }
 
-/// Is every parameter type and the return of `row` one whose C ABI novac
-/// emits (D282 rule 2, the measured class)? An UNRESOLVED type (`no_ty`, -1)
+/// Nova ABI overloading requires the runtime registry's suffix rules.
+fn Checker mut @report_nova_extern_sig(t Token, row FnRow) -> bool {
+    if raw_row(row) < 0 || raw_row(row) >= @ctx.fns.rows.len() { return false }
+    if @ctx.fns.is_entry_row(row) {
+        @refuse(t, "outside the subset: an extern nova fn cannot supply this program's entry point (D282, E2)")
+        return true
+    }
+    ro fd = @ctx.fns.rows[raw_row(row)]
+    if !@extern_sig_fits(row, false) {
+        @refuse(t, "outside the subset: this extern nova fn signature requires ABI lowering beyond scalar and str value parameters and scalar, str or unit returns (D282, E2)")
+        return true
+    }
+    for i in 0..@ctx.fns.rows.len() {
+        if i == raw_row(row) { continue }
+        ro other = @ctx.fns.rows[i]
+        if other.extern_abi == "nova" && other.name == fd.name {
+            @refuse(t, "outside the subset: an overloaded extern nova fn requires runtime symbol suffixes (D282, E2-b2)")
+            return true
+        }
+    }
+    false
+}
+
+/// Does each resolved slot fit the ABI subset supported by the emitter? An UNRESOLVED type (`no_ty`, -1)
 /// answers true -- not because it is C-ABI, but because the type-name rules
 /// name it separately one line later, and a second diagnostic here about the
 /// same slot is the cascade the no-cascade rule forbids: the ABI question is
 /// only asked of a signature that has resolved.
-fn Checker @extern_sig_is_c_abi(row FnRow) -> bool {
+fn Checker @extern_sig_fits(row FnRow, c_abi bool) -> bool {
     // No row (recovery debris the collector dropped): the ABI question has no
     // signature to ask of, and the rules after this gate name the form.
     if raw_row(row) < 0 || raw_row(row) >= @ctx.fns.rows.len() { return true }
     ro fd = @ctx.fns.rows[raw_row(row)]
     for i in 0..fd.param_cnt {
-        ro t = @ctx.fns.params[fd.param_off + i].type_id
-        if !is_ty(t) { return true }
-        if !@c_abi_ty(t, false) {
+        ro p = @ctx.fns.params[fd.param_off + i]
+        if !is_ty(p.type_id) { return true }
+        if !c_abi && p.mode != ParamMode.ModeRo { return false }
+        if !@extern_abi_ty(p.type_id, false, c_abi) {
             return false
         } else {
             // This parameter crosses; the return is asked after the loop.
         }
     }
     if !is_ty(fd.ret_id) { return true }
-    @c_abi_ty(fd.ret_id, true)
+    @extern_abi_ty(fd.ret_id, true, c_abi)
 }
 
-/// ONE type's C-ABI question, asked recursively: a scalar by its family, a
-/// raw pointer as itself, a newtype by its representation (D364's handle
-/// pattern), `()` only as the return -- D282 rule 2's list, narrowed to what
-/// the measured package signatures declare.
+/// Scalars and str cross both ABIs directly and unit is a void return.
+/// The C-ABI subset additionally admits raw pointers and newtype handles.
 ///
 /// Written as THREE named kinds and not an exhaustive match on purpose: the
 /// closed sum has members this door refuses wholesale, and naming them in a
 /// match arm is the one spelling the tuple-word freeze guards (owner's rule
 /// 2026-09-03) -- a refused member needs no name to stay refused. The three
 /// ifs ask the kinds that can pass; everything else falls to the final false.
-fn Checker @c_abi_ty(t TyId, ret bool) -> bool {
+fn Checker @extern_abi_ty(t TyId, ret bool, c_abi bool) -> bool {
     if !is_ty(t) { return false }
     ro k = @ctx.tys.kind_of(t)
-    if k == TypeKind.TkPtr { return true }
-    if k == TypeKind.TkNewtype { return @c_abi_ty(representation_of(@ctx, t), ret) }
+    if k == TypeKind.TkPtr { return c_abi }
+    if k == TypeKind.TkNewtype { return c_abi && @extern_abi_ty(representation_of(@ctx, t), ret, c_abi) }
     if k != TypeKind.TkPrim { return false }
     match prim_row_of(@ctx.tys, t) {
         Some(r) => {

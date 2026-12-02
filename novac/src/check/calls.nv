@@ -584,11 +584,9 @@ fn Checker mut @record_free_callee(e Node, kids []Node, row FnRow, key []ArgSpec
     // and asking `!= ""` skipped the shell question for every such function --
     // a call printed under a shell name the shell does not carry (task 4).
     if !@ctx.fns.compiles_body(row) && @ctx.handed.decl_of(row).is_some() && hfd.tparam_cnt == 0 {
-        // A HANDED `extern "C" fn` (std's own FFI layer, E2-b2 wave 1): its body
-        // is the LIBRARY's and the call names the declaration's literal C symbol
-        // (D282 rule 3, task 131) -- the same fact the emitter reads. Neither the
-        // shell nor an instance is asked: `nova_fn_...` is not the symbol here.
-        if @ctx.fns.extern_c(row) {
+        // A handed extern binds a native symbol. The emitter obtains its name
+        // from the ABI and writes the prototype from the signature (D282).
+        if @ctx.fns.is_extern(row) {
             // Reached: the prototype walk prints the declaration from the row.
         } else if @ctx.in_program(row) {
             // A function of ANOTHER MODULE OF THE PROGRAM (274.11 E.10 step 2a):

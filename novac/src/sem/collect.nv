@@ -726,12 +726,10 @@ export fn collect_types_with(file Node, decls []Node, target_os str = "") -> Ctx
             fns.add(fname, ret, false, param_ids, tps, generic_bounds(fk),
                     ret_ro: decl_ret_is_ro(fk), target_mask: target_mask,
                     target_unknown_mask: target_unknown_mask)
-            // An `extern "C" fn` of THIS file: the row is the FFI declaration's,
-            // and the mark is the one fact every later reader asks (D282, task 131).
-            if is_extern_c(fk) {
-                fns.mark_extern_c()
+            if Some(abi) = extern_abi_at(fk) {
+                fns.mark_extern(abi)
             } else {
-                // A bodied declaration, or an extern of another ABI: no mark.
+                // Ordinary callables retain the default empty ABI.
             }
             fns.mark_linear(generic_linear(fk))
             ro frow = FnRow(fns.rows.len() - 1)
