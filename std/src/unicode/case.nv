@@ -12,8 +12,8 @@
 //
 // "Locale-independent" (D253): SpecialCasing language entries (tr/az/lt) and
 // Turkic folding (status T) are excluded by the generator. The only context rule
-// in the language-neutral subset — Final_Sigma — is applied here. Title-casing
-// needs UAX #29 word boundaries ([M-152-word-boundaries]) and is deferred.
+// in the language-neutral subset — Final_Sigma — is applied here and reused
+// by title-casing in words.nv.
 //
 // Note: case folding is NOT normalization. For full caseless matching of
 // canonically-equivalent text, normalize first (UAX #15) then fold.
@@ -37,8 +37,6 @@ fn is_case_ignorable(cp u32) -> bool => in_ranges2(caseign_flat, cp)
 
 // Greek sigma — the one context-dependent lowercase in the no-locale subset.
 const CAP_SIGMA u32 = 0x3A3
-const SMALL_SIGMA u32 = 0x3C3
-const SMALL_FINAL_SIGMA u32 = 0x3C2
 
 // Single-codepoint sequence (identity mapping).
 fn single(cp u32) -> []u32 {
@@ -46,16 +44,9 @@ fn single(cp u32) -> []u32 {
     out.push(cp)
 }
 
-// Per-codepoint table lookup → mapped sequence, or [cp] when unmapped. Used by
-// `to_lowercase` here and by `to_titlecase` (words.nv); the `Some` arm decodes
-// the packed mapping, the `None` arm is the identity codepoint.
+// Full lowercase sequence for the code-point-level API in category.nv.
 fn lower_one(cp u32) -> []u32 {
     match lower_map.get(cp) { Some(seq) => parse_cp_list(seq), None => single(cp) }
-}
-// Per-codepoint titlecase mapping (used by `to_titlecase` in words.nv for the
-// first cased char of each word; rest of the word goes through lower_one).
-fn title_one(cp u32) -> []u32 {
-    match title_map.get(cp) { Some(seq) => parse_cp_list(seq), None => single(cp) }
 }
 // Per-codepoint uppercase mapping → mapped sequence, or [cp] when unmapped
 // (symmetric with lower_one). Reused by char_to_uppercase (category.nv) for the
@@ -64,57 +55,63 @@ fn upper_one(cp u32) -> []u32 {
     match upper_map.get(cp) { Some(seq) => parse_cp_list(seq), None => single(cp) }
 }
 
-/// Full case folding (UCD CaseFolding status C+F) — for caseless matching.
-/// Idempotent on its own output. Multi-codepoint folds apply (ß → "ss").
-export fn fold_case(s str) -> str {
-    mut out []u32 = []u32.new(cap: s.byte_len())
-    for c in s.chars() {
-        // `None` arm is a fluent `out.push(..)` tail (typed `Vec*`); the `Some`
-        // arm yields unit — the `match` coerces to unit in statement position
-        // ([M-codegen-fluent-tail-if-unify], now fixed in codegen).
-        match fold_map.get(c as u32) {
-            Some(seq) => { for d in parse_cp_list(seq) { out.push(d) } }
-            None => out.push(c as u32)
+// The generated locale-independent case tables contain only nonidentity,
+// nonempty mappings. An expansion increases scalar count, so it cannot be
+// canceled by a later mapping.
+fn append_case_mapping(mut out StringBuilder, seq str) {
+    for part in seq.split(",") {
+        match hex(part) {
+            Some(cp) => { out.append((cp as int).to_char() ?? '\u{FFFD}') }
+            None => {}
         }
     }
-    cps_to_str(out)
 }
+
+// An empty builder carries no byte buffer. Start it with the original prefix
+// when the first mapping changes the input, then copy later unmapped bytes.
+fn append_case_at(mut out StringBuilder, s str, pos int, step int, mapping Option[str], sigma bool) {
+    if sigma || mapping != None {
+        if out.is_empty() { out.cap(s.byte_len()).append(s[..pos]) }
+        if sigma {
+            out.append(lowercase_sigma(s, pos, step))
+        } else {
+            match mapping {
+                Some(seq) => append_case_mapping(out, seq)
+                None => {}
+            }
+        }
+    } else if !out.is_empty() {
+        out.append(s[pos..pos + step])
+    }
+}
+
+fn map_case(s str, table HashMap[u32, str], lower_sigma bool) -> str {
+    consume out = StringBuilder.new(cap: 0)
+    mut pos = 0
+    while pos < s.byte_len() {
+        ro (cp, step) = decode_at(s, pos)
+        append_case_at(out, s, pos, step, table.get(cp), lower_sigma && cp == CAP_SIGMA)
+        pos += step
+    }
+    ro result = out.into_str()
+    if result.is_empty() { s } else { result }
+}
+
+/// Full case folding (UCD CaseFolding status C+F) — for caseless matching.
+/// Idempotent on its own output. Multi-codepoint folds apply (ß → "ss").
+export fn fold_case(s str) -> str =>
+    if s.is_empty() { s } else { map_case(s, fold_map, false) }
 
 /// Full Unicode uppercase (locale-independent). Multi-codepoint expansions apply
 /// (ß → "SS", ﬁ → "FI", ﬀ → "FF", ŉ → "ʼN", …). No Turkic/Lithuanian tailoring.
-export fn to_uppercase(s str) -> str {
-    mut out []u32 = []u32.new(cap: s.byte_len())
-    for c in s.chars() {
-        match upper_map.get(c as u32) {
-            Some(seq) => { for d in parse_cp_list(seq) { out.push(d) } }
-            None => out.push(c as u32)
-        }
-    }
-    cps_to_str(out)
-}
+export fn to_uppercase(s str) -> str =>
+    if s.is_empty() { s } else { map_case(s, upper_map, false) }
 
 /// Full Unicode lowercase (locale-independent), including the Final_Sigma context
 /// rule (Greek Σ → ς word-finally, σ otherwise). İ (U+0130) → "i̇" via the
 /// unconditional mapping; no Turkic locale tailoring.
-export fn to_lowercase(s str) -> str {
-    ro cps = str_to_cps(s)
-    ro n = cps.len()
-    mut out []u32 = []u32.new(cap: n)
-    for i in 0..n {
-        ro cp = cps[i]
-        if cp == CAP_SIGMA {
-            // Σ → ς word-finally, σ otherwise — fluent `out.push(..)` tail in the
-            // `then` branch, unit-yielding `else` (the if coerces to unit).
-            out.push(if is_final_sigma(cps, i) { SMALL_FINAL_SIGMA } else { SMALL_SIGMA })
-        } else {
-            match lower_map.get(cp) {
-                Some(seq) => { for d in parse_cp_list(seq) { out.push(d) } }
-                None => out.push(cp)
-            }
-        }
-    }
-    cps_to_str(out)
-}
+export fn to_lowercase(s str) -> str =>
+    if s.is_empty() { s } else { map_case(s, lower_map, true) }
 
 // ── str case methods (Plan 91.18 Ф.5) ──
 // Available opt-in under `import std.unicode` (different from ASCII runtime.string variants).
@@ -142,44 +139,28 @@ export fn str @eq_ignore_case(other str) -> bool => fold_case(@) == fold_case(ot
 export fn char @eq_ignore_case(other char) -> bool =>
     fold_case(@to_str()) == fold_case(other.to_str())
 
-// Final_Sigma (UAX / SpecialCasing): the Σ at index `i` lowercases to ς iff it is
-// preceded by (a cased char, then zero+ case-ignorable) AND NOT followed by
-// (zero+ case-ignorable, then a cased char).
-fn is_final_sigma(cps []u32, i int) -> bool {
-    // before: a cased char must precede (skipping case-ignorable runs).
-    mut j = i - 1
-    mut before_cased = false
-    mut scan = true
-    while scan && j >= 0 {
-        ro c = cps[j]
-        if is_case_ignorable(c) {
-            j -= 1
-        } else if is_cased(c) {
-            before_cased = true
-            scan = false
-        } else {
-            scan = false
-        }
-    }
-    if before_cased {
-        // after: a cased char must NOT follow (skipping case-ignorable runs).
-        ro n = cps.len()
-        mut k = i + 1
-        mut after_cased = false
-        scan = true
-        while scan && k < n {
-            ro c = cps[k]
-            if is_case_ignorable(c) {
-                k += 1
-            } else if is_cased(c) {
-                after_cased = true
-                scan = false
-            } else {
-                scan = false
+// SpecialCasing Final_Sigma: skip case-ignorables on both sides. A preceding
+// cased scalar and the absence of a following cased scalar select final sigma.
+fn lowercase_sigma(s str, pos int, step int) -> char {
+    ro bytes = s.bytes()
+    mut before = pos
+    while before > 0 {
+        before -= 1
+        while (bytes[before] as int & 0xC0) == 0x80 { before -= 1 }
+        ro (cp, _) = decode_at(s, before)
+        if is_case_ignorable(cp) { continue }
+        if !is_cased(cp) { return 'σ' }
+
+        mut after = pos + step
+        while after < s.byte_len() {
+            ro (next, width) = decode_at(s, after)
+            if !is_case_ignorable(next) {
+                if is_cased(next) { return 'σ' }
+                break
             }
+            after += width
         }
-        !after_cased
-    } else {
-        false
+        return 'ς'
     }
+    'σ'
 }

@@ -1,0 +1,105 @@
+// EXPECT_STDOUT str transform reuse ok
+module standalone.str_transform_reuse
+
+import std.encoding.url.{Url}
+import std.path.path.{Path}
+import std.text
+import std.text.markdown_minimal.{Markdown}
+import std.unicode
+
+fn dynamic(s str) -> str => StringBuilder.new(cap: s.byte_len()).append(s).into_str()
+
+fn check_reuse(label str, input str, result str) Io -> int {
+    assert(input == result)
+    if (input.ptr() as int) != (result.ptr() as int) {
+        println("copied ${label}")
+        return 1
+    }
+    0
+}
+
+fn main() Io -> () {
+    ro lower = dynamic("café foo")
+    ro upper = dynamic("CAFÉ FOO")
+    ro title = dynamic("Café Foo")
+    ro nfc = dynamic("é 한")
+    ro nfd = dynamic("e\u{0301} \u{1112}\u{1161}\u{11ab}")
+    assert(!lower.is_empty())
+    assert((lower.ptr() as int) != ("café foo".ptr() as int))
+
+    mut failures = 0
+    failures += check_reuse("ascii lower", lower, lower.to_ascii_lower())
+    failures += check_reuse("ascii upper", upper, upper.to_ascii_upper())
+    // nova:allow W_STR_CONCAT_METHOD -- exercise the concat method directly
+    failures += check_reuse("concat right", lower, lower.concat(""))
+    // nova:allow W_STR_CONCAT_METHOD -- exercise the concat method directly
+    failures += check_reuse("concat left", lower, "".concat(lower))
+    failures += check_reuse("repeat", lower, lower.repeat(1))
+    failures += check_reuse("replace no match", lower, lower.replace("bar", "baz"))
+    failures += check_reuse("replace equal", lower, lower.replace("foo", dynamic("foo")))
+    failures += check_reuse("replacen no match", lower, lower.replacen("bar", "baz", 1))
+    failures += check_reuse("replacen equal", lower, lower.replacen("foo", dynamic("foo"), 1))
+    failures += check_reuse("fold", lower, lower.fold_case())
+    failures += check_reuse("upper", upper, upper.to_upper())
+    failures += check_reuse("lower", lower, lower.to_lower())
+    failures += check_reuse("title", title, title.to_title())
+    failures += check_reuse("NFC", nfc, nfc.to_nfc())
+    failures += check_reuse("NFKC", nfc, nfc.to_nfkc())
+    failures += check_reuse("NFD", nfd, nfd.to_nfd())
+    failures += check_reuse("NFKD", nfd, nfd.to_nfkd())
+    failures += check_reuse("trim", lower, lower.trim())
+    failures += check_reuse("pad", lower, lower.pad_center(2, 'x'))
+
+    ro query = dynamic("a-_.~1")
+    failures += check_reuse("query encode", query, Url.encode_query(query))
+    match Url.decode_query(lower) {
+        Ok(decoded) => { failures += check_reuse("query decode", lower, decoded) }
+        Err(_) => assert(false)
+    }
+
+    ro path = dynamic("/tmp/café")
+    failures += check_reuse("path normalize", path, Path.normalize(path))
+    failures += check_reuse("path join", path, Path.join("", path, ""))
+    ro dot = dynamic(".")
+    failures += check_reuse("path dot", dot, Path.normalize(dot))
+    ro singleton []str = [lower]
+    failures += check_reuse("join singleton", lower, singleton.join(","))
+    ro with_empty []str = ["", lower, ""]
+    failures += check_reuse("join empty parts", lower, with_empty.join(""))
+    ro empty_pair []str = ["", ""]
+    failures += check_reuse("join separator only", lower, empty_pair.join(lower))
+
+    assert("éaZ".to_ascii_lower() == "éaz")
+    assert("ÉzA".to_ascii_upper() == "ÉZA")
+    // nova:allow W_STR_CONCAT_METHOD -- exercise the concat method directly
+    assert("é".concat("文") == "é文")
+    assert("é".repeat(2) == "éé")
+    assert("前ééé".replace("éé", "文") == "前文é")
+    assert("ééé".replacen("é", "文", 2) == "文文é")
+    assert("éé".replace("é", "") == "")
+    assert("café Straße İ".fold_case() == "café strasse i\u{0307}")
+    assert("CAFÉ straße ﬁ".to_upper() == "CAFÉ STRASSE FI")
+    assert("é ΟΣ\u{0301} ΟΣ\u{0301}Α Σ İ".to_lower() == "é ος\u{0301} οσ\u{0301}α σ i\u{0307}")
+    assert("A\u{0301}Σ".to_lower() == "a\u{0301}ς")
+    assert("Café dON'T ﬁLE ΟΔΟΣ".to_title() == "Café Don't File Οδος")
+    assert("AΣ\u{0301} AΣ\u{0301}A".to_title() == "Aς\u{0301} Aσ\u{0301}a")
+    assert(nfd.to_nfc() == nfc)
+    assert(nfc.to_nfd() == nfd)
+    assert("e\u{0315}\u{0300}".to_nfd() == "e\u{0300}\u{0315}")
+    assert("e\u{030b}\u{0301}".to_nfc() == "e\u{030b}\u{0301}")
+    assert("Ａ ﬃ".to_nfkc() == "A ffi")
+    assert("Ａ ﬃ".to_nfkd() == "A ffi")
+    assert(Url.encode_query("a b%") == "a+b%25")
+    match Url.decode_query("a+%C3%A9") {
+        Ok(decoded) => assert(decoded == "a é")
+        Err(_) => assert(false)
+    }
+    assert(Path.normalize("//tmp/cache/../café/") == path)
+    assert(Path.join("/tmp", "/café") == path)
+    assert(with_empty.join(",") == ",café foo,")
+    assert(Markdown.to_html("# café & tea").contains("<h1>café &amp; tea</h1>"))
+    assert(Markdown.to_html("Unmatched *").contains("<p>Unmatched *</p>"))
+
+    assert(failures == 0)
+    println("str transform reuse ok")
+}

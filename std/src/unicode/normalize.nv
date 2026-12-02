@@ -161,27 +161,63 @@ fn compose(cps []u32) -> []u32 {
     }
 }
 
+// Valid UTF-8 uniquely encodes each scalar sequence. Compare the normalized
+// scalars with the input before creating a byte buffer.
+fn normalized_str(s str, cps []u32) -> str {
+    mut i = 0
+    for c in s.chars() {
+        if i == cps.len() || c as u32 != cps[i] { return cps_to_str(cps) }
+        i += 1
+    }
+    if i == cps.len() { s } else { cps_to_str(cps) }
+}
+
+fn normalize(s str, compat bool, composed bool) -> str {
+    // All four forms leave an ASCII-only string unchanged.
+    for b in s.bytes() {
+        if b >= 128 { return normalize_non_ascii(s, compat, composed) }
+    }
+    s
+}
+
+// A fully decomposed string has no decomposable scalars, and its nonstarters
+// are already in nondecreasing canonical combining class within each run.
+fn is_decomposed(s str, compat bool) -> bool {
+    mut previous_ccc = 0
+    for c in s.chars() {
+        ro cp = c as u32
+        if is_hangul_syllable(cp) || decomp_lookup(cp, compat) != None { return false }
+        ro cc = ccc_of(cp)
+        if cc != 0 && cc < previous_ccc { return false }
+        previous_ccc = cc
+    }
+    true
+}
+
+fn normalize_non_ascii(s str, compat bool, composed bool) -> str {
+    if !composed && is_decomposed(s, compat) { return s }
+
+    ro ordered = canonical_order(decompose(str_to_cps(s), compat))
+    if composed {
+        normalized_str(s, compose(ordered))
+    } else {
+        cps_to_str(ordered)
+    }
+}
+
 // ---- public API (D253: free-function form `normalize_nfc(s) -> str`) ----
 
 /// Canonical decomposition + canonical ordering (NFD).
-export fn normalize_nfd(s str) -> str {
-    cps_to_str(canonical_order(decompose(str_to_cps(s), false)))
-}
+export fn normalize_nfd(s str) -> str => normalize(s, false, false)
 
 /// Compatibility decomposition + canonical ordering (NFKD).
-export fn normalize_nfkd(s str) -> str {
-    cps_to_str(canonical_order(decompose(str_to_cps(s), true)))
-}
+export fn normalize_nfkd(s str) -> str => normalize(s, true, false)
 
 /// Canonical decomposition, ordering, then canonical composition (NFC).
-export fn normalize_nfc(s str) -> str {
-    cps_to_str(compose(canonical_order(decompose(str_to_cps(s), false))))
-}
+export fn normalize_nfc(s str) -> str => normalize(s, false, true)
 
 /// Compatibility decomposition, ordering, then canonical composition (NFKC).
-export fn normalize_nfkc(s str) -> str {
-    cps_to_str(compose(canonical_order(decompose(str_to_cps(s), true))))
-}
+export fn normalize_nfkc(s str) -> str => normalize(s, true, true)
 
 // ---- str extension methods (Plan 91.18 Ф.5) ----
 
