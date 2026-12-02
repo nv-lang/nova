@@ -20,7 +20,7 @@
 module novac.emit_c
 
 import ../sem.{Ctx, CheckOut, branch_children, leaf_text, leaf_kind, escaped_byte_len}
-import ../sem.{quoted_fragment_c_text, is_expr_kind, prim_row_of}
+import ../sem.{quoted_fragment_c_text, is_expr_kind, prim_row_of, backtick_parts, backtick_part_c}
 import ../builtins.{BuiltinType, FMT_BARE_C}
 import ../sem.{c_callable, decl_of_ty, field_range_of, raw_frow, is_value_record}
 import ../sem.{c_method_symbol}
@@ -28,7 +28,7 @@ import ../sem.{c_ident}
 import ../sem.{c_shell_display}
 import ../builtins.{DISPLAY_METHOD}
 import ../types.{TyId}
-import ../tree.{Node, NodeKind, raw_node}
+import ../tree.{Node, NodeKind, raw_node, tree_reserialize}
 import ../lex.{TokenKind}
 import ../diag.{ice_at}
 
@@ -37,31 +37,46 @@ import ../diag.{ice_at}
 /// the slices below strip exactly those.
 fn Emitter mut @emit_interp_build(e Node) -> str {
     ro kids = branch_children(e)
+    ro raw = leaf_text(kids[0]).bytes()[0] == 0x60
+    mut fragments = []str.new()
+    for c in kids {
+        if c.kind_of() == NodeKind.LeafNode && leaf_kind(c) == TokenKind.StrFrag {
+            fragments.push(leaf_text(c))
+        }
+    }
+    ro parts = if raw {
+        ro spelling = tree_reserialize(e)
+        ro lead = fragment_leading_len(kids[0])
+        backtick_parts(fragments, spelling[lead..])
+    } else {
+        fragments
+    }
+    mut texts = []str.new()
+    mut lengths = []int.new()
     mut cap = 16
-    for fi in 0..kids.len() {
-        ro c = kids[fi]
-        if c.kind_of() != NodeKind.LeafNode { continue }
-        if leaf_kind(c) != TokenKind.StrFrag { continue }
-        cap += escaped_byte_len(frag_body(leaf_text(c), fi == 0, fi == kids.len() - 1))
+    for i in 0..parts.len() {
+        ro (text, len) = if raw {
+            backtick_part_c(parts[i])
+        } else {
+            ro body = frag_body(parts[i], i == 0, i == parts.len() - 1)
+            ("\"${quoted_fragment_c_text(body)}\"", escaped_byte_len(body))
+        }
+        texts.push(text)
+        lengths.push(len)
+        cap += len
     }
     ro sb = "_novac_isb_t${@fresh_uniq()}"
     @body.append("    Nova_StringBuilder* ${sb} = Nova_StringBuilder_static_new(${cap});\n")
-    for fi in 0..kids.len() {
-        ro c = kids[fi]
+    mut part_index = 0
+    for c in kids {
         ro ck = c.kind_of()
         if ck == NodeKind.LeafNode {
-            if leaf_kind(c) != TokenKind.StrFrag {
-                // The `\${` and `}` markers: punctuation of the form.
-                continue
+            if leaf_kind(c) != TokenKind.StrFrag { continue }
+            ro len = lengths[part_index]
+            if len > 0 || (!raw && frag_body(parts[part_index], part_index == 0, part_index == parts.len() - 1) != "") {
+                @body.append("    Nova_StringBuilder_method_append(${sb}, (nova_str){.ptr=(const uint8_t*)${texts[part_index]}, .len=${len}});\n")
             }
-            ro piece = frag_body(leaf_text(c), fi == 0, fi == kids.len() - 1)
-            if piece != "" {
-                @body.append("    Nova_StringBuilder_method_append(${sb}, (nova_str){.ptr=(const uint8_t*)\"")
-                @body.append(quoted_fragment_c_text(piece))
-                @body.append("\", .len=${escaped_byte_len(piece)}});\n")
-            } else {
-                // An empty fragment appends nothing.
-            }
+            part_index += 1
         } else if is_expr_kind(ck) {
             // THE SLOT'S OWN CONSTRUCTIONS FIRST: the hoist walk stops at this
             // literal (H2), so what a slot builds -- `[]T.new()`, `[a, b]`, a
@@ -261,6 +276,14 @@ fn display_call_of(ctx Ctx, row BuiltinType) -> DisplayCall {
         PfNever => ice_at(
             "novac/src/emit_c/emit_interp.nv:261",
             "emit_c: a never interpolation slot reached the display door -- the slot door prints it as a statement")
+    }
+}
+
+/// Source offsets within the reserialized template exclude its leading trivia.
+fn fragment_leading_len(n Node) -> int {
+    match n {
+        Leaf(t) => t.leading.byte_len()
+        Branch { .. } => 0
     }
 }
 

@@ -56,6 +56,10 @@ test "tree reserialization: hello program survives byte for byte" {
 
 test "tree reserialization: arithmetic and calls survive" {
     assert(roundtrip("fn main() { f(1 + 2 * 3, \"x\") }"))
+    // Tagged fragments retain source order around nested and malformed slots.
+    assert(roundtrip("fn main() { tag`head \${f(`inner \${x}`)} \${R { n: 1 }} tail` }"))
+    assert(roundtrip("fn main() { tag`bad \${} tail` }"))
+    assert(roundtrip("fn main() { tag`bad \${value"))
 }
 
 test "tree reserialization: broken input survives -- recovery loses nothing" {

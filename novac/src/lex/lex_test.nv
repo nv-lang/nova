@@ -94,7 +94,7 @@ test "unknown byte becomes ErrorTok, not a panic, and keeps its text" {
 
 test "backtick lexes as one text literal, lossless (task 137, D467)" {
     // A backtick run is a StrLit carrying its delimiters verbatim: the lexer
-    // never interprets D467 escapes or live slots, it only finds the end.
+    // leaves D467 escapes and the delimiters in the token text.
     ro src = "a `hi` b"
     ro toks = lex(src)
     assert(toks[1].kind == TokenKind.StrLit)

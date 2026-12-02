@@ -93,17 +93,11 @@ fn main() {\n\
     assert(d3c.len() >= 1)
     assert(messages(d3c).contains("uint_display_spec"), messages(d3c))
 
-    // A nested interpolation (a live slot inside a slot's string) refuses
-    // by name -- the lexer splits one level, and the I1 judge that used to
-    // ICE on the cut token is the backstop.
-    ro (d4, _) = compile_to_c("fn main() {\n\
+    // A slot's string can itself contain a live slot.
+    ro (d4, c4) = compile_to_c("fn main() {\n\
  ro s = \"a\"\n\
- println(\"bad \${\"x \${s} y\"} tail\")\n\
+ println(\"outer \${\"inner \${s}\"} tail\")\n\
 }", std)
-    assert(d4.len() >= 1)
-    mut hit4 = false
-    for g in d4 {
-        if g.message.contains("nested inside another slot") { hit4 = true }
-    }
-    assert(hit4)
+    assert(d4.len() == 0, messages(d4))
+    assert(c4.contains("Nova_StringBuilder_method_append"))
 }

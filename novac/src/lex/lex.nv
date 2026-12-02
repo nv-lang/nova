@@ -537,16 +537,40 @@ fn punct_kind(b u8) -> TokenKind => match b {
     _ => TokenKind.ErrorTok
 }
 
+type InterpFrame {
+    delimiter u8
+    brace_depth int
+}
+
+/// Scan the text of either literal up to a delimiter, a slot, or a line/EOF error.
+fn string_fragment_end(b []u8, n int, start int, delimiter u8) -> int {
+    mut i = start
+    while i < n {
+        ro c = b[i]
+        if c == delimiter || (delimiter == 0x22 && c == B_LF) { break }
+        if c == INTERP_DOLLAR_B && i + 1 < n && b[i + 1] == INTERP_LBRACE_B { break }
+        if c == B_BACKSLASH && i + 1 < n {
+            if delimiter == 0x22 {
+                i += escape_len(b, i, n)
+                continue
+            }
+            ro next = b[i + 1]
+            if next == delimiter || next == B_BACKSLASH || next == INTERP_DOLLAR_B {
+                i += 2
+                continue
+            }
+        }
+        i += 1
+    }
+    i
+}
+
 /// Tokenize the whole input. Always succeeds; always covers every byte.
 export fn lex(src str) -> []Token {
     ro b = src.bytes()
     ro n = src.byte_len()
     mut toks = []Token.new()
-    // The INTERPOLATION MODE (wave I2): between a slot's `${` and its `}`
-    // the main loop lexes ordinary tokens; the flag is what routes the
-    // closing brace back into string gathering. One level only -- a nested
-    // string inside a slot lexes whole (its own `${` does not re-enter).
-    mut interp_mode = false
+    mut frames = []InterpFrame.new()
     mut i = 0
     while i < n {
         // Leading trivia: spaces, newlines, // comments (up to newline).
@@ -562,41 +586,34 @@ export fn lex(src str) -> []Token {
             }
         }
         ro leading = src[trivia_start..i]
-        if interp_mode && i < n && b[i] == INTERP_RBRACE_B {
-            // The slot ends: `}` is the InterpClose, and the STRING resumes
-            // right after it -- gather the next fragment up to the next slot
-            // or the closing quote. The fragments' leading is the empty
-            // anchored slice; the pieces alone rebuild the source.
-            toks.push(Token { kind: TokenKind.InterpClose, leading, text: src[i..i + 1] })
-            i += 1
-            mut sfs = i
-            mut open_again = false
-            while i < n {
-                if b[i] == B_LF { break }
-                if b[i] == ('"' as u8) {
-                    i += 1
-                    interp_mode = false
-                    break
-                }
-                if b[i] == B_BACKSLASH && i + 1 < n {
-                    i += escape_len(b, i, n)
-                } else if b[i] == INTERP_DOLLAR_B && i + 1 < n && b[i + 1] == INTERP_LBRACE_B {
-                    open_again = true
-                    break
+        ro frame_index = frames.len() - 1
+        if frame_index >= 0 && i < n {
+            ro frame = frames[frame_index]
+            ro brace = b[i]
+            if brace == INTERP_LBRACE_B || brace == INTERP_RBRACE_B {
+                if brace == INTERP_LBRACE_B || frame.brace_depth > 0 {
+                    ro delta = if brace == INTERP_LBRACE_B { 1 } else { -1 }
+                    ro nested = InterpFrame { delimiter: frame.delimiter, brace_depth: frame.brace_depth + delta }
+                    frames[frame_index] = nested
                 } else {
+                    toks.push(Token { kind: TokenKind.InterpClose, leading, text: src[i..i + 1] })
                     i += 1
+                    ro start = i
+                    i = string_fragment_end(b, n, start, frame.delimiter)
+                    ro at_slot = i < n && b[i] == INTERP_DOLLAR_B
+                    ro closed = i < n && b[i] == frame.delimiter
+                    if closed { i += 1 }
+                    ro kind = if at_slot || closed { TokenKind.StrFrag } else { TokenKind.ErrorTok }
+                    toks.push(Token { kind, leading: src[start..start], text: src[start..i] })
+                    if at_slot {
+                        toks.push(Token { kind: TokenKind.InterpOpen, leading: src[i..i], text: src[i..i + 2] })
+                        i += 2
+                    } else {
+                        ro _ = frames.pop()
+                    }
+                    continue
                 }
             }
-            toks.push(Token { kind: TokenKind.StrFrag, leading: src[sfs..sfs], text: src[sfs..i] })
-            if open_again {
-                toks.push(Token { kind: TokenKind.InterpOpen, leading: src[i..i], text: src[i..i + 2] })
-                i += 2
-            } else {
-                // The quote (or an honest line end) closed the gathering;
-                // an unterminated tail is the parser's Err to name.
-                interp_mode = false
-            }
-            continue
         }
         if i >= n {
             // The Eof text is the EMPTY SLICE ANCHORED AT THE END, not the ""
@@ -665,111 +682,18 @@ export fn lex(src str) -> []Token {
             } else {
                 // Clean end: `kind` is already decided above.
             }
-        } else if c == ('`' as u8) {
-            // D467: backticks keep their source bytes, including newlines.
-            // Only backtick, backslash and dollar are escaped. The checker
-            // owns the live-slot boundary; [INV-PROPERTY] a token must never
-            // rewrite text — a token that rewrote its source bytes would not
-            // be a typed failure this door could report.
-            i += 1
-            mut closed = false
-            while i < n && !closed {
-                if b[i] == ('`' as u8) {
-                    i += 1
-                    closed = true
-                } else if b[i] == B_BACKSLASH && i + 1 < n &&
-                    (b[i + 1] == ('`' as u8) || b[i + 1] == B_BACKSLASH || b[i + 1] == ('$' as u8)) {
-                    i += 2
-                } else {
-                    i += 1
-                }
-            }
-            kind = if closed { TokenKind.StrLit } else { TokenKind.ErrorTok }
-        } else if c == ('"' as u8) {
-            // String literal: raw bytes between quotes, escapes kept verbatim
-            // (lossless; meaning is parse/check business, not lex).
-            //
-            // Owner's catch 2026-08-14: Nova strings are CONTEXT-DEPENDENT --
-            // "${expr}" nests real tokens (including strings) inside. A flat
-            // scan-to-quote would tokenize that PLAUSIBLY BUT WRONG, which is
-            // class K7 (silent half-capability). E1 therefore refuses
-            // honestly: a string containing `${` lexes as ErrorTok (still
-            // lossless), so parse wraps it in Err and the subset boundary is
-            // visible. The mode-stack lexer (Roslyn interpolated-string
-            // model: compound token, inner tokens recursive) is the E2 step.
-            i += 1
-            mut has_interp = false
-            mut closed = false
-            while i < n && !closed {
-                // A newline ENDS the search (274.3/F19). Without this the
-                // scan ran to the next quote ANYWHERE in the file, so one
-                // missing quote joined two lines into a literal and the
-                // diagnostic pointed dozens of bytes away from the mistake --
-                // the reader was sent to correct code. Every serious lexer
-                // stops a non-raw literal at the line end (rustc
-                // unterminated_double_quote_string, Roslyn ERR_NewlineInConst)
-                // for exactly this reason: the honest report is "unclosed
-                // HERE", not "unexpected something over there".
-                if b[i] == B_LF { break }
-                if b[i] == ('"' as u8) {
-                    closed = true
-                    i += 1
-                } else if b[i] == B_BACKSLASH && i + 1 < n {
-                    // An escape consumes BOTH bytes and, deliberately, does
-                    // not look inside: `\${` is the escaped, literal form and
-                    // must NOT flag interpolation (E1 review p.4 -- the old
-                    // loop inspected the already-escaped byte).
-                    //
-                    // `\` + `\r\n` is ONE continuation on a CRLF file (`escape_len`).
-                    i += escape_len(b, i, n)
-                } else {
-                    // Interpolation is detected, not consumed: the refusal is
-                    // decided after the literal closes.
-                    has_interp = has_interp || (b[i] == ('$' as u8) && i + 1 < n && b[i + 1] == ('{' as u8))
-                    i += 1
-                }
-            }
-            // A LIVE interpolation splits the literal into fragment tokens
-            // (wave I2) -- unless we are already inside a slot, where a
-            // nested string lexes whole and the checker refuses its slots
-            // (`check/literal_rules.nv:490`, `@judge_interp_lit`).
-            if closed && has_interp && !interp_mode {
-                mut sfs = start
-                mut j = start + 1
-                while j < i {
-                    if b[j] == B_BACKSLASH && j + 1 < i {
-                        j += escape_len(b, j, i)
-                    } else if b[j] == INTERP_DOLLAR_B && j + 1 < i && b[j + 1] == INTERP_LBRACE_B {
-                        toks.push(Token { kind: TokenKind.StrFrag,
-                            leading: if sfs == start { leading } else { src[sfs..sfs] },
-                            text: src[sfs..j] })
-                        toks.push(Token { kind: TokenKind.InterpOpen, leading: src[j..j], text: src[j..j + 2] })
-                        interp_mode = true
-                        j += 2
-                        break
-                    } else {
-                        j += 1
-                    }
-                }
-                i = j
+        } else if c == 0x60 || c == 0x22 {
+            i = string_fragment_end(b, n, start + 1, c)
+            if i < n && b[i] == INTERP_DOLLAR_B {
+                toks.push(Token { kind: TokenKind.StrFrag, leading, text: src[start..i] })
+                toks.push(Token { kind: TokenKind.InterpOpen, leading: src[i..i], text: src[i..i + 2] })
+                frames.push(InterpFrame { delimiter: c, brace_depth: 0 })
+                i += 2
                 continue
             }
-            kind = TokenKind.StrLit
-            // A string that never CLOSED is not a plausible StrLit -- the
-            // bytes stay ours either way, but calling an unterminated run a
-            // literal would hand the parser a lie.
-            //
-            // INTERPOLATION, on the other hand, stopped being a lexer error
-            // on 2026-08-18 (S9.4: the grammar is the language's, the subset
-            // is the checker's). `"n=${n}"` is one literal of the language;
-            // making it an ErrorTok meant the refusal came out as "construct
-            // not in the MVP grammar" over the whole string, naming nothing.
-            // The literal now reaches the tree whole and check names the form
-            // by looking for the marker in its text.
-            if !closed {
-                kind = TokenKind.ErrorTok
-            } else {
-                // A closed literal: StrLit stands, interpolated or not.
+            if i < n && b[i] == c {
+                i += 1
+                kind = TokenKind.StrLit
             }
         } else if c == ('\'' as u8) {
             // Char literal: ONE codepoint or ONE escape between single

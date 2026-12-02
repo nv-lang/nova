@@ -82,11 +82,6 @@ const DUP_DECL_MSG = "this top-level name is declared twice in one file -- one n
 /// A primitive is a CLOSED type (D35: "no `type str {...}` over the built-in
 /// `str` -- only methods"). This is the NORM's refusal, not a subset stage:
 /// it never lifts.
-/// The nested-interpolation judge's answer (I2): the lexer splits one
-/// level; a literal with a live slot inside another slot stays whole, and
-/// the chain has no arm for it yet.
-const NESTED_INTERP_MSG = "outside the subset: an interpolation nested inside another slot is not compiled yet (E2-b3)"
-
 /// The bare-self judge's answer: `@` is a value only where a method body
 /// bound its receiver.
 const BARE_SELF_MSG = "`@` is the method receiver -- outside a method body there is nothing it could name"

@@ -14,14 +14,14 @@
 module novac.emit_c
 
 import ../lex.{TokenKind}
-import ../tree.{Node, NodeKind, BinOp, UnOp, bin_op_of, un_op_of, raw_node, no_node}
+import ../tree.{tagged_parts, tree_reserialize, Node, NodeKind, BinOp, UnOp, bin_op_of, un_op_of, raw_node, no_node}
 import ../diag.{ice_at}
 import ../mono.{Reach}
 import ../sem.{is_unit_ty, returns_receiver}
 import ../sem.{ParamDef, FnRow, raw_row, decl_fn_row, decl_name_at, param_name_at, c_callable, Ctx}
 import ../sem.{carrier_of, CNames}
 import ../sem.{CheckOut, branch_children, leaf_text, leaf_kind, is_expr_kind, expr_leaf_name, call_callee_text, c_type}
-import ../sem.{interp_slices, ctor_field_name}
+import ../sem.{interp_slices, ctor_field_name, backtick_parts, backtick_part_c}
 import ../sem.{c_ident}
 import ../sem.{c_struct, c_tag, c_tag_enum, c_maker, is_value_sum, VariantRow, raw_vrow, no_vrow}
 import ../sem.{field_range_of, variant_range_of, raw_frow, no_frow, file_decls, is_value_record, literal_elems}
@@ -123,6 +123,25 @@ fn Emitter mut @emit_array_lit(init Node, vtype TyId) -> str {
     tmp
 }
 
+fn Emitter mut @emit_template_parts(call Node, parts_node Node, tag Node) -> str {
+    ro kids = branch_children(parts_node)
+    ro vtype = @out.type_of(parts_node.id_of())
+    ro tmp = "_novac_tmp_t${@fresh_uniq()}"
+    mut fragments = []str.new()
+    for c in kids { fragments.push(leaf_text(c)) }
+    ro spelling = tree_reserialize(call)
+    ro start = tree_reserialize(tag).byte_len() + fragment_leading_len(kids[0])
+    ro parts = backtick_parts(fragments, spelling[start..])
+    ro ctor = vec_op_c(@ctx, vtype, EMPTY_CTOR, @out.vec_op_row(EMPTY_CTOR))
+    ro push = vec_op_c(@ctx, vtype, LITERAL_PUSH, @out.vec_op_row(LITERAL_PUSH))
+    @body.append("    ${c_type(@ctx, vtype)} ${tmp} = ${ctor}(${parts.len()});\n")
+    for p in parts {
+        ro (text, len) = backtick_part_c(p)
+        @body.append("    (void)${push}(${tmp}, (nova_str){.ptr=(const uint8_t*)${text}, .len=${len}});\n")
+    }
+    tmp
+}
+
 /// Hoist every array literal inside this expression tree into its temporary
 /// (post-order, so an element's literal lands before its parent's), and
 /// remember the name by node id -- the expression printer reads it back. The
@@ -178,8 +197,15 @@ fn Emitter mut @hoist_array_lits(e Node) -> () {
             if kind == NodeKind.Lit {
                 // A literal hoists nothing: the pool owns a plain string,
                 // and the interpolated form is its own InterpStr node since
-                // I2 (a nested-in-slot literal is refused by the checker).
+                // I2.
                 return
+            }
+            if kind == NodeKind.Call {
+                if Some(parts) = tagged_parts(children) {
+                    @lit_tmp[raw_node(parts.id_of())] = @emit_template_parts(e, parts, children[0])
+                    @hoist_array_lits(children[2])
+                    return
+                }
             }
             if kind == NodeKind.Call && @out.contract_of(e.id_of()).is_some() {
                 // `assert(cond, msg)` (D81): a computed message is copied out

@@ -15,7 +15,7 @@
 module novac.check
 
 import ../lex.{Token, TokenKind}
-import ../tree.{Node, NodeKind, bin_op_of, un_op_of, raw_node}
+import ../tree.{Node, NodeKind, template_parts, bin_op_of, un_op_of, raw_node}
 import ../diag.{ice_at}
 import ../builtins.{ENTRY_FN, TypeKind, is_bool_literal, RECV_BINDING, LITERAL_CTOR, LITERAL_PUSH, SLICE_HEAD}
 import ../builtins.{VEC_INDEX_METHOD, VEC_INDEX_SET_OP, VEC_LEN_METHOD, EMPTY_CTOR, vec_op_method, vec_op_is_overload}
@@ -67,6 +67,9 @@ fn Checker mut @type_array_lit(init Node) -> TyId {
     // SILENT-OK: a leafless literal is the tag parser's implicit empty args;
     // its type is recorded by the call site's parameter expectation, never here.
     if kids.len() == 0 { return @chan.type_if_known(init.id_of()) }
+    if template_parts(kids) {
+        return @array_storage_type(kids, @ctx.prims.str_id)
+    }
     ro elems = literal_elems(kids)
     if Some(ctor) = literal_ctor_name(kids) {
         if ctor == EMPTY_CTOR {
@@ -211,28 +214,29 @@ fn Checker mut @type_array_lit(init Node) -> TyId {
         elem_expect = if is_ty(elem_t) { elem_t } else { elem_expect }
         i += 1
     }
-    ro lit_t = slice_term_of(elem_t, @ctx.types, @ctx.defs, @ctx.tys)
-    if !is_ty(lit_t) {
-        @report_first_leaf_of(kids, no_slice_head_msg())
-        return no_ty()
-    } else {
-        // The term exists; whether the SHELL can build it is the last question.
-    }
-    // THE SHELL DECIDES, by name (sub-plan L). Both the constructor and the
-    // push must be carried: a literal is built with exactly those two, and
-    // asking for one would let the other fail in clang.
-    if !@vec_op_carried(lit_t, EMPTY_CTOR) || !@vec_op_carried(lit_t, LITERAL_PUSH) {
-        @report_first_leaf_of(kids, no_shell_vec_msg(ty_source_name(@ctx, elem_t)))
-        return no_ty()
-    } else {
-        // Carried: the emitter prints exactly these two names.
-    }
+    ro lit_t = @array_storage_type(kids, elem_t)
     // A spread's source is READ through `len` and `index`: both must be carried.
-    if spread_seen && (!@vec_op_carried(lit_t, VEC_LEN_METHOD) || !@vec_op_carried(lit_t, VEC_INDEX_METHOD)) {
+    if spread_seen && is_ty(lit_t) &&
+        (!@vec_op_carried(lit_t, VEC_LEN_METHOD) || !@vec_op_carried(lit_t, VEC_INDEX_METHOD)) {
         @report_first_leaf_of(kids, no_shell_vec_msg(ty_source_name(@ctx, elem_t)))
         return no_ty()
     } else {
         // Carried, or no spread in the literal.
+    }
+    lit_t
+}
+
+/// A literal's storage uses the same constructor and push surface for
+/// bracket syntax and for a tag's text fragments.
+fn Checker mut @array_storage_type(kids []Node, elem_t TyId) -> TyId {
+    ro lit_t = slice_term_of(elem_t, @ctx.types, @ctx.defs, @ctx.tys)
+    if !is_ty(lit_t) {
+        @report_first_leaf_of(kids, no_slice_head_msg())
+        return no_ty()
+    }
+    if !@vec_op_carried(lit_t, EMPTY_CTOR) || !@vec_op_carried(lit_t, LITERAL_PUSH) {
+        @report_first_leaf_of(kids, no_shell_vec_msg(ty_source_name(@ctx, elem_t)))
+        return no_ty()
     }
     lit_t
 }

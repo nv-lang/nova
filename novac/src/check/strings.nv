@@ -2,31 +2,49 @@
 // novac/src/check/strings.nv — what a STRING LITERAL may contain, and how each
 // refusal is named (plan 274, decision 12 cut).
 //
-// Donor: none for the rules -- the escape set is Nova's own (D249 for the byte
-// lens, and the language's `\${` for an escaped interpolation). The SHAPE is
-// clang's: a literal is judged by its BYTES, not by re-lexing it, because the
-// lexer already answered what a token is; the doors are `@report_if_bad_escape`
-// and `@report_if_interpolated` below.
-// Role: layer 7 (check), the subset rules of one subject -- a string literal.
-//       Everything else in `rules.nv` judges the shape of a TREE; these two rules
-//       judge the bytes inside one leaf, and they carry their own alphabet.
-// Used by: check.nv (the subset walk, on every string literal it meets).
-// Guarded by: check-novac-file-size.py (this file exists because rules.nv crossed
-//             a thousand lines), the pipeline module tests (one seeded mistake,
-//             exactly one diagnostic).
-//
-// A co-equal file of module `novac.check` (folder = one module). The cut is by
-// MEANING: this is the only part of the subset walk that reads DATA (bytes)
-// rather than node shapes, and the byte constants belong with the rules that
-// spell them.
+// Role: check string escape spellings and diagnose malformed backtick slots.
+// Used by: the structural walk and interpolation typing.
+// Guarded by: the pipeline tests and the D467 conformance fixtures.
 
 module novac.check
 
-import ../tree.{Node, NodeKind}
+import ../tree.{Node, NodeKind, tagged_parts}
 import ../lex.{TokenKind}
-import ../sem.{leaf_kind, leaf_text, interp_slices, unicode_escape_end, is_backtick_literal}
+import ../sem.{branch_children, leaf_kind, leaf_text, unicode_escape_end, is_backtick_literal}
 
-const BACKTICK_SLOTS_MSG = "outside the subset: live interpolation slots in backtick literals are not compiled yet (D467, 274.14 F1); text-only backticks are compiled"
+fn Checker mut @reject_tagged_syntax(kids []Node) -> bool {
+    if Some(parts) = tagged_parts(kids) {
+        return @reject_backtick_syntax(branch_children(parts), branch_children(kids[2]))
+    }
+    false
+}
+
+/// Report malformed slots before visiting their recovery nodes. The opening
+/// marker names the slot even when its missing brace is at the end of a file.
+fn Checker mut @reject_backtick_syntax(parts []Node, slots []Node) -> bool {
+    for i in 0..slots.len() {
+        ro open = slots[i]
+        if open.kind_of() != NodeKind.LeafNode || leaf_kind(open) != TokenKind.InterpOpen { continue }
+        ro expr = slots[i + 1]
+        if slots[i + 2].kind_of() == NodeKind.Err {
+            @reject_first_leaf_of([]Node.of(open), "expected '}' to close backtick interpolation")
+            return true
+        }
+        if expr.kind_of() == NodeKind.Err {
+            ro first = branch_children(expr)[0]
+            if first.kind_of() == NodeKind.LeafNode && leaf_kind(first) == TokenKind.Ident && leaf_text(first) == "" {
+                @reject_first_leaf_of([]Node.of(open), "empty backtick interpolation requires an expression")
+                return true
+            }
+        }
+    }
+    ro tail = parts[parts.len() - 1]
+    if tail.kind_of() == NodeKind.Err {
+        @reject_first_leaf_of(parts, "unterminated backtick string")
+        return true
+    }
+    false
+}
 
 /// The escapes the subset knows. Everything else is REFUSED rather than
 /// copied into the C.
@@ -47,7 +65,7 @@ fn Checker mut @report_if_bad_escape(kids []Node) -> () {
         if leaf_kind(c) != TokenKind.StrLit && leaf_kind(c) != TokenKind.StrFrag { continue }
         // D467's raw form has a different, closed escape set. Unknown pairs
         // are literal text there, not invalid double-quoted string escapes.
-        if is_backtick_literal(leaf_text(c)) { continue }
+        if leaf_kind(c) == TokenKind.StrLit && is_backtick_literal(leaf_text(c)) { continue }
         // D249: a `str` has three diverging lengths, so bytes are asked for
         // through the byte lens -- the same door the lexer uses on the source.
         ro b = leaf_text(c).bytes()
@@ -144,33 +162,6 @@ const ESCAPE_MSG = "outside the subset: this string escape is not compiled yet (
 
 /// The language rule of `\u{H…}`, one text for its four ways to be wrong.
 const UNICODE_ESCAPE_MSG = "a `\\u{...}` escape names a Unicode scalar value: one or more hex digits in braces, at most 10FFFF and not a surrogate D800..DFFF (D467)"
-
-/// Does this literal carry an interpolation? `${` is the marker, and it is
-/// looked for in the literal's own text because the lexer -- rightly -- keeps a
-/// string whole: a form the parser must not lose is not a form it must split.
-fn Checker mut @report_if_interpolated(kids []Node) -> () {
-    for c in kids {
-        if c.kind_of() != NodeKind.LeafNode { continue }
-        if leaf_kind(c) != TokenKind.StrLit { continue }
-        // Bytes, not a substring search: `\${x}` is the ESCAPED form -- it
-        // prints `${x}` and substitutes nothing -- and it CONTAINS `${`. The
-        // first version searched for the marker and refused that legal
-        // literal; the pipeline's own test caught it. A scan that walks the
-        // bytes knows whether the dollar is escaped, because it saw what
-        // came before it.
-        ro pieces = interp_slices(leaf_text(c))
-        if pieces.len() < 2 { continue }
-        if is_backtick_literal(leaf_text(c)) {
-            @report_first_leaf_of(kids, BACKTICK_SLOTS_MSG)
-            return
-        }
-        // Since I2 the lexer splits every top-level interpolation, so a
-        // WHOLE literal with a live slot is a string nested inside another
-        // slot -- one refusal, one name (typing's judge is the backstop).
-        @report_first_leaf_of(kids, NESTED_INTERP_MSG)
-        return
-    }
-}
 
 /// The brace that opens an interpolation, as a byte.
 const LBRACE u8 = 0x7B     // {

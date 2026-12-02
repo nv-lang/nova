@@ -45,7 +45,7 @@ import ../sem.{representation_of, raw_row, FnRow, ArgSpec, ArgClass, ParamMode, 
 import ../sem.{arg_expr_of, arg_name_of, bind_slots, identity_slots, arg_count, no_row, file_decls, generic_head_cnt}
 import ../sem.{literal_elems, literal_head_name, literal_ctor_name, slice_term_of, c_instance_ctor}
 import ../sem.{ty_source_name, digit_index}
-import ../sem.{interp_slices, const_init_interpolates}
+import ../sem.{const_init_interpolates}
 import ../types.{TyId, no_ty, is_ty}
 import ../sem.{coalesce_payload, option_payload, is_coalesce_return}
 import ../sem.{shape_of}
@@ -239,7 +239,7 @@ fn Checker mut @type_expr(e Node) -> () {
         // saw them. Checked first, same order as the Lit arm (escape before
         // interpolation-shape refusals).
         ro before_esc = @out.len()
-        @report_if_bad_escape(ikids)
+        if leaf_text(ikids[0]).bytes()[0] == 0x22 { @report_if_bad_escape(ikids) }
         if @out.len() > before_esc { return }
         for i in 0..ikids.len() {
             ro c = ikids[i]
@@ -460,10 +460,6 @@ fn Checker mut @type_expr(e Node) -> () {
         }
         @record(e, payload)
     } else if k == NodeKind.Lit {
-        // An interpolated literal reaching the tree WHOLE is a nested one
-        // (a string inside a slot): the lexer splits only the outer level,
-        // and the I1 judge's form rule refuses these.
-        @judge_interp_lit(e)
         @judge_char_lit(e)
     } else if k == NodeKind.Name {
         // FIRST FLOOR. An unbound name is a USER mistake, and check is where a

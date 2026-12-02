@@ -462,6 +462,52 @@ export fn tree_reserialize(n Node) -> str {
     out
 }
 
+/// Live tagged templates represent their text array with fragment leaves.
+export fn template_parts(kids []Node) -> bool {
+    if kids.len() == 0 { return false }
+    match kids[0] {
+        Leaf(t) => t.kind == TokenKind.StrFrag && t.text.byte_len() > 0 && t.text.bytes()[0] == 0x60
+        Branch { .. } => false
+    }
+}
+
+/// A live tagged call's first argument is its source fragment array.
+export fn tagged_parts(children []Node) -> Option[Node] {
+    if children.len() != 3 || children[1].kind_of() != NodeKind.ArrayLit ||
+        children[2].kind_of() != NodeKind.ArrayLit { return None }
+    match children[1] {
+        Branch { children: parts, .. } => if template_parts(parts) { Some(children[1]) } else { None }
+        Leaf(_) => None
+    }
+}
+
+/// Keep the source order of a tagged call while exposing its two arrays to
+/// checking and emission. Each slot contributes exactly three children.
+fn append_template(mut out StringBuilder, children []Node) -> bool {
+    if children.len() != 3 { return false }
+    match children[1] {
+        Branch { kind, children: parts, .. } => {
+            if kind != NodeKind.ArrayLit || !template_parts(parts) { return false }
+            match children[2] {
+                Branch { children: slots, .. } => {
+                    append_node(out, children[0])
+                    append_node(out, parts[0])
+                    for i in 1..parts.len() {
+                        ro slot = (i - 1) * 3
+                        append_node(out, slots[slot])
+                        append_node(out, slots[slot + 1])
+                        append_node(out, slots[slot + 2])
+                        append_node(out, parts[i])
+                    }
+                    true
+                }
+                Leaf(_) => false
+            }
+        }
+        Leaf(_) => false
+    }
+}
+
 /// Append a node's bytes (leading trivia + text of every leaf, in order).
 fn append_node(mut out StringBuilder, n Node) -> () {
     match n {
@@ -469,7 +515,8 @@ fn append_node(mut out StringBuilder, n Node) -> () {
             out.append(t.leading)
             out.append(t.text)
         }
-        Branch { children, .. } => {
+        Branch { kind, children, .. } => {
+            if kind == NodeKind.Call && append_template(out, children) { return }
             for c in children {
                 append_node(out, c)
             }

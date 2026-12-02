@@ -1,0 +1,7 @@
+// EXPECT_COMPILE_ERROR E_TAGGED_TEMPLATE_ARG
+module neg.carina_backtick_unclosed_slot_neg
+
+fn main() Io -> () {
+    // nova:expect E_TAGGED_TEMPLATE_ARG -- the closing delimiter cannot close a slot
+    println(`prefix ${1`)
+}

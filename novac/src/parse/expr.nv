@@ -448,31 +448,56 @@ fn Cursor mut @match_expr() -> Node {
 /// emission read it like any other. The lexer guarantees a fragment
 /// after every close, so the loop's shape mirrors the token stream.
 fn Cursor mut @interp_str() -> Node {
+    ro quoted = @peek_text().bytes()[0] == 0x22
     mut kids = []Node.of(@take())
     while @peek() == TokenKind.InterpOpen {
-        kids.push(@take())
-        kids.push(@expr())
-        // FORMAT SPEC (D229 V1, registry #1231): `${expr:?}`, the debug
-        // format. Read narrowly -- only the exact `:` `?` pair the spec
-        // names, as two leaves the checker refuses by name (I2's slot
-        // walk already skips any child that is not an expression and
-        // not a `StrFrag`, so these two extra leaves cost every other
-        // consumer nothing). Any other spec (the later Rust-style
-        // mini-language, D183) is NOT this door's business and still
-        // falls to the parser's own fallback, same as before this fix.
-        if @peek() == TokenKind.Colon && @peek(skip: 1) == TokenKind.Question {
-            kids.push(@take()) // Colon
-            kids.push(@take()) // Question
-        } else {
-            // No `:?` here -- the spec is OPTIONAL (plain `${expr}` is
-            // legal and far more common), so absence is not an error:
-            // the two `@push_expected` calls right below still run and
-            // close out this slot exactly as if this branch were absent.
-        }
-        @push_expected(kids, TokenKind.InterpClose)
-        @push_expected(kids, TokenKind.StrFrag)
+        ro closed = @interp_slot(kids, quoted)
+        @interp_fragment(kids, !quoted, closed)
     }
     @node(NodeKind.InterpStr, kids)
+}
+
+/// A slot has one expression. Quoted strings also allow D229's debug spec.
+fn Cursor mut @interp_slot(mut kids []Node, quoted bool) -> bool {
+    kids.push(@take())
+    if @peek() == TokenKind.InterpClose {
+        kids.push(@error_node(TokenKind.Ident))
+    } else {
+        ro saved = @no_ctor
+        @no_ctor = false
+        kids.push(@expr())
+        @no_ctor = saved
+    }
+    if quoted && @peek() == TokenKind.Colon && @peek(skip: 1) == TokenKind.Question {
+        kids.push(@take())
+        kids.push(@take())
+    }
+    ro closed = @peek() == TokenKind.InterpClose
+    @push_expected(kids, TokenKind.InterpClose)
+    closed
+}
+
+/// Keep a lexer's unterminated tail in the same template for diagnostics.
+fn Cursor mut @interp_fragment(mut kids []Node, backtick bool, closed bool) -> () {
+    // When a slot is unclosed, its apparent closing backtick was scanned
+    // as the start of another literal. Keep that error in this template too.
+    if backtick && @peek() == TokenKind.ErrorTok && (closed || @peek_text().starts_with("`")) {
+        kids.push(@node(NodeKind.Err, []Node.of(@take())))
+    } else {
+        @push_expected(kids, TokenKind.StrFrag)
+    }
+}
+
+/// D48 lowers to an ordinary call with two array arguments. The template's
+/// fragment leaves and slot groups are kept separately for call consumers.
+fn Cursor mut @tag_template(name Node) -> Node {
+    mut parts = []Node.of(@take())
+    mut args = []Node.new()
+    while @peek() == TokenKind.InterpOpen {
+        ro closed = @interp_slot(args, false)
+        @interp_fragment(parts, true, closed)
+    }
+    @node(NodeKind.Call, []Node.of(name, @node(NodeKind.ArrayLit, parts), @node(NodeKind.ArrayLit, args)))
 }
 
 /// Is `recv . name` the head of a qualified construction -- a bare name, a dot
@@ -794,6 +819,9 @@ fn Cursor mut @atom() -> Node {
     }
     if @peek() == TokenKind.Ident {
         ro name = @take()
+        if @peek() == TokenKind.StrFrag && @peek_same_line() && @peek_text().bytes()[0] == 0x60 {
+            return @tag_template(name)
+        }
         if @peek() == TokenKind.StrLit && @peek_same_line() && @peek_text().bytes()[0] == ('`' as u8) {
             // D48's text-only sugar is an ordinary call. Branches add no
             // bytes: every original token occurs once, so reserialization

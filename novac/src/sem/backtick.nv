@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Donor: Java text blocks' incidental indentation, as required by D467 s7.
-// Role: value spelling for text-only backticks; lossless tokens stay untouched.
+// Role: value spelling for backtick text and interpolation fragments; lossless tokens stay untouched.
 // Used by: literal_as_c_text and the string judge.
 // Guarded by: nova test spec_tests — runtime fixture carina_text_backtick_tag.nv;
 // task 137 targeted negative probes cover the refused boundaries.
@@ -15,9 +15,9 @@ export fn is_backtick_literal(s str) -> bool {
 fn backtick_normalized(s str) -> str {
     consume out = StringBuilder.new()
     ro b = s.bytes()
-    mut from = 1
-    mut i = 1
-    ro end = b.len() - 1
+    mut from = 0
+    mut i = 0
+    ro end = b.len()
     while i < end {
         if b[i] == 0x0D && i + 1 < end && b[i + 1] == 0x0A {
             out.append(s[from..i])
@@ -39,99 +39,123 @@ fn backtick_indent(b []u8, start int, end int) -> int {
 }
 
 /// A block's closing line participates even when it is whitespace-only.
-fn backtick_dedent(text str) -> str {
-    ro b = text.bytes()
-    if b.len() == 0 || b[0] != 0x0A { return text }
+fn backtick_margin(b []u8) -> int {
     mut margin = b.len()
     mut start = 1
     mut end = 1
     while end <= b.len() {
         if end == b.len() || b[end] == 0x0A {
             ro indent = backtick_indent(b, start, end)
-            // Content lines and the final (closing) line set the margin;
-            // whitespace-only middle lines do not participate.
             if start + indent < end || end == b.len() {
                 margin = margin.min(indent)
-            } else {
-                // Whitespace-only line inside the block: skipped; the margin
-                // is decided by lines that carry text or by the closing line.
             }
             start = end + 1
-        } else {
-            // Not a line end: the scan advances one byte, nothing to decide.
         }
         end += 1
     }
+    margin
+}
+
+/// Trim one text fragment using the whole block's margin. A fragment after
+/// a slot starts mid-line. Newlines in that fragment start subsequent lines.
+fn backtick_dedent(text str, margin int, first bool, last bool) -> str {
+    ro b = text.bytes()
     consume out = StringBuilder.new()
-    start = 1
-    end = 1
+    mut start = if first { 1 } else { 0 }
+    mut end = start
+    mut line_start = first
     while end <= b.len() {
         if end == b.len() || b[end] == 0x0A {
-            ro indent = backtick_indent(b, start, end)
-            ro trim = indent.min(margin)
-            // The closing delimiter's whitespace-only line has no content.
-            if end != b.len() || start + indent < end {
-                out.append(text[start + trim..end])
-                if end < b.len() {
-                    out.append("\n")
-                } else {
-                    // The final line is the closing run itself: the text ends
-                    // without an added newline.
-                }
-            } else {
-                // Whitespace-only closing line: contributes no text at all.
+            ro indent = if line_start { backtick_indent(b, start, end) } else { 0 }
+            ro closing_line = last && end == b.len() && line_start && start + indent == end
+            if !closing_line {
+                out.append(text[start + indent.min(margin)..end])
+                if end < b.len() { out.append("\n") }
             }
             start = end + 1
-        } else {
-            // Not a line end: the scan advances one byte, nothing to decide.
+            line_start = true
         }
         end += 1
     }
     out
 }
 
-/// C text including quotes. Runs, not single-byte UTF-8 slices: only ASCII
-/// separators split a run, so a multibyte codepoint is never cut in half.
-fn backtick_c_text(s str) -> str {
-    ro text = backtick_dedent(backtick_normalized(s))
+/// Strip the opening and closing delimiters and normalize each text part.
+/// Compute the block margin from the source spelling, including slot lines,
+/// and trim the fragments only. Slot expressions keep their raw positions.
+export fn backtick_parts(fragments []str, spelling str) -> []str {
+    ro block = spelling.starts_with("`\n") || spelling.starts_with("`\r\n")
+    ro margin = if block {
+        ro body = backtick_normalized(spelling[1..spelling.byte_len() - 1])
+        backtick_margin(body.bytes())
+    } else {
+        0
+    }
+    mut parts = []str.new()
+    for i in 0..fragments.len() {
+        ro fragment = fragments[i]
+        ro first = i == 0
+        ro last = i == fragments.len() - 1
+        ro lo = if first { 1 } else { 0 }
+        ro hi = if last { fragment.byte_len() - 1 } else { fragment.byte_len() }
+        ro text = backtick_normalized(fragment[lo..hi])
+        if block {
+            parts.push(backtick_dedent(text, margin, first, last))
+        } else {
+            parts.push(text)
+        }
+    }
+    parts
+}
+
+/// Decode the three D467 escapes. All other bytes survive as written.
+fn backtick_decode(text str) -> str {
+    ro b = text.bytes()
+    consume out = StringBuilder.new()
+    mut from = 0
+    mut i = 0
+    while i + 1 < b.len() {
+        if b[i] == 0x5C && (b[i + 1] == 0x60 || b[i + 1] == 0x5C || b[i + 1] == 0x24) {
+            out.append(text[from..i])
+            i += 1
+            from = i
+        }
+        i += 1
+    }
+    out.append(text[from..])
+    out
+}
+
+/// C spelling and byte length of a normalized backtick part.
+export fn backtick_part_c(part str) -> (str, int) {
+    ro text = backtick_decode(part)
     ro b = text.bytes()
     consume out = StringBuilder.new()
     out.append("\"")
     mut from = 0
-    mut i = 0
-    while i < b.len() {
-        ro c = b[i]
-        if c == 0x5C {
-            out.append(text[from..i])
-            if i + 1 < b.len() && (b[i + 1] == 0x60 || b[i + 1] == 0x5C || b[i + 1] == 0x24) {
-                i += 1
-                if b[i] == 0x5C { out.append("\\\\") } else { out.append(text[i..i + 1]) }
-            } else {
-                out.append("\\\\")
-            }
-            i += 1
-            from = i
-        } else if c == 0x22 || c == 0x0A || c == 0x0D || c == 0x09 || c == 0 {
-            out.append(text[from..i])
-            if c == 0x22 {
-                out.append("\\\"")
-            } else if c == 0x0A {
-                out.append("\\n")
-            } else if c == 0x0D {
-                out.append("\\r")
-            } else if c == 0x09 {
-                out.append("\\t")
-            } else {
-                // c == 0: the only separator left in this branch's condition.
-                out.append("\\000")
-            }
-            i += 1
-            from = i
-        } else {
-            i += 1
+    for i in 0..b.len() {
+        ro escape = match b[i] {
+            0x5C => "\\\\"
+            0x22 => "\\\""
+            0x0A => "\\n"
+            0x0D => "\\r"
+            0x09 => "\\t"
+            0 => "\\000"
+            _ => ""
         }
+        if escape == "" { continue }
+        out.append(text[from..i])
+        out.append(escape)
+        from = i + 1
     }
     out.append(text[from..])
     out.append("\"")
-    out
+    (out.into_str(), b.len())
+}
+
+fn backtick_c_text(s str) -> str {
+    ro body = backtick_normalized(s[1..s.byte_len() - 1])
+    ro part = if body.starts_with("\n") { backtick_dedent(body, backtick_margin(body.bytes()), true, true) } else { body }
+    ro (text, _) = backtick_part_c(part)
+    text
 }

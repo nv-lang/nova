@@ -46,7 +46,7 @@ module novac.check
 
 import ../source.{SourceText}
 import ../lex.{TokenKind}
-import ../tree.{Node, NodeKind, NodeId, bin_op_of, un_op_of}
+import ../tree.{template_parts, Node, NodeKind, NodeId, bin_op_of, un_op_of}
 import ../diag.{Diagnostic, ice_at}
 import ../sem.{Ctx, CheckOut, param_type_at, branch_children, call_callee_text, is_expr_kind, leaf_text, leaf_kind}
 import ../sem.{expr_leaf_name, is_value_record}
@@ -173,7 +173,10 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
                     @report_if_unknown_method(children)
                     @report_if_ordered_args(children)
                 }
-                Call => @report_if_ordered_args(children)
+                Call => {
+                    if @reject_tagged_syntax(children) { return }
+                    @report_if_ordered_args(children)
+                }
                 FnDecl => {
                     if @judge_fn_decl(n, children) { return }
                 }
@@ -354,6 +357,7 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
                     // presence and type; the walk has nothing of its own.
                 }
                 InterpStr => {
+                    if template_parts(children) && @reject_backtick_syntax(children, children) { return }
                     // An interpolated string (I2): typing judges each slot's
                     // expression and the display set; the walk descends into
                     // the slot expressions like anyone else's children.
@@ -780,10 +784,6 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
                     // be judged for.
                     @report_if_int_too_large(children)
                     @report_if_bad_escape(children)
-                    // `"n=${n}"` reaches the tree as ONE literal leaf -- the
-                    // lexer keeps the string whole -- so the interpolation is
-                    // found in its text and named here.
-                    @report_if_interpolated(children)
                 }
                 Variant => {
                     // Nothing of its own to judge: a record-form variant's

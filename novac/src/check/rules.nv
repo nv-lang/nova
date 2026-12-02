@@ -827,7 +827,14 @@ fn Checker mut @report_if_unknown_method(kids []Node) -> () {
 /// An ErrorTok leaf is a lexer refusal: report it at its position.
 fn Checker mut @report_if_error_token(t Token) -> () {
     if t.kind != TokenKind.ErrorTok { return }
+    if @reject_unclosed_backtick(t) { return }
     @refuse(t, "outside the E1 subset: unrecognized or context-dependent token")
+}
+
+fn Checker mut @reject_unclosed_backtick(t Token) -> bool {
+    if t.kind != TokenKind.ErrorTok || t.text.byte_len() == 0 || t.text.bytes()[0] != 0x60 { return false }
+    @reject(t, "unterminated backtick string")
+    true
 }
 
 /// An Err branch is ONE recovered mistake: one diagnostic at its first leaf.
@@ -841,6 +848,7 @@ fn Checker mut @report_err_branch(children []Node) -> () {
         if @out.len() > before { return } // the one diagnostic is out already
         match c {
             Leaf(t) => {
+                if @reject_unclosed_backtick(t) { return }
                 // A RESERVED word where a declaration's name stands (registry
                 // 1652, the parser's `@take_name`): refused in the oracle's
                 // words, at the word.

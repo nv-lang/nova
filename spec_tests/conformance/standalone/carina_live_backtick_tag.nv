@@ -1,0 +1,55 @@
+// EXPECT_STDOUT [7/8] $: ${off} \q ` \
+// EXPECT_STDOUT first 7
+// EXPECT_STDOUT last 8
+// EXPECT_STDOUT slot 7
+// EXPECT_STDOUT slot 8
+// EXPECT_STDOUT tagged 7 8
+// EXPECT_STDOUT adjacent 78
+// EXPECT_STDOUT nested 7 and \я
+// EXPECT_STDOUT block tag 15
+// EXPECT_STDOUT bare slots 9/10
+// EXPECT_EXIT_CODE 0
+module standalone.carina_live_backtick_tag
+
+fn slot(n int) Io -> int {
+    println("slot ${n}")
+    n
+}
+
+fn tagged(parts []str, args []int) Io -> () {
+    assert(parts.len() == 3)
+    assert(parts[0] == "")
+    assert(parts[1] == " x ")
+    assert(parts[2] == "")
+    assert(args.len() == 2)
+    println("tagged ${args[0]} ${args[1]}")
+}
+
+fn block_tag(parts []str, args []int) -> int {
+    assert(parts.len() == 3)
+    assert(parts[0] == "head ")
+    assert(parts[1] == "\n  tail ")
+    assert(parts[2] == "\n")
+    assert(args.len() == 2)
+    args[0] + args[1]
+}
+
+fn main() Io -> () {
+    ro n = 7
+    println(`[${n}/${n + 1}] $: \${off} \q \` \\`)
+    ro block = `
+        first ${n}
+          last ${n + 1}
+        `
+    assert(block == "first 7\n  last 8\n")
+    print(block)
+    tagged`${slot(n)} x ${slot(n + 1)}`
+    println(`adjacent ${n}${n + 1}`)
+    println(`nested ${"${n}"} and \я`)
+    ro sum = block_tag`
+        head ${n}
+          tail ${n + 1}
+        `
+    println("block tag ${sum}")
+    println(`bare slots ${slot(n + 2)}/${slot(n + 3)}`)
+}

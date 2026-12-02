@@ -1,0 +1,9 @@
+// EXPECT_COMPILE_ERROR E7301
+module neg.carina_backtick_tag_wrong_arg_neg
+
+fn use_text(parts []str, args []str) -> str => parts[0]
+
+fn main() Io -> () {
+    // nova:expect E7301 -- the slot value keeps its type in the tag's args array
+    println(use_text`prefix ${1}`)
+}

@@ -21,7 +21,7 @@ import ../tree.{Node, NodeKind}
 import ../sem.{branch_children, leaf_text, leaf_kind, decl_of_ty, field_range_of}
 import ../sem.{raw_frow, no_frow, ctor_field_name}
 // The interpolation slicer comes with the judge moved here on 2026-09-20.
-import ../sem.{interp_slices, subst_type, literal_digits, is_backtick_literal}
+import ../sem.{subst_type, literal_digits}
 import ../sem.{prim_row_of, lit_admits, call_arg_at, raw_row, no_row, CalleeTarget}
 import ../sem.{const_int_value}
 import ../diag.{ice_at}
@@ -521,30 +521,6 @@ const PAREN_FORM_BRACE_MSG = "this type is declared in the parenthesised form, s
 // with, and a judge living one file away from its own texts is how two
 // wordings drift apart. The move is the limit finding a seam that was
 // already there, not a slice taken to satisfy a number.
-/// The interpolated-literal judge (I1): slot names come from the SCOPE,
-/// slot types must carry a builder insert (str/int today), the literal's
-/// own type is `str`, and the piece types travel to the emitter through
-/// record_subst -- that door's doc names non-call instantiations, and this
-/// literal instantiates the display family with its slot types.
-fn Checker mut @judge_interp_lit(e Node) -> () {
-    ro kids = branch_children(e)
-    ro t = kids[kids.len() - 1]
-    if leaf_kind(t) != TokenKind.StrLit {
-        // A numeric literal: the lattice owns it, nothing to judge here.
-        return
-    }
-    ro pieces = interp_slices(leaf_text(t))
-    if pieces.len() < 2 {
-        // A plain string: the literal pool owns it.
-        return
-    }
-    // Since I2 the lexer splits every top-level interpolation into an
-    // InterpStr node -- a WHOLE literal with a live slot can only be a
-    // string nested inside another slot, and that form is refused by name
-    // (the I2 chain builds one level).
-    @report_first_leaf_of(kids, if is_backtick_literal(leaf_text(t)) { BACKTICK_SLOTS_MSG } else { NESTED_INTERP_MSG })
-}
-
 /// The char-literal judge (the char wave). The lexer finds the closing quote
 /// and keeps the run VERBATIM, so WIDTH is judged here: `'ab'` is one CharLit
 /// token, and the oracle refuses it at its own lexer -- this walk is novac's
