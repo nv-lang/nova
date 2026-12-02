@@ -35,7 +35,6 @@ module encoding.json
 // ИСПОЛЬЗУЕТ HashMap, поэтому ДОЛЖЕН его импортировать
 // (explicit-imports principle).
 import std.collections.hash_map.{HashMap}
-import std.runtime.fmt_buf.{f64_fmt}
 
 // Plan p320 Фаза 3 (реестр 221.1 №319): `JsonObject` used to hand-roll its
 // own "ordered map" (`key_order []str` + `HashMap[str, JsonValue]`) — now a
@@ -1047,81 +1046,49 @@ export fn JsonValue.try_from(s str) -> Result[JsonValue, ParseJsonError] => // [
 /// assert(v.to_str() == "[1,2.5,\"a\"]")
 /// ```
 #stable(since = "0.1")
-export fn JsonValue @to_str() -> str {
-    consume buf = StringBuilder.new()
-    write_value(buf, @)
-    buf
+export fn JsonValue @to_str() -> str => match @ {
+    Null      => "null"
+    Bool(b)   => if b { "true" } else { "false" }
+    Int(n)    => n.to_str()
+    U64(n)    => n.to_str()
+    F64(n)    => format_f64(n)
+    Str(s)    => format_string(s)
+    Array(xs) => format_array(xs)
+    Object(m) => format_object(m)
 }
 
-// Without an intermediate str (#2049
-// numbers tail): the shortest rendering goes straight into the builder's
-// spare room through the `f64_fmt` bridge, is scanned in place for a
-// fraction or an exponent (at most 24 bytes), and only then is committed.
-// A finite value with neither mark gets the `.0` suffix.
-const F64_RENDER_CAP = 24   // "-2.2250738585072014e-308" — ровно 24
-
-fn write_f64(mut buf StringBuilder, n f64) {
-    buf.reserve(F64_RENDER_CAP + 2)
-    unsafe {
-        ro len = f64_fmt(n, buf.spare(), F64_RENDER_CAP)
-        mut has_mark = false
-        for i in 0..len {
-            ro c = buf.spare().read_at(i) as int
-            if c == 46 || c == 101 || c == 69 { has_mark = true }
-        }
-        buf.advance(len)
-        if !has_mark && n.is_finite() { buf.append(".0") }
+// #1638: an `F64` always prints with a fraction or an exponent (`1.0`, not
+// `1`) -- read back it is an `F64` again, not an `Int` (as serde_json). The
+// shortest text that re-reads bit-for-bit (plan 180) is kept otherwise.
+fn format_f64(n f64) -> str {
+    ro t = n.to_str()
+    if !n.is_finite() || t.contains(".") || t.contains("e") || t.contains("E") {
+        t
+    } else {
+        "${t}.0"
     }
-}
-
-// [221.1 #2049] Perf: ONE shared StringBuilder accumulator for the whole
-// serialization (the write_* family below) plus a single-pass byte-level
-// escape scan. The old shape allocated a 1-char str per character
-// (escape_char → char.to_str) and materialized every nested value as a
-// separate str (format_array/format_object → x.to_str()) — quadratic in
-// nesting depth; measured at minutes of CPU on a multi-MB MCP payload
-// (live-carrier micro-probe, registry #2046/#2049). Output is byte-for-byte
-// identical; the existing json tests are the proof.
-
-fn write_string(mut buf StringBuilder, s str) {
-    buf.append("\"")
-    escape_into(buf, s)
-    buf.append("\"")
 }
 
 fn format_string(s str) -> str {
     consume buf = StringBuilder.new()
-    write_string(buf, s)
+    buf.append("\"")
+    for c in s.chars() {
+        buf.append(escape_char(c))
+    }
+    buf.append("\"")
     buf
 }
 
-// Single pass over the BYTES: the untouched run between escapes is appended
-// as one slice, escapes as short literals. All escapables are ASCII
-// (< 0x20, '"', '\\') and UTF-8 continuation bytes have the high bit set,
-// so a byte scan never splits a multi-byte sequence — byte-identical to the
-// old per-char path.
-fn escape_into(mut buf StringBuilder, s str) {
-    ro b = s.bytes()
-    mut start = 0
-    mut i = 0
-    while i < b.len() {
-        ro c = b[i] as int
-        ro esc = c == 34 || c == 92 || c == 10 || c == 13 || c == 9 || c == 8 || c == 12 || c < 0x20
-        if esc {
-            if start < i { buf.append(b[start..i]) }
-            if c == 34 { buf.append("\\\"") }
-            else if c == 92 { buf.append("\\\\") }
-            else if c == 10 { buf.append("\\n") }
-            else if c == 13 { buf.append("\\r") }
-            else if c == 9 { buf.append("\\t") }
-            else if c == 8 { buf.append("\\b") }
-            else if c == 12 { buf.append("\\f") }
-            else { buf.append(unicode_escape(c)) }
-            start = i + 1
-        }
-        i += 1
-    }
-    if start < b.len() { buf.append(b[start..]) }
+fn escape_char(c char) -> str => match c {
+    '"'  => "\\\""
+    '\\' => "\\\\"
+    '\n' => "\\n"
+    '\r' => "\\r"
+    '\t' => "\\t"
+    c if (c as int) == 0x08 => "\\b"
+    c if (c as int) == 0x0C => "\\f"
+    c if (c as int) < 0x20 => unicode_escape(c as int)
+    _    => c.to_str()
 }
 
 fn unicode_escape(code int) -> str {
@@ -1138,31 +1105,21 @@ fn to_hex_4(n int) -> str {
     "${h0}${h1}${h2}${h3}"
 }
 
-fn write_value(mut buf StringBuilder, v JsonValue) {
-    ro _ = match v {
-        Null      => { buf.append("null") }
-        Bool(b)   => { buf.append(b) }
-        Int(n)    => { buf.append(n) }
-        U64(n)    => { buf.append(n) }
-        F64(n)    => { write_f64(buf, n) }
-        Str(s)    => { write_string(buf, s) }
-        Array(xs) => { write_array(buf, xs) }
-        Object(m) => { write_object(buf, m) }
-    }
-}
-
-fn write_array(mut buf StringBuilder, xs []JsonValue) {
+fn format_array(xs []JsonValue) -> str {
+    consume buf = StringBuilder.new()
     buf.append("[")
     mut first = true
     for x in xs {
         if !first { buf.append(",") }
-        write_value(buf, x)
+        buf.append(x.to_str())
         first = false
     }
     buf.append("]")
+    buf
 }
 
-fn write_object(mut buf StringBuilder, m JsonObject) {
+fn format_object(m JsonObject) -> str {
+    consume buf = StringBuilder.new()
     buf.append("{")
     mut first = true
     // JsonObject.@iter() идёт в порядке ВСТАВКИ (`@key_order`), не в
@@ -1170,12 +1127,13 @@ fn write_object(mut buf StringBuilder, m JsonObject) {
     // (см. JsonObject выше).
     for (k, v) in m {
         if !first { buf.append(",") }
-        write_string(buf, k)
+        buf.append(format_string(k))
         buf.append(":")
-        write_value(buf, v)
+        buf.append(v.to_str())
         first = false
     }
     buf.append("}")
+    buf
 }
 
 // ──────────────────────────────────────────────────────────────────────────

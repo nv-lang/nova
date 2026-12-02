@@ -114,6 +114,6 @@ export fn UdpSocket consume @close() Net { Net.close_socket(@) }
 /// unconsumed socket at scope end closes automatically (see
 /// `TcpStream`/`TcpListener`, std/net/tcp.nv).
 #stable(since = "0.1")
-export fn UdpSocket consume @cleanup(_outcome ScopeOutcome) Net -> () {
+export fn UdpSocket consume @cleanup(_outcome ScopeOutcome) -> () {
     @close()
 }

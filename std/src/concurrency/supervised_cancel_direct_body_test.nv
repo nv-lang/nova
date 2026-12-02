@@ -19,9 +19,8 @@
 // `NOVA_DRV_JOB_CANCEL_SLOT` (`_nova_cancel_via_driver_slot`, fibers.h) —
 // вызывается из ОБОИХ прежних тупиков.
 //
-// Остаток, ЗАКРЫТЫЙ 2026-11-29 (реестр №2060; маркер
-// `[M-supervised-direct-sleep-timeout-silent]` снят, см. D442 «Границы»). До
-// закрытия прерванный `sleep`
+// Известный, НЕ закрытый этим фиксом остаток (см. D442 «Границы»,
+// `[M-supervised-direct-sleep-timeout-silent]`): прерванный `sleep`
 // корректно ПРОСЫПАЕТСЯ рано, но не throw'ит — тело статически ПОСЛЕ
 // прерванной операции ещё исполняется, прежде чем внешний `supervised`
 // (уже корректно, в срок) ловит cancel/timeout. Тесты ниже поэтому мерят
@@ -191,8 +190,8 @@ test "direct-body sleep: cancel: wakes it early (#398)" {
 //
 // ВАЖНО про ассерты: проверяем ТОЛЬКО elapsed (гарантия №398 — операция
 // прервана рано). НЕ проверяем «TimeoutError обязательно поймана» — это
-// принадлежал отдельному остатку (закрыт 2026-11-29, реестр №2060; D442
-// «Границы»):
+// принадлежит ОТДЕЛЬНОМУ, НЕ закрытому этим фиксом остатку
+// (`[M-supervised-direct-sleep-timeout-silent]`, D442 «Границы»):
 // прерванный direct-body `sleep` не throw'ит сам, единственный сигнал
 // снаружи — повторная проверка дедлайна в join-loop'е СРАЗУ после
 // возврата из тела, которая гоняется с тем же самым моментом дедлайна
@@ -369,50 +368,4 @@ test "spawn-placed Channel.recv: cancel: wakes it early (regression guard)" {
     }
     ro elapsed = Timestamp.now().unix_millis() - t0
     assert(elapsed < 2000)
-}
-
-// ── 221.1 №2060: the body does NOT run past the interrupted sleep ────────
-// D442 "Правило": a direct blocking statement "is interrupted exactly like a
-// registered `spawn`'d child would be" -- a cancelled child's sleep throws
-// after its wake, nothing after it runs. The residual named in this file's
-// header (`[M-supervised-direct-sleep-timeout-silent]`: the interrupted sleep
-// returned without a throw and the body went on) is closed: the tests below
-// assert the thing the earlier tests deliberately did not -- that the line
-// after the sleep is never reached. Elapsed is still asserted (№398).
-
-test "direct-body sleep: cancel: nothing after the interrupted sleep runs (#2060)" {
-    ro tok = CancelToken.new()
-    mut ran_past = AtomicBool.new(false)
-    ro t0 = Timestamp.now().unix_millis()
-    supervised(cancel: tok) {
-        spawn {
-            50.to_millis().sleep()
-            tok.cancel()
-        }
-        3000.to_millis().sleep()
-        ran_past.store(true)
-    }
-    ro elapsed = Timestamp.now().unix_millis() - t0
-    assert(elapsed < 2000)
-    assert(!ran_past.load())
-}
-
-test "direct-body sleep: timeout: nothing after the interrupted sleep runs, TimeoutError is caught (#2060)" {
-    mut ran_past = AtomicBool.new(false)
-    mut caught = AtomicBool.new(false)
-    ro t0 = Timestamp.now().unix_millis()
-    with Fail[TimeoutError] = |_e| {
-        caught.store(true)
-        0
-    } {
-        supervised(timeout: 150.to_millis()) {
-            3000.to_millis().sleep()
-            ran_past.store(true)
-        }
-        1
-    }
-    ro elapsed = Timestamp.now().unix_millis() - t0
-    assert(elapsed < 2000)
-    assert(!ran_past.load())
-    assert(caught.load())
 }

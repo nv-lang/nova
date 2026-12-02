@@ -256,11 +256,9 @@ export fn kill_pid(pid int, sig Signal, tree bool) Proc -> Result[(), IoError] =
 /// once the process is gone; pipes never taken are closed. After the child exited this only
 /// releases the handle and signals nothing (a group's stragglers died with its leader).
 #stable(since = "0.1")
-export fn Child consume @cleanup(_outcome ScopeOutcome) Proc -> () { @release() }
+export fn Child consume @cleanup(_outcome ScopeOutcome) -> () { @release() }
 
-// Raw effect ops need `Proc` declared (D62). `@cleanup` declares `Proc` too: its effects are
-// DIRECT effects of the function the compiler inserts it into (D432, amendment of 2026-08-04),
-// the same as `@close` of TcpStream declaring `Net`.
+// Raw effect ops need `Proc` declared (D62); `cleanup` itself is `-> ()` like TcpStream's.
 fn Child consume @release() Proc { Proc.child_release(@) }
 
 // ─── ChildStdin (io.Write) ──
@@ -279,7 +277,7 @@ export fn ChildStdin mut @flush() -> Result[(), IoError] => Ok(())
 export fn ChildStdin consume @close() Proc { Proc.pipe_close(@pipe) }
 
 #stable(since = "0.1")
-export fn ChildStdin consume @cleanup(_outcome ScopeOutcome) Proc -> () { @close() }
+export fn ChildStdin consume @cleanup(_outcome ScopeOutcome) -> () { @close() }
 
 // ─── ChildStdout / ChildStderr (io.Read) ──
 
@@ -294,7 +292,7 @@ export fn ChildStdout mut @read(mut buf []u8) Proc -> Result[int, IoError] => Pr
 export fn ChildStdout consume @close() Proc { Proc.pipe_close(@pipe) }
 
 #stable(since = "0.1")
-export fn ChildStdout consume @cleanup(_outcome ScopeOutcome) Proc -> () { @close() }
+export fn ChildStdout consume @cleanup(_outcome ScopeOutcome) -> () { @close() }
 
 /// See `ChildStdout.read`.
 #stable(since = "0.1")
@@ -304,7 +302,7 @@ export fn ChildStderr mut @read(mut buf []u8) Proc -> Result[int, IoError] => Pr
 export fn ChildStderr consume @close() Proc { Proc.pipe_close(@pipe) }
 
 #stable(since = "0.1")
-export fn ChildStderr consume @cleanup(_outcome ScopeOutcome) Proc -> () { @close() }
+export fn ChildStderr consume @cleanup(_outcome ScopeOutcome) -> () { @close() }
 
 // ─── output(): run to completion, collect both streams ──
 

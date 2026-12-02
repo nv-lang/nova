@@ -196,22 +196,3 @@ test "f32_display_spec: f32-precise shortest engine" {
     f32_display_spec(sb2, -2.25 as f32, 8, Align.Right, ' ')
     assert(sb2.into_str() == "   -2.25")
 }
-
-test "StringBuilder append(u64): zero-alloc границы (#2049 numbers)" {
-    consume sb0 = StringBuilder.new()
-    sb0.append(0 as u64)
-    assert(sb0.into_str() == "0")
-
-    ro max_u u64 = 18446744073709551615
-    consume sb1 = StringBuilder.new()
-    sb1.append(max_u)
-    assert(sb1.into_str() == "18446744073709551615")
-
-    ro big u64 = 12345678901234567890
-    consume sb2 = StringBuilder.new()
-    sb2.append("v=")
-    sb2.append(big)
-    sb2.append(";")
-    sb2.append(42 as u64)
-    assert(sb2.into_str() == "v=12345678901234567890;42")
-}

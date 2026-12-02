@@ -22,7 +22,7 @@ module runtime.string_builder
 //
 // `int_fmt`/`f64_fmt`/`f32_fmt` are the sole entry points used by the
 // `*_display_spec` family further down (axis params default; `unsafe fn`).
-import std.runtime.fmt_buf.{Align, FloatKind, FmtSpec, int_fmt, u64_fmt, f64_fmt, bool_fmt, char_fmt, f32_fmt, str_debug_fmt, char_debug_fmt}
+import std.runtime.fmt_buf.{Align, FloatKind, FmtSpec, int_fmt, f64_fmt, bool_fmt, char_fmt, f32_fmt, str_debug_fmt, char_debug_fmt}
 import std.runtime.raw_mem.{RawMem}
 import std.prelude.core.{Result}
 import std.runtime.string.{Utf8Error}
@@ -154,7 +154,6 @@ export fn StringBuilder mut @append(arr []u8) -> @ { @buf.append(arr) }
 // Zero-alloc: reserve→spare→advance через fmt_buf-мосты — БЕЗ промежуточной
 // str-аллокации. Капы — честные максимумы рендера (без разнобоя на глаз):
 const INT_FMT_CAP = 20   // "-9223372036854775808" — ровно 20
-const U64_FMT_CAP = 20   // "18446744073709551615" — ровно 20 (знак не нужен)
 const F64_FMT_CAP = 24   // "-2.2250738585072014e-308" — ровно 24
 const F32_FMT_CAP = 16   // "-1.1754944e-38" = 14; +2 запас формата %g
 
@@ -163,12 +162,6 @@ const F32_FMT_CAP = 16   // "-1.1754944e-38" = 14; +2 запас формата 
 export fn StringBuilder mut @append(x int) -> @ {
     @reserve(INT_FMT_CAP)
     unsafe { @advance(int_fmt(x, @spare(), INT_FMT_CAP)) }
-}
-// `u64_fmt(x, buf, cap)` — zero-alloc, #2049 numbers tail; магнитуда =
-// значение, знака нет, кап тот же 20.
-export fn StringBuilder mut @append(x u64) -> @ {
-    @reserve(U64_FMT_CAP)
-    unsafe { @advance(u64_fmt(x, @spare(), U64_FMT_CAP)) }
 }
 // `f64_fmt(x, buf, cap)` — `kind`/`prec` axes omitted, default to
 // Shortest/-1.

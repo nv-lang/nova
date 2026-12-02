@@ -147,10 +147,12 @@ fn hex_digit(d u64, upper bool) -> u8 {
 export unsafe fn int_fmt(v int, buf *mut u8, cap int, spec FmtSpec = FmtSpec.new()) -> int
     requires cap >= 0 && (spec.radix == 10 || spec.radix == 16 || spec.radix == 8 || spec.radix == 2)
 {
-    // Magnitude (unsigned) — decimal negates via the INT64_MIN-safe
-    // "negate-then-widen" idiom (mirrors `nova_fmt_int_body` in conv.h);
-    // radix formatting reinterprets the raw two's-complement bit pattern
-    // (`int as u64` is a direct bit-cast — no saturation).
+    ro radix = spec.radix as u64
+
+    // 1. Magnitude (unsigned) — decimal negates via the INT64_MIN-safe
+    //    "negate-then-widen" idiom (mirrors `nova_fmt_int_body` in conv.h);
+    //    radix formatting reinterprets the raw two's-complement bit pattern
+    //    (`int as u64` is a direct bit-cast — no saturation).
     mut neg = false
     mut mag u64 = 0
     if spec.radix == 10 {
@@ -163,29 +165,6 @@ export unsafe fn int_fmt(v int, buf *mut u8, cap int, spec FmtSpec = FmtSpec.new
     } else {
         mag = v as u64
     }
-    _fmt_mag(mag, neg, buf, cap, spec)
-}
-
-/// `u64` → decimal/radix digit string, written directly into `buf[0..cap)`
-/// (zero-alloc, #2049 numbers tail). Same rendering machinery as `int_fmt`
-/// (the shared `_fmt_mag` digit loop), minus the sign: the magnitude IS the
-/// value for both decimal and radix. Max render "18446744073709551615" is
-/// exactly 20 bytes. Returns bytes written — always `<= cap`; TRUNCATES
-/// defensively, same contract as `int_fmt`. `unsafe fn` (raw `buf` write) —
-/// call-sites wrap in `unsafe { }`.
-export unsafe fn u64_fmt(v u64, buf *mut u8, cap int, spec FmtSpec = FmtSpec.new()) -> int
-    requires cap >= 0 && (spec.radix == 10 || spec.radix == 16 || spec.radix == 8 || spec.radix == 2)
-{
-    _fmt_mag(v, false, buf, cap, spec)
-}
-
-// Shared digit-loop of `int_fmt`/`u64_fmt` (registry #2049 numbers tail):
-// everything after the magnitude/sign is known — prefix selection, digit
-// count, zero-padding, MSB-first placement. Driver comment history lives on
-// `int_fmt` above; the steps below are byte-for-byte the code `int_fmt`
-// always ran.
-fn _fmt_mag(mag u64, neg bool, buf *mut u8, cap int, spec FmtSpec) -> int {
-    ro radix = spec.radix as u64
 
     // 2. Prefix — sign (decimal only) XOR alt-radix marker (radix only);
     //    never both (decimal has no 0x/0o/0b marker, radix has no sign).
