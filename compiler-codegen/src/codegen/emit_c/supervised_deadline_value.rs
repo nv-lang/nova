@@ -1,4 +1,12 @@
 //! Deadline protection for the value evaluated after a supervised join.
+//!
+//! The trailing expression is the owning frame's own code (D442, amendment
+//! of 2026-12-01, registry 221.1 No.2146): the assignment is followed by
+//! `NOVA_DIRECT_AFTER()`, so a CANCEL noted by a wait the expression made
+//! is delivered before any further code of the owner runs. In the deadline
+//! path the delivery point sits inside the tail guard: the guard's else
+//! branch disarms the timer and pops the frame before rethrowing, which is
+//! the frame's own cleanup the amendment requires to complete first.
 
 use super::{CEmitter, SupExit};
 use crate::ast::{Block, Expr};
@@ -19,7 +27,7 @@ impl CEmitter {
             self.emit_supervised_deadline_value(id, queue_var, result, trailing, has_on_timeout_frame)
         } else {
             let value = self.emit_expr(trailing)?;
-            self.line(&format!("{result} = {value};"));
+            self.line(&format!("{result} = {value}; NOVA_DIRECT_AFTER();"));  /* No.2146 */
             Ok(())
         }
     }
@@ -53,7 +61,7 @@ impl CEmitter {
             lines: exit_lines,
         });
         let v = self.emit_expr(trailing)?;
-        self.line(&format!("{rv} = {v};"));
+        self.line(&format!("{rv} = {v}; NOVA_DIRECT_AFTER();"));  /* No.2146 */
         self.sup_exits.pop();
         self.line("nova_fail_pop();");
         self.line(&disarm);

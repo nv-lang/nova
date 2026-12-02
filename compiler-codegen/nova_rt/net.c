@@ -809,7 +809,8 @@ out:
      * `supervised` block this op is written directly in the body of. The
      * op is through with its own state (the release above): the CANCEL
      * ends the body here, as the post-wake check of a sleep ends it. */
-    nova_sched_wait_interrupt_throw(scope, slot, _nv_wm);
+    if (nova_abool_load(&cancel_sc->cancel_requested)) nova_sched_note_set();  /* No.2146 */
+    nova_sched_wait_interrupt_note(scope, slot, _nv_wm);
     return result;
 }
 
@@ -1013,7 +1014,8 @@ out:
      * `supervised` block this op is written directly in the body of. The
      * op is through with its own state (the release above): the CANCEL
      * ends the body here, as the post-wake check of a sleep ends it. */
-    nova_sched_wait_interrupt_throw(scope, slot, _nv_wm);
+    if (nova_abool_load(&cancel_sc->cancel_requested)) nova_sched_note_set();  /* No.2146 */
+    nova_sched_wait_interrupt_note(scope, slot, _nv_wm);
     return result;
 }
 
@@ -1100,7 +1102,7 @@ nova_int net_tcp_read(void* sv, uint8_t* buf, nova_int cap) {
     if (!scope) { fprintf(stderr, "nova/net: read outside scope\n"); abort(); }
 
     NovaFiberQueue* cancel_sc = _nn2_cancel_scope(scope);
-    if (nova_abool_load(&cancel_sc->cancel_requested)) { result = UV_ECANCELED; goto out; }
+    if (nova_abool_load(&cancel_sc->cancel_requested) || nova_sched_wait_interrupted(scope, slot, _nv_wm)) { result = UV_ECANCELED; goto out; }
 
     /* Publish waiter + buffer + latch BEFORE uv_read_start (lost-wake-free).
      * NOTE: no stage transition here — read and write halves run full-duplex
@@ -1141,7 +1143,7 @@ nova_int net_tcp_read(void* sv, uint8_t* buf, nova_int cap) {
      * reference now that libuv is done with it (the next read re-sets it). */
     s->read_ptr = NULL;
 
-    if (nova_abool_load(&cancel_sc->cancel_requested)) { result = UV_ECANCELED; goto out; }
+    if (nova_abool_load(&cancel_sc->cancel_requested) || nova_sched_wait_interrupted(scope, slot, _nv_wm)) { result = UV_ECANCELED; goto out; }
     if (nova_aint_load(&s->stage) >= NN2_CLOSING)       { result = UV_ECANCELED; goto out; }
 
     if (s->read_err != 0) { result = s->read_err; goto out; }
@@ -1154,7 +1156,8 @@ out:
      * `supervised` block this op is written directly in the body of. The
      * op is through with its own state (the release above): the CANCEL
      * ends the body here, as the post-wake check of a sleep ends it. */
-    nova_sched_wait_interrupt_throw(scope, slot, _nv_wm);
+    if (nova_abool_load(&cancel_sc->cancel_requested)) nova_sched_note_set();  /* No.2146 */
+    nova_sched_wait_interrupt_note(scope, slot, _nv_wm);
     return result;
 }
 
@@ -1222,7 +1225,7 @@ nova_int net_tcp_write(void* sv, const uint8_t* buf, nova_int len) {
     if (!scope) { fprintf(stderr, "nova/net: write outside scope\n"); abort(); }
 
     NovaFiberQueue* cancel_sc = _nn2_cancel_scope(scope);
-    if (nova_abool_load(&cancel_sc->cancel_requested)) { result = UV_ECANCELED; goto out; }
+    if (nova_abool_load(&cancel_sc->cancel_requested) || nova_sched_wait_interrupted(scope, slot, _nv_wm)) { result = UV_ECANCELED; goto out; }
 
     /* Zero-copy: uv_write points straight at the caller's []u8 memory, which the
      * Nova caller keeps alive on its fiber stack across this parked call.
@@ -1285,7 +1288,7 @@ nova_int net_tcp_write(void* sv, const uint8_t* buf, nova_int len) {
         memset(&s->write_req, 0, sizeof(s->write_req));
     }
 
-    if (nova_abool_load(&cancel_sc->cancel_requested)) { result = UV_ECANCELED; goto out; }
+    if (nova_abool_load(&cancel_sc->cancel_requested) || nova_sched_wait_interrupted(scope, slot, _nv_wm)) { result = UV_ECANCELED; goto out; }
     if (nova_aint_load(&s->stage) >= NN2_CLOSING)       { result = UV_ECANCELED; goto out; }
 
     if (s->write_err != 0) { result = s->write_err; goto out; }
@@ -1297,7 +1300,8 @@ out:
      * `supervised` block this op is written directly in the body of. The
      * op is through with its own state (the release above): the CANCEL
      * ends the body here, as the post-wake check of a sleep ends it. */
-    nova_sched_wait_interrupt_throw(scope, slot, _nv_wm);
+    if (nova_abool_load(&cancel_sc->cancel_requested)) nova_sched_note_set();  /* No.2146 */
+    nova_sched_wait_interrupt_note(scope, slot, _nv_wm);
     return result;
 }
 
@@ -1887,7 +1891,7 @@ nova_int net_udp_recv_from(void* sockv, uint8_t* buf, nova_int cap,
     if (!scope) { fprintf(stderr, "nova/net: recv_from outside scope\n"); abort(); }
 
     NovaFiberQueue* cancel_sc = _nn2_cancel_scope(scope);
-    if (nova_abool_load(&cancel_sc->cancel_requested)) { result = UV_ECANCELED; goto out; }
+    if (nova_abool_load(&cancel_sc->cancel_requested) || nova_sched_wait_interrupted(scope, slot, _nv_wm)) { result = UV_ECANCELED; goto out; }
 
     /* Publish waiter + buffer + latch BEFORE uv_udp_recv_start (lost-wake-free). */
     sock->recv_ptr = buf;
@@ -1917,7 +1921,7 @@ nova_int net_udp_recv_from(void* sockv, uint8_t* buf, nova_int cap,
     nova_sched_park_until(scope, slot, _nn2_udp_recv_ready, sock);
     nova_sched_unregister_pending(scope, slot);
 
-    if (nova_abool_load(&cancel_sc->cancel_requested)) { result = UV_ECANCELED; goto out; }
+    if (nova_abool_load(&cancel_sc->cancel_requested) || nova_sched_wait_interrupted(scope, slot, _nv_wm)) { result = UV_ECANCELED; goto out; }
     if (nova_aint_load(&sock->stage) >= NN2_CLOSING)    { result = UV_ECANCELED; goto out; }
     nova_aint_store(&sock->stage, NN2_IDLE);
 
@@ -1934,7 +1938,8 @@ out:
      * `supervised` block this op is written directly in the body of. The
      * op is through with its own state (the release above): the CANCEL
      * ends the body here, as the post-wake check of a sleep ends it. */
-    nova_sched_wait_interrupt_throw(scope, slot, _nv_wm);
+    if (nova_abool_load(&cancel_sc->cancel_requested)) nova_sched_note_set();  /* No.2146 */
+    nova_sched_wait_interrupt_note(scope, slot, _nv_wm);
     return result;
 }
 

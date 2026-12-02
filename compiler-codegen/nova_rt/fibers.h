@@ -98,6 +98,9 @@ static inline void _nova_gc_remove_fiber_roots(mco_coro* co) { (void)co; }
  * Stack size: slot_usable (= slot_size − guard) минус минимальный
  * mco_desc header overhead. Реальный header < 1KB на amd64; 8KB
  * закладывается с запасом. */
+/* Registry 221.1 No.2146: bytes of per-fiber storage every coroutine asks
+ * from minicoro; the first int is the interrupt note of the fiber. */
+#define NOVA_FIBER_NOTE_BYTES 64
 #define _NOVA_MCO_HEADER_OVERHEAD 8192
 #if (defined(__linux__) || defined(__APPLE__) || defined(_WIN32))
   #include "fiber_arena.h"
@@ -115,6 +118,9 @@ static inline void _nova_gc_remove_fiber_roots(mco_coro* co) { (void)co; }
         size_t slot_usable = nova_fiber_arena_slot_size() - NOVA_FIBER_GUARD_SIZE;
         size_t stack_size  = slot_usable - _NOVA_MCO_HEADER_OVERHEAD;
         mco_desc d = mco_desc_init(entry, stack_size);
+    /* Registry 221.1 No.2146: the fiber's own bytes -- the interrupt note
+     * lives there (nova_sched.h). Fits the 8 KiB header overhead above. */
+    d.storage_size = NOVA_FIBER_NOTE_BYTES;
         d.alloc_cb       = nova_fiber_alloc;
         d.dealloc_cb     = nova_fiber_dealloc;
         d.allocator_data = NULL;
@@ -122,10 +128,10 @@ static inline void _nova_gc_remove_fiber_roots(mco_coro* co) { (void)co; }
     }
     #define _NOVA_MCO_DESC_INIT(entry) (_nova_mco_desc_init_arena(entry))
   #else
-    #define _NOVA_MCO_DESC_INIT(entry) (mco_desc_init((entry), 0))
+    #define _NOVA_MCO_DESC_INIT(entry) (mco_desc_init((entry), NOVA_FIBER_NOTE_BYTES))
   #endif
 #else
-  #define _NOVA_MCO_DESC_INIT(entry) (mco_desc_init((entry), 0))
+  #define _NOVA_MCO_DESC_INIT(entry) (mco_desc_init((entry), NOVA_FIBER_NOTE_BYTES))
 #endif
 
 /* Plan 82 Ф.1: post-create hook. Вызывается после КАЖДОГО mco_create.
@@ -854,7 +860,11 @@ static inline void nova_scope_release_pre_cancel(NovaFiberQueue* q);
 static inline void nova_sched_arm_deadline_interrupt(NovaFiberQueue* owner, int slot);
 static inline int  nova_sched_wait_mark(NovaFiberQueue* scope, int slot);
 static inline nova_bool nova_sched_wait_interrupted(NovaFiberQueue* scope, int slot, int mark);
-static inline void nova_sched_wait_interrupt_throw(NovaFiberQueue* scope, int slot, int mark);
+static inline void nova_sched_note_set(void);
+static inline void nova_sched_wait_interrupt_note(NovaFiberQueue* scope, int slot, int mark);
+static inline void nova_sched_direct_after(void);
+/* Registry 221.1 No.2155: runtime.c; the debug dump of the running fiber. */
+void nova_dbg_dump_current_fiber(const char* why);
 /* Plan 83.4.5.1 (2026-05-23): forward decl, definition in nova_sched.h. */
 static inline void nova_scope_cancel_wake_all(NovaFiberQueue* scope);
 static inline int  nova_sched_count_alive(NovaFiberQueue* scope);
@@ -4008,6 +4018,70 @@ static inline void nova_join_yield_to_resumer(void) {
     mco_yield(mco_running());
 }
 
+/* Registry 221.1 No.2155: WHERE the fibers stand when a join does not end.
+ * The supervised watchdog dumps only for STUCK fibers; a join whose children
+ * are all parked on I/O that nothing will complete reads as "healthy
+ * idle-on-IO" and is silent until the timeout (measured: nova-tls
+ * cancellation_test; the CI timeout of No.2133 has the same shape). A check
+ * inside the join loop cannot fire either: the loop blocks in uv_run. So the
+ * clock is a libuv timer of the loop itself. NOVA_WATCHDOG_DUMP_IDLE_SECS=N
+ * (0 = off, the default): the join loop notes on every pass how many
+ * children are alive; N seconds without a change in that number dump the
+ * runtime state once -- every live fiber with its pending handle and the
+ * return addresses on its stack. Diagnostics only: nothing is aborted and
+ * nothing is changed for a program that does not set the knob. */
+typedef struct NovaIdleDumpState {
+    uint64_t last_progress_ns;
+    int      last_alive;
+    int      secs;
+    int      fired;
+    int      armed;
+    struct NovaIdleDumpState* prev;
+} NovaIdleDumpState;
+static __thread struct NovaIdleDumpState* _nova_idledump_active = NULL;
+static __thread uv_timer_t _nova_idledump_timer;
+static __thread nova_bool _nova_idledump_timer_started = 0;
+static void _nova_idledump_tick(uv_timer_t* h) {
+    (void)h;
+    NovaIdleDumpState* st = _nova_idledump_active;
+    if (!st || !st->armed || st->fired || st->secs <= 0) return;
+    if ((uv_hrtime() - st->last_progress_ns) / 1000000000ULL < (uint64_t)st->secs) return;
+    st->fired = 1;
+    char buf[64];
+    snprintf(buf, sizeof(buf), "supervised-join-idle-%ds", st->secs);
+    nova_runtime_dump_state(buf);
+}
+static inline void _nova_idledump_touch(int alive) {
+    NovaIdleDumpState* st = _nova_idledump_active;
+    if (!st) return;
+    if (alive != st->last_alive) {
+        st->last_alive = alive;
+        st->last_progress_ns = uv_hrtime();
+    }
+    if (st->secs < 0) {
+        st->secs = 0;
+        const char* env = getenv("NOVA_WATCHDOG_DUMP_IDLE_SECS");
+        if (env && env[0]) {
+            int v = atoi(env);
+            if (v > 0) st->secs = v;
+        }
+        if (st->secs > 0 && !_nova_idledump_timer_started) {
+            _nova_idledump_timer_started = 1;
+            uv_timer_init(nova_current_loop(), &_nova_idledump_timer);
+            uv_timer_start(&_nova_idledump_timer, _nova_idledump_tick, 1000, 1000);
+        }
+    }
+}
+static inline void _nova_idledump_arm(NovaIdleDumpState* st) {
+    st->prev = _nova_idledump_active;
+    st->armed = 1;
+    _nova_idledump_active = st;
+}
+static inline void _nova_idledump_disarm(NovaIdleDumpState* st) {
+    st->armed = 0;
+    if (_nova_idledump_active == st) _nova_idledump_active = st->prev;
+}
+
 static inline void nova_supervised_run_impl(NovaFiberQueue* q,
                                             NovaCancelToken* tok) {
     /* Plan 83.11 Phase A diagnostics (Variant B, 2026-05-27): watchdog timer.
@@ -4016,6 +4090,8 @@ static inline void nova_supervised_run_impl(NovaFiberQueue* q,
      * runtime state once. Env-controlled: NOVA_WATCHDOG_DUMP_SECS=N (0=off). */
     uint64_t _watchdog_start = uv_hrtime();
     bool     _watchdog_fired = false;
+    NovaIdleDumpState _watchdog_idle_state = {0, -1, -1, 0, 0, NULL};  /* Registry 221.1 No.2155 */
+    _nova_idledump_arm(&_watchdog_idle_state);
     int      _watchdog_threshold_secs = 5;
     {
         const char* env = getenv("NOVA_WATCHDOG_DUMP_SECS");
@@ -4044,6 +4120,7 @@ static inline void nova_supervised_run_impl(NovaFiberQueue* q,
     q->_drain_started = true;
     for (;;) {
         int alive = nova_supervised_step(q);
+        _nova_idledump_touch(alive);  /* Registry 221.1 No.2155: every pass of the join */
         /* Plan 173.2: supervisor-mode scopes decide retained failures WHILE
          * siblings still run — serialized, on this (drive) thread. A failing
          * child's epilogue calls nova_runtime_signal_main(), so the uv_run
@@ -4204,6 +4281,7 @@ static inline void nova_supervised_run_impl(NovaFiberQueue* q,
             _nova_scope_deadline_run_once(_dl_ns);  /* Plan 174 (D349) */
         }
     }
+    _nova_idledump_disarm(&_watchdog_idle_state);  /* Registry 221.1 No.2155 */
     /* Plan 83.11 Phase A: clear watchdog scope before cleanup. */
     if (_watchdog_enabled) {
         nova_runtime_set_watchdog_scope(NULL);
@@ -4948,22 +5026,18 @@ static inline void _nova_sleep_via_libuv(NovaFiberQueue* scope, int slot,
      * was already cancelled unwinds immediately instead of skipping the
      * sleep silently. */
     if (nova_abool_load(&cancel_scope->cancel_requested)) {
-        if (nova_cancel_mask_load(mco_running()) == 0) {
-            nova_throw_cancel_reason(
-                nova_str_from_cstr("scope cancelled"),
-                cancel_scope->cancel_reason_ptr);
-            /* unreachable */
-        }
+        /* Registry 221.1 No.2146: a note for the frame that owns the scope,
+         * never a throw from here -- the wait may run frames deep inside a
+         * layer, and a throw would skip the layer's protocol and cleanup. */
+        nova_sched_note_set();
         return;
     }
     /* [221.1 №2060] the same for the cancel of a `supervised` block this
      * sleep is written DIRECTLY in the body of: delivered before this sleep
      * registered, it waits on the owner's slot (the pre-cancel latch). */
     if (nova_sched_pre_cancelled(scope, slot)) {
-        if (nova_cancel_mask_load(mco_running()) == 0) {
-            nova_throw_cancel_reason(nova_str_from_cstr("scope cancelled"), NULL);
-            /* unreachable */
-        }
+        /* No.2146: a note for the owning frame, never a throw from here. */
+        nova_sched_wait_interrupt_note(scope, slot, 0);
         return;
     }
     /* [221.1 №2060] what the deadline-interrupt count of this slot is
@@ -5016,7 +5090,8 @@ static inline void _nova_sleep_via_libuv(NovaFiberQueue* scope, int slot,
     /* [221.1 №2060] interrupted by the cancel or the deadline of a
      * `supervised` block this sleep is written directly in the body of: the
      * same CANCEL a spawned child's sleep throws below, for the same reason. */
-    nova_sched_wait_interrupt_throw(scope, slot, _nv_wm);
+    if (nova_abool_load(&cancel_scope->cancel_requested)) nova_sched_note_set();  /* No.2146: a cancelled scope, not only an interrupt latch */
+    nova_sched_wait_interrupt_note(scope, slot, _nv_wm);
 
     /* [M-178-server-graceful-deadline] fix (Plan 173 Ф.3, 2026-07-12): see the
      * identical comment in _nova_sleep_via_driver above — CLOSED wakes on
@@ -5025,12 +5100,10 @@ static inline void _nova_sleep_via_libuv(NovaFiberQueue* scope, int slot,
      * dropping the cancel-throw a spawned child needs to actually unwind
      * instead of running its remaining body to completion. */
     if (nova_abool_load(&cancel_scope->cancel_requested)) {
-        if (nova_cancel_mask_load(mco_running()) == 0) {
-            nova_throw_cancel_reason(
-                nova_str_from_cstr("scope cancelled"),
-                cancel_scope->cancel_reason_ptr);
-            /* unreachable */
-        }
+        /* Registry 221.1 No.2146: a note for the frame that owns the scope,
+         * never a throw from here -- the wait may run frames deep inside a
+         * layer, and a throw would skip the layer's protocol and cleanup. */
+        nova_sched_note_set();
     }
 }
 
@@ -5216,12 +5289,10 @@ static inline void _nova_sleep_via_driver(NovaFiberQueue* scope, int slot,
      * throw here too, shield-aware — same reasoning as the identical
      * amendment in _nova_sleep_via_libuv above. */
     if (nova_abool_load(&cancel_scope->cancel_requested)) {
-        if (nova_cancel_mask_load(mco_running()) == 0) {
-            nova_throw_cancel_reason(
-                nova_str_from_cstr("scope cancelled"),
-                cancel_scope->cancel_reason_ptr);
-            /* unreachable */
-        }
+        /* Registry 221.1 No.2146: a note for the frame that owns the scope,
+         * never a throw from here -- the wait may run frames deep inside a
+         * layer, and a throw would skip the layer's protocol and cleanup. */
+        nova_sched_note_set();
         return;
     }
     /* [221.1 #2050] A cancel delivered to a lexically enclosing
@@ -5237,12 +5308,16 @@ static inline void _nova_sleep_via_driver(NovaFiberQueue* scope, int slot,
      * of a spawned child whose scope was cancelled throws after its wake
      * (below), and D442 promises a direct-body operation "is interrupted
      * exactly like a registered spawn'd child would be". Returning let the
-     * body run on past the cancelled sleep. */
+     * body run on past the cancelled sleep.
+     *
+     * [221.1 №2146] The throw is not the sleep's any more: the sleep
+     * leaves a note and returns by its contract, and the frame that owns
+     * the scope delivers the CANCEL right after the call. A throw from
+     * here would run through the frames of a layer the sleep was called
+     * through, ahead of that layer's protocol and cleanup. */
     if (nova_sched_pre_cancelled(scope, slot)) {
-        if (nova_cancel_mask_load(mco_running()) == 0) {
-            nova_throw_cancel_reason(nova_str_from_cstr("scope cancelled"), NULL);
-            /* unreachable */
-        }
+        /* No.2146: a note for the owning frame, never a throw from here. */
+        nova_sched_wait_interrupt_note(scope, slot, 0);
         return;
     }
     int _nv_wm = nova_sched_wait_mark(scope, slot);
@@ -5362,7 +5437,8 @@ static inline void _nova_sleep_via_driver(NovaFiberQueue* scope, int slot,
     nova_sched_park_until(scope, slot, _nova_sleep_drv_state_is_closed, &st);
     /* [221.1 №2060] interrupted by the cancel or the deadline of a
      * `supervised` block this sleep is written directly in the body of. */
-    nova_sched_wait_interrupt_throw(scope, slot, _nv_wm);
+    if (nova_abool_load(&cancel_scope->cancel_requested)) nova_sched_note_set();  /* No.2146: a cancelled scope, not only an interrupt latch */
+    nova_sched_wait_interrupt_note(scope, slot, _nv_wm);
 
     /* After CLOSED: st unlinked from armed_list by close_cb. Fiber safe to
      * return; coroutine stack может deallocate when fiber dies.
@@ -5386,12 +5462,10 @@ static inline void _nova_sleep_via_driver(NovaFiberQueue* scope, int slot,
      * latched on the scope; sleep returns normally so `defer`/cleanup code
      * completes-by-default). */
     if (nova_abool_load(&cancel_scope->cancel_requested)) {
-        if (nova_cancel_mask_load(mco_running()) == 0) {
-            nova_throw_cancel_reason(
-                nova_str_from_cstr("scope cancelled"),
-                cancel_scope->cancel_reason_ptr);
-            /* unreachable */
-        }
+        /* Registry 221.1 No.2146: a note for the frame that owns the scope,
+         * never a throw from here -- the wait may run frames deep inside a
+         * layer, and a throw would skip the layer's protocol and cleanup. */
+        nova_sched_note_set();
     }
 }
 

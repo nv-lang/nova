@@ -26,6 +26,12 @@
 #include "fiber_arena.h"
 
 void nova_fiber_post_create(mco_coro* co) {
+    /* Registry 221.1 No.2146: a fresh coroutine starts with no interrupt
+     * note -- the storage of a pooled coroutine may hold the note of its
+     * previous occupant. */
+    if (co && co->storage && co->storage_size >= sizeof(int)) {
+        memset(co->storage, 0, (size_t)co->storage_size);
+    }
 #if defined(_WIN32) && defined(MCO_USE_ASM) && NOVA_FIBER_ARENA_ENABLED
     if (!co || !co->context) return;
     void* committed_low = nova_fiber_committed_low((const void*)co);

@@ -253,7 +253,17 @@ static inline void _nova_condvar_unlink_waiter(Nova_Condvar* cv, NovaCondvarWait
 static inline void _nova_condvar_throw_cancel(const NovaCondvarCancel* cancel) {
     NovaFiberQueue* scope = nova_sync_cancel_scope();
     if (scope) nova_sync_throw_cancel(scope);
-    nova_sched_wait_interrupt_throw(cancel->scope, cancel->slot, cancel->mark);
+    /* Registry 221.1 No.2146 retired nova_sched_wait_interrupt_throw: a wait
+     * op now leaves a note and the frame that owns the block delivers the
+     * CANCEL. A channel wait is the documented exception (No.2159, OPEN: a
+     * cancelled channel wait has no contract result to return, so it still
+     * throws from the wait -- the same shape as the native channel's stop_cb
+     * path in channels.h). The removed helper's body is inlined here for
+     * that one remaining class. */
+    if (!nova_sched_wait_interrupted(cancel->scope, cancel->slot, cancel->mark)) return;
+    if (nova_cancel_mask_load(mco_running()) != 0) return;
+    nova_throw_cancel_reason(nova_str_from_cstr("scope cancelled"), NULL);
+    /* unreachable */
 }
 
 /* ── wait(m mut Mutex) ────────────────────────────────────────────────── */
