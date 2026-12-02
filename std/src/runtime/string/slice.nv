@@ -34,6 +34,7 @@ module runtime.string
 
 import std.prelude.core.{Option, Some, None}
 import std.collections.range.{Range}
+import std.internal.utf8.{utf8_is_continuation}
 
 // Module-private: the data-dependent codepoint-boundary guard, moved out of the C
 // helper `nova_str_slice_utf8_guard` (`nova_rt/array.h`) when the bodies below
@@ -42,7 +43,7 @@ import std.collections.range.{Range}
 // continuation byte (0b10xxxxxx) would yield invalid UTF-8.
 fn str @slice_boundary_guard(off int) -> () {
     ro n = @byte_len()
-    if off < n && (unsafe { @ptr().read_at(off) } as int & 0xC0) == 0x80 {
+    if off < n && utf8_is_continuation(unsafe { @ptr().read_at(off) }) {
         panic("str: slice splits a UTF-8 codepoint")
     }
 }
@@ -66,9 +67,9 @@ export fn str @end_index() -> int => @byte_len()
 export fn str @index(r Range) -> str
     requires 0 <= r.start && r.start <= r.end && r.end <= @byte_len()
 {
-    assert(r.start == @byte_len() || (unsafe { @ptr().read_at(r.start) } as int & 0xC0) != 0x80,
+    assert(r.start == @byte_len() || !utf8_is_continuation(unsafe { @ptr().read_at(r.start) }),
         "str: slice splits a UTF-8 codepoint")
-    assert(r.end == @byte_len() || (unsafe { @ptr().read_at(r.end) } as int & 0xC0) != 0x80,
+    assert(r.end == @byte_len() || !utf8_is_continuation(unsafe { @ptr().read_at(r.end) }),
         "str: slice splits a UTF-8 codepoint")
     ro buf = unsafe { @ptr().offset(r.start) }
     str.new(buf, r.end - r.start)
@@ -80,8 +81,8 @@ export fn str @index(r Range) -> str
 export fn str @get(r Range) -> Option[str] {
     ro n = @byte_len()
     if r.start < 0 || r.end < r.start || r.end > n { return None }
-    if r.start < n && (unsafe { @ptr().read_at(r.start) } as int & 0xC0) == 0x80 { return None }
-    if r.end < n && (unsafe { @ptr().read_at(r.end) } as int & 0xC0) == 0x80 { return None }
+    if r.start < n && utf8_is_continuation(unsafe { @ptr().read_at(r.start) }) { return None }
+    if r.end < n && utf8_is_continuation(unsafe { @ptr().read_at(r.end) }) { return None }
     ro buf = unsafe { @ptr().offset(r.start) }
     Some(str.new(buf, r.end - r.start))
 }

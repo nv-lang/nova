@@ -49,14 +49,16 @@
 // through ordinary free-fn default-arg backfill (`callnorm.rs`), not a
 // separate bridge function.
 //
-// `#no_prelude`: this module needs nothing from the default prelude (only
-// builtin primitive types + pointer intrinsics) and `Align` is imported by
+// `#no_prelude`: this module depends on primitives and the internal UTF-8
+// encoder and `Align` is imported by
 // `runtime.string_builder`, which already breaks the `prelude → collections →
 // string_builder` cycle via its own `#no_prelude` — staying prelude-free here
 // avoids re-opening that cycle through `fmt_buf → (default prelude) → … →
 // string_builder → fmt_buf`.
 #no_prelude
 module runtime.fmt_buf
+
+import std.internal.utf8.{utf8_encode_scalar}
 
 // ─── Enums ───────────────────────────────────────────────────────
 
@@ -287,42 +289,11 @@ export fn bool_fmt(v bool, buf *mut u8, cap int) -> int
 /// `char` (codepoint) → UTF-8 bytes, written directly into `buf[0..cap)`.
 /// Invalid codepoints (out of range / surrogate half) are replaced with
 /// U+FFFD, mirroring `nova_char_to_str` (conv.h). Returns bytes written
-/// (1..4; `<= cap`, truncates defensively).
+/// (0..4, limited by `cap`).
 export fn char_fmt(v char, buf *mut u8, cap int) -> int
     requires cap >= 0
 {
-    mut cp = v as int
-    if cp < 0 || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF) {
-        cp = 0xFFFD
-    }
-    mut need = 1
-    if cp >= 0x10000 {
-        need = 4
-    } else if cp >= 0x800 {
-        need = 3
-    } else if cp >= 0x80 {
-        need = 2
-    }
-
-    ro n = need.min(cap)
-    unsafe {
-        if need == 1 {
-            if n >= 1 { buf.write_at(0, cp as u8) }
-        } else if need == 2 {
-            if n >= 1 { buf.write_at(0, (0xC0 | (cp >> 6)) as u8) }
-            if n >= 2 { buf.write_at(1, (0x80 | (cp & 0x3F)) as u8) }
-        } else if need == 3 {
-            if n >= 1 { buf.write_at(0, (0xE0 | (cp >> 12)) as u8) }
-            if n >= 2 { buf.write_at(1, (0x80 | ((cp >> 6) & 0x3F)) as u8) }
-            if n >= 3 { buf.write_at(2, (0x80 | (cp & 0x3F)) as u8) }
-        } else {
-            if n >= 1 { buf.write_at(0, (0xF0 | (cp >> 18)) as u8) }
-            if n >= 2 { buf.write_at(1, (0x80 | ((cp >> 12) & 0x3F)) as u8) }
-            if n >= 3 { buf.write_at(2, (0x80 | ((cp >> 6) & 0x3F)) as u8) }
-            if n >= 4 { buf.write_at(3, (0x80 | (cp & 0x3F)) as u8) }
-        }
-    }
-    n
+    utf8_encode_at(fmt_scalar(v), buf, cap, 0).min(cap)
 }
 
 // ─── float — the sole C-extern ─────────────────────────────────────
@@ -440,32 +411,20 @@ fn write_hex_esc_at(buf *mut u8, cap int, pos int, c u8) -> int {
     pos + 4
 }
 
-/// UTF-8-encode `cp` into `buf[pos..)` at an ARBITRARY offset (bounds-checked
-/// truncate) — used by `char_debug_fmt`'s passthrough case. Deliberately a
-/// FRESH helper (not a refactor of `char_fmt` above, which stays untouched
-/// per Ш1's "don't change anything existing"), same encode table, same
-/// truncate-defensively contract. Returns bytes conceptually needed (1..4).
-fn utf8_encode_at(cp int, buf *mut u8, cap int, pos int) -> int {
-    mut need = 1
-    if cp >= 0x10000 { need = 4 } else if cp >= 0x800 { need = 3 } else if cp >= 0x80 { need = 2 }
-    unsafe {
-        if need == 1 {
-            if pos < cap { buf.write_at(pos, cp as u8) }
-        } else if need == 2 {
-            if pos < cap { buf.write_at(pos, (0xC0 | (cp >> 6)) as u8) }
-            if pos + 1 < cap { buf.write_at(pos + 1, (0x80 | (cp & 0x3F)) as u8) }
-        } else if need == 3 {
-            if pos < cap { buf.write_at(pos, (0xE0 | (cp >> 12)) as u8) }
-            if pos + 1 < cap { buf.write_at(pos + 1, (0x80 | ((cp >> 6) & 0x3F)) as u8) }
-            if pos + 2 < cap { buf.write_at(pos + 2, (0x80 | (cp & 0x3F)) as u8) }
-        } else {
-            if pos < cap { buf.write_at(pos, (0xF0 | (cp >> 18)) as u8) }
-            if pos + 1 < cap { buf.write_at(pos + 1, (0x80 | ((cp >> 12) & 0x3F)) as u8) }
-            if pos + 2 < cap { buf.write_at(pos + 2, (0x80 | ((cp >> 6) & 0x3F)) as u8) }
-            if pos + 3 < cap { buf.write_at(pos + 3, (0x80 | (cp & 0x3F)) as u8) }
-        }
+// Formatting is defensive about scalars received through unsafe/FFI callers.
+fn fmt_scalar(v char) -> char {
+    ro cp = v as int
+    if cp < 0 || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF) { '\u{FFFD}' } else { v }
+}
+
+// Write as many bytes as fit, returning the full encoded width so the debug
+// formatter can advance its logical position before writing the closing quote.
+fn utf8_encode_at(c char, buf *mut u8, cap int, pos int) -> int {
+    ro (bytes, width) = utf8_encode_scalar(c)
+    for i in 0..width.min(cap - pos).max(0) {
+        unsafe { buf.write_at(pos + i, bytes[i]) }
     }
-    need
+    width
 }
 
 /// `str` → Debug-quoted-escaped form, written into `buf[0..cap)`. Mirrors
@@ -505,8 +464,8 @@ export fn str_debug_fmt(s str, buf *mut u8, cap int) -> int
 export fn char_debug_fmt(v char, buf *mut u8, cap int) -> int
     requires cap >= 0
 {
-    mut cp = v as int
-    if cp < 0 || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF) { cp = 0xFFFD }
+    ro c = fmt_scalar(v)
+    ro cp = c as int
     mut pos = 0
     unsafe { if pos < cap { buf.write_at(pos, '\'' as u8) } }
     pos += 1
@@ -517,7 +476,7 @@ export fn char_debug_fmt(v char, buf *mut u8, cap int) -> int
     else if cp == ('\'' as int) { pos = write_esc2_at(buf, cap, pos, '\'' as u8) }
     else if cp == ('\\' as int) { pos = write_esc2_at(buf, cap, pos, '\\' as u8) }
     else if cp < 0x20 || cp == 0x7F { pos = write_hex_esc_at(buf, cap, pos, cp as u8) }
-    else { pos += utf8_encode_at(cp, buf, cap, pos) }
+    else { pos += utf8_encode_at(c, buf, cap, pos) }
     unsafe { if pos < cap { buf.write_at(pos, '\'' as u8) } }
     pos += 1
     pos.min(cap)

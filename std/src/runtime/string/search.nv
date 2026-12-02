@@ -9,6 +9,7 @@ module runtime.string
 
 import std.prelude.core.{Option, Some, None}
 import std.collections.vec.{Vec}
+import std.internal.utf8.{utf8_decode_valid, utf8_previous_start}
 import std.runtime.raw_mem.{RawMem}
 
 // `SplitIter`/`RSplitIter`: the TYPES + `#impl(Next[str])` live in
@@ -227,10 +228,10 @@ export fn str @match_indices(needle str) -> []int {
 // True if string contains codepoint `c` — UTF-8 scan.
 export fn str @contains(c char) -> bool {
     ro (bytes, n) = (@bytes(), @byte_len())
-    ro cp = c as int
+    ro cp = c as u32
     mut i = 0
     while i < n {
-        ro (decoded, step) = decode_utf8(bytes, i, n)
+        ro (decoded, step) = utf8_decode_valid(bytes, i, n)
         if decoded == cp { return true }
         i += step
     }
@@ -241,18 +242,17 @@ export fn str @contains(c char) -> bool {
 export fn str @starts_with(c char) -> bool {
     if @is_empty() { return false }
     ro bytes = @bytes()
-    ro (first_cp, _) = decode_utf8(bytes, 0, @byte_len())
-    first_cp == (c as int)
+    ro (first_cp, _) = utf8_decode_valid(bytes, 0, @byte_len())
+    first_cp == (c as u32)
 }
 
 // True if string ends with codepoint `c`.
 export fn str @ends_with(c char) -> bool {
     if @is_empty() { return false }
     ro (bytes, n) = (@bytes(), @byte_len())
-    mut i = n - 1
-    while i > 0 && (unsafe { @ptr.read_at(i) } as int & 0xC0) == 0x80 { i -= 1 }
-    ro (last_cp, _) = decode_utf8(bytes, i, n)
-    last_cp == (c as int)
+    ro i = unsafe { utf8_previous_start(@ptr, 0, n) }
+    ro (last_cp, _) = utf8_decode_valid(bytes, i, n)
+    last_cp == (c as u32)
 }
 
 // Все вхождения `needle` как подстроки (zero-copy views) — Rust `matches`.

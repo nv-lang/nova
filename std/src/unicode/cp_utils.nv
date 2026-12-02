@@ -8,6 +8,7 @@ module std.unicode
 
 import std.collections.hash_map.{HashMap}
 import std.collections.vec.{Vec}
+import std.internal.utf8.{utf8_decode_valid}
 
 // Parse a lowercase-hex codepoint/weight as `u32` (D54/D77: `None` on malformed
 // input instead of a `-1` int sentinel — codepoints/weights are `u32`, and a
@@ -114,26 +115,6 @@ fn cps_to_str(cps []u32) -> str {
     sb
 }
 
-// UTF-8 decode at byte offset `i`: returns (codepoint, byte_step). R-UTF8 (D26)
-// makes this total; the `else` arm guards a truncated tail / invalid lead → U+FFFD, step 1.
-// Intentional per-module copy of UTF-8 decode; runtime.string has its own (folder boundary).
-// Codepoint is returned as `u32` (D327 §flow — codepoints flow as `u32`); the decode
-// itself is byte/bit work in `int`, cast to `u32` at the boundary. `step` is a byte
-// count, so `int` (D226 — a measure, not a codepoint).
-fn decode_at(s str, i int) -> (u32, int) {
-    ro bytes = s.bytes()
-    ro n = s.byte_len()
-    ro b = bytes[i] as int
-    if b < 0x80 {
-        (b as u32, 1)
-    } else if ((b & 0xE0) == 0xC0) && (i + 1 < n) {
-        ((((b & 0x1F) << 6) | (bytes[i+1] as int & 0x3F)) as u32, 2)
-    } else if ((b & 0xF0) == 0xE0) && (i + 2 < n) {
-        ((((b & 0x0F) << 12) | ((bytes[i+1] as int & 0x3F) << 6) | (bytes[i+2] as int & 0x3F)) as u32, 3)
-    } else if ((b & 0xF8) == 0xF0) && (i + 3 < n) {
-        ((((b & 0x07) << 18) | ((bytes[i+1] as int & 0x3F) << 12) | ((bytes[i+2] as int & 0x3F) << 6) | (bytes[i+3] as int & 0x3F)) as u32, 4)
-    } else {
-        // U+FFFD: повреждённая/оборванная последовательность видима (канон Unicode).
-        (0xFFFD as u32, 1)
-    }
-}
+// Use the same scalar decoder as the str codepoint lens.
+fn decode_at(s str, i int) -> (u32, int) =>
+    utf8_decode_valid(s.bytes(), i, s.byte_len())

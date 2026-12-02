@@ -27,8 +27,8 @@
  * REAL non-fmt caller (see their own comments below for the exact call
  * site): `nova_fmt_pad` (the composite/user-type rich-spec tail's external
  * width/align post-step — composites have no `*_display_spec` sibling of
- * their own yet) and its two helpers `nova_fmt_encode_fill`/
- * `nova_fmt_char_count`; `nova_ptr_to_debug_str` (pointer `${p:?}` hex-
+ * their own yet) and its two helpers `nova_utf8_encode_replacing`/
+ * `nova_utf8_count_starts`; `nova_ptr_to_debug_str` (pointer `${p:?}` hex-
  * address rendering — no `.nv` port exists, out of Ф.4R's primitive-family
  * scope). `nova_fmt_bytes_for_chars` was ONLY used by the now-removed
  * `nova_fmt_str_precision` and has no other caller — removed alongside it.
@@ -209,36 +209,12 @@ static inline nova_str nova_ptr_to_debug_str(const void* p) {
     return nova_str_of( buf, (size_t)n );
 }
 
-/* === str → char (single codepoint) === */
-/* err_kind: 0 ok, 1 empty, 2 multi-char, 3 invalid UTF-8. */
+/* Decode exactly one codepoint from a valid str. */
 static inline nova_char_decode_result nova_str_to_char(nova_str s) {
     nova_char_decode_result r = { 0, 0 };
-    if (s.len == 0) return r;
-    unsigned char b = (unsigned char)s.ptr[0];
-    nova_int cp = 0;
-    size_t step = 1;
-    if (b < 0x80) {
-        cp = b; step = 1;
-    } else if ((b & 0xE0) == 0xC0 && s.len >= 2) {
-        cp = ((nova_int)(b & 0x1F) << 6)
-           | ((nova_int)((unsigned char)s.ptr[1] & 0x3F));
-        step = 2;
-    } else if ((b & 0xF0) == 0xE0 && s.len >= 3) {
-        cp = ((nova_int)(b & 0x0F) << 12)
-           | ((nova_int)((unsigned char)s.ptr[1] & 0x3F) << 6)
-           | ((nova_int)((unsigned char)s.ptr[2] & 0x3F));
-        step = 3;
-    } else if ((b & 0xF8) == 0xF0 && s.len >= 4) {
-        cp = ((nova_int)(b & 0x07) << 18)
-           | ((nova_int)((unsigned char)s.ptr[1] & 0x3F) << 12)
-           | ((nova_int)((unsigned char)s.ptr[2] & 0x3F) << 6)
-           | ((nova_int)((unsigned char)s.ptr[3] & 0x3F));
-        step = 4;
-    } else {
-        return r;  /* invalid UTF-8 lead byte */
-    }
-    /* Должно быть ровно 1 codepoint — иначе multi-char fail. */
-    if (step != s.len) return r;
+    nova_int cp;
+    size_t step = nova_utf8_decode_head(s.ptr, s.len, &cp);
+    if (step == 0 || step != s.len) return r;
     r.value = cp;
     r.ok = 1;
     return r;
@@ -269,32 +245,6 @@ static inline nova_char_decode_result nova_int_to_char(nova_int n) {
  * digit/letter tables, '.' decimal point regardless of host locale).
  * ============================================================================ */
 
-/* Encode one Unicode scalar (the fill char) into UTF-8 at `dst`, returning the
- * number of bytes written (1..4). Invalid scalars are coerced to U+FFFD. */
-static inline size_t nova_fmt_encode_fill(int32_t cp, char* dst) {
-    if (cp < 0 || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) cp = 0xFFFD;
-    if (cp < 0x80)        { dst[0] = (char)cp; return 1; }
-    if (cp < 0x800)       { dst[0]=(char)(0xC0|(cp>>6)); dst[1]=(char)(0x80|(cp&0x3F)); return 2; }
-    if (cp < 0x10000)     { dst[0]=(char)(0xE0|(cp>>12)); dst[1]=(char)(0x80|((cp>>6)&0x3F)); dst[2]=(char)(0x80|(cp&0x3F)); return 3; }
-    dst[0]=(char)(0xF0|(cp>>18)); dst[1]=(char)(0x80|((cp>>12)&0x3F)); dst[2]=(char)(0x80|((cp>>6)&0x3F)); dst[3]=(char)(0x80|(cp&0x3F));
-    return 4;
-}
-
-/* Count Unicode scalar values (codepoints) in a UTF-8 byte run — used as the
- * "display width" of the content (Rust counts chars for width/precision). */
-/* Параметр — `const uint8_t*`, то есть РОВНО тип поля `nova_str.ptr`, а не
- * соседний `const char*`. C приводил их сам и печатал лишь -Wpointer-sign;
- * C++ такого преобразования не имеет, и вызов не находил функции. Приведение
- * в двух местах вызова починило бы сегодняшние два, тип параметра чинит все
- * будущие. (Реестр 221.1 №1061.) */
-static inline size_t nova_fmt_char_count(const uint8_t* p, size_t len) {
-    size_t n = 0;
-    for (size_t i = 0; i < len; i++) {
-        if ((p[i] & 0xC0) != 0x80) n++;
-    }
-    return n;
-}
-
 /* align: 0 = left (pad right), 1 = right (pad left), 2 = center.
  * width is in CODEPOINTS. `prefix` (sign / `0x` etc.) is always emitted first,
  * unpadded by alignment-fill but counted toward width; `zero_pad` (when align
@@ -305,8 +255,8 @@ static inline nova_str nova_fmt_pad(
     nova_str prefix, nova_str body,
     int32_t fill_cp, int align, int64_t width, int zero_pad)
 {
-    size_t content_chars = nova_fmt_char_count(prefix.ptr, prefix.len)
-                         + nova_fmt_char_count(body.ptr, body.len);
+    size_t content_chars = nova_utf8_count_starts(prefix.ptr, prefix.len)
+                         + nova_utf8_count_starts(body.ptr, body.len);
     int64_t pad_total = (width > (int64_t)content_chars)
                       ? (width - (int64_t)content_chars) : 0;
 
@@ -332,7 +282,7 @@ static inline nova_str nova_fmt_pad(
     }
 
     char fbuf[4];
-    size_t fbytes = nova_fmt_encode_fill(fill_cp, fbuf);
+    size_t fbytes = nova_utf8_encode_replacing((nova_byte*)fbuf, fill_cp);
     size_t need = prefix.len + body.len
                 + (size_t)(left_pad + right_pad) * fbytes;
     /* Plan 199 Ф.3 (D418): buffer is EXACTLY `need` bytes — no trailing NUL.

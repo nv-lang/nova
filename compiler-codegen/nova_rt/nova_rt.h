@@ -225,6 +225,69 @@ static inline nova_str nova_str_trim(nova_str s) {
     return nova_str_of( s.ptr + start, end - start );
 }
 
+/* Encode codepoint as UTF-8 bytes into dst. Returns byte count (1-4) or 0 outside 0..0x10FFFF. */
+static inline int _nova_utf8_encode(nova_byte* dst, nova_int cp) {
+    if (cp < 0) return 0;
+    if (cp < 0x80) {
+        dst[0] = (nova_byte)cp;
+        return 1;
+    }
+    if (cp < 0x800) {
+        dst[0] = (nova_byte)(0xC0 | (cp >> 6));
+        dst[1] = (nova_byte)(0x80 | (cp & 0x3F));
+        return 2;
+    }
+    if (cp < 0x10000) {
+        dst[0] = (nova_byte)(0xE0 | (cp >> 12));
+        dst[1] = (nova_byte)(0x80 | ((cp >> 6) & 0x3F));
+        dst[2] = (nova_byte)(0x80 | (cp & 0x3F));
+        return 3;
+    }
+    if (cp < 0x110000) {
+        dst[0] = (nova_byte)(0xF0 | (cp >> 18));
+        dst[1] = (nova_byte)(0x80 | ((cp >> 12) & 0x3F));
+        dst[2] = (nova_byte)(0x80 | ((cp >> 6) & 0x3F));
+        dst[3] = (nova_byte)(0x80 | (cp & 0x3F));
+        return 4;
+    }
+    return 0;
+}
+
+/* Print and formatting replace invalid scalars, including surrogates. */
+static inline size_t nova_utf8_encode_replacing(nova_byte* dst, nova_int cp) {
+    if (cp < 0 || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) cp = 0xFFFD;
+    return (size_t)_nova_utf8_encode(dst, cp);
+}
+
+/* Width announced by a lead byte. C bootstrap walkers decide how to
+ * handle a continuation byte at an unexpected position. */
+static inline size_t nova_utf8_lead_width(uint8_t b) {
+    if (b < 0x80) return 1;
+    if ((b & 0xE0) == 0xC0) return 2;
+    if ((b & 0xF0) == 0xE0) return 3;
+    if ((b & 0xF8) == 0xF0) return 4;
+    return 0;
+}
+
+/* Decode the head of an already valid UTF-8 string. A bad lead or an
+ * incomplete sequence returns zero width; the ABI caller handles it. */
+static inline size_t nova_utf8_decode_head(const uint8_t* bytes, size_t len, nova_int* cp) {
+    if (len == 0) return 0;
+    uint8_t lead = bytes[0];
+    size_t width = nova_utf8_lead_width(lead);
+    if (width == 0 || width > len) return 0;
+    if (width == 1) {
+        *cp = lead;
+        return 1;
+    }
+    nova_int value = lead & (0x7F >> width);
+    for (size_t i = 1; i < width; i++) {
+        value = (value << 6) | (bytes[i] & 0x3F);
+    }
+    *cp = value;
+    return width;
+}
+
 /* Plan 96 Ф.4 — codepoint-indexed slice с panic-семантикой для
  * bracket-form `s[a..b]`. Отличается от `s.slice(a, b)` метода тем,
  * что OOB вызывает nv_panic (consistent с arr[a..b]); метод
@@ -234,12 +297,8 @@ static inline nova_str nova_str_slice_panic(nova_str s, nova_int from, nova_int 
     /* Count total codepoints для validation. */
     nova_int total_cp = 0;
     for (size_t i = 0; i < s.len; ) {
-        unsigned char b = (unsigned char)s.ptr[i];
-        if      (b < 0x80) i += 1;
-        else if ((b & 0xE0) == 0xC0) i += 2;
-        else if ((b & 0xF0) == 0xE0) i += 3;
-        else if ((b & 0xF8) == 0xF0) i += 4;
-        else                          i += 1;
+        size_t width = nova_utf8_lead_width(s.ptr[i]);
+        i += width ? width : 1;
         total_cp++;
     }
     if (from < 0 || to < from || to > total_cp) {
@@ -252,12 +311,8 @@ static inline nova_str nova_str_slice_panic(nova_str s, nova_int from, nova_int 
     for (size_t i = 0; i < s.len; ) {
         if (cp == from && !found_from) { byte_from = i; found_from = 1; }
         if (cp == to) { byte_to = i; break; }
-        unsigned char b = (unsigned char)s.ptr[i];
-        if      (b < 0x80) i += 1;
-        else if ((b & 0xE0) == 0xC0) i += 2;
-        else if ((b & 0xF0) == 0xE0) i += 3;
-        else if ((b & 0xF8) == 0xF0) i += 4;
-        else                          i += 1;
+        size_t width = nova_utf8_lead_width(s.ptr[i]);
+        i += width ? width : 1;
         cp++;
     }
     if (cp < to) byte_to = s.len;
@@ -424,13 +479,16 @@ static inline nova_int nova_f64_hash(nova_f64 v) {
 /* nova_str_char_len: count UTF-8 code points (not bytes).
  * Leading bytes of multi-byte sequences start with 11xxxxxx; continuation
  * bytes start with 10xxxxxx and are skipped. ASCII bytes (0xxxxxxx) count 1. */
-static inline nova_int nova_str_char_len(nova_str s) {
-    nova_int count = 0;
-    for (size_t i = 0; i < s.len; i++) {
-        unsigned char c = (unsigned char)s.ptr[i];
-        if ((c & 0xC0) != 0x80) count++;
+static inline size_t nova_utf8_count_starts(const uint8_t* bytes, size_t len) {
+    size_t count = 0;
+    for (size_t i = 0; i < len; i++) {
+        if ((bytes[i] & 0xC0) != 0x80) count++;
     }
     return count;
+}
+
+static inline nova_int nova_str_char_len(nova_str s) {
+    return (nova_int)nova_utf8_count_starts(s.ptr, s.len);
 }
 
 /* nova_str_char_at объявлен в array.h (после NovaOpt_nova_int instantiation). */
@@ -596,12 +654,8 @@ static inline void nova_print_f32(nova_f32 v)  { char buf[32]; int n = nova_f32_
 static inline void nova_print_bool(nova_bool v) { printf("%s", v ? "true" : "false"); }
 static inline void nova_print_str(nova_str v)   { fwrite(v.ptr, 1, v.len, stdout); }
 static inline void nova_print_char(nova_int cp) {
-    if (cp < 0 || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) cp = 0xFFFD;
-    char buf[4]; size_t n;
-    if (cp < 0x80)        { buf[0]=(char)cp; n=1; }
-    else if (cp < 0x800)  { buf[0]=(char)(0xC0|(cp>>6)); buf[1]=(char)(0x80|(cp&0x3F)); n=2; }
-    else if (cp < 0x10000){ buf[0]=(char)(0xE0|(cp>>12)); buf[1]=(char)(0x80|((cp>>6)&0x3F)); buf[2]=(char)(0x80|(cp&0x3F)); n=3; }
-    else                  { buf[0]=(char)(0xF0|(cp>>18)); buf[1]=(char)(0x80|((cp>>12)&0x3F)); buf[2]=(char)(0x80|((cp>>6)&0x3F)); buf[3]=(char)(0x80|(cp&0x3F)); n=4; }
+    nova_byte buf[4];
+    size_t n = nova_utf8_encode_replacing(buf, cp);
     fwrite(buf, 1, n, stdout);
 }
 static inline void nova_print_newline(void)     { putchar('\n'); }
@@ -639,8 +693,8 @@ typedef struct { char _dummy; } nova_unit;
 #include "fibers.h"
 
 /* ---- Plan 04 Этап 6: Buffer удалён, заменён split'ом ---- */
-/* string_builder.h — Plan 109 (D179): только UTF-8 utility helpers
- * (_nova_validate_utf8 для str.from_bytes_*). StringBuilder type сам теперь
+/* string_builder.h retains string helpers for the C bootstrap.
+ * StringBuilder type сам теперь
  * Nova-defined в std/runtime/string_builder.nv.
  * write_buffer.h / read_buffer.h — Plan 91.12 (D126 retract, 2026-06-01)
  * удалены целиком: WriteBuffer/ReadBuffer теперь Nova-defined records
