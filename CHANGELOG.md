@@ -34,12 +34,26 @@ Oracle compiles Nova to C and then to a native binary.
   selection still exits with an error (rows [2164](https://github.com/nv-lang/nova/blob/c77f41ed413c8733b240226002ad8ca35aabec83/docs/plans/221.1-bug-sweep.md#L2645) and 1040).
 - The type checker indexes type declarations for `consume` checks and
   rebuilds the index after edits to the module items. The index preserves
-  the first declaration in module order. The before-and-after corpus check on the
-  submitted build found identical diagnostics and generated C
+  the first declaration in module order. Diagnostics matched across 2,922
+  sources and all 822 pairs of emitted C files were byte-identical.
+  With three rebuilds per mode on Canopus `c4aeb8a6` on Selectel, median time
+  fell from 366.05 to 144.56 seconds in dev and from 434.00 to 145.24 seconds
+  in release. Both series used nova-compress 0.2.2. Load varied across runs
   ([Canopus task 363](https://github.com/nv-lang/nova/commit/feedb1237bd4ae412cdbb7ae62df3a174ff878bf)).
+- String transformations reuse the input buffer when the resulting bytes
+  match it. This includes ASCII and Unicode case conversion, replacement,
+  and normalization. Non-ASCII NFC and NFKC still use temporary scalar
+  arrays (row 2170).
+- The standard library and C runtime share UTF-8 primitives for validation,
+  traversal, and encoding within their respective layers.
 
 ### Fixed
 
+- `ReadBuffer.read_char` and `read_str` reject malformed UTF-8, including
+  overlong encodings and surrogates, and leave the cursor in place
+  (row 2171).
+- `Url.encode_query` percent-encodes each UTF-8 byte in a multibyte
+  character. For example, `é` encodes as `%C3%A9` (row 2172).
 - A network wait or sleep interrupted by cancellation now completes its
   own protocol. The cancellation reaches the owning supervised block,
   spawned child, or detached body after the intervening layer has run its
