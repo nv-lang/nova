@@ -273,7 +273,9 @@ fn handed_layout_module(ctx Ctx, d DeclId) -> Option[str] {
         FieldRows(_, _) | VariantRows(_, _) => true
     }
     if !has_layout { return None }
-    if ctx.c_name_struct_taken(td.name) { return None }
+    // A type the shell already names can be defined in an included runtime
+    // header. Emitting our own tag would conflict with an anonymous typedef.
+    if ctx.c_name_fixed("Nova_${td.name}") || ctx.c_name_fixed("NovaValue_${td.name}") { return None }
     match handed_type_home(ctx, d, td.name) {
         Some(home) => if ctx.interop.has_module(home) { None } else { Some(home.replace(".", "_")) }
         None => None
