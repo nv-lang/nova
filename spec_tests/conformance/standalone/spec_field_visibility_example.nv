@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT Nova: 3
+
+module standalone.spec_field_visibility_example
+
+export type Counter priv {
+    pub ro name str
+    mut count int
+}
+
+export fn Counter.new(name str) -> Counter => { name, count: 0 }
+
+export fn Counter mut @add(amount int) {
+    @count += amount
+}
+
+export fn Counter @total() -> int => @count
+
+fn main() Io -> () {
+    mut counter = Counter.new("Nova")
+    counter.add(3)
+    println("${counter.name}: ${counter.total()}")
+}

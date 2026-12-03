@@ -17,33 +17,43 @@ source_date: 2026-08-02
 
 ---
 
-## 1. TL;DR
+## 1. Видимость полей на примере
+
+Если запись объявлена с `type Counter priv`, её поля доступны
+по умолчанию внутри модуля. Модификатор `pub` открывает отдельное
+поле. В примере вызывающий код может читать `name`, а для изменения
+счётчика использует публичный метод `add`.
+
+<!-- nova-example: ../../spec_tests/conformance/standalone/spec_field_visibility_example.nv -->
 
 ```nova
-export type Account {
-    ro name str               // public, immutable
-    priv mut balance f64      // private, mutable (only Account methods can touch it)
+module standalone.spec_field_visibility_example
+
+export type Counter priv {
+    pub ro name str
+    mut count int
 }
 
-export fn Account.new(n str) -> Account =>
-    { name: n, balance: 0.0 }
+export fn Counter.new(name str) -> Counter => { name, count: 0 }
 
-export fn Account @deposit(amount f64) {
-    @balance = @balance + amount    // OK — inside Account method
+export fn Counter mut @add(amount int) {
+    @count += amount
 }
 
-// External code:
-ro acc = Account.new("alice")
-ro n   = acc.name           // ✅ public
-ro b   = acc.balance        // ❌ E_PRIV_FIELD_READ
-acc.balance = 100.0         // ❌ E_PRIV_FIELD_WRITE
+export fn Counter @total() -> int => @count
+
+fn main() Io -> () {
+    mut counter = Counter.new("Nova")
+    counter.add(3)
+    println("${counter.name}: ${counter.total()}")
+}
 ```
 
-Видимость по умолчанию — **public** (согласуется с экспортируемыми-по-регистру
-полями Go и дефолтами Kotlin/Swift на 92.4% API-поверхности, по замерам на типах
-kubernetes API). Опт-ин `priv` на поле — когда нужна защита инварианта.
-
----
+Программа печатает `Nova: 3`. Поле `count` видно и свободным
+функциям того же модуля. Из другого модуля чтение такого поля
+отклоняется с `E_FIELD_MODULE_PRIVATE`. Если поле должно быть
+видно только из методов собственного типа, используйте `priv(type)`.
+[D281](../../spec/decisions/02-types.md#current-d281)
 
 ## 2. Когда использовать `priv`
 
@@ -118,6 +128,10 @@ s.len = 0    // ❌ E_PRIV_FIELD_WRITE — uniform for every T
 ---
 
 ## 4. Диагностические коды (формат Plan 50 D102)
+
+Для модульной границы `priv` используйте `E_FIELD_MODULE_PRIVATE`.
+Коды `E_PRIV_FIELD_READ` и `E_PRIV_FIELD_WRITE` ниже относятся к
+границе типа `priv(type)`.
 
 | Код | Место | Когда |
 |---|---|---|

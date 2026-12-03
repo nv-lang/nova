@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT before: 1
+// EXPECT_STDOUT after: 7
+
+module standalone.spec_pointer_access_example
+
+fn main() Io -> () {
+    mut value = 1
+    ro p = &value
+    println("before: ${p.read()}")
+    p.write(7)
+    println("after: ${value}")
+}

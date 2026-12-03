@@ -10,20 +10,32 @@ source_date: 2026-08-02
 > Руководство для пользователя по работе с потребляемыми типами:
 > связывания, передача владения, заём-представление, жизненный цикл.
 
-## TL;DR
+## Передайте владение и используйте ресурс
+
+Привязка `consume first` получает ресурс. При `consume second = first`
+владение переходит к `second`. Используйте ресурс через новую
+привязку. Метод с получателем `consume` принимает владение.
+
+<!-- nova-example: ../../spec_tests/conformance/standalone/spec_consume_transfer_example.nv -->
 
 ```nova
-consume x = Token.new(7)    // ✓ ownership binding
-ro y = x                   // ✗ E_VIEW_BINDING_FORBIDDEN
-consume y = x               // ✓ move (x dead, y owns)
-ro v = x.release()         // ✓ consume via method
+module standalone.spec_consume_transfer_example
+
+type Token consume { id int }
+
+fn Token consume @into_id() -> int => @id
+
+fn main() Io -> () {
+    consume first = Token { id: 7 }
+    consume second = first
+    println(second.into_id())
+}
 ```
 
-- **Владение** передаётся через `consume X = …`.
-- **Связывание-псевдоним** запрещено внутри тела функции (`ro Y = X`).
-- **Заём-представление (view-borrow)** разрешён ТОЛЬКО как параметр функции.
-- Каждое consume-связывание должно быть потреблено до выхода из области
-  видимости.
+Метод `into_id()` потребляет `second` и возвращает идентификатор.
+Программа печатает `7`. После передачи `first` недоступна.
+Если тип поддерживает автоматическую очистку, действуют
+[правила рантайма](../../spec/runtime.ru.md#память-и-владение-ресурсами).
 
 ## Что такое потребляемый тип?
 

@@ -3,17 +3,35 @@
 <!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
 # Typed pointers (`*T` family) + `unsafe` model
 
-> **Plan 118 / 118.5** (D216 V1 + V2 + V3 amends, **Plan 138.5 FINAL pointer
-> model**, D2 amend, D214 amend, D32 amend, D184 amend, **Plan 174.5
-> "everything through methods" amend**). **Status:** ✅ FINAL pointer model
-> ACTIVE 2026-06-11; operator access to pointees RETIRED 2026-07-09 in favour
-> of intrinsic methods (`E_POINTER_OP_USE_METHOD`); since 2026-08-05 the
-> retired write forms are rejected by `nova check` too, and a bare
-> `*uninit T` is enforced read-only.
+## Read and write through a pointer
 
-Production-grade FFI and low-level memory work require typed pointers.
-Plan 118 introduces the `*T` type family + the `unsafe` model + Null
-Pointer Optimization (NPO) for `Option[*T]` zero-cost null-safety.
+Use `&value` to take the address of a mutable variable.
+Call `p.read()` to read and `p.write(7)` to write through
+that pointer.
+
+<!-- nova-example: ../../spec_tests/conformance/standalone/spec_pointer_access_example.nv -->
+
+```nova
+module standalone.spec_pointer_access_example
+
+fn main() Io -> () {
+    mut value = 1
+    ro p = &value
+    println("before: ${p.read()}")
+    p.write(7)
+    println("after: ${value}")
+}
+```
+
+The program prints `before: 1` and `after: 7`. The binding
+`ro p` fixes the address. The pointer type `*mut int` permits
+writing to the value at that address.
+
+The call `p.read()` reads the value. D483 specifies
+`p*.method()` for an explicit method call through the pointer.
+Oracle 0.1.11 rejects that form, so the example demonstrates
+the implemented read and write operations.
+[D216 and D483](../../spec/syntax.md#access-through-a-raw-pointer)
 
 ## Pointer-mutability model: "arrow → box" (Plan 138.5 FINAL)
 

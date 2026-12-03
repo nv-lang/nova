@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT value: 1 2
+// EXPECT_STDOUT record: 2 2
+
+module standalone.spec_value_reference_example
+
+type ValueCounter value { count int }
+type SharedCounter { count int }
+
+fn main() Io -> () {
+    mut value = ValueCounter { count: 1 }
+    mut copy = value
+    copy.count = 2
+    println("value: ${value.count} ${copy.count}")
+
+    mut record = SharedCounter { count: 1 }
+    mut second = record
+    second.count = 2
+    println("record: ${record.count} ${second.count}")
+}

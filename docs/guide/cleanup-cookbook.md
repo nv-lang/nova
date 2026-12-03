@@ -8,6 +8,34 @@
 > common resource patterns (connection pools, file handles, transactions,
 > locks), anti-patterns + debugging, performance tips.
 
+## Run cleanup when a scope exits
+
+Put the cleanup action in `defer { … }`. If a scope contains
+several of these actions, Nova runs them in reverse registration order.
+
+<!-- nova-example: ../../spec_tests/conformance/standalone/spec_cleanup_order_example.nv -->
+
+```nova
+module standalone.spec_cleanup_order_example
+
+fn work() Io -> int {
+    defer { println("first cleanup") }
+    defer { println("second cleanup") }
+    println("body")
+    return 7
+}
+
+fn main() Io -> () {
+    ro result = work()
+    println(result)
+}
+```
+
+`work()` prints `body` and starts returning. Before the caller
+receives the result, Nova runs `second cleanup`, then `first cleanup`.
+After the return, `main` prints `7`.
+[Cleanup rules](../../spec/runtime.md#scope-cleanup)
+
 ## Section 1 — Migration patterns
 
 ### 1.1 From the Rust `Drop` trait

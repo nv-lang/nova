@@ -2,6 +2,32 @@
 
 **English** | [Русский](channels.ru.md)
 
+Create a channel with room for one value. Send a value, close the writer, then receive from the reader.
+
+<!-- nova-example: ../../spec_tests/conformance/standalone/spec_channel_example.nv -->
+
+```nova
+module standalone.spec_channel_example
+
+fn main() Io -> () {
+    ro (tx, rx) = Channel[int].new(1)
+    println(tx.send(7))
+    tx.close()
+
+    select {
+        Some(value) = rx => { println(value) }
+        None = rx => { println("closed too early") }
+    }
+
+    select {
+        Some(_) = rx => { println("unexpected value") }
+        None = rx => { println("closed") }
+    }
+}
+```
+
+The program prints `true`, `7`, then `closed` on separate lines. The first `select` receives the buffered value. The next one sees that the closed channel is empty.
+
 `Channel[T]` is the primary inter-fiber communication primitive. The
 model is **capability-split** (Rust mpsc-style): `Channel[T].new(cap)`
 returns a **pair** of objects with split capabilities —

@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 7
+
+module standalone.spec_consume_transfer_example
+
+type Token consume { id int }
+
+fn Token consume @into_id() -> int => @id
+
+fn main() Io -> () {
+    consume first = Token { id: 7 }
+    consume second = first
+    println(second.into_id())
+}

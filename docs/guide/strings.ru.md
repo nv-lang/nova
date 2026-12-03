@@ -12,6 +12,32 @@ source_date: 2026-08-02
 > **линзы представления**, а координаты **байтовые**. Цена всегда видима —
 > под `[i]` или `len` нет скрытого O(n).
 
+## Байты, кодовые точки и графемы
+
+Используйте `bytes()`, чтобы читать байты UTF-8. Используйте
+`chars()`, чтобы обойти кодовые точки. Если нужны видимые символы,
+импортируйте `std.unicode` и вызовите `graphemes()`.
+
+<!-- nova-example: ../../spec_tests/conformance/standalone/spec_string_units_example.nv -->
+
+```nova
+module standalone.spec_string_units_example
+
+import std.unicode
+
+fn main() Io -> () {
+    ro text = "e\u{0301}"
+    println("bytes: ${text.bytes().len()}")
+    println("code points: ${text.chars().count()}")
+    println("graphemes: ${text.graphemes().count()}")
+}
+```
+
+В примере буква `e` и комбинируемый знак ударения занимают три
+байта UTF-8. Это две кодовые точки и одна графема. Программа
+печатает соответственно `3`, `2` и `1`.
+Имена методов задаёт [D410](../../spec/decisions/03-syntax.md#current-d410).
+
 ## Модель
 
 `str` хранит UTF-8 как `(ptr *u8, len int)` и **всегда валидный UTF-8**
@@ -20,34 +46,34 @@ source_date: 2026-08-02
 
 ```
                           str  (thin: identity, slice s[a..b], search→byte-offset)
-        as_bytes() ▼                              as_chars() ▼
+        bytes() ▼                              chars() ▼
    ro []u8  (Vec[u8] view)                   CharsIter  (decoding stream)
-   O(1) [i] / len() / slice / iterate        next / count / nth / is_empty — O(n)
+   O(1) [i] / len() / slice / iterate        next / count / is_empty — O(n)
    ── byte layer (u8) ──                      ── codepoint layer (char) ──
 
-        as_graphemes() ▼   (opt-in: import std.unicode)
+        graphemes() ▼   (opt-in: import std.unicode)
    GraphemesIter  (UAX #29 cluster stream)
    next / count / is_empty — O(n);  no [i]
    ── grapheme layer (visible "character", a str slice) ──
 
-        as_words() ▼   (opt-in: import std.unicode)
+        words() ▼   (opt-in: import std.unicode)
    WordsIter  (UAX #29 word segments; O(1) to create)
    next / count / is_empty;  no [i]
    ── word layer (words / spaces / punctuation, str slices) ──
 
-        as_sentences() ▼   (opt-in: import std.unicode)
+        sentences() ▼   (opt-in: import std.unicode)
    SentencesIter  (UAX #29 sentence segments; O(1) to create)
    next / count / is_empty;  no [i]
    ── sentence layer (a sentence + its trailing whitespace, str slices) ──
 ```
 
-- **`as_bytes()` — реинтерпретация** — байты физически лежат непрерывно, так что
+- **`bytes()` — реинтерпретация** — байты физически лежат непрерывно, так что
   это настоящий `ro []u8` с O(1) `[i]`/`len()`. Zero-copy.
-- **`as_chars()` — декодирующая линза** — codepoint-ы вычисляются на лету, так что
-  это *поток* (итератор), а не коллекция: `count()`/`nth(i)` — O(n), и намеренно
+- **`chars()` — декодирующая линза** — codepoint-ы вычисляются на лету, так что
+  это *поток* (итератор), а не коллекция: `count()` — O(n), и намеренно
   **нет позиционного `at(i)`/`len()`** (это приглашало бы `for i in 0..len {
   at(i) }` = O(n²)). Зеркалит `str::chars()` из Rust.
-- **`as_graphemes()` — линза пользовательского восприятия** — extended grapheme
+- **`graphemes()` — линза пользовательского восприятия** — extended grapheme
   clusters (UAX #29): то, что человек видит как один символ, даже когда он
   тянется на несколько codepoint-ов (`é` = `e`+◌́; `🇺🇸` = 2 regional indicators;
   `👨‍👩‍👧` = ZWJ-emoji последовательность — каждый — **один** графема). Тоже
@@ -55,10 +81,10 @@ source_date: 2026-08-02
   (`import std.unicode`), потому что нужны Unicode-таблицы — байтовый/codepoint-слои
   выше остаются без таблиц. См. [Unicode-операции](#unicode-operations-opt-in-stdunicode)
   ниже.
-- **`as_words()` — word-segment линза** — границы слов UAX #29 (`import
+- **`words()` — word-segment линза** — границы слов UAX #29 (`import
   std.unicode`); итерирует слова, пробелы и пунктуацию как `str`-срезы. O(1) на
   создание (forward state-machine, лениво). Питает `to_titlecase`.
-- **`as_sentences()` — sentence-segment линза** — границы предложений UAX #29
+- **`sentences()` — sentence-segment линза** — границы предложений UAX #29
   (`import std.unicode`); итерирует предложения (каждое с хвостовым пробелом
   и терминатором) как `str`-срезы. O(1) на создание (forward state-machine,
   лениво). Примечание: алгоритм UAX #29 по умолчанию **не имеет словаря
@@ -70,10 +96,10 @@ source_date: 2026-08-02
 | Ты хочешь | Используй | Цена |
 |---|---|---|
 | длину в байтах | `s.byte_len()` | O(1) |
-| число codepoint-ов | `s.as_chars().count()` | O(n) |
-| число графем | `s.as_graphemes().count()` (`import std.unicode`) | O(n) |
-| число слов | `s.as_words().count()` (`import std.unicode`) | O(n) |
-| число предложений | `s.as_sentences().count()` (`import std.unicode`) | O(n) |
+| число codepoint-ов | `s.chars().count()` | O(n) |
+| число графем | `s.graphemes().count()` (`import std.unicode`) | O(n) |
+| число слов | `s.words().count()` (`import std.unicode`) | O(n) |
+| число предложений | `s.sentences().count()` (`import std.unicode`) | O(n) |
 
 Голого `s.len()` **нет** — у `str` три расходящиеся длины (байты, codepoint-ы,
 графемы), так что единица всегда явная. `s.len()` → `E_STR_NO_LEN`.
@@ -82,9 +108,8 @@ source_date: 2026-08-02
 
 | Ты хочешь | Используй | Цена |
 |---|---|---|
-| i-й байт | `s.as_bytes()[i]` → `u8` (panic OOB) | O(1) |
-| i-й codepoint | `s.as_chars().nth(i)` → `Option[char]` | O(n) |
-| codepoint + байтовый offset | `s.as_chars().indices()` → `CharIndicesIter` → `Option[(int, char)]` | O(n) на шаг |
+| i-й байт | `s.bytes()[i]` → `u8` (panic OOB) | O(1) |
+| codepoint + байтовый offset | `s.chars().indices()` → `CharIndicesIter` → `Option[(int, char)]` | O(n) на шаг |
 
 Целочисленного индекса `s[i]` **нет** — codepoint-индексация UTF-8 — это O(n),
 спрятанный за `[i]`. `s[i]` → `E_STR_NO_INT_INDEX`.
@@ -118,14 +143,14 @@ match s.find("=") {           // find returns a BYTE offset
 
 ```nova
 for c in s { ... }            // char (codepoints) — the default unit
-for b in s.as_bytes() { ... } // u8 (bytes) — explicit
+for b in s.bytes() { ... } // u8 (bytes) — explicit
 ```
 
 ## Владеющие копии
 
-Линзы `as_*` заимствуют (zero-copy). Для независимого владеющего значения
-используй `to_*`: `s.to_bytes() -> []u8`, `s.to_chars() -> []char` (обе
-аллоцируют).
+Чтобы получить независимый массив байтов, вызовите `s.bytes().clone()`.
+Если нужен массив кодовых точек, создайте `[]char` и добавьте в
+него значения при обходе `s.chars()`.
 
 ## Unicode-операции (опт-ин: `std/unicode`)
 
@@ -158,17 +183,17 @@ assert(normalize_nfkc("ﬁ") == "fi")            // compatibility fold of the li
 
 ### Графемные кластеры (UAX #29)
 
-`str.@as_graphemes() -> GraphemesIter` — третья линза — итерируй по
+`str.@graphemes() -> GraphemesIter` — третья линза — итерируй по
 пользовательски-воспринимаемым символам:
 
 ```nova
 import std.unicode
 
-assert("é".as_graphemes().count() == 1)        // e + combining acute → 1
-assert("🇺🇸".as_graphemes().count() == 1)        // 2 regional indicators → 1 flag
-assert("👨‍👩‍👧".as_graphemes().count() == 1)        // ZWJ-emoji family → 1
+assert("é".graphemes().count() == 1)        // e + combining acute → 1
+assert("🇺🇸".graphemes().count() == 1)        // 2 regional indicators → 1 flag
+assert("👨‍👩‍👧".graphemes().count() == 1)        // ZWJ-emoji family → 1
 
-for g in "a🇺🇸b".as_graphemes() {              // g is a str slice of one cluster
+for g in "a🇺🇸b".graphemes() {              // g is a str slice of one cluster
     // "a", "🇺🇸", "b"
 }
 ```
@@ -252,19 +277,19 @@ Unicode-классификация вне области видимости (ASC
 
 ### Сегментация слов и title-casing (UAX #29)
 
-`str.@as_words() -> WordsIter` — четвёртая линза — итерируй UAX #29 word-сегменты
+`str.@words() -> WordsIter` — четвёртая линза — итерируй UAX #29 word-сегменты
 (слова, пробелы и пунктуацию — каждый кусок между границами). O(1) на создание
 (forward state-machine, лениво — без жадной материализации границ).
 
 ```nova
 import std.unicode
 
-assert("can't 3.14".as_words().count() == 3)         // "can't" | " " | "3.14"
+assert("can't 3.14".words().count() == 3)         // "can't" | " " | "3.14"
 assert(to_titlecase("hello world") == "Hello World") // first cased char per word
 assert(to_titlecase("ﬁle") == "File")                // ﬁ → "Fi" (title mapping)
 ```
 
-- `as_words()` / `WordsIter` — `next()`/`count()`/`is_empty()`, правила границ
+- `words()` / `WordsIter` — `next()`/`count()`/`is_empty()`, правила границ
   UAX #29 WB1–WB16 (обрабатывает `can't`, `3.14`, regional-indicator флаги,
   ZWJ-emoji).
 - `to_titlecase(s)` — титульные-регистр первого cased-символа каждого слова
@@ -273,7 +298,7 @@ assert(to_titlecase("ﬁle") == "File")                // ﬁ → "Fi" (title ma
 
 ### Сегментация предложений (UAX #29)
 
-`str.@as_sentences() -> SentencesIter` — пятая линза — итерируй UAX #29
+`str.@sentences() -> SentencesIter` — пятая линза — итерируй UAX #29
 sentence-сегменты (каждое предложение вместе с хвостовым пробелом
 и терминатором). O(1) на создание (forward state-machine, лениво;
 SB8-lookahead ограничен пер-сегментом, амортизированный O(1)).
@@ -281,17 +306,17 @@ SB8-lookahead ограничен пер-сегментом, амортизиро
 ```nova
 import std.unicode
 
-assert("3.4".as_sentences().count() == 1)            // ATerm between digits (SB6)
-assert("the resp. leaders are".as_sentences().count() == 1) // lowercase after "." (SB8)
+assert("3.4".sentences().count() == 1)            // ATerm between digits (SB6)
+assert("the resp. leaders are".sentences().count() == 1) // lowercase after "." (SB8)
 {
-    mut sv = "Hello! World".as_sentences()
+    mut sv = "Hello! World".sentences()
     assert(sv.next() == Some("Hello! "))             // STerm + space + capital → split
     assert(sv.next() == Some("World"))
     assert(sv.next() == None)
 }
 ```
 
-- `as_sentences()` / `SentencesIter` — `next()`/`count()`/`is_empty()`, правила
+- `sentences()` / `SentencesIter` — `next()`/`count()`/`is_empty()`, правила
   границ UAX #29 SB1–SB11 (+ SB998 default-no-break). Дефолтный UAX #29 **не
   имеет словаря сокращений**: `"Mr. Smith went home. He slept."` даёт три
   сегмента (`"Mr. "`, `"Smith went home. "`, `"He slept."`), потому что заглавная
@@ -341,7 +366,7 @@ ro r = Collator.order("a", "b")                  // Collator.order/key/same (DUC
   декодирование; одинокий или обрезанный суррогат — это `Err`, так что результат
   всегда валидный UTF-8 (R-UTF8).
 - `s.code_points() -> []int` — сырые `int` codepoint-ы (без `char`-обёртки),
-  те же значения, что `as_chars()` приведён к `int`.
+  те же значения, что `chars()` приведён к `int`.
 
 `from_utf16(s.encode_utf16()) == Ok(s)` round-trips на ASCII, BMP
 и суплементарных (например `"😀"`). Суррогатные хелперы (`is_high_surrogate`/
@@ -352,16 +377,16 @@ ro r = Collator.order("a", "b")                  // Collator.order/key/same (DUC
 | Операция | Метод | Примечания |
 |---|---|---|
 | длина в байтах | `str.byte_len()` | O(1), читает поле `len` |
-| байтовая линза | `str.as_bytes() -> ro []u8` | O(1) `[i]`/`len()` |
-| codepoint-линза | `str.as_chars() -> CharsIter` | `next`/`count`/`nth`/`is_empty` |
-| графемная линза | `str.as_graphemes() -> GraphemesIter` | `import std.unicode`; UAX #29 |
-| word-линза | `str.as_words() -> WordsIter` | `import std.unicode`; UAX #29 |
+| байтовая линза | `str.bytes() -> ro []u8` | O(1) `[i]`/`len()` |
+| codepoint-линза | `str.chars() -> CharsIter` | `next`/`count`/`is_empty` |
+| графемная линза | `str.graphemes() -> GraphemesIter` | `import std.unicode`; UAX #29 |
+| word-линза | `str.words() -> WordsIter` | `import std.unicode`; UAX #29 |
 | нормализация | `normalize_nfc/nfd/nfkc/nfkd(s)` | `import std.unicode`; UAX #15 |
 | case fold / map / title | `s.fold_case()`/`s.to_upper()`/`s.to_lower()`/`to_titlecase(s)` | `import std.unicode` |
 | case (ASCII-only) | `s.to_ascii_upper()`/`s.to_ascii_lower()` | всегда доступны, без импорта |
 | классификация char (Unicode) | `c.is_alphabetic`/`is_numeric`/`is_whitespace`/`general_category` | `import std.unicode`; 1:1 UCD |
 | char case (Unicode) | `c.to_uppercase()`/`to_lowercase() -> str` | `import std.unicode`; multi-cp |
-| codepoint + байтовый offset | `s.as_chars().indices() -> CharIndicesIter` | `next()->(int,char)` |
+| codepoint + байтовый offset | `s.chars().indices() -> CharIndicesIter` | `next()->(int,char)` |
 | срез | `str[a..b]` / `str.get(a..b)` | байтовый диапазон, zero-copy |
 | поиск | `find`/`rfind`/`contains`/`starts_with`/`ends_with` | байтовые offset-ы |
 | split/trim/replace/pad/repeat/concat | `transform`/`search` | см. std/runtime/string/ |
@@ -379,7 +404,7 @@ ro r = Collator.order("a", "b")                  // Collator.order/key/same (DUC
 
 | Ситуация | Используй | Пример |
 |---|---|---|
-| Нарушение инварианта (баг программиста), выход за границы | **panic** | `s.as_bytes()[i]` OOB; `s[a..b]` через границу codepoint-а |
+| Нарушение инварианта (баг программиста), выход за границы | **panic** | `s.bytes()[i]` OOB; `s[a..b]` через границу codepoint-а |
 | Ожидаемое отсутствие (не найдено, пусто, индекс за концом) | **`Option`** | `s.find(needle) -> Option[int]`; `iter.next() -> Option[char]` |
 | Восстановимая ошибка внешнего ввода | **`Result`** | `str.parse_int() -> Result[int, ParseIntError]`; `str.from_utf16() -> Result[str, _]` |
 | Best-effort декод ненадёжных байт | **lossy U+FFFD** | `str.from_bytes_lossy`; `cps_to_str` (invalid cp → `\u{FFFD}`) |

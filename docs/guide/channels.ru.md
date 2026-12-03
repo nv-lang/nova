@@ -2,6 +2,32 @@
 
 [English](channels.md) | **Русский**
 
+Создайте канал с буфером на одно значение. Отправьте значение, закройте конец записи и прочитайте из конца чтения.
+
+<!-- nova-example: ../../spec_tests/conformance/standalone/spec_channel_example.nv -->
+
+```nova
+module standalone.spec_channel_example
+
+fn main() Io -> () {
+    ro (tx, rx) = Channel[int].new(1)
+    println(tx.send(7))
+    tx.close()
+
+    select {
+        Some(value) = rx => { println(value) }
+        None = rx => { println("closed too early") }
+    }
+
+    select {
+        Some(_) = rx => { println("unexpected value") }
+        None = rx => { println("closed") }
+    }
+}
+```
+
+Программа печатает `true`, `7`, затем `closed` на отдельных строках. Первый `select` получает значение из буфера. Второй обнаруживает, что закрытый канал пуст.
+
 `Channel[T]` — основной примитив межфибровой коммуникации. Модель —
 **capability-split** (Rust mpsc-style): `Channel[T].new(cap)` возвращает
 **пару** объектов с разделёнными правами — `ChanWriter[T]` («только

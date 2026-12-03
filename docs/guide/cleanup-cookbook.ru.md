@@ -13,6 +13,34 @@ source_date: 2026-08-08
 > resource-паттерны (пулы соединений, файловые хендлы, транзакции,
 > блокировки), анти-паттерны + отладка, советы по производительности.
 
+## Действие при выходе из области
+
+Поместите действие очистки в `defer { … }`. Если в области несколько
+таких действий, Nova выполняет их в порядке, обратном регистрации.
+
+<!-- nova-example: ../../spec_tests/conformance/standalone/spec_cleanup_order_example.nv -->
+
+```nova
+module standalone.spec_cleanup_order_example
+
+fn work() Io -> int {
+    defer { println("first cleanup") }
+    defer { println("second cleanup") }
+    println("body")
+    return 7
+}
+
+fn main() Io -> () {
+    ro result = work()
+    println(result)
+}
+```
+
+`work()` печатает `body` и начинает возврат. Перед передачей
+результата вызывающему коду выполняются `second cleanup`, затем
+`first cleanup`. После возврата `main` печатает `7`.
+[Правила очистки](../../spec/runtime.ru.md#очистка-области)
+
 ## Раздел 1 — Паттерны миграции
 
 ### 1.1 Из Rust `Drop` trait

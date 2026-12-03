@@ -12,34 +12,43 @@ comparison with mainstream languages.
 
 ---
 
-## 1. TL;DR
+## 1. Field visibility in practice
+
+In a record declared as `type Counter priv`, fields are visible
+within the module by default. The `pub` modifier exposes an
+individual field. In the example, calling code can read `name`
+and uses the public `add` method to update the counter.
+
+<!-- nova-example: ../../spec_tests/conformance/standalone/spec_field_visibility_example.nv -->
 
 ```nova
-export type Account {
-    ro name str               // public, immutable
-    priv mut balance f64      // private, mutable (only Account methods can touch it)
+module standalone.spec_field_visibility_example
+
+export type Counter priv {
+    pub ro name str
+    mut count int
 }
 
-export fn Account.new(n str) -> Account =>
-    { name: n, balance: 0.0 }
+export fn Counter.new(name str) -> Counter => { name, count: 0 }
 
-export fn Account @deposit(amount f64) {
-    @balance = @balance + amount    // OK — inside Account method
+export fn Counter mut @add(amount int) {
+    @count += amount
 }
 
-// External code:
-ro acc = Account.new("alice")
-ro n   = acc.name           // ✅ public
-ro b   = acc.balance        // ❌ E_PRIV_FIELD_READ
-acc.balance = 100.0         // ❌ E_PRIV_FIELD_WRITE
+export fn Counter @total() -> int => @count
+
+fn main() Io -> () {
+    mut counter = Counter.new("Nova")
+    counter.add(3)
+    println("${counter.name}: ${counter.total()}")
+}
 ```
 
-Default visibility is **public** (consistent with Go's exported-by-
-case-style fields and Kotlin/Swift defaults in 92.4% of API surface,
-as measured on kubernetes API types). Opt-in `priv` per field when
-you need invariant protection.
-
----
+The program prints `Nova: 3`. Free functions in the same module
+can also access `count`. Reading that field from another module
+is rejected with `E_FIELD_MODULE_PRIVATE`. Use `priv(type)` to
+limit a field to methods of its own type.
+[D281](../../spec/decisions/02-types.md#current-d281)
 
 ## 2. When to use `priv`
 
@@ -114,6 +123,10 @@ s.len = 0    // ❌ E_PRIV_FIELD_WRITE — uniform for every T
 ---
 
 ## 4. Diagnostic codes (Plan 50 D102 format)
+
+For a module boundary declared with `priv`, the diagnostic is
+`E_FIELD_MODULE_PRIVATE`. The table lists `E_PRIV_FIELD_READ`
+and `E_PRIV_FIELD_WRITE` for the `priv(type)` boundary.
 
 | Code | Site | When |
 |---|---|---|

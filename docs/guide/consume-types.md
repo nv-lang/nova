@@ -5,19 +5,34 @@
 > User-facing guide to working with consume-types: bindings, ownership
 > transfer, view-borrow, lifecycle.
 
-## TL;DR
+## Transfer ownership and use a resource
+
+The binding `consume first` owns the resource. The declaration
+`consume second = first` transfers ownership to `second`. Use the
+resource through the new binding. A method with a `consume`
+receiver takes ownership.
+
+<!-- nova-example: ../../spec_tests/conformance/standalone/spec_consume_transfer_example.nv -->
 
 ```nova
-consume x = Token.new(7)    // ✓ ownership binding
-ro y = x                   // ✗ E_VIEW_BINDING_FORBIDDEN
-consume y = x               // ✓ move (x dead, y owns)
-ro v = x.release()         // ✓ consume via method
+module standalone.spec_consume_transfer_example
+
+type Token consume { id int }
+
+fn Token consume @into_id() -> int => @id
+
+fn main() Io -> () {
+    consume first = Token { id: 7 }
+    consume second = first
+    println(second.into_id())
+}
 ```
 
-- **Ownership** moves via `consume X = …`.
-- **Alias binding** is forbidden inside a function body (`ro Y = X`).
-- **View-borrow** is allowed ONLY as a function parameter.
-- Every consume-binding must be consumed before scope exit.
+The method `into_id()` consumes `second` and returns the ID.
+The program prints `7`. The original binding `first` is unavailable
+after the transfer. If the type supports automatic cleanup, the
+[runtime cleanup rules](../../spec/runtime.md#memory-and-resource-ownership)
+apply.
 
 ## What is a consume-type?
 

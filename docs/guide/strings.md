@@ -7,6 +7,32 @@
 > **representation lenses**, and coordinates are **byte-based**. Cost is always
 > visible — there is no hidden O(n) under `[i]` or `len`.
 
+## Bytes, code points, and graphemes
+
+Use `bytes()` to read UTF-8 bytes and `chars()` to iterate over code
+points. To work with visible characters, import `std.unicode` and
+call `graphemes()`.
+
+<!-- nova-example: ../../spec_tests/conformance/standalone/spec_string_units_example.nv -->
+
+```nova
+module standalone.spec_string_units_example
+
+import std.unicode
+
+fn main() Io -> () {
+    ro text = "e\u{0301}"
+    println("bytes: ${text.bytes().len()}")
+    println("code points: ${text.chars().count()}")
+    println("graphemes: ${text.graphemes().count()}")
+}
+```
+
+In the example, `e` and a combining accent occupy three UTF-8
+bytes. They form two code points and one grapheme. The program
+prints `3`, `2`, and `1`, respectively.
+[D410](../../spec/decisions/03-syntax.md#current-d410) defines the method names.
+
 ## The model
 
 `str` stores UTF-8 as `(ptr *u8, len int)` and is **always valid UTF-8**
@@ -15,44 +41,44 @@ you pick a **lens**:
 
 ```
                           str  (thin: identity, slice s[a..b], search→byte-offset)
-        as_bytes() ▼                              as_chars() ▼
+        bytes() ▼                              chars() ▼
    ro []u8  (Vec[u8] view)                   CharsIter  (decoding stream)
-   O(1) [i] / len() / slice / iterate        next / count / nth / is_empty — O(n)
+   O(1) [i] / len() / slice / iterate        next / count / is_empty — O(n)
    ── byte layer (u8) ──                      ── codepoint layer (char) ──
 
-        as_graphemes() ▼   (opt-in: import std.unicode)
+        graphemes() ▼   (opt-in: import std.unicode)
    GraphemesIter  (UAX #29 cluster stream)
    next / count / is_empty — O(n);  no [i]
    ── grapheme layer (visible "character", a str slice) ──
 
-        as_words() ▼   (opt-in: import std.unicode)
+        words() ▼   (opt-in: import std.unicode)
    WordsIter  (UAX #29 word segments; O(1) to create)
    next / count / is_empty;  no [i]
    ── word layer (words / spaces / punctuation, str slices) ──
 
-        as_sentences() ▼   (opt-in: import std.unicode)
+        sentences() ▼   (opt-in: import std.unicode)
    SentencesIter  (UAX #29 sentence segments; O(1) to create)
    next / count / is_empty;  no [i]
    ── sentence layer (a sentence + its trailing whitespace, str slices) ──
 ```
 
-- **`as_bytes()` is a reinterpretation** — the bytes physically lie contiguously,
+- **`bytes()` is a reinterpretation** — the bytes physically lie contiguously,
   so it's a real `ro []u8` with O(1) `[i]`/`len()`. Zero-copy.
-- **`as_chars()` is a decoding lens** — codepoints are computed on the fly, so it's
-  a *stream* (iterator), not a collection: `count()`/`nth(i)` are O(n), and there is
+- **`chars()` is a decoding lens** — codepoints are computed on the fly, so it's
+  a *stream* (iterator), not a collection: `count()` are O(n), and there is
   deliberately **no positional `at(i)`/`len()`** (that would invite `for i in
   0..len { at(i) }` = O(n²)). Mirrors Rust `str::chars()`.
-- **`as_graphemes()` is the user-perceived lens** — extended grapheme clusters
+- **`graphemes()` is the user-perceived lens** — extended grapheme clusters
   (UAX #29): what a human sees as one character even when it spans several
   codepoints (`é` = `e`+◌́; `🇺🇸` = 2 regional indicators; `👨‍👩‍👧` = a ZWJ-emoji
   sequence — each is **one** grapheme). Also a *stream* (`next`/`count`/`is_empty`,
   O(n), no `[i]`). It is **opt-in** (`import std.unicode`) because it needs Unicode
   tables — the byte/codepoint layers above stay table-free. See
   [Unicode operations](#unicode-operations-opt-in-stdunicode) below.
-- **`as_words()` is the word-segment lens** — UAX #29 word boundaries (`import
+- **`words()` is the word-segment lens** — UAX #29 word boundaries (`import
   std.unicode`); iterates words, whitespace and punctuation as `str` slices. O(1) to
   create (forward state-machine, lazy). Powers `to_titlecase`.
-- **`as_sentences()` is the sentence-segment lens** — UAX #29 sentence boundaries
+- **`sentences()` is the sentence-segment lens** — UAX #29 sentence boundaries
   (`import std.unicode`); iterates sentences (each with its trailing whitespace and
   terminator) as `str` slices. O(1) to create (forward state-machine, lazy). Note: the default UAX #29
   algorithm has **no abbreviation dictionary**, so `"Mr. Smith"` splits after `Mr.`
@@ -64,10 +90,10 @@ you pick a **lens**:
 | You want | Use | Cost |
 |---|---|---|
 | byte length | `s.byte_len()` | O(1) |
-| codepoint count | `s.as_chars().count()` | O(n) |
-| grapheme count | `s.as_graphemes().count()` (`import std.unicode`) | O(n) |
-| word count | `s.as_words().count()` (`import std.unicode`) | O(n) |
-| sentence count | `s.as_sentences().count()` (`import std.unicode`) | O(n) |
+| codepoint count | `s.chars().count()` | O(n) |
+| grapheme count | `s.graphemes().count()` (`import std.unicode`) | O(n) |
+| word count | `s.words().count()` (`import std.unicode`) | O(n) |
+| sentence count | `s.sentences().count()` (`import std.unicode`) | O(n) |
 
 There is **no bare `s.len()`** — `str` has three diverging lengths (bytes,
 codepoints, graphemes), so the unit is always explicit. `s.len()` → `E_STR_NO_LEN`.
@@ -76,9 +102,8 @@ codepoints, graphemes), so the unit is always explicit. `s.len()` → `E_STR_NO_
 
 | You want | Use | Cost |
 |---|---|---|
-| i-th byte | `s.as_bytes()[i]` → `u8` (panics OOB) | O(1) |
-| i-th codepoint | `s.as_chars().nth(i)` → `Option[char]` | O(n) |
-| codepoint + byte offset | `s.as_chars().indices()` → `CharIndicesIter` → `Option[(int, char)]` | O(n) per step |
+| i-th byte | `s.bytes()[i]` → `u8` (panics OOB) | O(1) |
+| codepoint + byte offset | `s.chars().indices()` → `CharIndicesIter` → `Option[(int, char)]` | O(n) per step |
 
 There is **no `s[i]`** integer index — codepoint-indexing UTF-8 is O(n) hiding
 behind `[i]`. `s[i]` → `E_STR_NO_INT_INDEX`.
@@ -111,13 +136,14 @@ match s.find("=") {           // find returns a BYTE offset
 
 ```nova
 for c in s { ... }            // char (codepoints) — the default unit
-for b in s.as_bytes() { ... } // u8 (bytes) — explicit
+for b in s.bytes() { ... } // u8 (bytes) — explicit
 ```
 
 ## Owned copies
 
-`as_*` lenses borrow (zero-copy). For an independent owned value use `to_*`:
-`s.to_bytes() -> []u8`, `s.to_chars() -> []char` (both allocate).
+Use `s.bytes().clone()` to obtain an independent byte array. For
+an array of code points, create a `[]char` and append values as
+you iterate over `s.chars()`.
 
 ## Unicode operations (opt-in: `std/unicode`)
 
@@ -148,17 +174,17 @@ official `NormalizationTest.txt`.
 
 ### Grapheme clusters (UAX #29)
 
-`str.@as_graphemes() -> GraphemesIter` is the third lens — iterate over
+`str.@graphemes() -> GraphemesIter` is the third lens — iterate over
 user-perceived characters:
 
 ```nova
 import std.unicode
 
-assert("é".as_graphemes().count() == 1)        // e + combining acute → 1
-assert("🇺🇸".as_graphemes().count() == 1)        // 2 regional indicators → 1 flag
-assert("👨‍👩‍👧".as_graphemes().count() == 1)        // ZWJ-emoji family → 1
+assert("é".graphemes().count() == 1)        // e + combining acute → 1
+assert("🇺🇸".graphemes().count() == 1)        // 2 regional indicators → 1 flag
+assert("👨‍👩‍👧".graphemes().count() == 1)        // ZWJ-emoji family → 1
 
-for g in "a🇺🇸b".as_graphemes() {              // g is a str slice of one cluster
+for g in "a🇺🇸b".graphemes() {              // g is a str slice of one cluster
     // "a", "🇺🇸", "b"
 }
 ```
@@ -239,19 +265,19 @@ methods stay prelude-available).
 
 ### Word segmentation & title-casing (UAX #29)
 
-`str.@as_words() -> WordsIter` is the fourth lens — iterate UAX #29 word segments
+`str.@words() -> WordsIter` is the fourth lens — iterate UAX #29 word segments
 (words, whitespace and punctuation — every inter-boundary piece). O(1) to create
 (forward state-machine, lazy — no eager boundary materialisation).
 
 ```nova
 import std.unicode
 
-assert("can't 3.14".as_words().count() == 3)         // "can't" | " " | "3.14"
+assert("can't 3.14".words().count() == 3)         // "can't" | " " | "3.14"
 assert(to_titlecase("hello world") == "Hello World") // first cased char per word
 assert(to_titlecase("ﬁle") == "File")                // ﬁ → "Fi" (title mapping)
 ```
 
-- `as_words()` / `WordsIter` — `next()`/`count()`/`is_empty()`, UAX #29 boundary
+- `words()` / `WordsIter` — `next()`/`count()`/`is_empty()`, UAX #29 boundary
   rules WB1–WB16 (handles `can't`, `3.14`, regional-indicator flags, ZWJ-emoji).
 - `to_titlecase(s)` — titlecases the first cased char of each word (using the
   **titlecase** mapping, e.g. ǆ → ǅ, not uppercase Ǆ) and lowercases the rest with
@@ -259,7 +285,7 @@ assert(to_titlecase("ﬁle") == "File")                // ﬁ → "Fi" (title ma
 
 ### Sentence segmentation (UAX #29)
 
-`str.@as_sentences() -> SentencesIter` is the fifth lens — iterate UAX #29 sentence
+`str.@sentences() -> SentencesIter` is the fifth lens — iterate UAX #29 sentence
 segments (each sentence together with its trailing whitespace and terminator). O(1) to
 create (forward state-machine, lazy; SB8 lookahead is bounded per-segment, O(1)
 amortised).
@@ -267,17 +293,17 @@ amortised).
 ```nova
 import std.unicode
 
-assert("3.4".as_sentences().count() == 1)            // ATerm between digits (SB6)
-assert("the resp. leaders are".as_sentences().count() == 1) // lowercase after "." (SB8)
+assert("3.4".sentences().count() == 1)            // ATerm between digits (SB6)
+assert("the resp. leaders are".sentences().count() == 1) // lowercase after "." (SB8)
 {
-    mut sv = "Hello! World".as_sentences()
+    mut sv = "Hello! World".sentences()
     assert(sv.next() == Some("Hello! "))             // STerm + space + capital → split
     assert(sv.next() == Some("World"))
     assert(sv.next() == None)
 }
 ```
 
-- `as_sentences()` / `SentencesIter` — `next()`/`count()`/`is_empty()`, UAX #29
+- `sentences()` / `SentencesIter` — `next()`/`count()`/`is_empty()`, UAX #29
   boundary rules SB1–SB11 (+ SB998 default-no-break). Default UAX #29 has **no
   abbreviation dictionary**: `"Mr. Smith went home. He slept."` yields three
   segments (`"Mr. "`, `"Smith went home. "`, `"He slept."`), because a capital
@@ -324,7 +350,7 @@ string ops):
 - `str.from_utf16(units []u16) -> Result[str, Utf16Error]` — checked decode; a lone or
   truncated surrogate is an `Err`, so the result is always valid UTF-8 (R-UTF8).
 - `s.code_points() -> []int` — raw `int` code points (no `char` wrapper), same values as
-  `as_chars()` cast to `int`.
+  `chars()` cast to `int`.
 
 `from_utf16(s.encode_utf16()) == Ok(s)` round-trips on ASCII, BMP and supplementary
 (e.g. `"😀"`). Surrogate helpers (`is_high_surrogate`/`is_low_surrogate`/
@@ -335,16 +361,16 @@ string ops):
 | Operation | Method | Notes |
 |---|---|---|
 | byte length | `str.byte_len()` | O(1), reads the `len` field |
-| byte lens | `str.as_bytes() -> ro []u8` | O(1) `[i]`/`len()` |
-| codepoint lens | `str.as_chars() -> CharsIter` | `next`/`count`/`nth`/`is_empty` |
-| grapheme lens | `str.as_graphemes() -> GraphemesIter` | `import std.unicode`; UAX #29 |
-| word lens | `str.as_words() -> WordsIter` | `import std.unicode`; UAX #29 |
+| byte lens | `str.bytes() -> ro []u8` | O(1) `[i]`/`len()` |
+| codepoint lens | `str.chars() -> CharsIter` | `next`/`count`/`is_empty` |
+| grapheme lens | `str.graphemes() -> GraphemesIter` | `import std.unicode`; UAX #29 |
+| word lens | `str.words() -> WordsIter` | `import std.unicode`; UAX #29 |
 | normalization | `normalize_nfc/nfd/nfkc/nfkd(s)` | `import std.unicode`; UAX #15 |
 | case fold / map / title | `s.fold_case()`/`s.to_upper()`/`s.to_lower()`/`to_titlecase(s)` | `import std.unicode` |
 | case (ASCII-only) | `s.to_ascii_upper()`/`s.to_ascii_lower()` | always available, no import |
 | char classification (Unicode) | `c.is_alphabetic`/`is_numeric`/`is_whitespace`/`general_category` | `import std.unicode`; 1:1 UCD |
 | char case (Unicode) | `c.to_uppercase()`/`to_lowercase() -> str` | `import std.unicode`; multi-cp |
-| codepoint + byte-offset | `s.as_chars().indices() -> CharIndicesIter` | `next()->(int,char)` |
+| codepoint + byte-offset | `s.chars().indices() -> CharIndicesIter` | `next()->(int,char)` |
 | slice | `str[a..b]` / `str.get(a..b)` | byte-range, zero-copy |
 | search | `find`/`rfind`/`contains`/`starts_with`/`ends_with` | byte offsets |
 | split/trim/replace/pad/repeat/concat | `transform`/`search` | see std/runtime/string/ |
@@ -362,7 +388,7 @@ string ops):
 
 | Situation | Use | Example |
 |---|---|---|
-| Invariant violation (programmer bug), out-of-bounds | **panic** | `s.as_bytes()[i]` OOB; `s[a..b]` through codepoint boundary |
+| Invariant violation (programmer bug), out-of-bounds | **panic** | `s.bytes()[i]` OOB; `s[a..b]` through codepoint boundary |
 | Expected absence (not found, empty, index past end) | **`Option`** | `s.find(needle) -> Option[int]`; `iter.next() -> Option[char]` |
 | Recoverable, external input error | **`Result`** | `str.parse_int() -> Result[int, ParseIntError]`; `str.from_utf16() -> Result[str, _]` |
 | Best-effort decode of untrusted bytes | **lossy U+FFFD** | `str.from_bytes_lossy`; `cps_to_str` (invalid cp → `\u{FFFD}`) |

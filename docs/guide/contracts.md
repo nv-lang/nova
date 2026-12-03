@@ -2,6 +2,25 @@
 
 **English** | [Русский](contracts.ru.md)
 
+A function contract states what the caller must provide and what the function guarantees when it returns.
+
+<!-- nova-example: ../../spec_tests/conformance/standalone/spec_contract_example.nv -->
+
+```nova
+module standalone.spec_contract_example
+
+fn double_positive(x int) -> int
+    requires x > 0
+    ensures result > x
+=> x * 2
+
+fn main() Io -> () {
+    println(double_positive(21))
+}
+```
+
+The call prints `42`. The `requires` clause checks the input. The `ensures` clause uses `result` to check the return value.
+
 Nova's contract system lets you state what a function **requires** and
 **ensures**, then verifies those claims at compile time via an SMT solver.
 Nova uses **enforce-with-elision** (D24 / Plan 140), *not* debug-only asserts:

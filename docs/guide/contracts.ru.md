@@ -7,6 +7,25 @@ source_date: 2026-08-02
 
 [English](contracts.md) | **Русский**
 
+Контракт функции задаёт требования к вызову и гарантии при возврате.
+
+<!-- nova-example: ../../spec_tests/conformance/standalone/spec_contract_example.nv -->
+
+```nova
+module standalone.spec_contract_example
+
+fn double_positive(x int) -> int
+    requires x > 0
+    ensures result > x
+=> x * 2
+
+fn main() Io -> () {
+    println(double_positive(21))
+}
+```
+
+Вызов печатает `42`. Условие `requires` проверяет аргумент. Условие `ensures` проверяет возвращаемое значение через `result`.
+
 Система контрактов Nova позволяет описать, что функция **требует** и
 **гарантирует**, и проверяет эти утверждения на этапе компиляции через
 SMT-решатель. Модель — **enforce-with-elision** (D24 / Plan 140):
