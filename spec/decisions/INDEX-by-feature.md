@@ -7,12 +7,17 @@ This index covers decisions tagged for the consolidated specification.
 
 | Decision | Revised by | Revises |
 | --- | --- | --- |
+| [D14](06-concurrency.md#current-d14) | — | — |
 | [D50](06-concurrency.md#current-d50) | [D501](06-concurrency.md#current-d501) | — |
+| [D71](06-concurrency.md#current-d71) | [D414](06-concurrency.md#current-d414) | — |
 | [D75](06-concurrency.md#current-d75) | [D408](06-concurrency.md#current-d408), [D442](06-concurrency.md#current-d442), [D455](06-concurrency.md#current-d455) | — |
+| [D79](06-concurrency.md#current-d79) | [D91](06-concurrency.md#current-d91), [D94](06-concurrency.md#current-d94) | — |
+| [D91](06-concurrency.md#current-d91) | — | [D79](06-concurrency.md#current-d79) |
 | [D92](06-concurrency.md#current-d92) | — | — |
+| [D94](06-concurrency.md#current-d94) | [D414](06-concurrency.md#current-d414) | [D79](06-concurrency.md#current-d79) |
 | [D188](03-syntax.md#current-d188) | [D314](03-syntax.md#current-d314) | — |
 | [D408](06-concurrency.md#current-d408) | [D442](06-concurrency.md#current-d442), [D449](06-concurrency.md#current-d449) | [D75](06-concurrency.md#current-d75) |
-| [D414](06-concurrency.md#current-d414) | — | — |
+| [D414](06-concurrency.md#current-d414) | — | [D71](06-concurrency.md#current-d71), [D94](06-concurrency.md#current-d94) |
 | [D415](06-concurrency.md#current-d415) | [D441](06-concurrency.md#current-d441), [D446](06-concurrency.md#current-d446), [D503](06-concurrency.md#current-d503) | — |
 | [D439](06-concurrency.md#current-d439) | [D442](06-concurrency.md#current-d442) | — |
 | [D441](06-concurrency.md#current-d441) | [D446](06-concurrency.md#current-d446), [D503](06-concurrency.md#current-d503) | [D415](06-concurrency.md#current-d415) |

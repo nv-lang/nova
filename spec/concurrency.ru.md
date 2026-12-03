@@ -2,10 +2,8 @@
 
 > Русская и английская редакции имеют равную силу.
 
-Область пилота — структурная отмена, сроки областей и совместный доступ из
-нескольких файберов. Указывайте источники в форме
-`[Dn](decisions/<файл>.md#current-dn)`. Стрелка `→` связывает
-исходное решение с поправкой к описанному правилу.
+Глава описывает структурные области, отмену, каналы, параллельный
+сбор результатов и доступ к значениям из нескольких файберов.
 
 ## Структурные области и токены
 
@@ -145,3 +143,57 @@ Oracle пока принимает `#share` как ручательство ав
 [D415](decisions/06-concurrency.md#current-d415) → [D503](decisions/06-concurrency.md#current-d503)
 
 Очистка области следует [правилам рантайма](runtime.ru.md). [D188](decisions/03-syntax.md#current-d188) → [D314](decisions/03-syntax.md#current-d314)
+
+## Параллельные циклы
+
+Если тело `parallel for` даёт значение типа `T`, цикл собирает
+`[]T` в порядке завершения итераций. Если тело имеет тип `()`,
+цикл выполняет действия и возвращает `()`. При эскалации отказа
+сбор результата прерывается по правилам области.
+[D71](decisions/06-concurrency.md#current-d71) → [D414](decisions/06-concurrency.md#current-d414)
+
+Если последняя операция `supervised` даёт значение,
+она вычисляется после присоединения детей. Последняя операция типа
+`()` выполняется до присоединения. Это правило применяется и к
+`parallel for`.
+[Проверка порядка](../spec_tests/conformance/standalone/supervised_trailing_parfor_placement.nv).
+
+Приостановка файбера позволяет рантайму выполнять другие файберы.
+[D14](decisions/06-concurrency.md#current-d14)
+
+## Каналы и `select`
+
+`Channel[T].new(capacity)` возвращает пару
+`(ChanWriter[T], ChanReader[T])`. Ёмкость должна быть положительной.
+`send` передаёт владение значением и ждёт места в полном буфере.
+При закрытом канале он возвращает `false`. `recv()` возвращает
+`Some(value)` для полученного значения и `None`, когда закрытый буфер
+опустел. [D79](decisions/06-concurrency.md#current-d79) → [D91](decisions/06-concurrency.md#current-d91)
+
+В `select` ветка `Some(value) = rx` готова при наличии значения.
+Ветка `None = rx` готова, когда канал закрыт и пуст. Ветка
+`_ = rx` принимает оба результата. Если ни одна операция не готова,
+ветка `_ => { … }` выполняется сразу, если она указана.
+[D79](decisions/06-concurrency.md#current-d79) → [D94](decisions/06-concurrency.md#current-d94) → [D414](decisions/06-concurrency.md#current-d414)
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_channel_example.nv -->
+
+```nova
+module standalone.spec_channel_example
+
+fn main() Io -> () {
+    ro (tx, rx) = Channel[int].new(1)
+    println(tx.send(7))
+    tx.close()
+
+    select {
+        Some(value) = rx => { println(value) }
+        None = rx => { println("closed too early") }
+    }
+
+    select {
+        Some(_) = rx => { println("unexpected value") }
+        None = rx => { println("closed") }
+    }
+}
+```

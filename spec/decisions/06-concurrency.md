@@ -31,6 +31,8 @@ structured-concurrency примитивы есть в языке, и как па
 ---
 
 ## D14. Fiber runtime — невидимая инфраструктура
+<a name="current-d14"></a>
+<!-- feature: concurrency; revised-by: -; revises: - -->
 
 > ⚠️ **REVISED → [D62](04-effects.md#d62), [D64](04-effects.md#d64).**
 > Изначально D14 объявлял `Async` как эффект. После D62 `Async` **не
@@ -751,6 +753,8 @@ D50 **active**. До его принятия D14 оставлял несколь
 ---
 
 ## D71. Bootstrap concurrency runtime
+<a name="current-d71"></a>
+<!-- feature: concurrency; revised-by: D414; revises: - -->
 
 > **Status:** active. Конкретизирует [D14](#d14-fiber-runtime--невидимая-инфраструктура)
 > и [D50](#d50-concurrency-model-spawn-detach-blocking) для bootstrap-компилятора:
@@ -1479,6 +1483,8 @@ fiber-throw-from-handler vs cooperative-cancel-throw — отдельная за
 ---
 
 ## D79. Channels — coordination между fiber'ами
+<a name="current-d79"></a>
+<!-- feature: concurrency; revised-by: D91 D94; revises: - -->
 
 > ⚠️ **Частично уточнено [D91](#d91)** (2026-05-10):
 > Модель API изменена с Go-style (один `Channel[T]` объект с
@@ -2197,6 +2203,8 @@ TLS-globals **без** per-fiber изоляции — handler одного fiber
 ---
 
 ## D91. Channel revision — capability-split на `ChanWriter` / `ChanReader`
+<a name="current-d91"></a>
+<!-- feature: concurrency; revised-by: -; revises: D79 -->
 
 > **Уточняет** [D79](#d79-channels--coordination-между-fiber-ами) —
 > модель API меняется с Go-style (один объект с `send`/`recv`) на
@@ -3134,6 +3142,8 @@ throw'ы в D50 fire-and-forget — должны быть logged, не abort. П
 ---
 
 ## D94. `select { ... }` — multiplexed channel operations
+<a name="current-d94"></a>
+<!-- feature: concurrency; revised-by: D414; revises: D79 -->
 
 > **Введён:** Plan 31 (2026-05-11). **Статус:** ✅ реализован (2026-05-11),
 > ✅ hardening Plan 44.1 Ф.3 (2026-05-12).
@@ -7180,7 +7190,7 @@ with Fail[TimeoutError] = |_e| Err(ReadFailed) {          // что делать
 
 ## D414. Structured error propagation — primary-selection precedence, detach-policy, channel closed-vs-value (Plan 173 Ф.3)
 <a name="current-d414"></a>
-<!-- feature: concurrency; revised-by: -; revises: - -->
+<!-- feature: concurrency; revised-by: -; revises: D71 D94 -->
 
 > Дом Ф.3-остатка плана [173](../../docs/plans/173-error-system-unify-harden.md)
 > (structured-concurrency error handling), поверх субстрата [173.0](../../docs/plans/173.0-concurrency-runtime-substrate.md)

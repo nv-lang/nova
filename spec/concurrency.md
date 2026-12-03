@@ -2,9 +2,8 @@
 
 > The English and Russian editions carry equal authority.
 
-Pilot scope: structured cancellation, scope deadlines, and sharing across
-fiber boundaries. Cite sources as `[Dn](decisions/<file>.md#current-dn)`.
-A source followed by `→` and another source records the scope of a revision.
+This chapter covers structured scopes, cancellation, channels,
+parallel results, and access to values across fiber boundaries.
 
 ## Structured scopes and tokens
 
@@ -137,3 +136,56 @@ through a field, the compiler rejects that source.
 [D415](decisions/06-concurrency.md#current-d415) → [D503](decisions/06-concurrency.md#current-d503)
 
 Scope cleanup follows the [runtime rules](runtime.md). [D188](decisions/03-syntax.md#current-d188) → [D314](decisions/03-syntax.md#current-d314)
+
+## Parallel loops
+
+When a `parallel for` body produces a value of type `T`, the loop
+collects a `[]T` in completion order. If the body has type `()`,
+the loop performs the actions and returns `()`. An escalated failure
+interrupts collection under the scope's failure rules.
+[D71](decisions/06-concurrency.md#current-d71) → [D414](decisions/06-concurrency.md#current-d414)
+
+A value-producing final expression in `supervised` runs after
+all children have joined. A final expression of type `()` runs
+before the join. This rule also applies to `parallel for`.
+[Evaluation order test](../spec_tests/conformance/standalone/supervised_trailing_parfor_placement.nv).
+
+Suspending a fiber lets the runtime run other fibers.
+[D14](decisions/06-concurrency.md#current-d14)
+
+## Channels and `select`
+
+`Channel[T].new(capacity)` returns a pair
+`(ChanWriter[T], ChanReader[T])`. Capacity must be positive.
+`send` transfers ownership of the value and waits for space in a
+full buffer. It returns `false` on a closed channel. `recv()` returns
+`Some(value)` for a received value and `None` once the closed buffer
+is empty. [D79](decisions/06-concurrency.md#current-d79) → [D91](decisions/06-concurrency.md#current-d91)
+
+In `select`, a `Some(value) = rx` arm is ready when a value is
+available. A `None = rx` arm is ready when the channel is closed
+and empty. An `_ = rx` arm accepts either result. If no operation
+is ready, a default arm `_ => { … }` runs immediately when present.
+[D79](decisions/06-concurrency.md#current-d79) → [D94](decisions/06-concurrency.md#current-d94) → [D414](decisions/06-concurrency.md#current-d414)
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_channel_example.nv -->
+
+```nova
+module standalone.spec_channel_example
+
+fn main() Io -> () {
+    ro (tx, rx) = Channel[int].new(1)
+    println(tx.send(7))
+    tx.close()
+
+    select {
+        Some(value) = rx => { println(value) }
+        None = rx => { println("closed too early") }
+    }
+
+    select {
+        Some(_) = rx => { println("unexpected value") }
+        None = rx => { println("closed") }
+    }
+}
+```
