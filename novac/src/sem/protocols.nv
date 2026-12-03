@@ -44,6 +44,7 @@ export type ProtoSig value {
 /// One protocol declaration: a NAME and the range of signatures it requires.
 export type ProtoDef value {
     name str /// the protocol's spelling as declared
+    home str /// the module that introduced this protocol
     sig_off int /// first signature in ProtoTable.sigs
     sig_cnt int /// how many signatures the contract requires
 }
@@ -71,10 +72,10 @@ fn ProtoTable.new() -> ProtoTable =>
       sigs: []ProtoSig.new(), sig_params: []TyId.new(), sig_names: NameTable.new(NamespaceId.NsProtocols) }
 
 /// Register one protocol and return its row index.
-export fn ProtoTable mut @add(name str, sig_off int, sig_cnt int) -> int {
+export fn ProtoTable mut @add(name str, sig_off int, sig_cnt int, home str = "") -> int {
     ro row = @rows.len()
     @names.put(name, row)
-    @rows.push(ProtoDef { name, sig_off, sig_cnt })
+    @rows.push(ProtoDef { name, home, sig_off, sig_cnt })
     row
 }
 
@@ -118,12 +119,12 @@ export fn ProtoTable @requires_method(name str) -> bool => @sig_names.find(name)
 /// typed in pass 2 by `fill_proto_sigs`), and each required method name. The
 /// ONE filler of the registry (274.5 3-pred62): the file's own protocols (the
 /// collector's pass 1) and the handed ones (`harvest_protocols`) both come here.
-fn register_proto(mut protos ProtoTable, decl Node, tname str) -> () {
+fn register_proto(mut protos ProtoTable, decl Node, tname str, home str) -> () {
     mut cnt = 0
     for m in branch_children(decl) {
         cnt += if m.kind_of() == NodeKind.ProtoMethod { 1 } else { 0 }
     }
-    protos.add(tname, protos.sigs.len(), cnt)
+    protos.add(tname, protos.sigs.len(), cnt, home: home)
     for m in branch_children(decl) {
         if m.kind_of() != NodeKind.ProtoMethod { continue }
         // A nameless signature keeps its ROW (the counts must stay aligned)
@@ -155,7 +156,7 @@ fn harvest_protocols(mut protos ProtoTable, decls []Node, types []TypeDef, defs 
             if nk.len() < 2 || nk[1].kind_of() != NodeKind.LeafNode { continue }
             ro tname = leaf_text(nk[1])
             if protos.def_of(tname).is_some() { continue }
-            register_proto(protos, c, tname)
+            register_proto(protos, c, tname, module_dotted(d))
             fill_proto_sigs(protos, c, tname, types, defs, tys)
         }
     }

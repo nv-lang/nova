@@ -1,0 +1,99 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module novac.pipeline
+
+import ../source.{PreludeOptOut}
+import ../tree.{Node, NodeKind}
+import ../parse.{parse}
+import ../sem.{branch_children, leaf_text, attr_kids_name, file_decls, InteropTable, embed_dir_of}
+
+fn single_file_prelude_opt_out(text str) -> []PreludeOptOut {
+    mut runs = []PreludeOptOut.new()
+    record_prelude_opt_out(runs, text, false, 0, text.byte_len())
+    runs
+}
+
+fn module_prelude_opt_out(paths []str, texts []str) -> bool {
+    for i in 0..paths.len() {
+        if path_base(paths[i]) != "_module.nv" || !texts[i].contains("#no_prelude") { continue }
+        return file_prelude_mode(parse(tokens_of(texts[i]))) == 1
+    }
+    false
+}
+
+// An explicit selective header overrides the folder opt-out. The checker
+// still owns the verdict for unsupported or malformed selective headers.
+fn file_prelude_mode(tree Node) -> int {
+    for n in branch_children(tree) {
+        if n.kind_of() != NodeKind.AttrDecl { break }
+        ro kids = branch_children(n)
+        if kids.len() == 2 && attr_kids_name(kids, "no_prelude") { return 1 }
+        if attr_kids_name(kids, "prelude") { return 2 }
+    }
+    0
+}
+
+fn record_prelude_opt_out(mut runs []PreludeOptOut, text str, inherited bool, lo int, hi int) -> () {
+    if lo == hi || (!inherited && !text.contains("#no_prelude")) { return }
+    record_tree_prelude_opt_out(runs, parse(tokens_of(text)), inherited, lo, hi)
+}
+
+fn record_tree_prelude_opt_out(mut runs []PreludeOptOut, tree Node, inherited bool, lo int, hi int) -> () {
+    ro mode = file_prelude_mode(tree)
+    if mode == 2 || (mode == 0 && !inherited) { return }
+    mut imports = []str.new()
+    for n in file_decls(tree) {
+        if n.kind_of() != NodeKind.ImportDecl { continue }
+        ro path = import_path_text(n)
+        if !path.starts_with("std.prelude.") { continue }
+        mut in_braces = false
+        for part in branch_children(n) {
+            if part.kind_of() != NodeKind.LeafNode { continue }
+            ro t = leaf_text(part)
+            if t == "{" { in_braces = true }
+            if t == "}" { in_braces = false }
+            if in_braces && t != "{" && t != "," { imports.push("${path}${t}") }
+        }
+    }
+    runs.push(PreludeOptOut { lo, hi, imports })
+}
+
+/// Handed signature policies are indexed by declaration-tree ordinal. Unlike
+/// a merged unit, each of these trees already belongs to one source file.
+fn handed_signature_policies(interop InteropTable, decls []Node) -> []PreludeOptOut {
+    mut runs = []PreludeOptOut.new()
+    mut folders = []str.new()
+    for i in 0..decls.len() {
+        ro name = interop.decl_name(i)
+        if name != "" && path_base(name) == "_module.nv" && file_prelude_mode(decls[i]) == 1 {
+            folders.push(embed_dir_of(name))
+        }
+    }
+    for i in 0..decls.len() {
+        ro name = interop.decl_name(i)
+        mut inherited = false
+        if name != "" && folders.len() > 0 {
+            ro dir = embed_dir_of(name)
+            for folder in folders {
+                if folder == dir { inherited = true }
+            }
+        }
+        record_tree_prelude_opt_out(runs, decls[i], inherited, i, i + 1)
+    }
+    runs
+}
+
+fn handed_prelude_opt_out(interop InteropTable, decls []Node, tree Node, name str, text str) -> []PreludeOptOut {
+    mut runs = []PreludeOptOut.new()
+    mut inherited = false
+    if name != "" {
+        ro folder = embed_dir_of(name)
+        for i in 0..decls.len() {
+            ro candidate = interop.decl_name(i)
+            if path_base(candidate) != "_module.nv" || embed_dir_of(candidate) != folder { continue }
+            inherited = file_prelude_mode(decls[i]) == 1
+            break
+        }
+    }
+    record_tree_prelude_opt_out(runs, tree, inherited, 0, text.byte_len())
+    runs
+}

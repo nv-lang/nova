@@ -29,6 +29,8 @@
 
 module novac.sem
 
+import ../source.{PreludeOptOut, prelude_opt_out_at}
+
 import ../tree.{Node, NodeKind, NodeId, branch, no_node}
 import ../builtins.{COERCE_ATTR, SELF_TYPE, UNIT_TYPE_NAME, RECV_BINDING, is_bool_literal}
 import ../types.{TyId, no_ty, is_ty}
@@ -63,7 +65,8 @@ fn harvest_own_method(kids []Node, types []TypeDef, mut defs DefTable,
 /// are marked and also rejected — silent choosing is not allowed.
 fn harvest_methods(decls []Node, own_module str, types []TypeDef, mut defs DefTable, mut tys Interner,
                    mut fns FnTable, mut coerces []CoercePair, mut bodies HandedBodies,
-                   interop InteropTable, target_os str) -> () {
+                   interop InteropTable, handed_prelude []PreludeOptOut, target_os str) -> () {
+    defs.prelude_opt_out = handed_prelude
     mut tree = 0
     for d in decls {
         // The MODULE of the handed file travels with every row read out of it
@@ -76,6 +79,7 @@ fn harvest_methods(decls []Node, own_module str, types []TypeDef, mut defs DefTa
         // file's own `ErrorKind` must not become std.io's return type.
         ro home = module_dotted(d)
         defs.read_as(if home == own_module { "" } else { home })
+        defs.prelude_scope = prelude_opt_out_at(handed_prelude, tree)
         ro program_module = home != "" && interop.has_module(home)
         harvest_in(d, home, own_module, types, defs, tys, fns, coerces, tree, bodies,
                    7, 0, target_os, program_module)
@@ -83,6 +87,7 @@ fn harvest_methods(decls []Node, own_module str, types []TypeDef, mut defs DefTa
         tree += 1
     }
     defs.read_as("")
+    defs.prelude_scope = -1
 }
 
 /// A HANDED parameter's default that names a CONSTANT of its own file

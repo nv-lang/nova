@@ -65,6 +65,9 @@ fn Checker mut @type_bind_by_init(st Node) -> () {
     // initializer that would take the type as its expectation (`ro b u8 = 5`)
     // or convert to it -- stays outside the subset, said with the type's name.
     if kids.len() > 4 {
+        for i in 2..kids.len() - 2 {
+            if @report_hidden_prelude_type(kids[i]) { return }
+        }
         ro declared = @declared_local_type(kids)
         // A PLAIN EXPRESSION under a written type is judged as every position with a
         // written type is (registry 1609, typed_bind.nv): a literal takes the type

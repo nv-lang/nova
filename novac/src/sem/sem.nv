@@ -52,6 +52,8 @@
 
 module novac.sem
 
+import ../source.{SourceText, PreludeOptOut}
+
 import ../lex.{TokenKind}
 import ../tree.{Node, NodeKind, NodeId, raw_node, is_node}
 import ../diag.{ice_at}
@@ -525,19 +527,23 @@ export fn ty_of_row(types []TypeDef, d DeclId) -> TyId
 /// The two halves live in two files for a reason, and the doc said so twice
 /// because the paragraph had been orphaned from its function by an insertion --
 /// noticed while cutting `harvest.nv` out on 2026-08-21.
-export fn collect(file Node, decls []Node, interop InteropTable, target_os str = "") -> Ctx {
+export fn collect(file Node, decls []Node, interop InteropTable, target_os str = "") -> Ctx =>
+    collect_with_prelude(file, decls, interop, SourceText { text: "" }, []PreludeOptOut.new(), []PreludeOptOut.new(), target_os)
+
+export fn collect_with_prelude(file Node, decls []Node, interop InteropTable, src SourceText,
+                               prelude_opt_out []PreludeOptOut, handed_prelude []PreludeOptOut, target_os str) -> Ctx {
     // THE HANDED-OVER TYPES GO IN FIRST, inside the collector, and the order is
     // the measurement rather than a preference: the file's own signatures are
     // read by that same collector, and a signature naming `CharsIter` resolves
     // the name THEN -- so registering foreign types afterwards left every such
     // parameter typed `no_ty()` and the refusal said "novac does not know this
     // type yet" about a type it had just been handed (measured 2026-08-23).
-    mut ctx = collect_types_with(file, decls, target_os: target_os)
+    mut ctx = collect_source_types(file, decls, src, prelude_opt_out, target_os)
     ctx.target_os = target_os
     // Methods after types, for the neighbouring reason: `harvest_methods` drops a
     // signature whose parameter or return type the registry does not know.
     harvest_methods(decls, module_dotted(file), ctx.types, ctx.defs, ctx.tys, ctx.fns,
-                    ctx.coerces, ctx.handed, interop, target_os)
+                    ctx.coerces, ctx.handed, interop, handed_prelude, target_os)
     // CONSTRUCTORS of the parenthesised record form, and AFTER the collector
     // on purpose: `own_cnt` is fixed inside `collect_types_with` (the last
     // line of it), so a row added there would answer `compiles_body == true`

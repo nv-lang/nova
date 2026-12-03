@@ -23,7 +23,7 @@ module novac.pipeline
 import ../tree.{Node, NodeKind}
 import ../lex.{TokenKind}
 import ../parse.{parse}
-import ../check.{check}
+import ../check.{check_with_prelude}
 import ../diag.{Diagnostic, ice_at}
 import ../emit_c.{emit_unit, render_program, UnitC, Instantiation}
 import ../mono.{reachable_in_program, Reach}
@@ -120,9 +120,9 @@ export fn compile_program_to_c(units []Unit, entry int, decls []Node, interop In
         // A unit's `embed`s were read against its own directory (main.nv): it is
         // typed under that key, as `check_unit` types it.
         embeds.home = if u.files.len() > 0 { embed_dir_of(u.files[0].path) } else { "" }
-        ro fr = front(u.text, decls, interop, embeds, target_os: target_os)
+        ro fr = front_with_prelude(u.text, decls, interop, embeds, u.prelude_opt_out, target_os)
         ro { src, tree, ctx, .. } = fr
-        ro (cdiags, chan) = check(tree, src, ctx)
+        ro (cdiags, chan) = check_with_prelude(tree, src, ctx, u.prelude_opt_out)
         done[k] = true
         if cdiags.len() > 0 {
             for d in derived_named(cdiags, fr) {
@@ -133,7 +133,7 @@ export fn compile_program_to_c(units []Unit, entry int, decls []Node, interop In
             // Accepted: its reachable set and instances follow.
         }
         mut reach = reachable_in_program(tree, ctx, chan, wanted)
-        ro (idiags, insts) = instances_of(tree, src, ctx, reach, decls)
+        ro (idiags, insts) = instances_with_prelude(tree, src, ctx, reach, decls, u.prelude_opt_out)
         if idiags.len() > 0 {
             for d in derived_named(idiags, fr) {
                 diags.push(named_by_file(u, d))

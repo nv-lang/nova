@@ -75,12 +75,31 @@ fn Checker @variant_sum_is_generic(v VariantRow) -> bool {
     decl_of_ty(@ctx, vd.sum_id).tparam_cnt > 0
 }
 
+/// A contextual type selects a variant's identity. It does not import the
+/// variant's unqualified name.
+fn Checker @bare_variant_visible(e Node, name str, v VariantRow) -> bool {
+    ro scope = @prelude_opt_out_at(e)
+    if scope < 0 { return true }
+    ro sum = @ctx.variant_rows[raw_vrow(v)].sum_id
+    ro decl = @ctx.tys.decl_head_of(sum)
+    ro home = @ctx.defs.type_home(decl_of_ty(@ctx, sum).name, decl)
+    ro policy = @prelude_opt_out[scope]
+    policy.allows(home, name)
+}
+
 /// `V(x, ...)` for a variant `v` resolved by name: type the arguments (the
 /// tail's expectation stops at the call; each PAYLOAD argument meets its own
 /// slot's declared type, D55), then record the decision. A non-generic sum's
 /// constructor is the row itself; a generic sum's constructor is the instance
 /// its payload fixes.
 fn Checker mut @type_variant_call(e Node, kids []Node, v VariantRow) -> () {
+    if kids.len() > 0 && kids[0].kind_of() == NodeKind.LeafNode {
+        ro name = call_callee_text(kids)
+        if !@bare_variant_visible(e, name, v) {
+            @reject_first_leaf_of(kids, "undefined identifier `${name}`: import the variant explicitly when using #no_prelude (D371)")
+            return
+        }
+    }
     // SILENT-OK: the door just refused by the payload type's name, and the walk stops.
     if @refused_lost_payload(kids, v) { return }
     ro vbefore = @out.len()
@@ -265,6 +284,10 @@ fn Checker @expects_sum(sum_id TyId) -> bool {
 /// EXPECTS -- the declared return at a tail or a `return` operand -- and with
 /// no expectation the form is refused by its cause, not typed by a guess.
 fn Checker mut @type_bare_variant_value(e Node, t Token, v VariantRow) -> () {
+    if !@bare_variant_visible(e, t.text, v) {
+        @reject(t, "undefined identifier `${t.text}`: import the variant explicitly when using #no_prelude (D371)")
+        return
+    }
     ro vd = @ctx.variant_rows[raw_vrow(v)]
     if vd.payload_cnt != 0 {
         @refuse(t, VARIANT_VALUE_NEEDS_ARGS_MSG)

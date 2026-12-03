@@ -199,6 +199,7 @@ fn Checker mut @judge_contract_msg(rk []Node) -> () {
 
 /// One function: fresh scope, parameters bound, then the body.
 fn Checker mut @type_fn(f Node) -> () {
+    @res.set_prelude(@prelude_opt_out, @prelude_opt_out_at(f))
     @tail_value_body = value_body_of(branch_children(f))
     ro kids = branch_children(f)
     if kids.len() < 2 {
@@ -730,7 +731,8 @@ fn Checker mut @type_call_stmt(call Node) -> () {
     // and those are the doors an expression call already goes through. Until
     // this wave the arm left at once, because the subset walk had refused every
     // statement call that was not `println` -- and that refusal is gone.
-    if !is_print_fn(call_callee_text(kids)) {
+    ro callee = call_callee_text(kids)
+    if !is_print_fn(callee) {
         @type_expr(call)
         // SILENT-OK: the decision was taken one line above, not skipped here.
         // `@type_expr` walks this call and records its answer through the
@@ -743,6 +745,14 @@ fn Checker mut @type_call_stmt(call Node) -> () {
         // `println` -- and `print`, its form without the newline (registry
         // 1703) -- types its arguments one at a time below: the printer set is
         // narrower than the type system, and that boundary lives here.
+    }
+    ro policy = @prelude_opt_out_at(call)
+    if policy >= 0 {
+        ro file = @prelude_opt_out[policy]
+        if !file.allows("prelude.runtime", callee) {
+            @reject_first_leaf_of(kids, "undefined identifier `${callee}`: import it from std.prelude.runtime when using #no_prelude (D371)")
+            return
+        }
     }
     for c in kids {
         ro ck = c.kind_of()

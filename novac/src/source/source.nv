@@ -24,6 +24,31 @@ export type Span {
     hi int /// end byte offset (exclusive)
 }
 
+/// A run from a source file that opted out of implicit prelude imports.
+export type PreludeOptOut value {
+    lo int
+    hi int
+    imports []str
+}
+
+/// Whether this file explicitly imported a name from its prelude module.
+export fn PreludeOptOut @allows(home str, name str) -> bool {
+    if home != "prelude" && !home.starts_with("prelude.") { return true }
+    ro qualified = "std.${home}.${name}"
+    for path in @imports {
+        if path == qualified { return true }
+    }
+    false
+}
+
+export fn prelude_opt_out_at(runs []PreludeOptOut, at int) -> int {
+    for i in 0..runs.len() {
+        ro run = runs[i]
+        if run.lo <= at && at < run.hi { return i }
+    }
+    -1
+}
+
 /// Byte length of the span.
 export fn Span @len() -> int => @hi - @lo
 

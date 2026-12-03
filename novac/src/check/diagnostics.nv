@@ -19,6 +19,9 @@
 
 module novac.check
 
+import ../source.{prelude_opt_out_at}
+import ../lex.{TokenKind}
+
 import ../lex.{Token}
 import ../tree.{Node}
 import ../diag.{Diagnostic, Severity}
@@ -91,6 +94,38 @@ fn Checker mut @refuse_span_kind(lo int, hi int, msg str, kind DiagKind) -> ()
         // the pipeline knows (`instances_of` names a handed body's, #1521).
         file: "",
     })
+}
+
+/// Locate the original file's opt-out policy in the merged source.
+fn Checker @prelude_opt_out_at(n Node) -> int {
+    if @prelude_opt_out.len() == 0 { return -1 }
+    prelude_opt_out_at(@prelude_opt_out, @first_leaf_offset(n))
+}
+
+/// Explain a signature lookup that was rejected by the file's opt-out.
+fn Checker mut @report_hidden_prelude_type(n Node) -> bool {
+    ro scope = @prelude_opt_out_at(n)
+    if scope < 0 { return false }
+    match n {
+        Leaf(t) => {
+            if t.kind != TokenKind.Ident { return false }
+            if Some(decl) = @ctx.defs.type_decl(t.text) {
+                ro home = @ctx.defs.type_home(t.text, decl)
+                ro policy = @prelude_opt_out[scope]
+                if !policy.allows(home, t.text) {
+                    @reject(t, "undefined type `${t.text}`: import it explicitly when using #no_prelude (D371)")
+                    return true
+                }
+            }
+            false
+        }
+        Branch { children, .. } => {
+            for c in children {
+                if @report_hidden_prelude_type(c) { return true }
+            }
+            false
+        }
+    }
 }
 
 /// The source offset of the FIRST leaf under `e`, or -1 for a leafless

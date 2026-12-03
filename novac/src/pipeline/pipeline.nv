@@ -40,15 +40,15 @@ fn tokens_of(text str) -> []Token {
 }
 
 
-import ../source.{SourceText}
+import ../source.{SourceText, PreludeOptOut}
 import ../lex.{lex, reserialize, Token}
 import ../parse.{parse}
 import ../tree.{Node, NodeKind, raw_node}
-import ../check.{check, check_instance, derive_serialize_text, DerivedText}
+import ../check.{check_with_prelude, check_instance_with_prelude, derive_serialize_text, DerivedText}
 import ../diag.{Diagnostic, ice_at}
 import ../emit_c.{emit, Instantiation, shell_surface}
 import ../mono.{Reach, reachable}
-import ../sem.{Ctx, collect, decl_fn_row, file_decls, InteropTable, module_dotted, raw_row}
+import ../sem.{Ctx, collect, collect_with_prelude, decl_fn_row, file_decls, InteropTable, module_dotted, raw_row}
 import ../sem.{EmbedTable, branch_children, leaf_text}
 import ../types.{TyId}
 
@@ -62,7 +62,14 @@ fn context(tree Node, decls []Node, interop InteropTable) -> Ctx => collect(tree
 /// The same, with what the door read for the text's `embed` calls (D412).
 fn context_with_embeds(tree Node, decls []Node, interop InteropTable, embeds EmbedTable,
                        target_os str = "") -> Ctx {
-    mut ctx = collect(tree, decls, interop, target_os: target_os)
+    context_with_prelude(tree, decls, interop, embeds, "", []PreludeOptOut.new(), target_os)
+}
+
+fn context_with_prelude(tree Node, decls []Node, interop InteropTable, embeds EmbedTable,
+                        text str, prelude_opt_out []PreludeOptOut, target_os str) -> Ctx {
+    ro handed_prelude = handed_signature_policies(interop, decls)
+    mut ctx = collect_with_prelude(tree, decls, interop, SourceText { text }, prelude_opt_out,
+                                   handed_prelude, target_os)
     // The door's `embed` findings (D412) are HANDED, like the interop surface:
     // the collector reads no file (sem/embeds.nv).
     ctx.embeds = embeds
@@ -278,6 +285,7 @@ fn same_path_byte(x u8, y u8) -> bool {
 export type Unit value {
     text str /// the unit as the parser will read it
     files []UnitFile /// where each body landed, in order
+    prelude_opt_out []PreludeOptOut
 }
 
 /// The end of a file's `module` line -- found BY NAME, not by position.
@@ -382,12 +390,13 @@ fn append_range(mut out []u8, b []u8, from int, to int) -> () {
 export fn unit_of(paths []str, texts []str) -> Unit {
     mut out = []u8.new()
     mut files = []UnitFile.new()
+    mut prelude_opt_out = []PreludeOptOut.new()
     if texts.len() == 0 {
         // BOUND FIRST, not returned inline: a record constructor is compiled
         // only as a binding initializer or a call argument, and writing it in
         // the return position would add a subset refusal to the very file
         // that exists to remove them (measured here, 2026-09-20).
-        ro empty = Unit { text: "", files }
+        ro empty = Unit { text: "", files, prelude_opt_out }
         return empty
     }
     // The module line of the FIRST file speaks for the unit -- and it is a
@@ -397,6 +406,8 @@ export fn unit_of(paths []str, texts []str) -> Unit {
     ro m0 = module_line_end(texts[0])
     files.push(UnitFile { path: paths[0], at: 0, from: 0 })
     append_range(out, b0, 0, m0)
+    ro folder_opt_out = module_prelude_opt_out(paths, texts)
+    record_prelude_opt_out(prelude_opt_out, t0, folder_opt_out, 0, m0)
     // Then the imports of every file -- the part of a header after its own
     // module line.
     for i in 0..texts.len() {
@@ -445,6 +456,7 @@ export fn unit_of(paths []str, texts []str) -> Unit {
             }
             bodies += 1
             files.push(UnitFile { path: paths[j], at: out.len(), from: hj })
+            record_prelude_opt_out(prelude_opt_out, tj, folder_opt_out, out.len(), out.len() + bj.len() - hj)
             append_range(out, bj, hj, bj.len())
         } else {
             // No body: an empty file, or one that is nothing but its header.
@@ -452,7 +464,7 @@ export fn unit_of(paths []str, texts []str) -> Unit {
     }
     match out.to_str() {
         Ok(t) => {
-            ro u = Unit { text: t, files }
+            ro u = Unit { text: t, files, prelude_opt_out }
             u
         }
         // The pieces came from strings, so the bytes are UTF-8 by
@@ -572,16 +584,17 @@ export fn compile_with(text str, decls []Node, interop InteropTable) -> []Diagno
 /// The same, with what the door read for the text's `embed` calls (D412).
 export fn compile_with_embeds(text str, decls []Node, interop InteropTable, embeds EmbedTable,
                               target_os str = "") -> []Diagnostic {
-    ro fr = front(text, decls, interop, embeds, target_os: target_os)
+    ro prelude_opt_out = single_file_prelude_opt_out(text)
+    ro fr = front_with_prelude(text, decls, interop, embeds, prelude_opt_out, target_os)
     ro { src, tree, ctx, .. } = fr
-    ro (diags, chan) = check(tree, src, ctx)
+    ro (diags, chan) = check_with_prelude(tree, src, ctx, prelude_opt_out)
     if diags.len() > 0 { return derived_named(diags, fr) }
     // A generic body's mistakes exist only once an INSTANCE does, so `check`
     // runs the same instances the emitter will. Otherwise a file passes check
     // and is refused by emit: two verdicts about one file, which is the shape
     // this compiler exists to stop repeating.
     mut reach = reachable(tree, ctx, chan)
-    ro (idiags, _) = instances_of(tree, src, ctx, reach, decls)
+    ro (idiags, _) = instances_with_prelude(tree, src, ctx, reach, decls, prelude_opt_out)
     derived_named(idiags, fr)
 }
 
@@ -605,10 +618,14 @@ type Front {
 
 /// Parse and collect the unit, derive, and -- when anything was derived --
 /// parse and collect the text that carries it.
-fn front(text str, decls []Node, interop InteropTable, embeds EmbedTable, target_os str = "") -> Front {
+fn front(text str, decls []Node, interop InteropTable, embeds EmbedTable, target_os str = "") -> Front =>
+    front_with_prelude(text, decls, interop, embeds, []PreludeOptOut.new(), target_os)
+
+fn front_with_prelude(text str, decls []Node, interop InteropTable, embeds EmbedTable,
+                      prelude_opt_out []PreludeOptOut, target_os str) -> Front {
     ro parsed = parse(tokens_of(text))
     ro tree = if target_os == "" { parsed } else { filter_cfg(parsed, target_os) }
-    ro ctx = context_with_embeds(tree, decls, interop, embeds, target_os: target_os)
+    ro ctx = context_with_prelude(tree, decls, interop, embeds, text, prelude_opt_out, target_os)
     ro derived = derive_serialize_text(ctx)
     if derived.text == "" {
         return Front { src: SourceText { text }, tree, ctx, at: text.byte_len(), derived }
@@ -618,8 +635,8 @@ fn front(text str, decls []Node, interop InteropTable, embeds EmbedTable, target
     ro full = "${text}${derived.text}"
     ro parsed2 = parse(tokens_of(full))
     ro tree2 = if target_os == "" { parsed2 } else { filter_cfg(parsed2, target_os) }
-    Front { src: SourceText { text: full }, tree: tree2, ctx: context_with_embeds(tree2, decls, interop, embeds,
-                                                                                  target_os: target_os),
+    Front { src: SourceText { text: full }, tree: tree2, ctx: context_with_prelude(tree2, decls, interop, embeds,
+                                                                                  full, prelude_opt_out, target_os),
             at: text.byte_len(), derived }
 }
 
@@ -692,7 +709,11 @@ fn decl_of_row(tree Node, ctx Ctx, row FnRow) -> Option[Node] {
 /// callees are known only once it is typed, so the walk is a WORKLIST: each
 /// such body grows the set (`Reach @grow`), and the loop runs until the set
 /// stops growing -- `Vec[Pt] @push` reaches `@reserve`, which reaches `@cap`.
-fn instances_of(tree Node, src SourceText, ctx Ctx, mut reach Reach, decls []Node) -> ([]Diagnostic, []Instantiation) {
+fn instances_of(tree Node, src SourceText, ctx Ctx, mut reach Reach, decls []Node) -> ([]Diagnostic, []Instantiation) =>
+    instances_with_prelude(tree, src, ctx, reach, decls, []PreludeOptOut.new())
+
+fn instances_with_prelude(tree Node, src SourceText, ctx Ctx, mut reach Reach, decls []Node,
+                         prelude_opt_out []PreludeOptOut) -> ([]Diagnostic, []Instantiation) {
     mut diags = []Diagnostic.new()
     mut insts = []Instantiation.new()
     // Node ids are handed out per FILE and the root takes the last one, so the
@@ -710,8 +731,8 @@ fn instances_of(tree Node, src SourceText, ctx Ctx, mut reach Reach, decls []Nod
             ro it = reach.instances()[k]
             match decl_of_row(tree, ctx, it.row) {
                 Some(decl) => {
-                    ro (idiags, ichan) = check_instance(decl, src, ctx, it.row, reach.subst_of(it), cap,
-                                                        tree, module_dotted(tree))
+                    ro (idiags, ichan) = check_instance_with_prelude(decl, src, ctx, it.row, reach.subst_of(it), cap,
+                                                                     tree, module_dotted(tree), prelude_opt_out)
                     diags.append(idiags)
                     // What THIS instance calls is known under ITS substitution
                     // only (registry 1522): `xs.is_empty()` in `empty[T]` is
@@ -756,8 +777,9 @@ fn instances_of(tree Node, src SourceText, ctx Ctx, mut reach Reach, decls []Nod
                     ro hsrc = SourceText { text: htext }
                     ro hcap = raw_node(htree.id_of()) + 1
                     // The body's OWN file and module decide its names (#1521).
-                    ro (idiags, ichan) = check_instance(decl, hsrc, ctx, it.row, reach.subst_of(it), hcap,
-                                                        htree, module_dotted(tree))
+                    ro handed_policy = handed_prelude_opt_out(ctx.interop, decls, htree, hname, htext)
+                    ro (idiags, ichan) = check_instance_with_prelude(decl, hsrc, ctx, it.row, reach.subst_of(it), hcap,
+                                                                     htree, module_dotted(tree), handed_policy)
                     // A refusal INSIDE a handed body is about the text the body
                     // was written in, not the unit's: its span is an offset into
                     // THAT file, and the diagnostic names it (#1521) -- as the
@@ -799,16 +821,17 @@ export fn compile_to_c_with(text str, decls []Node, interop InteropTable,
 /// The same, with what the door read for the text's `embed` calls (D412).
 export fn compile_to_c_with_embeds(text str, decls []Node, interop InteropTable, src_name str,
                                    embeds EmbedTable, target_os str = "") -> ([]Diagnostic, str) {
-    ro fr = front(text, decls, interop, embeds, target_os: target_os)
+    ro prelude_opt_out = single_file_prelude_opt_out(text)
+    ro fr = front_with_prelude(text, decls, interop, embeds, prelude_opt_out, target_os)
     ro { src, tree, ctx, .. } = fr
-    ro (diags, chan) = check(tree, src, ctx)
+    ro (diags, chan) = check_with_prelude(tree, src, ctx, prelude_opt_out)
     if diags.len() > 0 {
         return (derived_named(diags, fr), "")
     }
     // WHICH callables exist is mono's decision, and it is taken once, here:
     // the emitter is handed the answer, not the collector (E2-b2).
     mut reach = reachable(tree, ctx, chan)
-    ro (idiags, insts) = instances_of(tree, src, ctx, reach, decls)
+    ro (idiags, insts) = instances_with_prelude(tree, src, ctx, reach, decls, prelude_opt_out)
     if idiags.len() > 0 {
         return (derived_named(idiags, fr), "")
     }

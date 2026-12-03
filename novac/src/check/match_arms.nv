@@ -454,7 +454,13 @@ fn Checker mut @bind_name_pattern(pat Node, ty TyId, ak []Node, dmode ParamMode,
         // A payload-less variant binds nothing -- and it IS a variant pattern:
         // as refutable as `A(x)` where the position takes irrefutable forms
         // only, at any depth (registry 1379: `ro (a, None) = p`, `for B in xs`).
-        NameOwnVariant(_) => { return !@refused_unit_variant(ak, pos) }
+        NameOwnVariant(row) => {
+            if !@bare_variant_visible(pat, nm, row) {
+                @reject_first_leaf_of(ak, "undefined identifier `${nm}`: import the variant explicitly when using #no_prelude (D371)")
+                return false
+            }
+            return !@refused_unit_variant(ak, pos)
+        }
         NameForeignVariant(_) => {
             if is_ty(ty) {
                 @report_first_leaf_of(ak, WRONG_SUM_ARM_MSG)
@@ -520,6 +526,10 @@ fn Checker mut @bind_variant_pattern(pat Node, ty TyId, ak []Node, dmode ParamMo
         // Foo as a catch-all binder and silently dropped the payload -- a
         // refusal names the form instead (the #652 class again).
         @report_first_leaf_of(ak, VARIANT_PATTERN_MSG)
+        return false
+    }
+    if pattern_qualifier(pat) == "" && !@bare_variant_visible(pat, head, vrow) {
+        @reject_first_leaf_of(ak, "undefined identifier `${head}`: import the variant explicitly when using #no_prelude (D371)")
         return false
     }
     ro vr = @ctx.variant_rows[raw_vrow(vrow)]

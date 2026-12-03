@@ -178,6 +178,9 @@ fn Checker mut @judge_attr(attr Node, children []Node) -> () {
         // every file, so the day the oracle starts policing the
         // guarantee, this decision reddens there. See the doc of
         // REALTIME_ATTR for the measurement behind it.
+    } else if children.len() == 2 && attr_kids_name(children, "no_prelude") &&
+              @prelude_opt_out_at(attr) >= 0 {
+        // The unit recorded this header before merging its peers.
     } else if attr_kids_name(children, "cfg") && cfg_attr_state(attr, @ctx.target_os) != (0 - 1) {
         // D99 target_os predicates are evaluated by the pipeline and their
         // function applicability is retained on FnDef (D495).
@@ -212,6 +215,10 @@ fn Checker mut @judge_fn_decl(n Node, children []Node) -> bool {
     }
     // A METHOD ON A VALUE RECORD is compiled since D488: its receiver crosses
     // by copy or by pointer (sem/value_recv.nv).
+    for item in children {
+        if item.kind_of() == NodeKind.EffectItem && @report_hidden_prelude_type(item) { return true }
+    }
+    if @report_hidden_protocol_bounds(children) { return true }
     @tail_value_body = value_body_of(children)
     @report_if_default_order(children)
     @report_if_generic_decl(children, @has_generic_record_receiver(n))
@@ -219,6 +226,36 @@ fn Checker mut @judge_fn_decl(n Node, children []Node) -> bool {
     @report_if_explicit_self_return(children)
     @report_if_return_type_undeclared(children)
     @report_if_decl_types_undeclared(children)
+    false
+}
+
+/// A protocol constraint names a declaration in the signature's source file.
+fn Checker mut @report_hidden_protocol_bounds(kids []Node) -> bool {
+    if @prelude_opt_out.len() == 0 { return false }
+    for generics in kids {
+        if generics.kind_of() != NodeKind.Generics { continue }
+        ro scope = @prelude_opt_out_at(generics)
+        if scope < 0 { continue }
+        ro policy = @prelude_opt_out[scope]
+        mut parameter = true
+        for part in branch_children(generics) {
+            if part.kind_of() != NodeKind.LeafNode { continue }
+            ro kind = leaf_kind(part)
+            if kind == TokenKind.Comma { parameter = true }
+            if kind != TokenKind.Ident { continue }
+            if parameter {
+                parameter = false
+                continue
+            }
+            ro name = leaf_text(part)
+            if Some(protocol) = @ctx.protos.def_of(name) {
+                if !policy.allows(protocol.home, name) {
+                    @reject_first_leaf_of([]Node.of(part), "undefined protocol `${name}`: import it explicitly when using #no_prelude (D371)")
+                    return true
+                }
+            }
+        }
+    }
     false
 }
 

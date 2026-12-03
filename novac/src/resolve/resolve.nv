@@ -35,6 +35,7 @@
 module novac.resolve
 
 import ../diag.{ice_at}
+import ../source.{PreludeOptOut}
 import ../names.{NameTable, NamespaceId}
 import ../builtins.{ENTRY_FN, TypeKind, is_derived_proto}
 import ../types.{TyId, is_ty, Interner}
@@ -82,6 +83,8 @@ export type FnIndex priv {
     imp NameTable /// #1493: imported name -> its index in `imp_segs` (D29 forbids two imports of one name)
     vis_on bool /// #1493: whether `@sees_row` judges at all -- false for an index built without the asker's imports
     asker str /// #1521: the module the ASKING body was written in (dotted; `PRELUDE_ASKER` for a std body with no module line) -- the file's own, or a handed body's when an instance is typed
+    prelude_opt_out []PreludeOptOut
+    prelude_scope int
     file_mod str /// #1521: the COMPILED file's module (dotted, "" when it declares none): the home of the rows the file declares itself
 }
 
@@ -108,6 +111,7 @@ fn index_of(fns FnTable, target_os str, mut selected_rows []FnRow) -> FnIndex {
     mut ix = FnIndex {
         heads: NameTable.new(NamespaceId.NsCallables), imp: NameTable.new(NamespaceId.NsCallables),
         next: nx, imp_segs: im, vis_on: false, asker: "", file_mod: "",
+        prelude_opt_out: []PreludeOptOut.new(), prelude_scope: -1,
     }
     ix.fill(fns, target_os, selected_rows)
     ix
@@ -163,6 +167,14 @@ fn FnIndex mut @index_imports(names []str) -> () {
 export fn FnIndex @sees_row(fns FnTable, row FnRow) -> bool =>
     @sees_decl(fns.compiles_body(row), fns.rows[raw_row(row)].handed_from, fns.rows[raw_row(row)].name)
 
+/// Switch name visibility to the declaration's original source file.
+export fn FnIndex mut @set_prelude(runs []PreludeOptOut, scope int) -> () {
+    @prelude_opt_out = runs
+    @prelude_scope = scope
+}
+
+export fn FnIndex @prelude_scope() -> int => @prelude_scope
+
 /// THE VIEW, for any declaration and not only a callable (#1521): may the
 /// asker name `name`, declared by the compiled file itself (`own`) or by a
 /// handed file of module `handed_from`? The constant door asks it with a
@@ -174,7 +186,11 @@ export fn FnIndex @sees_decl(own bool, handed_from str, name str) -> bool {
     if !own && handed_from == "" { return true }
     ro home = if own { @file_mod } else { handed_from }
     if home == @asker { return true }
-    if home == "prelude" || home.starts_with("prelude.") { return true }
+    if home == "prelude" || home.starts_with("prelude.") {
+        if @prelude_scope < 0 { return true }
+        ro policy = @prelude_opt_out[@prelude_scope]
+        return policy.allows(home, imported_as(name))
+    }
     ro i = @imp.find(imported_as(name))
     if i < 0 { return false }
     @imp_segs[i] == home[seg_start(home)..]

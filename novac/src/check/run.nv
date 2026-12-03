@@ -24,7 +24,7 @@
 
 module novac.check
 
-import ../source.{SourceText}
+import ../source.{SourceText, PreludeOptOut}
 import ../lex.{TokenKind}
 import ../tree.{Node, NodeId, NodeKind, no_node, raw_node}
 import ../diag.{Diagnostic}
@@ -63,7 +63,11 @@ import ../types.{TyId, no_ty}
 /// subset already refused would turn a refusal into an ice. When #700 lands
 /// the walk becomes unconditional, because then its answer on bad input is a
 /// diagnostic and not a death.
-export fn check(file Node, src SourceText, ctx Ctx) -> ([]Diagnostic, CheckOut) {
+export fn check(file Node, src SourceText, ctx Ctx) -> ([]Diagnostic, CheckOut) =>
+    check_with_prelude(file, src, ctx, []PreludeOptOut.new())
+
+export fn check_with_prelude(file Node, src SourceText, ctx Ctx,
+                             prelude_opt_out []PreludeOptOut) -> ([]Diagnostic, CheckOut) {
     // One state per constant-table row (274.5 S6): module values are typed
     // in dependency order, and this is where the walk keeps its place.
     mut mv_state = []int.new()
@@ -75,7 +79,7 @@ export fn check(file Node, src SourceText, ctx Ctx) -> ([]Diagnostic, CheckOut) 
                                module_dotted(file), module_dotted(file), selected_fns,
                                target_os: ctx.target_os)
     mut c = Checker {
-        src, ctx,
+        src, ctx, prelude_opt_out,
         // #1493: the file's imports; #1521: the file asks from its own module.
         res,
         fres: FieldIndex.build(ctx.fields),
@@ -307,7 +311,12 @@ fn duplicate_fn_message(name str) -> str =>
 /// a method of `hp.geo` is `hp.geo`'s helper even when the unit compiling the
 /// instance (`hp`) declares one of its own.
 export fn check_instance(decl Node, src SourceText, ctx Ctx, row FnRow, substs []TyId,
-                         cap int, body_file Node, file_mod str) -> ([]Diagnostic, CheckOut)
+                         cap int, body_file Node, file_mod str) -> ([]Diagnostic, CheckOut) =>
+    check_instance_with_prelude(decl, src, ctx, row, substs, cap, body_file, file_mod, []PreludeOptOut.new())
+
+export fn check_instance_with_prelude(decl Node, src SourceText, ctx Ctx, row FnRow, substs []TyId,
+                                     cap int, body_file Node, file_mod str,
+                                     prelude_opt_out []PreludeOptOut) -> ([]Diagnostic, CheckOut)
     requires cap > 0, "check: an instance channel needs the file's node capacity"
 {
     ro fd = ctx.fns.rows[raw_row(row)]
@@ -320,7 +329,7 @@ export fn check_instance(decl Node, src SourceText, ctx Ctx, row FnRow, substs [
     }
     mut selected_fns = []FnRow.new()
     mut c = Checker {
-        src, ctx,
+        src, ctx, prelude_opt_out,
         res: FnIndex.build_for(ctx.fns, import_parts(body_file, false), import_parts(body_file, true),
                                asker, file_mod, selected_fns, target_os: ctx.target_os),
         fres: FieldIndex.build(ctx.fields),
@@ -367,6 +376,7 @@ export fn check_instance(decl Node, src SourceText, ctx Ctx, row FnRow, substs [
         },
         ret_self: false,
     }
+    c.res.set_prelude(prelude_opt_out, c.prelude_opt_out_at(decl))
     c.chan.selected_fns = selected_fns
     // THE SAME TWO PASSES AS THE FILE, over the BODY (registry 221.1 #1539): the
     // shape walk, then typing on a clean verdict. An instance used to be TYPED

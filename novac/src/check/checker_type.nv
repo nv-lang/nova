@@ -12,6 +12,8 @@
 
 module novac.check
 
+import ../source.{PreludeOptOut}
+
 /// State of one check run: the source (for positions), the semantic context
 /// and the diagnostics collected so far. A receiver, not a triple of
 /// parameters on every function — the shape of every reference (Go
@@ -26,6 +28,7 @@ module novac.check
 /// diverges from the references: rustc keeps `TyCtxt` explicit, and the
 /// ambient `ty::tls` is left only for diagnostics and debugging.
 type Checker {
+    prelude_opt_out []PreludeOptOut
     src SourceText /// the file text: the one source of positions
     ctx Ctx /// type registry and callable table, read from the declarations
     /// THE name index over ctx.fns (274.4 step 2): built here, held here, and

@@ -21,6 +21,7 @@
 module novac.sem
 
 import ../lex.{TokenKind}
+import ../source.{SourceText, PreludeOptOut, prelude_opt_out_at}
 import ../tree.{Node, NodeKind, NodeId, raw_node, is_node}
 import ../diag.{ice_at}
 import ../names.{NameTable, NamespaceId, DeclId, raw_decl, no_decl, is_decl}
@@ -266,7 +267,11 @@ fn register_sum_variants(c Node, mut types []TypeDef, mut defs DefTable,
 /// wrapper above is the whole difference. The seam exists because the boundary
 /// between foreign and own rows is fixed INSIDE this function -- between the
 /// handed-over types and the file's own passes -- and a caller cannot place it.
-export fn collect_types_with(file Node, decls []Node, target_os str = "") -> Ctx {
+export fn collect_types_with(file Node, decls []Node, target_os str = "") -> Ctx =>
+    collect_source_types(file, decls, SourceText { text: "" }, []PreludeOptOut.new(), target_os)
+
+fn collect_source_types(file Node, decls []Node, src SourceText, prelude_opt_out []PreludeOptOut,
+                        target_os str) -> Ctx {
     mut types = []TypeDef.new()
     mut consts = ConstTable.new()
     mut defs = DefTable.new()
@@ -489,7 +494,7 @@ export fn collect_types_with(file Node, decls []Node, target_os str = "") -> Ctx
             // types are resolved in pass 2, for the same reason fields are: a
             // signature may name a type declared further down the file.
             ShapeProtocol => {
-                register_proto(protos, c, tname)
+                register_proto(protos, c, tname, "")
             }
             ShapeRecord => {
                 ro d = DeclId(types.len())
@@ -535,11 +540,15 @@ export fn collect_types_with(file Node, decls []Node, target_os str = "") -> Ctx
     // so an alias can name its target and a newtype intern its term whatever
     // the order of the file -- and the walk below reads them as decided.
     fill_own_reprs(decls_of_file, types, defs, tys)
+    defs.prelude_opt_out = prelude_opt_out
     mut pending_cfg_attrs = []Node.new()
     for c in decls_of_file {
         if c.kind_of() == NodeKind.AttrDecl {
             pending_cfg_attrs.push(c)
             continue
+        }
+        if prelude_opt_out.len() > 0 {
+            defs.prelude_scope = prelude_opt_out_at(prelude_opt_out, declaration_offset(src, c))
         }
         ro (target_mask, target_unknown_mask) = cfg_attr_outcomes(pending_cfg_attrs)
         pending_cfg_attrs = []Node.new()
@@ -752,6 +761,7 @@ export fn collect_types_with(file Node, decls []Node, target_os str = "") -> Ctx
     }
     // THE HANDED RECORDS' FIELDS, after every name exists (registry 1322): a
     // field's type may name any declaration, handed or the file's own.
+    defs.prelude_scope = -1
     fill_handed_fields(file, decls, foreign_types_cnt, types, defs, fields, tys)
     // THE HANDED PROTOCOLS, at the same moment and for the same reason: a
     // signature may name any declaration (`Result[(), SerError]`). Until task
@@ -784,6 +794,16 @@ export fn collect_types_with(file Node, decls []Node, target_os str = "") -> Ctx
           fn_decl_rows, fns: own,
           module_c: module_path_c(file), builtin_names, coerces, protos, effects: fx, consts,
           interop: InteropTable.new(), handed: HandedBodies.new(), embeds: EmbedTable.new(), fences: CNames.new() }
+}
+
+fn declaration_offset(src SourceText, node Node) -> int {
+    match node {
+        Leaf(t) => src.offset_of(t.text)
+        Branch { children, .. } => {
+            if children.len() == 0 { return -1 }
+            declaration_offset(src, children[0])
+        }
+    }
 }
 
 /// Fill ONE record declaration's field rows -- the door the file's own records
