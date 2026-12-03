@@ -13,6 +13,27 @@ its own notes in `docs/dev/`.
 
 ## [Unreleased]
 
+## [0.1.12] - Unreleased
+
+### Changed
+
+- ASCII case conversion, string concatenation and lossy UTF-8 decoding
+  write their result directly into a single owned byte buffer. ASCII case
+  conversion still reuses the input when no byte needs changing.
+
+### Removed
+
+- Oracle rejects calls to the retired built-in scalar `T.try_parse(str)`
+  before code generation and no longer ships the associated C parsers
+  (row 1007). Use the corresponding `str.to_*` method. User-defined methods
+  named `try_parse` still work.
+
+### Fixed
+
+- Raw pointer results from methods on specialized vectors now use the
+  concrete element type in generated C, preserving read-only pointers and
+  scaling offsets by the element size (row 2173).
+
 ## [0.1.11] - 2026-12-02
 
 Oracle 0.1.11 (alpha) fixes cancellation through network layers, process
@@ -544,7 +565,8 @@ tracks it.
   a timer was not measured, and the timer fix above does not close the item
   (row 2026).
 
-[Unreleased]: https://github.com/nv-lang/nova/compare/oracle-v0.1.11...HEAD
+[Unreleased]: https://github.com/nv-lang/nova/compare/oracle-v0.1.12...HEAD
+[0.1.12]: https://github.com/nv-lang/nova/compare/oracle-v0.1.11...oracle-v0.1.12
 [0.1.11]: https://github.com/nv-lang/nova/compare/oracle-v0.1.10...oracle-v0.1.11
 [0.1.10]: https://github.com/nv-lang/nova/compare/oracle-v0.1.9...oracle-v0.1.10
 [0.1.7]: https://github.com/nv-lang/nova/compare/oracle-v0.1.6...oracle-v0.1.7

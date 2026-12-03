@@ -165,27 +165,29 @@ export fn []u8 @to_str_lossy() -> str {
     if validate_utf8(@, n) {
         return str.alloc_copy(@ptr(), n)
     }
-    // Worst case every byte → 3-byte FFFD.
-    mut out []u8 = []u8.new(cap: n * 3)
+    // Each input byte emits at most three bytes. Publish only the prefix
+    // initialized by the loop.
+    ro src = @ptr()
+    ro out = unsafe { RawMem.alloc(n * 3) }
     mut i = 0
+    mut written = 0
     while i < n {
         ro seq = utf8_sequence_width(@, i, n)
         if seq > 0 {
-            for k in 0..seq {
-                out.push(@[i + k])
-            }
+            unsafe { RawMem.copy_nonoverlapping(src.offset(i), out.offset(written), seq) }
             i += seq
+            written += seq
         } else {
-            out.push(0xEF as u8)
-            out.push(0xBF as u8)
-            out.push(0xBD as u8)
+            unsafe {
+                out.write_at(written, 0xEF as u8)
+                out.write_at(written + 1, 0xBF as u8)
+                out.write_at(written + 2, 0xBD as u8)
+            }
             i += 1
+            written += 3
         }
     }
-    // Zero-copy кража буфера: `out` валиден по построению — `alloc_copy`
-    // платил бы ВТОРУЮ полную копию; `into_str_unchecked` забирает буфер
-    // как есть (cap-хвост висит на той же GC-аллокации).
-    unsafe { out.into_str_unchecked() }
+    str.new(out as *u8, written)
 }
 
 // Steal variant: consume []u8, zero-copy reuse of the data ptr. `consume`

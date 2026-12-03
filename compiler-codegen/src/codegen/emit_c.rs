@@ -48373,104 +48373,6 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 if parts.len() == 2 && parts[0] == "CancelToken" && parts[1] == "new" {
                     return Ok("nova_cancel_token_new()".to_string());
                 }
-                // Plan 91 Ф.3 / [M-91.13-codegen-none-arm-nested-generic-mismatch]
-                // (2026-06-05): `T.try_parse(s str) -> Option[T]` для numeric types
-                // (per D26 / 08-runtime.md §«f64.try_parse»). Параллельно `try_from`
-                // ниже (который возвращает Result[T, ParseError]) — `try_parse`
-                // даёт Option-форму через те же `nova_str_to_*` helper'ы из
-                // `nova_rt/conv.h`. Без этой ветки `f64.try_parse(text)` падает
-                // в legacy `nova_fn_f64_try_parse` fallback (mangled free-fn),
-                // которого нет в runtime → forward-decl отсутствует → C компилятор
-                // дефолтит return-type к `nova_int` → mismatch на `_nv_scr->tag`
-                // в Some-pattern destructure.
-                // [M-f64-try-parse-to-parse-f64] (2026-07-07): `f64` retracted
-                // from this Option-returning `try_parse` builtin — R1/R3/R4
-                // (D325) violation (Option instead of Result, no infallible
-                // sibling). `f64.try_parse(...)` now falls through to the
-                // primitive-static-method guard below and gets an honest
-                // E_UNKNOWN_STATIC_METHOD. The public replacement,
-                // `f64.parse(s) -> Result[f64, ParseFloatError]`
-                // (std/runtime/string/parse.nv), is a PLAIN Nova-body function
-                // over an ordinary `extern "C" fn nova_str_parse_f64(s str,
-                // out *mut f64) -> bool` FFI declaration (D282, out-param
-                // convention) — the compiler has NO special knowledge of it
-                // whatsoever (§3: no new builtin, no new hardcode).
-                // [plan 283 Ф.7, 2026-09-07] `f32` FOLLOWED, by the owner's decision, and
-                // its row is gone from the table below for the same reasons the `f64` one
-                // went: `Option` instead of `Result` (D325 R1/R3/R4) and a grammar that was
-                // whatever `strtod` accepted -- whitespace, `nan`/`inf`, hex, the locale
-                // separator -- while `str @to_f64()` had become strict. The replacement is
-                // `str @to_f32()` (std/runtime/float_parse/door.nv), a plain Nova body
-                // that rounds the decimal DIRECTLY to f32; going through f64 and narrowing
-                // rounds twice and disagrees near the midpoints between two f32 values, so
-                // the old `nova_str_to_f64` call was not merely lenient but wrong at the
-                // edges.
-                // WHAT ACTUALLY HAPPENS AFTER THE ROW IS GONE -- measured 2026-09-07, not
-                // assumed: `T.try_parse(...)` does NOT reach the primitive-static-method
-                // guard. It ICEs -- `[INTERNAL-PANIC] [E_CODEGEN_TYPE_UNKNOWN] Path call
-                // return type unknown for method=try_parse` -- and it does so for EVERY
-                // type, including `i32`, which is still in the table below. So the crash is
-                // older than this edit and belongs to the f64 retraction, whose comment
-                // above claims the opposite and was never probed. Probe:
-                // docs/plans/repro/repro_try_parse_ice.nv.txt. Removing the `f32` row stays
-                // right -- it is what stops `str -> f32` from going through strtod -- but the
-                // retraction is FINISHED only when the retracted spelling reports a
-                // diagnostic naming its replacement instead of panicking, and that fix is
-                // not this wave's.
-                if parts.len() == 2 && parts[1] == "try_parse" {
-                    if let Some(arg) = args.first() {
-                        let arg_ty = self.infer_expr_c_type(arg.expr());
-                        if arg_ty == "nova_str" {
-                            let target = parts[0].as_str();
-                            // Tuple: (helper_name, parse_result_struct, opt_inner_c_type)
-                            let mapping: Option<(&str, &str, &str)> = match target {
-                                "int" | "i64" => Some(("nova_str_to_i64", "nova_parse_int_result", "nova_int")),
-                                "u64" | "uint" => Some(("nova_str_to_u64", "nova_parse_u64_result", "uint64_t")),
-                                "u32" => Some(("nova_str_to_u64", "nova_parse_u64_result", "uint32_t")),
-                                "u16" => Some(("nova_str_to_u64", "nova_parse_u64_result", "uint16_t")),
-                                "u8"  => Some(("nova_str_to_u64", "nova_parse_u64_result", "nova_byte")),
-                                "i32" => Some(("nova_str_to_i64", "nova_parse_int_result", "int32_t")),
-                                "i16" => Some(("nova_str_to_i64", "nova_parse_int_result", "int16_t")),
-                                "i8"  => Some(("nova_str_to_i64", "nova_parse_int_result", "int8_t")),
-                                "bool" => Some(("nova_str_to_bool", "nova_parse_bool_result", "nova_bool")),
-                                "char" => Some(("nova_str_to_char", "nova_char_decode_result", "nova_char")),
-                                _ => None,
-                            };
-                            if let Some((helper, result_struct_ty, opt_inner)) = mapping {
-                                let v = self.emit_expr(arg.expr())?;
-                                let tmp = self.fresh_tmp();
-                                self.line(&format!("nova_str {} = {};", tmp, v));
-                                let res_var = self.fresh_tmp();
-                                self.line(&format!("{} {} = {}({});",
-                                    result_struct_ty, res_var, helper, tmp));
-                                // Plan 174.1 §4: sub-width range-check before the
-                                // narrowing cast — out-of-range → None (был
-                                // silent truncation `Some(-25)`).
-                                self.emit_parse_range_check(target, &res_var);
-                                let sanitized = Self::sanitize_for_novaopt(opt_inner);
-                                self.register_novaopt_decl(&sanitized, opt_inner);
-                                let out = self.fresh_tmp();
-                                self.line(&format!("NovaOpt_{} {};", sanitized, out));
-                                self.line(&format!("if ({}.ok) {{", res_var));
-                                self.indent += 1;
-                                // Cast .value to the requested inner type (handles
-                                // i64 → i32/i16/i8 narrowing, u64 → u32/u16/u8, f64
-                                // → f32; identity для f64/i64/bool/char).
-                                let value_expr = format!("({}){}.value", opt_inner, res_var);
-                                self.line(&format!("{} = {};", out,
-                                    self.option_some_expr(&sanitized, &value_expr)));
-                                self.indent -= 1;
-                                self.line("} else {");
-                                self.indent += 1;
-                                self.line(&format!("{} = {};", out,
-                                    self.option_none_expr(&sanitized)));
-                                self.indent -= 1;
-                                self.line("}");
-                                return Ok(out);
-                            }
-                        }
-                    }
-                }
                 // [p-tryfrom retraction, 2026-08-01, owner decision] Plan 08 Ф.2's
                 // `T.try_from(s str) -> Result[T, ParseError]` scalar-parse
                 // intrinsic (int/i64/u64/../bool/char ↔ str) is RETRACTED — spec
@@ -59794,48 +59696,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         params.iter().map(|t| self.type_ref_to_c(t).ok()).collect()
     }
 
-    /// Plan 38: numeric type constants — `int.MAX` / `f64.NAN` / etc.
-    /// Returns `Some((c_expression, c_type))` если path = primitive
-    /// type constant, иначе `None`. C-expression готов к emit'у напрямую.
-    ///
-    /// Mapping table из spec D26 (08-runtime.md).
-    /// Plan 174.1 §4 (truncation-bug fix, D309): sub-width integer range for
-    /// `T.try_from(s)` / `T.parse(s, radix)` / `T.try_parse(s)`. The str→int
-    /// engine parses into i64/u64; narrowing to a sub-width target `T` MUST be
-    /// range-checked, else a raw C cast silently truncates
-    /// (`i8.try_from("999")` → `Ok(-25)` instead of `Err(Overflow)`).
-    ///
-    /// Returns `(signed, min_c, max_c)` for the sub-width targets; `None` for
-    /// full-width (`int`/`i64`/`uint`/`u64` — the engine's own i64/u64 overflow
-    /// guard already covers those) and non-integer targets.
-    fn parse_sized_int_bounds(target: &str) -> Option<(bool, &'static str, &'static str)> {
-        match target {
-            "i8"  => Some((true,  "INT8_MIN",  "INT8_MAX")),
-            "i16" => Some((true,  "INT16_MIN", "INT16_MAX")),
-            "i32" => Some((true,  "INT32_MIN", "INT32_MAX")),
-            "u8"  => Some((false, "0",         "UINT8_MAX")),
-            "u16" => Some((false, "0",         "UINT16_MAX")),
-            "u32" => Some((false, "0",         "UINT32_MAX")),
-            _ => None,
-        }
-    }
-
-    /// Emit the sub-width range-check that flips `<res>.ok = false` (→ Err/None
-    /// path) when the parsed i64/u64 value does not fit target `T`. No-op for
-    /// full-width / non-integer targets.
-    fn emit_parse_range_check(&mut self, target: &str, res_var: &str) {
-        if let Some((signed, min, max)) = Self::parse_sized_int_bounds(target) {
-            let cond = if signed {
-                format!("((int64_t){r}.value < (int64_t)({min})) || ((int64_t){r}.value > (int64_t)({max}))",
-                    r = res_var, min = min, max = max)
-            } else {
-                format!("{r}.value > (uint64_t)({max})", r = res_var, max = max)
-            };
-            self.line(&format!("if ({r}.ok && ({cond})) {{ {r}.ok = false; }}",
-                r = res_var, cond = cond));
-        }
-    }
-
+    /// Map a primitive numeric constant to its C expression and type.
     fn numeric_type_constant_mapping(parts: &[String]) -> Option<(&'static str, &'static str)> {
         if parts.len() != 2 {
             return None;
@@ -61167,6 +61028,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         }
     }
 
+    fn qualify_inferred_pointer_return(ret: String, readonly: bool) -> String {
+        if readonly && ret.ends_with('*') && !ret.starts_with("const ") {
+            return format!("const {ret}");
+        }
+        ret
+    }
+
     fn debt_is_generic_stub_c(&self, s: &str) -> bool {
         // [196.5 Stage-D волна-4] B12c: the SAME name set as `BUILTIN_RUNTIME_TYPES`
         // (emit_module forward-decl skip, ~5275 — function-local `const`, not
@@ -61196,8 +61064,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             "MutexGuard", "ReadGuard", "WriteGuard", "Permit", "OnceGuard",
             "Barrier", "Condvar", "WaitResult", "CountDownLatch", "Semaphore",
         ];
-        if let Some(inner) = s.strip_prefix("Nova_").and_then(|x| x.strip_suffix('*')) {
-            let name = inner.trim();
+        // Raw-pointer returns can wrap an erased type parameter in additional
+        // pointer layers and qualify its pointee as const.
+        let unqualified = s.trim_start_matches("const ");
+        if let Some(inner) = unqualified.strip_prefix("Nova_").filter(|s| s.ends_with('*')) {
+            let name = inner.trim_end_matches('*').trim();
             return !name.is_empty()
                 && !self.record_schemas.contains_key(name)
                 && !self.sum_schemas.contains_key(name)
@@ -64234,6 +64105,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             }
         }
         // Channel 1: resolved_callees → fn_ret_by_span (Call return type from checker-chosen callee)
+        let mut readonly_pointer_return = false;
         if expr.id.is_set() {
             if matches!(&expr.kind, ExprKind::Call { .. }) {
                 if let Some(span) = self.resolved_callees.get(&expr.id) {
@@ -64253,6 +64125,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         if !self.debt_is_generic_stub_c(ch_ret) {
                             return ch_ret.clone();
                         }
+                        readonly_pointer_return = ch_ret.starts_with("const ");
                     }
                 }
             }
@@ -64475,9 +64348,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     if matches!(&expr.kind, ExprKind::Call { .. })
                         && self.debt_is_generic_stub_c(&ir_c)
                     {
-                        // fall through to substitution-aware inference below
+                        readonly_pointer_return |= ir_c.starts_with("const ");
                     } else {
-                        return ir_c;
+                        return Self::qualify_inferred_pointer_return(ir_c, readonly_pointer_return);
                     }
                 }
             } }
@@ -65043,7 +64916,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // legacy-арма (~2200 строк: method-returns, turbofish, интринсики,
         // fn_ret_* реестры). Механический перенос; дети через dispatcher.
         if let ExprKind::Call { func, args, .. } = &expr.kind {
-            return self.infer_call_ret_c(expr, func, args);
+            let ret = self.infer_call_ret_c(expr, func, args);
+            return Self::qualify_inferred_pointer_return(ret, readonly_pointer_return);
         }
         // Channel 6o (2026-07-04): Ident — ДОСЛОВНЫЙ подъём legacy-арма
         // (unit-варианты, empty-sum, self, buf-фоллбеки).
