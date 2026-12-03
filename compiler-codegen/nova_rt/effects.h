@@ -1471,8 +1471,10 @@ static inline void nova_assert_loc_s(
  * itself (only into the `_nova_last_error` snapshot the `.suppressed()`
  * accessor reads); this preserves that behavior while removing the
  * ambient relay. */
-static inline void nv_panic_ex(nova_str msg, NovaErrorChain* suppressed) {
-    nova_last_error_set_ex(msg, NOVA_THROW_PANIC, NULL, NOVA_TID_NONE, suppressed);  /* Ф.4 #5 */
+/* Typed PANIC follows the plain panic route. The caller boxes the payload. */
+static inline void nv_panic_payload_ex(nova_str msg, void* boxed_payload,
+                                       NovaTypeId tid, NovaErrorChain* suppressed) {
+    nova_last_error_set_ex(msg, NOVA_THROW_PANIC, boxed_payload, tid, suppressed);
     NovaFailFrame* _nova_land680 = nova_fail_landing();  /* #680 */
     if (_nova_land680) {
         _nova_land680->error_msg = msg;
@@ -1482,6 +1484,8 @@ static inline void nv_panic_ex(nova_str msg, NovaErrorChain* suppressed) {
          * defer/errdefer code не reads NOVA_THROW_PANIC специально
          * (treated as throw для cleanup-cascade purposes). */
         _nova_land680->error_kind = NOVA_THROW_PANIC;
+        _nova_land680->error_user_payload = boxed_payload;
+        _nova_land680->error_user_type_id = tid;
         longjmp(_nova_land680->jmp, 1);
     }
     if (_nova_test_frame) {
@@ -1496,6 +1500,10 @@ static inline void nv_panic_ex(nova_str msg, NovaErrorChain* suppressed) {
     }
     nova_report_emit(NOVA_THROW_PANIC, "panic: ", msg, NULL, suppressed);  /* D462 */
     nova_exit_program_error();  /* №436: ошибка ПРОГРАММЫ — управляемый выход, не авария */
+}
+
+static inline void nv_panic_ex(nova_str msg, NovaErrorChain* suppressed) {
+    nv_panic_payload_ex(msg, NULL, NOVA_TID_NONE, suppressed);
 }
 
 static inline void nv_panic(nova_str msg) {
