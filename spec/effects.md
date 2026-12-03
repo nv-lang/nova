@@ -184,7 +184,8 @@ a single JSON line with the `nova_failure` marker.
 ### Reading a failure from code
 
 Use `suppressed()` to read cleanup failures attached to the current
-failure. D463 also specifies `report()` and `cause()`. These two
+failure. D463 specifies `report() -> FailureReport` for structured
+access to the failure kind and `cause()` for the preceding failure. These two
 functions are pending implementation in the checked Oracle version.
 [D158](decisions/03-syntax.md) · [D463](decisions/08-runtime.md#d463)
 
