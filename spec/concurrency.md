@@ -20,14 +20,21 @@ scope exits. A token can bind to only one live scope at a time. If a
 second live scope tries to bind the token, the runtime panics.
 [D75](decisions/06-concurrency.md#current-d75)
 
-Use `tok.cancel()` to request cancellation. If the token is not bound yet,
-it retains the request. When the scope binds that token, the scope enters
-its body and delivers cancellation at the first suspension point. Repeated
-requests preserve the first request. Use `tok.is_cancelled()` to read the
-flag without suspending. If you call `child.cancelled_by(parent)`, cancellation
-of `parent` propagates to `child` only in that direction.
+Use `tok.cancel()` to request cancellation. If the token is unbound,
+it retains the request. If the token is already cancelled on entry,
+`supervised` immediately returns `Cancelled` and skips the body.
+The scope unbinds the token on exit. You can bind it again. Unbinding
+preserves the cancellation request. If the scope skips the body, any
+ownership transfers inside it are skipped. Existing owners retain
+their cleanup obligations.
+[D75](decisions/06-concurrency.md#current-d75) and [D188](decisions/03-syntax.md#current-d188).
+
+If the token is cancelled while the body is running, cancellation takes
+effect at a suspension point. Repeated requests preserve the first request.
+Use `tok.is_cancelled()` to read the flag without suspending.
+After `child.cancelled_by(parent)`, cancellation propagates from
+`parent` to `child` only in that direction.
 [D75](decisions/06-concurrency.md#current-d75) → [D442](decisions/06-concurrency.md#current-d442)
-and [D188](decisions/03-syntax.md#current-d188).
 
 With `cancel:`, a body of type `T` gives the scope type `Outcome[T]`.
 Normal completion returns `Completed(value)`. If token cancellation determines

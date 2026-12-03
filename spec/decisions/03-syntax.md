@@ -9449,6 +9449,11 @@ checker-overflow), см. `[M-181-pattern-var-rebind]`. Nested-scope double-consu
 <a name="current-d188"></a>
 <!-- feature: concurrency; revised-by: -; revises: - -->
 
+> **Уточнено [D75](06-concurrency.md#current-d75):** если
+> `supervised(cancel:)` получает уже отменённый токен, тело пропускается.
+> Передача владения внутри тела не выполняется. Действующие владельцы
+> очищают ресурсы по обычным правилам.
+
 > **Уточнено [D432](02-types.md#d432) (2026-11-29):** конструирование записи с consume-полем (в том
 > числе сокращённая запись `{ g }`) — точка передачи владения и снятия автоочистки источника.
 
@@ -9960,7 +9965,9 @@ nova_spawn_pool_release lifecycle.
 overhead = single nova_free_uncollectable + 3 field resets — negligible.
 
 **R3c amend (2026-06-05) [M-83.11-nested-supervised-cascade-drain-hang]
-fix:** `nova_cancel_token_bind` deferred-cancel propagation (вызывается
+fix:** историческая реализация отложенной отмены при привязке. Правило
+входа с отменённым токеном задаёт [D75](06-concurrency.md#current-d75).
+`nova_cancel_token_bind` deferred-cancel propagation (вызывается
 когда `cancel_requested=true` уже выставлен до bind) MUST run полную
 cancel-hook chain — не только `nova_sched_cancel_all_pending(q)`. Pre-fix
 bug: cascade-cancel race (outer fiber вызывает `outer_tok.cancel()` BEFORE
