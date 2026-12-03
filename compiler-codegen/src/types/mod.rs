@@ -24412,7 +24412,13 @@ impl<'a> TypeCheckCtx<'a> {
         if matches!(&expr.kind, ExprKind::StrLit(_) | ExprKind::InterpolatedStr { .. }) {
             return Some(TypeRef::Named { path: vec!["str".to_string()], generics: Vec::new(), span: Span::dummy() });
         }
-        self.infer_expr_type(expr, scope)
+        self.infer_expr_type(expr, scope).or_else(|| {
+            self.qualified_unit_variant_owner(expr, scope).map(|name| TypeRef::Named {
+                path: vec![name.into()],
+                generics: Vec::new(),
+                span: expr.span,
+            })
+        })
     }
 
     /// Plan 214 (D429): the concrete type NAME a `#coerce` lookup should use
@@ -24425,10 +24431,7 @@ impl<'a> TypeCheckCtx<'a> {
     /// leaf-only `var_types`, since the accept-path here just needs a yes/no
     /// verdict, not a rewritable node).
     fn coerce_expr_input_name(&self, expr: &Expr, scope: &HashMap<String, TypeRef>) -> Option<String> {
-        if matches!(&expr.kind, ExprKind::StrLit(_) | ExprKind::InterpolatedStr { .. }) {
-            return Some("str".to_string());
-        }
-        let ty = self.infer_expr_type(expr, scope)?;
+        let ty = self.coerce_expr_input_shape(expr, scope)?;
         simple_named_type_name(&ty)
     }
 
@@ -25397,7 +25400,32 @@ impl<'a> TypeCheckCtx<'a> {
         // construction).
         self.record_bare_variant_ctor(expr, expected, scope);
         // Не-литерал: вывести тип; не вышло → Unknown (skip, не ошибка).
-        let Some(found_tr) = self.infer_expr_type(expr, scope) else {
+        let inferred = self.infer_expr_type(expr, scope);
+        let inferred_tuple = inferred.as_ref().is_some_and(|ty| {
+            let mut ty = ty;
+            while let TypeRef::Readonly(inner, _) | TypeRef::Mut(inner, _) = ty {
+                ty = inner;
+            }
+            matches!(ty, TypeRef::Tuple(_, _))
+        });
+        if inferred_tuple || inferred.is_none() {
+            if let ResolvedType::Named { name, .. } = &exp_rt {
+                if self.types_get_here(name).is_some_and(|td| matches!(td.kind, TypeDeclKind::Record(_))) {
+                    // A known tuple or qualified unit variant is not a
+                    // nominal record literal. The usual coercion fallback
+                    // still gets to judge any declared pair.
+                    if inferred_tuple || matches!(expr.kind, ExprKind::TupleLit(_)) {
+                        let found = inferred.as_ref().map(typeref_display)
+                            .unwrap_or_else(|| "a tuple literal".into());
+                        return Compat::Bad { found };
+                    }
+                    if let Some(owner) = self.qualified_unit_variant_owner(expr, scope) {
+                        return Compat::Bad { found: owner.into() };
+                    }
+                }
+            }
+        }
+        let Some(found_tr) = inferred else {
             return Compat::Unknown;
         };
         // [M-fn-value-binding-untyped-silent] (реестр 221.1 №101): the Func-
@@ -26363,6 +26391,36 @@ impl<'a> TypeCheckCtx<'a> {
     /// method of that name; a GENERIC sum is typed from the arguments (#1337,
     /// `generic_variant_ctor_type`). `None` otherwise (an ambiguous shape stays
     /// untyped, as before).
+    /// Identify an explicitly qualified, non-generic unit variant without
+    /// guessing its owner or taking precedence over a shadowing value.
+    fn qualified_unit_variant_owner<'e>(
+        &self,
+        expr: &'e Expr,
+        scope: &HashMap<String, TypeRef>,
+    ) -> Option<&'e str> {
+        let (owner, variant) = match &expr.kind {
+            ExprKind::Path(parts) => {
+                let [owner, variant] = parts.as_slice() else { return None };
+                (owner, variant)
+            }
+            ExprKind::Member { obj, name } => {
+                let ExprKind::Ident(owner) = &obj.kind else { return None };
+                (owner, name)
+            }
+            _ => return None,
+        };
+        if scope.contains_key(owner) || scope.contains_key(&local_shadow_key(owner)) {
+            return None;
+        }
+        let td = self.types_get_for_file(owner, expr.span.file_id)?;
+        if !td.generics.is_empty() || td.assoc_consts.iter().any(|c| c.name == *variant) {
+            return None;
+        }
+        let TypeDeclKind::Sum(variants) = &td.kind else { return None };
+        variants.iter().any(|v| v.name == *variant && matches!(v.kind, SumVariantKind::Unit))
+            .then_some(owner)
+    }
+
     fn qualified_variant_ctor_type(&self, sum: &str, variant: &str, args: &[CallArg], scope: &HashMap<String, TypeRef>, span: Span) -> Option<TypeRef> {
         self.variant_ctor_type(sum, variant, args, scope, span)
     }
