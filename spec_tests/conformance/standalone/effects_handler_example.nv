@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 42
+
+module standalone.effects_handler_example
+
+type Counter effect {
+    fn read() -> int
+}
+
+fn read_counter() Counter -> int => Counter.read()
+
+fn main() Io -> () {
+    ro handler = effect Counter {
+        read() -> int => 42
+    }
+    ro value = with Counter = handler {
+        read_counter()
+    }
+    println(value)
+}

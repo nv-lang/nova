@@ -46,6 +46,8 @@
 ---
 
 ## D16. Дженерики через `[T]`, не `<T>`
+<a name="current-d16"></a>
+<!-- feature: syntax; revised-by: -; revises: - -->
 
 ### Что
 Параметры типа записываются в **квадратных скобках**, не угловых.
@@ -101,6 +103,8 @@ ro parsed = parse[int]("42")?
 ---
 
 ## D19. Match-arms через `=>`, не `->` {#d19}
+<a name="current-d19"></a>
+<!-- feature: syntax; revised-by: -; revises: - -->
 
 ### Что
 В `match` разделитель «образец → результат» — **`=>`**, не `->`. Match-arm
@@ -388,6 +392,8 @@ ro pred fn(int) -> bool = fn(x int) -> bool { x > 0 }  // closure-full block
 ---
 
 ## D22. Closure: light `|...|` и full `fn(...)`
+<a name="current-d22"></a>
+<!-- feature: syntax; revised-by: -; revises: - -->
 
 ### Что
 В Nova две взаимодополняющие формы closure:
@@ -844,6 +850,8 @@ fn classify(x int) -> str =>
 ---
 
 ## D27. Синтаксис массивов: `[]T` префикс, `[N]T` фиксированные
+<a name="current-d27"></a>
+<!-- feature: syntax; revised-by: -; revises: - -->
 
 > **Amended (Plan 138 D239, 2026-06-10):** `[]T` теперь синтаксический
 > псевдоним `Vec[T]` (D239). Синтаксис записи не меняется, семантика —
@@ -1086,6 +1094,8 @@ pad-оптимизация не могла собраться — `RawMem.copy` 
 ---
 
 ## D30. Стиль именования
+<a name="current-d30"></a>
+<!-- feature: syntax; revised-by: -; revises: - -->
 
 ### Что
 Один стиль на весь язык: PascalCase для типов и протоколов, snake_case
@@ -1636,6 +1646,8 @@ binding управляет «можно ли модифицировать **пе
 ---
 
 ## D34. Pattern-bind в `if`/`while` conditions — unified grammar с match arms {#d34}
+<a name="current-d34"></a>
+<!-- feature: syntax; revised-by: D486; revises: - -->
 
 > Status: active (Rust 1:1, 2026-05-27); amended Plan 114 D184 (2026-05-31):
 > drop outer `let` keyword; identifier-pattern требует `ro`/`mut`;
@@ -1765,6 +1777,8 @@ cond-pattern := ("ro" | "mut") IDENT type_opt
 ---
 
 ## D35. Методы инстанса через `@`, `self` отменён
+<a name="current-d35"></a>
+<!-- feature: syntax; revised-by: D458; revises: - -->
 
 ### Что
 Методы инстанса объявляются как `fn Type @method(...)` с **неявным
@@ -2049,6 +2063,8 @@ Swift `Self.method()`. D66 расширяется этим Plan'ом 11.
 ---
 
 ## D37. Доступ к полям: `.name` для record, `.N` для позиционных и кортежей
+<a name="current-d37"></a>
+<!-- feature: syntax; revised-by: -; revises: - -->
 
 ### Что
 Доступ к полю / элементу — через точку:
@@ -2137,6 +2153,8 @@ ro (x, y) = p           // деструктуризация ПОЗИЦИОННО
 ---
 
 ## D38. Создание массивов и turbofish для дженериков
+<a name="current-d38"></a>
+<!-- feature: syntax; revised-by: -; revises: - -->
 
 ### Что
 Пустые массивы — литералом с annotation или static-методом на типе
@@ -2365,6 +2383,8 @@ h.push(42)                // прокси к data.push
 ---
 
 ## D40. Тело функции: `=>` для одного выражения, `{}` для блока
+<a name="current-d40"></a>
+<!-- feature: syntax; revised-by: -; revises: - -->
 
 ### Что
 Два **взаимоисключающих** способа задать тело именованной функции:
@@ -2518,6 +2538,8 @@ closure-full (`fn(...)`, подчиняется D40 как named fn).
 ---
 
 ## D43. Trailing: `{ block }` без params, `fn(p) body` с params
+<a name="current-d43"></a>
+<!-- feature: syntax; revised-by: -; revises: - -->
 
 ### Что
 Если последний параметр функции — функционального типа, аргумент-функция
@@ -2682,6 +2704,8 @@ Migration: ~10 примеров trailing с params в spec/.
 ---
 
 ## D44. Числовые литералы
+<a name="current-d44"></a>
+<!-- feature: conversions; revised-by: D489; revises: - -->
 
 > **Уточнено [D489](02-types.md#d489) (2026-10-02):** какой тип литерал получает в позиции и когда это ошибка — единое правило литерала; суффиксы по-прежнему отвергнуты.
 
@@ -2928,6 +2952,8 @@ ${expr}`), [D238](#d238) (`Index[K,V]` — `a[key]` → `a.@index(key)`),
 ---
 
 ## D45. Inferred return type для expression-body
+<a name="current-d45"></a>
+<!-- feature: syntax; revised-by: -; revises: - -->
 
 ### Что
 В **expression-body** (`=> expr`) тип возврата `-> T` **опционален** —
@@ -3005,6 +3031,8 @@ Edge-case: если body Expr возвращает `void*` или unknown — fa
 ---
 
 ## D46. Перегрузка операторов через `@`-методы
+<a name="current-d46"></a>
+<!-- feature: syntax; revised-by: D363; revises: - -->
 
 > **AMEND (решение владельца 2026-08-02, окно p-op-channel): `@not` RETRACTED —
 > `!` сужен до `bool` СТРОГО, больше не перегружаемый оператор.**
@@ -3225,6 +3253,8 @@ fn Vector @times(other Vector) -> f64 => // dot product
 ---
 
 ## D363. Operator dispatch via protocols — замена magic methods (Plan 91.8b)
+<a name="current-d363"></a>
+<!-- feature: syntax; revised-by: -; revises: D46 -->
 
 > Status: active (2026-06-17, Plan 91.8b).
 
@@ -3257,6 +3287,8 @@ fn Vector @times(other Vector) -> f64 => // dot product
 ---
 
 ## D48. Tagged template literals
+<a name="current-d48"></a>
+<!-- feature: syntax; revised-by: D467; revises: - -->
 
 ### Что
 Литералы вида `` tag`raw_text` `` — синтаксический сахар над вызовом
@@ -3374,6 +3406,8 @@ ro q = sql`
 ---
 
 ## D49. Statement separator и парсинг выражений
+<a name="current-d49"></a>
+<!-- feature: syntax; revised-by: D452; revises: - -->
 
 ### Что
 **Перенос строки** — основной разделитель statement'ов. **`;`** —
@@ -3638,6 +3672,8 @@ expression-statement (его значение, если не trailing, отбр�
 ---
 
 ## D54. Операторы `as` и `is` {#d54}
+<a name="current-d54"></a>
+<!-- feature: conversions; revised-by: -; revises: - -->
 
 > **Уточнено [D491](02-types.md#d491) (2026-10-02, решение владельца):** «неявных числовых конверсий нет нигде» — подтверждено для ЗНАЧЕНИЙ во всех местах (позиция, оператор, рукава, обёртка); литералы — D489.
 
@@ -5989,6 +6025,8 @@ cleanup ОБЯЗАН suspend — graceful socket close с FIN+ACK, DB drain че
 ---
 
 ## D102. Именованные аргументы и значения параметров по умолчанию
+<a name="current-d102"></a>
+<!-- feature: syntax; revised-by: D482; revises: - -->
 
 > **Status:** active (spec). Базовая реализация — [Plan 46](../../docs/plans/46-named-parameters.md)
 > (закрыт). Ревизия «дефолт → keyword-only» (2026-05-15) — [Plan 50](../../docs/plans/50-default-keyword-only.md).
@@ -6186,6 +6224,8 @@ LLM-генерации даже при наличии именованных а�
 ---
 
 ## D108. Map-литерал `[k: v]`
+<a name="current-d108"></a>
+<!-- feature: syntax; revised-by: D450; revises: - -->
 
 > **Уточнено [D489](02-types.md#d489) (2026-10-02):** ключи и значения литерала-словаря — литералы без типа, они берут типы ключа и значения места по единому правилу литерала.
 
@@ -7462,6 +7502,8 @@ instance `@foo`» (либо обратное). Это hardening аналогич
 ---
 
 ## D158. Failable cleanup body — `Fail` effect разрешён в defer/errdefer
+<a name="current-d158"></a>
+<!-- feature: effects; revised-by: -; revises: - -->
 
 > **Plan 100.4.1.** Принято 2026-05-23 (proposed; implementation pending).
 > **Amend [D90](#d90) §4** — снимает ограничение «defer body INFALLIBLE».
@@ -8105,6 +8147,8 @@ fn process_order(data Data) Fail[OrderErr] Db -> Receipt {
 ---
 
 ## D184. Keyword refresh: `ro`/`mut`/`consume` bindings, `const` narrowed + generalized, no `let`, `readonly` → `ro` {#d184}
+<a name="current-d184"></a>
+<!-- feature: modules; revised-by: -; revises: - -->
 
 > 📌 **Полная модель мутабельности — [D246](02-types.md#d246-три-оси-мутабельности-l1-binding--l2-view--l3-pointee)** (3 оси: L1 binding / L2 content-view / L3 pointee). Этот D-блок описывает только **синтаксис binding-ключевых слов (`ro`/`mut`/`consume`) и переименование `readonly` → `ro`**. Для семантики, дефолтов и error-кодов читай D246.
 
@@ -9332,6 +9376,8 @@ export fn Vec[T] mut @reserve(additional int) -> @ {
 ---
 
 ## D347. Same-scope re-binding (`ro`/`mut`/`consume x = ...` повторно; тип может меняться)
+<a name="current-d347"></a>
+<!-- feature: syntax; revised-by: -; revises: - -->
 
 > **Plan 181.** Амендит [D184](#d184) (binding-грамматика). Cross-ref: D34 (отличие от
 > отвергнутого `:=`), D90 §3 (defer eager), D131/D133/D180 (consume), D22 (замыкания),
@@ -9446,6 +9492,14 @@ checker-overflow), см. `[M-181-pattern-var-rebind]`. Nested-scope double-consu
 ---
 
 ## D188. `Cleanup[E]` protocol + `consume X = expr { body }` scope-block {#d188}
+<a name="current-d188"></a>
+<!-- feature: concurrency; revised-by: D314; revises: - -->
+
+> **Уточнено [D75](06-concurrency.md#current-d75):** если
+> `supervised(cancel:)` получает уже отменённый токен, тело пропускается.
+> Передача владения внутри тела не выполняется. Действующие владельцы
+> очищают ресурсы по обычным правилам.
+
 > **Уточнено [D432](02-types.md#d432) (2026-11-29):** конструирование записи с consume-полем (в том
 > числе сокращённая запись `{ g }`) — точка передачи владения и снятия автоочистки источника.
 
@@ -9957,7 +10011,9 @@ nova_spawn_pool_release lifecycle.
 overhead = single nova_free_uncollectable + 3 field resets — negligible.
 
 **R3c amend (2026-06-05) [M-83.11-nested-supervised-cascade-drain-hang]
-fix:** `nova_cancel_token_bind` deferred-cancel propagation (вызывается
+fix:** историческая реализация отложенной отмены при привязке. Правило
+входа с отменённым токеном задаёт [D75](06-concurrency.md#current-d75).
+`nova_cancel_token_bind` deferred-cancel propagation (вызывается
 когда `cancel_requested=true` уже выставлен до bind) MUST run полную
 cancel-hook chain — не только `nova_sched_cancel_all_pending(q)`. Pre-fix
 bug: cascade-cancel race (outer fiber вызывает `outer_tok.cancel()` BEFORE
@@ -10783,6 +10839,8 @@ mutex/atomic patterns — мотивация для будущего `[M-173-d19
 ---
 
 ## D196. Init type constraints для `consume X = expr { body }`
+<a name="current-d196"></a>
+<!-- feature: effects; revised-by: -; revises: - -->
 
 > **Plan 110 Ф.2.9.** Принято 2026-05-31. **Статус: ACTIVE** (Plan
 > 110.1.2 + 110.1.3 + refine landed; forms 1-3, 5 implemented в
@@ -11445,6 +11503,8 @@ Added: 2026-06-09  Status: ACTIVE
 ---
 
 ## D238. `Index[K, V]` protocol — `a[key]` magic
+<a name="current-d238"></a>
+<!-- feature: syntax; revised-by: D470; revises: - -->
 
 > **AMENDED (Plan 152.1 / D249, 2026-06-13): RETRACT `str | int | char`.** `str` НЕ
 > реализует `Index[int, char]` — `s[i]` (int) → `E_STR_NO_INT_INDEX` (codepoint-index
@@ -12383,6 +12443,8 @@ sink-протокол `Write`, сигнатуры Display/Debug переломл
 ---
 
 ## D314. Единое ядро cleanup — `defer` как примитив (defer-kernel)
+<a name="current-d314"></a>
+<!-- feature: runtime; revised-by: D432; revises: D188 -->
 
 > **Plan 173 Ф.2 (defer-kernel unification). Статус:** 🔨 SPEC-FIRST (2026-07-04, написан ДО codegen;
 > реализация — под-атомы Ф.2 (де-риск-карта: чекпоинт волны удалён при закрытии, см. git-историю)).
@@ -12522,6 +12584,8 @@ ScopeOutcome)`** — вместе (после 1). ⚠ `CleanupTimeoutError` (err
   (std-сахар D314 не вводит).
 
 ## D410. Ретракция `as_*`/`to_*`-близнецов: голые имена-виды, копия на месте вызова (2026-07-06)
+<a name="current-d410"></a>
+<!-- feature: conversions; revised-by: -; revises: - -->
 
 > **Status:** accepted (решение владельца, 2026-07-06). Реализация — миграционная волна
 > `[M-d410-as-to-migration]` (~380 мест) после волны []T/cap/http-props.
@@ -12926,6 +12990,8 @@ embedded».
 ---
 
 ## D452. Разделитель по природе конструкции: перевод строки, `;` и `,` (2026-08-10)
+<a name="current-d452"></a>
+<!-- feature: syntax; revised-by: -; revises: D49 -->
 
 > **Status:** accepted (решение владельца, 2026-08-10). Реализация — [план 264](../../docs/plans/264-separator-rule.md),
 > две волны: парсер + спека + фикстуры + миграция живых деревьев — **до тега v0.1**;
@@ -13011,6 +13077,8 @@ embedded».
   («Почему» §4).
 
 ## D461. `_`-имя нельзя использовать; линейное значение нельзя выбросить (2026-08-15) {#d461}
+<a name="current-d461"></a>
+<!-- feature: syntax; revised-by: -; revises: - -->
 
 > **Status:** accepted (решение владельца, 2026-08-15 — разбор вокруг реестра
 > 221.1 №667/№673). Реализация — реестр №674 (чекер + фикстуры), **до тега
@@ -13260,6 +13328,8 @@ match open() {
 ---
 
 ## D467. Строковые литералы: продолжение строки, полный набор escape, тело backtick (2026-08-29)
+<a name="current-d467"></a>
+<!-- feature: syntax; revised-by: -; revises: D48 -->
 
 **Решение владельца 2026-08-29** («принимаем исследования и планы должны быть
 написаны по ним»), по исследованию
@@ -13426,6 +13496,8 @@ D104 п.5.
 - D412 — `embed` для целых файлов; §7 п.3 разграничен с ним явно.
 
 ## D470. Роль среза `RangeIndex[V]`: срез решает МЕТОД типа, а не имя типа
+<a name="current-d470"></a>
+<!-- feature: syntax; revised-by: -; revises: D238 -->
 > **Уточнено [D299](02-types.md#d299) (2026-11-29):** `@end_index()` — граница среза, отдельная роль;
 > число элементов непрерывного буфера для копирования даёт `@len()` протокола `Contiguous[T]`.
 
@@ -13698,6 +13770,8 @@ v[a..=b]  // → v.index(Range { start: a, end: b + 1 })
   метода; блок судит признак применимости, а не способ исполнения.
 
 ## D476. Временное consume-значение во view-позиции ДЕСУГАРИТСЯ в scope-block, а не отвергается (решение владельца 2026-09-13) {#d476}
+<a name="current-d476"></a>
+<!-- feature: syntax; revised-by: -; revises: - -->
 
 > **Уточнено [D54](03-syntax.md#d54) (2026-11-29, реестр 221.1 №2079):** правило П6 — условие цикла
 > перевычисляется каждую итерацию — положено в основу сужения типа в теле `while x is T { … }`.
@@ -13903,6 +13977,8 @@ D476 покраснеет у оракула — он формы не знает.
   решения, пять вопросов и их ответы; волна K4 несёт тесты.
 
 ## D481 (ex-D478, renumber 2026-09-20). Char-литерал: алфавит `raw-char` и запрет сырого управляющего байта (2026-09-18) {#d481}
+<a name="current-d481"></a>
+<!-- feature: syntax; revised-by: -; revises: - -->
 
 **Решение владельца 2026-09-18** по замеру интегратора (реестр 221.1 №675).
 Блок делает две вещи: переносит НОРМАТИВНУЮ грамматику char-литерала сюда и
@@ -13976,6 +14052,8 @@ Boehm не умер с «Too many heap sections», и причиной был и
   снимается: вопрос закрыт этим блоком.
 
 ## D484 (амендмент D188). Порядок вычисления аргументов: норма поднята из прозы в самостоятельную и объявлена НАБЛЮДАЕМОЙ (2026-09-20) {#d484}
+<a name="current-d484"></a>
+<!-- feature: syntax; revised-by: -; revises: - -->
 
 **Номер, дом и форма — интегратор; текст — окно Карины.** Форма именно
 амендмента, а не нового блока: правило уже существует, и второй дом на одно
@@ -14108,6 +14186,8 @@ fn main() Io -> () {
 нет и не будет.
 
 ## D485. `loop` как выражение: `break <значение>` и тип цикла (2026-09-25) {#d485}
+<a name="current-d485"></a>
+<!-- feature: syntax; revised-by: -; revises: - -->
 
 **Номер — интегратор (2026-09-25); текст — окно Карины; предмет — слово владельца
 2026-09-25: «`loop` может возвращать значение: `ro a = loop { break 2 }`».** Новый
@@ -14182,6 +14262,8 @@ println(first)                    // 8
 ---
 
 ## D486. Единая грамматика паттернов: одна продукция `pattern` и позиционные предикаты (2026-09-28) {#d486}
+<a name="current-d486"></a>
+<!-- feature: syntax; revised-by: -; revises: D34 -->
 
 > **Уточнено [D54](03-syntax.md#d54) (2026-11-29, реестр 221.1 №2079):** правило §1 — имена из образца
 > `while <pattern> = expr` живут одну итерацию — дополнено для уже существующего имени: `while x is T`

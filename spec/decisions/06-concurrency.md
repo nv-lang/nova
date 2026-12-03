@@ -31,6 +31,8 @@ structured-concurrency примитивы есть в языке, и как па
 ---
 
 ## D14. Fiber runtime — невидимая инфраструктура
+<a name="current-d14"></a>
+<!-- feature: concurrency; revised-by: -; revises: - -->
 
 > ⚠️ **REVISED → [D62](04-effects.md#d62), [D64](04-effects.md#d64).**
 > Изначально D14 объявлял `Async` как эффект. После D62 `Async` **не
@@ -235,6 +237,9 @@ inverse-маркером.
 ---
 
 ## D50. Concurrency model: `spawn`, `detach`, `Blocking`
+<a name="current-d50"></a>
+<!-- feature: concurrency; revised-by: D501; revises: - -->
+
 > **Уточнено [D501](#d501) (2026-11-29):** запрос отмены во время блокирующей работы устойчив к состоянию слота
 > и доставляется на безопасной границе возврата; правило «in-flight работа не прерывается» §4 — его частный случай.
 > **Уточнено [D502](#d502) (2026-11-30, реестр 221.1 №2099):** блокирующая работа исполняется в пуле Nova, растущем
@@ -748,6 +753,8 @@ D50 **active**. До его принятия D14 оставлял несколь
 ---
 
 ## D71. Bootstrap concurrency runtime
+<a name="current-d71"></a>
+<!-- feature: concurrency; revised-by: D414; revises: - -->
 
 > **Status:** active. Конкретизирует [D14](#d14-fiber-runtime--невидимая-инфраструктура)
 > и [D50](#d50-concurrency-model-spawn-detach-blocking) для bootstrap-компилятора:
@@ -1214,6 +1221,8 @@ bootstrap-codegen (`compiler-codegen/`):
 ---
 
 ## D75. `supervised(cancel: tok)` — структурная отмена с внешним токеном
+<a name="current-d75"></a>
+<!-- feature: concurrency; revised-by: D408 D442 D455; revises: - -->
 
 > ⚠️ **REVISED (2026-05-14).** Раньше D75 вводил отдельный keyword
 > `cancel_scope { tok => body }`. Он **удалён**. Внешняя отмена теперь
@@ -1226,6 +1235,22 @@ bootstrap-codegen (`compiler-codegen/`):
 > Bootstrap-реализация старого keyword'а (`cancel_scope`, 2026-05-06)
 > остаётся в дереве до миграции — см. [Plan 47](../../docs/plans/47-supervised-cancel.md).
 > Старый текст D75 — в [history/](history/).
+
+### Амендмент по плану 296 — отмена до входа
+
+> **Амендмент.** Если токен уже отменён на входе в
+> `supervised(cancel: tok)`, область сразу возвращает `Cancelled`.
+> Тело не исполняется. Правило применяется при первой и повторной
+> привязке токена. Оно заменяет прежний вход в тело с отменой на первой
+> точке приостановки.
+>
+> После выхода токен можно привязать к другой области. Токен сохраняет
+> запрос отмены. Если токен ещё привязан к живой области, повторная привязка вызывает
+> панику, даже если отмена уже запрошена.
+>
+> Если тело пропущено, операции передачи владения внутри него не
+> выполняются. Очистка ресурсов, полученных до входа, остаётся у их
+> владельцев по [D188](03-syntax.md#current-d188).
 
 ### Что
 
@@ -1274,11 +1299,9 @@ scope-binding. Создаётся `CancelToken.new()`, живёт сколько
 - `tok.cancel()` — запросить отмену. Если токен привязан к живому
   scope'у — все fiber'ы scope'а на следующем yield-point'е бросят
   `"scope cancelled"` (механизм `cancel_requested` из D71).
-  Если токен ещё не привязан, `cancel()` сохраняет запрос. При привязке
-  рантайм передаёт сохранённый запрос в область по [D188 R3c](03-syntax.md#d188).
-  Область входит в тело. Отмена прерывает его на первой точке приостановки
-  по D71 и D442. Завершённая область не получает запросов. Повторный вызов `cancel()`
-  сохраняет первый запрос.
+  Если токен свободен, `cancel()` сохраняет запрос. При следующем входе
+  область возвращает `Cancelled` и пропускает тело. Завершённая область
+  не получает запросов. Повторный вызов `cancel()` сохраняет первый запрос.
 - `tok.is_cancelled() -> bool` — чтение флага без yield. Не throws.
 - `child.cancelled_by(parent CancelToken)` — **направленный** каскад:
   `parent.cancel()` отменяет и `child`; обратно НЕ течёт
@@ -1309,9 +1332,8 @@ supervised(cancel: tok) {
 рвётся автоматически как часть structured-отмены. Нужен независимо
 отменяемый внутренний scope — заводится **новый** токен.
 
-После выхода из scope'а токен отвязан и может быть привязан заново
-(или, для простоты реализации, токены — single-use; решается в
-[Plan 47](../../docs/plans/47-supervised-cancel.md)).
+После выхода область отвязывает токен. Его можно привязать заново.
+Запрос отмены сохраняется при отвязке.
 
 ### Почему runtime-check, а не compile-time
 
@@ -1461,6 +1483,8 @@ fiber-throw-from-handler vs cooperative-cancel-throw — отдельная за
 ---
 
 ## D79. Channels — coordination между fiber'ами
+<a name="current-d79"></a>
+<!-- feature: concurrency; revised-by: D91 D94; revises: - -->
 
 > ⚠️ **Частично уточнено [D91](#d91)** (2026-05-10):
 > Модель API изменена с Go-style (один `Channel[T]` объект с
@@ -2179,6 +2203,8 @@ TLS-globals **без** per-fiber изоляции — handler одного fiber
 ---
 
 ## D91. Channel revision — capability-split на `ChanWriter` / `ChanReader`
+<a name="current-d91"></a>
+<!-- feature: concurrency; revised-by: -; revises: D79 -->
 
 > **Уточняет** [D79](#d79-channels--coordination-между-fiber-ами) —
 > модель API меняется с Go-style (один объект с `send`/`recv`) на
@@ -2833,6 +2859,8 @@ unifies сейчас раздроблённые blocking-mechanism'ы.
 ---
 
 ## D92. Top-level `main` как implicit supervised scope
+<a name="current-d92"></a>
+<!-- feature: concurrency; revised-by: -; revises: - -->
 
 > **Введён:** Plan 22 Ф.5 (2026-05-11).
 > **Реализация:** `compiler-codegen/src/codegen/emit_c.rs` (emit_main_wrapper)
@@ -3114,6 +3142,8 @@ throw'ы в D50 fire-and-forget — должны быть logged, не abort. П
 ---
 
 ## D94. `select { ... }` — multiplexed channel operations
+<a name="current-d94"></a>
+<!-- feature: concurrency; revised-by: D414; revises: D79 -->
 
 > **Введён:** Plan 31 (2026-05-11). **Статус:** ✅ реализован (2026-05-11),
 > ✅ hardening Plan 44.1 Ф.3 (2026-05-12).
@@ -5510,6 +5540,8 @@ N-party rendezvous (Barrier/CountDownLatch), wait-until-predicate (Condvar) —
 ---
 
 ## D172. `#realtime` / `#blocking` attribute-only model + sync-class annotations (Plan 103.6, amended Plan 113)
+<a name="current-d172"></a>
+<!-- feature: effects; revised-by: -; revises: - -->
 > **Амендмент [D502](#d502) (2026-11-29):** offload блокирующей работы идёт в пул Nova, растущий
 > по спросу, а не только в пул libuv (его размер фиксирован при инициализации).
 
@@ -6985,6 +7017,8 @@ Cross-module callee-резолюция, точность str-literal-interning, 
 ---
 
 ## D408. `supervised(deadline:/timeout:)` — областной срок → отмена → `TimeoutError` (Plan 174)
+<a name="current-d408"></a>
+<!-- feature: concurrency; revised-by: D442 D449; revises: D75 -->
 
 > Расширяет [D50](#d50) / [D75](#d75) (`supervised` / `supervised(cancel: tok)`).
 > Нормативная база — план 173 §3a «Bounded-shutdown — дедлайн на SCOPE, не на
@@ -7083,6 +7117,8 @@ sleep(5000); абсолютный deadline; вложенность inner-can't-e
 earliest-of-two ×2; zero→immediate).
 
 ## D449. `supervised(on_timeout:)` — срок как ЗНАЧЕНИЕ, а не как эффект
+<a name="current-d449"></a>
+<!-- feature: concurrency; revised-by: D455; revises: D408 -->
 
 > Принято владельцем 2026-08-09 («`on_timeout: |_| Err(ReadFailed)` — ОК»).
 > Расширяет [D408](#d408) (`deadline:`/`timeout:`). Записано ДО реализации:
@@ -7153,6 +7189,8 @@ with Fail[TimeoutError] = |_e| Err(ReadFailed) {          // что делать
 №457, затем D449. Решение владельца: делать **до тега** безусловно.
 
 ## D414. Structured error propagation — primary-selection precedence, detach-policy, channel closed-vs-value (Plan 173 Ф.3)
+<a name="current-d414"></a>
+<!-- feature: concurrency; revised-by: -; revises: D71 D94 -->
 
 > Дом Ф.3-остатка плана [173](../../docs/plans/173-error-system-unify-harden.md)
 > (structured-concurrency error handling), поверх субстрата [173.0](../../docs/plans/173.0-concurrency-runtime-substrate.md)
@@ -7332,6 +7370,9 @@ completion-плотность / N=2000 back-pressure / Escalate), `supervised_va
 (set-equality канон для user-тестов).
 
 ## D415. Data-race freedom — `#share`-атрибут, capture-check, consume-в-spawn (Plan 173.3)
+<a name="current-d415"></a>
+<!-- feature: concurrency; revised-by: D441 D446 D503; revises: - -->
+
 > **Уточнено [D503](#d503) (2026-11-29):** форма с `=` допускает передачу отслеживаемого
 > consume-владения и снимок значения, копия которого не делит изменяемого состояния;
 > общий изменяемый хендл (контейнер, замок, буфер, в том числе внутри агрегата) — ошибка.
@@ -7782,6 +7823,8 @@ std (`concurrency/cancellation.nv` `within`/`race2` — реальные TOCTOU-
 main.nv`) переписан на явный move.
 
 ## D416. Supervision-as-effect — `Supervisor`/`on_child_fail(idx int, err any) -> Decision` (Plan 173.2)
+<a name="current-d416"></a>
+<!-- feature: effects; revised-by: -; revises: - -->
 
 > Дом [Plan 173.2](../../docs/plans/173.2-supervision-as-effect.md)
 > (sign-off решений §2 2026-06-21; §3b-резолюция owner 2026-06-26; реализация
@@ -8177,6 +8220,8 @@ address-sized, `intptr_t`/`uintptr_t` — Plan 133), а `AtomicPtr` был
 ---
 
 ## D439. `supervised{}` — прямая блокирующая операция в теле без `spawn` (Plan 221.1 №162)
+<a name="current-d439"></a>
+<!-- feature: concurrency; revised-by: D442; revises: - -->
 
 > **Статус:** ✅ landed (реестр 221.1 №162, P1, 2026-07-30), **ограничение
 > «cancel:/timeout: не защищают прямую блокирующую операцию тела» (Правило,
@@ -8387,6 +8432,9 @@ runtime TLS), а `spawn`'нутый ребёнок получает СВОЮ к�
 ---
 
 ## D442. `supervised(cancel:/timeout:/deadline:)` покрывает ВЕСЬ блок, включая прямую блокирующую операцию тела (Plan 221.1 №165)
+<a name="current-d442"></a>
+<!-- feature: concurrency; revised-by: D501; revises: D75 D408 D439 -->
+
 > **Амендмент [D501](#d501) (2026-11-29):** запрос отмены устойчив к состоянию слота и доставляется
 > на безопасной границе возврата непрозрачного вызова; операция с протоколом отмены прерывается по нему.
 
@@ -8641,6 +8689,8 @@ out of its scope). `std/src/concurrency/supervised_deadline_test.nv`
 ---
 
 ## D446. Свойство «безопасен для одновременного использования» и требование на границах
+<a name="current-d446"></a>
+<!-- feature: concurrency; revised-by: D493; revises: D415 D441 -->
 
 > **Путь закрытия принятого направления (2026-10-16):** типовая safety-бирка
 > функционального значения оформляется как эффект в декларации/строке, не как
@@ -8772,6 +8822,8 @@ YAGNI»). D446 его не отменяет: там речь о **перенос
 свой D-блок; до него предел назван здесь и в пользовательской доке, а не скрыт.
 
 ## D441. Модель памяти между файберами — транзитивная линейность mut-захвата + белый список (Plan 238)
+<a name="current-d441"></a>
+<!-- feature: concurrency; revised-by: D446 D503; revises: D415 -->
 
 > **Уточнено [D503](#d503) (2026-11-30, реестр 221.1 №2059):** `consume` на границе волокна
 > (`spawn consume` / `detach consume`, форма с `=`) допускает передачу отслеживаемого
@@ -9198,12 +9250,22 @@ SharedLog `#share`-vouch value-record легален).
 ---
 
 ## D455. Исход отмены выражен ЗНАЧЕНИЕМ области: `supervised(cancel:)` даёт `Outcome[T]` (2026-08-10)
+<a name="current-d455"></a>
+<!-- feature: concurrency; revised-by: -; revises: D75 D449 -->
 
 > **Status:** accepted (решение владельца, 2026-08-10, вариант «C» из четырёх
 > предложенных). Продолжает [D449](#d449) («срок как ЗНАЧЕНИЕ, а не как эффект»)
 > и уточняет [D75](#d75-supervisedcancel-tok--структурная-отмена-с-внешним-токеном).
 > Реализация — [план 266](../../docs/plans/266-cancellation-outcome.md), до тега
 > v0.1.
+>
+> **Амендмент (решение владельца, план 296).** Действующее объявление —
+> `export type Outcome[T] enum Completed(T) | Cancelled`.
+> `Completed(value)` несёт результат тела области или результат
+> нормально завершившегося `on_timeout:`. `Cancelled` выражает отмену
+> по токену. Имя `Done` в раннем тексте и примерах ниже относится к
+> прежней редакции решения. `Finished` и `Aborted` — имена реализации
+> до миграции.
 >
 > **Отклонение реализации от этого текста, временное (2026-08-11).** Код в
 > ветке плана 266 несёт имена `Finished`/`Aborted`, а не `Done`/`Cancelled`.
@@ -9308,6 +9370,8 @@ Rust: отменённость видна в ЗНАЧЕНИИ (`JoinError::is_ca
 выше. [D449](#d449) — наш собственный прецедент «срок как значение».
 
 ## D501. Доставка отмены во время блокирующей операции: устойчивый запрос и безопасная граница возврата (2026-11-29) {#d501}
+<a name="current-d501"></a>
+<!-- feature: concurrency; revised-by: -; revises: D50 D442 -->
 
 > **Уточнено — D442 (решение владельца, реестр 221.1 №2146):** безопасная граница возврата непрозрачного вызова — это CANCEL, доставляемый кадром-владельцем области после завершения протокола бэкенда и очистки самого слоя; код слоя после ожидания исполняется. Датированный текст — в шапке D442.
 
@@ -9478,6 +9542,8 @@ callback после отмены, вложенный срок, прямое те
 после на машине с дорогим созданием потока.
 
 ## D503. Что допускает `consume` на границе волокна: владение или независимый снимок — не общий изменяемый хендл (2026-11-29) {#d503}
+<a name="current-d503"></a>
+<!-- feature: concurrency; revised-by: -; revises: D415 D441 -->
 
 **Дата:** 2026-11-29. **Статус:** ACTIVE (норма); реализация — отдельной
 посадкой после блока (сначала замер отказов по корпусу). **Основание:**

@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 100
+// EXPECT_STDOUT 8
+
+module standalone.spec_newtype_conversion_example
+
+type Row int
+
+fn main() Io -> () {
+    ro first Row = 40 + 60
+    ro underlying int = 7
+    ro second = Row(underlying)
+    ro third = second + 1
+    println(first as int)
+    println(third as int)
+}

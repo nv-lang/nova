@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module standalone.spec_test_block_example
+
+type Counter effect {
+    fn read() -> int
+}
+
+fn read_counter() Counter -> int => Counter.read()
+
+test "the handler supplies a counter value" {
+    ro handler = effect Counter {
+        read() -> int => 7
+    }
+    ro result int = with Counter = handler {
+        read_counter()
+    }
+    assert(result == 7)
+}

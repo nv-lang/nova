@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 7
+
+module standalone.spec_named_enum_example
+
+type Choice enum First(int) | Second(str)
+
+fn choose(x bool) -> Choice {
+    if x { return First(7) }
+    Second("nine")
+}
+
+fn main() Io -> () {
+    match choose(true) {
+        First(n) => println(n)
+        Second(s) => println(s)
+    }
+}

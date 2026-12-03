@@ -121,6 +121,16 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - name: Check the consolidated specification
+        env:
+          DIFF_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          python3 scripts/guards/selftest/test-check-spec-current.py
+          base=${DIFF_BASE:-HEAD^}
+          if [[ "$base" =~ ^0+$ ]]; then
+            base=HEAD^
+          fi
+          python3 scripts/guards/check-spec-current.py --base "$base"
       - name: check-doc-conventions.sh (self-test first)
         run: |
           set -uo pipefail

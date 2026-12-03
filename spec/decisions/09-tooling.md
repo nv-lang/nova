@@ -31,6 +31,8 @@
 ---
 
 ## D24. Стратегия SMT-проверки контрактов
+<a name="current-d24"></a>
+<!-- feature: syntax; revised-by: D421; revises: - -->
 
 > **AMEND (Plan 194 Ф.0, 2026-07-14) — модель исполнения контрактов
 > переопределена, `#unchecked` и `--contracts=enforce|off` RETRACTED.**
@@ -3746,6 +3748,8 @@ test "index out of bounds panics" panics "index out of bounds" {
 ---
 
 ## D420 — зависимости пакета: git+semver+nova.lock — канон; `path` только под `[replace]` (Plan 204)
+<a name="current-d420"></a>
+<!-- feature: modules; revised-by: -; revises: D78 -->
 
 > **Status:** ✅ ACCEPTED 2026-07-13 (владелец: «делай» на схему Q-dependency-versioning;
 > реализация — Plan 204 тем же слиянием). Консолидирует уже принятую механику
@@ -3801,6 +3805,14 @@ test "index out of bounds panics" panics "index out of bounds" {
    git+version/`nova.local.toml`-рецепт и требует явного `--allow-external-path`
    для старого поведения; внутрирепный `--path` не гейтится.
    `[replace]` на неизвестное имя — `W_REPLACE_UNKNOWN_DEP`.
+   **Действующая редакция пункта 3 (план 296, находка №22).**
+   Обычный `path` в `[dependencies]` допустим, если пакет и цель пути
+   находятся в одном Git-репозитории. Для цели вне этого репозитория
+   или при отсутствии Git-репозитория выдаётся `E_DEP_PATH_OUTSIDE_REPO`.
+   Эта ошибка заменила `W_DEP_PATH_NO_RELEASE` ([реестр 221.1, №460
+   и №727](../../docs/plans/221.1-bug-sweep.md)). Для внешней локальной
+   подмены объявленной Git-зависимости используйте `[replace]` в
+   `nova.override.toml` корневого пакета (D78).
 4. **nova.lock** — источник точных версий при сборке (тег+commit); расхождение
    с манифестом — ошибка с подсказкой `nova update`; `nova update [dep|--precise
    name@x.y.z]` — переререзолв (03.1/03.2). `[replace]` НИКОГДА не пишется в
@@ -3874,6 +3886,8 @@ lock не затронута.
 - Дофикс №2 (owner corrections, test tally) и дофикс №3 ([M-187] diamond, graph-wide `[replace]`; диагноз, repro, cross-package consume-cleanup codegen gap tracked separately) — чекпоинты волн удалены при закрытии, см. git-историю.
 
 ## D421. Contract execution model — `#debug` dev-only префикс + `--contracts`-уровни; ретракция `#unchecked`/`debug_assert` (Plan 194, 2026-07-14)
+<a name="current-d421"></a>
+<!-- feature: syntax; revised-by: -; revises: D24 -->
 
 ### Что
 

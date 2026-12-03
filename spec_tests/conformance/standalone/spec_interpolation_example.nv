@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT point: Point(1, 2)
+// EXPECT_STDOUT literal: ${p}
+// EXPECT_STDOUT é
+
+module standalone.spec_interpolation_example
+
+#impl(Display)
+type Point { x int, y int }
+
+fn main() Io -> () {
+    ro p = Point { x: 1, y: 2 }
+    println("point: ${p}")
+    println("literal: \${p}")
+    println("\xE9")
+}

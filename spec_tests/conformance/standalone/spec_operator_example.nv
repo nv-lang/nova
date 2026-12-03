@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 12
+// EXPECT_STDOUT true
+
+module standalone.spec_operator_example
+
+type Distance { units int }
+
+fn Distance @plus(other Distance) -> Distance =>
+    { units: @units + other.units }
+
+fn Distance @compare(other Distance) -> int =>
+    @units - other.units
+
+fn main() Io -> () {
+    ro left = Distance { units: 7 }
+    ro right = Distance { units: 5 }
+    ro total = left + right
+    println(total.units)
+    println(left > right)
+}

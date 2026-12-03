@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 12
+// EXPECT_STDOUT 18
+
+module standalone.spec_default_argument_example
+
+fn scale(value int, by int = 2) -> int => value * by
+
+fn main() Io -> () {
+    println(scale(6))
+    println(scale(6, by: 3))
+}

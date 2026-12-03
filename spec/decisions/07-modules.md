@@ -60,6 +60,8 @@ Nova-«пакет» = Go-«module» = Cargo/npm-«package». С Cargo и npm
 ---
 
 ## D5. Видимость: только `export` или приватно
+<a name="current-d5"></a>
+<!-- feature: modules; revised-by: D47; revises: - -->
 
 ### Что
 Два уровня видимости: **`export`** (экспортируется из модуля) и
@@ -118,6 +120,8 @@ folder-модуля и `_test.nv` сохраняют white-box доступ к �
 ---
 
 ## D29. Модули и импорты
+<a name="current-d29"></a>
+<!-- feature: modules; revised-by: D288 D289 D291 D495; revises: - -->
 
 > **Target-conditional function names:** D495 filters inactive function rows before
 > D29 name shadowing; all other import and namespace rules remain unchanged.
@@ -726,6 +730,8 @@ LLM знает фиксированный список — «известная 
 ---
 
 ## D291. Module resolution — collect-signatures-first, lazy bodies; cross-module cycles allowed
+<a name="current-d291"></a>
+<!-- feature: modules; revised-by: -; revises: D29 -->
 
 **Статус:** принято, реализовано ([Plan 162](../../docs/plans/162-rust-model-module-resolution.md) Ф.1+Ф.2, 2026-06-16).
 
@@ -743,6 +749,8 @@ LLM знает фиксированный список — «известная 
 ---
 
 ## D286. TypeMethodMap — глобальная карта inherent-методов; вызов без import
+<a name="current-d286"></a>
+<!-- feature: modules; revised-by: -; revises: - -->
 
 **Статус:** принято, реализовано ([Plan 162](../../docs/plans/162-rust-model-module-resolution.md) Ф.3, 2026-06-16).
 
@@ -760,6 +768,8 @@ LLM знает фиксированный список — «известная 
 ---
 
 ## D287. Extension method policy — Rust-strict: extension methods require explicit import
+<a name="current-d287"></a>
+<!-- feature: modules; revised-by: -; revises: - -->
 
 **Статус:** принято, реализовано ([Plan 162](../../docs/plans/162-rust-model-module-resolution.md) Ф.5, 2026-06-16).
 
@@ -777,6 +787,8 @@ LLM знает фиксированный список — «известная 
 ---
 
 ## D288. E_REEXPORT_GLOB — whole-module export import forbidden
+<a name="current-d288"></a>
+<!-- feature: modules; revised-by: -; revises: D29 -->
 
 **Статус:** принято, реализовано ([Plan 163](../../docs/plans/163-import-export-glob-hygiene.md) Ф.1, 2026-06-16).
 
@@ -792,6 +804,8 @@ LLM знает фиксированный список — «известная 
 ---
 
 ## D289. `import m` — last-segment qualified namespace (option b amend)
+<a name="current-d289"></a>
+<!-- feature: modules; revised-by: -; revises: D29 -->
 
 **Статус:** принято, реализовано V1 (option a: запрет E_IMPORT_GLOB, Plan 163, 2026-06-16); **AMENDED** (option b: last-segment qualified namespace, 2026-06-16).
 
@@ -811,6 +825,8 @@ LLM знает фиксированный список — «известная 
 - Q-import-glob-hygiene → RESOLVED 2026-06-16: вариант (b) (amend от option a).
 
 ## D479. Две записи одного элемента разрешаются одинаково, и отказ называет первый неразрешившийся сегмент (2026-09-18)
+<a name="current-d479"></a>
+<!-- feature: modules; revised-by: -; revises: - -->
 
 **Статус:** принято (решение владельца 2026-09-18; поднято окном Карины при разборе
 строки реестра №1150, номер выдан интегратором).
@@ -945,6 +961,8 @@ ModuleSigTable   { modules: HashMap<Vec<String>, ModuleSignatures> }
 ---
 
 ## D47. Видимость деклараций
+<a name="current-d47"></a>
+<!-- feature: modules; revised-by: -; revises: D5 -->
 
 ### Что
 **`export`** перед декларацией = публичная. **Без `export`** =
@@ -1155,6 +1173,8 @@ public). Для field-level — публичные default + `priv` opt-in
 ---
 
 ## D78. Package tooling: `nova.toml`, `nova.lock`, registry chain, workspace
+<a name="current-d78"></a>
+<!-- feature: modules; revised-by: D420; revises: - -->
 
 ### Что
 Манифест проекта `nova.toml` (TOML), lockfile `nova.lock`, цепочка
@@ -2207,6 +2227,8 @@ production кейсы при меньшей complexity чем полный Rust.
 - [Plan 18](../../docs/plans/18-stdlib-roadmap.md) P0 — unblock'aется D99.
 
 ## D495. Function item applicability for target OS (2026-10-22) {#d495}
+<a name="current-d495"></a>
+<!-- feature: modules; revised-by: -; revises: D29 -->
 
 ### Что
 
@@ -2729,6 +2751,8 @@ fallback на legacy `nova_fn_<name>`.
 ---
 
 ## D369. Межпакетный импорт — только через объявленную зависимость
+<a name="current-d369"></a>
+<!-- feature: modules; revised-by: -; revises: - -->
 
 **Статус:** принято, реализовано ([Plan 03.1](../../docs/plans/03.1-path-git-dependencies.md) Ф.3).
 

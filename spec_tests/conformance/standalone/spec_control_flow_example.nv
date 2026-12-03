@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 3
+// EXPECT_STDOUT 7
+// EXPECT_STDOUT 0
+// EXPECT_STDOUT 1
+
+module standalone.spec_control_flow_example
+
+fn next(n int) -> Option[int] {
+    if n < 3 { return Some(n) }
+    None
+}
+
+fn main() Io -> () {
+    ro pairs = [(1, 2), (3, 4)]
+    for (a, b) in pairs {
+        println(a + b)
+    }
+
+    mut n = 0
+    while Some(value) = next(n) && value < 2 {
+        n += 1
+        println(value)
+    }
+
+}

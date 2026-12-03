@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 42
+
+module standalone.spec_closure_example
+
+fn main() Io -> () {
+    ro inc = |x| x + 1
+    ro print_value = fn(x int) Io -> () => println(x)
+    print_value(inc(41))
+}

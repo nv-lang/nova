@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 7
+// EXPECT_STDOUT 7
+// EXPECT_STDOUT 42
+
+module standalone.spec_protocol_bound_example
+
+type Measured protocol {
+    @size() -> int
+}
+
+type Box { width int }
+fn Box @size() -> int => @width
+
+fn spec_measured_size[T Measured](x T) -> int => x.size()
+fn spec_dynamic_size(x Measured) -> int => x.size()
+
+type Numeric set int | f64
+fn spec_twice[T Numeric](x T) -> T => x + x
+
+fn main() Io -> () {
+    ro box = Box { width: 7 }
+    println(spec_measured_size(box))
+    println(spec_dynamic_size(box))
+    println(spec_twice(21))
+}

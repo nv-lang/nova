@@ -1316,6 +1316,8 @@ implementation хотя оба доступны вызывающему).
 ---
 
 ## D28. Вывод эффектов: private — выводится, public — обязательно явно
+<a name="current-d28"></a>
+<!-- feature: effects; revised-by: -; revises: - -->
 
 > ⚠️ **REVISED → [D62](#d62).** Изначально D28 объявлял
 > «полный транзитивный вывод эффектов = compile error при missing
@@ -1512,6 +1514,8 @@ D28 решает «шум `Async`» иначе: в private он **выводит
 ---
 
 ## D31. Handler-лямбда для эффектов с одной операцией
+<a name="current-d31"></a>
+<!-- feature: effects; revised-by: -; revises: - -->
 
 > **Обновлено [D61](#d61-полная-семантика-эффектов-effect-keyword-handler-литерал-handlere-interrupt)**
 > и [D22-rev](../03-syntax.md#d22-closure-light--и-full-fn) (2026-05-10):
@@ -1765,6 +1769,8 @@ named fn / handler-method / match-arm.
 ---
 
 ## D61. Полная семантика эффектов: `effect` keyword, handler-литерал, `Effect[E]`, `interrupt`
+<a name="current-d61"></a>
+<!-- feature: effects; revised-by: D434; revises: - -->
 
 ### Что
 
@@ -1784,8 +1790,10 @@ named fn / handler-method / match-arm.
 7. **tail-position для `return` / `interrupt`** — код после запрещён.
 8. **`Effect[E].op(args)`** — прямой вызов операции на handler-значении,
    минуя with-стек.
-9. **Тип `with`-блока** — единый тип `T`, который дают и финальное
-   выражение body, и все handler-method'ы (когда они не делают `interrupt`).
+9. **Тип `with`-блока** определяется финальным выражением тела по §10.
+   Обычный результат метода обработчика должен быть совместим с типом
+   результата объявленной операции. Значение `interrupt` должно быть
+   совместимо с типом результата всего блока `with`.
 10. **Алгоритм компиляции/интерпретации** — пошаговое тех-задание для
     имплементатора (раздел ниже).
 
@@ -2605,6 +2613,8 @@ Clean break — миграция через sweep одной CL'ой (`nova_test
 ---
 
 ## D62. Прагматичная семантика эффектов: прямые в сигнатуре, Fail strict, Async ambient, правило effect/protocol
+<a name="current-d62"></a>
+<!-- feature: effects; revised-by: -; revises: - -->
 
 ### Что
 
@@ -3855,6 +3865,8 @@ unit-маркера.
 ---
 
 ## D63. `forbid X { body }` — capability sandbox
+<a name="current-d63"></a>
+<!-- feature: effects; revised-by: -; revises: - -->
 
 ### Что
 
@@ -4698,6 +4710,8 @@ D68 формализует два устоявшихся паттерна. Closu
 ---
 
 ## D85. Операторы `?` и `!!` — унифицированное поведение для `Result` и `Option`, throw-стиль через `!!`
+<a name="current-d85"></a>
+<!-- feature: effects; revised-by: -; revises: - -->
 
 > **Уточнено [D314](03-syntax.md#d314-единое-ядро-cleanup--defer-как-примитив-defer-kernel) (2026-10-03, решение владельца):**
 > исход очистки (`ScopeOutcome`) при выходе через `?`: над `Result` — `Failure(e)` с самим `Err`-значением,
@@ -5149,6 +5163,8 @@ D85 ломает текущий идиоматический Nova-стиль:
 ---
 
 ## D86. `??` coalesce-оператор — fallback для `Result`/`Option`
+<a name="current-d86"></a>
+<!-- feature: effects; revised-by: -; revises: - -->
 
 > **AMEND (2026-07-07, решение владельца): методы-близнецы `@unwrap_or(v)` /
 > `@unwrap_or_else(f)` РЕТРАКТИРОВАНЫ** — дублировали `x ?? v` (правая часть и так
@@ -6865,6 +6881,8 @@ effect-операции, same-module `to_str()`-коллизия на `int`-rece
 ---
 
 ## D325 — Единый fallible-контракт: публичный std возвращает `Result` (Plan 177, 2026-06-25)
+<a name="current-d325"></a>
+<!-- feature: conversions; revised-by: -; revises: - -->
 
 **Source:** Plan 177, 2026-06-25 (после развилки A→B1→Вариант 1 + adversarial-критика).
 **Status:** ✅ ACTIVE как нейминг-канон (sign-off владельца 2026-06-25). **Миграция завершена (Plan 177 ЗАКРЫТ 2026-07-04):** stable-std public-fallible = Result-everywhere (Ф.2a base64/json/complex, Ф.2b parse/read_buffer + де-хардкод, Ф.2c коллекторы `sequence`/`partition`); guard + conformance (41/0) зелёные. **Остаток честно маркирован** (Plan 177 §14): (a) `std/concurrency` `race2`/`with_timeout` throw bare-`str` = Plan 173-домен `[M-177-concurrency-throw-fallibility]`; (b) весь `std/_experimental` = defer до стабилизации `[M-177-experimental-fallible-migration]`; (c) codegen-хвост `[M-177-d77-codegen-4way-retract]` (D77 4-way→2-way emit_c) + `[M-172.1-opt-result-over-userenum-typedef-order]`.
@@ -7472,6 +7490,8 @@ setup, до спавна конкурентной работы, читающей
 Реализация: `real_os()` обновлён в `std/os/os.nv`; `mock_os()` и `MockOs` в `std/os/mock.nv` возвращают `Option[str]` из `@mem_env_get`. Миграция: 7 вызовов `get_env` ← `env`, 3 `get_env_bytes` ← `env_bytes`, 8 `set_env` ← `env`, 1 `set_env_bytes` ← `env_bytes`, 7 `current_dir` ← `cwd`, 2 `set_current_dir` ← `cwd` (~28 мест в тестах; пуст в spec_tests/examples). Импорты обновлены.
 
 ## D453 — os: запуск процесса `Command`/`Process.run()` (Plan 265 Ф.1, 2026-08-10)
+<a name="current-d453"></a>
+<!-- feature: effects; revised-by: D492; revises: - -->
 
 > **Уточнено [D442](06-concurrency.md#d442) (2026-11-29, реестр 221.1 №2060):** для ожидания,
 > прерванного структурной отменой, обещание `Err(IoError)` с `ErrorKind.Interrupted` («отменено»)
@@ -7961,6 +7981,8 @@ brotli-decode — **C-FFI к `libbrotlidec`** (НЕ pure-Nova V1: 120 KB вст�
 Amends [D423](#d423) (§R6 явно выносил div/neg за рамки — теперь закрыто) · Amends [D13](#) (int overflow trap, расширен на div/mod/neg) · [D317](#d317) (Duration overflow — параллельная, НЕ мигрирована, см. §R5) · [D227](03-syntax.md#d227) Rule 4 (негативный литерал в unsigned — hard error, мотивирует reformulation §R4.1) · [D140.4/194](09-tooling.md#d421) (Z3-элизия — механически подключена, СТОРОНА доказательства не реализована, §R5) · Plan [206](../../docs/plans/206-arithmetic-overflow-policy.md) · Plan [206.1](../../docs/plans/206.1-div-neg-trap.md).
 
 ## D430. Проверяемое числовое сужение — `to_<T>` чейн-семья + `RangeError` ([M-numeric-try-narrowing], 2026-07-20)
+<a name="current-d430"></a>
+<!-- feature: conversions; revised-by: -; revises: - -->
 > **Уточнено [D54](03-syntax.md#d54) (2026-11-30, реестр 221.1 №2111):** D54 записывал форму вызова как `@to_<T>()` —
 > опечатка формы; действует записанная здесь `.to_<T>()` (метод на исходном значении; `@` — только в объявлении).
 
@@ -8045,6 +8067,8 @@ Amends [D423](#d423) (§R6 явно выносил div/neg за рамки — �
 Использует [D310](02-types.md#d310) (`SignedInts`/`UnsignedInts`/`Ints` type-set'ы) · Использует [D423](#d423)/[D427](#d427) (`@ as i64`/`@ as u64`-паттерн внутри `Ints`-бланкета, sign-agnostic `if @ < 0 {} else {}` форма) · [D227](03-syntax.md#d227) Rule 4 (негативный литерал в unsigned — НЕ триггерится, см. §R4) · Соседствует с `str.to_i8`/`to_u16` (Plan 174.1/numeric-parity-2, тот же range-check-после-разбора паттерн, другой error-тип `ParseIntError` — НЕ переиспользован, см. §R1) · Backlog `[M-numeric-try-narrowing]` (docs/plans/backlog-followups.md).
 
 ## D431. `#default_handler(X)` — ambient lazy default-handler factory для эффектов (Plan 175 Ф.2-v2, 2026-07-21/22)
+<a name="current-d431"></a>
+<!-- feature: effects; revised-by: -; revises: - -->
 
 **Статус:** Ф.1 (компилятор-механизм + Time-хук) LANDED этой волной (Plan 175 Ф.2-v2); typed-schema retype Time (D316-полный `sleep(Duration)`/`now()->Timestamp`/`now_monotonic()->Monotonic`) LANDED следующей волной (Plan 175 Ф.2-v3, см. amend ниже) — scalar-bridge реализован через per-op marshalling, НЕ через отложенный per-Time-struct-редизайн. Ambient-retraction (D62 amend) остаётся OPEN.
 
@@ -8323,6 +8347,8 @@ alignof(NovaCtx_<id>))`, а НЕ просто `sizeof(NovaVtable_X)`. Сегод
 довод, его надо замерить на горячем пути `Time`, а не вывести отсюда.
 
 ## D434. Handler-literal ops — обязательная полная декларация (`-> Type`) (Plan 175.2 Ф.2-v4 П4, 2026-07-22)
+<a name="current-d434"></a>
+<!-- feature: effects; revised-by: -; revises: D61 -->
 
 **Статус:** ✅ ACTIVE.
 
@@ -8350,6 +8376,8 @@ alignof(NovaCtx_<id>))`, а НЕ просто `sizeof(NovaVtable_X)`. Сегод
 [D40](03-syntax.md#d40) (handler-method `=> expr`/`{ block }` синтаксис, параметры опциональны по типу — return-type теперь обязателен, симметрично) · [D142](#d142) (`protocol P {…}` литерал, ТА ЖЕ `parse_handler_methods`, НЕ затронут требованием) · Amend D316/D431 Ф.2-v4 (owner code-review, П4) выше · `docs/plans/175.2-typed-effects.md` Ф.2-v4.
 
 ## D448. Эффекты в сигнатуре — НИЖНЯЯ граница; совместимость типов функций по включению
+<a name="current-d448"></a>
+<!-- feature: effects; revised-by: -; revises: - -->
 
 > Принято владельцем 2026-08-09 по разбору «как реализовать модули и фреймворки
 > на Nova, если они понятия не имеют, какие эффекты будут в пользовательском
@@ -8560,6 +8588,8 @@ Amends [D431](#d431-default_handlerx--ambient-lazy-default-handler-factory-дл�
 ---
 
 ## D456. Граница эффекта — публичный API на Nova, а не таблица системных вызовов (план 268, владелец 2026-08-11)
+<a name="current-d456"></a>
+<!-- feature: effects; revised-by: -; revises: - -->
 
 **Одной строкой.** Операция эффекта — обычная функция Nova, у которой отнят
 ровно один элемент: получатель `@`, потому что у эффекта нет инстанса. Всё
@@ -8779,6 +8809,8 @@ type Cache effect {
 (самохостинг, ради которого форма стала обязательной).
 
 ## D492. os: потоки дочернего процесса, управление процессом, PTY (план 294, слово владельца 2026-10-08; продолжение D453)
+<a name="current-d492"></a>
+<!-- feature: effects; revised-by: -; revises: D453 -->
 
 > **Уточнено [D442](06-concurrency.md#d442) (2026-11-29, реестр 221.1 №2060):** в §3 п. 5 и
 > п. 11 обещание `Err(Interrupted)` для ожидания, прерванного структурной отменой, снято:
@@ -9093,6 +9125,8 @@ D93/D439 (отмена и `supervised`) · план [294](../../docs/plans/294-p
 ---
 
 ## D493. Маркерные эффекты безопасности в строках
+<a name="current-d493"></a>
+<!-- feature: concurrency; revised-by: -; revises: D446 -->
 
 > **Номер назначен интегратором 2026-10-16; проект текста утверждён владельцем 2026-10-16.**
 

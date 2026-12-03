@@ -8,7 +8,7 @@
   <p>
     <a href="https://nv-lang.org">Сайт</a> |
     <a href="docs/guide/quickstart.md">Быстрый старт</a> |
-    <a href="spec/overview.ru.md">Документация</a> |
+    <a href="spec/nova-spec.ru.md">Спецификация языка</a> |
     <a href="CONTRIBUTING.md">Участие в проекте</a>
   </p>
 
@@ -207,6 +207,7 @@ fn map_audio(samples []f32, gain f32) -> []f32 =>
 
 ## Содержание
 
+- [Спецификация языка](spec/nova-spec.ru.md) — сводные главы на русском и английском
 - [spec/overview.ru.md](spec/overview.ru.md) — главные идеи, что заимствует у кого, tooling
 - [spec/revolutionary.ru.md](spec/revolutionary.ru.md) — **флагманские возможности**: effects + handlers, AI-first дизайн, контракты, time-travel debugging
 - [spec/syntax.ru.md](spec/syntax.ru.md) — примеры синтаксиса

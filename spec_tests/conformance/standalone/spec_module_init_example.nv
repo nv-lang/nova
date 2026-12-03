@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 42
+
+module standalone.spec_module_init_example
+
+ro second = first + 1
+ro first = initial()
+
+fn initial() -> int => 41
+
+fn main() Io -> () {
+    println(second)
+}

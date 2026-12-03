@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 2
+// EXPECT_STDOUT 2
+
+module standalone.spec_collection_literal_example
+
+#from_pairs
+type Counted[K, V] {
+    count int
+    requested int
+}
+
+export fn Counted[K, V].new(cap int = 0) -> Self =>
+    { count: 0, requested: cap }
+
+fn Counted[K, V] mut @insert(_key K, _value V) -> () {
+    @count += 1
+}
+
+fn main() Io -> () {
+    ro counted Counted[int, str] = [1: "a", 2: "b"]
+    println(counted.requested)
+    println(counted.count)
+}

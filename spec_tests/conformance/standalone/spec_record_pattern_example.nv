@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT alice: 42
+
+module standalone.spec_record_pattern_example
+
+type Entry { key str, value int, source str }
+
+fn describe(entry Entry) -> str => match entry {
+    Entry { key: name, value, .. } if value > 0 => "${name}: ${value}"
+    _ => "no positive value"
+}
+
+fn main() Io -> () {
+    ro key = "alice"
+    ro value = 42
+    println(describe(Entry { key, value, source: "example" }))
+}

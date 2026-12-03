@@ -20,6 +20,8 @@ static-функций на типе.
 ---
 
 ## D84. Перегрузка функций и методов: четыре оси, резолв по самому специфичному матчу
+<a name="current-d84"></a>
+<!-- feature: conversions; revised-by: -; revises: - -->
 
 > **Applicability filter:** see [D495](07-modules.md#d495); it is not a fifth overload axis.
 
@@ -769,6 +771,8 @@ Production-форма — **carrier** `Vec[Vec[T]] @flatten()` (совпадае
 ---
 
 ## D464 — Бáунд как фильтр отбора: отсев без ранжирования (2026-08-16)
+<a name="current-d464"></a>
+<!-- feature: syntax; revised-by: -; revises: - -->
 
 **Статус:** accepted (по запросу окна 274 перед этапом Э2-б3; решение
 интегратора в рамках плана 274, владелец не возражал). **Зависит от:**

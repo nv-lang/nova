@@ -9,6 +9,8 @@ source_date: 2026-08-03
 
 # Nova — overview
 
+See the [consolidated specification](nova-spec.md) for the concurrency pilot.
+
 ## Central idea
 
 Network, disk, time, randomness, logging, errors, mutation — in Nova these

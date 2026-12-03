@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT count=8
+
+module standalone.spec_rebinding_example
+
+fn main() Io -> () {
+    ro value = 7
+    ro value = value + 1
+    ro value = "count=${value}"
+    println(value)
+}

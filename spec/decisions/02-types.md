@@ -10,7 +10,7 @@
 |---|---|---|
 | [D17](#d17-объявление-типов-единый-синтаксис-без-) | Объявление типов: единый синтаксис без `\|` | revised → D52 |
 | [D52](#d52-объявление-типов-revised-newtype-alias-sum-через-leading-) | Объявление типов revised: newtype, `alias`, sum через leading `\|` | revised → D406 |
-| [D406](#d406-sum-type-синтаксис-через-enum-маркер-2026-07-01) | Sum-type синтаксис: `enum` маркер вместо leading `\|`; inline enum в type-позиции | active |
+| [D406](#d406-sum-type-синтаксис-enum-маркер-2026-07-01) | Именованные суммарные типы с маркером `enum` | active |
 | [D53](#d53-унификация-protocol-под-type-protocol-как-kind-токен) | Унификация: `protocol` под `type`, `protocol` как kind-токен | active |
 | [D55](#d55-literal-coercion-в-позиции-с-явным-типом-sum-конструкторы-и-record-литералы) | Literal coercion в позиции с явным типом: sum-конструкторы и record-литералы | active |
 | [D42](#d42-protocol-keyword-для-структурных-интерфейсов) | `protocol` keyword для структурных интерфейсов | revised → D53 |
@@ -45,6 +45,8 @@
 ---
 
 ## D17. Объявление типов: единый синтаксис без `|`
+<a name="current-d17"></a>
+<!-- feature: syntax; revised-by: -; revises: - -->
 
 > ⚠️ **REVISED.** Заменено [D52](#d52-объявление-типов-revised-newtype-alias-sum-через-leading-).
 > Старый синтаксис (`type X = Y` для alias, `type X = A, B` для sum) —
@@ -192,6 +194,8 @@ Construction всегда требует все обязательные пол�
 ---
 
 ## D52. Объявление типов revised: newtype, `alias`, sum через leading `|` {#d52}
+<a name="current-d52"></a>
+<!-- feature: conversions; revised-by: D406; revises: - -->
 
 > **Уточнено [D326](#d326) (2026-10-03, решение владельца):** newtype над кучевым типом сам кучевой
 > для правила `mut`-параметра (Р3): представление — основы.
@@ -783,16 +787,19 @@ types*, `FnRow + 1` законно (untyped constant), `FnRow + n` при `n int
 ---
 
 ## D406. Sum-type синтаксис: `enum` маркер (2026-07-01)
+<a name="current-d406"></a>
+<!-- feature: conversions; revised-by: -; revises: D52 -->
 
 > Revises [D52](#d52-объявление-типов-revised-newtype-alias-sum-через-leading-) §«Sum».
 > Остальные формы D52 (newtype, alias, record, tuple, unit) без изменений.
 
 ### Что
 
-Sum-type теперь объявляется с обязательным ключевым словом `enum` вместо
-leading `|`. Keyword `enum` — маркер в **грамматике типов**, поэтому он
-работает везде где допустим тип: в named-type declaration, в позиции
-параметра, возврата, поля, binding'а.
+Суммарный тип объявляется с именем и маркером `enum`. В параметрах,
+возвращаемых типах, полях и привязках используют имя объявленного типа.
+
+> **Поправка по находке 296.14.** Владелец утвердил именованную форму.
+> Анонимное выражение типа `enum A | B` снято.
 
 ### Правило
 
@@ -821,31 +828,7 @@ type ExitCode enum Ok = 0 | Failure = 1 | Critical = 2
 type Bit u8 enum Off = 0 | On = 1
 ```
 
-#### Inline enum в type-позиции
-
-`enum Variant1 | Variant2` — это **тип-выражение**, валидное в любой
-позиции где допустим тип:
-
-```nova
-// Параметр функции
-fn job(a enum A | B) { ... }
-
-// Возвратный тип
-fn parse() -> enum Ok(int) | Err(str) { ... }
-
-// Поле записи
-type Response {
-    status enum Ok | NotFound | InternalError
-}
-
-// Let-binding
-ro x: enum Some(int) | None = Some(42)
-```
-
-`type Foo enum A | B` — это объявление **имени** для типа-выражения
-`enum A | B`. Named и inline — одна грамматика.
-
-Минимум один вариант.
+В объявлении должен быть хотя бы один вариант.
 
 #### `|` в inline и многострочной формах
 
@@ -869,25 +852,17 @@ type Result[T, E] enum                   // многострочный — | о�
 | `enum` | sum |
 | `<base-type>` `enum` | sum с явным базовым типом (Plan 105) |
 
-В type-expression position `enum` — prefix, парсер строит `EnumTypeExpr`.
-
 ### Почему
 
 1. **Симметрия с `alias`.** `type X alias Y` и `type X enum A | B` —
    одна структура: keyword даёт форму, далее описание. Единый паттерн.
-2. **Явный grep-маркер.** `enum` в любой type-позиции мгновенно
-   идентифицирует sum-type — в IDE, grep, LLM-prompt.
-3. **Устраняет неоднозначность `|`.** В D52 leading `|` конфликтовало
-   с оператором `@or` и вызывало удивление. `enum` — незвуковой маркер
-   без операторных коннотаций.
-4. **Inline enum.** Анонимные sum-типы в позициях параметра/возврата/поля
-   становятся возможными — естественный extension грамматики.
-5. **Named = `type` + inline.** `type Foo enum A | B` тавтологично
-   читается: «тип Foo это enum A или B». Интуитивно.
+2. **Область имён вариантов.** Имя суммарного типа позволяет
+   квалифицировать вариант и использовать один тип в нескольких сигнатурах.
+3. **Разделитель вариантов.** Маркер `enum` задаёт контекст для `|`.
 
 ### Что отвергнуто
 
-- **Сохранить leading `|`** (D52). Конфликт с оператором; не grep-абелен;
+- **Сохранить leading `|`** (D52). Конфликт с оператором.
   inline-позиция невозможна.
 - **`enum { A, B }` со скобками** (Go/C стиль). Нарушает Nova-правило
   «`{` → record»; `,` как разделитель заменено на `|` ещё в D52.
@@ -901,7 +876,7 @@ type Result[T, E] enum                   // многострочный — | о�
 - [D52](#d52-объявление-типов-revised-newtype-alias-sum-через-leading-) — заменяемый синтаксис
 - [D53](#d53-унификация-protocol-под-type-protocol-как-kind-токен) — `protocol`/`effect` kind-токены в той же системе
 - [D310](#d310-type-set-bounds-plan-1723) — `set` kind-токен в той же системе; `|` в type-set тоже разделитель, не оператор
-- [D55](#d55-literal-coercion-в-позиции-с-явным-типом-sum-конструкторы-и-record-литералы) — literal coercion в позиции sum-type (inline `enum` тоже)
+- [D55](#d55-literal-coercion-в-позиции-с-явным-типом-sum-конструкторы-и-record-литералы) — неявные преобразования в позиции суммарного типа
 - [03-syntax.md → D46](03-syntax.md#d46) — `|` как `@bitor` оператор — разрешается по контексту (keyword `enum`/`set` или expr-контекст)
 - [Plan 105](../../docs/plans/105-sum-type-explicit-base.md) — явный базовый тип discriminants
 - [D478](#d478-разрешение-голого-имени-варианта-по-ожидаемому-типу-иначе-квалификация-2026-09-16) — как читается имя варианта, написанное БЕЗ имени типа
@@ -909,6 +884,8 @@ type Result[T, E] enum                   // многострочный — | о�
 ---
 
 ## D478. Разрешение ГОЛОГО имени варианта: по ожидаемому типу, иначе квалификация (2026-09-16) {#d478}
+<a name="current-d478"></a>
+<!-- feature: syntax; revised-by: -; revises: - -->
 
 **Статус:** ПРИНЯТО (решение владельца 2026-09-16; поднято окном Карины, план 274.7 волна
 В14). Дополняет [D406](#d406-sum-type-синтаксис-enum-маркер-2026-07-01) — тот задаёт
@@ -1007,6 +984,8 @@ fn main() {
 ---
 
 ## D53. Унификация: `protocol` под `type`, `protocol` как kind-токен
+<a name="current-d53"></a>
+<!-- feature: syntax; revised-by: D497; revises: - -->
 > **Уточнено [D497](#d497) (2026-11-30, реестр 221.1 №2109):** D497 — амендмент этого блока и D72: совместимость
 > fn-типов на протокол-границе судится по полной сигнатуре метода; где D53 расходится с D497, действует D497.
 
@@ -1014,9 +993,7 @@ fn main() {
 `protocol` перестаёт быть отдельным keyword'ом. Становится **kind-
 токеном** в системе D52, наряду с `alias`. Все объявления типов
 (включая структурные контракты-protocol'ы) идут через единый keyword
-`type`. Анонимный protocol-тип в позиции параметра пишется через
-`protocol { ... }` (с явным маркером, симметрично `[]T`, `(A, B)`,
-`fn() -> T`).
+`type`. Обычный параметр функции использует имя объявленного протокола.
 
 `any` — пустой именованный protocol-тип в prelude:
 
@@ -1079,26 +1056,10 @@ generic-параметров).
 
 #### Анонимный protocol-тип в позиции параметра
 
-`protocol { ... }` в позиции типа — анонимный protocol-литерал,
-симметрично `[]T`, `(A, B)`, `fn() -> T`:
-
-```nova
-fn log_one(x protocol { show() -> str }) Log -> () =>
-    Log.info(x.show())
-
-fn closer_call(c protocol { close() -> () }) Io -> () =>
-    c.close()
-
-fn process(x any) -> () =>      // any — именованный пустой protocol
-    ...
-
-fn process2(x protocol { }) -> () =>   // эквивалент через анонимный
-    ...
-```
-
-Маркер `protocol` обязателен — `{ ... }` без префикса в позиции типа
-запрещено. Это убирает двусмысленность с record-литералами и
-выражениями-блоками.
+**Поправка по находке 296.20.** Форма `x protocol { … }` снята для
+обычных параметров функций. Объявите контракт через
+`type Name protocol { … }` и укажите `x Name`.
+Анонимные ограничения параметров типа сохраняются по D72.
 
 #### `any` в prelude
 
@@ -1219,9 +1180,6 @@ universal во всех type-контекстах).
   выигрыша. Прямая `type any protocol { }` короче и яснее.
 - **`Any` (PascalCase).** Согласовано с D30 строже, но `any` lowercase
   привычнее (Go, TS) и согласовано с примитивами.
-- **Анонимный protocol без префикса `{ ... }`.** Двусмысленно с
-  record-литералами и блок-выражениями. `protocol { ... }` всегда
-  явно.
 - **Литеральные protocol'ы со значениями полей** (как `interface{}` в
   Go допускает методы и встраивание других interface'ов через
   composition). Composition protocol'ов (`Foo : Bar`) — открытый
@@ -1380,15 +1338,18 @@ protocol-машинерии (D53/D72/D142) и никогда не пересмо
 `Nova_StringBuilder*` шёл туда, где ожидался `Nova_FmtCtx*` (оба — указатель на offset 0)
 → тихая type confusion (пустая строка) вместо чистой compile-error.
 
-#### Что теперь
+#### Проверка обычного протокольного параметра
 
-`assignable_direct` СТРУКТУРНО проверяет PLAIN protocol-typed позицию — той же
-проверкой «имя+арность метода присутствует (прямо, через `use`-embed (D145)
-рекурсивно, или через `default_body`-фолбэк, D183)», что generic-bound-форма уже
-применяет. Несоответствие → чистая compile error (переиспользует существующие коды
-`[E7301]`/`[E_NO_MATCHING_OVERLOAD]` — новый код ошибки не заводился). Соответствующий
-аргумент по-прежнему проходит — правило `log_one(my_user)` (строка 940) не изменилось,
-изменилось только то, что НЕсоответствующий аргумент больше не проходит молча.
+**Поправка по находке 296.21.** Для каждого обязательного метода
+компилятор проверяет полную сигнатуру при подстановке значения в
+протокольный параметр. Имя и арность определяют кандидатов.
+После подстановки параметров типов и `Self` компилятор сверяет типы
+и режимы параметров, тип результата вместе с его квалификатором
+(например, `-> ro T` по D176) и режим получателя.
+Режимы `ro`, `mut` и `consume` должны совпадать. Строки эффектов
+проверяются по действующим правилам совместимости. Поиск через
+`use` и методы с реализацией по умолчанию сохраняется по D145 и D183.
+Несовпадение диагностируется при проверке типов с указанием метода.
 
 Не затронуто (намеренно, риск-контейнмент): `resolved_cat_of_depth` сам НЕ менялся
 (Any-коллапс для protocol остаётся — используется другими consumer'ами); generic-bound
@@ -1407,6 +1368,8 @@ compile error, `neg_protocol_lit_missing_method.nv`).
 ---
 
 ## D55. Literal coercion в позиции с явным типом: sum-конструкторы и record-литералы {#d55}
+<a name="current-d55"></a>
+<!-- feature: conversions; revised-by: D489 D496; revises: - -->
 
 > **Частично superseded [D496](#d496) (2026-11-18):** все прежние формулировки ниже о безусловном sum-lift типизированных значений читаются только с opt-in на объявлении суммы. Литеральное исключение и newtype-wrap сохранены; стоимость sum-wrap — D496, не обещание zero-cost.
 
@@ -2447,6 +2410,8 @@ ro x Mixed = 42                  ❌ ambiguous — обязателен A(42) / 
 ---
 
 ## D42. `protocol` keyword для структурных интерфейсов
+<a name="current-d42"></a>
+<!-- feature: syntax; revised-by: -; revises: - -->
 
 > ⚠️ **REVISED.** Заменено [D53](#d53-унификация-protocol-под-type-protocol-как-kind-токен).
 > `protocol` — теперь не отдельный keyword, а **kind-токен** в системе
@@ -2671,6 +2636,8 @@ type Stream[T] protocol {
 ---
 
 ## D15. Структурные интерфейсы
+<a name="current-d15"></a>
+<!-- feature: syntax; revised-by: -; revises: - -->
 
 > Status: revised. Роль перешла к `protocol` keyword
 > ([D42](#d42-protocol-keyword-для-структурных-интерфейсов)).
@@ -2764,6 +2731,8 @@ fn log_one(x { show() -> str }) Log -> () =>
 ---
 
 ## D39. Embed и delegation: `use name Type` (alias обязателен)
+<a name="current-d39"></a>
+<!-- feature: syntax; revised-by: -; revises: - -->
 
 ### Что
 Композиция типов через `use name Type` внутри record-декларации. Имя
@@ -3358,6 +3327,8 @@ string-literal»):
 ---
 
 ## D32. Семантика передачи параметров
+<a name="current-d32"></a>
+<!-- feature: runtime; revised-by: D488; revises: - -->
 
 > **Уточнено [D488](#d488) (2026-10-01):** размещение и передача значения — там единственный дом правила (место решает убегание, передачу `ro` — размер, порог три слова; `mut` — указатель). Где этот блок расходится с D488, действует D488.
 
@@ -3596,6 +3567,8 @@ fn process_audio(samples []f32) Realtime -> []f32 =>
 ---
 
 ## D36. Поля типа: дефолт mutable у `mut` binding'а, `ro` для never-mut
+<a name="current-d36"></a>
+<!-- feature: runtime; revised-by: D175; revises: - -->
 > **Уточнено [D35](03-syntax.md#d35) (2026-10-02, №1636):** вызов мутирующего метода на цепочке полей приёмника `@` без `mut` — отказ, как на `ro`-привязке; стена — поле `*mut` ([D175](#d175-ro-field--полный-freeze-амендмент-d36) §V2).
 
 > Amended Plan 114 D184 (2026-05-31): `readonly` → `ro` keyword rename
@@ -3846,6 +3819,8 @@ p = &w                     // ✗ existing E_REBIND — p ro binding
 ---
 
 ## D175. `ro field` — полный freeze (амендмент D36)
+<a name="current-d175"></a>
+<!-- feature: runtime; revised-by: -; revises: D36 -->
 > **Уточнено [D35](03-syntax.md#d35) (2026-10-02, №1636):** транзитивность и для приёмника `@` без `mut`: `@tags.items.push(x)` — отказ; цепочка через поле `*mut` законна (§V2 «L2 wall-at-`*`»).
 
 > 📌 **Полная модель мутабельности — [D246](#d246-три-оси-мутабельности-l1-binding--l2-view--l3-pointee)** (3 оси: L1 binding / L2 content-view / L3 pointee). Этот D-блок описывает только **L2: freeze поля через `ro field`**. Для общей картины, дефолтов и error-кодов читай D246.
@@ -4232,6 +4207,8 @@ D-блок не входит: `type X consume { … }` — это НЕ пост�
 ---
 
 ## D66. `Self` universal — ссылка на обобщающий тип в методах, effects, protocols
+<a name="current-d66"></a>
+<!-- feature: syntax; revised-by: -; revises: - -->
 
 ### Что
 `Self` — keyword-ссылка на «тот тип, к которому принадлежит метод»,
@@ -4499,9 +4476,17 @@ type-arg внутри **multi-param** адаптера (`MapIter[Self, T, U]`),
 ---
 
 ## D72. Generic bounds через `[T Protocol]` — protocol как тип
+<a name="current-d72"></a>
+<!-- feature: syntax; revised-by: D497; revises: - -->
 > **Уточнено [D499](02-types.md#d499) (2026-11-29):** источники типо-аргументов генерика расширены —
 > использование значения в теле той же функции; невыведенный аргумент — ошибка компиляции
 > с лечением (аннотация или turbofish). Вывод из аннотации остаётся частным случаем.
+
+> **Поправка по находке 296.21.** При проверке ограничения
+> `[T Protocol]` применяются правила полной сигнатуры D53:
+> после подстановки параметров типов и `Self` проверяются типы
+> и режимы параметров, тип результата с его квалификатором, режим получателя
+> (`ro`, `mut`, `consume`) и совместимость эффектов.
 
 ### Что
 Параметр-тип в generic-списке может иметь **bound** — protocol-тип,
@@ -5162,6 +5147,8 @@ Record literal для tuple struct полей (`{ end, idx: 0 }` для
 ---
 
 ## D215. Named tuple fields + value/reference allocation contract
+<a name="current-d215"></a>
+<!-- feature: syntax; revised-by: -; revises: - -->
 
 > **Уточнено [D488](#d488) (2026-10-01):** размещение и передача значения — там единственный дом правила (место решает убегание, передачу `ro` — размер, порог три слова; `mut` — указатель). Где этот блок расходится с D488, действует D488.
 
@@ -5619,6 +5606,8 @@ template<U> Wrapper<U> map(...) }` — то же. Nova bootstrap теперь п
 ---
 
 ## D367. Удаление `byte`: каноническое имя — `u8`
+<a name="current-d367"></a>
+<!-- feature: conversions; revised-by: -; revises: - -->
 
 **Решение:** Тип `byte` удалён из языка. Единственное каноническое имя
 для 8-битного беззнакового целого — `u8`. Срез байт пишется `[]u8`.
@@ -6021,6 +6010,8 @@ Rust's `usize`). Bootstrap-grade alias.
 ---
 
 ## D133. `type X consume` — обязательная consume-семантика (must-be-consumed)
+<a name="current-d133"></a>
+<!-- feature: runtime; revised-by: D432; revises: - -->
 
 > **Plan 100.1.** Принято 2026-05-23 (proposed; implementation pending).
 > СМ. ТАКЖЕ [D432](#d432-авто-cleanup-для-непотреблённых-consume-переменных-гибрид-c) и его амендмент **rev-2**
@@ -6512,6 +6503,8 @@ distinct cleanup methods. Не требует lifetime'ов / move-семант�
 ---
 
 ## D432. Авто-`@cleanup` для непотреблённых consume-переменных (гибрид C) {#d432}
+<a name="current-d432"></a>
+<!-- feature: runtime; revised-by: -; revises: D131 D133 D180 D314 -->
 > **Амендмент 2026-11-29 (реестр 221.1 №2039; слово владельца, второе мнение другой семьи агентов):**
 > **конструирование записи с consume-полем — точка снятия автоочистки источника** (в §4 оно
 > отсутствовало). Сокращённая запись поля и полный инициализатор передают владение по одному
@@ -6929,6 +6922,8 @@ defer-kernel (транспорт переиспользован без изме�
 ---
 
 ## D156. Generic `[T consume]` bound + collection-aware iteration {#d156}
+<a name="current-d156"></a>
+<!-- feature: syntax; revised-by: -; revises: - -->
 
 > **Plan 100.2.** Принято 2026-05-23 (proposed; implementation pending).
 > Extends [D133](#d133) на generic-код. Closes silent-leak hole для
@@ -7629,6 +7624,8 @@ TS: у TS `any` молча гасит ошибки — в Nova такого пу
 ---
 
 ## D142. protocol/effect declaration ↔ literal symmetry
+<a name="current-d142"></a>
+<!-- feature: effects; revised-by: -; revises: - -->
 
 > **Plan 97.** Принято 2026-05-23. Объединяет `Q-keyword-symmetry`
 > (`open-questions.md`) с `Q-static-method-protocol` (D58).
@@ -8492,6 +8489,8 @@ flatten живут там, один агрегированный CU-отчёт p
 ---
 
 ## D372. Canonical `.new()` constructors (convention)
+<a name="current-d372"></a>
+<!-- feature: syntax; revised-by: -; revises: - -->
 
 **Статус:** convention (stdlib provides, compiler does NOT auto-generate).
 
@@ -8780,6 +8779,8 @@ compiler принимает обе формы; canonical форма докуме
 ---
 
 ## D183. Canonical comparison protocols + default method bodies (Plan 91.8a)
+<a name="current-d183"></a>
+<!-- feature: syntax; revised-by: -; revises: - -->
 
 **Статус:** active (Plan 91.8a, 2026-05-29).
 
@@ -9082,6 +9083,8 @@ compatibility). Это работает но дублирует код.
 ---
 
 ## D186 — `#impl(P1 + P2 + ...)` opt-in annotation для protocols
+<a name="current-d186"></a>
+<!-- feature: syntax; revised-by: -; revises: - -->
 
 **Когда:** 2026-05-29 (Plan 91.9).
 **Plan:** [91.9-impl-annotation.md](../../docs/plans/91.9-impl-annotation.md).
@@ -9341,6 +9344,8 @@ auto-derive `str.from(@)` pattern).
 ---
 
 ## D200. Associated constants — `const Type.NAME` (вне тела типа)
+<a name="current-d200"></a>
+<!-- feature: modules; revised-by: -; revises: - -->
 
 > **Plan 114.4 Ф.2** (extracted from Plan 114 Ф.10 safety hatch).
 > **Status:** 🆕 draft (финализируется в Ф.4).
@@ -10159,6 +10164,8 @@ deref, arithmetic banned by default).
 ---
 
 ## D216. Typed pointer family + unsafe model + null-safety через NPO
+<a name="current-d216"></a>
+<!-- feature: syntax; revised-by: D483; revises: - -->
 
 > **Коллизия номера разрешена 2026-07-03:** второй блок «D216 Generic anonymous tuple monomorphization» перенумерован в [D354](#d354-generic-anonymous-tuple-monomorphization); typed-pointers сохраняет D216 (несёт цепочку V2/V3-амендментов и сеть ссылок D246/118.x/174.5).
 > **Plan 118** (typed pointers + unsafe model). **Status:** 🟢 ACTIVE 2026-06-02
@@ -11958,6 +11965,8 @@ pointer-mut в типе vs pointee-mut), особенно в return-позици
 ---
 
 ## D246. Три оси мутабельности: L1 binding / L2 view / L3 pointee
+<a name="current-d246"></a>
+<!-- feature: syntax; revised-by: -; revises: - -->
 
 > **Status:** ✅ FULLY IMPLEMENTED. Ф.1-Ф.6 LANDED 2026-06-12 (Plan 147).
 > **AMENDED Ф.7** 2026-06-17 (Plan 147 Ф.7): checker enforcement gaps closed —
@@ -12453,6 +12462,8 @@ retracted, pointer-таблица + str переписаны; A6 — 0 регр�
 ---
 
 ## D220. Per-field visibility — `priv` keyword + type-level default flip
+<a name="current-d220"></a>
+<!-- feature: modules; revised-by: -; revises: - -->
 
 > **Status:** V1 ACTIVE (spec + parser/AST infrastructure landed, 2026-06-02). **AMENDED by [D281](#d281-module-level-field-privacy--type-x-priv---plan-160)** (2026-06-15): type-level `priv` теперь = module-private (не type-private); type-private type-level default = `priv(type)`. Field-level explicit `priv` тоже module-private — по таблице D281; type-private поле пишется `priv(type)` (правка формулировки 2026-09-24 по решению владельца: прежняя фраза «остаётся type-private (без изменений)» противоречила таблице D281 и компилятору, который уже судит по D281). Реализация — [Plan 124](../../docs/plans/124-priv-field-visibility.md). Empirical validation — [docs/dev/research/06-field-visibility-go-kubernetes.md](../../docs/dev/research/06-field-visibility-go-kubernetes.md). Amends [D47](07-modules.md#d47) (replaces deprecated `_prefix` convention с compile-time enforcement).
 
@@ -13906,7 +13917,7 @@ behavior; V3 §V3.1 does NOT fire on loop-var-introduced rebindings.
 1. **Primitives** (full list):
    - Numeric: `int` (address-sized, = i64 on 64-bit; use for sizes, indices, counts), `uint`, `i8`/`i16`/`i32`/`i64`,
      `u8`/`u16`/`u32`/`u64`, `f32`, `f64`
-   - Other: `bool`, `char`, `byte` (alias `u8`), `str`, `ptr`
+   - Other: `bool`, `char`, `str`, `ptr`. For an unsigned byte use `u8` ([D367](#d367-удаление-byte-каноническое-имя--u8)).
    - Note: `usize`/`isize` **removed** (Plan 133, 2026-06-09) — use `int`.
 2. **Value records**: `type X value { ... }` (Plan 124.8 D228)
 3. **Named tuples**: `type Point(x f64, y f64)` (Plan 120 D215)
@@ -15597,6 +15608,8 @@ fn alloc_buf[T](n int) -> *mut T {
 ---
 
 ## D232. Vec[T] — Nova-native generic growable array
+<a name="current-d232"></a>
+<!-- feature: syntax; revised-by: -; revises: - -->
 > **Уточнено [D299](#d299--asslicet-protocol-contiguous-buffer-abstraction-plan-1531-2026-06-17) (2026-11-30, реестр 221.1 №2107):**
 > строка `as_ptr` таблицы API (`@as_ptr() -> *T`) — история: имя `@as_ptr()` у `Vec[T]` ретрактировано (D410),
 > читающая и mutable-перегрузки называются `@ptr()`; где таблица расходится с D299, действует D299.
@@ -16629,6 +16642,8 @@ Stage 4 verify: все четыре мономорфизованных `…metho
 ---
 
 ## D281. Module-level field privacy — `type X priv { … }` (Plan 160)
+<a name="current-d281"></a>
+<!-- feature: modules; revised-by: -; revises: - -->
 
 > **Status:** ACTIVE (2026-06-15, Plan 160). **Amends:** [D220](#d220-per-field-visibility--priv-keyword--type-level-default-flip) — расширяет type-level privacy-flip двумя уровнями. **Зависит от:** [D78](07-modules.md#d78) (module-path convention), [D29](07-modules.md#d29) (module model).
 
@@ -16731,6 +16746,8 @@ Type-private field (explicit `priv(type)` field, OR type-level `priv(type)` defa
 - Plan 160 — план реализации.
 
 ## D307. File-private visibility — `priv(file)` (Plan 170)
+<a name="current-d307"></a>
+<!-- feature: modules; revised-by: -; revises: - -->
 
 > **Status:** ACTIVE (2026-06-19, Plan 170). **Зависит от:** [D281](#d281-module-level-field-privacy--type-x-priv---plan-160) / [D220](#d220-per-field-visibility--priv-keyword--type-level-default-flip) (инфраструктура `priv`/`priv(type)`), [D29](07-modules.md#d29) (folder-module model), [D78](07-modules.md#d78) (module-path). **Нумерация:** план назвал блок «D304», но к моменту реализации D304 уже был занят (Test Category Selectors, 09-tooling.md, Plan 169.1.1, 2026-06-19); D305/D306 были временно зарезервированы за proposed-планом 104.10 (LSP), но при реализации 104.10 получил **D378-D380** (09-tooling.md) → **D305/D306 СВОБОДНЫ**; этому блоку присвоен **D307**.
 
@@ -16970,6 +16987,8 @@ export fn TcpListener.bind(addr SocketAddr) TcpNet -> Result[TcpListener, NetErr
 ---
 
 ## D299 — `AsSlice[T]` protocol: contiguous-buffer abstraction (Plan 153.1, 2026-06-17)
+<a name="current-d299"></a>
+<!-- feature: syntax; revised-by: -; revises: - -->
 > **Амендмент 2026-11-29 (решение владельца по второму мнению другой семьи агентов; план 281).**
 > **Область.** Непрерывные буферы элементов `T`, используемые для массового чтения и копирования.
 > **Норма.** `Contiguous[T]` требует `@ptr() -> *T` и `@len() -> int`.
@@ -17278,6 +17297,8 @@ Codegen fix: при вызове `@[j].compare(key)` внутри generic `fn[T 
 ---
 
 ## D326 — `ref` как режим передачи параметра (safe in-out / borrow); `@`/`-> @` формализация (Plan 172.5, 2026-06-26) {#d326}
+<a name="current-d326"></a>
+<!-- feature: syntax; revised-by: -; revises: - -->
 
 > **Уточнено [D488](#d488) (2026-10-01):** размещение и передача значения — там единственный дом правила (место решает убегание, передачу `ro` — размер, порог три слова; `mut` — указатель). Где этот блок расходится с D488, действует D488.
 
@@ -17615,6 +17636,8 @@ D181/D184 (режим `@`), D246 (L3 / RETURN-оракул / P10 no-exclusivity)
 `u32`-арифметика `cp - lo` молча заворачивается при `cp < lo` (D226 §«нет underflow-trap» — аргумент за signed). В unicode эти вычитания (hangul `cp - SBASE`) уже под range-guard'ами (`cp >= lo && cp <= hi`), underflow недостижим, footgun локализован и под охраной. Приемлемо для домена.
 
 ## D310. Type-set bounds (Plan 172.3)
+<a name="current-d310"></a>
+<!-- feature: syntax; revised-by: -; revises: - -->
 
 **Статус:** дизайн закреплён 2026-06-28 (owner sign-off; Plan 172.3 Ф.0). Amends [D72](#d72-generic-bounds-через-t-protocol--protocol-как-тип) + [D145](#d145-fnt-префикс--receiver-generic-decl--bounds-plan-101): «bound = только protocol» → «protocol ИЛИ type-set».
 
@@ -17754,6 +17777,8 @@ stdlib (полезны там, где однородность нужна ПО �
 ---
 
 ## D405 — Арифметика смешанных целых ширин: требовать явный cast (2026-06-30) {#d405}
+<a name="current-d405"></a>
+<!-- feature: conversions; revised-by: D491; revises: - -->
 
 > **Уточнено [D491](#d491) (2026-10-02, решение владельца):** правило «один тип» распространено с операторов на ВСЕ места — позицию с записанным типом, рукава `match`/`if`, обёртку в вариант; это единственный дом правила о значениях, литералы — D489.
 
@@ -18629,6 +18654,8 @@ sink (Plan 175 Ф.3(d)); примитивы/fallback-путь (`nova_int_to_str`
 ---
 
 ## D422. Unified Formatter — единый `@display(mut f Fmt)` + `@debug`, байтовый `Write`, zero-alloc pad (Plan 208, 2026-07-15)
+<a name="current-d422"></a>
+<!-- feature: syntax; revised-by: -; revises: - -->
 
 **Keystone.** Решение владельца 2026-07-15 (все развилки закрыты, полная карта —
 [docs/plans/208-unified-formatter.md](../../docs/plans/208-unified-formatter.md)). Сворачивает
@@ -19027,6 +19054,8 @@ vs remaining-tail) — за владельцем/интегратором.
 - Plan 176 (`io.Write` — координация байтового шейпа, направления раздельны).
 - Plan 196 — НЕ пересекается (замороженная зона `infer_call_ret_c` вне scope форматирования).
 ## D429. `#coerce` — декларативные неявные zero-cost конверсии (view + finalize) (Plan 214, 2026-07-18) {#d429}
+<a name="current-d429"></a>
+<!-- feature: conversions; revised-by: -; revises: - -->
 > **Уточнено [D500](02-types.md#d500) (2026-11-29):** `[N]T` → `[]T` — неявная коэрсия
 > в одной позиции: непосредственный аргумент читающего вызова с проверяемым контрактом
 > времени жизни (вид и его производные не переживают вызов); в остальных позициях — отказ.
@@ -19526,6 +19555,8 @@ floor: отрицательный литерал НЕ усыновляет `uint
 (`docs/plans/backlog-followups.md`, Plan 172.2 followup, P1).
 
 ## D447. `#no_copy` — аффинность на уровне ТИПА (нельзя копировать, забыть можно) (План 248, 2026-08-05)
+<a name="current-d447"></a>
+<!-- feature: syntax; revised-by: -; revises: - -->
 
 > Принято владельцем 2026-08-05 по итогам разбора разделяемых ручек.
 > Закрывает пустую клетку таблицы [D131](05-memory.md#d131) / [D133](#d133).
@@ -19651,6 +19682,8 @@ record, sum, named tuple, newtype, external opaque (то же множество
   разделяемых ручек, откуда решение выросло.
 
 ## D450. Контракт `#from_fields`/`#from_pairs` — один конструктор `new(cap:)`
+<a name="current-d450"></a>
+<!-- feature: syntax; revised-by: -; revises: D108 -->
 
 > Решение владельца 2026-08-09: «по нашей текущей концепции мы вызываем
 > `new(cap:)` одной функцией, предлагаю это перенести в
@@ -19731,6 +19764,8 @@ error: тип `IndexMap` помечен `#from_pairs`, но не имеет ко
 ---
 
 ## D457. Видимость уровня пакета — `priv(package)` (план 269, владелец 2026-08-11)
+<a name="current-d457"></a>
+<!-- feature: modules; revised-by: -; revises: - -->
 
 > **Status:** ACCEPTED (2026-08-11). **Продолжает:** D281 (module-private),
 > [D307](#d307-file-private-visibility--privfile-plan-170) (`priv(file)`).
@@ -19814,6 +19849,8 @@ type Job priv(package) { … }              // и как type-modifier, симм
 ---
 
 ## D458. Одна форма для методов и функций — `@` как переменная типа получателя (план 273, владелец 2026-08-12)
+<a name="current-d458"></a>
+<!-- feature: syntax; revised-by: -; revises: D35 -->
 
 > **Status:** ACCEPTED (2026-08-12). **Родня:** [план 196](../../docs/plans/196-one-truth-closeout.md)
 > («одна правда» — чекер пишет канал, кодоген лоуэрит), прецедент —
@@ -19949,6 +19986,8 @@ let-binding (в отличие от `as fn(...)`) сегодня не работ
   формулируется как удаление, не как добавление.
 
 ## D469. Анонимный тип с ИМЕНОВАННЫМИ компонентами: `(file str, line int)` (решение владельца 2026-09-04)
+<a name="current-d469"></a>
+<!-- feature: syntax; revised-by: -; revises: - -->
 
 > **Status:** active (spec, 2026-09-04). Заполняет пустую клетку решётки D215.
 > Номер выдан интегратором; замер до решения — план
@@ -20026,6 +20065,8 @@ ro { file, line } = l    // разбор фигурной формой (D411)
 
 
 ## D475. Амендмент к D422 §5: цифры float производит Nova, C-дверь форматтера закрывается (план 285, 2026-09-13)
+<a name="current-d475"></a>
+<!-- feature: conversions; revised-by: -; revises: - -->
 
 **Что говорил D422 §5.** «`float` — ЕДИНСТВЕННЫЙ C-extern, dtoa непортируем». Всё
 остальное форматирование — целые, `bool`, `char`, радикс, дополнение — ушло в `.nv`, а печать
@@ -20058,6 +20099,8 @@ round-trip-запись (`FloatKind.Shortest`) для `f64` и `f32` произ�
 однажды уже закрывал.
 
 ## D477. Размещение суммы и маркер косвенности `indirect` (решение владельца 2026-09-13) {#d477}
+<a name="current-d477"></a>
+<!-- feature: conversions; revised-by: D488; revises: - -->
 
 > **Уточнено [D488](#d488) (2026-10-01):** размещение и передача значения — там единственный дом правила (место решает убегание, передачу `ro` — размер, порог три слова; `mut` — указатель). Где этот блок расходится с D488, действует D488.
 
@@ -20342,6 +20385,8 @@ D477 покраснеет у оракула, поэтому в корпус до
 
 
 ## D480. Тип-ссылка: запись `ref T` / `ref mut T`; возврат ссылки из обобщённой функции (решение владельца 2026-09-20)
+<a name="current-d480"></a>
+<!-- feature: syntax; revised-by: -; revises: - -->
 
 **Статус:** ПРИНЯТО 2026-09-20 (решение владельца в разговоре; обсуждено с интегратором
 до утверждения; номер выдан интегратором). **Реализация — половина есть, половины нет,
@@ -20516,6 +20561,8 @@ lifetime вызова». Возврат из свободной функции �
   переиспользуется §2.
 
 ## D483. Сырой указатель: авторазыменование снято, доступ к цели постфиксом `p*.` (решение владельца 2026-09-20)
+<a name="current-d483"></a>
+<!-- feature: syntax; revised-by: -; revises: D216 -->
 
 **Статус:** ПРИНЯТО 2026-09-20 (решение владельца в разговоре; номер выдан интегратором,
 бронь записана в `spec/decisions/ISSUED-NUMBERS.md`). **Реализации нет.**
@@ -20627,6 +20674,8 @@ p**.field       // p : **T
 ---
 
 ## D482 (ex-D478, renumber 2026-09-20). Умолчания только в хвосте (решение владельца 2026-09-14)
+<a name="current-d482"></a>
+<!-- feature: syntax; revised-by: -; revises: D102 -->
 
 **Статус:** ПРИНЯТО 2026-09-14 (решение владельца в разговоре; номер назначен
 интегратором). **Реализации НЕТ ни у одного компилятора:** сегодня обе формы
@@ -20733,6 +20782,8 @@ D215 разрешал чередование.
 ---
 
 ## D488. Размещение и передача значения — три правила (2026-10-01) {#d488}
+<a name="current-d488"></a>
+<!-- feature: conversions; revised-by: -; revises: D32 D473 D477 -->
 
 > **Решение владельца 2026-10-01** (вопросы облачной сессии `p274-carina-sweep` и ход интегратора; порог —
 > решение владельца 2026-08-08, план 172.15 п.4). **Это ЕДИНСТВЕННЫЙ дом правила.** Блоки D32, D55 (Str → `ro []u8`),
@@ -20793,6 +20844,10 @@ D215 разрешал чередование.
 
 
 ## D489. Единое правило литерала — тип позиции, если значение представимо точно (2026-10-02) {#d489}
+<a name="current-d489"></a>
+<!-- feature: conversions; revised-by: -; revises: D44 D55 -->
+> **Уточнено [D491](#d491) (2026-10-02):** это правило — о ЛИТЕРАЛАХ; значение с числовым типом не меняет тип неявно нигде (D491), рукава без записанного типа — одного типа.
+
 > **Амендмент 2026-11-29 (решение владельца: перегрузка и литерал вне `int`; реестр 221.1 №2057).**
 > В позиции выбора перегрузки числовой литерал, НЕ представимый в `int`, но представимый в
 > `u64`, делает кандидатов со знаковым целым параметром неприменимыми и выбирает кандидата с
@@ -20800,8 +20855,6 @@ D215 разрешал чередование.
 > пишет правильное число). В позиции с одним объявленным типом действует общее правило блока:
 > литерал вне `int` в знаковой позиции — ошибка компиляции `E_LIT_OUT_OF_RANGE`; литерал вне
 > `u64` — ошибка и там, и там. Точное совпадение типов прежде (D429).
-
-> **Уточнено [D491](#d491) (2026-10-02):** это правило — о ЛИТЕРАЛАХ; значение с числовым типом не меняет тип неявно нигде (D491), рукава без записанного типа — одного типа.
 
 > **Решение владельца 2026-10-02**, уточнение того же дня: «`2.0` — это не литерал без типа, это литерал с
 > типом». **Это ЕДИНСТВЕННЫЙ дом правила.** Блоки D44, D54 (символьный литерал), D55 (пункт 4 и амендмент
@@ -20869,6 +20922,8 @@ D215 разрешал чередование.
 
 
 ## D491. Значение числового типа не меняет тип неявно — нигде (2026-10-02) {#d491}
+<a name="current-d491"></a>
+<!-- feature: conversions; revised-by: -; revises: D405 -->
 
 > **Решение владельца 2026-10-02.** «Может нам просто запретить расширение типа чисел?» — да: подтверждает
 > решение 2026-09-04 («везде одинаковый тип», D405) и распространяет его со всех операторов на все места.
@@ -20920,6 +20975,8 @@ D215 разрешал чередование.
 `u32 + int` в операторе; сводит рукава по D433 R1 (с №1595 — по общему типу); и молча усекает значение `f64` в
 целую позицию (№1611, К1). Перевод оракула и корпусов — №1608; Карина — №1609.
 ## D496. Неявная упаковка в сумму: `#coerce` на объявлении сум-типа и литеральное исключение {#d496}
+<a name="current-d496"></a>
+<!-- feature: conversions; revised-by: -; revises: D55 -->
 
 > **Статус:** норма по решению владельца 2026-11-18, уточнённому 2026-11-19 (атрибут на сум-типе, единственный подходящий unary-вариант); реализация ещё не выполнена. Наблюдаемое старое поведение компиляторов — не другая нормативная норма. Амендирует [D55](#d55), разграничивает носители атрибута с [D429](#d429), сохраняет [D491](#d491).
 
@@ -20944,6 +21001,8 @@ D215 разрешал чередование.
 Упаковка имеет стоимость прямого конструктора соответствующего представления суммы. Представление и размещение определяются [D477](#d477), [D488](#d488) и [планом 172.14](../../docs/plans/172.14-value-abi-perf-placement.md), а не атрибутом. D496 не гарантирует стек, zero-cost или отсутствие аллокации и не устанавливает безусловный переход heap → stack. Гарантии zero-cost для function-пар view/finalize D429 сохраняются отдельно.
 
 ## D497. Совместимость fn-типов на протокол-границе: полная сигнатура метода (амендмент D53/D72, 2026-11-19) {#d497}
+<a name="current-d497"></a>
+<!-- feature: syntax; revised-by: -; revises: D53 D72 -->
 
 **Дата:** 2026-11-19. **Статус:** ACTIVE. **Амендмент:** D53 (структурная
 совместимость), D72 (generic bounds). **Основание:** реестр 221.1 строка 1994
@@ -20961,6 +21020,10 @@ D53-амендмента (`assignable_direct` / `protocol_mismatch_found`, пр�
 «имя+арность» для PLAIN protocol-позиции) НЕ затрагивается; его коды и
 Any-коллапс (`resolved_cat_of_depth`) остаются прежними (риск-контейнмент
 D53-амендмента 1391–1393).
+
+Поправка по находке 296.21 задаёт полную проверку обычных
+протокольных параметров в D53 и обобщённых ограничений в D72.
+Этот раздел регулирует подстановку функционального значения.
 
 ### Норма
 

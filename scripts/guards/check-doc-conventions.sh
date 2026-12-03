@@ -96,6 +96,10 @@ spec_dir="$ROOT/spec"
 spec_pairs_checked=0
 spec_violations=0
 if [ -d "$spec_dir" ]; then
+    if { [ -f "$spec_dir/nova-spec.md" ] && [ ! -f "$spec_dir/nova-spec.ru.md" ]; } ||
+       { [ -f "$spec_dir/nova-spec.ru.md" ] && [ ! -f "$spec_dir/nova-spec.md" ]; }; then
+        red "spec/nova-spec: нужны обе редакции"
+    fi
     shopt -s nullglob
     for enf in "$spec_dir"/*.md; do
         case "$enf" in *.ru.md) continue ;; esac
@@ -106,6 +110,18 @@ if [ -d "$spec_dir" ]; then
         [ -f "$ruf" ] || continue  # нет ru-оригинала — это ловит check-doc-language-pairs.sh
         spec_pairs_checked=$((spec_pairs_checked + 1))
         fname="${enf##*/}"
+        # План 296: у сводной спецификации две равноправные редакции.
+        if [[ "$base" =~ ^(README|nova-spec|concurrency|conversions|effects|modules|runtime|syntax)$ ]]; then
+            if ! awk '
+                FNR <= 15 && NR == FNR && $0 == "> The English and Russian editions carry equal authority." { en = 1 }
+                FNR <= 15 && NR != FNR && $0 == "> Русская и английская редакции имеют равную силу." { ru = 1 }
+                END { exit !(en && ru) }
+            ' "$enf" "$ruf"; then
+                red "spec/$base: обе шапки должны указывать на равный статус редакций"
+                spec_violations=$((spec_violations + 1))
+            fi
+            continue
+        fi
         # Один awk вместо head+3 grep: те же три условия за один проход по
         # первым 15 строкам файла (exit после FNR>15 всё равно доходит до END).
         read -r has_header has_rev has_date < <(awk '

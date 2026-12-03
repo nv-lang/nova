@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 42
+// EXPECT_STDOUT A
+// EXPECT_STDOUT invalid scalar
+
+module standalone.spec_conversions_example
+
+fn main() Io -> () {
+    match "2a".to_int(radix: 16) {
+        Ok(n) => println(n)
+        Err(_) => println("invalid integer")
+    }
+
+    match 65.to_char() {
+        Ok(c) => println(c.to_str())
+        Err(_) => println("invalid code point")
+    }
+
+    match 0xD800.to_char() {
+        Ok(_) => println("unexpected character")
+        Err(CharError.Invalid) => println("invalid scalar")
+        Err(_) => println("unexpected error")
+    }
+}
