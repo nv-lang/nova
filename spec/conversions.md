@@ -227,7 +227,7 @@ operand takes the expected type under D489.
 
 Under D52, the constructor rejects an argument of the same newtype
 with `E_NEWTYPE_CTOR_SELF`. The Oracle deviation is tracked in
-[registry entry 1596](../docs/plans/221.1-bug-sweep.md).
+registry entry 1596.
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_newtype_conversion_example.nv -->
 

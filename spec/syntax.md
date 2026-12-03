@@ -562,7 +562,7 @@ With the checked resource, Oracle 0.1.11 ran
 of registry entry 1107. A block `consume ticket { … }` with an
 existing binding yields a value. Oracle rejects
 `consume ticket = make_ticket() { … }` as an expression.
-[Verification status](../docs/plans/296-spec-findings.md#18-блок-consume-с-инициализатором-в-позиции-выражения).
+[Implementation status](decisions/README.md#consolidation-pilot).
 
 ### Recursive types and `indirect`
 
@@ -599,7 +599,7 @@ by zero-based index, as in `pair.0`. Oracle 0.1.11 rejects the
 checked positional-field tuple constructor during the build.
 The example below uses named fields.
 [D37](decisions/03-syntax.md#current-d37) ·
-[Finding 23](../docs/plans/296-spec-findings.md#23-конструктор-кортежа-с-позиционными-полями).
+[Implementation status](decisions/README.md#consolidation-pilot).
 
 A variant constructor can include the sum name, as in
 `Shape.Circle`. If a variant name is ambiguous, resolution uses
@@ -761,13 +761,13 @@ Use `mut` to allow reassignment (D32, D33).
 
 An annotation on a name in a pattern checks the element type (D486).
 The checked Oracle accepts `for n int in …` and rejects
-`for (a int, b) in …`. [Verification status](../docs/plans/296-spec-findings.md#15-аннотация-внутри-кортежного-шаблона-for).
+`for (a int, b) in …`. [Implementation status](decisions/README.md#consolidation-pilot).
 
 `break` exits the loop and `continue` starts the next iteration.
 Both have type `never` (D25). Under [D485](decisions/03-syntax.md#current-d485),
 `break` inside `loop` may supply the loop's result. The checked Oracle
 and Carina binaries reject that form.
-[Verification status](../docs/plans/296-spec-findings.md#16-значение-цикла-loop).
+[Implementation status](decisions/README.md#consolidation-pilot).
 
 ### Matching in a condition
 
@@ -781,7 +781,7 @@ a single-name pattern.
 a false guard ends the loop. Each iteration binds fresh values.
 The loop has type `()`. The checked Carina rejects references to
 pattern names in the condition after `&&`.
-[Verification status](../docs/plans/296-spec-findings.md#17-имя-из-шаблона-в-условии-while).
+[Implementation status](decisions/README.md#consolidation-pilot).
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_control_flow_example.nv -->
 
@@ -867,7 +867,7 @@ type. Choose the field name according to [D30](decisions/03-syntax.md#current-d3
 The runnable example uses an explicit path for `with_bonus()` and
 `total`. Oracle 0.1.11 accepts direct access through the outer
 record during type checking and emits invalid C for those two forms.
-[Finding 19](../docs/plans/296-spec-findings.md#19-делегирование-метода-и-поля-в-c).
+[Implementation status](decisions/README.md#consolidation-pilot).
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_delegation_example.nv -->
 

@@ -142,6 +142,14 @@ printf '> The English and Russian editions carry equal authority.\n' >> "$TMP/sp
 printf '> Русская и английская редакции имеют равную силу.\n' >> "$TMP/spec/nova-spec.ru.md"
 run_guard || note_fail "1f: равноправные редакции ошибочно приняты за перевод"
 
+for chapter in concurrency conversions effects modules runtime syntax; do
+    printf '# Chapter\n' > "$TMP/spec/$chapter.md"
+    printf '# Глава\n> Русская и английская редакции имеют равную силу.\n' > "$TMP/spec/$chapter.ru.md"
+    run_guard && note_fail "1g: отсутствует шапка английской редакции $chapter"
+    printf '> The English and Russian editions carry equal authority.\n' >> "$TMP/spec/$chapter.md"
+    run_guard || note_fail "1h: равноправная глава $chapter ошибочно принята за перевод"
+done
+
 # ============================================================
 # 2. guide_pairing (PUBLISHED.list)
 # ============================================================

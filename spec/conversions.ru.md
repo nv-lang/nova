@@ -230,7 +230,7 @@ fn main() Io -> () {
 
 По D52 конструктор с аргументом того же newtype выдаёт
 `E_NEWTYPE_CTOR_SELF`. Отклонение Oracle отслеживается в
-[реестре 221.1, №1596](../docs/plans/221.1-bug-sweep.md).
+реестре 221.1, №1596.
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_newtype_conversion_example.nv -->
 
