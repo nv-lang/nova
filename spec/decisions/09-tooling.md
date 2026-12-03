@@ -3805,6 +3805,14 @@ test "index out of bounds panics" panics "index out of bounds" {
    git+version/`nova.local.toml`-рецепт и требует явного `--allow-external-path`
    для старого поведения; внутрирепный `--path` не гейтится.
    `[replace]` на неизвестное имя — `W_REPLACE_UNKNOWN_DEP`.
+   **Действующая редакция пункта 3 (план 296, находка №22).**
+   Обычный `path` в `[dependencies]` допустим, если пакет и цель пути
+   находятся в одном Git-репозитории. Для цели вне этого репозитория
+   или при отсутствии Git-репозитория выдаётся `E_DEP_PATH_OUTSIDE_REPO`.
+   Эта ошибка заменила `W_DEP_PATH_NO_RELEASE` ([реестр 221.1, №460
+   и №727](../../docs/plans/221.1-bug-sweep.md)). Для внешней локальной
+   подмены объявленной Git-зависимости используйте `[replace]` в
+   `nova.override.toml` корневого пакета (D78).
 4. **nova.lock** — источник точных версий при сборке (тег+commit); расхождение
    с манифестом — ошибка с подсказкой `nova update`; `nova update [dep|--precise
    name@x.y.z]` — переререзолв (03.1/03.2). `[replace]` НИКОГДА не пишется в

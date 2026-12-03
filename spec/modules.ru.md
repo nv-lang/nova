@@ -120,6 +120,8 @@ fn main() Io -> () {
 пакету того же Git-репозитория можно указать прямо в `[dependencies]`.
 [D78](decisions/07-modules.md#current-d78) → [D420](decisions/09-tooling.md#current-d420)
 
-Oracle отклоняет прямой путь за пределы репозитория. Диагностика
-и формулировка D420 приведены в
-[находке №22](../docs/plans/296-spec-findings.md#22-внешняя-path-зависимость).
+Если потребитель и цель пути не находятся в одном Git-репозитории,
+Oracle отклоняет прямой `path` с `E_DEP_PATH_OUTSIDE_REPO`. Для
+локальной подмены за пределами репозитория используйте
+`nova.override.toml` корневого пакета.
+[D420](decisions/09-tooling.md#current-d420)

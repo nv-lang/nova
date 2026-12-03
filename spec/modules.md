@@ -115,6 +115,7 @@ of a declared dependency, put `[replace]` in the root package's
 repository can appear directly in `[dependencies]`.
 [D78](decisions/07-modules.md#current-d78) → [D420](decisions/09-tooling.md#current-d420)
 
-Oracle rejects a direct path outside the repository. The diagnostic
-and the wording in D420 are recorded in
-[finding 22](../docs/plans/296-spec-findings.md#22-внешняя-path-зависимость).
+If the consumer and the target do not share a Git repository, Oracle
+rejects a direct `path` with `E_DEP_PATH_OUTSIDE_REPO`. For a local
+substitution outside the repository, use the root package's
+`nova.override.toml`. [D420](decisions/09-tooling.md#current-d420)
