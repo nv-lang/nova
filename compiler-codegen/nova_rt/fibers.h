@@ -3914,7 +3914,7 @@ static inline void nova_rethrow_scope_diag(const char* err_cstr, NovaThrowKind k
         return;  /* unreachable */
     }
     if (kind == NOVA_THROW_PANIC) {
-        nv_panic_ex(msg, suppressed);
+        nv_panic_payload_ex(msg, payload, tid, suppressed);
         return;  /* unreachable */
     }
     nova_throw_ex(msg, suppressed);
@@ -4530,7 +4530,9 @@ static inline void nova_supervised_run_impl(NovaFiberQueue* q,
             NovaThrowKind _rk = q->first_error ? q->first_error_kind
                                                : q->first_error_atomic_kind;
             if (_rk == NOVA_THROW_PANIC) {
-                nova_rethrow_scope_diag(err, NOVA_THROW_PANIC, NULL, NOVA_TID_NONE, _nv_suppressed,
+                void* payload = q->first_error ? NULL : q->first_error_atomic_payload;
+                NovaTypeId tid = q->first_error ? NOVA_TID_NONE : q->first_error_atomic_tid;
+                nova_rethrow_scope_diag(err, NOVA_THROW_PANIC, payload, tid, _nv_suppressed,
                                    &q->first_error_site, &q->first_error_trace);
                 /* unreachable */
             }
