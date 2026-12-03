@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT count=[7].
+// EXPECT_STDOUT path: C:\new
+// EXPECT_STDOUT 4
+
+module standalone.spec_tagged_template_example
+
+fn describe(parts []str, args []int) -> str =>
+    "${parts[0]}[${args[0]}]${parts[1]}"
+
+fn main() Io -> () {
+    ro count = 7
+    ro tagged = describe`count=${count}.`
+    ro raw = `path: C:\new`
+    ro bytes = x"deadbeef"
+    println(tagged)
+    println(raw)
+    println(bytes.len())
+}

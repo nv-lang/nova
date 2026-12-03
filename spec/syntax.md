@@ -34,54 +34,41 @@ fn main() Io -> () {
 }
 ```
 
-## Tagged template literals — `tag\`...\``
+## Template literals
 
-A literal with a tag prefix is processed by the `tag` function. Returns
-the type chosen by the function (not necessarily `str`):
+A name before the opening backtick identifies the function to call.
+The first argument, `parts []str`, contains the text segments.
+The second, `args []T`, contains the evaluated `${expr}` values.
+There is one more segment than there are values. The function
+determines the result type. [D48](decisions/03-syntax.md#d48)
 
-```nova
-ro j = json`{"name": "alice"}`              // -> Json
-ro q = sql`SELECT * FROM users WHERE id = ${user_id}`   // -> Sql, безопасно
-ro r = regex`\d+\.\d+`                       // -> Regex, raw
-```
+An untagged backtick literal interpolates its values into a string.
+A backtick literal can span multiple lines. The compiler normalizes
+indentation and line endings. A backslash escapes a backtick,
+another backslash or a dollar sign. Other backslash sequences
+are preserved as text. [D467](decisions/03-syntax.md#d467)
 
-A byte blob is a separate `x"…"` literal (hex digits → `[]u8`), not a
-tagged template: `ro b = x"deadbeef"` (D412, implemented —
-[Plan 186](../docs/plans/186-hex-blob-embed.md), implemented 2026-07-09).
+Use `x"deadbeef"` for an array of bytes from hexadecimal digits
+(D412). The example below prints the byte count `4`.
 
-**Interpolation via `${expr}`** — the tag function receives the parts and
-arguments **separately**, which provides safety (protection from SQL
-injection):
-
-```nova
-sql`SELECT * FROM users WHERE name = ${name}`
-// → sql(["SELECT * FROM users WHERE name = ", ""], [name])
-// функция передаёт name как параметр, не склеивает в строку
-```
-
-**Multiline** works naturally. Escapes: `` \` ``, `\\`, `\${` — literal.
-The rest of the characters — raw (convenient for regex and SQL).
-
-**Standard tags (stdlib MVP plan):** `json`, `sql`, `regex`.
-
-**Your own tag** — an ordinary function:
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_tagged_template_example.nv -->
 
 ```nova
-export fn url(parts []str, args []str) -> Url => ...
+module standalone.spec_tagged_template_example
 
-ro u = url`https://api.example.com/users/${user_id}`
+fn describe(parts []str, args []int) -> str =>
+    "${parts[0]}[${args[0]}]${parts[1]}"
+
+fn main() Io -> () {
+    ro count = 7
+    ro tagged = describe`count=${count}.`
+    ro raw = `path: C:\new`
+    ro bytes = x"deadbeef"
+    println(tagged)
+    println(raw)
+    println(bytes.len())
+}
 ```
-
-**Escapes inside a backtick body — exactly three:** `` \` ``, `\\`, `\$`.
-Anything else after `\` passes through as TWO characters, which is what makes
-`` regex`\d{3}-\d{4}` `` work without doubling. A backtick literal needs no tag:
-a bare one interpolates just like `"..."`.
-
-Details — [D48](decisions/03-syntax.md#d48), amended by
-[D467](decisions/03-syntax.md#d467) §5–§7 (2026-08-30): the escape set is closed
-to three (`\n`/`\t` removed — the form is multi-line, so a newline is typed, and
-expanding them broke paths and regexes), a bare backtick became a legal form, and
-the body's indentation and CRLF are normalised.
 
 ## String interpolation — `"... ${expr} ..."`
 
