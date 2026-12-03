@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT first=7
+// EXPECT_STDOUT second=9
+// EXPECT_STDOUT no positive value
+
+module standalone.spec_matching_example
+
+type Payload enum First(int, str) | Second(str, int) | Empty
+
+fn describe(value Payload) -> str => match value {
+    First(n, label) if n > 0 => "${label}=${n}"
+    Second(label, n) if n > 0 => "${label}=${n}"
+    _ => "no positive value"
+}
+
+fn main() Io -> () {
+    println(describe(Payload.First(7, "first")))
+    println(describe(Payload.Second("second", 9)))
+    println(describe(Payload.Second("zero", 0)))
+}

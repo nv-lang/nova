@@ -806,143 +806,75 @@ fn main() Io -> () {
 
 ## Pattern matching
 
-```nova
-fn classify(x) => match x {
-    0          => "zero"
-    n if n >= 1 && n <= 9 => "digit"
-    n if n < 0 => "negative"
-    _          => "big"
-}
-```
+`match` tests arms from top to bottom. Write an arm as
+`pattern => result`. An optional `if condition` runs after the
+pattern matches. The first matching arm whose condition holds
+provides the result. Arm result types must be compatible.
+[D19](decisions/03-syntax.md#d19)
 
-Each arm has the form `pattern => result`, optionally with a **guard**
-`pattern if condition => result`. The compiler tries arms top-down,
-takes the first one where the pattern matched AND the guard is true.
+| Form | Example |
+|---|---|
+| Literal | `0`, `"hello"`, `'a'`, `true` |
+| Binding or wildcard | `value`, `_` |
+| Sum variant | `Some(value)`, `None` |
+| Record or tuple | `Entry { key, .. }`, `(x, y)` |
+| Array | `[head, .., last]` |
+| Alternatives | `Red \| Yellow` |
 
-**Kinds of patterns:**
+Under [D486](decisions/03-syntax.md#d486), a variant pattern refers
+to the type being matched. A qualified pattern head `Type.Variant`
+names the sum explicitly.
+A literal is checked against the expected type of the matched
+value, including the distinction between integers and characters
+(D128). To compare against a named constant, use an arm condition
+such as `n if n == LIMIT`.
 
-| Form | Example | What it does |
-|---|---|---|
-| Literal | `0`, `"hello"`, `'a'`, `true` | comparison by value; the literal has the scrutinee's type, `char` and the integers do not mix (D486 §2, amendment 2026-10-01) |
-| Name (binding) | `n`, `x` | catches any value, binds it to a name |
-| Wildcard | `_` | catches any value, binds nothing |
-| Constructor | `Some(v)`, `Ok(value)`, `None` | destructures a sum-type variant |
-| Record | `User { id, name }` | destructures record fields |
-| Tuple | `(a, b)`, `(_, value)` | destructures a tuple |
-| Disjunction | `Red \| Yellow`, `Aa(n, s) \| Bb(s, n)` | matches when any alternative matches |
-| Guard | `n if n < 0` | a pattern + an extra condition |
+Alternatives separated by `|` bind the same names with the same
+types. Each name takes its value from the matching alternative.
+In Oracle 0.1.11, combining the example's `First(n, label)` and
+`Second(label, n)` arms reproduces defect 1510.
+[Defect registry](../docs/plans/221.1-bug-sweep.md).
 
-**The alternatives of `|` bind the same names, each of one type in every
-alternative, and binding goes BY NAME** ([D486](decisions/03-syntax.md#d486),
-amendment 2026-10-01): in `Aa(n, s) | Bb(s, n)` the name `n` is taken from where the
-matching alternative bound it, not from its position in the first one. Different
-name sets are `E_OR_PATTERN_BINDING_MISMATCH`; different types of one name are an
-error too.
+| Position | Restrictions |
+|---|---|
+| Binding or `for` header | The pattern must match every possible input value of the type. |
+| `match` arm | All forms in the table are available. |
+| `if` or `while` condition | A single name requires `ro` or `mut`. Literals, alternatives, and a standalone `_` are rejected. |
 
-**A variant pattern names a variant of the scrutinee's type** ([D486](decisions/03-syntax.md#d486) §2,
-amendment 2026-10-03): a variant of its sum, `Some`/`None` of `Option`, `Ok`/`Err` of `Result`,
-a named tuple's own constructor. A variant of another sum -- in any arm, with `_` or without,
-nested in a payload, and in `if Pat = expr` -- is `E_MATCH_FOREIGN_VARIANT`.
+Position restrictions apply at every depth. A condition can
+declare a single binder with `if ro name = expr`. For a binding
+inside a pattern, put the mode on the name, as in
+`Some(mut value)` or `Some(consume value)`. An annotation on a
+name checks its type. Use `..` to skip fields or elements.
+[D34](decisions/03-syntax.md#d34) · [D486](decisions/03-syntax.md#d486)
 
-**A pattern's literal has the scrutinee's type** ([D486](decisions/03-syntax.md#d486)
-§2, amendment 2026-10-01): a string literal over a `str` (compared by content), a char
-literal over a `char` (by codepoint), an integer literal over an integer type. `char`
-and the integers do not mix (D128), as in an expression -- `97` over a `char` is a
-type error:
+A `_` arm covers the remaining values. For exhaustiveness, cover
+all sum variants or both `bool` values. Open types usually need
+a catch-all. Incomplete coverage raises `E_MATCH_NON_EXHAUSTIVE`.
+A wildcard cannot discard a linear value. Bind an owned payload
+using `consume`, with implicit transfer in the tail or constructor
+positions covered by D157.
+[D461](decisions/03-syntax.md#d461). Name restrictions follow D487.
 
-```nova
-fn kind(c char) -> int => match c {
-    'a' => 1        // a char literal over a `char`: compared by codepoint
-    '\n' => 2
-    _ => 0          // `char`, like `str` and `int`, needs a catch-all
-}
-// `match c { 97 => 1  _ => 0 }` is refused: an integer literal over a `char`
-```
-
-**A bare name in a pattern ALWAYS binds, even when a constant has that name.**
-`match w { MUT_W => 1, _ => 0 }` does not compare `w` against `MUT_W`, so the
-form is refused (`E_MATCH_CONST_PATTERN`): a comparison is written as a guard --
-`w if w == MUT_W => 1`. The list of pattern forms is CLOSED
-([D19](decisions/03-syntax.md#d19), amendment 2026-09-18): a form absent from the
-table above is not accepted.
-
-**One pattern grammar for all five sites** ([D486](decisions/03-syntax.md#d486),
-2026-09-28): a match arm, a `ro`/`mut`/`consume` binding, an `if` condition, a
-`while` condition and a `for` header share one production; the sites differ only
-by positional predicates: a binding and `for` are irrefutable (no literals,
-variants, arrays, disjunctions), a condition has no literals, `_` or
-disjunctions, and a bare name there needs `ro`/`mut` (D34). The predicate judges
-the whole pattern at any depth: `ro (a, Some(b)) = p` and `if Some(3) = o` are
-refused like their top-level forms; the one exception is `_` inside a condition
-pattern, which is legal (`if Some(_) = o`) — only a pattern that is `_` as a whole
-is meaningless. A word before a bare name in a condition is the binder's mode
-(`if ro n = f() && n > 0`); before a constructor it is refused (`if mut Some(x)` →
-`if Some(mut x)`). **`..` is the only
-marker of a deliberate skip and is required for a partial destructuring in every
-form and position** — record (`User { id, .. }`), tuple (`(a, ..)`, positional
-only; a named tuple is destructured with the brace form `{ x, .. }`), array
-(`[a, .., z]`); the implicit field skip, formerly legal in `match`, is retracted
-(`E_RECORD_PATTERN_NEEDS_REST` in every position). `consume` on a binder inside a
-pattern is allowed in conditions too (`if Some(consume x) = opt { … }`); only the
-mode before the whole pattern is refused (`E_CONSUME_IN_CONDITION`; `ro`/`mut` before a
-constructor or destructuring pattern — `E_OUTER_RO_IN_CONDITION` / `E_OUTER_MUT_IN_CONDITION`,
-they stand only before a bare name: `if ro n = f()`). Any name in a
-pattern may carry a type (`ro (a int, b) = pair`, `for (k str, v) in pairs`): the
-type is only checked — never converted, never used as a filter (D486 amendment
-2026-09-30).
-
-**A `_`-prefixed name may not be used, and `_` may not discard a linear
-value** ([D461](decisions/03-syntax.md#d461)). The prefix is a promise that the
-value is not needed, and the compiler holds you to it -- for any type, not only
-linear ones. And `_` binds nothing, so discarding a linear (`consume`) payload
-with it would leak the resource without a single keyword: that is an error too.
-Prefixes reserved for the compiler (`_nova_`, `_at_`, `__`) are exempt -- the
-rule is about a human convention.
-
-**A program does not declare a name in the compiler's namespaces**
-([D487](decisions/03-syntax.md#d487)): no local, parameter, field, variant,
-function, method, type, effect, protocol, constant, module value, generic
-parameter or pattern binding may start with `_nv_`, `_nova_`, `_at_` or `__`
-(`E_RESERVED_NAME`). The code generator writes its own names there in the
-generated C, so a program name in the same space could collide with one of
-them. Not judged: the name of an `extern "C" fn` (a C library's symbol),
-references, and `_` / `_x` (D461 above).
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_matching_example.nv -->
 
 ```nova
-ro _y = 7
-_y * 2                       // error: `_y` is declared unused
+module standalone.spec_matching_example
 
-match open() {
-    Ok(_)  => ()             // error: a linear payload may not be discarded
-    Err(_) => ()             // fine: `()` is not linear
+type Payload enum First(int, str) | Second(str, int) | Empty
+
+fn describe(value Payload) -> str => match value {
+    First(n, label) if n > 0 => "${label}=${n}"
+    Second(label, n) if n > 0 => "${label}=${n}"
+    _ => "no positive value"
 }
 
-match open() {
-    Ok(consume r) => r.close()   // the one lawful spelling
-    Err(_)        => ()
-}
-```
-
-Where the grammar forces the transfer there is no decision to document, so the marker is not needed (D157, amendment 2026-09-24): a payload name used exactly once, as an arm's tail, a `return`, or a constructor argument — `Ok(s) => s`, `Ok(v) => Ok(v)`. Any other use, as `r.close()` above, still needs `consume`. Implementation: plan 293.
-
-**Exhaustiveness check.** The compiler checks that the match covers all
-possible cases. If not — an error naming the uncovered variant. This works
-for sum types and bool. For general types (`int`, `str`) you need either a
-`_`-wildcard or an explicit check of all considered values.
-The error code is `E_MATCH_NON_EXHAUSTIVE`, one for sums, `bool` and open types (`int`, `str`, `char`, `f64`, tuples holding them); an empty `match` over an inhabited type is the same error (registry 221.1 #1415).
-
-```nova
-type Color enum Red | Green | Blue
-
-fn name(c Color) -> str => match c {
-    Red   => "red"
-    Green => "green"
-    // ОШИБКА: missing variant `Blue`
+fn main() Io -> () {
+    println(describe(Payload.First(7, "first")))
+    println(describe(Payload.Second("second", 9)))
+    println(describe(Payload.Second("zero", 0)))
 }
 ```
-
-`match` is an **expression**, returns a value. All arms must have
-a compatible type (or a common supertype, or wrapped in a sum type).
 
 ### Record literals and patterns
 
