@@ -22,7 +22,7 @@ details in the "`from`/`try_from` naming" section below.
 
 ---
 
-## The three mechanisms
+## Conversion mechanisms
 
 | Mechanism | When | Example |
 |---|---|---|
@@ -512,119 +512,21 @@ before the amendment; detail — [D429 amendment](decisions/02-types.md#d429).
 
 ---
 
-## `from`/`try_from` naming — a convention, not a protocol (⛔ retraction 2026-07-06)
+## Names for conversions and constructors
 
-**Until 2026-07-06** `From[T]`/`Into[U]`/`TryFrom[T,E]`/`TryInto[U,E]` were
-generic protocols with auto-derivation of the reverse form ("4-way auto-derive"):
-you wrote `T.from(v)` — the compiler synthesized `v.into()` itself. **By the
-owner's decision all four protocols are abolished entirely:**
+For a conversion of an existing value, define a method on the source
+type. Use `to_<target>()` for a conversion that leaves ownership with
+the caller. If conversion can fail, return `Result`. Use a specific
+`into_<target>()` method with a `consume` receiver for a conversion
+that takes ownership. [D325](decisions/04-effects.md#d325) ·
+[D410](decisions/03-syntax.md#d410)
 
-1. In Rust, conversion bounds are a crutch for the lack of overloading; in
-   Nova overloading exists ([D84](decisions/10-overloading.md#d84)), and
-   `From`/`Into` as a generic bound was never used in live std, NOT ONCE.
-2. `?` does not do auto-`From` error conversion ([D325](decisions/04-effects.md#d325):
-   one `XError` per domain, conversion is an explicit `.map_err(...)`).
-3. All real `.into()` calls in the tree played the role of "value to string" —
-   that is the `to_str()` axis, not ownership transfer.
-4. The compiler magic of synthesis goes away (§3 compiler-conventions):
-   the blanket identity `From`, auto-derive `From→Into`, 4-step resolution.
-
-**What remains** (three independent naming conventions, each an ordinary
-Nova function with no protocol behind it):
-
-- **(a) `.from(x)` / `.try_from(x)`** — concrete static methods,
-  constructor-conversion by naming convention (not generic-bound-able).
-  **For a CONCEPT source only** (`from_polar`, `embed`): if the source is a
-  carrier value, this door is forbidden and the canon is `x.to_*()` on the
-  source (nv-coding-style §1а, 2026-07-09; lint `W_STATIC_CONVERSION`).
-  `try_` — **only** when there is an infallible sibling with the same name
-  without the prefix (R3, [D325](decisions/04-effects.md#d325)); a lone
-  fallible operation without a sibling — a bare name without `try_`
-  (example — `s.to_int()`, not `s.try_int()`).
-- **(b) `consume @into_TARGET()`** — a concrete name for a consuming
-  ownership transfer (`into_str`, `into_raw`, `into_bytes`,
-  `into_str_unchecked`). Not the general `.into()` operation — a generic
-  version no longer exists; each name is declared on its own type explicitly.
-- **(c) `.to_str()` / the `to_*` family** — representation and transformation
-  (see [D410](decisions/03-syntax.md#d410)).
-
-**The compiler synthesizes NOTHING between these three** — neither the reverse
-form nor a chain. If a type wants both directions — the programmer writes both
-explicitly, under different names.
-
-```nova
-type Celsius f64
-type Fahrenheit f64
-
-// Источник у обеих сторон — ЗНАЧЕНИЕ, поэтому статик `Fahrenheit.from(c)` тут
-// запрещён (§1а): конверсия живёт методом на источнике.
-fn Celsius @to_fahrenheit() -> Fahrenheit =>
-    Fahrenheit((@ as f64) * 9.0 / 5.0 + 32.0)
-
-// Компилятор НЕ синтезирует обратную форму — ни `.into()`, ни парную. Нужна
-// обратная — пишем её явно и тем же правилом, на своём источнике:
-fn Fahrenheit @to_celsius() -> Celsius =>
-    Celsius(((@ as f64) - 32.0) * 5.0 / 9.0)
-```
-
-The fallible case is the same door with a check: **a conversion with validation from a
-ro-source** is `x.to_*()` returning a `Result` (nv-coding-style §1а, SECOND row). The
-source here is a single carrier value, so a static is forbidden for the same reason as
-above. The name carries no `try_` because there is no infallible sibling (R3,
-[D325](decisions/04-effects.md#d325)); the exact twin in std is
-`int @to_char() -> Result[char, CharError]`:
-
-```nova
-type Port u16
-
-fn u16 @to_port() -> Result[Port, str] =>
-    if @ == 0 { Err("port 0 reserved") } else { Ok(Port(@)) }
-
-ro p = (8080 as u16).to_port()?
-```
-
-`Type.new(...)` — the fourth row of §1а — is about something else: a constructor with NO
-carrier source, i.e. composite (`Date.new(y, m, d)`) or wrapping a value in a machine
-(`Parser.new(input)`). One value becoming another type does not belong there.
-
----
-
-## Precedents by language
-
-| Language | Where close to Nova |
-|---|---|
-| Rust | `as` semantics, `from`/`try_from` naming, char::from_u32 |
-| Swift | strict bool, no implicit coerce, Int(throwing:) |
-| Kotlin | strict if-cond:bool, .toInt()/.toIntOrNull() |
-| Go | `_ = strconv.ParseInt(s)` ≈ try_from |
-| Python | `str(x)`/`int(s)` ≈ from/try_from but not type-safe |
-| C/C++ | `(int)x` without checks — UB-class, Nova does not repeat it |
-
----
-
-## Current status (updated after the 2026-07-26 revision)
-
-Implemented and stable:
-
-- ✅ `as`-cast (numeric/newtype/sum), narrowing wraparound, float→int saturation
-- ✅ `str @to_*` parse family (`to_int`/`to_i64`/`to_u64`/`to_i8`/`to_i16`/`to_i32`/
-  `to_u8`/`to_u16`/`to_u32`/`to_f64`) — Plan 174.1, the full `SignedInts`/`UnsignedInts` set
-- ✅ `str @to_bool()`/`str @to_char()` — Plan 232.1 T1 (2026-07-26)
-- ✅ bare-`T @to_str()` blanket + specializations (`char`, `[]u8`) — Plan 174.2
-- ✅ `[]u8 @to_str()`/`@to_str_lossy()`/`@to_str_unchecked()`/`@into_str_unchecked()` — D325
-- ✅ `(cp int).to_char()`, `c.to_u8()` — D54 canon (source-method; `u8.try_from` retired 2026-09-05)
-- ✅ Checked narrowing `@to_i8()`..`@to_uint()` — D430 (2026-07-20)
-- ✅ `#coerce` (view/finalize) — D429/214.1, three std pairs + generic patterns
-
-Retracted (do not resurrect without a new sign-off):
-
-- ⛔ The `From`/`Into`/`TryFrom`/`TryInto` protocols and their auto-derive synthesis — 2026-07-06
-- ⛔ The `str.from(scalar)` static constructor — 2026-07-14 (replaced by `.to_str()`)
-- ⛔ `str.try_from([]u8)` / `str.from_bytes(...)` — replaced by the `[]u8 @to_str()` family
-- ⛔ The `.unwrap()`/`.unwrap_or()`/`.unwrap_or_else()` methods on `Option`/`Result` — 2026-07-07
-- ⛔ The old sum syntax without the `enum` marker — D406 (2026-07-01)
-
----
+Use names such as `from_polar` for construction from a representation
+described by several values. Use `Type.new(...)` as the ordinary
+constructor. Use the prefix `try_` only when there is a corresponding
+operation without the prefix that cannot fail. These names do not
+introduce conversion protocols. Implement each conversion direction
+explicitly. [D73](decisions/08-runtime.md#d73) · [D77](decisions/08-runtime.md#d77)
 
 ## References
 
