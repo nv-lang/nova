@@ -1703,24 +1703,50 @@ show(my_acc)
 // показывает 150, my_acc не изменён
 ```
 
-### Field kinds: `ro` for never-mut, `mut` for cache
+### Access through a raw pointer
+
+D483 specifies `p*.field` and `p*.method()` for members of the
+pointed-to value. Write one star per pointer level, without spaces
+before the dot. Use `p.read()` for an operation on the pointer itself.
+Writing through the pointer or calling a mutating method of the
+pointed-to value requires a writable pointer. Oracle 0.1.11 and the
+checked Carina build reject the explicit postfix notation.
+[D483](decisions/02-types.md) · [D216](decisions/02-types.md#d216-typed-pointer-family--unsafe-model--null-safety-через-npo).
+
+D216 defines typed pointers as non-null. Represent a nullable C pointer
+as `Option[*T]`. Use `unsafe` for pointer arithmetic and operations on
+`*uninit T`. Plain `p.read()` and `p.write(v)` on initialized typed
+pointers follow the pointer's access mode.
+
+### Reference types
+
+Use `ref T` for read access to a location and `ref mut T` for write
+access. A reference is fixed to its location. You can return a
+reference to a location that outlives the call. A generic function
+can return such a reference. If you bind the returned expression to an
+ordinary local name, the binding reads the value. The language
+disallows reference types on named locals, fields, and type arguments.
+[D480](decisions/02-types.md#d480-тип-ссылка-запись-ref-t--ref-mut-t-возврат-ссылки-из-обобщённой-функции-решение-владельца-2026-09-20) ·
+[D326](decisions/02-types.md#ревизия-d326-plan-184-ref-t--ограниченный-тип).
+
+Oracle 0.1.11 runs this example and prints `7`. The checked Carina
+build rejects the return type.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_reference_return_example.nv -->
 
 ```nova
-p.read()        // операция НАД указателем (примитив)
-p*.field        // поле ЦЕЛИ
-p*.method()     // метод ЦЕЛИ
+module standalone.spec_reference_return_example
+
+fn read_ref[T](mut value T) -> ref T => value
+
+fn main() Io -> () {
+    mut n = 7
+    ro value = read_ref(n)
+    println(value)
+}
 ```
 
-```nova
-p*.field        // p : *T
-p**.field       // p : **T
-```
-
-```nova
-fn edit[T](mut x T) -> ref mut T => x  // сквозь неё пишут: mut-параметр — место вызывающего
-fn ptr_read[T](p *T) -> ref T          // сквозь неё читают: место адресует указатель
-
-```
+[Executable example](../spec_tests/conformance/standalone/spec_reference_return_example.nv).
 
 **Linearity through a pointer** ([D216 amendment 2026-09-25](decisions/02-types.md#d216-typed-pointer-family--unsafe-model--null-safety-через-npo)):
 `p.write(v)` / `p.write_at(i, v)` and `p.read()` / `p.read_at(i)` copy, for an ordinary `T` only;
@@ -1730,6 +1756,8 @@ taking the value out, `p.view(f)` / `p.view_at(i, f)` lends the element to a clo
 parameter. The rules are the same in safe and unsafe code.
 
 **What `mut` on a parameter means** (D326 Р3, amendment 2026-09-24): the right to change the value RECEIVED, not a link to the caller's variable. For a value type the value is the caller's storage — assigning it is visible outside. For a heap type the value is the object: changing the object is visible, while assigning the parameter only rebinds the local name, and the compiler warns `W_MUT_HEAP_PARAM_REBIND`. Heap-ness is a property of the REPRESENTATION (amendment 2026-10-03): a record without `value`, a newtype over a heap type and a function value `fn(..) -> ..` are heap types — a temporary of one is a legal `mut` argument; primitives, `value` records, sums and tuples are value types.
+
+### Field kinds: `ro` for never-mut, `mut` for cache
 
 ```nova
 type Account {

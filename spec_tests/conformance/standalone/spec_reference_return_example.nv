@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 7
+
+module standalone.spec_reference_return_example
+
+fn read_ref[T](mut value T) -> ref T => value
+
+fn main() Io -> () {
+    mut n = 7
+    ro value = read_ref(n)
+    println(value)
+}
