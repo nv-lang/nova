@@ -1677,6 +1677,7 @@ fn check_module_impl(
 
     let bound_ctx = BoundCtx::build(module, &sig);
     bound_ctx.check_module(module, &mut errors);
+    let method_arity_errors = bound_ctx.method_arity_errors.into_inner();
 
     // Plan 16 (D63 forbid + D64 realtime): capability enforcement.
     //
@@ -1864,6 +1865,7 @@ fn check_module_impl(
     // Plan 104.10 Ф.2: opt-in per-expression type recording (IDE). Default path leaves this
     // false → the f1_expr walk never records → zero overhead for nova check/build/test.
     type_check_ctx.record_expr_types = record_expr_types;
+    type_check_ctx.method_arity_errors = method_arity_errors;
     type_check_ctx.check_module(module, &mut errors);
     perf.mark("TypeCheckCtx::check_module (main inference pass)");
 
@@ -4511,6 +4513,8 @@ struct TypeCheckCtx<'a> {
     /// check walk is `&self` (mirrors the other `RefCell` side-tables here). ADDITIVE —
     /// not yet consumed by codegen (U.4.3), so byte-identical.
     resolved_callees: std::cell::RefCell<HashMap<crate::ast::ExprId, Span>>,
+    /// Fallback argument-count diagnostics emitted by the bounds pass, indexed by call.
+    method_arity_errors: HashMap<crate::ast::ExprId, usize>,
     /// Plan 196.5 Stage-A: write-buffer for the per-call SUBST-VALUE channel (call-site
     /// `ExprId` → ordered `(generic-param name → concrete ResolvedType)`), mirrors
     /// `resolved_callees`'s plumbing exactly. `f1_check_call` (free-fn/static generic) and
@@ -5518,6 +5522,7 @@ impl<'a> TypeCheckCtx<'a> {
             sig_table: crate::imports::ModuleSigTable::new(),
             // Plan 172.1 U.3.4: empty callee channel; filled during the check walk.
             resolved_callees: std::cell::RefCell::new(HashMap::new()),
+            method_arity_errors: HashMap::new(),
             // Plan 196.5 Stage-A: empty subst-value channel; filled during the check walk.
             node_substs: std::cell::RefCell::new(HashMap::new()),
             // Plan 172.1 U.4.4(b): empty checker-side resolved-type channel.
@@ -18857,34 +18862,14 @@ impl<'a> TypeCheckCtx<'a> {
                 span,
             ));
         } else if !any_arity && !overloads.is_empty() {
-            // Registry #921. `overload_applicability` answers `None` when
-            // `bind_call_args` cannot bind the call to that candidate at all — the
-            // arity failure — and this function's own doc used to call that case
-            // someone else's: "a wrong-arity situation reported elsewhere
-            // (BoundCtx), NOT a no-matching-overload by type". Measured 2026-09-04:
-            // BoundCtx does not report it either. Its `resolve_instance_method`
-            // filters candidates BY ARITY before diagnosing (Attempt 2), so when no
-            // overload matches the count it returns `None`, `check_call_argbind`
-            // returns early, and `bind_call_args` — the very thing that would have
-            // produced the message — is never reached. The deferral pointed at a
-            // door that does not open, so `b.take(1, 2)` and `b.get()` both passed
-            // the checker and reached clang.
-            //
-            // Reported HERE, and not by lifting BoundCtx's filter, because this is
-            // the place that knows the whole overload set: D84's Filter 1 is about
-            // the set being emptied, and only the owner of the set can say that it
-            // was. Lifting the filter would instead make resolution pick a candidate
-            // whose arity does not match, which is a different and worse change.
-            //
-            // Same code as the type case above on purpose. "No overload matches" is
-            // one rule; giving the count its own code would put two names on one
-            // question — the shape row #894 was filed about, and the shape the fix
-            // for it removed.
+            // Registry #921: D84 reports a single verdict for the whole overload set.
+            // If D102 already reported a positional argument-count error for this
+            // call, replace its fallback with this overload verdict.
             let declared: Vec<usize> = overloads.iter().map(|f| f.params.len()).collect();
             let any_variadic = overloads
                 .iter()
                 .any(|f| f.params.iter().any(|p| p.is_variadic));
-            errors.push(Diagnostic::new(
+            let diagnostic = Diagnostic::new(
                 format!(
                     "[E_NO_MATCHING_OVERLOAD] no overload of method `{}` on type `{}` \
                      {}",
@@ -18893,7 +18878,12 @@ impl<'a> TypeCheckCtx<'a> {
                     Self::arity_mismatch_tail(&declared, any_variadic, args.len()),
                 ),
                 span,
-            ));
+            );
+            if let Some(&index) = self.method_arity_errors.get(&call_id) {
+                errors[index] = diagnostic;
+            } else {
+                errors.push(diagnostic);
+            }
         }
         // Plan 172.2 [M-instance-method-arg-scalar-narrowing]: IMPLICIT NARROWING on a
         // method argument — the dispatch hole (single-overload scalar narrowing like
@@ -33304,6 +33294,7 @@ fn walk_default_body_expr(e: &Expr, tname: &str, ok: &mut bool, probe: &dyn Defa
 /// `method_table`: для каждого concrete-типа — методы (по имени), для
 /// проверки "type T satisfies protocol P".
 struct BoundCtx<'a> {
+    method_arity_errors: std::cell::RefCell<HashMap<crate::ast::ExprId, usize>>,
     /// Plan 15 D53 strict: только protocol-kind типов. Effect-kind
     /// сюда не попадает — effects не разрешены как D72 bounds.
     ///
@@ -33742,7 +33733,7 @@ impl<'a> BoundCtx<'a> {
             }
         }
 
-        BoundCtx { protocol_specs, effect_decls, sig, sum_variant_names, type_defining_modules, type_method_map, type_sets, impl_protocol_types, value_type_names, type_decls, coerce_output, fn_type_names, current_fn_gs: std::cell::RefCell::new(HashMap::new()), current_recv_ty: std::cell::RefCell::new(None) }
+        BoundCtx { method_arity_errors: Default::default(), protocol_specs, effect_decls, sig, sum_variant_names, type_defining_modules, type_method_map, type_sets, impl_protocol_types, value_type_names, type_decls, coerce_output, fn_type_names, current_fn_gs: std::cell::RefCell::new(HashMap::new()), current_recv_ty: std::cell::RefCell::new(None) }
     }
 
     /// Plan 162 Ф.3: returns true iff method_name on type type_name is inherent
@@ -35631,6 +35622,18 @@ impl<'a> BoundCtx<'a> {
         // диагностик.
         match crate::argbind::bind_call_args(effective_params, args) {
             Err(err) => {
+                if e.id.is_set()
+                    && matches!(base.kind, ExprKind::Member { .. })
+                    && !trailing_present
+                    && args.iter().all(|arg| matches!(arg, CallArg::Item(_)))
+                    && matches!(
+                        err,
+                        crate::argbind::BindError::MissingRequired { .. }
+                            | crate::argbind::BindError::TooManyPositional { .. }
+                    )
+                {
+                    self.method_arity_errors.borrow_mut().insert(e.id, errors.len());
+                }
                 let span = {
                     let s = err.span();
                     if s == crate::diag::Span::dummy() { e.span } else { s }
