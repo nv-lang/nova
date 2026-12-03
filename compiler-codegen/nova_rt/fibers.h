@@ -353,6 +353,8 @@ typedef struct NovaFiberQueue {
     const char*     first_error;
     NovaThrowKind   first_error_kind;     /* USER (default) или CANCEL */
     void*           first_error_reason;   /* box'нутый T для CANCEL, NULL для USER */
+    void*           first_error_payload;
+    NovaTypeId      first_error_tid;
     /* №445 / D462 (2026-08-15): СНИМОК ДИАГНОСТИКИ ПЕРВОЙ ОШИБКИ.
      * throw-site и `?`-propagation-trace живут в per-fiber бакете
      * (Plan 201, NovaFiberErrorState), а переброс наружу происходит
@@ -989,6 +991,8 @@ static inline void nova_scope_init(NovaFiberQueue* q) {
     q->fiber_error = NULL;
     q->fiber_did_throw = NULL;
     q->first_error = NULL;
+    q->first_error_payload = NULL;
+    q->first_error_tid = NOVA_TID_NONE;
     q->first_error_suppressed = NULL;  /* 173.4 Ф.2(а) */
     nova_abool_init(&q->cancel_requested, false);  /* Plan 83.4.3/B5 */
     q->interrupt_pending = false;
@@ -2731,10 +2735,11 @@ static inline int nova_throw_kind_precedence(NovaThrowKind kind) {
  * Это даёт: (1) реальная ошибка surface'ится наружу даже если отмена случилась
  * раньше (Go errgroup первый-wins ТЕРЯЕТ её — у нас нет); (2) **panic ребёнка
  * ВСЕГДА становится primary** (D13 — не глотается уже-записанным USER'ом). */
-static inline void nova_fiber_report_error_diag(const char* msg,
-                                                NovaThrowKind kind,
-                                                void* reason_ptr,
-                                                NovaErrorChain* suppressed) {
+static inline void nova_fiber_report_error_payload_diag(const char* msg,
+                                                       NovaThrowKind kind,
+                                                       void* reason_ptr,
+                                                       void* payload, NovaTypeId tid,
+                                                       NovaErrorChain* suppressed) {
     if (!_nova_active_scope || _nova_active_slot < 0) return;
     _nova_active_scope->fiber_error[_nova_active_slot] = msg;
     NovaFiberQueue* q = _nova_active_scope;
@@ -2742,6 +2747,8 @@ static inline void nova_fiber_report_error_diag(const char* msg,
         q->first_error = msg;
         q->first_error_kind = kind;
         q->first_error_reason = reason_ptr;
+        q->first_error_payload = payload;
+        q->first_error_tid = tid;
         q->first_error_site  = _nova_throw_site;   /* №445/D462 */
         q->first_error_trace = _nova_throw_trace;  /* №445/D462 */
         q->first_error_suppressed = suppressed;   /* 173.4 Ф.2(а) */
@@ -2753,6 +2760,8 @@ static inline void nova_fiber_report_error_diag(const char* msg,
         q->first_error = msg;
         q->first_error_kind = kind;
         q->first_error_reason = reason_ptr;
+        q->first_error_payload = payload;
+        q->first_error_tid = tid;
         q->first_error_site  = _nova_throw_site;   /* №445/D462 */
         q->first_error_trace = _nova_throw_trace;  /* №445/D462 */
         q->first_error_suppressed = suppressed;   /* 173.4 Ф.2(а) */
@@ -2760,6 +2769,13 @@ static inline void nova_fiber_report_error_diag(const char* msg,
     /* USER errors також сигналят cancel_requested (peer fibers пробудятся
      * и выйдут через CANCEL); CANCEL errors не сбрасывают чужие USER'ы. */
     nova_abool_store(&q->cancel_requested, true);
+}
+
+static inline void nova_fiber_report_error_diag(const char* msg,
+                                                NovaThrowKind kind,
+                                                void* reason_ptr,
+                                                NovaErrorChain* suppressed) {
+    nova_fiber_report_error_payload_diag(msg, kind, reason_ptr, NULL, NOVA_TID_NONE, suppressed);
 }
 
 /* Backward-compatible wrapper для existing codegen — старый report_error
@@ -4530,8 +4546,8 @@ static inline void nova_supervised_run_impl(NovaFiberQueue* q,
             NovaThrowKind _rk = q->first_error ? q->first_error_kind
                                                : q->first_error_atomic_kind;
             if (_rk == NOVA_THROW_PANIC) {
-                void* payload = q->first_error ? NULL : q->first_error_atomic_payload;
-                NovaTypeId tid = q->first_error ? NOVA_TID_NONE : q->first_error_atomic_tid;
+                void* payload = q->first_error ? q->first_error_payload : q->first_error_atomic_payload;
+                NovaTypeId tid = q->first_error ? q->first_error_tid : q->first_error_atomic_tid;
                 nova_rethrow_scope_diag(err, NOVA_THROW_PANIC, payload, tid, _nv_suppressed,
                                    &q->first_error_site, &q->first_error_trace);
                 /* unreachable */
