@@ -185,26 +185,30 @@ ro alice = User { id: 1, name: "alice" }       // record-литерал
 ro cfg = { "host": "localhost", "port": 8080 } // dict-литерал
 ```
 
-## Повторное связывание имени — `ro x = …` ещё раз
+## Повторное связывание имени
 
-Объявить то же имя в том же блоке полной формой `ro`/`mut`/`consume x = …` можно:
-каждое такое объявление — новая переменная, со своим типом и режимом; старая ниже по
-тексту недоступна. Правая часть видит ещё старую (`ro x = x + 1` читает прежний `x`).
-Голое `x = v` — по-прежнему присваивание `mut`-переменной, а не новое имя.
+Объявление `ro`, `mut` или `consume` с уже занятым именем
+создаёт новую привязку. Правая часть читает прежнюю привязку.
+Новый тип и режим могут отличаться. Присваивание `x = value`
+обновляет существующую изменяемую привязку.
+
+Если прежняя привязка всё ещё владеет ресурсом `consume`, её
+перекрытие в той же области вызывает `E_REBIND_LIVE_CONSUME`.
+Правая часть может потребить прежнее значение перед появлением
+новой привязки. [D347](decisions/03-syntax.md#d347)
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_rebinding_example.nv -->
 
 ```nova
-ro input = read_line()
-ro input = parse_request(input)?     // str → Request, прежний input ниже недоступен
-mut work = work                      // «разморозка» ro → mut
+module standalone.spec_rebinding_example
 
-consume conn = PlainConn.connect(addr)?
-consume conn = conn.upgrade()        // ✓ upgrade — consume-метод: старый conn уже потреблён
+fn main() Io -> () {
+    ro value = 7
+    ro value = value + 1
+    ro value = "count=${value}"
+    println(value)
+}
 ```
-
-Одно ограничение: нельзя перекрыть consume-переменную, пока её обязательство живо, —
-значение потерялось бы молча (`E_REBIND_LIVE_CONSUME`). Потребите старое значение до
-нового связывания (как `upgrade` выше — самой правой частью) или дайте новому другое
-имя. Подробно — [D347](decisions/03-syntax.md#d347).
 
 ## Замыкания
 
@@ -297,13 +301,26 @@ fn main() Io -> () {
 Стандартные операторы автоматически вызывают методы с фиксированными
 именами:
 
-```nova
-fn Duration @plus(other Duration) => Duration { nanos: @nanos + other.nanos }
-fn Duration @times(n i64) => Duration { nanos: @nanos * n }
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_operator_example.nv -->
 
-ro total = 1.hour() + 30.minutes()       // вызывает @plus
-ro triple = 5.seconds() * 3              // вызывает @times
-if elapsed > 1.second() { ... }           // вызывает @compare
+```nova
+module standalone.spec_operator_example
+
+type Distance { units int }
+
+fn Distance @plus(other Distance) -> Distance =>
+    { units: @units + other.units }
+
+fn Distance @compare(other Distance) -> int =>
+    @units - other.units
+
+fn main() Io -> () {
+    ro left = Distance { units: 7 }
+    ro right = Distance { units: 5 }
+    ro total = left + right
+    println(total.units)
+    println(left > right)
+}
 ```
 
 | Оператор | Метод | | Оператор | Метод |
@@ -320,9 +337,20 @@ if elapsed > 1.second() { ... }           // вызывает @compare
 | `a[i]` | `@index(i)` | | `a[i]=v` | `mut @index(i, v)` |
 | `a[x..y]` | `@index(r Range)` + `@end_index()` | | | |
 
-`==`/`!=` — через `@equal` (протокол `Equal`, `!=` выводится отрицанием; на пользовательской сумме и value-записи без `Equal` — ни `#impl(Equal)`, ни своего `@equal` — это ошибка `E_EQ_WITHOUT_EQUAL`, а кучевая запись без `Equal` сравнивается по identity, [D363](decisions/03-syntax.md#d363-operator-dispatch-via-protocols--замена-magic-methods-plan-918b)); `<`/`<=`/`>`/`>=` — через единый `@compare(o) -> int` (протокол `Compare`, memcmp-стиль: `< 0` / `0` / `> 0`). **Нет `@equal`, но есть `@compare` — равенство берётся оттуда:** у протокола `Equal` тело по умолчанию `@equal(o) => @compare(o) == 0` (`std/prelude/protocols.nv`), и тип, объявивший один лишь `@compare`, сравнивается на `==` именно им, а не пополево (измерено 2026-09-16 тремя пробами; разбор — [D183](decisions/02-types.md#d183-canonical-comparison-protocols--default-method-bodies-plan-918a), раздел «Известные ограничения»). Протоколы при этом ОРТОГОНАЛЬНЫ: `Compare` НЕ встраивает `Equal`, тело по умолчанию висит на самом `Equal`. Индексация `a[i]` / `a[i] = v` — `@index` / `mut @index` (протоколы `Index[K, V]` / `MutIndex[K, V]`, D240); slice-индексация `a[x..y]` — та же `@index`, перегруженная по типу параметра: `x..y` (half-open, не включает `y`) лоуэрится компилятором в `Range { start: x, end: y }`, и вызывается `a.index(r Range)` — на `[]T`/`str` возвращает view без копирования (`std/collections/vec/slice.nv`, `std/runtime/string/slice.nv`). `&&`/`||` **не перегружаются** (short-circuit
-семантика). **Побитовое семейство — `bit`-префикс, и `~` отдельно от `!`** (D46-амендмент 2026-07-27, план [234](../docs/plans/234-bitwise-operator-family.md)): `&`/`|`/`^` → `@bitand`/`@bitor`/`@bitxor` (прежние `@and`/`@or`/`@xor` ретрактированы — читались как ЛОГИЧЕСКИЕ, хотя логические `&&`/`||` вообще не перегружаются); `~a` → `@bitnot()` — побитовое дополнение, перегружаемое пользовательскими типами (`~x == -(x+1)` на знаковых), тогда как `!a` остаётся ЛОГИЧЕСКИМ и (D46-AMEND 2026-08-02) НЕ перегружается вовсе — только `bool`, `@not()` ретрактирован. Compound-присваивания: `+=`/`-=`/`*=`/`/=`, (D46-амендмент (C), план 234 Ф.2а) `&=`/`|=`/`^=`/`<<=`/`>>=` и (D46-амендмент (E), 2026-08-16) `%=` — все одиннадцать операторов уровня 1 таблицы приоритетов; десугар в `a = a <op> b`, отдельных операторных методов нет. `%` определён и на плавающих (D46-амендмент (F), 2026-08-17): знак остатка — от делимого, как в C и Rust; лоуэринг `fmod`/`fmodf`. Custom-операторы (`:+`, `<>`) не разрешены. Подробно —
-[D46](decisions/03-syntax.md#d46).
+Для `==` и `!=` применяется `Equal`. Если `Equal` использует
+реализацию по умолчанию, равенство определяется условием
+`@compare(other) == 0`. Упорядочивающие сравнения читают знак
+результата `@compare`. Для кучевой записи без `Equal` равенство
+проверяет идентичность. Для суммы или `value`-записи без `Equal`
+требуется подходящий метод равенства.
+[D183](decisions/02-types.md#d183-canonical-comparison-protocols--default-method-bodies-plan-918a) ·
+[D363](decisions/03-syntax.md#d363-operator-dispatch-via-protocols--замена-magic-methods-plan-918b)
+
+`a[i]` использует `Index`, присваивание `a[i] = v` использует
+`MutIndex` (D240). Составное присваивание использует метод
+соответствующего оператора. Логические `!`, `&&`, `||`
+принимают `bool`. Перегрузка этих трёх операторов отсутствует.
+[D46](decisions/03-syntax.md#d46)
 
 ### Индексация срезом
 

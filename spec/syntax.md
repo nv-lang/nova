@@ -192,27 +192,30 @@ ro alice = User { id: 1, name: "alice" }       // record-литерал
 ro cfg = { "host": "localhost", "port": 8080 } // dict-литерал
 ```
 
-## Re-binding a name — `ro x = …` once more
+## Rebinding a name
 
-Declaring the same name again in the same block with the full form
-`ro`/`mut`/`consume x = …` is allowed: each declaration is a new variable with its
-own type and mode; the old one is unreachable further down. The right-hand side
-still sees the old one (`ro x = x + 1` reads the previous `x`). A bare `x = v`
-remains an assignment to a `mut` variable, not a new name.
+A `ro`, `mut`, or `consume` declaration with an existing name creates
+a new binding. Its initializer reads the previous binding. The new
+type and mode may differ. The assignment `x = value` updates an
+existing mutable binding.
+
+If the previous binding still owns a `consume` resource, rebinding
+its name in the same scope raises `E_REBIND_LIVE_CONSUME`.
+The initializer can consume the previous value before introducing
+the new binding. [D347](decisions/03-syntax.md#d347)
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_rebinding_example.nv -->
 
 ```nova
-ro input = read_line()
-ro input = parse_request(input)?     // str → Request, прежний input ниже недоступен
-mut work = work                      // «разморозка» ro → mut
+module standalone.spec_rebinding_example
 
-consume conn = PlainConn.connect(addr)?
-consume conn = conn.upgrade()        // ✓ upgrade — consume-метод: старый conn уже потреблён
+fn main() Io -> () {
+    ro value = 7
+    ro value = value + 1
+    ro value = "count=${value}"
+    println(value)
+}
 ```
-
-One restriction: a consume variable cannot be shadowed while its obligation is
-live — the value would be lost silently (`E_REBIND_LIVE_CONSUME`). Consume the old
-value before re-binding (like `upgrade` above — by the right-hand side itself) or
-give the new one a different name. Details — [D347](decisions/03-syntax.md#d347).
 
 ## Closures
 
@@ -304,13 +307,26 @@ fn main() Io -> () {
 
 Standard operators automatically call methods with fixed names:
 
-```nova
-fn Duration @plus(other Duration) => Duration { nanos: @nanos + other.nanos }
-fn Duration @times(n i64) => Duration { nanos: @nanos * n }
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_operator_example.nv -->
 
-ro total = 1.hour() + 30.minutes()       // вызывает @plus
-ro triple = 5.seconds() * 3              // вызывает @times
-if elapsed > 1.second() { ... }           // вызывает @compare
+```nova
+module standalone.spec_operator_example
+
+type Distance { units int }
+
+fn Distance @plus(other Distance) -> Distance =>
+    { units: @units + other.units }
+
+fn Distance @compare(other Distance) -> int =>
+    @units - other.units
+
+fn main() Io -> () {
+    ro left = Distance { units: 7 }
+    ro right = Distance { units: 5 }
+    ro total = left + right
+    println(total.units)
+    println(left > right)
+}
 ```
 
 | Operator | Method | | Operator | Method |
@@ -327,9 +343,17 @@ if elapsed > 1.second() { ... }           // вызывает @compare
 | `a[i]` | `@index(i)` | | `a[i]=v` | `mut @index(i, v)` |
 | `a[x..y]` | `@index(r Range)` + `@end_index()` | | | |
 
-`==`/`!=` — via `@equal` (the `Equal` protocol, `!=` is derived by negation; on a user sum or value record without `Equal` — neither `#impl(Equal)` nor its own `@equal` — it is the error `E_EQ_WITHOUT_EQUAL`, while a heap record without `Equal` compares by identity, [D363](decisions/03-syntax.md#d363-operator-dispatch-via-protocols--замена-magic-methods-plan-918b)); `<`/`<=`/`>`/`>=` — via the single `@compare(o) -> int` (the `Compare` protocol, memcmp-style: `< 0` / `0` / `> 0`). **No `@equal` but a `@compare` — equality comes from there:** the `Equal` protocol carries the default body `@equal(o) => @compare(o) == 0` (`std/prelude/protocols.nv`), so a type that declares only `@compare` is compared by it under `==`, not field by field (measured 2026-09-16 with three probes; the analysis is in [D183](decisions/02-types.md#d183-canonical-comparison-protocols--default-method-bodies-plan-918a), the "known limitations" section there). The protocols are ORTHOGONAL: `Compare` does NOT embed `Equal`; the default body sits on `Equal` itself. Indexing `a[i]` / `a[i] = v` — `@index` / `mut @index` (the `Index[K, V]` / `MutIndex[K, V]` protocols, D240); slice indexing `a[x..y]` — the same `@index`, overloaded by parameter type: `x..y` (half-open, does not include `y`) is lowered by the compiler into `Range { start: x, end: y }`, and `a.index(r Range)` is called — on `[]T`/`str` it returns a view without copying (`std/collections/vec/slice.nv`, `std/runtime/string/slice.nv`). `&&`/`||` are **not overloadable** (short-circuit
-semantics). **The bitwise family — a `bit` prefix, and `~` separate from `!`** (D46-amendment 2026-07-27, plan [234](../docs/plans/234-bitwise-operator-family.md)): `&`/`|`/`^` → `@bitand`/`@bitor`/`@bitxor` (the former `@and`/`@or`/`@xor` are retracted — they read as LOGICAL, though the logical `&&`/`||` are not overloadable at all); `~a` → `@bitnot()` — bitwise complement, overloadable by user types (`~x == -(x+1)` on signed), whereas `!a` stays LOGICAL and (D46-AMEND 2026-08-02) is not overloadable at all — only `bool`, `@not()` is retracted. Compound assignments: `+=`/`-=`/`*=`/`/=` and (D46-amendment (C), plan 234 Ph.2a) `&=`/`|=`/`^=`/`<<=`/`>>=` — desugar into `a = a <op> b`, no separate operator methods. Custom operators (`:+`, `<>`) are not allowed. Details —
-[D46](decisions/03-syntax.md#d46).
+`==` and `!=` use `Equal`. The default `Equal` method tests
+`@compare(other) == 0`. Ordering comparisons read the sign of
+`@compare`. Equality on a heap record without `Equal` tests identity.
+A sum or `value` record requires an applicable equality method.
+[D183](decisions/02-types.md#d183-canonical-comparison-protocols--default-method-bodies-plan-918a) ·
+[D363](decisions/03-syntax.md#d363-operator-dispatch-via-protocols--замена-magic-methods-plan-918b)
+
+`a[i]` uses `Index`, and `a[i] = v` uses `MutIndex` (D240).
+Compound assignment uses the corresponding operator method.
+The logical operators `!`, `&&`, and `||` accept `bool` and
+have fixed behavior. [D46](decisions/03-syntax.md#d46)
 
 ### Slice indexing
 
