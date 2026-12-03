@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 42
+// EXPECT_STDOUT 22
+
+module standalone.spec_function_body_example
+
+fn double(x int) => x * 2
+
+fn run(body fn() -> int) -> int => body()
+
+fn apply(x int, body fn(int) -> int) -> int {
+    ro result = body(x)
+    result
+}
+
+fn show(value int) Io {
+    println(value)
+}
+
+fn main() Io -> () {
+    ro first = run() { double(21) }
+    ro second = apply(20) fn(x int) -> int {
+        ro increment = 2
+        x + increment
+    }
+    show(first)
+    show(second)
+}

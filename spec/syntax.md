@@ -281,14 +281,6 @@ live — the value would be lost silently (`E_REBIND_LIVE_CONSUME`). Consume the
 value before re-binding (like `upgrade` above — by the right-hand side itself) or
 give the new one a different name. Details — [D347](decisions/03-syntax.md#d347).
 
-## Return: `->` is mandatory, `()` is optional
-
-```nova
-fn compute(x int) -> int => x * 2    // явный тип возврата
-fn log_event(e Event) Log            // -> () можно опускать
-fn save(u User) Fail Db            // эффекты + dropped -> ()
-```
-
 ## Closures
 
 The short form `|x| expr` gets its types from context or its first call.
@@ -321,133 +313,59 @@ fn main() Io -> () {
 }
 ```
 
-## Trailing — a block/function argument after the call parentheses
+## Function bodies and results
 
-If the last parameter of a function is of functional type, the argument can
-be moved out of the call's `()` into one of two forms:
+Under [D40](decisions/03-syntax.md#d40), write one expression after
+`=>` or enclose multiple steps in `{ … }`. The expression after
+`=>` or the final expression of the block supplies the result.
 
-**trailing-block** — for callbacks **without parameters** (DSL):
-```nova
-with_timeout(2.seconds()) {
-    Db.exec(sql`UPDATE counters SET v = v + 1`)
-}
+Under [D45](decisions/03-syntax.md#d45), an expression body can
+infer its result type. For a block body, write `-> T` when the
+result type differs from `()`. State the result type of exported
+functions explicitly under the style conventions.
 
-retry(3) {
-    Net.get(url)
-}
-```
+If an expression body constructs a record, spell its type once.
+With an explicit result `-> Point`, write `=> { x, y }`.
+With an inferred result, write `=> Point { x, y }`.
 
-**trailing-fn** — for callbacks **with parameters**, syntax
-identical to closure-full without a name:
-```nova
-list.filter() fn(x) => x > 0
-list.fold(0) fn(acc, x) { acc + x }
-list.map() fn(s str) -> Result[int, ParseError] { parse(s)? }
-```
+## Function arguments after call parentheses
 
-**Rules:**
-- `{` (for trailing-block) or `fn` (for trailing-fn) on the same
-  line as `)`. A line break is forbidden.
-- `()` are mandatory (even empty).
-- The last parameter's type is functional.
-- One trailing per call.
-- `|...|` (closure-light) **in a trailing position is forbidden** —
-  pass it via args (`f(|x| body)`) or use `fn(...)`.
+If the last parameter has a function type, the argument can follow
+the call parentheses under [D43](decisions/03-syntax.md#d43-trailing-block--без-params-fnp-body-с-params).
+The form `run() { … }` passes a parameterless block.
+The form `apply(20) fn(x int) -> int { … }` passes a function
+with a parameter under D22. Keep the call parentheses. The block
+or `fn` starts on the same line as the closing parenthesis.
+Pass a short closure `|x| expr` inside the parentheses.
 
-`spawn` is a keyword construct, not a function, so it does not obey
-the D43 rule. Its syntax is described separately below.
-
-**When trailing-fn vs closure-light in args:**
-- `f(|x| body)` — more compact for one-liners.
-- `f(args) fn(x) { ... }` — better for long bodies with bindings;
-  visually marks "this is a block argument to the call".
-
-Details — [D22](decisions/03-syntax.md#d22-closure-light--и-full-fn),
-[D43](decisions/03-syntax.md#d43-trailing-block--без-params-fnp-body-с-params).
-
-## Function body: `=>` for an expression, `{}` for a block
-
-Two **mutually exclusive** ways:
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_function_body_example.nv -->
 
 ```nova
-// expression-body — ровно одно выражение
-fn double(x int) => x * 2                    // -> int выведен (D45)
-fn classify(n int) -> str => match n {       // -> str для ясности
-    0 => "zero"
-    n if n > 0 => "positive"
-    _ => "negative"
+module standalone.spec_function_body_example
+
+fn double(x int) => x * 2
+
+fn run(body fn() -> int) -> int => body()
+
+fn apply(x int, body fn(int) -> int) -> int {
+    ro result = body(x)
+    result
 }
 
-// block-body — несколько шагов; последнее выражение = значение блока
-fn next_pow2(n int) -> int {                 // -> int обязателен
-    if n <= 1 { return 1 }
-    mut p = 1
-    while p < n { p *= 2 }
-    p
+fn show(value int) Io {
+    println(value)
+}
+
+fn main() Io -> () {
+    ro first = run() { double(21) }
+    ro second = apply(20) fn(x int) -> int {
+        ro increment = 2
+        x + increment
+    }
+    show(first)
+    show(second)
 }
 ```
-
-**The `-> T` rule — two different levels, don't confuse:**
-
-1. **Grammar (a compile error if violated).** In a **block-body**
-   (`{ ... }`) `-> T` is **mandatory**, if the type is not `()` — the compiler
-   does not infer the type from the block (`return_type_c` does inference only
-   for an Expr body; for a Block body without an annotation — `()`, see "What
-   was rejected" in [D45](decisions/03-syntax.md#d45)). In an
-   **expression-body** (`=> expr`) `-> T` is **always optional** — the type
-   is inferred from the body. `-> T` mandatory everywhere — a consciously
-   rejected option (noise for trivial one-liners).
-2. **Style-guide (a linter warning, not a compile error).** For
-   **`export` functions** (public API) it is recommended to write `-> T`
-   explicitly, even in an expression-body — the linter warns if omitted. That
-   is documentation and contract stability, not a grammar
-   requirement: `export fn f(x int) => x * 2` without `-> int`
-   **compiles**, but gets a lint warning.
-   For private functions and tiny helpers (getters, predicates,
-   constructors) — omitting is fine, no warning is emitted.
-
-**Indentation is not significant.** `fn f() => stmt1; stmt2` or a multiline
-without `{}` — an error. If there is more than one step — `{}` is mandatory.
-
-**If the `=>` body is a record literal, the type is named exactly once** —
-not TIMTOWTDI (two equivalent ways), but the only correct spelling
-for each of the two states of the signature (Plan 51 Ф.2, "removes
-the only live TIMTOWTDI in the spelling of record literals"):
-
-```nova
-// -> T опущен → тип обязан быть в литерале
-fn Duration @plus(other Duration) => Duration { nanos: @nanos + other.nanos }
-
-// -> T присутствует → в литерале имени типа быть НЕ должно
-fn Duration @plus(other Duration) -> Duration => { nanos: @nanos + other.nanos }
-```
-
-Both variants write the same function, but are not interchangeable — each
-signature state (with or without `-> T`) has exactly one
-allowed literal form. Mixing is forbidden by the compiler in both
-directions:
-
-- `-> Duration => Duration { ... }` (the type in the signature AND in the
-  literal) — a compile error:
-
-  ```
-  error: redundant type prefix on record literal — the return type
-  `-> Duration` already declares it; write `=> { ... }`
-  ```
-
-- `=> Duration { ... }` without `-> Duration` in the signature, if the type
-  is needed also outside (`export`, non-obvious inference) — the linter
-  requires an explicit `-> T` (see the style-guide rule above); there is no
-  grammar-level error here, but there is no ambiguity either — the type is
-  always the single source of truth.
-
-`-> Self` resolves to the receiver's type — the same rule: `-> Self =>
-Counter { ... }` in a `Counter` method is also redundant (redundant type
-prefix). Sum-coercion (`-> Shape => Circle { ... }`, a literal of a different
-name than the return type) is not affected by this rule — there the literal's
-name must remain, because `Circle ≠ Shape`.
-
-Details — [D40](decisions/03-syntax.md#d40), [D45](decisions/03-syntax.md#d45).
 
 ## Operator overloading
 
