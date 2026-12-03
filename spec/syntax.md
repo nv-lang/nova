@@ -1711,141 +1711,81 @@ Arena allocations via `region { ... }` — a designed form
 ([D6](decisions/05-memory.md#d6)), ⚠ not implemented in the current
 compiler.
 
-## Structural "interfaces" — `protocol`
+## Protocols
 
-No `interface`/`trait`. A structural contract — a separate keyword
-**`protocol`**:
+A protocol defines a method contract. Declare it with
+`type Name protocol { … }`. A type satisfies the contract
+structurally. A parameter such as `x Measured` accepts different
+concrete types and dispatches the method at runtime. In protocol
+method declarations, `Self` denotes the receiver type (D66).
+[D53](decisions/02-types.md#d53-унификация-protocol-под-type-protocol-как-kind-токен) ·
+[D42](decisions/02-types.md#d42) · [D9](decisions/01-philosophy.md#d9) ·
+[D15](decisions/02-types.md#d15).
+
+D53 specifies the anonymous form `x protocol { @size() -> int }`.
+The checked Oracle builds that form and returns an incorrect
+value in the probe. The runnable example uses a named protocol.
+[Finding 20](../docs/plans/296-spec-findings.md#20-анонимный-протокол-теряет-вызов-метода).
+
+D497 refines the separate case of assigning a function with a
+protocol parameter to a function-typed slot. The slot's protocol
+must supply all methods required by the assigned function.
+Method signatures are compared under [D497](decisions/02-types.md#d497).
+
+## Type parameters and bounds
+
+Write type parameters in square brackets, as in `fn identity[T](x T)`
+(D16). The bound `[T Measured]` requires the concrete type to
+satisfy the protocol. The compiler substitutes the concrete
+type at each use of the generic function (D72). Declare any
+names used by a bound before the bound. D27 defines the array
+forms `[]T` and `[N]T`.
+[D16](decisions/03-syntax.md#d16) · [D72](decisions/02-types.md#d72) ·
+[D27](decisions/03-syntax.md#d27).
+
+Bounds filter overload candidates. A candidate is rejected when
+its substitution fails the bound. If several candidates remain,
+D84 and D464 govern selection. The special choice between otherwise
+identical `[T]` and `[T consume]` forms is defined by
+[D464](decisions/10-overloading.md#d464--бáунд-как-фильтр-отбора-отсев-без-ранжирования-2026-08-16).
+
+### Type sets
+
+`type Numeric set int | f64` defines a set by type identity.
+`[T Numeric]` requires membership. A newtype is a member when
+explicitly listed. A set can include another set. Expansion
+removes duplicates and rejects cycles with `E_TYPE_SET_CYCLE`.
+Signed and unsigned types can appear in the same set.
+
+To combine a set with a protocol, write `[T Numeric + Measured]`.
+A bound can combine one set with several protocols.
+[D310](decisions/02-types.md#d310-type-set-bounds-plan-1723).
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_protocol_bound_example.nv -->
 
 ```nova
-// именованный
-type Printable protocol {
-    @show() -> str
+module standalone.spec_protocol_bound_example
+
+type Measured protocol {
+    @size() -> int
 }
 
-fn log_one(x Printable) Log -> () => Log.info(x.show())
+type Box { width int }
+fn Box @size() -> int => @width
 
-// или прямо в сигнатуре, без имени — анонимный структурный тип
-fn log_one(x { show() -> str }) Log -> () => Log.info(x.show())
-```
+fn spec_measured_size[T Measured](x T) -> int => x.size()
+fn spec_dynamic_size(x Measured) -> int => x.size()
 
-Compatibility is **automatic by structure** — any type with suitable methods
-automatically satisfies the protocol, no `impl`-blocks needed. `Self` is
-valid in any type-context (protocol-block, effect-block, instance-method,
-static-method, sum-variant) per [D66](decisions/02-types.md#d66):
+type Numeric set int | f64
+fn spec_twice[T Numeric](x T) -> T => x + x
 
-```nova
-type Hash protocol {
-    @hash() -> u64
-}
-
-type Next[T] protocol {
-    mut @next() -> Option[T]
+fn main() Io -> () {
+    ro box = Box { width: 7 }
+    println(spec_measured_size(box))
+    println(spec_dynamic_size(box))
+    println(spec_twice(21))
 }
 ```
-
-`type` — for **data** (record, sum-type, alias). `protocol` — for
-**behavior** (methods as a contract). Details — [D42](decisions/02-types.md#d42),
-[D9](decisions/01-philosophy.md#d9) / [D15](decisions/02-types.md#d15).
-
-## Generics
-
-```nova
-fn map[T, U](xs []T, f T -> U) -> []U =>
-    [f(x) for x in xs]
-
-// дженерик по эффектам — функция наследует эффекты `f`
-fn map_eff[T, U, E](xs []T, f (T) E -> U) E -> []U =>
-    [f(x) for x in xs]
-```
-
-Type parameters — after the name in square brackets `Name[T]`, not `<T>`.
-Details — [D16](decisions/03-syntax.md#d16).
-Arrays — `[]T` (dynamic), `[N]T` (fixed), [D27](decisions/03-syntax.md#d27).
-
-## Generic bounds — `[T Protocol]` or `[T TypeSet]`
-
-A type parameter is bounded via the unified "name type" rule (no colon) —
-two ways: **protocol** (structural, any type with suitable methods) or
-**type-set** (D310, below — a closed list of concrete types, a membership
-predicate, not structural):
-
-```nova
-fn dedup[T Hash](xs []T) -> []T => ...
-fn map[K Hash, V](m HashMap[K, V]) -> ...
-fn fold[T, Acc](xs Iter[T], init Acc, f fn(Acc, T) -> Acc) -> Acc
-```
-
-A bound is a **protocol-type** ([D53](decisions/02-types.md#d53)). The same
-`Hash` stands both in a value type position (existential) and in a bound
-(universal via monomorphization):
-
-```nova
-fn dump(x Hash) -> u64 => x.hash()        // existential, dynamic dispatch
-fn dump2[T Hash](x T) -> u64 => x.hash()  // universal, mono dispatch
-```
-
-**Parameter order — left to right.** A name in a bound must be
-declared earlier:
-
-```nova
-fn get[K, V, C Index[K, V]](c C, k K) -> V => c[k]   // ok: K, V объявлены первыми
-fn get[C Index[K, V], K, V](c C, k K) -> V           // ОШИБКА: K, V используются до объявления
-```
-
-**Multiple bounds** — via an anonymous protocol:
-
-```nova
-fn min[T protocol { @compare(other Self) -> int, @equal(other Self) -> bool }](xs []T) -> T
-```
-
-If the pattern repeats — extracted into a named protocol (`type Ord
-protocol { ... }`).
-
-**A bound in overload selection is a filter, not a ranking** ([D464](decisions/10-overloading.md#d464--бáунд-как-фильтр-отбора-отсев-без-ранжирования-2026-08-16)). A candidate whose bound does not hold on the inferred substitution drops out; a single survivor is taken silently; more than one survivor without structural dominance (concrete over generic, D84) is an ambiguity error — "whose bound is narrower" is never compared; no survivor is a bound error (D72). Checked in the checker from the bound itself, before monomorphisation; codegen receives a settled decision. The one exception is the linearity axis (amendment 2026-09-25): for a `[T]` / `[T consume]` pair an ordinary `T` takes `[T]` -- two values, a total order, no protocols compared; linearity decides after the mode axis and only between forms equal in everything else, and in a generic caller the form is chosen by the caller's bound, in the checker.
-
-### Type-set — a bound by membership, not by structure
-
-**Type-set** — the fourth kind-form of `type` (along with newtype/alias/
-record-tuple/`enum`, D310): a named set of **concrete** types listed
-explicitly. Unlike a protocol (any type with suitable methods satisfies
-structurally), a type-set is a closed list — only the explicitly listed
-members pass:
-
-```nova
-// inline — | разделяет члены, перед первым не нужен
-type Num set int | f64
-
-// многострочный — | обязателен у каждого члена, включая первый
-type AnyNumber set
-    | i8 | i16 | i32 | i64 | int
-    | u8 | u16 | u32 | u64 | uint
-
-fn[T Num] sum_two(a T, b T) -> T => a + b
-```
-
-Dispatch by the first token after `type Name` (like `enum`/`alias`) — `set`
-is contextual, not a global keyword. A bound from a type-set behaves like a
-protocol-bound: `[T Num]`. Composition with protocols — via `+`: `[T
-SignedInts + Hash]` (T ∈ set AND implements Hash). **No more than one
-type-set** in the bounds list (`E_MULTIPLE_TYPE_SETS`) — protocols
-are allowed in any amount.
-
-**Members — only concrete types**, listed by identity:
-a newtype `type MyI8 i8` does not enter `{i8}` automatically — an explicit
-listing is needed (`E_TYPE_SET_MEMBER_NOT_CONCRETE` for a protocol or an effect
-as a member). **A member may itself be another type-set** (`type Ints set
-SignedInts | UnsignedInts`): on the declaration of the outer set the members of
-the nested one are flattened into its list, recursively and with deduplication
-(`set Ints | i32` does not duplicate `i32`); a cycle (`type A set B`, `type B set
-A`, or a direct self-reference) has no finite expansion — `E_TYPE_SET_CYCLE`.
-**Mixing signed and unsigned integers in one set is allowed**, partially
-(`set i32 | u32`) as well as fully — the former prohibition on a partial mix is
-lifted (D310 amendment, Plan p424). The ready-made `SignedInts`/`UnsignedInts` in
-the prelude (`std/prelude/protocols.nv`) stay useful where homogeneity of sign is
-needed by substance, they are simply no longer the obligatory way to have it;
-`Ints` is their full union and `Floats` is `f32 | f64` (added 2026-09-04). Four
-sets in all. A `~` (repr/structural) bound is not accepted by a type-set.
-Details — [D72](decisions/02-types.md#d72), [D310](decisions/02-types.md#d310-type-set-bounds-plan-1723).
 
 ## Type conversions
 
