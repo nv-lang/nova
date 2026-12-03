@@ -1137,13 +1137,17 @@ impl ExpectMismatch {
                 format!("expected pattern '{}' not found in: {}", expected_pat, snippet)
             }
             ExpectMismatch::WrongCompileLine { expected_pat, expected_line, got_line, got } => {
-                let snippet: String = got.chars().take(120).collect();
-                let got_line_disp = got_line.map(|l| l.to_string()).unwrap_or_else(|| "?".to_string());
-                format!(
-                    "`nova:expect {}` pinned to line {}, but the matching error landed on line {} \
-                     instead — pin is on the wrong line (or the error moved): {}",
-                    expected_pat, expected_line, got_line_disp, snippet
-                )
+                match got_line {
+                    Some(line) => format!(
+                        "`nova:expect {expected_pat}` pinned to line {expected_line}, but an unmatched error has that pattern on line {line}"
+                    ),
+                    None => {
+                        let snippet: String = got.chars().take(120).collect();
+                        format!(
+                            "missing pinned diagnostic `{expected_pat}` at line {expected_line}; compiler output starts with: {snippet}"
+                        )
+                    }
+                }
             }
             ExpectMismatch::NoPanic { expected_pat } => format!(
                 "expected `// EXPECT_RUNTIME_PANIC {}` but exe succeeded (exit=0)",
@@ -1548,20 +1552,8 @@ pub fn run_one(opts: &TestBuildOpts, split_out: &mut (u128, u128)) -> Outcome {
     };
     let cg_warn_str: String = codegen_warnings.join("\n");
 
-    // EXPECT_COMPILE_ERROR — handled на этапе codegen.
-    //
-    // Plan 262 Part Б: when the entry file carries at least one REASONED
-    // `nova:expect` entry, it becomes AUTHORITATIVE for the pass/fail
-    // decision below — the fixture passes only if some pinned entry's rule
-    // id is found in the compile error AND that error's own rendered line
-    // is `entry.line + 1` (comment directly above the failing line, same
-    // convention as `nova:allow`). This is intentionally STRICTER than the
-    // legacy file marker (which keeps matching "anywhere in file" when NO
-    // `nova:expect` is present anywhere in the file — Б.3 backward compat
-    // for fixtures not yet migrated). A no-reason `nova:expect` is excluded
-    // from `pinned_expect` (mirrors `nova:allow`: unreasoned = inert for
-    // its primary effect, separately flagged by `E_LINT_EXPECT_NO_REASON`
-    // via `nova lint` — see `lints::apply_nova_expect_no_reason_check`).
+    // Reasoned pins cover exactly one diagnostic each in the entry file.
+    // Every error must be covered. Bare file markers keep the legacy match.
     let pinned_expect: Vec<&crate::lints::NovaExpectEntry> =
         nova_expect.iter().filter(|e| e.has_reason).collect();
     let file_pat = find_compile_error();
@@ -1583,44 +1575,12 @@ pub fn run_one(opts: &TestBuildOpts, split_out: &mut (u128, u128)) -> Outcome {
             },
             Err(msg) => {
                 if !pinned_expect.is_empty() {
-                    let got_line = extract_error_location(msg).map(|(_, l)| l);
-                    let matched_pinned = pinned_expect.iter().find(|e| {
-                        e.rule_ids.iter().any(|rid| msg.contains(rid.as_str()))
-                            && got_line == Some(e.line + 1)
-                    });
-                    if matched_pinned.is_some() {
-                        make_pass("(negative)".to_string(), start.elapsed(), None, None)
-                    } else {
-                        // Distinguish "right code, wrong line" (the exact
-                        // failure this pin exists to catch — precedent:
-                        // m510_vec_generic_bracket_sugar_turbofish_neg) from
-                        // "code not found anywhere".
-                        let matched_elsewhere = pinned_expect.iter().find(|e| {
-                            e.rule_ids.iter().any(|rid| msg.contains(rid.as_str()))
-                        });
-                        if let Some(e) = matched_elsewhere {
-                            Outcome::Fail {
-                                stage: Stage::Expectation {
-                                    mismatch: ExpectMismatch::WrongCompileLine {
-                                        expected_pat: display_pat(),
-                                        expected_line: e.line + 1,
-                                        got_line,
-                                        got: msg.clone(),
-                                    },
-                                },
-                                elapsed: start.elapsed(),
-                            }
-                        } else {
-                            Outcome::Fail {
-                                stage: Stage::Expectation {
-                                    mismatch: ExpectMismatch::WrongCompileMsg {
-                                        expected_pat: display_pat(),
-                                        got: msg.clone(),
-                                    },
-                                },
-                                elapsed: start.elapsed(),
-                            }
-                        }
+                    match check_pinned_compile_errors(opts.nv_file, &pinned_expect, msg) {
+                        Ok(()) => make_pass("(negative)".to_string(), start.elapsed(), None, None),
+                        Err(mismatch) => Outcome::Fail {
+                            stage: Stage::Expectation { mismatch },
+                            elapsed: start.elapsed(),
+                        },
                     }
                 } else {
                     // Legacy path, unchanged: file marker matches ANYWHERE
@@ -2614,29 +2574,73 @@ fn nv_dir_index(dir: &Path) -> std::sync::Arc<Vec<NvDirEntry>> {
     arc
 }
 
-/// Plan 262 Part Б: pull `(path, line)` out of the first `path:line:col:
-/// error: ...` occurrence inside a rendered compile-error message — the
-/// exact shape `Diagnostic::render`/`render_with_map` produce (`diag.rs`).
-/// Scans line-by-line (not anchored at byte 0) because some error strings
-/// have wrapper text ahead of the rendered diagnostic (e.g.
-/// `codegen_to_c`'s `format!("import resolution: {}", e)`). `rsplitn(3,
-/// ':')` on the prefix before `": error: "` — splits off `col` then `line`
-/// from the RIGHT, leaving `path` (including a Windows drive-letter colon,
-/// e.g. `D:\...\file.nv`) as the remainder. Returns `None` for messages
-/// with no such line (manifest/import-resolution errors that never reached
-/// `Diagnostic::render`) — callers must treat that as "location unknown" [INV-PROPERTY]
-/// not "line 0".
-fn extract_error_location(msg: &str) -> Option<(&str, usize)> {
-    for line in msg.lines() {
-        let Some(idx) = line.find(": error: ") else { continue };
-        let prefix = &line[..idx];
-        let mut parts = prefix.rsplitn(3, ':');
-        let _col = parts.next()?;
-        let line_no: usize = parts.next()?.trim().parse().ok()?;
-        let path = parts.next()?;
-        return Some((path, line_no));
+/// Parse only diagnostic headers, not source snippets or notes. Split the
+/// location from the right so Windows drive letters are handled.
+fn compile_error_header(line: &str) -> Option<(&Path, usize, &str)> {
+    if line.starts_with(char::is_whitespace) {
+        return None;
     }
-    None
+    let (location, message) = line.split_once(": error: ")?;
+    let mut parts = location.rsplitn(3, ':');
+    parts.next()?.parse::<usize>().ok()?;
+    let line_no = parts.next()?.parse().ok()?;
+    Some((Path::new(parts.next()?), line_no, message))
+}
+
+fn compile_error_matches(message: &str, pattern: &str) -> bool {
+    if pattern.starts_with("E_") || pattern.strip_prefix('E').is_some_and(|s| {
+        !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
+    }) {
+        message
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .any(|token| token == pattern)
+    } else {
+        message.contains(pattern)
+    }
+}
+
+fn check_pinned_compile_errors(
+    entry: &Path,
+    pins: &[&crate::lints::NovaExpectEntry],
+    rendered: &str,
+) -> Result<(), ExpectMismatch> {
+    let entry_path = entry.canonicalize().ok();
+    let errors: Vec<_> = rendered.lines().filter_map(compile_error_header).collect();
+    let mut matched = vec![false; errors.len()];
+    let is_entry = |file: &Path| file == entry || entry_path.as_ref().is_some_and(|entry| {
+        file.canonicalize().is_ok_and(|p| p == *entry)
+    });
+    for pin in pins {
+        let expected_line = pin.line + 1;
+        let code_matches = |message: &str| pin.rule_ids.iter()
+            .any(|id| compile_error_matches(message, id));
+        if let Some(i) = errors.iter().enumerate().position(|(i, (file, line, msg))| {
+            !matched[i] && *line == expected_line && is_entry(file) && code_matches(msg)
+        }) {
+            matched[i] = true;
+            continue;
+        }
+        let mut patterns: Vec<_> = pin.rule_ids.iter().map(String::as_str).collect();
+        patterns.sort_unstable();
+        let expected_pat = patterns.join(", ");
+        let elsewhere = errors.iter().enumerate().find(|(i, (file, _, msg))| {
+            !matched[*i] && is_entry(file) && code_matches(msg)
+        });
+        return Err(ExpectMismatch::WrongCompileLine {
+            expected_pat,
+            expected_line,
+            got_line: elsewhere.map(|(_, (_, line, _))| *line),
+            got: rendered.to_owned(),
+        });
+    }
+    if let Some((i, _)) = matched.iter().enumerate().find(|(_, used)| !**used) {
+        let (file, line, message) = errors[i];
+        return Err(ExpectMismatch::WrongCompileMsg {
+            expected_pat: "only the pinned compile errors".into(),
+            got: format!("unexpected error at {}:{line}: {message}", file.display()),
+        });
+    }
+    Ok(())
 }
 
 fn collect_marker_sources(entry_src: &str, entry_path: &Path) -> Vec<String> {
@@ -5388,6 +5392,26 @@ fn civil_from_days(z: i64) -> (i32, u32, u32) {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn exact_negative_pins_require_one_entry_error_each() {
+        let entries = crate::lints::parse_nova_expect_comments(
+            "// nova:expect E_ONE -- first\nfirst\n// nova:expect E_TWO -- second\nsecond\n",
+        );
+        let pins: Vec<_> = entries.iter().collect();
+        let entry = std::path::Path::new("entry.nv");
+        let first = "entry.nv:2:1: error: [E_ONE] first";
+        let second = "entry.nv:4:1: error: [E_TWO] second";
+        let check = |text: &str| super::check_pinned_compile_errors(entry, &pins, text);
+        assert!(check(&format!("{second}\n{first}")).is_ok());
+        assert!(check(first).is_err());
+        assert!(check(&format!("{first}\n{second}\n{second}")).is_err());
+        assert!(check(&format!("{first}\npeer.nv:4:1: error: [E_TWO] second")).is_err());
+        assert!(check(&format!("{first}\nentry.nv:4:1: error: [E_TWO_EXTRA] second")).is_err());
+        assert!(check(&format!("{first}\n    | E_TWO")).is_err());
+        assert!(check(&format!("{first}\n{second}\npeer.nv:1:1: error: unrelated")).is_err());
+    }
+
 
     // ---- Registry 221.1 #975: the runner must NAME the signal ----------
     //
