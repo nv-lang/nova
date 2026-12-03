@@ -19,7 +19,7 @@ import std.collections.deque.{Deque}
 import std.concurrency.nvchan.{Chan}
 
 type P2055Box[T](item T)
-fn P2055Box[T].new(v T) -> Self => P2055Box(v)
+fn P2055Box[T].new(_cap int) -> Self => panic("untyped constructor must not run")
 
 fn main() {
     // nova:expect E_GENERIC_CTOR_UNTYPED -- the carrier: no annotation, no bracket, `cap` is not `K` or `V`
@@ -32,7 +32,7 @@ fn main() {
     mut v = Vec.new()
     // nova:expect E_GENERIC_CTOR_UNTYPED -- an argument that does not mention the parameter fixes nothing
     ro p = Chan.new(4)
-    // nova:expect E_GENERIC_CTOR_UNTYPED -- a user generic: an argument of type `T` gives the call no type either
-    ro b = P2055Box.new("x")
+    // nova:expect E_GENERIC_CTOR_UNTYPED -- a user generic: its integer argument does not constrain `T`
+    ro b = P2055Box.new(4)
     println(1)
 }

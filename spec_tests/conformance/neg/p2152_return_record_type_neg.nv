@@ -25,9 +25,9 @@ fn p2152a_tail() -> P2152aRight => p2152a_left()
 fn p2152a_stmt() -> P2152aRight { return p2152a_left() }
 // nova:expect E7301 -- the tail of an `if` branch
 fn p2152a_if(x int) -> P2152aRight => if x > 0 { p2152a_left() } else { p2152a_right() }
-// nova:expect E7301 -- the tail of a `match` arm
 fn p2152a_match(x int) -> P2152aRight =>
     match x {
+        // nova:expect E7301 -- the tail of a `match` arm
         0 => p2152a_left()
         _ => p2152a_right()
     }
@@ -49,8 +49,8 @@ fn p2152a_rec_opt() -> Option[P2152aRight] => p2152a_left()
 fn p2152a_arr_arr() -> []str => [1, 2, 3]
 // nova:expect E7301 -- a method's tail
 fn P2152aLeft @get() -> P2152aRight => p2152a_left()
-// nova:expect E7301 -- the tail of a closure body
 fn p2152a_closure() -> () {
+    // nova:expect E7301 -- the tail of a closure body
     ro g fn() -> P2152aRight = fn() -> P2152aRight => p2152a_left()
     p2152a_use(g())
 }

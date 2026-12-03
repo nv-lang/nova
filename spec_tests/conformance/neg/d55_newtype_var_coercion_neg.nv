@@ -23,5 +23,6 @@ test "typed variable does not wrap itself into a newtype" {
     // nova:expect E7301 -- D55 amend 2026-08-21: a typed variable needs `NegRow(n)` or `n as NegRow`
     ro r NegRow = n
     assert((r as int) == 100)
+    // nova:expect E7301 -- a typed argument also needs an explicit newtype conversion
     ro _ = take_row(n)
 }

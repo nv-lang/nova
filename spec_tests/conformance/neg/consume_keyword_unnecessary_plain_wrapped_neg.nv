@@ -13,6 +13,6 @@ fn plain() -> Option[int] => Some(1)
 fn main() Io -> () {
     // nova:expect W_CONSUME_KEYWORD_UNNECESSARY -- `plain()` returns an ordinary Option[int]; the exemption covers only generic returns
     consume x = plain()
-    ro n = x ?? 0
+    ro n = x.map(|value| value) ?? 0
     print("${n}")
 }
