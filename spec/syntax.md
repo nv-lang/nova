@@ -1722,10 +1722,8 @@ method declarations, `Self` denotes the receiver type (D66).
 [D42](decisions/02-types.md#d42) · [D9](decisions/01-philosophy.md#d9) ·
 [D15](decisions/02-types.md#d15).
 
-D53 specifies the anonymous form `x protocol { @size() -> int }`.
-The checked Oracle builds that form and returns an incorrect
-value in the probe. The runnable example uses a named protocol.
-[Finding 20](../docs/plans/296-spec-findings.md#20-анонимный-протокол-теряет-вызов-метода).
+An ordinary function parameter refers to a named protocol.
+An anonymous contract can appear in a type parameter bound under D72.
 
 D497 refines the separate case of assigning a function with a
 protocol parameter to a function-typed slot. The slot's protocol
