@@ -659,119 +659,20 @@ it, so `'<tab>'` and `'<space>'` read the same. See
 
 Details — [D30](decisions/03-syntax.md#d30), [D46](decisions/03-syntax.md#d46), [D47](decisions/07-modules.md#d47).
 
-## Visibility: `export` for public declarations
+## Visibility and module declarations
 
-`export` before a declaration = public (visible outside the module).
-Without `export` = private (visible only inside the module).
+See [Modules](modules.md) for declaration visibility, `priv` scopes,
+and initialization of module values. [D184](decisions/03-syntax.md#current-d184)
 
-Applied uniformly to **types**, **functions**, **methods**,
-**constants**, and **protocols**.
-
-A public declaration may not name a private type in its signature or in a public field
-(`E_PRIVATE_TYPE_IN_PUBLIC`, D47 amendment 2026-10-01): another module would get a value of a type
-it cannot name. Export the type or narrow the declaration.
-
-
-```nova
-module account
-
-export type Account {                    // публичный тип
-    ro owner str
-    balance money
-    priv internal_id u64                 // field-level priv (D220):
-}                                          // поле недоступно снаружи
-
-export type Job priv {                   // priv на типе — поля module-private
-    mut name str                          // by default (D281)
-}
-
-type InternalState { ... }               // приватный тип
-
-export const ACCOUNT_MIN_BALANCE money = 0
-export const RETRY_LIMIT = 3             // тип НЕОБЯЗАТЕЛЕН и выводится (D184);
-                                           // в std эта форма основная — 157 против 61
-const INTERNAL_TIMEOUT_MS int = 5_000    // без export уже module-private (D47);
-                                           // `_`-префикс не нужен, тут не поле
-
-export fn Account.new(owner str) -> Account => ...      // публичный конструктор
-export fn Account @balance() => @balance                // публичный метод
-fn Account @validate(amount money) => amount > 0       // приватный helper
-
-export type Hash protocol {
-    @hash() -> u64
-}
-```
-
-**An exported module-level VALUE is written qualified, and only qualified.**
-`export ro NAME = …` with a bare name is not a form of the language
-(`E_EXPORT_RO_UNQUALIFIED`): such a name was silently dropped from the module's
-exports, and the failure surfaced in someone else's file as `undefined
-identifier`. The canonical spelling is `export ro Type.NAME Type = …` (amendment
-to [D200](decisions/02-types.md#d200)); if the value is meant to stay
-module-private, just drop `export` -- a private `ro NAME = …` is ordinary:
-
-```nova
-export ro Cfg.DEFAULT Cfg = build()   // ok -- exported form is qualified
-ro cache_root str = compute_root()    // ok -- private form, bare name
-export ro cache_root str = compute_root()   // error: E_EXPORT_RO_UNQUALIFIED
-```
-
-**Initialization order of module-level values.** Module-level `ro`
-initializers run once before `main` in DEPENDENCY order, not declaration
-order: a value whose name another initializer reads is computed first. A
-dependency cycle (a self-read included) has no order and is
-`E_MODULE_INIT_CYCLE` ([D184, amendment 2026-09-30](decisions/03-syntax.md)):
-
-```nova
-ro second = first + 1        // ok -- first is computed first
-ro first = three()
-ro a = a + 1                 // error: E_MODULE_INIT_CYCLE (a -> a)
-```
-
-**Record fields:** without `priv`, fields of an `export` type are public by
-default (D47). Privacy — the `priv` modifier (`priv`/`priv(type)`/`priv(file)`,
-D220 + D281) on a **field** (`priv internal_id u64`) or on a **type**, setting
-the default for all fields (`type Job priv { ... }`) — a field is physically
-unavailable outside, the compiler checks it. The `_`-prefix as
-"privacy by contract" is not used in Nova — privacy
-only compile-time, via `priv`.
-
-**The visibility scale in full** ([D457](decisions/02-types.md#d457)), narrow to
-wide: `priv(file)` — this file only · `priv` / no modifier — the module, i.e. all peer
-files of the folder · **`priv(package)` — every module of its own package, nothing
-outside** · `export` — outside the module. The `priv(package)` step is what Rust calls
-`pub(crate)`; we say it from the other side, "private up to the package boundary", and
-stay in the `priv(<scope>)` family.
-
-**Canonical field access — same-name property methods via
-arity-based overloading** (D84 + D117):
-read `@x() -> T` (0 arguments), write `mut @x(v T) -> @` (in a method without `mut @` the fields of `@` are read-only -- `E_READONLY_FIELD`, D35 amendment 2026-10-02 -- and a mutating method on a field chain of `@` (`@items.push(x)`) is `E_PARAM_NOT_MUT`, no `#share` exception; a `*mut` field is the wall, D35 amendment #1636)
-(1 argument, fluent — receiver return automatic, D409, no need to write
-`return @`/`=> @` in the body):
-
-```nova
-// Job — тот же priv-тип, что выше. Код ниже — внутри module account:
-// снаружи модуля record-литерал `Job { name: ... }` — E_PRIV_FIELD_INIT
-// (module-private поле нельзя инициализировать литералом извне), нужен
-// export fn Job.new(...).
-
-fn Job @name() -> str => @name           // getter — 0 аргументов
-fn Job mut @name(v str) -> @ { @name = v }    // setter — 1 аргумент, возврат @ автоматический
-
-mut j = Job { name: "build" }
-j.name()            // getter — "build"
-j.name("deploy")    // setter — переприсваивает и возвращает @
-    .name("test")    // fluent-chain: сеттер можно вызывать цепочкой
-```
-
-**Overload sets that differ only by parameter MODE are resolved by dominance, never by a score** (D84 mode axis; implemented 2026-09-02, registry 857). A candidate wins only if it is no less specific in every position and more specific somewhere: `consume` > `mut` > `ro`. This rule CHOOSES among overloads; what a single `mut` parameter accepts is D326's (a temporary of a heap type is legal, of a value type `E_MUT_ARG_NOT_MUTABLE`). When two candidates vary in opposite directions -- say `f(consume a, b, c)` against `f(a, mut b, mut c)` -- neither dominates, and the call is refused with `[E_OVERLOAD_AMBIGUOUS_MODE]` listing the candidates. There is no silent pick: before that date such a call compiled and quietly ran one of the two.
-
-`get_x`/`set_x` pairs — **not the canon** (there are 0 of them in std).
-`with_x(v)` — a different operation (a copy with a replaced field, not
-mutating the original). All new std code is written in the
-accessor-convention paradigm.
-
-Details — [D47](decisions/07-modules.md#d47), [D29](decisions/07-modules.md#d29) (modules).
+A property's read and write methods can share a name.
+A reader `@name()` takes no arguments. A writer
+`mut @name(v str) -> @` takes one argument and returns the mutable
+receiver under D409. Call a method with parentheses under D117.
+Overloads that differ in parameter mode follow D84: `consume`,
+then `mut`, then `ro`. A candidate must be at least as specific
+in every position and more specific in at least one. Candidates
+that are more specific in different positions are ambiguous.
+Argument validity follows the rules for the parameter mode, including D326.
 
 ## Type declarations
 

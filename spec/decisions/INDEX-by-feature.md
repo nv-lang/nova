@@ -87,13 +87,19 @@ This index covers decisions tagged for the consolidated specification.
 | [D29](07-modules.md#current-d29) | [D288](07-modules.md#current-d288), [D289](07-modules.md#current-d289), [D291](07-modules.md#current-d291), [D495](07-modules.md#current-d495) | — |
 | [D47](07-modules.md#current-d47) | — | [D5](07-modules.md#current-d5) |
 | [D78](07-modules.md#current-d78) | [D420](09-tooling.md#current-d420) | — |
+| [D184](03-syntax.md#current-d184) | — | — |
+| [D200](02-types.md#current-d200) | — | — |
+| [D220](02-types.md#current-d220) | — | — |
+| [D281](02-types.md#current-d281) | — | — |
 | [D286](07-modules.md#current-d286) | — | — |
 | [D287](07-modules.md#current-d287) | — | — |
 | [D288](07-modules.md#current-d288) | — | [D29](07-modules.md#current-d29) |
 | [D289](07-modules.md#current-d289) | — | [D29](07-modules.md#current-d29) |
 | [D291](07-modules.md#current-d291) | — | [D29](07-modules.md#current-d29) |
+| [D307](02-types.md#current-d307) | — | — |
 | [D369](07-modules.md#current-d369) | — | — |
 | [D420](09-tooling.md#current-d420) | — | [D78](07-modules.md#current-d78) |
+| [D457](02-types.md#current-d457) | — | — |
 | [D479](07-modules.md#current-d479) | — | — |
 | [D495](07-modules.md#current-d495) | — | [D29](07-modules.md#current-d29) |
 

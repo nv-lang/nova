@@ -49,10 +49,47 @@ functions. [D29](decisions/07-modules.md#current-d29) → [D495](decisions/07-mo
 
 ## Visibility
 
-Use `export` to make a declaration public across module boundaries.
-An unmarked declaration is visible within its module, including peer
-files. Record and tuple fields are public by default. Use `priv`
-to restrict access to a field. [D5](decisions/07-modules.md#current-d5) → [D47](decisions/07-modules.md#current-d47)
+| Declaration | Where it is accessible |
+|---|---|
+| `priv(file)` | The same file |
+| `priv` or no modifier | The same module |
+| `priv(package)` | All modules in the same package |
+| `export` | Importing modules |
+
+A public signature or field may refer only to types accessible to
+users of the declaration. [D5](decisions/07-modules.md#current-d5) → [D47](decisions/07-modules.md#current-d47) ·
+[D307](decisions/02-types.md#current-d307) · [D457](decisions/02-types.md#current-d457)
+
+Fields of a public record are public by default. To restrict
+access, qualify a field or set the default in the type declaration,
+as in `type Job priv { … }`.
+[D220](decisions/02-types.md#current-d220) · [D281](decisions/02-types.md#current-d281)
+
+## Module value initialization
+
+A module-level `ro` binding is evaluated once before `main`.
+If its initializer reads another module binding, that binding is
+evaluated first. An initialization cycle raises `E_MODULE_INIT_CYCLE`.
+[D184](decisions/03-syntax.md#current-d184)
+
+Use a qualified name such as `export ro Type.NAME …` for a public
+module-level `ro`. A public declaration with an unqualified name
+is rejected with `E_EXPORT_RO_UNQUALIFIED`. [D200](decisions/02-types.md#current-d200)
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_module_init_example.nv -->
+
+```nova
+module standalone.spec_module_init_example
+
+ro second = first + 1
+ro first = initial()
+
+fn initial() -> int => 41
+
+fn main() Io -> () {
+    println(second)
+}
+```
 
 ## Methods across modules
 

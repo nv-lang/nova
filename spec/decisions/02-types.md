@@ -9318,6 +9318,8 @@ auto-derive `str.from(@)` pattern).
 ---
 
 ## D200. Associated constants — `const Type.NAME` (вне тела типа)
+<a name="current-d200"></a>
+<!-- feature: modules; revised-by: -; revises: - -->
 
 > **Plan 114.4 Ф.2** (extracted from Plan 114 Ф.10 safety hatch).
 > **Status:** 🆕 draft (финализируется в Ф.4).
@@ -12430,6 +12432,8 @@ retracted, pointer-таблица + str переписаны; A6 — 0 регр�
 ---
 
 ## D220. Per-field visibility — `priv` keyword + type-level default flip
+<a name="current-d220"></a>
+<!-- feature: modules; revised-by: -; revises: - -->
 
 > **Status:** V1 ACTIVE (spec + parser/AST infrastructure landed, 2026-06-02). **AMENDED by [D281](#d281-module-level-field-privacy--type-x-priv---plan-160)** (2026-06-15): type-level `priv` теперь = module-private (не type-private); type-private type-level default = `priv(type)`. Field-level explicit `priv` тоже module-private — по таблице D281; type-private поле пишется `priv(type)` (правка формулировки 2026-09-24 по решению владельца: прежняя фраза «остаётся type-private (без изменений)» противоречила таблице D281 и компилятору, который уже судит по D281). Реализация — [Plan 124](../../docs/plans/124-priv-field-visibility.md). Empirical validation — [docs/dev/research/06-field-visibility-go-kubernetes.md](../../docs/dev/research/06-field-visibility-go-kubernetes.md). Amends [D47](07-modules.md#d47) (replaces deprecated `_prefix` convention с compile-time enforcement).
 
@@ -16606,6 +16610,8 @@ Stage 4 verify: все четыре мономорфизованных `…metho
 ---
 
 ## D281. Module-level field privacy — `type X priv { … }` (Plan 160)
+<a name="current-d281"></a>
+<!-- feature: modules; revised-by: -; revises: - -->
 
 > **Status:** ACTIVE (2026-06-15, Plan 160). **Amends:** [D220](#d220-per-field-visibility--priv-keyword--type-level-default-flip) — расширяет type-level privacy-flip двумя уровнями. **Зависит от:** [D78](07-modules.md#d78) (module-path convention), [D29](07-modules.md#d29) (module model).
 
@@ -16708,6 +16714,8 @@ Type-private field (explicit `priv(type)` field, OR type-level `priv(type)` defa
 - Plan 160 — план реализации.
 
 ## D307. File-private visibility — `priv(file)` (Plan 170)
+<a name="current-d307"></a>
+<!-- feature: modules; revised-by: -; revises: - -->
 
 > **Status:** ACTIVE (2026-06-19, Plan 170). **Зависит от:** [D281](#d281-module-level-field-privacy--type-x-priv---plan-160) / [D220](#d220-per-field-visibility--priv-keyword--type-level-default-flip) (инфраструктура `priv`/`priv(type)`), [D29](07-modules.md#d29) (folder-module model), [D78](07-modules.md#d78) (module-path). **Нумерация:** план назвал блок «D304», но к моменту реализации D304 уже был занят (Test Category Selectors, 09-tooling.md, Plan 169.1.1, 2026-06-19); D305/D306 были временно зарезервированы за proposed-планом 104.10 (LSP), но при реализации 104.10 получил **D378-D380** (09-tooling.md) → **D305/D306 СВОБОДНЫ**; этому блоку присвоен **D307**.
 
@@ -19712,6 +19720,8 @@ error: тип `IndexMap` помечен `#from_pairs`, но не имеет ко
 ---
 
 ## D457. Видимость уровня пакета — `priv(package)` (план 269, владелец 2026-08-11)
+<a name="current-d457"></a>
+<!-- feature: modules; revised-by: -; revises: - -->
 
 > **Status:** ACCEPTED (2026-08-11). **Продолжает:** D281 (module-private),
 > [D307](#d307-file-private-visibility--privfile-plan-170) (`priv(file)`).

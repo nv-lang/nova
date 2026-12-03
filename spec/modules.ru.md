@@ -54,11 +54,47 @@
 
 ## Видимость
 
-Используйте `export`, чтобы открыть объявление для других модулей.
-Объявление без `export` доступно внутри своего модуля, включая
-соседние файлы того же модуля. Поля записей и кортежей публичны
-по умолчанию. Чтобы ограничить доступ к полю, укажите `priv`.
-[D5](decisions/07-modules.md#current-d5) → [D47](decisions/07-modules.md#current-d47)
+| Объявление | Где доступно |
+|---|---|
+| `priv(file)` | В том же файле |
+| `priv` или без модификатора | В том же модуле |
+| `priv(package)` | Во всех модулях того же пакета |
+| `export` | В импортирующих модулях |
+
+Публичная сигнатура и публичное поле могут ссылаться только на
+типы, доступные пользователю объявления. [D5](decisions/07-modules.md#current-d5) → [D47](decisions/07-modules.md#current-d47) ·
+[D307](decisions/02-types.md#current-d307) · [D457](decisions/02-types.md#current-d457)
+
+Поля публичной записи по умолчанию публичны. Чтобы ограничить
+доступ, укажите модификатор поля или задайте значение по умолчанию
+в объявлении типа, как в `type Job priv { … }`.
+[D220](decisions/02-types.md#current-d220) · [D281](decisions/02-types.md#current-d281)
+
+## Инициализация модульных значений
+
+Модульная привязка `ro` вычисляется один раз до `main`. Если
+инициализатор читает другую модульную привязку, та вычисляется первой.
+Цикл инициализации даёт `E_MODULE_INIT_CYCLE`.
+[D184](decisions/03-syntax.md#current-d184)
+
+Для публичного модульного `ro` указывайте квалифицированное имя
+`export ro Type.NAME …`. Публичное объявление с голым именем
+отклоняется с `E_EXPORT_RO_UNQUALIFIED`. [D200](decisions/02-types.md#current-d200)
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_module_init_example.nv -->
+
+```nova
+module standalone.spec_module_init_example
+
+ro second = first + 1
+ro first = initial()
+
+fn initial() -> int => 41
+
+fn main() Io -> () {
+    println(second)
+}
+```
 
 ## Методы из других модулей
 
