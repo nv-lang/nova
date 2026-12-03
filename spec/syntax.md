@@ -19,12 +19,19 @@ source_date: 2026-08-04
 
 ## Minimal examples
 
-```nova
-// Hello world — никаких main, package, import для stdlib
-print("hello")
+In an executable program, `main` is the entry point. Its `Io` effect allows output.
 
-// Чистая функция: нет эффектов, нет ошибок, детерминирована
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_hello_example.nv -->
+
+```nova
+module standalone.spec_hello_example
+
 fn double(x int) -> int => x * 2
+
+fn main() Io -> () {
+    println("hello")
+    println(double(21))
+}
 ```
 
 ## Tagged template literals — `tag\`...\``
@@ -1577,32 +1584,19 @@ Account.new                // static-функция как значение, т�
 The programmer and the LLM instantly distinguish: a call = with
 parentheses, a value = without. No properties with side effects.
 
-### Argument evaluation order in a call: left to right (D484)
+### Argument evaluation order
 
-Call arguments are evaluated **left to right, in source order**, and that order
-is **observable**: if two arguments produce effects, the program must see them
-in exactly that order.
+The compiler evaluates the method receiver before the arguments, then
+evaluates the arguments left to right in source order. The order is
+observable when expressions produce effects. [D484](decisions/03-syntax.md#d484)
+clarifies the rule in D188.
 
-```nova
-f(say("left"), say("right"))   // left first, then right
-```
+Operator operands follow the same left-to-right order (D46, D484 §6).
+For `&&`, `||` and `??`, the right operand is evaluated only when
+needed. Compound assignment evaluates the left side first.
 
-The rule is not new. It lived inside D188, in the prose about the disarm point,
-and was therefore unfindable -- three searches over a month walked past it. The
-single word added here is *observable*, and it is not decoration: without it the
-rule reads as a hint to the compiler, which it is free to ignore. The norm and
-its price: [D484](decisions/03-syntax.md#d484).
-
-**Operator operands follow the same rule** (D484 section 6, 2026-10-07): by D46,
-`a + b` is `a.plus(b)`, that is `plus(a, b)` -- the operands are the arguments of
-one call, so the left one is evaluated before the right one, observably, for every
-type, built-in ones included. Compound assignment `a op= b`, `&&`/`||`/`??` (the
-right side runs only if needed, never before the left) and the receiver of a method
-call `x.m(...)` go the same way.
-
-```nova
-mark("p", 1) + mark("q", 2)   // "p" first, then "q"
-```
+[Evaluation order tests](../spec_tests/conformance/standalone/p1627_eval_order_hoisted_forms.nv).
+Implementation coverage is tracked under [registry entry 685](../docs/plans/221.1-bug-sweep.md).
 
 ### One internal form -- `@` as the receiver's type variable (D458)
 The sugar above (`fn Type mut @job(a int) -> @`) is unchanged -- it stays
@@ -2049,65 +2043,16 @@ needed by substance, they are simply no longer the obligatory way to have it;
 sets in all. A `~` (repr/structural) bound is not accepted by a type-set.
 Details — [D72](decisions/02-types.md#d72), [D310](decisions/02-types.md#d310-type-set-bounds-plan-1723).
 
-## Conversions: `as` and `T.from(v)`
+## Type conversions
 
-Two conversion ways for different scenarios. `from` — the name-convention
-of a conversion-constructor (not a protocol-bound); a universal `v.into()`
-(Rust-style, target type from context) does not exist in Nova:
+The `as` operator requests an explicit cast under [D54](decisions/03-syntax.md#d54).
+Use a method on the source type, such as `x.to_str()`, to convert a value.
+Names such as `T.from_…()` describe constructors under
+[D73](decisions/08-runtime.md#d73). Implicit conversions depend on the
+expected type under [D55](decisions/02-types.md#d55) and the wrapping
+rules in [D496](decisions/02-types.md#d496).
 
-```nova
-// 1. as — compile-time, тривиальные cast'ы (D54)
-ro n = 100 as u32                          // numeric
-ro u = 42 as UserId                         // newtype ↔ underlying
-ro code = NotFound as int                   // sum → int
-
-// 2. T.from(v) — конвенция конструктора-конверсии, нетривиальная
-//    конверсия с runtime-логикой (D73)
-type Celsius f64
-type Fahrenheit f64
-
-fn Fahrenheit.from(c Celsius) -> Self =>
-    Self((c as f64) * 9.0 / 5.0 + 32.0)
-
-ro f1 = Fahrenheit.from(Celsius(100.0))    // static, единственная форма вызова
-
-// Конверсия в строку — частный случай, тот же `from`:
-ro s = str.from(42)                         // "42"
-ro msg = "id=${user_id}"                    // sugar над str.from(user_id) —
-                                              // для пользовательских типов
-                                              // через Display/@display
-```
-
-**Which form when:**
-
-- **`T.from(v)`** — the target type at the start, reads "build a Fahrenheit
-  from this Celsius". The only call form of a conversion — a parallel
-  instance form (`v.into()`) does not exist.
-- For method-chains — specific named methods `to_X()`/`into_X()`
-  (see "Contract conventions" above), not a generic conversion by the
-  target type.
-
-**The `as` vs `T.from` boundary:**
-
-- `as` — bit/tag-level, without runtime code: `100 as u32`, `id as u64`.
-- `T.from` — arithmetic, parsing, validation: `Fahrenheit.from(c)`,
-  `User.from(json)`.
-
-**The D73 vs D55 boundary:** D55 — automatic coercion in a position with a
-known type: for record literals (`ro u User = { id: 1, name: "x" }`) and for
-the value of any expression the sum-wrap rule accepts (a literal, a variable,
-a call, a field read — clarified 2026-10-01).
-`T.from(v)` — an explicit method call for arbitrary types.
-
-**Where sum-lift stops (clarified 2026-08-04).** Auto-wrapping into the single
-matching unary variant works for concrete types and for a
-**generic-instantiated** named payload (`Node[K,V] enum Empty | Leaf(Wrap[K,V])`).
-It does NOT work when the payload is a **bare type parameter of the sum itself**
-(`Wrapper[T] enum W(T) | Empty`): the payload's kind is not matched against the
-value's kind without substituting `T`, and no such substitution exists yet.
-Details and status — in the [D55 amendment](decisions/02-types.md#d55).
-
-Details: [D54](decisions/03-syntax.md#d54), [D73](decisions/08-runtime.md#d73).
+[Conversion rules and executable examples](conversions.md).
 
 ## spawn / supervised / parallel for / detach
 

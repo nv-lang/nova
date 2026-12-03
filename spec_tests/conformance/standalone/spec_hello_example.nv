@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT hello
+// EXPECT_STDOUT 42
+
+module standalone.spec_hello_example
+
+fn double(x int) -> int => x * 2
+
+fn main() Io -> () {
+    println("hello")
+    println(double(21))
+}
