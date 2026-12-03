@@ -143,3 +143,5 @@ Oracle пока принимает `#share` как ручательство ав
 к общему изменяемому состоянию, в том числе через поле, компилятор
 отклоняет такой источник.
 [D415](decisions/06-concurrency.md#current-d415) → [D503](decisions/06-concurrency.md#current-d503)
+
+Очистка области следует [правилам рантайма](runtime.ru.md). [D188](decisions/03-syntax.md#current-d188) → [D314](decisions/03-syntax.md#current-d314)

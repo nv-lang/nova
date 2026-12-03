@@ -9447,7 +9447,7 @@ checker-overflow), см. `[M-181-pattern-var-rebind]`. Nested-scope double-consu
 
 ## D188. `Cleanup[E]` protocol + `consume X = expr { body }` scope-block {#d188}
 <a name="current-d188"></a>
-<!-- feature: concurrency; revised-by: -; revises: - -->
+<!-- feature: concurrency; revised-by: D314; revises: - -->
 
 > **Уточнено [D75](06-concurrency.md#current-d75):** если
 > `supervised(cancel:)` получает уже отменённый токен, тело пропускается.
@@ -12393,6 +12393,8 @@ sink-протокол `Write`, сигнатуры Display/Debug переломл
 ---
 
 ## D314. Единое ядро cleanup — `defer` как примитив (defer-kernel)
+<a name="current-d314"></a>
+<!-- feature: runtime; revised-by: D432; revises: D188 -->
 
 > **Plan 173 Ф.2 (defer-kernel unification). Статус:** 🔨 SPEC-FIRST (2026-07-04, написан ДО codegen;
 > реализация — под-атомы Ф.2 (де-риск-карта: чекпоинт волны удалён при закрытии, см. git-историю)).

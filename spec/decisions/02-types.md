@@ -5978,6 +5978,8 @@ Rust's `usize`). Bootstrap-grade alias.
 ---
 
 ## D133. `type X consume` — обязательная consume-семантика (must-be-consumed)
+<a name="current-d133"></a>
+<!-- feature: runtime; revised-by: D432; revises: - -->
 
 > **Plan 100.1.** Принято 2026-05-23 (proposed; implementation pending).
 > СМ. ТАКЖЕ [D432](#d432-авто-cleanup-для-непотреблённых-consume-переменных-гибрид-c) и его амендмент **rev-2**
@@ -6469,6 +6471,8 @@ distinct cleanup methods. Не требует lifetime'ов / move-семант�
 ---
 
 ## D432. Авто-`@cleanup` для непотреблённых consume-переменных (гибрид C) {#d432}
+<a name="current-d432"></a>
+<!-- feature: runtime; revised-by: -; revises: D131 D133 D180 D314 -->
 > **Амендмент 2026-11-29 (реестр 221.1 №2039; слово владельца, второе мнение другой семьи агентов):**
 > **конструирование записи с consume-полем — точка снятия автоочистки источника** (в §4 оно
 > отсутствовало). Сокращённая запись поля и полный инициализатор передают владение по одному

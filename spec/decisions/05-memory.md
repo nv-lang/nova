@@ -12,6 +12,8 @@
 ---
 
 ## D6. Память: managed по умолчанию, regions opt-in для real-time
+<a name="current-d6"></a>
+<!-- feature: runtime; revised-by: -; revises: - -->
 
 ### Что
 Современный concurrent GC по умолчанию. Программист пишет код **не
@@ -289,6 +291,8 @@ D6 в текущей форме **revised**. История:
 ---
 
 ## D131. `consume` — квалификатор логической линейности
+<a name="current-d131"></a>
+<!-- feature: runtime; revised-by: D432; revises: - -->
 
 > **Plan 73.** Принято 2026-05-21.
 
@@ -399,6 +403,8 @@ Compile-time проверка — основной механизм. В C-ран
 ---
 
 ## D180. `consume` binding syntax (Plan 73.1)
+<a name="current-d180"></a>
+<!-- feature: runtime; revised-by: D432; revises: - -->
 
 > **Plan 73.1.** Принято 2026-05-28. Расширяет [D131](#d131-consume--квалификатор-логической-линейности)
 > с receiver/param на let-binding site.

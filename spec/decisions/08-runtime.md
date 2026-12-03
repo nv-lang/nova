@@ -84,6 +84,8 @@ nova jit-server             # долгоиграющий процесс с JIT-�
 ---
 
 ## D13. Panic vs эффекты: что НЕ является эффектом
+<a name="current-d13"></a>
+<!-- feature: runtime; revised-by: -; revises: - -->
 
 > **AMEND (2026-07-11, [panic-assert-intrinsic]) — `panic`/`assert`/
 > `debug_assert` — always-available compiler intrinsics, не

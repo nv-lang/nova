@@ -135,3 +135,5 @@ that case, the child receives the snapshot at launch and the source remains
 available. If a copy gives access to shared mutable state, including
 through a field, the compiler rejects that source.
 [D415](decisions/06-concurrency.md#current-d415) → [D503](decisions/06-concurrency.md#current-d503)
+
+Scope cleanup follows the [runtime rules](runtime.md). [D188](decisions/03-syntax.md#current-d188) → [D314](decisions/03-syntax.md#current-d314)

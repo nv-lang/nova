@@ -10,7 +10,7 @@ This index covers decisions tagged for the consolidated specification.
 | [D50](06-concurrency.md#current-d50) | [D501](06-concurrency.md#current-d501) | — |
 | [D75](06-concurrency.md#current-d75) | [D408](06-concurrency.md#current-d408), [D442](06-concurrency.md#current-d442), [D455](06-concurrency.md#current-d455) | — |
 | [D92](06-concurrency.md#current-d92) | — | — |
-| [D188](03-syntax.md#current-d188) | — | — |
+| [D188](03-syntax.md#current-d188) | [D314](03-syntax.md#current-d314) | — |
 | [D408](06-concurrency.md#current-d408) | [D442](06-concurrency.md#current-d442), [D449](06-concurrency.md#current-d449) | [D75](06-concurrency.md#current-d75) |
 | [D414](06-concurrency.md#current-d414) | — | — |
 | [D415](06-concurrency.md#current-d415) | [D441](06-concurrency.md#current-d441), [D446](06-concurrency.md#current-d446), [D503](06-concurrency.md#current-d503) | — |
@@ -41,3 +41,15 @@ This index covers decisions tagged for the consolidated specification.
 | [D420](09-tooling.md#current-d420) | — | [D78](07-modules.md#current-d78) |
 | [D479](07-modules.md#current-d479) | — | — |
 | [D495](07-modules.md#current-d495) | — | [D29](07-modules.md#current-d29) |
+
+## runtime
+
+| Decision | Revised by | Revises |
+| --- | --- | --- |
+| [D6](05-memory.md#current-d6) | — | — |
+| [D13](08-runtime.md#current-d13) | — | — |
+| [D131](05-memory.md#current-d131) | [D432](02-types.md#current-d432) | — |
+| [D133](02-types.md#current-d133) | [D432](02-types.md#current-d432) | — |
+| [D180](05-memory.md#current-d180) | [D432](02-types.md#current-d432) | — |
+| [D314](03-syntax.md#current-d314) | [D432](02-types.md#current-d432) | [D188](03-syntax.md#current-d188) |
+| [D432](02-types.md#current-d432) | — | [D131](05-memory.md#current-d131), [D133](02-types.md#current-d133), [D180](05-memory.md#current-d180), [D314](03-syntax.md#current-d314) |
