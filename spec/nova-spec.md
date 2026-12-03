@@ -6,7 +6,7 @@
 
 ## Chapters
 
-- [Concurrency](concurrency.md) — available for review as a pilot.
+- [Concurrency](concurrency.md)
 - [Modules](modules.md)
 - [Runtime semantics](runtime.md)
 - [Effects](effects.md)

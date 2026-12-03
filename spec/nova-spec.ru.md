@@ -6,7 +6,7 @@
 
 ## Главы
 
-- [Конкурентность](concurrency.ru.md) — пилотная глава доступна для ревью.
+- [Конкурентность](concurrency.ru.md)
 - [Модули](modules.ru.md)
 - [Семантика рантайма](runtime.ru.md)
 - [Эффекты](effects.ru.md)

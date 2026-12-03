@@ -2,8 +2,6 @@
 
 > The English and Russian editions carry equal authority.
 
-This chapter covers module boundaries, imports and name resolution.
-
 ## Module boundaries
 
 A module can be a file or a directory of peer files. In a directory

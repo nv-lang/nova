@@ -2,9 +2,6 @@
 
 > The English and Russian editions carry equal authority.
 
-This chapter covers structured scopes, cancellation, channels,
-parallel results, and access to values across fiber boundaries.
-
 ## Structured scopes and tokens
 
 Use `spawn` to start a child fiber in the enclosing `supervised` scope.
@@ -55,9 +52,9 @@ inherits its enclosing deadline and can shorten it. An already expired
 deadline requests cancellation immediately.
 [D75](decisions/06-concurrency.md#current-d75) → [D408](decisions/06-concurrency.md#current-d408)
 
-When a scope has both a token and a deadline, the first trigger determines
-the cancellation outcome. If the deadline expires first, the scope reports
-`Fail[TimeoutError]` after cleanup unless an `on_timeout:` handler applies.
+If a scope has both a token and a deadline, the first cancellation request
+determines the outcome. If the deadline expires first and no `on_timeout:`
+handler applies, the scope reports `Fail[TimeoutError]` after cleanup.
 A real user failure takes precedence over cancellation. Panic takes
 precedence over user failure.
 [D408](decisions/06-concurrency.md#current-d408),
@@ -158,7 +155,7 @@ Suspending a fiber lets the runtime run other fibers.
 `Channel[T].new(capacity)` returns a pair
 `(ChanWriter[T], ChanReader[T])`. Capacity must be positive.
 `send` transfers ownership of the value and waits for space in a
-full buffer. It returns `false` on a closed channel. `recv()` returns
+full buffer. If the channel is closed, `send` returns `false`. `recv()` returns
 `Some(value)` for a received value and `None` once the closed buffer
 is empty. [D79](decisions/06-concurrency.md#current-d79) → [D91](decisions/06-concurrency.md#current-d91)
 
