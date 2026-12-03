@@ -24,6 +24,31 @@ This index covers decisions tagged for the consolidated specification.
 | [D501](06-concurrency.md#current-d501) | — | [D50](06-concurrency.md#current-d50), [D442](06-concurrency.md#current-d442) |
 | [D503](06-concurrency.md#current-d503) | — | [D415](06-concurrency.md#current-d415), [D441](06-concurrency.md#current-d441) |
 
+## conversions
+
+| Decision | Revised by | Revises |
+| --- | --- | --- |
+| [D44](03-syntax.md#current-d44) | [D489](02-types.md#current-d489) | — |
+| [D52](02-types.md#current-d52) | [D406](02-types.md#current-d406) | — |
+| [D54](03-syntax.md#current-d54) | — | — |
+| [D55](02-types.md#current-d55) | [D489](02-types.md#current-d489), [D496](02-types.md#current-d496) | — |
+| [D73](08-runtime.md#current-d73) | — | — |
+| [D77](08-runtime.md#current-d77) | — | — |
+| [D84](10-overloading.md#current-d84) | — | — |
+| [D325](04-effects.md#current-d325) | — | — |
+| [D367](02-types.md#current-d367) | — | — |
+| [D405](02-types.md#current-d405) | [D491](02-types.md#current-d491) | — |
+| [D406](02-types.md#current-d406) | — | [D52](02-types.md#current-d52) |
+| [D410](03-syntax.md#current-d410) | — | — |
+| [D429](02-types.md#current-d429) | — | — |
+| [D430](04-effects.md#current-d430) | — | — |
+| [D475](02-types.md#current-d475) | — | — |
+| [D477](02-types.md#current-d477) | [D488](02-types.md#current-d488) | — |
+| [D488](02-types.md#current-d488) | — | [D477](02-types.md#current-d477) |
+| [D489](02-types.md#current-d489) | — | [D44](03-syntax.md#current-d44), [D55](02-types.md#current-d55) |
+| [D491](02-types.md#current-d491) | — | [D405](02-types.md#current-d405) |
+| [D496](02-types.md#current-d496) | — | [D55](02-types.md#current-d55) |
+
 ## effects
 
 | Decision | Revised by | Revises |

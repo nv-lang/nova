@@ -10,6 +10,7 @@
 - [Modules](modules.md)
 - [Runtime semantics](runtime.md)
 - [Effects](effects.md)
+- [Type conversions](conversions.md)
 
 ## References
 

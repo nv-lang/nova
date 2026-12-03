@@ -6881,6 +6881,8 @@ effect-операции, same-module `to_str()`-коллизия на `int`-rece
 ---
 
 ## D325 — Единый fallible-контракт: публичный std возвращает `Result` (Plan 177, 2026-06-25)
+<a name="current-d325"></a>
+<!-- feature: conversions; revised-by: -; revises: - -->
 
 **Source:** Plan 177, 2026-06-25 (после развилки A→B1→Вариант 1 + adversarial-критика).
 **Status:** ✅ ACTIVE как нейминг-канон (sign-off владельца 2026-06-25). **Миграция завершена (Plan 177 ЗАКРЫТ 2026-07-04):** stable-std public-fallible = Result-everywhere (Ф.2a base64/json/complex, Ф.2b parse/read_buffer + де-хардкод, Ф.2c коллекторы `sequence`/`partition`); guard + conformance (41/0) зелёные. **Остаток честно маркирован** (Plan 177 §14): (a) `std/concurrency` `race2`/`with_timeout` throw bare-`str` = Plan 173-домен `[M-177-concurrency-throw-fallibility]`; (b) весь `std/_experimental` = defer до стабилизации `[M-177-experimental-fallible-migration]`; (c) codegen-хвост `[M-177-d77-codegen-4way-retract]` (D77 4-way→2-way emit_c) + `[M-172.1-opt-result-over-userenum-typedef-order]`.
@@ -7979,6 +7981,8 @@ brotli-decode — **C-FFI к `libbrotlidec`** (НЕ pure-Nova V1: 120 KB вст�
 Amends [D423](#d423) (§R6 явно выносил div/neg за рамки — теперь закрыто) · Amends [D13](#) (int overflow trap, расширен на div/mod/neg) · [D317](#d317) (Duration overflow — параллельная, НЕ мигрирована, см. §R5) · [D227](03-syntax.md#d227) Rule 4 (негативный литерал в unsigned — hard error, мотивирует reformulation §R4.1) · [D140.4/194](09-tooling.md#d421) (Z3-элизия — механически подключена, СТОРОНА доказательства не реализована, §R5) · Plan [206](../../docs/plans/206-arithmetic-overflow-policy.md) · Plan [206.1](../../docs/plans/206.1-div-neg-trap.md).
 
 ## D430. Проверяемое числовое сужение — `to_<T>` чейн-семья + `RangeError` ([M-numeric-try-narrowing], 2026-07-20)
+<a name="current-d430"></a>
+<!-- feature: conversions; revised-by: -; revises: - -->
 > **Уточнено [D54](03-syntax.md#d54) (2026-11-30, реестр 221.1 №2111):** D54 записывал форму вызова как `@to_<T>()` —
 > опечатка формы; действует записанная здесь `.to_<T>()` (метод на исходном значении; `@` — только в объявлении).
 

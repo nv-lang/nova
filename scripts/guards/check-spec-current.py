@@ -67,7 +67,9 @@ def sources(root):
             fields = METADATA.fullmatch(metadata)
             if not fields or anchor != f'<a name="current-d{number}"></a>':
                 raise ValueError(f"{path}:{line}: invalid metadata or missing current-d{number} anchor")
-            if len(locations) != 1:
+            if any(other_path != path or other_lines[other_line - 1].startswith("## ")
+                   for other_path, other_line, other_lines in locations
+                   if (other_path, other_line) != (path, line)) or key in decisions:
                 raise ValueError(f"{key}: a tagged decision must have a unique heading")
             feature, successors, predecessors, superseded = fields.groups()
             banner = "\n".join(lines[line + 2:line + 10])

@@ -1,100 +1,19 @@
----
-source_rev: e5b206e36
-source_date: 2026-07-26
----
+# Type conversions
 
-> **Informative translation; the Russian text is normative.**
->
-> Russian original (normative): [conversions.ru.md](conversions.ru.md)
+> The English and Russian editions carry equal authority.
 
-# Nova — type conversions
+## Numeric conversions
 
-A consolidated page of all conversion rules in one place. Full
-D-decisions: [D54](decisions/03-syntax.md#d54) (`as`),
-[D52](decisions/02-types.md#d52) (newtype/alias/sum),
-[D325](decisions/04-effects.md#d325) (the unified fallible std contract),
-[D410](decisions/03-syntax.md#d410) (the `to_str`/`bytes` family),
-[D429](decisions/02-types.md#d429) (`#coerce` — zero-cost implicit),
-[D430](decisions/04-effects.md#d430) (checked narrowing `to_*`).
-`From`/`Into`/`TryFrom`/`TryInto` as **protocols** were retracted
-2026-07-06 ([D73](decisions/08-runtime.md#d73)/[D77](decisions/08-runtime.md#d77)) —
-details in the "`from`/`try_from` naming" section below.
+A typed numeric value retains its type. To use it in a position of
+a different numeric type, write `as` or call a checked conversion
+method. The rule also applies to operands. Unary minus accepts a
+signed operand. [D405](decisions/02-types.md#current-d405) ·
+[D491](decisions/02-types.md#current-d491)
 
----
-
-## Conversion mechanisms
-
-| Mechanism | When | Example |
-|---|---|---|
-| `as` | infallible numeric, newtype or sum conversion checked at compile time | `42 as f64`, `n as i16` |
-| `.to_str()` | universal conversion of a value **to a string** (bare-`T` blanket + specializations) | `42.to_str()`, `bs.to_str()` |
-| `T.from(v)` / `T.try_from(v)` | a concrete static constructor — a **naming convention**, NOT a protocol/auto-derive. Legal ONLY when the source is a **concept** rather than a carrier value: for a value the canon is a method on the source, `x.to_*()` (`nv-coding-style` §1а, 2026-07-09; lint `W_STATIC_CONVERSION`) | `Complex.from_polar(r, phi)` |
-| `consume @into_TARGET()` | consuming ownership transfer (a concrete name on the source) | `sb.into_str()`, `wb.into_bytes()` |
-| `#coerce` on a function | declarative **implicit** zero-cost conversion in a position with a known expected type (D429, view/finalize) | `w.write(s)` — `str` implicitly `.bytes()` |
-| `#coerce` on a sum declaration | opt-in for direct wrapping under D496; constructor cost, not a zero-cost guarantee | the unique unary variant of the exact payload type |
-
-> **Implicit coercion is a property of the POSITION, not of the value** (D429 R9/R10, owner 2026-09-10). In a position with a known expected type — a typed binding, an argument, a return — the bare value is the canonical form and the pair is inserted for you. Inside an expression there is no expected type, and the same operation is always written by its own name: `s.bytes().len()`, `sb.into_str().trim()`. `as` never invokes a `#coerce` pair (R10): `as` is the closed, spec-listed table of casts; a `#coerce` pair is user code. There is no third spelling by design.
-
-**Important (2026-07-06 retraction, see below):** `.from(v)` / `.try_from(v)` —
-this is a PAIR of concrete static methods on a concrete type, not a generic
-`From[T]`/`TryFrom[T,E]` protocol. The compiler does **not** synthesize the
-reverse form (`.into()`/`.try_into()`) automatically — the programmer writes
-exactly what they declared. There is no "universal" `.into()` in the language
-anymore.
-
----
-
-## Numeric ↔ numeric
-
-### A value never changes its numeric type by itself ([D491](decisions/02-types.md#d491), [D405](decisions/02-types.md#d405))
-
-Every widening below happens because you wrote `as`. Nova does **not** pick the wider
-type for you when two numeric types meet in one operation, and a typed value does not widen into a
-position of another type either (a binding, an argument, a return, a field, a match arm) -- D491, owner 2026-10-02 — no "take the larger",
-no integer promoted to float, no signed compared against unsigned. Mixed operands are
-a compile error, and the conversion you meant is written down.
-
-This is the rule C spent decades teaching everyone to fear: `u32(4294967295) ==
-i32(-1)` is `true` in C, because the signed operand is converted to unsigned behind
-your back. In Nova it does not compile.
-
-The 2026-09-04 amendment states the rule by **category** rather than by listing
-operators, after three doors were measured outside the original list: relational
-operands of different signedness, an integer against a float, and negation of an
-unsigned value. All three answered, and answered wrongly.
-
-Two relaxations, and both are about **literals only**, where no second type exists to
-disagree with:
-
-- a float literal is accepted in a float position without `as` (`ro x f32 = 1.5`);
-- an untyped literal adapts to the float operand beside it (`b + 1` where `b f64`),
-  the way an untyped constant does in Go.
-
-One rule stands behind both ([D489](decisions/02-types.md#d489)): **a literal takes the type of its
-position when its exact value is representable there**, and the literal's form sets its kind. An
-integer literal goes to any integer type within range and to a float when exact (`16777217` in
-`f32` is `E_LIT_INEXACT`); a fractional one goes to floats only, so `2.0` in `int` is an error; a
-character goes to `char` only, to a number through `as`. The rule holds in a `match` pattern and
-in the second operand too (`x == 300` with `x u8` is an error).
-
-A value of type `int` next to a value of type `f64` is still an error, literal or not.
-
-**Belonging to one category is not permission to mix inside it.** Both `f32` and `f64`
-are floats; `f32 < f64` is still an error. Both `i32` and `i64` are signed integers;
-`i64 < i32` is still an error. The category decides which operators exist for a type,
-not which pairs of types may meet. Every one of these is refused, and the conversion
-you intend is written with `as`:
-
-```nova
-u32 == i32     // ошибка — разная знаковость
-i64 < i32      // ошибка — разная ширина
-f32 < f64      // ошибка — разная ширина, оба float
-int < f64      // ошибка — целое против float
-```
-
-**Unary minus is defined for signed types only.** `-x` with an unsigned `x` is a compile
-error, not a modular wrap (`-200u8` does not become `56`); what you mean is written
-`-(x as i16)`.
+An integer literal can take the expected type if it is exactly
+representable. A fractional literal takes a floating-point type
+with rounding. [Literal rules](syntax.md) ·
+[D44](decisions/03-syntax.md#current-d44) · [D489](decisions/02-types.md#current-d489)
 
 ### Explicit numeric conversions
 
@@ -109,7 +28,7 @@ error, not a modular wrap (`-200u8` does not become `56`); what you mean is writ
 
 `int` and `i64` are distinct types. So are `uint` and `u64`. Use `as`
 between them even where their widths match.
-[D54](decisions/03-syntax.md#d54) · [D129 and D130](decisions/02-types.md).
+[D54](decisions/03-syntax.md#current-d54) · [D129 and D130](decisions/02-types.md).
 
 ### Checked conversions
 
@@ -118,7 +37,7 @@ integer range. The result is a `Result` with `RangeError.AboveMax`
 or `RangeError.BelowMin`. When the source is floating point, the
 operation truncates toward zero before checking the range. Positive
 infinity gives `AboveMax`. Negative infinity and NaN give `BelowMin`.
-[D430](decisions/04-effects.md#d430).
+[D430](decisions/04-effects.md#current-d430).
 
 The example contrasts the result of `as u8` with the error from
 `to_u8()`. It then shows saturation and the result of casting NaN.
@@ -154,7 +73,7 @@ as `to_int()`, `to_i64()` and `to_u32()` return `Result` with
 Valid radices are 2 through 36. If a digit is invalid, the error is
 `InvalidDigit { at int }`. The field `at` is the byte offset of the
 digit. Out-of-range values return `AboveMax` or `BelowMin`.
-[Integer parsing](../std/src/runtime/string/parse.nv) · [D325](decisions/04-effects.md#d325).
+[Integer parsing](../std/src/runtime/string/parse.nv) · [D325](decisions/04-effects.md#current-d325).
 
 Use `to_f32()` or `to_f64()` to parse a decimal value. Both methods
 accept an optional sign and exponent and use a decimal point. They
@@ -172,36 +91,16 @@ An empty string gives `ParseBoolError.Empty`. Any other spelling gives
 Use `to_str()` to produce the string representation of a value. For
 floating-point values, the shortest format produces a decimal value
 that parses back to the same floating-point value.
-[D410](decisions/03-syntax.md#d410) · [D475](decisions/02-types.md).
+[D410](decisions/03-syntax.md#current-d410) · [D475](decisions/02-types.md#current-d475).
 
 ## `char`, `u8`, `[]u8` and `str`
 
-### char → str (UTF-8 encode)
+### Strings and characters
 
-| Via | Semantics |
-|---|---|
-| `c.to_str()` | infallible UTF-8 encode (1-4 bytes) — a specialization of the `to_str()` blanket, byte-identical to the former `str.from(char)` |
-
-### str → char (single codepoint, fallible)
-
-**Canon (Plan 232.1 T1, owner decision "add", 2026-07-26):**
-`s.to_char()` parses EXACTLY one Unicode codepoint (not a byte — `"é".to_char()`
-succeeds, even though `é` is 2 UTF-8 bytes). A receiver form on the source,
-the same principle as `str @to_int()`.
-
-| Via | Failure |
-|---|---|
-| `s.to_char() -> Result[char, ParseCharError]` | empty → `Err(Empty)`; >1 codepoint → `Err(TooManyChars)` |
-
-```nova
-assert("a".to_char() == Ok('a'))
-assert("ab".to_char() == Err(TooManyChars))    // строгий отказ, не first-char silently
-```
-
-`type ParseCharError enum Empty | TooManyChars` (`std/runtime/string/parse.nv`)
-— does **NOT** reuse `CharError` (see the "int → char" section below): that
-domain is a codepoint outside the Unicode scalar value range/surrogates,
-unreachable for str→char (the bytes of a `str` are already valid UTF-8, R-UTF8).
+`c.to_str()` encodes a character as UTF-8. The method `s.to_char()`
+reads one code point and returns `Result[char, ParseCharError]`.
+An empty string gives `Empty`, and multiple code points give
+`TooManyChars`. [Parsing implementation](../std/src/runtime/string/parse.nv).
 
 ### Integer to character
 
@@ -214,7 +113,7 @@ returns `Result[char, CharError]`.
 | `CharError.AboveMax` | `n > 0x10FFFF` |
 | `CharError.Invalid` | `n` is in the surrogate range `0xD800..=0xDFFF` |
 
-[D54](decisions/03-syntax.md#d54) · [Implementation](../std/src/runtime/char.nv).
+[D54](decisions/03-syntax.md#current-d54) · [Implementation](../std/src/runtime/char.nv).
 
 The example prints the hexadecimal integer, the character `A`, and
 the error case for a surrogate.
@@ -247,11 +146,11 @@ fn main() Io -> () {
 
 ### `char` → `u8`
 
-The method `c.to_u8()` returns `Result[u8, RangeError]`. A code point above `0xFF` returns `Err(RangeError.AboveMax)`. Use `'A' as u8` or `'A' as int` for a character literal that fits, as specified by D54. The byte type is `u8` under [D367](decisions/02-types.md#d367-удаление-byte-каноническое-имя--u8).
+The method `c.to_u8()` returns `Result[u8, RangeError]`. A code point above `0xFF` returns `Err(RangeError.AboveMax)`. Use `'A' as u8` or `'A' as int` for a character literal that fits, as specified by D54. The byte type is `u8` under [D367](decisions/02-types.md#current-d367).
 
 ### UTF-8 conversions
 
-Decoding bytes yields a UTF-8 string. The concrete overload for `[]u8` takes precedence under [D84](decisions/10-overloading.md#d84). Checked conversion follows D325.
+Decoding bytes yields a UTF-8 string. The concrete overload for `[]u8` takes precedence under [D84](decisions/10-overloading.md#current-d84). Checked conversion follows D325.
 
 | Call | Result |
 |---|---|
@@ -260,7 +159,7 @@ Decoding bytes yields a UTF-8 string. The concrete overload for `[]u8` takes pre
 | `unsafe { bs.to_str_unchecked() }` | `str`. Copies bytes. The caller guarantees valid UTF-8. |
 | `unsafe { bs.into_str_unchecked() }` | `str`. Consumes the array and reuses its buffer. The caller guarantees valid UTF-8. |
 
-The method `s.bytes()` returns `ro []u8` without copying under [D410](decisions/03-syntax.md#d410).
+The method `s.bytes()` returns `ro []u8` without copying under [D410](decisions/03-syntax.md#current-d410).
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_utf8_conversion_example.nv -->
 
@@ -309,100 +208,45 @@ fn main() Io -> () {
 
 ---
 
-## Newtype ↔ underlying
+## Newtype and underlying type
 
-A newtype (`type X Y`, without `alias`, [D52](decisions/02-types.md#d52)) —
-a type **separate** from the source; conversion is an explicit `as` (identity,
-same C-repr). This differs from `alias` (`type X alias Y`) — there `X` and `Y`
-are interchangeable **without any cast** (not a separate type).
+`type Row int` declares a distinct type. For a typed value, use
+the explicit constructor `Row(n)` or the cast `n as Row`. The
+constructor accepts an underlying value. The cast `r as int`
+extracts the representation. An alias `type Row alias int`
+retains the identity of the underlying type.
+[D52](decisions/02-types.md#current-d52) · [D54](decisions/03-syntax.md#current-d54)
 
-| Via | Semantics |
-|---|---|
-| `n as MyNewtype` | identity (same C representation) |
-| `nt as int` | identity |
+With an expected type of `Row`, an untyped constant expression
+follows the rules of the underlying type. Arithmetic on two
+values of the same numeric newtype returns that type. A literal
+operand takes the expected type under D489.
+[D55](decisions/02-types.md#current-d55)
 
-```nova
-type UserId int
-ro u UserId = 42 as UserId
-ro n int = u as int            // 42
-```
+Under D52, the constructor rejects an argument of the same newtype
+with `E_NEWTYPE_CTOR_SELF`. The Oracle deviation is tracked in
+[registry entry 1596](../docs/plans/221.1-bug-sweep.md).
 
-**The implicit half and its boundary (D55 amend, 2026-08-21).** At a position
-with an explicit expected type a newtype wraps itself -- but for an UNTYPED
-CONSTANT only. A typed variable needs the explicit form; the boundary is Go's,
-which D52 cites when recommending the form.
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_newtype_conversion_example.nv -->
 
 ```nova
+module standalone.spec_newtype_conversion_example
+
 type Row int
-ro a Row = 100                 // ok -- a constant
-ro b Row = 40 + 60             // ok -- constant arithmetic
-ro n = 100
-ro c Row = n                   // ERROR E7301 -- a typed variable
-ro d Row = Row(n)              // ok
-ro e Row = n as Row            // ok
-ro g Row = Row(d)              // ERROR E_NEWTYPE_CTOR_SELF -- d is already Row
+
+fn main() Io -> () {
+    ro first Row = 40 + 60
+    ro underlying int = 7
+    ro second = Row(underlying)
+    ro third = second + 1
+    println(first as int)
+    println(third as int)
+}
 ```
-
-> **Refined 2026-11-30 (spec desync hunt of 2026-11-30, registry 221.1 No.2108):** the example follows
-> [D52](decisions/02-types.md#d52) -- `Row(d)` with `d Row` is an error `E_NEWTYPE_CTOR_SELF`.
-> Carrier caveat: as of 2026-10-02 the Oracle accepts the construct as an identity -- an open
-> deviation of the compiler from the norm (registry 221.1 No.1596); the norm does not change.
-
-**Sums follow [D496](decisions/02-types.md#d496) (owner's normative decision of 2026-11-18, not yet implemented).**
-`#coerce` annotates the target sum declaration, not a variant or a pair.
-
-| Source | Implicit wrapping into the expected sum |
-|---|---|
-| Already typed value (variable, call, field) | Only with `#coerce` on the target sum and exactly one matching variant with exactly one parameter of the source's exact type after generic substitution |
-| Literal (scalar or collection, record/map) | The D55 exception remains independent of the attribute; sum-wrap still requires unary arity and an unambiguous variant |
-
-A literal container, including `ro v JsonValue = {name: "Jon", age: 45}`, does not permit
-lifting a nested already typed variable into a strict sum. Two matching unary variants are
-ambiguous; variants with 0 or 2+ parameters require an explicit `Type.Variant`.
-Exact type wins before wrapping: an existing `Sum` is not wrapped into itself. No new numeric widening
-(D491) or coercion chains (D429 R4, one step) are introduced. The `throw`/`?`/`??` channels obey the same
-conditions, not general sum-widening: std must annotate target sums or use explicit constructors.
-Other type, effect and ownership requirements remain; the semantics of `as` are not extended.
-The newtype rule above is unchanged: its former softness requires a FUNCTION
-[`#coerce`](decisions/02-types.md#d429) pair within that mechanism's limits, not an attribute on the newtype.
-
-**A variant constructor is judged against the expected instance (D55 amend,
-2026-10-01).** The payload is checked against the variant's field in the
-INSTANCE the position expects, its arity against the declaration, and a
-constructor with no type source at all is refused rather than given a default:
-
-```nova
-fn bad() -> Option[str] => Some(1)   // ERROR E7301 -- Option[int] is not Option[str]
-ro p = Some(1, 2)                    // ERROR E_VARIANT_CTOR_ARITY
-ro q = None                          // ERROR E_VARIANT_CTOR_UNTYPED -- annotate it
-ro r Option[str] = None              // ok
-ro s = Some(1)                       // ok -- Option[int], from the payload
-```
-
-**Operators on a newtype stay inside the newtype ([D52](decisions/02-types.md#d52) amend,
-2026-09-04).** Arithmetic and comparison are defined between two values of the *same*
-newtype (plus a literal, which adapts); the arithmetic result is that newtype, a
-comparison is `bool`. Two different newtypes over the same representation, or a newtype
-against a value of the representation, do not meet in an operator — the conversion is
-written with `as`. This is Go's rule for `type FnRow int`, and it is what makes typed
-indices worth having: `row_id == ty_id` must not compile.
-
-```nova
-type FnRow int
-type TyId int
-ro a = 1 as FnRow
-ro t = 1 as TyId
-ro n = 1
-a + 1              // ok — литерал адаптируется, результат FnRow
-a == t             // ошибка — разные newtype
-a + n              // ошибка — newtype против типизированного int; пишется (a as int) + n
-```
-
----
 
 ## Numeric discriminants
 
-Declare a sum type with the `enum` keyword under [D406](decisions/02-types.md#d406). In the declaration below, `as int` extracts the variant’s discriminant. To map an integer to a variant, use `match` and handle numbers with no corresponding variant.
+Declare a sum type with the `enum` keyword under [D406](decisions/02-types.md#current-d406). In the declaration below, `as int` extracts the variant’s discriminant. To map an integer to a variant, use `match` and handle numbers with no corresponding variant.
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_discriminant_example.nv -->
 
@@ -416,39 +260,28 @@ fn main() Io -> () => println(ErrorCode.NotFound as int)
 
 ---
 
-## Strict if cond:bool / while cond:bool
+## Boolean conditions
 
-`if cond`, `while cond`, `cond1 && cond2`, `cond1 || cond2` —
-**cond must be `bool`**. Truthy-int (`if a` where `a: int`)
-is forbidden.
-
-```nova
-ro n int = 5
-if n { ... }                    // ❌ compile error
-if n != 0 { ... }               // ✅
-```
-
-**Precedents:** Rust, Swift, Kotlin — all require bool. Python/C/JS —
-truthy, a known bug-class.
-
----
+Conditions in `if` and `while` and the operands of `&&` and `||`
+have type `bool`. To test a number, use a comparison such as `n != 0`.
 
 ## Implicit conversion with `#coerce`
 
-### Function pairs ([D429](decisions/02-types.md#d429))
+### Function pairs ([D429](decisions/02-types.md#current-d429))
 
 Declare `#coerce` on an effect-free unary function to convert its input to its result type. In a position with a known expected type, write the input expression directly. An exact match takes precedence. Each pair of types has at most one declaration, and the compiler inserts at most one conversion per position. Generic pairs follow the same rules. The `as` operator uses its own conversion rules.
 
 - A **view** method returns a read-only borrow without allocating. The position must accept a read-only value. For example, a `str` can supply a `ro []u8` through `str @bytes()`. To obtain owned bytes, call `s.bytes().clone()`. A position that requires ownership or mutable access rejects a view with `E_READONLY_COERCE`.
 - A **finalize** method moves the result out of a `consume` receiver. For example, passing a `StringBuilder` where `str` is expected calls `@into_str()` and consumes the builder. This applies to arguments, typed bindings, fields, collection elements and returns. The ordinary rules for use after consumption and cleanup apply (D131).
 
-### Conversion to a sum type ([D496](decisions/02-types.md#d496))
+### Conversion to a sum type ([D496](decisions/02-types.md#current-d496))
 
 For an already typed value, declare `#coerce` on the target sum. An exact match with the sum type takes precedence. Otherwise, exactly one variant must accept the value through one parameter of that exact type after generic substitution. Numeric widening does not participate (D491). Use `Type.Variant(value)` to select a variant explicitly.
 
 The literal exception in D55 allows scalar, collection, record and map literals in a position with a known expected type to wrap in a unique matching unary variant without the attribute. An already typed value inside a literal follows the normal wrapping rule. The same conditions apply in error channels (`throw`, `?`, `??`).
 
 Wrapping has the cost of the corresponding constructor. Representation and placement follow D477 and D488. D496 records the compiler implementation as pending.
+[D477](decisions/02-types.md#current-d477) → [D488](decisions/02-types.md#current-d488)
 
 ---
 
@@ -458,25 +291,12 @@ For a conversion of an existing value, define a method on the source
 type. Use `to_<target>()` for a conversion that leaves ownership with
 the caller. If conversion can fail, return `Result`. Use a specific
 `into_<target>()` method with a `consume` receiver for a conversion
-that takes ownership. [D325](decisions/04-effects.md#d325) ·
-[D410](decisions/03-syntax.md#d410)
+that takes ownership. [D325](decisions/04-effects.md#current-d325) ·
+[D410](decisions/03-syntax.md#current-d410)
 
 Use names such as `from_polar` for construction from a representation
 described by several values. Use `Type.new(...)` as the ordinary
 constructor. Use the prefix `try_` only when there is a corresponding
 operation without the prefix that cannot fail. These names do not
 introduce conversion protocols. Implement each conversion direction
-explicitly. [D73](decisions/08-runtime.md#d73) · [D77](decisions/08-runtime.md#d77)
-
-## References
-
-- [03-syntax.md → D54](decisions/03-syntax.md#d54) — the `as` operator
-- [03-syntax.md → D44](decisions/03-syntax.md#d44) — numeric literals
-- [03-syntax.md → D410](decisions/03-syntax.md#d410) — the `to_str`/`bytes`/`into_*` name family
-- [02-types.md → D52](decisions/02-types.md#d52) — newtype/alias/sum declarations
-- [02-types.md → D406](decisions/02-types.md#d406) — the `enum` marker of a sum type
-- [02-types.md → D429](decisions/02-types.md#d429) — `#coerce` (zero-cost implicit view/finalize)
-- [04-effects.md → D430](decisions/04-effects.md#d430) — checked narrowing `to_*`
-- [04-effects.md → D325](decisions/04-effects.md#d325) — the unified fallible std contract (Result-everywhere)
-- [08-runtime.md → D73](decisions/08-runtime.md#d73) — `From`/`Into` (⛔ protocol retracted 2026-07-06)
-- [08-runtime.md → D77](decisions/08-runtime.md#d77) — `TryFrom`/`TryInto` (⛔ protocol retracted 2026-07-06)
+explicitly. [D73](decisions/08-runtime.md#current-d73) · [D77](decisions/08-runtime.md#current-d77)

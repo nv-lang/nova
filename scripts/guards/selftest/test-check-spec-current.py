@@ -77,6 +77,18 @@ A separate rule.
             self.assertEqual(result.returncode, 1, result.stdout)
             self.assertIn(error, result.stderr)
 
+    def test_same_file_amendment_affects_review_hash(self):
+        before = (self.root / guard.REVIEWS).read_text(encoding="utf-8")
+        self.write(self.source, self.rule + "\n### D2 amendment\nAn additional rule.\n")
+        self.check("--record-review", "concurrency")
+        after = (self.root / guard.REVIEWS).read_text(encoding="utf-8")
+        self.assertNotEqual(before, after)
+        self.check()
+
+    def test_second_primary_heading_is_rejected(self):
+        self.write(self.source, self.rule + "\n## D2. Another primary rule\n")
+        self.check(error="a tagged decision must have a unique heading")
+
     def test_language_pair_per_commit(self):
         self.write(self.chapters[0], self.citation + "\nRU change\n")
         self.check(error="working tree: change both languages")
