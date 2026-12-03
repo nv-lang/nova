@@ -249,33 +249,41 @@ fn main() Io -> () {
 
 The method `c.to_u8()` returns `Result[u8, RangeError]`. A code point above `0xFF` returns `Err(RangeError.AboveMax)`. Use `'A' as u8` or `'A' as int` for a character literal that fits, as specified by D54. The byte type is `u8` under [D367](decisions/02-types.md#d367-удаление-byte-каноническое-имя--u8).
 
-### []u8 ↔ str — the unified `to_str` family (D325/174.1)
+### UTF-8 conversions
 
-**Canon:** `[]u8` decode also goes through `to_str()` — a concrete
-overload (arity/semantics of decode, not format) beats the bare-`T` blanket
-by the "concrete beats generic" rule ([D84](decisions/10-overloading.md#d84)).
-`str.try_from([]u8)` / the separate `str.from_bytes(...)` — historical
-names, **withdrawn**, only the forms below are current:
+Decoding bytes yields a UTF-8 string. The concrete overload for `[]u8` takes precedence under [D84](decisions/10-overloading.md#d84). Checked conversion follows D325.
 
-| Form | Type | Semantics |
-|---|---|---|
-| `bs.to_str()` | `-> Result[str, Utf8Error]` | checked decode; `Utf8Error{byte_offset}` points at the first invalid byte |
-| `bs.to_str_lossy()` | `-> str` | infallible, invalid sequences are replaced with a replacement character |
-| `unsafe { bs.to_str_unchecked() }` | `-> str` | unchecked, the caller guarantees valid UTF-8 |
-| `unsafe { bs.consume.into_str_unchecked() }` | `-> str` | as above, but a consuming zero-copy move of the buffer |
+| Call | Result |
+|---|---|
+| `bs.to_str()` | `Result[str, Utf8Error]`. The `byte_offset` field identifies the error offset in bytes. |
+| `bs.to_str_lossy()` | `str`. Replaces malformed input with U+FFFD. |
+| `unsafe { bs.to_str_unchecked() }` | `str`. Copies bytes. The caller guarantees valid UTF-8. |
+| `unsafe { bs.into_str_unchecked() }` | `str`. Consumes the array and reuses its buffer. The caller guarantees valid UTF-8. |
+
+The method `s.bytes()` returns `ro []u8` without copying under [D410](decisions/03-syntax.md#d410).
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_utf8_conversion_example.nv -->
 
 ```nova
+module standalone.spec_utf8_conversion_example
+
 fn decode(bytes []u8) -> str =>
     match bytes.to_str() {
-        Ok(s)                        => s
-        Err(Utf8Error{byte_offset})  => "invalid UTF-8 at ${byte_offset}"
+        Ok(s) => s
+        Err(err) => "invalid UTF-8 at ${err.byte_offset}"
     }
-```
 
-**str → []u8** (view, infallible, zero-copy) — a bare view, not a
-transformation: `s.bytes() -> ro []u8` ([D410](decisions/03-syntax.md#d410) —
-`as_bytes` was renamed to `bytes`; this same name is the first declared
-`#coerce` pair, see the "Zero-cost implicit conversions" section below).
+fn main() Io -> () {
+    ro valid []u8 = [0xC3, 0xA9]
+    ro invalid []u8 = [65, 0xFF]
+    println(decode(valid))
+    println(decode(invalid))
+    println(invalid.to_str_lossy())
+    println(unsafe { valid.to_str_unchecked() })
+    ro owned []u8 = [0xC3, 0xA9]
+    println(unsafe { owned.into_str_unchecked() })
+}
+```
 
 ---
 

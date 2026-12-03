@@ -242,33 +242,41 @@ fn main() Io -> () {
 
 Метод `c.to_u8()` возвращает `Result[u8, RangeError]`. Кодовая точка выше `0xFF` даёт `Err(RangeError.AboveMax)`. Для подходящего символьного литерала можно записать `'A' as u8` или `'A' as int` по D54. Тип байта называется `u8` по [D367](decisions/02-types.md#d367-удаление-byte-каноническое-имя--u8).
 
-### []u8 ↔ str — единая `to_str`-семья (D325/174.1)
+### Преобразования UTF-8
 
-**Канон:** `[]u8`-decode тоже идёт через `to_str()` — конкретная
-перегрузка (arity/семантика decode, не format) побеждает bare-`T` blanket
-по правилу «конкретное побеждает generic» ([D84](decisions/10-overloading.md#d84)).
-`str.try_from([]u8)` / отдельный `str.from_bytes(...)` — исторические
-имена, **отозваны**, актуальны только формы ниже:
+Декодирование байтов возвращает строку UTF-8. Метод для `[]u8` выбирается по правилу конкретной перегрузки [D84](decisions/10-overloading.md#d84). Контракт проверяемого преобразования следует D325.
 
-| Форма | Тип | Семантика |
-|---|---|---|
-| `bs.to_str()` | `-> Result[str, Utf8Error]` | checked decode; `Utf8Error{byte_offset}` указывает первый невалидный байт |
-| `bs.to_str_lossy()` | `-> str` | infallible, невалидные последовательности заменяются replacement-символом |
-| `unsafe { bs.to_str_unchecked() }` | `-> str` | без проверки, вызывающий гарантирует валидный UTF-8 |
-| `unsafe { bs.consume.into_str_unchecked() }` | `-> str` | как выше, но потребляющий zero-copy move буфера |
+| Вызов | Результат |
+|---|---|
+| `bs.to_str()` | `Result[str, Utf8Error]`. Поле `byte_offset` содержит смещение ошибки в байтах. |
+| `bs.to_str_lossy()` | `str`. Некорректный ввод заменяется символами U+FFFD. |
+| `unsafe { bs.to_str_unchecked() }` | `str`. Копирует байты, корректность UTF-8 гарантирует вызывающий. |
+| `unsafe { bs.into_str_unchecked() }` | `str`. Потребляет массив и использует его буфер. Корректность UTF-8 гарантирует вызывающий. |
+
+Метод `s.bytes()` возвращает `ro []u8` без копирования по [D410](decisions/03-syntax.md#d410).
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_utf8_conversion_example.nv -->
 
 ```nova
+module standalone.spec_utf8_conversion_example
+
 fn decode(bytes []u8) -> str =>
     match bytes.to_str() {
-        Ok(s)                        => s
-        Err(Utf8Error{byte_offset})  => "invalid UTF-8 at ${byte_offset}"
+        Ok(s) => s
+        Err(err) => "invalid UTF-8 at ${err.byte_offset}"
     }
-```
 
-**str → []u8** (view, infallible, zero-copy) — голый вид, не
-трансформация: `s.bytes() -> ro []u8` ([D410](decisions/03-syntax.md#d410) —
-`as_bytes` переименован в `bytes`; это же имя — первая объявленная
-`#coerce`-пара, см. раздел «Zero-cost неявные конверсии» ниже).
+fn main() Io -> () {
+    ro valid []u8 = [0xC3, 0xA9]
+    ro invalid []u8 = [65, 0xFF]
+    println(decode(valid))
+    println(decode(invalid))
+    println(invalid.to_str_lossy())
+    println(unsafe { valid.to_str_unchecked() })
+    ro owned []u8 = [0xC3, 0xA9]
+    println(unsafe { owned.into_str_unchecked() })
+}
+```
 
 ---
 
