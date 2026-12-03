@@ -24,6 +24,31 @@ This index covers decisions tagged for the consolidated specification.
 | [D501](06-concurrency.md#current-d501) | — | [D50](06-concurrency.md#current-d50), [D442](06-concurrency.md#current-d442) |
 | [D503](06-concurrency.md#current-d503) | — | [D415](06-concurrency.md#current-d415), [D441](06-concurrency.md#current-d441) |
 
+## effects
+
+| Decision | Revised by | Revises |
+| --- | --- | --- |
+| [D28](04-effects.md#current-d28) | — | — |
+| [D31](04-effects.md#current-d31) | — | — |
+| [D61](04-effects.md#current-d61) | [D434](04-effects.md#current-d434) | — |
+| [D62](04-effects.md#current-d62) | — | — |
+| [D63](04-effects.md#current-d63) | — | — |
+| [D85](04-effects.md#current-d85) | — | — |
+| [D86](04-effects.md#current-d86) | — | — |
+| [D142](02-types.md#current-d142) | — | — |
+| [D158](03-syntax.md#current-d158) | — | — |
+| [D172](06-concurrency.md#current-d172) | — | — |
+| [D196](03-syntax.md#current-d196) | — | — |
+| [D416](06-concurrency.md#current-d416) | — | — |
+| [D431](04-effects.md#current-d431) | — | — |
+| [D434](04-effects.md#current-d434) | — | [D61](04-effects.md#current-d61) |
+| [D448](04-effects.md#current-d448) | — | — |
+| [D453](04-effects.md#current-d453) | [D492](04-effects.md#current-d492) | — |
+| [D456](04-effects.md#current-d456) | — | — |
+| [D462](08-runtime.md#current-d462) | [D463](08-runtime.md#current-d463) | — |
+| [D463](08-runtime.md#current-d463) | — | [D462](08-runtime.md#current-d462) |
+| [D492](04-effects.md#current-d492) | — | [D453](04-effects.md#current-d453) |
+
 ## modules
 
 | Decision | Revised by | Revises |

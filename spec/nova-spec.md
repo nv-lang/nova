@@ -9,6 +9,7 @@
 - [Concurrency](concurrency.md) — available for review as a pilot.
 - [Modules](modules.md)
 - [Runtime semantics](runtime.md)
+- [Effects](effects.md)
 
 ## References
 

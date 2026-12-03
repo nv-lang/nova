@@ -7590,6 +7590,8 @@ TS: у TS `any` молча гасит ошибки — в Nova такого пу
 ---
 
 ## D142. protocol/effect declaration ↔ literal symmetry
+<a name="current-d142"></a>
+<!-- feature: effects; revised-by: -; revises: - -->
 
 > **Plan 97.** Принято 2026-05-23. Объединяет `Q-keyword-symmetry`
 > (`open-questions.md`) с `Q-static-method-protocol` (D58).

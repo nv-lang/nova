@@ -5530,6 +5530,8 @@ N-party rendezvous (Barrier/CountDownLatch), wait-until-predicate (Condvar) —
 ---
 
 ## D172. `#realtime` / `#blocking` attribute-only model + sync-class annotations (Plan 103.6, amended Plan 113)
+<a name="current-d172"></a>
+<!-- feature: effects; revised-by: -; revises: - -->
 > **Амендмент [D502](#d502) (2026-11-29):** offload блокирующей работы идёт в пул Nova, растущий
 > по спросу, а не только в пул libuv (его размер фиксирован при инициализации).
 
@@ -7811,6 +7813,8 @@ std (`concurrency/cancellation.nv` `within`/`race2` — реальные TOCTOU-
 main.nv`) переписан на явный move.
 
 ## D416. Supervision-as-effect — `Supervisor`/`on_child_fail(idx int, err any) -> Decision` (Plan 173.2)
+<a name="current-d416"></a>
+<!-- feature: effects; revised-by: -; revises: - -->
 
 > Дом [Plan 173.2](../../docs/plans/173.2-supervision-as-effect.md)
 > (sign-off решений §2 2026-06-21; §3b-резолюция owner 2026-06-26; реализация

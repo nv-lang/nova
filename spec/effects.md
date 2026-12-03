@@ -1,13 +1,6 @@
----
-source_rev: 0d3b6f8a3
-source_date: 2026-10-12
----
+# Effects
 
-> **Informative translation; the Russian text is normative.**
->
-> Russian original (normative): [effects.ru.md](effects.ru.md)
-
-# Nova — the effect system
+> The English and Russian editions carry equal authority.
 
 ## Declaring and handling effects
 
@@ -15,13 +8,13 @@ An effect declares operations. A handler provides their implementation.
 Use an effect if the caller must be able to choose the implementation
 with `with`. Use a protocol if the operations belong to the value's
 type. An effect type declares operation signatures and has no fields.
-A handler can capture the state it needs. [D61](decisions/04-effects.md#d61) · [D62](decisions/04-effects.md#d62)
+A handler can capture the state it needs. [D61](decisions/04-effects.md#current-d61) · [D62](decisions/04-effects.md#current-d62)
 
 Write the effect list after the parameters and before `->`. In the
 example, `read_counter` calls the `Counter` operation directly and
 declares `Counter`. The `with` block installs the handler for the body
 and the functions called from it. The program prints `42`.
-[D28](decisions/04-effects.md#d28) · [D61](decisions/04-effects.md#d61)
+[D28](decisions/04-effects.md#current-d28) · [D61](decisions/04-effects.md#current-d61)
 
 <!-- nova-example: ../spec_tests/conformance/standalone/effects_handler_example.nv -->
 
@@ -51,20 +44,50 @@ Declare an effect with `type X effect { … }`. Create a handler with
 `effect X { … }`. Give each handler operation an explicit return type
 that matches the effect declaration. Parameter types can be inferred
 from the declaration. If the effect has one operation, you can use
-a lambda as the handler. [D31](decisions/04-effects.md#d31) ·
-[D61](decisions/04-effects.md#d61) · [D142](decisions/02-types.md#d142) ·
-[D434](decisions/04-effects.md#d434)
+a lambda as the handler. [D31](decisions/04-effects.md#current-d31) ·
+[D142](decisions/02-types.md#current-d142) ·
+[D61](decisions/04-effects.md#current-d61) → [D434](decisions/04-effects.md#current-d434)
 
 A handler operation's normal result must match the declared result of
 that operation. The final expression of the body determines the type
 of the `with` block. If the handler leaves the block with
 `interrupt value`, the value must be compatible with that block type.
-[D61 §10](decisions/04-effects.md#d61)
+[D61](decisions/04-effects.md#current-d61)
 
 The effect name identifies an effect in a function signature. Qualify an
 operation with that name to call it through the active handler. In a
 value expression, the effect name denotes the active handler.
-[D61](decisions/04-effects.md#d61)
+[D61](decisions/04-effects.md#current-d61)
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_handler_result_example.nv -->
+
+```nova
+module standalone.spec_handler_result_example
+
+type Counter effect {
+    fn read() -> int
+}
+
+fn main() Io -> () {
+    ro normal_handler = effect Counter {
+        read() -> int => 42
+    }
+    ro normal = with Counter = normal_handler {
+        ro n = Counter.read()
+        "count: ${n}"
+    }
+    println(normal)
+
+    ro early_handler = effect Counter {
+        read() -> int => interrupt "unavailable"
+    }
+    ro early = with Counter = early_handler {
+        ro n = Counter.read()
+        "count: ${n}"
+    }
+    println(early)
+}
+```
 
 ## Effects in the standard library
 
@@ -80,8 +103,8 @@ value expression, the effect name denotes the active handler.
 | `Os` | Access the operating system |
 | `Proc` | Start and control child processes |
 
-Process operations are described in [D453](decisions/04-effects.md#d453)
-and [D492](decisions/04-effects.md#d492). For detached fibers, the
+Process operations are described in [D453](decisions/04-effects.md#current-d453)
+and [D492](decisions/04-effects.md#current-d492). For detached fibers, the
 signature uses the reserved effect name `Detach`.
 [D50](decisions/06-concurrency.md#current-d50)
 
@@ -93,7 +116,7 @@ the rest of the signature is compatible. An empty effect list on the
 slot accepts any effect list. Storing or passing the function preserves
 its effect obligations. The checker applies those obligations at the
 call. Use `forbid` to restrict which effects may run in a block.
-[D448](decisions/04-effects.md) · [D63](decisions/04-effects.md#d63)
+[D448](decisions/04-effects.md#current-d448) · [D63](decisions/04-effects.md#current-d63)
 
 ## Declaring direct and transitive effects
 
@@ -103,8 +126,8 @@ infer direct effects from the body. The compiler counts the effects of
 an inserted `@cleanup` call as direct effects of the function that
 owns the resource. If the cleanup can fail, the signature must account
 for the corresponding `Fail[E]`.
-[D28](decisions/04-effects.md#d28) · [D62](decisions/04-effects.md#d62) ·
-[D432](decisions/02-types.md#d432)
+[D28](decisions/04-effects.md#current-d28) · [D62](decisions/04-effects.md#current-d62) ·
+[D432](decisions/02-types.md#current-d432)
 
 If a function calls another function whose effects are unhandled, check
 the caller's effect list. By default, an undeclared ordinary transitive
@@ -113,8 +136,8 @@ or with `transit_effects = "off"` in `nova.toml`. In
 `--strict-effects` mode, an undeclared transitive effect produces
 `E_UNDECLARED_TRANSITIVE_EFFECT`. This check also applies to private
 functions. The mode still applies the minimum rule for function slots.
-[D28](decisions/04-effects.md#d28) · [D62](decisions/04-effects.md#d62) ·
-[D448](decisions/04-effects.md)
+[D28](decisions/04-effects.md#current-d28) · [D62](decisions/04-effects.md#current-d62) ·
+[D448](decisions/04-effects.md#current-d448)
 
 If an unhandled typed failure can escape a function, its effect list
 must account for `Fail[E]`. The same requirement applies to a
@@ -122,7 +145,7 @@ transitive failure. The compiler can infer the effect in a private
 function. An unhandled transitive marker effect must also be declared.
 The suppression settings for ordinary transitive effects do not apply
 to marker effects.
-[D62](decisions/04-effects.md#d62) · [D85](decisions/04-effects.md#d85) ·
+[D62](decisions/04-effects.md#current-d62) · [D85](decisions/04-effects.md#current-d85) ·
 [D493](decisions/04-effects.md#current-d493)
 
 ## Safety at fiber boundaries
@@ -136,7 +159,7 @@ row, `forbid` guarantees the absence of the specified marker effects.
 To restrict ordinary effect operations while a block runs, use a
 `forbid` block.
 [D446](decisions/06-concurrency.md#current-d446) ·
-[D493](decisions/04-effects.md#current-d493) · [D63](decisions/04-effects.md#d63).
+[D493](decisions/04-effects.md#current-d493) · [D63](decisions/04-effects.md#current-d63).
 [Implementation status](concurrency.md).
 
 ## Suspension and blocking calls
@@ -145,7 +168,7 @@ Suspension does not add an effect to a function signature. Use an
 ordinary call to invoke a function that can suspend. To require a
 function body to avoid suspension, declare it with `#realtime fn`.
 Use `#blocking fn` for blocking work that runs in the blocking pool.
-[D62](decisions/04-effects.md#d62) · [D172](decisions/06-concurrency.md)
+[D62](decisions/04-effects.md#current-d62) · [D172](decisions/06-concurrency.md#current-d172)
 
 ## Default handlers
 
@@ -154,7 +177,7 @@ an operation can use that handler without an enclosing `with`. The
 runtime creates the default handler on first use in a thread. An
 explicit `with` installs the handler for its own scope. The default
 handler leaves the effect declaration requirements in place.
-[D431](decisions/04-effects.md#d431)
+[D431](decisions/04-effects.md#current-d431)
 
 ## Panic and supervision
 
@@ -162,14 +185,14 @@ A panic ends the current fiber's normal execution. Division by zero,
 integer overflow, and array bounds errors can cause a panic. Panic
 does not appear in the effect list. The runtime can report it at the
 supervision boundary. Use `exit(code, msg)` to terminate the process.
-[D13](decisions/08-runtime.md#d13) · [D416](decisions/06-concurrency.md#d416)
+[D13](decisions/08-runtime.md#current-d13) · [D416](decisions/06-concurrency.md#current-d416)
 
 An installed `Supervisor` handler selects `Escalate` or `Stop` when a
 registered child fails. With `Escalate`, the scope propagates the
 failure and cancels its remaining children. With `Stop`, the remaining
 children continue and the failure is retained. The `cancel:` argument
 changes the result type of `supervised` to `Outcome[T]`.
-[D416](decisions/06-concurrency.md#d416) ·
+[D416](decisions/06-concurrency.md#current-d416) ·
 [D455](decisions/06-concurrency.md#current-d455) · [Concurrency](concurrency.md)
 
 ## Failure reports
@@ -179,7 +202,7 @@ The record identifies the failure kind and message. It can include
 the payload type, throw site, propagation trace and suppressed cleanup
 failures. The default format is text. Set `NOVA_PANIC_FORMAT=json` for
 a single JSON line with the `nova_failure` marker.
-[D462](decisions/08-runtime.md#d462).
+[D462](decisions/08-runtime.md#current-d462).
 
 ### Reading a failure from code
 
@@ -187,7 +210,7 @@ Use `suppressed()` to read cleanup failures attached to the current
 failure. D463 specifies `report() -> FailureReport` for structured
 access to the failure kind and `cause()` for the preceding failure. These two
 functions are pending implementation in the checked Oracle version.
-[D158](decisions/03-syntax.md) · [D463](decisions/08-runtime.md#d463)
+[D158](decisions/03-syntax.md#current-d158) · [D463](decisions/08-runtime.md#current-d463)
 
 ## Roles — `throw` / `Fail[E]` / handler
 
@@ -211,14 +234,14 @@ On success it extracts the value from `Result[T, E]` or `Option[T]`.
 On failure it returns `Err(e)` or `None`. The enclosing function must
 return a compatible wrapper. The `?` forms in `consume` initializers
 and `defer` bodies follow their own rules.
-[D85](decisions/04-effects.md#d85) · [D158](decisions/03-syntax.md) ·
-[D196](decisions/03-syntax.md)
+[D85](decisions/04-effects.md#current-d85) · [D158](decisions/03-syntax.md#current-d158) ·
+[D196](decisions/03-syntax.md#current-d196)
 
 Use `!!` to extract a successful value or raise a failure. For
 `Err(e)` it throws `e`. For `None` it throws `RuntimeNoneError`.
 When the failure can leave an exported function, declare the matching
 `Fail[E]`. A local handler can intercept the failure.
-[D85](decisions/04-effects.md#d85) · [D28](decisions/04-effects.md#d28)
+[D85](decisions/04-effects.md#current-d85) · [D28](decisions/04-effects.md#current-d28)
 
 Use `??` for fallback. The right operand runs only for `None` or
 `Err(e)`. It can provide a value, throw, or panic. If you need the
@@ -226,7 +249,7 @@ original error inside the fallback, use `match`. A `return` fallback
 is allowed when neither the result type nor the operand falls under
 the wrapper or generic restrictions in D86. A `return` fallback
 runs the enclosing function's ordinary exit protocol.
-[D86](decisions/04-effects.md#d86) · [D13](decisions/08-runtime.md#d13)
+[D86](decisions/04-effects.md#current-d86) · [D13](decisions/08-runtime.md#current-d13)
 
 [Return-style tests](../spec_tests/conformance/d85_question_return.nv) ·
 [Throw-style tests](../spec_tests/conformance/d85_bang_requires_fail_pos.nv) ·
@@ -238,10 +261,10 @@ Use Nova types in effect signatures. Represent failures with the
 appropriate failure contract and optional values with `Option`. Keep
 foreign handles, output parameters and error codes in the FFI layer
 or the handler that calls it. An effect operation has no receiver
-`@`. [D456](decisions/04-effects.md#d456)
+`@`. [D456](decisions/04-effects.md#current-d456)
 
 User-defined generic effect declarations and generic effect operations
 are currently rejected. The compiler reports
 `E_EFFECT_GENERIC_UNSUPPORTED` or `E_EFFECT_OP_GENERIC_UNSUPPORTED`.
 The built-in `Fail[E]` has its own support.
-[D456](decisions/04-effects.md#d456)
+[D456](decisions/04-effects.md#current-d456)

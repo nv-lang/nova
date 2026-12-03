@@ -7462,6 +7462,8 @@ instance `@foo`» (либо обратное). Это hardening аналогич
 ---
 
 ## D158. Failable cleanup body — `Fail` effect разрешён в defer/errdefer
+<a name="current-d158"></a>
+<!-- feature: effects; revised-by: -; revises: - -->
 
 > **Plan 100.4.1.** Принято 2026-05-23 (proposed; implementation pending).
 > **Amend [D90](#d90) §4** — снимает ограничение «defer body INFALLIBLE».
@@ -10793,6 +10795,8 @@ mutex/atomic patterns — мотивация для будущего `[M-173-d19
 ---
 
 ## D196. Init type constraints для `consume X = expr { body }`
+<a name="current-d196"></a>
+<!-- feature: effects; revised-by: -; revises: - -->
 
 > **Plan 110 Ф.2.9.** Принято 2026-05-31. **Статус: ACTIVE** (Plan
 > 110.1.2 + 110.1.3 + refine landed; forms 1-3, 5 implemented в

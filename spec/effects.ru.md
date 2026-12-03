@@ -1,4 +1,6 @@
-# Nova — система эффектов
+# Эффекты
+
+> Русская и английская редакции имеют равную силу.
 
 ## Объявление эффекта и обработчика
 
@@ -6,13 +8,13 @@
 Выберите эффект, если вызывающий код должен выбирать реализацию через
 `with`. Выберите протокол, если операции принадлежат типу значения.
 Тип эффекта объявляет сигнатуры операций и не содержит полей.
-Обработчик может захватить нужное ему состояние. [D61](decisions/04-effects.md#d61) · [D62](decisions/04-effects.md#d62)
+Обработчик может захватить нужное ему состояние. [D61](decisions/04-effects.md#current-d61) · [D62](decisions/04-effects.md#current-d62)
 
 Перечислите эффекты после параметров и перед `->`. В примере функция
 `read_counter` напрямую вызывает операцию эффекта `Counter` и объявляет
 этот эффект. Блок `with` устанавливает обработчик для тела и функций,
 которые оно вызывает. Программа печатает `42`.
-[D28](decisions/04-effects.md#d28) · [D61](decisions/04-effects.md#d61)
+[D28](decisions/04-effects.md#current-d28) · [D61](decisions/04-effects.md#current-d61)
 
 <!-- nova-example: ../spec_tests/conformance/standalone/effects_handler_example.nv -->
 
@@ -42,20 +44,50 @@ fn main() Io -> () {
 `effect X { … }`. Для каждой операции обработчика явно укажите тип
 результата из объявления эффекта. Типы параметров компилятор может
 вывести из объявления. Если у эффекта одна операция, используйте
-лямбду как обработчик. [D31](decisions/04-effects.md#d31) ·
-[D61](decisions/04-effects.md#d61) · [D142](decisions/02-types.md#d142) ·
-[D434](decisions/04-effects.md#d434)
+лямбду как обработчик. [D31](decisions/04-effects.md#current-d31) ·
+[D142](decisions/02-types.md#current-d142) ·
+[D61](decisions/04-effects.md#current-d61) → [D434](decisions/04-effects.md#current-d434)
 
 Обычный результат операции обработчика должен соответствовать типу
 результата этой операции в объявлении эффекта. Последнее выражение
 тела задаёт тип блока `with`. Если обработчик завершает блок через
 `interrupt value`, значение должно быть совместимо с типом блока.
-[D61 §10](decisions/04-effects.md#d61)
+[D61](decisions/04-effects.md#current-d61)
 
 Имя эффекта обозначает эффект в сигнатуре. Чтобы вызвать операцию
 через действующий обработчик, укажите имя эффекта перед операцией.
 В выражении имя эффекта обозначает действующий обработчик.
-[D61](decisions/04-effects.md#d61)
+[D61](decisions/04-effects.md#current-d61)
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_handler_result_example.nv -->
+
+```nova
+module standalone.spec_handler_result_example
+
+type Counter effect {
+    fn read() -> int
+}
+
+fn main() Io -> () {
+    ro normal_handler = effect Counter {
+        read() -> int => 42
+    }
+    ro normal = with Counter = normal_handler {
+        ro n = Counter.read()
+        "count: ${n}"
+    }
+    println(normal)
+
+    ro early_handler = effect Counter {
+        read() -> int => interrupt "unavailable"
+    }
+    ro early = with Counter = early_handler {
+        ro n = Counter.read()
+        "count: ${n}"
+    }
+    println(early)
+}
+```
 
 ## Эффекты стандартной библиотеки
 
@@ -71,8 +103,8 @@ fn main() Io -> () {
 | `Os` | Доступ к операционной системе |
 | `Proc` | Запуск дочерних процессов и управление ими |
 
-Операции с процессами описаны в [D453](decisions/04-effects.md#d453)
-и [D492](decisions/04-effects.md#d492). Для отделённых файберов в строке
+Операции с процессами описаны в [D453](decisions/04-effects.md#current-d453)
+и [D492](decisions/04-effects.md#current-d492). Для отделённых файберов в строке
 эффектов используется зарезервированное имя `Detach`.
 [D50](decisions/06-concurrency.md#current-d50)
 
@@ -85,7 +117,7 @@ fn main() Io -> () {
 При хранении и передаче функции её обязательства сохраняются.
 Компилятор проверяет эти обязательства в месте вызова. Чтобы ограничить
 эффекты при выполнении блока, используйте `forbid`.
-[D448](decisions/04-effects.md) · [D63](decisions/04-effects.md#d63)
+[D448](decisions/04-effects.md#current-d448) · [D63](decisions/04-effects.md#current-d63)
 
 ## Объявление прямых и транзитивных эффектов
 
@@ -95,8 +127,8 @@ fn main() Io -> () {
 считаются прямыми эффектами функции, которая владеет ресурсом. Если
 очистка может завершиться отказом, учтите соответствующий `Fail[E]`
 в строке эффектов.
-[D28](decisions/04-effects.md#d28) · [D62](decisions/04-effects.md#d62) ·
-[D432](decisions/02-types.md#d432)
+[D28](decisions/04-effects.md#current-d28) · [D62](decisions/04-effects.md#current-d62) ·
+[D432](decisions/02-types.md#current-d432)
 
 Если вызванная функция использует эффекты без обработчиков, компилятор
 проверяет строку эффектов вызывающей функции. По умолчанию необъявленный
@@ -106,8 +138,8 @@ fn main() Io -> () {
 эффект даёт ошибку `E_UNDECLARED_TRANSITIVE_EFFECT`. Эта проверка
 действует и для приватных функций. Правило минимума для функционального
 значения в строгом режиме сохраняется.
-[D28](decisions/04-effects.md#d28) · [D62](decisions/04-effects.md#d62) ·
-[D448](decisions/04-effects.md)
+[D28](decisions/04-effects.md#current-d28) · [D62](decisions/04-effects.md#current-d62) ·
+[D448](decisions/04-effects.md#current-d448)
 
 Если типизированный отказ может выйти из функции, учтите
 `Fail[E]` в её строке эффектов. Правило действует и для
@@ -115,7 +147,7 @@ fn main() Io -> () {
 этот эффект. Необработанный транзитивный маркерный эффект тоже нужно
 объявить. Настройки подавления обычных транзитивных эффектов к нему
 не применяются.
-[D62](decisions/04-effects.md#d62) · [D85](decisions/04-effects.md#d85) ·
+[D62](decisions/04-effects.md#current-d62) · [D85](decisions/04-effects.md#current-d85) ·
 [D493](decisions/04-effects.md#current-d493)
 
 ## Безопасность на границе файбера
@@ -129,7 +161,7 @@ fn main() Io -> () {
 указанных маркерных эффектов. Чтобы ограничить выполнение обычных
 операций эффектов в блоке, используйте блок `forbid`.
 [D446](decisions/06-concurrency.md#current-d446) ·
-[D493](decisions/04-effects.md#current-d493) · [D63](decisions/04-effects.md#d63).
+[D493](decisions/04-effects.md#current-d493) · [D63](decisions/04-effects.md#current-d63).
 [Статус реализации](concurrency.ru.md).
 
 ## Приостановка и блокирующие вызовы
@@ -138,7 +170,7 @@ fn main() Io -> () {
 функцию, которая может приостановиться, обычным вызовом. Чтобы
 запретить приостановку в теле функции, объявите её с `#realtime fn`.
 Для блокирующей работы в пуле используйте `#blocking fn`.
-[D62](decisions/04-effects.md#d62) · [D172](decisions/06-concurrency.md)
+[D62](decisions/04-effects.md#current-d62) · [D172](decisions/06-concurrency.md#current-d172)
 
 ## Обработчики по умолчанию
 
@@ -146,7 +178,7 @@ fn main() Io -> () {
 можно вызвать вне блока `with`. Рантайм создаёт обработчик по умолчанию
 при первом обращении в потоке. Явный `with` устанавливает обработчик
 для своей области. Обработчик по умолчанию сохраняет требования к
-объявлению эффектов. [D431](decisions/04-effects.md#d431)
+объявлению эффектов. [D431](decisions/04-effects.md#current-d431)
 
 ## Паника и супервизия
 
@@ -154,8 +186,8 @@ fn main() Io -> () {
 переполнение целого числа и выход за границы массива могут вызвать
 панику. Паника не входит в строку эффектов. Рантайм может сообщить о
 панике на границе супервизии. Чтобы завершить процесс, используйте
-`exit(code, msg)`. [D13](decisions/08-runtime.md#d13) ·
-[D416](decisions/06-concurrency.md#d416)
+`exit(code, msg)`. [D13](decisions/08-runtime.md#current-d13) ·
+[D416](decisions/06-concurrency.md#current-d416)
 
 Если зарегистрированный дочерний файбер завершился с отказом,
 установленный обработчик `Supervisor` выбирает `Escalate` или `Stop`.
@@ -163,7 +195,7 @@ fn main() Io -> () {
 дочерние файберы. При `Stop` остальные дочерние файберы продолжают работу,
 а отказ сохраняется. Аргумент `cancel:` задаёт тип результата
 `supervised` как `Outcome[T]`.
-[D416](decisions/06-concurrency.md#d416) ·
+[D416](decisions/06-concurrency.md#current-d416) ·
 [D455](decisions/06-concurrency.md#current-d455) · [Конкурентность](concurrency.ru.md)
 
 ## Отчёт об отказе
@@ -173,7 +205,7 @@ fn main() Io -> () {
 нагрузки, место броска, трассу передачи и подавленные отказы очистки.
 По умолчанию рантайм использует текстовый формат. Чтобы получить одну
 строку JSON с маркером `nova_failure`, задайте `NOVA_PANIC_FORMAT=json`.
-[D462](decisions/08-runtime.md#d462).
+[D462](decisions/08-runtime.md#current-d462).
 
 ### Чтение отказа из кода
 
@@ -181,7 +213,7 @@ fn main() Io -> () {
 текущим отказом. D463 задаёт `report() -> FailureReport` для
 структурированного доступа к виду отказа и `cause()` для чтения причины.
 В проверенной версии Oracle эти две функции пока не реализованы.
-[D158](decisions/03-syntax.md) · [D463](decisions/08-runtime.md#d463)
+[D158](decisions/03-syntax.md#current-d158) · [D463](decisions/08-runtime.md#current-d463)
 
 ## Роли — `throw` / `Fail[E]` / handler
 
@@ -205,14 +237,14 @@ fn main() Io -> () {
 При отказе оператор возвращает `Err(e)` или `None`. Объемлющая функция
 должна возвращать совместимую обёртку. Для `?` в инициализаторе
 `consume` и теле `defer` действуют отдельные правила.
-[D85](decisions/04-effects.md#d85) · [D158](decisions/03-syntax.md) ·
-[D196](decisions/03-syntax.md)
+[D85](decisions/04-effects.md#current-d85) · [D158](decisions/03-syntax.md#current-d158) ·
+[D196](decisions/03-syntax.md#current-d196)
 
 Используйте `!!`, чтобы извлечь успешное значение или возбудить отказ.
 Для `Err(e)` оператор бросает `e`. Для `None` он бросает
 `RuntimeNoneError`. Если отказ может выйти из экспортируемой функции,
 объявите подходящий `Fail[E]`. Локальный обработчик может перехватить отказ.
-[D85](decisions/04-effects.md#d85) · [D28](decisions/04-effects.md#d28)
+[D85](decisions/04-effects.md#current-d85) · [D28](decisions/04-effects.md#current-d28)
 
 Используйте `??` для запасного варианта. Правая часть исполняется только
 для `None` или `Err(e)`. Она может дать значение, возбудить отказ или
@@ -220,7 +252,7 @@ fn main() Io -> () {
 используйте `match`. Форма с `return` допустима, если тип результата
 и операнд не попадают под ограничения D86 для обёрток и обобщённых
 функций. При таком возврате действуют обычные правила выхода из функции.
-[D86](decisions/04-effects.md#d86) · [D13](decisions/08-runtime.md#d13)
+[D86](decisions/04-effects.md#current-d86) · [D13](decisions/08-runtime.md#current-d13)
 
 [Фикстуры возврата](../spec_tests/conformance/d85_question_return.nv) ·
 [Фикстуры возбуждения отказа](../spec_tests/conformance/d85_bang_requires_fail_pos.nv) ·
@@ -232,9 +264,9 @@ fn main() Io -> () {
 контрактом, а необязательное значение — типом `Option`. Оставляйте
 дескрипторы внешних ресурсов, выходные параметры и коды ошибок в
 слое FFI или в обработчике, который к нему обращается. У операции
-эффекта нет получателя `@`. [D456](decisions/04-effects.md#d456)
+эффекта нет получателя `@`. [D456](decisions/04-effects.md#current-d456)
 
 Пользовательские обобщённые эффекты и обобщённые операции эффектов
 пока запрещены. Компилятор выдаёт `E_EFFECT_GENERIC_UNSUPPORTED` или
 `E_EFFECT_OP_GENERIC_UNSUPPORTED`. Встроенный `Fail[E]` имеет
-собственную поддержку. [D456](decisions/04-effects.md#d456)
+собственную поддержку. [D456](decisions/04-effects.md#current-d456)
