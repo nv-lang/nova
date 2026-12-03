@@ -85,67 +85,40 @@ the body's indentation and CRLF are normalised.
 
 ## String interpolation — `"... ${expr} ..."`
 
-In an ordinary string literal `"..."` (without a tag prefix) expression
-interpolation via `${expr}` is allowed. This is **sugar** over concatenation
-with `str.from(...)`:
+In an ordinary string literal, `${expr}` inserts the value using
+`Display`. Primitive types implement this protocol. For a user-defined
+type, declare `#impl(Display)`. To customize formatting, define
+`@display(mut f Fmt)` under [D422](decisions/02-types.md#d422) and
+[D186](decisions/02-types.md#d186).
+
+The default `Display` for a record prints its fields in order, as in
+`Point(1, 2)`. Use `${x:?}` with the `Debug` protocol to include
+field names (D422 §4, D109). Declare at least one protocol in `#impl`.
+Separate multiple protocols with `+`, as in `#impl(Display + Equal)`.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_interpolation_example.nv -->
 
 ```nova
-ro name = "alice"
-ro age  = 30
-ro s = "Hello, ${name}, you are ${age}"
-// = "Hello, " + str.from(name) + ", you are " + str.from(age)
+module standalone.spec_interpolation_example
+
+#impl(Display)
+type Point { x int, y int }
+
+fn main() Io -> () {
+    ro p = Point { x: 1, y: 2 }
+    println("point: ${p}")
+    println("literal: \${p}")
+    println("\xE9")
+}
 ```
 
-Each `${expr}` is printed by the `Display` protocol — primitives and
-prelude types implement it themselves; a user type hooks in with
-`@display(mut f Fmt)` ([D422](decisions/02-types.md#d422)), and a bare
-`${x}` additionally needs the explicit opt-in `#impl(Display)`
-([D186](decisions/02-types.md#d186)). A literal `${` in a string — via
-escape: `"\${name}"`.
-
-What exactly gets printed for a structural type with no `@display` of its own
-but with the `#impl(Display)` gate in place: the compact form WITHOUT field
-names -- `Point(1, 2)`, and for a sum `Some(5)`, payload as a value. The named
-form `Point { x: 1, y: 2 }` belongs to `${x:?}` and the `Debug` protocol, not to
-`Display` ([D422](decisions/02-types.md#d422) §4, and the D109 amendment of
-2026-09-18). For primitives the two coincide (`42`, `true`) -- the difference
-exists only for structural types.
-
-The protocol list in `#impl` is NON-EMPTY: several protocols go in ONE
-annotation separated by `+` (`#impl(Display + Equal)`), while `#impl()` and a
-bare `#impl` are an error (`E_IMPL_NO_PROTOCOLS`) — the annotation exists to say
-the author opted IN, and opting into nothing opens no gate
-([D186](decisions/02-types.md#d186), amendment 2026-09-18).
-
-> **Corrected 2026-09-18; three retracted claims stood here at once,** and this
-> is the only place on the page that says why — the same correction is applied
-> below without repeating the reason. It read: "rendered via `str.from(v)` …
-> `@display(mut w Write)`, [D73]". (1) There is no built-in `str.from(v)` for a
-> primitive — amendment D54 (`03-syntax.md`); only a USER overload
-> `fn str.from(T)` is live. (2) The signature was replaced by D422 (2026-07-15,
-> keystone). (3) D73 was retracted IN FULL on 2026-07-06 (`08-runtime.md`)
-> together with `From`/`Into`.
->
-> **How it was found, and why that matters:** `paradigm.ru.md` has been writing
-> `@display(mut f Fmt)` all along, so the two overview pages contradicted EACH
-> OTHER. Two overviews disagreeing proves more than a pointer to a D-block. An
-> overview ranks below a D-block but ABOVE the compiler — so anyone who wrote
-> the method from this page got a refusal and was right by the page. The
-> retracted text is left visible: it still stands in the older D-blocks, and a
-> reader arriving from there would otherwise conclude the mistake was theirs.
-
-**The escape set inside `"..."` is CLOSED** ([D467](decisions/03-syntax.md#d467)
-§2, 2026-08-29): `\n \t \r \\ \" \0 \$ \xNN \u{H…}` plus `\` before a line break,
-which continues the line and eats the next line's leading spaces (§3). Anything
-else after `\` is an error, not a pass-through — an open set would mean that
-adding a form tomorrow changes the meaning of text written today.
-
-`\xNN` is a CODE POINT U+00NN, not a raw byte (amended 2026-08-30): `str` is
-UTF-8 only, so a byte reading would let one escape build an invalid string. For
-raw bytes the door is `Buffer`/`[]byte`.
-
-Details — [D44 — string literals and interpolation](decisions/03-syntax.md#d44),
-amended by [D467](decisions/03-syntax.md#d467).
+[D467](decisions/03-syntax.md#d467) defines the escape sequences
+`\n \t \r \\ \" \0 \$ \xNN \u{H…}`. A backslash before a newline continues the
+literal and skips leading spaces on the next line.
+Use `\${` for a literal `${`.
+The form `\xNN` denotes the code point U+00NN.
+Use `[]u8` for a sequence of bytes under D367.
+[D44](decisions/03-syntax.md#d44).
 
 ## Separators: newline, `;` and `,`
 
