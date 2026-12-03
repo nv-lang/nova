@@ -96,76 +96,55 @@ int < f64      // ошибка — целое против float
 error, not a modular wrap (`-200u8` does not become `56`); what you mean is written
 `-(x as i16)`.
 
-### Widening (no precision loss)
+### Explicit numeric conversions
 
-| From → To | Via | Semantics |
-|---|---|---|
-| `i8 → i16/i32/i64/int` | `as` | sign-extend |
-| `u8 → u16/u32/u64/int` | `as` | zero-extend |
-| `i8/u8 → f64` | `as` | exact (every i8/u8 value is representable) |
-| `f32 → f64` | `as` | exact |
+| Conversion | Result |
+| --- | --- |
+| Widen a signed integer to a wider signed type | Sign extension |
+| Widen an unsigned integer to a type that can represent its range | Zero extension |
+| Narrow an integer or reinterpret signedness | Read the low bits using the target type's width and signedness |
+| Convert `f32` to `f64` | Exact result |
+| Convert `f64` to `f32` | IEEE rounding |
+| Convert floating point to an integer | Truncate toward zero, then clamp to the target range. NaN gives zero. Infinities give the bounds. |
 
-### Narrowing (potential precision loss)
+`int` and `i64` are distinct types. So are `uint` and `u64`. Use `as`
+between them even where their widths match.
+[D54](decisions/03-syntax.md#d54) · [D129 and D130](decisions/02-types.md).
 
-| From → To | Via | Semantics |
-|---|---|---|
-| `i64 → i32/i16/i8` | `as` | wraparound (modulo 2^N) |
-| `u64 → u32/u16/u8/byte` | `as` | wraparound |
-| `iN → uM`, **including `int → uint`** | `as` | bit-pattern (`(-1 as int) as uint == 2^64−1`; the D130 Q2 saturation special case was retired 2026-09-04 — one table for the whole family) |
-| `int ↔ i64`, `uint ↔ u64` | `as` | no-op on the 64-bit bootstrap, but **distinct types** (D129/D130): the cast is required |
+### Checked conversions
 
-All integer → integer rows above are **one operation**: take the low M bits of the source and
-read them as the target type. "wraparound" and "bit-pattern" are the same thing seen from two
-sides, so `u64 as u8` and `i32 as u16` need no manual `& 0xFF` / `& 0xFFFF` — `as` is that mask
-(`0x1234 as u8 == 52`, `70000 as u16 == 4464`). Unary `~` keeps the operand's type (`~5u8 == 250`,
-`~5i32 == -6`) and is defined for integers and integer newtypes only (D46 amendment 2026-07-27).
-| `f64 → f32` | `as` | IEEE rounding (precision loss) |
-| **`f64/f32 → iN/uN`** | `as` | **saturation** + NaN→0 + ±∞→bounds |
+Use `to_<type>()` if you need to detect a value outside the target
+integer range. The result is a `Result` with `RangeError.AboveMax`
+or `RangeError.BelowMin`. When the source is floating point, the
+operation truncates toward zero before checking the range. Positive
+infinity gives `AboveMax`. Negative infinity and NaN give `BelowMin`.
+[D430](decisions/04-effects.md#d430).
 
-**Float→int saturation** — defined behavior on any input (unlike C/C++ UB).
-Consistent with Rust 1.45+.
+The example contrasts the result of `as u8` with the error from
+`to_u8()`. It then shows saturation and the result of casting NaN.
 
-```nova
-ro n = 1e20 as int             // saturates to INT64_MAX
-ro m = (-1.0) as u32           // saturates to 0
-ro nan = (0.0 / 0.0) as i16    // 0
-```
-
-### Checked narrowing — `to_*` ([D430](decisions/04-effects.md#d430), 2026-07-20)
-
-`as` between integer widths is always wraparound (silent loss of high bits).
-If you need a **check** instead of silent wrap — a bounded blanket
-`@to_<T>()` on any type from the `Ints` set, symmetric for all target
-widths (`i8`/`i16`/`i32`/`i64`/`int`/`u8`/`u16`/`u32`/`u64`/`uint`):
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_numeric_cast_example.nv -->
 
 ```nova
-ro ok = (100 as u32).to_u8()       // Ok(100 as u8)
-ro err = (300 as u32).to_u8()      // Err(AboveMax) — не влезло
-ro neg = (-1 as i32).to_u8()       // Err(BelowMin) — отрицательное → unsigned
+module standalone.spec_numeric_cast_example
+
+fn main() Io -> () {
+    ro n u32 = 300
+    println(n as u8)
+    match n.to_u8() {
+        Ok(_) => println("unexpected value")
+        Err(RangeError.AboveMax) => println("out of range")
+        Err(_) => println("unexpected error")
+    }
+
+    ro f f64 = 70000.5
+    println(f as i16)
+    ro nan = f64.from_bits(0x7FF8000000000000)
+    println(nan as i16)
+}
 ```
 
-**FROM A FLOAT TOO, UNDER THE SAME NAME (D430 amendment R6, 2026-09-04).** A second
-blanket family, `fn[S Floats] S @to_<T>()`, covers `f32` and `f64`. The semantics
-are the integers' semantics, and that is the point of the amendment: the question is
-**"did it fit", not "was it exact"**. The fractional part truncates toward zero, then
-the target's range is checked; NaN and the infinities are `Err`.
-
-```nova
-ro ok  = (2.5).to_i16()            // Ok(2) — усечено к нулю, влезло
-ro neg = (-2.5).to_i16()           // Ok(-2) — к нулю, не вниз
-ro big = (70000.5).to_i16()        // Err(AboveMax) — не влезло
-ro nan = (0.0 / 0.0).to_i16()      // Err(BelowMin)
-```
-
-One name, one meaning across the whole family: a method whose promise shifts with the
-kind of its receiver reads as one thing and behaves as two. Donors: Swift's `Int16(f)`,
-C#'s `checked`.
-
-`RangeError` — a unit type ("didn't fit", no payload — the fact itself is
-exhaustive). `as` remains the fast truncating cast, unchanged — `to_*`
-does not replace it, but adds a checked alternative alongside.
-
----
+[Executable example](../spec_tests/conformance/standalone/spec_numeric_cast_example.nv).
 
 ## Parsing numbers and booleans
 
