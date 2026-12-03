@@ -419,16 +419,15 @@ Do not use them for other purposes.
   [D464](decisions/10-overloading.md#current-d464)).
   Order (point 8): `for consume x in v` goes from the first element to the last, while a
   `Cleanup` container's cleanup goes from the last to the first, LIFO like `defer` (D161).
-- **Auto-`@cleanup` frees ONE binding form, not everything except a list**
-  ([D432](decisions/02-types.md#current-d432), registry 221.1
-  #672). The s.2 exemption lifts the obligation only from `consume X = e;`
-  with a single `Ident` pattern -- the one form the codegen actually arms a
-  cleanup for. The rule is stated through the binding's PROVENANCE rather than
-  as a list of exceptions, so that the next binding form added to the language
-  falls under the norm by itself instead of leaking until somebody remembers
-  to list it. The consume obligation is raised for a consume parameter, for
-  `while Pat = expr`, for a consume scope's result binding, and for a typed
-  closure or handler-op parameter alike.
+- **Automatic cleanup.** If the type declares an effect-free
+  `@cleanup`, the compiler inserts a cleanup call for a single-name
+  `consume x = expr` binding or a `consume` parameter. The call runs
+  on exit if the binding still owns the resource. The parameter rule
+  leaves automatic cleanup of a `consume` receiver open. Bindings
+  from `while Pat = expr` and consume scope results still carry the
+  consume obligation, as do typed closure and handler operation parameters.
+  [D133](decisions/02-types.md#current-d133) →
+  [D432](decisions/02-types.md#current-d432)
 - **The alias rule follows a ro place into a TUPLE ELEMENT**
   ([D246](decisions/02-types.md#current-d246), registry 221.1
   #717 hole 1). A place rooted in a ro name carried in a tuple element is
@@ -446,42 +445,20 @@ Do not use them for other purposes.
   non-`ro` return type -- branch tails of `if`/`match` included. A local bound
   to a FRESH value (a call result, a literal, a constructor, `.clone()`) is an
   ordinary local, however non-mutable its binding is.
-- **Named tuple: built by position, destructured by name**
-  ([D215](decisions/02-types.md#current-d215), 2026-08-05).
-  `Vec3(1.0, 2.0, 3.0)` — construction is positional; the named form exists
-  only for fields with a default (the general D102 rule). Destructuring — the
-  curly form `{ x, y }`; the round `(a, b)` on a named tuple is forbidden: its
-  field names are part of the contract, and a by-order unpack would silently
-  break under a legitimate reordering of the fields.
-  **Field defaults come LAST ONLY**
-  ([D482](decisions/02-types.md#current-d482),
-  owner's decision 2026-09-14): `type BadOrder(a int = 7, b int)` is a compile
-  error, exactly as `fn g(x int = 0, y int)` is under D102. Until then the D215
-  amendment EXPLICITLY PERMITTED alternation, so D482 retracts a grant rather
-  than filling a gap. The reason is not tidiness: the arity check judges the
-  COUNT of arguments, and counting tells a bound field from an unbound one only
-  while defaults form a suffix.
-- **Anonymous type with NAMED components**
-  ([D469](decisions/02-types.md#current-d469), owner decision 2026-09-04):
-  `fn loc() -> (file str, line int)`. Fills the last empty cell of the grid of
-  forms — a name on the TYPE and names on the FIELDS are two independent axes,
-  and the combination "no type, fields named" was missing until now. The point
-  shows on multi-value returns: `-> (str, int)` makes the caller remember the
-  ORDER, `-> (file str, line int)` names the meaning in place and survives a
-  reordering. Identity is STRUCTURAL and includes the component names:
-  `(file str, line int)` and `(path str, line int)` are different types. Access
-  by name (`l.file`), destructuring by the curly form, positional construction —
-  all by the general rules of forms. **The form did NOT exist in the language
-  before this block** (measured: `expected ')', got identifier`), so the block
-  introduces it rather than describes it.
-  **A detail brought into line 2026-09-04 (owner decision).** This page was
-  right all along; it was D102 itself that diverged: its rule 2 said "a
-  parameter without a default binds positionally **or** by name", and on that
-  basis the D215 amendment declared itself in conflict with D102 while agreeing
-  with it. D102 now says what this page says: **required — positional, defaulted
-  — by name**. The same decision removed the example `ro Point(x, y) = p`
-  (`03-syntax.md`): destructuring does not name the type — `(x, y)` for the
-  positional form, `{ x, y }` for the named one, exactly as the line above says.
+- **Tuple with named fields.** Pass required fields by position and fields
+  with defaults by name. Declare fields with defaults after required fields.
+  The compiler rejects `type BadOrder(a int = 7, b int)` and
+  `fn g(x int = 0, y int)`. Destructure by field name with `{ x, y }`.
+  Use `(x, y)` for a tuple with positional fields.
+  [D102](decisions/03-syntax.md#current-d102) ·
+  [D215](decisions/02-types.md#current-d215) →
+  [D482](decisions/02-types.md#current-d482)
+- **Anonymous tuple with named components.** In
+  `fn loc() -> (file str, line int)`, the result type includes the
+  component names. The types `(file str, line int)` and
+  `(path str, line int)` differ. Construct the value by position, access
+  a field by name (`l.file`), and destructure with `{ file, line }`.
+  [D469](decisions/02-types.md#current-d469)
 - **Three levels of ownership strictness, two of them available on a type**
   ([D447](decisions/02-types.md#current-d447), 2026-08-05): an ordinary type copies
   freely; `type X consume` — must-consume, has to be used up on every exit path

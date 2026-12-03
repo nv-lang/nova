@@ -13,10 +13,11 @@ receiver, takes ownership. The source binding is unavailable after
 the transfer. Introduce a local owned binding with `consume x = expr`.
 [D131](decisions/05-memory.md#current-d131) · [D180](decisions/05-memory.md#current-d180)
 
-For a `consume` type without `@cleanup`, every exit path must consume
-or transfer the value. If the type declares `@cleanup`, the compiler
-inserts cleanup on paths where the binding still owns the resource.
-The inserted call contributes direct effects to the enclosing function.
+If a binding carries a consume obligation, consume or transfer its
+value on every exit path. If the type declares an effect-free
+`@cleanup`, the compiler inserts a cleanup call for a single-name
+`consume x = expr` binding or a `consume` parameter. The call runs
+on exit if the binding still owns the resource.
 [D133](decisions/02-types.md#current-d133) → [D432](decisions/02-types.md#current-d432)
 
 ## Scope cleanup
