@@ -1173,6 +1173,8 @@ public). Для field-level — публичные default + `priv` opt-in
 ---
 
 ## D78. Package tooling: `nova.toml`, `nova.lock`, registry chain, workspace
+<a name="current-d78"></a>
+<!-- feature: modules; revised-by: D420; revises: - -->
 
 ### Что
 Манифест проекта `nova.toml` (TOML), lockfile `nova.lock`, цепочка

@@ -3746,6 +3746,8 @@ test "index out of bounds panics" panics "index out of bounds" {
 ---
 
 ## D420 — зависимости пакета: git+semver+nova.lock — канон; `path` только под `[replace]` (Plan 204)
+<a name="current-d420"></a>
+<!-- feature: modules; revised-by: -; revises: D78 -->
 
 > **Status:** ✅ ACCEPTED 2026-07-13 (владелец: «делай» на схему Q-dependency-versioning;
 > реализация — Plan 204 тем же слиянием). Консолидирует уже принятую механику

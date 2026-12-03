@@ -69,3 +69,15 @@ in `[dependencies]` in the importing package's `nova.toml`.
 Workspace membership groups packages for builds. A dependency
 declaration still controls cross-package imports. The standard library
 `std` is available implicitly. [D369](decisions/07-modules.md#current-d369)
+
+Use the package manifest to declare the dependency and its release
+source. A Git dependency can specify a version requirement.
+`nova.lock.toml` records the selected revision. For a local checkout
+of a declared dependency, put `[replace]` in the root package's
+`nova.override.toml`. A path to another package in the same Git
+repository can appear directly in `[dependencies]`.
+[D78](decisions/07-modules.md#current-d78) → [D420](decisions/09-tooling.md#current-d420)
+
+Oracle rejects a direct path outside the repository. The diagnostic
+and the wording in D420 are recorded in
+[finding 22](../docs/plans/296-spec-findings.md#22-внешняя-path-зависимость).
