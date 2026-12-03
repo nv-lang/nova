@@ -63,10 +63,11 @@ An `on_timeout:` handler receives `TimeoutError { deadline_ns i64 }` and
 returns a value of the body type in place of `Fail[TimeoutError]`.
 [D408](decisions/06-concurrency.md#current-d408) → [D449](decisions/06-concurrency.md#current-d449)
 
-With `cancel:`, the scope still has type `Outcome[T]` when you set a deadline.
-[D449](decisions/06-concurrency.md#current-d449) → [D455](decisions/06-concurrency.md#current-d455).
-See the [review notes](decisions/README.md#consolidation-pilot)
-for the combined handler wording.
+With `cancel:` and a deadline, the scope has type `Outcome[T]`, where
+`T` is the body type. The `on_timeout:` handler still returns `T`.
+When it returns normally, the scope wraps that value as a completed
+outcome, just as it wraps the value returned by the body.
+[D449](decisions/06-concurrency.md#current-d449) → [D455](decisions/06-concurrency.md#current-d455)
 
 ## Delivery and cleanup
 

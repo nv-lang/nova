@@ -68,11 +68,12 @@
 возвращает значение типа тела вместо `Fail[TimeoutError]`.
 [D408](decisions/06-concurrency.md#current-d408) → [D449](decisions/06-concurrency.md#current-d449)
 
-Если вы указали `cancel:` вместе со сроком, тип области остаётся
-`Outcome[T]`.
-[D449](decisions/06-concurrency.md#current-d449) → [D455](decisions/06-concurrency.md#current-d455).
-Формулировка для сочетания с обработчиком вынесена в
-[вопросы к ревью](decisions/README.md#consolidation-pilot).
+Если вы указали `cancel:` вместе со сроком, тип области —
+`Outcome[T]`, где `T` — тип тела. Обработчик `on_timeout:` возвращает
+`T`. Если обработчик завершился нормально, область упаковывает его
+значение как результат нормального завершения, так же как значение
+тела.
+[D449](decisions/06-concurrency.md#current-d449) → [D455](decisions/06-concurrency.md#current-d455)
 
 ## Доставка отмены и очистка
 
