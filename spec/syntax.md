@@ -107,87 +107,40 @@ The form `\xNN` denotes the code point U+00NN.
 Use `[]u8` for a sequence of bytes under D367.
 [D44](decisions/03-syntax.md#d44).
 
-## Separators: newline, `;` and `,`
+## Separators
 
-The separator follows the **nature of the construct**, not its place
-([D452](decisions/03-syntax.md#d452)):
+| Construct | Across lines | On one line |
+|---|---|---|
+| Statements | Newline | `;` |
+| `match` arms | Newline | `,` |
+| Record literal fields, arguments, imports, and array elements | `,` | `,` |
 
-| what is separated | meaning | multi-line | on one line |
-|---|---|---|---|
-| statements | a sequence, "then" | newline | `;` |
-| `match` arms | alternatives, "or" | newline | `,` |
-| record fields, arguments, imports, elements | a list, "and also" | `,` | `,` |
+[D452](decisions/03-syntax.md#d452) defines the separator rules.
+Argument lists, record literal fields and element lists allow a trailing
+comma. In a multiline `match`, newlines separate the arms.
 
-A **newline** separates statements. **`;` is required** for several statements
-on one line — and only there:
+A newline continues an incomplete expression. Put a binary operator
+at the end of the line. A method chain can continue with
+`.method()` at the start of the next line.
+[D49](decisions/03-syntax.md#d49)
 
-```nova
-ro x = 1                        // newline separates
-ro y = 2
-foo(x, y)
-
-ro a = 1; ro b = 2; foo(a, b)  // ; for a single line
-```
-
-Multi-line `match` arms are separated by a newline **only**; single-line arms by
-a comma. `;` between arms is rejected (it promises a sequence where the arms are
-mutually exclusive — exactly one runs), and so is a comma in the multi-line form
-(the newline has already separated them):
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_separator_example.nv -->
 
 ```nova
-match code {                    // multi-line — no commas
-    200 => "ok"
-    404 => "not found"
+module standalone.spec_separator_example
+
+fn main() Io -> () {
+    ro a = 1; ro b = 2
+    ro sum = a +
+        b
+    ro description = match sum {
+        3 => "three"
+        _ => "other"
+    }
+    ro marker = match sum { 3 => "yes", _ => "no" }
+    println("${description} ${marker}")
 }
-
-ro s = match code { 200 => "ok", 404 => "not found" }   // one line — comma
 ```
-
-In argument lists, record fields, imports and array elements the comma is
-required in **both** forms: inside brackets a newline is a legal continuation of
-the expression (see below), so without a comma an element boundary is
-indistinguishable from a wrapped long line.
-
-A newline is **ignored** in positions where the statement continues:
-
-```nova
-// 1. После висящего бинарного оператора
-ro total = a +
-            b +
-            c
-
-// 2. Внутри открытых () [] {}
-ro user = User {
-    name: "alice",
-    age: 30,
-}
-
-// 3. Перед .method() (chain)
-ro result = list
-    .filter(|x| x > 0)
-    .sum()
-
-// 4. Перед ? (error propagation)
-ro user = find_user(id)
-    ?
-
-// 5. Перед else / else if (продолжение if-выражения)
-ro label =
-    if s is Origin { "at-origin" }
-    else if s is Circle { "circle" }
-    else { "square" }
-```
-
-**Binary operators — at the end of the line** (Go-style), not at the start:
-
-```nova
-ro total = a +              ✅
-            b
-ro total = a
-          + b                 ❌ парсится как унарный +b
-```
-
-Details — [D49](decisions/03-syntax.md#d49).
 
 ## Numeric literals
 
