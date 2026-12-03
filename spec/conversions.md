@@ -174,7 +174,7 @@ floating-point values, the shortest format produces a decimal value
 that parses back to the same floating-point value.
 [D410](decisions/03-syntax.md#d410) · [D475](decisions/02-types.md).
 
-## Char / Byte / []byte / str
+## `char`, `u8`, `[]u8` and `str`
 
 ### char → str (UTF-8 encode)
 
@@ -245,19 +245,11 @@ fn main() Io -> () {
 
 [Executable example](../spec_tests/conformance/standalone/spec_conversions_example.nv).
 
-### char → byte (only if codepoint < 256, fallible)
+### `char` → `u8`
 
-This pair **stayed a static form** (did not migrate to a receiver) — the only
-case where `try_` remained on the target type:
+The method `c.to_u8()` returns `Result[u8, RangeError]`. A code point above `0xFF` returns `Err(RangeError.AboveMax)`. Use `'A' as u8` or `'A' as int` for a character literal that fits, as specified by D54. The byte type is `u8` under [D367](decisions/02-types.md#d367-удаление-byte-каноническое-имя--u8).
 
-| Via | Failure |
-|---|---|
-| `c.to_u8() -> Result[u8, RangeError]` | codepoint > 0xFF (not Latin-1) — receiver form since 2026-09-05; `u8.try_from(c char)` retired (D54 amendment: a conversion between concrete types is a method on the source; a static on the target is for `Self`-constructors in protocols and `try_from` beside `from` only) |
-
-**Exception:** `'A' as byte`, `'A' as int`, `'A' as u8` — allowed
-for char literals (compile-time-known codepoint), see D54.
-
-### []byte ↔ str — the unified `to_str` family (D325/174.1)
+### []u8 ↔ str — the unified `to_str` family (D325/174.1)
 
 **Canon:** `[]u8` decode also goes through `to_str()` — a concrete
 overload (arity/semantics of decode, not format) beats the bare-`T` blanket
@@ -280,29 +272,32 @@ fn decode(bytes []u8) -> str =>
     }
 ```
 
-**str → []byte** (view, infallible, zero-copy) — a bare view, not a
+**str → []u8** (view, infallible, zero-copy) — a bare view, not a
 transformation: `s.bytes() -> ro []u8` ([D410](decisions/03-syntax.md#d410) —
 `as_bytes` was renamed to `bytes`; this same name is the first declared
 `#coerce` pair, see the "Zero-cost implicit conversions" section below).
 
 ---
 
-## Bool ↔ everything
+## Boolean conversions
 
-| From → To | Via | Semantics |
-|---|---|---|
-| `bool → int` | `as` | `true=1`, `false=0` |
-| `bool → byte` / `bool → f64` | `as` | the same |
-| `bool → str` | `b.to_str()` | `"true"` / `"false"` |
-| **`int/byte/f64/etc → bool`** | **forbidden** | use `n != 0` |
+Casting `bool` to `int`, `u8` or `f64` yields 1 for `true` and 0 for `false`. The method `b.to_str()` returns `"true"` or `"false"`. Use `str.to_bool()` to parse a boolean from a string. To test whether a number is zero, compare it with zero explicitly.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_bool_cast_example.nv -->
 
 ```nova
-ro s = true.to_str()           // "true"
-ro n = 5
-ro ok = if n != 0 { true } else { false }   // explicit != 0, не truthy-int
-```
+module standalone.spec_bool_cast_example
 
-Use `str.to_bool()` to parse a boolean from a string.
+fn main() Io -> () {
+    ro b = true
+    ro n = 5
+    println(b as int)
+    println(b as u8)
+    println(b as f64)
+    println(b.to_str())
+    println(n != 0)
+}
+```
 
 ---
 

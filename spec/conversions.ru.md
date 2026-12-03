@@ -167,7 +167,7 @@ fn main() Io -> () {
 десятичную запись, которая разбирается обратно в то же число.
 [D410](decisions/03-syntax.md#d410) · [D475](decisions/02-types.md).
 
-## Char / Byte / []byte / str
+## `char`, `u8`, `[]u8` и `str`
 
 ### char → str (UTF-8 encode)
 
@@ -238,19 +238,11 @@ fn main() Io -> () {
 
 [Исполняемый пример](../spec_tests/conformance/standalone/spec_conversions_example.nv).
 
-### char → byte (only if codepoint < 256, fallible)
+### `char` → `u8`
 
-Эта пара **осталась статик-формой** (не мигрировала на ресивер) — единственный
-случай, где `try_` остался на целевом типе:
+Метод `c.to_u8()` возвращает `Result[u8, RangeError]`. Кодовая точка выше `0xFF` даёт `Err(RangeError.AboveMax)`. Для подходящего символьного литерала можно записать `'A' as u8` или `'A' as int` по D54. Тип байта называется `u8` по [D367](decisions/02-types.md#d367-удаление-byte-каноническое-имя--u8).
 
-| Через | Failure |
-|---|---|
-| `c.to_u8() -> Result[u8, RangeError]` | codepoint > 0xFF (не Latin-1) — форма на источнике с 2026-09-05; `u8.try_from(c char)` снят (амендмент D54: конверсия между конкретными типами — метод на источнике; статика на цели — только для конструкторов `Self` в протоколах и `try_from` рядом с `from`) |
-
-**Исключение:** `'A' as byte`, `'A' as int`, `'A' as u8` — разрешены
-для char-литералов (compile-time-known codepoint), см. D54.
-
-### []byte ↔ str — единая `to_str`-семья (D325/174.1)
+### []u8 ↔ str — единая `to_str`-семья (D325/174.1)
 
 **Канон:** `[]u8`-decode тоже идёт через `to_str()` — конкретная
 перегрузка (arity/семантика decode, не format) побеждает bare-`T` blanket
@@ -273,29 +265,32 @@ fn decode(bytes []u8) -> str =>
     }
 ```
 
-**str → []byte** (view, infallible, zero-copy) — голый вид, не
+**str → []u8** (view, infallible, zero-copy) — голый вид, не
 трансформация: `s.bytes() -> ro []u8` ([D410](decisions/03-syntax.md#d410) —
 `as_bytes` переименован в `bytes`; это же имя — первая объявленная
 `#coerce`-пара, см. раздел «Zero-cost неявные конверсии» ниже).
 
 ---
 
-## Bool ↔ всё
+## Преобразования логических значений
 
-| From → To | Через | Семантика |
-|---|---|---|
-| `bool → int` | `as` | `true=1`, `false=0` |
-| `bool → byte` / `bool → f64` | `as` | то же |
-| `bool → str` | `b.to_str()` | `"true"` / `"false"` |
-| **`int/byte/f64/etc → bool`** | **запрещено** | use `n != 0` |
+Приведение `bool` к `int`, `u8` или `f64` даёт 1 для `true` и 0 для `false`. Метод `b.to_str()` возвращает `"true"` или `"false"`. Для чтения логического значения из строки используйте `str.to_bool()`. Чтобы проверить, равно ли число нулю, сравните его с нулём явно.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_bool_cast_example.nv -->
 
 ```nova
-ro s = true.to_str()           // "true"
-ro n = 5
-ro ok = if n != 0 { true } else { false }   // explicit != 0, не truthy-int
-```
+module standalone.spec_bool_cast_example
 
-Чтобы прочитать логическое значение из строки, используйте `str.to_bool()`.
+fn main() Io -> () {
+    ro b = true
+    ro n = 5
+    println(b as int)
+    println(b as u8)
+    println(b as f64)
+    println(b.to_str())
+    println(n != 0)
+}
+```
 
 ---
 
