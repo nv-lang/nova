@@ -7,6 +7,7 @@
 ## Chapters
 
 - [Concurrency](concurrency.md) — available for review as a pilot.
+- [Modules](modules.md)
 
 ## References
 

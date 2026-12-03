@@ -23,3 +23,14 @@ This index covers decisions tagged for the consolidated specification.
 | [D493](04-effects.md#current-d493) | — | [D446](06-concurrency.md#current-d446) |
 | [D501](06-concurrency.md#current-d501) | — | [D50](06-concurrency.md#current-d50), [D442](06-concurrency.md#current-d442) |
 | [D503](06-concurrency.md#current-d503) | — | [D415](06-concurrency.md#current-d415), [D441](06-concurrency.md#current-d441) |
+
+## modules
+
+| Decision | Revised by | Revises |
+| --- | --- | --- |
+| [D29](07-modules.md#current-d29) | [D288](07-modules.md#current-d288), [D289](07-modules.md#current-d289), [D291](07-modules.md#current-d291), [D495](07-modules.md#current-d495) | — |
+| [D288](07-modules.md#current-d288) | — | [D29](07-modules.md#current-d29) |
+| [D289](07-modules.md#current-d289) | — | [D29](07-modules.md#current-d29) |
+| [D291](07-modules.md#current-d291) | — | [D29](07-modules.md#current-d29) |
+| [D479](07-modules.md#current-d479) | — | — |
+| [D495](07-modules.md#current-d495) | — | [D29](07-modules.md#current-d29) |

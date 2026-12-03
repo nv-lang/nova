@@ -118,6 +118,8 @@ folder-модуля и `_test.nv` сохраняют white-box доступ к �
 ---
 
 ## D29. Модули и импорты
+<a name="current-d29"></a>
+<!-- feature: modules; revised-by: D288 D289 D291 D495; revises: - -->
 
 > **Target-conditional function names:** D495 filters inactive function rows before
 > D29 name shadowing; all other import and namespace rules remain unchanged.
@@ -726,6 +728,8 @@ LLM знает фиксированный список — «известная 
 ---
 
 ## D291. Module resolution — collect-signatures-first, lazy bodies; cross-module cycles allowed
+<a name="current-d291"></a>
+<!-- feature: modules; revised-by: -; revises: D29 -->
 
 **Статус:** принято, реализовано ([Plan 162](../../docs/plans/162-rust-model-module-resolution.md) Ф.1+Ф.2, 2026-06-16).
 
@@ -777,6 +781,8 @@ LLM знает фиксированный список — «известная 
 ---
 
 ## D288. E_REEXPORT_GLOB — whole-module export import forbidden
+<a name="current-d288"></a>
+<!-- feature: modules; revised-by: -; revises: D29 -->
 
 **Статус:** принято, реализовано ([Plan 163](../../docs/plans/163-import-export-glob-hygiene.md) Ф.1, 2026-06-16).
 
@@ -792,6 +798,8 @@ LLM знает фиксированный список — «известная 
 ---
 
 ## D289. `import m` — last-segment qualified namespace (option b amend)
+<a name="current-d289"></a>
+<!-- feature: modules; revised-by: -; revises: D29 -->
 
 **Статус:** принято, реализовано V1 (option a: запрет E_IMPORT_GLOB, Plan 163, 2026-06-16); **AMENDED** (option b: last-segment qualified namespace, 2026-06-16).
 
@@ -811,6 +819,8 @@ LLM знает фиксированный список — «известная 
 - Q-import-glob-hygiene → RESOLVED 2026-06-16: вариант (b) (amend от option a).
 
 ## D479. Две записи одного элемента разрешаются одинаково, и отказ называет первый неразрешившийся сегмент (2026-09-18)
+<a name="current-d479"></a>
+<!-- feature: modules; revised-by: -; revises: - -->
 
 **Статус:** принято (решение владельца 2026-09-18; поднято окном Карины при разборе
 строки реестра №1150, номер выдан интегратором).
@@ -2207,6 +2217,8 @@ production кейсы при меньшей complexity чем полный Rust.
 - [Plan 18](../../docs/plans/18-stdlib-roadmap.md) P0 — unblock'aется D99.
 
 ## D495. Function item applicability for target OS (2026-10-22) {#d495}
+<a name="current-d495"></a>
+<!-- feature: modules; revised-by: -; revises: D29 -->
 
 ### Что
 
