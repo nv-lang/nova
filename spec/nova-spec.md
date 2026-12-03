@@ -6,7 +6,7 @@
 
 ## Chapters
 
-- [Concurrency](current/concurrency.en.md) — available for review as a pilot.
+- [Concurrency](concurrency.md) — available for review as a pilot.
 
 ## References
 

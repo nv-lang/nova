@@ -20,7 +20,7 @@ class SpecCurrentTest(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         self.source = "spec/decisions/06-concurrency.md"
-        self.chapters = [f"spec/current/concurrency.{lang}.md" for lang in ("ru", "en")]
+        self.chapters = ["spec/concurrency.ru.md", "spec/concurrency.md"]
         self.run_git("init", "-q")
         self.rule = """## D1. First
 <a name="current-d1"></a>
@@ -35,10 +35,13 @@ Revised rule.
 ## D3. Neighbor
 A separate rule.
 """
-        self.citation = "[D1](../decisions/06-concurrency.md#current-d1) → [D2](../decisions/06-concurrency.md#current-d2)"
+        self.citation = "[D1](decisions/06-concurrency.md#current-d1) → [D2](decisions/06-concurrency.md#current-d2)"
         self.write(self.source, self.rule)
         for chapter in self.chapters:
             self.write(chapter, self.citation + "\n")
+        for language, page in guard.CONTENTS.items():
+            chapter = guard.chapter_path("concurrency", language)
+            self.write(page, f"[Concurrency]({chapter.name})\n")
         self.check("--write-index")
         self.check("--record-review", "concurrency")
         self.commit("2020-01-01")
@@ -53,7 +56,7 @@ A separate rule.
         return subprocess.check_output(["git", "-C", str(self.root), *args], env=env, text=True)
 
     def commit(self, day):
-        paths = [self.source, *self.chapters, str(guard.INDEX), str(guard.REVIEWS)]
+        paths = [self.source, *self.chapters, *map(str, guard.CONTENTS.values()), str(guard.INDEX), str(guard.REVIEWS)]
         self.run_git("add", "--", *paths)
         env = dict(os.environ, GIT_AUTHOR_DATE=f"{day}T12:00:00+00:00",
                    GIT_COMMITTER_DATE=f"{day}T12:00:00+00:00",
@@ -92,8 +95,10 @@ A separate rule.
         self.check(error="invalid decision link")
         self.write(chapter, self.citation.replace(" → ", ", "))
         self.check(error="record the successor of superseded D1")
-        self.write(chapter, self.citation + " [D9](../decisions/06-concurrency.md#current-d9)")
+        self.write(chapter, self.citation + " [D9](decisions/06-concurrency.md#current-d9)")
         self.check(error="invalid decision link")
+        self.write(chapter, "```markdown\n" + self.citation + "\n```\n")
+        self.check(error="missing sources")
         self.write(chapter, self.citation + "\n")
         self.check()
 
@@ -105,6 +110,21 @@ A separate rule.
         self.write(self.source, self.rule.replace("revises: D1", "revises: -"))
         self.check("--write-index", error="missing reciprocal revision metadata")
         self.write(self.source, self.rule)
+        self.check()
+
+    def test_cyclic_revisions(self):
+        cyclic = self.rule.replace("revised-by: D2; revises: -", "revised-by: D2; revises: D2")
+        cyclic = cyclic.replace("revised-by: -; revises: D1", "revised-by: D1; revises: D1")
+        self.write(self.source, cyclic)
+        self.check("--write-index", error="cyclic decision revisions")
+        self.write(self.source, self.rule)
+        self.check()
+
+    def test_contents(self):
+        page = guard.CONTENTS["ru"]
+        self.write(page, "[Concurrency](concurrency.md)\n")
+        self.check(error="missing link to concurrency.ru.md")
+        self.write(page, "[Concurrency](concurrency.ru.md)\n")
         self.check()
 
     def test_freshness(self):

@@ -7346,7 +7346,7 @@ completion-плотность / N=2000 back-pressure / Escalate), `supervised_va
 
 ## D415. Data-race freedom — `#share`-атрибут, capture-check, consume-в-spawn (Plan 173.3)
 <a name="current-d415"></a>
-<!-- feature: concurrency; revised-by: D446 D503; revises: - -->
+<!-- feature: concurrency; revised-by: D441 D446 D503; revises: - -->
 
 > **Уточнено [D503](#d503) (2026-11-29):** форма с `=` допускает передачу отслеживаемого
 > consume-владения и снимок значения, копия которого не делит изменяемого состояния;
@@ -8663,7 +8663,7 @@ out of its scope). `std/src/concurrency/supervised_deadline_test.nv`
 
 ## D446. Свойство «безопасен для одновременного использования» и требование на границах
 <a name="current-d446"></a>
-<!-- feature: concurrency; revised-by: D493; revises: D415 -->
+<!-- feature: concurrency; revised-by: D493; revises: D415 D441 -->
 
 > **Путь закрытия принятого направления (2026-10-16):** типовая safety-бирка
 > функционального значения оформляется как эффект в декларации/строке, не как
@@ -8795,6 +8795,8 @@ YAGNI»). D446 его не отменяет: там речь о **перенос
 свой D-блок; до него предел назван здесь и в пользовательской доке, а не скрыт.
 
 ## D441. Модель памяти между файберами — транзитивная линейность mut-захвата + белый список (Plan 238)
+<a name="current-d441"></a>
+<!-- feature: concurrency; revised-by: D446 D503; revises: D415 -->
 
 > **Уточнено [D503](#d503) (2026-11-30, реестр 221.1 №2059):** `consume` на границе волокна
 > (`spawn consume` / `detach consume`, форма с `=`) допускает передачу отслеживаемого
@@ -9506,7 +9508,7 @@ callback после отмены, вложенный срок, прямое те
 
 ## D503. Что допускает `consume` на границе волокна: владение или независимый снимок — не общий изменяемый хендл (2026-11-29) {#d503}
 <a name="current-d503"></a>
-<!-- feature: concurrency; revised-by: -; revises: D415 -->
+<!-- feature: concurrency; revised-by: -; revises: D415 D441 -->
 
 **Дата:** 2026-11-29. **Статус:** ACTIVE (норма); реализация — отдельной
 посадкой после блока (сначала замер отказов по корпусу). **Основание:**

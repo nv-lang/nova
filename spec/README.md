@@ -8,4 +8,3 @@
 - [Language overview in Russian](overview.ru.md) · [Language overview in English](overview.md)
 - [Decision journal](decisions/README.md)
 - [Feature index](decisions/INDEX-by-feature.md)
-- [Chapter maintenance](current/README.md)

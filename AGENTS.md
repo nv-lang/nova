@@ -65,7 +65,7 @@ The single home of the prohibitions (root [CLAUDE.md](CLAUDE.md) only orders you
   BETWEEN levels is not yours to resolve: report it to the owner with both places quoted.
 * **The spec is written BEFORE the implementation:** a language-changing merge without a D-block in
   `spec/decisions/` and its overview page is not pushed.
-* For a feature covered by [`spec/current/`](spec/current/README.md), commit a change to the norm
+* For a feature covered by [the language specification](spec/README.md), commit a change to the norm
   with the D-block, both chapter languages, the regenerated feature index, and the reviewed source snapshot.
 * **Do not pick a D-block number yourself** — ask the integrator.
 * Do not invent Nova syntax: write the code, run `nova check <file>`; every retracted form has a diagnostic naming

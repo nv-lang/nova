@@ -1,25 +1,27 @@
 # Конкурентность
 
+> Русская и английская редакции имеют равную силу.
+
 Область пилота — структурная отмена, сроки областей и совместный доступ из
 нескольких файберов. Указывайте источники в форме
-`[Dn](../decisions/<файл>.md#current-dn)`. Стрелка `→` связывает
+`[Dn](decisions/<файл>.md#current-dn)`. Стрелка `→` связывает
 исходное решение с поправкой к описанному правилу.
 
 ## Структурные области и токены
 
 Запускайте дочерний файбер в области `supervised` с помощью `spawn`.
 Перед выходом область дожидается зарегистрированных дочерних файберов.
-У точки входа `main` есть неявная область. [D92](../decisions/06-concurrency.md#current-d92)
+У точки входа `main` есть неявная область. [D92](decisions/06-concurrency.md#current-d92)
 
 Используйте `detach`, если окружающая область не должна ждать файбер.
-[D50](../decisions/06-concurrency.md#current-d50)
+[D50](decisions/06-concurrency.md#current-d50)
 
 Чтобы область можно было отменить извне, используйте
 `supervised(cancel: tok) { … }`. Вызывающий код создаёт токен через
 `CancelToken.new()` и сохраняет его после выхода из области. Токен может
 быть привязан только к одной живой области. Если вторая живая область
 пытается привязать тот же токен, рантайм вызывает панику.
-[D75](../decisions/06-concurrency.md#current-d75)
+[D75](decisions/06-concurrency.md#current-d75)
 
 Чтобы запросить отмену, вызовите `tok.cancel()`. Если токен ещё не
 привязан, он сохраняет запрос. Когда область привязывает такой токен,
@@ -27,19 +29,19 @@
 Повторный запрос сохраняет первый. Вызов `tok.is_cancelled()` читает
 флаг без приостановки. После `child.cancelled_by(parent)` отмена
 распространяется от `parent` к `child` только в этом направлении.
-[D75](../decisions/06-concurrency.md#current-d75) → [D442](../decisions/06-concurrency.md#current-d442)
-и [D188](../decisions/03-syntax.md#current-d188).
+[D75](decisions/06-concurrency.md#current-d75) → [D442](decisions/06-concurrency.md#current-d442)
+и [D188](decisions/03-syntax.md#current-d188).
 
 Если вы указали `cancel:`, область с телом типа `T` имеет тип
 `Outcome[T]`. При нормальном завершении область возвращает `Done(value)`.
 Если исход определила отмена по токену, область возвращает `Cancelled`
 после завершения дочерних файберов и очистки.
-[D75](../decisions/06-concurrency.md#current-d75) → [D455](../decisions/06-concurrency.md#current-d455)
+[D75](decisions/06-concurrency.md#current-d75) → [D455](decisions/06-concurrency.md#current-d455)
 
-В действующей [прелюдии](../../std/src/prelude/concurrency.nv#L144)
+В действующей [прелюдии](../std/src/prelude/concurrency.nv#L144)
 реализации используют имена `Finished(value)` и `Aborted`. В D455
 это расхождение отмечено отдельно. См.
-[вопросы к ревью](../decisions/README.md#consolidation-pilot).
+[вопросы к ревью](decisions/README.md#consolidation-pilot).
 
 ## Сроки и исходы областей
 
@@ -50,34 +52,34 @@
 порядке. Сочетать `deadline:` и `timeout:` нельзя. Область наследует
 срок окружающей области и может его сократить. Если срок уже истёк,
 область запрашивает отмену сразу.
-[D75](../decisions/06-concurrency.md#current-d75) → [D408](../decisions/06-concurrency.md#current-d408)
+[D75](decisions/06-concurrency.md#current-d75) → [D408](decisions/06-concurrency.md#current-d408)
 
 Если у области есть токен и срок, исход отмены определяет первое событие.
 Если первым истёк срок, область возбуждает `Fail[TimeoutError]` после
 очистки, если не применяется обработчик `on_timeout:`. Пользовательская
 ошибка имеет приоритет над отменой. Паника имеет приоритет над
 пользовательской ошибкой.
-[D408](../decisions/06-concurrency.md#current-d408),
-[D414](../decisions/06-concurrency.md#current-d414),
-[D455](../decisions/06-concurrency.md#current-d455)
+[D408](decisions/06-concurrency.md#current-d408),
+[D414](decisions/06-concurrency.md#current-d414),
+[D455](decisions/06-concurrency.md#current-d455)
 
 Если вы указали срок без `cancel:`, тип области совпадает с типом тела.
 Обработчик `on_timeout:` получает `TimeoutError { deadline_ns i64 }` и
 возвращает значение типа тела вместо `Fail[TimeoutError]`.
-[D408](../decisions/06-concurrency.md#current-d408) → [D449](../decisions/06-concurrency.md#current-d449)
+[D408](decisions/06-concurrency.md#current-d408) → [D449](decisions/06-concurrency.md#current-d449)
 
 Если вы указали `cancel:` вместе со сроком, тип области остаётся
 `Outcome[T]`.
-[D449](../decisions/06-concurrency.md#current-d449) → [D455](../decisions/06-concurrency.md#current-d455).
+[D449](decisions/06-concurrency.md#current-d449) → [D455](decisions/06-concurrency.md#current-d455).
 Формулировка для сочетания с обработчиком вынесена в
-[вопросы к ревью](../decisions/README.md#consolidation-pilot).
+[вопросы к ревью](decisions/README.md#consolidation-pilot).
 
 ## Доставка отмены и очистка
 
 Прямое тело `supervised` исполняется в вызывающем файбере. Отмена
 действует и на это тело, и на зарегистрированные дочерние файберы.
-[D439](../decisions/06-concurrency.md#current-d439) → [D442](../decisions/06-concurrency.md#current-d442).
-[D408](../decisions/06-concurrency.md#current-d408) → [D442](../decisions/06-concurrency.md#current-d442)
+[D439](decisions/06-concurrency.md#current-d439) → [D442](decisions/06-concurrency.md#current-d442).
+[D408](decisions/06-concurrency.md#current-d408) → [D442](decisions/06-concurrency.md#current-d442)
 
 Область сохраняет запрос отмены до завершения. Если работа стоит в
 очереди и отменена до запуска, она не исполняется. Если у запущенной
@@ -86,7 +88,7 @@
 которые ещё использует бэкенд. Операция может освободить ожидающее
 файбер раньше, если оставшаяся работа независимо владеет всеми
 ресурсами и операция отбрасывает поздний результат.
-[D442](../decisions/06-concurrency.md#current-d442) → [D501](../decisions/06-concurrency.md#current-d501)
+[D442](decisions/06-concurrency.md#current-d442) → [D501](decisions/06-concurrency.md#current-d501)
 
 Если отмена прервала ожидание, каждый слой выполняет собственную
 очистку и возвращает результат по своему контракту. Кадр-владелец
@@ -97,9 +99,9 @@
 Очистка и завершение непрерываемой работы могут занять больше времени.
 Если компилятор докажет, что путь в области с явным или унаследованным
 сроком нельзя прервать, он выдаёт предупреждение.
-[D442](../decisions/06-concurrency.md#current-d442),
-[D501](../decisions/06-concurrency.md#current-d501),
-[D188](../decisions/03-syntax.md#current-d188)
+[D442](decisions/06-concurrency.md#current-d442),
+[D501](decisions/06-concurrency.md#current-d501),
+[D188](decisions/03-syntax.md#current-d188)
 
 ## Границы файберов
 
@@ -110,8 +112,16 @@
 соответствует. Для совместного изменяемого доступа требуется проверяемая
 безопасность. Строки эффектов функций выражают безопасность на
 границах вызовов. Статус объявления `#share` вынесен в
-[вопросы к ревью](../decisions/README.md#consolidation-pilot).
-[D415](../decisions/06-concurrency.md#current-d415) → [D446](../decisions/06-concurrency.md#current-d446) → [D493](../decisions/04-effects.md#current-d493)
+[вопросы к ревью](decisions/README.md#consolidation-pilot).
+[D415](decisions/06-concurrency.md#current-d415) → [D446](decisions/06-concurrency.md#current-d446) → [D493](decisions/04-effects.md#current-d493)
+
+Проверка учитывает содержимое замыканий и значений, которые их
+содержат. Если замыкание захватывает изменяемое состояние без
+синхронизации, оно принадлежит одному файберу. Правило действует и
+когда замыкание передают косвенно, например через поле записи.
+Обработчик, который может исполняться в дочернем файбере, подчиняется
+тем же ограничениям на захват.
+[D415](decisions/06-concurrency.md#current-d415) → [D441](decisions/06-concurrency.md#current-d441)
 
 Чтобы передать ребёнку отслеживаемое владение в точке запуска,
 используйте `spawn consume` или `detach consume`. После передачи
@@ -120,4 +130,4 @@
 в точке запуска, а источник остаётся доступен. Если копия даёт доступ
 к общему изменяемому состоянию, в том числе через поле, компилятор
 отклоняет такой источник.
-[D415](../decisions/06-concurrency.md#current-d415) → [D503](../decisions/06-concurrency.md#current-d503)
+[D415](decisions/06-concurrency.md#current-d415) → [D503](decisions/06-concurrency.md#current-d503)

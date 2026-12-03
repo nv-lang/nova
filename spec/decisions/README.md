@@ -11,7 +11,7 @@
 
 ## Consolidation pilot
 
-[Сводная спецификация](../current/README.md) и [индекс по возможностям](INDEX-by-feature.md)
+[Сводная спецификация](../README.md) и [индекс по возможностям](INDEX-by-feature.md)
 открывают пилотную главу на русском и английском языках.
 [Вопросы к ревью](../../docs/plans/296-spec-consolidation.md#questions-for-review) записаны в плане.
 
