@@ -86,7 +86,7 @@ The scope retains the cancellation request until it finishes. If the runtime can
 queued work before it starts, that work does not run. If a running
 operation has a cancellation protocol, the runtime uses that protocol.
 If the work cannot be interrupted, the operation waits for completion and
-retains the resources the backend still uses. An operation may release the
+retains the resources the backend still uses. An operation can release the
 waiting fiber early if the remaining work owns all resources independently
 and the operation discards the late result.
 [D442](decisions/06-concurrency.md#current-d442) → [D501](decisions/06-concurrency.md#current-d501)
