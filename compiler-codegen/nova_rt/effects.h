@@ -1505,6 +1505,10 @@ static inline void nv_panic_payload_ex(nova_str msg, void* boxed_payload,
         _nova_land680->error_kind = NOVA_THROW_PANIC;
         _nova_land680->error_user_payload = boxed_payload;
         _nova_land680->error_user_type_id = tid;
+        if (boxed_payload != NULL && tid != NOVA_TID_NONE) {
+            _nova_land680->error_reason_ptr = NULL;
+            _nova_land680->error_suppressed = suppressed;
+        }
         longjmp(_nova_land680->jmp, 1);
     }
     if (_nova_test_frame) {
