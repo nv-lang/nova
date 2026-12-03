@@ -1,6 +1,7 @@
 # Maintaining the consolidated specification
 
-See the [language specification](../README.md) for the chapter list.
+See the [English edition](../nova-spec.md) or the [Russian edition](../nova-spec.ru.md)
+for the chapter list.
 The two editions carry equal authority. See the [decision journal](../decisions/README.md)
 and the [feature index](../decisions/INDEX-by-feature.md) for source decisions.
 The [pilot report](../decisions/README.md#consolidation-pilot)

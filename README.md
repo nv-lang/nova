@@ -8,7 +8,7 @@
   <p>
     <a href="https://nv-lang.org">Website</a> |
     <a href="docs/guide/quickstart.md">Quickstart</a> |
-    <a href="spec/README.md">Language specification</a> |
+    <a href="spec/nova-spec.md">Language specification</a> |
     <a href="CONTRIBUTING.md">Contributing</a>
   </p>
 
@@ -207,7 +207,7 @@ programmer writes nothing special.
 
 ## Contents
 
-- [Language specification](spec/README.md) — consolidated chapters in English and Russian
+- [Language specification](spec/nova-spec.md) — consolidated chapters in English and Russian
 - [spec/overview.ru.md](spec/overview.ru.md) — main ideas, what is borrowed from where, tooling
 - [spec/revolutionary.ru.md](spec/revolutionary.ru.md) — **flagship features**: effects + handlers, AI-first design, contracts, time-travel debugging
 - [spec/syntax.ru.md](spec/syntax.ru.md) — syntax examples

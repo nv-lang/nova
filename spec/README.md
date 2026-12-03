@@ -1,11 +1,7 @@
 # Nova language specification
 
-| Chapter | RU | EN |
-| --- | --- | --- |
-| Concurrency (pilot) | [Read in Russian](current/concurrency.ru.md) | [Read in English](current/concurrency.en.md) |
-
-The concurrency chapter is available for review. Further chapters will appear
-as their source decisions are reviewed.
+- [English edition](nova-spec.md)
+- [Russian edition](nova-spec.ru.md)
 
 ## References
 
