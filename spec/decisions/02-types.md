@@ -13906,7 +13906,7 @@ behavior; V3 §V3.1 does NOT fire on loop-var-introduced rebindings.
 1. **Primitives** (full list):
    - Numeric: `int` (address-sized, = i64 on 64-bit; use for sizes, indices, counts), `uint`, `i8`/`i16`/`i32`/`i64`,
      `u8`/`u16`/`u32`/`u64`, `f32`, `f64`
-   - Other: `bool`, `char`, `byte` (alias `u8`), `str`, `ptr`
+   - Other: `bool`, `char`, `str`, `ptr`. For an unsigned byte use `u8` ([D367](#d367-удаление-byte-каноническое-имя--u8)).
    - Note: `usize`/`isize` **removed** (Plan 133, 2026-06-09) — use `int`.
 2. **Value records**: `type X value { ... }` (Plan 124.8 D228)
 3. **Named tuples**: `type Point(x f64, y f64)` (Plan 120 D215)
