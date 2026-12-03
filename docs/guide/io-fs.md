@@ -5,6 +5,36 @@
 > User-facing guide for `std.io`/`std.fs`/`std.os` (Plan 176). Model, cross-language
 > comparison (7 languages), and the `write_atomic` durability recipe.
 
+## Writing and reading text
+
+Use `write_text` to write a string to a file and `read_text` to
+read it back. Both functions use the `Fs` effect.
+
+<!-- nova-example: ../../spec_tests/conformance/standalone/spec_file_read_write_example.nv -->
+
+```nova
+module standalone.spec_file_read_write_example
+
+import std.fs.{Fs, MemFs, Path, mock_fs, read_text, write_text}
+
+fn main() Io -> () {
+    mut memory = MemFs.new()
+    ro path = Path.posix("/greeting.txt")
+
+    with Fs = mock_fs(memory) {
+        assert(write_text(path, "hello").is_ok())
+        ro message = read_text(path) ?? ""
+        println(message)
+    }
+}
+```
+
+The program writes the string and prints `hello`. The
+`with Fs = mock_fs(memory)` block directs file operations to
+`MemFs`, so the example creates no file on disk. The assertion
+checks that the write succeeded. If reading fails, `?? ""` gives
+an empty string.
+
 ## `println` and `Io`: a known mismatch
 
 Writing to stdout is an observable side effect. However, the current prelude declarations of `print` and `println` in `std/src/prelude/runtime.nv` do not carry `Io`, while normative [D26](../../spec/decisions/08-runtime.md#d26-базовая-stdlib-и-prelude) gives `print` a signature with `Io`. This is a specification/implementation mismatch; this note records it rather than defining an exception to the effect system.

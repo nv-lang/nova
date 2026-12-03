@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT hello
+
+module standalone.spec_file_read_write_example
+
+import std.fs.{Fs, MemFs, Path, mock_fs, read_text, write_text}
+
+fn main() Io -> () {
+    mut memory = MemFs.new()
+    ro path = Path.posix("/greeting.txt")
+
+    with Fs = mock_fs(memory) {
+        assert(write_text(path, "hello").is_ok())
+        ro message = read_text(path) ?? ""
+        println(message)
+    }
+}

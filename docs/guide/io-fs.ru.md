@@ -10,6 +10,36 @@ source_date: 2026-08-02
 > Пользовательский гайд по `std.io`/`std.fs`/`std.os` (Plan 176). Модель, сравнение
 > с другими языками (7 языков) и рецепт долговечной записи `write_atomic`.
 
+## Запись и чтение текста
+
+Чтобы записать строку в файл, вызовите `write_text`. Чтобы прочитать
+её, вызовите `read_text`. Обе функции используют эффект `Fs`.
+
+<!-- nova-example: ../../spec_tests/conformance/standalone/spec_file_read_write_example.nv -->
+
+```nova
+module standalone.spec_file_read_write_example
+
+import std.fs.{Fs, MemFs, Path, mock_fs, read_text, write_text}
+
+fn main() Io -> () {
+    mut memory = MemFs.new()
+    ro path = Path.posix("/greeting.txt")
+
+    with Fs = mock_fs(memory) {
+        assert(write_text(path, "hello").is_ok())
+        ro message = read_text(path) ?? ""
+        println(message)
+    }
+}
+```
+
+Программа записывает строку и печатает `hello`. Блок
+`with Fs = mock_fs(memory)` направляет файловые операции в
+`MemFs`, поэтому пример не создаёт файл на диске. Утверждение
+проверяет успешную запись. Если чтение вернёт ошибку, `?? ""`
+даст пустую строку.
+
 ## `println` и `Io`: известное расхождение
 
 Вывод в stdout — наблюдаемый побочный эффект. Однако текущие prelude-декларации `print` и `println` в `std/src/prelude/runtime.nv` не содержат `Io`. Нормативный [D26](../../spec/decisions/08-runtime.md#d26-базовая-stdlib-и-prelude) указывает для `print` сигнатуру с `Io`. Это расхождение между нормой и реализацией; данный текст его фиксирует, а не вводит исключение из системы эффектов.
