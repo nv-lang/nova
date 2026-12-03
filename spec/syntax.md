@@ -1727,7 +1727,8 @@ An anonymous contract can appear in a type parameter bound under D72.
 
 Ordinary protocol parameters and type bounds check the full method
 signature after type substitution. Receiver and parameter modes
-(`ro`, `mut`, `consume`) must match.
+(`ro`, `mut`, `consume`) must match. The return type includes its
+qualifier, as in `-> ro T` (D176).
 
 D497 refines the separate case of assigning a function with a
 protocol parameter to a function-typed slot. The slot's protocol
