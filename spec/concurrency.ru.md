@@ -33,7 +33,7 @@
 и [D188](decisions/03-syntax.md#current-d188).
 
 Если вы указали `cancel:`, область с телом типа `T` имеет тип
-`Outcome[T]`. При нормальном завершении область возвращает `Done(value)`.
+`Outcome[T]`. При нормальном завершении область возвращает `Completed(value)`.
 Если исход определила отмена по токену, область возвращает `Cancelled`
 после завершения дочерних файберов и очистки.
 [D75](decisions/06-concurrency.md#current-d75) → [D455](decisions/06-concurrency.md#current-d455)

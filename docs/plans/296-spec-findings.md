@@ -83,19 +83,24 @@
 
 ## 5. Имена вариантов
 
-**Статус:** требует разбора. **Совместное решение:** ожидается.
+**Статус:** решение принято. **Совместное решение:**
+`export type Outcome[T] enum Completed(T) | Cancelled`.
 
-[D455](../../spec/decisions/06-concurrency.md#current-d455)
-предписывает вернуть `Done` и `Cancelled` после исправления №567.
+Прежняя редакция [D455](../../spec/decisions/06-concurrency.md#current-d455)
+предлагала вернуть `Done` и `Cancelled` после исправления №567.
 [Прелюдия](../../std/src/prelude/concurrency.nv#L144) объявляет
 `Finished` и `Aborted`. Фикстуры Карины используют те же имена.
-В главе оставлены имена из решения и отдельно указаны имена
-реализации.
 
-**Рекомендация:** решить переход в D-блоке и оформить его
-как изменение публичного API с миграцией. Переименование убирает прежнее имя из публичного API. Аналогичное удаление
-публичного элемента требует учёта совместимости по
-[правилам Cargo](https://doc.rust-lang.org/cargo/reference/semver.html).
+`Completed` обозначает получение значения. `Cancelled` указывает на
+отмену по токену и согласуется с `CancelToken.is_cancelled()`.
+В других API встречаются оба написания: [Tokio](https://docs.rs/tokio/latest/tokio/task/struct.JoinError.html#method.is_cancelled)
+и [Microsoft .NET](https://learn.microsoft.com/en-us/dotnet/api/system.threading.tasks.taskstatus).
+
+**Перенос в реализацию:** открыт. Обновить публичные варианты, реализацию
+и зависимые примеры при миграции. Проверить разрешение `Cancelled` вместе
+с другими вариантами того же имени, в частности `NetError.Cancelled`.
+Переименование публичных вариантов требует явного решения о совместимости.
+[Правила совместимости Cargo](https://doc.rust-lang.org/cargo/reference/semver.html).
 
 ## 6. Критерий №2043 после удаления общего отказа
 

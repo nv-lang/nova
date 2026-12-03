@@ -30,7 +30,7 @@ of `parent` propagates to `child` only in that direction.
 and [D188](decisions/03-syntax.md#current-d188).
 
 With `cancel:`, a body of type `T` gives the scope type `Outcome[T]`.
-Normal completion returns `Done(value)`. If token cancellation determines
+Normal completion returns `Completed(value)`. If token cancellation determines
 the outcome, the scope returns `Cancelled` after its children and cleanup
 finish. [D75](decisions/06-concurrency.md#current-d75) → [D455](decisions/06-concurrency.md#current-d455)
 
