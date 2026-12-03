@@ -975,11 +975,9 @@ type Result[T, E] enum Ok(T) | Err(E)
 type Option[T] enum Some(T) | None
 ```
 
-[D406](decisions/02-types.md#d406-sum-type-синтаксис-enum-маркер-2026-07-01)
-разрешает объявлять варианты непосредственно в позиции типа.
-Проверенные Oracle и Карина отклоняют такую форму в возвращаемом типе.
-Рабочий пример объявляет именованный суммарный тип `Choice`.
-[Статус проверки](../docs/plans/296-spec-findings.md#14-анонимная-сумма-в-возвращаемом-типе).
+По [D406](decisions/02-types.md#d406-sum-type-синтаксис-enum-маркер-2026-07-01)
+объявите суммарный тип с именем. В сигнатуре используйте это имя,
+например `Choice`.
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_named_enum_example.nv -->
 

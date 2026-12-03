@@ -978,11 +978,9 @@ type Result[T, E] enum Ok(T) | Err(E)
 type Option[T] enum Some(T) | None
 ```
 
-[D406](decisions/02-types.md#d406-sum-type-синтаксис-enum-маркер-2026-07-01)
-allows variants to be declared directly in a type position. The
-checked Oracle and Carina binaries reject that form in a return type.
-The executable example declares a named sum type, `Choice`.
-[Verification status](../docs/plans/296-spec-findings.md#14-анонимная-сумма-в-возвращаемом-типе).
+Under [D406](decisions/02-types.md#d406-sum-type-синтаксис-enum-маркер-2026-07-01),
+declare a named sum type and refer to it by name in a signature,
+as in `Choice` below.
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_named_enum_example.nv -->
 
