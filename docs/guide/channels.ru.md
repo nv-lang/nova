@@ -89,24 +89,7 @@ test "channel: send + recv FIFO" {
 }
 ```
 
-```nova
-test "select: data wins over timeout" {
-    ro ch = Channel[int].new(1)
-    ro tx = ch.tx
-    ro rx = ch.rx
-    mut branch = 0
-    supervised {
-        spawn {
-            tx.send(99)
-            select {
-                Some(v) = rx                                          => { branch = v }
-                Some(_) = ChanReader.close_after(Duration.from_millis(200)) => { branch = -1 }
-            }
-        }
-    }
-    assert(branch == 99)
-}
-```
+Два исхода показаны в [примере со сроком](#timeout-через-chanreaderclose_after).
 
 ---
 
@@ -655,41 +638,36 @@ arm'а или `rx.is_closed()` после `recv`-а.
 Специального `timeout =>` arm'а нет — timeout это обычный
 recv-канал, создаваемый `ChanReader.close_after(Duration)`.
 
+<!-- nova-example: ../../spec_tests/conformance/standalone/spec_channel_timeout_example.nv -->
+
 ```nova
+module standalone.spec_channel_timeout_example
+
 import std.time.duration
 
-test "select timeout: fires when channel stays empty" {
-    ro ch = Channel[int].new(1)
-    ro rx = ch.rx
-    mut branch = 0
+fn main() Io -> () {
     supervised {
         spawn {
-            select {
-                Some(_) = rx                                          => { branch = 1 }
-                Some(_) = ChanReader.close_after(Duration.from_millis(50)) => { branch = 2 }
-            }
-        }
-    }
-    assert(branch == 2)
-}
-
-test "select timeout: data wins over timeout" {
-    ro ch = Channel[int].new(1)
-    ro tx = ch.tx
-    ro rx = ch.rx
-    mut branch = 0
-    supervised {
-        spawn {
+            ro (tx, rx) = Channel[int].new(1)
             tx.send(99)
+            ro deadline = ChanReader.close_after(200.to_millis())
             select {
-                Some(v) = rx                                           => { branch = v }
-                Some(_) = ChanReader.close_after(Duration.from_millis(200)) => { branch = -1 }
+                Some(value) = rx => { println(value) }
+                Some(_) = deadline => { assert(false) }
             }
+
+            ro next_deadline = ChanReader.close_after(10.to_millis())
+            select {
+                Some(_) = rx => { assert(false) }
+                Some(_) = next_deadline => { println("timeout") }
+            }
+            tx.close()
         }
     }
-    assert(branch == 99)
 }
 ```
+
+Программа печатает `99`, затем `timeout`. Во втором `select` буфер пуст, поэтому срабатывает таймер.
 
 `ChanReader.close_after(d Duration) -> ChanReader[()]` — реализован в
 [`std/concurrency/timer.nv`](../std/concurrency/timer.nv) как
@@ -765,48 +743,31 @@ Fisher-Yates shuffle на каждой итерации обеспечивает
 
 ## `supervised(cancel:)` + `select`
 
-```nova
-test "select: data wins supervised(cancel:) race" {
-    ro ch = Channel[int].new(1)
-    ro tx = ch.tx
-    ro rx = ch.rx
-    mut branch = 0
-    mut error_seen = false
+<!-- nova-example: ../../spec_tests/conformance/standalone/spec_channel_cancel_example.nv -->
 
-    ro tok = CancelToken.new()
-    with Fail = handler Fail {
-        fail(_msg) {
-            error_seen = true
-            interrupt ()
+```nova
+module standalone.spec_channel_cancel_example
+
+fn main() Io -> () {
+    ro token = CancelToken.new()
+    ro (tx, rx) = Channel[int].new(1)
+
+    supervised(cancel: token) {
+        defer { println("cleanup") }
+        spawn { token.cancel() }
+        select {
+            Some(_) = rx => { assert(false) }
         }
-    } {
-        supervised(cancel: tok) {
-            spawn {
-                tx.send(77)
-                Time.sleep(500)
-                tok.cancel()
-            }
-            spawn {
-                select {
-                    Some(v) = rx                                           => { branch = v }
-                    Some(_) = ChanReader.close_after(Duration.from_millis(200)) => { branch = -1 }
-                }
-            }
-        }
+        assert(false)
     }
-    assert(!error_seen)
-    assert(branch == 77)
+
+    tx.close()
+    println(token.is_cancelled())
 }
 ```
 
-`tok.cancel()` отменяет **все** pending waiters в любом `select`-блоке
-внутри `supervised(cancel: tok)`. Fiber просыпается, проверяет
-`cancel_requested`, и выходит из supervised-блока через структурную
-отмену (D75 / [Plan 49](../plans/49-cancel-throw-routing.md)).
+Токен отменяет ожидание в `select`. Программа печатает `cleanup`, затем `true`. [D75](../../spec/decisions/06-concurrency.md#current-d75)
 
-Cancellation **не ошибка** — она не превращается в `throw`, не
-вызывает Fail-handler. Поведение симметрично Go `context.Done()`, но
-с типизированным `CancelToken` (D75) вместо `error`-канала.
 
 ---
 
