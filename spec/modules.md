@@ -46,3 +46,26 @@ When selecting a function, the compiler first filters declarations by
 the target OS. An inactive local function leaves active imported
 candidates available. The filter applies to free, static and instance
 functions. [D29](decisions/07-modules.md#current-d29) → [D495](decisions/07-modules.md#current-d495)
+
+## Visibility
+
+Use `export` to make a declaration public across module boundaries.
+An unmarked declaration is visible within its module, including peer
+files. Record and tuple fields are public by default. Use `priv`
+to restrict access to a field. [D5](decisions/07-modules.md#current-d5) → [D47](decisions/07-modules.md#current-d47)
+
+## Methods across modules
+
+A method declared in the module that defines its receiver type can be
+called without a separate import of the method's module. For an extension
+method declared elsewhere, explicitly import the declaring module.
+Conflicting imported extension methods are ambiguous.
+[D286](decisions/07-modules.md#current-d286) · [D287](decisions/07-modules.md#current-d287)
+
+## Package dependencies
+
+When importing a module from another package, declare that package
+in `[dependencies]` in the importing package's `nova.toml`.
+Workspace membership groups packages for builds. A dependency
+declaration still controls cross-package imports. The standard library
+`std` is available implicitly. [D369](decisions/07-modules.md#current-d369)

@@ -28,9 +28,14 @@ This index covers decisions tagged for the consolidated specification.
 
 | Decision | Revised by | Revises |
 | --- | --- | --- |
+| [D5](07-modules.md#current-d5) | [D47](07-modules.md#current-d47) | — |
 | [D29](07-modules.md#current-d29) | [D288](07-modules.md#current-d288), [D289](07-modules.md#current-d289), [D291](07-modules.md#current-d291), [D495](07-modules.md#current-d495) | — |
+| [D47](07-modules.md#current-d47) | — | [D5](07-modules.md#current-d5) |
+| [D286](07-modules.md#current-d286) | — | — |
+| [D287](07-modules.md#current-d287) | — | — |
 | [D288](07-modules.md#current-d288) | — | [D29](07-modules.md#current-d29) |
 | [D289](07-modules.md#current-d289) | — | [D29](07-modules.md#current-d29) |
 | [D291](07-modules.md#current-d291) | — | [D29](07-modules.md#current-d29) |
+| [D369](07-modules.md#current-d369) | — | — |
 | [D479](07-modules.md#current-d479) | — | — |
 | [D495](07-modules.md#current-d495) | — | [D29](07-modules.md#current-d29) |

@@ -60,6 +60,8 @@ Nova-«пакет» = Go-«module» = Cargo/npm-«package». С Cargo и npm
 ---
 
 ## D5. Видимость: только `export` или приватно
+<a name="current-d5"></a>
+<!-- feature: modules; revised-by: D47; revises: - -->
 
 ### Что
 Два уровня видимости: **`export`** (экспортируется из модуля) и
@@ -747,6 +749,8 @@ LLM знает фиксированный список — «известная 
 ---
 
 ## D286. TypeMethodMap — глобальная карта inherent-методов; вызов без import
+<a name="current-d286"></a>
+<!-- feature: modules; revised-by: -; revises: - -->
 
 **Статус:** принято, реализовано ([Plan 162](../../docs/plans/162-rust-model-module-resolution.md) Ф.3, 2026-06-16).
 
@@ -764,6 +768,8 @@ LLM знает фиксированный список — «известная 
 ---
 
 ## D287. Extension method policy — Rust-strict: extension methods require explicit import
+<a name="current-d287"></a>
+<!-- feature: modules; revised-by: -; revises: - -->
 
 **Статус:** принято, реализовано ([Plan 162](../../docs/plans/162-rust-model-module-resolution.md) Ф.5, 2026-06-16).
 
@@ -955,6 +961,8 @@ ModuleSigTable   { modules: HashMap<Vec<String>, ModuleSignatures> }
 ---
 
 ## D47. Видимость деклараций
+<a name="current-d47"></a>
+<!-- feature: modules; revised-by: -; revises: D5 -->
 
 ### Что
 **`export`** перед декларацией = публичная. **Без `export`** =
@@ -2741,6 +2749,8 @@ fallback на legacy `nova_fn_<name>`.
 ---
 
 ## D369. Межпакетный импорт — только через объявленную зависимость
+<a name="current-d369"></a>
+<!-- feature: modules; revised-by: -; revises: - -->
 
 **Статус:** принято, реализовано ([Plan 03.1](../../docs/plans/03.1-path-git-dependencies.md) Ф.3).
 
