@@ -400,18 +400,19 @@ a + n              // ошибка — newtype против типизирова
 
 ---
 
-## Sum-variant ↔ int (discriminant)
+## Numeric discriminants
 
-A sum type requires the `enum` marker after the name ([D406](decisions/02-types.md#d406),
-2026-07-01 — the old syntax with a leading `|` without `enum` is revoked):
+Declare a sum type with the `enum` keyword under [D406](decisions/02-types.md#d406). In the declaration below, `as int` extracts the variant’s discriminant. To map an integer to a variant, use `match` and handle numbers with no corresponding variant.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_discriminant_example.nv -->
 
 ```nova
-type ErrorCode enum NotFound = 404 | InternalError = 500
-ro code = NotFound as int      // 404
-```
+module standalone.spec_discriminant_example
 
-`int → Sum` via `as` is **forbidden** (a number may not hit any variant).
-Use pattern matching.
+type ErrorCode enum NotFound = 404 | InternalError = 500
+
+fn main() Io -> () => println(ErrorCode.NotFound as int)
+```
 
 ---
 

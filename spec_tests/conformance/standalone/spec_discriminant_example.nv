@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 404
+
+module standalone.spec_discriminant_example
+
+type ErrorCode enum NotFound = 404 | InternalError = 500
+
+fn main() Io -> () => println(ErrorCode.NotFound as int)

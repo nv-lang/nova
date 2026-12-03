@@ -392,18 +392,19 @@ a + n              // ошибка — newtype против типизирова
 
 ---
 
-## Sum-variant ↔ int (discriminant)
+## Числовые значения вариантов
 
-Sum-тип требует маркер `enum` после имени ([D406](decisions/02-types.md#d406),
-2026-07-01 — старый синтаксис с ведущим `|` без `enum` отменён):
+Объявите суммарный тип с ключевым словом `enum` по [D406](decisions/02-types.md#d406). Приведение `as int` извлекает числовое значение варианта в объявлении ниже. Для преобразования числа в вариант используйте `match` и обработайте числа вне диапазона объявленных вариантов.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_discriminant_example.nv -->
 
 ```nova
-type ErrorCode enum NotFound = 404 | InternalError = 500
-ro code = NotFound as int      // 404
-```
+module standalone.spec_discriminant_example
 
-`int → Sum` через `as` **запрещён** (число может не попасть в варианты).
-Используй pattern match.
+type ErrorCode enum NotFound = 404 | InternalError = 500
+
+fn main() Io -> () => println(ErrorCode.NotFound as int)
+```
 
 ---
 
