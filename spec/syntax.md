@@ -511,6 +511,21 @@ if elapsed > 1.second() { ... }           // вызывает @compare
 semantics). **The bitwise family — a `bit` prefix, and `~` separate from `!`** (D46-amendment 2026-07-27, plan [234](../docs/plans/234-bitwise-operator-family.md)): `&`/`|`/`^` → `@bitand`/`@bitor`/`@bitxor` (the former `@and`/`@or`/`@xor` are retracted — they read as LOGICAL, though the logical `&&`/`||` are not overloadable at all); `~a` → `@bitnot()` — bitwise complement, overloadable by user types (`~x == -(x+1)` on signed), whereas `!a` stays LOGICAL and (D46-AMEND 2026-08-02) is not overloadable at all — only `bool`, `@not()` is retracted. Compound assignments: `+=`/`-=`/`*=`/`/=` and (D46-amendment (C), plan 234 Ph.2a) `&=`/`|=`/`^=`/`<<=`/`>>=` — desugar into `a = a <op> b`, no separate operator methods. Custom operators (`:+`, `<>`) are not allowed. Details —
 [D46](decisions/03-syntax.md#d46).
 
+### Slice indexing
+
+If you write slice syntax such as `x[a..b]`, `x[a..]`, `x[..b]` or
+`x[a..=b]`, the type must satisfy `RangeIndex[V]`. It must provide both
+`@index(r Range) -> V` and `@end_index() -> int`. The open end comes
+from `end_index()`. To obtain the number of elements in a contiguous
+buffer for copying, use `Contiguous[T].len()`.
+
+If you pass an existing `Range` value as in `x[r]`, ordinary
+`Index[Range, V]` suffices. That operation uses `@index`. It has no
+open end to fill in.
+[D238](decisions/03-syntax.md#d238) · [D470](decisions/03-syntax.md#d470) ·
+[D299](decisions/02-types.md#d299).
+[Executable slice examples](../spec_tests/conformance/standalone/d470_slice_forms.nv).
+
 ## Mathematical operations on numeric types
 
 Standard mathematical functions on `f64` / `f32` / `int` are declared
