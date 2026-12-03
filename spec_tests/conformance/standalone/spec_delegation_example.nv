@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 105
+// EXPECT_STDOUT 97
+// EXPECT_STDOUT 100
+
+module standalone.spec_delegation_example
+
+type Account { total int }
+
+fn Account.new(total int) -> Account => { total }
+fn Account @balance() -> int => @total
+fn Account @with_bonus(bonus int) -> int => @total + bonus
+
+type AuditedAccount {
+    use account Account
+    fees int
+}
+
+fn AuditedAccount @balance() -> int => @account.balance() - @fees
+
+fn main() Io -> () {
+    ro account = Account.new(100)
+    ro audited = AuditedAccount { account, fees: 3 }
+    ro bonus = audited.account.with_bonus(5)
+    println(bonus)
+    println(audited.balance())
+    println(audited.account.total)
+}

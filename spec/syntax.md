@@ -1397,67 +1397,19 @@ fn main() Io -> () {
 }
 ```
 
-## Instance methods and static functions
+## Methods and static functions
 
-Nova has **two kinds of functions associated with a type**, distinguishable
-by the declaration syntax:
+Declare a static function as `fn Account.new(…) -> Account`.
+Declare a method as `fn Account @balance() -> int`. In a method body,
+`@` refers to the receiver and `@total` refers to its field.
+To update the receiver, declare the method with `mut @` and call it
+on a mutable value.
 
-```nova
-// конструктор / static — через точку, без @
-fn Account.new(owner str) -> Account =>
-    Account { _balance: 0, owner }
-
-// метод инстанса — через пробел и @, неявный self
-fn Account @balance() -> money => @_balance
-
-fn Account @is_solvent() -> bool => @_balance > 0
-
-// мутирующий метод — mut перед @name
-fn Account mut @deposit(amount money) {
-    @_balance += amount
-}
-```
-
-**Usage:**
-
-```nova
-ro acc = Account.new("alice")    // вызов constructor через точку
-acc.deposit(100)                   // вызов метода — точка + скобки
-ro bal = acc.balance()            // getter, обязательные скобки
-```
-
-### `@field` for field access
-
-Inside a method (`@method` or `mut @method`), self's fields are accessible
-via **`@field`** — the only form:
-
-```nova
-fn Account @summary() -> str =>
-    "${@owner}: ${@_balance}"      // = self.owner, self._balance
-```
-
-`@.field` is **invalid** — a dot is not used. `@field` — the only
-correct form.
-
-`@` without a field — the **value of the current instance**:
-
-```nova
-fn Account @copy() -> Account => @
-fn Account @send_to(tx ChanWriter[Account]) => tx.send(@)
-```
-
-### Parentheses are mandatory for calls
-
-```nova
-acc.balance()              // вызов метода
-// acc.@balance            // НЕвалидно — bound method value в Nova нет
-Account.@balance           // unbound method value, тип: fn(Account) -> money
-|| acc.balance()           // lambda (замена bound): тип fn() -> money
-Account.new                // static-функция как значение, тип: fn(str) -> Account
-```
-
-The programmer and the LLM instantly distinguish: a call = with
-parentheses, a value = without. No properties with side effects.
+`account.balance()` calls the method, and `Account.new(100)` calls a
+static function. Use the closure `|| account.balance()` to pass a call
+with a chosen receiver as a value. Write `Account.new` for the
+static function value.
+[D35](decisions/03-syntax.md#d35).
 
 ### Argument evaluation order
 
@@ -1473,20 +1425,16 @@ needed. Compound assignment evaluates the left side first.
 [Evaluation order tests](../spec_tests/conformance/standalone/p1627_eval_order_hoisted_forms.nv).
 Implementation coverage is tracked under [registry entry 685](../docs/plans/221.1-bug-sweep.md).
 
-### One internal form -- `@` as the receiver's type variable (D458)
-The sugar above (`fn Type mut @job(a int) -> @`) is unchanged -- it stays
-the only DECLARATION form for a method. D458 (2026-08-12, implementation --
-plan [273](../docs/plans/273-one-form-for-methods-and-functions.md),
-in progress) formalizes what `@` is inside the compiler and in a method
-value's type: the receiver's type variable (an analogue of `Self`), bound by
-the first parameter -- the same variable that already appears in `-> @` and
-`Option[@]`. The consequence for values: `Account.@balance` is typed as
-`fn(mut @Account) -> @`, not `fn(Account) -> money` -- the type carries `@`,
-and such a type CANNOT be cast to a plain function type (`as fn(...)` is
-forbidden both ways for this -- use a lambda instead). The compiler form
-(`fn job(mut @Type, a int) -> @`) is forbidden as a DECLARATION in source
-(`E_D458_COMPILER_FORM_IN_SOURCE`), but legal as a TYPE annotation:
-`ro f fn(mut @Type, a int) -> @ = Type.@job`.
+### Method values
+
+`Type.@method` denotes a method value. D458 represents the receiver
+as the first parameter in its type, as in `fn(mut @Purse, int) -> @`,
+and specifies a call such as `x.(f)(5)`. A return type written as
+`@` denotes the receiver type. The D458 call and annotation syntax
+is deferred to v0.2 under
+[plan 273](../docs/plans/273-one-form-for-methods-and-functions.md).
+Oracle 0.1.11 rejects the call with a parenthesized method value.
+[D458](decisions/02-types.md#d458-одна-форма-для-методов-и-функций---как-переменная-типа-получателя-план-273-владелец-2026-08-12).
 
 ### Generics
 
@@ -1498,68 +1446,49 @@ fn[T] []T @map[U](f fn(T) -> U) -> []U => ...         // generic на метод
 
 Details — [D35](decisions/03-syntax.md#d35).
 
-## Embed and delegation: `use Type` and `use name Type`
+## Delegation with `use name Type`
 
-Composition instead of inheritance. `use` is a **field + auto-proxy of
-methods**:
+In a record declaration, `use account Account` creates an embedded
+field with the explicit name `account`.
+[D39](decisions/02-types.md#d39-embed-и-delegation-use-name-type-alias-обязателен)
+makes the embedded fields and methods accessible through the outer
+record. If the outer record declares a method with the same name,
+that method takes precedence. Include the field `account` in the
+path to address the embedded value. Each record retains its own
+type. The field name follows D30.
+
+The runnable example uses an explicit path for `with_bonus()` and
+`total`. Oracle 0.1.11 accepts direct access through the outer
+record during type checking and emits invalid C for those two forms.
+[Finding 19](../docs/plans/296-spec-findings.md#19-делегирование-метода-и-поля-в-c).
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_delegation_example.nv -->
 
 ```nova
-type Account {
-    owner str
-    balance money
-}
+module standalone.spec_delegation_example
 
-fn Account mut @deposit(amount money) => @balance += amount
+type Account { total int }
 
-// embed: имя поля обязательно (D39 — alias всегда явный)
+fn Account.new(total int) -> Account => { total }
+fn Account @balance() -> int => @total
+fn Account @with_bonus(bonus int) -> int => @total + bonus
+
 type AuditedAccount {
     use account Account
-    audit_log []AuditEntry
+    fees int
 }
 
-fn AuditedAccount mut @withdraw(amount money) Fail[AuditError] {
-    @account.deposit(-amount)               // явный вызов "родителя" через имя поля
-    @audit_log.push(AuditEntry.new(amount))
-}
+fn AuditedAccount @balance() -> int => @account.balance() - @fees
 
-ro aa = AuditedAccount { ... }
-aa.deposit(100)                              // авто-прокси: account.deposit
-aa.balance                                   // авто-прокси: account.balance
-```
-
-The field name is **mandatory** with `use` ([D39](decisions/02-types.md#d39))
-— consistent with [D30](decisions/03-syntax.md#d30) (fields snake_case):
-
-```nova
-type Wrapper[K, V] {
-    use w HashMapIter[K, V]      // имя поля = "w"
-    extra int
-}
-
-fn Wrapper[K, V] @next() -> Option[Pair[K, V]] => @w.next()
-
-// конфликт двух embed — псевдонимы обязательны
-type Composite {
-    use a TimerA
-    use b TimerB                  // оба определяют tick() — нужны имена
+fn main() Io -> () {
+    ro account = Account.new(100)
+    ro audited = AuditedAccount { account, fees: 3 }
+    ro bonus = audited.account.with_bonus(5)
+    println(bonus)
+    println(audited.balance())
+    println(audited.account.total)
 }
 ```
-
-**Override.** A method of the same name on the outer type shadows the proxy.
-Access to the "parent" — via the field name:
-
-```nova
-fn AuditedAccount mut @deposit(amount money) {
-    @account.deposit(amount)                // вызов оригинала через имя поля
-    @audit_log.push(AuditEntry.new(amount))
-}
-```
-
-**`use` is not inheritance.** `AuditedAccount` is not a subtype of `Account`.
-Functions `fn(Account)` take `Account`, not `AuditedAccount`. Structural
-interfaces are a separate mechanism (see below).
-
-Details — [D39](decisions/02-types.md#d39).
 
 ## Parameter passing
 
