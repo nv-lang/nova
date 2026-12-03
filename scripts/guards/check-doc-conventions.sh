@@ -111,7 +111,7 @@ if [ -d "$spec_dir" ]; then
         spec_pairs_checked=$((spec_pairs_checked + 1))
         fname="${enf##*/}"
         # План 296: у сводной спецификации две равноправные редакции.
-        if [[ "$base" =~ ^(nova-spec|concurrency|conversions|effects|modules|runtime|syntax)$ ]]; then
+        if [[ "$base" =~ ^(README|nova-spec|concurrency|conversions|effects|modules|runtime|syntax)$ ]]; then
             if ! awk '
                 FNR <= 15 && NR == FNR && $0 == "> The English and Russian editions carry equal authority." { en = 1 }
                 FNR <= 15 && NR != FNR && $0 == "> Русская и английская редакции имеют равную силу." { ru = 1 }

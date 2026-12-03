@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // EXPECT_STDOUT é
 // EXPECT_STDOUT invalid UTF-8 at 1
-// EXPECT_STDOUT A�
+// EXPECT_STDOUT true
 // EXPECT_STDOUT é
 // EXPECT_STDOUT é
 
@@ -18,7 +18,7 @@ fn main() Io -> () {
     ro invalid []u8 = [65, 0xFF]
     println(decode(valid))
     println(decode(invalid))
-    println(invalid.to_str_lossy())
+    println(invalid.to_str_lossy() == "A\u{FFFD}")
     println(unsafe { valid.to_str_unchecked() })
     ro owned []u8 = [0xC3, 0xA9]
     println(unsafe { owned.into_str_unchecked() })

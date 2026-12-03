@@ -129,12 +129,12 @@ fn main() Io -> () {
         Err(_) => println("invalid integer")
     }
 
-    match (65).to_char() {
+    match 65.to_char() {
         Ok(c) => println(c.to_str())
         Err(_) => println("invalid code point")
     }
 
-    match (0xD800).to_char() {
+    match 0xD800.to_char() {
         Ok(_) => println("unexpected character")
         Err(CharError.Invalid) => println("invalid scalar")
         Err(_) => println("unexpected error")
@@ -179,7 +179,7 @@ fn main() Io -> () {
     ro invalid []u8 = [65, 0xFF]
     println(decode(valid))
     println(decode(invalid))
-    println(invalid.to_str_lossy())
+    println(invalid.to_str_lossy() == "A\u{FFFD}")
     println(unsafe { valid.to_str_unchecked() })
     ro owned []u8 = [0xC3, 0xA9]
     println(unsafe { owned.into_str_unchecked() })

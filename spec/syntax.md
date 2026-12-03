@@ -138,7 +138,8 @@ type when it is exactly representable. A literal with a decimal point or
 an exponent takes a floating-point type. It rounds to the nearest
 representable value, as with `0.1` in `f32`. The default types are
 `int` for integer literals and `f64` for fractional literals.
-Use `as` for explicit conversions. A character literal has type `char`.
+Use `as` for explicit conversions. A character literal has type `char`. A numeric
+value whose type is already known follows [D491](decisions/02-types.md#current-d491).
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_numeric_literal_example.nv -->
 

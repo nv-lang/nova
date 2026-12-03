@@ -1,5 +1,7 @@
 # Nova language specification
 
+> The English and Russian editions carry equal authority.
+
 - [English edition](nova-spec.md)
 - [Russian edition](nova-spec.ru.md)
 
