@@ -17,7 +17,7 @@ D-decisions: [D54](decisions/03-syntax.md#d54) (`as`),
 
 | Механизм | Когда | Пример |
 |---|---|---|
-| `as` | infallible numeric/newtype/sum cast, compile-time, без runtime-кода | `42 as f64`, `n as i16` |
+| `as` | безотказное приведение чисел, newtype и сумм с проверкой допустимости при компиляции | `42 as f64`, `n as i16` |
 | `.to_str()` | универсальная конверсия значения **в строку** (bare-`T` blanket + специализации) | `42.to_str()`, `bs.to_str()` |
 | `T.from(v)` / `T.try_from(v)` | конкретный статик-конструктор — **имя-конвенция**, НЕ протокол/auto-derive. Законен ТОЛЬКО когда источник — **концепт**, а не значение-носитель: у значения канон — метод на источнике `x.to_*()` (§1а `nv-coding-style`, 2026-07-09; линт `W_STATIC_CONVERSION`) | `Complex.from_polar(r, phi)` |
 | `consume @into_ЦЕЛЬ()` | потребляющая передача владения (конкретное имя на источнике) | `sb.into_str()`, `wb.into_bytes()` |
@@ -151,90 +151,35 @@ ro nan = (0.0 / 0.0).to_i16()      // Err(BelowMin)
 
 ---
 
-## Numeric ↔ str
+## Разбор чисел и логических значений
 
-### str → numeric (parse, fallible) — метод НА ИСТОЧНИКЕ, не статик на цели
+Вызывайте метод преобразования у исходной строки. Методы `to_int()`,
+`to_i64()`, `to_u32()` и другие методы для целых чисел возвращают
+`Result` с ошибкой `ParseIntError`. Укажите основание в аргументе
+`radix:`. По умолчанию основание равно 10. Допустимые основания — от
+2 до 36. Если цифра недопустима, метод возвращает
+`InvalidDigit { at int }`. Поле `at` содержит смещение байта цифры.
+При выходе за диапазон метод возвращает `AboveMax` или `BelowMin`.
+[Разбор целых чисел](../std/src/runtime/string/parse.nv) · [D325](decisions/04-effects.md#d325).
 
-**Канон (Plan 174.1, 2026-07-08, owner decision — superseded ранний
-static-constructor дизайн `T.parse(s)`/`T.try_from(s)`):** конверсия строки
-в число — это метод **на `str`** (`s.to_int()`), а не статик-конструктор на
-целевом типе. Зеркалит `s.to_str()`-семью в обратную сторону.
+Для разбора десятичной записи используйте `to_f32()` или `to_f64()`.
+Оба метода принимают необязательный знак и показатель степени.
+Десятичный разделитель — точка. Пробелы, разделители цифр,
+шестнадцатеричная запись, `nan` и `inf` запрещены. Каждый метод
+округляет напрямую в свой целевой тип. Если запись некорректна,
+`Malformed { at int }` указывает смещение первого недопустимого
+байта. [Разбор чисел с плавающей точкой](../std/src/runtime/float_parse/door.nv).
 
-| From → To | Через | Failure |
-|---|---|---|
-| `str → int` | `s.to_int(radix: int = 10)` | non-digit / overflow / (custom radix) invalid radix |
-| `str → i64/u64` | `s.to_i64()` / `s.to_u64()` | без доп. range-check (та же ширина, что движок) |
-| `str → i8/i16/i32/u8/u16/u32` | `s.to_i8()` / `s.to_i16()` / `s.to_i32()` / `s.to_u8()` / `s.to_u16()` / `s.to_u32()` | + range-check в целевую ширину |
-| `str → f64` | `s.to_f64()` | invalid number format |
+Метод `to_bool()` принимает только `"true"` и `"false"`.
+Пустая строка даёт `ParseBoolError.Empty`. Любая другая запись даёт
+`ParseBoolError.Invalid`. [Разбор логических значений](../std/src/runtime/string/parse.nv).
 
-```nova
-fn parse_decimal(s str) -> Result[int, ParseIntError] =>
-    Ok(s.to_int()?)             // radix 10 по умолчанию, Ok(42)
+## Форматирование значений в строку
 
-fn parse_hex(s str) -> Result[u32, ParseIntError] =>
-    Ok(s.to_u32(radix: 16)?)    // hex-парсинг
-
-fn parse_decimal_f64(s str) -> Result[f64, ParseFloatError] =>
-    Ok(s.to_f64()?)             // Ok(3.14)
-```
-
-Ошибки — структурные enum'ы: `type ParseIntError enum Empty | InvalidDigit
-| AboveMax | BelowMin | InvalidRadix` (2026-09-05: `Overflow` разделён по направлению) и `type ParseFloatError enum Empty | Malformed { at int } | TooLarge | TooSmall` (временные имена — реестр №136; целевой словарь `Invalid`/`AboveMax`/`BelowMin`)
-
-**Грамматика и конверсия float — обе наши (план 282 Ф.4, 2026-09-05; план 283 Ф.4, 2026-09-07).** `s.to_f64()` принимает ровно `[+-]?(digits[.digits?]|.digits)([eE][+-]?digits)?` — без пробелов, `nan`/`inf`, hex, `_` и локального разделителя; первый плохой байт — в `Malformed { at }`; конечный литерал вне `f64` — `TooLarge`/`TooSmall`, не молчаливый `inf`. Правильное округление десятичной записи в двоичную — тоже на Nova: порт Rust `core::num::dec2flt` (быстрый путь Клинжера, Eisel-Lemire и медленный путь на большом десятичном числе для входов, которые не решает ни один из двух); C в `to_f64()` больше не участвует, `strtod` остаётся только эталоном дифференциальных тестов.
-
-**И ОБРАТНАЯ СТОРОНА ТОЖЕ НАША (план 285, D475, 2026-09-13).** Кратчайшая round-trip-запись `f64` и `f32` производится кодом на Nova (порт Ryu), а точная десятичная арифметика живёт в `runtime.decimal` и обслуживает ОБЕ стороны: предел у них один и тот же — binary64 требует до 767 десятичных знаков в любую сторону. `snprintf` остаётся у `Fixed`/`Sci` до завершения Ф.4, а `print(x)` для float до закрытия №1072 идёт ВТОРОЙ дверью, мимо этого кода.
-
-**Дверь `str → f32` тоже есть, и округляет она за ОДИН шаг (план 283 Ф.7, 2026-09-07).** `s.to_f32()` берёт ту же грамматику и тот же `ParseFloatError`, что `to_f64()`, и переводит десятичные цифры прямо в `f32`. Это НЕ `to_f64()` с последующим приведением: если десятичное число лежит выше середины между двумя соседними `f32` меньше, чем на разрешение `f64`, то при округлении в `f64` добавка теряется, значение садится ровно на середину, и округление «к чётному» уходит в сторону, противоположную верной (замер: пять таких строк из шести дают другой бит). Снятый `f32.try_parse` делал именно так.
-
-**Сравнение результата.** До починки строки реестра №136 результат с общим именем варианта ошибки (`AboveMax`/`BelowMin` есть у `RangeError`, `CharError` и `ParseIntError`) сравнивать через `match` или квалифицированно (`r == Err(ParseIntError.AboveMax)`); голое `r == Err(AboveMax)` может молча взять вариант другого типа.
-(`std/runtime/string/parse.nv`).
-
-### str → bool (parse, fallible)
-
-**Канон (Plan 232.1 Т1, owner decision «добавить», 2026-07-26):**
-`s.to_bool()` — строго `"true"`/`"false"`, lowercase-only (Rust
-`str::parse::<bool>`-канон; нет case-insensitive/`"1"`/`"0"`/`"yes"`-алиасов).
-
-| From → To | Через | Failure |
-|---|---|---|
-| `str → bool` | `s.to_bool()` | пусто → `Err(Empty)`; что угодно кроме точно `"true"`/`"false"` → `Err(Invalid)` |
-
-```nova
-fn parse_flag(s str) -> Result[bool, ParseBoolError] => s.to_bool()
-
-assert("true".to_bool() == Ok(true))
-assert("TRUE".to_bool().is_err())      // регистр не lowercase → Err(Invalid)
-```
-
-`type ParseBoolError enum Empty | Invalid` (`std/runtime/string/parse.nv`)
-— тот же двухвариантный паттерн, что `ParseFloatError`.
-
-### numeric → str (format, infallible) — единый вход `.to_str()`
-
-**Канон (Plan 174.2, 2026-07-14):** `str.from(scalar)` **ретрактирован**.
-Единственный публичный вход «значение → строка» — bare-`T` blanket
-`fn[T] T @to_str() -> str => "${@}"` ([D410](decisions/03-syntax.md#d410)
-amend), специализируемый конкретными перегрузками там, где нужна другая
-arity/семантика (например decode для `[]u8`, см. ниже).
-
-| From → To | Через |
-|---|---|
-| `int/iN/uN → str` | `n.to_str()` |
-| `f64/f32 → str` | `f.to_str()` |
-| `bool → str` | `b.to_str()` |
-| `char → str` | `c.to_str()` |
-
-```nova
-ro s = 42.to_str()             // "42"
-ro f = 3.14.to_str()           // "3.14"
-```
-
-Интерполяция (`"${n}"`) лоуэрится в тот же путь напрямую (для примитивов —
-в Display-хелпер C-уровня, без повторного вызова `.to_str()` — рекурсии
-нет).
-
----
+Используйте `to_str()`, чтобы получить строковое представление
+значения. Для числа с плавающей точкой кратчайший формат формирует
+десятичную запись, которая разбирается обратно в то же число.
+[D410](decisions/03-syntax.md#d410) · [D475](decisions/02-types.md).
 
 ## Char / Byte / []byte / str
 
@@ -265,23 +210,45 @@ assert("ab".to_char() == Err(TooManyChars))    // строгий отказ, н�
 домен — codepoint вне диапазона Unicode scalar value/surrogate, недостижим
 для str→char (байты `str` уже валидный UTF-8, R-UTF8).
 
-### int → char (codepoint range-check, fallible)
+### Целое число в символ
 
-**Канон (владелец, 2026-07-09):** ресивер-форма на **источнике**
-(`(cp int).to_char()`), не статик `char.try_from(n)` — тот же принцип
-цепочечности, что у `str @to_int()`: `(32 + off).to_char()?`.
+Преобразуйте скалярное значение Unicode вызовом `n.to_char()`.
+Метод возвращает `Result[char, CharError]`.
 
-| Через | Failure |
-|---|---|
-| `(cp int).to_char() -> Result[char, CharError]` | `BelowMin` — `cp < 0` · `AboveMax` — `cp > 0x10FFFF` · `Invalid` — зарезервированный блок `[0xD800, 0xDFFF]` (2026-09-05: одна дверь, одна ошибка; `CharError`/`InvalidCodepoint`/`str.try_from_codepoint` сняты) |
+| Ошибка | Условие |
+| --- | --- |
+| `CharError.BelowMin` | `n < 0` |
+| `CharError.AboveMax` | `n > 0x10FFFF` |
+| `CharError.Invalid` | `n` входит в диапазон суррогатов `0xD800..=0xDFFF` |
+
+[D54](decisions/03-syntax.md#d54) · [Реализация](../std/src/runtime/char.nv).
+
+Пример печатает число из шестнадцатеричной записи, символ `A` и
+сообщение об ошибке для суррогата.
 
 ```nova
-fn describe(cp int) -> str =>
-    match cp.to_char() {
-        Ok(c)              => "codepoint ${cp} = '${c}'"
-        Err(e) => "${cp} is not a char: ${e}"
+module standalone.spec_conversions_example
+
+fn main() Io -> () {
+    match "2a".to_int(radix: 16) {
+        Ok(n) => println(n)
+        Err(_) => println("invalid integer")
     }
+
+    match (65).to_char() {
+        Ok(c) => println(c.to_str())
+        Err(_) => println("invalid code point")
+    }
+
+    match (0xD800).to_char() {
+        Ok(_) => println("unexpected character")
+        Err(CharError.Invalid) => println("invalid scalar")
+        Err(_) => println("unexpected error")
+    }
+}
 ```
+
+[Исполняемый пример](../spec_tests/conformance/standalone/spec_conversions_example.nv).
 
 ### char → byte (only if codepoint < 256, fallible)
 

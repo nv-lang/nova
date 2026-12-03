@@ -26,7 +26,7 @@ details in the "`from`/`try_from` naming" section below.
 
 | Mechanism | When | Example |
 |---|---|---|
-| `as` | infallible numeric/newtype/sum cast, compile-time, no runtime code | `42 as f64`, `n as i16` |
+| `as` | infallible numeric, newtype or sum conversion checked at compile time | `42 as f64`, `n as i16` |
 | `.to_str()` | universal conversion of a value **to a string** (bare-`T` blanket + specializations) | `42.to_str()`, `bs.to_str()` |
 | `T.from(v)` / `T.try_from(v)` | a concrete static constructor — a **naming convention**, NOT a protocol/auto-derive. Legal ONLY when the source is a **concept** rather than a carrier value: for a value the canon is a method on the source, `x.to_*()` (`nv-coding-style` §1а, 2026-07-09; lint `W_STATIC_CONVERSION`) | `Complex.from_polar(r, phi)` |
 | `consume @into_TARGET()` | consuming ownership transfer (a concrete name on the source) | `sb.into_str()`, `wb.into_bytes()` |
@@ -167,88 +167,33 @@ does not replace it, but adds a checked alternative alongside.
 
 ---
 
-## Numeric ↔ str
+## Parsing numbers and booleans
 
-### str → numeric (parse, fallible) — a method ON THE SOURCE, not a static on the target
+Call a conversion method on the source string. Integer methods such
+as `to_int()`, `to_i64()` and `to_u32()` return `Result` with
+`ParseIntError`. Give the radix with `radix:`. The default is 10.
+Valid radices are 2 through 36. If a digit is invalid, the error is
+`InvalidDigit { at int }`. The field `at` is the byte offset of the
+digit. Out-of-range values return `AboveMax` or `BelowMin`.
+[Integer parsing](../std/src/runtime/string/parse.nv) · [D325](decisions/04-effects.md#d325).
 
-**Canon (Plan 174.1, 2026-07-08, owner decision — superseded the early
-static-constructor design `T.parse(s)`/`T.try_from(s)`):** converting a string
-to a number is a method **on `str`** (`s.to_int()`), not a static constructor
-on the target type. Mirrors the `s.to_str()` family in reverse.
+Use `to_f32()` or `to_f64()` to parse a decimal value. Both methods
+accept an optional sign and exponent and use a decimal point. They
+reject whitespace, digit separators, hexadecimal notation, `nan` and
+`inf`. Each method rounds directly to its target type. If the
+notation is malformed, `Malformed { at int }` reports the first
+invalid byte offset. [Float parsing](../std/src/runtime/float_parse/door.nv).
 
-| From → To | Via | Failure |
-|---|---|---|
-| `str → int` | `s.to_int(radix: int = 10)` | non-digit / overflow / (custom radix) invalid radix |
-| `str → i64/u64` | `s.to_i64()` / `s.to_u64()` | no extra range-check (same width as the engine) |
-| `str → i8/i16/i32/u8/u16/u32` | `s.to_i8()` / `s.to_i16()` / `s.to_i32()` / `s.to_u8()` / `s.to_u16()` / `s.to_u32()` | + range-check into the target width |
-| `str → f64` | `s.to_f64()` | invalid number format |
+Use `to_bool()` to parse the exact text `"true"` or `"false"`.
+An empty string gives `ParseBoolError.Empty`. Any other spelling gives
+`ParseBoolError.Invalid`. [Boolean parsing](../std/src/runtime/string/parse.nv).
 
-```nova
-fn parse_decimal(s str) -> Result[int, ParseIntError] =>
-    Ok(s.to_int()?)             // radix 10 по умолчанию, Ok(42)
+## Formatting values as strings
 
-fn parse_hex(s str) -> Result[u32, ParseIntError] =>
-    Ok(s.to_u32(radix: 16)?)    // hex-парсинг
-
-fn parse_decimal_f64(s str) -> Result[f64, ParseFloatError] =>
-    Ok(s.to_f64()?)             // Ok(3.14)
-```
-
-Errors — structural enums: `type ParseIntError enum Empty | InvalidDigit
-| AboveMax | BelowMin | InvalidRadix` (2026-09-05: `Overflow` split by direction) and `type ParseFloatError enum Empty | Malformed { at int } | TooLarge | TooSmall` (interim names — registry #136; target vocabulary `Invalid`/`AboveMax`/`BelowMin`)
-
-**Float grammar and conversion are both Nova's (plan 282 Ф.4, 2026-09-05; plan 283 Ф.4, 2026-09-07).** `s.to_f64()` accepts exactly `[+-]?(digits[.digits?]|.digits)([eE][+-]?digits)?` — no whitespace, no `nan`/`inf`, no hex, no `_`, no locale separator; the first offending byte is reported in `Malformed { at }`; a finite literal outside `f64` is `TooLarge`/`TooSmall`, not a silent `inf`. The correctly-rounded decimal→binary step is Nova too — a port of Rust's `core::num::dec2flt` (a Clinger fast path, Eisel-Lemire, and a big-decimal slow path for the inputs neither one resolves); C plays no part in `to_f64()` any more, and `strtod` survives only as the differential-test oracle.
-
-**`str -> f32` exists too, and it rounds in ONE step (plan 283 Ф.7, 2026-09-07).** `s.to_f32()` takes the same grammar and the same `ParseFloatError` as `to_f64()`, and converts the decimal digits straight to `f32`. It is NOT `to_f64()` followed by a narrowing cast: for a decimal that sits within less than the resolution of `f64` above the midpoint between two neighbouring `f32` values, rounding to `f64` first loses the excess, the value lands exactly on the midpoint, and round-half-to-even then goes the opposite way from the truth (measured: five of six such strings differ). The retracted `f32.try_parse` did exactly that and is gone.
-
-**Comparing a result.** Until registry #136 is fixed, compare a `Result` whose error has a shared variant name (`AboveMax`/`BelowMin` live in `RangeError`, `CharError` and `ParseIntError`) with `match` or a qualified variant (`r == Err(ParseIntError.AboveMax)`); a bare `r == Err(AboveMax)` may silently pick another type's variant.
-(`std/runtime/string/parse.nv`).
-
-### str → bool (parse, fallible)
-
-**Canon (Plan 232.1 T1, owner decision "add", 2026-07-26):**
-`s.to_bool()` — strictly `"true"`/`"false"`, lowercase-only (the Rust
-`str::parse::<bool>` canon; no case-insensitive/`"1"`/`"0"`/`"yes"` aliases).
-
-| From → To | Via | Failure |
-|---|---|---|
-| `str → bool` | `s.to_bool()` | empty → `Err(Empty)`; anything other than exactly `"true"`/`"false"` → `Err(Invalid)` |
-
-```nova
-fn parse_flag(s str) -> Result[bool, ParseBoolError] => s.to_bool()
-
-assert("true".to_bool() == Ok(true))
-assert("TRUE".to_bool().is_err())      // регистр не lowercase → Err(Invalid)
-```
-
-`type ParseBoolError enum Empty | Invalid` (`std/runtime/string/parse.nv`)
-— the same two-variant pattern as `ParseFloatError`.
-
-### numeric → str (format, infallible) — a single entry point `.to_str()`
-
-**Canon (Plan 174.2, 2026-07-14):** `str.from(scalar)` was **retracted**.
-The only public entry point "value → string" is the bare-`T` blanket
-`fn[T] T @to_str() -> str => "${@}"` ([D410](decisions/03-syntax.md#d410)
-amend), specialized by concrete overloads where a different
-arity/semantics is needed (e.g. decode for `[]u8`, see below).
-
-| From → To | Via |
-|---|---|
-| `int/iN/uN → str` | `n.to_str()` |
-| `f64/f32 → str` | `f.to_str()` |
-| `bool → str` | `b.to_str()` |
-| `char → str` | `c.to_str()` |
-
-```nova
-ro s = 42.to_str()             // "42"
-ro f = 3.14.to_str()           // "3.14"
-```
-
-Interpolation (`"${n}"`) lowers into the same path directly (for primitives —
-into a Display helper at the C level, without re-calling `.to_str()` — no
-recursion).
-
----
+Use `to_str()` to produce the string representation of a value. For
+floating-point values, the shortest format produces a decimal value
+that parses back to the same floating-point value.
+[D410](decisions/03-syntax.md#d410) · [D475](decisions/02-types.md).
 
 ## Char / Byte / []byte / str
 
@@ -279,23 +224,45 @@ assert("ab".to_char() == Err(TooManyChars))    // строгий отказ, н�
 domain is a codepoint outside the Unicode scalar value range/surrogates,
 unreachable for str→char (the bytes of a `str` are already valid UTF-8, R-UTF8).
 
-### int → char (codepoint range-check, fallible)
+### Integer to character
 
-**Canon (owner, 2026-07-09):** a receiver form on the **source**
-(`(cp int).to_char()`), not a static `char.try_from(n)` — the same chaining
-principle as `str @to_int()`: `(32 + off).to_char()?`.
+Use `n.to_char()` to convert a Unicode scalar value. The method
+returns `Result[char, CharError]`.
 
-| Via | Failure |
-|---|---|
-| `(cp int).to_char() -> Result[char, CharError]` | `BelowMin` — `cp < 0` · `AboveMax` — `cp > 0x10FFFF` · `Invalid` — reserved block `[0xD800, 0xDFFF]` (2026-09-05: one door, one error; `CharError`/`InvalidCodepoint`/`str.try_from_codepoint` retired) |
+| Error | Condition |
+| --- | --- |
+| `CharError.BelowMin` | `n < 0` |
+| `CharError.AboveMax` | `n > 0x10FFFF` |
+| `CharError.Invalid` | `n` is in the surrogate range `0xD800..=0xDFFF` |
+
+[D54](decisions/03-syntax.md#d54) · [Implementation](../std/src/runtime/char.nv).
+
+The example prints the hexadecimal integer, the character `A`, and
+the error case for a surrogate.
 
 ```nova
-fn describe(cp int) -> str =>
-    match cp.to_char() {
-        Ok(c)              => "codepoint ${cp} = '${c}'"
-        Err(e) => "${cp} is not a char: ${e}"
+module standalone.spec_conversions_example
+
+fn main() Io -> () {
+    match "2a".to_int(radix: 16) {
+        Ok(n) => println(n)
+        Err(_) => println("invalid integer")
     }
+
+    match (65).to_char() {
+        Ok(c) => println(c.to_str())
+        Err(_) => println("invalid code point")
+    }
+
+    match (0xD800).to_char() {
+        Ok(_) => println("unexpected character")
+        Err(CharError.Invalid) => println("invalid scalar")
+        Err(_) => println("unexpected error")
+    }
+}
 ```
+
+[Executable example](../spec_tests/conformance/standalone/spec_conversions_example.nv).
 
 ### char → byte (only if codepoint < 256, fallible)
 
