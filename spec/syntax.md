@@ -396,7 +396,7 @@ Do not use them for other purposes.
   own cleanup that walks the elements and, per
   [D432](decisions/02-types.md#current-d432), becomes affine — you may forget it, the
   compiler inserts the call. A newtype over a must-consume type (`type Tx2 Tx`)
-  is the same one-value wrapper and must-consume too (amendment 2026-10-03).
+  is the same one-value wrapper and must-consume too.
 - **An empty `Vec` and an empty slice allocate nothing** ([D232](decisions/02-types.md#current-d232)): `Vec[T].new()`
   and a zero-length `[]T` have a null data pointer and `cap == len == 0`; memory is allocated only
   on the first `push` / `reserve` / `cap(n)`. At `len == 0` the pointer carries no data contract:
@@ -408,7 +408,7 @@ Do not use them for other purposes.
   `type Vec[T consume]`; its methods that drop or duplicate elements are written with a plain
   `[T]` and are simply unavailable for a must-consume element. In such a type a plain-`[T]`
   method may not take `consume x T`: the consuming form is written once, with `[T consume]`
-  (`E_CONSUME_PARAM_UNBOUNDED`, amendment point 6, 2026-09-25). A method may have a pair of
+  (`E_CONSUME_PARAM_UNBOUNDED`). A method may have a pair of
   forms that differ only by the marker -- a general `[T consume]` and a fast plain `[T]`: an
   ordinary `T` takes `[T]`, a must-consume one `[T consume]`, and the results must agree (point 7,
   [D464](decisions/10-overloading.md#current-d464)).
@@ -450,7 +450,7 @@ Do not use them for other purposes.
   a field by name (`l.file`), and destructure with `{ file, line }`.
   [D469](decisions/02-types.md#current-d469)
 - **Three levels of ownership strictness, two of them available on a type**
-  ([D447](decisions/02-types.md#current-d447), 2026-08-05): an ordinary type copies
+  ([D447](decisions/02-types.md#current-d447)): an ordinary type copies
   freely; `type X consume` — must-consume, has to be used up on every exit path
   ([D133](decisions/02-types.md#current-d133)); `#no_copy type X` — **affine: cannot be
   bound to a second name, but may be forgotten**. The third form covers the case
@@ -474,8 +474,7 @@ existing mechanisms:
   `X.from` for nontrivial ones.
 - `@is_X()` duplicates `v is X` (D54): for sum types and `any`
   the `is` operator works directly (`shape is Circle`, or qualified
-  `shape is Shape.Circle` -- the qualifier must name the value's sum, D54 amendment
-  2026-10-01,
+  `shape is Shape.Circle` — the qualifier must name the value's sum type under D54,
   `arg is int` for `arg any`). To extract the variant value
   with a binding — `if X(n) = v` (D34).
 - Field privacy — the `priv` modifier; the `_`-prefix for "privacy by
