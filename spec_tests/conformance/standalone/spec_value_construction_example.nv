@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT boxes: 5
+// EXPECT_STDOUT 4
+// EXPECT_STDOUT 0
+// EXPECT_STDOUT 4
+
+module standalone.spec_value_construction_example
+
+type Price int
+type Count alias int
+type Marker
+type Point(x int, y int)
+type Item { label str, count Count }
+
+type Shape enum
+    | Origin
+    | Offset(int, int)
+    | Circle { radius int }
+
+fn main() Io -> () {
+    ro point = Point(2, 3)
+    ro item = Item { label: "boxes", count: point.x + point.y }
+    ro shape = Shape.Circle { radius: 4 }
+    ro size = match shape {
+        Origin => 0
+        Offset(x, y) => x + y
+        Circle { radius } => radius
+    }
+    ro empty []int = []
+    mut items = []int.new(cap: 2)
+    items.push(size)
+    println("${item.label}: ${item.count}")
+    println(size)
+    println(empty.len())
+    println(items[0])
+}

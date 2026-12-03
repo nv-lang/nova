@@ -682,128 +682,27 @@ ro emoji = '\u{1F600}'
 
 ## Объявление типов
 
-| После `type Имя` идёт | Что это |
+| Форма | Тип |
 |---|---|
-| `enum` | sum-type (D406; `enum` — контекстный identifier-маркер, не lexer-keyword) |
-| `set` | type-set — generic-bound по членству в явном списке типов (D310; тоже контекстный) |
-| `(` | tuple-структура |
-| `{` | record-структура |
-| `alias` | alias |
-| идентификатор/тип | newtype |
-| ничего | unit-тип |
+| `type User { id int }` | Запись |
+| `type Point(int, int)` | Кортеж с позиционными полями |
+| `type Point(x int, y int)` | Кортеж с именованными полями |
+| `type Price int` | Отдельный тип с представлением базового типа |
+| `type Count alias int` | Псевдоним типа |
+| `type Marker` | Тип без полей |
+| `type Choice enum First(int) \| Second(str)` | Именованный суммарный тип |
+| `type Numeric set int \| f64` | Множество типов для ограничений |
 
-```nova
-// newtype — type X Y, новый тип, типизированно отличный от Y
-type UserId u64
-type Email str
+[D17](decisions/02-types.md#d17) · [D52](decisions/02-types.md#d52) ·
+[D215](decisions/02-types.md#d215-named-tuple-fields--valuereference-allocation-contract) ·
+[D310](decisions/02-types.md#d310-type-set-bounds-plan-1723) · [D406](decisions/02-types.md#current-d406).
 
-// alias — type X alias Y, для длинных дженериков
-type StringMap[V] alias HashMap[str, V]
-
-// record (форма сразу после имени, без `=`)
-type User { id u64, name str }
-
-// позиционная структура
-type Point(f64, f64)
-
-// unit-тип
-type Marker
-
-// sum-type — обязательный маркер enum (D406)
-// inline — | разделяет варианты, перед первым не нужен:
-type Color enum Red | Green | Blue
-
-// многострочный — | обязателен у КАЖДОГО варианта, включая первый:
-type Shape enum
-    | Circle { radius f64 }
-    | Square { side f64 }
-    | Triangle { a f64, b f64, c f64 }
-
-type Result[T, E] enum Ok(T) | Err(E)
-type Option[T] enum Some(T) | None
-```
-
-По [D406](decisions/02-types.md#d406-sum-type-синтаксис-enum-маркер-2026-07-01)
-объявите суммарный тип с именем. В сигнатуре используйте это имя,
-например `Choice`.
-
-<!-- nova-example: ../spec_tests/conformance/standalone/spec_named_enum_example.nv -->
-
-```nova
-module standalone.spec_named_enum_example
-
-type Choice enum First(int) | Second(str)
-
-fn choose(x bool) -> Choice {
-    if x { return First(7) }
-    Second("nine")
-}
-
-fn main() Io -> () {
-    match choose(true) {
-        First(n) => println(n)
-        Second(s) => println(s)
-    }
-}
-```
-
-Sum-варианты могут иметь числовые discriminants с auto-increment:
-
-```nova
-type ExitStatus enum Ok | Failure | Critical              // 0, 1, 2 (auto)
-type ErrorCode enum
-    | NotFound       = 404
-    | Unauthorized   = 401
-    | InternalError  = 500
-```
-
-Целочисленные значения вариантов используют базовый тип `int` по умолчанию.
-Явный базовый тип описан в D406. Реализация отслеживается в
-[плане 105](../docs/plans/105-sum-type-explicit-base.md).
-
-Подробно — [decisions/02-types.md → D406](decisions/02-types.md#d406-sum-type-синтаксис-enum-маркер),
-ревизия [D52](decisions/02-types.md#d52).
-
-### Варианты sum-type — те же три формы, что top-level type
-
-Каждый вариант sum-type объявляется по тем же правилам, что top-level
-объявление:
-
-| После имени варианта | Что это | Пример |
-|---|---|---|
-| `( ... )` | позиционный вариант | `Some(T)`, `Ok(T)`, `Point(f64, f64)` |
-| `{ ... }` | record-вариант | `Circle { radius f64 }` |
-| ничего | unit-вариант | `None`, `Red`, `Origin` |
-
-```nova
-type Option[T] enum
-    | Some(T)                 // позиционный — несёт значение T
-    | None                    // unit — без полей, само по себе значение
-
-type Shape enum
-    | Circle { radius f64 }   // record-вариант
-    | Point(f64, f64)         // позиционный
-    | Origin                  // unit
-```
-
-`None` — это значение типа `Option[T]`, **не функция и не конструктор**.
-Используется без скобок:
-
-```nova
-ro x = Some(42)              // позиционный — нужен аргумент
-ro y = None                  // unit — без скобок
-```
-
-Record-вариант строится фигурной формой, и голова у конструкции та же, что у
-образца ([D54](decisions/03-syntax.md#d54), амендмент 2026-10-01): голое имя
-варианта или имя, квалифицированное именем суммы:
-
-```nova
-ro c = Circle { radius: 1.0 }
-ro d = Shape.Circle { radius: 1.0 }   // the same, with a qualified head
-```
-
-Подробно — [D17](decisions/02-types.md#d17).
+В объявлении `enum` каждый вариант может быть без полей,
+с позиционными полями в скобках или с именованными полями
+в фигурных скобках. В одну строку варианты разделяются `|`.
+При многострочной записи поставьте `|` перед каждым вариантом.
+Числовые значения вариантов описаны в главе
+[«Преобразования типов»](conversions.ru.md).
 
 ### Временное `consume`-значение в позиции заимствования
 
@@ -854,55 +753,61 @@ Oracle 0.1.11 читает маркер на варианте и продолж�
 Проверенная Карина отклоняет маркер. Реализация представления и
 диагностик описана в [плане 274.15](../docs/plans/274.15-infinite-type-detector.md).
 
-## Создание значений и pattern matching
+## Создание значений
+
+Для записи укажите поля в фигурных скобках. Поле записи или
+кортежа с именованными полями доступно по имени. К элементу
+позиционного кортежа обращаются по индексу с нуля, например
+`pair.0`. Oracle 0.1.11 отклоняет при сборке проверенный
+конструктор кортежа с позиционными полями. В примере ниже
+используется кортеж с именованными полями.
+[D37](decisions/03-syntax.md#d37-доступ-к-полям-name-для-record-n-для-позиционных-и-кортежей) ·
+[Находка №23](../docs/plans/296-spec-findings.md#23-конструктор-кортежа-с-позиционными-полями).
+
+Для конструктора варианта можно явно указать сумму, например
+`Shape.Circle`. Если имя варианта неоднозначно, его разрешают
+по объявленному ожидаемому типу. При отсутствии такого типа
+укажите имя суммы. Вариант без полей записывается без скобок.
+[D54](decisions/03-syntax.md#d54) · [D478](decisions/02-types.md#d478)
+
+Пустому массиву можно задать тип аннотацией `[]T`. Для создания
+с резервом используйте `[]T.new(cap: …)`. В `HashMap[str, int].new()`
+скобки задают параметры типа. В `rows[i].len()` они индексируют
+значение. [D38](decisions/03-syntax.md#d38-создание-массивов-и-turbofish-для-дженериков) ·
+[D372](decisions/02-types.md#d372-canonical-new-constructors-convention).
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_value_construction_example.nv -->
 
 ```nova
-ro p = Point(1.0, 2.0)
-ro u = User { id: 1, name: "alice" }
-ro c = Circle { radius: 5.0 }
-ro s = Active
+module standalone.spec_value_construction_example
 
-// доступ к полям (D37)
-println(u.name)              // record — по имени
-println(p.0, p.1)            // позиционная — по индексу
-ro pair = (1, "alice")
-println(pair.0, pair.1)      // кортеж — то же
+type Price int
+type Count alias int
+type Marker
+type Point(x int, y int)
+type Item { label str, count Count }
 
-// создание массивов (D38)
-ro xs []int = []                          // пустой, тип из annotation
-ro ys = []int.new()                       // через static-метод
-mut buf = []u8.new(cap: 1024)             // pre-allocation, ровно 1024 слота (D372-amend2)
+type Shape enum
+    | Origin
+    | Offset(int, int)
+    | Circle { radius int }
 
-// turbofish для дженериков (D38)
-ro n = parse[int]("42")?                  // явный T = int
-ro m = HashMap[str, int].new()            // явные K, V
-
-// Базой turbofish'а может быть только имя ТИПА (D38, амендмент 2026-09-18).
-// Запись `base[X].method(...)` неоднозначна на вид: отличает формы лишь то,
-// чем является база. Имя ЗНАЧЕНИЯ даёт индексацию с вызовом метода на ЭЛЕМЕНТЕ.
-ro m2 = HashMap[str, int].new()           // база — ТИП    -> turbofish
-ro len = rows[i].len()                    // база — ЗНАЧЕНИЕ -> rows[i], затем .len()
-
-// Set[T] — множество, обёртка над HashMap[T, ()] (использует use-embed, D39)
-mut s = Set[int].new()
-s.insert(1)                               // -> bool, false если дубликат
-s.contains(1)                             // -> bool
-
-mut t = Set[int].new()
-t.insert(2)
-ro union = s | t                          // union/intersect/difference — через
-ro inter = s & t                          // operator overloading (D46), не методы
-ro diff  = s - t
-
-match shape {
-    Circle { radius }    => 3.14159 * radius * radius
-    Square { side }      => side * side
-    Triangle { a, b, c } => heron(a, b, c)
-}
-
-match result {
-    Ok(value)  => value
-    Err(error) => default
+fn main() Io -> () {
+    ro point = Point(2, 3)
+    ro item = Item { label: "boxes", count: point.x + point.y }
+    ro shape = Shape.Circle { radius: 4 }
+    ro size = match shape {
+        Origin => 0
+        Offset(x, y) => x + y
+        Circle { radius } => radius
+    }
+    ro empty []int = []
+    mut items = []int.new(cap: 2)
+    items.push(size)
+    println("${item.label}: ${item.count}")
+    println(size)
+    println(empty.len())
+    println(items[0])
 }
 ```
 
