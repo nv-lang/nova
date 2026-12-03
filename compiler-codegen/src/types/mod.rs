@@ -9672,28 +9672,6 @@ impl<'a> TypeCheckCtx<'a> {
                     // №959: explicit `return X` внутри arrow-тела-блока.
                     if !fd.returns_receiver {
                         self.check_return_compat_in_expr(e, ret, &gs, &scope, errors);
-                        // №1014 (hunt 2026-09-07, probe p51, fixed 2026-11-14): a
-                        // bare VALUE arrow body (`fn make(src []int) -> ro []u8 => src`)
-                        // was judged NOWHERE — in_expr recurses only into composite
-                        // shapes (branch tails of if/match/loops/blocks), and a bare
-                        // tail reached neither that nor the block-tail door. The
-                        // body IS the return value: judge non-composite bodies by
-                        // the same door here, once. D55 names the return a coercion
-                        // position, and the literal exemptions live inside
-                        // `check_return_compat` (№959), so legal literal tails are
-                        // safe; statement exprs are NOT touched (in_expr stays
-                        // silent for them by its own match).
-                        match e.kind {
-                            ExprKind::If { .. }
-                            | ExprKind::IfLet { .. }
-                            | ExprKind::Match { .. }
-                            | ExprKind::While { .. }
-                            | ExprKind::WhileLet { .. }
-                            | ExprKind::Loop { .. }
-                            | ExprKind::For { .. }
-                            | ExprKind::Block(_) => {}
-                            _ => self.check_return_compat(e, ret, &gs, &scope, errors),
-                        }
                     }
                 }
             }
@@ -38612,10 +38590,16 @@ impl<'a> CapabilityCtx<'a> {
             return;
         }
         let forbidden = state.union_forbidden();
-        for eff in effects {
+        for (index, eff) in effects.iter().enumerate() {
             let TypeRef::Named { path, .. } = eff else { continue; };
-            if path.is_empty() { continue; }
-            let name = &path[0];
+            let Some(name) = path.first() else { continue; };
+            // A function value can carry the same effect in its type and its
+            // concrete implementation. These policy checks judge the name once.
+            if effects[..index].iter().any(|previous| {
+                matches!(previous, TypeRef::Named { path, .. } if path.first() == Some(name))
+            }) {
+                continue;
+            }
             // Forbid check.
             if forbidden.contains(name) {
                 errors.push(Diagnostic::new(
