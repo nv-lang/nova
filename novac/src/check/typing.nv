@@ -593,7 +593,10 @@ fn Checker mut @type_block(b Node) -> () {
                     i += 1
                     continue
                 }
-                if i == tail_at && is_expr_kind(c.kind_of()) {
+                // A with whose body already leaves this block needs no tail value.
+                // Its explicit returns are checked by the statement walk.
+                if i == tail_at && is_expr_kind(c.kind_of()) &&
+                   !(c.kind_of() == NodeKind.WithStmt && stmt_terminates(c)) {
                     // ANY OTHER EXPRESSION TAIL of a value body (a name, a
                     // literal, an operator, a field) is the returned value too
                     // (274.7 B5): typed as a tail value -- a bare literal takes
