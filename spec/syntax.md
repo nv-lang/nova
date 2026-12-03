@@ -1402,20 +1402,31 @@ Place the effect list after the parameter list and before `->`. A signature
 accounts for direct operations and unhandled typed failures. For checking
 transitive effects and using `?`, `!!` and `??`, see [Effects](effects.md).
 
-## Contracts (optional)
+## Contracts
+
+`requires` declares a function precondition and `ensures` declares
+a postcondition. In a postcondition, `result` is the returned value.
+
+An ordinary contract applies in development and release builds.
+Optimization may remove a provably redundant check. Use the
+`#debug` prefix for development-only checks.
+[D24](decisions/09-tooling.md#d24-стратегия-smt-проверки-контрактов) ·
+[D421](decisions/09-tooling.md#d421-contract-execution-model--debug-dev-only-префикс--contracts-уровни-ретракция-uncheckeddebug_assert-plan-194-2026-07-14).
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_contract_example.nv -->
 
 ```nova
-fn withdraw(mut acc Account, amount money) Fail -> ()
-    requires amount > 0
-    requires acc.balance >= amount
-    ensures acc.balance == old(acc.balance) - amount
-=>
-    acc.balance -= amount
-```
+module standalone.spec_contract_example
 
-Without contracts the code works as usual. With them the compiler tries
-to prove statically; what it cannot — turns into a runtime check in
-debug mode.
+fn double_positive(x int) -> int
+    requires x > 0
+    ensures result > x
+=> x * 2
+
+fn main() Io -> () {
+    println(double_positive(21))
+}
+```
 
 ## Effect handlers
 
@@ -1574,25 +1585,40 @@ with the same `with`-blocks as in production, no mock framework.
 See [Runtime semantics](runtime.md) and [Effects](effects.md)
 for cleanup during panic and how failures are observed.
 
-## Collection literals: `#from_pairs` and `#from_fields`
+## Collection literals
 
-A map literal `[k: v, ...]` and a record literal `{field: val}` can turn into a
-user type if that type is marked `#from_pairs` or `#from_fields`.
+In a position that expects a type marked `#from_pairs`, a literal
+`[key: value]` constructs a value of that type. The `#from_fields`
+attribute provides the corresponding conversion for `{field: value}`.
 
-The only thing the type has to provide is **one static constructor** with an
-optional capacity:
+The compiler passes the element count to `Type.new(cap: …)` and
+fills the collection with `insert`. If the type defines
+`insert_new`, the compiler can use it in place of `insert`.
+A marked type without the constructor is rejected.
+[D108](decisions/03-syntax.md#d108) ·
+[D450](decisions/02-types.md#d450-контракт-from_fieldsfrom_pairs--один-конструктор-newcap).
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_collection_literal_example.nv -->
 
 ```nova
-export fn T[K, V].new(cap int = 16) -> Self
+module standalone.spec_collection_literal_example
+
+#from_pairs
+type Counted[K, V] {
+    count int
+    requested int
+}
+
+export fn Counted[K, V].new(cap int = 0) -> Self =>
+    { count: 0, requested: cap }
+
+fn Counted[K, V] mut @insert(_key K, _value V) -> () {
+    @count += 1
+}
+
+fn main() Io -> () {
+    ro counted Counted[int, str] = [1: "a", 2: "b"]
+    println(counted.requested)
+    println(counted.count)
+}
 ```
-
-Desugaring calls it as `T.new(cap: <number of elements in the literal>)` and
-then fills the value with inserts. **Only** the constructor is required: the
-former requirements `mut @cap(n)` and `insert_new` are dropped. If the type does
-have `insert_new`, desugaring uses it as an optimisation (the method may be
-private); otherwise it falls back to the ordinary `@insert`.
-
-If a type carries the mark but has no constructor, that is a **compile error**
-naming what is missing — not a silently ignored mark.
-
-Normative text — [D450](decisions/02-types.md).

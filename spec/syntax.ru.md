@@ -1398,20 +1398,31 @@ fn main() Io -> () {
 транзитивных эффектов и операторы `?`, `!!` и `??` описаны на
 [странице эффектов](effects.ru.md).
 
-## Контракты (опциональны)
+## Контракты
+
+`requires` задаёт предусловие функции, а `ensures` — постусловие.
+В постусловии `result` обозначает возвращаемое значение.
+
+Обычный контракт действует и в режиме разработки, и в релизе.
+Оптимизация может снять доказуемо избыточную проверку. Для проверок
+только в режиме разработки используйте префикс `#debug`.
+[D24](decisions/09-tooling.md#d24-стратегия-smt-проверки-контрактов) ·
+[D421](decisions/09-tooling.md#d421-contract-execution-model--debug-dev-only-префикс--contracts-уровни-ретракция-uncheckeddebug_assert-plan-194-2026-07-14).
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_contract_example.nv -->
 
 ```nova
-fn withdraw(mut acc Account, amount money) Fail -> ()
-    requires amount > 0
-    requires acc.balance >= amount
-    ensures acc.balance == old(acc.balance) - amount
-=>
-    acc.balance -= amount
-```
+module standalone.spec_contract_example
 
-Без контрактов код работает как обычно. С ними компилятор пытается
-доказать статически, что не может — превращает в runtime-проверку
-в debug-режиме.
+fn double_positive(x int) -> int
+    requires x > 0
+    ensures result > x
+=> x * 2
+
+fn main() Io -> () {
+    println(double_positive(21))
+}
+```
 
 ## Обработчики эффектов
 
@@ -1571,25 +1582,40 @@ test "insert and get" {
 Правила об очистке при панике и наблюдении отказов приведены в главах
 [«Семантика рантайма»](runtime.ru.md) и [«Эффекты»](effects.ru.md).
 
-## Литералы коллекций: `#from_pairs` и `#from_fields`
+## Литералы коллекций
 
-Map-литерал `[k: v, …]` и record-литерал `{field: val}` умеют превращаться в
-пользовательский тип, если он помечен `#from_pairs` либо `#from_fields`.
+В позиции с ожидаемым типом `#from_pairs` литерал `[key: value]`
+строит значение этого типа. Атрибут `#from_fields` задаёт аналогичное
+преобразование литерала `{field: value}`.
 
-Единственное, что для этого требуется от типа, — **один статический конструктор**
-с необязательной вместимостью:
+Компилятор передаёт число элементов в конструктор `Type.new(cap: …)`.
+Затем он заполняет коллекцию через `insert`. Если определён
+`insert_new`, компилятор может вызвать его вместо `insert`.
+Отсутствие конструктора у помеченного типа вызывает ошибку.
+[D108](decisions/03-syntax.md#d108) ·
+[D450](decisions/02-types.md#d450-контракт-from_fieldsfrom_pairs--один-конструктор-newcap).
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_collection_literal_example.nv -->
 
 ```nova
-export fn T[K, V].new(cap int = 16) -> Self
+module standalone.spec_collection_literal_example
+
+#from_pairs
+type Counted[K, V] {
+    count int
+    requested int
+}
+
+export fn Counted[K, V].new(cap int = 0) -> Self =>
+    { count: 0, requested: cap }
+
+fn Counted[K, V] mut @insert(_key K, _value V) -> () {
+    @count += 1
+}
+
+fn main() Io -> () {
+    ro counted Counted[int, str] = [1: "a", 2: "b"]
+    println(counted.requested)
+    println(counted.count)
+}
 ```
-
-Десугаринг вызывает его как `T.new(cap: <число элементов литерала>)` и дальше
-наполняет вставками. Обязателен **только** конструктор: прежние требования
-`mut @cap(n)` и `insert_new` сняты. Если тип имеет `insert_new` — десугаринг
-использует её как оптимизацию (метод может быть приватным), иначе берёт
-обычный `@insert`.
-
-Если тип помечен, но конструктора нет — это **ошибка компиляции** с указанием,
-чего не хватает, а не молчаливое игнорирование пометки.
-
-Норма — [D450](decisions/02-types.md).
