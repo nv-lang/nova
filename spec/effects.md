@@ -5,197 +5,58 @@ source_date: 2026-10-12
 
 > **Informative translation; the Russian text is normative.**
 >
-> Russian original (normative): [effects.md](effects.md)
+> Russian original (normative): [effects.ru.md](effects.ru.md)
 
 # Nova — the effect system
 
-This is an introduction to the concept. The full treatment with handlers,
-AI-first rationale, and the standard effect set — in
-[revolutionary.md](revolutionary.md). Questions of async, panic, and effect
-erasure — in [D12](decisions/04-effects.md#d12), [D13](decisions/08-runtime.md#d13), [D14](decisions/06-concurrency.md#d14).
+## Declaring and handling effects
 
-## Central principle
+An effect declares operations. A handler provides their implementation.
+Use an effect if the caller must be able to choose the implementation
+with `with`. Use a protocol if the operations belong to the value's
+type. An effect type declares operation signatures and has no fields.
+A handler can capture the state it needs. [D61](decisions/04-effects.md#d61) · [D62](decisions/04-effects.md#d62)
 
-Network, disk, time, randomness, logging, errors, mutation, launching a process
-(`std.os`, `Command.new(...).run()` — Plan 265 Ф.1, [D453](decisions/04-effects.md#d453); a live child with
-byte streams over its stdin/stdout/stderr, `Command.new(...).start()`, and its control — `kill`,
-`stop(grace)`, `wait_timeout`, a whole process tree with `Tree.Group`, `kill_pid`; a child on a pseudo
-terminal, `Command.new(...).start_pty(size)` with `read`/`write`/`resize` (POSIX/Linux and Windows 10 1809+ via
-ConPTY; unsupported systems return `Err(Unsupported)`) — the separate `Proc` effect,
-Plan 294, [D492](decisions/04-effects.md#d492)) — in Nova these
-are all **effects**. A function declares in its signature the effects it
-uses itself; calls to other functions do not pull those functions' effects
-up into the caller's signature (the exception is `Fail` — errors are visible
-transitively). Each effect has a **handler** that intercepts its operations.
-
-If a signature has no direct effects and the function calls no effectful
-functions — it is deterministic (with the caveat about Panic, see below).
-
-### `effect` vs `protocol`
-
-Nova has two different ways to describe "something with operations":
-
-- **"How to do something"** — a function declares that it needs certain
-  operations, and which implementation sits underneath them is decided by
-  the calling code via a `with`-block (for production — Postgres, for
-  tests — in-memory). This is an **effect**, declared via
-  `type X effect { ... }`.
-- **"What a value can do"** — the implementation is tightly bound to the
-  type: `int` hashes this way, `str` that way, and that cannot be changed.
-  This is a **protocol**, declared via `type X protocol { ... }`.
-
-**When to use an effect and when a protocol in code:** if you want a
-different implementation for testing — it is an effect. If testing just
-means working with values of the type and there is nothing to substitute —
-it is a protocol.
-
-### An effect has no fields
-
-An effect has no fields — only operation signatures. State, if needed,
-lives in the handler's environment and reaches it via capture (like an
-ordinary closure).
-
-## An effect is an interface + an implicit parameter
-
-The most precise way to understand it:
-
-> **Effect = interface + implicit parameter, checked by the compiler.**
-
-Three parts:
-1. **Interface** — a set of operations with signatures and no implementation
-2. **Implicit parameter** — the implementation is passed via the `with` scope,
-   not through an argument list
-3. **Checked** — if a function uses an operation, the effect
-   must be in its signature
+Write the effect list after the parameters and before `->`. In the
+example, `read_counter` calls the `Counter` operation directly and
+declares `Counter`. The `with` block installs the handler for the body
+and the functions called from it. The program prints `42`.
+[D28](decisions/04-effects.md#d28) · [D61](decisions/04-effects.md#d61)
 
 ```nova
-type Db effect {
-    fn query(q Sql) -> []DbRow                // только сигнатуры, без реализации
-    fn exec(q Sql)  -> ()
+module standalone.effects_handler_example
+
+type Counter effect {
+    fn read() -> int
 }
 
-// функция декларирует, какой эффект ей нужен
-fn process(o Order) Db -> Receipt =>
-    Db.query(sql`SELECT * FROM orders WHERE id = ${o.id}`)
-                                           // вызов операции активного handler'а
+fn read_counter() Counter -> int => Counter.read()
 
-// промежуточные функции просто пробрасывают эффект — без with
-fn handle_request(o Order) Db Log -> Receipt {
-    Log.info("processing")
-    process(o)                              // handler берётся из вызывающего скоупа
-}
-
-// `with` ставится один раз — там, где определяется реализация
-fn main() Io -> () =>
-    with Db = postgres_handler {
-        handle_request(o)                   // handler виден через всю цепочку
+fn main() Io -> () {
+    ro handler = effect Counter {
+        read() -> int => 42
     }
-```
-
-`with` is needed **once**, at the point where the implementation is chosen.
-Between that point and the operation call site there can be any number of
-functions — each of them declares the effect in its signature, but `with` is
-not repeated. This solves the problem of "the implementation has to be passed
-as a parameter through every intermediate function": you set `with` once —
-it is visible everywhere below on the stack.
-
-## Syntax
-
-Effects go **between the parameter list and `->`**:
-
-```nova
-fn double(x int) -> int                       // чистая
-fn parse(s str) Fail -> int                 // может бросить
-fn save(u User) Fail Db Log -> ()           // три эффекта
-fn fetch(url str) Net Fail -> Response
-```
-
-The boundary is given by structure: everything between `)` and `->` — effects.
-
-## Names — ordinary named types
-
-Effects are **named `effect`-types** (per [D61](decisions/04-effects.md#d61)),
-in PascalCase. Declared via the `effect` kind-token, distinguished from
-structural contracts (`protocol`) by the semantics of `with`-substitution
-and continuation-capture.
-
-```nova
-type Logger effect {
-    fn log(msg str) -> ()
-}
-
-ro console = effect Logger {
-    log(msg) -> () => println(msg)
+    ro value = with Counter = handler {
+        read_counter()
+    }
+    println(value)
 }
 ```
 
-For an effect with one operation, a shorthand handler may be a lambda:
-its body is an expression or a block ([D31](decisions/04-effects.md#d31)).
-This does not imply that the self-hosted compiler implements every D31 form.
+[Executable example](../spec_tests/conformance/standalone/effects_handler_example.nv).
 
-`effect Logger { ... }` — a handler literal: the same `effect` keyword
-as in the type declaration ([D61](decisions/04-effects.md#d61)/[D142](decisions/02-types.md#d142)
-— symmetry between declaration and literal for `effect`/`protocol`).
-**The old `handler` keyword for the literal is retracted without a
-deprecated alias** (2026-05-23, clean break) — the compiler, on meeting
-`handler X { ... }`, emits a diagnostic "`handler` keyword removed; use
-`effect` (D142)". Unambiguity with a record literal (`User { id: 1 }`)
-is provided by the `effect`/`protocol` keyword itself, not a separate prefix.
+Declare an effect with `type X effect { … }`. Create a handler with
+`effect X { … }`. Give each handler operation an explicit return type
+that matches the effect declaration. Parameter types can be inferred
+from the declaration. If the effect has one operation, you can use
+a lambda as the handler. [D31](decisions/04-effects.md#d31) ·
+[D61](decisions/04-effects.md#d61) · [D142](decisions/02-types.md#d142) ·
+[D434](decisions/04-effects.md#d434)
 
-**Every operation of a handler literal must state `-> Type` explicitly**
-([D434](decisions/04-effects.md#d434), 2026-07-22) — the only place in the
-language where the return type used to be syntactically optional. Omitting
-it gives `E_INCOMPLETE_HANDLER_OP_DECL`; a mismatch with the operation's
-type in the effect declaration gives `E_HANDLER_OP_RETURN_TYPE_MISMATCH`.
-Parameter types still don't have to be repeated (`log(msg) ->
-() => ...`) — only the return is mandatory.
-
-## The effect name in code — three positions
-
-```nova
-fn process() Db -> ()                  // 1. позиция типа
-Db.query(sql`...`)                     // 2. позиция операции
-ro captured = Db                      // 3. позиция выражения = активный handler
-```
-
-The parser distinguishes by position.
-
-## An effect list is a lower bound, not an exact description
-
-Effects on a function declaration read as **"can do at least this"**. Hence the
-substitution rule: a function may be passed wherever **no more** effects are
-required than it declares. Extra effects beyond the requirement are not an
-obstacle.
-
-```nova
-fn run_handler[T, E](body fn() Fail[E] -> T) Fail[E] -> T => body()
-
-fn user_handler() Time Fail[FwErr] -> int => 42
-ro v = run_handler(user_handler)
-```
-
-Special case: `fn() -> T` requires nothing and therefore accepts a function with
-any effects.
-
-**Why.** A library that takes user code — an HTTP router, a scheduler, a test
-runner, a retry policy, an iterator with a callback — cannot know its effects:
-a handler may touch the database, files, the network, sleep and log, in any
-combination. Under an "exactly this and nothing more" reading, the library would
-reject user code for doing more than its author foresaw. Foreseeing is
-impossible, so frameworks would be inexpressible under that rule.
-
-**Guarantees are not weakened.** "Nothing beyond" is expressed separately, by
-`forbid E1, E2 { … }`. The two sides are kept apart:
-
-| construct | meaning | bound |
-|---|---|---|
-| effects in a signature | "can do at least this" | lower |
-| `forbid E1, E2 { … }` | "this is not allowed here" | upper |
-
-`--strict-effects` checks that a function declares **no less** than it uses —
-the same lower bound, seen from the definition side.
-
-Normative: [D448](decisions/04-effects.md).
+The effect name identifies an effect in a function signature. Qualify an
+operation with that name to call it through the active handler. In a
+value expression, the effect name denotes the active handler.
+[D61](decisions/04-effects.md#d61)
 
 ## Standard effects
 
@@ -213,109 +74,53 @@ Normative: [D448](decisions/04-effects.md).
 | `Ask[T]` | Reading from context (like Reader) |
 | `Alloc[R]` | Allocation in region R |
 | `Detach` | A fire-and-forget task outliving the caller ([D50](decisions/06-concurrency.md#d50)) |
-| `Blocking` | A synchronous C call on a blocking-pool thread ([D50](decisions/06-concurrency.md#d50)) |
 
 `Async`, `Mut`, `Par` are **not** in the standard set per
 [D62](decisions/04-effects.md#d62): `Async` — ambient capability
 (not part of the type system), `Mut` — replaced by specialized
 effects, `Par` — the runtime keyword `parallel for` / `spawn`.
 
-A programmer can declare custom effects — that is an ordinary
-type declaration via `effect`.
+Use `#blocking fn` for a blocking function. [D50](decisions/06-concurrency.md#current-d50).
 
-## Why this is needed
+## Effects in function types
 
-### 1. The type shows what a call does
+A slot for a function value lists the required minimum effects. A value
+can fill that slot if it declares every effect the slot requires and
+the rest of the signature is compatible. An empty effect list on the
+slot accepts any effect list. Storing or passing the function preserves
+its effect obligations. The checker applies those obligations at the
+call. Use `forbid` to restrict which effects may run in a block.
+[D448](decisions/04-effects.md) · [D63](decisions/04-effects.md#d63)
 
-```nova
-ro x = double(5)            // не делает ничего
-ro y = parse(s)?            // может упасть — обязан обработать
-ro r = http.get(url)?       // ходит в сеть — видно в сигнатуре
-```
+## Declaring direct and transitive effects
 
-An LLM (and a human) reading a signature **knows all the side effects**.
-In Python/Java/Go this information is absent from the type.
+If an exported function calls an effect operation directly, declare
+that effect in its signature. For a private function, the compiler can
+infer direct effects from the body. The compiler counts the effects of
+an inserted `@cleanup` call as direct effects of the function that
+owns the resource. If the cleanup can fail, the signature must account
+for the corresponding `Fail[E]`.
+[D28](decisions/04-effects.md#d28) · [D62](decisions/04-effects.md#d62) ·
+[D432](decisions/02-types.md#d432)
 
-### 2. Pure functions are separated from impure ones
+If a function calls another function whose effects are unhandled, check
+the caller's effect list. By default, an undeclared ordinary transitive
+effect produces a warning. You can suppress it with `#allow_transit`
+or with `transit_effects = "off"` in `nova.toml`. In
+`--strict-effects` mode, an undeclared transitive effect produces
+`E_UNDECLARED_TRANSITIVE_EFFECT`. This check also applies to private
+functions. The mode still applies the minimum rule for function slots.
+[D28](decisions/04-effects.md#d28) · [D62](decisions/04-effects.md#d62) ·
+[D448](decisions/04-effects.md)
 
-If a signature has no effects — the compiler knows: it can be
-memoized, called on any thread, replaced by a constant
-on equal inputs.
-
-### 3. It is impossible to "accidentally" add a side effect
-
-Someone added `Log.info(...)` to a formatting utility — the build of
-the callers **breaks**, because the `Log` effect appeared. It cannot be
-smuggled in silently. **This is a feature.**
-
-## Direct effects, not transitive ([D28](decisions/04-effects.md#d28))
-
-A signature declares only the effects whose operations the function calls
-**itself** — not the effects of nested calls:
-
-```nova
-type Db effect {
-    fn exec(stmt str) -> ()
-}
-
-fn save(name str) Db -> () {
-    Db.exec(name)              // прямое использование — Db в сигнатуре обязателен
-}
-
-fn helper(name str) -> () {
-    save(name)                  // транзитивное Db — по умолчанию только warning
-}
-```
-
-- **A direct** effect undeclared → **compile error**, always — including a
-  RAW operation call (`Db.exec(...)` without an intermediate named fn):
-  until [№131](decisions/04-effects.md#d62) this call-shape was an
-  enforce-hole (`E_RAW_EFFECT_OP_UNDECLARED` now closes it at the export
-  boundary — the same boundary as `!!`/[№113](decisions/04-effects.md#d85)
-  below; private code gets D28 inference).
-- **A transitive** effect undeclared → **warning**, suppressible via
-  `#allow_transit(Db, Log)` on a function or `transit_effects = "off"` in
-  `Nova.toml`.
-- **The `--strict-effects` flag** (`nova check`/`build`/`test`, Plan 197) turns
-  this warning into a hard error `E_UNDECLARED_TRANSITIVE_EFFECT` —
-  the project convention requires building `std/**` and `examples/**` with
-  exactly this flag (the owner's convention of 2026-07-13; a function calling an
-  effectful one outside a `with` scope must carry the effect in its OWN
-  signature). **Until 2026-09-20 this sentence pointed the reader at a file that
-  has never mentioned the flag at all** (registry 1174): the rule is kept by a
-  developer document that does not ship with the spec, so the spec now states
-  the rule instead of addressing it. The flag does NOT require an exact
-  effect-row match when a function is substituted into a `fn(...) Row -> T`
-  slot: the slot's row is a minimum ([D448](decisions/04-effects.md#d448), its
-  2026-11-29 amendment).
-- **`Fail[E]`** — the exception to "direct": throw stays **strictly
-  transitive** and is mandatory in the signature everywhere it can occur
-  (see "The `?` and `!!` operators" below) — the compiler does not weaken
-  the check with any flag here.
-- **Auto-cleanup (`@cleanup`, [D432](decisions/02-types.md#d432)) counts as a
-  DIRECT effect** of the function in whose scope the compiler inserted the
-  call: the call is physically generated in its body. Hold a `File` — `Fs`
-  appears in the signature; the cleanup may fail — `Fail[E]` appears too.
-  Without this clarification the rule would read as "transitive", i.e. it
-  would degrade into a warning (D432 amendment, 2026-08-04).
-- A private (non-`export`) function can **not write** direct effects
-  by hand at all — the compiler infers them from the body automatically
-  (including adding `Fail[E]` if a private function uses `!!`/`throw`
-  somewhere). In `export fn` direct effects must be explicit — that is
-  the public contract.
-- The rule above is about DIRECT effects. A TRANSITIVE one -- the function
-  does not perform the operation itself, it calls something that does --
-  is written in the signature explicitly, in a private function too.
-  Under `--strict-effects` its absence is `E_UNDECLARED_TRANSITIVE_EFFECT`;
-  without the flag it is a warning, since the list of effects is a LOWER
-  bound ([D448](decisions/04-effects.md#d448)). (D28 amendment, 2026-09-20.)
-  Measured before it was written, four cells of one probe: a private
-  function calling `read_dir`, with and without the row, under the flag and
-  without it. Private without the row fails under the flag; private WITH the
-  row passes. So the page as it stood described neither half: it promised
-  that inference covers a private function, and the compiler required the
-  row -- a reader learnt the rule from the compiler rather than from here,
-  which is the one thing a specification exists to prevent.
+If an unhandled typed failure can escape a function, its effect list
+must account for `Fail[E]`. The same requirement applies to a
+transitive failure. The compiler can infer the effect in a private
+function. An unhandled transitive marker effect must also be declared.
+The suppression settings for ordinary transitive effects do not apply
+to marker effects.
+[D62](decisions/04-effects.md#d62) · [D85](decisions/04-effects.md#d85) ·
+[D493](decisions/04-effects.md#current-d493)
 
 ## Async — invisible infrastructure (D62)
 
