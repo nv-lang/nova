@@ -103,10 +103,16 @@ it issues a warning.
 The capture check applies at `spawn`, `parallel for`, and `detach`.
 Immutable views can cross a fiber boundary for reading. A mutable capture
 requires a type that permits safe mutation through aliases. A mutable
-scalar alone does not meet that requirement. Shared mutable access requires verified safety. Function effect rows express
-safety at call boundaries. See the [review notes](decisions/README.md#consolidation-pilot)
-for the status of the `#share` declaration.
+scalar alone does not meet that requirement. The compiler must verify
+that every mutating operation of a shared mutable type is atomic or
+protected. Function effect rows express safety requirements at call
+boundaries.
 [D415](decisions/06-concurrency.md#current-d415) → [D446](decisions/06-concurrency.md#current-d446) → [D493](decisions/04-effects.md#current-d493)
+
+Oracle currently accepts `#share` as the author's assertion. The
+transition to a checked property requires compiler work. Any explicit
+exception will be considered after reviewing existing uses of
+`#share`. [Implementation status](decisions/README.md#consolidation-pilot)
 
 The check examines what closures capture and values that contain
 those closures. If a closure captures mutable state without synchronization,
