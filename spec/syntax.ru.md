@@ -1874,6 +1874,8 @@ Arena-allocations через `region { }` —
 
 Пример печатает `12`, затем `18`.
 
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_default_argument_example.nv -->
+
 ```nova
 module standalone.spec_default_argument_example
 

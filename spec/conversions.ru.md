@@ -226,6 +226,8 @@ assert("ab".to_char() == Err(TooManyChars))    // строгий отказ, н�
 Пример печатает число из шестнадцатеричной записи, символ `A` и
 сообщение об ошибке для суррогата.
 
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_conversions_example.nv -->
+
 ```nova
 module standalone.spec_conversions_example
 

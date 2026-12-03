@@ -34,6 +34,11 @@ def chapter_path(feature, language):
     suffix = ".ru.md" if language == "ru" else ".md"
     return SPEC / f"{feature}{suffix}"
 
+EXAMPLE_MARKER = re.compile(r"^<!-- nova-example: ([^\s]+) -->$", re.MULTILINE)
+EXAMPLE_CODE = re.compile(r"\n\n```nova\n(.*?)^```[ \t]*$", re.MULTILINE | re.DOTALL)
+FIXTURE_ROOT = Path("spec_tests/conformance")
+
+
 @dataclass(frozen=True)
 class Decision:
     feature: str
@@ -151,6 +156,26 @@ def check_contents(root, features):
             page = chapter_path(feature, language)
             if not re.search(r"\[[^\]\n]+\]\(" + re.escape(page.name) + r"\)", text):
                 raise ValueError(f"{index}: missing link to {page.name}")
+
+
+def check_examples(root):
+    fixture_root = (root / FIXTURE_ROOT).resolve()
+    for path in sorted((root / SPEC).glob("*.md")):
+        body = path.read_text(encoding="utf-8")
+        markers = list(EXAMPLE_MARKER.finditer(body))
+        if body.count("<!-- nova-example:") != len(markers):
+            raise ValueError(f"{path.name}: malformed nova-example marker")
+        for marker in markers:
+            fixture = (path.parent / marker[1]).resolve()
+            block = EXAMPLE_CODE.match(body, marker.end())
+            if not block:
+                raise ValueError(f"{path.name}: nova-example must precede a Nova code block")
+            if not fixture.is_relative_to(fixture_root) or fixture.suffix != ".nv":
+                raise ValueError(f"{path.name}: nova-example must reference a conformance fixture")
+            source = fixture.read_text(encoding="utf-8")
+            code = re.sub(r"\A(?:[ \t]*(?://[^\n]*)?\n)*", "", source)
+            if code.rstrip("\n") != block[1].rstrip("\n"):
+                raise ValueError(f"{path.name}: example differs from {marker[1]}")
 
 
 def assert_pair(paths, label, pairs):
@@ -420,13 +445,14 @@ def main():
         if (root / INDEX).read_text(encoding="utf-8") != index:
             raise ValueError("feature index is stale; run with --write-index")
         check_contents(root, chapter_sources)
+        check_examples(root)
         check_sync(root, args.base, chapter_sources)
         check_commit_discipline(root, args.base)
         check_freshness(root, decisions, chapter_sources, datetime.now(timezone.utc))
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         print(f"check-spec-current: FAIL: {error}", file=sys.stderr)
         return 1
-    print("check-spec-current ok: sync, provenance, freshness, feature index and commit discipline")
+    print("check-spec-current ok: sync, provenance, freshness, feature index, examples and commit discipline")
     return 0
 
 

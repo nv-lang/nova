@@ -23,6 +23,8 @@ declares `Counter`. The `with` block installs the handler for the body
 and the functions called from it. The program prints `42`.
 [D28](decisions/04-effects.md#d28) · [D61](decisions/04-effects.md#d61)
 
+<!-- nova-example: ../spec_tests/conformance/standalone/effects_handler_example.nv -->
+
 ```nova
 module standalone.effects_handler_example
 

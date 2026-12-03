@@ -240,6 +240,8 @@ returns `Result[char, CharError]`.
 The example prints the hexadecimal integer, the character `A`, and
 the error case for a surrogate.
 
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_conversions_example.nv -->
+
 ```nova
 module standalone.spec_conversions_example
 

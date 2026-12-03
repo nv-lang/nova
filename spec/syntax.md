@@ -1775,6 +1775,8 @@ parameter or a module constant. For permitted trailing arguments, see
 
 The example prints `12` and then `18`.
 
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_default_argument_example.nv -->
+
 ```nova
 module standalone.spec_default_argument_example
 

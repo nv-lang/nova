@@ -128,6 +128,20 @@ A separate rule.
         self.write(page, "[Concurrency](concurrency.ru.md)\n")
         self.check()
 
+    def test_example_must_match_fixture(self):
+        target = "../spec_tests/conformance/standalone/example.nv"
+        fixture = "spec_tests/conformance/standalone/example.nv"
+        source = "module standalone.example\nfn main() => println(42)\n"
+        self.write(fixture, "// EXPECT_STDOUT 42\n\n" + source)
+        markup = f"<!-- nova-example: {target} -->\n\n```nova\n{source}```\n"
+        for chapter in self.chapters:
+            self.write(chapter, self.citation + "\n\n" + markup)
+        self.check()
+        self.write(self.chapters[0], self.citation + "\n\n" + markup.replace("println(42)", "println(43)"))
+        self.check(error="example differs from")
+        self.write(self.chapters[0], self.citation + "\n\n" + markup)
+        self.check()
+
     def test_norm_and_snapshot_without_pages(self):
         self.write(self.source, self.rule.replace("Revised rule.", "Updated rule."))
         self.check("--record-review", "concurrency")
