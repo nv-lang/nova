@@ -289,48 +289,37 @@ fn log_event(e Event) Log            // -> () можно опускать
 fn save(u User) Fail Db            // эффекты + dropped -> ()
 ```
 
-## Closure: light `|...|` and full `fn(...)`
+## Closures
 
-Nova has two closure forms ([D22](decisions/03-syntax.md#d22-closure-light--и-full-fn)):
+The short form `|x| expr` gets its types from context or its first call.
+For example, the first call `inc(41)` below determines that the parameter
+is an `int`. The full form `fn(x int) Io -> () => expr` declares its
+signature explicitly. Both forms accept a block body.
 
-**closure-light** — a compact untyped form, the body is a bare expr or block:
+Under [D22](decisions/03-syntax.md#d22-closure-light--и-full-fn),
+the effects of a short closure are inferred from its body. They must fit
+the contextual signature and be available where the closure is created.
+Availability follows the enclosing function's effects and active
+`with` handlers.
+
+A full closure declares its own effect row under
+[D62](decisions/04-effects.md#d62). Omitting the effect position declares
+an empty row. An undeclared direct effect is an error. An undeclared
+transitive effect is an error with `--strict-effects`. In a function
+value's type, the row specifies a minimum under
+[D448](decisions/04-effects.md#d448-эффекты-в-сигнатуре--нижняя-граница-совместимость-типов-функций-по-включению).
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_closure_example.nv -->
+
 ```nova
-ro inc   = |x| x + 1
-ro zero  = || 0
-ro block = |x| { ro y = x*2; y + 1 }
-ro any   = |_| 0                            // wildcard
+module standalone.spec_closure_example
 
-list.filter(|x| x > 0)
-list.fold(0, |acc, x| acc + x)
-m.get_or_insert("k", || 0)
+fn main() Io -> () {
+    ro inc = |x| x + 1
+    ro print_value = fn(x int) Io -> () => println(x)
+    print_value(inc(41))
+}
 ```
-
-`|...|` is valid **only when the context unambiguously determines the
-signature** (a fn-call parameter, an annotated `ro` binding, a return
-position, first-use inference). Without context — switch to `fn(...)`.
-
-**closure-full** — a typed form, identical to a named fn without a name.
-The body `=> expr` or `{ block }`:
-```nova
-ro typed    = fn(x int) -> int => x * 2
-ro block    = fn(x int, y int) -> int { ro z = x+y; z * 2 }
-ro with_eff = fn(req Request) Db Log -> Response { process(req) }
-```
-
-Effects in closure-light are **not written** — they are inherited from the
-ambient effect set (= the enclosing function's effects ∪ active
-`with`-blocks). If a closure body uses an effect unavailable in the parent —
-compile error. closure-full declares effects explicitly, like a named fn.
-
-A WRITTEN empty effect row on a closure-full (`fn(x T) -> R { ... }`) declares
-"nothing": the closure is judged as a function body of its own, and the
-enclosing function's effects do not enter its row (D22 amendment of 2026-12-01,
-owner's decision). An absent effect position means the same empty row: the
-body is checked by D62 against its own row (a direct effect not declared is an
-error, a transitive one is an error under `--strict-effects`). The short form
-`|a| a + 1` is untouched -- its effects are inferred fully automatically. An
-empty row in a function TYPE is different: there it is a
-minimum and admits any compatible value ([D448](decisions/04-effects.md#d448-эффекты-в-сигнатуре--нижняя-граница-совместимость-типов-функций-по-включению)).
 
 ## Trailing — a block/function argument after the call parentheses
 

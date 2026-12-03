@@ -217,3 +217,11 @@ Oracle 0.1.11 подтвердил вывод `42`. Перед включени�
 Остаток №685 воспроизведён для вызова
 `add(mark("left", 1), mark("right", 2))`: Clang печатает `left` перед
 `right`, GCC печатает `right` перед `left`. Оба запуска дают сумму 3.
+
+Сверены интерполяция и правила замыканий. Oracle 0.1.11 выполнил
+[`spec_interpolation_example`](../../spec_tests/conformance/standalone/spec_interpolation_example.nv)
+и [`spec_closure_example`](../../spec_tests/conformance/standalone/spec_closure_example.nv).
+Удаление `Io` из полного замыкания с вызовом `println` всё ещё
+проходит `nova check --strict-effects` на этом бинаре. Это
+отдельный носитель уже зарегистрированного №2149, а правило D22
+требует собственной строки эффектов.
