@@ -327,9 +327,15 @@ typedef struct {
  * codegen `emit_c.rs` (`_nova_last_error.frame...`, `nova_failframe_
  * suppressed_*`) — compiles unchanged; only the storage moved. */
 typedef struct {
+    NovaThrowKind kind;
+    const void* boxed_any;
+} NovaSupervisorFailureView;
+
+typedef struct {
     NovaLastError  last_error;
     NovaThrowSite  throw_site;
     NovaThrowTrace throw_trace;
+    NovaSupervisorFailureView supervisor_failure;
 } NovaFiberErrorState;
 
 #ifdef _MSC_VER
@@ -363,6 +369,19 @@ static inline NOVA_NOINLINE NovaFiberErrorState** nova_error_state_p_slot(void) 
 static inline NovaFiberErrorState* nova_error_state_active(void) {
     if (!_nova_error_state_p) _nova_error_state_p = &_nova_error_state_native;
     return _nova_error_state_p;
+}
+
+/* The selected child is visible only during Supervisor.on_child_fail.
+ * A nested callback saves and restores this view independently of last_error. */
+static inline NovaSupervisorFailureView nova_supervisor_failure_active(void) {
+    return nova_error_state_active()->supervisor_failure;
+}
+
+static inline NovaSupervisorFailureView nova_supervisor_failure_swap(NovaSupervisorFailureView next) {
+    NovaFiberErrorState* state = nova_error_state_active();
+    NovaSupervisorFailureView previous = state->supervisor_failure;
+    state->supervisor_failure = next;
+    return previous;
 }
 
 #define _nova_last_error   (nova_error_state_active()->last_error)

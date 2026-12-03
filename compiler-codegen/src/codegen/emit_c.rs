@@ -10042,6 +10042,8 @@ static nova_int _nova_supervisor_decide_impl(void* _scope_v, nova_int _idx, cons
      * primary machinery and the child failure escalates normally (rank\n\
      * precedence decides the surviving primary — a child PANIC still wins,\n\
      * D13). */\n\
+    NovaSupervisorFailureView _selected = {{ _err->kind, _e_any }};\n\
+    NovaSupervisorFailureView _previous = nova_supervisor_failure_swap(_selected);\n\
     NovaFailFrame _sf;\n\
     nova_fail_push(&_sf);\n\
     if (setjmp(_sf.jmp) == 0) {{\n\
@@ -10051,6 +10053,7 @@ static nova_int _nova_supervisor_decide_impl(void* _scope_v, nova_int _idx, cons
         _nova_last_error.frame.error_suppressed = _err->suppressed;\n\
         Nova_Decision* _d = _h->on_child_fail(_h->ctx, _idx, _e_any);\n\
         _nova_last_error.frame.error_suppressed = _sv_pocket;\n\
+        nova_supervisor_failure_swap(_previous);\n\
         nova_fail_pop();\n\
         if (_d == NULL) return (nova_int)NOVA_SUPERVISE_ESCALATE;\n\
         switch (_d->tag) {{\n\
@@ -10061,6 +10064,7 @@ static nova_int _nova_supervisor_decide_impl(void* _scope_v, nova_int _idx, cons
             default:                         return (nova_int)NOVA_SUPERVISE_ESCALATE;\n\
         }}\n\
     }} else {{\n\
+        nova_supervisor_failure_swap(_previous);\n\
         nova_fail_pop();\n\
         nova_fiber_report_atomic_kinded(_scope, _sf.error_msg.ptr, _sf.error_kind,\n\
                                         _sf.error_reason_ptr, _sf.error_user_payload,\n\
@@ -15439,7 +15443,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.indent -= 1;
         self.line("} else {");
         self.indent += 1;
-        self.line("nova_fiber_report_error_diag(_ff.error_msg.ptr, _ff.error_kind, _ff.error_reason_ptr, _ff.error_suppressed);");
+        self.line("nova_fiber_report_error_payload_diag(_ff.error_msg.ptr, _ff.error_kind, _ff.error_reason_ptr, _ff.error_user_payload, _ff.error_user_type_id, _ff.error_suppressed);");
         self.indent -= 1;
         self.line("}");
         self.indent -= 1;
@@ -16676,7 +16680,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.indent -= 1;
         self.line("} else {");
         self.indent += 1;
-        self.line("nova_fiber_report_error_diag(_ff.error_msg.ptr, _ff.error_kind, _ff.error_reason_ptr, _ff.error_suppressed);");
+        self.line("nova_fiber_report_error_payload_diag(_ff.error_msg.ptr, _ff.error_kind, _ff.error_reason_ptr, _ff.error_user_payload, _ff.error_user_type_id, _ff.error_suppressed);");
         self.indent -= 1;
         self.line("}");
         self.indent -= 1;
@@ -31222,7 +31226,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // (`_c->_nova_parent_scope` is always NULL here, so the
         // `nova_fiber_report_child_kinded` remote-report branch `emit_spawn`
         // needs never applies to main).
-        self.line("nova_fiber_report_error_diag(_ff.error_msg.ptr, _ff.error_kind, _ff.error_reason_ptr, _ff.error_suppressed);");
+        self.line("nova_fiber_report_error_payload_diag(_ff.error_msg.ptr, _ff.error_kind, _ff.error_reason_ptr, _ff.error_user_payload, _ff.error_user_type_id, _ff.error_suppressed);");
         self.indent -= 1;
         self.line("}");
         self.indent -= 1;
@@ -32125,7 +32129,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             self.line(&format!("if ({}.error_kind == NOVA_THROW_PANIC) {{", idf));
             self.indent += 1;
             // D13: a cleanup panic dominates — re-raise (fiber death), не глотаем.
-            self.line(&format!("nv_panic({}.error_msg);", idf));
+            self.line(&format!(
+                "nv_panic_payload_ex({0}.error_msg, {0}.error_user_payload, {0}.error_user_type_id, _nova_last_error.frame.error_suppressed);",
+                idf
+            ));
             self.indent -= 1;
             self.line("} else {");
             self.indent += 1;

@@ -26539,7 +26539,7 @@ static void _nova_spawn_0(mco_coro* _co) {
                 if (_c->_nova_parent_scope) {
                     nova_fiber_report_child_diag(_c, _ff.error_msg.ptr, _ff.error_kind, _ff.error_reason_ptr, _ff.error_user_payload, _ff.error_user_type_id, _ff.error_suppressed);
                 } else {
-                    nova_fiber_report_error_diag(_ff.error_msg.ptr, _ff.error_kind, _ff.error_reason_ptr, _ff.error_suppressed);
+                    nova_fiber_report_error_payload_diag(_ff.error_msg.ptr, _ff.error_kind, _ff.error_reason_ptr, _ff.error_user_payload, _ff.error_user_type_id, _ff.error_suppressed);
                 }
             }
         }
@@ -26838,7 +26838,7 @@ static void _nova_spawn_1(mco_coro* _co) {
                 if (_c->_nova_parent_scope) {
                     nova_fiber_report_child_diag(_c, _ff.error_msg.ptr, _ff.error_kind, _ff.error_reason_ptr, _ff.error_user_payload, _ff.error_user_type_id, _ff.error_suppressed);
                 } else {
-                    nova_fiber_report_error_diag(_ff.error_msg.ptr, _ff.error_kind, _ff.error_reason_ptr, _ff.error_suppressed);
+                    nova_fiber_report_error_payload_diag(_ff.error_msg.ptr, _ff.error_kind, _ff.error_reason_ptr, _ff.error_user_payload, _ff.error_user_type_id, _ff.error_suppressed);
                 }
             }
         }
@@ -26941,6 +26941,8 @@ _e_any = nova_any_box(&NOVA_TYPEINFO_nova_str, &_m, sizeof(nova_str));
 * primary machinery and the child failure escalates normally (rank
 * precedence decides the surviving primary — a child PANIC still wins,
 * D13). */
+NovaSupervisorFailureView _selected = { _err->kind, _e_any };
+NovaSupervisorFailureView _previous = nova_supervisor_failure_swap(_selected);
 NovaFailFrame _sf;
 nova_fail_push(&_sf);
 if (setjmp(_sf.jmp) == 0) {
@@ -26949,6 +26951,7 @@ NovaErrorChain* _sv_pocket = _nova_last_error.frame.error_suppressed;
 _nova_last_error.frame.error_suppressed = _err->suppressed;
 Nova_Decision* _d = _h->on_child_fail(_h->ctx, _idx, _e_any);
 _nova_last_error.frame.error_suppressed = _sv_pocket;
+nova_supervisor_failure_swap(_previous);
 nova_fail_pop();
 if (_d == NULL) return (nova_int)NOVA_SUPERVISE_ESCALATE;
 switch (_d->tag) {
@@ -26959,6 +26962,7 @@ case NOVA_TAG_Decision_Escalate:
 default:                         return (nova_int)NOVA_SUPERVISE_ESCALATE;
 }
 } else {
+nova_supervisor_failure_swap(_previous);
 nova_fail_pop();
 nova_fiber_report_atomic_kinded(_scope, _sf.error_msg.ptr, _sf.error_kind,
 _sf.error_reason_ptr, _sf.error_user_payload,
@@ -26981,7 +26985,7 @@ static void _nova_main_fiber_entry(mco_coro* _co) {
         if (_ff.error_msg.ptr && _ff.error_msg.len == 18 && memcmp(_ff.error_msg.ptr, "__nova_interrupt__", 18) == 0) {
             /* interrupt: scope state already set, fiber dies cleanly (mirrors emit_spawn). */
         } else {
-            nova_fiber_report_error_diag(_ff.error_msg.ptr, _ff.error_kind, _ff.error_reason_ptr, _ff.error_suppressed);
+            nova_fiber_report_error_payload_diag(_ff.error_msg.ptr, _ff.error_kind, _ff.error_reason_ptr, _ff.error_user_payload, _ff.error_user_type_id, _ff.error_suppressed);
         }
     }
     _nova_main_fiber_co = NULL;
