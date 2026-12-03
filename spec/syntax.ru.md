@@ -975,11 +975,31 @@ type Result[T, E] enum Ok(T) | Err(E)
 type Option[T] enum Some(T) | None
 ```
 
-`enum` — маркер в грамматике типов, валиден в любой type-позиции, не
-только в `type X enum ...`: параметр (`fn job(a enum A | B)`), возврат
-(`fn parse() -> enum Ok(int) | Err(str)`), поле, biнding. Named-форма
-(`type Foo enum A | B`) — просто объявление имени для inline
-type-выражения `enum A | B`, одна грамматика.
+[D406](decisions/02-types.md#d406-sum-type-синтаксис-enum-маркер-2026-07-01)
+разрешает объявлять варианты непосредственно в позиции типа.
+Проверенные Oracle и Карина отклоняют такую форму в возвращаемом типе.
+Рабочий пример объявляет именованный суммарный тип `Choice`.
+[Статус проверки](../docs/plans/296-spec-findings.md#14-анонимная-сумма-в-возвращаемом-типе).
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_named_enum_example.nv -->
+
+```nova
+module standalone.spec_named_enum_example
+
+type Choice enum First(int) | Second(str)
+
+fn choose(x bool) -> Choice {
+    if x { return First(7) }
+    Second("nine")
+}
+
+fn main() Io -> () {
+    match choose(true) {
+        First(n) => println(n)
+        Second(s) => println(s)
+    }
+}
+```
 
 Sum-варианты могут иметь числовые discriminants с auto-increment:
 
