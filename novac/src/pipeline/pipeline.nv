@@ -286,6 +286,7 @@ export type Unit value {
     text str /// the unit as the parser will read it
     files []UnitFile /// where each body landed, in order
     prelude_opt_out []PreludeOptOut
+    prelude_diags []Diagnostic
 }
 
 /// The end of a file's `module` line -- found BY NAME, not by position.
@@ -391,12 +392,13 @@ export fn unit_of(paths []str, texts []str) -> Unit {
     mut out = []u8.new()
     mut files = []UnitFile.new()
     mut prelude_opt_out = []PreludeOptOut.new()
+    mut prelude_diags = []Diagnostic.new()
     if texts.len() == 0 {
         // BOUND FIRST, not returned inline: a record constructor is compiled
         // only as a binding initializer or a call argument, and writing it in
         // the return position would add a subset refusal to the very file
         // that exists to remove them (measured here, 2026-09-20).
-        ro empty = Unit { text: "", files, prelude_opt_out }
+        ro empty = Unit { text: "", files, prelude_opt_out, prelude_diags }
         return empty
     }
     // The module line of the FIRST file speaks for the unit -- and it is a
@@ -406,6 +408,9 @@ export fn unit_of(paths []str, texts []str) -> Unit {
     ro m0 = module_line_end(texts[0])
     files.push(UnitFile { path: paths[0], at: 0, from: 0 })
     append_range(out, b0, 0, m0)
+    for i in 0..paths.len() {
+        if Some(diag) = prelude_file_error(texts[i], paths[i]) { prelude_diags.push(diag) }
+    }
     ro folder_opt_out = module_prelude_opt_out(paths, texts)
     record_prelude_opt_out(prelude_opt_out, t0, folder_opt_out, 0, m0)
     // Then the imports of every file -- the part of a header after its own
@@ -464,7 +469,7 @@ export fn unit_of(paths []str, texts []str) -> Unit {
     }
     match out.to_str() {
         Ok(t) => {
-            ro u = Unit { text: t, files, prelude_opt_out }
+            ro u = Unit { text: t, files, prelude_opt_out, prelude_diags }
             u
         }
         // The pieces came from strings, so the bytes are UTF-8 by
@@ -584,6 +589,7 @@ export fn compile_with(text str, decls []Node, interop InteropTable) -> []Diagno
 /// The same, with what the door read for the text's `embed` calls (D412).
 export fn compile_with_embeds(text str, decls []Node, interop InteropTable, embeds EmbedTable,
                               target_os str = "") -> []Diagnostic {
+    if Some(diag) = prelude_file_error(text, "") { return []Diagnostic.of(diag) }
     ro prelude_opt_out = single_file_prelude_opt_out(text)
     ro fr = front_with_prelude(text, decls, interop, embeds, prelude_opt_out, target_os)
     ro { src, tree, ctx, .. } = fr
@@ -821,6 +827,10 @@ export fn compile_to_c_with(text str, decls []Node, interop InteropTable,
 /// The same, with what the door read for the text's `embed` calls (D412).
 export fn compile_to_c_with_embeds(text str, decls []Node, interop InteropTable, src_name str,
                                    embeds EmbedTable, target_os str = "") -> ([]Diagnostic, str) {
+    if Some(diag) = prelude_file_error(text, "") {
+        ro errors = []Diagnostic.of(diag)
+        return (errors, "")
+    }
     ro prelude_opt_out = single_file_prelude_opt_out(text)
     ro fr = front_with_prelude(text, decls, interop, embeds, prelude_opt_out, target_os)
     ro { src, tree, ctx, .. } = fr

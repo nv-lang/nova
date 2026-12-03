@@ -113,7 +113,7 @@ fn Checker mut @report_hidden_prelude_type(n Node) -> bool {
                 ro home = @ctx.defs.type_home(t.text, decl)
                 ro policy = @prelude_opt_out[scope]
                 if !policy.allows(home, t.text) {
-                    @reject(t, "undefined type `${t.text}`: import it explicitly when using #no_prelude (D371)")
+                    @reject(t, "undefined type `${t.text}`: import it explicitly with this prelude selection (D371)")
                     return true
                 }
             }

@@ -249,3 +249,33 @@ export fn is_coalesce_return(qk []Node) -> bool {
         Branch { .. } => false
     }
 }
+
+/// Read the nonempty list of canonical D371 buckets from a selective header.
+/// An empty answer means the checker must reject the header.
+export fn selective_prelude_buckets(kids []Node) -> []str {
+    mut buckets = []str.new()
+    if kids.len() < 5 { return buckets }
+    ro closing = kids[kids.len() - 1]
+    if kids[2].kind_of() != NodeKind.LeafNode || closing.kind_of() != NodeKind.LeafNode ||
+       leaf_text(kids[2]) != "(" || leaf_text(closing) != ")" {
+        return buckets
+    }
+    mut want_name = true
+    for i in 3..kids.len() - 1 {
+        ro item = kids[i]
+        if item.kind_of() != NodeKind.LeafNode { return []str.new() }
+        ro name = leaf_text(item)
+        if want_name {
+            if name != "core" && name != "runtime" && name != "errors" &&
+               name != "collections" && name != "protocols" && name != "effects" {
+                return []str.new()
+            }
+            buckets.push(name)
+        } else if name != "," {
+            return []str.new()
+        }
+        want_name = !want_name
+    }
+    if want_name { return []str.new() }
+    buckets
+}

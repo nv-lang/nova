@@ -17,6 +17,7 @@ module novac.check
 
 import ../tree.{Node, NodeKind}
 import ../lex.{TokenKind}
+import ../sem.{selective_prelude_buckets}
 import ../builtins.{COERCE_ATTR, REALTIME_ATTR}
 import ../builtins.{IMPL_ATTR, DISPLAY_PROTO, EQUAL_PROTO, SERIALIZE_PROTO}
 import ../sem.{branch_children, attr_kids_name, attr_args_among, attr_has_args, leaf_text, leaf_kind, cfg_attr_state, decl_fn_row}
@@ -178,6 +179,10 @@ fn Checker mut @judge_attr(attr Node, children []Node) -> () {
         // every file, so the day the oracle starts policing the
         // guarantee, this decision reddens there. See the doc of
         // REALTIME_ATTR for the measurement behind it.
+    } else if attr_kids_name(children, "prelude") && @prelude_opt_out_at(attr) >= 0 {
+        if selective_prelude_buckets(children).len() == 0 {
+            @reject_first_leaf_of(children, "invalid #prelude list: use core, runtime, errors, collections, protocols or effects; use #no_prelude for an empty list (D371)")
+        }
     } else if children.len() == 2 && attr_kids_name(children, "no_prelude") &&
               @prelude_opt_out_at(attr) >= 0 {
         // The unit recorded this header before merging its peers.
@@ -250,7 +255,7 @@ fn Checker mut @report_hidden_protocol_bounds(kids []Node) -> bool {
             ro name = leaf_text(part)
             if Some(protocol) = @ctx.protos.def_of(name) {
                 if !policy.allows(protocol.home, name) {
-                    @reject_first_leaf_of([]Node.of(part), "undefined protocol `${name}`: import it explicitly when using #no_prelude (D371)")
+                    @reject_first_leaf_of([]Node.of(part), "undefined protocol `${name}`: import it explicitly with this prelude selection (D371)")
                     return true
                 }
             }

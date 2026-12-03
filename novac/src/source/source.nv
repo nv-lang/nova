@@ -24,16 +24,20 @@ export type Span {
     hi int /// end byte offset (exclusive)
 }
 
-/// A run from a source file that opted out of implicit prelude imports.
+/// A source run with a restricted set of implicit prelude imports.
 export type PreludeOptOut value {
     lo int
     hi int
     imports []str
+    buckets []str
 }
 
 /// Whether this file explicitly imported a name from its prelude module.
 export fn PreludeOptOut @allows(home str, name str) -> bool {
     if home != "prelude" && !home.starts_with("prelude.") { return true }
+    for bucket in @buckets {
+        if home == "prelude.${bucket}" { return true }
+    }
     ro qualified = "std.${home}.${name}"
     for path in @imports {
         if path == qualified { return true }

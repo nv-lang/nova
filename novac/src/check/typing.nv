@@ -750,7 +750,7 @@ fn Checker mut @type_call_stmt(call Node) -> () {
     if policy >= 0 {
         ro file = @prelude_opt_out[policy]
         if !file.allows("prelude.runtime", callee) {
-            @reject_first_leaf_of(kids, "undefined identifier `${callee}`: import it from std.prelude.runtime when using #no_prelude (D371)")
+            @reject_first_leaf_of(kids, "undefined identifier `${callee}`: import it from std.prelude.runtime with this prelude selection (D371)")
             return
         }
     }

@@ -117,6 +117,10 @@ export fn compile_program_to_c(units []Unit, entry int, decls []Node, interop In
         i -= 1
         ro k = topo[i]
         ro u = units[k]
+        if u.prelude_diags.len() > 0 {
+            diags.append(u.prelude_diags)
+            continue
+        }
         // A unit's `embed`s were read against its own directory (main.nv): it is
         // typed under that key, as `check_unit` types it.
         embeds.home = if u.files.len() > 0 { embed_dir_of(u.files[0].path) } else { "" }
