@@ -108,3 +108,14 @@ allocation restrictions in [D172](decisions/06-concurrency.md#current-d172).
 D6 describes explicit allocation regions. The Oracle example above
 checks mutation through a parameter and does not exercise regions.
 [D6](decisions/05-memory.md#current-d6)
+
+## Caller location
+
+`caller_loc()` gives a `CallerLoc` record with the file path and
+line number of the expression. As a parameter default it refers
+to the call site. To preserve that location through wrappers,
+pass the record explicitly to the next function. An `ensures`
+failure points to the function whose result it checks.
+[D468](decisions/08-runtime.md#current-d468)
+
+[Caller location test](../spec_tests/conformance/standalone/m280_e1_caller_loc_here.nv).

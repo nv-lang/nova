@@ -165,25 +165,12 @@ fn main() Io -> () {
 }
 ```
 
-## Аннотации типа — форма «name type», без двоеточия
+## Аннотации типа
 
-В отличие от TypeScript/Rust (`name: Type`), Nova не использует `:` как
-разделитель имени и типа — только пробел, `name type`:
-
-```nova
-fn save(u User, amount money) Fail Db -> ()    // параметры
-ro users []User = []                            // ro
-type User { id u64, name str }                   // поля типа
-for id u64 in ids { ... }                        // for-loop
-```
-
-`:` в Nova вообще не используется для типов — только как **разделитель
-ключ-значение** в литералах:
-
-```nova
-ro alice = User { id: 1, name: "alice" }       // record-литерал
-ro cfg = { "host": "localhost", "port": 8080 } // dict-литерал
-```
+Записывайте тип после имени через пробел, как в `value int`.
+Это правило действует для параметров, полей и привязок. В литерале
+записи двоеточие отделяет имя поля от значения, как в `id: 1`.
+[D184](decisions/03-syntax.md#current-d184)
 
 ## Повторное связывание имени
 
@@ -552,116 +539,28 @@ fn main() Io -> () {
 - Test-имена — строки естественного языка: `test "insert and get"`,
   не `"test_insert_and_get"`.
 
-### Зарезервированные identifier'ы
+### Встроенные имена и типы
 
-Помимо grammar-keyword'ов, Nova имеет identifier'ы со специальной
-семантикой, известной компилятору. Их можно переопределить локально,
-но это анти-паттерн (линтер предупреждает).
+`Self` обозначает тип получателя в методе или тип, удовлетворяющий
+протоколу. `any` допускает любое значение, а `never` обозначает
+результат выражения, которое не возвращает управление.
+[D66](decisions/02-types.md#d66) · [D54](decisions/03-syntax.md#d54)
 
-**Special types:**
-- `Self` — referential type, refers к receiver-типу метода или типу,
-  удовлетворяющему protocol'у ([D66](decisions/02-types.md#d66)).
-  Валиден в любом type-контексте.
-- `any` — top-type для runtime type-check ([D54](decisions/03-syntax.md#d54)).
-- `never` — bottom-type для не-возвращающих функций.
+Прелюдия предоставляет `Option[T]`, `Result[T, E]`,
+`RuntimeError` и другие общие типы. `Effect[E]` — тип значения
+обработчика. Имена эффектов и их употребление описаны в
+[главе об эффектах](effects.ru.md). `CallerLoc` описан в
+[главе о рантайме](runtime.ru.md).
+[D26](decisions/08-runtime.md#d26) · [D50](decisions/06-concurrency.md#current-d50) ·
+[D172](decisions/06-concurrency.md#current-d172) · [D468](decisions/08-runtime.md#current-d468).
 
-**Prelude types:**
-- `Option[T]`, `Some(v)`, `None` — sum-тип
-- `Result[T, E]`, `Ok(v)`, `Err(e)` — sum-тип
-- `Error` — record `{ msg str }` для `throw err`
-- `RuntimeError` — sum bottom-уровневых runtime-ошибок
-- `RuntimeNoneError` — unit-тип, бросается через `expr!!` на `Option` ([D85](decisions/04-effects.md#d85))
-- `Effect[E]` — first-class тип handler'а эффекта
-- `Display` — protocol с instance-методом `@display(mut f Fmt)`,
-  представление в строку ([D422](decisions/02-types.md#d422))
-
-**Стандартные эффекты:**
-- `Fail[E]`, `Fail` — failable-эффект
-- `Io`, `Net`, `Db`, `Fs`, `Time`, `Random`, `Log`, `Trace` — основные
-- `Ask[T]` — Reader-style контекст
-- `Alloc[R]` — аллокация в region
-- `Detach` — маркер fire-and-forget задач ([D50](decisions/06-concurrency.md#d50)).
-  Блокирующие вызовы и real-time — **не эффекты**, а атрибуты функции:
-  `#blocking` (offload на threadpool) и `#realtime` (запрет
-  parking/alloc в теле) — D172.
-
-**Функция может узнать, откуда её позвали** — запись прелюдии `CallerLoc`
-плюс встроенная `caller_loc()` ([D468](decisions/08-runtime.md#d468)). Без них
-собственная дверь диагностики называет СЕБЯ, а не виновника: `assert` и
-контракты получают локацию от компилятора, а рукописный `ice()`/`expect()` — не
-мог.
-
-Место вызова приезжает ОБЫЧНЫМ параметром с умолчанием — ни атрибута, ни
-скрытого канала:
-
-```nova
-type CallerLoc { file str, line int }     // in the prelude
-fn caller_loc() -> ro CallerLoc           // built-in
-
-export fn ice(msg str, loc CallerLoc = caller_loc()) -> never { … }
-
-ice("bad")          // loc = the location of THIS call
-```
-
-`caller_loc()` значит «место этого выражения», а умолчание подставляется НА
-МЕСТЕ ВЫЗОВА — поэтому в параметре оказывается строка вызывающего, а не строка
-объявления. Одно правило, без режимов. Эффекта не несёт, так что её можно звать
-в дверях `-> never`, и в рантайме она не стоит ничего: настоящего вызова нет,
-есть константный указатель на статическую запись.
-
-**Внутри функции, У КОТОРОЙ есть параметр типа `CallerLoc`, его автоматически
-берут `requires`, `assert`, `debug_assert`, `panic` и `throw`** — повторять в
-каждой строке не нужно; `throw` пишет его в поле `site` записи отказа.
-**`ensures` — сознательное исключение:** нарушенное постусловие — баг самой
-функции, вызывающий не может его вызвать даже теоретически, поэтому оно
-по-прежнему называет себя — так назначают вину все контрактные языки (Eiffel,
-D, Ada). Одна фраза вместо таблицы: что говорит о ВХОДЕ или наружу — указывает
-на вызывающего; `ensures` говорит о собственном ВЫХОДЕ. Два таких параметра —
-отказ по имени. Чтобы указать не на свой параметр, его передают явно:
-`requires cond, "msg", loc`, `assert(cond, loc)`, `panic("…", loc)`.
-
-**Цепочка пробрасывается РУКАМИ.** Обёртка, которая хочет обвинить своего
-вызывающего, передаёт `loc` дальше:
-
-```nova
-fn ensure(ok bool, loc CallerLoc = caller_loc()) -> () {
-    if !ok { ice("assertion failed", loc: loc) }   // by NAME (D102); omit it and ice() names THIS line
-}
-```
-
-Обе записи читаются буквально, и разница видна в тексте. Здесь Nova идёт за C# и
-Swift, а не за Rust: неявного проброса нет, а значит нет и скрытого параметра,
-который пришлось бы нести системе типов. Цена названа: проброс — дисциплина
-автора, компилятор о нём не напомнит.
-
-Сообщение при этом несёт ОБА места, поэтому баг самой обёртки остаётся находимым:
-
-```
-caller.nv:17: assert failed: text (cond) [in ice at diag.nv:129]
-```
-
-**Примитивные типы (lowercase, исключение из PascalCase-правила):**
-- `int`, `uint`, `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`
-- `f32`, `f64`
-- `str`, `bool`, `char` (байт — это `u8`, отдельного типа `byte` нет)
-
-Подробно — [D30](decisions/03-syntax.md#d30), [D46](decisions/03-syntax.md#d46), [D47](decisions/07-modules.md#d47).
-
-**Литерал `char` — в одинарных кавычках, и управляющий символ пишется только
-escape'ом:**
-
-```nova
-ro a = 'x'
-ro nl = '\n'          // a newline -- only this way
-ro bs = '\\'
-ro emoji = '\u{1F600}'
-```
-
-Внутри `'…'` распознаются ровно `\n`, `\t`, `\r`, `\0`, `\'`, `\"`, `\\`,
-`\u{…}` — и ничего больше. **Живой управляющий символ, набранный в исходнике как
-есть (табуляция, перевод строки), — ошибка `E_CHAR_RAW_CONTROL`**: его не видно
-глазом, и `'<таб>'` неотличим от `'<пробел>'` при чтении. Подробно —
+Типы `int`, `uint`, `i8`, `i16`, `i32`, `i64`,
+`u8`, `u16`, `u32`, `u64`, `f32`, `f64`, `str`, `bool`
+и `char` пишутся строчными буквами. Символьный литерал
+заключается в одинарные кавычки. Для управляющего символа
+используйте допустимую escape-последовательность по
 [D481](decisions/03-syntax.md#d481).
+[Проверка экранирования символов](../spec_tests/conformance/standalone/d481_char_escapes.nv).
 
 ## Видимость и объявления модуля
 
@@ -1009,15 +908,11 @@ D458 обозначает получателя первым параметром
 Oracle 0.1.11 отклоняет вызов через точку со скобками.
 [D458](decisions/02-types.md#d458-одна-форма-для-методов-и-функций---как-переменная-типа-получателя-план-273-владелец-2026-08-12).
 
-### Generic'и
+### Параметры типов у методов
 
-```nova
-fn HashMap[K, V].new() -> HashMap[K, V] => ...        // generic на типе
-fn HashMap[K, V] @get(key K) -> Option[V] => ...      // тоже
-fn[T] []T @map[U](f fn(T) -> U) -> []U => ...         // generic на методе [U]
-```
-
-Подробно — [D35](decisions/03-syntax.md#d35).
+Параметры типа получателя указываются после его имени. Собственные
+параметры метода указываются после имени метода, как в
+`fn[T] []T @map[U](f fn(T) -> U) -> []U`. [D35](decisions/03-syntax.md#d35)
 
 ## Делегирование через `use name Type`
 
@@ -1205,17 +1100,11 @@ fn main() Io -> () {
 Правила `spawn`, `supervised`, `parallel for`, `detach` и `select`
 приведены в главе [«Конкурентность»](concurrency.ru.md).
 
-## Capability-режим
+## Ограничение эффектов
 
-```nova
-fn run_user_script(code str) Fail -> Result =>
-    forbid Net, Fs, Db {
-        eval(code)
-    }
-```
-
-Внутри `forbid` компилятор не пропустит вызов функции с запрещёнными
-эффектами. Sandbox в типах, не в рантайме.
+Блок `forbid Net, Fs { … }` ограничивает эффекты в своём теле.
+Правила проверки вызовов и установки обработчиков описаны в
+[главе об эффектах](effects.ru.md) и [D63](decisions/04-effects.md#current-d63).
 
 ## Размещение и передача значений
 
@@ -1313,35 +1202,34 @@ fn main() Io -> () {
 
 [Правила преобразований и исполняемые примеры](conversions.ru.md).
 
-## Тестирование без моков
+## Тестовые блоки
 
-`test "name" { body }` — тест-блок верхнего уровня. Имя — строковый
-литерал (любые символы, обычно человеческое описание поведения).
-Тело — обычный блок выражений; `assert(cond)` — функция из prelude
-([D26](decisions/08-runtime.md#d26)), обязательно со скобками как любой
-fn-call.
+Объявите тест на верхнем уровне как `test "имя" { … }`. Команда
+`nova test` выполняет тело. Для подстановки обработчика эффекта
+используйте `with`, как в обычной функции.
+[D26](decisions/08-runtime.md#d26)
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_test_block_example.nv -->
 
 ```nova
-test "withdraw decreases balance" {
-    with Db = in_memory_db([acc1, acc2]) {
-        ro acc = Account.new("alice")
-        acc.deposit(100)?
-        acc.withdraw(30)?
-        assert(acc.balance == 70)
-    }
+module standalone.spec_test_block_example
+
+type Counter effect {
+    fn read() -> int
 }
 
-test "insert and get" {
-    mut m = HashMap[str, int].new()
-    m.insert("a", 1)
-    assert(m.get("a") == Some(1))
-    assert(m.get("b") == None)
+fn read_counter() Counter -> int => Counter.read()
+
+test "the handler supplies a counter value" {
+    ro handler = effect Counter {
+        read() -> int => 7
+    }
+    ro result int = with Counter = handler {
+        read_counter()
+    }
+    assert(result == 7)
 }
 ```
-
-Тесты собираются и запускаются только под `nova test`. В обычной сборке
-тело пропускается — никаких `#[cfg(test)]`-обвязок. Эффекты подменяются
-теми же `with`-блоками что и в проде, никакого mock-фреймворка.
 
 ## Паника
 

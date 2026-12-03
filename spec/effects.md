@@ -118,6 +118,15 @@ its effect obligations. The checker applies those obligations at the
 call. Use `forbid` to restrict which effects may run in a block.
 [D448](decisions/04-effects.md#current-d448) · [D63](decisions/04-effects.md#current-d63)
 
+### Restricting effects
+
+In `forbid X { … }`, the compiler rejects a call whose declared
+direct effects include `X`. It also rejects installing a handler
+for `X` in the block. If execution reaches a forbidden operation,
+the runtime stops it.
+[D63](decisions/04-effects.md#current-d63) ·
+[Runtime restriction test](../spec_tests/conformance/standalone/r1916_forbid_runtime_barrier.nv).
+
 ## Declaring direct and transitive effects
 
 If an exported function calls an effect operation directly, declare

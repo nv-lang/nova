@@ -172,25 +172,12 @@ fn main() Io -> () {
 }
 ```
 
-## Type annotations — the "name type" form, without a colon
+## Type annotations
 
-Unlike TypeScript/Rust (`name: Type`), Nova does not use `:` as the
-name/type separator — only a space, `name type`:
-
-```nova
-fn save(u User, amount money) Fail Db -> ()    // параметры
-ro users []User = []                            // ro
-type User { id u64, name str }                   // поля типа
-for id u64 in ids { ... }                        // for-loop
-```
-
-`:` is not used for types in Nova at all — only as a **key-value separator**
-in literals:
-
-```nova
-ro alice = User { id: 1, name: "alice" }       // record-литерал
-ro cfg = { "host": "localhost", "port": 8080 } // dict-литерал
-```
+Write the type after the name, as in `value int`. The same form
+applies to parameters, fields and bindings. In a record literal,
+a colon separates a field name from its value, as in `id: 1`.
+[D184](decisions/03-syntax.md#current-d184)
 
 ## Rebinding a name
 
@@ -548,116 +535,26 @@ existing mechanisms:
 - Test names — natural-language strings: `test "insert and get"`,
   not `"test_insert_and_get"`.
 
-### Reserved identifiers
+### Built-in names and types
 
-Besides the grammar keywords, Nova has identifiers with special
-semantics known to the compiler. They can be locally overridden,
-but that is an anti-pattern (the linter warns).
+`Self` denotes the receiver type in a method or the type satisfying
+a protocol. `any` accepts any value. `never` is the result type of
+an expression that does not return control.
+[D66](decisions/02-types.md#d66) · [D54](decisions/03-syntax.md#d54)
 
-**Special types:**
-- `Self` — referential type, refers to the receiver type of a method or the
-  type satisfying a protocol ([D66](decisions/02-types.md#d66)).
-  Valid in any type context.
-- `any` — the top type for runtime type-check ([D54](decisions/03-syntax.md#d54)).
-- `never` — the bottom type for non-returning functions.
+The prelude supplies `Option[T]`, `Result[T, E]`, `RuntimeError`
+and other common types. `Effect[E]` is the type of a handler
+value. See [Effects](effects.md) for standard effects and their use,
+and [Runtime semantics](runtime.md) for `CallerLoc`.
+[D26](decisions/08-runtime.md#d26) · [D50](decisions/06-concurrency.md#current-d50) ·
+[D172](decisions/06-concurrency.md#current-d172) · [D468](decisions/08-runtime.md#current-d468).
 
-**Prelude types:**
-- `Option[T]`, `Some(v)`, `None` — sum type
-- `Result[T, E]`, `Ok(v)`, `Err(e)` — sum type
-- `Error` — the record `{ msg str }` for `throw err`
-- `RuntimeError` — sum of bottom-level runtime errors
-- `RuntimeNoneError` — unit type, thrown via `expr!!` on `Option` ([D85](decisions/04-effects.md#d85))
-- `Effect[E]` — first-class type of an effect handler
-- `Display` — protocol with the instance method `@display(mut f Fmt)`,
-  string representation ([D422](decisions/02-types.md#d422))
-
-**Standard effects:**
-- `Fail[E]`, `Fail` — the failable effect
-- `Io`, `Net`, `Db`, `Fs`, `Time`, `Random`, `Log`, `Trace` — the main ones
-- `Ask[T]` — Reader-style context
-- `Alloc[R]` — allocation in a region
-- `Detach` — the marker of fire-and-forget tasks ([D50](decisions/06-concurrency.md#d50)).
-  Blocking calls and real-time — **not effects**, but function attributes:
-  `#blocking` (offload to a threadpool) and `#realtime` (forbid
-  parking/alloc in the body) — D172.
-
-**A function can learn where it was called from** — the prelude record
-`CallerLoc` plus the built-in `caller_loc()`
-([D468](decisions/08-runtime.md#d468)). Without them a diagnostic wrapper
-reports ITSELF rather than the culprit: `assert` and contracts get their
-location from the compiler, a hand-written `ice()`/`expect()` door could not.
-
-The call site arrives through an ORDINARY parameter with a default — there is no
-attribute and no hidden channel:
-
-```nova
-type CallerLoc { file str, line int }     // in the prelude
-fn caller_loc() -> ro CallerLoc           // built-in
-
-export fn ice(msg str, loc CallerLoc = caller_loc()) -> never { … }
-
-ice("bad")          // loc = the location of THIS call
-```
-
-`caller_loc()` means "the location of this expression", and a default is
-substituted AT THE CALL SITE — which is why the parameter ends up holding the
-caller's line and not the declaration's. One rule, no modes. It carries no
-effect, so it can be used in `-> never` doors, and it costs nothing at run time:
-there is no actual call, only a constant pointer to a static record.
-
-**Inside a function that HAS a `CallerLoc` parameter, `requires`, `assert`,
-`debug_assert`, `panic` and `throw` use it automatically** — you do not repeat
-it on every line; `throw` records it as the failure's `site`. **`ensures` is
-the deliberate exception:** a broken postcondition is the function's own bug —
-the caller cannot cause one even in principle — so it keeps naming itself, the
-way every contract language assigns blame (Eiffel, D, Ada). One phrase instead
-of a table: what speaks about the INPUT or outward points at the caller;
-`ensures` speaks about the function's own OUTPUT. Two such parameters are
-refused by name. To point somewhere that is not your own parameter, pass it
-explicitly: `requires cond, "msg", loc`, `assert(cond, loc)`, `panic("…", loc)`.
-
-**The chain is forwarded BY HAND.** A wrapper whose own caller should be blamed
-passes `loc` on:
-
-```nova
-fn ensure(ok bool, loc CallerLoc = caller_loc()) -> () {
-    if !ok { ice("assertion failed", loc: loc) }   // by NAME (D102); omit it and ice() names THIS line
-}
-```
-
-Both readings are literal and the difference is visible in the text. Nova
-follows C# and Swift here rather than Rust: no implicit propagation, and so no
-hidden parameter for the type system to carry. The price is named: forwarding is
-the author's discipline, and the compiler will not remind you.
-
-The message keeps both places, so the wrapper's own bug stays findable:
-
-```
-caller.nv:17: assert failed: text (cond) [in ice at diag.nv:129]
-```
-
-**Primitive types (lowercase, an exception to the PascalCase rule):**
-- `int`, `uint`, `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`
-- `f32`, `f64`
-- `str`, `bool`, `char` (a byte is `u8`, there is no separate `byte` type)
-
-**A `char` literal uses single quotes, and a control character is written ONLY
-as an escape:**
-
-```nova
-ro a = 'x'
-ro nl = '\n'          // a newline -- only this way
-ro bs = '\\'
-ro emoji = '\u{1F600}'
-```
-
-Inside `'…'` exactly `\n`, `\t`, `\r`, `\0`, `\'`, `\"`, `\\`, `\u{…}` are
-recognised and nothing else. **A raw control character typed into the source as
-itself (a tab, a newline) is an error, `E_CHAR_RAW_CONTROL`**: the eye cannot see
-it, so `'<tab>'` and `'<space>'` read the same. See
+Use lowercase for `int`, `uint`, `i8`, `i16`, `i32`, `i64`,
+`u8`, `u16`, `u32`, `u64`, `f32`, `f64`, `str`, `bool`,
+and `char`. Write a character literal in single quotes. Use
+a supported escape sequence for a control character under
 [D481](decisions/03-syntax.md#d481).
-
-Details — [D30](decisions/03-syntax.md#d30), [D46](decisions/03-syntax.md#d46), [D47](decisions/07-modules.md#d47).
+[Character escape test](../spec_tests/conformance/standalone/d481_char_escapes.nv).
 
 ## Visibility and module declarations
 
@@ -1002,15 +899,11 @@ is deferred to v0.2 under
 Oracle 0.1.11 rejects the call with a parenthesized method value.
 [D458](decisions/02-types.md#d458-одна-форма-для-методов-и-функций---как-переменная-типа-получателя-план-273-владелец-2026-08-12).
 
-### Generics
+### Type parameters on methods
 
-```nova
-fn HashMap[K, V].new() -> HashMap[K, V] => ...        // generic на типе
-fn HashMap[K, V] @get(key K) -> Option[V] => ...      // тоже
-fn[T] []T @map[U](f fn(T) -> U) -> []U => ...         // generic на методе [U]
-```
-
-Details — [D35](decisions/03-syntax.md#d35).
+Receiver type parameters follow the receiver type name. A method’s
+own type parameters follow the method name, as in
+`fn[T] []T @map[U](f fn(T) -> U) -> []U`. [D35](decisions/03-syntax.md#d35)
 
 ## Delegation with `use name Type`
 
@@ -1195,17 +1088,11 @@ In a `with` block, several bindings can share the same body: separate the
 See [Concurrency](concurrency.md) for `spawn`, `supervised`,
 `parallel for`, `detach`, and `select`.
 
-## Capability mode
+## Restricting effects
 
-```nova
-fn run_user_script(code str) Fail -> Result =>
-    forbid Net, Fs, Db {
-        eval(code)
-    }
-```
-
-Inside `forbid` the compiler will not let a call to a function with forbidden
-effects through. A sandbox in types, not in the runtime.
+A block `forbid Net, Fs { … }` restricts effects in its body.
+For the call and handler checks, see [Effects](effects.md) and
+[D63](decisions/04-effects.md#current-d63).
 
 ## Value placement and passing
 
@@ -1302,35 +1189,33 @@ rules in [D496](decisions/02-types.md#d496).
 
 [Conversion rules and executable examples](conversions.md).
 
-## Testing without mocks
+## Test blocks
 
-`test "name" { body }` — a top-level test block. The name — a string
-literal (any characters, usually a human description of behavior).
-The body — an ordinary block of expressions; `assert(cond)` — a prelude function
-([D26](decisions/08-runtime.md#d26)), necessarily with parentheses like any
-fn-call.
+Declare a test at module level as `test "name" { … }`.
+`nova test` runs the body. Use `with` to install an effect handler,
+as in an ordinary function. [D26](decisions/08-runtime.md#d26)
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_test_block_example.nv -->
 
 ```nova
-test "withdraw decreases balance" {
-    with Db = in_memory_db([acc1, acc2]) {
-        ro acc = Account.new("alice")
-        acc.deposit(100)?
-        acc.withdraw(30)?
-        assert(acc.balance == 70)
-    }
+module standalone.spec_test_block_example
+
+type Counter effect {
+    fn read() -> int
 }
 
-test "insert and get" {
-    mut m = HashMap[str, int].new()
-    m.insert("a", 1)
-    assert(m.get("a") == Some(1))
-    assert(m.get("b") == None)
+fn read_counter() Counter -> int => Counter.read()
+
+test "the handler supplies a counter value" {
+    ro handler = effect Counter {
+        read() -> int => 7
+    }
+    ro result int = with Counter = handler {
+        read_counter()
+    }
+    assert(result == 7)
 }
 ```
-
-Tests are collected and run only under `nova test`. In an ordinary build
-the body is skipped — no `#[cfg(test)]` wrappers. Effects are substituted
-with the same `with`-blocks as in production, no mock framework.
 
 ## Panic
 

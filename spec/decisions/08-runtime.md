@@ -9357,6 +9357,8 @@ with Fail[DbErr] = effect Fail[DbErr] {
 
 
 ## D468 — Место вызова, доступное коду: `CallerLoc` и `caller_loc()` (2026-09-02)
+<a name="current-d468"></a>
+<!-- feature: runtime; revised-by: -; revises: - -->
 
 **Статус:** active (решение владельца 2026-09-02). Семья: [D462](#d462) (запись отказа,
 поле `site`) и [D463](#d463) (отказ, доступный из кода). Повод — реестр 221.1 №683.
