@@ -46,7 +46,9 @@ implementation difference. [Implementation status](decisions/README.md#consolida
 Use `deadline:` with an absolute `Monotonic` time. Use `timeout:` with a
 `Duration` to set the deadline relative to `Monotonic.now()`. Specify each
 argument at most once. You can combine either form with `cancel:` in either
-order. You cannot combine `deadline:` with `timeout:`. The scope
+order. If the header specifies both a token and a deadline, the runtime
+evaluates their expressions from left to right in the written order.
+You cannot combine `deadline:` with `timeout:`. The scope
 inherits its enclosing deadline and can shorten it. An already expired
 deadline requests cancellation immediately.
 [D75](decisions/06-concurrency.md#current-d75) → [D408](decisions/06-concurrency.md#current-d408)
