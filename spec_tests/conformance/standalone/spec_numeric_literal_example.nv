@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 200
+// EXPECT_STDOUT true
+// EXPECT_STDOUT 16777216
+// EXPECT_STDOUT 5
+
+module standalone.spec_numeric_literal_example
+
+fn main() Io -> () {
+    ro byte_value u8 = 0xC8
+    ro rounded f32 = 0.1
+    ro exact f32 = 16_777_216
+    ro x f64 = 3.0
+    println(byte_value)
+    println(rounded > 0.0)
+    println(exact as int)
+    println(x.hypot(4.0))
+}

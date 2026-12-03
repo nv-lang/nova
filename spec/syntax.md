@@ -204,40 +204,33 @@ Details — [D49](decisions/03-syntax.md#d49).
 
 ## Numeric literals
 
-```nova
-// Целые
-1
-1_000_000_000              // разделитель `_` между цифрами
-0xFF_FF_FF_FF              // hex (любой регистр)
-0b1010_0001                // binary
-0o755                      // octal
+Write integers in decimal or with a `0x`, `0b`, or `0o` prefix.
+Under [D44](decisions/03-syntax.md#d44), `_` separates adjacent digits.
 
-// Float
-1.5
-1_234.567_89
-1e10                       // научная нотация
-1.5e-3
-```
+Under [D489](decisions/02-types.md#d489), an integer literal takes its
+expected integer type when it fits the range or an expected floating-point
+type when it is exactly representable. A literal with a decimal point or
+an exponent takes a floating-point type. It rounds to the nearest
+representable value, as with `0.1` in `f32`. The default types are
+`int` for integer literals and `f64` for fractional literals.
+Use `as` for explicit conversions. A character literal has type `char`.
 
-**Default types** without context: `int` for integers, `f64` for floats. With
-an annotation/context — the context type is used:
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_numeric_literal_example.nv -->
 
 ```nova
-ro x u8 = 200             // 200 это u8
-ro arr []f32 = [1.0, 2.0]
+module standalone.spec_numeric_literal_example
+
+fn main() Io -> () {
+    ro byte_value u8 = 0xC8
+    ro rounded f32 = 0.1
+    ro exact f32 = 16_777_216
+    ro x f64 = 3.0
+    println(byte_value)
+    println(rounded > 0.0)
+    println(exact as int)
+    println(x.hypot(4.0))
+}
 ```
-
-A literal takes the type of its position only when its exact value is representable there, and
-its form sets its kind ([D489](decisions/02-types.md#d489)): an integer goes to an integer type
-within range and to a float when exact; a fractional one to floats only (`2.0` in `int` is an
-error); a character to `char` only.
-
-**Type-suffixes (`100u32`, `1.5f32`) are not introduced.** For rare
-disambiguation cases — an `as`-cast: `100 as u32`, `0xFF as u8`.
-
-**The `_` separator is allowed only between digits**, not consecutively, not
-at the start/end, not right after a prefix (`0x_FF` ❌), not around the dot
-or `e`. Details — [D44](decisions/03-syntax.md#d44).
 
 ## Type annotations — the "name type" form, without a colon
 
@@ -413,51 +406,14 @@ open end to fill in.
 [D299](decisions/02-types.md#d299).
 [Executable slice examples](../spec_tests/conformance/standalone/d470_slice_forms.nv).
 
-## Mathematical operations on numeric types
+## Numeric methods in the standard library
 
-Standard mathematical functions on `f64` / `f32` / `int` are declared
-as **instance methods** via `@`, not as static `Math.sin(...)`.
-This is consistent with D35 (methods are the main mechanism for type-bound
-functions) and gives chain-friendly formulas:
-
-```nova
-ro r = (x * x + y * y).sqrt()
-ro phi = im.atan2(re)
-ro dist = a.hypot(b)
-ro s = (theta + offset).sin()
-```
-
-**The standard set on `f64` (prelude):**
-
-| Category | Methods |
-|---|---|
-| Roots and powers | `@sqrt()`, `@cbrt()`, `@pow(exp f64)` |
-| Trigonometry | `@sin()`, `@cos()`, `@tan()`, `@asin()`, `@acos()`, `@atan()` |
-| `atan2` (two-arg) | `@atan2(x f64) -> f64` (`y.atan2(x)`) |
-| Hyperbolic | `@sinh()`, `@cosh()`, `@tanh()` |
-| Exponential / log | `@exp()`, `@exp2()`, `@ln()`, `@log10()`, `@log2()` |
-| Norm / distance | `@abs()`, `@hypot(other f64)` |
-| Rounding | `@floor()`, `@ceil()`, `@round()`, `@trunc()` |
-| Min / clamp | `@min(other f64)`, `@max(other f64)`, `@clamp(lo f64, hi f64)` |
-| Predicates | `@is_finite()`, `@is_nan()`, `@is_infinite()` |
-
-On `int` the set is limited: `@min`, `@max`, `@clamp`, `@compare`.
-
-**Names worth noting:**
-
-- **`@hypot(other)`** / **`@atan2(x)`** — two-argument functions;
-  the second argument comes as a parameter; the receiver is the first
-  argument by mathematical convention (`y.atan2(x)`, `a.hypot(b)`).
-
-**Static functions on the type** for cases with no natural receiver:
-
-```nova
-f64.PI                   // константа
-f64.E                    // константа
-f64.NAN                  // константа
-f64.INFINITY             // константа
-f64.try_parse(s str) -> Option[f64]
-```
+Call numeric functions with receivers as methods. For example,
+`x.hypot(y)` calculates the hypotenuse and `y.atan2(x)` calculates
+the angle from the positive x-axis. See the signatures in the
+[math module](../std/src/runtime/math.nv). Use `s.to_f64()` to parse a
+floating-point number from a string.
+[Conversion rules](conversions.md).
 
 ## Naming conventions
 
