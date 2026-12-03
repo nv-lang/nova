@@ -1306,29 +1306,9 @@ fn main() Io -> () {
 
 ## Parameter passing
 
-Objects (record, sum-type, arrays) are passed **by reference** into the managed
-heap. Primitives (`int`, `bool`, `f64`, ...) — **by value**.
-
-The `mut` prefix allows mutation.
-
-```nova
-type Account { balance money }    // обычное поле — мутируется у mut binding'а
-
-// без mut — иммутабельный view, мутация запрещена
-fn show(acc Account) Io => println("${acc.balance}")
-
-// с mut — мутации видны вызывающему
-fn deposit(mut acc Account, amount money) {
-    acc.balance += amount
-}
-
-mut my_acc = Account { balance: 100 }
-deposit(my_acc, 50)
-// my_acc.balance == 150  ← мутация видна
-
-show(my_acc)
-// показывает 150, my_acc не изменён
-```
+A parameter without a modifier is read-only. A `mut` parameter
+can update the caller’s value. A `consume` parameter takes ownership.
+[Parameter modes and placement](runtime.md).
 
 ### Access through a raw pointer
 
@@ -1384,40 +1364,11 @@ parameter. The rules are the same in safe and unsafe code.
 
 **What `mut` on a parameter means** (D326 Р3, amendment 2026-09-24): the right to change the value RECEIVED, not a link to the caller's variable. For a value type the value is the caller's storage — assigning it is visible outside. For a heap type the value is the object: changing the object is visible, while assigning the parameter only rebinds the local name, and the compiler warns `W_MUT_HEAP_PARAM_REBIND`. Heap-ness is a property of the REPRESENTATION (amendment 2026-10-03): a record without `value`, a newtype over a heap type and a function value `fn(..) -> ..` are heap types — a temporary of one is a legal `mut` argument; primitives, `value` records, sums and tuples are value types.
 
-### Field kinds: `ro` for never-mut, `mut` for cache
+### Field mutability
 
-```nova
-type Account {
-    ro id u64                // никогда не меняется (D36)
-    ro owner str             // тоже
-    balance money                  // мутируется у mut-binding
-    closed bool                    // тоже
-    mut last_cached_total money    // мутируется ВСЕГДА (для cache/lazy)
-}
-
-// group-syntax — несколько полей одного типа через запятую
-type Point { x, y, z f64 }
-type Color { r, g, b u8 }
-```
-
-Details about field mutation rules — [D36](decisions/02-types.md#d36).
-
-| Form | Passing | External mutation |
-|---|---|---|
-| `x int` | by value | no |
-| `o Order` | managed reference | no (immutable) |
-| `mut o Order` | managed reference | yes |
-
-For perf-critical code the compiler uses **escape analysis**:
-non-escaping values stay on the stack, without managed-heap allocations.
-The programmer writes nothing special. For real-time — the attribute
-`#realtime nogc` on a function ([D172 §7](decisions/06-concurrency.md#d172-realtimeblocking-sync-class-annotation-system-plan-1036);
-historically [D64](decisions/04-effects.md#d64)); no block form. Arena
-allocations via `region { }` — a
-designed form ([D6](decisions/05-memory.md#d6)),
-⚠ not implemented in the current compiler.
-
-Details — [D32](decisions/02-types.md#d32).
+A `ro` field remains read-only through a mutable receiver.
+Updating other fields requires a mutable binding or receiver.
+[Field rules](runtime.md).
 
 ## Named arguments and default parameter values
 
@@ -1493,26 +1444,10 @@ fn run_user_script(code str) Fail -> Result =>
 Inside `forbid` the compiler will not let a call to a function with forbidden
 effects through. A sandbox in types, not in the runtime.
 
-## Performance — escape analysis and regions
+## Value placement and passing
 
-The programmer writes ordinary code:
-
-```nova
-fn hot_loop(data []f64) -> f64 =>
-    data.iter().sum()  // SIMD-авто, zero-alloc через escape analysis
-```
-
-The compiler decides itself: primitives — in registers, non-escaping
-objects — on the stack, everything else — in the managed heap. No manual
-references.
-
-For a real-time hot path — the attribute `#realtime nogc` on a function
-([D172 §7](decisions/06-concurrency.md#d172-realtimeblocking-sync-class-annotation-system-plan-1036);
-historically [D64](decisions/04-effects.md#d64)); no block form. In the body of such a
-function suspend operations and managed-heap allocations are forbidden.
-Arena allocations via `region { ... }` — a designed form
-([D6](decisions/05-memory.md#d6)), ⚠ not implemented in the current
-compiler.
+See [Runtime semantics](runtime.md) for value placement,
+calling conventions, and `#realtime nogc` restrictions.
 
 ## Protocols
 

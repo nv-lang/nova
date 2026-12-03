@@ -58,3 +58,53 @@ assertion raises a panic. Scope cleanup runs while panic unwinds.
 [D13](decisions/08-runtime.md#current-d13) · [D314](decisions/03-syntax.md#current-d314)
 
 [Panic and cleanup test](../spec_tests/conformance/standalone/p679_assert_message_survives_cleanup.nv).
+
+## Parameter modes and fields
+
+An unmarked parameter has mode `ro`. Mode `mut` permits changes
+to the caller’s value, and `consume` transfers ownership.
+Assigning to a field requires mutable access. A `ro` field remains
+read-only through a mutable binding. [D32](decisions/02-types.md#current-d32) ·
+[D36](decisions/02-types.md#current-d36) → [D175](decisions/02-types.md#current-d175)
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_parameter_modes_example.nv -->
+
+```nova
+module standalone.spec_parameter_modes_example
+
+type Account {
+    ro id int
+    balance int
+}
+
+fn deposit(mut account Account, amount int) {
+    account.balance += amount
+}
+
+fn read_balance(account Account) -> int => account.balance
+
+fn main() Io -> () {
+    mut account = Account { id: 1, balance: 100 }
+    deposit(account, 50)
+    println(read_balance(account))
+}
+```
+
+## Value placement and passing
+
+Under D488, escape analysis determines whether the value outlives
+its frame. A non-escaping value is placed on the stack. A returned
+aggregate can be constructed in the caller’s buffer under D473.
+[D473](decisions/08-runtime.md#current-d473) → [D488](decisions/02-types.md#current-d488)
+
+A `ro` parameter, receiver or result is passed by copy up to and
+including three machine words. Larger values use a pointer to the
+caller’s storage. A `mut` parameter or receiver uses a pointer at
+any size. [D32](decisions/02-types.md#current-d32) → [D488](decisions/02-types.md#current-d488)
+
+A function with `#realtime nogc` follows the suspension and
+allocation restrictions in [D172](decisions/06-concurrency.md#current-d172).
+
+D6 describes explicit allocation regions. The Oracle example above
+checks mutation through a parameter and does not exercise regions.
+[D6](decisions/05-memory.md#current-d6)

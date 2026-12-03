@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 150
+
+module standalone.spec_parameter_modes_example
+
+type Account {
+    ro id int
+    balance int
+}
+
+fn deposit(mut account Account, amount int) {
+    account.balance += amount
+}
+
+fn read_balance(account Account) -> int => account.balance
+
+fn main() Io -> () {
+    mut account = Account { id: 1, balance: 100 }
+    deposit(account, 50)
+    println(read_balance(account))
+}

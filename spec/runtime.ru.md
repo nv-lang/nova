@@ -60,3 +60,54 @@ fn main() Io -> () {
 [D13](decisions/08-runtime.md#current-d13) · [D314](decisions/03-syntax.md#current-d314)
 
 [Проверка паники и очистки](../spec_tests/conformance/standalone/p679_assert_message_survives_cleanup.nv).
+
+## Режимы параметров и поля
+
+Параметр без модификатора имеет режим `ro`. Режим `mut` разрешает
+изменение значения у вызывающего, а `consume` передаёт владение.
+Для присваивания полю требуется изменяемый доступ. Поле `ro`
+нельзя изменить даже через изменяемую привязку. [D32](decisions/02-types.md#current-d32) ·
+[D36](decisions/02-types.md#current-d36) → [D175](decisions/02-types.md#current-d175)
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_parameter_modes_example.nv -->
+
+```nova
+module standalone.spec_parameter_modes_example
+
+type Account {
+    ro id int
+    balance int
+}
+
+fn deposit(mut account Account, amount int) {
+    account.balance += amount
+}
+
+fn read_balance(account Account) -> int => account.balance
+
+fn main() Io -> () {
+    mut account = Account { id: 1, balance: 100 }
+    deposit(account, 50)
+    println(read_balance(account))
+}
+```
+
+## Размещение и передача значений
+
+По D488 анализ убегания определяет, переживёт ли значение кадр.
+Неубегающее значение размещается на стеке. Возвращаемое составное
+значение может строиться в буфере вызывающего по D473.
+[D473](decisions/08-runtime.md#current-d473) → [D488](decisions/02-types.md#current-d488)
+
+Параметр, получатель и результат в режиме `ro` передаются копией
+до трёх машинных слов включительно. Для больших значений используется
+указатель на место у вызывающего. Параметр и получатель `mut`
+передаются указателем независимо от размера.
+[D32](decisions/02-types.md#current-d32) → [D488](decisions/02-types.md#current-d488)
+
+Функция с `#realtime nogc` подчиняется ограничениям D172 на
+приостановку и выделение памяти. [D172](decisions/06-concurrency.md#current-d172)
+
+D6 описывает явные области выделения памяти. Пример выше проверяет
+изменение через параметр. Проверка областей выделения в него не входит.
+[D6](decisions/05-memory.md#current-d6)

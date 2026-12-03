@@ -281,6 +281,7 @@ For an already typed value, declare `#coerce` on the target sum. An exact match 
 The literal exception in D55 allows scalar, collection, record and map literals in a position with a known expected type to wrap in a unique matching unary variant without the attribute. An already typed value inside a literal follows the normal wrapping rule. The same conditions apply in error channels (`throw`, `?`, `??`).
 
 Wrapping has the cost of the corresponding constructor. Representation and placement follow D477 and D488. D496 records the compiler implementation as pending.
+See [Runtime semantics](runtime.md) for placement and passing.
 [D477](decisions/02-types.md#current-d477) → [D488](decisions/02-types.md#current-d488)
 
 ---

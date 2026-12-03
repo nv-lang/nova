@@ -49,7 +49,7 @@ This index covers decisions tagged for the consolidated specification.
 | [D430](04-effects.md#current-d430) | — | — |
 | [D475](02-types.md#current-d475) | — | — |
 | [D477](02-types.md#current-d477) | [D488](02-types.md#current-d488) | — |
-| [D488](02-types.md#current-d488) | — | [D477](02-types.md#current-d477) |
+| [D488](02-types.md#current-d488) | — | [D32](02-types.md#current-d32), [D473](08-runtime.md#current-d473), [D477](02-types.md#current-d477) |
 | [D489](02-types.md#current-d489) | — | [D44](03-syntax.md#current-d44), [D55](02-types.md#current-d55) |
 | [D491](02-types.md#current-d491) | — | [D405](02-types.md#current-d405) |
 | [D496](02-types.md#current-d496) | — | [D55](02-types.md#current-d55) |
@@ -103,8 +103,12 @@ This index covers decisions tagged for the consolidated specification.
 | --- | --- | --- |
 | [D6](05-memory.md#current-d6) | — | — |
 | [D13](08-runtime.md#current-d13) | — | — |
+| [D32](02-types.md#current-d32) | [D488](02-types.md#current-d488) | — |
+| [D36](02-types.md#current-d36) | [D175](02-types.md#current-d175) | — |
 | [D131](05-memory.md#current-d131) | [D432](02-types.md#current-d432) | — |
 | [D133](02-types.md#current-d133) | [D432](02-types.md#current-d432) | — |
+| [D175](02-types.md#current-d175) | — | [D36](02-types.md#current-d36) |
 | [D180](05-memory.md#current-d180) | [D432](02-types.md#current-d432) | — |
 | [D314](03-syntax.md#current-d314) | [D432](02-types.md#current-d432) | [D188](03-syntax.md#current-d188) |
 | [D432](02-types.md#current-d432) | — | [D131](05-memory.md#current-d131), [D133](02-types.md#current-d133), [D180](05-memory.md#current-d180), [D314](03-syntax.md#current-d314) |
+| [D473](08-runtime.md#current-d473) | [D488](02-types.md#current-d488) | — |
