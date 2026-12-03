@@ -85,6 +85,14 @@ A separate rule.
         self.assertNotEqual(before, after)
         self.check()
 
+    def test_named_amendment_heading_affects_review_hash(self):
+        before = (self.root / guard.REVIEWS).read_text(encoding="utf-8")
+        self.write(self.source, self.rule + "\n## D2 V2 amend\nAn additional rule.\n")
+        self.check("--record-review", "concurrency")
+        after = (self.root / guard.REVIEWS).read_text(encoding="utf-8")
+        self.assertNotEqual(before, after)
+        self.check()
+
     def test_second_primary_heading_is_rejected(self):
         self.write(self.source, self.rule + "\n## D2. Another primary rule\n")
         self.check(error="a tagged decision must have a unique heading")
@@ -139,6 +147,20 @@ A separate rule.
         self.check(error="missing link to concurrency.ru.md")
         self.write(page, "[Concurrency](concurrency.ru.md)\n")
         self.check()
+
+    def test_tracked_example_requires_fixture(self):
+        for chapter in self.chapters:
+            self.write(chapter, self.citation + "\n\n```nova\nfn main() => println(42)\n```\n")
+        self.check(error="every Nova code block must reference a fixture")
+
+    def test_example_fixtures_match_between_languages(self):
+        code = "module standalone.example\nfn main() => println(42)\n"
+        for index, chapter in enumerate(self.chapters):
+            target = f"spec_tests/conformance/standalone/example_{index}.nv"
+            self.write(target, code)
+            markup = f"<!-- nova-example: ../{target} -->\n\n```nova\n{code}```\n"
+            self.write(chapter, self.citation + "\n\n" + markup)
+        self.check(error="example fixtures differ between languages")
 
     def test_example_must_match_fixture(self):
         target = "../spec_tests/conformance/standalone/example.nv"

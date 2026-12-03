@@ -11,6 +11,7 @@
 - [Runtime semantics](runtime.md)
 - [Effects](effects.md)
 - [Type conversions](conversions.md)
+- [Syntax](syntax.md)
 
 ## References
 

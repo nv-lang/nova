@@ -1,21 +1,6 @@
----
-source_rev: ad7336d39
-source_date: 2026-08-04
----
+# Syntax
 
-> **Informative translation; the Russian text is normative.**
->
-> Russian original (normative): [syntax.md](syntax.md)
-
-# Nova — syntax
-
-<!-- Editing rule: this document describes the language IN THE PRESENT
-     TENSE — "as is". The history of changes (what was retracted,
-     when and why) lives in spec/decisions/ (D-blocks with retraction
-     banners) — do not move it here. Allowed exceptions:
-     (a) honesty markers "not yet implemented" with a plan link;
-     (b) a short "Nova has no X — use Y" for constructs familiar from other
-     languages, without dates or retraction numbers. -->
+> The English and Russian editions carry equal authority.
 
 ## Minimal examples
 
@@ -40,13 +25,13 @@ A name before the opening backtick identifies the function to call.
 The first argument, `parts []str`, contains the text segments.
 The second, `args []T`, contains the evaluated `${expr}` values.
 There is one more segment than there are values. The function
-determines the result type. [D48](decisions/03-syntax.md#d48)
+determines the result type. [D48](decisions/03-syntax.md#current-d48)
 
 An untagged backtick literal interpolates its values into a string.
 A backtick literal can span multiple lines. The compiler normalizes
 indentation and line endings. A backslash escapes a backtick,
 another backslash or a dollar sign. Other backslash sequences
-are preserved as text. [D467](decisions/03-syntax.md#d467)
+are preserved as text. [D467](decisions/03-syntax.md#current-d467)
 
 Use `x"deadbeef"` for an array of bytes from hexadecimal digits
 (D412). The example below prints the byte count `4`.
@@ -75,8 +60,8 @@ fn main() Io -> () {
 In an ordinary string literal, `${expr}` inserts the value using
 `Display`. Primitive types implement this protocol. For a user-defined
 type, declare `#impl(Display)`. To customize formatting, define
-`@display(mut f Fmt)` under [D422](decisions/02-types.md#d422) and
-[D186](decisions/02-types.md#d186).
+`@display(mut f Fmt)` under [D422](decisions/02-types.md#current-d422) and
+[D186](decisions/02-types.md#current-d186).
 
 The default `Display` for a record prints its fields in order, as in
 `Point(1, 2)`. Use `${x:?}` with the `Debug` protocol to include
@@ -99,13 +84,13 @@ fn main() Io -> () {
 }
 ```
 
-[D467](decisions/03-syntax.md#d467) defines the escape sequences
+[D467](decisions/03-syntax.md#current-d467) defines the escape sequences
 `\n \t \r \\ \" \0 \$ \xNN \u{H…}`. A backslash before a newline continues the
 literal and skips leading spaces on the next line.
 Use `\${` for a literal `${`.
 The form `\xNN` denotes the code point U+00NN.
 Use `[]u8` for a sequence of bytes under D367.
-[D44](decisions/03-syntax.md#d44).
+[D44](decisions/03-syntax.md#current-d44).
 
 ## Separators
 
@@ -115,14 +100,14 @@ Use `[]u8` for a sequence of bytes under D367.
 | `match` arms | Newline | `,` |
 | Record literal fields, arguments, imports, and array elements | `,` | `,` |
 
-[D452](decisions/03-syntax.md#d452) defines the separator rules.
+[D452](decisions/03-syntax.md#current-d452) defines the separator rules.
 Argument lists, record literal fields and element lists allow a trailing
 comma. In a multiline `match`, newlines separate the arms.
 
 A newline continues an incomplete expression. Put a binary operator
 at the end of the line. A method chain can continue with
 `.method()` at the start of the next line.
-[D49](decisions/03-syntax.md#d49)
+[D49](decisions/03-syntax.md#current-d49)
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_separator_example.nv -->
 
@@ -145,9 +130,9 @@ fn main() Io -> () {
 ## Numeric literals
 
 Write integers in decimal or with a `0x`, `0b`, or `0o` prefix.
-Under [D44](decisions/03-syntax.md#d44), `_` separates adjacent digits.
+Under [D44](decisions/03-syntax.md#current-d44), `_` separates adjacent digits.
 
-Under [D489](decisions/02-types.md#d489), an integer literal takes its
+Under [D489](decisions/02-types.md#current-d489), an integer literal takes its
 expected integer type when it fits the range or an expected floating-point
 type when it is exactly representable. A literal with a decimal point or
 an exponent takes a floating-point type. It rounds to the nearest
@@ -189,7 +174,7 @@ existing mutable binding.
 If the previous binding still owns a `consume` resource, rebinding
 its name in the same scope raises `E_REBIND_LIVE_CONSUME`.
 The initializer can consume the previous value before introducing
-the new binding. [D347](decisions/03-syntax.md#d347)
+the new binding. [D347](decisions/03-syntax.md#current-d347)
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_rebinding_example.nv -->
 
@@ -211,18 +196,18 @@ For example, the first call `inc(41)` below determines that the parameter
 is an `int`. The full form `fn(x int) Io -> () => expr` declares its
 signature explicitly. Both forms accept a block body.
 
-Under [D22](decisions/03-syntax.md#d22-closure-light--и-full-fn),
+Under [D22](decisions/03-syntax.md#current-d22),
 the effects of a short closure are inferred from its body. They must fit
 the contextual signature and be available where the closure is created.
 Availability follows the enclosing function's effects and active
 `with` handlers.
 
 A full closure declares its own effect row under
-[D62](decisions/04-effects.md#d62). Omitting the effect position declares
+[D62](decisions/04-effects.md#current-d62). Omitting the effect position declares
 an empty row. An undeclared direct effect is an error. An undeclared
 transitive effect is an error with `--strict-effects`. In a function
 value's type, the row specifies a minimum under
-[D448](decisions/04-effects.md#d448-эффекты-в-сигнатуре--нижняя-граница-совместимость-типов-функций-по-включению).
+[D448](decisions/04-effects.md#current-d448).
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_closure_example.nv -->
 
@@ -238,11 +223,11 @@ fn main() Io -> () {
 
 ## Function bodies and results
 
-Under [D40](decisions/03-syntax.md#d40), write one expression after
+Under [D40](decisions/03-syntax.md#current-d40), write one expression after
 `=>` or enclose multiple steps in `{ … }`. The expression after
 `=>` or the final expression of the block supplies the result.
 
-Under [D45](decisions/03-syntax.md#d45), an expression body can
+Under [D45](decisions/03-syntax.md#current-d45), an expression body can
 infer its result type. For a block body, write `-> T` when the
 result type differs from `()`. State the result type of exported
 functions explicitly under the style conventions.
@@ -254,7 +239,7 @@ With an inferred result, write `=> Point { x, y }`.
 ## Function arguments after call parentheses
 
 If the last parameter has a function type, the argument can follow
-the call parentheses under [D43](decisions/03-syntax.md#d43-trailing-block--без-params-fnp-body-с-params).
+the call parentheses under [D43](decisions/03-syntax.md#current-d43).
 The form `run() { … }` passes a parameterless block.
 The form `apply(20) fn(x int) -> int { … }` passes a function
 with a parameter under D22. Keep the call parentheses. The block
@@ -334,13 +319,13 @@ fn main() Io -> () {
 `@compare(other) == 0`. Ordering comparisons read the sign of
 `@compare`. Equality on a heap record without `Equal` tests identity.
 A sum or `value` record requires an applicable equality method.
-[D183](decisions/02-types.md#d183-canonical-comparison-protocols--default-method-bodies-plan-918a) ·
-[D363](decisions/03-syntax.md#d363-operator-dispatch-via-protocols--замена-magic-methods-plan-918b)
+[D183](decisions/02-types.md#current-d183) ·
+[D363](decisions/03-syntax.md#current-d363)
 
 `a[i]` uses `Index`, and `a[i] = v` uses `MutIndex` (D240).
 Compound assignment uses the corresponding operator method.
 The logical operators `!`, `&&`, and `||` accept `bool` and
-have fixed behavior. [D46](decisions/03-syntax.md#d46)
+have fixed behavior. [D46](decisions/03-syntax.md#current-d46)
 
 ### Slice indexing
 
@@ -353,8 +338,8 @@ buffer for copying, use `Contiguous[T].len()`.
 If you pass an existing `Range` value as in `x[r]`, ordinary
 `Index[Range, V]` suffices. That operation uses `@index`. It has no
 open end to fill in.
-[D238](decisions/03-syntax.md#d238) · [D470](decisions/03-syntax.md#d470) ·
-[D299](decisions/02-types.md#d299).
+[D238](decisions/03-syntax.md#current-d238) · [D470](decisions/03-syntax.md#current-d470) ·
+[D299](decisions/02-types.md#current-d299).
 [Executable slice examples](../spec_tests/conformance/standalone/d470_slice_forms.nv).
 
 ## Numeric methods in the standard library
@@ -388,9 +373,9 @@ root are ONE module named after the root, and see each other without imports. Fo
 application without a library name the root is called after the folder that owns
 `src`: `examples/flagship/http_proxy_chain/src/*.nv` → `module http_proxy_chain`,
 `src/app/*.nv` → `module http_proxy_chain.app`. Details —
-[D78](decisions/07-modules.md) (rev-6).
+[D78](decisions/07-modules.md#current-d78) (rev-6).
 
-**Reserved method names** (operator overloading, [D46](decisions/03-syntax.md#d46)):
+**Reserved method names** (operator overloading, [D46](decisions/03-syntax.md#current-d46)):
 `@plus`, `@minus`, `@times`, `@div`, `@rem`, `@neg`, `@bitand`, `@bitor`,
 `@bitxor`, `@bitnot`, `@shl`, `@shr`, `@equal`, `@compare`, `@index`.
 (`@not` RETRACTED 2026-08-02 — `!` is no longer overloadable.)
@@ -398,7 +383,7 @@ Do not use them for other purposes.
 
 **Contract conventions:**
 - `T.new(...)` — the standard constructor; `T.from(v X)` — the name
-  convention of the constructor-conversion ([D73](decisions/08-runtime.md#d73); this is exactly a
+  convention of the constructor-conversion ([D73](decisions/08-runtime.md#current-d73); this is exactly a
   naming convention, no protocol mechanics behind it);
   `T.from_X(...)` — a domain constructor when `from(v)` does not convey
   the meaning (`from_secs`, `from_polar`, `from_imag`).
@@ -408,25 +393,22 @@ Do not use them for other purposes.
   (`into_str()`, `into_raw()`, D131). A universal `v.into()`
   (Rust-style, target type from context) does **not** exist in Nova — only
   concrete named methods.
-- **Linearity is inherited by the container** ([D156 amendment,
-  2026-08-04](decisions/02-types.md#d156)): if the element is a must-consume
+- **Linearity is inherited by the container** ([D156](decisions/02-types.md#current-d156)): if the element is a must-consume
   type, the collection is must-consume too. A `Vec[T consume]` must be
   consumed — by a taking traversal (`for consume`), by passing it on, or by
   returning it; there is no "is the container empty" check, because emptiness
   is only known at run time. The form `Vec[T consume Cleanup[E]]` declares its
   own cleanup that walks the elements and, per
-  [D432](decisions/02-types.md#d432), becomes affine — you may forget it, the
+  [D432](decisions/02-types.md#current-d432), becomes affine — you may forget it, the
   compiler inserts the call. A newtype over a must-consume type (`type Tx2 Tx`)
   is the same one-value wrapper and must-consume too (amendment 2026-10-03).
-- **An empty `Vec` and an empty slice allocate nothing** ([D232 amendment
-  2026-09-24](decisions/02-types.md#d232-vect--nova-native-generic-growable-array)): `Vec[T].new()`
+- **An empty `Vec` and an empty slice allocate nothing** ([D232](decisions/02-types.md#current-d232)): `Vec[T].new()`
   and a zero-length `[]T` have a null data pointer and `cap == len == 0`; memory is allocated only
   on the first `push` / `reserve` / `cap(n)`. At `len == 0` the pointer carries no data contract:
   it is never dereferenced or handed to `memcpy` as a source; across FFI emptiness is the pair
   `(NULL, 0)`. An empty `str`'s pointer is unspecified (the `""` literal is interned); judge it by
   `byte_len()`.
-- **A plain `[T]` admits only ordinary types** ([D156 amendment,
-  2026-09-24](decisions/02-types.md#d156)): a must-consume type is substituted only into a
+- **A plain `[T]` admits only ordinary types** ([D156](decisions/02-types.md#current-d156)): a must-consume type is substituted only into a
   `[T consume]` parameter, whose body the compiler checks strictly. A container is declared
   `type Vec[T consume]`; its methods that drop or duplicate elements are written with a plain
   `[T]` and are simply unavailable for a must-consume element. In such a type a plain-`[T]`
@@ -434,11 +416,11 @@ Do not use them for other purposes.
   (`E_CONSUME_PARAM_UNBOUNDED`, amendment point 6, 2026-09-25). A method may have a pair of
   forms that differ only by the marker -- a general `[T consume]` and a fast plain `[T]`: an
   ordinary `T` takes `[T]`, a must-consume one `[T consume]`, and the results must agree (point 7,
-  [D464 amendment 2026-09-25](decisions/10-overloading.md#d464--бáунд-как-фильтр-отбора-отсев-без-ранжирования-2026-08-16)).
+  [D464](decisions/10-overloading.md#current-d464)).
   Order (point 8): `for consume x in v` goes from the first element to the last, while a
   `Cleanup` container's cleanup goes from the last to the first, LIFO like `defer` (D161).
 - **Auto-`@cleanup` frees ONE binding form, not everything except a list**
-  ([D432 amendment 2026-08-21](decisions/02-types.md#d432), registry 221.1
+  ([D432](decisions/02-types.md#current-d432), registry 221.1
   #672). The s.2 exemption lifts the obligation only from `consume X = e;`
   with a single `Ident` pattern -- the one form the codegen actually arms a
   cleanup for. The rule is stated through the binding's PROVENANCE rather than
@@ -448,7 +430,7 @@ Do not use them for other purposes.
   `while Pat = expr`, for a consume scope's result binding, and for a typed
   closure or handler-op parameter alike.
 - **The alias rule follows a ro place into a TUPLE ELEMENT**
-  ([D246 amendment 2026-08-23](decisions/02-types.md#d246), registry 221.1
+  ([D246](decisions/02-types.md#current-d246), registry 221.1
   #717 hole 1). A place rooted in a ro name carried in a tuple element is
   judged against THAT ELEMENT's declared type, not against the tuple as a
   whole: `fn wrap(v []int) -> ([]int, int) => (v, v.len())` is
@@ -458,21 +440,21 @@ Do not use them for other purposes.
   (a call, a literal, a constructor), and a fully-stack element are exempt
   exactly as they are in the bare return position -- the same check judges both.
 - **`ro` infects by alias only**
-  ([D246 amendment 2026-08-21](decisions/02-types.md#d246), registry 221.1
+  ([D246](decisions/02-types.md#current-d246), registry 221.1
   #717). A local whose value is a place rooted in a ro name (`ro al = v`,
   `ro f = v.field`, `ro e = v[i]`) is itself ro and cannot be returned under a
   non-`ro` return type -- branch tails of `if`/`match` included. A local bound
   to a FRESH value (a call result, a literal, a constructor, `.clone()`) is an
   ordinary local, however non-mutable its binding is.
 - **Named tuple: built by position, destructured by name**
-  ([D215/D222 amendment](decisions/02-types.md), 2026-08-05).
+  ([D215](decisions/02-types.md#current-d215), 2026-08-05).
   `Vec3(1.0, 2.0, 3.0)` — construction is positional; the named form exists
   only for fields with a default (the general D102 rule). Destructuring — the
   curly form `{ x, y }`; the round `(a, b)` on a named tuple is forbidden: its
   field names are part of the contract, and a by-order unpack would silently
   break under a legitimate reordering of the fields.
   **Field defaults come LAST ONLY**
-  ([D482](decisions/02-types.md#d482-ex-d478-renumber-2026-09-20-умолчания-только-в-хвосте-решение-владельца-2026-09-14),
+  ([D482](decisions/02-types.md#current-d482),
   owner's decision 2026-09-14): `type BadOrder(a int = 7, b int)` is a compile
   error, exactly as `fn g(x int = 0, y int)` is under D102. Until then the D215
   amendment EXPLICITLY PERMITTED alternation, so D482 retracts a grant rather
@@ -480,7 +462,7 @@ Do not use them for other purposes.
   COUNT of arguments, and counting tells a bound field from an unbound one only
   while defaults form a suffix.
 - **Anonymous type with NAMED components**
-  ([D469](decisions/02-types.md#d469), owner decision 2026-09-04):
+  ([D469](decisions/02-types.md#current-d469), owner decision 2026-09-04):
   `fn loc() -> (file str, line int)`. Fills the last empty cell of the grid of
   forms — a name on the TYPE and names on the FIELDS are two independent axes,
   and the combination "no type, fields named" was missing until now. The point
@@ -501,9 +483,9 @@ Do not use them for other purposes.
   (`03-syntax.md`): destructuring does not name the type — `(x, y)` for the
   positional form, `{ x, y }` for the named one, exactly as the line above says.
 - **Three levels of ownership strictness, two of them available on a type**
-  ([D447](decisions/02-types.md#d447), 2026-08-05): an ordinary type copies
+  ([D447](decisions/02-types.md#current-d447), 2026-08-05): an ordinary type copies
   freely; `type X consume` — must-consume, has to be used up on every exit path
-  ([D133](decisions/02-types.md#d133)); `#no_copy type X` — **affine: cannot be
+  ([D133](decisions/02-types.md#current-d133)); `#no_copy type X` — **affine: cannot be
   bound to a second name, but may be forgotten**. The third form covers the case
   where an obligation to consume is meaningless — a value holding a counter
   allocates nothing and has nothing to close, yet must not be copied, because
@@ -512,9 +494,9 @@ Do not use them for other purposes.
   "safe to copy" — the semantics contradict the field layout.
 - `Display`/`@display(mut f Fmt)` — string representation for
   `${expr}` interpolation; a bare `${x}` needs `#impl(Display)`
-  ([D422](decisions/02-types.md#d422), [D186](decisions/02-types.md#d186)).
+  ([D422](decisions/02-types.md#current-d422), [D186](decisions/02-types.md#current-d186)).
 - `@hash()` — hash, `@clone()` — copy, `@iter()`/`@next()` — iterator.
-- **Error names** ([D30](decisions/03-syntax.md#d30)) — with a type / domain:
+- **Error names** ([D30](decisions/03-syntax.md#current-d30)) — with a type / domain:
   `ParseComplexError`, `ParseIntError`, `DbError`, `OverflowError`.
   Do not use generic `ParseError`, `ValueError`, `Exception` —
   import collisions, ambiguity for AI.
@@ -540,20 +522,20 @@ existing mechanisms:
 `Self` denotes the receiver type in a method or the type satisfying
 a protocol. `any` accepts any value. `never` is the result type of
 an expression that does not return control.
-[D66](decisions/02-types.md#d66) · [D54](decisions/03-syntax.md#d54)
+[D66](decisions/02-types.md#current-d66) · [D54](decisions/03-syntax.md#current-d54)
 
 The prelude supplies `Option[T]`, `Result[T, E]`, `RuntimeError`
 and other common types. `Effect[E]` is the type of a handler
 value. See [Effects](effects.md) for standard effects and their use,
 and [Runtime semantics](runtime.md) for `CallerLoc`.
-[D26](decisions/08-runtime.md#d26) · [D50](decisions/06-concurrency.md#current-d50) ·
+[D26](decisions/08-runtime.md#current-d26) · [D50](decisions/06-concurrency.md#current-d50) ·
 [D172](decisions/06-concurrency.md#current-d172) · [D468](decisions/08-runtime.md#current-d468).
 
 Use lowercase for `int`, `uint`, `i8`, `i16`, `i32`, `i64`,
 `u8`, `u16`, `u32`, `u64`, `f32`, `f64`, `str`, `bool`,
 and `char`. Write a character literal in single quotes. Use
 a supported escape sequence for a control character under
-[D481](decisions/03-syntax.md#d481).
+[D481](decisions/03-syntax.md#current-d481).
 [Character escape test](../spec_tests/conformance/standalone/d481_char_escapes.nv).
 
 ## Visibility and module declarations
@@ -584,9 +566,9 @@ Argument validity follows the rules for the parameter mode, including D326.
 | `type Choice enum First(int) \| Second(str)` | Named sum type |
 | `type Numeric set int \| f64` | Type set for bounds |
 
-[D17](decisions/02-types.md#d17) · [D52](decisions/02-types.md#d52) ·
-[D215](decisions/02-types.md#d215-named-tuple-fields--valuereference-allocation-contract) ·
-[D310](decisions/02-types.md#d310-type-set-bounds-plan-1723) · [D406](decisions/02-types.md#current-d406).
+[D17](decisions/02-types.md#current-d17) · [D52](decisions/02-types.md#current-d52) ·
+[D215](decisions/02-types.md#current-d215) ·
+[D310](decisions/02-types.md#current-d310) · [D406](decisions/02-types.md#current-d406).
 
 An `enum` variant can have no fields, positional fields in
 parentheses, or named fields in braces. Separate variants on one
@@ -595,9 +577,9 @@ with `|`. See [Type conversions](conversions.md) for discriminants.
 
 ### Temporary `consume` values in borrowing positions
 
-Under [D476](decisions/03-syntax.md#d476), a temporary value of a
+Under [D476](decisions/03-syntax.md#current-d476), a temporary value of a
 `consume` type in a borrowing argument or method receiver creates
-a cleanup scope under [D188](decisions/03-syntax.md#d188). The scope
+a cleanup scope under [D188](decisions/03-syntax.md#current-d188). The scope
 ends after the expression that needs the resource. In
 `f(make_ticket().number(), g())`, cleanup finishes before `g()`
 runs. If a call borrows several temporaries, they are cleaned up
@@ -618,10 +600,10 @@ existing binding yields a value. Oracle rejects
 
 ### Recursive types and `indirect`
 
-[D477](decisions/02-types.md#d477) defines sum representation and
+[D477](decisions/02-types.md#current-d477) defines sum representation and
 explicit indirection. If a recursive payload would make the type
 infinitely large, break the cycle with `indirect`. Escape analysis
-determines placement under [D488](decisions/02-types.md#d488).
+determines placement under [D488](decisions/02-types.md#current-d488).
 
 - In a sum type, write the marker before the variant name, as in
   `indirect Node(Tree, Tree)`. Indirection applies to the entire
@@ -650,21 +632,21 @@ or a tuple with named fields. Access a positional tuple element
 by zero-based index, as in `pair.0`. Oracle 0.1.11 rejects the
 checked positional-field tuple constructor during the build.
 The example below uses named fields.
-[D37](decisions/03-syntax.md#d37-доступ-к-полям-name-для-record-n-для-позиционных-и-кортежей) ·
+[D37](decisions/03-syntax.md#current-d37) ·
 [Finding 23](../docs/plans/296-spec-findings.md#23-конструктор-кортежа-с-позиционными-полями).
 
 A variant constructor can include the sum name, as in
 `Shape.Circle`. If a variant name is ambiguous, resolution uses
 the declared expected type. If there is no such type, qualify
 the name with its sum. Write a fieldless variant without parentheses.
-[D54](decisions/03-syntax.md#d54) · [D478](decisions/02-types.md#d478)
+[D54](decisions/03-syntax.md#current-d54) · [D478](decisions/02-types.md#current-d478)
 
 An annotation `[]T` can supply the type of an empty array.
 Use `[]T.new(cap: …)` to reserve capacity. In
 `HashMap[str, int].new()`, brackets supply type arguments.
 In `rows[i].len()`, they index a value.
-[D38](decisions/03-syntax.md#d38-создание-массивов-и-turbofish-для-дженериков) ·
-[D372](decisions/02-types.md#d372-canonical-new-constructors-convention).
+[D38](decisions/03-syntax.md#current-d38) ·
+[D372](decisions/02-types.md#current-d372).
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_value_construction_example.nv -->
 
@@ -707,7 +689,7 @@ fn main() Io -> () {
 `pattern => result`. An optional `if condition` runs after the
 pattern matches. The first matching arm whose condition holds
 provides the result. Arm result types must be compatible.
-[D19](decisions/03-syntax.md#d19)
+[D19](decisions/03-syntax.md#current-d19)
 
 | Form | Example |
 |---|---|
@@ -718,7 +700,7 @@ provides the result. Arm result types must be compatible.
 | Array | `[head, .., last]` |
 | Alternatives | `Red \| Yellow` |
 
-Under [D486](decisions/03-syntax.md#d486), a variant pattern refers
+Under [D486](decisions/03-syntax.md#current-d486), a variant pattern refers
 to the type being matched. A qualified pattern head `Type.Variant`
 names the sum explicitly.
 A literal is checked against the expected type of the matched
@@ -743,7 +725,7 @@ declare a single binder with `if ro name = expr`. For a binding
 inside a pattern, put the mode on the name, as in
 `Some(mut value)` or `Some(consume value)`. An annotation on a
 name checks its type. Use `..` to skip fields or elements.
-[D34](decisions/03-syntax.md#d34) · [D486](decisions/03-syntax.md#d486)
+[D34](decisions/03-syntax.md#current-d34) · [D486](decisions/03-syntax.md#current-d486)
 
 A `_` arm covers the remaining values. For exhaustiveness, cover
 all sum variants or both `bool` values. Open types usually need
@@ -751,7 +733,7 @@ a catch-all. Incomplete coverage raises `E_MATCH_NON_EXHAUSTIVE`.
 A wildcard cannot discard a linear value. Bind an owned payload
 using `consume`, with implicit transfer in the tail or constructor
 positions covered by D157.
-[D461](decisions/03-syntax.md#d461). Name restrictions follow D487.
+[D461](decisions/03-syntax.md#current-d461). Name restrictions follow D487.
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_matching_example.nv -->
 
@@ -782,7 +764,7 @@ once. Shorthand can appear alongside explicit fields, as in
 In a pattern, `key: name` binds the field `key` to the name `name`.
 Use `..` when omitting fields, as required by D486 §3. The condition
 after `if` is checked after the pattern matches.
-[D17](decisions/02-types.md#d17) · [D486](decisions/03-syntax.md#d486).
+[D17](decisions/02-types.md#current-d17) · [D486](decisions/03-syntax.md#current-d486).
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_record_pattern_example.nv -->
 
@@ -816,7 +798,7 @@ The checked Oracle accepts `for n int in …` and rejects
 `for (a int, b) in …`. [Verification status](../docs/plans/296-spec-findings.md#15-аннотация-внутри-кортежного-шаблона-for).
 
 `break` exits the loop and `continue` starts the next iteration.
-Both have type `never` (D25). Under [D485](decisions/03-syntax.md#d485),
+Both have type `never` (D25). Under [D485](decisions/03-syntax.md#current-d485),
 `break` inside `loop` may supply the loop's result. The checked Oracle
 and Carina binaries reject that form.
 [Verification status](../docs/plans/296-spec-findings.md#16-значение-цикла-loop).
@@ -827,7 +809,7 @@ and Carina binaries reject that form.
 pattern matches. Names from the pattern are in scope in the body and in
 an additional Boolean condition after `&&`. Use `ro` or `mut` for
 a single-name pattern.
-[D34](decisions/03-syntax.md#d34) · [D486](decisions/03-syntax.md#d486).
+[D34](decisions/03-syntax.md#current-d34) · [D486](decisions/03-syntax.md#current-d486).
 
 `while` evaluates its condition before each iteration. A mismatch or
 a false guard ends the loop. Each iteration binds fresh values.
@@ -872,13 +854,13 @@ on a mutable value.
 static function. Use the closure `|| account.balance()` to pass a call
 with a chosen receiver as a value. Write `Account.new` for the
 static function value.
-[D35](decisions/03-syntax.md#d35).
+[D35](decisions/03-syntax.md#current-d35).
 
 ### Argument evaluation order
 
 The compiler evaluates the method receiver before the arguments, then
 evaluates the arguments left to right in source order. The order is
-observable when expressions produce effects. [D484](decisions/03-syntax.md#d484)
+observable when expressions produce effects. [D484](decisions/03-syntax.md#current-d484)
 clarifies the rule in D188.
 
 Operator operands follow the same left-to-right order (D46, D484 §6).
@@ -897,19 +879,19 @@ and specifies a call such as `x.(f)(5)`. A return type written as
 is deferred to v0.2 under
 [plan 273](../docs/plans/273-one-form-for-methods-and-functions.md).
 Oracle 0.1.11 rejects the call with a parenthesized method value.
-[D458](decisions/02-types.md#d458-одна-форма-для-методов-и-функций---как-переменная-типа-получателя-план-273-владелец-2026-08-12).
+[D458](decisions/02-types.md#current-d458).
 
 ### Type parameters on methods
 
 Receiver type parameters follow the receiver type name. A method’s
 own type parameters follow the method name, as in
-`fn[T] []T @map[U](f fn(T) -> U) -> []U`. [D35](decisions/03-syntax.md#d35)
+`fn[T] []T @map[U](f fn(T) -> U) -> []U`. [D35](decisions/03-syntax.md#current-d35)
 
 ## Delegation with `use name Type`
 
 In a record declaration, `use account Account` creates an embedded
 field with the explicit name `account`.
-[D39](decisions/02-types.md#d39-embed-и-delegation-use-name-type-alias-обязателен)
+[D39](decisions/02-types.md#current-d39)
 makes the embedded fields and methods accessible through the outer
 record. If the outer record declares a method with the same name,
 that method takes precedence. Include the field `account` in the
@@ -963,7 +945,7 @@ before the dot. Use `p.read()` for an operation on the pointer itself.
 Writing through the pointer or calling a mutating method of the
 pointed-to value requires a writable pointer. Oracle 0.1.11 and the
 checked Carina build reject the explicit postfix notation.
-[D483](decisions/02-types.md) · [D216](decisions/02-types.md#d216-typed-pointer-family--unsafe-model--null-safety-через-npo).
+[D483](decisions/02-types.md#current-d483) · [D216](decisions/02-types.md#current-d216).
 
 D216 defines typed pointers as non-null. Represent a nullable C pointer
 as `Option[*T]`. Use `unsafe` for pointer arithmetic and operations on
@@ -978,8 +960,8 @@ reference to a location that outlives the call. A generic function
 can return such a reference. If you bind the returned expression to an
 ordinary local name, the binding reads the value. The language
 disallows reference types on named locals, fields, and type arguments.
-[D480](decisions/02-types.md#d480-тип-ссылка-запись-ref-t--ref-mut-t-возврат-ссылки-из-обобщённой-функции-решение-владельца-2026-09-20) ·
-[D326](decisions/02-types.md#ревизия-d326-plan-184-ref-t--ограниченный-тип).
+[D480](decisions/02-types.md#current-d480) ·
+[D326](decisions/02-types.md#current-d326).
 
 Oracle 0.1.11 runs this example and prints `7`. The checked Carina
 build rejects the return type.
@@ -1000,7 +982,7 @@ fn main() Io -> () {
 
 [Executable example](../spec_tests/conformance/standalone/spec_reference_return_example.nv).
 
-**Linearity through a pointer** ([D216 amendment 2026-09-25](decisions/02-types.md#d216-typed-pointer-family--unsafe-model--null-safety-через-npo)):
+**Linearity through a pointer** ([D216](decisions/02-types.md#current-d216)):
 `p.write(v)` / `p.write_at(i, v)` and `p.read()` / `p.read_at(i)` copy, for an ordinary `T` only;
 `p.write_consume(v)` / `p.write_consume_at(i, v)` moves ownership into memory, for any `T`;
 `p.read_consume()` / `p.read_consume_at(i)` is a move out with an owned result; to look without
@@ -1022,7 +1004,7 @@ argument by position. To override a default, pass the optional argument
 by name. Put named arguments after positional arguments. A default is
 evaluated for each call that omits its argument. It can refer to an earlier
 parameter or a module constant. For permitted trailing arguments, see
-[D102](decisions/03-syntax.md#d102-именованные-аргументы-и-значения-параметров-по-умолчанию).
+[D102](decisions/03-syntax.md#current-d102).
 
 The example prints `12` and then `18`.
 
@@ -1055,8 +1037,8 @@ a postcondition. In a postcondition, `result` is the returned value.
 An ordinary contract applies in development and release builds.
 Optimization may remove a provably redundant check. Use the
 `#debug` prefix for development-only checks.
-[D24](decisions/09-tooling.md#d24-стратегия-smt-проверки-контрактов) ·
-[D421](decisions/09-tooling.md#d421-contract-execution-model--debug-dev-only-префикс--contracts-уровни-ретракция-uncheckeddebug_assert-plan-194-2026-07-14).
+[D24](decisions/09-tooling.md#current-d24) ·
+[D421](decisions/09-tooling.md#current-d421).
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_contract_example.nv -->
 
@@ -1080,7 +1062,7 @@ explicitly. A normal operation return supplies the value of the operation call.
 Use `interrupt v` to leave the surrounding `with` block with a value.
 In a `with` block, several bindings can share the same body: separate the
 `effect = handler` bindings with commas.
-[D61](decisions/04-effects.md#d61) · [D434](decisions/04-effects.md#d434) ·
+[D61](decisions/04-effects.md#current-d61) · [D434](decisions/04-effects.md#current-d434) ·
 [Executable example](effects.md#declaring-and-handling-effects).
 
 ## Concurrency
@@ -1106,9 +1088,9 @@ A protocol defines a method contract. Declare it with
 structurally. A parameter such as `x Measured` accepts different
 concrete types and dispatches the method at runtime. In protocol
 method declarations, `Self` denotes the receiver type (D66).
-[D53](decisions/02-types.md#d53-унификация-protocol-под-type-protocol-как-kind-токен) ·
-[D42](decisions/02-types.md#d42) · [D9](decisions/01-philosophy.md#d9) ·
-[D15](decisions/02-types.md#d15).
+[D53](decisions/02-types.md#current-d53) ·
+[D42](decisions/02-types.md#current-d42) · [D9](decisions/01-philosophy.md#current-d9) ·
+[D15](decisions/02-types.md#current-d15).
 
 An ordinary function parameter refers to a named protocol.
 An anonymous contract can appear in a type parameter bound under D72.
@@ -1121,7 +1103,7 @@ qualifier, as in `-> ro T` (D176).
 D497 refines the separate case of assigning a function with a
 protocol parameter to a function-typed slot. The slot's protocol
 must supply all methods required by the assigned function.
-Method signatures are compared under [D497](decisions/02-types.md#d497).
+Method signatures are compared under [D497](decisions/02-types.md#current-d497).
 
 ## Type parameters and bounds
 
@@ -1131,14 +1113,14 @@ satisfy the protocol. The compiler substitutes the concrete
 type at each use of the generic function (D72). Declare any
 names used by a bound before the bound. D27 defines the array
 forms `[]T` and `[N]T`.
-[D16](decisions/03-syntax.md#d16) · [D72](decisions/02-types.md#d72) ·
-[D27](decisions/03-syntax.md#d27).
+[D16](decisions/03-syntax.md#current-d16) · [D72](decisions/02-types.md#current-d72) ·
+[D27](decisions/03-syntax.md#current-d27).
 
 Bounds filter overload candidates. A candidate is rejected when
 its substitution fails the bound. If several candidates remain,
 D84 and D464 govern selection. The special choice between otherwise
 identical `[T]` and `[T consume]` forms is defined by
-[D464](decisions/10-overloading.md#d464--бáунд-как-фильтр-отбора-отсев-без-ранжирования-2026-08-16).
+[D464](decisions/10-overloading.md#current-d464).
 
 ### Type sets
 
@@ -1150,7 +1132,7 @@ Signed and unsigned types can appear in the same set.
 
 To combine a set with a protocol, write `[T Numeric + Measured]`.
 A bound can combine one set with several protocols.
-[D310](decisions/02-types.md#d310-type-set-bounds-plan-1723).
+[D310](decisions/02-types.md#current-d310).
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_protocol_bound_example.nv -->
 
@@ -1180,12 +1162,12 @@ fn main() Io -> () {
 
 ## Type conversions
 
-The `as` operator requests an explicit cast under [D54](decisions/03-syntax.md#d54).
+The `as` operator requests an explicit cast under [D54](decisions/03-syntax.md#current-d54).
 Use a method on the source type, such as `x.to_str()`, to convert a value.
 Names such as `T.from_…()` describe constructors under
-[D73](decisions/08-runtime.md#d73). Implicit conversions depend on the
-expected type under [D55](decisions/02-types.md#d55) and the wrapping
-rules in [D496](decisions/02-types.md#d496).
+[D73](decisions/08-runtime.md#current-d73). Implicit conversions depend on the
+expected type under [D55](decisions/02-types.md#current-d55) and the wrapping
+rules in [D496](decisions/02-types.md#current-d496).
 
 [Conversion rules and executable examples](conversions.md).
 
@@ -1193,7 +1175,7 @@ rules in [D496](decisions/02-types.md#d496).
 
 Declare a test at module level as `test "name" { … }`.
 `nova test` runs the body. Use `with` to install an effect handler,
-as in an ordinary function. [D26](decisions/08-runtime.md#d26)
+as in an ordinary function. [D26](decisions/08-runtime.md#current-d26)
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_test_block_example.nv -->
 
@@ -1232,8 +1214,8 @@ The compiler passes the element count to `Type.new(cap: …)` and
 fills the collection with `insert`. If the type defines
 `insert_new`, the compiler can use it in place of `insert`.
 A marked type without the constructor is rejected.
-[D108](decisions/03-syntax.md#d108) ·
-[D450](decisions/02-types.md#d450-контракт-from_fieldsfrom_pairs--один-конструктор-newcap).
+[D108](decisions/03-syntax.md#current-d108) ·
+[D450](decisions/02-types.md#current-d450).
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_collection_literal_example.nv -->
 

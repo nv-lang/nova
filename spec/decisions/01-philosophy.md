@@ -103,6 +103,8 @@ type AuditedAccount {
 ---
 
 ## D9. Честная оценка новизны
+<a name="current-d9"></a>
+<!-- feature: syntax; revised-by: -; revises: - -->
 
 ### Что
 Nova не изобретает ни одной фичи в одиночку — каждая идея уже где-то

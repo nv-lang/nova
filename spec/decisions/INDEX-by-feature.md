@@ -119,3 +119,70 @@ This index covers decisions tagged for the consolidated specification.
 | [D432](02-types.md#current-d432) | — | [D131](05-memory.md#current-d131), [D133](02-types.md#current-d133), [D180](05-memory.md#current-d180), [D314](03-syntax.md#current-d314) |
 | [D468](08-runtime.md#current-d468) | — | — |
 | [D473](08-runtime.md#current-d473) | [D488](02-types.md#current-d488) | — |
+
+## syntax
+
+| Decision | Revised by | Revises |
+| --- | --- | --- |
+| [D9](01-philosophy.md#current-d9) | — | — |
+| [D15](02-types.md#current-d15) | — | — |
+| [D16](03-syntax.md#current-d16) | — | — |
+| [D17](02-types.md#current-d17) | — | — |
+| [D19](03-syntax.md#current-d19) | — | — |
+| [D22](03-syntax.md#current-d22) | — | — |
+| [D24](09-tooling.md#current-d24) | [D421](09-tooling.md#current-d421) | — |
+| [D26](08-runtime.md#current-d26) | — | — |
+| [D27](03-syntax.md#current-d27) | — | — |
+| [D30](03-syntax.md#current-d30) | — | — |
+| [D34](03-syntax.md#current-d34) | [D486](03-syntax.md#current-d486) | — |
+| [D35](03-syntax.md#current-d35) | [D458](02-types.md#current-d458) | — |
+| [D37](03-syntax.md#current-d37) | — | — |
+| [D38](03-syntax.md#current-d38) | — | — |
+| [D39](02-types.md#current-d39) | — | — |
+| [D40](03-syntax.md#current-d40) | — | — |
+| [D42](02-types.md#current-d42) | — | — |
+| [D43](03-syntax.md#current-d43) | — | — |
+| [D45](03-syntax.md#current-d45) | — | — |
+| [D46](03-syntax.md#current-d46) | [D363](03-syntax.md#current-d363) | — |
+| [D48](03-syntax.md#current-d48) | [D467](03-syntax.md#current-d467) | — |
+| [D49](03-syntax.md#current-d49) | [D452](03-syntax.md#current-d452) | — |
+| [D53](02-types.md#current-d53) | [D497](02-types.md#current-d497) | — |
+| [D66](02-types.md#current-d66) | — | — |
+| [D72](02-types.md#current-d72) | [D497](02-types.md#current-d497) | — |
+| [D102](03-syntax.md#current-d102) | [D482](02-types.md#current-d482) | — |
+| [D108](03-syntax.md#current-d108) | [D450](02-types.md#current-d450) | — |
+| [D156](02-types.md#current-d156) | — | — |
+| [D183](02-types.md#current-d183) | — | — |
+| [D186](02-types.md#current-d186) | — | — |
+| [D215](02-types.md#current-d215) | — | — |
+| [D216](02-types.md#current-d216) | [D483](02-types.md#current-d483) | — |
+| [D232](02-types.md#current-d232) | — | — |
+| [D238](03-syntax.md#current-d238) | [D470](03-syntax.md#current-d470) | — |
+| [D246](02-types.md#current-d246) | — | — |
+| [D299](02-types.md#current-d299) | — | — |
+| [D310](02-types.md#current-d310) | — | — |
+| [D326](02-types.md#current-d326) | — | — |
+| [D347](03-syntax.md#current-d347) | — | — |
+| [D363](03-syntax.md#current-d363) | — | [D46](03-syntax.md#current-d46) |
+| [D372](02-types.md#current-d372) | — | — |
+| [D421](09-tooling.md#current-d421) | — | [D24](09-tooling.md#current-d24) |
+| [D422](02-types.md#current-d422) | — | — |
+| [D447](02-types.md#current-d447) | — | — |
+| [D450](02-types.md#current-d450) | — | [D108](03-syntax.md#current-d108) |
+| [D452](03-syntax.md#current-d452) | — | [D49](03-syntax.md#current-d49) |
+| [D458](02-types.md#current-d458) | — | [D35](03-syntax.md#current-d35) |
+| [D461](03-syntax.md#current-d461) | — | — |
+| [D464](10-overloading.md#current-d464) | — | — |
+| [D467](03-syntax.md#current-d467) | — | [D48](03-syntax.md#current-d48) |
+| [D469](02-types.md#current-d469) | — | — |
+| [D470](03-syntax.md#current-d470) | — | [D238](03-syntax.md#current-d238) |
+| [D476](03-syntax.md#current-d476) | — | — |
+| [D478](02-types.md#current-d478) | — | — |
+| [D480](02-types.md#current-d480) | — | — |
+| [D481](03-syntax.md#current-d481) | — | — |
+| [D482](02-types.md#current-d482) | — | [D102](03-syntax.md#current-d102) |
+| [D483](02-types.md#current-d483) | — | [D216](02-types.md#current-d216) |
+| [D484](03-syntax.md#current-d484) | — | — |
+| [D485](03-syntax.md#current-d485) | — | — |
+| [D486](03-syntax.md#current-d486) | — | [D34](03-syntax.md#current-d34) |
+| [D497](02-types.md#current-d497) | — | [D53](02-types.md#current-d53), [D72](02-types.md#current-d72) |

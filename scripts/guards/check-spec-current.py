@@ -67,9 +67,14 @@ def sources(root):
             fields = METADATA.fullmatch(metadata)
             if not fields or anchor != f'<a name="current-d{number}"></a>':
                 raise ValueError(f"{path}:{line}: invalid metadata or missing current-d{number} anchor")
-            if any(other_path != path or other_lines[other_line - 1].startswith("## ")
-                   for other_path, other_line, other_lines in locations
-                   if (other_path, other_line) != (path, line)) or key in decisions:
+            amendment = re.compile(rf"^## {key}(?: V[0-9]+)? amend(?:ment)?\b")
+            if any(
+                other_path != path
+                or (other_lines[other_line - 1].startswith("## ")
+                    and not amendment.match(other_lines[other_line - 1]))
+                for other_path, other_line, other_lines in locations
+                if (other_path, other_line) != (path, line)
+            ) or key in decisions:
                 raise ValueError(f"{key}: a tagged decision must have a unique heading")
             feature, successors, predecessors, superseded = fields.groups()
             banner = "\n".join(lines[line + 2:line + 10])
@@ -160,13 +165,26 @@ def check_contents(root, features):
                 raise ValueError(f"{index}: missing link to {page.name}")
 
 
-def check_examples(root):
+def check_examples(root, features):
+    tracked = {chapter_path(feature, language): feature
+               for feature in features for language in CONTENTS}
+    reviewed_fixtures = {}
     fixture_root = (root / FIXTURE_ROOT).resolve()
     for path in sorted((root / SPEC).glob("*.md")):
         body = path.read_text(encoding="utf-8")
         markers = list(EXAMPLE_MARKER.finditer(body))
         if body.count("<!-- nova-example:") != len(markers):
             raise ValueError(f"{path.name}: malformed nova-example marker")
+        feature = tracked.get(path.relative_to(root))
+        if feature:
+            nova_blocks = re.findall(r"^ {0,3}(?:`{3,}|~{3,})[ \t]*nova(?:[ \t].*)?$",
+                                    body, re.MULTILINE)
+            if len(nova_blocks) != len(markers):
+                raise ValueError(f"{path.name}: every Nova code block must reference a fixture")
+            referenced = sorted(marker[1] for marker in markers)
+            if feature in reviewed_fixtures and reviewed_fixtures[feature] != referenced:
+                raise ValueError(f"{path.name}: example fixtures differ between languages")
+            reviewed_fixtures[feature] = referenced
         for marker in markers:
             fixture = (path.parent / marker[1]).resolve()
             block = EXAMPLE_CODE.match(body, marker.end())
@@ -447,7 +465,7 @@ def main():
         if (root / INDEX).read_text(encoding="utf-8") != index:
             raise ValueError("feature index is stale; run with --write-index")
         check_contents(root, chapter_sources)
-        check_examples(root)
+        check_examples(root, chapter_sources)
         check_sync(root, args.base, chapter_sources)
         check_commit_discipline(root, args.base)
         check_freshness(root, decisions, chapter_sources, datetime.now(timezone.utc))

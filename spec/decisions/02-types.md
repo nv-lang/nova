@@ -45,6 +45,8 @@
 ---
 
 ## D17. Объявление типов: единый синтаксис без `|`
+<a name="current-d17"></a>
+<!-- feature: syntax; revised-by: -; revises: - -->
 
 > ⚠️ **REVISED.** Заменено [D52](#d52-объявление-типов-revised-newtype-alias-sum-через-leading-).
 > Старый синтаксис (`type X = Y` для alias, `type X = A, B` для sum) —
@@ -882,6 +884,8 @@ type Result[T, E] enum                   // многострочный — | о�
 ---
 
 ## D478. Разрешение ГОЛОГО имени варианта: по ожидаемому типу, иначе квалификация (2026-09-16) {#d478}
+<a name="current-d478"></a>
+<!-- feature: syntax; revised-by: -; revises: - -->
 
 **Статус:** ПРИНЯТО (решение владельца 2026-09-16; поднято окном Карины, план 274.7 волна
 В14). Дополняет [D406](#d406-sum-type-синтаксис-enum-маркер-2026-07-01) — тот задаёт
@@ -980,6 +984,8 @@ fn main() {
 ---
 
 ## D53. Унификация: `protocol` под `type`, `protocol` как kind-токен
+<a name="current-d53"></a>
+<!-- feature: syntax; revised-by: D497; revises: - -->
 > **Уточнено [D497](#d497) (2026-11-30, реестр 221.1 №2109):** D497 — амендмент этого блока и D72: совместимость
 > fn-типов на протокол-границе судится по полной сигнатуре метода; где D53 расходится с D497, действует D497.
 
@@ -2404,6 +2410,8 @@ ro x Mixed = 42                  ❌ ambiguous — обязателен A(42) / 
 ---
 
 ## D42. `protocol` keyword для структурных интерфейсов
+<a name="current-d42"></a>
+<!-- feature: syntax; revised-by: -; revises: - -->
 
 > ⚠️ **REVISED.** Заменено [D53](#d53-унификация-protocol-под-type-protocol-как-kind-токен).
 > `protocol` — теперь не отдельный keyword, а **kind-токен** в системе
@@ -2628,6 +2636,8 @@ type Stream[T] protocol {
 ---
 
 ## D15. Структурные интерфейсы
+<a name="current-d15"></a>
+<!-- feature: syntax; revised-by: -; revises: - -->
 
 > Status: revised. Роль перешла к `protocol` keyword
 > ([D42](#d42-protocol-keyword-для-структурных-интерфейсов)).
@@ -2721,6 +2731,8 @@ fn log_one(x { show() -> str }) Log -> () =>
 ---
 
 ## D39. Embed и delegation: `use name Type` (alias обязателен)
+<a name="current-d39"></a>
+<!-- feature: syntax; revised-by: -; revises: - -->
 
 ### Что
 Композиция типов через `use name Type` внутри record-декларации. Имя
@@ -4195,6 +4207,8 @@ D-блок не входит: `type X consume { … }` — это НЕ пост�
 ---
 
 ## D66. `Self` universal — ссылка на обобщающий тип в методах, effects, protocols
+<a name="current-d66"></a>
+<!-- feature: syntax; revised-by: -; revises: - -->
 
 ### Что
 `Self` — keyword-ссылка на «тот тип, к которому принадлежит метод»,
@@ -4462,6 +4476,8 @@ type-arg внутри **multi-param** адаптера (`MapIter[Self, T, U]`),
 ---
 
 ## D72. Generic bounds через `[T Protocol]` — protocol как тип
+<a name="current-d72"></a>
+<!-- feature: syntax; revised-by: D497; revises: - -->
 > **Уточнено [D499](02-types.md#d499) (2026-11-29):** источники типо-аргументов генерика расширены —
 > использование значения в теле той же функции; невыведенный аргумент — ошибка компиляции
 > с лечением (аннотация или turbofish). Вывод из аннотации остаётся частным случаем.
@@ -5131,6 +5147,8 @@ Record literal для tuple struct полей (`{ end, idx: 0 }` для
 ---
 
 ## D215. Named tuple fields + value/reference allocation contract
+<a name="current-d215"></a>
+<!-- feature: syntax; revised-by: -; revises: - -->
 
 > **Уточнено [D488](#d488) (2026-10-01):** размещение и передача значения — там единственный дом правила (место решает убегание, передачу `ro` — размер, порог три слова; `mut` — указатель). Где этот блок расходится с D488, действует D488.
 
@@ -6904,6 +6922,8 @@ defer-kernel (транспорт переиспользован без изме�
 ---
 
 ## D156. Generic `[T consume]` bound + collection-aware iteration {#d156}
+<a name="current-d156"></a>
+<!-- feature: syntax; revised-by: -; revises: - -->
 
 > **Plan 100.2.** Принято 2026-05-23 (proposed; implementation pending).
 > Extends [D133](#d133) на generic-код. Closes silent-leak hole для
@@ -8469,6 +8489,8 @@ flatten живут там, один агрегированный CU-отчёт p
 ---
 
 ## D372. Canonical `.new()` constructors (convention)
+<a name="current-d372"></a>
+<!-- feature: syntax; revised-by: -; revises: - -->
 
 **Статус:** convention (stdlib provides, compiler does NOT auto-generate).
 
@@ -8757,6 +8779,8 @@ compiler принимает обе формы; canonical форма докуме
 ---
 
 ## D183. Canonical comparison protocols + default method bodies (Plan 91.8a)
+<a name="current-d183"></a>
+<!-- feature: syntax; revised-by: -; revises: - -->
 
 **Статус:** active (Plan 91.8a, 2026-05-29).
 
@@ -9059,6 +9083,8 @@ compatibility). Это работает но дублирует код.
 ---
 
 ## D186 — `#impl(P1 + P2 + ...)` opt-in annotation для protocols
+<a name="current-d186"></a>
+<!-- feature: syntax; revised-by: -; revises: - -->
 
 **Когда:** 2026-05-29 (Plan 91.9).
 **Plan:** [91.9-impl-annotation.md](../../docs/plans/91.9-impl-annotation.md).
@@ -10138,6 +10164,8 @@ deref, arithmetic banned by default).
 ---
 
 ## D216. Typed pointer family + unsafe model + null-safety через NPO
+<a name="current-d216"></a>
+<!-- feature: syntax; revised-by: D483; revises: - -->
 
 > **Коллизия номера разрешена 2026-07-03:** второй блок «D216 Generic anonymous tuple monomorphization» перенумерован в [D354](#d354-generic-anonymous-tuple-monomorphization); typed-pointers сохраняет D216 (несёт цепочку V2/V3-амендментов и сеть ссылок D246/118.x/174.5).
 > **Plan 118** (typed pointers + unsafe model). **Status:** 🟢 ACTIVE 2026-06-02
@@ -11937,6 +11965,8 @@ pointer-mut в типе vs pointee-mut), особенно в return-позици
 ---
 
 ## D246. Три оси мутабельности: L1 binding / L2 view / L3 pointee
+<a name="current-d246"></a>
+<!-- feature: syntax; revised-by: -; revises: - -->
 
 > **Status:** ✅ FULLY IMPLEMENTED. Ф.1-Ф.6 LANDED 2026-06-12 (Plan 147).
 > **AMENDED Ф.7** 2026-06-17 (Plan 147 Ф.7): checker enforcement gaps closed —
@@ -15578,6 +15608,8 @@ fn alloc_buf[T](n int) -> *mut T {
 ---
 
 ## D232. Vec[T] — Nova-native generic growable array
+<a name="current-d232"></a>
+<!-- feature: syntax; revised-by: -; revises: - -->
 > **Уточнено [D299](#d299--asslicet-protocol-contiguous-buffer-abstraction-plan-1531-2026-06-17) (2026-11-30, реестр 221.1 №2107):**
 > строка `as_ptr` таблицы API (`@as_ptr() -> *T`) — история: имя `@as_ptr()` у `Vec[T]` ретрактировано (D410),
 > читающая и mutable-перегрузки называются `@ptr()`; где таблица расходится с D299, действует D299.
@@ -16955,6 +16987,8 @@ export fn TcpListener.bind(addr SocketAddr) TcpNet -> Result[TcpListener, NetErr
 ---
 
 ## D299 — `AsSlice[T]` protocol: contiguous-buffer abstraction (Plan 153.1, 2026-06-17)
+<a name="current-d299"></a>
+<!-- feature: syntax; revised-by: -; revises: - -->
 > **Амендмент 2026-11-29 (решение владельца по второму мнению другой семьи агентов; план 281).**
 > **Область.** Непрерывные буферы элементов `T`, используемые для массового чтения и копирования.
 > **Норма.** `Contiguous[T]` требует `@ptr() -> *T` и `@len() -> int`.
@@ -17263,6 +17297,8 @@ Codegen fix: при вызове `@[j].compare(key)` внутри generic `fn[T 
 ---
 
 ## D326 — `ref` как режим передачи параметра (safe in-out / borrow); `@`/`-> @` формализация (Plan 172.5, 2026-06-26) {#d326}
+<a name="current-d326"></a>
+<!-- feature: syntax; revised-by: -; revises: - -->
 
 > **Уточнено [D488](#d488) (2026-10-01):** размещение и передача значения — там единственный дом правила (место решает убегание, передачу `ro` — размер, порог три слова; `mut` — указатель). Где этот блок расходится с D488, действует D488.
 
@@ -17600,6 +17636,8 @@ D181/D184 (режим `@`), D246 (L3 / RETURN-оракул / P10 no-exclusivity)
 `u32`-арифметика `cp - lo` молча заворачивается при `cp < lo` (D226 §«нет underflow-trap» — аргумент за signed). В unicode эти вычитания (hangul `cp - SBASE`) уже под range-guard'ами (`cp >= lo && cp <= hi`), underflow недостижим, footgun локализован и под охраной. Приемлемо для домена.
 
 ## D310. Type-set bounds (Plan 172.3)
+<a name="current-d310"></a>
+<!-- feature: syntax; revised-by: -; revises: - -->
 
 **Статус:** дизайн закреплён 2026-06-28 (owner sign-off; Plan 172.3 Ф.0). Amends [D72](#d72-generic-bounds-через-t-protocol--protocol-как-тип) + [D145](#d145-fnt-префикс--receiver-generic-decl--bounds-plan-101): «bound = только protocol» → «protocol ИЛИ type-set».
 
@@ -18616,6 +18654,8 @@ sink (Plan 175 Ф.3(d)); примитивы/fallback-путь (`nova_int_to_str`
 ---
 
 ## D422. Unified Formatter — единый `@display(mut f Fmt)` + `@debug`, байтовый `Write`, zero-alloc pad (Plan 208, 2026-07-15)
+<a name="current-d422"></a>
+<!-- feature: syntax; revised-by: -; revises: - -->
 
 **Keystone.** Решение владельца 2026-07-15 (все развилки закрыты, полная карта —
 [docs/plans/208-unified-formatter.md](../../docs/plans/208-unified-formatter.md)). Сворачивает
@@ -19515,6 +19555,8 @@ floor: отрицательный литерал НЕ усыновляет `uint
 (`docs/plans/backlog-followups.md`, Plan 172.2 followup, P1).
 
 ## D447. `#no_copy` — аффинность на уровне ТИПА (нельзя копировать, забыть можно) (План 248, 2026-08-05)
+<a name="current-d447"></a>
+<!-- feature: syntax; revised-by: -; revises: - -->
 
 > Принято владельцем 2026-08-05 по итогам разбора разделяемых ручек.
 > Закрывает пустую клетку таблицы [D131](05-memory.md#d131) / [D133](#d133).
@@ -19640,6 +19682,8 @@ record, sum, named tuple, newtype, external opaque (то же множество
   разделяемых ручек, откуда решение выросло.
 
 ## D450. Контракт `#from_fields`/`#from_pairs` — один конструктор `new(cap:)`
+<a name="current-d450"></a>
+<!-- feature: syntax; revised-by: -; revises: D108 -->
 
 > Решение владельца 2026-08-09: «по нашей текущей концепции мы вызываем
 > `new(cap:)` одной функцией, предлагаю это перенести в
@@ -19805,6 +19849,8 @@ type Job priv(package) { … }              // и как type-modifier, симм
 ---
 
 ## D458. Одна форма для методов и функций — `@` как переменная типа получателя (план 273, владелец 2026-08-12)
+<a name="current-d458"></a>
+<!-- feature: syntax; revised-by: -; revises: D35 -->
 
 > **Status:** ACCEPTED (2026-08-12). **Родня:** [план 196](../../docs/plans/196-one-truth-closeout.md)
 > («одна правда» — чекер пишет канал, кодоген лоуэрит), прецедент —
@@ -19940,6 +19986,8 @@ let-binding (в отличие от `as fn(...)`) сегодня не работ
   формулируется как удаление, не как добавление.
 
 ## D469. Анонимный тип с ИМЕНОВАННЫМИ компонентами: `(file str, line int)` (решение владельца 2026-09-04)
+<a name="current-d469"></a>
+<!-- feature: syntax; revised-by: -; revises: - -->
 
 > **Status:** active (spec, 2026-09-04). Заполняет пустую клетку решётки D215.
 > Номер выдан интегратором; замер до решения — план
@@ -20337,6 +20385,8 @@ D477 покраснеет у оракула, поэтому в корпус до
 
 
 ## D480. Тип-ссылка: запись `ref T` / `ref mut T`; возврат ссылки из обобщённой функции (решение владельца 2026-09-20)
+<a name="current-d480"></a>
+<!-- feature: syntax; revised-by: -; revises: - -->
 
 **Статус:** ПРИНЯТО 2026-09-20 (решение владельца в разговоре; обсуждено с интегратором
 до утверждения; номер выдан интегратором). **Реализация — половина есть, половины нет,
@@ -20511,6 +20561,8 @@ lifetime вызова». Возврат из свободной функции �
   переиспользуется §2.
 
 ## D483. Сырой указатель: авторазыменование снято, доступ к цели постфиксом `p*.` (решение владельца 2026-09-20)
+<a name="current-d483"></a>
+<!-- feature: syntax; revised-by: -; revises: D216 -->
 
 **Статус:** ПРИНЯТО 2026-09-20 (решение владельца в разговоре; номер выдан интегратором,
 бронь записана в `spec/decisions/ISSUED-NUMBERS.md`). **Реализации нет.**
@@ -20622,6 +20674,8 @@ p**.field       // p : **T
 ---
 
 ## D482 (ex-D478, renumber 2026-09-20). Умолчания только в хвосте (решение владельца 2026-09-14)
+<a name="current-d482"></a>
+<!-- feature: syntax; revised-by: -; revises: D102 -->
 
 **Статус:** ПРИНЯТО 2026-09-14 (решение владельца в разговоре; номер назначен
 интегратором). **Реализации НЕТ ни у одного компилятора:** сегодня обе формы
@@ -20947,6 +21001,8 @@ D215 разрешал чередование.
 Упаковка имеет стоимость прямого конструктора соответствующего представления суммы. Представление и размещение определяются [D477](#d477), [D488](#d488) и [планом 172.14](../../docs/plans/172.14-value-abi-perf-placement.md), а не атрибутом. D496 не гарантирует стек, zero-cost или отсутствие аллокации и не устанавливает безусловный переход heap → stack. Гарантии zero-cost для function-пар view/finalize D429 сохраняются отдельно.
 
 ## D497. Совместимость fn-типов на протокол-границе: полная сигнатура метода (амендмент D53/D72, 2026-11-19) {#d497}
+<a name="current-d497"></a>
+<!-- feature: syntax; revised-by: -; revises: D53 D72 -->
 
 **Дата:** 2026-11-19. **Статус:** ACTIVE. **Амендмент:** D53 (структурная
 совместимость), D72 (generic bounds). **Основание:** реестр 221.1 строка 1994

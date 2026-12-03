@@ -339,6 +339,8 @@ fn critical(...) -> Result =>
 ---
 
 ## D26. Базовая stdlib и prelude
+<a name="current-d26"></a>
+<!-- feature: syntax; revised-by: -; revises: - -->
 
 > **MAJOR AMEND (Plan 152.1 / D249-D250, 2026-06-13): разворот «школы B» на
 > координатную модель линз + инвариант R-UTF8.** Прежняя D26-формулировка («все

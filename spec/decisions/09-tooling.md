@@ -31,6 +31,8 @@
 ---
 
 ## D24. Стратегия SMT-проверки контрактов
+<a name="current-d24"></a>
+<!-- feature: syntax; revised-by: D421; revises: - -->
 
 > **AMEND (Plan 194 Ф.0, 2026-07-14) — модель исполнения контрактов
 > переопределена, `#unchecked` и `--contracts=enforce|off` RETRACTED.**
@@ -3876,6 +3878,8 @@ lock не затронута.
 - Дофикс №2 (owner corrections, test tally) и дофикс №3 ([M-187] diamond, graph-wide `[replace]`; диагноз, repro, cross-package consume-cleanup codegen gap tracked separately) — чекпоинты волн удалены при закрытии, см. git-историю.
 
 ## D421. Contract execution model — `#debug` dev-only префикс + `--contracts`-уровни; ретракция `#unchecked`/`debug_assert` (Plan 194, 2026-07-14)
+<a name="current-d421"></a>
+<!-- feature: syntax; revised-by: -; revises: D24 -->
 
 ### Что
 
