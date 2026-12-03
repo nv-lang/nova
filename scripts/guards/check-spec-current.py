@@ -124,6 +124,11 @@ def tracked_features(decisions):
     return {entry.feature for entry in decisions.values()}
 
 
+def without_code_fences(body):
+    return re.sub(r"^ {0,3}(`{3,}|~{3,})[^\n]*\n.*?(^ {0,3}\1[ \t]*$|\Z)",
+                  "", body, flags=re.MULTILINE | re.DOTALL)
+
+
 def check_provenance(root, decisions):
     features = tracked_features(decisions)
     expected = {chapter_path(feature, language): feature
@@ -131,8 +136,7 @@ def check_provenance(root, decisions):
     chapter_sources = {}
     for filename, feature in sorted(expected.items()):
         body = (root / filename).read_text(encoding="utf-8")
-        body = re.sub(r"^ {0,3}(`{3,}|~{3,})[^\n]*\n.*?(^ {0,3}\1[ \t]*$|\Z)",
-                      "", body, flags=re.MULTILINE | re.DOTALL)
+        body = without_code_fences(body)
         citations = set()
         for match in CITATION.finditer(body):
             key = match[1]
@@ -158,7 +162,8 @@ def check_provenance(root, decisions):
 
 def check_contents(root, features):
     for language, index in CONTENTS.items():
-        text = (root / index).read_text(encoding="utf-8")
+        text = without_code_fences((root / index).read_text(encoding="utf-8"))
+        text = re.sub(r"<!--.*?(?:-->|\Z)", "", text, flags=re.DOTALL)
         for feature in sorted(features):
             page = chapter_path(feature, language)
             if not re.search(r"\[[^\]\n]+\]\(" + re.escape(page.name) + r"\)", text):
@@ -477,4 +482,6 @@ def main():
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8", newline="\n")
+    sys.stderr.reconfigure(encoding="utf-8", newline="\n")
     sys.exit(main())

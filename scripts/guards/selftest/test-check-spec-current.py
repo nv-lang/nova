@@ -148,6 +148,14 @@ A separate rule.
         self.write(page, "[Concurrency](concurrency.ru.md)\n")
         self.check()
 
+    def test_contents_requires_visible_link(self):
+        page = guard.CONTENTS["ru"]
+        link = "[Concurrency](concurrency.ru.md)"
+        for hidden in (f"<!-- {link} -->", f"```markdown\n{link}\n```"):
+            with self.subTest(hidden=hidden):
+                self.write(page, hidden + "\n")
+                self.check(error="missing link to concurrency.ru.md")
+
     def test_tracked_example_requires_fixture(self):
         for chapter in self.chapters:
             self.write(chapter, self.citation + "\n\n```nova\nfn main() => println(42)\n```\n")
