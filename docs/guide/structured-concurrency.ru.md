@@ -8,12 +8,30 @@ source_date: 2026-08-06
 <!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
 # Структурная конкурентность: области `supervised`, сроки, отмена
 
-Область `supervised { }` владеет каждым файбером, порождённым внутри неё:
-область не завершится, пока все дети не закончили работу или не были
-отменены, а `spawn` легален только внутри такой области (D50). Эта страница —
-про управление *временем жизни* области: сроки (`timeout:` / `deadline:`) и
-кооперативную отмену (`cancel:`) — и про одно правило размещения, в котором
-ошибаются с первой попытки.
+Чтобы запустить дочерний файбер и дождаться его завершения,
+поместите `spawn { … }` внутрь `supervised { … }`. Файбер выполняет
+тело `spawn`. Область ждёт его завершения перед выходом.
+
+<!-- nova-example: ../../spec_tests/conformance/standalone/spec_spawn_scope_example.nv -->
+
+```nova
+module standalone.spec_spawn_scope_example
+
+fn main() Io -> () {
+    supervised {
+        spawn {
+            println("child")
+        }
+    }
+
+    println("scope exited")
+}
+```
+
+Программа печатает `child`, затем `scope exited`.
+
+Синтаксис запуска без ожидания и пример с `detach` приведены в
+[главе спецификации о конкурентности](../../spec/concurrency.ru.md).
 
 Про каналы и `select` — [channels](channels.ru.md). Про освобождение ресурсов
 на выходе из области — [cleanup cookbook](cleanup-cookbook.ru.md).
@@ -110,36 +128,39 @@ supervised(timeout: 50.to_millis()) {
 
 ## Кооперативная отмена: `cancel:`
 
-Область можно завершить раньше и мимо механизма сроков — через `CancelToken`:
+Создайте токен через `CancelToken.new()` и передайте его в
+`supervised(cancel: token)`. Чтобы запросить отмену, вызовите
+`token.cancel()`. В примере это делает дочерний файбер.
+
+<!-- nova-example: ../../spec_tests/conformance/standalone/spec_supervised_cancel_example.nv -->
 
 ```nova
-ro tok = CancelToken.new()
-supervised(cancel: tok) {
-    spawn { 10.to_millis().sleep(); tok.cancel() }
-    spawn { 5000.to_millis().sleep() }
+module standalone.spec_supervised_cancel_example
+
+fn main() Io -> () {
+    ro token = CancelToken.new()
+    ro (tx, rx) = Channel[int].new(1)
+
+    supervised(cancel: token) {
+        defer { println("cleanup") }
+        spawn { token.cancel() }
+        rx.recv()
+        assert(false)
+    }
+
+    tx.close()
+    println(token.is_cancelled())
 }
-assert(tok.is_cancelled())      // distinguish the outcome after the scope
 ```
 
-В отличие от срока, **отмена не бросает ничего** — ловить нечем, и это
-сознательно: `tok.cancel()` — это *штатное* раннее завершение, а не отказ.
-Область просто сворачивается раньше, и управление идёт на следующую строку.
-Чтобы узнать, *как* завершилась область, спросите токен:
-`tok.is_cancelled()`.
+Отмена прерывает ожидание `rx.recv()`. Область выполняет `defer`
+и печатает `cleanup`. Утверждение после ожидания не выполняется.
+После выхода `token.is_cancelled()` возвращает `true`.
 
-`cancel:` и `timeout:` сочетаются — побеждает более раннее из двух. Если
-первым сработал токен, `TimeoutError` не поднимается; если срок — поднимается.
-
-> **Прямые блокирующие операции в теле области** (починено 2026-08-07, два
-> честных остатка). `cancel:` / `timeout:` / `deadline:` теперь корректно
-> будят прямой `Time.sleep` в теле самой области — область сворачивается в
-> срок. Два узких хвоста открыты и отслеживаются: (1) прерванная прямая
-> операция возвращается **без броска**, поэтому операторы между ней и концом
-> блока могут успеть выполниться до выхода из области — внешний наблюдатель
-> видит корректное время, но не кладите туда код, который не должен бежать
-> после отмены; (2) прямой `Channel.recv()` в теле под `cancel:` всё ещё
-> виснет. Обе беды обходятся одной структурой: отменяемая работа —
-> `spawn`-детьми, как во фрагменте выше.
+Если у области есть токен и срок, исход определяет первый запрос
+отмены. Если срок истёк первым и обработчик `on_timeout:` не
+применяется, область возбуждает `Fail[TimeoutError]` после очистки.
+[Правила области и очистки](../../spec/concurrency.ru.md).
 
 ## Сетевые чтения: всегда под сроком
 

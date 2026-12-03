@@ -4,16 +4,31 @@
 
 > User-facing guide to parameter modifiers and their semantics.
 
-## TL;DR
+## Declaration and call
 
-Function parameters are **read-only by default**. Want to mutate — write `mut`.
+In a function declaration, write each parameter's name and type.
+Pass a required argument by position. If the parameter has a
+default value, omit its argument or pass it by name.
+
+<!-- nova-example: ../../spec_tests/conformance/standalone/spec_default_argument_example.nv -->
 
 ```nova
-fn append(mut b []int, v int) { b.push(v) }   // ✓ mutates
-fn count(b []int) -> int => b.len()           // ✓ read-only (default)
-fn count(ro b []int) -> int => b.len()  // ✓ ro (synonym default)
-fn drain(consume b []int) { ... }             // ✓ ownership transfer
+module standalone.spec_default_argument_example
+
+fn scale(value int, by int = 2) -> int => value * by
+
+fn main() Io -> () {
+    println(scale(6))
+    println(scale(6, by: 3))
+}
 ```
+
+In the first call, `value` receives `6` and `by` uses its default
+of `2`. The program prints `12`. In the second call, `by: 3` supplies
+a different multiplier and the program prints `18`.
+
+A parameter without a modifier is read-only. Use `mut` to change
+the value through the parameter. Use `consume` to take ownership.
 
 ## Modifiers
 

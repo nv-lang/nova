@@ -175,7 +175,8 @@ def check_examples(root, features):
                for feature in features for language in CONTENTS}
     reviewed_fixtures = {}
     fixture_root = (root / FIXTURE_ROOT).resolve()
-    for path in sorted((root / SPEC).glob("*.md")):
+    pages = list((root / SPEC).glob("*.md")) + list((root / "docs/guide").glob("*.md"))
+    for path in sorted(pages):
         body = path.read_text(encoding="utf-8")
         markers = list(EXAMPLE_MARKER.finditer(body))
         if body.count("<!-- nova-example:") != len(markers):

@@ -9,16 +9,33 @@ source_date: 2026-08-02
 
 > Руководство для пользователя по модификаторам параметров и их семантике.
 
-## TL;DR
+## Объявление и вызов
 
-Параметры функций — **read-only по умолчанию**.  Хочешь менять — пиши `mut`.
+В объявлении функции запишите имя и тип каждого параметра.
+Передайте обязательный аргумент по позиции. Если у параметра
+есть значение по умолчанию, пропустите аргумент или передайте
+его по имени.
+
+<!-- nova-example: ../../spec_tests/conformance/standalone/spec_default_argument_example.nv -->
 
 ```nova
-fn append(mut b []int, v int) { b.push(v) }   // ✓ mutates
-fn count(b []int) -> int => b.len()           // ✓ read-only (default)
-fn count(ro b []int) -> int => b.len()  // ✓ ro (synonym default)
-fn drain(consume b []int) { ... }             // ✓ ownership transfer
+module standalone.spec_default_argument_example
+
+fn scale(value int, by int = 2) -> int => value * by
+
+fn main() Io -> () {
+    println(scale(6))
+    println(scale(6, by: 3))
+}
 ```
+
+В первом вызове `value` получает `6`, а `by` — значение по умолчанию
+`2`. Программа печатает `12`. Во втором вызове `by: 3` задаёт
+другой множитель, и программа печатает `18`.
+
+Без модификатора параметр доступен только для чтения. Чтобы
+изменить значение через параметр, укажите `mut`. Чтобы принять
+владение, укажите `consume`.
 
 ## Модификаторы
 

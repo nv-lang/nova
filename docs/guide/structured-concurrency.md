@@ -3,11 +3,30 @@
 <!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
 # Structured concurrency: `supervised` scopes, deadlines, cancellation
 
-A `supervised { }` scope owns every fiber spawned inside it: the scope does
-not exit until all children finished or were cancelled, and `spawn` is only
-legal inside such a scope (D50). This page covers the scope *lifetime*
-controls — deadlines (`timeout:` / `deadline:`) and cooperative cancellation
-(`cancel:`) — and the one placement rule people get wrong on the first try.
+To start a child fiber and wait for it to finish, put `spawn { … }`
+inside `supervised { … }`. The fiber runs the body of `spawn`.
+The scope waits for it to finish before exiting.
+
+<!-- nova-example: ../../spec_tests/conformance/standalone/spec_spawn_scope_example.nv -->
+
+```nova
+module standalone.spec_spawn_scope_example
+
+fn main() Io -> () {
+    supervised {
+        spawn {
+            println("child")
+        }
+    }
+
+    println("scope exited")
+}
+```
+
+The program prints `child`, then `scope exited`.
+
+For the syntax and an example of starting work the scope does not
+wait for, see [detached fibers in the specification](../../spec/concurrency.md).
 
 For channels and `select`, see [channels](channels.md). For resource cleanup
 on scope exit, see the [cleanup cookbook](cleanup-cookbook.md).
@@ -106,37 +125,40 @@ fiber — a bare `mut` flag would be a data race under M:N, D441.)
 
 ## Cooperative cancellation: `cancel:`
 
-A scope can also be finished early from outside the deadline machinery — via
-a `CancelToken`:
+Create a token with `CancelToken.new()` and pass it to
+`supervised(cancel: token)`. To request cancellation, call
+`token.cancel()`. In this example, a child fiber makes the call.
+
+<!-- nova-example: ../../spec_tests/conformance/standalone/spec_supervised_cancel_example.nv -->
 
 ```nova
-ro tok = CancelToken.new()
-supervised(cancel: tok) {
-    spawn { 10.to_millis().sleep(); tok.cancel() }
-    spawn { 5000.to_millis().sleep() }
+module standalone.spec_supervised_cancel_example
+
+fn main() Io -> () {
+    ro token = CancelToken.new()
+    ro (tx, rx) = Channel[int].new(1)
+
+    supervised(cancel: token) {
+        defer { println("cleanup") }
+        spawn { token.cancel() }
+        rx.recv()
+        assert(false)
+    }
+
+    tx.close()
+    println(token.is_cancelled())
 }
-assert(tok.is_cancelled())      // distinguish the outcome after the scope
 ```
 
-Unlike a deadline, **cancellation throws nothing** — there is nothing to
-catch, and that is by design: `tok.cancel()` is a *normal* early completion,
-not a failure. The scope simply wraps up sooner and control continues on the
-next line. To learn *how* the scope ended, ask the token:
-`tok.is_cancelled()`.
+Cancellation interrupts the wait in `rx.recv()`. The scope runs
+`defer` and prints `cleanup`. The assertion after the wait does
+not run. After the scope exits, `token.is_cancelled()` returns `true`.
 
-`cancel:` and `timeout:` compose — the earlier of the two wins. If the token
-fires first, no `TimeoutError` is raised; if the deadline fires first, it is.
-
-> **Direct blocking operations in the scope body** (fixed 2026-08-07, two
-> honest remainders). `cancel:` / `timeout:` / `deadline:` now correctly wake
-> a direct `Time.sleep` in the scope's own body — the scope wraps up on
-> time. Two narrow caveats remain open and tracked: (1) the interrupted
-> direct operation resumes **without a throw**, so statements between it and
-> the end of the block may still execute before the scope exits — the outer
-> observer sees correct timing, but don't put must-not-run-after-cancel code
-> there; (2) a direct `Channel.recv()` in the body under `cancel:` still
-> hangs. Both are avoided by the same structure: put cancellable work in
-> `spawn`-children, as in the snippet above.
+If the scope has both a token and a deadline, the first cancellation
+request determines the outcome. If the deadline expires first and
+no `on_timeout:` handler applies, the scope raises
+`Fail[TimeoutError]` after cleanup.
+[Scope and cleanup rules](../../spec/concurrency.md).
 
 ## Network reads: always under a deadline
 
