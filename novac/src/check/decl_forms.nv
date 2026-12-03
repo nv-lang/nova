@@ -17,7 +17,7 @@ module novac.check
 
 import ../tree.{Node, NodeKind}
 import ../lex.{TokenKind}
-import ../sem.{selective_prelude_buckets}
+import ../sem.{selective_prelude_buckets, module_alias_home}
 import ../builtins.{COERCE_ATTR, REALTIME_ATTR}
 import ../builtins.{IMPL_ATTR, DISPLAY_PROTO, EQUAL_PROTO, SERIALIZE_PROTO}
 import ../sem.{branch_children, attr_kids_name, attr_args_among, attr_has_args, leaf_text, leaf_kind, cfg_attr_state, decl_fn_row}
@@ -38,7 +38,7 @@ fn Checker mut @walk_import(children []Node) -> () {
     // The ALIAS is the one part still refused: it is a statement
     // about identity (section 9.1d point 2), and there is nothing to
     // point it at until cross-file resolution lands.
-    if import_renames(children) {
+    if import_renames(children) && module_alias_home(children) == "" {
         @report_first_leaf_of(children, IMPORT_ALIAS_MSG)
     } else {
         // A plain import: nothing here to judge.

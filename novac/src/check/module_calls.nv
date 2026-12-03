@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module novac.check
+
+import ../source.{ModuleAlias}
+import ../tree.{Node, NodeKind}
+import ../types.{no_ty, is_ty}
+import ../resolve.{FnLookup}
+import ../sem.{CallForm, arg_expr_of, call_callee_text, expr_leaf_name, is_arg_node, no_row, raw_row}
+
+/// A namespace qualifier chooses the module before overload resolution.
+fn Checker mut @type_module_call(e Node, kids []Node) -> bool {
+    if kids[0].kind_of() != NodeKind.Name || kids[2].kind_of() != NodeKind.LeafNode { return false }
+    ro qualifier = expr_leaf_name(kids[0])
+    if @scope.is_bound(qualifier) { return false }
+    ro file = @prelude_opt_out_at(e)
+    ro aliases = if file >= 0 { @prelude_opt_out[file].aliases } else if @prelude_opt_out.len() == 0 {
+        @module_aliases
+    } else {
+        []ModuleAlias.new()
+    }
+    for binding in aliases {
+        if binding.name != qualifier { continue }
+        @type_in_module(e, kids[2..kids.len()], binding.home)
+        return true
+    }
+    false
+}
+
+fn Checker mut @type_in_module(e Node, kids []Node, home str) -> () {
+    ro name = call_callee_text(kids)
+    ro saved_expect = @value_expect
+    @res.select_module(home, @ctx.handed.exported_rows)
+    if !@res.has_module_function(@ctx.fns, name) {
+        @res.select_module("", @ctx.handed.exported_rows)
+        @reject_first_leaf_of(kids, "module `${home}` does not export a function named `${name}` (D29)")
+        return
+    }
+    ro arg_row = match @res.lookup(@ctx.fns, @ctx.tys, name, free_call_key(kids, @scope), CallForm.FreeCall) {
+        FnFound(row) => row
+        FnUnknown | FnOverloaded(_) => no_row()
+    }
+    @res.select_module("", @ctx.handed.exported_rows)
+    ro pre = @expected_ids(arg_row, saved_expect)
+    ro before = @out.len()
+    mut i = 0
+    @value_expect = no_ty()
+    for c in kids {
+        if !is_arg_node(c) { continue }
+        ro want = if c.kind_of() == NodeKind.NamedArg { no_ty() } else { @param_expect(arg_row, i, pre) }
+        i += 1
+        if !@is_deferred_arg(c) { @type_arg_expecting(arg_expr_of(c), want) }
+    }
+    @value_expect = saved_expect
+    if @out.len() != before { return }
+    @record_arg_types(kids, 1)
+    ro key = typed_free_key(kids, @ctx, @scope, @chan, @fres)
+    @res.select_module(home, @ctx.handed.exported_rows)
+    match @lookup_call(name, key, CallForm.FreeCall) {
+        FnFound(row) => {
+            @record_free_callee(e, kids, row, key)
+            if @out.len() == before { @type_deferred_args(kids, 1, false, row, key) }
+        }
+        FnOverloaded(_) => @reject_first_leaf_of(kids, "ambiguous function `${name}` in module `${home}` (D84)"),
+        FnUnknown => @resolve_generic_or_refuse(e, kids, name, key)
+    }
+    @res.select_module("", @ctx.handed.exported_rows)
+}

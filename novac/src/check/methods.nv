@@ -442,6 +442,7 @@ fn Checker mut @type_method_call(e Node) -> () {
     // Same question one line earlier than the variant door, and for the same
     // reason it names: a type name is no bound value, so the name walk would
     // refuse it as unknown and say nothing about types (registry #1150).
+    if @type_module_call(e, kids) { return }
     if @report_if_path_head_unknown(kids) { return }
     // AN EFFECT-OPERATION CALL is judged BEFORE the variant door below:
     // `Fs.read("p")` wears this shape with an EFFECT name as its head, and

@@ -25,6 +25,7 @@
 
 module novac.check
 
+
 import ../sem.{is_arg_node, arg_expr_of}
 import ../sem.{c_free_symbol}
 // Which arguments have an observable order (F65) -- the same door the rule and

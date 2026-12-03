@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module novac.resolve
+
+import ../sem.{FnTable, FnRow, raw_row}
+import ../types.{is_ty}
+
+#realtime nogc
+export fn FnIndex @sees_row(fns FnTable, row FnRow) -> bool {
+    ro fd = fns.rows[raw_row(row)]
+    if @qualified_home != "" {
+        ro home = if fns.compiles_body(row) { @file_mod } else { fd.handed_from }
+        return home == @qualified_home &&
+            (home == @asker || (raw_row(row) < @qualified_exports.len() && @qualified_exports[raw_row(row)]))
+    }
+    @sees_decl(fns.compiles_body(row), fd.handed_from, fd.name)
+}
+
+/// Switch name visibility to the declaration's original source file.
+export fn FnIndex mut @set_prelude(runs []PreludeOptOut, scope int) -> () {
+    @prelude_opt_out = runs
+    @prelude_scope = scope
+}
+
+export fn FnIndex mut @select_module(home str, exported []bool) -> () {
+    @qualified_home = home
+    @qualified_exports = exported
+}
+
+/// A qualified lookup cannot fall back to another module's overloads.
+export fn FnIndex @has_module_function(fns FnTable, name str) -> bool {
+    mut at = @heads.find(name)
+    while at >= 0 {
+        ro row = FnRow(at)
+        ro fd = fns.rows[at]
+        if !fd.has_recv && !is_ty(fd.owner) && @sees_row(fns, row) { return true }
+        at = raw_row(@next[at])
+    }
+    false
+}

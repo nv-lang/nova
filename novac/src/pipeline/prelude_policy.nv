@@ -5,7 +5,7 @@ import ../source.{PreludeOptOut, SourceText}
 import ../diag.{Diagnostic, Severity}
 import ../tree.{Node, NodeKind}
 import ../parse.{parse}
-import ../sem.{branch_children, leaf_text, attr_kids_name, file_decls, InteropTable, embed_dir_of, selective_prelude_buckets}
+import ../sem.{branch_children, leaf_text, attr_kids_name, file_decls, InteropTable, embed_dir_of, selective_prelude_buckets, aliases_of, module_alias_home}
 
 fn single_file_prelude_opt_out(text str) -> []PreludeOptOut {
     mut runs = []PreludeOptOut.new()
@@ -18,9 +18,10 @@ fn has_prelude_header(text str) -> bool =>
 
 /// Validate the original header before unit assembly removes peer headers.
 fn prelude_file_error(text str, path str) -> Option[Diagnostic] {
-    if !has_prelude_header(text) { return None }
+    if !has_prelude_header(text) && !text.contains("as") { return None }
     ro tree = parse(tokens_of(text))
     ro src = SourceText { text }
+    if Some(err) = namespace_import_error(tree, src, path) { return Some(err) }
     mut seen = false
     mut header = true
     for node in branch_children(tree) {
@@ -53,6 +54,32 @@ fn prelude_file_error(text str, path str) -> Option[Diagnostic] {
     None
 }
 
+fn namespace_import_error(tree Node, src SourceText, path str) -> Option[Diagnostic] {
+    mut names = []str.new()
+    for node in file_decls(tree) {
+        if node.kind_of() != NodeKind.ImportDecl { continue }
+        ro kids = branch_children(node)
+        ro home = module_alias_home(kids)
+        if home == "" { continue }
+        ro name = leaf_text(kids[kids.len() - 1])
+        mut message = ""
+        if home == name || home.ends_with(".${name}") {
+            message = "redundant module alias `${name}`: use the import without as (E_REDUNDANT_IMPORT_ALIAS, D289)"
+        }
+        for earlier in names {
+            if earlier == name { message = "duplicate module alias `${name}` in this file (D29)" }
+        }
+        if message != "" {
+            ro offset = src.offset_of(name)
+            ro diag = Diagnostic { code: "E_NOVAC_LANG", severity: Severity.ErrorSev, lo: offset,
+                                   hi: offset + name.byte_len(), message, file: path }
+            return Some(diag)
+        }
+        names.push(name)
+    }
+    None
+}
+
 fn module_prelude_opt_out(paths []str, texts []str) -> Option[[]str] {
     for i in 0..paths.len() {
         if path_base(paths[i]) != "_module.nv" || !has_prelude_header(texts[i]) { continue }
@@ -78,14 +105,15 @@ fn file_prelude_buckets(tree Node) -> Option[[]str] {
 }
 
 fn record_prelude_opt_out(mut runs []PreludeOptOut, text str, inherited Option[[]str], lo int, hi int) -> () {
-    if lo == hi || (!inherited.is_some() && !has_prelude_header(text)) { return }
+    if lo == hi || (!inherited.is_some() && !has_prelude_header(text) && !text.contains("as")) { return }
     record_tree_prelude_opt_out(runs, parse(tokens_of(text)), inherited, lo, hi)
 }
 
 fn record_tree_prelude_opt_out(mut runs []PreludeOptOut, tree Node, inherited Option[[]str], lo int, hi int) -> () {
     ro configured = file_prelude_buckets(tree)
     ro effective = if configured.is_some() { configured } else { inherited }
-    if !effective.is_some() { return }
+    ro aliases = aliases_of(tree)
+    if !effective.is_some() && aliases.len() == 0 { return }
     ro empty = []str.new()
     ro buckets = effective ?? empty
     mut imports = []str.new()
@@ -102,7 +130,7 @@ fn record_tree_prelude_opt_out(mut runs []PreludeOptOut, tree Node, inherited Op
             if in_braces && t != "{" && t != "," { imports.push("${path}${t}") }
         }
     }
-    runs.push(PreludeOptOut { lo, hi, imports, buckets })
+    runs.push(PreludeOptOut { lo, hi, imports, buckets, aliases, limited: effective.is_some() })
 }
 
 /// Handed signature policies are indexed by declaration-tree ordinal. Unlike

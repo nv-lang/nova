@@ -149,6 +149,10 @@ fn Cursor mut @import_decl() -> Node {
     } else {
         // No brace list: the whole module is imported under its own name.
     }
+    if @peek() == TokenKind.KwAs && @peek_same_line() {
+        kids.push(@take())
+        @push_expected(kids, TokenKind.Ident)
+    }
     @node(NodeKind.ImportDecl, kids)
 }
 

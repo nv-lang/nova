@@ -18,6 +18,8 @@
 
 module novac.sem
 
+import ../source.{ModuleAlias}
+
 import ../builtins.{PRINT_FN, is_print_fn}
 import ../lex.{TokenKind}
 import ../tree.{Node, NodeKind}
@@ -278,4 +280,34 @@ export fn selective_prelude_buckets(kids []Node) -> []str {
     }
     if want_name { return []str.new() }
     buckets
+}
+
+export fn module_alias_home(kids []Node) -> str {
+    if kids.len() < 4 { return "" }
+    ro marker = kids[kids.len() - 2]
+    ro binding = kids[kids.len() - 1]
+    if marker.kind_of() != NodeKind.LeafNode || binding.kind_of() != NodeKind.LeafNode { return "" }
+    if leaf_kind(marker) != TokenKind.KwAs || leaf_kind(binding) != TokenKind.Ident { return "" }
+    mut path = ""
+    for i in 1..kids.len() - 2 {
+        ro part = kids[i]
+        if part.kind_of() != NodeKind.LeafNode { return "" }
+        ro k = leaf_kind(part)
+        if k != TokenKind.Ident && k != TokenKind.Dot { return "" }
+        path = "${path}${leaf_text(part)}"
+    }
+    if path.starts_with("std.") { return path[4..] }
+    path
+}
+
+export fn aliases_of(file Node) -> []ModuleAlias {
+    mut aliases = []ModuleAlias.new()
+    for d in file_decls(file) {
+        if d.kind_of() != NodeKind.ImportDecl { continue }
+        ro kids = branch_children(d)
+        ro home = module_alias_home(kids)
+        if home == "" { continue }
+        aliases.push(ModuleAlias { name: leaf_text(kids[kids.len() - 1]), home })
+    }
+    aliases
 }

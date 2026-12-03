@@ -31,7 +31,7 @@ import ../diag.{Diagnostic}
 import ../builtins.{IMPL_ATTR}
 import ../sem.{Ctx, CheckOut, branch_children, file_decls, attr_kids_name, FnRow, no_row}
 import ../sem.{raw_row, module_dotted, cfg_attr_state}
-import ../sem.{leaf_text}
+import ../sem.{leaf_text, aliases_of}
 import ../sem.{decl_fn_row}
 import ../names.{NameTable, NamespaceId}
 import ../resolve.{FnIndex, FieldIndex, PRELUDE_ASKER}
@@ -79,7 +79,7 @@ export fn check_with_prelude(file Node, src SourceText, ctx Ctx,
                                module_dotted(file), module_dotted(file), selected_fns,
                                target_os: ctx.target_os)
     mut c = Checker {
-        src, ctx, prelude_opt_out,
+        src, ctx, prelude_opt_out, module_aliases: aliases_of(file),
         // #1493: the file's imports; #1521: the file asks from its own module.
         res,
         fres: FieldIndex.build(ctx.fields),
@@ -329,7 +329,7 @@ export fn check_instance_with_prelude(decl Node, src SourceText, ctx Ctx, row Fn
     }
     mut selected_fns = []FnRow.new()
     mut c = Checker {
-        src, ctx, prelude_opt_out,
+        src, ctx, prelude_opt_out, module_aliases: aliases_of(body_file),
         res: FnIndex.build_for(ctx.fns, import_parts(body_file, false), import_parts(body_file, true),
                                asker, file_mod, selected_fns, target_os: ctx.target_os),
         fres: FieldIndex.build(ctx.fields),

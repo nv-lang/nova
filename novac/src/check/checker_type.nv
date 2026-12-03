@@ -12,7 +12,7 @@
 
 module novac.check
 
-import ../source.{PreludeOptOut}
+import ../source.{PreludeOptOut, ModuleAlias}
 
 /// State of one check run: the source (for positions), the semantic context
 /// and the diagnostics collected so far. A receiver, not a triple of
@@ -28,6 +28,7 @@ import ../source.{PreludeOptOut}
 /// diverges from the references: rustc keeps `TyCtxt` explicit, and the
 /// ambient `ty::tls` is left only for diagnostics and debugging.
 type Checker {
+    module_aliases []ModuleAlias
     prelude_opt_out []PreludeOptOut
     src SourceText /// the file text: the one source of positions
     ctx Ctx /// type registry and callable table, read from the declarations

@@ -85,6 +85,8 @@ export type FnIndex priv {
     asker str /// #1521: the module the ASKING body was written in (dotted; `PRELUDE_ASKER` for a std body with no module line) -- the file's own, or a handed body's when an instance is typed
     prelude_opt_out []PreludeOptOut
     prelude_scope int
+    qualified_home str
+    qualified_exports []bool
     file_mod str /// #1521: the COMPILED file's module (dotted, "" when it declares none): the home of the rows the file declares itself
 }
 
@@ -111,7 +113,7 @@ fn index_of(fns FnTable, target_os str, mut selected_rows []FnRow) -> FnIndex {
     mut ix = FnIndex {
         heads: NameTable.new(NamespaceId.NsCallables), imp: NameTable.new(NamespaceId.NsCallables),
         next: nx, imp_segs: im, vis_on: false, asker: "", file_mod: "",
-        prelude_opt_out: []PreludeOptOut.new(), prelude_scope: -1,
+        prelude_opt_out: []PreludeOptOut.new(), prelude_scope: -1, qualified_home: "", qualified_exports: []bool.new(),
     }
     ix.fill(fns, target_os, selected_rows)
     ix
@@ -163,16 +165,6 @@ fn FnIndex mut @index_imports(names []str) -> () {
 /// while a handed row carries the module's own dotted name (`hp.geo`,
 /// `encoding.utf16`); the last segment is what both spellings agree on, and two
 /// modules sharing it are not told apart until import paths resolve to modules.
-#realtime nogc
-export fn FnIndex @sees_row(fns FnTable, row FnRow) -> bool =>
-    @sees_decl(fns.compiles_body(row), fns.rows[raw_row(row)].handed_from, fns.rows[raw_row(row)].name)
-
-/// Switch name visibility to the declaration's original source file.
-export fn FnIndex mut @set_prelude(runs []PreludeOptOut, scope int) -> () {
-    @prelude_opt_out = runs
-    @prelude_scope = scope
-}
-
 export fn FnIndex @prelude_scope() -> int => @prelude_scope
 
 /// THE VIEW, for any declaration and not only a callable (#1521): may the
@@ -230,6 +222,7 @@ export fn FnIndex @decl_is_home(own bool, handed_from str) -> bool {
 /// `@record_free_callee`, whose D29 refusal names the module the row is in.
 #realtime nogc
 fn FnIndex @free_view(fns FnTable, name str) -> int {
+    if @qualified_home != "" { return 1 }
     if !@vis_on { return 0 }
     mut view = 0
     mut r = @heads.find(name)

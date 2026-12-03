@@ -24,6 +24,7 @@ import ../builtins.{HOST_OS_MODULE, HOST_OS_FN, HOST_OS_C_FN, HOST_BOOTSTRAP_MOD
 
 /// The bodies of the handed callables, by row.
 export type HandedBodies {
+    exported_rows []bool /// indexed by callable row for qualified lookup
     slot []int /// per callable row: its index in `trees`/`decls`, or -1 when the row has no handed body
     trees []int /// per noted row: the handed declaration tree it was read from (index into the decls)
     decls []Node /// per noted row: its `FnDecl` node in that tree
@@ -36,7 +37,7 @@ export type HandedBodies {
 
 /// No handed body known yet.
 fn HandedBodies.new() -> HandedBodies =>
-    { slot: []int.new(), trees: []int.new(), decls: []Node.new(), rows: []FnRow.new(),
+    { exported_rows: []bool.new(), slot: []int.new(), trees: []int.new(), decls: []Node.new(), rows: []FnRow.new(),
       heads: []int.new(), same_prev: []int.new(), by_name: NameTable.new(NamespaceId.NsCallables),
       homes: []str.new() }
 
@@ -44,7 +45,9 @@ fn HandedBodies.new() -> HandedBodies =>
 /// handed tree `tree`. The rows are noted in READING order, so the same-name
 /// chain runs from the latest back to the first -- the order an overload's
 /// shell spelling is decided by (`Ctx @overload_ordinal`).
-fn HandedBodies mut @note(row FnRow, name str, head int, tree int, decl Node, home str) -> () {
+fn HandedBodies mut @note(row FnRow, name str, head int, tree int, decl Node, home str, exported bool) -> () {
+    while @exported_rows.len() <= raw_row(row) { @exported_rows.push(false) }
+    @exported_rows[raw_row(row)] = exported
     while @slot.len() <= raw_row(row) {
         @slot.push(-1)
     }
