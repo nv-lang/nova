@@ -1861,104 +1861,38 @@ Arena-allocations через `region { }` —
 
 Подробно — [D32](decisions/02-types.md#d32).
 
-## Опциональные параметры — через record + spread, не через defaults
+## Именованные аргументы и значения по умолчанию
 
-Default-значений у параметров функции в Nova **нет** (намеренно — см.
-[history/rejected.md](decisions/history/rejected.md)). Когда у функции
-много параметров с разумными дефолтами, используется паттерн
-**опции-record + spread**: комбинация record-типа с константой-дефолтом
-([D52](decisions/02-types.md#d52)), record-coercion в позиции с
-известным типом ([D55](decisions/02-types.md#d55)) и spread `...obj`
-для override отдельных полей ([D60](decisions/03-syntax.md#d60)).
+Укажите параметры со значением по умолчанию после обязательных.
+Передавайте обязательный аргумент по позиции. Чтобы заменить значение
+по умолчанию, передайте аргумент по имени. Именованные аргументы идут
+после позиционных. Если аргумент пропущен, значение по умолчанию
+вычисляется при каждом вызове. Выражение может обращаться к предыдущему
+параметру или константе модуля. Формы передачи последнего
+функционального аргумента описаны в
+[D102](decisions/03-syntax.md#d102-именованные-аргументы-и-значения-параметров-по-умолчанию).
+
+Пример печатает `12`, затем `18`.
 
 ```nova
-type ServerOpts {
-    port     int
-    host     str
-    max_conn int
-    timeout  Duration
+module standalone.spec_default_argument_example
+
+fn scale(value int, by int = 2) -> int => value * by
+
+fn main() Io -> () {
+    println(scale(6))
+    println(scale(6, by: 3))
 }
-
-const SERVER_DEFAULTS ServerOpts = {
-    port:     8080,
-    host:     "0.0.0.0",
-    max_conn: 1024,
-    timeout:  30.seconds(),
-}
-
-fn serve(opts ServerOpts) Net -> () => ...
-
-// Все дефолты:
-serve({ ...SERVER_DEFAULTS })
-
-// Override одного-двух полей:
-serve({ ...SERVER_DEFAULTS, port: 9000 })
-serve({ ...SERVER_DEFAULTS, port: 9000, max_conn: 4096 })
-
-// Совсем кастом:
-serve({ port: 9000, host: "127.0.0.1", max_conn: 16, timeout: 5.seconds() })
 ```
 
-**Преимущества над default-значениями:**
-
-1. **Все опции видны на call-site** — программист и LLM не гадают что
-   значит «остальные дефолты». `...SERVER_DEFAULTS` явно говорит
-   «возьми всё остальное оттуда».
-2. **Дефолты переиспользуются** — `SERVER_DEFAULTS`, `TEST_DEFAULTS`,
-   `DEV_DEFAULTS` для разных сред.
-3. **Refactoring безопасен** — добавил поле в record, спред-вызовы
-   подхватывают новое поле; вызовы без спреда — compile error «missing
-   field», программист увидит каждое место.
-4. **Композиция** — несколько spread'ов: `{ ...BASE, ...OVERRIDES, port: 9000 }`.
-5. **Без новой грамматики** — работает через существующие D52 + D55 + D60.
-
-**Когда такой паттерн избыточен:**
-
-- Функция имеет **2–3 параметра** без дефолтов — пишутся напрямую:
-  `fn move(x int, y int)`.
-- Дефолты семантически разные («режимы») — лучше отдельные функции
-  или sum-type: `fn parse_strict(s str)`, `fn parse_lenient(s str)`.
-
-Подробно: [D52 record](decisions/02-types.md#d52),
-[D55 coercion](decisions/02-types.md#d55),
-[D60 spread](decisions/03-syntax.md#d60).
+[Исполняемый пример](../spec_tests/conformance/standalone/spec_default_argument_example.nv).
 
 ## Эффекты в сигнатуре
 
-Любое взаимодействие с внешним миром — эффект, объявляется между `)` и `->`:
-
-```nova
-fn double(x int) -> int                          // чистая
-fn parse(s str) Fail -> int                    // может бросить
-fn save(u User) Fail Db Log -> ()              // три эффекта
-fn fetch(url str) Net Fail -> Response          // сеть + ошибки (async — ambient, не пишется)
-```
-
-**`?` и `!!`** — два постфиксных оператора для `Option`/`Result`
-([D85](decisions/04-effects.md#d85)):
-
-- `expr?` — ранний return обёртки (нужен `-> Option/Result`).
-- `expr!!` — throw через `Fail[E]` (нужен `Fail[E]` в сигнатуре).
-
-```nova
-// throw-стиль через !!
-fn pipeline(s str) Fail[ParseError] -> int {
-    ro n = parse(s)!!
-    ro doubled = n * 2
-    validate(doubled)!!
-    doubled
-}
-
-// return-стиль через ?
-fn pipeline_r(s str) -> Result[int, ParseError] {
-    ro n = parse(s)?
-    ro doubled = n * 2
-    validate(doubled)?
-    Ok(doubled)
-}
-```
-
-Подробнее — [effects.md](effects.md), [revolutionary.md](revolutionary.md).
+Перечислите эффекты после параметров и перед `->`. Сигнатура учитывает
+прямые операции и необработанные типизированные отказы. Проверки
+транзитивных эффектов и операторы `?`, `!!` и `??` описаны на
+[странице эффектов](effects.ru.md).
 
 ## Контракты (опциональны)
 
@@ -1975,60 +1909,15 @@ fn withdraw(mut acc Account, amount money) Fail -> ()
 доказать статически, что не может — превращает в runtime-проверку
 в debug-режиме.
 
-## Handler'ы — литералы у `protocol`-эффектов
+## Обработчики эффектов
 
-```nova
-type Logger effect {
-    log(msg str) -> ()
-}
-
-fn process(x int) Logger -> int {
-    Logger.log("processing ${x}")
-    x * 2
-}
-
-// handler — обычное значение через keyword `effect` (D61)
-ro console = effect Logger {
-    log(msg) => println("[LOG] ${msg}")
-}
-
-// применение через with
-fn main() Io -> () {
-    with Logger = console {
-        process(42)
-    }
-}
-```
-
-`return value` или финальное выражение в handler-method'е продолжает
-вычисление с возвращённым значением. Для досрочного выхода из всего
-with-блока — `interrupt v` (D61). `resume` в Nova не существует.
-
-## Имя эффекта в коде — три позиции
-
-```nova
-fn process() Db -> ()                // 1. позиция типа
-Db.query(sql`...`)                   // 2. операция активного handler'а
-ro captured = Db                    // 3. сам активный handler как значение
-```
-
-Парсер различает по позиции.
-
-## With-блок — несколько подмен в одном
-
-```nova
-test "complex flow" {
-    with Logger = collect_into(buf),
-         Db = in_memory,
-         Time = fixed(t0) {
-        process_order(o)
-    }
-    assert(buf.contains("processed"))
-}
-```
-
-После `with` — список «эффект = handler-выражение» через запятую,
-потом **один** блок тела.
+Объявите обработчик через `effect X { … }`. Для каждой операции явно
+укажите тип результата. Обычный возврат даёт значение вызова операции.
+Чтобы выйти из внешнего блока `with` со значением, используйте
+`interrupt v`. В одном блоке `with` несколько связок
+`эффект = обработчик` можно перечислить через запятую перед телом.
+[D61](decisions/04-effects.md#d61) · [D434](decisions/04-effects.md#d434) ·
+[Исполняемый пример](effects.ru.md#объявление-эффекта-и-обработчика).
 
 ## Параллелизм — без `async/await`
 
@@ -2430,29 +2319,14 @@ fn handle_request(req Request) Net Db Detach -> Response {
 
 ### `supervised(cancel: tok) { body }`
 
-Structured cancellation с внешним токеном. Обычный `supervised`-scope
-с именованным аргументом `cancel:` ([D102](decisions/03-syntax.md#d102-именованные-аргументы-и-значения-параметров-по-умолчанию)).
-`tok` — **caller-owned** значение типа `CancelToken`: создаётся
-вызывающим кодом, переживает scope, может быть захвачен/передан.
-`tok.cancel()` извне валит все fiber'ы scope'а — на следующем
-yield-point они бросят `"scope cancelled"`.
-
-```nova
-ro tok = CancelToken.new()
-supervised(cancel: tok) {
-    spawn { do_thing() }
-    spawn { do_other() }
-}
-
-// внешний kill-switch:
-ro tok = CancelToken.new()
-spawn { Time.sleep(5_000); tok.cancel() }
-fetch_with_kill(urls, tok)
-```
-
-Token capabilities: `tok.cancel()`, `tok.is_cancelled()`,
-`tok.bind(other)` для каскадной отмены. Один токен — один живой scope
-(bind-check). Подробно — [D75](decisions/06-concurrency.md#d75-supervisedcancel-tok--структурная-отмена-с-внешним-токеном).
+Передайте `CancelToken` в именованном аргументе `cancel:`. Тип
+результата блока — `Outcome[T]`, где `T` — тип тела.
+Если токен уже отменён при входе, блок возвращает `Cancelled`
+и пропускает тело. Если токен отменяют во время выполнения, действуют
+правила прерывания текущего ожидания.
+[D75](decisions/06-concurrency.md#current-d75) ·
+[D102](decisions/03-syntax.md#d102-именованные-аргументы-и-значения-параметров-по-умолчанию) ·
+[Конкурентность и статус реализации](concurrency.ru.md).
 
 ### `Channel[T]` и `select`
 
