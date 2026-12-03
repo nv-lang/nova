@@ -302,7 +302,7 @@ ro n = 5
 ro ok = if n != 0 { true } else { false }   // explicit != 0, не truthy-int
 ```
 
-str → bool — see the TODO above (not found in std as of this revision).
+Use `str.to_bool()` to parse a boolean from a string.
 
 ---
 
@@ -429,86 +429,22 @@ truthy, a known bug-class.
 
 ---
 
-## Zero-cost implicit conversions — `#coerce` ([D429](decisions/02-types.md#d429), Plan 214/214.1)
+## Implicit conversion with `#coerce`
 
-This section covers FUNCTION pairs view/finalize only; their constraints are unchanged.
-The SUM attribute in [D496](decisions/02-types.md#d496) is a different carrier, enabling
-a built-in constructor, not a new pair function; D429 R11 still forbids duplicate function pairs.
-Sum-wrap cost follows D477/D488 and plan 172.14, with no guarantee of stack placement or zero
-allocations. This does not remove the zero-cost guarantees of view/finalize below.
+### Function pairs ([D429](decisions/02-types.md#d429))
 
-Separately from the explicit mechanisms above — the declarative `#coerce`
-attribute on a **unary** function declares an **implicit** conversion `I → O`,
-inserted by the compiler in positions with a known expected type (call-arg,
-`ro`/`mut` with an annotation, return, collection element) — WITHOUT an
-explicit call on site:
+Declare `#coerce` on an effect-free unary function to convert its input to its result type. In a position with a known expected type, write the input expression directly. An exact match takes precedence. Each pair of types has at most one declaration, and the compiler inserts at most one conversion per position. Generic pairs follow the same rules. The `as` operator uses its own conversion rules.
 
-The form is shown on a fresh example (`str @bytes()`/`StringBuilder @into_str()` —
-pairs already declared in std; showing them again here would mean a
-declaration conflict):
+- A **view** method returns a read-only borrow without allocating. The position must accept a read-only value. For example, a `str` can supply a `ro []u8` through `str @bytes()`. To obtain owned bytes, call `s.bytes().clone()`. A position that requires ownership or mutable access rejects a view with `E_READONLY_COERCE`.
+- A **finalize** method moves the result out of a `consume` receiver. For example, passing a `StringBuilder` where `str` is expected calls `@into_str()` and consumes the builder. This applies to arguments, typed bindings, fields, collection elements and returns. The ordinary rules for use after consumption and cleanup apply (D131).
 
-```nova
-type Meters { ro raw f64 }
-type Boxed consume { ro payload int }
+### Conversion to a sum type ([D496](decisions/02-types.md#d496))
 
-#coerce
-fn Meters @value() -> ro f64 => @raw            // view — Meters → ro f64
+For an already typed value, declare `#coerce` on the target sum. An exact match with the sum type takes precedence. Otherwise, exactly one variant must accept the value through one parameter of that exact type after generic substitution. Numeric widening does not participate (D491). Use `Type.Variant(value)` to select a variant explicitly.
 
-#coerce
-fn Boxed consume @unbox() -> int => @payload    // finalize — потребляющий move
-```
+The literal exception in D55 allows scalar, collection, record and map literals in a position with a known expected type to wrap in a unique matching unary variant without the attribute. An already typed value inside a literal follows the normal wrapping rule. The same conditions apply in error channels (`throw`, `?`, `??`).
 
-The call-site canon is a **bare value**, not an explicit call. The real std
-pair `str @bytes() -> ro []u8` kicks in automatically where the position
-expects `[]u8` and a `str` is on hand:
-
-```nova
-import std.runtime.write_buffer.{WriteBuffer}
-
-fn write_greeting(mut wb WriteBuffer, s str) -> () =>
-    wb.write_bytes(s)   // s неявно .bytes() — не пишем это руками
-```
-
-Any `str` expression passes this way — a literal, a variable, a call result
-(owner's decision 2026-10-01, D55 amendment): the pair is a zero-copy `ro []u8`
-view, so it does not apply where a mutable `mut []u8` is required.
-
-**Amendment 2026-10-01 (owner's decision, #1480, option (a)): read-only positions only.**
-The view also does not apply where the value is OWNED and may later become mutable —
-a return `-> []u8`, an element of `[][]u8`, a record field `f []u8`: a `mut` binding of
-such a value would write into the string's own bytes. There the explicit
-`s.bytes().clone()` is required, otherwise `E_READONLY_COERCE`. The coercion positions
-are a default (`ro`) parameter, a `ro` binding annotated `[]u8`, and any position typed
-`ro []u8` (`-> ro []u8`, `[]ro []u8`, `f ro []u8`). The rule holds for every view pair
-of D429, not only `str`.
-
-Two "lanes", both guaranteed zero-cost:
-- **view** — a non-`consume` method with a `ro` return (a borrow, no allocation);
-- **finalize** — a `consume` method with an owning return (a move; the receiver
-  is discharged at the insertion point; use-after — an ordinary linearity
-  compile error).
-
-Rules (see D429 in full): exactly one declaration per pair `(I, O)`;
-one level (chains are NOT unfolded, coercions do not compose with each other
-or with a single-wrapper — a conflict is an error, not a silent choice);
-exact-match always beats coercion; a `#coerce` function must be effect-free.
-The first declarations in std: `str @bytes() -> ro []u8`, `StringBuilder consume
-@into_str() -> str`, `WriteBuffer consume @into_bytes() -> []u8`. The mechanism
-also works for generic patterns (`Json[T] @data() -> T`, bound removal in
-Plan 214.1, 2026-07-24).
-
-`as` does **not** engage `#coerce` (D429 R10) — `as` remains a closed,
-documented-in-spec set of conversions; `#coerce` is an open user registry;
-mixing the two would give a third door to one pair.
-
-**Amendment (#520, 2026-08-09):** the finalize lane — consumption EVERYWHERE, not
-only in an explicit call. `ro s str = sb` (an annotated `let`), `Rec { s: sb }` (a
-record-literal field), `h.accept(sb)` (a method argument) and `[sb]` under an
-annotated `let` discharge `sb`'s obligation exactly like an explicit
-`sb.into_str()` — using `sb` after ANY of these forms is caught by the same
-use-after-consume (D131), and a type with `@cleanup` gets no second automatic call
-on scope exit. Return and a free-function call argument already worked this way
-before the amendment; detail — [D429 amendment](decisions/02-types.md#d429).
+Wrapping has the cost of the corresponding constructor. Representation and placement follow D477 and D488. D496 records the compiler implementation as pending.
 
 ---
 
