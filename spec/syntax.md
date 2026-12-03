@@ -1725,6 +1725,10 @@ method declarations, `Self` denotes the receiver type (D66).
 An ordinary function parameter refers to a named protocol.
 An anonymous contract can appear in a type parameter bound under D72.
 
+Ordinary protocol parameters and type bounds check the full method
+signature after type substitution. Receiver and parameter modes
+(`ro`, `mut`, `consume`) must match.
+
 D497 refines the separate case of assigning a function with a
 protocol parameter to a function-typed slot. The slot's protocol
 must supply all methods required by the assigned function.
