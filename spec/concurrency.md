@@ -39,8 +39,7 @@ finish. [D75](decisions/06-concurrency.md#current-d75) → [D455](decisions/06-c
 
 Current implementations use `Finished(value)` and `Aborted` in the
 [prelude](../std/src/prelude/concurrency.nv#L144). D455 records that
-implementation difference. See the [pilot review](decisions/README.md#consolidation-pilot)
-for its status.
+implementation difference. [Implementation status](decisions/README.md#consolidation-pilot).
 
 ## Deadlines and scope outcomes
 
@@ -113,9 +112,7 @@ boundaries.
 [D415](decisions/06-concurrency.md#current-d415) → [D446](decisions/06-concurrency.md#current-d446) → [D493](decisions/04-effects.md#current-d493)
 
 Oracle currently accepts `#share` as the author's assertion. The
-transition to a checked property requires compiler work. Any explicit
-exception will be considered after reviewing existing uses of
-`#share`. [Implementation status](decisions/README.md#consolidation-pilot)
+transition to a checked property requires compiler work. [Implementation status](decisions/README.md#consolidation-pilot)
 
 The check examines what closures capture and values that contain
 those closures. If a closure captures mutable state without synchronization,

@@ -41,8 +41,7 @@
 
 В действующей [прелюдии](../std/src/prelude/concurrency.nv#L144)
 реализации используют имена `Finished(value)` и `Aborted`. В D455
-это расхождение отмечено отдельно. См.
-[вопросы к ревью](decisions/README.md#consolidation-pilot).
+записано это расхождение. [Статус реализации](decisions/README.md#consolidation-pilot).
 
 ## Сроки и исходы областей
 
@@ -118,8 +117,7 @@
 [D415](decisions/06-concurrency.md#current-d415) → [D446](decisions/06-concurrency.md#current-d446) → [D493](decisions/04-effects.md#current-d493)
 
 Oracle пока принимает `#share` как ручательство автора. Переход к
-проверяемому свойству требует изменений в компиляторе. Явное исключение
-рассмотрим после проверки существующих применений `#share`.
+проверяемому свойству требует изменений в компиляторе.
 [Статус реализации](decisions/README.md#consolidation-pilot)
 
 Проверка учитывает содержимое замыканий и значений, которые их

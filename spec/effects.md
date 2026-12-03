@@ -42,8 +42,7 @@ fn main() Io -> () {
 
 Declare an effect with `type X effect { … }`. Create a handler with
 `effect X { … }`. Give each handler operation an explicit return type
-that matches the effect declaration. Parameter types can be inferred
-from the declaration. If the effect has one operation, you can use
+that matches the effect declaration. The compiler can infer parameter types from the declaration. If the effect has one operation, you can use
 a lambda as the handler. [D31](decisions/04-effects.md#current-d31) ·
 [D142](decisions/02-types.md#current-d142) ·
 [D61](decisions/04-effects.md#current-d61) → [D434](decisions/04-effects.md#current-d434)

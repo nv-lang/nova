@@ -150,7 +150,9 @@ The method `c.to_u8()` returns `Result[u8, RangeError]`. A code point above `0xF
 
 ### UTF-8 conversions
 
-Decoding bytes yields a UTF-8 string. The concrete overload for `[]u8` takes precedence under [D84](decisions/10-overloading.md#current-d84). Checked conversion follows D325.
+When decoding `[]u8`, the compiler selects the concrete overload under
+[D84](decisions/10-overloading.md#current-d84).
+[D325](decisions/04-effects.md#current-d325) defines the checked conversion.
 
 | Call | Result |
 |---|---|

@@ -28,9 +28,8 @@ Process exit through `exit` bypasses scope cleanup.
 [D314](decisions/03-syntax.md#current-d314)
 
 Use `consume x = expr { … }` to bind a resource for one scope, or
-`consume x { … }` for an existing owned binding. On exit, the
-resource is cleaned up once if the scope still owns it. A completed
-ownership transfer moves the cleanup obligation to the new owner.
+`consume x { … }` for an existing owned binding. If the scope still owns the resource on exit, it cleans up the
+resource once. After a transfer, the new owner is responsible for cleanup.
 [D188](decisions/03-syntax.md#current-d188) → [D314](decisions/03-syntax.md#current-d314)
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_cleanup_order_example.nv -->
@@ -105,9 +104,8 @@ any size. [D32](decisions/02-types.md#current-d32) → [D488](decisions/02-types
 A function with `#realtime nogc` follows the suspension and
 allocation restrictions in [D172](decisions/06-concurrency.md#current-d172).
 
-D6 describes explicit allocation regions. The Oracle example above
-checks mutation through a parameter and does not exercise regions.
-[D6](decisions/05-memory.md#current-d6)
+See [D6](decisions/05-memory.md#current-d6) for the rules on explicit
+allocation regions.
 
 ## Caller location
 

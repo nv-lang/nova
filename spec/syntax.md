@@ -896,7 +896,7 @@ makes the embedded fields and methods accessible through the outer
 record. If the outer record declares a method with the same name,
 that method takes precedence. Include the field `account` in the
 path to address the embedded value. Each record retains its own
-type. The field name follows D30.
+type. Choose the field name according to [D30](decisions/03-syntax.md#current-d30).
 
 The runnable example uses an explicit path for `with_bonus()` and
 `total`. Oracle 0.1.11 accepts direct access through the outer
