@@ -3,6 +3,32 @@
 
 **English** | [Русский](running-tests.ru.md)
 
+## Your first test
+
+In the `hello` project from the [quickstart](quickstart.md), create
+`first_test.nv` beside `nova.toml` and `hello.nv`.
+
+```nova
+module hello
+
+fn double(n int) -> int => n * 2
+
+test "double returns twice its input" {
+    assert(double(3) == 6)
+}
+```
+
+From the project directory, run the test file:
+
+```sh
+nova test first_test.nv
+```
+
+The summary shows `PASS: 1  FAIL: 0`. The assertion checks that
+`double(3)` returns `6`.
+
+## Nova repository tests
+
 Build the `nova` command from the repository root. Pass both paths to
 run the language tests and standard library tests.
 
@@ -29,11 +55,10 @@ nova test spec_tests std --rerun-failed                 # only failed-last-time
 
 ## Single-test debugging
 
-No walkdir, no parallel overhead:
+To rerun the first test with Clang, pass the test file explicitly:
 
 ```sh
-./compiler-codegen/target/debug/nova-codegen test-build nova_tests/basics/literals.nv \
-    --toolchain clang --keep-artifacts
+nova test first_test.nv --toolchain clang
 ```
 
 ## Toolchain setup

@@ -8,20 +8,13 @@ source_date: 2026-08-02
 
 [English](quickstart.md) | **Русский**
 
-Эта страница доведёт вас от скачанного релизного архива до работающей программы на
-Nova за несколько минут, а затем до чуть более крупного примера, показывающего
-две вещи, которые отличают Nova: эффекты в сигнатурах функций и
-структурированную конкурентность без `async`/`await`.
-
-Nova — компилируемый язык: `nova build` превращает `.nv`-файл в C, а затем в
-нативный бинарник через системный C-компилятор. Интерпретатора нет (`nova run`
-намеренно не поддерживается) — `nova build` и `nova test` это две команды,
-которыми вы будете пользоваться.
+Установите Oracle, соберите первую программу Nova и запустите её.
+`nova build` создаёт исполняемый файл через системный C-компилятор.
 
 ## Установка (Windows x64)
 
-1. Скачайте [`nova-oracle-0.1.10-windows-x86_64.zip`](https://github.com/nv-lang/nova/releases/download/oracle-v0.1.10/nova-oracle-0.1.10-windows-x86_64.zip)
-   из [релиза Oracle 0.1.10](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.10) и
+1. Скачайте [`nova-oracle-0.1.11-windows-x86_64.zip`](https://github.com/nv-lang/nova/releases/download/oracle-v0.1.11/nova-oracle-0.1.11-windows-x86_64.zip)
+   из [релиза Oracle 0.1.11](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.11) и
    распакуйте куда угодно, например в `C:\nova`.
 2. В сессии PowerShell, из папки, куда вы распаковали архив, выполните
    **dot-source** скрипта настройки (ведущее `. ` важно — без него переменные
@@ -43,7 +36,7 @@ Nova — компилируемый язык: `nova build` превращает 
 
    ```powershell
    nova --version
-   # nova 0.1.10
+   # nova 0.1.11
    ```
 
 4. Вам также понадобится C-компилятор на машине — Nova компилирует в C, а не
@@ -53,24 +46,17 @@ Nova — компилируемый язык: `nova build` превращает 
 
 ### Установка (Linux x86-64)
 
-1. Скачайте и распакуйте [архив Oracle 0.1.10 для Linux](https://github.com/nv-lang/nova/releases/download/oracle-v0.1.10/nova-oracle-0.1.10-linux-x86_64.tar.gz).
+1. Скачайте и распакуйте [архив Oracle 0.1.11 для Linux](https://github.com/nv-lang/nova/releases/download/oracle-v0.1.11/nova-oracle-0.1.11-linux-x86_64.tar.gz).
 2. В Bash перейдите в каталог распакованного архива и выполните команды.
 
    ```bash
    source ./setup-env.sh
    nova --version
-   # nova 0.1.10
+   # nova 0.1.11
    ```
 
 3. Установите C-компилятор, чтобы собирать программы. Если вы собираете
    сам Oracle из исходников, следуйте [руководству для Linux](linux-build.ru.md).
-
-### Экспериментальный компилятор Carina
-
-[Carina 0.2.3](https://github.com/nv-lang/nova/releases/tag/carina-v0.2.3) доступна для
-[Windows x86-64](https://github.com/nv-lang/nova/releases/download/carina-v0.2.3/nova-carina-0.2.3-windows-x86_64.zip)
-и [Linux x86-64](https://github.com/nv-lang/nova/releases/download/carina-v0.2.3/nova-carina-0.2.3-linux-x86_64.tar.gz).
-Для команд из следующих разделов используйте Oracle.
 
 ## Привет, Nova
 
@@ -110,103 +96,37 @@ nova build hello.nv
 нативный бинарник). Есть также `nova check` (только type-check, без
 C-компилятора) и `nova test` (запускает файловые блоки `test { ... }`).
 
-## Пример побольше: эффекты + конкурентность
+В Linux выполните:
 
-Однострочник выше не показывает, что делает Nova интересной. Вот это
-показывает — это настоящий файл `examples/mini_aggregator.nv` из репозитория
-Nova, ~30 строк, без сети, без UI:
-
-```nova
-module nova_examples.mini_aggregator
-
-import std.time.duration
-
-const BUDGET_MS int = 120   // total budget for the whole run, ms
-
-// One "source": waits its own latency (simulated network call) and
-// reports on a channel. A spawn that misses the shared deadline is
-// genuinely cancelled — not left running in the background with its
-// result thrown away.
-fn probe(latency_ms int, deadline Monotonic) Time -> str {
-    ro { tx, rx } = Channel[bool].new(1)
-    // A `with Fail[T]` handler runs IN THE FIBER of the failing operation,
-    // not the installing scope's fiber (see spec/decisions/06-concurrency.md
-    // D441) — a bare `mut` flag captured there is a data race under M:N.
-    // `AtomicBool` is the synchronized alternative.
-    mut timed_out = AtomicBool.new(false)
-    with Fail[TimeoutError] = |_e| { timed_out.store(true) } {
-        supervised(deadline: deadline) {
-            spawn {
-                Time.sleep(latency_ms)
-                ro _ = tx.try_send(true)
-            }
-        }
-    }
-    if timed_out.load() {
-        "cancelled"
-    } else {
-        match rx.try_recv() {
-            Some(_) => "done"
-            None    => "cancelled"
-        }
-    }
-}
-
-// Fan-out: all sources start AT ONCE, results collected into []str.
-fn fan_out(latencies []int, deadline Monotonic) Time -> []str {
-    ro outcomes = parallel for i int in 0..latencies.len() {
-        probe(latencies[i], deadline)
-    }
-    outcomes
-}
-
-fn main() Time {
-    ro latencies []int = [20, 40, 60, 80, 300, 800]   // ms; last two miss the budget
-    ro t0 Monotonic = Monotonic.now()
-    ro deadline Monotonic = t0 + BUDGET_MS.to_millis()
-    ro outcomes = fan_out(latencies, deadline)
-    mut done = 0
-    mut cancelled = 0
-    for i int in 0..outcomes.len() {
-        if outcomes[i] == "done" { done = done + 1 } else { cancelled = cancelled + 1 }
-    }
-    ro now Monotonic = Monotonic.now()
-    ro wall = now.elapsed_since(t0)
-    println("done=${done} cancelled=${cancelled} wall=${wall.millis()}ms")
-}
+```bash
+nova build hello.nv
+./hello
+# Hello, Nova!
 ```
 
-Соберите и запустите из клона репозитория Nova (файл лежит в `examples/`,
-рядом с `nova.toml`, который уже объявляет рабочее пространство):
+Когда программа напечатает `Hello, Nova!`, добавьте [первый тест](running-tests.ru.md).
 
-```powershell
-cd examples
-nova build mini_aggregator.nv -o mini_agg
-.\mini_agg
-# done=3 cancelled=3 wall=155ms
-```
+## Куда перейти после первого запуска
 
-(Примечание: с явным `-o name` выходной файл называется ровно `name` — `.exe`
-не добавляется, даже несмотря на то, что это обычный PE-бинарник на Windows.
-Без `-o` команда `nova build hello.nv` называет выход `hello.exe` по имени
-входного файла.)
+- [Запустите первый тест](running-tests.ru.md) в проекте `hello`.
+- [Создайте пакет из двух модулей](authoring-a-module.ru.md) и вызовите
+  функцию через импорт.
+- [Запустите дочерний файбер](structured-concurrency.ru.md) и дождитесь
+  его завершения.
 
-Точное распределение `done`/`cancelled` и время `wall` зависят от тайминга —
-важно структурное: шесть источников стартуют вместе, два самых медленных
-(300ms, 800ms) не успевают завершиться, потому что превышают общий бюджет
-120ms, и они реально отменяются (`supervised(deadline:)`), а не остаются
-работать после отбрасывания их результата. Обратите внимание на то, чего здесь
-**нет**: ни `async fn`, ни `.await`, ни `Future<T>` в типе возврата — `Time` в
-сигнатуре функции это единственный маркер того, что код трогает часы, а
-`spawn`/`parallel for`/`supervised` дают структурированную конкурентность без
-отдельного «async»-диалекта языка.
+## Экспериментальный компилятор Carina
+
+[Carina 0.2.3](https://github.com/nv-lang/nova/releases/tag/carina-v0.2.3) доступна для
+[Windows x86-64](https://github.com/nv-lang/nova/releases/download/carina-v0.2.3/nova-carina-0.2.3-windows-x86_64.zip)
+и [Linux x86-64](https://github.com/nv-lang/nova/releases/download/carina-v0.2.3/nova-carina-0.2.3-linux-x86_64.tar.gz).
+Для примеров на этой странице используйте Oracle.
 
 ## Куда дальше
 
 - [spec/overview.ru.md](../../spec/overview.ru.md) — основные идеи, что у кого
   заимствовано, обзор тулинга.
 - [examples/flagship/aggregator](../../examples/flagship/aggregator) —
-  полноразмерная версия примера выше: настоящий HTTP-сервер (через пакет
+  полноразмерный пример: настоящий HTTP-сервер (через пакет
   `http`), веб-UI с визуализацией waterfall и та же сигнатура эффектов
   `Net Time Emit`, проверяемая компилятором (`--strict-effects`). Поставляется
   со своим Dockerfile.

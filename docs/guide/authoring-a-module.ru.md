@@ -8,29 +8,62 @@ source_date: 2026-08-02
 
 [English](authoring-a-module.md) | **Русский**
 
-> Общий гайд: от пустого каталога до публикуемого пакета. Native-backed модуль
-> (обёртка над `.c`/готовой `.lib`) — **частный случай** в конце (§7):
-> native-модуль обязан собираться БЕЗ Rust/cargo — только `.nv` + опционально
-> `.c` (компилит clang) + опционально готовая `.lib`/`.a` (линкуется, не
-> собирается).
->
-> Смежные документы (не дублируются здесь, а до-читываются по ссылке):
-> [module-conventions](../dev/module-conventions.md) (дизайн модуля: эффект-плумбинг,
-> value/must-consume-типы, домен ошибок), [nv-coding-style](../dev/nv-coding-style.md)
-> (стиль `.nv`-кода), [ffi-cookbook](ffi-cookbook.md) (механика FFI:
-> `extern "C"`, указатели, `CStr`, `[ffi]`), [spec D78](../../spec/decisions/07-modules.md#d78-package-tooling-novatoml-novalock-registry-chain-workspace)
-> (нормативные правила `nova.toml` / module-path).
+Создайте пакет с двумя модулями. Модуль `greet.words` экспортирует
+функцию, а корневой модуль `greet` импортирует её и выводит результат.
+Команды предполагают, что `nova` уже доступна в терминале.
+[Установка Nova](quickstart.ru.md)
 
-## 0. TL;DR
+## Первый пакет
 
-1. Создай каталог; положи в корень `nova.toml` с `[package] name`, а
-   `.nv`-файлы — в `src/` (`[lib] src = "src"`, §1).
-2. Пиши `.nv`-файлы — **путь файла = путь модуля** (`foo/bar.nv` ⇒ `module foo.bar`).
-3. Тесты — рядом, в файлах `*_test.nv` (или `test "…" { }`-блоки внутри модуля).
-4. Публичную поверхность помечай `export` + `#stable(since = "X")`.
-5. Нужны C-артефакты — задекларируй их в `[ffi]` (готовый `.c`-шим + опционально
-   готовая `.lib`/`.a`); при импорте модуля они соберутся и слинкуются
-   автоматически (§7).
+В новом каталоге `greet` создайте `nova.toml`:
+
+```toml
+[package]
+name = "greet"
+version = "0.1.0"
+
+[lib]
+src = "src"
+```
+
+Создайте `src/words.nv`:
+
+```nova
+module greet.words
+
+export fn hello() -> str => "Hello, Nova!"
+```
+
+Создайте `src/greet.nv`:
+
+```nova
+module greet
+
+import greet.words.{hello}
+
+fn main() Io -> () => println(hello())
+
+test "greeting comes from the words module" {
+    assert(hello() == "Hello, Nova!")
+}
+```
+
+Из каталога пакета соберите и запустите программу. Для Linux:
+
+```sh
+nova build src/greet.nv -o greet
+./greet
+```
+
+В PowerShell:
+
+```powershell
+nova build src/greet.nv -o greet.exe
+.\greet.exe
+```
+
+Программа печатает `Hello, Nova!`. Команда `nova test src`
+запускает тест импорта. В сводке появляется `PASS: 1  FAIL: 0`.
 
 ## 1. Layout пакета
 
