@@ -1111,61 +1111,32 @@ points at the expression the author wrote.
 
 The norm is [D476](decisions/03-syntax.md); no compiler implements it yet.
 
-### Recursive types — the `indirect` marker (D477)
+### Recursive types and `indirect`
 
-A sum is placed **by value**, so a variant whose payload contains the type itself
-would have an infinite size. Indirection is declared **explicitly**, by a marker on
-the declaration:
+[D477](decisions/02-types.md#d477) defines sum representation and
+explicit indirection. If a recursive payload would make the type
+infinitely large, break the cycle with `indirect`. Escape analysis
+determines placement under [D488](decisions/02-types.md#d488).
 
-```nova
-type SqlType enum
-    | TInt
-    | indirect TList(SqlType)      // the variant's payload lives behind a pointer
-```
+- In a sum type, write the marker before the variant name, as in
+  `indirect Node(Tree, Tree)`. Indirection applies to the entire
+  payload. The variant pattern binds its values directly.
+- In a `value` record, write the marker after the field name, as in
+  `child indirect Option[Job]`.
+- The marker is also valid without recursion. A payload already
+  represented by a heap reference gains no further level of indirection.
 
-The box is invisible at the use site: a `match` arm binds the inner value directly,
-and no `unsafe` is required.
+A recursive value needs a base case, such as `Leaf(int)` or `None`.
+D477 distinguishes an infinite size without indirection
+(`E_RECURSIVE_NEEDS_INDIRECT`) from a missing base case
+(`E_RECURSIVE_NO_BASE_CASE`). An ordinary heap record can refer to
+itself through its existing reference representation.
 
-**Value placement is Carina's to implement** (plan 274, T2); the oracle has none
-planned — the owner's criterion is to change the oracle only for what Carina
-cannot build without, and a heap sum does not block her. **As of D477 sec 5b
-(2026-09-25) the oracle PARSES the marker** — the token is accepted and
-discarded, the sum stays on the heap as always — which unblocks code written
-against the future syntax (plan 286) without granting placement:
-`E_RECURSIVE_NEEDS_INDIRECT` and `E_RECURSIVE_NO_BASE_CASE` below are Carina's
-only, too.
-
-```nova
-match t {
-    SqlType.TList(inner) => …      // inner : SqlType
-    _                    => …
-}
-```
-
-**Where the marker sits is one rule applied to two shapes:** it goes on the unit
-whose size is computed separately. A sum's size is the maximum over its variants,
-so the marker goes on the **variant**; a `value`-record's size is the sum of its
-fields, so it goes on the **field**:
-
-```nova
-type Job value {
-    name str
-    job indirect Option[Job]
-}
-```
-
-**The marker answers "how much space", not "where does it stop".** A bare
-`job indirect Job` with no `Option` has a finite size and is still unbuildable:
-constructing a `Job` would require a finished `Job`. The base case comes from an
-`Option` or from a leaf variant, and the compiler distinguishes the two refusals
-(`E_RECURSIVE_NEEDS_INDIRECT` and `E_RECURSIVE_NO_BASE_CASE`) because they call for
-different fixes.
-
-**A plain record needs no marker:** a by-value reference to a heap type is
-pointer-sized rather than object-sized, so `type Job { job Option[Job] }` is finite
-without it. The obligation lands on exactly those who asked for by-value placement.
-
-The norm is [D477](decisions/02-types.md); no compiler implements it yet.
+Oracle 0.1.11 reads the marker on variants and keeps the sum on
+the heap. The [executable example](../spec_tests/conformance/standalone/d477_5b_indirect_parse_only_oracle_pos.nv)
+checks tree construction and matching. The checked Carina rejects the
+marker. [Plan 274.15](../docs/plans/274.15-infinite-type-detector.md)
+covers the representation and diagnostics.
 
 ## Creating values and pattern matching
 
