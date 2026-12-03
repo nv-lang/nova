@@ -13,6 +13,16 @@ to reach members of that namespace. [D29](decisions/07-modules.md#current-d29)
 Module import cycles are allowed. The resolver collects declarations
 before resolving uses in bodies. [D29](decisions/07-modules.md#current-d29) → [D291](decisions/07-modules.md#current-d291)
 
+Set `[lib] src` to `"."` for the package root or `"src"` for its
+source directory. The compiler rejects other values. Files directly
+in the root declare the module named after the root and can refer to
+one another without imports. The module name omits the `src` segment.
+If an application has no library name, use the name of the directory
+that contains `src`. For example, in the `http_proxy_chain` directory,
+`src/*.nv` declares `module http_proxy_chain` and `src/app/*.nv`
+declares `module http_proxy_chain.app`.
+[D78](decisions/07-modules.md#current-d78)
+
 [Nested module test](../spec_tests/conformance/standalone/nested_module_two_levels_pos.nv).
 
 ## Imports and re-exports

@@ -361,24 +361,19 @@ floating-point number from a string.
 | Constants (`const`) | **SCREAMING_SNAKE_CASE** | `MAX_PAYLOAD`, `DEFAULT_TIMEOUT` |
 | Modules | **snake_case** via dots | `module admin.audit`, `module std.duration` |
 
-**Acronyms — PascalCase, not UPPERCASE.** `Db`, not `DB`. `Http`, not `HTTP`.
-`Json`, not `JSON`. `Url`, not `URL`. Rule: an acronym is an ordinary word.
+Write acronyms as ordinary PascalCase words, such as `Db`, `Http`,
+`Json`, and `Url`.
 
-**Where a module name comes from — it is not arbitrary.** The source root is either
-the package itself or its `src` folder (`[lib] src` accepts only `"."` and `"src"`;
-a third value is rejected by the compiler). The word `src` never enters a module name.
-Module name = root name + the folders on the path from the root: in package `http` the
-file `src/server/router.nv` declares `module http.server`. Files lying directly in the
-root are ONE module named after the root, and see each other without imports. For an
-application without a library name the root is called after the folder that owns
-`src`: `examples/flagship/http_proxy_chain/src/*.nv` → `module http_proxy_chain`,
-`src/app/*.nv` → `module http_proxy_chain.app`. Details —
-[D78](decisions/07-modules.md#current-d78) (rev-6).
+Build a module name from the root name followed by the directories on
+the path from the root. For example, in the `http` package,
+`src/server/router.nv` declares `module http.server`. See
+[Modules](modules.md) for root selection and access between files.
+[D78](decisions/07-modules.md#current-d78)
 
 **Reserved method names** (operator overloading, [D46](decisions/03-syntax.md#current-d46)):
 `@plus`, `@minus`, `@times`, `@div`, `@rem`, `@neg`, `@bitand`, `@bitor`,
 `@bitxor`, `@bitnot`, `@shl`, `@shr`, `@equal`, `@compare`, `@index`.
-(`@not` RETRACTED 2026-08-02 — `!` is no longer overloadable.)
+The `!` operator cannot be overloaded.
 Do not use them for other purposes.
 
 **Contract conventions:**
@@ -428,23 +423,18 @@ Do not use them for other purposes.
   consume obligation, as do typed closure and handler operation parameters.
   [D133](decisions/02-types.md#current-d133) →
   [D432](decisions/02-types.md#current-d432)
-- **The alias rule follows a ro place into a TUPLE ELEMENT**
-  ([D246](decisions/02-types.md#current-d246), registry 221.1
-  #717 hole 1). A place rooted in a ro name carried in a tuple element is
-  judged against THAT ELEMENT's declared type, not against the tuple as a
-  whole: `fn wrap(v []int) -> ([]int, int) => (v, v.len())` is
-  `E_READONLY_COERCE`, and the canon is `-> (ro []int, int)`. Measured before
-  the rule existed: the caller wrote `pair.0[0] = 999` and the write landed in
-  the frozen source. An element declared `ro`, an element holding a fresh value
-  (a call, a literal, a constructor), and a fully-stack element are exempt
-  exactly as they are in the bare return position -- the same check judges both.
-- **`ro` infects by alias only**
-  ([D246](decisions/02-types.md#current-d246), registry 221.1
-  #717). A local whose value is a place rooted in a ro name (`ro al = v`,
-  `ro f = v.field`, `ro e = v[i]`) is itself ro and cannot be returned under a
-  non-`ro` return type -- branch tails of `if`/`match` included. A local bound
-  to a FRESH value (a call result, a literal, a constructor, `.clone()`) is an
-  ordinary local, however non-mutable its binding is.
+- **Read-only access through an alias.** If a local binding refers to
+  a value through a `ro` name, access through the binding remains `ro`.
+  This applies to `ro al = v`, `ro f = v.field`, and `ro e = v[i]`.
+  The compiler rejects returning such an alias as mutable, including
+  from an `if` or `match` arm. A fresh value, such as the result of
+  `.clone()`, keeps its own access mode.
+- **Tuple elements.** If you return an alias in a tuple, the compiler
+  checks access against the declared type of that element.
+  For `fn wrap(v []int) -> ([]int, int) => (v, v.len())`, the compiler
+  reports `E_READONLY_COERCE`. Use `(ro []int, int)` as the result type.
+  The check accepts a `ro` element, a fresh value, or a wholly stack
+  value. [D246](decisions/02-types.md#current-d246)
 - **Tuple with named fields.** Pass required fields by position and fields
   with defaults by name. Declare fields with defaults after required fields.
   The compiler rejects `type BadOrder(a int = 7, b int)` and
@@ -966,7 +956,17 @@ fn main() Io -> () {
 taking the value out, `p.view(f)` / `p.view_at(i, f)` lends the element to a closure as a view
 parameter. The rules are the same in safe and unsafe code.
 
-**What `mut` on a parameter means** (D326 Р3, amendment 2026-09-24): the right to change the value RECEIVED, not a link to the caller's variable. For a value type the value is the caller's storage — assigning it is visible outside. For a heap type the value is the object: changing the object is visible, while assigning the parameter only rebinds the local name, and the compiler warns `W_MUT_HEAP_PARAM_REBIND`. Heap-ness is a property of the REPRESENTATION (amendment 2026-10-03): a record without `value`, a newtype over a heap type and a function value `fn(..) -> ..` are heap types — a temporary of one is a legal `mut` argument; primitives, `value` records, sums and tuples are value types.
+**Mutation through a `mut` parameter.** For a stack value,
+assignment to the parameter changes the value in the caller's
+storage. For a heap value, the caller observes mutations to the
+object. Assignment to the parameter in this case changes only
+the local binding. The compiler reports `W_MUT_HEAP_PARAM_REBIND`.
+
+You can pass a temporary with a heap representation as a `mut`
+argument. This includes records without `value`, newtypes over
+heap types, and function values. Primitives, `value` records,
+sums, and tuples have stack representations.
+[D326](decisions/02-types.md#current-d326)
 
 ### Field mutability
 
