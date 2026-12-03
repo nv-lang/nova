@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise all four checks with a dated local Git history."""
+"""Exercise the specification checks with a dated local Git history."""
 
 import importlib
 import os
@@ -21,6 +21,7 @@ class SpecCurrentTest(unittest.TestCase):
         self.root = Path(temp.name)
         self.source = "spec/decisions/06-concurrency.md"
         self.chapters = ["spec/concurrency.ru.md", "spec/concurrency.md"]
+        self.extra_paths = []
         self.run_git("init", "-q")
         self.rule = """## D1. First
 <a name="current-d1"></a>
@@ -56,7 +57,7 @@ A separate rule.
         return subprocess.check_output(["git", "-C", str(self.root), *args], env=env, text=True)
 
     def commit(self, day):
-        paths = [self.source, *self.chapters, *map(str, guard.CONTENTS.values()), str(guard.INDEX), str(guard.REVIEWS)]
+        paths = [self.source, *self.chapters, *self.extra_paths, *map(str, guard.CONTENTS.values()), str(guard.INDEX), str(guard.REVIEWS)]
         self.run_git("add", "--", *paths)
         env = dict(os.environ, GIT_AUTHOR_DATE=f"{day}T12:00:00+00:00",
                    GIT_COMMITTER_DATE=f"{day}T12:00:00+00:00",
@@ -126,6 +127,69 @@ A separate rule.
         self.check(error="missing link to concurrency.ru.md")
         self.write(page, "[Concurrency](concurrency.ru.md)\n")
         self.check()
+
+    def test_norm_and_snapshot_without_pages(self):
+        self.write(self.source, self.rule.replace("Revised rule.", "Updated rule."))
+        self.check("--record-review", "concurrency")
+        self.commit("2020-01-02")
+        self.check("--base", self.base, error="D2: update both concurrency pages in the same commit")
+
+    def test_norm_with_pages_but_without_snapshot(self):
+        self.write(self.source, self.rule.replace("Revised rule.", "Updated rule."))
+        for chapter in self.chapters:
+            self.write(chapter, self.citation + "\nUpdated wording.\n")
+        self.commit("2020-01-02")
+        self.check("--base", self.base, error="D2: update the concurrency review snapshot in the same commit")
+
+    def test_norm_and_both_pages_in_one_commit(self):
+        self.write(self.source, self.rule.replace("A separate rule.", "Updated unrelated rule."))
+        self.commit("2020-01-02")
+        self.check("--base", self.base)
+        self.write(self.source, self.rule.replace("Revised rule.", "Updated rule."))
+        for chapter in self.chapters:
+            self.write(chapter, self.citation + "\nUpdated wording.\n")
+        self.check("--record-review", "concurrency")
+        self.commit("2020-01-03")
+        self.check("--base", self.base)
+
+    def test_untagged_replacement(self):
+        self.write(self.source, self.rule + "\n## D4. Replacement\n\n### Supersedes\n\nD2.\n")
+        self.commit("2020-01-02")
+        self.check("--base", self.base, error="tag D4; it revises D2")
+
+    def test_revision_requires_index_in_same_commit(self):
+        new = self.rule.replace("revised-by: -; revises: D1", "revised-by: D3; revises: D1")
+        new = new.replace("## D3. Neighbor\n", '## D3. Neighbor\n<a name="current-d3"></a>\n'
+                          '<!-- feature: concurrency; revised-by: -; revises: D2 -->\n')
+        self.write(self.source, new)
+        for chapter in self.chapters:
+            self.write(chapter, self.citation + "\n[D3](decisions/06-concurrency.md#current-d3)\n")
+        self.check("--record-review", "concurrency")
+        self.commit("2020-01-02")
+        self.check("--write-index")
+        self.commit("2020-01-03")
+        self.check("--base", self.base, error="update the feature index with the revision metadata")
+
+    def test_shared_source_requires_both_features(self):
+        new = self.rule.replace("## D3. Neighbor\n", '## D3. Neighbor\n<a name="current-d3"></a>\n'
+                                '<!-- feature: effects; revised-by: -; revises: - -->\n')
+        self.write(self.source, new)
+        for language, index in guard.CONTENTS.items():
+            chapter = guard.chapter_path("effects", language)
+            self.extra_paths.append(str(chapter))
+            self.write(chapter, self.citation + "\n[D3](decisions/06-concurrency.md#current-d3)\n")
+            current = (self.root / index).read_text(encoding="utf-8")
+            self.write(index, current + f"[Effects]({chapter.name})\n")
+        self.check("--write-index")
+        self.check("--record-review", "effects")
+        self.commit("2020-01-02")
+        both_features = self.run_git("rev-parse", "HEAD").strip()
+        self.write(self.source, new.replace("Revised rule.", "Updated rule."))
+        for chapter in self.chapters:
+            self.write(chapter, self.citation + "\nUpdated wording.\n")
+        self.check("--record-review", "concurrency")
+        self.commit("2020-01-03")
+        self.check("--base", both_features, error="D2: update both effects pages in the same commit")
 
     def test_freshness(self):
         self.write(self.source, self.rule.replace("A separate rule.", "An old unrelated edit."))

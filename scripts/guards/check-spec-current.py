@@ -14,7 +14,7 @@ import subprocess
 import sys
 import tarfile
 
-from spec_dblocks import HEAD, decision_files, read_lines, scan
+from spec_dblocks import HEAD, SECTION, decision_files, read_lines, scan
 
 DECISIONS = Path("spec/decisions")
 SPEC = Path("spec")
@@ -26,12 +26,13 @@ METADATA = re.compile(
     r"<!-- feature: ([a-z][a-z0-9-]*); revised-by: (-|D\d+(?: D\d+)*);"
     r" revises: (-|D\d+(?: D\d+)*)(; status: superseded)? -->"
 )
-def chapter_path(feature, language):
-    suffix = ".ru.md" if language == "ru" else ".md"
-    return SPEC / f"{feature}{suffix}"
 CITATION = re.compile(r"\[(D\d+)\]\(([^()\s]+)\)")
 EDGE = re.compile(r"\[(D\d+)\]\([^()\s]+\) → (?=\[(D\d+)\]\()")
 
+
+def chapter_path(feature, language):
+    suffix = ".ru.md" if language == "ru" else ".md"
+    return SPEC / f"{feature}{suffix}"
 
 @dataclass(frozen=True)
 class Decision:
@@ -177,23 +178,166 @@ def check_sync(root, base, features):
     assert_pair((changed + untracked).decode().split("\0"), "working tree", pairs)
 
 
+def decision_blocks(lines):
+    blocks = {}
+    number = None
+    fence = False
+    for line in lines:
+        if line.lstrip().startswith("```"):
+            fence = not fence
+        heading = HEAD.match(line) if not fence else None
+        if heading:
+            number = f"D{heading[2]}"
+            blocks.setdefault(number, [])
+        elif not fence and line.startswith("## "):
+            number = None
+        if number:
+            blocks[number].append(line)
+    return blocks
+
+
+def block_digest(number, lines):
+    norm = "\n".join(line for line in lines if not METADATA.fullmatch(line)
+                     and line != f'<a name="current-{number.lower()}"></a>')
+    return sha256(norm.strip().encode()).hexdigest()
+
+
 def digests(files):
-    result = {}
-    for path, lines in files:
-        number = None
-        fence = False
-        for line in lines:
-            if line.lstrip().startswith("```"):
-                fence = not fence
-            heading = HEAD.match(line) if not fence else None
-            if heading:
-                number = f"D{heading[2]}"
-                result.setdefault((path, number), [])
-            elif not fence and line.startswith("## "):
-                number = None
-            if number and not (METADATA.fullmatch(line) or line == f'<a name="current-{number.lower()}"></a>'):
-                result[path, number].append(line)
-    return {key: sha256("\n".join(lines).strip().encode()).hexdigest() for key, lines in result.items()}
+    return {(path, number): block_digest(number, block) for path, lines in files
+            for number, block in decision_blocks(lines).items()}
+
+
+def commit_diffs(root, base):
+    raw = git(root, "log", "--reverse", "--topo-order", "--full-history", "--raw",
+              "--no-abbrev", "--no-renames", "--diff-merges=first-parent",
+              "--format=%x1e%h", "-z", f"{base}..HEAD", "--", str(SPEC)).decode()
+    for record in raw.split("\x1e")[1:]:
+        commit, *fields = record.strip("\0").split("\0")
+        changes = {}
+        for header, path in zip(fields[::2], fields[1::2]):
+            _, _, before, after, _ = header.split()
+            changes[Path(path)] = (before, after)
+        yield commit, changes
+
+
+def read_blobs(root, object_ids):
+    requested = sorted({oid for oid in object_ids if oid.strip("0")})
+    if not requested:
+        return {}
+    raw = subprocess.check_output(
+        ["git", "-C", str(root), "cat-file", "--batch"],
+        input=("\n".join(requested) + "\n").encode(), stderr=subprocess.PIPE,
+    )
+    blobs = {}
+    with BytesIO(raw) as stream:
+        for reference in requested:
+            header = stream.readline().decode().split()
+            if header[-1:] == ["missing"] and ":" in reference:
+                continue
+            if len(header) != 3 or header[1] != "blob":
+                raise ValueError(f"cannot read Git blob {reference}")
+            blobs[reference] = stream.read(int(header[2])).decode()
+            stream.read(1)
+    return blobs
+
+
+def metadata(block):
+    if len(block) > 2:
+        return METADATA.fullmatch(block[2])
+    return None
+
+
+def replacement_refs(block):
+    refs = set()
+    in_section = False
+    fence = False
+    for line in block:
+        if line.lstrip().startswith("```"):
+            fence = not fence
+            continue
+        if fence:
+            continue
+        if line.startswith("### "):
+            in_section = bool(SECTION.match(line))
+        change = re.match(r"^>[\s*]*(?:Амендирует|Расширяет|Уточняет|Заменяет|Amends|Supersedes)\b", line, re.I)
+        replaced = re.match(r"^(?:>\s*)?\*{0,2}(D\d+)\s+(?:is superseded|заменён)\b", line, re.I)
+        if in_section or change:
+            refs.update(re.findall(r"\bD\d+\b", line))
+        if replaced:
+            refs.add(replaced[1].upper())
+    return refs
+
+
+def check_commit_discipline(root, base):
+    if not base:
+        return
+    relevant = []
+    objects = set()
+    for commit, changes in commit_diffs(root, base):
+        decisions = {path for path in changes if path.parent == DECISIONS
+                     and path.suffix == ".md" and path != INDEX}
+        if not decisions and REVIEWS not in changes:
+            continue
+        review_refs = (f"{commit}^:{REVIEWS}", f"{commit}:{REVIEWS}")
+        objects.update(review_refs)
+        objects.update(oid for path in decisions for oid in changes[path])
+        relevant.append((commit, changes, decisions, review_refs))
+    blobs = read_blobs(root, objects)
+    for commit, changes, paths, review_refs in relevant:
+        if not any(reference in blobs for reference in review_refs):
+            continue  # Commit predates the topical-page review ledger.
+        reviews = [json.loads(blobs.get(reference, "{}")) for reference in review_refs]
+        by_source = {}
+        for review in reviews:
+            for feature, ids in review.items():
+                for number in ids:
+                    by_source.setdefault(number, set()).add(feature)
+        required = {}
+        index_changed = False
+        for path in sorted(paths):
+            old, new = (decision_blocks(blobs.get(oid, "").splitlines()) for oid in changes[path])
+            for number in sorted(old.keys() | new.keys()):
+                before = old.get(number, [])
+                after = new.get(number, [])
+                if before == after:
+                    continue
+                prev_tag, next_tag = metadata(before), metadata(after)
+                prior_fields = prev_tag.groups() if prev_tag else None
+                next_fields = next_tag.groups() if next_tag else None
+                if not next_tag and not prev_tag and not before:
+                    covers = replacement_refs(after) & by_source.keys()
+                    if covers:
+                        raise ValueError(f"{commit}: tag {number}; it revises {', '.join(sorted(covers))}")
+                features = set(by_source.get(number, ()))
+                for tag in (prev_tag, next_tag):
+                    if tag:
+                        features.add(tag[1])
+                if not features:
+                    continue
+                prior_index = prior_fields[:3] if prior_fields else None
+                next_index = next_fields[:3] if next_fields else None
+                if prior_index != next_index:
+                    index_changed = True
+                before_hash = block_digest(number, before) if before else None
+                after_hash = block_digest(number, after) if after else None
+                if prior_fields != next_fields or before_hash != after_hash:
+                    for feature in features:
+                        still_cited = number in reviews[1].get(feature, {})
+                        primary = next_tag and next_tag[1] == feature
+                        required[feature, number] = after_hash if still_cited or primary else None
+        for feature in reviews[0].keys() | reviews[1].keys():
+            old = reviews[0].get(feature, {})
+            new = reviews[1].get(feature, {})
+            for number in old.keys() | new.keys():
+                if old.get(number) != new.get(number):
+                    required.setdefault((feature, number), new.get(number))
+        for (feature, number), digest in sorted(required.items()):
+            if any(chapter_path(feature, language) not in changes for language in CONTENTS):
+                raise ValueError(f"{commit}: {number}: update both {feature} pages in the same commit")
+            if reviews[1].get(feature, {}).get(number) != digest:
+                raise ValueError(f"{commit}: {number}: update the {feature} review snapshot in the same commit")
+        if index_changed and INDEX not in changes:
+            raise ValueError(f"{commit}: update the feature index with the revision metadata")
 
 
 def read_reviews(root):
@@ -251,7 +395,7 @@ def check_freshness(root, decisions, chapter_sources, today):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path("."))
-    parser.add_argument("--base", help="check language pairing in each commit in BASE..HEAD")
+    parser.add_argument("--base", help="check language pairing and decision updates in each commit in BASE..HEAD")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--write-index", action="store_true")
     mode.add_argument("--record-review", metavar="FEATURE", help="record reviewed source hashes for both languages")
@@ -277,11 +421,12 @@ def main():
             raise ValueError("feature index is stale; run with --write-index")
         check_contents(root, chapter_sources)
         check_sync(root, args.base, chapter_sources)
+        check_commit_discipline(root, args.base)
         check_freshness(root, decisions, chapter_sources, datetime.now(timezone.utc))
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         print(f"check-spec-current: FAIL: {error}", file=sys.stderr)
         return 1
-    print("check-spec-current ok: sync, provenance, freshness and feature index")
+    print("check-spec-current ok: sync, provenance, freshness, feature index and commit discipline")
     return 0
 
 
