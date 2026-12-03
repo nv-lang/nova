@@ -989,12 +989,11 @@ type ErrorCode enum
     | NotFound       = 404
     | Unauthorized   = 401
     | InternalError  = 500
-type Bit u8 enum Off = 0 | On = 1                          // явный базовый тип
 ```
 
-> ⚠ **`type X <base> enum …` (явный базовый тип) пока не реализован** —
-> parser drift, см. [Plan 105](../docs/plans/105-sum-type-explicit-base.md).
-> Работают только формы без базового типа (implicit `int`).
+Целочисленные значения вариантов используют базовый тип `int` по умолчанию.
+Явный базовый тип описан в D406. Реализация отслеживается в
+[плане 105](../docs/plans/105-sum-type-explicit-base.md).
 
 Подробно — [decisions/02-types.md → D406](decisions/02-types.md#d406-sum-type-синтаксис-enum-маркер),
 ревизия [D52](decisions/02-types.md#d52).
@@ -1368,37 +1367,35 @@ fn name(c Color) -> str => match c {
 `match` — это **выражение**, возвращает значение. Все ветви должны
 иметь совместимый тип (или общий supertype, либо обёрнутые в sum-type).
 
-### Record-литералы и patterns
+### Литералы и шаблоны записей
 
-**Shorthand** — когда имя поля совпадает с именем переменной в scope:
+Если имя поля совпадает с именем переменной, укажите его один раз.
+Сокращённую запись можно сочетать с явными полями, как
+в `Entry { key, value, source: "example" }` (D52).
 
-```nova
-ro key = "alice"
-ro value = 42
+В шаблоне `key: name` связывает поле `key` с именем `name`.
+Если часть полей пропущена, добавьте `..` по D486 §3. Условие после
+`if` проверяется после совпадения шаблона.
+[D17](decisions/02-types.md#d17) · [D486](decisions/03-syntax.md#d486).
 
-ro entry = Entry { key, value }                 // shorthand обязателен (D52)
-ro entry = Entry { key, value, extra: "data" }  // можно смешивать
-// `Entry { key: key }` — ОШИБКА: используйте shorthand `{ key }`.
-```
-
-**Частичный разбор** — указывать только нужные поля, и тогда `..` обязателен:
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_record_pattern_example.nv -->
 
 ```nova
-match @buckets[idx] {
-    Occupied { value, .. } => Some(value)        // key пропущен явно
-    _                      => None
+module standalone.spec_record_pattern_example
+
+type Entry { key str, value int, source str }
+
+fn describe(entry Entry) -> str => match entry {
+    Entry { key: name, value, .. } if value > 0 => "${name}: ${value}"
+    _ => "no positive value"
 }
-// Occupied { value } => … — ОШИБКА E_RECORD_PATTERN_NEEDS_REST:
-// неявный пропуск полей ретрактирован (D486 §3), во всех позициях.
+
+fn main() Io -> () {
+    ro key = "alice"
+    ro value = 42
+    println(describe(Entry { key, value, source: "example" }))
+}
 ```
-
-**Переименование при деструктуризации:**
-
-```nova
-Occupied { key: k, value }      // key переименовано в k, value совпадает
-```
-
-Подробно — [D17](decisions/02-types.md#d17).
 
 ### Циклы `for` / `while` / `loop`
 

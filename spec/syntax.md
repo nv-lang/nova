@@ -992,12 +992,11 @@ type ErrorCode enum
     | NotFound       = 404
     | Unauthorized   = 401
     | InternalError  = 500
-type Bit u8 enum Off = 0 | On = 1                          // явный базовый тип
 ```
 
-> ⚠ **`type X <base> enum …` (explicit base type) not yet implemented** —
-> parser drift, see [Plan 105](../docs/plans/105-sum-type-explicit-base.md).
-> Only the forms without a base type work (implicit `int`).
+Numeric discriminants use `int` as the default base type. D406
+specifies an explicit base type. Implementation is tracked in
+[plan 105](../docs/plans/105-sum-type-explicit-base.md).
 
 Details — [decisions/02-types.md → D406](decisions/02-types.md#d406-sum-type-синтаксис-enum-маркер),
 revision [D52](decisions/02-types.md#d52).
@@ -1352,35 +1351,33 @@ a compatible type (or a common supertype, or wrapped in a sum type).
 
 ### Record literals and patterns
 
-**Shorthand** — when the field name matches a variable name in scope:
+When a field and its source variable share a name, write that name
+once. Shorthand can appear alongside explicit fields, as in
+`Entry { key, value, source: "example" }` (D52).
+
+In a pattern, `key: name` binds the field `key` to the name `name`.
+Use `..` when omitting fields, as required by D486 §3. The condition
+after `if` is checked after the pattern matches.
+[D17](decisions/02-types.md#d17) · [D486](decisions/03-syntax.md#d486).
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_record_pattern_example.nv -->
 
 ```nova
-ro key = "alice"
-ro value = 42
+module standalone.spec_record_pattern_example
 
-ro entry = Entry { key, value }                 // shorthand обязателен (D52)
-ro entry = Entry { key, value, extra: "data" }  // можно смешивать
-// `Entry { key: key }` — ОШИБКА: используйте shorthand `{ key }`.
-```
+type Entry { key str, value int, source str }
 
-**Partial destructuring** — list only the needed fields, and then `..` is required:
-
-```nova
-match @buckets[idx] {
-    Occupied { value, .. } => Some(value)        // key пропущен явно
-    _                      => None
+fn describe(entry Entry) -> str => match entry {
+    Entry { key: name, value, .. } if value > 0 => "${name}: ${value}"
+    _ => "no positive value"
 }
-// Occupied { value } => … — ОШИБКА E_RECORD_PATTERN_NEEDS_REST:
-// неявный пропуск полей ретрактирован (D486 §3), во всех позициях.
+
+fn main() Io -> () {
+    ro key = "alice"
+    ro value = 42
+    println(describe(Entry { key, value, source: "example" }))
+}
 ```
-
-**Renaming on destructuring:**
-
-```nova
-Occupied { key: k, value }      // key переименовано в k, value совпадает
-```
-
-Details — [D17](decisions/02-types.md#d17).
 
 ### `for` / `while` / `loop` loops
 
