@@ -1399,107 +1399,62 @@ fn main() Io -> () {
 }
 ```
 
-### `for` / `while` / `loop` loops
+### `for`, `while`, and `loop`
+
+In `for pattern in expr`, the expression after `in` is evaluated once
+before iteration (D58). The pattern must match every element. Tuple and
+record patterns are allowed. Use `..` for a partial record pattern.
+Each iteration creates a new binding. Bindings are immutable by default.
+Use `mut` to allow reassignment (D32, D33).
+
+An annotation on a name in a pattern checks the element type (D486).
+The checked Oracle accepts `for n int in …` and rejects
+`for (a int, b) in …`. [Verification status](../docs/plans/296-spec-findings.md#15-аннотация-внутри-кортежного-шаблона-for).
+
+`break` exits the loop and `continue` starts the next iteration.
+Both have type `never` (D25). Under [D485](decisions/03-syntax.md#d485),
+`break` inside `loop` may supply the loop's result. The checked Oracle
+and Carina binaries reject that form.
+[Verification status](../docs/plans/296-spec-findings.md#16-значение-цикла-loop).
+
+### Matching in a condition
+
+`if pattern = expr` and `while pattern = expr` run the body when the
+pattern matches. Names from the pattern are in scope in the body and in
+an additional Boolean condition after `&&`. Use `ro` or `mut` for
+a single-name pattern.
+[D34](decisions/03-syntax.md#d34) · [D486](decisions/03-syntax.md#d486).
+
+`while` evaluates its condition before each iteration. A mismatch or
+a false guard ends the loop. Each iteration binds fresh values.
+The loop has type `()`. The checked Carina rejects references to
+pattern names in the condition after `&&`.
+[Verification status](../docs/plans/296-spec-findings.md#17-имя-из-шаблона-в-условии-while).
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_control_flow_example.nv -->
 
 ```nova
-for x in list { ... }            // x — immutable binding на каждой итерации
-for mut x in list { ... }         // x можно мутировать в теле
-for x int in nums { ... }         // явный тип элемента
-for mut id u64 in ids { ... }     // mut + явный тип элемента
-for (i, x) in list.iter().enumerate() { ... }   // индекс через iterator-адаптер
+module standalone.spec_control_flow_example
 
-while cond { ... }                // условный цикл
-loop { ... }                      // бесконечный, выход через break/return
-ro a = loop { ... break v }       // loop — выражение: значение цикла (D485)
-```
-
-**An explicit element type — `for x TYPE in iter`** — is optional and
-follows the universal "name type" rule (like `ro x int`, `fn(x int)`,
-`[T Bound]`). The annotation is **checked by the compiler**: if `TYPE` does
-not match the iterator's actual element type — a compile error. That makes it
-a *checked assertion* (pins the expectation; a change of the source type →
-a loud error), not a silent documenting sugar. Go/Rust/TS
-do not give a loop-variable annotation at all — Nova has it as a strict,
-checkable superset. The annotation only checks — it neither converts the value
-nor filters elements.
-
-**A `for` header is a pattern** ([D486](decisions/03-syntax.md#d486)): the same
-grammar as a `ro`/`mut`/`consume` binding and the same rules — the position is
-irrefutable, so a literal, a variant (`for Some(x) in …`), an array and a
-disjunction are refused (`E_REFUTABLE_BINDING`), while a tuple and a record are
-allowed (`for (k, v) in pairs`, `for { id, .. } in users`), and a partial
-destructuring needs `..`. Any name of the pattern may carry a type:
-`for (k str, v) in pairs`. The expression after `in` (a range `a..b` included) is
-evaluated once, before the first iteration (D58).
-
-A variable in `for x in iter` — an **immutable binding** (like `ro`, no
-`mut`), receiving a **new value** on each iteration. It cannot be
-reassigned in the block body:
-
-```nova
-for x in list {
-    x = 5                         // ОШИБКА: x immutable
+fn next(n int) -> Option[int] {
+    if n < 3 { return Some(n) }
+    None
 }
 
-for mut x in list {
-    x = transform(x)              // ок
+fn main() Io -> () {
+    ro pairs = [(1, 2), (3, 4)]
+    for (a, b) in pairs {
+        println(a + b)
+    }
+
+    mut n = 0
+    while Some(value) = next(n) && value < 2 {
+        n += 1
+        println(value)
+    }
+
 }
 ```
-
-This is consistent with the D32 + D33 rule — all bindings are immutable by
-default, mutation explicitly via `mut`. There is no `const` or `final`
-marker in Nova — immutability is already the default.
-
-`break` / `continue` — standard, no labels; both are expressions of type `never`
-(AMEND D25), and outside a loop they are an error. `break <value>` only in `loop`:
-the value becomes the loop's value, and the type of `loop` is the common type of
-all its `break`s ([D485](decisions/03-syntax.md#d485)).
-
-### A pattern in a condition — `if pattern = …` / `while pattern = …`
-
-A pattern match right in the condition — a short alternative to `match` for
-a single variant:
-
-```nova
-// если в кеше есть — вернуть
-if Some(data) = cache.get(key) {
-    return data
-}
-
-// извлечение из Result
-if Ok(user) = Db.find(id) {
-    process(user)
-} else {
-    Log.warn("user not found")
-}
-
-// while с паттерном — итерация пока паттерн совпадает
-while Some(line) = reader.read_line()? {
-    process(line)
-}
-
-// guard-условие через && (Plan 106)
-if Some(user) = lookup(id) && user.is_active {
-    process(user)
-}
-```
-
-> The guard condition works for `while` too: `while pattern = expr &&
-> bool_guard { ... }`. ⚠ Several pattern conditions in one `if`
-> (`if Some(x) = a && Some(y) = b`) are not yet implemented — one pattern
-> plus a bool-guard.
-
-Local bindings (`data`, `user`, `line`) are available **only in the block
-body**. After the closing `}` — unavailable.
-
-**`while` with a pattern** ([D486](decisions/03-syntax.md#d486) §1, amendment
-2026-09-30): the condition expression is evaluated again before every iteration;
-the names it binds live one iteration and are bound afresh each time; the loop
-ends at the first mismatch; there is no `else` branch; the loop has no value —
-`break <value>` inside it is `E_BREAK_VALUE_OUTSIDE_LOOP_EXPR` (only `loop` yields
-a value, D485).
-
-Details — [D34](decisions/03-syntax.md#d34), [D486](decisions/03-syntax.md#d486).
 
 ## Instance methods and static functions
 
