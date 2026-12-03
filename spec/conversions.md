@@ -271,7 +271,14 @@ have type `bool`. To test a number, use a comparison such as `n != 0`.
 
 ### Function pairs ([D429](decisions/02-types.md#current-d429))
 
-Declare `#coerce` on an effect-free unary function to convert its input to its result type. In a position with a known expected type, write the input expression directly. An exact match takes precedence. Each pair of types has at most one declaration, and the compiler inserts at most one conversion per position. Generic pairs follow the same rules. The `as` operator uses its own conversion rules.
+To allow an implicit conversion, declare `#coerce` on a function
+with one parameter and no effects. In a position with a known
+expected type, write the input expression. If its type already
+matches the expected type, the compiler leaves the expression
+unchanged. Otherwise, the compiler inserts at most one conversion
+per position. Each pair of types allows one declaration. The same
+rules apply to generic functions. The `as` operator uses the
+explicit conversion rules.
 
 - A **view** method returns a read-only borrow without allocating. The position must accept a read-only value. For example, a `str` can supply a `ro []u8` through `str @bytes()`. To obtain owned bytes, call `s.bytes().clone()`. A position that requires ownership or mutable access rejects a view with `E_READONLY_COERCE`.
 - A **finalize** method moves the result out of a `consume` receiver. For example, passing a `StringBuilder` where `str` is expected calls `@into_str()` and consumes the builder. This applies to arguments, typed bindings, fields, collection elements and returns. The ordinary rules for use after consumption and cleanup apply (D131).

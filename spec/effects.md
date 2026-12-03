@@ -222,18 +222,13 @@ functions are pending implementation in the checked Oracle version.
 
 ## Roles — `throw` / `Fail[E]` / handler
 
-To avoid confusing the layers, three participants in error handling:
+Use `throw err` to raise a failure. The expression has type
+`never`. Control does not return to the `throw` site.
 
-- **`throw err`** — language syntax, raises an error. After `throw`
-  control never returns to that point (the operation type is `never`).
-- **`Fail[E]`** — the effect contract for catching and handling an error.
-- **a `Fail[E]` handler** — what catches the error. A handler has
-  exactly two outcomes:
-  - complete the `with`-block with a value via `interrupt v`,
-  - rethrow the error further via `throw`.
-
-  Resuming the call at the `throw` point is impossible — the operation
-  type is `never`, there is nothing to return to that point.
+The `Fail[E]` effect lets a handler catch a failure of type `E`.
+The handler completes the `with` block with a value through
+`interrupt v` or propagates the failure through `throw`.
+[D61](decisions/04-effects.md#current-d61)
 
 ## Returning and throwing failures
 

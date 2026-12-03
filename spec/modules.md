@@ -64,13 +64,14 @@ functions. [D29](decisions/07-modules.md#current-d29) → [D495](decisions/07-mo
 | `priv(package)` | All modules in the same package |
 | `export` | Importing modules |
 
-A public signature or field may refer only to types accessible to
-users of the declaration. [D5](decisions/07-modules.md#current-d5) → [D47](decisions/07-modules.md#current-d47) ·
+In a public signature or field, refer only to types accessible to
+code that uses the declaration. [D5](decisions/07-modules.md#current-d5) → [D47](decisions/07-modules.md#current-d47) ·
 [D307](decisions/02-types.md#current-d307) · [D457](decisions/02-types.md#current-d457)
 
-Fields of a public record are public by default. To restrict
-access, qualify a field or set the default in the type declaration,
-as in `type Job priv { … }`.
+If neither the type nor the field sets field visibility, a field of
+a public record is public. To restrict access, set visibility on the
+field or set the default for fields on the type, as in
+`type Job priv { … }`.
 [D220](decisions/02-types.md#current-d220) · [D281](decisions/02-types.md#current-d281)
 
 ## Module value initialization
