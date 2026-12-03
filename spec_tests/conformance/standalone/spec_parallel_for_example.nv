@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 3
+// EXPECT_STDOUT 14
+
+module standalone.spec_parallel_for_example
+
+fn main() Io -> () {
+    ro squares = parallel for n in 1..4 {
+        n * n
+    }
+
+    mut sum = 0
+    for value in squares {
+        sum += value
+    }
+    println(squares.len())
+    println(sum)
+}

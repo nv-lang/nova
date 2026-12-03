@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT true
+// EXPECT_STDOUT false
+// EXPECT_STDOUT true
+
+module standalone.spec_import_forms_example
+
+import std.encoding.utf16
+import std.encoding.utf16 as encoding
+import std.encoding.utf16.{is_low_surrogate}
+
+fn main() Io -> () {
+    println(utf16.is_high_surrogate(0xD800))
+    println(encoding.is_high_surrogate(65))
+    println(is_low_surrogate(0xDC00))
+}

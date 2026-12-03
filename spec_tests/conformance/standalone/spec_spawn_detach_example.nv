@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT spawned work finished
+// EXPECT_STDOUT scope exited
+// EXPECT_STDOUT detached work finished
+
+module standalone.spec_spawn_detach_example
+
+fn main() Io Detach -> () {
+    ro (start_tx, start_rx) = Channel[int].new(1)
+    ro (done_tx, done_rx) = Channel[int].new(1)
+
+    supervised {
+        spawn {
+            println("spawned work finished")
+        }
+        detach {
+            start_rx.recv()
+            println("detached work finished")
+            done_tx.send(1)
+        }
+    }
+
+    println("scope exited")
+    start_tx.send(1)
+    done_rx.recv()
+}

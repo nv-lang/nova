@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT cleanup
+// EXPECT_STDOUT true
+
+module standalone.spec_supervised_cancel_example
+
+fn main() Io -> () {
+    ro token = CancelToken.new()
+    ro (tx, rx) = Channel[int].new(1)
+
+    supervised(cancel: token) {
+        defer { println("cleanup") }
+        spawn { token.cancel() }
+        rx.recv()
+        assert(false)
+    }
+
+    tx.close()
+    println(token.is_cancelled())
+}

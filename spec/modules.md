@@ -41,6 +41,28 @@ Use `export import path.mod.{Item}` to re-export selected names.
 A bare re-export of an entire module is rejected.
 [D29](decisions/07-modules.md#current-d29) → [D288](decisions/07-modules.md#current-d288)
 
+This example imports one module in three ways. The first import
+lets you write `utf16.is_high_surrogate(...)`. The second gives
+the module the alias `encoding`. The third imports only
+`is_low_surrogate`, which you can call without a qualifier.
+The program prints `true`, `false`, and `true`.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_import_forms_example.nv -->
+
+```nova
+module standalone.spec_import_forms_example
+
+import std.encoding.utf16
+import std.encoding.utf16 as encoding
+import std.encoding.utf16.{is_low_surrogate}
+
+fn main() Io -> () {
+    println(utf16.is_high_surrogate(0xD800))
+    println(encoding.is_high_surrogate(65))
+    println(is_low_surrogate(0xDC00))
+}
+```
+
 [Qualifier and alias test](../spec_tests/conformance/standalone/d289_import_last_segment.nv) ·
 [Relative imports and aliases test](../spec_tests/conformance/standalone/p1419_import_alias_file_local/p1419_import_alias_file_local.nv).
 

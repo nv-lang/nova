@@ -45,6 +45,28 @@
 перечисления имён отклоняется.
 [D29](decisions/07-modules.md#current-d29) → [D288](decisions/07-modules.md#current-d288)
 
+В примере один модуль импортирован тремя способами. Первый импорт
+позволяет писать `utf16.is_high_surrogate(...)`, второй задаёт
+псевдоним `encoding`. Третий импорт вводит только имя
+`is_low_surrogate`, поэтому вызов пишется без квалификатора.
+Программа печатает `true`, `false` и `true`.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_import_forms_example.nv -->
+
+```nova
+module standalone.spec_import_forms_example
+
+import std.encoding.utf16
+import std.encoding.utf16 as encoding
+import std.encoding.utf16.{is_low_surrogate}
+
+fn main() Io -> () {
+    println(utf16.is_high_surrogate(0xD800))
+    println(encoding.is_high_surrogate(65))
+    println(is_low_surrogate(0xDC00))
+}
+```
+
 [Проверка квалификатора и псевдонима](../spec_tests/conformance/standalone/d289_import_last_segment.nv) ·
 [Проверка относительного импорта и псевдонимов](../spec_tests/conformance/standalone/p1419_import_alias_file_local/p1419_import_alias_file_local.nv).
 

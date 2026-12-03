@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 7
+
+module standalone.spec_spawn_consume_example
+
+type Job consume { id int }
+
+fn Job consume @finish() Io -> () {
+    println(@id)
+}
+
+fn main() Io -> () {
+    consume job = Job { id: 7 }
+    supervised {
+        spawn consume job {
+            job.finish()
+        }
+    }
+}
