@@ -226,6 +226,7 @@ type Emitter consume {
     tag str /// the mark in every name this emission NUMBERS itself (`_novac_strlit_<tag><i>`, the blobs, type infos, handler and spawn functions): "" for a unit alone, the unit's own in a program, where every unit numbers from zero into ONE C file (274.11 E.10 step 2b)
     program bool /// the unit is one module of a PROGRAM (274.11 E.10 step 2b): its functions get prototypes, and what an earlier unit printed (`skip`) is not printed again
     skip CNames /// C names of the instances, instance structs and option typedefs earlier units of the program printed (C identifiers, NsInterop's kind of name); empty for a unit alone
+    mut with_restore_callbacks []str
     mut direct_effect_ops []EffectOpRef /// direct call wrappers requested by this unit
     mut made []str /// the C names of that kind THIS unit printed, handed back for the units after it
     tid_base int /// how many type-info ids earlier units of the program numbered: this unit's start after them, so an id stays distinct per type in the program

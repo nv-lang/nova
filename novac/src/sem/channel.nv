@@ -276,6 +276,8 @@ export type CheckOut {
     binding_aliases []BindingAlias /// (function owner, scope row) -> stable binding identity
     binding_at []int /// read NodeId -> binding identity, -1 when no source binding is read
     shared_capture_types []TyId /// binding identity -> type of its D431 heap cell, or no_ty()
+    interrupt_literals []int /// inline handler literal ids that carry an owner frame
+    interrupt_withs []int /// with node ids with an explicit interrupting binding
     custom_effects []DeclId /// custom effect schemas needed in the generated program
     borrowed_params []int /// mutable formals whose storage belongs to the caller
     capture_binding_ids []int /// capture row -> binding identity, parallel to captures
@@ -347,7 +349,7 @@ export fn CheckOut.new(node_count int) -> CheckOut {
                contract_notes: []ContractNote.new(), mv_order: []int.new(),
                captures: []CaptureRow.new(), cap_at, coerce_at, cleanups: []CleanupRow.new(), cleanup_at, gone_at,
                binding_defs: []BindingDef.new(), binding_aliases: []BindingAlias.new(), binding_at,
-               capture_binding_ids: []int.new(), shared_capture_types: []TyId.new(), borrowed_params: []int.new(), custom_effects: []DeclId.new(),
+               capture_binding_ids: []int.new(), shared_capture_types: []TyId.new(), borrowed_params: []int.new(), custom_effects: []DeclId.new(), interrupt_literals: []int.new(), interrupt_withs: []int.new(),
                binding_names: NameTable.new(NamespaceId.NsLocals), binding_name_cnt: 0,
                binding_name_texts: []str.new(),
                binding_site_index, binding_sites: []BindingSite.new(),

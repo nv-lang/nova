@@ -14,7 +14,7 @@
 //   check-novac-differential.sh over novac/fixtures/with_value, with_return.
 
 module novac.lower
-import ../tree.{Node, NodeKind}
+import ../tree.{Node, NodeKind, raw_node}
 import ../diag.{ice_at}
 import ../sem.{branch_children, leaf_text, first_ident_of, applied_args}
 import ../types.{TyId, no_ty, is_ty}
@@ -37,9 +37,10 @@ fn Lowerer @fail_e_of(hexpr Node) -> TyId {
 /// checker reads it (`check/with_typing.nv`): `with`, then per binding the
 /// effect's name, `=`, the handler expression and an optional `,`; the body
 /// Block last. The checker accepted every piece before lowering is asked.
-fn Lowerer mut @lower_with(st Node) -> () {
+fn Lowerer mut @lower_with(st Node, dest Local) -> () {
     ro kids = branch_children(st)
     mut swaps = []HandlerSwap.new()
+    mut owners = []InterruptBinding.new()
     mut bi = 1
     while bi + 2 < kids.len() {
         ro nm = kids[bi]
@@ -68,6 +69,11 @@ fn Lowerer mut @lower_with(st Node) -> () {
         ro hty = @out.type_of(hexpr.id_of())
         ro h = @ir.temp(hty)
         @lower_place(hexpr, h)
+        for lit in @out.interrupt_literals {
+            if lit == raw_node(hexpr.id_of()) {
+                owners.push(InterruptBinding { frame: -1, handler: h, lit: hexpr })
+            }
+        }
         // A `Fail` binding is an OWNER (registry 221.1 No.2052): its handler names
         // the frames below. The frame number is the one `begin_with` hands out --
         // the next of the counter, read here and pushed there.
@@ -97,9 +103,18 @@ fn Lowerer mut @lower_with(st Node) -> () {
             "novac/src/lower/lower_with.nv:96",
             "lower: a with statement without its body block reached the lowering")
     }
-    ro c = @ir.begin_with(swaps)
-    @lower_block_stmts_fn(body, false)
-    @ir.end_with(c)
+    ro target = if owners.len() > 0 { dest } else { no_local() }
+    ro frame = @ir.frames_now()
+    ro c = @ir.begin_with(swaps, returns_interrupt: target != no_local())
+    for owner in owners {
+        @ir.bind_interrupt_owner(InterruptBinding { frame, handler: owner.handler, lit: owner.lit })
+    }
+    if dest == no_local() {
+        @lower_block_stmts_fn(body, false)
+    } else {
+        @lower_block_stmts_value(body, dest)
+    }
+    @ir.end_with(c, target)
 }
 
 /// `supervised { body }` (E.9 step 4): the scope opened, the body lowered, the

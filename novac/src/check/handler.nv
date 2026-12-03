@@ -380,8 +380,12 @@ fn Checker mut @type_handler_op_in_scope(op Node, eff_name str, schema EffectDef
         return
     }
     ro bmark = @out.len()
-    @type_tail_value(body)
-    if @out.len() == bmark {
+    if body.kind_of() == NodeKind.InterruptStmt {
+        @type_interrupt(body)
+    } else {
+        @type_tail_value(body)
+    }
+    if @out.len() == bmark && body.kind_of() != NodeKind.InterruptStmt {
         @judge_return(body, @tail_type_of(body))
     } else {
         // Refused while typing: the walk already spoke.

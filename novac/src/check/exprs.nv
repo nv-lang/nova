@@ -195,7 +195,9 @@ fn Checker mut @type_expr(e Node) -> () {
         return
     }
     ro k = e.kind_of()
-    if k == NodeKind.Try {
+    if k == NodeKind.WithStmt {
+        @type_with(e, true)
+    } else if k == NodeKind.Try {
         // `a?` (D85): its own door, with `?? return` (try_rules.nv).
         @type_try(e)
     } else if k == NodeKind.Unsafe {

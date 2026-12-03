@@ -14,7 +14,7 @@
 module novac.check
 
 import ../lex.{TokenKind}
-import ../tree.{Node, NodeKind}
+import ../tree.{Node, NodeKind, raw_node, is_node}
 import ../builtins.{TypeKind, TIMEOUT_ERROR_TYPE, CANCEL_TOKEN_TYPE, OUTCOME_TYPE}
 import ../names.{raw_decl, is_decl}
 import ../sem.{branch_children, leaf_text}
@@ -41,7 +41,11 @@ fn Checker mut @type_contextual_handler(lit Node, nk []Node, name str,
 
 /// Type a `with` statement (E4 wave, 274.11): the effect bindings resolve, the
 /// handler value is judged against the effect, and the body is a block.
-fn Checker mut @type_with_stmt(st Node) -> () {
+fn Checker mut @type_with_stmt(st Node) -> () => @type_with(st, false)
+
+fn Checker mut @type_with(st Node, as_value bool) -> () {
+    ro before = @out.len()
+    mut payloads = []Node.new()
     ro kids = branch_children(st)
     // Geometry from the parser: `with`, name, `=`, handler expr, then
     // (`,`, name, `=`, handler expr)*, then the body Block. A malformed
@@ -155,10 +159,21 @@ fn Checker mut @type_with_stmt(st Node) -> () {
         }
         ro hexpr_at = hj + 1
         ro hmark = @out.len()
-        if !@type_contextual_handler(kids[hexpr_at], nk, name, eff_tparams, eff_applied) {
-            @type_expr(kids[hexpr_at])
-        } else {
-            // The contextual door answered; no second typing pass is needed.
+        ro handler = kids[hexpr_at]
+        if handler.kind_of() == NodeKind.HandlerLit {
+            ro saved_owner = @interrupt_owner
+            ro saved_payloads = @interrupt_payloads
+            @interrupt_owner = handler.id_of()
+            @interrupt_payloads = []Node.new()
+            @type_expr(handler)
+            if @interrupt_payloads.len() > 0 {
+                @chan.interrupt_literals.push(raw_node(handler.id_of()))
+                payloads.append(@interrupt_payloads)
+            }
+            @interrupt_owner = saved_owner
+            @interrupt_payloads = saved_payloads
+        } else if !@type_contextual_handler(handler, nk, name, eff_tparams, eff_applied) {
+            @type_expr(handler)
         }
         if @out.len() == hmark {
             ro hty = @tail_type_of(kids[hexpr_at])
@@ -210,13 +225,54 @@ fn Checker mut @type_with_stmt(st Node) -> () {
         }
     }
     ro body = kids[kids.len() - 1]
-    if body.kind_of() == NodeKind.Block {
-        @type_block(body)
+    if body.kind_of() != NodeKind.Block { return }
+    mut result = @ctx.prims.unit_id
+    if as_value {
+        result = @type_block_value(body, true)
     } else {
-        // A missing body is the parser's error node, reported by the
-        // shape walk's generic Err arm, `@report_err_branch`
-        // (check/rules.nv:791, called from check/check.nv:185).
+        @type_block(body)
     }
+    if @out.len() != before || !is_ty(result) { return }
+    for payload in payloads {
+        ro saved = @value_expect
+        @value_expect = result
+        ro lit = @branch_literal_tail(payload)
+        @value_expect = saved
+        ro got = if is_ty(lit) { lit } else { @tail_type_of(payload) }
+        if @out.len() != before { return }
+        if got != result {
+            @report_first_leaf_of([]Node.of(payload), "interrupt payload has type `${ty_source_name(@ctx, got)}`, but the with result has type `${ty_source_name(@ctx, result)}`")
+            return
+        }
+        @record(payload, got)
+    }
+    if payloads.len() > 0 { @chan.interrupt_withs.push(raw_node(st.id_of())) }
+    if as_value { @record(st, result) }
+}
+
+fn Checker mut @type_interrupt(st Node) -> () {
+    ro kids = branch_children(st)
+    if !is_node(@interrupt_owner) || @cap_owners.len() == 0 ||
+       @cap_owners[@cap_owners.len() - 1] != @interrupt_owner {
+        @report_first_leaf_of(kids, "interrupt requires a contextual inline with handler (named interrupt types are not supported yet)")
+        return
+    }
+    if kids.len() != 2 { return }
+    ro saved = @value_expect
+    ro before = @out.len()
+    ro payload = kids[1]
+    @type_expr(payload)
+    @value_expect = saved
+    if @out.len() != before { return }
+    // A name's type belongs to the operation scope, which is gone when the
+    // enclosing with checks the interrupt result. Export it here while live.
+    ro got = @tail_type_of(payload)
+    if !is_ty(got) {
+        @report_first_leaf_of([]Node.of(payload), "cannot determine the interrupt payload type")
+        return
+    }
+    @record(payload, got)
+    @interrupt_payloads.push(payload)
 }
 
 /// A `spawn` body (E.9 step 4). It stands inside a `supervised` body (D50:

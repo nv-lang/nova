@@ -97,7 +97,7 @@ fn Checker mut @report_if_missing_type(kids []Node, msg str) -> () {
                         Colon | At | Arrow | ErrorTok | Eof => false
                     }
                     if is_form {
-                        @report_first_leaf_of(kids, TYPE_FORM_MSG)
+                        @report_uncompiled_type_form(kids)
                     } else {
                         // A plain named type in a parameter carrying a
                         // mode: the shape is fine and the name resolution
@@ -150,7 +150,7 @@ fn Checker mut @report_if_missing_type(kids []Node, msg str) -> () {
                 // the fn type reads (D43), the parameter interns, and door A
                 // (2026-11-20, plan 274.11) binds it at params.nv.
                 if is_form {
-                    @report_first_leaf_of(kids, TYPE_FORM_MSG)
+                    @report_uncompiled_type_form(kids)
                     return
                 }
             }
@@ -245,7 +245,7 @@ fn Checker mut @report_if_return_form(kids []Node) -> () {
     // is judged on what follows -- so `-> ro *T` is still the pointer refusal.
     ro at = if kids[1].kind_of() == NodeKind.LeafNode && leaf_kind(kids[1]) == TokenKind.KwRo { 2 } else { 1 }
     if at >= kids.len() {
-        @report_first_leaf_of(kids, TYPE_FORM_MSG)
+        @report_uncompiled_type_form(kids)
         return
     }
     match kids[at] {
@@ -260,7 +260,7 @@ fn Checker mut @report_if_return_form(kids []Node) -> () {
                 t.kind == TokenKind.KwMut ||
                 t.kind == TokenKind.KwFn
             if !is_form { return }
-            @report_first_leaf_of(kids, TYPE_FORM_MSG)
+            @report_uncompiled_type_form(kids)
         }
         Branch { .. } => {}
     }
@@ -924,4 +924,26 @@ fn Checker mut @tell_gap_if_silent() -> () {
         // not what would have mended it.
         @refuse_span(@gap_at, @gap_at, SYNTAX_MSG)
     }
+}
+
+
+fn Checker mut @report_uncompiled_type_form(kids []Node) -> () {
+    for i in 0..kids.len() {
+        if i + 1 >= kids.len() || kids[i].kind_of() != NodeKind.LeafNode ||
+           leaf_text(kids[i]) != "Effect" || kids[i + 1].kind_of() != NodeKind.Generics {
+            continue
+        }
+        mut depth = 0
+        for part in branch_children(kids[i + 1]) {
+            if part.kind_of() != NodeKind.LeafNode { continue }
+            ro k = leaf_kind(part)
+            if k == TokenKind.LBracket { depth += 1 }
+            if k == TokenKind.RBracket { depth -= 1 }
+            if depth == 1 && k == TokenKind.Comma {
+                @report_first_leaf_of([]Node.of(kids[i]), "named interrupt handlers Effect[E, IRT] are not supported yet; use a contextual inline with handler")
+                return
+            }
+        }
+    }
+    @report_first_leaf_of(kids, TYPE_FORM_MSG)
 }

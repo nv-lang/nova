@@ -40,7 +40,7 @@ import ../sem.{branch_children, leaf_text, vec_op_c}
 import ../sem.{is_unit_ty}
 import ../types.{is_ty}
 import ../lower.{IfCtx, LoopHead, Cond, Fn, Stmt, BlockId, SwitchTerm, no_block, raw_block}
-import ../lower.{HandlerSwap, CleanupCall, raw_local}
+import ../lower.{HandlerSwap, CleanupCall, raw_local, Local, WithFrameSetup, InterruptBinding, InterruptLanding}
 import ../sem.{c_callable, c_maker, variant_named_in, raw_vrow, any_tid_c, ty_source_name, Ctx}
 import ../types.{TyId, no_ty}
 import ../sem.{c_type, effect_slot_c, is_any_ty, effect_abi_base, handler_effect_decl}
@@ -98,7 +98,7 @@ fn Emitter mut @print_if_head(cond Cond, chained bool) -> () {
             @body.append(@option_some_test(d.ty, d.name))
         }
         // The `with` body runs when its frame's setjmp returned 0 (E.9 step 2).
-        FrameEntered(f) => @body.append("setjmp(_novac_f${f}.jmp) == 0")
+        FrameEntered(f) => @body.append("setjmp(((NovaInterruptFrame*)&_novac_f${f})->jmp) == 0")
         // The fail frame's own `setjmp` (registry 221.1 No.2052): 0 = the interrupt frame
         // and the body run under it; anything else = an error landed here.
         FailFrameEntered(f) => @body.append("setjmp(_novac_wff${f}.jmp) == 0")
@@ -509,6 +509,10 @@ fn Emitter mut @print_stmt(s Stmt) -> () {
         SetHandler(s) => @emit_set_handler(s)
         RestoreHandler(s) => @emit_restore_handler(s)
         PushFrame(f) => @emit_push_frame(f)
+        WithFrame(s) => @emit_with_frame(s)
+        InterruptOwner(s) => @emit_interrupt_owner(s)
+        InterruptResult(s) => @emit_interrupt_result(s)
+        InterruptTransfer(l) => @emit_interrupt_transfer(l)
         PopFrame => @emit_pop_frame()
         PushFailFrame(f) => @emit_push_fail_frame(f)
         PopFailFrame(f) => @emit_pop_fail_frame(f)
@@ -627,7 +631,7 @@ fn Emitter mut @emit_handler_owner(s HandlerSwap) -> () {
     ro h = @lo.ir.decl_of(s.handler).name
     ro p = @lo.ir.decl_of(s.prev).name
     @body.append("    ${h}->prev = ${p};\n")
-    @body.append("    ${h}->owner_iframe = &_novac_f${s.owner};\n")
+    @body.append("    ${h}->owner_iframe = (NovaInterruptFrame*)&_novac_f${s.owner};\n")
     @body.append("    ${h}->owner_fframe = &_novac_wff${s.owner};\n")
     // Registry 221.1 №2065 (D65 rule 2): a `with Fail[E]` handles E and only E.
     // The type id goes onto the handler (the runtime's walk over the handler
@@ -704,8 +708,7 @@ fn Emitter mut @emit_caught(f int) -> () {
 /// The `with`'s interrupt frame, declared and pushed (the runtime's frame
 /// type and stack -- interop, as the oracle installs one on every `with`).
 fn Emitter mut @emit_push_frame(f int) -> () {
-    @body.append("    NovaInterruptFrame _novac_f${f};\n")
-    @body.append("    nova_interrupt_push(&_novac_f${f});\n")
+    @body.append("    volatile NovaInterruptFrame _novac_f${f};\n")
 }
 
 /// The innermost interrupt frame popped -- a `with` exit.
@@ -713,3 +716,70 @@ fn Emitter mut @emit_pop_frame() -> () {
     @body.append("    nova_interrupt_pop();\n")
 }
 
+
+
+/// Save the same displaced handlers the lexical exit restores. The runtime
+/// applies this callback to frames crossed by a nonlocal interrupt.
+fn Emitter mut @emit_with_frame(s WithFrameSetup) -> () {
+    ro f = s.frame
+    ro n = @fresh_uniq()
+    ro name = "_novac_restore_${@tag}${n}"
+    consume code = StringBuilder.new()
+    code.append("static void ${name}(void** prev) {\n")
+    @body.append("    void* _novac_prev${f}[] = { ")
+    for swap in s.swaps {
+        @body.append("(void*)${@lo.ir.decl_of(swap.prev).name}, ")
+    }
+    if s.fail {
+        @body.append("(void*)_novac_wff${f}.prev, (void*)_novac_wsq${f}, ")
+    }
+    @body.append("};\n")
+    mut i = s.swaps.len() - 1
+    while i >= 0 {
+        ro prev = @lo.ir.decl_of(s.swaps[i].prev)
+        ro slot = effect_slot_c(effect_abi_base(@ctx, handler_effect_decl(@ctx, prev.ty)))
+        code.append("    ${slot} = (${c_type(@ctx, prev.ty)})prev[${i}];\n")
+        i -= 1
+    }
+    if s.fail {
+        code.append("    _nova_fail_top = (NovaFailFrame*)prev[${s.swaps.len()}];\n")
+        code.append("    _nova_active_scope = (NovaFiberQueue*)prev[${s.swaps.len() + 1}];\n")
+    }
+    code.append("}\n")
+    @with_restore_callbacks.push(code.into_str())
+    @body.append("    nova_interrupt_push_with((NovaInterruptFrame*)&_novac_f${f}, ${name}, _novac_prev${f});\n")
+}
+
+fn Emitter mut @emit_interrupt_owner(s InterruptBinding) -> () {
+    ro n = @lit_number(s.lit)
+    ro h = @lo.ir.decl_of(s.handler).name
+    @body.append("    ((novac_hctx_${@tag}${n}*)${h}->ctx)->owner = (NovaInterruptFrame*)&_novac_f${s.frame};\n")
+}
+
+fn Emitter mut @emit_interrupt_result(s InterruptLanding) -> () {
+    ro d = @lo.ir.decl_of(s.dest)
+    @body.append("    ${d.name} = *(${c_type(@ctx, d.ty)}*)_novac_f${s.frame}.value_ptr;\n")
+}
+
+fn Emitter mut @emit_interrupt_transfer(l Local) -> () {
+    ro d = @lo.ir.decl_of(l)
+    ro ct = c_type(@ctx, d.ty)
+    ro n = @fresh_uniq()
+    @body.append("    ${ct}* _novac_payload${n} = (${ct}*)nova_alloc(sizeof(${ct}));\n")
+    @body.append("    *_novac_payload${n} = ${d.name};\n")
+    @body.append("    NovaInterruptFrame* _novac_owner${n} = _novac_cap->owner;\n")
+    @body.append("    NovaInterruptFrame* _novac_scan${n} = _nova_interrupt_top;\n")
+    @body.append("    while (_novac_scan${n} && _novac_scan${n} != _novac_owner${n}) _novac_scan${n} = _novac_scan${n}->prev;\n")
+    @body.append("    if (!_novac_scan${n}) nv_panic(nova_str_from_cstr(\"interrupt owner is not active\"));\n")
+    @body.append("    mco_coro* _novac_co${n} = mco_running();\n")
+    @body.append("    if (_novac_co${n} && ((uintptr_t)_novac_owner${n} - (uintptr_t)_novac_co${n}->stack_base >= _novac_co${n}->stack_size)) nv_panic(nova_str_from_cstr(\"interrupt owner is on another fiber\"));\n")
+    @body.append("    _nova_current_handler_iframe = _novac_owner${n};\n")
+    @body.append("    nova_interrupt_ptr(_novac_payload${n});\n")
+    @body.append("    nv_panic(nova_str_from_cstr(\"interrupt owner is not active\"));\n")
+}
+
+fn Emitter @with_restore_code() -> str {
+    consume code = StringBuilder.new()
+    for part in @with_restore_callbacks { code.append(part) }
+    code
+}

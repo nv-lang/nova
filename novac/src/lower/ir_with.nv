@@ -29,6 +29,10 @@ export type HandlerSwap value {
     fail_e TyId /// the type `E` of a `with Fail[E]`; no type for a catch-all `with Fail` and for any other effect (registry 221.1 №2065)
 }
 
+export type WithFrameSetup value { frame int, swaps []HandlerSwap, fail bool }
+export type InterruptBinding value { frame int, handler Local, lit Node }
+export type InterruptLanding value { frame int, dest Local }
+
 /// An OPEN `with` scope while its body is lowered: the handlers it installed,
 /// its interrupt frame, and how many loops were open when it began -- a `break`
 /// or `continue` leaves exactly the scopes opened inside the loop it leaves.
@@ -55,7 +59,7 @@ export type WithCtx value {
 /// stack, not in the caller's memory. Donor: Koka's evidence passing -- the
 /// handler is a record installed for a dynamic extent and removed on ANY exit
 /// of it; Go's `defer` placement for the "every exit" rule.
-export fn FnBuilder mut @begin_with(swaps []HandlerSwap) -> WithCtx {
+export fn FnBuilder mut @begin_with(swaps []HandlerSwap, returns_interrupt bool = false) -> WithCtx {
     // A binding of `Fail` makes the `with` an owner (registry 221.1 No.2052): its
     // handler's dispatch ends in a longjmp, which needs a frame of its own to land
     // in -- the oracle's fail frame under the interrupt one. The frames are
@@ -79,17 +83,18 @@ export fn FnBuilder mut @begin_with(swaps []HandlerSwap) -> WithCtx {
     for s in swaps {
         @cur.push(Stmt.SetHandler(s))
     }
+    @cur.push(Stmt.WithFrame(WithFrameSetup { frame: f, swaps, fail: owns }))
     // The fail frame's test is the landed branch of a `with Fail` and the body's
     // own test otherwise: one tail below, both shapes through it.
     // The test is the fail frame's for a `with Fail` (with an else of its own --
     // the landing), the body's for any other `with`.
     ro outer_cond = if owns { Cond.FailFrameEntered(f) } else { Cond.FrameEntered(f) }
-    ro outer_else = if owns { ElseShape.Braced } else { ElseShape.NoElse }
+    ro outer_else = if owns || returns_interrupt { ElseShape.Braced } else { ElseShape.NoElse }
     mut landed = @begin_if(outer_cond, outer_else)
     mut c = landed
     if owns {
         // Under the fail frame: the interrupt frame's own test, as for every `with`.
-        c = @begin_if(Cond.FrameEntered(f), ElseShape.NoElse)
+        c = @begin_if(Cond.FrameEntered(f), if returns_interrupt { ElseShape.Braced } else { ElseShape.NoElse })
     } else {
         // The body's test is the landed one: nothing opens under it.
     }
@@ -101,7 +106,11 @@ export fn FnBuilder mut @begin_with(swaps []HandlerSwap) -> WithCtx {
 /// Closes a `with`: the body falls through to the join, where the handlers
 /// are restored in reverse and the frame is popped -- also the path an
 /// interrupt (a longjmp into the frame) takes.
-export fn FnBuilder mut @end_with(c WithCtx) -> () {
+export fn FnBuilder mut @end_with(c WithCtx, interrupt_dest Local) -> () {
+    if interrupt_dest != no_local() {
+        @begin_else(c.cond)
+        @cur.push(Stmt.InterruptResult(InterruptLanding { frame: @scopes[c.scope].frame, dest: interrupt_dest }))
+    }
     @end_if(c.cond)
     if @scopes.len() - 1 != c.scope {
         ice_at("novac/src/lower/ir_with.nv:107", "lower: a with scope closed out of order")
@@ -110,7 +119,7 @@ export fn FnBuilder mut @end_with(c WithCtx) -> () {
     // The fail frame's other branch is the LANDING (registry 221.1 No.2052): the
     // error longjmp'd here, so the `with` is left exactly as on the fall-through --
     // the same door, the same statements -- and the error is closed after it.
-    if c.landed.els != c.landed.join {
+    if @scopes[c.scope].fail >= 0 {
         @begin_else(c.landed)
         @leave_scope(c.scope)
         @cur.push(Stmt.Caught(@scopes[c.scope].fail))
@@ -231,4 +240,13 @@ export fn FnBuilder mut @spawn_site(node NodeId) -> () {
 /// narrowed name at the head of its then-branch (D54, E.9 step 4b).
 export fn FnBuilder mut @unbox_any(dest Local, subject Node) -> () {
     @cur.push(Stmt.Assign(AssignStmt { dest, src: Rvalue.AnyData(subject) }))
+}
+
+
+fn FnBuilder mut @bind_interrupt_owner(binding InterruptBinding) -> () {
+    @cur.push(Stmt.InterruptOwner(binding))
+}
+
+fn FnBuilder mut @interrupt_transfer(value Local) -> () {
+    @cur.push(Stmt.InterruptTransfer(value))
 }

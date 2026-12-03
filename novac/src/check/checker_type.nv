@@ -87,6 +87,8 @@ type Checker {
     /// by the FnDecl arm of each phase, read by the Block arm; there are no
     /// nested fns, so one slot is the whole state.
     tail_value_body NodeId
+    interrupt_owner NodeId /// inline literal of the currently checked with binding
+    interrupt_payloads []Node /// payloads written by that inline handler
     /// THE RETURN THE BODY BEING TYPED MUST PRODUCE (274.7 B5, registry #960):
     /// the declared return type of the fn under `type_fn`, concrete for an
     /// instance, `no_ty()` when there is nothing to judge -- no declaration, a

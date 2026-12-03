@@ -345,7 +345,7 @@ fn Lowerer mut @lower_stmt(st Node) -> () {
         @lower_while_let(st)
     } else if k == NodeKind.WithStmt {
         // E.9 step 2: install, run the body, restore on every exit (lower_with.nv).
-        @lower_with(st)
+        @lower_with(st, no_local())
     } else if k == NodeKind.SupervisedStmt {
         // E.9 step 4: a fiber scope around the body, joined on every exit.
         @lower_supervised(st)
@@ -365,6 +365,8 @@ fn Lowerer mut @lower_stmt(st Node) -> () {
             // A plain spawn, or a re-consume list: nothing is bound here.
         }
         @ir.spawn_site(st.id_of())
+    } else if k == NodeKind.InterruptStmt {
+        @lower_interrupt(st)
     } else if k == NodeKind.RetStmt {
         @lower_return(st)
     } else if k == NodeKind.LoopCtl {
@@ -815,6 +817,12 @@ fn Lowerer mut @lower_eval(e Node) -> () {
 /// `build_value` below, which is the other half.
 fn Lowerer mut @lower_value_source(e Node, ty TyId) -> Option[Local] {
     ro k = e.kind_of()
+    if k == NodeKind.WithStmt {
+        ro t = @ir.temp(ty)
+        @ir.declare_zeroed(t)
+        @lower_with(e, t)
+        return Some(t)
+    }
     if k == NodeKind.MatchExpr {
         // The match is a Switch of the lowered body (274.8 M2b-1d); its result local is
         // recorded here, assigned in each arm through the one door.
@@ -906,4 +914,13 @@ fn else_shape(kids []Node, tail_at int) -> ElseShape {
     } else {
         ElseShape.Chained
     }
+}
+
+
+fn Lowerer mut @lower_interrupt(st Node) -> () {
+    ro payload = branch_children(st)[1]
+    ro local = @ir.temp(@out.type_of(payload.id_of()))
+    @lower_place(payload, local)
+    @ir.interrupt_transfer(local)
+    @ir.ret()
 }

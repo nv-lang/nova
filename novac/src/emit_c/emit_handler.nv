@@ -20,7 +20,7 @@
 
 module novac.emit_c
 
-import ../tree.{Node, NodeKind}
+import ../tree.{Node, NodeKind, raw_node}
 import ../lex.{TokenKind}
 import ../diag.{ice_at}
 import ../sem.{branch_children, leaf_text, leaf_kind, param_name_at, decl_fn_row, file_decls, c_type, is_unit_ty}
@@ -193,8 +193,10 @@ fn Emitter mut @emit_handler_protos() -> () {
     for n in 0..@hlits.len() {
         ro lit = @hlits[n]
         ro caps = @out.captures_of(lit.id_of())
-        if caps.len() > 0 {
+        ro owns = @interrupt_lit(lit)
+        if caps.len() > 0 || owns {
             @body.append("typedef struct {\n")
+            if owns { @body.append("    NovaInterruptFrame* owner;\n") }
             for c in caps {
                 ro star = if c.by_ref { "*" } else { "" }
                 @body.append("    ${c_type(@ctx, c.type_id)}${star} ${c_ident(c.name)};\n")
@@ -227,7 +229,7 @@ fn Emitter mut @emit_handler_ops() -> () {
             @emit_hlam_op_fn(n, lit, @ctx.effects.ops[schema.op_off], has_caps)
         } else {
             for op in lit_ops(lit) {
-                @emit_op_fn(n, op, @op_sig_at(schema, op), has_caps)
+                @emit_op_fn(n, op, @op_sig_at(schema, op), has_caps || @interrupt_lit(lit))
             }
         }
     }
@@ -272,7 +274,11 @@ fn Emitter mut @lower_op_body(body Node, ret TyId) -> () {
         // the other shape, not a fallback.
         return
     }
-    @lo.lower_place(body, @lo.ir.ret_place())
+    if body.kind_of() == NodeKind.InterruptStmt {
+        @lo.lower_interrupt(body)
+    } else {
+        @lo.lower_place(body, @lo.ir.ret_place())
+    }
 }
 
 /// The type arguments the handled effect is applied to (`with Fail[MyErr]`),
@@ -378,7 +384,7 @@ fn Emitter mut @emit_handler_lit(lit Node) -> str {
     ro vt = effect_vtable_c(effect_abi_base(@ctx, handler_effect_decl(@ctx, @out.type_of(lit.id_of()))))
     ro caps = @out.captures_of(lit.id_of())
     ro v = "_novac_hv${@fresh_uniq()}"
-    if caps.len() == 0 {
+    if caps.len() == 0 && !@interrupt_lit(lit) {
         // D474 case 2: one allocation, no context.
         @body.append("    ${vt}* ${v} = (${vt}*)nova_alloc(sizeof(${vt}));\n")
         @body.append("    ${v}->ctx = NULL;\n")
@@ -542,4 +548,12 @@ fn Emitter @custom_effect_definition(schema EffectDef, abi str) -> str {
         code.append("); }\n")
     }
     code
+}
+
+
+fn Emitter @interrupt_lit(lit Node) -> bool {
+    for id in @out.interrupt_literals {
+        if id == raw_node(lit.id_of()) { return true }
+    }
+    false
 }

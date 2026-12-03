@@ -245,6 +245,7 @@ fn Cursor mut @stmt() -> Node {
         // value is outside the language). The keyword is the node's one child.
         return @node(NodeKind.LoopCtl, []Node.of(@take()))
     }
+    if @peek_ident("interrupt") { return @interrupt_form() }
     if @peek() == TokenKind.KwReturn {
         mut kids = []Node.of(@take())
         if @peek() != TokenKind.RBrace && @peek_same_line() {
@@ -404,94 +405,7 @@ fn Cursor mut @stmt() -> Node {
     // Before this arm the form fell apart into THREE plausible statements --
     // a `with` name, an assignment, a record constructor -- and check
     // answered with refusals that named none of them.
-    ro with_stmt = @peek_ident(WITH_WORD) &&
-        @peek(skip: 1) == TokenKind.Ident &&
-        (@peek(skip: 2) == TokenKind.Assign || @peek(skip: 2) == TokenKind.LBracket)
-    if with_stmt {
-        mut kids = []Node.of(@take()) // `with`
-        while true {
-            // THE EFFECT'S NAME IS A TYPE REFERENCE, kept whole: `Fs` and
-            // `Fail[MyErr]` are the same piece, read by the ONE type door and
-            // wrapped in an `EffectItem` exactly as a signature's effect_list
-            // is (parse.nv). The application was CONSUMED AND DROPPED until
-            // 2026-11-19, on the premise that every consumer needs the base
-            // name only. False for the handler-lambda (D31): the operation
-            // schema of a generic effect is written in the effect's own
-            // parameters, and the application on the LEFT is the only place
-            // that fixes them -- dropped, the emitter met an unresolved
-            // parameter and iced (mangle: "type id outside the registry").
-            if @peek() == TokenKind.Ident {
-                kids.push(@node(NodeKind.EffectItem, @type_ref()))
-            } else {
-                @push_expected(kids, TokenKind.Ident)
-            }
-            kids.push(@take()) // `=`
-            // THE HANDLER VALUE GOES THROUGH @head_expr, not @expr --
-            // measured 2026-09-22: `with Fs = h, Os = o { body }` let the
-            // LAST binding's expression swallow the body as a record
-            // constructor (`o { 1 }`), and the with-statement ended up
-            // bodyless. Same discipline as the if/while head: a brace after
-            // a value at this position is the BODY, never a ctor.
-            // A CLOSURE-LITERAL HANDLER IS ITS OWN FORM (E.13 wave, D31):
-            // a leading `|`/`||` is the closure-light marker, so the brace
-            // after it belongs to the LAMBDA body, not to the with body --
-            // the `@head_expr` stop-before-brace rule would split it.
-            if @peek() == TokenKind.Pipe && @peek(skip: 1) == TokenKind.Pipe {
-                // The bare `|| {}` form reads as the closure-light zero-param
-                // literal; the lexer folds `||` into ONE PipePipe token.
-            } else {
-                // A handler that is not a closure: the head-expr discipline.
-            }
-            if @peek() == TokenKind.PipePipe || @peek() == TokenKind.Pipe {
-                // A CLOSURE-LITERAL HANDLER (E.13 wave, D31), read HERE and
-                // not by `@closure_lit`: that reader lifts the constructor
-                // restriction for its body, and in this header the brace
-                // after the value is the WITH's body -- `@head_expr`'s rule.
-                mut ck = []Node.new()
-                if @peek() == TokenKind.PipePipe {
-                    ck.push(@take())
-                } else {
-                    ck.push(@take()) // `|`
-                    while !is_terminator(@peek()) && @peek() != TokenKind.Pipe {
-                        ro before = @i
-                        if @peek() == TokenKind.Ident {
-                            ck.push(@take())
-                        } else {
-                            ck.push(@node(NodeKind.Err, []Node.of(@take())))
-                        }
-                        @push_if(ck, TokenKind.Comma)
-                        if @i == before { break }
-                    }
-                    @push_expected(ck, TokenKind.Pipe)
-                }
-                if @peek() == TokenKind.LBrace {
-                    ck.push(@block())
-                } else {
-                    ro saved = @no_ctor
-                    @no_ctor = true
-                    ck.push(@expr())
-                    @no_ctor = saved
-                }
-                kids.push(@node(NodeKind.ClosureLit, ck))
-            } else {
-                kids.push(@head_expr())
-            }
-            if @peek() == TokenKind.Comma {
-                kids.push(@take())
-            } else {
-                break
-            }
-        }
-        if @peek() == TokenKind.LBrace {
-            kids.push(@block())
-        } else {
-            // `with X = h` with no body: the same marker discipline as
-            // if/while above -- a bodyless with must not reach the emitter
-            // unrefused.
-            kids.push(@error_node(TokenKind.ErrorTok))
-        }
-        return @node(NodeKind.WithStmt, kids)
-    }
+    if @at_with() { return @with_form() }
     // SUPERVISED (wave 274.11 Э.7 item 4; the supervised-value wave):
     // `supervised { body }` or `supervised(timeout: d, on_timeout: |e| f)
     // { body }` -- the D13 supervision form the carrier writes. The door is
@@ -635,4 +549,100 @@ fn Cursor mut @for_form(parallel_loop bool) -> Node {
         kids.push(@error_node(TokenKind.ErrorTok))
     }
     @node(if parallel_loop { NodeKind.ParallelFor } else { NodeKind.ForStmt }, kids)
+}
+
+fn Cursor @at_with() -> bool => @peek_ident(WITH_WORD) &&
+    @peek(skip: 1) == TokenKind.Ident &&
+    (@peek(skip: 2) == TokenKind.Assign || @peek(skip: 2) == TokenKind.LBracket)
+
+fn Cursor mut @with_form() -> Node {
+    mut kids = []Node.of(@take()) // `with`
+    while true {
+        // THE EFFECT'S NAME IS A TYPE REFERENCE, kept whole: `Fs` and
+        // `Fail[MyErr]` are the same piece, read by the ONE type door and
+        // wrapped in an `EffectItem` exactly as a signature's effect_list
+        // is (parse.nv). The application was CONSUMED AND DROPPED until
+        // 2026-11-19, on the premise that every consumer needs the base
+        // name only. False for the handler-lambda (D31): the operation
+        // schema of a generic effect is written in the effect's own
+        // parameters, and the application on the LEFT is the only place
+        // that fixes them -- dropped, the emitter met an unresolved
+        // parameter and iced (mangle: "type id outside the registry").
+        if @peek() == TokenKind.Ident {
+            kids.push(@node(NodeKind.EffectItem, @type_ref()))
+        } else {
+            @push_expected(kids, TokenKind.Ident)
+        }
+        kids.push(@take()) // `=`
+        // THE HANDLER VALUE GOES THROUGH @head_expr, not @expr --
+        // measured 2026-09-22: `with Fs = h, Os = o { body }` let the
+        // LAST binding's expression swallow the body as a record
+        // constructor (`o { 1 }`), and the with-statement ended up
+        // bodyless. Same discipline as the if/while head: a brace after
+        // a value at this position is the BODY, never a ctor.
+        // A CLOSURE-LITERAL HANDLER IS ITS OWN FORM (E.13 wave, D31):
+        // a leading `|`/`||` is the closure-light marker, so the brace
+        // after it belongs to the LAMBDA body, not to the with body --
+        // the `@head_expr` stop-before-brace rule would split it.
+        if @peek() == TokenKind.Pipe && @peek(skip: 1) == TokenKind.Pipe {
+            // The bare `|| {}` form reads as the closure-light zero-param
+            // literal; the lexer folds `||` into ONE PipePipe token.
+        } else {
+            // A handler that is not a closure: the head-expr discipline.
+        }
+        if @peek() == TokenKind.PipePipe || @peek() == TokenKind.Pipe {
+            // A CLOSURE-LITERAL HANDLER (E.13 wave, D31), read HERE and
+            // not by `@closure_lit`: that reader lifts the constructor
+            // restriction for its body, and in this header the brace
+            // after the value is the WITH's body -- `@head_expr`'s rule.
+            mut ck = []Node.new()
+            if @peek() == TokenKind.PipePipe {
+                ck.push(@take())
+            } else {
+                ck.push(@take()) // `|`
+                while !is_terminator(@peek()) && @peek() != TokenKind.Pipe {
+                    ro before = @i
+                    if @peek() == TokenKind.Ident {
+                        ck.push(@take())
+                    } else {
+                        ck.push(@node(NodeKind.Err, []Node.of(@take())))
+                    }
+                    @push_if(ck, TokenKind.Comma)
+                    if @i == before { break }
+                }
+                @push_expected(ck, TokenKind.Pipe)
+            }
+            if @peek() == TokenKind.LBrace {
+                ck.push(@block())
+            } else {
+                ro saved = @no_ctor
+                @no_ctor = true
+                ck.push(@expr())
+                @no_ctor = saved
+            }
+            kids.push(@node(NodeKind.ClosureLit, ck))
+        } else {
+            kids.push(@head_expr())
+        }
+        if @peek() == TokenKind.Comma {
+            kids.push(@take())
+        } else {
+            break
+        }
+    }
+    if @peek() == TokenKind.LBrace {
+        kids.push(@block())
+    } else {
+        // `with X = h` with no body: the same marker discipline as
+        // if/while above -- a bodyless with must not reach the emitter
+        // unrefused.
+        kids.push(@error_node(TokenKind.ErrorTok))
+    }
+    return @node(NodeKind.WithStmt, kids)
+}
+
+fn Cursor mut @interrupt_form() -> Node {
+    mut kids = []Node.of(@take())
+    kids.push(@expr())
+    @node(NodeKind.InterruptStmt, kids)
 }

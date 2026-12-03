@@ -419,7 +419,7 @@ fn numeric_rep(tys Interner, t TyId) -> TyId {
 #realtime nogc
 fn type_of(e Node, ctx Ctx, scope Scope, chan CheckOut) -> TyId {
     ro k = e.kind_of()
-    if k == NodeKind.ParallelFor { return chan.type_if_known(e.id_of()) }
+    if k == NodeKind.ParallelFor || k == NodeKind.WithStmt { return chan.type_if_known(e.id_of()) }
     if k == NodeKind.Lit {
         // DECIDED BY THE WALK when the literal stands in a TYPED POSITION -- a
         // parameter of another width, the other operand of an operator (D227

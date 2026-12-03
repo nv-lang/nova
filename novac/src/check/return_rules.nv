@@ -42,7 +42,7 @@ fn Checker mut @report_if_return_unread(fkids []Node, rid TyId) -> () {
         if c.kind_of() != NodeKind.RetType { continue }
         ro rk = branch_children(c)
         if ret_is_unit(rk) { return }
-        @report_first_leaf_of(rk, TYPE_FORM_MSG)
+        @report_uncompiled_type_form(rk)
         return
     }
 }

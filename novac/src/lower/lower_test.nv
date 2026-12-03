@@ -50,7 +50,7 @@ fn exits_in(stmts []Stmt) -> (int, int) {
         match s {
             RestoreHandler(_) => { restores += 1 }
             PopFrame => { pops += 1 }
-            Assign(_) | Eval(_) | Store(_) | Decl(_) | Output(_) | OutputEnd | SetHandler(_) | PushFrame(_) => {}
+            Assign(_) | Eval(_) | Store(_) | Decl(_) | Output(_) | OutputEnd | SetHandler(_) | WithFrame(_) | InterruptOwner(_) | InterruptResult(_) | InterruptTransfer(_) | PushFrame(_) => {}
             PushFailFrame(_) | PopFailFrame(_) | Caught(_) => {}
             ScopeOpen(_) | ScopeJoin(_) | Spawn(_) | Cleanup(_) => {}
         }
@@ -76,9 +76,9 @@ test "a with scope is left on EVERY exit: return, break and the fall-through (E.
         eff: "Fs", prev: q, handler: g, owner: 0 - 1, fail_e: no_ty()
     }))
     b.break_loop()
-    b.end_with(w2)
+    b.end_with(w2, no_local())
     b.end_loop(l)
-    b.end_with(w)
+    b.end_with(w, no_local())
     b.end_body()
     ro f = b.finish()
     mut ret_seen = false
@@ -116,7 +116,7 @@ test "a function body cannot end inside an open with scope -- the builder refuse
     ro p = b.temp(TyId(3))
     ro w = b.begin_with([]HandlerSwap.of(HandlerSwap { eff: "Os", prev: p, handler: h, owner: 0 - 1, fail_e: no_ty() }))
     assert(b.scopes.len() == 1)
-    b.end_with(w)
+    b.end_with(w, no_local())
     assert(b.scopes.len() == 0)
     b.end_body()
 }
@@ -144,7 +144,7 @@ test "the placement door records dest = Expr(e) in the current block" {
         Decl(_) => assert(false)
         Output(_) => assert(false)
         OutputEnd => assert(false)
-        SetHandler(_) | RestoreHandler(_) | PushFrame(_) | PopFrame => assert(false)
+        SetHandler(_) | RestoreHandler(_) | WithFrame(_) | InterruptOwner(_) | InterruptResult(_) | InterruptTransfer(_) | PushFrame(_) | PopFrame => assert(false)
         PushFailFrame(_) | PopFailFrame(_) | Caught(_) => assert(false)
         ScopeOpen(_) | ScopeJoin(_) | Spawn(_) | Cleanup(_) => assert(false)
     }
@@ -160,7 +160,7 @@ test "the placement door records dest = Expr(e) in the current block" {
         Decl(_) => assert(false)
         Output(_) => assert(false)
         OutputEnd => assert(false)
-        SetHandler(_) | RestoreHandler(_) | PushFrame(_) | PopFrame => assert(false)
+        SetHandler(_) | RestoreHandler(_) | WithFrame(_) | InterruptOwner(_) | InterruptResult(_) | InterruptTransfer(_) | PushFrame(_) | PopFrame => assert(false)
         PushFailFrame(_) | PopFailFrame(_) | Caught(_) => assert(false)
         ScopeOpen(_) | ScopeJoin(_) | Spawn(_) | Cleanup(_) => assert(false)
     }
@@ -179,7 +179,7 @@ test "a store keeps the tree's target and operator; an evaluation keeps only the
         Decl(_) => assert(false)
         Output(_) => assert(false)
         OutputEnd => assert(false)
-        SetHandler(_) | RestoreHandler(_) | PushFrame(_) | PopFrame => assert(false)
+        SetHandler(_) | RestoreHandler(_) | WithFrame(_) | InterruptOwner(_) | InterruptResult(_) | InterruptTransfer(_) | PushFrame(_) | PopFrame => assert(false)
         PushFailFrame(_) | PopFailFrame(_) | Caught(_) => assert(false)
         ScopeOpen(_) | ScopeJoin(_) | Spawn(_) | Cleanup(_) => assert(false)
     }
@@ -623,7 +623,7 @@ test "a for over a collection: the header carries vec/idx/elem locals, the body 
         Decl(_) => assert(false)
         Output(_) => assert(false)
         OutputEnd => assert(false)
-        SetHandler(_) | RestoreHandler(_) | PushFrame(_) | PopFrame => assert(false)
+        SetHandler(_) | RestoreHandler(_) | WithFrame(_) | InterruptOwner(_) | InterruptResult(_) | InterruptTransfer(_) | PushFrame(_) | PopFrame => assert(false)
         PushFailFrame(_) | PopFailFrame(_) | Caught(_) => assert(false)
         ScopeOpen(_) | ScopeJoin(_) | Spawn(_) | Cleanup(_) => assert(false)
     }
@@ -685,7 +685,7 @@ test "an if-let: the Option lands in a binding, the If tests IsSome of it, the b
         Decl(_) => assert(false)
         Output(_) => assert(false)
         OutputEnd => assert(false)
-        SetHandler(_) | RestoreHandler(_) | PushFrame(_) | PopFrame => assert(false)
+        SetHandler(_) | RestoreHandler(_) | WithFrame(_) | InterruptOwner(_) | InterruptResult(_) | InterruptTransfer(_) | PushFrame(_) | PopFrame => assert(false)
         PushFailFrame(_) | PopFailFrame(_) | Caught(_) => assert(false)
         ScopeOpen(_) | ScopeJoin(_) | Spawn(_) | Cleanup(_) => assert(false)
     }

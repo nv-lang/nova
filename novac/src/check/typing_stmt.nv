@@ -123,6 +123,8 @@ fn Checker mut @type_stmt_in_scope(st Node) -> () {
         @enter_loop()
         @type_loop_body(kids[1])
         @leave_loop()
+    } else if k == NodeKind.InterruptStmt {
+        @type_interrupt(st)
     } else if k == NodeKind.RetStmt {
         ro kids = branch_children(st)
         // A `return` inside a SPLIT supervised-value body cannot leave the

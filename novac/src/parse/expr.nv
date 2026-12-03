@@ -565,6 +565,7 @@ fn Cursor mut @ctor_fields(mut kids []Node) -> () {
 
 /// Parse a literal, match, array/record constructor, call or name; recover otherwise.
 fn Cursor mut @atom() -> Node {
+    if @at_with() { return @with_form() }
     if @peek() == TokenKind.KwParallel {
         return @for_form(true)
     }

@@ -44,7 +44,7 @@ fn stmt_terminates(st Node) -> bool {
     ro k = st.kind_of()
     // `break`/`continue` leave the block too (274.7 B10): control never reaches the
     // next statement -- where it goes is the LOOP's question, asked below.
-    if k == NodeKind.RetStmt || k == NodeKind.LoopCtl { return true }
+    if k == NodeKind.RetStmt || k == NodeKind.LoopCtl || k == NodeKind.InterruptStmt { return true }
     // AN INFINITE `while true { ... }` NEVER FALLS THROUGH (hunt novac/
     // check x K6, registry #1253): the terminator was enumerated by FORM
     // (`RetStmt`/`IfLet`/`IfStmt`) rather than by the PROPERTY "control

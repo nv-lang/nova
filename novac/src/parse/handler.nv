@@ -126,7 +126,7 @@ fn Cursor mut @handler_op() -> Node {
         if @peek() == TokenKind.LBrace {
             kids.push(@block())
         } else {
-            kids.push(@expr())
+            kids.push(if @peek_ident("interrupt") { @interrupt_form() } else { @expr() })
         }
         @no_ctor = saved
     } else if @peek() == TokenKind.LBrace {

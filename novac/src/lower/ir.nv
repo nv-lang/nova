@@ -290,6 +290,10 @@ export type Stmt enum
     | OutputEnd(bool) // the end of a print statement, once: true for `println`'s newline; both flush (1703)
     | SetHandler(HandlerSwap) // `prev = slot; slot = handler` -- a `with` binding installs
     | RestoreHandler(HandlerSwap) // `slot = prev` -- on EVERY exit of the `with` (E.9 step 2)
+    | WithFrame(WithFrameSetup)
+    | InterruptOwner(InterruptBinding)
+    | InterruptResult(InterruptLanding)
+    | InterruptTransfer(Local)
     | PushFrame(int) // the `with`'s interrupt frame N, declared and pushed
     | PopFrame // the innermost interrupt frame popped -- paired with a PushFrame on every exit
     // the `with Fail`'s fail frame N: pushed, taken off on every exit, and the landing in it (registry 221.1 No.2052)
