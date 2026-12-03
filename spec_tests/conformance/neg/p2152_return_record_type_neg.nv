@@ -39,6 +39,8 @@ fn p2152a_rec_sum() -> P2152aRight => P2152aSum.P2152aA
 fn p2152a_sum_rec() -> P2152aSum => p2152a_left()
 // nova:expect E7301 -- a tuple under a record
 fn p2152a_tuple_rec() -> P2152aRight => (1, 2)
+// nova:expect E7301 -- an already typed tuple under a record
+fn p2152a_tuple_value_rec(pair (int, int)) -> P2152aRight => pair
 // nova:expect E7301 -- an int under a record
 fn p2152a_int_rec() -> P2152aRight => 7
 // nova:expect E7301 -- a record under an array

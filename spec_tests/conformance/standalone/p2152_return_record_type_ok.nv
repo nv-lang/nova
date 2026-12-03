@@ -1,4 +1,5 @@
 // EXPECT_STDOUT tail=ok right=ok lit=0 arg=65 wrap=1 none=none box=7
+// EXPECT_STDOUT coerced=converted
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //
 // Registry 221.1 №2152, positive half: what the return door must keep
@@ -39,9 +40,17 @@ fn P2152oBox[T] @same() -> P2152oBox[T] => { @v }
 
 fn p2152o_left_a(l P2152oLeft) -> int => l.a
 
+type P2152oMode enum P2152oReady | P2152oWaiting
+
+#coerce
+fn P2152oMode @into_right() -> ro P2152oRight => { b: "converted" }
+
+fn p2152o_coerced() -> ro P2152oRight => P2152oMode.P2152oReady
+
 fn main() {
     ro wrapped = match p2152o_wrap(1) { Ok(_) => 1, Err(_) => 0 }
     ro shown = p2152o_none() ?? "none"
     ro b P2152oBox[int] = { v: 7 }
     println("tail=${p2152o_use(p2152o_tail())} right=${p2152o_use(p2152o_right())} lit=${P2152oSink.new().tag} arg=${p2152o_left_a({ a: 65 })} wrap=${wrapped} none=${shown} box=${b.same().v}")
+    println("coerced=${p2152o_coerced().b}")
 }
