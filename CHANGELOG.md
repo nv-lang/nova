@@ -33,6 +33,9 @@ its own notes in `docs/dev/`.
 - Raw pointer results from methods on specialized vectors now use the
   concrete element type in generated C, preserving read-only pointers and
   scaling offsets by the element size (row 2173).
+- Field and pair literals work with transparent map aliases such as
+  `JsonObject`. Field shorthand uses the variable names as string keys and
+  preserves insertion order in `IndexMap`.
 
 ## [0.1.11] - 2026-12-02
 

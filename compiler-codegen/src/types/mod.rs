@@ -56134,6 +56134,7 @@ struct MapLitCtx {
     /// через D55 map-coercion. Bootstrap honored только для
     /// `collections.hashmap.HashMap` (проверка canonical identity ниже).
     from_fields_types: HashSet<String>,
+    aliases: HashMap<String, (Vec<String>, TypeRef)>,
     /// Plan 52 Ф.3a: free-fn name → `(имя, тип)` параметров (только если у
     /// имени **один** кандидат — без overload; иначе резолв неоднозначен и
     /// пропускается). Для D55 argument-position coercion.
@@ -56457,7 +56458,21 @@ impl MapLitCtx {
         // independent copy (see `collect_coerce_pairs` doc).
         let (coerce_pairs, _generic_coerce_patterns, coerce_errors) =
             collect_coerce_pairs(module, &|n: &str| wrap_types.get(n).cloned());
+        let aliases = module.peer_files.iter().flat_map(|pf| &pf.items_here)
+            .chain(&module.items)
+            .filter_map(|item| match item {
+                Item::Type(t) => match &t.kind {
+                    TypeDeclKind::Alias(target) => Some((
+                        t.name.clone(),
+                        (t.generics.iter().map(|g| g.name.clone()).collect(), target.clone()),
+                    )),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
         MapLitCtx {
+            aliases,
             type_methods,
             known_types,
             from_fields_types,
@@ -56727,7 +56742,8 @@ impl MapLitCtx {
                 // литерала ≠ поля struct'а HashMap), а map-coercion: имена
                 // полей становятся строковыми ключами.
                 if type_name.is_none() {
-                    if let Some(exp) = expected {
+                    let target = expected.and_then(|ty| self.resolve_map_alias(ty));
+                    if let Some(exp) = target.as_ref().or(expected) {
                         if self.expected_is_from_fields(exp) {
                             self.check_record_map_coercion(e, fields, exp, errors);
                             // Значения уже проверены внутри; рекурсия в них.
@@ -56954,6 +56970,8 @@ impl MapLitCtx {
         // Plan 52.1 Ф.4: Принимаем `HashMap[K, V]` (legacy hardcode) ИЛИ
         // любой тип помеченный `#from_pairs` (Ф.23 + Ф.4 user-types
         // через method-validation в MapLitCtx::build).
+        let target = expected.and_then(|ty| self.resolve_map_alias(ty));
+        let expected = target.as_ref().or(expected);
         let (exp_k, exp_v) = match expected {
             Some(TypeRef::Named { path, generics, .. })
                 if (path.last().map(|s| s.as_str()) == Some("HashMap")
@@ -57003,6 +57021,31 @@ impl MapLitCtx {
     }
 
     /// Plan 52 Ф.3 / Ф.19: `true` если ожидаемый тип несёт маркер
+    /// Resolve transparent aliases only when the final type supports a map literal.
+    fn resolve_map_alias(&self, expected: &TypeRef) -> Option<TypeRef> {
+        let mut current = std::borrow::Cow::Borrowed(expected);
+        let mut seen = HashSet::new();
+        loop {
+            let TypeRef::Named { path, generics, .. } = current.as_ref() else { return None };
+            let name = path.last()?;
+            let Some((params, target)) = self.aliases.get(name) else {
+                return if self.from_fields_types.contains(name) || self.from_pairs_types.contains(name) {
+                    match current {
+                        std::borrow::Cow::Owned(ty) => Some(ty),
+                        std::borrow::Cow::Borrowed(_) => None,
+                    }
+                } else {
+                    None
+                };
+            };
+            if params.len() != generics.len() || !seen.insert(name.clone()) {
+                return None;
+            }
+            let subst = params.iter().cloned().zip(generics.iter().cloned()).collect();
+            current = std::borrow::Cow::Owned(subst_typeref(target, &subst));
+        }
+    }
+
     /// `#from_fields` (str-keyed map-тип для D55 map-coercion).
     ///
     /// `from_fields_types` собран в `MapLitCtx::build` через peer_files
@@ -57895,7 +57938,7 @@ impl MapLitAnnotator<'_> {
                 return None;
             };
             let ty = self.var_types.get(name)?;
-            if !self.ctx.expected_is_from_pairs(ty) {
+            if !self.ctx.expected_is_from_pairs(self.ctx.resolve_map_alias(ty).as_ref().unwrap_or(ty)) {
                 return None;
             }
             if first.is_none() {
@@ -58114,6 +58157,12 @@ impl MapLitAnnotator<'_> {
             None
         };
         let expected = expected.or(synth_expected.as_ref());
+        let target = if matches!(e.kind, ExprKind::MapLit { .. } | ExprKind::RecordLit { .. } | ExprKind::ArrayLit(_)) {
+            expected.and_then(|ty| self.ctx.resolve_map_alias(ty))
+        } else {
+            None
+        };
+        let expected = target.as_ref().or(expected);
 
         // Plan 52.3 Ф.1: empty `[]` в позиции #from_pairs-типа конвертим
         // в empty MapLit. Codegen ArrayLit пустой → array (CC-FAIL для

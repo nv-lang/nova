@@ -64,7 +64,8 @@ language surface and APIs may change, and compatibility is not guaranteed.»
   Приёмка проверяет оба литерала на `JsonObject` и на прямом
   `IndexMap[str, JsonValue]`, включая вывод параметров типа и совпадение
   с `JsonValue.object(o).to_str()` для ручных вставок, экранирования,
-  целого числа и порядка ключей. Пункт открыт до реализации и проверки.
+  целого числа и порядка ключей. На Selectel прошли новая фикстура и шесть
+  смежных проверок. Пункт ждёт приёмки итогового кандидата.
 
 Прямой литерал в позиции `JsonValue` требует отдельного решения о
 композиции map-coercion и sum-coercion. Метод `JsonObject.to_str()`
