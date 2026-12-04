@@ -14441,20 +14441,52 @@ impl<'a> TypeCheckCtx<'a> {
             }
             ExprKind::Select { arms } => {
                 for arm in arms {
-                    match &arm.op {
-                        SelectOp::Recv { chan, .. } => {
-                            self.f1_expr(chan, gs, scope, errors)
+                    let received = match &arm.op {
+                        SelectOp::Recv { chan, binding, .. } => {
+                            self.f1_expr(chan, gs, scope, errors);
+                            binding.as_ref().filter(|name| name.as_str() != "_")
+                                .and_then(|name| {
+                                    let ty = self.infer_expr_type(chan, scope)?;
+                                    let (receiver, args) = generic_args(&ty)?;
+                                    let [element] = args.as_slice() else { return None };
+                                    if receiver != "ChanRx" {
+                                        return None;
+                                    }
+                                    let decl = self.types_get_for_file(&receiver, chan.span.file_id)?;
+                                    let modules = self.file_modules.borrow();
+                                    let module = modules.get(&decl.span.file_id)?;
+                                    if !matches!(
+                                        module.as_slice(),
+                                        [concurrency, nvchan] | [_, concurrency, nvchan]
+                                            if concurrency == "concurrency" && nvchan == "nvchan"
+                                    ) {
+                                        return None;
+                                    }
+                                    Some((name.clone(), (*element).clone()))
+                                })
                         }
                         SelectOp::Send { chan, value } => {
                             self.f1_expr(chan, gs, scope, errors);
                             self.f1_expr(value, gs, scope, errors);
+                            None
                         }
-                        SelectOp::Default => {}
-                    }
+                        SelectOp::Default => None,
+                    };
+                    let shadowed = received.map(|(name, ty)| {
+                        let previous = scope.insert(name.clone(), ty);
+                        (name, previous)
+                    });
                     if let Some(g) = &arm.guard {
                         self.f1_expr(g, gs, scope, errors);
                     }
                     self.f1_block(&arm.body, gs, scope, errors);
+                    if let Some((name, previous)) = shadowed {
+                        if let Some(ty) = previous {
+                            scope.insert(name, ty);
+                        } else {
+                            scope.remove(&name);
+                        }
+                    }
                 }
             }
             ExprKind::Range { start, end, .. } => {

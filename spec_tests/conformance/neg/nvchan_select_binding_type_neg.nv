@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E7301
+module neg.nvchan_select_binding_type_neg
+
+import std.concurrency.nvchan.{Chan}
+
+fn main() Io -> () {
+    ro channel = Chan[str].new(1)
+    ro rx = channel.rx
+    select {
+        Some(value) = rx => {
+            // nova:expect E7301 -- the binding has the receiver's element type, str
+            ro got int = value
+            println(got)
+        }
+    }
+}
