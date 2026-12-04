@@ -4,6 +4,8 @@ module standalone.map_literal_transparent_alias
 import std.collections.index_map.{IndexMap}
 import std.encoding.json.{JsonObject, JsonValue}
 
+type Counts alias IndexMap[str, int]
+
 fn main() Io -> () {
     ro agent = "a\"b\\c\n"
     ro setting = "theme"
@@ -30,6 +32,14 @@ fn main() Io -> () {
     assert(JsonValue.object(pairs).to_str() == expected)
     assert(JsonValue.object(direct_fields).to_str() == expected)
     assert(JsonValue.object(direct_pairs).to_str() == expected)
+
+    ro counts_fields Counts = { at }
+    ro key = "x-count"
+    ro counts_pairs Counts = [key: at]
+    ro direct_counts IndexMap[str, int] = counts_fields
+    ro direct_count_pairs IndexMap[str, int] = counts_pairs
+    assert(direct_counts.get("at") == Some(42))
+    assert(direct_count_pairs.get(key) == Some(42))
 
     println("transparent map aliases")
 }
