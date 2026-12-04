@@ -54,16 +54,23 @@ export fn utf8_sequence_width(bytes []u8, start int, end int) -> int
 export fn utf8_decode_valid(bytes []u8, i int, n int) -> (u32, int)
     requires 0 <= i && i < n && n <= bytes.len()
 {
-    ro b = bytes[i] as u32
+    unsafe { utf8_decode_valid_ptr(bytes.ptr(), i, n) }
+}
+
+// The caller provides a readable buffer through n and an in-bounds scalar start.
+export unsafe fn utf8_decode_valid_ptr(ptr *u8, i int, n int) -> (u32, int)
+    requires 0 <= i && i < n
+{
+    ro b = ptr.read_at(i) as u32
     if b < 0x80 { return (b, 1) }
     if ((b & 0xE0) == 0xC0) && i + 1 < n {
-        return (((b & 0x1F) << 6) | (bytes[i+1] as u32 & 0x3F), 2)
+        return (((b & 0x1F) << 6) | (ptr.read_at(i+1) as u32 & 0x3F), 2)
     }
     if ((b & 0xF0) == 0xE0) && i + 2 < n {
-        return (((b & 0x0F) << 12) | ((bytes[i+1] as u32 & 0x3F) << 6) | (bytes[i+2] as u32 & 0x3F), 3)
+        return (((b & 0x0F) << 12) | ((ptr.read_at(i+1) as u32 & 0x3F) << 6) | (ptr.read_at(i+2) as u32 & 0x3F), 3)
     }
     if ((b & 0xF8) == 0xF0) && i + 3 < n {
-        return (((b & 0x07) << 18) | ((bytes[i+1] as u32 & 0x3F) << 12) | ((bytes[i+2] as u32 & 0x3F) << 6) | (bytes[i+3] as u32 & 0x3F), 4)
+        return (((b & 0x07) << 18) | ((ptr.read_at(i+1) as u32 & 0x3F) << 12) | ((ptr.read_at(i+2) as u32 & 0x3F) << 6) | (ptr.read_at(i+3) as u32 & 0x3F), 4)
     }
     (0xFFFD as u32, 1)
 }

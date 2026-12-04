@@ -20,6 +20,14 @@ its own notes in `docs/dev/`.
 - ASCII case conversion, string concatenation and lossy UTF-8 decoding
   write their result directly into a single owned byte buffer. ASCII case
   conversion still reuses the input when no byte needs changing.
+- Unicode normalization avoids temporary scalar arrays for already composed
+  starter sequences that can be verified without a buffer. When normalization
+  needs a working array, it orders and composes scalars in place. Unicode
+  casing creates its output builder only when a character changes (row 2170).
+- `StringBuilder` appends strings, characters and repeated text without
+  temporary byte views. Prefix and suffix checks compare existing bytes
+  directly. These operations need no allocation when capacity is sufficient
+  (row 2170).
 
 ### Removed
 

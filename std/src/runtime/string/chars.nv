@@ -10,7 +10,7 @@
 module runtime.string
 
 import std.prelude.core.{Option, Some, None}
-import std.internal.utf8.{utf8_decode_valid, utf8_count_starts}
+import std.internal.utf8.{utf8_decode_valid_ptr, utf8_is_continuation}
 
 // ─── CharsIter — codepoint decoding lens ───
 //
@@ -24,8 +24,8 @@ import std.internal.utf8.{utf8_decode_valid, utf8_count_starts}
 // Field-level `priv` (module-boundary): the iterator
 // holds `buf` (the source str, an alias of the same UTF-8 buffer —
 // conservative GC sees `ptr` through the str field and keeps the buffer
-// alive) + `pos` (current byte offset). No priv-poking, no `unsafe`:
-// decoding reads bytes via the public zero-copy `buf.bytes()` view.
+// alive) + `pos` (current byte offset). The private cursor starts at zero
+// and advances by decoded widths, so every read starts on a scalar boundary.
 //
 // `value` = stack-allocated (no per-iteration heap churn). CharsIter is the first
 // general value-record iterator; it needs the for-in codegen support for
@@ -45,15 +45,15 @@ fn CharsIter.new(buf str) -> CharsIter => { buf, pos: 0 }
 
 // `Next[char]`: decode the codepoint at `buf[pos]`, advance `pos` by its UTF-8
 // byte length, return it. `None` when exhausted (`pos >= byte_len`). Amortised
-// O(1). Reads bytes via the public `@buf.bytes()` view, no `unsafe`.
+// O(1). Read directly from the source string to avoid a Vec view per scalar.
 // The source str is always valid UTF-8, so the decode is
 // total — no malformed-sequence branch is reachable (the `else` arm only guards
 // against a truncated tail and degrades to a single-byte step).
 #impl(Next[char])
 export fn CharsIter mut @next() -> Option[char] {
-    ro (bytes, n) = (@buf.bytes(), @buf.byte_len())
+    ro n = @buf.byte_len()
     if @pos >= n { return None }
-    ro (cp, step) = utf8_decode_valid(bytes, @pos, n)
+    ro (cp, step) = unsafe { utf8_decode_valid_ptr(@buf.ptr(), @pos, n) }
     @pos += step
     Some(cp_to_char(cp))
 }
@@ -67,8 +67,12 @@ export fn CharsIter @iter() -> CharsIter => @
 // identical count to walking `next()` to exhaustion, but cheaper. On a fresh
 // `s.chars()` (pos == 0) this is the full codepoint length of `s`.
 export fn CharsIter @count() -> int {
-    ro (bytes, n) = (@buf.bytes(), @buf.byte_len())
-    utf8_count_starts(bytes, @pos, n)
+    ro ptr = @buf.ptr()
+    mut count = 0
+    for i in @pos..@buf.byte_len() {
+        if !utf8_is_continuation(unsafe { ptr.read_at(i) }) { count += 1 }
+    }
+    count
 }
 
 // `@nth(idx int) -> Option[char]` — RETRACTED: a non-mut positional scan from
@@ -125,11 +129,10 @@ export fn CharsIter @indices() -> CharIndicesIter => { @buf, @pos }
 // Yield the next (byte_offset, char) pair. `off` is captured before advancing
 // so it points to the first byte of the returned codepoint.
 export fn CharIndicesIter mut @next() -> Option[(int, char)] {
-    ro bytes = @buf.bytes()
     ro n = @buf.byte_len()
     if @pos >= n { return None }
     ro off = @pos
-    ro (cp, step) = utf8_decode_valid(bytes, @pos, n)
+    ro (cp, step) = unsafe { utf8_decode_valid_ptr(@buf.ptr(), off, n) }
     @pos += step
     Some((off, cp_to_char(cp)))
 }
