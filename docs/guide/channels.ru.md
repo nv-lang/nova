@@ -30,6 +30,11 @@ fn main() Io -> () {
 [D79](../../spec/decisions/06-concurrency.md#current-d79) ·
 [D91](../../spec/decisions/06-concurrency.md#current-d91)
 
+В примерах на этой странице используется встроенный `Channel[T]`
+из D91. Типы его концов — `ChanWriter[T]` и `ChanReader[T]`.
+Модуль `std.concurrency.nvchan` предоставляет отдельный API
+с типами `Chan[T]`, `ChanTx[T]` и `ChanRx[T]`.
+
 ## Ёмкость буфера и операции без ожидания
 
 `send(value)` ждёт места в полном буфере, а `recv()` ждёт данных

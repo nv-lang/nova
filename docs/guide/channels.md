@@ -29,6 +29,11 @@ After the buffer drains, `recv()` returns `None`.
 [D79](../../spec/decisions/06-concurrency.md#current-d79) ·
 [D91](../../spec/decisions/06-concurrency.md#current-d91)
 
+The examples on this page use the built-in `Channel[T]` API from
+D91. Its endpoint types are `ChanWriter[T]` and `ChanReader[T]`.
+The `std.concurrency.nvchan` module provides a separate API with
+`Chan[T]`, `ChanTx[T]`, and `ChanRx[T]`.
+
 ## Buffer capacity and nonblocking operations
 
 Use `send(value)` to wait for space in a full buffer and `recv()` to
