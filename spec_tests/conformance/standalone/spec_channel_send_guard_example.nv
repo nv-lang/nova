@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT sent
+// EXPECT_STDOUT skipped
+// EXPECT_STDOUT 77
+
+module standalone.spec_channel_send_guard_example
+
+fn main() Io -> () {
+    ro (tx, rx) = Channel[int].new(1)
+    select {
+        tx.send(77) => { println("sent") }
+        _ => { assert(false) }
+    }
+
+    ro enabled = false
+    select {
+        Some(_) = rx if enabled => { assert(false) }
+        _ => { println("skipped") }
+    }
+
+    tx.close()
+    println(rx.recv() ?? -1)
+}

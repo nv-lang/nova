@@ -184,6 +184,10 @@ A separate rule.
         self.write(self.chapters[0], self.citation + "\n\n" + markup)
         self.check()
 
+    def test_reviewed_guide_requires_fixture_for_each_example(self):
+        self.write("docs/guide/channels.md", "```nova\nfn main() => ()\n```\n")
+        self.check(error="every Nova code block must reference a fixture")
+
     def test_marked_guide_example_must_match_fixture(self):
         fixture = "spec_tests/conformance/standalone/example.nv"
         guide = "docs/guide/example.md"

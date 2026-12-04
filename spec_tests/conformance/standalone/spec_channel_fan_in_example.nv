@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 10
+// EXPECT_STDOUT 20
+
+module standalone.spec_channel_fan_in_example
+
+fn main() Io -> () {
+    ro (tx, rx) = Channel[int].new(2)
+    ro other = tx.share()
+
+    assert(tx.send(10))
+    tx.close()
+    assert(!rx.is_closed())
+    assert(other.send(20))
+    other.close()
+
+    while Some(value) = rx.recv() {
+        println(value)
+    }
+}
