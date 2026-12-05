@@ -415,6 +415,10 @@ fn static_scheme(ctx Ctx, row FnRow, args []TyId) -> str {
     s.append("Nova_")
     if owner_n > 0 {
         s.append(instance_body(ctx, subst_type(ctx, fd.owner, args)))
+    } else if fd.owner_name != "" {
+        // A NAMESPACE owner (`fn Json.parse`): spelled as written -- the same
+        // scheme as a type's, `Nova_Json_static_parse`.
+        s.append(fd.owner_name)
     } else if ctx.tys.names_a_decl(fd.owner) {
         s.append(decl_of_ty(ctx, fd.owner).name)
     } else {

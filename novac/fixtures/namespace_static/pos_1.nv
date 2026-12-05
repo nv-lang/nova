@@ -1,0 +1,14 @@
+module namespace_static.pos_1
+
+// A STATIC FUNCTION ON A NAMESPACE (`fn Json.parse`, std/encoding/json.nv):
+// its owner names no type -- it is the module's namespace -- and the call
+// reaches it through the name the file imported, like a type's static.
+import std.encoding.json.{Json, JsonValue, ParseJsonError}
+
+fn parse(s str) -> Result[JsonValue, ParseJsonError] {
+    Json.parse(s)
+}
+
+fn main() {
+    println(1)
+}

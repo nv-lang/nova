@@ -32,7 +32,7 @@ export fn FnIndex @has_module_function(fns FnTable, name str) -> bool {
     while at >= 0 {
         ro row = FnRow(at)
         ro fd = fns.rows[at]
-        if !fd.has_recv && !is_ty(fd.owner) && @sees_row(fns, row) { return true }
+        if !fd.has_recv && !fd.is_static() && @sees_row(fns, row) { return true }
         at = raw_row(@next[at])
     }
     false

@@ -266,6 +266,32 @@ export type FnDef value {
     target_mask int /// supported target OSes where this row is applicable; bit order is windows, linux, macos
     target_unknown_mask int /// target OSes whose applicability contains an unsupported predicate; retained for a fail-closed diagnostic
     extern_abi str /// D282 ABI of a bodyless FFI declaration, or "" for an ordinary callable
+    owner_name str /// the owner SPELT for a static method whose owner names no declared type -- a module's NAMESPACE (`fn Json.parse`): its key with `handed_from`, the module; "" for every other row. No type is made of it
+}
+
+/// Is this row a STATIC method -- reached through its owner, never by a free
+/// or a method call? Two owners answer yes: a type (`fn Vec[T].new`) and a
+/// module's namespace (`fn Json.parse`, D29: a static function declared
+/// under a name the module declares no type for).
+export fn FnDef @is_static() -> bool => is_ty(@owner) || @owner_name != ""
+
+/// Register one STATIC method of a module's NAMESPACE (`fn Json.parse`): the
+/// owner names no type, so the row carries the name as written, and the
+/// module it was declared in answers "who may call it" with every other
+/// handed declaration (`FnIndex @sees_decl`).
+export fn FnTable mut @add_namespace_static(owner_name str, name str, ret_id TyId, param_ids []ParamDef,
+                                            tparam_names []str, tparam_bounds []str, handed_from str,
+                                            ret_ro bool, target_mask int = 7, target_unknown_mask int = 0) -> () {
+    @add(name, ret_id, false, param_ids, tparam_names, tparam_bounds,
+         handed_from: handed_from, ret_ro: ret_ro,
+         target_mask: target_mask, target_unknown_mask: target_unknown_mask)
+    ro last = @rows.len() - 1
+    ro fd = @rows[last]
+    @rows[last] = FnDef { name: fd.name, ret_id: fd.ret_id, param_off: fd.param_off, param_cnt: fd.param_cnt,
+                          has_recv: false, tparam_off: fd.tparam_off, tparam_cnt: fd.tparam_cnt,
+                          ret_ro: fd.ret_ro, ret_self: fd.ret_self, handed_from: fd.handed_from,
+                          owner: no_ty(), target_mask: fd.target_mask, target_unknown_mask: fd.target_unknown_mask,
+                          extern_abi: fd.extern_abi, owner_name }
 }
 
 /// The row's three-valued applicability for one target OS: 1 true, 0 false,
@@ -435,7 +461,7 @@ export fn FnTable mut @seal_own() -> () {
         // time as a handed declaration, and without its row in the chain the
         // second copy became a second static of one name and arity -- 8 refusals
         // of the 0.2 measure, `this type declares several static methods`.
-        if @rows[r].has_recv || is_ty(@rows[r].owner) {
+        if @rows[r].has_recv || @rows[r].is_static() {
             @own_next[r] = @own_methods.find(@rows[r].name)
             @own_methods.put(@rows[r].name, r)
         } else {
@@ -490,7 +516,7 @@ export fn FnTable mut @add(name str, ret_id TyId, has_recv bool, param_ids []Par
     }
     @rows.push(FnDef { name, ret_id, param_off: off, param_cnt: param_ids.len(), has_recv,
                         tparam_off: toff, tparam_cnt: tparam_names.len(), ret_ro, ret_self, handed_from,
-                        owner: no_ty(), target_mask, target_unknown_mask, extern_abi: "" })
+                        owner: no_ty(), target_mask, target_unknown_mask, extern_abi: "", owner_name: "" })
 }
 
 /// Store the ABI on the last row registered from an extern declaration.
@@ -502,7 +528,8 @@ fn FnTable mut @mark_extern(abi str) -> () {
                                       tparam_off: fd.tparam_off, tparam_cnt: fd.tparam_cnt,
                                       ret_ro: fd.ret_ro, ret_self: fd.ret_self, handed_from: fd.handed_from,
                                       owner: fd.owner, target_mask: fd.target_mask,
-                                      target_unknown_mask: fd.target_unknown_mask, extern_abi: abi }
+                                      target_unknown_mask: fd.target_unknown_mask, extern_abi: abi,
+                                      owner_name: fd.owner_name }
 }
 
 /// Does this row bind a symbol implemented outside the program (D282)?
@@ -545,7 +572,7 @@ export fn FnTable mut @add_static(owner TyId, name str, ret_id TyId, param_ids [
                            has_recv: false, tparam_off: fd.tparam_off, tparam_cnt: fd.tparam_cnt,
                            ret_ro: fd.ret_ro, ret_self: fd.ret_self, handed_from: fd.handed_from, owner,
                            target_mask: fd.target_mask, target_unknown_mask: fd.target_unknown_mask,
-                           extern_abi: fd.extern_abi }
+                           extern_abi: fd.extern_abi, owner_name: "" }
 }
 
 /// THE VARIANT a name denotes INSIDE ONE SUM (274.7 B6, registry #964), or None

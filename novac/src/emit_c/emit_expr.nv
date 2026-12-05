@@ -547,7 +547,7 @@ fn Emitter mut @emit_expr(e Node) -> () {
         // `body_ours`: the file's own, a program module's, or an instance this
         // unit makes from a handed body (274.11 E.10 step 4c).
         ro fd = @ctx.fns.rows[raw_row(cr.callable_row())]
-        if !fd.has_recv && !is_ty(fd.owner) {
+        if !fd.has_recv && !fd.is_static() {
             ro row = cr.callable_row()
             if @ctx.fns.is_extern(row) {
                 @body.append(extern_symbol(@ctx, row))
@@ -561,7 +561,7 @@ fn Emitter mut @emit_expr(e Node) -> () {
             @body.append(")")
             return
         }
-        ro static = is_ty(fd.owner)
+        ro static = fd.is_static()
         // A fluent `-> @` of a `value` receiver by pointer returns the POINTER (1654).
         ro deref = !static && row_returns_recv_pointer(@ctx, cr.callable_row())
         @body.append(if deref { "(*" } else { "" })

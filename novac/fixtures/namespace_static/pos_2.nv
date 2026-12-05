@@ -1,0 +1,23 @@
+module namespace_static.pos_2
+
+// THREE OWNERS OF A STATIC CALL in one file: a type's (`JsonValue.null()`),
+// a generic type applied (`Vec[int].new()`), and a namespace's
+// (`Json.parse`). Each reaches its own row; none answers for another.
+import std.collections.{Vec}
+import std.encoding.json.{Json, JsonValue, ParseJsonError}
+
+fn parse(s str) -> Result[JsonValue, ParseJsonError] {
+    Json.parse(s)
+}
+
+fn nullity() -> JsonValue {
+    JsonValue.null()
+}
+
+fn fresh() -> Vec[int] {
+    Vec[int].new()
+}
+
+fn main() {
+    println(1)
+}

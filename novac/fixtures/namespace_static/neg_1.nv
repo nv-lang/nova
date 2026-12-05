@@ -1,0 +1,15 @@
+module namespace_static.neg_1
+
+// A NAMESPACE'S STATIC WITHOUT THE IMPORT (D29): `Json` is not in the file's
+// scope, and the call names an unknown name -- as before the namespace was
+// read at all.
+// NOVAC_EXPECT unknown name `Json`
+import std.encoding.json.{JsonValue, ParseJsonError}
+
+fn parse(s str) -> Result[JsonValue, ParseJsonError] {
+    Json.parse(s)
+}
+
+fn main() {
+    println(1)
+}

@@ -230,7 +230,7 @@ fn FnIndex @free_view(fns FnTable, name str) -> int {
         ro row = FnRow(r)
         r = raw_row(@next[r])
         ro fd = fns.rows[raw_row(row)]
-        if fd.has_recv || is_ty(fd.owner) { continue }
+        if fd.has_recv || fd.is_static() { continue }
         if @is_home(fns, row) { return 2 }
         if @sees_row(fns, row) {
             view = 1
@@ -484,7 +484,7 @@ fn fits(fns FnTable, tys Interner, row FnRow, args []ArgSpec, form CallForm) -> 
     }
     // A STATIC method answers neither form: it is reached through its type
     // (`Vec[T].new`), and a free call of the same name is not a call of it.
-    if is_ty(fd.owner) { return false }
+    if fd.is_static() { return false }
     // ARITY IS NO LONGER EQUALITY (wave 4, D102). A call may write FEWER
     // arguments than the declaration has parameters -- the omitted ones carry
     // defaults -- and it may write them BY NAME, in which case the written

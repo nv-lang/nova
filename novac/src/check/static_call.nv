@@ -59,9 +59,16 @@ fn Checker mut @type_static_call(e Node, kids []Node) -> bool {
         // A bare name: asked of the registry below.
     }
     mut head_t = no_ty()
+    // A head that names NO declaration may be a module's NAMESPACE (`Json.parse`,
+    // D29): its static functions are rows keyed by the name as written and the
+    // module, visible through the file's imports like any handed declaration.
+    // No type is made of it; `ns` holds the name while the rows are asked.
+    mut ns = ""
     match @ctx.defs.def_of(expr_leaf_name(head)) {
-        // SILENT-OK: the head names nothing -- the path-head door refused it already.
-        None => return false
+        None => {
+            if !@namespace_has_static(expr_leaf_name(head)) { return false }
+            ns = expr_leaf_name(head)
+        }
         Some(hd) => match hd.target {
             DefType(decl) => {
                 head_t = if applied.len() == 0 {
@@ -76,14 +83,14 @@ fn Checker mut @type_static_call(e Node, kids []Node) -> bool {
             DefFn(_) | DefConst(_) => return false
         }
     }
-    // SILENT-OK: a head that is no type has no static methods to ask.
-    if !is_ty(head_t) { return false }
+    // SILENT-OK: a head that is no type and no namespace has no statics to ask.
+    if !is_ty(head_t) && ns == "" { return false }
     // A PRIMITIVE head (`str.new()`, std's `str.alloc_copy(p, n)`) names no
     // declaration: its static methods are the rows OWNED by that very type
     // (registry 1631). Until then the door answered "not mine" for it, and the
     // variant door below called it the program's error -- "this type declares
     // no static method of this name" about `fn str.new()`, which std declares.
-    ro head_nominal = @ctx.tys.names_a_decl(head_t)
+    ro head_nominal = if is_ty(head_t) { @ctx.tys.names_a_decl(head_t) } else { false }
     ro mname = leaf_text(kids[2])
     // THE ROW, by name and written arity among the type's static methods --
     // asked BEFORE the arguments are walked, so a spelling that is not a static
@@ -102,10 +109,12 @@ fn Checker mut @type_static_call(e Node, kids []Node) -> bool {
     for i in 0..@ctx.fns.rows.len() {
         if !@has_selected_fn(FnRow(i)) { continue }
         ro fd = @ctx.fns.rows[i]
-        if fd.name != mname || !is_ty(fd.owner) { continue }
-        // A nominal head matches by its declaration (`Vec[T]` and `Vec[int]`
-        // are one head); a primitive one (`int.max_value()`) by the type itself.
-        if head_nominal {
+        if fd.name != mname || !fd.is_static() { continue }
+        if ns != "" {
+            // The namespace: the owner's name as written, and a row the ASKING
+            // file may name (D29: imported from the module that declares it).
+            if fd.owner_name != ns || !@res.sees_decl(false, fd.handed_from, ns) { continue }
+        } else if head_nominal {
             if !@ctx.tys.names_a_decl(fd.owner) { continue }
             if @ctx.tys.decl_head_of(fd.owner) != @ctx.tys.decl_head_of(head_t) { continue }
         } else if fd.owner != head_t {
@@ -126,7 +135,14 @@ fn Checker mut @type_static_call(e Node, kids []Node) -> bool {
         cnt += 1
     }
     // SILENT-OK: no static method of this name -- the variant and method doors judge it.
-    if named == 0 { return false }
+    if named == 0 {
+        if ns != "" {
+            @reject_first_leaf_of(kids,
+                "namespace `${ns}` declares no static function of this name -- it is no type: the functions under it are those its module exports")
+            return true
+        }
+        return false
+    }
     if cnt == 0 {
         @reject_first_leaf_of(kids, "this type declares a static method of this name, but none takes these arguments")
         return true
@@ -360,6 +376,27 @@ fn Checker mut @static_args_fit(kids []Node, row FnRow, key []ArgSpec) -> bool {
         @reject_first_leaf_of(kids, "cannot pass `${gn}` as argument `${p.name}` of type `${wn}` (E7301)")
     } else {
         @reject_first_leaf_of(kids, mode_refusal_msg(p, got.cls))
+    }
+    false
+}
+
+/// Does this call's head name a module's NAMESPACE the asking file may reach --
+/// a name no declaration answers that owns at least one static function the
+/// file imported (D29)? Asked by the method-call door before the path-head
+/// door, which knows types and values only.
+fn Checker @head_is_namespace(kids []Node) -> bool {
+    if kids.len() < 3 { return false }
+    if kids[0].kind_of() != NodeKind.Name { return false }
+    @ctx.defs.def_of(expr_leaf_name(kids[0])).is_none() && @namespace_has_static(expr_leaf_name(kids[0]))
+}
+
+/// Does the asking file see a static function owned by the namespace `name`?
+fn Checker @namespace_has_static(name str) -> bool {
+    for i in 0..@ctx.fns.rows.len() {
+        ro fd = @ctx.fns.rows[i]
+        if fd.owner_name != name { continue }
+        if !@has_selected_fn(FnRow(i)) { continue }
+        if @res.sees_decl(false, fd.handed_from, name) { return true }
     }
     false
 }

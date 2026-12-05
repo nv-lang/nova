@@ -443,6 +443,13 @@ fn Checker mut @type_method_call(e Node) -> () {
     // reason it names: a type name is no bound value, so the name walk would
     // refuse it as unknown and say nothing about types (registry #1150).
     if @type_module_call(e, kids) { return }
+    // A NAMESPACE owner is asked BEFORE the path-head door: it names no
+    // declaration, so that door would refuse a name the file imported.
+    if @head_is_namespace(kids) {
+        if @type_static_call(e, kids) { return }
+    } else {
+        // A type's or a value's head: the path-head door judges the unknown ones.
+    }
     if @report_if_path_head_unknown(kids) { return }
     // AN EFFECT-OPERATION CALL is judged BEFORE the variant door below:
     // `Fs.read("p")` wears this shape with an EFFECT name as its head, and

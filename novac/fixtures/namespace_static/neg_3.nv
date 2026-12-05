@@ -1,0 +1,14 @@
+module namespace_static.neg_3
+
+// A NAME THE NAMESPACE DOES NOT DECLARE: `Json` is imported and owns static
+// functions, none of them `render` -- refused by name, not read as a type's.
+// NOVAC_EXPECT namespace `Json` declares no static function of this name
+import std.encoding.json.{Json, JsonValue}
+
+fn render(v JsonValue) -> str {
+    Json.render(v)
+}
+
+fn main() {
+    println(1)
+}

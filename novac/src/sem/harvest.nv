@@ -185,7 +185,8 @@ fn harvest_in(n Node, handed_from str, own_module str, types []TypeDef, mut defs
             if kind == NodeKind.FnDecl {
                 ro before = fns.rows.len()
                 ro key = harvest_fn(children, handed_from, own_module, types, defs, tys, fns,
-                                    inherited_mask, inherited_unknown, target_os, program_module: program_module)
+                                    inherited_mask, inherited_unknown, target_os, program_module: program_module,
+                                    exported: exported)
                 if fns.rows.len() > before {
                     // The row this declaration became, and where its body lives.
                     bodies.note(FnRow(before), key.name, head_index(tys, key.on), tree, n, handed_from, exported)
@@ -418,7 +419,7 @@ type HarvestKey value {
 /// honest rejection at the point of use. Answers the declaration's key either way.
 fn harvest_fn(kids []Node, handed_from str, own_module str, types []TypeDef, mut defs DefTable, mut tys Interner,
               mut fns FnTable, target_mask int, target_unknown_mask int,
-              target_os str, program_module bool = false) -> HarvestKey {
+              target_os str, program_module bool = false, exported bool = false) -> HarvestKey {
     mut recv_name = ""
     mut recv_kids = []Node.new()
     mut recv_at = -1
@@ -538,7 +539,15 @@ fn harvest_fn(kids []Node, handed_from str, own_module str, types []TypeDef, mut
     } else {
         ty_of_type_ref(ret_kids, ret_from, recv_t, tps, prow, types, defs, tys)
     }
-    if (!is_free && !is_ty(recv_t)) || !is_ty(ret_t) { return key }
+    // A STATIC function on a module's NAMESPACE (`fn Json.parse`, D29): the
+    // owner is a name the module declares no type for. No type is made of it;
+    // the row carries the name as written, and only an EXPORTED one is
+    // registered -- a namespace static is another module's by definition here.
+    // The name must be NO type at all -- not a type the registry failed to read
+    // (a private one of another module would otherwise turn into a namespace).
+    ro ns_static = is_static && !is_ty(recv_t) && recv_tp_cnt == 0 && recv_name != "" && exported &&
+        defs.def_of(recv_name).is_none()
+    if (!is_free && !is_ty(recv_t) && !ns_static) || !is_ty(ret_t) { return key }
     // A signature is valid only if ALL its types are known, including
     // its parameters. Otherwise std overloads would land in the table
     // as "one name twice" and get rejected as ambiguous: `str` has both
@@ -655,7 +664,11 @@ fn harvest_fn(kids []Node, handed_from str, own_module str, types []TypeDef, mut
     ro own_owner = if is_static { recv_t } else { no_ty() }
     if !is_free && handed_from != "" && fns.file_declares_method(mname, param_ids, own_owner,
                                                                   target_os: target_os) { return key }
-    if is_static {
+    if ns_static {
+        fns.add_namespace_static(recv_name, mname, ret_t, param_ids, tps, bounds,
+                                 handed_from, ret_is_ro(ret_kids), target_mask: target_mask,
+                                 target_unknown_mask: target_unknown_mask)
+    } else if is_static {
         fns.add_static(recv_t, mname, ret_t, param_ids, tps, bounds, handed_from,
                        ret_is_ro(ret_kids), target_mask: target_mask,
                        target_unknown_mask: target_unknown_mask)

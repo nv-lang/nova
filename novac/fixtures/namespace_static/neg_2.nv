@@ -1,0 +1,17 @@
+module namespace_static.neg_2
+
+// THE NAME IMPORTED FROM THE WRONG MODULE: `Json` is declared by
+// `encoding.json`; a list naming another module brings nothing of it, and the
+// call names an unknown name. The owner's key is the module it lives in, not
+// the spelling alone.
+// NOVAC_EXPECT unknown name `Json`
+import std.encoding.hex.{Json}
+import std.encoding.json.{JsonValue, ParseJsonError}
+
+fn parse(s str) -> Result[JsonValue, ParseJsonError] {
+    Json.parse(s)
+}
+
+fn main() {
+    println(1)
+}

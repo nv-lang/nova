@@ -151,7 +151,7 @@ export fn Ctx @is_host_os_bridge(row FnRow) -> bool {
     !@fns.compiles_body(row) && bodied && !@in_program(row) &&
         @module_c == HOST_BOOTSTRAP_MODULE && @interop.has_module(HOST_BOOTSTRAP_MODULE) &&
         fd.handed_from == HOST_OS_MODULE && fd.name == HOST_OS_FN &&
-        !fd.has_recv && !is_ty(fd.owner) && fd.param_cnt == 0 && fd.tparam_cnt == 0 &&
+        !fd.has_recv && !fd.is_static() && fd.param_cnt == 0 && fd.tparam_cnt == 0 &&
         fd.ret_id == @prims.str_id && !fd.ret_ro && !fd.ret_self &&
         @interop.has(HOST_OS_C_FN)
 }
@@ -207,14 +207,14 @@ export fn Ctx @instantiates(row FnRow, args []TyId) -> bool {
     // A NON-generic one is this unit's to make only when the shell does not
     // carry it (task 4: std's private `is_ascii_ws`, called from the body of
     // `str @trim_ascii`, was printed under the shell's name the shell lacks).
-    if !fd.has_recv && !is_ty(fd.owner) {
+    if !fd.has_recv && !fd.is_static() {
         return fd.tparam_cnt > 0 || !@interop.has(c_free_symbol(@, row))
     } else {
         // A method or a static method: the shell is asked below.
     }
-    // A STATIC method (`Vec[T].new`) is spelled off its owner type, a method
-    // off its receiver (274.11 E.10 step 4c-2).
-    if is_ty(fd.owner) {
+    // A STATIC method (`Vec[T].new`, or a namespace's `Json.parse`) is spelled
+    // off its owner, a method off its receiver (274.11 E.10 step 4c-2).
+    if fd.is_static() {
         return !@interop.has(c_static_symbol(@, row, args))
     } else {
         // A method: its receiver is parameter zero.
