@@ -83,8 +83,13 @@ export type SerdeJudge {
     record SerdeRecord /// meaningful for a record whose refusal is ""
 }
 
-/// The five conventions of `rename_all = "..."`, by their own spelling.
-const CONVENTIONS = []str.of("camelCase", "snake_case", "kebab-case", "SCREAMING_SNAKE_CASE", "PascalCase")
+/// Is `v` one of the five conventions of `rename_all = "..."`, by their own
+/// spelling? A question and not a table: a constant has no array initializer
+/// the bootstrap compiles (D184).
+fn is_convention(v str) -> bool {
+    if v == "camelCase" || v == "snake_case" || v == "kebab-case" { return true }
+    v == "SCREAMING_SNAKE_CASE" || v == "PascalCase"
+}
 
 /// The scalar types a zero value is synthesized for (D435 `skip`/`default`):
 /// the integers and floats, `bool`, `str`. `char`, `i128`, `u128` and the
@@ -145,7 +150,7 @@ export fn serde_attr_of(attr Node) -> SerdeRead {
                                              "`rename_all` requires a string value: `#serde(rename_all=\"camelCase\")`")
                         }
                         Some(v) => {
-                            if !CONVENTIONS.contains(v) {
+                            if !is_convention(v) {
                                 return serde_bad(serde_value_leaf(kids, i + 1),
                                                  "unknown `rename_all` convention `${v}`. Supported: `camelCase`, `snake_case`, `kebab-case`, `SCREAMING_SNAKE_CASE`, `PascalCase`")
                             }
