@@ -504,7 +504,11 @@ fn read_lines(ctx Ctx, bind str, t TyId, c str, depth int) -> str {
                             // Full width above.
                         }
                         sb.append(" {\n")
-                        sb.append("${pad(depth + 1)}return Err(DeError.new(OutOfRange(\"${${raw}}\")))\n")
+                        // The number's digits as text: a slot inside a slot is no form of
+                        // the language, so the literal is written in three pieces.
+                        sb.append("${pad(depth + 1)}return Err(DeError.new(OutOfRange(\"")
+                        sb.append(raw)
+                        sb.append("\")))\n")
                         sb.append("${pad(depth)}}\n")
                     } else {
                         // `f32` needs no guard: a lossy narrowing has no bound.
