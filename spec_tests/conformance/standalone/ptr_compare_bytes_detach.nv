@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT same
+// EXPECT_STDOUT diff
+//
+// D216 (plan 174.5): `compare_bytes` of a byte pointer READS both ranges and
+// writes nothing. The M:N-safety tag of D446 judges a call through a raw
+// pointer that it cannot resolve as a mutation unless the intrinsic is known
+// to be pure; `compare_bytes` was not among the pure ones, so every function
+// that compared bytes through it -- `str.starts_with`, `str.ends_with` and,
+// transitively, every caller of those -- was tagged `Unsafe`, and a `detach`
+// body calling one was refused with E_FIBER_UNSAFE_CALL.
+//
+// The carrier repeats the shape of the std methods: a method of a record
+// with a pointer field compares through `@field.compare_bytes(..)`, and a
+// detached body calls it through another function.
+
+module standalone.ptr_compare_bytes_detach
+
+type CmpProbe {
+    data *u8
+    n    int
+}
+
+fn CmpProbe @same_as(b CmpProbe) -> bool {
+    if @n != b.n {
+        return false
+    }
+    unsafe { @data.compare_bytes(b.data, @n) == 0 }
+}
+
+fn cmp_check(a CmpProbe, b CmpProbe) -> () {
+    if a.same_as(b) {
+        println("same")
+    } else {
+        println("diff")
+    }
+}
+
+fn main() Io Detach -> () {
+    mut v = Vec[u8].new()
+    v.push(65)
+    v.push(66)
+    mut w = Vec[u8].new()
+    w.push(65)
+    w.push(67)
+    ro a = CmpProbe { data: v.ptr(), n: 2 }
+    ro b = CmpProbe { data: v.ptr(), n: 2 }
+    ro c = CmpProbe { data: w.ptr(), n: 2 }
+    ro (tx, rx) = Channel[int].new(2)
+    detach {
+        cmp_check(a, b)
+        tx.send(1)
+    }
+    detach {
+        cmp_check(a, c)
+        tx.send(1)
+    }
+    ro _ = rx.recv()
+    ro _ = rx.recv()
+}
