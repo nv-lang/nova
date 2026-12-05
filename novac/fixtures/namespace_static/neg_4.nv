@@ -1,0 +1,16 @@
+module namespace_static.neg_4
+
+// SHADOWING (D29): a local VALUE named `Json` hides the namespace as it hides
+// any type -- `Json.parse` is then a method call on that value, refused as
+// such, not a reach past the binding to the module's static function.
+// NOVAC_EXPECT this type has no such method in the declarations novac was handed
+import std.encoding.json.{Json, JsonValue, ParseJsonError}
+
+fn parse(s str) -> Result[JsonValue, ParseJsonError] {
+    ro Json = 1
+    Json.parse(s)
+}
+
+fn main() {
+    println(1)
+}

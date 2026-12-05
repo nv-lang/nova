@@ -387,7 +387,10 @@ fn Checker mut @static_args_fit(kids []Node, row FnRow, key []ArgSpec) -> bool {
 fn Checker @head_is_namespace(kids []Node) -> bool {
     if kids.len() < 3 { return false }
     if kids[0].kind_of() != NodeKind.Name { return false }
-    @ctx.defs.def_of(expr_leaf_name(kids[0])).is_none() && @namespace_has_static(expr_leaf_name(kids[0]))
+    ro name = expr_leaf_name(kids[0])
+    // A bound value or a declared type of that name hides the namespace (D29).
+    if @scope.is_bound(name) { return false }
+    @ctx.defs.def_of(name).is_none() && @namespace_has_static(name)
 }
 
 /// Does the asking file see a static function owned by the namespace `name`?
