@@ -53316,7 +53316,7 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                             // THROUGH a `*mut` field mutates the pointee, not the
                             // binding -- the ro-view stops at every `*`.
                             let is_mut_method = chain_method_is_mut(ctx.reg, method)
-                                && is_builtin_mut_method_arity(method.as_str(), args.len())
+                                && !(method.as_str() == "copy_from" && args.len() == 2)
                                 && !chain_passes_mut_pointer(ctx.module, recv_ty.as_deref(), obj);
                             if is_mut_method {
                                 // Registry 221.1 #2040 (D175): a `ro field` is a full
