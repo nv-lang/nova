@@ -828,15 +828,21 @@ static inline size_t nova_ptr_bulk_size(nova_int count, size_t element_size) {
     return (size_t)count * element_size;
 }
 
-static inline void nova_ptr_bulk_copy(void* dst, const void* src, nova_int count,
-                                      size_t element_size, bool nonoverlapping) {
+/* Which of the two a call needs is known where the call is emitted
+ * (`copy_from` or `copy_from_nonoverlapping`), so the choice is the
+ * emitter's: one helper per libc routine, no flag to test at run time. */
+static inline void nova_ptr_bulk_move(void* dst, const void* src, nova_int count,
+                                      size_t element_size) {
     size_t size = nova_ptr_bulk_size(count, element_size);
     if (size == 0) return;
-    if (nonoverlapping) {
-        memcpy(dst, src, size);
-    } else {
-        memmove(dst, src, size);
-    }
+    memmove(dst, src, size);
+}
+
+static inline void nova_ptr_bulk_copy(void* dst, const void* src, nova_int count,
+                                      size_t element_size) {
+    size_t size = nova_ptr_bulk_size(count, element_size);
+    if (size == 0) return;
+    memcpy(dst, src, size);
 }
 
 /* `dst.fill_bytes(v, n)` / `dst.zero_elements(n)`: memset over a checked

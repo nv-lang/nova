@@ -85,10 +85,16 @@ fn Emitter mut @emit_ptr_bulk_op(kids []Node) -> () {
     ro elem_c = if is_ty(recv) { c_type(@ctx, @ctx.tys.arg(recv, 0)) } else { BYTE_C_NAME }
     if name == PTR_COPY_FROM || name == PTR_COPY_FROM_NONOVERLAPPING || name == PTR_COPY_TO ||
         name == PTR_COPY_TO_NONOVERLAPPING {
+        // Which helper is the emitter's choice, known now: no flag at run time.
+        ro bulk_fn = if name == PTR_COPY_FROM_NONOVERLAPPING || name == PTR_COPY_TO_NONOVERLAPPING {
+            "nova_ptr_bulk_copy"
+        } else {
+            "nova_ptr_bulk_move"
+        }
         // `copy_to` reads the receiver and writes its argument: the two
-        // pointers trade places, and the flag is the `_nonoverlapping` twin.
+        // pointers trade places.
         ro to = name == PTR_COPY_TO || name == PTR_COPY_TO_NONOVERLAPPING
-        @body.append("(nova_ptr_bulk_copy((void*)(")
+        @body.append("(${bulk_fn}((void*)(")
         if to {
             @emit_expr(call_arg_at(kids, 3, 0))
         } else {
@@ -102,7 +108,7 @@ fn Emitter mut @emit_ptr_bulk_op(kids []Node) -> () {
         }
         @body.append("), (")
         @emit_expr(call_arg_at(kids, 3, 1))
-        @body.append("), sizeof(${elem_c}), ${name.ends_with("_nonoverlapping")}), NOVA_UNIT)")
+        @body.append("), sizeof(${elem_c})), ${bulk_fn}, NOVA_UNIT)")
     } else if name == PTR_ZERO_ELEMENTS {
         @body.append("(nova_ptr_bulk_fill((void*)(")
         @emit_expr(kids[0])
@@ -137,7 +143,7 @@ fn Emitter mut @emit_unsafe_value(e Node) -> () {
     match sole_expr_of_unsafe(e) {
         Some(x) => @emit_expr(x)
         None => ice_at(
-            "novac/src/emit_c/emit_ptr.nv:139",
+            "novac/src/emit_c/emit_ptr.nv:145",
             "emit: an `unsafe` block with statements in a position the lowering did not hoist")
     }
 }

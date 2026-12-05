@@ -12202,7 +12202,7 @@ static nova_str Nova_str_static_alloc_copy(const nova_byte* src, nova_int n) {
     nova_byte* buf = _nv_tmp_1012;
     nova_unit _nv_tmp_1013;
     {
-        _nv_tmp_1013 = NOVA_UNIT; (void)((nova_ptr_bulk_copy((void*)(buf), (const void*)(src), (n), sizeof(nova_byte), true), NOVA_UNIT));
+        _nv_tmp_1013 = NOVA_UNIT; (void)((nova_ptr_bulk_copy((void*)(buf), (const void*)(src), (n), sizeof(nova_byte)), NOVA_UNIT));
     }
     (void)(_nv_tmp_1013);
     nova_str _nv_tmp_1014 = nova_str_of((const uint8_t*)(buf), (int64_t)(n));
@@ -12242,7 +12242,7 @@ static nova_str Nova_NovaArray_nova_byte_method_to_str_lossy(Nova_Vec____nova_by
         if ((seq > ((nova_int)0LL))) {
             nova_unit _nv_tmp_1022;
             {
-                _nv_tmp_1022 = NOVA_UNIT; (void)((nova_ptr_bulk_copy((void*)(((out) + (written))), (const void*)(((src) + (i))), (seq), sizeof(nova_byte), true), NOVA_UNIT));
+                _nv_tmp_1022 = NOVA_UNIT; (void)((nova_ptr_bulk_copy((void*)(((out) + (written))), (const void*)(((src) + (i))), (seq), sizeof(nova_byte)), NOVA_UNIT));
             }
             (void)(_nv_tmp_1022);
             nova_int* _nv_ca_1023 = &(i);
@@ -14097,7 +14097,7 @@ static Nova_StringBuilder* Nova_StringBuilder_method_append(Nova_StringBuilder* 
         (void)(Nova_StringBuilder_method_reserve(nova_self, n));
         Nova_StringBuilder* _nv_tmp_1298;
         {
-            (void)((nova_ptr_bulk_copy((void*)(Nova_StringBuilder_method_spare(nova_self)), (const void*)(Nova_str_method_ptr(s)), (n), sizeof(nova_byte), false), NOVA_UNIT));
+            (void)((nova_ptr_bulk_move((void*)(Nova_StringBuilder_method_spare(nova_self)), (const void*)(Nova_str_method_ptr(s)), (n), sizeof(nova_byte)), NOVA_UNIT));
             _nv_tmp_1298 = Nova_StringBuilder_method_advance(nova_self, n);
         }
         _nv_if_1297 = NOVA_UNIT; (void)(_nv_tmp_1298);
@@ -14327,7 +14327,7 @@ static nova_unit Nova_StringBuilder_method_pad_in_place(Nova_StringBuilder* nova
         (void)(Vec____nova_byte_method_reserve((nova_self->buf), left_bytes));
         Nova_Vec____nova_byte* _nv_tmp_1333;
         {
-            (void)((nova_ptr_bulk_copy((void*)(((nova_byte*)((((((nova_self->buf))->data)) + (nova_int_checked_add(mark, left_bytes)))))), (const void*)(((const nova_byte*)((((((nova_self->buf))->data)) + (mark))))), (content_len), sizeof(nova_byte), false), NOVA_UNIT));
+            (void)((nova_ptr_bulk_move((void*)(((nova_byte*)((((((nova_self->buf))->data)) + (nova_int_checked_add(mark, left_bytes)))))), (const void*)(((const nova_byte*)((((((nova_self->buf))->data)) + (mark))))), (content_len), sizeof(nova_byte)), NOVA_UNIT));
             nova_unit _nv_if_1334;
             if ((fill_len == ((nova_int)1LL))) {
                 _nv_if_1334 = NOVA_UNIT; (void)((nova_ptr_bulk_fill((void*)(((nova_byte*)((((((nova_self->buf))->data)) + (mark))))), ((*(nova_byte*)nova_fixarr_idx_chk((void*)((fill_bytes).data), (((nova_int)0LL)), ((nova_int)4), sizeof(nova_byte)))), (left_chars), 1), NOVA_UNIT));
@@ -15355,7 +15355,7 @@ static nova_str nova_fn_7runtime6string9ascii_map(nova_str s, nova_int low, nova
     nova_byte* out = _nv_tmp_1510;
     nova_unit _nv_tmp_1511;
     {
-        _nv_tmp_1511 = NOVA_UNIT; (void)((nova_ptr_bulk_copy((void*)(out), (const void*)(ptr), (n), sizeof(nova_byte), true), NOVA_UNIT));
+        _nv_tmp_1511 = NOVA_UNIT; (void)((nova_ptr_bulk_copy((void*)(out), (const void*)(ptr), (n), sizeof(nova_byte)), NOVA_UNIT));
     }
     (void)(_nv_tmp_1511);
     nova_int _nv_tmp_1512 = n;
@@ -15410,8 +15410,8 @@ static nova_str Nova_str_method_concat(nova_str nova_self, nova_str other) {
     nova_byte* out = _nv_tmp_1520;
     nova_unit _nv_tmp_1521;
     {
-        (void)((nova_ptr_bulk_copy((void*)(out), (const void*)(Nova_str_method_ptr(nova_self)), (a_len), sizeof(nova_byte), true), NOVA_UNIT));
-        _nv_tmp_1521 = NOVA_UNIT; (void)((nova_ptr_bulk_copy((void*)(((out) + (a_len))), (const void*)(Nova_str_method_ptr(other)), (b_len), sizeof(nova_byte), true), NOVA_UNIT));
+        (void)((nova_ptr_bulk_copy((void*)(out), (const void*)(Nova_str_method_ptr(nova_self)), (a_len), sizeof(nova_byte)), NOVA_UNIT));
+        _nv_tmp_1521 = NOVA_UNIT; (void)((nova_ptr_bulk_copy((void*)(((out) + (a_len))), (const void*)(Nova_str_method_ptr(other)), (b_len), sizeof(nova_byte)), NOVA_UNIT));
     }
     (void)(_nv_tmp_1521);
     nova_str _nv_tmp_1522 = Nova_str_static_new__const_nova_byte_p_nova_int(((const nova_byte*)(out)), n);
@@ -22459,7 +22459,7 @@ static Nova_Vec____nova_byte* Vec____nova_byte_method_append__Nova_Vec____nova_b
         (void)(Vec____nova_byte_method_reserve(nova_self, m));
         nova_unit _nv_tmp_2847;
         {
-            _nv_tmp_2847 = NOVA_UNIT; (void)((nova_ptr_bulk_copy((void*)((((nova_self->data)) + ((nova_self->len)))), (const void*)(((other)->data)), (m), sizeof(nova_byte), false), NOVA_UNIT));
+            _nv_tmp_2847 = NOVA_UNIT; (void)((nova_ptr_bulk_move((void*)((((nova_self->data)) + ((nova_self->len)))), (const void*)(((other)->data)), (m), sizeof(nova_byte)), NOVA_UNIT));
         }
         (void)(_nv_tmp_2847);
         nova_int* _nv_ca_2848 = &((nova_self->len));
@@ -22795,7 +22795,7 @@ static Nova_Vec____nova_str* Vec____nova_str_method_append__Nova_Vec____nova_str
         (void)(Vec____nova_str_method_reserve(nova_self, m));
         nova_unit _nv_tmp_2897;
         {
-            _nv_tmp_2897 = NOVA_UNIT; (void)((nova_ptr_bulk_copy((void*)((((nova_self->data)) + ((nova_self->len)))), (const void*)(((other)->data)), (m), sizeof(nova_str), false), NOVA_UNIT));
+            _nv_tmp_2897 = NOVA_UNIT; (void)((nova_ptr_bulk_move((void*)((((nova_self->data)) + ((nova_self->len)))), (const void*)(((other)->data)), (m), sizeof(nova_str)), NOVA_UNIT));
         }
         (void)(_nv_tmp_2897);
         nova_int* _nv_ca_2898 = &((nova_self->len));
@@ -22939,7 +22939,7 @@ static Nova_Vec____nova_byte* Vec____nova_byte_method_append(Nova_Vec____nova_by
         (void)(Vec____nova_byte_method_reserve(nova_self, m));
         nova_unit _nv_tmp_2920;
         {
-            _nv_tmp_2920 = NOVA_UNIT; (void)((nova_ptr_bulk_copy((void*)((((nova_self->data)) + ((nova_self->len)))), (const void*)((other->data)), (m), sizeof(nova_byte), false), NOVA_UNIT));
+            _nv_tmp_2920 = NOVA_UNIT; (void)((nova_ptr_bulk_move((void*)((((nova_self->data)) + ((nova_self->len)))), (const void*)((other->data)), (m), sizeof(nova_byte)), NOVA_UNIT));
         }
         (void)(_nv_tmp_2920);
         nova_int* _nv_ca_2921 = &((nova_self->len));
@@ -23066,7 +23066,7 @@ static Nova_Vec____nova_byte* Vec____nova_byte_method_cap__nova_int(Nova_Vec____
     if (((nova_self->len) > ((nova_int)0LL))) {
         nova_unit _nv_tmp_2943;
         {
-            _nv_tmp_2943 = NOVA_UNIT; (void)((nova_ptr_bulk_copy((void*)(dst), (const void*)((nova_self->data)), ((nova_self->len)), sizeof(nova_byte), true), NOVA_UNIT));
+            _nv_tmp_2943 = NOVA_UNIT; (void)((nova_ptr_bulk_copy((void*)(dst), (const void*)((nova_self->data)), ((nova_self->len)), sizeof(nova_byte)), NOVA_UNIT));
         }
         _nv_if_2942 = NOVA_UNIT; (void)(_nv_tmp_2943);
     }
@@ -24860,7 +24860,7 @@ static Nova_Vec____Nova_DirEntry_p* Vec____Nova_DirEntry_p_method_cap__nova_int(
     if (((nova_self->len) > ((nova_int)0LL))) {
         nova_unit _nv_tmp_3223;
         {
-            _nv_tmp_3223 = NOVA_UNIT; (void)((nova_ptr_bulk_copy((void*)(dst), (const void*)((nova_self->data)), ((nova_self->len)), sizeof(Nova_DirEntry*), true), NOVA_UNIT));
+            _nv_tmp_3223 = NOVA_UNIT; (void)((nova_ptr_bulk_copy((void*)(dst), (const void*)((nova_self->data)), ((nova_self->len)), sizeof(Nova_DirEntry*)), NOVA_UNIT));
         }
         _nv_if_3222 = NOVA_UNIT; (void)(_nv_tmp_3223);
     }
@@ -24890,7 +24890,7 @@ static Nova_Vec____Nova_Vec____nova_byte_p* Vec____Nova_Vec____nova_byte_p_metho
     if (((nova_self->len) > ((nova_int)0LL))) {
         nova_unit _nv_tmp_3227;
         {
-            _nv_tmp_3227 = NOVA_UNIT; (void)((nova_ptr_bulk_copy((void*)(dst), (const void*)((nova_self->data)), ((nova_self->len)), sizeof(Nova_Vec____nova_byte*), true), NOVA_UNIT));
+            _nv_tmp_3227 = NOVA_UNIT; (void)((nova_ptr_bulk_copy((void*)(dst), (const void*)((nova_self->data)), ((nova_self->len)), sizeof(Nova_Vec____nova_byte*)), NOVA_UNIT));
         }
         _nv_if_3226 = NOVA_UNIT; (void)(_nv_tmp_3227);
     }
@@ -24920,7 +24920,7 @@ static Nova_Vec____nova_str* Vec____nova_str_method_cap__nova_int(Nova_Vec____no
     if (((nova_self->len) > ((nova_int)0LL))) {
         nova_unit _nv_tmp_3231;
         {
-            _nv_tmp_3231 = NOVA_UNIT; (void)((nova_ptr_bulk_copy((void*)(dst), (const void*)((nova_self->data)), ((nova_self->len)), sizeof(nova_str), true), NOVA_UNIT));
+            _nv_tmp_3231 = NOVA_UNIT; (void)((nova_ptr_bulk_copy((void*)(dst), (const void*)((nova_self->data)), ((nova_self->len)), sizeof(nova_str)), NOVA_UNIT));
         }
         _nv_if_3230 = NOVA_UNIT; (void)(_nv_tmp_3231);
     }
@@ -24950,7 +24950,7 @@ static Nova_Vec____NovaValue_EnvVar* Vec____NovaValue_EnvVar_method_cap__nova_in
     if (((nova_self->len) > ((nova_int)0LL))) {
         nova_unit _nv_tmp_3235;
         {
-            _nv_tmp_3235 = NOVA_UNIT; (void)((nova_ptr_bulk_copy((void*)(dst), (const void*)((nova_self->data)), ((nova_self->len)), sizeof(NovaValue_EnvVar), true), NOVA_UNIT));
+            _nv_tmp_3235 = NOVA_UNIT; (void)((nova_ptr_bulk_copy((void*)(dst), (const void*)((nova_self->data)), ((nova_self->len)), sizeof(NovaValue_EnvVar)), NOVA_UNIT));
         }
         _nv_if_3234 = NOVA_UNIT; (void)(_nv_tmp_3235);
     }
@@ -25001,7 +25001,7 @@ static Nova_Vec____Nova_JsonValue_p* Vec____Nova_JsonValue_p_method_cap__nova_in
     if (((nova_self->len) > ((nova_int)0LL))) {
         nova_unit _nv_tmp_3241;
         {
-            _nv_tmp_3241 = NOVA_UNIT; (void)((nova_ptr_bulk_copy((void*)(dst), (const void*)((nova_self->data)), ((nova_self->len)), sizeof(Nova_JsonValue*), true), NOVA_UNIT));
+            _nv_tmp_3241 = NOVA_UNIT; (void)((nova_ptr_bulk_copy((void*)(dst), (const void*)((nova_self->data)), ((nova_self->len)), sizeof(Nova_JsonValue*)), NOVA_UNIT));
         }
         _nv_if_3240 = NOVA_UNIT; (void)(_nv_tmp_3241);
     }
@@ -25031,7 +25031,7 @@ static Nova_Vec____nova_char* Vec____nova_char_method_cap__nova_int(Nova_Vec____
     if (((nova_self->len) > ((nova_int)0LL))) {
         nova_unit _nv_tmp_3245;
         {
-            _nv_tmp_3245 = NOVA_UNIT; (void)((nova_ptr_bulk_copy((void*)(dst), (const void*)((nova_self->data)), ((nova_self->len)), sizeof(nova_char), true), NOVA_UNIT));
+            _nv_tmp_3245 = NOVA_UNIT; (void)((nova_ptr_bulk_copy((void*)(dst), (const void*)((nova_self->data)), ((nova_self->len)), sizeof(nova_char)), NOVA_UNIT));
         }
         _nv_if_3244 = NOVA_UNIT; (void)(_nv_tmp_3245);
     }
@@ -25061,7 +25061,7 @@ static Nova_Vec____Nova_SerFrame_p* Vec____Nova_SerFrame_p_method_cap__nova_int(
     if (((nova_self->len) > ((nova_int)0LL))) {
         nova_unit _nv_tmp_3249;
         {
-            _nv_tmp_3249 = NOVA_UNIT; (void)((nova_ptr_bulk_copy((void*)(dst), (const void*)((nova_self->data)), ((nova_self->len)), sizeof(Nova_SerFrame*), true), NOVA_UNIT));
+            _nv_tmp_3249 = NOVA_UNIT; (void)((nova_ptr_bulk_copy((void*)(dst), (const void*)((nova_self->data)), ((nova_self->len)), sizeof(Nova_SerFrame*)), NOVA_UNIT));
         }
         _nv_if_3248 = NOVA_UNIT; (void)(_nv_tmp_3249);
     }
@@ -25109,7 +25109,7 @@ static Nova_Vec____nova_int* Vec____nova_int_method_cap__nova_int(Nova_Vec____no
     if (((nova_self->len) > ((nova_int)0LL))) {
         nova_unit _nv_tmp_3256;
         {
-            _nv_tmp_3256 = NOVA_UNIT; (void)((nova_ptr_bulk_copy((void*)(dst), (const void*)((nova_self->data)), ((nova_self->len)), sizeof(nova_int), true), NOVA_UNIT));
+            _nv_tmp_3256 = NOVA_UNIT; (void)((nova_ptr_bulk_copy((void*)(dst), (const void*)((nova_self->data)), ((nova_self->len)), sizeof(nova_int)), NOVA_UNIT));
         }
         _nv_if_3255 = NOVA_UNIT; (void)(_nv_tmp_3256);
     }
@@ -25139,7 +25139,7 @@ static Nova_Vec____nova_f64* Vec____nova_f64_method_cap__nova_int(Nova_Vec____no
     if (((nova_self->len) > ((nova_int)0LL))) {
         nova_unit _nv_tmp_3260;
         {
-            _nv_tmp_3260 = NOVA_UNIT; (void)((nova_ptr_bulk_copy((void*)(dst), (const void*)((nova_self->data)), ((nova_self->len)), sizeof(nova_f64), true), NOVA_UNIT));
+            _nv_tmp_3260 = NOVA_UNIT; (void)((nova_ptr_bulk_copy((void*)(dst), (const void*)((nova_self->data)), ((nova_self->len)), sizeof(nova_f64)), NOVA_UNIT));
         }
         _nv_if_3259 = NOVA_UNIT; (void)(_nv_tmp_3260);
     }
@@ -25169,7 +25169,7 @@ static Nova_Vec____Nova_ProbeShape_p* Vec____Nova_ProbeShape_p_method_cap__nova_
     if (((nova_self->len) > ((nova_int)0LL))) {
         nova_unit _nv_tmp_3264;
         {
-            _nv_tmp_3264 = NOVA_UNIT; (void)((nova_ptr_bulk_copy((void*)(dst), (const void*)((nova_self->data)), ((nova_self->len)), sizeof(Nova_ProbeShape*), true), NOVA_UNIT));
+            _nv_tmp_3264 = NOVA_UNIT; (void)((nova_ptr_bulk_copy((void*)(dst), (const void*)((nova_self->data)), ((nova_self->len)), sizeof(Nova_ProbeShape*)), NOVA_UNIT));
         }
         _nv_if_3263 = NOVA_UNIT; (void)(_nv_tmp_3264);
     }
@@ -25316,7 +25316,7 @@ static Nova_Vec_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p* Vec_____NovaTupl
     if (((nova_self->len) > ((nova_int)0LL))) {
         nova_unit _nv_tmp_3291;
         {
-            _nv_tmp_3291 = NOVA_UNIT; (void)((nova_ptr_bulk_copy((void*)(dst), (const void*)((nova_self->data)), ((nova_self->len)), sizeof(_NovaTuple_2_8_nova_str_16_Nova_JsonValue_p), true), NOVA_UNIT));
+            _nv_tmp_3291 = NOVA_UNIT; (void)((nova_ptr_bulk_copy((void*)(dst), (const void*)((nova_self->data)), ((nova_self->len)), sizeof(_NovaTuple_2_8_nova_str_16_Nova_JsonValue_p)), NOVA_UNIT));
         }
         _nv_if_3290 = NOVA_UNIT; (void)(_nv_tmp_3291);
     }
@@ -25506,7 +25506,7 @@ static Nova_Vec____Nova_Slot____nova_str__nova_int_p* Vec____Nova_Slot____nova_s
     if (((nova_self->len) > ((nova_int)0LL))) {
         nova_unit _nv_tmp_3325;
         {
-            _nv_tmp_3325 = NOVA_UNIT; (void)((nova_ptr_bulk_copy((void*)(dst), (const void*)((nova_self->data)), ((nova_self->len)), sizeof(Nova_Slot____nova_str__nova_int*), true), NOVA_UNIT));
+            _nv_tmp_3325 = NOVA_UNIT; (void)((nova_ptr_bulk_copy((void*)(dst), (const void*)((nova_self->data)), ((nova_self->len)), sizeof(Nova_Slot____nova_str__nova_int*)), NOVA_UNIT));
         }
         _nv_if_3324 = NOVA_UNIT; (void)(_nv_tmp_3325);
     }

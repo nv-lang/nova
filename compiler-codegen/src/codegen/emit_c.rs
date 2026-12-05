@@ -45733,28 +45733,37 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         }
                         let pointee = obj_ty.trim_start_matches("const ")
                             .strip_suffix('*').unwrap_or_default().trim();
-                        let nonoverlapping = method == "copy_from_nonoverlapping";
+                        // Known here, so chosen here: no flag to test at run time.
+                        let bulk_fn = if method == "copy_from_nonoverlapping" {
+                            "nova_ptr_bulk_copy"
+                        } else {
+                            "nova_ptr_bulk_move"
+                        };
                         let obj_c = self.emit_expr(obj)?;
                         let src_c = self.emit_expr(args[0].expr())?;
                         let n_c = self.emit_expr(args[1].expr())?;
                         return Ok(format!(
-                            "(nova_ptr_bulk_copy((void*)({dst}), (const void*)({src}), \
-                             ({n}), sizeof({pointee}), {nonoverlapping}), NOVA_UNIT)",
-                            dst = obj_c, src = src_c, n = n_c, pointee = pointee));
+                            "({bulk_fn}((void*)({dst}), (const void*)({src}), \
+                             ({n}), sizeof({pointee})), NOVA_UNIT)",
+                            bulk_fn = bulk_fn, dst = obj_c, src = src_c, n = n_c, pointee = pointee));
                     }
                     if (method == "copy_to" || method == "copy_to_nonoverlapping")
                         && args.len() == 2
                     {
                         let pointee = obj_ty.trim_start_matches("const ")
                             .strip_suffix('*').unwrap_or_default().trim();
-                        let nonoverlapping = method == "copy_to_nonoverlapping";
+                        let bulk_fn = if method == "copy_to_nonoverlapping" {
+                            "nova_ptr_bulk_copy"
+                        } else {
+                            "nova_ptr_bulk_move"
+                        };
                         let obj_c = self.emit_expr(obj)?;
                         let dst_c = self.emit_expr(args[0].expr())?;
                         let n_c = self.emit_expr(args[1].expr())?;
                         return Ok(format!(
-                            "(nova_ptr_bulk_copy((void*)({dst}), (const void*)({src}), \
-                             ({n}), sizeof({pointee}), {nonoverlapping}), NOVA_UNIT)",
-                            dst = dst_c, src = obj_c, n = n_c, pointee = pointee));
+                            "({bulk_fn}((void*)({dst}), (const void*)({src}), \
+                             ({n}), sizeof({pointee})), NOVA_UNIT)",
+                            bulk_fn = bulk_fn, dst = dst_c, src = obj_c, n = n_c, pointee = pointee));
                     }
                     // D216 bulk memory operations (plan 174.5, Oracle 0.1.12):
                     // `zero_elements`, `fill_bytes`, `compare_bytes`. The same
