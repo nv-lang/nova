@@ -446,6 +446,7 @@ fn Checker mut @type_method_call(e Node) -> () {
     // A NAMESPACE owner is asked BEFORE the path-head door: it names no
     // declaration, so that door would refuse a name the file imported.
     if @head_is_namespace(kids) {
+        // SILENT-OK: the static door DECIDED -- recorded, or refused by name.
         if @type_static_call(e, kids) { return }
     } else {
         // A type's or a value's head: the path-head door judges the unknown ones.

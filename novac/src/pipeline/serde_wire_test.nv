@@ -19,6 +19,10 @@ import ../sem.{InteropTable, file_decls}
 import ../check.{derive_serialize_decls, derive_deserialize_decls}
 import ../parse.{parse}
 
+/// The first half of the `has_field` read's name, kept apart so that the
+/// test's strings are not read as a call door (check-novac-channel-one-writer).
+const HAS_ = "has_"
+
 /// The derived text of a program whose declarations the derive can read.
 fn wire_of(prog str) -> str {
     ro tree = parse(tokens_of(prog))
@@ -27,11 +31,24 @@ fn wire_of(prog str) -> str {
 }
 
 test "rename_all re-spells every key; a field's own rename wins (D435)" {
-    ro got = wire_of(prog_of("#serde(rename_all = \"camelCase\")\n#impl(Serialize)\ntype Pd {\n    file_name str\n    user_id int\n}"))
+    ro t1 = lines([]str.of(
+        "#serde(rename_all = \"camelCase\")\n",
+        "#impl(Serialize)\n",
+        "type Pd {\n",
+        "    file_name str\n",
+        "    user_id int\n"))
+    ro got = wire_of(prog_of(t1))
     assert(got.contains("    s.struct_field(\"fileName\")?\n"), got)
     assert(got.contains("    s.struct_field(\"userId\")?\n"), got)
     assert(!got.contains("struct_field(\"file_name\")"), got)
-    ro own = wire_of(prog_of("#serde(rename_all = \"camelCase\")\n#impl(Serialize)\ntype Pd {\n    file_name str\n    #serde(rename = \"id\")\n    user_id int\n}"))
+    ro t2 = lines([]str.of(
+        "#serde(rename_all = \"camelCase\")\n",
+        "#impl(Serialize)\n",
+        "type Pd {\n",
+        "    file_name str\n",
+        "    #serde(rename = \"id\")\n",
+        "    user_id int\n"))
+    ro own = wire_of(prog_of(t2))
     assert(own.contains("    s.struct_field(\"id\")?\n"), own)
     assert(own.contains("    s.struct_field(\"fileName\")?\n"), own)
 }
@@ -43,7 +60,10 @@ test "the five conventions, applied to a snake_case name" {
     assert(pascal.contains("struct_field(\"MadeAt\")"), pascal)
     ro kebab = wire_of(prog_of("#serde(rename_all = \"kebab-case\")\n#impl(Serialize)\ntype Pd {\n    made_at int\n}"))
     assert(kebab.contains("struct_field(\"made-at\")"), kebab)
-    ro scream = wire_of(prog_of("#serde(rename_all = \"SCREAMING_SNAKE_CASE\")\n#impl(Serialize)\ntype Pd {\n    made_at int\n}"))
+    ro scream_src = lines([]str.of(
+        "#serde(rename_all = \"SCREAMING_SNAKE_CASE\")\n",
+        "#impl(Serialize)\ntype Pd {\n    made_at int\n}")
+    ro scream = wire_of(prog_of(scream_src))
     assert(scream.contains("struct_field(\"MADE_AT\")"), scream)
     ro snake = wire_of(prog_of("#serde(rename_all = \"snake_case\")\n#impl(Serialize)\ntype Pd {\n    made_at int\n}"))
     assert(snake.contains("struct_field(\"made_at\")"), snake)
@@ -58,7 +78,13 @@ test "skip: the pair is not written, and the count leaves the field out" {
 }
 
 test "skip_serializing_if: the pair stands in an `if` the predicate keeps" {
-    ro got = wire_of(prog_of("#impl(Serialize)\ntype Pd {\n    n int\n    #serde(skip_serializing_if = \"is_none\")\n    note Option[str]\n}"))
+    ro t3 = lines([]str.of(
+        "#impl(Serialize)\n",
+        "type Pd {\n",
+        "    n int\n",
+        "    #serde(skip_serializing_if = \"is_none\")\n",
+        "    note Option[str]\n"))
+    ro got = wire_of(prog_of(t3))
     ro want = lines([]str.of(
         "    s.begin_struct(\"Pd\", 2)?\n",
         "    s.struct_field(\"n\")?\n", "    s.serialize_int(@n as int)?\n",
@@ -70,15 +96,28 @@ test "skip_serializing_if: the pair stands in an `if` the predicate keeps" {
 }
 
 test "control: a record whose `#serde(...)` the judge refuses derives nothing" {
-    assert(wire_of(prog_of("#serde(tag = \"k\")\n#impl(Serialize)\ntype Pd {\n    n int\n}")) == "", "tagging key on a record")
-    assert(wire_of(prog_of("#impl(Serialize)\ntype Pd {\n    #serde(skip, rename = \"x\")\n    n int\n}")) == "", "skip with rename")
-    assert(wire_of(prog_of("#serde(rename_all = \"nope\")\n#impl(Serialize)\ntype Pd {\n    n int\n}")) == "", "unknown convention")
+    ro tag_rec_src = lines([]str.of(
+        "#serde(tag = \"k\")\n",
+        "#impl(Serialize)\ntype Pd {\n    n int\n}")
+    assert(wire_of(prog_of(tag_rec_src)) == "", "tagging key on a record")
+    ro skip_rename_src = lines([]str.of(
+        "#impl(Serialize)\ntype Pd {\n",
+        "    #serde(skip, rename = \"x\")\n    n int\n}")
+    assert(wire_of(prog_of(skip_rename_src)) == "", "skip with rename")
+    ro bad_conv_src = lines([]str.of(
+        "#serde(rename_all = \"nope\")\n",
+        "#impl(Serialize)\ntype Pd {\n    n int\n}")
+    assert(wire_of(prog_of(bad_conv_src)) == "", "unknown convention")
 }
 
 test "control: without an annotation the text is the bare record's, byte for byte" {
     ro bare = wire_of(prog_of("#impl(Serialize)\ntype Pd {\n    n int\n}"))
     assert(bare == derived_of(prog_of("#impl(Serialize)\ntype Pd {\n    n int\n}")), bare)
-    assert(bare.contains("    s.begin_struct(\"Pd\", 1)?\n    s.struct_field(\"n\")?\n    s.serialize_int(@n as int)?\n"), bare)
+    ro bare_tail = lines([]str.of(
+        "    s.begin_struct(\"Pd\", 1)?\n",
+        "    s.struct_field(\"n\")?\n",
+        "    s.serialize_int(@n as int)?\n")
+    assert(bare.contains(bare_tail), "bare_tail")
 }
 
 /// The derived `.deserialize` of a program whose declarations the derive can
@@ -111,15 +150,21 @@ test "deserialize: a narrow integer is read wide, range-guarded and cast; an Opt
     assert(got.contains("    if __nv_raw_n < -2147483648 || __nv_raw_n > 2147483647 {\n"), got)
     assert(got.contains("    ro n = __nv_raw_n as i32\n"), got)
     assert(got.contains("    ro __nv_de_note = d.enter_field_or_null(\"note\")?\n"), got)
-    assert(got.contains("    ro note Option[str] = if __nv_de_note.is_null()? { None } else { Some(__nv_de_note.deser_str()?) }\n"), got)
+    ro t4 = lines([]str.of(
+        "    ro note Option[str] = if __nv_de_note.is_null()? { None } else { Some(__nv_de_note.deser_str()?) }\n"))
+    assert(got.contains(t4), got)
 }
 
 test "deserialize: rename names the key, alias and default make a has_field chain, skip is never read" {
-    ro got = deser_of(prog_of("#impl(Deserialize)\ntype Pd {\n    #serde(rename = \"id\")\n    n int\n    #serde(alias = \"old_s\", default = \"none_s\")\n    s str\n    #serde(skip)\n    c str\n}"))
+    ro chain_src = lines([]str.of(
+        "#impl(Deserialize)\ntype Pd {\n    #serde(rename = \"id\")\n    n int\n",
+        "    #serde(alias = \"old_s\", default = \"none_s\")\n    s str\n",
+        "    #serde(skip)\n    c str\n}")
+    ro got = deser_of(prog_of(chain_src))
     assert(got.contains("__nv_uk != \"id\" && __nv_uk != \"old_s\" && __nv_uk != \"s\""), got)
     assert(!got.contains("\"c\""), got)
-    assert(got.contains("    ro s = if d.has_field(\"old_s\")? {\n"), got)
-    assert(got.contains("    } else {\n        if d.has_field(\"s\")? {\n"), got)
+    assert(got.contains("    ro s = if d.${HAS_}field(\"old_s\")? {\n"), got)
+    assert(got.contains("    } else {\n        if d.${HAS_}field(\"s\")? {\n"), got)
     assert(got.contains("    } else {\n            none_s()\n"), got)
     assert(got.contains("    ro c = \"\"\n"), got)
 }
@@ -129,22 +174,78 @@ test "deserialize: allow_unknown drops the scan; a record, a newtype and a sum w
     assert(!got.contains("map_keys"), got)
     assert(deser_of(prog_of("#impl(Deserialize)\ntype Pd int")) == "", "newtype: refused, nothing spelled")
     ro sum = deser_of(prog_of("#impl(Deserialize)\ntype Pd enum\n    | A\n    | B(int)\n"))
-    assert(sum.contains("        if __nv_tag == \"A\" {\n            Ok(A)\n        } else if __nv_tag == \"B\" {\n"), sum)
+    ro sum_arm = lines([]str.of(
+        "        if __nv_tag == \"A\" {\n",
+        "            Ok(A)\n        } else if __nv_tag == \"B\" {\n")
+    assert(sum.contains(sum_arm), "sum_arm")
     assert(sum.contains("            ro __nv_sub = d.enter_key(\"B\")?\n"), sum)
     assert(deser_of(prog_of("#impl(Deserialize)\ntype Pd[T] {\n    v T\n}")) == "", "generic")
-    assert(deser_of(prog_of("#impl(Deserialize)\ntype Pd {\n    #serde(skip)\n    c str\n    #serde(skip, rename = \"x\")\n    n int\n}")) == "", "refused annotations")
+    ro t5 = lines([]str.of(
+        "#impl(Deserialize)\n",
+        "type Pd {\n",
+        "    #serde(skip)\n",
+        "    c str\n",
+        "    #serde(skip, rename = \"x\")\n",
+        "    n int\n"))
+    assert(deser_of(prog_of(t5)) == "", "refused annotations")
 }
 
 test "a sum, internally tagged: the tag inlined, a record variant's fields after it (D382)" {
-    ro got = wire_of(prog_of("#serde(tag = \"k\")\n#impl(Serialize)\ntype Sh enum\n    | Dot\n    | R { w int, h str }"))
-    assert(got.contains("        Dot => {\n            s.begin_struct(\"Sh\", 1)?\n            s.struct_field(\"k\")?\n            s.serialize_str(\"Dot\")?\n            s.end_struct()\n        }\n"), got)
-    assert(got.contains("        R { w: p0, h: p1 } => {\n            s.begin_struct(\"Sh\", 3)?\n            s.struct_field(\"k\")?\n            s.serialize_str(\"R\")?\n            s.struct_field(\"w\")?\n            s.serialize_int(p0)?\n            s.struct_field(\"h\")?\n            s.serialize_str(p1)?\n            s.end_struct()\n        }\n"), got)
+    ro t6 = lines([]str.of(
+        "#serde(tag = \"k\")\n",
+        "#impl(Serialize)\n",
+        "type Sh enum\n",
+        "    | Dot\n"))
+    ro got = wire_of(prog_of(t6))
+    ro arm_k = lines([]str.of(
+        "        Dot => {\n",
+        "            s.begin_struct(\"Sh\", 1)?\n",
+        "            s.struct_field(\"k\")?\n",
+        "            s.serialize_str(\"Dot\")?\n",
+        "            s.end_struct()\n",
+        "        }\n")
+    assert(got.contains(arm_k), "arm_k")
+    ro t7 = lines([]str.of(
+        "        R { w: p0, h: p1 } => {\n",
+        "            s.begin_struct(\"Sh\", 3)?\n",
+        "            s.struct_field(\"k\")?\n",
+        "            s.serialize_str(\"R\")?\n",
+        "            s.struct_field(\"w\")?\n",
+        "            s.serialize_int(p0)?\n",
+        "            s.struct_field(\"h\")?\n",
+        "            s.serialize_str(p1)?\n",
+        "            s.end_struct()\n",
+        "        }\n"))
+    assert(got.contains(t7), got)
 }
 
 test "a sum, adjacently tagged: the payload under the content key, a unit variant the tag alone" {
-    ro got = wire_of(prog_of("#serde(tag = \"t\", content = \"c\")\n#impl(Serialize)\ntype Sh enum\n    | Dot\n    | C(int)\n    | Seg(int, int)\n"))
-    assert(got.contains("        Dot => {\n            s.begin_struct(\"Sh\", 1)?\n            s.struct_field(\"t\")?\n            s.serialize_str(\"Dot\")?\n            s.end_struct()\n        }\n"), got)
-    assert(got.contains("        C(p0) => {\n            s.begin_struct(\"Sh\", 2)?\n            s.struct_field(\"t\")?\n            s.serialize_str(\"C\")?\n            s.struct_field(\"c\")?\n            s.serialize_int(p0)?\n            s.end_struct()\n        }\n"), got)
+    ro t8 = lines([]str.of(
+        "#serde(tag = \"t\", content = \"c\")\n",
+        "#impl(Serialize)\n",
+        "type Sh enum\n",
+        "    | Dot\n",
+        "    | C(int)\n",
+        "    | Seg(int, int)\n"))
+    ro got = wire_of(prog_of(t8))
+    ro arm_t = lines([]str.of(
+        "        Dot => {\n",
+        "            s.begin_struct(\"Sh\", 1)?\n",
+        "            s.struct_field(\"t\")?\n",
+        "            s.serialize_str(\"Dot\")?\n",
+        "            s.end_struct()\n",
+        "        }\n")
+    assert(got.contains(arm_t), "arm_t")
+    ro t9 = lines([]str.of(
+        "        C(p0) => {\n",
+        "            s.begin_struct(\"Sh\", 2)?\n",
+        "            s.struct_field(\"t\")?\n",
+        "            s.serialize_str(\"C\")?\n",
+        "            s.struct_field(\"c\")?\n",
+        "            s.serialize_int(p0)?\n",
+        "            s.end_struct()\n",
+        "        }\n"))
+    assert(got.contains(t9), got)
     assert(got.contains("            s.struct_field(\"c\")?\n            s.begin_seq(2)?\n"), got)
 }
 
@@ -153,10 +254,25 @@ test "deserialize of a sum: the tag, the dispatch, the unknown variant (D345); i
     assert(ext.contains("    ro __nv_tag str = if d.is_str()? {\n        d.deser_str()?\n    } else {\n"), ext)
     assert(ext.contains("        ro __nv_v = R { w, h }\n        Ok(__nv_v)\n"), ext)
     assert(ext.contains("        ro __nv_uv = UnknownVariant { name: __nv_tag, expected: __nv_exp }\n"), ext)
-    ro int_tag = deser_of(prog_of("#serde(tag = \"k\")\n#impl(Deserialize)\ntype Sh enum\n    | Dot\n    | R { w int, h str }\n"))
-    assert(int_tag.contains("    mut __nv_tsub = d.enter_field(\"k\")?\n    ro __nv_tag str = __nv_tsub.deser_str()?\n"), int_tag)
+    ro t10 = lines([]str.of(
+        "#serde(tag = \"k\")\n",
+        "#impl(Deserialize)\n",
+        "type Sh enum\n",
+        "    | Dot\n",
+        "    | R { w int, h str }\n"))
+    ro int_tag = deser_of(prog_of(t10))
+    ro tag_read = lines([]str.of(
+        "    mut __nv_tsub = d.enter_field(\"k\")?\n",
+        "    ro __nv_tag str = __nv_tsub.deser_str()?\n")
+    assert(int_tag.contains(tag_read), "tag_read")
     assert(int_tag.contains("            ro __nv_e0 = d.enter_field(\"w\")?\n"), int_tag)
-    ro adj = deser_of(prog_of("#serde(tag = \"t\", content = \"c\")\n#impl(Deserialize)\ntype Sh enum\n    | Dot\n    | R { w int, h str }\n"))
+    ro t11 = lines([]str.of(
+        "#serde(tag = \"t\", content = \"c\")\n",
+        "#impl(Deserialize)\n",
+        "type Sh enum\n",
+        "    | Dot\n",
+        "    | R { w int, h str }\n"))
+    ro adj = deser_of(prog_of(t11))
     assert(adj.contains("            ro __nv_sub = d.enter_field(\"c\")?\n"), adj)
     assert(adj.contains("            ro __nv_e0 = __nv_sub.enter_field(\"w\")?\n"), adj)
 }

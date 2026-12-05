@@ -473,6 +473,36 @@ export const SERIALIZE_METHOD = "serialize"
 /// The declaration attribute of the wire contract (D382, D435, D436).
 export const SERDE_ATTR = "serde"
 
+/// The protocol `#impl(Deserialize)` opts into (D340).
+export const DESERIALIZE_PROTO = "Deserialize"
+
+/// The keys of a `#serde(...)` annotation (D382, D435).
+export const SERDE_TAG_KEY = "tag"
+export const SERDE_CONTENT_KEY = "content"
+export const SERDE_RENAME_KEY = "rename"
+export const SERDE_ALIAS_KEY = "alias"
+export const SERDE_SKIP_SERIALIZING_IF_KEY = "skip_serializing_if"
+export const SERDE_UNTAGGED_KEY = "untagged"
+export const SERDE_SKIP_KEY = "skip"
+export const SERDE_FLATTEN_KEY = "flatten"
+export const SERDE_DENY_UNKNOWN_FIELDS_KEY = "deny_unknown_fields"
+export const SERDE_ALLOW_UNKNOWN_KEY = "allow_unknown"
+export const SERDE_RENAME_ALL_KEY = "rename_all"
+
+/// The scalar type names the serde synthesis spells in its text and compares
+/// a field's type by (D341, D340); `INT_TYPE_NAME` and `BOOL_TYPE_NAME` above.
+export const I8_TYPE_NAME = "i8"
+export const I16_TYPE_NAME = "i16"
+export const I32_TYPE_NAME = "i32"
+export const I64_TYPE_NAME = "i64"
+export const UINT_TYPE_NAME = "uint"
+export const U16_TYPE_NAME = "u16"
+export const U32_TYPE_NAME = "u32"
+export const U64_TYPE_NAME = "u64"
+export const F32_TYPE_NAME = "f32"
+export const F64_TYPE_NAME = "f64"
+export const STR_TYPE_NAME = "str"
+
 /// A container std's serde takes apart element by element (D342: `Option` an
 /// option, `Vec`/`Set` a sequence): a field of it is eligible when its
 /// elements are.

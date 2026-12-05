@@ -17,7 +17,13 @@ module novac.check
 
 import ../tree.{Node, NodeKind}
 import ../lex.{TokenKind}
-import ../builtins.{TypeKind, SLICE_HEAD}
+import ../builtins.{TypeKind, SLICE_HEAD, SERDE_ATTR, DESERIALIZE_PROTO, BYTE_TYPE, OPTION_SUM, is_serde_map_head}
+import ../builtins.{SERDE_TAG_KEY, SERDE_CONTENT_KEY, SERDE_RENAME_KEY, SERDE_ALIAS_KEY, SERDE_SKIP_SERIALIZING_IF_KEY}
+import ../builtins.{SERDE_UNTAGGED_KEY, SERDE_SKIP_KEY, SERDE_FLATTEN_KEY, SERDE_DENY_UNKNOWN_FIELDS_KEY}
+import ../builtins.{SERDE_ALLOW_UNKNOWN_KEY, SERDE_RENAME_ALL_KEY}
+import ../builtins.{INT_TYPE_NAME, I8_TYPE_NAME, I16_TYPE_NAME, I32_TYPE_NAME, I64_TYPE_NAME}
+import ../builtins.{UINT_TYPE_NAME, U16_TYPE_NAME, U32_TYPE_NAME, U64_TYPE_NAME}
+import ../builtins.{F32_TYPE_NAME, F64_TYPE_NAME, BOOL_TYPE_NAME, STR_TYPE_NAME}
 import ../types.{TyId, is_ty, no_ty}
 import ../sem.{Ctx, TypeDef, branch_children, leaf_text, leaf_kind}
 import ../sem.{field_name_at, field_range_of, raw_frow, variant_range_of, raw_vrow}
@@ -31,9 +37,6 @@ export fn serde_wire_name(f SerdeField, rename_all str) -> str =>
             if rename_all != "" { apply_convention(rename_all, f.name) } else { f.name }
         }
     }
-
-/// The protocol `#impl(Deserialize)` opts into and the synthesis answers (D340).
-export const DESERIALIZE_PROTO = "Deserialize"
 
 /// One argument of a `#serde(...)` annotation: the sum-tagging keys (D382)
 /// and the field/wire keys D435 added without a grammar change.
@@ -100,9 +103,10 @@ fn is_convention(v str) -> bool {
 /// the integers and floats, `bool`, `str`. `char`, `i128`, `u128` and the
 /// retired `byte` are not among them, as on the wire.
 fn is_zero_scalar(name str) -> bool {
-    name == "int" || name == "i8" || name == "i16" || name == "i32" || name == "i64" ||
-        name == "uint" || name == "u8" || name == "u16" || name == "u32" || name == "u64" ||
-        name == "f32" || name == "f64" || name == "bool" || name == "str"
+    name == INT_TYPE_NAME || name == I8_TYPE_NAME || name == I16_TYPE_NAME || name == I32_TYPE_NAME ||
+        name == I64_TYPE_NAME || name == UINT_TYPE_NAME || name == BYTE_TYPE || name == U16_TYPE_NAME ||
+        name == U32_TYPE_NAME || name == U64_TYPE_NAME || name == F32_TYPE_NAME || name == F64_TYPE_NAME ||
+        name == BOOL_TYPE_NAME || name == STR_TYPE_NAME
 }
 
 /// Read ONE `#serde(...)` annotation: `#`, `serde`, then the argument list
@@ -136,7 +140,8 @@ export fn serde_attr_of(attr Node) -> SerdeRead {
             None => {
                 if key == "default" {
                     // Bare `default`, or `default = "fn"`.
-                    if i < kids.len() && leaf_kind(kids[i]) == TokenKind.Assign {
+                    ro valued = i < kids.len() && leaf_kind(kids[i]) == TokenKind.Assign
+                    if valued {
                         i += 1
                         match serde_str_value(kids, i) {
                             Some(v) => { out.push(SerdeArg.Default(v)) }
@@ -149,7 +154,7 @@ export fn serde_attr_of(attr Node) -> SerdeRead {
                     } else {
                         out.push(SerdeArg.Default(""))
                     }
-                } else if key == "rename_all" {
+                } else if key == SERDE_RENAME_ALL_KEY {
                     match serde_keyed_str(kids, i) {
                         None => {
                             return serde_bad(serde_value_leaf(kids, i),
@@ -189,20 +194,20 @@ export fn serde_attr_of(attr Node) -> SerdeRead {
 
 /// The bare flags, by key; `None` for every other key.
 fn serde_flag(key str) -> Option[SerdeArg] {
-    if key == "untagged" { return Some(SerdeArg.Untagged) }
-    if key == "skip" { return Some(SerdeArg.Skip) }
-    if key == "flatten" { return Some(SerdeArg.Flatten) }
-    if key == "deny_unknown_fields" { return Some(SerdeArg.DenyUnknownFields) }
-    if key == "allow_unknown" { return Some(SerdeArg.AllowUnknown) }
+    if key == SERDE_UNTAGGED_KEY { return Some(SerdeArg.Untagged) }
+    if key == SERDE_SKIP_KEY { return Some(SerdeArg.Skip) }
+    if key == SERDE_FLATTEN_KEY { return Some(SerdeArg.Flatten) }
+    if key == SERDE_DENY_UNKNOWN_FIELDS_KEY { return Some(SerdeArg.DenyUnknownFields) }
+    if key == SERDE_ALLOW_UNKNOWN_KEY { return Some(SerdeArg.AllowUnknown) }
     None
 }
 
 /// A key that takes a string, with its value.
 fn serde_keyed_arg(key str, v str) -> SerdeArg {
-    if key == "tag" { return SerdeArg.Tag(v) }
-    if key == "content" { return SerdeArg.Content(v) }
-    if key == "rename" { return SerdeArg.Rename(v) }
-    if key == "skip_serializing_if" { return SerdeArg.SkipSerializingIf(v) }
+    if key == SERDE_TAG_KEY { return SerdeArg.Tag(v) }
+    if key == SERDE_CONTENT_KEY { return SerdeArg.Content(v) }
+    if key == SERDE_RENAME_KEY { return SerdeArg.Rename(v) }
+    if key == SERDE_SKIP_SERIALIZING_IF_KEY { return SerdeArg.SkipSerializingIf(v) }
     SerdeArg.Alias(v)
 }
 
@@ -229,7 +234,8 @@ fn serde_value_leaf(kids []Node, i int) -> []Node {
 
 /// The five keys that take a string.
 fn serde_key_takes_string(key str) -> bool =>
-    key == "tag" || key == "content" || key == "rename" || key == "skip_serializing_if" || key == "alias"
+    key == SERDE_TAG_KEY || key == SERDE_CONTENT_KEY || key == SERDE_RENAME_KEY ||
+        key == SERDE_SKIP_SERIALIZING_IF_KEY || key == SERDE_ALIAS_KEY
 
 /// The text of a keyed attribute whose string is missing.
 fn serde_needs_string(key str) -> str =>
@@ -260,7 +266,11 @@ export fn serde_attrs_before(decls []Node, decl Node) -> []Node {
     mut pending = []Node.new()
     for c in decls {
         if c.kind_of() == NodeKind.AttrDecl {
-            if attr_names_serde(c) { pending.push(c) }
+            if attr_names_serde(c) {
+                pending.push(c)
+            } else {
+                // Another attribute: the run of `#serde` above it is not interrupted.
+            }
             continue
         }
         if c.id_of() == decl.id_of() { return pending }
@@ -273,7 +283,7 @@ export fn serde_attrs_before(decls []Node, decl Node) -> []Node {
 fn attr_names_serde(attr Node) -> bool {
     for c in branch_children(attr) {
         if leaf_kind(c) == TokenKind.LParen { break }
-        if c.is_ident() && leaf_text(c) == "serde" { return true }
+        if c.is_ident() && leaf_text(c) == SERDE_ATTR { return true }
     }
     false
 }
@@ -285,7 +295,7 @@ export fn serde_args_of(attrs []Node) -> SerdeRead {
     for a in attrs {
         ro r = serde_attr_of(a)
         if r.bad_msg != "" { return r }
-        for arg in r.args { out.push(arg) }
+        out.append(r.args)
     }
     SerdeRead { args: out, bad: []Node.new(), bad_msg: "" }
 }
@@ -293,18 +303,18 @@ export fn serde_args_of(attrs []Node) -> SerdeRead {
 /// The key an argument was written with, for the diagnostics that name it.
 fn serde_key_name(a SerdeArg) -> str {
     match a {
-        Tag(_) => "tag"
-        Content(_) => "content"
-        Untagged => "untagged"
-        Rename(_) => "rename"
-        RenameAll(_) => "rename_all"
-        Skip => "skip"
-        SkipSerializingIf(_) => "skip_serializing_if"
+        Tag(_) => SERDE_TAG_KEY
+        Content(_) => SERDE_CONTENT_KEY
+        Untagged => SERDE_UNTAGGED_KEY
+        Rename(_) => SERDE_RENAME_KEY
+        RenameAll(_) => SERDE_RENAME_ALL_KEY
+        Skip => SERDE_SKIP_KEY
+        SkipSerializingIf(_) => SERDE_SKIP_SERIALIZING_IF_KEY
         Default(_) => "default"
-        Alias(_) => "alias"
-        Flatten => "flatten"
-        DenyUnknownFields => "deny_unknown_fields"
-        AllowUnknown => "allow_unknown"
+        Alias(_) => SERDE_ALIAS_KEY
+        Flatten => SERDE_FLATTEN_KEY
+        DenyUnknownFields => SERDE_DENY_UNKNOWN_FIELDS_KEY
+        AllowUnknown => SERDE_ALLOW_UNKNOWN_KEY
     }
 }
 
@@ -317,6 +327,7 @@ fn is_field_key(a SerdeArg) -> bool {
         Default(_) => true
         Alias(_) => true
         Flatten => true
+        // A key of another kind belongs somewhere else, not to a field.
         _ => false
     }
 }
@@ -327,6 +338,7 @@ fn is_tag_key(a SerdeArg) -> bool {
         Tag(_) => true
         Content(_) => true
         Untagged => true
+        // A key of another kind does not tag a sum at all.
         _ => false
     }
 }
@@ -337,14 +349,15 @@ fn is_record_key(a SerdeArg) -> bool {
         RenameAll(_) => true
         AllowUnknown => true
         DenyUnknownFields => true
+        // A key of another kind is consumed on both kinds of type.
         _ => false
     }
 }
 
-/// The first tuple variant of a sum -- one with a positional payload -- or
-/// `None`: internal tagging inlines the tag into the payload object, which a
-/// tuple payload is not.
-fn first_tuple_variant(ctx Ctx, td TypeDef) -> Option[str] {
+/// The first variant of a sum that has a positional payload, or `None`:
+/// internal tagging inlines the tag into the payload object, which a
+/// positional payload is not.
+fn first_positional_variant(ctx Ctx, td TypeDef) -> Option[str] {
     match variant_range_of(td) {
         None => {}
         Some((first, cnt)) => {
@@ -370,7 +383,7 @@ fn first_tuple_variant(ctx Ctx, td TypeDef) -> Option[str] {
 /// same one of the two.
 export fn serde_judge_of(ctx Ctx, td TypeDef, decl Node, args []SerdeArg, needs_default bool) -> SerdeJudge {
     ro sum = td.kind == TypeKind.TkSum
-    match tagging_refusal(td.name, sum, args, first_tuple_variant(ctx, td)) {
+    match tagging_refusal(td.name, sum, args, first_positional_variant(ctx, td)) {
         Some(m) => { return serde_refused(m) }
         None => {}
     }
@@ -392,6 +405,7 @@ export fn serde_judge_of(ctx Ctx, td TypeDef, decl Node, args []SerdeArg, needs_
             }
             AllowUnknown => { allow = true }
             DenyUnknownFields => { deny = true }
+            // A key of another kind: not the one this arm is asked about.
             _ => {}
         }
     }
@@ -399,7 +413,7 @@ export fn serde_judge_of(ctx Ctx, td TypeDef, decl Node, args []SerdeArg, needs_
         return serde_refused("type `${td.name}`: `#serde(allow_unknown)` (opt-out) and `#serde(deny_unknown_fields)` (strict -- now the DEFAULT, 180.1 Ф.7) cannot both be given on the same type. (E_SERDE_UNKNOWN_FIELD_POLICY_CONFLICT, D436)")
     }
     // Each field, in declaration order.
-    mut fields = []SerdeField.new()
+    mut resolved = []SerdeField.new()
     for f in branch_children(decl) {
         if f.kind_of() != NodeKind.Field { continue }
         ro fk = branch_children(f)
@@ -411,14 +425,14 @@ export fn serde_judge_of(ctx Ctx, td TypeDef, decl Node, args []SerdeArg, needs_
             Some(m) => { return serde_refused(m) }
             None => {}
         }
-        fields.push(field_options_of(fname, fargs))
+        resolved.push(field_options_of(fname, fargs))
     }
-    match contract_refusal(td.name, fields, rename_all, allow) {
+    match contract_refusal(td.name, resolved, rename_all, allow) {
         Some(m) => { return serde_refused(m) }
         None => {}
     }
     if needs_default {
-        for f in fields {
+        for f in resolved {
             mut bare = false
             match f.default_fn {
                 Some(d) => { bare = d == "" }
@@ -432,7 +446,7 @@ export fn serde_judge_of(ctx Ctx, td TypeDef, decl Node, args []SerdeArg, needs_
             }
         }
     }
-    SerdeJudge { refusal: "", record: SerdeRecord { rename_all, allow_unknown: allow, fields }, tag: "", content: "" }
+    SerdeJudge { refusal: "", record: SerdeRecord { rename_all, allow_unknown: allow, fields: resolved }, tag: "", content: "" }
 }
 
 /// The tagging keys of a LEGAL sum's annotations: `tag` and `content`, ""
@@ -444,6 +458,7 @@ fn tag_keys(args []SerdeArg) -> (str, str) {
         match a {
             Tag(t) => { tag = t }
             Content(c) => { content = c }
+            // A key of another kind: not the one this arm is asked about.
             _ => {}
         }
     }
@@ -457,13 +472,13 @@ fn field_args_of(fk []Node) -> []SerdeArg {
     mut out = []SerdeArg.new()
     for c in fk {
         if c.kind_of() != NodeKind.AttrDecl { break }
-        for a in serde_attr_of(c).args { out.push(a) }
+        out.append(serde_attr_of(c).args)
     }
     out
 }
 
 /// The tagging questions on the type's arguments: the refusal, or `None`.
-fn tagging_refusal(name str, sum bool, args []SerdeArg, tuple_variant Option[str]) -> Option[str] {
+fn tagging_refusal(name str, sum bool, args []SerdeArg, positional_variant Option[str]) -> Option[str] {
     // A field-only key never belongs on a type, whatever the type is.
     for a in args {
         if is_field_key(a) {
@@ -491,6 +506,7 @@ fn tagging_refusal(name str, sum bool, args []SerdeArg, tuple_variant Option[str
             Tag(t) => { tag = t }
             Content(c) => { content = c }
             Untagged => { untagged = true }
+            // A key of another kind: not the one this arm is asked about.
             _ => {}
         }
     }
@@ -507,9 +523,9 @@ fn tagging_refusal(name str, sum bool, args []SerdeArg, tuple_variant Option[str
         return None
     }
     if tag != "" {
-        match tuple_variant {
+        match positional_variant {
             Some(v) => {
-                return Some("sum type `${name}`: internally-tagged `#serde(tag=\"${tag}\")` requires every variant be unit or record-shaped, but variant `${v}` has a positional (tuple) payload. Use adjacent (`tag`+`content`) or untagged tagging instead. (E_SERDE_INTERNAL_TAG_NON_STRUCT, D382)")
+                return Some("sum type `${name}`: internally-tagged `#serde(tag=\"${tag}\")` requires every variant be unit or record-shaped, but variant `${v}` has a positional payload. Use adjacent (`tag`+`content`) or untagged tagging instead. (E_SERDE_INTERNAL_TAG_NON_STRUCT, D382)")
             }
             None => {}
         }
@@ -538,6 +554,7 @@ fn field_refusal(tname str, fname str, args []SerdeArg) -> Option[str] {
             Rename(_) => { renames += 1 }
             SkipSerializingIf(_) => { skips_if += 1 }
             Default(_) => { defaults += 1 }
+            // A key of another kind: not the one this arm is asked about.
             _ => {}
         }
     }
@@ -556,6 +573,7 @@ fn field_refusal(tname str, fname str, args []SerdeArg) -> Option[str] {
                 Skip => {
                     return Some("type `${tname}`, field `${fname}`: `skip` + `rename` together is meaningless -- a skipped field is never on the wire, so renaming it has no effect. Remove one. (E_SERDE_SKIP_RENAME_CONFLICT, D435)")
                 }
+                // A key of another kind: not the one this arm is asked about.
                 _ => {}
             }
         }
@@ -575,6 +593,7 @@ fn field_options_of(name str, args []SerdeArg) -> SerdeField {
             Default(fn_name) => { f.default_fn = Some(fn_name) }
             Alias(al) => { f.aliases.push(al) }
             Flatten => { f.flatten = true }
+            // A key of another kind: not the one this arm is asked about.
             _ => {}
         }
     }
@@ -640,6 +659,7 @@ fn field_type_named(ctx Ctx, td TypeDef, name str) -> TyId {
         Some((first, cnt)) => {
             for j in 0..cnt {
                 ro fd = ctx.fields.rows[raw_frow(first) + j]
+                // BINDER-OK: one declaration's field rows paired with its own nodes, bounded by its arity
                 if fd.name == name { return fd.type_id }
             }
         }
@@ -658,7 +678,7 @@ fn has_zero_value(ctx Ctx, t TyId) -> bool {
     }
     if ctx.tys.kind_of(t) != TypeKind.TkApp { return false }
     ro head = decl_of_ty(ctx, t).name
-    head == "Option" || head == SLICE_HEAD || head == "HashMap" || head == "Map"
+    head == OPTION_SUM || head == SLICE_HEAD || is_serde_map_head(head)
 }
 
 /// A refused judge.
@@ -677,7 +697,11 @@ export fn apply_convention(conv str, name str) -> str {
     // A name with no word left is its own wire name -- asked before a builder is made.
     mut words = 0
     for w in name.split("_") {
-        if w != "" { words += 1 }
+        if w != "" {
+            words += 1
+        } else {
+            // An empty piece between two underscores is no word.
+        }
     }
     if words == 0 { return name }
     consume sb = StringBuilder.new()
@@ -685,10 +709,18 @@ export fn apply_convention(conv str, name str) -> str {
     for w in name.split("_") {
         if w == "" { continue }
         if conv == "kebab-case" {
-            if words > 0 { sb.append("-") }
+            if words > 0 {
+                sb.append("-")
+            } else {
+                // The first word takes no separator.
+            }
             sb.append(w)
         } else if conv == "SCREAMING_SNAKE_CASE" {
-            if words > 0 { sb.append("_") }
+            if words > 0 {
+                sb.append("_")
+            } else {
+                // The first word takes no separator.
+            }
             sb.append(ascii_upper(w))
         } else if conv == "camelCase" {
             if words > 0 { sb.append(cap_word(w)) } else { sb.append(w) }

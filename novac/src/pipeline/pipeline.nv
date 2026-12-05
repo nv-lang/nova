@@ -669,7 +669,8 @@ fn derived_named(diags []Diagnostic, fr Front) -> []Diagnostic {
         }
         ro base = fr.at + fr.derived.starts[k]
         ro owner = fr.derived.owners[k]
-        ro proto = if k < fr.derived.protos.len() { fr.derived.protos[k] } else { "Serialize" }
+        // Parallel arrays by construction (`append_derived`): one protocol per method.
+        ro proto = fr.derived.protos[k]
         out.push(Diagnostic { code: d.code, severity: d.severity, lo: d.lo - base, hi: d.hi - base,
                               file: "<#impl(${proto}) of ${owner}>",
                               message: "in the `${proto}` derive for `${owner}`: ${d.message}" })

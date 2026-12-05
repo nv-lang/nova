@@ -83,7 +83,7 @@ fn harvest_methods(decls []Node, own_module str, types []TypeDef, mut defs DefTa
         ro program_module = home != "" && interop.has_module(home)
         // PROVENANCE (the link surface carries it): the leading trees were read
         // from the std root the driver selected. A module's name proves nothing.
-        ro std_origin = tree < interop.std_decl_cnt()
+        ro std_origin = tree < interop.noted_std_decls()
         harvest_in(d, home, own_module, types, defs, tys, fns, coerces, tree, bodies,
                    7, 0, target_os, program_module, false, std_origin)
         resolve_const_defaults(d, fns, first)
@@ -227,8 +227,8 @@ fn harvest_in(n Node, handed_from str, own_module str, types []TypeDef, mut defs
                     inherited_mask, inherited_unknown, local_mask, local_unknown)
                 ro before = fns.rows.len()
                 harvest_in(c, handed_from, own_module, types, defs, tys, fns, coerces, tree, bodies,
-                           target_mask, target_unknown, target_os, program_module, exported || kind == NodeKind.ExportDecl,
-                           std_origin)
+                           target_mask, target_unknown, target_os, program_module,
+                           exported || kind == NodeKind.ExportDecl, std_origin)
                 if is_attr_marked(marked, c.id_of()) && fns.rows.len() > before {
                     harvest_coerce_pair(fns, coerces, FnRow(fns.rows.len() - 1))
                 } else {
@@ -424,7 +424,8 @@ type HarvestKey value {
 /// honest rejection at the point of use. Answers the declaration's key either way.
 fn harvest_fn(kids []Node, handed_from str, own_module str, types []TypeDef, mut defs DefTable, mut tys Interner,
               mut fns FnTable, target_mask int, target_unknown_mask int,
-              target_os str, program_module bool = false, exported bool = false, std_origin bool = false) -> HarvestKey {
+              target_os str, program_module bool = false, exported bool = false,
+              std_origin bool = false) -> HarvestKey {
     mut recv_name = ""
     mut recv_kids = []Node.new()
     mut recv_at = -1

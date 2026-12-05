@@ -18,7 +18,10 @@
 
 module novac.check
 
-import ../builtins.{TypeKind, SLICE_HEAD}
+import ../builtins.{TypeKind, SLICE_HEAD, DESERIALIZE_PROTO, OPTION_SUM, bool_c_literal}
+import ../builtins.{INT_TYPE_NAME, I8_TYPE_NAME, I16_TYPE_NAME, I32_TYPE_NAME, I64_TYPE_NAME}
+import ../builtins.{UINT_TYPE_NAME, U16_TYPE_NAME, U32_TYPE_NAME, U64_TYPE_NAME}
+import ../builtins.{F32_TYPE_NAME, F64_TYPE_NAME, BOOL_TYPE_NAME, STR_TYPE_NAME}
 import ../types.{TyId, is_ty}
 import ../diag.{ice_at}
 import ../sem.{Ctx, TypeDef, decl_of_ty, field_range_of, raw_frow}
@@ -44,8 +47,8 @@ const DESERIALIZE_METHOD = "deserialize"
 /// out -- the shape of `derive_serialize_decls`, and its conditions: the
 /// gate `#impl(Deserialize)`, a record with named fields, no type parameter,
 /// no `.deserialize` of the author's (D77), every field eligible, a legal
-/// `#serde(...)`, and no field of a tuple type (a positional tuple has no
-/// static `.deserialize` to be read through). Anything else is refused by
+/// `#serde(...)`, and no field of the unnamed positional shape (such a term
+/// has no static `.deserialize` to be read through). Anything else is refused by
 /// the checker -- and so derives nothing here, by the same predicate.
 ///
 /// A SUM gets its `.deserialize` by its tagging (D382): the tag read from
@@ -55,7 +58,7 @@ export fn derive_deserialize_decls(ctx Ctx, decls []Node) -> DerivedText {
     consume sb = StringBuilder.new()
     mut starts = []int.new()
     mut owners = []str.new()
-    mut protos = []str.new()
+    mut proto_names = []str.new()
     for i in ctx.foreign_types_cnt..ctx.types.len() {
         ro td = ctx.types[i]
         match decl_named(decls, td.name) {
@@ -68,7 +71,7 @@ export fn derive_deserialize_decls(ctx Ctx, decls []Node) -> DerivedText {
                 } else {
                     starts.push(sb.byte_len())
                     owners.push(td.name)
-                    protos.push(DESERIALIZE_PROTO)
+                    proto_names.push(DESERIALIZE_PROTO)
                     ro body = if td.kind == TypeKind.TkRecord {
                         spell_deser_record(ctx, td, decls)
                     } else {
@@ -80,7 +83,7 @@ export fn derive_deserialize_decls(ctx Ctx, decls []Node) -> DerivedText {
             }
         }
     }
-    DerivedText { text: sb.into_str(), starts, owners, protos }
+    DerivedText { text: sb.into_str(), starts, owners, protos: proto_names }
 }
 
 /// Is `td` a record the synthesis writes `.deserialize` for? See
@@ -93,7 +96,7 @@ fn deser_derivable(ctx Ctx, index FnIndex, td TypeDef, decls []Node, decl Node) 
     if read.bad_msg != "" { return false }
     if serde_judge_of(ctx, td, decl, read.args, true).refusal != "" { return false }
     if serde_lacking_field(ctx, index, td) >= 0 { return false }
-    td.kind == TypeKind.TkSum || !has_tuple_field(ctx, td)
+    td.kind == TypeKind.TkSum || !has_positional_field(ctx, td)
 }
 
 /// D345/D382, a sum: the tag is read -- the whole value when externally
@@ -173,7 +176,7 @@ fn spell_arm(ctx Ctx, vd VariantDef, tag str, content str) -> str {
 }
 
 /// A positional payload from `__nv_sub`: its one element, or each of a
-/// tuple's by index, each read into `__nv_p<i>`.
+/// positional payload's by index, each read into `__nv_p<i>`.
 fn spell_payload_of(ctx Ctx, vd VariantDef, depth int) -> str {
     consume sb = StringBuilder.new()
     if ctx.payload_names[vd.payload_off] != "" {
@@ -245,13 +248,13 @@ fn author_wrote_deserialize(ctx Ctx, index FnIndex, td TypeDef) -> bool {
     false
 }
 
-/// Does any field of the record have a positional tuple type?
-fn has_tuple_field(ctx Ctx, td TypeDef) -> bool {
+/// Does any field of the record have a type of the unnamed positional shape?
+fn has_positional_field(ctx Ctx, td TypeDef) -> bool {
     match field_range_of(td) {
         None => {}
         Some((first, cnt)) => {
             for j in 0..cnt {
-                if ctx.tys.kind_of(ctx.fields.rows[raw_frow(first) + j].type_id) == TypeKind.TkTuple { return true }
+                if is_positional_term(ctx, ctx.fields.rows[raw_frow(first) + j].type_id) { return true }
             }
         }
     }
@@ -264,9 +267,9 @@ export fn append_derived(a DerivedText, b DerivedText) -> DerivedText {
     for s in b.starts { starts.push(a.text.byte_len() + s) }
     mut owners = a.owners
     owners.append(b.owners)
-    mut protos = a.protos
-    protos.append(b.protos)
-    DerivedText { text: "${a.text}${b.text}", starts, owners, protos }
+    mut proto_names = a.protos
+    proto_names.append(b.protos)
+    DerivedText { text: "${a.text}${b.text}", starts, owners, protos: proto_names }
 }
 
 /// D340, a record: the strict unknown-field scan (D436) unless the type opts
@@ -307,11 +310,12 @@ fn spell_deser_record(ctx Ctx, td TypeDef, decls []Node) -> str {
         }
     }
     // The record as the tail: each field bound by the local of its name.
+    mut first_name = true
     for n in names {
-        if lit.byte_len() > 0 {
-            lit.append(", ")
+        if first_name {
+            first_name = false
         } else {
-            // The first name needs no separator.
+            // Not the first name: a separator before it.
         }
         lit.append(n)
     }
@@ -335,7 +339,7 @@ fn spell_scan(wire SerdeRecord) -> str {
         for k in f.aliases { first = spell_known(sb, k, first) }
     }
     if first {
-        sb.append("true")
+        sb.append(bool_c_literal(true))
     } else {
         // At least one key is known: the conjunction says which.
     }
@@ -370,7 +374,7 @@ fn spell_chain(ctx Ctx, f SerdeField, t TyId, rename_all str) -> str {
 fn chain_keys(f SerdeField, rename_all str) -> []str {
     mut keys = []str.new()
     keys.push(serde_wire_name(f, rename_all))
-    for k in f.aliases { keys.push(k) }
+    keys.append(f.aliases)
     keys
 }
 
@@ -434,10 +438,10 @@ fn zero_text(ctx Ctx, t TyId) -> str {
     ro tn = ty_source_name(ctx, t)
     match prim_row_of(ctx.tys, t) {
         Some(b) => {
-            if b.name == "bool" { return "false" }
-            if b.name == "str" { return "\"\"" }
-            if b.name == "f64" { return "0.0" }
-            if b.name == "f32" { return "0.0 as f32" }
+            if b.name == BOOL_TYPE_NAME { return bool_c_literal(false) }
+            if b.name == STR_TYPE_NAME { return "\"\"" }
+            if b.name == F64_TYPE_NAME { return "0.0" }
+            if b.name == F32_TYPE_NAME { return "0.0 as ${F32_TYPE_NAME}" }
             if is_wide_int(b.name) { return "0" }
             return "0 as ${tn}"
         }
@@ -449,7 +453,7 @@ fn zero_text(ctx Ctx, t TyId) -> str {
 
 /// The integers read in one call: no cast needed of their zero.
 fn is_wide_int(name str) -> bool =>
-    name == "int" || name == "uint" || name == "u64" || name == "i64"
+    name == INT_TYPE_NAME || name == UINT_TYPE_NAME || name == U64_TYPE_NAME || name == I64_TYPE_NAME
 
 /// A plain field: the cursor is entered under its wire name -- the null
 /// cursor for an `Option`, whose absence is `None` (Q7) -- and the value is
@@ -527,11 +531,11 @@ fn value_expr(ctx Ctx, t TyId, c str) -> str {
     if is_byte_seq(ctx, t) { return "${c}.deser_bytes()?" }
     match prim_row_of(ctx.tys, t) {
         Some(b) => {
-            if b.name == "int" || b.name == "i64" { return "${c}.deser_int()?" }
-            if b.name == "u64" || b.name == "uint" { return "${c}.deser_uint()?" }
-            if b.name == "str" { return "${c}.deser_str()?" }
-            if b.name == "f64" { return "${c}.deser_float()?" }
-            if b.name == "bool" { return "${c}.deser_bool()?" }
+            if b.name == INT_TYPE_NAME || b.name == I64_TYPE_NAME { return "${c}.deser_int()?" }
+            if b.name == U64_TYPE_NAME || b.name == UINT_TYPE_NAME { return "${c}.deser_uint()?" }
+            if b.name == STR_TYPE_NAME { return "${c}.deser_str()?" }
+            if b.name == F64_TYPE_NAME { return "${c}.deser_float()?" }
+            if b.name == BOOL_TYPE_NAME { return "${c}.deser_bool()?" }
         }
         None => {}
     }
@@ -544,7 +548,7 @@ fn value_expr(ctx Ctx, t TyId, c str) -> str {
 /// The type application `Option[T]` over `t`, else `None`.
 fn option_inner(ctx Ctx, t TyId) -> Option[TyId] {
     if ctx.tys.kind_of(t) != TypeKind.TkApp { return None }
-    if decl_of_ty(ctx, t).name != "Option" || ctx.tys.arg_count(t) != 1 { return None }
+    if decl_of_ty(ctx, t).name != OPTION_SUM || ctx.tys.arg_count(t) != 1 { return None }
     Some(ctx.tys.arg(t, 0))
 }
 
@@ -571,22 +575,23 @@ const DS3 = "            "
 
 /// The plan of a narrow scalar, or `None` for a type read in one call.
 fn narrow_plan(name str) -> Option[NarrowPlan] {
-    if name == "i8" { return Some(plan_signed("i8", "-128", "127")) }
-    if name == "i16" { return Some(plan_signed("i16", "-32768", "32767")) }
-    if name == "i32" { return Some(plan_signed("i32", "-2147483648", "2147483647")) }
-    if name == "u8" { return Some(plan_unsigned("u8", "255")) }
-    if name == "u16" { return Some(plan_unsigned("u16", "65535")) }
-    if name == "u32" { return Some(plan_unsigned("u32", "4294967295")) }
-    if name == "f32" {
-        return Some(NarrowPlan { read: "deser_float", read_ty: "f64", cast: "f32", lo: "", hi: "" })
+    if name == I8_TYPE_NAME { return Some(plan_signed(I8_TYPE_NAME, "-128", "127")) }
+    if name == I16_TYPE_NAME { return Some(plan_signed(I16_TYPE_NAME, "-32768", "32767")) }
+    if name == I32_TYPE_NAME { return Some(plan_signed(I32_TYPE_NAME, "-2147483648", "2147483647")) }
+    if name == BYTE_TYPE { return Some(plan_unsigned(BYTE_TYPE, "255")) }
+    if name == U16_TYPE_NAME { return Some(plan_unsigned(U16_TYPE_NAME, "65535")) }
+    if name == U32_TYPE_NAME { return Some(plan_unsigned(U32_TYPE_NAME, "4294967295")) }
+    if name == F32_TYPE_NAME {
+        return Some(NarrowPlan { read: "deser_float", read_ty: F64_TYPE_NAME, cast: F32_TYPE_NAME,
+                                 lo: "", hi: "" })
     }
     None
 }
 
 /// A narrow signed integer: read as `i64`, both bounds checked.
 fn plan_signed(cast str, lo str, hi str) -> NarrowPlan =>
-    NarrowPlan { read: "deser_int", read_ty: "i64", cast, lo, hi }
+    NarrowPlan { read: "deser_int", read_ty: I64_TYPE_NAME, cast, lo, hi }
 
 /// A narrow unsigned integer: read as `u64`, the upper bound checked.
 fn plan_unsigned(cast str, hi str) -> NarrowPlan =>
-    NarrowPlan { read: "deser_uint", read_ty: "u64", cast, lo: "", hi }
+    NarrowPlan { read: "deser_uint", read_ty: U64_TYPE_NAME, cast, lo: "", hi }

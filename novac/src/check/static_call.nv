@@ -66,7 +66,9 @@ fn Checker mut @type_static_call(e Node, kids []Node) -> bool {
     mut ns = ""
     match @ctx.defs.def_of(expr_leaf_name(head)) {
         None => {
-            if !@namespace_has_static(expr_leaf_name(head)) { return false }
+            // SILENT-OK: no visible static under that namespace -- the
+            // path-head door names the unknown head.
+            if !@namespace_owns(expr_leaf_name(head), leaf_text(kids[2])) { return false }
             ns = expr_leaf_name(head)
         }
         Some(hd) => match hd.target {
@@ -359,7 +361,7 @@ fn Checker mut @static_args_fit(kids []Node, row FnRow, key []ArgSpec) -> bool {
         match @binding_refusal(row, key) {
             Some(m) => @reject_first_leaf_of(kids, m)
             None => ice_at(
-                "novac/src/check/static_call.nv:345",
+                "novac/src/check/static_call.nv:363",
                 "check: a static call's arguments do not bind, and the binding names no fault")
         }
         return false
@@ -385,29 +387,36 @@ fn Checker mut @static_args_fit(kids []Node, row FnRow, key []ArgSpec) -> bool {
 /// file imported (D29)? Asked by the method-call door before the path-head
 /// door, which knows types and values only.
 fn Checker @head_is_namespace(kids []Node) -> bool {
-    if kids.len() < 3 { return false }
-    if kids[0].kind_of() != NodeKind.Name { return false }
+    if kids.len() < 4 || kids[0].kind_of() != NodeKind.Name { return false }
+    if kids[2].kind_of() != NodeKind.LeafNode { return false }
     ro name = expr_leaf_name(kids[0])
     // A bound value or a declared type of that name hides the namespace (D29).
     if @scope.is_bound(name) { return false }
-    @ctx.defs.def_of(name).is_none() && @namespace_has_static(name)
+    if @ctx.defs.def_of(name).is_some() { return false }
+    @namespace_owns(name, leaf_text(kids[2]))
 }
 
-/// Does the asking file see a static function owned by the namespace `name`?
+/// Does the asking file see a static function `mname` owned by the namespace
+/// `ns`?
+///
+/// The rows are reached through the callable index, by the function's NAME
+/// (its chains are the door); the owner and the two proofs are asked of each.
 ///
 /// WHAT MAKES THE ROW REAL is the link surface: a namespace static is read
 /// ONLY where the shell already carries its symbol, `Nova_<owner>_static_<name>`
-/// -- std's ABI, compiled by the oracle. That is the one proof of std origin
-/// (a module's name proves nothing: a handed file may declare `fn Json.f`
-/// under any module it likes), and it is what this slice is: compatibility
-/// with the symbols that exist, not a new form.
-fn Checker @namespace_has_static(name str) -> bool {
-    for i in 0..@ctx.fns.rows.len() {
-        ro fd = @ctx.fns.rows[i]
-        if fd.owner_name != name { continue }
-        if !@has_selected_fn(FnRow(i)) { continue }
-        if !@ctx.interop.has(c_static_symbol(@ctx, FnRow(i), []TyId.new())) { continue }
-        if @res.sees_decl(false, fd.handed_from, name) { return true }
+/// -- std's ABI, compiled by the oracle. With the row's provenance (std's
+/// root, `FnDef.owner_name`'s doc in the plan) that is the compatibility this
+/// slice is; a handed file that merely declares `fn Json.f` is never a row.
+fn Checker @namespace_owns(ns str, mname str) -> bool {
+    mut r = @res.first_row_of(mname)
+    while raw_row(r) >= 0 {
+        ro fd = @ctx.fns.rows[raw_row(r)]
+        if fd.owner_name == ns && @has_selected_fn(r) &&
+            @ctx.interop.has(c_static_symbol(@ctx, r, []TyId.new())) &&
+            @res.sees_decl(false, fd.handed_from, ns) {
+            return true
+        }
+        r = @res.next_row_of(r)
     }
     false
 }

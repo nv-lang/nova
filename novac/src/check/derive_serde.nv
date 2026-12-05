@@ -62,13 +62,13 @@ export fn derive_serialize_decls(ctx Ctx, decls []Node) -> DerivedText {
     consume sb = StringBuilder.new()
     mut starts = []int.new()
     mut owners = []str.new()
-    mut protos = []str.new()
+    mut proto_names = []str.new()
     for i in ctx.foreign_types_cnt..ctx.types.len() {
         ro td = ctx.types[i]
         if !serde_derivable(ctx, index, td, decls) { continue }
         starts.push(sb.byte_len())
         owners.push(td.name)
-        protos.push(SERIALIZE_PROTO)
+        proto_names.push(SERIALIZE_PROTO)
         ro body = if td.kind == TypeKind.TkRecord {
             spell_record(ctx, td, serde_record_of(ctx, td, decls))
         } else {
@@ -77,7 +77,7 @@ export fn derive_serialize_decls(ctx Ctx, decls []Node) -> DerivedText {
         }
         sb.append(body)
     }
-    DerivedText { text: sb.into_str(), starts, owners, protos }
+    DerivedText { text: sb.into_str(), starts, owners, protos: proto_names }
 }
 
 /// The declaration of the type named `name` among `decls`: a `type` or a
@@ -87,6 +87,7 @@ fn decl_named(decls []Node, name str) -> Option[Node] {
     for d in decls {
         if d.kind_of() != NodeKind.TypeDecl && d.kind_of() != NodeKind.SumDecl { continue }
         ro dk = branch_children(d)
+        // BINDER-OK: one unit's own declaration nodes by their name leaf; no table maps a name to a node
         if dk.len() >= 2 && dk[1].kind_of() == NodeKind.LeafNode && leaf_text(dk[1]) == name { return Some(d) }
     }
     None
@@ -228,23 +229,24 @@ fn Checker mut @judge_deserialize_fields(kids []Node) -> () {
                 "type `${td.name}` claims `#impl(Deserialize)` but field `${fname}` (type `${ty_source_name(@ctx, fty)}`) does not implement `Deserialize` (E_AUTO_DERIVE_FIELD_LACKS_PROTOCOL, D340) -- add `#impl(Deserialize)` to `${ty_source_name(@ctx, fty)}`, or write `fn ${td.name}.deserialize[D Deserializer](mut d D) -> Result[${td.name}, DeError]` yourself")
             continue
         }
-        ro k = tuple_field_of(@ctx, td)
+        ro k = positional_field_of(@ctx, td)
         if k >= 0 {
             ro (fname, fty) = @lacking_named(td, k)
-            @report_first_leaf_of(@field_node_or(dk, k, true), deser_tuple_msg(fname, ty_source_name(@ctx, fty)))
+            @report_first_leaf_of(@field_node_or(dk, k, true), deser_positional_msg(fname, ty_source_name(@ctx, fty)))
         } else {
-            // No tuple field: the synthesis spells this record.
+            // No field of that shape: the synthesis spells this record.
         }
     }
 }
 
-/// The first field of the record whose type is a positional tuple, or -1.
-fn tuple_field_of(ctx Ctx, td TypeDef) -> int {
+/// The first field of the record whose type is of the unnamed positional
+/// shape, or -1.
+fn positional_field_of(ctx Ctx, td TypeDef) -> int {
     match field_range_of(td) {
         None => {}
         Some((first, cnt)) => {
             for j in 0..cnt {
-                if ctx.tys.kind_of(ctx.fields.rows[raw_frow(first) + j].type_id) == TypeKind.TkTuple { return j }
+                if is_positional_term(ctx, ctx.fields.rows[raw_frow(first) + j].type_id) { return j }
             }
         }
     }
@@ -330,7 +332,7 @@ fn Checker @lacking_named(td TypeDef, j int) -> (str, TyId) {
             }
         }
     }
-    ice_at("novac/src/check/derive_serde.nv:322", "check: the lacking field of a Serialize type names no row of it")
+    ice_at("novac/src/check/derive_serde.nv:335", "check: the lacking field of a Serialize type names no row of it")
 }
 
 /// Where the refusal of the `j`-th field stands: that field's node in a
@@ -348,6 +350,12 @@ fn Checker @field_node_or(dk []Node, j int, record bool) -> []Node {
     }
     []Node.of(dk[1])
 }
+
+/// Is `t` a structural term of the unnamed positional shape? Asked of a
+/// field by both syntheses (`serde_field_ok` here, `has_positional_field` in
+/// derive_deser.nv), by the one shape door.
+fn is_positional_term(ctx Ctx, t TyId) -> bool =>
+    ctx.tys.kind_of(t) != TypeKind.TkRecord && shape_of(ctx, t) == RecordShape.AnonPositionalTuple
 
 /// Is `td` a type the synthesis writes `@serialize` for? See
 /// `derive_serialize_text` for the conditions.
@@ -663,6 +671,7 @@ fn skipped_of(wire SerdeRecord) -> int {
 /// collector read and the declaration's own nodes did not show.
 fn field_named(wire SerdeRecord, name str) -> Option[SerdeField] {
     for f in wire.fields {
+        // BINDER-OK: the row's own entry in one record's resolved contract, bounded by its fields
         if f.name == name { return Some(f) }
     }
     None
