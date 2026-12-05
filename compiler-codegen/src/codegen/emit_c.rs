@@ -2446,6 +2446,12 @@ pub struct CEmitter {
     /// (armed call-site / tail-проброс цепочки) переписывает `f(args)` →
     /// `f__sret(args, dest)`.
     sret_fns: HashMap<String, String>,
+    /// Registry 221.1 TBD: while a monomorphized body is emitted, the escape
+    /// analysis's id of the DECLARATION it instantiates. The monomorphized
+    /// emitters leave `current_fn_id` unset; the guard's stack slot asks the
+    /// retention summary about its binding, and the summary is keyed by that
+    /// id. Read by the guard slot only.
+    guard_decl_fn_id: Option<String>,
     /// Plan 172.14 (sret/_out §2): активен ТОЛЬКО при эмиссии тела
     /// `__sret`-варианта — имя C-параметра назначения (`_out`). Потребители:
     /// (a) emit_record_lit — Self-литерал типа возврата конструируется в _out
@@ -3128,7 +3134,15 @@ impl CEmitter {
             call_args_ctx: Vec::new(),
             direct_args_pending: Vec::new(),
             callee_span_by_c_name: None,
-            sret_fns: HashMap::new(),
+            // Registry 221.1 TBD (the sync guard's stack slot, D488 rule 1): the
+            // lock intrinsic has a variant that writes the guard into a buffer
+            // the caller lends (sync_primitives.h). Other entries are the
+            // `__sret` variants of Nova declarations, registered at emission.
+            sret_fns: HashMap::from([(
+                "Nova_Mutex_method_lock".to_string(),
+                "Nova_MutexGuard".to_string(),
+            )]),
+            guard_decl_fn_id: None,
             sret_fn_out: None,
             sret_variant_emit: false,
             // Plan 143.2: default empty/unpopulated → KEEP everything until
@@ -27500,6 +27514,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             self.current_emit_file_id = Some(fn_decl.span.file_id);
         }
         // Set type substitution (A1‴: worklist carries RT — seed current_type_subst directly)
+        // Registry 221.1 TBD: the declaration's id for the guard's stack slot.
+        let saved_guard_fn_id =
+            self.guard_decl_fn_id.replace(format!("{}::{}", fn_decl.receiver.as_ref().map_or("", |r| r.type_name.as_str()), fn_decl.name));
         let saved_subst = std::mem::replace(
             &mut self.current_type_subst,
             type_subst.iter().cloned().collect(),
@@ -28150,6 +28167,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         let fn_body = std::mem::replace(&mut self.out, saved_out);
         self.indent = saved_indent;
         if !self.lambda_forward_decls.is_empty() {
+        self.guard_decl_fn_id = saved_guard_fn_id;
             self.out.push_str(&std::mem::take(&mut self.lambda_forward_decls));
         }
         if !self.lambda_impls.is_empty() {
@@ -28284,8 +28302,6 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         if nodes.is_empty() {
             return String::new();
         }
-        let known_names: std::collections::HashSet<String> =
-            nodes.iter().map(|(name, _, _)| name.clone()).collect();
         // Registry 221.1 TBD (the nvchan select waiters). Pass 1 is the sort as
         // it always was; a file where every node that holds an `Option` BY
         // VALUE (`SelectRecv[Req] { Option[Req] slot; }`) stands after the
@@ -29324,6 +29340,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             self.current_emit_file_id = Some(fn_decl.span.file_id);
         }
         // Set type substitution (A1‴: worklist carries RT — seed current_type_subst directly)
+        // Registry 221.1 TBD: the declaration's id for the guard's stack slot.
+        let saved_guard_fn_id = self.guard_decl_fn_id.replace(fn_decl.name.clone());
         let saved_subst = std::mem::replace(
             &mut self.current_type_subst,
             type_subst.iter().cloned().collect(),
@@ -29589,6 +29607,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         }
         self.out.push_str(&fn_body);
         // Restore type substitution
+        self.guard_decl_fn_id = saved_guard_fn_id;
         self.current_type_subst = saved_subst;
         self.current_fn_param_typerefs = saved_param_typerefs;
         self.current_caller_loc_param = saved_caller_loc_param; // [M-property-testing-rot]
@@ -34444,6 +34463,39 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     let s_ty = ty_c.trim_end_matches('*').trim();
                     self.line(&format!("{} {} = {{0}};", s_ty, slot));
                     self.sret_out_dest_struct = Some(s_ty.to_string());
+                    self.sret_out_dest = Some((format!("(&{})", slot), decl.value.id));
+                }
+                // Registry 221.1 TBD: the sync guard's stack slot (D488 rule 1). A
+                // `consume g = m.lock()` whose guard does not outlive its frame
+                // (`value_retained`, the same retention summary as the `ro`
+                // path) lends the guard a slot of its own frame; the call is
+                // rewritten to the intrinsic's `__sret` variant, and every
+                // later use of `g` -- unlock, auto-cleanup, the early exits --
+                // reads the same record where it now lives. The lock guard
+                // is the only consume record treated here: its type is one
+                // word and its unlock frees nothing, so nothing but the
+                // placement changes.
+                let guard_slot_armed = decl.consume
+                    && !decl.mutable
+                    && matches!(&decl.pattern, Pattern::Ident { .. })
+                    // The binding's own C type, as the auto-cleanup declares it
+                    // (a receiver reached through a field does not infer the
+                    // same spelling through `ty_c`).
+                    && self.auto_cleanup_qualifies(decl).as_deref() == Some("Nova_MutexGuard*")
+                    && decl.value.id.is_set()
+                    && matches!(&decl.value.kind,
+                        ExprKind::Call { func, .. }
+                            if matches!(&func.kind, ExprKind::Member { name, .. } if name == "lock"))
+                    && self
+                        .current_fn_id
+                        .as_ref()
+                        .or(self.guard_decl_fn_id.as_ref())
+                        .zip(self.escape_result.as_ref())
+                        .map_or(false, |(fid, esc)| !esc.value_retained(fid, &binding));
+                if guard_slot_armed {
+                    let slot = self.fresh_tmp();
+                    self.line(&format!("Nova_MutexGuard {} = {{0}};", slot));
+                    self.sret_out_dest_struct = Some("Nova_MutexGuard".to_string());
                     self.sret_out_dest = Some((format!("(&{})", slot), decl.value.id));
                 }
                 let val = self.emit_expr_with_target_type(&decl.value, &ty_c)?;
