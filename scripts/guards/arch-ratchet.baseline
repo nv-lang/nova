@@ -1378,8 +1378,15 @@
 #   panic payload relay +7, nova_scope_drain_driver_jobs at the early exit +3, RawMem commits
 #   5-7 +9). The binding-type fix of the same acceptance is in the checker, not here.
 #   `infer` 240 actual.
-lines=69453
-nfer=247
+# Select for Oracle 0.1.12 on the acceptance line (plan 244 F.2), 2026-12-05: emit_c 69453 -> 70099
+#   (+646), measured on the select branch. +487: the nine commits of the nvchan-select
+#   window (emit_select_nvchan -- the form is unfolded into calls of the .nv layer:
+#   waiters taken from and given back to the fiber's pool, probes, the arbiter, the
+#   cleanup defers; plus the spawn-context layouts' _nova_select_pool field); +9 the
+#   emission order of an Option held by value (registry 221.1 TBD: the typedef becomes
+#   a node of the unified type section, +159). `infer` 240 actual.
+lines=70099
+fer=247
 infer=247
 # 2026-08-06 (окно p172-lit-ctor-eq, репро-регресс `neg_str_from_retracted`):
 # 64416 -> 64444 (+28, ВСЕ строки — doc-comment объясняющий диагноз, код

@@ -9045,6 +9045,7 @@ typedef struct {
     nova_atomic_int _nova_park_state;
     mco_coro* schedlink;
     NovaFiberAnchor* _nova_fiber_anchor;
+    void* _nova_select_pool;
     Nova_ChanWriter* bytes_tx;
     Nova_ChanWriter* code_tx;
     NovaValue_ChildStderr se;
@@ -21792,6 +21793,7 @@ typedef struct {
     nova_atomic_int _nova_park_state;
     mco_coro* schedlink;
     NovaFiberAnchor* _nova_fiber_anchor;
+    void* _nova_select_pool;
     NovaValue_AtomicInt* code;
     NovaFiberQueue* _nova_captured_scope_q;
 } NovaSpawnCtx_nova_spawn_1;
