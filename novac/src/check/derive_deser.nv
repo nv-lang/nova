@@ -401,19 +401,19 @@ fn chain_fallback(ctx Ctx, f SerdeField, t TyId, key str, depth int) -> str {
         }
         None => {}
     }
-    match option_inner(ctx, t) {
-        Some(_) => { return "${pad(depth)}None as ${ty_source_name(ctx, t)}" }
-        None => {
-            consume sb = StringBuilder.new()
-            ro c = "__nv_hf_${f.name}_final"
-            sb.append("${pad(depth)}ro ${c} = d.enter_field(\"${key}\")?\n")
-            sb.append(read_lines(ctx, f.name, t, c, depth))
-            sb.append("${pad(depth)}${f.name}")
-            // Returned, not left as the arm's value: a match arm is no return
-            // position, so the builder's `into_str` is asked for by name.
-            return sb
-        }
+    if option_inner(ctx, t).is_some() {
+        return "${pad(depth)}None as ${ty_source_name(ctx, t)}"
+    } else {
+        // Required: read below.
     }
+    consume sb = StringBuilder.new()
+    ro c = "__nv_hf_${f.name}_final"
+    sb.append("${pad(depth)}ro ${c} = d.enter_field(\"${key}\")?\n")
+    sb.append(read_lines(ctx, f.name, t, c, depth))
+    sb.append("${pad(depth)}${f.name}")
+    // The TAIL of the body: the one position a builder's `into_str` is
+    // applied for it -- a match arm is not (E2-b3).
+    sb
 }
 
 /// What a `skip` field takes: the `default`'s function, else the zero value.
