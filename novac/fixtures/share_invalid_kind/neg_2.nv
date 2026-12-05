@@ -1,0 +1,17 @@
+module share_invalid_kind.neg_2
+
+// `#share` above an EFFECT DECLARATION (D415 §0): an effect is an operation
+// schema, not a value, and has no instance storage to vouch for. Same code
+// as neg_1, other kind: the effect is told by its MARKER leaf, not by the
+// shape reader (which calls this declaration a newtype).
+
+// NOVAC_EXPECT E_SHARE_INVALID_KIND
+
+#share
+type Counter effect {
+    fn log(msg str) -> ()
+}
+
+fn main() {
+    println(1)
+}

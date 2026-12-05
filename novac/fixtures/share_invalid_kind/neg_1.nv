@@ -1,0 +1,21 @@
+module share_invalid_kind.neg_1
+
+// `#share` above a PROTOCOL (D415 §0): a protocol has no instance storage,
+// so there is nothing to vouch for -- a permanent language error, not a
+// subset refusal. The twin of spec_tests/conformance/neg/share_invalid_kind.nv.
+//
+// UNTIL THE FIX the attribute met the generic door (`ATTR_MSG`, "an effect
+// attribute is read but not compiled yet"): a refusal about a stage, for a
+// form the language forbids outright. THE PINNED PART IS THE CODE: it is what
+// separates the language error from every subset text.
+
+// NOVAC_EXPECT E_SHARE_INVALID_KIND
+
+#share
+type NotShareable protocol {
+    @poke() -> int
+}
+
+fn main() {
+    println(1)
+}

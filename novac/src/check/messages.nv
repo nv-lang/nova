@@ -629,6 +629,11 @@ const SPAWN_OUTSIDE_SUPERVISED_MSG = "`spawn` is only allowed inside `supervised
 fn concurrent_mut_capture_msg(name str) -> str =>
     "a `spawn` body captures the `mut` binding `${name}`, whose type is not safe to mutate from two fibers -- a race; share it through a `#share` type (`AtomicInt`, `Mutex`, ...) or a channel (06-concurrency.md section 2, E_CONCURRENT_MUT_CAPTURE)"
 
+/// `#share` above an effect, a protocol or an alias (D415 §0): a kind with no
+/// own instance storage, so there is nothing to vouch for.
+fn share_invalid_kind_msg(name str, kind str) -> str =>
+    "`#share` cannot be applied to `${name}` (${kind}) -- no own instance storage to vouch for. Allowed kinds: record, named tuple, newtype, opaque, sum (E_SHARE_INVALID_KIND, D415)"
+
 /// A literal outside a supported value position. Held and returned
 /// literals that capture a mutable binding require a shared heap cell.
 const HANDLER_LIT_POSITION_MSG = "outside the subset: a handler literal is compiled only as a `with` handler, a local initializer or a direct function result (D474)"
