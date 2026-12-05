@@ -863,6 +863,10 @@ static inline nova_bool nova_sched_wait_interrupted(NovaFiberQueue* scope, int s
 static inline void nova_sched_note_set(void);
 static inline void nova_sched_wait_interrupt_note(NovaFiberQueue* scope, int slot, int mark);
 static inline void nova_sched_direct_after(void);
+/* [221.1 №2184] publish / retract the timed block armed on the owner's slot. */
+static inline void nova_sched_dl_block_push(NovaFiberQueue* owner, int slot,
+                                            void* block, void** saved);
+static inline void nova_sched_dl_block_pop(NovaFiberQueue* owner, int slot, void* saved);
 /* Registry 221.1 No.2155: runtime.c; the debug dump of the running fiber. */
 void nova_dbg_dump_current_fiber(const char* why);
 /* Plan 83.4.5.1 (2026-05-23): forward decl, definition in nova_sched.h. */
@@ -1574,6 +1578,14 @@ typedef struct NovaPreCancel {
      * block delivered to this slot (nova_sched.h,
      * `nova_sched_arm_deadline_interrupt`). A running count, not a latch. */
     int dl;
+    /* [221.1 №2184] the `supervised(deadline:/timeout:)` block whose early
+     * timer is armed on this slot right now (a NovaEarlyDl*; NULL when the
+     * owner runs no timed block). Pushed at arm, popped at disarm -- nested
+     * timed blocks of one owner keep a stack through NovaEarlyDl.saved_block.
+     * Unlike `dl`, it IS a latch: `fired` stays set until the block exits,
+     * so a deadline that found the owner BETWEEN two waits of the block is
+     * still honoured by the block's next wait. */
+    void* dl_block;
 } NovaPreCancel;
 
 /* Plan 65 Ф.10: resource cleanup callback registered against a CancelToken.
@@ -3649,6 +3661,9 @@ typedef struct {
     int64_t          deadline_ns;
     nova_atomic_int  fired;        /* 0=armed; CAS 0->1 claims the single
                                      * fire-or-disarm action. */
+    void*            saved_block;  /* [221.1 №2184] the owner slot's previous
+                                     * armed block (nesting); restored by
+                                     * nova_scope_disarm_early_deadline. */
 } NovaEarlyDl;
 
 /* Plan 221.1 №165 [fix, found via the "fiber stack overflow" crash this
@@ -3733,6 +3748,10 @@ static inline void* nova_scope_arm_early_deadline(NovaFiberQueue* q) {
     uint64_t remaining_ms = _nova_early_dl_delay_ms(remaining_ns);
     nova_timer_start_rel(&dl->timer, _nova_early_dl_timer_cb, remaining_ms);
     q->early_deadline_timer = dl;
+    /* [221.1 №2184] publish BEFORE any wait of the body can run: from here
+     * the block's direct waits see `fired` whether or not the timer found
+     * them parked at the deadline. */
+    nova_sched_dl_block_push(dl->owner_scope, dl->owner_slot, dl, &dl->saved_block);
     return dl;
 }
 
@@ -3758,6 +3777,10 @@ static inline void nova_scope_disarm_early_deadline(void* handle) {
         uv_timer_stop(&dl->timer);
         uv_close((uv_handle_t*)&dl->timer, _nova_early_dl_close_cb);
     }
+    /* [221.1 №2184] retract on EVERY exit of the body (normal, early return,
+     * thrown) -- a `fired` block left published would interrupt the owner's
+     * later waits that belong to no timed block. */
+    nova_sched_dl_block_pop(dl->owner_scope, dl->owner_slot, dl->saved_block);
 }
 
 /* Plan 173.0 Ф.3 (A3.5): internal decision hook — called once per retained

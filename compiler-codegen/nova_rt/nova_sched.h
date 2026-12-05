@@ -777,13 +777,43 @@ static inline int nova_sched_wait_mark(NovaFiberQueue* scope, int slot) {
     return mark;
 }
 
+/* [221.1 №2184] A timed block's deadline reaches its owner as a COUNT
+ * (`dl`) plus one bare wake, and a wait absorbs the count by the mark it
+ * takes at entry. That loses the interrupt whenever the deadline found the
+ * owner between two waits of the same block -- woken by a notify or a
+ * mutex handoff, not yet parked again: no wake to deliver, and the next
+ * wait's fresh mark swallows the count. Measured on the Canopus 375 stall
+ * carrier (spec_tests/conformance/standalone/p2184_chan_timeout_stall.nv):
+ * 7606 of 7610 deliveries found the owner parked, the other 4 found it
+ * running, and the two askers whose last delivery was of that kind never
+ * returned from `recv()`. The block itself is the latch: while it is
+ * published on the slot, its `fired` is read by every wait of the owner. */
+static inline void nova_sched_dl_block_push(NovaFiberQueue* owner, int slot,
+                                            void* block, void** saved) {
+    if (!owner || slot < 0 || !block) { if (saved) *saved = NULL; return; }
+    nova_sched_pre_cancel_lock(owner);
+    NovaPreCancel* rec = nova_sched_pre_cancel_ensure(owner, slot);
+    if (saved) *saved = rec->dl_block;
+    rec->dl_block = block;
+    nova_sched_pre_cancel_unlock(owner);
+}
+static inline void nova_sched_dl_block_pop(NovaFiberQueue* owner, int slot, void* saved) {
+    if (!owner || slot < 0) return;
+    nova_sched_pre_cancel_lock(owner);
+    NovaPreCancel* rec = nova_sched_pre_cancel_record(owner, slot);
+    if (rec) rec->dl_block = saved;
+    nova_sched_pre_cancel_unlock(owner);
+}
+
 static inline nova_bool nova_sched_wait_interrupted(NovaFiberQueue* scope, int slot,
                                                     int mark) {
     if (!scope || slot < 0) return false;
     nova_bool hit = false;
     nova_sched_pre_cancel_lock(scope);
     NovaPreCancel* rec = nova_sched_pre_cancel_record(scope, slot);
-    hit = rec && (rec->count > 0 || rec->dl != mark);
+    hit = rec && (rec->count > 0 || rec->dl != mark ||
+                  (rec->dl_block != NULL &&
+                   nova_aint_load(&((NovaEarlyDl*)rec->dl_block)->fired) != 0));
     nova_sched_pre_cancel_unlock(scope);
     return hit;
 }
