@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT nvchan select closed ok
+//
+// Plan 244 Ф.2, D414 §3: the `None = rx` arm against a closed channel.
+//
+//   a closed channel with buffered values: `Some` arms drain every value
+//   first, the `None` arm does not fire early
+//   closed AND empty: `None` fires; a lone `Some` arm on it never does
+//   a lone `Some` arm on a closed empty channel next to `_`: the `_` fires
+//   close() wakes a PARKED `None` arm
+
+module standalone.nvchan_select_closed
+
+import std.concurrency.nvchan.{Chan}
+import std.runtime.sync.{AtomicInt}
+import std.time.duration
+
+fn main() Io -> () {
+    ro a = Chan[int].new(2)
+    a.tx.send(1)
+    a.tx.send(2)
+    a.tx.close()
+    mut seen = ""
+    mut closed_early = false
+    mut i = 0
+    while i < 2 {
+        select {
+            Some(v) = a.rx => { seen = "${seen}${v.to_str()}" }
+            None = a.rx => { closed_early = true }
+        }
+        i = i + 1
+    }
+    assert(!closed_early)
+    assert(seen == "12")
+    mut none_fired = false
+    select {
+        Some(v) = a.rx => { seen = "${seen}${v.to_str()}" }
+        None = a.rx => { none_fired = true }
+    }
+    assert(none_fired)
+
+    ro b = Chan[int].new(1)
+    b.tx.close()
+    mut branch = 0
+    select {
+        Some(v) = b.rx => { branch = 1 }
+        _ => { branch = 2 }
+    }
+    assert(branch == 2)
+
+    ro c = Chan[int].new(1)
+    mut woke = AtomicInt.new(0)
+    supervised {
+        spawn {
+            select {
+                None = c.rx => { woke.store(1) }
+            }
+        }
+        spawn {
+            20.to_millis().sleep()
+            c.tx.close()
+        }
+    }
+    assert(woke.load() == 1)
+
+    println("nvchan select closed ok")
+}

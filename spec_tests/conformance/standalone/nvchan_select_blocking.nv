@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT nvchan select blocking ok
+//
+// Plan 244 Ф.2: the arms that PARK. One winner before any data changes,
+// the losers take nothing.
+//
+//   receive parked on two empty channels: one gets a value, the other
+//   channel keeps its later value for a plain `recv()`
+//   send parked on a full channel: a plain `recv()` wakes it (the value
+//   goes in, the receiver gets the OLDER buffered value first — FIFO)
+//   a send arm parked next to a receive arm: the receive arm wins and
+//   the send arm's value stays unsent
+
+module standalone.nvchan_select_blocking
+
+import std.concurrency.nvchan.{Chan}
+import std.runtime.sync.{AtomicInt}
+import std.time.duration
+
+fn main() Io -> () {
+    mut got = AtomicInt.new(0)
+    mut order = AtomicInt.new(0)
+    mut pick = AtomicInt.new(0)
+    mut third = AtomicInt.new(0)
+    ro a = Chan[int].new(1)
+    ro b = Chan[int].new(1)
+    supervised {
+        spawn {
+            select {
+                Some(v) = a.rx => { got.store(v) }
+                Some(v) = b.rx => { got.store(1000 + v) }
+            }
+        }
+        spawn {
+            20.to_millis().sleep()
+            b.tx.send(3)
+        }
+    }
+    assert(got.load() == 1003)
+    a.tx.send(8)
+    assert(a.rx.recv() == Some(8))
+
+    ro c = Chan[int].new(1)
+    c.tx.send(1)
+    supervised {
+        spawn {
+            select {
+                c.tx.send(2) => { order.store(1) }
+                Some(_) = a.rx => { order.store(-1) }
+            }
+        }
+        spawn {
+            20.to_millis().sleep()
+            // the older buffered value first, the arm's value after it
+            match c.rx.recv() {
+                Some(v) => { pick.store(v) }
+                None => { order.store(-2) }
+            }
+        }
+    }
+    assert(order.load() == 1)
+    assert(pick.load() == 1)
+    assert(c.rx.recv() == Some(2))
+
+    // d is full, so its send arm has to park
+    ro d = Chan[int].new(1)
+    ro e = Chan[int].new(1)
+    d.tx.send(4)
+    supervised {
+        spawn {
+            select {
+                d.tx.send(5) => { third.store(1) }
+                Some(_) = e.rx => { third.store(2) }
+            }
+        }
+        spawn {
+            20.to_millis().sleep()
+            e.tx.send(6)
+        }
+    }
+    assert(third.load() == 2)
+    assert(d.rx.recv() == Some(4))
+    assert(d.rx.try_recv() == None)
+
+    println("nvchan select blocking ok")
+}

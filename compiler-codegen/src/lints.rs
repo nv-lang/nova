@@ -1522,6 +1522,21 @@ fn collect_expr(e: &Expr, out: &mut HashSet<String>) {
         }
         ExprKind::Loop { body, .. } => collect_block(body, out),
         ExprKind::Select { arms } => {
+            // Plan 244 Ф.2 (reachability-DCE soundness): a `select` whose arms
+            // are `std.concurrency.nvchan` channels is unfolded by the emitter
+            // (`emit_c.rs` `emit_select_nvchan`) into calls the author never
+            // wrote. Which `select` that is is decided by types, not syntax, so
+            // seed every synthesized selector and its receiver type for ANY
+            // `select` — over-keep, never over-prune (G0), a handful of std
+            // methods. Without the seed `SelectArms.decide` was pruned and left
+            // `undefined reference to 'Nova_SelectArms_method_decide'`.
+            for seeded in [
+                "SelectArms", "SelectRecv", "SelectSend",
+                "new", "select_value", "select_closed", "select_any", "select_send",
+                "decide", "unwrap",
+            ] {
+                out.insert(seeded.to_string());
+            }
             for arm in arms {
                 match &arm.op {
                     crate::ast::SelectOp::Recv { chan, .. } => {

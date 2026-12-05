@@ -1519,6 +1519,88 @@ static inline Nova_ChanReader* nova_chan_reader_close_after_ns(int64_t nanos) {
     return Nova_Time_after((nova_int)ms);
 }
 
+/* ── Plan 244 Ф.2: callback timer for `ChanRx.close_after` of
+ * std.concurrency.nvchan ───────────────────────────────────────────────
+ *
+ * The Nova-level channel needs what Nova_Time_after gives the intrinsic
+ * one: a libuv timer that runs with NO fiber. This primitive knows nothing
+ * about channels — it calls a `fn() -> ()` closure once, on the loop
+ * thread, and frees itself. Everything else (the channel, the closed
+ * state, the select-arm cleanup) lives in nvchan.nv.
+ *
+ * Lifecycle, the same contract as Nova_Time_after's `cancelled` flag:
+ *   nova_fn_nvchan_after(nanos, cb)  arm; nanos < 0 aborts; rounds UP to ms
+ *   fire                              runs cb once, then closes the handle
+ *   nova_fn_nvchan_after_cancel(h)   stop a timer that has not fired
+ * The `stopped` flag is check-and-set on both paths, so fire-after-cancel
+ * is a no-op and the handle is closed exactly once. Like the intrinsic
+ * timer it is NOT atomic: the race contract is the one documented at
+ * _nova_after_cancel_resource_cb (callbacks run on the loop; M:N must
+ * make it atomic — tracked there, not re-decided here). */
+typedef struct NovaAfterCb {
+    uv_timer_t   timer;
+    NovaClosBase cb;
+    bool         stopped;
+} NovaAfterCb;
+
+static void nova_after_cb_close(uv_handle_t* h) {
+    /* libuv guarantees no more callbacks: the closure is unreachable
+     * from here on, so the root can go (221.1 #1487 pattern). */
+    nova_free_uncollectable(h->data);
+}
+
+static void nova_after_cb_fire(uv_timer_t* h) {
+    NovaAfterCb* st = (NovaAfterCb*)h->data;
+    if (st->stopped) return;
+    st->stopped = true;
+    ((void (*)(void*))st->cb.fn)(st->cb.env);
+    uv_close((uv_handle_t*)h, nova_after_cb_close);
+}
+
+/* `extern "nova" fn nvchan_after(nanos i64, cb fn() -> ()) -> int`:
+ * returns the handle (0 on a failed arm — nothing to cancel later). */
+static inline nova_int nova_fn_nvchan_after(nova_int nanos, NovaClosBase* cb) {
+    if (nanos < 0) {
+        fprintf(stderr, "nova: ChanRx.close_after: negative duration %lld ns\n",
+                (long long)nanos);
+        abort();
+    }
+    NovaAfterCb* st = (NovaAfterCb*)nova_alloc_uncollectable(sizeof(NovaAfterCb));
+    st->cb = *cb;
+    st->stopped = false;
+    int rc = uv_timer_init(nova_current_loop(), &st->timer);
+    if (rc != 0) {
+        fprintf(stderr, "nova: nvchan_after: uv_timer_init failed: %s\n",
+                uv_strerror(rc));
+        nova_free_uncollectable(st);
+        return 0;
+    }
+    st->timer.data = st;
+    int64_t ms = (nanos + 999999) / 1000000;
+    if (ms < 1) ms = 1;
+    rc = nova_timer_start_rel(&st->timer, nova_after_cb_fire, (uint64_t)ms);
+    if (rc != 0) {
+        fprintf(stderr, "nova: nvchan_after: uv_timer_start failed: %s\n",
+                uv_strerror(rc));
+        uv_close((uv_handle_t*)&st->timer, nova_after_cb_close);
+        return 0;
+    }
+    return (nova_int)(intptr_t)st;
+}
+
+/* `extern "nova" fn nvchan_after_cancel(h int)`. Idempotent. A timer that
+ * already fired has nothing left to stop. The handle may live on another
+ * worker's loop: route the close there (Plan 83.10.2, as Nova_Time_after). */
+static inline nova_unit nova_fn_nvchan_after_cancel(nova_int h) {
+    if (h == 0) return NOVA_UNIT;
+    NovaAfterCb* st = (NovaAfterCb*)(intptr_t)h;
+    if (st->stopped) return NOVA_UNIT;
+    st->stopped = true;
+    nova_loop_defer_close(st->timer.loop, (uv_handle_t*)&st->timer,
+                          nova_after_cb_close);
+    return NOVA_UNIT;
+}
+
 /* Plan 65 Ф.12.1 / D124: Monotonic.now() — runtime entry. Allocates a
  * Nova_Monotonic record on the GC heap with current uv_hrtime() nanos.
  *
