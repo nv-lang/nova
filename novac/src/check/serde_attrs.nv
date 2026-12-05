@@ -669,8 +669,14 @@ fn serde_no_record() -> SerdeRecord =>
 /// left is its own wire name.
 export fn apply_convention(conv str, name str) -> str {
     if conv == "snake_case" { return name }
-    consume sb = StringBuilder.new()
+    // A name with no word left is its own wire name -- asked before a builder is made.
     mut words = 0
+    for w in name.split("_") {
+        if w != "" { words += 1 }
+    }
+    if words == 0 { return name }
+    consume sb = StringBuilder.new()
+    words = 0
     for w in name.split("_") {
         if w == "" { continue }
         if conv == "kebab-case" {
@@ -687,7 +693,6 @@ export fn apply_convention(conv str, name str) -> str {
         }
         words += 1
     }
-    if words == 0 { return name }
     sb
 }
 

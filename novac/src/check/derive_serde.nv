@@ -538,13 +538,13 @@ fn spell_sum(ctx Ctx, td TypeDef, tag str, content str) -> str {
 
 /// One arm of a sum's `match @`: the pattern, then the body the tagging asks.
 fn spell_variant(ctx Ctx, sum str, vd VariantDef, tag str, content str) -> str {
+    // External: `{ "Variant": payload }`, a unit variant its bare name.
+    if tag == "" && vd.payload_cnt == 0 {
+        return "${IND2}${vd.name} => s.serialize_str(\"${vd.name}\")\n"
+    }
     consume sb = StringBuilder.new()
     sb.append(spell_pattern(ctx, vd))
     if tag == "" {
-        // External: `{ "Variant": payload }`, a unit variant its bare name.
-        if vd.payload_cnt == 0 {
-            return "${IND2}${vd.name} => s.serialize_str(\"${vd.name}\")\n"
-        }
         sb.append("${IND3}s.begin_struct(\"${sum}\", 1)?\n${IND3}s.struct_field(\"${vd.name}\")?\n")
         sb.append(spell_payload(ctx, vd, IND3))
         sb.append("${IND3}s.end_struct()\n${IND2}}\n")
