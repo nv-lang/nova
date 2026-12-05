@@ -409,7 +409,9 @@ fn chain_fallback(ctx Ctx, f SerdeField, t TyId, key str, depth int) -> str {
             sb.append("${pad(depth)}ro ${c} = d.enter_field(\"${key}\")?\n")
             sb.append(read_lines(ctx, f.name, t, c, depth))
             sb.append("${pad(depth)}${f.name}")
-            sb
+            // Returned, not left as the arm's value: a match arm is no return
+            // position, so the builder's `into_str` is asked for by name.
+            return sb
         }
     }
 }
