@@ -66,9 +66,17 @@ fn Checker mut @type_static_call(e Node, kids []Node) -> bool {
     mut ns = ""
     match @ctx.defs.def_of(expr_leaf_name(head)) {
         None => {
-            // SILENT-OK: no visible static under that namespace -- the
-            // path-head door names the unknown head.
-            if !@namespace_owns(expr_leaf_name(head), leaf_text(kids[2])) { return false }
+            // A BOUND VALUE of that name hides the namespace (D29), as it hides
+            // a type: the call is a method call on that value, the later doors'.
+            if @scope.is_bound(expr_leaf_name(head)) { return false }
+            if !@namespace_owns(expr_leaf_name(head), leaf_text(kids[2])) {
+                // SILENT-OK: no visible static under that namespace -- the
+                // path-head door names the unknown head.
+                if !@namespace_visible(expr_leaf_name(head)) { return false }
+                @reject_first_leaf_of(kids,
+                    "namespace `${expr_leaf_name(head)}` declares no static function of this name -- it is no type: the functions under it are those its module exports")
+                return true
+            }
             ns = expr_leaf_name(head)
         }
         Some(hd) => match hd.target {
@@ -141,14 +149,8 @@ fn Checker mut @type_static_call(e Node, kids []Node) -> bool {
         cnt += 1
     }
     // SILENT-OK: no static method of this name -- the variant and method doors judge it.
-    if named == 0 {
-        if ns != "" {
-            @reject_first_leaf_of(kids,
-                "namespace `${ns}` declares no static function of this name -- it is no type: the functions under it are those its module exports")
-            return true
-        }
-        return false
-    }
+    // SILENT-OK: no static method of this name -- the variant and method doors judge it.
+    if named == 0 { return false }
     if cnt == 0 {
         @reject_first_leaf_of(kids, "this type declares a static method of this name, but none takes these arguments")
         return true
@@ -397,7 +399,21 @@ fn Checker @head_is_namespace(kids []Node) -> bool {
     // A bound value or a declared type of that name hides the namespace (D29).
     if @scope.is_bound(name) { return false }
     if @ctx.defs.def_of(name).is_some() { return false }
-    @namespace_owns(name, leaf_text(kids[2]))
+    @namespace_visible(name)
+}
+
+/// Does the asking file see ANY static function owned by the namespace `ns`?
+/// Asked of a head whose function name the namespace does not declare, so
+/// the refusal can name the namespace instead of calling the name unknown.
+fn Checker @namespace_visible(ns str) -> bool {
+    for i in 0..@ctx.fns.rows.len() {
+        ro fd = @ctx.fns.rows[i]
+        if fd.owner_name != ns { continue }
+        if !@has_selected_fn(FnRow(i)) { continue }
+        if !@ctx.interop.has(c_static_symbol(@ctx, FnRow(i), []TyId.new())) { continue }
+        if @res.sees_decl(false, fd.handed_from, ns) { return true }
+    }
+    false
 }
 
 /// Does the asking file see a static function `mname` owned by the namespace

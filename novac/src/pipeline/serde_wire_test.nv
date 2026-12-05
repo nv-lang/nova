@@ -139,8 +139,8 @@ test "deserialize: the scan, each field under its wire name, the record as the t
         "            return Err(DeError.new(UnknownField(__nv_uk)))\n",
         "        }\n",
         "    }\n",
-        "    ro __nv_de_n = d.enter_field(\"n\")?\n", "    ro n = __nv_de_n.deser_int()?\n",
-        "    ro __nv_de_ok = d.enter_field(\"ok\")?\n", "    ro ok = __nv_de_ok.deser_bool()?\n",
+        "    mut __nv_de_n = d.enter_field(\"n\")?\n", "    ro n = __nv_de_n.deser_int()?\n",
+        "    mut __nv_de_ok = d.enter_field(\"ok\")?\n", "    ro ok = __nv_de_ok.deser_bool()?\n",
         "    Ok(Pd { n, ok })\n}\n"))
     assert(got == want, got)
 }
@@ -150,7 +150,7 @@ test "deserialize: a narrow integer is read wide, range-guarded and cast; an Opt
     assert(got.contains("    ro __nv_raw_n i64 = __nv_de_n.deser_int()?\n"), got)
     assert(got.contains("    if __nv_raw_n < -2147483648 || __nv_raw_n > 2147483647 {\n"), got)
     assert(got.contains("    ro n = __nv_raw_n as i32\n"), got)
-    assert(got.contains("    ro __nv_de_note = d.enter_field_or_null(\"note\")?\n"), got)
+    assert(got.contains("    mut __nv_de_note = d.enter_field_or_null(\"note\")?\n"), got)
     ro t4 = lines([]str.of(
         "    ro note Option[str] = if __nv_de_note.is_null()? { None } else { Some(__nv_de_note.deser_str()?) }\n"))
     assert(got.contains(t4), got)
@@ -179,7 +179,7 @@ test "deserialize: allow_unknown drops the scan; a record, a newtype and a sum w
         "        if __nv_tag == \"A\" {\n",
         "            Ok(A)\n        } else if __nv_tag == \"B\" {\n")
     assert(sum.contains(sum_arm), "sum_arm")
-    assert(sum.contains("            ro __nv_sub = d.enter_key(\"B\")?\n"), sum)
+    assert(sum.contains("            mut __nv_sub = d.enter_key(\"B\")?\n"), sum)
     assert(deser_of(prog_of("#impl(Deserialize)\ntype Pd[T] {\n    v T\n}")) == "", "generic")
     ro t5 = lines([]str.of(
         "#impl(Deserialize)\n",
@@ -266,7 +266,7 @@ test "deserialize of a sum: the tag, the dispatch, the unknown variant (D345); i
         "    mut __nv_tsub = d.enter_field(\"k\")?\n",
         "    ro __nv_tag str = __nv_tsub.deser_str()?\n")
     assert(int_tag.contains(tag_read), "tag_read")
-    assert(int_tag.contains("            ro __nv_e0 = d.enter_field(\"w\")?\n"), int_tag)
+    assert(int_tag.contains("            mut __nv_e0 = d.enter_field(\"w\")?\n"), int_tag)
     ro t11 = lines([]str.of(
         "#serde(tag = \"t\", content = \"c\")\n",
         "#impl(Deserialize)\n",
@@ -274,8 +274,8 @@ test "deserialize of a sum: the tag, the dispatch, the unknown variant (D345); i
         "    | Dot\n",
         "    | R { w int, h str }\n"))
     ro adj = deser_of(prog_of(t11))
-    assert(adj.contains("            ro __nv_sub = d.enter_field(\"c\")?\n"), adj)
-    assert(adj.contains("            ro __nv_e0 = __nv_sub.enter_field(\"w\")?\n"), adj)
+    assert(adj.contains("            mut __nv_sub = d.enter_field(\"c\")?\n"), adj)
+    assert(adj.contains("            mut __nv_e0 = __nv_sub.enter_field(\"w\")?\n"), adj)
 }
 
 /// Both syntheses of a program as the pipeline joins them: the serialize

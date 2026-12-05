@@ -170,7 +170,7 @@ fn spell_arm(ctx Ctx, vd VariantDef, tag str, content str) -> str {
         sb.append(sum_ctor(ctx, vd, 2))
     } else {
         ro enter = if tag == "" { "enter_key(\"${vd.name}\")" } else { "enter_field(\"${content}\")" }
-        sb.append("${DS2}ro __nv_sub = d.${enter}?\n")
+        sb.append("${DS2}mut __nv_sub = d.${enter}?\n")
         sb.append(spell_payload_of(ctx, vd, 2))
         sb.append(sum_ctor(ctx, vd, 2))
     }
@@ -186,7 +186,7 @@ fn spell_payload_of(ctx Ctx, vd VariantDef, depth int) -> str {
     } else {
         for p in 0..vd.payload_cnt {
             if vd.payload_cnt > 1 {
-                sb.append("${pad(depth)}ro __nv_e${p} = __nv_sub.enter_index(${p})?\n")
+                sb.append("${pad(depth)}mut __nv_e${p} = __nv_sub.enter_index(${p})?\n")
                 sb.append(read_lines(ctx, "__nv_p${p}", ctx.payload_types[vd.payload_off + p], "__nv_e${p}", depth))
             } else {
                 sb.append(read_lines(ctx, "__nv_p0", ctx.payload_types[vd.payload_off], "__nv_sub", depth))
@@ -201,7 +201,7 @@ fn spell_sub_fields(ctx Ctx, vd VariantDef, from str, depth int) -> str {
     consume sb = StringBuilder.new()
     for p in 0..vd.payload_cnt {
         ro name = ctx.payload_names[vd.payload_off + p]
-        sb.append("${pad(depth)}ro __nv_e${p} = ${from}.enter_field(\"${name}\")?\n")
+        sb.append("${pad(depth)}mut __nv_e${p} = ${from}.enter_field(\"${name}\")?\n")
         sb.append(read_lines(ctx, name, ctx.payload_types[vd.payload_off + p], "__nv_e${p}", depth))
     }
     sb
@@ -388,7 +388,7 @@ fn chain_body(ctx Ctx, f SerdeField, t TyId, keys []str, from int) -> str {
     consume sb = StringBuilder.new()
     sb.append("if d.has_field(\"${keys[from]}\")? {\n")
     sb.append(pad(from + 2))
-    sb.append("ro ${c} = d.enter_field(\"${keys[from]}\")?\n")
+    sb.append("mut ${c} = d.enter_field(\"${keys[from]}\")?\n")
     sb.append(read_lines(ctx, f.name, t, c, from + 2))
     sb.append("${pad(from + 2)}${f.name}\n${pad(from + 1)}} else {\n")
     sb.append("${chain_body(ctx, f, t, keys, from + 1)}\n${pad(from + 1)}}")
@@ -414,7 +414,7 @@ fn chain_fallback(ctx Ctx, f SerdeField, t TyId, key str, depth int) -> str {
     }
     consume sb = StringBuilder.new()
     ro c = "__nv_hf_${f.name}_final"
-    sb.append("${pad(depth)}ro ${c} = d.enter_field(\"${key}\")?\n")
+    sb.append("${pad(depth)}mut ${c} = d.enter_field(\"${key}\")?\n")
     sb.append(read_lines(ctx, f.name, t, c, depth))
     sb.append("${pad(depth)}${f.name}")
     // The TAIL of the body: the one position a builder's `into_str` is
@@ -460,13 +460,16 @@ fn is_wide_int(name str) -> bool =>
 /// A plain field: the cursor is entered under its wire name -- the null
 /// cursor for an `Option`, whose absence is `None` (Q7) -- and the value is
 /// read from it.
+///
+/// A CURSOR IS A MUTABLE BINDING: `Deserializer`'s reads are `mut` methods
+/// (P14), as the oracle's synthesis binds them; the values read are `ro`.
 fn spell_read(ctx Ctx, bind str, key str, t TyId) -> str {
     ro c = "__nv_de_${bind}"
     ro enter = match option_inner(ctx, t) {
         Some(_) => { "enter_field_or_null" }
         None => { "enter_field" }
     }
-    "${DS1}ro ${c} = d.${enter}(\"${key}\")?\n${read_lines(ctx, bind, t, c, 1)}"
+    "${DS1}mut ${c} = d.${enter}(\"${key}\")?\n${read_lines(ctx, bind, t, c, 1)}"
 }
 
 /// The statements that bind `bind` to the value of type `t` read from the
@@ -501,7 +504,7 @@ fn read_lines(ctx Ctx, bind str, t TyId, c str, depth int) -> str {
                             // Full width above.
                         }
                         sb.append(" {\n")
-                        sb.append("${pad(depth + 1)}return Err(DeError.new(OutOfRange(str.from(${raw}))))\n")
+                        sb.append("${pad(depth + 1)}return Err(DeError.new(OutOfRange(\"${${raw}}\")))\n")
                         sb.append("${pad(depth)}}\n")
                     } else {
                         // `f32` needs no guard: a lossy narrowing has no bound.
