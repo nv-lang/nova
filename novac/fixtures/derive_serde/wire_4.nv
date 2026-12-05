@@ -18,6 +18,21 @@ type Inner {
     made_at int
 }
 
+#serde(rename_all = "camelCase")
+#impl(Serialize + Deserialize)
+type User {
+    display_name str
+    #serde(rename = "id")
+    user_id int
+    #serde(alias = "years_old")
+    age i32
+    #serde(default)
+    nick Option[str]
+    #serde(skip)
+    cache str
+    inner Inner
+}
+
 fn main() {
     ro a = json_decode[User]("{\"displayName\":\"ada\",\"id\":7,\"yearsOld\":3,\"inner\":{\"madeAt\":9}}")
     match a {
