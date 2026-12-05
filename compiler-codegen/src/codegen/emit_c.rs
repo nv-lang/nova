@@ -53322,16 +53322,144 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             waiters.push(Some(tmp));
         }
 
-        let decide = method(span, &next_id, ident(span, &next_id, &arms_tmp), "decide");
-        let decide = synth(span, &next_id, ExprKind::Call {
-            func: Box::new(decide),
-            args: vec![CallArg::Item(lit(span, &next_id, has_default as i64))],
+        // A synthesized call carries the type the checker would have given it.
+        // A synthesized call carries the type the checker would have given it.
+        fn call0(
+            ck: &mut CEmitter,
+            span: crate::diag::Span,
+            next_id: &std::cell::Cell<u32>,
+            func: Expr,
+            args: Vec<Expr>,
+            ret: ResolvedType,
+        ) -> Result<(Expr, String), String> {
+            let c = synth(span, next_id, ExprKind::Call {
+                func: Box::new(func),
+                args: args.into_iter().map(CallArg::Item).collect(),
+                trailing: None,
+            });
+            let c_ty = ck.resolved_type_to_c(&ret)?;
+            ck.resolved_types.insert(c.id, ret);
+            Ok((c, c_ty))
+        }
+        let unit_ty = || ResolvedType::Named { name: "nova_unit".to_string(), module: vec![], args: vec![] };
+        // Cleanup on EVERY exit — a cancelled park throws out of `finish`:
+        // one `defer` of every arm's `leave`. The normal path calls `leave`
+        // again with the winner before any arm body runs; `leave` is
+        // idempotent.
+        let mut leave_stmts: Vec<crate::ast::Stmt> = Vec::new();
+        for w in waiters.iter().flatten() {
+            let (c, _) = call0(
+                self,
+                span,
+                &next_id,
+                method(span, &next_id, ident(span, &next_id, w), "leave"),
+                vec![lit(span, &next_id, -1)],
+                ResolvedType::Named { name: "nova_unit".to_string(), module: vec![], args: vec![] },
+            )?;
+            leave_stmts.push(crate::ast::Stmt::Expr(c));
+        }
+        let defer_stmt = crate::ast::Stmt::Defer {
+            body: synth(span, &next_id, ExprKind::Block(crate::ast::Block {
+                stmts: leave_stmts,
+                trailing: None,
+                span,
+                is_unsafe: false,
+            })),
+            outcome_binding: None,
+            span,
+        };
+        let defer_block = crate::ast::Block {
+            stmts: vec![defer_stmt.clone()],
             trailing: None,
-        });
-        self.resolved_types.insert(decide.id, int_ty.clone());
-        let decide_c = self.emit_expr(&decide)?;
+            span,
+            is_unsafe: false,
+        };
+        let defer_scope = self.enter_defer_scope(&defer_block, false);
+        self.emit_stmt(&defer_stmt)?;
+
+        // The immediate pass: the enabled arms in shuffled order, probed
+        // by the selecting fiber itself (D94 rules 2 and 5).
+        let (start, _) = call0(self, span, &next_id, method(span, &next_id, ident(span, &next_id, &arms_tmp), "start"), Vec::new(), unit_ty())?;
+        let start_c = self.emit_expr(&start)?;
+        self.line(&format!("(void)({});", start_c));
+
         let which_tmp = self.fresh_tmp_named("sel_which");
-        self.line(&format!("int {} = {};", which_tmp, decide_c));
+        let dead_tmp = self.fresh_tmp_named("sel_dead");
+        let next_tmp = self.fresh_tmp_named("sel_next");
+        let probe_tmp = self.fresh_tmp_named("sel_probe");
+        self.var_types.insert(which_tmp.clone(), "nova_int".to_string());
+        self.var_types.insert(dead_tmp.clone(), "nova_int".to_string());
+        self.line(&format!("nova_int {} = -1;", which_tmp));
+        self.line(&format!("nova_int {} = 0;", dead_tmp));
+        self.line("for (;;) {");
+        self.indent += 1;
+        let (next, _) = call0(self, span, &next_id, method(span, &next_id, ident(span, &next_id, &arms_tmp), "next"), Vec::new(), int_ty.clone())?;
+        let next_c = self.emit_expr(&next)?;
+        self.line(&format!("int {} = {};", next_tmp, next_c));
+        self.line(&format!("if ({} < 0) {{", next_tmp));
+        self.indent += 1;
+        self.line("break;");
+        self.indent -= 1;
+        self.line("}");
+        // Every probe call is emitted up front: a call's temporaries are
+        // declared where it is emitted, and the chain nests blocks.
+        let mut probe_cs: Vec<(usize, String)> = Vec::new();
+        for (idx, w) in waiters.iter().enumerate().filter_map(|(i, w)| w.as_ref().map(|w| (i, w))) {
+            let (probe, _) = call0(self, span, &next_id, method(span, &next_id, ident(span, &next_id, w), "probe"), Vec::new(), int_ty.clone())?;
+            probe_cs.push((idx, self.emit_expr(&probe)?));
+        }
+        let mut first_arm = true;
+        for (idx, probe_c) in &probe_cs {
+            let kw = if first_arm { "if" } else { "} else if" };
+            first_arm = false;
+            self.line(&format!("{} ({} == {}) {{", kw, next_tmp, idx));
+            self.indent += 1;
+            self.line(&format!("int {} = {};", probe_tmp, probe_c));
+            self.line(&format!("if ({} >= 0) {{", probe_tmp));
+            self.indent += 1;
+            self.line(&format!("{} = {};", which_tmp, probe_tmp));
+            self.indent -= 1;
+            self.line(&format!("}} else if ({} == -3) {{", probe_tmp));
+            self.indent += 1;
+            self.line(&format!("{} += 1;", dead_tmp));
+            self.indent -= 1;
+            self.line("}");
+            self.indent -= 1;
+        }
+        if !first_arm {
+            self.line("}");
+        }
+        self.line(&format!("if ({} >= 0) {{", which_tmp));
+        self.indent += 1;
+        self.line("break;");
+        self.indent -= 1;
+        self.line("}");
+        self.indent -= 1;
+        self.line("}");
+        let (finish, _) = call0(
+            self,
+            span,
+            &next_id,
+            method(span, &next_id, ident(span, &next_id, &arms_tmp), "finish"),
+            vec![ident(span, &next_id, &which_tmp), ident(span, &next_id, &dead_tmp), lit(span, &next_id, has_default as i64)],
+            int_ty.clone(),
+        )?;
+        let finish_c = self.emit_expr(&finish)?;
+        self.line(&format!("{} = {};", which_tmp, finish_c));
+
+        // Losers are unregistered before the winning arm's body runs.
+        for w in waiters.iter().flatten() {
+            let (leave, _) = call0(
+                self,
+                span,
+                &next_id,
+                method(span, &next_id, ident(span, &next_id, w), "leave"),
+                vec![ident(span, &next_id, &which_tmp)],
+                unit_ty(),
+            )?;
+            let leave_c = self.emit_expr(&leave)?;
+            self.line(&format!("(void)({});", leave_c));
+        }
 
         let mut first = true;
         for (i, arm) in arms.iter().enumerate() {
@@ -53371,6 +53499,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             self.indent -= 1;
         }
         if !first { self.line("}"); }
+        self.leave_defer_scope(defer_scope);
 
         Ok(result_tmp)
     }
