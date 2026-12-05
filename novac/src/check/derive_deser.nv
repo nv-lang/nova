@@ -315,7 +315,8 @@ fn spell_deser_record(ctx Ctx, td TypeDef, decls []Node) -> str {
         }
         lit.append(n)
     }
-    sb.append("${DS1}Ok(${td.name} { ${lit} })\n}\n")
+    ro names_text = lit.into_str()
+    sb.append("${DS1}Ok(${td.name} { ${names_text} })\n}\n")
     sb
 }
 
@@ -344,7 +345,7 @@ fn spell_scan(wire SerdeRecord) -> str {
 
 /// One `__nv_uk != "key"` of the scan, with the `&&` before it when it is not
 /// the first. Answers whether the NEXT one is still the first.
-fn spell_known(sb StringBuilder, key str, first bool) -> bool {
+fn spell_known(mut sb StringBuilder, key str, first bool) -> bool {
     if first {
         // The first key needs no conjunction before it.
     } else {
@@ -507,7 +508,7 @@ fn read_lines(ctx Ctx, bind str, t TyId, c str, depth int) -> str {
 }
 
 /// `ro <bind> = <value>`, with the type spelled for an `Option`.
-fn one_line(sb StringBuilder, ctx Ctx, bind str, t TyId, c str, depth int) -> () {
+fn one_line(mut sb StringBuilder, ctx Ctx, bind str, t TyId, c str, depth int) -> () {
     sb.append("${pad(depth)}ro ${bind}${option_ann(ctx, t)} = ${value_expr(ctx, t, c)}\n")
 }
 

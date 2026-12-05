@@ -32,6 +32,9 @@ export fn serde_wire_name(f SerdeField, rename_all str) -> str =>
         }
     }
 
+/// The protocol `#impl(Deserialize)` opts into and the synthesis answers (D340).
+export const DESERIALIZE_PROTO = "Deserialize"
+
 /// One argument of a `#serde(...)` annotation: the sum-tagging keys (D382)
 /// and the field/wire keys D435 added without a grammar change.
 export type SerdeArg enum

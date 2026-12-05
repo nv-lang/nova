@@ -504,7 +504,7 @@ fn spell_record(ctx Ctx, td TypeDef, wire SerdeRecord) -> str {
                             // Never on the wire (D435): nothing is written.
                         } else {
                             ro key = serde_wire_name(f, wire.rename_all)
-                            sb.append(spell_field(ctx, key, "@${fd.name}", fd.type_id, IND1, f.skip_if))
+                            sb.append(spell_field(ctx, key, "@${fd.name}", fd.type_id, IND1, skip_if: f.skip_if))
                         }
                     }
                 }
