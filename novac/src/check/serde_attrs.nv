@@ -295,7 +295,8 @@ export fn serde_args_of(attrs []Node) -> SerdeRead {
     for a in attrs {
         ro r = serde_attr_of(a)
         if r.bad_msg != "" { return r }
-        out.append(r.args)
+        ro read = r.args
+        out.append(read)
     }
     SerdeRead { args: out, bad: []Node.new(), bad_msg: "" }
 }
@@ -472,7 +473,8 @@ fn field_args_of(fk []Node) -> []SerdeArg {
     mut out = []SerdeArg.new()
     for c in fk {
         if c.kind_of() != NodeKind.AttrDecl { break }
-        out.append(serde_attr_of(c).args)
+        ro read = serde_attr_of(c)
+        out.append(read.args)
     }
     out
 }

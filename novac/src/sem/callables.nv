@@ -461,9 +461,10 @@ export fn FnTable mut @seal_own() -> () {
         // time as a handed declaration, and without its row in the chain the
         // second copy became a second static of one name and arity -- 8 refusals
         // of the 0.2 measure, `this type declares several static methods`.
-        if @rows[r].has_recv || @rows[r].is_static() {
-            @own_next[r] = @own_methods.find(@rows[r].name)
-            @own_methods.put(@rows[r].name, r)
+        ro d = @rows[r]
+        if d.has_recv || d.is_static() {
+            @own_next[r] = @own_methods.find(d.name)
+            @own_methods.put(d.name, r)
         } else {
             // A free function: D125 answers for it through `defs`.
         }
