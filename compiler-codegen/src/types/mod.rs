@@ -18640,7 +18640,10 @@ impl<'a> TypeCheckCtx<'a> {
             )
             && !self.prefix_generic_method_exists(rt, method_name)
         {
-            errors.push(Diagnostic::new(
+            // One refusal per call site: where the member-access pass has
+            // already said `[E7320] no field or method ...` here, the specific
+            // diagnostic replaces it.
+            let diag = Diagnostic::new(
                 format!(
                     "[E_UNKNOWN_METHOD] no method `{}` on primitive type `{}` — the \
                      receiver has no such instance method (checked: built-in primitive \
@@ -18651,7 +18654,11 @@ impl<'a> TypeCheckCtx<'a> {
                     method_name, type_name, method_name,
                 ),
                 span,
-            ));
+            );
+            match e7320_slot(errors, span, method_name) {
+                Some(i) => errors[i] = diag,
+                None => errors.push(diag),
+            }
             return;
         }
         // Plan 196.7 [M-174.1-to-str-name-collision-codegen-bug]: an Array/slice receiver
@@ -18762,6 +18769,10 @@ impl<'a> TypeCheckCtx<'a> {
                     type_name, method_name,
                 )
             {
+                // One refusal per call site (an earlier pass may have spoken here).
+                if already_refused_as_unknown_method(errors, span, method_name) {
+                    return;
+                }
                 errors.push(Diagnostic::new(
                     format!(
                         "[E7320] no field or method `{}` on type `{}`",
@@ -19117,10 +19128,16 @@ impl<'a> TypeCheckCtx<'a> {
                                             arg.expr().span,
                                         )
                                     });
-                                errors.push(diag.with_note_at(
-                                    format!("parameter `{}` declared here", param.name),
-                                    param.span,
-                                ));
+                                // One refusal per call site: this diagnostic names
+                                // the argument; the overload-set verdict pushed above
+                                // (`any_arity && !any_compat`) says the same thing
+                                // without the argument, and yields.
+                                let diag =
+                                    diag.with_note_at(format!("parameter `{}` declared here", param.name), param.span);
+                                match overload_verdict_slot(errors, span) {
+                                    Some(i) => errors[i] = diag,
+                                    None => errors.push(diag),
+                                }
                             }
                             Compat::RecordLit { faults } if generic_param => {
                                 errors.extend(faults.into_iter().map(|(m, s)| Diagnostic::new(m, s)));
@@ -21076,6 +21093,11 @@ impl<'a> TypeCheckCtx<'a> {
                         ),
                         span,
                     ));
+                    return;
+                }
+                // One refusal per call site: the call-resolution pass has
+                // already said `[E_UNKNOWN_METHOD] no method `m` ...` here.
+                if already_refused_as_unknown_method(errors, span, name) {
                     return;
                 }
                 let avail: Vec<&str> =
@@ -46977,6 +46999,38 @@ impl ConsumeRegistry {
 /// `Timestamp @to_zoned`'s `ro sec = if .. { .. } else { .. }` became the
 /// program's `fn sec(str) -> Section`, and the C code zeroed the time of day.
 /// The key cannot collide with a Nova identifier (it starts with U+0001).
+/// `[E_UNKNOWN_METHOD] no method `name`` was already reported at `span`.
+fn already_refused_as_unknown_method(
+    errors: &[Diagnostic],
+    span: crate::diag::Span,
+    name: &str,
+) -> bool {
+    let head = format!("[E_UNKNOWN_METHOD] no method `{}`", name);
+    errors.iter().any(|d| d.span == span && d.message.starts_with(&head))
+}
+
+/// The slot of the `[E7320] no field or method `name`` refusal at `span`, if
+/// one was pushed. Of the two "no such method" diagnostics the specific one
+/// (`[E_UNKNOWN_METHOD]`, with its fix hint) is kept: it takes this slot in
+/// place, so the indices other sites hold into `errors` stay valid.
+fn e7320_slot(errors: &[Diagnostic], span: crate::diag::Span, name: &str) -> Option<usize> {
+    let head = format!("[E7320] no field or method `{}`", name);
+    errors
+        .iter()
+        .rposition(|d| d.span == span && d.message.starts_with(&head))
+}
+
+/// Registry 221.1 TBD (the "report once" class of No.2153): the slot of the
+/// `[E_NO_MATCHING_OVERLOAD]` verdict of the call at `span`, if one was pushed.
+/// A diagnostic that names the argument takes that slot in place: nothing is
+/// removed, so the indices other sites hold into `errors` stay valid.
+fn overload_verdict_slot(errors: &[Diagnostic], span: crate::diag::Span) -> Option<usize> {
+    errors.iter().rposition(|d| {
+        d.span == span
+            && d.message.starts_with("[E_NO_MATCHING_OVERLOAD] no overload of method `")
+    })
+}
+
 fn local_shadow_key(name: &str) -> String {
     format!("\u{1}local:{name}")
 }
