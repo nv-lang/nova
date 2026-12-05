@@ -1381,7 +1381,16 @@
 # The Canopus build on the line, 2026-12-05 (registry 221.1 TBD): emit_c 69453 -> 69462 (+9) -- one
 #   builder of the `__sret` call text for all three rewrites (a producer without arguments
 #   gave `f__sret(, dest)`); the other fix of that build is in the checker (fiber_safety.rs).
-lines=69462
+# Select for Oracle 0.1.12 on the acceptance line (plan 244 F.2), 2026-12-05: emit_c 69453 -> 70099
+#   (+646), measured on the select branch. +487: the nine commits of the nvchan-select
+#   window (emit_select_nvchan -- the form is unfolded into calls of the .nv layer:
+#   waiters taken from and given back to the fiber's pool, probes, the arbiter, the
+#   cleanup defers; plus the spawn-context layouts' _nova_select_pool field); +9 the
+#   emission order of an Option held by value (registry 221.1 TBD: the typedef becomes
+#   a node of the unified type section, +159). `infer` 240 actual.
+# Merge of the two, 2026-12-06 (thr_itraw82jih): 69462 + 646 = 70108, to be confirmed by the
+#   ratchet on the merged tree.
+lines=70108
 fer=247
 infer=247
 # 2026-08-06 (окно p172-lit-ctor-eq, репро-регресс `neg_str_from_retracted`):
