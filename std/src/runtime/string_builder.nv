@@ -51,7 +51,7 @@ const INITIAL_CAPACITY = 16
 fn sb_init_buf(cap int) -> []u8 => []u8.new(cap: cap)
 
 // Deep-copy helper for `@clone`: fresh exact-capacity buffer + one bulk
-// `append` (RawMem.copy). Free fn on `[]u8` (NOT a StringBuilder method) so
+// `append` (copy_from). Free fn on `[]u8` (NOT a StringBuilder method) so
 // `@clone`'s own body stays a single `=> { buf: … }` expression (same
 // consume-checker shape constraint as `new()`/sb_init_buf above), AND so the
 // `append` here dispatches on a plainly-typed `[]u8` local — calling
@@ -114,13 +114,13 @@ export fn StringBuilder @clone() -> Self => { buf: sb_clone_buf(@buf) }
 // Compare byte ranges directly without materializing Vec views.
 export fn StringBuilder @starts_with(prefix str) -> bool {
     ro n = prefix.byte_len()
-    n == 0 || (n <= @buf.len() && unsafe { RawMem.compare(@buf.ptr(), prefix.ptr(), n) } == 0)
+    n == 0 || (n <= @buf.len() && unsafe { @buf.ptr().compare_bytes(prefix.ptr(), n) } == 0)
 }
 
 export fn StringBuilder @ends_with(suffix str) -> bool {
     ro n = suffix.byte_len()
     ro len = @buf.len()
-    n == 0 || (n <= len && unsafe { RawMem.compare(@buf.ptr().offset(len - n), suffix.ptr(), n) } == 0)
+    n == 0 || (n <= len && unsafe { @buf.ptr().offset(len - n).compare_bytes(suffix.ptr(), n) } == 0)
 }
 
 // ─── Mutating (-> @) ───
@@ -130,7 +130,7 @@ export fn StringBuilder mut @append(s str) -> @ {
     if n > 0 {
         @reserve(n)
         unsafe {
-            RawMem.copy(s.ptr(), @spare(), n)
+            @spare().copy_from(s.ptr(), n)
             @advance(n)
         }
     }
@@ -211,7 +211,7 @@ export fn StringBuilder mut @append_repeat(s str, n int) -> @
     unsafe {
         ro dst = @spare()
         ro src = s.ptr()
-        for i in 0..n { RawMem.copy(src, dst.offset(i * width), width) }
+        for i in 0..n { dst.offset(i * width).copy_from(src, width) }
         @advance(total)
     }
 }
@@ -325,7 +325,7 @@ export fn StringBuilder mut @write_padded(bytes []u8, width int, fill char, alig
 // buffer (its length was not known ahead of the render — record/tuple/Vec/
 // sum composites), so reaching `width` codepoints (when short) means
 // memmove-ing that body and splicing in `fill` — right/center shift the body
-// right via an overlap-safe `RawMem.copy` (memmove, not memcpy); left just
+// right via an overlap-safe `copy_from` (memmove, not memcpy); left just
 // appends trailing fill (the body is already correctly positioned).
 export fn StringBuilder mut @pad_in_place(mark int, width int, fill char, align Align) -> ()
     requires mark >= 0 && mark <= @byte_len() && width >= 0
@@ -350,13 +350,13 @@ export fn StringBuilder mut @pad_in_place(mark int, width int, fill char, align 
         @buf.reserve(left_bytes)
         unsafe {
             // memmove (overlap-safe) the existing tail right by `left_bytes`.
-            RawMem.copy(@buf.ptr().offset(mark) as *u8, @buf.ptr().offset(mark + left_bytes) as *mut u8, content_len)
+            (@buf.ptr().offset(mark + left_bytes) as *mut u8).copy_from(@buf.ptr().offset(mark) as *u8, content_len)
             // ASCII-fill (fill_len == 1 — пробел/'0'/… — типовой случай):
-            // весь двойной цикл = один memset (RawMem.copy
+            // весь двойной цикл = один memset (copy_from
             // из [4]u8 в лоб нельзя — у фикс-массива нет @ptr(), да и незачем:
             // внутренний цикл ≤4 байта, выигрыш — по ВНЕШНЕЙ оси width).
             if fill_len == 1 {
-                RawMem.fill(@buf.ptr().offset(mark) as *mut u8, fill_bytes[0], left_chars)
+                (@buf.ptr().offset(mark) as *mut u8).fill_bytes(fill_bytes[0], left_chars)
             } else {
                 mut pos = mark
                 for c in 0..left_chars {
@@ -376,7 +376,7 @@ export fn StringBuilder mut @pad_in_place(mark int, width int, fill char, align 
             // ASCII-fill: reserve + один memset + advance вместо O(width) @append.
             @buf.reserve(right_chars)
             unsafe {
-                RawMem.fill(@buf.ptr().offset(@buf.len()) as *mut u8, fill_bytes[0], right_chars)
+                (@buf.ptr().offset(@buf.len()) as *mut u8).fill_bytes(fill_bytes[0], right_chars)
                 @buf.advance(right_chars)
             }
         } else {

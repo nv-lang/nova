@@ -484,18 +484,25 @@ builtin-fn-алиасы `addr_of(x)` / `addr_of_mut(x)` **сняты**
 Та же enforce-логика: запрет `#realtime`, валидация
 lvalue (E_AMP_LITERAL / E_AMP_RECORD_LITERAL / E_ARRAY_INDEX_PTR_BANNED).
 
-### Intrinsics RawMem (массовые операции с памятью)
+### Массовые операции с памятью (методы указателя)
+
+Массовые copy / fill / zero / compare — unsafe-МЕТОДЫ сырого указателя
+(D216, Oracle 0.1.12); интринсики `RawMem.copy` / `fill` / `compare` сняты.
+Счёт — в элементах, для `*u8` это байты; отрицательный счёт или размер в
+байтах, не помещающийся в `size_t`, паникует до любого обращения.
 
 ```nova
-import std.runtime.raw_mem.{RawMem}
-
 unsafe {
-    RawMem.copy(src, dst, n_bytes)              // memmove-safe
-    RawMem.copy_nonoverlapping(src, dst, n)     // memcpy fast-path
-    RawMem.fill(dst, byte_value, n)             // memset
-    ro cmp = RawMem.compare(a, b, n)            // memcmp
+    dst.copy_from(src, n_bytes)                     // memmove-safe (перекрытие допустимо)
+    dst.copy_from_nonoverlapping(src, n)            // memcpy fast-path
+    dst.fill_bytes(byte_value, n)                   // memset; dst — *mut u8
+    ro cmp = a.compare_bytes(b, n)                  // memcmp; a и b — *u8
+    wide_dst.zero_elements(n)                       // нулевые байты по n элементам T
 }
 ```
+
+В `RawMem` остались только аллокация и освобождение (`RawMem.alloc` /
+`alloc_uncollectable` / `free_uncollectable`).
 
 ### Типизированные read/write на primitive `*T`
 
@@ -540,8 +547,8 @@ export unsafe fn read_first_byte(p *u8) -> u8 {
 ```nova
 // extern "nova" unsafe fn — requires unsafe {} at call site
 // pointee-mut written postfix: `*mut u8` = writable target (FINAL, Plan 138.5)
-extern "nova" unsafe fn RawMem.copy(src *u8, dst *mut u8, n int) -> ()
-extern "nova" unsafe fn RawMem.fill(dst *mut u8, byte_value u8, n int) -> ()
+extern "nova" unsafe fn RawMem.alloc(n int) -> *mut u8
+extern "nova" unsafe fn RawMem.free_uncollectable(ptr *mut u8) -> ()
 ```
 
 ### Вызов unsafe-функции
@@ -549,7 +556,7 @@ extern "nova" unsafe fn RawMem.fill(dst *mut u8, byte_value u8, n int) -> ()
 ```nova
 // Caller MUST wrap in unsafe {}  — E_UNSAFE_CALL_REQUIRES_WRAP otherwise
 unsafe {
-    RawMem.copy(src_ptr, dst_ptr, n)
+    ro buf = RawMem.alloc(64)
     ro b = read_first_byte(src_ptr)
 }
 ```

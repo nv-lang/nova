@@ -1,0 +1,137 @@
+// D216 bulk memory operations (plan 174.5, Oracle 0.1.12): the pointer's own
+// unsafe methods replace the retired RawMem copy/fill/compare intrinsics.
+// Count is in ELEMENTS (`u8` element == byte); zero touches no memory.
+module spec_tests.conformance
+
+test "copy_from — overlap-safe, both directions, elements wider than u8" {
+    mut a []int = [1, 2, 3, 4, 5]
+    unsafe {
+        // Left shift inside one buffer: [2, 3, 4, 5, 5]
+        a.ptr().copy_from(a.ptr().offset(1), 4)
+        assert(a[0] == 2 && a[1] == 3 && a[2] == 4 && a[3] == 5 && a[4] == 5)
+        // Right shift inside one buffer: [2, 2, 3, 4, 5]
+        a.ptr().offset(1).copy_from(a.ptr(), 4)
+        assert(a[0] == 2 && a[1] == 2 && a[2] == 3 && a[3] == 4 && a[4] == 5)
+    }
+}
+
+test "copy_from_nonoverlapping — distinct buffers, elements wider than u8" {
+    mut src []i64 = [10, 20, 30]
+    mut dst []i64 = [0, 0, 0]
+    unsafe {
+        dst.ptr().copy_from_nonoverlapping(src.ptr(), 3)
+    }
+    assert(dst[0] == 10 && dst[1] == 20 && dst[2] == 30)
+}
+
+test "copy_from on u8 — element count is the byte count" {
+    mut src []u8 = [0x11, 0x22, 0x33]
+    mut dst []u8 = [0, 0, 0, 0]
+    unsafe {
+        dst.ptr().copy_from(src.ptr(), 3)
+    }
+    assert(dst[0] == 0x11 && dst[1] == 0x22 && dst[2] == 0x33 && dst[3] == 0)
+}
+
+test "copy_to / copy_to_nonoverlapping are kept" {
+    mut src []int = [7, 8, 9]
+    mut dst []int = [0, 0, 0]
+    unsafe {
+        src.ptr().copy_to(dst.ptr(), 3)
+    }
+    assert(dst[0] == 7 && dst[1] == 8 && dst[2] == 9)
+    mut dst2 []int = [0, 0, 0]
+    unsafe {
+        src.ptr().copy_to_nonoverlapping(dst2.ptr(), 3)
+    }
+    assert(dst2[0] == 7 && dst2[1] == 8 && dst2[2] == 9)
+}
+
+test "zero count touches nothing and compares equal" {
+    mut a []u8 = [1, 2]
+    mut b []u8 = [9, 9]
+    unsafe {
+        a.ptr().copy_from(b.ptr(), 0)
+        a.ptr().copy_from_nonoverlapping(b.ptr(), 0)
+        a.ptr().fill_bytes(0, 0)
+        a.ptr().zero_elements(0)
+    }
+    assert(a[0] == 1 && a[1] == 2)
+    assert(unsafe { a.ptr().compare_bytes(b.ptr(), 0) } == 0)
+}
+
+test "zero_elements — zeroes the representation of T wider than u8" {
+    mut a []i64 = [1, 2, 3, 4]
+    unsafe {
+        a.ptr().offset(1).zero_elements(2)
+    }
+    assert(a[0] == 1 && a[1] == 0 && a[2] == 0 && a[3] == 4)
+}
+
+test "fill_bytes — fills with a single byte" {
+    mut a []u8 = [0, 0, 0, 0]
+    unsafe {
+        a.ptr().fill_bytes(0xAB, 3)
+    }
+    assert(a[0] == 0xAB && a[1] == 0xAB && a[2] == 0xAB && a[3] == 0)
+}
+
+test "compare_bytes — unsigned lexicographic, exactly -1/0/+1" {
+    ro hi []u8 = [0xFF, 0x01]
+    ro lo []u8 = [0x01, 0xFF]
+    ro eq []u8 = [0xFF, 0x01]
+    unsafe {
+        // 0xFF > 0x01 as UNSIGNED bytes (a signed compare would say the opposite)
+        assert(hi.ptr().compare_bytes(lo.ptr(), 2) == 1)
+        assert(lo.ptr().compare_bytes(hi.ptr(), 2) == -1)
+        assert(hi.ptr().compare_bytes(eq.ptr(), 2) == 0)
+        // The second byte decides when the first is equal
+        assert(hi.ptr().compare_bytes(eq.ptr(), 1) == 0)
+        assert(lo.ptr().offset(1).compare_bytes(hi.ptr().offset(1), 1) == 1)
+    }
+}
+
+test "negative count panics before any memory is touched" panics "invalid element count" {
+    mut a []u8 = [1, 2, 3]
+    mut b []u8 = [9, 9, 9]
+    ro n = -1
+    unsafe {
+        a.ptr().copy_from(b.ptr(), n)
+    }
+}
+
+test "negative count panics for fill_bytes too" panics "invalid element count" {
+    mut a []u8 = [1, 2, 3]
+    ro n = -1
+    unsafe {
+        a.ptr().fill_bytes(0, n)
+    }
+}
+
+test "negative count panics for compare_bytes too" panics "invalid element count" {
+    ro a []u8 = [1, 2, 3]
+    ro n = -1
+    unsafe {
+        ro _ = a.ptr().compare_bytes(a.ptr(), n)
+    }
+}
+
+test "byte size overflow panics before the copy" panics "invalid element count" {
+    mut a []int = [1]
+    // 2^62 elements of 8 bytes = 2^65 bytes: does not fit size_t.
+    ro huge = 4611686018427387904
+    unsafe {
+        a.ptr().copy_from(a.ptr(), huge)
+    }
+}
+
+test "byte size overflow panics for zero_elements too" panics "invalid element count" {
+    mut w []i64 = [1]
+    // 2^62 elements of 8 bytes = 2^65 bytes: does not fit size_t (64-bit).
+    // (With a 1- or 2-byte element no positive `int` count can overflow:
+    // SIZE_MAX / 2 is above int.MAX.)
+    ro huge = 4611686018427387904
+    unsafe {
+        w.ptr().zero_elements(huge)
+    }
+}

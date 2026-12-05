@@ -16,11 +16,11 @@ test "[N]T @len() — компайл-тайм N, разные размеры (D4
     assert(a16.len() == 16)
 }
 
-test "[N]T @ptr() — round-trip через RawMem.copy (D440, unsafe)" {
+test "[N]T @ptr() — round-trip через copy_from (D440, unsafe)" {
     ro src [4]u8 = [10, 20, 30, 40]
     mut dst [4]u8 = [0, 0, 0, 0]
     unsafe {
-        RawMem.copy(src.ptr(), dst.ptr(), src.len())
+        dst.ptr().copy_from(src.ptr(), src.len())
     }
     assert(dst[0] == 10)
     assert(dst[1] == 20)

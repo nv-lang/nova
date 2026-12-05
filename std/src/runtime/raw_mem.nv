@@ -1,72 +1,37 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //
-// std.runtime.raw_mem — low-level byte-level memory intrinsics для
-// FFI / driver / embedded scenarios.
+// std.runtime.raw_mem — raw memory ALLOCATION for FFI / driver / embedded
+// scenarios.
 //
-// **RawMem namespace** (`type RawMem`) groups raw memory operations.
+// **RawMem namespace** (`type RawMem`) groups the allocator entry points.
 // All methods operate on raw pointers — caller wraps calls in `unsafe { }` block.
 //
-// V1 scope (this file): byte-level untyped operations. User responsible
-// for size calculations (`count * sizeof(T)` patterns). Generic typed
-// variants (`RawMem.copy[T]`) — V2 follow-on, require `sizeof[T]()`
-// const fn intrinsic propagation.
+// Bulk memory operations (copy, fill, zero, compare) are NOT here any more:
+// since Oracle 0.1.12 they are unsafe methods of the raw pointer itself
+// (D216, the bulk-operations amendment of plan 174.5):
+//
+//   - `dst.copy_from(src, element_count)` — memmove, overlap-safe
+//   - `dst.copy_from_nonoverlapping(src, element_count)` — memcpy
+//   - `src.copy_to(dst, element_count)` / `copy_to_nonoverlapping` — the same,
+//     read through the receiver
+//   - `dst.zero_elements(element_count)` on `*mut T`
+//   - `dst_bytes.fill_bytes(value, byte_count)` on `*mut u8`
+//   - `a_bytes.compare_bytes(b_bytes, byte_count)` on `*u8`
+//
+// The count is in ELEMENTS; for `u8` an element is a byte. A zero count
+// touches no memory; a negative count, or a byte size that does not fit
+// `size_t`, panics before any memory is accessed.
 //
 // Pointer types: `*u8` (default ro) для src,
 // `*mut u8` (pointee-mut postfix) для dst.
-// Rust precedents:
-//   - ptr::copy (memmove)              -> RawMem.copy
-//   - ptr::copy_nonoverlapping (memcpy) -> RawMem.copy_nonoverlapping
-//   - ptr::write_bytes (memset)        -> RawMem.fill
-//
-// Zig precedents:
-//   - @memcpy(dst, src) -> RawMem.copy_nonoverlapping
-//   - @memset(dst, val) -> RawMem.fill
 
 module runtime.raw_mem
 
-/// RawMem — a namespace for low-level memory operations.
+/// RawMem — a namespace for raw memory allocation.
 ///
 /// Unit type (no fields). Used as static-method namespace per Nova
 /// convention (see spec/02-types.md examples `type Empty` / `type Sentinel`).
 export type RawMem
-
-/// memmove — copy `n` bytes from `src` to `dst`. Overlap-safe.
-///
-/// Mirrors the semantics of `[]T.copy_from` (Plan 90 / D141): safe even when
-/// `src` and `dst` ranges overlap. ~2-5% slower than `copy_nonoverlapping`
-/// due to the overlap check, yet safe for arbitrary pointer pairs.
-///
-/// Use cases: generic memory copy where overlap possible (slice
-/// rotation, buffer scrolling).
-///
-/// Caller wraps in `unsafe { }` block — raw pointer operation.
-export extern "nova" unsafe fn RawMem.copy(src *u8, dst *mut u8, n int) -> ()
-
-/// memcpy — copy `n` bytes from `src` to `dst`. UB on overlap.
-///
-/// Faster than `copy` (no overlap check). Caller must ensure
-/// `[src, src+n)` and `[dst, dst+n)` ranges do NOT overlap.
-///
-/// Use cases: known-distinct buffers (e.g., between two arrays,
-/// from an FFI buffer to a Nova buffer).
-export extern "nova" unsafe fn RawMem.copy_nonoverlapping(src *u8, dst *mut u8, n int) -> ()
-
-/// memset — fill `n` bytes at `dst` with byte-pattern `val`.
-///
-/// Single-byte fill. For typed-element fill (e.g., u32 array filled with
-/// specific i32 value), iterate manually. Mirrors both `@memset` (Zig) and
-/// `ptr::write_bytes` (Rust) — one canonical name (`fill`), no alias.
-export extern "nova" unsafe fn RawMem.fill(dst *mut u8, val u8, n int) -> ()
-
-/// memcmp — compare `n` bytes at `a` and `b`. Returns -1/0/+1.
-///
-/// Result normalized to -1/0/+1 (libc memcmp's non-zero result
-/// is implementation-defined; Nova normalizes for consistency).
-///
-///   - Returns `0` if bytes equal
-///   - Returns `-1` if the first differing byte in `a` is less than in `b`
-///   - Returns `+1` if the first differing byte in `a` is greater than in `b`
-export extern "nova" unsafe fn RawMem.compare(a *u8, b *u8, n int) -> int
 
 /// Allocate `n` bytes of GC-tracked zeroed memory. Returns raw `*mut u8`.
 ///
@@ -98,43 +63,3 @@ export extern "nova" unsafe fn RawMem.alloc_uncollectable(n int) -> *mut u8
 /// pointer (from `RawMem.alloc`) — use GC-tracked memory only with GC.
 /// Double-free is UB.
 export extern "nova" unsafe fn RawMem.free_uncollectable(ptr *mut u8) -> ()
-
-/// Typed memmove — copy `count` **elements** of `T` from `src` to `dst`.
-/// Overlap-safe (mirrors `RawMem.copy`, scaled by `size_of[T]()`).
-///
-/// Rust precedent: `ptr::copy<T>`. Count is in *elements*, not bytes — the
-/// byte-level `RawMem.copy` requires the caller to multiply by
-/// `size_of[T]()` at every call site; this wrapper does that once, here.
-///
-/// Caller wraps in `unsafe { }` block — raw pointer operation.
-export unsafe fn RawMem.copy_n[T](src *T, dst *mut T, count int) -> ()
-    requires count >= 0
-{
-    RawMem.copy(src as *u8, dst as *mut u8, count * size_of[T]())
-}
-
-/// Typed memcpy — copy `count` **elements** of `T` from `src` to `dst`. UB on
-/// overlap (mirrors `RawMem.copy_nonoverlapping`, scaled by `size_of[T]()`).
-///
-/// Rust precedent: `ptr::copy_nonoverlapping<T>`. Count is in *elements*, not
-/// bytes.
-///
-/// Caller wraps in `unsafe { }` block — raw pointer operation.
-export unsafe fn RawMem.copy_n_nonoverlapping[T](src *T, dst *mut T, count int) -> ()
-    requires count >= 0
-{
-    RawMem.copy_nonoverlapping(src as *u8, dst as *mut u8, count * size_of[T]())
-}
-
-/// Typed memset-to-zero — zero `count` **elements** of `T` at `dst`.
-/// Mirrors `RawMem.copy_n`, scaled by `size_of[T]()`, but restricted to the
-/// all-zero byte pattern: `RawMem.fill`'s `val` is a single byte, so it
-/// cannot express an arbitrary multi-byte `T` value — only the all-zero
-/// pattern, which is the same bytes regardless of `T`'s layout.
-///
-/// Caller wraps in `unsafe { }` block — raw pointer operation.
-export unsafe fn RawMem.zero_n[T](dst *mut T, count int) -> ()
-    requires count >= 0
-{
-    RawMem.fill(dst as *mut u8, 0 as u8, count * size_of[T]())
-}

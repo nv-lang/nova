@@ -243,7 +243,7 @@ Both read `self` and the other operand **raw** (`unsafe { @data[i] }` /
 
 `restructure.nv` (Plan 153.5, [D263](../../spec/decisions/10-overloading.md#d263-vec-restructure-ops--оператор---plus--concat))
 holds the ops that **build a new vector** from existing data or **move whole runs**
-of elements. All are Nova-body over bulk `RawMem.copy`.
+of elements. All are Nova-body over the bulk pointer method `copy_from` (D216).
 
 ### Concat and operator `+` (non-mutating join)
 
@@ -257,7 +257,7 @@ e += Vec[int].of(3, 4)    // e == [1,2,3,4];  a += b  ==  a = a + b (fresh Vec)
 ```
 
 - `@concat(other) -> Vec[T]` allocates **exactly** `a.len() + b.len()` (`with_capacity`),
-  then two bulk `RawMem.copy` passes — O(a+b), one allocation. Neither operand is
+  then two bulk `copy_from` passes — O(a+b), one allocation. Neither operand is
   mutated. This is the body of the `+` operator (`@plus(other) => @concat(other)`).
 - **`+` vs `append`.** `a + b` is a **new** Vec (Kotlin/Python/Ruby semantics);
   `a += b` lowers to `a = a + b` (a fresh concat Vec), *not* an in-place grow. To grow
@@ -278,7 +278,7 @@ v.rotate_right(2)         // [1,2,3,4,5]  (right by k == left by len-k)
 
 `mut @rotate_left(n) -> @` / `mut @rotate_right(n) -> @` reduce `n` mod `len` (so any
 `n >= 0` is valid; a full/multi-turn rotation is identity), then shift in place — O(len)
-time, O(min(n, len−n)) scratch, overlap-safe `RawMem.copy`. Empty/single-element vectors
+time, O(min(n, len−n)) scratch, overlap-safe `copy_from`. Empty/single-element vectors
 are unchanged. Contract `requires n >= 0`. They return `@` for chaining.
 
 ### Drain (cut a range out, return it owned)
@@ -316,7 +316,7 @@ ro flat = nested.flatten()    // [1, 2, 3, 4, 5]
 `Vec[Vec[T]] @flatten() -> Vec[T]` (≡ `[][]T @flatten() -> []T` under D239) concatenates
 every inner row into one fresh `Vec[T]`. It first sums each `inner.len()` to pre-size
 `out = Vec[T].with_capacity(total)`, then bulk-copies each row via `out.append(inner)` (the
-`@append(Vec[T])` `RawMem.copy` fast path — copy, not move, so the operands are unchanged).
+`@append(Vec[T])` `copy_from` fast path — copy, not move, so the operands are unchanged).
 Empty inner rows and an empty outer vector are handled naturally. O(Σ inner.len()), one
 allocation. The production form is the **carrier** receiver `Vec[Vec[T]] @flatten()` — the
 same spelling the rest of the stdlib uses.

@@ -33,7 +33,7 @@ import std.collections.range.{Range}
 
 /// Build a NEW `Vec[T]` that is `self` followed by `other`. Neither operand is
 /// mutated (unlike `@append`, which grows `self` in place). O(self + other) — one
-/// allocation sized exactly for both runs, then two bulk `RawMem.copy` passes.
+/// allocation sized exactly for both runs, then two bulk `copy_from` passes.
 ///
 /// This is the non-mutating join and the body of the `+` operator (`@plus`).
 /// Matches Kotlin/Python `+` and Rust `[a, b].concat()` semantics.
@@ -54,12 +54,12 @@ export fn Vec[T] @concat(other Vec[T]) -> Vec[T] {
     mut out = Vec[T].new(cap: a + b)
     if a > 0 {
         unsafe {
-            RawMem.copy_n(@data, out.data, a)
+            out.data.copy_from(@data, a)
         }
     }
     if b > 0 {
         unsafe {
-            RawMem.copy_n(other.data, out.data.offset(a), b)
+            out.data.offset(a).copy_from(other.data, b)
         }
     }
     // `out` was built with exact capacity `a + b`; set its live length to match
@@ -93,7 +93,7 @@ export fn Vec[T] @plus(other Vec[T]) -> Vec[T] => @concat(other)
 /// is built; neither the outer vector nor any inner row is mutated. Empty inner
 /// rows contribute nothing; an empty outer vector flattens to an empty `Vec[T]`
 /// (Rust `[[T]].concat()` / Kotlin `flatten()`). O(N) where N is the total inner
-/// element count — one exact allocation plus a bulk `RawMem.copy` per inner row.
+/// element count — one exact allocation plus a bulk `copy_from` per inner row.
 ///
 /// The receiver is a **nested generic carrier** `Vec[Vec[T]]`: structural
 /// typevar unification binds `T` to the innermost element (`int` for
@@ -120,7 +120,7 @@ export fn Vec[Vec[T]] @flatten() -> Vec[T] {
     }
     mut out = Vec[T].new(cap: total)
     // Bulk-copy each inner row onto the end of `out` (the `@append(Vec[T])`
-    // fast path, mutate.nv — one `RawMem.copy` per row, COPY not move so the
+    // fast path, mutate.nv — one `copy_from` per row, COPY not move so the
     // inner rows are left unchanged). Empty rows are no-ops inside `@append`.
     for inner in @ {
         out.append(inner)
@@ -160,12 +160,12 @@ export fn Vec[T consume] mut @rotate_left(n int) -> @
     // front (overlap-safe memmove), then drop the saved prefix into the tail.
     mut head = Vec[T].new(cap: k)
     unsafe {
-        RawMem.copy_n(@data, head.data, k)
+        head.data.copy_from(@data, k)
     }
     head.len = k
     unsafe {
-        RawMem.copy_n(@data.offset(k), @data, @len - k)
-        RawMem.copy_n(head.data, @data.offset(@len - k), k)
+        @data.copy_from(@data.offset(k), @len - k)
+        @data.offset(@len - k).copy_from(head.data, k)
     }
 }
 
@@ -227,13 +227,13 @@ export fn Vec[T consume] mut @drain(range Range) -> Vec[T]
     // Copy the drained run out, then shift the suffix `[end, len)` left into the
     // hole at `start` (overlap-safe memmove), and shorten `self`.
     unsafe {
-        RawMem.copy_n(@data.offset(start), out.data, count)
+        out.data.copy_from(@data.offset(start), count)
     }
     out.len = count
     ro tail = @len - end
     if tail > 0 {
         unsafe {
-            RawMem.copy_n(@data.offset(end), @data.offset(start), tail)
+            @data.offset(start).copy_from(@data.offset(end), tail)
         }
     }
     @len -= count
