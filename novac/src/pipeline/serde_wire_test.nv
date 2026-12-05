@@ -16,7 +16,8 @@
 module novac.pipeline
 
 import ../sem.{InteropTable, file_decls}
-import ../check.{derive_serialize_decls, derive_deserialize_decls}
+import ../builtins.{SERIALIZE_PROTO, DESERIALIZE_PROTO}
+import ../check.{derive_serialize_decls, derive_deserialize_decls, append_derived, DerivedText}
 import ../parse.{parse}
 
 /// The first half of the `has_field` read's name, kept apart so that the
@@ -275,4 +276,72 @@ test "deserialize of a sum: the tag, the dispatch, the unknown variant (D345); i
     ro adj = deser_of(prog_of(t11))
     assert(adj.contains("            ro __nv_sub = d.enter_field(\"c\")?\n"), adj)
     assert(adj.contains("            ro __nv_e0 = __nv_sub.enter_field(\"w\")?\n"), adj)
+}
+
+/// Both syntheses of a program as the pipeline joins them: the serialize
+/// text, then the deserialize text.
+fn both_of(prog str) -> DerivedText {
+    ro tree = parse(tokens_of(prog))
+    ro ctx = context(tree, parse_decls(std_decls()), InteropTable.new())
+    ro decls = file_decls(tree)
+    append_derived(derive_serialize_decls(ctx, decls), derive_deserialize_decls(ctx, decls))
+}
+
+/// The three arrays of a derived text are PARALLEL: one entry per method,
+/// the same index in each -- what `derived_named` (pipeline.nv) reads by.
+fn assert_parallel(d DerivedText, n int) -> () {
+    assert(d.starts.len() == n, "starts: ${d.starts.len()}, not ${n}")
+    assert(d.owners.len() == n, "owners: ${d.owners.len()}, not ${n}")
+    assert(d.protos.len() == n, "protos: ${d.protos.len()}, not ${n}")
+    mut prev = 0 - 1
+    for s in d.starts {
+        assert(s > prev, "starts must strictly increase: ${s} after ${prev}")
+        prev = s
+    }
+}
+
+test "the derived text's arrays are parallel over a MIXED derive: both protocols, one each, refused" {
+    // `Both` derives both methods; `SerOnly` one; `DeOnly` the other; `Bad`
+    // (a refused annotation) and `Plain` (a field that does not serialize)
+    // derive nothing -- and contribute to no array.
+    ro prog = lines([]str.of(
+        "type Opaque {\n    n int\n}\n",
+        "#impl(Serialize + Deserialize)\ntype Both {\n    n int\n}\n",
+        "#impl(Serialize)\ntype SerOnly {\n    n int\n}\n",
+        "#impl(Deserialize)\ntype DeOnly {\n    n int\n}\n",
+        "#impl(Serialize + Deserialize)\ntype Bad {\n    #serde(skip, rename = \"x\")\n    n int\n}\n",
+        "#impl(Serialize + Deserialize)\ntype Plain {\n    inner Opaque\n}\n"))
+    ro d = both_of(prog)
+    assert_parallel(d, 4)
+    assert(d.owners[0] == "Both" && d.protos[0] == SERIALIZE_PROTO, "0: Both's @serialize")
+    assert(d.owners[1] == "SerOnly" && d.protos[1] == SERIALIZE_PROTO, "1: SerOnly's @serialize")
+    assert(d.owners[2] == "Both" && d.protos[2] == DESERIALIZE_PROTO, "2: Both's .deserialize")
+    assert(d.owners[3] == "DeOnly" && d.protos[3] == DESERIALIZE_PROTO, "3: DeOnly's .deserialize")
+    // The offset indexes the method it names: each starts where its text does.
+    for k in 0..d.starts.len() {
+        ro at = d.starts[k]
+        ro head = d.text.bytes()[at..at + 3].to_str() ?? ""
+        assert(head == "\\nfn", "method ${k} does not start at its offset")
+    }
+    assert(d.starts[0] == 0, "the first method starts the text")
+    for o in d.owners {
+        assert(o != "Bad", "a refused annotation derives nothing")
+        assert(o != "Plain", "a field that does not serialize derives nothing")
+    }
+}
+
+test "a program where every opt-in is refused derives an EMPTY text: three empty arrays" {
+    ro prog = lines([]str.of(
+        "type Opaque {\n    n int\n}\n",
+        "#impl(Serialize + Deserialize)\ntype Plain {\n    inner Opaque\n}\n",
+        "#impl(Serialize + Deserialize)\ntype Bad {\n    #serde(skip, rename = \"x\")\n    n int\n}\n"))
+    ro d = both_of(prog)
+    assert(d.text == "", "nothing is spelled for a refused opt-in")
+    assert_parallel(d, 0)
+    // The one-synthesis entry points answer the same for it.
+    ro tree = parse(tokens_of(prog_of("")))
+    ro ctx = context(tree, parse_decls(std_decls()), InteropTable.new())
+    ro none = derive_serialize_decls(ctx, file_decls(tree))
+    assert_parallel(none, 0)
+    assert(none.text == "", "no opt-in, no text")
 }
