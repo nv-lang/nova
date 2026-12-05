@@ -6145,15 +6145,36 @@ mod tests {
         let slots = main.matches("Nova_str_method_bytes__sret(s, (&").count();
         assert_eq!(
             slots,
-            4,
-            "the direct argument, the `ro` binding, the free function and the generic callee -- each lends one slot:\n{main}"
+            5,
+            "the direct argument, the `ro` binding, the free function, the generic callee and the `ro` binding of the `once` call -- each lends one slot:\n{main}"
         );
         assert!(main.contains("Nova_Vec____nova_byte _nv_tmp_") && main.contains("= {0};"), "the slots are declared in the caller's frame:\n{main}");
-        // A named argument goes through a binding the analysis does not see.
-        let named = c_function_body(&c, "10d488_named(nova_int first, Nova_Vec____nova_byte* view) {");
-        assert!(named.contains("view"), "d488_named reads its parameter:\n{named}");
-        let before_named = main.find("d488_named(").expect("the named call is in main");
-        assert!(!main[before_named..].contains("Nova_str_method_bytes__sret"), "a named argument is not lent yet (registry 221.1 №2178, open part):\n{}", &main[before_named..]);
+        // A named argument: the lowering's own statement is rewritten -- the
+        // one evaluation of the argument writes into a slot declared with it,
+        // inside the lowering's block; the binding and the call are untouched.
+        // The C call itself, not a source comment that spells the Nova call.
+        let named = main
+            .find("10d488_named(__nova_bind_first, __nova_bind_view)")
+            .expect("the named call is in main");
+        let lowered = &main[..named];
+        // The lowering's block opens on its own line; a `{` inside a comment is no block.
+        let lowered = lowered.rfind("\n        {\n").map(|b| &lowered[b..]).unwrap_or(lowered);
+        assert!(
+            lowered.contains("Nova_Vec____nova_byte _nv_tmp_") && lowered.contains("= {0};"),
+            "the slot of a named argument is declared in the lowering's block:\n{lowered}"
+        );
+        assert!(
+            lowered.contains("__nova_arg_src1 = Nova_str_method_bytes__sret("),
+            "a named argument's one evaluation writes into the slot:\n{lowered}"
+        );
+        assert!(
+            lowered.contains("__nova_bind_view = __nova_arg_src1;") && lowered.matches("__nova_arg_src1").count() == 2,
+            "the lowering's binding reads the temporary exactly once:\n{lowered}"
+        );
+        assert!(
+            main.matches("__nova_arg_src1 = Nova_str_method_bytes__sret(").count() == 2,
+            "both named calls (plain and with a side effect) lend a slot:\n{main}"
+        );
         // The variant itself writes into the caller's buffer and forwards it.
         let variant = c_function_body(&c, "Nova_str_method_bytes__sret(nova_str nova_self, Nova_Vec____nova_byte* _out) {");
         assert!(variant.contains("_out);"), "the variant forwards the caller's buffer:\n{variant}");

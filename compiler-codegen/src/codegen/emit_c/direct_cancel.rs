@@ -58,6 +58,81 @@ impl Drop for Nested {
     }
 }
 
+/// D488: the named-argument lowering as it was written for the binding
+/// `bind`: the statement `<T> <src> = <call>;` whose `src` the one statement
+/// `<T> <bind> = <src>;` reads. `None` unless both statements have exactly
+/// that shape, `src` is read nowhere else after its declaration, and `bind`
+/// nowhere after its own (the call over it is not written yet).
+struct NamedArgumentShape {
+    src_start: usize,
+    src_end: usize,
+    src_name: String,
+    src_type: String,
+    indent: String,
+    arg_callee: String,
+    arg_text: String,
+}
+
+/// The last statement that declares or assigns `name`: its range in `out`
+/// with its type, indentation and right-hand side.
+fn last_statement(out: &str, name: &str) -> Option<(usize, usize, String, String, String)> {
+    let target = format!(" {} = ", name);
+    for (at, _) in out.rmatch_indices(&target) {
+        let start = out[..at].rfind('\n').map_or(0, |i| i + 1);
+        let end = out[start..].find('\n').map_or(out.len(), |i| start + i);
+        let line = out[start..end].trim_end_matches('\r');
+        let indent_len = line.len() - line.trim_start().len();
+        let rest = &line[indent_len..];
+        let Some(sp) = rest.find(' ') else { continue };
+        if !rest[sp + 1..].starts_with(&target[1..]) {
+            continue;
+        }
+        let ty = rest[..sp].to_string();
+        let rhs_start = start + indent_len + sp + 1 + target.len() - 1;
+        let rhs = out[rhs_start..end].trim_end_matches(';').to_string();
+        if ty.is_empty() || rhs.is_empty() {
+            continue;
+        }
+        return Some((start, end, ty, line[..indent_len].to_string(), rhs));
+    }
+    None
+}
+
+/// How many times `name` occurs as a whole word in `text`.
+fn word_count(text: &str, name: &str) -> usize {
+    text.match_indices(name)
+        .filter(|(at, _)| {
+            let before = at.checked_sub(1).and_then(|i| text[i..].chars().next());
+            let after = text[at + name.len()..].chars().next();
+            !before.map_or(false, |c| c.is_ascii_alphanumeric() || c == '_')
+                && !after.map_or(false, |c| c.is_ascii_alphanumeric() || c == '_')
+        })
+        .count()
+}
+
+fn named_argument_shape(out: &str, bind: &str) -> Option<NamedArgumentShape> {
+    let (b_start, b_end, b_type, _, b_rhs) = last_statement(out, bind)?;
+    if !b_rhs.starts_with("__nova_arg_src") || word_count(&out[b_end..], bind) != 0 {
+        return None;
+    }
+    let (src_start, src_end, src_type, indent, arg_text) = last_statement(&out[..b_start], &b_rhs)?;
+    if src_type != b_type || word_count(&out[src_end..], &b_rhs) != 1 {
+        return None;
+    }
+    let paren = arg_text.find('(')?;
+    let (arg_callee, inner) = (&arg_text[..paren], &arg_text[paren + 1..]);
+    if arg_callee.is_empty()
+        || !arg_callee.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        || !inner.ends_with(')')
+    {
+        return None;
+    }
+    Some(NamedArgumentShape {
+        src_start, src_end, src_name: b_rhs, src_type, indent,
+        arg_callee: arg_callee.to_string(), arg_text: arg_text.to_string(),
+    })
+}
+
 /// Is the code being emitted the owning body's own -- not a closure's?
 fn in_owner() -> bool {
     OWNER.with(|o| o.get().is_some()) && NESTED.with(|n| n.get()) == 0
@@ -169,7 +244,7 @@ impl CEmitter {
             .filter(|(_, (outer, _, _))| *outer == expr.span)
             .map(|(i, _)| i)
             .collect();
-        if marks.is_empty() {
+        if marks.is_empty() && !call.contains("__nova_bind_") {
             return call;
         }
         let notes: Vec<(crate::diag::Span, String)> = marks
@@ -183,6 +258,8 @@ impl CEmitter {
         let args = self.call_args_ctx.iter().rev().find(|(at, _)| *at == expr.span).map(|(_, a)| a.clone());
         let Some(callee) = callee else { return call };
         let Some(args) = args else { return call };
+        // The same callee, an argument that arrived by name.
+        self.lend_named_argument_slots(&call, &callee);
         let Some(sm) = self.escape_result.as_ref().and_then(|esc| esc.retention()) else { return call };
         // What to lend, decided before anything is written.
         let mut lends: Vec<(String, String, String)> = Vec::new();
@@ -217,6 +294,69 @@ impl CEmitter {
             call = call.replacen(text.as_str(), &rewritten, 1);
         }
         call
+    }
+
+    /// D488: the slot under an argument that arrived BY NAME. The named-
+    /// argument lowering evaluates every argument into a temporary, binds
+    /// each parameter to it, and calls over the bindings:
+    ///
+    ///     T __nova_arg_src1 = <the argument>;
+    ///     T __nova_bind_view = __nova_arg_src1;
+    ///     f(__nova_bind_first, __nova_bind_view)
+    ///
+    /// so at the call nothing of the argument is left to see. The lowering's
+    /// shape is recognised in what was just written, and only that shape:
+    /// the argument is one call with an `__sret` variant whose result type is
+    /// the temporary's; the temporary is read exactly once (by its binding),
+    /// the binding exactly once (by this call); the callee is the one this
+    /// call provably goes to and keeps no such parameter. Then the one
+    /// evaluation of the argument writes into a slot of this frame, declared
+    /// with it in the lowering's own block: order and count of evaluations
+    /// are the lowering's, untouched.
+    fn lend_named_argument_slots(
+        &mut self,
+        call: &str,
+        callee: &crate::diag::Span,
+    ) {
+        let Some(open) = call.rfind('(') else { return };
+        if !call.ends_with(')') || open + 1 >= call.len() {
+            return;
+        }
+        let names: Vec<&str> = call[open + 1..call.len() - 1].split(", ").collect();
+        // What to lend, decided -- and the summary read -- before anything
+        // is written.
+        let lends: Vec<NamedArgumentShape> = {
+            let Some(sm) = self.escape_result.as_ref().and_then(|esc| esc.retention()) else { return };
+            let mut lends = Vec::new();
+            for (pos, name) in names.iter().enumerate() {
+            let Some(param) = name.strip_prefix("__nova_bind_") else { continue };
+            if sm.keeps_arg(callee, Some(param), pos) || call.matches(name).count() != 1 {
+                continue;
+            }
+            let Some(shape) = named_argument_shape(&self.out, name) else { continue };
+            let struct_of = shape.src_type.strip_suffix('*').unwrap_or(&shape.src_type);
+            if self.sret_fns.get(&shape.arg_callee).map(String::as_str) != Some(struct_of) {
+                continue;
+            }
+                lends.push(shape);
+            }
+            lends
+        };
+        let mut out = std::mem::take(&mut self.out);
+        // Later statements first, so that an edit keeps the ranges before it.
+        for shape in lends.into_iter().rev() {
+            let slot = self.fresh_tmp();
+            let paren = shape.arg_text.find('(').expect("a call");
+            let inner = &shape.arg_text[paren + 1..shape.arg_text.len() - 1];
+            let callee_struct = shape.src_type.strip_suffix('*').unwrap_or(&shape.src_type);
+            let new_line = format!(
+                "{}{} {} = {{0}};\n{}{} {} = {}__sret({}, (&{}));",
+                shape.indent, callee_struct, slot,
+                shape.indent, shape.src_type, shape.src_name, shape.arg_callee, inner, slot
+            );
+            out.replace_range(shape.src_start..shape.src_end, &new_line);
+        }
+        self.out = out;
     }
 
     /// D488: the declaration the call `call` goes to, by its C name: a plain

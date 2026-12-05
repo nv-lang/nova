@@ -1,3 +1,18 @@
+// EXPECT_STDOUT direct 0 abcdef
+// EXPECT_STDOUT local 0 abcdef
+// EXPECT_STDOUT free 0 6
+// EXPECT_STDOUT generic 0 6
+// EXPECT_STDOUT named 0 6
+// EXPECT_STDOUT once 1 6
+// EXPECT_STDOUT shadow ok abcdef
+// EXPECT_STDOUT param ok abcdef
+// EXPECT_STDOUT bound ok abcdef
+// EXPECT_STDOUT retain ok abcdef
+// EXPECT_STDOUT stored ok abcdef
+// EXPECT_STDOUT relay ok abcdef
+// EXPECT_STDOUT byname ok abcdef
+// EXPECT_STDOUT slice ok 3
+//
 // D488 (plan 172.14 §3): the descriptor of the copyless view `str @bytes() -> ro []u8`
 // is not larger than three words and does not escape, so it lives in a stack slot of
 // the CALLER and is not allocated in any position. The bytes stay in the source
@@ -9,11 +24,10 @@
 //   direct  -- `@buf.append(s.bytes())`: the view is a DIRECT argument of a method;
 //   local   -- `ro b = s.bytes()` then `@buf.append(b)`: a `ro` binding read on place;
 //   free    -- a free function taking the view as its direct argument;
-//   generic -- a generic callee taking the view as a positional argument.
-// Not yet a position (the view stays on the heap there, see `named` below):
-//   named   -- the view passed by name. The named-argument lowering binds every
-//              argument to a synthetic local the analysis does not see, and a
-//              binding it does not see gets no slot (it could be kept).
+//   generic -- a generic callee taking the view as a positional argument;
+//   named   -- the view passed by name: the named-argument lowering is
+//              recognised by its shape, and the callee is the same proven one;
+//   once    -- a named argument with a side effect: evaluated once.
 // Controls, where the heap is the rule (D488 rule 1: placement is decided by
 // escape). A slot is lent only against the declaration the call provably goes to;
 // each control is a callee that is not such a declaration, or one that keeps:
@@ -40,19 +54,6 @@
 // whole name), and the caller side lent a slot to a `ro` binding only, and only
 // outside `main`. An argument was a sink for every callee.
 
-// EXPECT_STDOUT direct 0 abcdef
-// EXPECT_STDOUT local 0 abcdef
-// EXPECT_STDOUT free 0 6
-// EXPECT_STDOUT generic 0 6
-// EXPECT_STDOUT named 1 6
-// EXPECT_STDOUT shadow ok abcdef
-// EXPECT_STDOUT param ok abcdef
-// EXPECT_STDOUT bound ok abcdef
-// EXPECT_STDOUT retain ok abcdef
-// EXPECT_STDOUT stored ok abcdef
-// EXPECT_STDOUT relay ok abcdef
-// EXPECT_STDOUT byname ok abcdef
-// EXPECT_STDOUT slice ok 3
 module standalone.d488_str_bytes_stack_descriptor
 
 type D488Box { mut kept ro []u8 }
@@ -63,7 +64,7 @@ fn d488_take(b []u8) -> int => b.len()
 // A generic callee: `T` plays no part in what happens to the view.
 fn d488_generic[T](b []u8, x T) -> int => b.len()
 
-// The view is the second parameter: it arrives by name (a synthetic binding).
+// The view is the second parameter: it arrives by name.
 fn d488_named(first int, view []u8) -> int => view.len() + first - 1
 
 // Reads its argument on place. Its name is also a local closure's, in one frame.
@@ -121,6 +122,14 @@ fn d488_frame_store(mut box D488Box, s str) -> () {
 
 fn d488_frame_relay(mut box D488Box, s str) -> () { d488_relay(box, s.bytes()) }
 
+type D488Tick { mut n int }
+
+// Counts its calls and returns the string unchanged.
+fn D488Tick mut @ticked(s str) -> str {
+    @n += 1
+    s
+}
+
 // A slice is a direct argument of a method that stores it.
 fn d488_frame_slice(s str) -> int {
     ro data = s.bytes().clone()
@@ -169,6 +178,12 @@ fn main() Io -> () {
     ro named = Mem.alloc_count() - before5
     println("named ${named} ${m}")
 
+    mut tick = D488Tick { n: 0 }
+    ro before6 = Mem.alloc_count()
+    ro once = d488_named(first: 1, view: tick.ticked(s).bytes())
+    ro once_allocs = Mem.alloc_count() - before6
+    println("once ${tick.n} ${once} ${once_allocs}")
+
     mut box = D488Box { kept: "" }
     d488_frame_shadow(box, s)
     d488_checked(box, s)
@@ -200,7 +215,6 @@ fn main() Io -> () {
     d488_frame_relay(box6, s)
     d488_checked(box6, s)
     println("relay ok ${box6.kept.to_str() ?? "ERR"}")
-
 
     mut box8 = D488Box { kept: "" }
     d488_frame_byname(box8, s)
