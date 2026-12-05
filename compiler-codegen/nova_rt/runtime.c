@@ -909,6 +909,7 @@ void* nova_spawn_pool_acquire(size_t size) {
         if (p) {
             NovaSpawnCtxBase* base = (NovaSpawnCtxBase*)p;
             base->_nova_pool_size = 0;  /* mark "not from pool" */
+            base->_nova_select_pool = NULL;  /* Plan 244 Ф.2: never rely on zero-fill */
         }
         return p;
     }
@@ -923,6 +924,7 @@ void* nova_spawn_pool_acquire(size_t size) {
         if (p) {
             NovaSpawnCtxBase* base = (NovaSpawnCtxBase*)p;
             base->_nova_pool_size = _nova_spawn_pool_class_size[cls];
+            base->_nova_select_pool = NULL;
         }
         return p;
     }
@@ -947,6 +949,7 @@ void* nova_spawn_pool_acquire(size_t size) {
     if (p) {
         NovaSpawnCtxBase* base = (NovaSpawnCtxBase*)p;
         base->_nova_pool_size = _nova_spawn_pool_class_size[cls];
+        base->_nova_select_pool = NULL;
     }
     return p;
 }
