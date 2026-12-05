@@ -1,0 +1,210 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT nvchan select pool ok
+//
+// Plan 244 Ф.2: the fiber's pool of select waiters. A `select` returns its
+// waiters to the fiber that ran it, and the fiber's next `select` takes them
+// again.
+//
+//   reuse: in one fiber the runtime counts exactly two takes that found
+//   no pooled waiter (the first `select`) and 202 served from the pool;
+//   by allocation, the second `select` costs two objects fewer than the
+//   first and 100 more do not accumulate
+//   three kinds of waiter in one fiber stay themselves
+//   no state crosses a fiber: a fiber that pooled waiters finishes, then
+//   another fiber selects on other channels and gets exactly its own
+//   values; two fibers interleaved each keep their own
+//   a cancelled parked `select` leaves nothing behind: the next `select`
+//   of the same fiber gets its value and the loser's stays in its channel
+//
+// The absolute count is not pinned: the arbiter, its mutex and condvar,
+// the arms record and the guard of every lock are still allocated per
+// `select` — that is the remaining cost, measured in the plan.
+
+module standalone.nvchan_select_pool
+
+import std.concurrency.nvchan.{Chan}
+import std.runtime.sync.{AtomicInt}
+
+const N = 100
+
+/// `n` selects on `x` (always fed) next to `y` (never): the sum of what `x` gave.
+fn feed_and_select(x ChanRx[int], y ChanRx[int], tx ChanTx[int], n int) -> int {
+    mut acc = 0
+    mut i = 0
+    while i < n {
+        tx.send(i)
+        select {
+            Some(v) = x => { acc = acc + v }
+            Some(_) = y => { acc = acc + 1000000 }
+        }
+        i = i + 1
+    }
+    acc
+}
+
+/// In the calling fiber: allocations of one more `select` on channels that
+/// were already selected on. A fresh fiber allocates the two waiters.
+fn one_more_select(p ChanPair[int], q ChanPair[int]) -> int {
+    ro before = Mem.alloc_count()
+    if feed_and_select(p.rx, q.rx, p.tx, 1) != 0 {
+        panic("pool: a select took the wrong value")
+    }
+    Mem.alloc_count() - before
+}
+
+/// What the winner gave: `b`'s values come back shifted by 1000.
+fn select_both(a ChanRx[int], b ChanRx[int]) -> int {
+    mut got = 0
+    select {
+        Some(v) = a => { got = v }
+        Some(v) = b => { got = 1000 + v }
+    }
+    got
+}
+
+fn park_two(a ChanRx[int], b ChanRx[int]) -> () {
+    select {
+        Some(_) = a => {}
+        Some(_) = b => {}
+    }
+}
+
+fn main() Io -> () {
+    // Same fiber, same code path: the first `select` allocates its two
+    // waiters, the second takes them from the pool.
+    mut first = AtomicInt.new(0)
+    mut second = AtomicInt.new(0)
+    mut many = AtomicInt.new(0)
+    mut takes = AtomicInt.new(0)
+    mut misses = AtomicInt.new(0)
+    ro takes0 = ChanRx.select_pool_takes()
+    ro misses0 = ChanRx.select_pool_misses()
+    supervised {
+        spawn {
+            ro p = Chan[int].new(4)
+            ro q = Chan[int].new(1)
+            first.store(one_more_select(p, q))
+            second.store(one_more_select(p, q))
+            ro before = Mem.alloc_count()
+            if feed_and_select(p.rx, q.rx, p.tx, N) != (N * (N - 1)) / 2 {
+                panic("pool: a pooled waiter carried a stale value")
+            }
+            many.store(Mem.alloc_count() - before)
+        }
+    }
+    takes.store(ChanRx.select_pool_takes() - takes0)
+    misses.store(ChanRx.select_pool_misses() - misses0)
+    if first.load() < second.load() + 2 {
+        panic("pool: the second select of a fiber allocated its waiters again: first=${first.load().to_str()} second=${second.load().to_str()}")
+    }
+    // The runtime's own count, for the same fiber: its first `select`
+    // found no pooled waiter (two misses), every later one was served.
+    if misses.load() != 2 || takes.load() != 2 * (N + 1) {
+        panic("pool: takes=${takes.load().to_str()} misses=${misses.load().to_str()}, expected 202 and 2")
+    }
+    // Steady state: N more selects cost about N times the second (one
+    // object of slack per select for the channel buffers' occasional
+    // growth) — nothing that accumulates.
+    if many.load() > N * (second.load() + 1) {
+        panic("pool: allocations grow with repeated selects: many=${many.load().to_str()} second=${second.load().to_str()}")
+    }
+
+    // State does not cross fibers: the fiber that pooled N times is gone;
+    // another fiber selects on its own channels and gets its own values.
+    ro u = Chan[int].new(4)
+    ro w = Chan[int].new(1)
+    mut got = AtomicInt.new(0)
+    supervised {
+        spawn {
+            ro sum = feed_and_select(u.rx, w.rx, u.tx, N)
+            got.store(sum)
+        }
+    }
+    if got.load() != (N * (N - 1)) / 2 {
+        panic("pool: a fiber saw another fiber's state")
+    }
+    // Two fibers at once, each on its own pair, opposite winners.
+    ro c1 = Chan[int].new(1)
+    ro d1 = Chan[int].new(1)
+    ro c2 = Chan[int].new(1)
+    ro d2 = Chan[int].new(1)
+    mut r1 = AtomicInt.new(0)
+    mut r2 = AtomicInt.new(0)
+    supervised {
+        spawn { r1.store(select_both(c1.rx, d1.rx)) }
+        spawn { r2.store(select_both(c2.rx, d2.rx)) }
+        spawn {
+            10.to_millis().sleep()
+            d1.tx.send(7)
+            c2.tx.send(9)
+        }
+    }
+    if r1.load() != 1007 || r2.load() != 9 {
+        panic("pool: interleaved fibers mixed their waiters: r1=${r1.load().to_str()} r2=${r2.load().to_str()}")
+    }
+
+    ro ku = Chan[int].new(1)
+    ro ki = Chan[int].new(1)
+    ro ks = Chan[str].new(1)
+    supervised {
+        spawn {
+            mut i = 0
+            while i < 20 {
+                mut sent = 0
+                select {
+                    Some(_) = ki.rx => { sent = -1 }
+                    ku.tx.send(i) => { sent = 1 }
+                    Some(_) = ks.rx => { sent = -2 }
+                }
+                if sent != 1 || ku.rx.recv() != Some(i) {
+                    panic("pool: a waiter came back as another kind at ${i.to_str()}")
+                }
+                i = i + 1
+            }
+        }
+    }
+
+    // A cancelled parked `select` in a fiber that already pooled waiters:
+    // the fiber's next `select` works and the loser's value stays.
+    ro e = Chan[int].new(1)
+    ro f = Chan[int].new(1)
+    ro tok = CancelToken.new()
+    mut again = AtomicInt.new(0)
+    supervised(cancel: tok) {
+        spawn {
+            ro p = Chan[int].new(1)
+            p.tx.send(1)
+            select {
+                Some(v) = p.rx => { again.store(v) }
+                Some(_) = e.rx => { again.store(-1) }
+            }
+            park_two(e.rx, f.rx)
+        }
+        spawn {
+            20.to_millis().sleep()
+            tok.cancel("test")
+        }
+    }
+    supervised {
+        spawn {
+            select {
+                Some(v) = e.rx => { again.fetch_add(100 * v) }
+                Some(v) = f.rx => { again.fetch_add(10 * v) }
+            }
+        }
+        spawn {
+            20.to_millis().sleep()
+            e.tx.send(5)
+            f.tx.send(3)
+        }
+    }
+    // `e` woke the parked `select` with 5; `f`'s 3, sent after, was never taken
+    if again.load() != 501 {
+        panic("pool: after a cancelled park the next select is wrong: ${again.load().to_str()}")
+    }
+    if f.rx.recv() != Some(3) {
+        panic("pool: the loser's value did not stay in its channel")
+    }
+
+    println("nvchan select pool ok")
+}

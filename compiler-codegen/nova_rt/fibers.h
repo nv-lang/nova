@@ -2225,6 +2225,21 @@ typedef struct {
      * FATAL-if-forgotten discipline as schedlink above (a missing mirror makes
      * the runtime's anchor write land on the first user-capture field). */
     NovaFiberAnchor*     _nova_fiber_anchor;
+    /* Plan 244 Ф.2: per-fiber free list of `select` waiters of
+     * std.concurrency.nvchan (a `NovaSelectPool`, channels.h), NULL until
+     * the fiber first returns a waiter. One pointer, so a spawn that never
+     * `select`s pays nothing for it; the block it names is allocated lazily.
+     * The context is an uncollectable block, i.e. a scanned root, so the
+     * waiters in the pool stay reachable. Lifecycle: zero on a fresh
+     * context and on every reuse from the spawn-context pool
+     * (`nova_spawn_pool_acquire` memsets a recycled buffer and sets the
+     * field on a fresh one), dropped with the
+     * context (`nova_spawn_pool_release` frees it) — the pool never moves
+     * to another fiber. Accessed only through nova_fn_nvchan_pool_take /
+     * _give. Mirrored by `emit_spawn_ctx_anchor_field` (after the anchor)
+     * in all three codegen layouts — the same FATAL-if-forgotten rule as
+     * the fields above. LAST base field. */
+    void*                _nova_select_pool;
 } NovaSpawnCtxBase;
 
 /* Plan 83.4.5.7: helper — CAS fiber state. Returns true if CAS succeeded.

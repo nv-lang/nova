@@ -14656,10 +14656,14 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     // user-capture field instead.
 
     /// Layout mirror of `NovaSpawnCtxBase::_nova_fiber_anchor` (fibers.h) —
-    /// the LAST base field, after `schedlink`, before any user capture.
+    /// after `schedlink`, before any user capture — and of the LAST base
+    /// field, `_nova_select_pool` (Plan 244 Ф.2, the per-fiber pool of
+    /// nvchan `select` waiters). The same three layouts emit both.
     fn emit_spawn_ctx_anchor_field(&mut self) {
         let _ = writeln!(self.lambda_forward_decls,
             "    NovaFiberAnchor* _nova_fiber_anchor;");
+        let _ = writeln!(self.lambda_forward_decls,
+            "    void* _nova_select_pool;");
     }
 
     /// Arm the anchor and open the region it guards. Must be emitted right
@@ -53191,21 +53195,42 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         Ok(result_tmp)
     }
 
+    /// Plan 244 Ф.2 — the pool kind of a select waiter: FNV-1a over its
+    /// monomorphic C type (`Nova_SelectRecv____nova_int`), kept in the
+    /// positive `i63` range. Stable within one compiler: the type name is
+    /// the mangling the emitter gives the instantiation.
+    fn nvchan_waiter_key(waiter_c_type: &str) -> i64 {
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        for byte in waiter_c_type.bytes() {
+            hash ^= byte as u64;
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        ((hash >> 1) as i64) | 1
+    }
+
     /// Emit `select { ... }` over `std.concurrency.nvchan` channels —
     /// Plan 244 Ф.2 (D94, D414 §3). The compiler only unfolds the form;
     /// everything about the channels lives in the `.nv` layer:
     ///
     /// ```text
-    /// arms = nvchan.select_begin()
-    /// w0   = rx0.select_arm(arms, 0, mode0, guard0)     // receive arm
-    /// w1   = tx1.select_arm(arms, 1, v1, guard1)        // send arm
-    /// which = arms.decide(has_default)                  // probe, park, clean up
+    /// arms = SelectArms.new()
+    /// w0   = pool_take(kind) or a fresh record;  rx0.select_value(w0, arms, 0, g0, kind)
+    /// w1   = ...;                                tx1.select_send(w1, arms, 1, v1, g1, kind)
+    /// defer { w0.leave(-1, ch0); w1.leave(-1, ch1) }     // a cancelled park
+    /// arms.start()
+    /// while arms.next() gives an arm: probe it once, in shuffled order
+    /// which = arms.finish(which, dead, has_default)       // `_` arm or the park
+    /// leave(w, which, ch) for every arm; a spent waiter goes back to the pool
     /// if which == 0 { v = w0.unwrap(); <body> } else if ...
+    /// leave(w, -1, ch) for every arm: the winner's waiter is pooled too
     /// ```
     ///
-    /// Channel expressions and send values are evaluated once, up front,
-    /// as in the runtime path. `decide` has already unregistered every
-    /// arm that lost before any arm body runs.
+    /// The waiter comes from the running fiber's pool (channels.h
+    /// `nova_fn_nvchan_pool_take` / `_give`): the runtime keeps an opaque
+    /// pointer and this emitter, which knows the monomorphic C type, casts
+    /// it — Nova has no cast from `*()` to a record. Channel expressions
+    /// and send values are evaluated once, up front, as in the runtime
+    /// path. Every arm that lost is unregistered before any arm body runs.
     fn emit_select_nvchan(&mut self, arms: &[crate::ast::SelectArm]) -> Result<String, String> {
         use crate::ast::{CallArg, Expr, ExprKind, ExprId, SelectOp};
         use crate::types::ResolvedType;
@@ -53229,9 +53254,48 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         fn method(span: crate::diag::Span, next_id: &std::cell::Cell<u32>, obj: Expr, name: &str) -> Expr {
             synth(span, next_id, ExprKind::Member { obj: Box::new(obj), name: name.to_string() })
         }
+        // A synthesized call carries the type the checker would have given it.
+        fn call0(
+            ck: &mut CEmitter,
+            span: crate::diag::Span,
+            next_id: &std::cell::Cell<u32>,
+            func: Expr,
+            args: Vec<Expr>,
+            ret: ResolvedType,
+        ) -> Result<(Expr, String), String> {
+            let c = synth(span, next_id, ExprKind::Call {
+                func: Box::new(func),
+                args: args.into_iter().map(CallArg::Item).collect(),
+                trailing: None,
+            });
+            let c_ty = ck.resolved_type_to_c(&ret)?;
+            ck.resolved_types.insert(c.id, ret);
+            Ok((c, c_ty))
+        }
+        // `leave` unlinks the waiter and returns 1 when it is spent; then it
+        // goes back to the fiber's pool. The cast of the opaque pointer is
+        // made here, in C the emitter writes itself.
+        fn release(
+            ck: &mut CEmitter,
+            w: &str,
+            ch_tmp: &str,
+            won: &str,
+            key: i64,
+            waiter_c_type: &str,
+        ) {
+            let leave_sym = format!(
+                "{}_method_leave",
+                waiter_c_type.trim_end_matches('*').strip_prefix("Nova_").unwrap_or(waiter_c_type)
+            );
+            ck.line(&format!(
+                "if ({}({}, {}, {}.ch)) {{ nova_fn_nvchan_pool_give({}, (void*)({})); }}",
+                leave_sym, w, won, ch_tmp, key, w
+            ));
+        }
         let next_id = std::cell::Cell::new(0xF000_0000);
         let has_default = arms.iter().any(|a| matches!(a.op, SelectOp::Default));
         let int_ty = ResolvedType::Scalar { width: 64, signed: true, wide_default: true };
+        let unit_ty = || ResolvedType::Named { name: "nova_unit".to_string(), module: vec![], args: vec![] };
 
         let result_tmp = self.fresh_tmp_named("sel");
         self.line(&format!("nova_unit {};", result_tmp));
@@ -53272,6 +53336,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
 
         // One waiter per channel arm; channel arms are numbered in arm order.
         let mut waiters: Vec<Option<String>> = Vec::with_capacity(arms.len());
+        // Each arm's channel, evaluated once into a temporary: the probe
+        // and the cleanup take the channel as an argument.
+        let mut chan_tmps: Vec<Option<String>> = Vec::with_capacity(arms.len());
+        // Per arm: its pool kind and the waiter's C type.
+        let mut pool_kinds: Vec<Option<(i64, String)>> = Vec::with_capacity(arms.len());
         let mut index = 0i64;
         for (i, arm) in arms.iter().enumerate() {
             // `None = rx` waits for closed+empty, `Some(v) = rx` for a value,
@@ -53290,6 +53359,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 SelectOp::Send { chan, value } => (chan, false, "select_send", Some(value.clone())),
                 SelectOp::Default => {
                     waiters.push(None);
+                    chan_tmps.push(None);
+                    pool_kinds.push(None);
                     continue;
                 }
             };
@@ -53299,62 +53370,90 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             let waiter_ty = ResolvedType::Named {
                 name: if recv { "SelectRecv" } else { "SelectSend" }.to_string(),
                 module: vec![],
-                args: vec![element],
+                args: vec![element.clone()],
             };
-            let mut args = vec![ident(span, &next_id, &arms_tmp), lit(span, &next_id, index)];
+            let chan_rt = self.resolved_types.get(&chan.id).cloned().ok_or_else(|| {
+                "select: the channel expression has no resolved type".to_string()
+            })?;
+            let chan_ty = self.resolved_type_to_c(&chan_rt)?;
+            let chan_c = self.emit_expr(chan)?;
+            let chan_tmp = self.fresh_tmp_named("sel_ch");
+            self.line(&format!("{} {} = {};", chan_ty, chan_tmp, chan_c));
+            self.var_types.insert(chan_tmp.clone(), chan_ty);
+            chan_tmps.push(Some(chan_tmp.clone()));
+
+            // The waiter's kind for the fiber's pool: a hash of its
+            // monomorphic C type, so it names element type AND direction.
+            let ty = self.resolved_type_to_c(&waiter_ty)?;
+            let key = Self::nvchan_waiter_key(&ty);
+
+            // The waiter comes from the fiber's pool, or is fresh: a zeroed
+            // record — the bind below writes every mutable field; `kind`
+            // is written here, once, and never changes.
+            let tmp = self.fresh_tmp_named("sel_w");
+            self.var_types.insert(tmp.clone(), ty.clone());
+            self.line(&format!(
+                "{} {} = ({})nova_fn_nvchan_pool_take({});",
+                ty, tmp, ty, key
+            ));
+            self.line(&format!("if (!{}) {{", tmp));
+            self.indent += 1;
+            self.line(&format!(
+                "{} = ({})nova_alloc(sizeof({}));",
+                tmp, ty, ty.trim_end_matches('*')
+            ));
+            self.line(&format!("({})->kind = {};", tmp, key));
+            self.indent -= 1;
+            self.line("}");
+            // A pooled waiter must come back as its own kind: the runtime
+            // keys the list by this number, the record remembers it.
+            self.line(&format!("if (({})->kind != {}) {{", tmp, key));
+            self.indent += 1;
+            self.line(
+                "nv_panic(nova_str_from_cstr(\"select: a pooled waiter came back as another kind\"));",
+            );
+            self.indent -= 1;
+            self.line("}");
+
+            // Bind it to this arm of this `select`.
+            let mut args = vec![
+                ident(span, &next_id, &tmp),
+                ident(span, &next_id, &arms_tmp),
+                lit(span, &next_id, index),
+            ];
             if let Some(value) = value {
                 args.push(*value);
             }
             args.push(ident(span, &next_id, &guard_tmps[i]));
-            index += 1;
-            let func = method(span, &next_id, chan.clone(), register);
-            let c = synth(span, &next_id, ExprKind::Call {
-                func: Box::new(func),
-                args: args.into_iter().map(CallArg::Item).collect(),
-                trailing: None,
-            });
-            let ty = self.resolved_type_to_c(&waiter_ty)?;
-            self.resolved_types.insert(c.id, waiter_ty);
+            args.push(lit(span, &next_id, key));
+            let func = method(span, &next_id, ident(span, &next_id, &chan_tmp), register);
+            let (c, _) = call0(self, span, &next_id, func, args, unit_ty())?;
             let c_str = self.emit_expr(&c)?;
-            let tmp = self.fresh_tmp_named("sel_w");
-            self.line(&format!("{} {} = {};", ty, tmp, c_str));
-            self.var_types.insert(tmp.clone(), ty);
+            self.line(&format!("(void)({});", c_str));
+            pool_kinds.push(Some((key, ty.clone())));
+            index += 1;
             waiters.push(Some(tmp));
         }
 
-        // A synthesized call carries the type the checker would have given it.
-        // A synthesized call carries the type the checker would have given it.
-        fn call0(
-            ck: &mut CEmitter,
-            span: crate::diag::Span,
-            next_id: &std::cell::Cell<u32>,
-            func: Expr,
-            args: Vec<Expr>,
-            ret: ResolvedType,
-        ) -> Result<(Expr, String), String> {
-            let c = synth(span, next_id, ExprKind::Call {
-                func: Box::new(func),
-                args: args.into_iter().map(CallArg::Item).collect(),
-                trailing: None,
-            });
-            let c_ty = ck.resolved_type_to_c(&ret)?;
-            ck.resolved_types.insert(c.id, ret);
-            Ok((c, c_ty))
-        }
-        let unit_ty = || ResolvedType::Named { name: "nova_unit".to_string(), module: vec![], args: vec![] };
+        // The waiter's channel: `ChanRx`/`ChanTx` keep it in their `ch` field.
+        let chan_of = |w: &str| -> Option<String> {
+            waiters.iter().position(|t| t.as_deref() == Some(w)).and_then(|i| chan_tmps[i].clone())
+        };
         // Cleanup on EVERY exit — a cancelled park throws out of `finish`:
-        // one `defer` of every arm's `leave`. The normal path calls `leave`
-        // again with the winner before any arm body runs; `leave` is
-        // idempotent.
+        // one `defer` of every arm's `leave`. Its result is dropped on
+        // purpose: on that path the waiters are only unregistered, not
+        // pooled. The normal path releases with the winner before any arm
+        // body runs and once more after it; `leave` is idempotent.
         let mut leave_stmts: Vec<crate::ast::Stmt> = Vec::new();
         for w in waiters.iter().flatten() {
+            let ch_tmp = chan_of(w).expect("every waiter has its channel");
             let (c, _) = call0(
                 self,
                 span,
                 &next_id,
                 method(span, &next_id, ident(span, &next_id, w), "leave"),
-                vec![lit(span, &next_id, -1)],
-                ResolvedType::Named { name: "nova_unit".to_string(), module: vec![], args: vec![] },
+                vec![lit(span, &next_id, -1), method(span, &next_id, ident(span, &next_id, &ch_tmp), "ch")],
+                int_ty.clone(),
             )?;
             leave_stmts.push(crate::ast::Stmt::Expr(c));
         }
@@ -53401,19 +53500,24 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.line("break;");
         self.indent -= 1;
         self.line("}");
-        // Every probe call is emitted up front: a call's temporaries are
-        // declared where it is emitted, and the chain nests blocks.
-        let mut probe_cs: Vec<(usize, String)> = Vec::new();
+        // Each arm is probed exactly once, in the shuffled order, when the
+        // loop reaches it. Every arm gets a block of its own: a call's
+        // temporaries are declared where the call is emitted, and a chain
+        // of `else if` would nest the later arms' temporaries inside the
+        // earlier arms' blocks.
         for (idx, w) in waiters.iter().enumerate().filter_map(|(i, w)| w.as_ref().map(|w| (i, w))) {
-            let (probe, _) = call0(self, span, &next_id, method(span, &next_id, ident(span, &next_id, w), "probe"), Vec::new(), int_ty.clone())?;
-            probe_cs.push((idx, self.emit_expr(&probe)?));
-        }
-        let mut first_arm = true;
-        for (idx, probe_c) in &probe_cs {
-            let kw = if first_arm { "if" } else { "} else if" };
-            first_arm = false;
-            self.line(&format!("{} ({} == {}) {{", kw, next_tmp, idx));
+            let ch_tmp = chan_of(w).expect("every waiter has its channel");
+            let (probe, _) = call0(
+                self,
+                span,
+                &next_id,
+                method(span, &next_id, ident(span, &next_id, w), "probe"),
+                vec![method(span, &next_id, ident(span, &next_id, &ch_tmp), "ch")],
+                int_ty.clone(),
+            )?;
+            self.line(&format!("if ({} == {}) {{", next_tmp, idx));
             self.indent += 1;
+            let probe_c = self.emit_expr(&probe)?;
             self.line(&format!("int {} = {};", probe_tmp, probe_c));
             self.line(&format!("if ({} >= 0) {{", probe_tmp));
             self.indent += 1;
@@ -53425,8 +53529,6 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             self.indent -= 1;
             self.line("}");
             self.indent -= 1;
-        }
-        if !first_arm {
             self.line("}");
         }
         self.line(&format!("if ({} >= 0) {{", which_tmp));
@@ -53447,18 +53549,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         let finish_c = self.emit_expr(&finish)?;
         self.line(&format!("{} = {};", which_tmp, finish_c));
 
-        // Losers are unregistered before the winning arm's body runs.
-        for w in waiters.iter().flatten() {
-            let (leave, _) = call0(
-                self,
-                span,
-                &next_id,
-                method(span, &next_id, ident(span, &next_id, w), "leave"),
-                vec![ident(span, &next_id, &which_tmp)],
-                unit_ty(),
-            )?;
-            let leave_c = self.emit_expr(&leave)?;
-            self.line(&format!("(void)({});", leave_c));
+        // Losers are unregistered before the winning arm's body runs; the
+        // ones `leave` reports spent go back to the fiber's pool.
+        for (idx, w) in waiters.iter().enumerate().filter_map(|(i, w)| w.as_ref().map(|w| (i, w))) {
+            let ch_tmp = chan_of(w).expect("every waiter has its channel");
+            let (key, ty) = pool_kinds[idx].clone().expect("every waiter has its kind");
+            release(self, w, &ch_tmp, &which_tmp, key, &ty);
         }
 
         let mut first = true;
@@ -53499,6 +53595,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             self.indent -= 1;
         }
         if !first { self.line("}"); }
+        // The winner's waiter, after its body has read the value.
+        for (idx, w) in waiters.iter().enumerate().filter_map(|(i, w)| w.as_ref().map(|w| (i, w))) {
+            let ch_tmp = chan_of(w).expect("every waiter has its channel");
+            let (key, ty) = pool_kinds[idx].clone().expect("every waiter has its kind");
+            release(self, w, &ch_tmp, "((nova_int)-1LL)", key, &ty);
+        }
         self.leave_defer_scope(defer_scope);
 
         Ok(result_tmp)
