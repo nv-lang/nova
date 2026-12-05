@@ -34127,7 +34127,13 @@ impl<'a> BoundCtx<'a> {
             self.walk_stmt(s, scope, errors);
         }
         if let Some(t) = &b.trailing {
-            self.walk_expr(t, scope, errors);
+            // The parser keeps a block-form statement that ends a block as the
+            // block's tail: a trailing `select { .. }` is still a statement.
+            if lone_statement_select(t).is_some() {
+                self.walk_stmt_expr(t, scope, errors);
+            } else {
+                self.walk_expr(t, scope, errors);
+            }
         }
         // Восстановим shadowed bindings (block-out).
         for (n, prev) in snapshot {
@@ -34138,9 +34144,25 @@ impl<'a> BoundCtx<'a> {
         }
     }
 
+    /// [E_SELECT_VALUE] (D94): the expression a statement consists of. A
+    /// `select` here is the statement form the decision defines; any other
+    /// position has no value to give. The statement form reaches this walker
+    /// wrapped: the parser hands a block-form expression statement over as a
+    /// block whose only content is the `select`.
+    fn walk_stmt_expr(&self, e: &Expr, scope: &mut HashMap<String, TypeRef>, errors: &mut Vec<Diagnostic>) {
+        SELECT_AS_STATEMENT.with(|c| c.set(true));
+        match lone_statement_select(e) {
+            Some(inner) => {
+                let inner = inner.clone();
+                self.walk_expr(&inner, scope, errors);
+            }
+            None => self.walk_expr(e, scope, errors),
+        }
+    }
+
     fn walk_stmt(&self, s: &Stmt, scope: &mut HashMap<String, TypeRef>, errors: &mut Vec<Diagnostic>) {
         match s {
-            Stmt::Expr(e) => self.walk_expr(e, scope, errors),
+            Stmt::Expr(e) => self.walk_stmt_expr(e, scope, errors),
             Stmt::Let(d) => {
                 self.walk_expr(&d.value, scope, errors);
                 // №386 (Plan p386-bound-doors): explicit `ro x: T = …` / `mut x: T = …`
@@ -34222,6 +34244,7 @@ impl<'a> BoundCtx<'a> {
     }
 
     fn walk_expr(&self, e: &Expr, scope: &mut HashMap<String, TypeRef>, errors: &mut Vec<Diagnostic>) {
+        let select_as_statement = SELECT_AS_STATEMENT.with(|c| c.replace(false));
         // Проверяем сам call перед рекурсией в args (порядок не важен).
         self.check_call_bounds(e, scope, errors);
         // Plan 221.1 №88 (i): structural receiver shape enforcement
@@ -34613,6 +34636,18 @@ impl<'a> BoundCtx<'a> {
             }
             ExprKind::Loop { body, .. } => self.walk_block(body, scope, errors),
             ExprKind::Select { arms } => {
+                // [E_SELECT_VALUE] (D94): the form has the type `()` -- the value of
+                // the arm that fired is not its result. Used as a value, it passed
+                // `nova check` and died in the emitted C on an undeclared name.
+                if !select_as_statement {
+                    errors.push(Diagnostic::new(
+                        "[E_SELECT_VALUE] `select` is a statement: it has no value, so the \
+                         value of the arm that fires cannot be its result. Bind the value \
+                         inside the arm body, or assign it there to a variable declared \
+                         before the `select` (D94).",
+                        e.span,
+                    ));
+                }
                 for arm in arms {
                     match &arm.op {
                         SelectOp::Recv { chan, .. } => self.walk_expr(chan, scope, errors),
@@ -47093,6 +47128,28 @@ impl ConsumeRegistry {
 /// `Timestamp @to_zoned`'s `ro sec = if .. { .. } else { .. }` became the
 /// program's `fn sec(str) -> Section`, and the C code zeroed the time of day.
 /// The key cannot collide with a Nova identifier (it starts with U+0001).
+/// [E_SELECT_VALUE]: the `select` a statement consists of, when the statement
+/// is the statement form -- a bare `select { .. }`, or that `select` wrapped
+/// in a block that holds nothing else.
+fn lone_statement_select(e: &Expr) -> Option<&Expr> {
+    if matches!(e.kind, ExprKind::Select { .. }) {
+        return Some(e);
+    }
+    let ExprKind::Block(b) = &e.kind else { return None };
+    match (b.stmts.as_slice(), &b.trailing) {
+        ([], Some(t)) if matches!(t.kind, ExprKind::Select { .. }) => Some(t.as_ref()),
+        ([Stmt::Expr(inner)], None) if matches!(inner.kind, ExprKind::Select { .. }) => Some(inner),
+        _ => None,
+    }
+}
+
+// [E_SELECT_VALUE]: set for the expression a statement consists of, taken by
+// the `walk_expr` that receives it -- so only that `select` reads as the
+// statement form, and a `select` nested anywhere else reads as a value.
+thread_local! {
+    static SELECT_AS_STATEMENT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// `[E_UNKNOWN_METHOD] no method `name`` was already reported at `span`.
 fn already_refused_as_unknown_method(
     errors: &[Diagnostic],

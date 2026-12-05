@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_SELECT_VALUE
+//
+// D94: `select` is a statement. The value of the arm that fires is not its
+// result -- the form has the type `()`. Used as a value, it used to pass
+// `nova check` and die in the emitted C on an undeclared name.
+//
+// Every position that asks the form for a value is refused by name. The
+// statement form itself is the positive side: spec_tests/conformance/
+// standalone/nvchan_select_ready.nv and select_builtin_control.nv.
+// Both channel families are refused alike (std.concurrency.nvchan and the
+// intrinsic `Channel`).
+
+module neg.select_as_value_neg
+
+import std.concurrency.nvchan.{Chan}
+
+fn by_let(rx ChanRx[int]) -> int {
+    ro v = select { // nova:expect E_SELECT_VALUE -- a `select` as a let initializer
+        Some(x) = rx => { x }
+        _ => { 0 }
+    }
+    v
+}
+
+fn by_return(rx ChanRx[int]) -> int {
+    return select { // nova:expect E_SELECT_VALUE -- a `select` as the returned value
+        Some(x) = rx => { x }
+        _ => { 0 }
+    }
+}
+
+fn by_argument(rx ChanRx[int], take fn(int) -> int) -> int {
+    take(select { // nova:expect E_SELECT_VALUE -- a `select` as a call argument
+        Some(x) = rx => { x }
+        _ => { 0 }
+    })
+}
+
+fn by_builtin(rx ChanReader[int]) -> int {
+    ro v = select { // nova:expect E_SELECT_VALUE -- the intrinsic `Channel` family
+        Some(x) = rx => { x }
+        _ => { 0 }
+    }
+    v
+}
+
+fn main() Io -> () {
+    ro a = Chan[int].new(1)
+    a.tx.send(1)
+    println("${by_let(a.rx)} ${by_return(a.rx)} ${by_argument(a.rx, |v| v)} ${by_builtin(Channel[int].new(1).1)}")
+}
