@@ -10326,6 +10326,7 @@ impl<'a> TypeCheckCtx<'a> {
                             Self::resolved_to_typeref_tp(&rt, d.value.span)
                         })
                         .or_else(|| self.closure_literal_fn_typeref(&d.value, scope))
+                        .map(|t| self.bind_call_result_generics(t, &d.value, scope))
                     {
                         Some(t) => { scope.insert(name, t); }
                         // #1657: still a local -- it shadows every outer name.
@@ -14712,6 +14713,43 @@ impl<'a> TypeCheckCtx<'a> {
     /// no-modifier type = mut content-view). Shared between the annotated
     /// path (`f1_check_assign_let`) and the unannotated path (`f1_stmt`
     /// `Stmt::Let` — `mut b = a` with no `ann`).
+    /// The type of an unannotated binding whose initializer is a method call
+    /// (registry 221.1 TBD): every channel hands out the declared result with
+    /// the receiver's generic parameter still in place -- `a.ptr()` of
+    /// `Vec[T]` reads `*mut T` -- so a rule that needs the ELEMENT met a
+    /// residual letter and stayed silent (D216's byte methods through
+    /// `mut p = a.ptr()`: `nova check` PASS, the build refusing the same
+    /// line). The parameter is instantiated from the call-site receiver: the
+    /// declared generic names of its type, positionally, against its actual
+    /// type arguments (`Vec[int]` -> `{T: int}`). A letter the receiver does
+    /// not declare (a method's own generic) is left alone.
+    fn bind_call_result_generics(
+        &self,
+        ty: TypeRef,
+        init: &Expr,
+        scope: &HashMap<String, TypeRef>,
+    ) -> TypeRef {
+        let ExprKind::Call { func, .. } = &init.kind else { return ty };
+        let ExprKind::Member { obj, .. } = &func.kind else { return ty };
+        let Some(recv) = self.infer_expr_type(obj, scope) else { return ty };
+        let (owner, args): (&str, &[TypeRef]) = match &recv {
+            TypeRef::Named { path, generics, .. } => (path.last().map_or("", String::as_str), generics),
+            TypeRef::Array(elem, _) => ("Vec", std::slice::from_ref(elem.as_ref())),
+            _ => return ty,
+        };
+        let Some(decl) = self.types.get(owner) else { return ty };
+        if decl.generics.len() != args.len() || args.is_empty() {
+            return ty;
+        }
+        let subst: HashMap<String, TypeRef> = decl
+            .generics
+            .iter()
+            .zip(args)
+            .map(|(g, a)| (g.name.clone(), a.clone()))
+            .collect();
+        subst_typeref(&ty, &subst)
+    }
+
     fn let_target_content_is_mut(ann: Option<&TypeRef>, binding_mut: bool) -> bool {
         match ann {
             Some(a) if a.is_readonly() => false,
