@@ -66,8 +66,8 @@ fn Checker mut @type_static_call(e Node, kids []Node) -> bool {
     mut ns = ""
     match @ctx.defs.def_of(expr_leaf_name(head)) {
         None => {
-            // A BOUND VALUE of that name hides the namespace (D29), as it hides
-            // a type: the call is a method call on that value, the later doors'.
+            // SILENT-OK: a BOUND VALUE of that name hides the namespace (D29), as
+            // it hides a type -- the call is a method call on that value.
             if @scope.is_bound(expr_leaf_name(head)) { return false }
             if !@namespace_owns(expr_leaf_name(head), leaf_text(kids[2])) {
                 // SILENT-OK: no visible static under that namespace -- the
@@ -367,7 +367,7 @@ fn Checker mut @static_args_fit(kids []Node, row FnRow, key []ArgSpec) -> bool {
         match @binding_refusal(row, key) {
             Some(m) => @reject_first_leaf_of(kids, m)
             None => ice_at(
-                "novac/src/check/static_call.nv:363",
+                "novac/src/check/static_call.nv:369",
                 "check: a static call's arguments do not bind, and the binding names no fault")
         }
         return false
