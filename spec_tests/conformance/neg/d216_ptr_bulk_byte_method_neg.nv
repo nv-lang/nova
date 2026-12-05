@@ -45,3 +45,15 @@ test "compare_bytes takes a byte pointer argument" {
         ro _ = s.compare_bytes(f.ptr() as *int, 1)
     }
 }
+
+test "fill_bytes through a generic accessor is typed by its receiver" {
+    mut wide []int = [1, 2]
+    mut bytes []u8 = [1, 2]
+    unsafe {
+        ro w = wide.ptr()
+        // nova:expect E_PTR_BULK_BYTE_METHOD -- `[]int @ptr()` hands out a pointer to `int`
+        w.fill_bytes(0, 1)
+        ro b = bytes.ptr()
+        b.fill_bytes(0, 1)
+    }
+}
