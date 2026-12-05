@@ -1,0 +1,11 @@
+module derive_serde.neg_23
+
+// `#serde` IS A DECLARATION ATTRIBUTE OF A TYPE (D382): before a function it
+// marks nothing it may mark.
+// NOVAC_EXPECT only valid before `type`
+import std.encoding.serde.{Serialize}
+
+#serde(tag = "k")
+fn main() {
+    println(1)
+}

@@ -44,7 +44,7 @@ import ../source.{SourceText, PreludeOptOut}
 import ../lex.{lex, reserialize, Token}
 import ../parse.{parse}
 import ../tree.{Node, NodeKind, raw_node}
-import ../check.{check_with_prelude, check_instance_with_prelude, derive_serialize_text, DerivedText}
+import ../check.{check_with_prelude, check_instance_with_prelude, derive_serialize_decls, DerivedText}
 import ../diag.{Diagnostic, ice_at}
 import ../emit_c.{emit, Instantiation, shell_surface}
 import ../mono.{Reach, reachable}
@@ -632,7 +632,7 @@ fn front_with_prelude(text str, decls []Node, interop InteropTable, embeds Embed
     ro parsed = parse(tokens_of(text))
     ro tree = if target_os == "" { parsed } else { filter_cfg(parsed, target_os) }
     ro ctx = context_with_prelude(tree, decls, interop, embeds, text, prelude_opt_out, target_os)
-    ro derived = derive_serialize_text(ctx)
+    ro derived = derive_serialize_decls(ctx, file_decls(tree))
     if derived.text == "" {
         return Front { src: SourceText { text }, tree, ctx, at: text.byte_len(), derived }
     } else {

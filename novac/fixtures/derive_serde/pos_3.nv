@@ -1,0 +1,25 @@
+module derive_serde.pos_3
+
+// THE KEYS A `#impl(Serialize)` RECORD READS AND NEEDS NOTHING OF (D435,
+// D436): `deny_unknown_fields` restates the default, `alias` and `default`
+// speak of reading back, which the serialize direction never does. The type
+// derives, and its keys are its fields' own names.
+import std.encoding.serde.{Serialize, json_encode}
+
+#serde(deny_unknown_fields)
+#impl(Serialize)
+type Dto {
+    #serde(default = "zero")
+    n int
+    #serde(alias = "old_s")
+    s str
+}
+
+fn zero() -> int {
+    0
+}
+
+fn main() {
+    ro d = Dto { n: 3, s: "x" }
+    println(json_encode(d) ?? "fail")
+}

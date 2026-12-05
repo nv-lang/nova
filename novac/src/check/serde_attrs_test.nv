@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// novac/src/check/serde_attrs_test.nv -- `#serde(...)` (D382, D435, D436): the
+// ADDRESS of each refusal and the controls around it.
+//
+// The codes themselves are pinned by FIXTURES (novac/fixtures/derive_serde/
+// neg_5..neg_25, one per `E_SERDE_*`), which the fixture guard reads and the
+// differential runs against the oracle. What only a module test can pin is
+// WHERE each refusal points and HOW MANY there are: a malformed annotation at
+// the key that breaks it, a legal one that says the wrong thing about its
+// type at the type's name, and -- the half that is a control -- a well-formed
+// annotation that is refused by NOTHING: not by the generic attribute door,
+// not as a parser fallback.
+//
+// Donor: none -- the rules are D382/D435/D436's own; the test shape is
+// share_kind_test.nv's.
+// Guarded by: check-novac-module-tests.sh.
+module novac.check
+
+import ../source.{SourceText}
+import ../lex.{lex}
+import ../parse.{parse}
+import ../sem.{collect, InteropTable}
+import ../tree.{Node}
+
+/// Every diagnostic of `text` whose message holds `needle`, as
+/// "<offset>:<message>" lines -- empty when none does.
+fn sa_lines(text str, needle str) -> []str {
+    ro src = SourceText { text }
+    ro tree = parse(lex(text))
+    ro (diags, _) = check(tree, src, collect(tree, []Node.new(), InteropTable.new()))
+    mut out = []str.new()
+    for d in diags {
+        if d.message.contains(needle) { out.push("${d.lo}:${d.message}") }
+    }
+    out
+}
+
+/// `module m`, a blank line, then `body`: the layout every case below is
+/// written in, so the first attribute starts at byte 10.
+fn sa_file(body str) -> str => "module m\n\n${body}"
+
+const SA_GENERIC = "an effect attribute is read but not compiled yet"
+
+test "an unknown key: E_SERDE_BAD_ATTRIBUTE, at the key, and by nothing else" {
+    // `#serde(` is seven bytes: the key starts at byte 17.
+    ro src = sa_file("#serde(nope = \"x\")\n#impl(Serialize)\ntype Bad enum\n    | A\n    | B\n")
+    ro hit = sa_lines(src, "E_SERDE_BAD_ATTRIBUTE")
+    assert(hit.len() == 1, "one refusal for the key, got ${hit.len()}")
+    assert(hit[0].starts_with("17:"), "at the key itself (byte 17) -- got ${hit[0]}")
+    assert(hit[0].contains("unknown serde attribute `nope`"), "names the key -- got ${hit[0]}")
+    assert(sa_lines(src, SA_GENERIC).len() == 0, "not the generic attribute refusal as well")
+}
+
+test "`#serde` with no argument list is refused at the word `serde`" {
+    ro src = sa_file("#serde\n#impl(Serialize)\ntype Bad enum\n    | A\n")
+    ro hit = sa_lines(src, "E_SERDE_BAD_ATTRIBUTE")
+    assert(hit.len() == 1, "one refusal, got ${hit.len()}")
+    assert(hit[0].contains("requires arguments"), "says what is missing -- got ${hit[0]}")
+}
+
+test "a key with no string is refused where the string belongs" {
+    // `#serde(tag)` is eleven bytes: the `)` at byte 20 stands where the
+    // string does.
+    ro src = sa_file("#serde(tag)\n#impl(Serialize)\ntype Bad enum\n    | A\n")
+    ro hit = sa_lines(src, "E_SERDE_BAD_ATTRIBUTE")
+    assert(hit.len() == 1, "one refusal, got ${hit.len()}")
+    assert(hit[0].starts_with("20:"), "at the token in the string's place -- got ${hit[0]}")
+    assert(hit[0].contains("`tag` requires a string value"), "names the key -- got ${hit[0]}")
+}
+
+test "a tagging key on a record: E_SERDE_TAGGING_ON_NON_SUM, at the type's name" {
+    // The annotation is well-formed; what it says about the type is the
+    // derive's question, answered at the type: `#serde(tag = \"k\")\n` is
+    // seventeen bytes, `#impl(Serialize)\n` as many, `type ` six -- 50.
+    ro src = sa_file("#serde(tag = \"k\")\n#impl(Serialize)\ntype Rec {\n    a int\n}\n")
+    ro hit = sa_lines(src, "E_SERDE_TAGGING_ON_NON_SUM")
+    assert(hit.len() == 1, "one refusal, got ${hit.len()}")
+    assert(hit[0].starts_with("50:"), "at the name `Rec` (byte 50) -- got ${hit[0]}")
+    assert(hit[0].contains("type `Rec` is not a sum type"), "names the type -- got ${hit[0]}")
+    assert(sa_lines(src, SA_GENERIC).len() == 0, "the generic attribute door keeps quiet about a form the language has")
+}
+
+test "`#serde` before a function: only valid before `type`, at the attribute" {
+    ro src = sa_file("#serde(tag = \"k\")\nfn f() -> int => 1\n")
+    ro hit = sa_lines(src, "only valid before `type`")
+    assert(hit.len() == 1, "one refusal, got ${hit.len()}")
+    assert(hit[0].starts_with("10:"), "at the `#` of `#serde` -- got ${hit[0]}")
+    assert(sa_lines(src, SA_GENERIC).len() == 0, "not the generic refusal as well")
+}
+
+test "control: a field's `#serde(skip)` under `#impl(Serialize)` is refused by nothing" {
+    // The attribute is read on the field (the parser's record loop used to
+    // stop at the `#` and drop the rest of the body into its fallback), the
+    // derive spells the record without the skipped field, and no door answers.
+    ro src = sa_file("#impl(Serialize)\ntype P {\n    #serde(skip)\n    c str\n    n int\n}\n")
+    assert(sa_lines(src, SA_GENERIC).len() == 0, "no generic attribute refusal")
+    assert(sa_lines(src, "did not parse").len() == 0, "no parser fallback")
+    assert(sa_lines(src, "E_SERDE_").len() == 0, "no serde refusal: `skip` needs no zero value to serialize")
+}
+
+test "control: a type's `#serde(...)` is its derive's business -- no opt-in, no refusal" {
+    // The oracle judges a type's annotations in its synthesizers; a record
+    // that opts into nothing is not asked about `tag`.
+    ro src = sa_file("#serde(tag = \"k\")\ntype Rec {\n    a int\n}\n")
+    assert(sa_lines(src, "E_SERDE_").len() == 0, "no gate, no derive, no serde question")
+}

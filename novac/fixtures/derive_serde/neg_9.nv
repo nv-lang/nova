@@ -1,0 +1,17 @@
+module derive_serde.neg_9
+
+// A TAGGING KEY ON A RECORD (D382): `tag`/`content`/`untagged` say how a SUM
+// is told apart on the wire; a record has nothing to tell apart.
+// NOVAC_EXPECT E_SERDE_TAGGING_ON_NON_SUM
+import std.encoding.serde.{Serialize, Deserialize}
+
+#serde(tag = "kind")
+#impl(Serialize + Deserialize)
+type Rec {
+    a int
+    b int
+}
+
+fn main() {
+    println(1)
+}

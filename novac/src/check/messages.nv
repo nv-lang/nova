@@ -380,6 +380,8 @@ const IMPL_DEFERRED_MSG = "outside the subset: `#impl` of this protocol is deriv
 /// opt-in is never read and silently dropped.
 const SERDE_SHAPE_MSG = "outside the subset: `#impl(Serialize)` is derived for a non-generic record with named fields or a sum -- a generic type and a record of unnamed fields are not synthesized yet (E2-b3)"
 
+const SERDE_BEFORE_TYPE_MSG = "`#from_fields` / `#from_pairs` / `#zero_on_move` / `#pub_to` / `#serde` / `#no_copy` are only valid before `type`"
+
 /// `unsafe { ... }` -- D216 s8. Compiled since 274.11 E.10 step 3c where an `if`
 /// value stands (initializer, argument, a body's tail) and as a statement.
 const UNSAFE_MSG = "outside the subset: an `unsafe` block is compiled as a statement, an initializer, a call argument or a body's tail -- not in this position yet (E2-b)"

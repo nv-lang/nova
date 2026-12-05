@@ -252,8 +252,16 @@ fn Cursor mut @type_decl() -> Node {
         // with `mut` starts with KwMut, so a condition testing only for an
         // identifier stopped before the first field and dropped the whole body
         // into the junk bucket.
-        while @peek() == TokenKind.Ident || @at_mode_word() {
+        // A FIELD MAY CARRY A DECLARATION ATTRIBUTE: `#serde(rename = "x")`
+        // above it (D382, field level). Until this the loop stopped at the `#`
+        // and the whole rest of the body fell to the parser's fallback -- about
+        // a form the language has, measured on std's `serde/field_attrs_test.nv`
+        // and every `serde_neg/skip_*` fixture.
+        while @peek() == TokenKind.Ident || @at_mode_word() || @peek() == TokenKind.Hash {
             mut fk = []Node.new()
+            while @peek() == TokenKind.Hash {
+                fk.push(@attr_decl())
+            }
             @push_field_visibility(fk)
             if @at_mode_word() {
                 fk.push(@take())

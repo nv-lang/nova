@@ -1,0 +1,23 @@
+module derive_serde.neg_20
+
+// `flatten` UNDER THE STRICT POLICY (D435 Ф.10, D436): a flattened field's
+// inner keys arrive mixed into the parent object, where the unknown-field
+// check cannot place them.
+// NOVAC_EXPECT E_SERDE_FLATTEN_DENY_CONFLICT
+import std.encoding.serde.{Serialize, Deserialize}
+
+#impl(Serialize + Deserialize)
+type Inner {
+    x int
+}
+
+#impl(Serialize + Deserialize)
+type Outer {
+    y int
+    #serde(flatten)
+    inner Inner
+}
+
+fn main() {
+    println(1)
+}

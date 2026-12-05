@@ -26,7 +26,9 @@ import ../sem.{Ctx, TypeDef, VariantDef, decl_of_ty, field_range_of, variant_ran
 import ../sem.{raw_frow, raw_vrow, no_vrow, prim_row_of, shape_of, RecordShape, raw_row}
 import ../resolve.{FnIndex, missing_sig_of}
 import ../tree.{Node, NodeKind}
-import ../sem.{branch_children, leaf_text, ty_source_name}
+import ../sem.{branch_children, leaf_text, ty_source_name, gate_names}
+import ../builtins.{SERDE_ATTR}
+import ../sem.{attr_kids_name}
 
 /// The synthesized methods of a unit: their text, and for each one the offset
 /// it starts at inside `text` and the type it belongs to -- what the pipeline
@@ -37,28 +39,139 @@ export type DerivedText {
     owners []str /// per method: the type it is synthesized for
 }
 
+/// The opted-in types of a unit whose declarations are not handed in: no
+/// `#serde(...)` is read, so every wire name is the field's own name.
+export fn derive_serialize_text(ctx Ctx) -> DerivedText => derive_serialize_decls(ctx, []Node.new())
+
 /// The opted-in types of this unit, each with its `@serialize` written out.
 ///
 /// A type gets the method when it is gated `#impl(Serialize)`, it is a record
 /// with named fields or a sum, it binds no type parameter, its author did not
-/// write `@serialize` (D77: the user's method wins), and every field is
-/// eligible. Any other gated type is refused by the checker -- by the field
-/// (`E_AUTO_DERIVE_FIELD_LACKS_PROTOCOL`) or by name and stage -- and gets no
-/// text, so a refusal is never doubled by the body it would have produced.
-export fn derive_serialize_text(ctx Ctx) -> DerivedText {
+/// write `@serialize` (D77: the user's method wins), every field is eligible,
+/// and its `#serde(...)` is legal (D382/D435: the same judge the checker
+/// refuses by). Any other gated type is refused by the checker -- by the field
+/// (`E_AUTO_DERIVE_FIELD_LACKS_PROTOCOL`), by name and stage, or by its
+/// annotations -- and gets no text, so a refusal is never doubled by the body
+/// it would have produced.
+///
+/// `decls` are the unit's own declarations (`file_decls` of its tree): where
+/// the annotations of a type and of its fields are read from.
+export fn derive_serialize_decls(ctx Ctx, decls []Node) -> DerivedText {
     ro index = FnIndex.build(ctx.fns, target_os: ctx.target_os)
     consume sb = StringBuilder.new()
     mut starts = []int.new()
     mut owners = []str.new()
     for i in ctx.foreign_types_cnt..ctx.types.len() {
         ro td = ctx.types[i]
-        if !serde_derivable(ctx, index, td) { continue }
+        if !serde_derivable(ctx, index, td, decls) { continue }
         starts.push(sb.byte_len())
         owners.push(td.name)
-        sb.append(if td.kind == TypeKind.TkRecord { spell_record(ctx, td) } else { spell_sum(ctx, td) })
+        ro body = if td.kind == TypeKind.TkRecord {
+            spell_record(ctx, td, serde_record_of(ctx, td, decls))
+        } else {
+            spell_sum(ctx, td)
+        }
+        sb.append(body)
     }
     DerivedText { text: sb.into_str(), starts, owners }
 }
+
+/// The declaration of the type named `name` among `decls`: a `type` or a
+/// sum whose name leaf spells it. `None` when there is none -- a type handed
+/// from another unit, whose annotations this unit does not carry.
+fn decl_named(decls []Node, name str) -> Option[Node] {
+    for d in decls {
+        if d.kind_of() != NodeKind.TypeDecl && d.kind_of() != NodeKind.SumDecl { continue }
+        ro dk = branch_children(d)
+        if dk.len() >= 2 && dk[1].kind_of() == NodeKind.LeafNode && leaf_text(dk[1]) == name { return Some(d) }
+    }
+    None
+}
+
+/// The `#serde(...)` arguments of the type named by `td`, read from the
+/// annotations of its declaration; none when the type carries none (or its
+/// declaration was not handed in). A malformed annotation answers `bad_msg`.
+fn serde_type_args(decls []Node, td TypeDef) -> SerdeRead {
+    match decl_named(decls, td.name) {
+        None => {}
+        Some(d) => { return serde_args_of(serde_attrs_before(decls, d)) }
+    }
+    SerdeRead { args: []SerdeArg.new(), bad: []Node.new(), bad_msg: "" }
+}
+
+/// The wire contract a record is spelled by: its own `#serde(...)` resolved
+/// (D435). Asked only of a type `serde_refusal_of` cleared, so the judge
+/// here refuses nothing; a record whose declaration was not handed in, or
+/// that carries no annotation, spells its fields under their own names.
+fn serde_record_of(ctx Ctx, td TypeDef, decls []Node) -> SerdeRecord {
+    ro read = serde_type_args(decls, td)
+    match decl_named(decls, td.name) {
+        None => {}
+        Some(d) => { return serde_judge_of(ctx, td, d, read.args, false).record }
+    }
+    SerdeRecord { rename_all: "", allow_unknown: false, fields: []SerdeField.new() }
+}
+
+/// The refusal of `td`'s `#serde(...)` (D382, D435, D436): "" when the
+/// annotations are legal, and for a type that carries none. A malformed
+/// annotation is the attribute reader's refusal, raised at its leaf.
+fn serde_refusal_of(ctx Ctx, td TypeDef, decls []Node) -> str {
+    ro read = serde_type_args(decls, td)
+    if read.bad_msg != "" { return read.bad_msg }
+    match decl_named(decls, td.name) {
+        Some(d) => { return serde_judge_of(ctx, td, d, read.args, false).refusal }
+        None => { return "" }
+    }
+}
+
+/// The checker's half for `#serde(...)` (D382, D435, D436): every annotation
+/// of this file is judged -- a malformed one by the attribute reader, at its
+/// leaf (`@judge_attr`); a legal one by what it says about the type it
+/// stands on, HERE, once per type, as a LANGUAGE error with its own code.
+/// Judged over the declarations (`kids`, through `file_decls`) the way
+/// `@judge_serde_fields` is: an attribute is a sibling of what it marks.
+///
+/// A type's annotations are its DERIVE's business, as in the oracle's
+/// synthesizers: they are judged when the type opts into `Serialize` or
+/// `Deserialize`, and left alone otherwise. `needs_default` is the
+/// `Deserialize` direction: a skipped field is then read back from nothing.
+fn Checker mut @judge_serde_attrs(kids []Node) -> () {
+    mut pending = []Node.new()
+    for d in kids {
+        if d.kind_of() == NodeKind.AttrDecl {
+            if serde_attr_is(d) {
+                pending.push(d)
+            } else {
+                // Another attribute: it marks the same declaration, and the
+                // run of `#serde` annotations above it is not interrupted.
+            }
+            continue
+        }
+        ro run = pending
+        pending = []Node.new()
+        if run.len() == 0 { continue }
+        if d.kind_of() != NodeKind.TypeDecl && d.kind_of() != NodeKind.SumDecl {
+            @reject_first_leaf_of(branch_children(run[0]), SERDE_BEFORE_TYPE_MSG)
+            continue
+        }
+        ro read = serde_args_of(run)
+        if read.bad_msg != "" { continue }
+        ro dk = branch_children(d)
+        if dk.len() < 2 || dk[1].kind_of() != NodeKind.LeafNode { continue }
+        ro t = @ctx.ty_of_name(leaf_text(dk[1])) ?? no_ty()
+        if !is_ty(t) { continue }
+        ro td = decl_of_ty(@ctx, t)
+        ro ser = gate_names(@ctx.gates, td.gate_off, td.gate_cnt, SERIALIZE_PROTO)
+        ro de = gate_names(@ctx.gates, td.gate_off, td.gate_cnt, DESERIALIZE_PROTO)
+        if !ser && !de { continue }
+        ro j = serde_judge_of(@ctx, td, d, read.args, de)
+        if j.refusal == "" { continue }
+        @reject_first_leaf_of([]Node.of(dk[1]), j.refusal)
+    }
+}
+
+/// Is this attribute node a `#serde`?
+fn serde_attr_is(attr Node) -> bool => attr_kids_name(branch_children(attr), SERDE_ATTR)
 
 /// The checker's half: every `#impl(Serialize)` of this file the synthesis
 /// does NOT spell is refused here -- a field that does not serialize is a
@@ -98,6 +211,8 @@ fn Checker mut @judge_serde_fields(kids []Node) -> () {
         } else {
             // A shape the synthesis spells: its fields decide.
         }
+        ro sr = serde_refusal_of(@ctx, td, kids)
+        if sr != "" { continue }
         ro j = serde_lacking_field(@ctx, @res, td)
         if j < 0 { continue }
         ro (fname, fty) = @lacking_named(td, j)
@@ -137,7 +252,7 @@ fn Checker @lacking_named(td TypeDef, j int) -> (str, TyId) {
             }
         }
     }
-    ice_at("novac/src/check/derive_serde.nv:140", "check: the lacking field of a Serialize type names no row of it")
+    ice_at("novac/src/check/derive_serde.nv:256", "check: the lacking field of a Serialize type names no row of it")
 }
 
 /// Where the refusal of the `j`-th field stands: that field's node in a
@@ -158,9 +273,10 @@ fn Checker @field_node_or(dk []Node, j int, record bool) -> []Node {
 
 /// Is `td` a type the synthesis writes `@serialize` for? See
 /// `derive_serialize_text` for the conditions.
-fn serde_derivable(ctx Ctx, index FnIndex, td TypeDef) -> bool {
+fn serde_derivable(ctx Ctx, index FnIndex, td TypeDef, decls []Node) -> bool {
     if !gate_names(ctx.gates, td.gate_off, td.gate_cnt, SERIALIZE_PROTO) { return false }
     if td.tparam_cnt > 0 || !serde_shape_ok(td) { return false }
+    if serde_refusal_of(ctx, td, decls) != "" { return false }
     if author_wrote_serialize(ctx, index, td) { return false }
     serde_lacking_field(ctx, index, td) < 0
 }
@@ -289,7 +405,7 @@ fn spell_head(name str) -> str =>
 
 /// D341, a record: `begin_struct`, then per field in the order of declaration
 /// its key and its value, then `end_struct` as the tail.
-fn spell_record(ctx Ctx, td TypeDef) -> str {
+fn spell_record(ctx Ctx, td TypeDef, wire SerdeRecord) -> str {
     consume sb = StringBuilder.new()
     sb.append(spell_head(td.name))
     match field_range_of(td) {
@@ -297,10 +413,26 @@ fn spell_record(ctx Ctx, td TypeDef) -> str {
             sb.append(spell_begin_struct(td.name, 0, IND1))
         }
         Some((first, cnt)) => {
-            sb.append(spell_begin_struct(td.name, cnt, IND1))
+            // The count excludes the `skip` fields (D435): decorative, as in
+            // the oracle -- what `skip_serializing_if` omits at run time is
+            // not reflected in it.
+            sb.append(spell_begin_struct(td.name, cnt - skipped_of(wire), IND1))
             for j in 0..cnt {
                 ro fd = ctx.fields.rows[raw_frow(first) + j]
-                sb.append(spell_field(ctx, fd.name, "@${fd.name}", fd.type_id, IND1))
+                match field_named(wire, fd.name) {
+                    None => {
+                        ro own = spell_field(ctx, fd.name, "@${fd.name}", fd.type_id, IND1)
+                        sb.append(own)
+                    }
+                    Some(f) => {
+                        if f.skip {
+                            // Never on the wire (D435): nothing is written.
+                        } else {
+                            ro key = serde_wire_name(f, wire.rename_all)
+                            sb.append(spell_field(ctx, key, "@${fd.name}", fd.type_id, IND1, f.skip_if))
+                        }
+                    }
+                }
             }
         }
     }
@@ -380,9 +512,36 @@ const IND3 = "            "
 /// `s.begin_struct("Name", n)?` on its own line.
 fn spell_begin_struct(name str, n int, ind str) -> str => "${ind}s.begin_struct(\"${name}\", ${n})?\n"
 
-/// One key and its value.
-fn spell_field(ctx Ctx, key str, val str, t TyId, ind str) -> str =>
-    "${ind}s.struct_field(\"${key}\")?\n${spell_value(ctx, val, t, ind)}"
+/// How many fields of the contract are `skip`ped.
+fn skipped_of(wire SerdeRecord) -> int {
+    mut n = 0
+    for f in wire.fields {
+        if f.skip {
+            n += 1
+        } else {
+            // On the wire: counted.
+        }
+    }
+    n
+}
+
+/// The contract's row of the field named `name`; `None` for a field the
+/// collector read and the declaration's own nodes did not show.
+fn field_named(wire SerdeRecord, name str) -> Option[SerdeField] {
+    for f in wire.fields {
+        if f.name == name { return Some(f) }
+    }
+    None
+}
+
+/// One key and its value; under `skip_serializing_if = "pred"` both stand in
+/// an `if` the predicate keeps (D435 Ф.1.4: any zero-arg method of the
+/// field's type answering `bool`).
+fn spell_field(ctx Ctx, key str, val str, t TyId, ind str, skip_if str = "") -> str {
+    ro pair = "${ind}s.struct_field(\"${key}\")?\n${spell_value(ctx, val, t, ind)}"
+    if skip_if == "" { return pair }
+    "${ind}if !${val}.${skip_if}() {\n${pair}${ind}}\n"
+}
 
 /// One value: a byte sequence and a scalar by their direct wire call (a
 /// primitive receiver dispatches no `@serialize`), anything else through its

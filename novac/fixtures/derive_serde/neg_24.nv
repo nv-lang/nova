@@ -1,0 +1,16 @@
+module derive_serde.neg_24
+
+// `rename_all` NAMES ONE OF FIVE CONVENTIONS (D435): anything else is an
+// unknown key's error, with the set that is known.
+// NOVAC_EXPECT E_SERDE_BAD_ATTRIBUTE
+import std.encoding.serde.{Serialize}
+
+#serde(rename_all = "Title_Case")
+#impl(Serialize)
+type Bad {
+    a int
+}
+
+fn main() {
+    println(1)
+}

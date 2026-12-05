@@ -1,0 +1,23 @@
+module derive_serde.neg_21
+
+// `flatten` UNDER `allow_unknown` (D435 Ф.1.8): the conflict is gone, the
+// synthesis is not written -- gated honestly.
+// NOVAC_EXPECT E_SERDE_FLATTEN_UNSUPPORTED
+import std.encoding.serde.{Serialize, Deserialize}
+
+#impl(Serialize + Deserialize)
+type Inner {
+    x int
+}
+
+#serde(allow_unknown)
+#impl(Serialize + Deserialize)
+type Outer {
+    y int
+    #serde(flatten)
+    inner Inner
+}
+
+fn main() {
+    println(1)
+}

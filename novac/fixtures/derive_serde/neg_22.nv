@@ -1,0 +1,23 @@
+module derive_serde.neg_22
+
+// `skip` WHERE NO VALUE IS READ BACK FROM (D435 Ф.1.3): under `Deserialize`
+// the skipped field gets a zero value or `default = "fn"`, and a declared
+// record has neither.
+// NOVAC_EXPECT E_SERDE_SKIP_FIELD_NO_DEFAULT
+import std.encoding.serde.{Serialize, Deserialize}
+
+#impl(Serialize + Deserialize)
+type Foo {
+    n int
+}
+
+#impl(Serialize + Deserialize)
+type Bad {
+    a int
+    #serde(skip)
+    thing Foo
+}
+
+fn main() {
+    println(1)
+}

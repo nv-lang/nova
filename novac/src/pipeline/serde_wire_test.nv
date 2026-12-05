@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// novac/src/pipeline/serde_wire_test.nv -- the wire contract of a record
+// (D435) as the derived `@serialize` spells it: the text.
+//
+// The wire itself is pinned by a FIXTURE (novac/fixtures/derive_serde/pos_2,
+// run natively, its JSON byte for byte); what only this test can pin is the
+// SHAPE of the text -- which key is written, which pair stands in an `if`,
+// what the count of `begin_struct` says -- and the half that is a control:
+// a record whose annotation the judge refuses derives NOTHING, so the
+// refusal is never doubled by a body.
+//
+// Donor: rustc's derive tests (`tests/ui/deriving`) -- the expansion is
+// pinned as the text it produces. The test shape is derive_serde_test.nv's.
+// Guarded by: check-novac-module-tests.sh.
+module novac.pipeline
+
+import ../sem.{InteropTable, file_decls}
+import ../check.{derive_serialize_decls}
+import ../parse.{parse}
+
+/// The derived text of a program whose declarations the derive can read.
+fn wire_of(prog str) -> str {
+    ro tree = parse(tokens_of(prog))
+    ro ctx = context(tree, parse_decls(std_decls()), InteropTable.new())
+    derive_serialize_decls(ctx, file_decls(tree)).text
+}
+
+test "rename_all re-spells every key; a field's own rename wins (D435)" {
+    ro got = wire_of(prog_of("#serde(rename_all = \"camelCase\")\n#impl(Serialize)\ntype Pd {\n    file_name str\n    user_id int\n}"))
+    assert(got.contains("    s.struct_field(\"fileName\")?\n"), got)
+    assert(got.contains("    s.struct_field(\"userId\")?\n"), got)
+    assert(!got.contains("struct_field(\"file_name\")"), got)
+    ro own = wire_of(prog_of("#serde(rename_all = \"camelCase\")\n#impl(Serialize)\ntype Pd {\n    file_name str\n    #serde(rename = \"id\")\n    user_id int\n}"))
+    assert(own.contains("    s.struct_field(\"id\")?\n"), own)
+    assert(own.contains("    s.struct_field(\"fileName\")?\n"), own)
+}
+
+test "the five conventions, applied to a snake_case name" {
+    ro camel = wire_of(prog_of("#serde(rename_all = \"camelCase\")\n#impl(Serialize)\ntype Pd {\n    made_at int\n}"))
+    assert(camel.contains("struct_field(\"madeAt\")"), camel)
+    ro pascal = wire_of(prog_of("#serde(rename_all = \"PascalCase\")\n#impl(Serialize)\ntype Pd {\n    made_at int\n}"))
+    assert(pascal.contains("struct_field(\"MadeAt\")"), pascal)
+    ro kebab = wire_of(prog_of("#serde(rename_all = \"kebab-case\")\n#impl(Serialize)\ntype Pd {\n    made_at int\n}"))
+    assert(kebab.contains("struct_field(\"made-at\")"), kebab)
+    ro scream = wire_of(prog_of("#serde(rename_all = \"SCREAMING_SNAKE_CASE\")\n#impl(Serialize)\ntype Pd {\n    made_at int\n}"))
+    assert(scream.contains("struct_field(\"MADE_AT\")"), scream)
+    ro snake = wire_of(prog_of("#serde(rename_all = \"snake_case\")\n#impl(Serialize)\ntype Pd {\n    made_at int\n}"))
+    assert(snake.contains("struct_field(\"made_at\")"), snake)
+}
+
+test "skip: the pair is not written, and the count leaves the field out" {
+    ro got = wire_of(prog_of("#impl(Serialize)\ntype Pd {\n    n int\n    #serde(skip)\n    c str\n    ok bool\n}"))
+    assert(got.contains("    s.begin_struct(\"Pd\", 2)?\n"), got)
+    assert(!got.contains("struct_field(\"c\")"), got)
+    assert(!got.contains("@c."), got)
+    assert(got.contains("    s.serialize_bool(@ok)?\n"), got)
+}
+
+test "skip_serializing_if: the pair stands in an `if` the predicate keeps" {
+    ro got = wire_of(prog_of("#impl(Serialize)\ntype Pd {\n    n int\n    #serde(skip_serializing_if = \"is_none\")\n    note Option[str]\n}"))
+    ro want = lines([]str.of(
+        "    s.begin_struct(\"Pd\", 2)?\n",
+        "    s.struct_field(\"n\")?\n", "    s.serialize_int(@n as int)?\n",
+        "    if !@note.is_none() {\n",
+        "    s.struct_field(\"note\")?\n", "    @note.serialize(s)?\n",
+        "    }\n",
+        "    s.end_struct()\n}\n"))
+    assert(got.ends_with(want), got)
+}
+
+test "control: a record whose `#serde(...)` the judge refuses derives nothing" {
+    assert(wire_of(prog_of("#serde(tag = \"k\")\n#impl(Serialize)\ntype Pd {\n    n int\n}")) == "", "tagging key on a record")
+    assert(wire_of(prog_of("#impl(Serialize)\ntype Pd {\n    #serde(skip, rename = \"x\")\n    n int\n}")) == "", "skip with rename")
+    assert(wire_of(prog_of("#serde(rename_all = \"nope\")\n#impl(Serialize)\ntype Pd {\n    n int\n}")) == "", "unknown convention")
+}
+
+test "control: without an annotation the text is the bare record's, byte for byte" {
+    ro bare = wire_of(prog_of("#impl(Serialize)\ntype Pd {\n    n int\n}"))
+    assert(bare == derived_of(prog_of("#impl(Serialize)\ntype Pd {\n    n int\n}")), bare)
+    assert(bare.contains("    s.begin_struct(\"Pd\", 1)?\n    s.struct_field(\"n\")?\n    s.serialize_int(@n as int)?\n"), bare)
+}

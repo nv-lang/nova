@@ -1,0 +1,17 @@
+module derive_serde.neg_10
+
+// INTERNAL TAGGING OVER A TUPLE VARIANT (D382): `tag` inlines the
+// discriminator into the payload object, and a positional payload is not an
+// object.
+// NOVAC_EXPECT E_SERDE_INTERNAL_TAG_NON_STRUCT
+import std.encoding.serde.{Serialize, Deserialize}
+
+#serde(tag = "kind")
+#impl(Serialize + Deserialize)
+type Bad enum
+    | Nought
+    | Pair(int, int)
+
+fn main() {
+    println(1)
+}

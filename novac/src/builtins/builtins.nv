@@ -470,6 +470,9 @@ export const SERIALIZE_PROTO = "Serialize"
 /// The method `Serialize` requires and the synthesis writes (D341).
 export const SERIALIZE_METHOD = "serialize"
 
+/// The declaration attribute of the wire contract (D382, D435, D436).
+export const SERDE_ATTR = "serde"
+
 /// A container std's serde takes apart element by element (D342: `Option` an
 /// option, `Vec`/`Set` a sequence): a field of it is eligible when its
 /// elements are.

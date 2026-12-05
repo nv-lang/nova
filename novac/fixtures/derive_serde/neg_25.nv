@@ -1,0 +1,15 @@
+module derive_serde.neg_25
+
+// A FIELD KEY WITH NO STRING (D382 grammar): `tag` names a wire key.
+// NOVAC_EXPECT E_SERDE_BAD_ATTRIBUTE
+import std.encoding.serde.{Serialize, Deserialize}
+
+#serde(tag)
+#impl(Serialize + Deserialize)
+type Bad enum
+    | A
+    | B
+
+fn main() {
+    println(1)
+}

@@ -1,0 +1,17 @@
+module derive_serde.neg_17
+
+// `skip` WITH `rename` (D435 Ф.10): a skipped field is never on the wire, so
+// its wire name is nothing to choose.
+// NOVAC_EXPECT E_SERDE_SKIP_RENAME_CONFLICT
+import std.encoding.serde.{Serialize, Deserialize}
+
+#impl(Serialize + Deserialize)
+type Bad {
+    a int
+    #serde(skip, rename = "b")
+    b int
+}
+
+fn main() {
+    println(1)
+}

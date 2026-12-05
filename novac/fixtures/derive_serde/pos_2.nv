@@ -1,0 +1,29 @@
+module derive_serde.pos_2
+
+// THE WIRE CONTRACT OF A RECORD (D435), spelled by the derived `@serialize`:
+// `rename_all` re-spells every field's key unless the field carries its own
+// `rename` (explicit beats derived); `skip` leaves its field off the wire and
+// out of the count; `skip_serializing_if` omits the pair while the predicate
+// holds -- the general form, any zero-arg method answering `bool`. The output
+// is std's JSON byte for byte, both ways of the predicate.
+import std.encoding.serde.{Serialize, json_encode}
+
+#serde(rename_all = "camelCase")
+#impl(Serialize)
+type User {
+    display_name str
+    #serde(rename = "id")
+    user_id int
+    #serde(skip)
+    cache str
+    #serde(skip_serializing_if = "is_none")
+    nick Option[str]
+    tags []str
+}
+
+fn main() {
+    ro a = User { display_name: "ada", user_id: 7, cache: "z", nick: Some("x"), tags: []str.of("q") }
+    println(json_encode(a) ?? "fail")
+    ro b = User { display_name: "bob", user_id: 8, cache: "", nick: None, tags: []str.new() }
+    println(json_encode(b) ?? "fail")
+}

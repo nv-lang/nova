@@ -1,0 +1,16 @@
+module derive_serde.neg_8
+
+// `content` WITHOUT `tag` (D382): the content key is the second half of the
+// adjacently-tagged form, and alone it is nothing.
+// NOVAC_EXPECT E_SERDE_CONTENT_WITHOUT_TAG
+import std.encoding.serde.{Serialize, Deserialize}
+
+#serde(content = "c")
+#impl(Serialize + Deserialize)
+type Bad enum
+    | A
+    | B
+
+fn main() {
+    println(1)
+}

@@ -1,0 +1,17 @@
+module derive_serde.neg_14
+
+// A RECORD KEY ON A SUM (D435): `rename_all`/`allow_unknown`/
+// `deny_unknown_fields` are consumed on records; a sum gets the gate, not a
+// silent no-op.
+// NOVAC_EXPECT E_SERDE_ATTRIBUTE_ON_SUM_UNSUPPORTED
+import std.encoding.serde.{Serialize, Deserialize}
+
+#serde(rename_all = "camelCase")
+#impl(Serialize + Deserialize)
+type Bad enum
+    | A
+    | B
+
+fn main() {
+    println(1)
+}

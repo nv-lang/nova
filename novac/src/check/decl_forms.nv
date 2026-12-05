@@ -19,7 +19,7 @@ import ../tree.{Node, NodeKind}
 import ../lex.{TokenKind}
 import ../sem.{selective_prelude_buckets, module_alias_home}
 import ../builtins.{COERCE_ATTR, REALTIME_ATTR, SHARE_ATTR}
-import ../builtins.{IMPL_ATTR, DISPLAY_PROTO, EQUAL_PROTO, SERIALIZE_PROTO}
+import ../builtins.{IMPL_ATTR, DISPLAY_PROTO, EQUAL_PROTO, SERIALIZE_PROTO, SERDE_ATTR}
 import ../sem.{branch_children, attr_kids_name, attr_args_among, attr_has_args, leaf_text, leaf_kind, cfg_attr_state, decl_fn_row}
 import ../sem.{FnRow, no_row, raw_row, decl_of_ty, c_name_of_program_type, RecordShape}
 import ../sem.{DeclShape, shape_of_decl, shape_of_record_decl, effect_marker_of}
@@ -174,6 +174,17 @@ fn Checker mut @judge_attr(attr Node, children []Node) -> () {
         // lands the interpolation slot still refuses through its own
         // judge with the dated address -- one refusal, at the place
         // that knows the reason.
+    } else if attr_kids_name(children, SERDE_ATTR) {
+        // `#serde(...)` (D382) -- READ: its GRAMMAR is judged here, at the
+        // leaf that breaks it (`E_SERDE_BAD_ATTRIBUTE`), on a type and on a
+        // field alike; what a well-formed annotation says about the type it
+        // stands on is `@judge_serde_attrs`' question, asked once per type.
+        ro read = serde_attr_of(attr)
+        if read.bad_msg != "" {
+            @reject_first_leaf_of(read.bad, read.bad_msg)
+        } else {
+            // Well-formed: judged with the declaration it marks.
+        }
     } else if attr_kids_name(children, REALTIME_ATTR) {
         // Read, not enforced [INV-GUARD: check-novac-differential]
         // -- the corpus compares OUTCOMES against the oracle on

@@ -1,0 +1,18 @@
+module derive_serde.neg_18
+
+// TWO FIELDS, ONE WIRE NAME (D435 Ф.10): after `rename` the two would write
+// one key -- refused, not last-field-wins.
+// NOVAC_EXPECT E_SERDE_WIRE_NAME_COLLISION
+import std.encoding.serde.{Serialize, Deserialize}
+
+#impl(Serialize + Deserialize)
+type Bad {
+    #serde(rename = "x")
+    a int
+    #serde(rename = "x")
+    b int
+}
+
+fn main() {
+    println(1)
+}

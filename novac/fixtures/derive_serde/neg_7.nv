@@ -1,0 +1,16 @@
+module derive_serde.neg_7
+
+// ADJACENT TAGGING WITH ONE NAME TWICE (D382): `tag` and `content` name two
+// keys of one wire object, so they must differ.
+// NOVAC_EXPECT E_SERDE_TAGGING_CONFLICT
+import std.encoding.serde.{Serialize, Deserialize}
+
+#serde(tag = "k", content = "k")
+#impl(Serialize + Deserialize)
+type Bad enum
+    | A
+    | B
+
+fn main() {
+    println(1)
+}

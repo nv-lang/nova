@@ -1,0 +1,16 @@
+module derive_serde.neg_16
+
+// ONE KEY TWICE WHERE THAT IS AMBIGUOUS (D435): two `rename`s name two wire
+// names for one field (`alias` is the key that repeats).
+// NOVAC_EXPECT E_SERDE_DUPLICATE_ATTRIBUTE
+import std.encoding.serde.{Serialize, Deserialize}
+
+#impl(Serialize + Deserialize)
+type Bad {
+    #serde(rename = "x", rename = "y")
+    a int
+}
+
+fn main() {
+    println(1)
+}

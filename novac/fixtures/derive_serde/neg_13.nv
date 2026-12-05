@@ -1,0 +1,16 @@
+module derive_serde.neg_13
+
+// A TYPE KEY ON A FIELD (D435): `rename_all` is the type's convention for
+// every field, and on one field it has nothing to apply to.
+// NOVAC_EXPECT E_SERDE_ATTRIBUTE_MISPLACED
+import std.encoding.serde.{Serialize, Deserialize}
+
+#impl(Serialize + Deserialize)
+type Bad {
+    #serde(rename_all = "camelCase")
+    a int
+}
+
+fn main() {
+    println(1)
+}

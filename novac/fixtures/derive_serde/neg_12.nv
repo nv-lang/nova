@@ -1,0 +1,16 @@
+module derive_serde.neg_12
+
+// A FIELD KEY ON THE TYPE (D435): `rename` names ONE field's wire name, and
+// on the type it names none.
+// NOVAC_EXPECT E_SERDE_ATTRIBUTE_MISPLACED
+import std.encoding.serde.{Serialize, Deserialize}
+
+#serde(rename = "x")
+#impl(Serialize + Deserialize)
+type Bad {
+    a int
+}
+
+fn main() {
+    println(1)
+}

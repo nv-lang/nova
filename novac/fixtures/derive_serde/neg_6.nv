@@ -1,0 +1,17 @@
+module derive_serde.neg_6
+
+// `#serde(untagged)` WITH `tag` (D382): two annotations on one declaration
+// accumulate, and these two cannot stand together.
+// NOVAC_EXPECT E_SERDE_TAGGING_CONFLICT
+import std.encoding.serde.{Serialize, Deserialize}
+
+#serde(untagged)
+#serde(tag = "k")
+#impl(Serialize + Deserialize)
+type Bad enum
+    | A
+    | B
+
+fn main() {
+    println(1)
+}
