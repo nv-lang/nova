@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT nvchan select ready ok
+//
+// Plan 244 Ф.2 (D94, D414 §3): `select` over std.concurrency.nvchan — the
+// arms that are ready WITHOUT parking. RED before the window: the emitter
+// passed a `ChanRx`/`ChanTx` value to the intrinsic runtime and Clang
+// failed on the C type.
+//
+//   receive, value ready, binding typed by the element (int and str)
+//   receive next to `_`: the value wins, the default does not
+//   nothing ready: `_` fires and takes nothing (the next recv still works)
+//   wildcard `_ = rx`: on a value and on a closed channel
+//   send arm with room, any channel expression (`c.tx.send(v)`)
+//   a false guard disables its arm and leaves its value in place
+
+module standalone.nvchan_select_ready
+
+import std.concurrency.nvchan.{Chan}
+
+fn main() Io -> () {
+    ro a = Chan[int].new(2)
+    mut branch = 0
+    a.tx.send(1)
+    select {
+        Some(v) = a.rx => { branch = v }
+        _ => { branch = -1 }
+    }
+    assert(branch == 1)
+
+    select {
+        Some(v) = a.rx => { branch = v }
+        _ => { branch = 100 }
+    }
+    assert(branch == 100)
+    assert(a.rx.len() == 0)
+
+    a.tx.send(10)
+    a.tx.send(11)
+    select {
+        Some(v) = a.rx => { branch = v }
+        _ => { branch = -5 }
+    }
+    assert(branch == 10)
+    assert(a.rx.len() == 1)
+
+    ro b = Chan[str].new(1)
+    b.tx.send("hello")
+    mut got = ""
+    select {
+        Some(v) = b.rx => { got = v }
+    }
+    assert(got == "hello")
+    b.tx.send("again")
+    select {
+        _ = b.rx => { got = "wild" }
+    }
+    assert(b.rx.len() == 0)
+    assert(got == "wild")
+    b.tx.close()
+    select {
+        _ = b.rx => { got = "wild-closed" }
+    }
+    assert(got == "wild-closed")
+
+    ro c = Chan[int].new(1)
+    mut sent = 0
+    select {
+        c.tx.send(5) => { sent = 1 }
+        _ => { sent = 2 }
+    }
+    assert(sent == 1)
+    assert(c.rx.recv() == Some(5))
+
+    ro d = Chan[int].new(1)
+    d.tx.send(9)
+    mut g = 0
+    select {
+        Some(v) = d.rx if false => { g = v }
+        _ => { g = 7 }
+    }
+    assert(g == 7)
+    assert(d.rx.recv() == Some(9))
+
+    println("nvchan select ready ok")
+}

@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT nvchan select single winner ok
+//
+// Plan 244 Ф.2: the one invariant the correctness follows from — an arm
+// takes (or gives) a value ONLY after winning the exchange on the select's
+// arbiter. A `select` parked on two channels, then BOTH channels offer a
+// value: exactly one arm wins, the loser's value stays in its channel.
+// The same with two parked send arms and a receiver on both channels.
+//
+// The carrier of the proof is the data, not the arm bodies: with a
+// non-exclusive arbiter the selector still runs ONE body, but both values
+// are gone — `left` below comes out 0 instead of 1 (verified by mutation).
+
+module standalone.nvchan_select_single_winner
+
+import std.concurrency.nvchan.{Chan}
+import std.runtime.sync.{AtomicInt}
+import std.time.duration
+
+fn park_on_two(a ChanRx[int], b ChanRx[int], mut took AtomicInt) -> () {
+    select {
+        Some(_) = a => { took.store(1) }
+        Some(_) = b => { took.store(2) }
+    }
+}
+
+fn park_send_two(p ChanTx[int], q ChanTx[int]) -> () {
+    select {
+        p.send(2) => {}
+        q.send(3) => {}
+    }
+}
+
+fn main() Io -> () {
+    mut took = AtomicInt.new(0)
+    mut bad = 0
+    mut left = 0
+    mut i = 0
+    while i < 200 {
+        ro a = Chan[int].new(1)
+        ro b = Chan[int].new(1)
+        took.store(0)
+        supervised {
+            spawn { park_on_two(a.rx, b.rx, took) }
+            spawn {
+                1.to_millis().sleep()
+                a.tx.send(1)
+                b.tx.send(1)
+            }
+        }
+        left = a.rx.len() + b.rx.len()
+        if left != 1 {
+            bad = bad + 1
+        }
+        // the value that is left belongs to the arm that did NOT win
+        if (took.load() == 1 && a.rx.len() != 0) || (took.load() == 2 && b.rx.len() != 0) {
+            bad = bad + 1
+        }
+        i = i + 1
+    }
+    assert(bad == 0)
+
+    // two send arms parked on full channels: a receiver takes from both,
+    // exactly one of the arms' values goes in
+    bad = 0
+    i = 0
+    while i < 200 {
+        ro p = Chan[int].new(1)
+        ro q = Chan[int].new(1)
+        p.tx.send(1)
+        q.tx.send(1)
+        supervised {
+            spawn { park_send_two(p.tx, q.tx) }
+            spawn {
+                1.to_millis().sleep()
+                p.rx.recv()
+                q.rx.recv()
+            }
+        }
+        // one channel got its arm's value back, the other did not
+        left = 0
+        if p.rx.try_recv() == Some(2) {
+            left = left + 1
+        }
+        if q.rx.try_recv() == Some(3) {
+            left = left + 1
+        }
+        if left != 1 {
+            bad = bad + 1
+        }
+        i = i + 1
+    }
+    assert(bad == 0)
+
+    println("nvchan select single winner ok")
+}

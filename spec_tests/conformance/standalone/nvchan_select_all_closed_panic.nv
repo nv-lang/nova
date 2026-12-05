@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_RUNTIME_PANIC select: all channels closed
+//
+// Plan 244 Ф.2, D94 rule 7 (parity with select_all_closed.nv of the
+// intrinsic channel): every receive arm waits for a value of a closed,
+// empty channel and there is no `_` arm — a panic, not a silent park.
+
+module standalone.nvchan_select_all_closed_panic
+
+import std.concurrency.nvchan.{Chan}
+
+fn main() Io -> () {
+    ro a = Chan[int].new(1)
+    ro b = Chan[int].new(1)
+    a.tx.close()
+    b.tx.close()
+    select {
+        Some(v) = a.rx => { println(v) }
+        Some(v) = b.rx => { println(v) }
+    }
+}
