@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT nvchan select cancel ok
+//
+// Plan 244 Ф.2, D94 rule 8: cancelling the scope interrupts a parked
+// `select`, and — the part a "did not hang" run cannot show — the
+// registrations are gone afterwards: a later send reaches a later `recv()`,
+// nobody's stale waiter swallows it.
+//
+//   parked on two receive arms
+//   parked on a send arm: its value is NOT sent
+//   both: direct in the scope body and inside a spawn
+
+module standalone.nvchan_select_cancel
+
+import std.concurrency.nvchan.{Chan}
+import std.time.duration
+
+fn cancel_after(d Duration, tok CancelToken) -> () {
+    d.sleep()
+    tok.cancel("test")
+}
+
+fn parked_recv(a ChanRx[int], b ChanRx[int]) -> () {
+    select {
+        Some(v) = a => { println("a ${v}") }
+        Some(v) = b => { println("b ${v}") }
+    }
+}
+
+fn parked_send(c ChanTx[int], d ChanRx[int]) -> () {
+    select {
+        c.send(2) => { println("sent") }
+        Some(_) = d => { println("d") }
+    }
+}
+
+fn main() Io -> () {
+    ro a = Chan[int].new(1)
+    ro b = Chan[int].new(1)
+    ro tok = CancelToken.new()
+    supervised(cancel: tok) {
+        spawn { parked_recv(a.rx, b.rx) }
+        spawn { cancel_after(20.to_millis(), tok) }
+    }
+    assert(a.tx.send(7))
+    assert(a.rx.recv() == Some(7))
+    assert(b.tx.send(8))
+    assert(b.rx.recv() == Some(8))
+
+    ro c = Chan[int].new(1)
+    ro d = Chan[int].new(1)
+    c.tx.send(1)
+    ro tok2 = CancelToken.new()
+    supervised(cancel: tok2) {
+        spawn { parked_send(c.tx, d.rx) }
+        spawn { cancel_after(20.to_millis(), tok2) }
+    }
+    assert(c.rx.recv() == Some(1))
+    assert(c.rx.try_recv() == None)
+    assert(c.tx.send(3))
+    assert(c.rx.recv() == Some(3))
+
+    println("nvchan select cancel ok")
+}

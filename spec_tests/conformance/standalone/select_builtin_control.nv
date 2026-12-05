@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT builtin select ok
+//
+// Plan 244 Ф.2 control: the intrinsic `Channel` keeps its runtime `select`
+// untouched while the same form is unfolded over std.concurrency.nvchan.
+// Same three selects as the window's RED control.
+
+module standalone.select_builtin_control
+
+fn main() Io -> () {
+    ro (tx, rx) = Channel[int].new(1)
+    select {
+        tx.send(42) => { println("sent") }
+        _ => { println("not sent") }
+    }
+    tx.close()
+    select {
+        Some(value) = rx => { assert(value == 42) }
+        None = rx => { println("unexpected close") }
+    }
+    select {
+        None = rx => { println("closed") }
+        Some(_) = rx => { println("unexpected value") }
+    }
+    ro ch2 = Channel[int].new(1)
+    select {
+        ch2.tx.send(7) => { println("member send arm") }
+        _ => { println("not sent") }
+    }
+    println("builtin select ok")
+}

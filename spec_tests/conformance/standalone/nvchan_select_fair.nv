@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT nvchan select fair ok
+//
+// Plan 244 Ф.2, D94 rules 2 and 5: the immediate pass visits the arms in
+// a shuffled order — no starvation. Two arms are ready on EVERY iteration;
+// both must win a fair share. The seed is a per-process tick through
+// splitmix64's finalizer, so the sequence below is deterministic per run;
+// the bound is loose on purpose (a constant seed gave 200/0 — measured).
+//
+// Two send arms ready on every iteration: same property.
+
+module standalone.nvchan_select_fair
+
+import std.concurrency.nvchan.{Chan}
+
+fn main() Io -> () {
+    ro x = Chan[int].new(500)
+    ro y = Chan[int].new(500)
+    mut xs = 0
+    mut ys = 0
+    mut i = 0
+    while i < 200 {
+        x.tx.send(i)
+        y.tx.send(i)
+        select {
+            Some(_) = x.rx => { xs = xs + 1 }
+            Some(_) = y.rx => { ys = ys + 1 }
+        }
+        i = i + 1
+    }
+    assert(xs > 40)
+    assert(ys > 40)
+
+    ro p = Chan[int].new(500)
+    ro q = Chan[int].new(500)
+    mut ps = 0
+    mut qs = 0
+    i = 0
+    while i < 200 {
+        select {
+            p.tx.send(i) => { ps = ps + 1 }
+            q.tx.send(i) => { qs = qs + 1 }
+        }
+        i = i + 1
+    }
+    assert(ps > 40)
+    assert(qs > 40)
+    assert(p.rx.len() == ps)
+    assert(q.rx.len() == qs)
+
+    println("nvchan select fair ok")
+}
