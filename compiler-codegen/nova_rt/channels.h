@@ -1619,9 +1619,10 @@ static inline nova_unit nova_fn_nvchan_after_cancel(nova_int h) {
  * the waiter: the caller allocates, as before the pool. The table is
  * allocated on the first give — only fibers that run a `select` own one.
  * Single-owner by construction: a context is touched only by its running
- * fiber, so there is no lock. What the caller must guarantee before a
- * give: the waiter is unlinked from its channel and holds no slot, channel
- * or payload reference. */
+ * fiber, so there is no lock. [INV-PROPERTY] What the caller must
+ * guarantee before a give: the waiter is unlinked from its channel and
+ * holds no slot, channel or payload reference (the `.nv` layer's `leave`
+ * does exactly that before it gives the waiter back). */
 #define NOVA_SELECT_POOL_ROWS 8    /* waiter kinds per fiber */
 #define NOVA_SELECT_POOL_CAP  16   /* waiters of one kind per fiber */
 
