@@ -1534,7 +1534,7 @@ fn collect_expr(e: &Expr, out: &mut HashSet<String>) {
                 "SelectArms", "SelectRecv", "SelectSend",
                 "new", "select_value", "select_closed", "select_any", "select_send",
                 "start", "next", "finish", "probe", "leave", "unwrap",
-                "select_pool_takes", "select_pool_misses",
+                "recycle", "select_pool_takes", "select_pool_misses",
             ] {
                 out.insert(seeded.to_string());
             }

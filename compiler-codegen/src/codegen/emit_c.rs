@@ -53232,7 +53232,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// everything about the channels lives in the `.nv` layer:
     ///
     /// ```text
-    /// arms = SelectArms.new()
+    /// arms = pool_take(SelectArms) or SelectArms.new()      // pooled like the waiters
     /// w0   = pool_take(kind) or a fresh record;  rx0.select_value(w0, arms, 0, g0, kind)
     /// w1   = ...;                                tx1.select_send(w1, arms, 1, v1, g1, kind)
     /// defer { w0.leave(-1, ch0); w1.leave(-1, ch1) }     // a cancelled park
@@ -53349,9 +53349,28 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             name: "SelectArms".to_string(), module: vec![], args: vec![],
         };
         self.resolved_types.insert(begin_call.id, begin_rt);
+        // The arbiter comes from the fiber's pool too: it owns a mutex and
+        // a condvar, the dearer part of a `select`.
+        let arms_key = Self::nvchan_waiter_key("Nova_SelectArms");
+        self.var_types.insert(arms_tmp.clone(), begin_ty.clone());
+        self.line(&format!(
+            "{} {} = ({})nova_fn_nvchan_pool_take({});",
+            begin_ty, arms_tmp, begin_ty, arms_key
+        ));
+        self.line(&format!("if (!{}) {{", arms_tmp));
+        self.indent += 1;
         let begin_c = self.emit_expr(&begin_call)?;
-        self.line(&format!("{} {} = {};", begin_ty, arms_tmp, begin_c));
-        self.var_types.insert(arms_tmp.clone(), begin_ty);
+        self.line(&format!("{} = {};", arms_tmp, begin_c));
+        self.line(&format!("({})->kind = {};", arms_tmp, arms_key));
+        self.indent -= 1;
+        self.line("}");
+        self.line(&format!("if (({})->kind != {}) {{", arms_tmp, arms_key));
+        self.indent += 1;
+        self.line(
+            "nv_panic(nova_str_from_cstr(\"select: a pooled arbiter came back as another kind\"));",
+        );
+        self.indent -= 1;
+        self.line("}");
 
         // One waiter per channel arm; channel arms are numbered in arm order.
         let mut waiters: Vec<Option<String>> = Vec::with_capacity(arms.len());
@@ -53620,6 +53639,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             let (key, ty) = pool_kinds[idx].clone().expect("every waiter has its kind");
             release(self, w, &ch_tmp, "((nova_int)-1LL)", key, &ty);
         }
+        // Every arm has left: the arbiter can serve the fiber's next
+        // `select`. Not on an early exit out of an arm body — there the
+        // deferred leave only unregisters, and the arbiter is garbage.
+        self.line(&format!(
+            "if (Nova_SelectArms_method_recycle({})) {{ nova_fn_nvchan_pool_give({}, (void*)({})); }}",
+            arms_tmp, arms_key, arms_tmp
+        ));
         self.leave_defer_scope(defer_scope);
 
         Ok(result_tmp)
