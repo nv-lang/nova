@@ -1,0 +1,48 @@
+module serde_backend.neg_6
+
+// A STATIC GENERIC METHOD CALLED WITH THE ENCLOSING METHOD'S TYPE PARAMETER:
+// `Outer.deserialize[D]` reads its nested record by `Inner.deserialize(c)`,
+// where `c` is a `D` -- exactly what the derived `.deserialize` of a record
+// with a nested derived record spells. The call's type argument is to be
+// taken from the argument's type, and that type is a type parameter: novac
+// fixes it from nothing. (The oracle's synthesis spells the same call.)
+// NOVAC_EXPECT no argument fixes this type parameter
+import std.encoding.json.{JsonValue}
+import std.encoding.serde.{JsonDeserializer, Deserialize, Deserializer, DeError}
+
+#impl(Deserialize)
+type Inner {
+    x int
+}
+
+#impl(Deserialize)
+type Outer {
+    inner Inner
+}
+
+fn Inner.deserialize[D Deserializer](mut d D) -> Result[Inner, DeError] {
+    mut c = d.enter_field("x")?
+    ro x = c.deser_int()?
+    ro v = Inner { x }
+    Ok(v)
+}
+
+fn Outer.deserialize[D Deserializer](mut d D) -> Result[Outer, DeError] {
+    mut c = d.enter_field("inner")?
+    ro inner = Inner.deserialize(c)?
+    ro v = Outer { inner }
+    Ok(v)
+}
+
+fn main() {
+    match JsonValue.try_from("{\"inner\":{\"x\":3}}") {
+        Ok(v) => {
+            mut d = JsonDeserializer.new(v, 0, 128)
+            match Outer.deserialize(d) {
+                Ok(o) => { println(o.inner.x) }
+                Err(_) => { println("fail") }
+            }
+        }
+        Err(_) => { println("not json") }
+    }
+}
