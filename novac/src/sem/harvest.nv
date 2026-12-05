@@ -85,7 +85,7 @@ fn harvest_methods(decls []Node, own_module str, types []TypeDef, mut defs DefTa
         // from the std root the driver selected. A module's name proves nothing.
         ro std_origin = tree < interop.noted_std_decls()
         harvest_in(d, home, own_module, types, defs, tys, fns, coerces, tree, bodies,
-                   7, 0, target_os, program_module, false, std_origin)
+                   7, 0, target_os, program_module, false, std_origin: std_origin)
         resolve_const_defaults(d, fns, first)
         tree += 1
     }
@@ -228,7 +228,7 @@ fn harvest_in(n Node, handed_from str, own_module str, types []TypeDef, mut defs
                 ro before = fns.rows.len()
                 harvest_in(c, handed_from, own_module, types, defs, tys, fns, coerces, tree, bodies,
                            target_mask, target_unknown, target_os, program_module,
-                           exported || kind == NodeKind.ExportDecl, std_origin)
+                           exported || kind == NodeKind.ExportDecl, std_origin: std_origin)
                 if is_attr_marked(marked, c.id_of()) && fns.rows.len() > before {
                     harvest_coerce_pair(fns, coerces, FnRow(fns.rows.len() - 1))
                 } else {
@@ -545,6 +545,13 @@ fn harvest_fn(kids []Node, handed_from str, own_module str, types []TypeDef, mut
     } else {
         ty_of_type_ref(ret_kids, ret_from, recv_t, tps, prow, types, defs, tys)
     }
+    // A STATIC method (`fn Vec[T].new(cap int)`: the receiver group ends in
+    // `.`, not `@`) takes NO receiver -- it is reached through its type, and
+    // its first parameter is its first written one (274.11 E.10 step 4c-2).
+    // Until this day it was registered as a method whose receiver was the
+    // type: `Vec.new` had a parameter no call passes, and its instance would
+    // have been printed with one.
+    ro is_static = !is_free && recv_kids.len() > 0 && is_leaf_kind(recv_kids[recv_kids.len() - 1], TokenKind.Dot)
     // A STATIC function on a module's NAMESPACE (`fn Json.parse`, D29): the
     // owner is a name the module declares no type for. No type is made of it;
     // the row carries the name as written, and only an EXPORTED one is
@@ -576,13 +583,6 @@ fn harvest_fn(kids []Node, handed_from str, own_module str, types []TypeDef, mut
     // The RECEIVER carries neither a name nor a default: it is written before
     // the method's name, not in the parameter list, so there is no `name:` a
     // call site could say and no `=` a declaration could write.
-    // A STATIC method (`fn Vec[T].new(cap int)`: the receiver group ends in
-    // `.`, not `@`) takes NO receiver -- it is reached through its type, and
-    // its first parameter is its first written one (274.11 E.10 step 4c-2).
-    // Until this day it was registered as a method whose receiver was the
-    // type: `Vec.new` had a parameter no call passes, and its instance would
-    // have been printed with one.
-    ro is_static = !is_free && recv_kids.len() > 0 && is_leaf_kind(recv_kids[recv_kids.len() - 1], TokenKind.Dot)
     if !is_free && !is_static {
         param_ids.push(ParamDef { name: RECV_BINDING, type_id: recv_t,
                                   mode: recv_mode_at(kids), default_expr: None })
