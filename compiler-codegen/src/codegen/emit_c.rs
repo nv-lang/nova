@@ -52953,9 +52953,55 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     }
 
 
+    /// Plan 244 Ф.2 — the element type `T` of a `select` arm channel that is
+    /// a `std.concurrency.nvchan` `ChanRx[T]` (`recv = true`) / `ChanTx[T]`
+    /// (`recv = false`). `None` for the intrinsic `Channel` and anything
+    /// else. Keyed on the checker's resolved type of the channel expression
+    /// (D315), never on a C-type string.
+    fn nvchan_select_arm(&self, chan: &crate::ast::Expr, recv: bool) -> Option<crate::types::ResolvedType> {
+        if !chan.id.is_set() {
+            return None;
+        }
+        let crate::types::ResolvedType::Named { name, args, .. } = self.resolved_types.get(&chan.id)? else {
+            return None;
+        };
+        // `ChanRx`/`ChanTx` are the nvchan names by design (the module header
+        // explains why they are not `ChanReader`/`ChanWriter`); the resolved
+        // type carries no module path.
+        let want = if recv { "ChanRx" } else { "ChanTx" };
+        if name != want {
+            return None;
+        }
+        match args.as_slice() {
+            [element] => Some(element.clone()),
+            _ => None,
+        }
+    }
+
     /// Emit `select { ... }` expression --- D94.
     fn emit_select(&mut self, arms: &[crate::ast::SelectArm]) -> Result<String, String> {
         use crate::ast::SelectOp;
+
+        // Plan 244 Ф.2: arms over `std.concurrency.nvchan` channels go
+        // through the `.nv` layer (`ChanRx.select_value` … / `SelectArms.decide`);
+        // the intrinsic `Channel` keeps the runtime path below. The two are
+        // never mixed: one arbiter per `select`.
+        let channel_arms: Vec<&crate::ast::SelectArm> = arms.iter()
+            .filter(|a| !matches!(a.op, SelectOp::Default))
+            .collect();
+        let nvchan: Vec<Option<crate::types::ResolvedType>> = channel_arms.iter()
+            .map(|a| match &a.op {
+                SelectOp::Recv { chan, .. } => self.nvchan_select_arm(chan, true),
+                SelectOp::Send { chan, .. } => self.nvchan_select_arm(chan, false),
+                SelectOp::Default => None,
+            })
+            .collect();
+        if nvchan.iter().any(Option::is_some) {
+            if nvchan.iter().any(Option::is_none) {
+                return Err("select: a `std.concurrency.nvchan` channel arm cannot be mixed with a `Channel` arm in one select".to_string());
+            }
+            return self.emit_select_nvchan(arms);
+        }
 
         let n_ch: usize = arms.iter().filter(|a| !matches!(a.op, SelectOp::Default)).count();
         let has_default = arms.iter().any(|a| matches!(a.op, SelectOp::Default));
@@ -53152,6 +53198,190 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             let block_id = self.enter_defer_scope(&arm.body, false);
             for stmt in &arm.body.stmts { self.emit_stmt(stmt)?; }
             // [M-select-arm-trailing-call-dropped]: see fast-path Recv arm above.
+            if let Some(tr) = &arm.body.trailing {
+                let v = self.emit_expr(tr)?;
+                self.line(&format!("(void)({});", v));
+            }
+            self.leave_defer_scope(block_id);
+            self.indent -= 1;
+        }
+        if !first { self.line("}"); }
+
+        Ok(result_tmp)
+    }
+
+    /// Emit `select { ... }` over `std.concurrency.nvchan` channels —
+    /// Plan 244 Ф.2 (D94, D414 §3). The compiler only unfolds the form;
+    /// everything about the channels lives in the `.nv` layer:
+    ///
+    /// ```text
+    /// arms = nvchan.select_begin()
+    /// w0   = rx0.select_arm(arms, 0, mode0, guard0)     // receive arm
+    /// w1   = tx1.select_arm(arms, 1, v1, guard1)        // send arm
+    /// which = arms.decide(has_default)                  // probe, park, clean up
+    /// if which == 0 { v = w0.unwrap(); <body> } else if ...
+    /// ```
+    ///
+    /// Channel expressions and send values are evaluated once, up front,
+    /// as in the runtime path. `decide` has already unregistered every
+    /// arm that lost before any arm body runs.
+    fn emit_select_nvchan(&mut self, arms: &[crate::ast::SelectArm]) -> Result<String, String> {
+        use crate::ast::{CallArg, Expr, ExprKind, ExprId, SelectOp};
+        use crate::types::ResolvedType;
+        let span = arms[0].span;
+        // Synthetic nodes get ids of their own, above both numbering passes
+        // (`number_exprs`, `number_unset_exprs`), and carry the resolved type
+        // the checker would have annotated — the codegen's contract
+        // (compiler-conventions.md §0), not a text heuristic.
+        fn synth(span: crate::diag::Span, next_id: &std::cell::Cell<u32>, kind: ExprKind) -> Expr {
+            let mut e = Expr::new(kind, span);
+            e.id = ExprId(next_id.get());
+            next_id.set(next_id.get() + 1);
+            e
+        }
+        fn ident(span: crate::diag::Span, next_id: &std::cell::Cell<u32>, name: &str) -> Expr {
+            synth(span, next_id, ExprKind::Ident(name.to_string()))
+        }
+        fn lit(span: crate::diag::Span, next_id: &std::cell::Cell<u32>, v: i64) -> Expr {
+            synth(span, next_id, ExprKind::IntLit(v))
+        }
+        fn method(span: crate::diag::Span, next_id: &std::cell::Cell<u32>, obj: Expr, name: &str) -> Expr {
+            synth(span, next_id, ExprKind::Member { obj: Box::new(obj), name: name.to_string() })
+        }
+        let next_id = std::cell::Cell::new(0xF000_0000);
+        let has_default = arms.iter().any(|a| matches!(a.op, SelectOp::Default));
+        let int_ty = ResolvedType::Scalar { width: 64, signed: true, wide_default: true };
+
+        let result_tmp = self.fresh_tmp_named("sel");
+        self.line(&format!("nova_unit {};", result_tmp));
+        self.var_types.insert(result_tmp.clone(), "nova_unit".to_string());
+
+        // Guards first: a false guard disables its arm for the whole select.
+        let mut guard_tmps: Vec<String> = Vec::new();
+        for arm in arms {
+            let tmp = self.fresh_tmp_named("sel_guard");
+            let g_c = match &arm.guard {
+                Some(g) => self.emit_expr(g)?,
+                None => "1".to_string(),
+            };
+            self.line(&format!("int {} = ({}) ? 1 : 0;", tmp, g_c));
+            self.var_types.insert(tmp.clone(), "nova_int".to_string());
+            guard_tmps.push(tmp);
+        }
+
+        let arms_tmp = self.fresh_tmp_named("sel_arms");
+        let begin = synth(span, &next_id, ExprKind::Path(vec![
+            "SelectArms".into(), "new".into(),
+        ]));
+        let begin_ty = self.resolved_type_to_c(&ResolvedType::Named {
+            name: "SelectArms".to_string(), module: vec![], args: vec![],
+        })?;
+        let begin_call = synth(span, &next_id, ExprKind::Call {
+            func: Box::new(begin),
+            args: Vec::new(),
+            trailing: None,
+        });
+        let begin_rt = ResolvedType::Named {
+            name: "SelectArms".to_string(), module: vec![], args: vec![],
+        };
+        self.resolved_types.insert(begin_call.id, begin_rt);
+        let begin_c = self.emit_expr(&begin_call)?;
+        self.line(&format!("{} {} = {};", begin_ty, arms_tmp, begin_c));
+        self.var_types.insert(arms_tmp.clone(), begin_ty);
+
+        // One waiter per channel arm; channel arms are numbered in arm order.
+        let mut waiters: Vec<Option<String>> = Vec::with_capacity(arms.len());
+        let mut index = 0i64;
+        for (i, arm) in arms.iter().enumerate() {
+            // `None = rx` waits for closed+empty, `Some(v) = rx` for a value,
+            // `_ = rx` for either.
+            let (chan, recv, register, value): (&Expr, bool, &str, Option<Box<Expr>>) = match &arm.op {
+                SelectOp::Recv { chan, binding, none_arm, .. } => {
+                    let register = if *none_arm {
+                        "select_closed"
+                    } else if binding.as_deref().is_some_and(|b| b != "_") {
+                        "select_value"
+                    } else {
+                        "select_any"
+                    };
+                    (chan, true, register, None)
+                }
+                SelectOp::Send { chan, value } => (chan, false, "select_send", Some(value.clone())),
+                SelectOp::Default => {
+                    waiters.push(None);
+                    continue;
+                }
+            };
+            let element = self.nvchan_select_arm(chan, recv).ok_or_else(|| {
+                "select: a `std.concurrency.nvchan` channel arm cannot be mixed with a `Channel` arm in one select".to_string()
+            })?;
+            let waiter_ty = ResolvedType::Named {
+                name: if recv { "SelectRecv" } else { "SelectSend" }.to_string(),
+                module: vec![],
+                args: vec![element],
+            };
+            let mut args = vec![ident(span, &next_id, &arms_tmp), lit(span, &next_id, index)];
+            if let Some(value) = value {
+                args.push(*value);
+            }
+            args.push(ident(span, &next_id, &guard_tmps[i]));
+            index += 1;
+            let func = method(span, &next_id, chan.clone(), register);
+            let c = synth(span, &next_id, ExprKind::Call {
+                func: Box::new(func),
+                args: args.into_iter().map(CallArg::Item).collect(),
+                trailing: None,
+            });
+            let ty = self.resolved_type_to_c(&waiter_ty)?;
+            self.resolved_types.insert(c.id, waiter_ty);
+            let c_str = self.emit_expr(&c)?;
+            let tmp = self.fresh_tmp_named("sel_w");
+            self.line(&format!("{} {} = {};", ty, tmp, c_str));
+            self.var_types.insert(tmp.clone(), ty);
+            waiters.push(Some(tmp));
+        }
+
+        let decide = method(span, &next_id, ident(span, &next_id, &arms_tmp), "decide");
+        let decide = synth(span, &next_id, ExprKind::Call {
+            func: Box::new(decide),
+            args: vec![CallArg::Item(lit(span, &next_id, has_default as i64))],
+            trailing: None,
+        });
+        self.resolved_types.insert(decide.id, int_ty.clone());
+        let decide_c = self.emit_expr(&decide)?;
+        let which_tmp = self.fresh_tmp_named("sel_which");
+        self.line(&format!("int {} = {};", which_tmp, decide_c));
+
+        let mut first = true;
+        for (i, arm) in arms.iter().enumerate() {
+            let cond = match &waiters[i] {
+                Some(_) => format!("({} == {})", which_tmp, i),
+                None => format!("({} == -2)", which_tmp),
+            };
+            let kw = if first { "if" } else { "} else if" };
+            first = false;
+            self.line(&format!("{} ({}) {{", kw, cond));
+            self.indent += 1;
+            if let (Some(w), SelectOp::Recv { chan, binding: Some(b), .. }) = (&waiters[i], &arm.op) {
+                if b.as_str() != "_" {
+                    let element = self.nvchan_select_arm(chan, true)
+                        .expect("checked when the arm was registered");
+                    let unwrap = method(span, &next_id, ident(span, &next_id, w), "unwrap");
+                    let unwrap = synth(span, &next_id, ExprKind::Call {
+                        func: Box::new(unwrap),
+                        args: Vec::new(),
+                        trailing: None,
+                    });
+                    let ty = self.resolved_type_to_c(&element)?;
+                    self.resolved_types.insert(unwrap.id, element);
+                    let c = self.emit_expr(&unwrap)?;
+                    self.line(&format!("{} {} = {};", ty, Self::mangle_field_name(b), c));
+                    self.var_types.insert(b.clone(), ty);
+                }
+            }
+            let block_id = self.enter_defer_scope(&arm.body, false);
+            for stmt in &arm.body.stmts { self.emit_stmt(stmt)?; }
+            // [M-select-arm-trailing-call-dropped]: see the runtime path above.
             if let Some(tr) = &arm.body.trailing {
                 let v = self.emit_expr(tr)?;
                 self.line(&format!("(void)({});", v));

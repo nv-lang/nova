@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT nvchan select timer ok
+//
+// Plan 244 Ф.2, D94: the timeout is an ordinary receive arm on
+// `ChanRx.close_after`. The timer lifecycle of the intrinsic timer is kept:
+// it fires, or the arm loses and the timer is stopped and the channel
+// closed.
+//
+//   Duration.ZERO: an already closed channel
+//   the timer arm wins when nothing arrives
+//   data arrives first: the timer arm loses, its channel is closed
+//   `_` wins over a pending timer: same cleanup
+//   the scope is cancelled while parked on the timer arm: same cleanup
+
+module standalone.nvchan_select_timer
+
+import std.concurrency.nvchan.{Chan}
+import std.runtime.sync.{AtomicInt}
+import std.time.duration
+
+fn main() Io -> () {
+    ro zero = ChanRx.close_after(Duration.ZERO)
+    assert(zero.recv() == None)
+
+    ro a = Chan[int].new(1)
+    ro t = ChanRx.close_after(30.to_millis())
+    mut branch = AtomicInt.new(0)
+    select {
+        Some(_) = a.rx => { branch.store(1) }
+        Some(_) = t => { branch.store(2) }
+    }
+    assert(branch.load() == 2)
+    assert(t.recv() == None)
+
+    ro t2 = ChanRx.close_after(200.to_millis())
+    supervised {
+        spawn {
+            select {
+                Some(v) = a.rx => { branch.store(v) }
+                Some(_) = t2 => { branch.store(-1) }
+            }
+        }
+        spawn {
+            20.to_millis().sleep()
+            a.tx.send(3)
+        }
+    }
+    assert(branch.load() == 3)
+    assert(t2.recv() == None)
+
+    ro t3 = ChanRx.close_after(200.to_millis())
+    select {
+        Some(_) = t3 => { branch.store(-2) }
+        _ => { branch.store(7) }
+    }
+    assert(branch.load() == 7)
+    assert(t3.recv() == None)
+
+    ro c = Chan[int].new(1)
+    ro t4 = ChanRx.close_after(5000.to_millis())
+    ro tok = CancelToken.new()
+    supervised(cancel: tok) {
+        spawn {
+            select {
+                Some(_) = c.rx => { branch.store(-3) }
+                Some(_) = t4 => { branch.store(-4) }
+            }
+        }
+        spawn {
+            50.to_millis().sleep()
+            tok.cancel("test")
+        }
+    }
+    assert(t4.recv() == None)
+
+    println("nvchan select timer ok")
+}
