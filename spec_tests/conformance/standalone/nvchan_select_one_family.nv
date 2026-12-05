@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT nvchan select one family ok
+//
+// Plan 244 Ф.2: the control of the mixed-families refusal. A `select`
+// over channels of ONE family is legal for both families — nvchan
+// (`ChanRx`/`ChanTx`) and the intrinsic `Channel` — and the two kinds of
+// `select` sit next to each other in one function.
+
+module standalone.nvchan_select_one_family
+
+import std.concurrency.nvchan.{Chan}
+
+fn main() Io -> () {
+    ro a = Chan[int].new(1)
+    a.tx.send(7)
+    select {
+        Some(v) = a.rx => { println("nvchan ${v.to_str()}") }
+        a.tx.send(8) => { println("nvchan sent") }
+    }
+    a.tx.close()
+    select {
+        Some(v) = a.rx => { println("nvchan ${v.to_str()}") }
+        None = a.rx => { println("nvchan closed") }
+    }
+
+    ro (tx, rx) = Channel[int].new(1)
+    select {
+        tx.send(9) => { println("builtin sent") }
+        Some(v) = rx => { println("builtin ${v.to_str()}") }
+    }
+    tx.close()
+    select {
+        Some(v) = rx => { println("builtin ${v.to_str()}") }
+        None = rx => { println("builtin closed") }
+    }
+    println("nvchan select one family ok")
+}
