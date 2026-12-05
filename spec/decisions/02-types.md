@@ -10186,13 +10186,36 @@ deref, arithmetic banned by default).
 > | `p.read_unaligned()` / `p.write_unaligned(v)` | memcpy-семантика (невыровненный доступ) |
 > | `p.read_volatile()` / `p.write_volatile(v)` | volatile |
 > | `p.write(v *T) -> *mut T` | копия из указателя-источника (без value-копии) |
-> | `p.copy_from/copy_to(src, n)` | memmove; `_nonoverlapping` — memcpy (обёртки RawMem byte-level) |
+> | `p.copy_from/copy_to(src, n)` | memmove; `_nonoverlapping` — memcpy; счёт в элементах |
 >
 > ОСТАЮТСЯ операторами: `p == q`/`!=`, auto-deref `p.field`/`p.method()` (one-level),
 > `p as *U` (cast; unsafe при U≠T). `[]`-индексация — ТОЛЬКО безопасные контейнеры
 > (D138), у указателей её нет. `wrapping_offset` отложен ([M-174.5-wrapping-offset-deferred]).
 > Ретрактированы: `*p`, `*p=v`, `p[i]`, `p[i]=v`, `p±i`, `p-q`, `p</<=/>/>=q`.
 > Conformance: d174_5_* pos+neg (8 neg — по одному на форму). Эталон 79/0.
+>
+> **D216 — массовые операции памяти (план 174.5, Oracle 0.1.12).**
+> Операции требуют `unsafe`. `dst.copy_from(src, element_count)` допускает
+> перекрытие, `dst.copy_from_nonoverlapping(src, element_count)` требует
+> неперекрывающихся диапазонов. `copy_to` и `copy_to_nonoverlapping`
+> сохраняются. Счёт задаётся в элементах, для `u8` элемент равен байту.
+>
+> - `dst.zero_elements(element_count)` на `*mut T` обнуляет представление
+>   элементов. До чтения вызывающий обеспечивает допустимое значение `T`.
+> - `dst_bytes.fill_bytes(value, byte_count)` на `*mut u8` заполняет диапазон
+>   байтом `value u8`.
+> - `a_bytes.compare_bytes(b_bytes, byte_count) -> int` на `*u8` сравнивает
+>   диапазоны лексикографически по беззнаковым байтам и возвращает
+>   ровно `-1`, `0` или `1`.
+>
+> Счёт имеет тип `int`. Ноль не обращается к памяти, сравнение при нуле
+> возвращает `0`. Отрицательный счёт и выход размера в байтах за диапазон
+> `size_t` приводят к панике до обращения к памяти. Для положительного
+> размера вызывающий обеспечивает допустимые диапазоны чтения и записи.
+>
+> Публичные `RawMem.copy`, `copy_nonoverlapping`, `copy_n`,
+> `copy_n_nonoverlapping`, `zero_n`, `fill` и `compare` снимаются.
+> `RawMem` сохраняет операции выделения и освобождения памяти.
 >
 > **D216 §4 AMEND (Plan 118.6, 2026-06-17):** `&x` safe for all types (no
 > `unsafe {}` required for promote path). `addr_of()` / `addr_of_mut()` retired

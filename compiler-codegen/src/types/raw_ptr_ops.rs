@@ -36,6 +36,8 @@ pub(super) fn is_address_arithmetic(name: &str) -> bool {
             | "offset" | "dist"
             | "copy_from" | "copy_from_nonoverlapping"
             | "copy_to" | "copy_to_nonoverlapping"
+            // D216 bulk memory operations (plan 174.5, Oracle 0.1.12).
+            | "zero_elements" | "fill_bytes" | "compare_bytes"
             | "read_unaligned" | "write_unaligned"
             | "read_volatile" | "write_volatile"
     )

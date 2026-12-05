@@ -11596,6 +11596,8 @@ impl<'a> TypeCheckCtx<'a> {
                         "write" | "write_at" | "write_unaligned" | "write_volatile"
                             | "write_consume" | "write_consume_at"
                             | "copy_from" | "copy_from_nonoverlapping"
+                            // D216 bulk memory operations (plan 174.5, Oracle 0.1.12).
+                            | "zero_elements" | "fill_bytes"
                     ) {
                         if let Some(ty) = self.infer_expr_type(obj, scope) {
                             if let Some(writable) = pointee_is_writable(&ty) {
@@ -11609,6 +11611,70 @@ impl<'a> TypeCheckCtx<'a> {
                                              A writable pointee requires the `*mut T` \
                                              opt-in.",
                                             name
+                                        ),
+                                        e.span,
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                }
+                // D216 bulk memory operations (plan 174.5, Oracle 0.1.12): the
+                // byte methods are TYPED. `fill_bytes` lives on `*mut u8` and
+                // takes a `u8` value; `compare_bytes` lives on `*u8` and takes
+                // another `*u8`. Their count is in BYTES, so a pointer to a
+                // wider element is refused by name: accepted silently, it
+                // would read a byte count as an element count. Judged by the
+                // RECEIVER'S TYPE (same `infer_expr_type` channel as the
+                // write-cap gate above) -- the names are nobody's on other
+                // types. An unrecorded receiver type is not flagged (no false
+                // positive).
+                if let ExprKind::Member { obj, name } = &func.kind {
+                    let byte_method = match (name.as_str(), args.len()) {
+                        ("fill_bytes", 2) => Some(true),
+                        ("compare_bytes", 2) => Some(false),
+                        _ => None,
+                    };
+                    if let Some(takes_value) = byte_method {
+                        if let Some(ty) = self.infer_expr_type(obj, scope) {
+                            if let Some(pointee) = pointee_named_type(&ty) {
+                                if typeref_is_u8(&pointee) {
+                                    if let Some(arg_ty) = self.infer_expr_type(args[0].expr(), scope) {
+                                        // D489/D44: a bare integer literal takes the
+                                        // position's type when exactly representable in it.
+                                        let literal_fits_u8 = matches!(
+                                            args[0].expr().kind,
+                                            crate::ast::ExprKind::IntLit(v) if (0..=255).contains(&v)
+                                        );
+                                        let arg_ok = if takes_value {
+                                            literal_fits_u8 || typeref_is_u8(&arg_ty)
+                                        } else {
+                                            pointee_named_type(&arg_ty).is_some_and(|p| typeref_is_u8(&p))
+                                        };
+                                        if !arg_ok {
+                                            errors.push(Diagnostic::new(
+                                                format!(
+                                                    "[E_PTR_BULK_BYTE_METHOD] `.{}()` takes {} (D216, the \
+                                                     bulk memory operations of plan 174.5); the argument has \
+                                                     type `{}`.",
+                                                    name,
+                                                    if takes_value { "a `u8` byte value" } else { "another byte pointer `*u8`" },
+                                                    typeref_display(&arg_ty)
+                                                ),
+                                                args[0].expr().span,
+                                            ));
+                                        }
+                                    }
+                                } else {
+                                    errors.push(Diagnostic::new(
+                                        format!(
+                                            "[E_PTR_BULK_BYTE_METHOD] `.{}()` is a method of a BYTE \
+                                             pointer ({}, D216 -- the bulk memory operations of plan \
+                                             174.5): the receiver is a pointer to `{}`, and its count \
+                                             would be read as bytes, not elements.",
+                                            name,
+                                            if takes_value { "`*mut u8`" } else { "`*u8`" },
+                                            typeref_display(&pointee)
                                         ),
                                         e.span,
                                     ));
@@ -11661,6 +11727,8 @@ impl<'a> TypeCheckCtx<'a> {
                         "write" | "write_at" | "write_unaligned" | "write_volatile"
                             | "write_consume" | "write_consume_at"
                             | "copy_from" | "copy_from_nonoverlapping"
+                            // D216 bulk memory operations (plan 174.5, Oracle 0.1.12).
+                            | "zero_elements" | "fill_bytes"
                     ) {
                         if let Some(ty) = self.infer_expr_type(obj, scope) {
                             if let Some(false) = pointee_is_writable(&ty) {
@@ -12271,6 +12339,18 @@ impl<'a> TypeCheckCtx<'a> {
                                                 if args.len() == 2 =>
                                             {
                                                 Some(ResolvedType::Unit)
+                                            }
+                                            // D216 bulk memory operations (plan 174.5).
+                                            "zero_elements" if args.len() == 1 => {
+                                                Some(ResolvedType::Unit)
+                                            }
+                                            "fill_bytes" if args.len() == 2 => {
+                                                Some(ResolvedType::Unit)
+                                            }
+                                            "compare_bytes" if args.len() == 2 => {
+                                                Some(ResolvedType::Scalar {
+                                                    width: 64, signed: true, wide_default: true,
+                                                })
                                             }
                                             "offset" if args.len() == 1 => {
                                                 Some(obj_rt.clone())
@@ -32527,6 +32607,12 @@ fn pointee_named_type(ty: &TypeRef) -> Option<TypeRef> {
     }
 }
 
+/// D216 bulk memory operations (plan 174.5, Oracle 0.1.12): is `ty` the
+/// byte type `u8`? The pointee of a byte pointer (`*u8` / `*mut u8`).
+fn typeref_is_u8(ty: &TypeRef) -> bool {
+    ResolvedType::from_type_ref(ty).sized_int_name().as_deref() == Some("u8")
+}
+
 /// Ф.1: человекочитаемое отображение TypeRef для диагностик.
 pub(crate) fn typeref_display(tr: &TypeRef) -> String {
     match tr {
@@ -52488,6 +52574,15 @@ fn lvalue_root_ident(e: &Expr) -> Option<&str> {
 /// Plan 128.2 Ф.1 — is method one of the receiver-mutating "builtin" methods
 /// for arrays/maps/sets? Used by both Ident-receiver path (line ~13690) and
 /// chain-receiver path (Member/Index chain → root binding check).
+/// Arity-aware form of [`is_builtin_mut_method`] (D216, plan 174.5): a raw
+/// pointer's `.copy_from(src, n)` takes TWO arguments and writes through the
+/// POINTEE (its capability is the write-cap gate's), not through the binding --
+/// so it is not a builtin mut-method at arity 2. The slice's `.copy_from(src)`
+/// (one argument) stays one. The only name the two families share.
+fn is_builtin_mut_method_arity(method: &str, arity: usize) -> bool {
+    is_builtin_mut_method(method) && !(method == "copy_from" && arity == 2)
+}
+
 fn is_builtin_mut_method(method: &str) -> bool {
     matches!(
         method,
@@ -53201,6 +53296,7 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                             // THROUGH a `*mut` field mutates the pointee, not the
                             // binding -- the ro-view stops at every `*`.
                             let is_mut_method = chain_method_is_mut(ctx.reg, method)
+                                && is_builtin_mut_method_arity(method.as_str(), args.len())
                                 && !chain_passes_mut_pointer(ctx.module, recv_ty.as_deref(), obj);
                             if is_mut_method {
                                 // Registry 221.1 #2040 (D175): a `ro field` is a full
@@ -53351,7 +53447,7 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                                         .any(|(_, m, a)| m == method.as_str() && *a == outer_arity)
                                         && !ctx.reg.ro_methods_arity.iter()
                                             .any(|(_, m, a)| m == method.as_str() && *a == outer_arity))
-                                    || is_builtin_mut_method(method.as_str());
+                                    || is_builtin_mut_method_arity(method.as_str(), outer_arity);
                                 if outer_is_mut_method {
                                     // Scope gate (D132/Plan 77): the aliasing concern (Plan 184
                                     // Р7 «-> @ = ref Self») applies ONLY to methods that are
@@ -53398,7 +53494,7 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                                     // с тем же именем) — не рискуем ложным реджектом.
                                     let inner_ever_mut_same_arity = ctx.reg.mut_methods_arity.iter()
                                         .any(|(_, m, a)| m == inner_method.as_str() && *a == inner_arity)
-                                        || is_builtin_mut_method(inner_method.as_str());
+                                        || is_builtin_mut_method_arity(inner_method.as_str(), inner_arity);
                                     if inner_is_self_return && inner_is_confirmed_ro
                                         && !inner_ever_mut_same_arity {
                                         errors.push(Diagnostic::new(
@@ -53468,7 +53564,7 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                                     // Plan 118.2: as_mut_ptr exposes mutable
                                     // internal pointer — requires mut binding.
                                     | "as_mut_ptr"
-                                );
+                                ) && is_builtin_mut_method_arity(method.as_str(), args.len());
                                 if (registered && !has_ro_overload) || builtin_mut_method {
                                     let ty_str = recv_ty.as_deref().unwrap_or("?");
                                     errors.push(Diagnostic::new(
@@ -53517,7 +53613,7 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                                     // Plan 118.2: as_mut_ptr exposes mutable
                                     // internal pointer — requires mut binding.
                                     | "as_mut_ptr"
-                                );
+                                ) && is_builtin_mut_method_arity(method.as_str(), args.len());
                                 if (registered && !has_ro_overload) || builtin_mut_method {
                                     let ty_str = recv_ty.as_deref().unwrap_or("?");
                                     errors.push(Diagnostic::new(
@@ -53581,7 +53677,7 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                                     | "copy_from" | "copy_within" | "shrink_to_fit" | "fill"
                                     | "drain" | "dedup" | "reverse" | "shuffle"
                                     | "as_mut_ptr"
-                                );
+                                ) && is_builtin_mut_method_arity(method.as_str(), args.len());
                                 if (registered && !has_ro_overload) || builtin_mut_method {
                                     let ty_str = recv_ty.as_deref().unwrap_or("?");
                                     errors.push(Diagnostic::new(
@@ -60594,6 +60690,8 @@ fn is_raw_pointer_intrinsic_method(name: &str) -> bool {
             | "offset" | "dist"
             | "copy_from" | "copy_from_nonoverlapping"
             | "copy_to" | "copy_to_nonoverlapping"
+            // D216 bulk memory operations (plan 174.5, Oracle 0.1.12).
+            | "zero_elements" | "fill_bytes" | "compare_bytes"
     )
 }
 
@@ -62897,6 +62995,19 @@ mod chain_root_mut_check_tests {
             assert!(is_builtin_mut_method(m),
                 "`{}` должен быть builtin mut-method", m);
         }
+    }
+
+    #[test]
+    fn builtin_mut_method_is_arity_aware_for_copy_from() {
+        // D216 (plan 174.5): the slice's `copy_from(src)` mutates the binding;
+        // the raw pointer's `copy_from(src, n)` writes through the pointee.
+        assert!(is_builtin_mut_method_arity("copy_from", 1));
+        assert!(!is_builtin_mut_method_arity("copy_from", 2));
+        // Every other builtin keeps its verdict at any arity.
+        for m in ["push", "pop", "clear", "as_mut_ptr"] {
+            assert!(is_builtin_mut_method_arity(m, 2), "`{m}`");
+        }
+        assert!(!is_builtin_mut_method_arity("len", 1));
     }
 
     #[test]

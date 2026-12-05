@@ -96,7 +96,7 @@ fn ascii_map(s str, low int, high int, delta int) -> str {
     if first == n { return s }
     // The destination is newly allocated, and both buffers hold n bytes.
     ro out = unsafe { RawMem.alloc(n) }
-    unsafe { RawMem.copy_nonoverlapping(ptr, out, n) }
+    unsafe { out.copy_from_nonoverlapping(ptr, n) }
     for i in first..n {
         ro b = unsafe { out.read_at(i) } as int
         if b >= low && b <= high {
@@ -120,8 +120,8 @@ export fn str @concat(other str) -> str {
     // Each copy writes into a distinct range of the freshly allocated buffer.
     ro out = unsafe { RawMem.alloc(n) }
     unsafe {
-        RawMem.copy_nonoverlapping(@ptr(), out, a_len)
-        RawMem.copy_nonoverlapping(other.ptr(), out.offset(a_len), b_len)
+        out.copy_from_nonoverlapping(@ptr(), a_len)
+        out.offset(a_len).copy_from_nonoverlapping(other.ptr(), b_len)
     }
     str.new(out as *u8, n)
 }

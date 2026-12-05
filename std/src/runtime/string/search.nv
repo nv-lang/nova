@@ -22,24 +22,24 @@ import std.runtime.raw_mem.{RawMem}
 // rationale.
 import std.collections.vec_iter.{SplitIter, RSplitIter, AsciiWhitespaceIter}
 
-// True если строка начинается с prefix. Byte-compare через RawMem.compare
+// True если строка начинается с prefix. Byte-compare через compare_bytes
 // (memcmp) вместо byte-loop. `@ptr`/`prefix.ptr` — priv `*ro u8`
 // (type-method privacy; ptr — не size-accessor).
 export fn str @starts_with(prefix str) -> bool {
     ro (sn, pn) = (@byte_len(), prefix.byte_len())
     if pn > sn { return false }
-    unsafe { RawMem.compare(@ptr, prefix.ptr, pn) == 0 }
+    unsafe { @ptr.compare_bytes(prefix.ptr, pn) == 0 }
 }
 
-// True если строка заканчивается на suffix. RawMem.compare последних
+// True если строка заканчивается на suffix. compare_bytes последних
 // `fn_len` байт (`@ptr.offset(base)`).
 export fn str @ends_with(suffix str) -> bool {
     ro (sn, fn_len) = (@byte_len(), suffix.byte_len())
     if fn_len > sn { return false }
-    unsafe { RawMem.compare(@ptr.offset((sn - fn_len)), suffix.ptr, fn_len) == 0 }
+    unsafe { @ptr.offset((sn - fn_len)).compare_bytes(suffix.ptr, fn_len) == 0 }
 }
 
-// True если needle встречается в строке. Per-position RawMem.compare
+// True если needle встречается в строке. Per-position compare_bytes
 // (memcmp) вместо вложенного byte-loop. Пустой needle → true.
 export fn str @contains(needle str) -> bool {
     ro nn = needle.byte_len()
@@ -48,7 +48,7 @@ export fn str @contains(needle str) -> bool {
     if nn > sn { return false }
     mut i = 0
     while i + nn <= sn {
-        if unsafe { RawMem.compare(@ptr.offset(i), needle.ptr, nn) == 0 } { return true }
+        if unsafe { @ptr.offset(i).compare_bytes(needle.ptr, nn) == 0 } { return true }
         i += 1
     }
     false
@@ -66,7 +66,7 @@ export fn str @find(needle str) -> Option[int] {
     if nn > sn { return None }
     mut i = 0
     while i + nn <= sn {
-        if unsafe { RawMem.compare(@ptr.offset(i), needle.ptr, nn) == 0 } { return Some(i) }
+        if unsafe { @ptr.offset(i).compare_bytes(needle.ptr, nn) == 0 } { return Some(i) }
         i += 1
     }
     None
@@ -81,7 +81,7 @@ export fn str @rfind(needle str) -> Option[int] {
     if nn > sn { return None }
     mut i = sn - nn
     while i >= 0 {
-        if unsafe { RawMem.compare(@ptr.offset(i), needle.ptr, nn) == 0 } { return Some(i) }
+        if unsafe { @ptr.offset(i).compare_bytes(needle.ptr, nn) == 0 } { return Some(i) }
         i -= 1
     }
     None
@@ -212,7 +212,7 @@ export fn str @match_indices(needle str) -> []int {
     ro sn = @byte_len()
     mut i = 0
     while i + nn <= sn {
-        if unsafe { RawMem.compare(@ptr.offset(i), needle.ptr, nn) == 0 } {
+        if unsafe { @ptr.offset(i).compare_bytes(needle.ptr, nn) == 0 } {
             out.push(i)
             i += nn
         } else {
@@ -264,7 +264,7 @@ export fn str @matches(needle str) -> ro []str {
     ro sn = @byte_len()
     mut i = 0
     while i + nn <= sn {
-        if unsafe { RawMem.compare(@ptr.offset(i), needle.ptr, nn) == 0 } {
+        if unsafe { @ptr.offset(i).compare_bytes(needle.ptr, nn) == 0 } {
             out.push(@[i..i + nn])
             i += nn
         } else {

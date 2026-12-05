@@ -237,12 +237,18 @@ receiver'а (builder-шаг, не конверсия), Unit-подобный в�
 - **Без `;` как разделителя** и **без нескольких операторов на строке через пробел**
   (`term = 11 phase = 0` — запрещено так же, как `;`). Один оператор — одна строка.
 
-## 7. RawMem / bulk-copy вместо push-циклов
+## 7. Bulk-copy указателя вместо push-циклов
+
+Bulk-операции памяти — unsafe-методы сырого указателя (D216, Oracle 0.1.12):
+`dst.copy_from(src, n)` (memmove), `dst.copy_from_nonoverlapping(src, n)` (memcpy),
+`dst.zero_elements(n)`, `dst.fill_bytes(v, n)` и `a.compare_bytes(b, n)` (оба `*u8`).
+Интринсики `RawMem.copy` / `fill` / `compare` сняты. Счёт — в элементах; для `*u8`
+элемент равен байту. Отрицательный счёт или переполнение размера паникует до обращения.
 
 - **Стройте владеющие буферы одной аллокацией + bulk `append`, не push-циклом.**
-  `@to_bytes` = `new()` + `.cap(byte_len())` + `.append(@as_bytes())` — один `RawMem.copy`
-  (`memmove`), без цикла (`core.nv:61-67`).
-- **Сравнение/скан через `RawMem.compare` (`memcmp`), не ручной byte-loop.** `@compare`,
+  `@to_bytes` = `new()` + `.cap(byte_len())` + `.append(@as_bytes())` — один
+  `buf.copy_from(src, n)` (`memmove`), без цикла (`core.nv:61-67`).
+- **Сравнение/скан через `a.compare_bytes(b, n)`, не ручной byte-loop.** `@compare`,
   `@equal` (`core.nv`); `@starts_with`, `@ends_with`, `@contains`, `@find`, `@split`
   (`search.nv`).
 - **Всегда пре-сайзьте.** `[]u8.new()`+`.cap(n)` / `StringBuilder.new()`+`.cap(n)`
@@ -954,15 +960,15 @@ area(circle)   // → area(Circle), most-specific резолв, без неяв�
   `type Name` (БЕЗ тела) + `fn Name.method(...)`** (static-метод через `.`, НЕ instance-`@`).
   Это аналог Rust associated functions без полей / namespace-модуля внутри типа — даёт
   квалифицированный вызов `Name.method()` вместо россыпи свободных функций. Реально в stdlib:
-  `std/runtime/raw_mem.nv:31` `export type RawMem` (без тела) + `:43`
-  `export extern "nova" unsafe fn RawMem.copy(src *u8, dst *mut u8, n int) -> ()`,
-  `RawMem.fill`/`compare`/`alloc`/… — все `fn RawMem.<name>`.
+  `std/runtime/raw_mem.nv` `export type RawMem` (без тела) +
+  `export extern "nova" unsafe fn RawMem.alloc(n int) -> *mut u8`,
+  `RawMem.alloc_uncollectable`/`free_uncollectable` — все `fn RawMem.<name>`.
 - **`Name.fn()` (static, точка) vs `value.@m()` (instance, `@`).** static-метод не имеет
   receiver-значения — это просто функция в пространстве имён типа. Instance-метод (`@`)
   работает на значении. Не путай: namespace-тип НЕ инстанцируется (тела/полей нет).
 - **Когда так делать:** связанный набор операций над внешними данными (raw-указатели,
   байты, FFI-интринсики), где receiver был бы искусственным, но плоские свободные функции
-  теряют группировку. `RawMem.copy(src, dst, n)` читается как «операция memory-namespace'а»,
+  теряют группировку. `RawMem.alloc(n)` читается как «операция memory-namespace'а»,
   а не как метод на чём-то. Заголовок-комментарий файла называет тип «namespace»
   (`raw_mem.nv:6` «**RawMem namespace** (`type RawMem`) groups raw memory operations»).
 - **Не злоупотребляй:** если у операций ЕСТЬ естественный receiver-значение — это
@@ -971,14 +977,13 @@ area(circle)   // → area(Circle), most-specific резолв, без неяв�
 
 ```nv
 // тип-неймспейс: type без тела + static-методы через `.`
-// (как std/runtime/raw_mem.nv — RawMem.copy/fill/compare/alloc).
+// (как std/runtime/raw_mem.nv — RawMem.alloc/alloc_uncollectable/free_uncollectable).
 export type RawMem
 
-export extern "nova" unsafe fn RawMem.copy(src *u8, dst *mut u8, n int) -> ()
-export extern "nova" unsafe fn RawMem.fill(dst *mut u8, val u8, n int) -> ()
+export extern "nova" unsafe fn RawMem.alloc(n int) -> *mut u8
 
-fn use_it(src *u8, dst *mut u8, n int) -> () {
-    unsafe { RawMem.copy(src, dst, n) }   // квалифицированный static-вызов Name.fn()
+fn use_it(n int) -> *mut u8 {
+    unsafe { RawMem.alloc(n) }   // квалифицированный static-вызов Name.fn()
 }
 
 // ✗ не делай namespace-тип, если есть носитель-значение — это instance-метод (@, §3):

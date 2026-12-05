@@ -806,31 +806,61 @@ typedef struct { char _dummy; } nova_unit;
  * `nova_tests/nova.toml [ffi] c_shims` force-includes header per package.
  * См. examples/ffi/sqlite_mini_ffi.h + nova_tests/nova.toml. */
 
-/* Plan 118.1 Ф.1 (D-block — see plan-doc): RawMem byte-level memory
- * intrinsics. Underlying C primitives для FFI / driver / embedded work.
+/* D216 bulk memory operations (plan 174.5, Oracle 0.1.12): the raw
+ * pointer's unsafe methods `copy_from` / `copy_from_nonoverlapping` /
+ * `copy_to` / `copy_to_nonoverlapping` / `zero_elements` / `fill_bytes` /
+ * `compare_bytes` lower to these helpers. The count is in ELEMENTS; it is
+ * judged before anything is touched (negative, or a byte size that does not
+ * fit size_t, panics), and a zero count touches no memory. For a positive
+ * size the caller owns the validity of the ranges (unsafe contract).
  *
- * Naming convention: `Nova_RawMem_static_*` matches Nova's static-method
- * external-fn binding `RawMem.copy` → C `Nova_RawMem_static_copy`
- * (codegen mangles static methods as `Nova_<Type>_static_<method>`). Plain
- * wrappers around libc memmove/memcpy/memset/memcmp.
- *
- * Pointer types: const void* / void* — opaque (caller casts *T to *u8
- * or *T as appropriate; codegen handles ABI mapping). usize for byte
- * count (D226 §3 amend — usize = u64 alias, ABI-compatible с C size_t).
+ * Plan 118.1's RawMem byte-level intrinsics (`Nova_RawMem_static_copy`,
+ * `_copy_nonoverlapping`, `_fill`, `_compare`) were retired by the same
+ * amendment; RawMem keeps allocation and free only.
  */
-static inline void Nova_RawMem_static_copy(const void* src, void* dst, uint64_t n) {
-    memmove(dst, src, (size_t)n);
+/* D216: validate the signed count before converting it to a byte size. */
+static inline size_t nova_ptr_bulk_size(nova_int count, size_t element_size) {
+    if (count < 0 || (uintmax_t)count > (uintmax_t)(SIZE_MAX / element_size)) {
+        static const char message[] = "pointer bulk operation: invalid element count";
+        nv_panic(nova_str_of((const uint8_t*)message, sizeof(message) - 1));
+        return 0;
+    }
+    return (size_t)count * element_size;
 }
-static inline void Nova_RawMem_static_copy_nonoverlapping(const void* src, void* dst, uint64_t n) {
-    memcpy(dst, src, (size_t)n);
+
+static inline void nova_ptr_bulk_copy(void* dst, const void* src, nova_int count,
+                                      size_t element_size, bool nonoverlapping) {
+    size_t size = nova_ptr_bulk_size(count, element_size);
+    if (size == 0) return;
+    if (nonoverlapping) {
+        memcpy(dst, src, size);
+    } else {
+        memmove(dst, src, size);
+    }
 }
-static inline void Nova_RawMem_static_fill(void* dst, nova_byte val, uint64_t n) {
-    memset(dst, (int)val, (size_t)n);
+
+/* `dst.fill_bytes(v, n)` / `dst.zero_elements(n)`: memset over a checked
+ * size -- the count is judged first, so a bad one panics before the range is
+ * touched. */
+static inline void nova_ptr_bulk_fill(void* dst, int value, nova_int count,
+                                     size_t element_size) {
+    size_t size = nova_ptr_bulk_size(count, element_size);
+    if (size == 0) return;
+    memset(dst, value, size);
 }
-static inline nova_int Nova_RawMem_static_compare(const void* a, const void* b, uint64_t n) {
-    int r = memcmp(a, b, (size_t)n);
-    /* Normalize libc memcmp's implementation-defined non-zero к -1/+1. */
-    return (nova_int)(r > 0 ? 1 : (r < 0 ? -1 : 0));
+
+/* `a.compare_bytes(b, n)`: unsigned lexicographic byte order, the result
+ * normalized to exactly -1 / 0 / +1 (libc memcmp's non-zero value is
+ * implementation-defined). A zero count compares equal without a read. */
+static inline int nova_ptr_bulk_compare(const void* a, const void* b, nova_int count) {
+    size_t size = nova_ptr_bulk_size(count, 1);
+    if (size == 0) return 0;
+    const unsigned char* pa = (const unsigned char*)a;
+    const unsigned char* pb = (const unsigned char*)b;
+    for (size_t i = 0; i < size; i++) {
+        if (pa[i] != pb[i]) return pa[i] < pb[i] ? -1 : 1;
+    }
+    return 0;
 }
 
 /* Plan 131 Ф.1: GC-allocation intrinsics exposed to Nova.

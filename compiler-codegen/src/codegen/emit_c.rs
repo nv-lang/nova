@@ -45628,28 +45628,83 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         }
                         let pointee = obj_ty.trim_start_matches("const ")
                             .strip_suffix('*').unwrap_or_default().trim();
-                        let c_fn = if method == "copy_from" { "memmove" } else { "memcpy" };
+                        let nonoverlapping = method == "copy_from_nonoverlapping";
                         let obj_c = self.emit_expr(obj)?;
                         let src_c = self.emit_expr(args[0].expr())?;
                         let n_c = self.emit_expr(args[1].expr())?;
                         return Ok(format!(
-                            "({c_fn}((void*)({dst}), (const void*)({src}), \
-                             (size_t)((size_t)({n}) * sizeof({pointee}))), NOVA_UNIT)",
-                            c_fn = c_fn, dst = obj_c, src = src_c, n = n_c, pointee = pointee));
+                            "(nova_ptr_bulk_copy((void*)({dst}), (const void*)({src}), \
+                             ({n}), sizeof({pointee}), {nonoverlapping}), NOVA_UNIT)",
+                            dst = obj_c, src = src_c, n = n_c, pointee = pointee));
                     }
                     if (method == "copy_to" || method == "copy_to_nonoverlapping")
                         && args.len() == 2
                     {
                         let pointee = obj_ty.trim_start_matches("const ")
                             .strip_suffix('*').unwrap_or_default().trim();
-                        let c_fn = if method == "copy_to" { "memmove" } else { "memcpy" };
+                        let nonoverlapping = method == "copy_to_nonoverlapping";
                         let obj_c = self.emit_expr(obj)?;
                         let dst_c = self.emit_expr(args[0].expr())?;
                         let n_c = self.emit_expr(args[1].expr())?;
                         return Ok(format!(
-                            "({c_fn}((void*)({dst}), (const void*)({src}), \
-                             (size_t)((size_t)({n}) * sizeof({pointee}))), NOVA_UNIT)",
-                            c_fn = c_fn, dst = dst_c, src = obj_c, n = n_c, pointee = pointee));
+                            "(nova_ptr_bulk_copy((void*)({dst}), (const void*)({src}), \
+                             ({n}), sizeof({pointee}), {nonoverlapping}), NOVA_UNIT)",
+                            dst = dst_c, src = obj_c, n = n_c, pointee = pointee));
+                    }
+                    // D216 bulk memory operations (plan 174.5, Oracle 0.1.12):
+                    // `zero_elements`, `fill_bytes`, `compare_bytes`. The same
+                    // checked C helpers as the copy family -- the count is
+                    // judged (negative, size_t overflow) before any access and
+                    // a zero count touches nothing. The first two WRITE through
+                    // the receiver (write-cap, `is_const`); `zero_elements`
+                    // scales by the pointee like the copy family, the two byte
+                    // methods are typed `u8` by the checker (E_PTR_BULK_
+                    // BYTE_METHOD), so here one element IS one byte.
+                    if method == "zero_elements" && args.len() == 1 {
+                        if is_const {
+                            let msg = "error: [E_POINTER_RO_ASSIGN] cannot `.zero_elements()` \
+                                through a readonly pointer — `*T` is a readonly pointee \
+                                (L3 default, D216 -- the bulk memory operations of plan \
+                                174.5). Use `*mut T` to opt into a writable pointee.".to_string();
+                            self.strict_errors.borrow_mut().push(msg);
+                            let _ = self.emit_expr(obj)?;
+                            let _ = self.emit_expr(args[0].expr())?;
+                            return Ok("NOVA_UNIT".into());
+                        }
+                        let pointee = obj_ty.trim_start_matches("const ")
+                            .strip_suffix('*').unwrap_or_default().trim();
+                        let obj_c = self.emit_expr(obj)?;
+                        let n_c = self.emit_expr(args[0].expr())?;
+                        return Ok(format!(
+                            "(nova_ptr_bulk_fill((void*)({dst}), 0, ({n}), sizeof({pointee})), NOVA_UNIT)",
+                            dst = obj_c, n = n_c, pointee = pointee));
+                    }
+                    if method == "fill_bytes" && args.len() == 2 {
+                        if is_const {
+                            let msg = "error: [E_POINTER_RO_ASSIGN] cannot `.fill_bytes()` \
+                                through a readonly pointer — `*T` is a readonly pointee \
+                                (L3 default, D216 -- the bulk memory operations of plan \
+                                174.5). Use `*mut u8` to opt into a writable pointee.".to_string();
+                            self.strict_errors.borrow_mut().push(msg);
+                            let _ = self.emit_expr(obj)?;
+                            let _ = self.emit_expr(args[0].expr())?;
+                            let _ = self.emit_expr(args[1].expr())?;
+                            return Ok("NOVA_UNIT".into());
+                        }
+                        let obj_c = self.emit_expr(obj)?;
+                        let val_c = self.emit_expr(args[0].expr())?;
+                        let n_c = self.emit_expr(args[1].expr())?;
+                        return Ok(format!(
+                            "(nova_ptr_bulk_fill((void*)({dst}), ({val}), ({n}), 1), NOVA_UNIT)",
+                            dst = obj_c, val = val_c, n = n_c));
+                    }
+                    if method == "compare_bytes" && args.len() == 2 {
+                        let obj_c = self.emit_expr(obj)?;
+                        let b_c = self.emit_expr(args[0].expr())?;
+                        let n_c = self.emit_expr(args[1].expr())?;
+                        return Ok(format!(
+                            "((nova_int)nova_ptr_bulk_compare((const void*)({a}), (const void*)({b}), ({n})))",
+                            a = obj_c, b = b_c, n = n_c));
                     }
                 }
                 // [Числовой паритет-2, 2026-07-20] 3c. D74 `int.abs()` →
@@ -59872,6 +59927,29 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.prepare_method_recv_for(obj_c, obj_ty, recv_mutable, false, obj_ast)
     }
 
+    /// The bulk memory operations of a raw pointer at THEIR arity. The only
+    /// name the pointer family shares with a value type is `copy_from`, and
+    /// the slice's takes ONE argument (`dst.copy_from(src)`, Plan 90.1) where
+    /// the pointer's takes two (`dst.copy_from(src, n)`, D216). The C type of
+    /// a pointer to a record is spelled like the record's own reference
+    /// (`Nova_X*` is both `Vec[X]` by reference and `*mut Vec[X]`), so the
+    /// record value-handle exclusion cannot tell them apart -- the name and
+    /// the arity can. Found as a CC-FAIL in std: `Vec[Vec[int]] @append`'s
+    /// `@data.offset(@len).copy_from(other.data, m)` inferred the receiver's
+    /// pointer type (the fluent slice method returns `@`) instead of unit.
+    fn is_bulk_ptr_method(name: &str, arity: usize) -> bool {
+        matches!(
+            (name, arity),
+            ("copy_from", 2)
+                | ("copy_from_nonoverlapping", 2)
+                | ("copy_to", 2)
+                | ("copy_to_nonoverlapping", 2)
+                | ("zero_elements", 1)
+                | ("fill_bytes", 2)
+                | ("compare_bytes", 2)
+        )
+    }
+
     /// #1598: `forced_ptr` -- the callee keeps a pointer receiver although not `mut @`
     /// (`-> @`, `consume @`). It decides only the value-record branch.
     fn prepare_method_recv_for(
@@ -63052,6 +63130,16 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                             {
                                 return "nova_unit".into();
                             }
+                            // D216 bulk memory operations (plan 174.5, Oracle 0.1.12).
+                            if method == "zero_elements" && args.len() == 1 {
+                                return "nova_unit".into();
+                            }
+                            if method == "fill_bytes" && args.len() == 2 {
+                                return "nova_unit".into();
+                            }
+                            if method == "compare_bytes" && args.len() == 2 {
+                                return "nova_int".into();
+                            }
                         }
                         // Plan 14 std-fix: built-in str методы (starts_with/ends_with/
                         // contains/eq/...) — return-type из hardcoded map'а. Без этого
@@ -63982,6 +64070,25 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     }
 
     pub(crate) fn infer_expr_c_type(&self, expr: &Expr) -> String {
+        // D216 bulk memory operations of a raw pointer (plan 174.5): the
+        // intrinsic's own result type for ANY pointer-typed receiver, judged
+        // before every name-keyed dispatch below. A pointer to a record has
+        // the C spelling of the record's own reference (`Nova_X*` is both
+        // `Vec[X]` by reference and `*mut Vec[X]`), so a name-keyed lookup
+        // further down found the slice's fluent `copy_from(src) -> @` for the
+        // pointer's `copy_from(src, n) -> ()` and typed the call as its
+        // receiver (CC-FAIL in std: a unit assigned to a pointer temporary).
+        // The arity tells the two apart (see `is_bulk_ptr_method`).
+        if let ExprKind::Call { func, args, .. } = &expr.kind {
+            if let ExprKind::Member { obj, name } = &func.kind {
+                if Self::is_bulk_ptr_method(name, args.len())
+                    && self.recv_c_type_materialized(obj).is_some_and(|t| t.ends_with('*'))
+                {
+                    return if name == "compare_bytes" { "nova_int" } else { "nova_unit" }
+                        .to_string();
+                }
+            }
+        }
         // Use the same expected constructor type for inference and emission (#658).
         if expr.id.is_set() {
             if let ExprKind::Call { func, args, .. } = &expr.kind {

@@ -949,6 +949,11 @@ fn main() Io -> () {
 
 [Executable example](../spec_tests/conformance/standalone/spec_reference_return_example.nv).
 
+Bulk memory operations use unsafe pointer methods. `copy_from`, `copy_to`,
+their non-overlapping variants and `zero_elements` count elements.
+`fill_bytes` and `compare_bytes` operate on byte pointers.
+[D216](decisions/02-types.md#current-d216).
+
 **Linearity through a pointer** ([D216](decisions/02-types.md#current-d216)):
 `p.write(v)` / `p.write_at(i, v)` and `p.read()` / `p.read_at(i)` copy, for an ordinary `T` only;
 `p.write_consume(v)` / `p.write_consume_at(i, v)` moves ownership into memory, for any `T`;

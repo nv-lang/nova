@@ -143,7 +143,8 @@ typing.nv	@type_block	5	type_if_known	M	refusal mark compared above in this func
 typing.nv	@type_call_stmt	1	type_of	S	the asked node is a literal whose type the node itself gives
 typing.nv	@type_call_stmt	2	type_of	M	refusal mark compared above in this function on the dominating path
 typing_stmt.nv	@type_stmt_in_scope	1	type_of	M	refusal mark compared above in this function on the dominating path
-unsafe.nv	@type_ptr_method	1	type_of	C	the caller returns on a refusal before calling: the method door typed the receiver and the arguments and checked the mark
+unsafe.nv	@type_ptr_bulk_method	1	type_if_known	K	the argument was just typed through the expectation door; an absent type is an argument already refused, and the walk goes on
+unsafe.nv	@type_ptr_intrinsic_method	1	type_of	C	the caller returns on a refusal before calling: the method door typed the receiver and the arguments and checked the mark
 with_typing.nv	@type_with_stmt	1	type_if_known	K	channel read: absence is an answer and the consumer branches on it; the handler expression was typed just above; absence is the refusal case
 with_typing.nv	@type_supervised_value	1	type_of	C	the cancellation argument was typed and any refusal returned before this read
 with_typing.nv	@type_supervised_value	2	type_if_known	K	channel read: absence is an answer and the consumer branches on it; the tail type is read back after the body was typed

@@ -164,6 +164,9 @@ Nova-стороны (`p.write(v)` / `p.write_at(i, v)` и остальное wri
 | `p.read_volatile()` / `p.write_volatile(v)` | — | volatile-доступ |
 | `p.write(v *T) -> *mut T` | — | копия из указателя-источника (без value-копии) |
 | `p.copy_from(src, n)` / `p.copy_to(dst, n)` | — | memmove; варианты `_nonoverlapping` — memcpy |
+| `p.zero_elements(n)` | — | обнулить представление `n` элементов — требует `*mut`-pointee |
+| `p.fill_bytes(v, n)` | — | memset по `n` байтам; `p` — `*mut u8` — требует `*mut`-pointee |
+| `p.compare_bytes(q, n) -> int` | — | беззнаковый лексикографический порядок байтов, ровно `-1` / `0` / `1`; `p` и `q` — `*u8` |
 
 ```nova
 mut buf []int = [10, 20, 30, 40]
@@ -188,8 +191,42 @@ assert(buf[1] == 99)
 
 **Право записи** проверяется в одном месте для всего write-семейства
 (`.write` / `.write_at` / `.write_unaligned` / `.write_volatile` /
-`.copy_from[_nonoverlapping]`): pointee обязан быть `*mut …`, иначе
-`E_POINTER_RO_ASSIGN`.
+`.copy_from[_nonoverlapping]` / `.zero_elements` / `.fill_bytes`): pointee
+обязан быть `*mut …`, иначе `E_POINTER_RO_ASSIGN`.
+
+## Массовые операции памяти (D216, Oracle 0.1.12)
+
+Семь строк таблицы выше, что копируют, обнуляют, заполняют и сравнивают, —
+массовые операции памяти языка. Они заменили публичные интринсики
+`RawMem.copy` / `copy_nonoverlapping` / `copy_n` / `copy_n_nonoverlapping` /
+`zero_n` / `fill` / `compare` (те сняты; в `RawMem` остались только `alloc` /
+`alloc_uncollectable` / `free_uncollectable`). Каждая из них:
+
+- требует блок `unsafe { }` (или `unsafe fn`);
+- принимает счёт типа `int` **в элементах** — для `*u8` элемент равен байту,
+  поэтому байтовые методы считают байты;
+- при нулевом счёте не обращается к памяти (`compare_bytes` возвращает `0`);
+- паникует с `pointer bulk operation: invalid element count` **до** любого
+  обращения, если счёт отрицателен или размер в байтах (`count * sizeof(T)`)
+  не помещается в `size_t`;
+- для положительного размера оставляет допустимость диапазонов вызывающему.
+
+`copy_from` допускает перекрытие (memmove); `copy_from_nonoverlapping` требует
+неперекрывающихся диапазонов (memcpy). `zero_elements` записывает весь нулевой
+байтовый шаблон: перед чтением значения `T` вызывающий удостоверяется, что этот
+шаблон — допустимый `T`. Байтовые методы типизированы по pointee: указатель на
+более широкий элемент отвергается с `E_PTR_BULK_BYTE_METHOD`.
+
+```nova
+mut a []int = [1, 2, 3, 4]
+mut b []u8 = [0, 0, 0]
+unsafe {
+    a.ptr().offset(1).copy_from(a.ptr(), 3)       // overlap-safe: [1, 1, 2, 3]
+    a.ptr().offset(1).zero_elements(2)            // [1, 0, 0, 3]
+    b.ptr().fill_bytes(0xFF, 2)                   // [255, 255, 0]
+    ro c = b.ptr().compare_bytes(a.ptr() as *u8, 0)   // 0: нулевой счёт ничего не читает
+}
+```
 
 ## Авто-deref доступ к полям (D216 §5)
 
@@ -556,7 +593,12 @@ ro q = &42                       // ❌ E_AMP_LITERAL (no address of a literal)
 - `E_POINTER_RO_ASSIGN` — `p.field = v` или вызов метода write-семейства
   (`.write()` / `.write_at()` / …) через read-only pointee; записываемый
   pointee требует опт-ина `*mut T`
-- `E_UNSAFE_REQUIRED` — `raw &x` вне unsafe-контекста
+- `E_UNSAFE_REQUIRED` — `raw &x` вне unsafe-контекста либо метод сырого
+  указателя вне его (`.read_at()` / `.offset()` / `.copy_from()` / массовые
+  операции памяти / невыровненный и volatile-доступ)
+- `E_PTR_BULK_BYTE_METHOD` — `.fill_bytes()` на указателе не на `u8` или со
+  значением не `u8`; `.compare_bytes()` на указателе не на `u8` или с таким
+  аргументом (счёт байтового метода — в байтах)
 - `E_UNSAFE_CALL_REQUIRES_WRAP` — вызов `unsafe fn` без unsafe-обёртки
 - `E_UNSAFE_T_READ_REQUIRES_WRAP` — чтение значения `uninit T` без блока `unsafe { }` (V2 §V2.3; имя кода сохранило `UNSAFE` даже после переименования type-модификатора `unsafe T` → `uninit T`, §10a)
 - `E_UNSAFE_ARG_REQUIRES_WRAP` — передача аргумента `uninit T` без unsafe-обёртки (V2 §V2.3b)

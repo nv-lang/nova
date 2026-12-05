@@ -4,6 +4,16 @@
 # сужение без опускания — красный (протухшая база пропустит следующий рост).
 # Снято 2026-08-16. Заметь sem: широчайшая дверь наружу — до-дженериковый реестр.
 #
+#   2026-12-05 (RawMem migration, plan 174.5, Oracle 0.1.12): builtins 111 -> 122.
+#   The raw pointer's seven bulk memory operations (D216) -- `PTR_COPY_FROM`,
+#   `PTR_COPY_FROM_NONOVERLAPPING`, `PTR_COPY_TO`, `PTR_COPY_TO_NONOVERLAPPING`,
+#   `PTR_ZERO_ELEMENTS`, `PTR_FILL_BYTES`, `PTR_COMPARE_BYTES` -- and their three
+#   doors: `is_bulk_ptr_method` (the typing walk check/unsafe.nv, the subset walk
+#   check/rules.nv and the emitter emit_c/emit_ptr.nv ask it), `bulk_ptr_writes`
+#   (the receiver's right to be written) and `bulk_ptr_is_bytes` (the two methods
+#   written for `*u8`), beside `BYTE_C_NAME`, the C name of `u8`. std's bodies
+#   call them since the RawMem intrinsics were retired, so a `Vec[T]` instance is
+#   typed through them (the self-acceptance guard went red on vec/core.nv).
 #   2026-10-31 (задача 134, классы A2/B3 корпуса 118; записи реестра 221.1 — этого же слияния):
 #   2026-11-29 (reg 2052, протокол типизированного `Fail` в Карине):
 #   builtins 110 -> 111. `FAIL_EFFECT` -- имя встроенного эффекта
@@ -388,7 +398,7 @@
 #   (names of the prelude token, its C handle and the scope outcome -- cancel wave) and
 #   LOOP_WORD +1 (registry 1089: the loop keyword joins DEFER_WORD in builtins'
 #   RESERVED_WORDS, P5 routes the lexer's door through the one registry).
-builtins 111
+builtins 122
 # 2026-10-07, task #29 (221.1 #1787, integrator decision on check-novac-atomics-door): new module `atomics` 0 -> 1,
 #   `c_tls_keyword` -- the one word (`thread_local`) the C-name door's keyword table cannot carry (`builtins` is a
 #   leaf and may not import `atomics`), asked here instead of a literal in `builtins`.

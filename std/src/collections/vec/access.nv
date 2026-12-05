@@ -398,7 +398,7 @@ export fn Vec[T] @binary_search_by_key[K Compare](key fn(T) -> K, k K) -> Result
 /// The recv-mut companion `mut @ptr() -> *mut T` (below) yields a writable
 /// `*mut T` when called on a `mut`-bound receiver (recv-mut overload dispatch).
 // Vec[T] implements AsSlice[T]: exposes @ptr() + @len() pair for
-// bulk RawMem.copy operations (used by @append).
+// bulk copy_from operations (used by @append).
 #impl(AsSlice[T])
 export fn Vec[T consume] @ptr() -> *T => @data
 

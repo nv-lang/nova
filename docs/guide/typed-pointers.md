@@ -157,6 +157,9 @@ buffer, that is the form to declare.
 | `p.read_volatile()` / `p.write_volatile(v)` | — | volatile access |
 | `p.write(v *T) -> *mut T` | — | copy from a source pointer (no value copy) |
 | `p.copy_from(src, n)` / `p.copy_to(dst, n)` | — | memmove; `_nonoverlapping` variants — memcpy |
+| `p.zero_elements(n)` | — | zero the representation of `n` elements — requires a `*mut` pointee |
+| `p.fill_bytes(v, n)` | — | memset over `n` bytes; `p` is `*mut u8` — requires a `*mut` pointee |
+| `p.compare_bytes(q, n) -> int` | — | unsigned lexicographic byte order, exactly `-1` / `0` / `1`; `p` and `q` are `*u8` |
 
 ```nova
 mut buf []int = [10, 20, 30, 40]
@@ -181,8 +184,42 @@ pointers do not have it.
 
 **Write capability** is checked in one place for the whole write family
 (`.write` / `.write_at` / `.write_unaligned` / `.write_volatile` /
-`.copy_from[_nonoverlapping]`): the pointee must be `*mut …`, otherwise
-`E_POINTER_RO_ASSIGN`.
+`.copy_from[_nonoverlapping]` / `.zero_elements` / `.fill_bytes`): the pointee
+must be `*mut …`, otherwise `E_POINTER_RO_ASSIGN`.
+
+## Bulk memory operations (D216, Oracle 0.1.12)
+
+The seven rows above that copy, zero, fill and compare are the language's bulk
+memory operations. They replaced the public `RawMem.copy` / `copy_nonoverlapping`
+/ `copy_n` / `copy_n_nonoverlapping` / `zero_n` / `fill` / `compare` intrinsics
+(those are removed; `RawMem` keeps `alloc` / `alloc_uncollectable` /
+`free_uncollectable` only). Every one of them:
+
+- requires an `unsafe { }` block (or an `unsafe fn`);
+- takes the count as an `int` **in elements** — for `*u8` an element is a byte,
+  so the byte methods count bytes;
+- touches no memory when the count is zero (`compare_bytes` returns `0`);
+- panics with `pointer bulk operation: invalid element count` **before** any
+  access when the count is negative or the byte size (`count * sizeof(T)`)
+  does not fit `size_t`;
+- leaves the validity of the ranges to the caller for a positive size.
+
+`copy_from` allows overlap (memmove); `copy_from_nonoverlapping` requires
+non-overlapping ranges (memcpy). `zero_elements` writes the all-zero byte
+pattern: before a value of `T` is read back, the caller makes sure that
+pattern is a valid `T`. The byte methods are typed by the pointee: a pointer to
+a wider element is refused with `E_PTR_BULK_BYTE_METHOD`.
+
+```nova
+mut a []int = [1, 2, 3, 4]
+mut b []u8 = [0, 0, 0]
+unsafe {
+    a.ptr().offset(1).copy_from(a.ptr(), 3)       // overlap-safe: [1, 1, 2, 3]
+    a.ptr().offset(1).zero_elements(2)            // [1, 0, 0, 3]
+    b.ptr().fill_bytes(0xFF, 2)                   // [255, 255, 0]
+    ro c = b.ptr().compare_bytes(a.ptr() as *u8, 0)   // 0: a zero count reads nothing
+}
+```
 
 ## Auto-deref field access (D216 §5)
 
@@ -545,7 +582,13 @@ There is no `null` / `undefined` in the language: an absent pointer is
 - `E_POINTER_RO_ASSIGN` — `p.field = v` or a write-family method call
   (`.write()` / `.write_at()` / …) through a read-only pointee; the writable
   pointee requires the `*mut T` opt-in
-- `E_UNSAFE_REQUIRED` — `raw &x` outside an unsafe context
+- `E_UNSAFE_REQUIRED` — `raw &x` outside an unsafe context, or a raw-pointer
+  method outside one (`.read_at()` / `.offset()` / `.copy_from()` / the bulk
+  memory operations / unaligned and volatile access)
+- `E_PTR_BULK_BYTE_METHOD` — `.fill_bytes()` on a pointer to something other
+  than `u8`, or with a non-`u8` value; `.compare_bytes()` on, or with, a
+  pointer to something other than `u8` (the count of a byte method is in
+  bytes)
 - `E_UNSAFE_CALL_REQUIRES_WRAP` — calling `unsafe fn` without an unsafe wrap
 - `E_UNSAFE_T_READ_REQUIRES_WRAP` — `uninit T` value read without an `unsafe { }` block (V2 §V2.3; the code name kept `UNSAFE` even after the §10a `unsafe T` → `uninit T` type-modifier rename)
 - `E_UNSAFE_ARG_REQUIRES_WRAP` — `uninit T` argument passed without an unsafe wrap (V2 §V2.3b)

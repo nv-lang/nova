@@ -1,0 +1,17 @@
+// D216 bulk memory operations (plan 174.5, Oracle 0.1.12): write capability.
+// `zero_elements` and `fill_bytes` WRITE through the receiver, so a readonly
+// pointee (`*T` — the L3 default) rejects them, like the rest of the write
+// family.
+//
+// EXPECT_COMPILE_ERROR E_POINTER_RO_ASSIGN
+
+module neg.d216_ptr_bulk_write_ro_neg
+
+test "zero_elements through a readonly pointer is rejected" {
+    mut a []int = [1, 2]
+    unsafe {
+        ro p = a.ptr() as *int
+        // nova:expect E_POINTER_RO_ASSIGN -- the pointee is readonly
+        p.zero_elements(1)
+    }
+}

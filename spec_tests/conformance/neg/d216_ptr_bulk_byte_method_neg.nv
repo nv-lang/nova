@@ -1,0 +1,47 @@
+// D216 bulk memory operations (plan 174.5, Oracle 0.1.12): the byte methods
+// are typed. `fill_bytes` lives on `*mut u8` and takes a `u8` value;
+// `compare_bytes` lives on `*u8` and takes another `*u8`. A pointer to a wider
+// element has no such method: the count would silently change meaning (bytes
+// read as elements), so the mismatch is refused by name.
+//
+// EXPECT_COMPILE_ERROR E_PTR_BULK_BYTE_METHOD
+
+module neg.d216_ptr_bulk_byte_method_neg
+
+test "fill_bytes needs a byte pointer" {
+    mut a []int = [1, 2]
+    unsafe {
+        mut p = a.ptr()
+        // nova:expect E_PTR_BULK_BYTE_METHOD -- receiver is `*mut int`, not a byte pointer
+        p.fill_bytes(0, 1)
+    }
+}
+
+test "fill_bytes takes a u8 value" {
+    mut b []u8 = [1, 2]
+    unsafe {
+        mut q = b.ptr()
+        // nova:expect E_PTR_BULK_BYTE_METHOD -- the value is `u16`, not `u8`
+        q.fill_bytes(300 as u16, 1)
+    }
+}
+
+test "compare_bytes needs a byte pointer receiver" {
+    mut c []int = [1, 2]
+    mut d []int = [1, 2]
+    unsafe {
+        ro r = c.ptr() as *int
+        // nova:expect E_PTR_BULK_BYTE_METHOD -- receiver is `*int`, not a byte pointer
+        ro _ = r.compare_bytes(d.ptr() as *int, 1)
+    }
+}
+
+test "compare_bytes takes a byte pointer argument" {
+    mut e []u8 = [1, 2]
+    mut f []int = [1, 2]
+    unsafe {
+        ro s = e.ptr() as *u8
+        // nova:expect E_PTR_BULK_BYTE_METHOD -- the argument is `*int`, not `*u8`
+        ro _ = s.compare_bytes(f.ptr() as *int, 1)
+    }
+}

@@ -460,7 +460,7 @@ export type MutIndex[K, V] protocol {
 // ──────────────────────────────────────────────────────────────────────────
 
 /// Raw contiguous-buffer protocol: a type that exposes a pointer + length
-/// pair suitable for bulk `RawMem.copy` operations.
+/// pair suitable for bulk `copy_from` operations.
 ///
 /// Implemented by `[]T`. Allows `@append` and similar bulk-copy methods
 /// to accept any contiguous source without per-element iteration.

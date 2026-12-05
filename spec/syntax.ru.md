@@ -966,6 +966,11 @@ fn main() Io -> () {
 
 [Исполняемый пример](../spec_tests/conformance/standalone/spec_reference_return_example.nv).
 
+Массовые операции памяти выполняются через unsafe-методы указателей.
+`copy_from`, `copy_to`, их варианты для неперекрывающихся диапазонов и
+`zero_elements` считают элементы. `fill_bytes` и `compare_bytes` работают
+с байтовыми указателями. [D216](decisions/02-types.md#current-d216).
+
 **Линейность через указатель** ([D216](decisions/02-types.md#current-d216)):
 `p.write(v)` / `p.write_at(i, v)` и `p.read()` / `p.read_at(i)` — копия, только обычный `T`;
 `p.write_consume(v)` / `p.write_consume_at(i, v)` — владение в память, для любого `T`;
