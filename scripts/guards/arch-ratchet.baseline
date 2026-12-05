@@ -1385,8 +1385,12 @@
 #   cleanup defers; plus the spawn-context layouts' _nova_select_pool field); +9 the
 #   emission order of an Option held by value (registry 221.1 TBD: the typedef becomes
 #   a node of the unified type section, +159). `infer` 240 actual.
-lines=70099
-fer=247
+# The lock guard's stack slot (D488 rule 1; registry 221.1 TBD), 2026-12-05: emit_c 70099 -> 70151
+#   (+52) -- the consume binding of a Mutex lock that does not outlive its frame lends
+#   the guard a slot (`emit_let`), the lock intrinsic's `__sret` entry of `sret_fns`, and
+#   the declaration's id carried through monomorphized emission for that one query.
+lines=70151
+er=247
 infer=247
 # 2026-08-06 (окно p172-lit-ctor-eq, репро-регресс `neg_str_from_retracted`):
 # 64416 -> 64444 (+28, ВСЕ строки — doc-comment объясняющий диагноз, код
