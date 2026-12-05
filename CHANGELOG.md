@@ -30,10 +30,11 @@ its own notes in `docs/dev/`.
   (row 2170).
 - Oracle keeps the descriptor of the read-only byte view of a string
   (`s.bytes()`) in a stack slot of the caller when the view does not escape:
-  as a direct argument of a call that does not keep it, as a read-only
-  binding read in place, and in `main`. The bytes stay in the source
-  string. A view that is stored or kept by its callee is allocated as
-  before (D488; registry 221.1, entry to be numbered).
+  as a direct argument of a call to a declaration that keeps no such
+  parameter, as a read-only binding read in place, and in `main`. The bytes
+  stay in the source string. A view that is stored, passed by name, or
+  handed to a callable value (a closure, a function parameter) is allocated
+  as before (D488; row 2178).
 
 ### Removed
 

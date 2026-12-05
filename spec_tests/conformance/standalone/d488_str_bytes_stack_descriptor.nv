@@ -4,28 +4,55 @@
 // string. The slot under a direct argument and under an intermediate value is the
 // compiler's own (D488, consequence for the copyless view).
 //
-// Positions, each counted with `Mem.alloc_count()` around the call alone:
+// Positions, each in a frame of its own, counted with `Mem.alloc_count()` around
+// the call and verified AFTER that frame died and its stack was overwritten:
 //   direct  -- `@buf.append(s.bytes())`: the view is a DIRECT argument of a method;
 //   local   -- `ro b = s.bytes()` then `@buf.append(b)`: a `ro` binding read on place;
-//   free    -- a free function taking the view as its direct argument.
-// Controls, where the heap is the rule (D488 rule 1: placement is decided by escape).
-// Both hand the view to a record that outlives the frame the view was born in, then
-// overwrite that frame's stack before reading it back:
-//   retain  -- the callee keeps its parameter: `@box.keep(s.bytes())` lends no slot;
-//   stored  -- a `ro` binding that is stored: the binding's own slot is not lent.
-// A slot lent in either control would be read after its frame died.
+//   free    -- a free function taking the view as its direct argument;
+//   generic -- a generic callee taking the view as a positional argument.
+// Not yet a position (the view stays on the heap there, see `named` below):
+//   named   -- the view passed by name. The named-argument lowering binds every
+//              argument to a synthetic local the analysis does not see, and a
+//              binding it does not see gets no slot (it could be kept).
+// Controls, where the heap is the rule (D488 rule 1: placement is decided by
+// escape). A slot is lent only against the declaration the call provably goes to;
+// each control is a callee that is not such a declaration, or one that keeps:
+//   shadow  -- a local closure named like the free function `d488_keep`: the call
+//              goes to the closure, which stores the view in a record;
+//   param   -- a function parameter (a callable value) that stores the view;
+//   bound   -- a `ro` binding handed to that callable value;
+//   retain  -- a method that keeps its parameter in the receiver;
+//   stored  -- a `ro` binding of the view stored in a record;
+//   relay   -- a free function that hands its parameter to `retain`;
+//   byname  -- the view passed by name to a method that keeps it: the binding
+//              the named-argument lowering makes is not seen, so it gets no slot.
+//   slice   -- a slice of a vector handed to `@push`, which keeps it: the slice's
+//              descriptor is not lent either (it is built by the same mechanism).
+// Every control reads the view back after `d488_scrub` ran over the dead frame.
 //
-// Before the fix every position allocated: the callee side never gave `str @bytes()`
-// a variant that writes into the caller's buffer (a sibling overload of the view
-// constructor, `Vec.new(cap)`, failed the property for the whole name), and the caller
-// side lent a slot to a `ro` binding only, and only outside `main`. An argument was a
-// sink for every callee.
+// The C of this fixture is checked by a compiler test
+// (`compiler-codegen/src/test_runner.rs`, `d488_stack_descriptor_c`): which call
+// gets the stack slot and which does not.
+//
+// Before the fix every position allocated: the callee side never gave
+// `str @bytes()` a variant that writes into the caller's buffer (a sibling
+// overload of the view constructor, `Vec.new(cap)`, failed the property for the
+// whole name), and the caller side lent a slot to a `ro` binding only, and only
+// outside `main`. An argument was a sink for every callee.
 
 // EXPECT_STDOUT direct 0 abcdef
 // EXPECT_STDOUT local 0 abcdef
 // EXPECT_STDOUT free 0 6
+// EXPECT_STDOUT generic 0 6
+// EXPECT_STDOUT named 1 6
+// EXPECT_STDOUT shadow ok abcdef
+// EXPECT_STDOUT param ok abcdef
+// EXPECT_STDOUT bound ok abcdef
 // EXPECT_STDOUT retain ok abcdef
 // EXPECT_STDOUT stored ok abcdef
+// EXPECT_STDOUT relay ok abcdef
+// EXPECT_STDOUT byname ok abcdef
+// EXPECT_STDOUT slice ok 3
 module standalone.d488_str_bytes_stack_descriptor
 
 type D488Box { mut kept ro []u8 }
@@ -33,17 +60,25 @@ type D488Box { mut kept ro []u8 }
 // Reads its argument on place: keeps nothing.
 fn d488_take(b []u8) -> int => b.len()
 
+// A generic callee: `T` plays no part in what happens to the view.
+fn d488_generic[T](b []u8, x T) -> int => b.len()
+
+// The view is the second parameter: it arrives by name (a synthetic binding).
+fn d488_named(first int, view []u8) -> int => view.len() + first - 1
+
+// Reads its argument on place. Its name is also a local closure's, in one frame.
+fn d488_keep(b []u8) -> () { assert(b.len() > 0) }
+
 // Keeps its parameter in the receiver, past the call.
 fn D488Box mut @keep(b []u8) -> () { @kept = b }
 
-// The direct argument of a call that keeps it, in a frame that ends.
-fn d488_frame_retain(mut box D488Box, s str) -> () { box.keep(s.bytes()) }
+// Hands its parameter to a method that keeps it.
+fn d488_relay(mut box D488Box, b []u8) -> () { box.keep(b) }
 
-// A `ro` binding of the view, stored before its frame ends.
-fn d488_frame_store(mut box D488Box, s str) -> () {
-    ro view = s.bytes()
-    box.keep(view)
-}
+// Keeps its parameter in the receiver; the view arrives by name.
+fn D488Box mut @keep_named(b []u8) -> () { @kept = b }
+
+fn d488_frame_byname(mut box D488Box, s str) -> () { box.keep_named(b: s.bytes()) }
 
 // Stack traffic between the death of a frame and the read of what it lent.
 fn d488_scrub(n int) -> int {
@@ -58,6 +93,49 @@ fn d488_scrub(n int) -> int {
     if n > 0 { d488_scrub(n - 1) + a + b + c + d + e + f + g + h } else { a + b + c + d + e + f + g + h }
 }
 
+// ---- controls: each frame ends before its box is read ----
+
+// The local closure shadows the free function of the same name.
+fn d488_frame_shadow(mut box D488Box, s str) -> () {
+    ro d488_keep = fn(b []u8) -> () { box.kept = b }
+    d488_keep(s.bytes())
+}
+
+// The callee is a parameter: a callable value, not a declaration.
+fn d488_frame_param(mut box D488Box, s str, sink fn([]u8) -> ()) -> () {
+    sink(s.bytes())
+}
+
+// A `ro` binding handed to a callable value.
+fn d488_frame_bound(mut box D488Box, s str, sink fn([]u8) -> ()) -> () {
+    ro view = s.bytes()
+    sink(view)
+}
+
+fn d488_frame_retain(mut box D488Box, s str) -> () { box.keep(s.bytes()) }
+
+fn d488_frame_store(mut box D488Box, s str) -> () {
+    ro view = s.bytes()
+    box.keep(view)
+}
+
+fn d488_frame_relay(mut box D488Box, s str) -> () { d488_relay(box, s.bytes()) }
+
+// A slice is a direct argument of a method that stores it.
+fn d488_frame_slice(s str) -> int {
+    ro data = s.bytes().clone()
+    mut out [][]u8 = []
+    out.push(data[1..4])
+    out[0].len()
+}
+
+// The read-back, after the frame that produced the view is dead.
+fn d488_checked(mut box D488Box, s str) -> () {
+    ro scrubbed = d488_scrub(8)
+    assert(scrubbed == 612)
+    assert((box.kept.to_str() ?? "ERR") == s)
+}
+
 fn main() Io -> () {
     ro s = "abcdef"
 
@@ -70,8 +148,8 @@ fn main() Io -> () {
 
     consume sb2 = StringBuilder.new(cap: 64)
     ro before2 = Mem.alloc_count()
-    ro b = s.bytes()
-    sb2.append(b)
+    ro read_on_place = s.bytes()
+    sb2.append(read_on_place)
     ro local = Mem.alloc_count() - before2
     assert(sb2.into_str() == s)
     println("local ${local} ${s}")
@@ -81,17 +159,53 @@ fn main() Io -> () {
     ro free = Mem.alloc_count() - before3
     println("free ${free} ${n}")
 
+    ro before4 = Mem.alloc_count()
+    ro g = d488_generic(s.bytes(), 1)
+    ro generic = Mem.alloc_count() - before4
+    println("generic ${generic} ${g}")
+
+    ro before5 = Mem.alloc_count()
+    ro m = d488_named(first: 1, view: s.bytes())
+    ro named = Mem.alloc_count() - before5
+    println("named ${named} ${m}")
+
     mut box = D488Box { kept: "" }
-    d488_frame_retain(box, s)
-    ro scrubbed = d488_scrub(8)
-    assert(scrubbed == 612)
-    assert((box.kept.to_str() ?? "ERR") == s)
-    println("retain ok ${box.kept.to_str() ?? "ERR"}")
+    d488_frame_shadow(box, s)
+    d488_checked(box, s)
+    println("shadow ok ${box.kept.to_str() ?? "ERR"}")
 
     mut box2 = D488Box { kept: "" }
-    d488_frame_store(box2, s)
-    ro scrubbed2 = d488_scrub(8)
-    assert(scrubbed2 == 612)
-    assert((box2.kept.to_str() ?? "ERR") == s)
-    println("stored ok ${box2.kept.to_str() ?? "ERR"}")
+    ro sink = fn(b []u8) -> () { box2.kept = b }
+    d488_frame_param(box2, s, sink)
+    d488_checked(box2, s)
+    println("param ok ${box2.kept.to_str() ?? "ERR"}")
+
+    mut box3 = D488Box { kept: "" }
+    ro sink3 = fn(b []u8) -> () { box3.kept = b }
+    d488_frame_bound(box3, s, sink3)
+    d488_checked(box3, s)
+    println("bound ok ${box3.kept.to_str() ?? "ERR"}")
+
+    mut box4 = D488Box { kept: "" }
+    d488_frame_retain(box4, s)
+    d488_checked(box4, s)
+    println("retain ok ${box4.kept.to_str() ?? "ERR"}")
+
+    mut box5 = D488Box { kept: "" }
+    d488_frame_store(box5, s)
+    d488_checked(box5, s)
+    println("stored ok ${box5.kept.to_str() ?? "ERR"}")
+
+    mut box6 = D488Box { kept: "" }
+    d488_frame_relay(box6, s)
+    d488_checked(box6, s)
+    println("relay ok ${box6.kept.to_str() ?? "ERR"}")
+
+
+    mut box8 = D488Box { kept: "" }
+    d488_frame_byname(box8, s)
+    d488_checked(box8, s)
+    println("byname ok ${box8.kept.to_str() ?? "ERR"}")
+    ro sliced = d488_frame_slice(s)
+    println("slice ok ${sliced}")
 }

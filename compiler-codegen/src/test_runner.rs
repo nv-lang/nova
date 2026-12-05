@@ -6050,6 +6050,115 @@ mod tests {
         assert!(result.is_ok(), "P3-B vtable dispatch: codegen должен успешно скомпилировать, но: {:?}", result.err());
     }
 
+    // D488 (registry 221.1 №2178): the stack slot under the descriptor of
+    // `str.bytes()` is lent ONLY against the declaration the call provably
+    // goes to. Checked on the C itself -- a run can read a stale slot and
+    // still print the right thing. The body of one function definition of
+    // the generated C, by the name its definition line ends with.
+    fn c_function_body<'c>(c: &'c str, definition_ends_with: &str) -> &'c str {
+        let mut starts = std::iter::once(0).chain(c.match_indices('\n').map(|(i, _)| i + 1));
+        let start = starts
+            .find(|&i| {
+                let line = c[i..].split('\n').next().unwrap_or("");
+                line.starts_with("static ") && line.ends_with(definition_ends_with)
+            })
+            .unwrap_or_else(|| panic!("no definition ending with {definition_ends_with}"));
+        let end = c[start..].find("\n}\n").expect("function end") + 3;
+        &c[start..start + end]
+    }
+
+    #[test]
+    fn d488_stack_descriptor_c() {
+        // Codegen of a CU with the std library needs the stack the drivers give it.
+        std::thread::Builder::new()
+            .stack_size(64 * 1024 * 1024)
+            .spawn(d488_stack_descriptor_c_body)
+            .expect("spawn")
+            .join()
+            .expect("the body does not panic");
+    }
+
+    fn d488_stack_descriptor_c_body() {
+        let nv_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent().unwrap()
+            .join("spec_tests/conformance/standalone/d488_str_bytes_stack_descriptor.nv");
+        if !nv_path.exists() {
+            return;
+        }
+        let src = std::fs::read_to_string(&nv_path).expect("read the D488 fixture");
+        let repo = find_repo_root_from(&nv_path).expect("the D488 fixture is in-tree");
+        let stdlib_dir = crate::manifest::resolve_std_path(&repo);
+        let out_dir = std::env::temp_dir().join(format!("nova_d488_c_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&out_dir);
+        let result = codegen_to_c(
+            &nv_path, &src, None, ast::ContractsMode::Checked, &repo, &stdlib_dir, &out_dir,
+        );
+        result.expect("the D488 fixture compiles");
+        // `codegen_to_c` names the file after the source, uniquely.
+        let c_path = std::fs::read_dir(&out_dir)
+            .expect("the output directory")
+            .map(|e| e.expect("an entry").path())
+            .find(|p| p.extension().map_or(false, |e| e == "c"))
+            .expect("the generated C");
+        let c = std::fs::read_to_string(&c_path).expect("read the generated C");
+        let _ = std::fs::remove_dir_all(&out_dir);
+        let lent = |body: &str| body.contains("Nova_str_method_bytes__sret(s, (&");
+        let heap = |body: &str| body.contains("Nova_str_method_bytes(s)");
+
+        // A callable VALUE is not a declaration: no slot, the heap form.
+        for control in [
+            "17d488_frame_shadow(Nova_D488Box* box, nova_str s) {",
+            "16d488_frame_param(Nova_D488Box* box, nova_str s, void* sink) {",
+            "16d488_frame_bound(Nova_D488Box* box, nova_str s, void* sink) {",
+        ] {
+            let body = c_function_body(&c, control);
+            assert!(!lent(body), "{control}: a call to a callable value lent a stack slot:\n{body}");
+            assert!(heap(body), "{control}: the heap form of the view is expected:\n{body}");
+        }
+        // A declaration that keeps its parameter: no slot, the heap form.
+        for control in [
+            "17d488_frame_retain(Nova_D488Box* box, nova_str s) {",
+            "16d488_frame_store(Nova_D488Box* box, nova_str s) {",
+            // By name: the lowering's binding is not seen, so it gets no slot.
+            "17d488_frame_byname(Nova_D488Box* box, nova_str s) {",
+        ] {
+            let body = c_function_body(&c, control);
+            assert!(!lent(body), "{control}: a keeping callee got a stack slot:\n{body}");
+            assert!(heap(body), "{control}: the heap form of the view is expected:\n{body}");
+        }
+        // Transitive: `d488_relay` hands the view to a method that keeps it.
+        let relay = c_function_body(&c, "10d488_relay(Nova_D488Box* box, Nova_Vec____nova_byte* b) {");
+        assert!(relay.contains("Nova_D488Box_method_keep(box, b)"), "d488_relay hands its parameter on:\n{relay}");
+        let frame_relay = c_function_body(&c, "16d488_frame_relay(Nova_D488Box* box, nova_str s) {");
+        assert!(!lent(frame_relay), "d488_frame_relay: a keeping relay got a stack slot:\n{frame_relay}");
+        assert!(heap(frame_relay), "d488_frame_relay: the heap form of the view is expected:\n{frame_relay}");
+
+        // A slice is built by the same mechanism: `@push` stores it, so the
+        // descriptor of `data[1..4]` is not lent. (A synthesised node carrying
+        // the span of its own argument once lent the slot to itself.)
+        let slice = c_function_body(&c, "d488_frame_slice(nova_str s) {");
+        assert!(slice.contains("method_push(out, Vec____nova_byte_method_index__NovaValue_Range("), "d488_frame_slice pushes the slice:\n{slice}");
+        assert!(!slice.contains("_sret("), "d488_frame_slice: a slice stored by `@push` got a stack slot:\n{slice}");
+
+        // The positions: the slot is lent.
+        let main = c_function_body(&c, "nova_unit nova_fn_main_impl(void) {");
+        let slots = main.matches("Nova_str_method_bytes__sret(s, (&").count();
+        assert_eq!(
+            slots,
+            4,
+            "the direct argument, the `ro` binding, the free function and the generic callee -- each lends one slot:\n{main}"
+        );
+        assert!(main.contains("Nova_Vec____nova_byte _nv_tmp_") && main.contains("= {0};"), "the slots are declared in the caller's frame:\n{main}");
+        // A named argument goes through a binding the analysis does not see.
+        let named = c_function_body(&c, "10d488_named(nova_int first, Nova_Vec____nova_byte* view) {");
+        assert!(named.contains("view"), "d488_named reads its parameter:\n{named}");
+        let before_named = main.find("d488_named(").expect("the named call is in main");
+        assert!(!main[before_named..].contains("Nova_str_method_bytes__sret"), "a named argument is not lent yet (registry 221.1 №2178, open part):\n{}", &main[before_named..]);
+        // The variant itself writes into the caller's buffer and forwards it.
+        let variant = c_function_body(&c, "Nova_str_method_bytes__sret(nova_str nova_self, Nova_Vec____nova_byte* _out) {");
+        assert!(variant.contains("_out);"), "the variant forwards the caller's buffer:\n{variant}");
+    }
+
     // ---- Plan 221.1 №158: honest merged-CU RUN-FAIL attribution ----
 
     #[test]

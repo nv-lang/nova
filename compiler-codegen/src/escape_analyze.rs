@@ -22,7 +22,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::ast::{
     AllocKind, Block, CallArg, ClosureBody, ElseBranch, Expr, ExprKind, FnBody, FnDecl,
-    InterpStrPart, Item, LetDecl, MatchArmBody, Module, Pattern, Stmt, TypeDecl,
+    InterpStrPart, Item, MatchArmBody, Module, Pattern, Stmt, TypeDecl,
     TypeDeclKind, TypeRef, UnOp, ArrayElem,
 };
 
@@ -53,445 +53,133 @@ pub struct EscapeResult {
     /// D488: `fn_id` -> names of locals whose VALUE a callee may keep past the
     /// call, or that reach a sink of the V1 set. Same walker as
     /// `ident_escapes_per_fn`, but an argument is a sink only when the callee
-    /// retains that parameter (`RetentionSummary`). Read through
-    /// `value_retained`: without a summary that falls back to the V1 set.
+    /// the `resolved_callees` channel names for that call site retains that
+    /// parameter (`RetentionSummary`). Read through `value_retained`:
+    /// without a summary that falls back to the V1 set.
     value_retained_per_fn: HashMap<String, HashSet<String>>,
     /// D488: callee summary behind `value_retained_per_fn`; `None` = V1.
     retention: Option<RetentionSummary>,
-    /// D488: `fn_id` -> the local types of that function (`TypeNames`).
-    local_types_per_fn: HashMap<String, HashMap<String, String>>,
-    /// D488: record field types of the module set (`TypeNames`).
-    field_types: HashMap<String, HashMap<String, String>>,
+    /// D488: `fn_id` -> the names the function declares (parameters, `let`s).
+    bindings_per_fn: HashMap<String, HashSet<String>>,
 }
-
-/// D488: what each callee keeps, keyed by bare name over every declaration
-/// carrying it: per declaration, its parameter names and the subset it may
-/// keep past the call. `None` for a name = the callee keeps everything: an
-/// external body, a constructor spelling, or a name the module set does not
-/// declare. Least fixed point over the Nova bodies of the module set: a
-/// parameter is retained when its value reaches a sink (return/throw,
-/// closure or task capture, store into a field or element,
-/// collection/record/tuple element, alias) or an argument of a callee that
-/// retains the parameter it lands in.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct RetentionSummary {
-    by_key: HashMap<CalleeKey, Option<Vec<KeptParams>>>,
-}
-
-/// Constructor spellings are upper-case in Nova (`Some(x)`, `Ok(x)`,
-/// `Point(x)`): the value becomes part of a new object. No body to read, so
-/// the name alone decides -- a constructor keeps its arguments.
-fn is_constructor_name(name: &str) -> bool {
-    name.chars().next().map_or(false, char::is_uppercase)
-}
-
-/// D488: identity of a callee -- its receiver type (a free function has none)
-/// and its name. The receiver is what tells `StringBuilder @append(arr)` from
-/// `Vec[T] @append(items)`: one bare name mixes every overload of every type,
-/// and the strictest one would decide for all. `[]T` is `Vec[T]` here too.
-pub type CalleeKey = (Option<String>, String);
 
 /// D488: one declaration's parameters as the summary sees them: the names,
-/// the type each one spells (to pick the overload an argument can reach), and
-/// the names of those it may keep past the call.
+/// the type each one spells, and the names of those the declaration may keep
+/// past the call.
 pub type KeptParams = (Vec<String>, Vec<Option<String>>, HashSet<String>);
-
-fn canonical_type_name(n: &str) -> &str {
-    if n == "__array" { "Vec" } else { n }
-}
 
 /// The type name a `TypeRef` spells; only named types and `[]T` have one.
 fn type_name_of(ty: &TypeRef) -> Option<String> {
     match ty {
-        TypeRef::Named { path, .. } => path.last().map(|n| canonical_type_name(n).to_string()),
+        TypeRef::Named { path, .. } => path.last().map(|n| n.to_string()),
         TypeRef::Array(inner, _) => type_name_of(inner).map(|_| "Vec".to_string()),
         _ => None,
     }
 }
 
-/// D488: the type names a call site needs to key its callee: what the
-/// checker resolved, plus the name-keyed local and field types for the
-/// expressions the checker's channel does not carry (a plain local, `@`,
-/// a field read).
-pub struct TypeNames<'a> {
-    resolved: &'a std::collections::HashMap<crate::ast::ExprId, crate::types::ResolvedType>,
-    locals: &'a HashMap<String, String>,
-    fields: &'a HashMap<String, HashMap<String, String>>,
-}
-
-impl<'a> TypeNames<'a> {
-    /// The type name of an expression, or `None` when nothing here knows it.
-    /// The checker comes first: it is the truth; the rest is the spelling.
-    fn type_of(&self, e: &Expr) -> Option<String> {
-        use crate::types::ResolvedType;
-        fn peel(t: &ResolvedType) -> Option<String> {
-            match t {
-                ResolvedType::Readonly(inner) => peel(inner),
-                ResolvedType::Named { name, .. } => Some(canonical_type_name(name).to_string()),
-                _ => None,
-            }
-        }
-        if let Some(n) = self.resolved.get(&e.id).and_then(|t| peel(t)) {
-            return Some(n);
-        }
-        match &e.kind {
-            ExprKind::Ident(n) => self.locals.get(n).cloned(),
-            // `@` is a local of the function keyed by its own spelling.
-            ExprKind::SelfAccess => self.locals.get("@").cloned(),
-            ExprKind::Member { obj, name } => self
-                .type_of(obj)
-                .and_then(|t| self.fields.get(&t)?.get(name).cloned()),
-            // A call whose callee spells the type it builds.
-            ExprKind::Call { func, .. } => self.constructor_type(func),
-            _ => None,
-        }
-    }
-
-    /// The type a call builds when its callee spells it: `T.m(..)`,
-    /// `T[X].m(..)`, `[]T.m(..)`, `x.m(..)` on a local of a known type.
-    fn constructor_type(&self, func: &Expr) -> Option<String> {
-        match &func.kind {
-            ExprKind::Ident(n) if is_constructor_name(n) => Some(n.clone()),
-            ExprKind::Path(parts) if parts.len() >= 2 && is_constructor_name(&parts[0]) => {
-                Some(canonical_type_name(&parts[0]).to_string())
-            }
-            ExprKind::TurboFish { base, .. } => self.constructor_type(base),
-            ExprKind::Member { obj, .. } => match &obj.kind {
-                ExprKind::Ident(n) if is_constructor_name(n) => {
-                    Some(canonical_type_name(n).to_string())
-                }
-                _ => self.type_of(obj),
-            },
-            _ => None,
-        }
-    }
-}
-
-/// D488: the key of a call's callee. `f(..)` and a one-segment `Path` are a
-/// free function; `T.m(..)` / `T[X].m(..)` / `[]T.m(..)` carry their type in
-/// the spelling; `obj.m(..)` takes the receiver type from `names` (`Unknown`
-/// there = not resolved: every declaration of the name is consulted -- a
-/// free function is never mixed with the methods that share its name).
-/// A callee that is a value has no key: the caller keeps everything.
-pub fn callee_key(func: &Expr, names: &TypeNames) -> Option<(Receiver, String)> {
-    let recv = |ty: Option<String>| Receiver::from_resolved(ty);
-    match &func.kind {
-        ExprKind::Ident(n) => Some((Receiver::Free, n.clone())),
-        ExprKind::Member { obj, name } => Some((recv(names.type_of(obj)), name.clone())),
-        ExprKind::Path(parts) => match parts.as_slice() {
-            [n] => Some((Receiver::Free, n.clone())),
-            [ty, .., m] => Some((Receiver::Of(canonical_type_name(ty).to_string()), m.clone())),
-            [] => None,
-        },
-        ExprKind::TurboFish { base, .. } => match &base.kind {
-            ExprKind::Ident(n) if is_constructor_name(n) => Some((Receiver::Free, n.clone())),
-            _ => callee_key(base, names),
-        },
-        _ => None,
-    }
-}
-
-/// D488: whose method the callee is. A free function and a method of an
-/// unresolved receiver are different things: `take(b)` must not read the
-/// summary of every `@take` of the module set.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Receiver {
-    Free,
-    Of(String),
-    Unknown,
-}
-
-impl Receiver {
-    fn from_resolved(ty: Option<String>) -> Self {
-        match ty {
-            Some(t) => Receiver::Of(t),
-            None => Receiver::Unknown,
-        }
-    }
-
-    /// The declarations of `name` this receiver may denote, in `by_key`
-    /// order; `None` when the callee is not declared at all.
-    fn decls<'s>(
-        &self,
-        by_key: &'s HashMap<CalleeKey, Option<Vec<KeptParams>>>,
-        name: &str,
-    ) -> Option<Vec<Option<&'s Vec<KeptParams>>>> {
-        let keys: Vec<CalleeKey> = match self {
-            Receiver::Free => vec![(None, name.to_string())],
-            Receiver::Of(t) => vec![(Some(t.clone()), name.to_string())],
-            Receiver::Unknown => by_key
-                .keys()
-                .filter(|(_, n)| n == name)
-                .cloned()
-                .collect(),
-        };
-        if keys.is_empty() {
-            return None;
-        }
-        Some(keys.iter().map(|k| by_key.get(k).and_then(|d| d.as_ref())).collect())
-    }
-}
-
-/// D488: name-keyed types of the locals of one function -- enough to key a
-/// receiver, nothing more. A binding's type is its annotation, else the
-/// type its initialiser spells (a constructor), else the type of the local
-/// it aliases. `@` is a local named `@`. A later binding shadows an earlier
-/// one of the same name; the emitter reads the map by name at the binding's
-/// own scope, as it does for `EscapeResult` at large.
-fn local_types(
-    fd: &FnDecl,
-    fields: &HashMap<String, HashMap<String, String>>,
-) -> HashMap<String, String> {
-    let mut out: HashMap<String, String> = HashMap::new();
-    for p in &fd.params {
-        if let Some(n) = type_name_of(&p.ty) {
-            out.insert(p.name.clone(), n);
-        }
-    }
-    if let Some(r) = &fd.receiver {
-        out.insert("@".to_string(), canonical_type_name(&r.type_name).to_string());
-    }
-    let lets = collect_lets(fd);
-    // Two rounds: an initialiser may name a binding met just before.
-    for _ in 0..2 {
-        let known = out.clone();
-        let names = TypeNames {
-            resolved: NO_RESOLVED_TYPES.get_or_init(HashMap::new),
-            locals: &known,
-            fields,
-        };
-        for d in &lets {
-            let Pattern::Ident { name, .. } = &d.pattern else { continue };
-            let ty = d.ty.as_ref().and_then(type_name_of).or_else(|| {
-                match &d.value.kind {
-                    ExprKind::Ident(n) => known.get(n).cloned(),
-                    ExprKind::SelfAccess => known.get("@").cloned(),
-                    ExprKind::Call { func, .. } => names.constructor_type(func),
-                    _ => None,
-                }
-            });
-            if let Some(ty) = ty {
-                out.insert(name.clone(), ty);
-            }
-        }
-    }
-    out
-}
-
-/// Every `let` of a body, outermost first, as the emitter meets them.
-fn collect_lets<'d>(fd: &'d FnDecl) -> Vec<&'d LetDecl> {
-    fn block<'d>(b: &'d Block, out: &mut Vec<&'d LetDecl>) {
-        for s in &b.stmts {
-            match s {
-                Stmt::Let(d) => {
-                    out.push(d);
-                    expr(&d.value, out);
-                }
-                Stmt::Expr(e) => expr(e, out),
-                Stmt::Assign { target, value, .. } => {
-                    expr(target, out);
-                    expr(value, out);
-                }
-                Stmt::Return { value: Some(e), .. } | Stmt::Throw { value: e, .. } => expr(e, out),
-                Stmt::Defer { body, .. } => expr(body, out),
-                Stmt::ConsumeScope { init, body, .. } => {
-                    expr(init, out);
-                    block(body, out);
-                }
-                _ => {}
-            }
-        }
-        if let Some(t) = &b.trailing {
-            expr(t, out);
-        }
-    }
-    fn expr<'d>(e: &'d Expr, out: &mut Vec<&'d LetDecl>) {
-        match &e.kind {
-            ExprKind::Block(b) => block(b, out),
-            ExprKind::If { cond, then, else_ } | ExprKind::IfLet { scrutinee: cond, then, else_, .. } => {
-                expr(cond, out);
-                block(then, out);
-                if let Some(eb) = else_ {
-                    match eb {
-                        ElseBranch::Block(b) => block(b, out),
-                        ElseBranch::If(e2) => expr(e2, out),
-                    }
-                }
-            }
-            ExprKind::Match { scrutinee, arms } => {
-                expr(scrutinee, out);
-                for arm in arms {
-                    match &arm.body {
-                        MatchArmBody::Expr(e2) => expr(e2, out),
-                        MatchArmBody::Block(b) => block(b, out),
-                    }
-                }
-            }
-            ExprKind::While { cond, body, .. } | ExprKind::WhileLet { scrutinee: cond, body, .. } => {
-                expr(cond, out);
-                block(body, out);
-            }
-            ExprKind::Loop { body, .. } => block(body, out),
-            ExprKind::For { iter, body, .. } | ExprKind::ParallelFor { iter, body, .. } => {
-                expr(iter, out);
-                block(body, out);
-            }
-            ExprKind::Call { func, args, .. } => {
-                expr(func, out);
-                for a in args {
-                    expr(a.expr(), out);
-                }
-            }
-            ExprKind::Member { obj, .. } | ExprKind::Unary { operand: obj, .. } => expr(obj, out),
-            ExprKind::Index { obj, index } => {
-                expr(obj, out);
-                expr(index, out);
-            }
-            ExprKind::Binary { left, right, .. } => {
-                expr(left, out);
-                expr(right, out);
-            }
-            _ => {}
-        }
-    }
-    let mut out = Vec::new();
-    match &fd.body {
-        FnBody::Block(b) => block(b, &mut out),
-        FnBody::Expr(e) => expr(e, &mut out),
-        FnBody::External => {}
-    }
-    out
-}
-
-/// `type X { f T, .. }` of the module set: type name -> field name -> type name.
-fn field_types(module: &Module) -> HashMap<String, HashMap<String, String>> {
-    fn take(items: &[Item], out: &mut HashMap<String, HashMap<String, String>>) {
-        for item in items {
-            if let Item::Type(td) = item {
-                if let TypeDeclKind::Record(fields) = &td.kind {
-                    let entry = out.entry(canonical_type_name(&td.name).to_string()).or_default();
-                    for f in fields {
-                        if let Some(n) = type_name_of(&f.ty) {
-                            entry.insert(f.name.clone(), n);
-                        }
-                    }
-                }
-            }
-        }
-    }
-    let mut out = HashMap::new();
-    take(&module.items, &mut out);
-    for pf in &module.peer_files {
-        take(&pf.items_here, &mut out);
-    }
-    out
+/// D488: what each callee keeps, keyed by the span of its declaration -- the
+/// callee identity the checker's `resolved_callees` channel hands out for a
+/// call site. Only a declaration with a readable Nova body is here: a call
+/// whose site the channel does not name (an external body, a constructor, a
+/// callable VALUE -- a closure, a function parameter, a local shadowing a
+/// function by name) finds nothing and keeps everything.
+///
+/// Least fixed point over the Nova bodies of the module set: a parameter is
+/// retained when its value reaches a sink (return/throw, closure or task
+/// capture, store into a field or element, collection/record/tuple element,
+/// alias) or an argument of a call whose resolved callee retains the
+/// parameter it lands in.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RetentionSummary {
+    readable: HashMap<crate::diag::Span, KeptParams>,
 }
 
 impl RetentionSummary {
-    /// Does a call of `func` keep the argument `arg` (positional index
-    /// `pos` in the argument list)? Unknown callee, constructor, external,
-    /// and a parameter that no declaration of the callee has (or only some
-    /// of them have): `true`. A named argument is matched by its name.
-    pub fn arg_retained(
-        &self,
-        func: &Expr,
-        arg: &CallArg,
-        pos: usize,
-        arg_ty: Option<&str>,
-        names: &TypeNames,
-    ) -> bool {
-        self.arg_retained_for(func, arg, pos, arg_ty, None, names)
+    /// Does the declaration at `callee` keep the argument `arg` (positional
+    /// index `pos` in the argument list)? A declaration the summary does not
+    /// hold, or one without that parameter, keeps everything: `true`. A named
+    /// argument is matched by its name.
+    pub fn arg_retained(&self, callee: &crate::diag::Span, arg: &CallArg, pos: usize) -> bool {
+        self.keeps_arg(callee, arg.arg_name(), pos)
     }
 
-    /// `arg_retained` with the receiver given by the caller: the emitter knows
-    /// the C type of a local at the point it emits, which is the truth inside
-    /// a closure too -- the name-keyed map of the enclosing function is not.
-    pub fn arg_retained_for(
-        &self,
-        func: &Expr,
-        arg: &CallArg,
-        pos: usize,
-        arg_ty: Option<&str>,
-        receiver: Option<Receiver>,
-        names: &TypeNames,
-    ) -> bool {
-        let Some((recv, name)) = callee_key(func, names) else { return true };
-        let recv = receiver.unwrap_or(recv);
-        if is_constructor_name(&name) {
-            return true;
+    /// The same by parameter name (`named`) or by positional index.
+    pub fn keeps_arg(&self, callee: &crate::diag::Span, named: Option<&str>, pos: usize) -> bool {
+        let Some((names, _, retained)) = self.readable.get(callee) else { return true };
+        match named {
+            Some(wanted) => match names.iter().position(|p| p == wanted) {
+                None => true,
+                Some(_) => retained.contains(wanted),
+            },
+            None => match names.get(pos) {
+                None => true,
+                Some(p) => retained.contains(p),
+            },
         }
-        let arg_ty = arg_ty.map(str::to_string).or_else(|| names.type_of(arg.expr()));
-        // The declarations this callee may denote; an unresolved receiver
-        // widens to every method of the name, never to a free function.
-        let Some(found) = recv.decls(&self.by_key, &name) else { return true };
-        if found.iter().any(|c| c.is_none()) {
-            return true;
-        }
-        let all: Vec<&KeptParams> = found.into_iter().flatten().flat_map(|l| l.iter()).collect();
-        if all.is_empty() {
-            return true;
-        }
-        // The parameter this argument lands in, per declaration that has one.
-        fn param<'p>(
-            names: &'p [String],
-            types: &'p [Option<String>],
-            wanted: Option<&str>,
-            pos: usize,
-        ) -> Option<(usize, Option<&'p Option<String>>)> {
-            match wanted {
-                Some(w) => names.iter().position(|p| p == w).map(|i| (i, types.get(i))),
-                None => types.get(pos).map(|t| (pos, Some(t))),
-            }
-        }
-        let wanted = arg.arg_name();
-        // The overload is picked by the argument's type where it is known:
-        // `append(arr []u8)` is not decided by `append(x int)`. A declaration
-        // whose parameter has another type leaves the contest; none spelling
-        // a type at all (or an unknown argument type) keeps every one in.
-        let typed: Vec<&KeptParams> = all
-            .iter()
-            .filter(|(names, types, _)| {
-                matches!(
-                    param(names, types, wanted, pos),
-                    Some((_, Some(Some(t)))) if arg_ty.as_deref() == Some(t.as_str())
-                )
-            })
-            .copied()
-            .collect();
-        let cands: Vec<&KeptParams> = if arg_ty.is_some() && !typed.is_empty() { typed } else { all };
-        cands.iter().any(|(names, _, retained)| {
-            match arg.arg_name() {
-                Some(wanted) => match names.iter().position(|p| p == wanted) {
-                    None => true,
-                    Some(_) => retained.contains(wanted),
-                },
-                None => match names.get(pos) {
-                    None => true,
-                    Some(p) => retained.contains(p),
-                },
-            }
-        })
     }
 
-    /// D488: may a call of `callee` keep its parameter `param`? `None` when
-    /// the callee is not a readable Nova declaration of the module set (an
-    /// external body, a constructor, a name nothing declares) or has no such
+    /// D488: may the declaration at `callee` keep its parameter `param`?
+    /// `None` when the declaration has no readable body here or no such
     /// parameter: then it keeps everything.
-    pub fn keeps(&self, callee: &CalleeKey, param: &str) -> Option<bool> {
-        let decls = self.by_key.get(callee)?.as_ref()?;
-        if decls.is_empty() {
-            return None;
-        }
-        decls.iter().all(|(names, _, _)| names.iter().any(|p| p == param)).then(|| {
-            decls.iter().any(|(_, _, retained)| retained.contains(param))
-        })
+    pub fn keeps(&self, callee: &crate::diag::Span, param: &str) -> Option<bool> {
+        let (names, _, retained) = self.readable.get(callee)?;
+        names.iter().any(|p| p == param).then(|| retained.contains(param))
     }
 }
 
-static EMPTY_LOCAL_TYPES: std::sync::OnceLock<HashMap<String, String>> = std::sync::OnceLock::new();
-static NO_RESOLVED_TYPES: std::sync::OnceLock<
-    std::collections::HashMap<crate::ast::ExprId, crate::types::ResolvedType>,
-> = std::sync::OnceLock::new();
+/// D488: the least fixed point of «a parameter is retained when its value
+/// reaches a sink or an argument of a call whose resolved callee retains the
+/// parameter it lands in». Starts from «no callee retains anything» and
+/// grows; the result is the least solution, so an unknown sink anywhere would
+/// UNDER-approximate -- which is why a call site the `resolved_callees`
+/// channel does not name keeps everything, and a run that does not settle
+/// keeps everything everywhere (`None`).
+fn retention_summary(
+    decls: &[&FnDecl],
+    resolved_callees: &HashMap<crate::ast::ExprId, crate::diag::Span>,
+) -> Option<RetentionSummary> {
+    let readable = |fd: &FnDecl| matches!(fd.body, FnBody::Block(_) | FnBody::Expr(_));
+    // Per readable declaration: the parameters it keeps.
+    let mut kept: HashMap<crate::diag::Span, HashSet<String>> = HashMap::new();
+    for _ in 0..64 {
+        let summarize = |kept: &HashMap<crate::diag::Span, HashSet<String>>| RetentionSummary {
+            readable: decls
+                .iter()
+                .filter(|fd| readable(fd))
+                .map(|fd| {
+                    let params = fd.params.iter().map(|p| p.name.clone()).collect();
+                    let types = fd.params.iter().map(|p| type_name_of(&p.ty)).collect();
+                    (fd.span, (params, types, kept.get(&fd.span).cloned().unwrap_or_default()))
+                })
+                .collect(),
+        };
+        let sm = summarize(&kept);
+        let mut next: HashMap<crate::diag::Span, HashSet<String>> = HashMap::new();
+        for fd in decls.iter().filter(|fd| readable(fd)) {
+            let mut out = HashSet::new();
+            let sink = |call: &Expr, a: &CallArg, pos: usize| match resolved_callees.get(&call.id) {
+                Some(callee) => sm.arg_retained(callee, a, pos),
+                None => true,
+            };
+            match &fd.body {
+                FnBody::Block(b) => ie_block(b, /*tail_esc=*/ true, &mut out, &sink),
+                FnBody::Expr(e) => ie_expr(e, /*esc=*/ true, &mut out, &sink),
+                FnBody::External => {}
+            }
+            let params: HashSet<String> = out.into_iter()
+                .filter(|n| fd.params.iter().any(|p| &p.name == n))
+                .collect();
+            if !params.is_empty() {
+                next.insert(fd.span, params);
+            }
+        }
+        if next == kept {
+            return Some(summarize(&kept));
+        }
+        kept = next;
+    }
+    None
+}
 
 impl EscapeResult {
     /// True if local `local_name` in function `fn_id` was detected as
@@ -538,33 +226,29 @@ impl EscapeResult {
     /// analysis; without one (a shape-only caller) it is `ident_escapes`.
     pub fn value_retained(&self, fn_id: &str, local_name: &str) -> bool {
         match self.retention.as_ref() {
-            Some(_) => self
-                .value_retained_per_fn
-                .get(fn_id)
-                .map_or(false, |s| s.contains(local_name)),
+            // A binding the walker never saw (not declared in the function's
+            // own AST) has no verdict: it is kept, and gets no slot.
+            Some(_) => !self.is_declared(fn_id, local_name)
+                || self
+                    .value_retained_per_fn
+                    .get(fn_id)
+                    .map_or(false, |s| s.contains(local_name)),
             None => self.ident_escapes(fn_id, local_name),
         }
+    }
+
+    /// D488: is `local_name` a binding the function `fn_id` declares -- a
+    /// parameter or a `let` of its body?
+    fn is_declared(&self, fn_id: &str, local_name: &str) -> bool {
+        self.bindings_per_fn
+            .get(fn_id)
+            .map_or(false, |s| s.contains(local_name))
     }
 
     /// D488: the retention summary for call-site queries (`arg_retained`);
     /// `None` when the analysis fell back to V1 (every argument is a sink).
     pub fn retention(&self) -> Option<&RetentionSummary> {
         self.retention.as_ref()
-    }
-
-    /// D488: the type names of the function `fn_id` (its locals, by name)
-    /// for `arg_retained`; a body the analysis did not key (a closure) gets
-    /// an empty map -- then an unresolved receiver keeps everything.
-    pub fn type_names<'r>(
-        &'r self,
-        fn_id: Option<&str>,
-        resolved: &'r std::collections::HashMap<crate::ast::ExprId, crate::types::ResolvedType>,
-    ) -> TypeNames<'r> {
-        TypeNames {
-            resolved,
-            locals: fn_id.and_then(|f| self.local_types_per_fn.get(f)).unwrap_or_else(|| EMPTY_LOCAL_TYPES.get_or_init(HashMap::new)),
-            fields: &self.field_types,
-        }
     }
 }
 
@@ -590,19 +274,26 @@ impl EscapeResult {
 /// this module's own unit tests. Codegen must use
 /// `analyze_module_with_types`: see #450 for what the shape rules miss.
 pub fn analyze_module(module: &Module) -> EscapeResult {
-    analyze_module_with_types(module, &std::collections::HashMap::new())
+    analyze_module_with_types(
+        module,
+        &std::collections::HashMap::new(),
+        &std::collections::HashMap::new(),
+    )
 }
 
 /// Escape analysis WITH channel 196. A binding's source type comes from the
 /// checker (`resolved_types[expr.id]`), not from the syntactic shape of the
 /// right-hand side -- #450: five of six RHS forms were invisible to the
-/// shape rules and produced dangling stack pointers.
+/// shape rules and produced dangling stack pointers. `resolved_callees` is
+/// the checker's channel of the callee per call site (D488): without an
+/// entry every argument is a sink.
 pub fn analyze_module_with_types(
     module: &Module,
     resolved_types: &std::collections::HashMap<
         crate::ast::ExprId,
         crate::types::ResolvedType,
     >,
+    resolved_callees: &std::collections::HashMap<crate::ast::ExprId, crate::diag::Span>,
 ) -> EscapeResult {
     let value_records = collect_value_record_types(module);
     let mut result = EscapeResult::default();
@@ -641,30 +332,131 @@ pub fn analyze_module_with_types(
     // D488: per-callee retention over every Nova body of the module set, then
     // the same walker with that summary for every function's own locals.
     let decls: Vec<&FnDecl> = all_fndecls(module);
-    result.field_types = field_types(module);
-    let summary = retention_summary(&decls, &result.field_types);
+    let summary = retention_summary(&decls, resolved_callees);
     if let Some(sm) = &summary {
         for fd in &decls {
             if !matches!(fd.body, FnBody::Block(_) | FnBody::Expr(_)) {
                 continue;
             }
-            let locals = local_types(fd, &result.field_types);
-            let names = TypeNames { resolved: resolved_types, locals: &locals, fields: &result.field_types };
             let mut retained = HashSet::new();
-            let sink = |f: &Expr, a: &CallArg, pos: usize| sm.arg_retained(f, a, pos, None, &names);
+            let sink = |call: &Expr, a: &CallArg, pos: usize| match resolved_callees.get(&call.id) {
+                Some(callee) => sm.arg_retained(callee, a, pos),
+                None => true,
+            };
             match &fd.body {
                 FnBody::Block(b) => ie_block(b, /*tail_esc=*/ true, &mut retained, &sink),
                 FnBody::Expr(e) => ie_expr(e, /*esc=*/ true, &mut retained, &sink),
                 FnBody::External => {}
             }
-            result.local_types_per_fn.insert(fn_id(fd), locals);
             if !retained.is_empty() {
                 result.value_retained_per_fn.insert(fn_id(fd), retained);
             }
+            let mut declared: HashSet<String> = fd.params.iter().map(|p| p.name.clone()).collect();
+            match &fd.body {
+                FnBody::Block(b) => declared_bindings_block(b, &mut declared),
+                FnBody::Expr(e) => declared_bindings_expr(e, &mut declared),
+                FnBody::External => {}
+            }
+            result.bindings_per_fn.insert(fn_id(fd), declared);
         }
     }
     result.retention = summary;
     result
+}
+
+/// D488: every name a block binds with `let` (an `Ident` pattern), through
+/// the blocks nested in its statements and expressions.
+fn declared_bindings_block(b: &Block, out: &mut HashSet<String>) {
+    for s in &b.stmts {
+        match s {
+            Stmt::Let(d) => {
+                if let Pattern::Ident { name, .. } = &d.pattern {
+                    out.insert(name.clone());
+                }
+                declared_bindings_expr(&d.value, out);
+            }
+            Stmt::Expr(e) => declared_bindings_expr(e, out),
+            Stmt::Assign { target, value, .. } => {
+                declared_bindings_expr(target, out);
+                declared_bindings_expr(value, out);
+            }
+            Stmt::Return { value: Some(e), .. } | Stmt::Throw { value: e, .. } => {
+                declared_bindings_expr(e, out);
+            }
+            Stmt::Defer { body, .. } => declared_bindings_expr(body, out),
+            Stmt::ConsumeScope { init, body, .. } => {
+                declared_bindings_expr(init, out);
+                declared_bindings_block(body, out);
+            }
+            _ => {}
+        }
+    }
+    if let Some(t) = &b.trailing {
+        declared_bindings_expr(t, out);
+    }
+}
+
+/// D488: the `let`s inside an expression's nested blocks. A form not listed
+/// here contributes nothing -- which only withholds a slot, never lends one.
+fn declared_bindings_expr(e: &Expr, out: &mut HashSet<String>) {
+    fn either(eb: &ElseBranch, out: &mut HashSet<String>) {
+        match eb {
+            ElseBranch::Block(b) => declared_bindings_block(b, out),
+            ElseBranch::If(e2) => declared_bindings_expr(e2, out),
+        }
+    }
+    match &e.kind {
+        ExprKind::Block(b) => declared_bindings_block(b, out),
+        ExprKind::If { cond, then, else_ } | ExprKind::IfLet { scrutinee: cond, then, else_, .. } => {
+            declared_bindings_expr(cond, out);
+            declared_bindings_block(then, out);
+            if let Some(eb) = else_ {
+                either(eb, out);
+            }
+        }
+        ExprKind::Match { scrutinee, arms } => {
+            declared_bindings_expr(scrutinee, out);
+            for arm in arms {
+                match &arm.body {
+                    MatchArmBody::Expr(e2) => declared_bindings_expr(e2, out),
+                    MatchArmBody::Block(b) => declared_bindings_block(b, out),
+                }
+            }
+        }
+        ExprKind::While { cond, body, .. } | ExprKind::WhileLet { scrutinee: cond, body, .. } => {
+            declared_bindings_expr(cond, out);
+            declared_bindings_block(body, out);
+        }
+        ExprKind::Loop { body, .. } => declared_bindings_block(body, out),
+        ExprKind::For { iter, body, .. } | ExprKind::ParallelFor { iter, body, .. } => {
+            declared_bindings_expr(iter, out);
+            declared_bindings_block(body, out);
+        }
+        ExprKind::Call { func, args, .. } => {
+            declared_bindings_expr(func, out);
+            for a in args {
+                declared_bindings_expr(a.expr(), out);
+            }
+        }
+        ExprKind::Member { obj, .. } | ExprKind::Unary { operand: obj, .. } => {
+            declared_bindings_expr(obj, out)
+        }
+        ExprKind::Index { obj, index } => {
+            declared_bindings_expr(obj, out);
+            declared_bindings_expr(index, out);
+        }
+        ExprKind::Binary { left, right, .. } => {
+            declared_bindings_expr(left, out);
+            declared_bindings_expr(right, out);
+        }
+        ExprKind::Try(inner) | ExprKind::Bang(inner) => declared_bindings_expr(inner, out),
+        ExprKind::Coalesce(a, b) => {
+            declared_bindings_expr(a, out);
+            declared_bindings_expr(b, out);
+        }
+        ExprKind::As(inner, _) | ExprKind::Is(inner, _) => declared_bindings_expr(inner, out),
+        _ => {}
+    }
 }
 
 /// D488: every `FnDecl` of the module set in the walk order of
@@ -693,70 +485,6 @@ fn all_fndecls(module: &Module) -> Vec<&FnDecl> {
         }
     }
     out
-}
-
-/// D488: the least fixed point of «a parameter is retained when its value
-/// reaches a sink or an argument of a callee retaining that parameter».
-/// Starts from «no callee retains anything» and grows; the result is the
-/// least solution, so an unknown sink anywhere would UNDER-approximate --
-/// which is why every name without a readable Nova body keeps everything,
-/// and a run that does not settle keeps everything everywhere (`None`).
-fn retention_summary(decls: &[&FnDecl], fields: &HashMap<String, HashMap<String, String>>) -> Option<RetentionSummary> {
-    let readable = |fd: &FnDecl| {
-        matches!(fd.body, FnBody::Block(_) | FnBody::Expr(_)) && !is_constructor_name(&fd.name)
-    };
-    let key_of = |fd: &FnDecl| -> CalleeKey {
-        (fd.receiver.as_ref().map(|r| canonical_type_name(&r.type_name).to_string()), fd.name.clone())
-    };
-    // The summary of one state: per key, every declaration of that key in
-    // `decls` order; `None` when one of them has no readable body.
-    let summarize = |kept: &HashMap<*const FnDecl, HashSet<String>>| -> HashMap<CalleeKey, Option<Vec<KeptParams>>> {
-        let mut m = HashMap::new();
-        for fd in decls {
-            let entry = m.entry(key_of(fd)).or_insert(Some(Vec::new()));
-            if !readable(fd) {
-                *entry = None;
-            } else if let Some(Some(list)) = m.get_mut(&key_of(fd)) {
-                let params = fd.params.iter().map(|p| p.name.clone()).collect();
-                let types = fd.params.iter().map(|p| type_name_of(&p.ty)).collect();
-                let retained = kept.get(&(*fd as *const FnDecl)).cloned().unwrap_or_default();
-                list.push((params, types, retained));
-            }
-        }
-        m
-    };
-    let locals: Vec<HashMap<String, String>> = decls.iter().map(|fd| local_types(fd, fields)).collect();
-    // Per readable declaration (by identity): the parameters it keeps.
-    let mut kept: HashMap<*const FnDecl, HashSet<String>> = HashMap::new();
-    for _ in 0..64 {
-        let sm = RetentionSummary { by_key: summarize(&kept) };
-        let mut next: HashMap<*const FnDecl, HashSet<String>> = HashMap::new();
-        for (fd, fd_locals) in decls.iter().zip(&locals).filter(|(fd, _)| readable(fd)) {
-            let names = TypeNames {
-                resolved: NO_RESOLVED_TYPES.get_or_init(HashMap::new),
-                locals: fd_locals,
-                fields,
-            };
-            let mut out = HashSet::new();
-            let sink = |f: &Expr, a: &CallArg, pos: usize| sm.arg_retained(f, a, pos, None, &names);
-            match &fd.body {
-                FnBody::Block(b) => ie_block(b, /*tail_esc=*/ true, &mut out, &sink),
-                FnBody::Expr(e) => ie_expr(e, /*esc=*/ true, &mut out, &sink),
-                FnBody::External => {}
-            }
-            let params: HashSet<String> = out.into_iter()
-                .filter(|n| fd.params.iter().any(|p| &p.name == n))
-                .collect();
-            if !params.is_empty() {
-                next.insert(*fd as *const FnDecl, params);
-            }
-        }
-        if next == kept {
-            return Some(RetentionSummary { by_key: summarize(&kept) });
-        }
-        kept = next;
-    }
-    None
 }
 
 /// Plan 172.14 (sret/_out §3): ident-эскейп для test-блока — ключ
@@ -855,9 +583,11 @@ fn analyze_fn(
 /// Vec/std-видов; документировано в дизайне 172.14 §3). Тела замыканий —
 /// все Ident внутри → mark (замыкание может жить дольше кадра).
 /// D488 (plan 172.14 §3): decides whether an argument of a call reaches the
-/// callee. `(func, arg, positional index)`; `true` = the callee may keep the
-/// value past the call. The V1 walker passes `|_, _, _| true` (any argument
-/// is a sink); the retention analysis passes the per-callee summary.
+/// callee. `(the call, arg, positional index)`; `true` = the callee may keep
+/// the value past the call. The V1 walker passes `|_, _, _| true` (any
+/// argument is a sink); the retention analysis looks the call site up in the
+/// `resolved_callees` channel and reads the summary of the callee it names --
+/// a site the channel does not name keeps everything.
 pub type ArgSink<'a> = &'a dyn Fn(&Expr, &CallArg, usize) -> bool;
 
 fn collect_escaped_idents(fd: &FnDecl) -> HashSet<String> {
@@ -1097,7 +827,7 @@ fn ie_expr(e: &Expr, esc: bool, out: &mut HashSet<String>, sink: ArgSink) {
             for (pos, a) in args.iter().enumerate() {
                 // D488: an argument reaches the callee -- a sink only when the
                 // callee keeps that parameter (`sink` decides; V1 says always).
-                ie_expr(a.expr(), sink(func, a, pos), out, sink);
+                ie_expr(a.expr(), sink(e, a, pos), out, sink);
             }
         }
         ExprKind::Member { obj, .. } => ie_expr(obj, false, out, sink),
@@ -2017,6 +1747,7 @@ fn sret_else_builds(eb: &ElseBranch) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ast::LetDecl;
     use crate::parser::parse;
 
     fn analyze(src: &str) -> EscapeResult {
@@ -2043,83 +1774,158 @@ fn make() -> Vec3 =>
             "heap-record types must not trigger value-record promotion");
     }
 
-    // D488: the per-callee retention summary. `Some(false)` -- the callee keeps
-    // nothing it is given; `Some(true)` -- it keeps that parameter; `None` --
-    // nothing readable to tell, so it keeps everything.
-    const RETENTION: &str = r#"
-module d488_test.retention
+    // D488 (registry 221.1 №2178): the retention summary is keyed by the
+    // callee's declaration span and read only through the channel that names
+    // the callee of a call site. `Some(false)`: keeps nothing it is given;
+    // `Some(true)`: keeps that parameter; `None`: nothing readable to tell.
+    const SUMMARY: &str = r#"
+module d488_test.summary
 type Sink { mut kept ro []u8 }
-fn take(b []u8) -> int => b.len()
+fn read(b []u8) -> int => b.len()
+fn pass(b []u8) -> int => read(b)
+fn relay(mut s Sink, b []u8) -> () { s.keep(b) }
+fn outer(mut s Sink, b []u8) -> () { relay(s, b) }
 fn Sink mut @keep(b []u8) -> () { @kept = b }
-fn Sink @take(b []u8) -> () { @kept = b }
-fn []u8 @append(items []u8) -> int => take(items)
-fn Vec[T] @append(items []T) -> int => 0
-fn Sink mut @append(x int) -> () { @kept = "" }
-fn inner(mut s Sink, b []u8) -> () { s.keep(b) }
-fn outer(mut s Sink, b []u8) -> () { inner(s, b) }
-fn read1(b []u8) -> int => take(b)
-fn read2(b []u8) -> int => read1(b)
 fn main() Io -> () {}
 "#;
 
-    fn retention() -> EscapeResult {
-        analyze(RETENTION)
+    /// Every expression of a body, outermost first.
+    fn exprs<'m>(e: &'m Expr, out: &mut Vec<&'m Expr>) {
+        out.push(e);
+        match &e.kind {
+            ExprKind::Call { func, args, .. } => {
+                exprs(func, out);
+                for a in args {
+                    exprs(a.expr(), out);
+                }
+            }
+            ExprKind::Block(b) => block_exprs(b, out),
+            _ => {}
+        }
+    }
+
+    fn block_exprs<'m>(b: &'m Block, out: &mut Vec<&'m Expr>) {
+        for s in &b.stmts {
+            match s {
+                Stmt::Expr(e) | Stmt::Let(LetDecl { value: e, .. }) => exprs(e, out),
+                _ => {}
+            }
+        }
+        if let Some(t) = &b.trailing {
+            exprs(t, out);
+        }
+    }
+
+    /// The module of `SUMMARY` with the checker's channel as its contract
+    /// goes: every call site -> the declaration it resolves to. A call here
+    /// names a free function uniquely, or a method of its receiver's type.
+    fn summary() -> (EscapeResult, Module) {
+        let mut module = parse(SUMMARY).expect("parse");
+        // Expression ids, as the pipeline stamps them before the checker.
+        crate::number_exprs::number_exprs(&mut module);
+        let decls: Vec<&FnDecl> = module.items.iter().filter_map(|i| match i {
+            Item::Fn(fd) => Some(fd),
+            _ => None,
+        }).collect();
+        let mut resolved_callees = HashMap::new();
+        for fd in &decls {
+            let mut sites = Vec::new();
+            match &fd.body {
+                FnBody::Block(b) => block_exprs(b, &mut sites),
+                FnBody::Expr(e) => exprs(e, &mut sites),
+                FnBody::External => {}
+            }
+            for site in sites {
+                let ExprKind::Call { func, .. } = &site.kind else { continue };
+                let name = match &func.kind {
+                    ExprKind::Ident(n) => n.clone(),
+                    ExprKind::Member { obj, name } => match &obj.kind {
+                        // A parameter of type `Sink`: its method is the one declared.
+                        ExprKind::Ident(p) if fd.params.iter().any(|q| q.name == *p) => name.clone(),
+                        _ => continue,
+                    },
+                    // A method call on a simple name reads as a two-part path.
+                    ExprKind::Path(parts) if parts.len() == 2
+                        && fd.params.iter().any(|q| q.name == parts[0]) => parts[1].clone(),
+                    _ => continue,
+                };
+                let cands: Vec<&FnDecl> = decls.iter().copied().filter(|d| d.name == *name).collect();
+                if let [only] = cands.as_slice() {
+                    resolved_callees.insert(site.id, only.span);
+                }
+            }
+        }
+        let r = analyze_module_with_types(&module, &HashMap::new(), &resolved_callees);
+        (r, module)
+    }
+
+    fn span_of(module: &Module, name: &str) -> crate::diag::Span {
+        module.items.iter().find_map(|i| match i {
+            Item::Fn(fd) if fd.name == name => Some(fd.span),
+            _ => None,
+        }).expect("declared")
     }
 
     #[test]
     fn retention_a_storing_callee_keeps_its_parameter() {
-        let r = retention();
+        let (r, m) = summary();
         let sm = r.retention().expect("every body is readable: the summary holds");
-        assert_eq!(sm.keeps(&(Some("Sink".to_string()), "keep".to_string()), "b"), Some(true));
-    }
-
-    #[test]
-    fn retention_the_receiver_tells_the_overloads_apart() {
-        let r = retention();
-        let sm = r.retention().unwrap();
-        // `[]u8` is `Vec[u8]`: both declarations answer under one key.
-        assert_eq!(sm.keeps(&(Some("Vec".to_string()), "append".to_string()), "items"), Some(false));
-        assert_eq!(sm.keeps(&(Some("Vec".to_string()), "append".to_string()), "other"), None);
-        assert_eq!(sm.keeps(&(Some("Sink".to_string()), "append".to_string()), "x"), Some(false));
-    }
-
-    #[test]
-    fn retention_a_free_function_is_not_its_namesake_method() {
-        let r = retention();
-        let sm = r.retention().unwrap();
-        assert_eq!(sm.keeps(&(None, "take".to_string()), "b"), Some(false));
-        assert_eq!(sm.keeps(&(Some("Sink".to_string()), "take".to_string()), "b"), Some(true));
+        assert_eq!(sm.keeps(&span_of(&m, "keep"), "b"), Some(true));
     }
 
     #[test]
     fn retention_is_transitive_through_the_callee() {
-        let r = retention();
+        let (r, m) = summary();
         let sm = r.retention().unwrap();
-        assert_eq!(sm.keeps(&(None, "inner".to_string()), "b"), Some(true));
-        assert_eq!(sm.keeps(&(None, "outer".to_string()), "b"), Some(true));
-        assert_eq!(sm.keeps(&(None, "read2".to_string()), "b"), Some(false));
-    }
-
-    #[test]
-    fn retention_an_undeclared_callee_keeps_everything() {
-        let r = retention();
-        let sm = r.retention().unwrap();
-        assert_eq!(sm.keeps(&(None, "nowhere_declared".to_string()), "x"), None);
-        assert_eq!(sm.keeps(&(None, "Some".to_string()), "x"), None);
+        assert_eq!(sm.keeps(&span_of(&m, "read"), "b"), Some(false));
+        assert_eq!(sm.keeps(&span_of(&m, "pass"), "b"), Some(false));
+        assert_eq!(sm.keeps(&span_of(&m, "relay"), "b"), Some(true));
+        assert_eq!(sm.keeps(&span_of(&m, "outer"), "b"), Some(true));
     }
 
     #[test]
     fn retention_a_binding_is_kept_only_when_its_callee_keeps_it() {
-        let r = retention();
-        assert!(!r.value_retained("read1", "b"), "an argument of a reading callee stays in the frame");
-        assert!(r.value_retained("outer", "b"), "a callee that keeps it takes it out of the frame");
+        let (r, _) = summary();
+        assert!(!r.value_retained("pass", "b"));
+        assert!(r.value_retained("outer", "b"));
+    }
+
+    #[test]
+    fn retention_a_site_the_channel_does_not_name_keeps_everything() {
+        let mut module = parse(SUMMARY).expect("parse");
+        crate::number_exprs::number_exprs(&mut module);
+        // No channel: every argument is a sink, as in V1.
+        let r = analyze_module_with_types(&module, &HashMap::new(), &HashMap::new());
+        assert!(r.value_retained("pass", "b"));
+        assert!(r.value_retained("outer", "b"));
+    }
+
+    #[test]
+    fn retention_a_binding_the_function_does_not_declare_gets_no_verdict() {
+        let (r, _) = summary();
+        // Nothing in `pass` declares such a name: it is "kept", not lent to.
+        assert!(r.value_retained("pass", "not_a_binding"));
+        assert!(r.value_retained("nowhere", "b"));
+    }
+
+    #[test]
+    fn retention_an_unreadable_callee_or_parameter_keeps_everything() {
+        let (r, m) = summary();
+        let sm = r.retention().unwrap();
+        let elsewhere = crate::diag::Span::new(usize::MAX, usize::MAX);
+        assert_eq!(sm.keeps(&elsewhere, "b"), None);
+        assert_eq!(sm.keeps(&span_of(&m, "read"), "no_such_param"), None);
+        assert!(sm.keeps_arg(&elsewhere, None, 0));
+        assert!(sm.keeps_arg(&span_of(&m, "read"), Some("no_such_param"), 0));
+        assert!(!sm.keeps_arg(&span_of(&m, "read"), Some("b"), 0));
+        assert!(!sm.keeps_arg(&span_of(&m, "read"), None, 0));
+        assert!(sm.keeps_arg(&span_of(&m, "read"), None, 7));
     }
 
     #[test]
     fn retention_leaves_the_v1_set_as_it_was() {
-        // V1 stays beside the precise answer: any argument is a sink there.
+        // V1 stays beside the precise answer.
         let r = analyze("module d488_test.v1\nfn take(b []u8) -> int => b.len()\nfn f(b []u8) -> int => take(b)\n");
         assert!(r.ident_escapes("f", "b"));
-        assert!(!r.value_retained("f", "b"));
     }
 }

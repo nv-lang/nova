@@ -2414,13 +2414,20 @@ pub struct CEmitter {
     /// внешнего вызова записал бы слот и утёк) — и take()'ит сигнал.
     /// Сбрасывается безусловно после emit RHS.
     sret_out_dest: Option<(String, crate::ast::ExprId)>,
-    /// D488: the call whose arguments are being emitted -- its callee and,
-    /// per argument, its expression id and, for a named argument, the
-    /// parameter name. Lets `emit_call_checked` recognise a call that IS a
-    /// direct argument (`f(s.bytes())`) and lend it a stack slot when the
-    /// callee does not retain that parameter. Matched by expression id, so a
-    /// stale context can never match.
-    call_args_ctx: Option<(Expr, Vec<(crate::ast::ExprId, Option<String>)>)>,
+    /// D488: the calls whose arguments are being emitted, outermost first --
+    /// each the span of the call and, per argument, the span of the argument
+    /// expression with the parameter name of a named argument. Lets a call
+    /// that IS a direct argument (`f(s.bytes())`) be recognised at its own
+    /// exit and lent a stack slot at the enclosing call's exit. Matched by the
+    /// source span (a re-parented clone keeps it; no two nodes share it), so
+    /// a stale frame can never match.
+    call_args_ctx: Vec<(crate::diag::Span, Vec<(crate::diag::Span, Option<String>)>)>,
+    direct_args_pending: Vec<(crate::diag::Span, crate::diag::Span, String)>,
+    /// D488: C name of a method declaration -> its span, by overload
+    /// signature; built on first use, once the overload registry is complete
+    /// (a monomorphised method is looked up by its registration first). Lets
+    /// a finished call say exactly which declaration it goes to.
+    callee_span_by_c_name: Option<std::collections::HashMap<String, crate::diag::Span>>,
     /// Plan 172.15 Ф.1: базовый C-тип S (без `*`) буфера, на который взведён
     /// `sret_out_dest`. Точка переписи (`sret_maybe_rewrite_call`) сверяет его
     /// с типом из реестра `sret_fns` — предикат допускает звено цепочки, не
@@ -3109,7 +3116,9 @@ impl CEmitter {
             pending_value_record_heap_promote: None,
             sret_out_dest: None,
             sret_out_dest_struct: None,
-            call_args_ctx: None,
+            call_args_ctx: Vec::new(),
+            direct_args_pending: Vec::new(),
+            callee_span_by_c_name: None,
             sret_fns: HashMap::new(),
             sret_fn_out: None,
             sret_variant_emit: false,
@@ -5669,7 +5678,7 @@ impl CEmitter {
         // codegen знает which value-record locals must be heap-promoted
         // (AllocKind::ValueHeapPromoted). WITH the checker channel: shape-only
         // analysis missed five of the six RHS forms (#450, dangling stack ptr).
-        self.escape_result = Some(crate::escape_analyze::analyze_module_with_types(module, &self.resolved_types));
+        self.escape_result = Some(crate::escape_analyze::analyze_module_with_types(module, &self.resolved_types, &self.resolved_callees));
 
         // [D52-амендмент, ОКНО-5] `fn_newtype_sigs` pre-scan: `type X fn(A)->B`
         // (newtype, one level) / `type X alias fn(A)->B` (alias, transitive
@@ -38537,19 +38546,25 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     ),
                 });
                 // D488: arguments of THIS call, for the direct-argument slot.
-                let prev_args_ctx = self.call_args_ctx.take();
-                self.call_args_ctx = Some(((**func).clone(), args.iter().map(|a| {
-                    (a.expr().id, match a {
+                self.call_args_ctx.push((expr.span, args.iter().map(|a| {
+                    (a.expr().span, match a {
                         crate::ast::CallArg::Named { name, .. } => Some(name.clone()),
                         _ => None,
                     })
                 }).collect()));
                 let call_s = self.emit_call_with_trailing(func, args, legacy_tb.as_ref(), expr.id);
-                self.call_args_ctx = prev_args_ctx;
-                let call_s = call_s?;
                 // Plan 172.14 (sret/_out §2-3): armed call-site / tail-проброс —
-                // единый потребитель переписывает прямую форму на __sret.
-                self.emit_call_checked(call_s, expr)
+                // единый потребитель переписывает прямую форму на __sret. The
+                // argument frame stays until that exit: it names the arguments.
+                // Notes of THIS call's direct arguments do not outlive the exit
+                // (lent or not); the notes of the enclosing calls stay theirs.
+                let checked = match call_s {
+                    Ok(c) => self.emit_call_checked(c, expr),
+                    Err(e) => Err(e),
+                };
+                self.call_args_ctx.pop();
+                self.direct_args_pending.retain(|(outer, _, _)| *outer != expr.span);
+                checked
             }
 
             ExprKind::Member { obj, name } => {

@@ -90,14 +90,9 @@ impl CEmitter {
     /// pointer) the call is left as it was, with the check BEFORE it -- that
     /// one needs no type -- and by the checks around the statement.
     pub(super) fn emit_call_checked(&mut self, call: String, expr: &Expr) -> Result<String, String> {
-        let prev_armed = self.arm_direct_argument_slot(expr, &call);
+        self.note_direct_argument(expr, &call);
+        let call = self.lend_direct_argument_slots(call, expr);
         let call = self.sret_maybe_rewrite_call(call, expr.id);
-        if let Some(prev) = prev_armed {
-            // The slot is for this argument alone: whatever the enclosing
-            // `ro` binding or `__sret` body had armed is still pending.
-            self.sret_out_dest = prev.0;
-            self.sret_out_dest_struct = prev.1;
-        }
         let crate::ast::ExprKind::Call { func, .. } = &expr.kind else {
             return Ok(call);
         };
@@ -124,69 +119,146 @@ impl CEmitter {
         Ok(format!("(NOVA_DIRECT_AFTER(), ({call}))"))
     }
 
-    /// D488 (plan 172.14 §3): the temporary stack slot under a DIRECT argument
-    /// that is itself a call able to write its result into a caller's buffer
-    /// (`buf.append(s.bytes())`). Lends a slot of the call's own frame when
-    /// the callee of the ENCLOSING call does not keep that parameter -- the
-    /// descriptor never outlives the frame it was lent from, and the bytes
-    /// stay in the source string. Returns the armed signal to restore, or
-    /// `None` when nothing was lent: not a direct argument, the call has no
-    /// `__sret` variant, a type other than a slice descriptor, or the callee
-    /// retains the parameter (unknown and external callees always do).
-    pub(super) fn arm_direct_argument_slot(
-        &mut self,
-        expr: &Expr,
-        call: &str,
-    ) -> Option<(Option<(String, crate::ast::ExprId)>, Option<String>)> {
-        let (func, arg_ids) = self.call_args_ctx.as_ref()?;
-        let pos = arg_ids.iter().position(|(id, _)| *id == expr.id)?;
-        let paren = call.find('(')?;
-        let callee_struct = self.sret_fns.get(&call[..paren])?.clone();
+    /// D488: a call that IS a direct argument of the call whose arguments
+    /// are being emitted, and can write its result into a caller's buffer
+    /// (it has an `__sret` variant, the result is a slice descriptor). Noted
+    /// with its emitted C; `lend_direct_argument_slots` decides at the
+    /// enclosing call's exit, when the callee is known for what it is.
+    fn note_direct_argument(&mut self, expr: &Expr, call: &str) {
+        // The frames of the calls whose arguments are being emitted, outermost
+        // first; this call's own frame is the last. The nearest frame that
+        // holds this call as an argument is the call it is a direct argument of.
+        let here = expr.span;
+        // The call's own frame is skipped: a call is never its own argument,
+        // and a synthesised node can carry the span of its own argument.
+        let Some(outer) = self.call_args_ctx
+            .iter()
+            .rev()
+            .filter(|(at, _)| *at != here)
+            .find_map(|(at, args)| args.iter().any(|(a, _)| *a == here).then_some(*at))
+        else { return };
+        let Some(paren) = call.find('(') else { return };
+        if !call.ends_with(')') || !self.sret_fns.contains_key(&call[..paren]) {
+            return;
+        }
         let ty_c = self.infer_expr_c_type(expr);
         let ty_c = ty_c.trim();
         if !(ty_c.starts_with("Nova_Vec____") && ty_c.ends_with('*') && !ty_c.ends_with("**")) {
-            return None;
+            return;
         }
-        let retained = self.escape_result.as_ref().and_then(|esc| {
-            let sm = esc.retention()?;
-            let named = arg_ids[pos].1.clone();
-            let arg = match named {
-                Some(name) => crate::ast::CallArg::Named { name, value: expr.clone() },
-                None => crate::ast::CallArg::Item(expr.clone()),
-            };
-            let names = esc.type_names(self.current_fn_id.as_deref(), &self.resolved_types);
-            // The lent descriptor is a `Vec[T]` view: only the overloads
-            // that take one can be the callee.
-            let receiver = self.direct_arg_receiver(func);
-            Some(sm.arg_retained_for(func, &arg, pos, Some("Vec"), receiver, &names))
-        })?;
-        if retained {
-            return None;
-        }
-        let slot = self.fresh_tmp();
-        self.line(&format!("{} {} = {{0}};", callee_struct, slot));
-        let prev = (self.sret_out_dest.take(), self.sret_out_dest_struct.take());
-        self.sret_out_dest_struct = Some(callee_struct);
-        self.sret_out_dest = Some((format!("(&{})", slot), expr.id));
-        Some(prev)
+        self.direct_args_pending.push((outer, here, call.to_string()));
     }
 
-    /// D488: the receiver of a call as the EMITTER knows it at this point --
-    /// a local's C type (`Nova_X*`). It is the truth inside a closure too,
-    /// where the name-keyed map of the enclosing function may name another
-    /// local. `Unknown` asks for every method of the name; `None` leaves the
-    /// key to the spelling and the map.
-    fn direct_arg_receiver(&self, func: &Expr) -> Option<crate::escape_analyze::Receiver> {
-        use crate::escape_analyze::Receiver;
-        let crate::ast::ExprKind::Member { obj, .. } = &func.kind else { return None };
-        if !matches!(obj.kind, crate::ast::ExprKind::Ident(_) | crate::ast::ExprKind::SelfAccess) {
+    /// D488 (plan 172.14 §3): the temporary stack slots under DIRECT
+    /// arguments that are themselves calls able to write their result into a
+    /// caller's buffer (`buf.append(s.bytes())`). Runs when the ENCLOSING call
+    /// is complete, so the callee is known as what it IS in the C: the name
+    /// the call goes to. A slot of the frame is lent to an argument only when
+    /// that name is the name of a declaration with a readable Nova body which
+    /// keeps no such parameter. A callable VALUE (a closure, a function
+    /// parameter, a local shadowing a function by name -- its call is a cast
+    /// and a dereference, not a name), an external body or a name nothing
+    /// declares keeps everything: no slot is lent there. The descriptor never
+    /// outlives the frame it was lent from, and the bytes stay in the source
+    /// string.
+    pub(super) fn lend_direct_argument_slots(&mut self, call: String, expr: &Expr) -> String {
+        let marks: Vec<usize> = self
+            .direct_args_pending
+            .iter()
+            .enumerate()
+            .filter(|(_, (outer, _, _))| *outer == expr.span)
+            .map(|(i, _)| i)
+            .collect();
+        if marks.is_empty() {
+            return call;
+        }
+        let notes: Vec<(crate::diag::Span, String)> = marks
+            .iter()
+            .map(|&i| (self.direct_args_pending[i].1, std::mem::take(&mut self.direct_args_pending[i].2)))
+            .collect();
+        for &i in marks.iter().rev() {
+            self.direct_args_pending.remove(i);
+        }
+        let callee = self.direct_argument_callee_span(&call, expr.id);
+        let args = self.call_args_ctx.iter().rev().find(|(at, _)| *at == expr.span).map(|(_, a)| a.clone());
+        let Some(callee) = callee else { return call };
+        let Some(args) = args else { return call };
+        let Some(sm) = self.escape_result.as_ref().and_then(|esc| esc.retention()) else { return call };
+        // What to lend, decided before anything is written.
+        let mut lends: Vec<(String, String, String)> = Vec::new();
+        for (arg_at, text) in &notes {
+            let Some(pos) = args.iter().position(|(at, _)| at == arg_at) else { continue };
+            let Some(paren) = text.find('(') else { continue };
+            let arg_callee = &text[..paren];
+            let Some(callee_struct) = self.sret_fns.get(arg_callee) else { continue };
+            if sm.keeps_arg(&callee, args[pos].1.as_deref(), pos)
+                || call.matches(text.as_str()).count() != 1
+            {
+                continue;
+            }
+            lends.push((callee_struct.clone(), text.clone(), arg_callee.to_string()));
+        }
+        if lends.is_empty() {
+            return call;
+        }
+        let mut call = call;
+        for (callee_struct, text, arg_callee) in lends {
+            let paren = text.find('(').expect("checked above");
+            let slot = self.fresh_tmp();
+            self.line(&format!("{} {} = {{0}};", callee_struct, slot));
+            // The slot is declared before the call; the argument was
+            // evaluated into it already, exactly once.
+            let rewritten = format!(
+                "{}__sret({}, (&{}))",
+                arg_callee,
+                &text[paren + 1..text.len() - 1],
+                slot
+            );
+            call = call.replacen(text.as_str(), &rewritten, 1);
+        }
+        call
+    }
+
+    /// D488: the declaration the call `call` goes to, by its C name: a plain
+    /// identifier that names a declaration -- a monomorphised method by its
+    /// registration, a method by its overload signature, a free function by
+    /// the checker's record for this very call site (the name of a free
+    /// function is derived from that record). A cast, a dereference, a shim
+    /// or an undeclared name is not a declaration.
+    fn direct_argument_callee_span(
+        &mut self,
+        call: &str,
+        call_id: crate::ast::ExprId,
+    ) -> Option<crate::diag::Span> {
+        let paren = call.find('(')?;
+        let cname = &call[..paren];
+        if cname.is_empty() || !cname.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
             return None;
         }
-        // A monomorphised name (`Vec____nova_byte`) is no type name here.
-        match Self::heap_record_struct_of_c(self.infer_expr_c_type(obj).trim()) {
-            Some(s) if !s.contains("____") => Some(Receiver::Of(s.to_string())),
-            _ => Some(Receiver::Unknown),
+        if let Some(fd) = self.mono_method_fndecl_for_name.get(cname) {
+            return Some(fd.span);
         }
+        if self.callee_span_by_c_name.is_none() {
+            // A name two declarations share names neither.
+            let mut names: std::collections::HashMap<String, Option<crate::diag::Span>> =
+                std::collections::HashMap::new();
+            for sigs in self.method_overloads.values() {
+                for sig in sigs {
+                    if let Some(span) = sig.fn_span {
+                        names.entry(sig.c_name.clone()).and_modify(|e| {
+                            if *e != Some(span) {
+                                *e = None;
+                            }
+                        }).or_insert(Some(span));
+                    }
+                }
+            }
+            self.callee_span_by_c_name =
+                Some(names.into_iter().filter_map(|(n, s)| s.map(|s| (n, s))).collect());
+        }
+        self.callee_span_by_c_name.as_ref()?.get(cname).copied().or_else(|| {
+            self.resolved_callees.get(&call_id).copied().filter(|_| cname.starts_with("nova_fn_"))
+        })
     }
 
     /// The statements of a block whose frame owns an interrupted scope: the
