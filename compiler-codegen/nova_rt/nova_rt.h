@@ -855,12 +855,11 @@ static inline void nova_ptr_bulk_fill(void* dst, int value, nova_int count,
 static inline int nova_ptr_bulk_compare(const void* a, const void* b, nova_int count) {
     size_t size = nova_ptr_bulk_size(count, 1);
     if (size == 0) return 0;
-    const unsigned char* pa = (const unsigned char*)a;
-    const unsigned char* pb = (const unsigned char*)b;
-    for (size_t i = 0; i < size; i++) {
-        if (pa[i] != pb[i]) return pa[i] < pb[i] ? -1 : 1;
-    }
-    return 0;
+    /* memcmp compares unsigned chars (C 7.24.5.1): the byte order is already
+     * the unsigned lexicographic one. Only its non-zero value is
+     * implementation-defined -- normalized here, as RawMem.compare did. */
+    int r = memcmp(a, b, size);
+    return r > 0 ? 1 : (r < 0 ? -1 : 0);
 }
 
 /* Plan 131 Ф.1: GC-allocation intrinsics exposed to Nova.
