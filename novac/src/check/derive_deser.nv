@@ -27,6 +27,16 @@ import ../sem.{VariantRow, VariantDef}
 import ../resolve.{FnIndex}
 import ../tree.{Node}
 
+/// How a narrow scalar is read: the WIDE type's read, the integer it is read
+/// as, and the inclusive bounds -- "" for a bound that does not exist.
+type NarrowPlan value {
+    read str
+    read_ty str
+    cast str
+    lo str
+    hi str
+}
+
 /// The static method `Deserialize` requires and the synthesis writes (D340).
 const DESERIALIZE_METHOD = "deserialize"
 
