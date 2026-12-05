@@ -39,6 +39,7 @@ export type InteropTable {
     program_types CNames /// bare type names declared in program trees, including names shadowed in the handed registry
     stubs NameTable /// functions whose shell BODY is a constant in place of a refusal (registry 1643): the erased generic layer `Nova_Vec_method_equal(..) { (void)..; return (nova_bool){0}; }` -- carried, never callable; `@has` answers no for them (NsInterop namespace)
     struct_bodies NameTable /// identifiers the shell defines a `struct <name> {` BODY for -- a forward typedef is NOT here (C11 allows repeating it), so the declaration judge refuses only the real one-unit redefinition (NsInterop namespace)
+    std_decls int /// how many of the LEADING handed declaration trees were read from the std root the driver selected (NOVA_STD_PATH): their provenance, for the rules that trust std's declarations alone (a static function owned by a namespace); 0 when the driver said nothing, and then no tree is std's
     decl_names []str /// per handed declaration tree (its index in the decls handed to `collect`): the file name it was read from -- a contract in a body instantiated from it prints that name (274.11 E.10 step 4c); empty when the decls were not described
     decl_texts []str /// per handed declaration tree: the very text it was parsed from -- a token's position is its slice's distance from THAT buffer (`SourceText.offset_of`), so a copy would not do
 }
@@ -73,7 +74,18 @@ export fn InteropTable.new() -> InteropTable =>
     { names: NameTable.new(NamespaceId.NsInterop), sym_cnt: 0,
       modules: NameTable.new(NamespaceId.NsInterop), program_types: CNames.new(),
       stubs: NameTable.new(NamespaceId.NsInterop),
-      struct_bodies: NameTable.new(NamespaceId.NsInterop), decl_names: []str.new(), decl_texts: []str.new() }
+      struct_bodies: NameTable.new(NamespaceId.NsInterop), decl_names: []str.new(), decl_texts: []str.new(),
+      std_decls: 0 }
+
+/// The provenance of the handed trees: the first `n` of them were read from the
+/// std root (the driver calls this before the program's own files are
+/// appended). Said once, by the one who read them.
+export fn InteropTable mut @note_std_decls(n int) -> () {
+    @std_decls = n
+}
+
+/// How many LEADING handed trees are std's by provenance.
+export fn InteropTable @std_decl_cnt() -> int => @std_decls
 
 /// Register one identifier the shell carries. A repeat is a no-op: the shell
 /// mentions a symbol as often as it uses it, and the table records THAT it does.

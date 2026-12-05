@@ -638,6 +638,10 @@ fn run(a []str) -> int {
         // The interop surface, lifted from the embedded shell ONCE -- the second
         // input of every compile beside the declarations (sub-plan L).
         mut interop = interop_surface()
+        // The PROVENANCE of the trees above: they were read from the std root.
+        // Said here, by the one who read them, before the program's own files
+        // join the list -- the rules that trust std's declarations alone ask it.
+        interop.note_std_decls(decl_texts.len())
         // The program's own files, path and text, kept for `emit`: under
         // NOVAC_SELF_PATH it prints the whole program (274.11 E.10 step 2b).
         mut self_paths = []str.new()
