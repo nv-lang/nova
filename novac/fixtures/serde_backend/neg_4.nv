@@ -1,0 +1,21 @@
+module serde_backend.neg_4
+
+// THE GENERIC ENTRY ON A RECORD WITH EVERY KEY AT ONCE and a nested record:
+// `rename_all`, a `rename`, an `alias`, a `default`, a `skip`, and a field of
+// another derived type. Any one key, or any four of them with the nested
+// field, reach the instance of `json_decode` (neg_2's refusal); all five
+// together are refused at the call itself -- as if `User` were not declared
+// above. The cause is not established.
+// NOVAC_EXPECT a type argument names a type novac does not know
+import std.encoding.serde.{Serialize, Deserialize, json_decode}
+
+#serde(rename_all = "camelCase")
+#impl(Serialize + Deserialize)
+type Inner {
+    made_at int
+}
+
+fn main() {
+    ro a = json_decode[User]("{\"displayName\":\"ada\",\"id\":7,\"yearsOld\":3,\"inner\":{\"madeAt\":9}}")
+    println(1)
+}

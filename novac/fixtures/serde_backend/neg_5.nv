@@ -1,0 +1,30 @@
+module serde_backend.neg_5
+
+// A DERIVED `.deserialize` THAT IS CALLED: the generation check (derive_serde/
+// pos_4) types the method and says nothing; the moment a body instantiates
+// it, novac needs a `Result` whose ok side is a type of the file -- and its
+// shell carries none. The same door as neg_3, met from the other side: the
+// protocol cannot be driven natively until `Result[UserType, E]` instances
+// exist. (The other refusals of this file are the backend's own doors,
+// neg_1 and the static call to a generic derived method.)
+// NOVAC_EXPECT carries no `Result` instance for
+import std.encoding.json.{JsonValue}
+import std.encoding.serde.{JsonDeserializer, Deserialize}
+
+#impl(Deserialize)
+type User {
+    n int
+}
+
+fn main() {
+    match JsonValue.try_from("{\"n\":1}") {
+        Ok(v) => {
+            mut d = JsonDeserializer.new(v, 0, 128)
+            match User.deserialize(d) {
+                Ok(u) => { println(u.n) }
+                Err(_) => { println("fail") }
+            }
+        }
+        Err(_) => { println("not json") }
+    }
+}
