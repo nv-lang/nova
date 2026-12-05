@@ -1,0 +1,128 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// novac/src/check/share_kind_test.nv -- `#share` BY KIND (D415 §0,
+// `E_SHARE_INVALID_KIND`): what the attribute may stand on, what it may not,
+// and -- the half that is a control, not a feature -- which forms keep the
+// subset refusal of registry #1436 until the checkable property of D446 is
+// implemented.
+//
+// The rule itself is pinned by FIXTURES (novac/fixtures/share_invalid_kind/
+// neg_1..neg_4: a protocol, an effect, an alias, and one through an `export`
+// wrapper), which the differential guard runs against the oracle too. What
+// only a module test can pin is the ADDRESS: the refusal points at the
+// ATTRIBUTE (the `#` of `#share`), by byte offset, and it is the FIRST
+// diagnostic -- a refusal that moved onto the declaration would read as a
+// complaint about the type the author wrote, not about the attribute above
+// it.
+//
+// The controls matter as much: a record, a newtype and a sum carry own
+// instance storage, so `#share` on them is not refused BY KIND -- and it is
+// not accepted either. It keeps `ATTR_MSG` ("an effect attribute is read but
+// not compiled yet"): the bare flag must not become a fresh trusted vouch
+// through this change.
+//
+// Donor: none -- the rule is D415 §0's own; the test shape is check_test.nv's.
+// Guarded by: check-novac-module-tests.sh.
+module novac.check
+
+import ../source.{SourceText}
+import ../lex.{lex}
+import ../parse.{parse}
+import ../sem.{collect, InteropTable}
+import ../tree.{Node}
+
+/// Every diagnostic of `text` whose message holds `needle`, as
+/// "<offset>:<message>" lines -- empty when none does.
+fn sk_lines(text str, needle str) -> []str {
+    ro src = SourceText { text }
+    ro tree = parse(lex(text))
+    ro (diags, _) = check(tree, src, collect(tree, []Node.new(), InteropTable.new()))
+    mut out = []str.new()
+    for d in diags {
+        if d.message.contains(needle) { out.push("${d.lo}:${d.message}") }
+    }
+    out
+}
+
+/// `module m`, a blank line, then `body`: the layout every case below is
+/// written in, so the attribute run starts at byte 10.
+fn sk_file(body str) -> str => "module m\n\n${body}"
+
+const SK_CODE = "E_SHARE_INVALID_KIND"
+const SK_DEBT = "an effect attribute is read but not compiled yet"
+
+test "`#share` on a protocol: E_SHARE_INVALID_KIND, at the attribute, first" {
+    ro src = sk_file("#share\ntype NotShareable protocol {\n    @poke() -> int\n}\n\nfn main() {\n    println(1)\n}\n")
+    ro hit = sk_lines(src, SK_CODE)
+    assert(hit.len() == 1, "one refusal by kind, got ${hit.len()}")
+    assert(hit[0].starts_with("10:"), "the refusal points at the `#` of `#share` (byte 10) -- got ${hit[0]}")
+    assert(hit[0].contains("`NotShareable` (protocol)"), "names the type and its kind -- got ${hit[0]}")
+    // And it is a LANGUAGE error, not a subset debt: the file is refused for
+    // what it says, with no stage to wait for.
+    ro debt = sk_lines(src, SK_DEBT)
+    assert(debt.len() == 0, "the generic attribute refusal must not answer a form the language forbids -- got ${debt}")
+}
+
+test "`#share` on an effect declaration: the marker is asked before the shape reader" {
+    // `type Counter effect { .. }` reads as a NEWTYPE to the shape reader (an
+    // identifier tail); the effect marker is the truer answer (collect.nv says
+    // the same, in the same order).
+    ro src = sk_file("#share\ntype Counter effect {\n    fn log(msg str) -> ())\n}\n")
+    ro hit = sk_lines(src, SK_CODE)
+    assert(hit.len() == 1, "one refusal by kind, got ${hit.len()}")
+    assert(hit[0].contains("(effect)"), "the kind is an effect -- got ${hit[0]}")
+    assert(sk_lines(src, "(newtype)").len() == 0, "an effect is not a newtype here")
+}
+
+test "`#share` on an alias: the vouch belongs to the type, not to a second name" {
+    ro src = sk_file("#share\ntype Count alias int\n")
+    ro hit = sk_lines(src, SK_CODE)
+    assert(hit.len() == 1, "one refusal by kind, got ${hit.len()}")
+    assert(hit[0].contains("`Count` (alias)"), "names the type and its kind -- got ${hit[0]}")
+}
+
+test "`#share` through an `export` wrapper judges the declaration UNDER the wrapper" {
+    // The attribute stands above `export type ... protocol`: the collector
+    // reads it there (`share_marked_before`), and the refusal reads it there.
+    ro src = sk_file("#share\nexport type Peek protocol {\n    @poke() -> int\n}\n")
+    ro hit = sk_lines(src, SK_CODE)
+    assert(hit.len() == 1, "one refusal by kind, got ${hit.len()}")
+    assert(hit[0].starts_with("10:"), "at the attribute -- got ${hit[0]}")
+}
+
+test "`#share` among other attributes: only it is refused by kind" {
+    // A run of three: `#no_copy` keeps the generic refusal (an unread
+    // attribute), `#share` on the effect is refused by kind, `#realtime` is
+    // read and not enforced. One run, one door per attribute.
+    ro src = sk_file("#no_copy\n#share\n#realtime\ntype Ledger effect {\n    fn log(msg str) -> ())\n}\n")
+    ro hit = sk_lines(src, SK_CODE)
+    assert(hit.len() == 1, "one refusal by kind, got ${hit.len()}")
+    // `#no_copy` plus its newline is nine bytes: the second attribute starts
+    // at byte 19.
+    assert(hit[0].starts_with("19:"), "at the `#` of `#share` (byte 19), not of the run -- got ${hit[0]}")
+    assert(sk_lines(src, SK_DEBT).len() == 1, "`#no_copy` keeps the generic refusal, once")
+}
+
+test "control: `#share` on a record keeps the subset refusal, not the kind refusal (#1436)" {
+    ro src = sk_file("#share\ntype Shared value {\n    v int\n}\n")
+    assert(sk_lines(src, SK_CODE).len() == 0, "a record HAS instance storage: not refused by kind")
+    ro debt = sk_lines(src, SK_DEBT)
+    assert(debt.len() == 1, "and still not accepted: the bare flag is no vouch yet -- got ${debt.len()}")
+    assert(debt[0].starts_with("10:"), "the subset refusal points at the attribute -- got ${debt[0]}")
+}
+
+test "control: `#share` on a newtype and on a sum keeps the subset refusal too" {
+    ro nt = sk_file("#share\ntype Handle int\n")
+    assert(sk_lines(nt, SK_CODE).len() == 0, "a newtype is not refused by kind")
+    assert(sk_lines(nt, SK_DEBT).len() == 1, "and keeps the subset refusal")
+    ro sum = sk_file("#share\ntype Colour enum\n    | Red\n    | Green\n")
+    assert(sk_lines(sum, SK_CODE).len() == 0, "a sum is not refused by kind")
+}
+
+test "control: `#share` before a function keeps the generic refusal" {
+    // The oracle refuses the placement by its own text (attributes of this
+    // family are valid only before `type`), without an `E_` code to mirror;
+    // the subset keeps its one generic door rather than invent a second.
+    ro src = sk_file("#share\nfn f() -> int => 1\n")
+    assert(sk_lines(src, SK_CODE).len() == 0, "not a kind refusal: there is no type here")
+    assert(sk_lines(src, SK_DEBT).len() == 1, "the generic refusal answers")
+}

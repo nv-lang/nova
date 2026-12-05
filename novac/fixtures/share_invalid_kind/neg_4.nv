@@ -1,0 +1,17 @@
+module share_invalid_kind.neg_4
+
+// The same refusal THROUGH AN `export` WRAPPER: `#share` stands above
+// `export type ... protocol`, and the declaration the attribute vouches for
+// is the one UNDER the wrapper. The attribute is read where the collector
+// reads it (`share_marked_before`), and refused in the same place.
+
+// NOVAC_EXPECT E_SHARE_INVALID_KIND
+
+#share
+export type Peek protocol {
+    @poke() -> int
+}
+
+fn main() {
+    println(1)
+}

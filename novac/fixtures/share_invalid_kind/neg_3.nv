@@ -1,0 +1,13 @@
+module share_invalid_kind.neg_3
+
+// `#share` above an ALIAS (D415 §0): an alias is a second name of another
+// type, and the vouch belongs to that type, not to the name.
+
+// NOVAC_EXPECT E_SHARE_INVALID_KIND
+
+#share
+type Count alias int
+
+fn main() {
+    println(1)
+}

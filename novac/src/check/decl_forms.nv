@@ -18,7 +18,7 @@ module novac.check
 import ../tree.{Node, NodeKind}
 import ../lex.{TokenKind}
 import ../sem.{selective_prelude_buckets, module_alias_home}
-import ../builtins.{COERCE_ATTR, REALTIME_ATTR}
+import ../builtins.{COERCE_ATTR, REALTIME_ATTR, SHARE_ATTR}
 import ../builtins.{IMPL_ATTR, DISPLAY_PROTO, EQUAL_PROTO, SERIALIZE_PROTO}
 import ../sem.{branch_children, attr_kids_name, attr_args_among, attr_has_args, leaf_text, leaf_kind, cfg_attr_state, decl_fn_row}
 import ../sem.{FnRow, no_row, raw_row, decl_of_ty, c_name_of_program_type, RecordShape}
@@ -124,6 +124,7 @@ fn Checker mut @walk_file_decls(kids []Node) -> () {
             stable_metadata_target(kids[end]) && !after_dangling_export(kids, start)
         for i in start..end {
             if stable_target && stable_metadata(branch_children(kids[i])) { continue }
+            if end < kids.len() && @refuse_share_on_invalid_kind(kids[i], kids[end]) { continue }
             @walk(kids[i])
         }
         if end < kids.len() { @walk(kids[end]) }
@@ -196,6 +197,69 @@ fn Checker mut @judge_attr(attr Node, children []Node) -> () {
         // other attribute keeps the generic text.
         @report_first_leaf_of(children, if attr_kids_name(children, IMPL_ATTR) { IMPL_DEFERRED_MSG } else { ATTR_MSG })
     }
+}
+
+/// `#share` above a declaration of a kind it cannot vouch for -- a PERMANENT
+/// language error (D415 §0, `E_SHARE_INVALID_KIND`), judged at the attribute
+/// and answered INSTEAD of the subset refusal `@judge_attr` gives an unread
+/// attribute. The kinds with own instance storage (record, named tuple,
+/// newtype, opaque, sum) are not judged here: their `#share` is still refused
+/// by `@judge_attr` as outside the subset (registry #1436), on purpose -- a
+/// bare flag must not become a fresh trusted vouch before the checkable
+/// property of D446 is implemented.
+///
+/// True when the refusal was reported and the attribute's own walk is to be
+/// skipped; false when the attribute is not `#share`, the run ends the file,
+/// or what follows is a declaration `#share` may stand on -- or not a type
+/// declaration at all, which keeps the generic refusal: the oracle refuses
+/// that placement by its own text, without an `E_` code to mirror.
+fn Checker mut @refuse_share_on_invalid_kind(attr Node, decl Node) -> bool {
+    if !attr_kids_name(branch_children(attr), SHARE_ATTR) { return false }
+    if Some(td) = type_decl_under(decl) {
+        ro kind = share_refused_kind(td)
+        if kind == "" { return false }
+        @reject_first_leaf_of(branch_children(attr), share_invalid_kind_msg(type_decl_name(td), kind))
+        return true
+    }
+    false
+}
+
+/// The `type` declaration a top-level node is, unwrapped from its `export`
+/// wrapper when there is one -- the same question `const_decl_of` and
+/// `let_decl_of` answer for their declarations (274.5 wave B2).
+fn type_decl_under(c Node) -> Option[Node] {
+    if c.kind_of() == NodeKind.TypeDecl { return Some(c) }
+    if c.kind_of() != NodeKind.ExportDecl { return None }
+    for k in branch_children(c) {
+        if k.kind_of() == NodeKind.TypeDecl { return Some(k) }
+    }
+    None
+}
+
+/// The declared NAME of a type declaration: its first identifier leaf
+/// (position, not lookup -- the rule `shape_of_decl` lives by). Not sem's
+/// `first_ident_of`, which walks a type REFERENCE and ices on a keyword leaf
+/// such as the `type` that leads this declaration.
+fn type_decl_name(td Node) -> str {
+    for c in branch_children(td) {
+        if c.is_ident() { return leaf_text(c) }
+    }
+    ""
+}
+
+/// The KIND a `#share` cannot vouch for, by the declaration alone: an effect
+/// declaration, a protocol, an alias (D415 §0 -- no own instance storage).
+/// "" for every other shape, which the attribute may stand on. A type set has
+/// no form in the subset, so it has no arm.
+fn share_refused_kind(td Node) -> str {
+    if effect_marker_of(td).is_some() { return "effect" }
+    match shape_of_decl(td) {
+        ShapeProtocol => { return "protocol" }
+        ShapeAlias => { return "alias" }
+        ShapeRecord => { return "" }
+        ShapeNewtype => { return "" }
+    }
+    ""
 }
 
 /// Function declaration checks. An inactive target function keeps its syntax
