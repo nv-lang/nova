@@ -493,11 +493,11 @@ lvalue (E_AMP_LITERAL / E_AMP_RECORD_LITERAL / E_ARRAY_INDEX_PTR_BANNED).
 
 ```nova
 unsafe {
-    dst.copy_from(src, n_bytes)                     // memmove-safe (перекрытие допустимо)
+    dst.copy_from(src, n_bytes)
     dst.copy_from_nonoverlapping(src, n)            // memcpy fast-path
-    dst.fill_bytes(byte_value, n)                   // memset; dst — *mut u8
-    ro cmp = a.compare_bytes(b, n)                  // memcmp; a и b — *u8
-    wide_dst.zero_elements(n)                       // нулевые байты по n элементам T
+    dst.fill_bytes(byte_value, n)
+    ro cmp = a.compare_bytes(b, n)
+    wide_dst.zero_elements(n)
 }
 ```
 

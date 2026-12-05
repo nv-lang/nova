@@ -217,7 +217,7 @@ unsafe {
     a.ptr().offset(1).copy_from(a.ptr(), 3)       // overlap-safe: [1, 1, 2, 3]
     a.ptr().offset(1).zero_elements(2)            // [1, 0, 0, 3]
     b.ptr().fill_bytes(0xFF, 2)                   // [255, 255, 0]
-    ro c = b.ptr().compare_bytes(a.ptr() as *u8, 0)   // 0: a zero count reads nothing
+    ro c = b.ptr().compare_bytes(a.ptr() as *u8, 0)
 }
 ```
 

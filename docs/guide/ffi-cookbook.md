@@ -498,11 +498,11 @@ or a byte size that does not fit `size_t` panics before any access.
 
 ```nova
 unsafe {
-    dst.copy_from(src, n_bytes)                     // memmove-safe (overlap allowed)
+    dst.copy_from(src, n_bytes)
     dst.copy_from_nonoverlapping(src, n)            // memcpy fast-path
-    dst.fill_bytes(byte_value, n)                   // memset; dst is *mut u8
-    ro cmp = a.compare_bytes(b, n)                  // memcmp; a and b are *u8
-    wide_dst.zero_elements(n)                       // all-zero bytes over n elements of T
+    dst.fill_bytes(byte_value, n)
+    ro cmp = a.compare_bytes(b, n)
+    wide_dst.zero_elements(n)
 }
 ```
 
