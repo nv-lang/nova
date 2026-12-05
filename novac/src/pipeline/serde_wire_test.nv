@@ -321,7 +321,7 @@ test "the derived text's arrays are parallel over a MIXED derive: both protocols
     for k in 0..d.starts.len() {
         ro at = d.starts[k]
         ro head = d.text.bytes()[at..at + 3].to_str() ?? ""
-        assert(head == "\\nfn", "method ${k} does not start at its offset")
+        assert(head == "\nfn", "method ${k} does not start at its offset")
     }
     assert(d.starts[0] == 0, "the first method starts the text")
     for o in d.owners {
