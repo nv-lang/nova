@@ -285,11 +285,10 @@ impl CEmitter {
             self.line(&format!("{} {} = {{0}};", callee_struct, slot));
             // The slot is declared before the call; the argument was
             // evaluated into it already, exactly once.
-            let rewritten = format!(
-                "{}__sret({}, (&{}))",
-                arg_callee,
+            let rewritten = Self::sret_call_text(
+                arg_callee.as_str(),
                 &text[paren + 1..text.len() - 1],
-                slot
+                &format!("(&{})", slot),
             );
             call = call.replacen(text.as_str(), &rewritten, 1);
         }
@@ -350,9 +349,10 @@ impl CEmitter {
             let inner = &shape.arg_text[paren + 1..shape.arg_text.len() - 1];
             let callee_struct = shape.src_type.strip_suffix('*').unwrap_or(&shape.src_type);
             let new_line = format!(
-                "{}{} {} = {{0}};\n{}{} {} = {}__sret({}, (&{}));",
+                "{}{} {} = {{0}};\n{}{} {} = {};",
                 shape.indent, callee_struct, slot,
-                shape.indent, shape.src_type, shape.src_name, shape.arg_callee, inner, slot
+                shape.indent, shape.src_type, shape.src_name,
+                Self::sret_call_text(shape.arg_callee.as_str(), inner, &format!("(&{})", slot))
             );
             out.replace_range(shape.src_start..shape.src_end, &new_line);
         }

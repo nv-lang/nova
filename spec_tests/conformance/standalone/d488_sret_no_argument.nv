@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT direct 7
+// EXPECT_STDOUT named 7
+// EXPECT_STDOUT chained 7
+// EXPECT_STDOUT view 2
+//
+// D488 (plan 172.14 §3): a producer that returns a heap record may write it
+// into a buffer its caller lends (`__sret` variant). The call is rewritten
+// into `f__sret(args, dest)` at three places -- the result of the call, a
+// direct argument and an argument passed by name -- and a producer that takes
+// NO arguments is legal (`z_make()`, `JsonObject.new()`). The argument rewrites printed
+// `f__sret(, dest)` for it: a C syntax error, found by the Canopus build on
+// the Oracle 0.1.12 line (`describe_external_plugin`). One helper now builds
+// the call text for all three.
+//
+// Positions: an argument passed by name (`z_named(1, b: z_make())`) -- the
+// shape Canopus stopped on -- and the same producer as a direct argument and
+// inside another call.
+//
+// The C of this fixture is checked by a compiler test
+// (`compiler-codegen/src/test_runner.rs`, `d488_sret_no_argument_c`).
+
+module standalone.d488_sret_no_argument
+
+type ZRec {
+    n int,
+}
+
+fn z_make() -> ZRec => { n: 7 }
+
+fn z_take(b ZRec) -> int => b.n
+
+fn z_named(first int, b ZRec) -> int => b.n + first - 1
+
+fn z_chain(b ZRec) -> int => z_take(b)
+
+// The direct-argument lending is for a slice view; this producer of a view
+// takes no argument either.
+const Z_SRC str = "ab"
+
+fn z_bytes() -> ro []u8 => Z_SRC.bytes()
+
+fn main() Io -> () {
+    ro d = z_take(z_make())
+    println("direct ${d}")
+    println("named ${z_named(1, b: z_make())}")
+    println("chained ${z_chain(z_make())}")
+    mut out = Vec[u8].new()
+    out.append(z_bytes())
+    println("view ${out.len()}")
+}

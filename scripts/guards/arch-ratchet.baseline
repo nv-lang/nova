@@ -1378,8 +1378,11 @@
 #   panic payload relay +7, nova_scope_drain_driver_jobs at the early exit +3, RawMem commits
 #   5-7 +9). The binding-type fix of the same acceptance is in the checker, not here.
 #   `infer` 240 actual.
-lines=69453
-nfer=247
+# The Canopus build on the line, 2026-12-05 (registry 221.1 TBD): emit_c 69453 -> 69462 (+9) -- one
+#   builder of the `__sret` call text for all three rewrites (a producer without arguments
+#   gave `f__sret(, dest)`); the other fix of that build is in the checker (fiber_safety.rs).
+lines=69462
+fer=247
 infer=247
 # 2026-08-06 (окно p172-lit-ctor-eq, репро-регресс `neg_str_from_retracted`):
 # 64416 -> 64444 (+28, ВСЕ строки — doc-comment объясняющий диагноз, код

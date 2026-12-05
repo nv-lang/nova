@@ -53706,10 +53706,19 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         }
         self.sret_out_dest = None;
         let inner = &s[paren + 1..s.len() - 1];
+        Self::sret_call_text(cname, inner, &dest)
+    }
+
+    /// The text of a call to a producer's `__sret` variant. ONE place for
+    /// all three rewrites (the result of the call, a direct argument, an
+    /// argument passed by name): a producer that takes no arguments gives
+    /// `f__sret(dest)`, not `f__sret(, dest)` (registry 221.1 TBD -- the
+    /// Canopus build on the Oracle 0.1.12 line stopped on exactly that).
+    fn sret_call_text(callee: &str, inner: &str, dest: &str) -> String {
         if inner.trim().is_empty() {
-            format!("{}__sret({})", cname, dest)
+            format!("{}__sret({})", callee, dest)
         } else {
-            format!("{}__sret({}, {})", cname, inner, dest)
+            format!("{}__sret({}, {})", callee, inner, dest)
         }
     }
 

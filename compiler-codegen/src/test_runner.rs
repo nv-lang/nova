@@ -6092,6 +6092,64 @@ mod tests {
     }
 
     #[test]
+    fn d488_sret_no_argument_c() {
+        // Codegen of a CU with the std library needs the stack the drivers give it.
+        std::thread::Builder::new()
+            .stack_size(64 * 1024 * 1024)
+            .spawn(d488_sret_no_argument_c_body)
+            .expect("spawn")
+            .join()
+            .expect("the body does not panic");
+    }
+
+    /// The C of spec_tests/conformance/standalone/d488_sret_no_argument.nv:
+    /// a producer without arguments called through its `__sret` variant from
+    /// a direct and from a named argument gives `f__sret(dest)`, never
+    /// `f__sret(, dest)` (registry 221.1 TBD).
+    fn d488_sret_no_argument_c_body() {
+        let nv_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent().unwrap()
+            .join("spec_tests/conformance/standalone/d488_sret_no_argument.nv");
+        if !nv_path.exists() {
+            return;
+        }
+        let src = std::fs::read_to_string(&nv_path).expect("read the fixture");
+        let repo = find_repo_root_from(&nv_path).expect("the fixture is in-tree");
+        let stdlib_dir = crate::manifest::resolve_std_path(&repo);
+        let out_dir = std::env::temp_dir().join(format!("nova_sret_no_arg_c_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&out_dir);
+        let result = codegen_to_c(
+            &nv_path, &src, None, ast::ContractsMode::Checked, &repo, &stdlib_dir, &out_dir,
+        );
+        result.expect("the fixture compiles");
+        let c_path = std::fs::read_dir(&out_dir)
+            .expect("the output directory")
+            .map(|e| e.expect("an entry").path())
+            .find(|p| p.extension().map_or(false, |e| e == "c"))
+            .expect("the generated C");
+        let c = std::fs::read_to_string(&c_path).expect("read the generated C");
+        let _ = std::fs::remove_dir_all(&out_dir);
+        let main = c_function_body(&c, "nova_unit nova_fn_main_impl(void) {");
+        // The producer takes no argument: the argument rewrite lends it a slot,
+        // and the call text has no leading comma anywhere in the unit.
+        assert!(
+            main.contains("z_make__sret((&") && main.contains("__nova_arg_src1 = nova_fn_10standalone21d488_sret_no_argument6z_make__sret((&"),
+            "the named argument lends a slot:\n{main}"
+        );
+        assert!(
+            !c.contains("__sret(,"),
+            "a call to a producer without arguments was printed with a leading comma:\n{}",
+            c.lines().filter(|l| l.contains("__sret(,")).collect::<Vec<_>>().join("\n")
+        );
+        // The variant itself exists, with the buffer as its only parameter.
+        let variant = c_function_body(&c, "6z_make__sret(Nova_ZRec* _out) {");
+        assert!(
+            variant.contains("Nova_ZRec* ") && variant.contains("= _out;"),
+            "the variant builds the record in the caller's buffer:\n{variant}"
+        );
+    }
+
+    #[test]
     fn d488_stack_descriptor_c() {
         // Codegen of a CU with the std library needs the stack the drivers give it.
         std::thread::Builder::new()
