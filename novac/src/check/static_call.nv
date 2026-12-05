@@ -116,6 +116,10 @@ fn Checker mut @type_static_call(e Node, kids []Node) -> bool {
             // The namespace: the owner's name as written, and a row the ASKING
             // file may name (D29: imported from the module that declares it).
             if fd.owner_name != ns || !@res.sees_decl(false, fd.handed_from, ns) { continue }
+        } else if !is_ty(fd.owner) {
+            // A NAMESPACE's row (`Fnv64.new` beside `Vec[T].new`): no candidate
+            // for a type's head, and its owner is no type to ask of the interner.
+            continue
         } else if head_nominal {
             if !@ctx.tys.names_a_decl(fd.owner) { continue }
             if @ctx.tys.decl_head_of(fd.owner) != @ctx.tys.decl_head_of(head_t) { continue }

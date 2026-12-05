@@ -410,7 +410,8 @@ fn static_scheme(ctx Ctx, row FnRow, args []TyId) -> str {
     if is_prelude_cancel_token(ctx, fd.owner) && fd.name == EMPTY_CTOR && fd.param_cnt == 0 {
         return "nova_fn_11shell_probe16cancel_token_new"
     }
-    ro owner_n = ctx.tys.arg_count(fd.owner)
+    // A namespace owner is no type: it carries no arguments.
+    ro owner_n = if is_ty(fd.owner) { ctx.tys.arg_count(fd.owner) } else { 0 }
     consume s = StringBuilder.new(cap: 64)
     s.append("Nova_")
     if owner_n > 0 {
