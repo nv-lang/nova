@@ -248,29 +248,34 @@ type SelectSend[T] {
     mut fired bool
 }
 
-/// The selecting fiber's side of one `select`: the per-arm probes and
-/// cleanups, in arm order. Not `#share` — only the selecting fiber calls
-/// into it; cross-fiber traffic goes through `SelectSlot`.
+/// The selecting fiber's side of one `select`: the enabled arms and the
+/// order to probe them in. Not `#share` — only the selecting fiber touches
+/// it; cross-fiber traffic goes through `SelectSlot`. It holds no closures
+/// on purpose: the compiler drives the probes and the cleanup itself, so
+/// an arm costs its waiter and nothing else.
 type SelectArms {
     sel    SelectSlot
-    probes Vec[fn() -> int]
-    leaves Vec[fn(int) -> ()]
+    arms   Vec[int]   // enabled arms, in probe order after `start`
+    mut pos int       // the next arm to probe
 }
 
-/// Start a `select` over `Chan` channels. The compiler pairs this with
-/// `decide`, which cleans up on every exit.
+/// Start a `select` over `Chan` channels. The compiler pairs this with a
+/// `defer` of every arm's `leave`, so a cancelled park cleans up too.
 export fn SelectArms.new() -> SelectArms => {
     sel: SelectSlot.new(),
-    probes: Vec[fn() -> int].new(),
-    leaves: Vec[fn(int) -> ()].new(),
+    arms: Vec[int].new(),
+    pos: 0,
 }
 
-// Per-process tick seeding the immediate-pass shuffle: every `select`
-// gets its own, so consecutive iterations of a loop never repeat one order
-// (one fixed order starves the second ready arm — measured: with a constant
-// seed the first arm won every time). It lives in a heap record: a bare
-// module-level `ro` of a value type hands out a fresh copy per read, and the
-// tick never moved.
+fn SelectArms mut @add(arm int) -> () {
+    @arms.push(arm)
+}
+
+// Per-process tick seeding the shuffle: every `select` gets its own, so
+// consecutive iterations of a loop never repeat one order (one fixed order
+// starved the second ready arm — measured: the first won every time). It
+// lives in a heap record: a bare module-level `ro` of a value type hands out
+// a fresh copy per read, and the tick never moved.
 #share
 type SelectSeed {
     mut tick AtomicInt
@@ -284,28 +289,17 @@ ro SELECT_SEED = SelectSeed { tick: AtomicInt.new(0) }
 /// form).
 fn SelectSeed mut @next() -> u64 {
     // splitmix64's finalizer over the tick: consecutive ticks give
-    // uncorrelated words (a bare counter or xorshift of it does not —
-    // measured: two ready arms, the first won every time).
+    // uncorrelated words (a bare counter or an xorshift of it does not).
     mut z = (@tick.fetch_add(1) as u64).wrapping_add(0x9E3779B97F4A7C15)
     z = (z ^ (z >> 30)).wrapping_mul(0xBF58476D1CE4E5B9)
     z = (z ^ (z >> 27)).wrapping_mul(0x94D049BB133111EB)
     z ^ (z >> 31)
 }
 
-/// The immediate pass: every enabled arm is probed once, in a
-/// Fisher–Yates-shuffled order (D94 rules 2 and 5 — no starvation). Returns
-/// the winning arm's index, `SELECT_ABANDONED` when the `_` arm fired, or
-/// `SELECT_PENDING` when the caller must park (`wait`).
-fn SelectArms mut @try_all(has_default bool) -> int {
-    ro n = @probes.len()
-    if n == 0 {
-        if !has_default { panic("select: no enabled arm") }
-        return SELECT_ABANDONED
-    }
-    mut order = []int.new(cap: n)
-    for i in 0..n {
-        order.push(i)
-    }
+/// Shuffle the enabled arms (Fisher–Yates, D94 rules 2 and 5 — no
+/// starvation) and rewind.
+export fn SelectArms mut @start() -> () {
+    ro n = @arms.len()
     mut rng = SELECT_SEED.next()
     mut i = n - 1
     while i > 0 {
@@ -313,29 +307,39 @@ fn SelectArms mut @try_all(has_default bool) -> int {
         rng = rng ^ (rng << 25)
         rng = rng ^ (rng >> 27)
         ro j = (rng % ((i + 1) as u64)) as int
-        ro tmp = order[i]
-        order[i] = order[j]
-        order[j] = tmp
+        ro tmp = @arms[i]
+        @arms[i] = @arms[j]
+        @arms[j] = tmp
         i = i - 1
     }
-    mut which = SELECT_PENDING
-    mut dead = 0
-    for k in 0..n {
-        mut probe = @probes[order[k]]
-        ro r = probe()
-        if r >= 0 {
-            which = r
-            break
-        }
-        if r == SELECT_DEAD {
-            dead = dead + 1
-        }
+    @pos = 0
+}
+
+/// The next enabled arm to probe; `SELECT_PENDING` once they are exhausted.
+export fn SelectArms mut @next() -> int {
+    if @pos >= @arms.len() {
+        return SELECT_PENDING
     }
-    if which >= 0 {
-        return which
+    ro arm = @arms[@pos]
+    @pos = @pos + 1
+    arm
+}
+
+/// After the immediate pass: `probed` is the arm that fired (or
+/// `SELECT_PENDING`), `dead` how many can never fire. Decides between the
+/// `_` arm and the park, and refuses the two cases that would wait forever.
+export fn SelectArms mut @finish(probed int, dead int, has_default bool) -> int {
+    ro n = @arms.len()
+    if probed >= 0 {
+        return probed
     }
-    if dead == n && !has_default {
-        panic("select: all channels closed")
+    if n == 0 || (dead == n && !has_default) {
+        if !has_default {
+            if n == 0 {
+                panic("select: no enabled arm")
+            }
+            panic("select: all channels closed")
+        }
     }
     if has_default {
         if @sel.try_abandon() {
@@ -343,30 +347,6 @@ fn SelectArms mut @try_all(has_default bool) -> int {
         }
     }
     @sel.wait()
-}
-
-/// Everything after the arms are registered: the immediate pass, the
-/// park, and — on every exit, a cancelled park included — the cleanup of
-/// every arm that did not win. The cleanup runs BEFORE the caller proceeds
-/// into the winning arm.
-export fn SelectArms mut @decide(has_default bool) -> int {
-    defer @leave_all(SELECT_PENDING)
-    mut which = @try_all(has_default)
-    @leave_all(which)
-    which
-}
-
-/// Undo the registrations of every arm that did not win, and stop the
-/// timer of a losing timer arm. Idempotent. `won` is the winner's index, or
-/// `SELECT_PENDING` when the `select` leaves without a winner (a cancelled
-/// park throws through the `defer` of `decide`).
-fn SelectArms mut @leave_all(won int) -> () {
-    mut i = 0
-    while i < @leaves.len() {
-        mut leave = @leaves[i]
-        leave(won)
-        i = i + 1
-    }
 }
 
 // ── receive arms ─────────────────────────────────────────────────────────
@@ -402,18 +382,14 @@ fn select_recv[T](mut arms SelectArms, arm int, mode SelectMode, enabled bool, c
         after: ch.after,
     }
     if enabled {
-        select_add_recv(arms, w)
+        arms.add(arm)
     }
     w
 }
 
-/// The arm's probe and cleanup, closed over the arm.
-fn select_add_recv[T](mut arms SelectArms, mut w SelectRecv[T]) -> () {
-    arms.probes.push(|| w.probe())
-    arms.leaves.push(|won| w.leave(won))
-}
-
-fn SelectRecv[T] mut @probe() -> int {
+/// Probe the arm: its index when it fired, else `SELECT_DEAD` or
+/// `SELECT_PENDING` (registered, parked until the channel fires it).
+export fn SelectRecv[T] mut @probe() -> int {
     mut ch = @ch
     consume guard = ch.mutex.lock()
     mut result = SELECT_DEAD
@@ -441,8 +417,9 @@ fn SelectRecv[T] mut @set_pos(pos int) -> () {
 }
 
 /// Unlink the arm from its channel. A non-winning arm takes nothing with
-/// it; a losing timer arm stops its timer.
-fn SelectRecv[T] mut @leave(won int) -> () {
+/// it; a losing timer arm stops its timer. Idempotent; `won` is the
+/// winner's index or `SELECT_PENDING` when there is none.
+export fn SelectRecv[T] mut @leave(won int) -> () {
     mut ch = @ch
     consume guard = ch.mutex.lock()
     if @pos >= 0 {
@@ -551,18 +528,14 @@ fn select_send_arm[T](mut arms SelectArms, arm int, v T, enabled bool, ch Chan[T
         fired: false,
     }
     if enabled {
-        select_add_send(arms, w)
+        arms.add(arm)
     }
     w
 }
 
-/// The arm's probe and cleanup, closed over the arm.
-fn select_add_send[T](mut arms SelectArms, mut w SelectSend[T]) -> () {
-    arms.probes.push(|| w.probe())
-    arms.leaves.push(|won| w.leave(won))
-}
-
-fn SelectSend[T] mut @probe() -> int {
+/// Probe the arm: its index when it fired, else `SELECT_DEAD` or
+/// `SELECT_PENDING` (registered, parked until a slot frees).
+export fn SelectSend[T] mut @probe() -> int {
     mut ch = @ch
     consume guard = ch.mutex.lock()
     mut result = SELECT_WAITING
@@ -589,8 +562,8 @@ fn SelectSend[T] mut @set_pos(pos int) -> () {
     @pos = pos
 }
 
-/// Unlink the arm. A non-winning arm keeps its value.
-fn SelectSend[T] mut @leave(won int) -> () {
+/// Unlink the arm. A non-winning arm keeps its value. Idempotent.
+export fn SelectSend[T] mut @leave(won int) -> () {
     mut ch = @ch
     consume guard = ch.mutex.lock()
     if @pos >= 0 {
