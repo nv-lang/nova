@@ -1,0 +1,20 @@
+module derive_serde.neg_27
+
+// A FIELD THAT DOES NOT DESERIALIZE (D340 "no silent drop"): `Plain` has
+// neither `#impl(Deserialize)` nor `.deserialize`, so `Dto` cannot derive its
+// method -- refused at the field.
+// NOVAC_EXPECT E_AUTO_DERIVE_FIELD_LACKS_PROTOCOL
+import std.encoding.serde.{Deserialize}
+
+type Plain {
+    n int
+}
+
+#impl(Deserialize)
+type Dto {
+    inner Plain
+}
+
+fn main() {
+    println(1)
+}

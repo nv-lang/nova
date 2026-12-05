@@ -153,10 +153,10 @@ fn Checker mut @judge_attr(attr Node, children []Node) -> () {
         // form does not exist, as opposed to "not read yet".
         @reject_first_leaf_of(children, IMPL_NO_PROTOCOLS_MSG)
     } else if attr_kids_name(children, IMPL_ATTR)
-              && attr_args_among(children, []str.of(DISPLAY_PROTO, EQUAL_PROTO, SERIALIZE_PROTO)) {
+              && attr_args_among(children, []str.of(DISPLAY_PROTO, EQUAL_PROTO, SERIALIZE_PROTO, DESERIALIZE_PROTO)) {
         // `#impl(P)` (D186) -- the author's opt-in, READ ONLY FOR
         // THE PROTOCOLS THE SUBSET HONOURS: `Display` (wave B1b),
-        // `Equal`, and `Serialize` (E2-b3: the pipeline derives its
+        // `Equal`, `Serialize` and `Deserialize` (E2-b3: the pipeline derives their
         // `@serialize` before type-check, check/derive_serde.nv, and
         // `@judge_serde_fields` refuses what it cannot derive). Any
         // other keeps refusing, or the subset would claim to honour an

@@ -37,6 +37,7 @@ export type DerivedText {
     text str /// every synthesized method, in the order of the unit's own types
     starts []int /// per method: its byte offset in `text`
     owners []str /// per method: the type it is synthesized for
+    protos []str /// per method: the protocol it derives, `Serialize` or `Deserialize`
 }
 
 /// The opted-in types of a unit whose declarations are not handed in: no
@@ -61,11 +62,13 @@ export fn derive_serialize_decls(ctx Ctx, decls []Node) -> DerivedText {
     consume sb = StringBuilder.new()
     mut starts = []int.new()
     mut owners = []str.new()
+    mut protos = []str.new()
     for i in ctx.foreign_types_cnt..ctx.types.len() {
         ro td = ctx.types[i]
         if !serde_derivable(ctx, index, td, decls) { continue }
         starts.push(sb.byte_len())
         owners.push(td.name)
+        protos.push(SERIALIZE_PROTO)
         ro body = if td.kind == TypeKind.TkRecord {
             spell_record(ctx, td, serde_record_of(ctx, td, decls))
         } else {
@@ -73,7 +76,7 @@ export fn derive_serialize_decls(ctx Ctx, decls []Node) -> DerivedText {
         }
         sb.append(body)
     }
-    DerivedText { text: sb.into_str(), starts, owners }
+    DerivedText { text: sb.into_str(), starts, owners, protos }
 }
 
 /// The declaration of the type named `name` among `decls`: a `type` or a
@@ -173,6 +176,70 @@ fn Checker mut @judge_serde_attrs(kids []Node) -> () {
 /// Is this attribute node a `#serde`?
 fn serde_attr_is(attr Node) -> bool => attr_kids_name(branch_children(attr), SERDE_ATTR)
 
+/// The checker's half for `Deserialize` (D340): every `#impl(Deserialize)` of
+/// this file the synthesis does NOT spell is refused here, each by its cause
+/// -- the twin of `@judge_serde_fields`, over the same declarations. The
+/// `#serde(...)` itself was judged before (`@judge_serde_attrs`): a refused
+/// one derives nothing, so it is skipped here and not refused twice.
+fn Checker mut @judge_deserialize_fields(kids []Node) -> () {
+    for d in kids {
+        if d.kind_of() != NodeKind.TypeDecl && d.kind_of() != NodeKind.SumDecl { continue }
+        ro dk = branch_children(d)
+        if dk.len() < 2 || dk[1].kind_of() != NodeKind.LeafNode { continue }
+        ro t = @ctx.ty_of_name(leaf_text(dk[1])) ?? no_ty()
+        if !is_ty(t) { continue }
+        ro td = decl_of_ty(@ctx, t)
+        if !gate_names(@ctx.gates, td.gate_off, td.gate_cnt, DESERIALIZE_PROTO) { continue }
+        ro wrote = author_wrote_deserialize(@ctx, @res, td)
+        if td.kind == TypeKind.TkNewtype {
+            if !wrote {
+                @reject_first_leaf_of([]Node.of(dk[1]),
+                    "type `${td.name}` (newtype) does not support auto-derive for `Deserialize` (E_AUTO_DERIVE_UNSUPPORTED_KIND, D340) -- write `fn ${td.name}.deserialize[D Deserializer](mut d D) -> Result[${td.name}, DeError]` yourself")
+            } else {
+                // The author's method: nothing to derive, nothing to refuse (D77).
+            }
+            continue
+        }
+        if wrote { continue }
+        if td.kind == TypeKind.TkSum {
+            @report_first_leaf_of([]Node.of(dk[1]), DESER_SUM_MSG)
+            continue
+        }
+        if td.tparam_cnt > 0 || !serde_shape_ok(td) {
+            @report_first_leaf_of([]Node.of(dk[1]), DESER_SHAPE_MSG)
+            continue
+        }
+        if serde_refusal_of(@ctx, td, kids) != "" { continue }
+        ro j = serde_lacking_field(@ctx, @res, td)
+        if j >= 0 {
+            ro (fname, fty) = @lacking_named(td, j)
+            @reject_first_leaf_of(@field_node_or(dk, j, td.kind == TypeKind.TkRecord),
+                "type `${td.name}` claims `#impl(Deserialize)` but field `${fname}` (type `${ty_source_name(@ctx, fty)}`) does not implement `Deserialize` (E_AUTO_DERIVE_FIELD_LACKS_PROTOCOL, D340) -- add `#impl(Deserialize)` to `${ty_source_name(@ctx, fty)}`, or write `fn ${td.name}.deserialize[D Deserializer](mut d D) -> Result[${td.name}, DeError]` yourself")
+            continue
+        }
+        ro k = tuple_field_of(@ctx, td)
+        if k >= 0 {
+            ro (fname, fty) = @lacking_named(td, k)
+            @report_first_leaf_of(@field_node_or(dk, k, true), deser_tuple_msg(fname, ty_source_name(@ctx, fty)))
+        } else {
+            // No tuple field: the synthesis spells this record.
+        }
+    }
+}
+
+/// The first field of the record whose type is a positional tuple, or -1.
+fn tuple_field_of(ctx Ctx, td TypeDef) -> int {
+    match field_range_of(td) {
+        None => {}
+        Some((first, cnt)) => {
+            for j in 0..cnt {
+                if ctx.tys.kind_of(ctx.fields.rows[raw_frow(first) + j].type_id) == TypeKind.TkTuple { return j }
+            }
+        }
+    }
+    0 - 1
+}
+
 /// The checker's half: every `#impl(Serialize)` of this file the synthesis
 /// does NOT spell is refused here -- a field that does not serialize is a
 /// LANGUAGE error (`E_AUTO_DERIVE_FIELD_LACKS_PROTOCOL`, D341 "no silent
@@ -252,7 +319,7 @@ fn Checker @lacking_named(td TypeDef, j int) -> (str, TyId) {
             }
         }
     }
-    ice_at("novac/src/check/derive_serde.nv:256", "check: the lacking field of a Serialize type names no row of it")
+    ice_at("novac/src/check/derive_serde.nv:322", "check: the lacking field of a Serialize type names no row of it")
 }
 
 /// Where the refusal of the `j`-th field stands: that field's node in a

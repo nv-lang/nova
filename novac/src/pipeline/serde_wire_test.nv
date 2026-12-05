@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // novac/src/pipeline/serde_wire_test.nv -- the wire contract of a record
-// (D435) as the derived `@serialize` spells it: the text.
+// (D435) as the derived `@serialize` spells it, and of a record's
+// `.deserialize` (D340): the text.
 //
 // The wire itself is pinned by a FIXTURE (novac/fixtures/derive_serde/pos_2,
 // run natively, its JSON byte for byte); what only this test can pin is the
@@ -15,7 +16,7 @@
 module novac.pipeline
 
 import ../sem.{InteropTable, file_decls}
-import ../check.{derive_serialize_decls}
+import ../check.{derive_serialize_decls, derive_deserialize_decls}
 import ../parse.{parse}
 
 /// The derived text of a program whose declarations the derive can read.
@@ -78,4 +79,56 @@ test "control: without an annotation the text is the bare record's, byte for byt
     ro bare = wire_of(prog_of("#impl(Serialize)\ntype Pd {\n    n int\n}"))
     assert(bare == derived_of(prog_of("#impl(Serialize)\ntype Pd {\n    n int\n}")), bare)
     assert(bare.contains("    s.begin_struct(\"Pd\", 1)?\n    s.struct_field(\"n\")?\n    s.serialize_int(@n as int)?\n"), bare)
+}
+
+/// The derived `.deserialize` of a program whose declarations the derive can
+/// read (D340).
+fn deser_of(prog str) -> str {
+    ro tree = parse(tokens_of(prog))
+    ro ctx = context(tree, parse_decls(std_decls()), InteropTable.new())
+    derive_deserialize_decls(ctx, file_decls(tree)).text
+}
+
+test "deserialize: the scan, each field under its wire name, the record as the tail (D340, D436)" {
+    ro got = deser_of(prog_of("#impl(Deserialize)\ntype Pd {\n    n int\n    ok bool\n}"))
+    ro want = lines([]str.of(
+        "\nfn Pd.deserialize[D Deserializer](mut d D) -> Result[Pd, DeError] {\n",
+        "    ro __nv_wire_keys = d.map_keys()?\n",
+        "    for __nv_uk in __nv_wire_keys {\n",
+        "        if __nv_uk != \"n\" && __nv_uk != \"ok\" {\n",
+        "            return Err(DeError.new(UnknownField(__nv_uk)))\n",
+        "        }\n",
+        "    }\n",
+        "    ro __nv_de_n = d.enter_field(\"n\")?\n", "    ro n = __nv_de_n.deser_int()?\n",
+        "    ro __nv_de_ok = d.enter_field(\"ok\")?\n", "    ro ok = __nv_de_ok.deser_bool()?\n",
+        "    Ok(Pd { n, ok })\n}\n"))
+    assert(got == want, got)
+}
+
+test "deserialize: a narrow integer is read wide, range-guarded and cast; an Option reads the null cursor" {
+    ro got = deser_of(prog_of("#impl(Deserialize)\ntype Pd {\n    n i32\n    note Option[str]\n}"))
+    assert(got.contains("    ro __nv_raw_n i64 = __nv_de_n.deser_int()?\n"), got)
+    assert(got.contains("    if __nv_raw_n < -2147483648 || __nv_raw_n > 2147483647 {\n"), got)
+    assert(got.contains("    ro n = __nv_raw_n as i32\n"), got)
+    assert(got.contains("    ro __nv_de_note = d.enter_field_or_null(\"note\")?\n"), got)
+    assert(got.contains("    ro note Option[str] = if __nv_de_note.is_null()? { None } else { Some(__nv_de_note.deser_str()?) }\n"), got)
+}
+
+test "deserialize: rename names the key, alias and default make a has_field chain, skip is never read" {
+    ro got = deser_of(prog_of("#impl(Deserialize)\ntype Pd {\n    #serde(rename = \"id\")\n    n int\n    #serde(alias = \"old_s\", default = \"none_s\")\n    s str\n    #serde(skip)\n    c str\n}"))
+    assert(got.contains("__nv_uk != \"id\" && __nv_uk != \"old_s\" && __nv_uk != \"s\""), got)
+    assert(!got.contains("\"c\""), got)
+    assert(got.contains("    ro s = if d.has_field(\"old_s\")? {\n"), got)
+    assert(got.contains("    } else {\n        if d.has_field(\"s\")? {\n"), got)
+    assert(got.contains("    } else {\n            none_s()\n"), got)
+    assert(got.contains("    ro c = \"\"\n"), got)
+}
+
+test "deserialize: allow_unknown drops the scan; a record, a newtype and a sum with the opt-in" {
+    ro got = deser_of(prog_of("#serde(allow_unknown)\n#impl(Deserialize)\ntype Pd {\n    n int\n}"))
+    assert(!got.contains("map_keys"), got)
+    assert(deser_of(prog_of("#impl(Deserialize)\ntype Pd int")) == "", "newtype: refused, nothing spelled")
+    assert(deser_of(prog_of("#impl(Deserialize)\ntype Pd enum\n    | A\n")) == "", "sum: not yet")
+    assert(deser_of(prog_of("#impl(Deserialize)\ntype Pd[T] {\n    v T\n}")) == "", "generic")
+    assert(deser_of(prog_of("#impl(Deserialize)\ntype Pd {\n    #serde(skip)\n    c str\n    #serde(skip, rename = \"x\")\n    n int\n}")) == "", "refused annotations")
 }

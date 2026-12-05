@@ -125,6 +125,8 @@ export fn check_with_prelude(file Node, src SourceText, ctx Ctx,
     c.judge_serde_attrs(file_decls(file))
     // D341: a Serialize opt-in the synthesis did not spell is refused by its cause.
     c.judge_serde_fields(file_decls(file))
+    // D340: a Deserialize opt-in the synthesis did not spell is refused by its cause.
+    c.judge_deserialize_fields(file_decls(file))
     c.walk(file)
     if c.out.len() == 0 {
         // D84 duplicate judging follows the structural walk so an already

@@ -1,0 +1,13 @@
+module derive_serde.neg_26
+
+// `#impl(Deserialize)` ON A NEWTYPE (D340): the derive is for a record and a
+// sum; a newtype is refused by kind, as `Serialize` refuses it.
+// NOVAC_EXPECT E_AUTO_DERIVE_UNSUPPORTED_KIND
+import std.encoding.serde.{Deserialize}
+
+#impl(Deserialize)
+type Handle int
+
+fn main() {
+    println(1)
+}

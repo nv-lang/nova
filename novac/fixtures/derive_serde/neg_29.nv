@@ -1,0 +1,15 @@
+module derive_serde.neg_29
+
+// `#impl(Deserialize)` OF A SUM: the record's synthesis is written, a sum's
+// tagged dispatch over its variants is not yet.
+// NOVAC_EXPECT a sum's `.deserialize` is a tagged dispatch
+import std.encoding.serde.{Deserialize}
+
+#impl(Deserialize)
+type Sh enum
+    | Dot
+    | Bee(int)
+
+fn main() {
+    println(1)
+}

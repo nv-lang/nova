@@ -1,0 +1,15 @@
+module derive_serde.neg_28
+
+// A FIELD OF A POSITIONAL TUPLE TYPE: no static `.deserialize` reads a tuple,
+// so the record is not deserialized yet -- refused by name, not left silent.
+// NOVAC_EXPECT positional tuple type is not deserialized
+import std.encoding.serde.{Deserialize}
+
+#impl(Deserialize)
+type Dto {
+    pair (int, str)
+}
+
+fn main() {
+    println(1)
+}

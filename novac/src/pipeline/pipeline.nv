@@ -45,6 +45,7 @@ import ../lex.{lex, reserialize, Token}
 import ../parse.{parse}
 import ../tree.{Node, NodeKind, raw_node}
 import ../check.{check_with_prelude, check_instance_with_prelude, derive_serialize_decls, DerivedText}
+import ../check.{derive_deserialize_decls, append_derived}
 import ../diag.{Diagnostic, ice_at}
 import ../emit_c.{emit, Instantiation, shell_surface}
 import ../mono.{Reach, reachable}
@@ -632,7 +633,8 @@ fn front_with_prelude(text str, decls []Node, interop InteropTable, embeds Embed
     ro parsed = parse(tokens_of(text))
     ro tree = if target_os == "" { parsed } else { filter_cfg(parsed, target_os) }
     ro ctx = context_with_prelude(tree, decls, interop, embeds, text, prelude_opt_out, target_os)
-    ro derived = derive_serialize_decls(ctx, file_decls(tree))
+    ro derived = append_derived(derive_serialize_decls(ctx, file_decls(tree)),
+                                derive_deserialize_decls(ctx, file_decls(tree)))
     if derived.text == "" {
         return Front { src: SourceText { text }, tree, ctx, at: text.byte_len(), derived }
     } else {
@@ -667,9 +669,10 @@ fn derived_named(diags []Diagnostic, fr Front) -> []Diagnostic {
         }
         ro base = fr.at + fr.derived.starts[k]
         ro owner = fr.derived.owners[k]
+        ro proto = if k < fr.derived.protos.len() { fr.derived.protos[k] } else { "Serialize" }
         out.push(Diagnostic { code: d.code, severity: d.severity, lo: d.lo - base, hi: d.hi - base,
-                              file: "<#impl(Serialize) of ${owner}>",
-                              message: "in the `@serialize` D341 derives for `${owner}`: ${d.message}" })
+                              file: "<#impl(${proto}) of ${owner}>",
+                              message: "in the `${proto}` derive for `${owner}`: ${d.message}" })
     }
     out
 }
