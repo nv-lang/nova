@@ -2414,6 +2414,13 @@ pub struct CEmitter {
     /// внешнего вызова записал бы слот и утёк) — и take()'ит сигнал.
     /// Сбрасывается безусловно после emit RHS.
     sret_out_dest: Option<(String, crate::ast::ExprId)>,
+    /// D488: the call whose arguments are being emitted -- its callee and,
+    /// per argument, its expression id and, for a named argument, the
+    /// parameter name. Lets `emit_call_checked` recognise a call that IS a
+    /// direct argument (`f(s.bytes())`) and lend it a stack slot when the
+    /// callee does not retain that parameter. Matched by expression id, so a
+    /// stale context can never match.
+    call_args_ctx: Option<(Expr, Vec<(crate::ast::ExprId, Option<String>)>)>,
     /// Plan 172.15 Ф.1: базовый C-тип S (без `*`) буфера, на который взведён
     /// `sret_out_dest`. Точка переписи (`sret_maybe_rewrite_call`) сверяет его
     /// с типом из реестра `sret_fns` — предикат допускает звено цепочки, не
@@ -3102,6 +3109,7 @@ impl CEmitter {
             pending_value_record_heap_promote: None,
             sret_out_dest: None,
             sret_out_dest_struct: None,
+            call_args_ctx: None,
             sret_fns: HashMap::new(),
             sret_fn_out: None,
             sret_variant_emit: false,
@@ -30689,7 +30697,14 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // её не рвёт.
         let saved_emit_file_id_main = self.current_emit_file_id;
         self.current_emit_file_id = Some(f.span.file_id);
+        // D488: the fn-id of the body being emitted -- the escape-result
+        // lookup key of the value-record promotion and of the stack-slot
+        // placement predicate. `emit_fn` returns into `emit_nova_main` BEFORE
+        // it sets the id, so a `main` body always saw `None` and neither
+        // mechanism ever fired in it.
+        let saved_fn_id_main = self.current_fn_id.replace(f.name.clone());
         let r = self.emit_nova_main_scoped_inner(f);
+        self.current_fn_id = saved_fn_id_main;
         self.current_emit_file_id = saved_emit_file_id_main;
         self.override_maps_scope_exit(ovr_saved, r.is_ok());
         r
@@ -34288,8 +34303,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     }
                 }
                 // Plan 172.14 (sret/_out §3): placement-предикат стек-слота
-                // дескриптора вида. ro-биндинг + не эскейпит (ident_escapes,
-                // V1 OVER) + RHS — прямой Range-срез (форма; Vec-принадлежность
+                // дескриптора вида. ro-биндинг + не удерживается (D488:
+                // `value_retained` — аргумент является sink'ом, только когда
+                // callee удерживает этот параметр; без резюме — V1 OVER
+                // `ident_escapes`) + RHS — прямой Range-срез (форма; Vec-принадлежность
                 // проверит сама range-slice ветка по obj_ty) → эмитим zero-init
                 // слот ДО RHS (до любой GC-точки, дизайн §3) и взводим armed
                 // с ExprId RHS (защита от утечки во вложенный вызов).
@@ -34323,7 +34340,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         // безусловный сброс ниже, слот останется мёртвым.
                         || matches!(&decl.value.kind, ExprKind::Call { .. }))
                     && self.current_fn_id.as_ref().zip(self.escape_result.as_ref())
-                        .map_or(false, |(fid, esc)| !esc.ident_escapes(fid, &binding));
+                        .map_or(false, |(fid, esc)| !esc.value_retained(fid, &binding));
                 if sret_stack_armed {
                     let slot = self.fresh_tmp();
                     let s_ty = ty_c.trim_end_matches('*').trim();
@@ -38519,7 +38536,17 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         "Trailing::Fn handled above by pre-rewrite"
                     ),
                 });
-                let call_s = self.emit_call_with_trailing(func, args, legacy_tb.as_ref(), expr.id)?;
+                // D488: arguments of THIS call, for the direct-argument slot.
+                let prev_args_ctx = self.call_args_ctx.take();
+                self.call_args_ctx = Some(((**func).clone(), args.iter().map(|a| {
+                    (a.expr().id, match a {
+                        crate::ast::CallArg::Named { name, .. } => Some(name.clone()),
+                        _ => None,
+                    })
+                }).collect()));
+                let call_s = self.emit_call_with_trailing(func, args, legacy_tb.as_ref(), expr.id);
+                self.call_args_ctx = prev_args_ctx;
+                let call_s = call_s?;
                 // Plan 172.14 (sret/_out §2-3): armed call-site / tail-проброс —
                 // единый потребитель переписывает прямую форму на __sret.
                 self.emit_call_checked(call_s, expr)
@@ -53301,16 +53328,23 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             return false; // цикл в графе вызовов — фикспойнт не сходится
         }
         let Some(methods) = self.generic_type_methods.get(&key.0) else { return false };
-        // ВСЕ одноимённые перегрузки обязаны обладать свойством: реестр
-        // `sret_fns` ключуется C-именем, а выбор перегрузки здесь ещё не
-        // сделан — брать первую попавшуюся значило бы классифицировать не ту
-        // функцию, которую вызовут.
+        // Достаточно, чтобы ХОТЯ БЫ ОДНА одноимённая перегрузка обладала
+        // свойством: реестр `sret_fns` ключуется C-именем, и выбор перегрузки
+        // здесь ещё не сделан. Точную выбранную перегрузку сверяет точка
+        // переписи (`sret_maybe_rewrite_call`): её C-имя должно быть в
+        // `sret_fns`. D488: прежде требовались ВСЕ перегрузки, и вид
+        // `str @bytes() => unsafe { []u8.new(@ptr, @byte_len()) }` оставался
+        // без `__sret`-варианта из-за соседней аллоцирующей перегрузки
+        // `Vec.new(cap)` — заголовок вида шёл через `nova_alloc` в каждой
+        // позиции. Перегрузка без свойства в хвосте даёт вариант, который
+        // аллоцирует и возвращает тот же указатель: промах стоит
+        // оптимизации, не корректности.
         let cands: Vec<FnDecl> = methods.iter().filter(|d| d.name == key.1).cloned().collect();
         if cands.is_empty() {
             return false;
         }
         visiting.push(key);
-        let ok = cands.iter().all(|d| self.sret_phase2_property(d, visiting));
+        let ok = cands.iter().any(|d| self.sret_phase2_property(d, visiting));
         visiting.pop();
         ok
     }

@@ -90,7 +90,14 @@ impl CEmitter {
     /// pointer) the call is left as it was, with the check BEFORE it -- that
     /// one needs no type -- and by the checks around the statement.
     pub(super) fn emit_call_checked(&mut self, call: String, expr: &Expr) -> Result<String, String> {
+        let prev_armed = self.arm_direct_argument_slot(expr, &call);
         let call = self.sret_maybe_rewrite_call(call, expr.id);
+        if let Some(prev) = prev_armed {
+            // The slot is for this argument alone: whatever the enclosing
+            // `ro` binding or `__sret` body had armed is still pending.
+            self.sret_out_dest = prev.0;
+            self.sret_out_dest_struct = prev.1;
+        }
         let crate::ast::ExprKind::Call { func, .. } = &expr.kind else {
             return Ok(call);
         };
@@ -115,6 +122,71 @@ impl CEmitter {
             }
         }
         Ok(format!("(NOVA_DIRECT_AFTER(), ({call}))"))
+    }
+
+    /// D488 (plan 172.14 §3): the temporary stack slot under a DIRECT argument
+    /// that is itself a call able to write its result into a caller's buffer
+    /// (`buf.append(s.bytes())`). Lends a slot of the call's own frame when
+    /// the callee of the ENCLOSING call does not keep that parameter -- the
+    /// descriptor never outlives the frame it was lent from, and the bytes
+    /// stay in the source string. Returns the armed signal to restore, or
+    /// `None` when nothing was lent: not a direct argument, the call has no
+    /// `__sret` variant, a type other than a slice descriptor, or the callee
+    /// retains the parameter (unknown and external callees always do).
+    pub(super) fn arm_direct_argument_slot(
+        &mut self,
+        expr: &Expr,
+        call: &str,
+    ) -> Option<(Option<(String, crate::ast::ExprId)>, Option<String>)> {
+        let (func, arg_ids) = self.call_args_ctx.as_ref()?;
+        let pos = arg_ids.iter().position(|(id, _)| *id == expr.id)?;
+        let paren = call.find('(')?;
+        let callee_struct = self.sret_fns.get(&call[..paren])?.clone();
+        let ty_c = self.infer_expr_c_type(expr);
+        let ty_c = ty_c.trim();
+        if !(ty_c.starts_with("Nova_Vec____") && ty_c.ends_with('*') && !ty_c.ends_with("**")) {
+            return None;
+        }
+        let retained = self.escape_result.as_ref().and_then(|esc| {
+            let sm = esc.retention()?;
+            let named = arg_ids[pos].1.clone();
+            let arg = match named {
+                Some(name) => crate::ast::CallArg::Named { name, value: expr.clone() },
+                None => crate::ast::CallArg::Item(expr.clone()),
+            };
+            let names = esc.type_names(self.current_fn_id.as_deref(), &self.resolved_types);
+            // The lent descriptor is a `Vec[T]` view: only the overloads
+            // that take one can be the callee.
+            let receiver = self.direct_arg_receiver(func);
+            Some(sm.arg_retained_for(func, &arg, pos, Some("Vec"), receiver, &names))
+        })?;
+        if retained {
+            return None;
+        }
+        let slot = self.fresh_tmp();
+        self.line(&format!("{} {} = {{0}};", callee_struct, slot));
+        let prev = (self.sret_out_dest.take(), self.sret_out_dest_struct.take());
+        self.sret_out_dest_struct = Some(callee_struct);
+        self.sret_out_dest = Some((format!("(&{})", slot), expr.id));
+        Some(prev)
+    }
+
+    /// D488: the receiver of a call as the EMITTER knows it at this point --
+    /// a local's C type (`Nova_X*`). It is the truth inside a closure too,
+    /// where the name-keyed map of the enclosing function may name another
+    /// local. `Unknown` asks for every method of the name; `None` leaves the
+    /// key to the spelling and the map.
+    fn direct_arg_receiver(&self, func: &Expr) -> Option<crate::escape_analyze::Receiver> {
+        use crate::escape_analyze::Receiver;
+        let crate::ast::ExprKind::Member { obj, .. } = &func.kind else { return None };
+        if !matches!(obj.kind, crate::ast::ExprKind::Ident(_) | crate::ast::ExprKind::SelfAccess) {
+            return None;
+        }
+        // A monomorphised name (`Vec____nova_byte`) is no type name here.
+        match Self::heap_record_struct_of_c(self.infer_expr_c_type(obj).trim()) {
+            Some(s) if !s.contains("____") => Some(Receiver::Of(s.to_string())),
+            _ => Some(Receiver::Unknown),
+        }
     }
 
     /// The statements of a block whose frame owns an interrupted scope: the

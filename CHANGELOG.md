@@ -28,6 +28,12 @@ its own notes in `docs/dev/`.
   temporary byte views. Prefix and suffix checks compare existing bytes
   directly. These operations need no allocation when capacity is sufficient
   (row 2170).
+- Oracle keeps the descriptor of the read-only byte view of a string
+  (`s.bytes()`) in a stack slot of the caller when the view does not escape:
+  as a direct argument of a call that does not keep it, as a read-only
+  binding read in place, and in `main`. The bytes stay in the source
+  string. A view that is stored or kept by its callee is allocated as
+  before (D488; registry 221.1, entry to be numbered).
 
 ### Removed
 

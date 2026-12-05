@@ -1,0 +1,97 @@
+// D488 (plan 172.14 §3): the descriptor of the copyless view `str @bytes() -> ro []u8`
+// is not larger than three words and does not escape, so it lives in a stack slot of
+// the CALLER and is not allocated in any position. The bytes stay in the source
+// string. The slot under a direct argument and under an intermediate value is the
+// compiler's own (D488, consequence for the copyless view).
+//
+// Positions, each counted with `Mem.alloc_count()` around the call alone:
+//   direct  -- `@buf.append(s.bytes())`: the view is a DIRECT argument of a method;
+//   local   -- `ro b = s.bytes()` then `@buf.append(b)`: a `ro` binding read on place;
+//   free    -- a free function taking the view as its direct argument.
+// Controls, where the heap is the rule (D488 rule 1: placement is decided by escape).
+// Both hand the view to a record that outlives the frame the view was born in, then
+// overwrite that frame's stack before reading it back:
+//   retain  -- the callee keeps its parameter: `@box.keep(s.bytes())` lends no slot;
+//   stored  -- a `ro` binding that is stored: the binding's own slot is not lent.
+// A slot lent in either control would be read after its frame died.
+//
+// Before the fix every position allocated: the callee side never gave `str @bytes()`
+// a variant that writes into the caller's buffer (a sibling overload of the view
+// constructor, `Vec.new(cap)`, failed the property for the whole name), and the caller
+// side lent a slot to a `ro` binding only, and only outside `main`. An argument was a
+// sink for every callee.
+
+// EXPECT_STDOUT direct 0 abcdef
+// EXPECT_STDOUT local 0 abcdef
+// EXPECT_STDOUT free 0 6
+// EXPECT_STDOUT retain ok abcdef
+// EXPECT_STDOUT stored ok abcdef
+module standalone.d488_str_bytes_stack_descriptor
+
+type D488Box { mut kept ro []u8 }
+
+// Reads its argument on place: keeps nothing.
+fn d488_take(b []u8) -> int => b.len()
+
+// Keeps its parameter in the receiver, past the call.
+fn D488Box mut @keep(b []u8) -> () { @kept = b }
+
+// The direct argument of a call that keeps it, in a frame that ends.
+fn d488_frame_retain(mut box D488Box, s str) -> () { box.keep(s.bytes()) }
+
+// A `ro` binding of the view, stored before its frame ends.
+fn d488_frame_store(mut box D488Box, s str) -> () {
+    ro view = s.bytes()
+    box.keep(view)
+}
+
+// Stack traffic between the death of a frame and the read of what it lent.
+fn d488_scrub(n int) -> int {
+    ro a = n + 1
+    ro b = n + 2
+    ro c = n + 3
+    ro d = n + 4
+    ro e = n + 5
+    ro f = n + 6
+    ro g = n + 7
+    ro h = n + 8
+    if n > 0 { d488_scrub(n - 1) + a + b + c + d + e + f + g + h } else { a + b + c + d + e + f + g + h }
+}
+
+fn main() Io -> () {
+    ro s = "abcdef"
+
+    consume sb = StringBuilder.new(cap: 64)
+    ro before = Mem.alloc_count()
+    sb.append(s.bytes())
+    ro direct = Mem.alloc_count() - before
+    assert(sb.into_str() == s)
+    println("direct ${direct} ${s}")
+
+    consume sb2 = StringBuilder.new(cap: 64)
+    ro before2 = Mem.alloc_count()
+    ro b = s.bytes()
+    sb2.append(b)
+    ro local = Mem.alloc_count() - before2
+    assert(sb2.into_str() == s)
+    println("local ${local} ${s}")
+
+    ro before3 = Mem.alloc_count()
+    ro n = d488_take(s.bytes())
+    ro free = Mem.alloc_count() - before3
+    println("free ${free} ${n}")
+
+    mut box = D488Box { kept: "" }
+    d488_frame_retain(box, s)
+    ro scrubbed = d488_scrub(8)
+    assert(scrubbed == 612)
+    assert((box.kept.to_str() ?? "ERR") == s)
+    println("retain ok ${box.kept.to_str() ?? "ERR"}")
+
+    mut box2 = D488Box { kept: "" }
+    d488_frame_store(box2, s)
+    ro scrubbed2 = d488_scrub(8)
+    assert(scrubbed2 == 612)
+    assert((box2.kept.to_str() ?? "ERR") == s)
+    println("stored ok ${box2.kept.to_str() ?? "ERR"}")
+}
