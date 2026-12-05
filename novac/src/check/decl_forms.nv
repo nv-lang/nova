@@ -253,8 +253,11 @@ fn Checker mut @report_hidden_protocol_bounds(kids []Node) -> bool {
                 continue
             }
             ro name = leaf_text(part)
-            if Some(protocol) = @ctx.protos.def_of(name) {
-                if !policy.allows(protocol.home, name) {
+            // The binding is `proto`, not `protocol`: the oracle's parser reads
+            // the word `protocol` in a pattern as the keyword (D142) and refuses
+            // the file, so the former spelling kept the whole compiler unbuilt.
+            if Some(proto) = @ctx.protos.def_of(name) {
+                if !policy.allows(proto.home, name) {
                     @reject_first_leaf_of([]Node.of(part), "undefined protocol `${name}`: import it explicitly with this prelude selection (D371)")
                     return true
                 }

@@ -60,7 +60,7 @@ fn Checker mut @type_in_module(e Node, kids []Node, home str) -> () {
             @record_free_callee(e, kids, row, key)
             if @out.len() == before { @type_deferred_args(kids, 1, false, row, key) }
         }
-        FnOverloaded(_) => @reject_first_leaf_of(kids, "ambiguous function `${name}` in module `${home}` (D84)"),
+        FnOverloaded(_) => @reject_first_leaf_of(kids, "ambiguous function `${name}` in module `${home}` (D84)")
         FnUnknown => @resolve_generic_or_refuse(e, kids, name, key)
     }
     @res.select_module("", @ctx.handed.exported_rows)

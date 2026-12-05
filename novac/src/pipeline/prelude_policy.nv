@@ -9,7 +9,11 @@ import ../sem.{branch_children, leaf_text, attr_kids_name, file_decls, InteropTa
 
 fn single_file_prelude_opt_out(text str) -> []PreludeOptOut {
     mut runs = []PreludeOptOut.new()
-    record_prelude_opt_out(runs, text, None, 0, text.byte_len())
+    // A BARE `None` in an argument is typed `Option[int]` here, and the emitted C
+    // does not compile against the parameter's `Option[[]str]`; a typed binding
+    // is the spelling Carina reads right.
+    ro no_lines Option[[]str] = None
+    record_prelude_opt_out(runs, text, no_lines, 0, text.byte_len())
     runs
 }
 

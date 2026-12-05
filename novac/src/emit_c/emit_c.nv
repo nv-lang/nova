@@ -250,15 +250,15 @@ export fn render_program(units []UnitC) -> str {
     mut effects = []CustomEffectC.new()
     mut seen = CNames.new()
     for u in units {
-        for effect in u.effects {
-            if seen.add("${effect.home}/${effect.name}") {
-                effects.push(effect)
-                ro vt = effect_vtable_c(effect.abi)
+        for fx in u.effects {
+            if seen.add("${fx.home}/${fx.name}") {
+                effects.push(fx)
+                ro vt = effect_vtable_c(fx.abi)
                 code.append("typedef struct ${vt} ${vt};\n")
             } else {
                 for prior in effects {
-                    if prior.home == effect.home && prior.name == effect.name {
-                        assert(prior.code == effect.code, "emit: one effect identity has different schemas across units")
+                    if prior.home == fx.home && prior.name == fx.name {
+                        assert(prior.code == fx.code, "emit: one fx identity has different schemas across units")
                     }
                 }
             }
@@ -269,7 +269,7 @@ export fn render_program(units []UnitC) -> str {
         code.append(u.types)
         init.append(u.init)
     }
-    for effect in effects { code.append(effect.code) }
+    for fx in effects { code.append(fx.code) }
     for u in units {
         code.append(u.protos)
     }

@@ -263,8 +263,8 @@ fn render_spelled(lit_defs str, body str, init str, effects []CustomEffectC) -> 
             }
             out.append("/* nova-effect-count: ${base + effects.len()} */\n")
         } else if line.contains("__NOVAC_EFFECT_REGISTRATION__") {
-            for effect in effects {
-                out.append("    nova_register_effect_storage((void**)&${effect_slot_c(effect.abi)});\n")
+            for fx in effects {
+                out.append("    nova_register_effect_storage((void**)&${effect_slot_c(fx.abi)});\n")
             }
         } else if line.contains("__NOVAC_STRLITS__") {
             out.append(lit_defs)
