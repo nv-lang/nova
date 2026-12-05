@@ -11638,7 +11638,20 @@ impl<'a> TypeCheckCtx<'a> {
                     if let Some(takes_value) = byte_method {
                         if let Some(ty) = self.infer_expr_type(obj, scope) {
                             if let Some(pointee) = pointee_named_type(&ty) {
-                                if typeref_is_u8(&pointee) {
+                                if pointee_is_wider_than_byte(|n| self.is_known_type(n), &pointee) {
+                                    errors.push(Diagnostic::new(
+                                        format!(
+                                            "[E_PTR_BULK_BYTE_METHOD] `.{}()` is a method of a BYTE \
+                                             pointer ({}, D216 -- the bulk memory operations of plan \
+                                             174.5): the receiver is a pointer to `{}`, and its count \
+                                             would be read as bytes, not elements.",
+                                            name,
+                                            if takes_value { "`*mut u8`" } else { "`*u8`" },
+                                            typeref_display(&pointee)
+                                        ),
+                                        e.span,
+                                    ));
+                                } else {
                                     if let Some(arg_ty) = self.infer_expr_type(args[0].expr(), scope) {
                                         // D489/D44: a bare integer literal takes the
                                         // position's type when exactly representable in it.
@@ -11649,7 +11662,8 @@ impl<'a> TypeCheckCtx<'a> {
                                         let arg_ok = if takes_value {
                                             literal_fits_u8 || typeref_is_u8(&arg_ty)
                                         } else {
-                                            pointee_named_type(&arg_ty).is_some_and(|p| typeref_is_u8(&p))
+                                            pointee_named_type(&arg_ty)
+                                                .is_some_and(|p| !pointee_is_wider_than_byte(|n| self.is_known_type(n), &p))
                                         };
                                         if !arg_ok {
                                             errors.push(Diagnostic::new(
@@ -11665,19 +11679,6 @@ impl<'a> TypeCheckCtx<'a> {
                                             ));
                                         }
                                     }
-                                } else {
-                                    errors.push(Diagnostic::new(
-                                        format!(
-                                            "[E_PTR_BULK_BYTE_METHOD] `.{}()` is a method of a BYTE \
-                                             pointer ({}, D216 -- the bulk memory operations of plan \
-                                             174.5): the receiver is a pointer to `{}`, and its count \
-                                             would be read as bytes, not elements.",
-                                            name,
-                                            if takes_value { "`*mut u8`" } else { "`*u8`" },
-                                            typeref_display(&pointee)
-                                        ),
-                                        e.span,
-                                    ));
                                 }
                             }
                         }
@@ -32605,6 +32606,25 @@ fn pointee_named_type(ty: &TypeRef) -> Option<TypeRef> {
         }),
         _ => None,
     }
+}
+
+/// D216 bulk memory operations (plan 174.5, Oracle 0.1.12): is the pointee
+/// of a byte method's pointer CONCRETELY wider than a byte? A one-letter
+/// uppercase name no declaration backs is a residual type parameter (`a.ptr()`
+/// of a generic `Vec[T]` hands out `*mut T`): not a proof of a wider element,
+/// so it is `false` here -- a primitive is spelled in lower case and a record
+/// is declared, so neither reads as one.
+fn pointee_is_wider_than_byte(known: impl Fn(&str) -> bool, pointee: &TypeRef) -> bool {
+    let residual = matches!(
+        pointee,
+        TypeRef::Named { path, generics, .. }
+            if path.len() == 1
+                && generics.is_empty()
+                && path[0].len() == 1
+                && path[0].starts_with(|c: char| c.is_ascii_uppercase())
+                && !known(&path[0])
+    );
+    !(residual || typeref_is_u8(pointee))
 }
 
 /// D216 bulk memory operations (plan 174.5, Oracle 0.1.12): is `ty` the

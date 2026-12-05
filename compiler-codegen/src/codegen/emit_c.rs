@@ -45786,6 +45786,16 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                             let _ = self.emit_expr(args[1].expr())?;
                             return Ok("NOVA_UNIT".into());
                         }
+                        // The byte methods on a wider pointee are refused here
+                        // too: the checker flags what it can prove, and a
+                        // pointer a generic accessor returned (`a.ptr()` of a
+                        // `Vec[T]`) still reads as `*mut T` there -- the C
+                        // type is final only here.
+                        let pointee = obj_ty.trim_start_matches("const ")
+                            .strip_suffix('*').unwrap_or_default().trim();
+                        if pointee != "nova_byte" {
+                            return self.refuse_non_byte_pointer(method, obj, args, pointee);
+                        }
                         let obj_c = self.emit_expr(obj)?;
                         let val_c = self.emit_expr(args[0].expr())?;
                         let n_c = self.emit_expr(args[1].expr())?;
@@ -45794,6 +45804,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                             dst = obj_c, val = val_c, n = n_c));
                     }
                     if method == "compare_bytes" && args.len() == 2 {
+                        let pointee = obj_ty.trim_start_matches("const ")
+                            .strip_suffix('*').unwrap_or_default().trim();
+                        if pointee != "nova_byte" {
+                            return self.refuse_non_byte_pointer(method, obj, args, pointee);
+                        }
                         let obj_c = self.emit_expr(obj)?;
                         let b_c = self.emit_expr(args[0].expr())?;
                         let n_c = self.emit_expr(args[1].expr())?;
@@ -60165,6 +60180,53 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// the arity can. Found as a CC-FAIL in std: `Vec[Vec[int]] @append`'s
     /// `@data.offset(@len).copy_from(other.data, m)` inferred the receiver's
     /// pointer type (the fluent slice method returns `@`) instead of unit.
+    /// `fill_bytes` / `compare_bytes` on a pointer whose element is not the
+    /// byte: the checker's E_PTR_BULK_BYTE_METHOD said by the emitter, where
+    /// the element's C type is known for every instance. The sub-expressions
+    /// are still walked, so nothing downstream reports an unevaluated leaf.
+    fn refuse_non_byte_pointer(
+        &mut self,
+        method: &str,
+        obj: &Expr,
+        args: &[crate::ast::CallArg],
+        pointee: &str,
+    ) -> Result<String, String> {
+        let msg = format!(
+            "error: [E_PTR_BULK_BYTE_METHOD] `.{}()` is a method of a byte pointer \
+             (`{}`): this pointer's element is `{}`, and its count would be read \
+             as bytes, not elements (D216).",
+            method,
+            if method == "fill_bytes" { "*mut u8" } else { "*u8" },
+            pointee
+        );
+        self.strict_errors.borrow_mut().push(msg);
+        let _ = self.emit_expr(obj)?;
+        for a in args {
+            let _ = self.emit_expr(a.expr())?;
+        }
+        Ok(if method == "compare_bytes" { "((nova_int)0)".into() } else { "NOVA_UNIT".into() })
+    }
+
+    /// Is the receiver of a method call a RAW POINTER? Asked by its own
+    /// type, the one the checker recorded (D216's `TypedPtr`), never by a C
+    /// spelling: `Nova_X*` is as well the reference a heap record is passed
+    /// by. A receiver that is itself `.offset(..)` of a pointer is one too --
+    /// `offset` keeps the type (Model A).
+    fn receiver_is_raw_pointer(&self, obj: &Expr) -> bool {
+        use crate::types::ResolvedType as R;
+        let recorded = self.resolved_types.get(&obj.id).is_some_and(|rt| match rt {
+            R::TypedPtr(..) | R::Ptr => true,
+            R::Readonly(inner) => matches!(inner.as_ref(), R::TypedPtr(..) | R::Ptr),
+            _ => false,
+        });
+        recorded
+            || matches!(
+                &obj.kind,
+                ExprKind::Call { func, .. }
+                    if matches!(&func.kind, ExprKind::Member { name, .. } if name == "offset")
+            )
+    }
+
     fn is_bulk_ptr_method(name: &str, arity: usize) -> bool {
         matches!(
             (name, arity),
@@ -64299,19 +64361,21 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
 
     pub(crate) fn infer_expr_c_type(&self, expr: &Expr) -> String {
         // D216 bulk memory operations of a raw pointer (plan 174.5): the
-        // intrinsic's own result type for ANY pointer-typed receiver, judged
-        // before every name-keyed dispatch below. A pointer to a record has
-        // the C spelling of the record's own reference (`Nova_X*` is both
-        // `Vec[X]` by reference and `*mut Vec[X]`), so a name-keyed lookup
-        // further down found the slice's fluent `copy_from(src) -> @` for the
-        // pointer's `copy_from(src, n) -> ()` and typed the call as its
-        // receiver (CC-FAIL in std: a unit assigned to a pointer temporary).
-        // The arity tells the two apart (see `is_bulk_ptr_method`).
+        // intrinsic's own result type, judged before every name-keyed dispatch
+        // below. A pointer to a record has the C spelling of the record's own
+        // reference (`Nova_X*` is both `Vec[X]` by reference and `*mut Vec[X]`),
+        // so a name-keyed lookup further down found the slice's fluent
+        // `copy_from(src) -> @` for the pointer's `copy_from(src, n) -> ()` and
+        // typed the call as its receiver (CC-FAIL in std: a unit assigned to a
+        // pointer temporary). The arity tells the two apart (`is_bulk_ptr_
+        // method`) and the RECEIVER'S OWN TYPE tells a pointer from a record:
+        // the checker's channel says `TypedPtr` for the one -- its C spelling
+        // ends with a star for both, so a heap record's own method of the same
+        // name and arity (`Record @compare_bytes(l int, r int) -> str`) must
+        // keep its declared result.
         if let ExprKind::Call { func, args, .. } = &expr.kind {
             if let ExprKind::Member { obj, name } = &func.kind {
-                if Self::is_bulk_ptr_method(name, args.len())
-                    && self.recv_c_type_materialized(obj).is_some_and(|t| t.ends_with('*'))
-                {
+                if Self::is_bulk_ptr_method(name, args.len()) && self.receiver_is_raw_pointer(obj) {
                     return if name == "compare_bytes" { "nova_int" } else { "nova_unit" }
                         .to_string();
                 }
