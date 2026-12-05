@@ -15948,6 +15948,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 exit_lines.push(format!("nova_cancel_token_unbind({});", tv));
             }
             exit_lines.push(format!("nova_scope_release_pre_cancel(&{});", queue_var));
+            // The join is skipped on this path, so its §12.31 wait (the
+            // frame outlives the driver's cancel job) is the exit's own.
+            exit_lines.push(format!("nova_scope_drain_driver_jobs(&{});", queue_var));
             exit_lines.push("nova_fail_pop();".to_string());
             if on_timeout_frame.is_some() {
                 exit_lines.push("nova_fail_pop();".to_string());

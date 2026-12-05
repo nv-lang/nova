@@ -857,6 +857,8 @@ static inline void nova_sched_cancel_pending_slot(NovaFiberQueue* scope, int slo
 static inline nova_bool nova_sched_pre_cancelled(NovaFiberQueue* scope, int slot);
 static inline void nova_scope_arm_pre_cancel(NovaFiberQueue* q);
 static inline void nova_scope_release_pre_cancel(NovaFiberQueue* q);
+/* The §12.31 wait of a scope's driver jobs, for every exit of its frame. */
+static inline void nova_scope_drain_driver_jobs(NovaFiberQueue* q);
 /* [221.1 №2060] forward decls, definitions in nova_sched.h: the deadline
  * timer's interrupt count, and the mark / throw pair of a direct wait. */
 static inline void nova_sched_arm_deadline_interrupt(NovaFiberQueue* owner, int slot);
@@ -4121,6 +4123,30 @@ static inline void _nova_idledump_disarm(NovaIdleDumpState* st) {
     if (_nova_idledump_active == st) _nova_idledump_active = st->prev;
 }
 
+/* Plan 83.11 §12.31: wait for driver to finish processing any in-flight
+ * CANCEL_SCOPE jobs that hold a pointer to this scope. NovaFiberQueue is
+ * stack-allocated by codegen; if we return now while the driver still has
+ * a job referencing q, the next stack frame reuses the memory and the
+ * driver's deref reads garbage → SEGV in `_nova_driver_handle_cancel_scope`.
+ * See §12.31 for VEH-localized crash analysis. ACQUIRE load synchronizes
+ * with the driver's RELEASE decrement at end of handle_cancel_scope.
+ *
+ * Every exit of the scope's frame goes through here, the join's tail AND
+ * the early exit of a `supervised(cancel:/timeout:/deadline:)` body
+ * (221.1 №TBD): binding an already-cancelled token delivers the cancel at
+ * once, which submits the job before the body runs a single line, and a
+ * `return` from the body leaves the function without ever reaching the
+ * join. The exit lines of the block drain the counter for the same reason
+ * the tail does -- the frame must outlive the job. */
+static inline void nova_scope_drain_driver_jobs(NovaFiberQueue* q) {
+    while (nova_aint_load(&q->pending_driver_jobs) > 0) {
+        uv_run(nova_current_loop(), UV_RUN_NOWAIT);
+        if (nova_aint_load(&q->pending_driver_jobs) > 0) {
+            uv_sleep(1);  /* yield ~1ms; driver thread is independent of our loop */
+        }
+    }
+}
+
 static inline void nova_supervised_run_impl(NovaFiberQueue* q,
                                             NovaCancelToken* tok) {
     /* Plan 83.11 Phase A diagnostics (Variant B, 2026-05-27): watchdog timer.
@@ -4325,21 +4351,8 @@ static inline void nova_supervised_run_impl(NovaFiberQueue* q,
     if (_watchdog_enabled) {
         nova_runtime_set_watchdog_scope(NULL);
     }
-    /* Plan 83.11 §12.31: wait for driver to finish processing any in-flight
-     * CANCEL_SCOPE jobs that hold a pointer to this scope. NovaFiberQueue is
-     * stack-allocated by codegen; if we return now while the driver still has
-     * a job referencing q, the next stack frame reuses the memory and the
-     * driver's deref reads garbage → SEGV in `_nova_driver_handle_cancel_scope`.
-     * See §12.31 for VEH-localized crash analysis. ACQUIRE load synchronizes
-     * with the driver's RELEASE decrement at end of handle_cancel_scope. */
-    {
-        while (nova_aint_load(&q->pending_driver_jobs) > 0) {
-            uv_run(nova_current_loop(), UV_RUN_NOWAIT);
-            if (nova_aint_load(&q->pending_driver_jobs) > 0) {
-                uv_sleep(1);  /* yield ~1ms; driver thread is independent of our loop */
-            }
-        }
-    }
+    /* Plan 83.11 §12.31: the scope's frame outlives its driver jobs. */
+    nova_scope_drain_driver_jobs(q);
     /* [196.6 / D466 §6 class]: same guarantee for the WORKER-side post-mortem
      * sweep of remote children (mco_destroy → retain_or_release_child →
      * pool_release). A child's epilogue decrements pending_remote INSIDE the
