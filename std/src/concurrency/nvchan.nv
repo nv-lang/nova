@@ -224,28 +224,71 @@ fn SelectSlot mut @wait() -> int {
 
 /// Receive arm of one `select`: typed, so it can carry the handed-off
 /// value. A heap record (reference semantics): the channel wakes THIS
-/// object, not a copy of it.
+/// object, not a copy of it. Made by the emitter: a zeroed block when the
+/// fiber's pool has no waiter of the kind, otherwise taken from the pool;
+/// `select_value` & co then write every mutable field.
 #share
 type SelectRecv[T] {
-    sel   SelectSlot
+    sel   SelectSlot           // the shared sink while the waiter is pooled
     arm   int
     mode  SelectMode
-    ch    Chan[T]
-    mut pos   int        // index in `ch.recv_waiters`, -1 = not linked
+    after Option[SelectAfter]  // set when the channel is a timer
+    mut pos   int        // index in the channel's waiter list, -1 = not linked
     mut fired bool       // this arm won the exchange
     mut slot  Option[T]  // the value (or closed state) it won with
-    after     Option[SelectAfter]   // set when the channel is a timer
+    mut key   int        // its kind in the fiber's pool; 0 = not pooled
+    kind      int        // the same kind, written once by the emitter and
+                         // never changed: the check that a pooled waiter
+                         // comes back as its own kind
 }
 
 /// Send arm of one `select`.
 #share
 type SelectSend[T] {
-    sel   SelectSlot
+    sel   SelectSlot           // the shared sink while the waiter is pooled
     arm   int
-    ch    Chan[T]
-    val   Option[T]
-    mut pos   int        // index in `ch.send_waiters`, -1 = not linked
+    val   Option[T]            // the value to send; None in the pool
+    mut pos   int        // index in the channel's waiter list, -1 = not linked
     mut fired bool
+    mut key   int        // its kind in the fiber's pool; 0 = not pooled
+    kind      int        // written once by the emitter, never changed
+}
+
+// ── the fiber's pool of waiters ──────────────────────────────────────────
+//
+// A `select` takes one waiter per arm and gives each back when it leaves;
+// the fiber's next `select` takes them again, so a loop reaches a steady
+// state with no waiter allocation. The runtime keeps the list on the
+// fiber's own context (channels.h `nova_fn_nvchan_pool_take` / `_give`):
+// single-owner, no lock, dropped with the fiber. The kind of a waiter is
+// the emitter's stable key of its monomorphic type, so a receive waiter is
+// never handed out as a send one, nor `SelectRecv[int]` as `SelectRecv[str]`.
+//
+// The runtime never sees a waiter as a value: the emitter, which knows the
+// waiter's monomorphic C type, casts the opaque pointer at the call site
+// (`nova_fn_nvchan_pool_take` / `_give`, channels.h). Nothing here is
+// `unsafe`.
+// field IS the record's address; `&record` would be the binding's cell),
+// `(p as *SelectRecv[T]).read()` on the way out. Both are sound by
+// construction — the pointer is a waiter this module put there under the
+// same key.
+
+#share
+type SelectSinkCell {
+    mut slot Option[SelectSlot]
+}
+
+ro SELECT_SINK = SelectSinkCell { slot: None }
+
+fn SelectSinkCell mut @get() -> SelectSlot {
+    match @slot {
+        Some(s) => s
+        None => {
+            ro s = SelectSlot.new()
+            @slot = Some(s)
+            s
+        }
+    }
 }
 
 /// The selecting fiber's side of one `select`: the enabled arms and the
@@ -354,43 +397,41 @@ export fn SelectArms mut @finish(probed int, dead int, has_default bool) -> int 
 /// Register a receive arm of the running `select` that fires on a value
 /// (`Some(v) = rx`). `arm` is the arm's index among the channel arms; a
 /// disabled arm (a false guard) is neither probed nor registered.
-export fn ChanRx[T] @select_value(mut arms SelectArms, arm int, enabled bool) -> SelectRecv[T] {
-    select_recv(arms, arm, SelectValue, enabled, @ch)
+export fn ChanRx[T] @select_value(mut w SelectRecv[T], mut arms SelectArms, arm int, enabled bool, key int) -> () {
+    select_recv(w, arms, arm, SelectValue, enabled, @ch, key)
 }
 
 /// Register a receive arm that fires once the channel is closed AND empty
 /// (`None = rx`).
-export fn ChanRx[T] @select_closed(mut arms SelectArms, arm int, enabled bool) -> SelectRecv[T] {
-    select_recv(arms, arm, SelectClosed, enabled, @ch)
+export fn ChanRx[T] @select_closed(mut w SelectRecv[T], mut arms SelectArms, arm int, enabled bool, key int) -> () {
+    select_recv(w, arms, arm, SelectClosed, enabled, @ch, key)
 }
 
 /// Register a receive arm that fires on a value or on the closed channel
 /// (`_ = rx`).
-export fn ChanRx[T] @select_any(mut arms SelectArms, arm int, enabled bool) -> SelectRecv[T] {
-    select_recv(arms, arm, SelectAny, enabled, @ch)
+export fn ChanRx[T] @select_any(mut w SelectRecv[T], mut arms SelectArms, arm int, enabled bool, key int) -> () {
+    select_recv(w, arms, arm, SelectAny, enabled, @ch, key)
 }
 
-fn select_recv[T](mut arms SelectArms, arm int, mode SelectMode, enabled bool, ch Chan[T]) -> SelectRecv[T] {
-    mut w SelectRecv[T] = {
-        sel: arms.sel,
-        arm,
-        mode,
-        ch,
-        pos: -1,
-        fired: false,
-        slot: None,
-        after: ch.after,
-    }
+/// Bind the waiter to this `select`'s arm. Every field is written: a waiter
+/// taken from the pool carries nothing from its previous `select`.
+fn select_recv[T](mut w SelectRecv[T], mut arms SelectArms, arm int, mode SelectMode, enabled bool, ch Chan[T], key int) -> () {
+    w.sel = arms.sel
+    w.arm = arm
+    w.mode = mode
+    w.after = ch.after
+    w.pos = -1
+    w.fired = false
+    w.slot = None
+    w.key = key
     if enabled {
         arms.add(arm)
     }
-    w
 }
 
 /// Probe the arm: its index when it fired, else `SELECT_DEAD` or
 /// `SELECT_PENDING` (registered, parked until the channel fires it).
-export fn SelectRecv[T] mut @probe() -> int {
-    mut ch = @ch
+export fn SelectRecv[T] mut @probe(mut ch Chan[T]) -> int {
     consume guard = ch.mutex.lock()
     mut result = SELECT_DEAD
     if ch.select_offer_recv(@) {
@@ -416,11 +457,21 @@ fn SelectRecv[T] mut @set_pos(pos int) -> () {
     @pos = pos
 }
 
-/// Unlink the arm from its channel. A non-winning arm takes nothing with
-/// it; a losing timer arm stops its timer. Idempotent; `won` is the
-/// winner's index or `SELECT_PENDING` when there is none.
-export fn SelectRecv[T] mut @leave(won int) -> () {
-    mut ch = @ch
+/// Unlink the arm from its channel and drop its references. A non-winning
+/// arm takes nothing with it; a losing timer arm stops its timer. Returns
+/// 1 when the waiter is spent and the caller may pool it, 0 for the winner
+/// (its body still reads the value) and for one already pooled; `won` is
+/// the winner's index or `SELECT_PENDING` when there is none.
+export fn SelectRecv[T] mut @leave(won int, mut ch Chan[T]) -> int {
+    // The winner keeps its waiter until the deferred leave: its body still
+    // reads the value.
+    if won == @arm {
+        return 0
+    }
+    // Already back in the pool, or never in this `select`.
+    if @key == 0 {
+        return 0
+    }
     consume guard = ch.mutex.lock()
     if @pos >= 0 {
         ch.select_unlink_recv(@pos)
@@ -428,12 +479,16 @@ export fn SelectRecv[T] mut @leave(won int) -> () {
     }
     guard.unlock()
     // A losing timer arm stops its timer: nobody waits for it any more.
-    if won != @arm {
-        match @after {
-            Some(a) => ch.after_stopped(a)
-            None => {}
-        }
+    match @after {
+        Some(a) => ch.after_stopped(a)
+        None => {}
     }
+    // Drop every reference before the waiter waits in the pool.
+    @slot = None
+    @after = None
+    @sel = SELECT_SINK.get()
+    @key = 0
+    1
 }
 
 /// Satisfy receive arm `w` from the buffer or the closed state, if it is
@@ -514,29 +569,25 @@ fn Chan[T] mut @select_unlink_recv(pos int) -> () {
 // ── send arms ────────────────────────────────────────────────────────────
 /// Register a send arm of the running `select`. `v` goes into the channel
 /// only when the arm wins; a disabled arm is neither probed nor registered.
-export fn ChanTx[T] @select_send(mut arms SelectArms, arm int, v T, enabled bool) -> SelectSend[T] {
-    select_send_arm(arms, arm, v, enabled, @ch)
+export fn ChanTx[T] @select_send(mut w SelectSend[T], mut arms SelectArms, arm int, v T, enabled bool, key int) -> () {
+    select_send_arm(w, arms, arm, v, enabled, @ch, key)
 }
 
-fn select_send_arm[T](mut arms SelectArms, arm int, v T, enabled bool, ch Chan[T]) -> SelectSend[T] {
-    mut w SelectSend[T] = {
-        sel: arms.sel,
-        arm,
-        ch,
-        val: Some(v),
-        pos: -1,
-        fired: false,
-    }
+fn select_send_arm[T](mut w SelectSend[T], mut arms SelectArms, arm int, v T, enabled bool, ch Chan[T], key int) -> () {
+    w.sel = arms.sel
+    w.arm = arm
+    w.val = Some(v)
+    w.pos = -1
+    w.fired = false
+    w.key = key
     if enabled {
         arms.add(arm)
     }
-    w
 }
 
 /// Probe the arm: its index when it fired, else `SELECT_DEAD` or
 /// `SELECT_PENDING` (registered, parked until a slot frees).
-export fn SelectSend[T] mut @probe() -> int {
-    mut ch = @ch
+export fn SelectSend[T] mut @probe(mut ch Chan[T]) -> int {
     consume guard = ch.mutex.lock()
     mut result = SELECT_WAITING
     if ch.closed {
@@ -562,15 +613,30 @@ fn SelectSend[T] mut @set_pos(pos int) -> () {
     @pos = pos
 }
 
-/// Unlink the arm. A non-winning arm keeps its value. Idempotent.
-export fn SelectSend[T] mut @leave(won int) -> () {
-    mut ch = @ch
+/// Unlink the arm and drop its references; returns 1 when the waiter is
+/// spent and the caller may pool it, 0 for the winner and for one already
+/// pooled. A non-winning arm keeps its value out of the channel.
+export fn SelectSend[T] mut @leave(won int, mut ch Chan[T]) -> int {
+    // The winner keeps its waiter until the deferred leave.
+    if won == @arm {
+        return 0
+    }
+    // Already back in the pool, or never in this `select`.
+    if @key == 0 {
+        return 0
+    }
     consume guard = ch.mutex.lock()
     if @pos >= 0 {
         ch.select_unlink_send(@pos)
         @pos = -1
     }
     guard.unlock()
+    // A non-winning arm keeps its value out of the channel, and the waiter
+    // forgets it before it waits in the pool.
+    @val = None
+    @sel = SELECT_SINK.get()
+    @key = 0
+    1
 }
 
 /// Room in the buffer: the value goes in and the arm has won. Caller holds
@@ -824,6 +890,16 @@ extern "nova" fn nvchan_after_cancel(h int) -> ()
 type SelectAfter {
     h int
 }
+
+/// How many waiters the fibers of this program took from their pools.
+/// Observability for the acceptance fixture; per translation unit.
+export fn ChanRx.select_pool_takes() -> int => nvchan_pool_stat_takes()
+
+/// How many takes found no pooled waiter, so the waiter was allocated.
+export fn ChanRx.select_pool_misses() -> int => nvchan_pool_stat_misses()
+
+extern "nova" fn nvchan_pool_stat_takes() -> int
+extern "nova" fn nvchan_pool_stat_misses() -> int
 
 /// Create a channel that gets one value (always `1`) after `d` and is
 /// closed right after it (parity with the intrinsic `ChanReader.close_after`):

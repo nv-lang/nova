@@ -1601,6 +1601,105 @@ static inline nova_unit nova_fn_nvchan_after_cancel(nova_int h) {
     return NOVA_UNIT;
 }
 
+/* ── Plan 244 Ф.2: per-fiber pool of nvchan `select` waiters ────────────
+ *
+ * A `select` allocates one waiter per arm and throws it away; in a hot
+ * loop that is the bulk of its cost. The waiters go back to the fiber that
+ * ran the `select` (`NovaSpawnCtxBase::_nova_select_pool`, fibers.h) and
+ * are taken again by its next one. Typed in the `.nv` layer; here a waiter
+ * is an opaque pointer and the caller names its kind with a stable `key`
+ * (the emitter's hash of the waiter's monomorphic type — receive and send
+ * waiters of one element type differ).
+ *
+ *   nova_fn_nvchan_pool_take(key)   pop a waiter of that kind, or NULL
+ *   nova_fn_nvchan_pool_give(k, p)  push it back (dropped when the pool is
+ *                                    full or the caller is not a fiber)
+ *
+ * Outside a fiber (the main thread) take yields nothing and give drops
+ * the waiter: the caller allocates, as before the pool. The table is
+ * allocated on the first give — only fibers that run a `select` own one.
+ * Single-owner by construction: a context is touched only by its running
+ * fiber, so there is no lock. What the caller must guarantee before a
+ * give: the waiter is unlinked from its channel and holds no slot, channel
+ * or payload reference. */
+#define NOVA_SELECT_POOL_ROWS 8    /* waiter kinds per fiber */
+#define NOVA_SELECT_POOL_CAP  16   /* waiters of one kind per fiber */
+
+typedef struct {
+    intptr_t key;
+    int      count;
+    void*    items[NOVA_SELECT_POOL_CAP];
+} NovaSelectPoolRow;
+
+typedef struct {
+    NovaSelectPoolRow rows[NOVA_SELECT_POOL_ROWS];
+} NovaSelectPool;
+
+static inline NovaSelectPool* nova_select_pool_of_running(void) {
+    mco_coro* co = mco_running();
+    if (!co) return NULL;               /* main thread: no fiber context */
+    return (NovaSelectPool*)((NovaSpawnCtxBase*)mco_get_user_data(co))->_nova_select_pool;
+}
+
+/* Observability for the acceptance fixture: how many takes were served
+ * from a pool and how many found nothing (the caller allocated). Per
+ * translation unit; a program is normally one. */
+static nova_atomic_int _nova_select_pool_takes;
+static nova_atomic_int _nova_select_pool_misses;
+
+static inline nova_int nova_fn_nvchan_pool_stat_takes(void) {
+    return (nova_int)nova_aint_load(&_nova_select_pool_takes);
+}
+
+static inline nova_int nova_fn_nvchan_pool_stat_misses(void) {
+    return (nova_int)nova_aint_load(&_nova_select_pool_misses);
+}
+
+static inline void* nova_fn_nvchan_pool_take(nova_int key) {
+    NovaSelectPool* pool = nova_select_pool_of_running();
+    if (!pool) {
+        nova_aint_inc(&_nova_select_pool_misses);
+        return NULL;
+    }
+    for (int i = 0; i < NOVA_SELECT_POOL_ROWS; i++) {
+        NovaSelectPoolRow* r = &pool->rows[i];
+        if (r->key == (intptr_t)key && r->count > 0) {
+            void* p = r->items[--r->count];
+                            r->items[r->count] = NULL;
+            nova_aint_inc(&_nova_select_pool_takes);
+            return p;
+        }
+    }
+    nova_aint_inc(&_nova_select_pool_misses);
+    return NULL;
+}
+
+static inline void nova_fn_nvchan_pool_give(nova_int key, void* node) {
+    if (!node) return;
+    mco_coro* co = mco_running();
+    if (!co) return;                    /* not a fiber: nothing to keep it */
+    NovaSpawnCtxBase* base = (NovaSpawnCtxBase*)mco_get_user_data(co);
+    if (!base->_nova_select_pool) {
+        void* p = nova_alloc(sizeof(NovaSelectPool));   /* zeroed */
+        if (!p) return;
+        base->_nova_select_pool = p;
+    }
+    NovaSelectPool* pool = (NovaSelectPool*)base->_nova_select_pool;
+    NovaSelectPoolRow* free_row = NULL;
+    for (int i = 0; i < NOVA_SELECT_POOL_ROWS; i++) {
+        NovaSelectPoolRow* r = &pool->rows[i];
+        if (r->count > 0 && r->key == (intptr_t)key) {
+            if (r->count < NOVA_SELECT_POOL_CAP) r->items[r->count++] = node;
+            return;
+        }
+        if (r->count == 0) free_row = r;   /* empty: reusable for any kind */
+    }
+    if (!free_row) return;              /* too many waiter kinds on one fiber */
+    free_row->key = (intptr_t)key;
+    free_row->items[0] = node;
+    free_row->count = 1;
+}
+
 /* Plan 65 Ф.12.1 / D124: Monotonic.now() — runtime entry. Allocates a
  * Nova_Monotonic record on the GC heap with current uv_hrtime() nanos.
  *
