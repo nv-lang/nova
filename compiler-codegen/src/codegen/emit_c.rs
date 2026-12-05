@@ -2251,6 +2251,13 @@ pub struct CEmitter {
     /// Plan 48 Ф.3: methods per generic type template.
     /// Key = base type name, value = Vec of FnDecl for that type's methods.
     generic_type_methods: HashMap<String, Vec<crate::ast::FnDecl>>,
+    /// D488: Nova-body methods of NON-generic types that return a named
+    /// type or a slice -- `(receiver type, method) -> declarations`. The
+    /// `__sret` classification of a tail call needs the callee's declaration;
+    /// `generic_type_methods` holds the generic types only.
+    tail_instance_methods: HashMap<(String, String), Vec<crate::ast::FnDecl>>,
+    /// D488: the same for free functions -- `name -> declarations`.
+    tail_free_fns: HashMap<String, Vec<crate::ast::FnDecl>>,
     /// Plan 95 Ф.1.1: type-parameter names for builtin sum-types
     /// (`Option`/`Result`) that participate in method-mono **without**
     /// being registered as generic templates. Captured from
@@ -2414,6 +2421,20 @@ pub struct CEmitter {
     /// внешнего вызова записал бы слот и утёк) — и take()'ит сигнал.
     /// Сбрасывается безусловно после emit RHS.
     sret_out_dest: Option<(String, crate::ast::ExprId)>,
+    /// D488: the calls whose arguments are being emitted, outermost first --
+    /// each the span of the call and, per argument, the span of the argument
+    /// expression with the parameter name of a named argument. Lets a call
+    /// that IS a direct argument (`f(s.bytes())`) be recognised at its own
+    /// exit and lent a stack slot at the enclosing call's exit. Matched by the
+    /// source span (a re-parented clone keeps it; no two nodes share it), so
+    /// a stale frame can never match.
+    call_args_ctx: Vec<(crate::diag::Span, Vec<(crate::diag::Span, Option<String>)>)>,
+    direct_args_pending: Vec<(crate::diag::Span, crate::diag::Span, String)>,
+    /// D488: C name of a method declaration -> its span, by overload
+    /// signature; built on first use, once the overload registry is complete
+    /// (a monomorphised method is looked up by its registration first). Lets
+    /// a finished call say exactly which declaration it goes to.
+    callee_span_by_c_name: Option<std::collections::HashMap<String, crate::diag::Span>>,
     /// Plan 172.15 Ф.1: базовый C-тип S (без `*`) буфера, на который взведён
     /// `sret_out_dest`. Точка переписи (`sret_maybe_rewrite_call`) сверяет его
     /// с типом из реестра `sret_fns` — предикат допускает звено цепочки, не
@@ -3060,6 +3081,8 @@ impl CEmitter {
             generic_type_worklist: std::cell::RefCell::new(Vec::new()),
             emitted_generic_type_instances: HashSet::new(),
             generic_type_methods: HashMap::new(),
+            tail_instance_methods: HashMap::new(),
+            tail_free_fns: HashMap::new(),
             builtin_sum_type_params: HashMap::new(),
             builtin_sum_method_fwd_decls: String::new(),
             generic_type_defs_buf: String::new(),
@@ -3102,6 +3125,9 @@ impl CEmitter {
             pending_value_record_heap_promote: None,
             sret_out_dest: None,
             sret_out_dest_struct: None,
+            call_args_ctx: Vec::new(),
+            direct_args_pending: Vec::new(),
+            callee_span_by_c_name: None,
             sret_fns: HashMap::new(),
             sret_fn_out: None,
             sret_variant_emit: false,
@@ -5661,7 +5687,45 @@ impl CEmitter {
         // codegen знает which value-record locals must be heap-promoted
         // (AllocKind::ValueHeapPromoted). WITH the checker channel: shape-only
         // analysis missed five of the six RHS forms (#450, dangling stack ptr).
-        self.escape_result = Some(crate::escape_analyze::analyze_module_with_types(module, &self.resolved_types));
+        self.escape_result = Some(crate::escape_analyze::analyze_module_with_types(module, &self.resolved_types, &self.resolved_callees));
+        // D488: the tail-call classification reads the callee's declaration.
+        // A function that returns nothing bigger than a scalar has no buffer
+        // to write into, so only a named type or a slice is collected.
+        let tail_methods = |items: &[crate::ast::Item],
+                           out: &mut HashMap<(String, String), Vec<FnDecl>>,
+                           free: &mut HashMap<String, Vec<FnDecl>>| {
+            for item in items {
+                let crate::ast::Item::Fn(fd) = item else { continue };
+                if fd.is_external {
+                    continue;
+                }
+                let returns_value = matches!(
+                    Self::sret_peel(fd.return_type.as_ref()),
+                    Some(crate::ast::TypeRef::Named { .. }) | Some(crate::ast::TypeRef::Array(..))
+                );
+                if !returns_value {
+                    continue;
+                }
+                match &fd.receiver {
+                    Some(recv) => {
+                        if !self.is_generic(&recv.type_name) {
+                            out.entry((Self::sret_canonical_type_name(&recv.type_name).to_string(), fd.name.clone()))
+                                .or_default()
+                                .push(fd.clone());
+                        }
+                    }
+                    None => free.entry(fd.name.clone()).or_default().push(fd.clone()),
+                }
+            }
+        };
+        let mut tail_instance_methods = HashMap::new();
+        let mut tail_free_fns = HashMap::new();
+        tail_methods(&module.items, &mut tail_instance_methods, &mut tail_free_fns);
+        for pf in &module.peer_files {
+            tail_methods(&pf.items_here, &mut tail_instance_methods, &mut tail_free_fns);
+        }
+        self.tail_instance_methods = tail_instance_methods;
+        self.tail_free_fns = tail_free_fns;
 
         // [D52-амендмент, ОКНО-5] `fn_newtype_sigs` pre-scan: `type X fn(A)->B`
         // (newtype, one level) / `type X alias fn(A)->B` (alias, transitive
@@ -18404,7 +18468,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.line(&format!("{}{} {}({});", self.top_level_storage(), ret, mangled, params));
         // Plan 172.14 (sret/_out §2): forward-decl `__sret`-варианта для
         // sret-eligible методов (та же классификация, что в emit_fn).
-        if f.receiver.is_some() && self.sret_fn_eligible(f, &ret) {
+        if self.sret_fn_eligible(f, &ret) {
             let params_sret = if params == "void" {
                 format!("{} _out", ret)
             } else {
@@ -27852,7 +27916,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         if !bridge_emitted { match &body_clone {
             FnBody::Expr(e) => {
                 self.emit_source_annotation_for_expr(e);
+                self.sret_arm_arrow_tail(e);
                 let val = self.emit_expr_in_place(e, &ret_c)?;
+                self.sret_disarm_tail();
                 if ret_c == "nova_unit" {
                     self.line(&format!("{};", val));
                     // Plan 140 cgfix: ensures on a unit-return expr body.
@@ -30233,7 +30299,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // Первая (classic) эмиссия регистрирует реестр; режим sret_variant_emit
         // (вторая эмиссия, взводится в конце этой fn) меняет имя на `__sret`,
         // добавляет параметр `S* _out` и активирует sret_fn_out на тело.
-        let fn_sret_eligible = f.receiver.is_some() && self.sret_fn_eligible(f, &ret);
+        let fn_sret_eligible = self.sret_fn_eligible(f, &ret);
         if fn_sret_eligible && !self.sret_variant_emit {
             self.sret_fns.insert(
                 mangled.clone(), ret.trim_end_matches('*').trim().to_string());
@@ -30525,11 +30591,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // gate above (`emit_block_stmts` trailing) for the full rationale;
                 // same tuple-embeds-fixarr nested-literal `[P67] nova_int collapse`
                 // ICE, same fix (docs/plans/wip/closure-megacu-fix-notes.md).
+                self.sret_arm_arrow_tail(e);
                 let val = if self.tail_takes_place_type(&ret, e) {
                     self.emit_expr_with_target_type(e, &ret)?
                 } else {
                     self.emit_expr(e)?
                 };
+                self.sret_disarm_tail();
                 // Plan 72 P3-B return: box the trailing value for a protocol return type.
                 let val = self.wrap_protocol_return(val, e);
                 let val = self.wrap_any_return(val, e);
@@ -30593,7 +30661,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         self.line("return _nova_result;");
                     }
                 } else {
+                    self.sret_arm_sole_return(block);
                     self.emit_block_stmts(block, &ret)?;
+                    self.sret_disarm_tail();
                 }
             }
             // D82: external — этот path не должен вызываться для external fn,
@@ -30689,7 +30759,14 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // её не рвёт.
         let saved_emit_file_id_main = self.current_emit_file_id;
         self.current_emit_file_id = Some(f.span.file_id);
+        // D488: the fn-id of the body being emitted -- the escape-result
+        // lookup key of the value-record promotion and of the stack-slot
+        // placement predicate. `emit_fn` returns into `emit_nova_main` BEFORE
+        // it sets the id, so a `main` body always saw `None` and neither
+        // mechanism ever fired in it.
+        let saved_fn_id_main = self.current_fn_id.replace(f.name.clone());
         let r = self.emit_nova_main_scoped_inner(f);
+        self.current_fn_id = saved_fn_id_main;
         self.current_emit_file_id = saved_emit_file_id_main;
         self.override_maps_scope_exit(ovr_saved, r.is_ok());
         r
@@ -34288,8 +34365,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     }
                 }
                 // Plan 172.14 (sret/_out §3): placement-предикат стек-слота
-                // дескриптора вида. ro-биндинг + не эскейпит (ident_escapes,
-                // V1 OVER) + RHS — прямой Range-срез (форма; Vec-принадлежность
+                // дескриптора вида. ro-биндинг + не удерживается (D488:
+                // `value_retained` — аргумент является sink'ом, только когда
+                // callee удерживает этот параметр; без резюме — V1 OVER
+                // `ident_escapes`) + RHS — прямой Range-срез (форма; Vec-принадлежность
                 // проверит сама range-slice ветка по obj_ty) → эмитим zero-init
                 // слот ДО RHS (до любой GC-точки, дизайн §3) и взводим armed
                 // с ExprId RHS (защита от утечки во вложенный вызов).
@@ -34323,7 +34402,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         // безусловный сброс ниже, слот останется мёртвым.
                         || matches!(&decl.value.kind, ExprKind::Call { .. }))
                     && self.current_fn_id.as_ref().zip(self.escape_result.as_ref())
-                        .map_or(false, |(fid, esc)| !esc.ident_escapes(fid, &binding));
+                        .map_or(false, |(fid, esc)| !esc.value_retained(fid, &binding));
                 if sret_stack_armed {
                     let slot = self.fresh_tmp();
                     let s_ty = ty_c.trim_end_matches('*').trim();
@@ -38519,10 +38598,26 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         "Trailing::Fn handled above by pre-rewrite"
                     ),
                 });
-                let call_s = self.emit_call_with_trailing(func, args, legacy_tb.as_ref(), expr.id)?;
+                // D488: arguments of THIS call, for the direct-argument slot.
+                self.call_args_ctx.push((expr.span, args.iter().map(|a| {
+                    (a.expr().span, match a {
+                        crate::ast::CallArg::Named { name, .. } => Some(name.clone()),
+                        _ => None,
+                    })
+                }).collect()));
+                let call_s = self.emit_call_with_trailing(func, args, legacy_tb.as_ref(), expr.id);
                 // Plan 172.14 (sret/_out §2-3): armed call-site / tail-проброс —
-                // единый потребитель переписывает прямую форму на __sret.
-                self.emit_call_checked(call_s, expr)
+                // единый потребитель переписывает прямую форму на __sret. The
+                // argument frame stays until that exit: it names the arguments.
+                // Notes of THIS call's direct arguments do not outlive the exit
+                // (lent or not); the notes of the enclosing calls stay theirs.
+                let checked = match call_s {
+                    Ok(c) => self.emit_call_checked(c, expr),
+                    Err(e) => Err(e),
+                };
+                self.call_args_ctx.pop();
+                self.direct_args_pending.retain(|(outer, _, _)| *outer != expr.span);
+                checked
             }
 
             ExprKind::Member { obj, name } => {
@@ -53228,7 +53323,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             return false;
         }
         // Фаза II — выгода. По значению, которое функция возвращает.
-        self.sret_phase2_property(f, &mut Vec::new())
+        self.sret_phase2_property(f, &mut Vec::new(), f)
     }
 
     /// **ФАЗА I — обязанность.** Единственное место, где решение принимается ПО
@@ -53283,10 +53378,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// этом шаге ещё не известен; совпадение типов сверяет ТОЧКА ПЕРЕПИСИ
     /// `sret_maybe_rewrite_call`, где оба C-типа уже конкретны. `visiting` —
     /// стек `(тип, метод)` для обрыва циклов в фикспойнте.
-    fn sret_phase2_property(&self, f: &FnDecl, visiting: &mut Vec<(String, String)>) -> bool {
+    fn sret_phase2_property(&self, f: &FnDecl, visiting: &mut Vec<(String, String)>, producer: &FnDecl) -> bool {
         Self::sret_ret_is_readonly(f)
             && match crate::escape_analyze::sret_sole_tail_producer(f) {
-                Some(tail) => self.sret_tail_writes_out(tail, visiting),
+                Some(tail) => self.sret_tail_writes_out(tail, visiting, producer),
                 None => false,
             }
     }
@@ -53335,10 +53430,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// Иных способов у эмиттера нет: любая другая форма хвоста читает уже
     /// готовое значение, а не строит его, и условие (2) для неё не выполнимо
     /// в принципе.
-    fn sret_tail_writes_out(&self, tail: &Expr, visiting: &mut Vec<(String, String)>) -> bool {
+    fn sret_tail_writes_out(&self, tail: &Expr, visiting: &mut Vec<(String, String)>, producer: &FnDecl) -> bool {
         match &tail.kind {
             ExprKind::RecordLit { .. } => true,
-            ExprKind::Call { func, .. } => self.sret_callee_forwards_out(func, visiting),
+            ExprKind::Call { func, .. } => self.sret_callee_forwards_out(func, visiting, producer),
             _ => false,
         }
     }
@@ -53350,24 +53445,121 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         &self,
         func: &Expr,
         visiting: &mut Vec<(String, String)>,
+        producer: &FnDecl,
     ) -> bool {
-        let Some(key) = Self::sret_static_call_target(func) else { return false };
+        // Exactly which declaration the tail call goes to when the checker
+        // recorded it: its property decides, no overload guessing (D488).
+        let recorded = self
+            .resolved_callees
+            .get(&func.id)
+            .filter(|sp| sp.start != usize::MAX)
+            .and_then(|sp| self.sret_decl_at(sp));
+        // A tail call of a free function: its own name is the key.
+        let free_key = |func: &Expr| match &func.kind {
+            ExprKind::Ident(n) => Some(("\u{0}fn".to_string(), n.clone())),
+            ExprKind::Path(parts) if parts.len() == 1 => Some(("\u{0}fn".to_string(), parts[0].clone())),
+            _ => None,
+        };
+        let free = self.sret_tail_target(func, producer).is_none().then(|| free_key(func)).flatten();
+        let Some(key) = self.sret_tail_target(func, producer).or(free.clone()) else { return false };
         if visiting.contains(&key) {
             return false; // цикл в графе вызовов — фикспойнт не сходится
         }
-        let Some(methods) = self.generic_type_methods.get(&key.0) else { return false };
-        // ВСЕ одноимённые перегрузки обязаны обладать свойством: реестр
-        // `sret_fns` ключуется C-именем, а выбор перегрузки здесь ещё не
-        // сделан — брать первую попавшуюся значило бы классифицировать не ту
-        // функцию, которую вызовут.
-        let cands: Vec<FnDecl> = methods.iter().filter(|d| d.name == key.1).cloned().collect();
+        if let Some(d) = recorded {
+            if d.name == key.1
+                && d.receiver.as_ref().map_or(key.0 == "\u{0}fn", |r| {
+                    Self::sret_canonical_type_name(&r.type_name) == key.0
+                })
+            {
+                visiting.push(key);
+                let ok = self.sret_phase2_property(&d, visiting, &d);
+                visiting.pop();
+                return ok;
+            }
+        }
+        let mut cands: Vec<FnDecl> = if let Some((_, name)) = &free {
+            self.tail_free_fns.get(name).cloned().unwrap_or_default()
+        } else {
+            self.generic_type_methods
+            .get(&key.0)
+            .map(|ms| ms.iter().filter(|d| d.name == key.1).cloned().collect())
+            .unwrap_or_default()
+        };
+        cands.extend(
+            self.tail_instance_methods.get(&key).map(|v| v.as_slice()).unwrap_or(&[]).iter().cloned(),
+        );
         if cands.is_empty() {
             return false;
         }
         visiting.push(key);
-        let ok = cands.iter().all(|d| self.sret_phase2_property(d, visiting));
+        let ok = cands.iter().any(|d| self.sret_phase2_property(d, visiting, d));
         visiting.pop();
         ok
+    }
+
+    /// `ro T` / `mut T` wrappers are transparent to the classification.
+    fn sret_peel(ty: Option<&crate::ast::TypeRef>) -> Option<&crate::ast::TypeRef> {
+        match ty {
+            Some(crate::ast::TypeRef::Readonly(inner, _)) | Some(crate::ast::TypeRef::Mut(inner, _)) => {
+                Self::sret_peel(Some(inner))
+            }
+            other => other,
+        }
+    }
+
+    /// D488: the declaration at `span` among the methods the classification
+    /// can reach.
+    fn sret_decl_at(&self, span: &crate::diag::Span) -> Option<FnDecl> {
+        self.generic_type_methods
+            .values()
+            .chain(self.tail_instance_methods.values())
+            .chain(self.tail_free_fns.values())
+            .flatten()
+            .find(|d| d.span == *span)
+            .cloned()
+    }
+
+    /// D488: `(receiver type, method)` of a tail call. A call on an INSTANCE
+    /// (`s.bytes()`, `@bytes()`) takes the receiver's type from the checker,
+    /// else from the parameter of the producing function it names; a static
+    /// spelling (`T.m(..)`, `[]T.m(..)`) carries it itself.
+    fn sret_tail_target(&self, func: &Expr, producer: &FnDecl) -> Option<(String, String)> {
+        match &func.kind {
+            ExprKind::Member { obj, name } => {
+                Some((self.sret_receiver_type(obj, producer)?, name.clone()))
+            }
+            _ => Self::sret_static_call_target(func),
+        }
+    }
+
+    fn sret_receiver_type(&self, obj: &Expr, producer: &FnDecl) -> Option<String> {
+        let by_name = |ty: &crate::ast::TypeRef| -> Option<String> {
+            match Self::sret_peel(Some(ty))? {
+                crate::ast::TypeRef::Named { path, .. } => {
+                    path.last().map(|n| Self::sret_canonical_type_name(n).to_string())
+                }
+                crate::ast::TypeRef::Array(..) => Some("Vec".to_string()),
+                _ => None,
+            }
+        };
+        match &obj.kind {
+            ExprKind::SelfAccess => producer
+                .receiver
+                .as_ref()
+                .map(|r| Self::sret_canonical_type_name(&r.type_name).to_string()),
+            ExprKind::Ident(n) => {
+                if let Some(crate::types::ResolvedType::Named { name, .. }) = self.resolved_types.get(&obj.id) {
+                    return Some(Self::sret_canonical_type_name(name).to_string());
+                }
+                producer
+                    .params
+                    .iter()
+                    .find(|p| &p.name == n)
+                    .and_then(|p| by_name(&p.ty))
+                    .or_else(|| Self::sret_static_recv_type_name(obj))
+            }
+            _ => Self::sret_static_recv_type_name(obj),
+        }
     }
 
     /// Цель СТАТИЧЕСКОГО вызова `Тип.метод(...)` — `(имя типа, имя метода)`.
@@ -53423,6 +53615,42 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// пишет в `_out`, поэтому непереписанный вызов даёт прежний (кучевой,
     /// корректный) код — промах классификации стоит оптимизации, не
     /// корректности.
+    /// Plan 172.14 (sret/_out §2), D488: in the body of an `__sret` variant
+    /// the tail call of an ARROW body forwards `_out` -- the arming the tail
+    /// expression of a block body already gets. Without it the variant of
+    /// `f(s) => s.bytes()` allocated and returned the heap pointer.
+    fn sret_arm_arrow_tail(&mut self, tail: &Expr) {
+        if let Some(out_name) = self.sret_fn_out.clone() {
+            let producer = crate::escape_analyze::sret_tail_expr(tail);
+            if producer.id.is_set() && matches!(&producer.kind, ExprKind::Call { .. }) {
+                self.sret_out_dest_struct = self
+                    .current_fn_return_ty
+                    .as_deref()
+                    .and_then(Self::heap_record_struct_of_c)
+                    .map(|s| format!("Nova_{}", s));
+                self.sret_out_dest = Some((out_name, producer.id));
+            }
+        }
+    }
+
+    /// The same for a block body that is one `return e;` (the tail the
+    /// classification reads for such a block).
+    fn sret_arm_sole_return(&mut self, block: &crate::ast::Block) {
+        if block.trailing.is_none() {
+            if let [Stmt::Return { value: Some(e), .. }] = block.stmts.as_slice() {
+                self.sret_arm_arrow_tail(e);
+            }
+        }
+    }
+
+    /// The arming of an arrow body's tail never outlives that tail.
+    fn sret_disarm_tail(&mut self) {
+        if self.sret_fn_out.is_some() {
+            self.sret_out_dest = None;
+            self.sret_out_dest_struct = None;
+        }
+    }
+
     fn sret_maybe_rewrite_call(&mut self, s: String, expr_id: crate::ast::ExprId) -> String {
         if !expr_id.is_set() || !s.ends_with(')') {
             return s;

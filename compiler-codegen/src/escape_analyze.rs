@@ -21,7 +21,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::ast::{
-    AllocKind, Block, ClosureBody, ElseBranch, Expr, ExprKind, FnBody, FnDecl,
+    AllocKind, Block, CallArg, ClosureBody, ElseBranch, Expr, ExprKind, FnBody, FnDecl,
     InterpStrPart, Item, MatchArmBody, Module, Pattern, Stmt, TypeDecl,
     TypeDeclKind, TypeRef, UnOp, ArrayElem,
 };
@@ -50,6 +50,135 @@ pub struct EscapeResult {
     /// как RHS Let/Assign (алиас); элементы RecordLit/TupleLit/ArrayLit;
     /// значение store в Member/Index.
     ident_escapes_per_fn: HashMap<String, HashSet<String>>,
+    /// D488: `fn_id` -> names of locals whose VALUE a callee may keep past the
+    /// call, or that reach a sink of the V1 set. Same walker as
+    /// `ident_escapes_per_fn`, but an argument is a sink only when the callee
+    /// the `resolved_callees` channel names for that call site retains that
+    /// parameter (`RetentionSummary`). Read through `value_retained`:
+    /// without a summary that falls back to the V1 set.
+    value_retained_per_fn: HashMap<String, HashSet<String>>,
+    /// D488: callee summary behind `value_retained_per_fn`; `None` = V1.
+    retention: Option<RetentionSummary>,
+    /// D488: `fn_id` -> the names the function declares (parameters, `let`s).
+    bindings_per_fn: HashMap<String, HashSet<String>>,
+}
+
+/// D488: one declaration's parameters as the summary sees them: the names,
+/// the type each one spells, and the names of those the declaration may keep
+/// past the call.
+pub type KeptParams = (Vec<String>, Vec<Option<String>>, HashSet<String>);
+
+/// The type name a `TypeRef` spells; only named types and `[]T` have one.
+fn type_name_of(ty: &TypeRef) -> Option<String> {
+    match ty {
+        TypeRef::Named { path, .. } => path.last().map(|n| n.to_string()),
+        TypeRef::Array(inner, _) => type_name_of(inner).map(|_| "Vec".to_string()),
+        _ => None,
+    }
+}
+
+/// D488: what each callee keeps, keyed by the span of its declaration -- the
+/// callee identity the checker's `resolved_callees` channel hands out for a
+/// call site. Only a declaration with a readable Nova body is here: a call
+/// whose site the channel does not name (an external body, a constructor, a
+/// callable VALUE -- a closure, a function parameter, a local shadowing a
+/// function by name) finds nothing and keeps everything.
+///
+/// Least fixed point over the Nova bodies of the module set: a parameter is
+/// retained when its value reaches a sink (return/throw, closure or task
+/// capture, store into a field or element, collection/record/tuple element,
+/// alias) or an argument of a call whose resolved callee retains the
+/// parameter it lands in.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RetentionSummary {
+    readable: HashMap<crate::diag::Span, KeptParams>,
+}
+
+impl RetentionSummary {
+    /// Does the declaration at `callee` keep the argument `arg` (positional
+    /// index `pos` in the argument list)? A declaration the summary does not
+    /// hold, or one without that parameter, keeps everything: `true`. A named
+    /// argument is matched by its name.
+    pub fn arg_retained(&self, callee: &crate::diag::Span, arg: &CallArg, pos: usize) -> bool {
+        self.keeps_arg(callee, arg.arg_name(), pos)
+    }
+
+    /// The same by parameter name (`named`) or by positional index.
+    pub fn keeps_arg(&self, callee: &crate::diag::Span, named: Option<&str>, pos: usize) -> bool {
+        let Some((names, _, retained)) = self.readable.get(callee) else { return true };
+        match named {
+            Some(wanted) => match names.iter().position(|p| p == wanted) {
+                None => true,
+                Some(_) => retained.contains(wanted),
+            },
+            None => match names.get(pos) {
+                None => true,
+                Some(p) => retained.contains(p),
+            },
+        }
+    }
+
+    /// D488: may the declaration at `callee` keep its parameter `param`?
+    /// `None` when the declaration has no readable body here or no such
+    /// parameter: then it keeps everything.
+    pub fn keeps(&self, callee: &crate::diag::Span, param: &str) -> Option<bool> {
+        let (names, _, retained) = self.readable.get(callee)?;
+        names.iter().any(|p| p == param).then(|| retained.contains(param))
+    }
+}
+
+/// D488: the least fixed point of «a parameter is retained when its value
+/// reaches a sink or an argument of a call whose resolved callee retains the
+/// parameter it lands in». Starts from «no callee retains anything» and
+/// grows; the result is the least solution, so an unknown sink anywhere would
+/// UNDER-approximate -- which is why a call site the `resolved_callees`
+/// channel does not name keeps everything, and a run that does not settle
+/// keeps everything everywhere (`None`).
+fn retention_summary(
+    decls: &[&FnDecl],
+    resolved_callees: &HashMap<crate::ast::ExprId, crate::diag::Span>,
+) -> Option<RetentionSummary> {
+    let readable = |fd: &FnDecl| matches!(fd.body, FnBody::Block(_) | FnBody::Expr(_));
+    // Per readable declaration: the parameters it keeps.
+    let mut kept: HashMap<crate::diag::Span, HashSet<String>> = HashMap::new();
+    for _ in 0..64 {
+        let summarize = |kept: &HashMap<crate::diag::Span, HashSet<String>>| RetentionSummary {
+            readable: decls
+                .iter()
+                .filter(|fd| readable(fd))
+                .map(|fd| {
+                    let params = fd.params.iter().map(|p| p.name.clone()).collect();
+                    let types = fd.params.iter().map(|p| type_name_of(&p.ty)).collect();
+                    (fd.span, (params, types, kept.get(&fd.span).cloned().unwrap_or_default()))
+                })
+                .collect(),
+        };
+        let sm = summarize(&kept);
+        let mut next: HashMap<crate::diag::Span, HashSet<String>> = HashMap::new();
+        for fd in decls.iter().filter(|fd| readable(fd)) {
+            let mut out = HashSet::new();
+            let sink = |call: &Expr, a: &CallArg, pos: usize| match resolved_callees.get(&call.id) {
+                Some(callee) => sm.arg_retained(callee, a, pos),
+                None => true,
+            };
+            match &fd.body {
+                FnBody::Block(b) => ie_block(b, /*tail_esc=*/ true, &mut out, &sink),
+                FnBody::Expr(e) => ie_expr(e, /*esc=*/ true, &mut out, &sink),
+                FnBody::External => {}
+            }
+            let params: HashSet<String> = out.into_iter()
+                .filter(|n| fd.params.iter().any(|p| &p.name == n))
+                .collect();
+            if !params.is_empty() {
+                next.insert(fd.span, params);
+            }
+        }
+        if next == kept {
+            return Some(summarize(&kept));
+        }
+        kept = next;
+    }
+    None
 }
 
 impl EscapeResult {
@@ -90,6 +219,37 @@ impl EscapeResult {
             .map(|s| s.contains(local_name))
             .unwrap_or(false)
     }
+
+    /// D488: may the VALUE of local `local_name` in `fn_id` outlive its frame?
+    /// Placement predicate of the stack slot a caller lends to a non-escaping
+    /// result (a `ro` binding, a direct argument). Reads the retention
+    /// analysis; without one (a shape-only caller) it is `ident_escapes`.
+    pub fn value_retained(&self, fn_id: &str, local_name: &str) -> bool {
+        match self.retention.as_ref() {
+            // A binding the walker never saw (not declared in the function's
+            // own AST) has no verdict: it is kept, and gets no slot.
+            Some(_) => !self.is_declared(fn_id, local_name)
+                || self
+                    .value_retained_per_fn
+                    .get(fn_id)
+                    .map_or(false, |s| s.contains(local_name)),
+            None => self.ident_escapes(fn_id, local_name),
+        }
+    }
+
+    /// D488: is `local_name` a binding the function `fn_id` declares -- a
+    /// parameter or a `let` of its body?
+    fn is_declared(&self, fn_id: &str, local_name: &str) -> bool {
+        self.bindings_per_fn
+            .get(fn_id)
+            .map_or(false, |s| s.contains(local_name))
+    }
+
+    /// D488: the retention summary for call-site queries (`arg_retained`);
+    /// `None` when the analysis fell back to V1 (every argument is a sink).
+    pub fn retention(&self) -> Option<&RetentionSummary> {
+        self.retention.as_ref()
+    }
 }
 
 /// Compute escape analysis for the entire module.
@@ -114,19 +274,26 @@ impl EscapeResult {
 /// this module's own unit tests. Codegen must use
 /// `analyze_module_with_types`: see #450 for what the shape rules miss.
 pub fn analyze_module(module: &Module) -> EscapeResult {
-    analyze_module_with_types(module, &std::collections::HashMap::new())
+    analyze_module_with_types(
+        module,
+        &std::collections::HashMap::new(),
+        &std::collections::HashMap::new(),
+    )
 }
 
 /// Escape analysis WITH channel 196. A binding's source type comes from the
 /// checker (`resolved_types[expr.id]`), not from the syntactic shape of the
 /// right-hand side -- #450: five of six RHS forms were invisible to the
-/// shape rules and produced dangling stack pointers.
+/// shape rules and produced dangling stack pointers. `resolved_callees` is
+/// the checker's channel of the callee per call site (D488): without an
+/// entry every argument is a sink.
 pub fn analyze_module_with_types(
     module: &Module,
     resolved_types: &std::collections::HashMap<
         crate::ast::ExprId,
         crate::types::ResolvedType,
     >,
+    resolved_callees: &std::collections::HashMap<crate::ast::ExprId, crate::diag::Span>,
 ) -> EscapeResult {
     let value_records = collect_value_record_types(module);
     let mut result = EscapeResult::default();
@@ -162,7 +329,162 @@ pub fn analyze_module_with_types(
             }
         }
     }
+    // D488: per-callee retention over every Nova body of the module set, then
+    // the same walker with that summary for every function's own locals.
+    let decls: Vec<&FnDecl> = all_fndecls(module);
+    let summary = retention_summary(&decls, resolved_callees);
+    if let Some(sm) = &summary {
+        for fd in &decls {
+            if !matches!(fd.body, FnBody::Block(_) | FnBody::Expr(_)) {
+                continue;
+            }
+            let mut retained = HashSet::new();
+            let sink = |call: &Expr, a: &CallArg, pos: usize| match resolved_callees.get(&call.id) {
+                Some(callee) => sm.arg_retained(callee, a, pos),
+                None => true,
+            };
+            match &fd.body {
+                FnBody::Block(b) => ie_block(b, /*tail_esc=*/ true, &mut retained, &sink),
+                FnBody::Expr(e) => ie_expr(e, /*esc=*/ true, &mut retained, &sink),
+                FnBody::External => {}
+            }
+            if !retained.is_empty() {
+                result.value_retained_per_fn.insert(fn_id(fd), retained);
+            }
+            let mut declared: HashSet<String> = fd.params.iter().map(|p| p.name.clone()).collect();
+            match &fd.body {
+                FnBody::Block(b) => declared_bindings_block(b, &mut declared),
+                FnBody::Expr(e) => declared_bindings_expr(e, &mut declared),
+                FnBody::External => {}
+            }
+            result.bindings_per_fn.insert(fn_id(fd), declared);
+        }
+    }
+    result.retention = summary;
     result
+}
+
+/// D488: every name a block binds with `let` (an `Ident` pattern), through
+/// the blocks nested in its statements and expressions.
+fn declared_bindings_block(b: &Block, out: &mut HashSet<String>) {
+    for s in &b.stmts {
+        match s {
+            Stmt::Let(d) => {
+                if let Pattern::Ident { name, .. } = &d.pattern {
+                    out.insert(name.clone());
+                }
+                declared_bindings_expr(&d.value, out);
+            }
+            Stmt::Expr(e) => declared_bindings_expr(e, out),
+            Stmt::Assign { target, value, .. } => {
+                declared_bindings_expr(target, out);
+                declared_bindings_expr(value, out);
+            }
+            Stmt::Return { value: Some(e), .. } | Stmt::Throw { value: e, .. } => {
+                declared_bindings_expr(e, out);
+            }
+            Stmt::Defer { body, .. } => declared_bindings_expr(body, out),
+            Stmt::ConsumeScope { init, body, .. } => {
+                declared_bindings_expr(init, out);
+                declared_bindings_block(body, out);
+            }
+            _ => {}
+        }
+    }
+    if let Some(t) = &b.trailing {
+        declared_bindings_expr(t, out);
+    }
+}
+
+/// D488: the `let`s inside an expression's nested blocks. A form not listed
+/// here contributes nothing -- which only withholds a slot, never lends one.
+fn declared_bindings_expr(e: &Expr, out: &mut HashSet<String>) {
+    fn either(eb: &ElseBranch, out: &mut HashSet<String>) {
+        match eb {
+            ElseBranch::Block(b) => declared_bindings_block(b, out),
+            ElseBranch::If(e2) => declared_bindings_expr(e2, out),
+        }
+    }
+    match &e.kind {
+        ExprKind::Block(b) => declared_bindings_block(b, out),
+        ExprKind::If { cond, then, else_ } | ExprKind::IfLet { scrutinee: cond, then, else_, .. } => {
+            declared_bindings_expr(cond, out);
+            declared_bindings_block(then, out);
+            if let Some(eb) = else_ {
+                either(eb, out);
+            }
+        }
+        ExprKind::Match { scrutinee, arms } => {
+            declared_bindings_expr(scrutinee, out);
+            for arm in arms {
+                match &arm.body {
+                    MatchArmBody::Expr(e2) => declared_bindings_expr(e2, out),
+                    MatchArmBody::Block(b) => declared_bindings_block(b, out),
+                }
+            }
+        }
+        ExprKind::While { cond, body, .. } | ExprKind::WhileLet { scrutinee: cond, body, .. } => {
+            declared_bindings_expr(cond, out);
+            declared_bindings_block(body, out);
+        }
+        ExprKind::Loop { body, .. } => declared_bindings_block(body, out),
+        ExprKind::For { iter, body, .. } | ExprKind::ParallelFor { iter, body, .. } => {
+            declared_bindings_expr(iter, out);
+            declared_bindings_block(body, out);
+        }
+        ExprKind::Call { func, args, .. } => {
+            declared_bindings_expr(func, out);
+            for a in args {
+                declared_bindings_expr(a.expr(), out);
+            }
+        }
+        ExprKind::Member { obj, .. } | ExprKind::Unary { operand: obj, .. } => {
+            declared_bindings_expr(obj, out)
+        }
+        ExprKind::Index { obj, index } => {
+            declared_bindings_expr(obj, out);
+            declared_bindings_expr(index, out);
+        }
+        ExprKind::Binary { left, right, .. } => {
+            declared_bindings_expr(left, out);
+            declared_bindings_expr(right, out);
+        }
+        ExprKind::Try(inner) | ExprKind::Bang(inner) => declared_bindings_expr(inner, out),
+        ExprKind::Coalesce(a, b) => {
+            declared_bindings_expr(a, out);
+            declared_bindings_expr(b, out);
+        }
+        ExprKind::As(inner, _) | ExprKind::Is(inner, _) => declared_bindings_expr(inner, out),
+        _ => {}
+    }
+}
+
+/// D488: every `FnDecl` of the module set in the walk order of
+/// `analyze_module_with_types` (entry items, then the other peers).
+fn all_fndecls(module: &Module) -> Vec<&FnDecl> {
+    let mut out: Vec<&FnDecl> = Vec::new();
+    fn take<'m>(items: &'m [Item], out: &mut Vec<&'m FnDecl>) {
+        for item in items {
+            if let Item::Fn(fd) = item {
+                out.push(fd);
+            }
+        }
+    }
+    if module.peer_files.is_empty() {
+        take(&module.items, &mut out);
+    } else {
+        for pf in &module.peer_files {
+            if pf.is_entry_module {
+                take(&pf.items_here, &mut out);
+            }
+        }
+    }
+    for pf in &module.peer_files {
+        if !pf.is_entry_module {
+            take(&pf.items_here, &mut out);
+        }
+    }
+    out
 }
 
 /// Plan 172.14 (sret/_out §3): ident-эскейп для test-блока — ключ
@@ -170,7 +492,7 @@ pub fn analyze_module_with_types(
 /// тест-тела НЕ распространяется (поведение Plan 127 не меняется).
 fn analyze_test_idents(t: &crate::ast::TestDecl, result: &mut EscapeResult) {
     let mut escaped = HashSet::new();
-    ie_block(&t.body, /*tail_esc=*/ false, &mut escaped);
+    ie_block(&t.body, /*tail_esc=*/ false, &mut escaped, &|_, _, _| true);
     if !escaped.is_empty() {
         result.ident_escapes_per_fn.insert(format!("test::{}", t.name), escaped);
     }
@@ -260,63 +582,71 @@ fn analyze_fn(
 /// метод не сохраняет receiver сверх его собственных полей — верно для
 /// Vec/std-видов; документировано в дизайне 172.14 §3). Тела замыканий —
 /// все Ident внутри → mark (замыкание может жить дольше кадра).
+/// D488 (plan 172.14 §3): decides whether an argument of a call reaches the
+/// callee. `(the call, arg, positional index)`; `true` = the callee may keep
+/// the value past the call. The V1 walker passes `|_, _, _| true` (any
+/// argument is a sink); the retention analysis looks the call site up in the
+/// `resolved_callees` channel and reads the summary of the callee it names --
+/// a site the channel does not name keeps everything.
+pub type ArgSink<'a> = &'a dyn Fn(&Expr, &CallArg, usize) -> bool;
+
 fn collect_escaped_idents(fd: &FnDecl) -> HashSet<String> {
     let mut out = HashSet::new();
     match &fd.body {
-        FnBody::Block(b) => ie_block(b, /*tail_esc=*/ true, &mut out),
-        FnBody::Expr(e) => ie_expr(e, /*esc=*/ true, &mut out),
+        FnBody::Block(b) => ie_block(b, /*tail_esc=*/ true, &mut out, &|_, _, _| true),
+        FnBody::Expr(e) => ie_expr(e, /*esc=*/ true, &mut out, &|_, _, _| true),
         FnBody::External => {}
     }
     out
 }
 
-fn ie_block(b: &Block, tail_esc: bool, out: &mut HashSet<String>) {
+fn ie_block(b: &Block, tail_esc: bool, out: &mut HashSet<String>, sink: ArgSink) {
     for stmt in &b.stmts {
-        ie_stmt(stmt, out);
+        ie_stmt(stmt, out, sink);
     }
     if let Some(t) = &b.trailing {
-        ie_expr(t, tail_esc, out);
+        ie_expr(t, tail_esc, out, sink);
     }
 }
 
-fn ie_stmt(stmt: &Stmt, out: &mut HashSet<String>) {
+fn ie_stmt(stmt: &Stmt, out: &mut HashSet<String>, sink: ArgSink) {
     match stmt {
         Stmt::Let(decl) => {
             // Алиас `ro y = x` — V1: mark x (транзитивность не отслеживается).
             if let ExprKind::Ident(n) = &decl.value.kind {
                 out.insert(n.clone());
             }
-            ie_expr(&decl.value, false, out);
+            ie_expr(&decl.value, false, out, sink);
         }
-        Stmt::Return { value: Some(e), .. } => ie_expr(e, true, out),
+        Stmt::Return { value: Some(e), .. } => ie_expr(e, true, out, sink),
         Stmt::Return { value: None, .. } => {}
-        Stmt::Throw { value, .. } => ie_expr(value, true, out),
+        Stmt::Throw { value, .. } => ie_expr(value, true, out, sink),
         Stmt::Assign { target, value, .. } => {
             // Store в Member/Index (heap) — значение эскейпит; в голый локал —
             // алиас (V1: mark голый Ident RHS).
             let heap_store = matches!(target.kind, ExprKind::Member { .. } | ExprKind::Index { .. });
-            ie_expr(target, false, out);
+            ie_expr(target, false, out, sink);
             if let ExprKind::Ident(n) = &value.kind {
                 out.insert(n.clone());
             }
-            ie_expr(value, heap_store, out);
+            ie_expr(value, heap_store, out, sink);
         }
-        Stmt::Expr(e) => ie_expr(e, false, out),
+        Stmt::Expr(e) => ie_expr(e, false, out, sink),
         Stmt::Const(_) | Stmt::Break(_) | Stmt::Continue(_) => {}
-        Stmt::Defer { body, .. } => ie_expr(body, false, out),
+        Stmt::Defer { body, .. } => ie_expr(body, false, out, sink),
         Stmt::ConsumeScope { init, body, .. } => {
-            ie_expr(init, false, out);
-            ie_block(body, false, out);
+            ie_expr(init, false, out, sink);
+            ie_block(body, false, out, sink);
         }
-        Stmt::AssertStatic { expr, .. } | Stmt::Assume { expr, .. } => ie_expr(expr, false, out),
+        Stmt::AssertStatic { expr, .. } | Stmt::Assume { expr, .. } => ie_expr(expr, false, out, sink),
         Stmt::Apply { .. } | Stmt::Calc { .. } | Stmt::Reveal { .. } => {}
         Stmt::TupleAssign { lhs, rhs, .. } => {
-            for e in lhs { ie_expr(e, false, out); }
+            for e in lhs { ie_expr(e, false, out, sink); }
             for e in rhs {
                 if let ExprKind::Ident(n) = &e.kind {
                     out.insert(n.clone());
                 }
-                ie_expr(e, true, out);
+                ie_expr(e, true, out, sink);
             }
         }
     }
@@ -475,7 +805,7 @@ fn ie_mark_all_block(b: &Block, out: &mut HashSet<String>) {
     }
 }
 
-fn ie_expr(e: &Expr, esc: bool, out: &mut HashSet<String>) {
+fn ie_expr(e: &Expr, esc: bool, out: &mut HashSet<String>, sink: ArgSink) {
     match &e.kind {
         ExprKind::Ident(n) => {
             if esc {
@@ -486,22 +816,24 @@ fn ie_expr(e: &Expr, esc: bool, out: &mut HashSet<String>) {
             // Receiver-позиция метод-вызова — НЕ эскейп (V1-допущение,
             // дизайн 172.14 §3); аргументы — эскейп.
             match &func.kind {
-                ExprKind::Member { obj, .. } => ie_expr(obj, false, out),
+                ExprKind::Member { obj, .. } => ie_expr(obj, false, out, sink),
                 ExprKind::TurboFish { base, .. } => {
                     if let ExprKind::Member { obj, .. } = &base.kind {
-                        ie_expr(obj, false, out);
+                        ie_expr(obj, false, out, sink);
                     }
                 }
-                _ => ie_expr(func, false, out),
+                _ => ie_expr(func, false, out, sink),
             }
-            for a in args {
-                ie_expr(a.expr(), true, out);
+            for (pos, a) in args.iter().enumerate() {
+                // D488: an argument reaches the callee -- a sink only when the
+                // callee keeps that parameter (`sink` decides; V1 says always).
+                ie_expr(a.expr(), sink(e, a, pos), out, sink);
             }
         }
-        ExprKind::Member { obj, .. } => ie_expr(obj, false, out),
+        ExprKind::Member { obj, .. } => ie_expr(obj, false, out, sink),
         ExprKind::Index { obj, index } => {
-            ie_expr(obj, false, out);
-            ie_expr(index, false, out);
+            ie_expr(obj, false, out, sink);
+            ie_expr(index, false, out, sink);
         }
         ExprKind::Unary { op: UnOp::AddrOf, operand }
         | ExprKind::Unary { op: UnOp::RawAddrOf, operand } => {
@@ -509,56 +841,56 @@ fn ie_expr(e: &Expr, esc: bool, out: &mut HashSet<String>) {
             if let ExprKind::Ident(n) = &operand.kind {
                 out.insert(n.clone());
             }
-            ie_expr(operand, false, out);
+            ie_expr(operand, false, out, sink);
         }
-        ExprKind::Unary { operand, .. } => ie_expr(operand, esc, out),
+        ExprKind::Unary { operand, .. } => ie_expr(operand, esc, out, sink),
         ExprKind::Binary { left, right, .. } => {
-            ie_expr(left, false, out);
-            ie_expr(right, false, out);
+            ie_expr(left, false, out, sink);
+            ie_expr(right, false, out, sink);
         }
-        ExprKind::Block(b) => ie_block(b, esc, out),
+        ExprKind::Block(b) => ie_block(b, esc, out, sink),
         ExprKind::If { cond, then, else_ } => {
-            ie_expr(cond, false, out);
-            ie_block(then, esc, out);
+            ie_expr(cond, false, out, sink);
+            ie_block(then, esc, out, sink);
             if let Some(eb) = else_ {
                 match eb {
-                    ElseBranch::Block(b) => ie_block(b, esc, out),
-                    ElseBranch::If(e2) => ie_expr(e2, esc, out),
+                    ElseBranch::Block(b) => ie_block(b, esc, out, sink),
+                    ElseBranch::If(e2) => ie_expr(e2, esc, out, sink),
                 }
             }
         }
         ExprKind::IfLet { scrutinee, then, else_, .. } => {
-            ie_expr(scrutinee, false, out);
-            ie_block(then, esc, out);
+            ie_expr(scrutinee, false, out, sink);
+            ie_block(then, esc, out, sink);
             if let Some(eb) = else_ {
                 match eb {
-                    ElseBranch::Block(b) => ie_block(b, esc, out),
-                    ElseBranch::If(e2) => ie_expr(e2, esc, out),
+                    ElseBranch::Block(b) => ie_block(b, esc, out, sink),
+                    ElseBranch::If(e2) => ie_expr(e2, esc, out, sink),
                 }
             }
         }
         ExprKind::Match { scrutinee, arms } => {
-            ie_expr(scrutinee, false, out);
+            ie_expr(scrutinee, false, out, sink);
             for arm in arms {
-                if let Some(g) = &arm.guard { ie_expr(g, false, out); }
+                if let Some(g) = &arm.guard { ie_expr(g, false, out, sink); }
                 match &arm.body {
-                    MatchArmBody::Expr(e2) => ie_expr(e2, esc, out),
-                    MatchArmBody::Block(b) => ie_block(b, esc, out),
+                    MatchArmBody::Expr(e2) => ie_expr(e2, esc, out, sink),
+                    MatchArmBody::Block(b) => ie_block(b, esc, out, sink),
                 }
             }
         }
         ExprKind::While { cond, body, .. } => {
-            ie_expr(cond, false, out);
-            ie_block(body, false, out);
+            ie_expr(cond, false, out, sink);
+            ie_block(body, false, out, sink);
         }
         ExprKind::WhileLet { scrutinee, body, .. } => {
-            ie_expr(scrutinee, false, out);
-            ie_block(body, false, out);
+            ie_expr(scrutinee, false, out, sink);
+            ie_block(body, false, out, sink);
         }
-        ExprKind::Loop { body, .. } => ie_block(body, false, out),
+        ExprKind::Loop { body, .. } => ie_block(body, false, out, sink),
         ExprKind::For { iter, body, .. } | ExprKind::ParallelFor { iter, body, .. } => {
-            ie_expr(iter, false, out);
-            ie_block(body, false, out);
+            ie_expr(iter, false, out, sink);
+            ie_block(body, false, out, sink);
         }
         ExprKind::ClosureLight { body, .. } => match body {
             ClosureBody::Expr(e2) => ie_mark_all(e2, out),
@@ -579,19 +911,19 @@ fn ie_expr(e: &Expr, esc: bool, out: &mut HashSet<String>) {
         }
         ExprKind::Detach(b) | ExprKind::Blocking(b) => ie_mark_all_block(b, out),
         ExprKind::TupleLit(elems) => {
-            for e2 in elems { ie_expr(e2, true, out); }
+            for e2 in elems { ie_expr(e2, true, out, sink); }
         }
         ExprKind::ArrayLit(elems) => {
             for elem in elems {
                 match elem {
-                    ArrayElem::Item(e2) | ArrayElem::Spread(e2) => ie_expr(e2, true, out),
+                    ArrayElem::Item(e2) | ArrayElem::Spread(e2) => ie_expr(e2, true, out, sink),
                 }
             }
         }
         ExprKind::RecordLit { fields, .. } => {
             for f in fields {
                 match &f.value {
-                    Some(v) => ie_expr(v, true, out),
+                    Some(v) => ie_expr(v, true, out, sink),
                     // #668: shorthand `{ name }` = `{ name: name }` -- an escape sink
                     // for the local `name` (the sret stack-slot predicate consults
                     // this set; a miss here handed a dangling stack pointer out
@@ -604,20 +936,20 @@ fn ie_expr(e: &Expr, esc: bool, out: &mut HashSet<String>) {
         ExprKind::InterpolatedStr { parts } => {
             for p in parts {
                 if let InterpStrPart::Expr { expr, .. } = p {
-                    ie_expr(expr, false, out);
+                    ie_expr(expr, false, out, sink);
                 }
             }
         }
-        ExprKind::Try(inner) | ExprKind::Bang(inner) => ie_expr(inner, esc, out),
+        ExprKind::Try(inner) | ExprKind::Bang(inner) => ie_expr(inner, esc, out, sink),
         ExprKind::Coalesce(a, b) => {
-            ie_expr(a, esc, out);
-            ie_expr(b, esc, out);
+            ie_expr(a, esc, out, sink);
+            ie_expr(b, esc, out, sink);
         }
-        ExprKind::As(inner, _) | ExprKind::Is(inner, _) => ie_expr(inner, esc, out),
-        ExprKind::TurboFish { base, .. } => ie_expr(base, esc, out),
+        ExprKind::As(inner, _) | ExprKind::Is(inner, _) => ie_expr(inner, esc, out, sink),
+        ExprKind::TurboFish { base, .. } => ie_expr(base, esc, out, sink),
         ExprKind::With { bindings, body } => {
-            for b in bindings { ie_expr(&b.handler, false, out); }
-            ie_block(body, false, out);
+            for b in bindings { ie_expr(&b.handler, false, out, sink); }
+            ie_block(body, false, out, sink);
         }
         _ => {}
     }
@@ -1248,6 +1580,13 @@ pub fn sret_sole_tail_producer(fd: &FnDecl) -> Option<&Expr> {
     match &fd.body {
         FnBody::Expr(e) => sret_unwrap_tail(e),
         FnBody::Block(b) => {
+            // A block that is one `return e;` is an arrow body in block
+            // clothing: `e` is its tail.
+            if b.trailing.is_none() {
+                if let [Stmt::Return { value: Some(e), .. }] = b.stmts.as_slice() {
+                    return sret_unwrap_tail(e);
+                }
+            }
             if !sret_stmts_are_producer_free(&b.stmts) {
                 return None;
             }
@@ -1415,6 +1754,7 @@ fn sret_else_builds(eb: &ElseBranch) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ast::LetDecl;
     use crate::parser::parse;
 
     fn analyze(src: &str) -> EscapeResult {
@@ -1439,5 +1779,160 @@ fn make() -> Vec3 =>
         let r = analyze(src);
         assert!(!r.has_any_promoted(),
             "heap-record types must not trigger value-record promotion");
+    }
+
+    // D488 (registry 221.1 №2178): the retention summary is keyed by the
+    // callee's declaration span and read only through the channel that names
+    // the callee of a call site. `Some(false)`: keeps nothing it is given;
+    // `Some(true)`: keeps that parameter; `None`: nothing readable to tell.
+    const SUMMARY: &str = r#"
+module d488_test.summary
+type Sink { mut kept ro []u8 }
+fn read(b []u8) -> int => b.len()
+fn pass(b []u8) -> int => read(b)
+fn relay(mut s Sink, b []u8) -> () { s.keep(b) }
+fn outer(mut s Sink, b []u8) -> () { relay(s, b) }
+fn Sink mut @keep(b []u8) -> () { @kept = b }
+fn main() Io -> () {}
+"#;
+
+    /// Every expression of a body, outermost first.
+    fn exprs<'m>(e: &'m Expr, out: &mut Vec<&'m Expr>) {
+        out.push(e);
+        match &e.kind {
+            ExprKind::Call { func, args, .. } => {
+                exprs(func, out);
+                for a in args {
+                    exprs(a.expr(), out);
+                }
+            }
+            ExprKind::Block(b) => block_exprs(b, out),
+            _ => {}
+        }
+    }
+
+    fn block_exprs<'m>(b: &'m Block, out: &mut Vec<&'m Expr>) {
+        for s in &b.stmts {
+            match s {
+                Stmt::Expr(e) | Stmt::Let(LetDecl { value: e, .. }) => exprs(e, out),
+                _ => {}
+            }
+        }
+        if let Some(t) = &b.trailing {
+            exprs(t, out);
+        }
+    }
+
+    /// The module of `SUMMARY` with the checker's channel as its contract
+    /// goes: every call site -> the declaration it resolves to. A call here
+    /// names a free function uniquely, or a method of its receiver's type.
+    fn summary() -> (EscapeResult, Module) {
+        let mut module = parse(SUMMARY).expect("parse");
+        // Expression ids, as the pipeline stamps them before the checker.
+        crate::number_exprs::number_exprs(&mut module);
+        let decls: Vec<&FnDecl> = module.items.iter().filter_map(|i| match i {
+            Item::Fn(fd) => Some(fd),
+            _ => None,
+        }).collect();
+        let mut resolved_callees = HashMap::new();
+        for fd in &decls {
+            let mut sites = Vec::new();
+            match &fd.body {
+                FnBody::Block(b) => block_exprs(b, &mut sites),
+                FnBody::Expr(e) => exprs(e, &mut sites),
+                FnBody::External => {}
+            }
+            for site in sites {
+                let ExprKind::Call { func, .. } = &site.kind else { continue };
+                let name = match &func.kind {
+                    ExprKind::Ident(n) => n.clone(),
+                    ExprKind::Member { obj, name } => match &obj.kind {
+                        // A parameter of type `Sink`: its method is the one declared.
+                        ExprKind::Ident(p) if fd.params.iter().any(|q| q.name == *p) => name.clone(),
+                        _ => continue,
+                    },
+                    // A method call on a simple name reads as a two-part path.
+                    ExprKind::Path(parts) if parts.len() == 2
+                        && fd.params.iter().any(|q| q.name == parts[0]) => parts[1].clone(),
+                    _ => continue,
+                };
+                let cands: Vec<&FnDecl> = decls.iter().copied().filter(|d| d.name == *name).collect();
+                if let [only] = cands.as_slice() {
+                    resolved_callees.insert(site.id, only.span);
+                }
+            }
+        }
+        let r = analyze_module_with_types(&module, &HashMap::new(), &resolved_callees);
+        (r, module)
+    }
+
+    fn span_of(module: &Module, name: &str) -> crate::diag::Span {
+        module.items.iter().find_map(|i| match i {
+            Item::Fn(fd) if fd.name == name => Some(fd.span),
+            _ => None,
+        }).expect("declared")
+    }
+
+    #[test]
+    fn retention_a_storing_callee_keeps_its_parameter() {
+        let (r, m) = summary();
+        let sm = r.retention().expect("every body is readable: the summary holds");
+        assert_eq!(sm.keeps(&span_of(&m, "keep"), "b"), Some(true));
+    }
+
+    #[test]
+    fn retention_is_transitive_through_the_callee() {
+        let (r, m) = summary();
+        let sm = r.retention().unwrap();
+        assert_eq!(sm.keeps(&span_of(&m, "read"), "b"), Some(false));
+        assert_eq!(sm.keeps(&span_of(&m, "pass"), "b"), Some(false));
+        assert_eq!(sm.keeps(&span_of(&m, "relay"), "b"), Some(true));
+        assert_eq!(sm.keeps(&span_of(&m, "outer"), "b"), Some(true));
+    }
+
+    #[test]
+    fn retention_a_binding_is_kept_only_when_its_callee_keeps_it() {
+        let (r, _) = summary();
+        assert!(!r.value_retained("pass", "b"));
+        assert!(r.value_retained("outer", "b"));
+    }
+
+    #[test]
+    fn retention_a_site_the_channel_does_not_name_keeps_everything() {
+        let mut module = parse(SUMMARY).expect("parse");
+        crate::number_exprs::number_exprs(&mut module);
+        // No channel: every argument is a sink, as in V1.
+        let r = analyze_module_with_types(&module, &HashMap::new(), &HashMap::new());
+        assert!(r.value_retained("pass", "b"));
+        assert!(r.value_retained("outer", "b"));
+    }
+
+    #[test]
+    fn retention_a_binding_the_function_does_not_declare_gets_no_verdict() {
+        let (r, _) = summary();
+        // Nothing in `pass` declares such a name: it is "kept", not lent to.
+        assert!(r.value_retained("pass", "not_a_binding"));
+        assert!(r.value_retained("nowhere", "b"));
+    }
+
+    #[test]
+    fn retention_an_unreadable_callee_or_parameter_keeps_everything() {
+        let (r, m) = summary();
+        let sm = r.retention().unwrap();
+        let elsewhere = crate::diag::Span::new(usize::MAX, usize::MAX);
+        assert_eq!(sm.keeps(&elsewhere, "b"), None);
+        assert_eq!(sm.keeps(&span_of(&m, "read"), "no_such_param"), None);
+        assert!(sm.keeps_arg(&elsewhere, None, 0));
+        assert!(sm.keeps_arg(&span_of(&m, "read"), Some("no_such_param"), 0));
+        assert!(!sm.keeps_arg(&span_of(&m, "read"), Some("b"), 0));
+        assert!(!sm.keeps_arg(&span_of(&m, "read"), None, 0));
+        assert!(sm.keeps_arg(&span_of(&m, "read"), None, 7));
+    }
+
+    #[test]
+    fn retention_leaves_the_v1_set_as_it_was() {
+        // V1 stays beside the precise answer.
+        let r = analyze("module d488_test.v1\nfn take(b []u8) -> int => b.len()\nfn f(b []u8) -> int => take(b)\n");
+        assert!(r.ident_escapes("f", "b"));
     }
 }
