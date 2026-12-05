@@ -15,6 +15,26 @@ its own notes in `docs/dev/`.
 
 ## [0.1.12] - Unreleased
 
+Oracle 0.1.12 (alpha) moves the bulk memory operations to pointer methods,
+keeps string byte views off the heap, and fixes a supervised deadline that
+could be lost and an early return from a supervised block that could crash.
+Oracle compiles Nova to C and then to a native binary.
+
+### Added
+
+- Unsafe pointer methods for bulk memory (plan 174.5, D216):
+  `p.copy_from(src, n)` copies `n` elements from `src` into `p` (overlap is
+  allowed); `copy_from_nonoverlapping` requires ranges that do not overlap.
+  `p.copy_to(dst, n)` copies `n` elements from `p` into `dst`, with the same
+  two forms. `p.zero_elements(n)` zeroes `n` elements, `p.fill_bytes(v, n)`
+  fills `n` bytes with the byte `v`, and `p.compare_bytes(q, n)` compares
+  `n` bytes in unsigned order and returns exactly `-1`, `0` or `1`. The
+  checker requires an `unsafe` block (`E_UNSAFE_REQUIRED`), a writable
+  pointee for the methods that write (`E_POINTER_RO_ASSIGN`), and types
+  `fill_bytes` and `compare_bytes` by their pointee
+  (`E_PTR_BULK_BYTE_METHOD`): their count is in bytes, so a pointer to a
+  wider element is refused.
+
 ### Changed
 
 - ASCII case conversion, string concatenation and lossy UTF-8 decoding
@@ -43,6 +63,13 @@ its own notes in `docs/dev/`.
   before code generation and no longer ships the associated C parsers
   (row 1007). Use the corresponding `str.to_*` method. User-defined methods
   named `try_parse` still work.
+- `RawMem.copy`, `copy_nonoverlapping`, `copy_n`,
+  `copy_n_nonoverlapping`, `zero_n`, `fill` and `compare`. `RawMem` keeps
+  allocation and free only.
+- The exact runner of `nova test`: every `nova:expect` pin must name the
+  line the diagnostic is reported on, and a negative fixture passes only
+  when it reports exactly its pinned errors (No.2153). A missing pin used
+  to count as a pass.
 
 ### Fixed
 
@@ -52,6 +79,44 @@ its own notes in `docs/dev/`.
 - Field and pair literals work with transparent map aliases such as
   `JsonObject`. Field shorthand uses the variable names as string keys and
   preserves insertion order in `IndexMap`.
+- The deadline of `supervised(timeout: ...)` or `supervised(deadline: ...)`
+  is no longer lost when it fires while the owner runs between two waits of
+  the same block, for example right after a mutex hand-off or a notify
+  (row 2184). The block now keeps the fired deadline until it exits.
+- A `return` from the body of `supervised(cancel: ...)` with an
+  already-cancelled token no longer crashes with a segmentation fault: the
+  block's exit now waits for the driver's cancel job before the frame goes
+  away.
+- A panic thrown as a typed value keeps its payload when it crosses a
+  fiber, and the failure a `Supervisor` decided on is visible inside its
+  `on_child_fail` callback (No.708).
+- The checker rejects tuples and unit variants in record value positions,
+  and reports one positional arity error per method call (No.2153).
+- An unknown method on a primitive and an argument of the wrong type in a
+  generic method call are each reported once, not twice.
+- `nova check` now refuses `fill_bytes` and `compare_bytes` on a pointer
+  bound without an annotation, such as `mut p = v.ptr()` for a `Vec[int]`.
+  Before, only the build refused it.
+
+### Upgrading
+
+- Replace the removed `RawMem` functions with the pointer methods above.
+  `RawMem.copy(src, dst, n)` becomes `dst.copy_from(src, n)` and
+  `RawMem.copy_n(src, dst, n)` becomes `dst.copy_from(src, n)`;
+  `RawMem.fill(dst, v, n)` becomes `dst.fill_bytes(v, n)`,
+  `RawMem.zero_n(dst, n)` becomes `dst.zero_elements(n)`, and
+  `RawMem.compare(a, b, n)` becomes `a.compare_bytes(b, n)`. The calls stay
+  inside an `unsafe` block.
+- In negative fixtures, put each `nova:expect` pin on the line the compiler
+  reports, and pin every error a fixture is expected to produce.
+
+### Known issues
+
+- `sb.append(s.bytes())` still allocates once per call, where other
+  positions of a non-escaping byte view allocate nothing (row 2178).
+- An unhandled typed `Fail` prints `nova: unhandled Fail: <typed err>`
+  instead of naming the type (row 692).
+- `select` over `std.concurrency.nvchan` is not part of this release yet.
 
 ## [0.1.11] - 2026-12-02
 
