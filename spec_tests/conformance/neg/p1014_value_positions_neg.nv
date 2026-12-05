@@ -36,8 +36,8 @@ fn main() Meter -> () {
     total(n, 1)
     // nova:expect E_IMPLICIT_NARROWING -- explicit turbofish binds T=u8 for this call
     ro t = pass[u8](n)
-    // nova:expect E_IMPLICIT_NARROWING -- typed for-binding over a wider element
     ro src []int = [300]
+    // nova:expect E_IMPLICIT_NARROWING -- typed for-binding over a wider element
     for x u8 in src {
         println("${x}")
     }
