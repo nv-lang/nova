@@ -5,8 +5,9 @@
 // waiters to the fiber that ran it, and the fiber's next `select` takes them
 // again.
 //
-//   reuse: in one fiber the runtime counts exactly two takes that found
-//   no pooled waiter (the first `select`) and 202 served from the pool;
+//   reuse: in one fiber the runtime counts exactly three takes that found
+//   nothing pooled (the first `select`: two waiters and its arbiter) and
+//   303 served from the pool;
 //   by allocation, the second `select` costs two objects fewer than the
 //   first and 100 more do not accumulate
 //   three kinds of waiter in one fiber stay themselves
@@ -71,7 +72,7 @@ fn park_two(a ChanRx[int], b ChanRx[int]) -> () {
 
 fn main() Io -> () {
     // Same fiber, same code path: the first `select` allocates its two
-    // waiters, the second takes them from the pool.
+    // waiters and its arbiter, the second takes all three from the pool.
     mut first = AtomicInt.new(0)
     mut second = AtomicInt.new(0)
     mut many = AtomicInt.new(0)
@@ -94,17 +95,18 @@ fn main() Io -> () {
     }
     takes.store(ChanRx.select_pool_takes() - takes0)
     misses.store(ChanRx.select_pool_misses() - misses0)
-    if first.load() < second.load() + 2 {
-        panic("pool: the second select of a fiber allocated its waiters again: first=${first.load().to_str()} second=${second.load().to_str()}")
+    if first.load() < second.load() + 3 {
+        panic("pool: the second select of a fiber allocated its waiters or arbiter again: first=${first.load().to_str()} second=${second.load().to_str()}")
     }
     // The runtime's own count, for the same fiber: its first `select`
-    // found no pooled waiter (two misses), every later one was served.
-    if misses.load() != 2 || takes.load() != 2 * (N + 1) {
-        panic("pool: takes=${takes.load().to_str()} misses=${misses.load().to_str()}, expected 202 and 2")
+    // found nothing pooled (two waiters and the arbiter), every later one
+    // was served in full.
+    if misses.load() != 3 || takes.load() != 3 * (N + 1) {
+        panic("pool: takes=${takes.load().to_str()} misses=${misses.load().to_str()}, expected 303 and 3")
     }
-    // Steady state: N more selects cost about N times the second (one
-    // object of slack per select for the channel buffers' occasional
-    // growth) — nothing that accumulates.
+    // Steady state: N more selects cost about N times the second (slack
+    // for the channel buffers' occasional growth) — nothing that
+    // accumulates.
     if many.load() > N * (second.load() + 1) {
         panic("pool: allocations grow with repeated selects: many=${many.load().to_str()} second=${second.load().to_str()}")
     }

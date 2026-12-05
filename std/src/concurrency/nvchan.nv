@@ -296,18 +296,44 @@ fn SelectSinkCell mut @get() -> SelectSlot {
 /// it; cross-fiber traffic goes through `SelectSlot`. It holds no closures
 /// on purpose: the compiler drives the probes and the cleanup itself, so
 /// an arm costs its waiter and nothing else.
+///
+/// Pooled on the fiber like the waiters: the arbiter with its mutex and
+/// condvar is the dearer part of a `select`, and a fiber that selects in a
+/// loop would allocate one every time.
 type SelectArms {
+    kind   int        // the emitter writes it once and checks it on take
     sel    SelectSlot
     arms   Vec[int]   // enabled arms, in probe order after `start`
     mut pos int       // the next arm to probe
 }
 
 /// Start a `select` over `Chan` channels. The compiler pairs this with a
-/// `defer` of every arm's `leave`, so a cancelled park cleans up too.
+/// `defer` of every arm's `leave`, so a cancelled park cleans up too. The
+/// compiler calls this only when the fiber's pool has none; then it writes
+/// `kind` itself.
 export fn SelectArms.new() -> SelectArms => {
+    kind: 0,
     sel: SelectSlot.new(),
     arms: Vec[int].new(),
     pos: 0,
+}
+
+/// The `select` is over and nothing can reach its arbiter any more: put
+/// the arbiter back for the fiber's next `select`. Returns 1 — the
+/// compiler calls it only on the normal exit, after every arm left.
+///
+/// Why it is safe: every waiter that knew this slot has left — under the
+/// channel's lock, where a hand-off also happens — so no fiber is inside
+/// an exchange on it; the waiters themselves point at the sink now.
+export fn SelectArms mut @recycle() -> int {
+    mut mutex = @sel.mutex
+    consume guard = mutex.lock()
+    @sel.claimed = SELECT_PENDING
+    @sel.published = SELECT_PENDING
+    guard.unlock()
+    @arms.clear()
+    @pos = 0
+    1
 }
 
 fn SelectArms mut @add(arm int) -> () {
@@ -472,12 +498,17 @@ export fn SelectRecv[T] mut @leave(won int, mut ch Chan[T]) -> int {
     if @key == 0 {
         return 0
     }
-    consume guard = ch.mutex.lock()
+    // The channel's lock only when there is something to undo in the
+    // channel: an arm that never registered (it was not probed, or fired
+    // at once) has no link to remove.
     if @pos >= 0 {
-        ch.select_unlink_recv(@pos)
-        @pos = -1
+        consume guard = ch.mutex.lock()
+        if @pos >= 0 {
+            ch.select_unlink_recv(@pos)
+            @pos = -1
+        }
+        guard.unlock()
     }
-    guard.unlock()
     // A losing timer arm stops its timer: nobody waits for it any more.
     match @after {
         Some(a) => ch.after_stopped(a)
@@ -522,24 +553,37 @@ fn Chan[T] @select_offer_recv(mut w SelectRecv[T]) -> bool {
 /// exchange is won. Caller holds the channel mutex.
 fn Chan[T] mut @select_claim_value(mut w SelectRecv[T]) -> bool {
     mut won = false
-    if w.sel.try_claim(w.arm) {
+    mut sel = w.sel
+    // Exchange and publication under one taking of the slot's lock; the
+    // value leaves the buffer only after the exchange is won.
+    consume guard = sel.mutex.lock()
+    if sel.claimed == SELECT_PENDING {
+        sel.claimed = w.arm
         w.fired = true
         w.slot = Some(@buf.remove(0))
-        w.sel.publish(w.arm)
+        sel.published = w.arm
+        sel.ready.notify_one()
         won = true
     }
+    guard.unlock()
     won
 }
 
 /// Closed and empty: the arm wins with `None`. Caller holds the mutex.
 fn Chan[T] @select_claim_closed(mut w SelectRecv[T]) -> bool {
     mut won = false
-    if w.sel.try_claim(w.arm) {
+    mut sel = w.sel
+    // Exchange and publication under one taking of the slot's lock.
+    consume guard = sel.mutex.lock()
+    if sel.claimed == SELECT_PENDING {
+        sel.claimed = w.arm
         w.fired = true
         w.slot = None
-        w.sel.publish(w.arm)
+        sel.published = w.arm
+        sel.ready.notify_one()
         won = true
     }
+    guard.unlock()
     won
 }
 
@@ -625,12 +669,14 @@ export fn SelectSend[T] mut @leave(won int, mut ch Chan[T]) -> int {
     if @key == 0 {
         return 0
     }
-    consume guard = ch.mutex.lock()
     if @pos >= 0 {
-        ch.select_unlink_send(@pos)
-        @pos = -1
+        consume guard = ch.mutex.lock()
+        if @pos >= 0 {
+            ch.select_unlink_send(@pos)
+            @pos = -1
+        }
+        guard.unlock()
     }
-    guard.unlock()
     // A non-winning arm keeps its value out of the channel, and the waiter
     // forgets it before it waits in the pool.
     @val = None
@@ -643,12 +689,21 @@ export fn SelectSend[T] mut @leave(won int, mut ch Chan[T]) -> int {
 /// the channel mutex.
 fn Chan[T] mut @select_claim_send(mut w SelectSend[T]) -> bool {
     mut won = false
-    if @buf.len() < @cap && w.sel.try_claim(w.arm) {
-        w.fired = true
-        @buf.push(w.take_value())
-        @not_empty.notify_one()
-        w.sel.publish(w.arm)
-        won = true
+    if @buf.len() < @cap {
+        mut sel = w.sel
+        // The exchange and the publication under ONE taking of the slot's
+        // lock: the payload is in place before the decision is visible.
+        consume guard = sel.mutex.lock()
+        if sel.claimed == SELECT_PENDING {
+            sel.claimed = w.arm
+            w.fired = true
+            @buf.push(w.take_value())
+            @not_empty.notify_one()
+            sel.published = w.arm
+            sel.ready.notify_one()
+            won = true
+        }
+        guard.unlock()
     }
     won
 }
@@ -936,13 +991,18 @@ export fn ChanRx.close_after(d Duration) -> ChanRx[int] {
 }
 
 /// The timer fired: one value, then closed — the state the arm waits for.
-/// The handle is spent; forget it before anyone can try to stop it.
+/// Under the channel's lock: the timer runs on the loop thread, next to
+/// fibers that walk the same waiter list (a non-fiber lock spins instead
+/// of parking, so it is legal there). The handle is spent; forget it
+/// before anyone can try to stop it.
 fn Chan[T] mut @after_fires(v T) -> () {
+    consume guard = @mutex.lock()
     @after = None
     @buf.push(v)
     @closed = true
     @select_fire_recv()
     @not_empty.notify_all()
+    guard.unlock()
 }
 
 /// The timer was stopped: the channel closes without a value. No-op for a
