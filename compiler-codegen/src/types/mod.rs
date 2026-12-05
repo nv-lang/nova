@@ -10924,6 +10924,30 @@ impl<'a> TypeCheckCtx<'a> {
         }
     }
 
+    /// Plan 244 Ф.2 — the family of a `select` arm's channel: `Some(true)` for
+    /// `std.concurrency.nvchan` (`ChanRx`/`ChanTx`, by the module that
+    /// declares the type), `Some(false)` for the intrinsic `Channel`
+    /// (`ChanReader`/`ChanWriter`), `None` for anything else or when the
+    /// type is not known here.
+    fn select_channel_is_nvchan(&self, chan: &Expr, scope: &HashMap<String, TypeRef>) -> Option<bool> {
+        let ty = self.infer_expr_type(chan, scope)?;
+        let (receiver, _) = generic_args(&ty)?;
+        if receiver == "ChanReader" || receiver == "ChanWriter" {
+            return Some(false);
+        }
+        if receiver != "ChanRx" && receiver != "ChanTx" {
+            return None;
+        }
+        let decl = self.types_get_for_file(&receiver, chan.span.file_id)?;
+        let modules = self.file_modules.borrow();
+        let module = modules.get(&decl.span.file_id)?;
+        Some(matches!(
+            module.as_slice(),
+            [concurrency, nvchan] | [_, concurrency, nvchan]
+                if concurrency == "concurrency" && nvchan == "nvchan"
+        ))
+    }
+
     fn f1_expr(
         &self,
         e: &Expr,
@@ -14526,6 +14550,38 @@ impl<'a> TypeCheckCtx<'a> {
                 }
             }
             ExprKind::Select { arms } => {
+                // Plan 244 Ф.2 (owner, 2026-12-05): one `select` arbitrates
+                // channels of ONE family — `std.concurrency.nvchan`
+                // (`ChanRx`/`ChanTx`) or the intrinsic `Channel`
+                // (`ChanReader`/`ChanWriter`). Refused here, with a code,
+                // where it used to die in the emitter.
+                let mut first_family: Option<bool> = None;
+                for arm in arms {
+                    let family = match &arm.op {
+                        SelectOp::Recv { chan, .. } | SelectOp::Send { chan, .. } => {
+                            Some((chan, self.select_channel_is_nvchan(chan, scope)))
+                        }
+                        SelectOp::Default => None,
+                    };
+                    if let Some((chan, Some(is_nvchan))) = family {
+                        match first_family {
+                            None => first_family = Some(is_nvchan),
+                            Some(first) => {
+                                if first != is_nvchan {
+                                    errors.push(Diagnostic::new(
+                                        "[E_SELECT_CHANNEL_FAMILIES] `select` cannot mix \
+                                         `std.concurrency.nvchan` channels (`ChanRx`/`ChanTx`) \
+                                         with the intrinsic `Channel` (`ChanReader`/`ChanWriter`): \
+                                         one `select` has one arbiter. Use channels of one family \
+                                         in a `select`. [Plan 244 Ф.2]"
+                                            .to_string(),
+                                        chan.span,
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                }
                 for arm in arms {
                     match &arm.op {
                         SelectOp::Recv { chan, .. } => {
