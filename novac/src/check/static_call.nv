@@ -394,11 +394,19 @@ fn Checker @head_is_namespace(kids []Node) -> bool {
 }
 
 /// Does the asking file see a static function owned by the namespace `name`?
+///
+/// WHAT MAKES THE ROW REAL is the link surface: a namespace static is read
+/// ONLY where the shell already carries its symbol, `Nova_<owner>_static_<name>`
+/// -- std's ABI, compiled by the oracle. That is the one proof of std origin
+/// (a module's name proves nothing: a handed file may declare `fn Json.f`
+/// under any module it likes), and it is what this slice is: compatibility
+/// with the symbols that exist, not a new form.
 fn Checker @namespace_has_static(name str) -> bool {
     for i in 0..@ctx.fns.rows.len() {
         ro fd = @ctx.fns.rows[i]
         if fd.owner_name != name { continue }
         if !@has_selected_fn(FnRow(i)) { continue }
+        if !@ctx.interop.has(c_static_symbol(@ctx, FnRow(i), []TyId.new())) { continue }
         if @res.sees_decl(false, fd.handed_from, name) { return true }
     }
     false

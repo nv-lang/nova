@@ -185,6 +185,10 @@ export fn HandedBodies @tree_of(row FnRow) -> int {
 export fn Ctx @instantiates(row FnRow, args []TyId) -> bool {
     if @fns.compiles_body(row) { return false }
     if @handed.decl_of(row).is_none() { return false }
+    // A NAMESPACE static is never this unit's to make: it is read only where
+    // the shell carries its symbol (check/static_call.nv), and a body printed
+    // here under `Nova_<owner>_static_<name>` would be a second definition.
+    if @fns.rows[raw_row(row)].owner_name != "" { return false }
     if @is_host_os_bridge(row) { return false }
     ro fd = @fns.rows[raw_row(row)]
     if args.len() != fd.tparam_cnt { return false }

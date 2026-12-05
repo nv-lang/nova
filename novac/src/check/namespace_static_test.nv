@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// novac/src/check/namespace_static_test.nv -- a static function owned by a
+// name no type declares (`fn Json.parse`), read as COMPATIBILITY WITH THE
+// SHELL: the row is real only where the link surface already carries its
+// symbol `Nova_<owner>_static_<name>` (std's ABI). What a single-file fixture
+// cannot build is built here -- a HANDED file that is not std -- and the
+// controls say what does NOT make a namespace: a module's name, an export, a
+// declaration alone.
+//
+// Donor: none -- the rule is the ABI's own; the test shape is check_test.nv's.
+// Guarded by: check-novac-module-tests.sh, and the fixtures
+// novac/fixtures/namespace_static for the file-level door.
+module novac.check
+
+import ../source.{SourceText}
+import ../lex.{lex}
+import ../parse.{parse}
+import ../sem.{collect, InteropTable}
+import ../tree.{Node}
+
+/// The first diagnostic of `text`, checked against the trees of `handed`
+/// and a shell that carries exactly `syms` -- "" when the file is clean.
+fn ns_first(text str, handed []str, syms []str) -> str {
+    ro src = SourceText { text }
+    ro tree = parse(lex(text))
+    mut decls = []Node.new()
+    for h in handed { decls.push(parse(lex(h))) }
+    mut shell = InteropTable.new()
+    for s in syms { shell.add(s) }
+    ro (diags, _) = check(tree, src, collect(tree, decls, shell))
+    if diags.len() == 0 { return "" }
+    diags[0].message
+}
+
+/// A caller of `Json.parse` importing `Json` from the module `mod`.
+fn ns_caller(mod str) -> str =>
+    "module p\n\nimport ${mod}.{Json}\n\nfn f(s str) -> int {\n    Json.parse(s)\n}\n"
+
+/// A handed module declaring a static function under a name no type declares.
+fn ns_handed(mod str, exported bool) -> str {
+    ro e = if exported { "export " } else { "" }
+    "module ${mod}\n\n${e}fn Json.parse(s str) -> int {\n    1\n}\n"
+}
+
+test "a handed file's `fn Json.parse` owns nothing while the shell carries no such symbol" {
+    // The module is named like std's, the declaration is exported, the file
+    // is outside the program -- none of it makes a namespace. The call names
+    // an unknown name, as before the form was read at all.
+    ro msg = ns_first(ns_caller("encoding.json"), []str.of(ns_handed("encoding.json", true)), []str.new())
+    assert(msg.contains("unknown name `Json`"), msg)
+}
+
+test "control: with the symbol on the link surface the same handed file is a namespace" {
+    ro msg = ns_first(ns_caller("encoding.json"), []str.of(ns_handed("encoding.json", true)),
+                      []str.of("Nova_Json_static_parse"))
+    assert(msg == "", msg)
+}
+
+test "a namespace static is reached only through an import of its name from its module (D29)" {
+    ro handed = []str.of(ns_handed("encoding.json", true))
+    ro syms = []str.of("Nova_Json_static_parse")
+    // Not imported at all.
+    ro bare = "module p\n\nfn f(s str) -> int {\n    Json.parse(s)\n}\n"
+    assert(ns_first(bare, handed, syms).contains("unknown name `Json`"), "no import: unknown name")
+    // Imported from a module whose last segment is another one's.
+    ro wrong = ns_first(ns_caller("encoding.hex"), handed, syms)
+    assert(wrong.contains("unknown name `Json`"), "wrong module: unknown name")
+    // Not exported by its module.
+    ro private = ns_first(ns_caller("encoding.json"), []str.of(ns_handed("encoding.json", false)), syms)
+    assert(private.contains("unknown name `Json`"), "a private declaration owns nothing")
+}
+
+test "control: a bound value of the owner's name hides the namespace (D29)" {
+    ro shadow = "module p\n\nimport encoding.json.{Json}\n\nfn f(s str) -> int {\n    ro Json = 1\n    Json.parse(s)\n}\n"
+    ro msg = ns_first(shadow, []str.of(ns_handed("encoding.json", true)), []str.of("Nova_Json_static_parse"))
+    assert(msg.contains("no such method"), msg)
+}

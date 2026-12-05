@@ -543,16 +543,18 @@ fn harvest_fn(kids []Node, handed_from str, own_module str, types []TypeDef, mut
     // owner is a name the module declares no type for. No type is made of it;
     // the row carries the name as written, and only an EXPORTED one is
     // registered -- a namespace static is another module's by definition here.
-    // THE SLICE IS std's (handed files that are not the program's): there the
-    // owner's name and its C symbol, `Nova_<owner>_static_<name>`, are the
-    // oracle's ABI and each owner lives in ONE module. A program module's
-    // namespace static is not registered yet: two program modules may own one
-    // name, the import's last segment does not tell them apart, and the symbol
-    // above would be one for both.
+    // THE ROW IS NOT YET A CALL: the slice is COMPATIBILITY WITH std's EXISTING
+    // ABI, and what proves a row is std's is its C symbol,
+    // `Nova_<owner>_static_<name>`, ALREADY ON THE LINK SURFACE (the shell the
+    // oracle compiled carries it). The call door asks exactly that
+    // (check/static_call.nv): a handed file that merely declares `fn Json.f`
+    // owns nothing until the shell carries `Nova_Json_static_f`. Neither the
+    // module's name nor its being outside the program proves std origin; the
+    // symbol does.
     // The name must be NO type at all -- not a type the registry failed to read
     // (a private one of another module would otherwise turn into a namespace).
     ro ns_static = is_static && !is_ty(recv_t) && recv_tp_cnt == 0 && recv_name != "" && exported &&
-        !program_module && defs.def_of(recv_name).is_none()
+        defs.def_of(recv_name).is_none()
     if (!is_free && !is_ty(recv_t) && !ns_static) || !is_ty(ret_t) { return key }
     // A signature is valid only if ALL its types are known, including
     // its parameters. Otherwise std overloads would land in the table

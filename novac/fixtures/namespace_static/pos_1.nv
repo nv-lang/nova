@@ -3,8 +3,10 @@ module namespace_static.pos_1
 // A STATIC FUNCTION ON A NAMESPACE (`fn Json.parse`, std/encoding/json.nv):
 // its owner names no type -- it is the module's namespace -- and the call
 // reaches it through the name the file imported, like a type's static.
-// The slice reads these owners in std's modules only (each name lives in one
-// module there); a program module's namespace static is not read yet.
+// The slice is COMPATIBILITY WITH THE SHELL: a namespace static is read only
+// where the link surface already carries `Nova_<owner>_static_<name>` (std's
+// ABI). No new form -- a handed file that declares `fn Json.f` owns nothing
+// until the shell carries that symbol.
 import std.encoding.json.{Json, JsonValue, ParseJsonError}
 
 fn parse(s str) -> Result[JsonValue, ParseJsonError] {
