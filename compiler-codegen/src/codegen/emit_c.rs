@@ -28286,69 +28286,91 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         }
         let known_names: std::collections::HashSet<String> =
             nodes.iter().map(|(name, _, _)| name.clone()).collect();
-        let mut remaining: Vec<(String, Vec<String>, String)> = nodes;
-        let mut emitted: std::collections::HashSet<String> = std::collections::HashSet::new();
-        let mut sorted: Vec<(String, Vec<String>, String)> = Vec::with_capacity(remaining.len());
-        loop {
-            if remaining.is_empty() { break; }
-            let mut next_remaining = Vec::new();
-            let mut progress = false;
-            for node in remaining.drain(..) {
-                let deps_satisfied = node.1.iter().all(|elem| {
-                    if elem.ends_with('*') { return true; } // pointer — fwd-decl only, no edge
-                    // Mirrors the retired `render_value_composite_typedefs`'s
-                    // defensive `_p`-suffix strip for tuple/fixarr element
-                    // strings (a mangled-arg convention elsewhere in this
-                    // file sometimes substitutes `_p` for a literal `*`) —
-                    // carried over for byte-behavior parity on that sub-case.
-                    //
-                    // [M-chan-nested-mono-value-dep-order] (wave 0.1.2, bug
-                    // catalog item 2, 2026-11-03): the strip must not REPLACE
-                    // the element name — a NESTED generic instantiation whose
-                    // LAST mangled arg is itself pointer-mangled ends in `_p`
-                    // as part of its OWN node name (`ChanPair[Result[str,str]]`
-                    // has a by-value field `NovaValue_ChanTx____NovaRes_nova_str_nova_str_p`
-                    // — the trailing `_p` belongs to the arg, the field is NOT
-                    // a pointer). Stripping it looked up
-                    // `NovaValue_ChanTx____NovaRes_nova_str_nova_str`, found
-                    // nothing in `known_names`, and declared the dep satisfied
-                    // — ChanPair sorted BEFORE ChanTx/ChanRx and the emitted C
-                    // died with "field has incomplete type" / "unknown type
-                    // name" (only `Chan[str/int/bool]`, whose args are not
-                    // `_p`-suffixed, ever worked). Both candidates — the name
-                    // as-is and the `_p`-stripped form — now count as the dep
-                    // node; the edge is satisfied when the exact-name node is
-                    // emitted, or when the stripped candidate is (the pointer
-                    // case the strip was added for).
-                    let stripped = elem.trim_end_matches("_p");
-                    let known_as_is = known_names.contains(elem);
-                    let known_stripped = known_names.contains(stripped);
-                    let done_as_is = emitted.contains(elem);
-                    let done_stripped = emitted.contains(stripped);
-                    (!known_as_is && !known_stripped) || done_as_is || done_stripped
-                });
-                if deps_satisfied {
-                    emitted.insert(node.0.clone());
-                    sorted.push(node);
-                    progress = true;
-                } else {
-                    next_remaining.push(node);
+        // Registry 221.1 TBD (the nvchan select waiters). Pass 1 is the sort as
+        // it always was; a file where every node that holds an `Option` BY
+        // VALUE (`SelectRecv[Req] { Option[Req] slot; }`) stands after the
+        // definition of that Option keeps its order byte for byte. Only when
+        // a holder comes first is anything added: the typedef becomes a node
+        // of this graph (with its value-record payload as its one dependency)
+        // or, when another node's own text already carries it, the holder
+        // gets an edge to that node; then the section is sorted again.
+        let topo_sort = |nodes: Vec<(String, Vec<String>, String)>,
+                         known_names: &std::collections::HashSet<String>| {
+            let mut remaining = nodes;
+            let mut emitted: std::collections::HashSet<String> = std::collections::HashSet::new();
+            let mut sorted: Vec<(String, Vec<String>, String)> = Vec::with_capacity(remaining.len());
+            loop {
+                if remaining.is_empty() { break; }
+                let mut next_remaining = Vec::new();
+                let mut progress = false;
+                for node in remaining.drain(..) {
+                    let deps_satisfied = node.1.iter().all(|elem| {
+                        if elem.ends_with('*') { return true; } // pointer — fwd-decl only, no edge
+                            // Mirrors the retired `render_value_composite_typedefs`'s
+                            // defensive `_p`-suffix strip for tuple/fixarr element
+                            // strings (a mangled-arg convention elsewhere in this
+                            // file sometimes substitutes `_p` for a literal `*`) —
+                            // carried over for byte-behavior parity on that sub-case.
+                            //
+                            // [M-chan-nested-mono-value-dep-order] (wave 0.1.2, bug
+                            // catalog item 2, 2026-11-03): the strip must not REPLACE
+                            // the element name — a NESTED generic instantiation whose
+                            // LAST mangled arg is itself pointer-mangled ends in `_p`
+                            // as part of its OWN node name (`ChanPair[Result[str,str]]`
+                            // has a by-value field `NovaValue_ChanTx____NovaRes_nova_str_nova_str_p`
+                            // — the trailing `_p` belongs to the arg, the field is NOT
+                            // a pointer). Stripping it looked up
+                            // `NovaValue_ChanTx____NovaRes_nova_str_nova_str`, found
+                            // nothing in `known_names`, and declared the dep satisfied
+                            // — ChanPair sorted BEFORE ChanTx/ChanRx and the emitted C
+                            // died with "field has incomplete type" / "unknown type
+                            // name" (only `Chan[str/int/bool]`, whose args are not
+                            // `_p`-suffixed, ever worked). Both candidates — the name
+                            // as-is and the `_p`-stripped form — now count as the dep
+                            // node; the edge is satisfied when the exact-name node is
+                            // emitted, or when the stripped candidate is (the pointer
+                            // case the strip was added for).
+                        let stripped = elem.trim_end_matches("_p");
+                        let known_as_is = known_names.contains(elem);
+                        let known_stripped = known_names.contains(stripped);
+                        let done_as_is = emitted.contains(elem);
+                        let done_stripped = emitted.contains(stripped);
+                        (!known_as_is && !known_stripped) || done_as_is || done_stripped
+                    });
+                    if deps_satisfied {
+                        emitted.insert(node.0.clone());
+                        sorted.push(node);
+                        progress = true;
+                    } else {
+                        next_remaining.push(node);
+                    }
                 }
+                if !progress {
+                    eprintln!(
+                        "[render_unified_value_types] no progress with {} node(s) remaining \
+                         (real by-value cycle — C-impossible, should have been rejected earlier \
+                         — or a mono-name mismatch bug): {:?}. Emitting in original order; \
+                         expect a downstream C compile error, not a hang.",
+                        next_remaining.len(),
+                        next_remaining.iter().map(|n| n.0.clone()).collect::<Vec<_>>(),
+                    );
+                    sorted.extend(next_remaining);
+                    break;
+                }
+                remaining = next_remaining;
             }
-            if !progress {
-                eprintln!(
-                    "[render_unified_value_types] no progress with {} node(s) remaining \
-                     (real by-value cycle — C-impossible, should have been rejected earlier \
-                     — or a mono-name mismatch bug): {:?}. Emitting in original order; \
-                     expect a downstream C compile error, not a hang.",
-                    next_remaining.len(),
-                    next_remaining.iter().map(|n| n.0.clone()).collect::<Vec<_>>(),
-                );
-                sorted.extend(next_remaining);
-                break;
-            }
-            remaining = next_remaining;
-        }
+            sorted
+        };
+        let known_names: std::collections::HashSet<String> =
+            nodes.iter().map(|(name, _, _)| name.clone()).collect();
+        let sorted = topo_sort(nodes, &known_names);
+        let sorted = lift_option_typedefs_before_their_holders(
+            sorted,
+            &self.novaopt_vr_typedefs_buf,
+            &self.novaopt_value_types,
+            &self.novaopt_typedefs_buf,
+            topo_sort,
+        );
         let mut out = String::new();
         for (_, _, text) in sorted {
             out.push_str(&text);
@@ -69937,4 +69959,141 @@ mod nested_record_lit_tests {
         assert!(e.expected_record_type.is_none(),
             "expected_record_type restored after nested emit");
     }
+}
+
+/// Registry 221.1 TBD: after the first sort, a node that holds an `Option` BY
+/// VALUE must stand after that Option's definition -- either a node earlier
+/// in the section whose text defines it, or the typedef's own place in a
+/// later part of the file. When every holder does, the section is returned
+/// untouched. Otherwise, for each Option that is defined too late:
+///   * a node's text defines it -> every holder before that node gets an edge
+///     to it (the node's name joins the holder's fields);
+///   * nobody's text defines it -> its block (typedef, prototype and
+///     comparison function) is taken out of its buffer -- the value-record
+///     one or the lazy Option one -- and becomes a node, with its
+///     value-record payload as its only dependency;
+/// and the section is sorted again. Such a file could not compile before, so
+/// no output that compiled changes.
+fn lift_option_typedefs_before_their_holders(
+    sorted: Vec<(String, Vec<String>, String)>,
+    vr_buf: &std::cell::RefCell<String>,
+    value_types: &std::cell::RefCell<std::collections::HashMap<String, String>>,
+    lazy_buf: &std::cell::RefCell<String>,
+    topo_sort: impl Fn(
+        Vec<(String, Vec<String>, String)>,
+        &std::collections::HashSet<String>,
+    ) -> Vec<(String, Vec<String>, String)>,
+) -> Vec<(String, Vec<String>, String)> {
+    const HEAD: &str = "typedef struct NovaOpt_";
+    let defined_by = |text: &str| -> Vec<String> {
+        text.lines()
+            .filter_map(|l| l.strip_prefix(HEAD))
+            .map(|tail| format!("NovaOpt_{}", &tail[..tail.find(" {").unwrap_or(tail.len())]))
+            .collect()
+    };
+    // Where each Option is defined: the index of the first node whose text
+    // defines it, or None when no node's text does.
+    let mut def_at: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for (i, (_, _, text)) in sorted.iter().enumerate() {
+        for name in defined_by(text) {
+            def_at.entry(name).or_insert(i);
+        }
+    }
+    let mut held_too_early: Vec<(usize, String)> = Vec::new();
+    for (i, (_, fields, _)) in sorted.iter().enumerate() {
+        for f in fields {
+            if f.starts_with("NovaOpt_") && !f.ends_with('*') && def_at.get(f).is_none_or(|d| *d > i) {
+                held_too_early.push((i, f.clone()));
+            }
+        }
+    }
+    if held_too_early.is_empty() {
+        return sorted;
+    }
+    let late: std::collections::HashSet<String> =
+        held_too_early.iter().map(|(_, f)| f.clone()).collect();
+    let mut nodes = sorted;
+    let (vr_taken, lazy_taken) = {
+        let held_names: std::collections::HashSet<&str> = late.iter().map(String::as_str).collect();
+        let vr = take_vr_typedefs_held_by_value(vr_buf, value_types, &held_names, &def_at);
+        let lazy =
+            take_vr_typedefs_held_by_value(lazy_buf, &std::cell::RefCell::new(Default::default()), &held_names, &def_at);
+        (vr, lazy)
+    };
+    for (holder, name) in &held_too_early {
+        if let Some(&d) = def_at.get(name) {
+            let provider = nodes[d].0.clone();
+            if !nodes[*holder].1.contains(&provider) {
+                nodes[*holder].1.push(provider);
+            }
+        }
+    }
+    nodes.extend(vr_taken);
+    nodes.extend(lazy_taken);
+    let known_names: std::collections::HashSet<String> =
+        nodes.iter().map(|(name, _, _)| name.clone()).collect();
+    topo_sort(nodes, &known_names)
+}
+
+/// Take out of `buf` the blocks of the Options in `held_names` that no node's
+/// text defines (`defined_somewhere`), and hand them back as nodes
+/// `(NovaOpt_<sani>, [dependencies], block)`. A block starts at its
+/// `typedef struct NovaOpt_<sani> {` line and runs to the next `typedef` line
+/// of another kind (so it carries the typedef's own prototype and comparison
+/// function, and never a forward typedef that belongs to something else). A
+/// dependency is the typedef's payload when `value_types` names one (the
+/// value-record buffer); otherwise none. The buffer keeps every other line.
+fn take_vr_typedefs_held_by_value(
+    buf: &std::cell::RefCell<String>,
+    value_types: &std::cell::RefCell<std::collections::HashMap<String, String>>,
+    held_names: &std::collections::HashSet<&str>,
+    defined_somewhere: &std::collections::HashMap<String, usize>,
+) -> Vec<(String, Vec<String>, String)> {
+    const HEAD: &str = "typedef struct NovaOpt_";
+    let vr = buf.borrow().clone();
+    if vr.is_empty() {
+        return Vec::new();
+    }
+    let mut blocks: Vec<(Option<String>, String)> = Vec::new();
+    for line in vr.lines() {
+        let starts_block = line
+            .strip_prefix(HEAD)
+            .map(|tail| tail[..tail.find(" {").unwrap_or(tail.len())].to_string());
+        let opens_other_unit =
+            line.starts_with("typedef ") && line.strip_prefix(HEAD).is_none();
+        match starts_block {
+            Some(sani) => blocks.push((Some(sani), String::new())),
+            None if blocks.is_empty() || opens_other_unit => blocks.push((None, String::new())),
+            None => {}
+        }
+        if let Some(last) = blocks.last_mut() {
+            last.1.push_str(line);
+            last.1.push('\n');
+        }
+    }
+    let mut held = Vec::new();
+    let mut kept = String::new();
+    for (sani, text) in blocks {
+        let take = sani.as_ref().is_some_and(|s| {
+            let name = format!("NovaOpt_{}", s);
+            held_names.contains(name.as_str()) && !defined_somewhere.contains_key(&name)
+        });
+        match sani.filter(|_| take) {
+            Some(sani) => {
+                let deps: Vec<String> = value_types
+                    .borrow()
+                    .get(&sani)
+                    .filter(|c| !c.is_empty())
+                    .cloned()
+                    .into_iter()
+                    .collect();
+                held.push((format!("NovaOpt_{}", sani), deps, text));
+            }
+            _ => kept.push_str(&text),
+        }
+    }
+    if !held.is_empty() {
+        *buf.borrow_mut() = kept;
+    }
+    held
 }
