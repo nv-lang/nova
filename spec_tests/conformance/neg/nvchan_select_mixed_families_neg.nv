@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_SELECT_CHANNEL_FAMILIES
+//
+// Plan 244 Ф.2 (owner, 2026-12-05): one `select` arbitrates channels of
+// ONE family — `std.concurrency.nvchan` (`ChanRx`/`ChanTx`) or the
+// intrinsic `Channel` (`ChanReader`/`ChanWriter`). The mixed form used to
+// die in the emitter without a code; the checker refuses it now. The
+// intrinsic `Channel` is to be removed later, once nvchan reaches parity.
+
+module neg.nvchan_select_mixed_families_neg
+
+import std.concurrency.nvchan.{Chan}
+
+fn main() Io -> () {
+    ro a = Chan[int].new(1)
+    ro (tx, rx) = Channel[int].new(1)
+    ro b = Chan[int].new(1)
+    select {
+        Some(v) = a.rx => { println(v) }
+        // nova:expect E_SELECT_CHANNEL_FAMILIES -- a nvchan receive arm next to an intrinsic one
+        Some(v) = rx => { println(v) }
+    }
+    select {
+        Some(v) = rx => { println(v) }
+        // nova:expect E_SELECT_CHANNEL_FAMILIES -- an intrinsic receive arm next to a nvchan send arm; a `_` arm does not make it legal
+        a.tx.send(1) => { println("sent") }
+        _ => { println("neither") }
+    }
+    select {
+        tx.send(1) => { println("sent") }
+        // nova:expect E_SELECT_CHANNEL_FAMILIES -- an intrinsic send arm next to a nvchan send arm
+        b.tx.send(1) => { println("sent") }
+    }
+}
