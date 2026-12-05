@@ -6142,11 +6142,12 @@ mod tests {
 
         // The positions: the slot is lent.
         let main = c_function_body(&c, "nova_unit nova_fn_main_impl(void) {");
-        let slots = main.matches("Nova_str_method_bytes__sret(s, (&").count();
+        // Every call that writes a view of `s` into a slot of `main`.
+        let slots = main.matches("__sret(s, (&").count();
         assert_eq!(
             slots,
-            5,
-            "the direct argument, the `ro` binding, the free function, the generic callee and the `ro` binding of the `once` call -- each lends one slot:\n{main}"
+            9,
+            "the direct argument, the `ro` binding, the free function, the generic callee, the `once` call, the three returned views bound in `main` and the returned view that is a direct argument -- each lends one slot:\n{main}"
         );
         assert!(main.contains("Nova_Vec____nova_byte _nv_tmp_") && main.contains("= {0};"), "the slots are declared in the caller's frame:\n{main}");
         // A named argument: the lowering's own statement is rewritten -- the
@@ -6175,6 +6176,30 @@ mod tests {
             main.matches("__nova_arg_src1 = Nova_str_method_bytes__sret(").count() == 2,
             "both named calls (plain and with a side effect) lend a slot:\n{main}"
         );
+        // A view RETURNED by a function: the producer writes into the caller's
+        // buffer. Four spellings of the tail, each variant forwards `_out`.
+        for (variant, forwards) in [
+            ("15d488_ret_coerce__sret(nova_str s, Nova_Vec____nova_byte* _out) {", "Nova_str_method_bytes__sret(s, _out)"),
+            ("14d488_ret_bytes__sret(nova_str s, Nova_Vec____nova_byte* _out) {", "Nova_str_method_bytes__sret(s, _out)"),
+            ("13d488_ret_stmt__sret(nova_str s, Nova_Vec____nova_byte* _out) {", "Nova_str_method_bytes__sret(s, _out)"),
+            ("14d488_ret_chain__sret(nova_str s, Nova_Vec____nova_byte* _out) {", "14d488_ret_bytes__sret(s, _out)"),
+        ] {
+            let body = c_function_body(&c, variant);
+            assert!(body.contains(forwards), "{variant} does not forward the caller's buffer:\n{body}");
+        }
+        // The producer that returns a heap pointer keeps its plain form.
+        let plain = c_function_body(&c, "14d488_ret_bytes(nova_str s) {");
+        assert!(plain.contains("return Nova_str_method_bytes(s);"), "the plain form allocates:\n{plain}");
+        assert!(main.contains("14d488_ret_chain__sret(s, (&"), "the returned view as a direct argument is lent:\n{main}");
+        // The same result stored after the producer's frame: the heap form.
+        for control in [
+            "19d488_frame_keptcall(Nova_D488Box* box, nova_str s) {",
+            "19d488_frame_keptpush(Nova_D488Box* box, nova_str s) {",
+        ] {
+            let body = c_function_body(&c, control);
+            assert!(body.contains("14d488_ret_bytes(s)"), "{control}: the heap form of the producer is expected:\n{body}");
+            assert!(!body.contains("__sret("), "{control}: a stored result got a stack slot:\n{body}");
+        }
         // The variant itself writes into the caller's buffer and forwards it.
         let variant = c_function_body(&c, "Nova_str_method_bytes__sret(nova_str nova_self, Nova_Vec____nova_byte* _out) {");
         assert!(variant.contains("_out);"), "the variant forwards the caller's buffer:\n{variant}");

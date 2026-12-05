@@ -1580,6 +1580,13 @@ pub fn sret_sole_tail_producer(fd: &FnDecl) -> Option<&Expr> {
     match &fd.body {
         FnBody::Expr(e) => sret_unwrap_tail(e),
         FnBody::Block(b) => {
+            // A block that is one `return e;` is an arrow body in block
+            // clothing: `e` is its tail.
+            if b.trailing.is_none() {
+                if let [Stmt::Return { value: Some(e), .. }] = b.stmts.as_slice() {
+                    return sret_unwrap_tail(e);
+                }
+            }
             if !sret_stmts_are_producer_free(&b.stmts) {
                 return None;
             }

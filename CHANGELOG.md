@@ -32,9 +32,10 @@ its own notes in `docs/dev/`.
   (`s.bytes()`) in a stack slot of the caller when the view does not escape:
   as a direct argument of a call to a declaration that keeps no such
   parameter -- by position or by name -- as a read-only binding read in
-  place, and in `main`. The bytes stay in the source string. A view that is
-  stored, returned from a function, or handed to a callable value (a
-  closure, a function parameter) is allocated as before (D488; row 2178).
+  place, in `main`, and as the result of a function read where it does not
+  escape. The bytes stay in the source string. A view that is stored, or
+  handed to a callable value (a closure, a function parameter), is allocated
+  as before (D488; row 2178).
 
 ### Removed
 
