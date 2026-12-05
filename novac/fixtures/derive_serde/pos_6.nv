@@ -1,0 +1,64 @@
+module derive_serde.pos_6
+
+// THE DERIVED `.deserialize` OF A SUM by its tagging (D345, D382): externally
+// tagged, a bare string is a unit variant and a one-key object its variant;
+// internally tagged, the tag is a field and a record variant's fields sit
+// beside it; adjacently tagged, the payload is under the content key. A name
+// that is no variant is refused. `json_decode` drives the method.
+import std.encoding.serde.{Serialize, Deserialize, json_decode}
+
+#impl(Serialize + Deserialize)
+type Shape enum
+    | Dot
+    | C(int)
+    | Seg(int, int)
+    | R { w int, h str }
+
+#serde(tag = "k")
+#impl(Serialize + Deserialize)
+type Inner enum
+    | Nil
+    | Rec { n int }
+
+#serde(tag = "t", content = "c")
+#impl(Serialize + Deserialize)
+type Adj enum
+    | Leaf
+    | Val(int)
+
+fn show(s Shape) -> str {
+    match s {
+        Dot => "dot"
+        C(x) => "c ${x}"
+        Seg(a, b) => "seg ${a} ${b}"
+        R { w, h } => "r ${w} ${h}"
+    }
+}
+
+fn main() {
+    ro a = json_decode[Shape]("{\"Seg\":[1,4]}")
+    match a {
+        Ok(s) => { println(show(s)) }
+        Err(_) => { println("fail") }
+    }
+    ro b = json_decode[Shape]("\"Dot\"")
+    match b {
+        Ok(s) => { println(show(s)) }
+        Err(_) => { println("fail") }
+    }
+    ro c = json_decode[Shape]("{\"Nope\":1}")
+    match c {
+        Ok(_) => { println("accepted") }
+        Err(_) => { println("refused") }
+    }
+    ro d = json_decode[Inner]("{\"k\":\"Rec\",\"n\":5}")
+    match d {
+        Ok(Inner.Rec { n }) => { println(n) }
+        _ => { println("other") }
+    }
+    ro e = json_decode[Adj]("{\"t\":\"Val\",\"c\":9}")
+    match e {
+        Ok(Adj.Val(x)) => { println(x) }
+        _ => { println("other") }
+    }
+}

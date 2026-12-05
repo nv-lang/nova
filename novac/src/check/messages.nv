@@ -382,8 +382,6 @@ const SERDE_SHAPE_MSG = "outside the subset: `#impl(Serialize)` is derived for a
 
 const DESER_SHAPE_MSG = "outside the subset: `#impl(Deserialize)` is derived for a non-generic record with named fields -- a generic type and a record of unnamed fields are not synthesized yet (E2-b3)"
 
-const DESER_SUM_MSG = "outside the subset: `#impl(Deserialize)` of a record is derived -- a sum's `.deserialize` is a tagged dispatch over its variants, not synthesized yet (E2-b3)"
-
 /// A field of a positional tuple type: no static `.deserialize` reads a tuple.
 fn deser_tuple_msg(field str, ty str) -> str =>
     "outside the subset: a field of a positional tuple type is not deserialized yet (E2-b3) -- field `${field}` is `${ty}`"

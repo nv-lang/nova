@@ -1,14 +1,16 @@
-module derive_serde.neg_29
-
-// `#impl(Deserialize)` OF A SUM: the record's synthesis is written, a sum's
-// tagged dispatch over its variants is not yet.
-// NOVAC_EXPECT a sum's `.deserialize` is a tagged dispatch
+// A SUM'S PAYLOAD THAT DOES NOT DESERIALIZE (D345: payload eligibility mirrors
+// the record-field check): `B(Plain)` cannot be read, so `Sh` derives nothing.
+// NOVAC_EXPECT E_AUTO_DERIVE_FIELD_LACKS_PROTOCOL
 import std.encoding.serde.{Deserialize}
+
+type Plain {
+    n int
+}
 
 #impl(Deserialize)
 type Sh enum
-    | Dot
-    | Bee(int)
+    | A
+    | B(Plain)
 
 fn main() {
     println(1)

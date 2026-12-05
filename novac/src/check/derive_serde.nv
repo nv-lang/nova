@@ -213,10 +213,6 @@ fn Checker mut @judge_deserialize_fields(kids []Node) -> () {
             continue
         }
         if wrote { continue }
-        if td.kind == TypeKind.TkSum {
-            @report_first_leaf_of([]Node.of(dk[1]), DESER_SUM_MSG)
-            continue
-        }
         if td.tparam_cnt > 0 || !serde_shape_ok(td) {
             @report_first_leaf_of([]Node.of(dk[1]), DESER_SHAPE_MSG)
             continue

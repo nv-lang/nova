@@ -22,7 +22,8 @@ import ../builtins.{TypeKind, SLICE_HEAD}
 import ../types.{TyId, is_ty}
 import ../diag.{ice_at}
 import ../sem.{Ctx, TypeDef, decl_of_ty, field_range_of, raw_frow}
-import ../sem.{gate_names, prim_row_of, ty_source_name, raw_row}
+import ../sem.{gate_names, prim_row_of, ty_source_name, raw_row, raw_vrow, variant_range_of, no_vrow}
+import ../sem.{VariantRow, VariantDef}
 import ../resolve.{FnIndex}
 import ../tree.{Node}
 
@@ -37,8 +38,8 @@ const DESERIALIZE_METHOD = "deserialize"
 /// static `.deserialize` to be read through). Anything else is refused by
 /// the checker -- and so derives nothing here, by the same predicate.
 ///
-/// A SUM is not spelled yet: its `.deserialize` is a tagged dispatch, the
-/// step after records.
+/// A SUM gets its `.deserialize` by its tagging (D382): the tag read from
+/// the wire, then a dispatch over the variants.
 export fn derive_deserialize_decls(ctx Ctx, decls []Node) -> DerivedText {
     ro index = FnIndex.build(ctx.fns, target_os: ctx.target_os)
     consume sb = StringBuilder.new()
@@ -58,7 +59,13 @@ export fn derive_deserialize_decls(ctx Ctx, decls []Node) -> DerivedText {
                     starts.push(sb.byte_len())
                     owners.push(td.name)
                     protos.push(DESERIALIZE_PROTO)
-                    sb.append(spell_deser_record(ctx, td, decls))
+                    ro body = if td.kind == TypeKind.TkRecord {
+                        spell_deser_record(ctx, td, decls)
+                    } else {
+                        ro j = serde_judge_of(ctx, td, d, serde_type_args(decls, td).args, true)
+                        spell_deser_sum(ctx, td, j.tag, j.content)
+                    }
+                    sb.append(body)
                 }
             }
         }
@@ -70,13 +77,149 @@ export fn derive_deserialize_decls(ctx Ctx, decls []Node) -> DerivedText {
 /// `derive_deserialize_decls` for the conditions.
 fn deser_derivable(ctx Ctx, index FnIndex, td TypeDef, decls []Node, decl Node) -> bool {
     if !gate_names(ctx.gates, td.gate_off, td.gate_cnt, DESERIALIZE_PROTO) { return false }
-    if td.kind != TypeKind.TkRecord || td.tparam_cnt > 0 || !serde_shape_ok(td) { return false }
+    if td.tparam_cnt > 0 || !serde_shape_ok(td) { return false }
     if author_wrote_deserialize(ctx, index, td) { return false }
     ro read = serde_type_args(decls, td)
     if read.bad_msg != "" { return false }
     if serde_judge_of(ctx, td, decl, read.args, true).refusal != "" { return false }
     if serde_lacking_field(ctx, index, td) >= 0 { return false }
-    !has_tuple_field(ctx, td)
+    td.kind == TypeKind.TkSum || !has_tuple_field(ctx, td)
+}
+
+/// D345/D382, a sum: the tag is read -- the whole value when externally
+/// tagged (a bare string, or the one key of a one-key object), the `tag`
+/// field otherwise -- then each variant answers to its name, and a name that
+/// is none of theirs is `UnknownVariant` with the list of them. Externally
+/// and adjacently tagged, the payload is read under the variant's key or the
+/// content key; internally tagged, a record variant's fields sit in the same
+/// object as the tag and are read from `d` itself.
+fn spell_deser_sum(ctx Ctx, td TypeDef, tag str, content str) -> str {
+    consume sb = StringBuilder.new()
+    sb.append("\nfn ${td.name}.deserialize[D Deserializer](mut d D) -> Result[${td.name}, DeError] {\n")
+    if tag == "" {
+        sb.append("${DS1}ro __nv_tag str = if d.is_str()? {\n")
+        sb.append("${DS2}d.deser_str()?\n${DS1}} else {\n")
+        sb.append("${DS2}ro __nv_keys = d.map_keys()?\n")
+        sb.append("${DS2}if __nv_keys.len() != 1 {\n")
+        sb.append("${DS3}return Err(DeError.new(Syntax(\"externally-tagged enum expects a single-key object\")))\n")
+        sb.append("${DS2}}\n${DS2}__nv_keys[0]\n${DS1}}\n")
+    } else {
+        sb.append("${DS1}mut __nv_tsub = d.enter_field(\"${tag}\")?\n")
+        sb.append("${DS1}ro __nv_tag str = __nv_tsub.deser_str()?\n")
+    }
+    ro (first, cnt) = variant_range_of(td) ?? (no_vrow(), 0)
+    sb.append(spell_dispatch(ctx, td, first, cnt, 0, tag, content))
+    sb.append("}\n")
+    sb
+}
+
+/// The dispatch from the `j`-th variant on: `if __nv_tag == "V" { <arm> }
+/// else if ... { } else { UnknownVariant }`.
+fn spell_dispatch(ctx Ctx, td TypeDef, first VariantRow, cnt int, j int, tag str, content str) -> str {
+    if j >= cnt { return spell_unknown_variant(ctx, first, cnt) }
+    ro vd = ctx.variant_rows[raw_vrow(first) + j]
+    consume sb = StringBuilder.new()
+    sb.append("${DS1}if __nv_tag == \"${vd.name}\" {\n")
+    sb.append(spell_arm(ctx, vd, tag, content))
+    sb.append("${DS1}} else ")
+    sb.append(spell_dispatch(ctx, td, first, cnt, j + 1, tag, content))
+    sb
+}
+
+/// The last arm: the tag is no variant's name.
+fn spell_unknown_variant(ctx Ctx, first VariantRow, cnt int) -> str {
+    consume sb = StringBuilder.new()
+    sb.append("{\n${DS2}ro __nv_exp = []str.of(")
+    for j in 0..cnt {
+        if j > 0 {
+            sb.append(", ")
+        } else {
+            // The first name needs no separator.
+        }
+        sb.append("\"${ctx.variant_rows[raw_vrow(first) + j].name}\"")
+    }
+    sb.append(")\n")
+    sb.append("${DS2}ro __nv_uv = UnknownVariant { name: __nv_tag, expected: __nv_exp }\n")
+    sb.append("${DS2}Err(DeError.new(__nv_uv))\n${DS1}}\n")
+    sb
+}
+
+/// One variant's arm, ending in `Ok(<the variant>)`.
+fn spell_arm(ctx Ctx, vd VariantDef, tag str, content str) -> str {
+    consume sb = StringBuilder.new()
+    if vd.payload_cnt == 0 {
+        sb.append("${DS2}Ok(${vd.name})\n")
+    } else if tag != "" && content == "" {
+        // Internal: the fields are in THIS object.
+        sb.append(spell_sub_fields(ctx, vd, "d", 2))
+        sb.append(sum_ctor(ctx, vd, 2))
+    } else {
+        ro enter = if tag == "" { "enter_key(\"${vd.name}\")" } else { "enter_field(\"${content}\")" }
+        sb.append("${DS2}ro __nv_sub = d.${enter}?\n")
+        sb.append(spell_payload_of(ctx, vd, 2))
+        sb.append(sum_ctor(ctx, vd, 2))
+    }
+    sb
+}
+
+/// A positional payload from `__nv_sub`: its one element, or each of a
+/// tuple's by index, each read into `__nv_p<i>`.
+fn spell_payload_of(ctx Ctx, vd VariantDef, depth int) -> str {
+    consume sb = StringBuilder.new()
+    if ctx.payload_names[vd.payload_off] != "" {
+        sb.append(spell_sub_fields(ctx, vd, "__nv_sub", depth))
+    } else {
+        for p in 0..vd.payload_cnt {
+            if vd.payload_cnt > 1 {
+                sb.append("${pad(depth)}ro __nv_e${p} = __nv_sub.enter_index(${p})?\n")
+                sb.append(read_lines(ctx, "__nv_p${p}", ctx.payload_types[vd.payload_off + p], "__nv_e${p}", depth))
+            } else {
+                sb.append(read_lines(ctx, "__nv_p0", ctx.payload_types[vd.payload_off], "__nv_sub", depth))
+            }
+        }
+    }
+    sb
+}
+
+/// The fields of a record variant from the cursor `from`, each under its name.
+fn spell_sub_fields(ctx Ctx, vd VariantDef, from str, depth int) -> str {
+    consume sb = StringBuilder.new()
+    for p in 0..vd.payload_cnt {
+        ro name = ctx.payload_names[vd.payload_off + p]
+        sb.append("${pad(depth)}ro __nv_e${p} = ${from}.enter_field(\"${name}\")?\n")
+        sb.append(read_lines(ctx, name, ctx.payload_types[vd.payload_off + p], "__nv_e${p}", depth))
+    }
+    sb
+}
+
+/// `Ok(<the variant>)`: a positional variant is a call; a record-form one is
+/// bound first, the position its constructor is compiled in.
+fn sum_ctor(ctx Ctx, vd VariantDef, depth int) -> str {
+    consume sb = StringBuilder.new()
+    if ctx.payload_names[vd.payload_off] != "" {
+        sb.append("${pad(depth)}ro __nv_v = ${vd.name} { ")
+        for p in 0..vd.payload_cnt {
+            if p > 0 {
+                sb.append(", ")
+            } else {
+                // The first name needs no separator.
+            }
+            sb.append(ctx.payload_names[vd.payload_off + p])
+        }
+        sb.append(" }\n${pad(depth)}Ok(__nv_v)\n")
+    } else {
+        sb.append("${pad(depth)}Ok(${vd.name}(")
+        for p in 0..vd.payload_cnt {
+            if p > 0 {
+                sb.append(", ")
+            } else {
+                // The first name needs no separator.
+            }
+            sb.append("__nv_p${p}")
+        }
+        sb.append("))\n")
+    }
+    sb
 }
 
 /// D77 for the static method: the author's own `fn T.deserialize` wins over

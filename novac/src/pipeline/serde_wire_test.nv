@@ -128,7 +128,9 @@ test "deserialize: allow_unknown drops the scan; a record, a newtype and a sum w
     ro got = deser_of(prog_of("#serde(allow_unknown)\n#impl(Deserialize)\ntype Pd {\n    n int\n}"))
     assert(!got.contains("map_keys"), got)
     assert(deser_of(prog_of("#impl(Deserialize)\ntype Pd int")) == "", "newtype: refused, nothing spelled")
-    assert(deser_of(prog_of("#impl(Deserialize)\ntype Pd enum\n    | A\n")) == "", "sum: not yet")
+    ro sum = deser_of(prog_of("#impl(Deserialize)\ntype Pd enum\n    | A\n    | B(int)\n"))
+    assert(sum.contains("        if __nv_tag == \"A\" {\n            Ok(A)\n        } else if __nv_tag == \"B\" {\n"), sum)
+    assert(sum.contains("            ro __nv_sub = d.enter_key(\"B\")?\n"), sum)
     assert(deser_of(prog_of("#impl(Deserialize)\ntype Pd[T] {\n    v T\n}")) == "", "generic")
     assert(deser_of(prog_of("#impl(Deserialize)\ntype Pd {\n    #serde(skip)\n    c str\n    #serde(skip, rename = \"x\")\n    n int\n}")) == "", "refused annotations")
 }
@@ -144,4 +146,17 @@ test "a sum, adjacently tagged: the payload under the content key, a unit varian
     assert(got.contains("        Dot => {\n            s.begin_struct(\"Sh\", 1)?\n            s.struct_field(\"t\")?\n            s.serialize_str(\"Dot\")?\n            s.end_struct()\n        }\n"), got)
     assert(got.contains("        C(p0) => {\n            s.begin_struct(\"Sh\", 2)?\n            s.struct_field(\"t\")?\n            s.serialize_str(\"C\")?\n            s.struct_field(\"c\")?\n            s.serialize_int(p0)?\n            s.end_struct()\n        }\n"), got)
     assert(got.contains("            s.struct_field(\"c\")?\n            s.begin_seq(2)?\n"), got)
+}
+
+test "deserialize of a sum: the tag, the dispatch, the unknown variant (D345); internal and adjacent taggings (D382)" {
+    ro ext = deser_of(prog_of("#impl(Deserialize)\ntype Sh enum\n    | Dot\n    | R { w int, h str }\n"))
+    assert(ext.contains("    ro __nv_tag str = if d.is_str()? {\n        d.deser_str()?\n    } else {\n"), ext)
+    assert(ext.contains("        ro __nv_v = R { w, h }\n        Ok(__nv_v)\n"), ext)
+    assert(ext.contains("        ro __nv_uv = UnknownVariant { name: __nv_tag, expected: __nv_exp }\n"), ext)
+    ro int_tag = deser_of(prog_of("#serde(tag = \"k\")\n#impl(Deserialize)\ntype Sh enum\n    | Dot\n    | R { w int, h str }\n"))
+    assert(int_tag.contains("    mut __nv_tsub = d.enter_field(\"k\")?\n    ro __nv_tag str = __nv_tsub.deser_str()?\n"), int_tag)
+    assert(int_tag.contains("            ro __nv_e0 = d.enter_field(\"w\")?\n"), int_tag)
+    ro adj = deser_of(prog_of("#serde(tag = \"t\", content = \"c\")\n#impl(Deserialize)\ntype Sh enum\n    | Dot\n    | R { w int, h str }\n"))
+    assert(adj.contains("            ro __nv_sub = d.enter_field(\"c\")?\n"), adj)
+    assert(adj.contains("            ro __nv_e0 = __nv_sub.enter_field(\"w\")?\n"), adj)
 }
