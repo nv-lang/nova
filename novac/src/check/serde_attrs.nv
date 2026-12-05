@@ -81,6 +81,8 @@ export type SerdeRecord {
 export type SerdeJudge {
     refusal str /// "" when the annotations are legal
     record SerdeRecord /// meaningful for a record whose refusal is ""
+    tag str /// a sum's tagging key: "" externally tagged, else `#serde(tag="...")`
+    content str /// a sum's content key beside `tag` (adjacent tagging); "" when none
 }
 
 /// Is `v` one of the five conventions of `rename_all = "..."`, by their own
@@ -364,7 +366,10 @@ export fn serde_judge_of(ctx Ctx, td TypeDef, decl Node, args []SerdeArg, needs_
         Some(m) => { return serde_refused(m) }
         None => {}
     }
-    if sum { return SerdeJudge { refusal: "", record: serde_no_record() } }
+    if sum {
+        ro (tag, content) = tag_keys(args)
+        return SerdeJudge { refusal: "", record: serde_no_record(), tag, content }
+    }
     // The type's own options (D435 Ф.1.2, D436).
     mut rename_all = ""
     mut allow = false
@@ -419,7 +424,22 @@ export fn serde_judge_of(ctx Ctx, td TypeDef, decl Node, args []SerdeArg, needs_
             }
         }
     }
-    SerdeJudge { refusal: "", record: SerdeRecord { rename_all, allow_unknown: allow, fields } }
+    SerdeJudge { refusal: "", record: SerdeRecord { rename_all, allow_unknown: allow, fields }, tag: "", content: "" }
+}
+
+/// The tagging keys of a LEGAL sum's annotations: `tag` and `content`, ""
+/// where none was written.
+fn tag_keys(args []SerdeArg) -> (str, str) {
+    mut tag = ""
+    mut content = ""
+    for a in args {
+        match a {
+            Tag(t) => { tag = t }
+            Content(c) => { content = c }
+            _ => {}
+        }
+    }
+    (tag, content)
 }
 
 /// The `#serde(...)` arguments of a field: those of the annotations that
@@ -634,7 +654,8 @@ fn has_zero_value(ctx Ctx, t TyId) -> bool {
 }
 
 /// A refused judge.
-fn serde_refused(msg str) -> SerdeJudge => SerdeJudge { refusal: msg, record: serde_no_record() }
+fn serde_refused(msg str) -> SerdeJudge =>
+    SerdeJudge { refusal: msg, record: serde_no_record(), tag: "", content: "" }
 
 /// The empty contract: what a refused judge and a sum carry.
 fn serde_no_record() -> SerdeRecord =>

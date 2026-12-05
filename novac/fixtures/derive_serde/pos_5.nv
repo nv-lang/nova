@@ -1,0 +1,32 @@
+module derive_serde.pos_5
+
+// A SUM BY ITS TAGGING (D382, D345): internally tagged inlines the
+// discriminator into one object, a record variant's fields after it;
+// adjacently tagged puts each payload under the content key, a unit variant
+// leaving it out. The output is std's JSON byte for byte.
+import std.encoding.serde.{Serialize, json_encode}
+
+#serde(tag = "kind")
+#impl(Serialize)
+type Shape enum
+    | Dot
+    | Rect { w int, h int }
+
+#serde(tag = "t", content = "c")
+#impl(Serialize)
+type Node enum
+    | Leaf
+    | Val(int)
+    | Span(int, int)
+    | Named { id int, name str }
+
+fn main() {
+    ro rect = Shape.Rect { w: 3, h: 4 }
+    ro named = Node.Named { id: 7, name: "x" }
+    println(json_encode(Shape.Dot) ?? "fail")
+    println(json_encode(rect) ?? "fail")
+    println(json_encode(Node.Leaf) ?? "fail")
+    println(json_encode(Node.Val(9)) ?? "fail")
+    println(json_encode(Node.Span(1, 4)) ?? "fail")
+    println(json_encode(named) ?? "fail")
+}

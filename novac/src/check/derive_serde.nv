@@ -72,7 +72,8 @@ export fn derive_serialize_decls(ctx Ctx, decls []Node) -> DerivedText {
         ro body = if td.kind == TypeKind.TkRecord {
             spell_record(ctx, td, serde_record_of(ctx, td, decls))
         } else {
-            spell_sum(ctx, td)
+            ro j = serde_sum_judge_of(ctx, td, decls)
+            spell_sum(ctx, td, j.tag, j.content)
         }
         sb.append(body)
     }
@@ -113,6 +114,17 @@ fn serde_record_of(ctx Ctx, td TypeDef, decls []Node) -> SerdeRecord {
         Some(d) => { return serde_judge_of(ctx, td, d, read.args, false).record }
     }
     SerdeRecord { rename_all: "", allow_unknown: false, fields: []SerdeField.new() }
+}
+
+/// The judge of a SUM's `#serde(...)`: its tagging keys. Asked only of a
+/// sum `serde_refusal_of` cleared, so the tagging here is legal.
+fn serde_sum_judge_of(ctx Ctx, td TypeDef, decls []Node) -> SerdeJudge {
+    ro read = serde_type_args(decls, td)
+    match decl_named(decls, td.name) {
+        None => {}
+        Some(d) => { return serde_judge_of(ctx, td, d, read.args, false) }
+    }
+    serde_refused("")
 }
 
 /// The refusal of `td`'s `#serde(...)` (D382, D435, D436): "" when the
@@ -507,10 +519,12 @@ fn spell_record(ctx Ctx, td TypeDef, wire SerdeRecord) -> str {
     sb
 }
 
-/// D345, a sum, externally tagged: a unit variant is its name as a string; any
-/// other is a one-key object whose key is the variant -- its single payload, a
-/// sequence of a tuple's payloads, or an object of a record variant's fields.
-fn spell_sum(ctx Ctx, td TypeDef) -> str {
+/// D345, a sum, by its tagging (D382): externally tagged (the default) a
+/// unit variant is its name as a string and any other is a one-key object
+/// whose key is the variant; internally tagged (`tag`) the discriminator is
+/// inlined into one object, a record variant's fields after it; adjacently
+/// tagged (`tag` + `content`) the payload sits under the content key.
+fn spell_sum(ctx Ctx, td TypeDef, tag str, content str) -> str {
     consume sb = StringBuilder.new()
     sb.append(spell_head(td.name))
     sb.append("${IND1}match @ {\n")
@@ -518,7 +532,7 @@ fn spell_sum(ctx Ctx, td TypeDef) -> str {
         None => {}
         Some((first, cnt)) => {
             for j in 0..cnt {
-                sb.append(spell_variant(ctx, td.name, ctx.variant_rows[raw_vrow(first) + j]))
+                sb.append(spell_variant(ctx, td.name, ctx.variant_rows[raw_vrow(first) + j], tag, content))
             }
         }
     }
@@ -526,14 +540,51 @@ fn spell_sum(ctx Ctx, td TypeDef) -> str {
     sb
 }
 
-/// One arm of a sum's `match @`.
-fn spell_variant(ctx Ctx, sum str, vd VariantDef) -> str {
-    if vd.payload_cnt == 0 {
-        return "${IND2}${vd.name} => s.serialize_str(\"${vd.name}\")\n"
+/// One arm of a sum's `match @`: the pattern, then the body the tagging asks.
+fn spell_variant(ctx Ctx, sum str, vd VariantDef, tag str, content str) -> str {
+    consume sb = StringBuilder.new()
+    sb.append(spell_pattern(ctx, vd))
+    if tag == "" {
+        // External: `{ "Variant": payload }`, a unit variant its bare name.
+        if vd.payload_cnt == 0 {
+            return "${IND2}${vd.name} => s.serialize_str(\"${vd.name}\")\n"
+        }
+        sb.append("${IND3}s.begin_struct(\"${sum}\", 1)?\n${IND3}s.struct_field(\"${vd.name}\")?\n")
+        sb.append(spell_payload(ctx, vd, IND3))
+        sb.append("${IND3}s.end_struct()\n${IND2}}\n")
+    } else if content == "" {
+        // Internal: `{ "tag": "Variant", <a record variant's fields> }`.
+        ro n = 1 + vd.payload_cnt
+        sb.append("${IND3}s.begin_struct(\"${sum}\", ${n})?\n")
+        sb.append("${IND3}s.struct_field(\"${tag}\")?\n${IND3}s.serialize_str(\"${vd.name}\")?\n")
+        if vd.payload_cnt > 0 {
+            sb.append(spell_inner_struct(ctx, vd, IND3))
+        } else {
+            // A unit variant: the tag is the whole object.
+        }
+        sb.append("${IND3}s.end_struct()\n${IND2}}\n")
+    } else if vd.payload_cnt == 0 {
+        // Adjacent, a unit variant: `{ "tag": "Variant" }`.
+        sb.append("${IND3}s.begin_struct(\"${sum}\", 1)?\n")
+        sb.append("${IND3}s.struct_field(\"${tag}\")?\n${IND3}s.serialize_str(\"${vd.name}\")?\n")
+        sb.append("${IND3}s.end_struct()\n${IND2}}\n")
+    } else {
+        // Adjacent: `{ "tag": "Variant", "content": payload }`.
+        sb.append("${IND3}s.begin_struct(\"${sum}\", 2)?\n")
+        sb.append("${IND3}s.struct_field(\"${tag}\")?\n${IND3}s.serialize_str(\"${vd.name}\")?\n")
+        sb.append("${IND3}s.struct_field(\"${content}\")?\n")
+        sb.append(spell_payload(ctx, vd, IND3))
+        sb.append("${IND3}s.end_struct()\n${IND2}}\n")
     }
-    ro named = ctx.payload_names[vd.payload_off] != ""
+    sb
+}
+
+/// A variant's pattern: `Name`, `Name(p0, p1)`, `Name { f: p0, g: p1 }`.
+fn spell_pattern(ctx Ctx, vd VariantDef) -> str {
     consume sb = StringBuilder.new()
     sb.append("${IND2}${vd.name}")
+    if vd.payload_cnt == 0 { return sb }
+    ro named = ctx.payload_names[vd.payload_off] != ""
     sb.append(if named { " { " } else { "(" })
     for p in 0..vd.payload_cnt {
         if p > 0 {
@@ -549,25 +600,37 @@ fn spell_variant(ctx Ctx, sum str, vd VariantDef) -> str {
         sb.append("p${p}")
     }
     sb.append(if named { " } => {\n" } else { ") => {\n" })
-    sb.append(spell_begin_struct(sum, 1, IND3))
-    sb.append("${IND3}s.struct_field(\"${vd.name}\")?\n")
-    if named {
-        sb.append(spell_begin_struct(vd.name, vd.payload_cnt, IND3))
-        for p in 0..vd.payload_cnt {
-            sb.append(spell_field(ctx, ctx.payload_names[vd.payload_off + p], "p${p}",
-                                  ctx.payload_types[vd.payload_off + p], IND3))
-        }
-        sb.append("${IND3}s.end_struct()?\n")
+    sb
+}
+
+/// A variant's payload in the position the cursor is at: its single payload,
+/// a sequence of a tuple's payloads, or an object of a record variant's
+/// fields under the variant's own name.
+fn spell_payload(ctx Ctx, vd VariantDef, ind str) -> str {
+    consume sb = StringBuilder.new()
+    if ctx.payload_names[vd.payload_off] != "" {
+        sb.append(spell_begin_struct(vd.name, vd.payload_cnt, ind))
+        sb.append(spell_inner_struct(ctx, vd, ind))
+        sb.append("${ind}s.end_struct()?\n")
     } else if vd.payload_cnt == 1 {
-        sb.append(spell_value(ctx, "p0", ctx.payload_types[vd.payload_off], IND3))
+        sb.append(spell_value(ctx, "p0", ctx.payload_types[vd.payload_off], ind))
     } else {
-        sb.append("${IND3}s.begin_seq(${vd.payload_cnt})?\n")
+        sb.append("${ind}s.begin_seq(${vd.payload_cnt})?\n")
         for p in 0..vd.payload_cnt {
-            sb.append(spell_value(ctx, "p${p}", ctx.payload_types[vd.payload_off + p], IND3))
+            sb.append(spell_value(ctx, "p${p}", ctx.payload_types[vd.payload_off + p], ind))
         }
-        sb.append("${IND3}s.end_seq()?\n")
+        sb.append("${ind}s.end_seq()?\n")
     }
-    sb.append("${IND3}s.end_struct()\n${IND2}}\n")
+    sb
+}
+
+/// The fields of a record variant, each its key and value.
+fn spell_inner_struct(ctx Ctx, vd VariantDef, ind str) -> str {
+    consume sb = StringBuilder.new()
+    for p in 0..vd.payload_cnt {
+        sb.append(spell_field(ctx, ctx.payload_names[vd.payload_off + p], "p${p}",
+                              ctx.payload_types[vd.payload_off + p], ind))
+    }
     sb
 }
 

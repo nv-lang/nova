@@ -132,3 +132,16 @@ test "deserialize: allow_unknown drops the scan; a record, a newtype and a sum w
     assert(deser_of(prog_of("#impl(Deserialize)\ntype Pd[T] {\n    v T\n}")) == "", "generic")
     assert(deser_of(prog_of("#impl(Deserialize)\ntype Pd {\n    #serde(skip)\n    c str\n    #serde(skip, rename = \"x\")\n    n int\n}")) == "", "refused annotations")
 }
+
+test "a sum, internally tagged: the tag inlined, a record variant's fields after it (D382)" {
+    ro got = wire_of(prog_of("#serde(tag = \"k\")\n#impl(Serialize)\ntype Sh enum\n    | Dot\n    | R { w int, h str }"))
+    assert(got.contains("        Dot => {\n            s.begin_struct(\"Sh\", 1)?\n            s.struct_field(\"k\")?\n            s.serialize_str(\"Dot\")?\n            s.end_struct()\n        }\n"), got)
+    assert(got.contains("        R { w: p0, h: p1 } => {\n            s.begin_struct(\"Sh\", 3)?\n            s.struct_field(\"k\")?\n            s.serialize_str(\"R\")?\n            s.struct_field(\"w\")?\n            s.serialize_int(p0)?\n            s.struct_field(\"h\")?\n            s.serialize_str(p1)?\n            s.end_struct()\n        }\n"), got)
+}
+
+test "a sum, adjacently tagged: the payload under the content key, a unit variant the tag alone" {
+    ro got = wire_of(prog_of("#serde(tag = \"t\", content = \"c\")\n#impl(Serialize)\ntype Sh enum\n    | Dot\n    | C(int)\n    | Seg(int, int)\n"))
+    assert(got.contains("        Dot => {\n            s.begin_struct(\"Sh\", 1)?\n            s.struct_field(\"t\")?\n            s.serialize_str(\"Dot\")?\n            s.end_struct()\n        }\n"), got)
+    assert(got.contains("        C(p0) => {\n            s.begin_struct(\"Sh\", 2)?\n            s.struct_field(\"t\")?\n            s.serialize_str(\"C\")?\n            s.struct_field(\"c\")?\n            s.serialize_int(p0)?\n            s.end_struct()\n        }\n"), got)
+    assert(got.contains("            s.struct_field(\"c\")?\n            s.begin_seq(2)?\n"), got)
+}
