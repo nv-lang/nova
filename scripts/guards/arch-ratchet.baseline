@@ -1367,8 +1367,19 @@
 #   cargo test в compiler-codegen +6 (const_fold), 5 из 6 краснеют
 #   при снятии свёртки (шестой -- сам негативный); повторное сканирование 881 CU: ни одного идентификатора
 #   константы в файловом инициализаторе.
-lines=69175
-infer=247
+# Oracle 0.1.12 acceptance (integrator, 2026-12-05): emit_c 69175 -> 69453 (+278), measured on
+#   the acceptance line. The candidate 977172622 sat 126 lines BELOW this baseline (69035; the
+#   retired try_parse and the string work of No.2170), so the line's own growth is +418:
+#   +107 the RawMem migration (e81a981f0, plan 174.5 -- bulk memory operations lowered as
+#   pointer methods, emit layer by necessity); +228 D488's stack slot for a non-escaping
+#   str.bytes() view (ff27c7cd3 staging, then 1dcf1bd1f/7a0972c17/c1bc38ef0: the slot is
+#   chosen and rewritten in the emitted C, there is no IR to put it in); +64 the bulk method's
+#   type by its receiver (64deafff6/c3d3e5116); +19 the acceptance's own commits (No.708's
+#   panic payload relay +7, nova_scope_drain_driver_jobs at the early exit +3, RawMem commits
+#   5-7 +9). The binding-type fix of the same acceptance is in the checker, not here.
+#   `infer` 240 actual.
+lines=69453
+nfer=247
 infer=247
 # 2026-08-06 (окно p172-lit-ctor-eq, репро-регресс `neg_str_from_retracted`):
 # 64416 -> 64444 (+28, ВСЕ строки — doc-comment объясняющий диагноз, код
