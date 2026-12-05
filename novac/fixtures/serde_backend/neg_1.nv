@@ -1,0 +1,17 @@
+module serde_backend.neg_1
+
+// A STATIC CALL ON AN IMPORTED STD TYPE (the JSON backend's door): `Json`
+// is imported, its static `parse` is declared in std, and novac answers
+// "unknown name `Json`". This is the first of the three doors that keep a
+// derived `.deserialize` from being DRIVEN natively; the generation itself
+// is checked by derive_serde/pos_4 and pos_6.
+// NOVAC_EXPECT unknown name `Json`
+import std.encoding.json.{Json, JsonValue}
+
+fn parse(s str) -> Result[JsonValue, ParseJsonError] {
+    Json.parse(s)
+}
+
+fn main() {
+    println(1)
+}

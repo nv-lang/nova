@@ -1,0 +1,43 @@
+module derive_serde.wire_4
+
+// THE WIRE ITSELF, through the JSON backend: `json_decode` drives the
+// derived `.deserialize` of a record (D340, D435, D436). The strict
+// unknown-field scan unless `allow_unknown`; each field read under its wire
+// name (`rename_all`, a field's own `rename`); a narrow integer read wide,
+// range-guarded and cast; an `Option` read through the null cursor;
+// `default` and `alias` as a `has_field` chain over the candidates, in
+// order; a `skip` field never read. The program the language has, kept as it
+// is written; novac refuses it at the backend's door
+// (fixtures/serde_backend), so the generation is checked by
+// derive_serde/pos_4 until that door opens.
+import std.encoding.serde.{Serialize, Deserialize, json_decode}
+
+#serde(rename_all = "camelCase")
+#impl(Serialize + Deserialize)
+type Inner {
+    made_at int
+}
+
+fn main() {
+    ro a = json_decode[User]("{\"displayName\":\"ada\",\"id\":7,\"yearsOld\":3,\"inner\":{\"madeAt\":9}}")
+    match a {
+        Ok(u) => {
+            println(u.display_name)
+            println(u.user_id + u.age as int + u.inner.made_at)
+            println(u.nick.is_none())
+            println(u.cache)
+        }
+        Err(e) => {
+            println("fail ${e.path}")
+        }
+    }
+    ro bad = json_decode[User]("{\"displayName\":\"ada\",\"id\":7,\"nope\":1,\"inner\":{\"madeAt\":9}}")
+    match bad {
+        Ok(_) => {
+            println("accepted")
+        }
+        Err(_) => {
+            println("refused")
+        }
+    }
+}

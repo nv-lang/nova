@@ -7,8 +7,11 @@ module derive_serde.pos_6
 // that is no variant is refused.
 import std.encoding.serde.{Serialize, Deserialize}
 
-// THE DERIVED `.deserialize` OF A SUM by its tagging (D345, D382), checked as
-// the unit is: externally tagged, a bare string is a unit variant and a
+// THE DERIVED `.deserialize` OF A SUM by its tagging (D345, D382), checked
+// as the unit is -- a GENERATION check, not the wire: the method is typed,
+// nothing drives it. Native acceptance of the wire waits for the backend's
+// doors (fixtures/serde_backend); the program itself is derive_serde/wire_6.
+// What is checked: externally tagged, a bare string is a unit variant and a
 // one-key object its variant; internally tagged, the tag is a field and a
 // record variant's fields sit beside it; adjacently tagged, the payload is
 // under the content key; a name that is no variant is `UnknownVariant`. Not

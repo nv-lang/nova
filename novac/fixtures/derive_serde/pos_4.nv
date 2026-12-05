@@ -10,7 +10,10 @@ module derive_serde.pos_4
 import std.encoding.serde.{Serialize, Deserialize}
 
 // THE DERIVED `.deserialize` OF A RECORD (D340, D435, D436), checked as the
-// unit is: the synthesized method is an ordinary static method, typed against
+// unit is -- a GENERATION check, not the wire: the method is typed, nothing
+// drives it. Native acceptance of the wire waits for the backend's doors
+// (fixtures/serde_backend); the program itself is derive_serde/wire_4.
+// What is checked: the synthesized method is an ordinary static method, typed against
 // `Deserializer` like any other. The strict unknown-field scan unless
 // `allow_unknown`; each field read under its wire name (`rename_all`, a
 // field's own `rename`); a narrow integer read wide, range-guarded and cast;

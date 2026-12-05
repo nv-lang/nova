@@ -1,0 +1,20 @@
+module serde_backend.neg_2
+
+// THE GENERIC ENTRY OF THE JSON BACKEND ON A USER TYPE (`json_decode[User]`):
+// the type argument itself is resolved and std's body IS instantiated -- and
+// inside that instance the same door as neg_1 stands: `Json.parse` is a
+// static call on a std type. One instance, one first refusal.
+import std.encoding.serde.{Deserialize, json_decode}
+
+#impl(Deserialize)
+type User {
+    n int
+}
+
+fn main() {
+    ro a = json_decode[User]("{\"n\":1}")
+    match a {
+        Ok(_) => { println("ok") }
+        Err(_) => { println("fail") }
+    }
+}

@@ -1,0 +1,21 @@
+module serde_backend.neg_3
+
+// A USER TYPE THAT IMPLEMENTS `Deserializer` ITSELF (a scripted Reader, the
+// witness that would drive a derived `.deserialize` without the JSON
+// backend): its cursor-returning methods give `Result[Reader, DeError]`, and
+// novac's shell carries no `Result` instance for a user type's error. The
+// third door: the protocol cannot be implemented by a type of the file.
+// NOVAC_EXPECT carries no `Result` instance for
+import std.encoding.serde.{Deserializer, DeError, DeErrorKind}
+
+type Reader {
+    n int
+}
+
+fn Reader @enter_field(key str) -> Result[Reader, DeError] {
+    Err(DeError.new(MissingField(key)))
+}
+
+fn main() {
+    println(1)
+}
