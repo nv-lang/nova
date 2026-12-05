@@ -112,7 +112,10 @@ fn serde_record_of(ctx Ctx, td TypeDef, decls []Node) -> SerdeRecord {
     ro read = serde_type_args(decls, td)
     match decl_named(decls, td.name) {
         None => {}
-        Some(d) => { return serde_judge_of(ctx, td, d, read.args, false).record }
+        Some(d) => {
+            ro j = serde_judge_of(ctx, td, d, read.args, false)
+            return j.record
+        }
     }
     SerdeRecord { rename_all: "", allow_unknown: false, fields: []SerdeField.new() }
 }
@@ -135,7 +138,10 @@ fn serde_refusal_of(ctx Ctx, td TypeDef, decls []Node) -> str {
     ro read = serde_type_args(decls, td)
     if read.bad_msg != "" { return read.bad_msg }
     match decl_named(decls, td.name) {
-        Some(d) => { return serde_judge_of(ctx, td, d, read.args, false).refusal }
+        Some(d) => {
+            ro j = serde_judge_of(ctx, td, d, read.args, false)
+            return j.refusal
+        }
         None => { return "" }
     }
 }

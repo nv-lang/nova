@@ -75,7 +75,8 @@ export fn derive_deserialize_decls(ctx Ctx, decls []Node) -> DerivedText {
                     ro body = if td.kind == TypeKind.TkRecord {
                         spell_deser_record(ctx, td, decls)
                     } else {
-                        ro j = serde_judge_of(ctx, td, d, serde_type_args(decls, td).args, true)
+                        ro read = serde_type_args(decls, td)
+                        ro j = serde_judge_of(ctx, td, d, read.args, true)
                         spell_deser_sum(ctx, td, j.tag, j.content)
                     }
                     sb.append(body)
@@ -94,7 +95,8 @@ fn deser_derivable(ctx Ctx, index FnIndex, td TypeDef, decls []Node, decl Node) 
     if author_wrote_deserialize(ctx, index, td) { return false }
     ro read = serde_type_args(decls, td)
     if read.bad_msg != "" { return false }
-    if serde_judge_of(ctx, td, decl, read.args, true).refusal != "" { return false }
+    ro j = serde_judge_of(ctx, td, decl, read.args, true)
+    if j.refusal != "" { return false }
     if serde_lacking_field(ctx, index, td) >= 0 { return false }
     td.kind == TypeKind.TkSum || !has_positional_field(ctx, td)
 }
