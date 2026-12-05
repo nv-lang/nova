@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT selects 0 sends 0 takes 3
+//
+// Plan 244 F.2 (D94): a ready `select` over std.concurrency.nvchan in a loop
+// reaches a steady state with no allocation -- the rule of F.3 for parity
+// with the intrinsic `Channel`, which allocates nothing per `select`.
+//
+// The waiters and the arbiter come from the fiber's pool (one pool miss per
+// kind on the first `select`, outside the counted window). What remained
+// after the pool was the five MutexGuard records of a `select` -- of the
+// send, the arm probes, the leaves, the claim and the recycle -- and of the
+// send. D488 rule 1 puts a guard that does not outlive its frame into a
+// stack slot of that frame (registry 221.1 TBD), so the counted window
+// allocates nothing.
+//
+// `takes` counts the pool's hits: two waiters and the arbiter for one `select`.
+
+module standalone.nvchan_select_alloc_free
+
+import std.concurrency.nvchan.{Chan}
+import std.runtime.gc
+
+fn main() Io -> () {
+    // The buffer takes the whole window, so no send parks.
+    ro a = Chan[int].new(4096)
+    ro b = Chan[int].new(4)
+    mut acc = 0
+    ro n = 2000
+    // Warm-up: the pool fills and every path is compiled in.
+    mut i = 0
+    while i < n {
+        a.tx.send(1)
+        select {
+            Some(v) = a.rx => { acc = acc + v }
+            Some(_) = b.rx => { acc = acc - 1 }
+        }
+        i = i + 1
+    }
+    ro s0 = gc.alloc_count()
+    i = 0
+    while i < n {
+        a.tx.send(1)
+        i = i + 1
+    }
+    ro sends = gc.alloc_count() - s0
+    i = 0
+    while i < n {
+        select {
+            Some(v) = a.rx => { acc = acc + v }
+            Some(_) = b.rx => { acc = acc - 1 }
+        }
+        i = i + 1
+    }
+    ro selects = gc.alloc_count() - s0 - sends
+    ro t0 = ChanRx.select_pool_takes()
+    a.tx.send(1)
+    select {
+        Some(v) = a.rx => { acc = acc + v }
+        Some(_) = b.rx => { acc = acc - 1 }
+    }
+    ro takes = ChanRx.select_pool_takes() - t0
+    println("selects ${selects} sends ${sends} takes ${takes}")
+}

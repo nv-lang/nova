@@ -1,0 +1,339 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT plain 0 free
+// EXPECT_STDOUT defer 1 free
+// EXPECT_STDOUT block 0 free
+// EXPECT_STDOUT early 1 3 free
+// EXPECT_STDOUT loop 0 free
+// EXPECT_STDOUT returned 1 free
+// EXPECT_STDOUT returned_nested 1 free
+// EXPECT_STDOUT two_guards 1 free
+// EXPECT_STDOUT guard_id 1 free
+// EXPECT_STDOUT generic 1 free
+// EXPECT_STDOUT generic_method 2 free
+// EXPECT_STDOUT generic_twice 1 free
+// EXPECT_STDOUT match_return 1 free
+// EXPECT_STDOUT cond_move 1 free
+// EXPECT_STDOUT loop_return 1 free
+//
+// D488 rule 1 (plan 174.5), applied to the lock guard of D174: a record of a
+// consume type that does not outlive its frame lives in a stack slot of that
+// frame. `consume g = m.lock()` whose guard is consumed in the same function
+// -- by `g.unlock()`, by a `defer`, or by the auto-cleanup of an exit -- no
+// longer allocates the guard. The contract is the same as before: a forgotten
+// unlock is still refused by the checker, and the auto-cleanup still releases
+// the lock on an early return.
+//
+// Positions, each in a frame of its own, the allocations counted with
+// `gc.alloc_count()` around the call, and the lock proven free afterwards by
+// taking it again from `main` once that frame died and its stack was
+// overwritten:
+//   plain -- lock and unlock in the body of a function;
+//   defer -- `defer g.unlock()`: the release runs where the frame ends. The
+//            guard takes the slot; the `1` is the closure of the `defer`
+//            itself, not the guard;
+//   block -- the guard bound inside a nested block, consumed at its end;
+//   early -- the function returns while the guard is alive (auto-cleanup);
+//            the `1` is the outcome record of that cleanup, not the guard;
+//   try   -- `?` returns while the guard is alive (auto-cleanup); the count
+//            is the boxed `Err` and the outcome records of the cleanups on
+//            the way (the function's own and `main`'s `?`);
+//   loop  -- a lock and an unlock on every iteration.
+// Controls, where the heap is the rule (D488 rule 1: placement is decided by
+// escape). The guard leaves its frame and is unlocked from `main` after
+// `guard_scrub` ran over the dead frame; each control allocates at least once:
+//   returned, returned_nested -- returned from the function, plainly and
+//            from a nested block;
+//   two_guards -- two guards of two mutexes in one frame: one unlocked (no
+//            allocation of its own), the other returned;
+//   guard_id -- handed to a function that takes it as `consume` and returns it;
+//   generic -- handed to a generic function that returns its argument;
+//   generic_method -- handed to a generic method that returns it (the `2`:
+//            the guard and the method's receiver record);
+//   generic_twice -- through the generic function twice;
+//   match_return -- returned from a `match` arm;
+//   cond_move -- returned on one path and unlocked on the other;
+//   loop_return -- bound on a loop iteration and returned from it.
+// The C of this fixture is checked by a compiler test
+// (`compiler-codegen/src/test_runner.rs`, `mutex_guard_stack_slot_c`): which
+// lock gets the stack slot and which does not.
+//
+// Before the fix every position allocated one guard per lock.
+
+module standalone.mutex_guard_stack_slot
+
+import std.runtime.sync.{Mutex, MutexGuard}
+import std.runtime.gc
+
+// Overwrites the stack of the frames that just died.
+fn guard_scrub(n int) -> int {
+    ro a = n + 1
+    ro b = n + 2
+    ro c = n + 3
+    ro d = n + 4
+    ro e = n + 5
+    ro f = n + 6
+    ro g = n + 7
+    ro h = n + 8
+    if n > 0 { guard_scrub(n - 1) + a + b + c + d + e + f + g + h } else { a + b + c + d + e + f + g + h }
+}
+
+// ---- positions: the guard stays in its frame ----
+
+fn pos_plain(m Mutex) -> () {
+    consume g = m.lock()
+    g.unlock()
+}
+
+fn pos_defer(m Mutex) -> () {
+    consume g = m.lock()
+    defer g.unlock()
+}
+
+fn pos_block(m Mutex) -> () {
+    if true {
+        consume g = m.lock()
+        g.unlock()
+    }
+}
+
+fn pos_loop(m Mutex) -> () {
+    for _i in 0..3 {
+        consume g = m.lock()
+        g.unlock()
+    }
+}
+
+fn pos_early(m Mutex) -> int {
+    consume g = m.lock()
+    return 1
+}
+
+fn pos_try(m Mutex, r Result[(), int]) -> Result[(), int] {
+    consume g = m.lock()
+    r?
+    g.unlock()
+    Ok(())
+}
+
+// ---- controls: the guard leaves its frame ----
+
+fn ret_returned(m Mutex) -> MutexGuard {
+    consume g = m.lock()
+    return g
+}
+
+fn ret_returned_nested(m Mutex) -> MutexGuard {
+    if true {
+        consume g = m.lock()
+        return g
+    }
+    m.lock()
+}
+
+fn ret_two_guards(m Mutex, n Mutex) -> MutexGuard {
+    consume g = m.lock()
+    consume h = n.lock()
+    h.unlock()
+    return g
+}
+
+fn guard_id(consume g MutexGuard) -> MutexGuard => g
+
+fn ret_guard_id(m Mutex) -> MutexGuard {
+    consume g = m.lock()
+    return guard_id(g)
+}
+
+fn guard_pass[T consume](consume x T) -> T => x
+
+fn ret_generic(m Mutex) -> MutexGuard {
+    consume g = m.lock()
+    return guard_pass(g)
+}
+
+type GuardCell[T consume] {
+    n int
+}
+
+fn GuardCell[T consume] @put(consume v T) -> T => v
+
+fn GuardCell[T consume] consume @done() -> () {}
+
+fn ret_generic_method(m Mutex) -> MutexGuard {
+    consume g = m.lock()
+    consume c GuardCell[MutexGuard] = { n: 0 }
+    consume out = c.put(g)
+    c.done()
+    return out
+}
+
+fn ret_generic_twice(m Mutex) -> MutexGuard {
+    consume g = m.lock()
+    return guard_pass(guard_pass(g))
+}
+
+fn ret_match_return(m Mutex, c bool) -> MutexGuard {
+    consume g = m.lock()
+    match c {
+        true => return g
+        false => return g
+    }
+    m.lock()
+}
+
+fn ret_cond_move(m Mutex, c bool) -> MutexGuard {
+    consume g = m.lock()
+    if c {
+        return g
+    }
+    g.unlock()
+    m.lock()
+}
+
+fn ret_loop_return(m Mutex) -> MutexGuard {
+    for _i in 0..2 {
+        consume g = m.lock()
+        return g
+    }
+    m.lock()
+}
+
+// ---- the driver: counts, scrubs, and proves the lock is free ----
+
+fn main() Io -> () {
+    ro m = Mutex.new()
+    ro m2 = Mutex.new()
+
+    ro a0 = gc.alloc_count()
+    pos_plain(m)
+    ro plain = gc.alloc_count() - a0
+    guard_scrub(64)
+    consume p0 = m.lock()
+    p0.unlock()
+    println("plain ${plain} free")
+
+    ro a1 = gc.alloc_count()
+    pos_defer(m)
+    ro defer_allocs = gc.alloc_count() - a1
+    guard_scrub(64)
+    consume p1 = m.lock()
+    p1.unlock()
+    println("defer ${defer_allocs} free")
+
+    ro a2 = gc.alloc_count()
+    pos_block(m)
+    ro block = gc.alloc_count() - a2
+    guard_scrub(64)
+    consume p2 = m.lock()
+    p2.unlock()
+    println("block ${block} free")
+
+    ro a3 = gc.alloc_count()
+    ro _ = pos_early(m)
+    ro early = gc.alloc_count() - a3
+    ro e3 = gc.alloc_count()
+    pos_try(m, Err(7))
+    ro try_allocs = gc.alloc_count() - e3
+    guard_scrub(64)
+    consume p3 = m.lock()
+    p3.unlock()
+    println("early ${early} ${try_allocs} free")
+
+    ro a4 = gc.alloc_count()
+    pos_loop(m)
+    ro loop_allocs = gc.alloc_count() - a4
+    guard_scrub(64)
+    consume p4 = m.lock()
+    p4.unlock()
+    println("loop ${loop_allocs} free")
+
+    ro b0 = gc.alloc_count()
+    consume c0 = ret_returned(m)
+    ro returned = gc.alloc_count() - b0
+    guard_scrub(64)
+    c0.unlock()
+    consume q0 = m.lock()
+    q0.unlock()
+    println("returned ${returned} free")
+
+    ro b1 = gc.alloc_count()
+    consume c1 = ret_returned_nested(m)
+    ro returned_nested = gc.alloc_count() - b1
+    guard_scrub(64)
+    c1.unlock()
+    consume q1 = m.lock()
+    q1.unlock()
+    println("returned_nested ${returned_nested} free")
+
+    ro b3 = gc.alloc_count()
+    consume c3 = ret_two_guards(m, m2)
+    ro two_guards = gc.alloc_count() - b3
+    guard_scrub(64)
+    c3.unlock()
+    consume q3 = m.lock()
+    q3.unlock()
+    println("two_guards ${two_guards} free")
+
+    ro b4 = gc.alloc_count()
+    consume c4 = ret_guard_id(m)
+    ro guard_id_allocs = gc.alloc_count() - b4
+    guard_scrub(64)
+    c4.unlock()
+    consume q4 = m.lock()
+    q4.unlock()
+    println("guard_id ${guard_id_allocs} free")
+
+    ro b5 = gc.alloc_count()
+    consume c5 = ret_generic(m)
+    ro generic = gc.alloc_count() - b5
+    guard_scrub(64)
+    c5.unlock()
+    consume q5 = m.lock()
+    q5.unlock()
+    println("generic ${generic} free")
+
+    ro b6 = gc.alloc_count()
+    consume c6 = ret_generic_method(m)
+    ro generic_method = gc.alloc_count() - b6
+    guard_scrub(64)
+    c6.unlock()
+    consume q6 = m.lock()
+    q6.unlock()
+    println("generic_method ${generic_method} free")
+
+    ro b7 = gc.alloc_count()
+    consume c7 = ret_generic_twice(m)
+    ro generic_twice = gc.alloc_count() - b7
+    guard_scrub(64)
+    c7.unlock()
+    consume q7 = m.lock()
+    q7.unlock()
+    println("generic_twice ${generic_twice} free")
+
+    ro b10 = gc.alloc_count()
+    consume c10 = ret_match_return(m, true)
+    ro match_return = gc.alloc_count() - b10
+    guard_scrub(64)
+    c10.unlock()
+    consume q10 = m.lock()
+    q10.unlock()
+    println("match_return ${match_return} free")
+
+    ro b8 = gc.alloc_count()
+    consume c8 = ret_cond_move(m, true)
+    ro cond_move = gc.alloc_count() - b8
+    guard_scrub(64)
+    c8.unlock()
+    consume q8 = m.lock()
+    q8.unlock()
+    println("cond_move ${cond_move} free")
+
+    ro b9 = gc.alloc_count()
+    consume c9 = ret_loop_return(m)
+    ro loop_return = gc.alloc_count() - b9
+    guard_scrub(64)
+    c9.unlock()
+    consume q9 = m.lock()
+    q9.unlock()
+    println("loop_return ${loop_return} free")
+}

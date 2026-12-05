@@ -6092,6 +6092,93 @@ mod tests {
     }
 
     #[test]
+    fn mutex_guard_stack_slot_c() {
+        // Codegen of a CU with the std library needs the stack the drivers give it.
+        std::thread::Builder::new()
+            .stack_size(64 * 1024 * 1024)
+            .spawn(mutex_guard_stack_slot_c_body)
+            .expect("spawn")
+            .join()
+            .expect("the body does not panic");
+    }
+
+    /// The C of spec_tests/conformance/standalone/mutex_guard_stack_slot.nv:
+    /// which lock writes its guard into a slot of the caller and which keeps
+    /// the heap form (D488 rule 1 for the lock guard, registry 221.1 TBD).
+    fn mutex_guard_stack_slot_c_body() {
+        let nv_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent().unwrap()
+            .join("spec_tests/conformance/standalone/mutex_guard_stack_slot.nv");
+        if !nv_path.exists() {
+            return;
+        }
+        let src = std::fs::read_to_string(&nv_path).expect("read the guard fixture");
+        let repo = find_repo_root_from(&nv_path).expect("the guard fixture is in-tree");
+        let stdlib_dir = crate::manifest::resolve_std_path(&repo);
+        let out_dir = std::env::temp_dir().join(format!("nova_guard_slot_c_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&out_dir);
+        let result = codegen_to_c(
+            &nv_path, &src, None, ast::ContractsMode::Checked, &repo, &stdlib_dir, &out_dir,
+        );
+        result.expect("the guard fixture compiles");
+        let c_path = std::fs::read_dir(&out_dir)
+            .expect("the output directory")
+            .map(|e| e.expect("an entry").path())
+            .find(|p| p.extension().map_or(false, |e| e == "c"))
+            .expect("the generated C");
+        let c = std::fs::read_to_string(&c_path).expect("read the generated C");
+        let _ = std::fs::remove_dir_all(&out_dir);
+        let lent = |body: &str| body.contains("Nova_Mutex_method_lock__sret(");
+        let heap = |body: &str| body.contains("= Nova_Mutex_method_lock(");
+        let slot_declared =
+            |body: &str| body.contains("Nova_MutexGuard _nv_tmp_") && body.contains("= {0};");
+
+        // The positions: the guard is written into a slot of its own frame.
+        for position in [
+            "9pos_plain(Nova_Mutex* m) {",
+            "9pos_defer(Nova_Mutex* m) {",
+            "9pos_block(Nova_Mutex* m) {",
+            "8pos_loop(Nova_Mutex* m) {",
+            "9pos_early(Nova_Mutex* m) {",
+            "7pos_try(Nova_Mutex* m, NovaRes_nova_unit_nova_int* r) {",
+        ] {
+            let body = c_function_body(&c, position);
+            assert!(lent(body), "{position}: the lock did not take the stack slot:\n{body}");
+            assert!(slot_declared(body), "{position}: the slot is not declared in the frame:\n{body}");
+            assert!(!heap(body), "{position}: the heap form of the lock is not expected:\n{body}");
+        }
+        // The guard is bound to the slot, not to a record of the heap.
+        assert!(
+            c_function_body(&c, "9pos_plain(Nova_Mutex* m) {").contains("_sret(m, (&_nv_tmp_"),
+            "the slot is passed by address:\n{}",
+            c_function_body(&c, "9pos_plain(Nova_Mutex* m) {")
+        );
+        // The controls: the guard leaves its frame -- the heap form.
+        for control in [
+            "12ret_returned(Nova_Mutex* m) {",
+            "19ret_returned_nested(Nova_Mutex* m) {",
+            "12ret_guard_id(Nova_Mutex* m) {",
+            "11ret_generic(Nova_Mutex* m) {",
+            "18ret_generic_method(Nova_Mutex* m) {",
+            "17ret_generic_twice(Nova_Mutex* m) {",
+            "16ret_match_return(Nova_Mutex* m, nova_bool c) {",
+            "13ret_cond_move(Nova_Mutex* m, nova_bool c) {",
+            "15ret_loop_return(Nova_Mutex* m) {",
+        ] {
+            let body = c_function_body(&c, control);
+            assert!(!lent(body), "{control}: an escaping guard took a stack slot:\n{body}");
+            assert!(heap(body), "{control}: the heap form of the lock is expected:\n{body}");
+        }
+        // Two guards of one frame: the one that stays gets the slot, the one
+        // that is returned keeps the heap.
+        let two = c_function_body(&c, "14ret_two_guards(Nova_Mutex* m, Nova_Mutex* n) {");
+        assert!(lent(two) && heap(two), "ret_two_guards: one slot and one heap guard are expected:\n{two}");
+        let first_slot = two.find("Nova_Mutex_method_lock__sret(").expect("the lent lock");
+        let first_heap = two.find("= Nova_Mutex_method_lock(").expect("the heap lock");
+        assert!(first_heap < first_slot, "the returned guard is bound first and must be the heap one:\n{two}");
+    }
+
+    #[test]
     fn d488_sret_no_argument_c() {
         // Codegen of a CU with the std library needs the stack the drivers give it.
         std::thread::Builder::new()

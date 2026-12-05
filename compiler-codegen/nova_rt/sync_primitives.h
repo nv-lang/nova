@@ -948,7 +948,7 @@ static inline nova_bool Nova_Mutex_method_try_lock(Nova_Mutex* m) {
  * typedefs appear in the Plan 103.9 section near the end.
  * Old callers that discard the return value (`Nova_Mutex_method_lock(mu);`) still
  * compile in C (ignoring a pointer return is valid — same as returning void*). */
-static inline Nova_MutexGuard* Nova_Mutex_method_lock(Nova_Mutex* m) {
+static inline Nova_MutexGuard* Nova_Mutex_method_lock__sret(Nova_Mutex* m, Nova_MutexGuard* _out) {
     nova_mutex_lock(&m->mu);
     if (!m->locked) {
         m->locked = true;
@@ -1012,10 +1012,19 @@ static inline Nova_MutexGuard* Nova_Mutex_method_lock(Nova_Mutex* m) {
         }
         /* Resumed: lock ownership transferred from unlock() — no re-check needed. */
     }
-    /* Allocate and return the MutexGuard (Plan 103.9). */
+    /* The guard is the mutex's address and nothing else. */
+    _out->ptr = (nova_int)(uintptr_t)m;
+    return _out;
+}
+
+/* Plan 103.9 (D174): the guard-returning lock for a caller whose guard may
+ * outlive the call. Same acquisition; the guard is a heap record. A caller
+ * that consumes its guard inside its own frame calls the __sret variant and
+ * lends a stack slot instead (D488 rule 1: a value that does not escape its
+ * frame lives in it). */
+static inline Nova_MutexGuard* Nova_Mutex_method_lock(Nova_Mutex* m) {
     Nova_MutexGuard* _g = (Nova_MutexGuard*)nova_alloc(sizeof(Nova_MutexGuard));
-    _g->ptr = (nova_int)(uintptr_t)m;
-    return _g;
+    return Nova_Mutex_method_lock__sret(m, _g);
 }
 
 /* Plan 103.3: lock_for(Duration) — attempt to acquire within timeout.
