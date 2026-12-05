@@ -30,11 +30,11 @@ import ../tree.{Node}
 /// How a narrow scalar is read: the WIDE type's read, the integer it is read
 /// as, and the inclusive bounds -- "" for a bound that does not exist.
 type NarrowPlan value {
-    read str
-    read_ty str
-    cast str
-    lo str
-    hi str
+    read str /// the WIDE type's read on the cursor (`deser_int`)
+    read_ty str /// the type read (`i64`, `u64`, `f64`)
+    cast str /// the narrow type the value is cast to (`i8`..`i32`, `u8`..`u32`, `f32`)
+    lo str /// the inclusive lower bound as written; "" when none
+    hi str /// the inclusive upper bound as written; "" when none
 }
 
 /// The static method `Deserialize` requires and the synthesis writes (D340).
@@ -263,9 +263,9 @@ export fn append_derived(a DerivedText, b DerivedText) -> DerivedText {
     mut starts = a.starts
     for s in b.starts { starts.push(a.text.byte_len() + s) }
     mut owners = a.owners
+    owners.append(b.owners)
     mut protos = a.protos
-    for o in b.owners { owners.push(o) }
-    for p in b.protos { protos.push(p) }
+    protos.append(b.protos)
     DerivedText { text: "${a.text}${b.text}", starts, owners, protos }
 }
 
