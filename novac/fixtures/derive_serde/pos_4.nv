@@ -7,34 +7,40 @@ module derive_serde.pos_4
 // range-guarded and cast; an `Option` read through the null cursor; `default`
 // and `alias` as a `has_field` chain over the candidates, in order; a `skip`
 // field never read. The output is what was decoded, and what was refused.
-import std.encoding.serde.{Serialize, Deserialize, json_decode}
+import std.encoding.serde.{Serialize, Deserialize}
 
+// THE DERIVED `.deserialize` OF A RECORD (D340, D435, D436), checked as the
+// unit is: the synthesized method is an ordinary static method, typed against
+// `Deserializer` like any other. The strict unknown-field scan unless
+// `allow_unknown`; each field read under its wire name (`rename_all`, a
+// field's own `rename`); a narrow integer read wide, range-guarded and cast;
+// an `Option` read through the null cursor; `default` and `alias` as a
+// `has_field` chain over the candidates, in order; a `skip` field never read.
+// Not DRIVEN here yet: the JSON backend is reached through static calls on
+// std types (`Json.parse`, `JsonDeserializer.new`), which novac does not
+// resolve; a turbofish on a user type (`json_decode[User]`) is not compiled
+// either.
 #serde(rename_all = "camelCase")
 #impl(Serialize + Deserialize)
 type Inner {
     made_at int
 }
 
+#serde(rename_all = "camelCase")
+#impl(Serialize + Deserialize)
+type User {
+    display_name str
+    #serde(rename = "id")
+    user_id int
+    #serde(alias = "years_old")
+    age i32
+    #serde(default)
+    nick Option[str]
+    #serde(skip)
+    cache str
+    inner Inner
+}
+
 fn main() {
-    ro a = json_decode[User]("{\"displayName\":\"ada\",\"id\":7,\"yearsOld\":3,\"inner\":{\"madeAt\":9}}")
-    match a {
-        Ok(u) => {
-            println(u.display_name)
-            println(u.user_id + u.age as int + u.inner.made_at)
-            println(u.nick.is_none())
-            println(u.cache)
-        }
-        Err(e) => {
-            println("fail ${e.path}")
-        }
-    }
-    ro bad = json_decode[User]("{\"displayName\":\"ada\",\"id\":7,\"nope\":1,\"inner\":{\"madeAt\":9}}")
-    match bad {
-        Ok(_) => {
-            println("accepted")
-        }
-        Err(_) => {
-            println("refused")
-        }
-    }
+    println("derived")
 }

@@ -115,7 +115,8 @@ export fn serde_attr_of(attr Node) -> SerdeRead {
     mut out = []SerdeArg.new()
     if kids.len() < 3 || leaf_kind(kids[2]) != TokenKind.LParen {
         return serde_bad([]Node.of(kids[kids.len() - 1]),
-                         "`#serde` requires arguments, e.g. `#serde(tag=\"type\")` or `#serde(untagged)`")
+                         cat("`#serde` requires arguments, e.g. `#serde(tag=\"type\")`",
+                             " or `#serde(untagged)` (E_SERDE_BAD_ATTRIBUTE, D382)"))
     }
     mut i = 3
     while i < kids.len() {
@@ -125,7 +126,7 @@ export fn serde_attr_of(attr Node) -> SerdeRead {
             // An argument.
         }
         if leaf_kind(kids[i]) != TokenKind.Ident {
-            return serde_bad([]Node.of(kids[i]), "expected a serde attribute name inside `#serde(...)`")
+            return serde_bad([]Node.of(kids[i]), "expected a serde attribute name inside `#serde(...)` (E_SERDE_BAD_ATTRIBUTE, D382)")
         }
         ro key = leaf_text(kids[i])
         i += 1
@@ -141,7 +142,7 @@ export fn serde_attr_of(attr Node) -> SerdeRead {
                             Some(v) => { out.push(SerdeArg.Default(v)) }
                             None => {
                                 return serde_bad(serde_value_leaf(kids, i),
-                                                 "`default = ...` requires a string value naming a zero-arg function: `#serde(default = \"fn_name\")`")
+                                                 "`default = ...` requires a string value naming a zero-arg function: `#serde(default = \"fn_name\")` (E_SERDE_BAD_ATTRIBUTE, D435)")
                             }
                         }
                         i += 1
@@ -152,12 +153,13 @@ export fn serde_attr_of(attr Node) -> SerdeRead {
                     match serde_keyed_str(kids, i) {
                         None => {
                             return serde_bad(serde_value_leaf(kids, i),
-                                             "`rename_all` requires a string value: `#serde(rename_all=\"camelCase\")`")
+                                             cat("`rename_all` requires a string value:",
+                                                 " `#serde(rename_all=\"camelCase\")` (E_SERDE_BAD_ATTRIBUTE, D435)"))
                         }
                         Some(v) => {
                             if !is_convention(v) {
                                 return serde_bad(serde_value_leaf(kids, i + 1),
-                                                 "unknown `rename_all` convention `${v}`. Supported: `camelCase`, `snake_case`, `kebab-case`, `SCREAMING_SNAKE_CASE`, `PascalCase`")
+                                                 "unknown `rename_all` convention `${v}`. Supported: `camelCase`, `snake_case`, `kebab-case`, `SCREAMING_SNAKE_CASE`, `PascalCase` (E_SERDE_BAD_ATTRIBUTE, D435)")
                             }
                             out.push(SerdeArg.RenameAll(v))
                         }
@@ -171,7 +173,7 @@ export fn serde_attr_of(attr Node) -> SerdeRead {
                     i += 2
                 } else {
                     return serde_bad([]Node.of(kids[i - 1]),
-                                     "unknown serde attribute `${key}`. Supported: `tag`, `content`, `untagged` (enum tagging, D382); `rename`, `rename_all`, `skip`, `skip_serializing_if`, `default`, `alias`, `flatten`, `deny_unknown_fields`, `allow_unknown` (field/wire customization, 180.1 Ф.1/Ф.7)")
+                                     "unknown serde attribute `${key}`. Supported: `tag`, `content`, `untagged` (enum tagging, D382); `rename`, `rename_all`, `skip`, `skip_serializing_if`, `default`, `alias`, `flatten`, `deny_unknown_fields`, `allow_unknown` (field/wire customization, 180.1 Ф.1/Ф.7) (E_SERDE_BAD_ATTRIBUTE, D382)")
                 }
             }
         }
@@ -182,7 +184,7 @@ export fn serde_attr_of(attr Node) -> SerdeRead {
             // loop's own questions answer it below.
         }
     }
-    serde_bad([]Node.of(kids[kids.len() - 1]), "`#serde(...)` is not closed")
+    serde_bad([]Node.of(kids[kids.len() - 1]), "`#serde(...)` is not closed (E_SERDE_BAD_ATTRIBUTE, D382)")
 }
 
 /// The bare flags, by key; `None` for every other key.
@@ -231,7 +233,10 @@ fn serde_key_takes_string(key str) -> bool =>
 
 /// The text of a keyed attribute whose string is missing.
 fn serde_needs_string(key str) -> str =>
-    "`${key}` requires a string value: `#serde(${key}=\"...\")`"
+    "`${key}` requires a string value: `#serde(${key}=\"...\")` (E_SERDE_BAD_ATTRIBUTE, D382)"
+
+/// Two texts as one: a refusal too long for one line is written as two.
+fn cat(a str, b str) -> str => "${a}${b}"
 
 /// A malformed annotation.
 fn serde_bad(leaf []Node, msg str) -> SerdeRead => SerdeRead { args: []SerdeArg.new(), bad: leaf, bad_msg: msg }

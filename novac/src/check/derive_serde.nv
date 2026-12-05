@@ -164,13 +164,12 @@ fn Checker mut @judge_serde_attrs(kids []Node) -> () {
         }
         ro run = pending
         pending = []Node.new()
-        if run.len() == 0 { continue }
         if d.kind_of() != NodeKind.TypeDecl && d.kind_of() != NodeKind.SumDecl {
+            if run.len() == 0 { continue }
+
             @reject_first_leaf_of(branch_children(run[0]), SERDE_BEFORE_TYPE_MSG)
             continue
         }
-        ro read = serde_args_of(run)
-        if read.bad_msg != "" { continue }
         ro dk = branch_children(d)
         if dk.len() < 2 || dk[1].kind_of() != NodeKind.LeafNode { continue }
         ro t = @ctx.ty_of_name(leaf_text(dk[1])) ?? no_ty()
@@ -178,7 +177,11 @@ fn Checker mut @judge_serde_attrs(kids []Node) -> () {
         ro td = decl_of_ty(@ctx, t)
         ro ser = gate_names(@ctx.gates, td.gate_off, td.gate_cnt, SERIALIZE_PROTO)
         ro de = gate_names(@ctx.gates, td.gate_off, td.gate_cnt, DESERIALIZE_PROTO)
-        if !ser && !de { continue }
+        // The type's OWN annotations are read here; a FIELD's are its
+        // declaration's, read below whether or not the type carries any.
+        ro read = serde_args_of(run)
+        if run.len() == 0 && !ser && !de { continue }
+        if read.bad_msg != "" { continue }
         ro j = serde_judge_of(@ctx, td, d, read.args, de)
         if j.refusal == "" { continue }
         @reject_first_leaf_of([]Node.of(dk[1]), j.refusal)
@@ -543,7 +546,12 @@ fn spell_variant(ctx Ctx, sum str, vd VariantDef, tag str, content str) -> str {
         return "${IND2}${vd.name} => s.serialize_str(\"${vd.name}\")\n"
     }
     consume sb = StringBuilder.new()
-    sb.append(spell_pattern(ctx, vd))
+    // A unit variant has no payload to bind: its pattern is its name alone.
+    if vd.payload_cnt == 0 {
+        sb.append("${IND2}${vd.name} => {\n")
+    } else {
+        sb.append(spell_pattern(ctx, vd))
+    }
     if tag == "" {
         sb.append("${IND3}s.begin_struct(\"${sum}\", 1)?\n${IND3}s.struct_field(\"${vd.name}\")?\n")
         sb.append(spell_payload(ctx, vd, IND3))
