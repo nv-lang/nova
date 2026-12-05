@@ -892,10 +892,13 @@ type SelectAfter {
 }
 
 /// How many waiters the fibers of this program took from their pools.
-/// Observability for the acceptance fixture; per translation unit.
+/// Observability for the acceptance fixture, not a stable API; per
+/// translation unit.
+#unstable
 export fn ChanRx.select_pool_takes() -> int => nvchan_pool_stat_takes()
 
 /// How many takes found no pooled waiter, so the waiter was allocated.
+#unstable
 export fn ChanRx.select_pool_misses() -> int => nvchan_pool_stat_misses()
 
 extern "nova" fn nvchan_pool_stat_takes() -> int

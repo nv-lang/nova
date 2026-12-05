@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT nvchan select pool fibers ok
+//
+// Plan 244 Ф.2: pooled waiters under load. Forty fibers at once, each
+// running twenty selects next to a garbage allocation every time, so the
+// collector runs while waiters sit in the fibers' pools and are taken
+// back. Every fiber must see exactly its own values: a pooled waiter that
+// had been reclaimed, or handed to the wrong fiber, shows up as a wrong
+// sum, a value taken twice or a parked select that never wakes.
+//
+// The runtime arms its workers on the first spawn (NOVA_AUTOARM);
+// NOVA_MAXPROCS=1 is the sequential control.
+
+module standalone.nvchan_select_pool_fibers
+
+import std.concurrency.nvchan.{Chan}
+
+const FIBERS = 40
+const ROUNDS = 20
+
+fn one_fiber() -> () {
+    ro x = Chan[int].new(4)
+    ro y = Chan[int].new(1)
+    mut acc = 0
+    mut i = 0
+    while i < ROUNDS {
+        x.tx.send(i)
+        select {
+            Some(v) = x.rx => { acc = acc + v }
+            Some(_) = y.rx => { acc = acc + 1000000 }
+        }
+        // Garbage on purpose: nobody keeps it, the collector reclaims it.
+        ro junk = Vec[int].new(cap: 4000)
+        if junk.len() != 0 {
+            panic("pool fibers: a fresh buffer is not empty")
+        }
+        i = i + 1
+    }
+    if acc != (ROUNDS * (ROUNDS - 1)) / 2 {
+        panic("pool fibers: a fiber saw values that were not its own: ${acc.to_str()}")
+    }
+}
+
+fn main() Io -> () {
+    supervised {
+        mut k = 0
+        while k < FIBERS {
+            spawn { one_fiber() }
+            k = k + 1
+        }
+    }
+    println("nvchan select pool fibers ok")
+}
