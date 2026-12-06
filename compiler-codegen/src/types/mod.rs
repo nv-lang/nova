@@ -7921,6 +7921,7 @@ impl<'a> TypeCheckCtx<'a> {
         // Plan 172.14 F.2 atom A2: detect-only census of sum recursion.
         // Gated on NOVA_DETECT_SUMREC; contributes nothing to the program.
         self.detect_sum_recursion(td);
+        self.check_sum_indirection(td, errors);
         // Plan 173.3 (D415 §1): `#share` — applicable to kinds that have a
         // concrete (if compiler-opaque) instance identity: Record, NamedTuple,
         // Newtype, Opaque, Sum. NOT applicable to Effect/Protocol/Alias/TypeSet
@@ -8212,27 +8213,132 @@ impl<'a> TypeCheckCtx<'a> {
     pub(crate) fn sum_is_recursive(&self, td: &TypeDecl) -> bool {
         matches!(&td.kind, TypeDeclKind::Sum(_))
             && Self::sumrec_inline_edges(td).iter().any(|field| {
-                self.sumrec_dfs(field, &mut HashSet::from([td.span]), td)
+                self.sumrec_dfs(field, &mut vec![td], td, None)
             })
+    }
+
+    fn check_sum_indirection(&self, td: &TypeDecl, errors: &mut Vec<Diagnostic>) {
+        let TypeDeclKind::Sum(variants) = &td.kind else { return };
+        if crate::codegen::CEmitter::a4_value_sums_disabled() {
+            return;
+        }
+        let before = errors.len();
+        for variant in variants.iter().filter(|variant| !variant.indirect) {
+            let mut path = vec![td];
+            if Self::sum_variant_payload(variant).into_iter().any(|field| {
+                self.sumrec_dfs(field, &mut path, td, Some(td.span))
+            }) {
+                let cycle = path.iter().map(|decl| decl.name.as_str())
+                    .chain(std::iter::once(td.name.as_str()))
+                    .collect::<Vec<_>>().join(" -> ");
+                errors.push(Diagnostic::new(
+                    format!("[E_RECURSIVE_NEEDS_INDIRECT] inline sum cycle {cycle}; add `indirect` before variant `{}` (D477)", variant.name),
+                    variant.span,
+                ));
+            }
+        }
+        let finite = self.sumrec_constructors_decl(
+            td, &vec![(true, false); td.generics.len()], td.span, &mut HashSet::new(),
+        );
+        if errors.len() == before && finite == (false, true) {
+            errors.push(Diagnostic::new(
+                format!("[E_RECURSIVE_NO_BASE_CASE] sum `{}` has no finite constructor; add a variant without a recursive payload or make the recursive field an `Option` (D477)", td.name),
+                td.span,
+            ));
+        }
+    }
+
+    fn sum_variant_payload(variant: &crate::ast::SumVariant) -> Vec<&TypeRef> {
+        match &variant.kind {
+            crate::ast::SumVariantKind::Unit => Vec::new(),
+            crate::ast::SumVariantKind::Tuple(types) => types.iter().collect(),
+            crate::ast::SumVariantKind::Record(fields) => fields.iter().map(|field| &field.ty).collect(),
+        }
+    }
+
+    /// Return (has a finite constructor, reaches the root again). Alternatives
+    /// form a disjunction, while the fields of a payload form a conjunction.
+    /// Empty declarations supply no constructor. They are legal on their own,
+    /// so only a failed construction with a recursive dependency is an error.
+    fn sumrec_constructors_decl(
+        &self, td: &TypeDecl, arguments: &[(bool, bool)], root: Span,
+        active: &mut HashSet<(Span, Vec<(bool, bool)>)>,
+    ) -> (bool, bool) {
+        let state = (td.span, arguments.to_vec());
+        if !active.insert(state.clone()) {
+            return (false, td.span == root);
+        }
+        let fields = |types: Vec<&TypeRef>, active: &mut HashSet<_>| {
+            types.into_iter().fold((true, false), |(has_base, recurs), ty| {
+                let (child_base, child_recurs) = self.sumrec_constructors(ty, td, arguments, root, active);
+                (has_base && child_base, recurs || child_recurs)
+            })
+        };
+        let result = match &td.kind {
+            TypeDeclKind::Sum(variants) => variants.iter().fold((false, false), |(has_base, recurs), variant| {
+                let (variant_base, variant_recurs) = fields(Self::sum_variant_payload(variant), active);
+                (has_base || variant_base, recurs || variant_recurs)
+            }),
+            TypeDeclKind::Record(members) =>
+                fields(members.iter().map(|field| &field.ty).collect(), active),
+            TypeDeclKind::NamedTuple(members) =>
+                fields(members.iter().map(|field| &field.ty).collect(), active),
+            TypeDeclKind::Alias(inner) | TypeDeclKind::Newtype(inner) =>
+                self.sumrec_constructors(inner, td, arguments, root, active),
+            _ => (true, false),
+        };
+        active.remove(&state);
+        result
+    }
+
+    fn sumrec_constructors(
+        &self, ty: &TypeRef, owner: &TypeDecl, arguments: &[(bool, bool)], root: Span,
+        active: &mut HashSet<(Span, Vec<(bool, bool)>)>,
+    ) -> (bool, bool) {
+        let constructors = |ty, active: &mut HashSet<_>| {
+            self.sumrec_constructors(ty, owner, arguments, root, active)
+        };
+        let TypeRef::Named { path, generics, span } = ty else {
+            return Self::sumrec_inline_parts(ty).fold((true, false), |(base, recurs), part| {
+                let result = constructors(part, active);
+                (base && result.0, recurs || result.1)
+            });
+        };
+        let Some(name) = path.last() else { return (true, false) };
+        if path.len() == 1 {
+            if let Some(index) = owner.generics.iter().position(|param| &param.name == name) {
+                return arguments.get(index).copied().unwrap_or((true, false));
+            }
+        }
+        if name == "Result" {
+            return generics.iter().fold((generics.is_empty(), false), |(base, recurs), arg| {
+                let result = constructors(arg, active);
+                (base || result.0, recurs || result.1)
+            });
+        }
+        if name == "Option" || Self::is_primitive_type_name(name) {
+            return (true, false);
+        }
+        if matches!(name.as_str(), "Box" | "Rc" | "Arc") {
+            return generics.iter().fold((true, false), |(base, recurs), arg| {
+                let result = constructors(arg, active);
+                (base && result.0, recurs || result.1)
+            });
+        }
+        if Self::sumrec_is_boxing_container(name) {
+            return (true, false);
+        }
+        let Some(decl) = self.types_get_for_file(name, span.file_id) else { return (true, false) };
+        let arguments: Vec<_> = generics.iter().map(|arg| constructors(arg, active)).collect();
+        self.sumrec_constructors_decl(decl, &arguments, root, active)
     }
 
     /// A2: every INLINE-edge `TypeRef` of a decl under the "sums are values"
     /// hypothesis. Callers reach this only for decls already classified inline.
     fn sumrec_inline_edges(td: &TypeDecl) -> Vec<&TypeRef> {
         match &td.kind {
-            TypeDeclKind::Sum(variants) => {
-                let mut out: Vec<&TypeRef> = Vec::new();
-                for v in variants.iter().filter(|v| !v.indirect) {
-                    match &v.kind {
-                        crate::ast::SumVariantKind::Unit => {}
-                        crate::ast::SumVariantKind::Tuple(tys) => out.extend(tys.iter()),
-                        crate::ast::SumVariantKind::Record(fields) => {
-                            out.extend(fields.iter().map(|f| &f.ty))
-                        }
-                    }
-                }
-                out
-            }
+            TypeDeclKind::Sum(variants) => variants.iter().filter(|variant| !variant.indirect)
+                .flat_map(Self::sum_variant_payload).collect(),
             TypeDeclKind::Record(fields) if !td.allocation.is_heap() => fields.iter().map(|f| &f.ty).collect(),
             TypeDeclKind::NamedTuple(fields) => fields.iter().map(|f| &f.ty).collect(),
             TypeDeclKind::Newtype(inner) => vec![inner],
@@ -8252,36 +8358,49 @@ impl<'a> TypeCheckCtx<'a> {
         )
     }
 
-    fn sumrec_dfs(
-        &self, ty: &TypeRef, on_path: &mut HashSet<Span>, owner: &TypeDecl,
+    fn sumrec_dfs<'walk>(
+        &'walk self, ty: &TypeRef, on_path: &mut Vec<&'walk TypeDecl>, owner: &TypeDecl,
+        cycle_root: Option<Span>,
     ) -> bool {
         let TypeRef::Named { path, generics, span } = ty else {
-            return Self::sumrec_inline_parts(ty).any(|ty| self.sumrec_dfs(ty, on_path, owner));
+            return Self::sumrec_inline_parts(ty).any(|ty| self.sumrec_dfs(ty, on_path, owner, cycle_root));
         };
         let Some(name) = path.last() else { return false };
         if path.len() == 1 && owner.generics.iter().any(|param| &param.name == name) {
             return false;
         }
         if name == "Option" {
-            return generics.iter().any(|ty| self.sumrec_dfs(ty, on_path, owner));
+            return generics.iter().any(|ty| self.sumrec_dfs(ty, on_path, owner, cycle_root));
         }
         if Self::is_primitive_type_name(name) || Self::sumrec_is_boxing_container(name) {
             return false;
         }
         let Some(decl) = self.types_get_for_file(name, span.file_id) else { return false };
-        if !on_path.insert(decl.span) {
+        if on_path.iter().any(|ancestor| ancestor.span == decl.span) {
+            return cycle_root.is_none_or(|root| root == decl.span);
+        }
+        on_path.push(decl);
+        if Self::sumrec_inline_edges(decl).into_iter().any(|field| {
+            self.sumrec_dfs(field, on_path, decl, cycle_root)
+        }) {
             return true;
         }
-        let cycle = Self::sumrec_inline_edges(decl).iter().any(|field| self.sumrec_dfs(field, on_path, decl));
-        on_path.remove(&decl.span);
+        on_path.pop();
 
         // These arguments are written in the caller's declaration. Visit them
         // after unwinding the template itself: e.g. Wrapper[Wrapper[int]]
         // repeats a declaration in syntax without forming a containment cycle.
-        cycle || generics.iter().enumerate().any(|(index, arg)| {
+        let argument_path_start = on_path.len();
+        if generics.iter().enumerate().any(|(index, arg)| {
             self.sumrec_embeds_parameter(decl, index, &mut HashSet::new())
-                && self.sumrec_dfs(arg, on_path, owner)
-        })
+                && self.sumrec_dfs(arg, on_path, owner, cycle_root)
+        }) {
+            // Include the wrapper in the witness without treating it as an
+            // active template while visiting the caller's type argument.
+            on_path.insert(argument_path_start, decl);
+            return true;
+        }
+        false
     }
 
     fn sumrec_inline_parts(ty: &TypeRef) -> impl Iterator<Item = &TypeRef> {

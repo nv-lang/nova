@@ -1,0 +1,10 @@
+// EXPECT_COMPILE_ERROR D477GenericNode -> D477GenericWrapper -> D477GenericNode
+module neg.d477_recursive_generic_cycle_path
+
+type D477GenericWrapper[T] value { payload T }
+type D477GenericNode enum
+    | D477GenericLeaf
+    // nova:expect E_RECURSIVE_NEEDS_INDIRECT
+    | D477GenericBranch(D477GenericWrapper[D477GenericNode])
+
+fn main() -> () {}
