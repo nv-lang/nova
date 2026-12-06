@@ -15539,6 +15539,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.indent += 1;
         self.line("nova_scope_free_slot(_nova_active_scope, _c->_nova_worker_slot);");
         self.line("_nova_active_slot = -1;");
+        // Retire the ctx's own claim on the slot too: the slot is reusable
+        // from here on, and post-mortem readers of `_c->_nova_worker_slot`
+        // (the resumer's save_ctx_tls, a spurious goready's parked[] clear)
+        // must not touch what is now another fiber's slot (221.1 0.1.13,
+        // TSan: alloc_slot reuse vs _nova_resume_save_ctx_tls).
+        self.line("_c->_nova_worker_slot = -1;");
         self.indent -= 1;
         self.line("}");
         // [196.6 / D466 §6 class]: pending_sweeps++ strictly BEFORE the
@@ -16761,6 +16767,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.indent += 1;
         self.line("nova_scope_free_slot(_nova_active_scope, _c->_nova_worker_slot);");
         self.line("_nova_active_slot = -1;");
+        // Retire the ctx's own claim on the slot too: the slot is reusable
+        // from here on, and post-mortem readers of `_c->_nova_worker_slot`
+        // (the resumer's save_ctx_tls, a spurious goready's parked[] clear)
+        // must not touch what is now another fiber's slot (221.1 0.1.13,
+        // TSan: alloc_slot reuse vs _nova_resume_save_ctx_tls).
+        self.line("_c->_nova_worker_slot = -1;");
         self.indent -= 1;
         self.line("}");
         // [196.6 / D466 §6 class]: pending_sweeps++ strictly BEFORE the
