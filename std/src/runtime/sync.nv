@@ -2815,11 +2815,55 @@ export extern "nova" fn AtomicBoolCell mut @swap(v bool, ord MemOrdering) -> boo
 #stable(since = "0.1")
 export extern "nova" fn AtomicBoolCell mut @swap(v bool) -> bool
 
-// `AtomicPtrCell[T]` (the third member of the series) is BLOCKED on a
-// mono defect found by its first fixture (registry 221.1, repro in
-// docs/plans/repro/244-atomicptrcell-mono-leak/): merely instantiating a
-// generic type whose methods carry `*T` params/returns corrupts the
-// emission of SIBLING generic instantiations in the same CU
-// (Vec[T] @equal bodies come out double-dereferenced). The C carrier
-// (`NovaValue_AtomicPtrRaw`/`NovaValue_CasRawPtr`, sync_primitives.h) is
-// in place; the .nv layer lands with the mono fix.
+// ─── AtomicPtrCell[T] ────────────────────────────────────────────────
+
+/// Raw carrier of `AtomicPtrCell[T]`: one pointer word (`*()` = void*).
+/// Declared for the type-checker; the C struct (`NovaValue_AtomicPtrRaw`)
+/// is hand-written in `sync_primitives.h` (RUNTIME_DEFINED_TYPES), same
+/// convention as `AtomicInt`/`CasRaw*`.
+#share
+#no_copy
+type AtomicPtrRaw value priv { p *() }
+
+type CasRawPtr value priv { ok bool, witness *() }
+
+extern "nova" fn AtomicPtrRaw.new(p *()) -> Self
+extern "nova" fn AtomicPtrRaw @load(ord MemOrdering) -> *()
+extern "nova" fn AtomicPtrRaw mut @store(p *(), ord MemOrdering)
+extern "nova" fn AtomicPtrRaw mut @swap(p *(), ord MemOrdering) -> *()
+extern "nova" fn AtomicPtrRaw mut @cmpxchg(expected *(), desired *(), weak bool, success MemOrdering, failure MemOrdering) -> CasRawPtr
+
+/// A heap cell holding one typed pointer atomically. The third member of
+/// the cell series (with `AtomicIntCell`/`AtomicBoolCell`): the lock-free
+/// buffer step of plan 244 builds its queues on this CAS.
+#stable(since = "0.1")
+#share
+export type AtomicPtrCell[T] {
+    v AtomicPtrRaw
+}
+
+#stable(since = "0.1")
+export fn AtomicPtrCell[T].new(p *T) -> AtomicPtrCell[T] => { v: AtomicPtrRaw.new(p as *()) }
+
+#stable(since = "0.1")
+export fn AtomicPtrCell[T] @load(ord MemOrdering) -> *T =>
+    @v.load(ord) as *T
+
+#stable(since = "0.1")
+export fn AtomicPtrCell[T] mut @store(p *T, ord MemOrdering) =>
+    @v.store(p as *(), ord)
+
+#stable(since = "0.1")
+export fn AtomicPtrCell[T] mut @swap(p *T, ord MemOrdering) -> *T =>
+    @v.swap(p as *(), ord) as *T
+
+/// Compare-and-swap on the pointer: true — `expected` was replaced by
+/// `desired`; false — the cell held something else (a lost election reads
+/// the witness with one `load`).
+#stable(since = "0.1")
+export fn AtomicPtrCell[T] mut @compare_exchange(expected *T, desired *T,
+        success MemOrdering,
+        failure MemOrdering) -> bool {
+    ro raw = @v.cmpxchg(expected as *(), desired as *(), false, success, failure)
+    raw.ok
+}

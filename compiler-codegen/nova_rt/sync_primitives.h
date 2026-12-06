@@ -645,9 +645,9 @@ typedef struct { nova_bool ok; void* witness; } NovaValue_CasRawPtr;
 static inline NovaValue_AtomicPtrRaw Nova_AtomicPtrRaw_static_new(void* p) {
     NovaValue_AtomicPtrRaw a; a.p = p; return a;
 }
-static inline void* Nova_AtomicPtrRaw_method_load_MemOrdering(const NovaValue_AtomicPtrRaw* a, const Nova_MemOrdering* ord) { return __atomic_load_n(&a->p, nova_mo_c(ord)); }
-static inline nova_unit Nova_AtomicPtrRaw_method_store_MemOrdering(NovaValue_AtomicPtrRaw* a, void* p, const Nova_MemOrdering* ord) { __atomic_store_n(&a->p, p, nova_mo_c(ord)); return NOVA_UNIT; }
-static inline void* Nova_AtomicPtrRaw_method_swap_MemOrdering(NovaValue_AtomicPtrRaw* a, void* p, const Nova_MemOrdering* ord) { return __atomic_exchange_n(&a->p, p, nova_mo_c(ord)); }
+static inline void* Nova_AtomicPtrRaw_method_load(const NovaValue_AtomicPtrRaw* a, const Nova_MemOrdering* ord) { return __atomic_load_n(&a->p, nova_mo_c(ord)); }
+static inline nova_unit Nova_AtomicPtrRaw_method_store(NovaValue_AtomicPtrRaw* a, void* p, const Nova_MemOrdering* ord) { __atomic_store_n(&a->p, p, nova_mo_c(ord)); return NOVA_UNIT; }
+static inline void* Nova_AtomicPtrRaw_method_swap(NovaValue_AtomicPtrRaw* a, void* p, const Nova_MemOrdering* ord) { return __atomic_exchange_n(&a->p, p, nova_mo_c(ord)); }
 static inline NovaValue_CasRawPtr Nova_AtomicPtrRaw_method_cmpxchg(NovaValue_AtomicPtrRaw* a, void* e, void* d, nova_bool weak, const Nova_MemOrdering* s, const Nova_MemOrdering* f) {
     nova_bool ok = (nova_bool)__atomic_compare_exchange_n(&a->p, &e, d, weak, nova_mo_c(s), nova_mo_c(f));
     NovaValue_CasRawPtr r; r.ok = ok; r.witness = e; return r;

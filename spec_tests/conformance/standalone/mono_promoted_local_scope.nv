@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT mono promoted local scope ok
+//
+// Registry 221.1 (AtomicPtrCell mono leak, 2026-12-06): a caller-side
+// promotion of a primitive local (`&a` takes its address, so `a` lives
+// behind a heap pointer while main is emitted) leaked through the
+// mono-method emission path into every monomorphized body emitted after
+// it. A Vec[T] @equal closure parameter sharing the promoted NAME came
+// out dereferenced (`(*a)` against a by-value `a`) — CC-FAIL
+// "indirection requires pointer operand" in a function the program never
+// wrote. The mono path now scopes the promoted sets like emit_fn does.
+//
+// The shape below is the minimal carrier: `&a` in main + a Vec[u8]
+// equality (whose @equal body uses a closure parameter named `a`) in the
+// same compilation unit. It must compile AND run.
+
+module standalone.mono_promoted_local_scope
+
+fn touch(p *int) -> int => p.read()
+
+fn main() Io -> () {
+    mut a int = 11
+    // The address-taken local: main's `a` is promoted to a heap box.
+    ro got = touch(&a)
+    assert(got == 11)
+
+    // The mono body with a closure parameter of the SAME name: Vec[T]
+    // @equal compares through `view_at(i, |a| …)` internally.
+    ro x = Vec[u8].of(1, 2, 3)
+    ro y = Vec[u8].of(1, 2, 3)
+    ro z = Vec[u8].of(1, 2, 4)
+    assert(x.equal(y))
+    assert(!x.equal(z))
+
+    println("mono promoted local scope ok")
+}

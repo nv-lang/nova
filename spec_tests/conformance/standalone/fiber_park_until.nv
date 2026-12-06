@@ -13,7 +13,7 @@
 
 module standalone.fiber_park_until
 
-import std.runtime.sync.{AtomicInt, AtomicIntCell, AtomicBoolCell, MemOrdering, ParkOutcome}
+import std.runtime.sync.{AtomicInt, AtomicIntCell, AtomicBoolCell, AtomicPtrCell, MemOrdering, ParkOutcome}
 import std.runtime.sync.{fiber_wake_token, fiber_wake, fiber_park_until}
 import std.time.duration
 
@@ -76,6 +76,19 @@ fn main() Io -> () {
     ro w = winner.load()
     assert(w >= 0)
     assert(w < 8)
+
+    // 5b. Pointer cell: swap and CAS on the pointer itself. (Its first
+    // fixture exposed the mono promoted-local leak — the class carrier is
+    // mono_promoted_local_scope.nv.)
+    mut pa int = 11
+    mut pb int = 22
+    mut pcell = AtomicPtrCell[int].new(&pa)
+    ro prev = pcell.swap(&pb, MemOrdering.AcqRel)
+    assert(prev.read() == 11)
+    assert(pcell.compare_exchange(&pb, &pa, MemOrdering.AcqRel, MemOrdering.Acquire))
+    assert(pcell.load(MemOrdering.Acquire).read() == 11)
+    assert(!pcell.compare_exchange(&pb, &pa, MemOrdering.AcqRel, MemOrdering.Acquire))
+    assert(pcell.load(MemOrdering.Acquire).read() == 11)
 
     // 6. Bool cell: one-shot flag flips exactly once.
     mut once = AtomicBoolCell.new(false)

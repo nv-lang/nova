@@ -27656,6 +27656,18 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // restore at function end. Same pattern as `emit_lambda_body`
         // (line ~23846).
         let saved_var_boxed = std::mem::take(&mut self.var_boxed);
+        // Registry 221.1 (AtomicPtrCell mono leak, 2026-12-06): the ident
+        // arms consult `promoted_primitive_locals`/`promoted_value_record_locals`
+        // to emit `(*name)`, and `emit_fn_scoped_inner` scopes both around a
+        // regular body -- but THIS path did not, so a caller-side promotion
+        // (`mut a int = ..; &a` in main) leaked into every mono body emitted
+        // after it: a Vec[T] @equal closure parameter that happened to share
+        // the promoted NAME came out as `(*a)` against a by-value `a` (CC-FAIL
+        // "indirection requires pointer operand"). Take/restore mirrors
+        // `emit_fn_scoped_inner` (the race-198 discipline: per-function state
+        // never crosses a body boundary, whichever door the body came through).
+        let saved_promoted_value_locals = std::mem::take(&mut self.promoted_value_record_locals);
+        let saved_promoted_prim_locals = std::mem::take(&mut self.promoted_primitive_locals);
         self.indent = 0;
         self.line(&format!("{}{} {}({}) {{", self.top_level_storage(), ret_c, mono_name, params_str));
         self.indent += 1;
@@ -28182,6 +28194,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // (paired with `take` at line ~11055). Same pattern as
         // `emit_lambda_body` (line ~23890).
         self.var_boxed = saved_var_boxed;
+        self.promoted_value_record_locals = saved_promoted_value_locals;
+        self.promoted_primitive_locals = saved_promoted_prim_locals;
         let fn_body = std::mem::replace(&mut self.out, saved_out);
         self.indent = saved_indent;
         if !self.lambda_forward_decls.is_empty() {
