@@ -1052,6 +1052,14 @@ static inline void nova_scope_init(NovaFiberQueue* q) {
     q->owner_scope = _nova_active_scope;
     q->owner_slot  = _nova_active_slot;
     q->early_deadline_timer = NULL;
+    /* [221.1 №TBD-d] was never initialized: a scope that never ran
+     * nova_cancel_token_bind carried stack/heap garbage here, and the
+     * cancel-resource discovery in Nova_Time_after (channels.h) read it as
+     * a NovaCancelToken* — deterministic SIGSEGV for
+     * `ChanReader.close_after` called directly in the main fiber body
+     * (probe: registry entry). NULL = "no bound token", the documented
+     * empty value. */
+    q->bound_token = NULL;
     /* Plan 173.0 Ф.2/Ф.3: per-child retention — lazy-alloc'нутся в
      * nova_scope_alloc_child_slot (первый remote spawn). Idle scope
      * (никогда не spawn'ил remote-ребёнка) = нулевой overhead. */

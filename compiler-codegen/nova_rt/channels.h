@@ -1241,7 +1241,14 @@ static NovaTimerStats _nova_timer_stats = {0};
 typedef struct NovaAfterState {
     uv_timer_t              timer;
     Nova_ChanWriter*        tx;
-    bool                    cancelled;  /* set once timer is stopped/closed early */
+    nova_atomic_int         claimed;    /* [221.1 №TBD-c] CAS 0->1: the single
+                                         * fire-or-cancel teardown owner. Was a
+                                         * plain bool `cancelled` — three paths
+                                         * (fire on the loop, cancel-token from
+                                         * any thread, select-lost cleanup)
+                                         * check-and-set it non-atomically, and
+                                         * two simultaneous winners issued a
+                                         * double uv_close (the 376 class). */
     /* Plan 65 Ф.10: cancel-token integration. When timer is allocated inside
      * `supervised(cancel: tok)` scope, we register ourselves as a cancel
      * resource on `tok`. `cancel_token_ref` is the token; `cancel_slot` is
@@ -1261,8 +1268,10 @@ typedef struct NovaAfterState {
 } NovaAfterState;
 
 /* Plan 65 Ф.10/Ф.11: helpers to maintain metrics + cancel-slot
- * de-registration safely. Idempotent — alive-flag prevents double-decrement
- * when timer is cancelled by both on_select_lost and on cancel_resource_cb.
+ * de-registration safely. Idempotent — alive-flag prevents double-decrement.
+ * Since [221.1 №TBD-c] only the winner of the `claimed` CAS ever calls
+ * this, the alive-flag is single-writer; it stays as a cheap guard for the
+ * arm-failure paths.
  *
  * Counters are ALWAYS maintained (cost = 1 incr/decr per alloc/fire/cancel)
  * so that TimerMetrics.timer_*() queries (Plan 175 Ф.1; ex-Time.timer_*())
@@ -1301,12 +1310,11 @@ static void _nova_after_close_cb(uv_handle_t* h) {
 
 static void _nova_after_timer_cb(uv_timer_t* h) {
     NovaAfterState* st = (NovaAfterState*)h->data;
-    if (st->cancelled) return;  /* select wake cancelled us; do nothing */
-    /* Plan 44.1 audit round 7 (2026-05-12): set cancelled BEFORE uv_close —
-     * без этого _nova_after_on_select_lost мог сделать второй uv_close
-     * (libuv assert(0) в core.c:694 на повторном endgame).
-     * Order: cancelled-flag → try_send (idempotent) → writer_close → uv_close. */
-    st->cancelled = true;
+    /* [221.1 №TBD-c] single-teardown claim: only the CAS winner closes.
+     * A loser (cancel-token or select-lost already claimed) closes nothing
+     * — its deferred uv_close owns the handle. */
+    int32_t expect = 0;
+    if (!nova_aint_cas(&st->claimed, &expect, 1)) return;
     /* Plan 65 Ф.10/Ф.11: counts as fired + clean cancel-slot. */
     _nova_after_metrics_dec(st, /*counted_as_cancel=*/false);
     _nova_after_unregister_from_token(st);
@@ -1319,11 +1327,15 @@ static void _nova_after_timer_cb(uv_timer_t* h) {
 
 /* Plan 44.1 Ф.2 B7: on_select_lost callback — invoked from nova_select_park
  * when Time.after-arm did NOT win. Stops timer + closes uv handle so
- * background event-loop no longer dispatches us. Idempotent via `cancelled`. */
+ * background event-loop no longer dispatches us. Idempotent via the
+ * `claimed` CAS. */
 static void _nova_after_on_select_lost(Nova_ChannelState* st) {
     NovaAfterState* after = (NovaAfterState*)st->cleanup_data;
-    if (!after || after->cancelled) return;
-    after->cancelled = true;
+    if (!after) return;
+    /* [221.1 №TBD-c] single-teardown claim (CAS): the fire path or the
+     * cancel-token path may already own the close — then this is a no-op. */
+    int32_t expect = 0;
+    if (!nova_aint_cas(&after->claimed, &expect, 1)) return;
     /* Plan 65 Ф.10/Ф.11: counts as cancelled + clean cancel-slot. */
     _nova_after_metrics_dec(after, /*counted_as_cancel=*/true);
     _nova_after_unregister_from_token(after);
@@ -1335,8 +1347,8 @@ static void _nova_after_on_select_lost(Nova_ChannelState* st) {
      * (worker W's loop). on_select_lost fires from any fiber's thread — possibly
      * a different worker W' after migration. Use defer_close so uv_close runs on
      * W's loop thread. uv_close implies uv_timer_stop — no explicit stop needed.
-     * The _nova_after_timer_cb checks `cancelled` first, so a racing timer fire
-     * after this point is harmless. */
+     * The _nova_after_timer_cb loses the claim CAS on a racing fire, so a
+     * fire after this point closes nothing. */
     nova_loop_defer_close(after->timer.loop, (uv_handle_t*)&after->timer,
                           _nova_after_close_cb);
 }
@@ -1345,22 +1357,25 @@ static void _nova_after_on_select_lost(Nova_ChannelState* st) {
  * CancelToken this timer is registered against fires `cancel()`.
  *
  * The token has already cleared its own slot when this is called — so
- * we don't need to unregister. We do need to set the cancelled flag,
- * tick metrics, and close the libuv handle.
+ * we don't need to unregister. We do need to claim the teardown, tick
+ * metrics, and close the libuv handle.
  *
- * Race contract: this callback may execute concurrently with the normal
- * timer fire / on_select_lost cleanup. The `cancelled` flag is the single
- * source of truth — atomicity is guaranteed by single-thread bootstrap
- * (callbacks all run inside the libuv loop). Under M:N (Plan 23) this
- * MUST become atomic.
+ * Race contract ([221.1 №TBD-c], was: "Under M:N this MUST become
+ * atomic" — M:N is the default runtime now, the MUST came due): this
+ * callback may execute concurrently with the normal timer fire /
+ * on_select_lost cleanup on other threads. The atomic `claimed` CAS is
+ * the single source of truth — only the winner closes; the losers return
+ * without touching the handle (a double uv_close is the 376 SIGSEGV
+ * class).
  *
  * Plan 83.10.2 (2026-05-26): cancel() fires from any thread (e.g. main
  * calling tok.cancel() while the timer lives on a worker's loop).
  * uv_close must run on the timer's loop thread — use defer_close. */
 static void _nova_after_cancel_resource_cb(void* handle) {
     NovaAfterState* after = (NovaAfterState*)handle;
-    if (!after || after->cancelled) return;
-    after->cancelled = true;
+    if (!after) return;
+    int32_t expect = 0;
+    if (!nova_aint_cas(&after->claimed, &expect, 1)) return;
     /* Slot already cleared by cancel_reason loop; nothing to unregister. */
     after->cancel_token_ref = NULL;
     after->cancel_slot = -1;
@@ -1368,7 +1383,8 @@ static void _nova_after_cancel_resource_cb(void* handle) {
     nova_chan_writer_close(after->tx);
     /* Plan 83.10.2: defer uv_close to the timer's loop thread.
      * uv_close implies uv_timer_stop — explicit stop not needed.
-     * The timer_cb guards on `cancelled`, so a racing fire is harmless. */
+     * The timer_cb loses the claim CAS on a racing fire and closes
+     * nothing. */
     nova_loop_defer_close(after->timer.loop, (uv_handle_t*)&after->timer,
                           _nova_after_close_cb);
 }
@@ -1398,7 +1414,7 @@ static inline Nova_ChanReader* Nova_Time_after(nova_int ms) {
      * nova_alloc_uncollectable aborts itself on OOM. */
     NovaAfterState* st = (NovaAfterState*)nova_alloc_uncollectable(sizeof(NovaAfterState));
     st->tx = pair.tx;
-    st->cancelled = false;
+    nova_aint_init(&st->claimed, 0);
     st->cancel_token_ref = NULL;
     st->cancel_slot      = -1;
     st->metrics_alive    = false;
@@ -1426,8 +1442,9 @@ static inline Nova_ChanReader* Nova_Time_after(nova_int ms) {
         int slot = nova_cancel_token_register_resource(
             tok, st, _nova_after_cancel_resource_cb);
         /* slot == -1 means token was already cancelled — callback was
-         * invoked immediately, which set cancelled=true and closed handle.
-         * Caller still gets a (closed) reader — recv() returns None. */
+         * invoked immediately, which claimed the teardown and closed the
+         * handle. Caller still gets a (closed) reader — recv() returns
+         * None. */
         if (slot >= 0) {
             st->cancel_token_ref = tok;
             st->cancel_slot      = slot;
@@ -1528,33 +1545,64 @@ static inline Nova_ChanReader* nova_chan_reader_close_after_ns(int64_t nanos) {
  * thread, and frees itself. Everything else (the channel, the closed
  * state, the select-arm cleanup) lives in nvchan.nv.
  *
- * Lifecycle, the same contract as Nova_Time_after's `cancelled` flag:
+ * Lifecycle, the same contract as Nova_Time_after's claim flag:
  *   nova_fn_nvchan_after(nanos, cb)  arm; nanos < 0 aborts; rounds UP to ms
  *   fire                              runs cb once, then closes the handle
  *   nova_fn_nvchan_after_cancel(h)   stop a timer that has not fired
- * The `stopped` flag is check-and-set on both paths, so fire-after-cancel
- * is a no-op and the handle is closed exactly once. Like the intrinsic
- * timer it is NOT atomic: the race contract is the one documented at
- * _nova_after_cancel_resource_cb (callbacks run on the loop; M:N must
- * make it atomic — tracked there, not re-decided here). */
+ *
+ * [221.1 №TBD-a/b, the 376 class] two defects fixed here, symmetric to the
+ * early-deadline fix (4cf7c9fb2):
+ *
+ *  1. fire and cancel raced on a PLAIN `bool stopped`: both did
+ *     check-and-set non-atomically, so a cancel on a worker and a fire on
+ *     the loop could both pass the check and both issue uv_close — a
+ *     double close of one handle (endgame-list corruption in release
+ *     builds, the 376 SIGSEGV signature). `claimed` is now nova_atomic_int
+ *     and the CAS 0->1 winner is the SINGLE teardown owner; a fire that
+ *     loses runs no cb and closes nothing (cancel's deferred close owns
+ *     the handle).
+ *
+ *  2. cancel-after-fire was a use-after-free: the close callback freed the
+ *     whole block, while the Nova side keeps the handle as a raw `int`
+ *     and cancel is documented idempotent — it read `stopped` from freed
+ *     memory. Ownership is now split exactly like NovaEarlyDl /
+ *     NovaEarlyDlTimer: the SEMANTIC half (NovaAfterCb: cb + claimed) is
+ *     collectable and stays alive as long as the user's handle value does
+ *     (the collector is conservative and the scanned uncollectable core
+ *     points back to it while the handle lives in libuv hands); the
+ *     LIBUV-FACING half (NovaAfterCbCore: uv_timer_t + back-pointer) is
+ *     uncollectable and freed exactly once, by its own close callback. */
+typedef struct NovaAfterCbCore NovaAfterCbCore;
+
 typedef struct NovaAfterCb {
-    uv_timer_t   timer;
-    NovaClosBase cb;
-    bool         stopped;
+    NovaClosBase     cb;
+    nova_atomic_int  claimed;   /* CAS 0->1: single fire-or-cancel teardown */
+    NovaAfterCbCore* core;
 } NovaAfterCb;
 
+struct NovaAfterCbCore {
+    uv_timer_t   timer;         /* MUST stay first: close_cb gets &timer */
+    NovaAfterCb* st;
+};
+
 static void nova_after_cb_close(uv_handle_t* h) {
-    /* libuv guarantees no more callbacks: the closure is unreachable
-     * from here on, so the root can go (221.1 #1487 pattern). */
-    nova_free_uncollectable(h->data);
+    /* Frees ONLY the libuv-facing half, on the owning loop thread, exactly
+     * once (only the CAS winner routes a close). The semantic half is
+     * collectable and may still be read by a later idempotent cancel. */
+    nova_free_uncollectable((NovaAfterCbCore*)h);
 }
 
 static void nova_after_cb_fire(uv_timer_t* h) {
-    NovaAfterCb* st = (NovaAfterCb*)h->data;
-    if (st->stopped) return;
-    st->stopped = true;
-    ((void (*)(void*))st->cb.fn)(st->cb.env);
-    uv_close((uv_handle_t*)h, nova_after_cb_close);
+    NovaAfterCbCore* core = (NovaAfterCbCore*)h;
+    NovaAfterCb* st = core->st;
+    int32_t expect = 0;
+    if (nova_aint_cas(&st->claimed, &expect, 1)) {
+        ((void (*)(void*))st->cb.fn)(st->cb.env);
+        /* uv_close implies uv_timer_stop (uv__timer_close). */
+        uv_close((uv_handle_t*)&core->timer, nova_after_cb_close);
+    }
+    /* CAS lost: cancel claimed the teardown and deferred exactly one
+     * uv_close to this loop — closing here would double-close. */
 }
 
 /* `extern "nova" fn nvchan_after(nanos i64, cb fn() -> ()) -> int`:
@@ -1565,39 +1613,45 @@ static inline nova_int nova_fn_nvchan_after(nova_int nanos, NovaClosBase* cb) {
                 (long long)nanos);
         abort();
     }
-    NovaAfterCb* st = (NovaAfterCb*)nova_alloc_uncollectable(sizeof(NovaAfterCb));
+    NovaAfterCb* st = (NovaAfterCb*)nova_alloc(sizeof(NovaAfterCb));
+    NovaAfterCbCore* core = (NovaAfterCbCore*)nova_alloc_uncollectable(sizeof *core);
+    core->st = st;
+    st->core = core;
     st->cb = *cb;
-    st->stopped = false;
-    int rc = uv_timer_init(nova_current_loop(), &st->timer);
+    nova_aint_init(&st->claimed, 0);
+    int rc = uv_timer_init(nova_current_loop(), &core->timer);
     if (rc != 0) {
         fprintf(stderr, "nova: nvchan_after: uv_timer_init failed: %s\n",
                 uv_strerror(rc));
-        nova_free_uncollectable(st);
+        nova_free_uncollectable(core);
         return 0;
     }
-    st->timer.data = st;
     int64_t ms = (nanos + 999999) / 1000000;
     if (ms < 1) ms = 1;
-    rc = nova_timer_start_rel(&st->timer, nova_after_cb_fire, (uint64_t)ms);
+    rc = nova_timer_start_rel(&core->timer, nova_after_cb_fire, (uint64_t)ms);
     if (rc != 0) {
         fprintf(stderr, "nova: nvchan_after: uv_timer_start failed: %s\n",
                 uv_strerror(rc));
-        uv_close((uv_handle_t*)&st->timer, nova_after_cb_close);
+        uv_close((uv_handle_t*)&core->timer, nova_after_cb_close);
         return 0;
     }
     return (nova_int)(intptr_t)st;
 }
 
-/* `extern "nova" fn nvchan_after_cancel(h int)`. Idempotent. A timer that
- * already fired has nothing left to stop. The handle may live on another
- * worker's loop: route the close there (Plan 83.10.2, as Nova_Time_after). */
+/* `extern "nova" fn nvchan_after_cancel(h int)`. Idempotent — safe after
+ * the timer fired and closed: `st` is collectable and outlives the user's
+ * handle value, `claimed` says the teardown already has an owner. The
+ * handle may live on another worker's loop: route the close there
+ * (Plan 83.10.2, as Nova_Time_after). */
 static inline nova_unit nova_fn_nvchan_after_cancel(nova_int h) {
     if (h == 0) return NOVA_UNIT;
     NovaAfterCb* st = (NovaAfterCb*)(intptr_t)h;
-    if (st->stopped) return NOVA_UNIT;
-    st->stopped = true;
-    nova_loop_defer_close(st->timer.loop, (uv_handle_t*)&st->timer,
-                          nova_after_cb_close);
+    int32_t expect = 0;
+    if (nova_aint_cas(&st->claimed, &expect, 1)) {
+        nova_loop_defer_close(st->core->timer.loop,
+                              (uv_handle_t*)&st->core->timer,
+                              nova_after_cb_close);
+    }
     return NOVA_UNIT;
 }
 
