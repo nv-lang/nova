@@ -13,7 +13,7 @@ its own notes in `docs/dev/`.
 
 ## [Unreleased]
 
-## [0.1.13] - Unreleased
+## [0.1.13] - 2026-12-06
 
 Oracle 0.1.13 (alpha) speeds up the ready path of `select` over the
 nvchan channels, removes the shared-header runtime state that blocked
