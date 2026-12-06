@@ -1603,6 +1603,29 @@ uint64_t nova_hash_seed_k1 = 0;
  * counters across the parts of a split CU). */
 nova_atomic_int _nova_select_pool_takes;
 nova_atomic_int _nova_select_pool_misses;
+
+/* [221.1 №TBD, class "mutable static in a header-only runtime"]: the ONE
+ * definition of every mutable file-scope variable the header-only runtime
+ * used to carry as `static` — under the multi-TU split (Plan 209/297) each
+ * part got its own copy, so a writer in one part and a reader in another
+ * silently disagreed (os args, panic-location interning, idle-dump TLS,
+ * the running coroutine). Declarations live next to their users:
+ * os_env.h, effects.h, fibers.h, minicoro.h. */
+nova_int _nova_argc = 0;
+char**   _nova_argv = NULL;
+#if defined(_WIN32)
+wchar_t** _nova_wargv = NULL;
+#endif
+
+char _nova_loc_pool[NOVA_LOC_POOL_CAP][NOVA_LOC_POOL_LEN];
+int  _nova_loc_pool_next = 0;
+
+NOVA_THREAD_LOCAL struct NovaIdleDumpState* _nova_idledump_active = NULL;
+NOVA_THREAD_LOCAL uv_timer_t _nova_idledump_timer;
+NOVA_THREAD_LOCAL nova_bool _nova_idledump_timer_started = 0;
+/* mco_current_co (minicoro.h) is NOT here on purpose: it lives inside
+ * minicoro's MINICORO_IMPL section, and exactly one TU (fibers.c) defines
+ * MINICORO_IMPL — it was never a per-part copy. */
 /* Atomic flag: 0 = not initialized, 1 = init in progress, 2 = done.
  * Используем простой mutex + flag — init выполняется один раз, race window
  * минимален, дополнительный atomic не оправдан. */
