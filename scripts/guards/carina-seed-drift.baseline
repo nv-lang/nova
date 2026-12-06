@@ -217,3 +217,4 @@ std/src/collections/vec_iter/core.nv # task 174 (plan 174.5 RawMem migration, Or
 std/src/ffi/cstr.nv # task 174 (plan 174.5 RawMem migration, Oracle 0.1.12)
 std/src/prelude/protocols.nv # task 174 (plan 174.5 RawMem migration, Oracle 0.1.12)
 std/src/runtime/raw_mem.nv # task 174 (plan 174.5 RawMem migration, Oracle 0.1.12)
+std/src/concurrency/nvchan.nv # task 244 (plan 244 phase 2: select over nvchan -- SelectSlot arbiter, pooled typed waiters, direct hand-off, Oracle 0.1.12; seed re-pins at the next Carina release)
