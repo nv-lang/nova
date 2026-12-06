@@ -398,7 +398,12 @@
 #   (names of the prelude token, its C handle and the scope outcome -- cancel wave) and
 #   LOOP_WORD +1 (registry 1089: the loop keyword joins DEFER_WORD in builtins'
 #   RESERVED_WORDS, P5 routes the lexer's door through the one registry).
-builtins 122
+#   2026-12-06 (D216 amend, Oracle 0.1.12): builtins 122 -> 123. `PTR_OFFSET_FROM` --
+#   the renamed pointer distance method (dist -> offset_from, retraction
+#   E_POINTER_DIST_RENAMED in the oracle): the bootstrap source speaks the new name
+#   and the self-build compiles it with Carina, so the name must live in the one
+#   builtins table. dist stays until Carina's own retraction cycle.
+builtins 123
 # 2026-10-07, task #29 (221.1 #1787, integrator decision on check-novac-atomics-door): new module `atomics` 0 -> 1,
 #   `c_tls_keyword` -- the one word (`thread_local`) the C-name door's keyword table cannot carry (`builtins` is a
 #   leaf and may not import `atomics`), asked here instead of a literal in `builtins`.
