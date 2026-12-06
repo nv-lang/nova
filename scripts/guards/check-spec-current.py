@@ -173,9 +173,13 @@ def check_contents(root, features):
 def check_examples(root, features):
     tracked = {chapter_path(feature, language): feature
                for feature in features for language in CONTENTS}
+    for guide in ("channels",):
+        for suffix in (".md", ".ru.md"):
+            tracked[Path("docs/guide") / (guide + suffix)] = f"guide/{guide}"
     reviewed_fixtures = {}
     fixture_root = (root / FIXTURE_ROOT).resolve()
-    for path in sorted((root / SPEC).glob("*.md")):
+    pages = list((root / SPEC).glob("*.md")) + list((root / "docs/guide").glob("*.md"))
+    for path in sorted(pages):
         body = path.read_text(encoding="utf-8")
         markers = list(EXAMPLE_MARKER.finditer(body))
         if body.count("<!-- nova-example:") != len(markers):

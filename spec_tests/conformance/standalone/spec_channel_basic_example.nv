@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 7
+
+module standalone.spec_channel_basic_example
+
+fn main() Io -> () {
+    ro (tx, rx) = Channel[int].new(1)
+    assert(tx.send(7))
+    tx.close()
+
+    match rx.recv() {
+        Some(value) => { println(value) }
+        None => { assert(false) }
+    }
+    assert(rx.recv().is_none())
+}

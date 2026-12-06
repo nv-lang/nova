@@ -184,6 +184,21 @@ A separate rule.
         self.write(self.chapters[0], self.citation + "\n\n" + markup)
         self.check()
 
+    def test_reviewed_guide_requires_fixture_for_each_example(self):
+        self.write("docs/guide/channels.md", "```nova\nfn main() => ()\n```\n")
+        self.check(error="every Nova code block must reference a fixture")
+
+    def test_marked_guide_example_must_match_fixture(self):
+        fixture = "spec_tests/conformance/standalone/example.nv"
+        guide = "docs/guide/example.md"
+        source = "module standalone.example\nfn main() => println(42)\n"
+        self.write(fixture, source)
+        markup = f"<!-- nova-example: ../../{fixture} -->\n\n```nova\n{source}```\n"
+        self.write(guide, markup)
+        self.check()
+        self.write(guide, markup.replace("println(42)", "println(43)"))
+        self.check(error="example differs from")
+
     def test_norm_and_snapshot_without_pages(self):
         self.write(self.source, self.rule.replace("Revised rule.", "Updated rule."))
         self.check("--record-review", "concurrency")

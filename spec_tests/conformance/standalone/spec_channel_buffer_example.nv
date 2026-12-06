@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT drained
+
+module standalone.spec_channel_buffer_example
+
+fn main() Io -> () {
+    ro (tx, rx) = Channel[int].new(2)
+    assert(rx.capacity() == 2)
+    assert(rx.try_recv().is_none())
+    assert(!rx.is_closed())
+    assert(tx.try_send(10))
+    assert(tx.try_send(20))
+    assert(rx.len() == 2)
+    assert(!tx.try_send(30))
+
+    tx.close()
+    tx.close()
+    assert(!tx.send(30))
+    assert((rx.recv() ?? -1) == 10)
+    assert((rx.recv() ?? -1) == 20)
+    assert(rx.try_recv().is_none())
+    assert(rx.is_closed())
+    assert(rx.recv().is_none())
+    println("drained")
+}
