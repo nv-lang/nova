@@ -15,5 +15,7 @@ pub mod split_tu;
 pub mod sum_schema_registry;
 pub mod unicode_data;
 
+mod module_units;
+pub use module_units::ProgramModules;
 pub use emit_c::{CEmitter, EmitOutput};
 pub use external_registry::{ExternalDecl, ExternalRegistry};

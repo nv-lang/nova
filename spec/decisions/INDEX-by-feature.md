@@ -102,6 +102,7 @@ This index covers decisions tagged for the consolidated specification.
 | [D457](02-types.md#current-d457) | — | — |
 | [D479](07-modules.md#current-d479) | — | — |
 | [D495](07-modules.md#current-d495) | — | [D29](07-modules.md#current-d29) |
+| [D506](09-tooling.md#current-d506) | — | — |
 
 ## runtime
 

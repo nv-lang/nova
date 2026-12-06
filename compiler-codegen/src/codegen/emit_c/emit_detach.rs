@@ -608,7 +608,7 @@ impl CEmitter {
             // "after an earlier ro-call" framing was circumstantial: any
             // multi-field value-struct param triggers `free_fn_byref_flag`/
             // `method_byref_flag` and lands in `ref_params` regardless).
-            let outer_is_ref_param = self.ref_params.contains(cap);
+            let outer_is_ref_param = self.ref_params.contains_key(cap);
             // #1440/#1446: the lookups above key on the Nova name; what is
             // WRITTEN into C -- the ctx field and the local -- is its door name.
             let cap_c = Self::mangle_field_name(cap);

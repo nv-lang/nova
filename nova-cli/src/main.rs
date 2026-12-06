@@ -5175,8 +5175,14 @@ fn cmd_build_oracle(
     // type-check / effects / lints / desugar / callnorm / codegen.
     // Отключается NOVA_CACHE=0; пропускается при --keep-artifacts
     // (debug-режим — нужен полный набор реальных промежуточных артефактов).
+    enum BuildEmission {
+        Single(String),
+        Modules(nova_codegen::codegen::ProgramModules),
+    }
+    let per_module = std::env::var("NOVA_MULTI_TU")
+        .is_ok_and(|value| value == "1" || value.eq_ignore_ascii_case("true"));
     let cache_key: Option<String> =
-        if build_cache::cache_enabled() && !keep_artifacts {
+        if !per_module && build_cache::cache_enabled() && !keep_artifacts {
             let feats: Vec<String> =
                 nova_codegen::imports::enabled_features().into_iter().collect();
             build_cache::compute_c_key(
@@ -5192,13 +5198,7 @@ fn cmd_build_oracle(
             None
         };
 
-    // Plan 209 Ф.2: `emit_output` replaces the old `c_code: String` binding —
-    // `EmitOutput::Single` is the byte-identical pre-209 shape (cache hit
-    // path below still only ever produces `Single`, since `build_cache` is
-    // single-`.c`-shaped — recon-notes.md §7 B5, deliberately NOT extended
-    // here, same documented remainder as `compile_multi_tu_to_exe`'s runtime-
-    // object cache). `EmitOutput::Split` bypasses the cache entirely.
-    let emit_output: nova_codegen::codegen::EmitOutput = match cache_key
+    let emit_output = match cache_key
         .as_deref()
         .and_then(|k| build_cache::load_c(&repo, k))
     {
@@ -5206,7 +5206,7 @@ fn cmd_build_oracle(
             // Cache hit. Кэш пишется ТОЛЬКО после успешной сборки —
             // байт-идентичный вход уже прошёл type-check и codegen.
             eprintln!("{} build cache hit — reusing generated C", green("note:"));
-            nova_codegen::codegen::EmitOutput::Single(cached)
+            BuildEmission::Single(cached)
         }
         None => {
             // Cache miss — полный Rust-side пайплайн.
@@ -5379,7 +5379,7 @@ fn cmd_build_oracle(
             // to the existing `nova build` hot path (the early hash/mkdir
             // work only happens when the operator explicitly opts in).
             let embed_sidecar_dir: Option<std::path::PathBuf> =
-                if std::env::var("NOVA_C23_EMBED").ok().as_deref() == Some("1") {
+                if !per_module && std::env::var("NOVA_C23_EMBED").ok().as_deref() == Some("1") {
                     let early_hash = path_hash(&path);
                     let dir = default_tmp_dir()
                         .join(format!("build-{}", &early_hash[..early_hash.len().min(12)]));
@@ -5455,14 +5455,6 @@ fn cmd_build_oracle(
                 emitter.set_resolved_variant_ctors(&build_env.resolved_variant_ctors);
                 // Plan 196.5 subst channel -- same omission, same fix.
                 emitter.set_node_substs(&build_env.node_substs);
-                // Plan 209 Ф.2: `emit_module_multi_tu` back-compat wrapper —
-                // runs the IDENTICAL emission `emit_module` always ran, then
-                // only if `NOVA_MULTI_TU=1` AND the CU exceeds the Ф.1
-                // threshold does it hand off to `split_tu`; otherwise it
-                // returns `EmitOutput::Single` wrapping the EXACT SAME string
-                // `emit_module` would have produced (Ф.1 A4 doc) — byte-
-                // identical default.
-                let cu_name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("cu").to_string();
                 // Окно p401b-p67-class: same per-unit panic net test_runner.rs
                 // uses for `nova test` batches (`catch_unit_panic`) — a
                 // codegen internal-error panic (`[P67-LEGACY]` and any
@@ -5471,18 +5463,23 @@ fn cmd_build_oracle(
                 // compile error instead of the panic hook's "internal error
                 // / please report a bug" + exit(101).
                 nova_codegen::test_runner::catch_unit_panic(std::panic::AssertUnwindSafe(|| {
-                    emitter.emit_module_multi_tu(&module, &cu_name)
+                    if per_module {
+                        let cu_name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("cu");
+                        emitter.emit_program_modules(&module, cu_name)
+                            .map(|(output, warnings)| (BuildEmission::Modules(output), warnings))
+                    } else {
+                        emitter.emit_module(&module)
+                            .map(|(output, warnings)| (BuildEmission::Single(output), warnings))
+                    }
                 }))
                     .map_err(|e| anyhow!("codegen error: {:#}", e))?
             };
             for w in &warnings {
                 eprintln!("{}", w);
             }
-            // Записываем `.c` в кэш — только теперь, после успешного
-            // codegen (кэшируем лишь заведомо валидный артефакт). Only the
-            // `Single` shape is cacheable (`build_cache` is single-`.c`-
-            // shaped — see the doc above `emit_output`'s binding).
-            if let (Some(k), nova_codegen::codegen::EmitOutput::Single(c)) = (&cache_key, &emit_output) {
+            // Store the single-unit artifact only after successful codegen.
+            // Module sources and objects use the native build cache below.
+            if let (Some(k), BuildEmission::Single(c)) = (&cache_key, &emit_output) {
                 build_cache::store_c(&repo, k, c);
             }
             emit_output
@@ -5516,11 +5513,8 @@ fn cmd_build_oracle(
     let _tmp_guard = TmpDirGuard { path: &tmp_path, keep: keep_artifacts };
     let c_file = tmp_path.join(format!("{}.c", exe_stem.to_string_lossy()));
     let exe_file = tmp_path.join(&exe_name);
-    // Plan 209 Ф.2: `Single` writes `c_file` exactly as before (byte-
-    // identical default path). `Split` writes NOTHING here — `common_h`/
-    // `parts` are written under `tmp_path` (== `obj_dir` below) by
-    // `compile_multi_tu_to_exe` itself instead.
-    if let nova_codegen::codegen::EmitOutput::Single(c_code) = &emit_output {
+    // The per-module compiler owns its source files and shared header.
+    if let BuildEmission::Single(c_code) = &emit_output {
         std::fs::write(&c_file, c_code)
             .map_err(|e| anyhow!("write .c file: {:#}", e))?;
     }
@@ -5656,13 +5650,26 @@ fn cmd_build_oracle(
     {
         let _t = nova_codegen::perf_timer::PerfTimer::new("c-compile");
         match &emit_output {
-            nova_codegen::codegen::EmitOutput::Single(_) => {
+            BuildEmission::Single(_) => {
                 test_runner::compile_c_to_exe(&tc, &build_opts, Duration::from_secs(timeout_secs))?;
             }
-            nova_codegen::codegen::EmitOutput::Split { common_h, parts } => {
-                // Plan 209 Ф.2: parallel multi-TU compile + link.
-                test_runner::compile_multi_tu_to_exe(
-                    &tc, &build_opts, common_h, parts, Duration::from_secs(timeout_secs))?;
+            BuildEmission::Modules(output) => {
+                let cache_root = (build_cache::cache_enabled() && !keep_artifacts)
+                    .then(|| build_cache::cache_dir(&repo).join("modules").join(&hash));
+                let access = |source: &str, flags: &[std::ffi::OsString], toolchain: &str,
+                              dependencies: &str, compiled: Option<&Path>| {
+                    let key = build_cache::compute_obj_key_with_dependencies(source, flags, toolchain, dependencies);
+                    match compiled {
+                        Some(path) => build_cache::store_obj(&repo, &key, path),
+                        None => build_cache::load_obj(&repo, &key),
+                    }
+                };
+                let cache = cache_root.as_deref().map(|source_root| test_runner::ModuleObjectCache {
+                    source_root,
+                    access: &access,
+                });
+                test_runner::compile_program_modules_to_exe(
+                    &tc, &build_opts, output, cache, Duration::from_secs(timeout_secs))?;
             }
         }
     }
