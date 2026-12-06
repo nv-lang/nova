@@ -807,6 +807,14 @@ static inline nova_bool* nova_sched_parked_at(NovaSchedState* st, int slot) {
     nova_bool* ch = __atomic_load_n(&st->parked_chunks[c], __ATOMIC_ACQUIRE);
     return ch ? &ch[o] : NULL;
 }
+/* Atomic read of the parked[] bit. Writers use __atomic store/CAS
+ * (nova_sched.h _nova_park_mark_slot / goready); a plain dereference of the
+ * returned lvalue is a formal data race against them (TSan-confirmed at
+ * runtime.c cancel walk vs _nova_park_mark_slot). NULL-safe. */
+static inline nova_bool nova_sched_parked_load(NovaSchedState* st, int slot) {
+    nova_bool* p = nova_sched_parked_at(st, slot);
+    return p ? (nova_bool)__atomic_load_n((volatile bool*)p, __ATOMIC_ACQUIRE) : (nova_bool)0;
+}
 static inline void** nova_sched_pending_handle_at(NovaSchedState* st, int slot) {
     int c = slot >> NOVA_SCHED_CHUNK_SHIFT, o = slot & NOVA_SCHED_CHUNK_MASK;
     void** ch = __atomic_load_n(&st->pending_handle_chunks[c], __ATOMIC_ACQUIRE);
@@ -2161,6 +2169,11 @@ static inline NovaCancelToken* nova_cancel_token_merge2(
 #define NOVA_PARK_WAIT       1
 #define NOVA_PARK_READY      2
 #define NOVA_PARK_DISPATCHED 3
+/* 221.1 park/wake TSan sweep: committed AND fully descheduled (TLS saved by
+ * the resuming worker). Only from DESC may a waker dispatch directly; a
+ * WAIT->DISPATCHED winner defers the dispatch to the worker's recheck.
+ * Full protocol note at nova_sched.h's goready. */
+#define NOVA_PARK_DESC       4
 
 typedef struct {
     NovaFiberQueue*      _nova_parent_scope;
@@ -2528,7 +2541,9 @@ static inline void nova_fiber_spawn_into(NovaFiberQueue* q,
     q->fiber_effect_snapshot[q->count] =
         (NovaEffectSnapshot*)nova_alloc(sizeof(NovaEffectSnapshot));
     nova_effect_snapshot_save(q->fiber_effect_snapshot[q->count]);
-    q->count++;
+    /* Release-store pairs with the cross-thread acquire-loads of
+     * scope->count on the wake/cancel paths (nova_sched.h entry gates). */
+    __atomic_store_n(&q->count, q->count + 1, __ATOMIC_RELEASE);
 }
 
 /* Active scope queue + current fiber slot index — used by spawn-entry to
@@ -2638,6 +2653,11 @@ typedef struct NovaResumeOutcome {
  * choose to inline their own restore instead). */
 typedef void (*NovaFiberTlsHook)(void* ctx);
 
+/* Defined in nova_sched.h (included after this header); forward declaration
+ * so nova_resume_fiber's deschedule handshake can complete a wake win that
+ * landed before the fiber was fully descheduled. */
+static inline void _nova_goready_dispatch(mco_coro* co, NovaSpawnCtxBase* base);
+
 static inline NovaResumeOutcome nova_resume_fiber(mco_coro* co, void* tls_ctx,
                                                     NovaFiberTlsHook restore_inner,
                                                     NovaFiberTlsHook save_inner) {
@@ -2730,6 +2750,30 @@ static inline NovaResumeOutcome nova_resume_fiber(mco_coro* co, void* tls_ctx,
         _nova_park_unlock_fn  = NULL;
         _nova_park_unlock_arg = NULL;
         fn(arg);
+    }
+
+    if (out.parked) {
+        /* Deschedule handshake (221.1 park/wake TSan sweep, TLS class; full
+         * protocol note at nova_sched.h's goready). The fiber's TLS save
+         * (save_inner above) must be published to whichever thread dispatches
+         * it next. Two cases, decided by one CAS:
+         *  - WAIT -> DESC succeeds: no waker has won yet. DESC (RELEASE)
+         *    publishes the TLS save; a later waker's DESC -> DISPATCHED CAS
+         *    (ACQUIRE) pairs with it and may dispatch directly.
+         *  - CAS fails: a waker already won WAIT -> DISPATCHED while we were
+         *    still descheduling — it deliberately did NOT dispatch. We
+         *    complete the dispatch HERE, in program order after the TLS
+         *    save. (The re-load cannot observe anything but DISPATCHED:
+         *    READY only arises from NIL, and DISPATCHED -> NIL happens only
+         *    after the next resume, which only our dispatch below enables.)
+         * Placed AFTER the deferred park-unlock so a woken lock-waiter never
+         * spins on a mutex this thread still owes a release for. */
+        if (!nova_park_state_cas(co, NOVA_PARK_WAIT, NOVA_PARK_DESC,
+                                 __ATOMIC_RELEASE, __ATOMIC_ACQUIRE)
+            && nova_park_state_load(co) == NOVA_PARK_DISPATCHED) {
+            NovaSpawnCtxBase* pbase = (NovaSpawnCtxBase*)mco_get_user_data(co);
+            if (pbase) _nova_goready_dispatch(co, pbase);
+        }
     }
 
     return out;
@@ -3037,12 +3081,32 @@ static inline bool nova_scope_retain_or_release_child(NovaSpawnCtxBase* dead_ctx
     }
     NovaFiberQueue* parent = dead_ctx->_nova_parent_scope;
     int slot = dead_ctx->_nova_parent_slot;
-    if (slot >= parent->child_capacity || !parent->child_error
-        || parent->child_error[slot].msg == NULL) {
-        return false;  /* clean completion (or slot never grown) — normal release. */
+    /* [221.1, park/wake TSan sweep]: take `child_lock` around the
+     * read-decide-write below — the same spinlock nova_scope_grow_children
+     * holds across its copy+swap of child_error[]/child_ctx[] and
+     * nova_fiber_report_child_diag holds across its slot write. Without it
+     * this thread's plain load of `parent->child_error` can straddle a
+     * concurrent grow's pointer swap (a LATER sibling still spawning on the
+     * parent's thread while THIS earlier child is already being swept on a
+     * worker): the retain-store then lands in the about-to-be-orphaned old
+     * child_ctx[] — the retained ctx silently vanishes for the decision
+     * loop AND the buffer is neither pooled nor freed (the №173/№243
+     * event-loss mechanism, one call site over). TSan-confirmed:
+     * grow's `scope->child_error = new_err` vs this function's read. */
+    int _cl_exp = 0;
+    while (!__atomic_compare_exchange_n(
+                &parent->child_lock, &_cl_exp, 1,
+                false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        _cl_exp = 0;
     }
-    parent->child_ctx[slot] = (void*)dead_ctx;
-    return true;
+    bool retain = !(slot >= parent->child_capacity || !parent->child_error
+                    || parent->child_error[slot].msg == NULL);
+    if (retain) {
+        parent->child_ctx[slot] = (void*)dead_ctx;
+    }
+    __atomic_store_n(&parent->child_lock, 0, __ATOMIC_RELEASE);
+    /* false: clean completion (or slot never grown) — normal release. */
+    return retain;
 }
 
 /* Plan 173.0 Ф.3 (A3.4): forward-decl — defined in runtime.c, declared in
@@ -3169,7 +3233,8 @@ static inline int nova_supervised_step(NovaFiberQueue* q) {
     /* Plan 22 Ф.3/Ф.4: lookup sched-state (если есть parked fiber'ы).
      * NULL значит никто не park'ился — старая логика unchanged. */
     NovaSchedState* sched_st = nova_sched_find_state(q);
-    for (int i = 0; i < q->count; i++) {
+    int _qcnt = __atomic_load_n(&q->count, __ATOMIC_ACQUIRE);
+    for (int i = 0; i < _qcnt; i++) {
         mco_coro* co = q->fibers[i];
         if (co == NULL) continue;
         if (mco_status(co) == MCO_DEAD) {
@@ -3206,8 +3271,9 @@ static inline int nova_supervised_step(NovaFiberQueue* q) {
          * the fiber is 'alive, requeue-in-flight' — count it alive but DO resume
          * it (fall through), since in bootstrap supervised_step IS the dispatcher.
          * Only park_state==WAIT means genuinely-parked → skip+count. */
-        if (sched_st && i < sched_st->capacity && *nova_sched_parked_at(sched_st, i)
-            && nova_park_state_load(co) == NOVA_PARK_WAIT) {
+        if (sched_st && i < sched_st->capacity && nova_sched_parked_load(sched_st, i)
+            && (nova_park_state_load(co) == NOVA_PARK_WAIT
+                || nova_park_state_load(co) == NOVA_PARK_DESC)) {
             alive++;
             continue;
         }
@@ -3235,8 +3301,9 @@ static inline int nova_supervised_step(NovaFiberQueue* q) {
          * на следующий wake/resume. */
         if (ro.dead) {
             nova_fiber_state_store(co, NOVA_FIBER_STATE_DEAD);
-        } else if (sched_st && i < sched_st->capacity && *nova_sched_parked_at(sched_st, i)
-                   && nova_park_state_load(co) == NOVA_PARK_WAIT) {
+        } else if (sched_st && i < sched_st->capacity && nova_sched_parked_load(sched_st, i)
+                   && (nova_park_state_load(co) == NOVA_PARK_WAIT
+                       || nova_park_state_load(co) == NOVA_PARK_DESC)) {
             /* Fiber запарковался во время resume'а (park_state==WAIT). gopark уже
              * store'ил PARKED — НЕ overwrite'ить здесь (correction #4: only WAIT
              * means genuinely-parked; DISPATCHED/NIL = ready → fall to IDLE).

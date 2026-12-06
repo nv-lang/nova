@@ -467,8 +467,7 @@ void nova_runtime_dump_state(const char* reason) {
             int show = cap < 128 ? cap : 128;
             fprintf(stderr, "[w.%d.parked  cap=%d] ", wi, cap);
             for (int i = 0; i < show; i++) {
-                nova_bool* _pk = nova_sched_parked_at(st, i);
-                fputc(_pk && *_pk ? '1' : '0', stderr);
+                fputc(nova_sched_parked_load(st, i) ? '1' : '0', stderr);
             }
             fputc('\n', stderr);
             {
@@ -489,8 +488,7 @@ void nova_runtime_dump_state(const char* reason) {
             int detail_max = count < cap ? count : cap;
             int alive_non_parked = 0;
             for (int i = 0; i < detail_max; i++) {
-                nova_bool* _pk_p = nova_sched_parked_at(st, i);
-                bool pk = _pk_p && *_pk_p;
+                bool pk = (bool)nova_sched_parked_load(st, i);
                 /* Plan 83-go-cmn Ф.2: park_state of the parked_co replaces pwake. */
                 mco_coro** _pco_p = nova_sched_parked_co_at(st, i);
                 mco_coro* _pco = _pco_p ? *_pco_p : NULL;
@@ -560,8 +558,8 @@ void nova_runtime_dump_state(const char* reason) {
             if (mc == MCO_DEAD) { dead_count++; continue; }
             alive_count++;
             NovaSpawnCtxBase* base = (NovaSpawnCtxBase*)mco_get_user_data(co);
-            bool pk = (sst && i < sup_cap && nova_sched_parked_at(sst, i))
-                ? *nova_sched_parked_at(sst, i) : 0;
+            bool pk = (sst && i < sup_cap)
+                ? (bool)nova_sched_parked_load(sst, i) : 0;
             /* Plan 83-go-cmn Ф.2: park_state replaces pwake. */
             int pw = (int)nova_park_state_load(co);
             fprintf(stderr,
@@ -651,8 +649,7 @@ bool nova_runtime_has_stuck_fibers(void) {
         for (int i = 0; i < detail_max; i++) {
             mco_coro* co = s->fibers ? s->fibers[i] : NULL;
             if (!co) continue;
-            nova_bool* pk_p = nova_sched_parked_at(st, i);
-            bool pk = pk_p && *pk_p;
+            bool pk = (bool)nova_sched_parked_load(st, i);
             /* Same "stuck_alive" test as nova_runtime_dump_state's per-slot
              * detail loop: alive (SUSPENDED) but not cooperatively parked —
              * a legitimately-idle fiber (e.g. an accept-loop parked in
@@ -1088,12 +1085,12 @@ static void _nova_resume_restore_ctx_tls(void* vctx) {
         _nova_active_finalizer_stack  = base->_nova_saved_finalizer_stack;
         NovaFiberQueue* fscope = base->_nova_fiber_scope;
         int fslot = base->_nova_worker_slot;
-        if (fslot < fscope->count && fscope->fiber_effect_snapshot[fslot]) {
+        if (fslot < __atomic_load_n(&fscope->count, __ATOMIC_ACQUIRE) && fscope->fiber_effect_snapshot[fslot]) {
             nova_effect_snapshot_restore(fscope->fiber_effect_snapshot[fslot]);
         }
         /* Plan 201 trace-per-fiber: point at this fiber's OWN persistent
          * error-diag bucket regardless of which OS thread resumes it. */
-        if (fslot < fscope->count && fscope->fiber_error_state[fslot]) {
+        if (fslot < __atomic_load_n(&fscope->count, __ATOMIC_ACQUIRE) && fscope->fiber_error_state[fslot]) {
             _nova_error_state_p = fscope->fiber_error_state[fslot];
         }
     } else if (base && base->_nova_worker_slot <= -2 && base->_nova_fiber_scope) {
@@ -1137,7 +1134,7 @@ static void _nova_resume_save_ctx_tls(void* vctx) {
     if (base->_nova_fiber_scope && base->_nova_worker_slot >= 0) {
         NovaFiberQueue* fscope = base->_nova_fiber_scope;
         int fslot = base->_nova_worker_slot;
-        if (fslot < fscope->count && fscope->fiber_effect_snapshot[fslot]) {
+        if (fslot < __atomic_load_n(&fscope->count, __ATOMIC_ACQUIRE) && fscope->fiber_effect_snapshot[fslot]) {
             nova_effect_snapshot_save(fscope->fiber_effect_snapshot[fslot]);
         }
     }
@@ -2608,7 +2605,7 @@ void nova_runtime_cancel_worker_fibers(struct NovaFiberQueue* target_scope) {
                  * backend wake. SYNC stop_cbs wake on their own; the extra
                  * wake coalesces (R4 no-op). */
                 nova_sched_wake(&w->scope, j);
-            } else if (j < nova_sched_cap_acq(st) && *nova_sched_parked_at(st, j)) {
+            } else if (j < nova_sched_cap_acq(st) && nova_sched_parked_load(st, j)) {
                 /* [item 19 root 3] Bare park (no registered stop_cb): direct
                  * wake. This reaches the sync-primitive waiters (Mutex/Condvar/
                  * ReentrantMutex lock+wait park via nova_sched_park_with_unlock
