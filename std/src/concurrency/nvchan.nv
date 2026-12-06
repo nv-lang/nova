@@ -474,6 +474,9 @@ fn select_recv[T](mut w SelectRecv[T], mut arms SelectArms, arm int, mode Select
     w.slot = None
     w.key = key
     if enabled {
+        // The arm EXISTS from here on: the lock-free fast paths of this
+        // channel stop until its leave spends it (arms_n back to 0).
+        ch.arms_n.fetch_add(1)
         arms.add(arm)
     }
 }
@@ -488,7 +491,7 @@ export fn SelectRecv[T] mut @fire_now(mut ch Chan[T]) -> int {
     mut result = SELECT_DEAD
     if ch.select_offer_recv(@) {
         result = @arm
-    } else if @mode == SelectValue && ch.closed {
+    } else if @mode == SelectValue && ch.closed.load() {
         result = SELECT_DEAD
     } else {
         result = SELECT_PENDING
@@ -504,7 +507,7 @@ export fn SelectRecv[T] mut @probe(mut ch Chan[T]) -> int {
     mut result = SELECT_DEAD
     if ch.select_offer_recv(@) {
         result = @arm
-    } else if @mode == SelectValue && ch.closed {
+    } else if @mode == SelectValue && ch.closed.load() {
         result = SELECT_DEAD
     } else {
         @pos = ch.recv_waiters.len()
@@ -554,11 +557,14 @@ export fn SelectRecv[T] mut @leave(won int, mut ch Chan[T]) -> int {
         Some(a) => ch.after_stopped(a)
         None => {}
     }
-    // Drop every reference before the waiter waits in the pool.
+    // Drop every reference before the waiter waits in the pool. The arm
+    // stops existing for the fast paths only now, with the link removed
+    // and the references gone.
     @slot = None
     @after = None
     @sel = SELECT_SINK.get()
     @key = 0
+    ch.arms_n.fetch_sub(1)
     1
 }
 
@@ -568,20 +574,26 @@ export fn SelectRecv[T] mut @leave(won int, mut ch Chan[T]) -> int {
 /// arbitrate on the tail CAS, and a consumer never sees a claimed but
 /// unpublished lap as a value (it linearizes before the publish).
 fn Chan[T] mut @ring_push(v T) -> bool {
+    ro n = @cells.len()
     loop {
         ro t = @ring_tail.load()
-        mut cell = @cells[t % @cells.len()]
+        mut cell = @cells[t % n]
+        // The cell's own half-lap counter: 2k = free for its k-th fill,
+        // 2k+1 = full. Per-cell arithmetic — unlike a global-position
+        // encoding it cannot collide for cap == 1 (publish i+1 vs the
+        // next enqueue's i+cap are the same word there).
+        ro want = 2 * (t / n)
         ro s = cell.seq.load()
-        if s == t {
+        if s == want {
             if @ring_tail.exchange_if(t, t + 1) {
                 cell.v = Some(v)
-                cell.seq.store(t + 1)
+                cell.seq.store(want + 1)
                 return true
             }
-        } else if s < t {
-            return false        // full: the consumer has not freed the lap
+        } else if s < want {
+            return false        // full: the consumer has not freed the cell
         }
-        // s > t: another producer claimed the lap first — re-read and retry.
+        // s > want: another producer claimed the cell first — retry.
     }
     // Unreachable: every loop path returns.
     false
@@ -591,25 +603,27 @@ fn Chan[T] mut @ring_push(v T) -> bool {
 /// symmetric twin of ring_push: the head CAS arbitrates consumers, the
 /// cell's seq Release-store hands the freed lap back to the producers.
 fn Chan[T] mut @ring_pop() -> Option[T] {
+    ro n = @cells.len()
     loop {
         ro h = @ring_head.load()
-        mut cell = @cells[h % @cells.len()]
+        mut cell = @cells[h % n]
+        ro want = 2 * (h / n) + 1
         ro s = cell.seq.load()
-        if s == h + 1 {
+        if s == want {
             if @ring_head.exchange_if(h, h + 1) {
                 // nova:allow W_MANUAL_COALESCE -- `?? panic` miscompiles in a mono method (the let takes the LEFT type); registry 221.1
                 ro out = match cell.v {
                     Some(x) => x
                     None => panic("ring: a claimed cell without a value")
                 }
-                cell.v = None   // the GC sees the freed lap hold nothing
-                cell.seq.store(h + @cells.len())
+                cell.v = None   // the GC sees the freed cell hold nothing
+                cell.seq.store(want + 1)
                 return Some(out)
             }
-        } else if s <= h {
+        } else if s < want {
             return None         // empty (an in-flight publish counts as empty)
         }
-        // s > h+1: another consumer claimed the lap — retry.
+        // s > want: another consumer claimed the cell — retry.
     }
     // Unreachable: every loop path returns. The tail exists so the
     // emitter's fallback return has a value of the right type.
@@ -629,7 +643,7 @@ fn Chan[T] @select_offer_recv(mut w SelectRecv[T]) -> bool {
     mut hit = false
     match w.mode {
         SelectClosed => {
-            if @closed && @ring_len() == 0 {
+            if @closed.load() && @ring_len() == 0 {
                 hit = @select_claim_closed(w)
             }
         }
@@ -641,7 +655,7 @@ fn Chan[T] @select_offer_recv(mut w SelectRecv[T]) -> bool {
         SelectAny => {
             if @ring_len() > 0 {
                 hit = @select_claim_value(w)
-            } else if @closed {
+            } else if @closed.load() {
                 hit = @select_claim_closed(w)
             }
         }
@@ -724,6 +738,7 @@ fn select_send_arm[T](mut w SelectSend[T], mut arms SelectArms, arm int, v T, en
     w.fired = false
     w.key = key
     if enabled {
+        ch.arms_n.fetch_add(1)
         arms.add(arm)
     }
 }
@@ -733,7 +748,7 @@ fn select_send_arm[T](mut w SelectSend[T], mut arms SelectArms, arm int, v T, en
 export fn SelectSend[T] mut @fire_now(mut ch Chan[T]) -> int {
     consume guard = ch.mutex.lock()
     mut result = SELECT_WAITING
-    if ch.closed {
+    if ch.closed.load() {
         result = SELECT_DEAD
     } else if ch.select_claim_send(@) {
         result = @arm
@@ -749,7 +764,7 @@ export fn SelectSend[T] mut @fire_now(mut ch Chan[T]) -> int {
 export fn SelectSend[T] mut @probe(mut ch Chan[T]) -> int {
     consume guard = ch.mutex.lock()
     mut result = SELECT_WAITING
-    if ch.closed {
+    if ch.closed.load() {
         result = SELECT_DEAD
     } else if ch.select_claim_send(@) {
         result = @arm
@@ -757,7 +772,7 @@ export fn SelectSend[T] mut @probe(mut ch Chan[T]) -> int {
         @pos = ch.send_waiters.len()
         ch.send_waiters.push(@)
         // A plain receiver parked on the empty buffer drains us next.
-        if ch.parked_recv > 0 {
+        if ch.parked_recv.load() > 0 {
             ch.not_empty.notify_one()
         }
     }
@@ -797,6 +812,7 @@ export fn SelectSend[T] mut @leave(won int, mut ch Chan[T]) -> int {
     @val = None
     @sel = SELECT_SINK.get()
     @key = 0
+    ch.arms_n.fetch_sub(1)
     1
 }
 
@@ -816,7 +832,7 @@ fn Chan[T] mut @select_claim_send(mut w SelectSend[T]) -> bool {
         if !@ring_push(w.take_value()) {
             panic("select: the checked-free ring refused the value")
         }
-        if @parked_recv > 0 {
+        if @parked_recv.load() > 0 {
             @not_empty.notify_one()
         }
         sel.state.store(2 * w.arm + 1)
@@ -865,8 +881,8 @@ type ChanCell[T] {
     mut v Option[T]
 }
 
-fn ChanCell[T].new(lap int) -> ChanCell[T] => {
-    seq: AtomicIntCell.new(lap),
+fn ChanCell[T].new() -> ChanCell[T] => {
+    seq: AtomicIntCell.new(0),
     v: None,
 }
 
@@ -893,7 +909,7 @@ type Chan[T] {
     ring_head AtomicIntCell   // next lap to consume
     ring_tail AtomicIntCell   // next lap to produce
     cap       int       // Immutable after construction — no lock needed to read.
-    mut closed bool
+    closed    AtomicBoolCell
     // How many PLAIN receivers/senders are parked on the condvars right
     // now. Written only under `mutex` (the increment happens before
     // `wait` releases it), so a sender/receiver holding the lock sees a
@@ -901,8 +917,28 @@ type Chan[T] {
     // operations inside the condvar) when nobody is parked. A cancel
     // thrown out of `wait` skips the decrement: the count can only be
     // INFLATED afterwards, which costs a wasted notify, never a lost one.
-    mut parked_recv int
-    mut parked_send int
+    // ATOMIC since plan 244 step 3 M2: the lock-free fast paths read the
+    // park counters and the closed flag without the mutex, and the Dekker
+    // pairing (counter store BEFORE the condvar wait re-check / flag store
+    // BEFORE the close drain; ring op BEFORE the counter load on the fast
+    // side) needs real atomicity, not just mutex discipline. The slow
+    // paths keep writing them under the mutex — atomics are correct there
+    // too.
+    parked_recv AtomicIntCell
+    parked_send AtomicIntCell
+    // Select arms BOUND right now (incremented at bind, decremented when
+    // the arm's leave spends it). The lock-free fast paths run only when
+    // this is 0: an armed select must see every value through the offer
+    // machinery, so while any arm exists, senders and receivers take the
+    // mutex paths.
+    arms_n AtomicIntCell
+    // In-flight fast sends (the send-vs-close epoch): a fast sender
+    // increments BEFORE it re-reads `closed`; close stores the flag BEFORE
+    // it drains this counter to zero. SeqCst total order — one side sees
+    // the other, so no value can land in the ring "after" a completed
+    // close (it would have to be a send that linearized before it, which
+    // is exactly what the drain waits for).
+    in_flight AtomicIntCell
     mut recv_waiters []SelectRecv[T]   // receive arms of running selects
     mut send_waiters []SelectSend[T]   // send arms of running selects
     mut after Option[SelectAfter]      // timer channel: the pending timer
@@ -940,16 +976,18 @@ export fn Chan[T].new(cap int) -> ChanPair[T]
         cells: {
             mut cs = []ChanCell[T].new(cap: cap)
             for i in 0..cap {
-                cs.push(ChanCell[T].new(i))
+                cs.push(ChanCell[T].new())
             }
             cs
         },
         ring_head: AtomicIntCell.new(0),
         ring_tail: AtomicIntCell.new(0),
         cap,
-        parked_recv: 0,
-        parked_send: 0,
-        closed: false,
+        parked_recv: AtomicIntCell.new(0),
+        parked_send: AtomicIntCell.new(0),
+        arms_n: AtomicIntCell.new(0),
+        in_flight: AtomicIntCell.new(0),
+        closed: AtomicBoolCell.new(false),
         recv_waiters: []SelectRecv[T].new(),
         send_waiters: []SelectSend[T].new(),
         after: None,
@@ -969,14 +1007,44 @@ export fn Chan[T].new(cap int) -> ChanPair[T]
 #stable(since = "0.1")
 export fn ChanTx[T] @send(v T) -> bool {
     mut ch = @ch
+    // Lock-free fast path (plan 244 step 3 M2): no select arm bound on
+    // this channel. The send-vs-close epoch: in_flight is incremented
+    // BEFORE the closed re-read, and close stores the flag BEFORE it
+    // drains in_flight — one SeqCst order, so either this send sees the
+    // flag (and bails) or close's drain sees this send (and waits for the
+    // push): no value lands "after" a completed close.
+    if ch.arms_n.load() == 0 {
+        ch.in_flight.fetch_add(1)
+        if ch.closed.load() {
+            ch.in_flight.fetch_sub(1)
+            return false
+        }
+        if ch.ring_push(v) {
+            ch.in_flight.fetch_sub(1)
+            // Dekker wake: the parker stores its counter BEFORE re-checking
+            // the ring; this push happened BEFORE the counter load — one
+            // SeqCst order, so either the parker's re-check sees the value
+            // or this load sees the parker. The notify itself takes the
+            // mutex, which the parker holds until it is IN the condvar —
+            // the wake cannot slip between.
+            if ch.parked_recv.load() > 0 {
+                consume wake_guard = ch.mutex.lock()
+                ch.not_empty.notify_one()
+                wake_guard.unlock()
+            }
+            return true
+        }
+        ch.in_flight.fetch_sub(1)
+        // Ring full — the slow path below parks on not_full.
+    }
     consume guard = ch.mutex.lock()
-    while ch.ring_len() == ch.cap && !ch.closed {
-        ch.parked_send += 1
+    while ch.ring_len() == ch.cap && !ch.closed.load() {
+        ch.parked_send.fetch_add(1)
         ch.not_full.wait(ch.mutex)
-        ch.parked_send -= 1
+        ch.parked_send.fetch_sub(1)
     }
     mut ok = false
-    if ch.closed {
+    if ch.closed.load() {
         ok = false
     } else {
         // Under this mutex the ring has room (the wait above saw it) and
@@ -988,7 +1056,7 @@ export fn ChanTx[T] @send(v T) -> bool {
         // A receive arm took the value: no plain receiver needs a wake;
         // nobody parked on the condvar: no wake either (the notify would
         // take the condvar's own lock for nothing).
-        if ch.ring_len() > 0 && ch.parked_recv > 0 {
+        if ch.ring_len() > 0 && ch.parked_recv.load() > 0 {
             ch.not_empty.notify_one()
         }
         ok = true
@@ -1002,14 +1070,33 @@ export fn ChanTx[T] @send(v T) -> bool {
 #stable(since = "0.1")
 export fn ChanTx[T] @try_send(v T) -> bool {
     mut ch = @ch
+    // The same fast path and epoch as `send`; a full ring is simply
+    // `false` here, no park.
+    if ch.arms_n.load() == 0 {
+        ch.in_flight.fetch_add(1)
+        if ch.closed.load() {
+            ch.in_flight.fetch_sub(1)
+            return false
+        }
+        ro pushed = ch.ring_push(v)
+        ch.in_flight.fetch_sub(1)
+        if pushed {
+            if ch.parked_recv.load() > 0 {
+                consume wake_guard = ch.mutex.lock()
+                ch.not_empty.notify_one()
+                wake_guard.unlock()
+            }
+        }
+        return pushed
+    }
     consume guard = ch.mutex.lock()
     mut ok = false
-    if !ch.closed && ch.ring_len() < ch.cap {
+    if !ch.closed.load() && ch.ring_len() < ch.cap {
         if !ch.ring_push(v) {
             panic("try_send: the checked-free ring refused the value")
         }
         ch.select_fire_recv()
-        if ch.ring_len() > 0 && ch.parked_recv > 0 {
+        if ch.ring_len() > 0 && ch.parked_recv.load() > 0 {
             ch.not_empty.notify_one()
         }
         ok = true
@@ -1026,8 +1113,14 @@ export fn ChanTx[T] @try_send(v T) -> bool {
 #stable(since = "0.1")
 export fn ChanTx[T] @close() -> () {
     mut ch = @ch
+    ch.closed.store(true)
+    // Epoch drain: a fast sender that read closed=false before this store
+    // is still between its counter and its push — wait it out (a fast send
+    // is a CAS and a store; the spin is a handful of iterations at worst).
+    // A fast sender that starts after the store sees the flag and bails.
+    while ch.in_flight.load() > 0 {
+    }
     consume guard = ch.mutex.lock()
-    ch.closed = true
     ch.select_fire_recv()
     ch.not_empty.notify_all()
     ch.not_full.notify_all()
@@ -1038,7 +1131,7 @@ export fn ChanTx[T] @close() -> () {
 export fn ChanTx[T] @is_closed() -> bool {
     ro ch = @ch
     consume guard = ch.mutex.lock()
-    ro result = ch.closed
+    ro result = ch.closed.load()
     guard.unlock()
     result
 }
@@ -1051,11 +1144,28 @@ export fn ChanTx[T] @is_closed() -> bool {
 #stable(since = "0.1")
 export fn ChanRx[T] @recv() -> Option[T] {
     mut ch = @ch
+    // Lock-free fast path: no select arm bound. A pop from a closed
+    // channel is the drain half of the close contract; an empty ring
+    // falls through to the slow path, which parks or reports the close.
+    if ch.arms_n.load() == 0 {
+        match ch.ring_pop() {
+            Some(v) => {
+                // Symmetric Dekker wake for a parked plain sender.
+                if ch.parked_send.load() > 0 {
+                    consume wake_guard = ch.mutex.lock()
+                    ch.not_full.notify_one()
+                    wake_guard.unlock()
+                }
+                return Some(v)
+            }
+            None => {}
+        }
+    }
     consume guard = ch.mutex.lock()
-    while ch.ring_len() == 0 && !ch.closed {
-        ch.parked_recv += 1
+    while ch.ring_len() == 0 && !ch.closed.load() {
+        ch.parked_recv.fetch_add(1)
         ch.not_empty.wait(ch.mutex)
-        ch.parked_recv -= 1
+        ch.parked_recv.fetch_sub(1)
     }
     mut result Option[T] = None
     if ch.ring_len() > 0 {
@@ -1068,7 +1178,7 @@ export fn ChanRx[T] @recv() -> Option[T] {
         }
         ch.select_fill_send()
         ch.select_fire_recv()
-        if ch.parked_send > 0 {
+        if ch.parked_send.load() > 0 {
             ch.not_full.notify_one()
         }
         result = Some(v)
@@ -1083,6 +1193,21 @@ export fn ChanRx[T] @recv() -> Option[T] {
 #stable(since = "0.1")
 export fn ChanRx[T] @try_recv() -> Option[T] {
     mut ch = @ch
+    // The same fast path as `recv`; `None` on an empty ring is the whole
+    // contract, closed or not.
+    if ch.arms_n.load() == 0 {
+        match ch.ring_pop() {
+            Some(v) => {
+                if ch.parked_send.load() > 0 {
+                    consume wake_guard = ch.mutex.lock()
+                    ch.not_full.notify_one()
+                    wake_guard.unlock()
+                }
+                return Some(v)
+            }
+            None => { return None }
+        }
+    }
     consume guard = ch.mutex.lock()
     mut result Option[T] = None
     if ch.ring_len() > 0 {
@@ -1093,7 +1218,7 @@ export fn ChanRx[T] @try_recv() -> Option[T] {
         }
         ch.select_fill_send()
         ch.select_fire_recv()
-        if ch.parked_send > 0 {
+        if ch.parked_send.load() > 0 {
             ch.not_full.notify_one()
         }
         result = Some(v)
@@ -1119,7 +1244,7 @@ export fn ChanRx[T] @capacity() -> int => @ch.cap
 export fn ChanRx[T] @is_closed() -> bool {
     ro ch = @ch
     consume guard = ch.mutex.lock()
-    ro result = ch.closed
+    ro result = ch.closed.load()
     guard.unlock()
     result
 }
@@ -1198,7 +1323,7 @@ fn Chan[T] mut @after_fires(v T) -> () {
     if !@ring_push(v) {
         panic("close_after: the ring refused the timer value")
     }
-    @closed = true
+    @closed.store(true)
     @select_fire_recv()
     @not_empty.notify_all()
     guard.unlock()
@@ -1214,7 +1339,7 @@ fn Chan[T] mut @after_stopped(a SelectAfter) -> () {
             if cur.h == a.h {
                 stopped = a.h
                 @after = None
-                @closed = true
+                @closed.store(true)
                 @select_fire_recv()
                 @not_empty.notify_all()
             }

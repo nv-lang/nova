@@ -2695,13 +2695,16 @@ export type ParkOutcome enum
     | ParkTimedOut   // the timeout elapsed first
 
 /// The token of the CURRENT fiber. Valid while the fiber is alive.
+#realtime
 #stable(since = "0.1")
 export extern "nova" fn fiber_wake_token() -> WakeToken
 
+#realtime
 extern "nova" fn fiber_wake_raw(scope int, slot int) -> ()
 
 /// Wake the fiber a token names. No-op if it is not parked. The caller
 /// guarantees the token is fresh (see the contract above).
+#realtime
 #stable(since = "0.1")
 export fn fiber_wake(t WakeToken) -> () => fiber_wake_raw(t.scope, t.slot)
 
@@ -2711,6 +2714,7 @@ extern "nova" fn fiber_park_until_ns(pred fn() -> bool, timeout_ns int) -> int
 
 /// Park the current fiber until `pred()` is true, the timeout elapses
 /// (`None` = wait forever), or the enclosing scope is cancelled (throws).
+#parks
 #stable(since = "0.1")
 export fn fiber_park_until(pred fn() -> bool, timeout Option[Duration]) -> ParkOutcome {
     ro ns = match timeout {
@@ -2736,57 +2740,73 @@ export fn fiber_park_until(pred fn() -> bool, timeout Option[Duration]) -> ParkO
 /// reference; every copy names the one word (the `Mutex(*())` shape — a
 /// .nv field of the #no_copy value atomic would poison its container
 /// under D447, the handle does not).
+/// The methods are NOT `mut`: the handle is a reference, the cell's word
+/// is the synchronized state — the same argument as `Mutex` (a lock on a
+/// `ro` handle is the point of the type).
 #stable(since = "0.1")
 #share
 export type AtomicIntCell(*())
 
+#realtime
 #stable(since = "0.1")
 export extern "nova" fn AtomicIntCell.new(v int) -> Self
 
+#realtime
 #stable(since = "0.1")
 export extern "nova" fn AtomicIntCell @load(ord MemOrdering) -> int
+#realtime
 #stable(since = "0.1")
 export extern "nova" fn AtomicIntCell @load() -> int
 
+#realtime
 #stable(since = "0.1")
-export extern "nova" fn AtomicIntCell mut @store(v int, ord MemOrdering)
+export extern "nova" fn AtomicIntCell @store(v int, ord MemOrdering)
+#realtime
 #stable(since = "0.1")
-export extern "nova" fn AtomicIntCell mut @store(v int)
+export extern "nova" fn AtomicIntCell @store(v int)
 
+#realtime
 #stable(since = "0.1")
-export extern "nova" fn AtomicIntCell mut @swap(v int, ord MemOrdering) -> int
+export extern "nova" fn AtomicIntCell @swap(v int, ord MemOrdering) -> int
+#realtime
 #stable(since = "0.1")
-export extern "nova" fn AtomicIntCell mut @swap(v int) -> int
+export extern "nova" fn AtomicIntCell @swap(v int) -> int
 
+#realtime
 #stable(since = "0.1")
-export extern "nova" fn AtomicIntCell mut @fetch_add(v int, ord MemOrdering) -> int
+export extern "nova" fn AtomicIntCell @fetch_add(v int, ord MemOrdering) -> int
+#realtime
 #stable(since = "0.1")
-export extern "nova" fn AtomicIntCell mut @fetch_add(v int) -> int
+export extern "nova" fn AtomicIntCell @fetch_add(v int) -> int
 
+#realtime
 #stable(since = "0.1")
-export extern "nova" fn AtomicIntCell mut @fetch_sub(v int, ord MemOrdering) -> int
+export extern "nova" fn AtomicIntCell @fetch_sub(v int, ord MemOrdering) -> int
+#realtime
 #stable(since = "0.1")
-export extern "nova" fn AtomicIntCell mut @fetch_sub(v int) -> int
+export extern "nova" fn AtomicIntCell @fetch_sub(v int) -> int
 
-extern "nova" fn AtomicIntCell mut @cmpxchg(expected int, desired int, weak bool, success MemOrdering, failure MemOrdering) -> CasRawInt
+extern "nova" fn AtomicIntCell @cmpxchg(expected int, desired int, weak bool, success MemOrdering, failure MemOrdering) -> CasRawInt
 
-extern "nova" fn AtomicIntCell mut @cmpxchg_sc(expected int, desired int, weak bool) -> CasRawInt
+extern "nova" fn AtomicIntCell @cmpxchg_sc(expected int, desired int, weak bool) -> CasRawInt
 
 /// The non-allocating CAS, SeqCst: `true` — `expected` was replaced with
 /// `desired`. For hot paths (the select arbiter): the `Result` of
 /// `compare_exchange` is a heap record per call and an ordering literal at
 /// an extern boundary is another; this door takes neither. The witness of
 /// a lost election is one `load` away.
+#realtime
 #stable(since = "0.1")
-export fn AtomicIntCell mut @exchange_if(expected int, desired int) -> bool {
+export fn AtomicIntCell @exchange_if(expected int, desired int) -> bool {
     ro raw = @cmpxchg_sc(expected, desired, false)
     raw.ok
 }
 
 /// Compare-and-swap (the `AtomicInt` contract): `Ok(())` — the value was
 /// replaced with `desired`; `Err(actual)` — the value actually read.
+#realtime
 #stable(since = "0.1")
-export fn AtomicIntCell mut @compare_exchange(expected int, desired int, success MemOrdering = MemOrdering.SeqCst, failure MemOrdering = MemOrdering.SeqCst) -> Result[(), int] {
+export fn AtomicIntCell @compare_exchange(expected int, desired int, success MemOrdering = MemOrdering.SeqCst, failure MemOrdering = MemOrdering.SeqCst) -> Result[(), int] {
     ro raw = @cmpxchg(expected, desired, false, success, failure)
     if raw.ok { Ok(()) } else { Err(raw.witness) }
 }
@@ -2797,23 +2817,30 @@ export fn AtomicIntCell mut @compare_exchange(expected int, desired int, success
 #share
 export type AtomicBoolCell(*())
 
+#realtime
 #stable(since = "0.1")
 export extern "nova" fn AtomicBoolCell.new(v bool) -> Self
 
+#realtime
 #stable(since = "0.1")
 export extern "nova" fn AtomicBoolCell @load(ord MemOrdering) -> bool
+#realtime
 #stable(since = "0.1")
 export extern "nova" fn AtomicBoolCell @load() -> bool
 
+#realtime
 #stable(since = "0.1")
-export extern "nova" fn AtomicBoolCell mut @store(v bool, ord MemOrdering)
+export extern "nova" fn AtomicBoolCell @store(v bool, ord MemOrdering)
+#realtime
 #stable(since = "0.1")
-export extern "nova" fn AtomicBoolCell mut @store(v bool)
+export extern "nova" fn AtomicBoolCell @store(v bool)
 
+#realtime
 #stable(since = "0.1")
-export extern "nova" fn AtomicBoolCell mut @swap(v bool, ord MemOrdering) -> bool
+export extern "nova" fn AtomicBoolCell @swap(v bool, ord MemOrdering) -> bool
+#realtime
 #stable(since = "0.1")
-export extern "nova" fn AtomicBoolCell mut @swap(v bool) -> bool
+export extern "nova" fn AtomicBoolCell @swap(v bool) -> bool
 
 // ─── AtomicPtrCell[T] ────────────────────────────────────────────────
 
