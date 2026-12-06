@@ -310,8 +310,37 @@ void nova_runtime_set_watchdog_scope(struct NovaFiberQueue* q) {
  * (атомарный inc), печать — в дампе состояния. */
 static nova_atomic_int _g656_spawn_disp;
 static nova_atomic_int _g656_first_run;
+/* [lost-ready diag, NOVA_DIAG_DISPATCH=1] point-probe counters for the
+ * dispatch->run leg after a WON goready. Zero overhead when unset. */
+static nova_atomic_int _dg_enabled;
+static nova_atomic_int _dg_win_wait, _dg_win_desc, _dg_hand_complete;
+static nova_atomic_int _dg_disp_same, _dg_disp_cross, _dg_wp_drain;
+static nova_atomic_int _dg_owned, _dg_drop_notsusp, _dg_drop_cas;
+static nova_atomic_int _dg_wake_nullpco, _dg_wake_calls;
+#define DG_INC(c) do { if (__atomic_load_n(&_dg_enabled, __ATOMIC_RELAXED)) nova_aint_inc(&c); } while (0)
+
 void nova_diag656_count_spawn(void)     { nova_aint_inc(&_g656_spawn_disp); }
 void nova_diag656_count_first_run(void) { nova_aint_inc(&_g656_first_run); }
+void nova_dg_inc(int which) {
+    switch (which) {
+        case 0: DG_INC(_dg_win_wait); break;
+        case 1: DG_INC(_dg_win_desc); break;
+        case 2: DG_INC(_dg_hand_complete); break;
+        case 3: DG_INC(_dg_owned); break;
+        case 4: DG_INC(_dg_drop_notsusp); break;
+        case 5: DG_INC(_dg_drop_cas); break;
+        case 6: DG_INC(_dg_wake_nullpco); break;
+        case 7: DG_INC(_dg_wake_calls); break;
+    }
+}
+static void _dg_init_once(void) {
+    static nova_atomic_int done;
+    int exp = 0;
+    if (__atomic_compare_exchange_n(&done, &exp, 1, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        const char* e = getenv("NOVA_DIAG_DISPATCH");
+        if (e && e[0] && e[0] != '0') nova_aint_store(&_dg_enabled, 1);
+    }
+}
 
 /* [221.1 #862] Tentative declarations for the dump: the orphan scope is
  * defined far below (it lives next to the orphan spawn/drain code), and C
@@ -415,6 +444,17 @@ void nova_runtime_dump_state(const char* reason) {
     fprintf(stderr, "[656] spawn_dispatched=%d first_run=%d (равенство = потеря ниже воронки резюма)\n",
             (int)nova_aint_load(&_g656_spawn_disp),
             (int)nova_aint_load(&_g656_first_run));
+    if (__atomic_load_n(&_dg_enabled, __ATOMIC_RELAXED)) {
+        fprintf(stderr, "[dg] win_wait=%d win_desc=%d hand_complete=%d disp_same=%d disp_cross=%d wp_drain=%d owned=%d drop_notsusp=%d drop_cas=%d\n",
+            (int)nova_aint_load(&_dg_win_wait), (int)nova_aint_load(&_dg_win_desc),
+            (int)nova_aint_load(&_dg_hand_complete),
+            (int)nova_aint_load(&_dg_disp_same), (int)nova_aint_load(&_dg_disp_cross),
+            (int)nova_aint_load(&_dg_wp_drain),
+            (int)nova_aint_load(&_dg_owned),
+            (int)nova_aint_load(&_dg_drop_notsusp), (int)nova_aint_load(&_dg_drop_cas));
+        fprintf(stderr, "[dg2] wake_calls=%d wake_nullpco=%d\n",
+            (int)nova_aint_load(&_dg_wake_calls), (int)nova_aint_load(&_dg_wake_nullpco));
+    }
     fprintf(stderr, "[globals] n_workers=%d driver_started=%d armed=%d materialized=%d\n",
             _n_workers,
             (int)nova_abool_load(&_nova_driver.started),
@@ -792,6 +832,7 @@ static bool _nova_autoarm_env_disabled(void) {
  * единственным способом получить 0 worker-потоков — материализация
  * достижима только через arm. */
 void nova_runtime_auto_arm(void) {
+    _dg_init_once();
     if (_nova_autoarm_env_disabled()) return;
     _auto_arm_if_needed();
     _ensure_materialized();
@@ -1033,6 +1074,7 @@ static void _worker_async_cb(uv_async_t* h) {
 static void _worker_dispatch_ready(void* ctx, mco_coro* co) {
     NovaWorker* w = (NovaWorker*)ctx;
     if (_current_worker_id == w->id) {
+        DG_INC(_dg_disp_same);
         /* Plan 83.7 (2026-05-25): owner-thread wake → runnext priority
          * slot. Cache-warm handler chains (Go runnext + tokio LIFO slot).
          * Previous runnext (if any) flushes к deque tail — no loss.
@@ -1045,6 +1087,7 @@ static void _worker_dispatch_ready(void* ctx, mco_coro* co) {
             nova_runq_put(&w->runq, &_nova_global_runq, prev);
         }
     } else {
+        DG_INC(_dg_disp_cross);
         /* Cross-thread: queue under mutex, wake worker's uv loop. */
         nova_mutex_lock(&w->wake_mu);
         if (w->wake_pending_count >= w->wake_pending_cap) {
@@ -1283,6 +1326,7 @@ static void _worker_main(void* arg) {
          * straight to the deque) and cross-thread ones are both visible. */
         nova_mutex_lock(&w->wake_mu);
         for (int i = 0; i < w->wake_pending_count; i++) {
+            DG_INC(_dg_wp_drain);
             nova_runq_put(&w->runq, &_nova_global_runq, w->wake_pending[i]);
         }
         w->wake_pending_count = 0;

@@ -250,6 +250,9 @@ static inline void _nova_goready_dispatch(mco_coro* co, NovaSpawnCtxBase* base) 
     }
 }
 
+/* [lost-ready diag] probe hook, defined in runtime.c (NOVA_DIAG_DISPATCH). */
+void nova_dg_inc(int which);
+
 /* nova_goready(co): the by-co single-winner wake. Idempotent. Safe to call
  * from any thread / libuv callback. `co` MUST be the genuinely-parked fiber
  * (resolved via parked_co[] or held by the primitive's waiter), NEVER
@@ -271,6 +274,7 @@ static inline void nova_goready(mco_coro* co) {
             continue;
         }
         if (expected == NOVA_PARK_WAIT) {
+            nova_dg_inc(0);
             /* Win WITHOUT dispatching: the parking fiber's worker is still
              * between mco_yield and its post-resume TLS save. Its recheck
              * (nova_resume_fiber) observes DISPATCHED and dispatches itself;
@@ -284,6 +288,7 @@ static inline void nova_goready(mco_coro* co) {
             return;
         }
         if (expected == NOVA_PARK_DESC) {
+            nova_dg_inc(1);
             /* Fully descheduled: safe to dispatch here. */
             if (!__atomic_compare_exchange_n(&base->_nova_park_state, &expected,
                                              NOVA_PARK_DISPATCHED, false,
@@ -504,7 +509,8 @@ static inline void nova_sched_wake(NovaFiberQueue* scope, int slot) {
      * nova_goready, the by-co single-winner. */
     mco_coro** pco = nova_sched_parked_co_at(st, slot);
     mco_coro* co = pco ? __atomic_load_n(pco, __ATOMIC_ACQUIRE) : NULL;
-    if (co) nova_goready(co);
+    nova_dg_inc(7);
+    if (co) nova_goready(co); else nova_dg_inc(6);
 }
 
 /* True если fiber в slot сейчас parked. */

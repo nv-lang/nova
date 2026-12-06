@@ -2655,6 +2655,9 @@ typedef struct NovaResumeOutcome {
  * choose to inline their own restore instead). */
 typedef void (*NovaFiberTlsHook)(void* ctx);
 
+/* [lost-ready diag] probe hook, defined in runtime.c (NOVA_DIAG_DISPATCH). */
+void nova_dg_inc(int which);
+
 /* Defined in nova_sched.h (included after this header); forward declaration
  * so nova_resume_fiber's deschedule handshake can complete a wake win that
  * landed before the fiber was fully descheduled. */
@@ -2669,6 +2672,7 @@ static inline NovaResumeOutcome nova_resume_fiber(mco_coro* co, void* tls_ctx,
     out.parked = false;
 
     if (mco_status(co) != MCO_SUSPENDED) {
+        nova_dg_inc(4);
         /* №446: default is NOT owned. A duplicate pop of an already-DEAD
          * (or otherwise non-SUSPENDED) co must never fall through to
          * destroy/sweep in the caller — gated on `out.owned` there. */
@@ -2676,6 +2680,7 @@ static inline NovaResumeOutcome nova_resume_fiber(mco_coro* co, void* tls_ctx,
     }
     out.owned = (bool)nova_fiber_state_cas(co, NOVA_FIBER_STATE_IDLE,
                                                 NOVA_FIBER_STATE_RUNNING);
+    if (out.owned) nova_dg_inc(3); else nova_dg_inc(5);
     if (!out.owned) {
         /* Lost the CAS: another thread holds RUNNING right now. Do not
          * touch co in any way — no resume, no TLS restore, no further
@@ -2780,6 +2785,7 @@ static inline NovaResumeOutcome nova_resume_fiber(mco_coro* co, void* tls_ctx,
                                  __ATOMIC_RELEASE, __ATOMIC_ACQUIRE)
             && nova_park_state_load(co) == NOVA_PARK_DISPATCHED) {
             NovaSpawnCtxBase* pbase = (NovaSpawnCtxBase*)mco_get_user_data(co);
+            nova_dg_inc(2);
             if (pbase) _nova_goready_dispatch(co, pbase);
         }
     }
