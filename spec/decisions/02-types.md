@@ -10194,6 +10194,16 @@ deref, arithmetic banned by default).
 > Ретрактированы: `*p`, `*p=v`, `p[i]`, `p[i]=v`, `p±i`, `p-q`, `p</<=/>/>=q`.
 > Conformance: d174_5_* pos+neg (8 neg — по одному на форму). Эталон 79/0.
 >
+> **Как читать таблицу.** Каждая строка — семейство объявлений вида
+> `unsafe fn[T] *mut T @copy_from(src *T, element_count int)` (форма `fn[T]` —
+> [D145](#d145-fnt-префикс--receiver-generic-decl--bounds-plan-101)): generic-параметр
+> несёт ресивер-указатель, пишущие методы требуют `*mut T`, читающие довольствуются
+> `*T`, счёт — `element_count` в элементах `T` (у байтовых `fill_bytes`/`compare_bytes`
+> на `*u8` — `byte_count`). Это ЧТЕНИЕ таблицы, не синтаксис: метод на указательном
+> ресивере языком не объявляется, семья реализована compiler intrinsics с диспатчем
+> по имени и арности в `emit_c.rs`. Вопрос о настоящих объявлениях —
+> [Q-pointer-receiver-methods](../open-questions.ru.md#q-pointer-receiver-methods).
+>
 > **D216 §4 AMEND (Plan 118.6, 2026-06-17):** `&x` safe for all types (no
 > `unsafe {}` required for promote path). `addr_of()` / `addr_of_mut()` retired
 > → `E_ADDR_OF_REMOVED`. `mut` binding → `*mut T` auto; `ro` binding → `*T` auto —
