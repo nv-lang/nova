@@ -606,6 +606,15 @@ fn Chan[T] mut @ring_pop() -> Option[T] {
     ro n = @cells.len()
     loop {
         ro h = @ring_head.load()
+        // Empty only when NO lap is claimed: the tail advances exactly by
+        // claiming, so tail == head means nothing is coming. A claimed but
+        // not yet PUBLISHED lap (the producer is between its tail CAS and
+        // the seq store) must be WAITED OUT, not reported as empty — the
+        // slow path's `ring_len() > 0` above counts it, and returning None
+        // here lost values under load (and panicked the checked pops).
+        if @ring_tail.load() == h {
+            return None
+        }
         mut cell = @cells[h % n]
         ro want = 2 * (h / n) + 1
         ro s = cell.seq.load()
@@ -620,10 +629,10 @@ fn Chan[T] mut @ring_pop() -> Option[T] {
                 cell.seq.store(want + 1)
                 return Some(out)
             }
-        } else if s < want {
-            return None         // empty (an in-flight publish counts as empty)
         }
-        // s > want: another consumer claimed the cell — retry.
+        // Otherwise: the lap is claimed but not published yet, or another
+        // consumer won the CAS — retry (the publish is a store away; the
+        // extern calls on the path are scheduler safepoints).
     }
     // Unreachable: every loop path returns. The tail exists so the
     // emitter's fallback return has a value of the right type.
@@ -1038,9 +1047,12 @@ export fn ChanTx[T] @send(v T) -> bool {
         // Ring full — the slow path below parks on not_full.
     }
     consume guard = ch.mutex.lock()
+    // Publish-then-recheck — the mirror of the receive loop below.
     while ch.ring_len() == ch.cap && !ch.closed.load() {
         ch.parked_send.fetch_add(1)
-        ch.not_full.wait(ch.mutex)
+        if ch.ring_len() == ch.cap && !ch.closed.load() {
+            ch.not_full.wait(ch.mutex)
+        }
         ch.parked_send.fetch_sub(1)
     }
     mut ok = false
@@ -1162,9 +1174,18 @@ export fn ChanRx[T] @recv() -> Option[T] {
         }
     }
     consume guard = ch.mutex.lock()
+    // Publish-then-recheck (plan 244 M2): the counter must be visible
+    // BEFORE the condition is re-read — a fast producer that misses the
+    // counter would skip the wake, and the condvar's own mutex cannot
+    // help because the fast path never takes it. SeqCst order: either
+    // this re-check sees the pushed value, or the producer's counter
+    // load sees this parker and its notify lands on a registered waiter
+    // (the parker holds the mutex from the re-check into the wait).
     while ch.ring_len() == 0 && !ch.closed.load() {
         ch.parked_recv.fetch_add(1)
-        ch.not_empty.wait(ch.mutex)
+        if ch.ring_len() == 0 && !ch.closed.load() {
+            ch.not_empty.wait(ch.mutex)
+        }
         ch.parked_recv.fetch_sub(1)
     }
     mut result Option[T] = None

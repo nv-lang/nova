@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT ping done count=40000
+//
+// Plan 244 step 3: the direct wake/park primitive under a high-rate
+// ping-pong — two fibers, 20k rounds each, token published once, every
+// hand-off a bare fiber_wake. The positive control of the lost-ready
+// investigation (registry 221.1): this shape does NOT reproduce the
+// freeze that the Mutex+Condvar notify storm does — the evidence that
+// sent the nvchan blocking layer to tokens.
+module standalone.fiber_wake_ping_stress
+import std.runtime.sync.{AtomicInt, AtomicIntCell, WakeToken, ParkOutcome}
+import std.runtime.sync.{fiber_wake_token, fiber_wake, fiber_park_until}
+import std.time.duration
+
+const N = 20000
+
+fn main() Io -> () {
+    // Two fibers ping-pong wake/park at a high rate through a token hint:
+    // each side publishes its token, then loops { wait my turn; wake peer }.
+    ro turn = AtomicIntCell.new(0)          // 0 = A's turn, 1 = B's turn
+    mut a_scope = AtomicIntCell.new(0)
+    mut a_slot = AtomicIntCell.new(0)
+    mut b_scope = AtomicIntCell.new(0)
+    mut b_slot = AtomicIntCell.new(0)
+    mut count = AtomicInt.new(0)
+    supervised {
+        spawn {
+            ro t = fiber_wake_token()
+            a_scope.store(t.scope)
+            a_slot.store(t.slot)
+            for i in 0..N {
+                // wait until turn == 0
+                match fiber_park_until(|| turn.load() == 0, Some(10.to_seconds())) {
+                    ParkOutcome.ParkWoken => {}
+                    ParkOutcome.ParkTimedOut => { panic("A timed out at ${i}") }
+                }
+                count.fetch_add(1)
+                turn.store(1)
+                fiber_wake(WakeToken(b_scope.load(), b_slot.load()))
+            }
+        }
+        spawn {
+            ro t = fiber_wake_token()
+            b_scope.store(t.scope)
+            b_slot.store(t.slot)
+            for i in 0..N {
+                match fiber_park_until(|| turn.load() == 1, Some(10.to_seconds())) {
+                    ParkOutcome.ParkWoken => {}
+                    ParkOutcome.ParkTimedOut => { panic("B timed out at ${i}") }
+                }
+                count.fetch_add(1)
+                turn.store(0)
+                fiber_wake(WakeToken(a_scope.load(), a_slot.load()))
+            }
+        }
+    }
+    println("ping done count=${count.load()}")
+}
