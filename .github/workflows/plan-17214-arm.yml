@@ -18,6 +18,7 @@ jobs:
     env:
       ORACLE_SHA: 00a177f61b2f8c247e63a3de3246cfa64280e17e
       NOVA_CACHE: "0"
+      NOVA_MARCH_NATIVE: "1"
       CC: clang
     steps:
       - uses: actions/checkout@v4
