@@ -42,6 +42,29 @@ const A4_RUNTIME_ABI_SUMS: &[&str] = &[
     "ScopeOutcome", "WaitResult",
 ];
 
+/// Layouts selected from the checked compilation unit. Keys are source
+/// names; only unambiguous declarations are eligible for this representation.
+#[derive(Clone, Default)]
+pub struct ValueSumPlan {
+    pub(crate) layouts: HashMap<String, (i64, i64)>,
+    unit_only: HashSet<String>,
+}
+
+impl ValueSumPlan {
+    pub(crate) fn option_layout(
+        &self, ty: &TypeRef, declarations: &HashMap<String, crate::ast::TypeDecl>,
+    ) -> Option<(i64, i64)> {
+        let candidates = self.layouts.keys().cloned().collect();
+        let mut graph = SumLayoutGraph {
+            types: declarations.iter().map(|(name, decl)| (name.as_str(), decl)).collect(),
+            candidates: &candidates,
+            active: HashSet::new(),
+            memo: self.layouts.iter().map(|(name, layout)| (name.clone(), Some(*layout))).collect(),
+        };
+        graph.layout(ty)
+    }
+}
+
 impl CEmitter {
     /// Plan 172.14 F.2 atom A4: `NOVA_KILL_A4=1` restores the pre-atom emission
     /// (every sum a heap pointer). The acceptance baseline is taken with this
@@ -196,9 +219,12 @@ impl CEmitter {
 
     /// Select sums with a known value representation. An external signature
     /// or an unsupported container pins the representation for the entire CU.
-    pub(super) fn build_value_sum_set(&mut self, module: &Module) {
+    pub fn plan_value_sums(
+        module: &Module,
+        resolved_types: &HashMap<crate::ast::ExprId, crate::types::ResolvedType>,
+    ) -> ValueSumPlan {
         if Self::a4_value_sums_disabled() {
-            return;
+            return ValueSumPlan::default();
         }
         let mut poisoned: HashSet<String> = HashSet::new();
 
@@ -260,7 +286,7 @@ impl CEmitter {
         }
 
         // (b) expressions, via the checker's own annotations.
-        for rt in self.resolved_types.values() {
+        for rt in resolved_types.values() {
             Self::a4_collect_poisoned_from_resolved(rt, &mut poisoned);
         }
 
@@ -333,6 +359,17 @@ impl CEmitter {
             }
         }
 
+        let mut definitions = HashMap::new();
+        for item in &module.items {
+            if let Item::Type(td) = item {
+                if td.generics.is_empty()
+                    && definitions.insert(td.name.as_str(), td.span).is_some_and(|span| span != td.span)
+                {
+                    poisoned.insert(td.name.clone());
+                }
+            }
+        }
+        let mut candidates = HashSet::new();
         // (c) candidates.
         for item in &module.items {
             let Item::Type(t) = item else { continue };
@@ -352,9 +389,6 @@ impl CEmitter {
             // A colliding simple name is emitted under a module-qualified base;
             // that second naming axis is not worth crossing with a second ABI in
             // the first behaviour-changing atom.
-            if self.colliding_type_names.contains(&t.name) {
-                continue;
-            }
             if poisoned.contains(&t.name) {
                 continue;
             }
@@ -363,41 +397,49 @@ impl CEmitter {
             {
                 continue;
             }
-            self.value_sum_names.insert(t.name.clone());
+            candidates.insert(t.name.clone());
         }
 
         let types: HashMap<_, _> = module.items.iter().filter_map(|item| match item {
-            Item::Type(t) => Some((t.name.as_str(), t)),
+            Item::Type(td) if td.generics.is_empty() => Some((td.name.as_str(), td)),
             _ => None,
         }).collect();
 
-        let mut layout = SumLayoutGraph {
-            types,
-            candidates: &self.value_sum_names,
-            active: HashSet::new(),
-            memo: HashMap::new(),
-        };
-        let mut rejected = Vec::new();
-        for name in &self.value_sum_names {
-            let TypeDeclKind::Sum(variants) = &layout.types[name.as_str()].kind else { continue };
-            if variants.iter().all(|variant| matches!(variant.kind, SumVariantKind::Unit)) {
-                continue;
+        loop {
+            let mut graph = SumLayoutGraph {
+                types: types.clone(),
+                candidates: &candidates,
+                active: HashSet::new(),
+                memo: HashMap::new(),
+            };
+            let layouts: HashMap<_, _> = candidates.iter()
+                .filter_map(|name| graph.named(name).map(|layout| (name.clone(), layout)))
+                .collect();
+            if layouts.len() == candidates.len() {
+                let unit_only = layouts.keys().filter(|name| {
+                    let TypeDeclKind::Sum(variants) = &types[name.as_str()].kind else { return false };
+                    variants.iter().all(|variant| matches!(variant.kind, SumVariantKind::Unit))
+                }).cloned().collect();
+                return ValueSumPlan { layouts, unit_only };
             }
-            if let Some(size) = layout.named(name) {
-                self.value_sum_layouts.insert(format!("NovaValue_{name}"), size);
-            } else {
-                rejected.push(name.clone());
-            }
+            candidates.retain(|name| layouts.contains_key(name));
         }
-        for name in rejected {
-            self.value_sum_names.remove(&name);
-        }
+    }
 
-        if std::env::var("NOVA_DETECT_A4").map(|v| v == "1").unwrap_or(false) {
-            let mut names: Vec<&String> = self.value_sum_names.iter().collect();
-            names.sort();
-            eprintln!("[a4-valuesum] eligible={} names={}", names.len(),
-                      names.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(","));
+    pub fn set_value_sum_plan(&mut self, plan: ValueSumPlan) {
+        self.value_sum_plan = Some(plan);
+    }
+
+    pub(super) fn apply_value_sum_plan(&mut self, plan: &ValueSumPlan) {
+        self.value_sum_names = plan.layouts.keys().cloned().collect();
+        self.value_sum_layouts = plan.layouts.iter()
+            .filter(|(name, _)| !plan.unit_only.contains(*name))
+            .map(|(name, layout)| (format!("NovaValue_{name}"), *layout))
+            .collect();
+        if std::env::var("NOVA_DETECT_A4").is_ok_and(|value| value == "1") {
+            let mut names: Vec<_> = self.value_sum_names.iter().map(String::as_str).collect();
+            names.sort_unstable();
+            eprintln!("[a4-valuesum] eligible={} names={}", names.len(), names.join(","));
         }
     }
 
@@ -868,6 +910,20 @@ impl SumLayoutGraph<'_> {
     }
 
     fn sum(&mut self, variants: &[SumVariant]) -> Option<(i64, i64)> {
+        if variants.iter().all(|variant| matches!(variant.kind, SumVariantKind::Unit)) {
+            // The unfenced unit-only path emits a native C enum even if a
+            // discriminant needs more than a signed 32-bit tag.
+            let (mut next, mut min, mut max) = (0_i128, 0_i128, 0_i128);
+            for variant in variants {
+                let tag = variant.discriminant.map(i128::from).unwrap_or(next);
+                min = min.min(tag);
+                max = max.max(tag);
+                next = tag + 1;
+            }
+            let fits_c_int = i32::try_from(min).is_ok() && i32::try_from(max).is_ok();
+            let fits_c_uint = min == 0 && u32::try_from(max).is_ok();
+            return Some(if fits_c_int || fits_c_uint { (4, 4) } else { (8, 8) });
+        }
         let (tag_size, tag_align) = CEmitter::c_leaf_size_align("int32_t")?;
         let (mut union_size, mut union_align) = (0, 1);
         let mut next_discriminant = 0;

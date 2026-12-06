@@ -1060,6 +1060,19 @@ impl Drop for TypeDeclRegistryGuard {
     }
 }
 
+thread_local! {
+    static CONST_VALUE_SUM_PLAN: std::cell::RefCell<Option<crate::codegen::emit_c::ValueSumPlan>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+struct ConstValueSumGuard(Option<crate::codegen::emit_c::ValueSumPlan>);
+
+impl Drop for ConstValueSumGuard {
+    fn drop(&mut self) {
+        CONST_VALUE_SUM_PLAN.with(|plan| plan.replace(self.0.take()));
+    }
+}
+
 pub fn type_size_or_align(t: &crate::ast::TypeRef, is_align: bool) -> Option<i64> {
     TYPE_DECL_REGISTRY.with(|r| {
         type_size_or_align_resolved(t, is_align, &r.borrow())
@@ -1154,6 +1167,14 @@ fn type_size_or_align_resolved_d(
     }
     match t {
         TypeRef::Named { path, generics, .. }
+            if path.len() == 1 && path[0] == "Option" && generics.len() == 1 =>
+        {
+            let (size, alignment) = CONST_VALUE_SUM_PLAN.with(|plan| {
+                plan.borrow().as_ref()?.option_layout(t, type_decls)
+            })?;
+            Some(if is_align { alignment } else { size })
+        }
+        TypeRef::Named { path, generics, .. }
             if generics.is_empty() && path.len() == 1 =>
         {
             let name = &path[0];
@@ -1173,6 +1194,13 @@ fn type_size_or_align_resolved_d(
             }
             // Plan 114.4.4 V4.6 M1: lookup в TypeDecl registry.
             let td = type_decls.get(name)?;
+            if matches!(td.kind, crate::ast::TypeDeclKind::Sum(_)) {
+                if let Some((size, alignment)) =
+                    CONST_VALUE_SUM_PLAN.with(|plan| plan.borrow().as_ref()?.layouts.get(name).copied())
+                {
+                    return Some(if is_align { alignment } else { size });
+                }
+            }
             // [M-checker-recursive-type-overflow]: BOXING-aware short-circuit.
             // emit_c lowers a HEAP user type (record/sum) to an 8-byte pointer
             // `Nova_X*` wherever it appears as a value/field (type_ref_to_c
@@ -1487,7 +1515,18 @@ fn _pattern_ident_marker(_p: &Pattern) {
 /// already enforced), BEFORE `desugar::desugar_module` (so subsequent
 /// passes see only literals и no const fn).
 pub fn rewrite_const_fn_calls(module: &mut crate::ast::Module) -> Vec<Diagnostic> {
+    let plan = crate::codegen::CEmitter::plan_value_sums(module, &HashMap::new());
+    rewrite_const_fn_calls_with_layout(module, &plan)
+}
+
+pub fn rewrite_const_fn_calls_with_layout(
+    module: &mut crate::ast::Module,
+    plan: &crate::codegen::emit_c::ValueSumPlan,
+) -> Vec<Diagnostic> {
     use crate::ast::{Item, Module};
+    let _sum_guard = ConstValueSumGuard(
+        CONST_VALUE_SUM_PLAN.with(|installed| installed.replace(Some(plan.clone()))),
+    );
     let mut errors: Vec<Diagnostic> = Vec::new();
 
     // Plan 114.4.4 V4.6 M1: install TypeDecl registry для duration этого pass.

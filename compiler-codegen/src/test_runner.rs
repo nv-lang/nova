@@ -3011,6 +3011,7 @@ fn codegen_to_c(
     let checker_annotations = std::mem::take(&mut module_env.resolved_types);
     module_env.resolved_types = resolved_types;
     module_env.resolved_types.extend(checker_annotations);
+    let value_sum_plan = crate::codegen::CEmitter::plan_value_sums(&module, &module_env.resolved_types);
     // Plan 174 (D409): auto-return lowering для `-> @` тел. check_module выше
     // уже отгейтил E_EXPLICIT_SELF_RETURN на as-written AST; эта мутация
     // синтезирует `@` на implicit exit'ах, переиспользуя существующую
@@ -3060,7 +3061,7 @@ fn codegen_to_c(
         // Plan 114.4.2 (D199) Ф.3: const fn AST rewrite + codegen drop.
         // Runs ПЕРЕД annotate-maps/desugar чтобы они уже видели literals.
         let _t = crate::perf_timer::PerfTimer::new("const-fn-rewrite");
-        let cfn_errs = crate::const_fn_eval::rewrite_const_fn_calls(&mut module);
+        let cfn_errs = crate::const_fn_eval::rewrite_const_fn_calls_with_layout(&mut module, &value_sum_plan);
         if !cfn_errs.is_empty() {
             return Err(cfn_errs.iter()
                 .map(|d| d.render_with_map(&source_map))
@@ -3191,6 +3192,7 @@ fn codegen_to_c(
         emitter.set_proven_index_sites_contract(&module_env.proven_index_sites_contract);
         // Plan 172.1 U.4.1: feed per-Expr resolved-type annotations to the emitter.
         emitter.set_resolved_types(&module_env.resolved_types);
+        emitter.set_value_sum_plan(value_sum_plan);
         // №279: feed the per-pattern resolved-sum-name channel to the emitter.
         emitter.set_pattern_variant_types(&module_env.pattern_variant_types);
         // №658: feed the bare-variant-ctor channel (call-site ExprId → (sum

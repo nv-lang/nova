@@ -18,7 +18,8 @@ mod detach_eager; // №2058: a detach-captured mut local boxed at its declarati
 // child module (same ratchet rule; see its doc). Field + two consult sites stay.
 mod variant_ctor_channel;
 mod variant_ctor_disarm; // #666, see its doc
-mod sum_placement; // Plan 172.14 F.2 A4, see its doc
+mod sum_placement;
+pub use sum_placement::ValueSumPlan; // Plan 172.14 F.2 A4, see its doc
 mod mono_nominal; // registry 221.1 #895, see its doc
 mod static_blanket; // registry 221.1 #895 (second carrier), see its doc
 mod self_value; // #1395: `Self` by position, see its doc
@@ -1010,6 +1011,7 @@ pub struct CEmitter {
     /// tag struct instead of a heap `Nova_<X>*`. Payload-less, non-generic
     /// and unfenced only; see `build_value_sum_set`.
     value_sum_names: HashSet<String>,
+    value_sum_plan: Option<ValueSumPlan>,
     value_sum_layouts: HashMap<String, (i64, i64)>,
     indirect_sum_variants: HashSet<(String, String)>,
     /// Maps sum type name → variant name → field types (positional)
@@ -2841,6 +2843,7 @@ impl CEmitter {
             named_tuple_field_defaults: HashMap::new(),
             value_record_names: HashSet::new(),
             value_sum_names: HashSet::new(),
+            value_sum_plan: None,
             value_sum_layouts: HashMap::new(),
             indirect_sum_variants: HashSet::new(),
             sum_schemas: HashMap::new(),
@@ -7309,7 +7312,9 @@ impl CEmitter {
         // Plan 172.14 F.2 atom A4: decide which sums become inline value structs
         // BEFORE the forward-decl loop below, because that loop is what pushes the
         // `typedef` and registers the `type_aliases` entry every later pass reads.
-        self.build_value_sum_set(module);
+        let value_sum_plan = self.value_sum_plan.take()
+            .unwrap_or_else(|| Self::plan_value_sums(module, &self.resolved_types));
+        self.apply_value_sum_plan(&value_sum_plan);
 
         for item in &module.items {
             if let Item::Type(t) = item {

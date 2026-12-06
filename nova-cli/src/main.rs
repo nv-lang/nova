@@ -1633,7 +1633,8 @@ fn cmd_check_explain_cache(
             }
         };
         // Run pipeline до cache_module.
-        let _ = nova_codegen::const_fn_eval::rewrite_const_fn_calls(&mut module);
+        let value_sum_plan = nova_codegen::codegen::CEmitter::plan_value_sums(&module, &check_env.resolved_types);
+        let _ = nova_codegen::const_fn_eval::rewrite_const_fn_calls_with_layout(&mut module, &value_sum_plan);
         nova_codegen::types::annotate_map_literals(&mut module, &check_env);
         nova_codegen::desugar::desugar_module(&mut module);
         nova_codegen::types::infer_effects(&mut module);
@@ -1744,7 +1745,8 @@ fn cmd_check_telemetry_cache(
             Ok(env) => env,
             Err(_) => { skipped_files += 1; continue; }
         };
-        let _ = nova_codegen::const_fn_eval::rewrite_const_fn_calls(&mut module);
+        let value_sum_plan = nova_codegen::codegen::CEmitter::plan_value_sums(&module, &check_env.resolved_types);
+        let _ = nova_codegen::const_fn_eval::rewrite_const_fn_calls_with_layout(&mut module, &value_sum_plan);
         nova_codegen::types::annotate_map_literals(&mut module, &check_env);
         nova_codegen::desugar::desugar_module(&mut module);
         nova_codegen::types::infer_effects(&mut module);

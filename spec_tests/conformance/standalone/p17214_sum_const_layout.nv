@@ -1,0 +1,21 @@
+// EXPECT_STDOUT constfn 40 8 4 4
+module standalone.p17214_sum_const_layout
+
+type ConstLayoutSum enum
+    | ConstLayoutEmpty
+    | ConstLayoutFull(int, int, int, int)
+
+type ConstLayoutTag enum ConstLayoutA | ConstLayoutB
+
+fn const_layout_sum_size() -> const int => size_of[ConstLayoutSum]()
+fn const_layout_sum_align() -> const int => align_of[ConstLayoutSum]()
+fn const_layout_tag_size() -> const int => size_of[ConstLayoutTag]()
+fn const_layout_tag_align() -> const int => align_of[ConstLayoutTag]()
+
+fn main() Io -> () {
+    assert(const_layout_sum_size() == size_of[ConstLayoutSum]())
+    assert(const_layout_sum_align() == align_of[ConstLayoutSum]())
+    assert(const_layout_tag_size() == size_of[ConstLayoutTag]())
+    assert(const_layout_tag_align() == align_of[ConstLayoutTag]())
+    println("constfn ${const_layout_sum_size()} ${const_layout_sum_align()} ${const_layout_tag_size()} ${const_layout_tag_align()}")
+}
