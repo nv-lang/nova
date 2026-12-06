@@ -8623,6 +8623,9 @@ sum с per-variant bitmap'ами; nested value-record рекурсия; scalar-o
 маркер `[M-144.1-heap-bitmaps]`.
 
 ## D280 (NEW) — Ссылка на heap-тип BY VALUE = pointer-size (8 байт), не inline object-size
+<a name="current-d280"></a>
+<!-- feature: conversions; revised-by: D477; revises: - -->
+
 
 > **Создан:** 2026-06-15 (branch `fix-checker-recursive-type-overflow`, commits `219be59a`+`1245ef68`,
 > маркер `[M-checker-recursive-type-overflow]`). Фиксирует **layout-семантику, которую `emit_c` уже
@@ -8632,25 +8635,25 @@ sum с per-variant bitmap'ами; nested value-record рекурсия; scalar-o
 
 ### 1. Правило
 
-`emit_c` лоуэрит **heap-аллоцируемый** пользовательский тип (`AllocKind::Heap` record / **любой** sum)
-в указатель `Nova_X*` **везде, где он встречается как значение / поле / переменная** (поле, аргумент,
-локал, элемент). Поэтому **ссылка** на такой тип занимает **pointer-size = 8 байт** (align 8, x64 ABI),
-а **НЕ** inline-размер объекта. Inline object-size (байты ВНУТРИ heap-аллокации) релевантен лишь как
-**top-level subject** layout'а (что и считает GC-bitmap [D375]).
+Правило применяется к значению со ссылочным представлением, например к
+обычной кучевой записи или к сумме со ссылочным ABI. В поле, локальной
+переменной или элементе коллекции такое значение хранится указателем
+`Nova_X*`. Размер и выравнивание ссылки равны размеру и выравниванию
+машинного указателя, по 8 байт в 64-битном ABI. Размер объекта за указателем
+используется отдельно, например при расчёте карты указателей GC по D375.
 
-`size_of[heapT]()` / `align_of[heapT]()` теперь возвращают **8 / 8** — это **корректное
-reference-semantics-значение** (переменная heap-типа есть `Nova_X*`), emit-accurate. Для **value**-типов
-(`type T value { … }` record / named-tuple / newtype / alias) ничего не меняется — они инлайнятся, и
-size остаётся inline object-size.
+Для суммы по значению `size_of` и `align_of` описывают её собственное
+представление, включая тег, данные варианта, выравнивание и заполнение.
+Конечность этого представления и явную косвенность определяет
+[D477](02-types.md#current-d477). Место экземпляра и его передачу
+определяет [D488](02-types.md#current-d488).
 
-### 2. Почему это и эмиссия, и устранение overflow
+### 2. Рекурсия через ссылку
 
-Раз ссылка на heap-тип — указательный лист (8 байт), **рекурсивный heap-тип конечен**:
-`type Tree | Leaf | Node(int, Tree, Tree)` + `type H { t Tree }` — поле `t` есть `Nova_Tree*`, рекурсии
-по layout нет. Boxing-неосознающий size-walk раньше инлайнил object-size поля `Tree` → бесконечный
-спуск `Tree → Node-payload → Tree → …` → **stack-overflow в `nova check` / `build` / каждом
-introspection-инструменте** (`gc-effect-analyze`, `gc-layout-analyze`). Boxing-aware short-circuit на
-pointer-size **одновременно** emit-точен и убирает overflow на ВАЛИДНЫХ рекурсивных heap-типах.
+В обычной кучевой записи `type Node { next Option[Node] }` поле
+`next` использует ссылочное представление. Расчёт размера ссылки
+заканчивается на указателе и не спускается в поля объекта.
+Для рекурсивных сумм по значению применяется проверка D477.
 
 ### 3. Soundness / blast radius
 

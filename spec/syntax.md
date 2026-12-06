@@ -567,6 +567,8 @@ existing binding yields a value. Oracle rejects
 
 ### Recursive types and `indirect`
 
+[D280](decisions/08-runtime.md#current-d280) defines the size of a reference. A sum represented by value follows the recursion rules in D477.
+
 D477 §5 describes the stages planned for Oracle after 0.1.12.
 
 [D477](decisions/02-types.md#current-d477) defines sum representation and
