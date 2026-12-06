@@ -53502,6 +53502,14 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.indent -= 1;
         self.line("}");
 
+        // The wake token, once per select, before any arm can register:
+        // a waker reads it under its channel's lock, taken after this.
+        {
+            let (tok, _) = call0(self, span, &next_id, method(span, &next_id, ident(span, &next_id, &arms_tmp), "arm_token"), Vec::new(), unit_ty())?;
+            let tok_c = self.emit_expr(&tok)?;
+            self.line(&format!("(void)({});", tok_c));
+        }
+
         // One waiter per channel arm; channel arms are numbered in arm order.
         let mut waiters: Vec<Option<String>> = Vec::with_capacity(arms.len());
         // Each arm's channel, evaluated once into a temporary: the probe
@@ -53658,52 +53666,77 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.var_types.insert(dead_tmp.clone(), "nova_int".to_string());
         self.line(&format!("nova_int {} = -1;", which_tmp));
         self.line(&format!("nova_int {} = 0;", dead_tmp));
-        self.line("for (;;) {");
+        // The TWO-PHASE probe (plan 244, ready-path step 1). Phase A walks
+        // the shuffled order with `try_fire` -- fire-only, NO registration:
+        // a select that finds a ready arm never links a waiter into any
+        // channel (no link/unlink, no position fixups). Only when nothing
+        // fired does phase B re-walk the SAME order with `probe`, which
+        // re-checks under the channel lock and registers the arm for the
+        // park. A dead arm (closed) stays dead between the phases, so
+        // phase B does not recount it.
+        let mut emit_phase = |this: &mut Self,
+                              method_name: &str,
+                              count_dead: bool|
+         -> Result<(), String> {
+            this.line("for (;;) {");
+            this.indent += 1;
+            let (next, _) = call0(this, span, &next_id, method(span, &next_id, ident(span, &next_id, &arms_tmp), "next"), Vec::new(), int_ty.clone())?;
+            let next_c = this.emit_expr(&next)?;
+            this.line(&format!("int {} = {};", next_tmp, next_c));
+            this.line(&format!("if ({} < 0) {{", next_tmp));
+            this.indent += 1;
+            this.line("break;");
+            this.indent -= 1;
+            this.line("}");
+            // Each arm is examined exactly once per phase, in the shuffled
+            // order, when the loop reaches it. Every arm gets a block of
+            // its own: a call's temporaries are declared where the call is
+            // emitted, and a chain of `else if` would nest the later arms'
+            // temporaries inside the earlier arms' blocks.
+            for (idx, w) in waiters.iter().enumerate().filter_map(|(i, w)| w.as_ref().map(|w| (i, w))) {
+                let ch_tmp = chan_of(w).expect("every waiter has its channel");
+                let (probe, _) = call0(
+                    this,
+                    span,
+                    &next_id,
+                    method(span, &next_id, ident(span, &next_id, w), method_name),
+                    vec![method(span, &next_id, ident(span, &next_id, &ch_tmp), "ch")],
+                    int_ty.clone(),
+                )?;
+                this.line(&format!("if ({} == {}) {{", next_tmp, idx));
+                this.indent += 1;
+                let probe_c = this.emit_expr(&probe)?;
+                this.line(&format!("int {} = {};", probe_tmp, probe_c));
+                this.line(&format!("if ({} >= 0) {{", probe_tmp));
+                this.indent += 1;
+                this.line(&format!("{} = {};", which_tmp, probe_tmp));
+                this.indent -= 1;
+                if count_dead {
+                    this.line(&format!("}} else if ({} == -3) {{", probe_tmp));
+                    this.indent += 1;
+                    this.line(&format!("{} += 1;", dead_tmp));
+                    this.indent -= 1;
+                }
+                this.line("}");
+                this.indent -= 1;
+                this.line("}");
+            }
+            this.line(&format!("if ({} >= 0) {{", which_tmp));
+            this.indent += 1;
+            this.line("break;");
+            this.indent -= 1;
+            this.line("}");
+            this.indent -= 1;
+            this.line("}");
+            Ok(())
+        };
+        emit_phase(self, "fire_now", true)?;
+        self.line(&format!("if ({} < 0) {{", which_tmp));
         self.indent += 1;
-        let (next, _) = call0(self, span, &next_id, method(span, &next_id, ident(span, &next_id, &arms_tmp), "next"), Vec::new(), int_ty.clone())?;
-        let next_c = self.emit_expr(&next)?;
-        self.line(&format!("int {} = {};", next_tmp, next_c));
-        self.line(&format!("if ({} < 0) {{", next_tmp));
-        self.indent += 1;
-        self.line("break;");
-        self.indent -= 1;
-        self.line("}");
-        // Each arm is probed exactly once, in the shuffled order, when the
-        // loop reaches it. Every arm gets a block of its own: a call's
-        // temporaries are declared where the call is emitted, and a chain
-        // of `else if` would nest the later arms' temporaries inside the
-        // earlier arms' blocks.
-        for (idx, w) in waiters.iter().enumerate().filter_map(|(i, w)| w.as_ref().map(|w| (i, w))) {
-            let ch_tmp = chan_of(w).expect("every waiter has its channel");
-            let (probe, _) = call0(
-                self,
-                span,
-                &next_id,
-                method(span, &next_id, ident(span, &next_id, w), "probe"),
-                vec![method(span, &next_id, ident(span, &next_id, &ch_tmp), "ch")],
-                int_ty.clone(),
-            )?;
-            self.line(&format!("if ({} == {}) {{", next_tmp, idx));
-            self.indent += 1;
-            let probe_c = self.emit_expr(&probe)?;
-            self.line(&format!("int {} = {};", probe_tmp, probe_c));
-            self.line(&format!("if ({} >= 0) {{", probe_tmp));
-            self.indent += 1;
-            self.line(&format!("{} = {};", which_tmp, probe_tmp));
-            self.indent -= 1;
-            self.line(&format!("}} else if ({} == -3) {{", probe_tmp));
-            self.indent += 1;
-            self.line(&format!("{} += 1;", dead_tmp));
-            self.indent -= 1;
-            self.line("}");
-            self.indent -= 1;
-            self.line("}");
-        }
-        self.line(&format!("if ({} >= 0) {{", which_tmp));
-        self.indent += 1;
-        self.line("break;");
-        self.indent -= 1;
-        self.line("}");
+        let (rewind, _) = call0(self, span, &next_id, method(span, &next_id, ident(span, &next_id, &arms_tmp), "rewind"), Vec::new(), unit_ty())?;
+        let rewind_c = self.emit_expr(&rewind)?;
+        self.line(&format!("(void)({});", rewind_c));
+        emit_phase(self, "probe", false)?;
         self.indent -= 1;
         self.line("}");
         let (finish, _) = call0(

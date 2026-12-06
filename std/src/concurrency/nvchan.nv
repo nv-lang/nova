@@ -111,7 +111,7 @@
 
 module concurrency.nvchan
 
-import std.runtime.sync.{AtomicInt, AtomicIntCell, Condvar, Mutex, MemOrdering, WakeToken}
+import std.runtime.sync.{AtomicInt, AtomicIntCell, Condvar, Mutex, WakeToken}
 import std.runtime.sync.{fiber_wake_token, fiber_wake, fiber_park_until}
 import std.time.duration.{Duration}
 
@@ -278,11 +278,19 @@ fn SelectSinkCell mut @get() -> SelectSlot =>
 /// Pooled on the fiber like the waiters: the arbiter with its mutex and
 /// condvar is the dearer part of a `select`, and a fiber that selects in a
 /// loop would allocate one every time.
+// How many arms live inline in the record (plan 244, ready-path step 2):
+// a `select` of up to this many arms touches no heap list at all. The
+// pooled record keeps the inline buffer warm; a wider select spills into
+// `over`, which the pool also keeps warm.
+const SELECT_INLINE_ARMS = 8
+
 type SelectArms {
     kind   int        // the emitter writes it once and checks it on take
     sel    SelectSlot
-    arms   []int      // enabled arms, in probe order after `start`
-    mut pos int       // the next arm to probe
+    mut inline_arms [8]int   // the first arms, no heap (= SELECT_INLINE_ARMS)
+    mut over []int    // arms beyond SELECT_INLINE_ARMS (rare, pooled)
+    mut n    int      // enabled arms total, in probe order after `start`
+    mut pos  int      // the next arm to probe
 }
 
 /// Start a `select` over `Chan` channels. The compiler pairs this with a
@@ -291,8 +299,11 @@ type SelectArms {
 /// `kind` itself.
 export fn SelectArms.new() -> SelectArms => {
     kind: 0,
+    // The literal is the SELECT_INLINE_ARMS initializer; change both together.
+    inline_arms: [0, 0, 0, 0, 0, 0, 0, 0],
+    over: []int.new(),
+    n: 0,
     sel: SelectSlot.new(),
-    arms: []int.new(),
     pos: 0,
 }
 
@@ -307,13 +318,36 @@ export fn SelectArms mut @recycle() -> int {
     // Every waiter that knew this slot has left (see above), so a plain
     // store is enough: no fiber can be inside an election on it.
     @sel.state.store(SELECT_PENDING)
-    @arms.clear()
+    @n = 0
+    @over.clear()
     @pos = 0
     1
 }
 
 fn SelectArms mut @add(arm int) -> () {
-    @arms.push(arm)
+    if @n < SELECT_INLINE_ARMS {
+        @inline_arms[@n] = arm
+    } else {
+        @over.push(arm)
+    }
+    @n += 1
+}
+
+/// The arm at probe position `i` (inline first, overflow after).
+fn SelectArms @arm_at(i int) -> int {
+    if i < SELECT_INLINE_ARMS {
+        @inline_arms[i]
+    } else {
+        @over[i - SELECT_INLINE_ARMS]
+    }
+}
+
+fn SelectArms mut @set_arm_at(i int, v int) -> () {
+    if i < SELECT_INLINE_ARMS {
+        @inline_arms[i] = v
+    } else {
+        @over[i - SELECT_INLINE_ARMS] = v
+    }
 }
 
 // Per-process tick seeding the shuffle: every `select` gets its own, so
@@ -344,7 +378,7 @@ fn SelectSeed mut @next() -> u64 {
 /// Shuffle the enabled arms (Fisher–Yates, D94 rules 2 and 5 — no
 /// starvation) and rewind.
 export fn SelectArms mut @start() -> () {
-    ro n = @arms.len()
+    ro n = @n
     mut rng = SELECT_SEED.next()
     mut i = n - 1
     while i > 0 {
@@ -352,20 +386,33 @@ export fn SelectArms mut @start() -> () {
         rng = rng ^ (rng << 25)
         rng = rng ^ (rng >> 27)
         ro j = (rng % ((i + 1) as u64)) as int
-        ro tmp = @arms[i]
-        @arms[i] = @arms[j]
-        @arms[j] = tmp
+        ro tmp = @arm_at(i)
+        @set_arm_at(i, @arm_at(j))
+        @set_arm_at(j, tmp)
         i -= 1
     }
     @pos = 0
 }
 
+/// Rewind the probe order without reshuffling: the second phase of the
+/// two-phase probe walks the arms in the SAME order the first phase did.
+export fn SelectArms mut @rewind() -> () {
+    @pos = 0
+}
+
+/// Write the selecting fiber's wake token ONCE per `select` (the emitter
+/// calls this before binding the arms): the per-arm write it replaces cost
+/// one extern call per arm on every `select`, ready path included.
+export fn SelectArms mut @arm_token() -> () {
+    @sel.token = fiber_wake_token()
+}
+
 /// The next enabled arm to probe; `SELECT_PENDING` once they are exhausted.
 export fn SelectArms mut @next() -> int {
-    if @pos >= @arms.len() {
+    if @pos >= @n {
         return SELECT_PENDING
     }
-    ro arm = @arms[@pos]
+    ro arm = @arm_at(@pos)
     @pos += 1
     arm
 }
@@ -374,7 +421,7 @@ export fn SelectArms mut @next() -> int {
 /// `SELECT_PENDING`), `dead` how many can never fire. Decides between the
 /// `_` arm and the park, and refuses the two cases that would wait forever.
 export fn SelectArms mut @finish(probed int, dead int, has_default bool) -> int {
-    ro n = @arms.len()
+    ro n = @n
     if probed >= 0 {
         return probed
     }
@@ -418,10 +465,6 @@ export fn ChanRx[T] @select_any(mut w SelectRecv[T], mut arms SelectArms, arm in
 /// Bind the waiter to this `select`'s arm. Every field is written: a waiter
 /// taken from the pool carries nothing from its previous `select`.
 fn select_recv[T](mut w SelectRecv[T], mut arms SelectArms, arm int, mode SelectMode, enabled bool, ch Chan[T], key int) -> () {
-    // The wake token goes in BEFORE the arm can win anywhere: a waker
-    // reads it under its channel's lock, which the probe below takes
-    // after this write. Same fiber, same token — idempotent per arm.
-    arms.sel.token = fiber_wake_token()
     w.sel = arms.sel
     w.arm = arm
     w.mode = mode
@@ -433,6 +476,25 @@ fn select_recv[T](mut w SelectRecv[T], mut arms SelectArms, arm int, mode Select
     if enabled {
         arms.add(arm)
     }
+}
+
+/// The first phase of the two-phase probe: fire the arm if it can fire
+/// right now, WITHOUT registering it. A `select` whose arm fires here
+/// never touches the channel's waiter lists at all -- no link, no unlink,
+/// no position fixups (the measured waste of the ready path). A miss is
+/// re-examined by `@probe` in the second phase, which registers.
+export fn SelectRecv[T] mut @fire_now(mut ch Chan[T]) -> int {
+    consume guard = ch.mutex.lock()
+    mut result = SELECT_DEAD
+    if ch.select_offer_recv(@) {
+        result = @arm
+    } else if @mode == SelectValue && ch.closed {
+        result = SELECT_DEAD
+    } else {
+        result = SELECT_PENDING
+    }
+    guard.unlock()
+    result
 }
 
 /// Probe the arm: its index when it fired, else `SELECT_DEAD` or
@@ -588,8 +650,6 @@ export fn ChanTx[T] @select_send(mut w SelectSend[T], mut arms SelectArms, arm i
 }
 
 fn select_send_arm[T](mut w SelectSend[T], mut arms SelectArms, arm int, v T, enabled bool, ch Chan[T], key int) -> () {
-    // Same token-before-registration rule as the receive arm.
-    arms.sel.token = fiber_wake_token()
     w.sel = arms.sel
     w.arm = arm
     w.val = Some(v)
@@ -599,6 +659,22 @@ fn select_send_arm[T](mut w SelectSend[T], mut arms SelectArms, arm int, v T, en
     if enabled {
         arms.add(arm)
     }
+}
+
+/// The send twin of `SelectRecv.fire_now`: the first-phase try without
+/// registration.
+export fn SelectSend[T] mut @fire_now(mut ch Chan[T]) -> int {
+    consume guard = ch.mutex.lock()
+    mut result = SELECT_WAITING
+    if ch.closed {
+        result = SELECT_DEAD
+    } else if ch.select_claim_send(@) {
+        result = @arm
+    } else {
+        result = SELECT_PENDING
+    }
+    guard.unlock()
+    result
 }
 
 /// Probe the arm: its index when it fired, else `SELECT_DEAD` or
@@ -614,7 +690,9 @@ export fn SelectSend[T] mut @probe(mut ch Chan[T]) -> int {
         @pos = ch.send_waiters.len()
         ch.send_waiters.push(@)
         // A plain receiver parked on the empty buffer drains us next.
-        ch.not_empty.notify_one()
+        if ch.parked_recv > 0 {
+            ch.not_empty.notify_one()
+        }
     }
     guard.unlock()
     result
@@ -668,7 +746,9 @@ fn Chan[T] mut @select_claim_send(mut w SelectSend[T]) -> bool {
         }
         w.fired = true
         @buf.push(w.take_value())
-        @not_empty.notify_one()
+        if @parked_recv > 0 {
+            @not_empty.notify_one()
+        }
         sel.state.store(2 * w.arm + 1)
         fiber_wake(sel.token)
         won = true
@@ -714,6 +794,15 @@ type Chan[T] {
     mut buf   []T   // FIFO queue: @push at tail, @remove(0) at head.
     cap       int       // Immutable after construction — no lock needed to read.
     mut closed bool
+    // How many PLAIN receivers/senders are parked on the condvars right
+    // now. Written only under `mutex` (the increment happens before
+    // `wait` releases it), so a sender/receiver holding the lock sees a
+    // count that cannot miss a waiter -- and skips the notify (two mutex
+    // operations inside the condvar) when nobody is parked. A cancel
+    // thrown out of `wait` skips the decrement: the count can only be
+    // INFLATED afterwards, which costs a wasted notify, never a lost one.
+    mut parked_recv int
+    mut parked_send int
     mut recv_waiters []SelectRecv[T]   // receive arms of running selects
     mut send_waiters []SelectSend[T]   // send arms of running selects
     mut after Option[SelectAfter]      // timer channel: the pending timer
@@ -750,6 +839,8 @@ export fn Chan[T].new(cap int) -> ChanPair[T]
         not_full: Condvar.new(),
         buf: []T.new(cap: cap),
         cap,
+        parked_recv: 0,
+        parked_send: 0,
         closed: false,
         recv_waiters: []SelectRecv[T].new(),
         send_waiters: []SelectSend[T].new(),
@@ -772,7 +863,9 @@ export fn ChanTx[T] @send(v T) -> bool {
     mut ch = @ch
     consume guard = ch.mutex.lock()
     while ch.buf.len() == ch.cap && !ch.closed {
+        ch.parked_send += 1
         ch.not_full.wait(ch.mutex)
+        ch.parked_send -= 1
     }
     mut ok = false
     if ch.closed {
@@ -780,8 +873,10 @@ export fn ChanTx[T] @send(v T) -> bool {
     } else {
         ch.buf.push(v)
         ch.select_fire_recv()
-        // A receive arm took the value: no plain receiver needs a wake.
-        if ch.buf.len() > 0 {
+        // A receive arm took the value: no plain receiver needs a wake;
+        // nobody parked on the condvar: no wake either (the notify would
+        // take the condvar's own lock for nothing).
+        if ch.buf.len() > 0 && ch.parked_recv > 0 {
             ch.not_empty.notify_one()
         }
         ok = true
@@ -800,7 +895,9 @@ export fn ChanTx[T] @try_send(v T) -> bool {
     if !ch.closed && ch.buf.len() < ch.cap {
         ch.buf.push(v)
         ch.select_fire_recv()
-        ch.not_empty.notify_one()
+        if ch.buf.len() > 0 && ch.parked_recv > 0 {
+            ch.not_empty.notify_one()
+        }
         ok = true
     }
     guard.unlock()
@@ -842,14 +939,18 @@ export fn ChanRx[T] @recv() -> Option[T] {
     mut ch = @ch
     consume guard = ch.mutex.lock()
     while ch.buf.is_empty() && !ch.closed {
+        ch.parked_recv += 1
         ch.not_empty.wait(ch.mutex)
+        ch.parked_recv -= 1
     }
     mut result Option[T] = None
     if !ch.buf.is_empty() {
         ro v = ch.buf.remove(0)
         ch.select_fill_send()
         ch.select_fire_recv()
-        ch.not_full.notify_one()
+        if ch.parked_send > 0 {
+            ch.not_full.notify_one()
+        }
         result = Some(v)
     }
     guard.unlock()
@@ -868,7 +969,9 @@ export fn ChanRx[T] @try_recv() -> Option[T] {
         ro v = ch.buf.remove(0)
         ch.select_fill_send()
         ch.select_fire_recv()
-        ch.not_full.notify_one()
+        if ch.parked_send > 0 {
+            ch.not_full.notify_one()
+        }
         result = Some(v)
     }
     guard.unlock()

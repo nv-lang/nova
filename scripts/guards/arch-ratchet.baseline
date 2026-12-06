@@ -2,6 +2,10 @@
 #   mono leak): emit_monomorphized_method_scoped_inner now takes/restores promoted_primitive_locals and
 #   promoted_value_record_locals around the mono body -- the same per-function scoping emit_fn_scoped_inner
 #   already had; a caller-side `&local` promotion no longer leaks `(*name)` into later mono bodies.
+===
+# 2026-12-06, select window (thr_pmkx7mzkum): emit_c 70303 -> 70336 (+33). Plan 244 ready-path step 1:
+#   the probe loop emission became a two-phase helper (fire_now, then probe behind `if (which < 0)`)
+#   plus the once-per-select arm_token call. Same shape as the loop it replaces, emitted twice.
 # 2026-12-06, select window (thr_pmkx7mzkum): emit_c 70295 -> 70303 (+8). Plan 244 CAS arbiter: the
 #   atomic cells are registered as runtime-backed newtypes (AtomicIntCell/AtomicBoolCell in the three
 #   runtime-type lists). Registry data only, no emission logic.
@@ -1421,7 +1425,10 @@
 #   thr_itraw82jih): emit_c 70180 -> 70194 (+14) -- the offset_from dispatch arm
 #   and the E_POINTER_DIST_RENAMED retraction diagnostics in both contours;
 #   the rename itself is line-neutral, the growth is the new diagnostic paths.
-lines=70317
+# 0.1.13 merge (thr_itraw82jih): mono promoted-local scoping (+14) and the
+#   ready-path steps 1+2 (+33) both raise emit_c over the 70303 base:
+#   70303 + 14 + 33 = 70350, confirmed by the ratchet on the merged tree.
+lines=70350
 xfer=247
 infer=247
 # 2026-08-06 (окно p172-lit-ctor-eq, репро-регресс `neg_str_from_retracted`):
