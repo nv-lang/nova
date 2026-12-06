@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     env:
-      ORACLE_SHA: b11eb6a710d005f6840ce6bfa9810707f329bb3d
+      ORACLE_SHA: 7bea0e3536e0455d5cc81ec5322f232400b48882
       NOVA_CACHE: "0"
       NOVA_MARCH_NATIVE: "1"
       CC: clang
@@ -27,7 +27,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: b11eb6a710d005f6840ce6bfa9810707f329bb3d
+          ref: 7bea0e3536e0455d5cc81ec5322f232400b48882
           path: oracle
           submodules: recursive
           persist-credentials: false
