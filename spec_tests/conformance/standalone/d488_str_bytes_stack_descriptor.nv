@@ -15,6 +15,9 @@
 // EXPECT_STDOUT relay ok abcdef
 // EXPECT_STDOUT byname ok abcdef
 // EXPECT_STDOUT slice ok 3
+// EXPECT_STDOUT twice 0
+// EXPECT_STDOUT chain 0
+// EXPECT_STDOUT literal 0
 //
 // D488 (plan 172.14 §3): the descriptor of the copyless view `str @bytes() -> ro []u8`
 // is not larger than three words and does not escape, so it lives in a stack slot of
@@ -31,6 +34,15 @@
 //   named   -- the view passed by name: the named-argument lowering is
 //              recognised by its shape, and the callee is the same proven one;
 //   once    -- a named argument with a side effect: evaluated once.
+// The release-note claim that `sb.append(s.bytes())` still allocates was a
+// measurement artefact (the interpolation of the `println` that printed the
+// count allocated its own builders before the count was read). These pin the
+// disproof so the claim cannot come back:
+//   twice   -- a second append in the same frame: the first slot's lending
+//              does not spend anything the second call needs;
+//   chain   -- `sb.append(s.bytes()).append(s.bytes())`: both views are
+//              direct arguments, one of the calls being the other's receiver;
+//   literal -- the receiver of `@bytes()` is a string literal.
 // The view RETURNED by a function, consumed where it does not escape:
 //   returned -- `ro a = f(s)` read on place, and `take(g(s))` as a direct
 //              argument; the producer writes its result into the caller's
@@ -269,4 +281,26 @@ fn main() Io -> () {
     d488_frame_keptpush(box10, s)
     d488_checked(box10, s)
     println("keptpush ok ${box10.kept.to_str() ?? "ERR"}")
+
+    consume sb3 = StringBuilder.new(cap: 64)
+    ro c11 = Mem.alloc_count()
+    sb3.append(s.bytes())
+    sb3.append(s.bytes())
+    ro twice = Mem.alloc_count() - c11
+    assert(sb3.into_str() == "abcdefabcdef")
+    println("twice ${twice}")
+
+    consume sb4 = StringBuilder.new(cap: 64)
+    ro c12 = Mem.alloc_count()
+    sb4.append(s.bytes()).append(s.bytes())
+    ro chain = Mem.alloc_count() - c12
+    assert(sb4.into_str() == "abcdefabcdef")
+    println("chain ${chain}")
+
+    consume sb5 = StringBuilder.new(cap: 64)
+    ro c13 = Mem.alloc_count()
+    sb5.append("abcdef".bytes())
+    ro literal = Mem.alloc_count() - c13
+    assert(sb5.into_str() == "abcdef")
+    println("literal ${literal}")
 }
