@@ -917,7 +917,9 @@ checked Carina build reject the explicit postfix notation.
 D216 defines typed pointers as non-null. Represent a nullable C pointer
 as `Option[*T]`. Use `unsafe` for pointer arithmetic and operations on
 `*uninit T`. Plain `p.read()` and `p.write(v)` on initialized typed
-pointers follow the pointer's access mode.
+pointers follow the pointer's access mode. The signed element distance
+between two pointers is `p.offset_from(q)`; the former name `dist` is
+retracted with a diagnostic (Oracle 0.1.12).
 
 ### Reference types
 
