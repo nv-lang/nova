@@ -7974,6 +7974,8 @@ Codepoint-indexed (как существующий `nova_str_slice` метод).
 
 
 ## D145. `fn[T]` префикс — receiver-generic decl + bounds (Plan 101)
+<a name="current-d145"></a>
+<!-- feature: syntax; revised-by: -; revises: - -->
 
 > **Status:** MOSTLY CLOSED (2026-05-25, ред. 6 — Plan 101.1/2/3/4 ✅,
 > 101.5 partial). Plan 101.1 codegen для non-int mono-dispatch —

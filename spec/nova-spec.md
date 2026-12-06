@@ -11,7 +11,7 @@
 - [Runtime semantics](runtime.md)
 - [Effects](effects.md)
 - [Type conversions](conversions.md)
-- [Syntax](syntax.md)
+- [Syntax](syntax.md), including [type parameters on methods](syntax.md#type-parameters-on-methods)
 
 ## References
 

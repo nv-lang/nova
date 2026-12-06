@@ -615,9 +615,12 @@ Oracle 0.1.11 rejects the call with a parenthesized method value.
 
 ### Type parameters on methods
 
-Receiver type parameters follow the receiver type name. A method’s
+A named generic receiver can declare a type parameter in its brackets,
+as in `fn Option[T] @map[U]`. For a receiver such as `[]T`, declare
+`T` in the `fn[T]` prefix. Declare each parameter once. A method’s
 own type parameters follow the method name, as in
-`fn[T] []T @map[U](f fn(T) -> U) -> []U`. [D35](decisions/03-syntax.md#current-d35)
+`fn[T] []T @map[U](f fn(T) -> U) -> []U`.
+[D35](decisions/03-syntax.md#current-d35) · [D145](decisions/02-types.md#current-d145)
 
 ## Delegation with `use name Type`
 

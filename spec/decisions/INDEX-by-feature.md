@@ -151,6 +151,7 @@ This index covers decisions tagged for the consolidated specification.
 | [D72](02-types.md#current-d72) | [D497](02-types.md#current-d497) | — |
 | [D102](03-syntax.md#current-d102) | [D482](02-types.md#current-d482) | — |
 | [D108](03-syntax.md#current-d108) | [D450](02-types.md#current-d450) | — |
+| [D145](02-types.md#current-d145) | — | — |
 | [D156](02-types.md#current-d156) | — | — |
 | [D183](02-types.md#current-d183) | — | — |
 | [D186](02-types.md#current-d186) | — | — |
