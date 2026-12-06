@@ -124,7 +124,7 @@ typedef struct NovaCondvarWaiter {
  * Nova_Condvar allocated uncollectable (same GC-race fix as Nova_Mutex). */
 
 typedef struct {
-    nova_mutex_t       mu;    /* guards head/tail waiter list */
+    nova_park_mutex_t       mu;    /* guards head/tail waiter list */
     NovaCondvarWaiter* head;
     NovaCondvarWaiter* tail;
 } Nova_Condvar;
@@ -139,7 +139,7 @@ static inline Nova_Condvar* Nova_Condvar_static_new(void) {
      * Boehm may miss the pointer on the main thread stack during M:N
      * worker materialization, causing premature collection. */
     Nova_Condvar* cv = (Nova_Condvar*)nova_alloc_uncollectable(sizeof(Nova_Condvar));
-    nova_mutex_init(&cv->mu);
+    nova_park_mutex_init(&cv->mu);
     cv->head = NULL;
     cv->tail = NULL;
     return cv;
@@ -158,7 +158,7 @@ static inline void _nova_condvar_dequeue_locked(Nova_Condvar* cv, NovaCondvarWai
 static void _nova_condvar_tlf_timer_cb(uv_timer_t* h) {
     NovaCondvarTLFHandle* handle = (NovaCondvarTLFHandle*)h->data;
     Nova_Condvar* cv = (Nova_Condvar*)handle->condvar;
-    nova_mutex_lock(&cv->mu);
+    nova_park_mutex_lock(&cv->mu);
     NovaCondvarWaiter* w = (NovaCondvarWaiter*)handle->waiter;
     if (w != NULL) {
         /* Timer won the race — dequeue waiter from cv's list. */
@@ -166,11 +166,11 @@ static void _nova_condvar_tlf_timer_cb(uv_timer_t* h) {
         w->timed_out = true;
         NovaFiberQueue* scope = w->scope;
         int slot = w->slot;
-        nova_mutex_unlock(&cv->mu);
+        nova_park_mutex_unlock(&cv->mu);
         nova_sched_wake(scope, slot);
     } else {
         /* notify_one/all already woke this waiter — no-op. */
-        nova_mutex_unlock(&cv->mu);
+        nova_park_mutex_unlock(&cv->mu);
     }
     uv_close((uv_handle_t*)h, _nova_condvar_tlf_close_cb);
 }
@@ -197,7 +197,7 @@ typedef struct {
 /* Callback: release cv->mu then user Nova_Mutex. */
 static void _condvar_unlock_both_mu_cb(void* ctx_ptr) {
     _CondvarWaitMuCtx* ctx = (_CondvarWaitMuCtx*)ctx_ptr;
-    nova_mutex_unlock(&ctx->cv->mu);
+    nova_park_mutex_unlock(&ctx->cv->mu);
     Nova_Mutex_method_unlock(ctx->user_m);
 }
 
@@ -212,13 +212,13 @@ typedef struct {
  * Does NOT restore original lock_count (Java-pitfall-aware). */
 static void _condvar_unlock_both_rm_cb(void* ctx_ptr) {
     _CondvarWaitRMCtx* ctx = (_CondvarWaitRMCtx*)ctx_ptr;
-    nova_mutex_unlock(&ctx->cv->mu);
+    nova_park_mutex_unlock(&ctx->cv->mu);
     Nova_ReentrantMutex* rm = ctx->rm;
     /* Force lock_count = 1 so the next Nova_ReentrantMutex_method_unlock
      * fully releases ownership (sets locked=false, wakes next waiter). */
-    nova_mutex_lock(&rm->mu);
+    nova_park_mutex_lock(&rm->mu);
     rm->lock_count = 1;
-    nova_mutex_unlock(&rm->mu);
+    nova_park_mutex_unlock(&rm->mu);
     Nova_ReentrantMutex_method_unlock(rm);
 }
 
@@ -245,9 +245,9 @@ static nova_bool _nova_condvar_cancel_ready(void* ctx) {
 }
 
 static inline void _nova_condvar_unlink_waiter(Nova_Condvar* cv, NovaCondvarWaiter* w) {
-    nova_mutex_lock(&cv->mu);
+    nova_park_mutex_lock(&cv->mu);
     if (w->linked) _nova_condvar_dequeue_locked(cv, w);
-    nova_mutex_unlock(&cv->mu);
+    nova_park_mutex_unlock(&cv->mu);
 }
 
 static inline void _nova_condvar_throw_cancel(const NovaCondvarCancel* cancel) {
@@ -290,7 +290,7 @@ static inline nova_unit Nova_Condvar_method_wait_Mutex(Nova_Condvar* cv,
     w.timed_out  = false;
     w.tlf_handle = NULL;
 
-    nova_mutex_lock(&cv->mu);
+    nova_park_mutex_lock(&cv->mu);
     w.prev = cv->tail;
     if (cv->tail) cv->tail->next = &w;
     else          cv->head = &w;
@@ -325,9 +325,9 @@ static inline nova_unit Nova_Condvar_method_wait_Mutex(Nova_Condvar* cv,
 static inline nova_unit Nova_Condvar_method_wait_ReentrantMutex(
         Nova_Condvar* cv, Nova_ReentrantMutex* rm) {
     /* Precondition: rm locked by current fiber. */
-    nova_mutex_lock(&rm->mu);
+    nova_park_mutex_lock(&rm->mu);
     bool owned = rm->locked && (rm->owner_coro == mco_running());
-    nova_mutex_unlock(&rm->mu);
+    nova_park_mutex_unlock(&rm->mu);
     if (!owned) {
         Nova_Fail_fail(nova_str_from_cstr(
             "Condvar.wait(): ReentrantMutex not locked by current fiber — "
@@ -346,7 +346,7 @@ static inline nova_unit Nova_Condvar_method_wait_ReentrantMutex(
     w.timed_out  = false;
     w.tlf_handle = NULL;
 
-    nova_mutex_lock(&cv->mu);
+    nova_park_mutex_lock(&cv->mu);
     w.prev = cv->tail;
     if (cv->tail) cv->tail->next = &w;
     else          cv->head = &w;
@@ -434,7 +434,7 @@ static inline Nova_WaitResult* Nova_Condvar_method_wait_for(
      * Lost-wakeup fix (Plan 103.4 §Ф.4): notify and timer_cb both lock
      * cv->mu before dequeuing — they cannot fire while we hold it.
      * uv_timer_init/start are non-blocking registration calls, safe under lock. */
-    nova_mutex_lock(&cv->mu);
+    nova_park_mutex_lock(&cv->mu);
     w.next = NULL;
     w.prev = cv->tail;
     if (cv->tail) cv->tail->next = &w;
@@ -447,7 +447,7 @@ static inline Nova_WaitResult* Nova_Condvar_method_wait_for(
     if (rc != 0) {
         /* Timer init failed — dequeue waiter under cv->mu and return TimedOut. */
         _nova_condvar_dequeue_locked(cv, &w);
-        nova_mutex_unlock(&cv->mu);
+        nova_park_mutex_unlock(&cv->mu);
         free(handle);
         Nova_Mutex_method_lock(m);
         return nova_make_WaitResult_TimedOut();
@@ -455,7 +455,7 @@ static inline Nova_WaitResult* Nova_Condvar_method_wait_for(
     rc = nova_timer_start_rel(&handle->timer, _nova_condvar_tlf_timer_cb, delay_ms);
     if (rc != 0) {
         _nova_condvar_dequeue_locked(cv, &w);
-        nova_mutex_unlock(&cv->mu);
+        nova_park_mutex_unlock(&cv->mu);
         uv_close((uv_handle_t*)&handle->timer, _nova_condvar_tlf_close_cb);
         Nova_Mutex_method_lock(m);
         return nova_make_WaitResult_TimedOut();
@@ -500,17 +500,17 @@ static inline nova_unit Nova_Condvar_method_wait_until(
 /* ── notify_one() ────────────────────────────────────────────────────── */
 
 static inline nova_unit Nova_Condvar_method_notify_one(Nova_Condvar* cv) {
-    nova_mutex_lock(&cv->mu);
+    nova_park_mutex_lock(&cv->mu);
     NovaCondvarWaiter* w = cv->head;
     if (w != NULL) {
         /* Dequeue FIFO head (fair: oldest waiter woken first). */
         _nova_condvar_dequeue_locked(cv, w);
         NovaFiberQueue* scope = w->scope;
         int slot = w->slot;
-        nova_mutex_unlock(&cv->mu);
+        nova_park_mutex_unlock(&cv->mu);
         nova_sched_wake(scope, slot);
     } else {
-        nova_mutex_unlock(&cv->mu);
+        nova_park_mutex_unlock(&cv->mu);
     }
     return NOVA_UNIT;
 }
@@ -518,7 +518,7 @@ static inline nova_unit Nova_Condvar_method_notify_one(Nova_Condvar* cv) {
 /* ── notify_all() ───────────────────────────────────────────────────── */
 
 static inline nova_unit Nova_Condvar_method_notify_all(Nova_Condvar* cv) {
-    nova_mutex_lock(&cv->mu);
+    nova_park_mutex_lock(&cv->mu);
     /* Remove each waiter under the lock before waking it. Cancellation may
      * independently wake a waiter, so a detached list of stack entries
      * cannot be walked after releasing cv->mu. */
@@ -527,7 +527,7 @@ static inline nova_unit Nova_Condvar_method_notify_all(Nova_Condvar* cv) {
         _nova_condvar_dequeue_locked(cv, w);
         nova_sched_wake(w->scope, w->slot);
     }
-    nova_mutex_unlock(&cv->mu);
+    nova_park_mutex_unlock(&cv->mu);
     return NOVA_UNIT;
 }
 

@@ -133,7 +133,7 @@ struct SelectWaiter {
  */
 struct Nova_ChannelState {
     /* ── Group A: mostly read + cold writes ── */
-    nova_mutex_t      mu;
+    nova_park_mutex_t      mu;
     nova_atomic_bool  closed;        /* Plan 44.1 R1 A2: fast-path read без lock; under-lock re-check */
     /* Plan 44.1 Ф.2 B7: optional cleanup hook fired when this channel
      * loses a select race (другая arm выиграла, эта не нужна).
@@ -228,7 +228,7 @@ static NovaStopMode _nova_channel_waiter_stop_cb(void* handle) {
 
 /* Helper to release channel mutex from nova_sched_park_with_unlock callback. */
 static inline void _nova_unlock_mutex_cb(void* arg) {
-    nova_mutex_unlock((nova_mutex_t*)arg);
+    nova_park_mutex_unlock((nova_park_mutex_t*)arg);
 }
 
 /* ── Factory ───────────────────────────────────────────────────── */
@@ -239,7 +239,7 @@ static inline Nova_ChannelPair nova_channel_new(int64_t capacity) {
         nova_throw(nova_str_from_cstr("Channel.new: capacity must be >= 1"));
     }
     Nova_ChannelState* st = (Nova_ChannelState*)nova_alloc(sizeof(Nova_ChannelState));
-    nova_mutex_init(&st->mu);
+    nova_park_mutex_init(&st->mu);
     st->buf          = (nova_int*)nova_alloc((size_t)capacity * sizeof(nova_int));
     st->cap          = capacity;
     st->head         = 0;
@@ -358,20 +358,20 @@ static inline NovaOpt_nova_int nova_chan_reader_recv(Nova_ChanReader* rx) {
     if (nova_abool_load(&st->closed)) {
         /* Closed flag set. Need lock to check count > 0 (data может быть
          * в буфере — closed не drains). Если count == 0 → return None. */
-        nova_mutex_lock(&st->mu);
+        nova_park_mutex_lock(&st->mu);
         if (st->count > 0) {
             nova_int v = st->buf[st->head];
             st->head = (st->head + 1) % st->cap;
             st->count--;
             (void)_nova_channel_wake_send(st);
-            nova_mutex_unlock(&st->mu);
+            nova_park_mutex_unlock(&st->mu);
             return (NovaOpt_nova_int){ .tag = NOVA_TAG_Option_Some, .value = v };
         }
-        nova_mutex_unlock(&st->mu);
+        nova_park_mutex_unlock(&st->mu);
         return (NovaOpt_nova_int){ .tag = NOVA_TAG_Option_None, .value = 0 };
     }
 
-    nova_mutex_lock(&st->mu);
+    nova_park_mutex_lock(&st->mu);
 
     /* Try take immediately under lock. */
     if (st->count > 0) {
@@ -380,12 +380,12 @@ static inline NovaOpt_nova_int nova_chan_reader_recv(Nova_ChanReader* rx) {
         st->count--;
         /* Promote a parked sender into the freed slot. */
         (void)_nova_channel_wake_send(st);
-        nova_mutex_unlock(&st->mu);
+        nova_park_mutex_unlock(&st->mu);
         return (NovaOpt_nova_int){ .tag = NOVA_TAG_Option_Some, .value = v };
     }
     /* Re-check closed under lock (Plan 44.1 A2 TOCTOU). */
     if (nova_abool_load(&st->closed)) {
-        nova_mutex_unlock(&st->mu);
+        nova_park_mutex_unlock(&st->mu);
         return (NovaOpt_nova_int){ .tag = NOVA_TAG_Option_None, .value = 0 };
     }
 
@@ -404,7 +404,7 @@ static inline NovaOpt_nova_int nova_chan_reader_recv(Nova_ChanReader* rx) {
     NovaFiberQueue* sc = _nova_active_scope;
     int             sl = _nova_active_slot;
     if (!sc || sl < 0) {
-        nova_mutex_unlock(&st->mu);
+        nova_park_mutex_unlock(&st->mu);
         nova_throw(nova_str_from_cstr("recv called outside fiber context"));
     }
 
@@ -438,7 +438,7 @@ static inline NovaOpt_nova_int nova_chan_reader_recv(Nova_ChanReader* rx) {
      * The waiter is cancelled: release the lock the park would have
      * released and fall through to the cancelled check below. */
     if (nova_abool_load(&w->cancelled)) {
-        nova_mutex_unlock(&st->mu);
+        nova_park_mutex_unlock(&st->mu);
     } else {
     /* Plan 44.1 R2 C6: atomically transition to parked state + release lock. */
     nova_sched_park_with_unlock(sc, sl, _nova_unlock_mutex_cb, &st->mu);
@@ -446,7 +446,7 @@ static inline NovaOpt_nova_int nova_chan_reader_recv(Nova_ChanReader* rx) {
     nova_sched_unregister_pending(sc, sl);
 
     /* Plan 44.1 R3-7 + C2: re-acquire lock, check fired/cancelled, drain. */
-    nova_mutex_lock(&st->mu);
+    nova_park_mutex_lock(&st->mu);
 
     /* If cancel_scope cancelled us, throw. cancelled flag was set by
      * stop_cb without acquiring the lock; we observe it now.
@@ -466,7 +466,7 @@ static inline NovaOpt_nova_int nova_chan_reader_recv(Nova_ChanReader* rx) {
      * are always both true together — same stop_cb, same caller). */
     if (nova_abool_load(&sc->cancel_requested) || nova_abool_load(&w->cancelled)) {
         if (w->channel) _nova_waiter_unlink_locked(w);
-        nova_mutex_unlock(&st->mu);
+        nova_park_mutex_unlock(&st->mu);
         nova_throw_cancel_reason(
             nova_str_from_cstr("scope cancelled"),
             sc->cancel_reason_ptr);
@@ -477,7 +477,7 @@ static inline NovaOpt_nova_int nova_chan_reader_recv(Nova_ChanReader* rx) {
     if (fired) {
         nova_int v = w->recv_val;
         /* waiter already unlinked by wake helper */
-        nova_mutex_unlock(&st->mu);
+        nova_park_mutex_unlock(&st->mu);
         return (NovaOpt_nova_int){ .tag = NOVA_TAG_Option_Some, .value = v };
     }
 
@@ -489,42 +489,42 @@ static inline NovaOpt_nova_int nova_chan_reader_recv(Nova_ChanReader* rx) {
         st->head = (st->head + 1) % st->cap;
         st->count--;
         (void)_nova_channel_wake_send(st);
-        nova_mutex_unlock(&st->mu);
+        nova_park_mutex_unlock(&st->mu);
         return (NovaOpt_nova_int){ .tag = NOVA_TAG_Option_Some, .value = v };
     }
     if (nova_abool_load(&st->closed)) {
-        nova_mutex_unlock(&st->mu);
+        nova_park_mutex_unlock(&st->mu);
         return (NovaOpt_nova_int){ .tag = NOVA_TAG_Option_None, .value = 0 };
     }
     /* [M-chan-spurious-wake-retry]: open + empty + not fired = SPURIOUS wake
      * — loop back and re-park. Returning None here lied «closed» to the
      * consumer (see function header). */
-    nova_mutex_unlock(&st->mu);
+    nova_park_mutex_unlock(&st->mu);
   }
 }
 
 static inline NovaChanTryResult nova_chan_reader_try_recv(Nova_ChanReader* rx) {
     Nova_ChannelState* st = rx->state;
-    nova_mutex_lock(&st->mu);
+    nova_park_mutex_lock(&st->mu);
     if (st->count == 0) {
         NovaChanTryTag tag = nova_abool_load(&st->closed) ?
                               NOVA_CHAN_TRY_CLOSED : NOVA_CHAN_TRY_EMPTY;
-        nova_mutex_unlock(&st->mu);
+        nova_park_mutex_unlock(&st->mu);
         return (NovaChanTryResult){ .tag = tag, .value = 0 };
     }
     nova_int v = st->buf[st->head];
     st->head = (st->head + 1) % st->cap;
     st->count--;
     (void)_nova_channel_wake_send(st);
-    nova_mutex_unlock(&st->mu);
+    nova_park_mutex_unlock(&st->mu);
     return (NovaChanTryResult){ .tag = NOVA_CHAN_TRY_OK, .value = v };
 }
 
 /* Snapshot read accessors. count/cap accessed под lock'ом; closed atomic. */
 static inline nova_int  nova_chan_reader_len(Nova_ChanReader* rx) {
-    nova_mutex_lock(&rx->state->mu);
+    nova_park_mutex_lock(&rx->state->mu);
     nova_int n = (nova_int)rx->state->count;
-    nova_mutex_unlock(&rx->state->mu);
+    nova_park_mutex_unlock(&rx->state->mu);
     return n;
 }
 static inline nova_int  nova_chan_reader_capacity(Nova_ChanReader* rx) {
@@ -539,9 +539,9 @@ static inline nova_bool nova_chan_reader_is_closed(Nova_ChanReader* rx) {
  * immediately (reader_closed atomic load fast-path). */
 static inline void nova_chan_reader_close(Nova_ChanReader* rx) {
     Nova_ChannelState* st = rx->state;
-    nova_mutex_lock(&st->mu);
+    nova_park_mutex_lock(&st->mu);
     if (nova_abool_load(&st->reader_closed)) {
-        nova_mutex_unlock(&st->mu);
+        nova_park_mutex_unlock(&st->mu);
         return;
     }
     nova_abool_store(&st->reader_closed, true);
@@ -554,7 +554,7 @@ static inline void nova_chan_reader_close(Nova_ChanReader* rx) {
         _nova_waiter_unlink_locked(w);
         nova_sched_wake(w->scope, w->slot);
     }
-    nova_mutex_unlock(&st->mu);
+    nova_park_mutex_unlock(&st->mu);
 }
 
 /* ── Sender ────────────────────────────────────────────────────── */
@@ -575,11 +575,11 @@ static inline nova_bool nova_chan_writer_send(Nova_ChanWriter* tx, nova_int v) {
         return 0;
     }
 
-    nova_mutex_lock(&st->mu);
+    nova_park_mutex_lock(&st->mu);
 
     /* Re-check closed under lock. */
     if (nova_abool_load(&st->closed) || nova_abool_load(&st->reader_closed)) {
-        nova_mutex_unlock(&st->mu);
+        nova_park_mutex_unlock(&st->mu);
         return 0;
     }
 
@@ -587,7 +587,7 @@ static inline nova_bool nova_chan_writer_send(Nova_ChanWriter* tx, nova_int v) {
      * skip the buffer entirely если есть recv-waiter. */
     if (st->recv_waiters) {
         if (_nova_channel_wake_recv_with_value(st, v)) {
-            nova_mutex_unlock(&st->mu);
+            nova_park_mutex_unlock(&st->mu);
             return 1;
         }
         /* All recv_waiters were cancelled — fall through to push. */
@@ -598,7 +598,7 @@ static inline nova_bool nova_chan_writer_send(Nova_ChanWriter* tx, nova_int v) {
         int64_t tail = (st->head + st->count) % st->cap;
         st->buf[tail] = v;
         st->count++;
-        nova_mutex_unlock(&st->mu);
+        nova_park_mutex_unlock(&st->mu);
         return 1;
     }
 
@@ -609,7 +609,7 @@ static inline nova_bool nova_chan_writer_send(Nova_ChanWriter* tx, nova_int v) {
     NovaFiberQueue* sc = _nova_active_scope;
     int             sl = _nova_active_slot;
     if (!sc || sl < 0) {
-        nova_mutex_unlock(&st->mu);
+        nova_park_mutex_unlock(&st->mu);
         nova_throw(nova_str_from_cstr("send called outside fiber context"));
     }
 
@@ -636,13 +636,13 @@ static inline nova_bool nova_chan_writer_send(Nova_ChanWriter* tx, nova_int v) {
      * not park (SYNC stop_cb, wake already spent) — release the lock the
      * park would have released; the cancelled check follows the re-lock. */
     if (nova_abool_load(&w->cancelled)) {
-        nova_mutex_unlock(&st->mu);
+        nova_park_mutex_unlock(&st->mu);
     } else {
     nova_sched_park_with_unlock(sc, sl, _nova_unlock_mutex_cb, &st->mu);
     }
     nova_sched_unregister_pending(sc, sl);
 
-    nova_mutex_lock(&st->mu);
+    nova_park_mutex_lock(&st->mu);
 
     /* Plan 49 Ф.2: kind=CANCEL + reason — отмена не должна re-throw'иться
      * как Fail в supervised_run.
@@ -650,7 +650,7 @@ static inline nova_bool nova_chan_writer_send(Nova_ChanWriter* tx, nova_int v) {
      * matching comment above (same rationale, `send()` twin). */
     if (nova_abool_load(&sc->cancel_requested) || nova_abool_load(&w->cancelled)) {
         if (w->channel) _nova_waiter_unlink_locked(w);
-        nova_mutex_unlock(&st->mu);
+        nova_park_mutex_unlock(&st->mu);
         nova_throw_cancel_reason(
             nova_str_from_cstr("scope cancelled"),
             sc->cancel_reason_ptr);
@@ -661,7 +661,7 @@ static inline nova_bool nova_chan_writer_send(Nova_ChanWriter* tx, nova_int v) {
     nova_bool closed_now = nova_abool_load(&st->closed) ||
                            nova_abool_load(&st->reader_closed);
     if (w->channel) _nova_waiter_unlink_locked(w);
-    nova_mutex_unlock(&st->mu);
+    nova_park_mutex_unlock(&st->mu);
 
     if (fired) return 1;
     if (closed_now) return 0;
@@ -675,26 +675,26 @@ static inline nova_bool nova_chan_writer_send(Nova_ChanWriter* tx, nova_int v) {
 
 static inline NovaChanTryResult nova_chan_writer_try_send(Nova_ChanWriter* tx, nova_int v) {
     Nova_ChannelState* st = tx->state;
-    nova_mutex_lock(&st->mu);
+    nova_park_mutex_lock(&st->mu);
     if (nova_abool_load(&st->closed) || nova_abool_load(&st->reader_closed)) {
-        nova_mutex_unlock(&st->mu);
+        nova_park_mutex_unlock(&st->mu);
         return (NovaChanTryResult){ .tag = NOVA_CHAN_TRY_CLOSED, .value = 0 };
     }
     /* Direct hand-off to parked receiver. */
     if (st->recv_waiters) {
         if (_nova_channel_wake_recv_with_value(st, v)) {
-            nova_mutex_unlock(&st->mu);
+            nova_park_mutex_unlock(&st->mu);
             return (NovaChanTryResult){ .tag = NOVA_CHAN_TRY_OK, .value = 0 };
         }
     }
     if (st->count >= st->cap) {
-        nova_mutex_unlock(&st->mu);
+        nova_park_mutex_unlock(&st->mu);
         return (NovaChanTryResult){ .tag = NOVA_CHAN_TRY_EMPTY, .value = 0 };
     }
     int64_t tail = (st->head + st->count) % st->cap;
     st->buf[tail] = v;
     st->count++;
-    nova_mutex_unlock(&st->mu);
+    nova_park_mutex_unlock(&st->mu);
     return (NovaChanTryResult){ .tag = NOVA_CHAN_TRY_OK, .value = 0 };
 }
 
@@ -712,7 +712,7 @@ static inline void nova_chan_writer_close(Nova_ChanWriter* tx) {
      * decrements + earlier writes by other writers. */
     nova_thread_fence_acquire();
 
-    nova_mutex_lock(&st->mu);
+    nova_park_mutex_lock(&st->mu);
     nova_abool_store(&st->closed, true);
     /* Wake all parked recv- and send-waiters under lock.
      *
@@ -738,7 +738,7 @@ static inline void nova_chan_writer_close(Nova_ChanWriter* tx) {
         _nova_waiter_unlink_locked(w);
         nova_sched_wake(w->scope, w->slot);
     }
-    nova_mutex_unlock(&st->mu);
+    nova_park_mutex_unlock(&st->mu);
 }
 
 /* Plan 30 Ф.2: clone creates a second writer sharing the same channel
@@ -752,9 +752,9 @@ static inline Nova_ChanWriter* nova_chan_writer_clone(Nova_ChanWriter* tx) {
 }
 
 static inline nova_int  nova_chan_writer_len(Nova_ChanWriter* tx) {
-    nova_mutex_lock(&tx->state->mu);
+    nova_park_mutex_lock(&tx->state->mu);
     nova_int n = (nova_int)tx->state->count;
-    nova_mutex_unlock(&tx->state->mu);
+    nova_park_mutex_unlock(&tx->state->mu);
     return n;
 }
 static inline nova_int  nova_chan_writer_capacity(Nova_ChanWriter* tx) {
@@ -923,7 +923,7 @@ static inline int nova_select_try_immediate(SelectCtx* ctx) {
         if (!arm->chan || !arm->guard) continue;
         Nova_ChannelState* st = arm->chan;
 
-        nova_mutex_lock(&st->mu);
+        nova_park_mutex_lock(&st->mu);
         if (arm->is_recv) {
             /* Plan 173 Ф.3 п.3: value-ready fires для `Some(v)=rx`/`_=rx`, но
              * НЕ для `None=rx` (None-арм ждёт closed+empty, не значение). */
@@ -932,7 +932,7 @@ static inline int nova_select_try_immediate(SelectCtx* ctx) {
                 st->head = (st->head + 1) % st->cap;
                 st->count--;
                 (void)_nova_channel_wake_send(st);
-                nova_mutex_unlock(&st->mu);
+                nova_park_mutex_unlock(&st->mu);
                 ctx->which = idx; ctx->recv_val = v;
                 _nova_select_fire_lost(ctx);
                 return 1;
@@ -941,7 +941,7 @@ static inline int nova_select_try_immediate(SelectCtx* ctx) {
              * bound `Some(v) = rx` НЕ fires (нет значения). Plan 173 Ф.3 п.3. */
             if (nova_abool_load(&st->closed) && st->count == 0
                 && (arm->wildcard || arm->want_none)) {
-                nova_mutex_unlock(&st->mu);
+                nova_park_mutex_unlock(&st->mu);
                 ctx->which = idx; ctx->recv_val = 0;
                 _nova_select_fire_lost(ctx);
                 return 1;
@@ -953,7 +953,7 @@ static inline int nova_select_try_immediate(SelectCtx* ctx) {
                 /* Hand-off to parked receiver if any (direct-copy). */
                 if (st->recv_waiters &&
                     _nova_channel_wake_recv_with_value(st, arm->send_val)) {
-                    nova_mutex_unlock(&st->mu);
+                    nova_park_mutex_unlock(&st->mu);
                     ctx->which = idx;
                     _nova_select_fire_lost(ctx);
                     return 1;
@@ -962,13 +962,13 @@ static inline int nova_select_try_immediate(SelectCtx* ctx) {
                 int64_t tail = (st->head + st->count) % st->cap;
                 st->buf[tail] = arm->send_val;
                 st->count++;
-                nova_mutex_unlock(&st->mu);
+                nova_park_mutex_unlock(&st->mu);
                 ctx->which = idx;
                 _nova_select_fire_lost(ctx);
                 return 1;
             }
         }
-        nova_mutex_unlock(&st->mu);
+        nova_park_mutex_unlock(&st->mu);
     }
     return 0;
 }
@@ -998,7 +998,7 @@ static inline nova_bool _nova_select_ready(void* arg) {
         if (w->scope && nova_abool_load(&w->cancelled)) return true;
 
         Nova_ChannelState* st = arm->chan;
-        nova_mutex_lock(&st->mu);
+        nova_park_mutex_lock(&st->mu);
         /* The transfer and unlink must finish before we read its result.
          * Also detect a channel that became ready before registration. */
         nova_bool closed = nova_abool_load(&st->closed);
@@ -1010,7 +1010,7 @@ static inline nova_bool _nova_select_ready(void* arg) {
             ready = ready || (!closed && !nova_abool_load(&st->reader_closed) &&
                               st->count < st->cap);
         }
-        nova_mutex_unlock(&st->mu);
+        nova_park_mutex_unlock(&st->mu);
         if (ready) return true;
     }
     return false;
@@ -1096,14 +1096,14 @@ static inline void nova_select_park(SelectCtx* ctx) {
         w->base.scope = NULL;
         if (!arm->chan || !arm->guard) continue;
         Nova_ChannelState* st = arm->chan;
-        nova_mutex_lock(&st->mu);
+        nova_park_mutex_lock(&st->mu);
         nova_bool cl  = nova_abool_load(&st->closed);
         nova_bool rcl = nova_abool_load(&st->reader_closed);
         /* Plan 173 Ф.3 п.3: не регистрируем waiter на closed-канал для recv
          * (closed+empty) и для `None=rx` на любом closed (см. can_unblock). */
         if ((arm->is_recv && cl && (st->count == 0 || arm->want_none)) ||
             (!arm->is_recv && (cl || rcl))) {
-            nova_mutex_unlock(&st->mu);
+            nova_park_mutex_unlock(&st->mu);
             continue;
         }
         w->base.scope    = scope;
@@ -1118,7 +1118,7 @@ static inline void nova_select_park(SelectCtx* ctx) {
         nova_abool_init(&w->base.cancelled, false);
         w->arm_idx       = i;
         _nova_waiter_insert_locked(&w->base);
-        nova_mutex_unlock(&st->mu);
+        nova_park_mutex_unlock(&st->mu);
         nova_sched_register_pending(scope, slot, w, _nova_select_waiter_stop_cb);
         registered++;
     }
@@ -1131,11 +1131,11 @@ static inline void nova_select_park(SelectCtx* ctx) {
         SelectWaiter* w = &ctx->waiters[i];
         if (!w->base.scope) continue;
         Nova_ChannelState* st = ctx->arms[i].chan;
-        nova_mutex_lock(&st->mu);
+        nova_park_mutex_lock(&st->mu);
         if (w->base.channel) {
             _nova_waiter_unlink_locked(&w->base);
         }
-        nova_mutex_unlock(&st->mu);
+        nova_park_mutex_unlock(&st->mu);
     }
 
     /* Plan 49 Ф.2: kind=CANCEL (select-сайт).
