@@ -4159,9 +4159,13 @@ typedef struct NovaIdleDumpState {
     int      armed;
     struct NovaIdleDumpState* prev;
 } NovaIdleDumpState;
-static NOVA_THREAD_LOCAL struct NovaIdleDumpState* _nova_idledump_active = NULL;
-static NOVA_THREAD_LOCAL uv_timer_t _nova_idledump_timer;
-static NOVA_THREAD_LOCAL nova_bool _nova_idledump_timer_started = 0;
+/* [221.1 №TBD, class "mutable static in a header-only runtime"] defined in
+ * runtime.c, extern here: `static` TLS in a header gives every multi-TU
+ * part its own trio, so the idle-dump timer armed via one part's
+ * _nova_idledump_touch would tick against another part's NULL state. */
+extern NOVA_THREAD_LOCAL struct NovaIdleDumpState* _nova_idledump_active;
+extern NOVA_THREAD_LOCAL uv_timer_t _nova_idledump_timer;
+extern NOVA_THREAD_LOCAL nova_bool _nova_idledump_timer_started;
 static void _nova_idledump_tick(uv_timer_t* h) {
     (void)h;
     NovaIdleDumpState* st = _nova_idledump_active;

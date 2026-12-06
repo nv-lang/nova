@@ -491,8 +491,12 @@ static inline const char* nova_loc_cstr(nova_str s, char* buf, size_t cap);
  * Truncation over overflow, like every other location buffer here. */
 #define NOVA_LOC_POOL_CAP 24
 #define NOVA_LOC_POOL_LEN 260
-static char _nova_loc_pool[NOVA_LOC_POOL_CAP][NOVA_LOC_POOL_LEN];
-static int  _nova_loc_pool_next = 0;
+/* [221.1 №TBD, class "mutable static in a header-only runtime"] defined in
+ * runtime.c, extern here: under the multi-TU split every part would own a
+ * private pool, and a location interned in one part (pointer stored into a
+ * throw site) would rotate independently of the copies other parts read. */
+extern char _nova_loc_pool[NOVA_LOC_POOL_CAP][NOVA_LOC_POOL_LEN];
+extern int  _nova_loc_pool_next;
 
 static inline const char* nova_loc_intern(nova_str s) {
     char* slot = _nova_loc_pool[_nova_loc_pool_next % NOVA_LOC_POOL_CAP];
