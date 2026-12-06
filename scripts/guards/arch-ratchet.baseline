@@ -1394,7 +1394,10 @@
 #   the declaration's id carried through monomorphized emission for that one query.
 # Merge of the line and the select branch, 2026-12-06 (thr_itraw82jih): 69462 + 646 + 52 = 70160,
 #   to be confirmed by the ratchet on the merged tree.
-lines=70160
+# Lint-canon cleanup of the select window, 2026-12-06 (thr_itraw82jih): emit_c 70160 -> 70162 (+2) --
+#   the "LAST base field" comments in emit_c.rs now name the real order (anchor,
+#   then _nova_select_pool last); comment-only growth, no code.
+lines=70162
 xfer=247
 infer=247
 # 2026-08-06 (окно p172-lit-ctor-eq, репро-регресс `neg_str_from_retracted`):
