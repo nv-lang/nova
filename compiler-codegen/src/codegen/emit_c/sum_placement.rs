@@ -9,7 +9,7 @@
 //! call sites.
 //!
 //! A4 enables small unit-only sums. D507 and A6 permit Option and Vec to
-//! carry the same value representation. A7 adds small sums whose variant
+//! carry the same value representation. A7 adds sums whose variant
 //! fields are complete in the C prelude, including explicit boxed payloads.
 //! Other generic arguments, slices and pointees still pin the representation.
 //!
@@ -364,7 +364,7 @@ impl CEmitter {
                 if t.consume || !t.attrs.is_empty() {
                     continue;
                 }
-                let Some(layout) = Self::small_sum_layout(variants) else { continue };
+                let Some(layout) = Self::scalar_sum_layout(variants) else { continue };
                 self.value_sum_layouts.insert(format!("NovaValue_{}", t.name), layout);
             }
             self.value_sum_names.insert(t.name.clone());
@@ -379,8 +379,8 @@ impl CEmitter {
     }
 
     // This first payload path covers types already complete in the C prelude.
-    // The aligned union bounds the size used by the shared D488 parameter ABI.
-    fn small_sum_layout(variants: &[SumVariant]) -> Option<(i64, i64)> {
+    // The aligned union supplies the size for D488 passing conventions.
+    fn scalar_sum_layout(variants: &[SumVariant]) -> Option<(i64, i64)> {
         fn align_up(size: i64, align: i64) -> i64 {
             (size + align - 1) / align * align
         }
@@ -391,7 +391,7 @@ impl CEmitter {
             if variant.discriminant.is_some_and(|tag| i32::try_from(tag).is_err()) {
                 return None;
             }
-            let fields = Self::small_variant_fields(variant)?;
+            let fields = Self::scalar_variant_fields(variant)?;
             if fields.is_empty() {
                 if !matches!(variant.kind, SumVariantKind::Unit) {
                     return None;
@@ -413,10 +413,10 @@ impl CEmitter {
         }
         let align = tag_align.max(union_align);
         let size = align_up(align_up(tag_size, union_align) + union_size, align);
-        (size <= super::value_abi::VALUE_BYREF_THRESHOLD_BYTES).then_some((size, align))
+        Some((size, align))
     }
 
-    fn small_variant_fields(variant: &SumVariant) -> Option<Vec<(String, &'static str)>> {
+    fn scalar_variant_fields(variant: &SumVariant) -> Option<Vec<(String, &'static str)>> {
         fn c_type(ty: &TypeRef) -> Option<&'static str> {
             let TypeRef::Named { path, generics, .. } = ty else { return None };
             if path.len() == 1 && generics.is_empty() {
@@ -433,6 +433,13 @@ impl CEmitter {
                 .map(|field| Some((Self::mangle_field_name(&field.name), c_type(&field.ty)?)))
                 .collect(),
         }
+    }
+
+    pub(super) fn pattern_sum_schema_name<'a>(&self, c_type: &'a str) -> &'a str {
+        let c_type = c_type.trim_end_matches('*').trim();
+        c_type.strip_prefix("NovaValue_")
+            .filter(|name| self.value_sum_names.contains(*name))
+            .unwrap_or_else(|| Self::debt_strip_nova_prefix_or_empty(c_type))
     }
 
     pub(super) fn sum_match_payload_field(
@@ -489,7 +496,7 @@ impl CEmitter {
         if self.value_sum_layouts.contains_key(&format!("NovaValue_{fb}")) {
             decl.push_str(&format!("struct NovaValue_{fb} {{ Nova_{fb}_Tag tag; union {{\n"));
             for variant in variants {
-                let fields = Self::small_variant_fields(variant).expect("eligible value sum");
+                let fields = Self::scalar_variant_fields(variant).expect("eligible value sum");
                 if fields.is_empty() {
                     continue;
                 }
@@ -601,7 +608,7 @@ impl CEmitter {
         let mut schema = HashMap::new();
         let c_name = format!("NovaValue_{name}");
         for v in variants {
-            let fields = Self::small_variant_fields(v).expect("eligible value sum");
+            let fields = Self::scalar_variant_fields(v).expect("eligible value sum");
             let args = fields.iter().enumerate().map(|(i, (_, t))| format!("{t} _{i}"))
                 .collect::<Vec<_>>().join(", ");
             let params = if args.is_empty() { "void" } else { &args };

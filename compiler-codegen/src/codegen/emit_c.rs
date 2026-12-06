@@ -52685,7 +52685,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // что legacy; detect U.6.2.b: 0 дивергенций на широком sum-heavy корпусе).
                 // Остальные field-layout/existence/mono чтения + де-хардкод baseline —
                 // финальная чистка sum-schema-трека, см. [M-172.1-U6-sumschema-baseline-nv].
-                let sum_name = Self::debt_strip_nova_prefix_or_empty(scr_ty.trim_end_matches('*').trim()).to_string();
+                let sum_name = this.pattern_sum_schema_name(scr_ty).to_string();
                 if let Some(variant_tys) = this.sum_schema_registry
                     .lookup_sum_schema(&sum_name)
                     .and_then(|e| e.variants.iter()
@@ -52716,7 +52716,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             // would be `Nova_Pair*` → match result wrongly typed `Nova_Pair*`).
             Pattern::Record { type_path, fields, .. } => {
                 let mut out = vec![];
-                let scr_base = Self::debt_strip_nova_prefix_or_empty(scr_ty.trim_end_matches('*').trim()).to_string();
+                let scr_base = this.pattern_sum_schema_name(scr_ty).to_string();
                 // Try plain-record path first: explicit type_path or scr-derived
                 // name; both must hit `record_schemas`.
                 let type_name_from_path = type_path
