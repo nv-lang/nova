@@ -233,6 +233,17 @@ language explicitly optimized for the pair "LLM writes, human reviews".
      (if it is still alive) is not described in any known plan as of this
      revision — I am not inventing a new command. -->
 
+### C translation units by module
+
+With `NOVA_MULTI_TU=1`, `nova build` emits one C translation unit per
+logical Nova module, including a single shared header with types and
+cross-module declarations. Each consumer module defines the generic
+function and method instances it uses with C internal linkage (`static`).
+Identical inputs and emission settings produce byte-identical C files and
+header under the same names. The build reuses an object when the generated
+source, compiler inputs, flags, and toolchain version match.
+[D506](decisions/09-tooling.md#current-d506)
+
 ## Ecosystem (separate repositories)
 
 The language core (this repository) is deliberately narrow; application

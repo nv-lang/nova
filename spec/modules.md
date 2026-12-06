@@ -128,3 +128,11 @@ If the consumer and the target do not share a Git repository, Oracle
 rejects a direct `path` with `E_DEP_PATH_OUTSIDE_REPO`. For a local
 substitution outside the repository, use the root package's
 `nova.override.toml`. [D420](decisions/09-tooling.md#current-d420)
+
+## C build output
+
+With `NOVA_MULTI_TU=1`, `nova build` emits one deterministic C translation
+unit per logical module and one shared header. The files of a folder module
+belong to the same translation unit. Generic function and method instances
+have C internal linkage in every consuming module.
+[D506](decisions/09-tooling.md#current-d506)
