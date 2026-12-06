@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT option sum allocations 0
+
+module standalone.d507_option_value_sum
+
+import std.runtime.gc
+
+type D507Flag enum D507Stop | D507Go
+
+type D507Holder {
+    state Option[D507Flag]
+    nested Option[Option[D507Flag]]
+}
+
+fn pick(present bool) -> Option[D507Flag] {
+    if present { return Some(D507Go) }
+    None
+}
+
+fn main() Io -> () {
+    ro before = gc.alloc_count()
+    assert(pick(true) == Some(D507Go))
+    assert(pick(false) == None)
+    ro absent Option[Option[D507Flag]] = None
+    ro inner_absent Option[Option[D507Flag]] = Some(None)
+    ro both Option[Option[D507Flag]] = Some(Some(D507Go))
+    assert(absent != inner_absent)
+    assert(inner_absent != both)
+    ro allocations = gc.alloc_count() - before
+    ro holder = D507Holder { state: Some(D507Stop), nested: both }
+    assert(holder.state == Some(D507Stop))
+    match holder.nested {
+        Some(Some(D507Go)) => println("option sum allocations ${allocations}")
+        _ => assert(false)
+    }
+}

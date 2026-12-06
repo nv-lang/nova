@@ -54,6 +54,7 @@ This index covers decisions tagged for the consolidated specification.
 | [D489](02-types.md#current-d489) | — | [D44](03-syntax.md#current-d44), [D55](02-types.md#current-d55) |
 | [D491](02-types.md#current-d491) | — | [D405](02-types.md#current-d405) |
 | [D496](02-types.md#current-d496) | — | [D55](02-types.md#current-d55) |
+| [D507](02-types.md#current-d507) | — | — |
 
 ## effects
 
