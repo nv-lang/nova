@@ -87,7 +87,7 @@ typedef struct NovaBarrierWaiter {
  * GC: nova_alloc_uncollectable (Plan 103.3 M6 GC-race fix for M:N Windows).
  */
 typedef struct {
-    nova_mutex_t        mu;
+    nova_park_mutex_t        mu;
     nova_int            parties_total;
     nova_int            arrived_count;
     nova_int            generation;    /* monotonically increasing; wraps on int overflow */
@@ -169,7 +169,7 @@ static inline Nova_Barrier* Nova_Barrier_static_new(nova_int parties) {
     /* nova_alloc_uncollectable: prevents GC race in M:N scheduler (Plan 103.3 M6 fix).
      * Returns zeroed memory. */
     Nova_Barrier* b = (Nova_Barrier*)nova_alloc_uncollectable(sizeof(Nova_Barrier));
-    nova_mutex_init(&b->mu);
+    nova_park_mutex_init(&b->mu);
     b->parties_total = parties;
     b->arrived_count = 0;
     b->generation    = 0;
@@ -193,7 +193,7 @@ static inline Nova_Barrier* Nova_Barrier_static_new(nova_int parties) {
 static void _nova_barrier_tlf_timer_cb(uv_timer_t* h) {
     NovaBarrierTLFHandle* handle = (NovaBarrierTLFHandle*)h->data;
     Nova_Barrier* b = (Nova_Barrier*)handle->barrier;
-    nova_mutex_lock(&b->mu);
+    nova_park_mutex_lock(&b->mu);
     NovaBarrierWaiter* w = (NovaBarrierWaiter*)handle->waiter;
     if (w != NULL) {
         /* Timer won the race — this fiber timed out. */
@@ -206,13 +206,13 @@ static void _nova_barrier_tlf_timer_cb(uv_timer_t* h) {
         b->broken        = true;
         b->arrived_count = 0;
         b->generation++;
-        nova_mutex_unlock(&b->mu);
+        nova_park_mutex_unlock(&b->mu);
         /* Wake the timed-out fiber, then all broken others. */
         nova_sched_wake(w->scope, w->slot);
         _nova_barrier_wake_chain(others);
     } else {
         /* Normal completion already transferred this waiter's slot; no-op. */
-        nova_mutex_unlock(&b->mu);
+        nova_park_mutex_unlock(&b->mu);
     }
     uv_close((uv_handle_t*)h, _nova_barrier_tlf_close_cb);
 }
@@ -220,10 +220,10 @@ static void _nova_barrier_tlf_timer_cb(uv_timer_t* h) {
 /* ── wait() -> int ───────────────────────────────────────────────── */
 
 static inline nova_int Nova_Barrier_method_wait(Nova_Barrier* b) {
-    nova_mutex_lock(&b->mu);
+    nova_park_mutex_lock(&b->mu);
     /* Unconditional broken-check (fires Dev AND Release). */
     if (b->broken) {
-        nova_mutex_unlock(&b->mu);
+        nova_park_mutex_unlock(&b->mu);
         Nova_Fail_fail(nova_str_from_cstr("Barrier.wait(): barrier is broken (call reset() to repair)"));
         nova_throw(nova_str_from_cstr("Barrier.wait(): barrier is broken (call reset() to repair)"));
     }
@@ -233,7 +233,7 @@ static inline nova_int Nova_Barrier_method_wait(Nova_Barrier* b) {
     if (b->arrived_count == b->parties_total) {
         /* Last arrival — complete the round. */
         NovaBarrierWaiter* chain = _nova_barrier_complete_round(b);
-        nova_mutex_unlock(&b->mu);
+        nova_park_mutex_unlock(&b->mu);
         _nova_barrier_wake_chain(chain);
         return my_index;
     }
@@ -241,20 +241,20 @@ static inline nova_int Nova_Barrier_method_wait(Nova_Barrier* b) {
     if (_nova_active_slot < 0) {
         /* Non-fiber path: spin-poll generation/broken. */
         nova_int my_gen = b->generation;
-        nova_mutex_unlock(&b->mu);
+        nova_park_mutex_unlock(&b->mu);
         for (;;) {
             _nova_cpu_yield();
-            nova_mutex_lock(&b->mu);
+            nova_park_mutex_lock(&b->mu);
             if (b->broken) {
-                nova_mutex_unlock(&b->mu);
+                nova_park_mutex_unlock(&b->mu);
                 Nova_Fail_fail(nova_str_from_cstr("Barrier.wait(): barrier is broken"));
                 nova_throw(nova_str_from_cstr("Barrier.wait(): barrier is broken"));
             }
             if (b->generation != my_gen) {
-                nova_mutex_unlock(&b->mu);
+                nova_park_mutex_unlock(&b->mu);
                 return my_index;
             }
-            nova_mutex_unlock(&b->mu);
+            nova_park_mutex_unlock(&b->mu);
         }
     }
 
@@ -269,7 +269,7 @@ static inline nova_int Nova_Barrier_method_wait(Nova_Barrier* b) {
     w.tlf_handle = NULL;
     _nova_barrier_enqueue(b, &w);
     nova_sched_park_with_unlock(_nova_active_scope, _nova_active_slot,
-                                 (void(*)(void*))nova_mutex_unlock, &b->mu);
+                                 (void(*)(void*))nova_park_mutex_unlock, &b->mu);
     /* [item 19 root 3] cancel-aware resume: completion/reset detach the waiter
      * list before waking, so a still-linked waiter was woken by a scope-cancel
      * bare wake — dequeue and throw CANCEL. A detached waiter completed or was
@@ -277,12 +277,12 @@ static inline nova_int Nova_Barrier_method_wait(Nova_Barrier* b) {
     {
         NovaFiberQueue* _cs = nova_sync_cancel_scope();
         if (_cs) {
-            nova_mutex_lock(&b->mu);
+            nova_park_mutex_lock(&b->mu);
             NovaBarrierWaiter* it = b->head;
             bool linked = false;
             while (it) { if (it == &w) { linked = true; break; } it = it->next; }
             if (linked) _nova_barrier_dequeue(b, &w);
-            nova_mutex_unlock(&b->mu);
+            nova_park_mutex_unlock(&b->mu);
             if (linked) nova_sync_throw_cancel(_cs);
         }
     }
@@ -306,9 +306,9 @@ static inline nova_int Nova_Barrier_method_wait(Nova_Barrier* b) {
  * action: void* cast to NovaClosBase* — fn() -> () closure.
  */
 static inline nova_int Nova_Barrier_method_wait_with_action(Nova_Barrier* b, void* action) {
-    nova_mutex_lock(&b->mu);
+    nova_park_mutex_lock(&b->mu);
     if (b->broken) {
-        nova_mutex_unlock(&b->mu);
+        nova_park_mutex_unlock(&b->mu);
         Nova_Fail_fail(nova_str_from_cstr("Barrier.wait_with_action(): barrier is broken"));
         nova_throw(nova_str_from_cstr("Barrier.wait_with_action(): barrier is broken"));
     }
@@ -318,7 +318,7 @@ static inline nova_int Nova_Barrier_method_wait_with_action(Nova_Barrier* b, voi
     if (b->arrived_count == b->parties_total) {
         /* Last arrival — complete round, execute action, then wake. */
         NovaBarrierWaiter* chain = _nova_barrier_complete_round(b);
-        nova_mutex_unlock(&b->mu);
+        nova_park_mutex_unlock(&b->mu);
         /* Execute action BEFORE waking waiters ("last-arrival fiber executes action
          * inside barrier before wake" — §Ф.2). Mutex is released, so re-entry is safe. */
         if (action != NULL) {
@@ -332,20 +332,20 @@ static inline nova_int Nova_Barrier_method_wait_with_action(Nova_Barrier* b, voi
     if (_nova_active_slot < 0) {
         /* Non-fiber: spin. */
         nova_int my_gen = b->generation;
-        nova_mutex_unlock(&b->mu);
+        nova_park_mutex_unlock(&b->mu);
         for (;;) {
             _nova_cpu_yield();
-            nova_mutex_lock(&b->mu);
+            nova_park_mutex_lock(&b->mu);
             if (b->broken) {
-                nova_mutex_unlock(&b->mu);
+                nova_park_mutex_unlock(&b->mu);
                 Nova_Fail_fail(nova_str_from_cstr("Barrier.wait_with_action(): barrier is broken"));
                 nova_throw(nova_str_from_cstr("Barrier.wait_with_action(): barrier is broken"));
             }
             if (b->generation != my_gen) {
-                nova_mutex_unlock(&b->mu);
+                nova_park_mutex_unlock(&b->mu);
                 return my_index;
             }
-            nova_mutex_unlock(&b->mu);
+            nova_park_mutex_unlock(&b->mu);
         }
     }
 
@@ -358,17 +358,17 @@ static inline nova_int Nova_Barrier_method_wait_with_action(Nova_Barrier* b, voi
     w.tlf_handle = NULL;
     _nova_barrier_enqueue(b, &w);
     nova_sched_park_with_unlock(_nova_active_scope, _nova_active_slot,
-                                 (void(*)(void*))nova_mutex_unlock, &b->mu);
+                                 (void(*)(void*))nova_park_mutex_unlock, &b->mu);
     /* [item 19 root 3] cancel-aware resume (see wait()). */
     {
         NovaFiberQueue* _cs = nova_sync_cancel_scope();
         if (_cs) {
-            nova_mutex_lock(&b->mu);
+            nova_park_mutex_lock(&b->mu);
             NovaBarrierWaiter* it = b->head;
             bool linked = false;
             while (it) { if (it == &w) { linked = true; break; } it = it->next; }
             if (linked) _nova_barrier_dequeue(b, &w);
-            nova_mutex_unlock(&b->mu);
+            nova_park_mutex_unlock(&b->mu);
             if (linked) nova_sync_throw_cancel(_cs);
         }
     }
@@ -396,17 +396,17 @@ static inline NovaOpt_nova_int Nova_Barrier_method_wait_for(Nova_Barrier* b, voi
     int64_t nanos = *(int64_t*)timeout;
     if (nanos <= 0) {
         /* Non-blocking: check immediately without parking. */
-        nova_mutex_lock(&b->mu);
+        nova_park_mutex_lock(&b->mu);
         nova_bool is_broken = b->broken;
-        nova_mutex_unlock(&b->mu);
+        nova_park_mutex_unlock(&b->mu);
         (void)is_broken;
         /* With zero/negative timeout we cannot wait for other parties. */
         return nova_make_Option_None();
     }
 
-    nova_mutex_lock(&b->mu);
+    nova_park_mutex_lock(&b->mu);
     if (b->broken) {
-        nova_mutex_unlock(&b->mu);
+        nova_park_mutex_unlock(&b->mu);
         return nova_make_Option_None();  /* broken → caller may check is_broken() */
     }
     b->arrived_count++;
@@ -415,7 +415,7 @@ static inline NovaOpt_nova_int Nova_Barrier_method_wait_for(Nova_Barrier* b, voi
     if (b->arrived_count == b->parties_total) {
         /* Last arrival — complete normally. */
         NovaBarrierWaiter* chain = _nova_barrier_complete_round(b);
-        nova_mutex_unlock(&b->mu);
+        nova_park_mutex_unlock(&b->mu);
         _nova_barrier_wake_chain(chain);
         return nova_make_Option_Some(my_index);
     }
@@ -423,31 +423,31 @@ static inline NovaOpt_nova_int Nova_Barrier_method_wait_for(Nova_Barrier* b, voi
     if (_nova_active_slot < 0) {
         /* Non-fiber: spin-poll with deadline. */
         nova_int my_gen = b->generation;
-        nova_mutex_unlock(&b->mu);
+        nova_park_mutex_unlock(&b->mu);
         int64_t deadline = time_monotonic_ns() + nanos;
         for (;;) {
             _nova_cpu_yield();
             if (time_monotonic_ns() >= deadline) {
                 /* Timed out: undo arrived_count if still in same generation. */
-                nova_mutex_lock(&b->mu);
+                nova_park_mutex_lock(&b->mu);
                 if (b->generation == my_gen) {
                     b->arrived_count--;
                 }
-                nova_mutex_unlock(&b->mu);
+                nova_park_mutex_unlock(&b->mu);
                 return nova_make_Option_None();
             }
-            nova_mutex_lock(&b->mu);
+            nova_park_mutex_lock(&b->mu);
             if (b->broken) {
                 /* Broken by another timeout or reset(). */
-                nova_mutex_unlock(&b->mu);
+                nova_park_mutex_unlock(&b->mu);
                 return nova_make_Option_None();
             }
             if (b->generation != my_gen) {
                 /* Generation changed — barrier completed (or reset). */
-                nova_mutex_unlock(&b->mu);
+                nova_park_mutex_unlock(&b->mu);
                 return nova_make_Option_Some(my_index);
             }
-            nova_mutex_unlock(&b->mu);
+            nova_park_mutex_unlock(&b->mu);
         }
     }
 
@@ -459,7 +459,7 @@ static inline NovaOpt_nova_int Nova_Barrier_method_wait_for(Nova_Barrier* b, voi
     if (!handle) {
         /* malloc failed: undo arrived_count and bail without parking. */
         b->arrived_count--;
-        nova_mutex_unlock(&b->mu);
+        nova_park_mutex_unlock(&b->mu);
         fprintf(stderr, "nova: Barrier.wait_for: malloc failed\n");
         return nova_make_Option_None();
     }
@@ -482,7 +482,7 @@ static inline NovaOpt_nova_int Nova_Barrier_method_wait_for(Nova_Barrier* b, voi
     if (rc != 0) {
         _nova_barrier_dequeue(b, &w);
         b->arrived_count--;
-        nova_mutex_unlock(&b->mu);
+        nova_park_mutex_unlock(&b->mu);
         free(handle);
         return nova_make_Option_None();
     }
@@ -490,20 +490,20 @@ static inline NovaOpt_nova_int Nova_Barrier_method_wait_for(Nova_Barrier* b, voi
     if (rc != 0) {
         _nova_barrier_dequeue(b, &w);
         b->arrived_count--;
-        nova_mutex_unlock(&b->mu);
+        nova_park_mutex_unlock(&b->mu);
         uv_close((uv_handle_t*)&handle->timer, _nova_barrier_tlf_close_cb);
         return nova_make_Option_None();
     }
 
     /* Park atomically with mutex release (prevents lost-wakeup race). */
     nova_sched_park_with_unlock(_nova_active_scope, _nova_active_slot,
-                                 (void(*)(void*))nova_mutex_unlock, &b->mu);
+                                 (void(*)(void*))nova_park_mutex_unlock, &b->mu);
     /* [item 19 root 3] cancel-aware resume (see wait()). Nullify the timer
      * handle under b->mu so a pending timer_cb becomes a no-op. */
     {
         NovaFiberQueue* _cs = nova_sync_cancel_scope();
         if (_cs) {
-            nova_mutex_lock(&b->mu);
+            nova_park_mutex_lock(&b->mu);
             NovaBarrierWaiter* it = b->head;
             bool linked = false;
             while (it) { if (it == &w) { linked = true; break; } it = it->next; }
@@ -511,7 +511,7 @@ static inline NovaOpt_nova_int Nova_Barrier_method_wait_for(Nova_Barrier* b, voi
                 _nova_barrier_dequeue(b, &w);
                 if (w.tlf_handle) w.tlf_handle->waiter = NULL;
             }
-            nova_mutex_unlock(&b->mu);
+            nova_park_mutex_unlock(&b->mu);
             if (linked) nova_sync_throw_cancel(_cs);
         }
     }
@@ -538,14 +538,14 @@ static inline nova_bool Nova_Barrier_method_is_broken(const Nova_Barrier* b) {
  * (w.broken=true → wait() / wait_with_action() throw).
  */
 static inline nova_unit Nova_Barrier_method_reset(Nova_Barrier* b) {
-    nova_mutex_lock(&b->mu);
+    nova_park_mutex_lock(&b->mu);
     /* Mark all current waiters as broken and detach them. */
     NovaBarrierWaiter* chain = _nova_barrier_mark_and_detach(b);
     /* Reset state: clear broken, reset counters, increment generation. */
     b->arrived_count = 0;
     b->generation++;
     b->broken = false;  /* clear for fresh use */
-    nova_mutex_unlock(&b->mu);
+    nova_park_mutex_unlock(&b->mu);
     /* Wake the detached chain — each waiter will see w.broken=true on resume. */
     _nova_barrier_wake_chain(chain);
     return NOVA_UNIT;

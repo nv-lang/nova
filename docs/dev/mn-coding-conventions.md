@@ -717,6 +717,64 @@ uv_close(&st->timer, cb);         /* закрывает только побед�
 Гонка недетерминирована — одиночный прогон на сломанном рантайме может пройти;
 честный RED — нагрузочный сценарий (хаб) или серия прогонов.
 
+### §14. Парк двухфазный: WAIT публикует НАМЕРЕНИЕ, DESC — снятие с ядра; мьютекс, отданный парку, обязан переживать unlock чужим потоком
+
+**НОРМА (2026-12-06, заход 0.1.13 по TSan-остатку park/wake).** Три правила
+границы park/wake, каждое куплено TSan-подтверждённым дефектом:
+
+1. **Диспетчеризует тот, кто снял файбер с ядра — либо тот, кто убедился, что
+   он снят.** Победитель выборов `WAIT→DISPATCHED`, случившийся ДО того, как
+   воркер-парковщик закончил post-resume домоводство (TLS-save, effect
+   snapshot), НЕ диспетчеризует: он оставляет `DISPATCHED`, а воркер по своей
+   перепроверке в `nova_resume_fiber` завершает диспетч сам — его program
+   order и есть единственное ребро, публикующее сохранённый TLS следующему
+   резюмеру. Прямой диспетч легален только из состояния `DESC`
+   (`WAIT→DESC` сторит воркер ПОСЛЕ TLS-save, RELEASE; CAS `DESC→DISPATCHED`
+   победителя — ACQUIRE). До введения `DESC` были две дыры: гонка
+   TLS-save/TLS-restore при кросс-поточном wake без мьютексного ребра
+   (select/sleep/cancel) и диспетч корутины, ещё не дошедшей до
+   `mco_yield`, — её запись выбрасывал входной фильтр `mco_status != SUSPENDED`
+   в `nova_resume_fiber`, и файбер парковался навсегда (lost wakeup).
+2. **Мьютекс, чей unlock уезжает планировщику (deferred park-unlock), — не
+   pthread.** `nova_gopark` паркует файбер ПЕРВЫМ, а `mu` отпускает уже
+   планировщик после свитча — то есть unlock исполняет не тот поток (и не тот
+   TSan-файбер), что lock. Для pthread это POSIX-UB и разрушение векторных
+   часов TSan: один отчёт «unlock of an unlocked mutex (or by a wrong thread)»
+   отравляет мьютекс, и дальше КАЖДОЕ поле, которое он честно охраняет,
+   репортится фантомной гонкой «обе стороны под мьютексом». Такие мьютексы —
+   `nova_park_mutex_t` (sync.h: CAS-acquire / store-release слово, defined при
+   unlock чужим потоком, ребро видимо TSan'у). Чисто потоковые мьютексы
+   (wake_mu, _init_mu, очереди eventloop) остаются на pthread/SRWLOCK.
+3. **Чтение разделяемого счётчика/бита на wake/cancel-пути — только
+   атомарное.** `scope->count`, `parked[]` пишутся атомарно
+   (alloc_slot/mark_slot); любое plain-чтение на путях wake/cancel/dump —
+   формальная гонка и реальный риск устаревшего значения (§2). Хелперы:
+   `nova_sched_parked_load`, acquire-load `scope->count` в гейтах
+   `nova_sched.h`. То же про `child_error[]/child_ctx[]`: читатель-подборщик
+   (`nova_scope_retain_or_release_child`) обязан брать `child_lock`, как это
+   уже делают grow и report, — иначе его запись уезжает в осиротевший
+   старый массив (механизм потери событий №173/№243, один call-site в стороне).
+
+Отдельно: `mco_coro.state` в вендорном minicoro читается кросс-поточно
+(`mco_status` в `nova_goready`) — доступы relaxed-атомарные (`_MCO_STATE_*`);
+порядок несут park_state/fiber_state/runq, поле — только классификатор.
+
+**ПРОВЕРКА / РЕЦЕПТ TSan.** Постоянного гейта нет (№1041); единственная
+дверь для ручных прогонов — [scripts/tools/tsan-smoke.sh](../../scripts/tools/tsan-smoke.sh):
+`bash scripts/tools/tsan-smoke.sh <fixture.nv>`. Скрипт инкапсулирует три
+неочевидности рецепта: (1) `fibers.c` — единственный TU с `MINICORO_IMPL` —
+ОБЯЗАН собираться с `-fsanitize=thread`, иначе fiber-аннотации minicoro
+(`__tsan_create_fiber`/`__tsan_switch_to_fiber`) не попадают в бинарь и TSan
+падает SEGV на первом же переключении файбера; (2) линковка `-no-pie` +
+запуск через `setarch -R` против «unexpected memory mapping»; (3) `-I nova_rt`
+в команде компиляции нельзя (`<string.h>` внутри minicoro.h резолвится в
+`nova_rt/string.h`, MINICORO_IMPL разворачивается дважды). Хвост прогона:
+Boehm GC под TSan может абортьнуть процесс на stop-the-world сигналах —
+среда, не диагноз; отчёты печатаются до. Контрольные носители класса:
+`nvchan_select_mn_stress`, `nvchan_select_cancel`,
+`once_stress_mn_4workers_slow`, `m2211_2060_cancel_direct_recv`,
+`fiber_park_until`.
+
 ---
 
 ## §12. Обязательные трипваеры для нового nova_rt-кода

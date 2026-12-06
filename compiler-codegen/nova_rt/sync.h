@@ -105,6 +105,100 @@ extern "C" {
 
 #endif
 
+/* ── Park-handoff mutex (nova_park_mutex_t) ─────────────────────
+ *
+ * Registry 221.1 (park/wake TSan residual, «Nova_Mutex waiter» class):
+ * a fiber that parks inside lock()/wait()/recv() hands its mutex to the
+ * scheduler, which releases it AFTER the fiber has switched out
+ * (nova_resume_fiber's deferred park-unlock) — the unlock therefore runs
+ * on a different thread (and always on a different TSan fiber) than the
+ * lock. pthread_mutex_unlock by a non-owner is POSIX-undefined and breaks
+ * TSan's mutex clock: one «unlock of an unlocked mutex (or by a wrong
+ * thread)» report poisons the mutex, after which every field the mutex
+ * genuinely guards reports as a phantom race despite both sides holding
+ * it. An atomic word keeps the cross-thread release DEFINED and
+ * TSan-visible; the CAS-acquire / store-release pair carries exactly the
+ * edges the park protocol already assumes (enqueue-under-mu → waker's
+ * reads-under-mu). Uncontended cost ≈ pthread ADAPTIVE (one CAS each
+ * way); the contended path pauses and periodically yields the OS thread —
+ * hold times under these mutexes are short queue operations and fiber
+ * waiters park instead of blocking on the word.
+ *
+ * Used ONLY by the park-integrated primitives (sync_primitives.h,
+ * sync_semaphore.h, sync_countdown_latch.h, sync_condvar.h,
+ * sync_barrier.h, channels.h, codegen-emitted OnceCell[T]); plain
+ * thread-local mutexes (runtime.c wake_mu/_init_mu, eventloop queues)
+ * keep pthread/SRWLOCK.
+ *
+ * Fallback: toolchains without __atomic builtins (MSVC proper) alias the
+ * type to nova_mutex_t — the old behavior, formally UB on the handoff
+ * path, is preserved there; Tier-1 Windows is clang, which has builtins. */
+
+#ifndef NOVA_CPU_YIELD_DEFINED
+#define NOVA_CPU_YIELD_DEFINED
+/* CPU yield hint: x86 PAUSE / ARM YIELD / Windows YieldProcessor.
+ * Reduces bus traffic in OS-thread spin loops. */
+static inline void _nova_cpu_yield(void) {
+#if defined(_WIN32)
+    YieldProcessor();
+#elif defined(__aarch64__) || defined(__arm64__)
+    __asm__ volatile("yield" ::: "memory");
+#elif defined(__x86_64__) || defined(__i386__)
+    __asm__ volatile("pause" ::: "memory");
+#endif
+}
+#endif
+
+#if defined(__GNUC__) || defined(__clang__)
+
+#if !defined(_WIN32)
+  #include <sched.h>  /* sched_yield */
+#endif
+
+typedef struct { int32_t v; } nova_park_mutex_t;
+
+static inline void nova_park_mutex_init(nova_park_mutex_t* m) {
+    __atomic_store_n(&m->v, 0, __ATOMIC_RELAXED);
+}
+static inline void nova_park_mutex_lock(nova_park_mutex_t* m) {
+    for (;;) {
+        int32_t expected = 0;
+        if (__atomic_compare_exchange_n(&m->v, &expected, 1, true,
+                                        __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
+            return;
+        }
+        /* Held: pause-spin while it looks held, then hand the OS thread a
+         * chance to run the holder (a preempted holder must not be spun
+         * against forever). */
+        int spins = 0;
+        while (__atomic_load_n(&m->v, __ATOMIC_RELAXED) != 0) {
+            _nova_cpu_yield();
+            if (++spins >= 64) {
+#if defined(_WIN32)
+                SwitchToThread();
+#else
+                sched_yield();
+#endif
+                break;
+            }
+        }
+    }
+}
+static inline void nova_park_mutex_unlock(nova_park_mutex_t* m) {
+    __atomic_store_n(&m->v, 0, __ATOMIC_RELEASE);
+}
+static inline void nova_park_mutex_destroy(nova_park_mutex_t* m) { (void)m; }
+
+#else  /* no __atomic builtins (MSVC proper) — see fallback note above */
+
+typedef nova_mutex_t nova_park_mutex_t;
+#define nova_park_mutex_init    nova_mutex_init
+#define nova_park_mutex_lock    nova_mutex_lock
+#define nova_park_mutex_unlock  nova_mutex_unlock
+#define nova_park_mutex_destroy nova_mutex_destroy
+
+#endif
+
 /* ── Atomic primitives via __atomic_* builtins ──────────────────
  *
  * Portable across clang/gcc/Apple Clang. Identical API.

@@ -69,7 +69,7 @@ typedef struct NovaSemaphoreWaiter {
  * NOT reentrant acquire: calling acquire() while already holding a permit is
  * not tracked. Deadlock possible if permits exhausted and caller re-acquires. */
 typedef struct {
-    nova_mutex_t          mu;       /* guards permits + waiter list */
+    nova_park_mutex_t          mu;       /* guards permits + waiter list */
     nova_int              permits;  /* current available permits (int64_t) */
     NovaSemaphoreWaiter*  head;     /* FIFO front */
     NovaSemaphoreWaiter*  tail;     /* FIFO back */
@@ -92,7 +92,7 @@ static inline Nova_Semaphore* Nova_Semaphore_static_new(nova_int permits) {
             "Semaphore.new: initial permits must be >= 0"));
     }
     Nova_Semaphore* s = (Nova_Semaphore*)nova_alloc_uncollectable(sizeof(Nova_Semaphore));
-    nova_mutex_init(&s->mu);
+    nova_park_mutex_init(&s->mu);
     s->permits = permits;
     s->head    = NULL;
     s->tail    = NULL;
@@ -141,25 +141,25 @@ static inline nova_unit Nova_Semaphore_method_acquire_n(Nova_Semaphore* s, nova_
         nova_throw(nova_str_from_cstr(
             "Semaphore.acquire_n: n must be >= 1"));
     }
-    nova_mutex_lock(&s->mu);
+    nova_park_mutex_lock(&s->mu);
     /* Fast path: no waiters AND enough permits (maintains FIFO — don't jump queue). */
     if (s->head == NULL && s->permits >= n) {
         s->permits -= n;
-        nova_mutex_unlock(&s->mu);
+        nova_park_mutex_unlock(&s->mu);
         return NOVA_UNIT;
     }
     if (_nova_active_slot < 0) {
         /* Non-fiber: spin until permits available. */
-        nova_mutex_unlock(&s->mu);
+        nova_park_mutex_unlock(&s->mu);
         for (;;) {
             _nova_cpu_yield();
-            nova_mutex_lock(&s->mu);
+            nova_park_mutex_lock(&s->mu);
             if (s->permits >= n) {
                 s->permits -= n;
-                nova_mutex_unlock(&s->mu);
+                nova_park_mutex_unlock(&s->mu);
                 return NOVA_UNIT;
             }
-            nova_mutex_unlock(&s->mu);
+            nova_park_mutex_unlock(&s->mu);
         }
     }
     /* Fiber path: enqueue at tail and park. */
@@ -177,7 +177,7 @@ static inline nova_unit Nova_Semaphore_method_acquire_n(Nova_Semaphore* s, nova_
     /* park_with_unlock: parks fiber first, then releases mu atomically.
      * Prevents lost-wakeup race (release_n cannot fire before park registered). */
     nova_sched_park_with_unlock(_nova_active_scope, _nova_active_slot,
-                                 (void(*)(void*))nova_mutex_unlock, &s->mu);
+                                 (void(*)(void*))nova_park_mutex_unlock, &s->mu);
     /* [item 19 root 3] cancel-aware resume: _nova_sem_wake_waiters dequeues the
      * waiter and deducts permits BEFORE waking, so a still-linked waiter was
      * woken by a scope-cancel bare wake (no permit granted) — unlink and throw
@@ -187,7 +187,7 @@ static inline nova_unit Nova_Semaphore_method_acquire_n(Nova_Semaphore* s, nova_
     {
         NovaFiberQueue* _cs = nova_sync_cancel_scope();
         if (_cs) {
-            nova_mutex_lock(&s->mu);
+            nova_park_mutex_lock(&s->mu);
             NovaSemaphoreWaiter* it = s->head;
             bool linked = false;
             while (it) { if (it == &w) { linked = true; break; } it = it->next; }
@@ -195,7 +195,7 @@ static inline nova_unit Nova_Semaphore_method_acquire_n(Nova_Semaphore* s, nova_
                 if (w.prev) w.prev->next = w.next; else s->head = w.next;
                 if (w.next) w.next->prev = w.prev; else s->tail = w.prev;
             }
-            nova_mutex_unlock(&s->mu);
+            nova_park_mutex_unlock(&s->mu);
             if (linked) nova_sync_throw_cancel(_cs);
         }
     }
@@ -225,10 +225,10 @@ static inline nova_unit Nova_Semaphore_method_release_n(Nova_Semaphore* s, nova_
         nova_throw(nova_str_from_cstr(
             "Semaphore.release_n: n must be >= 1"));
     }
-    nova_mutex_lock(&s->mu);
+    nova_park_mutex_lock(&s->mu);
     s->permits += n;
     _nova_sem_wake_waiters(s);
-    nova_mutex_unlock(&s->mu);
+    nova_park_mutex_unlock(&s->mu);
     return NOVA_UNIT;
 }
 
@@ -239,14 +239,14 @@ static inline nova_unit Nova_Semaphore_method_release(Nova_Semaphore* s) {
 
 /* ── try_acquire_raw() (private bridge for try_acquire) ─────────────────────────────────────────────────────── */
 static inline nova_bool Nova_Semaphore_method_try_acquire_raw(Nova_Semaphore* s) {
-    nova_mutex_lock(&s->mu);
+    nova_park_mutex_lock(&s->mu);
     /* Fair: only fast-path if no waiters (don't jump the queue). */
     if (s->head == NULL && s->permits > 0) {
         s->permits--;
-        nova_mutex_unlock(&s->mu);
+        nova_park_mutex_unlock(&s->mu);
         return true;
     }
-    nova_mutex_unlock(&s->mu);
+    nova_park_mutex_unlock(&s->mu);
     return false;
 }
 
@@ -273,26 +273,26 @@ static inline nova_bool Nova_Semaphore_method_acquire_for(Nova_Semaphore* s,
     if (nanos <= 0) return Nova_Semaphore_method_try_acquire_raw(s);
 
     /* Fast path: check immediately before any timer setup. */
-    nova_mutex_lock(&s->mu);
+    nova_park_mutex_lock(&s->mu);
     if (s->head == NULL && s->permits > 0) {
         s->permits--;
-        nova_mutex_unlock(&s->mu);
+        nova_park_mutex_unlock(&s->mu);
         return true;
     }
 
     if (_nova_active_slot < 0) {
         /* Non-fiber: spin-poll with deadline. */
-        nova_mutex_unlock(&s->mu);
+        nova_park_mutex_unlock(&s->mu);
         int64_t deadline = time_monotonic_ns() + nanos;
         for (;;) {
             _nova_cpu_yield();
-            nova_mutex_lock(&s->mu);
+            nova_park_mutex_lock(&s->mu);
             if (s->permits > 0) {
                 s->permits--;
-                nova_mutex_unlock(&s->mu);
+                nova_park_mutex_unlock(&s->mu);
                 return true;
             }
-            nova_mutex_unlock(&s->mu);
+            nova_park_mutex_unlock(&s->mu);
             if (time_monotonic_ns() >= deadline) return false;
         }
     }
@@ -304,7 +304,7 @@ static inline nova_bool Nova_Semaphore_method_acquire_for(Nova_Semaphore* s,
     /* Allocate timer state on heap (libuv owns until close_cb frees). */
     NovaSemaphoreTLFHandle* handle = (NovaSemaphoreTLFHandle*)malloc(sizeof(NovaSemaphoreTLFHandle));
     if (!handle) {
-        nova_mutex_unlock(&s->mu);
+        nova_park_mutex_unlock(&s->mu);
         fprintf(stderr, "nova: Semaphore.acquire_for: malloc failed\n");
         abort();
     }
@@ -333,7 +333,7 @@ static inline nova_bool Nova_Semaphore_method_acquire_for(Nova_Semaphore* s,
         /* Remove waiter and bail. */
         if (w.prev) w.prev->next = NULL; else s->head = NULL;
         s->tail = w.prev;
-        nova_mutex_unlock(&s->mu);
+        nova_park_mutex_unlock(&s->mu);
         free(handle);
         return false;
     }
@@ -341,20 +341,20 @@ static inline nova_bool Nova_Semaphore_method_acquire_for(Nova_Semaphore* s,
     if (rc != 0) {
         if (w.prev) w.prev->next = NULL; else s->head = NULL;
         s->tail = w.prev;
-        nova_mutex_unlock(&s->mu);
+        nova_park_mutex_unlock(&s->mu);
         uv_close((uv_handle_t*)&handle->timer, _nova_sem_tlf_close_cb);
         return false;
     }
 
     /* Park atomically with mu release. */
     nova_sched_park_with_unlock(_nova_active_scope, _nova_active_slot,
-                                 (void(*)(void*))nova_mutex_unlock, &s->mu);
+                                 (void(*)(void*))nova_park_mutex_unlock, &s->mu);
     /* [item 19 root 3] cancel-aware resume (see acquire_n). Nullify the timer
      * handle under s->mu so a pending timer_cb becomes a no-op. */
     {
         NovaFiberQueue* _cs = nova_sync_cancel_scope();
         if (_cs) {
-            nova_mutex_lock(&s->mu);
+            nova_park_mutex_lock(&s->mu);
             NovaSemaphoreWaiter* it = s->head;
             bool linked = false;
             while (it) { if (it == &w) { linked = true; break; } it = it->next; }
@@ -363,7 +363,7 @@ static inline nova_bool Nova_Semaphore_method_acquire_for(Nova_Semaphore* s,
                 if (w.next) w.next->prev = w.prev; else s->tail = w.prev;
                 if (w.tlf_handle) w.tlf_handle->waiter = NULL;
             }
-            nova_mutex_unlock(&s->mu);
+            nova_park_mutex_unlock(&s->mu);
             if (linked) nova_sync_throw_cancel(_cs);
         }
     }
@@ -385,7 +385,7 @@ static inline nova_int Nova_Semaphore_method_available_permits(const Nova_Semaph
 static void _nova_sem_tlf_timer_cb(uv_timer_t* h) {
     NovaSemaphoreTLFHandle* handle = (NovaSemaphoreTLFHandle*)h->data;
     Nova_Semaphore* s = (Nova_Semaphore*)handle->sem;
-    nova_mutex_lock(&s->mu);
+    nova_park_mutex_lock(&s->mu);
     NovaSemaphoreWaiter* w = (NovaSemaphoreWaiter*)handle->waiter;
     if (w != NULL) {
         /* Timer won the race — remove waiter from FIFO queue. */
@@ -397,11 +397,11 @@ static void _nova_sem_tlf_timer_cb(uv_timer_t* h) {
         handle->waiter = NULL;
         NovaFiberQueue* scope = w->scope;
         int slot = w->slot;
-        nova_mutex_unlock(&s->mu);
+        nova_park_mutex_unlock(&s->mu);
         nova_sched_wake(scope, slot);
     } else {
         /* release_n already transferred permits to this waiter: no-op. */
-        nova_mutex_unlock(&s->mu);
+        nova_park_mutex_unlock(&s->mu);
     }
     uv_close((uv_handle_t*)h, _nova_sem_tlf_close_cb);
 }

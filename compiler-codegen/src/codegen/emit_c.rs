@@ -29174,7 +29174,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.line(&format!("/* ── OnceCell[{t}] — Plan 103.5 ───────────────────────── */", t = t_cty));
         self.line(&format!("typedef struct {{"));
         self.indent += 1;
-        self.line("nova_mutex_t    mu;");
+        self.line("nova_park_mutex_t mu;");
         self.line("int             state;      /* 0=EMPTY 1=RUNNING 2=DONE */");
         self.line("NovaOnceWaiter* waiters;");
         self.line("nova_bool       has_value;");
@@ -29186,7 +29186,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.line(&format!("{s}{m}* {m}_static_new(void) {{", s = self.top_level_storage_inline(), m = m));
         self.indent += 1;
         self.line(&format!("{m}* _c = ({m}*)nova_alloc(sizeof({m}));", m = m));
-        self.line("nova_mutex_init(&_c->mu);");
+        self.line("nova_park_mutex_init(&_c->mu);");
         self.line("_c->state = 0; _c->waiters = NULL; _c->has_value = false;");
         self.line("return _c;");
         self.indent -= 1;
@@ -29211,12 +29211,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // set(v T) -> bool
         self.line(&format!("{s}nova_bool {m}_method_set({m}* _c, {t} _v) {{", s = self.top_level_storage_inline(), m = m, t = t_cty));
         self.indent += 1;
-        self.line("nova_mutex_lock(&_c->mu);");
-        self.line("if (_c->has_value) { nova_mutex_unlock(&_c->mu); return false; }");
+        self.line("nova_park_mutex_lock(&_c->mu);");
+        self.line("if (_c->has_value) { nova_park_mutex_unlock(&_c->mu); return false; }");
         self.line("_c->value = _v;");
         self.line("__atomic_store_n(&_c->has_value, true, __ATOMIC_RELEASE);");
         self.line("_c->state = 2;");
-        self.line("nova_mutex_unlock(&_c->mu);");
+        self.line("nova_park_mutex_unlock(&_c->mu);");
         self.line("return true;");
         self.indent -= 1;
         self.line("}");
@@ -29228,13 +29228,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // retry label for re-entry after init failure
         self.line("_oc_retry:;");
         self.line("if (__atomic_load_n(&_c->has_value, __ATOMIC_ACQUIRE)) return _c->value;");
-        self.line("nova_mutex_lock(&_c->mu);");
-        self.line("if (_c->has_value) { nova_mutex_unlock(&_c->mu); return _c->value; }");
+        self.line("nova_park_mutex_lock(&_c->mu);");
+        self.line("if (_c->has_value) { nova_park_mutex_unlock(&_c->mu); return _c->value; }");
         self.line("if (_c->state == 1 /* RUNNING */) {");
         self.indent += 1;
         self.line("if (_nova_active_slot < 0) {");
         self.indent += 1;
-        self.line("nova_mutex_unlock(&_c->mu);");
+        self.line("nova_park_mutex_unlock(&_c->mu);");
         self.line("for (;;) {");
         self.indent += 1;
         self.line("_nova_cpu_yield();");
@@ -29247,14 +29247,14 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.line("NovaOnceWaiter _oc_w; _oc_w.scope = _nova_active_scope;");
         self.line("_oc_w.slot = _nova_active_slot; _oc_w.next = _c->waiters; _c->waiters = &_oc_w;");
         self.line("nova_sched_park_with_unlock(_nova_active_scope, _nova_active_slot,");
-        self.line("                            (void(*)(void*))nova_mutex_unlock, &_c->mu);");
+        self.line("                            (void(*)(void*))nova_park_mutex_unlock, &_c->mu);");
         self.line("if (__atomic_load_n(&_c->has_value, __ATOMIC_ACQUIRE)) return _c->value;");
         self.line("goto _oc_retry; /* init failed — retry with our own closure */");
         self.indent -= 1;
         self.line("}");
         self.line("/* state == EMPTY: become runner */");
         self.line("_c->state = 1;");
-        self.line("nova_mutex_unlock(&_c->mu);");
+        self.line("nova_park_mutex_unlock(&_c->mu);");
         self.line("/* Run init with panic capture. */");
         self.line("/* Plan 103.5: clear _nova_handler_Fail so throw→nova_throw→NOVA_TRY */");
         self.line("NovaVtable_Fail* _oc_saved_fail = _nova_handler_Fail;");
@@ -29272,7 +29272,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.indent -= 1;
         self.line("}");
         self.line("_nova_handler_Fail = _oc_saved_fail;");
-        self.line("nova_mutex_lock(&_c->mu);");
+        self.line("nova_park_mutex_lock(&_c->mu);");
         self.line("if (!_oc_panicked) {");
         self.indent += 1;
         self.line("_c->value = _oc_result;");
@@ -29281,7 +29281,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.indent -= 1;
         self.line("} else { _c->state = 0; /* EMPTY — retry allowed */ }");
         self.line("NovaOnceWaiter* _oc_wk = _c->waiters; _c->waiters = NULL;");
-        self.line("nova_mutex_unlock(&_c->mu);");
+        self.line("nova_park_mutex_unlock(&_c->mu);");
         self.line("while (_oc_wk) { NovaOnceWaiter* _oc_nx = _oc_wk->next;");
         self.line("    nova_sched_wake(_oc_wk->scope, _oc_wk->slot); _oc_wk = _oc_nx; }");
         self.line("if (_oc_panicked) { Nova_Fail_fail(_oc_msg); nova_throw(_oc_msg); }");
@@ -29292,21 +29292,21 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // take() -> Option[T]
         self.line(&format!("{s}{o} {m}_method_take({m}* _c) {{", s = self.top_level_storage_inline(), o = opt_ty, m = m));
         self.indent += 1;
-        self.line("nova_mutex_lock(&_c->mu);");
+        self.line("nova_park_mutex_lock(&_c->mu);");
         // Plan 118 Ф.5: NPO-aware constructors.
         let opt_sani = opt_ty.strip_prefix("NovaOpt_").unwrap_or(&opt_ty);
         let none_expr = self.option_none_expr(opt_sani);
         let some_v_expr = self.option_some_expr(opt_sani, "_v");
         self.line("if (!_c->has_value) {");
         self.indent += 1;
-        self.line("nova_mutex_unlock(&_c->mu);");
+        self.line("nova_park_mutex_unlock(&_c->mu);");
         self.line(&format!("return {};", none_expr));
         self.indent -= 1;
         self.line("}");
         self.line(&format!("{t} _v = _c->value;", t = t_cty));
         self.line("__atomic_store_n(&_c->has_value, false, __ATOMIC_RELEASE);");
         self.line("_c->state = 0; /* EMPTY — re-initializable */");
-        self.line("nova_mutex_unlock(&_c->mu);");
+        self.line("nova_park_mutex_unlock(&_c->mu);");
         self.line(&format!("return {};", some_v_expr));
         self.indent -= 1;
         self.line("}");
@@ -29330,7 +29330,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.line(&format!("/* ── Lazy[{t}] — Plan 103.5 ────────────────────────────── */", t = t_cty));
         self.line(&format!("typedef struct {{"));
         self.indent += 1;
-        self.line("nova_mutex_t    mu;");
+        self.line("nova_park_mutex_t mu;");
         self.line("int             state;      /* 0=UNFORCED 1=RUNNING 2=FORCED */");
         self.line("NovaOnceWaiter* waiters;");
         self.line("nova_bool       has_value;");
@@ -29345,7 +29345,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.line(&format!("{s}{m}* {m}_static_new(NovaClosBase* _init) {{", s = self.top_level_storage_inline(), m = m));
         self.indent += 1;
         self.line(&format!("{m}* _l = ({m}*)nova_alloc(sizeof({m}));", m = m));
-        self.line("nova_mutex_init(&_l->mu);");
+        self.line("nova_park_mutex_init(&_l->mu);");
         self.line("_l->state = 0; _l->waiters = NULL; _l->has_value = false;");
         self.line("_l->poisoned = false; _l->init_clos = _init;");
         self.line("return _l;");
@@ -29359,14 +29359,14 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.line("if (__atomic_load_n(&_l->has_value, __ATOMIC_ACQUIRE)) return _l->value;");
         self.line("/* Fast path B: poisoned — re-panic through effect system. */");
         self.line("if (__atomic_load_n(&_l->poisoned, __ATOMIC_ACQUIRE)) { Nova_Fail_fail(_l->poison_msg); nova_throw(_l->poison_msg); }");
-        self.line("nova_mutex_lock(&_l->mu);");
-        self.line("if (_l->has_value) { nova_mutex_unlock(&_l->mu); return _l->value; }");
-        self.line("if (_l->poisoned) { nova_mutex_unlock(&_l->mu); Nova_Fail_fail(_l->poison_msg); nova_throw(_l->poison_msg); }");
+        self.line("nova_park_mutex_lock(&_l->mu);");
+        self.line("if (_l->has_value) { nova_park_mutex_unlock(&_l->mu); return _l->value; }");
+        self.line("if (_l->poisoned) { nova_park_mutex_unlock(&_l->mu); Nova_Fail_fail(_l->poison_msg); nova_throw(_l->poison_msg); }");
         self.line("if (_l->state == 1 /* RUNNING */) {");
         self.indent += 1;
         self.line("if (_nova_active_slot < 0) {");
         self.indent += 1;
-        self.line("nova_mutex_unlock(&_l->mu);");
+        self.line("nova_park_mutex_unlock(&_l->mu);");
         self.line("for (;;) {");
         self.indent += 1;
         self.line("_nova_cpu_yield();");
@@ -29379,7 +29379,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.line("NovaOnceWaiter _lz_w; _lz_w.scope = _nova_active_scope;");
         self.line("_lz_w.slot = _nova_active_slot; _lz_w.next = _l->waiters; _l->waiters = &_lz_w;");
         self.line("nova_sched_park_with_unlock(_nova_active_scope, _nova_active_slot,");
-        self.line("                            (void(*)(void*))nova_mutex_unlock, &_l->mu);");
+        self.line("                            (void(*)(void*))nova_park_mutex_unlock, &_l->mu);");
         self.line("if (__atomic_load_n(&_l->has_value, __ATOMIC_ACQUIRE)) return _l->value;");
         self.line("Nova_Fail_fail(_l->poison_msg); nova_throw(_l->poison_msg); /* woken after poison */");
         self.line("return _l->value; /* unreachable, silence compiler */");
@@ -29387,7 +29387,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.line("}");
         self.line("/* state == UNFORCED: we become runner */");
         self.line("_l->state = 1;");
-        self.line("nova_mutex_unlock(&_l->mu);");
+        self.line("nova_park_mutex_unlock(&_l->mu);");
         self.line("NovaClosBase* _lz_clos = _l->init_clos;");
         self.line("/* Plan 103.5: clear _nova_handler_Fail so throw→nova_throw→NOVA_TRY */");
         self.line("NovaVtable_Fail* _lz_saved_fail = _nova_handler_Fail;");
@@ -29405,7 +29405,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.indent -= 1;
         self.line("}");
         self.line("_nova_handler_Fail = _lz_saved_fail;");
-        self.line("nova_mutex_lock(&_l->mu);");
+        self.line("nova_park_mutex_lock(&_l->mu);");
         self.line("if (!_lz_panicked) {");
         self.indent += 1;
         self.line("_l->value = _lz_result;");
@@ -29420,7 +29420,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.indent -= 1;
         self.line("}");
         self.line("NovaOnceWaiter* _lz_wk = _l->waiters; _l->waiters = NULL;");
-        self.line("nova_mutex_unlock(&_l->mu);");
+        self.line("nova_park_mutex_unlock(&_l->mu);");
         self.line("while (_lz_wk) { NovaOnceWaiter* _lz_nx = _lz_wk->next;");
         self.line("    nova_sched_wake(_lz_wk->scope, _lz_wk->slot); _lz_wk = _lz_nx; }");
         self.line("if (_lz_panicked) { Nova_Fail_fail(_lz_msg); nova_throw(_lz_msg); }");
