@@ -896,6 +896,24 @@ fn extract_effect_count_line(src: &str) -> (&str, &str) {
 /// reorganized), so calling it unconditionally would break the Plan 209
 /// byte-identical-default guarantee.
 pub fn split_tu(finalized: &str, cu_name: &str, threshold_bytes: usize) -> Result<SplitResult, String> {
+    partition_support(finalized, cu_name, threshold_bytes, &HashSet::new())
+}
+
+pub(super) fn split_program_support(
+    support: &str,
+    cu_name: &str,
+    local_instances: &HashSet<&str>,
+) -> Result<(String, String), String> {
+    let split = partition_support(support, cu_name, usize::MAX, local_instances)?;
+    Ok((split.common_h, split.parts.into_iter().next().unwrap_or_default()))
+}
+
+fn partition_support(
+    finalized: &str,
+    cu_name: &str,
+    threshold_bytes: usize,
+    local_instances: &HashSet<&str>,
+) -> Result<SplitResult, String> {
     let (effect_count_line, rest) = extract_effect_count_line(finalized);
 
     let guard = format!("NOVA_{}_COMMON_H", sanitize_guard(cu_name));
@@ -960,7 +978,7 @@ pub fn split_tu(finalized: &str, cu_name: &str, threshold_bytes: usize) -> Resul
                 // Dedup: drop if a definition with the same name exists
                 // anywhere — the authoritative decl is auto-generated from
                 // that definition instead (see below).
-                let superseded = name.as_deref().map_or(false, |n| defined_names.contains(n));
+                let superseded = name.as_deref().is_some_and(|n| defined_names.contains(n) || local_instances.contains(n));
                 if !superseded {
                     common_h.push_str(unit);
                 }

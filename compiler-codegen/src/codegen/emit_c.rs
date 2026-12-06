@@ -2509,6 +2509,7 @@ pub struct CEmitter {
     /// external never collides; `assert_multi_tu_symbol_uniqueness` (A3)
     /// double-checks this invariant defensively.
     multi_tu_enabled: bool,
+    program_units: Option<super::module_units::ModuleUnits>,
 }
 
 /// Plan 20 Ф.4: per-defer-stmt entry — tracks one `defer { ... }` statement.
@@ -3122,6 +3123,7 @@ impl CEmitter {
             multi_tu_enabled: std::env::var("NOVA_MULTI_TU")
                 .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
                 .unwrap_or(false),
+            program_units: None,
         }
     }
 
@@ -5641,6 +5643,22 @@ impl CEmitter {
     }
 
     pub fn emit_module(mut self, module: &Module) -> Result<(String, Vec<String>), String> {
+        self.emit_module_inner(module)
+    }
+
+    pub fn emit_program_modules(
+        mut self,
+        module: &Module,
+        cu_name: &str,
+    ) -> Result<(super::module_units::ProgramModules, Vec<String>), String> {
+        self.multi_tu_enabled = true;
+        self.program_units = Some(super::module_units::ModuleUnits::new(module));
+        let (support, warnings) = self.emit_module_inner(module)?;
+        let units = self.program_units.take().expect("program module emission initialized");
+        Ok((units.finish(&support, cu_name)?, warnings))
+    }
+
+    fn emit_module_inner(&mut self, module: &Module) -> Result<(String, Vec<String>), String> {
         // [M-consume-rebind-nested-block-shadow] (Plan 172.13): copy the
         // alpha_rename-computed span set so `Stmt::Let` can look up its own
         // span below.
@@ -7807,13 +7825,13 @@ impl CEmitter {
             };
             for item in &module.items {
                 if let Item::Fn(f) = item {
-                    register_fn_protocol_params(f, &mut self);
+                    register_fn_protocol_params(f, self);
                 }
             }
             for pf in &module.peer_files {
                 for item in &pf.items_here {
                     if let Item::Fn(f) = item {
-                        register_fn_protocol_params(f, &mut self);
+                        register_fn_protocol_params(f, self);
                     }
                 }
             }
@@ -9387,7 +9405,13 @@ impl CEmitter {
                 if should_skip_fn(f) { continue; } // Plan 62.D bis-1: D29 shadow
                 if is_dead_free_fn(f) { continue; } // Plan 81 Ф.7.2: DCE
                 if is_dead_method(f) { continue; }  // Plan 159 Ф.1: method DCE
+                let start = self.out.len();
+                let deferred_start = self.deferred_impls.len();
                 self.emit_fn(f)?;
+                if let Some(units) = &mut self.program_units {
+                    units.push(f.span.file_id, &self.out.split_off(start));
+                    units.push(f.span.file_id, &self.deferred_impls.split_off(deferred_start));
+                }
             }
         }
 
@@ -10146,8 +10170,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // Вызов стоит ДО частичного move `self` ниже. Молчание здесь и было
         // ложным обещанием защиты в release-сборке.
         self.report_debug_erasure();
-        let strict_errors = self.strict_errors.into_inner();
-        let warnings = self.warnings.into_inner();
+        let strict_errors = self.strict_errors.take();
+        let warnings = self.warnings.take();
         if !strict_errors.is_empty() {
             // Deduplicate (один site может быть hit multiple раз на разных
             // generic instantiations — diagnostic message identical).
@@ -10161,7 +10185,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 count, unique.join("\n\n")
             ));
         }
-        Ok((self.out, warnings))
+        Ok((std::mem::take(&mut self.out), warnings))
     }
 
     /// Plan 209 Ф.1 (A4): multi-TU-aware wrapper around `emit_module`.
@@ -27547,7 +27571,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // (line ~23846).
         let saved_var_boxed = std::mem::take(&mut self.var_boxed);
         self.indent = 0;
-        self.line(&format!("{}{} {}({}) {{", self.top_level_storage(), ret_c, mono_name, params_str));
+        let signature = format!("{} {}({})", ret_c, mono_name, params_str);
+        let storage = if self.program_units.is_some() { "static " } else { self.top_level_storage() };
+        self.line(&format!("{storage}{signature} {{"));
         self.indent += 1;
         // Plan 143.2: prologue safepoint. The monomorphized instance inherits
         // the KEEP-status of its SOURCE template (`fn_decl`), so a recursive
@@ -28078,7 +28104,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         if !self.lambda_impls.is_empty() {
             self.out.push_str(&std::mem::take(&mut self.lambda_impls));
         }
-        self.out.push_str(&fn_body);
+        if let Some(units) = &mut self.program_units {
+            units.insert_instance(mono_name, signature, fn_body)?;
+        } else {
+            self.out.push_str(&fn_body);
+        }
         self.current_type_subst = saved_subst;
         self.current_emit_file_id = saved_emit_file_id_mono; // [M-sync-crossmodule…] D381
         // Plan 172.14 (sret/_out §2): restore sret-режима тела.
@@ -29286,7 +29316,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         let saved_out = std::mem::take(&mut self.out);
         let saved_indent = self.indent;
         self.indent = 0;
-        self.line(&format!("{}{} {}({}) {{", self.top_level_storage(), ret_c, mono_name, params_str));
+        let signature = format!("{} {}({})", ret_c, mono_name, params_str);
+        let storage = if self.program_units.is_some() { "static " } else { self.top_level_storage() };
+        self.line(&format!("{storage}{signature} {{"));
         self.indent += 1;
         // Plan 143.2: prologue safepoint. The monomorphized instance inherits
         // the KEEP-status of its SOURCE template (`fn_decl`), so a recursive
@@ -29488,7 +29520,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         if !self.lambda_impls.is_empty() {
             self.out.push_str(&std::mem::take(&mut self.lambda_impls));
         }
-        self.out.push_str(&fn_body);
+        if let Some(units) = &mut self.program_units {
+            units.insert_instance(mono_name, signature, fn_body)?;
+        } else {
+            self.out.push_str(&fn_body);
+        }
         // Restore type substitution
         self.current_type_subst = saved_subst;
         self.current_fn_param_typerefs = saved_param_typerefs;
