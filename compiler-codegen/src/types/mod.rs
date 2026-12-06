@@ -46838,7 +46838,7 @@ impl LinearityRegistry {
         // back-edge — the field that closes the cycle is already being checked,
         // and a genuine consume/no_copy field elsewhere is still discovered on
         // its own forward edge). Public signature unchanged.
-        let mut visited: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let mut visited = HashSet::new();
         self.type_consume_level_v(t, module, &mut visited)
     }
 
@@ -46854,59 +46854,60 @@ impl LinearityRegistry {
         }
     }
 
-    fn type_consume_level_v(
+    fn type_consume_level_v<'m>(
         &self,
-        t: &TypeRef,
-        module: &Module,
-        visited: &mut std::collections::HashSet<String>,
+        t: &'m TypeRef,
+        module: &'m Module,
+        visited: &mut std::collections::HashSet<&'m str>,
     ) -> Option<ConsumeLevel> {
         match t {
             TypeRef::Named { path, generics, .. } => {
                 // Direct consume/no_copy-type.
-                let name = path.last().cloned().unwrap_or_default();
-                let mut level = self.consume_levels.get(&name).copied();
+                let name = path.last().map(String::as_str).unwrap_or_default();
+                let mut level = self.consume_levels.get(name).copied();
                 // Generic wrap: Option[Transaction], Box[Tx], Wrapper[T].
                 for a in generics {
                     level = Self::combine_consume_level(level, self.type_consume_level_v(a, module, visited));
                 }
                 // Record/sum lookup: own fields consume/no_copy-typed? Guard
                 // against recursive named-type cycles (see doc above).
-                if !visited.insert(name.clone()) {
+                let Some(td) = module.items.first_type_decl(name) else {
+                    return level;
+                };
+                if !visited.insert(name) {
                     return level;
                 }
-                let field_level = module.items.first_type_decl(&name).and_then(|td| {
-                    match &td.kind {
-                        TypeDeclKind::Record(fields) =>
-                            fields.iter().fold(None, |acc, f| {
-                                let f_level = if f.consume {
-                                    Some(ConsumeLevel::MustConsume)
-                                } else {
-                                    self.type_consume_level_v(&f.ty, module, visited)
-                                };
-                                Self::combine_consume_level(acc, f_level)
-                            }),
-                        TypeDeclKind::Sum(variants) =>
-                            variants.iter().fold(None, |acc, v| {
-                                let v_level = match &v.kind {
-                                    SumVariantKind::Tuple(payloads) =>
-                                        payloads.iter().fold(None, |a2, p|
-                                            Self::combine_consume_level(a2, self.type_consume_level_v(p, module, visited))),
-                                    SumVariantKind::Record(fields) =>
-                                        fields.iter().fold(None, |a2, f| {
-                                            let f_level = if f.consume {
-                                                Some(ConsumeLevel::MustConsume)
-                                            } else {
-                                                self.type_consume_level_v(&f.ty, module, visited)
-                                            };
-                                            Self::combine_consume_level(a2, f_level)
-                                        }),
-                                    SumVariantKind::Unit => None,
-                                };
-                                Self::combine_consume_level(acc, v_level)
-                            }),
-                        _ => None,
-                    }
-                });
+                let field_level = match &td.kind {
+                    TypeDeclKind::Record(fields) =>
+                        fields.iter().fold(None, |acc, f| {
+                            let f_level = if f.consume {
+                                Some(ConsumeLevel::MustConsume)
+                            } else {
+                                self.type_consume_level_v(&f.ty, module, visited)
+                            };
+                            Self::combine_consume_level(acc, f_level)
+                        }),
+                    TypeDeclKind::Sum(variants) =>
+                        variants.iter().fold(None, |acc, v| {
+                            let v_level = match &v.kind {
+                                SumVariantKind::Tuple(payloads) =>
+                                    payloads.iter().fold(None, |a2, p|
+                                        Self::combine_consume_level(a2, self.type_consume_level_v(p, module, visited))),
+                                SumVariantKind::Record(fields) =>
+                                    fields.iter().fold(None, |a2, f| {
+                                        let f_level = if f.consume {
+                                            Some(ConsumeLevel::MustConsume)
+                                        } else {
+                                            self.type_consume_level_v(&f.ty, module, visited)
+                                        };
+                                        Self::combine_consume_level(a2, f_level)
+                                    }),
+                                SumVariantKind::Unit => None,
+                            };
+                            Self::combine_consume_level(acc, v_level)
+                        }),
+                    _ => None,
+                };
                 visited.remove(&name);
                 Self::combine_consume_level(level, field_level)
             }
@@ -51001,6 +51002,7 @@ fn turbofish_ctor_type_ref(e: &Expr) -> Option<TypeRef> {
 struct NoCopyIndex<'a> {
     record_fields: HashMap<String, &'a Vec<RecordField>>,
     fns: HashMap<(Option<String>, String), &'a FnDecl>,
+    affine_named_types: std::cell::RefCell<HashMap<String, bool>>,
 }
 
 impl<'a> NoCopyIndex<'a> {
@@ -51027,7 +51029,7 @@ impl<'a> NoCopyIndex<'a> {
         for pf in &module.peer_files {
             index_items(&pf.items_here);
         }
-        NoCopyIndex { record_fields, fns }
+        NoCopyIndex { record_fields, fns, affine_named_types: Default::default() }
     }
 
     fn field_type(&self, type_name: &str, field_name: &str) -> Option<&TypeRef> {
@@ -51141,11 +51143,30 @@ impl<'a, 'b> NoCopyWalk<'a, 'b> {
             return None;
         }
         let ty = self.resolve_path_type(e)?;
-        if self.lin_reg.type_is_no_copy(&ty, self.module) {
+        if self.is_affine_type(&ty) {
             Some(ty)
         } else {
             None
         }
+    }
+
+    fn is_affine_type(&self, ty: &TypeRef) -> bool {
+        let TypeRef::Named { path, generics, .. } = ty else {
+            return self.lin_reg.type_is_no_copy(ty, self.module);
+        };
+        let Some(name) = path.last().filter(|_| generics.is_empty()) else {
+            return self.lin_reg.type_is_no_copy(ty, self.module);
+        };
+        // At the root of a traversal, an unapplied named type is classified
+        // by its final name in the current immutable module and registry.
+        // Generic arguments and the visited set affect recursive queries.
+        let memo = &self.idx.affine_named_types;
+        if let Some(affine) = memo.borrow().get(name).copied() {
+            return affine;
+        }
+        let affine = self.lin_reg.type_is_no_copy(ty, self.module);
+        memo.borrow_mut().insert(name.clone(), affine);
+        affine
     }
 
     fn resolve_callee(&self, func: &Expr) -> Option<&'a FnDecl> {
@@ -51761,17 +51782,10 @@ fn check_consume(
                     // флагман-примеров против `nova-tls` (`stream.nv:376`) уже ПОСЛЕ
                     // слияния — приёмка окна этого не проверила.
                     ctx.self_recv_is_mut = recv.mutable || recv.consume;
-                    for it in &module.items {
-                        if let Item::Type(td) = it {
-                            if td.name == recv.type_name {
-                                if let TypeDeclKind::Record(fields) = &td.kind {
-                                    for field in fields {
-                                        if field.consume {
-                                            ctx.init_field_live(&field.name);
-                                        }
-                                    }
-                                }
-                                break;
+                    if let Some(td) = module.items.first_type_decl(&recv.type_name) {
+                        if let TypeDeclKind::Record(fields) = &td.kind {
+                            for field in fields.iter().filter(|field| field.consume) {
+                                ctx.init_field_live(&field.name);
                             }
                         }
                     }
@@ -64148,6 +64162,28 @@ mod p248_mech_no_copy_tests {
              make the containing type Affine too — same wrap-transitivity \
              `type_is_consume` already has for MustConsume"
         );
+    }
+
+    #[test]
+    fn no_copy_memo_keeps_generic_arguments_in_the_query() {
+        let module = parse_ok("#no_copy\ntype Handle value priv { n u32 }\n");
+        let registry = LinearityRegistry::build(&module);
+        let index = NoCopyIndex::build(&module);
+        let walk = NoCopyWalk {
+            idx: &index,
+            lin_reg: &registry,
+            module: &module,
+            self_type: None,
+            scope: HashMap::new(),
+        };
+        assert!(!walk.is_affine_type(&named("Option")));
+        let mut applied = named("Option");
+        let TypeRef::Named { generics, .. } = &mut applied else {
+            unreachable!();
+        };
+        generics.push(named("Handle"));
+        assert!(walk.is_affine_type(&applied));
+        assert!(!walk.is_affine_type(&named("Option")));
     }
 
     #[test]
