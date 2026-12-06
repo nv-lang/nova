@@ -2225,11 +2225,13 @@ typedef struct {
      * entry arms it, and again once the entry disarms it ahead of its
      * epilogue). `_nova_cancel_no_handler` (effects.c) longjmps here to retire
      * exactly this one fiber when a cancel arrives with no fail-frame left to
-     * catch it, instead of ending the whole process. LAST base field — MUST be
-     * mirrored as such in ALL THREE codegen SpawnCtx_N layouts (emit_c.rs
-     * emit_spawn + emit_parfor_drain_fiber, emit_detach/emit_detach.rs); same
-     * FATAL-if-forgotten discipline as schedlink above (a missing mirror makes
-     * the runtime's anchor write land on the first user-capture field). */
+     * catch it, instead of ending the whole process. Followed only by
+     * `_nova_select_pool` below (the LAST base field); both are mirrored by
+     * `emit_spawn_ctx_anchor_field` in ALL THREE codegen SpawnCtx_N layouts
+     * (emit_c.rs emit_spawn + emit_parfor_drain_fiber,
+     * emit_detach/emit_detach.rs); same FATAL-if-forgotten discipline as
+     * schedlink above (a missing mirror makes the runtime's anchor write
+     * land on the first user-capture field). */
     NovaFiberAnchor*     _nova_fiber_anchor;
     /* Plan 244 Ф.2: per-fiber free list of `select` waiters of
      * std.concurrency.nvchan (a `NovaSelectPool`, channels.h), NULL until

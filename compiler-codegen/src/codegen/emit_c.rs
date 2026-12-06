@@ -15173,8 +15173,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // silent corruption / heap overflow past the pool class.
         let _ = writeln!(self.lambda_forward_decls,
             "    mco_coro* schedlink;");
-        // [221.1 №431 остаток] Fiber-exit anchor — LAST base field. Same
-        // FATAL-if-omitted property as schedlink above.
+        // [221.1 №431 остаток] Fiber-exit anchor + Plan 244 Ф.2
+        // _nova_select_pool (the LAST base field) — same FATAL-if-omitted
+        // property as schedlink above.
         self.emit_spawn_ctx_anchor_field();
         // User capture fields follow base fields.
         for (cap, ty, by_value) in &captures {
@@ -16575,7 +16576,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             "    nova_atomic_int _nova_park_state;");
         let _ = writeln!(self.lambda_forward_decls,
             "    mco_coro* schedlink;");
-        // [221.1 №431 остаток] Fiber-exit anchor — LAST base field.
+        // [221.1 №431 остаток] Fiber-exit anchor + Plan 244 Ф.2
+        // _nova_select_pool (the LAST base field).
         self.emit_spawn_ctx_anchor_field();
         let _ = writeln!(self.lambda_forward_decls,
             "    Nova_ChanReader* _nova_pf_rx;");
