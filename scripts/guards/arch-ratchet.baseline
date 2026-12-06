@@ -1428,7 +1428,11 @@
 # 0.1.13 merge (thr_itraw82jih): mono promoted-local scoping (+14) and the
 #   ready-path steps 1+2 (+33) both raise emit_c over the 70303 base:
 #   70303 + 14 + 33 = 70350, confirmed by the ratchet on the merged tree.
-lines=70350
+# Plan 297 merge into the 0.1.13 line (thr_itraw82jih): emit_c 70350 -> 70386 (+36) --
+#   per-module CU emission (module units, shared header, static instances) and the
+#   scope write journal replacing the HashMap clones (codegen ~36 s -> ~2.4 s on
+#   Canopus; 930 conformance artifacts byte-identical). Measured on the merged tree.
+lines=70386
 xfer=247
 infer=247
 # 2026-08-06 (окно p172-lit-ctor-eq, репро-регресс `neg_str_from_retracted`):
