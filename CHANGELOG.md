@@ -22,6 +22,11 @@ Oracle compiles Nova to C and then to a native binary.
 
 ### Added
 
+- The pointer signed-difference method is `p.offset_from(q)` (D216 amend
+  2026-12-06): `p - q` in elements, order is the sign, and the name forms
+  the inverse pair with `p.offset(n)`. The former name `dist` is retracted
+  with a hard error on pointer receivers (`E_POINTER_DIST_RENAMED`);
+  user-defined `@dist` methods on other types are unaffected.
 - Unsafe pointer methods for bulk memory (plan 174.5, D216):
   `p.copy_from(src, n)` copies `n` elements from `src` into `p` (overlap is
   allowed); `copy_from_nonoverlapping` requires ranges that do not overlap.
