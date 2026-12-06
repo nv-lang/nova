@@ -4566,6 +4566,7 @@ mod tests {
         // `type Shape | Nought | Dot(int) | Ring { r int }`
         let variants = vec![
             SumVariant {
+                indirect: false,
                 name: "Nought".to_string(),
                 kind: SumVariantKind::Unit,
                 discriminant: None,
@@ -4574,6 +4575,7 @@ mod tests {
                 doc: None,
             },
             SumVariant {
+                indirect: false,
                 name: "Dot".to_string(),
                 kind: SumVariantKind::Tuple(vec![type_ref_named("int")]),
                 discriminant: None,
@@ -4582,6 +4584,7 @@ mod tests {
                 doc: None,
             },
             SumVariant {
+                indirect: false,
                 name: "Ring".to_string(),
                 kind: SumVariantKind::Record(vec![RecordField {
                     name: "r".to_string(),
@@ -4706,6 +4709,7 @@ mod tests {
         let td = TypeDecl {
             name: "Holder".to_string(),
             kind: TypeDeclKind::Sum(vec![SumVariant {
+                indirect: false,
                 name: "Has".to_string(),
                 kind: SumVariantKind::Tuple(vec![type_ref_named("Widget")]),
                 discriminant: None,

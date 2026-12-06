@@ -8,28 +8,17 @@
 //! not measure it, so the mechanism lives here and `emit_c.rs` keeps only the
 //! call sites.
 //!
-//! SCOPE, and why it is this narrow. A4 takes payload-less, non-generic,
-//! unfenced sums only. Two consequences of that choice REMOVE work rather than
-//! add it, and both are worth stating because they are easy to mistake for
-//! oversights:
-//!
-//!   * payload-less means ZERO inline edges, so such a sum is non-recursive by
-//!     construction -- the A2 detector is not consulted here at all. It starts
-//!     earning its keep at A7, where payload-carrying sums arrive.
-//!   * payload-less means there is no `->payload.<V>` anywhere, so the four
-//!     hard-coded payload accessors in the match emitter are unreachable for
-//!     this class. Only the TAG accessor has to learn the value form.
-//!
-//! D507 allows Option to embed a value sum with its own presence tag.
-//! Other generic arguments, slice elements and pointees stay on the
-//! original path until their storage supports value sums.
+//! A4 enables small unit-only sums. D507 and A6 permit Option and Vec to
+//! carry the same value representation. A7 adds small sums whose variant
+//! fields are complete in the C prelude, including explicit boxed payloads.
+//! Other generic arguments, slices and pointees still pin the representation.
 //!
 //! `NOVA_KILL_A4=1` restores the previous emission byte for byte.
 
 use std::collections::{HashMap, HashSet};
 
 use super::{CEmitter, RUNTIME_DEFINED_TYPES};
-use crate::ast::{Item, Module, SumVariant, TypeDeclKind, TypeRef};
+use crate::ast::{Item, Module, SumVariant, SumVariantKind, TypeDeclKind, TypeRef};
 
 /// A4: sums whose C name appears in HAND-WRITTEN runtime C (`nova_rt/*.h`,
 /// `*.c`), so their representation is pinned by code the compiler does not
@@ -207,25 +196,8 @@ impl CEmitter {
         }
     }
 
-    /// Plan 172.14 F.2 atom A4 -- which sums are emitted as an inline
-    /// `NovaValue_<X>` tag struct instead of a `nova_alloc`'d `Nova_<X>*`?
-    ///
-    /// A4 deliberately takes the narrowest class that still exercises the whole
-    /// mechanism: **payload-less, non-generic, unfenced** sums. Two consequences
-    /// of that choice are worth stating, because they remove work rather than add
-    /// it:
-    ///
-    ///  - payload-less means ZERO inline edges, so such a sum is non-recursive by
-    ///    construction. The A2 detector is not consulted here; it starts earning
-    ///    its keep at A7, where payload-carrying sums arrive.
-    ///  - payload-less means there is no `->payload.<V>` access anywhere, so the
-    ///    four hard-coded payload accessors in the match emitter are unreachable
-    ///    for this class. Only the TAG accessor has to learn the value form.
-    ///
-    /// The fence (see `a4_collect_poisoned_*`) keeps `Vec[X]`, slice
-    /// elements, pointers and erased generic arguments on the old path, so this
-    /// atom changes the representation of ONE type at a time and never a second
-    /// type's layout as a side effect.
+    /// Select sums with a known value representation. An external signature
+    /// or an unsupported container pins the representation for the entire CU.
     pub(super) fn build_value_sum_set(&mut self, module: &Module) {
         if Self::a4_value_sums_disabled() {
             return;
@@ -370,12 +342,6 @@ impl CEmitter {
             if variants.is_empty() {
                 continue;
             }
-            if !variants
-                .iter()
-                .all(|v| matches!(v.kind, crate::ast::SumVariantKind::Unit))
-            {
-                continue;
-            }
             if !t.generics.is_empty() {
                 continue;
             }
@@ -394,6 +360,13 @@ impl CEmitter {
             if poisoned.contains(&t.name) {
                 continue;
             }
+            if variants.iter().any(|v| !matches!(v.kind, SumVariantKind::Unit)) {
+                if t.consume || !t.attrs.is_empty() {
+                    continue;
+                }
+                let Some(layout) = Self::small_sum_layout(variants) else { continue };
+                self.value_sum_layouts.insert(format!("NovaValue_{}", t.name), layout);
+            }
             self.value_sum_names.insert(t.name.clone());
         }
 
@@ -403,6 +376,83 @@ impl CEmitter {
             eprintln!("[a4-valuesum] eligible={} names={}", names.len(),
                       names.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(","));
         }
+    }
+
+    // This first payload path covers types already complete in the C prelude.
+    // The aligned union bounds the size used by the shared D488 parameter ABI.
+    fn small_sum_layout(variants: &[SumVariant]) -> Option<(i64, i64)> {
+        fn align_up(size: i64, align: i64) -> i64 {
+            (size + align - 1) / align * align
+        }
+        let (tag_size, tag_align) = Self::c_leaf_size_align("int32_t")?;
+        let mut union_size = 0;
+        let mut union_align = 1;
+        for variant in variants {
+            if variant.discriminant.is_some_and(|tag| i32::try_from(tag).is_err()) {
+                return None;
+            }
+            let fields = Self::small_variant_fields(variant)?;
+            if fields.is_empty() {
+                if !matches!(variant.kind, SumVariantKind::Unit) {
+                    return None;
+                }
+                continue;
+            }
+            let mut size = 0;
+            let mut align = 1;
+            for (_, c_type) in fields {
+                let (field_size, field_align) = Self::c_leaf_size_align(c_type)?;
+                size = align_up(size, field_align) + field_size;
+                align = align.max(field_align);
+            }
+            if variant.indirect {
+                (size, align) = Self::c_leaf_size_align("void*")?;
+            }
+            union_size = union_size.max(align_up(size, align));
+            union_align = union_align.max(align);
+        }
+        let align = tag_align.max(union_align);
+        let size = align_up(align_up(tag_size, union_align) + union_size, align);
+        (size <= super::value_abi::VALUE_BYREF_THRESHOLD_BYTES).then_some((size, align))
+    }
+
+    fn small_variant_fields(variant: &SumVariant) -> Option<Vec<(String, &'static str)>> {
+        fn c_type(ty: &TypeRef) -> Option<&'static str> {
+            let TypeRef::Named { path, generics, .. } = ty else { return None };
+            if path.len() == 1 && generics.is_empty() {
+                return CEmitter::primitive_name_to_c(&path[0]);
+            }
+            None
+        }
+        match &variant.kind {
+            SumVariantKind::Unit => Some(Vec::new()),
+            SumVariantKind::Tuple(types) => types.iter().enumerate()
+                .map(|(index, ty)| Some((format!("_{index}"), c_type(ty)?)))
+                .collect(),
+            SumVariantKind::Record(fields) => fields.iter()
+                .map(|field| Some((Self::mangle_field_name(&field.name), c_type(&field.ty)?)))
+                .collect(),
+        }
+    }
+
+    pub(super) fn sum_match_payload_field(
+        &self, sum: &str, c_type: &str, sum_name: &str, variant: &str, field: &str,
+    ) -> String {
+        if self.value_sum_names.contains(sum_name) && !c_type.ends_with('*') {
+            return self.sum_payload_field(sum, &self.a4_sum_c_type(sum_name), variant, field);
+        }
+        self.sum_payload_field(sum, c_type, variant, field)
+    }
+
+    pub(super) fn sum_payload_field(
+        &self, sum: &str, c_type: &str, variant: &str, field: &str,
+    ) -> String {
+        let type_name = c_type.strip_prefix("NovaValue_");
+        let sum_access = if type_name.is_some() && !c_type.ends_with('*') { "." } else { "->" };
+        let payload_access = if type_name.is_some_and(|name| self.indirect_sum_variants
+            .contains(&(name.to_string(), variant.to_string()))) { "->" } else { "." };
+        let variant = Self::mangle_field_name(variant);
+        format!("{sum}{sum_access}payload.{variant}{payload_access}{field}")
     }
 
     /// A4: forward-decl + `type_aliases` registration for an eligible sum.
@@ -419,15 +469,8 @@ impl CEmitter {
             return false;
         }
         let TypeDeclKind::Sum(variants) = &t.kind else { return false };
-        // The COMPLETE definition goes into the forward-decl buffer, not just a
-        // `typedef struct`. A field of value type needs a complete struct, and
-        // record bodies are emitted before `emit_sum_type` runs -- a forward
-        // declaration alone gives "field has incomplete type", which is exactly
-        // what conformance reported for `NovaValue_PathStyle` embedded in a
-        // record. Emitting the whole thing this early is sound only because a
-        // payload-less sum has ZERO dependencies on other user types: its body
-        // is one tag word. A payload-carrying sum (A7) will have to join the
-        // unified value-type topo-sort instead.
+        // A by-value field needs the complete definition here. A7 only uses
+        // this early path when every field type is in the prelude.
         let mut decl = String::new();
         decl.push_str("typedef enum {
 ");
@@ -443,9 +486,31 @@ impl CEmitter {
 ", fb));
         decl.push_str(&format!("typedef struct NovaValue_{0} NovaValue_{0};
 ", fb));
-        decl.push_str(&format!(
-            "struct NovaValue_{} {{ Nova_{}_Tag tag; }};
-", fb, fb));
+        if self.value_sum_layouts.contains_key(&format!("NovaValue_{fb}")) {
+            decl.push_str(&format!("struct NovaValue_{fb} {{ Nova_{fb}_Tag tag; union {{\n"));
+            for variant in variants {
+                let fields = Self::small_variant_fields(variant).expect("eligible value sum");
+                if fields.is_empty() {
+                    continue;
+                }
+                let name = Self::mangle_field_name(&variant.name);
+                decl.push_str("    struct {");
+                for (field, c_type) in fields {
+                    decl.push_str(&format!(" {c_type} {field};"));
+                }
+                let ptr = if variant.indirect {
+                    self.indirect_sum_variants.insert((fb.to_string(), variant.name.clone()));
+                    "*"
+                } else {
+                    ""
+                };
+                decl.push_str(&format!(" }} {ptr}{name};\n"));
+            }
+            decl.push_str("} payload; };\n");
+        } else {
+            decl.push_str(&format!(
+                "struct NovaValue_{} {{ Nova_{}_Tag tag; }};\n", fb, fb));
+        }
         self.user_type_fwd_decls.push_str(&decl);
         self.type_aliases
             .insert(t.name.clone(), format!("NovaValue_{}", fb));
@@ -508,14 +573,14 @@ impl CEmitter {
         Some(format!("(({})(({}).tag))", target_c, v))
     }
 
-    /// A4: an inline payload-less sum IS its tag, so equality is a tag compare on
-    /// values. Consulted before the generic `NovaValue_` record arm of
-    /// `emit_field_eq`, which would look for a record schema this type does not
-    /// have and fall through to a struct `==` that C rejects.
+    /// Value sum equality uses the common payload comparison when needed.
     pub(super) fn a4_value_sum_eq(&self, cty: &str, l: &str, r: &str) -> Option<String> {
         let bare = cty.strip_prefix("NovaValue_")?;
         if cty.ends_with('*') || !self.value_sum_names.contains(bare) {
             return None;
+        }
+        if self.value_sum_layouts.contains_key(cty) {
+            return Some(self.structural_eq_body_for_ptr(bare, cty, l, r, 0));
         }
         Some(format!("(({}).tag == ({}).tag)", l, r))
     }
@@ -528,49 +593,56 @@ impl CEmitter {
             || (scr_ty.starts_with("NovaValue_") && !scr_ty.ends_with('*'))
     }
 
-    /// A4: emit the inline tag struct and by-value constructors. Returns `false`
-    /// when the sum is not eligible, leaving `emit_sum_type` to take its usual
-    /// heap path.
+    /// Emit constructors for the value layout declared in the forward pass.
     pub(super) fn emit_value_sum_type(&mut self, name: &str, variants: &[SumVariant]) -> bool {
-        // Plan 172.14 F.2 atom A4: payload-less, non-generic, unfenced sum ->
-        // inline `NovaValue_X { tag; }`, with constructors returning it by value.
-        // The tag ENUM keeps its `Nova_X_Tag` / `NOVA_TAG_X_V` spelling, so every
-        // existing reference to a tag constant is untouched and only the carrier
-        // changes. There is no union here at all -- payload-less is precisely the
-        // class with nothing to put in one, which is why it is the first atom.
         if !self.value_sum_names.contains(name) {
             return false;
         }
-        {
-            // Enum + struct were already emitted into the forward-decl buffer by
-            // `a4_fwd_decl_value_sum`; only the constructors belong here, where
-            // they still precede every function body that calls them.
-            for v in variants {
-                self.line(&format!(
-                    "{storage}NovaValue_{name} nova_make_{name}_{var}(void) {{",
-                    storage = self.top_level_storage(), name = name, var = v.name));
-                self.indent += 1;
-                self.line(&format!("NovaValue_{} _r;", name));
-                self.line(&format!("_r.tag = NOVA_TAG_{}_{};", name, v.name));
-                self.line("return _r;");
-                self.indent -= 1;
-                self.line("}");
-                self.line("");
+        let mut schema = HashMap::new();
+        let c_name = format!("NovaValue_{name}");
+        for v in variants {
+            let fields = Self::small_variant_fields(v).expect("eligible value sum");
+            let args = fields.iter().enumerate().map(|(i, (_, t))| format!("{t} _{i}"))
+                .collect::<Vec<_>>().join(", ");
+            let params = if args.is_empty() { "void" } else { &args };
+            let var = &v.name;
+            self.line(&format!(
+                "{storage}{c_name} nova_make_{name}_{var}({params}) {{",
+                storage = self.top_level_storage()
+            ));
+            self.indent += 1;
+            self.line(&format!("{c_name} _r;"));
+            self.line(&format!("_r.tag = NOVA_TAG_{name}_{var};"));
+            if v.indirect && !fields.is_empty() {
+                let member = format!("_r.payload.{}", Self::mangle_field_name(var));
+                self.line(&format!("{member} = nova_alloc(sizeof(*{member}));"));
             }
-            let empty_schema: HashMap<String, Vec<String>> =
-                variants.iter().map(|v| (v.name.clone(), Vec::new())).collect();
-            let variant_order: Vec<String> =
-                variants.iter().map(|v| v.name.clone()).collect();
-            let c_name = format!("NovaValue_{}", name);
-            self.sum_schema_registry.register_user_sum(
-                name,
-                &empty_schema,
-                &c_name,
-                crate::codegen::sum_schema_registry::SumAbi::ValueTagPayload,
-                &variant_order,
-            );
-            self.sum_schemas.insert(name.to_string(), empty_schema);
+            for (i, (field, _)) in fields.iter().enumerate() {
+                let target = self.sum_payload_field("_r", &c_name, var, field);
+                self.line(&format!("{target} = _{i};"));
+            }
+            self.line("return _r;");
+            self.indent -= 1;
+            self.line("}");
+            self.line("");
+            if let SumVariantKind::Record(record) = &v.kind {
+                self.record_variant_field_order.insert(
+                    format!("{name}::{var}"), record.iter().map(|f| f.name.clone()).collect(),
+                );
+                for (field, (_, c_type)) in record.iter().zip(&fields) {
+                    self.record_variant_field_types.insert(
+                        format!("{name}::{var}::{}", field.name), c_type.to_string(),
+                    );
+                }
+            }
+            schema.insert(var.clone(), fields.into_iter().map(|(_, c)| c.to_string()).collect());
         }
+        let variant_order: Vec<String> = variants.iter().map(|v| v.name.clone()).collect();
+        self.sum_schema_registry.register_user_sum(
+            name, &schema, &c_name,
+            crate::codegen::sum_schema_registry::SumAbi::ValueTagPayload, &variant_order,
+        );
+        self.sum_schemas.insert(name.to_string(), schema);
         true
     }
 }

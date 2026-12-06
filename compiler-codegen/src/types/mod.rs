@@ -8236,7 +8236,7 @@ impl<'a> TypeCheckCtx<'a> {
         match &td.kind {
             TypeDeclKind::Sum(variants) => {
                 let mut out: Vec<&TypeRef> = Vec::new();
-                for v in variants {
+                for v in variants.iter().filter(|v| !v.indirect) {
                     match &v.kind {
                         crate::ast::SumVariantKind::Unit => {}
                         crate::ast::SumVariantKind::Tuple(tys) => out.extend(tys.iter()),
@@ -62343,6 +62343,7 @@ mod named_tuple_ctor_infer_tests {
             span: dummy_span(),
         };
         let variant = SumVariant {
+            indirect: false,
             name: variant_name.to_string(),
             kind: SumVariantKind::Tuple(vec![payload]),
             discriminant: None,

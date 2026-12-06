@@ -1010,6 +1010,8 @@ pub struct CEmitter {
     /// tag struct instead of a heap `Nova_<X>*`. Payload-less, non-generic
     /// and unfenced only; see `build_value_sum_set`.
     value_sum_names: HashSet<String>,
+    value_sum_layouts: HashMap<String, (i64, i64)>,
+    indirect_sum_variants: HashSet<(String, String)>,
     /// Maps sum type name → variant name → field types (positional)
     sum_schemas: HashMap<String, HashMap<String, Vec<String>>>,
     /// [M-sync-crossmodule-samename-type-collision] Collision-aware nominal-type
@@ -2838,6 +2840,8 @@ impl CEmitter {
             named_tuple_field_defaults: HashMap::new(),
             value_record_names: HashSet::new(),
             value_sum_names: HashSet::new(),
+            value_sum_layouts: HashMap::new(),
+            indirect_sum_variants: HashSet::new(),
             sum_schemas: HashMap::new(),
             colliding_type_names: HashSet::new(),
             generic_colliding_names: HashSet::new(),
@@ -23302,6 +23306,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             if variants.is_empty() {
                 return format!("((void)({}), (void)({}), 1)", l, r);
             }
+            let accessor = if cty.ends_with('*') { "->" } else { "." };
             let mut field_conds: Vec<String> = Vec::new();
             // [M-codegen-emission-nondeterminism] fix (2026-07-20): `variants` is a
             // `HashMap<String, Vec<String>>` (legacy `sum_schemas` value) — Rust's
@@ -23333,24 +23338,24 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         let (li, ri) = match rec_order.as_ref().and_then(|o| o.get(i)) {
                             Some(fname) => {
                                 let mfn = Self::mangle_field_name(fname);
-                                (format!("({})->payload.{}.{}", l, Self::mangle_field_name(&var_name), mfn),
-                                 format!("({})->payload.{}.{}", r, Self::mangle_field_name(&var_name), mfn))
+                                (self.sum_payload_field(&format!("({l})"), cty, var_name, &mfn),
+                                 self.sum_payload_field(&format!("({r})"), cty, var_name, &mfn))
                             }
-                            None => (format!("({})->payload.{}._{}", l, Self::mangle_field_name(&var_name), i),
-                                     format!("({})->payload.{}._{}", r, Self::mangle_field_name(&var_name), i)),
+                            None => (self.sum_payload_field(&format!("({l})"), cty, var_name, &format!("_{i}")),
+                                     self.sum_payload_field(&format!("({r})"), cty, var_name, &format!("_{i}"))),
                         };
                         self.emit_field_eq(fty, &li, &ri, depth + 1)
                     })
                     .collect();
                 field_conds.push(format!(
-                    "(({l})->tag != NOVA_TAG_{ty}_{v} || ({fields}))",
+                    "(({l}){accessor}tag != NOVA_TAG_{ty}_{v} || ({fields}))",
                     l = l,
                     ty = type_name,
                     v = var_name,
                     fields = var_fields.join(" && ")
                 ));
             }
-            let tag_eq = format!("(({l})->tag == ({r})->tag)", l = l, r = r);
+            let tag_eq = format!("(({l}){accessor}tag == ({r}){accessor}tag)", l = l, r = r);
             return if field_conds.is_empty() {
                 tag_eq
             } else {
@@ -53740,8 +53745,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     }).collect()
                 };
                 let call = format!("nova_make_{}_{}({})", ctor_prefix, struct_name, ordered_args.join(", "));
-                self.line(&format!("{}* {} = {};", concrete_sum_c, tmp, call));
-                self.var_types.insert(tmp.clone(), format!("{}*", concrete_sum_c));
+                let result_type = if self.value_sum_names.contains(&sum_type_name) { self.a4_sum_c_type(&sum_type_name) } else { format!("{concrete_sum_c}*") };
+                self.line(&format!("{result_type} {tmp} = {call};"));
+                self.var_types.insert(tmp.clone(), result_type);
             } else if struct_name == "str" {
                 // Plan 139.2 Ф.2: `str { ptr: …, len: … }` record literal.
                 // `str` is the declared lang-item value-record (D26/D216 §1,
@@ -55317,8 +55323,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                     raw
                                 }
                             } else {
-                                let raw = format!("{}->payload.{}._{}",
-                                    scr, Self::mangle_field_name(&variant_name), i);
+                                let raw = self.sum_match_payload_field(&scr, &scr_ty, &type_name, &variant_name, &format!("_{i}"));
                                 // If sub-pattern is an Option variant, the payload is a boxed pointer
                                 let sub_is_opt_variant = matches!(p, Pattern::Variant { path, .. } if path.last().map_or(false, |n| n == "Some" || n == "None"));
                                 // Plan 59 Ф.7.5 D3: mono `NovaRes_<n>` несёт
@@ -55584,11 +55589,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                             }
                         }
                     };
-                    let mut conds = vec![format!("({}->tag == NOVA_TAG_{}_{})", scr, sum_type_name, variant_name)];
+                    let acc = if self.a4_is_value_sum_scrutinee(&sum_type_name, &scr_ty) { "." } else { "->" };
+                    let mut conds = vec![format!("({scr}{acc}tag == NOVA_TAG_{sum_type_name}_{variant_name})")];
                     for field in fields {
                         if let Some(Pattern::Literal(lit, _)) = &field.pattern {
                             let mfn = Self::mangle_field_name(&field.name);
-                            let field_access = format!("{}->payload.{}.{}", scr, Self::mangle_field_name(&variant_name), mfn);
+                            let field_access = self.sum_match_payload_field(&scr, &scr_ty, &sum_type_name, &variant_name, &mfn);
                             let sub = self.pattern_cond(&Pattern::Literal(lit.clone(), Span::dummy()), &field_access)?;
                             if sub != "true" { conds.push(sub); }
                         }
@@ -55796,8 +55802,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                 let ft = field_types.get(i)
                                     .cloned()
                                     .unwrap_or_else(|| "nova_int".into());
-                                let raw = format!("{}->payload.{}._{}",
-                                    scr, Self::mangle_field_name(&variant_name), i);
+                                let raw = self.sum_match_payload_field(&scr, &scr_ty, &type_name, &variant_name, &format!("_{i}"));
                                 // Plan 59 Ф.7.5 D3: mono'd `NovaRes_<n>`
                                 // несёт реальный (T,E) inline в payload —
                                 // `Ok._0` уже нужного типа, без boxing.
@@ -56186,7 +56191,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         let ty = self.get_record_variant_field_type(&sum_type_name, &variant_name, &field.name)
                             .unwrap_or_else(|| "nova_int".into());
                         let mfn = Self::mangle_field_name(&field.name);
-                        let field_access = format!("{}->payload.{}.{}", scr, Self::mangle_field_name(&variant_name), mfn);
+                        let field_access = self.sum_match_payload_field(&scr, &scr_ty, &sum_type_name, &variant_name, &mfn);
                         match &field.pattern {
                             None => {
                                 self.var_types.insert(field.name.clone(), ty.clone());
@@ -60211,6 +60216,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             };
             return Some(((n as i64) * es, ea));
         }
+        if let Some(layout) = self.value_sum_layouts.get(c_name) { return Some(*layout); }
         let fields = self.value_struct_field_tys.get(c_name)?;
         let mut size: i64 = 0;
         let mut max_align: i64 = 1;
