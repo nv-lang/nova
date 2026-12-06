@@ -129,12 +129,15 @@ Oracle compiles Nova to C and then to a native binary.
 - An unhandled typed `Fail` prints `nova: unhandled Fail: <typed err>`
   instead of naming the type (row 692).
 - `select` over `std.concurrency.nvchan` is slower than over the built-in
-  `Channel`. Measured on 100,000 ready two-arm selects (release, Clang,
-  nine interleaved runs): nvchan takes ~28–31 ms against ~5 ms for the
-  built-in channel, with no allocations on either side; a blocking nvchan
-  select still allocates ~0.5–1.0 times per operation and wakes in
-  ~8.9 µs against ~3.8 µs. Reaching parity with the built-in channel is
-  required work for 0.1.13 (plan 244).
+  `Channel` on the READY path. Measured on 100,000 ready two-arm selects
+  (release, Clang, paired interleaved runs): nvchan takes ~17.6 ms against
+  ~3.3 ms for the built-in channel, with no allocations on either side.
+  The BLOCKING path is at parity class since the CAS arbiter and the
+  direct fiber park (plan 244, 2026-12-06): a ping-pong of 20,000 parked
+  selects runs in ~137 ms against ~117 ms for the built-in (~1.2×, was
+  ~2.3×), with the same allocation profile. The remaining ready-path gap
+  is the per-arm probe/registration machinery and the channel mutex, not
+  the arbiter; closing it is tracked in plan 244.
 
 ## [0.1.11] - 2026-12-02
 
