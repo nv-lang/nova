@@ -32,6 +32,7 @@
 //! нужен полный набор промежуточных артефактов реальной сборки).
 
 use nova_codegen::ast::{ContractsMode, PeerFile};
+use sha2::{Digest, Sha256};
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
@@ -158,9 +159,113 @@ pub fn store_c(repo: &Path, key: &str, c_code: &str) {
     }
 }
 
+/// Read the version once per build, using the same Clang executable as compilation.
+#[allow(dead_code, reason = "Plan 297: consumed by the per-module build driver")]
+pub fn clang_version(clang: &Path) -> Option<String> {
+    let output = std::process::Command::new(clang).arg("--version").output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let version = std::str::from_utf8(&output.stdout).ok()?.lines().next()?;
+    (!version.trim().is_empty()).then(|| version.to_owned())
+}
+
+/// Content key for a compiled translation unit.
+#[derive(Debug, PartialEq, Eq)]
+#[allow(dead_code, reason = "Plan 297: consumed by the per-module build driver")]
+pub struct ObjectKey(String);
+
+/// Pass effective flags in command-line order (including the target) and
+/// the first line of the toolchain version.
+#[allow(dead_code, reason = "Plan 297: consumed by the per-module build driver")]
+pub fn compute_obj_key(
+    c_code: &str,
+    flags: &[impl AsRef<std::ffi::OsStr>],
+    version: &str,
+) -> ObjectKey {
+    let mut hasher = Sha256::new();
+    hasher.update(b"nova-obj-cache-v1");
+    hasher.update(Sha256::digest(c_code.as_bytes()));
+    hasher.update((version.len() as u64).to_le_bytes());
+    hasher.update(version.as_bytes());
+    // Length prefixes preserve argument boundaries even for flags with spaces.
+    for flag in flags {
+        let bytes = flag.as_ref().as_encoded_bytes();
+        hasher.update((bytes.len() as u64).to_le_bytes());
+        hasher.update(bytes);
+    }
+    ObjectKey(format!("{:x}", hasher.finalize()))
+}
+
+fn obj_path(repo: &Path, key: &ObjectKey) -> PathBuf {
+    cache_dir(repo).join("obj").join(format!("{}.o", key.0))
+}
+
+/// Return the path to a cached object, or `None` on a miss.
+#[allow(dead_code, reason = "Plan 297: consumed by the per-module build driver")]
+pub fn load_obj(repo: &Path, key: &ObjectKey) -> Option<PathBuf> {
+    let path = obj_path(repo, key);
+    path.is_file().then_some(path)
+}
+
+/// Publish an already compiled object atomically. The caller can still link
+/// its original object if caching fails.
+#[allow(dead_code, reason = "Plan 297: consumed by the per-module build driver")]
+pub fn store_obj(repo: &Path, key: &ObjectKey, object: &Path) -> Option<PathBuf> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
+
+    if let Some(path) = load_obj(repo, key) {
+        return Some(path);
+    }
+    let path = obj_path(repo, key);
+    std::fs::create_dir_all(path.parent()?).ok()?;
+    let temp = path.with_extension(format!(
+        "{}.{}.tmp",
+        std::process::id(),
+        NEXT_TEMP.fetch_add(1, Ordering::Relaxed)
+    ));
+    if std::fs::copy(object, &temp).and_then(|_| std::fs::rename(&temp, &path)).is_ok() {
+        return Some(path);
+    }
+    let _ = std::fs::remove_file(temp);
+    load_obj(repo, key)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn object_key_is_stable_and_tracks_compilation_inputs() {
+        let c = "int x;";
+        let flags = ["-O2", "-flto=thin"];
+        let version = "clang version 18";
+        let key = compute_obj_key(c, &flags, version);
+        assert_eq!(key, compute_obj_key(c, &flags, version));
+        assert_ne!(key, compute_obj_key("int y;", &flags, version));
+        assert_ne!(key, compute_obj_key(c, &["-O0", "-flto=thin"], version));
+        assert_ne!(key, compute_obj_key(c, &["-flto=thin", "-O2"], version));
+        assert_ne!(key, compute_obj_key(c, &["-O2 -flto=thin"], version));
+        assert_ne!(key, compute_obj_key(c, &flags, "clang version 19"));
+    }
+
+    #[test]
+    fn object_cache_publishes_only_existing_objects() {
+        let root = tmp_root("object");
+        let source = root.join("compiled.o");
+        let key = compute_obj_key("int x;", &["-O2"], "clang version 18");
+        assert_eq!(load_obj(&root, &key), None);
+        assert_eq!(store_obj(&root, &key, &source), None);
+        assert_eq!(load_obj(&root, &key), None);
+        std::fs::write(&source, b"compiled object").unwrap();
+        let cached = store_obj(&root, &key, &source).unwrap();
+        assert_eq!(cached.parent().unwrap(), cache_dir(&root).join("obj"));
+        assert_eq!(cached.extension().unwrap(), "o");
+        assert_eq!(load_obj(&root, &key), Some(cached.clone()));
+        assert_eq!(std::fs::read(cached).unwrap(), b"compiled object");
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     fn mk_peer(path: PathBuf) -> PeerFile {
         PeerFile {
