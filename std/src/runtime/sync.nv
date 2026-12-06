@@ -2664,3 +2664,131 @@ export fn Semaphore mut @with_permit[R](body fn() -> R) -> R {
 
 // === End Semaphore ===
 
+
+// ─── Direct fiber park/wake (Plan 244; owner 2026-12-06, Oracle 0.1.12) ──
+//
+// A wait written in Nova parks the fiber DIRECTLY — one scheduler park
+// with a readiness predicate — instead of a Mutex+Condvar tower per
+// wait. This is the runtime door the nvchan `select` arbiter (and any
+// hand-rolled wait) uses to reach parity with the builtin `select`.
+//
+// Contract (spec: D92/D93 amendment 2026-12-06):
+//   - `pred` is the READINESS condition; it is re-checked on every wake,
+//     so a spurious wake is harmless;
+//   - a wake racing the check-then-park window is latched by the
+//     scheduler's park latch — nothing is lost;
+//   - `fiber_wake` on a token whose fiber is not parked is a no-op; the
+//     token is valid only while its fiber is alive and registered — hand
+//     the token out and wake under your own lock, the same discipline a
+//     Condvar waiter gets from the condvar's queue;
+//   - a scope cancel interrupts the park and throws, like `Condvar.wait`.
+
+/// Whom to wake: the scheduler (scope, slot) pair of a fiber. A plain
+/// value — copying it copies the address, not the fiber.
+#stable(since = "0.1")
+export type WakeToken(scope int, slot int)
+
+/// How a `fiber_park_until` ended.
+#stable(since = "0.1")
+export type ParkOutcome enum
+    | ParkWoken      // the predicate turned true
+    | ParkTimedOut   // the timeout elapsed first
+
+/// The token of the CURRENT fiber. Valid while the fiber is alive.
+#stable(since = "0.1")
+export extern "nova" fn fiber_wake_token() -> WakeToken
+
+extern "nova" fn fiber_wake_raw(scope int, slot int) -> ()
+
+/// Wake the fiber a token names. No-op if it is not parked. The caller
+/// guarantees the token is fresh (see the contract above).
+#stable(since = "0.1")
+export fn fiber_wake(t WakeToken) -> () => fiber_wake_raw(t.scope, t.slot)
+
+/// The C door: timeout in nanoseconds, negative = no deadline.
+/// Returns 0 = woken, 1 = timed out; a cancel throws.
+extern "nova" fn fiber_park_until_ns(pred fn() -> bool, timeout_ns int) -> int
+
+/// Park the current fiber until `pred()` is true, the timeout elapses
+/// (`None` = wait forever), or the enclosing scope is cancelled (throws).
+#stable(since = "0.1")
+export fn fiber_park_until(pred fn() -> bool, timeout Option[Duration]) -> ParkOutcome {
+    ro ns = match timeout {
+        Some(d) => d.nanos() as int
+        None => -1
+    }
+    match fiber_park_until_ns(pred, ns) {
+        0 => ParkOutcome.ParkWoken
+        _ => ParkOutcome.ParkTimedOut
+    }
+}
+
+// ─── Atomic cells (Plan 244; owner 2026-12-06) ───────────────────────
+//
+// `AtomicInt`/`AtomicBool` are `#no_copy` VALUE types: a field of that
+// type makes its record non-copyable (D447 — copying atomic state would
+// silently fork the protocol the atomics guard). A CELL is the sanctioned
+// way to hold an atomic inside a copyable record: the record holds the
+// cell by REFERENCE, copies share the one cell, and the state stays
+// single. Same model as Go's `atomic.Int64` held behind a pointer.
+
+/// A heap cell with an atomic int inside. Copying the record copies the
+/// reference; every copy sees the one counter.
+#stable(since = "0.1")
+#share
+export type AtomicIntCell {
+    v AtomicInt
+}
+
+#stable(since = "0.1")
+export fn AtomicIntCell.new(v int) -> AtomicIntCell => { v: AtomicInt.new(v) }
+
+#stable(since = "0.1")
+export fn AtomicIntCell @load(ord MemOrdering = MemOrdering.SeqCst) -> int => @v.load(ord)
+
+#stable(since = "0.1")
+export fn AtomicIntCell mut @store(v int, ord MemOrdering = MemOrdering.SeqCst) => @v.store(v, ord)
+
+#stable(since = "0.1")
+export fn AtomicIntCell mut @swap(v int, ord MemOrdering = MemOrdering.SeqCst) -> int => @v.swap(v, ord)
+
+#stable(since = "0.1")
+export fn AtomicIntCell mut @fetch_add(v int, ord MemOrdering = MemOrdering.SeqCst) -> int => @v.fetch_add(v, ord)
+
+#stable(since = "0.1")
+export fn AtomicIntCell mut @fetch_sub(v int, ord MemOrdering = MemOrdering.SeqCst) -> int => @v.fetch_sub(v, ord)
+
+#stable(since = "0.1")
+export fn AtomicIntCell mut @compare_exchange(expected int, desired int,
+        success MemOrdering = MemOrdering.SeqCst,
+        failure MemOrdering = MemOrdering.SeqCst) -> Result[(), int] =>
+    @v.compare_exchange(expected, desired, success, failure)
+
+/// A heap cell with an atomic bool inside. Same sharing model as
+/// `AtomicIntCell`.
+#stable(since = "0.1")
+#share
+export type AtomicBoolCell {
+    v AtomicBool
+}
+
+#stable(since = "0.1")
+export fn AtomicBoolCell.new(v bool) -> AtomicBoolCell => { v: AtomicBool.new(v) }
+
+#stable(since = "0.1")
+export fn AtomicBoolCell @load(ord MemOrdering = MemOrdering.SeqCst) -> bool => @v.load(ord)
+
+#stable(since = "0.1")
+export fn AtomicBoolCell mut @store(v bool, ord MemOrdering = MemOrdering.SeqCst) => @v.store(v, ord)
+
+#stable(since = "0.1")
+export fn AtomicBoolCell mut @swap(v bool, ord MemOrdering = MemOrdering.SeqCst) -> bool => @v.swap(v, ord)
+
+// `AtomicPtrCell[T]` (the third member of the series) is BLOCKED on a
+// mono defect found by its first fixture (registry 221.1, repro in
+// docs/plans/repro/244-atomicptrcell-mono-leak/): merely instantiating a
+// generic type whose methods carry `*T` params/returns corrupts the
+// emission of SIBLING generic instantiations in the same CU
+// (Vec[T] @equal bodies come out double-dereferenced). The C carrier
+// (`NovaValue_AtomicPtrRaw`/`NovaValue_CasRawPtr`, sync_primitives.h) is
+// in place; the .nv layer lands with the mono fix.

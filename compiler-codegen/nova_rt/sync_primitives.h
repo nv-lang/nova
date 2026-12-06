@@ -633,6 +633,25 @@ static inline NovaTuple_CasRawInt Nova_AtomicInt_method_cmpxchg(NovaValue_Atomic
     nova_bool ok = (nova_bool)__atomic_compare_exchange_n(&a->v, &e, d, weak, nova_mo_c(s), nova_mo_c(f));
     NovaTuple_CasRawInt r; r.ok = ok; r.witness = e; return r;
 }
+
+/* Plan 244 (owner 2026-12-06): AtomicPtrRaw — the raw pointer carrier of
+ * `AtomicPtrCell[T]` (std/src/runtime/sync.nv). One pointer word with the
+ * AtomicInt ordering surface; the .nv layer types it per T (`*()` = void*).
+ * Single-declaration methods carry no overload suffix (the Mutex
+ * `lock_for` convention). */
+typedef struct { void* p; } NovaValue_AtomicPtrRaw;
+typedef struct { nova_bool ok; void* witness; } NovaValue_CasRawPtr;
+
+static inline NovaValue_AtomicPtrRaw Nova_AtomicPtrRaw_static_new(void* p) {
+    NovaValue_AtomicPtrRaw a; a.p = p; return a;
+}
+static inline void* Nova_AtomicPtrRaw_method_load_MemOrdering(const NovaValue_AtomicPtrRaw* a, const Nova_MemOrdering* ord) { return __atomic_load_n(&a->p, nova_mo_c(ord)); }
+static inline nova_unit Nova_AtomicPtrRaw_method_store_MemOrdering(NovaValue_AtomicPtrRaw* a, void* p, const Nova_MemOrdering* ord) { __atomic_store_n(&a->p, p, nova_mo_c(ord)); return NOVA_UNIT; }
+static inline void* Nova_AtomicPtrRaw_method_swap_MemOrdering(NovaValue_AtomicPtrRaw* a, void* p, const Nova_MemOrdering* ord) { return __atomic_exchange_n(&a->p, p, nova_mo_c(ord)); }
+static inline NovaValue_CasRawPtr Nova_AtomicPtrRaw_method_cmpxchg(NovaValue_AtomicPtrRaw* a, void* e, void* d, nova_bool weak, const Nova_MemOrdering* s, const Nova_MemOrdering* f) {
+    nova_bool ok = (nova_bool)__atomic_compare_exchange_n(&a->p, &e, d, weak, nova_mo_c(s), nova_mo_c(f));
+    NovaValue_CasRawPtr r; r.ok = ok; r.witness = e; return r;
+}
 static inline nova_int Nova_AtomicInt_method_fetch_add_MemOrdering(NovaValue_AtomicInt* a, nova_int v, const Nova_MemOrdering* ord) { return __atomic_fetch_add(&a->v, v, nova_mo_c(ord)); }
 static inline nova_int Nova_AtomicInt_method_fetch_add_int(NovaValue_AtomicInt* a, nova_int v) { return __atomic_fetch_add(&a->v, v, __ATOMIC_SEQ_CST); }
 static inline nova_int Nova_AtomicInt_method_fetch_sub_MemOrdering(NovaValue_AtomicInt* a, nova_int v, const Nova_MemOrdering* ord) { return __atomic_fetch_sub(&a->v, v, nova_mo_c(ord)); }
@@ -2561,6 +2580,164 @@ static inline nova_unit Nova_OnceGuard_consume_abort(Nova_OnceGuard* g) {
 }
 
 /* === END PLAN-103.9 CONSUME GUARDS === */
+
+/* ── Plan 244 (owner 2026-12-06): direct fiber park/wake for .nv ────────
+ *
+ * The std layer (std/src/runtime/sync.nv) exposes three functions over
+ * this block: `fiber_wake_token()`, `fiber_wake(scope, slot)` and
+ * `fiber_park_until_ns(pred, timeout_ns)`. They exist so that a wait
+ * written in Nova parks the fiber DIRECTLY (one scheduler park with a
+ * readiness predicate) instead of building a Mutex+Condvar tower per
+ * wait — the measured remainder of the nvchan `select` gap over the
+ * builtin select (plan 244, 0.1.12).
+ *
+ * Contract (mirrored in the spec amendment to D92/D93):
+ *  - the predicate is the READINESS condition; it is re-checked on every
+ *    wake, so a spurious wake is harmless (park_until re-parks);
+ *  - a wake racing the check-then-park window is latched by the park
+ *    latch (NIL/WAIT/READY/DISPATCHED) — nothing is lost;
+ *  - `fiber_wake` on a token whose fiber is not parked is a no-op, but
+ *    the token is only VALID while its fiber is alive and registered:
+ *    the caller synchronises token hand-out and wake through its own
+ *    lock, exactly the discipline a Condvar waiter gets from `cv->mu`
+ *    (a wake through a stale slot is the №656 hazard);
+ *  - a scope cancel interrupts the park and throws, like Condvar.wait;
+ *  - timeout < 0 means "no deadline". The deadline state is a HEAP block
+ *    because the timer handle must stay valid until the loop processes
+ *    its close, which may be after this call returns (the woken fiber
+ *    can resume on another worker). The handle is created on the loop of
+ *    the parking moment and closed through `nova_loop_defer_close`
+ *    (Plan 83.10.2: the close runs on the owning loop's thread) — never
+ *    touched from the resuming thread; that cross-thread touch is the
+ *    376 class. */
+
+typedef struct { nova_int scope; nova_int slot; } NovaTuple_WakeToken;
+
+static inline NovaTuple_WakeToken nova_fn_fiber_wake_token(void) {
+    return (NovaTuple_WakeToken){
+        (nova_int)(intptr_t)_nova_active_scope,
+        (nova_int)_nova_active_slot };
+}
+
+static inline nova_unit nova_fn_fiber_wake_raw(nova_int scope_p, nova_int slot) {
+    if (scope_p == 0 || slot < 0) return NOVA_UNIT;
+    nova_sched_wake((NovaFiberQueue*)(intptr_t)scope_p, (int)slot);
+    return NOVA_UNIT;
+}
+
+typedef struct {
+    NovaClosBase*    pred;        /* user readiness closure */
+    NovaFiberQueue*  scope;
+    int              slot;
+    int              mark;        /* wait mark for cancel detection */
+    uv_timer_t       timer;       /* armed only when has_deadline */
+    nova_atomic_int  timed_out;
+    nova_atomic_int  closed;      /* check-and-set: fire cb vs retirement */
+    nova_bool        has_deadline;
+    /* Heap only when has_deadline: the timer handle must stay valid until
+     * the owning loop runs the deferred close (possibly after the call
+     * returns). Without a deadline the ctx lives on the stack. */
+} NovaFiberParkCtx;
+
+/* Deadline fire, on the timer's own loop thread: publish the timeout and
+ * wake the parked fiber. Once `closed` is set (retirement started) the
+ * callback must not touch anything but the flag. */
+static void _nova_fiber_park_dl_cb(uv_timer_t* h) {
+    NovaFiberParkCtx* c = (NovaFiberParkCtx*)h->data;
+    if (__atomic_exchange_n(&c->closed, 1, __ATOMIC_ACQ_REL)) return;
+    __atomic_store_n(&c->timed_out, 1, __ATOMIC_RELEASE);
+    nova_sched_wake(c->scope, c->slot);
+}
+
+static void _nova_fiber_park_dl_close_cb(uv_handle_t* h) {
+    /* The last user of the heap ctx: libuv guarantees no more timer
+     * callbacks once the close is initiated on the owning loop. */
+    nova_free_uncollectable(h->data);
+}
+
+/* The readiness predicate handed to nova_sched_park_until: user
+ * readiness OR deadline OR cancel — any of them ends the park, the
+ * caller classifies afterwards. */
+static nova_bool _nova_fiber_park_ready(void* p) {
+    NovaFiberParkCtx* c = (NovaFiberParkCtx*)p;
+    if (((nova_bool (*)(void*))c->pred->fn)(c->pred->env)) return true;
+    if (c->has_deadline &&
+        __atomic_load_n(&c->timed_out, __ATOMIC_ACQUIRE)) return true;
+    if (nova_sync_cancel_scope()) return true;
+    return nova_cancel_mask_load(mco_running()) == 0 &&
+           nova_sched_wait_interrupted(c->scope, c->slot, c->mark);
+}
+
+/* Returns 0 = woken (user predicate true), 1 = timed out. A scope cancel
+ * throws (the Condvar.wait shape); it does not return. */
+static inline nova_int nova_fn_fiber_park_until_ns(NovaClosBase* pred,
+                                                   nova_int timeout_ns) {
+    mco_coro* co = mco_running();
+    if (!co) {
+        nv_panic(nova_str_from_cstr(
+            "fiber_park_until: not a fiber — nothing to park"));
+    }
+    nova_bool has_dl = timeout_ns >= 0;
+    NovaFiberParkCtx  stack_ctx;
+    NovaFiberParkCtx* c = has_dl
+        ? (NovaFiberParkCtx*)nova_alloc_uncollectable(sizeof(NovaFiberParkCtx))
+        : &stack_ctx;
+    memset(c, 0, sizeof(*c));
+    c->pred  = pred;
+    c->scope = _nova_active_scope;
+    c->slot  = _nova_active_slot;
+    c->mark  = nova_sched_wait_mark(c->scope, c->slot);
+    c->has_deadline = has_dl;
+    if (has_dl) {
+        uv_loop_t* loop = nova_current_loop();
+        int rc = uv_timer_init(loop, &c->timer);
+        if (rc != 0) {
+            fprintf(stderr, "nova: fiber_park_until: uv_timer_init failed: %s\n",
+                    uv_strerror(rc));
+            abort();
+        }
+        c->timer.data = c;
+        uint64_t ms = ((uint64_t)timeout_ns + 999999u) / 1000000u;
+        if (ms < 1) ms = 1;
+        rc = nova_timer_start_rel(&c->timer, _nova_fiber_park_dl_cb, ms);
+        if (rc != 0) {
+            fprintf(stderr, "nova: fiber_park_until: uv_timer_start failed: %s\n",
+                    uv_strerror(rc));
+            abort();
+        }
+    }
+    nova_sched_park_until(c->scope, c->slot, _nova_fiber_park_ready, c);
+    /* Classify. User readiness wins over a simultaneous timeout/cancel:
+     * the value is there, take it. */
+    nova_bool woken = ((nova_bool (*)(void*))pred->fn)(pred->env);
+    /* Read the outcome BEFORE retiring the timer: the deferred close
+     * frees the heap ctx on the owning loop's thread, which may run
+     * concurrently with us when this fiber resumed on another worker. */
+    nova_bool timed_out = has_dl &&
+        __atomic_load_n(&c->timed_out, __ATOMIC_ACQUIRE);
+    if (has_dl) {
+        /* Retire the timer: `closed` stops the fire callback from using
+         * the ctx (check-and-set — exactly one side claims it), and the
+         * close runs on the timer's own loop, which frees the heap ctx.
+         * Safe from any thread (nova_loop_defer_close marshals). */
+        (void)__atomic_exchange_n(&c->closed, 1, __ATOMIC_ACQ_REL);
+        nova_loop_defer_close(c->timer.loop, (uv_handle_t*)&c->timer,
+                              _nova_fiber_park_dl_close_cb);
+    }
+    if (woken) return 0;
+    /* Cancel: same policy as Condvar.wait — a supervised-scope cancel
+     * throws its scope's error, an interrupt throws CANCEL, unless the
+     * fiber's cancel mask suppresses it. */
+    {
+        NovaFiberQueue* cscope = nova_sync_cancel_scope();
+        if (cscope) nova_sync_throw_cancel(cscope);
+        if (nova_sched_wait_interrupted(c->scope, c->slot, c->mark) &&
+            nova_cancel_mask_load(mco_running()) == 0) {
+            nova_throw_cancel_reason(nova_str_from_cstr("scope cancelled"), NULL);
+        }
+    }
+    return timed_out ? 1 : 0;
+}
 
 #ifdef __cplusplus
 }

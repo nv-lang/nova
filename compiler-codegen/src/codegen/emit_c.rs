@@ -116,6 +116,15 @@ pub(crate) const RUNTIME_DEFINED_TYPES: &[&str] = &[
     "CasRawI8", "CasRawI16", "CasRawI32", "CasRawI64",
     "CasRawU8", "CasRawU16", "CasRawU32", "CasRawU64",
     "CasRawInt", "CasRawUint", "CasRawBool",
+    // Plan 244 (owner 2026-12-06): the raw pointer carrier of
+    // `AtomicPtrCell[T]` and its CAS witness — hand-written in
+    // sync_primitives.h, same convention as the CasRaw* carriers.
+    "AtomicPtrRaw", "CasRawPtr",
+    // Plan 244 (owner 2026-12-06): `WakeToken` — the fiber wake token
+    // returned by the `fiber_wake_token` extern; its C struct
+    // (`NovaTuple_WakeToken`) is hand-written in sync_primitives.h, same
+    // convention as the CasRaw* carriers above.
+    "WakeToken",
     // [M-consume-block-cancelerror-bare-cu]: `CancelError` — the D314
     // consume-cleanup codegen desugar (`assign_scope_outcome_from_frame`,
     // below) hand-emits `Nova_CancelError`/`nova_alloc(sizeof(Nova_CancelError))`
