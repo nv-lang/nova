@@ -310,3 +310,12 @@ constructor. Use the prefix `try_` only when there is a corresponding
 operation without the prefix that cannot fail. These names do not
 introduce conversion protocols. Implement each conversion direction
 explicitly. [D73](decisions/08-runtime.md#current-d73) · [D77](decisions/08-runtime.md#current-d77)
+
+### Option of a value-represented sum
+
+`Option[S]` has its own presence tag and stores the `Some` payload inline
+when the sum `S` is represented by value. Nesting preserves `None`,
+`Some(None)`, and `Some(Some(s))` as distinct values. Reference-represented
+`Option` follows the existing null-pointer optimization rules. Placement
+and passing follow D488.
+[D507](decisions/02-types.md#current-d507)
