@@ -1,3 +1,6 @@
+# 2026-12-06, select window (thr_pmkx7mzkum): emit_c 70286 -> 70295 (+9). Plan 244 park/wake
+#   primitives: RUNTIME_DEFINED_TYPES gains WakeToken / AtomicPtrRaw / CasRawPtr (the CasRaw*
+#   carrier convention). Registry data only, no emission logic.
 # 2026-12-06, select window (thr_pmkx7mzkum): emit_c 70194 -> 70286 (+92). Registry 221.1 (tag blocker,
 #   Canopus 14061a6): lift_option_typedefs_before_their_holders now derives by-value Option edges from node
 #   TEXTS (not only dep lists) and pulls nested Option typedefs (NovaOpt_NovaOpt_X over NovaOpt_X) out of
@@ -1411,7 +1414,7 @@
 #   thr_itraw82jih): emit_c 70180 -> 70194 (+14) -- the offset_from dispatch arm
 #   and the E_POINTER_DIST_RENAMED retraction diagnostics in both contours;
 #   the rename itself is line-neutral, the growth is the new diagnostic paths.
-lines=70286
+lines=70295
 xfer=247
 infer=247
 # 2026-08-06 (окно p172-lit-ctor-eq, репро-регресс `neg_str_from_retracted`):
