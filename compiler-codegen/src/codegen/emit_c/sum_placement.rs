@@ -10,7 +10,7 @@
 //!
 //! A4 enables small unit-only sums. D507 and A6 permit Option and Vec to
 //! carry the same value representation. A7 adds sums whose variant
-//! fields are complete in the C prelude, including explicit boxed payloads.
+//! fields have a known layout, including explicit boxed payloads.
 //! Other generic arguments, slices and pointees still pin the representation.
 //!
 //! `NOVA_KILL_A4=1` restores the previous emission byte for byte.
@@ -360,14 +360,39 @@ impl CEmitter {
             if poisoned.contains(&t.name) {
                 continue;
             }
-            if variants.iter().any(|v| !matches!(v.kind, SumVariantKind::Unit)) {
-                if t.consume || !t.attrs.is_empty() {
-                    continue;
-                }
-                let Some(layout) = Self::scalar_sum_layout(variants) else { continue };
-                self.value_sum_layouts.insert(format!("NovaValue_{}", t.name), layout);
+            if (t.consume || !t.attrs.is_empty())
+                && variants.iter().any(|v| !matches!(v.kind, SumVariantKind::Unit))
+            {
+                continue;
             }
             self.value_sum_names.insert(t.name.clone());
+        }
+
+        let types: HashMap<_, _> = module.items.iter().filter_map(|item| match item {
+            Item::Type(t) => Some((t.name.as_str(), t)),
+            _ => None,
+        }).collect();
+
+        let mut layout = SumLayoutGraph {
+            types,
+            candidates: &self.value_sum_names,
+            active: HashSet::new(),
+            memo: HashMap::new(),
+        };
+        let mut rejected = Vec::new();
+        for name in &self.value_sum_names {
+            let TypeDeclKind::Sum(variants) = &layout.types[name.as_str()].kind else { continue };
+            if variants.iter().all(|variant| matches!(variant.kind, SumVariantKind::Unit)) {
+                continue;
+            }
+            if let Some(size) = layout.named(name) {
+                self.value_sum_layouts.insert(format!("NovaValue_{name}"), size);
+            } else {
+                rejected.push(name.clone());
+            }
+        }
+        for name in rejected {
+            self.value_sum_names.remove(&name);
         }
 
         if std::env::var("NOVA_DETECT_A4").map(|v| v == "1").unwrap_or(false) {
@@ -376,47 +401,6 @@ impl CEmitter {
             eprintln!("[a4-valuesum] eligible={} names={}", names.len(),
                       names.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(","));
         }
-    }
-
-    // This first payload path covers types already complete in the C prelude.
-    // The aligned union supplies the size for D488 passing conventions.
-    fn scalar_sum_layout(variants: &[SumVariant]) -> Option<(i64, i64)> {
-        fn align_up(size: i64, align: i64) -> i64 {
-            (size + align - 1) / align * align
-        }
-        let (tag_size, tag_align) = Self::c_leaf_size_align("int32_t")?;
-        let mut union_size = 0;
-        let mut union_align = 1;
-        for variant in variants {
-            if variant.discriminant.is_some_and(|tag| i32::try_from(tag).is_err()) {
-                return None;
-            }
-            if variant.indirect && Self::variant_has_fields(variant) {
-                let (size, align) = Self::c_leaf_size_align("void*")?;
-                union_size = union_size.max(size);
-                union_align = union_align.max(align);
-                continue;
-            }
-            let fields = Self::scalar_variant_fields(variant)?;
-            if fields.is_empty() {
-                if !matches!(variant.kind, SumVariantKind::Unit) {
-                    return None;
-                }
-                continue;
-            }
-            let mut size = 0;
-            let mut align = 1;
-            for (_, c_type) in fields {
-                let (field_size, field_align) = Self::c_leaf_size_align(c_type)?;
-                size = align_up(size, field_align) + field_size;
-                align = align.max(field_align);
-            }
-            union_size = union_size.max(align_up(size, align));
-            union_align = union_align.max(align);
-        }
-        let align = tag_align.max(union_align);
-        let size = align_up(align_up(tag_size, union_align) + union_size, align);
-        Some((size, align))
     }
 
     fn variant_fields(variant: &SumVariant) -> Vec<(String, &TypeRef)> {
@@ -441,19 +425,6 @@ impl CEmitter {
 
     fn indirect_payload_name(sum: &str, variant: &str) -> String {
         format!("NovaSumPayload_{sum}_{}", Self::mangle_field_name(variant))
-    }
-
-    fn scalar_variant_fields(variant: &SumVariant) -> Option<Vec<(String, &'static str)>> {
-        fn c_type(ty: &TypeRef) -> Option<&'static str> {
-            let TypeRef::Named { path, generics, .. } = ty else { return None };
-            if path.len() == 1 && generics.is_empty() {
-                return CEmitter::primitive_name_to_c(&path[0]);
-            }
-            None
-        }
-        Self::variant_fields(variant).into_iter()
-            .map(|(field, ty)| Some((field, c_type(ty)?)))
-            .collect()
     }
 
     pub(super) fn pattern_sum_schema_name<'a>(&self, c_type: &'a str) -> &'a str {
@@ -514,28 +485,7 @@ impl CEmitter {
 ", fb));
         decl.push_str(&format!("typedef struct NovaValue_{0} NovaValue_{0};
 ", fb));
-        if self.value_sum_layouts.contains_key(&format!("NovaValue_{fb}")) {
-            decl.push_str(&format!("struct NovaValue_{fb} {{ Nova_{fb}_Tag tag; union {{\n"));
-            for variant in variants {
-                let name = Self::mangle_field_name(&variant.name);
-                if variant.indirect && Self::variant_has_fields(variant) {
-                    self.indirect_sum_variants.insert((fb.to_string(), variant.name.clone()));
-                    let payload = Self::indirect_payload_name(fb, &variant.name);
-                    decl.push_str(&format!("    struct {payload} *{name};\n"));
-                    continue;
-                }
-                let fields = Self::scalar_variant_fields(variant).expect("eligible value sum");
-                if fields.is_empty() {
-                    continue;
-                }
-                decl.push_str("    struct {");
-                for (field, c_type) in fields {
-                    decl.push_str(&format!(" {c_type} {field};"));
-                }
-                decl.push_str(&format!(" }} {name};\n"));
-            }
-            decl.push_str("} payload; };\n");
-        } else {
+        if !self.value_sum_layouts.contains_key(&format!("NovaValue_{fb}")) {
             decl.push_str(&format!(
                 "struct NovaValue_{} {{ Nova_{}_Tag tag; }};\n", fb, fb));
         }
@@ -634,19 +584,31 @@ impl CEmitter {
         }
         let mut schema = HashMap::new();
         let c_name = format!("NovaValue_{name}");
+        let mut definition = format!("struct {c_name} {{ Nova_{name}_Tag tag; union {{\n");
+        let mut dependencies = Vec::new();
         for v in variants {
             let fields: Vec<_> = Self::variant_fields(v).into_iter()
                 .map(|(field, ty)| self.type_ref_to_c(ty).map(|c_type| (field, c_type)))
                 .collect::<Result<_, _>>()?;
-            if v.indirect && !fields.is_empty() {
-                let payload = Self::indirect_payload_name(name, &v.name);
-                let mut definition = format!("struct {payload} {{\n");
+            if !fields.is_empty() {
+                let member = Self::mangle_field_name(&v.name);
+                let mut payload_definition = String::new();
                 for (field, c_type) in &fields {
-                    definition.push_str(&format!("    {c_type} {field};\n"));
+                    payload_definition.push_str(&format!("        {c_type} {field};\n"));
                 }
-                definition.push_str("};\n");
-                let dependencies = fields.iter().map(|(_, c_type)| c_type.clone()).collect();
-                self.pending_value_nodes.push((payload, dependencies, definition));
+                let field_types = fields.iter().map(|(_, c_type)| c_type.clone());
+                if v.indirect {
+                    let payload = Self::indirect_payload_name(name, &v.name);
+                    self.indirect_sum_variants.insert((name.to_string(), v.name.clone()));
+                    definition.push_str(&format!("    struct {payload} *{member};\n"));
+                    self.pending_value_nodes.push((
+                        payload.clone(), field_types.collect(),
+                        format!("struct {payload} {{\n{payload_definition}}};\n"),
+                    ));
+                } else {
+                    definition.push_str(&format!("    struct {{\n{payload_definition}    }} {member};\n"));
+                    dependencies.extend(field_types);
+                }
             }
             let args = fields.iter().enumerate().map(|(i, (_, t))| format!("{t} _{i}"))
                 .collect::<Vec<_>>().join(", ");
@@ -683,6 +645,10 @@ impl CEmitter {
             }
             schema.insert(var.clone(), fields.into_iter().map(|(_, c)| c).collect());
         }
+        if self.value_sum_layouts.contains_key(&c_name) {
+            definition.push_str("} payload; };\n");
+            self.pending_value_nodes.push((c_name.clone(), dependencies, definition));
+        }
         let variant_order: Vec<String> = variants.iter().map(|v| v.name.clone()).collect();
         self.sum_schema_registry.register_user_sum(
             name, &schema, &c_name,
@@ -690,5 +656,105 @@ impl CEmitter {
         );
         self.sum_schemas.insert(name.to_string(), schema);
         Ok(true)
+    }
+}
+
+/// The by-value edges used to determine the layout before signatures are
+/// lowered. Pointer fields and indirect variants do not depend on pointee size.
+struct SumLayoutGraph<'a> {
+    types: HashMap<&'a str, &'a crate::ast::TypeDecl>,
+    candidates: &'a HashSet<String>,
+    active: HashSet<String>,
+    memo: HashMap<String, Option<(i64, i64)>>,
+}
+
+impl SumLayoutGraph<'_> {
+    fn align(size: i64, alignment: i64) -> Option<i64> {
+        Some(size.checked_add(alignment - 1)? / alignment * alignment)
+    }
+
+    fn fields<'a>(&mut self, fields: impl IntoIterator<Item = &'a TypeRef>) -> Option<(i64, i64)> {
+        let (mut size, mut alignment) = (0_i64, 1);
+        for field in fields {
+            let (field_size, field_align) = self.layout(field)?;
+            size = Self::align(size, field_align)?.checked_add(field_size)?;
+            alignment = alignment.max(field_align);
+        }
+        Some((Self::align(size, alignment)?, alignment))
+    }
+
+    fn layout(&mut self, ty: &TypeRef) -> Option<(i64, i64)> {
+        match ty {
+            TypeRef::Named { path, generics, .. } if path.len() == 1 && generics.is_empty() => {
+                self.named(&path[0])
+            }
+            TypeRef::Array(..) | TypeRef::Pointer(..) | TypeRef::Ref(..) => {
+                CEmitter::c_leaf_size_align("void*")
+            }
+            TypeRef::Tuple(items, _) if !items.is_empty() => self.fields(items),
+            TypeRef::FixedArray(n, elem, _) if *n > 0 => {
+                let (size, alignment) = self.layout(elem)?;
+                Some((size.checked_mul(i64::try_from(*n).ok()?)?, alignment))
+            }
+            TypeRef::Readonly(inner, _) | TypeRef::Mut(inner, _) | TypeRef::Uninit(inner, _) => {
+                self.layout(inner)
+            }
+            _ => None,
+        }
+    }
+
+    fn named(&mut self, name: &str) -> Option<(i64, i64)> {
+        if let Some(c_type) = CEmitter::primitive_name_to_c(name) {
+            return CEmitter::c_leaf_size_align(c_type);
+        }
+        if let Some(layout) = self.memo.get(name) {
+            return *layout;
+        }
+        let decl = *self.types.get(name)?;
+        if !decl.generics.is_empty() || !self.active.insert(name.to_string()) {
+            return None;
+        }
+        let result = match &decl.kind {
+            TypeDeclKind::Sum(variants) if self.candidates.contains(name) => self.sum(variants),
+            TypeDeclKind::Sum(_) => CEmitter::c_leaf_size_align("void*"),
+            TypeDeclKind::Record(_) if decl.allocation.is_heap() => CEmitter::c_leaf_size_align("void*"),
+            TypeDeclKind::Record(fields) if !fields.is_empty() => {
+                self.fields(fields.iter().map(|field| &field.ty))
+            }
+            TypeDeclKind::NamedTuple(fields) if !fields.is_empty() => {
+                self.fields(fields.iter().map(|field| &field.ty))
+            }
+            TypeDeclKind::Alias(ty) | TypeDeclKind::Newtype(ty) => self.layout(ty),
+            _ => None,
+        };
+        self.active.remove(name);
+        self.memo.insert(name.to_string(), result);
+        result
+    }
+
+    fn sum(&mut self, variants: &[SumVariant]) -> Option<(i64, i64)> {
+        let (tag_size, tag_align) = CEmitter::c_leaf_size_align("int32_t")?;
+        let (mut union_size, mut union_align) = (0, 1);
+        let mut next_discriminant = 0;
+        for variant in variants {
+            let discriminant = i32::try_from(variant.discriminant.unwrap_or(next_discriminant)).ok()?;
+            next_discriminant = i64::from(discriminant) + 1;
+            if matches!(variant.kind, SumVariantKind::Unit) {
+                continue;
+            }
+            if !CEmitter::variant_has_fields(variant) {
+                return None;
+            }
+            let (size, alignment) = if variant.indirect {
+                CEmitter::c_leaf_size_align("void*")?
+            } else {
+                self.fields(CEmitter::variant_fields(variant).into_iter().map(|(_, ty)| ty))?
+            };
+            union_size = union_size.max(size);
+            union_align = union_align.max(alignment);
+        }
+        let alignment = tag_align.max(union_align);
+        let size = Self::align(tag_size, union_align)?.checked_add(union_size)?;
+        Some((Self::align(size, alignment)?, alignment))
     }
 }
