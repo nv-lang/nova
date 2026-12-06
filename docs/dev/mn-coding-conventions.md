@@ -117,9 +117,9 @@
 ЖИЗНЕННЫЙ ЦИКЛ ПАМЯТИ            CANCEL / WAKE / UNWIND
   §7 GC-root: не замещай             §10 fail-frame ДО wake-able
      дефолтный колбэк частично       §11 cancel-throw требует fail_top≠NULL
-  §8 Boehm size-class: не делить
-     корзину через churn
-  §9 стек-указатель за границей
+  §8 Boehm size-class: не делить     §13 развилка одноразового действия →
+     корзину через churn                АТОМАРНЫЙ АРБИТР (CAS/мьютекс/
+  §9 стек-указатель за границей         confinement; plain bool — не арбитр)
      потока → counter-based wait
 
   §12 Обязательные трипваеры (R1 poison+canary / R2 torn-base / R3 marker-clash)
@@ -660,6 +660,54 @@ self->active_scope = prev; self->active_slot = prev_slot;
 **ПРОВЕРКА.** `xargs -P80`/`-P200` connection-storm против сервера (MAXPROCS≥2,
 MAX_INFLIGHT>2): сервер жив, БЕЗ permanent-000, single-req после = 200.
 Дискриминатор «без pump клинит / с pump живёт» на MAXPROCS 2 и 4.
+
+### §13. Развилка одноразового действия требует АТОМАРНОГО АРБИТРА (CAS, мьютекс или confinement)
+
+**НОРМА.** Всякая развилка «кто из конкурирующих путей выполняет одноразовое
+действие» (закрыть хендл, разбудить, освободить, доставить cancel) ОБЯЗАНА иметь
+арбитра, дающего РОВНО ОДНОГО победителя. Легальных формы три:
+1. **CAS/атомарный RMW** на слове состояния — для lock-free развилок между
+   потоками (`fired` у early-deadline, `claimed` у after-таймеров, `stage` CAS
+   `PENDING→CLOSING` в sleep, refcount `fetch_sub` у net-объектов: «кто последний,
+   тот и free»);
+2. **check-and-set под мьютексом** — когда решение и так внутри критической
+   секции (таймауты sync-примитивов: сигнал под `mu` обнуляет `waiter`,
+   `timer_cb` под тем же `mu` проверяет; libuv-закрытие всё равно оставлено
+   одной стороне);
+3. **confinement (single-mutator)** — развилка физически исполняется одним
+   потоком: всё, что трогает libuv-хендл, роутится на поток-владелец его loop
+   (Plan 83.10.2: `nova_loop_defer_close`/`defer_call`), job'ы драйвера
+   (`_nova_driver_handle_cancel_*`).
+Проигравший арбитраж путь НЕ делает побочных действий победителя (не закрывает,
+не освобождает, не зовёт callback).
+
+**ЗАПРЕЩЕНО.** Plain bool check-and-set вне мьютекса — не арбитр: оба пути
+читают «ещё не занято» и оба выполняют действие.
+
+**ПОЧЕМУ.** Класс 376 и его аудит (221.1, 2026-12-06): `uv_timer_stop`/`uv_close`
+disarm'а с чужого потока (нет confinement — SIGSEGV хаба Канопуса 4/5),
+двойной `uv_close` в гонке fire/cancel `nvchan_after` и трёх путей
+`Nova_Time_after` (plain `bool stopped`/`cancelled` — код сам нёс отложенный
+комментарий «under M:N this MUST become atomic», и M:N наступил). В
+release-сборке (NDEBUG) повторный `uv_close` не ассертит, а молча портит
+endgame-список loop'а — та же SIGSEGV-подпись, что и у 376.
+
+**ПЛОХО / ХОРОШО**
+```c
+if (st->stopped) return;          /* ПЛОХО: два потока проходят проверку */
+st->stopped = true;
+uv_close(&st->timer, cb);         /* …и оба закрывают */
+
+int32_t expect = 0;               /* ХОРОШО: один победитель */
+if (!nova_aint_cas(&st->claimed, &expect, 1)) return;
+uv_close(&st->timer, cb);         /* закрывает только победитель CAS */
+```
+
+**ПРОВЕРКА.** Стресс-носители, округляющие момент действия к моменту конкурента:
+`m2211_376_early_deadline_disarm_foreign_loop` (fire vs disarm после миграции),
+`m2211_chan_after_teardown_races` (fire vs select-lost / cancel-token / drain).
+Гонка недетерминирована — одиночный прогон на сломанном рантайме может пройти;
+честный RED — нагрузочный сценарий (хаб) или серия прогонов.
 
 ---
 
