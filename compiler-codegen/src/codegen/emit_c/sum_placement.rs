@@ -18,7 +18,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::{CEmitter, RUNTIME_DEFINED_TYPES};
-use crate::ast::{Item, Module, SumVariant, SumVariantKind, TypeDeclKind, TypeRef};
+use crate::ast::{Expr, ExprKind, Item, Module, SumVariant, SumVariantKind, TypeDeclKind, TypeRef};
 
 /// A4: sums whose C name appears in HAND-WRITTEN runtime C (`nova_rt/*.h`,
 /// `*.c`), so their representation is pinned by code the compiler does not
@@ -425,11 +425,106 @@ impl CEmitter {
         format!("NovaSumPayload_{sum}_{}", Self::mangle_field_name(variant))
     }
 
-    pub(super) fn pattern_sum_schema_name<'a>(&self, c_type: &'a str) -> &'a str {
-        let c_type = c_type.trim_end_matches('*').trim();
-        c_type.strip_prefix("NovaValue_")
+    /// Pull Option definitions required by sum payloads into the same graph.
+    /// Their helper declarations and definitions stay in the original buffers.
+    pub(super) fn register_sum_option_dependencies(&mut self) {
+        let mut work: Vec<_> = self.pending_value_nodes.iter()
+            .filter(|(name, _, _)| self.value_sum_layouts.contains_key(name)
+                || name.starts_with("NovaSumPayload_"))
+            .flat_map(|(_, fields, _)| fields.iter().cloned())
+            .collect();
+        let mut seen = HashSet::new();
+        while let Some(c_type) = work.pop() {
+            let Some(name) = c_type.strip_prefix("NovaOpt_") else { continue };
+            if !seen.insert(c_type.clone()) {
+                continue;
+            }
+            let inner = self.novaopt_value_types.borrow().get(name).cloned();
+            let Some(inner) = inner else { continue };
+            let needle = format!("typedef struct {c_type} {{");
+            let take = |text: &mut String| -> Option<String> {
+                let start = text.find(&needle)?;
+                let end = start + text[start..].find('\n')? + 1;
+                Some(text.drain(start..end).collect())
+            };
+            let definition = take(&mut self.novaopt_typedefs_buf.borrow_mut())
+                .or_else(|| take(&mut self.novaopt_vr_typedefs_buf.borrow_mut()))
+                .or_else(|| self.pending_value_nodes.iter_mut().find_map(|(_, _, text)| take(text)));
+            if let Some(definition) = definition {
+                self.pending_value_nodes.push((c_type, vec![inner.clone()], definition));
+                work.push(inner);
+            }
+        }
+    }
+
+    pub(super) fn emit_named_sum_payload_argument(
+        &mut self, expr: &Expr, sum: &str, variant_key: &str, field: &str,
+    ) -> Result<String, String> {
+        let target = self.value_sum_names.contains(sum)
+            .then(|| self.record_variant_field_types.get(&format!("{variant_key}::{field}")))
+            .flatten()
+            .cloned();
+        self.emit_sum_payload_argument(expr, target.as_deref())
+    }
+
+    pub(super) fn emit_sum_payload_argument(
+        &mut self, expr: &Expr, target: Option<&str>,
+    ) -> Result<String, String> {
+        if let Some((suffix, inner)) = target.and_then(|ty| {
+            Some((ty.strip_prefix("NovaOpt_")?, self.pattern_option_payload(ty)?))
+        }) {
+            let is_option_member = |expr: &Expr, variant: &str| match &expr.kind {
+                ExprKind::Ident(name) => name == variant && !self.var_types.contains_key(name),
+                ExprKind::Path(parts) => parts.len() == 2 && parts[0] == "Option" && parts[1] == variant,
+                ExprKind::Member { obj, name } =>
+                    name == variant && matches!(&obj.kind, ExprKind::Ident(name) if name == "Option"),
+                _ => false,
+            };
+            let resolves_to_option = self.resolved_variant_ctors.get(&expr.id)
+                .is_none_or(|(sum, _)| sum == "Option");
+            if resolves_to_option && is_option_member(expr, "None") {
+                return Ok(self.option_none_expr(suffix));
+            }
+            if let ExprKind::Call { func, args, .. } = &expr.kind {
+                if resolves_to_option && args.len() == 1 && is_option_member(func, "Some")
+                    && !self.resolved_callees.contains_key(&expr.id)
+                {
+                    let value = self.emit_sum_payload_argument(args[0].expr(), Some(&inner))?;
+                    return Ok(self.option_some_expr(suffix, &value));
+                }
+            }
+        }
+        self.emit_expr(expr)
+    }
+
+    pub(super) fn pattern_option_payload(&self, c_type: &str) -> Option<String> {
+        let name = c_type.strip_prefix("NovaOpt_")?;
+        self.novaopt_value_types.borrow().get(name).cloned()
+    }
+
+    pub(super) fn nested_pattern_option_payload(&self, c_type: &str) -> Option<String> {
+        if Self::a4_value_sums_disabled() {
+            return c_type.strip_prefix("NovaOpt_").map(str::to_owned);
+        }
+        self.pattern_option_payload(c_type)
+            .or_else(|| c_type.strip_prefix("NovaOpt_").map(str::to_owned))
+    }
+
+    pub(super) fn value_sum_pattern_field(&self, sum: &str, variant: &str, field: usize) -> Option<String> {
+        if !self.value_sum_names.contains(sum) {
+            return None;
+        }
+        self.sum_schemas.get(sum)?.get(variant)?.get(field).cloned()
+    }
+
+    pub(super) fn value_sum_schema_name<'a>(&self, c_type: &'a str) -> Option<&'a str> {
+        c_type.trim_end_matches('*').trim().strip_prefix("NovaValue_")
             .filter(|name| self.value_sum_names.contains(*name))
-            .unwrap_or_else(|| Self::debt_strip_nova_prefix_or_empty(c_type))
+    }
+
+    pub(super) fn pattern_sum_schema_name<'a>(&self, c_type: &'a str) -> &'a str {
+        self.value_sum_schema_name(c_type)
+            .unwrap_or_else(|| Self::debt_strip_nova_prefix_or_empty(c_type.trim_end_matches('*').trim()))
     }
 
     pub(super) fn sum_match_payload_field(
@@ -683,6 +778,20 @@ impl SumLayoutGraph<'_> {
 
     fn layout(&mut self, ty: &TypeRef) -> Option<(i64, i64)> {
         match ty {
+            TypeRef::Named { path, generics, .. }
+                if path.len() == 1 && path[0] == "Option" && generics.len() == 1 =>
+            {
+                let inner = &generics[0];
+                if self.option_uses_null(inner, &mut HashSet::new())? {
+                    CEmitter::c_leaf_size_align("void*")
+                } else {
+                    let (size, alignment) = self.layout(inner)?;
+                    let (tag_size, tag_align) = CEmitter::c_leaf_size_align("int32_t")?;
+                    let offset = Self::align(tag_size, alignment)?;
+                    let alignment = alignment.max(tag_align);
+                    Some((Self::align(offset.checked_add(size)?, alignment)?, alignment))
+                }
+            }
             TypeRef::Named { path, generics, .. } if path.len() == 1 && generics.is_empty() => {
                 self.named(&path[0])
             }
@@ -696,6 +805,34 @@ impl SumLayoutGraph<'_> {
             }
             TypeRef::Readonly(inner, _) | TypeRef::Mut(inner, _) | TypeRef::Uninit(inner, _) => {
                 self.layout(inner)
+            }
+            _ => None,
+        }
+    }
+
+    fn option_uses_null(&self, ty: &TypeRef, seen: &mut HashSet<String>) -> Option<bool> {
+        match ty {
+            TypeRef::Pointer(..) | TypeRef::Ref(..) | TypeRef::Array(..) => Some(true),
+            TypeRef::Readonly(inner, _) | TypeRef::Mut(inner, _) | TypeRef::Uninit(inner, _) => {
+                self.option_uses_null(inner, seen)
+            }
+            TypeRef::Tuple(..) | TypeRef::FixedArray(..) => Some(false),
+            TypeRef::Named { path, generics, .. } if path.len() == 1 => {
+                let name = &path[0];
+                if name == "Option" || CEmitter::primitive_name_to_c(name).is_some() {
+                    return Some(false);
+                }
+                let decl = self.types.get(name.as_str())?;
+                if !generics.is_empty() || !seen.insert(name.clone()) {
+                    return None;
+                }
+                match &decl.kind {
+                    TypeDeclKind::Sum(_) => Some(!self.candidates.contains(name)),
+                    TypeDeclKind::Record(_) => Some(decl.allocation.is_heap()),
+                    TypeDeclKind::NamedTuple(_) => Some(false),
+                    TypeDeclKind::Alias(inner) | TypeDeclKind::Newtype(inner) => self.option_uses_null(inner, seen),
+                    _ => None,
+                }
             }
             _ => None,
         }

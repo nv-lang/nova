@@ -5117,7 +5117,8 @@ impl CEmitter {
         let mut arg_strs = Vec::with_capacity(args.len());
         for (a, fty) in args.iter().zip(field_c_types.iter()) {
             self.expected_record_type = Self::debt_struct_name_from_c_type(fty);
-            arg_strs.push(self.emit_expr(a.expr())?);
+            let target = self.value_sum_names.contains(&sum_base).then_some(fty.as_str());
+            arg_strs.push(self.emit_sum_payload_argument(a.expr(), target)?);
         }
         self.expected_record_type = saved_expected;
         Ok(Some(format!(
@@ -28154,6 +28155,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// — always logs via `eprintln!` when this happens, cycle or not, so it
     /// is never silently swallowed the way a `continue`-only fallback would.
     fn render_unified_value_types(&mut self) -> String {
+        self.register_sum_option_dependencies();
         let mut nodes = std::mem::take(&mut self.pending_value_nodes);
         // [реестр 221.1 №139 Round 3] Mono tuple/fixed-array instances are
         // FOLDED IN as ordinary nodes too (was: a separate, position-fixed
@@ -42402,6 +42404,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             }
         }
 
+        let mut value_sum_fields = Vec::new();
         let func_c = match &func.kind {
             ExprKind::Ident(name) => {
                 // Plan 62.A.bis Ф.2.2: variant construction via registry.
@@ -42438,7 +42441,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // remains the best available move.
                 let checker_resolved_a_callee =
                     !variant_shadow_fix_disabled() && self.resolved_callees.contains_key(&call_id);
-                if let Some((type_name, _)) = self
+                if let Some((type_name, fields)) = self
                     .channel_variant_ctx(call_id, name, args.len())
                     .or_else(|| {
                         if checker_resolved_a_callee {
@@ -42502,6 +42505,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     {
                         format!("nova_make_{}_{}", mangled, name)
                     } else {
+                        if self.value_sum_names.contains(&type_name) {
+                            value_sum_fields = fields;
+                        }
                         format!("nova_make_{}_{}", type_name, name)
                     }
                 } else {
@@ -49273,7 +49279,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 let lit = self.emit_expr(a.expr())?;
                 format!("Nova_str_method_bytes({})", lit)
             } else {
-                self.emit_expr(a.expr())?
+                self.emit_sum_payload_argument(a.expr(), value_sum_fields.get(arg_idx).map(String::as_str))?
             };
             // Plan 72 P3-B: protocol-typed-parameter argument boxing is now
             // handled by the unified pre-pass at emit_call's start (covers free
@@ -53700,7 +53706,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 for f in fields {
                     if !f.is_spread {
                         let val = if let Some(v) = &f.value {
-                            self.emit_expr(v)?
+                            self.emit_named_sum_payload_argument(v, &sum_type_name, &order_key, &f.name)?
                         } else {
                             self.field_pun_c(&f.name)
                         };
@@ -55161,10 +55167,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     // tag (NOVA_TAG_Tag1_Hi for a Nova_Tier* scrutinee), so the arm
                     // never matches and the match result is uninitialized garbage.
                     // Prefer scr_ty's sum name if it actually declares this variant.
-                    let scr_sum = Self::debt_strip_nova_prefix(&scr_ty)
-                        .trim_end_matches('*')
-                        .trim()
-                        .to_string();
+                    let scr_sum = self.value_sum_schema_name(&scr_ty).unwrap_or_else(|| Self::debt_strip_nova_prefix(&scr_ty).trim_end_matches('*').trim()).to_string();
                     // №567: the scrutinee stays authoritative for a mono'd sum
                     // too -- verify the variant against the BASE schema (what the
                     // registry holds), build the tag from the mono'd spelling
@@ -55255,7 +55258,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                 let raw = format!("{}.value", scr);
                                 let sub_is_opt_variant = matches!(p, Pattern::Variant { path, .. } if path.last().map_or(false, |n| n == "Some" || n == "None"));
                                 if sub_is_opt_variant {
-                                    let sub_t = scr_ty.strip_prefix("NovaOpt_");
+                                    let sub_t = self.nested_pattern_option_payload(&scr_ty);
                                     if let Some(sub_ty) = sub_t.filter(|t| t.starts_with("NovaOpt_")) {
                                         // Typed direct value — register для
                                         // recursive lookup и оставить как есть.
@@ -55277,8 +55280,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                             .get(s).cloned()
                                             .unwrap_or_else(|| s.to_string()));
                                     if let Some(pc) = payload_c
-                                        .filter(|t| t.starts_with("NovaRes_")
-                                            && t.ends_with('*'))
+                                        .filter(|t| (t.starts_with("NovaRes_") && t.ends_with('*'))
+                                            || t.strip_prefix("NovaValue_")
+                                                .is_some_and(|name| self.value_sum_names.contains(name)))
                                     {
                                         self.var_types.insert(raw.clone(), pc);
                                         tmp_registrations.push(raw.clone());
@@ -55307,7 +55311,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                     .map(|(ok_c, err_c)| {
                                         if variant_name == "Ok" { ok_c }
                                         else { err_c }
-                                    });
+                                    })
+                                    .or_else(|| self.value_sum_pattern_field(&type_name, &variant_name, i));
                                 if sub_is_opt_variant {
                                     if let Some(inner_c) = mono_inner
                                         .filter(|t| t.starts_with("NovaOpt_"))
@@ -55627,7 +55632,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                             // Prefer mono schema derived from scrutinee's concrete type
                             // (e.g. Nova_LinkedList____nova_int* → LinkedList____nova_int)
                             // over find_variant which may return the erased base schema.
-                            let scr_base = self.debt_strip_nova_trim_start(&scr_ty);
+                            let scr_base = self.value_sum_schema_name(&scr_ty).unwrap_or_else(|| Self::debt_strip_nova_trim_start_ref(&scr_ty)).to_string();
                             if !scr_base.is_empty() && self.sum_schemas.contains_key(&scr_base) {
                                 scr_base
                             } else if let Some(checker_sum) = self.pattern_variant_types.get(span) {
@@ -55860,6 +55865,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                     }
                                     self.var_types.insert(tup_tmp.clone(), deref_ty.clone());
                                     (tup_tmp, deref_ty, false)
+                                } else if sub_is_opt_variant && self.value_sum_names.contains(&type_name) && ft.starts_with("NovaOpt_") {
+                                    self.var_types.insert(raw.clone(), ft.clone());
+                                    tmp_registrations.push(raw.clone());
+                                    (raw, ft, false)
                                 } else if sub_is_opt_variant {
                                     // If sub-pattern is an Option variant, payload is a boxed pointer
                                     (format!("((NovaOpt_nova_int*)({}))", raw), "NovaOpt_nova_int*".into(), true)

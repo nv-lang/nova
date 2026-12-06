@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT direct 0 indirect 1
+
+module standalone.p17214_option_variant_payload
+
+import std.runtime.gc
+type P172OptLeaf enum P172OptA | P172OptB
+type P172OptRecord { value int }
+type P172OptCarrier enum
+    | P172OptDirect(Option[Option[P172OptLeaf]], Option[P172OptRecord])
+    | indirect P172OptRecursive(Option[P172OptCarrier])
+    | P172OptFields { field Option[Option[P172OptLeaf]] }
+fn check(x P172OptCarrier) -> int {
+    match x {
+        P172OptDirect(Some(Some(P172OptB)), None) => 7
+        P172OptDirect(Some(None), None) => 5
+        P172OptDirect(None, None) => 3
+        P172OptDirect(None, Some(record)) => record.value
+        P172OptRecursive(Some(child)) => check(child) + 1
+        P172OptFields { field: Some(None) } => 9
+        _ => 0
+    }
+}
+fn main() Io -> () {
+    ro before = gc.alloc_count()
+    ro v = P172OptDirect(Some(Some(P172OptB)), None)
+    ro missing = P172OptDirect(None, None)
+    ro inner_missing = P172OptDirect(Some(None), None)
+    ro named = P172OptCarrier.P172OptFields { field: Option.Some(Option.None) }
+    assert(check(named) == 9)
+    ro direct = gc.alloc_count() - before
+    ro recursive = P172OptRecursive(Some(v))
+    ro indirect_allocs = gc.alloc_count() - before - direct
+    assert(v == P172OptDirect(Some(Some(P172OptB)), None))
+    assert(v != missing)
+    assert(recursive == P172OptRecursive(Some(v)))
+    assert(check(v) == 7)
+    assert(check(missing) == 3)
+    assert(check(inner_missing) == 5)
+    assert(check(recursive) == 8)
+    ro record = P172OptRecord { value: 11 }
+    assert(check(P172OptDirect(None, Some(record))) == 11)
+    println("direct ${direct} indirect ${indirect_allocs}")
+}
