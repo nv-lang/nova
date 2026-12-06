@@ -776,7 +776,13 @@ impl CEmitter {
                 let member = Self::mangle_field_name(&v.name);
                 let mut payload_definition = String::new();
                 for (field, c_type) in &fields {
-                    payload_definition.push_str(&format!("        {c_type} {field};\n"));
+                    let base = c_type.trim_end_matches('*');
+                    let struct_tag = if base != c_type && base.starts_with("Nova_") && base.contains("____") {
+                        "struct "
+                    } else {
+                        ""
+                    };
+                    payload_definition.push_str(&format!("        {struct_tag}{c_type} {field};\n"));
                 }
                 let field_types = fields.iter().map(|(_, c_type)| c_type.clone());
                 if v.indirect {

@@ -1,4 +1,4 @@
-// EXPECT_STDOUT nested_generic_pattern=ok refusal=none
+// EXPECT_STDOUT nested_generic_pattern=ok refusal=refused
 
 // №TBD regression pin (item 10 of the crew-harness spike index
 // `spikes/env/README.md` -- `nested_generic_pattern`; repro
@@ -24,16 +24,8 @@
 // form dies at link with `undefined symbol: Nova_str_method_eq` -- the C
 // reads `*(nova_str*)(NULL)`).
 //
-// The fix registers the mono'd user-sum pointer in `var_types` for the
-// Variant sub-pattern (the same registration the mono-Result and
-// record-payload branches beside it already did), so the recursive
-// `pattern_bind_typed` prefers the mono schema and binds the real
-// `Nova_Reply____nova_str*` / `nova_str`.
-//
-// Mode note: the defect is visible under BOTH `nova test` and `nova build`
-// -- the bind happens in shared codegen, only the erased schema differs;
-// there is no test-mode pre-pass masking it (unlike the item-32 pin next
-// door).
+// Nested variant bindings must use the concrete C representation and field
+// schema for both the pointer ABI and the value-sum ABI.
 module standalone.nested_generic_pattern_opt_payload
 
 type Reply[R] { result R }
@@ -48,12 +40,11 @@ fn make() -> Option[Response[str]] {
     Some(response)
 }
 
-// A `Refusal(str)` CONSTRUCTOR (a variant that does not mention `R`) is a
-// SEPARATE door of the same family -- item 8 `enum_str_payload`: the erased
-// base schema's `void*` constructor parameter. The Refusal PATTERN arm below
-// is exercised through `None` here; constructing it is out of scope for this
-// pin.
-fn make_refusal() -> Option[Response[str]] => None
+// Refusal does not use R, so the declared type selects the constructor instance.
+fn make_refusal() -> Option[Response[str]] {
+    ro response Response[str] = Refusal("refused")
+    Some(response)
+}
 
 fn main() Io -> () {
     match make() {
@@ -61,7 +52,7 @@ fn main() Io -> () {
         _ => print("nested_generic_pattern=none")
     }
     match make_refusal() {
-        Some(Refusal(_)) => print(" refusal=refused")
+        Some(Refusal(reason)) => print(" refusal=${reason}")
         _ => print(" refusal=none")
     }
 }

@@ -54978,8 +54978,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                             .unwrap_or_else(|| s.to_string()));
                                     if let Some(pc) = payload_c
                                         .filter(|t| (t.starts_with("NovaRes_") && t.ends_with('*'))
-                                            || t.strip_prefix("NovaValue_")
-                                                .is_some_and(|name| self.value_sum_names.contains(name)))
+                                            || self.value_sum_schema_name(t).is_some())
                                     {
                                         self.var_types.insert(raw.clone(), pc);
                                         tmp_registrations.push(raw.clone());
@@ -55432,26 +55431,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                         self.var_types.insert(raw.clone(), t.clone());
                                         tmp_registrations.push(raw.clone());
                                     }
-                                    // Item 10 (crew-harness `nested_generic_pattern`):
-                                    // Option-payload — a MONO'D USER SUM pointer
-                                    // (`Nova_Response____nova_str*`, the `T` of
-                                    // `Option[Response[str]]`) with a nested
-                                    // VARIANT sub-pattern (`Some(Answer(s))`) —
-                                    // same registration gap/fix as the record and
-                                    // mono-Result branches above. Without it the
-                                    // recursive `pattern_bind_typed` saw an
-                                    // unregistered `scr` and derived the variant's
-                                    // payload field type from the ERASED base
-                                    // schema (`sum_schemas["Response"]["Answer"]`
-                                    // = `void*`): the checker stays silent, the C
-                                    // binds `void* s = ...->payload.Answer._0` (a
-                                    // `nova_str`) — CC-FAIL on str, and a NULL/garbage
-                                    // bind on a record payload. Registering the mono
-                                    // pointer lets the recursion prefer the mono
-                                    // schema (`Response____nova_str`) via the
-                                    // scr_base branch, with the real field type.
-                                    if t.starts_with("Nova_") && t.ends_with('*')
-                                        && matches!(p, Pattern::Variant { .. })
+                                    // A nested variant needs the concrete sum schema and access form.
+                                    if matches!(p, Pattern::Variant { .. })
+                                        && ((t.starts_with("Nova_") && t.ends_with('*'))
+                                            || self.value_sum_schema_name(&t).is_some())
                                     {
                                         self.var_types.insert(raw.clone(), t.clone());
                                         tmp_registrations.push(raw.clone());
