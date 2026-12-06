@@ -39,6 +39,15 @@ Oracle compiles Nova to C and then to a native binary.
   `fill_bytes` and `compare_bytes` by their pointee
   (`E_PTR_BULK_BYTE_METHOD`): their count is in bytes, so a pointer to a
   wider element is refused.
+- Direct fiber parking for Nova code (plan 244, D93 amend 2026-12-06):
+  `fiber_wake_token()` returns the current fiber's wake token,
+  `fiber_wake(token)` wakes that fiber (a no-op if it is not parked; the
+  scheduler latch keeps a wake that races the park), and
+  `fiber_park_until(pred, deadline)` parks the fiber until `pred` holds,
+  the optional `Duration` deadline passes, or the enclosing scope is
+  cancelled. New reference cells `AtomicIntCell` and `AtomicBoolCell`
+  keep atomic state inside copyable records: the cell is a handle, so the
+  D447 no-copy rule for embedded atomics is not triggered.
 - `select` over the Nova-level channels of `std.concurrency.nvchan`
   (`Chan`, `ChanTx`, `ChanRx`; plan 244, phase 2): the `select` statement
   arbitrates ready and blocking receive and send arms, timer channels and
@@ -111,6 +120,23 @@ Oracle compiles Nova to C and then to a native binary.
 - `nova check` now refuses `fill_bytes` and `compare_bytes` on a pointer
   bound without an annotation, such as `mut p = v.ptr()` for a `Vec[int]`.
   Before, only the build refused it.
+
+- The early-deadline timer of `supervised(timeout: ...)` /
+  `supervised(deadline: ...)` no longer touches its libuv handle from a
+  foreign worker thread: fibers migrate between workers, and the disarm
+  issued `uv_timer_stop`/`uv_close` wherever the fiber happened to exit,
+  corrupting the owning loop's timer heap (the Canopus hub SIGSEGV class,
+  defect 376; the crash then surfaced in unrelated loop operations). The
+  teardown is now routed to the owning loop, exactly one `uv_close` is
+  issued by the CAS winner, and the libuv-facing half of the timer lives
+  in an uncollectable block freed by its own close callback.
+- Channel timers decide fire-versus-cancel with an atomic claim instead
+  of a plain flag: the `nvchan_after` fire/cancel race could issue
+  `uv_close` twice, and cancelling an already-fired timer read freed
+  memory; the `Time.after` family had the same non-atomic claim, marked
+  "MUST become atomic under M:N" before M:N became the default.
+- The `TimerMetrics` counters are atomic under M:N and no longer lose
+  increments; the longest-pending gauge uses a CAS max.
 
 ### Upgrading
 
