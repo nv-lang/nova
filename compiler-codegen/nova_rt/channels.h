@@ -1203,7 +1203,12 @@ static inline void nova_select_park(SelectCtx* ctx) {
  *                       maximum, not running sample).
  *
  * Bench-history snapshot is dumped via Time.timer_stats() — see fibers.h.
- */
+ *
+ * [221.1 №TBD] every access to these counters is __atomic RELAXED: timers
+ * are armed/fired/cancelled on several loop threads concurrently, and the
+ * old plain ++/-- lost increments under M:N (torn metrics, no torn
+ * correctness — nothing arbitrates on these values, so no happens-before
+ * is needed). */
 typedef struct {
     int64_t alloc_total;
     int64_t alloc_active;
@@ -1279,11 +1284,11 @@ typedef struct NovaAfterState {
 static inline void _nova_after_metrics_dec(NovaAfterState* st, bool counted_as_cancel) {
     if (!st || !st->metrics_alive) return;
     st->metrics_alive = false;
-    _nova_timer_stats.alloc_active--;
+    __atomic_fetch_sub(&_nova_timer_stats.alloc_active, 1, __ATOMIC_RELAXED);
     if (counted_as_cancel) {
-        _nova_timer_stats.cancelled++;
+        __atomic_fetch_add(&_nova_timer_stats.cancelled, 1, __ATOMIC_RELAXED);
     } else {
-        _nova_timer_stats.fired++;
+        __atomic_fetch_add(&_nova_timer_stats.fired, 1, __ATOMIC_RELAXED);
     }
 }
 
@@ -1430,10 +1435,18 @@ static inline Nova_ChanReader* Nova_Time_after(nova_int ms) {
     pair.rx->state->cleanup_data   = st;
     /* Plan 65 Ф.10/Ф.11: register with bound CancelToken (if any) +
      * tick alloc counter. Counters are always maintained. */
-    _nova_timer_stats.alloc_total++;
-    _nova_timer_stats.alloc_active++;
-    if ((int64_t)ms > _nova_timer_stats.longest_pending_ms) {
-        _nova_timer_stats.longest_pending_ms = (int64_t)ms;
+    __atomic_fetch_add(&_nova_timer_stats.alloc_total, 1, __ATOMIC_RELAXED);
+    __atomic_fetch_add(&_nova_timer_stats.alloc_active, 1, __ATOMIC_RELAXED);
+    {
+        /* Relaxed CAS-max: rolling maximum, races only lose a smaller
+         * candidate to a larger one — never a torn value. */
+        int64_t cur = __atomic_load_n(&_nova_timer_stats.longest_pending_ms,
+                                      __ATOMIC_RELAXED);
+        while ((int64_t)ms > cur &&
+               !__atomic_compare_exchange_n(&_nova_timer_stats.longest_pending_ms,
+                                            &cur, (int64_t)ms, 0,
+                                            __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
+        }
     }
     st->metrics_alive = true;
     /* Discover bound cancel-token via TLS-current scope's reverse pointer. */
@@ -1828,11 +1841,11 @@ typedef struct {
 
 static inline Nova_TimerStats nova_time_timer_stats(void) {
     Nova_TimerStats r;
-    r.alloc_total        = _nova_timer_stats.alloc_total;
-    r.alloc_active       = _nova_timer_stats.alloc_active;
-    r.fired              = _nova_timer_stats.fired;
-    r.cancelled          = _nova_timer_stats.cancelled;
-    r.longest_pending_ms = _nova_timer_stats.longest_pending_ms;
+    r.alloc_total        = __atomic_load_n(&_nova_timer_stats.alloc_total, __ATOMIC_RELAXED);
+    r.alloc_active       = __atomic_load_n(&_nova_timer_stats.alloc_active, __ATOMIC_RELAXED);
+    r.fired              = __atomic_load_n(&_nova_timer_stats.fired, __ATOMIC_RELAXED);
+    r.cancelled          = __atomic_load_n(&_nova_timer_stats.cancelled, __ATOMIC_RELAXED);
+    r.longest_pending_ms = __atomic_load_n(&_nova_timer_stats.longest_pending_ms, __ATOMIC_RELAXED);
     return r;
 }
 
@@ -1848,19 +1861,19 @@ static inline Nova_TimerStats nova_time_timer_stats(void) {
  * [M-mem-effect-demote-to-namespace], 2026-08-01) — removed from
  * effects.h entirely, see the note left in its place there. */
 static inline nova_int Nova_TimerMetrics_timer_alloc_total(void) {
-    return (nova_int)_nova_timer_stats.alloc_total;
+    return (nova_int)__atomic_load_n(&_nova_timer_stats.alloc_total, __ATOMIC_RELAXED);
 }
 static inline nova_int Nova_TimerMetrics_timer_alloc_active(void) {
-    return (nova_int)_nova_timer_stats.alloc_active;
+    return (nova_int)__atomic_load_n(&_nova_timer_stats.alloc_active, __ATOMIC_RELAXED);
 }
 static inline nova_int Nova_TimerMetrics_timer_fired(void) {
-    return (nova_int)_nova_timer_stats.fired;
+    return (nova_int)__atomic_load_n(&_nova_timer_stats.fired, __ATOMIC_RELAXED);
 }
 static inline nova_int Nova_TimerMetrics_timer_cancelled(void) {
-    return (nova_int)_nova_timer_stats.cancelled;
+    return (nova_int)__atomic_load_n(&_nova_timer_stats.cancelled, __ATOMIC_RELAXED);
 }
 static inline nova_int Nova_TimerMetrics_timer_longest_pending_ms(void) {
-    return (nova_int)_nova_timer_stats.longest_pending_ms;
+    return (nova_int)__atomic_load_n(&_nova_timer_stats.longest_pending_ms, __ATOMIC_RELAXED);
 }
 
 #ifdef __cplusplus
