@@ -1657,6 +1657,13 @@ guard --deadline 400 "$ROOT/scripts/guards/check-oracle-nesting-depth.sh" "$ROOT
 # лежал. Класс чинится целиком, а не на носителе, который покраснел: перед
 # правкой найдены ВСЕ шаги яруса push, берущие этот путь до сборки, их было
 # три (третий — oracle-nesting-depth выше).
+step push "per-module C determinism (план 297 B.6: два прогона — побайтно равные единицы)" "corpus"
+# Страж плана 297 (D506): объектный кэш per-module пути держится на сравнении
+# текста .c, значит эмиссия обязана быть детерминированной. Два независимых
+# процесса сборки одного примера обязаны дать побайтно одинаковые module-*.c
+# и общий заголовок. Стоит ПОСЛЕ cargo build — берёт свежий бинарь (№813).
+guard --deadline 300 "$ROOT/scripts/guards/check-per-module-c-determinism.sh" || fail "по-модульная эмиссия недетерминирована: два прогона дали разный C (план 297, D506) — объектный кэш недействителен"
+guard --deadline 300 "$ROOT/scripts/guards/check-codegen-determinism.sh" || fail "одно-TU эмиссия недетерминирована: два прогона codegen дали разный C (план 297, B.6)"
 step push "process-exit-under-pool (процесс завершается при 16 воркерах, ×200 — №694)" "corpus"
 guard --deadline 300 "$ROOT/scripts/guards/check-process-exit-under-pool.sh" "$ROOT" || fail "процесс не завершается при полном пуле воркеров (№694: потерянная побудка при остановке)"
 step push "panic-report-contract (запись отказа: оба рендерера — D462, №445)" "corpus"
