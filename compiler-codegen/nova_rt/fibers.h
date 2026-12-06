@@ -3661,7 +3661,7 @@ static inline void _nova_scope_deadline_run_once(int64_t deadline_ns) {
  * mechanism that would have needed touching the codegen-mirrored
  * NovaSpawnCtxBase/SpawnCtx_N layout; this is a narrower, additive-only
  * alternative): the timer's own payload is a SEPARATE heap block
- * (`NovaEarlyDl`, collectable since #165) holding only a plain (owner_scope,owner_slot) VALUE
+ * (`NovaEarlyDl`) holding only a plain (owner_scope,owner_slot) VALUE
  * copy — never a pointer back into `q`'s stack frame. `owner_scope` is by
  * construction something that outlives `q` (the scope that owns/resumes
  * the coroutine currently running q's body), so referencing it after `q`
@@ -3670,55 +3670,81 @@ static inline void _nova_scope_deadline_run_once(int64_t deadline_ns) {
  * style unconditional destructors, and wrapping the ENTIRE body in a new
  * try/finally purely to guarantee disarm was judged a materially higher-
  * risk change to emit_supervised than accepting this narrow residual: see
- * window report) leaves the timer armed until it fires. That is NOT
- * memory-safe by itself: the loop's timer heap is then the only holder of
- * `dl`, the collector does not scan it, and once the block is reclaimed
- * and reused the next timer pass reads reused memory (measured: SIGSEGV in
- * uv_timer_stop, Canopus front_routes_test on Oracle 0.1.9 -- a `return`
- * from the body skipped the disarm; the codegen exit lines of commit
- * 1280f98a5 now disarm on every early exit, held by the fixture
- * supervised_timeout_early_return_disarms_early_deadline). The behavioural
+ * window report) leaves the timer armed until it fires. The behavioural
  * residual should a path without exit lines still orphan one is a late,
  * spurious nova_sched_cancel_pending_slot call against whatever the SAME
  * coroutine's owner_slot holds at the (bounded, ≤ the user's own deadline)
  * time the orphaned timer eventually fires — self-correcting if it lands on
  * a genuinely-parked, unrelated op (predicate re-check/re-park, same as any
  * other spurious wake) and a memory-safe no-op if the slot is idle.
- * Single-fire is CAS-guarded
- * (`fired`) against a racing normal disarm; the timer always closes/frees
- * itself exactly once, on whichever path (fire or disarm) wins the CAS. */
+ * Single-fire is CAS-guarded (`fired`) against a racing normal disarm.
+ *
+ * [221.1 №376] OWNERSHIP IS SPLIT IN TWO HALVES, because the two sides
+ * have irreconcilable lifetime rules:
+ *
+ *  - `NovaEarlyDl` (this struct, collectable `nova_alloc`): the SEMANTIC
+ *    state. Codegen reads it after the handle is already closed —
+ *    `nova_scope_early_deadline_fired` runs AFTER
+ *    `nova_scope_disarm_early_deadline` on the timed-out tail path — so
+ *    no C-side free point exists; the collector reclaims it once the
+ *    owning frames die. (№165 tried collectable-with-embedded-handle:
+ *    the libuv-facing pointers then live only in memory Boehm does not
+ *    scan — the loop's timer heap, the malloc'd deferred-close queue —
+ *    and the collector could reclaim a live handle.)
+ *
+ *  - `NovaEarlyDlTimer` (uncollectable `nova_alloc_uncollectable`): the
+ *    LIBUV-FACING half, `uv_timer_t` + back-pointer. Uncollectable blocks
+ *    are Boehm-scanned roots, so `dl` stays reachable for as long as any
+ *    loop-side path (timer heap, deferred close) can still touch it; the
+ *    block is freed exactly once, by its own close callback. Exactly one
+ *    `uv_close` is issued per timer: the CAS winner on `fired` owns the
+ *    teardown (disarm routes it, possibly cross-thread; the fire path
+ *    closes inline on its own loop).
+ *
+ * Loop affinity (the №376 root cause): the timer is armed on the loop of
+ * the worker running the fiber at scope entry, but work-stealing may
+ * migrate the fiber before the body exits, so the disarm can run on a
+ * DIFFERENT thread. `uv_timer_stop`/`uv_close` from a foreign thread are
+ * libuv UB (they race the owning loop's timer-heap mutation — SIGSEGV
+ * here or in the next unrelated loop op, Canopus hub defect 376); like
+ * every other runtime timer (`_nova_sleep_stop_cb` Plan 83.10.2,
+ * `Nova_Time_after`, `nvchan_after_cancel`) the teardown is routed to the
+ * owning loop via `nova_loop_defer_close` on a genuine mismatch.
+ * `uv_close` on a timer implies `uv_timer_stop` (uv__timer_close), so no
+ * explicit stop is issued on either path. */
+typedef struct NovaEarlyDlTimer NovaEarlyDlTimer;
+
 typedef struct {
-    uv_timer_t       timer;        /* MUST stay the first member: uv_close's
-                                     * close_cb receives &timer and frees the
-                                     * whole block through that same address. */
     NovaFiberQueue*  owner_scope;
     int              owner_slot;
     int64_t          deadline_ns;
     nova_atomic_int  fired;        /* 0=armed; CAS 0->1 claims the single
-                                     * fire-or-disarm action. */
+                                     * fire-or-disarm teardown. */
     void*            saved_block;  /* [221.1 №2184] the owner slot's previous
                                      * armed block (nesting); restored by
                                      * nova_scope_disarm_early_deadline. */
+    NovaEarlyDlTimer* tb;          /* libuv-facing half, see above */
 } NovaEarlyDl;
 
-/* Plan 221.1 №165 [fix, found via the "fiber stack overflow" crash this
- * window's own testing produced]: this used to be `nova_free_uncollectable`
- * on an `nova_alloc_uncollectable`-allocated `dl` — a genuine use-after-free.
- * `uv_close`'s close_cb runs on a LATER loop iteration, not synchronously —
- * by the time the NORMAL path (right after the body, unconditionally) calls
- * nova_scope_disarm_early_deadline, the fire-path's own uv_close may ALREADY
- * have run this callback on an earlier pump of the SAME loop, freeing `dl`
- * out from under the disarm call's `&dl->fired` CAS. `dl` is now a plain
- * `nova_alloc` (collectable, GC-scanned) block instead — no manual free at
- * all; Boehm reclaims it once nothing (not `q->early_deadline_timer`, not
- * any local) references it anymore, which is always AFTER both the fire
- * path and the disarm path are done touching it (conservative GC cannot
- * collect out from under a live read, unlike a hand-rolled free). The
- * struct is tiny (~40 bytes) and one per `supervised(deadline:/timeout:)`
- * scope — same accepted-tiny-leak-shape as ctx_pins/spawn-pool arrays
- * elsewhere in this file, not a growing/unbounded leak. */
+struct NovaEarlyDlTimer {
+    uv_timer_t    timer;           /* MUST stay the first member: uv_close's
+                                     * close_cb receives &timer and frees the
+                                     * whole block through that same address. */
+    NovaEarlyDl*  dl;              /* semantic half (collectable); keeps it
+                                     * GC-reachable while any loop-side path
+                                     * can still touch the handle. */
+};
+
+/* [221.1 №376] the close callback frees ONLY the libuv-facing half, on
+ * the loop thread that owns the handle — the one place where freeing is
+ * provably safe (libuv guarantees no further callback on the handle after
+ * uv_close completes, and exactly one uv_close is issued per timer, by
+ * the CAS winner on `dl->fired`). The semantic half (`NovaEarlyDl`) is
+ * collectable and may still be read afterwards by codegen
+ * (`nova_scope_early_deadline_fired` runs after the disarm) — freeing it
+ * here was the №165 use-after-free. */
 static void _nova_early_dl_close_cb(uv_handle_t* h) {
-    (void)h;
+    nova_free_uncollectable((NovaEarlyDlTimer*)h);
 }
 
 /* libuv timers use millisecond ticks. Round the delay up and verify the
@@ -3730,7 +3756,9 @@ static inline uint64_t _nova_early_dl_delay_ms(int64_t remaining_ns) {
 }
 
 static void _nova_early_dl_timer_cb(uv_timer_t* h) {
-    NovaEarlyDl* dl = (NovaEarlyDl*)h;
+    /* Runs on the loop that owns the handle — the only thread ever allowed
+     * to touch it besides a loop-routed disarm (№376). */
+    NovaEarlyDl* dl = ((NovaEarlyDlTimer*)h)->dl;
     int64_t remaining_ns = dl->deadline_ns - time_monotonic_ns();
     if (remaining_ns > 0) {
         nova_timer_start_rel(h, _nova_early_dl_timer_cb, _nova_early_dl_delay_ms(remaining_ns));
@@ -3758,8 +3786,16 @@ static void _nova_early_dl_timer_cb(uv_timer_t* h) {
          * the legacy libuv path instead, which nova_sched_cancel_pending_slot
          * alone already handles (pre-existing #165 coverage). */
         _nova_cancel_via_driver_slot(dl->owner_scope, dl->owner_slot);
+        /* Teardown owned by this path (CAS won): close on our own loop.
+         * uv_close implies uv_timer_stop (uv__timer_close). */
+        uv_close((uv_handle_t*)&((NovaEarlyDlTimer*)h)->timer,
+                 _nova_early_dl_close_cb);
     }
-    uv_close((uv_handle_t*)&dl->timer, _nova_early_dl_close_cb);
+    /* CAS lost: nova_scope_disarm_early_deadline claimed the teardown and
+     * routed exactly one uv_close to this loop (possibly via the deferred
+     * queue) — a second uv_close here would trip libuv's !closing assert.
+     * If this callback re-armed above before the deferred close lands, the
+     * deferred uv_close simply stops the re-armed timer. */
 }
 
 /* Arms the early-deadline timer for `q` (no-op, returns NULL, when `q` has
@@ -3770,18 +3806,22 @@ static void _nova_early_dl_timer_cb(uv_timer_t* h) {
  * back off the scope. */
 static inline void* nova_scope_arm_early_deadline(NovaFiberQueue* q) {
     if (!q || q->deadline_ns == 0) return NULL;
-    /* Plan 221.1 №165: collectable (nova_alloc), NOT nova_alloc_uncollectable
-     * — see _nova_early_dl_close_cb's doc comment for why manual free was a
-     * use-after-free here. */
+    /* [221.1 №376] two halves: `dl` collectable (codegen reads it after
+     * close — see _nova_early_dl_close_cb), `tb` uncollectable (Boehm-
+     * scanned root, so `dl` stays reachable while the handle lives in
+     * libuv/deferred-close memory the collector does not scan). */
     NovaEarlyDl* dl = (NovaEarlyDl*)nova_alloc(sizeof(NovaEarlyDl));
+    NovaEarlyDlTimer* tb = (NovaEarlyDlTimer*)nova_alloc_uncollectable(sizeof *tb);
+    tb->dl = dl;
+    dl->tb = tb;
     dl->owner_scope = q->owner_scope;
     dl->owner_slot  = q->owner_slot;
     dl->deadline_ns = q->deadline_ns;
     nova_aint_init(&dl->fired, 0);
-    uv_timer_init(nova_current_loop(), &dl->timer);
+    uv_timer_init(nova_current_loop(), &tb->timer);
     int64_t remaining_ns = q->deadline_ns - time_monotonic_ns();
     uint64_t remaining_ms = _nova_early_dl_delay_ms(remaining_ns);
-    nova_timer_start_rel(&dl->timer, _nova_early_dl_timer_cb, remaining_ms);
+    nova_timer_start_rel(&tb->timer, _nova_early_dl_timer_cb, remaining_ms);
     q->early_deadline_timer = dl;
     /* [221.1 №2184] publish BEFORE any wait of the body can run: from here
      * the block's direct waits see `fired` whether or not the timer found
@@ -3809,8 +3849,23 @@ static inline void nova_scope_disarm_early_deadline(void* handle) {
     int32_t expect = 0;
     if (__atomic_compare_exchange_n(&dl->fired, &expect, 1, 0,
                                      __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
-        uv_timer_stop(&dl->timer);
-        uv_close((uv_handle_t*)&dl->timer, _nova_early_dl_close_cb);
+        /* [221.1 №376] loop affinity: the fiber may have been stolen to a
+         * different worker since the arm, and uv_timer_stop/uv_close from a
+         * foreign thread are libuv UB (they corrupt the owning loop's timer
+         * heap — the Canopus hub SIGSEGV class). Route the close to the
+         * owning loop on a genuine mismatch, exactly like
+         * _nova_sleep_stop_cb (Plan 83.10.2) / nvchan_after_cancel. The
+         * explicit uv_timer_stop the old code issued is redundant: uv_close
+         * on a timer stops it (uv__timer_close). `tb` is uncollectable and
+         * freed only by the close callback this call routes, so it is alive
+         * here even if the fire path already lost its CAS. */
+        uv_timer_t* t = &dl->tb->timer;
+        if (nova_current_loop() == t->loop) {
+            uv_close((uv_handle_t*)t, _nova_early_dl_close_cb);
+        } else {
+            nova_loop_defer_close(t->loop, (uv_handle_t*)t,
+                                  _nova_early_dl_close_cb);
+        }
     }
     /* [221.1 №2184] retract on EVERY exit of the body (normal, early return,
      * thrown) -- a `fired` block left published would interrupt the owner's
