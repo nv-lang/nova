@@ -15,6 +15,36 @@ Spec: [D91](../../spec/decisions/06-concurrency.md#d91) (channel revision)
 
 ---
 
+## Select на канале стандартной библиотеки
+
+Oracle 0.1.12 поддерживает `select` для `Chan[T]` из
+`std.concurrency.nvchan`. Создайте канал, отправьте `7` и
+прочитайте его в ветке `select`.
+
+<!-- nova-example: ../../spec_tests/conformance/standalone/spec_nvchan_select_example.nv -->
+
+```nova
+module standalone.spec_nvchan_select_example
+
+import std.concurrency.nvchan.{Chan}
+
+fn main() Io -> () {
+    ro channel = Chan[int].new(1)
+    assert(channel.tx.send(7))
+    select {
+        Some(value) = channel.rx => { println(value) }
+        _ => { assert(false) }
+    }
+    channel.tx.close()
+}
+```
+
+Программа печатает `7`. Все канальные ветки одного `select`
+должны использовать один API. Смешение `ChanRx` или `ChanTx`
+с концами встроенного `Channel` вызывает `E_SELECT_CHANNEL_FAMILIES`.
+Используйте `select` как оператор. В позиции значения компилятор
+выдаёт `E_SELECT_VALUE`.
+
 ## Содержание
 
 - [Quickstart](#quickstart)

@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 7
+
+module standalone.spec_nvchan_select_example
+
+import std.concurrency.nvchan.{Chan}
+
+fn main() Io -> () {
+    ro channel = Chan[int].new(1)
+    assert(channel.tx.send(7))
+    select {
+        Some(value) = channel.rx => { println(value) }
+        _ => { assert(false) }
+    }
+    channel.tx.close()
+}
