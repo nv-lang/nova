@@ -10230,6 +10230,17 @@ deref, arithmetic banned by default).
 > Публичные `RawMem.copy`, `copy_nonoverlapping`, `copy_n`,
 > `copy_n_nonoverlapping`, `zero_n`, `fill` и `compare` снимаются.
 > `RawMem` сохраняет операции выделения и освобождения памяти.
+> **Как читать таблицу.** Например, сигнатуру операции `copy_from` можно читать
+> как `unsafe fn[T] *mut T @copy_from(src *T, element_count int)`: generic-параметр
+> `T` объявляет префикс `fn[T]` ([D145](#d145-fnt-префикс--receiver-generic-decl--bounds-plan-101)),
+> ресивер-указатель его использует; пишущие методы требуют `*mut T`, читающие
+> довольствуются `*T`; счёт — `element_count` в элементах `T` (у байтовых операций
+> счёт — `byte_count`: `fill_bytes` на `*mut u8`, `compare_bytes` на `*u8`). Такая
+> декларация сегодня НЕ поддерживается: метод на указательном ресивере языком не
+> объявляется, семья реализована compiler intrinsics с диспатчем по имени и
+> арности в `emit_c.rs`; у части операций (адресная арифметика) требования
+> собственные, к этой форме не сводящиеся. Вопрос о настоящих объявлениях —
+> [Q-pointer-receiver-methods](../open-questions.ru.md#q-pointer-receiver-methods).
 >
 > **D216 §4 AMEND (Plan 118.6, 2026-06-17):** `&x` safe for all types (no
 > `unsafe {}` required for promote path). `addr_of()` / `addr_of_mut()` retired
