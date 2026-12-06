@@ -404,7 +404,7 @@ const TYPE_ARG_UNKNOWN_MSG = "outside the subset: a type argument names a type n
 /// A cast whose target names no type novac knows -- the named and the pointer target alike.
 const CAST_UNKNOWN_TYPE_MSG = "outside the subset: a cast to a type novac does not know"
 
-const PTR_METHOD_MSG = "outside the subset: of the raw-pointer methods only `read_at`, `write_at`, `offset` and `dist` are compiled yet (D216; E2-b)"
+const PTR_METHOD_MSG = "outside the subset: of the raw-pointer methods only `read_at`, `write_at`, `offset`, `dist` and `offset_from` are compiled yet (D216; E2-b)"
 
 /// A bulk memory operation through a `*T`: it writes into the receiver's
 /// elements, so the language wants `*mut T` (D216, E_POINTER_RO_ASSIGN).

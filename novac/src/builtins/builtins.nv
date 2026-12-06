@@ -218,6 +218,13 @@ export const PTR_OFFSET = "offset"
 /// a slice's offset in its text with it.
 export const PTR_DIST = "dist"
 
+/// `p.offset_from(q) -> int` (D216, the amendment of Oracle 0.1.12): the same
+/// signed element count under the name the oracle renamed `dist` to (retraction
+/// E_POINTER_DIST_RENAMED). Additive here: Carina keeps `dist` until its own
+/// retraction cycle (owner, 2026-12-06), and the bootstrap source already
+/// speaks the new name.
+export const PTR_OFFSET_FROM = "offset_from"
+
 /// `p.write_at(i, v)` on a `*mut T` (D216): store the element at index `i`; unsafe context only.
 export const PTR_WRITE_AT = "write_at"
 
@@ -234,7 +241,7 @@ export const PTR_WRITE_CONSUME_AT = "write_consume_at"
 /// refusing `write_at` -- unseen while an instance skipped that walk.
 export fn is_ptr_method(name str) -> bool =>
     name == PTR_READ_AT || name == PTR_READ_CONSUME_AT || name == PTR_WRITE_AT || name == PTR_WRITE_CONSUME_AT ||
-        name == PTR_OFFSET || name == PTR_DIST || is_bulk_ptr_method(name)
+        name == PTR_OFFSET || name == PTR_DIST || name == PTR_OFFSET_FROM || is_bulk_ptr_method(name)
 
 /// The bulk memory operations of a raw pointer (D216, the amendment of Oracle
 /// 0.1.12, plan 174.5): `dst.copy_from(src, n)` copies `n` elements into the

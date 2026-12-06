@@ -15,7 +15,7 @@
 module novac.check
 
 import ../tree.{Node}
-import ../builtins.{PTR_WRITE_AT, PTR_WRITE_CONSUME_AT, PTR_OFFSET, PTR_DIST, is_ptr_method, TypeKind}
+import ../builtins.{PTR_WRITE_AT, PTR_WRITE_CONSUME_AT, PTR_OFFSET, PTR_DIST, PTR_OFFSET_FROM, is_ptr_method, TypeKind}
 import ../builtins.{PTR_COPY_FROM, PTR_COPY_TO, PTR_ZERO_ELEMENTS, PTR_FILL_BYTES, PTR_COMPARE_BYTES}
 import ../builtins.{is_bulk_ptr_method, bulk_ptr_writes, bulk_ptr_is_bytes, BYTE_C_NAME}
 import ../sem.{branch_children, leaf_text, is_expr_kind, c_type, is_int_prim}
@@ -78,7 +78,7 @@ fn Checker mut @type_ptr_intrinsic_method(e Node, kids []Node, recv_t TyId) -> (
     ro offsets = leaf_text(kids[2]) == PTR_OFFSET
     // `dist(q) -> int` (D216): the signed element count between two pointers
     // to the same pointee -- the one method whose argument is a POINTER.
-    ro dists = leaf_text(kids[2]) == PTR_DIST
+    ro dists = leaf_text(kids[2]) == PTR_DIST || leaf_text(kids[2]) == PTR_OFFSET_FROM
     if !is_ptr_method(leaf_text(kids[2])) {
         // A pointer method IS an operation that needs the context, compiled
         // or not: without the count the enclosing block was also called
@@ -145,7 +145,7 @@ fn Checker mut @type_ptr_intrinsic_method(e Node, kids []Node, recv_t TyId) -> (
         @reject_first_leaf_of(kids, "`offset` takes one element count (D216)")
         return
     } else if dists && args != 1 {
-        @reject_first_leaf_of(kids, "`dist` takes one pointer (D216)")
+        @reject_first_leaf_of(kids, "`dist`/`offset_from` takes one pointer (D216)")
         return
     } else if !writes && args != 1 {
         @reject_first_leaf_of(kids, "`read_at` takes one index (D216)")
