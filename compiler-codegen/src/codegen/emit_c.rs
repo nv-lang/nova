@@ -28450,7 +28450,69 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             &self.novaopt_typedefs_buf,
             topo_sort,
         );
+        // Pointer references need their pointee FORWARD-declared before the
+        // referencing node. Inside the section a by-value embedding is an
+        // edge, but a pointer embedding is not (by design) — and a pointee
+        // defined AFTER the section (the lazy NovaRes/NovaOpt buffers) has
+        // no forward declaration at all. Registration order used to make
+        // this work by accident; any reordering (the plan-244 ring shifted
+        // it) exposed the hole: `NovaOpt_NovaRes_nova_str_nova_str_p` stood
+        // ahead of every mention of `NovaRes_nova_str_nova_str` (registry
+        // 221.1, chan_nested_mono_payload). Emit one forward typedef per
+        // referenced struct-family name at the TOP of the section — a
+        // duplicate forward typedef is legal C (C11 6.7.3), and the
+        // conservative prefix list names only families that are structs by
+        // construction.
+        let mut defined: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let mut fwds: Vec<String> = Vec::new();
+        let mut seen_fwd: std::collections::HashSet<String> = std::collections::HashSet::new();
+        for (_, _, text) in &sorted {
+            // Names this node's text defines (struct bodies in the section).
+            for line in text.lines() {
+                if let Some(tail) = line.strip_prefix("typedef struct ") {
+                    if let Some(sp) = tail.find(' ') {
+                        let name = &tail[..sp];
+                        if name.starts_with("Nova") {
+                            defined.insert(name.to_string());
+                        }
+                    }
+                }
+            }
+            // Pointer references: `Name*` tokens of the struct families.
+            let bytes = text.as_bytes();
+            let mut i = 0;
+            while i < bytes.len() {
+                if bytes[i].is_ascii_alphabetic() || bytes[i] == b'_' {
+                    let start = i;
+                    while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                        i += 1;
+                    }
+                    let tok = &text[start..i];
+                    let mut j = i;
+                    while j < bytes.len() && (bytes[j] == b' ' || bytes[j] == b'\t') {
+                        j += 1;
+                    }
+                    // Only the codegen-TAGGED struct families: a forward
+                    // `typedef struct X X;` conflicts with the runtime's
+                    // ANONYMOUS typedefs (NovaValue_AtomicInt & co), so
+                    // NovaValue_ is deliberately not listed.
+                    if bytes.get(j) == Some(&b'*')
+                        && (tok.starts_with("NovaRes_")
+                            || tok.starts_with("NovaOpt_"))
+                        && !defined.contains(tok)
+                        && seen_fwd.insert(tok.to_string())
+                    {
+                        fwds.push(format!("typedef struct {0} {0};\n", tok));
+                    }
+                } else {
+                    i += 1;
+                }
+            }
+        }
         let mut out = String::new();
+        for f in fwds {
+            out.push_str(&f);
+        }
         for (_, _, text) in sorted {
             out.push_str(&text);
         }
@@ -70367,14 +70429,29 @@ fn take_vr_typedefs_held_by_value(
         });
         match sani.filter(|_| take) {
             Some(sani) => {
-                let deps: Vec<String> = value_types
-                    .borrow()
-                    .get(&sani)
+                let payload = value_types.borrow().get(&sani).cloned();
+                let deps: Vec<String> = payload
+                    .clone()
                     .filter(|c| !c.is_empty())
-                    .cloned()
                     .into_iter()
                     .collect();
-                held.push((format!("NovaOpt_{}", sani), deps, text));
+                // A POINTER payload (`NovaRes_…*` and the like) needs its
+                // pointee at least FORWARD-declared before this block. In
+                // the buffer's original position the pointee's own
+                // definition happened to come first; a lifted block can
+                // land ahead of it (registry 221.1: chan_nested_mono_payload
+                // — `NovaOpt_NovaRes_nova_str_nova_str_p` moved ahead of
+                // the NovaRes definition, "unknown type name"). A duplicate
+                // forward typedef is legal C (C11 6.7.3), so prepend one
+                // unconditionally for pointer payloads of Nova types.
+                let fwd = payload
+                    .as_deref()
+                    .and_then(|c| c.strip_suffix('*'))
+                    .map(str::trim)
+                    .filter(|base| base.starts_with("Nova"))
+                    .map(|base| format!("typedef struct {0} {0};\n", base))
+                    .unwrap_or_default();
+                held.push((format!("NovaOpt_{}", sani), deps, format!("{}{}", fwd, text)));
             }
             _ => kept.push_str(&text),
         }

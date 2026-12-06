@@ -562,23 +562,84 @@ export fn SelectRecv[T] mut @leave(won int, mut ch Chan[T]) -> int {
     1
 }
 
+/// Enqueue one value. One CAS claims the lap; the value is in place
+/// before the seq store publishes it. `false` — the ring is full right
+/// now. Correct with or without the channel mutex: concurrent producers
+/// arbitrate on the tail CAS, and a consumer never sees a claimed but
+/// unpublished lap as a value (it linearizes before the publish).
+fn Chan[T] mut @ring_push(v T) -> bool {
+    loop {
+        ro t = @ring_tail.load()
+        mut cell = @cells[t % @cells.len()]
+        ro s = cell.seq.load()
+        if s == t {
+            if @ring_tail.exchange_if(t, t + 1) {
+                cell.v = Some(v)
+                cell.seq.store(t + 1)
+                return true
+            }
+        } else if s < t {
+            return false        // full: the consumer has not freed the lap
+        }
+        // s > t: another producer claimed the lap first — re-read and retry.
+    }
+    // Unreachable: every loop path returns.
+    false
+}
+
+/// Dequeue one value, `None` when the ring is empty right now. The
+/// symmetric twin of ring_push: the head CAS arbitrates consumers, the
+/// cell's seq Release-store hands the freed lap back to the producers.
+fn Chan[T] mut @ring_pop() -> Option[T] {
+    loop {
+        ro h = @ring_head.load()
+        mut cell = @cells[h % @cells.len()]
+        ro s = cell.seq.load()
+        if s == h + 1 {
+            if @ring_head.exchange_if(h, h + 1) {
+                // nova:allow W_MANUAL_COALESCE -- `?? panic` miscompiles in a mono method (the let takes the LEFT type); registry 221.1
+                ro out = match cell.v {
+                    Some(x) => x
+                    None => panic("ring: a claimed cell without a value")
+                }
+                cell.v = None   // the GC sees the freed lap hold nothing
+                cell.seq.store(h + @cells.len())
+                return Some(out)
+            }
+        } else if s <= h {
+            return None         // empty (an in-flight publish counts as empty)
+        }
+        // s > h+1: another consumer claimed the lap — retry.
+    }
+    // Unreachable: every loop path returns. The tail exists so the
+    // emitter's fallback return has a value of the right type.
+    None
+}
+
+/// Values in the ring. EXACT under the channel mutex (the slow paths and
+/// the select machinery hold it); a racy-but-safe estimate on a fast path.
+fn Chan[T] @ring_len() -> int {
+    ro d = @ring_tail.load() - @ring_head.load()
+    d.max(0)
+}
+
 /// Satisfy receive arm `w` from the buffer or the closed state, if it is
 /// satisfied right now. Caller holds the channel mutex.
 fn Chan[T] @select_offer_recv(mut w SelectRecv[T]) -> bool {
     mut hit = false
     match w.mode {
         SelectClosed => {
-            if @closed && @buf.is_empty() {
+            if @closed && @ring_len() == 0 {
                 hit = @select_claim_closed(w)
             }
         }
         SelectValue => {
-            if !@buf.is_empty() {
+            if @ring_len() > 0 {
                 hit = @select_claim_value(w)
             }
         }
         SelectAny => {
-            if !@buf.is_empty() {
+            if @ring_len() > 0 {
                 hit = @select_claim_value(w)
             } else if @closed {
                 hit = @select_claim_closed(w)
@@ -600,7 +661,13 @@ fn Chan[T] mut @select_claim_value(mut w SelectRecv[T]) -> bool {
         return false
     }
     w.fired = true
-    w.slot = Some(@buf.remove(0))
+    // The offer saw a value under this same mutex; the pop cannot miss.
+    // nova:allow W_MANUAL_COALESCE -- `?? panic` miscompiles in a mono method; registry 221.1
+    ro got = match @ring_pop() {
+        Some(x) => x
+        None => panic("select: the offered value vanished")
+    }
+    w.slot = Some(got)
     sel.state.store(2 * w.arm + 1)
     fiber_wake(sel.token)
     true
@@ -737,7 +804,7 @@ export fn SelectSend[T] mut @leave(won int, mut ch Chan[T]) -> int {
 /// the channel mutex.
 fn Chan[T] mut @select_claim_send(mut w SelectSend[T]) -> bool {
     mut won = false
-    if @buf.len() < @cap {
+    if @ring_len() < @cap {
         mut sel = w.sel
         // The value goes into the buffer before the win is published; a
         // plain recv that the not_empty notify wakes finds it either way.
@@ -745,7 +812,10 @@ fn Chan[T] mut @select_claim_send(mut w SelectSend[T]) -> bool {
             return false
         }
         w.fired = true
-        @buf.push(w.take_value())
+        // The full-check above held under this mutex; the push cannot fail.
+        if !@ring_push(w.take_value()) {
+            panic("select: the checked-free ring refused the value")
+        }
         if @parked_recv > 0 {
             @not_empty.notify_one()
         }
@@ -780,6 +850,26 @@ fn Chan[T] mut @select_unlink_send(pos int) -> () {
 
 // ── a lost arm ───────────────────────────────────────────────────────────
 
+/// One ring cell of the bounded MPMC buffer (plan 244, step 3). `seq`
+/// carries the cell's lap number and IS the synchronization: a producer
+/// publishes the value with the Release side of the seq store, a consumer
+/// reads it after the Acquire side of the seq load, and the CAS on
+/// head/tail hands each lap of each cell to exactly one fiber. The plain
+/// `v` field is only ever touched by the fiber that won the cell's lap,
+/// between its CAS and its seq store — the protocol, not a lock, keeps
+/// writers and readers apart (TSan sees the atomics and agrees). The GC
+/// owns reclamation: there is no ABA on memory, only the lap arithmetic.
+#share
+type ChanCell[T] {
+    seq AtomicIntCell
+    mut v Option[T]
+}
+
+fn ChanCell[T].new(lap int) -> ChanCell[T] => {
+    seq: AtomicIntCell.new(lap),
+    v: None,
+}
+
 /// Shared channel state. `#share` (D415): deliberate — `ChanTx[T]`/
 /// `ChanRx[T]` both hold a reference to the SAME `Chan[T]` (heap record,
 /// reference semantics — D32/D123, NOT `value`), and are meant to be
@@ -791,7 +881,17 @@ type Chan[T] {
     mutex     Mutex
     not_empty Condvar
     not_full  Condvar
-    mut buf   []T   // FIFO queue: @push at tail, @remove(0) at head.
+    // The bounded MPMC ring (Vyukov's lap-numbered cells): THE buffer.
+    // Every path — plain send/recv, select arms, the timer — moves values
+    // through ring_push/ring_pop; the CAS protocol is correct with or
+    // without `mutex` held, so the slow paths keep their lock for the
+    // waiter lists and simply use the same doors. cap == cells.len() >= 1.
+    // Lap counters are i64: wrap needs 9.2e18 operations on one channel —
+    // not reachable in a process lifetime, and the comparisons below stay
+    // exact until then.
+    cells     []ChanCell[T]   // immutable after construction
+    ring_head AtomicIntCell   // next lap to consume
+    ring_tail AtomicIntCell   // next lap to produce
     cap       int       // Immutable after construction — no lock needed to read.
     mut closed bool
     // How many PLAIN receivers/senders are parked on the condvars right
@@ -837,7 +937,15 @@ export fn Chan[T].new(cap int) -> ChanPair[T]
         mutex: Mutex.new(),
         not_empty: Condvar.new(),
         not_full: Condvar.new(),
-        buf: []T.new(cap: cap),
+        cells: {
+            mut cs = []ChanCell[T].new(cap: cap)
+            for i in 0..cap {
+                cs.push(ChanCell[T].new(i))
+            }
+            cs
+        },
+        ring_head: AtomicIntCell.new(0),
+        ring_tail: AtomicIntCell.new(0),
         cap,
         parked_recv: 0,
         parked_send: 0,
@@ -862,7 +970,7 @@ export fn Chan[T].new(cap int) -> ChanPair[T]
 export fn ChanTx[T] @send(v T) -> bool {
     mut ch = @ch
     consume guard = ch.mutex.lock()
-    while ch.buf.len() == ch.cap && !ch.closed {
+    while ch.ring_len() == ch.cap && !ch.closed {
         ch.parked_send += 1
         ch.not_full.wait(ch.mutex)
         ch.parked_send -= 1
@@ -871,12 +979,16 @@ export fn ChanTx[T] @send(v T) -> bool {
     if ch.closed {
         ok = false
     } else {
-        ch.buf.push(v)
+        // Under this mutex the ring has room (the wait above saw it) and
+        // no other producer can interfere: the push cannot fail.
+        if !ch.ring_push(v) {
+            panic("send: the checked-free ring refused the value")
+        }
         ch.select_fire_recv()
         // A receive arm took the value: no plain receiver needs a wake;
         // nobody parked on the condvar: no wake either (the notify would
         // take the condvar's own lock for nothing).
-        if ch.buf.len() > 0 && ch.parked_recv > 0 {
+        if ch.ring_len() > 0 && ch.parked_recv > 0 {
             ch.not_empty.notify_one()
         }
         ok = true
@@ -892,10 +1004,12 @@ export fn ChanTx[T] @try_send(v T) -> bool {
     mut ch = @ch
     consume guard = ch.mutex.lock()
     mut ok = false
-    if !ch.closed && ch.buf.len() < ch.cap {
-        ch.buf.push(v)
+    if !ch.closed && ch.ring_len() < ch.cap {
+        if !ch.ring_push(v) {
+            panic("try_send: the checked-free ring refused the value")
+        }
         ch.select_fire_recv()
-        if ch.buf.len() > 0 && ch.parked_recv > 0 {
+        if ch.ring_len() > 0 && ch.parked_recv > 0 {
             ch.not_empty.notify_one()
         }
         ok = true
@@ -938,14 +1052,20 @@ export fn ChanTx[T] @is_closed() -> bool {
 export fn ChanRx[T] @recv() -> Option[T] {
     mut ch = @ch
     consume guard = ch.mutex.lock()
-    while ch.buf.is_empty() && !ch.closed {
+    while ch.ring_len() == 0 && !ch.closed {
         ch.parked_recv += 1
         ch.not_empty.wait(ch.mutex)
         ch.parked_recv -= 1
     }
     mut result Option[T] = None
-    if !ch.buf.is_empty() {
-        ro v = ch.buf.remove(0)
+    if ch.ring_len() > 0 {
+        // Under this mutex the ring is non-empty and no other consumer
+        // runs: the pop cannot miss.
+        // nova:allow W_MANUAL_COALESCE -- `?? panic` miscompiles in a mono method; registry 221.1
+        ro v = match ch.ring_pop() {
+            Some(x) => x
+            None => panic("recv: the checked ring came up empty")
+        }
         ch.select_fill_send()
         ch.select_fire_recv()
         if ch.parked_send > 0 {
@@ -965,8 +1085,12 @@ export fn ChanRx[T] @try_recv() -> Option[T] {
     mut ch = @ch
     consume guard = ch.mutex.lock()
     mut result Option[T] = None
-    if !ch.buf.is_empty() {
-        ro v = ch.buf.remove(0)
+    if ch.ring_len() > 0 {
+        // nova:allow W_MANUAL_COALESCE -- `?? panic` miscompiles in a mono method; registry 221.1
+        ro v = match ch.ring_pop() {
+            Some(x) => x
+            None => panic("try_recv: the checked ring came up empty")
+        }
         ch.select_fill_send()
         ch.select_fire_recv()
         if ch.parked_send > 0 {
@@ -982,7 +1106,7 @@ export fn ChanRx[T] @try_recv() -> Option[T] {
 export fn ChanRx[T] @len() -> int {
     ro ch = @ch
     consume guard = ch.mutex.lock()
-    ro result = ch.buf.len()
+    ro result = ch.ring_len()
     guard.unlock()
     result
 }
@@ -1069,7 +1193,11 @@ export fn ChanRx.close_after(d Duration) -> ChanRx[int] {
 fn Chan[T] mut @after_fires(v T) -> () {
     consume guard = @mutex.lock()
     @after = None
-    @buf.push(v)
+    // The timer channel is created with cap >= 1 and fires once: the ring
+    // is empty here and the push cannot fail.
+    if !@ring_push(v) {
+        panic("close_after: the ring refused the timer value")
+    }
     @closed = true
     @select_fire_recv()
     @not_empty.notify_all()
