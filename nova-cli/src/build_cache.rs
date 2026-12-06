@@ -182,10 +182,20 @@ pub fn compute_obj_key(
     flags: &[impl AsRef<std::ffi::OsStr>],
     version: &str,
 ) -> ObjectKey {
+    compute_obj_key_with_dependencies(c_code, flags, version, "")
+}
+
+pub fn compute_obj_key_with_dependencies(
+    c_code: &str,
+    flags: &[impl AsRef<std::ffi::OsStr>],
+    version: &str,
+    dependencies: &str,
+) -> ObjectKey {
     let mut hasher = DefaultHasher::new();
     "nova-obj-cache-v1".hash(&mut hasher);
     c_code.hash(&mut hasher);
     version.hash(&mut hasher);
+    dependencies.hash(&mut hasher);
     flags.len().hash(&mut hasher);
     for flag in flags {
         flag.as_ref().hash(&mut hasher);

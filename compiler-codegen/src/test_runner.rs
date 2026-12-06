@@ -443,17 +443,27 @@ pub fn compile_multi_tu_to_exe(
     compile_translation_units(tc, opts, common_h, &sources, MultiTuLto::Full, None, timeout)
 }
 
+/// Object storage belongs to the build driver. The native compiler supplies
+/// the effective compile inputs and the discovered dependency fingerprint.
+pub type ModuleObjectAccess<'a> =
+    dyn Fn(&str, &[OsString], &str, &str, Option<&Path>) -> Option<PathBuf> + 'a;
+
+pub struct ModuleObjectCache<'a> {
+    pub source_root: &'a Path,
+    pub access: &'a ModuleObjectAccess<'a>,
+}
+
 pub fn compile_program_modules_to_exe(
     tc: &Toolchain,
     opts: &BuildOpts,
     output: &crate::codegen::ProgramModules,
-    cache_root: Option<&Path>,
+    cache: Option<ModuleObjectCache<'_>>,
     timeout: Duration,
 ) -> anyhow::Result<PathBuf> {
     let sources: Vec<_> = output.modules.iter()
         .map(|(module, source)| (format!("module-{module}.c"), source.as_str()))
         .collect();
-    compile_translation_units(tc, opts, &output.common_h, &sources, MultiTuLto::from_env(), cache_root, timeout)
+    compile_translation_units(tc, opts, &output.common_h, &sources, MultiTuLto::from_env(), cache, timeout)
 }
 
 fn compile_translation_units(
@@ -462,7 +472,7 @@ fn compile_translation_units(
     common_h: &str,
     sources: &[(String, &str)],
     lto: MultiTuLto,
-    cache_root: Option<&Path>,
+    cache: Option<ModuleObjectCache<'_>>,
     timeout: Duration,
 ) -> anyhow::Result<PathBuf> {
     let is_gcc = matches!(tc, Toolchain::Gcc { .. });
@@ -488,8 +498,8 @@ fn compile_translation_units(
     let obj_dir = opts.obj_dir;
     std::fs::create_dir_all(obj_dir).map_err(|e| anyhow!("mkdir obj_dir: {:#}", e))?;
 
-    let cache = cache_root.and_then(|root| module_cache::ModuleCache::open(root).ok());
-    let source_dir = cache.as_ref().map_or(obj_dir, |cache| &cache.source_dir);
+    let source_state = cache.as_ref().and_then(|cache| module_cache::ModuleSources::open(cache.source_root).ok());
+    let source_dir = source_state.as_ref().map_or(obj_dir, |state| &state.source_dir);
     let common_h_path = source_dir.join(format!("{stem}_common.h"));
     module_cache::write_if_changed(&common_h_path, common_h.as_bytes())
         .map_err(|e| anyhow!("write {}: {:#}", common_h_path.display(), e))?;
@@ -685,27 +695,38 @@ fn compile_translation_units(
         }
     }
 
-    let toolchain = cache.as_ref()
+    let cache_scan = crate::perf_timer::PerfTimer::new("module-cache-scan");
+    let toolchain = source_state.as_ref()
         .and_then(|_| module_cache::compiler_fingerprint(&compiler, &env, timeout));
     let mut dependency_hashes = module_cache::DependencyHashes::default();
     let mut cached_objects = Vec::new();
-    let mut pending_cache_keys = std::collections::HashMap::new();
+    let mut pending_dependencies = std::collections::HashMap::new();
     let mut jobs = Vec::with_capacity(part_paths.len() + extra_sources.len());
     let module_count = part_paths.len();
+    let mut compile_flags: Vec<OsString> = flags.iter().map(OsString::from).collect();
+    for include in &includes {
+        compile_flags.extend(["-I".into(), include.as_os_str().to_owned()]);
+    }
+    for include in &force_includes {
+        compile_flags.extend(["-include".into(), include.as_os_str().to_owned()]);
+    }
     for (index, (src, (name, source))) in part_paths.into_iter().zip(sources).enumerate() {
         let obj = obj_dir.join(name).with_extension("o");
-        if let (Some(cache), Some(toolchain)) = (&cache, &toolchain) {
-            let key = module_cache::object_key(
-                toolchain, source, common_h, &flags, &includes, &force_includes, &src,
-            );
-            if let Some(cached) = cache.cached_object(&key, &mut dependency_hashes) {
+        if let (Some(cache), Some(state), Some(toolchain)) = (&cache, &source_state, &toolchain) {
+            let depfile = state.depfile(name);
+            let mut effective_flags = compile_flags.clone();
+            effective_flags.push(src.as_os_str().to_owned());
+            if let Some(cached) = dependency_hashes.fingerprint(&depfile, &src)
+                .and_then(|deps| (cache.access)(source, &effective_flags, toolchain, &deps, None))
+            {
                 cached_objects.push((index, cached));
                 continue;
             }
-            pending_cache_keys.insert(obj.clone(), key);
+            pending_dependencies.insert(obj.clone(), (depfile, *source, effective_flags));
         }
         jobs.push((index, src, obj, false));
     }
+    drop(cache_scan);
     for (index, src) in extra_sources.into_iter().enumerate() {
         let base = src.file_stem().and_then(|s| s.to_str()).unwrap_or("rt");
         let obj = obj_dir.join(format!("{base}_{index}.o"));
@@ -730,7 +751,7 @@ fn compile_translation_units(
         let force_includes_ref = &force_includes;
         let queue = std::sync::Mutex::new(jobs.into_iter().collect::<std::collections::VecDeque<_>>());
         let results = std::sync::Mutex::new(Vec::new());
-        let keys = &pending_cache_keys;
+        let dependencies = &pending_dependencies;
         std::thread::scope(|scope| {
             for _ in 0..nthreads {
                 scope.spawn(|| loop {
@@ -754,7 +775,7 @@ fn compile_translation_units(
                     } else {
                         clang_compile_obj_cmd(compiler_ref, env_ref, &job_flags, includes_ref, force_includes_ref, &src, &obj)
                     };
-                    if keys.contains_key(&obj) {
+                    if dependencies.contains_key(&obj) {
                         cmd.args(["-MD", "-MT", "nova", "-MF"]).arg(obj.with_extension("d"));
                     }
                     let r = run_with_timeout(cmd, timeout);
@@ -791,10 +812,17 @@ fn compile_translation_units(
         }
     }
 
-    if let Some(cache) = &cache {
-        for (_, _, obj, _) in &compile_results {
-            if let Some(key) = pending_cache_keys.get(obj) {
-                let _ = cache.store_object(key, obj, &mut dependency_hashes);
+    if let (Some(cache), Some(toolchain)) = (&cache, &toolchain) {
+        for (_, src, obj, _) in &compile_results {
+            if let Some((saved_depfile, source, flags)) = pending_dependencies.get(obj) {
+                let depfile = obj.with_extension("d");
+                if let Some(deps) = dependency_hashes.fingerprint(&depfile, src) {
+                    if (cache.access)(source, flags, toolchain, &deps, Some(obj)).is_some() {
+                        if let Ok(bytes) = std::fs::read(&depfile) {
+                            let _ = module_cache::write_if_changed(saved_depfile, &bytes);
+                        }
+                    }
+                }
             }
         }
     }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use std::collections::{hash_map::DefaultHasher, HashMap};
+use std::collections::{hash_map::DefaultHasher, BTreeSet, HashMap};
 use std::ffi::OsString;
 use std::fs;
 use std::hash::{Hash, Hasher};
@@ -12,57 +12,27 @@ use nova_driver_support::fs_lock::{lock_exclusive, FileLock};
 
 use super::{resolve_cc_absolute, rt_archive_compiler_fingerprint, run_with_timeout};
 
-pub(super) struct ModuleCache {
+pub(super) struct ModuleSources {
     pub source_dir: PathBuf,
-    objects: PathBuf,
+    dependencies: PathBuf,
     _lock: FileLock,
 }
 
-impl ModuleCache {
+impl ModuleSources {
     pub(super) fn open(root: &Path) -> io::Result<Self> {
         fs::create_dir_all(root)?;
         let lock = lock_exclusive(&root.join("build.lock"))?;
         let source_dir = root.join("source");
-        let objects = root.join("objects");
+        let dependencies = root.join("dependencies");
         fs::create_dir_all(&source_dir)?;
-        fs::create_dir_all(&objects)?;
-        Ok(Self { source_dir, objects, _lock: lock })
+        fs::create_dir_all(&dependencies)?;
+        Ok(Self { source_dir, dependencies, _lock: lock })
     }
 
-    pub(super) fn cached_object(
-        &self,
-        key: &str,
-        hashes: &mut DependencyHashes,
-    ) -> Option<PathBuf> {
-        let obj = self.objects.join(format!("{key}.o"));
-        let depfile = obj.with_extension("d");
-        let stored = fs::read_to_string(obj.with_extension("hash")).ok()?;
-        let current = hashes.fingerprint(&depfile)?;
-        (stored == current && obj.is_file()).then_some(obj)
+    pub(super) fn depfile(&self, name: &str) -> PathBuf {
+        self.dependencies.join(name).with_extension("d")
     }
 
-    pub(super) fn store_object(
-        &self,
-        key: &str,
-        obj: &Path,
-        hashes: &mut DependencyHashes,
-    ) -> io::Result<()> {
-        let depfile = obj.with_extension("d");
-        let Some(fingerprint) = hashes.fingerprint(&depfile) else {
-            return Ok(());
-        };
-        let destination = self.objects.join(format!("{key}.o"));
-        let stamp = destination.with_extension("hash");
-        // Publish the stamp last. An interrupted write is a cache miss.
-        match fs::remove_file(&stamp) {
-            Ok(()) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error),
-        }
-        fs::copy(obj, &destination)?;
-        fs::copy(&depfile, destination.with_extension("d"))?;
-        write_if_changed(&stamp, fingerprint.as_bytes())
-    }
 }
 
 pub(super) fn write_if_changed(path: &Path, bytes: &[u8]) -> io::Result<()> {
@@ -115,30 +85,19 @@ pub(super) fn compiler_fingerprint(
     Some(format!("{:016x}", digest.finish()))
 }
 
-pub(super) fn object_key(
-    compiler: &str,
-    source: &str,
-    common_h: &str,
-    flags: &[String],
-    includes: &[PathBuf],
-    force_includes: &[PathBuf],
-    path: &Path,
-) -> String {
-    let mut digest = DefaultHasher::new();
-    ("nova-module-object-v1", compiler, source, common_h, flags, includes, force_includes, path)
-        .hash(&mut digest);
-    format!("{:016x}", digest.finish())
-}
-
 #[derive(Default)]
 pub(super) struct DependencyHashes(HashMap<PathBuf, Option<u64>>);
 
 impl DependencyHashes {
-    fn fingerprint(&mut self, depfile: &Path) -> Option<String> {
+    pub(super) fn fingerprint(&mut self, depfile: &Path, source: &Path) -> Option<String> {
         let dependencies = fs::read_to_string(depfile).ok()?;
         let dependencies = dependencies.strip_prefix("nova:")?;
         let mut digest = DefaultHasher::new();
-        for path in make_words(dependencies) {
+        let paths: BTreeSet<_> = make_words(dependencies).into_iter().collect();
+        if paths.is_empty() { return None; }
+        for path in paths {
+            // The object key already hashes the generated source bytes.
+            if Path::new(&path) == source { continue; }
             let hash = self.0.entry(PathBuf::from(&path)).or_insert_with(|| {
                 let content = fs::read(&path).ok()?;
                 let mut file = DefaultHasher::new();

@@ -5656,8 +5656,20 @@ fn cmd_build_oracle(
             BuildEmission::Modules(output) => {
                 let cache_root = (build_cache::cache_enabled() && !keep_artifacts)
                     .then(|| build_cache::cache_dir(&repo).join("modules").join(&hash));
+                let access = |source: &str, flags: &[std::ffi::OsString], toolchain: &str,
+                              dependencies: &str, compiled: Option<&Path>| {
+                    let key = build_cache::compute_obj_key_with_dependencies(source, flags, toolchain, dependencies);
+                    match compiled {
+                        Some(path) => build_cache::store_obj(&repo, &key, path),
+                        None => build_cache::load_obj(&repo, &key),
+                    }
+                };
+                let cache = cache_root.as_deref().map(|source_root| test_runner::ModuleObjectCache {
+                    source_root,
+                    access: &access,
+                });
                 test_runner::compile_program_modules_to_exe(
-                    &tc, &build_opts, output, cache_root.as_deref(), Duration::from_secs(timeout_secs))?;
+                    &tc, &build_opts, output, cache, Duration::from_secs(timeout_secs))?;
             }
         }
     }
