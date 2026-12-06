@@ -750,10 +750,20 @@ uv_close(&st->timer, cb);         /* закрывает только побед�
    (alloc_slot/mark_slot); любое plain-чтение на путях wake/cancel/dump —
    формальная гонка и реальный риск устаревшего значения (§2). Хелперы:
    `nova_sched_parked_load`, acquire-load `scope->count` в гейтах
-   `nova_sched.h`. То же про `child_error[]/child_ctx[]`: читатель-подборщик
-   (`nova_scope_retain_or_release_child`) обязан брать `child_lock`, как это
-   уже делают grow и report, — иначе его запись уезжает в осиротевший
-   старый массив (механизм потери событий №173/№243, один call-site в стороне).
+   `nova_sched.h` и `nova_scope_free_slot` (его гейт читается ДО взятия
+   slot_lock — лок его не упорядочивает). То же про `child_error[]/child_ctx[]`:
+   читатель-подборщик (`nova_scope_retain_or_release_child`) обязан брать
+   `child_lock`, как это уже делают grow и report, — иначе его запись уезжает
+   в осиротевший старый массив (механизм потери событий №173/№243, один
+   call-site в стороне).
+4. **Освободив слот, умирающий файбер гасит и СВОЮ ссылку на него.**
+   Эпилог зовёт `nova_scope_free_slot` — с этой секунды слот переиспользуем,
+   и `_c->_nova_worker_slot = -1` обязан последовать немедленно (оба
+   эпилога codegen), иначе post-mortem читатели ctx (save_ctx_tls резюмера,
+   parked[]-очистка спурного goready) пишут в слот уже ДРУГОГО файбера.
+   Симметрично единая воронка `nova_resume_fiber` не зовёт save_inner для
+   MCO_DEAD: сохранять TLS файберу, который не воскреснет, незачем, а
+   гонка с новым владельцем слота — реальна.
 
 Отдельно: `mco_coro.state` в вендорном minicoro читается кросс-поточно
 (`mco_status` в `nova_goready`) — доступы relaxed-атомарные (`_MCO_STATE_*`);
