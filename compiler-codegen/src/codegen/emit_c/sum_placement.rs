@@ -48,6 +48,7 @@ const A4_RUNTIME_ABI_SUMS: &[&str] = &[
 pub struct ValueSumPlan {
     pub(crate) layouts: HashMap<String, (i64, i64)>,
     unit_only: HashSet<String>,
+    generic_templates: HashSet<String>,
 }
 
 impl ValueSumPlan {
@@ -362,22 +363,19 @@ impl CEmitter {
         let mut definitions = HashMap::new();
         for item in &module.items {
             if let Item::Type(td) = item {
-                if td.generics.is_empty()
-                    && definitions.insert(td.name.as_str(), td.span).is_some_and(|span| span != td.span)
+                if definitions.insert(td.name.as_str(), td.span).is_some_and(|span| span != td.span)
                 {
                     poisoned.insert(td.name.clone());
                 }
             }
         }
         let mut candidates = HashSet::new();
+        let mut generic_templates = HashSet::new();
         // (c) candidates.
         for item in &module.items {
             let Item::Type(t) = item else { continue };
             let TypeDeclKind::Sum(variants) = &t.kind else { continue };
             if variants.is_empty() {
-                continue;
-            }
-            if !t.generics.is_empty() {
                 continue;
             }
             if RUNTIME_DEFINED_TYPES.contains(&t.name.as_str()) {
@@ -397,7 +395,11 @@ impl CEmitter {
             {
                 continue;
             }
-            candidates.insert(t.name.clone());
+            if t.generics.is_empty() {
+                candidates.insert(t.name.clone());
+            } else if t.name != "Option" {
+                generic_templates.insert(t.name.clone());
+            }
         }
 
         let types: HashMap<_, _> = module.items.iter().filter_map(|item| match item {
@@ -420,7 +422,7 @@ impl CEmitter {
                     let TypeDeclKind::Sum(variants) = &types[name.as_str()].kind else { return false };
                     variants.iter().all(|variant| matches!(variant.kind, SumVariantKind::Unit))
                 }).cloned().collect();
-                return ValueSumPlan { layouts, unit_only };
+                return ValueSumPlan { layouts, unit_only, generic_templates };
             }
             candidates.retain(|name| layouts.contains_key(name));
         }
@@ -432,6 +434,7 @@ impl CEmitter {
 
     pub(super) fn apply_value_sum_plan(&mut self, plan: &ValueSumPlan) {
         self.value_sum_names = plan.layouts.keys().cloned().collect();
+        self.value_generic_sum_templates.clone_from(&plan.generic_templates);
         self.value_sum_layouts = plan.layouts.iter()
             .filter(|(name, _)| !plan.unit_only.contains(*name))
             .map(|(name, layout)| (format!("NovaValue_{name}"), *layout))
@@ -605,19 +608,7 @@ impl CEmitter {
         let TypeDeclKind::Sum(variants) = &t.kind else { return false };
         // A by-value field needs the complete definition here. A7 only uses
         // this early path when every field type is in the prelude.
-        let mut decl = String::new();
-        decl.push_str("typedef enum {
-");
-        for v in variants {
-            match v.discriminant {
-                Some(d) => decl.push_str(&format!("    NOVA_TAG_{}_{} = {},
-", fb, v.name, d)),
-                None => decl.push_str(&format!("    NOVA_TAG_{}_{},
-", fb, v.name)),
-            }
-        }
-        decl.push_str(&format!("}} Nova_{}_Tag;
-", fb));
+        let mut decl = Self::sum_tag_declaration(variants, fb, &format!("Nova_{fb}_Tag"));
         decl.push_str(&format!("typedef struct NovaValue_{0} NovaValue_{0};
 ", fb));
         if !self.value_sum_layouts.contains_key(&format!("NovaValue_{fb}")) {
@@ -628,6 +619,40 @@ impl CEmitter {
         self.type_aliases
             .insert(t.name.clone(), format!("NovaValue_{}", fb));
         true
+    }
+
+    pub(super) fn sum_tag_declaration(variants: &[SumVariant], symbols: &str, tag_type: &str) -> String {
+        let tags = SumLayoutGraph::discriminants(variants);
+        let mut decl = String::new();
+        if tags.iter().all(|tag| i32::try_from(*tag).is_ok()) {
+            decl.push_str("typedef enum {
+");
+            for v in variants {
+                match v.discriminant {
+                    Some(d) => decl.push_str(&format!("    NOVA_TAG_{symbols}_{} = {d},
+", v.name)),
+                    None => decl.push_str(&format!("    NOVA_TAG_{symbols}_{},
+", v.name)),
+                }
+            }
+            decl.push_str(&format!("}} {tag_type};
+"));
+        } else {
+            // C enum width is target-dependent for enumerators outside int.
+            // Use the same explicit integer carrier as the layout planner.
+            let (size, _) = SumLayoutGraph::unit_tag_layout(variants);
+            let carrier = if size == 4 { "uint32_t" }
+                else if tags.iter().any(|tag| *tag < 0) { "int64_t" } else { "uint64_t" };
+            decl.push_str(&format!("typedef {carrier} {tag_type};
+"));
+            for (variant, tag) in variants.iter().zip(tags) {
+                let literal = if tag == i128::from(i64::MIN) { "(-9223372036854775807LL - 1LL)".to_string() }
+                    else if tag < 0 { format!("{tag}LL") } else { format!("{tag}ULL") };
+                decl.push_str(&format!("#define NOVA_TAG_{symbols}_{} (({tag_type})({literal}))
+", variant.name));
+            }
+        }
+        decl
     }
 
     /// A4: a bare unit-variant used where the expected type is erased. A HEAP
@@ -717,15 +742,37 @@ impl CEmitter {
         if !self.value_sum_names.contains(name) {
             return Ok(false);
         }
+        self.emit_inline_sum(name, name, &format!("Nova_{name}_Tag"), variants)?;
+        Ok(true)
+    }
+
+    pub(super) fn emit_inline_sum(
+        &mut self, name: &str, symbols: &str, tag_type: &str, variants: &[SumVariant],
+    ) -> Result<(), String> {
         let mut schema = HashMap::new();
         let c_name = format!("NovaValue_{name}");
-        let mut definition = format!("struct {c_name} {{ Nova_{name}_Tag tag; union {{\n");
+        let mut definition = format!("struct {c_name} {{ {tag_type} tag; union {{\n");
+        let tag_layout = SumLayoutGraph::unit_tag_layout(variants);
+        let mut payload_layout = Some((0, 1));
         let mut dependencies = Vec::new();
         for v in variants {
             let fields: Vec<_> = Self::variant_fields(v).into_iter()
                 .map(|(field, ty)| self.type_ref_to_c(ty).map(|c_type| (field, c_type)))
                 .collect::<Result<_, _>>()?;
             if !fields.is_empty() {
+                if let Some((union_size, union_align)) = payload_layout {
+                    let variant_layout = if v.indirect {
+                        Some((8, 8))
+                    } else {
+                        fields.iter().try_fold((0, 1), |(size, align), (_, c)| {
+                            let (field_size, field_align) = Self::c_leaf_size_align(c)
+                                .or_else(|| self.value_struct_size_align(c, 0))?;
+                            Some((SumLayoutGraph::align(size, field_align)?.checked_add(field_size)?,
+                                align.max(field_align)))
+                        }).and_then(|(size, align)| Some((SumLayoutGraph::align(size, align)?, align)))
+                    };
+                    payload_layout = variant_layout.map(|(size, align)| (union_size.max(size), union_align.max(align)));
+                }
                 let member = Self::mangle_field_name(&v.name);
                 let mut payload_definition = String::new();
                 for (field, c_type) in &fields {
@@ -750,12 +797,12 @@ impl CEmitter {
             let params = if args.is_empty() { "void" } else { &args };
             let var = &v.name;
             self.line(&format!(
-                "{storage}{c_name} nova_make_{name}_{var}({params}) {{",
+                "{storage}{c_name} nova_make_{symbols}_{var}({params}) {{",
                 storage = self.top_level_storage()
             ));
             self.indent += 1;
             self.line(&format!("{c_name} _r;"));
-            self.line(&format!("_r.tag = NOVA_TAG_{name}_{var};"));
+            self.line(&format!("_r.tag = NOVA_TAG_{symbols}_{var};"));
             if v.indirect && !fields.is_empty() {
                 let member = format!("_r.payload.{}", Self::mangle_field_name(var));
                 self.line(&format!("{member} = nova_alloc(sizeof(*{member}));"));
@@ -780,9 +827,24 @@ impl CEmitter {
             }
             schema.insert(var.clone(), fields.into_iter().map(|(_, c)| c).collect());
         }
-        if self.value_sum_layouts.contains_key(&c_name) {
+        if variants.iter().any(Self::variant_has_fields) {
+            if let Some((payload_size, payload_align)) = payload_layout {
+                let (tag_size, tag_align) = tag_layout;
+                let align = tag_align.max(payload_align);
+                if let Some(size) = SumLayoutGraph::align(tag_size, payload_align)
+                    .and_then(|offset| offset.checked_add(payload_size))
+                    .and_then(|total| SumLayoutGraph::align(total, align))
+                {
+                    self.value_sum_layouts.entry(c_name.clone()).or_insert((size, align));
+                }
+            }
             definition.push_str("} payload; };\n");
             self.pending_value_nodes.push((c_name.clone(), dependencies, definition));
+        } else if symbols != name {
+            self.pending_value_nodes.push((
+                c_name.clone(), Vec::new(), format!("struct {c_name} {{ {tag_type} tag; }};
+"),
+            ));
         }
         let variant_order: Vec<String> = variants.iter().map(|v| v.name.clone()).collect();
         self.sum_schema_registry.register_user_sum(
@@ -790,7 +852,7 @@ impl CEmitter {
             crate::codegen::sum_schema_registry::SumAbi::ValueTagPayload, &variant_order,
         );
         self.sum_schemas.insert(name.to_string(), schema);
-        Ok(true)
+        Ok(())
     }
 }
 
@@ -909,20 +971,25 @@ impl SumLayoutGraph<'_> {
         result
     }
 
+    fn discriminants(variants: &[SumVariant]) -> Vec<i128> {
+        let mut next = 0;
+        variants.iter().map(|variant| {
+            let tag = variant.discriminant.map(i128::from).unwrap_or(next);
+            next = tag + 1;
+            tag
+        }).collect()
+    }
+
+    fn unit_tag_layout(variants: &[SumVariant]) -> (i64, i64) {
+        let tags = Self::discriminants(variants);
+        let fits_c_int = tags.iter().all(|tag| i32::try_from(*tag).is_ok());
+        let fits_c_uint = tags.iter().all(|tag| u32::try_from(*tag).is_ok());
+        if fits_c_int || fits_c_uint { (4, 4) } else { (8, 8) }
+    }
+
     fn sum(&mut self, variants: &[SumVariant]) -> Option<(i64, i64)> {
         if variants.iter().all(|variant| matches!(variant.kind, SumVariantKind::Unit)) {
-            // The unfenced unit-only path emits a native C enum even if a
-            // discriminant needs more than a signed 32-bit tag.
-            let (mut next, mut min, mut max) = (0_i128, 0_i128, 0_i128);
-            for variant in variants {
-                let tag = variant.discriminant.map(i128::from).unwrap_or(next);
-                min = min.min(tag);
-                max = max.max(tag);
-                next = tag + 1;
-            }
-            let fits_c_int = i32::try_from(min).is_ok() && i32::try_from(max).is_ok();
-            let fits_c_uint = min == 0 && u32::try_from(max).is_ok();
-            return Some(if fits_c_int || fits_c_uint { (4, 4) } else { (8, 8) });
+            return Some(Self::unit_tag_layout(variants));
         }
         let (tag_size, tag_align) = CEmitter::c_leaf_size_align("int32_t")?;
         let (mut union_size, mut union_align) = (0, 1);
