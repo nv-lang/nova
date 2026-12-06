@@ -13,7 +13,7 @@ its own notes in `docs/dev/`.
 
 ## [Unreleased]
 
-## [0.1.12] - Unreleased
+## [0.1.12] - 2026-12-06
 
 Oracle 0.1.12 (alpha) moves the bulk memory operations to pointer methods,
 keeps string byte views off the heap, and fixes a supervised deadline that
