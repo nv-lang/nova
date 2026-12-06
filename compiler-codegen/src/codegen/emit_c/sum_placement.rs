@@ -358,7 +358,7 @@ impl CEmitter {
             if poisoned.contains(&t.name) {
                 continue;
             }
-            if (t.consume || !t.attrs.is_empty())
+            if !t.attrs.is_empty()
                 && variants.iter().any(|v| !matches!(v.kind, SumVariantKind::Unit))
             {
                 continue;

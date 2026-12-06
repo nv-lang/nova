@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT linear direct 0 indirect 1 cleanup 0
+
+module standalone.p17214_linear_sum_payload
+
+import std.runtime.gc
+
+type P172LinearResource consume { id int }
+fn P172LinearResource consume @cleanup(_outcome ScopeOutcome) -> () => ()
+fn P172LinearResource consume @close() -> int => @id
+
+type P172LinearTicket consume enum
+    | P172LinearEmpty
+    | P172LinearDirect(P172LinearResource)
+    | indirect P172LinearIndirect(P172LinearResource)
+
+fn p172_close_ticket(consume ticket P172LinearTicket) -> int => match consume ticket {
+    P172LinearDirect(consume resource) => resource.close()
+    P172LinearIndirect(consume resource) => resource.close()
+    P172LinearEmpty => 0
+}
+
+fn main() Io -> () {
+    mut cleanups = 0
+    mut direct_allocs = -1
+    mut indirect_allocs = -1
+    with ResourceTrace = effect ResourceTrace {
+        on_resource_enter(_label) -> () { return () }
+        on_resource_exit(_label, _outcome, _duration_ms, _overrun) -> () {
+            cleanups += 1
+            return ()
+        }
+    } {
+        consume first = P172LinearResource { id: 17 }
+        consume second = P172LinearResource { id: 23 }
+        ro start = gc.alloc_count()
+        consume direct = P172LinearDirect(first)
+        direct_allocs = gc.alloc_count() - start
+        ro after_direct = gc.alloc_count()
+        consume boxed = P172LinearIndirect(second)
+        indirect_allocs = gc.alloc_count() - after_direct
+        assert(p172_close_ticket(direct) == 17)
+        assert(p172_close_ticket(boxed) == 23)
+    }
+    assert(cleanups == 0)
+    println("linear direct ${direct_allocs} indirect ${indirect_allocs} cleanup ${cleanups}")
+}
