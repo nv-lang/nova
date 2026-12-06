@@ -13,6 +13,42 @@ its own notes in `docs/dev/`.
 
 ## [Unreleased]
 
+## [0.1.13] - Unreleased
+
+Oracle 0.1.13 (alpha) speeds up the ready path of `select` over the
+nvchan channels, removes the shared-header runtime state that blocked
+per-module compilation, and fixes generic monomorphization leaking local
+promotion across bodies. Oracle compiles Nova to C and then to a native
+binary.
+
+### Changed
+
+- The ready path of `select` over `std.concurrency.nvchan` no longer
+  registers and unregisters waiters when an arm can fire at once: a
+  two-phase probe fires ready arms without registration, one wake token
+  is written per `select`, channel notify counters skip needless condvar
+  wakeups, and up to eight arms use an inline list instead of a heap
+  vector. Measured on 100,000 ready two-arm selects (release, Clang,
+  paired interleaved runs): ~16.5 ms against ~17.6 ms before; the
+  blocking ping-pong of 20,000 parked selects improved from ~1.2x to
+  ~1.13x of the built-in channel (plan 244).
+
+### Fixed
+
+- Mutable runtime state declared in shared headers (`os_arg` argv/argc
+  triple, panic location pool, idle-dump TLS) now has a single definition
+  in `runtime.c` with `extern` declarations: a multi-TU build no longer
+  gets a private copy per translation unit (the blocker for enabling
+  per-module compilation by default; proven by `nm` on a two-TU probe).
+- A generic instantiation no longer inherits another function's promoted
+  locals: taking the address of a primitive or value-record local in one
+  function corrupted monomorphized bodies emitted after it (for example
+  `Vec[byte] @equal` gained an indirection on a by-value parameter and
+  failed to compile). Function-level promotion sets are now scoped to
+  their body on the monomorphization path as well.
+- `AtomicPtrCell[T]` joins the atomic cell family in `std.runtime.sync`
+  (blocked by the monomorphization defect above).
+
 ## [0.1.12] - 2026-12-06
 
 Oracle 0.1.12 (alpha) moves the bulk memory operations to pointer methods,
