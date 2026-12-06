@@ -2581,6 +2581,61 @@ static inline nova_unit Nova_OnceGuard_consume_abort(Nova_OnceGuard* g) {
 
 /* === END PLAN-103.9 CONSUME GUARDS === */
 
+/* ── Plan 244 (owner 2026-12-06): atomic cells ──────────────────────────
+ *
+ * `AtomicIntCell` / `AtomicBoolCell` (std/src/runtime/sync.nv): ONE atomic
+ * word behind an opaque handle, the `Mutex(*())` shape. A .nv wrapper
+ * record over the #no_copy value atomic would inherit #no_copy (D447
+ * poisons through by-value fields) and could not sit in a copyable
+ * record — the whole point of the cell. The handle copies; the word
+ * stays single.
+ *
+ * Uncollectable like the mutex: the handle may live in a bare stack
+ * local while workers materialize, and Boehm can miss that root on
+ * Windows (see Nova_Mutex_static_new). A cell is long-lived by design. */
+
+typedef struct { nova_int v; } Nova_AtomicIntCell;
+typedef struct { nova_bool v; } Nova_AtomicBoolCell;
+
+static inline Nova_AtomicIntCell* Nova_AtomicIntCell_static_new(nova_int v) {
+    Nova_AtomicIntCell* c = (Nova_AtomicIntCell*)nova_alloc_uncollectable(sizeof(Nova_AtomicIntCell));
+    __atomic_store_n(&c->v, v, __ATOMIC_RELAXED);
+    return c;
+}
+static inline nova_int Nova_AtomicIntCell_method_load_MemOrdering(const Nova_AtomicIntCell* c, const Nova_MemOrdering* ord) { return __atomic_load_n(&c->v, nova_mo_c(ord)); }
+static inline nova_int Nova_AtomicIntCell_method_load(const Nova_AtomicIntCell* c) { return __atomic_load_n(&c->v, __ATOMIC_SEQ_CST); }
+static inline nova_unit Nova_AtomicIntCell_method_store_MemOrdering(Nova_AtomicIntCell* c, nova_int v, const Nova_MemOrdering* ord) { __atomic_store_n(&c->v, v, nova_mo_c(ord)); return NOVA_UNIT; }
+static inline nova_unit Nova_AtomicIntCell_method_store_int(Nova_AtomicIntCell* c, nova_int v) { __atomic_store_n(&c->v, v, __ATOMIC_SEQ_CST); return NOVA_UNIT; }
+static inline nova_int Nova_AtomicIntCell_method_swap_MemOrdering(Nova_AtomicIntCell* c, nova_int v, const Nova_MemOrdering* ord) { return __atomic_exchange_n(&c->v, v, nova_mo_c(ord)); }
+static inline nova_int Nova_AtomicIntCell_method_swap_int(Nova_AtomicIntCell* c, nova_int v) { return __atomic_exchange_n(&c->v, v, __ATOMIC_SEQ_CST); }
+static inline nova_int Nova_AtomicIntCell_method_fetch_add_MemOrdering(Nova_AtomicIntCell* c, nova_int v, const Nova_MemOrdering* ord) { return __atomic_fetch_add(&c->v, v, nova_mo_c(ord)); }
+static inline nova_int Nova_AtomicIntCell_method_fetch_add_int(Nova_AtomicIntCell* c, nova_int v) { return __atomic_fetch_add(&c->v, v, __ATOMIC_SEQ_CST); }
+static inline nova_int Nova_AtomicIntCell_method_fetch_sub_MemOrdering(Nova_AtomicIntCell* c, nova_int v, const Nova_MemOrdering* ord) { return __atomic_fetch_sub(&c->v, v, nova_mo_c(ord)); }
+static inline nova_int Nova_AtomicIntCell_method_fetch_sub_int(Nova_AtomicIntCell* c, nova_int v) { return __atomic_fetch_sub(&c->v, v, __ATOMIC_SEQ_CST); }
+static inline NovaTuple_CasRawInt Nova_AtomicIntCell_method_cmpxchg(Nova_AtomicIntCell* c, nova_int e, nova_int d, nova_bool weak, const Nova_MemOrdering* s, const Nova_MemOrdering* f) {
+    nova_bool ok = (nova_bool)__atomic_compare_exchange_n(&c->v, &e, d, weak, nova_mo_c(s), nova_mo_c(f));
+    NovaTuple_CasRawInt r; r.ok = ok; r.witness = e; return r;
+}
+/* The SeqCst door without enum arguments: an enum literal at an extern
+ * call site is a heap allocation (`nova_make_MemOrdering_*`), which the
+ * select arbiter's hot path cannot pay per operation. */
+static inline NovaTuple_CasRawInt Nova_AtomicIntCell_method_cmpxchg_sc(Nova_AtomicIntCell* c, nova_int e, nova_int d, nova_bool weak) {
+    nova_bool ok = (nova_bool)__atomic_compare_exchange_n(&c->v, &e, d, weak, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+    NovaTuple_CasRawInt r; r.ok = ok; r.witness = e; return r;
+}
+
+static inline Nova_AtomicBoolCell* Nova_AtomicBoolCell_static_new(nova_bool v) {
+    Nova_AtomicBoolCell* c = (Nova_AtomicBoolCell*)nova_alloc_uncollectable(sizeof(Nova_AtomicBoolCell));
+    __atomic_store_n(&c->v, v, __ATOMIC_RELAXED);
+    return c;
+}
+static inline nova_bool Nova_AtomicBoolCell_method_load_MemOrdering(const Nova_AtomicBoolCell* c, const Nova_MemOrdering* ord) { return __atomic_load_n(&c->v, nova_mo_c(ord)); }
+static inline nova_bool Nova_AtomicBoolCell_method_load(const Nova_AtomicBoolCell* c) { return __atomic_load_n(&c->v, __ATOMIC_SEQ_CST); }
+static inline nova_unit Nova_AtomicBoolCell_method_store_MemOrdering(Nova_AtomicBoolCell* c, nova_bool v, const Nova_MemOrdering* ord) { __atomic_store_n(&c->v, v, nova_mo_c(ord)); return NOVA_UNIT; }
+static inline nova_unit Nova_AtomicBoolCell_method_store_bool(Nova_AtomicBoolCell* c, nova_bool v) { __atomic_store_n(&c->v, v, __ATOMIC_SEQ_CST); return NOVA_UNIT; }
+static inline nova_bool Nova_AtomicBoolCell_method_swap_MemOrdering(Nova_AtomicBoolCell* c, nova_bool v, const Nova_MemOrdering* ord) { return __atomic_exchange_n(&c->v, v, nova_mo_c(ord)); }
+static inline nova_bool Nova_AtomicBoolCell_method_swap_bool(Nova_AtomicBoolCell* c, nova_bool v) { return __atomic_exchange_n(&c->v, v, __ATOMIC_SEQ_CST); }
+
 /* ── Plan 244 (owner 2026-12-06): direct fiber park/wake for .nv ────────
  *
  * The std layer (std/src/runtime/sync.nv) exposes three functions over

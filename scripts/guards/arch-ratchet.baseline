@@ -1,3 +1,6 @@
+# 2026-12-06, select window (thr_pmkx7mzkum): emit_c 70295 -> 70303 (+8). Plan 244 CAS arbiter: the
+#   atomic cells are registered as runtime-backed newtypes (AtomicIntCell/AtomicBoolCell in the three
+#   runtime-type lists). Registry data only, no emission logic.
 # 2026-12-06, select window (thr_pmkx7mzkum): emit_c 70286 -> 70295 (+9). Plan 244 park/wake
 #   primitives: RUNTIME_DEFINED_TYPES gains WakeToken / AtomicPtrRaw / CasRawPtr (the CasRaw*
 #   carrier convention). Registry data only, no emission logic.
@@ -1414,7 +1417,7 @@
 #   thr_itraw82jih): emit_c 70180 -> 70194 (+14) -- the offset_from dispatch arm
 #   and the E_POINTER_DIST_RENAMED retraction diagnostics in both contours;
 #   the rename itself is line-neutral, the growth is the new diagnostic paths.
-lines=70295
+lines=70303
 xfer=247
 infer=247
 # 2026-08-06 (окно p172-lit-ctor-eq, репро-регресс `neg_str_from_retracted`):

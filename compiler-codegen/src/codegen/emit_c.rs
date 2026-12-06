@@ -4661,6 +4661,11 @@ impl CEmitter {
         const RUNTIME_BACKED_NEWTYPES: &[&str] = &[
             "OnceCell", "Lazy", "Condvar",
             "Mutex", "RwLock", "ReentrantMutex", "WaitGroup", "Once",
+            // Plan 244 (owner 2026-12-06): the atomic cells are opaque
+            // runtime handles like Mutex — the C cell is allocated in
+            // sync_primitives.h; a .nv field of a #no_copy atomic would
+            // poison the container (D447), a handle does not.
+            "AtomicIntCell", "AtomicBoolCell",
             "Barrier", "CountDownLatch", "Semaphore",
             "AtomicI64", "AtomicI32", "AtomicI16", "AtomicI8",
             "AtomicU64", "AtomicU32", "AtomicU16", "AtomicU8",
@@ -7627,6 +7632,8 @@ impl CEmitter {
                 /* AGENT-C */ "CountDownLatch",
                 /* AGENT-A */ "Semaphore",
                 // === END PLAN-103.4 PREDECLARED TYPES ===
+                // Plan 244: atomic cells, pre-declared in sync_primitives.h.
+                "AtomicIntCell", "AtomicBoolCell",
             ];
             // [M-codegen-emission-nondeterminism] fix (2026-07-20): `external_names`/
             // `vtable_names` are `std::collections::HashSet<String>` — Rust's default
@@ -62055,6 +62062,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             "AtomicUint",
             "MutexGuard", "ReadGuard", "WriteGuard", "Permit", "OnceGuard",
             "Barrier", "Condvar", "WaitResult", "CountDownLatch", "Semaphore",
+            "AtomicIntCell", "AtomicBoolCell",
         ];
         // Raw-pointer returns can wrap an erased type parameter in additional
         // pointer layers and qualify its pointee as const.
