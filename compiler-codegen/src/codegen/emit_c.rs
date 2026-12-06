@@ -33,6 +33,7 @@ mod param_convention; // #1616: a call passes arguments as the RESOLVED callee d
 mod eval_order; mod type_identity; mod spread_source; // No.1030: the identity key of a generic type in the C backend; #2148: a spread's source is evaluated once
  // #1627: the order of evaluation survives a form that writes statements, see its doc
 mod fn_value; // #1640: the result type of a function VALUE passed to a generic method, see its doc
+mod atomic_ordering;
 mod slice_recv_dispatch; // No.2165: a slice receiver re-routes to its own slice registration; the guard's rendered location, see its doc
 
 /// Plan 11 Ф.1: одна signature метода в multi-overload registry (`method_overloads`).
@@ -46680,6 +46681,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                     // args passed to by-value params (arg_strs is the
                                     // non-receiver arg list, 1:1 with sig.param_c_types).
                                     self.deref_fluent_value_args(args, &mut arg_strs, &sig.param_c_types);
+                                    atomic_ordering::borrow_literal(&sig, &mut arg_strs);
                                     if want_instance {
                                         let obj_c = self.emit_expr(obj)?;
                                         // Plan 152.1 Ф.3: value-record receiver
