@@ -278,16 +278,16 @@ type SelectSinkCell {
     mut slot Option[SelectSlot]
 }
 
-ro SELECT_SINK = SelectSinkCell { slot: None }
+// The sink's slot is built HERE, by the module init, on one thread before
+// any fiber runs: `leave` reads it from every fiber that pools a waiter,
+// and a lazy check-and-set here was a write-write race between workers
+// (221.1, TSan on nvchan_select_mn_stress / _pool_fibers).
+ro SELECT_SINK = SelectSinkCell { slot: Some(SelectSlot.new()) }
 
 fn SelectSinkCell mut @get() -> SelectSlot {
     match @slot {
         Some(s) => s
-        None => {
-            ro s = SelectSlot.new()
-            @slot = Some(s)
-            s
-        }
+        None => panic("SELECT_SINK: module init did not run")
     }
 }
 
