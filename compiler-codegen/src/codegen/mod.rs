@@ -15,5 +15,5 @@ pub mod split_tu;
 pub mod sum_schema_registry;
 pub mod unicode_data;
 
-pub use emit_c::{CEmitter, EmitOutput};
+pub use emit_c::{multi_tu_enabled, split_c_if_enabled, CEmitter, EmitOutput};
 pub use external_registry::{ExternalDecl, ExternalRegistry};

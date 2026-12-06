@@ -2775,6 +2775,37 @@ fn exceeds_multi_tu_threshold(finalized: &str) -> bool {
     finalized.matches(") {").count() > MULTI_TU_FN_COUNT_THRESHOLD
 }
 
+/// Plan 209 A4 gate, env `NOVA_MULTI_TU=1` (opt-in; default off).
+pub fn multi_tu_enabled() -> bool {
+    std::env::var("NOVA_MULTI_TU")
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false)
+}
+
+/// Target bytes per `_partK.c`: env `NOVA_MULTI_TU_PART_BYTES` (>= 64 KiB),
+/// else the Plan 209 Ф.4 constant. The constant was tuned for ~8 parts on
+/// a 13-MB CU; a machine with many cores wants more, smaller parts.
+pub fn multi_tu_part_threshold_bytes() -> usize {
+    std::env::var("NOVA_MULTI_TU_PART_BYTES")
+        .ok()
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .filter(|n| *n >= 64 * 1024)
+        .unwrap_or(MULTI_TU_PART_THRESHOLD_BYTES)
+}
+
+/// Split an already-finalized single-`.c` string when multi-TU is on and
+/// the CU is over the A4 threshold; otherwise wrap it unchanged. Lets a
+/// build-cache HIT (which stores the single-`.c` shape) take the same
+/// parallel path as a cache miss — `split_tu` is a pure text transform,
+/// so it does not matter whether the text was just emitted or loaded.
+pub fn split_c_if_enabled(finalized: String, cu_name: &str) -> Result<EmitOutput, String> {
+    if !multi_tu_enabled() || !exceeds_multi_tu_threshold(&finalized) {
+        return Ok(EmitOutput::Single(finalized));
+    }
+    let split = super::split_tu::split_tu(&finalized, cu_name, multi_tu_part_threshold_bytes())?;
+    Ok(EmitOutput::Split { common_h: split.common_h, parts: split.parts })
+}
+
 /// Item 126 companion: is this block's trailing expr the bare `None`
 /// identifier? A bare-None branch carries no payload -- the emitter's
 /// Option C type for such a branch is a default guess, not a resolved
@@ -3119,9 +3150,7 @@ impl CEmitter {
             // измерением: с `NOVA_MULTI_TU=1` мега-CU одного файла не
             // линкуется (`undefined symbol: nova_fn_T_reflect`) — реестр №577.
             // Пока линковка не починена, включать по умолчанию нельзя.
-            multi_tu_enabled: std::env::var("NOVA_MULTI_TU")
-                .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-                .unwrap_or(false),
+            multi_tu_enabled: multi_tu_enabled(),
         }
     }
 
@@ -10192,11 +10221,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         if !multi_tu_enabled || !exceeds_multi_tu_threshold(&finalized) {
             return Ok((EmitOutput::Single(finalized), warnings));
         }
-        let split = super::split_tu::split_tu(&finalized, cu_name, MULTI_TU_PART_THRESHOLD_BYTES)?;
-        Ok((
-            EmitOutput::Split { common_h: split.common_h, parts: split.parts },
-            warnings,
-        ))
+        let emit_output = split_c_if_enabled(finalized, cu_name)?;
+        Ok((emit_output, warnings))
     }
 
     /// Mangle a test name and append a numeric suffix to guarantee uniqueness.

@@ -5187,17 +5187,20 @@ fn cmd_build_oracle(
                 contracts_mode,
                 &embed_files,
                 nova_codegen::strict_effects::strict_effects_enabled(),
+                // The multi-TU flag changes the emitted C itself (top-level
+                // `static` is dropped), so it belongs in the key.
+                nova_codegen::codegen::multi_tu_enabled(),
             )
         } else {
             None
         };
 
     // Plan 209 Ф.2: `emit_output` replaces the old `c_code: String` binding —
-    // `EmitOutput::Single` is the byte-identical pre-209 shape (cache hit
-    // path below still only ever produces `Single`, since `build_cache` is
-    // single-`.c`-shaped — recon-notes.md §7 B5, deliberately NOT extended
-    // here, same documented remainder as `compile_multi_tu_to_exe`'s runtime-
-    // object cache). `EmitOutput::Split` bypasses the cache entirely.
+    // `EmitOutput::Single` is the byte-identical pre-209 shape. The build
+    // cache stays single-`.c`-shaped; the split for `NOVA_MULTI_TU=1` is a
+    // text transform applied after a miss AND after a hit (task 377), so
+    // neither path bypasses the cache.
+    let cu_name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("cu").to_string();
     let emit_output: nova_codegen::codegen::EmitOutput = match cache_key
         .as_deref()
         .and_then(|k| build_cache::load_c(&repo, k))
@@ -5206,7 +5209,11 @@ fn cmd_build_oracle(
             // Cache hit. Кэш пишется ТОЛЬКО после успешной сборки —
             // байт-идентичный вход уже прошёл type-check и codegen.
             eprintln!("{} build cache hit — reusing generated C", green("note:"));
-            nova_codegen::codegen::EmitOutput::Single(cached)
+            // Task 377: a hit takes the multi-TU path too (`NOVA_MULTI_TU=1`),
+            // so an unchanged rebuild is not slower than the clean build
+            // that filled the cache.
+            nova_codegen::codegen::split_c_if_enabled(cached, &cu_name)
+                .map_err(|e| anyhow!("codegen error: {:#}", e))?
         }
         None => {
             // Cache miss — полный Rust-side пайплайн.
@@ -5462,7 +5469,6 @@ fn cmd_build_oracle(
                 // returns `EmitOutput::Single` wrapping the EXACT SAME string
                 // `emit_module` would have produced (Ф.1 A4 doc) — byte-
                 // identical default.
-                let cu_name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("cu").to_string();
                 // Окно p401b-p67-class: same per-unit panic net test_runner.rs
                 // uses for `nova test` batches (`catch_unit_panic`) — a
                 // codegen internal-error panic (`[P67-LEGACY]` and any
@@ -5470,20 +5476,25 @@ fn cmd_build_oracle(
                 // the SAME `anyhow!("codegen error: ...")` path as a real
                 // compile error instead of the panic hook's "internal error
                 // / please report a bug" + exit(101).
-                nova_codegen::test_runner::catch_unit_panic(std::panic::AssertUnwindSafe(|| {
-                    emitter.emit_module_multi_tu(&module, &cu_name)
-                }))
-                    .map_err(|e| anyhow!("codegen error: {:#}", e))?
+                let (c_code, warnings) =
+                    nova_codegen::test_runner::catch_unit_panic(std::panic::AssertUnwindSafe(|| {
+                        emitter.emit_module(&module)
+                    }))
+                    .map_err(|e| anyhow!("codegen error: {:#}", e))?;
+                // Записываем `.c` в кэш — только теперь, после успешного
+                // codegen (кэшируем лишь заведомо валидный артефакт). The
+                // cache is single-`.c`-shaped and stays so under multi-TU:
+                // the split happens below (and on every later cache hit),
+                // so a flag-ON build is cached exactly like a flag-OFF one.
+                if let Some(k) = &cache_key {
+                    build_cache::store_c(&repo, k, &c_code);
+                }
+                let emit_output = nova_codegen::codegen::split_c_if_enabled(c_code, &cu_name)
+                    .map_err(|e| anyhow!("codegen error: {:#}", e))?;
+                (emit_output, warnings)
             };
             for w in &warnings {
                 eprintln!("{}", w);
-            }
-            // Записываем `.c` в кэш — только теперь, после успешного
-            // codegen (кэшируем лишь заведомо валидный артефакт). Only the
-            // `Single` shape is cacheable (`build_cache` is single-`.c`-
-            // shaped — see the doc above `emit_output`'s binding).
-            if let (Some(k), nova_codegen::codegen::EmitOutput::Single(c)) = (&cache_key, &emit_output) {
-                build_cache::store_c(&repo, k, c);
             }
             emit_output
         }
@@ -5661,6 +5672,8 @@ fn cmd_build_oracle(
             }
             nova_codegen::codegen::EmitOutput::Split { common_h, parts } => {
                 // Plan 209 Ф.2: parallel multi-TU compile + link.
+                drop(_t);
+                let _t = nova_codegen::perf_timer::PerfTimer::new("c-compile-multi");
                 test_runner::compile_multi_tu_to_exe(
                     &tc, &build_opts, common_h, parts, Duration::from_secs(timeout_secs))?;
             }

@@ -398,6 +398,41 @@ pub(crate) fn embed_c23_supported() -> bool {
 /// исходник получает свою пару.
 pub use nova_driver_support::native_build::*;
 
+/// LTO setting of the multi-TU path (prototype, task 377), env
+/// `NOVA_MULTI_TU_LTO`:
+/// - unset / `full` — `-flto` on every part and on the link (the pre-209
+///   behaviour, byte-for-byte the same flags as the single-TU path);
+/// - `thin` — `-flto=thin`, linked by `lld` with a threaded backend
+///   (`-Wl,--threads=N`, N = the worker count): the one setting that
+///   parallelises the LTO backend itself;
+/// - `none` — no LTO: each part is optimised on its own.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum MultiTuLto {
+    Full,
+    Thin,
+    None,
+}
+
+impl MultiTuLto {
+    fn from_env() -> Self {
+        match std::env::var("NOVA_MULTI_TU_LTO").ok().as_deref().map(|v| v.trim().to_ascii_lowercase()) {
+            Some(v) if v == "thin" => MultiTuLto::Thin,
+            Some(v) if v == "none" || v == "off" => MultiTuLto::None,
+            _ => MultiTuLto::Full,
+        }
+    }
+}
+
+/// Worker count of the multi-TU compile pool: env `NOVA_MULTI_TU_JOBS`
+/// (>= 1), else the number of available cores.
+pub fn multi_tu_jobs() -> usize {
+    std::env::var("NOVA_MULTI_TU_JOBS")
+        .ok()
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .filter(|n| *n >= 1)
+        .unwrap_or_else(|| std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).max(1))
+}
+
 pub fn compile_multi_tu_to_exe(
     tc: &Toolchain,
     opts: &BuildOpts,
@@ -443,6 +478,19 @@ pub fn compile_multi_tu_to_exe(
     // Plan 174.4: effect-registry size, read from common.h's line 1 (recon-
     // notes.md §1 doc: the marker is ALWAYS moved there by `split_tu`).
     let effect_arg = common_h.lines().next().and_then(|l| effect_count_define_arg_from_line(l, "-D"));
+    // Task 377: the runtime is linked from the Plan 218 prebuilt archive,
+    // exactly as the single-TU path does (`build_command`). The effect-count
+    // define is read off `_common.h` line 1 (the `.c` is never written on
+    // this path), so the bucket matches the parts' `-DNOVA_MAX_EFFECT_STORAGES`.
+    let rt_archive: Option<RtArchiveConfig> = opts
+        .rt_dir
+        .parent()
+        .and_then(|p| p.parent())
+        .and_then(|repo_root| {
+            detect_or_build_rt_archive_with_effect(opts.rt_dir, repo_root, tc, opts, effect_arg.clone())
+        });
+    let lto = MultiTuLto::from_env();
+    let nthreads = multi_tu_jobs();
 
     let march = march_flag();
     // #269 Ф.2: same fallback-aware resolution as `build_command`/
@@ -484,7 +532,11 @@ pub fn compile_multi_tu_to_exe(
         }
         Mode::Release => {
             flags.push("-O3".into());
-            flags.push("-flto".into());
+            match lto {
+                MultiTuLto::Full => flags.push("-flto".into()),
+                MultiTuLto::Thin => flags.push("-flto=thin".into()),
+                MultiTuLto::None => {}
+            }
             flags.push(format!("-march={}", march));
             flags.push("-DNDEBUG".into());
             flags.push(if is_gcc { "-w".into() } else { "-Wno-everything".into() });
@@ -568,7 +620,11 @@ pub fn compile_multi_tu_to_exe(
     // FFI .c shims. Compiled to `.o` exactly once (not once
     // per part) — no regression vs. the single-TU path, which also only
     // ever compiled these once.
-    let mut extra_sources: Vec<PathBuf> = vec![
+    // Inline runtime objects are the `NOVA_RT_ARCHIVE=0` fallback only
+    // (archive disabled or its build failed). They carry the same defines
+    // the archive build gives them; without `-D_GNU_SOURCE` glibc hides
+    // `dl_iterate_phdr`/`Dl_info` and `runtime.c` does not compile at all.
+    let rt_sources: Vec<PathBuf> = vec![
         opts.rt_dir.join(opts.gc_kind.alloc_c_name()),
         opts.rt_dir.join("effects.c"),
         opts.rt_dir.join("fibers.c"),
@@ -580,12 +636,19 @@ pub fn compile_multi_tu_to_exe(
         opts.rt_dir.join("typeid.c"),
         opts.rt_dir.join("segv_diag.c"),
     ];
+    let mut extra_sources: Vec<PathBuf> = Vec::new();
+    if rt_archive.is_none() {
+        extra_sources.extend(rt_sources.iter().cloned());
+    }
     if let Some(libuv) = opts.libuv {
-        extra_sources.push(opts.rt_dir.join("net.c"));
-        extra_sources.push(opts.rt_dir.join("fs.c"));
-        // Plan 265 Ф.1: process.c — std/os subprocess backend, same libuv gate.
-        extra_sources.push(opts.rt_dir.join("process.c"));
-        extra_sources.push(libuv.eventloop_src.clone());
+        if rt_archive.is_none() {
+            extra_sources.push(opts.rt_dir.join("net.c"));
+            extra_sources.push(opts.rt_dir.join("fs.c"));
+            // Plan 265 Ф.1: process.c — std/os subprocess backend, same libuv gate.
+            extra_sources.push(opts.rt_dir.join("process.c"));
+            // eventloop.c is inside the archive when the archive is active.
+            extra_sources.push(libuv.eventloop_src.clone());
+        }
     }
     if let Some(ffi) = opts.ffi {
         for shim in &ffi.c_shims {
@@ -597,59 +660,67 @@ pub fn compile_multi_tu_to_exe(
     }
 
     // ---- job list: (src, obj) for every part + every "once" source ----
-    let mut jobs: Vec<(PathBuf, PathBuf)> = Vec::with_capacity(part_paths.len() + extra_sources.len());
+    // (src, obj, needs `_GNU_SOURCE`): the runtime fallback objects only.
+    let mut jobs: Vec<(PathBuf, PathBuf, bool)> = Vec::with_capacity(part_paths.len() + extra_sources.len());
     for p in &part_paths {
         let obj = p.with_extension("o");
-        jobs.push((p.clone(), obj));
+        jobs.push((p.clone(), obj, false));
     }
     for (i, src) in extra_sources.iter().enumerate() {
         let base = src.file_stem().and_then(|s| s.to_str()).unwrap_or("rt");
         let obj = obj_dir.join(format!("{}_{}.o", base, i));
-        jobs.push((src.clone(), obj));
+        jobs.push((src.clone(), obj, true));
     }
 
-    // ---- parallel compile: thread pool sized to available_parallelism,
-    // contiguous static partition (part/runtime .c sizes are comparable —
-    // parts are each ≤ MULTI_TU_PART_THRESHOLD_BYTES, runtime files small).
-    let nthreads = std::thread::available_parallelism()
-        .map(|n| n.get())
-        .unwrap_or(4)
-        .max(1)
-        .min(jobs.len().max(1));
-    let chunk_size = if jobs.is_empty() { 1 } else { (jobs.len() + nthreads - 1) / nthreads };
-    let mut compile_results: Vec<(PathBuf, PathBuf, std::io::Result<CapturedOutput>)> = Vec::new();
+    // ---- parallel compile: a shared work QUEUE over `nthreads` workers
+    // (task 377; was a static contiguous partition, which idled cores
+    // whenever chunk costs were uneven — parts differ by whole seconds).
+    let nthreads = nthreads.min(jobs.len().max(1));
+    let _t_compile = crate::perf_timer::PerfTimer::new("c-compile-parts");
+    let mut compile_results: Vec<(PathBuf, PathBuf, std::io::Result<CapturedOutput>)>;
     {
         let compiler_ref = &compiler;
         let env_ref = &env;
         let flags_ref = &flags;
         let includes_ref = &includes;
         let force_includes_ref = &force_includes;
+        let queue = std::sync::Mutex::new(jobs.into_iter().collect::<std::collections::VecDeque<_>>());
+        let results: std::sync::Mutex<Vec<(PathBuf, PathBuf, std::io::Result<CapturedOutput>)>> =
+            std::sync::Mutex::new(Vec::new());
         std::thread::scope(|scope| {
-            let handles: Vec<_> = jobs
-                .chunks(chunk_size.max(1))
-                .map(|chunk| {
-                    scope.spawn(move || {
-                        let mut out = Vec::with_capacity(chunk.len());
-                        for (src, obj) in chunk {
-                            let cmd = if is_gcc {
-                                gcc_compile_obj_cmd(compiler_ref, flags_ref, includes_ref, force_includes_ref, src, obj)
-                            } else {
-                                clang_compile_obj_cmd(compiler_ref, env_ref, flags_ref, includes_ref, force_includes_ref, src, obj)
-                            };
-                            let r = run_with_timeout(cmd, timeout);
-                            out.push((src.clone(), obj.clone(), r));
-                        }
-                        out
-                    })
-                })
-                .collect();
-            for h in handles {
-                if let Ok(part) = h.join() {
-                    compile_results.extend(part);
-                }
+            for _ in 0..nthreads {
+                scope.spawn(|| loop {
+                    let next = {
+                        let mut q = queue.lock().unwrap_or_else(|p| p.into_inner());
+                        q.pop_front()
+                    };
+                    let (src, obj, needs_gnu) = match next {
+                        Some(j) => j,
+                        None => break,
+                    };
+                    let mut job_flags: Vec<String> = flags_ref.clone();
+                    if needs_gnu {
+                        #[cfg(not(target_os = "windows"))]
+                        job_flags.push("-D_GNU_SOURCE".to_string());
+                        #[cfg(target_os = "windows")]
+                        let _ = needs_gnu;
+                    }
+                    let cmd = if is_gcc {
+                        gcc_compile_obj_cmd(compiler_ref, &job_flags, includes_ref, force_includes_ref, &src, &obj)
+                    } else {
+                        clang_compile_obj_cmd(compiler_ref, env_ref, &job_flags, includes_ref, force_includes_ref, &src, &obj)
+                    };
+                    let r = run_with_timeout(cmd, timeout);
+                    if let Ok(mut out) = results.lock() {
+                        out.push((src, obj, r));
+                    }
+                });
             }
         });
+        compile_results = results.into_inner().unwrap_or_default();
     }
+    // Stable link order: parts in index order, then the "once" sources.
+    compile_results.sort_by(|a, b| a.1.cmp(&b.1));
 
     // Any compile failure (incl. spawn error / timeout) fails the whole
     // build — report the first one with its captured output.
@@ -675,6 +746,8 @@ pub fn compile_multi_tu_to_exe(
 
     // ---- link: same `flags` + every `.o` + libs (mirrors build_command's
     // tail — objects, then GC, then libuv, then FFI) ----
+    drop(_t_compile);
+    let _t_link = crate::perf_timer::PerfTimer::new("c-link");
     let mut link = Command::new(&compiler);
     if !env.is_empty() {
         link.env_clear().envs(env.iter().cloned());
@@ -684,9 +757,22 @@ pub fn compile_multi_tu_to_exe(
             link.arg(f);
         }
     }
+    if lto == MultiTuLto::Thin && !is_gcc {
+        // ThinLTO's backend runs inside the linker: `lld --threads=N` is
+        // what spreads it over cores (GNU ld runs it single-threaded).
+        link.arg("-fuse-ld=lld");
+        link.arg(format!("-Wl,--threads={}", nthreads));
+    }
     link.arg("-o").arg(opts.exe_file);
+    // Objects first, THEN the archive (same order as `build_command`): a
+    // static archive is scanned once and yields only members that satisfy
+    // symbols already undefined at that point — listed first it resolves
+    // nothing and every runtime reference is left undefined.
     for (_src, obj, _r) in &compile_results {
         link.arg(obj);
+    }
+    if let Some(cfg) = &rt_archive {
+        link.arg(&cfg.lib_file);
     }
     if opts.gc_kind == GcKind::Boehm {
         #[cfg(target_os = "windows")]
@@ -740,6 +826,7 @@ pub fn compile_multi_tu_to_exe(
         }
     }
     let link_out = run_with_timeout(link, timeout).map_err(|e| anyhow!("spawn linker: {:#}", e))?;
+    drop(_t_link);
     let link_ok = link_out.status.map(|s| s.success()).unwrap_or(false);
     if !link_ok {
         let stderr = bytes_to_string(&link_out.stderr);

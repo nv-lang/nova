@@ -77,6 +77,10 @@ pub fn compute_c_key(
     // — флаг перестал бы быть гейтом. `.c` от флага не зависит (та же
     // codegen), но право на cache-HIT — зависит.
     strict_effects: bool,
+    // Task 377: `NOVA_MULTI_TU=1` drops top-level `static` from the emitted
+    // C, so a `.c` cached under one flag value must not be reused under the
+    // other (same key otherwise).
+    multi_tu: bool,
 ) -> Option<String> {
     let mut h = DefaultHasher::new();
     // Версия схемы ключа — смена формата кэша инвалидирует все записи.
@@ -109,6 +113,7 @@ pub fn compute_c_key(
     contracts_mode.hash(&mut h);
     // Plan 197: strict-effects gate — see param doc above.
     strict_effects.hash(&mut h);
+    multi_tu.hash(&mut h);
 
     // Каждый исходный файл сборки: путь + содержимое. Сортировка по
     // пути — детерминированный порядок независимо от обхода резолвера.
@@ -195,13 +200,13 @@ mod tests {
         std::fs::write(&a, "module t\nfn main() -> int => 0\n").unwrap();
         let peers = vec![mk_peer(a.clone())];
 
-        let k1 = compute_c_key(&peers, &[], "windows", None, ContractsMode::Checked, &[], false).expect("key");
-        let k2 = compute_c_key(&peers, &[], "windows", None, ContractsMode::Checked, &[], false).expect("key");
+        let k1 = compute_c_key(&peers, &[], "windows", None, ContractsMode::Checked, &[], false, false).expect("key");
+        let k2 = compute_c_key(&peers, &[], "windows", None, ContractsMode::Checked, &[], false, false).expect("key");
         assert_eq!(k1, k2, "identical inputs → identical key");
 
         // Изменение содержимого файла → другой ключ.
         std::fs::write(&a, "module t\nfn main() -> int => 1\n").unwrap();
-        let k3 = compute_c_key(&peers, &[], "windows", None, ContractsMode::Checked, &[], false).expect("key");
+        let k3 = compute_c_key(&peers, &[], "windows", None, ContractsMode::Checked, &[], false, false).expect("key");
         assert_ne!(k1, k3, "changed source content → different key");
 
         let _ = std::fs::remove_dir_all(&root);
@@ -215,16 +220,16 @@ mod tests {
         std::fs::write(&a, "module t\nfn main() -> int => 0\n").unwrap();
         let peers = vec![mk_peer(a)];
 
-        let base = compute_c_key(&peers, &[], "windows", None, ContractsMode::Checked, &[], false).unwrap();
-        let other_target = compute_c_key(&peers, &[], "linux", None, ContractsMode::Checked, &[], false).unwrap();
+        let base = compute_c_key(&peers, &[], "windows", None, ContractsMode::Checked, &[], false, false).unwrap();
+        let other_target = compute_c_key(&peers, &[], "linux", None, ContractsMode::Checked, &[], false, false).unwrap();
         let with_feat =
-            compute_c_key(&peers, &["z3".to_string()], "windows", None, ContractsMode::Checked, &[], false).unwrap();
-        let other_depth = compute_c_key(&peers, &[], "windows", Some(900), ContractsMode::Checked, &[], false).unwrap();
+            compute_c_key(&peers, &["z3".to_string()], "windows", None, ContractsMode::Checked, &[], false, false).unwrap();
+        let other_depth = compute_c_key(&peers, &[], "windows", Some(900), ContractsMode::Checked, &[], false, false).unwrap();
         // Plan 194 A2.1: contract build-policy режим входит в ключ.
         let other_contracts_mode = compute_c_key(&peers, &[], "windows", None, ContractsMode::Optimized, &[], false).unwrap();
         // Plan 197: --strict-effects входит в ключ (иначе cache-hit тихо
         // пропускал бы check_module под флагом — см. param doc).
-        let strict_on = compute_c_key(&peers, &[], "windows", None, ContractsMode::Checked, &[], true).unwrap();
+        let strict_on = compute_c_key(&peers, &[], "windows", None, ContractsMode::Checked, &[], true, false).unwrap();
         assert_ne!(base, other_target, "target OS is part of the key");
         assert_ne!(base, with_feat, "active features are part of the key");
         assert_ne!(base, other_depth, "mono-depth is part of the key");
@@ -247,14 +252,14 @@ fn main() -> int => 0
         std::fs::write(&blob, [0x48u8, 0x69]).unwrap();
         let peers = vec![mk_peer(a)];
 
-        let no_embed = compute_c_key(&peers, &[], "windows", None, ContractsMode::Checked, &[], false).unwrap();
+        let no_embed = compute_c_key(&peers, &[], "windows", None, ContractsMode::Checked, &[], false, false).unwrap();
         let with_embed =
-            compute_c_key(&peers, &[], "windows", None, ContractsMode::Checked, &[blob.clone()], false).unwrap();
+            compute_c_key(&peers, &[], "windows", None, ContractsMode::Checked, &[blob.clone()], false, false).unwrap();
         assert_ne!(no_embed, with_embed, "embed file set is part of the key");
 
         std::fs::write(&blob, [0x48u8, 0x69, 0x00]).unwrap();
         let changed =
-            compute_c_key(&peers, &[], "windows", None, ContractsMode::Checked, &[blob.clone()], false).unwrap();
+            compute_c_key(&peers, &[], "windows", None, ContractsMode::Checked, &[blob.clone()], false, false).unwrap();
         assert_ne!(with_embed, changed, "embed file CONTENT is part of the key");
 
         let _ = std::fs::remove_dir_all(&root);

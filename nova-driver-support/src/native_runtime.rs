@@ -1422,6 +1422,28 @@ pub fn detect_or_build_rt_archive(
     tc: &Toolchain,
     opts: &BuildOpts,
 ) -> Option<RtArchiveConfig> {
+    let d_prefix = if cfg!(target_os = "windows") {
+        "/D"
+    } else {
+        "-D"
+    };
+    let effect_define = effect_count_define_arg(opts.c_file, d_prefix);
+    detect_or_build_rt_archive_with_effect(rt_dir, repo_root, tc, opts, effect_define)
+}
+
+/// Same as [`detect_or_build_rt_archive`], with the effect-count define
+/// supplied by the caller. The multi-TU path (`NOVA_MULTI_TU=1`) never
+/// writes `opts.c_file`: the count line travels as line 1 of `_common.h`,
+/// so reading it off `c_file` yields `None` and the archive is keyed into
+/// the WRONG bucket (built without `NOVA_MAX_EFFECT_STORAGES` while every
+/// part is compiled with it — the ABI hazard the bucket key exists for).
+pub fn detect_or_build_rt_archive_with_effect(
+    rt_dir: &Path,
+    repo_root: &Path,
+    tc: &Toolchain,
+    opts: &BuildOpts,
+    effect_define: Option<String>,
+) -> Option<RtArchiveConfig> {
     if !rt_archive_enabled() {
         return None;
     }
@@ -1430,7 +1452,6 @@ pub fn detect_or_build_rt_archive(
     } else {
         "-D"
     };
-    let effect_define = effect_count_define_arg(opts.c_file, d_prefix);
     let runtime_defines = runtime_define_args(opts.runtime, d_prefix);
     let libuv_present = opts.libuv.is_some();
 
