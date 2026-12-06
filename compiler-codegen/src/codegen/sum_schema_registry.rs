@@ -1690,6 +1690,7 @@ mod tests {
             ..Default::default()
         };
         let mk_variant = |name: &str, kind: SumVariantKind| SumVariant {
+            indirect: false,
             name: name.to_string(),
             kind,
             discriminant: None,
@@ -1777,6 +1778,7 @@ mod tests {
         reg.init_hardcoded_baseline();
 
         let mk_variant = |name: &str| SumVariant {
+            indirect: false,
             name: name.to_string(),
             kind: SumVariantKind::Unit,
             discriminant: None,
@@ -1841,6 +1843,7 @@ mod tests {
             name: "ReadBufferError".to_string(),
             kind: TypeDeclKind::Sum(vec![
                 SumVariant {
+                    indirect: false,
                     name: "UnexpectedEnd".to_string(),
                     kind: SumVariantKind::Record(vec![
                         mk_field("wanted", "int"),

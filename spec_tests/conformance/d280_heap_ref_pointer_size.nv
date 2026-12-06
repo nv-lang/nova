@@ -1,6 +1,6 @@
 // D280 — Ссылка на heap-тип BY VALUE = pointer-size (8 байт), не inline
 // object-size. Норма (spec §D280, [M-checker-recursive-type-overflow]):
-// heap-record/sum лоуэрится в Nova_X* везде как значение → size_of/align_of
+// Кучевая запись лоуэрится в Nova_X* везде как значение → size_of/align_of
 // heap-типа = 8/8 (reference semantics, emit-accurate); value-типы инлайнятся
 // (size = inline object-size); рекурсивный heap-тип конечен по layout
 // (поле-ссылка — указательный лист, без бесконечного спуска в size-walk).
@@ -21,8 +21,12 @@ type D280Pair value {
     y int
 }
 
-// Рекурсивный heap-sum: layout конечен (Tree-поле = указатель).
-type D280Tree | D280Leaf | D280Node(int, D280Tree, D280Tree)
+// Recursive reference layout ends at the record pointer.
+type D280Tree {
+    value int
+    left Option[D280Tree]
+    right Option[D280Tree]
+}
 
 test "size_of heap-типа = pointer-size 8, не inline-размер (D280)" {
     assert(size_of[D280Big]() == 8)
@@ -35,9 +39,12 @@ test "size_of value-типа = inline object-size (D280)" {
 
 test "рекурсивный heap-тип: size-walk конечен, size = 8 (D280)" {
     assert(size_of[D280Tree]() == 8)
-    ro d280_t = D280Node(1, D280Leaf, D280Leaf)
-    match d280_t {
-        D280Node(d280_v, _, _) => assert(d280_v == 1)
-        D280Leaf => assert(false)
+    assert(align_of[D280Tree]() == 8)
+    ro leaf = D280Tree { value: 2, left: None, right: None }
+    ro tree = D280Tree { value: 1, left: Some(leaf), right: None }
+    assert(tree.value == 1)
+    match tree.left {
+        Some(child) => assert(child.value == 2)
+        None => assert(false)
     }
 }

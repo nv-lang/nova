@@ -4,7 +4,7 @@
 // taken by RUNNING detect mode, never by reading the walk:
 //
 //   nova.exe check docs/plans/wip/172.14-f2-probes/a2-forms.nv   \
-//     with NOVA_DETECT_SUMREC=1, then grep -E '\[a2-sumrec\] sum=F[A-Z]'
+//     with NOVA_DETECT_SUMREC=1, then grep -E '\[a2-sumrec\] sum=F[A-Z]' | sed -E 's/ file=[0-9]+//' | sort
 //
 // Compare against a2-forms.expected; any drift is a detector change.
 // Prelude sums are reported too, so the grep is anchored on `F` followed by an
@@ -58,6 +58,16 @@ type YBox value { ro cells [2]FArr }
 
 // (12) no recursion at all, payload-less
 type FPlain enum PA | PB | PC
+
+// Generic arguments matter only when the instantiated type stores them inline.
+type FStored[T] value { payload T }
+type FHidden[T] value { payload []T }
+type FForward[T] value { carrier FStored[T] }
+
+type FGenericHidden enum GHiddenEnd | GHidden(FHidden[FGenericHidden])
+type FGenericFinite enum GFiniteEnd | GFinite(FStored[FStored[int]])
+type FGenericInline enum GInlineEnd | GInline(FForward[FGenericInline])
+type FGenericIndirect enum GIndirectEnd | indirect GIndirect(FForward[FGenericIndirect])
 
 fn main() {
     print("a2-forms")

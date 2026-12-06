@@ -1,0 +1,12 @@
+// EXPECT_STDOUT options 8 12
+module standalone.p17214_sum_const_option_layout
+
+type ConstOptionFlag enum ConstOptionUnset | ConstOptionSet
+fn one_option_size() -> const int => size_of[Option[ConstOptionFlag]]()
+fn two_option_size() -> const int => size_of[Option[Option[ConstOptionFlag]]]()
+
+fn main() Io -> () {
+    assert(one_option_size() == size_of[Option[ConstOptionFlag]]())
+    assert(two_option_size() == size_of[Option[Option[ConstOptionFlag]]]())
+    println("options ${one_option_size()} ${two_option_size()}")
+}

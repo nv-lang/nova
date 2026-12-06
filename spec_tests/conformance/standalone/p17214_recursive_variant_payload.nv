@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT leaf 0 branches 2
+
+module standalone.p17214_recursive_variant_payload
+
+import std.runtime.gc
+
+type P17214Details value {
+    a int
+    b int
+    c int
+    d int
+}
+
+type P17214Tree enum
+    | P17214Leaf
+    | indirect P17214Branch(P17214Details, P17214Tree)
+
+fn depth(tree P17214Tree) -> int {
+    match tree {
+        P17214Leaf => 0
+        P17214Branch(details, child) => details.a + depth(child)
+    }
+}
+
+fn main() Io -> () {
+    ro before = gc.alloc_count()
+    ro leaf P17214Tree = P17214Leaf
+    ro leaf_allocations = gc.alloc_count() - before
+    ro details = P17214Details { a: 2, b: 3, c: 4, d: 5 }
+    ro tree = P17214Branch(details, P17214Branch(details, leaf))
+    ro branch_allocations = gc.alloc_count() - before - leaf_allocations
+    assert(depth(tree) == 4)
+    assert(tree == P17214Branch(details, P17214Branch(details, P17214Leaf)))
+    assert(tree != P17214Branch(details, P17214Leaf))
+    println("leaf ${leaf_allocations} branches ${branch_allocations}")
+}

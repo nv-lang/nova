@@ -1589,6 +1589,7 @@ pub struct RecordField {
 #[derive(Debug, Clone)]
 pub struct SumVariant {
     pub name: String,
+    pub indirect: bool,
     pub kind: SumVariantKind,
     pub discriminant: Option<i64>,
     pub span: Span,

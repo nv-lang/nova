@@ -1,0 +1,16 @@
+// EXPECT_STDOUT wide tag 8 allocations 0
+module standalone.p17214_sum_wide_tag
+
+import std.runtime.gc
+type WideTag enum WideTagZero = 0 | WideTagLarge = 4294967296
+fn make_wide_tag() -> WideTag => WideTagLarge
+fn wide_tag_size() -> const int => size_of[WideTag]()
+
+fn main() Io -> () {
+    ro before = gc.alloc_count()
+    ro tag = make_wide_tag()
+    ro allocations = gc.alloc_count() - before
+    assert(tag is WideTagLarge)
+    assert(wide_tag_size() == size_of[WideTag]())
+    println("wide tag ${wide_tag_size()} allocations ${allocations}")
+}

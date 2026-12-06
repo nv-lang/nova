@@ -1,0 +1,9 @@
+// EXPECT_COMPILE_ERROR E_RECURSIVE_NEEDS_INDIRECT
+module neg.d477_recursive_sum_needs_indirect
+
+type D477Tree enum
+    | D477Leaf
+    // nova:expect E_RECURSIVE_NEEDS_INDIRECT
+    | D477Branch(D477Tree)
+
+fn main() -> () {}

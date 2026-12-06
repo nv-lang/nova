@@ -1,0 +1,11 @@
+// EXPECT_COMPILE_ERROR E_RECURSIVE_NO_BASE_CASE
+module neg.d477_recursive_generic_no_base
+
+type D477GenericVoid
+// nova:expect E_RECURSIVE_NO_BASE_CASE
+type D477GenericRoot enum indirect D477GenericEnter(D477GenericRelay[D477GenericVoid])
+type D477GenericRelay[T] enum
+    | D477GenericStop(T)
+    | indirect D477GenericAgain(D477GenericRelay[D477GenericRoot])
+
+fn main() -> () {}

@@ -291,6 +291,10 @@ The literal exception in D55 allows scalar, collection, record and map literals 
 
 Wrapping has the cost of the corresponding constructor. Representation and placement follow D477 and D488. D496 records the compiler implementation as pending.
 See [Runtime semantics](runtime.md) for placement and passing.
+After Oracle 0.1.12, value representation for sums is planned in stages, covering storage in `Option` and `Vec`, variant payloads, and explicit indirection. D477 §5b records the earlier parser support.
+
+[D280](decisions/08-runtime.md#current-d280) gives the size and alignment of a reference. For a sum represented by value, these queries describe the inline representation defined by D477.
+
 [D477](decisions/02-types.md#current-d477) → [D488](decisions/02-types.md#current-d488)
 
 ---
@@ -310,3 +314,12 @@ constructor. Use the prefix `try_` only when there is a corresponding
 operation without the prefix that cannot fail. These names do not
 introduce conversion protocols. Implement each conversion direction
 explicitly. [D73](decisions/08-runtime.md#current-d73) · [D77](decisions/08-runtime.md#current-d77)
+
+### Option of a value-represented sum
+
+`Option[S]` has its own presence tag and stores the `Some` payload inline
+when the sum `S` is represented by value. Nesting preserves `None`,
+`Some(None)`, and `Some(Some(s))` as distinct values. Reference-represented
+`Option` follows the existing null-pointer optimization rules. Placement
+and passing follow D488.
+[D507](decisions/02-types.md#current-d507)

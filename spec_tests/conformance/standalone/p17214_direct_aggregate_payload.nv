@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT direct 0 cycle 1
+
+module standalone.p17214_direct_aggregate_payload
+
+import std.runtime.gc
+
+type P172DirectFields value { a int, b int }
+type P172DirectState enum
+    | P172DirectNone
+    | P172DirectPresent(P172DirectFields)
+type P172DirectOuter enum P172DirectWrap(P172DirectState)
+
+type P172CycleA enum P172CycleStart(P172CycleB)
+type P172CycleB enum P172CycleEnd | indirect P172CycleBack(P172CycleA)
+
+fn read(x P172DirectOuter) -> int {
+    match x {
+        P172DirectWrap(P172DirectPresent(v)) => v.a + v.b
+        _ => 0
+    }
+}
+
+fn depth(x P172CycleA) -> int {
+    match x {
+        P172CycleStart(P172CycleEnd) => 0
+        P172CycleStart(P172CycleBack(child)) => 1 + depth(child)
+    }
+}
+
+fn main() Io -> () {
+    ro before = gc.alloc_count()
+    ro v = P172DirectWrap(P172DirectPresent(P172DirectFields { a: 2, b: 5 }))
+    assert(read(v) == 7)
+    ro direct = gc.alloc_count() - before
+    ro loopback = P172CycleStart(P172CycleBack(P172CycleStart(P172CycleEnd)))
+    ro cycle = gc.alloc_count() - before - direct
+    assert(depth(loopback) == 1)
+    println("direct ${direct} cycle ${cycle}")
+}

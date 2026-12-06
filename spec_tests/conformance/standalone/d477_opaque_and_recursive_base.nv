@@ -1,0 +1,16 @@
+// EXPECT_STDOUT d477 finite
+module standalone.d477_opaque_and_recursive_base
+
+type D477External
+type D477Carrier enum
+    | D477Available(D477External)
+type D477Node enum
+    | indirect D477Link(Option[D477Node])
+
+fn main() Io -> () {
+    ro leaf D477Node = D477Link(None)
+    match leaf {
+        D477Link(inner) => assert(inner.is_none())
+    }
+    println("d477 finite")
+}

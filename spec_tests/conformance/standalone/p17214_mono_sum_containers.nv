@@ -1,0 +1,29 @@
+// EXPECT_STDOUT mono containers 0
+module standalone.p17214_mono_sum_containers
+
+import std.runtime.gc
+type F2MonoBox[T] enum F2BoxEmpty | F2BoxFull(T)
+fn unbox(value F2MonoBox[int]) -> int => match value {
+    F2BoxEmpty => -1
+    F2BoxFull(n) => n
+}
+fn status(value Option[Option[F2MonoBox[int]]]) -> int => match value {
+    None => -3
+    Some(None) => -2
+    Some(Some(boxed)) => unbox(boxed)
+}
+fn main() Io -> () {
+    mut v = Vec[F2MonoBox[int]].new()
+    ro outer_none Option[Option[F2MonoBox[int]]] = None
+    ro inner_none Option[Option[F2MonoBox[int]]] = Some(None)
+    v.push(F2BoxEmpty)
+    ro before = gc.alloc_count()
+    ro boxed F2MonoBox[int] = F2BoxFull(23)
+    v[0] = boxed
+    ro wrapped Option[Option[F2MonoBox[int]]] = Some(Some(v[0]))
+    ro allocations = gc.alloc_count() - before
+    assert(status(wrapped) == 23)
+    assert(status(outer_none) == -3)
+    assert(status(inner_none) == -2)
+    println("mono containers ${allocations}")
+}

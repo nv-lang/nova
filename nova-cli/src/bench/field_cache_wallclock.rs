@@ -320,7 +320,8 @@ fn static_estimate(file: &Path) -> Result<(u64, StaticLayerBreakdown)> {
         Ok(env) => env,
         Err(_) => return Ok((0, StaticLayerBreakdown::default())),
     };
-    let _ = nova_codegen::const_fn_eval::rewrite_const_fn_calls(&mut module);
+    let value_sum_plan = nova_codegen::codegen::CEmitter::plan_value_sums(&module, &check_env.resolved_types);
+    let _ = nova_codegen::const_fn_eval::rewrite_const_fn_calls_with_layout(&mut module, &value_sum_plan);
     nova_codegen::types::annotate_map_literals(&mut module, &check_env);
     nova_codegen::desugar::desugar_module(&mut module);
     nova_codegen::types::infer_effects(&mut module);

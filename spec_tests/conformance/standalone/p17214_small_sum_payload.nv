@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT direct 0 indirect 1
+
+module standalone.p17214_small_sum_payload
+
+import std.runtime.gc
+
+type P17214Payload enum
+    | P17214Empty
+    | P17214Inline(int, i8)
+    | indirect P17214Boxed { x int, y int, z int }
+
+type P17214HeapHolder {
+    sample P17214Payload
+}
+
+fn build(n int) -> P17214Payload => P17214Inline(n, 2)
+
+fn inspect(value P17214Payload) -> int {
+    match value {
+        P17214Inline(n, 2) => n
+        P17214Boxed { x, y, z } => x + y + z
+        _ => 0
+    }
+}
+
+fn main() Io -> () {
+    ro before = gc.alloc_count()
+    ro v = build(3)
+    assert(inspect(v) == 3)
+    assert(v == build(3))
+    assert(v != build(4))
+    ro direct = gc.alloc_count() - before
+    ro boxed = P17214Boxed { x: 2, y: 3, z: 5 }
+    ro indirect_allocs = gc.alloc_count() - before - direct
+    ro qualified = P17214Payload.P17214Inline(3, 2)
+    assert(qualified is P17214Inline)
+    assert(qualified == v)
+    ro holder = P17214HeapHolder { sample: boxed }
+    assert(inspect(holder.sample) == 10)
+    assert(boxed == P17214Boxed { x: 2, y: 3, z: 5 })
+    ro option Option[P17214Payload] = Some(v)
+    assert(option == Some(build(3)))
+    match option {
+        Some(P17214Inline(n, 2)) => assert(n == 3)
+        _ => assert(false)
+    }
+    mut values = Vec[P17214Payload].new()
+    values.push(v)
+    values[0] = boxed
+    assert(inspect(values[0]) == 10)
+    println("direct ${direct} indirect ${indirect_allocs}")
+}

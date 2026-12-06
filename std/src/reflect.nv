@@ -62,8 +62,8 @@ export type TypeShape enum
     | Float
     | Bool
     | Unit
-    | Arr(TypeShape)
-    | Opt(TypeShape)
+    | indirect Arr(TypeShape)
+    | indirect Opt(TypeShape)
     | Opaque(str)
 
 /// `.reflect()` — a STATIC method (describes the TYPE, independent of the value).

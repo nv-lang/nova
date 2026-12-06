@@ -42,7 +42,7 @@ module collections.linkedlist
 #stable(since = "0.1")
 export type LinkedList[T] enum
     | Empty
-    | Cons(T, LinkedList[T])
+    | indirect Cons(T, LinkedList[T])
 
 // ──────────────────────────────────────────────────────────────────────────
 // Конструкторы

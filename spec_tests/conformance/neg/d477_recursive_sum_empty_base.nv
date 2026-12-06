@@ -1,0 +1,11 @@
+// EXPECT_COMPILE_ERROR E_RECURSIVE_NO_BASE_CASE
+module neg.d477_recursive_sum_empty_base
+
+type D477EmptyBase
+
+// nova:expect E_RECURSIVE_NO_BASE_CASE
+type D477Impossible enum
+    | D477Stop(D477EmptyBase)
+    | indirect D477More(D477Impossible)
+
+fn main() -> () {}

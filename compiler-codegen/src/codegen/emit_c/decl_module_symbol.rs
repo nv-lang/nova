@@ -162,7 +162,7 @@ impl CEmitter {
         if self.emitted_fn_thunks.insert(thunk_name.clone()) {
             let mut params = vec!["void* _env".to_string()];
             for (i, ty) in param_c_tys.iter().enumerate() {
-                params.push(format!("{} p{}", ty, i));
+                params.push(format!("{} p{}", self.sum_closure_param_c(ty), i));
             }
             let params_str = params.join(", ");
             let storage = self.top_level_storage();

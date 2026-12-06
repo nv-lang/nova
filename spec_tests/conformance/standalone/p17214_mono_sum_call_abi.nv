@@ -1,0 +1,35 @@
+// EXPECT_STDOUT generic calls 10 direct 0 indirect 1
+module standalone.p17214_mono_sum_call_abi
+import std.runtime.gc
+type GenericCarrier[T] enum
+    | GenericEmpty
+    | GenericDirect(T, T, T, T)
+    | indirect GenericIndirect(T)
+
+fn GenericCarrier[T] @first_or(fallback T) -> T {
+    match @ {
+        GenericDirect(first, _, _, _) => first
+        GenericIndirect(one) => one
+        GenericEmpty => fallback
+    }
+}
+fn total(value GenericCarrier[int]) -> int {
+    match value {
+        GenericDirect(a,b,c,d) => a+b+c+d
+        GenericIndirect(one) => one
+        GenericEmpty => 0
+    }
+}
+fn construct(n int) -> GenericCarrier[int] => GenericDirect(n, 2, 3, 4)
+fn main() Io -> () {
+    ro before = gc.alloc_count()
+    ro direct = construct(1)
+    ro direct_alloc = gc.alloc_count() - before
+    ro before_indirect = gc.alloc_count()
+    ro marked GenericCarrier[int] = GenericIndirect(17)
+    ro indirect_alloc = gc.alloc_count() - before_indirect
+    assert(total(marked) == 17)
+    assert(direct.first_or(0) == 1)
+    assert(marked.first_or(0) == 17)
+    println("generic calls ${total(direct)} direct ${direct_alloc} indirect ${indirect_alloc}")
+}

@@ -43,15 +43,97 @@ impl CEmitter {
         flags.iter().any(|b| *b).then_some(flags)
     }
 
-    /// The large-`ro` by-address flags (R3) of the callee of this call. The table holds a
-    /// name only when it has ONE free declaration in the unit (a second one poisons it), so
-    /// a resolved declaration other than that one has none of them.
-    pub(super) fn callee_byref_flags(&self, name: &str, call_id: ExprId) -> Option<&Vec<(String, bool)>> {
-        let flags = self.free_fn_byref_params.get(name)?;
-        match (self.resolved_callees.get(&call_id), self.free_fn_byref_decl.get(name)) {
-            (Some(decl), Some(own)) if decl != own => None,
-            _ => Some(flags),
+    pub(super) fn build_sum_byref_map(&mut self, module: &crate::ast::Module) {
+        for item in &module.items {
+            let crate::ast::Item::Fn(f) = item else { continue };
+            if f.is_external || !f.generics.is_empty() {
+                continue;
+            }
+            let flags: Vec<_> = f.params.iter().map(|p| {
+                let byref = !p.is_mut && !p.consume && !p.is_variadic && !p.is_const
+                    && self.type_ref_to_c(&p.ty).is_ok_and(|ty| self.is_large_value_sum(&ty));
+                (p.name.clone(), byref)
+            }).collect();
+            if flags.iter().any(|(_, byref)| *byref) {
+                self.sum_byref_by_decl.insert(f.span, flags);
+            }
         }
+    }
+
+    pub(super) fn sum_param_byref(&self, span: crate::diag::Span, index: usize) -> bool {
+        self.sum_byref_by_decl.get(&span)
+            .and_then(|flags| flags.get(index))
+            .is_some_and(|(_, flag)| *flag)
+    }
+
+    /// The declaration supplies the sum convention even for an overloaded
+    /// function or one taken as a value. Other types keep the existing map.
+    pub(super) fn callee_byref_flags(&self, name: &str, call_id: ExprId) -> Option<Vec<(String, bool)>> {
+        let resolved = self.resolved_callees.get(&call_id);
+        let decl = resolved.or_else(|| {
+            let decls = self.free_fn_inout_params.get(name)?;
+            match decls.as_slice() {
+                [(span, _)] => Some(span),
+                _ => None,
+            }
+        });
+        let mut flags = match (resolved, self.free_fn_byref_decl.get(name)) {
+            (Some(decl), Some(own)) if decl != own => None,
+            _ => self.free_fn_byref_params.get(name).cloned(),
+        };
+        if let Some(sum_flags) = decl.and_then(|span| self.sum_byref_by_decl.get(span)) {
+            match &mut flags {
+                Some(flags) => {
+                    for ((_, flag), (_, sum_flag)) in flags.iter_mut().zip(sum_flags) {
+                        *flag |= sum_flag;
+                    }
+                }
+                None => flags = Some(sum_flags.clone()),
+            }
+        }
+        flags
+    }
+
+    fn is_large_value_sum(&self, ty: &str) -> bool {
+        self.value_sum_layouts.get(ty).is_some_and(|(size, _)| {
+            *size > super::value_abi::VALUE_BYREF_THRESHOLD_BYTES
+        })
+    }
+
+    pub(super) fn sum_closure_param_c(&self, ty: &str) -> String {
+        if self.is_large_value_sum(ty) {
+            format!("{ty}*")
+        } else {
+            ty.to_string()
+        }
+    }
+
+    pub(super) fn sum_closure_param_decl(&self, index: usize, name: &str, ty: &str) -> String {
+        if self.is_large_value_sum(ty) {
+            format!("{ty}* _nova_sum_arg_{index}")
+        } else {
+            format!("{ty} {}", Self::mangle_field_name(name))
+        }
+    }
+
+    pub(super) fn emit_sum_closure_bindings<'a>(
+        &mut self, names: impl Iterator<Item = &'a str>, param_tys: &[String],
+    ) {
+        for (index, (name, ty)) in names.zip(param_tys).enumerate() {
+            if self.is_large_value_sum(ty) {
+                self.line(&format!("{ty} {} = *_nova_sum_arg_{index};", Self::mangle_field_name(name)));
+            }
+        }
+    }
+
+    pub(super) fn emit_sum_closure_argument(
+        &mut self, arg: &crate::ast::CallArg, ty: Option<&String>,
+    ) -> Result<String, String> {
+        let arg = self.emit_expr(arg.expr())?;
+        let Some(ty) = ty.filter(|ty| self.is_large_value_sum(ty)) else { return Ok(arg) };
+        let temp = self.fresh_tmp();
+        self.line(&format!("{ty} {temp} = {arg};"));
+        Ok(format!("(&{temp})"))
     }
 
     /// One convention for every declaration of `name`, or `None` when none passes

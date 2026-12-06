@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT wide sum allocations 0
+
+module standalone.p17214_large_value_sum
+
+import std.runtime.gc
+
+type P17214Wide enum
+    | WideEmpty
+    | WideData(int, int, int, int)
+    | WideNamed { first int, second int, third int, fourth int }
+
+type P17214WideHolder { value P17214Wide }
+
+fn make_wide(n int) -> P17214Wide => WideData(n, n + 1, n + 2, n + 3)
+
+fn wide_total(value P17214Wide) -> int {
+    match value {
+        WideData(a, b, c, d) => a + b + c + d
+        WideNamed { first, second, third, fourth } => first + second + third + fourth
+        _ => 0
+    }
+}
+
+fn P17214Wide @total() -> int => wide_total(@)
+
+fn replace_wide(mut value P17214Wide, n int) {
+    value = make_wide(n)
+}
+
+fn main() Io -> () {
+    ro before = gc.alloc_count()
+    mut value = make_wide(1)
+    assert(wide_total(value) == 10)
+    assert(wide_total(make_wide(2)) == 14)
+    assert(value.total() == 10)
+    assert(make_wide(2).total() == 14)
+    replace_wide(value, 3)
+    ro allocations = gc.alloc_count() - before
+    println("wide sum allocations ${allocations}")
+    assert(wide_total(value) == 18)
+    ro holder = P17214WideHolder { value }
+    assert(wide_total(holder.value) == 18)
+    assert(wide_total(WideNamed { first: 1, second: 2, third: 3, fourth: 4 }) == 10)
+}

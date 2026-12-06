@@ -313,7 +313,8 @@ fn cmd_check(path: &PathBuf, explain_cache: bool) -> Result<()> {
     // Plan 114.4.2 (D199) Ф.3 + 114.4.3 (V2): const fn AST rewrite + eval
     // также должен запускаться в check-режиме чтобы evaluator errors
     // (E_CONST_FN_EVAL_OVERFLOW / DIV_ZERO / DEPTH_EXCEEDED) fired.
-    let cfn_errs = nova_codegen::const_fn_eval::rewrite_const_fn_calls(&mut module);
+    let value_sum_plan = nova_codegen::codegen::CEmitter::plan_value_sums(&module, &check_env.resolved_types);
+    let cfn_errs = nova_codegen::const_fn_eval::rewrite_const_fn_calls_with_layout(&mut module, &value_sum_plan);
     if !cfn_errs.is_empty() {
         let messages: Vec<String> = cfn_errs
             .iter()
@@ -462,7 +463,8 @@ fn cmd_compile(path: &PathBuf, output: Option<&std::path::Path>, annotate_source
     // и удалить const fn declarations (codegen drop). После check_module
     // (V1 subset enforced), до десугаринга / annotation passes — чтобы
     // dependent expressions видели уже-литералы.
-    let cfn_errs = nova_codegen::const_fn_eval::rewrite_const_fn_calls(&mut module);
+    let value_sum_plan = nova_codegen::codegen::CEmitter::plan_value_sums(&module, &module_env.resolved_types);
+    let cfn_errs = nova_codegen::const_fn_eval::rewrite_const_fn_calls_with_layout(&mut module, &value_sum_plan);
     if !cfn_errs.is_empty() {
         let messages: Vec<String> = cfn_errs
             .iter()
@@ -548,6 +550,7 @@ fn cmd_compile(path: &PathBuf, output: Option<&std::path::Path>, annotate_source
     emitter.set_proven_index_sites_contract(&module_env.proven_index_sites_contract);
     // Plan 172.1 U.4.1: feed per-Expr resolved-type annotations to the emitter.
     emitter.set_resolved_types(&module_env.resolved_types);
+    emitter.set_value_sum_plan(value_sum_plan);
     // №279: feed the per-pattern resolved-sum-name channel to the emitter.
     emitter.set_pattern_variant_types(&module_env.pattern_variant_types);
     // №658: feed the bare-variant-ctor channel (call-site ExprId → (sum simple

@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT vec sum allocations 0
+
+module standalone.p17214_vec_value_sum
+
+import std.runtime.gc
+
+type P17214VecFlag enum P17214VecStop | P17214VecGo
+
+fn main() Io -> () {
+    mut v = Vec[P17214VecFlag].new()
+    v.push(P17214VecStop)
+    ro before = gc.alloc_count()
+    mut i = 0
+    while i < 1000 {
+        v[0] = P17214VecGo
+        match v[0] {
+            P17214VecGo => {}
+            _ => assert(false)
+        }
+        i += 1
+    }
+    ro calls = gc.alloc_count() - before
+    println("vec sum allocations ${calls}")
+}

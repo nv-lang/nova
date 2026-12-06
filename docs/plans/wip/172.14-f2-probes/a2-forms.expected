@@ -1,5 +1,9 @@
 [a2-sumrec] sum=FArr variants=2 recursive=1 payloadless=0 vnames=YA,YB
 [a2-sumrec] sum=FDirect variants=2 recursive=1 payloadless=0 vnames=DA,DB
+[a2-sumrec] sum=FGenericFinite variants=2 recursive=0 payloadless=0 vnames=GFinite,GFiniteEnd
+[a2-sumrec] sum=FGenericHidden variants=2 recursive=0 payloadless=0 vnames=GHidden,GHiddenEnd
+[a2-sumrec] sum=FGenericIndirect variants=2 recursive=0 payloadless=0 vnames=GIndirect,GIndirectEnd
+[a2-sumrec] sum=FGenericInline variants=2 recursive=1 payloadless=0 vnames=GInline,GInlineEnd
 [a2-sumrec] sum=FHeapRec variants=2 recursive=0 payloadless=0 vnames=HA,HB
 [a2-sumrec] sum=FMutA variants=2 recursive=1 payloadless=0 vnames=MA,MAEnd
 [a2-sumrec] sum=FMutB variants=2 recursive=1 payloadless=0 vnames=MB,MBEnd
