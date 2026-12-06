@@ -1643,10 +1643,14 @@ static inline NovaSelectPool* nova_select_pool_of_running(void) {
 }
 
 /* Observability for the acceptance fixture: how many takes were served
- * from a pool and how many found nothing (the caller allocated). Per
- * translation unit; a program is normally one. */
-static nova_atomic_int _nova_select_pool_takes;
-static nova_atomic_int _nova_select_pool_misses;
+ * from a pool and how many found nothing (the caller allocated). One copy
+ * per PROGRAM: defined in runtime.c, declared here. A `static` definition
+ * in this header would give every TU its own pair — and the test runner
+ * splits a large CU into `<stem>_partK.c` TUs, so a `select` in one part
+ * and the stat read in another would see disjoint counters (a falsely red
+ * nvchan_select_pool under the mega-CU). */
+extern nova_atomic_int _nova_select_pool_takes;
+extern nova_atomic_int _nova_select_pool_misses;
 
 static inline nova_int nova_fn_nvchan_pool_stat_takes(void) {
     return (nova_int)nova_aint_load(&_nova_select_pool_takes);

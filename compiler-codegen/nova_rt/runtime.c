@@ -1597,6 +1597,12 @@ static void _worker_main(void* arg) {
  * Decl extern в nova_rt.h, definition здесь — ровно одна копия. */
 uint64_t nova_hash_seed_k0 = 0;
 uint64_t nova_hash_seed_k1 = 0;
+
+/* Plan 244 Ф.2: nvchan `select` waiter-pool stats — the ONE definition
+ * (declared extern in channels.h; a header `static` would split the
+ * counters across the parts of a split CU). */
+nova_atomic_int _nova_select_pool_takes;
+nova_atomic_int _nova_select_pool_misses;
 /* Atomic flag: 0 = not initialized, 1 = init in progress, 2 = done.
  * Используем простой mutex + flag — init выполняется один раз, race window
  * минимален, дополнительный atomic не оправдан. */
