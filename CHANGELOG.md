@@ -23,6 +23,20 @@ binary.
 
 ### Changed
 
+- Code generation no longer clones its binding tables at every scope
+  entry: a write journal with rollback replaces the copies, and the
+  emitted C is byte-identical (verified on all 930 conformance artifacts).
+  On the Canopus build (Selectel, clang/lld, 14 workers) the codegen phase
+  fell from ~36 s to ~2.4 s, and a clean build from ~79 s to ~46 s
+  (plan 297, D506).
+- Experimental per-module compilation behind `NOVA_MULTI_TU=1` (plan 297,
+  D506): each module gets its own translation unit, unchanged units keep
+  their object files (keyed by the unit text, flags, toolchain and the
+  headers from `-MD`), and units compile in parallel with a ThinLTO link.
+  A one-file edit of Canopus rebuilds 1 of 90 objects (clean ~50 s, edit
+  ~43 s against ~125/~117 s on the previous single-unit path). The flag
+  stays opt-in until the remaining shared-state work lands.
+
 - The ready path of `select` over `std.concurrency.nvchan` no longer
   registers and unregisters waiters when an arm can fire at once: a
   two-phase probe fires ready arms without registration, one wake token
