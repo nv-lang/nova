@@ -41,10 +41,10 @@ export type RegexNode enum
     | NCharClass { chars []char, ranges [](char, char), negated bool }
     | NConcat([]RegexNode)
     | NAlternate([]RegexNode)
-    | NStar(RegexNode)
-    | NPlus(RegexNode)
-    | NOptional(RegexNode)
-    | NRepeat { node RegexNode, min int, max int }
+    | indirect NStar(RegexNode)
+    | indirect NPlus(RegexNode)
+    | indirect NOptional(RegexNode)
+    | indirect NRepeat { node RegexNode, min int, max int }
     | NAnchorStart
     | NAnchorEnd
 
