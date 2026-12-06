@@ -2170,6 +2170,7 @@ pub struct CEmitter {
     recv_by_copy_memo: RefCell<HashMap<String, bool>>,
     /// #1616: the one declaration each `free_fn_byref_params` entry was built from.
     free_fn_byref_decl: HashMap<String, Span>,
+    sum_byref_by_decl: HashMap<Span, Vec<(String, bool)>>,
     /// [M-172.14-methods-byref]: зеркало `free_fn_byref_params` для МЕТОДОВ
     /// (receiver, не свободная функция). Ключ — `(Type, method_name)` (не
     /// плоское имя — методы с одинаковым именем на разных типах разные C-
@@ -3049,6 +3050,7 @@ impl CEmitter {
             fluent_recv_fn_spans: HashSet::new(),
             recv_by_copy_memo: RefCell::new(HashMap::new()),
             free_fn_byref_decl: HashMap::new(),
+            sum_byref_by_decl: HashMap::new(),
             method_byref_params: HashMap::new(),
             mono_method_decls: HashMap::new(),
             mono_method_decls_by_span: HashMap::new(),
@@ -9334,6 +9336,7 @@ impl CEmitter {
         // value-struct параметров free-fn'ов — ДО эмиссии forward-decl'ов
         // (value-typedef'ы выше уже заполнили `value_struct_field_tys`).
         // Сигнатуры, тела и call-sites читают одну финализированную карту.
+        self.build_sum_byref_map(module);
         self.build_free_fn_byref_map(module);
         // [M-172.14-methods-byref]: тот же пре-пасс для методов (receiver.is_some()).
         self.build_method_byref_map(module);
@@ -12776,7 +12779,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         args: &[CallArg],
     ) -> Result<String, String> {
         let mut arg_strs = Vec::new();
-        for a in args { arg_strs.push(self.emit_expr(a.expr())?); }
+        for (i, a) in args.iter().enumerate() { arg_strs.push(self.emit_sum_closure_argument(a, param_tys.get(i))?); }
         let macro_name = Self::clos_call_macro(param_tys, ret_ty);
         match macro_name {
             Some(m) => {
@@ -12788,7 +12791,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             }
             None => {
                 let mut cast_params = vec!["void*".to_string()];
-                cast_params.extend(param_tys.iter().cloned());
+                cast_params.extend(param_tys.iter().map(|ty| self.sum_closure_param_c(ty)));
                 let cast_params_str = cast_params.join(", ");
                 let mut all_args = vec![format!("((NovaClosBase*)({}))->env", callee_str)];
                 all_args.extend(arg_strs.iter().cloned());
@@ -21653,7 +21656,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             // заход-5 п.7: `ParamRefMode` больше нет.)
             if Self::param_is_inout_ptr(p, &ty_c) {
                 ty_c.push('*');
-            } else if f.receiver.is_none() && self.free_fn_byref_flag(&f.name, p_idx) {
+            } else if self.sum_param_byref(f.span, p_idx) || (f.receiver.is_none() && self.free_fn_byref_flag(f, p_idx)) {
                 // Plan 172.14 Ф.1: большой read-only value-struct параметр
                 // free-fn — by-ref (`T*`). Тело auto-deref через `ref_params`,
                 // call-site оборачивает аргумент в RefArg (см.
@@ -27130,7 +27133,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         &format!("register_mono_instance `{}` param `{}`", fn_decl.name, p.name),
                         &e,
                     ));
-                if self.free_fn_byref_flag(&fn_decl.name, p_idx) {
+                if self.free_fn_byref_flag(fn_decl, p_idx) {
                     ty_c.push('*');
                 }
                 ty_c
@@ -29246,7 +29249,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     &format!("mono'd fn `{}` param `{}`", fn_decl.name, p.name),
                     &e,
                 ))?;
-                if self.free_fn_byref_flag(&fn_decl.name, p_idx) {
+                if self.free_fn_byref_flag(fn_decl, p_idx) {
                     ty_c.push('*');
                 }
                 Ok(ty_c)
@@ -30213,7 +30216,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // `var_mutable` consumer risked trading the detach/mut-param bug
                 // for a handler-literal dangling-pointer regression elsewhere.
                 self.mut_param_names.insert(p.name.clone());
-            } else if f.receiver.is_none() && self.free_fn_byref_flag(&f.name, p_idx) {
+            } else if self.sum_param_byref(f.span, p_idx) || (f.receiver.is_none() && self.free_fn_byref_flag(f, p_idx)) {
                 // Plan 172.14 Ф.1: большой ro value-struct параметр — by-ref
                 // `T*`; чтения в теле auto-deref (`name` → `(*name)`), как у
                 // Р10. Записей нет по построению (ro).
@@ -40934,8 +40937,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             // Trailing block body function takes (void* env, params...) like closures
             let body_param_list: String = {
                 let mut parts = vec!["void* _env_ptr".to_string()];
-                for (p, ty) in tb.params.iter().zip(param_c_tys.iter()) {
-                    parts.push(format!("{} {}", ty, Self::mangle_field_name(&p.name)));
+                for (i, (p, ty)) in tb.params.iter().zip(param_c_tys.iter()).enumerate() {
+                    parts.push(self.sum_closure_param_decl(i, &p.name, ty));
                 }
                 parts.join(", ")
             };
@@ -40946,6 +40949,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             self.indent = 0;
             self.line(&format!("{}{} {}({}) {{", self.top_level_storage(), ret_c_ty, fn_name, body_param_list));
             self.indent += 1;
+            self.emit_sum_closure_bindings(tb.params.iter().map(|p| p.name.as_str()), &param_c_tys);
             // Plan 143.2: prologue safepoint — unconditional. Trailing-block
             // body is its own C function reached indirectly via the DSL fn; no
             // source FnDecl key, so KEEP conservatively.
@@ -41218,6 +41222,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         };
         let name: &str = match &base.kind {
             ExprKind::Ident(name) => name.as_str(),
+            ExprKind::Member { .. } | ExprKind::Path(_) => "",
             _ => return None,
         };
         // #1616: the conventions of the declaration this call resolved to.
@@ -41225,7 +41230,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         let inout_flags: Option<&Vec<bool>> = inout_owned.as_ref();
         // Plan 172.14 Ф.1: большие ro value-struct параметры — тоже by-pointer
         // (call-site RefArg; rvalue материализуется в temp при эмиссии RefArg).
-        let byref_flags: Option<&Vec<(String, bool)>> = self.callee_byref_flags(name, call_id);
+        let byref_owned = self.callee_byref_flags(name, call_id);
+        let byref_flags = byref_owned.as_ref();
         if inout_flags.is_none() && byref_flags.is_none() {
             return None;
         }
@@ -42347,44 +42353,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         }
                     }
                 }
-                let mut arg_strs = Vec::new();
-                for a in args { arg_strs.push(self.emit_expr(a.expr())?); }
-                // Plan 48 Ф.4 ([M-spawn-closure-capture-mono]): when this
-                // closure call lives inside a spawn-body whose parent fn is
-                // monomorphized, the fn-param identifier (`body`) is actually
-                // captured into the spawn ctx. We must reach it via `_c->body`
-                // (by-value) or `(*_c->body)` (by-pointer) — same rewrite that
-                // emit_expr(Ident) does for plain reads. Without this, the
-                // generated C references an undeclared identifier in the
-                // spawn-entry function.
                 let callee_expr = self.spawn_capture_access(name);
                 let callee_str = callee_expr.as_deref().unwrap_or(name.as_str());
-                // Determine which NovaClos macro to use based on (params, ret) types
-                let macro_name = Self::clos_call_macro(&param_tys, &ret_ty);
-                return match macro_name {
-                    Some(m) => {
-                        if arg_strs.is_empty() {
-                            Ok(format!("{}({})", m, callee_str))
-                        } else {
-                            Ok(format!("{}({}, {})", m, callee_str, arg_strs.join(", ")))
-                        }
-                    }
-                    None => {
-                        // Plan 11 Ф.4: arbitrary-signature closure call. f points to
-                        // a struct { fn_ptr; void* env } (NovaClosBase). Extract fn,
-                        // cast to (ret(*)(void*, params...)), pass env + args.
-                        let mut cast_params = vec!["void*".to_string()];
-                        cast_params.extend(param_tys.iter().cloned());
-                        let cast_params_str = cast_params.join(", ");
-                        let mut all_args = vec![format!("((NovaClosBase*)({}))->env", callee_str)];
-                        all_args.extend(arg_strs.iter().cloned());
-                        Ok(format!("(({ret}(*)({params}))(((NovaClosBase*)({n}))->fn))({args})",
-                            ret = ret_ty,
-                            params = cast_params_str,
-                            n = callee_str,
-                            args = all_args.join(", ")))
-                    }
-                };
+                return self.emit_clos_call_dispatch(callee_str, &param_tys, &ret_ty, args);
             }
         }
 
@@ -42971,7 +42942,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     if let Some((param_tys, ret_ty)) = self.fn_field_call_sig(obj, method) {
                             let o = self.emit_expr(obj)?;
                             let mut arg_strs = Vec::new();
-                            for a in args { arg_strs.push(self.emit_expr(a.expr())?); }
+                            for (i, a) in args.iter().enumerate() { arg_strs.push(self.emit_sum_closure_argument(a, param_tys.get(i))?); }
                             let field_mangled = Self::mangle_field_name(method);
                             // Plan 153.2 Ф.1 (STAGE 1 — by-value generic
                             // value-records): a fn-typed field on a VALUE receiver
@@ -42997,7 +42968,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                 None => {
                                     // Generic closure-call через NovaClosBase.
                                     let mut cast_params = vec!["void*".to_string()];
-                                    cast_params.extend(param_tys.iter().cloned());
+                                    cast_params.extend(param_tys.iter().map(|ty| self.sum_closure_param_c(ty)));
                                     let cps = cast_params.join(", ");
                                     let mut all_args = vec![format!("((NovaClosBase*)({}))->env", f_expr)];
                                     all_args.extend(arg_strs.iter().cloned());
@@ -56865,8 +56836,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // Body function signature: takes void* env + params
         let body_params_str = {
             let mut parts = vec!["void* _env_ptr".to_string()];
-            for (p, ty) in params.iter().zip(&param_c_tys) {
-                parts.push(format!("{} {}", ty, Self::mangle_field_name(&p.name)));
+            for (i, (p, ty)) in params.iter().zip(&param_c_tys).enumerate() {
+                parts.push(self.sum_closure_param_decl(i, &p.name, ty));
             }
             parts.join(", ")
         };
@@ -56966,6 +56937,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // Body function implementation
         self.line(&format!("{}{} {}({}) {{", self.top_level_storage(), ret_c_ty, body_name, body_params_str));
         self.indent = 1;
+        self.emit_sum_closure_bindings(params.iter().map(|p| p.name.as_str()), &param_c_tys);
         // Plan 143.2: prologue safepoint — unconditional. A closure body is its
         // own C function reachable only via an indirect call; no source FnDecl
         // key, so KEEP conservatively (a re-invoked closure could cycle).
@@ -57339,7 +57311,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // u64→uint64_t, uint→nova_uint, char→nova_char (D128) и т.д. — width+sign сохранены.
         let recv_c_ty = match Self::primitive_name_to_c(type_name.as_str()) {
             Some(c) => c.to_string(),
-            None => format!("Nova_{}*", type_name),
+            None => self.a4_sum_c_type(&type_name),
         };
         Ok((type_name, is_unbound, recv_c_ty, sig))
     }
@@ -57350,7 +57322,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         method_name: &str,
         target_sig: Option<(Vec<String>, String)>,
     ) -> Result<String, String> {
-        let (_type_name, is_unbound, recv_c_ty, sig) =
+        let (type_name, is_unbound, recv_c_ty, sig) =
             self.method_value_lookup_sig(obj, method_name, target_sig)?;
         let id = self.lambda_counter;
         self.lambda_counter += 1;
@@ -57379,11 +57351,25 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         //   static <ret> <body_name>(void* env, <closure_params>) { ... }
         let mut body_params = vec!["void* _env_ptr".to_string()];
         for (i, ty) in closure_param_tys.iter().enumerate() {
-            body_params.push(format!("{} p{}", ty, i));
+            body_params.push(format!("{} p{}", self.sum_closure_param_c(ty), i));
         }
         let body_sig = format!("{}{} {}({})", self.top_level_storage(), ret_ty, body_name, body_params.join(", "));
         // Fwd decl.
         self.lambda_forward_decls.push_str(&format!("{};\n", body_sig));
+
+        let sum_receiver = self.value_sum_names.contains(&type_name);
+        let recv_pointer = sum_receiver && (!self.recv_by_copy(&recv_c_ty, sig.recv_mutable)
+            || self.sig_recv_forced_ptr(&sig));
+        let byref_method_arg = |index| sig.fn_span.is_some_and(|span| self.sum_param_byref(span, index));
+        let forwarded_arg = |closure_index: usize, method_index: usize| {
+            let argument = format!("p{closure_index}");
+            if self.sum_closure_param_c(&params[method_index]) != params[method_index]
+                && !byref_method_arg(method_index)
+            {
+                return format!("(*{argument})");
+            }
+            argument
+        };
 
         // Body emission into lambda_impls.
         let mut impl_buf = String::new();
@@ -57393,8 +57379,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             impl_buf.push_str(&format!("{} {{\n", body_sig));
             impl_buf.push_str("    (void)_env_ptr;\n");
             // Call: c_name(p0, p1, ...) — receiver is p0.
-            let call_args: Vec<String> = (0..closure_param_tys.len())
-                .map(|i| format!("p{}", i)).collect();
+            let receiver = if recv_pointer && self.sum_closure_param_c(&recv_c_ty) == recv_c_ty {
+                "(&p0)"
+            } else {
+                "p0"
+            };
+            let mut call_args = vec![receiver.to_string()];
+            call_args.extend((0..params.len()).map(|i| forwarded_arg(i + 1, i)));
             if ret_ty == "nova_unit" {
                 impl_buf.push_str(&format!("    {}({});\n", c_name, call_args.join(", ")));
                 impl_buf.push_str("    return NOVA_UNIT;\n");
@@ -57408,8 +57399,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             impl_buf.push_str(&format!("{} {{\n", body_sig));
             impl_buf.push_str(&format!("    {}* _env = ({}*)_env_ptr;\n", env_name, env_name));
             // Call: c_name(_env->self, p0, p1, ...).
-            let mut call_args = vec!["_env->self".to_string()];
-            for i in 0..params.len() { call_args.push(format!("p{}", i)); }
+            let receiver = if recv_pointer { "(&_env->self)" } else { "_env->self" };
+            let mut call_args = vec![receiver.to_string()];
+            call_args.extend((0..params.len()).map(|i| forwarded_arg(i, i)));
             if ret_ty == "nova_unit" {
                 impl_buf.push_str(&format!("    {}({});\n", c_name, call_args.join(", ")));
                 impl_buf.push_str("    return NOVA_UNIT;\n");
@@ -60277,9 +60269,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
 
     /// Plan 172.14 Ф.1: флаг auto-by-ref для позиционного параметра free-fn.
     /// Единственный источник для сигнатуры/тела/call-site (одна карта).
-    fn free_fn_byref_flag(&self, fn_name: &str, idx: usize) -> bool {
+    fn free_fn_byref_flag(&self, f: &FnDecl, idx: usize) -> bool {
         self.free_fn_byref_params
-            .get(fn_name)
+            .get(&f.name)
             .and_then(|v| v.get(idx))
             .map(|(_, b)| *b)
             .unwrap_or(false)

@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT sum calls ok allocations 0
+
+module standalone.p17214_sum_call_abi
+
+import std.runtime.gc
+
+type P172Call enum P172CallEmpty | P172CallPayload(int, int, int, int)
+fn p17214_sum_total(x P172Call) -> int {
+    match x {
+        P172CallPayload(a, b, c, d) => a + b + c + d
+        _ => 0
+    }
+}
+fn p17214_sum_measure(x P172Call) -> int => p17214_sum_total(x)
+fn p17214_sum_measure(x int) -> int => x
+fn p17214_sum_invoke(f fn(P172Call) -> int, x P172Call) -> int => f(x)
+type P172CallField { callback fn(P172Call) -> int }
+fn P172Call @with_other(other P172Call) -> int => p17214_sum_total(@) + p17214_sum_total(other)
+fn P172Call @with_other(other int) -> int => p17214_sum_total(@) + other
+fn P172Call @pair_sum(other P172Call) -> int => p17214_sum_total(@) + p17214_sum_total(other)
+fn main() Io -> () {
+    ro before = gc.alloc_count()
+    ro value = P172CallPayload(1, 2, 3, 4)
+    ro allocations = gc.alloc_count() - before
+    assert(p17214_sum_total(value) == 10)
+    assert(p17214_sum_invoke(p17214_sum_total, value) == 10)
+    ro named = p17214_sum_total
+    assert(named(value) == 10)
+    ro closure fn(P172Call) -> int = |x| p17214_sum_total(x)
+    assert(closure(value) == 10)
+    assert(p17214_sum_measure(value) == 10)
+    assert(p17214_sum_measure(19) == 19)
+    ro holder = P172CallField { callback: named }
+    assert(holder.callback(value) == 10)
+    assert(value.with_other(value) == 20)
+    assert(value.with_other(7) == 17)
+    ro unbound = P172Call.@pair_sum
+    assert(unbound(value, value) == 20)
+    println("sum calls ok allocations ${allocations}")
+}

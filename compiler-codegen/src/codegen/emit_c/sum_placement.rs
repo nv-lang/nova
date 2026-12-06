@@ -85,14 +85,12 @@ impl CEmitter {
                     Self::a4_collect_poisoned_from_typeref(it, out);
                 }
             }
-            TypeRef::Func { params, return_type, .. } => {
-                for p in params {
-                    Self::a4_collect_named_leaves(p, out);
-                    Self::a4_collect_poisoned_from_typeref(p, out);
-                }
-                if let Some(r) = return_type {
-                    Self::a4_collect_named_leaves(r, out);
-                    Self::a4_collect_poisoned_from_typeref(r, out);
+            TypeRef::Func { params, return_type, extern_abi, .. } => {
+                for ty in params.iter().chain(return_type.iter().map(Box::as_ref)) {
+                    if extern_abi.is_some() {
+                        Self::a4_collect_named_leaves(ty, out);
+                    }
+                    Self::a4_collect_poisoned_from_typeref(ty, out);
                 }
             }
             TypeRef::Readonly(inner, _)
