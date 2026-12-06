@@ -70102,32 +70102,124 @@ fn lift_option_typedefs_before_their_holders(
             }
         }
     }
-    if held_too_early.is_empty() {
-        return sorted;
-    }
-    let late: std::collections::HashSet<String> =
-        held_too_early.iter().map(|(_, f)| f.clone()).collect();
     let mut nodes = sorted;
-    let (vr_taken, lazy_taken) = {
-        let held_names: std::collections::HashSet<&str> = late.iter().map(String::as_str).collect();
-        let vr = take_vr_typedefs_held_by_value(vr_buf, value_types, &held_names, &def_at);
-        let lazy =
-            take_vr_typedefs_held_by_value(lazy_buf, &std::cell::RefCell::new(Default::default()), &held_names, &def_at);
-        (vr, lazy)
-    };
-    for (holder, name) in &held_too_early {
-        if let Some(&d) = def_at.get(name) {
-            let provider = nodes[d].0.clone();
-            if !nodes[*holder].1.contains(&provider) {
-                nodes[*holder].1.push(provider);
+    if !held_too_early.is_empty() {
+        let late: std::collections::HashSet<String> =
+            held_too_early.iter().map(|(_, f)| f.clone()).collect();
+        let (vr_taken, lazy_taken) = {
+            let held_names: std::collections::HashSet<&str> = late.iter().map(String::as_str).collect();
+            let vr = take_vr_typedefs_held_by_value(vr_buf, value_types, &held_names, &def_at);
+            let lazy =
+                take_vr_typedefs_held_by_value(lazy_buf, &std::cell::RefCell::new(Default::default()), &held_names, &def_at);
+            (vr, lazy)
+        };
+        for (holder, name) in &held_too_early {
+            if let Some(&d) = def_at.get(name) {
+                let provider = nodes[d].0.clone();
+                if !nodes[*holder].1.contains(&provider) {
+                    nodes[*holder].1.push(provider);
+                }
             }
         }
+        nodes.extend(vr_taken);
+        nodes.extend(lazy_taken);
     }
-    nodes.extend(vr_taken);
-    nodes.extend(lazy_taken);
+    // A taken block can itself embed ANOTHER Option BY VALUE — the nested
+    // `NovaOpt_NovaOpt_X { int tag; NovaOpt_X value; }` of a channel whose
+    // element type is already an `Option[Record]` — and an ORDINARY node
+    // (SelectSend[T]) can embed that nested Option while its dep list says
+    // nothing about it (the lazy take records no payload deps). Then the
+    // holder's field names an incomplete type (registry 221.1, tag blocker
+    // of 0.1.12: Canopus 14061a6 on f141fcab3 — `field has incomplete type
+    // 'NovaOpt_Nova_RelayTicket_p'`). Make the edges match the TEXTS: every
+    // by-value `NovaOpt_*` identifier of a node gets an edge to the node
+    // that defines it; every one defined nowhere in the section is pulled
+    // out of its buffer (vr or lazy) as a node, transitively. An edge that
+    // the current order already satisfies changes nothing (the sort is
+    // stable for satisfied deps) — a file with no textual violation keeps
+    // its bytes.
+    loop {
+        let mut def_at_now: std::collections::HashMap<String, usize> =
+            std::collections::HashMap::new();
+        for (i, (_, _, text)) in nodes.iter().enumerate() {
+            for name in defined_by(text) {
+                def_at_now.entry(name).or_insert(i);
+            }
+        }
+        let mut missing: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let mut new_edges: Vec<(usize, String)> = Vec::new();
+        for (i, (name, _, text)) in nodes.iter().enumerate() {
+            for ty in by_value_option_idents(text) {
+                if ty == *name {
+                    continue;
+                }
+                match def_at_now.get(&ty) {
+                    Some(&d) => {
+                        let provider = nodes[d].0.clone();
+                        if provider != *name && !nodes[i].1.contains(&provider) {
+                            new_edges.push((i, provider));
+                        }
+                    }
+                    None => {
+                        missing.insert(ty);
+                    }
+                }
+            }
+        }
+        for (i, provider) in new_edges {
+            nodes[i].1.push(provider);
+        }
+        if missing.is_empty() {
+            break;
+        }
+        let missing_refs: std::collections::HashSet<&str> =
+            missing.iter().map(String::as_str).collect();
+        let vr_more =
+            take_vr_typedefs_held_by_value(vr_buf, value_types, &missing_refs, &def_at_now);
+        let lazy_more =
+            take_vr_typedefs_held_by_value(lazy_buf, value_types, &missing_refs, &def_at_now);
+        if vr_more.is_empty() && lazy_more.is_empty() {
+            // Not in either buffer (defined elsewhere in the file): nothing
+            // to order against, leave the section as it stands.
+            break;
+        }
+        nodes.extend(vr_more);
+        nodes.extend(lazy_more);
+    }
     let known_names: std::collections::HashSet<String> =
         nodes.iter().map(|(name, _, _)| name.clone()).collect();
     topo_sort(nodes, &known_names)
+}
+
+/// The `NovaOpt_*` identifiers `text` uses BY VALUE: whole identifier
+/// tokens that start with `NovaOpt_` and are not followed by `*` (a
+/// pointer use needs no complete type). Order of first appearance,
+/// duplicates kept — callers dedupe as needed.
+fn by_value_option_idents(text: &str) -> Vec<String> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_alphabetic() || bytes[i] == b'_' {
+            let start = i;
+            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                i += 1;
+            }
+            let tok = &text[start..i];
+            if tok.starts_with("NovaOpt_") {
+                let mut j = i;
+                while j < bytes.len() && (bytes[j] == b' ' || bytes[j] == b'\t') {
+                    j += 1;
+                }
+                if bytes.get(j) != Some(&b'*') {
+                    out.push(tok.to_string());
+                }
+            }
+        } else {
+            i += 1;
+        }
+    }
+    out
 }
 
 /// Take out of `buf` the blocks of the Options in `held_names` that no node's

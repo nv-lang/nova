@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT nested option payload ok
+//
+// Registry 221.1 (tag blocker of 0.1.12, Canopus 14061a6 on f141fcab3):
+// a channel whose element type is `Option[Record]` gives the select
+// waiter a slot of `Option[Option[Record]]` — a nested Option. The outer
+// typedef (`NovaOpt_NovaOpt_X`, tag + value) embeds the inner one
+// (`NovaOpt_X`) BY VALUE. The outer was lifted into the unified type
+// section ahead of its holder, but the inner stayed in the late Option
+// buffer — the outer's field named an incomplete type:
+//   error: field has incomplete type 'NovaOpt_Nova_RelayTicket_p'
+// The lifted outer must drag the inner typedef in before itself.
+
+module standalone.chan_option_nested_payload
+
+import std.concurrency.nvchan.{Chan}
+
+#share
+type Ticket {
+    id int
+}
+
+fn main() Io -> () {
+    ro a = Chan[Option[Ticket]].new(1)
+    ro b = Chan[Option[Ticket]].new(1)
+    a.tx.send(Some(Ticket { id: 7 }))
+    mut got = 0
+    select {
+        Some(v) = a.rx => {
+            match v {
+                Some(t) => { got = t.id }
+                None => { got = -1 }
+            }
+        }
+        Some(_) = b.rx => { got = -2 }
+    }
+    assert(got == 7)
+    // The send side instantiates the send waiter of the same element type.
+    b.tx.send(None)
+    mut closed_seen = false
+    select {
+        Some(v) = b.rx => {
+            match v {
+                Some(_) => { got = -3 }
+                None => { closed_seen = true }
+            }
+        }
+        Some(_) = a.rx => { got = -4 }
+    }
+    assert(closed_seen)
+    assert(got == 7)
+    println("nested option payload ok")
+}

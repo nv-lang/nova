@@ -1,3 +1,9 @@
+# 2026-12-06, select window (thr_pmkx7mzkum): emit_c 70194 -> 70286 (+92). Registry 221.1 (tag blocker,
+#   Canopus 14061a6): lift_option_typedefs_before_their_holders now derives by-value Option edges from node
+#   TEXTS (not only dep lists) and pulls nested Option typedefs (NovaOpt_NovaOpt_X over NovaOpt_X) out of
+#   the late buffers transitively; the early return that skipped the pass when no dep list named an Option
+#   is gone. Emit-layer by necessity (the section sort lives here); a file with no textual violation keeps
+#   its bytes (satisfied edges are order-stable).
 # 2026-12-06, select window (thr_pmkx7mzkum): emit_c 70162 -> 70180 (+18). Registry 221.1 (chan_nested_mono_payload):
 #   the D86 coalesce arms (emission + type inference) ask novaopt_value_types for the REAL payload C type before
 #   falling back to the `_p`-strip name guess -- the guess named an undeclared type for a nested Option payload.
@@ -1405,7 +1411,7 @@
 #   thr_itraw82jih): emit_c 70180 -> 70194 (+14) -- the offset_from dispatch arm
 #   and the E_POINTER_DIST_RENAMED retraction diagnostics in both contours;
 #   the rename itself is line-neutral, the growth is the new diagnostic paths.
-lines=70194
+lines=70286
 xfer=247
 infer=247
 # 2026-08-06 (окно p172-lit-ctor-eq, репро-регресс `neg_str_from_retracted`):
