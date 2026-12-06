@@ -33,6 +33,9 @@ fn main() Io -> () {
     ro direct = gc.alloc_count() - before
     ro boxed = P17214Boxed { x: 2, y: 3, z: 5 }
     ro indirect_allocs = gc.alloc_count() - before - direct
+    ro qualified = P17214Payload.P17214Inline(3, 2)
+    assert(qualified is P17214Inline)
+    assert(qualified == v)
     ro holder = P17214HeapHolder { sample: boxed }
     assert(inspect(holder.sample) == 10)
     assert(boxed == P17214Boxed { x: 2, y: 3, z: 5 })

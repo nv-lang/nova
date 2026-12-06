@@ -39587,7 +39587,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // registry stays the fallback for unknown operands.
                 let inner_ty = self.infer_expr_c_type(inner);
                 let (sum_type, _fields) = {
-                    let operand_sum = Self::debt_strip_nova_prefix(&inner_ty)
+                    let operand_sum = inner_ty.strip_prefix("NovaValue_").unwrap_or_else(|| Self::debt_strip_nova_prefix(&inner_ty))
                         .trim_end_matches('*')
                         .trim()
                         .to_string();
@@ -39629,7 +39629,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     };
                     return Ok(format!("({})", check));
                 }
-                let accessor = if inner_ty.starts_with("NovaOpt_") && !inner_ty.ends_with('*') {
+                let accessor = if (inner_ty.starts_with("NovaOpt_") || inner_ty.starts_with("NovaValue_")) && !inner_ty.ends_with('*') {
                     "."
                 } else {
                     "->"
@@ -64024,7 +64024,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                 .map_or(false, |variants| variants.contains_key(method_name.as_str()))
                             {
                                 self.icr_trace("B12p_path_sum_variant_constructor");
-                                return format!("Nova_{}*", eff_q);
+                                return self.a4_sum_c_type(&eff_q);
                             }
                             self.icr_trace("B12q_panic_path_p67");
                             self.fatal_codegen_type_unknown(
