@@ -41,6 +41,7 @@ This index covers decisions tagged for the consolidated specification.
 | [D73](08-runtime.md#current-d73) | — | — |
 | [D77](08-runtime.md#current-d77) | — | — |
 | [D84](10-overloading.md#current-d84) | — | — |
+| [D280](08-runtime.md#current-d280) | [D477](02-types.md#current-d477) | — |
 | [D325](04-effects.md#current-d325) | — | — |
 | [D367](02-types.md#current-d367) | — | — |
 | [D405](02-types.md#current-d405) | [D491](02-types.md#current-d491) | — |
@@ -49,7 +50,7 @@ This index covers decisions tagged for the consolidated specification.
 | [D429](02-types.md#current-d429) | — | — |
 | [D430](04-effects.md#current-d430) | — | — |
 | [D475](02-types.md#current-d475) | — | — |
-| [D477](02-types.md#current-d477) | [D488](02-types.md#current-d488) | — |
+| [D477](02-types.md#current-d477) | [D488](02-types.md#current-d488) | [D280](08-runtime.md#current-d280) |
 | [D488](02-types.md#current-d488) | — | [D32](02-types.md#current-d32), [D473](08-runtime.md#current-d473), [D477](02-types.md#current-d477) |
 | [D489](02-types.md#current-d489) | — | [D44](03-syntax.md#current-d44), [D55](02-types.md#current-d55) |
 | [D491](02-types.md#current-d491) | — | [D405](02-types.md#current-d405) |
