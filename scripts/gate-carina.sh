@@ -265,6 +265,12 @@ check-novac-grammar-fixture-coverage.sh
 CORPUS_N=0
 if [ -n "${CARINA_CORPUS_ROOT:-}" ] && [ -n "${NOVAC:-}" ]; then
     CG="$CARINA_CORPUS_ROOT/scripts/guards"
+    # The guard scripts may run from HEAD. Point the native compiler at the
+    # std sources from the same pinned tree as its binary and fixtures.
+    corpus_std=$(cd "$CARINA_CORPUS_ROOT/std/src" && pwd) || exit 1
+    if command -v cygpath >/dev/null 2>&1; then
+        corpus_std=$(cygpath -m "$corpus_std") || exit 1
+    fi
     echo "carina-gate :: corpus tier — pinned world $CARINA_CORPUS_ROOT, binary $NOVAC"
     for g in $CORPUS_GUARDS; do
         CORPUS_N=$((CORPUS_N + 1))
@@ -273,7 +279,7 @@ if [ -n "${CARINA_CORPUS_ROOT:-}" ] && [ -n "${NOVAC:-}" ]; then
         case "$g" in *.py) runner=python ;; esac
         # 1200s: no-panic's deadline in gate-novac.sh (its 569 fixtures took
         # 147s on 16 threads; CI runners are slower).
-        bash "$ROOT/scripts/tools/with-deadline.sh" 1200 "$runner" "$CG/$g" "$CARINA_CORPUS_ROOT" \
+        NOVA_STD_PATH="$corpus_std" bash "$ROOT/scripts/tools/with-deadline.sh" 1200 "$runner" "$CG/$g" "$CARINA_CORPUS_ROOT" \
             > "$PAR_DIR/cg.out" 2>&1
         echo "$?" > "$PAR_DIR/cg.rc"
         judge "[corpus] $g" "$PAR_DIR/cg.rc" "$PAR_DIR/cg.out"

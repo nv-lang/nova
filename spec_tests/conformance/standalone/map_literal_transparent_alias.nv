@@ -1,0 +1,45 @@
+// EXPECT_STDOUT transparent map aliases
+module standalone.map_literal_transparent_alias
+
+import std.collections.index_map.{IndexMap}
+import std.encoding.json.{JsonObject, JsonValue}
+
+type Counts alias IndexMap[str, int]
+
+fn main() Io -> () {
+    ro agent = "a\"b\\c\n"
+    ro setting = "theme"
+    ro value = "dark"
+    ro at = 42
+
+    ro fields JsonObject = { agent, setting, value, at }
+    ro pairs JsonObject = [
+        "agent": JsonValue.str(agent), "setting": JsonValue.str(setting),
+        "value": JsonValue.str(value), "at": JsonValue.int(at)
+    ]
+    ro direct_fields IndexMap[str, JsonValue] = { agent, setting, value, at }
+    ro direct_pairs IndexMap[str, JsonValue] = [
+        "agent": agent, "setting": setting, "value": value, "at": at
+    ]
+    mut inserted = JsonObject.new()
+    inserted.insert("agent", JsonValue.str(agent))
+    inserted.insert("setting", JsonValue.str(setting))
+    inserted.insert("value", JsonValue.str(value))
+    inserted.insert("at", JsonValue.int(at))
+    ro expected = JsonValue.object(inserted).to_str()
+    assert(expected == "{\"agent\":\"a\\\"b\\\\c\\n\",\"setting\":\"theme\",\"value\":\"dark\",\"at\":42}")
+    assert(JsonValue.object(fields).to_str() == expected)
+    assert(JsonValue.object(pairs).to_str() == expected)
+    assert(JsonValue.object(direct_fields).to_str() == expected)
+    assert(JsonValue.object(direct_pairs).to_str() == expected)
+
+    ro counts_fields Counts = { at }
+    ro key = "x-count"
+    ro counts_pairs Counts = [key: at]
+    ro direct_counts IndexMap[str, int] = counts_fields
+    ro direct_count_pairs IndexMap[str, int] = counts_pairs
+    assert(direct_counts.get("at") == Some(42))
+    assert(direct_count_pairs.get(key) == Some(42))
+
+    println("transparent map aliases")
+}

@@ -556,6 +556,24 @@ void __tsan_switch_to_fiber(void* fiber, unsigned flags);
 
 #include <string.h> /* For memcpy and memset. */
 
+/* Nova patch (registry 221.1, park/wake TSan residual): `mco_coro.state` is
+ * read cross-thread by the scheduler (nova_goready's `mco_status` check on a
+ * waker thread vs the parking thread's `mco_yield` store) with the ordering
+ * carried by Nova's own primitives (fiber_state CAS, park_state, runq
+ * handoff), not by this field. Plain loads/stores are a formal data race
+ * (UB) and a TSan report. Relaxed atomics make the accesses defined without
+ * adding fences: every decision that consumes the value is already gated by
+ * an acquire/release primitive elsewhere, so no ordering is lost. Falls back
+ * to plain accesses on toolchains without __atomic builtins (MSVC proper);
+ * Tier-1 Windows is clang, which has them. */
+#if defined(__GNUC__) || defined(__clang__)
+  #define _MCO_STATE_LOAD(co)      ((mco_state)__atomic_load_n(&(co)->state, __ATOMIC_RELAXED))
+  #define _MCO_STATE_STORE(co, v)  (__atomic_store_n(&(co)->state, (v), __ATOMIC_RELAXED))
+#else
+  #define _MCO_STATE_LOAD(co)      ((co)->state)
+  #define _MCO_STATE_STORE(co, v)  ((co)->state = (v))
+#endif
+
 /* Utility for aligning addresses. */
 static MCO_FORCE_INLINE size_t _mco_align_forward(size_t addr, size_t align) {
   return (addr + (align-1)) & ~(align-1);
@@ -570,8 +588,8 @@ static MCO_FORCE_INLINE void _mco_prepare_jumpin(mco_coro* co) {
   MCO_ASSERT(co->prev_co == NULL);
   co->prev_co = prev_co;
   if(prev_co) {
-    MCO_ASSERT(prev_co->state == MCO_RUNNING);
-    prev_co->state = MCO_NORMAL;
+    MCO_ASSERT(_MCO_STATE_LOAD(prev_co) == MCO_RUNNING);
+    _MCO_STATE_STORE(prev_co, MCO_NORMAL);
   }
   mco_current_co = co;
 #ifdef _MCO_USE_ASAN
@@ -595,8 +613,8 @@ static MCO_FORCE_INLINE void _mco_prepare_jumpout(mco_coro* co) {
   mco_coro* prev_co = co->prev_co;
   co->prev_co = NULL;
   if(prev_co) {
-    /* MCO_ASSERT(prev_co->state == MCO_NORMAL); */
-    prev_co->state = MCO_RUNNING;
+    /* MCO_ASSERT(_MCO_STATE_LOAD(prev_co) == MCO_NORMAL); */
+    _MCO_STATE_STORE(prev_co, MCO_RUNNING);
   }
   mco_current_co = prev_co;
 #ifdef _MCO_USE_ASAN
@@ -620,7 +638,7 @@ static void _mco_jumpout(mco_coro* co);
 
 static MCO_NO_INLINE void _mco_main(mco_coro* co) {
   co->func(co); /* Run the coroutine function. */
-  co->state = MCO_DEAD; /* Coroutine finished successfully, set state to dead. */
+  _MCO_STATE_STORE(co, MCO_DEAD); /* Coroutine finished successfully, set state to dead. */
   _mco_jumpout(co); /* Jump back to the old context .*/
 }
 
@@ -1714,7 +1732,7 @@ mco_result mco_init(mco_coro* co, mco_desc* desc) {
   res = _mco_create_context(co, desc);
   if(res != MCO_SUCCESS)
     return res;
-  co->state = MCO_SUSPENDED; /* We initialize in suspended state. */
+  _MCO_STATE_STORE(co, MCO_SUSPENDED); /* We initialize in suspended state. */
   co->dealloc_cb = desc->dealloc_cb;
   co->coro_size = desc->coro_size;
   co->allocator_data = desc->allocator_data;
@@ -1733,12 +1751,12 @@ mco_result mco_uninit(mco_coro* co) {
     return MCO_INVALID_COROUTINE;
   }
   /* Cannot uninitialize while running. */
-  if(!(co->state == MCO_SUSPENDED || co->state == MCO_DEAD)) {
+  if(!(_MCO_STATE_LOAD(co) == MCO_SUSPENDED || _MCO_STATE_LOAD(co) == MCO_DEAD)) {
     MCO_LOG("attempt to uninitialize a coroutine that is not dead or suspended");
     return MCO_INVALID_OPERATION;
   }
   /* The coroutine is now dead and cannot be used anymore. */
-  co->state = MCO_DEAD;
+  _MCO_STATE_STORE(co, MCO_DEAD);
 #ifdef _MCO_USE_TSAN
   if(co->tsan_fiber != NULL) {
     __tsan_destroy_fiber(co->tsan_fiber);
@@ -1801,11 +1819,11 @@ mco_result mco_resume(mco_coro* co) {
     MCO_LOG("attempt to resume an invalid coroutine");
     return MCO_INVALID_COROUTINE;
   }
-  if(co->state != MCO_SUSPENDED) { /* Can only resume coroutines that are suspended. */
+  if(_MCO_STATE_LOAD(co) != MCO_SUSPENDED) { /* Can only resume coroutines that are suspended. */
     MCO_LOG("attempt to resume a coroutine that is not suspended");
     return MCO_NOT_SUSPENDED;
   }
-  co->state = MCO_RUNNING; /* The coroutine is now running. */
+  _MCO_STATE_STORE(co, MCO_RUNNING); /* The coroutine is now running. */
   _mco_jumpin(co);
   return MCO_SUCCESS;
 }
@@ -1828,18 +1846,18 @@ mco_result mco_yield(mco_coro* co) {
     return MCO_STACK_OVERFLOW;
   }
 #endif
-  if(co->state != MCO_RUNNING) {  /* Can only yield coroutines that are running. */
+  if(_MCO_STATE_LOAD(co) != MCO_RUNNING) {  /* Can only yield coroutines that are running. */
     MCO_LOG("attempt to yield a coroutine that is not running");
     return MCO_NOT_RUNNING;
   }
-  co->state = MCO_SUSPENDED; /* The coroutine is now suspended. */
+  _MCO_STATE_STORE(co, MCO_SUSPENDED); /* The coroutine is now suspended. */
   _mco_jumpout(co);
   return MCO_SUCCESS;
 }
 
 mco_state mco_status(mco_coro* co) {
   if(co != NULL) {
-    return co->state;
+    return _MCO_STATE_LOAD(co);
   }
   return MCO_DEAD;
 }

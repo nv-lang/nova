@@ -1,0 +1,45 @@
+// D216 bulk memory operations (plan 174.5, Oracle 0.1.12): a user type's own
+// method may share a bulk method's NAME and ARITY. The bulk methods belong to
+// the raw pointer alone: a record passed by reference has the same C spelling
+// as a pointer to it, so a heap record's `compare_bytes(l int, r int) -> str`
+// must keep its declared result -- the pointer's intrinsic result is typed
+// only for a receiver that IS a pointer.
+module spec_tests.conformance
+
+type Record { n int }
+
+fn Record @compare_bytes(left int, right int) -> str {
+    if left < right { "less" } else { "other" }
+}
+
+fn Record @fill_bytes(left int, right int) -> int { left + right }
+
+fn Record @zero_elements(left int) -> int { left * 2 }
+
+fn Record @copy_from(src Record, count int) -> int { src.n + count }
+
+test "a record's own method keeps its declared result at the bulk names" {
+    ro r = Record { n: 1 }
+    ro as_str = r.compare_bytes(1, 2)
+    assert(as_str == "less")
+    ro as_int = r.fill_bytes(1, 2)
+    assert(as_int == 3)
+    ro one = r.zero_elements(3)
+    assert(one == 6)
+    ro copied = r.copy_from(r, 4)
+    assert(copied == 5)
+}
+
+test "the same names on a raw pointer are the bulk operations" {
+    mut a []u8 = [1, 2, 3]
+    mut b []u8 = [1, 2, 3]
+    unsafe {
+        mut p = a.ptr()
+        ro unit_copy = p.copy_from(b.ptr(), 3)
+        ro unit_zero = p.zero_elements(2)
+        ro unit_fill = p.fill_bytes(0, 1)
+        ro cmp = a.ptr().offset(2).compare_bytes(b.ptr(), 1)
+        assert(cmp == 1)
+    }
+    assert(a[0] == 0 && a[1] == 0 && a[2] == 3)
+}

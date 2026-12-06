@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT nvchan select generic ok
+//
+// Plan 244 Ф.2: `select` inside a generic function over the channel's
+// element type. The arm is unfolded per instantiation — the binding has
+// the element type and the pooled waiter has the instantiated kind — so
+// the same function works for `int` and for `str`, and the send arm
+// hands an element of either type to its channel.
+
+module standalone.nvchan_select_generic
+
+import std.concurrency.nvchan.{Chan}
+
+/// The first value of `a` or `b`; `got` when both are closed and empty.
+fn pick[T](a ChanRx[T], b ChanRx[T], mut got T) -> T {
+    select {
+        Some(v) = a => { got = v }
+        Some(w) = b => { got = w }
+        None = a => {}
+        None = b => {}
+    }
+    got
+}
+
+/// Every element through a send arm.
+fn send_all[T](xs []T, tx ChanTx[T]) -> () {
+    for x in xs {
+        select {
+            tx.send(x) => {}
+            _ => { panic("nvchan select generic: the channel did not take the value") }
+        }
+    }
+}
+
+fn main() Io -> () {
+    ro x = Chan[int].new(2)
+    ro y = Chan[str].new(2)
+    x.tx.send(41)
+    y.tx.send("s")
+    ro xi = pick(x.rx, x.rx, 0)
+    ro ys = pick(y.rx, y.rx, "none")
+    if xi != 41 || ys != "s" {
+        panic("nvchan select generic: wrong values ${xi.to_str()} ${ys}")
+    }
+    mut xs = []int.new(cap: 2)
+    xs.push(7)
+    send_all(xs, x.tx)
+    mut ys = []str.new(cap: 1)
+    ys.push("t")
+    send_all(ys, y.tx)
+    match x.rx.recv() {
+        Some(v) => {
+            if v != 7 {
+                panic("nvchan select generic: the int send arm lost the value")
+            }
+        }
+        None => { panic("nvchan select generic: the int channel is empty") }
+    }
+    match y.rx.recv() {
+        Some(v) => {
+            if v != "t" {
+                panic("nvchan select generic: the str send arm lost the value")
+            }
+        }
+        None => { panic("nvchan select generic: the str channel is empty") }
+    }
+    // Closed and empty: the `None` arms fire, `got` comes back untouched.
+    x.tx.close()
+    y.tx.close()
+    ro none = pick(x.rx, x.rx, -1)
+    ro nones = pick(y.rx, y.rx, "kept")
+    if none != -1 || nones != "kept" {
+        panic("nvchan select generic: a closed channel changed the value")
+    }
+    println("nvchan select generic ok")
+}

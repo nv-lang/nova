@@ -77,7 +77,7 @@ export fn str @to_cstr(buf *mut u8, buf_size int) -> CStr
 {
     ro n = @byte_len().min(buf_size - 1)
     unsafe {
-        RawMem.copy(@ptr(), buf, n)
+        buf.copy_from(@ptr(), n)
         buf.write_at(n, 0 as u8)
     }
     CStr(buf)

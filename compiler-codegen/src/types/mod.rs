@@ -1677,6 +1677,7 @@ fn check_module_impl(
 
     let bound_ctx = BoundCtx::build(module, &sig);
     bound_ctx.check_module(module, &mut errors);
+    let method_arity_errors = bound_ctx.method_arity_errors.into_inner();
 
     // Plan 16 (D63 forbid + D64 realtime): capability enforcement.
     //
@@ -1864,6 +1865,7 @@ fn check_module_impl(
     // Plan 104.10 Ф.2: opt-in per-expression type recording (IDE). Default path leaves this
     // false → the f1_expr walk never records → zero overhead for nova check/build/test.
     type_check_ctx.record_expr_types = record_expr_types;
+    type_check_ctx.method_arity_errors = method_arity_errors;
     type_check_ctx.check_module(module, &mut errors);
     perf.mark("TypeCheckCtx::check_module (main inference pass)");
 
@@ -4511,6 +4513,8 @@ struct TypeCheckCtx<'a> {
     /// check walk is `&self` (mirrors the other `RefCell` side-tables here). ADDITIVE —
     /// not yet consumed by codegen (U.4.3), so byte-identical.
     resolved_callees: std::cell::RefCell<HashMap<crate::ast::ExprId, Span>>,
+    /// Fallback argument-count diagnostics emitted by the bounds pass, indexed by call.
+    method_arity_errors: HashMap<crate::ast::ExprId, usize>,
     /// Plan 196.5 Stage-A: write-buffer for the per-call SUBST-VALUE channel (call-site
     /// `ExprId` → ordered `(generic-param name → concrete ResolvedType)`), mirrors
     /// `resolved_callees`'s plumbing exactly. `f1_check_call` (free-fn/static generic) and
@@ -5518,6 +5522,7 @@ impl<'a> TypeCheckCtx<'a> {
             sig_table: crate::imports::ModuleSigTable::new(),
             // Plan 172.1 U.3.4: empty callee channel; filled during the check walk.
             resolved_callees: std::cell::RefCell::new(HashMap::new()),
+            method_arity_errors: HashMap::new(),
             // Plan 196.5 Stage-A: empty subst-value channel; filled during the check walk.
             node_substs: std::cell::RefCell::new(HashMap::new()),
             // Plan 172.1 U.4.4(b): empty checker-side resolved-type channel.
@@ -9780,28 +9785,6 @@ impl<'a> TypeCheckCtx<'a> {
                     // №959: explicit `return X` внутри arrow-тела-блока.
                     if !fd.returns_receiver {
                         self.check_return_compat_in_expr(e, ret, &gs, &scope, errors);
-                        // №1014 (hunt 2026-09-07, probe p51, fixed 2026-11-14): a
-                        // bare VALUE arrow body (`fn make(src []int) -> ro []u8 => src`)
-                        // was judged NOWHERE — in_expr recurses only into composite
-                        // shapes (branch tails of if/match/loops/blocks), and a bare
-                        // tail reached neither that nor the block-tail door. The
-                        // body IS the return value: judge non-composite bodies by
-                        // the same door here, once. D55 names the return a coercion
-                        // position, and the literal exemptions live inside
-                        // `check_return_compat` (№959), so legal literal tails are
-                        // safe; statement exprs are NOT touched (in_expr stays
-                        // silent for them by its own match).
-                        match e.kind {
-                            ExprKind::If { .. }
-                            | ExprKind::IfLet { .. }
-                            | ExprKind::Match { .. }
-                            | ExprKind::While { .. }
-                            | ExprKind::WhileLet { .. }
-                            | ExprKind::Loop { .. }
-                            | ExprKind::For { .. }
-                            | ExprKind::Block(_) => {}
-                            _ => self.check_return_compat(e, ret, &gs, &scope, errors),
-                        }
                     }
                 }
             }
@@ -10451,6 +10434,7 @@ impl<'a> TypeCheckCtx<'a> {
                             Self::resolved_to_typeref_tp(&rt, d.value.span)
                         })
                         .or_else(|| self.closure_literal_fn_typeref(&d.value, scope))
+                        .map(|t| self.bind_call_result_generics(t, &d.value, scope))
                     {
                         Some(t) => { scope.insert(name, t); }
                         // #1657: still a local -- it shadows every outer name.
@@ -11046,6 +11030,30 @@ impl<'a> TypeCheckCtx<'a> {
         if e.id.is_set() {
             self.resolved_types_buf.borrow_mut().insert(e.id, ResolvedType::Never);
         }
+    }
+
+    /// Plan 244 Ф.2 — the family of a `select` arm's channel: `Some(true)` for
+    /// `std.concurrency.nvchan` (`ChanRx`/`ChanTx`, by the module that
+    /// declares the type), `Some(false)` for the intrinsic `Channel`
+    /// (`ChanReader`/`ChanWriter`), `None` for anything else or when the
+    /// type is not known here.
+    fn select_channel_is_nvchan(&self, chan: &Expr, scope: &HashMap<String, TypeRef>) -> Option<bool> {
+        let ty = self.infer_expr_type(chan, scope)?;
+        let (receiver, _) = generic_args(&ty)?;
+        if receiver == "ChanReader" || receiver == "ChanWriter" {
+            return Some(false);
+        }
+        if receiver != "ChanRx" && receiver != "ChanTx" {
+            return None;
+        }
+        let decl = self.types_get_for_file(&receiver, chan.span.file_id)?;
+        let modules = self.file_modules.borrow();
+        let module = modules.get(&decl.span.file_id)?;
+        Some(matches!(
+            module.as_slice(),
+            [concurrency, nvchan] | [_, concurrency, nvchan]
+                if concurrency == "concurrency" && nvchan == "nvchan"
+        ))
     }
 
     fn f1_expr(
@@ -11657,6 +11665,27 @@ impl<'a> TypeCheckCtx<'a> {
         }
         match &e.kind {
             ExprKind::Call { func, args, trailing } => {
+                let parse_target = match &func.kind {
+                    ExprKind::Path(parts) if parts.len() == 2 && parts[1] == "try_parse" => {
+                        Some(parts[0].as_str())
+                    }
+                    ExprKind::Member { obj, name } if name == "try_parse" => match &obj.kind {
+                        ExprKind::Ident(target) if !scope.contains_key(target) => Some(target.as_str()),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                if let Some(target) = parse_target {
+                    if matches!(target, "int" | "uint" | "i8" | "i16" | "i32" | "i64"
+                        | "u8" | "u16" | "u32" | "u64" | "f32" | "f64" | "bool" | "char")
+                    {
+                        errors.push(Diagnostic::new(
+                            format!("[E_TRY_PARSE_RETRACTED] `{target}.try_parse(s)` has been removed. Use `s.to_{target}()` and handle its Result."),
+                            e.span,
+                        ));
+                        return;
+                    }
+                }
                 // #1517: a variant constructor's payload count (`variant_ctor.rs`).
                 self.check_variant_ctor_arity(e, scope, errors);
                 // 172.1.2 Шаг 2: func-позиция — Member здесь = метод-вызов, не field-read.
@@ -11683,6 +11712,8 @@ impl<'a> TypeCheckCtx<'a> {
                         "write" | "write_at" | "write_unaligned" | "write_volatile"
                             | "write_consume" | "write_consume_at"
                             | "copy_from" | "copy_from_nonoverlapping"
+                            // D216 bulk memory operations (plan 174.5, Oracle 0.1.12).
+                            | "zero_elements" | "fill_bytes"
                     ) {
                         if let Some(ty) = self.infer_expr_type(obj, scope) {
                             if let Some(writable) = pointee_is_writable(&ty) {
@@ -11700,6 +11731,103 @@ impl<'a> TypeCheckCtx<'a> {
                                         e.span,
                                     ));
                                 }
+                            }
+                        }
+                    }
+                }
+                // D216 bulk memory operations (plan 174.5, Oracle 0.1.12): the
+                // byte methods are TYPED. `fill_bytes` lives on `*mut u8` and
+                // takes a `u8` value; `compare_bytes` lives on `*u8` and takes
+                // another `*u8`. Their count is in BYTES, so a pointer to a
+                // wider element is refused by name: accepted silently, it
+                // would read a byte count as an element count. Judged by the
+                // RECEIVER'S TYPE (same `infer_expr_type` channel as the
+                // write-cap gate above) -- the names are nobody's on other
+                // types. An unrecorded receiver type is not flagged (no false
+                // positive).
+                if let ExprKind::Member { obj, name } = &func.kind {
+                    let byte_method = match (name.as_str(), args.len()) {
+                        ("fill_bytes", 2) => Some(true),
+                        ("compare_bytes", 2) => Some(false),
+                        _ => None,
+                    };
+                    if let Some(takes_value) = byte_method {
+                        if let Some(ty) = self.infer_expr_type(obj, scope) {
+                            if let Some(pointee) = pointee_named_type(&ty) {
+                                if pointee_is_wider_than_byte(|n| self.is_known_type(n), &pointee) {
+                                    errors.push(Diagnostic::new(
+                                        format!(
+                                            "[E_PTR_BULK_BYTE_METHOD] `.{}()` is a method of a BYTE \
+                                             pointer ({}, D216 -- the bulk memory operations of plan \
+                                             174.5): the receiver is a pointer to `{}`, and its count \
+                                             would be read as bytes, not elements.",
+                                            name,
+                                            if takes_value { "`*mut u8`" } else { "`*u8`" },
+                                            typeref_display(&pointee)
+                                        ),
+                                        e.span,
+                                    ));
+                                } else {
+                                    if let Some(arg_ty) = self.infer_expr_type(args[0].expr(), scope) {
+                                        // D489/D44: a bare integer literal takes the
+                                        // position's type when exactly representable in it.
+                                        let literal_fits_u8 = matches!(
+                                            args[0].expr().kind,
+                                            crate::ast::ExprKind::IntLit(v) if (0..=255).contains(&v)
+                                        );
+                                        let arg_ok = if takes_value {
+                                            literal_fits_u8 || typeref_is_u8(&arg_ty)
+                                        } else {
+                                            pointee_named_type(&arg_ty)
+                                                .is_some_and(|p| !pointee_is_wider_than_byte(|n| self.is_known_type(n), &p))
+                                        };
+                                        if !arg_ok {
+                                            errors.push(Diagnostic::new(
+                                                format!(
+                                                    "[E_PTR_BULK_BYTE_METHOD] `.{}()` takes {} (D216, the \
+                                                     bulk memory operations of plan 174.5); the argument has \
+                                                     type `{}`.",
+                                                    name,
+                                                    if takes_value { "a `u8` byte value" } else { "another byte pointer `*u8`" },
+                                                    typeref_display(&arg_ty)
+                                                ),
+                                                args[0].expr().span,
+                                            ));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                // D216 amend 2026-12-06 (Q-pointer-dist-name, owner decision):
+                // the pointer signed-difference method `dist` is renamed
+                // `offset_from`; the old name on a POINTER receiver is a hard
+                // error, no transition period. Judged by the RECEIVER'S TYPE
+                // (same channel as the gates above) — user methods named
+                // `@dist` on other types stay legal. Codegen carries the same
+                // code for the build path (E_POINTER_DIST_RENAMED, the code
+                // name is pending the integrator).
+                if let ExprKind::Member { obj, name } = &func.kind {
+                    if name.as_str() == "dist" && args.len() == 1 {
+                        if let Some(ty) = self.infer_expr_type(obj, scope) {
+                            fn recv_is_raw_ptr(t: &TypeRef) -> bool {
+                                match t {
+                                    TypeRef::Pointer(..) => true,
+                                    TypeRef::Readonly(inner, _)
+                                    | TypeRef::Mut(inner, _)
+                                    | TypeRef::Uninit(inner, _) => recv_is_raw_ptr(inner),
+                                    _ => false,
+                                }
+                            }
+                            if recv_is_raw_ptr(&ty) {
+                                errors.push(Diagnostic::new(
+                                    "[E_POINTER_DIST_RENAMED] pointer method `dist` is \
+                                     renamed to `offset_from` (D216 amend 2026-12-06) — \
+                                     same semantics: p.offset_from(q) is p - q in elements."
+                                        .to_string(),
+                                    e.span,
+                                ));
                             }
                         }
                     }
@@ -11748,6 +11876,8 @@ impl<'a> TypeCheckCtx<'a> {
                         "write" | "write_at" | "write_unaligned" | "write_volatile"
                             | "write_consume" | "write_consume_at"
                             | "copy_from" | "copy_from_nonoverlapping"
+                            // D216 bulk memory operations (plan 174.5, Oracle 0.1.12).
+                            | "zero_elements" | "fill_bytes"
                     ) {
                         if let Some(ty) = self.infer_expr_type(obj, scope) {
                             if let Some(false) = pointee_is_writable(&ty) {
@@ -12359,10 +12489,22 @@ impl<'a> TypeCheckCtx<'a> {
                                             {
                                                 Some(ResolvedType::Unit)
                                             }
+                                            // D216 bulk memory operations (plan 174.5).
+                                            "zero_elements" if args.len() == 1 => {
+                                                Some(ResolvedType::Unit)
+                                            }
+                                            "fill_bytes" if args.len() == 2 => {
+                                                Some(ResolvedType::Unit)
+                                            }
+                                            "compare_bytes" if args.len() == 2 => {
+                                                Some(ResolvedType::Scalar {
+                                                    width: 64, signed: true, wide_default: true,
+                                                })
+                                            }
                                             "offset" if args.len() == 1 => {
                                                 Some(obj_rt.clone())
                                             }
-                                            "dist" if args.len() == 1 => {
+                                            "offset_from" if args.len() == 1 => {
                                                 Some(ResolvedType::Scalar {
                                                     width: 64, signed: true, wide_default: true,
                                                 })
@@ -14548,6 +14690,38 @@ impl<'a> TypeCheckCtx<'a> {
                 }
             }
             ExprKind::Select { arms } => {
+                // Plan 244 Ф.2 (owner, 2026-12-05): one `select` arbitrates
+                // channels of ONE family — `std.concurrency.nvchan`
+                // (`ChanRx`/`ChanTx`) or the intrinsic `Channel`
+                // (`ChanReader`/`ChanWriter`). Refused here, with a code,
+                // where it used to die in the emitter.
+                let mut first_family: Option<bool> = None;
+                for arm in arms {
+                    let family = match &arm.op {
+                        SelectOp::Recv { chan, .. } | SelectOp::Send { chan, .. } => {
+                            Some((chan, self.select_channel_is_nvchan(chan, scope)))
+                        }
+                        SelectOp::Default => None,
+                    };
+                    if let Some((chan, Some(is_nvchan))) = family {
+                        match first_family {
+                            None => first_family = Some(is_nvchan),
+                            Some(first) => {
+                                if first != is_nvchan {
+                                    errors.push(Diagnostic::new(
+                                        "[E_SELECT_CHANNEL_FAMILIES] `select` cannot mix \
+                                         `std.concurrency.nvchan` channels (`ChanRx`/`ChanTx`) \
+                                         with the intrinsic `Channel` (`ChanReader`/`ChanWriter`): \
+                                         one `select` has one arbiter. Use channels of one family \
+                                         in a `select`. [Plan 244 Ф.2]"
+                                            .to_string(),
+                                        chan.span,
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                }
                 for arm in arms {
                     match &arm.op {
                         SelectOp::Recv { chan, .. } => {
@@ -14735,6 +14909,43 @@ impl<'a> TypeCheckCtx<'a> {
     /// no-modifier type = mut content-view). Shared between the annotated
     /// path (`f1_check_assign_let`) and the unannotated path (`f1_stmt`
     /// `Stmt::Let` — `mut b = a` with no `ann`).
+    /// The type of an unannotated binding whose initializer is a method call
+    /// (registry 221.1 TBD): every channel hands out the declared result with
+    /// the receiver's generic parameter still in place -- `a.ptr()` of
+    /// `Vec[T]` reads `*mut T` -- so a rule that needs the ELEMENT met a
+    /// residual letter and stayed silent (D216's byte methods through
+    /// `mut p = a.ptr()`: `nova check` PASS, the build refusing the same
+    /// line). The parameter is instantiated from the call-site receiver: the
+    /// declared generic names of its type, positionally, against its actual
+    /// type arguments (`Vec[int]` -> `{T: int}`). A letter the receiver does
+    /// not declare (a method's own generic) is left alone.
+    fn bind_call_result_generics(
+        &self,
+        ty: TypeRef,
+        init: &Expr,
+        scope: &HashMap<String, TypeRef>,
+    ) -> TypeRef {
+        let ExprKind::Call { func, .. } = &init.kind else { return ty };
+        let ExprKind::Member { obj, .. } = &func.kind else { return ty };
+        let Some(recv) = self.infer_expr_type(obj, scope) else { return ty };
+        let (owner, args): (&str, &[TypeRef]) = match &recv {
+            TypeRef::Named { path, generics, .. } => (path.last().map_or("", String::as_str), generics),
+            TypeRef::Array(elem, _) => ("Vec", std::slice::from_ref(elem.as_ref())),
+            _ => return ty,
+        };
+        let Some(decl) = self.types.get(owner) else { return ty };
+        if decl.generics.len() != args.len() || args.is_empty() {
+            return ty;
+        }
+        let subst: HashMap<String, TypeRef> = decl
+            .generics
+            .iter()
+            .zip(args)
+            .map(|(g, a)| (g.name.clone(), a.clone()))
+            .collect();
+        subst_typeref(&ty, &subst)
+    }
+
     fn let_target_content_is_mut(ann: Option<&TypeRef>, binding_mut: bool) -> bool {
         match ann {
             Some(a) if a.is_readonly() => false,
@@ -18663,7 +18874,10 @@ impl<'a> TypeCheckCtx<'a> {
             )
             && !self.prefix_generic_method_exists(rt, method_name)
         {
-            errors.push(Diagnostic::new(
+            // One refusal per call site: where the member-access pass has
+            // already said `[E7320] no field or method ...` here, the specific
+            // diagnostic replaces it.
+            let diag = Diagnostic::new(
                 format!(
                     "[E_UNKNOWN_METHOD] no method `{}` on primitive type `{}` — the \
                      receiver has no such instance method (checked: built-in primitive \
@@ -18674,7 +18888,11 @@ impl<'a> TypeCheckCtx<'a> {
                     method_name, type_name, method_name,
                 ),
                 span,
-            ));
+            );
+            match e7320_slot(errors, span, method_name) {
+                Some(i) => errors[i] = diag,
+                None => errors.push(diag),
+            }
             return;
         }
         // Plan 196.7 [M-174.1-to-str-name-collision-codegen-bug]: an Array/slice receiver
@@ -18785,6 +19003,10 @@ impl<'a> TypeCheckCtx<'a> {
                     type_name, method_name,
                 )
             {
+                // One refusal per call site (an earlier pass may have spoken here).
+                if already_refused_as_unknown_method(errors, span, method_name) {
+                    return;
+                }
                 errors.push(Diagnostic::new(
                     format!(
                         "[E7320] no field or method `{}` on type `{}`",
@@ -18987,34 +19209,14 @@ impl<'a> TypeCheckCtx<'a> {
                 span,
             ));
         } else if !any_arity && !overloads.is_empty() {
-            // Registry #921. `overload_applicability` answers `None` when
-            // `bind_call_args` cannot bind the call to that candidate at all — the
-            // arity failure — and this function's own doc used to call that case
-            // someone else's: "a wrong-arity situation reported elsewhere
-            // (BoundCtx), NOT a no-matching-overload by type". Measured 2026-09-04:
-            // BoundCtx does not report it either. Its `resolve_instance_method`
-            // filters candidates BY ARITY before diagnosing (Attempt 2), so when no
-            // overload matches the count it returns `None`, `check_call_argbind`
-            // returns early, and `bind_call_args` — the very thing that would have
-            // produced the message — is never reached. The deferral pointed at a
-            // door that does not open, so `b.take(1, 2)` and `b.get()` both passed
-            // the checker and reached clang.
-            //
-            // Reported HERE, and not by lifting BoundCtx's filter, because this is
-            // the place that knows the whole overload set: D84's Filter 1 is about
-            // the set being emptied, and only the owner of the set can say that it
-            // was. Lifting the filter would instead make resolution pick a candidate
-            // whose arity does not match, which is a different and worse change.
-            //
-            // Same code as the type case above on purpose. "No overload matches" is
-            // one rule; giving the count its own code would put two names on one
-            // question — the shape row #894 was filed about, and the shape the fix
-            // for it removed.
+            // Registry #921: D84 reports a single verdict for the whole overload set.
+            // If D102 already reported a positional argument-count error for this
+            // call, replace its fallback with this overload verdict.
             let declared: Vec<usize> = overloads.iter().map(|f| f.params.len()).collect();
             let any_variadic = overloads
                 .iter()
                 .any(|f| f.params.iter().any(|p| p.is_variadic));
-            errors.push(Diagnostic::new(
+            let diagnostic = Diagnostic::new(
                 format!(
                     "[E_NO_MATCHING_OVERLOAD] no overload of method `{}` on type `{}` \
                      {}",
@@ -19023,7 +19225,12 @@ impl<'a> TypeCheckCtx<'a> {
                     Self::arity_mismatch_tail(&declared, any_variadic, args.len()),
                 ),
                 span,
-            ));
+            );
+            if let Some(&index) = self.method_arity_errors.get(&call_id) {
+                errors[index] = diagnostic;
+            } else {
+                errors.push(diagnostic);
+            }
         }
         // Plan 172.2 [M-instance-method-arg-scalar-narrowing]: IMPLICIT NARROWING on a
         // method argument — the dispatch hole (single-overload scalar narrowing like
@@ -19155,10 +19362,16 @@ impl<'a> TypeCheckCtx<'a> {
                                             arg.expr().span,
                                         )
                                     });
-                                errors.push(diag.with_note_at(
-                                    format!("parameter `{}` declared here", param.name),
-                                    param.span,
-                                ));
+                                // One refusal per call site: this diagnostic names
+                                // the argument; the overload-set verdict pushed above
+                                // (`any_arity && !any_compat`) says the same thing
+                                // without the argument, and yields.
+                                let diag =
+                                    diag.with_note_at(format!("parameter `{}` declared here", param.name), param.span);
+                                match overload_verdict_slot(errors, span) {
+                                    Some(i) => errors[i] = diag,
+                                    None => errors.push(diag),
+                                }
                             }
                             Compat::RecordLit { faults } if generic_param => {
                                 errors.extend(faults.into_iter().map(|(m, s)| Diagnostic::new(m, s)));
@@ -21114,6 +21327,11 @@ impl<'a> TypeCheckCtx<'a> {
                         ),
                         span,
                     ));
+                    return;
+                }
+                // One refusal per call site: the call-resolution pass has
+                // already said `[E_UNKNOWN_METHOD] no method `m` ...` here.
+                if already_refused_as_unknown_method(errors, span, name) {
                     return;
                 }
                 let avail: Vec<&str> =
@@ -24440,7 +24658,13 @@ impl<'a> TypeCheckCtx<'a> {
         if matches!(&expr.kind, ExprKind::StrLit(_) | ExprKind::InterpolatedStr { .. }) {
             return Some(TypeRef::Named { path: vec!["str".to_string()], generics: Vec::new(), span: Span::dummy() });
         }
-        self.infer_expr_type(expr, scope)
+        self.infer_expr_type(expr, scope).or_else(|| {
+            self.qualified_unit_variant_owner(expr, scope).map(|name| TypeRef::Named {
+                path: vec![name.into()],
+                generics: Vec::new(),
+                span: expr.span,
+            })
+        })
     }
 
     /// Plan 214 (D429): the concrete type NAME a `#coerce` lookup should use
@@ -24453,10 +24677,7 @@ impl<'a> TypeCheckCtx<'a> {
     /// leaf-only `var_types`, since the accept-path here just needs a yes/no
     /// verdict, not a rewritable node).
     fn coerce_expr_input_name(&self, expr: &Expr, scope: &HashMap<String, TypeRef>) -> Option<String> {
-        if matches!(&expr.kind, ExprKind::StrLit(_) | ExprKind::InterpolatedStr { .. }) {
-            return Some("str".to_string());
-        }
-        let ty = self.infer_expr_type(expr, scope)?;
+        let ty = self.coerce_expr_input_shape(expr, scope)?;
         simple_named_type_name(&ty)
     }
 
@@ -25425,7 +25646,32 @@ impl<'a> TypeCheckCtx<'a> {
         // construction).
         self.record_bare_variant_ctor(expr, expected, scope);
         // Не-литерал: вывести тип; не вышло → Unknown (skip, не ошибка).
-        let Some(found_tr) = self.infer_expr_type(expr, scope) else {
+        let inferred = self.infer_expr_type(expr, scope);
+        let inferred_tuple = inferred.as_ref().is_some_and(|ty| {
+            let mut ty = ty;
+            while let TypeRef::Readonly(inner, _) | TypeRef::Mut(inner, _) = ty {
+                ty = inner;
+            }
+            matches!(ty, TypeRef::Tuple(_, _))
+        });
+        if inferred_tuple || inferred.is_none() {
+            if let ResolvedType::Named { name, .. } = &exp_rt {
+                if self.types_get_here(name).is_some_and(|td| matches!(td.kind, TypeDeclKind::Record(_))) {
+                    // A known tuple or qualified unit variant is not a
+                    // nominal record literal. The usual coercion fallback
+                    // still gets to judge any declared pair.
+                    if inferred_tuple || matches!(expr.kind, ExprKind::TupleLit(_)) {
+                        let found = inferred.as_ref().map(typeref_display)
+                            .unwrap_or_else(|| "a tuple literal".into());
+                        return Compat::Bad { found };
+                    }
+                    if let Some(owner) = self.qualified_unit_variant_owner(expr, scope) {
+                        return Compat::Bad { found: owner.into() };
+                    }
+                }
+            }
+        }
+        let Some(found_tr) = inferred else {
             return Compat::Unknown;
         };
         // [M-fn-value-binding-untyped-silent] (реестр 221.1 №101): the Func-
@@ -26391,6 +26637,36 @@ impl<'a> TypeCheckCtx<'a> {
     /// method of that name; a GENERIC sum is typed from the arguments (#1337,
     /// `generic_variant_ctor_type`). `None` otherwise (an ambiguous shape stays
     /// untyped, as before).
+    /// Identify an explicitly qualified, non-generic unit variant without
+    /// guessing its owner or taking precedence over a shadowing value.
+    fn qualified_unit_variant_owner<'e>(
+        &self,
+        expr: &'e Expr,
+        scope: &HashMap<String, TypeRef>,
+    ) -> Option<&'e str> {
+        let (owner, variant) = match &expr.kind {
+            ExprKind::Path(parts) => {
+                let [owner, variant] = parts.as_slice() else { return None };
+                (owner, variant)
+            }
+            ExprKind::Member { obj, name } => {
+                let ExprKind::Ident(owner) = &obj.kind else { return None };
+                (owner, name)
+            }
+            _ => return None,
+        };
+        if scope.contains_key(owner) || scope.contains_key(&local_shadow_key(owner)) {
+            return None;
+        }
+        let td = self.types_get_for_file(owner, expr.span.file_id)?;
+        if !td.generics.is_empty() || td.assoc_consts.iter().any(|c| c.name == *variant) {
+            return None;
+        }
+        let TypeDeclKind::Sum(variants) = &td.kind else { return None };
+        variants.iter().any(|v| v.name == *variant && matches!(v.kind, SumVariantKind::Unit))
+            .then_some(owner)
+    }
+
     fn qualified_variant_ctor_type(&self, sum: &str, variant: &str, args: &[CallArg], scope: &HashMap<String, TypeRef>, span: Span) -> Option<TypeRef> {
         self.variant_ctor_type(sum, variant, args, scope, span)
     }
@@ -32614,6 +32890,31 @@ fn pointee_named_type(ty: &TypeRef) -> Option<TypeRef> {
     }
 }
 
+/// D216 bulk memory operations (plan 174.5, Oracle 0.1.12): is the pointee
+/// of a byte method's pointer CONCRETELY wider than a byte? A one-letter
+/// uppercase name no declaration backs is a residual type parameter (`a.ptr()`
+/// of a generic `Vec[T]` hands out `*mut T`): not a proof of a wider element,
+/// so it is `false` here -- a primitive is spelled in lower case and a record
+/// is declared, so neither reads as one.
+fn pointee_is_wider_than_byte(known: impl Fn(&str) -> bool, pointee: &TypeRef) -> bool {
+    let residual = matches!(
+        pointee,
+        TypeRef::Named { path, generics, .. }
+            if path.len() == 1
+                && generics.is_empty()
+                && path[0].len() == 1
+                && path[0].starts_with(|c: char| c.is_ascii_uppercase())
+                && !known(&path[0])
+    );
+    !(residual || typeref_is_u8(pointee))
+}
+
+/// D216 bulk memory operations (plan 174.5, Oracle 0.1.12): is `ty` the
+/// byte type `u8`? The pointee of a byte pointer (`*u8` / `*mut u8`).
+fn typeref_is_u8(ty: &TypeRef) -> bool {
+    ResolvedType::from_type_ref(ty).sized_int_name().as_deref() == Some("u8")
+}
+
 /// Ф.1: человекочитаемое отображение TypeRef для диагностик.
 pub(crate) fn typeref_display(tr: &TypeRef) -> String {
     match tr {
@@ -33376,6 +33677,7 @@ fn walk_default_body_expr(e: &Expr, tname: &str, ok: &mut bool, probe: &dyn Defa
 /// `method_table`: для каждого concrete-типа — методы (по имени), для
 /// проверки "type T satisfies protocol P".
 struct BoundCtx<'a> {
+    method_arity_errors: std::cell::RefCell<HashMap<crate::ast::ExprId, usize>>,
     /// Plan 15 D53 strict: только protocol-kind типов. Effect-kind
     /// сюда не попадает — effects не разрешены как D72 bounds.
     ///
@@ -33814,7 +34116,7 @@ impl<'a> BoundCtx<'a> {
             }
         }
 
-        BoundCtx { protocol_specs, effect_decls, sig, sum_variant_names, type_defining_modules, type_method_map, type_sets, impl_protocol_types, value_type_names, type_decls, coerce_output, fn_type_names, current_fn_gs: std::cell::RefCell::new(HashMap::new()), current_recv_ty: std::cell::RefCell::new(None) }
+        BoundCtx { method_arity_errors: Default::default(), protocol_specs, effect_decls, sig, sum_variant_names, type_defining_modules, type_method_map, type_sets, impl_protocol_types, value_type_names, type_decls, coerce_output, fn_type_names, current_fn_gs: std::cell::RefCell::new(HashMap::new()), current_recv_ty: std::cell::RefCell::new(None) }
     }
 
     /// Plan 162 Ф.3: returns true iff method_name on type type_name is inherent
@@ -33965,7 +34267,13 @@ impl<'a> BoundCtx<'a> {
             self.walk_stmt(s, scope, errors);
         }
         if let Some(t) = &b.trailing {
-            self.walk_expr(t, scope, errors);
+            // The parser keeps a block-form statement that ends a block as the
+            // block's tail: a trailing `select { .. }` is still a statement.
+            if lone_statement_select(t).is_some() {
+                self.walk_stmt_expr(t, scope, errors);
+            } else {
+                self.walk_expr(t, scope, errors);
+            }
         }
         // Восстановим shadowed bindings (block-out).
         for (n, prev) in snapshot {
@@ -33976,9 +34284,25 @@ impl<'a> BoundCtx<'a> {
         }
     }
 
+    /// [E_SELECT_VALUE] (D94): the expression a statement consists of. A
+    /// `select` here is the statement form the decision defines; any other
+    /// position has no value to give. The statement form reaches this walker
+    /// wrapped: the parser hands a block-form expression statement over as a
+    /// block whose only content is the `select`.
+    fn walk_stmt_expr(&self, e: &Expr, scope: &mut HashMap<String, TypeRef>, errors: &mut Vec<Diagnostic>) {
+        SELECT_AS_STATEMENT.with(|c| c.set(true));
+        match lone_statement_select(e) {
+            Some(inner) => {
+                let inner = inner.clone();
+                self.walk_expr(&inner, scope, errors);
+            }
+            None => self.walk_expr(e, scope, errors),
+        }
+    }
+
     fn walk_stmt(&self, s: &Stmt, scope: &mut HashMap<String, TypeRef>, errors: &mut Vec<Diagnostic>) {
         match s {
-            Stmt::Expr(e) => self.walk_expr(e, scope, errors),
+            Stmt::Expr(e) => self.walk_stmt_expr(e, scope, errors),
             Stmt::Let(d) => {
                 self.walk_expr(&d.value, scope, errors);
                 // №386 (Plan p386-bound-doors): explicit `ro x: T = …` / `mut x: T = …`
@@ -34060,6 +34384,7 @@ impl<'a> BoundCtx<'a> {
     }
 
     fn walk_expr(&self, e: &Expr, scope: &mut HashMap<String, TypeRef>, errors: &mut Vec<Diagnostic>) {
+        let select_as_statement = SELECT_AS_STATEMENT.with(|c| c.replace(false));
         // Проверяем сам call перед рекурсией в args (порядок не важен).
         self.check_call_bounds(e, scope, errors);
         // Plan 221.1 №88 (i): structural receiver shape enforcement
@@ -34451,6 +34776,18 @@ impl<'a> BoundCtx<'a> {
             }
             ExprKind::Loop { body, .. } => self.walk_block(body, scope, errors),
             ExprKind::Select { arms } => {
+                // [E_SELECT_VALUE] (D94): the form has the type `()` -- the value of
+                // the arm that fired is not its result. Used as a value, it passed
+                // `nova check` and died in the emitted C on an undeclared name.
+                if !select_as_statement {
+                    errors.push(Diagnostic::new(
+                        "[E_SELECT_VALUE] `select` is a statement: it has no value, so the \
+                         value of the arm that fires cannot be its result. Bind the value \
+                         inside the arm body, or assign it there to a variable declared \
+                         before the `select` (D94).",
+                        e.span,
+                    ));
+                }
                 for arm in arms {
                     match &arm.op {
                         SelectOp::Recv { chan, .. } => self.walk_expr(chan, scope, errors),
@@ -35703,6 +36040,18 @@ impl<'a> BoundCtx<'a> {
         // диагностик.
         match crate::argbind::bind_call_args(effective_params, args) {
             Err(err) => {
+                if e.id.is_set()
+                    && matches!(base.kind, ExprKind::Member { .. })
+                    && !trailing_present
+                    && args.iter().all(|arg| matches!(arg, CallArg::Item(_)))
+                    && matches!(
+                        err,
+                        crate::argbind::BindError::MissingRequired { .. }
+                            | crate::argbind::BindError::TooManyPositional { .. }
+                    )
+                {
+                    self.method_arity_errors.borrow_mut().insert(e.id, errors.len());
+                }
                 let span = {
                     let s = err.span();
                     if s == crate::diag::Span::dummy() { e.span } else { s }
@@ -38720,10 +39069,16 @@ impl<'a> CapabilityCtx<'a> {
             return;
         }
         let forbidden = state.union_forbidden();
-        for eff in effects {
+        for (index, eff) in effects.iter().enumerate() {
             let TypeRef::Named { path, .. } = eff else { continue; };
-            if path.is_empty() { continue; }
-            let name = &path[0];
+            let Some(name) = path.first() else { continue; };
+            // A function value can carry the same effect in its type and its
+            // concrete implementation. These policy checks judge the name once.
+            if effects[..index].iter().any(|previous| {
+                matches!(previous, TypeRef::Named { path, .. } if path.first() == Some(name))
+            }) {
+                continue;
+            }
             // Forbid check.
             if forbidden.contains(name) {
                 errors.push(Diagnostic::new(
@@ -46913,6 +47268,60 @@ impl ConsumeRegistry {
 /// `Timestamp @to_zoned`'s `ro sec = if .. { .. } else { .. }` became the
 /// program's `fn sec(str) -> Section`, and the C code zeroed the time of day.
 /// The key cannot collide with a Nova identifier (it starts with U+0001).
+/// [E_SELECT_VALUE]: the `select` a statement consists of, when the statement
+/// is the statement form -- a bare `select { .. }`, or that `select` wrapped
+/// in a block that holds nothing else.
+fn lone_statement_select(e: &Expr) -> Option<&Expr> {
+    if matches!(e.kind, ExprKind::Select { .. }) {
+        return Some(e);
+    }
+    let ExprKind::Block(b) = &e.kind else { return None };
+    match (b.stmts.as_slice(), &b.trailing) {
+        ([], Some(t)) if matches!(t.kind, ExprKind::Select { .. }) => Some(t.as_ref()),
+        ([Stmt::Expr(inner)], None) if matches!(inner.kind, ExprKind::Select { .. }) => Some(inner),
+        _ => None,
+    }
+}
+
+// [E_SELECT_VALUE]: set for the expression a statement consists of, taken by
+// the `walk_expr` that receives it -- so only that `select` reads as the
+// statement form, and a `select` nested anywhere else reads as a value.
+thread_local! {
+    static SELECT_AS_STATEMENT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// `[E_UNKNOWN_METHOD] no method `name`` was already reported at `span`.
+fn already_refused_as_unknown_method(
+    errors: &[Diagnostic],
+    span: crate::diag::Span,
+    name: &str,
+) -> bool {
+    let head = format!("[E_UNKNOWN_METHOD] no method `{}`", name);
+    errors.iter().any(|d| d.span == span && d.message.starts_with(&head))
+}
+
+/// The slot of the `[E7320] no field or method `name`` refusal at `span`, if
+/// one was pushed. Of the two "no such method" diagnostics the specific one
+/// (`[E_UNKNOWN_METHOD]`, with its fix hint) is kept: it takes this slot in
+/// place, so the indices other sites hold into `errors` stay valid.
+fn e7320_slot(errors: &[Diagnostic], span: crate::diag::Span, name: &str) -> Option<usize> {
+    let head = format!("[E7320] no field or method `{}`", name);
+    errors
+        .iter()
+        .rposition(|d| d.span == span && d.message.starts_with(&head))
+}
+
+/// Registry 221.1 TBD (the "report once" class of No.2153): the slot of the
+/// `[E_NO_MATCHING_OVERLOAD]` verdict of the call at `span`, if one was pushed.
+/// A diagnostic that names the argument takes that slot in place: nothing is
+/// removed, so the indices other sites hold into `errors` stay valid.
+fn overload_verdict_slot(errors: &[Diagnostic], span: crate::diag::Span) -> Option<usize> {
+    errors.iter().rposition(|d| {
+        d.span == span
+            && d.message.starts_with("[E_NO_MATCHING_OVERLOAD] no overload of method `")
+    })
+}
+
 fn local_shadow_key(name: &str) -> String {
     format!("\u{1}local:{name}")
 }
@@ -52575,6 +52984,15 @@ fn lvalue_root_ident(e: &Expr) -> Option<&str> {
 /// Plan 128.2 Ф.1 — is method one of the receiver-mutating "builtin" methods
 /// for arrays/maps/sets? Used by both Ident-receiver path (line ~13690) and
 /// chain-receiver path (Member/Index chain → root binding check).
+/// Arity-aware form of [`is_builtin_mut_method`] (D216, plan 174.5): a raw
+/// pointer's `.copy_from(src, n)` takes TWO arguments and writes through the
+/// POINTEE (its capability is the write-cap gate's), not through the binding --
+/// so it is not a builtin mut-method at arity 2. The slice's `.copy_from(src)`
+/// (one argument) stays one. The only name the two families share.
+fn is_builtin_mut_method_arity(method: &str, arity: usize) -> bool {
+    is_builtin_mut_method(method) && !(method == "copy_from" && arity == 2)
+}
+
 fn is_builtin_mut_method(method: &str) -> bool {
     matches!(
         method,
@@ -53288,6 +53706,7 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                             // THROUGH a `*mut` field mutates the pointee, not the
                             // binding -- the ro-view stops at every `*`.
                             let is_mut_method = chain_method_is_mut(ctx.reg, method)
+                                && !(method.as_str() == "copy_from" && args.len() == 2)
                                 && !chain_passes_mut_pointer(ctx.module, recv_ty.as_deref(), obj);
                             if is_mut_method {
                                 // Registry 221.1 #2040 (D175): a `ro field` is a full
@@ -53438,7 +53857,7 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                                         .any(|(_, m, a)| m == method.as_str() && *a == outer_arity)
                                         && !ctx.reg.ro_methods_arity.iter()
                                             .any(|(_, m, a)| m == method.as_str() && *a == outer_arity))
-                                    || is_builtin_mut_method(method.as_str());
+                                    || is_builtin_mut_method_arity(method.as_str(), outer_arity);
                                 if outer_is_mut_method {
                                     // Scope gate (D132/Plan 77): the aliasing concern (Plan 184
                                     // Р7 «-> @ = ref Self») applies ONLY to methods that are
@@ -53485,7 +53904,7 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                                     // с тем же именем) — не рискуем ложным реджектом.
                                     let inner_ever_mut_same_arity = ctx.reg.mut_methods_arity.iter()
                                         .any(|(_, m, a)| m == inner_method.as_str() && *a == inner_arity)
-                                        || is_builtin_mut_method(inner_method.as_str());
+                                        || is_builtin_mut_method_arity(inner_method.as_str(), inner_arity);
                                     if inner_is_self_return && inner_is_confirmed_ro
                                         && !inner_ever_mut_same_arity {
                                         errors.push(Diagnostic::new(
@@ -53555,7 +53974,7 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                                     // Plan 118.2: as_mut_ptr exposes mutable
                                     // internal pointer — requires mut binding.
                                     | "as_mut_ptr"
-                                );
+                                ) && is_builtin_mut_method_arity(method.as_str(), args.len());
                                 if (registered && !has_ro_overload) || builtin_mut_method {
                                     let ty_str = recv_ty.as_deref().unwrap_or("?");
                                     errors.push(Diagnostic::new(
@@ -53604,7 +54023,7 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                                     // Plan 118.2: as_mut_ptr exposes mutable
                                     // internal pointer — requires mut binding.
                                     | "as_mut_ptr"
-                                );
+                                ) && is_builtin_mut_method_arity(method.as_str(), args.len());
                                 if (registered && !has_ro_overload) || builtin_mut_method {
                                     let ty_str = recv_ty.as_deref().unwrap_or("?");
                                     errors.push(Diagnostic::new(
@@ -53668,7 +54087,7 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                                     | "copy_from" | "copy_within" | "shrink_to_fit" | "fill"
                                     | "drain" | "dedup" | "reverse" | "shuffle"
                                     | "as_mut_ptr"
-                                );
+                                ) && is_builtin_mut_method_arity(method.as_str(), args.len());
                                 if (registered && !has_ro_overload) || builtin_mut_method {
                                     let ty_str = recv_ty.as_deref().unwrap_or("?");
                                     errors.push(Diagnostic::new(
@@ -56221,6 +56640,7 @@ struct MapLitCtx {
     /// через D55 map-coercion. Bootstrap honored только для
     /// `collections.hashmap.HashMap` (проверка canonical identity ниже).
     from_fields_types: HashSet<String>,
+    aliases: HashMap<String, (Vec<String>, TypeRef)>,
     /// Plan 52 Ф.3a: free-fn name → `(имя, тип)` параметров (только если у
     /// имени **один** кандидат — без overload; иначе резолв неоднозначен и
     /// пропускается). Для D55 argument-position coercion.
@@ -56544,7 +56964,21 @@ impl MapLitCtx {
         // independent copy (see `collect_coerce_pairs` doc).
         let (coerce_pairs, _generic_coerce_patterns, coerce_errors) =
             collect_coerce_pairs(module, &|n: &str| wrap_types.get(n).cloned());
+        let aliases = module.peer_files.iter().flat_map(|pf| &pf.items_here)
+            .chain(&module.items)
+            .filter_map(|item| match item {
+                Item::Type(t) => match &t.kind {
+                    TypeDeclKind::Alias(target) => Some((
+                        t.name.clone(),
+                        (t.generics.iter().map(|g| g.name.clone()).collect(), target.clone()),
+                    )),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
         MapLitCtx {
+            aliases,
             type_methods,
             known_types,
             from_fields_types,
@@ -56814,7 +57248,8 @@ impl MapLitCtx {
                 // литерала ≠ поля struct'а HashMap), а map-coercion: имена
                 // полей становятся строковыми ключами.
                 if type_name.is_none() {
-                    if let Some(exp) = expected {
+                    let target = expected.and_then(|ty| self.resolve_map_alias(ty));
+                    if let Some(exp) = target.as_ref().or(expected) {
                         if self.expected_is_from_fields(exp) {
                             self.check_record_map_coercion(e, fields, exp, errors);
                             // Значения уже проверены внутри; рекурсия в них.
@@ -57041,6 +57476,8 @@ impl MapLitCtx {
         // Plan 52.1 Ф.4: Принимаем `HashMap[K, V]` (legacy hardcode) ИЛИ
         // любой тип помеченный `#from_pairs` (Ф.23 + Ф.4 user-types
         // через method-validation в MapLitCtx::build).
+        let target = expected.and_then(|ty| self.resolve_map_alias(ty));
+        let expected = target.as_ref().or(expected);
         let (exp_k, exp_v) = match expected {
             Some(TypeRef::Named { path, generics, .. })
                 if (path.last().map(|s| s.as_str()) == Some("HashMap")
@@ -57090,6 +57527,31 @@ impl MapLitCtx {
     }
 
     /// Plan 52 Ф.3 / Ф.19: `true` если ожидаемый тип несёт маркер
+    /// Resolve transparent aliases only when the final type supports a map literal.
+    fn resolve_map_alias(&self, expected: &TypeRef) -> Option<TypeRef> {
+        let mut current = std::borrow::Cow::Borrowed(expected);
+        let mut seen = HashSet::new();
+        loop {
+            let TypeRef::Named { path, generics, .. } = current.as_ref() else { return None };
+            let name = path.last()?;
+            let Some((params, target)) = self.aliases.get(name) else {
+                return if self.from_fields_types.contains(name) || self.from_pairs_types.contains(name) {
+                    match current {
+                        std::borrow::Cow::Owned(ty) => Some(ty),
+                        std::borrow::Cow::Borrowed(_) => None,
+                    }
+                } else {
+                    None
+                };
+            };
+            if params.len() != generics.len() || !seen.insert(name.clone()) {
+                return None;
+            }
+            let subst = params.iter().cloned().zip(generics.iter().cloned()).collect();
+            current = std::borrow::Cow::Owned(subst_typeref(target, &subst));
+        }
+    }
+
     /// `#from_fields` (str-keyed map-тип для D55 map-coercion).
     ///
     /// `from_fields_types` собран в `MapLitCtx::build` через peer_files
@@ -57982,7 +58444,7 @@ impl MapLitAnnotator<'_> {
                 return None;
             };
             let ty = self.var_types.get(name)?;
-            if !self.ctx.expected_is_from_pairs(ty) {
+            if !self.ctx.expected_is_from_pairs(self.ctx.resolve_map_alias(ty).as_ref().unwrap_or(ty)) {
                 return None;
             }
             if first.is_none() {
@@ -58201,6 +58663,12 @@ impl MapLitAnnotator<'_> {
             None
         };
         let expected = expected.or(synth_expected.as_ref());
+        let target = if matches!(e.kind, ExprKind::MapLit { .. } | ExprKind::RecordLit { .. } | ExprKind::ArrayLit(_)) {
+            expected.and_then(|ty| self.ctx.resolve_map_alias(ty))
+        } else {
+            None
+        };
+        let expected = target.as_ref().or(expected);
 
         // Plan 52.3 Ф.1: empty `[]` в позиции #from_pairs-типа конвертим
         // в empty MapLit. Codegen ArrayLit пустой → array (CC-FAIL для
@@ -60629,9 +61097,11 @@ fn is_raw_pointer_intrinsic_method(name: &str) -> bool {
             | "read_consume_at" | "write_consume_at"
             // D216 амендмент 2026-09-25 п. 3: просмотр без изъятия.
             | "view" | "view_at"
-            | "offset" | "dist"
+            | "offset" | "offset_from"
             | "copy_from" | "copy_from_nonoverlapping"
             | "copy_to" | "copy_to_nonoverlapping"
+            // D216 bulk memory operations (plan 174.5, Oracle 0.1.12).
+            | "zero_elements" | "fill_bytes" | "compare_bytes"
     )
 }
 
@@ -61157,7 +61627,7 @@ impl UnsafeCtx {
                          calling `unsafe fn`/`*unsafe fn(...)`, reading/narrow-\
                          casting a `uninit T` binding, or calling a raw-pointer \
                          intrinsic method — `.read()`/`.write()`/`.read_at()`/\
-                         `.write_at()`/`.offset()`/`.dist()`/etc). Remove the \
+                         `.write_at()`/`.offset()`/`.offset_from()`/etc). Remove the \
                          `unsafe {{ }}` wrap, or — if this really does perform an \
                          unsafe operation the checker doesn't yet recognise — that's \
                          a gap in the D216 §21 map, not a false positive to \
@@ -61781,7 +62251,7 @@ impl UnsafeCtx {
                 }
                 // unsafe-cluster / E_UNSAFE_UNUSED (D216 §21 map addendum):
                 // raw-pointer intrinsic methods (`.read()`/`.write()`/
-                // `.read_at()`/`.write_at()`/`.offset()`/`.dist()`/
+                // `.read_at()`/`.write_at()`/`.offset()`/`.offset_from()`/
                 // `.read_unaligned()`/`.write_unaligned()`/`.read_volatile()`/
                 // `.write_volatile()`/`.copy_from[_nonoverlapping]()`/
                 // `.copy_to[_nonoverlapping]()`) are compiler intrinsics on
@@ -62936,6 +63406,19 @@ mod chain_root_mut_check_tests {
             assert!(is_builtin_mut_method(m),
                 "`{}` должен быть builtin mut-method", m);
         }
+    }
+
+    #[test]
+    fn builtin_mut_method_is_arity_aware_for_copy_from() {
+        // D216 (plan 174.5): the slice's `copy_from(src)` mutates the binding;
+        // the raw pointer's `copy_from(src, n)` writes through the pointee.
+        assert!(is_builtin_mut_method_arity("copy_from", 1));
+        assert!(!is_builtin_mut_method_arity("copy_from", 2));
+        // Every other builtin keeps its verdict at any arity.
+        for m in ["push", "pop", "clear", "as_mut_ptr"] {
+            assert!(is_builtin_mut_method_arity(m, 2), "`{m}`");
+        }
+        assert!(!is_builtin_mut_method_arity("len", 1));
     }
 
     #[test]

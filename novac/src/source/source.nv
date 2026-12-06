@@ -49,7 +49,7 @@ export fn SourceText @holds(s str) -> bool {
 
 /// How far the slice starts from the text's first byte -- negative, or past the
 /// end, for a slice of another text. One door for `@holds` and `@offset_of`.
-fn SourceText @dist_of(s str) -> int => unsafe { s.ptr().dist(@text.ptr()) }
+fn SourceText @dist_of(s str) -> int => unsafe { s.ptr().offset_from(@text.ptr()) }
 
 /// Byte offset of a slice of `@text` — O(1) via pointer distance (owner's
 /// design 2026-08-14). PRECONDITION: `s` must be a slice of `@text`; a

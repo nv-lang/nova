@@ -1,0 +1,28 @@
+// D216 bulk memory operations (plan 174.5, Oracle 0.1.12): every bulk method
+// of a raw pointer is address arithmetic for the unsafe model — the count
+// leaves the type system, so the call needs an `unsafe { }` block (D216
+// amendment 2026-09-20, part 1). Outside one it is `E_UNSAFE_REQUIRED`.
+//
+// EXPECT_COMPILE_ERROR E_UNSAFE_REQUIRED
+
+module neg.d216_ptr_bulk_unsafe_neg
+
+fn counts() -> int { 1 }
+
+test "zero_elements outside unsafe is rejected" {
+    mut a []int = [1, 2]
+    // nova:expect E_UNSAFE_REQUIRED -- no `unsafe { }` around the call
+    a.ptr().zero_elements(counts())
+}
+
+test "fill_bytes outside unsafe is rejected" {
+    mut b []u8 = [1, 2]
+    // nova:expect E_UNSAFE_REQUIRED -- no `unsafe { }` around the call
+    b.ptr().fill_bytes(0, counts())
+}
+
+test "compare_bytes outside unsafe is rejected" {
+    ro c []u8 = [1, 2]
+    // nova:expect E_UNSAFE_REQUIRED -- no `unsafe { }` around the call
+    ro _ = c.ptr().compare_bytes(c.ptr(), counts())
+}

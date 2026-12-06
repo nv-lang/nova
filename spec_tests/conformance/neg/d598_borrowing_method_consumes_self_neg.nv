@@ -29,5 +29,7 @@ fn Box @peek() -> int => @take()
 
 fn probe() -> int {
     consume b = Box { v: 7 }
-    b.peek()
+    ro n = b.peek()
+    ro _ = b.take()
+    n
 }

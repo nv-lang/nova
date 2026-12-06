@@ -1,0 +1,19 @@
+// D216 amend 2026-12-06 (Q-pointer-dist-name, owner decision) — the pointer
+// signed-difference method `dist` is renamed to `offset_from`; the old name on
+// a pointer receiver is a hard error (no transition period). User methods
+// named `@dist` on other types stay legal (control: p1473/p1414 fixtures).
+//
+// EXPECT_COMPILE_ERROR E_POINTER_DIST_RENAMED
+
+module neg.d216_ptr_dist_renamed_neg
+
+test "rejects the retired pointer method dist" {
+    mut buf []int = [10, 20, 30]
+    unsafe {
+        ro p = buf.ptr()
+        ro q = p.offset(2)
+        // nova:expect E_POINTER_DIST_RENAMED -- `dist` on a pointer receiver is renamed to `offset_from`
+        ro d = q.dist(p)
+        assert(d == 2)
+    }
+}

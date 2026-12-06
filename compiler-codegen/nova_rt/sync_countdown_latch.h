@@ -89,7 +89,7 @@ typedef struct NovaCDLWaiter {
  *  - count_down at count==0 is a no-op (saturating), never panics.
  *  - new(0) panics (must have at least one thing to count down). */
 typedef struct {
-    nova_mutex_t   mu;    /* guards count + waiter list */
+    nova_park_mutex_t   mu;    /* guards count + waiter list */
     int            count; /* current count; monotonically non-increasing */
     NovaCDLWaiter* head;
     NovaCDLWaiter* tail;
@@ -100,7 +100,7 @@ typedef struct {
 static void _nova_cdl_tlf_timer_cb(uv_timer_t* h) {
     NovaCDLTLFHandle* handle = (NovaCDLTLFHandle*)h->data;
     Nova_CountDownLatch* cdl = (Nova_CountDownLatch*)handle->cdl;
-    nova_mutex_lock(&cdl->mu);
+    nova_park_mutex_lock(&cdl->mu);
     NovaCDLWaiter* w = (NovaCDLWaiter*)handle->waiter;
     if (w != NULL) {
         /* Timer won the race — remove waiter from queue. */
@@ -112,11 +112,11 @@ static void _nova_cdl_tlf_timer_cb(uv_timer_t* h) {
         handle->waiter = NULL;
         NovaFiberQueue* scope = w->scope;
         int slot = w->slot;
-        nova_mutex_unlock(&cdl->mu);
+        nova_park_mutex_unlock(&cdl->mu);
         nova_sched_wake(scope, slot);
     } else {
         /* count reached 0 first: waiter already woken. Timer fires as no-op. */
-        nova_mutex_unlock(&cdl->mu);
+        nova_park_mutex_unlock(&cdl->mu);
     }
     uv_close((uv_handle_t*)h, _nova_cdl_tlf_close_cb);
 }
@@ -127,7 +127,7 @@ static inline void _nova_cdl_wake_all(Nova_CountDownLatch* cdl) {
     NovaCDLWaiter* w = cdl->head;
     cdl->head = NULL;
     cdl->tail = NULL;
-    nova_mutex_unlock(&cdl->mu);
+    nova_park_mutex_unlock(&cdl->mu);
     /* Walk waiter list and wake each. For await_for waiters: nullify
      * handle->waiter so timer_cb becomes a no-op when it eventually fires. */
     while (w) {
@@ -153,7 +153,7 @@ static inline Nova_CountDownLatch* Nova_CountDownLatch_static_new(nova_int count
      * during M:N scheduler materialization on Windows. */
     Nova_CountDownLatch* cdl =
         (Nova_CountDownLatch*)nova_alloc_uncollectable(sizeof(Nova_CountDownLatch));
-    nova_mutex_init(&cdl->mu);
+    nova_park_mutex_init(&cdl->mu);
     cdl->count = (int)count;
     cdl->head  = NULL;
     cdl->tail  = NULL;
@@ -163,17 +163,17 @@ static inline Nova_CountDownLatch* Nova_CountDownLatch_static_new(nova_int count
 /* ── count_down() ───────────────────────────────────────────────── */
 
 static inline nova_unit Nova_CountDownLatch_method_count_down(Nova_CountDownLatch* cdl) {
-    nova_mutex_lock(&cdl->mu);
+    nova_park_mutex_lock(&cdl->mu);
     if (cdl->count == 0) {
         /* Saturating at 0: no-op (Java parity). Not a panic. */
-        nova_mutex_unlock(&cdl->mu);
+        nova_park_mutex_unlock(&cdl->mu);
         return NOVA_UNIT;
     }
     cdl->count -= 1;
     if (cdl->count == 0) {
         _nova_cdl_wake_all(cdl);   /* unlocks inside */
     } else {
-        nova_mutex_unlock(&cdl->mu);
+        nova_park_mutex_unlock(&cdl->mu);
     }
     return NOVA_UNIT;
 }
@@ -182,15 +182,15 @@ static inline nova_unit Nova_CountDownLatch_method_count_down(Nova_CountDownLatc
 
 static inline nova_unit Nova_CountDownLatch_method_count_down_n(Nova_CountDownLatch* cdl,
                                                                   nova_int n) {
-    nova_mutex_lock(&cdl->mu);
+    nova_park_mutex_lock(&cdl->mu);
     if (cdl->count == 0) {
         /* Already at 0: saturating no-op. */
-        nova_mutex_unlock(&cdl->mu);
+        nova_park_mutex_unlock(&cdl->mu);
         return NOVA_UNIT;
     }
     if (n <= 0) {
         /* Negative or zero n: no-op. */
-        nova_mutex_unlock(&cdl->mu);
+        nova_park_mutex_unlock(&cdl->mu);
         return NOVA_UNIT;
     }
     /* Saturating subtract: clamp to 0 instead of going negative. */
@@ -202,7 +202,7 @@ static inline nova_unit Nova_CountDownLatch_method_count_down_n(Nova_CountDownLa
     if (cdl->count == 0) {
         _nova_cdl_wake_all(cdl);   /* unlocks inside */
     } else {
-        nova_mutex_unlock(&cdl->mu);
+        nova_park_mutex_unlock(&cdl->mu);
     }
     return NOVA_UNIT;
 }
@@ -210,23 +210,23 @@ static inline nova_unit Nova_CountDownLatch_method_count_down_n(Nova_CountDownLa
 /* ── await() ────────────────────────────────────────────────────── */
 
 static inline nova_unit Nova_CountDownLatch_method_await(Nova_CountDownLatch* cdl) {
-    nova_mutex_lock(&cdl->mu);
+    nova_park_mutex_lock(&cdl->mu);
     if (cdl->count == 0) {
         /* Fast path: already done. */
-        nova_mutex_unlock(&cdl->mu);
+        nova_park_mutex_unlock(&cdl->mu);
         return NOVA_UNIT;
     }
     if (_nova_active_slot < 0) {
         /* Non-fiber path: spin with CPU yield (covers test / teardown callers). */
-        nova_mutex_unlock(&cdl->mu);
+        nova_park_mutex_unlock(&cdl->mu);
         for (;;) {
             _nova_cpu_yield();
-            nova_mutex_lock(&cdl->mu);
+            nova_park_mutex_lock(&cdl->mu);
             if (cdl->count == 0) {
-                nova_mutex_unlock(&cdl->mu);
+                nova_park_mutex_unlock(&cdl->mu);
                 return NOVA_UNIT;
             }
-            nova_mutex_unlock(&cdl->mu);
+            nova_park_mutex_unlock(&cdl->mu);
         }
     }
     /* Fiber path: register as waiter and park atomically with mu release.
@@ -244,7 +244,7 @@ static inline nova_unit Nova_CountDownLatch_method_await(Nova_CountDownLatch* cd
     else           cdl->head = &w;
     cdl->tail = &w;
     nova_sched_park_with_unlock(_nova_active_scope, _nova_active_slot,
-                                 (void(*)(void*))nova_mutex_unlock, &cdl->mu);
+                                 (void(*)(void*))nova_park_mutex_unlock, &cdl->mu);
     /* [item 19 root 3] cancel-aware resume: _nova_cdl_wake_all detaches the
      * waiter list before waking, so a still-linked waiter was woken by a
      * scope-cancel bare wake (count never reached 0) — unlink and throw CANCEL.
@@ -252,7 +252,7 @@ static inline nova_unit Nova_CountDownLatch_method_await(Nova_CountDownLatch* cd
     {
         NovaFiberQueue* _cs = nova_sync_cancel_scope();
         if (_cs) {
-            nova_mutex_lock(&cdl->mu);
+            nova_park_mutex_lock(&cdl->mu);
             NovaCDLWaiter* it = cdl->head;
             bool linked = false;
             while (it) { if (it == &w) { linked = true; break; } it = it->next; }
@@ -260,7 +260,7 @@ static inline nova_unit Nova_CountDownLatch_method_await(Nova_CountDownLatch* cd
                 if (w.prev) w.prev->next = w.next; else cdl->head = w.next;
                 if (w.next) w.next->prev = w.prev; else cdl->tail = w.prev;
             }
-            nova_mutex_unlock(&cdl->mu);
+            nova_park_mutex_unlock(&cdl->mu);
             if (linked) nova_sync_throw_cancel(_cs);
         }
     }
@@ -271,9 +271,9 @@ static inline nova_unit Nova_CountDownLatch_method_await(Nova_CountDownLatch* cd
 /* ── try_await() ────────────────────────────────────────────────── */
 
 static inline nova_bool Nova_CountDownLatch_method_try_await(Nova_CountDownLatch* cdl) {
-    nova_mutex_lock(&cdl->mu);
+    nova_park_mutex_lock(&cdl->mu);
     nova_bool done = (nova_bool)(cdl->count == 0);
-    nova_mutex_unlock(&cdl->mu);
+    nova_park_mutex_unlock(&cdl->mu);
     return done;
 }
 
@@ -292,24 +292,24 @@ static inline nova_bool Nova_CountDownLatch_method_await_for(Nova_CountDownLatch
     if (nanos <= 0) return Nova_CountDownLatch_method_try_await(cdl);
 
     /* Fast path: already done? */
-    nova_mutex_lock(&cdl->mu);
+    nova_park_mutex_lock(&cdl->mu);
     if (cdl->count == 0) {
-        nova_mutex_unlock(&cdl->mu);
+        nova_park_mutex_unlock(&cdl->mu);
         return true;
     }
 
     if (_nova_active_slot < 0) {
         /* Non-fiber: spin-poll with deadline. */
-        nova_mutex_unlock(&cdl->mu);
+        nova_park_mutex_unlock(&cdl->mu);
         int64_t deadline = time_monotonic_ns() + nanos;
         for (;;) {
             _nova_cpu_yield();
-            nova_mutex_lock(&cdl->mu);
+            nova_park_mutex_lock(&cdl->mu);
             if (cdl->count == 0) {
-                nova_mutex_unlock(&cdl->mu);
+                nova_park_mutex_unlock(&cdl->mu);
                 return true;
             }
-            nova_mutex_unlock(&cdl->mu);
+            nova_park_mutex_unlock(&cdl->mu);
             if (time_monotonic_ns() >= deadline) return false;
         }
     }
@@ -322,7 +322,7 @@ static inline nova_bool Nova_CountDownLatch_method_await_for(Nova_CountDownLatch
     NovaCDLTLFHandle* handle =
         (NovaCDLTLFHandle*)malloc(sizeof(NovaCDLTLFHandle));
     if (!handle) {
-        nova_mutex_unlock(&cdl->mu);
+        nova_park_mutex_unlock(&cdl->mu);
         fprintf(stderr, "nova: CountDownLatch.await_for: malloc failed\n");
         abort();
     }
@@ -350,7 +350,7 @@ static inline nova_bool Nova_CountDownLatch_method_await_for(Nova_CountDownLatch
         /* Remove waiter from queue and bail. */
         if (w.prev) w.prev->next = NULL; else cdl->head = NULL;
         cdl->tail = w.prev;
-        nova_mutex_unlock(&cdl->mu);
+        nova_park_mutex_unlock(&cdl->mu);
         free(handle);
         return false;
     }
@@ -358,20 +358,20 @@ static inline nova_bool Nova_CountDownLatch_method_await_for(Nova_CountDownLatch
     if (rc != 0) {
         if (w.prev) w.prev->next = NULL; else cdl->head = NULL;
         cdl->tail = w.prev;
-        nova_mutex_unlock(&cdl->mu);
+        nova_park_mutex_unlock(&cdl->mu);
         uv_close((uv_handle_t*)&handle->timer, _nova_cdl_tlf_close_cb);
         return false;
     }
 
     /* Park atomically with mu release. */
     nova_sched_park_with_unlock(_nova_active_scope, _nova_active_slot,
-                                 (void(*)(void*))nova_mutex_unlock, &cdl->mu);
+                                 (void(*)(void*))nova_park_mutex_unlock, &cdl->mu);
     /* [item 19 root 3] cancel-aware resume (see await()). Nullify the timer
      * handle under cdl->mu so a pending timer_cb becomes a no-op. */
     {
         NovaFiberQueue* _cs = nova_sync_cancel_scope();
         if (_cs) {
-            nova_mutex_lock(&cdl->mu);
+            nova_park_mutex_lock(&cdl->mu);
             NovaCDLWaiter* it = cdl->head;
             bool linked = false;
             while (it) { if (it == &w) { linked = true; break; } it = it->next; }
@@ -380,7 +380,7 @@ static inline nova_bool Nova_CountDownLatch_method_await_for(Nova_CountDownLatch
                 if (w.next) w.next->prev = w.prev; else cdl->tail = w.prev;
                 if (w.tlf_handle) w.tlf_handle->waiter = NULL;
             }
-            nova_mutex_unlock(&cdl->mu);
+            nova_park_mutex_unlock(&cdl->mu);
             if (linked) nova_sync_throw_cancel(_cs);
         }
     }
@@ -394,9 +394,9 @@ static inline nova_bool Nova_CountDownLatch_method_await_for(Nova_CountDownLatch
  * the caller reads the result. Not for synchronization — only for
  * observability (debugging, metrics). */
 static inline nova_int Nova_CountDownLatch_method_current_count(Nova_CountDownLatch* cdl) {
-    nova_mutex_lock(&cdl->mu);
+    nova_park_mutex_lock(&cdl->mu);
     nova_int c = (nova_int)cdl->count;
-    nova_mutex_unlock(&cdl->mu);
+    nova_park_mutex_unlock(&cdl->mu);
     return c;
 }
 

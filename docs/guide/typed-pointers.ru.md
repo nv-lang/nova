@@ -159,11 +159,14 @@ Nova-стороны (`p.write(v)` / `p.write_at(i, v)` и остальное wri
 | `p.read_at(i) -> T` | `p[i]` | чтение `*(p+i)`, element units, без проверки границ |
 | `p.write_at(i, v)` | `p[i] = v` | запись `*(p+i)` — требует `*mut`-pointee |
 | `p.offset(n) -> *T` | `p ± i` | адресная арифметика, element units; тип **НЕ** деградирует |
-| `p.dist(q) -> int` | `p - q` | знаковое число элементов; порядок = знак (`p < q` выведен) |
+| `p.offset_from(q) -> int` | `p - q` | знаковое число элементов; порядок = знак (`p < q` выведен) |
 | `p.read_unaligned()` / `p.write_unaligned(v)` | — | memcpy-семантика (невыровненный доступ) |
 | `p.read_volatile()` / `p.write_volatile(v)` | — | volatile-доступ |
 | `p.write(v *T) -> *mut T` | — | копия из указателя-источника (без value-копии) |
 | `p.copy_from(src, n)` / `p.copy_to(dst, n)` | — | memmove; варианты `_nonoverlapping` — memcpy |
+| `p.zero_elements(n)` | — | обнулить представление `n` элементов — требует `*mut`-pointee |
+| `p.fill_bytes(v, n)` | — | memset по `n` байтам; `p` — `*mut u8` — требует `*mut`-pointee |
+| `p.compare_bytes(q, n) -> int` | — | беззнаковый лексикографический порядок байтов, ровно `-1` / `0` / `1`; `p` и `q` — `*u8` |
 
 ```nova
 mut buf []int = [10, 20, 30, 40]
@@ -172,7 +175,7 @@ unsafe {
     assert(p.read_at(2) == 30)          // was p[2] — retired
     ro p2 = p.offset(2)                 // was p + 2 — retired; type stays *int
     assert(p2.read() == 30)             // was *p2 — retired
-    assert(p2.dist(p) == 2)             // was p2 - p — retired
+    assert(p2.offset_from(p) == 2)             // was p2 - p — retired
 }
 unsafe {
     mut q = buf.ptr()                   // mut receiver overload → *mut int
@@ -188,8 +191,42 @@ assert(buf[1] == 99)
 
 **Право записи** проверяется в одном месте для всего write-семейства
 (`.write` / `.write_at` / `.write_unaligned` / `.write_volatile` /
-`.copy_from[_nonoverlapping]`): pointee обязан быть `*mut …`, иначе
-`E_POINTER_RO_ASSIGN`.
+`.copy_from[_nonoverlapping]` / `.zero_elements` / `.fill_bytes`): pointee
+обязан быть `*mut …`, иначе `E_POINTER_RO_ASSIGN`.
+
+## Массовые операции памяти (D216, Oracle 0.1.12)
+
+Семь строк таблицы выше, что копируют, обнуляют, заполняют и сравнивают, —
+массовые операции памяти языка. Они заменили публичные интринсики
+`RawMem.copy` / `copy_nonoverlapping` / `copy_n` / `copy_n_nonoverlapping` /
+`zero_n` / `fill` / `compare` (те сняты; в `RawMem` остались только `alloc` /
+`alloc_uncollectable` / `free_uncollectable`). Каждая из них:
+
+- требует блок `unsafe { }` (или `unsafe fn`);
+- принимает счёт типа `int` **в элементах** — для `*u8` элемент равен байту,
+  поэтому байтовые методы считают байты;
+- при нулевом счёте не обращается к памяти (`compare_bytes` возвращает `0`);
+- паникует с `pointer bulk operation: invalid element count` **до** любого
+  обращения, если счёт отрицателен или размер в байтах (`count * sizeof(T)`)
+  не помещается в `size_t`;
+- для положительного размера оставляет допустимость диапазонов вызывающему.
+
+`copy_from` допускает перекрытие (memmove); `copy_from_nonoverlapping` требует
+неперекрывающихся диапазонов (memcpy). `zero_elements` записывает весь нулевой
+байтовый шаблон: перед чтением значения `T` вызывающий удостоверяется, что этот
+шаблон — допустимый `T`. Байтовые методы типизированы по pointee: указатель на
+более широкий элемент отвергается с `E_PTR_BULK_BYTE_METHOD`.
+
+```nova
+mut a []int = [1, 2, 3, 4]
+mut b []u8 = [0, 0, 0]
+unsafe {
+    a.ptr().offset(1).copy_from(a.ptr(), 3)       // overlap-safe: [1, 1, 2, 3]
+    a.ptr().offset(1).zero_elements(2)            // [1, 0, 0, 3]
+    b.ptr().fill_bytes(0xFF, 2)                   // [255, 255, 0]
+    ro c = b.ptr().compare_bytes(a.ptr() as *u8, 0)
+}
+```
 
 ## Авто-deref доступ к полям (D216 §5)
 
@@ -236,7 +273,7 @@ assert(a.v() == 5)
 | Сырой stack-адрес (без промоута) | `unsafe { raw &value }` | D216 §4 амендмент 2 (118.7) |
 | Чтение / запись по указателю | `p.read()` / `p.write(v)` | D216 амендмент (174.5) |
 | Чтение / запись по индексу | `p.read_at(i)` / `p.write_at(i, v)` | D216 амендмент (174.5) |
-| Арифметика указателей | `p.offset(n)` / `p.dist(q)` | D216 амендмент (174.5) |
+| Арифметика указателей | `p.offset(n)` / `p.offset_from(q)` | D216 амендмент (174.5) |
 | Авто-deref поле | `p.field` / `p.field = v` | D216 §5 |
 | Граница unsafe | `unsafe { ... }` блок / `unsafe fn` | D216 §8-9 |
 | Указатель на функцию для FFI | `*fn(Args) -> Ret` | D216 §10 |
@@ -359,14 +396,14 @@ lifetime-чекера, нет параметров `'a`, нет XOR-алиаси
 ```nova
 unsafe {
     ro p2 = p.offset(1)             // element-units step; type is preserved (*T)
-    ro diff = p2.dist(p)            // int (signed element count) — here 1
+    ro diff = p2.offset_from(p)            // int (signed element count) — here 1
     ro v = p2.read()                // deref read
 }
 ```
 
-- `.offset(n)` / `.dist(q)` — единственная адресная арифметика; операторные
+- `.offset(n)` / `.offset_from(q)` — единственная адресная арифметика; операторные
   формы `p ± i`, `p - q` и сравнения порядка `p < q` выведены
-  (`E_POINTER_OP_USE_METHOD`). Порядок, когда нужен, — знак `.dist()`.
+  (`E_POINTER_OP_USE_METHOD`). Порядок, когда нужен, — знак `.offset_from()`.
 - Единицы: в масштабе sizeof(T) (конвенция C/Rust).
 - `.offset()` **не** деградирует тип — результат тот же `*T` (старое правило
   «арифметика деградирует в `*uninit T`» снято).
@@ -403,7 +440,7 @@ unsafe {
 | Сужающий каст `uninit T → T` | `u as T` | `E_UNSAFE_T_NARROW_REQUIRES_UNSAFE` |
 
 Intrinsic-методы сырых указателей (`.read()` / `.write()` / `.read_at()` /
-`.write_at()` / `.offset()` / `.dist()` / volatile / unaligned / copy) —
+`.write_at()` / `.offset()` / `.offset_from()` / volatile / unaligned / copy) —
 **контрактно unsafe**: оборачивайте их в `unsafe { }` — чекер засчитывает их
 как законное использование блока, хотя отсутствие обёртки вокруг них пока
 механически не отвергается (известный пробел enforcement, карта D216 §21,
@@ -551,12 +588,17 @@ ro q = &42                       // ❌ E_AMP_LITERAL (no address of a literal)
   `p[i]`, `p[i] = v`, `p ± i`, `p - q`, сравнения порядка) или снятый каст
   переутверждения мутабельности `p as *mut T` над тем же pointee;
   используйте intrinsic-методы (`.read()` / `.write()` / `.read_at()` /
-  `.write_at()` / `.offset()` / `.dist()`) и вывод по биндингу источника
+  `.write_at()` / `.offset()` / `.offset_from()`) и вывод по биндингу источника
   для `&`
 - `E_POINTER_RO_ASSIGN` — `p.field = v` или вызов метода write-семейства
   (`.write()` / `.write_at()` / …) через read-only pointee; записываемый
   pointee требует опт-ина `*mut T`
-- `E_UNSAFE_REQUIRED` — `raw &x` вне unsafe-контекста
+- `E_UNSAFE_REQUIRED` — `raw &x` вне unsafe-контекста либо метод сырого
+  указателя вне его (`.read_at()` / `.offset()` / `.copy_from()` / массовые
+  операции памяти / невыровненный и volatile-доступ)
+- `E_PTR_BULK_BYTE_METHOD` — `.fill_bytes()` на указателе не на `u8` или со
+  значением не `u8`; `.compare_bytes()` на указателе не на `u8` или с таким
+  аргументом (счёт байтового метода — в байтах)
 - `E_UNSAFE_CALL_REQUIRES_WRAP` — вызов `unsafe fn` без unsafe-обёртки
 - `E_UNSAFE_T_READ_REQUIRES_WRAP` — чтение значения `uninit T` без блока `unsafe { }` (V2 §V2.3; имя кода сохранило `UNSAFE` даже после переименования type-модификатора `unsafe T` → `uninit T`, §10a)
 - `E_UNSAFE_ARG_REQUIRES_WRAP` — передача аргумента `uninit T` без unsafe-обёртки (V2 §V2.3b)
@@ -574,7 +616,7 @@ ro q = &42                       // ❌ E_AMP_LITERAL (no address of a literal)
 - `E_PTR_CAST_INVALID_TARGET` — `p as bool / f64 / ...`
 - `E_PTR_ORDER_COMPARE_REQUIRES_UNSAFE` — checker-гейт на сравнение порядка
   указателей; сама операторная форма выведена (`E_POINTER_OP_USE_METHOD`),
-  используйте знак `.dist()`
+  используйте знак `.offset_from()`
 - `E_INVALID_POINTER_MODIFIER` — `*const T` и др.
 - `E_POINTER_PREFIX_MODIFIER` — модификатор **перед** `*` (`mut * T` / `ro * T` /
   `uninit * T`); используйте постфиксный pointee `*mut T` / `*T` / `*uninit T`
@@ -637,7 +679,7 @@ ro q = &42                       // ❌ E_AMP_LITERAL (no address of a literal)
 | Go | `*T` (managed) / `unsafe.Pointer` | пакет `unsafe` | Nil в рантайме | `p.field` авто | только `unsafe.Pointer` |
 | **Nova V1** (План 115) | только `ptr` | (нет) | `null ptr` | (нет) | запрещено |
 | **Nova V2** (План 118) | **семейство `*T`** + `unsafe` | `unsafe { }` + `unsafe fn` (D2 амендмент) | `Option[*T]` + NPO | `p.field` один уровень + операторы | gated unsafe |
-| **Nova FINAL** (Планы 138.5 + 174.5) | **постфиксный pointee** `*T` / `*mut T` / `*uninit T` / `*mut uninit T`; перенацеливаемость = биндинг (`ro`/`mut`) | (как V2) + правила композиции value-T (§V3.1-V3.2) | `Option[*T]` (только) + NPO | **методы** `.read()`/`.write()` + `p.field` один уровень | **методы** `.offset()`/`.dist()` |
+| **Nova FINAL** (Планы 138.5 + 174.5) | **постфиксный pointee** `*T` / `*mut T` / `*uninit T` / `*mut uninit T`; перенацеливаемость = биндинг (`ro`/`mut`) | (как V2) + правила композиции value-T (§V3.1-V3.2) | `Option[*T]` (только) + NPO | **методы** `.read()`/`.write()` + `p.field` один уровень | **методы** `.offset()`/`.offset_from()` |
 
 ## См. также
 

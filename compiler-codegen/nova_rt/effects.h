@@ -327,9 +327,15 @@ typedef struct {
  * codegen `emit_c.rs` (`_nova_last_error.frame...`, `nova_failframe_
  * suppressed_*`) — compiles unchanged; only the storage moved. */
 typedef struct {
+    NovaThrowKind kind;
+    const void* boxed_any;
+} NovaSupervisorFailureView;
+
+typedef struct {
     NovaLastError  last_error;
     NovaThrowSite  throw_site;
     NovaThrowTrace throw_trace;
+    NovaSupervisorFailureView supervisor_failure;
 } NovaFiberErrorState;
 
 #ifdef _MSC_VER
@@ -363,6 +369,19 @@ static inline NOVA_NOINLINE NovaFiberErrorState** nova_error_state_p_slot(void) 
 static inline NovaFiberErrorState* nova_error_state_active(void) {
     if (!_nova_error_state_p) _nova_error_state_p = &_nova_error_state_native;
     return _nova_error_state_p;
+}
+
+/* The selected child is visible only during Supervisor.on_child_fail.
+ * A nested callback saves and restores this view independently of last_error. */
+static inline NovaSupervisorFailureView nova_supervisor_failure_active(void) {
+    return nova_error_state_active()->supervisor_failure;
+}
+
+static inline NovaSupervisorFailureView nova_supervisor_failure_swap(NovaSupervisorFailureView next) {
+    NovaFiberErrorState* state = nova_error_state_active();
+    NovaSupervisorFailureView previous = state->supervisor_failure;
+    state->supervisor_failure = next;
+    return previous;
 }
 
 #define _nova_last_error   (nova_error_state_active()->last_error)
@@ -472,8 +491,12 @@ static inline const char* nova_loc_cstr(nova_str s, char* buf, size_t cap);
  * Truncation over overflow, like every other location buffer here. */
 #define NOVA_LOC_POOL_CAP 24
 #define NOVA_LOC_POOL_LEN 260
-static char _nova_loc_pool[NOVA_LOC_POOL_CAP][NOVA_LOC_POOL_LEN];
-static int  _nova_loc_pool_next = 0;
+/* [221.1 №TBD, class "mutable static in a header-only runtime"] defined in
+ * runtime.c, extern here: under the multi-TU split every part would own a
+ * private pool, and a location interned in one part (pointer stored into a
+ * throw site) would rotate independently of the copies other parts read. */
+extern char _nova_loc_pool[NOVA_LOC_POOL_CAP][NOVA_LOC_POOL_LEN];
+extern int  _nova_loc_pool_next;
 
 static inline const char* nova_loc_intern(nova_str s) {
     char* slot = _nova_loc_pool[_nova_loc_pool_next % NOVA_LOC_POOL_CAP];
@@ -1471,8 +1494,10 @@ static inline void nova_assert_loc_s(
  * itself (only into the `_nova_last_error` snapshot the `.suppressed()`
  * accessor reads); this preserves that behavior while removing the
  * ambient relay. */
-static inline void nv_panic_ex(nova_str msg, NovaErrorChain* suppressed) {
-    nova_last_error_set_ex(msg, NOVA_THROW_PANIC, NULL, NOVA_TID_NONE, suppressed);  /* Ф.4 #5 */
+/* Typed PANIC follows the plain panic route. The caller boxes the payload. */
+static inline void nv_panic_payload_ex(nova_str msg, void* boxed_payload,
+                                       NovaTypeId tid, NovaErrorChain* suppressed) {
+    nova_last_error_set_ex(msg, NOVA_THROW_PANIC, boxed_payload, tid, suppressed);
     NovaFailFrame* _nova_land680 = nova_fail_landing();  /* #680 */
     if (_nova_land680) {
         _nova_land680->error_msg = msg;
@@ -1482,6 +1507,12 @@ static inline void nv_panic_ex(nova_str msg, NovaErrorChain* suppressed) {
          * defer/errdefer code не reads NOVA_THROW_PANIC специально
          * (treated as throw для cleanup-cascade purposes). */
         _nova_land680->error_kind = NOVA_THROW_PANIC;
+        _nova_land680->error_user_payload = boxed_payload;
+        _nova_land680->error_user_type_id = tid;
+        if (boxed_payload != NULL && tid != NOVA_TID_NONE) {
+            _nova_land680->error_reason_ptr = NULL;
+            _nova_land680->error_suppressed = suppressed;
+        }
         longjmp(_nova_land680->jmp, 1);
     }
     if (_nova_test_frame) {
@@ -1496,6 +1527,10 @@ static inline void nv_panic_ex(nova_str msg, NovaErrorChain* suppressed) {
     }
     nova_report_emit(NOVA_THROW_PANIC, "panic: ", msg, NULL, suppressed);  /* D462 */
     nova_exit_program_error();  /* №436: ошибка ПРОГРАММЫ — управляемый выход, не авария */
+}
+
+static inline void nv_panic_ex(nova_str msg, NovaErrorChain* suppressed) {
+    nv_panic_payload_ex(msg, NULL, NOVA_TID_NONE, suppressed);
 }
 
 static inline void nv_panic(nova_str msg) {

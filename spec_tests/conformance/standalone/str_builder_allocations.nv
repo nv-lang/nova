@@ -1,0 +1,27 @@
+// EXPECT_STDOUT string builder allocations ok
+module standalone.str_builder_allocations
+
+fn main() Io -> () {
+    consume sb = StringBuilder.new(cap: 64)
+
+    ro before = Mem.alloc_count()
+    sb.append("a").append('é').append('文').append('😀').append('!')
+    sb.append_repeat("ç", 3)
+    sb.append_repeat("", 3)
+    sb.append_repeat("unused", 0)
+    ro prefix = sb.starts_with("aé文") && sb.starts_with("") && !sb.starts_with("é")
+    ro suffix = sb.ends_with("ççç") && sb.ends_with("") && !sb.ends_with("ççç!")
+    ro count = Mem.alloc_count() - before
+
+    assert(sb.into_str() == "aé文😀!ççç")
+    assert(prefix && suffix)
+    println("preallocated operations: ${count}")
+    assert(count == 0)
+
+    consume grown = StringBuilder.new(cap: 0)
+    assert(grown.starts_with("") && grown.ends_with(""))
+    assert(!grown.starts_with("a") && !grown.ends_with("a"))
+    grown.append('😀').append_repeat("漢", 12)
+    assert(grown.into_str() == "😀漢漢漢漢漢漢漢漢漢漢漢漢")
+    println("string builder allocations ok")
+}

@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT nvchan select mn stress ok
+//
+// Plan 244 Ф.2: the same single-winner property under contention. Rounds
+// of CHANNELS parked `select`s, each on its own pair of channels, all
+// woken by other fibers while the next round parks — more fibers than
+// one worker runs at a time, so the arbiters, the channel locks and the
+// slot locks are taken from several threads at once. Every channel must
+// end with exactly one value left (the loser's) and none lost.
+//
+// The runtime arms its workers on the first spawn (NOVA_AUTOARM), so an
+// ordinary run exercises M:N; NOVA_MAXPROCS=1 is the sequential control.
+
+module standalone.nvchan_select_mn_stress
+
+import std.concurrency.nvchan.{Chan}
+import std.runtime.sync.{AtomicInt}
+import std.time.duration
+
+const ROUNDS = 40
+const WIDTH = 24
+
+#share
+type Pair {
+    a  ChanRx[int]
+    b  ChanRx[int]
+    ta ChanTx[int]
+    tb ChanTx[int]
+}
+
+fn make_pairs(n int) -> Vec[Pair] {
+    mut pairs = Vec[Pair].new()
+    for i in 0..n {
+        ro p = Chan[int].new(1)
+        ro q = Chan[int].new(1)
+        pairs.push(Pair { a: p.rx, b: q.rx, ta: p.tx, tb: q.tx })
+    }
+    pairs
+}
+
+/// Every parked `select` of the round gets both values, one after the other.
+fn fill_all(pairs Vec[Pair]) -> () {
+    1.to_millis().sleep()
+    for p in pairs {
+        p.ta.send(1)
+    }
+    for p in pairs {
+        p.tb.send(1)
+    }
+}
+
+fn main() Io -> () {
+    mut lost = AtomicInt.new(0)
+    mut fired = AtomicInt.new(0)
+    for r in 0..ROUNDS {
+        ro pairs = make_pairs(WIDTH)
+        supervised {
+            spawn { fill_all(pairs) }
+            for p in pairs {
+                spawn {
+                    select {
+                        Some(_) = p.a => {}
+                        Some(_) = p.b => {}
+                    }
+                    fired.fetch_add(1)
+                }
+            }
+        }
+        for p in pairs {
+            if p.a.len() + p.b.len() != 1 {
+                lost.fetch_add(1)
+            }
+        }
+    }
+    assert(fired.load() == ROUNDS * WIDTH)
+    assert(lost.load() == 0)
+    println("nvchan select mn stress ok")
+}

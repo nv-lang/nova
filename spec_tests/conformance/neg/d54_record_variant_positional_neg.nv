@@ -29,6 +29,7 @@ type Shape enum
 fn area(s Shape) -> f64 => match s {
     // nova:expect E_RECORD_VARIANT_POSITIONAL_PATTERN -- record-вариант разобран позиционно
     Circle(r) => r
+    // nova:expect E_RECORD_VARIANT_POSITIONAL_PATTERN -- second record arm uses the same invalid form
     Square(a) => a
 }
 

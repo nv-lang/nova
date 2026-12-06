@@ -405,7 +405,7 @@ export type SplitIter value {
 /// zero-copy (no heap). Mirrors the retired eager `str @split`/`@splitn`/
 /// `@split_terminator` bodies byte-for-byte (see search.nv history).
 ///
-/// The match PROBE at each candidate `i` uses `RawMem.compare` (memcmp) over
+/// The match PROBE at each candidate `i` uses `compare_bytes` (memcmp) over
 /// raw pointers, NOT the safe `@src[i..i+sep_len] == @sep` view-comparison —
 /// the latter panics ("slice splits a UTF-8 codepoint") the moment a
 /// multi-byte-codepoint payload puts `i` mid-codepoint, which is a normal,
@@ -430,7 +430,7 @@ export fn SplitIter mut @next() -> Option[str] {
     }
     mut i = @start
     while i + sep_len <= sn {
-        if unsafe { RawMem.compare(@src.ptr().offset(i), @sep.ptr(), sep_len) == 0 } {
+        if unsafe { @src.ptr().offset(i).compare_bytes(@sep.ptr(), sep_len) == 0 } {
             ro seg = @src[@start..i]
             @start = i + sep_len
             @splits += 1
@@ -507,7 +507,7 @@ export fn RSplitIter mut @next() -> Option[str] {
     }
     mut i = @end - sep_len
     while i >= 0 {
-        if unsafe { RawMem.compare(@src.ptr().offset(i), @sep.ptr(), sep_len) == 0 } {
+        if unsafe { @src.ptr().offset(i).compare_bytes(@sep.ptr(), sep_len) == 0 } {
             ro seg = @src[i + sep_len..@end]
             @end = i
             @splits += 1

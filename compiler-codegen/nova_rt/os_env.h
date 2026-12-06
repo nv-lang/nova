@@ -132,10 +132,16 @@ static inline nova_str _os_wgetenv(const char* key, int* found) {
 
 /* ─── Program arguments (argv) ─── */
 
-static nova_int _nova_argc = 0;
-static char**   _nova_argv = NULL;
+/* [221.1 №TBD, class "mutable static in a header-only runtime"] defined in
+ * runtime.c, extern here: with the multi-TU split (Plan 209/297) every part
+ * gets its own copy of a header `static`, so nova_os_set_args (main's part)
+ * wrote one copy while os_arg_count/os_arg_at in another part read a
+ * forever-zero one. One definition, many declarers — the nova_hash_seed
+ * pattern. */
+extern nova_int _nova_argc;
+extern char**   _nova_argv;
 #if defined(_WIN32)
-static wchar_t** _nova_wargv = NULL;   /* #1590: CommandLineToArgvW, kept for the process */
+extern wchar_t** _nova_wargv;   /* #1590: CommandLineToArgvW, kept for the process */
 #endif
 
 /* Called once from main() (emit_c.rs) with the process argv. On Windows the narrow

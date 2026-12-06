@@ -22,6 +22,7 @@ module std.unicode
 
 import std.collections.hash_map.{HashMap}
 import std.collections.vec.{Vec}
+import std.internal.utf8.{utf8_previous_start}
 
 // ── lazy-static case tables (built once on first touch) ──
 ro fold_map HashMap[u32, str] = parse_cp_keyed_table(FOLD_DATA)
@@ -59,11 +60,8 @@ fn upper_one(cp u32) -> []u32 {
 // nonempty mappings. An expansion increases scalar count, so it cannot be
 // canceled by a later mapping.
 fn append_case_mapping(mut out StringBuilder, seq str) {
-    for part in seq.split(",") {
-        match hex(part) {
-            Some(cp) => { out.append((cp as int).to_char() ?? '\u{FFFD}') }
-            None => {}
-        }
+    for cp in packed_codepoints(seq) {
+        out.append((cp as int).to_char() ?? '\u{FFFD}')
     }
 }
 
@@ -86,15 +84,26 @@ fn append_case_at(mut out StringBuilder, s str, pos int, step int, mapping Optio
 }
 
 fn map_case(s str, table HashMap[u32, str], lower_sigma bool) -> str {
-    consume out = StringBuilder.new(cap: 0)
     mut pos = 0
+    while pos < s.byte_len() {
+        ro (cp, step) = decode_at(s, pos)
+        if table.get(cp) != None || (lower_sigma && cp == CAP_SIGMA) {
+            return map_case_from(s, table, lower_sigma, pos)
+        }
+        pos += step
+    }
+    s
+}
+
+fn map_case_from(s str, table HashMap[u32, str], lower_sigma bool, first int) -> str {
+    consume out = StringBuilder.new(cap: 0)
+    mut pos = first
     while pos < s.byte_len() {
         ro (cp, step) = decode_at(s, pos)
         append_case_at(out, s, pos, step, table.get(cp), lower_sigma && cp == CAP_SIGMA)
         pos += step
     }
-    ro result = out.into_str()
-    if result.is_empty() { s } else { result }
+    out
 }
 
 /// Full case folding (UCD CaseFolding status C+F) — for caseless matching.
@@ -142,11 +151,10 @@ export fn char @eq_ignore_case(other char) -> bool =>
 // SpecialCasing Final_Sigma: skip case-ignorables on both sides. A preceding
 // cased scalar and the absence of a following cased scalar select final sigma.
 fn lowercase_sigma(s str, pos int, step int) -> char {
-    ro bytes = s.bytes()
+    ro ptr = s.ptr()
     mut before = pos
     while before > 0 {
-        before -= 1
-        while (bytes[before] as int & 0xC0) == 0x80 { before -= 1 }
+        before = unsafe { utf8_previous_start(ptr, 0, before) }
         ro (cp, _) = decode_at(s, before)
         if is_case_ignorable(cp) { continue }
         if !is_cased(cp) { return 'σ' }

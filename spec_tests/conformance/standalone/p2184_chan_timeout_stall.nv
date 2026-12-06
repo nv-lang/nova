@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT done
+// EXPECT_TIMEOUT_MS 60000
+//
+// Registry 221.1 №2184 (the Canopus 375 hub stall), a network-free carrier.
+//
+// SHAPE. The hub's daemon-management route is
+//     `supervised(timeout: 3000.to_millis()) { reply.rx.recv() }`
+// behind a `try_send` to a servant loop that answers with `try_recv` /
+// `try_send`. Here 27 askers do the same against one servant, with a 3 ms
+// deadline, 600 times each.
+//
+// DEFECT (fixed): the deadline of a `supervised(timeout:)` block reached a
+// direct wait as a COUNT on the owner's slot plus ONE bare wake, and a wait
+// took a fresh mark at entry. When the deadline found the asker BETWEEN two
+// waits of the same block -- returned from a mutex handoff or a notify, not
+// yet parked in `recv()` again -- there was nothing to wake, and the next
+// wait's mark swallowed the count. That asker then sat in `Condvar.wait`
+// for good: no timer left, no reply coming. The block never ended, the
+// supervised join above it never returned. Before the fix 2 of 27 askers
+// were lost in roughly every other run; with the probes, 4 of 7610 deadline
+// deliveries found the owner running, and exactly those askers stalled.
+//
+// PROOF. The fixture is RED before the runtime fix in `nova_sched.h`
+// (the block armed on the slot is the latch) and GREEN after. Direct runs
+// of the built program, 20 s each: 12 of 30 lost an asker before, on
+// main a7c96be; 4 of 10 before and 0 of 30 after, on the Oracle 0.1.12
+// branch.
+//
+// NOT PROVEN HERE: the hub's own frozen frame (a worker blocked on the
+// reply channel's condvar mutex) was read off the saved dumps, not
+// reproduced; repeat soak only by the owner's word.
+module standalone.p2184_chan_timeout_stall
+
+import std.concurrency.nvchan.{Chan, ChanTx, ChanRx}
+import std.time.duration
+
+type Req value {
+    ro n int
+    ro reply ChanTx[int]
+}
+
+/// The servant: one request per turn, as `run_daemon_admin` does.
+fn servant(reqs ChanRx[Req]) Time -> () {
+    mut going = true
+    while going {
+        match reqs.try_recv() {
+            None => ()
+            Some(r) => {
+                ro sent = r.reply.try_send(r.n)
+                ()
+            }
+        }
+        1.to_millis().sleep()
+    }
+}
+
+/// One asker: `rounds` request/reply turns, each under its own deadline.
+fn asker(reqs ChanTx[Req], rounds int) Time -> () {
+    for k in 0..rounds {
+        ro reply = Chan[int].new(1)
+        ro sent = reqs.try_send(Req { n: k, reply: reply.tx })
+        with Fail[TimeoutError] = |_e| {
+            ()
+        } {
+            ro answer = supervised(timeout: 3.to_millis()) { reply.rx.recv() }
+            ()
+        }
+    }
+}
+
+fn main() Time Detach {
+    ro reqs = Chan[Req].new(256)
+    ro tx = reqs.tx
+    detach { servant(reqs.rx) }
+    ro rounds = 600
+    ro done = supervised {
+        for i in 0..27 {
+            spawn { asker(tx, rounds) }
+        }
+        true
+    }
+    if done { println("done") } else { println("not done") }
+}

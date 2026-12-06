@@ -51,7 +51,7 @@ const INITIAL_CAPACITY = 16
 fn sb_init_buf(cap int) -> []u8 => []u8.new(cap: cap)
 
 // Deep-copy helper for `@clone`: fresh exact-capacity buffer + one bulk
-// `append` (RawMem.copy). Free fn on `[]u8` (NOT a StringBuilder method) so
+// `append` (copy_from). Free fn on `[]u8` (NOT a StringBuilder method) so
 // `@clone`'s own body stays a single `=> { buf: … }` expression (same
 // consume-checker shape constraint as `new()`/sb_init_buf above), AND so the
 // `append` here dispatches on a plainly-typed `[]u8` local — calling
@@ -111,30 +111,40 @@ export fn StringBuilder @is_empty() -> bool => @buf.is_empty()
 // Независимая копия (deep copy buffer). Нужен для consume-типа при разветвлении.
 export fn StringBuilder @clone() -> Self => { buf: sb_clone_buf(@buf) }
 
-// Проверить prefix буфера. Slice-view + memcmp (zero-copy).
+// Compare byte ranges directly without materializing Vec views.
 export fn StringBuilder @starts_with(prefix str) -> bool {
-    ro pbytes = prefix.bytes()
-    ro plen = pbytes.len()
-    plen <= @buf.len() && @buf[..plen].compare(pbytes) == 0
+    ro n = prefix.byte_len()
+    n == 0 || (n <= @buf.len() && unsafe { @buf.ptr().compare_bytes(prefix.ptr(), n) } == 0)
 }
 
-// Проверить suffix буфера. Slice-view + memcmp (zero-copy).
 export fn StringBuilder @ends_with(suffix str) -> bool {
-    ro sbytes = suffix.bytes()
-    ro slen = sbytes.len()
-    ro blen = @buf.len()
-    slen <= blen && @buf[blen - slen..blen].compare(sbytes) == 0
+    ro n = suffix.byte_len()
+    ro len = @buf.len()
+    n == 0 || (n <= len && unsafe { @buf.ptr().offset(len - n).compare_bytes(suffix.ptr(), n) } == 0)
 }
 
 // ─── Mutating (-> @) ───
 
-// Append UTF-8 bytes из str. Zero-copy view (as_bytes).
-export fn StringBuilder mut @append(s str) -> @ { @buf.append(s.bytes()) }
+export fn StringBuilder mut @append(s str) -> @ {
+    ro n = s.byte_len()
+    if n > 0 {
+        @reserve(n)
+        unsafe {
+            @spare().copy_from(s.ptr(), n)
+            @advance(n)
+        }
+    }
+}
 
-// Append codepoint как UTF-8 (1-4 байта). Fluent push chain.
+// Append only the initialized prefix of the fixed-size encoding.
 export fn StringBuilder mut @append(c char) -> @ {
-    ro (b, n) = c.encode_utf8()
-    @buf.append(b[..n])
+    ro (bytes, n) = c.encode_utf8()
+    @buf.reserve(n)
+    unsafe {
+        ro dst = @spare()
+        for i in 0..n { dst.write_at(i, bytes[i]) }
+        @advance(n)
+    }
 }
 
 // Append raw []u8 bytes. Caller отвечает за UTF-8 validity.
@@ -190,15 +200,19 @@ export fn StringBuilder mut @append(x f32) -> @ {
 
 // Append строку s ровно n раз. n <= 0 → no-op.
 // Single reserve(total) → один realloc вместо n× амортизированного doubling.
-// `bytes()` — zero-copy view; `append` в loop без indirection.
+// Appending the source str directly avoids a temporary byte view.
 export fn StringBuilder mut @append_repeat(s str, n int) -> @
     requires n >= 0
 {
-    if n <= 0 { return }
-    ro bytes = s.bytes()
-    @buf.reserve(bytes.len() * n)
-    for _ in 0..n {
-        @buf.append(bytes)
+    if n <= 0 || s.is_empty() { return }
+    ro width = s.byte_len()
+    ro total = width * n
+    @reserve(total)
+    unsafe {
+        ro dst = @spare()
+        ro src = s.ptr()
+        for i in 0..n { dst.offset(i * width).copy_from(src, width) }
+        @advance(total)
     }
 }
 
@@ -311,7 +325,7 @@ export fn StringBuilder mut @write_padded(bytes []u8, width int, fill char, alig
 // buffer (its length was not known ahead of the render — record/tuple/Vec/
 // sum composites), so reaching `width` codepoints (when short) means
 // memmove-ing that body and splicing in `fill` — right/center shift the body
-// right via an overlap-safe `RawMem.copy` (memmove, not memcpy); left just
+// right via an overlap-safe `copy_from` (memmove, not memcpy); left just
 // appends trailing fill (the body is already correctly positioned).
 export fn StringBuilder mut @pad_in_place(mark int, width int, fill char, align Align) -> ()
     requires mark >= 0 && mark <= @byte_len() && width >= 0
@@ -336,13 +350,13 @@ export fn StringBuilder mut @pad_in_place(mark int, width int, fill char, align 
         @buf.reserve(left_bytes)
         unsafe {
             // memmove (overlap-safe) the existing tail right by `left_bytes`.
-            RawMem.copy(@buf.ptr().offset(mark) as *u8, @buf.ptr().offset(mark + left_bytes) as *mut u8, content_len)
+            (@buf.ptr().offset(mark + left_bytes) as *mut u8).copy_from(@buf.ptr().offset(mark) as *u8, content_len)
             // ASCII-fill (fill_len == 1 — пробел/'0'/… — типовой случай):
-            // весь двойной цикл = один memset (RawMem.copy
+            // весь двойной цикл = один memset (copy_from
             // из [4]u8 в лоб нельзя — у фикс-массива нет @ptr(), да и незачем:
             // внутренний цикл ≤4 байта, выигрыш — по ВНЕШНЕЙ оси width).
             if fill_len == 1 {
-                RawMem.fill(@buf.ptr().offset(mark) as *mut u8, fill_bytes[0], left_chars)
+                (@buf.ptr().offset(mark) as *mut u8).fill_bytes(fill_bytes[0], left_chars)
             } else {
                 mut pos = mark
                 for c in 0..left_chars {
@@ -362,7 +376,7 @@ export fn StringBuilder mut @pad_in_place(mark int, width int, fill char, align 
             // ASCII-fill: reserve + один memset + advance вместо O(width) @append.
             @buf.reserve(right_chars)
             unsafe {
-                RawMem.fill(@buf.ptr().offset(@buf.len()) as *mut u8, fill_bytes[0], right_chars)
+                (@buf.ptr().offset(@buf.len()) as *mut u8).fill_bytes(fill_bytes[0], right_chars)
                 @buf.advance(right_chars)
             }
         } else {

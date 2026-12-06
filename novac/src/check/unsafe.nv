@@ -15,8 +15,10 @@
 module novac.check
 
 import ../tree.{Node}
-import ../builtins.{PTR_WRITE_AT, PTR_WRITE_CONSUME_AT, PTR_OFFSET, PTR_DIST, is_ptr_method, TypeKind}
-import ../sem.{branch_children, leaf_text, is_expr_kind}
+import ../builtins.{PTR_WRITE_AT, PTR_WRITE_CONSUME_AT, PTR_OFFSET, PTR_DIST, PTR_OFFSET_FROM, is_ptr_method, TypeKind}
+import ../builtins.{PTR_COPY_FROM, PTR_COPY_TO, PTR_ZERO_ELEMENTS, PTR_FILL_BYTES, PTR_COMPARE_BYTES}
+import ../builtins.{is_bulk_ptr_method, bulk_ptr_writes, bulk_ptr_is_bytes, BYTE_C_NAME}
+import ../sem.{branch_children, leaf_text, is_expr_kind, c_type, is_int_prim}
 import ../types.{TyId, is_ty}
 
 /// `unsafe { ... }`: the block typed inside an unsafe context; its value, when
@@ -56,6 +58,17 @@ fn Checker mut @type_unsafe(e Node) -> () {
 /// A method call on a RAW POINTER (D216): `read_at` -- one `int` index, the
 /// pointee's type -- inside `unsafe { }`; every other method refused by name.
 fn Checker mut @type_ptr_method(e Node, kids []Node, recv_t TyId) -> () {
+    // The bulk memory operations (D216, Oracle 0.1.12) have their own count
+    // and operand: a walk of their own, `@type_ptr_bulk_method` below.
+    if is_bulk_ptr_method(leaf_text(kids[2])) {
+        @type_ptr_bulk_method(e, kids, recv_t)
+    } else {
+        @type_ptr_intrinsic_method(e, kids, recv_t)
+    }
+}
+
+/// `read_at`, a write, `offset` or `dist`: the access methods of D216.
+fn Checker mut @type_ptr_intrinsic_method(e Node, kids []Node, recv_t TyId) -> () {
     // `read_at(i) -> T` and `write_at(i, v)` (D216; `write_at` from 274.11 E.10
     // step 4c-2 -- std's `Vec[T] @push` writes the element with it).
     // `write_consume_at` moves the value in: the same store, judged the same way.
@@ -65,7 +78,7 @@ fn Checker mut @type_ptr_method(e Node, kids []Node, recv_t TyId) -> () {
     ro offsets = leaf_text(kids[2]) == PTR_OFFSET
     // `dist(q) -> int` (D216): the signed element count between two pointers
     // to the same pointee -- the one method whose argument is a POINTER.
-    ro dists = leaf_text(kids[2]) == PTR_DIST
+    ro dists = leaf_text(kids[2]) == PTR_DIST || leaf_text(kids[2]) == PTR_OFFSET_FROM
     if !is_ptr_method(leaf_text(kids[2])) {
         // A pointer method IS an operation that needs the context, compiled
         // or not: without the count the enclosing block was also called
@@ -132,7 +145,7 @@ fn Checker mut @type_ptr_method(e Node, kids []Node, recv_t TyId) -> () {
         @reject_first_leaf_of(kids, "`offset` takes one element count (D216)")
         return
     } else if dists && args != 1 {
-        @reject_first_leaf_of(kids, "`dist` takes one pointer (D216)")
+        @reject_first_leaf_of(kids, "`dist`/`offset_from` takes one pointer (D216)")
         return
     } else if !writes && args != 1 {
         @reject_first_leaf_of(kids, "`read_at` takes one index (D216)")
@@ -148,6 +161,96 @@ fn Checker mut @type_ptr_method(e Node, kids []Node, recv_t TyId) -> () {
         @record(e, @ctx.prims.int_id)
     } else {
         @record(e, if writes { @ctx.prims.unit_id } else { elem })
+    }
+}
+
+/// A bulk memory operation of a raw pointer (D216, Oracle 0.1.12; the names
+/// and shapes are `builtins.is_bulk_ptr_method`'s): inside `unsafe { }` only,
+/// writing through a `*mut T` receiver only. `copy_from` / `copy_to` take a
+/// pointer to the SAME element and an element count; `zero_elements` the count
+/// alone; `fill_bytes` a `u8` and a byte count; `compare_bytes` a byte pointer
+/// and a byte count, and is the one of them whose value is not the unit -- it
+/// is the `int` -1, 0 or 1. The byte methods live on `*u8` only.
+fn Checker mut @type_ptr_bulk_method(e Node, kids []Node, recv_t TyId) -> () {
+    ro name = leaf_text(kids[2])
+    // The same order as the write family: the receiver's right to be written
+    // comes before the context (the oracle names both, a walk names one).
+    if bulk_ptr_writes(name) && !@ctx.tys.ptr_is_mut(recv_t) {
+        // A refusal inside a block IS an operation of the block's: without the
+        // count the enclosing block was also called unused (check/unsafe.nv).
+        @unsafe_ops += 1
+        @reject_first_leaf_of(kids, PTR_BULK_RO_MSG)
+        return
+    } else {
+        // A pointer this method may go through.
+    }
+    if @unsafe_depth == 0 {
+        @reject_first_leaf_of(kids, UNSAFE_REQUIRED_MSG)
+        return
+    } else {
+        @unsafe_ops += 1
+    }
+    ro elem = @ctx.tys.arg(recv_t, 0)
+    if bulk_ptr_is_bytes(name) && c_type(@ctx, elem) != BYTE_C_NAME {
+        @reject_first_leaf_of(kids, PTR_BULK_BYTE_MSG)
+        return
+    } else {
+        // The element the method is written for.
+    }
+    ro want = if name == PTR_ZERO_ELEMENTS { 1 } else { 2 }
+    mut args = 0
+    mut i = 0
+    for c in kids {
+        if i > 2 && is_expr_kind(c.kind_of()) {
+            args += 1
+            // Typed with its position's expectation (D489): a bare literal
+            // takes the type the position wants -- `fill_bytes(7, n)`'s byte.
+            ro expect = if args == 2 {
+                @ctx.prims.int_id
+            } else if name == PTR_COMPARE_BYTES || name == PTR_FILL_BYTES {
+                elem
+            } else {
+                recv_t
+            }
+            @type_arg_expecting(c, expect)
+            ro at = @chan.type_if_known(c.id_of())
+            if is_ty(at) {
+                // The first argument: a pointer to the same element for the
+                // copies, the byte for the fill, a byte pointer for the
+                // compare. The second is the count.
+                ro first_ok = if name == PTR_COPY_FROM || name == PTR_COPY_TO {
+                    @points_to(at, elem)
+                } else if name == PTR_FILL_BYTES {
+                    at == elem
+                } else if name == PTR_COMPARE_BYTES {
+                    @points_to(at, elem)
+                } else {
+                    true
+                }
+                if (args == 1 && !first_ok) || (args == 2 && !is_int_prim(@ctx.tys, at)) {
+                    @reject_first_leaf_of([]Node.of(c), PTR_BULK_ARG_MSG)
+                    return
+                } else {
+                    // The type this argument position wants.
+                }
+            } else {
+                // An argument already refused.
+            }
+        } else {
+            // The receiver, the dot, the name and the punctuation.
+        }
+        i += 1
+    }
+    if args != want {
+        @reject_first_leaf_of(kids, PTR_BULK_ARG_MSG)
+        return
+    } else {
+        // The arity the method has.
+    }
+    if name == PTR_COMPARE_BYTES {
+        @record(e, @ctx.prims.int_id)
+    } else {
+        @record(e, @ctx.prims.unit_id)
     }
 }
 

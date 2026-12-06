@@ -8,6 +8,7 @@
 module runtime.string
 
 import std.prelude.core.{Option, Some, None}
+import std.runtime.raw_mem.{RawMem}
 import std.runtime.string_builder.{StringBuilder}
 
 // Убирает ASCII whitespace с начала и конца. ZERO-COPY sub-view через
@@ -93,13 +94,16 @@ fn ascii_map(s str, low int, high int, delta int) -> str {
         first += 1
     }
     if first == n { return s }
-    mut out []u8 = []u8.new(cap: n)
-    out.append(s.bytes())
+    // The destination is newly allocated, and both buffers hold n bytes.
+    ro out = unsafe { RawMem.alloc(n) }
+    unsafe { out.copy_from_nonoverlapping(ptr, n) }
     for i in first..n {
-        ro b = out[i] as int
-        if b >= low && b <= high { out[i] = (b + delta) as u8 }
+        ro b = unsafe { out.read_at(i) } as int
+        if b >= low && b <= high {
+            unsafe { out.write_at(i, (b + delta) as u8) }
+        }
     }
-    unsafe { out.into_str_unchecked() }
+    str.new(out as *u8, n)
 }
 
 export fn str @to_ascii_lower() -> str => ascii_map(@, 'A' as int, 'Z' as int, 32)
@@ -110,16 +114,16 @@ export fn str @to_ascii_upper() -> str => ascii_map(@, 'a' as int, 'z' as int, -
 export fn str @concat(other str) -> str {
     if other.is_empty() { return @ }
     if @is_empty() { return other }
-    ro a = @bytes()
-    ro b = other.bytes()
-    // One alloc (cap a+b) + two bulk Vec.@append (RawMem.copy memmove) +
-    // steal-into-str (reuse buffer, no second memcpy). Zero push-loop.
-    // Chain-форма: точный pre-alloc + fluent-append (@append -> @).
-    mut out []u8 = []u8.new(cap: a.len() + b.len()).append(a).append(b)
-    // Zero-copy кража буфера: `out` валиден по построению — `alloc_copy` платил
-    // ВТОРУЮ полную копию; `into_str_unchecked` забирает буфер как есть (cap-хвост
-    // висит на той же GC-аллокации — как у SB @into_str).
-    unsafe { out.into_str_unchecked() }
+    ro a_len = @byte_len()
+    ro b_len = other.byte_len()
+    ro n = a_len + b_len
+    // Each copy writes into a distinct range of the freshly allocated buffer.
+    ro out = unsafe { RawMem.alloc(n) }
+    unsafe {
+        out.copy_from_nonoverlapping(@ptr(), a_len)
+        out.offset(a_len).copy_from_nonoverlapping(other.ptr(), b_len)
+    }
+    str.new(out as *u8, n)
 }
 
 // ЗДЕСЬ БЫЛ `export fn str @plus(other str) -> str => @concat(other)` — дверь

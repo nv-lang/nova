@@ -152,11 +152,14 @@ buffer, that is the form to declare.
 | `p.read_at(i) -> T` | `p[i]` | `*(p+i)` read, element units, no bounds check |
 | `p.write_at(i, v)` | `p[i] = v` | `*(p+i)` store — requires a `*mut` pointee |
 | `p.offset(n) -> *T` | `p ± i` | address arithmetic, element units; the type does **NOT** degrade |
-| `p.dist(q) -> int` | `p - q` | signed element count; order = the sign (`p < q` is retired) |
+| `p.offset_from(q) -> int` | `p - q` | signed element count; order = the sign (`p < q` is retired) |
 | `p.read_unaligned()` / `p.write_unaligned(v)` | — | memcpy semantics (unaligned access) |
 | `p.read_volatile()` / `p.write_volatile(v)` | — | volatile access |
 | `p.write(v *T) -> *mut T` | — | copy from a source pointer (no value copy) |
 | `p.copy_from(src, n)` / `p.copy_to(dst, n)` | — | memmove; `_nonoverlapping` variants — memcpy |
+| `p.zero_elements(n)` | — | zero the representation of `n` elements — requires a `*mut` pointee |
+| `p.fill_bytes(v, n)` | — | memset over `n` bytes; `p` is `*mut u8` — requires a `*mut` pointee |
+| `p.compare_bytes(q, n) -> int` | — | unsigned lexicographic byte order, exactly `-1` / `0` / `1`; `p` and `q` are `*u8` |
 
 ```nova
 mut buf []int = [10, 20, 30, 40]
@@ -165,7 +168,7 @@ unsafe {
     assert(p.read_at(2) == 30)          // was p[2] — retired
     ro p2 = p.offset(2)                 // was p + 2 — retired; type stays *int
     assert(p2.read() == 30)             // was *p2 — retired
-    assert(p2.dist(p) == 2)             // was p2 - p — retired
+    assert(p2.offset_from(p) == 2)             // was p2 - p — retired
 }
 unsafe {
     mut q = buf.ptr()                   // mut receiver overload → *mut int
@@ -181,8 +184,42 @@ pointers do not have it.
 
 **Write capability** is checked in one place for the whole write family
 (`.write` / `.write_at` / `.write_unaligned` / `.write_volatile` /
-`.copy_from[_nonoverlapping]`): the pointee must be `*mut …`, otherwise
-`E_POINTER_RO_ASSIGN`.
+`.copy_from[_nonoverlapping]` / `.zero_elements` / `.fill_bytes`): the pointee
+must be `*mut …`, otherwise `E_POINTER_RO_ASSIGN`.
+
+## Bulk memory operations (D216, Oracle 0.1.12)
+
+The seven rows above that copy, zero, fill and compare are the language's bulk
+memory operations. They replaced the public `RawMem.copy` / `copy_nonoverlapping`
+/ `copy_n` / `copy_n_nonoverlapping` / `zero_n` / `fill` / `compare` intrinsics
+(those are removed; `RawMem` keeps `alloc` / `alloc_uncollectable` /
+`free_uncollectable` only). Every one of them:
+
+- requires an `unsafe { }` block (or an `unsafe fn`);
+- takes the count as an `int` **in elements** — for `*u8` an element is a byte,
+  so the byte methods count bytes;
+- touches no memory when the count is zero (`compare_bytes` returns `0`);
+- panics with `pointer bulk operation: invalid element count` **before** any
+  access when the count is negative or the byte size (`count * sizeof(T)`)
+  does not fit `size_t`;
+- leaves the validity of the ranges to the caller for a positive size.
+
+`copy_from` allows overlap (memmove); `copy_from_nonoverlapping` requires
+non-overlapping ranges (memcpy). `zero_elements` writes the all-zero byte
+pattern: before a value of `T` is read back, the caller makes sure that
+pattern is a valid `T`. The byte methods are typed by the pointee: a pointer to
+a wider element is refused with `E_PTR_BULK_BYTE_METHOD`.
+
+```nova
+mut a []int = [1, 2, 3, 4]
+mut b []u8 = [0, 0, 0]
+unsafe {
+    a.ptr().offset(1).copy_from(a.ptr(), 3)       // overlap-safe: [1, 1, 2, 3]
+    a.ptr().offset(1).zero_elements(2)            // [1, 0, 0, 3]
+    b.ptr().fill_bytes(0xFF, 2)                   // [255, 255, 0]
+    ro c = b.ptr().compare_bytes(a.ptr() as *u8, 0)
+}
+```
 
 ## Auto-deref field access (D216 §5)
 
@@ -229,7 +266,7 @@ assert(a.v() == 5)
 | Raw stack address (no promote) | `unsafe { raw &value }` | D216 §4 amend 2 (118.7) |
 | Deref read / store | `p.read()` / `p.write(v)` | D216 amend (174.5) |
 | Indexed read / store | `p.read_at(i)` / `p.write_at(i, v)` | D216 amend (174.5) |
-| Pointer arithmetic | `p.offset(n)` / `p.dist(q)` | D216 amend (174.5) |
+| Pointer arithmetic | `p.offset(n)` / `p.offset_from(q)` | D216 amend (174.5) |
 | Auto-deref field | `p.field` / `p.field = v` | D216 §5 |
 | Unsafe boundary | `unsafe { ... }` block / `unsafe fn` | D216 §8-9 |
 | Function pointer for FFI | `*fn(Args) -> Ret` | D216 §10 |
@@ -351,14 +388,14 @@ lifetime checker, no `'a` parameters, no XOR aliasing. Safety is provided by:
 ```nova
 unsafe {
     ro p2 = p.offset(1)             // element-units step; type is preserved (*T)
-    ro diff = p2.dist(p)            // int (signed element count) — here 1
+    ro diff = p2.offset_from(p)            // int (signed element count) — here 1
     ro v = p2.read()                // deref read
 }
 ```
 
-- `.offset(n)` / `.dist(q)` are the only address arithmetic; the operator
+- `.offset(n)` / `.offset_from(q)` are the only address arithmetic; the operator
   forms `p ± i`, `p - q` and order compares `p < q` are retired
-  (`E_POINTER_OP_USE_METHOD`). Order, when needed, is the sign of `.dist()`.
+  (`E_POINTER_OP_USE_METHOD`). Order, when needed, is the sign of `.offset_from()`.
 - Units: sizeof(T)-scaled (C/Rust convention).
 - `.offset()` does **not** degrade the type — the result is the same `*T`
   (the old "arithmetic degrades to `*uninit T`" rule is gone).
@@ -395,7 +432,7 @@ What **requires** an `unsafe { }` wrap (checker-enforced, D216 §21 map):
 | Narrow cast `uninit T → T` | `u as T` | `E_UNSAFE_T_NARROW_REQUIRES_UNSAFE` |
 
 The raw-pointer intrinsic methods (`.read()` / `.write()` / `.read_at()` /
-`.write_at()` / `.offset()` / `.dist()` / volatile / unaligned / copy) are
+`.write_at()` / `.offset()` / `.offset_from()` / volatile / unaligned / copy) are
 **contractually unsafe**: wrap them in `unsafe { }` — the checker counts them
 as legitimate uses of the block, though a missing wrap around them is not yet
 mechanically rejected (a known enforcement gap, D216 §21 map item 8).
@@ -541,11 +578,17 @@ There is no `null` / `undefined` in the language: an absent pointer is
   `p[i]`, `p[i] = v`, `p ± i`, `p - q`, order compares) or the retired
   mutability-re-asserting cast `p as *mut T` over the same pointee; use the
   intrinsic methods (`.read()` / `.write()` / `.read_at()` / `.write_at()` /
-  `.offset()` / `.dist()`) and source-binding inference for `&`
+  `.offset()` / `.offset_from()`) and source-binding inference for `&`
 - `E_POINTER_RO_ASSIGN` — `p.field = v` or a write-family method call
   (`.write()` / `.write_at()` / …) through a read-only pointee; the writable
   pointee requires the `*mut T` opt-in
-- `E_UNSAFE_REQUIRED` — `raw &x` outside an unsafe context
+- `E_UNSAFE_REQUIRED` — `raw &x` outside an unsafe context, or a raw-pointer
+  method outside one (`.read_at()` / `.offset()` / `.copy_from()` / the bulk
+  memory operations / unaligned and volatile access)
+- `E_PTR_BULK_BYTE_METHOD` — `.fill_bytes()` on a pointer to something other
+  than `u8`, or with a non-`u8` value; `.compare_bytes()` on, or with, a
+  pointer to something other than `u8` (the count of a byte method is in
+  bytes)
 - `E_UNSAFE_CALL_REQUIRES_WRAP` — calling `unsafe fn` without an unsafe wrap
 - `E_UNSAFE_T_READ_REQUIRES_WRAP` — `uninit T` value read without an `unsafe { }` block (V2 §V2.3; the code name kept `UNSAFE` even after the §10a `unsafe T` → `uninit T` type-modifier rename)
 - `E_UNSAFE_ARG_REQUIRES_WRAP` — `uninit T` argument passed without an unsafe wrap (V2 §V2.3b)
@@ -564,7 +607,7 @@ There is no `null` / `undefined` in the language: an absent pointer is
 - `E_PTR_CAST_INVALID_TARGET` — `p as bool / f64 / ...`
 - `E_PTR_ORDER_COMPARE_REQUIRES_UNSAFE` — checker-level gate on pointer order
   compare; the operator form itself is retired (`E_POINTER_OP_USE_METHOD`),
-  use the sign of `.dist()`
+  use the sign of `.offset_from()`
 - `E_INVALID_POINTER_MODIFIER` — `*const T` and others
 - `E_POINTER_PREFIX_MODIFIER` — modifier **before** `*` (`mut * T` / `ro * T` /
   `uninit * T`); use postfix pointee `*mut T` / `*T` / `*uninit T` or binding
@@ -623,7 +666,7 @@ There is no `null` / `undefined` in the language: an absent pointer is
 | Go | `*T` (managed) / `unsafe.Pointer` | `unsafe` package | Nil runtime | `p.field` auto | `unsafe.Pointer` only |
 | **Nova V1** (Plan 115) | `ptr` only | (none) | `null ptr` | (none) | banned |
 | **Nova V2** (Plan 118) | **`*T` family** + `unsafe` | `unsafe { }` + `unsafe fn` (D2 amend) | `Option[*T]` + NPO | `p.field` one-level + operators | gated unsafe |
-| **Nova FINAL** (Plan 138.5 + 174.5) | **postfix pointee** `*T` / `*mut T` / `*uninit T` / `*mut uninit T`; re-pointability = binding (`ro`/`mut`) | (same as V2) + value-T composition rules (§V3.1-V3.2) | `Option[*T]` (only) + NPO | **methods** `.read()`/`.write()` + `p.field` one-level | **methods** `.offset()`/`.dist()` |
+| **Nova FINAL** (Plan 138.5 + 174.5) | **postfix pointee** `*T` / `*mut T` / `*uninit T` / `*mut uninit T`; re-pointability = binding (`ro`/`mut`) | (same as V2) + value-T composition rules (§V3.1-V3.2) | `Option[*T]` (only) + NPO | **methods** `.read()`/`.write()` + `p.field` one-level | **methods** `.offset()`/`.offset_from()` |
 
 ## See also
 

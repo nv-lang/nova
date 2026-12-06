@@ -353,6 +353,8 @@ typedef struct NovaFiberQueue {
     const char*     first_error;
     NovaThrowKind   first_error_kind;     /* USER (default) или CANCEL */
     void*           first_error_reason;   /* box'нутый T для CANCEL, NULL для USER */
+    void*           first_error_payload;
+    NovaTypeId      first_error_tid;
     /* №445 / D462 (2026-08-15): СНИМОК ДИАГНОСТИКИ ПЕРВОЙ ОШИБКИ.
      * throw-site и `?`-propagation-trace живут в per-fiber бакете
      * (Plan 201, NovaFiberErrorState), а переброс наружу происходит
@@ -805,6 +807,14 @@ static inline nova_bool* nova_sched_parked_at(NovaSchedState* st, int slot) {
     nova_bool* ch = __atomic_load_n(&st->parked_chunks[c], __ATOMIC_ACQUIRE);
     return ch ? &ch[o] : NULL;
 }
+/* Atomic read of the parked[] bit. Writers use __atomic store/CAS
+ * (nova_sched.h _nova_park_mark_slot / goready); a plain dereference of the
+ * returned lvalue is a formal data race against them (TSan-confirmed at
+ * runtime.c cancel walk vs _nova_park_mark_slot). NULL-safe. */
+static inline nova_bool nova_sched_parked_load(NovaSchedState* st, int slot) {
+    nova_bool* p = nova_sched_parked_at(st, slot);
+    return p ? (nova_bool)__atomic_load_n((volatile bool*)p, __ATOMIC_ACQUIRE) : (nova_bool)0;
+}
 static inline void** nova_sched_pending_handle_at(NovaSchedState* st, int slot) {
     int c = slot >> NOVA_SCHED_CHUNK_SHIFT, o = slot & NOVA_SCHED_CHUNK_MASK;
     void** ch = __atomic_load_n(&st->pending_handle_chunks[c], __ATOMIC_ACQUIRE);
@@ -855,6 +865,8 @@ static inline void nova_sched_cancel_pending_slot(NovaFiberQueue* scope, int slo
 static inline nova_bool nova_sched_pre_cancelled(NovaFiberQueue* scope, int slot);
 static inline void nova_scope_arm_pre_cancel(NovaFiberQueue* q);
 static inline void nova_scope_release_pre_cancel(NovaFiberQueue* q);
+/* The §12.31 wait of a scope's driver jobs, for every exit of its frame. */
+static inline void nova_scope_drain_driver_jobs(NovaFiberQueue* q);
 /* [221.1 №2060] forward decls, definitions in nova_sched.h: the deadline
  * timer's interrupt count, and the mark / throw pair of a direct wait. */
 static inline void nova_sched_arm_deadline_interrupt(NovaFiberQueue* owner, int slot);
@@ -863,6 +875,10 @@ static inline nova_bool nova_sched_wait_interrupted(NovaFiberQueue* scope, int s
 static inline void nova_sched_note_set(void);
 static inline void nova_sched_wait_interrupt_note(NovaFiberQueue* scope, int slot, int mark);
 static inline void nova_sched_direct_after(void);
+/* [221.1 №2184] publish / retract the timed block armed on the owner's slot. */
+static inline void nova_sched_dl_block_push(NovaFiberQueue* owner, int slot,
+                                            void* block, void** saved);
+static inline void nova_sched_dl_block_pop(NovaFiberQueue* owner, int slot, void* saved);
 /* Registry 221.1 No.2155: runtime.c; the debug dump of the running fiber. */
 void nova_dbg_dump_current_fiber(const char* why);
 /* Plan 83.4.5.1 (2026-05-23): forward decl, definition in nova_sched.h. */
@@ -989,6 +1005,8 @@ static inline void nova_scope_init(NovaFiberQueue* q) {
     q->fiber_error = NULL;
     q->fiber_did_throw = NULL;
     q->first_error = NULL;
+    q->first_error_payload = NULL;
+    q->first_error_tid = NOVA_TID_NONE;
     q->first_error_suppressed = NULL;  /* 173.4 Ф.2(а) */
     nova_abool_init(&q->cancel_requested, false);  /* Plan 83.4.3/B5 */
     q->interrupt_pending = false;
@@ -1042,6 +1060,14 @@ static inline void nova_scope_init(NovaFiberQueue* q) {
     q->owner_scope = _nova_active_scope;
     q->owner_slot  = _nova_active_slot;
     q->early_deadline_timer = NULL;
+    /* [221.1 №TBD-d] was never initialized: a scope that never ran
+     * nova_cancel_token_bind carried stack/heap garbage here, and the
+     * cancel-resource discovery in Nova_Time_after (channels.h) read it as
+     * a NovaCancelToken* — deterministic SIGSEGV for
+     * `ChanReader.close_after` called directly in the main fiber body
+     * (probe: registry entry). NULL = "no bound token", the documented
+     * empty value. */
+    q->bound_token = NULL;
     /* Plan 173.0 Ф.2/Ф.3: per-child retention — lazy-alloc'нутся в
      * nova_scope_alloc_child_slot (первый remote spawn). Idle scope
      * (никогда не spawn'ил remote-ребёнка) = нулевой overhead. */
@@ -1322,7 +1348,9 @@ static inline int nova_scope_alloc_slot(NovaFiberQueue* scope, mco_coro* co) {
 }
 
 static inline void nova_scope_free_slot(NovaFiberQueue* scope, int slot) {
-    if (!scope || slot < 0 || slot >= scope->count) return;
+    /* Acquire-load: pairs with alloc_slot's release-store of count (the
+     * gate runs before slot_lock is taken, so the lock cannot order it). */
+    if (!scope || slot < 0 || slot >= __atomic_load_n(&scope->count, __ATOMIC_ACQUIRE)) return;
     /* Plan 83.11 Ф.3.B: lock so alloc_slot's scan cannot observe this slot
      * as NULL while we are in the middle of other epilogue work (GC root clear).
      * Without the lock, a concurrent alloc_slot could claim this slot before
@@ -1574,6 +1602,14 @@ typedef struct NovaPreCancel {
      * block delivered to this slot (nova_sched.h,
      * `nova_sched_arm_deadline_interrupt`). A running count, not a latch. */
     int dl;
+    /* [221.1 №2184] the `supervised(deadline:/timeout:)` block whose early
+     * timer is armed on this slot right now (a NovaEarlyDl*; NULL when the
+     * owner runs no timed block). Pushed at arm, popped at disarm -- nested
+     * timed blocks of one owner keep a stack through NovaEarlyDl.saved_block.
+     * Unlike `dl`, it IS a latch: `fired` stays set until the block exits,
+     * so a deadline that found the owner BETWEEN two waits of the block is
+     * still honoured by the block's next wait. */
+    void* dl_block;
 } NovaPreCancel;
 
 /* Plan 65 Ф.10: resource cleanup callback registered against a CancelToken.
@@ -2135,6 +2171,11 @@ static inline NovaCancelToken* nova_cancel_token_merge2(
 #define NOVA_PARK_WAIT       1
 #define NOVA_PARK_READY      2
 #define NOVA_PARK_DISPATCHED 3
+/* 221.1 park/wake TSan sweep: committed AND fully descheduled (TLS saved by
+ * the resuming worker). Only from DESC may a waker dispatch directly; a
+ * WAIT->DISPATCHED winner defers the dispatch to the worker's recheck.
+ * Full protocol note at nova_sched.h's goready. */
+#define NOVA_PARK_DESC       4
 
 typedef struct {
     NovaFiberQueue*      _nova_parent_scope;
@@ -2207,12 +2248,29 @@ typedef struct {
      * entry arms it, and again once the entry disarms it ahead of its
      * epilogue). `_nova_cancel_no_handler` (effects.c) longjmps here to retire
      * exactly this one fiber when a cancel arrives with no fail-frame left to
-     * catch it, instead of ending the whole process. LAST base field — MUST be
-     * mirrored as such in ALL THREE codegen SpawnCtx_N layouts (emit_c.rs
-     * emit_spawn + emit_parfor_drain_fiber, emit_detach/emit_detach.rs); same
-     * FATAL-if-forgotten discipline as schedlink above (a missing mirror makes
-     * the runtime's anchor write land on the first user-capture field). */
+     * catch it, instead of ending the whole process. Followed only by
+     * `_nova_select_pool` below (the LAST base field); both are mirrored by
+     * `emit_spawn_ctx_anchor_field` in ALL THREE codegen SpawnCtx_N layouts
+     * (emit_c.rs emit_spawn + emit_parfor_drain_fiber,
+     * emit_detach/emit_detach.rs); same FATAL-if-forgotten discipline as
+     * schedlink above (a missing mirror makes the runtime's anchor write
+     * land on the first user-capture field). */
     NovaFiberAnchor*     _nova_fiber_anchor;
+    /* Plan 244 Ф.2: per-fiber free list of `select` waiters of
+     * std.concurrency.nvchan (a `NovaSelectPool`, channels.h), NULL until
+     * the fiber first returns a waiter. One pointer, so a spawn that never
+     * `select`s pays nothing for it; the block it names is allocated lazily.
+     * The context is an uncollectable block, i.e. a scanned root, so the
+     * waiters in the pool stay reachable. Lifecycle: zero on a fresh
+     * context and on every reuse from the spawn-context pool
+     * (`nova_spawn_pool_acquire` memsets a recycled buffer and sets the
+     * field on a fresh one), dropped with the
+     * context (`nova_spawn_pool_release` frees it) — the pool never moves
+     * to another fiber. Accessed only through nova_fn_nvchan_pool_take /
+     * _give. Mirrored by `emit_spawn_ctx_anchor_field` (after the anchor)
+     * in all three codegen layouts — the same FATAL-if-forgotten rule as
+     * the fields above. LAST base field. */
+    void*                _nova_select_pool;
 } NovaSpawnCtxBase;
 
 /* Plan 83.4.5.7: helper — CAS fiber state. Returns true if CAS succeeded.
@@ -2485,7 +2543,9 @@ static inline void nova_fiber_spawn_into(NovaFiberQueue* q,
     q->fiber_effect_snapshot[q->count] =
         (NovaEffectSnapshot*)nova_alloc(sizeof(NovaEffectSnapshot));
     nova_effect_snapshot_save(q->fiber_effect_snapshot[q->count]);
-    q->count++;
+    /* Release-store pairs with the cross-thread acquire-loads of
+     * scope->count on the wake/cancel paths (nova_sched.h entry gates). */
+    __atomic_store_n(&q->count, q->count + 1, __ATOMIC_RELEASE);
 }
 
 /* Active scope queue + current fiber slot index — used by spawn-entry to
@@ -2595,6 +2655,11 @@ typedef struct NovaResumeOutcome {
  * choose to inline their own restore instead). */
 typedef void (*NovaFiberTlsHook)(void* ctx);
 
+/* Defined in nova_sched.h (included after this header); forward declaration
+ * so nova_resume_fiber's deschedule handshake can complete a wake win that
+ * landed before the fiber was fully descheduled. */
+static inline void _nova_goready_dispatch(mco_coro* co, NovaSpawnCtxBase* base);
+
 static inline NovaResumeOutcome nova_resume_fiber(mco_coro* co, void* tls_ctx,
                                                     NovaFiberTlsHook restore_inner,
                                                     NovaFiberTlsHook save_inner) {
@@ -2660,7 +2725,13 @@ static inline NovaResumeOutcome nova_resume_fiber(mco_coro* co, void* tls_ctx,
         abort();
     }
 
-    if (save_inner) save_inner(tls_ctx);
+    /* A fiber that just ran to completion (MCO_DEAD) freed its worker slot
+     * in its own epilogue (nova_scope_free_slot) BEFORE this point — the
+     * slot may already be reused by a concurrent alloc_slot on another
+     * worker, so saving its TLS back into the scope's per-slot arrays would
+     * race the new occupant (and is useless: the fiber never resumes).
+     * Skip the save for the dead; the outer-TLS restore below still runs. */
+    if (save_inner && mco_status(co) != MCO_DEAD) save_inner(tls_ctx);
 
     /* Restore the caller's TLS. */
     _nova_active_scope  = outer_scope;
@@ -2687,6 +2758,30 @@ static inline NovaResumeOutcome nova_resume_fiber(mco_coro* co, void* tls_ctx,
         _nova_park_unlock_fn  = NULL;
         _nova_park_unlock_arg = NULL;
         fn(arg);
+    }
+
+    if (out.parked) {
+        /* Deschedule handshake (221.1 park/wake TSan sweep, TLS class; full
+         * protocol note at nova_sched.h's goready). The fiber's TLS save
+         * (save_inner above) must be published to whichever thread dispatches
+         * it next. Two cases, decided by one CAS:
+         *  - WAIT -> DESC succeeds: no waker has won yet. DESC (RELEASE)
+         *    publishes the TLS save; a later waker's DESC -> DISPATCHED CAS
+         *    (ACQUIRE) pairs with it and may dispatch directly.
+         *  - CAS fails: a waker already won WAIT -> DISPATCHED while we were
+         *    still descheduling — it deliberately did NOT dispatch. We
+         *    complete the dispatch HERE, in program order after the TLS
+         *    save. (The re-load cannot observe anything but DISPATCHED:
+         *    READY only arises from NIL, and DISPATCHED -> NIL happens only
+         *    after the next resume, which only our dispatch below enables.)
+         * Placed AFTER the deferred park-unlock so a woken lock-waiter never
+         * spins on a mutex this thread still owes a release for. */
+        if (!nova_park_state_cas(co, NOVA_PARK_WAIT, NOVA_PARK_DESC,
+                                 __ATOMIC_RELEASE, __ATOMIC_ACQUIRE)
+            && nova_park_state_load(co) == NOVA_PARK_DISPATCHED) {
+            NovaSpawnCtxBase* pbase = (NovaSpawnCtxBase*)mco_get_user_data(co);
+            if (pbase) _nova_goready_dispatch(co, pbase);
+        }
     }
 
     return out;
@@ -2731,10 +2826,11 @@ static inline int nova_throw_kind_precedence(NovaThrowKind kind) {
  * Это даёт: (1) реальная ошибка surface'ится наружу даже если отмена случилась
  * раньше (Go errgroup первый-wins ТЕРЯЕТ её — у нас нет); (2) **panic ребёнка
  * ВСЕГДА становится primary** (D13 — не глотается уже-записанным USER'ом). */
-static inline void nova_fiber_report_error_diag(const char* msg,
-                                                NovaThrowKind kind,
-                                                void* reason_ptr,
-                                                NovaErrorChain* suppressed) {
+static inline void nova_fiber_report_error_payload_diag(const char* msg,
+                                                       NovaThrowKind kind,
+                                                       void* reason_ptr,
+                                                       void* payload, NovaTypeId tid,
+                                                       NovaErrorChain* suppressed) {
     if (!_nova_active_scope || _nova_active_slot < 0) return;
     _nova_active_scope->fiber_error[_nova_active_slot] = msg;
     NovaFiberQueue* q = _nova_active_scope;
@@ -2742,6 +2838,8 @@ static inline void nova_fiber_report_error_diag(const char* msg,
         q->first_error = msg;
         q->first_error_kind = kind;
         q->first_error_reason = reason_ptr;
+        q->first_error_payload = payload;
+        q->first_error_tid = tid;
         q->first_error_site  = _nova_throw_site;   /* №445/D462 */
         q->first_error_trace = _nova_throw_trace;  /* №445/D462 */
         q->first_error_suppressed = suppressed;   /* 173.4 Ф.2(а) */
@@ -2753,6 +2851,8 @@ static inline void nova_fiber_report_error_diag(const char* msg,
         q->first_error = msg;
         q->first_error_kind = kind;
         q->first_error_reason = reason_ptr;
+        q->first_error_payload = payload;
+        q->first_error_tid = tid;
         q->first_error_site  = _nova_throw_site;   /* №445/D462 */
         q->first_error_trace = _nova_throw_trace;  /* №445/D462 */
         q->first_error_suppressed = suppressed;   /* 173.4 Ф.2(а) */
@@ -2760,6 +2860,13 @@ static inline void nova_fiber_report_error_diag(const char* msg,
     /* USER errors також сигналят cancel_requested (peer fibers пробудятся
      * и выйдут через CANCEL); CANCEL errors не сбрасывают чужие USER'ы. */
     nova_abool_store(&q->cancel_requested, true);
+}
+
+static inline void nova_fiber_report_error_diag(const char* msg,
+                                                NovaThrowKind kind,
+                                                void* reason_ptr,
+                                                NovaErrorChain* suppressed) {
+    nova_fiber_report_error_payload_diag(msg, kind, reason_ptr, NULL, NOVA_TID_NONE, suppressed);
 }
 
 /* Backward-compatible wrapper для existing codegen — старый report_error
@@ -2982,12 +3089,32 @@ static inline bool nova_scope_retain_or_release_child(NovaSpawnCtxBase* dead_ctx
     }
     NovaFiberQueue* parent = dead_ctx->_nova_parent_scope;
     int slot = dead_ctx->_nova_parent_slot;
-    if (slot >= parent->child_capacity || !parent->child_error
-        || parent->child_error[slot].msg == NULL) {
-        return false;  /* clean completion (or slot never grown) — normal release. */
+    /* [221.1, park/wake TSan sweep]: take `child_lock` around the
+     * read-decide-write below — the same spinlock nova_scope_grow_children
+     * holds across its copy+swap of child_error[]/child_ctx[] and
+     * nova_fiber_report_child_diag holds across its slot write. Without it
+     * this thread's plain load of `parent->child_error` can straddle a
+     * concurrent grow's pointer swap (a LATER sibling still spawning on the
+     * parent's thread while THIS earlier child is already being swept on a
+     * worker): the retain-store then lands in the about-to-be-orphaned old
+     * child_ctx[] — the retained ctx silently vanishes for the decision
+     * loop AND the buffer is neither pooled nor freed (the №173/№243
+     * event-loss mechanism, one call site over). TSan-confirmed:
+     * grow's `scope->child_error = new_err` vs this function's read. */
+    int _cl_exp = 0;
+    while (!__atomic_compare_exchange_n(
+                &parent->child_lock, &_cl_exp, 1,
+                false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        _cl_exp = 0;
     }
-    parent->child_ctx[slot] = (void*)dead_ctx;
-    return true;
+    bool retain = !(slot >= parent->child_capacity || !parent->child_error
+                    || parent->child_error[slot].msg == NULL);
+    if (retain) {
+        parent->child_ctx[slot] = (void*)dead_ctx;
+    }
+    __atomic_store_n(&parent->child_lock, 0, __ATOMIC_RELEASE);
+    /* false: clean completion (or slot never grown) — normal release. */
+    return retain;
 }
 
 /* Plan 173.0 Ф.3 (A3.4): forward-decl — defined in runtime.c, declared in
@@ -3114,7 +3241,8 @@ static inline int nova_supervised_step(NovaFiberQueue* q) {
     /* Plan 22 Ф.3/Ф.4: lookup sched-state (если есть parked fiber'ы).
      * NULL значит никто не park'ился — старая логика unchanged. */
     NovaSchedState* sched_st = nova_sched_find_state(q);
-    for (int i = 0; i < q->count; i++) {
+    int _qcnt = __atomic_load_n(&q->count, __ATOMIC_ACQUIRE);
+    for (int i = 0; i < _qcnt; i++) {
         mco_coro* co = q->fibers[i];
         if (co == NULL) continue;
         if (mco_status(co) == MCO_DEAD) {
@@ -3151,8 +3279,9 @@ static inline int nova_supervised_step(NovaFiberQueue* q) {
          * the fiber is 'alive, requeue-in-flight' — count it alive but DO resume
          * it (fall through), since in bootstrap supervised_step IS the dispatcher.
          * Only park_state==WAIT means genuinely-parked → skip+count. */
-        if (sched_st && i < sched_st->capacity && *nova_sched_parked_at(sched_st, i)
-            && nova_park_state_load(co) == NOVA_PARK_WAIT) {
+        if (sched_st && i < sched_st->capacity && nova_sched_parked_load(sched_st, i)
+            && (nova_park_state_load(co) == NOVA_PARK_WAIT
+                || nova_park_state_load(co) == NOVA_PARK_DESC)) {
             alive++;
             continue;
         }
@@ -3180,8 +3309,9 @@ static inline int nova_supervised_step(NovaFiberQueue* q) {
          * на следующий wake/resume. */
         if (ro.dead) {
             nova_fiber_state_store(co, NOVA_FIBER_STATE_DEAD);
-        } else if (sched_st && i < sched_st->capacity && *nova_sched_parked_at(sched_st, i)
-                   && nova_park_state_load(co) == NOVA_PARK_WAIT) {
+        } else if (sched_st && i < sched_st->capacity && nova_sched_parked_load(sched_st, i)
+                   && (nova_park_state_load(co) == NOVA_PARK_WAIT
+                       || nova_park_state_load(co) == NOVA_PARK_DESC)) {
             /* Fiber запарковался во время resume'а (park_state==WAIT). gopark уже
              * store'ил PARKED — НЕ overwrite'ить здесь (correction #4: only WAIT
              * means genuinely-parked; DISPATCHED/NIL = ready → fall to IDLE).
@@ -3614,7 +3744,7 @@ static inline void _nova_scope_deadline_run_once(int64_t deadline_ns) {
  * mechanism that would have needed touching the codegen-mirrored
  * NovaSpawnCtxBase/SpawnCtx_N layout; this is a narrower, additive-only
  * alternative): the timer's own payload is a SEPARATE heap block
- * (`NovaEarlyDl`, collectable since #165) holding only a plain (owner_scope,owner_slot) VALUE
+ * (`NovaEarlyDl`) holding only a plain (owner_scope,owner_slot) VALUE
  * copy — never a pointer back into `q`'s stack frame. `owner_scope` is by
  * construction something that outlives `q` (the scope that owns/resumes
  * the coroutine currently running q's body), so referencing it after `q`
@@ -3623,52 +3753,81 @@ static inline void _nova_scope_deadline_run_once(int64_t deadline_ns) {
  * style unconditional destructors, and wrapping the ENTIRE body in a new
  * try/finally purely to guarantee disarm was judged a materially higher-
  * risk change to emit_supervised than accepting this narrow residual: see
- * window report) leaves the timer armed until it fires. That is NOT
- * memory-safe by itself: the loop's timer heap is then the only holder of
- * `dl`, the collector does not scan it, and once the block is reclaimed
- * and reused the next timer pass reads reused memory (measured: SIGSEGV in
- * uv_timer_stop, Canopus front_routes_test on Oracle 0.1.9 -- a `return`
- * from the body skipped the disarm; the codegen exit lines of commit
- * 1280f98a5 now disarm on every early exit, held by the fixture
- * supervised_timeout_early_return_disarms_early_deadline). The behavioural
+ * window report) leaves the timer armed until it fires. The behavioural
  * residual should a path without exit lines still orphan one is a late,
  * spurious nova_sched_cancel_pending_slot call against whatever the SAME
  * coroutine's owner_slot holds at the (bounded, ≤ the user's own deadline)
  * time the orphaned timer eventually fires — self-correcting if it lands on
  * a genuinely-parked, unrelated op (predicate re-check/re-park, same as any
  * other spurious wake) and a memory-safe no-op if the slot is idle.
- * Single-fire is CAS-guarded
- * (`fired`) against a racing normal disarm; the timer always closes/frees
- * itself exactly once, on whichever path (fire or disarm) wins the CAS. */
+ * Single-fire is CAS-guarded (`fired`) against a racing normal disarm.
+ *
+ * [221.1 №376] OWNERSHIP IS SPLIT IN TWO HALVES, because the two sides
+ * have irreconcilable lifetime rules:
+ *
+ *  - `NovaEarlyDl` (this struct, collectable `nova_alloc`): the SEMANTIC
+ *    state. Codegen reads it after the handle is already closed —
+ *    `nova_scope_early_deadline_fired` runs AFTER
+ *    `nova_scope_disarm_early_deadline` on the timed-out tail path — so
+ *    no C-side free point exists; the collector reclaims it once the
+ *    owning frames die. (№165 tried collectable-with-embedded-handle:
+ *    the libuv-facing pointers then live only in memory Boehm does not
+ *    scan — the loop's timer heap, the malloc'd deferred-close queue —
+ *    and the collector could reclaim a live handle.)
+ *
+ *  - `NovaEarlyDlTimer` (uncollectable `nova_alloc_uncollectable`): the
+ *    LIBUV-FACING half, `uv_timer_t` + back-pointer. Uncollectable blocks
+ *    are Boehm-scanned roots, so `dl` stays reachable for as long as any
+ *    loop-side path (timer heap, deferred close) can still touch it; the
+ *    block is freed exactly once, by its own close callback. Exactly one
+ *    `uv_close` is issued per timer: the CAS winner on `fired` owns the
+ *    teardown (disarm routes it, possibly cross-thread; the fire path
+ *    closes inline on its own loop).
+ *
+ * Loop affinity (the №376 root cause): the timer is armed on the loop of
+ * the worker running the fiber at scope entry, but work-stealing may
+ * migrate the fiber before the body exits, so the disarm can run on a
+ * DIFFERENT thread. `uv_timer_stop`/`uv_close` from a foreign thread are
+ * libuv UB (they race the owning loop's timer-heap mutation — SIGSEGV
+ * here or in the next unrelated loop op, Canopus hub defect 376); like
+ * every other runtime timer (`_nova_sleep_stop_cb` Plan 83.10.2,
+ * `Nova_Time_after`, `nvchan_after_cancel`) the teardown is routed to the
+ * owning loop via `nova_loop_defer_close` on a genuine mismatch.
+ * `uv_close` on a timer implies `uv_timer_stop` (uv__timer_close), so no
+ * explicit stop is issued on either path. */
+typedef struct NovaEarlyDlTimer NovaEarlyDlTimer;
+
 typedef struct {
-    uv_timer_t       timer;        /* MUST stay the first member: uv_close's
-                                     * close_cb receives &timer and frees the
-                                     * whole block through that same address. */
     NovaFiberQueue*  owner_scope;
     int              owner_slot;
     int64_t          deadline_ns;
     nova_atomic_int  fired;        /* 0=armed; CAS 0->1 claims the single
-                                     * fire-or-disarm action. */
+                                     * fire-or-disarm teardown. */
+    void*            saved_block;  /* [221.1 №2184] the owner slot's previous
+                                     * armed block (nesting); restored by
+                                     * nova_scope_disarm_early_deadline. */
+    NovaEarlyDlTimer* tb;          /* libuv-facing half, see above */
 } NovaEarlyDl;
 
-/* Plan 221.1 №165 [fix, found via the "fiber stack overflow" crash this
- * window's own testing produced]: this used to be `nova_free_uncollectable`
- * on an `nova_alloc_uncollectable`-allocated `dl` — a genuine use-after-free.
- * `uv_close`'s close_cb runs on a LATER loop iteration, not synchronously —
- * by the time the NORMAL path (right after the body, unconditionally) calls
- * nova_scope_disarm_early_deadline, the fire-path's own uv_close may ALREADY
- * have run this callback on an earlier pump of the SAME loop, freeing `dl`
- * out from under the disarm call's `&dl->fired` CAS. `dl` is now a plain
- * `nova_alloc` (collectable, GC-scanned) block instead — no manual free at
- * all; Boehm reclaims it once nothing (not `q->early_deadline_timer`, not
- * any local) references it anymore, which is always AFTER both the fire
- * path and the disarm path are done touching it (conservative GC cannot
- * collect out from under a live read, unlike a hand-rolled free). The
- * struct is tiny (~40 bytes) and one per `supervised(deadline:/timeout:)`
- * scope — same accepted-tiny-leak-shape as ctx_pins/spawn-pool arrays
- * elsewhere in this file, not a growing/unbounded leak. */
+struct NovaEarlyDlTimer {
+    uv_timer_t    timer;           /* MUST stay the first member: uv_close's
+                                     * close_cb receives &timer and frees the
+                                     * whole block through that same address. */
+    NovaEarlyDl*  dl;              /* semantic half (collectable); keeps it
+                                     * GC-reachable while any loop-side path
+                                     * can still touch the handle. */
+};
+
+/* [221.1 №376] the close callback frees ONLY the libuv-facing half, on
+ * the loop thread that owns the handle — the one place where freeing is
+ * provably safe (libuv guarantees no further callback on the handle after
+ * uv_close completes, and exactly one uv_close is issued per timer, by
+ * the CAS winner on `dl->fired`). The semantic half (`NovaEarlyDl`) is
+ * collectable and may still be read afterwards by codegen
+ * (`nova_scope_early_deadline_fired` runs after the disarm) — freeing it
+ * here was the №165 use-after-free. */
 static void _nova_early_dl_close_cb(uv_handle_t* h) {
-    (void)h;
+    nova_free_uncollectable((NovaEarlyDlTimer*)h);
 }
 
 /* libuv timers use millisecond ticks. Round the delay up and verify the
@@ -3680,7 +3839,9 @@ static inline uint64_t _nova_early_dl_delay_ms(int64_t remaining_ns) {
 }
 
 static void _nova_early_dl_timer_cb(uv_timer_t* h) {
-    NovaEarlyDl* dl = (NovaEarlyDl*)h;
+    /* Runs on the loop that owns the handle — the only thread ever allowed
+     * to touch it besides a loop-routed disarm (№376). */
+    NovaEarlyDl* dl = ((NovaEarlyDlTimer*)h)->dl;
     int64_t remaining_ns = dl->deadline_ns - time_monotonic_ns();
     if (remaining_ns > 0) {
         nova_timer_start_rel(h, _nova_early_dl_timer_cb, _nova_early_dl_delay_ms(remaining_ns));
@@ -3708,8 +3869,16 @@ static void _nova_early_dl_timer_cb(uv_timer_t* h) {
          * the legacy libuv path instead, which nova_sched_cancel_pending_slot
          * alone already handles (pre-existing #165 coverage). */
         _nova_cancel_via_driver_slot(dl->owner_scope, dl->owner_slot);
+        /* Teardown owned by this path (CAS won): close on our own loop.
+         * uv_close implies uv_timer_stop (uv__timer_close). */
+        uv_close((uv_handle_t*)&((NovaEarlyDlTimer*)h)->timer,
+                 _nova_early_dl_close_cb);
     }
-    uv_close((uv_handle_t*)&dl->timer, _nova_early_dl_close_cb);
+    /* CAS lost: nova_scope_disarm_early_deadline claimed the teardown and
+     * routed exactly one uv_close to this loop (possibly via the deferred
+     * queue) — a second uv_close here would trip libuv's !closing assert.
+     * If this callback re-armed above before the deferred close lands, the
+     * deferred uv_close simply stops the re-armed timer. */
 }
 
 /* Arms the early-deadline timer for `q` (no-op, returns NULL, when `q` has
@@ -3720,19 +3889,27 @@ static void _nova_early_dl_timer_cb(uv_timer_t* h) {
  * back off the scope. */
 static inline void* nova_scope_arm_early_deadline(NovaFiberQueue* q) {
     if (!q || q->deadline_ns == 0) return NULL;
-    /* Plan 221.1 №165: collectable (nova_alloc), NOT nova_alloc_uncollectable
-     * — see _nova_early_dl_close_cb's doc comment for why manual free was a
-     * use-after-free here. */
+    /* [221.1 №376] two halves: `dl` collectable (codegen reads it after
+     * close — see _nova_early_dl_close_cb), `tb` uncollectable (Boehm-
+     * scanned root, so `dl` stays reachable while the handle lives in
+     * libuv/deferred-close memory the collector does not scan). */
     NovaEarlyDl* dl = (NovaEarlyDl*)nova_alloc(sizeof(NovaEarlyDl));
+    NovaEarlyDlTimer* tb = (NovaEarlyDlTimer*)nova_alloc_uncollectable(sizeof *tb);
+    tb->dl = dl;
+    dl->tb = tb;
     dl->owner_scope = q->owner_scope;
     dl->owner_slot  = q->owner_slot;
     dl->deadline_ns = q->deadline_ns;
     nova_aint_init(&dl->fired, 0);
-    uv_timer_init(nova_current_loop(), &dl->timer);
+    uv_timer_init(nova_current_loop(), &tb->timer);
     int64_t remaining_ns = q->deadline_ns - time_monotonic_ns();
     uint64_t remaining_ms = _nova_early_dl_delay_ms(remaining_ns);
-    nova_timer_start_rel(&dl->timer, _nova_early_dl_timer_cb, remaining_ms);
+    nova_timer_start_rel(&tb->timer, _nova_early_dl_timer_cb, remaining_ms);
     q->early_deadline_timer = dl;
+    /* [221.1 №2184] publish BEFORE any wait of the body can run: from here
+     * the block's direct waits see `fired` whether or not the timer found
+     * them parked at the deadline. */
+    nova_sched_dl_block_push(dl->owner_scope, dl->owner_slot, dl, &dl->saved_block);
     return dl;
 }
 
@@ -3755,9 +3932,28 @@ static inline void nova_scope_disarm_early_deadline(void* handle) {
     int32_t expect = 0;
     if (__atomic_compare_exchange_n(&dl->fired, &expect, 1, 0,
                                      __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
-        uv_timer_stop(&dl->timer);
-        uv_close((uv_handle_t*)&dl->timer, _nova_early_dl_close_cb);
+        /* [221.1 №376] loop affinity: the fiber may have been stolen to a
+         * different worker since the arm, and uv_timer_stop/uv_close from a
+         * foreign thread are libuv UB (they corrupt the owning loop's timer
+         * heap — the Canopus hub SIGSEGV class). Route the close to the
+         * owning loop on a genuine mismatch, exactly like
+         * _nova_sleep_stop_cb (Plan 83.10.2) / nvchan_after_cancel. The
+         * explicit uv_timer_stop the old code issued is redundant: uv_close
+         * on a timer stops it (uv__timer_close). `tb` is uncollectable and
+         * freed only by the close callback this call routes, so it is alive
+         * here even if the fire path already lost its CAS. */
+        uv_timer_t* t = &dl->tb->timer;
+        if (nova_current_loop() == t->loop) {
+            uv_close((uv_handle_t*)t, _nova_early_dl_close_cb);
+        } else {
+            nova_loop_defer_close(t->loop, (uv_handle_t*)t,
+                                  _nova_early_dl_close_cb);
+        }
     }
+    /* [221.1 №2184] retract on EVERY exit of the body (normal, early return,
+     * thrown) -- a `fired` block left published would interrupt the owner's
+     * later waits that belong to no timed block. */
+    nova_sched_dl_block_pop(dl->owner_scope, dl->owner_slot, dl->saved_block);
 }
 
 /* Plan 173.0 Ф.3 (A3.5): internal decision hook — called once per retained
@@ -3914,7 +4110,7 @@ static inline void nova_rethrow_scope_diag(const char* err_cstr, NovaThrowKind k
         return;  /* unreachable */
     }
     if (kind == NOVA_THROW_PANIC) {
-        nv_panic_ex(msg, suppressed);
+        nv_panic_payload_ex(msg, payload, tid, suppressed);
         return;  /* unreachable */
     }
     nova_throw_ex(msg, suppressed);
@@ -4038,9 +4234,13 @@ typedef struct NovaIdleDumpState {
     int      armed;
     struct NovaIdleDumpState* prev;
 } NovaIdleDumpState;
-static NOVA_THREAD_LOCAL struct NovaIdleDumpState* _nova_idledump_active = NULL;
-static NOVA_THREAD_LOCAL uv_timer_t _nova_idledump_timer;
-static NOVA_THREAD_LOCAL nova_bool _nova_idledump_timer_started = 0;
+/* [221.1 №TBD, class "mutable static in a header-only runtime"] defined in
+ * runtime.c, extern here: `static` TLS in a header gives every multi-TU
+ * part its own trio, so the idle-dump timer armed via one part's
+ * _nova_idledump_touch would tick against another part's NULL state. */
+extern NOVA_THREAD_LOCAL struct NovaIdleDumpState* _nova_idledump_active;
+extern NOVA_THREAD_LOCAL uv_timer_t _nova_idledump_timer;
+extern NOVA_THREAD_LOCAL nova_bool _nova_idledump_timer_started;
 static void _nova_idledump_tick(uv_timer_t* h) {
     (void)h;
     NovaIdleDumpState* st = _nova_idledump_active;
@@ -4080,6 +4280,30 @@ static inline void _nova_idledump_arm(NovaIdleDumpState* st) {
 static inline void _nova_idledump_disarm(NovaIdleDumpState* st) {
     st->armed = 0;
     if (_nova_idledump_active == st) _nova_idledump_active = st->prev;
+}
+
+/* Plan 83.11 §12.31: wait for driver to finish processing any in-flight
+ * CANCEL_SCOPE jobs that hold a pointer to this scope. NovaFiberQueue is
+ * stack-allocated by codegen; if we return now while the driver still has
+ * a job referencing q, the next stack frame reuses the memory and the
+ * driver's deref reads garbage → SEGV in `_nova_driver_handle_cancel_scope`.
+ * See §12.31 for VEH-localized crash analysis. ACQUIRE load synchronizes
+ * with the driver's RELEASE decrement at end of handle_cancel_scope.
+ *
+ * Every exit of the scope's frame goes through here, the join's tail AND
+ * the early exit of a `supervised(cancel:/timeout:/deadline:)` body
+ * (221.1 №TBD): binding an already-cancelled token delivers the cancel at
+ * once, which submits the job before the body runs a single line, and a
+ * `return` from the body leaves the function without ever reaching the
+ * join. The exit lines of the block drain the counter for the same reason
+ * the tail does -- the frame must outlive the job. */
+static inline void nova_scope_drain_driver_jobs(NovaFiberQueue* q) {
+    while (nova_aint_load(&q->pending_driver_jobs) > 0) {
+        uv_run(nova_current_loop(), UV_RUN_NOWAIT);
+        if (nova_aint_load(&q->pending_driver_jobs) > 0) {
+            uv_sleep(1);  /* yield ~1ms; driver thread is independent of our loop */
+        }
+    }
 }
 
 static inline void nova_supervised_run_impl(NovaFiberQueue* q,
@@ -4286,21 +4510,8 @@ static inline void nova_supervised_run_impl(NovaFiberQueue* q,
     if (_watchdog_enabled) {
         nova_runtime_set_watchdog_scope(NULL);
     }
-    /* Plan 83.11 §12.31: wait for driver to finish processing any in-flight
-     * CANCEL_SCOPE jobs that hold a pointer to this scope. NovaFiberQueue is
-     * stack-allocated by codegen; if we return now while the driver still has
-     * a job referencing q, the next stack frame reuses the memory and the
-     * driver's deref reads garbage → SEGV in `_nova_driver_handle_cancel_scope`.
-     * See §12.31 for VEH-localized crash analysis. ACQUIRE load synchronizes
-     * with the driver's RELEASE decrement at end of handle_cancel_scope. */
-    {
-        while (nova_aint_load(&q->pending_driver_jobs) > 0) {
-            uv_run(nova_current_loop(), UV_RUN_NOWAIT);
-            if (nova_aint_load(&q->pending_driver_jobs) > 0) {
-                uv_sleep(1);  /* yield ~1ms; driver thread is independent of our loop */
-            }
-        }
-    }
+    /* Plan 83.11 §12.31: the scope's frame outlives its driver jobs. */
+    nova_scope_drain_driver_jobs(q);
     /* [196.6 / D466 §6 class]: same guarantee for the WORKER-side post-mortem
      * sweep of remote children (mco_destroy → retain_or_release_child →
      * pool_release). A child's epilogue decrements pending_remote INSIDE the
@@ -4530,7 +4741,9 @@ static inline void nova_supervised_run_impl(NovaFiberQueue* q,
             NovaThrowKind _rk = q->first_error ? q->first_error_kind
                                                : q->first_error_atomic_kind;
             if (_rk == NOVA_THROW_PANIC) {
-                nova_rethrow_scope_diag(err, NOVA_THROW_PANIC, NULL, NOVA_TID_NONE, _nv_suppressed,
+                void* payload = q->first_error ? q->first_error_payload : q->first_error_atomic_payload;
+                NovaTypeId tid = q->first_error ? q->first_error_tid : q->first_error_atomic_tid;
+                nova_rethrow_scope_diag(err, NOVA_THROW_PANIC, payload, tid, _nv_suppressed,
                                    &q->first_error_site, &q->first_error_trace);
                 /* unreachable */
             }

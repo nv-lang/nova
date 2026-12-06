@@ -1,0 +1,120 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT done
+// EXPECT_TIMEOUT_MS 120000
+//
+// Registry 221.1 №TBD (Canopus hub defect 376) — stress carrier.
+//
+// SHAPE. 32 askers, 400 rounds each, one fast servant. Every round is the
+// hub's daemon-management shape:
+//     supervised(timeout: 500ms) { reply.rx.recv() }
+// The deadline is far above the answer time, so the DOMINANT path is the
+// normal disarm of the early-deadline timer (№165) — not its fire. The
+// `recv()` parks the asker fiber; under M:N the wake from the servant's
+// worker resumes it on a DIFFERENT worker, so the disarm runs on a thread
+// that does not own the timer's loop. String churn keeps the collector
+// busy while handles are armed.
+//
+// DEFECT (fixed): nova_scope_disarm_early_deadline issued
+// uv_timer_stop + uv_close on the disarming thread. Those are libuv UB
+// from a foreign thread: heap_remove raced the owning loop's timer-heap
+// mutation and corrupted it; the SIGSEGV then surfaced either in the
+// disarm itself (uv_timer_stop) or in the NEXT loop op of the victim —
+// the Canopus hub died in uv_timer_start of net.c's drain path and in
+// uv_timer_stop of this disarm, 4 of 5 hub runs. Fix: the teardown is
+// routed to the owning loop (nova_loop_defer_close on a genuine
+// mismatch), exactly like _nova_sleep_stop_cb / nvchan_after_cancel; the
+// uv_timer_t moved to an uncollectable block freed by its close callback,
+// so no GC-invisible holder (timer heap, deferred-close queue) can
+// outlive the memory.
+//
+// NOT DETERMINISTIC: the crash needs a genuine cross-thread interleaving;
+// a single run of this fixture may pass on a broken runtime. It is a
+// soak/stress carrier (same honesty note as m2211_2050): before the fix
+// the Canopus hub scenario crashed 4/5; after the fix 5/5 clean hub runs
+// plus this fixture's rounds. The behavioural pins below (all askers
+// answered, no timeout ever fired) hold on every runtime.
+module standalone.m2211_376_early_deadline_disarm_foreign_loop
+
+import std.concurrency.nvchan.{Chan, ChanTx, ChanRx}
+import std.time.duration
+
+type Req value {
+    ro n int
+    ro reply ChanTx[int]
+}
+
+fn servant(reqs ChanRx[Req], stop ChanRx[int]) Time -> () {
+    mut going = true
+    while going {
+        match stop.try_recv() {
+            Some(_) => { going = false }
+            None => ()
+        }
+        match reqs.try_recv() {
+            None => ()
+            Some(r) => {
+                ro sent = r.reply.try_send(r.n)
+                ()
+            }
+        }
+        1.to_millis().sleep()
+    }
+}
+
+fn asker(reqs ChanTx[Req], rounds int) Time -> int {
+    mut answered = 0
+    for k in 0..rounds {
+        ro reply = Chan[int].new(1)
+        ro sent = reqs.try_send(Req { n: k, reply: reply.tx })
+        // GC pressure while the early-deadline timer is armed.
+        mut churn = ""
+        for i in 0..20 {
+            churn = "${churn}x${i}"
+        }
+        with Fail[TimeoutError] = |_e| {
+            ()
+        } {
+            match supervised(timeout: 500.to_millis()) { reply.rx.recv() } {
+                Some(v) => {
+                    if v == k {
+                        answered += 1
+                    }
+                }
+                None => ()
+            }
+        }
+    }
+    answered
+}
+
+fn main() Time Detach {
+    ro askers = 32
+    ro rounds = 400
+    ro reqs = Chan[Req].new(askers * 2)
+    ro stop = Chan[int].new(1)
+    ro results = Chan[int].new(askers)
+    detach { servant(reqs.rx, stop.rx) }
+    ro total = supervised {
+        for a in 0..askers {
+            spawn {
+                ro got = asker(reqs.tx, rounds)
+                ro sent = results.tx.send(got)
+                ()
+            }
+        }
+        mut sum = 0
+        for a in 0..askers {
+            match results.rx.recv() {
+                Some(v) => { sum += v }
+                None => ()
+            }
+        }
+        sum
+    }
+    ro stop_sent = stop.tx.try_send(1)
+    if total == askers * rounds {
+        println("done")
+    } else {
+        println("lost answers: ${total} of ${askers * rounds}")
+    }
+}

@@ -1,0 +1,81 @@
+// EXPECT_STDOUT str transform temporaries ok
+module standalone.str_transform_temporaries
+
+import std.unicode
+
+fn owned(s str) -> str => StringBuilder.new(cap: s.byte_len()).append(s).into_str()
+
+fn check_form(label str, input str, expected str, compat bool, same bool) Io -> int {
+    ro warm = if compat { input.to_nfkc() } else { input.to_nfc() }
+    assert(warm == expected)
+    ro before = Mem.alloc_count()
+    ro result = if compat { input.to_nfkc() } else { input.to_nfc() }
+    ro count = Mem.alloc_count() - before
+    assert(result == expected)
+    if same { assert((input.ptr() as int) == (result.ptr() as int)) }
+    println("${label}: ${count}")
+    count
+}
+
+fn check_case(lower str, upper str, title str) Io -> int {
+    ro folded_s = lower.fold_case()
+    ro lower_s = lower.to_lower()
+    ro upper_s = upper.to_upper()
+    ro title_s = title.to_title()
+    assert(folded_s == lower && lower_s == lower && upper_s == upper && title_s == title)
+    ro before = Mem.alloc_count()
+    ro folded = lower.fold_case()
+    ro lowered = lower.to_lower()
+    ro raised = upper.to_upper()
+    ro titled = title.to_title()
+    ro count = Mem.alloc_count() - before
+    assert(folded == lower && lowered == lower && raised == upper && titled == title)
+    assert((folded.ptr() as int) == (lower.ptr() as int))
+    assert((lowered.ptr() as int) == (lower.ptr() as int))
+    assert((raised.ptr() as int) == (upper.ptr() as int))
+    assert((titled.ptr() as int) == (title.ptr() as int))
+    println("case (four calls): ${count}")
+    count
+}
+
+fn check_utf8_cursor(s str) Io -> int {
+    ro before = Mem.alloc_count()
+    ro count = s.chars().count()
+    mut chars = s.chars()
+    ro first = chars.next()
+    ro remaining = chars.count()
+    mut indices = chars.indices()
+    ro second = indices.next()
+    ro third = indices.next()
+    ro fourth = indices.next()
+    ro end = indices.next()
+    ro allocations = Mem.alloc_count() - before
+    assert(count == 4 && remaining == 3 && first == Some('a'))
+    assert(second == Some((1, 'é')))
+    assert(third == Some((3, '文')))
+    assert(fourth == Some((6, '😀')) && end == None)
+    println("UTF-8 cursor: ${allocations}")
+    allocations
+}
+
+fn main() Io -> () {
+    // U+01FA composes in two steps: A + ring -> Å, then Å + acute -> Ǻ.
+    ro input = owned("café Ǻ 한 漢字")
+    assert((input.ptr() as int) != ("café Ǻ 한 漢字".ptr() as int))
+    ro nfc = check_form("NFC", input, input, false, true)
+    ro nfkc = check_form("NFKC", input, input, true, true)
+    assert("A\u{030a}\u{0301}".to_nfc() == "Ǻ")
+    assert("Á\u{0323}".to_nfc() == "Ạ\u{0301}")
+    assert("\u{1100}\u{1161}\u{11a8}".to_nfc() == "각")
+    assert("가\u{11a8}".to_nfc() == "각")
+    assert("Ａ ﬃ".to_nfkc() == "A ffi")
+    assert("é\u{0315}\u{0300}".to_nfd() == "e\u{0301}\u{0300}\u{0315}")
+    assert("Ａ ﬃ".to_nfkd() == "A ffi")
+    ro blocked = owned("e\u{030b}\u{0301}")
+    ro _ = check_form("NFC blocked mark", blocked, blocked, false, true)
+    ro _ = check_form("NFKC compatibility expansion", "Ａ ﬃ", "A ffi", true, false)
+    ro cases = check_case(owned("élan"), owned("ÉLAN"), owned("Élan"))
+    ro cursor = check_utf8_cursor(owned("aé文😀"))
+    assert(nfc == 0 && nfkc == 0 && cases == 0 && cursor <= 4)
+    println("str transform temporaries ok")
+}

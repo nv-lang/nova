@@ -133,7 +133,7 @@ struct SelectWaiter {
  */
 struct Nova_ChannelState {
     /* ── Group A: mostly read + cold writes ── */
-    nova_mutex_t      mu;
+    nova_park_mutex_t      mu;
     nova_atomic_bool  closed;        /* Plan 44.1 R1 A2: fast-path read без lock; under-lock re-check */
     /* Plan 44.1 Ф.2 B7: optional cleanup hook fired when this channel
      * loses a select race (другая arm выиграла, эта не нужна).
@@ -228,7 +228,7 @@ static NovaStopMode _nova_channel_waiter_stop_cb(void* handle) {
 
 /* Helper to release channel mutex from nova_sched_park_with_unlock callback. */
 static inline void _nova_unlock_mutex_cb(void* arg) {
-    nova_mutex_unlock((nova_mutex_t*)arg);
+    nova_park_mutex_unlock((nova_park_mutex_t*)arg);
 }
 
 /* ── Factory ───────────────────────────────────────────────────── */
@@ -239,7 +239,7 @@ static inline Nova_ChannelPair nova_channel_new(int64_t capacity) {
         nova_throw(nova_str_from_cstr("Channel.new: capacity must be >= 1"));
     }
     Nova_ChannelState* st = (Nova_ChannelState*)nova_alloc(sizeof(Nova_ChannelState));
-    nova_mutex_init(&st->mu);
+    nova_park_mutex_init(&st->mu);
     st->buf          = (nova_int*)nova_alloc((size_t)capacity * sizeof(nova_int));
     st->cap          = capacity;
     st->head         = 0;
@@ -358,20 +358,20 @@ static inline NovaOpt_nova_int nova_chan_reader_recv(Nova_ChanReader* rx) {
     if (nova_abool_load(&st->closed)) {
         /* Closed flag set. Need lock to check count > 0 (data может быть
          * в буфере — closed не drains). Если count == 0 → return None. */
-        nova_mutex_lock(&st->mu);
+        nova_park_mutex_lock(&st->mu);
         if (st->count > 0) {
             nova_int v = st->buf[st->head];
             st->head = (st->head + 1) % st->cap;
             st->count--;
             (void)_nova_channel_wake_send(st);
-            nova_mutex_unlock(&st->mu);
+            nova_park_mutex_unlock(&st->mu);
             return (NovaOpt_nova_int){ .tag = NOVA_TAG_Option_Some, .value = v };
         }
-        nova_mutex_unlock(&st->mu);
+        nova_park_mutex_unlock(&st->mu);
         return (NovaOpt_nova_int){ .tag = NOVA_TAG_Option_None, .value = 0 };
     }
 
-    nova_mutex_lock(&st->mu);
+    nova_park_mutex_lock(&st->mu);
 
     /* Try take immediately under lock. */
     if (st->count > 0) {
@@ -380,12 +380,12 @@ static inline NovaOpt_nova_int nova_chan_reader_recv(Nova_ChanReader* rx) {
         st->count--;
         /* Promote a parked sender into the freed slot. */
         (void)_nova_channel_wake_send(st);
-        nova_mutex_unlock(&st->mu);
+        nova_park_mutex_unlock(&st->mu);
         return (NovaOpt_nova_int){ .tag = NOVA_TAG_Option_Some, .value = v };
     }
     /* Re-check closed under lock (Plan 44.1 A2 TOCTOU). */
     if (nova_abool_load(&st->closed)) {
-        nova_mutex_unlock(&st->mu);
+        nova_park_mutex_unlock(&st->mu);
         return (NovaOpt_nova_int){ .tag = NOVA_TAG_Option_None, .value = 0 };
     }
 
@@ -404,7 +404,7 @@ static inline NovaOpt_nova_int nova_chan_reader_recv(Nova_ChanReader* rx) {
     NovaFiberQueue* sc = _nova_active_scope;
     int             sl = _nova_active_slot;
     if (!sc || sl < 0) {
-        nova_mutex_unlock(&st->mu);
+        nova_park_mutex_unlock(&st->mu);
         nova_throw(nova_str_from_cstr("recv called outside fiber context"));
     }
 
@@ -438,7 +438,7 @@ static inline NovaOpt_nova_int nova_chan_reader_recv(Nova_ChanReader* rx) {
      * The waiter is cancelled: release the lock the park would have
      * released and fall through to the cancelled check below. */
     if (nova_abool_load(&w->cancelled)) {
-        nova_mutex_unlock(&st->mu);
+        nova_park_mutex_unlock(&st->mu);
     } else {
     /* Plan 44.1 R2 C6: atomically transition to parked state + release lock. */
     nova_sched_park_with_unlock(sc, sl, _nova_unlock_mutex_cb, &st->mu);
@@ -446,7 +446,7 @@ static inline NovaOpt_nova_int nova_chan_reader_recv(Nova_ChanReader* rx) {
     nova_sched_unregister_pending(sc, sl);
 
     /* Plan 44.1 R3-7 + C2: re-acquire lock, check fired/cancelled, drain. */
-    nova_mutex_lock(&st->mu);
+    nova_park_mutex_lock(&st->mu);
 
     /* If cancel_scope cancelled us, throw. cancelled flag was set by
      * stop_cb without acquiring the lock; we observe it now.
@@ -466,7 +466,7 @@ static inline NovaOpt_nova_int nova_chan_reader_recv(Nova_ChanReader* rx) {
      * are always both true together — same stop_cb, same caller). */
     if (nova_abool_load(&sc->cancel_requested) || nova_abool_load(&w->cancelled)) {
         if (w->channel) _nova_waiter_unlink_locked(w);
-        nova_mutex_unlock(&st->mu);
+        nova_park_mutex_unlock(&st->mu);
         nova_throw_cancel_reason(
             nova_str_from_cstr("scope cancelled"),
             sc->cancel_reason_ptr);
@@ -477,7 +477,7 @@ static inline NovaOpt_nova_int nova_chan_reader_recv(Nova_ChanReader* rx) {
     if (fired) {
         nova_int v = w->recv_val;
         /* waiter already unlinked by wake helper */
-        nova_mutex_unlock(&st->mu);
+        nova_park_mutex_unlock(&st->mu);
         return (NovaOpt_nova_int){ .tag = NOVA_TAG_Option_Some, .value = v };
     }
 
@@ -489,42 +489,42 @@ static inline NovaOpt_nova_int nova_chan_reader_recv(Nova_ChanReader* rx) {
         st->head = (st->head + 1) % st->cap;
         st->count--;
         (void)_nova_channel_wake_send(st);
-        nova_mutex_unlock(&st->mu);
+        nova_park_mutex_unlock(&st->mu);
         return (NovaOpt_nova_int){ .tag = NOVA_TAG_Option_Some, .value = v };
     }
     if (nova_abool_load(&st->closed)) {
-        nova_mutex_unlock(&st->mu);
+        nova_park_mutex_unlock(&st->mu);
         return (NovaOpt_nova_int){ .tag = NOVA_TAG_Option_None, .value = 0 };
     }
     /* [M-chan-spurious-wake-retry]: open + empty + not fired = SPURIOUS wake
      * — loop back and re-park. Returning None here lied «closed» to the
      * consumer (see function header). */
-    nova_mutex_unlock(&st->mu);
+    nova_park_mutex_unlock(&st->mu);
   }
 }
 
 static inline NovaChanTryResult nova_chan_reader_try_recv(Nova_ChanReader* rx) {
     Nova_ChannelState* st = rx->state;
-    nova_mutex_lock(&st->mu);
+    nova_park_mutex_lock(&st->mu);
     if (st->count == 0) {
         NovaChanTryTag tag = nova_abool_load(&st->closed) ?
                               NOVA_CHAN_TRY_CLOSED : NOVA_CHAN_TRY_EMPTY;
-        nova_mutex_unlock(&st->mu);
+        nova_park_mutex_unlock(&st->mu);
         return (NovaChanTryResult){ .tag = tag, .value = 0 };
     }
     nova_int v = st->buf[st->head];
     st->head = (st->head + 1) % st->cap;
     st->count--;
     (void)_nova_channel_wake_send(st);
-    nova_mutex_unlock(&st->mu);
+    nova_park_mutex_unlock(&st->mu);
     return (NovaChanTryResult){ .tag = NOVA_CHAN_TRY_OK, .value = v };
 }
 
 /* Snapshot read accessors. count/cap accessed под lock'ом; closed atomic. */
 static inline nova_int  nova_chan_reader_len(Nova_ChanReader* rx) {
-    nova_mutex_lock(&rx->state->mu);
+    nova_park_mutex_lock(&rx->state->mu);
     nova_int n = (nova_int)rx->state->count;
-    nova_mutex_unlock(&rx->state->mu);
+    nova_park_mutex_unlock(&rx->state->mu);
     return n;
 }
 static inline nova_int  nova_chan_reader_capacity(Nova_ChanReader* rx) {
@@ -539,9 +539,9 @@ static inline nova_bool nova_chan_reader_is_closed(Nova_ChanReader* rx) {
  * immediately (reader_closed atomic load fast-path). */
 static inline void nova_chan_reader_close(Nova_ChanReader* rx) {
     Nova_ChannelState* st = rx->state;
-    nova_mutex_lock(&st->mu);
+    nova_park_mutex_lock(&st->mu);
     if (nova_abool_load(&st->reader_closed)) {
-        nova_mutex_unlock(&st->mu);
+        nova_park_mutex_unlock(&st->mu);
         return;
     }
     nova_abool_store(&st->reader_closed, true);
@@ -554,7 +554,7 @@ static inline void nova_chan_reader_close(Nova_ChanReader* rx) {
         _nova_waiter_unlink_locked(w);
         nova_sched_wake(w->scope, w->slot);
     }
-    nova_mutex_unlock(&st->mu);
+    nova_park_mutex_unlock(&st->mu);
 }
 
 /* ── Sender ────────────────────────────────────────────────────── */
@@ -575,11 +575,11 @@ static inline nova_bool nova_chan_writer_send(Nova_ChanWriter* tx, nova_int v) {
         return 0;
     }
 
-    nova_mutex_lock(&st->mu);
+    nova_park_mutex_lock(&st->mu);
 
     /* Re-check closed under lock. */
     if (nova_abool_load(&st->closed) || nova_abool_load(&st->reader_closed)) {
-        nova_mutex_unlock(&st->mu);
+        nova_park_mutex_unlock(&st->mu);
         return 0;
     }
 
@@ -587,7 +587,7 @@ static inline nova_bool nova_chan_writer_send(Nova_ChanWriter* tx, nova_int v) {
      * skip the buffer entirely если есть recv-waiter. */
     if (st->recv_waiters) {
         if (_nova_channel_wake_recv_with_value(st, v)) {
-            nova_mutex_unlock(&st->mu);
+            nova_park_mutex_unlock(&st->mu);
             return 1;
         }
         /* All recv_waiters were cancelled — fall through to push. */
@@ -598,7 +598,7 @@ static inline nova_bool nova_chan_writer_send(Nova_ChanWriter* tx, nova_int v) {
         int64_t tail = (st->head + st->count) % st->cap;
         st->buf[tail] = v;
         st->count++;
-        nova_mutex_unlock(&st->mu);
+        nova_park_mutex_unlock(&st->mu);
         return 1;
     }
 
@@ -609,7 +609,7 @@ static inline nova_bool nova_chan_writer_send(Nova_ChanWriter* tx, nova_int v) {
     NovaFiberQueue* sc = _nova_active_scope;
     int             sl = _nova_active_slot;
     if (!sc || sl < 0) {
-        nova_mutex_unlock(&st->mu);
+        nova_park_mutex_unlock(&st->mu);
         nova_throw(nova_str_from_cstr("send called outside fiber context"));
     }
 
@@ -636,13 +636,13 @@ static inline nova_bool nova_chan_writer_send(Nova_ChanWriter* tx, nova_int v) {
      * not park (SYNC stop_cb, wake already spent) — release the lock the
      * park would have released; the cancelled check follows the re-lock. */
     if (nova_abool_load(&w->cancelled)) {
-        nova_mutex_unlock(&st->mu);
+        nova_park_mutex_unlock(&st->mu);
     } else {
     nova_sched_park_with_unlock(sc, sl, _nova_unlock_mutex_cb, &st->mu);
     }
     nova_sched_unregister_pending(sc, sl);
 
-    nova_mutex_lock(&st->mu);
+    nova_park_mutex_lock(&st->mu);
 
     /* Plan 49 Ф.2: kind=CANCEL + reason — отмена не должна re-throw'иться
      * как Fail в supervised_run.
@@ -650,7 +650,7 @@ static inline nova_bool nova_chan_writer_send(Nova_ChanWriter* tx, nova_int v) {
      * matching comment above (same rationale, `send()` twin). */
     if (nova_abool_load(&sc->cancel_requested) || nova_abool_load(&w->cancelled)) {
         if (w->channel) _nova_waiter_unlink_locked(w);
-        nova_mutex_unlock(&st->mu);
+        nova_park_mutex_unlock(&st->mu);
         nova_throw_cancel_reason(
             nova_str_from_cstr("scope cancelled"),
             sc->cancel_reason_ptr);
@@ -661,7 +661,7 @@ static inline nova_bool nova_chan_writer_send(Nova_ChanWriter* tx, nova_int v) {
     nova_bool closed_now = nova_abool_load(&st->closed) ||
                            nova_abool_load(&st->reader_closed);
     if (w->channel) _nova_waiter_unlink_locked(w);
-    nova_mutex_unlock(&st->mu);
+    nova_park_mutex_unlock(&st->mu);
 
     if (fired) return 1;
     if (closed_now) return 0;
@@ -675,26 +675,26 @@ static inline nova_bool nova_chan_writer_send(Nova_ChanWriter* tx, nova_int v) {
 
 static inline NovaChanTryResult nova_chan_writer_try_send(Nova_ChanWriter* tx, nova_int v) {
     Nova_ChannelState* st = tx->state;
-    nova_mutex_lock(&st->mu);
+    nova_park_mutex_lock(&st->mu);
     if (nova_abool_load(&st->closed) || nova_abool_load(&st->reader_closed)) {
-        nova_mutex_unlock(&st->mu);
+        nova_park_mutex_unlock(&st->mu);
         return (NovaChanTryResult){ .tag = NOVA_CHAN_TRY_CLOSED, .value = 0 };
     }
     /* Direct hand-off to parked receiver. */
     if (st->recv_waiters) {
         if (_nova_channel_wake_recv_with_value(st, v)) {
-            nova_mutex_unlock(&st->mu);
+            nova_park_mutex_unlock(&st->mu);
             return (NovaChanTryResult){ .tag = NOVA_CHAN_TRY_OK, .value = 0 };
         }
     }
     if (st->count >= st->cap) {
-        nova_mutex_unlock(&st->mu);
+        nova_park_mutex_unlock(&st->mu);
         return (NovaChanTryResult){ .tag = NOVA_CHAN_TRY_EMPTY, .value = 0 };
     }
     int64_t tail = (st->head + st->count) % st->cap;
     st->buf[tail] = v;
     st->count++;
-    nova_mutex_unlock(&st->mu);
+    nova_park_mutex_unlock(&st->mu);
     return (NovaChanTryResult){ .tag = NOVA_CHAN_TRY_OK, .value = 0 };
 }
 
@@ -712,7 +712,7 @@ static inline void nova_chan_writer_close(Nova_ChanWriter* tx) {
      * decrements + earlier writes by other writers. */
     nova_thread_fence_acquire();
 
-    nova_mutex_lock(&st->mu);
+    nova_park_mutex_lock(&st->mu);
     nova_abool_store(&st->closed, true);
     /* Wake all parked recv- and send-waiters under lock.
      *
@@ -738,7 +738,7 @@ static inline void nova_chan_writer_close(Nova_ChanWriter* tx) {
         _nova_waiter_unlink_locked(w);
         nova_sched_wake(w->scope, w->slot);
     }
-    nova_mutex_unlock(&st->mu);
+    nova_park_mutex_unlock(&st->mu);
 }
 
 /* Plan 30 Ф.2: clone creates a second writer sharing the same channel
@@ -752,9 +752,9 @@ static inline Nova_ChanWriter* nova_chan_writer_clone(Nova_ChanWriter* tx) {
 }
 
 static inline nova_int  nova_chan_writer_len(Nova_ChanWriter* tx) {
-    nova_mutex_lock(&tx->state->mu);
+    nova_park_mutex_lock(&tx->state->mu);
     nova_int n = (nova_int)tx->state->count;
-    nova_mutex_unlock(&tx->state->mu);
+    nova_park_mutex_unlock(&tx->state->mu);
     return n;
 }
 static inline nova_int  nova_chan_writer_capacity(Nova_ChanWriter* tx) {
@@ -923,7 +923,7 @@ static inline int nova_select_try_immediate(SelectCtx* ctx) {
         if (!arm->chan || !arm->guard) continue;
         Nova_ChannelState* st = arm->chan;
 
-        nova_mutex_lock(&st->mu);
+        nova_park_mutex_lock(&st->mu);
         if (arm->is_recv) {
             /* Plan 173 Ф.3 п.3: value-ready fires для `Some(v)=rx`/`_=rx`, но
              * НЕ для `None=rx` (None-арм ждёт closed+empty, не значение). */
@@ -932,7 +932,7 @@ static inline int nova_select_try_immediate(SelectCtx* ctx) {
                 st->head = (st->head + 1) % st->cap;
                 st->count--;
                 (void)_nova_channel_wake_send(st);
-                nova_mutex_unlock(&st->mu);
+                nova_park_mutex_unlock(&st->mu);
                 ctx->which = idx; ctx->recv_val = v;
                 _nova_select_fire_lost(ctx);
                 return 1;
@@ -941,7 +941,7 @@ static inline int nova_select_try_immediate(SelectCtx* ctx) {
              * bound `Some(v) = rx` НЕ fires (нет значения). Plan 173 Ф.3 п.3. */
             if (nova_abool_load(&st->closed) && st->count == 0
                 && (arm->wildcard || arm->want_none)) {
-                nova_mutex_unlock(&st->mu);
+                nova_park_mutex_unlock(&st->mu);
                 ctx->which = idx; ctx->recv_val = 0;
                 _nova_select_fire_lost(ctx);
                 return 1;
@@ -953,7 +953,7 @@ static inline int nova_select_try_immediate(SelectCtx* ctx) {
                 /* Hand-off to parked receiver if any (direct-copy). */
                 if (st->recv_waiters &&
                     _nova_channel_wake_recv_with_value(st, arm->send_val)) {
-                    nova_mutex_unlock(&st->mu);
+                    nova_park_mutex_unlock(&st->mu);
                     ctx->which = idx;
                     _nova_select_fire_lost(ctx);
                     return 1;
@@ -962,13 +962,13 @@ static inline int nova_select_try_immediate(SelectCtx* ctx) {
                 int64_t tail = (st->head + st->count) % st->cap;
                 st->buf[tail] = arm->send_val;
                 st->count++;
-                nova_mutex_unlock(&st->mu);
+                nova_park_mutex_unlock(&st->mu);
                 ctx->which = idx;
                 _nova_select_fire_lost(ctx);
                 return 1;
             }
         }
-        nova_mutex_unlock(&st->mu);
+        nova_park_mutex_unlock(&st->mu);
     }
     return 0;
 }
@@ -998,7 +998,7 @@ static inline nova_bool _nova_select_ready(void* arg) {
         if (w->scope && nova_abool_load(&w->cancelled)) return true;
 
         Nova_ChannelState* st = arm->chan;
-        nova_mutex_lock(&st->mu);
+        nova_park_mutex_lock(&st->mu);
         /* The transfer and unlink must finish before we read its result.
          * Also detect a channel that became ready before registration. */
         nova_bool closed = nova_abool_load(&st->closed);
@@ -1010,7 +1010,7 @@ static inline nova_bool _nova_select_ready(void* arg) {
             ready = ready || (!closed && !nova_abool_load(&st->reader_closed) &&
                               st->count < st->cap);
         }
-        nova_mutex_unlock(&st->mu);
+        nova_park_mutex_unlock(&st->mu);
         if (ready) return true;
     }
     return false;
@@ -1096,14 +1096,14 @@ static inline void nova_select_park(SelectCtx* ctx) {
         w->base.scope = NULL;
         if (!arm->chan || !arm->guard) continue;
         Nova_ChannelState* st = arm->chan;
-        nova_mutex_lock(&st->mu);
+        nova_park_mutex_lock(&st->mu);
         nova_bool cl  = nova_abool_load(&st->closed);
         nova_bool rcl = nova_abool_load(&st->reader_closed);
         /* Plan 173 Ф.3 п.3: не регистрируем waiter на closed-канал для recv
          * (closed+empty) и для `None=rx` на любом closed (см. can_unblock). */
         if ((arm->is_recv && cl && (st->count == 0 || arm->want_none)) ||
             (!arm->is_recv && (cl || rcl))) {
-            nova_mutex_unlock(&st->mu);
+            nova_park_mutex_unlock(&st->mu);
             continue;
         }
         w->base.scope    = scope;
@@ -1118,7 +1118,7 @@ static inline void nova_select_park(SelectCtx* ctx) {
         nova_abool_init(&w->base.cancelled, false);
         w->arm_idx       = i;
         _nova_waiter_insert_locked(&w->base);
-        nova_mutex_unlock(&st->mu);
+        nova_park_mutex_unlock(&st->mu);
         nova_sched_register_pending(scope, slot, w, _nova_select_waiter_stop_cb);
         registered++;
     }
@@ -1131,11 +1131,11 @@ static inline void nova_select_park(SelectCtx* ctx) {
         SelectWaiter* w = &ctx->waiters[i];
         if (!w->base.scope) continue;
         Nova_ChannelState* st = ctx->arms[i].chan;
-        nova_mutex_lock(&st->mu);
+        nova_park_mutex_lock(&st->mu);
         if (w->base.channel) {
             _nova_waiter_unlink_locked(&w->base);
         }
-        nova_mutex_unlock(&st->mu);
+        nova_park_mutex_unlock(&st->mu);
     }
 
     /* Plan 49 Ф.2: kind=CANCEL (select-сайт).
@@ -1203,7 +1203,12 @@ static inline void nova_select_park(SelectCtx* ctx) {
  *                       maximum, not running sample).
  *
  * Bench-history snapshot is dumped via Time.timer_stats() — see fibers.h.
- */
+ *
+ * [221.1 №TBD] every access to these counters is __atomic RELAXED: timers
+ * are armed/fired/cancelled on several loop threads concurrently, and the
+ * old plain ++/-- lost increments under M:N (torn metrics, no torn
+ * correctness — nothing arbitrates on these values, so no happens-before
+ * is needed). */
 typedef struct {
     int64_t alloc_total;
     int64_t alloc_active;
@@ -1241,7 +1246,14 @@ static NovaTimerStats _nova_timer_stats = {0};
 typedef struct NovaAfterState {
     uv_timer_t              timer;
     Nova_ChanWriter*        tx;
-    bool                    cancelled;  /* set once timer is stopped/closed early */
+    nova_atomic_int         claimed;    /* [221.1 №TBD-c] CAS 0->1: the single
+                                         * fire-or-cancel teardown owner. Was a
+                                         * plain bool `cancelled` — three paths
+                                         * (fire on the loop, cancel-token from
+                                         * any thread, select-lost cleanup)
+                                         * check-and-set it non-atomically, and
+                                         * two simultaneous winners issued a
+                                         * double uv_close (the 376 class). */
     /* Plan 65 Ф.10: cancel-token integration. When timer is allocated inside
      * `supervised(cancel: tok)` scope, we register ourselves as a cancel
      * resource on `tok`. `cancel_token_ref` is the token; `cancel_slot` is
@@ -1261,8 +1273,10 @@ typedef struct NovaAfterState {
 } NovaAfterState;
 
 /* Plan 65 Ф.10/Ф.11: helpers to maintain metrics + cancel-slot
- * de-registration safely. Idempotent — alive-flag prevents double-decrement
- * when timer is cancelled by both on_select_lost and on cancel_resource_cb.
+ * de-registration safely. Idempotent — alive-flag prevents double-decrement.
+ * Since [221.1 №TBD-c] only the winner of the `claimed` CAS ever calls
+ * this, the alive-flag is single-writer; it stays as a cheap guard for the
+ * arm-failure paths.
  *
  * Counters are ALWAYS maintained (cost = 1 incr/decr per alloc/fire/cancel)
  * so that TimerMetrics.timer_*() queries (Plan 175 Ф.1; ex-Time.timer_*())
@@ -1270,11 +1284,11 @@ typedef struct NovaAfterState {
 static inline void _nova_after_metrics_dec(NovaAfterState* st, bool counted_as_cancel) {
     if (!st || !st->metrics_alive) return;
     st->metrics_alive = false;
-    _nova_timer_stats.alloc_active--;
+    __atomic_fetch_sub(&_nova_timer_stats.alloc_active, 1, __ATOMIC_RELAXED);
     if (counted_as_cancel) {
-        _nova_timer_stats.cancelled++;
+        __atomic_fetch_add(&_nova_timer_stats.cancelled, 1, __ATOMIC_RELAXED);
     } else {
-        _nova_timer_stats.fired++;
+        __atomic_fetch_add(&_nova_timer_stats.fired, 1, __ATOMIC_RELAXED);
     }
 }
 
@@ -1301,12 +1315,11 @@ static void _nova_after_close_cb(uv_handle_t* h) {
 
 static void _nova_after_timer_cb(uv_timer_t* h) {
     NovaAfterState* st = (NovaAfterState*)h->data;
-    if (st->cancelled) return;  /* select wake cancelled us; do nothing */
-    /* Plan 44.1 audit round 7 (2026-05-12): set cancelled BEFORE uv_close —
-     * без этого _nova_after_on_select_lost мог сделать второй uv_close
-     * (libuv assert(0) в core.c:694 на повторном endgame).
-     * Order: cancelled-flag → try_send (idempotent) → writer_close → uv_close. */
-    st->cancelled = true;
+    /* [221.1 №TBD-c] single-teardown claim: only the CAS winner closes.
+     * A loser (cancel-token or select-lost already claimed) closes nothing
+     * — its deferred uv_close owns the handle. */
+    int32_t expect = 0;
+    if (!nova_aint_cas(&st->claimed, &expect, 1)) return;
     /* Plan 65 Ф.10/Ф.11: counts as fired + clean cancel-slot. */
     _nova_after_metrics_dec(st, /*counted_as_cancel=*/false);
     _nova_after_unregister_from_token(st);
@@ -1319,11 +1332,15 @@ static void _nova_after_timer_cb(uv_timer_t* h) {
 
 /* Plan 44.1 Ф.2 B7: on_select_lost callback — invoked from nova_select_park
  * when Time.after-arm did NOT win. Stops timer + closes uv handle so
- * background event-loop no longer dispatches us. Idempotent via `cancelled`. */
+ * background event-loop no longer dispatches us. Idempotent via the
+ * `claimed` CAS. */
 static void _nova_after_on_select_lost(Nova_ChannelState* st) {
     NovaAfterState* after = (NovaAfterState*)st->cleanup_data;
-    if (!after || after->cancelled) return;
-    after->cancelled = true;
+    if (!after) return;
+    /* [221.1 №TBD-c] single-teardown claim (CAS): the fire path or the
+     * cancel-token path may already own the close — then this is a no-op. */
+    int32_t expect = 0;
+    if (!nova_aint_cas(&after->claimed, &expect, 1)) return;
     /* Plan 65 Ф.10/Ф.11: counts as cancelled + clean cancel-slot. */
     _nova_after_metrics_dec(after, /*counted_as_cancel=*/true);
     _nova_after_unregister_from_token(after);
@@ -1335,8 +1352,8 @@ static void _nova_after_on_select_lost(Nova_ChannelState* st) {
      * (worker W's loop). on_select_lost fires from any fiber's thread — possibly
      * a different worker W' after migration. Use defer_close so uv_close runs on
      * W's loop thread. uv_close implies uv_timer_stop — no explicit stop needed.
-     * The _nova_after_timer_cb checks `cancelled` first, so a racing timer fire
-     * after this point is harmless. */
+     * The _nova_after_timer_cb loses the claim CAS on a racing fire, so a
+     * fire after this point closes nothing. */
     nova_loop_defer_close(after->timer.loop, (uv_handle_t*)&after->timer,
                           _nova_after_close_cb);
 }
@@ -1345,22 +1362,25 @@ static void _nova_after_on_select_lost(Nova_ChannelState* st) {
  * CancelToken this timer is registered against fires `cancel()`.
  *
  * The token has already cleared its own slot when this is called — so
- * we don't need to unregister. We do need to set the cancelled flag,
- * tick metrics, and close the libuv handle.
+ * we don't need to unregister. We do need to claim the teardown, tick
+ * metrics, and close the libuv handle.
  *
- * Race contract: this callback may execute concurrently with the normal
- * timer fire / on_select_lost cleanup. The `cancelled` flag is the single
- * source of truth — atomicity is guaranteed by single-thread bootstrap
- * (callbacks all run inside the libuv loop). Under M:N (Plan 23) this
- * MUST become atomic.
+ * Race contract ([221.1 №TBD-c], was: "Under M:N this MUST become
+ * atomic" — M:N is the default runtime now, the MUST came due): this
+ * callback may execute concurrently with the normal timer fire /
+ * on_select_lost cleanup on other threads. The atomic `claimed` CAS is
+ * the single source of truth — only the winner closes; the losers return
+ * without touching the handle (a double uv_close is the 376 SIGSEGV
+ * class).
  *
  * Plan 83.10.2 (2026-05-26): cancel() fires from any thread (e.g. main
  * calling tok.cancel() while the timer lives on a worker's loop).
  * uv_close must run on the timer's loop thread — use defer_close. */
 static void _nova_after_cancel_resource_cb(void* handle) {
     NovaAfterState* after = (NovaAfterState*)handle;
-    if (!after || after->cancelled) return;
-    after->cancelled = true;
+    if (!after) return;
+    int32_t expect = 0;
+    if (!nova_aint_cas(&after->claimed, &expect, 1)) return;
     /* Slot already cleared by cancel_reason loop; nothing to unregister. */
     after->cancel_token_ref = NULL;
     after->cancel_slot = -1;
@@ -1368,7 +1388,8 @@ static void _nova_after_cancel_resource_cb(void* handle) {
     nova_chan_writer_close(after->tx);
     /* Plan 83.10.2: defer uv_close to the timer's loop thread.
      * uv_close implies uv_timer_stop — explicit stop not needed.
-     * The timer_cb guards on `cancelled`, so a racing fire is harmless. */
+     * The timer_cb loses the claim CAS on a racing fire and closes
+     * nothing. */
     nova_loop_defer_close(after->timer.loop, (uv_handle_t*)&after->timer,
                           _nova_after_close_cb);
 }
@@ -1398,7 +1419,7 @@ static inline Nova_ChanReader* Nova_Time_after(nova_int ms) {
      * nova_alloc_uncollectable aborts itself on OOM. */
     NovaAfterState* st = (NovaAfterState*)nova_alloc_uncollectable(sizeof(NovaAfterState));
     st->tx = pair.tx;
-    st->cancelled = false;
+    nova_aint_init(&st->claimed, 0);
     st->cancel_token_ref = NULL;
     st->cancel_slot      = -1;
     st->metrics_alive    = false;
@@ -1414,10 +1435,18 @@ static inline Nova_ChanReader* Nova_Time_after(nova_int ms) {
     pair.rx->state->cleanup_data   = st;
     /* Plan 65 Ф.10/Ф.11: register with bound CancelToken (if any) +
      * tick alloc counter. Counters are always maintained. */
-    _nova_timer_stats.alloc_total++;
-    _nova_timer_stats.alloc_active++;
-    if ((int64_t)ms > _nova_timer_stats.longest_pending_ms) {
-        _nova_timer_stats.longest_pending_ms = (int64_t)ms;
+    __atomic_fetch_add(&_nova_timer_stats.alloc_total, 1, __ATOMIC_RELAXED);
+    __atomic_fetch_add(&_nova_timer_stats.alloc_active, 1, __ATOMIC_RELAXED);
+    {
+        /* Relaxed CAS-max: rolling maximum, races only lose a smaller
+         * candidate to a larger one — never a torn value. */
+        int64_t cur = __atomic_load_n(&_nova_timer_stats.longest_pending_ms,
+                                      __ATOMIC_RELAXED);
+        while ((int64_t)ms > cur &&
+               !__atomic_compare_exchange_n(&_nova_timer_stats.longest_pending_ms,
+                                            &cur, (int64_t)ms, 0,
+                                            __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
+        }
     }
     st->metrics_alive = true;
     /* Discover bound cancel-token via TLS-current scope's reverse pointer. */
@@ -1426,8 +1455,9 @@ static inline Nova_ChanReader* Nova_Time_after(nova_int ms) {
         int slot = nova_cancel_token_register_resource(
             tok, st, _nova_after_cancel_resource_cb);
         /* slot == -1 means token was already cancelled — callback was
-         * invoked immediately, which set cancelled=true and closed handle.
-         * Caller still gets a (closed) reader — recv() returns None. */
+         * invoked immediately, which claimed the teardown and closed the
+         * handle. Caller still gets a (closed) reader — recv() returns
+         * None. */
         if (slot >= 0) {
             st->cancel_token_ref = tok;
             st->cancel_slot      = slot;
@@ -1519,6 +1549,229 @@ static inline Nova_ChanReader* nova_chan_reader_close_after_ns(int64_t nanos) {
     return Nova_Time_after((nova_int)ms);
 }
 
+/* ── Plan 244 Ф.2: callback timer for `ChanRx.close_after` of
+ * std.concurrency.nvchan ───────────────────────────────────────────────
+ *
+ * The Nova-level channel needs what Nova_Time_after gives the intrinsic
+ * one: a libuv timer that runs with NO fiber. This primitive knows nothing
+ * about channels — it calls a `fn() -> ()` closure once, on the loop
+ * thread, and frees itself. Everything else (the channel, the closed
+ * state, the select-arm cleanup) lives in nvchan.nv.
+ *
+ * Lifecycle, the same contract as Nova_Time_after's claim flag:
+ *   nova_fn_nvchan_after(nanos, cb)  arm; nanos < 0 aborts; rounds UP to ms
+ *   fire                              runs cb once, then closes the handle
+ *   nova_fn_nvchan_after_cancel(h)   stop a timer that has not fired
+ *
+ * [221.1 №TBD-a/b, the 376 class] two defects fixed here, symmetric to the
+ * early-deadline fix (4cf7c9fb2):
+ *
+ *  1. fire and cancel raced on a PLAIN `bool stopped`: both did
+ *     check-and-set non-atomically, so a cancel on a worker and a fire on
+ *     the loop could both pass the check and both issue uv_close — a
+ *     double close of one handle (endgame-list corruption in release
+ *     builds, the 376 SIGSEGV signature). `claimed` is now nova_atomic_int
+ *     and the CAS 0->1 winner is the SINGLE teardown owner; a fire that
+ *     loses runs no cb and closes nothing (cancel's deferred close owns
+ *     the handle).
+ *
+ *  2. cancel-after-fire was a use-after-free: the close callback freed the
+ *     whole block, while the Nova side keeps the handle as a raw `int`
+ *     and cancel is documented idempotent — it read `stopped` from freed
+ *     memory. Ownership is now split exactly like NovaEarlyDl /
+ *     NovaEarlyDlTimer: the SEMANTIC half (NovaAfterCb: cb + claimed) is
+ *     collectable and stays alive as long as the user's handle value does
+ *     (the collector is conservative and the scanned uncollectable core
+ *     points back to it while the handle lives in libuv hands); the
+ *     LIBUV-FACING half (NovaAfterCbCore: uv_timer_t + back-pointer) is
+ *     uncollectable and freed exactly once, by its own close callback. */
+typedef struct NovaAfterCbCore NovaAfterCbCore;
+
+typedef struct NovaAfterCb {
+    NovaClosBase     cb;
+    nova_atomic_int  claimed;   /* CAS 0->1: single fire-or-cancel teardown */
+    NovaAfterCbCore* core;
+} NovaAfterCb;
+
+struct NovaAfterCbCore {
+    uv_timer_t   timer;         /* MUST stay first: close_cb gets &timer */
+    NovaAfterCb* st;
+};
+
+static void nova_after_cb_close(uv_handle_t* h) {
+    /* Frees ONLY the libuv-facing half, on the owning loop thread, exactly
+     * once (only the CAS winner routes a close). The semantic half is
+     * collectable and may still be read by a later idempotent cancel. */
+    nova_free_uncollectable((NovaAfterCbCore*)h);
+}
+
+static void nova_after_cb_fire(uv_timer_t* h) {
+    NovaAfterCbCore* core = (NovaAfterCbCore*)h;
+    NovaAfterCb* st = core->st;
+    int32_t expect = 0;
+    if (nova_aint_cas(&st->claimed, &expect, 1)) {
+        ((void (*)(void*))st->cb.fn)(st->cb.env);
+        /* uv_close implies uv_timer_stop (uv__timer_close). */
+        uv_close((uv_handle_t*)&core->timer, nova_after_cb_close);
+    }
+    /* CAS lost: cancel claimed the teardown and deferred exactly one
+     * uv_close to this loop — closing here would double-close. */
+}
+
+/* `extern "nova" fn nvchan_after(nanos i64, cb fn() -> ()) -> int`:
+ * returns the handle (0 on a failed arm — nothing to cancel later). */
+static inline nova_int nova_fn_nvchan_after(nova_int nanos, NovaClosBase* cb) {
+    if (nanos < 0) {
+        fprintf(stderr, "nova: ChanRx.close_after: negative duration %lld ns\n",
+                (long long)nanos);
+        abort();
+    }
+    NovaAfterCb* st = (NovaAfterCb*)nova_alloc(sizeof(NovaAfterCb));
+    NovaAfterCbCore* core = (NovaAfterCbCore*)nova_alloc_uncollectable(sizeof *core);
+    core->st = st;
+    st->core = core;
+    st->cb = *cb;
+    nova_aint_init(&st->claimed, 0);
+    int rc = uv_timer_init(nova_current_loop(), &core->timer);
+    if (rc != 0) {
+        fprintf(stderr, "nova: nvchan_after: uv_timer_init failed: %s\n",
+                uv_strerror(rc));
+        nova_free_uncollectable(core);
+        return 0;
+    }
+    int64_t ms = (nanos + 999999) / 1000000;
+    if (ms < 1) ms = 1;
+    rc = nova_timer_start_rel(&core->timer, nova_after_cb_fire, (uint64_t)ms);
+    if (rc != 0) {
+        fprintf(stderr, "nova: nvchan_after: uv_timer_start failed: %s\n",
+                uv_strerror(rc));
+        uv_close((uv_handle_t*)&core->timer, nova_after_cb_close);
+        return 0;
+    }
+    return (nova_int)(intptr_t)st;
+}
+
+/* `extern "nova" fn nvchan_after_cancel(h int)`. Idempotent — safe after
+ * the timer fired and closed: `st` is collectable and outlives the user's
+ * handle value, `claimed` says the teardown already has an owner. The
+ * handle may live on another worker's loop: route the close there
+ * (Plan 83.10.2, as Nova_Time_after). */
+static inline nova_unit nova_fn_nvchan_after_cancel(nova_int h) {
+    if (h == 0) return NOVA_UNIT;
+    NovaAfterCb* st = (NovaAfterCb*)(intptr_t)h;
+    int32_t expect = 0;
+    if (nova_aint_cas(&st->claimed, &expect, 1)) {
+        nova_loop_defer_close(st->core->timer.loop,
+                              (uv_handle_t*)&st->core->timer,
+                              nova_after_cb_close);
+    }
+    return NOVA_UNIT;
+}
+
+/* ── Plan 244 Ф.2: per-fiber pool of nvchan `select` waiters ────────────
+ *
+ * A `select` allocates one waiter per arm and throws it away; in a hot
+ * loop that is the bulk of its cost. The waiters go back to the fiber that
+ * ran the `select` (`NovaSpawnCtxBase::_nova_select_pool`, fibers.h) and
+ * are taken again by its next one. Typed in the `.nv` layer; here a waiter
+ * is an opaque pointer and the caller names its kind with a stable `key`
+ * (the emitter's hash of the waiter's monomorphic type — receive and send
+ * waiters of one element type differ).
+ *
+ *   nova_fn_nvchan_pool_take(key)   pop a waiter of that kind, or NULL
+ *   nova_fn_nvchan_pool_give(k, p)  push it back (dropped when the pool is
+ *                                    full or the caller is not a fiber)
+ *
+ * Outside a fiber (the main thread) take yields nothing and give drops
+ * the waiter: the caller allocates, as before the pool. The table is
+ * allocated on the first give — only fibers that run a `select` own one.
+ * Single-owner by construction: a context is touched only by its running
+ * fiber, so there is no lock. [INV-PROPERTY] What the caller must
+ * guarantee before a give: the waiter is unlinked from its channel and
+ * holds no slot, channel or payload reference (the `.nv` layer's `leave`
+ * does exactly that before it gives the waiter back). */
+#define NOVA_SELECT_POOL_ROWS 8    /* waiter kinds per fiber */
+#define NOVA_SELECT_POOL_CAP  16   /* waiters of one kind per fiber */
+
+typedef struct {
+    intptr_t key;
+    int      count;
+    void*    items[NOVA_SELECT_POOL_CAP];
+} NovaSelectPoolRow;
+
+typedef struct {
+    NovaSelectPoolRow rows[NOVA_SELECT_POOL_ROWS];
+} NovaSelectPool;
+
+static inline NovaSelectPool* nova_select_pool_of_running(void) {
+    mco_coro* co = mco_running();
+    if (!co) return NULL;               /* main thread: no fiber context */
+    return (NovaSelectPool*)((NovaSpawnCtxBase*)mco_get_user_data(co))->_nova_select_pool;
+}
+
+/* Observability for the acceptance fixture: how many takes were served
+ * from a pool and how many found nothing (the caller allocated). One copy
+ * per PROGRAM: defined in runtime.c, declared here. A `static` definition
+ * in this header would give every TU its own pair — and the test runner
+ * splits a large CU into `<stem>_partK.c` TUs, so a `select` in one part
+ * and the stat read in another would see disjoint counters (a falsely red
+ * nvchan_select_pool under the mega-CU). */
+extern nova_atomic_int _nova_select_pool_takes;
+extern nova_atomic_int _nova_select_pool_misses;
+
+static inline nova_int nova_fn_nvchan_pool_stat_takes(void) {
+    return (nova_int)nova_aint_load(&_nova_select_pool_takes);
+}
+
+static inline nova_int nova_fn_nvchan_pool_stat_misses(void) {
+    return (nova_int)nova_aint_load(&_nova_select_pool_misses);
+}
+
+static inline void* nova_fn_nvchan_pool_take(nova_int key) {
+    NovaSelectPool* pool = nova_select_pool_of_running();
+    if (!pool) {
+        nova_aint_inc(&_nova_select_pool_misses);
+        return NULL;
+    }
+    for (int i = 0; i < NOVA_SELECT_POOL_ROWS; i++) {
+        NovaSelectPoolRow* r = &pool->rows[i];
+        if (r->key == (intptr_t)key && r->count > 0) {
+            void* p = r->items[--r->count];
+                            r->items[r->count] = NULL;
+            nova_aint_inc(&_nova_select_pool_takes);
+            return p;
+        }
+    }
+    nova_aint_inc(&_nova_select_pool_misses);
+    return NULL;
+}
+
+static inline void nova_fn_nvchan_pool_give(nova_int key, void* node) {
+    if (!node) return;
+    mco_coro* co = mco_running();
+    if (!co) return;                    /* not a fiber: nothing to keep it */
+    NovaSpawnCtxBase* base = (NovaSpawnCtxBase*)mco_get_user_data(co);
+    if (!base->_nova_select_pool) {
+        void* p = nova_alloc(sizeof(NovaSelectPool));   /* zeroed */
+        if (!p) return;
+        base->_nova_select_pool = p;
+    }
+    NovaSelectPool* pool = (NovaSelectPool*)base->_nova_select_pool;
+    NovaSelectPoolRow* free_row = NULL;
+    for (int i = 0; i < NOVA_SELECT_POOL_ROWS; i++) {
+        NovaSelectPoolRow* r = &pool->rows[i];
+        if (r->count > 0 && r->key == (intptr_t)key) {
+            if (r->count < NOVA_SELECT_POOL_CAP) r->items[r->count++] = node;
+            return;
+        }
+        if (r->count == 0) free_row = r;   /* empty: reusable for any kind */
+    }
+    if (!free_row) return;              /* too many waiter kinds on one fiber */
+    free_row->key = (intptr_t)key;
+    free_row->items[0] = node;
+    free_row->count = 1;
+}
+
 /* Plan 65 Ф.12.1 / D124: Monotonic.now() — runtime entry. Allocates a
  * Nova_Monotonic record on the GC heap with current uv_hrtime() nanos.
  *
@@ -1588,11 +1841,11 @@ typedef struct {
 
 static inline Nova_TimerStats nova_time_timer_stats(void) {
     Nova_TimerStats r;
-    r.alloc_total        = _nova_timer_stats.alloc_total;
-    r.alloc_active       = _nova_timer_stats.alloc_active;
-    r.fired              = _nova_timer_stats.fired;
-    r.cancelled          = _nova_timer_stats.cancelled;
-    r.longest_pending_ms = _nova_timer_stats.longest_pending_ms;
+    r.alloc_total        = __atomic_load_n(&_nova_timer_stats.alloc_total, __ATOMIC_RELAXED);
+    r.alloc_active       = __atomic_load_n(&_nova_timer_stats.alloc_active, __ATOMIC_RELAXED);
+    r.fired              = __atomic_load_n(&_nova_timer_stats.fired, __ATOMIC_RELAXED);
+    r.cancelled          = __atomic_load_n(&_nova_timer_stats.cancelled, __ATOMIC_RELAXED);
+    r.longest_pending_ms = __atomic_load_n(&_nova_timer_stats.longest_pending_ms, __ATOMIC_RELAXED);
     return r;
 }
 
@@ -1608,19 +1861,19 @@ static inline Nova_TimerStats nova_time_timer_stats(void) {
  * [M-mem-effect-demote-to-namespace], 2026-08-01) — removed from
  * effects.h entirely, see the note left in its place there. */
 static inline nova_int Nova_TimerMetrics_timer_alloc_total(void) {
-    return (nova_int)_nova_timer_stats.alloc_total;
+    return (nova_int)__atomic_load_n(&_nova_timer_stats.alloc_total, __ATOMIC_RELAXED);
 }
 static inline nova_int Nova_TimerMetrics_timer_alloc_active(void) {
-    return (nova_int)_nova_timer_stats.alloc_active;
+    return (nova_int)__atomic_load_n(&_nova_timer_stats.alloc_active, __ATOMIC_RELAXED);
 }
 static inline nova_int Nova_TimerMetrics_timer_fired(void) {
-    return (nova_int)_nova_timer_stats.fired;
+    return (nova_int)__atomic_load_n(&_nova_timer_stats.fired, __ATOMIC_RELAXED);
 }
 static inline nova_int Nova_TimerMetrics_timer_cancelled(void) {
-    return (nova_int)_nova_timer_stats.cancelled;
+    return (nova_int)__atomic_load_n(&_nova_timer_stats.cancelled, __ATOMIC_RELAXED);
 }
 static inline nova_int Nova_TimerMetrics_timer_longest_pending_ms(void) {
-    return (nova_int)_nova_timer_stats.longest_pending_ms;
+    return (nova_int)__atomic_load_n(&_nova_timer_stats.longest_pending_ms, __ATOMIC_RELAXED);
 }
 
 #ifdef __cplusplus

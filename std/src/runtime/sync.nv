@@ -2664,3 +2664,206 @@ export fn Semaphore mut @with_permit[R](body fn() -> R) -> R {
 
 // === End Semaphore ===
 
+
+// ─── Direct fiber park/wake (Plan 244; owner 2026-12-06, Oracle 0.1.12) ──
+//
+// A wait written in Nova parks the fiber DIRECTLY — one scheduler park
+// with a readiness predicate — instead of a Mutex+Condvar tower per
+// wait. This is the runtime door the nvchan `select` arbiter (and any
+// hand-rolled wait) uses to reach parity with the builtin `select`.
+//
+// Contract (spec: D92/D93 amendment 2026-12-06):
+//   - `pred` is the READINESS condition; it is re-checked on every wake,
+//     so a spurious wake is harmless;
+//   - a wake racing the check-then-park window is latched by the
+//     scheduler's park latch — nothing is lost;
+//   - `fiber_wake` on a token whose fiber is not parked is a no-op; the
+//     token is valid only while its fiber is alive and registered — hand
+//     the token out and wake under your own lock, the same discipline a
+//     Condvar waiter gets from the condvar's queue;
+//   - a scope cancel interrupts the park and throws, like `Condvar.wait`.
+
+/// Whom to wake: the scheduler (scope, slot) pair of a fiber. A plain
+/// value — copying it copies the address, not the fiber.
+#stable(since = "0.1")
+export type WakeToken(scope int, slot int)
+
+/// How a `fiber_park_until` ended.
+#stable(since = "0.1")
+export type ParkOutcome enum
+    | ParkWoken      // the predicate turned true
+    | ParkTimedOut   // the timeout elapsed first
+
+/// The token of the CURRENT fiber. Valid while the fiber is alive.
+#stable(since = "0.1")
+export extern "nova" fn fiber_wake_token() -> WakeToken
+
+extern "nova" fn fiber_wake_raw(scope int, slot int) -> ()
+
+/// Wake the fiber a token names. No-op if it is not parked. The caller
+/// guarantees the token is fresh (see the contract above).
+#stable(since = "0.1")
+export fn fiber_wake(t WakeToken) -> () => fiber_wake_raw(t.scope, t.slot)
+
+/// The C door: timeout in nanoseconds, negative = no deadline.
+/// Returns 0 = woken, 1 = timed out; a cancel throws.
+extern "nova" fn fiber_park_until_ns(pred fn() -> bool, timeout_ns int) -> int
+
+/// Park the current fiber until `pred()` is true, the timeout elapses
+/// (`None` = wait forever), or the enclosing scope is cancelled (throws).
+#stable(since = "0.1")
+export fn fiber_park_until(pred fn() -> bool, timeout Option[Duration]) -> ParkOutcome {
+    ro ns = match timeout {
+        Some(d) => d.nanos() as int
+        None => -1
+    }
+    match fiber_park_until_ns(pred, ns) {
+        0 => ParkOutcome.ParkWoken
+        _ => ParkOutcome.ParkTimedOut
+    }
+}
+
+// ─── Atomic cells (Plan 244; owner 2026-12-06) ───────────────────────
+//
+// `AtomicInt`/`AtomicBool` are `#no_copy` VALUE types: a field of that
+// type makes its record non-copyable (D447 — copying atomic state would
+// silently fork the protocol the atomics guard). A CELL is the sanctioned
+// way to hold an atomic inside a copyable record: the record holds the
+// cell by REFERENCE, copies share the one cell, and the state stays
+// single. Same model as Go's `atomic.Int64` held behind a pointer.
+
+/// One atomic int behind an opaque handle. Copying the handle copies the
+/// reference; every copy names the one word (the `Mutex(*())` shape — a
+/// .nv field of the #no_copy value atomic would poison its container
+/// under D447, the handle does not).
+#stable(since = "0.1")
+#share
+export type AtomicIntCell(*())
+
+#stable(since = "0.1")
+export extern "nova" fn AtomicIntCell.new(v int) -> Self
+
+#stable(since = "0.1")
+export extern "nova" fn AtomicIntCell @load(ord MemOrdering) -> int
+#stable(since = "0.1")
+export extern "nova" fn AtomicIntCell @load() -> int
+
+#stable(since = "0.1")
+export extern "nova" fn AtomicIntCell mut @store(v int, ord MemOrdering)
+#stable(since = "0.1")
+export extern "nova" fn AtomicIntCell mut @store(v int)
+
+#stable(since = "0.1")
+export extern "nova" fn AtomicIntCell mut @swap(v int, ord MemOrdering) -> int
+#stable(since = "0.1")
+export extern "nova" fn AtomicIntCell mut @swap(v int) -> int
+
+#stable(since = "0.1")
+export extern "nova" fn AtomicIntCell mut @fetch_add(v int, ord MemOrdering) -> int
+#stable(since = "0.1")
+export extern "nova" fn AtomicIntCell mut @fetch_add(v int) -> int
+
+#stable(since = "0.1")
+export extern "nova" fn AtomicIntCell mut @fetch_sub(v int, ord MemOrdering) -> int
+#stable(since = "0.1")
+export extern "nova" fn AtomicIntCell mut @fetch_sub(v int) -> int
+
+extern "nova" fn AtomicIntCell mut @cmpxchg(expected int, desired int, weak bool, success MemOrdering, failure MemOrdering) -> CasRawInt
+
+extern "nova" fn AtomicIntCell mut @cmpxchg_sc(expected int, desired int, weak bool) -> CasRawInt
+
+/// The non-allocating CAS, SeqCst: `true` — `expected` was replaced with
+/// `desired`. For hot paths (the select arbiter): the `Result` of
+/// `compare_exchange` is a heap record per call and an ordering literal at
+/// an extern boundary is another; this door takes neither. The witness of
+/// a lost election is one `load` away.
+#stable(since = "0.1")
+export fn AtomicIntCell mut @exchange_if(expected int, desired int) -> bool {
+    ro raw = @cmpxchg_sc(expected, desired, false)
+    raw.ok
+}
+
+/// Compare-and-swap (the `AtomicInt` contract): `Ok(())` — the value was
+/// replaced with `desired`; `Err(actual)` — the value actually read.
+#stable(since = "0.1")
+export fn AtomicIntCell mut @compare_exchange(expected int, desired int, success MemOrdering = MemOrdering.SeqCst, failure MemOrdering = MemOrdering.SeqCst) -> Result[(), int] {
+    ro raw = @cmpxchg(expected, desired, false, success, failure)
+    if raw.ok { Ok(()) } else { Err(raw.witness) }
+}
+
+/// One atomic bool behind an opaque handle. Same sharing model as
+/// `AtomicIntCell`.
+#stable(since = "0.1")
+#share
+export type AtomicBoolCell(*())
+
+#stable(since = "0.1")
+export extern "nova" fn AtomicBoolCell.new(v bool) -> Self
+
+#stable(since = "0.1")
+export extern "nova" fn AtomicBoolCell @load(ord MemOrdering) -> bool
+#stable(since = "0.1")
+export extern "nova" fn AtomicBoolCell @load() -> bool
+
+#stable(since = "0.1")
+export extern "nova" fn AtomicBoolCell mut @store(v bool, ord MemOrdering)
+#stable(since = "0.1")
+export extern "nova" fn AtomicBoolCell mut @store(v bool)
+
+#stable(since = "0.1")
+export extern "nova" fn AtomicBoolCell mut @swap(v bool, ord MemOrdering) -> bool
+#stable(since = "0.1")
+export extern "nova" fn AtomicBoolCell mut @swap(v bool) -> bool
+
+// ─── AtomicPtrCell[T] ────────────────────────────────────────────────
+
+/// Raw carrier of `AtomicPtrCell[T]`: one pointer word (`*()` = void*).
+/// Declared for the type-checker; the C struct (`NovaValue_AtomicPtrRaw`)
+/// is hand-written in `sync_primitives.h` (RUNTIME_DEFINED_TYPES), same
+/// convention as `AtomicInt`/`CasRaw*`.
+#share
+#no_copy
+type AtomicPtrRaw value priv { p *() }
+
+type CasRawPtr value priv { ok bool, witness *() }
+
+extern "nova" fn AtomicPtrRaw.new(p *()) -> Self
+extern "nova" fn AtomicPtrRaw @load(ord MemOrdering) -> *()
+extern "nova" fn AtomicPtrRaw mut @store(p *(), ord MemOrdering)
+extern "nova" fn AtomicPtrRaw mut @swap(p *(), ord MemOrdering) -> *()
+extern "nova" fn AtomicPtrRaw mut @cmpxchg(expected *(), desired *(), weak bool, success MemOrdering, failure MemOrdering) -> CasRawPtr
+
+/// A heap cell holding one typed pointer atomically. The third member of
+/// the cell series (with `AtomicIntCell`/`AtomicBoolCell`): the lock-free
+/// buffer step of plan 244 builds its queues on this CAS.
+#stable(since = "0.1")
+#share
+export type AtomicPtrCell[T] {
+    v AtomicPtrRaw
+}
+
+#stable(since = "0.1")
+export fn AtomicPtrCell[T].new(p *T) -> AtomicPtrCell[T] => { v: AtomicPtrRaw.new(p as *()) }
+
+#stable(since = "0.1")
+export fn AtomicPtrCell[T] @load(ord MemOrdering) -> *T =>
+    @v.load(ord) as *T
+
+#stable(since = "0.1")
+export fn AtomicPtrCell[T] mut @store(p *T, ord MemOrdering) =>
+    @v.store(p as *(), ord)
+
+#stable(since = "0.1")
+export fn AtomicPtrCell[T] mut @swap(p *T, ord MemOrdering) -> *T =>
+    @v.swap(p as *(), ord) as *T
+
+/// Compare-and-swap on the pointer: true — `expected` was replaced by
+/// `desired`; false — the cell held something else (a lost election reads
+/// the witness with one `load`).
+#stable(since = "0.1")
+export fn AtomicPtrCell[T] mut @compare_exchange(expected *T, desired *T,
+        success MemOrdering,
+        failure MemOrdering) -> bool {
+    ro raw = @v.cmpxchg(expected as *(), desired as *(), false, success, failure)
+    raw.ok
+}

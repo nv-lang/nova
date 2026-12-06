@@ -15,10 +15,11 @@ type Box { ro payload []u8 }
 
 fn show(t []u8) -> int => t.len()
 
+// nova:expect E7301 -- bare slice returned from an arrow body
 fn make(mut src []int) -> ro []u8 => src
 
 fn main() {
-    ro src []int = [1, 2]
+    mut src []int = [1, 2]
     // nova:expect E7301 -- bare slice into a local slot
     ro a []u8 = src
     // nova:expect E7301 -- spread literal into a local slot
@@ -27,7 +28,6 @@ fn main() {
     show([...src])
     // nova:expect E7301 -- spread into a record field
     ro bx = Box { payload: [...src] }
-    // nova:expect E7301 -- bare slice returned from an arrow body
     ro out = make(src)
     println("${a.len()} ${b.len()} ${bx.payload.len()} ${out.len()}")
 }

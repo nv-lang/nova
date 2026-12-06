@@ -32,8 +32,8 @@ const NCOUNT = 588    // VCOUNT * TCOUNT
 const SCOUNT = 11172  // LCOUNT * NCOUNT
 
 // ---- lazy-static tables (built once on first normalization call) ----
-// hex / parse_cp_list / parse_cp_keyed_table / parse_cp_int_table /
-// parse_comp_table / str_to_cps / cps_to_str live in the std.unicode peer
+// hex / parse_cp_keyed_table / parse_cp_int_table / parse_comp_table /
+// cps_to_str live in the std.unicode peer
 // cp_utils.nv (folder-module peers share declarations).
 ro nfd_map HashMap[u32, str] = parse_cp_keyed_table(NFD_DATA)
 ro nfkd_map HashMap[u32, str] = parse_cp_keyed_table(NFKD_DATA)
@@ -54,9 +54,12 @@ fn is_hangul_syllable(cp u32) -> bool {
 }
 
 // ---- decomposition ----
-fn decompose(cps []u32, compat bool) -> []u32 {
-    mut out []u32 = []u32.new(cap: cps.len() * 2)
-    for cp in cps {
+fn decompose(s str, compat bool) -> []u32 {
+    mut out []u32 = []u32.new(cap: s.byte_len())
+    mut pos = 0
+    while pos < s.byte_len() {
+        ro (cp, width) = decode_at(s, pos)
+        pos += width
         if is_hangul_syllable(cp) {
             // Hangul algorithmic decomposition — grid/index arithmetic in `int`
             // (D327 §bit-packing); the resulting codepoints stored as `u32`.
@@ -67,7 +70,9 @@ fn decompose(cps []u32, compat bool) -> []u32 {
             if t != 0 { out.push((TBASE + t) as u32) }
         } else {
             match decomp_lookup(cp, compat) {
-                Some(seq) => { for d in parse_cp_list(seq) { out.push(d) } }
+                Some(seq) => {
+                    for d in packed_codepoints(seq) { out.push(d) }
+                }
                 None => { out.push(cp) }
             }
         }
@@ -78,9 +83,7 @@ fn decompose(cps []u32, compat bool) -> []u32 {
 // ---- canonical ordering (stable insertion sort by combining class) ----
 // Starters (ccc == 0) act as barriers: a combining mark is never reordered past
 // a starter, and equal-class marks keep their input order (stability).
-fn canonical_order(arr []u32) -> []u32 {
-    mut a []u32 = []u32.new(cap: arr.len())
-    for x in arr { a.push(x) }
+fn canonical_order(mut a []u32) {
     ro n = a.len()
     for i in 1..n {
         ro cc = ccc_of(a[i])
@@ -94,7 +97,6 @@ fn canonical_order(arr []u32) -> []u32 {
             }
         }
     }
-    a
 }
 
 // ---- canonical composition ----
@@ -118,64 +120,57 @@ fn compose_pair(a int, b int) -> Option[u32] {
 // Canonical composition (UAX #15): walk the canonically-ordered sequence, folding
 // each combining mark into the last starter when a primary composite exists and
 // the mark is not blocked (no equal/greater class mark intervenes).
-fn compose(cps []u32) -> []u32 {
+fn compose(mut cps []u32) {
     ro n = cps.len()
-    mut out []u32 = []u32.new(cap: n)
-    if n == 0 {
-        out
-    } else {
-        out.push(cps[0])
-        mut starter_pos = 0
-        mut starter_ch = cps[0]
-        mut last_ccc = ccc_of(cps[0])
-        // A non-starter first char can never compose (no starter precedes it).
-        if last_ccc != 0 { last_ccc = 256 }
-        for i in 1..n {
-            ro ch = cps[i]
-            ro cc = ccc_of(ch)
-            // compose_pair → Option[u32] (D327, no `-1` sentinel): Some(comp) AND
-            // not blocked → fold into the starter; else emit `ch`.
-            mut composed = false
-            match compose_pair(starter_ch as int, ch as int) {
-                Some(comp) => {
-                    if last_ccc < cc || last_ccc == 0 {
-                        out[starter_pos] = comp
-                        starter_ch = comp
-                        // last_ccc intentionally not updated: UAX#15 blocking rule —
-                        // the composed char inherits the starter's CCC (0).
-                        composed = true
-                    }
+    if n == 0 { return }
+    mut written = 1
+    mut starter_pos = 0
+    mut starter = cps[0]
+    mut previous_ccc = ccc_of(starter)
+    if previous_ccc != 0 { previous_ccc = 256 }
+    for i in 1..n {
+        ro cp = cps[i]
+        ro cc = ccc_of(cp)
+        if previous_ccc == 0 || previous_ccc < cc {
+            match compose_pair(starter as int, cp as int) {
+                Some(composite) => {
+                    cps[starter_pos] = composite
+                    starter = composite
+                    continue
                 }
                 None => {}
             }
-            if !composed {
-                if cc == 0 {
-                    starter_pos = out.len()
-                    starter_ch = ch
-                }
-                last_ccc = cc
-                out.push(ch)
-            }
         }
-        out
+        if cc == 0 {
+            starter_pos = written
+            starter = cp
+        }
+        previous_ccc = cc
+        cps[written] = cp
+        written += 1
     }
+    ro _ = cps.truncate(written)
 }
 
 // Valid UTF-8 uniquely encodes each scalar sequence. Compare the normalized
 // scalars with the input before creating a byte buffer.
 fn normalized_str(s str, cps []u32) -> str {
     mut i = 0
-    for c in s.chars() {
-        if i == cps.len() || c as u32 != cps[i] { return cps_to_str(cps) }
+    mut pos = 0
+    while pos < s.byte_len() {
+        ro (cp, width) = decode_at(s, pos)
+        if i == cps.len() || cp != cps[i] { return cps_to_str(cps) }
         i += 1
+        pos += width
     }
     if i == cps.len() { s } else { cps_to_str(cps) }
 }
 
 fn normalize(s str, compat bool, composed bool) -> str {
     // All four forms leave an ASCII-only string unchanged.
-    for b in s.bytes() {
-        if b >= 128 { return normalize_non_ascii(s, compat, composed) }
+    ro ptr = s.ptr()
+    for pos in 0..s.byte_len() {
+        if unsafe { ptr.read_at(pos) } >= 128 { return normalize_non_ascii(s, compat, composed) }
     }
     s
 }
@@ -184,8 +179,10 @@ fn normalize(s str, compat bool, composed bool) -> str {
 // are already in nondecreasing canonical combining class within each run.
 fn is_decomposed(s str, compat bool) -> bool {
     mut previous_ccc = 0
-    for c in s.chars() {
-        ro cp = c as u32
+    mut pos = 0
+    while pos < s.byte_len() {
+        ro (cp, width) = decode_at(s, pos)
+        pos += width
         if is_hangul_syllable(cp) || decomp_lookup(cp, compat) != None { return false }
         ro cc = ccc_of(cp)
         if cc != 0 && cc < previous_ccc { return false }
@@ -194,14 +191,67 @@ fn is_decomposed(s str, compat bool) -> bool {
     true
 }
 
-fn normalize_non_ascii(s str, compat bool, composed bool) -> str {
-    if !composed && is_decomposed(s, compat) { return s }
+// A starter with an already ordered decomposition can be certified in constant
+// space when all of its parts compose back into that one scalar. Return the
+// leading decomposed starter so the caller can check the preceding boundary.
+fn composed_starter_lead(cp u32, compat bool) -> Option[u32] {
+    if is_hangul_syllable(cp) {
+        return Some((LBASE + ((cp as int) - SBASE) / NCOUNT) as u32)
+    }
+    if Some(seq) = decomp_lookup(cp, compat) {
+        return composed_mapping_lead(cp, seq)
+    }
+    Some(cp)
+}
 
-    ro ordered = canonical_order(decompose(str_to_cps(s), compat))
+fn composed_mapping_lead(cp u32, seq str) -> Option[u32] {
+    mut parts = packed_codepoints(seq)
+    ro lead = parts.next()?
+    if ccc_of(lead) != 0 { return None }
+    mut starter = lead
+    mut previous_ccc = 0
+    for next in parts {
+        ro cc = ccc_of(next)
+        if cc != 0 && cc < previous_ccc { return None }
+        starter = compose_pair(starter as int, next as int)?
+        previous_ccc = cc
+    }
+    if starter == cp { Some(lead) } else { None }
+}
+
+fn is_composed_starter_sequence(s str, compat bool) -> bool {
+    mut pos = 0
+    mut previous u32 = 0
+    while pos < s.byte_len() {
+        ro (cp, width) = decode_at(s, pos)
+        if ccc_of(cp) != 0 { return false }
+        if Some(lead) = composed_starter_lead(cp, compat) {
+            // Every certified scalar collapses to a starter. A composition across
+            // this boundary would invalidate the per-scalar proof.
+            if pos > 0 && compose_pair(previous as int, lead as int) != None { return false }
+        } else {
+            return false
+        }
+        previous = cp
+        pos += width
+    }
+    true
+}
+
+fn normalize_non_ascii(s str, compat bool, composed bool) -> str {
     if composed {
-        normalized_str(s, compose(ordered))
+        if is_composed_starter_sequence(s, compat) { return s }
+    } else if is_decomposed(s, compat) {
+        return s
+    }
+
+    mut cps = decompose(s, compat)
+    canonical_order(cps)
+    if composed {
+        compose(cps)
+        normalized_str(s, cps)
     } else {
-        cps_to_str(ordered)
+        cps_to_str(cps)
     }
 }
 

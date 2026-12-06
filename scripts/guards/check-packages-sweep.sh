@@ -48,10 +48,17 @@ fi
 # Build the worker from the neighbouring checkout once, exactly like the
 # package gates do; without the checkout the lanes judge nothing here anyway.
 if [ -z "${COMPRESS_WORKER_EXE:-}" ] && [ -d "$PKGS_ROOT/nova-compress/src/worker" ]; then
-    ( cd "$PKGS_ROOT/nova-compress" && "$BIN" build src/worker/main.nv -o target/decode-worker >/dev/null 2>&1 )
-    for w in "$PKGS_ROOT/nova-compress/target/decode-worker" "$PKGS_ROOT/nova-compress/target/decode-worker.exe"; do
-        [ -f "$w" ] && export COMPRESS_WORKER_EXE="$w" && break
-    done
+    # The Linux pin rejects group/world-writable executables. Limit the
+    # fresh build's umask and normalize an output reused from an earlier build.
+    if ( umask 022; cd "$PKGS_ROOT/nova-compress" &&
+         "$BIN" build src/worker/main.nv -o target/decode-worker >/dev/null 2>&1 ); then
+        for w in "$PKGS_ROOT/nova-compress/target/decode-worker" "$PKGS_ROOT/nova-compress/target/decode-worker.exe"; do
+            [ -f "$w" ] && [ ! -L "$w" ] || continue
+            chmod go-w "$w" || continue
+            export COMPRESS_WORKER_EXE="$w"
+            break
+        done
+    fi
     [ -n "${COMPRESS_WORKER_EXE:-}" ] && echo "  note: compress worker built for owned-decode lanes: $COMPRESS_WORKER_EXE"         || echo "  note: compress worker build FAILED -- owned-decode lanes will report it" >&2
 fi
 

@@ -124,7 +124,7 @@ fn str.alloc_copy(src *u8, n int) -> Self
         return ""
     }
     ro buf = unsafe { RawMem.alloc(n) }
-    unsafe { RawMem.copy_nonoverlapping(src, buf, n) }
+    unsafe { buf.copy_from_nonoverlapping(src, n) }
     str { ptr: buf, len: n }
 }
 
@@ -165,27 +165,29 @@ export fn []u8 @to_str_lossy() -> str {
     if validate_utf8(@, n) {
         return str.alloc_copy(@ptr(), n)
     }
-    // Worst case every byte → 3-byte FFFD.
-    mut out []u8 = []u8.new(cap: n * 3)
+    // Each input byte emits at most three bytes. Publish only the prefix
+    // initialized by the loop.
+    ro src = @ptr()
+    ro out = unsafe { RawMem.alloc(n * 3) }
     mut i = 0
+    mut written = 0
     while i < n {
         ro seq = utf8_sequence_width(@, i, n)
         if seq > 0 {
-            for k in 0..seq {
-                out.push(@[i + k])
-            }
+            unsafe { out.offset(written).copy_from_nonoverlapping(src.offset(i), seq) }
             i += seq
+            written += seq
         } else {
-            out.push(0xEF as u8)
-            out.push(0xBF as u8)
-            out.push(0xBD as u8)
+            unsafe {
+                out.write_at(written, 0xEF as u8)
+                out.write_at(written + 1, 0xBF as u8)
+                out.write_at(written + 2, 0xBD as u8)
+            }
             i += 1
+            written += 3
         }
     }
-    // Zero-copy кража буфера: `out` валиден по построению — `alloc_copy`
-    // платил бы ВТОРУЮ полную копию; `into_str_unchecked` забирает буфер
-    // как есть (cap-хвост висит на той же GC-аллокации).
-    unsafe { out.into_str_unchecked() }
+    str.new(out as *u8, written)
 }
 
 // Steal variant: consume []u8, zero-copy reuse of the data ptr. `consume`
@@ -263,13 +265,13 @@ export fn[T] T @to_str() -> str => "${@}"
 export fn str @compare(other str) -> int {
     ro (an, bn) = (@byte_len(), other.byte_len())
     ro min = an.min(bn)
-    // RawMem.compare (= memcmp) over the shared prefix instead of a byte-loop —
+    // compare_bytes (= memcmp) over the shared prefix instead of a byte-loop —
     // perf-parity with the C form, so the synthesized `<`/`<=`/`>`/`>=`
     // operators carry no penalty. `@ptr`/`other.ptr` are priv `*ro u8`
     // (type-method privacy, str's home module, same as @starts_with). memcmp
     // result is sign-correct (magnitude irrelevant for Ord); length-tiebreak
     // on a shared prefix.
-    ro c = unsafe { RawMem.compare(@ptr, other.ptr, min) }
+    ro c = unsafe { @ptr.compare_bytes(other.ptr, min) }
     if c != 0 { return c }
     if an < bn { return -1 }
     if an > bn { return 1 }
@@ -279,12 +281,12 @@ export fn str @compare(other str) -> int {
 // Content equality. Backs the `==`/`!=` operators
 // (`Nova_str_method_equal`) and the `Equal` protocol.
 // Length-first short-circuit (unequal length ⇒ not equal, O(1)) then
-// RawMem.compare (= memcmp) over the bytes. `@ptr`/`other.ptr` are priv
+// compare_bytes (= memcmp) over the bytes. `@ptr`/`other.ptr` are priv
 // `*ro u8` (type-method privacy, str's home module).
 export fn str @equal(other str) -> bool {
     ro n = @byte_len()
     if n != other.byte_len() { return false }
-    unsafe { RawMem.compare(@ptr, other.ptr, n) == 0 }
+    unsafe { @ptr.compare_bytes(other.ptr, n) == 0 }
 }
 
 // True если `idx` — на границе codepoint'а (Rust `is_char_boundary`): idx==0,

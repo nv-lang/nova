@@ -1,14 +1,4 @@
-/* conv.h — D73/D77 prelude конверсии: str→numeric, char↔str,
- * []byte↔str, bool↔str.
- *
- * Plan 08 Ф.1: bootstrap-table в codegen эмитит вызовы этих helper'ов
- * при `T.try_from(v)` / `T.from(v)`.
- *
- * Все helper'ы возвращают `nova_*_result` структуры — чтобы вызывающий
- * мог построить `Result[T, E]` без cross-FFI.
- *
- * Не охвачено: int↔char range-check, byte↔char, sub-int range-check.
- * Эти случаи делаются inline в codegen (Plan 08 Ф.2).
+/* C runtime conversion and formatting helpers.
  *
  * Plan 208 Ф.4R Ш4 (owner signal after Д3, docs/plans/208-unified-
  * formatter.md §10R): the Display/Debug primitive-formatting family that
@@ -43,139 +33,19 @@
 #include <stdlib.h>
 #include <ctype.h>
 
-/* === Result-структуры для парсеров === */
-
-typedef struct { nova_int  value; nova_bool ok; } nova_parse_int_result;
-typedef struct { uint64_t  value; nova_bool ok; } nova_parse_u64_result;
-typedef struct { double    value; nova_bool ok; } nova_parse_f64_result;
-typedef struct { nova_bool value; nova_bool ok; } nova_parse_bool_result;
-typedef struct { nova_int  value; nova_bool ok; } nova_char_decode_result;
-
-/* === str → int (signed 64-bit) === */
-/* Trim'ует ведущие пробелы. Принимает '+'/'-' префиксы.
- * Только десятичный (для hex/bin использовать отдельные парсеры). */
-static inline nova_parse_int_result nova_str_to_i64(nova_str s) {
-    nova_parse_int_result r = { 0, 0 };
-    if (s.len == 0) return r;
-    /* skip leading whitespace */
-    size_t i = 0;
-    while (i < s.len && (s.ptr[i] == ' ' || s.ptr[i] == '\t')) i++;
-    if (i >= s.len) return r;
-    int negative = 0;
-    if (s.ptr[i] == '+' || s.ptr[i] == '-') {
-        negative = (s.ptr[i] == '-');
-        i++;
-    }
-    if (i >= s.len) return r;
-    int64_t acc = 0;
-    int any = 0;
-    while (i < s.len) {
-        char c = s.ptr[i];
-        if (c < '0' || c > '9') return r;  /* invalid char — fail */
-        /* overflow check: acc*10 + (c-'0') */
-        int64_t digit = c - '0';
-        if (acc > (INT64_MAX - digit) / 10) return r;  /* overflow */
-        acc = acc * 10 + digit;
-        any = 1;
-        i++;
-    }
-    if (!any) return r;
-    r.value = negative ? -acc : acc;
-    r.ok = 1;
-    return r;
-}
-
-/* === str → u64 === */
-static inline nova_parse_u64_result nova_str_to_u64(nova_str s) {
-    nova_parse_u64_result r = { 0, 0 };
-    if (s.len == 0) return r;
-    size_t i = 0;
-    while (i < s.len && (s.ptr[i] == ' ' || s.ptr[i] == '\t')) i++;
-    if (i >= s.len) return r;
-    if (s.ptr[i] == '+') i++;
-    if (i >= s.len) return r;
-    uint64_t acc = 0;
-    int any = 0;
-    while (i < s.len) {
-        char c = s.ptr[i];
-        if (c < '0' || c > '9') return r;
-        uint64_t digit = (uint64_t)(c - '0');
-        if (acc > (UINT64_MAX - digit) / 10) return r;
-        acc = acc * 10 + digit;
-        any = 1;
-        i++;
-    }
-    if (!any) return r;
-    r.value = acc;
-    r.ok = 1;
-    return r;
-}
-
-/* === str → f64 === */
-/* Делегирует strtod. NaN/Inf-литералы поддержаны strtod'ом
- * стандартно ("nan", "inf").
- *
- * КТО ЭТО ЗОВЁТ ПОСЛЕ ПЛАНА 283 Ф.4 (2026-09-07) — важно, потому что роль
- * функции изменилась, а текст выше остался верным лишь про механику:
- *   1) ЭТАЛОН ТЕСТОВ. `str @to_f64()` больше сюда НЕ ходит: округление
- *      десятичной записи в двоичную делает Nova (порт `core::num::dec2flt`,
- *      std/src/runtime/float_parse/convert.nv). Обёртка `str_parse_f64`
- *      ниже осталась ради дифференциальных тестов, где C — независимый
- *      эталон, а не зависимость библиотеки.
- *   2) ЖИВОЙ ПУТЬ ЯЗЫКА: `f32.try_parse(s)` — компиляторный builtin
- *      (codegen/emit_c.rs, таблица `try_parse`) эмитит вызов ИМЕННО СЮДА.
- *      Значит у f32 из строки до сих пор ленивая грамматика strtod
- *      (пробелы, "nan"/"inf", hex, локаль), тогда как у f64 она строгая.
- *      Расхождение намеренно НЕ закрыто планом 283 (его раздел «Не делаем»:
- *      двери `str → f32` в спеке нет); удалять эту функцию нельзя, пока
- *      builtin жив. */
-static inline nova_parse_f64_result nova_str_to_f64(nova_str s) {
-    nova_parse_f64_result r = { 0.0, 0 };
-    if (s.len == 0) return r;
-    /* strtod ожидает null-terminated; копируем в стековый буфер
-     * (для длинных строк — heap-fallback). */
+/* Reference parser for the Nova float conversion tests. */
+static inline nova_bool str_parse_f64(nova_str s, double* out) {
+    *out = 0.0;
+    if (s.len == 0) return 0;
     char stack_buf[64];
-    char* buf = stack_buf;
-    int allocated = 0;
-    if (s.len + 1 > sizeof(stack_buf)) {
-        buf = (char*)nova_alloc(s.len + 1);
-        allocated = 1;
-    }
+    char* buf = s.len < sizeof(stack_buf) ? stack_buf : (char*)nova_alloc(s.len + 1);
     memcpy(buf, s.ptr, s.len);
     buf[s.len] = '\0';
-    char* endptr = NULL;
-    double v = strtod(buf, &endptr);
-    /* Должен распарсить ВСЁ — endptr указывает на null-term, иначе fail. */
-    nova_bool full = (endptr != NULL && (size_t)(endptr - buf) == s.len);
-    (void)allocated;  /* heap не освобождаем — GC */
-    if (!full) return r;
-    r.value = v;
-    r.ok = 1;
-    return r;
-}
-
-/* [M-f64-try-parse-to-parse-f64] (2026-07-07): thin out-param shim over
- * `nova_str_to_f64` (D407-style net2/os FFI convention — bool return +
- * `*out` pointer — so the Nova-side `f64.parse` can be a PLAIN `extern "C"
- * fn` declaration, no compiler-side name knowledge needed). Writes the
- * parsed value to `*out` and returns whether the parse succeeded. */
-static inline nova_bool str_parse_f64(nova_str s, double* out) {
-    nova_parse_f64_result r = nova_str_to_f64(s);
-    *out = r.value;
-    return r.ok;
-}
-
-/* === str → bool === */
-/* Принимает "true"/"false" (case-sensitive). */
-static inline nova_parse_bool_result nova_str_to_bool(nova_str s) {
-    nova_parse_bool_result r = { 0, 0 };
-    if (s.len == 4 && memcmp(s.ptr, "true", 4) == 0) {
-        r.value = 1; r.ok = 1; return r;
-    }
-    if (s.len == 5 && memcmp(s.ptr, "false", 5) == 0) {
-        r.value = 0; r.ok = 1; return r;
-    }
-    return r;
+    char* end = NULL;
+    double value = strtod(buf, &end);
+    if (!end || (size_t)(end - buf) != s.len) return 0;
+    *out = value;
+    return 1;
 }
 
 /* === Plan 91.14 (D229) pointer Debug — the ONE Display/Debug-family
@@ -209,16 +79,7 @@ static inline nova_str nova_ptr_to_debug_str(const void* p) {
     return nova_str_of( buf, (size_t)n );
 }
 
-/* Decode exactly one codepoint from a valid str. */
-static inline nova_char_decode_result nova_str_to_char(nova_str s) {
-    nova_char_decode_result r = { 0, 0 };
-    nova_int cp;
-    size_t step = nova_utf8_decode_head(s.ptr, s.len, &cp);
-    if (step == 0 || step != s.len) return r;
-    r.value = cp;
-    r.ok = 1;
-    return r;
-}
+typedef struct { nova_int value; nova_bool ok; } nova_char_decode_result;
 
 /* === int (codepoint) → char === */
 /* Range check: 0..0x10FFFF, не в surrogate. */

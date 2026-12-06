@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT nvchan select early exit ok
+//
+// Plan 244 Ф.2: leaving a `select` from inside an arm body. `break`,
+// `continue` and `return` skip the normal exit, so the arbiter is NOT
+// recycled and the waiters are only unregistered (the deferred leave) —
+// never pooled while the arm body still runs. What must hold: the exit
+// itself works, and the next `select` of the same fiber — on a fresh
+// arbiter — is correct.
+
+module standalone.nvchan_select_early_exit
+
+import std.concurrency.nvchan.{Chan}
+
+fn first_of(a ChanRx[int], b ChanRx[int]) -> int {
+    select {
+        Some(v) = a => { return v }
+        Some(v) = b => { return 1000 + v }
+        None = b => { return -1 }
+    }
+    -2
+}
+
+fn main() Io -> () {
+    ro x = Chan[int].new(4)
+    ro y = Chan[int].new(4)
+
+    // `return` from inside an arm body, three times from one fiber.
+    x.tx.send(1)
+    if first_of(x.rx, y.rx) != 1 {
+        panic("nvchan select early exit: return from the first arm")
+    }
+    y.tx.send(2)
+    if first_of(x.rx, y.rx) != 1002 {
+        panic("nvchan select early exit: return from the second arm")
+    }
+    x.tx.close()
+    if first_of(y.rx, x.rx) != -1 {
+        panic("nvchan select early exit: return from the None arm")
+    }
+
+    // `continue` and `break` from inside an arm body of a loop.
+    mut seen = ""
+    mut i = 0
+    while i < 6 {
+        y.tx.send(i)
+        select {
+            Some(v) = y.rx => {
+                if v % 2 == 0 {
+                    i += 1
+                    continue
+                }
+                seen = "${seen}${v.to_str()}"
+            }
+            None = y.rx => { seen = "${seen}c" }
+        }
+        if i == 5 {
+            break
+        }
+        i += 1
+    }
+    if seen != "135" || i != 5 {
+        panic("nvchan select early exit: continue/break gave ${seen} at ${i.to_str()}")
+    }
+
+    // The fiber's next `select` after all those early exits: one ready arm
+    // next to one that can wait.
+    ro z = Chan[int].new(1)
+    y.tx.send(9)
+    select {
+        Some(v) = y.rx => { seen = "${seen}${v.to_str()}" }
+        Some(_) = z.rx => { seen = "${seen}c" }
+    }
+    if seen != "1359" {
+        panic("nvchan select early exit: the select after the early exits is wrong: ${seen}")
+    }
+    println("nvchan select early exit ok")
+}

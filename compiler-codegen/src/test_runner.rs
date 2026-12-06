@@ -398,11 +398,81 @@ pub(crate) fn embed_c23_supported() -> bool {
 /// исходник получает свою пару.
 pub use nova_driver_support::native_build::*;
 
+mod module_cache;
+
+/// Release optimization for the module build, selected via NOVA_MULTI_TU_LTO.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum MultiTuLto {
+    Full,
+    Thin,
+    None,
+}
+
+impl MultiTuLto {
+    fn from_env() -> Self {
+        match std::env::var("NOVA_MULTI_TU_LTO").ok().as_deref().map(|v| v.trim().to_ascii_lowercase()) {
+            Some(v) if v == "thin" => MultiTuLto::Thin,
+            Some(v) if v == "none" || v == "off" => MultiTuLto::None,
+            Some(v) if v == "full" => MultiTuLto::Full,
+            _ => MultiTuLto::Thin,
+        }
+    }
+}
+
+/// Worker count of the multi-TU compile pool: env `NOVA_MULTI_TU_JOBS`
+/// (>= 1), else the number of available cores.
+fn multi_tu_jobs() -> usize {
+    std::env::var("NOVA_MULTI_TU_JOBS")
+        .ok()
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .filter(|n| *n >= 1)
+        .unwrap_or_else(|| std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).max(1))
+}
+
 pub fn compile_multi_tu_to_exe(
     tc: &Toolchain,
     opts: &BuildOpts,
     common_h: &str,
     parts: &[String],
+    timeout: Duration,
+) -> anyhow::Result<PathBuf> {
+    let stem = opts.c_file.file_stem().and_then(|s| s.to_str()).unwrap_or("cu");
+    let sources: Vec<_> = parts.iter().enumerate()
+        .map(|(index, source)| (format!("{stem}_part{index}.c"), source.as_str()))
+        .collect();
+    compile_translation_units(tc, opts, common_h, &sources, MultiTuLto::Full, None, timeout)
+}
+
+/// Object storage belongs to the build driver. The native compiler supplies
+/// the effective compile inputs and the discovered dependency fingerprint.
+pub type ModuleObjectAccess<'a> =
+    dyn Fn(&str, &[OsString], &str, &str, Option<&Path>) -> Option<PathBuf> + 'a;
+
+pub struct ModuleObjectCache<'a> {
+    pub source_root: &'a Path,
+    pub access: &'a ModuleObjectAccess<'a>,
+}
+
+pub fn compile_program_modules_to_exe(
+    tc: &Toolchain,
+    opts: &BuildOpts,
+    output: &crate::codegen::ProgramModules,
+    cache: Option<ModuleObjectCache<'_>>,
+    timeout: Duration,
+) -> anyhow::Result<PathBuf> {
+    let sources: Vec<_> = output.modules.iter()
+        .map(|(module, source)| (format!("module-{module}.c"), source.as_str()))
+        .collect();
+    compile_translation_units(tc, opts, &output.common_h, &sources, MultiTuLto::from_env(), cache, timeout)
+}
+
+fn compile_translation_units(
+    tc: &Toolchain,
+    opts: &BuildOpts,
+    common_h: &str,
+    sources: &[(String, &str)],
+    lto: MultiTuLto,
+    cache: Option<ModuleObjectCache<'_>>,
     timeout: Duration,
 ) -> anyhow::Result<PathBuf> {
     let is_gcc = matches!(tc, Toolchain::Gcc { .. });
@@ -428,21 +498,35 @@ pub fn compile_multi_tu_to_exe(
     let obj_dir = opts.obj_dir;
     std::fs::create_dir_all(obj_dir).map_err(|e| anyhow!("mkdir obj_dir: {:#}", e))?;
 
-    // Write common.h + part_K.c side by side — parts `#include` the header
-    // by its relative filename, so both must live in the same directory.
-    let common_h_path = obj_dir.join(format!("{}_common.h", stem));
-    std::fs::write(&common_h_path, common_h)
+    let source_state = cache.as_ref().and_then(|cache| module_cache::ModuleSources::open(cache.source_root).ok());
+    let source_dir = source_state.as_ref().map_or(obj_dir, |state| &state.source_dir);
+    let common_h_path = source_dir.join(format!("{stem}_common.h"));
+    module_cache::write_if_changed(&common_h_path, common_h.as_bytes())
         .map_err(|e| anyhow!("write {}: {:#}", common_h_path.display(), e))?;
-    let mut part_paths: Vec<PathBuf> = Vec::with_capacity(parts.len());
-    for (i, part) in parts.iter().enumerate() {
-        let p = obj_dir.join(format!("{}_part{}.c", stem, i));
-        std::fs::write(&p, part).map_err(|e| anyhow!("write {}: {:#}", p.display(), e))?;
-        part_paths.push(p);
+    let mut part_paths: Vec<PathBuf> = Vec::with_capacity(sources.len());
+    for (name, source) in sources {
+        let path = source_dir.join(name);
+        module_cache::write_if_changed(&path, source.as_bytes())
+            .map_err(|e| anyhow!("write {}: {:#}", path.display(), e))?;
+        part_paths.push(path);
     }
 
     // Plan 174.4: effect-registry size, read from common.h's line 1 (recon-
     // notes.md §1 doc: the marker is ALWAYS moved there by `split_tu`).
     let effect_arg = common_h.lines().next().and_then(|l| effect_count_define_arg_from_line(l, "-D"));
+    // Task 377: the runtime is linked from the Plan 218 prebuilt archive,
+    // exactly as the single-TU path does (`build_command`). The effect-count
+    // define is read off `_common.h` line 1 (the `.c` is never written on
+    // this path), so the bucket matches the parts' `-DNOVA_MAX_EFFECT_STORAGES`.
+    let rt_archive: Option<RtArchiveConfig> = opts
+        .rt_dir
+        .parent()
+        .and_then(|p| p.parent())
+        .and_then(|repo_root| {
+            detect_or_build_rt_archive_with_effect(opts.rt_dir, repo_root, tc, opts, effect_arg.clone())
+        });
+    let lto = if is_gcc && lto == MultiTuLto::Thin { MultiTuLto::Full } else { lto };
+    let nthreads = multi_tu_jobs();
 
     let march = march_flag();
     // #269 Ф.2: same fallback-aware resolution as `build_command`/
@@ -484,7 +568,11 @@ pub fn compile_multi_tu_to_exe(
         }
         Mode::Release => {
             flags.push("-O3".into());
-            flags.push("-flto".into());
+            match lto {
+                MultiTuLto::Full => flags.push("-flto".into()),
+                MultiTuLto::Thin => flags.push("-flto=thin".into()),
+                MultiTuLto::None => {}
+            }
             flags.push(format!("-march={}", march));
             flags.push("-DNDEBUG".into());
             flags.push(if is_gcc { "-w".into() } else { "-Wno-everything".into() });
@@ -568,7 +656,11 @@ pub fn compile_multi_tu_to_exe(
     // FFI .c shims. Compiled to `.o` exactly once (not once
     // per part) — no regression vs. the single-TU path, which also only
     // ever compiled these once.
-    let mut extra_sources: Vec<PathBuf> = vec![
+    // Inline runtime objects are the `NOVA_RT_ARCHIVE=0` fallback only
+    // (archive disabled or its build failed). They carry the same defines
+    // the archive build gives them; without `-D_GNU_SOURCE` glibc hides
+    // `dl_iterate_phdr`/`Dl_info` and `runtime.c` does not compile at all.
+    let rt_sources: Vec<PathBuf> = vec![
         opts.rt_dir.join(opts.gc_kind.alloc_c_name()),
         opts.rt_dir.join("effects.c"),
         opts.rt_dir.join("fibers.c"),
@@ -580,12 +672,19 @@ pub fn compile_multi_tu_to_exe(
         opts.rt_dir.join("typeid.c"),
         opts.rt_dir.join("segv_diag.c"),
     ];
+    let mut extra_sources: Vec<PathBuf> = Vec::new();
+    if rt_archive.is_none() {
+        extra_sources.extend(rt_sources.iter().cloned());
+    }
     if let Some(libuv) = opts.libuv {
-        extra_sources.push(opts.rt_dir.join("net.c"));
-        extra_sources.push(opts.rt_dir.join("fs.c"));
-        // Plan 265 Ф.1: process.c — std/os subprocess backend, same libuv gate.
-        extra_sources.push(opts.rt_dir.join("process.c"));
-        extra_sources.push(libuv.eventloop_src.clone());
+        if rt_archive.is_none() {
+            extra_sources.push(opts.rt_dir.join("net.c"));
+            extra_sources.push(opts.rt_dir.join("fs.c"));
+            // Plan 265 Ф.1: process.c — std/os subprocess backend, same libuv gate.
+            extra_sources.push(opts.rt_dir.join("process.c"));
+            // eventloop.c is inside the archive when the archive is active.
+            extra_sources.push(libuv.eventloop_src.clone());
+        }
     }
     if let Some(ffi) = opts.ffi {
         for shim in &ffi.c_shims {
@@ -596,64 +695,104 @@ pub fn compile_multi_tu_to_exe(
         }
     }
 
-    // ---- job list: (src, obj) for every part + every "once" source ----
-    let mut jobs: Vec<(PathBuf, PathBuf)> = Vec::with_capacity(part_paths.len() + extra_sources.len());
-    for p in &part_paths {
-        let obj = p.with_extension("o");
-        jobs.push((p.clone(), obj));
+    let cache_scan = crate::perf_timer::PerfTimer::new("module-cache-scan");
+    let toolchain = source_state.as_ref()
+        .and_then(|_| module_cache::compiler_fingerprint(&compiler, &env, timeout));
+    let mut dependency_hashes = module_cache::DependencyHashes::default();
+    let mut cached_objects = Vec::new();
+    let mut pending_dependencies = std::collections::HashMap::new();
+    let mut jobs = Vec::with_capacity(part_paths.len() + extra_sources.len());
+    let module_count = part_paths.len();
+    let mut compile_flags: Vec<OsString> = flags.iter().map(OsString::from).collect();
+    for include in &includes {
+        compile_flags.extend(["-I".into(), include.as_os_str().to_owned()]);
     }
-    for (i, src) in extra_sources.iter().enumerate() {
+    for include in &force_includes {
+        compile_flags.extend(["-include".into(), include.as_os_str().to_owned()]);
+    }
+    for (index, (src, (name, source))) in part_paths.into_iter().zip(sources).enumerate() {
+        let obj = obj_dir.join(name).with_extension("o");
+        if let (Some(cache), Some(state), Some(toolchain)) = (&cache, &source_state, &toolchain) {
+            let depfile = state.depfile(name);
+            let mut effective_flags = compile_flags.clone();
+            effective_flags.push(src.as_os_str().to_owned());
+            if let Some(cached) = dependency_hashes.fingerprint(&depfile, &src)
+                .and_then(|deps| (cache.access)(source, &effective_flags, toolchain, &deps, None))
+            {
+                cached_objects.push((index, cached));
+                continue;
+            }
+            pending_dependencies.insert(obj.clone(), (depfile, *source, effective_flags));
+        }
+        jobs.push((index, src, obj, false));
+    }
+    drop(cache_scan);
+    for (index, src) in extra_sources.into_iter().enumerate() {
         let base = src.file_stem().and_then(|s| s.to_str()).unwrap_or("rt");
-        let obj = obj_dir.join(format!("{}_{}.o", base, i));
-        jobs.push((src.clone(), obj));
+        let obj = obj_dir.join(format!("{base}_{index}.o"));
+        jobs.push((module_count + index, src, obj, true));
+    }
+    if cache.is_some() {
+        eprintln!("nova: reusing {} of {} module objects", cached_objects.len(), module_count);
     }
 
-    // ---- parallel compile: thread pool sized to available_parallelism,
-    // contiguous static partition (part/runtime .c sizes are comparable —
-    // parts are each ≤ MULTI_TU_PART_THRESHOLD_BYTES, runtime files small).
-    let nthreads = std::thread::available_parallelism()
-        .map(|n| n.get())
-        .unwrap_or(4)
-        .max(1)
-        .min(jobs.len().max(1));
-    let chunk_size = if jobs.is_empty() { 1 } else { (jobs.len() + nthreads - 1) / nthreads };
-    let mut compile_results: Vec<(PathBuf, PathBuf, std::io::Result<CapturedOutput>)> = Vec::new();
+    // ---- parallel compile: a shared work QUEUE over `nthreads` workers
+    // (task 377; was a static contiguous partition, which idled cores
+    // whenever chunk costs were uneven — parts differ by whole seconds).
+    let link_threads = nthreads.min((jobs.len() + cached_objects.len()).max(1));
+    let nthreads = nthreads.min(jobs.len());
+    let _t_compile = crate::perf_timer::PerfTimer::new("c-compile-parts");
+    let mut compile_results;
     {
         let compiler_ref = &compiler;
         let env_ref = &env;
         let flags_ref = &flags;
         let includes_ref = &includes;
         let force_includes_ref = &force_includes;
+        let queue = std::sync::Mutex::new(jobs.into_iter().collect::<std::collections::VecDeque<_>>());
+        let results = std::sync::Mutex::new(Vec::new());
+        let dependencies = &pending_dependencies;
         std::thread::scope(|scope| {
-            let handles: Vec<_> = jobs
-                .chunks(chunk_size.max(1))
-                .map(|chunk| {
-                    scope.spawn(move || {
-                        let mut out = Vec::with_capacity(chunk.len());
-                        for (src, obj) in chunk {
-                            let cmd = if is_gcc {
-                                gcc_compile_obj_cmd(compiler_ref, flags_ref, includes_ref, force_includes_ref, src, obj)
-                            } else {
-                                clang_compile_obj_cmd(compiler_ref, env_ref, flags_ref, includes_ref, force_includes_ref, src, obj)
-                            };
-                            let r = run_with_timeout(cmd, timeout);
-                            out.push((src.clone(), obj.clone(), r));
-                        }
-                        out
-                    })
-                })
-                .collect();
-            for h in handles {
-                if let Ok(part) = h.join() {
-                    compile_results.extend(part);
-                }
+            for _ in 0..nthreads {
+                scope.spawn(|| loop {
+                    let next = {
+                        let mut q = queue.lock().unwrap_or_else(|p| p.into_inner());
+                        q.pop_front()
+                    };
+                    let (index, src, obj, needs_gnu) = match next {
+                        Some(j) => j,
+                        None => break,
+                    };
+                    let mut job_flags: Vec<String> = flags_ref.clone();
+                    if needs_gnu {
+                        #[cfg(not(target_os = "windows"))]
+                        job_flags.push("-D_GNU_SOURCE".to_string());
+                        #[cfg(target_os = "windows")]
+                        let _ = needs_gnu;
+                    }
+                    let mut cmd = if is_gcc {
+                        gcc_compile_obj_cmd(compiler_ref, &job_flags, includes_ref, force_includes_ref, &src, &obj)
+                    } else {
+                        clang_compile_obj_cmd(compiler_ref, env_ref, &job_flags, includes_ref, force_includes_ref, &src, &obj)
+                    };
+                    if dependencies.contains_key(&obj) {
+                        cmd.args(["-MD", "-MT", "nova", "-MF"]).arg(obj.with_extension("d"));
+                    }
+                    let r = run_with_timeout(cmd, timeout);
+                    if let Ok(mut out) = results.lock() {
+                        out.push((index, src, obj, r));
+                    }
+                });
             }
         });
+        compile_results = results.into_inner().unwrap_or_default();
     }
+    // Stable link order: parts in index order, then the "once" sources.
+    compile_results.sort_by_key(|result| result.0);
 
     // Any compile failure (incl. spawn error / timeout) fails the whole
     // build — report the first one with its captured output.
-    for (src, _obj, r) in &compile_results {
+    for (_, src, _obj, r) in &compile_results {
         match r {
             Ok(out) if out.status.map(|s| s.success()).unwrap_or(false) => {}
             Ok(out) => {
@@ -673,8 +812,25 @@ pub fn compile_multi_tu_to_exe(
         }
     }
 
+    if let (Some(cache), Some(toolchain)) = (&cache, &toolchain) {
+        for (_, src, obj, _) in &compile_results {
+            if let Some((saved_depfile, source, flags)) = pending_dependencies.get(obj) {
+                let depfile = obj.with_extension("d");
+                if let Some(deps) = dependency_hashes.fingerprint(&depfile, src) {
+                    if (cache.access)(source, flags, toolchain, &deps, Some(obj)).is_some() {
+                        if let Ok(bytes) = std::fs::read(&depfile) {
+                            let _ = module_cache::write_if_changed(saved_depfile, &bytes);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // ---- link: same `flags` + every `.o` + libs (mirrors build_command's
     // tail — objects, then GC, then libuv, then FFI) ----
+    drop(_t_compile);
+    let _t_link = crate::perf_timer::PerfTimer::new("c-link");
     let mut link = Command::new(&compiler);
     if !env.is_empty() {
         link.env_clear().envs(env.iter().cloned());
@@ -684,9 +840,25 @@ pub fn compile_multi_tu_to_exe(
             link.arg(f);
         }
     }
+    if lto == MultiTuLto::Thin && !is_gcc {
+        // ThinLTO's backend runs inside the linker: `lld --threads=N` is
+        // what spreads it over cores (GNU ld runs it single-threaded).
+        link.arg("-fuse-ld=lld");
+        link.arg(format!("-Wl,--threads={link_threads}"));
+    }
     link.arg("-o").arg(opts.exe_file);
-    for (_src, obj, _r) in &compile_results {
+    // Objects first, THEN the archive (same order as `build_command`): a
+    // static archive is scanned once and yields only members that satisfy
+    // symbols already undefined at that point — listed first it resolves
+    // nothing and every runtime reference is left undefined.
+    let mut objects = cached_objects;
+    objects.extend(compile_results.into_iter().map(|(index, _, obj, _)| (index, obj)));
+    objects.sort_by_key(|(index, _)| *index);
+    for (_, obj) in objects {
         link.arg(obj);
+    }
+    if let Some(cfg) = &rt_archive {
+        link.arg(&cfg.lib_file);
     }
     if opts.gc_kind == GcKind::Boehm {
         #[cfg(target_os = "windows")]
@@ -740,6 +912,7 @@ pub fn compile_multi_tu_to_exe(
         }
     }
     let link_out = run_with_timeout(link, timeout).map_err(|e| anyhow!("spawn linker: {:#}", e))?;
+    drop(_t_link);
     let link_ok = link_out.status.map(|s| s.success()).unwrap_or(false);
     if !link_ok {
         let stderr = bytes_to_string(&link_out.stderr);
@@ -1137,13 +1310,17 @@ impl ExpectMismatch {
                 format!("expected pattern '{}' not found in: {}", expected_pat, snippet)
             }
             ExpectMismatch::WrongCompileLine { expected_pat, expected_line, got_line, got } => {
-                let snippet: String = got.chars().take(120).collect();
-                let got_line_disp = got_line.map(|l| l.to_string()).unwrap_or_else(|| "?".to_string());
-                format!(
-                    "`nova:expect {}` pinned to line {}, but the matching error landed on line {} \
-                     instead — pin is on the wrong line (or the error moved): {}",
-                    expected_pat, expected_line, got_line_disp, snippet
-                )
+                match got_line {
+                    Some(line) => format!(
+                        "`nova:expect {expected_pat}` pinned to line {expected_line}, but an unmatched error has that pattern on line {line}"
+                    ),
+                    None => {
+                        let snippet: String = got.chars().take(120).collect();
+                        format!(
+                            "missing pinned diagnostic `{expected_pat}` at line {expected_line}; compiler output starts with: {snippet}"
+                        )
+                    }
+                }
             }
             ExpectMismatch::NoPanic { expected_pat } => format!(
                 "expected `// EXPECT_RUNTIME_PANIC {}` but exe succeeded (exit=0)",
@@ -1548,20 +1725,8 @@ pub fn run_one(opts: &TestBuildOpts, split_out: &mut (u128, u128)) -> Outcome {
     };
     let cg_warn_str: String = codegen_warnings.join("\n");
 
-    // EXPECT_COMPILE_ERROR — handled на этапе codegen.
-    //
-    // Plan 262 Part Б: when the entry file carries at least one REASONED
-    // `nova:expect` entry, it becomes AUTHORITATIVE for the pass/fail
-    // decision below — the fixture passes only if some pinned entry's rule
-    // id is found in the compile error AND that error's own rendered line
-    // is `entry.line + 1` (comment directly above the failing line, same
-    // convention as `nova:allow`). This is intentionally STRICTER than the
-    // legacy file marker (which keeps matching "anywhere in file" when NO
-    // `nova:expect` is present anywhere in the file — Б.3 backward compat
-    // for fixtures not yet migrated). A no-reason `nova:expect` is excluded
-    // from `pinned_expect` (mirrors `nova:allow`: unreasoned = inert for
-    // its primary effect, separately flagged by `E_LINT_EXPECT_NO_REASON`
-    // via `nova lint` — see `lints::apply_nova_expect_no_reason_check`).
+    // Reasoned pins cover exactly one diagnostic each in the entry file.
+    // Every error must be covered. Bare file markers keep the legacy match.
     let pinned_expect: Vec<&crate::lints::NovaExpectEntry> =
         nova_expect.iter().filter(|e| e.has_reason).collect();
     let file_pat = find_compile_error();
@@ -1583,44 +1748,12 @@ pub fn run_one(opts: &TestBuildOpts, split_out: &mut (u128, u128)) -> Outcome {
             },
             Err(msg) => {
                 if !pinned_expect.is_empty() {
-                    let got_line = extract_error_location(msg).map(|(_, l)| l);
-                    let matched_pinned = pinned_expect.iter().find(|e| {
-                        e.rule_ids.iter().any(|rid| msg.contains(rid.as_str()))
-                            && got_line == Some(e.line + 1)
-                    });
-                    if matched_pinned.is_some() {
-                        make_pass("(negative)".to_string(), start.elapsed(), None, None)
-                    } else {
-                        // Distinguish "right code, wrong line" (the exact
-                        // failure this pin exists to catch — precedent:
-                        // m510_vec_generic_bracket_sugar_turbofish_neg) from
-                        // "code not found anywhere".
-                        let matched_elsewhere = pinned_expect.iter().find(|e| {
-                            e.rule_ids.iter().any(|rid| msg.contains(rid.as_str()))
-                        });
-                        if let Some(e) = matched_elsewhere {
-                            Outcome::Fail {
-                                stage: Stage::Expectation {
-                                    mismatch: ExpectMismatch::WrongCompileLine {
-                                        expected_pat: display_pat(),
-                                        expected_line: e.line + 1,
-                                        got_line,
-                                        got: msg.clone(),
-                                    },
-                                },
-                                elapsed: start.elapsed(),
-                            }
-                        } else {
-                            Outcome::Fail {
-                                stage: Stage::Expectation {
-                                    mismatch: ExpectMismatch::WrongCompileMsg {
-                                        expected_pat: display_pat(),
-                                        got: msg.clone(),
-                                    },
-                                },
-                                elapsed: start.elapsed(),
-                            }
-                        }
+                    match check_pinned_compile_errors(opts.nv_file, &pinned_expect, msg) {
+                        Ok(()) => make_pass("(negative)".to_string(), start.elapsed(), None, None),
+                        Err(mismatch) => Outcome::Fail {
+                            stage: Stage::Expectation { mismatch },
+                            elapsed: start.elapsed(),
+                        },
                     }
                 } else {
                     // Legacy path, unchanged: file marker matches ANYWHERE
@@ -2614,29 +2747,73 @@ fn nv_dir_index(dir: &Path) -> std::sync::Arc<Vec<NvDirEntry>> {
     arc
 }
 
-/// Plan 262 Part Б: pull `(path, line)` out of the first `path:line:col:
-/// error: ...` occurrence inside a rendered compile-error message — the
-/// exact shape `Diagnostic::render`/`render_with_map` produce (`diag.rs`).
-/// Scans line-by-line (not anchored at byte 0) because some error strings
-/// have wrapper text ahead of the rendered diagnostic (e.g.
-/// `codegen_to_c`'s `format!("import resolution: {}", e)`). `rsplitn(3,
-/// ':')` on the prefix before `": error: "` — splits off `col` then `line`
-/// from the RIGHT, leaving `path` (including a Windows drive-letter colon,
-/// e.g. `D:\...\file.nv`) as the remainder. Returns `None` for messages
-/// with no such line (manifest/import-resolution errors that never reached
-/// `Diagnostic::render`) — callers must treat that as "location unknown" [INV-PROPERTY]
-/// not "line 0".
-fn extract_error_location(msg: &str) -> Option<(&str, usize)> {
-    for line in msg.lines() {
-        let Some(idx) = line.find(": error: ") else { continue };
-        let prefix = &line[..idx];
-        let mut parts = prefix.rsplitn(3, ':');
-        let _col = parts.next()?;
-        let line_no: usize = parts.next()?.trim().parse().ok()?;
-        let path = parts.next()?;
-        return Some((path, line_no));
+/// Parse only diagnostic headers, not source snippets or notes. Split the
+/// location from the right so Windows drive letters are handled.
+fn compile_error_header(line: &str) -> Option<(&Path, usize, &str)> {
+    if line.starts_with(char::is_whitespace) {
+        return None;
     }
-    None
+    let (location, message) = line.split_once(": error: ")?;
+    let mut parts = location.rsplitn(3, ':');
+    parts.next()?.parse::<usize>().ok()?;
+    let line_no = parts.next()?.parse().ok()?;
+    Some((Path::new(parts.next()?), line_no, message))
+}
+
+fn compile_error_matches(message: &str, pattern: &str) -> bool {
+    if pattern.starts_with("E_") || pattern.strip_prefix('E').is_some_and(|s| {
+        !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
+    }) {
+        message
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .any(|token| token == pattern)
+    } else {
+        message.contains(pattern)
+    }
+}
+
+fn check_pinned_compile_errors(
+    entry: &Path,
+    pins: &[&crate::lints::NovaExpectEntry],
+    rendered: &str,
+) -> Result<(), ExpectMismatch> {
+    let entry_path = entry.canonicalize().ok();
+    let errors: Vec<_> = rendered.lines().filter_map(compile_error_header).collect();
+    let mut matched = vec![false; errors.len()];
+    let is_entry = |file: &Path| file == entry || entry_path.as_ref().is_some_and(|entry| {
+        file.canonicalize().is_ok_and(|p| p == *entry)
+    });
+    for pin in pins {
+        let expected_line = pin.line + 1;
+        let code_matches = |message: &str| pin.rule_ids.iter()
+            .any(|id| compile_error_matches(message, id));
+        if let Some(i) = errors.iter().enumerate().position(|(i, (file, line, msg))| {
+            !matched[i] && *line == expected_line && is_entry(file) && code_matches(msg)
+        }) {
+            matched[i] = true;
+            continue;
+        }
+        let mut patterns: Vec<_> = pin.rule_ids.iter().map(String::as_str).collect();
+        patterns.sort_unstable();
+        let expected_pat = patterns.join(", ");
+        let elsewhere = errors.iter().enumerate().find(|(i, (file, _, msg))| {
+            !matched[*i] && is_entry(file) && code_matches(msg)
+        });
+        return Err(ExpectMismatch::WrongCompileLine {
+            expected_pat,
+            expected_line,
+            got_line: elsewhere.map(|(_, (_, line, _))| *line),
+            got: rendered.to_owned(),
+        });
+    }
+    if let Some((i, _)) = matched.iter().enumerate().find(|(_, used)| !**used) {
+        let (file, line, message) = errors[i];
+        return Err(ExpectMismatch::WrongCompileMsg {
+            expected_pat: "only the pinned compile errors".into(),
+            got: format!("unexpected error at {}:{line}: {message}", file.display()),
+        });
+    }
+    Ok(())
 }
 
 fn collect_marker_sources(entry_src: &str, entry_path: &Path) -> Vec<String> {
@@ -5391,6 +5568,26 @@ fn civil_from_days(z: i64) -> (i32, u32, u32) {
 #[cfg(test)]
 mod tests {
 
+    #[test]
+    fn exact_negative_pins_require_one_entry_error_each() {
+        let entries = crate::lints::parse_nova_expect_comments(
+            "// nova:expect E_ONE -- first\nfirst\n// nova:expect E_TWO -- second\nsecond\n",
+        );
+        let pins: Vec<_> = entries.iter().collect();
+        let entry = std::path::Path::new("entry.nv");
+        let first = "entry.nv:2:1: error: [E_ONE] first";
+        let second = "entry.nv:4:1: error: [E_TWO] second";
+        let check = |text: &str| super::check_pinned_compile_errors(entry, &pins, text);
+        assert!(check(&format!("{second}\n{first}")).is_ok());
+        assert!(check(first).is_err());
+        assert!(check(&format!("{first}\n{second}\n{second}")).is_err());
+        assert!(check(&format!("{first}\npeer.nv:4:1: error: [E_TWO] second")).is_err());
+        assert!(check(&format!("{first}\nentry.nv:4:1: error: [E_TWO_EXTRA] second")).is_err());
+        assert!(check(&format!("{first}\n    | E_TWO")).is_err());
+        assert!(check(&format!("{first}\n{second}\npeer.nv:1:1: error: unrelated")).is_err());
+    }
+
+
     // ---- Registry 221.1 #975: the runner must NAME the signal ----------
     //
     // The Unix arm of `signal_note` is `cfg`-excluded on the machine this is
@@ -6050,6 +6247,312 @@ mod tests {
             &std::env::temp_dir(),
         );
         assert!(result.is_ok(), "P3-B vtable dispatch: codegen должен успешно скомпилировать, но: {:?}", result.err());
+    }
+
+    // D488 (registry 221.1 №2178): the stack slot under the descriptor of
+    // `str.bytes()` is lent ONLY against the declaration the call provably
+    // goes to. Checked on the C itself -- a run can read a stale slot and
+    // still print the right thing. The body of one function definition of
+    // the generated C, by the name its definition line ends with.
+    fn c_function_body<'c>(c: &'c str, definition_ends_with: &str) -> &'c str {
+        let mut starts = std::iter::once(0).chain(c.match_indices('\n').map(|(i, _)| i + 1));
+        let start = starts
+            .find(|&i| {
+                let line = c[i..].split('\n').next().unwrap_or("");
+                line.starts_with("static ") && line.ends_with(definition_ends_with)
+            })
+            .unwrap_or_else(|| panic!("no definition ending with {definition_ends_with}"));
+        let end = c[start..].find("\n}\n").expect("function end") + 3;
+        &c[start..start + end]
+    }
+
+    #[test]
+    fn mutex_guard_stack_slot_c() {
+        // Codegen of a CU with the std library needs the stack the drivers give it.
+        std::thread::Builder::new()
+            .stack_size(64 * 1024 * 1024)
+            .spawn(mutex_guard_stack_slot_c_body)
+            .expect("spawn")
+            .join()
+            .expect("the body does not panic");
+    }
+
+    /// The C of spec_tests/conformance/standalone/mutex_guard_stack_slot.nv:
+    /// which lock writes its guard into a slot of the caller and which keeps
+    /// the heap form (D488 rule 1 for the lock guard, registry 221.1 TBD).
+    fn mutex_guard_stack_slot_c_body() {
+        let nv_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent().unwrap()
+            .join("spec_tests/conformance/standalone/mutex_guard_stack_slot.nv");
+        if !nv_path.exists() {
+            return;
+        }
+        let src = std::fs::read_to_string(&nv_path).expect("read the guard fixture");
+        let repo = find_repo_root_from(&nv_path).expect("the guard fixture is in-tree");
+        let stdlib_dir = crate::manifest::resolve_std_path(&repo);
+        let out_dir = std::env::temp_dir().join(format!("nova_guard_slot_c_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&out_dir);
+        let result = codegen_to_c(
+            &nv_path, &src, None, ast::ContractsMode::Checked, &repo, &stdlib_dir, &out_dir,
+        );
+        result.expect("the guard fixture compiles");
+        let c_path = std::fs::read_dir(&out_dir)
+            .expect("the output directory")
+            .map(|e| e.expect("an entry").path())
+            .find(|p| p.extension().map_or(false, |e| e == "c"))
+            .expect("the generated C");
+        let c = std::fs::read_to_string(&c_path).expect("read the generated C");
+        let _ = std::fs::remove_dir_all(&out_dir);
+        let lent = |body: &str| body.contains("Nova_Mutex_method_lock__sret(");
+        let heap = |body: &str| body.contains("= Nova_Mutex_method_lock(");
+        let slot_declared =
+            |body: &str| body.contains("Nova_MutexGuard _nv_tmp_") && body.contains("= {0};");
+
+        // The positions: the guard is written into a slot of its own frame.
+        for position in [
+            "9pos_plain(Nova_Mutex* m) {",
+            "9pos_defer(Nova_Mutex* m) {",
+            "9pos_block(Nova_Mutex* m) {",
+            "8pos_loop(Nova_Mutex* m) {",
+            "9pos_early(Nova_Mutex* m) {",
+            "7pos_try(Nova_Mutex* m, NovaRes_nova_unit_nova_int* r) {",
+        ] {
+            let body = c_function_body(&c, position);
+            assert!(lent(body), "{position}: the lock did not take the stack slot:\n{body}");
+            assert!(slot_declared(body), "{position}: the slot is not declared in the frame:\n{body}");
+            assert!(!heap(body), "{position}: the heap form of the lock is not expected:\n{body}");
+        }
+        // The guard is bound to the slot, not to a record of the heap.
+        assert!(
+            c_function_body(&c, "9pos_plain(Nova_Mutex* m) {").contains("_sret(m, (&_nv_tmp_"),
+            "the slot is passed by address:\n{}",
+            c_function_body(&c, "9pos_plain(Nova_Mutex* m) {")
+        );
+        // The controls: the guard leaves its frame -- the heap form.
+        for control in [
+            "12ret_returned(Nova_Mutex* m) {",
+            "19ret_returned_nested(Nova_Mutex* m) {",
+            "12ret_guard_id(Nova_Mutex* m) {",
+            "11ret_generic(Nova_Mutex* m) {",
+            "18ret_generic_method(Nova_Mutex* m) {",
+            "17ret_generic_twice(Nova_Mutex* m) {",
+            "16ret_match_return(Nova_Mutex* m, nova_bool c) {",
+            "13ret_cond_move(Nova_Mutex* m, nova_bool c) {",
+            "15ret_loop_return(Nova_Mutex* m) {",
+        ] {
+            let body = c_function_body(&c, control);
+            assert!(!lent(body), "{control}: an escaping guard took a stack slot:\n{body}");
+            assert!(heap(body), "{control}: the heap form of the lock is expected:\n{body}");
+        }
+        // Two guards of one frame: the one that stays gets the slot, the one
+        // that is returned keeps the heap.
+        let two = c_function_body(&c, "14ret_two_guards(Nova_Mutex* m, Nova_Mutex* n) {");
+        assert!(lent(two) && heap(two), "ret_two_guards: one slot and one heap guard are expected:\n{two}");
+        let first_slot = two.find("Nova_Mutex_method_lock__sret(").expect("the lent lock");
+        let first_heap = two.find("= Nova_Mutex_method_lock(").expect("the heap lock");
+        assert!(first_heap < first_slot, "the returned guard is bound first and must be the heap one:\n{two}");
+    }
+
+    #[test]
+    fn d488_sret_no_argument_c() {
+        // Codegen of a CU with the std library needs the stack the drivers give it.
+        std::thread::Builder::new()
+            .stack_size(64 * 1024 * 1024)
+            .spawn(d488_sret_no_argument_c_body)
+            .expect("spawn")
+            .join()
+            .expect("the body does not panic");
+    }
+
+    /// The C of spec_tests/conformance/standalone/d488_sret_no_argument.nv:
+    /// a producer without arguments called through its `__sret` variant from
+    /// a direct and from a named argument gives `f__sret(dest)`, never
+    /// `f__sret(, dest)` (registry 221.1 TBD).
+    fn d488_sret_no_argument_c_body() {
+        let nv_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent().unwrap()
+            .join("spec_tests/conformance/standalone/d488_sret_no_argument.nv");
+        if !nv_path.exists() {
+            return;
+        }
+        let src = std::fs::read_to_string(&nv_path).expect("read the fixture");
+        let repo = find_repo_root_from(&nv_path).expect("the fixture is in-tree");
+        let stdlib_dir = crate::manifest::resolve_std_path(&repo);
+        let out_dir = std::env::temp_dir().join(format!("nova_sret_no_arg_c_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&out_dir);
+        let result = codegen_to_c(
+            &nv_path, &src, None, ast::ContractsMode::Checked, &repo, &stdlib_dir, &out_dir,
+        );
+        result.expect("the fixture compiles");
+        let c_path = std::fs::read_dir(&out_dir)
+            .expect("the output directory")
+            .map(|e| e.expect("an entry").path())
+            .find(|p| p.extension().map_or(false, |e| e == "c"))
+            .expect("the generated C");
+        let c = std::fs::read_to_string(&c_path).expect("read the generated C");
+        let _ = std::fs::remove_dir_all(&out_dir);
+        let main = c_function_body(&c, "nova_unit nova_fn_main_impl(void) {");
+        // The producer takes no argument: the argument rewrite lends it a slot,
+        // and the call text has no leading comma anywhere in the unit.
+        assert!(
+            main.contains("z_make__sret((&") && main.contains("__nova_arg_src1 = nova_fn_10standalone21d488_sret_no_argument6z_make__sret((&"),
+            "the named argument lends a slot:\n{main}"
+        );
+        assert!(
+            !c.contains("__sret(,"),
+            "a call to a producer without arguments was printed with a leading comma:\n{}",
+            c.lines().filter(|l| l.contains("__sret(,")).collect::<Vec<_>>().join("\n")
+        );
+        // The variant itself exists, with the buffer as its only parameter.
+        let variant = c_function_body(&c, "6z_make__sret(Nova_ZRec* _out) {");
+        assert!(
+            variant.contains("Nova_ZRec* ") && variant.contains("= _out;"),
+            "the variant builds the record in the caller's buffer:\n{variant}"
+        );
+    }
+
+    #[test]
+    fn d488_stack_descriptor_c() {
+        // Codegen of a CU with the std library needs the stack the drivers give it.
+        std::thread::Builder::new()
+            .stack_size(64 * 1024 * 1024)
+            .spawn(d488_stack_descriptor_c_body)
+            .expect("spawn")
+            .join()
+            .expect("the body does not panic");
+    }
+
+    fn d488_stack_descriptor_c_body() {
+        let nv_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent().unwrap()
+            .join("spec_tests/conformance/standalone/d488_str_bytes_stack_descriptor.nv");
+        if !nv_path.exists() {
+            return;
+        }
+        let src = std::fs::read_to_string(&nv_path).expect("read the D488 fixture");
+        let repo = find_repo_root_from(&nv_path).expect("the D488 fixture is in-tree");
+        let stdlib_dir = crate::manifest::resolve_std_path(&repo);
+        let out_dir = std::env::temp_dir().join(format!("nova_d488_c_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&out_dir);
+        let result = codegen_to_c(
+            &nv_path, &src, None, ast::ContractsMode::Checked, &repo, &stdlib_dir, &out_dir,
+        );
+        result.expect("the D488 fixture compiles");
+        // `codegen_to_c` names the file after the source, uniquely.
+        let c_path = std::fs::read_dir(&out_dir)
+            .expect("the output directory")
+            .map(|e| e.expect("an entry").path())
+            .find(|p| p.extension().map_or(false, |e| e == "c"))
+            .expect("the generated C");
+        let c = std::fs::read_to_string(&c_path).expect("read the generated C");
+        let _ = std::fs::remove_dir_all(&out_dir);
+        let lent = |body: &str| body.contains("Nova_str_method_bytes__sret(s, (&");
+        let heap = |body: &str| body.contains("Nova_str_method_bytes(s)");
+
+        // A callable VALUE is not a declaration: no slot, the heap form.
+        for control in [
+            "17d488_frame_shadow(Nova_D488Box* box, nova_str s) {",
+            "16d488_frame_param(Nova_D488Box* box, nova_str s, void* sink) {",
+            "16d488_frame_bound(Nova_D488Box* box, nova_str s, void* sink) {",
+        ] {
+            let body = c_function_body(&c, control);
+            assert!(!lent(body), "{control}: a call to a callable value lent a stack slot:\n{body}");
+            assert!(heap(body), "{control}: the heap form of the view is expected:\n{body}");
+        }
+        // A declaration that keeps its parameter: no slot, the heap form.
+        for control in [
+            "17d488_frame_retain(Nova_D488Box* box, nova_str s) {",
+            "16d488_frame_store(Nova_D488Box* box, nova_str s) {",
+            // By name: the lowering's binding is not seen, so it gets no slot.
+            "17d488_frame_byname(Nova_D488Box* box, nova_str s) {",
+        ] {
+            let body = c_function_body(&c, control);
+            assert!(!lent(body), "{control}: a keeping callee got a stack slot:\n{body}");
+            assert!(heap(body), "{control}: the heap form of the view is expected:\n{body}");
+        }
+        // Transitive: `d488_relay` hands the view to a method that keeps it.
+        let relay = c_function_body(&c, "10d488_relay(Nova_D488Box* box, Nova_Vec____nova_byte* b) {");
+        assert!(relay.contains("Nova_D488Box_method_keep(box, b)"), "d488_relay hands its parameter on:\n{relay}");
+        let frame_relay = c_function_body(&c, "16d488_frame_relay(Nova_D488Box* box, nova_str s) {");
+        assert!(!lent(frame_relay), "d488_frame_relay: a keeping relay got a stack slot:\n{frame_relay}");
+        assert!(heap(frame_relay), "d488_frame_relay: the heap form of the view is expected:\n{frame_relay}");
+
+        // A slice is built by the same mechanism: `@push` stores it, so the
+        // descriptor of `data[1..4]` is not lent. (A synthesised node carrying
+        // the span of its own argument once lent the slot to itself.)
+        let slice = c_function_body(&c, "d488_frame_slice(nova_str s) {");
+        assert!(slice.contains("method_push(out, Vec____nova_byte_method_index__NovaValue_Range("), "d488_frame_slice pushes the slice:\n{slice}");
+        assert!(!slice.contains("_sret("), "d488_frame_slice: a slice stored by `@push` got a stack slot:\n{slice}");
+
+        // The positions: the slot is lent.
+        let main = c_function_body(&c, "nova_unit nova_fn_main_impl(void) {");
+        // Every call that writes a view of `s` into a slot of `main`.
+        let slots = main.matches("__sret(s, (&").count();
+        assert_eq!(
+            slots,
+            13,
+            "the direct argument, the `ro` binding, the free function, the generic callee, the `once` call, the three returned views bound in `main`, the returned view that is a direct argument, the two appends of `twice` and the two of the `chain` -- each lends one slot:\n{main}"
+        );
+        // A string literal receiver: the view of `_nova_strlit_*` is lent too.
+        assert_eq!(
+            main.matches("Nova_str_method_bytes__sret(_nova_strlit_").count(),
+            1,
+            "the literal receiver's view is lent a slot:\n{main}"
+        );
+        assert!(main.contains("Nova_Vec____nova_byte _nv_tmp_") && main.contains("= {0};"), "the slots are declared in the caller's frame:\n{main}");
+        // A named argument: the lowering's own statement is rewritten -- the
+        // one evaluation of the argument writes into a slot declared with it,
+        // inside the lowering's block; the binding and the call are untouched.
+        // The C call itself, not a source comment that spells the Nova call.
+        let named = main
+            .find("10d488_named(__nova_bind_first, __nova_bind_view)")
+            .expect("the named call is in main");
+        let lowered = &main[..named];
+        // The lowering's block opens on its own line; a `{` inside a comment is no block.
+        let lowered = lowered.rfind("\n        {\n").map(|b| &lowered[b..]).unwrap_or(lowered);
+        assert!(
+            lowered.contains("Nova_Vec____nova_byte _nv_tmp_") && lowered.contains("= {0};"),
+            "the slot of a named argument is declared in the lowering's block:\n{lowered}"
+        );
+        assert!(
+            lowered.contains("__nova_arg_src1 = Nova_str_method_bytes__sret("),
+            "a named argument's one evaluation writes into the slot:\n{lowered}"
+        );
+        assert!(
+            lowered.contains("__nova_bind_view = __nova_arg_src1;") && lowered.matches("__nova_arg_src1").count() == 2,
+            "the lowering's binding reads the temporary exactly once:\n{lowered}"
+        );
+        assert!(
+            main.matches("__nova_arg_src1 = Nova_str_method_bytes__sret(").count() == 2,
+            "both named calls (plain and with a side effect) lend a slot:\n{main}"
+        );
+        // A view RETURNED by a function: the producer writes into the caller's
+        // buffer. Four spellings of the tail, each variant forwards `_out`.
+        for (variant, forwards) in [
+            ("15d488_ret_coerce__sret(nova_str s, Nova_Vec____nova_byte* _out) {", "Nova_str_method_bytes__sret(s, _out)"),
+            ("14d488_ret_bytes__sret(nova_str s, Nova_Vec____nova_byte* _out) {", "Nova_str_method_bytes__sret(s, _out)"),
+            ("13d488_ret_stmt__sret(nova_str s, Nova_Vec____nova_byte* _out) {", "Nova_str_method_bytes__sret(s, _out)"),
+            ("14d488_ret_chain__sret(nova_str s, Nova_Vec____nova_byte* _out) {", "14d488_ret_bytes__sret(s, _out)"),
+        ] {
+            let body = c_function_body(&c, variant);
+            assert!(body.contains(forwards), "{variant} does not forward the caller's buffer:\n{body}");
+        }
+        // The producer that returns a heap pointer keeps its plain form.
+        let plain = c_function_body(&c, "14d488_ret_bytes(nova_str s) {");
+        assert!(plain.contains("return Nova_str_method_bytes(s);"), "the plain form allocates:\n{plain}");
+        assert!(main.contains("14d488_ret_chain__sret(s, (&"), "the returned view as a direct argument is lent:\n{main}");
+        // The same result stored after the producer's frame: the heap form.
+        for control in [
+            "19d488_frame_keptcall(Nova_D488Box* box, nova_str s) {",
+            "19d488_frame_keptpush(Nova_D488Box* box, nova_str s) {",
+        ] {
+            let body = c_function_body(&c, control);
+            assert!(body.contains("14d488_ret_bytes(s)"), "{control}: the heap form of the producer is expected:\n{body}");
+            assert!(!body.contains("__sret("), "{control}: a stored result got a stack slot:\n{body}");
+        }
+        // The variant itself writes into the caller's buffer and forwards it.
+        let variant = c_function_body(&c, "Nova_str_method_bytes__sret(nova_str nova_self, Nova_Vec____nova_byte* _out) {");
+        assert!(variant.contains("_out);"), "the variant forwards the caller's buffer:\n{variant}");
     }
 
     // ---- Plan 221.1 №158: honest merged-CU RUN-FAIL attribution ----

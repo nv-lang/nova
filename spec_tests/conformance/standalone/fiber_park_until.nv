@@ -1,0 +1,105 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT fiber park until ok
+//
+// Plan 244 (owner 2026-12-06, Oracle 0.1.12): the direct fiber park/wake
+// primitives and the atomic cells.
+//
+//   a parked fiber is woken by another fiber's fiber_wake once the
+//   readiness predicate is published (Release/Acquire pair)
+//   a park with a timeout and nobody waking ends ParkTimedOut
+//   a predicate that is already true returns without parking
+//   AtomicIntCell / AtomicBoolCell: one cell, many fibers, CAS decides
+//   exactly one winner (the D447-safe way to share an atomic)
+
+module standalone.fiber_park_until
+
+import std.runtime.sync.{AtomicInt, AtomicIntCell, AtomicBoolCell, AtomicPtrCell, MemOrdering, ParkOutcome}
+import std.runtime.sync.{fiber_wake_token, fiber_wake, fiber_park_until}
+import std.time.duration
+
+fn main() Io -> () {
+    // 1. Parked until another fiber publishes the value and wakes us.
+    // The flag is a CELL: a cell is shared by reference, so the waker's
+    // store and the predicate's load name the one word. (A by-value
+    // AtomicInt captured into a read-only closure is a snapshot.)
+    mut flag = AtomicIntCell.new(0)
+    mut woken = false
+    supervised {
+        // The token names (scope, slot) — take it in the SAME scope
+        // context the park below runs in.
+        ro token = fiber_wake_token()
+        spawn {
+            10.to_millis().sleep()
+            flag.store(1, ord: MemOrdering.Release)
+            fiber_wake(token)
+        }
+        match fiber_park_until(|| flag.load(ord: MemOrdering.Acquire) != 0, None) {
+            ParkOutcome.ParkWoken => { woken = true }
+            ParkOutcome.ParkTimedOut => {}
+        }
+    }
+    assert(woken)
+    assert(flag.load(ord: MemOrdering.Acquire) == 1)
+
+    // 2. A timeout with nobody waking.
+    match fiber_park_until(|| false, Some(20.to_millis())) {
+        ParkOutcome.ParkTimedOut => {}
+        ParkOutcome.ParkWoken => { assert(false) }
+    }
+
+    // 3. An already-true predicate returns without parking.
+    match fiber_park_until(|| true, Some(5.to_seconds())) {
+        ParkOutcome.ParkWoken => {}
+        ParkOutcome.ParkTimedOut => { assert(false) }
+    }
+
+    // 4. One cell, many fibers: fetch_add totals exactly, and a CAS
+    //    election has exactly one winner.
+    mut counter = AtomicIntCell.new(0)
+    mut winner = AtomicIntCell.new(-1)
+    supervised {
+        for k in 0..8 {
+            spawn {
+                counter.fetch_add(1)
+                // exactly one fiber moves -1 to its own index
+                // The lost election is the expected case for 7 of 8
+                // fibers; the winner count is asserted below.
+                match winner.compare_exchange(-1, k, success: MemOrdering.AcqRel, failure: MemOrdering.Acquire) {
+                    Ok(_) => {}
+                    // nova:allow W_RESULT_DISCARDED -- losing the CAS is the point of the election
+                    Err(_) => {}
+                }
+            }
+        }
+    }
+    assert(counter.load() == 8)
+    ro w = winner.load()
+    assert(w >= 0)
+    assert(w < 8)
+
+    // 5b. Pointer cell: swap and CAS on the pointer itself. (Its first
+    // fixture exposed the mono promoted-local leak — the class carrier is
+    // mono_promoted_local_scope.nv.)
+    mut pa int = 11
+    mut pb int = 22
+    mut pcell = AtomicPtrCell[int].new(&pa)
+    ro prev = pcell.swap(&pb, MemOrdering.AcqRel)
+    assert(prev.read() == 11)
+    assert(pcell.compare_exchange(&pb, &pa, MemOrdering.AcqRel, MemOrdering.Acquire))
+    assert(pcell.load(MemOrdering.Acquire).read() == 11)
+    assert(!pcell.compare_exchange(&pb, &pa, MemOrdering.AcqRel, MemOrdering.Acquire))
+    assert(pcell.load(MemOrdering.Acquire).read() == 11)
+
+    // 6. Bool cell: one-shot flag flips exactly once.
+    mut once = AtomicBoolCell.new(false)
+    mut flips = 0
+    for _ in 0..3 {
+        if !once.swap(true) {
+            flips += 1
+        }
+    }
+    assert(flips == 1)
+    assert(once.load())
+
+    println("fiber park until ok")
+}

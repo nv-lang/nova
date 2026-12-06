@@ -36,8 +36,10 @@ fn main() Meter -> () {
     total(n, 1)
     // nova:expect E_IMPLICIT_NARROWING -- explicit turbofish binds T=u8 for this call
     ro t = pass[u8](n)
-    // nova:expect E_IMPLICIT_NARROWING -- typed for-binding over a wider element
     ro src []int = [300]
+    // NOT pinned: the typed for-binding. Registry 221.1 No.1014 withdrew the
+    // narrowing refusal for this position on 2026-11-15 (std writes `for y i32 in`
+    // over int elements); the pin stayed and the loose runner hid the mismatch.
     for x u8 in src {
         println("${x}")
     }

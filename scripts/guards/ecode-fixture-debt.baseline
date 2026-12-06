@@ -30,8 +30,12 @@
 #   (ветка std-фиксов №1850/№2061 и проверок типов); строка убрана, число опущено той же правкой.
 # 2026-10-05 (интегратор, OpenCode): 175 -> 174. E_CONSUME_IN_CONDITION получил живую
 #   негативную фикстуру spec_tests/conformance/neg/d486_cond_ro_consume_neg.nv (1be34c075, D486);
-#   страж сам назвал снижение, имя найдено в дереве поиском по spec_tests.
-debt=172
+#   страж сам назвал снижение, имя найдено в дереве поиском по spec_tests.# Oracle 0.1.12 acceptance, 2026-12-05: 172 -> 175. E_ONE, E_TWO, E_TWO_EXTRA are the
+#   invented codes of the exact runner's unit test (test_runner.rs,
+#   exact_negative_pins_require_one_entry_error_each), read as live codes. The names were
+#   added by the previous commit; its debt= stayed at 172 and the guard refused the
+#   self-contradictory baseline.
+debt=175
 debt_code=E_ADDR_OF_NON_LVALUE
 debt_code=E_ADDR_OF_REMOVED
 debt_code=E_AMBIGUOUS_IDENT_PATTERN
@@ -204,3 +208,6 @@ debt_code=E_UNSAFE_T_READ_REQUIRES_WRAP
 debt_code=E_UNUSED_PREFIX_TYPEVAR
 debt_code=E_VALUE_RECORD_ESCAPE_AFTER_CONSUME
 debt_code=E_ZERO_ON_MOVE_INVALID_KIND
+debt_code=E_ONE
+debt_code=E_TWO
+debt_code=E_TWO_EXTRA

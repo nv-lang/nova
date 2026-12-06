@@ -8,7 +8,7 @@ module std.unicode
 
 import std.collections.hash_map.{HashMap}
 import std.collections.vec.{Vec}
-import std.internal.utf8.{utf8_decode_valid}
+import std.internal.utf8.{utf8_decode_valid_ptr}
 
 // Parse a lowercase-hex codepoint/weight as `u32` (D54/D77: `None` on malformed
 // input instead of a `-1` int sentinel — codepoints/weights are `u32`, and a
@@ -18,6 +18,30 @@ fn hex(s str) -> Option[u32] {
     // Plan 174.1: `str.parse_int` retracted → `s.to_int(radix: 16)`.
     match s.to_int(radix: 16) { Ok(v) => Some(v as u32), Err(_) => None }
 }
+
+// Iterator over one generated, nonempty comma-separated lowercase hex mapping.
+type PackedCodepoints value {
+    data str
+    pos int
+}
+
+fn packed_codepoints(data str) -> PackedCodepoints => { data, pos: 0 }
+
+fn PackedCodepoints mut @next() -> Option[u32] {
+    if @pos >= @data.byte_len() { return None }
+    ro ptr = @data.ptr()
+    mut cp u32 = 0
+    while @pos < @data.byte_len() {
+        ro byte = unsafe { ptr.read_at(@pos) } as u32
+        @pos += 1
+        if byte == 44 { break }
+        ro digit = if byte <= 57 { byte - 48 } else { byte - 97 + 10 }
+        cp = (cp << 4) | digit
+    }
+    Some(cp)
+}
+
+fn PackedCodepoints @iter() -> PackedCodepoints => @
 
 // "d1,d2,d3" (comma-separated hex) -> [d1, d2, d3].
 fn parse_cp_list(s str) -> []u32 {
@@ -117,4 +141,4 @@ fn cps_to_str(cps []u32) -> str {
 
 // Use the same scalar decoder as the str codepoint lens.
 fn decode_at(s str, i int) -> (u32, int) =>
-    utf8_decode_valid(s.bytes(), i, s.byte_len())
+    unsafe { utf8_decode_valid_ptr(s.ptr(), i, s.byte_len()) }

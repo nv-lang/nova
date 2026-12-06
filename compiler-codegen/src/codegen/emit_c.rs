@@ -10,6 +10,7 @@ use std::fmt::Write as FmtWrite;
 // `hoist_box_decl` helper live in a child module (arch-ratchet headroom —
 // scripts/guards/arch-ratchet.sh only measures this file). See that
 // module's doc comment.
+mod scoped_bindings;
 mod emit_detach; mod direct_cancel; mod supervised_deadline_value; // No.2146: direct_cancel delivers the CANCEL in the frame that owns the block, see its doc
 mod value_abi; // D488 rule 2: the one threshold of `ro` passing, see its doc
 mod capture_box; // #1559: capture boxes declared at the function top, see its doc
@@ -119,6 +120,15 @@ pub(crate) const RUNTIME_DEFINED_TYPES: &[&str] = &[
     "CasRawI8", "CasRawI16", "CasRawI32", "CasRawI64",
     "CasRawU8", "CasRawU16", "CasRawU32", "CasRawU64",
     "CasRawInt", "CasRawUint", "CasRawBool",
+    // Plan 244 (owner 2026-12-06): the raw pointer carrier of
+    // `AtomicPtrCell[T]` and its CAS witness — hand-written in
+    // sync_primitives.h, same convention as the CasRaw* carriers.
+    "AtomicPtrRaw", "CasRawPtr",
+    // Plan 244 (owner 2026-12-06): `WakeToken` — the fiber wake token
+    // returned by the `fiber_wake_token` extern; its C struct
+    // (`NovaTuple_WakeToken`) is hand-written in sync_primitives.h, same
+    // convention as the CasRaw* carriers above.
+    "WakeToken",
     // [M-consume-block-cancelerror-bare-cu]: `CancelError` — the D314
     // consume-cleanup codegen desugar (`assign_scope_outcome_from_frame`,
     // below) hand-emits `Nova_CancelError`/`nova_alloc(sizeof(Nova_CancelError))`
@@ -850,7 +860,7 @@ pub struct CEmitter {
     /// These names rewrite to `_c->name`, not `(*_c->name)`.
     current_spawn_capture_by_value: Option<HashSet<String>>,
     /// Maps variable name → C type string (best-effort)
-    pub(crate) var_types: HashMap<String, String>, // pub(crate) [fix #1361]: used by assoc_ro.rs
+    pub(crate) var_types: scoped_bindings::ScopedBindings<String>, // pub(crate) [fix #1361]: used by assoc_ro.rs
     /// [M-property-testing-rot] (Plan 172.13 батч 3): declared Nova-level
     /// `TypeRef`s of the CURRENTLY-EMITTED monomorphized fn's params
     /// (set/restored by `emit_monomorphized_fn`). A NESTED generic call inside
@@ -889,7 +899,7 @@ pub struct CEmitter {
     /// (`name` → `(*name)`), and assignment through it (`name = v`) becomes
     /// `(*name) = v`, so writes land in the caller's storage. Populated at fn
     /// body emission and restored afterwards (methods can nest via closures).
-    ref_params: std::collections::HashSet<String>,
+    ref_params: scoped_bindings::ScopedBindings<()>,
     /// Plan 248 (wave 3, third mega-CU regression,
     /// [M-detach-capture-mut-param-not-in-var-mutable]): names of the current
     /// function's genuinely `mut x T` (non-`consume`) parameters — populated
@@ -2259,6 +2269,13 @@ pub struct CEmitter {
     /// Plan 48 Ф.3: methods per generic type template.
     /// Key = base type name, value = Vec of FnDecl for that type's methods.
     generic_type_methods: HashMap<String, Vec<crate::ast::FnDecl>>,
+    /// D488: Nova-body methods of NON-generic types that return a named
+    /// type or a slice -- `(receiver type, method) -> declarations`. The
+    /// `__sret` classification of a tail call needs the callee's declaration;
+    /// `generic_type_methods` holds the generic types only.
+    tail_instance_methods: HashMap<(String, String), Vec<crate::ast::FnDecl>>,
+    /// D488: the same for free functions -- `name -> declarations`.
+    tail_free_fns: HashMap<String, Vec<crate::ast::FnDecl>>,
     /// Plan 95 Ф.1.1: type-parameter names for builtin sum-types
     /// (`Option`/`Result`) that participate in method-mono **without**
     /// being registered as generic templates. Captured from
@@ -2422,6 +2439,20 @@ pub struct CEmitter {
     /// внешнего вызова записал бы слот и утёк) — и take()'ит сигнал.
     /// Сбрасывается безусловно после emit RHS.
     sret_out_dest: Option<(String, crate::ast::ExprId)>,
+    /// D488: the calls whose arguments are being emitted, outermost first --
+    /// each the span of the call and, per argument, the span of the argument
+    /// expression with the parameter name of a named argument. Lets a call
+    /// that IS a direct argument (`f(s.bytes())`) be recognised at its own
+    /// exit and lent a stack slot at the enclosing call's exit. Matched by the
+    /// source span (a re-parented clone keeps it; no two nodes share it), so
+    /// a stale frame can never match.
+    call_args_ctx: Vec<(crate::diag::Span, Vec<(crate::diag::Span, Option<String>)>)>,
+    direct_args_pending: Vec<(crate::diag::Span, crate::diag::Span, String)>,
+    /// D488: C name of a method declaration -> its span, by overload
+    /// signature; built on first use, once the overload registry is complete
+    /// (a monomorphised method is looked up by its registration first). Lets
+    /// a finished call say exactly which declaration it goes to.
+    callee_span_by_c_name: Option<std::collections::HashMap<String, crate::diag::Span>>,
     /// Plan 172.15 Ф.1: базовый C-тип S (без `*`) буфера, на который взведён
     /// `sret_out_dest`. Точка переписи (`sret_maybe_rewrite_call`) сверяет его
     /// с типом из реестра `sret_fns` — предикат допускает звено цепочки, не
@@ -2433,6 +2464,12 @@ pub struct CEmitter {
     /// (armed call-site / tail-проброс цепочки) переписывает `f(args)` →
     /// `f__sret(args, dest)`.
     sret_fns: HashMap<String, String>,
+    /// Registry 221.1 TBD: while a monomorphized body is emitted, the escape
+    /// analysis's id of the DECLARATION it instantiates. The monomorphized
+    /// emitters leave `current_fn_id` unset; the guard's stack slot asks the
+    /// retention summary about its binding, and the summary is keyed by that
+    /// id. Read by the guard slot only.
+    guard_decl_fn_id: Option<String>,
     /// Plan 172.14 (sret/_out §2): активен ТОЛЬКО при эмиссии тела
     /// `__sret`-варианта — имя C-параметра назначения (`_out`). Потребители:
     /// (a) emit_record_lit — Self-литерал типа возврата конструируется в _out
@@ -2517,6 +2554,7 @@ pub struct CEmitter {
     /// external never collides; `assert_multi_tu_symbol_uniqueness` (A3)
     /// double-checks this invariant defensively.
     multi_tu_enabled: bool,
+    program_units: Option<super::module_units::ModuleUnits>,
 }
 
 /// Plan 20 Ф.4: per-defer-stmt entry — tracks one `defer { ... }` statement.
@@ -2819,12 +2857,12 @@ impl CEmitter {
             current_scope_queue: None,
             current_spawn_captures: None,
             current_spawn_capture_by_value: None,
-            var_types: HashMap::new(),
+            var_types: Default::default(),
             current_fn_param_typerefs: HashMap::new(),
             current_caller_loc_param: Ok(None),
             proto_unify_depth: std::cell::Cell::new(0),
             consume_reuse_spans: HashSet::new(),
-            ref_params: std::collections::HashSet::new(),
+            ref_params: Default::default(),
             mut_param_names: std::collections::HashSet::new(),
             closure_param_type_overrides: RefCell::new(HashMap::new()),
             type_subst_overrides: RefCell::new(HashMap::new()),
@@ -3073,6 +3111,8 @@ impl CEmitter {
             generic_type_worklist: std::cell::RefCell::new(Vec::new()),
             emitted_generic_type_instances: HashSet::new(),
             generic_type_methods: HashMap::new(),
+            tail_instance_methods: HashMap::new(),
+            tail_free_fns: HashMap::new(),
             builtin_sum_type_params: HashMap::new(),
             builtin_sum_method_fwd_decls: String::new(),
             generic_type_defs_buf: String::new(),
@@ -3115,7 +3155,18 @@ impl CEmitter {
             pending_value_record_heap_promote: None,
             sret_out_dest: None,
             sret_out_dest_struct: None,
-            sret_fns: HashMap::new(),
+            call_args_ctx: Vec::new(),
+            direct_args_pending: Vec::new(),
+            callee_span_by_c_name: None,
+            // Registry 221.1 TBD (the sync guard's stack slot, D488 rule 1): the
+            // lock intrinsic has a variant that writes the guard into a buffer
+            // the caller lends (sync_primitives.h). Other entries are the
+            // `__sret` variants of Nova declarations, registered at emission.
+            sret_fns: HashMap::from([(
+                "Nova_Mutex_method_lock".to_string(),
+                "Nova_MutexGuard".to_string(),
+            )]),
+            guard_decl_fn_id: None,
             sret_fn_out: None,
             sret_variant_emit: false,
             // Plan 143.2: default empty/unpopulated → KEEP everything until
@@ -3135,6 +3186,7 @@ impl CEmitter {
             multi_tu_enabled: std::env::var("NOVA_MULTI_TU")
                 .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
                 .unwrap_or(false),
+            program_units: None,
         }
     }
 
@@ -4635,6 +4687,11 @@ impl CEmitter {
         const RUNTIME_BACKED_NEWTYPES: &[&str] = &[
             "OnceCell", "Lazy", "Condvar",
             "Mutex", "RwLock", "ReentrantMutex", "WaitGroup", "Once",
+            // Plan 244 (owner 2026-12-06): the atomic cells are opaque
+            // runtime handles like Mutex — the C cell is allocated in
+            // sync_primitives.h; a .nv field of a #no_copy atomic would
+            // poison the container (D447), a handle does not.
+            "AtomicIntCell", "AtomicBoolCell",
             "Barrier", "CountDownLatch", "Semaphore",
             "AtomicI64", "AtomicI32", "AtomicI16", "AtomicI8",
             "AtomicU64", "AtomicU32", "AtomicU16", "AtomicU8",
@@ -5665,6 +5722,22 @@ impl CEmitter {
     }
 
     pub fn emit_module(mut self, module: &Module) -> Result<(String, Vec<String>), String> {
+        self.emit_module_inner(module)
+    }
+
+    pub fn emit_program_modules(
+        mut self,
+        module: &Module,
+        cu_name: &str,
+    ) -> Result<(super::module_units::ProgramModules, Vec<String>), String> {
+        self.multi_tu_enabled = true;
+        self.program_units = Some(super::module_units::ModuleUnits::new(module));
+        let (support, warnings) = self.emit_module_inner(module)?;
+        let units = self.program_units.take().expect("program module emission initialized");
+        Ok((units.finish(&support, cu_name)?, warnings))
+    }
+
+    fn emit_module_inner(&mut self, module: &Module) -> Result<(String, Vec<String>), String> {
         // [M-consume-rebind-nested-block-shadow] (Plan 172.13): copy the
         // alpha_rename-computed span set so `Stmt::Let` can look up its own
         // span below.
@@ -5685,7 +5758,45 @@ impl CEmitter {
         // codegen знает which value-record locals must be heap-promoted
         // (AllocKind::ValueHeapPromoted). WITH the checker channel: shape-only
         // analysis missed five of the six RHS forms (#450, dangling stack ptr).
-        self.escape_result = Some(crate::escape_analyze::analyze_module_with_types(module, &self.resolved_types));
+        self.escape_result = Some(crate::escape_analyze::analyze_module_with_types(module, &self.resolved_types, &self.resolved_callees));
+        // D488: the tail-call classification reads the callee's declaration.
+        // A function that returns nothing bigger than a scalar has no buffer
+        // to write into, so only a named type or a slice is collected.
+        let tail_methods = |items: &[crate::ast::Item],
+                           out: &mut HashMap<(String, String), Vec<FnDecl>>,
+                           free: &mut HashMap<String, Vec<FnDecl>>| {
+            for item in items {
+                let crate::ast::Item::Fn(fd) = item else { continue };
+                if fd.is_external {
+                    continue;
+                }
+                let returns_value = matches!(
+                    Self::sret_peel(fd.return_type.as_ref()),
+                    Some(crate::ast::TypeRef::Named { .. }) | Some(crate::ast::TypeRef::Array(..))
+                );
+                if !returns_value {
+                    continue;
+                }
+                match &fd.receiver {
+                    Some(recv) => {
+                        if !self.is_generic(&recv.type_name) {
+                            out.entry((Self::sret_canonical_type_name(&recv.type_name).to_string(), fd.name.clone()))
+                                .or_default()
+                                .push(fd.clone());
+                        }
+                    }
+                    None => free.entry(fd.name.clone()).or_default().push(fd.clone()),
+                }
+            }
+        };
+        let mut tail_instance_methods = HashMap::new();
+        let mut tail_free_fns = HashMap::new();
+        tail_methods(&module.items, &mut tail_instance_methods, &mut tail_free_fns);
+        for pf in &module.peer_files {
+            tail_methods(&pf.items_here, &mut tail_instance_methods, &mut tail_free_fns);
+        }
+        self.tail_instance_methods = tail_instance_methods;
+        self.tail_free_fns = tail_free_fns;
 
         // [D52-амендмент, ОКНО-5] `fn_newtype_sigs` pre-scan: `type X fn(A)->B`
         // (newtype, one level) / `type X alias fn(A)->B` (alias, transitive
@@ -7566,6 +7677,8 @@ impl CEmitter {
                 /* AGENT-C */ "CountDownLatch",
                 /* AGENT-A */ "Semaphore",
                 // === END PLAN-103.4 PREDECLARED TYPES ===
+                // Plan 244: atomic cells, pre-declared in sync_primitives.h.
+                "AtomicIntCell", "AtomicBoolCell",
             ];
             // [M-codegen-emission-nondeterminism] fix (2026-07-20): `external_names`/
             // `vtable_names` are `std::collections::HashSet<String>` — Rust's default
@@ -7833,13 +7946,13 @@ impl CEmitter {
             };
             for item in &module.items {
                 if let Item::Fn(f) = item {
-                    register_fn_protocol_params(f, &mut self);
+                    register_fn_protocol_params(f, self);
                 }
             }
             for pf in &module.peer_files {
                 for item in &pf.items_here {
                     if let Item::Fn(f) = item {
-                        register_fn_protocol_params(f, &mut self);
+                        register_fn_protocol_params(f, self);
                     }
                 }
             }
@@ -9414,7 +9527,13 @@ impl CEmitter {
                 if should_skip_fn(f) { continue; } // Plan 62.D bis-1: D29 shadow
                 if is_dead_free_fn(f) { continue; } // Plan 81 Ф.7.2: DCE
                 if is_dead_method(f) { continue; }  // Plan 159 Ф.1: method DCE
+                let start = self.out.len();
+                let deferred_start = self.deferred_impls.len();
                 self.emit_fn(f)?;
+                if let Some(units) = &mut self.program_units {
+                    units.push(f.span.file_id, &self.out.split_off(start));
+                    units.push(f.span.file_id, &self.deferred_impls.split_off(deferred_start));
+                }
             }
         }
 
@@ -10005,6 +10124,8 @@ static nova_int _nova_supervisor_decide_impl(void* _scope_v, nova_int _idx, cons
      * primary machinery and the child failure escalates normally (rank\n\
      * precedence decides the surviving primary — a child PANIC still wins,\n\
      * D13). */\n\
+    NovaSupervisorFailureView _selected = {{ _err->kind, _e_any }};\n\
+    NovaSupervisorFailureView _previous = nova_supervisor_failure_swap(_selected);\n\
     NovaFailFrame _sf;\n\
     nova_fail_push(&_sf);\n\
     if (setjmp(_sf.jmp) == 0) {{\n\
@@ -10014,6 +10135,7 @@ static nova_int _nova_supervisor_decide_impl(void* _scope_v, nova_int _idx, cons
         _nova_last_error.frame.error_suppressed = _err->suppressed;\n\
         Nova_Decision* _d = _h->on_child_fail(_h->ctx, _idx, _e_any);\n\
         _nova_last_error.frame.error_suppressed = _sv_pocket;\n\
+        nova_supervisor_failure_swap(_previous);\n\
         nova_fail_pop();\n\
         if (_d == NULL) return (nova_int)NOVA_SUPERVISE_ESCALATE;\n\
         switch (_d->tag) {{\n\
@@ -10024,6 +10146,7 @@ static nova_int _nova_supervisor_decide_impl(void* _scope_v, nova_int _idx, cons
             default:                         return (nova_int)NOVA_SUPERVISE_ESCALATE;\n\
         }}\n\
     }} else {{\n\
+        nova_supervisor_failure_swap(_previous);\n\
         nova_fail_pop();\n\
         nova_fiber_report_atomic_kinded(_scope, _sf.error_msg.ptr, _sf.error_kind,\n\
                                         _sf.error_reason_ptr, _sf.error_user_payload,\n\
@@ -10173,8 +10296,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // Вызов стоит ДО частичного move `self` ниже. Молчание здесь и было
         // ложным обещанием защиты в release-сборке.
         self.report_debug_erasure();
-        let strict_errors = self.strict_errors.into_inner();
-        let warnings = self.warnings.into_inner();
+        let strict_errors = self.strict_errors.take();
+        let warnings = self.warnings.take();
         if !strict_errors.is_empty() {
             // Deduplicate (один site может быть hit multiple раз на разных
             // generic instantiations — diagnostic message identical).
@@ -10188,7 +10311,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 count, unique.join("\n\n")
             ));
         }
-        Ok((self.out, warnings))
+        Ok((std::mem::take(&mut self.out), warnings))
     }
 
     /// Plan 209 Ф.1 (A4): multi-TU-aware wrapper around `emit_module`.
@@ -14619,10 +14742,14 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     // user-capture field instead.
 
     /// Layout mirror of `NovaSpawnCtxBase::_nova_fiber_anchor` (fibers.h) —
-    /// the LAST base field, after `schedlink`, before any user capture.
+    /// after `schedlink`, before any user capture — and of the LAST base
+    /// field, `_nova_select_pool` (Plan 244 Ф.2, the per-fiber pool of
+    /// nvchan `select` waiters). The same three layouts emit both.
     fn emit_spawn_ctx_anchor_field(&mut self) {
         let _ = writeln!(self.lambda_forward_decls,
             "    NovaFiberAnchor* _nova_fiber_anchor;");
+        let _ = writeln!(self.lambda_forward_decls,
+            "    void* _nova_select_pool;");
     }
 
     /// Arm the anchor and open the region it guards. Must be emitted right
@@ -14898,7 +15025,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             // read/write site in this file already consults (see e.g. the
             // Ident-emission `ref_params` deref below). Treating a
             // `ref_params` name as "already a pointer" here mirrors that.
-            let outer_is_ref_param = self.ref_params.contains(cap);
+            let outer_is_ref_param = self.ref_params.contains_key(cap);
             let cap_raw = cap.clone(); // №2058: the Nova name, for the eager-box lookup
             let cap = &Self::mangle_field_name(cap); // #1440/#1446: field and local both through the door
             let access_outer = if is_outer_cap {
@@ -15114,8 +15241,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // silent corruption / heap overflow past the pool class.
         let _ = writeln!(self.lambda_forward_decls,
             "    mco_coro* schedlink;");
-        // [221.1 №431 остаток] Fiber-exit anchor — LAST base field. Same
-        // FATAL-if-omitted property as schedlink above.
+        // [221.1 №431 остаток] Fiber-exit anchor + Plan 244 Ф.2
+        // _nova_select_pool (the LAST base field) — same FATAL-if-omitted
+        // property as schedlink above.
         self.emit_spawn_ctx_anchor_field();
         // User capture fields follow base fields.
         for (cap, ty, by_value) in &captures {
@@ -15402,7 +15530,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.indent -= 1;
         self.line("} else {");
         self.indent += 1;
-        self.line("nova_fiber_report_error_diag(_ff.error_msg.ptr, _ff.error_kind, _ff.error_reason_ptr, _ff.error_suppressed);");
+        self.line("nova_fiber_report_error_payload_diag(_ff.error_msg.ptr, _ff.error_kind, _ff.error_reason_ptr, _ff.error_user_payload, _ff.error_user_type_id, _ff.error_suppressed);");
         self.indent -= 1;
         self.line("}");
         self.indent -= 1;
@@ -15438,6 +15566,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.indent += 1;
         self.line("nova_scope_free_slot(_nova_active_scope, _c->_nova_worker_slot);");
         self.line("_nova_active_slot = -1;");
+        // Retire the ctx's own claim on the slot too: the slot is reusable
+        // from here on, and post-mortem readers of `_c->_nova_worker_slot`
+        // (the resumer's save_ctx_tls, a spurious goready's parked[] clear)
+        // must not touch what is now another fiber's slot (221.1 0.1.13,
+        // TSan: alloc_slot reuse vs _nova_resume_save_ctx_tls).
+        self.line("_c->_nova_worker_slot = -1;");
         self.indent -= 1;
         self.line("}");
         // [196.6 / D466 §6 class]: pending_sweeps++ strictly BEFORE the
@@ -15908,6 +16042,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 exit_lines.push(format!("nova_cancel_token_unbind({});", tv));
             }
             exit_lines.push(format!("nova_scope_release_pre_cancel(&{});", queue_var));
+            // The join is skipped on this path, so its §12.31 wait (the
+            // frame outlives the driver's cancel job) is the exit's own.
+            exit_lines.push(format!("nova_scope_drain_driver_jobs(&{});", queue_var));
             exit_lines.push("nova_fail_pop();".to_string());
             if on_timeout_frame.is_some() {
                 exit_lines.push("nova_fail_pop();".to_string());
@@ -16514,7 +16651,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             "    nova_atomic_int _nova_park_state;");
         let _ = writeln!(self.lambda_forward_decls,
             "    mco_coro* schedlink;");
-        // [221.1 №431 остаток] Fiber-exit anchor — LAST base field.
+        // [221.1 №431 остаток] Fiber-exit anchor + Plan 244 Ф.2
+        // _nova_select_pool (the LAST base field).
         self.emit_spawn_ctx_anchor_field();
         let _ = writeln!(self.lambda_forward_decls,
             "    Nova_ChanReader* _nova_pf_rx;");
@@ -16640,7 +16778,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.indent -= 1;
         self.line("} else {");
         self.indent += 1;
-        self.line("nova_fiber_report_error_diag(_ff.error_msg.ptr, _ff.error_kind, _ff.error_reason_ptr, _ff.error_suppressed);");
+        self.line("nova_fiber_report_error_payload_diag(_ff.error_msg.ptr, _ff.error_kind, _ff.error_reason_ptr, _ff.error_user_payload, _ff.error_user_type_id, _ff.error_suppressed);");
         self.indent -= 1;
         self.line("}");
         self.indent -= 1;
@@ -16657,6 +16795,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.indent += 1;
         self.line("nova_scope_free_slot(_nova_active_scope, _c->_nova_worker_slot);");
         self.line("_nova_active_slot = -1;");
+        // Retire the ctx's own claim on the slot too: the slot is reusable
+        // from here on, and post-mortem readers of `_c->_nova_worker_slot`
+        // (the resumer's save_ctx_tls, a spurious goready's parked[] clear)
+        // must not touch what is now another fiber's slot (221.1 0.1.13,
+        // TSan: alloc_slot reuse vs _nova_resume_save_ctx_tls).
+        self.line("_c->_nova_worker_slot = -1;");
         self.indent -= 1;
         self.line("}");
         // [196.6 / D466 §6 class]: pending_sweeps++ strictly BEFORE the
@@ -18432,7 +18576,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.line(&format!("{}{} {}({});", self.top_level_storage(), ret, mangled, params));
         // Plan 172.14 (sret/_out §2): forward-decl `__sret`-варианта для
         // sret-eligible методов (та же классификация, что в emit_fn).
-        if f.receiver.is_some() && self.sret_fn_eligible(f, &ret) {
+        if self.sret_fn_eligible(f, &ret) {
             let params_sret = if params == "void" {
                 format!("{} _out", ret)
             } else {
@@ -27497,6 +27641,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             self.current_emit_file_id = Some(fn_decl.span.file_id);
         }
         // Set type substitution (A1‴: worklist carries RT — seed current_type_subst directly)
+        // Registry 221.1 TBD: the declaration's id for the guard's stack slot.
+        let saved_guard_fn_id =
+            self.guard_decl_fn_id.replace(format!("{}::{}", fn_decl.receiver.as_ref().map_or("", |r| r.type_name.as_str()), fn_decl.name));
         let saved_subst = std::mem::replace(
             &mut self.current_type_subst,
             type_subst.iter().cloned().collect(),
@@ -27618,8 +27765,22 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // restore at function end. Same pattern as `emit_lambda_body`
         // (line ~23846).
         let saved_var_boxed = std::mem::take(&mut self.var_boxed);
+        // Registry 221.1 (AtomicPtrCell mono leak, 2026-12-06): the ident
+        // arms consult `promoted_primitive_locals`/`promoted_value_record_locals`
+        // to emit `(*name)`, and `emit_fn_scoped_inner` scopes both around a
+        // regular body -- but THIS path did not, so a caller-side promotion
+        // (`mut a int = ..; &a` in main) leaked into every mono body emitted
+        // after it: a Vec[T] @equal closure parameter that happened to share
+        // the promoted NAME came out as `(*a)` against a by-value `a` (CC-FAIL
+        // "indirection requires pointer operand"). Take/restore mirrors
+        // `emit_fn_scoped_inner` (the race-198 discipline: per-function state
+        // never crosses a body boundary, whichever door the body came through).
+        let saved_promoted_value_locals = std::mem::take(&mut self.promoted_value_record_locals);
+        let saved_promoted_prim_locals = std::mem::take(&mut self.promoted_primitive_locals);
         self.indent = 0;
-        self.line(&format!("{}{} {}({}) {{", self.top_level_storage(), ret_c, mono_name, params_str));
+        let signature = format!("{} {}({})", ret_c, mono_name, params_str);
+        let storage = if self.program_units.is_some() { "static " } else { self.top_level_storage() };
+        self.line(&format!("{storage}{signature} {{"));
         self.indent += 1;
         // Plan 143.2: prologue safepoint. The monomorphized instance inherits
         // the KEEP-status of its SOURCE template (`fn_decl`), so a recursive
@@ -27924,7 +28085,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         if !bridge_emitted { match &body_clone {
             FnBody::Expr(e) => {
                 self.emit_source_annotation_for_expr(e);
+                self.sret_arm_arrow_tail(e);
                 let val = self.emit_expr_in_place(e, &ret_c)?;
+                self.sret_disarm_tail();
                 if ret_c == "nova_unit" {
                     self.line(&format!("{};", val));
                     // Plan 140 cgfix: ensures on a unit-return expr body.
@@ -28142,15 +28305,22 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // (paired with `take` at line ~11055). Same pattern as
         // `emit_lambda_body` (line ~23890).
         self.var_boxed = saved_var_boxed;
+        self.promoted_value_record_locals = saved_promoted_value_locals;
+        self.promoted_primitive_locals = saved_promoted_prim_locals;
         let fn_body = std::mem::replace(&mut self.out, saved_out);
         self.indent = saved_indent;
         if !self.lambda_forward_decls.is_empty() {
+        self.guard_decl_fn_id = saved_guard_fn_id;
             self.out.push_str(&std::mem::take(&mut self.lambda_forward_decls));
         }
         if !self.lambda_impls.is_empty() {
             self.out.push_str(&std::mem::take(&mut self.lambda_impls));
         }
-        self.out.push_str(&fn_body);
+        if let Some(units) = &mut self.program_units {
+            units.insert_instance(mono_name, signature, fn_body)?;
+        } else {
+            self.out.push_str(&fn_body);
+        }
         self.current_type_subst = saved_subst;
         self.current_emit_file_id = saved_emit_file_id_mono; // [M-sync-crossmodule…] D381
         // Plan 172.14 (sret/_out §2): restore sret-режима тела.
@@ -28280,71 +28450,91 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         if nodes.is_empty() {
             return String::new();
         }
+        // Registry 221.1 TBD (the nvchan select waiters). Pass 1 is the sort as
+        // it always was; a file where every node that holds an `Option` BY
+        // VALUE (`SelectRecv[Req] { Option[Req] slot; }`) stands after the
+        // definition of that Option keeps its order byte for byte. Only when
+        // a holder comes first is anything added: the typedef becomes a node
+        // of this graph (with its value-record payload as its one dependency)
+        // or, when another node's own text already carries it, the holder
+        // gets an edge to that node; then the section is sorted again.
+        let topo_sort = |nodes: Vec<(String, Vec<String>, String)>,
+                         known_names: &std::collections::HashSet<String>| {
+            let mut remaining = nodes;
+            let mut emitted: std::collections::HashSet<String> = std::collections::HashSet::new();
+            let mut sorted: Vec<(String, Vec<String>, String)> = Vec::with_capacity(remaining.len());
+            loop {
+                if remaining.is_empty() { break; }
+                let mut next_remaining = Vec::new();
+                let mut progress = false;
+                for node in remaining.drain(..) {
+                    let deps_satisfied = node.1.iter().all(|elem| {
+                        if elem.ends_with('*') { return true; } // pointer — fwd-decl only, no edge
+                            // Mirrors the retired `render_value_composite_typedefs`'s
+                            // defensive `_p`-suffix strip for tuple/fixarr element
+                            // strings (a mangled-arg convention elsewhere in this
+                            // file sometimes substitutes `_p` for a literal `*`) —
+                            // carried over for byte-behavior parity on that sub-case.
+                            //
+                            // [M-chan-nested-mono-value-dep-order] (wave 0.1.2, bug
+                            // catalog item 2, 2026-11-03): the strip must not REPLACE
+                            // the element name — a NESTED generic instantiation whose
+                            // LAST mangled arg is itself pointer-mangled ends in `_p`
+                            // as part of its OWN node name (`ChanPair[Result[str,str]]`
+                            // has a by-value field `NovaValue_ChanTx____NovaRes_nova_str_nova_str_p`
+                            // — the trailing `_p` belongs to the arg, the field is NOT
+                            // a pointer). Stripping it looked up
+                            // `NovaValue_ChanTx____NovaRes_nova_str_nova_str`, found
+                            // nothing in `known_names`, and declared the dep satisfied
+                            // — ChanPair sorted BEFORE ChanTx/ChanRx and the emitted C
+                            // died with "field has incomplete type" / "unknown type
+                            // name" (only `Chan[str/int/bool]`, whose args are not
+                            // `_p`-suffixed, ever worked). Both candidates — the name
+                            // as-is and the `_p`-stripped form — now count as the dep
+                            // node; the edge is satisfied when the exact-name node is
+                            // emitted, or when the stripped candidate is (the pointer
+                            // case the strip was added for).
+                        let stripped = elem.trim_end_matches("_p");
+                        let known_as_is = known_names.contains(elem);
+                        let known_stripped = known_names.contains(stripped);
+                        let done_as_is = emitted.contains(elem);
+                        let done_stripped = emitted.contains(stripped);
+                        (!known_as_is && !known_stripped) || done_as_is || done_stripped
+                    });
+                    if deps_satisfied {
+                        emitted.insert(node.0.clone());
+                        sorted.push(node);
+                        progress = true;
+                    } else {
+                        next_remaining.push(node);
+                    }
+                }
+                if !progress {
+                    eprintln!(
+                        "[render_unified_value_types] no progress with {} node(s) remaining \
+                         (real by-value cycle — C-impossible, should have been rejected earlier \
+                         — or a mono-name mismatch bug): {:?}. Emitting in original order; \
+                         expect a downstream C compile error, not a hang.",
+                        next_remaining.len(),
+                        next_remaining.iter().map(|n| n.0.clone()).collect::<Vec<_>>(),
+                    );
+                    sorted.extend(next_remaining);
+                    break;
+                }
+                remaining = next_remaining;
+            }
+            sorted
+        };
         let known_names: std::collections::HashSet<String> =
             nodes.iter().map(|(name, _, _)| name.clone()).collect();
-        let mut remaining: Vec<(String, Vec<String>, String)> = nodes;
-        let mut emitted: std::collections::HashSet<String> = std::collections::HashSet::new();
-        let mut sorted: Vec<(String, Vec<String>, String)> = Vec::with_capacity(remaining.len());
-        loop {
-            if remaining.is_empty() { break; }
-            let mut next_remaining = Vec::new();
-            let mut progress = false;
-            for node in remaining.drain(..) {
-                let deps_satisfied = node.1.iter().all(|elem| {
-                    if elem.ends_with('*') { return true; } // pointer — fwd-decl only, no edge
-                    // Mirrors the retired `render_value_composite_typedefs`'s
-                    // defensive `_p`-suffix strip for tuple/fixarr element
-                    // strings (a mangled-arg convention elsewhere in this
-                    // file sometimes substitutes `_p` for a literal `*`) —
-                    // carried over for byte-behavior parity on that sub-case.
-                    //
-                    // [M-chan-nested-mono-value-dep-order] (wave 0.1.2, bug
-                    // catalog item 2, 2026-11-03): the strip must not REPLACE
-                    // the element name — a NESTED generic instantiation whose
-                    // LAST mangled arg is itself pointer-mangled ends in `_p`
-                    // as part of its OWN node name (`ChanPair[Result[str,str]]`
-                    // has a by-value field `NovaValue_ChanTx____NovaRes_nova_str_nova_str_p`
-                    // — the trailing `_p` belongs to the arg, the field is NOT
-                    // a pointer). Stripping it looked up
-                    // `NovaValue_ChanTx____NovaRes_nova_str_nova_str`, found
-                    // nothing in `known_names`, and declared the dep satisfied
-                    // — ChanPair sorted BEFORE ChanTx/ChanRx and the emitted C
-                    // died with "field has incomplete type" / "unknown type
-                    // name" (only `Chan[str/int/bool]`, whose args are not
-                    // `_p`-suffixed, ever worked). Both candidates — the name
-                    // as-is and the `_p`-stripped form — now count as the dep
-                    // node; the edge is satisfied when the exact-name node is
-                    // emitted, or when the stripped candidate is (the pointer
-                    // case the strip was added for).
-                    let stripped = elem.trim_end_matches("_p");
-                    let known_as_is = known_names.contains(elem);
-                    let known_stripped = known_names.contains(stripped);
-                    let done_as_is = emitted.contains(elem);
-                    let done_stripped = emitted.contains(stripped);
-                    (!known_as_is && !known_stripped) || done_as_is || done_stripped
-                });
-                if deps_satisfied {
-                    emitted.insert(node.0.clone());
-                    sorted.push(node);
-                    progress = true;
-                } else {
-                    next_remaining.push(node);
-                }
-            }
-            if !progress {
-                eprintln!(
-                    "[render_unified_value_types] no progress with {} node(s) remaining \
-                     (real by-value cycle — C-impossible, should have been rejected earlier \
-                     — or a mono-name mismatch bug): {:?}. Emitting in original order; \
-                     expect a downstream C compile error, not a hang.",
-                    next_remaining.len(),
-                    next_remaining.iter().map(|n| n.0.clone()).collect::<Vec<_>>(),
-                );
-                sorted.extend(next_remaining);
-                break;
-            }
-            remaining = next_remaining;
-        }
+        let sorted = topo_sort(nodes, &known_names);
+        let sorted = lift_option_typedefs_before_their_holders(
+            sorted,
+            &self.novaopt_vr_typedefs_buf,
+            &self.novaopt_value_types,
+            &self.novaopt_typedefs_buf,
+            topo_sort,
+        );
         let mut out = String::new();
         for (_, _, text) in sorted {
             out.push_str(&text);
@@ -28516,7 +28706,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.line(&format!("/* ── OnceCell[{t}] — Plan 103.5 ───────────────────────── */", t = t_cty));
         self.line(&format!("typedef struct {{"));
         self.indent += 1;
-        self.line("nova_mutex_t    mu;");
+        self.line("nova_park_mutex_t mu;");
         self.line("int             state;      /* 0=EMPTY 1=RUNNING 2=DONE */");
         self.line("NovaOnceWaiter* waiters;");
         self.line("nova_bool       has_value;");
@@ -28528,7 +28718,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.line(&format!("{s}{m}* {m}_static_new(void) {{", s = self.top_level_storage_inline(), m = m));
         self.indent += 1;
         self.line(&format!("{m}* _c = ({m}*)nova_alloc(sizeof({m}));", m = m));
-        self.line("nova_mutex_init(&_c->mu);");
+        self.line("nova_park_mutex_init(&_c->mu);");
         self.line("_c->state = 0; _c->waiters = NULL; _c->has_value = false;");
         self.line("return _c;");
         self.indent -= 1;
@@ -28553,12 +28743,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // set(v T) -> bool
         self.line(&format!("{s}nova_bool {m}_method_set({m}* _c, {t} _v) {{", s = self.top_level_storage_inline(), m = m, t = t_cty));
         self.indent += 1;
-        self.line("nova_mutex_lock(&_c->mu);");
-        self.line("if (_c->has_value) { nova_mutex_unlock(&_c->mu); return false; }");
+        self.line("nova_park_mutex_lock(&_c->mu);");
+        self.line("if (_c->has_value) { nova_park_mutex_unlock(&_c->mu); return false; }");
         self.line("_c->value = _v;");
         self.line("__atomic_store_n(&_c->has_value, true, __ATOMIC_RELEASE);");
         self.line("_c->state = 2;");
-        self.line("nova_mutex_unlock(&_c->mu);");
+        self.line("nova_park_mutex_unlock(&_c->mu);");
         self.line("return true;");
         self.indent -= 1;
         self.line("}");
@@ -28570,13 +28760,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // retry label for re-entry after init failure
         self.line("_oc_retry:;");
         self.line("if (__atomic_load_n(&_c->has_value, __ATOMIC_ACQUIRE)) return _c->value;");
-        self.line("nova_mutex_lock(&_c->mu);");
-        self.line("if (_c->has_value) { nova_mutex_unlock(&_c->mu); return _c->value; }");
+        self.line("nova_park_mutex_lock(&_c->mu);");
+        self.line("if (_c->has_value) { nova_park_mutex_unlock(&_c->mu); return _c->value; }");
         self.line("if (_c->state == 1 /* RUNNING */) {");
         self.indent += 1;
         self.line("if (_nova_active_slot < 0) {");
         self.indent += 1;
-        self.line("nova_mutex_unlock(&_c->mu);");
+        self.line("nova_park_mutex_unlock(&_c->mu);");
         self.line("for (;;) {");
         self.indent += 1;
         self.line("_nova_cpu_yield();");
@@ -28589,14 +28779,14 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.line("NovaOnceWaiter _oc_w; _oc_w.scope = _nova_active_scope;");
         self.line("_oc_w.slot = _nova_active_slot; _oc_w.next = _c->waiters; _c->waiters = &_oc_w;");
         self.line("nova_sched_park_with_unlock(_nova_active_scope, _nova_active_slot,");
-        self.line("                            (void(*)(void*))nova_mutex_unlock, &_c->mu);");
+        self.line("                            (void(*)(void*))nova_park_mutex_unlock, &_c->mu);");
         self.line("if (__atomic_load_n(&_c->has_value, __ATOMIC_ACQUIRE)) return _c->value;");
         self.line("goto _oc_retry; /* init failed — retry with our own closure */");
         self.indent -= 1;
         self.line("}");
         self.line("/* state == EMPTY: become runner */");
         self.line("_c->state = 1;");
-        self.line("nova_mutex_unlock(&_c->mu);");
+        self.line("nova_park_mutex_unlock(&_c->mu);");
         self.line("/* Run init with panic capture. */");
         self.line("/* Plan 103.5: clear _nova_handler_Fail so throw→nova_throw→NOVA_TRY */");
         self.line("NovaVtable_Fail* _oc_saved_fail = _nova_handler_Fail;");
@@ -28614,7 +28804,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.indent -= 1;
         self.line("}");
         self.line("_nova_handler_Fail = _oc_saved_fail;");
-        self.line("nova_mutex_lock(&_c->mu);");
+        self.line("nova_park_mutex_lock(&_c->mu);");
         self.line("if (!_oc_panicked) {");
         self.indent += 1;
         self.line("_c->value = _oc_result;");
@@ -28623,7 +28813,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.indent -= 1;
         self.line("} else { _c->state = 0; /* EMPTY — retry allowed */ }");
         self.line("NovaOnceWaiter* _oc_wk = _c->waiters; _c->waiters = NULL;");
-        self.line("nova_mutex_unlock(&_c->mu);");
+        self.line("nova_park_mutex_unlock(&_c->mu);");
         self.line("while (_oc_wk) { NovaOnceWaiter* _oc_nx = _oc_wk->next;");
         self.line("    nova_sched_wake(_oc_wk->scope, _oc_wk->slot); _oc_wk = _oc_nx; }");
         self.line("if (_oc_panicked) { Nova_Fail_fail(_oc_msg); nova_throw(_oc_msg); }");
@@ -28634,21 +28824,21 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // take() -> Option[T]
         self.line(&format!("{s}{o} {m}_method_take({m}* _c) {{", s = self.top_level_storage_inline(), o = opt_ty, m = m));
         self.indent += 1;
-        self.line("nova_mutex_lock(&_c->mu);");
+        self.line("nova_park_mutex_lock(&_c->mu);");
         // Plan 118 Ф.5: NPO-aware constructors.
         let opt_sani = opt_ty.strip_prefix("NovaOpt_").unwrap_or(&opt_ty);
         let none_expr = self.option_none_expr(opt_sani);
         let some_v_expr = self.option_some_expr(opt_sani, "_v");
         self.line("if (!_c->has_value) {");
         self.indent += 1;
-        self.line("nova_mutex_unlock(&_c->mu);");
+        self.line("nova_park_mutex_unlock(&_c->mu);");
         self.line(&format!("return {};", none_expr));
         self.indent -= 1;
         self.line("}");
         self.line(&format!("{t} _v = _c->value;", t = t_cty));
         self.line("__atomic_store_n(&_c->has_value, false, __ATOMIC_RELEASE);");
         self.line("_c->state = 0; /* EMPTY — re-initializable */");
-        self.line("nova_mutex_unlock(&_c->mu);");
+        self.line("nova_park_mutex_unlock(&_c->mu);");
         self.line(&format!("return {};", some_v_expr));
         self.indent -= 1;
         self.line("}");
@@ -28672,7 +28862,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.line(&format!("/* ── Lazy[{t}] — Plan 103.5 ────────────────────────────── */", t = t_cty));
         self.line(&format!("typedef struct {{"));
         self.indent += 1;
-        self.line("nova_mutex_t    mu;");
+        self.line("nova_park_mutex_t mu;");
         self.line("int             state;      /* 0=UNFORCED 1=RUNNING 2=FORCED */");
         self.line("NovaOnceWaiter* waiters;");
         self.line("nova_bool       has_value;");
@@ -28687,7 +28877,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.line(&format!("{s}{m}* {m}_static_new(NovaClosBase* _init) {{", s = self.top_level_storage_inline(), m = m));
         self.indent += 1;
         self.line(&format!("{m}* _l = ({m}*)nova_alloc(sizeof({m}));", m = m));
-        self.line("nova_mutex_init(&_l->mu);");
+        self.line("nova_park_mutex_init(&_l->mu);");
         self.line("_l->state = 0; _l->waiters = NULL; _l->has_value = false;");
         self.line("_l->poisoned = false; _l->init_clos = _init;");
         self.line("return _l;");
@@ -28701,14 +28891,14 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.line("if (__atomic_load_n(&_l->has_value, __ATOMIC_ACQUIRE)) return _l->value;");
         self.line("/* Fast path B: poisoned — re-panic through effect system. */");
         self.line("if (__atomic_load_n(&_l->poisoned, __ATOMIC_ACQUIRE)) { Nova_Fail_fail(_l->poison_msg); nova_throw(_l->poison_msg); }");
-        self.line("nova_mutex_lock(&_l->mu);");
-        self.line("if (_l->has_value) { nova_mutex_unlock(&_l->mu); return _l->value; }");
-        self.line("if (_l->poisoned) { nova_mutex_unlock(&_l->mu); Nova_Fail_fail(_l->poison_msg); nova_throw(_l->poison_msg); }");
+        self.line("nova_park_mutex_lock(&_l->mu);");
+        self.line("if (_l->has_value) { nova_park_mutex_unlock(&_l->mu); return _l->value; }");
+        self.line("if (_l->poisoned) { nova_park_mutex_unlock(&_l->mu); Nova_Fail_fail(_l->poison_msg); nova_throw(_l->poison_msg); }");
         self.line("if (_l->state == 1 /* RUNNING */) {");
         self.indent += 1;
         self.line("if (_nova_active_slot < 0) {");
         self.indent += 1;
-        self.line("nova_mutex_unlock(&_l->mu);");
+        self.line("nova_park_mutex_unlock(&_l->mu);");
         self.line("for (;;) {");
         self.indent += 1;
         self.line("_nova_cpu_yield();");
@@ -28721,7 +28911,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.line("NovaOnceWaiter _lz_w; _lz_w.scope = _nova_active_scope;");
         self.line("_lz_w.slot = _nova_active_slot; _lz_w.next = _l->waiters; _l->waiters = &_lz_w;");
         self.line("nova_sched_park_with_unlock(_nova_active_scope, _nova_active_slot,");
-        self.line("                            (void(*)(void*))nova_mutex_unlock, &_l->mu);");
+        self.line("                            (void(*)(void*))nova_park_mutex_unlock, &_l->mu);");
         self.line("if (__atomic_load_n(&_l->has_value, __ATOMIC_ACQUIRE)) return _l->value;");
         self.line("Nova_Fail_fail(_l->poison_msg); nova_throw(_l->poison_msg); /* woken after poison */");
         self.line("return _l->value; /* unreachable, silence compiler */");
@@ -28729,7 +28919,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.line("}");
         self.line("/* state == UNFORCED: we become runner */");
         self.line("_l->state = 1;");
-        self.line("nova_mutex_unlock(&_l->mu);");
+        self.line("nova_park_mutex_unlock(&_l->mu);");
         self.line("NovaClosBase* _lz_clos = _l->init_clos;");
         self.line("/* Plan 103.5: clear _nova_handler_Fail so throw→nova_throw→NOVA_TRY */");
         self.line("NovaVtable_Fail* _lz_saved_fail = _nova_handler_Fail;");
@@ -28747,7 +28937,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.indent -= 1;
         self.line("}");
         self.line("_nova_handler_Fail = _lz_saved_fail;");
-        self.line("nova_mutex_lock(&_l->mu);");
+        self.line("nova_park_mutex_lock(&_l->mu);");
         self.line("if (!_lz_panicked) {");
         self.indent += 1;
         self.line("_l->value = _lz_result;");
@@ -28762,7 +28952,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.indent -= 1;
         self.line("}");
         self.line("NovaOnceWaiter* _lz_wk = _l->waiters; _l->waiters = NULL;");
-        self.line("nova_mutex_unlock(&_l->mu);");
+        self.line("nova_park_mutex_unlock(&_l->mu);");
         self.line("while (_lz_wk) { NovaOnceWaiter* _lz_nx = _lz_wk->next;");
         self.line("    nova_sched_wake(_lz_wk->scope, _lz_wk->slot); _lz_wk = _lz_nx; }");
         self.line("if (_lz_panicked) { Nova_Fail_fail(_lz_msg); nova_throw(_lz_msg); }");
@@ -28807,6 +28997,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             self.current_emit_file_id = Some(fn_decl.span.file_id);
         }
         // Set type substitution (A1‴: worklist carries RT — seed current_type_subst directly)
+        // Registry 221.1 TBD: the declaration's id for the guard's stack slot.
+        let saved_guard_fn_id = self.guard_decl_fn_id.replace(fn_decl.name.clone());
         let saved_subst = std::mem::replace(
             &mut self.current_type_subst,
             type_subst.iter().cloned().collect(),
@@ -28868,7 +29060,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         let saved_out = std::mem::take(&mut self.out);
         let saved_indent = self.indent;
         self.indent = 0;
-        self.line(&format!("{}{} {}({}) {{", self.top_level_storage(), ret_c, mono_name, params_str));
+        let signature = format!("{} {}({})", ret_c, mono_name, params_str);
+        let storage = if self.program_units.is_some() { "static " } else { self.top_level_storage() };
+        self.line(&format!("{storage}{signature} {{"));
         self.indent += 1;
         // Plan 143.2: prologue safepoint. The monomorphized instance inherits
         // the KEEP-status of its SOURCE template (`fn_decl`), so a recursive
@@ -29070,8 +29264,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         if !self.lambda_impls.is_empty() {
             self.out.push_str(&std::mem::take(&mut self.lambda_impls));
         }
-        self.out.push_str(&fn_body);
+        if let Some(units) = &mut self.program_units {
+            units.insert_instance(mono_name, signature, fn_body)?;
+        } else {
+            self.out.push_str(&fn_body);
+        }
         // Restore type substitution
+        self.guard_decl_fn_id = saved_guard_fn_id;
         self.current_type_subst = saved_subst;
         self.current_fn_param_typerefs = saved_param_typerefs;
         self.current_caller_loc_param = saved_caller_loc_param; // [M-property-testing-rot]
@@ -29772,7 +29971,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     self.type_ref_to_c(&p.ty).unwrap_or_default()
                 };
                 if Self::param_is_inout_ptr(p, &ty_c) {
-                    self.ref_params.insert(p.name.clone());
+                    self.ref_params.insert(p.name.clone(), ());
                 }
                 // Plan 248 (wave 3, third mega-CU regression,
                 // [M-detach-capture-mut-param-not-in-var-mutable]): register in
@@ -29793,12 +29992,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // Plan 172.14 Ф.1: большой ro value-struct параметр — by-ref
                 // `T*`; чтения в теле auto-deref (`name` → `(*name)`), как у
                 // Р10. Записей нет по построению (ro).
-                self.ref_params.insert(p.name.clone());
+                self.ref_params.insert(p.name.clone(), ());
             } else if let Some(recv) = &f.receiver {
                 // [M-172.14-methods-byref]: то же auto-deref для METHOD
                 // value-параметра.
                 if self.method_byref_flag(&recv.type_name, &f.name, p_idx) {
-                    self.ref_params.insert(p.name.clone());
+                    self.ref_params.insert(p.name.clone(), ());
                 }
             }
         }
@@ -29815,7 +30014,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // Первая (classic) эмиссия регистрирует реестр; режим sret_variant_emit
         // (вторая эмиссия, взводится в конце этой fn) меняет имя на `__sret`,
         // добавляет параметр `S* _out` и активирует sret_fn_out на тело.
-        let fn_sret_eligible = f.receiver.is_some() && self.sret_fn_eligible(f, &ret);
+        let fn_sret_eligible = self.sret_fn_eligible(f, &ret);
         if fn_sret_eligible && !self.sret_variant_emit {
             self.sret_fns.insert(
                 mangled.clone(), ret.trim_end_matches('*').trim().to_string());
@@ -30107,11 +30306,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // gate above (`emit_block_stmts` trailing) for the full rationale;
                 // same tuple-embeds-fixarr nested-literal `[P67] nova_int collapse`
                 // ICE, same fix (docs/plans/wip/closure-megacu-fix-notes.md).
+                self.sret_arm_arrow_tail(e);
                 let val = if self.tail_takes_place_type(&ret, e) {
                     self.emit_expr_with_target_type(e, &ret)?
                 } else {
                     self.emit_expr(e)?
                 };
+                self.sret_disarm_tail();
                 // Plan 72 P3-B return: box the trailing value for a protocol return type.
                 let val = self.wrap_protocol_return(val, e);
                 let val = self.wrap_any_return(val, e);
@@ -30175,7 +30376,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         self.line("return _nova_result;");
                     }
                 } else {
+                    self.sret_arm_sole_return(block);
                     self.emit_block_stmts(block, &ret)?;
+                    self.sret_disarm_tail();
                 }
             }
             // D82: external — этот path не должен вызываться для external fn,
@@ -30271,7 +30474,14 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // её не рвёт.
         let saved_emit_file_id_main = self.current_emit_file_id;
         self.current_emit_file_id = Some(f.span.file_id);
+        // D488: the fn-id of the body being emitted -- the escape-result
+        // lookup key of the value-record promotion and of the stack-slot
+        // placement predicate. `emit_fn` returns into `emit_nova_main` BEFORE
+        // it sets the id, so a `main` body always saw `None` and neither
+        // mechanism ever fired in it.
+        let saved_fn_id_main = self.current_fn_id.replace(f.name.clone());
         let r = self.emit_nova_main_scoped_inner(f);
+        self.current_fn_id = saved_fn_id_main;
         self.current_emit_file_id = saved_emit_file_id_main;
         self.override_maps_scope_exit(ovr_saved, r.is_ok());
         r
@@ -30727,7 +30937,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // (`_c->_nova_parent_scope` is always NULL here, so the
         // `nova_fiber_report_child_kinded` remote-report branch `emit_spawn`
         // needs never applies to main).
-        self.line("nova_fiber_report_error_diag(_ff.error_msg.ptr, _ff.error_kind, _ff.error_reason_ptr, _ff.error_suppressed);");
+        self.line("nova_fiber_report_error_payload_diag(_ff.error_msg.ptr, _ff.error_kind, _ff.error_reason_ptr, _ff.error_user_payload, _ff.error_user_type_id, _ff.error_suppressed);");
         self.indent -= 1;
         self.line("}");
         self.indent -= 1;
@@ -31630,7 +31840,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             self.line(&format!("if ({}.error_kind == NOVA_THROW_PANIC) {{", idf));
             self.indent += 1;
             // D13: a cleanup panic dominates — re-raise (fiber death), не глотаем.
-            self.line(&format!("nv_panic({}.error_msg);", idf));
+            self.line(&format!(
+                "nv_panic_payload_ex({0}.error_msg, {0}.error_user_payload, {0}.error_user_type_id, _nova_last_error.frame.error_suppressed);",
+                idf
+            ));
             self.indent -= 1;
             self.line("} else {");
             self.indent += 1;
@@ -31964,10 +32177,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// CPU-bound fiber on a large/unbounded loop monopolises its worker,
     /// exactly what the per-iteration safepoint prevents).
     fn emit_loop_body_inline_ex(&mut self, body: &Block, skip_preempt: bool) -> Result<(), String> {
-        // Loop bodies are C blocks too: restore the outer type view after the
-        // body so a different-type shadow does not leak past the loop (reg 2004).
-        let saved_var_types = self.var_types.clone();
-        let saved_ref_params = self.ref_params.clone();
+        // Restore the outer bindings when the loop body closes (reg 2004).
+        let saved_var_types = self.var_types.begin_scope();
+        let saved_ref_params = self.ref_params.begin_scope();
         self.loop_scope_floor.push(self.defer_scopes.len());
         let block_id = self.enter_defer_scope(body, true);
         // Plan 44.7: preemption safepoint at the loop backedge. Emitted as
@@ -31989,8 +32201,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         }
         self.leave_defer_scope(block_id);
         self.loop_scope_floor.pop();
-        self.var_types = saved_var_types;
-        self.ref_params = saved_ref_params;
+        self.var_types.restore(saved_var_types);
+        self.ref_params.restore(saved_ref_params);
         Ok(())
     }
 
@@ -33576,7 +33788,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         let place = self.emit_expr(&decl.value)?;
                         self.line(&format!("{}* {} = &({});", inner_c, Self::mangle_field_name(&binding), place));
                         self.var_types.insert(binding.clone(), inner_c);
-                        self.ref_params.insert(binding);
+                        self.ref_params.insert(binding, ());
                         return Ok(());
                     }
                 }
@@ -33870,8 +34082,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     }
                 }
                 // Plan 172.14 (sret/_out §3): placement-предикат стек-слота
-                // дескриптора вида. ro-биндинг + не эскейпит (ident_escapes,
-                // V1 OVER) + RHS — прямой Range-срез (форма; Vec-принадлежность
+                // дескриптора вида. ro-биндинг + не удерживается (D488:
+                // `value_retained` — аргумент является sink'ом, только когда
+                // callee удерживает этот параметр; без резюме — V1 OVER
+                // `ident_escapes`) + RHS — прямой Range-срез (форма; Vec-принадлежность
                 // проверит сама range-slice ветка по obj_ty) → эмитим zero-init
                 // слот ДО RHS (до любой GC-точки, дизайн §3) и взводим armed
                 // с ExprId RHS (защита от утечки во вложенный вызов).
@@ -33905,12 +34119,45 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         // безусловный сброс ниже, слот останется мёртвым.
                         || matches!(&decl.value.kind, ExprKind::Call { .. }))
                     && self.current_fn_id.as_ref().zip(self.escape_result.as_ref())
-                        .map_or(false, |(fid, esc)| !esc.ident_escapes(fid, &binding));
+                        .map_or(false, |(fid, esc)| !esc.value_retained(fid, &binding));
                 if sret_stack_armed {
                     let slot = self.fresh_tmp();
                     let s_ty = ty_c.trim_end_matches('*').trim();
                     self.line(&format!("{} {} = {{0}};", s_ty, slot));
                     self.sret_out_dest_struct = Some(s_ty.to_string());
+                    self.sret_out_dest = Some((format!("(&{})", slot), decl.value.id));
+                }
+                // Registry 221.1 TBD: the sync guard's stack slot (D488 rule 1). A
+                // `consume g = m.lock()` whose guard does not outlive its frame
+                // (`value_retained`, the same retention summary as the `ro`
+                // path) lends the guard a slot of its own frame; the call is
+                // rewritten to the intrinsic's `__sret` variant, and every
+                // later use of `g` -- unlock, auto-cleanup, the early exits --
+                // reads the same record where it now lives. The lock guard
+                // is the only consume record treated here: its type is one
+                // word and its unlock frees nothing, so nothing but the
+                // placement changes.
+                let guard_slot_armed = decl.consume
+                    && !decl.mutable
+                    && matches!(&decl.pattern, Pattern::Ident { .. })
+                    // The binding's own C type, as the auto-cleanup declares it
+                    // (a receiver reached through a field does not infer the
+                    // same spelling through `ty_c`).
+                    && self.auto_cleanup_qualifies(decl).as_deref() == Some("Nova_MutexGuard*")
+                    && decl.value.id.is_set()
+                    && matches!(&decl.value.kind,
+                        ExprKind::Call { func, .. }
+                            if matches!(&func.kind, ExprKind::Member { name, .. } if name == "lock"))
+                    && self
+                        .current_fn_id
+                        .as_ref()
+                        .or(self.guard_decl_fn_id.as_ref())
+                        .zip(self.escape_result.as_ref())
+                        .map_or(false, |(fid, esc)| !esc.value_retained(fid, &binding));
+                if guard_slot_armed {
+                    let slot = self.fresh_tmp();
+                    self.line(&format!("Nova_MutexGuard {} = {{0}};", slot));
+                    self.sret_out_dest_struct = Some("Nova_MutexGuard".to_string());
                     self.sret_out_dest = Some((format!("(&{})", slot), decl.value.id));
                 }
                 let val = self.emit_expr_with_target_type(&decl.value, &ty_c)?;
@@ -36582,7 +36829,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // through to the capture-access arm below.
                 let shadowed_by_spawn_capture = self.current_spawn_captures.as_ref()
                     .map(|c| c.contains(name)).unwrap_or(false);
-                if self.ref_params.contains(name) && !shadowed_by_spawn_capture {
+                if self.ref_params.contains_key(name) && !shadowed_by_spawn_capture {
                     return Ok(format!("(*{})", Self::mangle_field_name(name))); // #1498: the param is declared through the door
                 }
                 // Plan 61 Ф.3: typed Fail[E] handler-arm parameter — name
@@ -37747,7 +37994,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // `Vec[Vec[T]]`'s own `@data.offset(n)` — the new methods
                 // below now cover this receiver too, closing the struct-
                 // pointer gap noted in the plan) — is a retired operator,
-                // `[E_POINTER_OP_USE_METHOD]`. Use `.offset(n)` / `.dist(q)`
+                // `[E_POINTER_OP_USE_METHOD]`. Use `.offset(n)` / `.offset_from(q)`
                 // instead. Emission still produces the old C form (degraded-
                 // but-valid) so the rest of the pipeline doesn't trip over a
                 // missing expression — `strict_errors` fails the build
@@ -37756,7 +38003,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 if lty_is_scalar_raw_ptr && matches!(op, BinOp::Add | BinOp::Sub) {
                     let (src, hint) = match op {
                         BinOp::Add => ("p + i", ".offset(n)"),
-                        BinOp::Sub if rty_is_cptr => ("p - q", ".dist(q)"),
+                        BinOp::Sub if rty_is_cptr => ("p - q", ".offset_from(q)"),
                         BinOp::Sub => ("p - i", ".offset(-n)"),
                         _ => unreachable!(),
                     };
@@ -37775,8 +38022,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 }
                 // Plan 174.5 Ф.3 (retraction, §3/§9): ordering `p<q`/`p<=q`/
                 // `p>q`/`p>=q` on a SCALAR raw pointer is retired — order in a
-                // buffer is expressed via the SIGN of `.dist(q)` instead
-                // (`p.dist(q) < 0` etc). `==`/`!=` (identity) are NOT retired
+                // buffer is expressed via the SIGN of `.offset_from(q)` instead
+                // (`p.offset_from(q) < 0` etc). `==`/`!=` (identity) are NOT retired
                 // (§3 table) — only ordering falls here.
                 if lty_is_scalar_raw_ptr && rty_is_cptr
                     && matches!(op, BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge)
@@ -37789,7 +38036,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     self.strict_errors.borrow_mut().push(format!(
                         "error: [E_POINTER_OP_USE_METHOD] operator `{}` on raw pointer \
                          retired (Plan 174.5 §3/§9, D216 amend) — use the sign of \
-                         `p.dist(q)` instead",
+                         `p.offset_from(q)` instead",
                         op_src));
                 }
                 // Plan 33.8 Ф.1.2: знаковая `int` Add/Sub/Mul → checked-форма
@@ -38185,10 +38432,26 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         "Trailing::Fn handled above by pre-rewrite"
                     ),
                 });
-                let call_s = self.emit_call_with_trailing(func, args, legacy_tb.as_ref(), expr.id)?;
+                // D488: arguments of THIS call, for the direct-argument slot.
+                self.call_args_ctx.push((expr.span, args.iter().map(|a| {
+                    (a.expr().span, match a {
+                        crate::ast::CallArg::Named { name, .. } => Some(name.clone()),
+                        _ => None,
+                    })
+                }).collect()));
+                let call_s = self.emit_call_with_trailing(func, args, legacy_tb.as_ref(), expr.id);
                 // Plan 172.14 (sret/_out §2-3): armed call-site / tail-проброс —
-                // единый потребитель переписывает прямую форму на __sret.
-                self.emit_call_checked(call_s, expr)
+                // единый потребитель переписывает прямую форму на __sret. The
+                // argument frame stays until that exit: it names the arguments.
+                // Notes of THIS call's direct arguments do not outlive the exit
+                // (lent or not); the notes of the enclosing calls stay theirs.
+                let checked = match call_s {
+                    Ok(c) => self.emit_call_checked(c, expr),
+                    Err(e) => Err(e),
+                };
+                self.call_args_ctx.pop();
+                self.direct_args_pending.retain(|(outer, _, _)| *outer != expr.span);
+                checked
             }
 
             ExprKind::Member { obj, name } => {
@@ -39351,7 +39614,19 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     // the pointer (`Nova_X_p`→`Nova_X*`); value payloads (no `_p`
                     // suffix: `nova_int`, `NovaValue_…`, `NovaTuple_…`) pass through
                     // unchanged, so this is byte-identical for every non-pointer payload.
-                    let payload_c = Self::desanitize_c_from_ident(sani);
+                    // 221.1 (chan_nested_mono_payload, 2026-12-06): the name-guess is
+                    // AMBIGUOUS for a NESTED Option payload — in
+                    // `NovaOpt_NovaOpt_Nova_CnmHook_p` the trailing `_p` belongs to the
+                    // INNER Option's real typedef (`NovaOpt_Nova_CnmHook_p`, an
+                    // Option-over-pointer), not to a pointer marker of the outer
+                    // payload, and stripping it named the never-declared
+                    // `NovaOpt_Nova_CnmHook*` → CC-FAIL. Ask the registry that
+                    // recorded the REAL payload C type at declaration time first
+                    // (`novaopt_value_types`, the same idiom as the `Some(v)` pattern
+                    // binding ~52812); desanitize stays as the not-yet-registered
+                    // fallback only.
+                    let payload_c = self.novaopt_value_types.borrow().get(sani).cloned()
+                        .unwrap_or_else(|| Self::desanitize_c_from_ident(sani));
                     // [M-402-coalesce-match-eager-side-effect] (реестр 221.1 №402,
                     // вскрыто ПОСЛЕ фикса CC-FAIL выше — фикс типа обнажил живущий
                     // ПОД ним рантайм-баг, тот же файл, та же волна): когда `right`
@@ -41110,7 +41385,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 {
                     return false;
                 }
-                if self.ref_params.contains(n) {
+                if self.ref_params.contains_key(n) {
                     return true; // наш ro by-ref параметр — уже указатель
                 }
                 self.var_types
@@ -45255,12 +45530,24 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         let n_c = self.emit_expr(args[0].expr())?;
                         return Ok(format!("(({}) + ({}))", obj_c, n_c));
                     }
-                    // Plan 174.5 §3: `.dist(q)` — replaces retired `p - q`
-                    // subtraction operator; signed element count (Rust
+                    // Plan 174.5 §3, D216 amend 2026-12-06: `.offset_from(q)`
+                    // (was `.dist(q)`, Q-pointer-dist-name) — replaces retired
+                    // `p - q` subtraction operator; signed element count (Rust
                     // `offset_from`). Cast to `nova_int` (declared return type)
                     // rather than `ptrdiff_t` so the C variable/expression type
                     // matches what `infer_call_ret_c` reports.
-                    if method == "dist" && args.len() == 1 {
+                    if (method == "offset_from" || method == "dist") && args.len() == 1 {
+                        if method == "dist" {
+                            // E_POINTER_DIST_RENAMED (code name pending the
+                            // integrator): hard error, emission still produces
+                            // the valid C form so the pipeline doesn't cascade
+                            // (mirrors the E_POINTER_OP_USE_METHOD pattern).
+                            self.strict_errors.borrow_mut().push(
+                                "error: [E_POINTER_DIST_RENAMED] pointer method `dist` \
+                                 is renamed to `offset_from` (D216 amend 2026-12-06) — \
+                                 same semantics: p.offset_from(q) is p - q in elements"
+                                    .to_string());
+                        }
                         let obj_c = self.emit_expr(obj)?;
                         let q_c = self.emit_expr(args[0].expr())?;
                         return Ok(format!("((nova_int)(({}) - ({})))", obj_c, q_c));
@@ -45295,28 +45582,107 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         }
                         let pointee = obj_ty.trim_start_matches("const ")
                             .strip_suffix('*').unwrap_or_default().trim();
-                        let c_fn = if method == "copy_from" { "memmove" } else { "memcpy" };
+                        // Known here, so chosen here: no flag to test at run time.
+                        let bulk_fn = if method == "copy_from_nonoverlapping" {
+                            "nova_ptr_bulk_copy"
+                        } else {
+                            "nova_ptr_bulk_move"
+                        };
                         let obj_c = self.emit_expr(obj)?;
                         let src_c = self.emit_expr(args[0].expr())?;
                         let n_c = self.emit_expr(args[1].expr())?;
                         return Ok(format!(
-                            "({c_fn}((void*)({dst}), (const void*)({src}), \
-                             (size_t)((size_t)({n}) * sizeof({pointee}))), NOVA_UNIT)",
-                            c_fn = c_fn, dst = obj_c, src = src_c, n = n_c, pointee = pointee));
+                            "({bulk_fn}((void*)({dst}), (const void*)({src}), \
+                             ({n}), sizeof({pointee})), NOVA_UNIT)",
+                            bulk_fn = bulk_fn, dst = obj_c, src = src_c, n = n_c, pointee = pointee));
                     }
                     if (method == "copy_to" || method == "copy_to_nonoverlapping")
                         && args.len() == 2
                     {
                         let pointee = obj_ty.trim_start_matches("const ")
                             .strip_suffix('*').unwrap_or_default().trim();
-                        let c_fn = if method == "copy_to" { "memmove" } else { "memcpy" };
+                        let bulk_fn = if method == "copy_to_nonoverlapping" {
+                            "nova_ptr_bulk_copy"
+                        } else {
+                            "nova_ptr_bulk_move"
+                        };
                         let obj_c = self.emit_expr(obj)?;
                         let dst_c = self.emit_expr(args[0].expr())?;
                         let n_c = self.emit_expr(args[1].expr())?;
                         return Ok(format!(
-                            "({c_fn}((void*)({dst}), (const void*)({src}), \
-                             (size_t)((size_t)({n}) * sizeof({pointee}))), NOVA_UNIT)",
-                            c_fn = c_fn, dst = dst_c, src = obj_c, n = n_c, pointee = pointee));
+                            "({bulk_fn}((void*)({dst}), (const void*)({src}), \
+                             ({n}), sizeof({pointee})), NOVA_UNIT)",
+                            bulk_fn = bulk_fn, dst = dst_c, src = obj_c, n = n_c, pointee = pointee));
+                    }
+                    // D216 bulk memory operations (plan 174.5, Oracle 0.1.12):
+                    // `zero_elements`, `fill_bytes`, `compare_bytes`. The same
+                    // checked C helpers as the copy family -- the count is
+                    // judged (negative, size_t overflow) before any access and
+                    // a zero count touches nothing. The first two WRITE through
+                    // the receiver (write-cap, `is_const`); `zero_elements`
+                    // scales by the pointee like the copy family, the two byte
+                    // methods are typed `u8` by the checker (E_PTR_BULK_
+                    // BYTE_METHOD), so here one element IS one byte.
+                    if method == "zero_elements" && args.len() == 1 {
+                        if is_const {
+                            let msg = "error: [E_POINTER_RO_ASSIGN] cannot `.zero_elements()` \
+                                through a readonly pointer — `*T` is a readonly pointee \
+                                (L3 default, D216 -- the bulk memory operations of plan \
+                                174.5). Use `*mut T` to opt into a writable pointee.".to_string();
+                            self.strict_errors.borrow_mut().push(msg);
+                            let _ = self.emit_expr(obj)?;
+                            let _ = self.emit_expr(args[0].expr())?;
+                            return Ok("NOVA_UNIT".into());
+                        }
+                        let pointee = obj_ty.trim_start_matches("const ")
+                            .strip_suffix('*').unwrap_or_default().trim();
+                        let obj_c = self.emit_expr(obj)?;
+                        let n_c = self.emit_expr(args[0].expr())?;
+                        return Ok(format!(
+                            "(nova_ptr_bulk_fill((void*)({dst}), 0, ({n}), sizeof({pointee})), NOVA_UNIT)",
+                            dst = obj_c, n = n_c, pointee = pointee));
+                    }
+                    if method == "fill_bytes" && args.len() == 2 {
+                        if is_const {
+                            let msg = "error: [E_POINTER_RO_ASSIGN] cannot `.fill_bytes()` \
+                                through a readonly pointer — `*T` is a readonly pointee \
+                                (L3 default, D216 -- the bulk memory operations of plan \
+                                174.5). Use `*mut u8` to opt into a writable pointee.".to_string();
+                            self.strict_errors.borrow_mut().push(msg);
+                            let _ = self.emit_expr(obj)?;
+                            let _ = self.emit_expr(args[0].expr())?;
+                            let _ = self.emit_expr(args[1].expr())?;
+                            return Ok("NOVA_UNIT".into());
+                        }
+                        // The byte methods on a wider pointee are refused here
+                        // too: the checker flags what it can prove, and a
+                        // pointer a generic accessor returned (`a.ptr()` of a
+                        // `Vec[T]`) still reads as `*mut T` there -- the C
+                        // type is final only here.
+                        let pointee = obj_ty.trim_start_matches("const ")
+                            .strip_suffix('*').unwrap_or_default().trim();
+                        if pointee != "nova_byte" {
+                            return self.refuse_non_byte_pointer(method, obj, args, pointee);
+                        }
+                        let obj_c = self.emit_expr(obj)?;
+                        let val_c = self.emit_expr(args[0].expr())?;
+                        let n_c = self.emit_expr(args[1].expr())?;
+                        return Ok(format!(
+                            "(nova_ptr_bulk_fill((void*)({dst}), ({val}), ({n}), 1), NOVA_UNIT)",
+                            dst = obj_c, val = val_c, n = n_c));
+                    }
+                    if method == "compare_bytes" && args.len() == 2 {
+                        let pointee = obj_ty.trim_start_matches("const ")
+                            .strip_suffix('*').unwrap_or_default().trim();
+                        if pointee != "nova_byte" {
+                            return self.refuse_non_byte_pointer(method, obj, args, pointee);
+                        }
+                        let obj_c = self.emit_expr(obj)?;
+                        let b_c = self.emit_expr(args[0].expr())?;
+                        let n_c = self.emit_expr(args[1].expr())?;
+                        return Ok(format!(
+                            "((nova_int)nova_ptr_bulk_compare((const void*)({a}), (const void*)({b}), ({n})))",
+                            a = obj_c, b = b_c, n = n_c));
                     }
                 }
                 // [Числовой паритет-2, 2026-07-20] 3c. D74 `int.abs()` →
@@ -48043,104 +48409,6 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 if parts.len() == 2 && parts[0] == "CancelToken" && parts[1] == "new" {
                     return Ok("nova_cancel_token_new()".to_string());
                 }
-                // Plan 91 Ф.3 / [M-91.13-codegen-none-arm-nested-generic-mismatch]
-                // (2026-06-05): `T.try_parse(s str) -> Option[T]` для numeric types
-                // (per D26 / 08-runtime.md §«f64.try_parse»). Параллельно `try_from`
-                // ниже (который возвращает Result[T, ParseError]) — `try_parse`
-                // даёт Option-форму через те же `nova_str_to_*` helper'ы из
-                // `nova_rt/conv.h`. Без этой ветки `f64.try_parse(text)` падает
-                // в legacy `nova_fn_f64_try_parse` fallback (mangled free-fn),
-                // которого нет в runtime → forward-decl отсутствует → C компилятор
-                // дефолтит return-type к `nova_int` → mismatch на `_nv_scr->tag`
-                // в Some-pattern destructure.
-                // [M-f64-try-parse-to-parse-f64] (2026-07-07): `f64` retracted
-                // from this Option-returning `try_parse` builtin — R1/R3/R4
-                // (D325) violation (Option instead of Result, no infallible
-                // sibling). `f64.try_parse(...)` now falls through to the
-                // primitive-static-method guard below and gets an honest
-                // E_UNKNOWN_STATIC_METHOD. The public replacement,
-                // `f64.parse(s) -> Result[f64, ParseFloatError]`
-                // (std/runtime/string/parse.nv), is a PLAIN Nova-body function
-                // over an ordinary `extern "C" fn nova_str_parse_f64(s str,
-                // out *mut f64) -> bool` FFI declaration (D282, out-param
-                // convention) — the compiler has NO special knowledge of it
-                // whatsoever (§3: no new builtin, no new hardcode).
-                // [plan 283 Ф.7, 2026-09-07] `f32` FOLLOWED, by the owner's decision, and
-                // its row is gone from the table below for the same reasons the `f64` one
-                // went: `Option` instead of `Result` (D325 R1/R3/R4) and a grammar that was
-                // whatever `strtod` accepted -- whitespace, `nan`/`inf`, hex, the locale
-                // separator -- while `str @to_f64()` had become strict. The replacement is
-                // `str @to_f32()` (std/runtime/float_parse/door.nv), a plain Nova body
-                // that rounds the decimal DIRECTLY to f32; going through f64 and narrowing
-                // rounds twice and disagrees near the midpoints between two f32 values, so
-                // the old `nova_str_to_f64` call was not merely lenient but wrong at the
-                // edges.
-                // WHAT ACTUALLY HAPPENS AFTER THE ROW IS GONE -- measured 2026-09-07, not
-                // assumed: `T.try_parse(...)` does NOT reach the primitive-static-method
-                // guard. It ICEs -- `[INTERNAL-PANIC] [E_CODEGEN_TYPE_UNKNOWN] Path call
-                // return type unknown for method=try_parse` -- and it does so for EVERY
-                // type, including `i32`, which is still in the table below. So the crash is
-                // older than this edit and belongs to the f64 retraction, whose comment
-                // above claims the opposite and was never probed. Probe:
-                // docs/plans/repro/repro_try_parse_ice.nv.txt. Removing the `f32` row stays
-                // right -- it is what stops `str -> f32` from going through strtod -- but the
-                // retraction is FINISHED only when the retracted spelling reports a
-                // diagnostic naming its replacement instead of panicking, and that fix is
-                // not this wave's.
-                if parts.len() == 2 && parts[1] == "try_parse" {
-                    if let Some(arg) = args.first() {
-                        let arg_ty = self.infer_expr_c_type(arg.expr());
-                        if arg_ty == "nova_str" {
-                            let target = parts[0].as_str();
-                            // Tuple: (helper_name, parse_result_struct, opt_inner_c_type)
-                            let mapping: Option<(&str, &str, &str)> = match target {
-                                "int" | "i64" => Some(("nova_str_to_i64", "nova_parse_int_result", "nova_int")),
-                                "u64" | "uint" => Some(("nova_str_to_u64", "nova_parse_u64_result", "uint64_t")),
-                                "u32" => Some(("nova_str_to_u64", "nova_parse_u64_result", "uint32_t")),
-                                "u16" => Some(("nova_str_to_u64", "nova_parse_u64_result", "uint16_t")),
-                                "u8"  => Some(("nova_str_to_u64", "nova_parse_u64_result", "nova_byte")),
-                                "i32" => Some(("nova_str_to_i64", "nova_parse_int_result", "int32_t")),
-                                "i16" => Some(("nova_str_to_i64", "nova_parse_int_result", "int16_t")),
-                                "i8"  => Some(("nova_str_to_i64", "nova_parse_int_result", "int8_t")),
-                                "bool" => Some(("nova_str_to_bool", "nova_parse_bool_result", "nova_bool")),
-                                "char" => Some(("nova_str_to_char", "nova_char_decode_result", "nova_char")),
-                                _ => None,
-                            };
-                            if let Some((helper, result_struct_ty, opt_inner)) = mapping {
-                                let v = self.emit_expr(arg.expr())?;
-                                let tmp = self.fresh_tmp();
-                                self.line(&format!("nova_str {} = {};", tmp, v));
-                                let res_var = self.fresh_tmp();
-                                self.line(&format!("{} {} = {}({});",
-                                    result_struct_ty, res_var, helper, tmp));
-                                // Plan 174.1 §4: sub-width range-check before the
-                                // narrowing cast — out-of-range → None (был
-                                // silent truncation `Some(-25)`).
-                                self.emit_parse_range_check(target, &res_var);
-                                let sanitized = Self::sanitize_for_novaopt(opt_inner);
-                                self.register_novaopt_decl(&sanitized, opt_inner);
-                                let out = self.fresh_tmp();
-                                self.line(&format!("NovaOpt_{} {};", sanitized, out));
-                                self.line(&format!("if ({}.ok) {{", res_var));
-                                self.indent += 1;
-                                // Cast .value to the requested inner type (handles
-                                // i64 → i32/i16/i8 narrowing, u64 → u32/u16/u8, f64
-                                // → f32; identity для f64/i64/bool/char).
-                                let value_expr = format!("({}){}.value", opt_inner, res_var);
-                                self.line(&format!("{} = {};", out,
-                                    self.option_some_expr(&sanitized, &value_expr)));
-                                self.indent -= 1;
-                                self.line("} else {");
-                                self.indent += 1;
-                                self.line(&format!("{} = {};", out,
-                                    self.option_none_expr(&sanitized)));
-                                self.indent -= 1;
-                                self.line("}");
-                                return Ok(out);
-                            }
-                        }
-                    }
-                }
                 // [p-tryfrom retraction, 2026-08-01, owner decision] Plan 08 Ф.2's
                 // `T.try_from(s str) -> Result[T, ParseError]` scalar-parse
                 // intrinsic (int/i64/u64/../bool/char ↔ str) is RETRACTED — spec
@@ -49903,8 +50171,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // Same block-scope restore as `emit_block_expr`: a `let` whose name
         // shadows an outer binding of a DIFFERENT type must not overwrite the
         // outer binding's type once this `{ }` closes (reg 2004).
-        let saved_var_types = self.var_types.clone();
-        let saved_ref_params = self.ref_params.clone();
+        let saved_var_types = self.var_types.begin_scope();
+        let saved_ref_params = self.ref_params.begin_scope();
         let block_id = self.enter_defer_scope(block, false);
         // Plan 125: detect divergence BEFORE emitting stmts (helper inspects
         // structure, not side effects).
@@ -49952,8 +50220,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         }
         // Cleanup AFTER assigning result (defer should not affect tmp).
         self.leave_defer_scope(block_id);
-        self.var_types = saved_var_types;
-        self.ref_params = saved_ref_params;
+        self.var_types.restore(saved_var_types);
+        self.ref_params.restore(saved_ref_params);
         Ok(())
     }
 
@@ -51073,7 +51341,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // 'nova_str'" (std/src/runtime/fmt_buf/core_test.nv, D102 Ф.4R §10R-Д3
         // gate). Standalone repro:
         // spec_tests/conformance/standalone/freefn_named_default_arg_shift.nv.
-        let saved_var_types = self.var_types.clone();
+        let saved_var_types = self.var_types.begin_scope();
         // [M-value-record-param-default-after-indirection] (ICE-пачка п.3):
         // `ref_params` shares the exact same block-scoped-shadow hazard as
         // `var_types` above (see the `[M-callnorm-free-fn-name-collision]`
@@ -51084,7 +51352,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // plain-value storage isn't mistaken for the outer pointer; restore
         // it here so code AFTER this block (when this block is not the
         // enclosing fn's entire body) still sees the outer ref-param.
-        let saved_ref_params = self.ref_params.clone();
+        let saved_ref_params = self.ref_params.begin_scope();
         self.line("{");
         self.indent += 1;
         // Registry 221.1 №1916 (D63 runtime barrier): a `forbid` body enters
@@ -51138,8 +51406,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         if block.is_unsafe { self.unsafe_depth -= 1; }
         self.indent -= 1;
         self.line("}");
-        self.var_types = saved_var_types;
-        self.ref_params = saved_ref_params;
+        self.var_types.restore(saved_var_types);
+        self.ref_params.restore(saved_ref_params);
         Ok(tmp)
     }
 
@@ -52520,8 +52788,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // Plan 20 Ф.4/Ф.8: match-arm body — defer scope.
                 // Trailing value присваивается ПОСЛЕ defer cleanup.
                 // Same block-scope restore as emit_block_into (reg 2004).
-                let saved_var_types = self.var_types.clone();
-                let saved_ref_params = self.ref_params.clone();
+                let saved_var_types = self.var_types.begin_scope();
+                let saved_ref_params = self.ref_params.begin_scope();
                 let block_id = self.enter_defer_scope(b, false);
                 for stmt in &b.stmts {
                     self.emit_stmt(stmt)?;
@@ -52541,17 +52809,63 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     }
                 }
                 self.leave_defer_scope(block_id);
-                self.var_types = saved_var_types;
-                self.ref_params = saved_ref_params;
+                self.var_types.restore(saved_var_types);
+                self.ref_params.restore(saved_ref_params);
             }
         }
         Ok(())
     }
 
 
+    /// Plan 244 Ф.2 — the element type `T` of a `select` arm channel that is
+    /// a `std.concurrency.nvchan` `ChanRx[T]` (`recv = true`) / `ChanTx[T]`
+    /// (`recv = false`). `None` for the intrinsic `Channel` and anything
+    /// else. Keyed on the checker's resolved type of the channel expression
+    /// (D315), never on a C-type string.
+    fn nvchan_select_arm(&self, chan: &crate::ast::Expr, recv: bool) -> Option<crate::types::ResolvedType> {
+        if !chan.id.is_set() {
+            return None;
+        }
+        let crate::types::ResolvedType::Named { name, args, .. } = self.resolved_types.get(&chan.id)? else {
+            return None;
+        };
+        // `ChanRx`/`ChanTx` are the nvchan names by design (the module header
+        // explains why they are not `ChanReader`/`ChanWriter`); the resolved
+        // type carries no module path.
+        let want = if recv { "ChanRx" } else { "ChanTx" };
+        if name != want {
+            return None;
+        }
+        match args.as_slice() {
+            [element] => Some(element.clone()),
+            _ => None,
+        }
+    }
+
     /// Emit `select { ... }` expression --- D94.
     fn emit_select(&mut self, arms: &[crate::ast::SelectArm]) -> Result<String, String> {
         use crate::ast::SelectOp;
+
+        // Plan 244 Ф.2: arms over `std.concurrency.nvchan` channels go
+        // through the `.nv` layer (`ChanRx.select_value` … / `SelectArms.decide`);
+        // the intrinsic `Channel` keeps the runtime path below. The two are
+        // never mixed: one arbiter per `select`.
+        let channel_arms: Vec<&crate::ast::SelectArm> = arms.iter()
+            .filter(|a| !matches!(a.op, SelectOp::Default))
+            .collect();
+        let nvchan: Vec<Option<crate::types::ResolvedType>> = channel_arms.iter()
+            .map(|a| match &a.op {
+                SelectOp::Recv { chan, .. } => self.nvchan_select_arm(chan, true),
+                SelectOp::Send { chan, .. } => self.nvchan_select_arm(chan, false),
+                SelectOp::Default => None,
+            })
+            .collect();
+        if nvchan.iter().any(Option::is_some) {
+            if nvchan.iter().any(Option::is_none) {
+                return Err("select: a `std.concurrency.nvchan` channel arm cannot be mixed with a `Channel` arm in one select".to_string());
+            }
+            return self.emit_select_nvchan(arms);
+        }
 
         let n_ch: usize = arms.iter().filter(|a| !matches!(a.op, SelectOp::Default)).count();
         let has_default = arms.iter().any(|a| matches!(a.op, SelectOp::Default));
@@ -52760,6 +53074,476 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         Ok(result_tmp)
     }
 
+    /// Plan 244 Ф.2 — the pool kind of a select waiter: FNV-1a over its
+    /// monomorphic C type (`Nova_SelectRecv____nova_int`), kept in the
+    /// positive `i63` range. Stable within one compiler: the type name is
+    /// the mangling the emitter gives the instantiation.
+    fn nvchan_waiter_key(waiter_c_type: &str) -> i64 {
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        for byte in waiter_c_type.bytes() {
+            hash ^= byte as u64;
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        ((hash >> 1) as i64) | 1
+    }
+
+    /// Emit `select { ... }` over `std.concurrency.nvchan` channels —
+    /// Plan 244 Ф.2 (D94, D414 §3). The compiler only unfolds the form;
+    /// everything about the channels lives in the `.nv` layer:
+    ///
+    /// ```text
+    /// arms = pool_take(SelectArms) or SelectArms.new()      // pooled like the waiters
+    /// w0   = pool_take(kind) or a fresh record;  rx0.select_value(w0, arms, 0, g0, kind)
+    /// w1   = ...;                                tx1.select_send(w1, arms, 1, v1, g1, kind)
+    /// defer { w0.leave(-1, ch0); w1.leave(-1, ch1) }     // a cancelled park
+    /// arms.start()
+    /// while arms.next() gives an arm: probe it once, in shuffled order
+    /// which = arms.finish(which, dead, has_default)       // `_` arm or the park
+    /// leave(w, which, ch) for every arm; a spent waiter goes back to the pool
+    /// if which == 0 { v = w0.unwrap(); <body> } else if ...
+    /// leave(w, -1, ch) for every arm: the winner's waiter is pooled too
+    /// ```
+    ///
+    /// The waiter comes from the running fiber's pool (channels.h
+    /// `nova_fn_nvchan_pool_take` / `_give`): the runtime keeps an opaque
+    /// pointer and this emitter, which knows the monomorphic C type, casts
+    /// it — Nova has no cast from `*()` to a record. Channel expressions
+    /// and send values are evaluated once, up front, as in the runtime
+    /// path. Every arm that lost is unregistered before any arm body runs.
+    fn emit_select_nvchan(&mut self, arms: &[crate::ast::SelectArm]) -> Result<String, String> {
+        use crate::ast::{CallArg, Expr, ExprKind, ExprId, SelectOp};
+        use crate::types::ResolvedType;
+        let span = arms[0].span;
+        // Synthetic nodes get ids of their own, above both numbering passes
+        // (`number_exprs`, `number_unset_exprs`), and carry the resolved type
+        // the checker would have annotated — the codegen's contract
+        // (compiler-conventions.md §0), not a text heuristic.
+        fn synth(span: crate::diag::Span, next_id: &std::cell::Cell<u32>, kind: ExprKind) -> Expr {
+            let mut e = Expr::new(kind, span);
+            e.id = ExprId(next_id.get());
+            next_id.set(next_id.get() + 1);
+            e
+        }
+        fn ident(span: crate::diag::Span, next_id: &std::cell::Cell<u32>, name: &str) -> Expr {
+            synth(span, next_id, ExprKind::Ident(name.to_string()))
+        }
+        fn lit(span: crate::diag::Span, next_id: &std::cell::Cell<u32>, v: i64) -> Expr {
+            synth(span, next_id, ExprKind::IntLit(v))
+        }
+        fn method(span: crate::diag::Span, next_id: &std::cell::Cell<u32>, obj: Expr, name: &str) -> Expr {
+            synth(span, next_id, ExprKind::Member { obj: Box::new(obj), name: name.to_string() })
+        }
+        // A synthesized call carries the type the checker would have given it.
+        fn call0(
+            ck: &mut CEmitter,
+            span: crate::diag::Span,
+            next_id: &std::cell::Cell<u32>,
+            func: Expr,
+            args: Vec<Expr>,
+            ret: ResolvedType,
+        ) -> Result<(Expr, String), String> {
+            let c = synth(span, next_id, ExprKind::Call {
+                func: Box::new(func),
+                args: args.into_iter().map(CallArg::Item).collect(),
+                trailing: None,
+            });
+            let c_ty = ck.resolved_type_to_c(&ret)?;
+            ck.resolved_types.insert(c.id, ret);
+            Ok((c, c_ty))
+        }
+        // `leave` unlinks the waiter and returns 1 when it is spent; then it
+        // goes back to the fiber's pool. The cast of the opaque pointer is
+        // made here, in C the emitter writes itself.
+        fn release(
+            ck: &mut CEmitter,
+            w: &str,
+            ch_tmp: &str,
+            won: &str,
+            key: i64,
+            waiter_c_type: &str,
+        ) {
+            let leave_sym = format!(
+                "{}_method_leave",
+                waiter_c_type.trim_end_matches('*').strip_prefix("Nova_").unwrap_or(waiter_c_type)
+            );
+            ck.line(&format!(
+                "if ({}({}, {}, {}.ch)) {{ nova_fn_nvchan_pool_give({}, (void*)({})); }}",
+                leave_sym, w, won, ch_tmp, key, w
+            ));
+        }
+        let next_id = std::cell::Cell::new(0xF000_0000);
+        let has_default = arms.iter().any(|a| matches!(a.op, SelectOp::Default));
+        let int_ty = ResolvedType::Scalar { width: 64, signed: true, wide_default: true };
+        let unit_ty = || ResolvedType::Named { name: "nova_unit".to_string(), module: vec![], args: vec![] };
+
+        let result_tmp = self.fresh_tmp_named("sel");
+        self.line(&format!("nova_unit {};", result_tmp));
+        self.var_types.insert(result_tmp.clone(), "nova_unit".to_string());
+
+        // Guards first: a false guard disables its arm for the whole select.
+        let mut guard_tmps: Vec<String> = Vec::new();
+        for arm in arms {
+            let tmp = self.fresh_tmp_named("sel_guard");
+            let g_c = match &arm.guard {
+                Some(g) => self.emit_expr(g)?,
+                None => "1".to_string(),
+            };
+            self.line(&format!("int {} = ({}) ? 1 : 0;", tmp, g_c));
+            self.var_types.insert(tmp.clone(), "nova_int".to_string());
+            guard_tmps.push(tmp);
+        }
+
+        let arms_tmp = self.fresh_tmp_named("sel_arms");
+        let begin = synth(span, &next_id, ExprKind::Path(vec![
+            "SelectArms".into(), "new".into(),
+        ]));
+        let begin_ty = self.resolved_type_to_c(&ResolvedType::Named {
+            name: "SelectArms".to_string(), module: vec![], args: vec![],
+        })?;
+        let begin_call = synth(span, &next_id, ExprKind::Call {
+            func: Box::new(begin),
+            args: Vec::new(),
+            trailing: None,
+        });
+        let begin_rt = ResolvedType::Named {
+            name: "SelectArms".to_string(), module: vec![], args: vec![],
+        };
+        self.resolved_types.insert(begin_call.id, begin_rt);
+        // The arbiter comes from the fiber's pool too: it owns a mutex and
+        // a condvar, the dearer part of a `select`.
+        let arms_key = Self::nvchan_waiter_key("Nova_SelectArms");
+        self.var_types.insert(arms_tmp.clone(), begin_ty.clone());
+        self.line(&format!(
+            "{} {} = ({})nova_fn_nvchan_pool_take({});",
+            begin_ty, arms_tmp, begin_ty, arms_key
+        ));
+        self.line(&format!("if (!{}) {{", arms_tmp));
+        self.indent += 1;
+        let begin_c = self.emit_expr(&begin_call)?;
+        self.line(&format!("{} = {};", arms_tmp, begin_c));
+        self.line(&format!("({})->kind = {};", arms_tmp, arms_key));
+        self.indent -= 1;
+        self.line("}");
+        self.line(&format!("if (({})->kind != {}) {{", arms_tmp, arms_key));
+        self.indent += 1;
+        self.line(
+            "nv_panic(nova_str_from_cstr(\"select: a pooled arbiter came back as another kind\"));",
+        );
+        self.indent -= 1;
+        self.line("}");
+
+        // The wake token, once per select, before any arm can register:
+        // a waker reads it under its channel's lock, taken after this.
+        {
+            let (tok, _) = call0(self, span, &next_id, method(span, &next_id, ident(span, &next_id, &arms_tmp), "arm_token"), Vec::new(), unit_ty())?;
+            let tok_c = self.emit_expr(&tok)?;
+            self.line(&format!("(void)({});", tok_c));
+        }
+
+        // One waiter per channel arm; channel arms are numbered in arm order.
+        let mut waiters: Vec<Option<String>> = Vec::with_capacity(arms.len());
+        // Each arm's channel, evaluated once into a temporary: the probe
+        // and the cleanup take the channel as an argument.
+        let mut chan_tmps: Vec<Option<String>> = Vec::with_capacity(arms.len());
+        // Per arm: its pool kind and the waiter's C type.
+        let mut pool_kinds: Vec<Option<(i64, String)>> = Vec::with_capacity(arms.len());
+        let mut index = 0i64;
+        for (i, arm) in arms.iter().enumerate() {
+            // `None = rx` waits for closed+empty, `Some(v) = rx` for a value,
+            // `_ = rx` for either.
+            let (chan, recv, register, value): (&Expr, bool, &str, Option<Box<Expr>>) = match &arm.op {
+                SelectOp::Recv { chan, binding, none_arm, .. } => {
+                    let register = if *none_arm {
+                        "select_closed"
+                    } else if binding.as_deref().is_some_and(|b| b != "_") {
+                        "select_value"
+                    } else {
+                        "select_any"
+                    };
+                    (chan, true, register, None)
+                }
+                SelectOp::Send { chan, value } => (chan, false, "select_send", Some(value.clone())),
+                SelectOp::Default => {
+                    waiters.push(None);
+                    chan_tmps.push(None);
+                    pool_kinds.push(None);
+                    continue;
+                }
+            };
+            let element = self.nvchan_select_arm(chan, recv).ok_or_else(|| {
+                "select: a `std.concurrency.nvchan` channel arm cannot be mixed with a `Channel` arm in one select".to_string()
+            })?;
+            let waiter_ty = ResolvedType::Named {
+                name: if recv { "SelectRecv" } else { "SelectSend" }.to_string(),
+                module: vec![],
+                args: vec![element.clone()],
+            };
+            let chan_rt = self.resolved_types.get(&chan.id).cloned().ok_or_else(|| {
+                "select: the channel expression has no resolved type".to_string()
+            })?;
+            let chan_ty = self.resolved_type_to_c(&chan_rt)?;
+            let chan_c = self.emit_expr(chan)?;
+            let chan_tmp = self.fresh_tmp_named("sel_ch");
+            self.line(&format!("{} {} = {};", chan_ty, chan_tmp, chan_c));
+            self.var_types.insert(chan_tmp.clone(), chan_ty);
+            chan_tmps.push(Some(chan_tmp.clone()));
+
+            // The waiter's kind for the fiber's pool: a hash of its
+            // monomorphic C type, so it names element type AND direction.
+            let ty = self.resolved_type_to_c(&waiter_ty)?;
+            let key = Self::nvchan_waiter_key(&ty);
+
+            // The waiter comes from the fiber's pool, or is fresh: a zeroed
+            // record — the bind below writes every mutable field; `kind`
+            // is written here, once, and never changes.
+            let tmp = self.fresh_tmp_named("sel_w");
+            self.var_types.insert(tmp.clone(), ty.clone());
+            self.line(&format!(
+                "{} {} = ({})nova_fn_nvchan_pool_take({});",
+                ty, tmp, ty, key
+            ));
+            self.line(&format!("if (!{}) {{", tmp));
+            self.indent += 1;
+            self.line(&format!(
+                "{} = ({})nova_alloc(sizeof({}));",
+                tmp, ty, ty.trim_end_matches('*')
+            ));
+            self.line(&format!("({})->kind = {};", tmp, key));
+            self.indent -= 1;
+            self.line("}");
+            // A pooled waiter must come back as its own kind: the runtime
+            // keys the list by this number, the record remembers it.
+            self.line(&format!("if (({})->kind != {}) {{", tmp, key));
+            self.indent += 1;
+            self.line(
+                "nv_panic(nova_str_from_cstr(\"select: a pooled waiter came back as another kind\"));",
+            );
+            self.indent -= 1;
+            self.line("}");
+
+            // Bind it to this arm of this `select`.
+            let mut args = vec![
+                ident(span, &next_id, &tmp),
+                ident(span, &next_id, &arms_tmp),
+                lit(span, &next_id, index),
+            ];
+            if let Some(value) = value {
+                args.push(*value);
+            }
+            args.push(ident(span, &next_id, &guard_tmps[i]));
+            args.push(lit(span, &next_id, key));
+            let func = method(span, &next_id, ident(span, &next_id, &chan_tmp), register);
+            let (c, _) = call0(self, span, &next_id, func, args, unit_ty())?;
+            let c_str = self.emit_expr(&c)?;
+            self.line(&format!("(void)({});", c_str));
+            pool_kinds.push(Some((key, ty.clone())));
+            index += 1;
+            waiters.push(Some(tmp));
+        }
+
+        // The waiter's channel: `ChanRx`/`ChanTx` keep it in their `ch` field.
+        let chan_of = |w: &str| -> Option<String> {
+            waiters.iter().position(|t| t.as_deref() == Some(w)).and_then(|i| chan_tmps[i].clone())
+        };
+        // Cleanup on EVERY exit — a cancelled park throws out of `finish`:
+        // one `defer` of every arm's `leave`. Its result is dropped on
+        // purpose: on that path the waiters are only unregistered, not
+        // pooled. The normal path releases with the winner before any arm
+        // body runs and once more after it; `leave` is idempotent.
+        let mut leave_stmts: Vec<crate::ast::Stmt> = Vec::new();
+        for w in waiters.iter().flatten() {
+            let ch_tmp = chan_of(w).expect("every waiter has its channel");
+            let (c, _) = call0(
+                self,
+                span,
+                &next_id,
+                method(span, &next_id, ident(span, &next_id, w), "leave"),
+                vec![lit(span, &next_id, -1), method(span, &next_id, ident(span, &next_id, &ch_tmp), "ch")],
+                int_ty.clone(),
+            )?;
+            leave_stmts.push(crate::ast::Stmt::Expr(c));
+        }
+        let defer_stmt = crate::ast::Stmt::Defer {
+            body: synth(span, &next_id, ExprKind::Block(crate::ast::Block {
+                stmts: leave_stmts,
+                trailing: None,
+                span,
+                is_unsafe: false,
+            })),
+            outcome_binding: None,
+            span,
+        };
+        let defer_block = crate::ast::Block {
+            stmts: vec![defer_stmt.clone()],
+            trailing: None,
+            span,
+            is_unsafe: false,
+        };
+        let defer_scope = self.enter_defer_scope(&defer_block, false);
+        self.emit_stmt(&defer_stmt)?;
+
+        // The immediate pass: the enabled arms in shuffled order, probed
+        // by the selecting fiber itself (D94 rules 2 and 5).
+        let (start, _) = call0(self, span, &next_id, method(span, &next_id, ident(span, &next_id, &arms_tmp), "start"), Vec::new(), unit_ty())?;
+        let start_c = self.emit_expr(&start)?;
+        self.line(&format!("(void)({});", start_c));
+
+        let which_tmp = self.fresh_tmp_named("sel_which");
+        let dead_tmp = self.fresh_tmp_named("sel_dead");
+        let next_tmp = self.fresh_tmp_named("sel_next");
+        let probe_tmp = self.fresh_tmp_named("sel_probe");
+        self.var_types.insert(which_tmp.clone(), "nova_int".to_string());
+        self.var_types.insert(dead_tmp.clone(), "nova_int".to_string());
+        self.line(&format!("nova_int {} = -1;", which_tmp));
+        self.line(&format!("nova_int {} = 0;", dead_tmp));
+        // The TWO-PHASE probe (plan 244, ready-path step 1). Phase A walks
+        // the shuffled order with `try_fire` -- fire-only, NO registration:
+        // a select that finds a ready arm never links a waiter into any
+        // channel (no link/unlink, no position fixups). Only when nothing
+        // fired does phase B re-walk the SAME order with `probe`, which
+        // re-checks under the channel lock and registers the arm for the
+        // park. A dead arm (closed) stays dead between the phases, so
+        // phase B does not recount it.
+        let mut emit_phase = |this: &mut Self,
+                              method_name: &str,
+                              count_dead: bool|
+         -> Result<(), String> {
+            this.line("for (;;) {");
+            this.indent += 1;
+            let (next, _) = call0(this, span, &next_id, method(span, &next_id, ident(span, &next_id, &arms_tmp), "next"), Vec::new(), int_ty.clone())?;
+            let next_c = this.emit_expr(&next)?;
+            this.line(&format!("int {} = {};", next_tmp, next_c));
+            this.line(&format!("if ({} < 0) {{", next_tmp));
+            this.indent += 1;
+            this.line("break;");
+            this.indent -= 1;
+            this.line("}");
+            // Each arm is examined exactly once per phase, in the shuffled
+            // order, when the loop reaches it. Every arm gets a block of
+            // its own: a call's temporaries are declared where the call is
+            // emitted, and a chain of `else if` would nest the later arms'
+            // temporaries inside the earlier arms' blocks.
+            for (idx, w) in waiters.iter().enumerate().filter_map(|(i, w)| w.as_ref().map(|w| (i, w))) {
+                let ch_tmp = chan_of(w).expect("every waiter has its channel");
+                let (probe, _) = call0(
+                    this,
+                    span,
+                    &next_id,
+                    method(span, &next_id, ident(span, &next_id, w), method_name),
+                    vec![method(span, &next_id, ident(span, &next_id, &ch_tmp), "ch")],
+                    int_ty.clone(),
+                )?;
+                this.line(&format!("if ({} == {}) {{", next_tmp, idx));
+                this.indent += 1;
+                let probe_c = this.emit_expr(&probe)?;
+                this.line(&format!("int {} = {};", probe_tmp, probe_c));
+                this.line(&format!("if ({} >= 0) {{", probe_tmp));
+                this.indent += 1;
+                this.line(&format!("{} = {};", which_tmp, probe_tmp));
+                this.indent -= 1;
+                if count_dead {
+                    this.line(&format!("}} else if ({} == -3) {{", probe_tmp));
+                    this.indent += 1;
+                    this.line(&format!("{} += 1;", dead_tmp));
+                    this.indent -= 1;
+                }
+                this.line("}");
+                this.indent -= 1;
+                this.line("}");
+            }
+            this.line(&format!("if ({} >= 0) {{", which_tmp));
+            this.indent += 1;
+            this.line("break;");
+            this.indent -= 1;
+            this.line("}");
+            this.indent -= 1;
+            this.line("}");
+            Ok(())
+        };
+        emit_phase(self, "fire_now", true)?;
+        self.line(&format!("if ({} < 0) {{", which_tmp));
+        self.indent += 1;
+        let (rewind, _) = call0(self, span, &next_id, method(span, &next_id, ident(span, &next_id, &arms_tmp), "rewind"), Vec::new(), unit_ty())?;
+        let rewind_c = self.emit_expr(&rewind)?;
+        self.line(&format!("(void)({});", rewind_c));
+        emit_phase(self, "probe", false)?;
+        self.indent -= 1;
+        self.line("}");
+        let (finish, _) = call0(
+            self,
+            span,
+            &next_id,
+            method(span, &next_id, ident(span, &next_id, &arms_tmp), "finish"),
+            vec![ident(span, &next_id, &which_tmp), ident(span, &next_id, &dead_tmp), lit(span, &next_id, has_default as i64)],
+            int_ty.clone(),
+        )?;
+        let finish_c = self.emit_expr(&finish)?;
+        self.line(&format!("{} = {};", which_tmp, finish_c));
+
+        // Losers are unregistered before the winning arm's body runs; the
+        // ones `leave` reports spent go back to the fiber's pool.
+        for (idx, w) in waiters.iter().enumerate().filter_map(|(i, w)| w.as_ref().map(|w| (i, w))) {
+            let ch_tmp = chan_of(w).expect("every waiter has its channel");
+            let (key, ty) = pool_kinds[idx].clone().expect("every waiter has its kind");
+            release(self, w, &ch_tmp, &which_tmp, key, &ty);
+        }
+
+        let mut first = true;
+        for (i, arm) in arms.iter().enumerate() {
+            let cond = match &waiters[i] {
+                Some(_) => format!("({} == {})", which_tmp, i),
+                None => format!("({} == -2)", which_tmp),
+            };
+            let kw = if first { "if" } else { "} else if" };
+            first = false;
+            self.line(&format!("{} ({}) {{", kw, cond));
+            self.indent += 1;
+            if let (Some(w), SelectOp::Recv { chan, binding: Some(b), .. }) = (&waiters[i], &arm.op) {
+                if b.as_str() != "_" {
+                    let element = self.nvchan_select_arm(chan, true)
+                        .expect("checked when the arm was registered");
+                    let unwrap = method(span, &next_id, ident(span, &next_id, w), "unwrap");
+                    let unwrap = synth(span, &next_id, ExprKind::Call {
+                        func: Box::new(unwrap),
+                        args: Vec::new(),
+                        trailing: None,
+                    });
+                    let ty = self.resolved_type_to_c(&element)?;
+                    self.resolved_types.insert(unwrap.id, element);
+                    let c = self.emit_expr(&unwrap)?;
+                    self.line(&format!("{} {} = {};", ty, Self::mangle_field_name(b), c));
+                    self.var_types.insert(b.clone(), ty);
+                }
+            }
+            let block_id = self.enter_defer_scope(&arm.body, false);
+            for stmt in &arm.body.stmts { self.emit_stmt(stmt)?; }
+            // [M-select-arm-trailing-call-dropped]: see the runtime path above.
+            if let Some(tr) = &arm.body.trailing {
+                let v = self.emit_expr(tr)?;
+                self.line(&format!("(void)({});", v));
+            }
+            self.leave_defer_scope(block_id);
+            self.indent -= 1;
+        }
+        if !first { self.line("}"); }
+        // The winner's waiter, after its body has read the value.
+        for (idx, w) in waiters.iter().enumerate().filter_map(|(i, w)| w.as_ref().map(|w| (i, w))) {
+            let ch_tmp = chan_of(w).expect("every waiter has its channel");
+            let (key, ty) = pool_kinds[idx].clone().expect("every waiter has its kind");
+            release(self, w, &ch_tmp, "((nova_int)-1LL)", key, &ty);
+        }
+        // Every arm has left: the arbiter can serve the fiber's next
+        // `select`. Not on an early exit out of an arm body — there the
+        // deferred leave only unregisters, and the arbiter is garbage.
+        self.line(&format!(
+            "if (Nova_SelectArms_method_recycle({})) {{ nova_fn_nvchan_pool_give({}, (void*)({})); }}",
+            arms_tmp, arms_key, arms_tmp
+        ));
+        self.leave_defer_scope(defer_scope);
+
+        Ok(result_tmp)
+    }
+
     /// Produce a C expression that coerces `val` from `from_ty` to `to_ty` when types differ.
     fn coerce_for_assignment(&self, val: &str, from_ty: &str, to_ty: &str) -> String {
         if from_ty == to_ty || to_ty.is_empty() || from_ty.is_empty() {
@@ -52918,7 +53702,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// не-ref-param имён (ref_params до этой волны методов не касался
     /// пуннинга — free-fn мог, но без наблюдаемого дефекта на корпусе).
     fn field_pun_c(&self, name: &str) -> String {
-        if self.ref_params.contains(name) {
+        if self.ref_params.contains_key(name) {
             format!("(*{})", Self::mangle_field_name(name))
         } else {
             Self::mangle_field_name(name)
@@ -52953,7 +53737,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             return false;
         }
         // Фаза II — выгода. По значению, которое функция возвращает.
-        self.sret_phase2_property(f, &mut Vec::new())
+        self.sret_phase2_property(f, &mut Vec::new(), f)
     }
 
     /// **ФАЗА I — обязанность.** Единственное место, где решение принимается ПО
@@ -53008,10 +53792,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// этом шаге ещё не известен; совпадение типов сверяет ТОЧКА ПЕРЕПИСИ
     /// `sret_maybe_rewrite_call`, где оба C-типа уже конкретны. `visiting` —
     /// стек `(тип, метод)` для обрыва циклов в фикспойнте.
-    fn sret_phase2_property(&self, f: &FnDecl, visiting: &mut Vec<(String, String)>) -> bool {
+    fn sret_phase2_property(&self, f: &FnDecl, visiting: &mut Vec<(String, String)>, producer: &FnDecl) -> bool {
         Self::sret_ret_is_readonly(f)
             && match crate::escape_analyze::sret_sole_tail_producer(f) {
-                Some(tail) => self.sret_tail_writes_out(tail, visiting),
+                Some(tail) => self.sret_tail_writes_out(tail, visiting, producer),
                 None => false,
             }
     }
@@ -53060,10 +53844,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// Иных способов у эмиттера нет: любая другая форма хвоста читает уже
     /// готовое значение, а не строит его, и условие (2) для неё не выполнимо
     /// в принципе.
-    fn sret_tail_writes_out(&self, tail: &Expr, visiting: &mut Vec<(String, String)>) -> bool {
+    fn sret_tail_writes_out(&self, tail: &Expr, visiting: &mut Vec<(String, String)>, producer: &FnDecl) -> bool {
         match &tail.kind {
             ExprKind::RecordLit { .. } => true,
-            ExprKind::Call { func, .. } => self.sret_callee_forwards_out(func, visiting),
+            ExprKind::Call { func, .. } => self.sret_callee_forwards_out(func, visiting, producer),
             _ => false,
         }
     }
@@ -53075,24 +53859,121 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         &self,
         func: &Expr,
         visiting: &mut Vec<(String, String)>,
+        producer: &FnDecl,
     ) -> bool {
-        let Some(key) = Self::sret_static_call_target(func) else { return false };
+        // Exactly which declaration the tail call goes to when the checker
+        // recorded it: its property decides, no overload guessing (D488).
+        let recorded = self
+            .resolved_callees
+            .get(&func.id)
+            .filter(|sp| sp.start != usize::MAX)
+            .and_then(|sp| self.sret_decl_at(sp));
+        // A tail call of a free function: its own name is the key.
+        let free_key = |func: &Expr| match &func.kind {
+            ExprKind::Ident(n) => Some(("\u{0}fn".to_string(), n.clone())),
+            ExprKind::Path(parts) if parts.len() == 1 => Some(("\u{0}fn".to_string(), parts[0].clone())),
+            _ => None,
+        };
+        let free = self.sret_tail_target(func, producer).is_none().then(|| free_key(func)).flatten();
+        let Some(key) = self.sret_tail_target(func, producer).or(free.clone()) else { return false };
         if visiting.contains(&key) {
             return false; // цикл в графе вызовов — фикспойнт не сходится
         }
-        let Some(methods) = self.generic_type_methods.get(&key.0) else { return false };
-        // ВСЕ одноимённые перегрузки обязаны обладать свойством: реестр
-        // `sret_fns` ключуется C-именем, а выбор перегрузки здесь ещё не
-        // сделан — брать первую попавшуюся значило бы классифицировать не ту
-        // функцию, которую вызовут.
-        let cands: Vec<FnDecl> = methods.iter().filter(|d| d.name == key.1).cloned().collect();
+        if let Some(d) = recorded {
+            if d.name == key.1
+                && d.receiver.as_ref().map_or(key.0 == "\u{0}fn", |r| {
+                    Self::sret_canonical_type_name(&r.type_name) == key.0
+                })
+            {
+                visiting.push(key);
+                let ok = self.sret_phase2_property(&d, visiting, &d);
+                visiting.pop();
+                return ok;
+            }
+        }
+        let mut cands: Vec<FnDecl> = if let Some((_, name)) = &free {
+            self.tail_free_fns.get(name).cloned().unwrap_or_default()
+        } else {
+            self.generic_type_methods
+            .get(&key.0)
+            .map(|ms| ms.iter().filter(|d| d.name == key.1).cloned().collect())
+            .unwrap_or_default()
+        };
+        cands.extend(
+            self.tail_instance_methods.get(&key).map(|v| v.as_slice()).unwrap_or(&[]).iter().cloned(),
+        );
         if cands.is_empty() {
             return false;
         }
         visiting.push(key);
-        let ok = cands.iter().all(|d| self.sret_phase2_property(d, visiting));
+        let ok = cands.iter().any(|d| self.sret_phase2_property(d, visiting, d));
         visiting.pop();
         ok
+    }
+
+    /// `ro T` / `mut T` wrappers are transparent to the classification.
+    fn sret_peel(ty: Option<&crate::ast::TypeRef>) -> Option<&crate::ast::TypeRef> {
+        match ty {
+            Some(crate::ast::TypeRef::Readonly(inner, _)) | Some(crate::ast::TypeRef::Mut(inner, _)) => {
+                Self::sret_peel(Some(inner))
+            }
+            other => other,
+        }
+    }
+
+    /// D488: the declaration at `span` among the methods the classification
+    /// can reach.
+    fn sret_decl_at(&self, span: &crate::diag::Span) -> Option<FnDecl> {
+        self.generic_type_methods
+            .values()
+            .chain(self.tail_instance_methods.values())
+            .chain(self.tail_free_fns.values())
+            .flatten()
+            .find(|d| d.span == *span)
+            .cloned()
+    }
+
+    /// D488: `(receiver type, method)` of a tail call. A call on an INSTANCE
+    /// (`s.bytes()`, `@bytes()`) takes the receiver's type from the checker,
+    /// else from the parameter of the producing function it names; a static
+    /// spelling (`T.m(..)`, `[]T.m(..)`) carries it itself.
+    fn sret_tail_target(&self, func: &Expr, producer: &FnDecl) -> Option<(String, String)> {
+        match &func.kind {
+            ExprKind::Member { obj, name } => {
+                Some((self.sret_receiver_type(obj, producer)?, name.clone()))
+            }
+            _ => Self::sret_static_call_target(func),
+        }
+    }
+
+    fn sret_receiver_type(&self, obj: &Expr, producer: &FnDecl) -> Option<String> {
+        let by_name = |ty: &crate::ast::TypeRef| -> Option<String> {
+            match Self::sret_peel(Some(ty))? {
+                crate::ast::TypeRef::Named { path, .. } => {
+                    path.last().map(|n| Self::sret_canonical_type_name(n).to_string())
+                }
+                crate::ast::TypeRef::Array(..) => Some("Vec".to_string()),
+                _ => None,
+            }
+        };
+        match &obj.kind {
+            ExprKind::SelfAccess => producer
+                .receiver
+                .as_ref()
+                .map(|r| Self::sret_canonical_type_name(&r.type_name).to_string()),
+            ExprKind::Ident(n) => {
+                if let Some(crate::types::ResolvedType::Named { name, .. }) = self.resolved_types.get(&obj.id) {
+                    return Some(Self::sret_canonical_type_name(name).to_string());
+                }
+                producer
+                    .params
+                    .iter()
+                    .find(|p| &p.name == n)
+                    .and_then(|p| by_name(&p.ty))
+                    .or_else(|| Self::sret_static_recv_type_name(obj))
+            }
+            _ => Self::sret_static_recv_type_name(obj),
+        }
     }
 
     /// Цель СТАТИЧЕСКОГО вызова `Тип.метод(...)` — `(имя типа, имя метода)`.
@@ -53148,6 +54029,42 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// пишет в `_out`, поэтому непереписанный вызов даёт прежний (кучевой,
     /// корректный) код — промах классификации стоит оптимизации, не
     /// корректности.
+    /// Plan 172.14 (sret/_out §2), D488: in the body of an `__sret` variant
+    /// the tail call of an ARROW body forwards `_out` -- the arming the tail
+    /// expression of a block body already gets. Without it the variant of
+    /// `f(s) => s.bytes()` allocated and returned the heap pointer.
+    fn sret_arm_arrow_tail(&mut self, tail: &Expr) {
+        if let Some(out_name) = self.sret_fn_out.clone() {
+            let producer = crate::escape_analyze::sret_tail_expr(tail);
+            if producer.id.is_set() && matches!(&producer.kind, ExprKind::Call { .. }) {
+                self.sret_out_dest_struct = self
+                    .current_fn_return_ty
+                    .as_deref()
+                    .and_then(Self::heap_record_struct_of_c)
+                    .map(|s| format!("Nova_{}", s));
+                self.sret_out_dest = Some((out_name, producer.id));
+            }
+        }
+    }
+
+    /// The same for a block body that is one `return e;` (the tail the
+    /// classification reads for such a block).
+    fn sret_arm_sole_return(&mut self, block: &crate::ast::Block) {
+        if block.trailing.is_none() {
+            if let [Stmt::Return { value: Some(e), .. }] = block.stmts.as_slice() {
+                self.sret_arm_arrow_tail(e);
+            }
+        }
+    }
+
+    /// The arming of an arrow body's tail never outlives that tail.
+    fn sret_disarm_tail(&mut self) {
+        if self.sret_fn_out.is_some() {
+            self.sret_out_dest = None;
+            self.sret_out_dest_struct = None;
+        }
+    }
+
     fn sret_maybe_rewrite_call(&mut self, s: String, expr_id: crate::ast::ExprId) -> String {
         if !expr_id.is_set() || !s.ends_with(')') {
             return s;
@@ -53169,10 +54086,19 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         }
         self.sret_out_dest = None;
         let inner = &s[paren + 1..s.len() - 1];
+        Self::sret_call_text(cname, inner, &dest)
+    }
+
+    /// The text of a call to a producer's `__sret` variant. ONE place for
+    /// all three rewrites (the result of the call, a direct argument, an
+    /// argument passed by name): a producer that takes no arguments gives
+    /// `f__sret(dest)`, not `f__sret(, dest)` (registry 221.1 TBD -- the
+    /// Canopus build on the Oracle 0.1.12 line stopped on exactly that).
+    fn sret_call_text(callee: &str, inner: &str, dest: &str) -> String {
         if inner.trim().is_empty() {
-            format!("{}__sret({})", cname, dest)
+            format!("{}__sret({})", callee, dest)
         } else {
-            format!("{}__sret({}, {})", cname, inner, dest)
+            format!("{}__sret({}, {})", callee, inner, dest)
         }
     }
 
@@ -56484,11 +57410,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // already used for `ref_params` sources (below) is therefore sound
         // unconditionally, not merely a narrow patch for this one call site.
         let free_var_is_mut: Vec<bool> = free_vars.iter()
-            .map(|(n, ty)| self.var_mutable.contains(n) || self.ref_params.contains(n)
+            .map(|(n, ty)| self.var_mutable.contains(n) || self.ref_params.contains_key(n)
                 || Self::is_value_struct_ptr(ty))
             .collect();
         let free_var_is_ref_param_src: Vec<bool> = free_vars.iter()
-            .map(|(n, ty)| self.ref_params.contains(n) || Self::is_value_struct_ptr(ty))
+            .map(|(n, ty)| self.ref_params.contains_key(n) || Self::is_value_struct_ptr(ty))
             .collect();
         // Box-allocation type: `ref_params` sources record the DEREFERENCED
         // value type in `var_types` (Plan 172.5's auto-deref convention), so
@@ -56498,7 +57424,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // wrongly-sized pointer-to-pointer instead of a value-struct slot.
         let free_var_box_ty: Vec<String> = free_vars.iter()
             .map(|(n, ty)| {
-                if !self.ref_params.contains(n) && Self::is_value_struct_ptr(ty) {
+                if !self.ref_params.contains_key(n) && Self::is_value_struct_ptr(ty) {
                     ty[..ty.len() - 1].to_string()
                 } else {
                     ty.clone()
@@ -59488,48 +60414,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         params.iter().map(|t| self.type_ref_to_c(t).ok()).collect()
     }
 
-    /// Plan 38: numeric type constants — `int.MAX` / `f64.NAN` / etc.
-    /// Returns `Some((c_expression, c_type))` если path = primitive
-    /// type constant, иначе `None`. C-expression готов к emit'у напрямую.
-    ///
-    /// Mapping table из spec D26 (08-runtime.md).
-    /// Plan 174.1 §4 (truncation-bug fix, D309): sub-width integer range for
-    /// `T.try_from(s)` / `T.parse(s, radix)` / `T.try_parse(s)`. The str→int
-    /// engine parses into i64/u64; narrowing to a sub-width target `T` MUST be
-    /// range-checked, else a raw C cast silently truncates
-    /// (`i8.try_from("999")` → `Ok(-25)` instead of `Err(Overflow)`).
-    ///
-    /// Returns `(signed, min_c, max_c)` for the sub-width targets; `None` for
-    /// full-width (`int`/`i64`/`uint`/`u64` — the engine's own i64/u64 overflow
-    /// guard already covers those) and non-integer targets.
-    fn parse_sized_int_bounds(target: &str) -> Option<(bool, &'static str, &'static str)> {
-        match target {
-            "i8"  => Some((true,  "INT8_MIN",  "INT8_MAX")),
-            "i16" => Some((true,  "INT16_MIN", "INT16_MAX")),
-            "i32" => Some((true,  "INT32_MIN", "INT32_MAX")),
-            "u8"  => Some((false, "0",         "UINT8_MAX")),
-            "u16" => Some((false, "0",         "UINT16_MAX")),
-            "u32" => Some((false, "0",         "UINT32_MAX")),
-            _ => None,
-        }
-    }
-
-    /// Emit the sub-width range-check that flips `<res>.ok = false` (→ Err/None
-    /// path) when the parsed i64/u64 value does not fit target `T`. No-op for
-    /// full-width / non-integer targets.
-    fn emit_parse_range_check(&mut self, target: &str, res_var: &str) {
-        if let Some((signed, min, max)) = Self::parse_sized_int_bounds(target) {
-            let cond = if signed {
-                format!("((int64_t){r}.value < (int64_t)({min})) || ((int64_t){r}.value > (int64_t)({max}))",
-                    r = res_var, min = min, max = max)
-            } else {
-                format!("{r}.value > (uint64_t)({max})", r = res_var, max = max)
-            };
-            self.line(&format!("if ({r}.ok && ({cond})) {{ {r}.ok = false; }}",
-                r = res_var, cond = cond));
-        }
-    }
-
+    /// Map a primitive numeric constant to its C expression and type.
     fn numeric_type_constant_mapping(parts: &[String]) -> Option<(&'static str, &'static str)> {
         if parts.len() != 2 {
             return None;
@@ -59703,6 +60588,76 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         obj_ast: Option<&Expr>,
     ) -> String {
         self.prepare_method_recv_for(obj_c, obj_ty, recv_mutable, false, obj_ast)
+    }
+
+    /// The bulk memory operations of a raw pointer at THEIR arity. The only
+    /// name the pointer family shares with a value type is `copy_from`, and
+    /// the slice's takes ONE argument (`dst.copy_from(src)`, Plan 90.1) where
+    /// the pointer's takes two (`dst.copy_from(src, n)`, D216). The C type of
+    /// a pointer to a record is spelled like the record's own reference
+    /// (`Nova_X*` is both `Vec[X]` by reference and `*mut Vec[X]`), so the
+    /// record value-handle exclusion cannot tell them apart -- the name and
+    /// the arity can. Found as a CC-FAIL in std: `Vec[Vec[int]] @append`'s
+    /// `@data.offset(@len).copy_from(other.data, m)` inferred the receiver's
+    /// pointer type (the fluent slice method returns `@`) instead of unit.
+    /// `fill_bytes` / `compare_bytes` on a pointer whose element is not the
+    /// byte: the checker's E_PTR_BULK_BYTE_METHOD said by the emitter, where
+    /// the element's C type is known for every instance. The sub-expressions
+    /// are still walked, so nothing downstream reports an unevaluated leaf.
+    fn refuse_non_byte_pointer(
+        &mut self,
+        method: &str,
+        obj: &Expr,
+        args: &[crate::ast::CallArg],
+        pointee: &str,
+    ) -> Result<String, String> {
+        let msg = format!(
+            "error: [E_PTR_BULK_BYTE_METHOD] `.{}()` is a method of a byte pointer \
+             (`{}`): this pointer's element is `{}`, and its count would be read \
+             as bytes, not elements (D216).",
+            method,
+            if method == "fill_bytes" { "*mut u8" } else { "*u8" },
+            pointee
+        );
+        self.strict_errors.borrow_mut().push(msg);
+        let _ = self.emit_expr(obj)?;
+        for a in args {
+            let _ = self.emit_expr(a.expr())?;
+        }
+        Ok(if method == "compare_bytes" { "((nova_int)0)".into() } else { "NOVA_UNIT".into() })
+    }
+
+    /// Is the receiver of a method call a RAW POINTER? Asked by its own
+    /// type, the one the checker recorded (D216's `TypedPtr`), never by a C
+    /// spelling: `Nova_X*` is as well the reference a heap record is passed
+    /// by. A receiver that is itself `.offset(..)` of a pointer is one too --
+    /// `offset` keeps the type (Model A).
+    fn receiver_is_raw_pointer(&self, obj: &Expr) -> bool {
+        use crate::types::ResolvedType as R;
+        let recorded = self.resolved_types.get(&obj.id).is_some_and(|rt| match rt {
+            R::TypedPtr(..) | R::Ptr => true,
+            R::Readonly(inner) => matches!(inner.as_ref(), R::TypedPtr(..) | R::Ptr),
+            _ => false,
+        });
+        recorded
+            || matches!(
+                &obj.kind,
+                ExprKind::Call { func, .. }
+                    if matches!(&func.kind, ExprKind::Member { name, .. } if name == "offset")
+            )
+    }
+
+    fn is_bulk_ptr_method(name: &str, arity: usize) -> bool {
+        matches!(
+            (name, arity),
+            ("copy_from", 2)
+                | ("copy_from_nonoverlapping", 2)
+                | ("copy_to", 2)
+                | ("copy_to_nonoverlapping", 2)
+                | ("zero_elements", 1)
+                | ("fill_bytes", 2)
+                | ("compare_bytes", 2)
+        )
     }
 
     /// #1598: `forced_ptr` -- the callee keeps a pointer receiver although not `mut @`
@@ -60862,6 +61817,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         }
     }
 
+    fn qualify_inferred_pointer_return(ret: String, readonly: bool) -> String {
+        if readonly && ret.ends_with('*') && !ret.starts_with("const ") {
+            return format!("const {ret}");
+        }
+        ret
+    }
+
     fn debt_is_generic_stub_c(&self, s: &str) -> bool {
         // [196.5 Stage-D волна-4] B12c: the SAME name set as `BUILTIN_RUNTIME_TYPES`
         // (emit_module forward-decl skip, ~5275 — function-local `const`, not
@@ -60890,9 +61852,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             "AtomicUint",
             "MutexGuard", "ReadGuard", "WriteGuard", "Permit", "OnceGuard",
             "Barrier", "Condvar", "WaitResult", "CountDownLatch", "Semaphore",
+            "AtomicIntCell", "AtomicBoolCell",
         ];
-        if let Some(inner) = s.strip_prefix("Nova_").and_then(|x| x.strip_suffix('*')) {
-            let name = inner.trim();
+        // Raw-pointer returns can wrap an erased type parameter in additional
+        // pointer layers and qualify its pointee as const.
+        let unqualified = s.trim_start_matches("const ");
+        if let Some(inner) = unqualified.strip_prefix("Nova_").filter(|s| s.ends_with('*')) {
+            let name = inner.trim_end_matches('*').trim();
             return !name.is_empty()
                 && !self.record_schemas.contains_key(name)
                 && !self.sum_schemas.contains_key(name)
@@ -62867,14 +63833,26 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                             if method == "offset" && args.len() == 1 {
                                 return obj_ty.clone();
                             }
-                            if method == "dist" && args.len() == 1 {
-                                return "nova_int".into();
+                            if method == "dist" || method == "offset_from" {
+                                if args.len() == 1 {
+                                    return "nova_int".into();
+                                }
                             }
                             if (method == "copy_from" || method == "copy_from_nonoverlapping"
                                 || method == "copy_to" || method == "copy_to_nonoverlapping")
                                 && args.len() == 2
                             {
                                 return "nova_unit".into();
+                            }
+                            // D216 bulk memory operations (plan 174.5, Oracle 0.1.12).
+                            if method == "zero_elements" && args.len() == 1 {
+                                return "nova_unit".into();
+                            }
+                            if method == "fill_bytes" && args.len() == 2 {
+                                return "nova_unit".into();
+                            }
+                            if method == "compare_bytes" && args.len() == 2 {
+                                return "nova_int".into();
                             }
                         }
                         // Plan 14 std-fix: built-in str методы (starts_with/ends_with/
@@ -63806,6 +64784,27 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     }
 
     pub(crate) fn infer_expr_c_type(&self, expr: &Expr) -> String {
+        // D216 bulk memory operations of a raw pointer (plan 174.5): the
+        // intrinsic's own result type, judged before every name-keyed dispatch
+        // below. A pointer to a record has the C spelling of the record's own
+        // reference (`Nova_X*` is both `Vec[X]` by reference and `*mut Vec[X]`),
+        // so a name-keyed lookup further down found the slice's fluent
+        // `copy_from(src) -> @` for the pointer's `copy_from(src, n) -> ()` and
+        // typed the call as its receiver (CC-FAIL in std: a unit assigned to a
+        // pointer temporary). The arity tells the two apart (`is_bulk_ptr_
+        // method`) and the RECEIVER'S OWN TYPE tells a pointer from a record:
+        // the checker's channel says `TypedPtr` for the one -- its C spelling
+        // ends with a star for both, so a heap record's own method of the same
+        // name and arity (`Record @compare_bytes(l int, r int) -> str`) must
+        // keep its declared result.
+        if let ExprKind::Call { func, args, .. } = &expr.kind {
+            if let ExprKind::Member { obj, name } = &func.kind {
+                if Self::is_bulk_ptr_method(name, args.len()) && self.receiver_is_raw_pointer(obj) {
+                    return if name == "compare_bytes" { "nova_int" } else { "nova_unit" }
+                        .to_string();
+                }
+            }
+        }
         // Use the same expected constructor type for inference and emission (#658).
         if expr.id.is_set() {
             if let ExprKind::Call { func, args, .. } = &expr.kind {
@@ -63929,6 +64928,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             }
         }
         // Channel 1: resolved_callees → fn_ret_by_span (Call return type from checker-chosen callee)
+        let mut readonly_pointer_return = false;
         if expr.id.is_set() {
             if matches!(&expr.kind, ExprKind::Call { .. }) {
                 if let Some(span) = self.resolved_callees.get(&expr.id) {
@@ -63948,6 +64948,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         if !self.debt_is_generic_stub_c(ch_ret) {
                             return ch_ret.clone();
                         }
+                        readonly_pointer_return = ch_ret.starts_with("const ");
                     }
                 }
             }
@@ -64170,9 +65171,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     if matches!(&expr.kind, ExprKind::Call { .. })
                         && self.debt_is_generic_stub_c(&ir_c)
                     {
-                        // fall through to substitution-aware inference below
+                        readonly_pointer_return |= ir_c.starts_with("const ");
                     } else {
-                        return ir_c;
+                        return Self::qualify_inferred_pointer_return(ir_c, readonly_pointer_return);
                     }
                 }
             } }
@@ -64738,7 +65739,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // legacy-арма (~2200 строк: method-returns, turbofish, интринсики,
         // fn_ret_* реестры). Механический перенос; дети через dispatcher.
         if let ExprKind::Call { func, args, .. } = &expr.kind {
-            return self.infer_call_ret_c(expr, func, args);
+            let ret = self.infer_call_ret_c(expr, func, args);
+            return Self::qualify_inferred_pointer_return(ret, readonly_pointer_return);
         }
         // Channel 6o (2026-07-04): Ident — ДОСЛОВНЫЙ подъём legacy-арма
         // (unit-варианты, empty-sum, self, buf-фоллбеки).
@@ -66361,7 +67363,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         // channel to a clean `Nova_Ver*`).
                         let sani = lhs_ty.strip_prefix("NovaOpt_")
                             .unwrap_or_else(|| panic!("[P67] nova_int collapse in legacy"));
-                        Self::desanitize_c_from_ident(sani)
+                        // 221.1 (chan_nested_mono_payload, 2026-12-06): same
+                        // ambiguity as the Coalesce EMISSION arm — a nested
+                        // Option payload's trailing `_p` belongs to the inner
+                        // Option's real typedef, so the blind strip names an
+                        // undeclared type. Registry first, guess as fallback.
+                        self.novaopt_value_types.borrow().get(sani).cloned()
+                            .unwrap_or_else(|| Self::desanitize_c_from_ident(sani))
                     } else if Self::is_result_like(&lhs_ty) {
                         // Plan 172.1 [M-172.1-coalesce-result-okty] (2026-06-30): `Result[T,E] ?? fb`
                         // yields the Ok type `T`, NOT the fallback `rhs` type — mirror the `Try`/`Bang`
@@ -68853,4 +69861,233 @@ mod nested_record_lit_tests {
         assert!(e.expected_record_type.is_none(),
             "expected_record_type restored after nested emit");
     }
+}
+
+/// Registry 221.1 TBD: after the first sort, a node that holds an `Option` BY
+/// VALUE must stand after that Option's definition -- either a node earlier
+/// in the section whose text defines it, or the typedef's own place in a
+/// later part of the file. When every holder does, the section is returned
+/// untouched. Otherwise, for each Option that is defined too late:
+///   * a node's text defines it -> every holder before that node gets an edge
+///     to it (the node's name joins the holder's fields);
+///   * nobody's text defines it -> its block (typedef, prototype and
+///     comparison function) is taken out of its buffer -- the value-record
+///     one or the lazy Option one -- and becomes a node, with its
+///     value-record payload as its only dependency;
+/// and the section is sorted again. Such a file could not compile before, so
+/// no output that compiled changes.
+fn lift_option_typedefs_before_their_holders(
+    sorted: Vec<(String, Vec<String>, String)>,
+    vr_buf: &std::cell::RefCell<String>,
+    value_types: &std::cell::RefCell<std::collections::HashMap<String, String>>,
+    lazy_buf: &std::cell::RefCell<String>,
+    topo_sort: impl Fn(
+        Vec<(String, Vec<String>, String)>,
+        &std::collections::HashSet<String>,
+    ) -> Vec<(String, Vec<String>, String)>,
+) -> Vec<(String, Vec<String>, String)> {
+    const HEAD: &str = "typedef struct NovaOpt_";
+    let defined_by = |text: &str| -> Vec<String> {
+        text.lines()
+            .filter_map(|l| l.strip_prefix(HEAD))
+            .map(|tail| format!("NovaOpt_{}", &tail[..tail.find(" {").unwrap_or(tail.len())]))
+            .collect()
+    };
+    // Where each Option is defined: the index of the first node whose text
+    // defines it, or None when no node's text does.
+    let mut def_at: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for (i, (_, _, text)) in sorted.iter().enumerate() {
+        for name in defined_by(text) {
+            def_at.entry(name).or_insert(i);
+        }
+    }
+    let mut held_too_early: Vec<(usize, String)> = Vec::new();
+    for (i, (_, fields, _)) in sorted.iter().enumerate() {
+        for f in fields {
+            if f.starts_with("NovaOpt_") && !f.ends_with('*') && def_at.get(f).is_none_or(|d| *d > i) {
+                held_too_early.push((i, f.clone()));
+            }
+        }
+    }
+    let mut nodes = sorted;
+    if !held_too_early.is_empty() {
+        let late: std::collections::HashSet<String> =
+            held_too_early.iter().map(|(_, f)| f.clone()).collect();
+        let (vr_taken, lazy_taken) = {
+            let held_names: std::collections::HashSet<&str> = late.iter().map(String::as_str).collect();
+            let vr = take_vr_typedefs_held_by_value(vr_buf, value_types, &held_names, &def_at);
+            let lazy =
+                take_vr_typedefs_held_by_value(lazy_buf, &std::cell::RefCell::new(Default::default()), &held_names, &def_at);
+            (vr, lazy)
+        };
+        for (holder, name) in &held_too_early {
+            if let Some(&d) = def_at.get(name) {
+                let provider = nodes[d].0.clone();
+                if !nodes[*holder].1.contains(&provider) {
+                    nodes[*holder].1.push(provider);
+                }
+            }
+        }
+        nodes.extend(vr_taken);
+        nodes.extend(lazy_taken);
+    }
+    // A taken block can itself embed ANOTHER Option BY VALUE — the nested
+    // `NovaOpt_NovaOpt_X { int tag; NovaOpt_X value; }` of a channel whose
+    // element type is already an `Option[Record]` — and an ORDINARY node
+    // (SelectSend[T]) can embed that nested Option while its dep list says
+    // nothing about it (the lazy take records no payload deps). Then the
+    // holder's field names an incomplete type (registry 221.1, tag blocker
+    // of 0.1.12: Canopus 14061a6 on f141fcab3 — `field has incomplete type
+    // 'NovaOpt_Nova_RelayTicket_p'`). Make the edges match the TEXTS: every
+    // by-value `NovaOpt_*` identifier of a node gets an edge to the node
+    // that defines it; every one defined nowhere in the section is pulled
+    // out of its buffer (vr or lazy) as a node, transitively. An edge that
+    // the current order already satisfies changes nothing (the sort is
+    // stable for satisfied deps) — a file with no textual violation keeps
+    // its bytes.
+    loop {
+        let mut def_at_now: std::collections::HashMap<String, usize> =
+            std::collections::HashMap::new();
+        for (i, (_, _, text)) in nodes.iter().enumerate() {
+            for name in defined_by(text) {
+                def_at_now.entry(name).or_insert(i);
+            }
+        }
+        let mut missing: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let mut new_edges: Vec<(usize, String)> = Vec::new();
+        for (i, (name, _, text)) in nodes.iter().enumerate() {
+            for ty in by_value_option_idents(text) {
+                if ty == *name {
+                    continue;
+                }
+                match def_at_now.get(&ty) {
+                    Some(&d) => {
+                        let provider = nodes[d].0.clone();
+                        if provider != *name && !nodes[i].1.contains(&provider) {
+                            new_edges.push((i, provider));
+                        }
+                    }
+                    None => {
+                        missing.insert(ty);
+                    }
+                }
+            }
+        }
+        for (i, provider) in new_edges {
+            nodes[i].1.push(provider);
+        }
+        if missing.is_empty() {
+            break;
+        }
+        let missing_refs: std::collections::HashSet<&str> =
+            missing.iter().map(String::as_str).collect();
+        let vr_more =
+            take_vr_typedefs_held_by_value(vr_buf, value_types, &missing_refs, &def_at_now);
+        let lazy_more =
+            take_vr_typedefs_held_by_value(lazy_buf, value_types, &missing_refs, &def_at_now);
+        if vr_more.is_empty() && lazy_more.is_empty() {
+            // Not in either buffer (defined elsewhere in the file): nothing
+            // to order against, leave the section as it stands.
+            break;
+        }
+        nodes.extend(vr_more);
+        nodes.extend(lazy_more);
+    }
+    let known_names: std::collections::HashSet<String> =
+        nodes.iter().map(|(name, _, _)| name.clone()).collect();
+    topo_sort(nodes, &known_names)
+}
+
+/// The `NovaOpt_*` identifiers `text` uses BY VALUE: whole identifier
+/// tokens that start with `NovaOpt_` and are not followed by `*` (a
+/// pointer use needs no complete type). Order of first appearance,
+/// duplicates kept — callers dedupe as needed.
+fn by_value_option_idents(text: &str) -> Vec<String> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_alphabetic() || bytes[i] == b'_' {
+            let start = i;
+            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                i += 1;
+            }
+            let tok = &text[start..i];
+            if tok.starts_with("NovaOpt_") {
+                let mut j = i;
+                while j < bytes.len() && (bytes[j] == b' ' || bytes[j] == b'\t') {
+                    j += 1;
+                }
+                if bytes.get(j) != Some(&b'*') {
+                    out.push(tok.to_string());
+                }
+            }
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+/// Take out of `buf` the blocks of the Options in `held_names` that no node's
+/// text defines (`defined_somewhere`), and hand them back as nodes
+/// `(NovaOpt_<sani>, [dependencies], block)`. A block starts at its
+/// `typedef struct NovaOpt_<sani> {` line and runs to the next `typedef` line
+/// of another kind (so it carries the typedef's own prototype and comparison
+/// function, and never a forward typedef that belongs to something else). A
+/// dependency is the typedef's payload when `value_types` names one (the
+/// value-record buffer); otherwise none. The buffer keeps every other line.
+fn take_vr_typedefs_held_by_value(
+    buf: &std::cell::RefCell<String>,
+    value_types: &std::cell::RefCell<std::collections::HashMap<String, String>>,
+    held_names: &std::collections::HashSet<&str>,
+    defined_somewhere: &std::collections::HashMap<String, usize>,
+) -> Vec<(String, Vec<String>, String)> {
+    const HEAD: &str = "typedef struct NovaOpt_";
+    let vr = buf.borrow().clone();
+    if vr.is_empty() {
+        return Vec::new();
+    }
+    let mut blocks: Vec<(Option<String>, String)> = Vec::new();
+    for line in vr.lines() {
+        let starts_block = line
+            .strip_prefix(HEAD)
+            .map(|tail| tail[..tail.find(" {").unwrap_or(tail.len())].to_string());
+        let opens_other_unit =
+            line.starts_with("typedef ") && line.strip_prefix(HEAD).is_none();
+        match starts_block {
+            Some(sani) => blocks.push((Some(sani), String::new())),
+            None if blocks.is_empty() || opens_other_unit => blocks.push((None, String::new())),
+            None => {}
+        }
+        if let Some(last) = blocks.last_mut() {
+            last.1.push_str(line);
+            last.1.push('\n');
+        }
+    }
+    let mut held = Vec::new();
+    let mut kept = String::new();
+    for (sani, text) in blocks {
+        let take = sani.as_ref().is_some_and(|s| {
+            let name = format!("NovaOpt_{}", s);
+            held_names.contains(name.as_str()) && !defined_somewhere.contains_key(&name)
+        });
+        match sani.filter(|_| take) {
+            Some(sani) => {
+                let deps: Vec<String> = value_types
+                    .borrow()
+                    .get(&sani)
+                    .filter(|c| !c.is_empty())
+                    .cloned()
+                    .into_iter()
+                    .collect();
+                held.push((format!("NovaOpt_{}", sani), deps, text));
+            }
+            _ => kept.push_str(&text),
+        }
+    }
+    if !held.is_empty() {
+        *buf.borrow_mut() = kept;
+    }
+    held
 }

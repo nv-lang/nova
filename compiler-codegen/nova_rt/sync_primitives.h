@@ -17,9 +17,9 @@ extern "C" {
  *
  * Design:
  *  - AtomicInt / AtomicBool: thin wrappers around __atomic_* builtins. No park/wake.
- *  - Mutex: nova_mutex_t guards `locked` + waiter list. Fiber waiters park;
+ *  - Mutex: nova_park_mutex_t guards `locked` + waiter list. Fiber waiters park;
  *    non-fiber callers spin with CPU yield hint.
- *  - WaitGroup: nova_mutex_t guards `count` + waiter list. wait() parks when
+ *  - WaitGroup: nova_park_mutex_t guards `count` + waiter list. wait() parks when
  *    count > 0; done() wakes all waiters when count reaches 0.
  *  - Once: state machine NEW→RUNNING→DONE. First caller transitions NEW→RUNNING
  *    and returns true (should do the work). Concurrent callers park until DONE.
@@ -64,6 +64,11 @@ extern "C" {
  * x86: PAUSE reduces pipeline pressure (1 instruction vs tight CAS loop).
  * ARM: YIELD is the equivalent hint.
  * Windows: YieldProcessor() wraps the PAUSE/YIELD intrinsic. */
+/* _nova_cpu_yield moved to sync.h (shared with nova_park_mutex_t); the
+ * guard keeps this definition for any include order that reaches this
+ * header without sync.h's. */
+#ifndef NOVA_CPU_YIELD_DEFINED
+#define NOVA_CPU_YIELD_DEFINED
 static inline void _nova_cpu_yield(void) {
 #if defined(_WIN32)
     YieldProcessor();
@@ -75,6 +80,7 @@ static inline void _nova_cpu_yield(void) {
     /* On other POSIX platforms: fall through — the nova_mutex_lock/unlock
      * pair in the spin loop already implies OS scheduler interaction. */
 }
+#endif
 
 /* ── Plan 103.9 (D174): Guard struct definitions ────────────────────────
  * These structs are FULLY DEFINED here (before the lock/read/write/acquire
@@ -633,6 +639,25 @@ static inline NovaTuple_CasRawInt Nova_AtomicInt_method_cmpxchg(NovaValue_Atomic
     nova_bool ok = (nova_bool)__atomic_compare_exchange_n(&a->v, &e, d, weak, nova_mo_c(s), nova_mo_c(f));
     NovaTuple_CasRawInt r; r.ok = ok; r.witness = e; return r;
 }
+
+/* Plan 244 (owner 2026-12-06): AtomicPtrRaw — the raw pointer carrier of
+ * `AtomicPtrCell[T]` (std/src/runtime/sync.nv). One pointer word with the
+ * AtomicInt ordering surface; the .nv layer types it per T (`*()` = void*).
+ * Single-declaration methods carry no overload suffix (the Mutex
+ * `lock_for` convention). */
+typedef struct { void* p; } NovaValue_AtomicPtrRaw;
+typedef struct { nova_bool ok; void* witness; } NovaValue_CasRawPtr;
+
+static inline NovaValue_AtomicPtrRaw Nova_AtomicPtrRaw_static_new(void* p) {
+    NovaValue_AtomicPtrRaw a; a.p = p; return a;
+}
+static inline void* Nova_AtomicPtrRaw_method_load(const NovaValue_AtomicPtrRaw* a, const Nova_MemOrdering* ord) { return __atomic_load_n(&a->p, nova_mo_c(ord)); }
+static inline nova_unit Nova_AtomicPtrRaw_method_store(NovaValue_AtomicPtrRaw* a, void* p, const Nova_MemOrdering* ord) { __atomic_store_n(&a->p, p, nova_mo_c(ord)); return NOVA_UNIT; }
+static inline void* Nova_AtomicPtrRaw_method_swap(NovaValue_AtomicPtrRaw* a, void* p, const Nova_MemOrdering* ord) { return __atomic_exchange_n(&a->p, p, nova_mo_c(ord)); }
+static inline NovaValue_CasRawPtr Nova_AtomicPtrRaw_method_cmpxchg(NovaValue_AtomicPtrRaw* a, void* e, void* d, nova_bool weak, const Nova_MemOrdering* s, const Nova_MemOrdering* f) {
+    nova_bool ok = (nova_bool)__atomic_compare_exchange_n(&a->p, &e, d, weak, nova_mo_c(s), nova_mo_c(f));
+    NovaValue_CasRawPtr r; r.ok = ok; r.witness = e; return r;
+}
 static inline nova_int Nova_AtomicInt_method_fetch_add_MemOrdering(NovaValue_AtomicInt* a, nova_int v, const Nova_MemOrdering* ord) { return __atomic_fetch_add(&a->v, v, nova_mo_c(ord)); }
 static inline nova_int Nova_AtomicInt_method_fetch_add_int(NovaValue_AtomicInt* a, nova_int v) { return __atomic_fetch_add(&a->v, v, __ATOMIC_SEQ_CST); }
 static inline nova_int Nova_AtomicInt_method_fetch_sub_MemOrdering(NovaValue_AtomicInt* a, nova_int v, const Nova_MemOrdering* ord) { return __atomic_fetch_sub(&a->v, v, nova_mo_c(ord)); }
@@ -877,7 +902,7 @@ typedef struct NovaMutexWaiter {
  * unlock() without a matching lock() → unconditional runtime panic (Plan 103.3:
  * same pattern as Nova_Once_method_done — fires in both Dev AND Release builds). */
 typedef struct {
-    nova_mutex_t      mu;       /* guards locked + waiter list */
+    nova_park_mutex_t      mu;       /* guards locked + waiter list */
     bool              locked;
     bool              unfair;   /* Plan 103.3: LIFO pop if true */
     NovaMutexWaiter*  head;
@@ -891,7 +916,7 @@ typedef struct {
 static void _nova_mutex_tlf_timer_cb(uv_timer_t* h) {
     NovaMutexTLFHandle* handle = (NovaMutexTLFHandle*)h->data;
     Nova_Mutex* m = (Nova_Mutex*)handle->mutex;
-    nova_mutex_lock(&m->mu);
+    nova_park_mutex_lock(&m->mu);
     NovaMutexWaiter* w = (NovaMutexWaiter*)handle->waiter;
     if (w != NULL) {
         /* Timer won the race — remove waiter from queue. */
@@ -903,11 +928,11 @@ static void _nova_mutex_tlf_timer_cb(uv_timer_t* h) {
         handle->waiter = NULL;
         NovaFiberQueue* scope = w->scope;
         int slot = w->slot;
-        nova_mutex_unlock(&m->mu);
+        nova_park_mutex_unlock(&m->mu);
         nova_sched_wake(scope, slot);
     } else {
         /* unlock() already transferred lock: this timer fires as no-op. */
-        nova_mutex_unlock(&m->mu);
+        nova_park_mutex_unlock(&m->mu);
     }
     uv_close((uv_handle_t*)h, _nova_mutex_tlf_close_cb);
 }
@@ -917,7 +942,7 @@ static inline Nova_Mutex* Nova_Mutex_static_new(void) {
      * (Boehm may miss the mutex pointer on main thread's stack during
      * worker materialization, causing premature collection). */
     Nova_Mutex* m = (Nova_Mutex*)nova_alloc_uncollectable(sizeof(Nova_Mutex));
-    nova_mutex_init(&m->mu);
+    nova_park_mutex_init(&m->mu);
     m->locked = false;
     m->unfair  = false;
     m->head   = NULL;
@@ -933,13 +958,13 @@ static inline Nova_Mutex* Nova_Mutex_static_new_unfair(void) {
 }
 
 static inline nova_bool Nova_Mutex_method_try_lock(Nova_Mutex* m) {
-    nova_mutex_lock(&m->mu);
+    nova_park_mutex_lock(&m->mu);
     if (!m->locked) {
         m->locked = true;
-        nova_mutex_unlock(&m->mu);
+        nova_park_mutex_unlock(&m->mu);
         return true;
     }
-    nova_mutex_unlock(&m->mu);
+    nova_park_mutex_unlock(&m->mu);
     return false;
 }
 
@@ -948,23 +973,23 @@ static inline nova_bool Nova_Mutex_method_try_lock(Nova_Mutex* m) {
  * typedefs appear in the Plan 103.9 section near the end.
  * Old callers that discard the return value (`Nova_Mutex_method_lock(mu);`) still
  * compile in C (ignoring a pointer return is valid — same as returning void*). */
-static inline Nova_MutexGuard* Nova_Mutex_method_lock(Nova_Mutex* m) {
-    nova_mutex_lock(&m->mu);
+static inline Nova_MutexGuard* Nova_Mutex_method_lock__sret(Nova_Mutex* m, Nova_MutexGuard* _out) {
+    nova_park_mutex_lock(&m->mu);
     if (!m->locked) {
         m->locked = true;
-        nova_mutex_unlock(&m->mu);
+        nova_park_mutex_unlock(&m->mu);
     } else if (_nova_active_slot < 0) {
         /* Non-fiber: spin with CPU yield to avoid burning the bus. */
-        nova_mutex_unlock(&m->mu);
+        nova_park_mutex_unlock(&m->mu);
         for (;;) {
             _nova_cpu_yield();
-            nova_mutex_lock(&m->mu);
+            nova_park_mutex_lock(&m->mu);
             if (!m->locked) {
                 m->locked = true;
-                nova_mutex_unlock(&m->mu);
+                nova_park_mutex_unlock(&m->mu);
                 break;
             }
-            nova_mutex_unlock(&m->mu);
+            nova_park_mutex_unlock(&m->mu);
         }
     } else {
         /* Fiber path: register as waiter and park atomically with unlock. */
@@ -981,7 +1006,7 @@ static inline Nova_MutexGuard* Nova_Mutex_method_lock(Nova_Mutex* m) {
         /* park_with_unlock: parks fiber first, then releases mu. Prevents
          * lost-wakeup race (unlock cannot fire before park is registered). */
         nova_sched_park_with_unlock(_nova_active_scope, _nova_active_slot,
-                                     (void(*)(void*))nova_mutex_unlock, &m->mu);
+                                     (void(*)(void*))nova_park_mutex_unlock, &m->mu);
         /* [item 19 root 3] Resumed by unlock (ownership transferred), by the
          * lock_for timer, or by a scope-cancel bare wake. Observe cancel and
          * throw CANCEL rather than return into a cancelled scope. Membership
@@ -993,7 +1018,7 @@ static inline Nova_MutexGuard* Nova_Mutex_method_lock(Nova_Mutex* m) {
         {
             NovaFiberQueue* _cs = nova_sync_cancel_scope();
             if (_cs) {
-                nova_mutex_lock(&m->mu);
+                nova_park_mutex_lock(&m->mu);
                 NovaMutexWaiter* it = m->head;
                 bool linked = false;
                 while (it) { if (it == &w) { linked = true; break; } it = it->next; }
@@ -1001,7 +1026,7 @@ static inline Nova_MutexGuard* Nova_Mutex_method_lock(Nova_Mutex* m) {
                     if (w.prev) w.prev->next = w.next; else m->head = w.next;
                     if (w.next) w.next->prev = w.prev; else m->tail = w.prev;
                 }
-                nova_mutex_unlock(&m->mu);
+                nova_park_mutex_unlock(&m->mu);
                 /* Throw only if still linked (woken without ownership). A
                  * dequeued waiter was granted the lock by unlock() even though
                  * the scope is also cancelled — fall through so the guard below
@@ -1012,10 +1037,19 @@ static inline Nova_MutexGuard* Nova_Mutex_method_lock(Nova_Mutex* m) {
         }
         /* Resumed: lock ownership transferred from unlock() — no re-check needed. */
     }
-    /* Allocate and return the MutexGuard (Plan 103.9). */
+    /* The guard is the mutex's address and nothing else. */
+    _out->ptr = (nova_int)(uintptr_t)m;
+    return _out;
+}
+
+/* Plan 103.9 (D174): the guard-returning lock for a caller whose guard may
+ * outlive the call. Same acquisition; the guard is a heap record. A caller
+ * that consumes its guard inside its own frame calls the __sret variant and
+ * lends a stack slot instead (D488 rule 1: a value that does not escape its
+ * frame lives in it). */
+static inline Nova_MutexGuard* Nova_Mutex_method_lock(Nova_Mutex* m) {
     Nova_MutexGuard* _g = (Nova_MutexGuard*)nova_alloc(sizeof(Nova_MutexGuard));
-    _g->ptr = (nova_int)(uintptr_t)m;
-    return _g;
+    return Nova_Mutex_method_lock__sret(m, _g);
 }
 
 /* Plan 103.3: lock_for(Duration) — attempt to acquire within timeout.
@@ -1031,26 +1065,26 @@ static inline nova_bool Nova_Mutex_method_lock_for(Nova_Mutex* m,
     if (nanos <= 0) return Nova_Mutex_method_try_lock(m);
 
     /* Fast path: check immediately before any timer work. */
-    nova_mutex_lock(&m->mu);
+    nova_park_mutex_lock(&m->mu);
     if (!m->locked) {
         m->locked = true;
-        nova_mutex_unlock(&m->mu);
+        nova_park_mutex_unlock(&m->mu);
         return true;
     }
 
     if (_nova_active_slot < 0) {
         /* Non-fiber: spin-poll with deadline. */
-        nova_mutex_unlock(&m->mu);
+        nova_park_mutex_unlock(&m->mu);
         int64_t deadline = time_monotonic_ns() + nanos;
         for (;;) {
             _nova_cpu_yield();
-            nova_mutex_lock(&m->mu);
+            nova_park_mutex_lock(&m->mu);
             if (!m->locked) {
                 m->locked = true;
-                nova_mutex_unlock(&m->mu);
+                nova_park_mutex_unlock(&m->mu);
                 return true;
             }
-            nova_mutex_unlock(&m->mu);
+            nova_park_mutex_unlock(&m->mu);
             if (time_monotonic_ns() >= deadline) return false;
         }
     }
@@ -1062,7 +1096,7 @@ static inline nova_bool Nova_Mutex_method_lock_for(Nova_Mutex* m,
     /* Allocate timer state on heap (libuv owns until close_cb). */
     NovaMutexTLFHandle* handle = (NovaMutexTLFHandle*)malloc(sizeof(NovaMutexTLFHandle));
     if (!handle) {
-        nova_mutex_unlock(&m->mu);
+        nova_park_mutex_unlock(&m->mu);
         fprintf(stderr, "nova: Mutex.lock_for: malloc failed\n");
         abort();
     }
@@ -1090,7 +1124,7 @@ static inline nova_bool Nova_Mutex_method_lock_for(Nova_Mutex* m,
         /* Remove waiter from queue and bail. */
         if (w.prev) w.prev->next = NULL; else m->head = NULL;
         m->tail = w.prev;
-        nova_mutex_unlock(&m->mu);
+        nova_park_mutex_unlock(&m->mu);
         free(handle);
         return false;
     }
@@ -1098,21 +1132,21 @@ static inline nova_bool Nova_Mutex_method_lock_for(Nova_Mutex* m,
     if (rc != 0) {
         if (w.prev) w.prev->next = NULL; else m->head = NULL;
         m->tail = w.prev;
-        nova_mutex_unlock(&m->mu);
+        nova_park_mutex_unlock(&m->mu);
         uv_close((uv_handle_t*)&handle->timer, _nova_mutex_tlf_close_cb);
         return false;
     }
 
     /* Park atomically with mu release. */
     nova_sched_park_with_unlock(_nova_active_scope, _nova_active_slot,
-                                 (void(*)(void*))nova_mutex_unlock, &m->mu);
+                                 (void(*)(void*))nova_park_mutex_unlock, &m->mu);
     /* [item 19 root 3] observe scope cancel on resume (see lock() fiber path):
      * a still-linked waiter was woken without ownership — unlink it; a dequeued
      * waiter either owns the lock (guard releases on unwind) or timed out. */
     {
         NovaFiberQueue* _cs = nova_sync_cancel_scope();
         if (_cs) {
-            nova_mutex_lock(&m->mu);
+            nova_park_mutex_lock(&m->mu);
             NovaMutexWaiter* it = m->head;
             bool linked = false;
             while (it) { if (it == &w) { linked = true; break; } it = it->next; }
@@ -1121,7 +1155,7 @@ static inline nova_bool Nova_Mutex_method_lock_for(Nova_Mutex* m,
                 if (w.next) w.next->prev = w.prev; else m->tail = w.prev;
                 if (w.tlf_handle) w.tlf_handle->waiter = NULL;
             }
-            nova_mutex_unlock(&m->mu);
+            nova_park_mutex_unlock(&m->mu);
             if (linked) nova_sync_throw_cancel(_cs);
         }
     }
@@ -1136,11 +1170,11 @@ static inline nova_bool Nova_Mutex_method_is_locked(const Nova_Mutex* m) {
 }
 
 static inline nova_unit Nova_Mutex_method_unlock(Nova_Mutex* m) {
-    nova_mutex_lock(&m->mu);
+    nova_park_mutex_lock(&m->mu);
     /* Plan 103.3: unconditional check (fires in Dev AND Release — same pattern
      * as Nova_Once_method_done). NOVA_SYNC_ASSERT was a no-op in Dev/Release. */
     if (!m->locked) {
-        nova_mutex_unlock(&m->mu);
+        nova_park_mutex_unlock(&m->mu);
         Nova_Fail_fail(nova_str_from_cstr("Mutex.unlock() called on an unlocked mutex"));
         nova_throw(nova_str_from_cstr("Mutex.unlock() called on an unlocked mutex"));
     }
@@ -1163,11 +1197,11 @@ static inline nova_unit Nova_Mutex_method_unlock(Nova_Mutex* m) {
         /* Transfer lock ownership: locked stays true. */
         NovaFiberQueue* scope = w->scope;
         int slot = w->slot;
-        nova_mutex_unlock(&m->mu);
+        nova_park_mutex_unlock(&m->mu);
         nova_sched_wake(scope, slot);
     } else {
         m->locked = false;
-        nova_mutex_unlock(&m->mu);
+        nova_park_mutex_unlock(&m->mu);
     }
     return NOVA_UNIT;
 }
@@ -1207,7 +1241,7 @@ typedef struct NovaRwLockWaiter {
  *
  * read_unlock/write_unlock: unconditional invariant check (Plan 103.3 pattern). */
 typedef struct {
-    nova_mutex_t        mu;
+    nova_park_mutex_t        mu;
     int                 reader_count;   /* # active readers */
     bool                write_locked;   /* true while a writer holds the lock */
     bool                write_waiting;  /* >=1 writer queued (writer-priority gate) */
@@ -1224,7 +1258,7 @@ static void _nova_rwlock_tlf_timer_cb(uv_timer_t* h);
 static inline Nova_RwLock* Nova_RwLock_static_new(void) {
     /* Plan 103.3: uncollectable — same GC-race fix as Nova_Mutex/Nova_ReentrantMutex. */
     Nova_RwLock* rw = (Nova_RwLock*)nova_alloc_uncollectable(sizeof(Nova_RwLock));
-    nova_mutex_init(&rw->mu);
+    nova_park_mutex_init(&rw->mu);
     rw->reader_count   = 0;
     rw->write_locked   = false;
     rw->write_waiting  = false;
@@ -1321,22 +1355,22 @@ static inline bool _nova_rwlock_start_timed_waiter(
 /* Plan 103.9: Nova_RwLock_method_read returns Nova_ReadGuard* (V2 guard API).
  * Old callers discarding the result still compile — C ignores non-void returns. */
 static inline Nova_ReadGuard* Nova_RwLock_method_read(Nova_RwLock* rw) {
-    nova_mutex_lock(&rw->mu);
+    nova_park_mutex_lock(&rw->mu);
     bool block = rw->write_locked || (!rw->reader_priority && rw->write_waiting);
     if (!block) {
         rw->reader_count++;
-        nova_mutex_unlock(&rw->mu);
+        nova_park_mutex_unlock(&rw->mu);
     } else if (_nova_active_slot < 0) {
-        nova_mutex_unlock(&rw->mu);
+        nova_park_mutex_unlock(&rw->mu);
         for (;;) {
             _nova_cpu_yield();
-            nova_mutex_lock(&rw->mu);
+            nova_park_mutex_lock(&rw->mu);
             if (!rw->write_locked && (rw->reader_priority || !rw->write_waiting)) {
                 rw->reader_count++;
-                nova_mutex_unlock(&rw->mu);
+                nova_park_mutex_unlock(&rw->mu);
                 break;
             }
-            nova_mutex_unlock(&rw->mu);
+            nova_park_mutex_unlock(&rw->mu);
         }
     } else {
         NovaRwLockWaiter w = { .scope=_nova_active_scope, .slot=_nova_active_slot,
@@ -1346,7 +1380,7 @@ static inline Nova_ReadGuard* Nova_RwLock_method_read(Nova_RwLock* rw) {
         else                 rw->reader_head = &w;
         rw->reader_tail = &w;
         nova_sched_park_with_unlock(_nova_active_scope, _nova_active_slot,
-                                     (void(*)(void*))nova_mutex_unlock, &rw->mu);
+                                     (void(*)(void*))nova_park_mutex_unlock, &rw->mu);
         /* [item 19 root 3] cancel-aware resume (see Mutex lock): the wake path
          * dequeues the waiter before granting, so a still-linked waiter was
          * woken without a read grant — unlink and throw CANCEL. A dequeued
@@ -1355,7 +1389,7 @@ static inline Nova_ReadGuard* Nova_RwLock_method_read(Nova_RwLock* rw) {
         {
             NovaFiberQueue* _cs = nova_sync_cancel_scope();
             if (_cs) {
-                nova_mutex_lock(&rw->mu);
+                nova_park_mutex_lock(&rw->mu);
                 NovaRwLockWaiter* it = rw->reader_head;
                 bool linked = false;
                 while (it) { if (it == &w) { linked = true; break; } it = it->next; }
@@ -1363,7 +1397,7 @@ static inline Nova_ReadGuard* Nova_RwLock_method_read(Nova_RwLock* rw) {
                     if (w.prev) w.prev->next = w.next; else rw->reader_head = w.next;
                     if (w.next) w.next->prev = w.prev; else rw->reader_tail = w.prev;
                 }
-                nova_mutex_unlock(&rw->mu);
+                nova_park_mutex_unlock(&rw->mu);
                 if (linked) nova_sync_throw_cancel(_cs);
             }
         }
@@ -1374,13 +1408,13 @@ static inline Nova_ReadGuard* Nova_RwLock_method_read(Nova_RwLock* rw) {
 }
 
 static inline nova_bool Nova_RwLock_method_try_read(Nova_RwLock* rw) {
-    nova_mutex_lock(&rw->mu);
+    nova_park_mutex_lock(&rw->mu);
     if (!rw->write_locked && (rw->reader_priority || !rw->write_waiting)) {
         rw->reader_count++;
-        nova_mutex_unlock(&rw->mu);
+        nova_park_mutex_unlock(&rw->mu);
         return true;
     }
-    nova_mutex_unlock(&rw->mu);
+    nova_park_mutex_unlock(&rw->mu);
     return false;
 }
 
@@ -1388,24 +1422,24 @@ static inline nova_bool Nova_RwLock_method_read_for(Nova_RwLock* rw, void* timeo
     /* timeout is Nova_Duration* — void* avoids include-order dep. */
     int64_t tnanos = *(int64_t*)timeout;
     if (tnanos <= 0) return Nova_RwLock_method_try_read(rw);
-    nova_mutex_lock(&rw->mu);
+    nova_park_mutex_lock(&rw->mu);
     if (!rw->write_locked && (rw->reader_priority || !rw->write_waiting)) {
         rw->reader_count++;
-        nova_mutex_unlock(&rw->mu);
+        nova_park_mutex_unlock(&rw->mu);
         return true;
     }
     if (_nova_active_slot < 0) {
-        nova_mutex_unlock(&rw->mu);
+        nova_park_mutex_unlock(&rw->mu);
         int64_t deadline = time_monotonic_ns() + tnanos;
         for (;;) {
             _nova_cpu_yield();
-            nova_mutex_lock(&rw->mu);
+            nova_park_mutex_lock(&rw->mu);
             if (!rw->write_locked && (rw->reader_priority || !rw->write_waiting)) {
                 rw->reader_count++;
-                nova_mutex_unlock(&rw->mu);
+                nova_park_mutex_unlock(&rw->mu);
                 return true;
             }
-            nova_mutex_unlock(&rw->mu);
+            nova_park_mutex_unlock(&rw->mu);
             if (time_monotonic_ns() >= deadline) return false;
         }
     }
@@ -1415,16 +1449,16 @@ static inline nova_bool Nova_RwLock_method_read_for(Nova_RwLock* rw, void* timeo
                             .next=NULL, .prev=NULL, .timed_out=false, .tlf_handle=NULL };
     if (!_nova_rwlock_start_timed_waiter(rw, &w, &rw->reader_head, &rw->reader_tail,
                                           delay_ms, false)) {
-        nova_mutex_unlock(&rw->mu);
+        nova_park_mutex_unlock(&rw->mu);
         return false;
     }
     nova_sched_park_with_unlock(_nova_active_scope, _nova_active_slot,
-                                 (void(*)(void*))nova_mutex_unlock, &rw->mu);
+                                 (void(*)(void*))nova_park_mutex_unlock, &rw->mu);
     /* [item 19 root 3] cancel-aware resume (see read() fiber path). */
     {
         NovaFiberQueue* _cs = nova_sync_cancel_scope();
         if (_cs) {
-            nova_mutex_lock(&rw->mu);
+            nova_park_mutex_lock(&rw->mu);
             NovaRwLockWaiter* it = rw->reader_head;
             bool linked = false;
             while (it) { if (it == &w) { linked = true; break; } it = it->next; }
@@ -1433,7 +1467,7 @@ static inline nova_bool Nova_RwLock_method_read_for(Nova_RwLock* rw, void* timeo
                 if (w.next) w.next->prev = w.prev; else rw->reader_tail = w.prev;
                 if (w.tlf_handle) w.tlf_handle->waiter = NULL;
             }
-            nova_mutex_unlock(&rw->mu);
+            nova_park_mutex_unlock(&rw->mu);
             if (linked) nova_sync_throw_cancel(_cs);
         }
     }
@@ -1441,42 +1475,42 @@ static inline nova_bool Nova_RwLock_method_read_for(Nova_RwLock* rw, void* timeo
 }
 
 static inline nova_unit Nova_RwLock_method_read_unlock(Nova_RwLock* rw) {
-    nova_mutex_lock(&rw->mu);
+    nova_park_mutex_lock(&rw->mu);
     if (rw->reader_count <= 0 || rw->write_locked) {
-        nova_mutex_unlock(&rw->mu);
+        nova_park_mutex_unlock(&rw->mu);
         Nova_Fail_fail(nova_str_from_cstr("RwLock.read_unlock() called without a matching read()"));
         nova_throw(nova_str_from_cstr("RwLock.read_unlock() called without a matching read()"));
     }
     rw->reader_count--;
     if (rw->reader_count == 0 && rw->write_waiting) {
         _nova_rwlock_wake_one_writer(rw);
-        nova_mutex_unlock(&rw->mu);
+        nova_park_mutex_unlock(&rw->mu);
     } else {
-        nova_mutex_unlock(&rw->mu);
+        nova_park_mutex_unlock(&rw->mu);
     }
     return NOVA_UNIT;
 }
 
 /* Plan 103.9: Nova_RwLock_method_write returns Nova_WriteGuard* (V2 guard API). */
 static inline Nova_WriteGuard* Nova_RwLock_method_write(Nova_RwLock* rw) {
-    nova_mutex_lock(&rw->mu);
+    nova_park_mutex_lock(&rw->mu);
     if (!rw->write_locked && rw->reader_count == 0) {
         rw->write_locked  = true;
         rw->write_waiting = (rw->writer_head != NULL);
-        nova_mutex_unlock(&rw->mu);
+        nova_park_mutex_unlock(&rw->mu);
     } else if (_nova_active_slot < 0) {
         rw->write_waiting = true;
-        nova_mutex_unlock(&rw->mu);
+        nova_park_mutex_unlock(&rw->mu);
         for (;;) {
             _nova_cpu_yield();
-            nova_mutex_lock(&rw->mu);
+            nova_park_mutex_lock(&rw->mu);
             if (!rw->write_locked && rw->reader_count == 0) {
                 rw->write_locked  = true;
                 rw->write_waiting = (rw->writer_head != NULL);
-                nova_mutex_unlock(&rw->mu);
+                nova_park_mutex_unlock(&rw->mu);
                 break;
             }
-            nova_mutex_unlock(&rw->mu);
+            nova_park_mutex_unlock(&rw->mu);
         }
     } else {
         rw->write_waiting = true;
@@ -1487,7 +1521,7 @@ static inline Nova_WriteGuard* Nova_RwLock_method_write(Nova_RwLock* rw) {
         else                 rw->writer_head = &w;
         rw->writer_tail = &w;
         nova_sched_park_with_unlock(_nova_active_scope, _nova_active_slot,
-                                     (void(*)(void*))nova_mutex_unlock, &rw->mu);
+                                     (void(*)(void*))nova_park_mutex_unlock, &rw->mu);
         /* [item 19 root 3] cancel-aware resume (see read() fiber path): a
          * still-linked waiter was woken without write ownership — unlink and
          * throw; a dequeued waiter owns the write lock, fall through so the
@@ -1495,7 +1529,7 @@ static inline Nova_WriteGuard* Nova_RwLock_method_write(Nova_RwLock* rw) {
         {
             NovaFiberQueue* _cs = nova_sync_cancel_scope();
             if (_cs) {
-                nova_mutex_lock(&rw->mu);
+                nova_park_mutex_lock(&rw->mu);
                 NovaRwLockWaiter* it = rw->writer_head;
                 bool linked = false;
                 while (it) { if (it == &w) { linked = true; break; } it = it->next; }
@@ -1503,7 +1537,7 @@ static inline Nova_WriteGuard* Nova_RwLock_method_write(Nova_RwLock* rw) {
                     if (w.prev) w.prev->next = w.next; else rw->writer_head = w.next;
                     if (w.next) w.next->prev = w.prev; else rw->writer_tail = w.prev;
                 }
-                nova_mutex_unlock(&rw->mu);
+                nova_park_mutex_unlock(&rw->mu);
                 if (linked) nova_sync_throw_cancel(_cs);
             }
         }
@@ -1514,14 +1548,14 @@ static inline Nova_WriteGuard* Nova_RwLock_method_write(Nova_RwLock* rw) {
 }
 
 static inline nova_bool Nova_RwLock_method_try_write(Nova_RwLock* rw) {
-    nova_mutex_lock(&rw->mu);
+    nova_park_mutex_lock(&rw->mu);
     if (!rw->write_locked && rw->reader_count == 0) {
         rw->write_locked  = true;
         rw->write_waiting = (rw->writer_head != NULL);
-        nova_mutex_unlock(&rw->mu);
+        nova_park_mutex_unlock(&rw->mu);
         return true;
     }
-    nova_mutex_unlock(&rw->mu);
+    nova_park_mutex_unlock(&rw->mu);
     return false;
 }
 
@@ -1529,26 +1563,26 @@ static inline nova_bool Nova_RwLock_method_write_for(Nova_RwLock* rw, void* time
     /* timeout is Nova_Duration* — void* avoids include-order dep. */
     int64_t tnanos = *(int64_t*)timeout;
     if (tnanos <= 0) return Nova_RwLock_method_try_write(rw);
-    nova_mutex_lock(&rw->mu);
+    nova_park_mutex_lock(&rw->mu);
     if (!rw->write_locked && rw->reader_count == 0) {
         rw->write_locked  = true;
         rw->write_waiting = (rw->writer_head != NULL);
-        nova_mutex_unlock(&rw->mu);
+        nova_park_mutex_unlock(&rw->mu);
         return true;
     }
     if (_nova_active_slot < 0) {
-        nova_mutex_unlock(&rw->mu);
+        nova_park_mutex_unlock(&rw->mu);
         int64_t deadline = time_monotonic_ns() + tnanos;
         for (;;) {
             _nova_cpu_yield();
-            nova_mutex_lock(&rw->mu);
+            nova_park_mutex_lock(&rw->mu);
             if (!rw->write_locked && rw->reader_count == 0) {
                 rw->write_locked  = true;
                 rw->write_waiting = (rw->writer_head != NULL);
-                nova_mutex_unlock(&rw->mu);
+                nova_park_mutex_unlock(&rw->mu);
                 return true;
             }
-            nova_mutex_unlock(&rw->mu);
+            nova_park_mutex_unlock(&rw->mu);
             if (time_monotonic_ns() >= deadline) return false;
         }
     }
@@ -1559,16 +1593,16 @@ static inline nova_bool Nova_RwLock_method_write_for(Nova_RwLock* rw, void* time
                             .next=NULL, .prev=NULL, .timed_out=false, .tlf_handle=NULL };
     if (!_nova_rwlock_start_timed_waiter(rw, &w, &rw->writer_head, &rw->writer_tail,
                                           delay_ms, true)) {
-        nova_mutex_unlock(&rw->mu);
+        nova_park_mutex_unlock(&rw->mu);
         return false;
     }
     nova_sched_park_with_unlock(_nova_active_scope, _nova_active_slot,
-                                 (void(*)(void*))nova_mutex_unlock, &rw->mu);
+                                 (void(*)(void*))nova_park_mutex_unlock, &rw->mu);
     /* [item 19 root 3] cancel-aware resume (see write() fiber path). */
     {
         NovaFiberQueue* _cs = nova_sync_cancel_scope();
         if (_cs) {
-            nova_mutex_lock(&rw->mu);
+            nova_park_mutex_lock(&rw->mu);
             NovaRwLockWaiter* it = rw->writer_head;
             bool linked = false;
             while (it) { if (it == &w) { linked = true; break; } it = it->next; }
@@ -1577,24 +1611,24 @@ static inline nova_bool Nova_RwLock_method_write_for(Nova_RwLock* rw, void* time
                 if (w.next) w.next->prev = w.prev; else rw->writer_tail = w.prev;
                 if (w.tlf_handle) w.tlf_handle->waiter = NULL;
             }
-            nova_mutex_unlock(&rw->mu);
+            nova_park_mutex_unlock(&rw->mu);
             if (linked) nova_sync_throw_cancel(_cs);
         }
     }
     if (w.timed_out) {
         /* Timer won: update write_waiting flag (may have become false). */
-        nova_mutex_lock(&rw->mu);
+        nova_park_mutex_lock(&rw->mu);
         if (!rw->writer_head) rw->write_waiting = false;
-        nova_mutex_unlock(&rw->mu);
+        nova_park_mutex_unlock(&rw->mu);
         return false;
     }
     return true;
 }
 
 static inline nova_unit Nova_RwLock_method_write_unlock(Nova_RwLock* rw) {
-    nova_mutex_lock(&rw->mu);
+    nova_park_mutex_lock(&rw->mu);
     if (!rw->write_locked) {
-        nova_mutex_unlock(&rw->mu);
+        nova_park_mutex_unlock(&rw->mu);
         Nova_Fail_fail(nova_str_from_cstr("RwLock.write_unlock() called without a matching write()"));
         nova_throw(nova_str_from_cstr("RwLock.write_unlock() called without a matching write()"));
     }
@@ -1602,12 +1636,12 @@ static inline nova_unit Nova_RwLock_method_write_unlock(Nova_RwLock* rw) {
     if (rw->writer_head) {
         /* Prefer next writer (writer-priority maintained). */
         _nova_rwlock_wake_one_writer(rw);
-        nova_mutex_unlock(&rw->mu);
+        nova_park_mutex_unlock(&rw->mu);
     } else {
         rw->write_waiting = false;
         /* Wake all parked readers. */
         _nova_rwlock_wake_readers(rw);
-        nova_mutex_unlock(&rw->mu);
+        nova_park_mutex_unlock(&rw->mu);
     }
     return NOVA_UNIT;
 }
@@ -1625,7 +1659,7 @@ static inline nova_bool Nova_RwLock_method_is_write_locked(const Nova_RwLock* rw
 static void _nova_rwlock_tlf_timer_cb(uv_timer_t* h) {
     NovaRwLockTLFHandle* handle = (NovaRwLockTLFHandle*)h->data;
     Nova_RwLock* rw = (Nova_RwLock*)handle->rwlock;
-    nova_mutex_lock(&rw->mu);
+    nova_park_mutex_lock(&rw->mu);
     NovaRwLockWaiter* w = (NovaRwLockWaiter*)handle->waiter;
     if (w != NULL) {
         /* Remove from appropriate queue. */
@@ -1641,10 +1675,10 @@ static void _nova_rwlock_tlf_timer_cb(uv_timer_t* h) {
         handle->waiter = NULL;
         NovaFiberQueue* s = w->scope;
         int slot = w->slot;
-        nova_mutex_unlock(&rw->mu);
+        nova_park_mutex_unlock(&rw->mu);
         nova_sched_wake(s, slot);
     } else {
-        nova_mutex_unlock(&rw->mu);
+        nova_park_mutex_unlock(&rw->mu);
     }
     uv_close((uv_handle_t*)h, _nova_rwlock_tlf_close_cb);
 }
@@ -1684,7 +1718,7 @@ typedef struct NovaReMutexWaiter {
  *
  * unlock() invariants checked unconditionally (Plan 103.3 pattern). */
 typedef struct {
-    nova_mutex_t          mu;
+    nova_park_mutex_t          mu;
     bool                  locked;
     mco_coro*             owner_coro;  /* mco_running() of owner; NULL = main thread or unlocked */
     int32_t               lock_count;
@@ -1697,7 +1731,7 @@ static void _nova_remutex_tlf_timer_cb(uv_timer_t* h);
 
 static inline Nova_ReentrantMutex* Nova_ReentrantMutex_static_new(void) {
     Nova_ReentrantMutex* rm = (Nova_ReentrantMutex*)nova_alloc_uncollectable(sizeof(Nova_ReentrantMutex));
-    nova_mutex_init(&rm->mu);
+    nova_park_mutex_init(&rm->mu);
     rm->locked     = false;
     rm->owner_coro = NULL;
     rm->lock_count = 0;
@@ -1706,34 +1740,34 @@ static inline Nova_ReentrantMutex* Nova_ReentrantMutex_static_new(void) {
 }
 
 static inline nova_unit Nova_ReentrantMutex_method_lock(Nova_ReentrantMutex* rm) {
-    nova_mutex_lock(&rm->mu);
+    nova_park_mutex_lock(&rm->mu);
     /* Reentrant: same fiber re-acquires without blocking. */
     if (rm->locked && rm->owner_coro == mco_running()) {
         rm->lock_count++;
-        nova_mutex_unlock(&rm->mu);
+        nova_park_mutex_unlock(&rm->mu);
         return NOVA_UNIT;
     }
     if (!rm->locked) {
         rm->locked     = true;
         rm->owner_coro = mco_running();
         rm->lock_count = 1;
-        nova_mutex_unlock(&rm->mu);
+        nova_park_mutex_unlock(&rm->mu);
         return NOVA_UNIT;
     }
     if (_nova_active_slot < 0) {
         /* Non-fiber (main thread) spin path. */
-        nova_mutex_unlock(&rm->mu);
+        nova_park_mutex_unlock(&rm->mu);
         for (;;) {
             _nova_cpu_yield();
-            nova_mutex_lock(&rm->mu);
+            nova_park_mutex_lock(&rm->mu);
             if (!rm->locked) {
                 rm->locked     = true;
                 rm->owner_coro = mco_running();
                 rm->lock_count = 1;
-                nova_mutex_unlock(&rm->mu);
+                nova_park_mutex_unlock(&rm->mu);
                 return NOVA_UNIT;
             }
-            nova_mutex_unlock(&rm->mu);
+            nova_park_mutex_unlock(&rm->mu);
         }
     }
     NovaReMutexWaiter w = { .scope=_nova_active_scope, .slot=_nova_active_slot,
@@ -1744,7 +1778,7 @@ static inline nova_unit Nova_ReentrantMutex_method_lock(Nova_ReentrantMutex* rm)
     else          rm->head = &w;
     rm->tail = &w;
     nova_sched_park_with_unlock(_nova_active_scope, _nova_active_slot,
-                                 (void(*)(void*))nova_mutex_unlock, &rm->mu);
+                                 (void(*)(void*))nova_park_mutex_unlock, &rm->mu);
     /* [item 19 root 3] observe scope cancel on resume (see Mutex lock fiber
      * path): unlock() dequeues the waiter before transferring ownership, so a
      * still-linked waiter was woken without ownership — unlink it; a dequeued
@@ -1752,7 +1786,7 @@ static inline nova_unit Nova_ReentrantMutex_method_lock(Nova_ReentrantMutex* rm)
     {
         NovaFiberQueue* _cs = nova_sync_cancel_scope();
         if (_cs) {
-            nova_mutex_lock(&rm->mu);
+            nova_park_mutex_lock(&rm->mu);
             NovaReMutexWaiter* it = rm->head;
             bool linked = false;
             while (it) { if (it == &w) { linked = true; break; } it = it->next; }
@@ -1760,7 +1794,7 @@ static inline nova_unit Nova_ReentrantMutex_method_lock(Nova_ReentrantMutex* rm)
                 if (w.prev) w.prev->next = w.next; else rm->head = w.next;
                 if (w.next) w.next->prev = w.prev; else rm->tail = w.prev;
             }
-            nova_mutex_unlock(&rm->mu);
+            nova_park_mutex_unlock(&rm->mu);
             /* Throw only if still linked: a dequeued waiter owns the lock
              * (grant raced the cancel) — return so caller cleanup releases it
              * on the later CANCEL unwind instead of leaking ownership. */
@@ -1771,20 +1805,20 @@ static inline nova_unit Nova_ReentrantMutex_method_lock(Nova_ReentrantMutex* rm)
 }
 
 static inline nova_bool Nova_ReentrantMutex_method_try_lock(Nova_ReentrantMutex* rm) {
-    nova_mutex_lock(&rm->mu);
+    nova_park_mutex_lock(&rm->mu);
     if (rm->locked && rm->owner_coro == mco_running()) {
         rm->lock_count++;
-        nova_mutex_unlock(&rm->mu);
+        nova_park_mutex_unlock(&rm->mu);
         return true;
     }
     if (!rm->locked) {
         rm->locked     = true;
         rm->owner_coro = mco_running();
         rm->lock_count = 1;
-        nova_mutex_unlock(&rm->mu);
+        nova_park_mutex_unlock(&rm->mu);
         return true;
     }
-    nova_mutex_unlock(&rm->mu);
+    nova_park_mutex_unlock(&rm->mu);
     return false;
 }
 
@@ -1793,42 +1827,42 @@ static inline nova_bool Nova_ReentrantMutex_method_lock_for(
     /* timeout is Nova_Duration* — void* avoids include-order dep. */
     int64_t tnanos = *(int64_t*)timeout;
     if (tnanos <= 0) return Nova_ReentrantMutex_method_try_lock(rm);
-    nova_mutex_lock(&rm->mu);
+    nova_park_mutex_lock(&rm->mu);
     /* Reentrant fast-path. */
     if (rm->locked && rm->owner_coro == mco_running()) {
         rm->lock_count++;
-        nova_mutex_unlock(&rm->mu);
+        nova_park_mutex_unlock(&rm->mu);
         return true;
     }
     if (!rm->locked) {
         rm->locked     = true;
         rm->owner_coro = mco_running();
         rm->lock_count = 1;
-        nova_mutex_unlock(&rm->mu);
+        nova_park_mutex_unlock(&rm->mu);
         return true;
     }
     if (_nova_active_slot < 0) {
         /* Non-fiber (main thread) spin path with deadline. */
-        nova_mutex_unlock(&rm->mu);
+        nova_park_mutex_unlock(&rm->mu);
         int64_t deadline = time_monotonic_ns() + tnanos;
         for (;;) {
             _nova_cpu_yield();
-            nova_mutex_lock(&rm->mu);
+            nova_park_mutex_lock(&rm->mu);
             if (!rm->locked) {
                 rm->locked     = true;
                 rm->owner_coro = mco_running();
                 rm->lock_count = 1;
-                nova_mutex_unlock(&rm->mu);
+                nova_park_mutex_unlock(&rm->mu);
                 return true;
             }
-            nova_mutex_unlock(&rm->mu);
+            nova_park_mutex_unlock(&rm->mu);
             if (time_monotonic_ns() >= deadline) return false;
         }
     }
     uint64_t delay_ms = (uint64_t)((tnanos + 999999LL) / 1000000LL);
     if (delay_ms == 0) delay_ms = 1;
     NovaReMutexTLFHandle* handle = (NovaReMutexTLFHandle*)malloc(sizeof(NovaReMutexTLFHandle));
-    if (!handle) { nova_mutex_unlock(&rm->mu); return false; }
+    if (!handle) { nova_park_mutex_unlock(&rm->mu); return false; }
     handle->relock     = (void*)rm;
     handle->timer.data = handle;
     NovaReMutexWaiter w = { .scope=_nova_active_scope, .slot=_nova_active_slot,
@@ -1843,7 +1877,7 @@ static inline nova_bool Nova_ReentrantMutex_method_lock_for(
     if (rc != 0) {
         if (w.prev) w.prev->next = NULL; else rm->head = NULL;
         rm->tail = w.prev;
-        nova_mutex_unlock(&rm->mu);
+        nova_park_mutex_unlock(&rm->mu);
         free(handle);
         return false;
     }
@@ -1851,17 +1885,17 @@ static inline nova_bool Nova_ReentrantMutex_method_lock_for(
     if (rc != 0) {
         if (w.prev) w.prev->next = NULL; else rm->head = NULL;
         rm->tail = w.prev;
-        nova_mutex_unlock(&rm->mu);
+        nova_park_mutex_unlock(&rm->mu);
         uv_close((uv_handle_t*)&handle->timer, _nova_remutex_tlf_close_cb);
         return false;
     }
     nova_sched_park_with_unlock(_nova_active_scope, _nova_active_slot,
-                                 (void(*)(void*))nova_mutex_unlock, &rm->mu);
+                                 (void(*)(void*))nova_park_mutex_unlock, &rm->mu);
     /* [item 19 root 3] observe scope cancel on resume (see lock() fiber path). */
     {
         NovaFiberQueue* _cs = nova_sync_cancel_scope();
         if (_cs) {
-            nova_mutex_lock(&rm->mu);
+            nova_park_mutex_lock(&rm->mu);
             NovaReMutexWaiter* it = rm->head;
             bool linked = false;
             while (it) { if (it == &w) { linked = true; break; } it = it->next; }
@@ -1870,7 +1904,7 @@ static inline nova_bool Nova_ReentrantMutex_method_lock_for(
                 if (w.next) w.next->prev = w.prev; else rm->tail = w.prev;
                 if (w.tlf_handle) w.tlf_handle->waiter = NULL;
             }
-            nova_mutex_unlock(&rm->mu);
+            nova_park_mutex_unlock(&rm->mu);
             if (linked) nova_sync_throw_cancel(_cs);
         }
     }
@@ -1878,16 +1912,16 @@ static inline nova_bool Nova_ReentrantMutex_method_lock_for(
 }
 
 static inline nova_unit Nova_ReentrantMutex_method_unlock(Nova_ReentrantMutex* rm) {
-    nova_mutex_lock(&rm->mu);
+    nova_park_mutex_lock(&rm->mu);
     /* Unconditional invariant checks (Plan 103.3 pattern). */
     if (!rm->locked || rm->owner_coro != mco_running()) {
-        nova_mutex_unlock(&rm->mu);
+        nova_park_mutex_unlock(&rm->mu);
         Nova_Fail_fail(nova_str_from_cstr("ReentrantMutex.unlock() called by non-owner fiber or mutex not locked"));
         nova_throw(nova_str_from_cstr("ReentrantMutex.unlock() called by non-owner fiber or mutex not locked"));
     }
     rm->lock_count--;
     if (rm->lock_count > 0) {
-        nova_mutex_unlock(&rm->mu);
+        nova_park_mutex_unlock(&rm->mu);
         return NOVA_UNIT;
     }
     /* lock_count == 0: release ownership. */
@@ -1910,12 +1944,12 @@ static inline nova_unit Nova_ReentrantMutex_method_unlock(Nova_ReentrantMutex* r
             if (w->tlf_handle) w->tlf_handle->waiter = NULL;
             NovaFiberQueue* s = w->scope;
             int slot = w->slot;
-            nova_mutex_unlock(&rm->mu);
+            nova_park_mutex_unlock(&rm->mu);
             nova_sched_wake(s, slot);
             return NOVA_UNIT;
         }
     }
-    nova_mutex_unlock(&rm->mu);
+    nova_park_mutex_unlock(&rm->mu);
     return NOVA_UNIT;
 }
 
@@ -1923,12 +1957,12 @@ static inline nova_unit Nova_ReentrantMutex_method_unlock(Nova_ReentrantMutex* r
 static inline nova_int Nova_ReentrantMutex_method_lock_count(const Nova_ReentrantMutex* rm) {
     /* Read under mu for consistency (caller may use for debugging). */
     Nova_ReentrantMutex* mrm = (Nova_ReentrantMutex*)rm; /* cast away const for mu */
-    nova_mutex_lock(&mrm->mu);
+    nova_park_mutex_lock(&mrm->mu);
     nova_int count = 0;
     if (rm->locked && rm->owner_coro == mco_running()) {
         count = (nova_int)rm->lock_count;
     }
-    nova_mutex_unlock(&mrm->mu);
+    nova_park_mutex_unlock(&mrm->mu);
     return count;
 }
 
@@ -1936,7 +1970,7 @@ static inline nova_int Nova_ReentrantMutex_method_lock_count(const Nova_Reentran
 static void _nova_remutex_tlf_timer_cb(uv_timer_t* h) {
     NovaReMutexTLFHandle* handle = (NovaReMutexTLFHandle*)h->data;
     Nova_ReentrantMutex* rm = (Nova_ReentrantMutex*)handle->relock;
-    nova_mutex_lock(&rm->mu);
+    nova_park_mutex_lock(&rm->mu);
     NovaReMutexWaiter* w = (NovaReMutexWaiter*)handle->waiter;
     if (w != NULL) {
         if (w->prev) w->prev->next = w->next; else rm->head = w->next;
@@ -1945,10 +1979,10 @@ static void _nova_remutex_tlf_timer_cb(uv_timer_t* h) {
         handle->waiter = NULL;
         NovaFiberQueue* s = w->scope;
         int slot = w->slot;
-        nova_mutex_unlock(&rm->mu);
+        nova_park_mutex_unlock(&rm->mu);
         nova_sched_wake(s, slot);
     } else {
-        nova_mutex_unlock(&rm->mu);
+        nova_park_mutex_unlock(&rm->mu);
     }
     uv_close((uv_handle_t*)h, _nova_remutex_tlf_close_cb);
 }
@@ -1973,7 +2007,7 @@ typedef struct NovaWGWaiter {
  * add() after wait() has started is undefined (same behavior as Go's
  * sync.WaitGroup — add must complete-happens-before any wait). */
 typedef struct {
-    nova_mutex_t    mu;    /* guards count + waiter list */
+    nova_park_mutex_t    mu;    /* guards count + waiter list */
     int             count;
     NovaWGWaiter*   head;
     NovaWGWaiter*   tail;
@@ -1981,7 +2015,7 @@ typedef struct {
 
 static inline Nova_WaitGroup* Nova_WaitGroup_static_new(void) {
     Nova_WaitGroup* wg = (Nova_WaitGroup*)nova_alloc(sizeof(Nova_WaitGroup));
-    nova_mutex_init(&wg->mu);
+    nova_park_mutex_init(&wg->mu);
     wg->count = 0;
     wg->head  = NULL;
     wg->tail  = NULL;
@@ -1989,14 +2023,14 @@ static inline Nova_WaitGroup* Nova_WaitGroup_static_new(void) {
 }
 
 static inline nova_unit Nova_WaitGroup_method_add(Nova_WaitGroup* wg, nova_int delta) {
-    nova_mutex_lock(&wg->mu);
+    nova_park_mutex_lock(&wg->mu);
     wg->count += (int)delta;
-    nova_mutex_unlock(&wg->mu);
+    nova_park_mutex_unlock(&wg->mu);
     return NOVA_UNIT;
 }
 
 static inline nova_unit Nova_WaitGroup_method_done(Nova_WaitGroup* wg) {
-    nova_mutex_lock(&wg->mu);
+    nova_park_mutex_lock(&wg->mu);
     NOVA_SYNC_ASSERT(wg->count > 0,
                      "WaitGroup.done() called more times than add() — counter underflow");
     wg->count -= 1;
@@ -2007,35 +2041,35 @@ static inline nova_unit Nova_WaitGroup_method_done(Nova_WaitGroup* wg) {
         NovaWGWaiter* w = wg->head;
         wg->head = NULL;
         wg->tail = NULL;
-        nova_mutex_unlock(&wg->mu);
+        nova_park_mutex_unlock(&wg->mu);
         while (w) {
             NovaWGWaiter* next = w->next;
             nova_sched_wake(w->scope, w->slot);
             w = next;
         }
     } else {
-        nova_mutex_unlock(&wg->mu);
+        nova_park_mutex_unlock(&wg->mu);
     }
     return NOVA_UNIT;
 }
 
 static inline nova_unit Nova_WaitGroup_method_wait(Nova_WaitGroup* wg) {
-    nova_mutex_lock(&wg->mu);
+    nova_park_mutex_lock(&wg->mu);
     if (wg->count <= 0) {
-        nova_mutex_unlock(&wg->mu);
+        nova_park_mutex_unlock(&wg->mu);
         return NOVA_UNIT;
     }
     if (_nova_active_slot < 0) {
         /* Non-fiber: spin with CPU yield. */
-        nova_mutex_unlock(&wg->mu);
+        nova_park_mutex_unlock(&wg->mu);
         for (;;) {
             _nova_cpu_yield();
-            nova_mutex_lock(&wg->mu);
+            nova_park_mutex_lock(&wg->mu);
             if (wg->count <= 0) {
-                nova_mutex_unlock(&wg->mu);
+                nova_park_mutex_unlock(&wg->mu);
                 return NOVA_UNIT;
             }
-            nova_mutex_unlock(&wg->mu);
+            nova_park_mutex_unlock(&wg->mu);
         }
     }
     /* Fiber path: register as waiter and park atomically with unlock. */
@@ -2048,7 +2082,7 @@ static inline nova_unit Nova_WaitGroup_method_wait(Nova_WaitGroup* wg) {
     else          wg->head = &w;
     wg->tail = &w;
     nova_sched_park_with_unlock(_nova_active_scope, _nova_active_slot,
-                                 (void(*)(void*))nova_mutex_unlock, &wg->mu);
+                                 (void(*)(void*))nova_park_mutex_unlock, &wg->mu);
     /* [item 19 root 3] cancel-aware resume: done() detaches the whole waiter
      * list before waking, so a still-linked waiter was woken by a scope-cancel
      * bare wake (count never reached 0) — unlink and throw CANCEL. A detached
@@ -2056,7 +2090,7 @@ static inline nova_unit Nova_WaitGroup_method_wait(Nova_WaitGroup* wg) {
     {
         NovaFiberQueue* _cs = nova_sync_cancel_scope();
         if (_cs) {
-            nova_mutex_lock(&wg->mu);
+            nova_park_mutex_lock(&wg->mu);
             NovaWGWaiter* it = wg->head;
             bool linked = false;
             while (it) { if (it == &w) { linked = true; break; } it = it->next; }
@@ -2064,7 +2098,7 @@ static inline nova_unit Nova_WaitGroup_method_wait(Nova_WaitGroup* wg) {
                 if (w.prev) w.prev->next = w.next; else wg->head = w.next;
                 if (w.next) w.next->prev = w.prev; else wg->tail = w.prev;
             }
-            nova_mutex_unlock(&wg->mu);
+            nova_park_mutex_unlock(&wg->mu);
             if (linked) nova_sync_throw_cancel(_cs);
         }
     }
@@ -2105,14 +2139,14 @@ typedef struct NovaOnceWaiter {
  * CONTRACT: if run() returns true, the caller MUST call done() exactly once.
  * Failing to call done() leaves all waiting fibers permanently parked. */
 typedef struct {
-    nova_mutex_t     mu;
+    nova_park_mutex_t     mu;
     int              state;    /* NOVA_ONCE_* constants */
     NovaOnceWaiter*  waiters;
 } Nova_Once;
 
 static inline Nova_Once* Nova_Once_static_new(void) {
     Nova_Once* o = (Nova_Once*)nova_alloc(sizeof(Nova_Once));
-    nova_mutex_init(&o->mu);
+    nova_park_mutex_init(&o->mu);
     o->state   = NOVA_ONCE_NEW;
     o->waiters = NULL;
     return o;
@@ -2127,22 +2161,22 @@ static inline nova_bool Nova_Once_method_run(Nova_Once* o) {
     if (__atomic_load_n(&o->state, __ATOMIC_ACQUIRE) == NOVA_ONCE_DONE)
         return false;
 
-    nova_mutex_lock(&o->mu);
+    nova_park_mutex_lock(&o->mu);
 
     if (o->state == NOVA_ONCE_DONE) {
-        nova_mutex_unlock(&o->mu);
+        nova_park_mutex_unlock(&o->mu);
         return false;
     }
     if (o->state == NOVA_ONCE_NEW) {
         o->state = NOVA_ONCE_RUNNING;
-        nova_mutex_unlock(&o->mu);
+        nova_park_mutex_unlock(&o->mu);
         return true;   /* this fiber is the runner */
     }
 
     /* state == RUNNING: another fiber is executing the once-body. */
     if (_nova_active_slot < 0) {
         /* Non-fiber: spin with CPU yield until DONE. */
-        nova_mutex_unlock(&o->mu);
+        nova_park_mutex_unlock(&o->mu);
         for (;;) {
             _nova_cpu_yield();
             if (__atomic_load_n(&o->state, __ATOMIC_ACQUIRE) == NOVA_ONCE_DONE)
@@ -2157,7 +2191,7 @@ static inline nova_bool Nova_Once_method_run(Nova_Once* o) {
     w.next     = o->waiters;
     o->waiters = &w;
     nova_sched_park_with_unlock(_nova_active_scope, _nova_active_slot,
-                                 (void(*)(void*))nova_mutex_unlock, &o->mu);
+                                 (void(*)(void*))nova_park_mutex_unlock, &o->mu);
     /* [item 19 root 3] cancel-aware resume: done() detaches the waiter list
      * before waking, so a still-linked waiter was woken by a scope-cancel bare
      * wake (state never reached DONE) — unlink and throw CANCEL. A detached
@@ -2166,12 +2200,12 @@ static inline nova_bool Nova_Once_method_run(Nova_Once* o) {
     {
         NovaFiberQueue* _cs = nova_sync_cancel_scope();
         if (_cs) {
-            nova_mutex_lock(&o->mu);
+            nova_park_mutex_lock(&o->mu);
             NovaOnceWaiter** pp = &o->waiters;
             bool linked = false;
             while (*pp) { if (*pp == &w) { linked = true; break; } pp = &(*pp)->next; }
             if (linked) *pp = w.next;
-            nova_mutex_unlock(&o->mu);
+            nova_park_mutex_unlock(&o->mu);
             if (linked) nova_sync_throw_cancel(_cs);
         }
     }
@@ -2182,7 +2216,7 @@ static inline nova_bool Nova_Once_method_run(Nova_Once* o) {
 /* done(): marks the once-body as complete. Wakes all parked waiters.
  * Must be called exactly once, by the fiber that received true from run(). */
 static inline nova_unit Nova_Once_method_done(Nova_Once* o) {
-    nova_mutex_lock(&o->mu);
+    nova_park_mutex_lock(&o->mu);
     /* Plan 103.5: always check (not just in NOVA_DEBUG) — calling done() on a
      * Fresh/Done/Poisoned Once is always a programming error that must surface
      * as a Nova runtime panic (nova_throw path), not a silent no-op.
@@ -2191,7 +2225,7 @@ static inline nova_unit Nova_Once_method_done(Nova_Once* o) {
      * this file (before call_once). nova_throw / Nova_Fail_fail come from
      * effects.h which is included before sync_primitives.h in nova_rt.h. */
     if (o->state != NOVA_ONCE_RUNNING) {
-        nova_mutex_unlock(&o->mu);
+        nova_park_mutex_unlock(&o->mu);
         Nova_Fail_fail(nova_str_from_cstr("Once.done() called without a matching run() returning true"));
         nova_throw(nova_str_from_cstr("Once.done() called without a matching run() returning true"));
     }
@@ -2202,7 +2236,7 @@ static inline nova_unit Nova_Once_method_done(Nova_Once* o) {
     __atomic_store_n(&o->state, NOVA_ONCE_DONE, __ATOMIC_RELEASE);
     NovaOnceWaiter* w = o->waiters;
     o->waiters = NULL;
-    nova_mutex_unlock(&o->mu);
+    nova_park_mutex_unlock(&o->mu);
     while (w) {
         NovaOnceWaiter* next = w->next;
         nova_sched_wake(w->scope, w->slot);
@@ -2282,21 +2316,21 @@ static inline nova_unit Nova_Once_method_call_once(Nova_Once* o, NovaClosBase* b
     if (_st == NOVA_ONCE_POISONED)
         NOVA_ONCE_REPANIC("Once: poisoned by a previous call_once panic");
 
-    nova_mutex_lock(&o->mu);
+    nova_park_mutex_lock(&o->mu);
 
     if (o->state == NOVA_ONCE_DONE) {
-        nova_mutex_unlock(&o->mu);
+        nova_park_mutex_unlock(&o->mu);
         return NOVA_UNIT;
     }
     if (o->state == NOVA_ONCE_POISONED) {
-        nova_mutex_unlock(&o->mu);
+        nova_park_mutex_unlock(&o->mu);
         NOVA_ONCE_REPANIC("Once: poisoned by a previous call_once panic");
     }
     if (o->state == NOVA_ONCE_RUNNING) {
         /* Another fiber is executing the body — wait. */
         if (_nova_active_slot < 0) {
             /* Non-fiber: spin until DONE or POISONED. */
-            nova_mutex_unlock(&o->mu);
+            nova_park_mutex_unlock(&o->mu);
             for (;;) {
                 _nova_cpu_yield();
                 _st = __atomic_load_n(&o->state, __ATOMIC_ACQUIRE);
@@ -2312,17 +2346,17 @@ static inline nova_unit Nova_Once_method_call_once(Nova_Once* o, NovaClosBase* b
         _oc_w.next     = o->waiters;
         o->waiters     = &_oc_w;
         nova_sched_park_with_unlock(_nova_active_scope, _nova_active_slot,
-                                     (void(*)(void*))nova_mutex_unlock, &o->mu);
+                                     (void(*)(void*))nova_park_mutex_unlock, &o->mu);
         /* [item 19 root 3] cancel-aware resume (see Once.run fiber path). */
         {
             NovaFiberQueue* _cs = nova_sync_cancel_scope();
             if (_cs) {
-                nova_mutex_lock(&o->mu);
+                nova_park_mutex_lock(&o->mu);
                 NovaOnceWaiter** pp = &o->waiters;
                 bool linked = false;
                 while (*pp) { if (*pp == &_oc_w) { linked = true; break; } pp = &(*pp)->next; }
                 if (linked) *pp = _oc_w.next;
-                nova_mutex_unlock(&o->mu);
+                nova_park_mutex_unlock(&o->mu);
                 if (linked) nova_sync_throw_cancel(_cs);
             }
         }
@@ -2334,7 +2368,7 @@ static inline nova_unit Nova_Once_method_call_once(Nova_Once* o, NovaClosBase* b
 
     /* state == NEW: we become the runner. */
     o->state = NOVA_ONCE_RUNNING;
-    nova_mutex_unlock(&o->mu);
+    nova_park_mutex_unlock(&o->mu);
 
     /* Run body with panic capture.
      * Plan 103.5: temporarily clear _nova_handler_Fail so that `throw` inside
@@ -2360,13 +2394,13 @@ static inline nova_unit Nova_Once_method_call_once(Nova_Once* o, NovaClosBase* b
     _nova_handler_Fail = _oc_saved_fail;
 
     /* Finalize state and wake all waiters. */
-    nova_mutex_lock(&o->mu);
+    nova_park_mutex_lock(&o->mu);
     __atomic_store_n(&o->state,
                      _oc_panicked ? NOVA_ONCE_POISONED : NOVA_ONCE_DONE,
                      __ATOMIC_RELEASE);
     NovaOnceWaiter* _oc_waiters = o->waiters;
     o->waiters = NULL;
-    nova_mutex_unlock(&o->mu);
+    nova_park_mutex_unlock(&o->mu);
     while (_oc_waiters) {
         NovaOnceWaiter* _oc_next = _oc_waiters->next;
         nova_sched_wake(_oc_waiters->scope, _oc_waiters->slot);
@@ -2537,12 +2571,12 @@ static inline nova_unit Nova_OnceGuard_consume_commit(Nova_OnceGuard* g) {
  * D174: abort = failed init. Once → POISONED; subsequent callers re-panic. */
 static inline nova_unit Nova_OnceGuard_consume_abort(Nova_OnceGuard* g) {
     Nova_Once* o = (Nova_Once*)(uintptr_t)(uint64_t)g->ptr;
-    nova_mutex_lock(&o->mu);
+    nova_park_mutex_lock(&o->mu);
     o->state = NOVA_ONCE_POISONED;
     /* Wake all waiters — they re-panic via call_once / run() on resume. */
     NovaOnceWaiter* cur = o->waiters;
     o->waiters = NULL;
-    nova_mutex_unlock(&o->mu);
+    nova_park_mutex_unlock(&o->mu);
     while (cur) {
         NovaOnceWaiter* next = cur->next;
         nova_sched_wake(cur->scope, cur->slot);
@@ -2552,6 +2586,219 @@ static inline nova_unit Nova_OnceGuard_consume_abort(Nova_OnceGuard* g) {
 }
 
 /* === END PLAN-103.9 CONSUME GUARDS === */
+
+/* ── Plan 244 (owner 2026-12-06): atomic cells ──────────────────────────
+ *
+ * `AtomicIntCell` / `AtomicBoolCell` (std/src/runtime/sync.nv): ONE atomic
+ * word behind an opaque handle, the `Mutex(*())` shape. A .nv wrapper
+ * record over the #no_copy value atomic would inherit #no_copy (D447
+ * poisons through by-value fields) and could not sit in a copyable
+ * record — the whole point of the cell. The handle copies; the word
+ * stays single.
+ *
+ * Uncollectable like the mutex: the handle may live in a bare stack
+ * local while workers materialize, and Boehm can miss that root on
+ * Windows (see Nova_Mutex_static_new). A cell is long-lived by design. */
+
+typedef struct { nova_int v; } Nova_AtomicIntCell;
+typedef struct { nova_bool v; } Nova_AtomicBoolCell;
+
+static inline Nova_AtomicIntCell* Nova_AtomicIntCell_static_new(nova_int v) {
+    Nova_AtomicIntCell* c = (Nova_AtomicIntCell*)nova_alloc_uncollectable(sizeof(Nova_AtomicIntCell));
+    __atomic_store_n(&c->v, v, __ATOMIC_RELAXED);
+    return c;
+}
+static inline nova_int Nova_AtomicIntCell_method_load_MemOrdering(const Nova_AtomicIntCell* c, const Nova_MemOrdering* ord) { return __atomic_load_n(&c->v, nova_mo_c(ord)); }
+static inline nova_int Nova_AtomicIntCell_method_load(const Nova_AtomicIntCell* c) { return __atomic_load_n(&c->v, __ATOMIC_SEQ_CST); }
+static inline nova_unit Nova_AtomicIntCell_method_store_MemOrdering(Nova_AtomicIntCell* c, nova_int v, const Nova_MemOrdering* ord) { __atomic_store_n(&c->v, v, nova_mo_c(ord)); return NOVA_UNIT; }
+static inline nova_unit Nova_AtomicIntCell_method_store_int(Nova_AtomicIntCell* c, nova_int v) { __atomic_store_n(&c->v, v, __ATOMIC_SEQ_CST); return NOVA_UNIT; }
+static inline nova_int Nova_AtomicIntCell_method_swap_MemOrdering(Nova_AtomicIntCell* c, nova_int v, const Nova_MemOrdering* ord) { return __atomic_exchange_n(&c->v, v, nova_mo_c(ord)); }
+static inline nova_int Nova_AtomicIntCell_method_swap_int(Nova_AtomicIntCell* c, nova_int v) { return __atomic_exchange_n(&c->v, v, __ATOMIC_SEQ_CST); }
+static inline nova_int Nova_AtomicIntCell_method_fetch_add_MemOrdering(Nova_AtomicIntCell* c, nova_int v, const Nova_MemOrdering* ord) { return __atomic_fetch_add(&c->v, v, nova_mo_c(ord)); }
+static inline nova_int Nova_AtomicIntCell_method_fetch_add_int(Nova_AtomicIntCell* c, nova_int v) { return __atomic_fetch_add(&c->v, v, __ATOMIC_SEQ_CST); }
+static inline nova_int Nova_AtomicIntCell_method_fetch_sub_MemOrdering(Nova_AtomicIntCell* c, nova_int v, const Nova_MemOrdering* ord) { return __atomic_fetch_sub(&c->v, v, nova_mo_c(ord)); }
+static inline nova_int Nova_AtomicIntCell_method_fetch_sub_int(Nova_AtomicIntCell* c, nova_int v) { return __atomic_fetch_sub(&c->v, v, __ATOMIC_SEQ_CST); }
+static inline NovaTuple_CasRawInt Nova_AtomicIntCell_method_cmpxchg(Nova_AtomicIntCell* c, nova_int e, nova_int d, nova_bool weak, const Nova_MemOrdering* s, const Nova_MemOrdering* f) {
+    nova_bool ok = (nova_bool)__atomic_compare_exchange_n(&c->v, &e, d, weak, nova_mo_c(s), nova_mo_c(f));
+    NovaTuple_CasRawInt r; r.ok = ok; r.witness = e; return r;
+}
+/* The SeqCst door without enum arguments: an enum literal at an extern
+ * call site is a heap allocation (`nova_make_MemOrdering_*`), which the
+ * select arbiter's hot path cannot pay per operation. */
+static inline NovaTuple_CasRawInt Nova_AtomicIntCell_method_cmpxchg_sc(Nova_AtomicIntCell* c, nova_int e, nova_int d, nova_bool weak) {
+    nova_bool ok = (nova_bool)__atomic_compare_exchange_n(&c->v, &e, d, weak, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+    NovaTuple_CasRawInt r; r.ok = ok; r.witness = e; return r;
+}
+
+static inline Nova_AtomicBoolCell* Nova_AtomicBoolCell_static_new(nova_bool v) {
+    Nova_AtomicBoolCell* c = (Nova_AtomicBoolCell*)nova_alloc_uncollectable(sizeof(Nova_AtomicBoolCell));
+    __atomic_store_n(&c->v, v, __ATOMIC_RELAXED);
+    return c;
+}
+static inline nova_bool Nova_AtomicBoolCell_method_load_MemOrdering(const Nova_AtomicBoolCell* c, const Nova_MemOrdering* ord) { return __atomic_load_n(&c->v, nova_mo_c(ord)); }
+static inline nova_bool Nova_AtomicBoolCell_method_load(const Nova_AtomicBoolCell* c) { return __atomic_load_n(&c->v, __ATOMIC_SEQ_CST); }
+static inline nova_unit Nova_AtomicBoolCell_method_store_MemOrdering(Nova_AtomicBoolCell* c, nova_bool v, const Nova_MemOrdering* ord) { __atomic_store_n(&c->v, v, nova_mo_c(ord)); return NOVA_UNIT; }
+static inline nova_unit Nova_AtomicBoolCell_method_store_bool(Nova_AtomicBoolCell* c, nova_bool v) { __atomic_store_n(&c->v, v, __ATOMIC_SEQ_CST); return NOVA_UNIT; }
+static inline nova_bool Nova_AtomicBoolCell_method_swap_MemOrdering(Nova_AtomicBoolCell* c, nova_bool v, const Nova_MemOrdering* ord) { return __atomic_exchange_n(&c->v, v, nova_mo_c(ord)); }
+static inline nova_bool Nova_AtomicBoolCell_method_swap_bool(Nova_AtomicBoolCell* c, nova_bool v) { return __atomic_exchange_n(&c->v, v, __ATOMIC_SEQ_CST); }
+
+/* ── Plan 244 (owner 2026-12-06): direct fiber park/wake for .nv ────────
+ *
+ * The std layer (std/src/runtime/sync.nv) exposes three functions over
+ * this block: `fiber_wake_token()`, `fiber_wake(scope, slot)` and
+ * `fiber_park_until_ns(pred, timeout_ns)`. They exist so that a wait
+ * written in Nova parks the fiber DIRECTLY (one scheduler park with a
+ * readiness predicate) instead of building a Mutex+Condvar tower per
+ * wait — the measured remainder of the nvchan `select` gap over the
+ * builtin select (plan 244, 0.1.12).
+ *
+ * Contract (mirrored in the spec amendment to D92/D93):
+ *  - the predicate is the READINESS condition; it is re-checked on every
+ *    wake, so a spurious wake is harmless (park_until re-parks);
+ *  - a wake racing the check-then-park window is latched by the park
+ *    latch (NIL/WAIT/READY/DISPATCHED) — nothing is lost;
+ *  - `fiber_wake` on a token whose fiber is not parked is a no-op, but
+ *    the token is only VALID while its fiber is alive and registered:
+ *    the caller synchronises token hand-out and wake through its own
+ *    lock, exactly the discipline a Condvar waiter gets from `cv->mu`
+ *    (a wake through a stale slot is the №656 hazard);
+ *  - a scope cancel interrupts the park and throws, like Condvar.wait;
+ *  - timeout < 0 means "no deadline". The deadline state is a HEAP block
+ *    because the timer handle must stay valid until the loop processes
+ *    its close, which may be after this call returns (the woken fiber
+ *    can resume on another worker). The handle is created on the loop of
+ *    the parking moment and closed through `nova_loop_defer_close`
+ *    (Plan 83.10.2: the close runs on the owning loop's thread) — never
+ *    touched from the resuming thread; that cross-thread touch is the
+ *    376 class. */
+
+typedef struct { nova_int scope; nova_int slot; } NovaTuple_WakeToken;
+
+static inline NovaTuple_WakeToken nova_fn_fiber_wake_token(void) {
+    return (NovaTuple_WakeToken){
+        (nova_int)(intptr_t)_nova_active_scope,
+        (nova_int)_nova_active_slot };
+}
+
+static inline nova_unit nova_fn_fiber_wake_raw(nova_int scope_p, nova_int slot) {
+    if (scope_p == 0 || slot < 0) return NOVA_UNIT;
+    nova_sched_wake((NovaFiberQueue*)(intptr_t)scope_p, (int)slot);
+    return NOVA_UNIT;
+}
+
+typedef struct {
+    NovaClosBase*    pred;        /* user readiness closure */
+    NovaFiberQueue*  scope;
+    int              slot;
+    int              mark;        /* wait mark for cancel detection */
+    uv_timer_t       timer;       /* armed only when has_deadline */
+    nova_atomic_int  timed_out;
+    nova_atomic_int  closed;      /* check-and-set: fire cb vs retirement */
+    nova_bool        has_deadline;
+    /* Heap only when has_deadline: the timer handle must stay valid until
+     * the owning loop runs the deferred close (possibly after the call
+     * returns). Without a deadline the ctx lives on the stack. */
+} NovaFiberParkCtx;
+
+/* Deadline fire, on the timer's own loop thread: publish the timeout and
+ * wake the parked fiber. Once `closed` is set (retirement started) the
+ * callback must not touch anything but the flag. */
+static void _nova_fiber_park_dl_cb(uv_timer_t* h) {
+    NovaFiberParkCtx* c = (NovaFiberParkCtx*)h->data;
+    if (__atomic_exchange_n(&c->closed, 1, __ATOMIC_ACQ_REL)) return;
+    __atomic_store_n(&c->timed_out, 1, __ATOMIC_RELEASE);
+    nova_sched_wake(c->scope, c->slot);
+}
+
+static void _nova_fiber_park_dl_close_cb(uv_handle_t* h) {
+    /* The last user of the heap ctx: libuv guarantees no more timer
+     * callbacks once the close is initiated on the owning loop. */
+    nova_free_uncollectable(h->data);
+}
+
+/* The readiness predicate handed to nova_sched_park_until: user
+ * readiness OR deadline OR cancel — any of them ends the park, the
+ * caller classifies afterwards. */
+static nova_bool _nova_fiber_park_ready(void* p) {
+    NovaFiberParkCtx* c = (NovaFiberParkCtx*)p;
+    if (((nova_bool (*)(void*))c->pred->fn)(c->pred->env)) return true;
+    if (c->has_deadline &&
+        __atomic_load_n(&c->timed_out, __ATOMIC_ACQUIRE)) return true;
+    if (nova_sync_cancel_scope()) return true;
+    return nova_cancel_mask_load(mco_running()) == 0 &&
+           nova_sched_wait_interrupted(c->scope, c->slot, c->mark);
+}
+
+/* Returns 0 = woken (user predicate true), 1 = timed out. A scope cancel
+ * throws (the Condvar.wait shape); it does not return. */
+static inline nova_int nova_fn_fiber_park_until_ns(NovaClosBase* pred,
+                                                   nova_int timeout_ns) {
+    mco_coro* co = mco_running();
+    if (!co) {
+        nv_panic(nova_str_from_cstr(
+            "fiber_park_until: not a fiber — nothing to park"));
+    }
+    nova_bool has_dl = timeout_ns >= 0;
+    NovaFiberParkCtx  stack_ctx;
+    NovaFiberParkCtx* c = has_dl
+        ? (NovaFiberParkCtx*)nova_alloc_uncollectable(sizeof(NovaFiberParkCtx))
+        : &stack_ctx;
+    memset(c, 0, sizeof(*c));
+    c->pred  = pred;
+    c->scope = _nova_active_scope;
+    c->slot  = _nova_active_slot;
+    c->mark  = nova_sched_wait_mark(c->scope, c->slot);
+    c->has_deadline = has_dl;
+    if (has_dl) {
+        uv_loop_t* loop = nova_current_loop();
+        int rc = uv_timer_init(loop, &c->timer);
+        if (rc != 0) {
+            fprintf(stderr, "nova: fiber_park_until: uv_timer_init failed: %s\n",
+                    uv_strerror(rc));
+            abort();
+        }
+        c->timer.data = c;
+        uint64_t ms = ((uint64_t)timeout_ns + 999999u) / 1000000u;
+        if (ms < 1) ms = 1;
+        rc = nova_timer_start_rel(&c->timer, _nova_fiber_park_dl_cb, ms);
+        if (rc != 0) {
+            fprintf(stderr, "nova: fiber_park_until: uv_timer_start failed: %s\n",
+                    uv_strerror(rc));
+            abort();
+        }
+    }
+    nova_sched_park_until(c->scope, c->slot, _nova_fiber_park_ready, c);
+    /* Classify. User readiness wins over a simultaneous timeout/cancel:
+     * the value is there, take it. */
+    nova_bool woken = ((nova_bool (*)(void*))pred->fn)(pred->env);
+    /* Read the outcome BEFORE retiring the timer: the deferred close
+     * frees the heap ctx on the owning loop's thread, which may run
+     * concurrently with us when this fiber resumed on another worker. */
+    nova_bool timed_out = has_dl &&
+        __atomic_load_n(&c->timed_out, __ATOMIC_ACQUIRE);
+    if (has_dl) {
+        /* Retire the timer: `closed` stops the fire callback from using
+         * the ctx (check-and-set — exactly one side claims it), and the
+         * close runs on the timer's own loop, which frees the heap ctx.
+         * Safe from any thread (nova_loop_defer_close marshals). */
+        (void)__atomic_exchange_n(&c->closed, 1, __ATOMIC_ACQ_REL);
+        nova_loop_defer_close(c->timer.loop, (uv_handle_t*)&c->timer,
+                              _nova_fiber_park_dl_close_cb);
+    }
+    if (woken) return 0;
+    /* Cancel: same policy as Condvar.wait — a supervised-scope cancel
+     * throws its scope's error, an interrupt throws CANCEL, unless the
+     * fiber's cancel mask suppresses it. */
+    {
+        NovaFiberQueue* cscope = nova_sync_cancel_scope();
+        if (cscope) nova_sync_throw_cancel(cscope);
+        if (nova_sched_wait_interrupted(c->scope, c->slot, c->mark) &&
+            nova_cancel_mask_load(mco_running()) == 0) {
+            nova_throw_cancel_reason(nova_str_from_cstr("scope cancelled"), NULL);
+        }
+    }
+    return timed_out ? 1 : 0;
+}
 
 #ifdef __cplusplus
 }

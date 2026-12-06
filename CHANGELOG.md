@@ -13,6 +13,208 @@ its own notes in `docs/dev/`.
 
 ## [Unreleased]
 
+## [0.1.13] - Unreleased
+
+Oracle 0.1.13 (alpha) speeds up the ready path of `select` over the
+nvchan channels, removes the shared-header runtime state that blocked
+per-module compilation, and fixes generic monomorphization leaking local
+promotion across bodies. Oracle compiles Nova to C and then to a native
+binary.
+
+### Changed
+
+- Code generation no longer clones its binding tables at every scope
+  entry: a write journal with rollback replaces the copies, and the
+  emitted C is byte-identical (verified on all 930 conformance artifacts).
+  On the Canopus build (Selectel, clang/lld, 14 workers) the codegen phase
+  fell from ~36 s to ~2.4 s, and a clean build from ~79 s to ~46 s
+  (plan 297, D506).
+- Experimental per-module compilation behind `NOVA_MULTI_TU=1` (plan 297,
+  D506): each module gets its own translation unit, unchanged units keep
+  their object files (keyed by the unit text, flags, toolchain and the
+  headers from `-MD`), and units compile in parallel with a ThinLTO link.
+  A one-file edit of Canopus rebuilds 1 of 90 objects (clean ~50 s, edit
+  ~43 s against ~125/~117 s on the previous single-unit path). The flag
+  stays opt-in until the remaining shared-state work lands.
+
+- The ready path of `select` over `std.concurrency.nvchan` no longer
+  registers and unregisters waiters when an arm can fire at once: a
+  two-phase probe fires ready arms without registration, one wake token
+  is written per `select`, channel notify counters skip needless condvar
+  wakeups, and up to eight arms use an inline list instead of a heap
+  vector. Measured on 100,000 ready two-arm selects (release, Clang,
+  paired interleaved runs): ~16.5 ms against ~17.6 ms before; the
+  blocking ping-pong of 20,000 parked selects improved from ~1.2x to
+  ~1.13x of the built-in channel (plan 244).
+
+### Fixed
+
+- Mutable runtime state declared in shared headers (`os_arg` argv/argc
+  triple, panic location pool, idle-dump TLS) now has a single definition
+  in `runtime.c` with `extern` declarations: a multi-TU build no longer
+  gets a private copy per translation unit (the blocker for enabling
+  per-module compilation by default; proven by `nm` on a two-TU probe).
+- A generic instantiation no longer inherits another function's promoted
+  locals: taking the address of a primitive or value-record local in one
+  function corrupted monomorphized bodies emitted after it (for example
+  `Vec[byte] @equal` gained an indirection on a by-value parameter and
+  failed to compile). Function-level promotion sets are now scoped to
+  their body on the monomorphization path as well.
+- `AtomicPtrCell[T]` joins the atomic cell family in `std.runtime.sync`
+  (blocked by the monomorphization defect above).
+
+## [0.1.12] - 2026-12-06
+
+Oracle 0.1.12 (alpha) moves the bulk memory operations to pointer methods,
+keeps string byte views off the heap, and fixes a supervised deadline that
+could be lost and an early return from a supervised block that could crash.
+Oracle compiles Nova to C and then to a native binary.
+
+### Added
+
+- The pointer signed-difference method is `p.offset_from(q)` (D216 amend
+  2026-12-06): `p - q` in elements, order is the sign, and the name forms
+  the inverse pair with `p.offset(n)`. The former name `dist` is retracted
+  with a hard error on pointer receivers (`E_POINTER_DIST_RENAMED`);
+  user-defined `@dist` methods on other types are unaffected.
+- Unsafe pointer methods for bulk memory (plan 174.5, D216):
+  `p.copy_from(src, n)` copies `n` elements from `src` into `p` (overlap is
+  allowed); `copy_from_nonoverlapping` requires ranges that do not overlap.
+  `p.copy_to(dst, n)` copies `n` elements from `p` into `dst`, with the same
+  two forms. `p.zero_elements(n)` zeroes `n` elements, `p.fill_bytes(v, n)`
+  fills `n` bytes with the byte `v`, and `p.compare_bytes(q, n)` compares
+  `n` bytes in unsigned order and returns exactly `-1`, `0` or `1`. The
+  checker requires an `unsafe` block (`E_UNSAFE_REQUIRED`), a writable
+  pointee for the methods that write (`E_POINTER_RO_ASSIGN`), and types
+  `fill_bytes` and `compare_bytes` by their pointee
+  (`E_PTR_BULK_BYTE_METHOD`): their count is in bytes, so a pointer to a
+  wider element is refused.
+- Direct fiber parking for Nova code (plan 244, D93 amend 2026-12-06):
+  `fiber_wake_token()` returns the current fiber's wake token,
+  `fiber_wake(token)` wakes that fiber (a no-op if it is not parked; the
+  scheduler latch keeps a wake that races the park), and
+  `fiber_park_until(pred, deadline)` parks the fiber until `pred` holds,
+  the optional `Duration` deadline passes, or the enclosing scope is
+  cancelled. New reference cells `AtomicIntCell` and `AtomicBoolCell`
+  keep atomic state inside copyable records: the cell is a handle, so the
+  D447 no-copy rule for embedded atomics is not triggered.
+- `select` over the Nova-level channels of `std.concurrency.nvchan`
+  (`Chan`, `ChanTx`, `ChanRx`; plan 244, phase 2): the `select` statement
+  arbitrates ready and blocking receive and send arms, timer channels and
+  cancellation, with branch waiters and the arbiter pooled per fiber. All
+  arms of one `select` must belong to one channel family: mixing `nvchan`
+  channels and the built-in `Channel` is refused by the checker
+  (`E_SELECT_CHANNEL_FAMILIES`), and `select` used as a value is refused
+  by name (`E_SELECT_VALUE`). The built-in `Channel` keeps its previous
+  runtime path (see Known issues for the measured performance gap).
+
+### Changed
+
+- ASCII case conversion, string concatenation and lossy UTF-8 decoding
+  write their result directly into a single owned byte buffer. ASCII case
+  conversion still reuses the input when no byte needs changing.
+- Unicode normalization avoids temporary scalar arrays for already composed
+  starter sequences that can be verified without a buffer. When normalization
+  needs a working array, it orders and composes scalars in place. Unicode
+  casing creates its output builder only when a character changes (row 2170).
+- `StringBuilder` appends strings, characters and repeated text without
+  temporary byte views. Prefix and suffix checks compare existing bytes
+  directly. These operations need no allocation when capacity is sufficient
+  (row 2170).
+- Oracle keeps the descriptor of the read-only byte view of a string
+  (`s.bytes()`) in a stack slot of the caller when the view does not escape:
+  as a direct argument of a call to a declaration that keeps no such
+  parameter -- by position or by name -- as a read-only binding read in
+  place, in `main`, and as the result of a function read where it does not
+  escape. The bytes stay in the source string. A view that is stored, or
+  handed to a callable value (a closure, a function parameter), is allocated
+  as before (D488; row 2178).
+
+### Removed
+
+- Oracle rejects calls to the retired built-in scalar `T.try_parse(str)`
+  before code generation and no longer ships the associated C parsers
+  (row 1007). Use the corresponding `str.to_*` method. User-defined methods
+  named `try_parse` still work.
+- `RawMem.copy`, `copy_nonoverlapping`, `copy_n`,
+  `copy_n_nonoverlapping`, `zero_n`, `fill` and `compare`. `RawMem` keeps
+  allocation and free only.
+- The exact runner of `nova test`: every `nova:expect` pin must name the
+  line the diagnostic is reported on, and a negative fixture passes only
+  when it reports exactly its pinned errors (No.2153). A missing pin used
+  to count as a pass.
+
+### Fixed
+
+- Raw pointer results from methods on specialized vectors now use the
+  concrete element type in generated C, preserving read-only pointers and
+  scaling offsets by the element size (row 2173).
+- Field and pair literals work with transparent map aliases such as
+  `JsonObject`. Field shorthand uses the variable names as string keys and
+  preserves insertion order in `IndexMap`.
+- The deadline of `supervised(timeout: ...)` or `supervised(deadline: ...)`
+  is no longer lost when it fires while the owner runs between two waits of
+  the same block, for example right after a mutex hand-off or a notify
+  (row 2184). The block now keeps the fired deadline until it exits.
+- A `return` from the body of `supervised(cancel: ...)` with an
+  already-cancelled token no longer crashes with a segmentation fault: the
+  block's exit now waits for the driver's cancel job before the frame goes
+  away.
+- A panic thrown as a typed value keeps its payload when it crosses a
+  fiber, and the failure a `Supervisor` decided on is visible inside its
+  `on_child_fail` callback (No.708).
+- The checker rejects tuples and unit variants in record value positions,
+  and reports one positional arity error per method call (No.2153).
+- An unknown method on a primitive and an argument of the wrong type in a
+  generic method call are each reported once, not twice.
+- `nova check` now refuses `fill_bytes` and `compare_bytes` on a pointer
+  bound without an annotation, such as `mut p = v.ptr()` for a `Vec[int]`.
+  Before, only the build refused it.
+
+- The early-deadline timer of `supervised(timeout: ...)` /
+  `supervised(deadline: ...)` no longer touches its libuv handle from a
+  foreign worker thread: fibers migrate between workers, and the disarm
+  issued `uv_timer_stop`/`uv_close` wherever the fiber happened to exit,
+  corrupting the owning loop's timer heap (the Canopus hub SIGSEGV class,
+  defect 376; the crash then surfaced in unrelated loop operations). The
+  teardown is now routed to the owning loop, exactly one `uv_close` is
+  issued by the CAS winner, and the libuv-facing half of the timer lives
+  in an uncollectable block freed by its own close callback.
+- Channel timers decide fire-versus-cancel with an atomic claim instead
+  of a plain flag: the `nvchan_after` fire/cancel race could issue
+  `uv_close` twice, and cancelling an already-fired timer read freed
+  memory; the `Time.after` family had the same non-atomic claim, marked
+  "MUST become atomic under M:N" before M:N became the default.
+- The `TimerMetrics` counters are atomic under M:N and no longer lose
+  increments; the longest-pending gauge uses a CAS max.
+
+### Upgrading
+
+- Replace the removed `RawMem` functions with the pointer methods above.
+  `RawMem.copy(src, dst, n)` becomes `dst.copy_from(src, n)` and
+  `RawMem.copy_n(src, dst, n)` becomes `dst.copy_from(src, n)`;
+  `RawMem.fill(dst, v, n)` becomes `dst.fill_bytes(v, n)`,
+  `RawMem.zero_n(dst, n)` becomes `dst.zero_elements(n)`, and
+  `RawMem.compare(a, b, n)` becomes `a.compare_bytes(b, n)`. The calls stay
+  inside an `unsafe` block.
+- In negative fixtures, put each `nova:expect` pin on the line the compiler
+  reports, and pin every error a fixture is expected to produce.
+
+### Known issues
+
+- An unhandled typed `Fail` prints `nova: unhandled Fail: <typed err>`
+  instead of naming the type (row 692).
+- `select` over `std.concurrency.nvchan` is slower than over the built-in
+  `Channel` on the READY path. Measured on 100,000 ready two-arm selects
+  (release, Clang, paired interleaved runs): nvchan takes ~17.6 ms against
+  ~3.3 ms for the built-in channel, with no allocations on either side.
+  The BLOCKING path is at parity class since the CAS arbiter and the
+  direct fiber park (plan 244, 2026-12-06): a ping-pong of 20,000 parked
+  selects runs in ~137 ms against ~117 ms for the built-in (~1.2×, was
+  ~2.3×), with the same allocation profile. The remaining ready-path gap
+  is the per-arm probe/registration machinery and the channel mutex, not
+  the arbiter; closing it is tracked in plan 244.
+
 ## [0.1.11] - 2026-12-02
 
 Oracle 0.1.11 (alpha) fixes cancellation through network layers, process
@@ -544,7 +746,8 @@ tracks it.
   a timer was not measured, and the timer fix above does not close the item
   (row 2026).
 
-[Unreleased]: https://github.com/nv-lang/nova/compare/oracle-v0.1.11...HEAD
+[Unreleased]: https://github.com/nv-lang/nova/compare/oracle-v0.1.12...HEAD
+[0.1.12]: https://github.com/nv-lang/nova/compare/oracle-v0.1.11...oracle-v0.1.12
 [0.1.11]: https://github.com/nv-lang/nova/compare/oracle-v0.1.10...oracle-v0.1.11
 [0.1.10]: https://github.com/nv-lang/nova/compare/oracle-v0.1.9...oracle-v0.1.10
 [0.1.7]: https://github.com/nv-lang/nova/compare/oracle-v0.1.6...oracle-v0.1.7

@@ -921,7 +921,9 @@ checked Carina build reject the explicit postfix notation.
 D216 defines typed pointers as non-null. Represent a nullable C pointer
 as `Option[*T]`. Use `unsafe` for pointer arithmetic and operations on
 `*uninit T`. Plain `p.read()` and `p.write(v)` on initialized typed
-pointers follow the pointer's access mode.
+pointers follow the pointer's access mode. The signed element distance
+between two pointers is `p.offset_from(q)`; the former name `dist` is
+retracted with a diagnostic (Oracle 0.1.12).
 
 ### Reference types
 
@@ -952,6 +954,11 @@ fn main() Io -> () {
 ```
 
 [Executable example](../spec_tests/conformance/standalone/spec_reference_return_example.nv).
+
+Bulk memory operations use unsafe pointer methods. `copy_from`, `copy_to`,
+their non-overlapping variants and `zero_elements` count elements.
+`fill_bytes` and `compare_bytes` operate on byte pointers.
+[D216](decisions/02-types.md#current-d216).
 
 **Linearity through a pointer** ([D216](decisions/02-types.md#current-d216)):
 `p.write(v)` / `p.write_at(i, v)` and `p.read()` / `p.read_at(i)` copy, for an ordinary `T` only;

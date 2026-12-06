@@ -489,18 +489,25 @@ amend) — use `&x` for both: a `mut` binding auto-infers `*mut T`, a `ro`
 binding gives `*T`. Enforcement: `#realtime` ban, lvalue validation
 (E_AMP_LITERAL / E_AMP_RECORD_LITERAL / E_ARRAY_INDEX_PTR_BANNED).
 
-### RawMem intrinsics (bulk memory ops)
+### Bulk memory ops (pointer methods)
+
+Bulk copy / fill / zero / compare are unsafe METHODS of the raw pointer
+(D216, Oracle 0.1.12); the `RawMem.copy` / `fill` / `compare` intrinsics are
+retired. The count is in elements — for `*u8` that is bytes; a negative count
+or a byte size that does not fit `size_t` panics before any access.
 
 ```nova
-import std.runtime.raw_mem.{RawMem}
-
 unsafe {
-    RawMem.copy(src, dst, n_bytes)              // memmove-safe
-    RawMem.copy_nonoverlapping(src, dst, n)     // memcpy fast-path
-    RawMem.fill(dst, byte_value, n)             // memset
-    ro cmp = RawMem.compare(a, b, n)            // memcmp
+    dst.copy_from(src, n_bytes)
+    dst.copy_from_nonoverlapping(src, n)            // memcpy fast-path
+    dst.fill_bytes(byte_value, n)
+    ro cmp = a.compare_bytes(b, n)
+    wide_dst.zero_elements(n)
 }
 ```
+
+`RawMem` keeps allocation only (`RawMem.alloc` / `alloc_uncollectable` /
+`free_uncollectable`).
 
 ### Typed read/write on a primitive `*T`
 
@@ -544,8 +551,8 @@ export unsafe fn read_first_byte(p *u8) -> u8 {
 ```nova
 // extern "nova" unsafe fn — requires unsafe {} at call site
 // pointee-mut written postfix: `*mut u8` = writable target (FINAL, Plan 138.5)
-extern "nova" unsafe fn RawMem.copy(src *u8, dst *mut u8, n int) -> ()
-extern "nova" unsafe fn RawMem.fill(dst *mut u8, byte_value u8, n int) -> ()
+extern "nova" unsafe fn RawMem.alloc(n int) -> *mut u8
+extern "nova" unsafe fn RawMem.free_uncollectable(ptr *mut u8) -> ()
 ```
 
 ### Calling an unsafe function
@@ -553,7 +560,7 @@ extern "nova" unsafe fn RawMem.fill(dst *mut u8, byte_value u8, n int) -> ()
 ```nova
 // Caller MUST wrap in unsafe {}  — E_UNSAFE_CALL_REQUIRES_WRAP otherwise
 unsafe {
-    RawMem.copy(src_ptr, dst_ptr, n)
+    ro buf = RawMem.alloc(64)
     ro b = read_first_byte(src_ptr)
 }
 ```

@@ -467,8 +467,7 @@ void nova_runtime_dump_state(const char* reason) {
             int show = cap < 128 ? cap : 128;
             fprintf(stderr, "[w.%d.parked  cap=%d] ", wi, cap);
             for (int i = 0; i < show; i++) {
-                nova_bool* _pk = nova_sched_parked_at(st, i);
-                fputc(_pk && *_pk ? '1' : '0', stderr);
+                fputc(nova_sched_parked_load(st, i) ? '1' : '0', stderr);
             }
             fputc('\n', stderr);
             {
@@ -489,8 +488,7 @@ void nova_runtime_dump_state(const char* reason) {
             int detail_max = count < cap ? count : cap;
             int alive_non_parked = 0;
             for (int i = 0; i < detail_max; i++) {
-                nova_bool* _pk_p = nova_sched_parked_at(st, i);
-                bool pk = _pk_p && *_pk_p;
+                bool pk = (bool)nova_sched_parked_load(st, i);
                 /* Plan 83-go-cmn Ф.2: park_state of the parked_co replaces pwake. */
                 mco_coro** _pco_p = nova_sched_parked_co_at(st, i);
                 mco_coro* _pco = _pco_p ? *_pco_p : NULL;
@@ -560,8 +558,8 @@ void nova_runtime_dump_state(const char* reason) {
             if (mc == MCO_DEAD) { dead_count++; continue; }
             alive_count++;
             NovaSpawnCtxBase* base = (NovaSpawnCtxBase*)mco_get_user_data(co);
-            bool pk = (sst && i < sup_cap && nova_sched_parked_at(sst, i))
-                ? *nova_sched_parked_at(sst, i) : 0;
+            bool pk = (sst && i < sup_cap)
+                ? (bool)nova_sched_parked_load(sst, i) : 0;
             /* Plan 83-go-cmn Ф.2: park_state replaces pwake. */
             int pw = (int)nova_park_state_load(co);
             fprintf(stderr,
@@ -651,8 +649,7 @@ bool nova_runtime_has_stuck_fibers(void) {
         for (int i = 0; i < detail_max; i++) {
             mco_coro* co = s->fibers ? s->fibers[i] : NULL;
             if (!co) continue;
-            nova_bool* pk_p = nova_sched_parked_at(st, i);
-            bool pk = pk_p && *pk_p;
+            bool pk = (bool)nova_sched_parked_load(st, i);
             /* Same "stuck_alive" test as nova_runtime_dump_state's per-slot
              * detail loop: alive (SUSPENDED) but not cooperatively parked —
              * a legitimately-idle fiber (e.g. an accept-loop parked in
@@ -909,6 +906,7 @@ void* nova_spawn_pool_acquire(size_t size) {
         if (p) {
             NovaSpawnCtxBase* base = (NovaSpawnCtxBase*)p;
             base->_nova_pool_size = 0;  /* mark "not from pool" */
+            base->_nova_select_pool = NULL;  /* Plan 244 Ф.2: never rely on zero-fill */
         }
         return p;
     }
@@ -923,6 +921,7 @@ void* nova_spawn_pool_acquire(size_t size) {
         if (p) {
             NovaSpawnCtxBase* base = (NovaSpawnCtxBase*)p;
             base->_nova_pool_size = _nova_spawn_pool_class_size[cls];
+            base->_nova_select_pool = NULL;
         }
         return p;
     }
@@ -947,6 +946,7 @@ void* nova_spawn_pool_acquire(size_t size) {
     if (p) {
         NovaSpawnCtxBase* base = (NovaSpawnCtxBase*)p;
         base->_nova_pool_size = _nova_spawn_pool_class_size[cls];
+        base->_nova_select_pool = NULL;
     }
     return p;
 }
@@ -1085,12 +1085,12 @@ static void _nova_resume_restore_ctx_tls(void* vctx) {
         _nova_active_finalizer_stack  = base->_nova_saved_finalizer_stack;
         NovaFiberQueue* fscope = base->_nova_fiber_scope;
         int fslot = base->_nova_worker_slot;
-        if (fslot < fscope->count && fscope->fiber_effect_snapshot[fslot]) {
+        if (fslot < __atomic_load_n(&fscope->count, __ATOMIC_ACQUIRE) && fscope->fiber_effect_snapshot[fslot]) {
             nova_effect_snapshot_restore(fscope->fiber_effect_snapshot[fslot]);
         }
         /* Plan 201 trace-per-fiber: point at this fiber's OWN persistent
          * error-diag bucket regardless of which OS thread resumes it. */
-        if (fslot < fscope->count && fscope->fiber_error_state[fslot]) {
+        if (fslot < __atomic_load_n(&fscope->count, __ATOMIC_ACQUIRE) && fscope->fiber_error_state[fslot]) {
             _nova_error_state_p = fscope->fiber_error_state[fslot];
         }
     } else if (base && base->_nova_worker_slot <= -2 && base->_nova_fiber_scope) {
@@ -1134,7 +1134,7 @@ static void _nova_resume_save_ctx_tls(void* vctx) {
     if (base->_nova_fiber_scope && base->_nova_worker_slot >= 0) {
         NovaFiberQueue* fscope = base->_nova_fiber_scope;
         int fslot = base->_nova_worker_slot;
-        if (fslot < fscope->count && fscope->fiber_effect_snapshot[fslot]) {
+        if (fslot < __atomic_load_n(&fscope->count, __ATOMIC_ACQUIRE) && fscope->fiber_effect_snapshot[fslot]) {
             nova_effect_snapshot_save(fscope->fiber_effect_snapshot[fslot]);
         }
     }
@@ -1594,6 +1594,35 @@ static void _worker_main(void* arg) {
  * Decl extern в nova_rt.h, definition здесь — ровно одна копия. */
 uint64_t nova_hash_seed_k0 = 0;
 uint64_t nova_hash_seed_k1 = 0;
+
+/* Plan 244 Ф.2: nvchan `select` waiter-pool stats — the ONE definition
+ * (declared extern in channels.h; a header `static` would split the
+ * counters across the parts of a split CU). */
+nova_atomic_int _nova_select_pool_takes;
+nova_atomic_int _nova_select_pool_misses;
+
+/* [221.1 №TBD, class "mutable static in a header-only runtime"]: the ONE
+ * definition of every mutable file-scope variable the header-only runtime
+ * used to carry as `static` — under the multi-TU split (Plan 209/297) each
+ * part got its own copy, so a writer in one part and a reader in another
+ * silently disagreed (os args, panic-location interning, idle-dump TLS,
+ * the running coroutine). Declarations live next to their users:
+ * os_env.h, effects.h, fibers.h, minicoro.h. */
+nova_int _nova_argc = 0;
+char**   _nova_argv = NULL;
+#if defined(_WIN32)
+wchar_t** _nova_wargv = NULL;
+#endif
+
+char _nova_loc_pool[NOVA_LOC_POOL_CAP][NOVA_LOC_POOL_LEN];
+int  _nova_loc_pool_next = 0;
+
+NOVA_THREAD_LOCAL struct NovaIdleDumpState* _nova_idledump_active = NULL;
+NOVA_THREAD_LOCAL uv_timer_t _nova_idledump_timer;
+NOVA_THREAD_LOCAL nova_bool _nova_idledump_timer_started = 0;
+/* mco_current_co (minicoro.h) is NOT here on purpose: it lives inside
+ * minicoro's MINICORO_IMPL section, and exactly one TU (fibers.c) defines
+ * MINICORO_IMPL — it was never a per-part copy. */
 /* Atomic flag: 0 = not initialized, 1 = init in progress, 2 = done.
  * Используем простой mutex + flag — init выполняется один раз, race window
  * минимален, дополнительный atomic не оправдан. */
@@ -2576,7 +2605,7 @@ void nova_runtime_cancel_worker_fibers(struct NovaFiberQueue* target_scope) {
                  * backend wake. SYNC stop_cbs wake on their own; the extra
                  * wake coalesces (R4 no-op). */
                 nova_sched_wake(&w->scope, j);
-            } else if (j < nova_sched_cap_acq(st) && *nova_sched_parked_at(st, j)) {
+            } else if (j < nova_sched_cap_acq(st) && nova_sched_parked_load(st, j)) {
                 /* [item 19 root 3] Bare park (no registered stop_cb): direct
                  * wake. This reaches the sync-primitive waiters (Mutex/Condvar/
                  * ReentrantMutex lock+wait park via nova_sched_park_with_unlock

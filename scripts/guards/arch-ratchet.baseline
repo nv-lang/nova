@@ -1,3 +1,27 @@
+# 2026-12-06, select window (thr_pmkx7mzkum): emit_c 70303 -> 70317 (+14). Registry 221.1 (AtomicPtrCell
+#   mono leak): emit_monomorphized_method_scoped_inner now takes/restores promoted_primitive_locals and
+#   promoted_value_record_locals around the mono body -- the same per-function scoping emit_fn_scoped_inner
+#   already had; a caller-side `&local` promotion no longer leaks `(*name)` into later mono bodies.
+===
+# 2026-12-06, select window (thr_pmkx7mzkum): emit_c 70303 -> 70336 (+33). Plan 244 ready-path step 1:
+#   the probe loop emission became a two-phase helper (fire_now, then probe behind `if (which < 0)`)
+#   plus the once-per-select arm_token call. Same shape as the loop it replaces, emitted twice.
+# 2026-12-06, select window (thr_pmkx7mzkum): emit_c 70295 -> 70303 (+8). Plan 244 CAS arbiter: the
+#   atomic cells are registered as runtime-backed newtypes (AtomicIntCell/AtomicBoolCell in the three
+#   runtime-type lists). Registry data only, no emission logic.
+# 2026-12-06, select window (thr_pmkx7mzkum): emit_c 70286 -> 70295 (+9). Plan 244 park/wake
+#   primitives: RUNTIME_DEFINED_TYPES gains WakeToken / AtomicPtrRaw / CasRawPtr (the CasRaw*
+#   carrier convention). Registry data only, no emission logic.
+# 2026-12-06, select window (thr_pmkx7mzkum): emit_c 70194 -> 70286 (+92). Registry 221.1 (tag blocker,
+#   Canopus 14061a6): lift_option_typedefs_before_their_holders now derives by-value Option edges from node
+#   TEXTS (not only dep lists) and pulls nested Option typedefs (NovaOpt_NovaOpt_X over NovaOpt_X) out of
+#   the late buffers transitively; the early return that skipped the pass when no dep list named an Option
+#   is gone. Emit-layer by necessity (the section sort lives here); a file with no textual violation keeps
+#   its bytes (satisfied edges are order-stable).
+# 2026-12-06, select window (thr_pmkx7mzkum): emit_c 70162 -> 70180 (+18). Registry 221.1 (chan_nested_mono_payload):
+#   the D86 coalesce arms (emission + type inference) ask novaopt_value_types for the REAL payload C type before
+#   falling back to the `_p`-strip name guess -- the guess named an undeclared type for a nested Option payload.
+#   Emit-layer by necessity (the guess lives in the emitter); the checker channel is respected.
 # 2026-11-29, integrator (ZCode): emit_c 69172 -> 69157 (-15). Stage 2 of row 1030: the D381 helpers
 #   moved to emit_c/type_identity.rs; the file is measured on integrate/1030-p1-accept.
 # 2026-11-29, integrator (ZCode): emit_c 69010 -> 69029 (+19). Registry 221.1 #1850/#2061: a bare str literal lowered to the zero-copy bytes view at a call argument (the overload-shape probe), and tagged-Option eq bodies deferred to the schema-complete drain; emit-layer by necessity, the checker channel is respected.
@@ -1367,8 +1391,49 @@
 #   cargo test в compiler-codegen +6 (const_fold), 5 из 6 краснеют
 #   при снятии свёртки (шестой -- сам негативный); повторное сканирование 881 CU: ни одного идентификатора
 #   константы в файловом инициализаторе.
-lines=69175
-infer=247
+# Oracle 0.1.12 acceptance (integrator, 2026-12-05): emit_c 69175 -> 69453 (+278), measured on
+#   the acceptance line. The candidate 977172622 sat 126 lines BELOW this baseline (69035; the
+#   retired try_parse and the string work of No.2170), so the line's own growth is +418:
+#   +107 the RawMem migration (e81a981f0, plan 174.5 -- bulk memory operations lowered as
+#   pointer methods, emit layer by necessity); +228 D488's stack slot for a non-escaping
+#   str.bytes() view (ff27c7cd3 staging, then 1dcf1bd1f/7a0972c17/c1bc38ef0: the slot is
+#   chosen and rewritten in the emitted C, there is no IR to put it in); +64 the bulk method's
+#   type by its receiver (64deafff6/c3d3e5116); +19 the acceptance's own commits (No.708's
+#   panic payload relay +7, nova_scope_drain_driver_jobs at the early exit +3, RawMem commits
+#   5-7 +9). The binding-type fix of the same acceptance is in the checker, not here.
+#   `infer` 240 actual.
+# The Canopus build on the line, 2026-12-05 (registry 221.1 TBD): emit_c 69453 -> 69462 (+9) -- one
+#   builder of the `__sret` call text for all three rewrites (a producer without arguments
+#   gave `f__sret(, dest)`); the other fix of that build is in the checker (fiber_safety.rs).
+# Select for Oracle 0.1.12 on the acceptance line (plan 244 F.2), 2026-12-05: emit_c 69453 -> 70099
+#   (+646), measured on the select branch. +487: the nine commits of the nvchan-select
+#   window (emit_select_nvchan -- the form is unfolded into calls of the .nv layer:
+#   waiters taken from and given back to the fiber's pool, probes, the arbiter, the
+#   cleanup defers; plus the spawn-context layouts' _nova_select_pool field); +9 the
+#   emission order of an Option held by value (registry 221.1 TBD: the typedef becomes
+#   a node of the unified type section, +159). `infer` 240 actual.
+# The lock guard's stack slot (D488 rule 1; registry 221.1 TBD), 2026-12-05: emit_c 70099 -> 70151
+#   (+52) -- the consume binding of a Mutex lock that does not outlive its frame lends
+#   the guard a slot (`emit_let`), the lock intrinsic's `__sret` entry of `sret_fns`, and
+#   the declaration's id carried through monomorphized emission for that one query.
+# Merge of the line and the select branch, 2026-12-06 (thr_itraw82jih): 69462 + 646 + 52 = 70160,
+#   to be confirmed by the ratchet on the merged tree.
+# Lint-canon cleanup of the select window, 2026-12-06 (thr_itraw82jih): emit_c 70160 -> 70162 (+2) --
+#   the "LAST base field" comments in emit_c.rs now name the real order (anchor,
+#   then _nova_select_pool last); comment-only growth, no code.
+# dist -> offset_from rename (D216 amend 2026-12-06, owner word; merged by
+#   thr_itraw82jih): emit_c 70180 -> 70194 (+14) -- the offset_from dispatch arm
+#   and the E_POINTER_DIST_RENAMED retraction diagnostics in both contours;
+#   the rename itself is line-neutral, the growth is the new diagnostic paths.
+# 0.1.13 merge (thr_itraw82jih): mono promoted-local scoping (+14) and the
+#   ready-path steps 1+2 (+33) both raise emit_c over the 70303 base:
+#   70303 + 14 + 33 = 70350, confirmed by the ratchet on the merged tree.
+# Plan 297 merge into the 0.1.13 line (thr_itraw82jih): emit_c 70350 -> 70386 (+36) --
+#   per-module CU emission (module units, shared header, static instances) and the
+#   scope write journal replacing the HashMap clones (codegen ~36 s -> ~2.4 s on
+#   Canopus; 930 conformance artifacts byte-identical). Measured on the merged tree.
+lines=70386
+xfer=247
 infer=247
 # 2026-08-06 (окно p172-lit-ctor-eq, репро-регресс `neg_str_from_retracted`):
 # 64416 -> 64444 (+28, ВСЕ строки — doc-comment объясняющий диагноз, код

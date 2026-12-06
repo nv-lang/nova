@@ -117,9 +117,9 @@
 ЖИЗНЕННЫЙ ЦИКЛ ПАМЯТИ            CANCEL / WAKE / UNWIND
   §7 GC-root: не замещай             §10 fail-frame ДО wake-able
      дефолтный колбэк частично       §11 cancel-throw требует fail_top≠NULL
-  §8 Boehm size-class: не делить
-     корзину через churn
-  §9 стек-указатель за границей
+  §8 Boehm size-class: не делить     §13 развилка одноразового действия →
+     корзину через churn                АТОМАРНЫЙ АРБИТР (CAS/мьютекс/
+  §9 стек-указатель за границей         confinement; plain bool — не арбитр)
      потока → counter-based wait
 
   §12 Обязательные трипваеры (R1 poison+canary / R2 torn-base / R3 marker-clash)
@@ -660,6 +660,130 @@ self->active_scope = prev; self->active_slot = prev_slot;
 **ПРОВЕРКА.** `xargs -P80`/`-P200` connection-storm против сервера (MAXPROCS≥2,
 MAX_INFLIGHT>2): сервер жив, БЕЗ permanent-000, single-req после = 200.
 Дискриминатор «без pump клинит / с pump живёт» на MAXPROCS 2 и 4.
+
+### §13. Развилка одноразового действия требует АТОМАРНОГО АРБИТРА (CAS, мьютекс или confinement)
+
+**НОРМА.** Всякая развилка «кто из конкурирующих путей выполняет одноразовое
+действие» (закрыть хендл, разбудить, освободить, доставить cancel) ОБЯЗАНА иметь
+арбитра, дающего РОВНО ОДНОГО победителя. Легальных формы три:
+1. **CAS/атомарный RMW** на слове состояния — для lock-free развилок между
+   потоками (`fired` у early-deadline, `claimed` у after-таймеров, `stage` CAS
+   `PENDING→CLOSING` в sleep, refcount `fetch_sub` у net-объектов: «кто последний,
+   тот и free»);
+2. **check-and-set под мьютексом** — когда решение и так внутри критической
+   секции (таймауты sync-примитивов: сигнал под `mu` обнуляет `waiter`,
+   `timer_cb` под тем же `mu` проверяет; libuv-закрытие всё равно оставлено
+   одной стороне);
+3. **confinement (single-mutator)** — развилка физически исполняется одним
+   потоком: всё, что трогает libuv-хендл, роутится на поток-владелец его loop
+   (Plan 83.10.2: `nova_loop_defer_close`/`defer_call`), job'ы драйвера
+   (`_nova_driver_handle_cancel_*`).
+Проигравший арбитраж путь НЕ делает побочных действий победителя (не закрывает,
+не освобождает, не зовёт callback).
+
+**ЗАПРЕЩЕНО.** Plain bool check-and-set вне мьютекса — не арбитр: оба пути
+читают «ещё не занято» и оба выполняют действие.
+
+**КАК ВЫБРАТЬ ФОРМУ.** Арбитр — тот примитив, который И ТАК сериализует
+данные развилки; новый не заводить. Если очередь/список правится под
+мьютексом — решение принимается тем же мьютексом (CAS рядом ничего не
+убирает и добавляет второй арбитр); если разделяемого состояния кроме
+самой развилки нет — CAS (дешевле лока, который не нужен ничему другому);
+если действие можно спроектировать на один поток — confinement сильнее
+всех (нет ни CAS, ни лока).
+
+**ПОЧЕМУ.** Класс 376 и его аудит (221.1, 2026-12-06): `uv_timer_stop`/`uv_close`
+disarm'а с чужого потока (нет confinement — SIGSEGV хаба Канопуса 4/5),
+двойной `uv_close` в гонке fire/cancel `nvchan_after` и трёх путей
+`Nova_Time_after` (plain `bool stopped`/`cancelled` — код сам нёс отложенный
+комментарий «under M:N this MUST become atomic», и M:N наступил). В
+release-сборке (NDEBUG) повторный `uv_close` не ассертит, а молча портит
+endgame-список loop'а — та же SIGSEGV-подпись, что и у 376.
+
+**ПЛОХО / ХОРОШО**
+```c
+if (st->stopped) return;          /* ПЛОХО: два потока проходят проверку */
+st->stopped = true;
+uv_close(&st->timer, cb);         /* …и оба закрывают */
+
+int32_t expect = 0;               /* ХОРОШО: один победитель */
+if (!nova_aint_cas(&st->claimed, &expect, 1)) return;
+uv_close(&st->timer, cb);         /* закрывает только победитель CAS */
+```
+
+**ПРОВЕРКА.** Стресс-носители, округляющие момент действия к моменту конкурента:
+`m2211_376_early_deadline_disarm_foreign_loop` (fire vs disarm после миграции),
+`m2211_chan_after_teardown_races` (fire vs select-lost / cancel-token / drain).
+Гонка недетерминирована — одиночный прогон на сломанном рантайме может пройти;
+честный RED — нагрузочный сценарий (хаб) или серия прогонов.
+
+### §14. Парк двухфазный: WAIT публикует НАМЕРЕНИЕ, DESC — снятие с ядра; мьютекс, отданный парку, обязан переживать unlock чужим потоком
+
+**НОРМА (2026-12-06, заход 0.1.13 по TSan-остатку park/wake).** Три правила
+границы park/wake, каждое куплено TSan-подтверждённым дефектом:
+
+1. **Диспетчеризует тот, кто снял файбер с ядра — либо тот, кто убедился, что
+   он снят.** Победитель выборов `WAIT→DISPATCHED`, случившийся ДО того, как
+   воркер-парковщик закончил post-resume домоводство (TLS-save, effect
+   snapshot), НЕ диспетчеризует: он оставляет `DISPATCHED`, а воркер по своей
+   перепроверке в `nova_resume_fiber` завершает диспетч сам — его program
+   order и есть единственное ребро, публикующее сохранённый TLS следующему
+   резюмеру. Прямой диспетч легален только из состояния `DESC`
+   (`WAIT→DESC` сторит воркер ПОСЛЕ TLS-save, RELEASE; CAS `DESC→DISPATCHED`
+   победителя — ACQUIRE). До введения `DESC` были две дыры: гонка
+   TLS-save/TLS-restore при кросс-поточном wake без мьютексного ребра
+   (select/sleep/cancel) и диспетч корутины, ещё не дошедшей до
+   `mco_yield`, — её запись выбрасывал входной фильтр `mco_status != SUSPENDED`
+   в `nova_resume_fiber`, и файбер парковался навсегда (lost wakeup).
+2. **Мьютекс, чей unlock уезжает планировщику (deferred park-unlock), — не
+   pthread.** `nova_gopark` паркует файбер ПЕРВЫМ, а `mu` отпускает уже
+   планировщик после свитча — то есть unlock исполняет не тот поток (и не тот
+   TSan-файбер), что lock. Для pthread это POSIX-UB и разрушение векторных
+   часов TSan: один отчёт «unlock of an unlocked mutex (or by a wrong thread)»
+   отравляет мьютекс, и дальше КАЖДОЕ поле, которое он честно охраняет,
+   репортится фантомной гонкой «обе стороны под мьютексом». Такие мьютексы —
+   `nova_park_mutex_t` (sync.h: CAS-acquire / store-release слово, defined при
+   unlock чужим потоком, ребро видимо TSan'у). Чисто потоковые мьютексы
+   (wake_mu, _init_mu, очереди eventloop) остаются на pthread/SRWLOCK.
+3. **Чтение разделяемого счётчика/бита на wake/cancel-пути — только
+   атомарное.** `scope->count`, `parked[]` пишутся атомарно
+   (alloc_slot/mark_slot); любое plain-чтение на путях wake/cancel/dump —
+   формальная гонка и реальный риск устаревшего значения (§2). Хелперы:
+   `nova_sched_parked_load`, acquire-load `scope->count` в гейтах
+   `nova_sched.h` и `nova_scope_free_slot` (его гейт читается ДО взятия
+   slot_lock — лок его не упорядочивает). То же про `child_error[]/child_ctx[]`:
+   читатель-подборщик (`nova_scope_retain_or_release_child`) обязан брать
+   `child_lock`, как это уже делают grow и report, — иначе его запись уезжает
+   в осиротевший старый массив (механизм потери событий №173/№243, один
+   call-site в стороне).
+4. **Освободив слот, умирающий файбер гасит и СВОЮ ссылку на него.**
+   Эпилог зовёт `nova_scope_free_slot` — с этой секунды слот переиспользуем,
+   и `_c->_nova_worker_slot = -1` обязан последовать немедленно (оба
+   эпилога codegen), иначе post-mortem читатели ctx (save_ctx_tls резюмера,
+   parked[]-очистка спурного goready) пишут в слот уже ДРУГОГО файбера.
+   Симметрично единая воронка `nova_resume_fiber` не зовёт save_inner для
+   MCO_DEAD: сохранять TLS файберу, который не воскреснет, незачем, а
+   гонка с новым владельцем слота — реальна.
+
+Отдельно: `mco_coro.state` в вендорном minicoro читается кросс-поточно
+(`mco_status` в `nova_goready`) — доступы relaxed-атомарные (`_MCO_STATE_*`);
+порядок несут park_state/fiber_state/runq, поле — только классификатор.
+
+**ПРОВЕРКА / РЕЦЕПТ TSan.** Постоянного гейта нет (№1041); единственная
+дверь для ручных прогонов — [scripts/tools/tsan-smoke.sh](../../scripts/tools/tsan-smoke.sh):
+`bash scripts/tools/tsan-smoke.sh <fixture.nv>`. Скрипт инкапсулирует три
+неочевидности рецепта: (1) `fibers.c` — единственный TU с `MINICORO_IMPL` —
+ОБЯЗАН собираться с `-fsanitize=thread`, иначе fiber-аннотации minicoro
+(`__tsan_create_fiber`/`__tsan_switch_to_fiber`) не попадают в бинарь и TSan
+падает SEGV на первом же переключении файбера; (2) линковка `-no-pie` +
+запуск через `setarch -R` против «unexpected memory mapping»; (3) `-I nova_rt`
+в команде компиляции нельзя (`<string.h>` внутри minicoro.h резолвится в
+`nova_rt/string.h`, MINICORO_IMPL разворачивается дважды). Хвост прогона:
+Boehm GC под TSan может абортьнуть процесс на stop-the-world сигналах —
+среда, не диагноз; отчёты печатаются до. Контрольные носители класса:
+`nvchan_select_mn_stress`, `nvchan_select_cancel`,
+`once_stress_mn_4workers_slow`, `m2211_2060_cancel_direct_recv`,
+`fiber_park_until`.
 
 ---
 

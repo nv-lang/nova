@@ -263,7 +263,7 @@ export fn Vec[T consume] mut @cap(n int) -> @
     // C — a zero-length copy is a no-op, so the guard costs nothing.
     if @len > 0 {
         unsafe {
-            RawMem.copy_n_nonoverlapping(@data, dst, @len)
+            dst.copy_from_nonoverlapping(@data, @len)
         }
     }
     @data = dst

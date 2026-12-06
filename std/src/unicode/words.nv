@@ -179,11 +179,38 @@ export fn WordsIter @count() -> int {
 // Word-segment lazy iterator (O(1) to create). UAX #29 word segmentation.
 export fn str @words() -> WordsIter => WordsIter.new(@)
 
+// Detect a change with the same word iterator and mapping selection used by
+// the writer. Only a changing input visits the writer and creates a builder.
+fn titlecase_changes(s str) -> bool {
+    mut pos = 0
+    for word in s.words() {
+        mut seen_cased = false
+        ro end = pos + word.byte_len()
+        while pos < end {
+            ro (cp, step) = decode_at(s, pos)
+            ro cased = is_cased(cp)
+            ro first_cased = !seen_cased && cased
+            if !first_cased && cp == CAP_SIGMA { return true }
+            if titlecase_mapping(cp, first_cased) != None { return true }
+            if cased { seen_cased = true }
+            pos += step
+        }
+    }
+    false
+}
+
+fn titlecase_mapping(cp u32, first_cased bool) -> Option[str] =>
+    if first_cased { title_map.get(cp) } else { lower_map.get(cp) }
+
 // ─── to_titlecase ───
 /// Unicode title-casing (locale-independent): titlecase the first cased char of
 /// each UAX #29 word, lowercase the rest (with Final_Sigma context). E.g.
 /// "ﬁle ΟΔΟΣ" → "File Οδος".
 export fn to_titlecase(s str) -> str {
+    if titlecase_changes(s) { titlecase_changed(s) } else { s }
+}
+
+fn titlecase_changed(s str) -> str {
     consume out = StringBuilder.new(cap: 0)
     mut pos = 0
     for word in s.words() {
@@ -194,12 +221,11 @@ export fn to_titlecase(s str) -> str {
             ro cased = is_cased(cp)
             ro first_cased = !seen_cased && cased
             ro lower_sigma = !first_cased && cp == CAP_SIGMA
-            ro mapping = if first_cased { title_map.get(cp) } else { lower_map.get(cp) }
+            ro mapping = titlecase_mapping(cp, first_cased)
             append_case_at(out, s, pos, step, mapping, lower_sigma)
             if cased { seen_cased = true }
             pos += step
         }
     }
-    ro result = out.into_str()
-    if result.is_empty() { s } else { result }
+    out
 }

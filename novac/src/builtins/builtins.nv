@@ -218,6 +218,13 @@ export const PTR_OFFSET = "offset"
 /// a slice's offset in its text with it.
 export const PTR_DIST = "dist"
 
+/// `p.offset_from(q) -> int` (D216, the amendment of Oracle 0.1.12): the same
+/// signed element count under the name the oracle renamed `dist` to (retraction
+/// E_POINTER_DIST_RENAMED). Additive here: Carina keeps `dist` until its own
+/// retraction cycle (owner, 2026-12-06), and the bootstrap source already
+/// speaks the new name.
+export const PTR_OFFSET_FROM = "offset_from"
+
 /// `p.write_at(i, v)` on a `*mut T` (D216): store the element at index `i`; unsafe context only.
 export const PTR_WRITE_AT = "write_at"
 
@@ -225,7 +232,8 @@ export const PTR_WRITE_AT = "write_at"
 export const PTR_WRITE_CONSUME_AT = "write_consume_at"
 
 /// Is `name` one of the raw-pointer methods of D216 -- `read_at`,
-/// `read_consume_at`, `write_at`, `write_consume_at`, `offset`, `dist`? ONE answer for the two walks that ask it
+/// `read_consume_at`, `write_at`, `write_consume_at`, `offset`, `dist`, and
+/// the bulk memory operations? ONE answer for the two walks that ask it
 /// (registry 221.1 #1539): the typing of a pointer's method (check/unsafe.nv)
 /// and the subset walk's "is this a method novac knows" (check/rules.nv). The
 /// second knew only the names std DECLARES, and passed `read_at`/`offset` by
@@ -233,7 +241,46 @@ export const PTR_WRITE_CONSUME_AT = "write_consume_at"
 /// refusing `write_at` -- unseen while an instance skipped that walk.
 export fn is_ptr_method(name str) -> bool =>
     name == PTR_READ_AT || name == PTR_READ_CONSUME_AT || name == PTR_WRITE_AT || name == PTR_WRITE_CONSUME_AT ||
-        name == PTR_OFFSET || name == PTR_DIST
+        name == PTR_OFFSET || name == PTR_DIST || name == PTR_OFFSET_FROM || is_bulk_ptr_method(name)
+
+/// The bulk memory operations of a raw pointer (D216, the amendment of Oracle
+/// 0.1.12, plan 174.5): `dst.copy_from(src, n)` copies `n` elements into the
+/// receiver (memmove; `_nonoverlapping` is memcpy), `src.copy_to(dst, n)` the
+/// same read through the receiver, `dst.zero_elements(n)` writes the all-zero
+/// bytes of `n` elements, `dst.fill_bytes(v, n)` fills `n` bytes with `v`, and
+/// `a.compare_bytes(b, n)` compares `n` bytes. They replaced the RawMem
+/// intrinsics std's bodies used, so a `Vec[T]` instance is typed through them.
+/// Each wants an `unsafe { }` block; the shell's `nova_ptr_bulk_*` helpers
+/// (compiler-codegen/nova_rt/nova_rt.h) refuse a negative count and a byte
+/// size that overflows `size_t` before touching memory.
+export const PTR_COPY_FROM = "copy_from"
+export const PTR_COPY_FROM_NONOVERLAPPING = "copy_from_nonoverlapping"
+export const PTR_COPY_TO = "copy_to"
+export const PTR_COPY_TO_NONOVERLAPPING = "copy_to_nonoverlapping"
+export const PTR_ZERO_ELEMENTS = "zero_elements"
+export const PTR_FILL_BYTES = "fill_bytes"
+export const PTR_COMPARE_BYTES = "compare_bytes"
+
+/// Is `name` one of the seven bulk memory operations?
+export fn is_bulk_ptr_method(name str) -> bool =>
+    name == PTR_COPY_FROM || name == PTR_COPY_FROM_NONOVERLAPPING || name == PTR_COPY_TO ||
+        name == PTR_COPY_TO_NONOVERLAPPING || name == PTR_ZERO_ELEMENTS || name == PTR_FILL_BYTES ||
+        name == PTR_COMPARE_BYTES
+
+/// Does the bulk method WRITE through its receiver? `copy_from`, its
+/// `_nonoverlapping` twin, `zero_elements` and `fill_bytes` do (a `*mut T`
+/// receiver); `copy_to` and `compare_bytes` only read theirs.
+export fn bulk_ptr_writes(name str) -> bool =>
+    name == PTR_COPY_FROM || name == PTR_COPY_FROM_NONOVERLAPPING ||
+        name == PTR_ZERO_ELEMENTS || name == PTR_FILL_BYTES
+
+/// The C name of the byte type, the one `c_type` spells for `u8` (a stored
+/// fact of nova_rt.h): the element the two byte methods are written for.
+export const BYTE_C_NAME = "nova_byte"
+
+/// The bulk methods whose receiver and operand are BYTE pointers -- the two
+/// of them count bytes, so their pointee is `u8` and no other type.
+export fn bulk_ptr_is_bytes(name str) -> bool => name == PTR_FILL_BYTES || name == PTR_COMPARE_BYTES
 
 /// `size_of[T]()`: the byte size of `T`'s value, an `int` -- the language's intrinsic (D216).
 export const SIZE_OF_FN = "size_of"

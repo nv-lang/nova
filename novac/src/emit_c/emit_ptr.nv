@@ -12,8 +12,10 @@
 module novac.emit_c
 
 import ../tree.{Node}
-import ../builtins.{TypeKind, PTR_WRITE_AT, PTR_WRITE_CONSUME_AT, PTR_OFFSET, PTR_DIST}
-import ../sem.{call_arg_at, leaf_text, sole_expr_of_unsafe}
+import ../builtins.{TypeKind, PTR_WRITE_AT, PTR_WRITE_CONSUME_AT, PTR_OFFSET, PTR_DIST, PTR_OFFSET_FROM}
+import ../builtins.{PTR_COPY_FROM, PTR_COPY_FROM_NONOVERLAPPING, PTR_COPY_TO, PTR_COPY_TO_NONOVERLAPPING}
+import ../builtins.{PTR_ZERO_ELEMENTS, PTR_FILL_BYTES, is_bulk_ptr_method, BYTE_C_NAME}
+import ../sem.{call_arg_at, leaf_text, sole_expr_of_unsafe, c_type}
 import ../diag.{ice_at}
 import ../types.{is_ty}
 
@@ -25,6 +27,13 @@ fn Emitter @is_ptr_receiver(recv Node) -> bool {
 
 /// `p.read_at(i)` as `(*((p) + (i)))` -- the one pointer method the checker admits.
 fn Emitter mut @emit_ptr_op(kids []Node) -> () {
+    // A bulk memory operation is printed by its own walk below.
+    if is_bulk_ptr_method(leaf_text(kids[2])) {
+        @emit_ptr_bulk_op(kids)
+        return
+    } else {
+        // `read_at`, a write, `offset` or `dist`: printed below.
+    }
     // `write_at` stores and is a unit value: the assignment, then `NOVA_UNIT`
     // (274.11 E.10 step 4c-2).
     ro writes = leaf_text(kids[2]) == PTR_WRITE_AT || leaf_text(kids[2]) == PTR_WRITE_CONSUME_AT
@@ -37,7 +46,7 @@ fn Emitter mut @emit_ptr_op(kids []Node) -> () {
         @emit_expr(call_arg_at(kids, 3, 0))
         @body.append("))")
         return
-    } else if leaf_text(kids[2]) == PTR_DIST {
+    } else if leaf_text(kids[2]) == PTR_DIST || leaf_text(kids[2]) == PTR_OFFSET_FROM {
         // `dist(q)`: C's pointer difference counts elements, signed -- cast to
         // the `int` the checker recorded, as the oracle spells it.
         @body.append("((nova_int)((")
@@ -64,6 +73,68 @@ fn Emitter mut @emit_ptr_op(kids []Node) -> () {
     }
 }
 
+/// A bulk memory operation of a raw pointer (D216, Oracle 0.1.12): the
+/// shell's checked helpers, the ones the oracle emits -- `nova_ptr_bulk_copy`
+/// (the last argument says whether the ranges are known apart), `nova_ptr_
+/// bulk_fill` and `nova_ptr_bulk_compare`. The receiver was typed a pointer,
+/// so its element's C size is known here; the byte methods are `*u8` by the
+/// checker, so for them one element IS one byte.
+fn Emitter mut @emit_ptr_bulk_op(kids []Node) -> () {
+    ro name = leaf_text(kids[2])
+    ro recv = @out.type_if_known(kids[0].id_of())
+    ro elem_c = if is_ty(recv) { c_type(@ctx, @ctx.tys.arg(recv, 0)) } else { BYTE_C_NAME }
+    if name == PTR_COPY_FROM || name == PTR_COPY_FROM_NONOVERLAPPING || name == PTR_COPY_TO ||
+        name == PTR_COPY_TO_NONOVERLAPPING {
+        // Which helper is the emitter's choice, known now: no flag at run time.
+        ro bulk_fn = if name == PTR_COPY_FROM_NONOVERLAPPING || name == PTR_COPY_TO_NONOVERLAPPING {
+            "nova_ptr_bulk_copy"
+        } else {
+            "nova_ptr_bulk_move"
+        }
+        // `copy_to` reads the receiver and writes its argument: the two
+        // pointers trade places.
+        ro to = name == PTR_COPY_TO || name == PTR_COPY_TO_NONOVERLAPPING
+        @body.append("(${bulk_fn}((void*)(")
+        if to {
+            @emit_expr(call_arg_at(kids, 3, 0))
+        } else {
+            @emit_expr(kids[0])
+        }
+        @body.append("), (const void*)(")
+        if to {
+            @emit_expr(kids[0])
+        } else {
+            @emit_expr(call_arg_at(kids, 3, 0))
+        }
+        @body.append("), (")
+        @emit_expr(call_arg_at(kids, 3, 1))
+        @body.append("), sizeof(${elem_c})), ${bulk_fn}, NOVA_UNIT)")
+    } else if name == PTR_ZERO_ELEMENTS {
+        @body.append("(nova_ptr_bulk_fill((void*)(")
+        @emit_expr(kids[0])
+        @body.append("), 0, (")
+        @emit_expr(call_arg_at(kids, 3, 0))
+        @body.append("), sizeof(${elem_c})), NOVA_UNIT)")
+    } else if name == PTR_FILL_BYTES {
+        @body.append("(nova_ptr_bulk_fill((void*)(")
+        @emit_expr(kids[0])
+        @body.append("), (")
+        @emit_expr(call_arg_at(kids, 3, 0))
+        @body.append("), (")
+        @emit_expr(call_arg_at(kids, 3, 1))
+        @body.append("), 1), NOVA_UNIT)")
+    } else {
+        // `compare_bytes`: the value is the `int` the checker recorded.
+        @body.append("((nova_int)nova_ptr_bulk_compare((const void*)(")
+        @emit_expr(kids[0])
+        @body.append("), (const void*)(")
+        @emit_expr(call_arg_at(kids, 3, 0))
+        @body.append("), (")
+        @emit_expr(call_arg_at(kids, 3, 1))
+        @body.append(")))")
+    }
+}
+
 /// `unsafe { e }` with no statement IS `e` (a typing context, D216): printed as
 /// `e` in every value position at once (`sole_expr_of_unsafe`). Beside the
 /// pointer operations because the block exists for them; cut out of
@@ -72,7 +143,7 @@ fn Emitter mut @emit_unsafe_value(e Node) -> () {
     match sole_expr_of_unsafe(e) {
         Some(x) => @emit_expr(x)
         None => ice_at(
-            "novac/src/emit_c/emit_ptr.nv:74",
+            "novac/src/emit_c/emit_ptr.nv:145",
             "emit: an `unsafe` block with statements in a position the lowering did not hoist")
     }
 }

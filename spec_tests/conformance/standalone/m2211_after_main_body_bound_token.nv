@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT ok
+//
+// Registry 221.1 №TBD (d) — deterministic carrier.
+//
+// `NovaFiberQueue.bound_token` was never initialized by `nova_scope_init`:
+// only nova_cancel_token_bind/unbind wrote it. A scope that never bound a
+// cancel token carried stack garbage, and the cancel-resource discovery in
+// Nova_Time_after (channels.h) dereferenced it as a NovaCancelToken*.
+//
+// DETERMINISTIC RED before the fix: `ChanReader.close_after` called
+// directly in the main fiber body -- the main fiber's stack scope held
+// garbage (0xd00000 measured) in the field, SIGSEGV in
+// nova_cancel_token_register_resource (fibers.h) on the base runtime. The nested forms (`supervised { spawn { .. } }`,
+// as in p1487_after_writer_rooted) survived on a lucky zero in the reused
+// stack slot, which is why the corpus stayed green.
+module standalone.m2211_after_main_body_bound_token
+
+import std.time.duration
+
+fn main() Io -> () {
+    ro t = ChanReader.close_after(1.to_millis())
+    ro v = t.recv()
+    println("ok")
+}

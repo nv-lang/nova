@@ -205,3 +205,18 @@ std/src/unicode/category.nv # task 274 (shared UTF-8 refactor: use the common re
 std/src/unicode/cp_utils.nv # task 274 (shared UTF-8 refactor: delegate Unicode scalar decoding to the internal decoder; seed re-pins at the next Carina release)
 std/src/unicode/normalize.nv # task 2170 (reuse the input when Unicode normalization leaves it unchanged; seed re-pins at the next Carina release)
 std/src/unicode/words.nv # task 2170 (share word segmentation with titlecasing without a boundary array; seed re-pins at the next Carina release)
+# Oracle 0.1.12 acceptance, 2026-12-05: the RawMem migration (plan 174.5, D488) moved the
+# bulk memory operations to pointer methods. Ten files left the seed's tree with it.
+novac/src/check/unsafe.nv # task 174 (plan 174.5 RawMem migration, Oracle 0.1.12)
+novac/src/emit_c/emit_ptr.nv # task 174 (plan 174.5 RawMem migration, Oracle 0.1.12)
+std/src/collections/vec/access.nv # task 174 (plan 174.5 RawMem migration, Oracle 0.1.12)
+std/src/collections/vec/core.nv # task 174 (plan 174.5 RawMem migration, Oracle 0.1.12)
+std/src/collections/vec/mutate.nv # task 174 (plan 174.5 RawMem migration, Oracle 0.1.12)
+std/src/collections/vec/restructure.nv # task 174 (plan 174.5 RawMem migration, Oracle 0.1.12)
+std/src/collections/vec_iter/core.nv # task 174 (plan 174.5 RawMem migration, Oracle 0.1.12)
+std/src/ffi/cstr.nv # task 174 (plan 174.5 RawMem migration, Oracle 0.1.12)
+std/src/prelude/protocols.nv # task 174 (plan 174.5 RawMem migration, Oracle 0.1.12)
+std/src/runtime/raw_mem.nv # task 174 (plan 174.5 RawMem migration, Oracle 0.1.12)
+std/src/concurrency/nvchan.nv # task 244 (plan 244 phase 2: select over nvchan -- SelectSlot arbiter, pooled typed waiters, direct hand-off, Oracle 0.1.12; seed re-pins at the next Carina release)
+novac/src/source/source.nv # task 244 (D216 amend 2026-12-06: pointer dist renamed to offset_from, bootstrap call site; seed re-pins at the next Carina release)
+std/src/runtime/sync.nv # task 244 (plan 244: park/wake primitives fiber_park_until/fiber_wake + AtomicIntCell/AtomicBoolCell for the CAS select arbiter, Oracle 0.1.12; seed re-pins at the next Carina release)

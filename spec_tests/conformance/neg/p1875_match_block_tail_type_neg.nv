@@ -6,8 +6,13 @@ module neg.p1875_match_block_tail_type_neg
 fn incompatible_tail(k int, flag bool) -> str {
     match k {
         0 => {
-            // nova:expect E7301 -- an int branch cannot supply the declared str result
-            if flag { 7 } else { 9 }
+            if flag {
+                // nova:expect E7301 -- the then branch cannot supply the declared str result
+                7
+            } else {
+                // nova:expect E7301 -- the else branch cannot supply the declared str result
+                9
+            }
         }
         _ => "other"
     }

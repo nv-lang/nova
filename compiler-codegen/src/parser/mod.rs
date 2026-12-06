@@ -12512,20 +12512,31 @@ impl Parser {
             return Ok(SelectOp::Default);
         }
         // Send arm: `chan.send(value)`
-        let chan = self.parse_primary()?;
-        self.expect(&TokenKind::Dot)?;
-        let method_span = self.peek().span;
-        match &self.peek().kind {
-            TokenKind::Ident(s) if s == "send" => { self.bump(); }
-            _ => return Err(Diagnostic::new(
-                "select send arm: expected `.send(value)` after channel expression".to_string(),
-                method_span,
-            )),
+        //
+        // Plan 244 Ф.2: `a.b.send(v)` used to fail here — the channel was
+        // read with `parse_primary`, which stops at the first member (`a`),
+        // so only a bare name worked. D94: `send-op = expr '.' 'send' '('
+        // expr ')'` — any channel expression. The whole arm is one call of
+        // `.send` with a single argument; parse it as an expression and split
+        // it back into the channel and the value.
+        let parsed = self.parse_expr()?;
+        let is_send_call = matches!(
+            &parsed.kind,
+            ExprKind::Call { func, args, trailing: None }
+                if matches!(&func.kind, ExprKind::Member { name, .. } if name == "send")
+                    && args.len() == 1
+                    && matches!(args[0], CallArg::Item(_))
+        );
+        if !is_send_call {
+            return Err(Diagnostic::new(
+                "select send arm: expected `chan.send(value)`".to_string(),
+                parsed.span,
+            ));
         }
-        self.expect(&TokenKind::LParen)?;
-        let value = self.parse_expr()?;
-        self.expect(&TokenKind::RParen)?;
-        Ok(SelectOp::Send { chan: Box::new(chan), value: Box::new(value) })
+        let ExprKind::Call { func, mut args, .. } = parsed.kind else { unreachable!() };
+        let CallArg::Item(value) = args.remove(0) else { unreachable!() };
+        let ExprKind::Member { obj, .. } = func.kind else { unreachable!() };
+        Ok(SelectOp::Send { chan: obj, value: Box::new(value) })
     }
 
     /// Plan 113 (D172): `realtime { }` block-form is removed.
