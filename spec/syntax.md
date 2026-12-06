@@ -852,7 +852,7 @@ Oracle 0.1.11 rejects the call with a parenthesized method value.
 
 Receiver type parameters follow the receiver type name. A method’s
 own type parameters follow the method name, as in
-`fn[T] []T @map[U](f fn(T) -> U) -> []U`. [D35](decisions/03-syntax.md#current-d35), [D145](decisions/02-types.md#d145-fnt-префикс--receiver-generic-decl--bounds-plan-101)
+`fn[T] []T @map[U](f fn(T) -> U) -> []U`. [D35](decisions/03-syntax.md#current-d35)
 
 ## Delegation with `use name Type`
 

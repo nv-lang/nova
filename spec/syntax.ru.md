@@ -868,7 +868,7 @@ Oracle 0.1.11 отклоняет вызов через точку со скоб�
 
 Параметры типа получателя указываются после его имени. Собственные
 параметры метода указываются после имени метода, как в
-`fn[T] []T @map[U](f fn(T) -> U) -> []U`. [D35](decisions/03-syntax.md#current-d35), [D145](decisions/02-types.md#d145-fnt-префикс--receiver-generic-decl--bounds-plan-101)
+`fn[T] []T @map[U](f fn(T) -> U) -> []U`. [D35](decisions/03-syntax.md#current-d35)
 
 ## Делегирование через `use name Type`
 
