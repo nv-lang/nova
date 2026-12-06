@@ -11692,6 +11692,38 @@ impl<'a> TypeCheckCtx<'a> {
                         }
                     }
                 }
+                // D216 amend 2026-12-06 (Q-pointer-dist-name, owner decision):
+                // the pointer signed-difference method `dist` is renamed
+                // `offset_from`; the old name on a POINTER receiver is a hard
+                // error, no transition period. Judged by the RECEIVER'S TYPE
+                // (same channel as the gates above) — user methods named
+                // `@dist` on other types stay legal. Codegen carries the same
+                // code for the build path (E_POINTER_DIST_RENAMED, the code
+                // name is pending the integrator).
+                if let ExprKind::Member { obj, name } = &func.kind {
+                    if name.as_str() == "dist" && args.len() == 1 {
+                        if let Some(ty) = self.infer_expr_type(obj, scope) {
+                            fn recv_is_raw_ptr(t: &TypeRef) -> bool {
+                                match t {
+                                    TypeRef::Pointer(..) => true,
+                                    TypeRef::Readonly(inner, _)
+                                    | TypeRef::Mut(inner, _)
+                                    | TypeRef::Uninit(inner, _) => recv_is_raw_ptr(inner),
+                                    _ => false,
+                                }
+                            }
+                            if recv_is_raw_ptr(&ty) {
+                                errors.push(Diagnostic::new(
+                                    "[E_POINTER_DIST_RENAMED] pointer method `dist` is \
+                                     renamed to `offset_from` (D216 amend 2026-12-06) — \
+                                     same semantics: p.offset_from(q) is p - q in elements."
+                                        .to_string(),
+                                    e.span,
+                                ));
+                            }
+                        }
+                    }
+                }
                 // №387 (221.1, окно pptr-ro-guard): `E_POINTER_RO_MUT_METHOD`
                 // was DECLARED (02-types.md, Plan 118) but never enforced —
                 // a mut-receiver method (`fn T mut @m(...)`) called through a
@@ -12364,7 +12396,7 @@ impl<'a> TypeCheckCtx<'a> {
                                             "offset" if args.len() == 1 => {
                                                 Some(obj_rt.clone())
                                             }
-                                            "dist" if args.len() == 1 => {
+                                            "offset_from" if args.len() == 1 => {
                                                 Some(ResolvedType::Scalar {
                                                     width: 64, signed: true, wide_default: true,
                                                 })
@@ -60957,7 +60989,7 @@ fn is_raw_pointer_intrinsic_method(name: &str) -> bool {
             | "read_consume_at" | "write_consume_at"
             // D216 амендмент 2026-09-25 п. 3: просмотр без изъятия.
             | "view" | "view_at"
-            | "offset" | "dist"
+            | "offset" | "offset_from"
             | "copy_from" | "copy_from_nonoverlapping"
             | "copy_to" | "copy_to_nonoverlapping"
             // D216 bulk memory operations (plan 174.5, Oracle 0.1.12).
@@ -61487,7 +61519,7 @@ impl UnsafeCtx {
                          calling `unsafe fn`/`*unsafe fn(...)`, reading/narrow-\
                          casting a `uninit T` binding, or calling a raw-pointer \
                          intrinsic method — `.read()`/`.write()`/`.read_at()`/\
-                         `.write_at()`/`.offset()`/`.dist()`/etc). Remove the \
+                         `.write_at()`/`.offset()`/`.offset_from()`/etc). Remove the \
                          `unsafe {{ }}` wrap, or — if this really does perform an \
                          unsafe operation the checker doesn't yet recognise — that's \
                          a gap in the D216 §21 map, not a false positive to \
@@ -62111,7 +62143,7 @@ impl UnsafeCtx {
                 }
                 // unsafe-cluster / E_UNSAFE_UNUSED (D216 §21 map addendum):
                 // raw-pointer intrinsic methods (`.read()`/`.write()`/
-                // `.read_at()`/`.write_at()`/`.offset()`/`.dist()`/
+                // `.read_at()`/`.write_at()`/`.offset()`/`.offset_from()`/
                 // `.read_unaligned()`/`.write_unaligned()`/`.read_volatile()`/
                 // `.write_volatile()`/`.copy_from[_nonoverlapping]()`/
                 // `.copy_to[_nonoverlapping]()`) are compiler intrinsics on

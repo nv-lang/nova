@@ -38250,7 +38250,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // `Vec[Vec[T]]`'s own `@data.offset(n)` — the new methods
                 // below now cover this receiver too, closing the struct-
                 // pointer gap noted in the plan) — is a retired operator,
-                // `[E_POINTER_OP_USE_METHOD]`. Use `.offset(n)` / `.dist(q)`
+                // `[E_POINTER_OP_USE_METHOD]`. Use `.offset(n)` / `.offset_from(q)`
                 // instead. Emission still produces the old C form (degraded-
                 // but-valid) so the rest of the pipeline doesn't trip over a
                 // missing expression — `strict_errors` fails the build
@@ -38259,7 +38259,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 if lty_is_scalar_raw_ptr && matches!(op, BinOp::Add | BinOp::Sub) {
                     let (src, hint) = match op {
                         BinOp::Add => ("p + i", ".offset(n)"),
-                        BinOp::Sub if rty_is_cptr => ("p - q", ".dist(q)"),
+                        BinOp::Sub if rty_is_cptr => ("p - q", ".offset_from(q)"),
                         BinOp::Sub => ("p - i", ".offset(-n)"),
                         _ => unreachable!(),
                     };
@@ -38278,8 +38278,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 }
                 // Plan 174.5 Ф.3 (retraction, §3/§9): ordering `p<q`/`p<=q`/
                 // `p>q`/`p>=q` on a SCALAR raw pointer is retired — order in a
-                // buffer is expressed via the SIGN of `.dist(q)` instead
-                // (`p.dist(q) < 0` etc). `==`/`!=` (identity) are NOT retired
+                // buffer is expressed via the SIGN of `.offset_from(q)` instead
+                // (`p.offset_from(q) < 0` etc). `==`/`!=` (identity) are NOT retired
                 // (§3 table) — only ordering falls here.
                 if lty_is_scalar_raw_ptr && rty_is_cptr
                     && matches!(op, BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge)
@@ -38292,7 +38292,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     self.strict_errors.borrow_mut().push(format!(
                         "error: [E_POINTER_OP_USE_METHOD] operator `{}` on raw pointer \
                          retired (Plan 174.5 §3/§9, D216 amend) — use the sign of \
-                         `p.dist(q)` instead",
+                         `p.offset_from(q)` instead",
                         op_src));
                 }
                 // Plan 33.8 Ф.1.2: знаковая `int` Add/Sub/Mul → checked-форма
@@ -45785,12 +45785,24 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         let n_c = self.emit_expr(args[0].expr())?;
                         return Ok(format!("(({}) + ({}))", obj_c, n_c));
                     }
-                    // Plan 174.5 §3: `.dist(q)` — replaces retired `p - q`
-                    // subtraction operator; signed element count (Rust
+                    // Plan 174.5 §3, D216 amend 2026-12-06: `.offset_from(q)`
+                    // (was `.dist(q)`, Q-pointer-dist-name) — replaces retired
+                    // `p - q` subtraction operator; signed element count (Rust
                     // `offset_from`). Cast to `nova_int` (declared return type)
                     // rather than `ptrdiff_t` so the C variable/expression type
                     // matches what `infer_call_ret_c` reports.
-                    if method == "dist" && args.len() == 1 {
+                    if (method == "offset_from" || method == "dist") && args.len() == 1 {
+                        if method == "dist" {
+                            // E_POINTER_DIST_RENAMED (code name pending the
+                            // integrator): hard error, emission still produces
+                            // the valid C form so the pipeline doesn't cascade
+                            // (mirrors the E_POINTER_OP_USE_METHOD pattern).
+                            self.strict_errors.borrow_mut().push(
+                                "error: [E_POINTER_DIST_RENAMED] pointer method `dist` \
+                                 is renamed to `offset_from` (D216 amend 2026-12-06) — \
+                                 same semantics: p.offset_from(q) is p - q in elements"
+                                    .to_string());
+                        }
                         let obj_c = self.emit_expr(obj)?;
                         let q_c = self.emit_expr(args[0].expr())?;
                         return Ok(format!("((nova_int)(({}) - ({})))", obj_c, q_c));
@@ -64014,8 +64026,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                             if method == "offset" && args.len() == 1 {
                                 return obj_ty.clone();
                             }
-                            if method == "dist" && args.len() == 1 {
-                                return "nova_int".into();
+                            if method == "dist" || method == "offset_from" {
+                                if args.len() == 1 {
+                                    return "nova_int".into();
+                                }
                             }
                             if (method == "copy_from" || method == "copy_from_nonoverlapping"
                                 || method == "copy_to" || method == "copy_to_nonoverlapping")

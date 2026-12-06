@@ -152,7 +152,7 @@ buffer, that is the form to declare.
 | `p.read_at(i) -> T` | `p[i]` | `*(p+i)` read, element units, no bounds check |
 | `p.write_at(i, v)` | `p[i] = v` | `*(p+i)` store — requires a `*mut` pointee |
 | `p.offset(n) -> *T` | `p ± i` | address arithmetic, element units; the type does **NOT** degrade |
-| `p.dist(q) -> int` | `p - q` | signed element count; order = the sign (`p < q` is retired) |
+| `p.offset_from(q) -> int` | `p - q` | signed element count; order = the sign (`p < q` is retired) |
 | `p.read_unaligned()` / `p.write_unaligned(v)` | — | memcpy semantics (unaligned access) |
 | `p.read_volatile()` / `p.write_volatile(v)` | — | volatile access |
 | `p.write(v *T) -> *mut T` | — | copy from a source pointer (no value copy) |
@@ -168,7 +168,7 @@ unsafe {
     assert(p.read_at(2) == 30)          // was p[2] — retired
     ro p2 = p.offset(2)                 // was p + 2 — retired; type stays *int
     assert(p2.read() == 30)             // was *p2 — retired
-    assert(p2.dist(p) == 2)             // was p2 - p — retired
+    assert(p2.offset_from(p) == 2)             // was p2 - p — retired
 }
 unsafe {
     mut q = buf.ptr()                   // mut receiver overload → *mut int
@@ -266,7 +266,7 @@ assert(a.v() == 5)
 | Raw stack address (no promote) | `unsafe { raw &value }` | D216 §4 amend 2 (118.7) |
 | Deref read / store | `p.read()` / `p.write(v)` | D216 amend (174.5) |
 | Indexed read / store | `p.read_at(i)` / `p.write_at(i, v)` | D216 amend (174.5) |
-| Pointer arithmetic | `p.offset(n)` / `p.dist(q)` | D216 amend (174.5) |
+| Pointer arithmetic | `p.offset(n)` / `p.offset_from(q)` | D216 amend (174.5) |
 | Auto-deref field | `p.field` / `p.field = v` | D216 §5 |
 | Unsafe boundary | `unsafe { ... }` block / `unsafe fn` | D216 §8-9 |
 | Function pointer for FFI | `*fn(Args) -> Ret` | D216 §10 |
@@ -388,14 +388,14 @@ lifetime checker, no `'a` parameters, no XOR aliasing. Safety is provided by:
 ```nova
 unsafe {
     ro p2 = p.offset(1)             // element-units step; type is preserved (*T)
-    ro diff = p2.dist(p)            // int (signed element count) — here 1
+    ro diff = p2.offset_from(p)            // int (signed element count) — here 1
     ro v = p2.read()                // deref read
 }
 ```
 
-- `.offset(n)` / `.dist(q)` are the only address arithmetic; the operator
+- `.offset(n)` / `.offset_from(q)` are the only address arithmetic; the operator
   forms `p ± i`, `p - q` and order compares `p < q` are retired
-  (`E_POINTER_OP_USE_METHOD`). Order, when needed, is the sign of `.dist()`.
+  (`E_POINTER_OP_USE_METHOD`). Order, when needed, is the sign of `.offset_from()`.
 - Units: sizeof(T)-scaled (C/Rust convention).
 - `.offset()` does **not** degrade the type — the result is the same `*T`
   (the old "arithmetic degrades to `*uninit T`" rule is gone).
@@ -432,7 +432,7 @@ What **requires** an `unsafe { }` wrap (checker-enforced, D216 §21 map):
 | Narrow cast `uninit T → T` | `u as T` | `E_UNSAFE_T_NARROW_REQUIRES_UNSAFE` |
 
 The raw-pointer intrinsic methods (`.read()` / `.write()` / `.read_at()` /
-`.write_at()` / `.offset()` / `.dist()` / volatile / unaligned / copy) are
+`.write_at()` / `.offset()` / `.offset_from()` / volatile / unaligned / copy) are
 **contractually unsafe**: wrap them in `unsafe { }` — the checker counts them
 as legitimate uses of the block, though a missing wrap around them is not yet
 mechanically rejected (a known enforcement gap, D216 §21 map item 8).
@@ -578,7 +578,7 @@ There is no `null` / `undefined` in the language: an absent pointer is
   `p[i]`, `p[i] = v`, `p ± i`, `p - q`, order compares) or the retired
   mutability-re-asserting cast `p as *mut T` over the same pointee; use the
   intrinsic methods (`.read()` / `.write()` / `.read_at()` / `.write_at()` /
-  `.offset()` / `.dist()`) and source-binding inference for `&`
+  `.offset()` / `.offset_from()`) and source-binding inference for `&`
 - `E_POINTER_RO_ASSIGN` — `p.field = v` or a write-family method call
   (`.write()` / `.write_at()` / …) through a read-only pointee; the writable
   pointee requires the `*mut T` opt-in
@@ -607,7 +607,7 @@ There is no `null` / `undefined` in the language: an absent pointer is
 - `E_PTR_CAST_INVALID_TARGET` — `p as bool / f64 / ...`
 - `E_PTR_ORDER_COMPARE_REQUIRES_UNSAFE` — checker-level gate on pointer order
   compare; the operator form itself is retired (`E_POINTER_OP_USE_METHOD`),
-  use the sign of `.dist()`
+  use the sign of `.offset_from()`
 - `E_INVALID_POINTER_MODIFIER` — `*const T` and others
 - `E_POINTER_PREFIX_MODIFIER` — modifier **before** `*` (`mut * T` / `ro * T` /
   `uninit * T`); use postfix pointee `*mut T` / `*T` / `*uninit T` or binding
@@ -666,7 +666,7 @@ There is no `null` / `undefined` in the language: an absent pointer is
 | Go | `*T` (managed) / `unsafe.Pointer` | `unsafe` package | Nil runtime | `p.field` auto | `unsafe.Pointer` only |
 | **Nova V1** (Plan 115) | `ptr` only | (none) | `null ptr` | (none) | banned |
 | **Nova V2** (Plan 118) | **`*T` family** + `unsafe` | `unsafe { }` + `unsafe fn` (D2 amend) | `Option[*T]` + NPO | `p.field` one-level + operators | gated unsafe |
-| **Nova FINAL** (Plan 138.5 + 174.5) | **postfix pointee** `*T` / `*mut T` / `*uninit T` / `*mut uninit T`; re-pointability = binding (`ro`/`mut`) | (same as V2) + value-T composition rules (§V3.1-V3.2) | `Option[*T]` (only) + NPO | **methods** `.read()`/`.write()` + `p.field` one-level | **methods** `.offset()`/`.dist()` |
+| **Nova FINAL** (Plan 138.5 + 174.5) | **postfix pointee** `*T` / `*mut T` / `*uninit T` / `*mut uninit T`; re-pointability = binding (`ro`/`mut`) | (same as V2) + value-T composition rules (§V3.1-V3.2) | `Option[*T]` (only) + NPO | **methods** `.read()`/`.write()` + `p.field` one-level | **methods** `.offset()`/`.offset_from()` |
 
 ## See also
 

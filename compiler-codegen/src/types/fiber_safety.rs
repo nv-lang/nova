@@ -1001,7 +1001,7 @@ fn pb_walk_expr(e: &Expr, ctx: &PassBCtx, guards: &mut Vec<String>, facts: &mut 
                         // Приёмка интегратора 2026-08-06 — measured live gap:
                         // raw-pointer intrinsic methods (`*T`'s hardcoded
                         // dispatch set, `types/mod.rs`'s own `is_raw_pointer_
-                        // intrinsic_method` — "read"/"write"/"offset"/"dist"/
+                        // intrinsic_method` — "read"/"write"/"offset"/"offset_from"/
                         // ...) are NEVER `Item::Fn` (special-cased directly in
                         // codegen), so `resolved_callees` has NO entry for
                         // them — this arm's conservative "unresolved from a
@@ -1028,7 +1028,7 @@ fn pb_walk_expr(e: &Expr, ctx: &PassBCtx, guards: &mut Vec<String>, facts: &mut 
                         // through ordinary functions -- was refused. A pure
                         // intrinsic is not a mutation, whatever its name;
                         // each new pure one belongs HERE, next to the others.
-                        _ if name == "offset" || name == "dist" || name == "compare_bytes" => false,
+                        _ if name == "offset" || name == "offset_from" || name == "compare_bytes" => false,
                         // Cross-module OR genuinely unresolved (indirect)
                         // target reached FROM a self/mut-param place:
                         // conservative — assume it mutates (§0 default:
