@@ -391,6 +391,12 @@ impl CEmitter {
             if variant.discriminant.is_some_and(|tag| i32::try_from(tag).is_err()) {
                 return None;
             }
+            if variant.indirect && Self::variant_has_fields(variant) {
+                let (size, align) = Self::c_leaf_size_align("void*")?;
+                union_size = union_size.max(size);
+                union_align = union_align.max(align);
+                continue;
+            }
             let fields = Self::scalar_variant_fields(variant)?;
             if fields.is_empty() {
                 if !matches!(variant.kind, SumVariantKind::Unit) {
@@ -405,15 +411,36 @@ impl CEmitter {
                 size = align_up(size, field_align) + field_size;
                 align = align.max(field_align);
             }
-            if variant.indirect {
-                (size, align) = Self::c_leaf_size_align("void*")?;
-            }
             union_size = union_size.max(align_up(size, align));
             union_align = union_align.max(align);
         }
         let align = tag_align.max(union_align);
         let size = align_up(align_up(tag_size, union_align) + union_size, align);
         Some((size, align))
+    }
+
+    fn variant_fields(variant: &SumVariant) -> Vec<(String, &TypeRef)> {
+        match &variant.kind {
+            SumVariantKind::Unit => Vec::new(),
+            SumVariantKind::Tuple(types) => types.iter().enumerate()
+                .map(|(index, ty)| (format!("_{index}"), ty))
+                .collect(),
+            SumVariantKind::Record(fields) => fields.iter()
+                .map(|field| (Self::mangle_field_name(&field.name), &field.ty))
+                .collect(),
+        }
+    }
+
+    fn variant_has_fields(variant: &SumVariant) -> bool {
+        match &variant.kind {
+            SumVariantKind::Unit => false,
+            SumVariantKind::Tuple(fields) => !fields.is_empty(),
+            SumVariantKind::Record(fields) => !fields.is_empty(),
+        }
+    }
+
+    fn indirect_payload_name(sum: &str, variant: &str) -> String {
+        format!("NovaSumPayload_{sum}_{}", Self::mangle_field_name(variant))
     }
 
     fn scalar_variant_fields(variant: &SumVariant) -> Option<Vec<(String, &'static str)>> {
@@ -424,15 +451,9 @@ impl CEmitter {
             }
             None
         }
-        match &variant.kind {
-            SumVariantKind::Unit => Some(Vec::new()),
-            SumVariantKind::Tuple(types) => types.iter().enumerate()
-                .map(|(index, ty)| Some((format!("_{index}"), c_type(ty)?)))
-                .collect(),
-            SumVariantKind::Record(fields) => fields.iter()
-                .map(|field| Some((Self::mangle_field_name(&field.name), c_type(&field.ty)?)))
-                .collect(),
-        }
+        Self::variant_fields(variant).into_iter()
+            .map(|(field, ty)| Some((field, c_type(ty)?)))
+            .collect()
     }
 
     pub(super) fn pattern_sum_schema_name<'a>(&self, c_type: &'a str) -> &'a str {
@@ -496,22 +517,22 @@ impl CEmitter {
         if self.value_sum_layouts.contains_key(&format!("NovaValue_{fb}")) {
             decl.push_str(&format!("struct NovaValue_{fb} {{ Nova_{fb}_Tag tag; union {{\n"));
             for variant in variants {
+                let name = Self::mangle_field_name(&variant.name);
+                if variant.indirect && Self::variant_has_fields(variant) {
+                    self.indirect_sum_variants.insert((fb.to_string(), variant.name.clone()));
+                    let payload = Self::indirect_payload_name(fb, &variant.name);
+                    decl.push_str(&format!("    struct {payload} *{name};\n"));
+                    continue;
+                }
                 let fields = Self::scalar_variant_fields(variant).expect("eligible value sum");
                 if fields.is_empty() {
                     continue;
                 }
-                let name = Self::mangle_field_name(&variant.name);
                 decl.push_str("    struct {");
                 for (field, c_type) in fields {
                     decl.push_str(&format!(" {c_type} {field};"));
                 }
-                let ptr = if variant.indirect {
-                    self.indirect_sum_variants.insert((fb.to_string(), variant.name.clone()));
-                    "*"
-                } else {
-                    ""
-                };
-                decl.push_str(&format!(" }} {ptr}{name};\n"));
+                decl.push_str(&format!(" }} {name};\n"));
             }
             decl.push_str("} payload; };\n");
         } else {
@@ -587,7 +608,13 @@ impl CEmitter {
             return None;
         }
         if self.value_sum_layouts.contains_key(cty) {
-            return Some(self.structural_eq_body_for_ptr(bare, cty, l, r, 0));
+            if self.struct_eq_stack.borrow().contains(&bare.to_string()) {
+                return Some(self.emit_named_struct_eq_call(bare, l, r));
+            }
+            self.struct_eq_stack.borrow_mut().push(bare.to_string());
+            let comparison = self.structural_eq_body_for_ptr(bare, cty, l, r, 0);
+            self.struct_eq_stack.borrow_mut().pop();
+            return Some(comparison);
         }
         Some(format!("(({}).tag == ({}).tag)", l, r))
     }
@@ -601,14 +628,26 @@ impl CEmitter {
     }
 
     /// Emit constructors for the value layout declared in the forward pass.
-    pub(super) fn emit_value_sum_type(&mut self, name: &str, variants: &[SumVariant]) -> bool {
+    pub(super) fn emit_value_sum_type(&mut self, name: &str, variants: &[SumVariant]) -> Result<bool, String> {
         if !self.value_sum_names.contains(name) {
-            return false;
+            return Ok(false);
         }
         let mut schema = HashMap::new();
         let c_name = format!("NovaValue_{name}");
         for v in variants {
-            let fields = Self::scalar_variant_fields(v).expect("eligible value sum");
+            let fields: Vec<_> = Self::variant_fields(v).into_iter()
+                .map(|(field, ty)| self.type_ref_to_c(ty).map(|c_type| (field, c_type)))
+                .collect::<Result<_, _>>()?;
+            if v.indirect && !fields.is_empty() {
+                let payload = Self::indirect_payload_name(name, &v.name);
+                let mut definition = format!("struct {payload} {{\n");
+                for (field, c_type) in &fields {
+                    definition.push_str(&format!("    {c_type} {field};\n"));
+                }
+                definition.push_str("};\n");
+                let dependencies = fields.iter().map(|(_, c_type)| c_type.clone()).collect();
+                self.pending_value_nodes.push((payload, dependencies, definition));
+            }
             let args = fields.iter().enumerate().map(|(i, (_, t))| format!("{t} _{i}"))
                 .collect::<Vec<_>>().join(", ");
             let params = if args.is_empty() { "void" } else { &args };
@@ -642,7 +681,7 @@ impl CEmitter {
                     );
                 }
             }
-            schema.insert(var.clone(), fields.into_iter().map(|(_, c)| c.to_string()).collect());
+            schema.insert(var.clone(), fields.into_iter().map(|(_, c)| c).collect());
         }
         let variant_order: Vec<String> = variants.iter().map(|v| v.name.clone()).collect();
         self.sum_schema_registry.register_user_sum(
@@ -650,6 +689,6 @@ impl CEmitter {
             crate::codegen::sum_schema_registry::SumAbi::ValueTagPayload, &variant_order,
         );
         self.sum_schemas.insert(name.to_string(), schema);
-        true
+        Ok(true)
     }
 }

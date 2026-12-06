@@ -20121,7 +20121,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             return Ok(());
         }
         // Plan 172.14 F.2 atom A4 (codegen/emit_c/sum_placement.rs).
-        if self.emit_value_sum_type(name, variants) { return Ok(()); }
+        if self.emit_value_sum_type(name, variants)? { return Ok(()); }
 
         // Tag enum
         self.line("typedef enum {");
@@ -23486,17 +23486,17 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             // named-B, B calls named-A) needs A's own prototype visible before
             // B's definition references it, regardless of which of the two
             // finishes building (and thus gets spliced) first.
+            let cty = self.a4_sum_c_type(type_name);
             self.struct_eq_protos_buf.borrow_mut().push_str(&format!(
-                "{s}nova_bool {fname}(Nova_{t}* a, Nova_{t}* b);\n",
-                s = self.top_level_storage(), fname = fn_name, t = type_name,
+                "{s}nova_bool {fname}({cty} a, {cty} b);\n",
+                s = self.top_level_storage(), fname = fn_name,
             ));
-            let cty = format!("Nova_{}*", type_name);
             self.struct_eq_stack.borrow_mut().push(type_name.to_string());
             let body = self.structural_eq_body_for_ptr(type_name, &cty, "a", "b", 0);
             self.struct_eq_stack.borrow_mut().pop();
             self.novaopt_eq_fns_buf.borrow_mut().push_str(&format!(
-                "{s}nova_bool {fname}(Nova_{t}* a, Nova_{t}* b) {{ return {body}; }}\n",
-                s = self.top_level_storage(), fname = fn_name, t = type_name, body = body,
+                "{s}nova_bool {fname}({cty} a, {cty} b) {{ return {body}; }}\n",
+                s = self.top_level_storage(), fname = fn_name, body = body,
             ));
         }
         format!("{}({}, {})", fn_name, l, r)
