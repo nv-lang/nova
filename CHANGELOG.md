@@ -13,6 +13,24 @@ its own notes in `docs/dev/`.
 
 ## [Unreleased]
 
+## [0.1.14] - Unreleased
+
+### Changed
+
+- Oracle represents sums by value, including concrete generic instances,
+  `Option` payloads and `Vec` elements (D477, D488, D507). Recursive variants
+  need explicit `indirect` where their payload would otherwise have infinite
+  size. `NOVA_KILL_A4=1` restores the previous representation.
+- Literal memory orders passed to `AtomicInt.load` and `AtomicInt.store`
+  reuse the existing runtime ABI without allocating.
+
+### Fixed
+
+- Fixed fiber park/wake synchronization and a worker-slot ownership race
+  at fiber exit.
+- Fixed nested option patterns losing the concrete generic sum type and
+  payload access form.
+
 ## [0.1.13] - Unreleased
 
 Oracle 0.1.13 (alpha) speeds up the ready path of `select` over the
