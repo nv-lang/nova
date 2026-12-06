@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     env:
-      ORACLE_SHA: 00a177f61b2f8c247e63a3de3246cfa64280e17e
+      ORACLE_SHA: b11eb6a710d005f6840ce6bfa9810707f329bb3d
       NOVA_CACHE: "0"
       NOVA_MARCH_NATIVE: "1"
       CC: clang
@@ -27,7 +27,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: 00a177f61b2f8c247e63a3de3246cfa64280e17e
+          ref: b11eb6a710d005f6840ce6bfa9810707f329bb3d
           path: oracle
           submodules: recursive
           persist-credentials: false
@@ -77,6 +77,9 @@ jobs:
               fi
             fi
           done
+          unset NOVA_KILL_A4
+          probe "Channel nested Option" "$nova" test "$fixtures/chan_option_nested_payload.nv" --mode release --toolchain clang --jobs 1 || true
+          probe "Channel select allocations" "$nova" test "$fixtures/nvchan_select_alloc_free.nv" --mode release --toolchain clang --jobs 1 || true
           test "$failures" -eq 0
       - name: Native memory ordering controls
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
