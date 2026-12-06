@@ -35983,7 +35983,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         if let Some(ctor) = self.value_mono_unit_ctor(expr, target_ty_c) {
             return Ok(ctor);
         }
-        if let Some(short) = target_ty_c.strip_prefix("NovaValue_") {
+        let sum_target = target_ty_c.strip_prefix("NovaValue_")
+            .or_else(|| target_ty_c.strip_prefix("Nova_")?.strip_suffix('*'));
+        if let Some(short) = sum_target {
             if let ExprKind::Call { func, .. } = &expr.kind {
                 let name = match &func.kind {
                     ExprKind::Ident(name) if !self.var_types.contains_key(name) => Some(name),
@@ -35995,9 +35997,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 let owns_variant = name.is_some_and(|name| {
                     let info = self.generic_type_instance_info.borrow();
                     info.get(&symbols).and_then(|(base, _)| self.generic_template(base))
-                        .is_some_and(|decl| self.value_generic_sum_templates.contains(&decl.name)
-                            && matches!(&decl.kind, TypeDeclKind::Sum(variants)
-                                if variants.iter().any(|variant| variant.name == *name)))
+                        .is_some_and(|decl| matches!(&decl.kind, TypeDeclKind::Sum(variants)
+                            if variants.iter().any(|variant| variant.name == *name)))
                 });
                 if owns_variant {
                     let previous = self.expected_record_type.replace(short.to_string());
