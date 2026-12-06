@@ -20,15 +20,9 @@
 //!     hard-coded payload accessors in the match emitter are unreachable for
 //!     this class. Only the TAG accessor has to learn the value form.
 //!
-//! THE FENCE is the other half of the scope. `Option[X]` on a heap sum is today
-//! a bare nullable `Nova_X*` under NPO, carrying no tag of its own (NPO keys off
-//! a trailing `*`). Turning X into a value would silently move `Option[X]` to
-//! the tagged form -- a size and ABI change to a SECOND type. Same story for
-//! `Vec[X]` element storage and for erased `void*` positions. So a sum that
-//! appears as a generic argument, a slice element, or behind a pointer stays on
-//! the old path; those are A5's and A6's subjects. The result is that this atom
-//! changes the representation of one type at a time and never a second type's
-//! layout as a side effect.
+//! D507 allows Option to embed a value sum with its own presence tag.
+//! Other generic arguments, slice elements and pointees stay on the
+//! original path until their storage supports value sums.
 //!
 //! `NOVA_KILL_A4=1` restores the previous emission byte for byte.
 
@@ -73,16 +67,15 @@ impl CEmitter {
     /// a generic ARGUMENT (`Option[X]`, `Vec[X]`, `Result[X, _]`, any user
     /// template), a slice element, or behind a pointer.
     ///
-    /// `Option[X]` is the one that matters most and the reason this fence exists
-    /// at all: `Option[<heap sum>]` is today a bare nullable `Nova_X*` under NPO,
-    /// carrying no tag of its own (`emit_c.rs:56632` keys NPO off a trailing `*`).
-    /// Making X a value would silently move Option to the tagged form -- a size
-    /// and ABI change to a second type. That belongs to A6, not here.
+    /// Option itself may contain a value sum (D507). Keep walking its
+    /// argument because a different container inside Option still pins the ABI.
     fn a4_collect_poisoned_from_typeref(ty: &TypeRef, out: &mut HashSet<String>) {
         match ty {
-            TypeRef::Named { generics, .. } => {
+            TypeRef::Named { path, generics, .. } => {
                 for g in generics {
-                    Self::a4_collect_named_leaves(g, out);
+                    if path.last().is_none_or(|name| name != "Option") {
+                        Self::a4_collect_named_leaves(g, out);
+                    }
                     Self::a4_collect_poisoned_from_typeref(g, out);
                 }
             }
@@ -168,9 +161,11 @@ impl CEmitter {
     ) {
         use crate::types::ResolvedType as R;
         match rt {
-            R::Named { args, .. } => {
+            R::Named { name, args, .. } => {
                 for a in args {
-                    Self::a4_collect_resolved_leaves(a, out);
+                    if name != "Option" {
+                        Self::a4_collect_resolved_leaves(a, out);
+                    }
                     Self::a4_collect_poisoned_from_resolved(a, out);
                 }
             }
@@ -227,7 +222,7 @@ impl CEmitter {
     ///    four hard-coded payload accessors in the match emitter are unreachable
     ///    for this class. Only the TAG accessor has to learn the value form.
     ///
-    /// The fence (see `a4_collect_poisoned_*`) keeps `Option[X]`, `Vec[X]`, slice
+    /// The fence (see `a4_collect_poisoned_*`) keeps `Vec[X]`, slice
     /// elements, pointers and erased generic arguments on the old path, so this
     /// atom changes the representation of ONE type at a time and never a second
     /// type's layout as a side effect.
