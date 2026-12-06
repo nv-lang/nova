@@ -34,6 +34,15 @@ Oracle compiles Nova to C and then to a native binary.
   `fill_bytes` and `compare_bytes` by their pointee
   (`E_PTR_BULK_BYTE_METHOD`): their count is in bytes, so a pointer to a
   wider element is refused.
+- `select` over the Nova-level channels of `std.concurrency.nvchan`
+  (`Chan`, `ChanTx`, `ChanRx`; plan 244, phase 2): the `select` statement
+  arbitrates ready and blocking receive and send arms, timer channels and
+  cancellation, with branch waiters and the arbiter pooled per fiber. All
+  arms of one `select` must belong to one channel family: mixing `nvchan`
+  channels and the built-in `Channel` is refused by the checker
+  (`E_SELECT_CHANNEL_FAMILIES`), and `select` used as a value is refused
+  by name (`E_SELECT_VALUE`). The built-in `Channel` keeps its previous
+  runtime path (see Known issues for the measured performance gap).
 
 ### Changed
 
@@ -116,7 +125,13 @@ Oracle compiles Nova to C and then to a native binary.
   positions of a non-escaping byte view allocate nothing (row 2178).
 - An unhandled typed `Fail` prints `nova: unhandled Fail: <typed err>`
   instead of naming the type (row 692).
-- `select` over `std.concurrency.nvchan` is not part of this release yet.
+- `select` over `std.concurrency.nvchan` is slower than over the built-in
+  `Channel`. Measured on 100,000 ready two-arm selects (release, Clang,
+  nine interleaved runs): nvchan takes ~28–31 ms against ~5 ms for the
+  built-in channel, with no allocations on either side; a blocking nvchan
+  select still allocates ~0.5–1.0 times per operation and wakes in
+  ~8.9 µs against ~3.8 µs. Reaching parity with the built-in channel is
+  required work for 0.1.13 (plan 244).
 
 ## [0.1.11] - 2026-12-02
 
