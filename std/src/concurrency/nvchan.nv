@@ -111,7 +111,8 @@
 
 module concurrency.nvchan
 
-import std.runtime.sync.{AtomicInt, Condvar, Mutex}
+import std.runtime.sync.{AtomicInt, AtomicIntCell, Condvar, Mutex, MemOrdering, WakeToken}
+import std.runtime.sync.{fiber_wake_token, fiber_wake, fiber_park_until}
 import std.time.duration.{Duration}
 
 // ── select (Plan 244 Ф.2; D94, D414 §3) ──────────────────────────────────
@@ -147,79 +148,60 @@ type SelectMode enum
 /// The arbiter of a whole `select`: decides which arm won. Both fields are
 /// guarded by `mutex`. No atomics inside: an `AtomicInt` field would make
 /// the record `#no_copy` (D447), and the arms must be able to hold it.
+// The arbiter is ONE atomic word plus the selecting fiber's wake token —
+// no mutex, no condvar (plan 244, owner 2026-12-06: the .nv wait parks the
+// fiber directly). The word encodes the whole protocol:
+//
+//   SELECT_PENDING (-1)  no arm has won
+//   2*arm                arm has RESERVED the decision; its payload is not
+//                        visible yet — nobody may read a winner from this
+//   2*arm + 1            arm's payload is in place (SeqCst store)
+//   SELECT_ABANDONED (-2) the `_` arm won (claim+publish in one CAS: the
+//                        selecter itself is the only reader)
+//
+// The winner protocol: CAS PENDING -> 2*arm (the election), write the
+// payload, store 2*arm+1, fiber_wake(token). The parked selecter
+// re-checks the word on every wake, so a spurious wake costs one load; a
+// wake that races check-then-park is held by the park latch. All cell
+// operations use the SeqCst doors WITHOUT ordering arguments: an ordering
+// literal at an extern boundary is a heap allocation (the measured 4-per-
+// select regression this comment exists to prevent).
 #share
 type SelectSlot {
-    mutex Mutex
-    ready Condvar
-    mut claimed   int   // arm that reserved the decision, SELECT_PENDING yet
-    mut published int   // arm whose payload is in place
+    state AtomicIntCell
+    mut token WakeToken   // the selecting fiber; written before any arm registers
 }
 
 fn SelectSlot.new() -> SelectSlot => {
-    mutex: Mutex.new(),
-    ready: Condvar.new(),
-    claimed: SELECT_PENDING,
-    published: SELECT_PENDING,
+    state: AtomicIntCell.new(SELECT_PENDING),
+    token: WakeToken(0, 0),
 }
 
-/// Reserve the decision for `arm`. Succeeds for exactly one caller; the
-/// caller MUST publish (after storing the payload) before anyone can read
-/// the result.
-fn SelectSlot mut @try_claim(arm int) -> bool
-    requires arm >= 0
-{
-    mut mutex = @mutex
-    consume guard = mutex.lock()
-    mut won = false
-    if @claimed == SELECT_PENDING {
-        @claimed = arm
-        won = true
-    }
-    guard.unlock()
-    won
-}
-
-/// Make the decision of a claimed arm visible. The caller MUST have
-/// stored the payload (if any) before calling this.
-fn SelectSlot mut @publish(arm int) -> () {
-    mut mutex = @mutex
-    mut ready = @ready
-    consume guard = mutex.lock()
-    @published = arm
-    ready.notify_one()
-    guard.unlock()
+/// The published winner encoded in `s`, or SELECT_PENDING / SELECT_ABANDONED.
+fn select_published_of(s int) -> int {
+    if s == SELECT_ABANDONED { return SELECT_ABANDONED }
+    if s >= 0 && s % 2 == 1 { return (s - 1) / 2 }
+    SELECT_PENDING
 }
 
 /// Leave through the `_` arm — also through the exchange: a late sender
 /// that would otherwise win would put a value into a slot nobody reads.
+/// One CAS claims and publishes at once: the selecter is the only reader
+/// of the abandoned outcome, and it does not park after winning.
 fn SelectSlot mut @try_abandon() -> bool {
-    mut mutex = @mutex
-    consume guard = mutex.lock()
-    mut won = false
-    if @claimed == SELECT_PENDING {
-        @claimed = SELECT_ABANDONED
-        won = true
-    }
-    guard.unlock()
-    if won {
-        @publish(SELECT_ABANDONED)
-    }
-    won
+    @state.exchange_if(SELECT_PENDING, SELECT_ABANDONED)
 }
 
 /// Park until an arm is published; returns its index (`SELECT_ABANDONED`
 /// for the `_` arm). Cancelling the enclosing scope interrupts the park
 /// and throws, like every other parking wait.
 fn SelectSlot mut @wait() -> int {
-    mut mutex = @mutex
-    mut ready = @ready
-    consume guard = mutex.lock()
-    while @published == SELECT_PENDING {
-        ready.wait(mutex)
+    ro st = @state
+    match fiber_park_until(|| select_published_of(st.load()) != SELECT_PENDING, None) {
+        ParkOutcome.ParkWoken => {}
+        ParkOutcome.ParkTimedOut => {}   // no timeout: unreachable
     }
-    ro result = @published
-    guard.unlock()
-    result
+    select_published_of(@state.load())
 }
 
 /// Receive arm of one `select`: typed, so it can carry the handed-off
@@ -322,11 +304,9 @@ export fn SelectArms.new() -> SelectArms => {
 /// channel's lock, where a hand-off also happens — so no fiber is inside
 /// an exchange on it; the waiters themselves point at the sink now.
 export fn SelectArms mut @recycle() -> int {
-    mut mutex = @sel.mutex
-    consume guard = mutex.lock()
-    @sel.claimed = SELECT_PENDING
-    @sel.published = SELECT_PENDING
-    guard.unlock()
+    // Every waiter that knew this slot has left (see above), so a plain
+    // store is enough: no fiber can be inside an election on it.
+    @sel.state.store(SELECT_PENDING)
     @arms.clear()
     @pos = 0
     1
@@ -438,6 +418,10 @@ export fn ChanRx[T] @select_any(mut w SelectRecv[T], mut arms SelectArms, arm in
 /// Bind the waiter to this `select`'s arm. Every field is written: a waiter
 /// taken from the pool carries nothing from its previous `select`.
 fn select_recv[T](mut w SelectRecv[T], mut arms SelectArms, arm int, mode SelectMode, enabled bool, ch Chan[T], key int) -> () {
+    // The wake token goes in BEFORE the arm can win anywhere: a waker
+    // reads it under its channel's lock, which the probe below takes
+    // after this write. Same fiber, same token — idempotent per arm.
+    arms.sel.token = fiber_wake_token()
     w.sel = arms.sel
     w.arm = arm
     w.mode = mode
@@ -546,39 +530,31 @@ fn Chan[T] @select_offer_recv(mut w SelectRecv[T]) -> bool {
 /// wake-up and the re-take. The value leaves the buffer ONLY after the
 /// exchange is won. Caller holds the channel mutex.
 fn Chan[T] mut @select_claim_value(mut w SelectRecv[T]) -> bool {
-    mut won = false
     mut sel = w.sel
-    // Exchange and publication under one taking of the slot's lock; the
-    // value leaves the buffer only after the exchange is won.
-    consume guard = sel.mutex.lock()
-    if sel.claimed == SELECT_PENDING {
-        sel.claimed = w.arm
-        w.fired = true
-        w.slot = Some(@buf.remove(0))
-        sel.published = w.arm
-        sel.ready.notify_one()
-        won = true
+    // The election is one CAS; the payload is in place before the
+    // store publishes the win, and the wake names the fiber the token
+    // was written for (before the arm registered).
+    if !sel.state.exchange_if(SELECT_PENDING, 2 * w.arm) {
+        return false
     }
-    guard.unlock()
-    won
+    w.fired = true
+    w.slot = Some(@buf.remove(0))
+    sel.state.store(2 * w.arm + 1)
+    fiber_wake(sel.token)
+    true
 }
 
 /// Closed and empty: the arm wins with `None`. Caller holds the mutex.
 fn Chan[T] @select_claim_closed(mut w SelectRecv[T]) -> bool {
-    mut won = false
     mut sel = w.sel
-    // Exchange and publication under one taking of the slot's lock.
-    consume guard = sel.mutex.lock()
-    if sel.claimed == SELECT_PENDING {
-        sel.claimed = w.arm
-        w.fired = true
-        w.slot = None
-        sel.published = w.arm
-        sel.ready.notify_one()
-        won = true
+    if !sel.state.exchange_if(SELECT_PENDING, 2 * w.arm) {
+        return false
     }
-    guard.unlock()
-    won
+    w.fired = true
+    w.slot = None
+    sel.state.store(2 * w.arm + 1)
+    fiber_wake(sel.token)
+    true
 }
 
 /// Offer the buffer head / the closed state to the linked receive arms,
@@ -612,6 +588,8 @@ export fn ChanTx[T] @select_send(mut w SelectSend[T], mut arms SelectArms, arm i
 }
 
 fn select_send_arm[T](mut w SelectSend[T], mut arms SelectArms, arm int, v T, enabled bool, ch Chan[T], key int) -> () {
+    // Same token-before-registration rule as the receive arm.
+    arms.sel.token = fiber_wake_token()
     w.sel = arms.sel
     w.arm = arm
     w.val = Some(v)
@@ -683,19 +661,17 @@ fn Chan[T] mut @select_claim_send(mut w SelectSend[T]) -> bool {
     mut won = false
     if @buf.len() < @cap {
         mut sel = w.sel
-        // The exchange and the publication under ONE taking of the slot's
-        // lock: the payload is in place before the decision is visible.
-        consume guard = sel.mutex.lock()
-        if sel.claimed == SELECT_PENDING {
-            sel.claimed = w.arm
-            w.fired = true
-            @buf.push(w.take_value())
-            @not_empty.notify_one()
-            sel.published = w.arm
-            sel.ready.notify_one()
-            won = true
+        // The value goes into the buffer before the win is published; a
+        // plain recv that the not_empty notify wakes finds it either way.
+        if !sel.state.exchange_if(SELECT_PENDING, 2 * w.arm) {
+            return false
         }
-        guard.unlock()
+        w.fired = true
+        @buf.push(w.take_value())
+        @not_empty.notify_one()
+        sel.state.store(2 * w.arm + 1)
+        fiber_wake(sel.token)
+        won = true
     }
     won
 }
