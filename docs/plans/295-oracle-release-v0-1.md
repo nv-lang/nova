@@ -115,8 +115,10 @@ language surface and APIs may change, and compatibility is not guaranteed.»
   `timer_start.h:32`, путь `_nn2_stream_close_after_shutdown`,
   `nova_rt/net.c:1516`; второе плечо `uv_timer_stop` из
   `nova_scope_disarm_early_deadline`, `fibers.h:3795`). Фикс №2184 его не
-  закрывает. Идёт проверка воспроизводимости на main `a7c96be22` (нить
-  thr_8uw9kdrqgs) — регрессия линии или наследие. Кандидат в блокеры тега —
+  закрывает. Проверка на main `a7c96be22` завершена 2026-12-06: **наследие,
+  не регрессия линии** — на 0.1.11 те же 4/5 SIGSEGV того же семейства
+  (плечо `disarm_early_deadline`/`keep_relay`, материалы
+  `thread-storage/thr_8uw9kdrqgs/c376-a7c/`). Кандидат в блокеры тега —
   решает владелец.
 - **Блокер ревью D488:** `sb.append(s.bytes())` даёт 1 аллокацию вместо 0
   (открыт в реестре, №2178).
