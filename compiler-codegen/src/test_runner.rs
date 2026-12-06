@@ -710,10 +710,12 @@ fn compile_translation_units(
     for include in &force_includes {
         compile_flags.extend(["-include".into(), include.as_os_str().to_owned()]);
     }
+    let dependency_profile = source_state.as_ref().zip(toolchain.as_deref())
+        .and_then(|(state, toolchain)| state.dependency_profile(toolchain, &compile_flags).ok());
     for (index, (src, (name, source))) in part_paths.into_iter().zip(sources).enumerate() {
         let obj = obj_dir.join(name).with_extension("o");
-        if let (Some(cache), Some(state), Some(toolchain)) = (&cache, &source_state, &toolchain) {
-            let depfile = state.depfile(name);
+        if let (Some(cache), Some(profile), Some(toolchain)) = (&cache, &dependency_profile, &toolchain) {
+            let depfile = profile.join(name).with_extension("d");
             let mut effective_flags = compile_flags.clone();
             effective_flags.push(src.as_os_str().to_owned());
             if let Some(cached) = dependency_hashes.fingerprint(&depfile, &src)

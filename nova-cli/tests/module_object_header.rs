@@ -15,6 +15,10 @@ impl Drop for Fixture {
 }
 
 fn build(fixture: &Path) -> String {
+    build_mode(fixture, "dev")
+}
+
+fn build_mode(fixture: &Path, mode: &str) -> String {
     let rt = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let result = Command::new(env!("CARGO_BIN_EXE_nova"))
         .current_dir(fixture)
@@ -26,7 +30,8 @@ fn build(fixture: &Path) -> String {
         .env("NOVA_CACHE", "1")
         .env("NOVA_DAEMON", "0")
         .env("TMPDIR", fixture.join("tmp"))
-        .args(["build", "src/main.nv", "--toolchain", "clang", "-o", "program"])
+        .env("NOVA_MULTI_TU_LTO", "none")
+        .args(["build", "src/main.nv", "--toolchain", "clang", "--mode", mode, "-o", "program"])
         .output()
         .expect("run nova build");
     let stderr = String::from_utf8_lossy(&result.stderr);
@@ -137,4 +142,41 @@ fn private_helper_and_literal_leave_shared_header_unchanged() {
     let output = Command::new(path.join("program")).output().unwrap();
     assert!(output.status.success());
     assert_eq!(output.stdout, b"answer\n");
+}
+
+#[test]
+fn returning_to_a_profile_reuses_its_objects() {
+    let fixture = fixture("profiles", "[ffi]\nc_shims = [\"profile.h\"]\n");
+    let path = &fixture.0;
+    fs::write(
+        path.join("src/main.nv"),
+        "module header_probe.main\nfn main() Io { println(\"profiles\") }\n",
+    )
+    .unwrap();
+    // Have the C preprocessor record different dependencies in release and dev.
+    fs::write(
+        path.join("profile.h"),
+        "#ifdef NDEBUG\n#include \"release.h\"\n#else\n#include \"dev.h\"\n#endif\n",
+    )
+    .unwrap();
+    fs::write(path.join("release.h"), "#define PROFILE 1\n").unwrap();
+    fs::write(path.join("dev.h"), "#define PROFILE 2\n").unwrap();
+    let cold = build_mode(path, "release");
+    let count = cold.strip_prefix("nova: reusing 0 of ").unwrap()
+        .strip_suffix(" module objects").unwrap();
+    let warm = format!("nova: reusing {count} of {count} module objects");
+    let release = fs::read(path.join("program")).unwrap();
+    assert_eq!(build_mode(path, "dev"), cold);
+    let dev = fs::read(path.join("program")).unwrap();
+    assert_ne!(release, dev);
+    assert_eq!(build_mode(path, "release"), warm);
+    assert!(release == fs::read(path.join("program")).unwrap());
+    assert_eq!(build_mode(path, "dev"), warm);
+    assert!(dev == fs::read(path.join("program")).unwrap());
+
+    // Modify a header reached exclusively by the release profile.
+    fs::write(path.join("release.h"), "#define PROFILE 3\n").unwrap();
+    assert_eq!(build_mode(path, "dev"), warm);
+    assert_eq!(build_mode(path, "release"), cold);
+    assert_eq!(build_mode(path, "release"), warm);
 }
