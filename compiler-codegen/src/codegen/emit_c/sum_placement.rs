@@ -73,7 +73,7 @@ impl CEmitter {
         match ty {
             TypeRef::Named { path, generics, .. } => {
                 for g in generics {
-                    if path.last().is_none_or(|name| name != "Option") {
+                    if path.last().is_none_or(|name| !matches!(name.as_str(), "Option" | "Vec")) {
                         Self::a4_collect_named_leaves(g, out);
                     }
                     Self::a4_collect_poisoned_from_typeref(g, out);
@@ -163,7 +163,7 @@ impl CEmitter {
         match rt {
             R::Named { name, args, .. } => {
                 for a in args {
-                    if name != "Option" {
+                    if !matches!(name.as_str(), "Option" | "Vec") {
                         Self::a4_collect_resolved_leaves(a, out);
                     }
                     Self::a4_collect_poisoned_from_resolved(a, out);
