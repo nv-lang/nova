@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT sum 40/8 record 48/8 option 48/8 indirect 16/8
+
+module standalone.p17214_sum_layout_reflection
+
+type P172Layout enum P172LayoutEmpty | P172LayoutFull(int, int, int, int)
+type P172LayoutRecord value { header u8, value P172Layout }
+type P172LayoutTree enum
+    | P172LayoutLeaf
+    | indirect P172LayoutChild(P172LayoutTree)
+
+const P172_SUM_BYTES = size_of[P172Layout]()
+const P172_RECORD_BYTES = size_of[P172LayoutRecord]()
+
+fn main() Io -> () {
+    assert(P172_SUM_BYTES == size_of[P172Layout]())
+    assert(P172_RECORD_BYTES == size_of[P172LayoutRecord]())
+    ro option_bytes = size_of[Option[P172Layout]]()
+    ro option_alignment = align_of[Option[P172Layout]]()
+    ro tree_bytes = size_of[P172LayoutTree]()
+    ro tree_alignment = align_of[P172LayoutTree]()
+    println("sum ${P172_SUM_BYTES}/${align_of[P172Layout]()} record ${P172_RECORD_BYTES}/${align_of[P172LayoutRecord]()} option ${option_bytes}/${option_alignment} indirect ${tree_bytes}/${tree_alignment}")
+}

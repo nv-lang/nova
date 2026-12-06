@@ -24,7 +24,7 @@
 //! / etc.). Dead const fn (no call sites) emit nothing — codegen drop
 //! handled separately by `emit_c` skip rule.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::ast::{Block, Expr, ExprKind, FnBody, FnDecl, Stmt, Pattern};
 use crate::diag::{Diagnostic, Span};
@@ -1064,6 +1064,46 @@ pub fn type_size_or_align(t: &crate::ast::TypeRef, is_align: bool) -> Option<i64
     TYPE_DECL_REGISTRY.with(|r| {
         type_size_or_align_resolved(t, is_align, &r.borrow())
     })
+}
+
+/// Queries whose C layout contains a sum need the emitter's representation
+/// decision. Preserve them in executable expressions and C initializers.
+fn layout_query_needs_sum_placement(ty: &crate::ast::TypeRef) -> bool {
+    use crate::ast::{TypeDecl, TypeDeclKind, TypeRef};
+
+    fn visits_sum(ty: &TypeRef, decls: &HashMap<String, TypeDecl>, active: &mut HashSet<String>) -> bool {
+        match ty {
+            TypeRef::Named { path, generics, .. } => {
+                let Some(name) = path.last() else { return false };
+                if name == "Option" {
+                    return generics.iter().any(|ty| visits_sum(ty, decls, active));
+                }
+                let Some(decl) = decls.get(name) else { return false };
+                if !active.insert(name.clone()) {
+                    return false;
+                }
+                let result = match &decl.kind {
+                    TypeDeclKind::Sum(_) => true,
+                    TypeDeclKind::Record(fields) if !decl.allocation.is_heap() =>
+                        fields.iter().any(|field| visits_sum(&field.ty, decls, active)),
+                    TypeDeclKind::NamedTuple(fields) =>
+                        fields.iter().any(|field| visits_sum(&field.ty, decls, active)),
+                    TypeDeclKind::Alias(inner) | TypeDeclKind::Newtype(inner) =>
+                        visits_sum(inner, decls, active),
+                    _ => false,
+                };
+                active.remove(name);
+                result
+            }
+            TypeRef::Tuple(items, _) => items.iter().any(|ty| visits_sum(ty, decls, active)),
+            TypeRef::FixedArray(_, inner, _) | TypeRef::Readonly(inner, _)
+            | TypeRef::Mut(inner, _) | TypeRef::Uninit(inner, _) => visits_sum(inner, decls, active),
+            _ => false,
+        }
+    }
+
+    !crate::codegen::CEmitter::a4_value_sums_disabled()
+        && TYPE_DECL_REGISTRY.with(|registry| visits_sum(ty, &registry.borrow(), &mut HashSet::new()))
 }
 
 /// Plan 114.4.4 V4.6 M1 [M-114.4.4-trampoline-named-types]: extended layout
@@ -2433,6 +2473,9 @@ fn walk_expr(
         if let ExprKind::TurboFish { base, type_args } = &func.kind {
             if let ExprKind::Ident(n) = &base.kind {
                 if (n == "size_of" || n == "align_of") && args.is_empty() && type_args.len() == 1 {
+                    if layout_query_needs_sum_placement(&type_args[0]) {
+                        return;
+                    }
                     match type_size_or_align(&type_args[0], n == "align_of") {
                         Some(size) => {
                             let span = e.span;
