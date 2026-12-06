@@ -40,26 +40,45 @@ jobs:
           clang --version
           echo "TMPDIR=$(mktemp -d "$RUNNER_TEMP/nova-17214.XXXXXX")" >> "$GITHUB_ENV"
       - name: Build Oracle
+        id: build
         working-directory: oracle
         run: |
           cargo build --locked --release --manifest-path nova-cli/Cargo.toml
           sha256sum nova-cli/target/release/nova
-      - name: Allocation and ABI probes in both A4 modes
+      - name: Allocation, nested Option and ABI probes in both A4 modes
         working-directory: oracle
         run: |
           nova=./nova-cli/target/release/nova
           fixtures=spec_tests/conformance/standalone
+          failures=0
+          probe() {
+            local label=$1 line
+            shift
+            if ! "$@" > "$TMPDIR/probe.log" 2>&1; then
+              while IFS= read -r line; do
+                line=${line//%/%25}
+                printf '::error title=%s::%s\n' "$label" "$line"
+              done < <(tail -12 "$TMPDIR/probe.log")
+              failures=$((failures + 1))
+              return 1
+            fi
+            cat "$TMPDIR/probe.log"
+          }
           for kill in 0 1; do
             export NOVA_KILL_A4="$kill"
-            echo "NOVA_KILL_A4=$kill"
-            "$nova" test "$fixtures/atomic_int_ordering_literals.nv" --mode release --toolchain clang --jobs 1
-            "$nova" test "$fixtures/nested_generic_pattern_opt_payload.nv" --mode release --toolchain clang --jobs 1
-            "$nova" build "$fixtures/p17214_mono_sum_call_abi.nv" --mode release --toolchain clang -o "$TMPDIR/sum-abi-$kill"
-            result=$("$TMPDIR/sum-abi-$kill")
-            printf '%s\n' "$result"
-            test "$result" = "generic calls 10 direct $kill indirect 1"
+            probe "Atomic allocations A4=$kill" "$nova" test "$fixtures/atomic_int_ordering_literals.nv" --mode release --toolchain clang --jobs 1 || true
+            probe "Nested Option A4=$kill" "$nova" test "$fixtures/nested_generic_pattern_opt_payload.nv" --mode release --toolchain clang --jobs 1 || true
+            if probe "ABI build A4=$kill" "$nova" build "$fixtures/p17214_mono_sum_call_abi.nv" --mode release --toolchain clang -o "$TMPDIR/sum-abi-$kill" &&
+               probe "ABI run A4=$kill" "$TMPDIR/sum-abi-$kill"; then
+              if ! grep -Fxq "generic calls 10 direct $kill indirect 1" "$TMPDIR/probe.log"; then
+                echo "::error::Unexpected ABI allocation counts with NOVA_KILL_A4=$kill"
+                failures=$((failures + 1))
+              fi
+            fi
           done
+          test "$failures" -eq 0
       - name: Native memory ordering controls
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         working-directory: oracle
         run: |
           clang -O2 -pthread -DNOVA_USE_LIBUV=1 -include math.h \
