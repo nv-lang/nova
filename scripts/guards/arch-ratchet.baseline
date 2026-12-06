@@ -1401,7 +1401,11 @@
 # Lint-canon cleanup of the select window, 2026-12-06 (thr_itraw82jih): emit_c 70160 -> 70162 (+2) --
 #   the "LAST base field" comments in emit_c.rs now name the real order (anchor,
 #   then _nova_select_pool last); comment-only growth, no code.
-lines=70180
+# dist -> offset_from rename (D216 amend 2026-12-06, owner word; merged by
+#   thr_itraw82jih): emit_c 70180 -> 70194 (+14) -- the offset_from dispatch arm
+#   and the E_POINTER_DIST_RENAMED retraction diagnostics in both contours;
+#   the rename itself is line-neutral, the growth is the new diagnostic paths.
+lines=70194
 xfer=247
 infer=247
 # 2026-08-06 (окно p172-lit-ctor-eq, репро-регресс `neg_str_from_retracted`):
