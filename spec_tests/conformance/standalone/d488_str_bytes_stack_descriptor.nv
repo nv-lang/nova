@@ -299,7 +299,12 @@ fn main() Io -> () {
 
     consume sb5 = StringBuilder.new(cap: 64)
     ro c13 = Mem.alloc_count()
-    sb5.append("abcdef")
+    // The view of a string LITERAL receiver: still lent a stack slot (the
+    // crate test d488_stack_descriptor_c counts it). Bound first, not called
+    // as a call argument -- the explicit `.bytes()` there is redundant under
+    // #coerce (W_COERCE_EXPLICIT_REDUNDANT) and the lint gate denies it.
+    ro lit_view = "abcdef".bytes()
+    sb5.append(lit_view)
     ro literal = Mem.alloc_count() - c13
     assert(sb5.into_str() == "abcdef")
     println("literal ${literal}")
