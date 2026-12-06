@@ -291,6 +291,8 @@ The literal exception in D55 allows scalar, collection, record and map literals 
 
 Wrapping has the cost of the corresponding constructor. Representation and placement follow D477 and D488. D496 records the compiler implementation as pending.
 See [Runtime semantics](runtime.md) for placement and passing.
+After Oracle 0.1.12, value representation for sums is planned in stages, covering storage in `Option` and `Vec`, variant payloads, and explicit indirection.
+
 [D477](decisions/02-types.md#current-d477) → [D488](decisions/02-types.md#current-d488)
 
 ---

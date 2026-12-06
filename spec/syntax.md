@@ -567,6 +567,8 @@ existing binding yields a value. Oracle rejects
 
 ### Recursive types and `indirect`
 
+D477 §5 describes the stages planned for Oracle after 0.1.12.
+
 [D477](decisions/02-types.md#current-d477) defines sum representation and
 explicit indirection. If a recursive payload would make the type
 infinitely large, break the cycle with `indirect`. Escape analysis
