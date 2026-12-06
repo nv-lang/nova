@@ -10,6 +10,7 @@ use std::fmt::Write as FmtWrite;
 // `hoist_box_decl` helper live in a child module (arch-ratchet headroom —
 // scripts/guards/arch-ratchet.sh only measures this file). See that
 // module's doc comment.
+mod scoped_bindings;
 mod emit_detach; mod direct_cancel; mod supervised_deadline_value; // No.2146: direct_cancel delivers the CANCEL in the frame that owns the block, see its doc
 mod value_abi; // D488 rule 2: the one threshold of `ro` passing, see its doc
 mod capture_box; // #1559: capture boxes declared at the function top, see its doc
@@ -847,7 +848,7 @@ pub struct CEmitter {
     /// These names rewrite to `_c->name`, not `(*_c->name)`.
     current_spawn_capture_by_value: Option<HashSet<String>>,
     /// Maps variable name → C type string (best-effort)
-    pub(crate) var_types: HashMap<String, String>, // pub(crate) [fix #1361]: used by assoc_ro.rs
+    pub(crate) var_types: scoped_bindings::ScopedBindings<String>, // pub(crate) [fix #1361]: used by assoc_ro.rs
     /// [M-property-testing-rot] (Plan 172.13 батч 3): declared Nova-level
     /// `TypeRef`s of the CURRENTLY-EMITTED monomorphized fn's params
     /// (set/restored by `emit_monomorphized_fn`). A NESTED generic call inside
@@ -886,7 +887,7 @@ pub struct CEmitter {
     /// (`name` → `(*name)`), and assignment through it (`name = v`) becomes
     /// `(*name) = v`, so writes land in the caller's storage. Populated at fn
     /// body emission and restored afterwards (methods can nest via closures).
-    ref_params: std::collections::HashSet<String>,
+    ref_params: scoped_bindings::ScopedBindings<()>,
     /// Plan 248 (wave 3, third mega-CU regression,
     /// [M-detach-capture-mut-param-not-in-var-mutable]): names of the current
     /// function's genuinely `mut x T` (non-`consume`) parameters — populated
@@ -2812,12 +2813,12 @@ impl CEmitter {
             current_scope_queue: None,
             current_spawn_captures: None,
             current_spawn_capture_by_value: None,
-            var_types: HashMap::new(),
+            var_types: Default::default(),
             current_fn_param_typerefs: HashMap::new(),
             current_caller_loc_param: Ok(None),
             proto_unify_depth: std::cell::Cell::new(0),
             consume_reuse_spans: HashSet::new(),
-            ref_params: std::collections::HashSet::new(),
+            ref_params: Default::default(),
             mut_param_names: std::collections::HashSet::new(),
             closure_param_type_overrides: RefCell::new(HashMap::new()),
             type_subst_overrides: RefCell::new(HashMap::new()),
@@ -14895,7 +14896,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             // read/write site in this file already consults (see e.g. the
             // Ident-emission `ref_params` deref below). Treating a
             // `ref_params` name as "already a pointer" here mirrors that.
-            let outer_is_ref_param = self.ref_params.contains(cap);
+            let outer_is_ref_param = self.ref_params.contains_key(cap);
             let cap_raw = cap.clone(); // №2058: the Nova name, for the eager-box lookup
             let cap = &Self::mangle_field_name(cap); // #1440/#1446: field and local both through the door
             let access_outer = if is_outer_cap {
@@ -30226,7 +30227,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     self.type_ref_to_c(&p.ty).unwrap_or_default()
                 };
                 if Self::param_is_inout_ptr(p, &ty_c) {
-                    self.ref_params.insert(p.name.clone());
+                    self.ref_params.insert(p.name.clone(), ());
                 }
                 // Plan 248 (wave 3, third mega-CU regression,
                 // [M-detach-capture-mut-param-not-in-var-mutable]): register in
@@ -30247,12 +30248,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // Plan 172.14 Ф.1: большой ro value-struct параметр — by-ref
                 // `T*`; чтения в теле auto-deref (`name` → `(*name)`), как у
                 // Р10. Записей нет по построению (ro).
-                self.ref_params.insert(p.name.clone());
+                self.ref_params.insert(p.name.clone(), ());
             } else if let Some(recv) = &f.receiver {
                 // [M-172.14-methods-byref]: то же auto-deref для METHOD
                 // value-параметра.
                 if self.method_byref_flag(&recv.type_name, &f.name, p_idx) {
-                    self.ref_params.insert(p.name.clone());
+                    self.ref_params.insert(p.name.clone(), ());
                 }
             }
         }
@@ -32418,10 +32419,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// CPU-bound fiber on a large/unbounded loop monopolises its worker,
     /// exactly what the per-iteration safepoint prevents).
     fn emit_loop_body_inline_ex(&mut self, body: &Block, skip_preempt: bool) -> Result<(), String> {
-        // Loop bodies are C blocks too: restore the outer type view after the
-        // body so a different-type shadow does not leak past the loop (reg 2004).
-        let saved_var_types = self.var_types.clone();
-        let saved_ref_params = self.ref_params.clone();
+        // Restore the outer bindings when the loop body closes (reg 2004).
+        let saved_var_types = self.var_types.begin_scope();
+        let saved_ref_params = self.ref_params.begin_scope();
         self.loop_scope_floor.push(self.defer_scopes.len());
         let block_id = self.enter_defer_scope(body, true);
         // Plan 44.7: preemption safepoint at the loop backedge. Emitted as
@@ -32443,8 +32443,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         }
         self.leave_defer_scope(block_id);
         self.loop_scope_floor.pop();
-        self.var_types = saved_var_types;
-        self.ref_params = saved_ref_params;
+        self.var_types.restore(saved_var_types);
+        self.ref_params.restore(saved_ref_params);
         Ok(())
     }
 
@@ -34030,7 +34030,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         let place = self.emit_expr(&decl.value)?;
                         self.line(&format!("{}* {} = &({});", inner_c, Self::mangle_field_name(&binding), place));
                         self.var_types.insert(binding.clone(), inner_c);
-                        self.ref_params.insert(binding);
+                        self.ref_params.insert(binding, ());
                         return Ok(());
                     }
                 }
@@ -36962,7 +36962,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // through to the capture-access arm below.
                 let shadowed_by_spawn_capture = self.current_spawn_captures.as_ref()
                     .map(|c| c.contains(name)).unwrap_or(false);
-                if self.ref_params.contains(name) && !shadowed_by_spawn_capture {
+                if self.ref_params.contains_key(name) && !shadowed_by_spawn_capture {
                     return Ok(format!("(*{})", Self::mangle_field_name(name))); // #1498: the param is declared through the door
                 }
                 // Plan 61 Ф.3: typed Fail[E] handler-arm parameter — name
@@ -41448,7 +41448,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 {
                     return false;
                 }
-                if self.ref_params.contains(n) {
+                if self.ref_params.contains_key(n) {
                     return true; // наш ro by-ref параметр — уже указатель
                 }
                 self.var_types
@@ -50258,8 +50258,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // Same block-scope restore as `emit_block_expr`: a `let` whose name
         // shadows an outer binding of a DIFFERENT type must not overwrite the
         // outer binding's type once this `{ }` closes (reg 2004).
-        let saved_var_types = self.var_types.clone();
-        let saved_ref_params = self.ref_params.clone();
+        let saved_var_types = self.var_types.begin_scope();
+        let saved_ref_params = self.ref_params.begin_scope();
         let block_id = self.enter_defer_scope(block, false);
         // Plan 125: detect divergence BEFORE emitting stmts (helper inspects
         // structure, not side effects).
@@ -50307,8 +50307,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         }
         // Cleanup AFTER assigning result (defer should not affect tmp).
         self.leave_defer_scope(block_id);
-        self.var_types = saved_var_types;
-        self.ref_params = saved_ref_params;
+        self.var_types.restore(saved_var_types);
+        self.ref_params.restore(saved_ref_params);
         Ok(())
     }
 
@@ -51428,7 +51428,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // 'nova_str'" (std/src/runtime/fmt_buf/core_test.nv, D102 Ф.4R §10R-Д3
         // gate). Standalone repro:
         // spec_tests/conformance/standalone/freefn_named_default_arg_shift.nv.
-        let saved_var_types = self.var_types.clone();
+        let saved_var_types = self.var_types.begin_scope();
         // [M-value-record-param-default-after-indirection] (ICE-пачка п.3):
         // `ref_params` shares the exact same block-scoped-shadow hazard as
         // `var_types` above (see the `[M-callnorm-free-fn-name-collision]`
@@ -51439,7 +51439,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // plain-value storage isn't mistaken for the outer pointer; restore
         // it here so code AFTER this block (when this block is not the
         // enclosing fn's entire body) still sees the outer ref-param.
-        let saved_ref_params = self.ref_params.clone();
+        let saved_ref_params = self.ref_params.begin_scope();
         self.line("{");
         self.indent += 1;
         // Registry 221.1 №1916 (D63 runtime barrier): a `forbid` body enters
@@ -51493,8 +51493,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         if block.is_unsafe { self.unsafe_depth -= 1; }
         self.indent -= 1;
         self.line("}");
-        self.var_types = saved_var_types;
-        self.ref_params = saved_ref_params;
+        self.var_types.restore(saved_var_types);
+        self.ref_params.restore(saved_ref_params);
         Ok(tmp)
     }
 
@@ -52874,8 +52874,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // Plan 20 Ф.4/Ф.8: match-arm body — defer scope.
                 // Trailing value присваивается ПОСЛЕ defer cleanup.
                 // Same block-scope restore as emit_block_into (reg 2004).
-                let saved_var_types = self.var_types.clone();
-                let saved_ref_params = self.ref_params.clone();
+                let saved_var_types = self.var_types.begin_scope();
+                let saved_ref_params = self.ref_params.begin_scope();
                 let block_id = self.enter_defer_scope(b, false);
                 for stmt in &b.stmts {
                     self.emit_stmt(stmt)?;
@@ -52895,8 +52895,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     }
                 }
                 self.leave_defer_scope(block_id);
-                self.var_types = saved_var_types;
-                self.ref_params = saved_ref_params;
+                self.var_types.restore(saved_var_types);
+                self.ref_params.restore(saved_ref_params);
             }
         }
         Ok(())
@@ -53272,7 +53272,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// не-ref-param имён (ref_params до этой волны методов не касался
     /// пуннинга — free-fn мог, но без наблюдаемого дефекта на корпусе).
     fn field_pun_c(&self, name: &str) -> String {
-        if self.ref_params.contains(name) {
+        if self.ref_params.contains_key(name) {
             format!("(*{})", Self::mangle_field_name(name))
         } else {
             Self::mangle_field_name(name)
@@ -56851,11 +56851,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // already used for `ref_params` sources (below) is therefore sound
         // unconditionally, not merely a narrow patch for this one call site.
         let free_var_is_mut: Vec<bool> = free_vars.iter()
-            .map(|(n, ty)| self.var_mutable.contains(n) || self.ref_params.contains(n)
+            .map(|(n, ty)| self.var_mutable.contains(n) || self.ref_params.contains_key(n)
                 || Self::is_value_struct_ptr(ty))
             .collect();
         let free_var_is_ref_param_src: Vec<bool> = free_vars.iter()
-            .map(|(n, ty)| self.ref_params.contains(n) || Self::is_value_struct_ptr(ty))
+            .map(|(n, ty)| self.ref_params.contains_key(n) || Self::is_value_struct_ptr(ty))
             .collect();
         // Box-allocation type: `ref_params` sources record the DEREFERENCED
         // value type in `var_types` (Plan 172.5's auto-deref convention), so
@@ -56865,7 +56865,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // wrongly-sized pointer-to-pointer instead of a value-struct slot.
         let free_var_box_ty: Vec<String> = free_vars.iter()
             .map(|(n, ty)| {
-                if !self.ref_params.contains(n) && Self::is_value_struct_ptr(ty) {
+                if !self.ref_params.contains_key(n) && Self::is_value_struct_ptr(ty) {
                     ty[..ty.len() - 1].to_string()
                 } else {
                     ty.clone()
