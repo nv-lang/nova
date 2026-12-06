@@ -76,6 +76,10 @@ impl CEmitter {
     /// constexpr-representable.
     pub(super) fn emit_assoc_const_entry(&mut self, type_name: &str, ac: &AssocConst) -> Result<(), String> {
         let symbol = format!("{}_{}", type_name, ac.name);
+        if let Some(units) = self.program_units.as_mut().filter(|_| !ac.is_export) {
+            units.mark_private(symbol.clone());
+            units.mark_private(format!("_nova_const_{symbol}_value"));
+        }
         let ty_c = if let Some(ty) = &ac.ty {
             self.type_ref_to_c(ty)?
         } else {
