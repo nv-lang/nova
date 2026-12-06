@@ -1348,7 +1348,9 @@ static inline int nova_scope_alloc_slot(NovaFiberQueue* scope, mco_coro* co) {
 }
 
 static inline void nova_scope_free_slot(NovaFiberQueue* scope, int slot) {
-    if (!scope || slot < 0 || slot >= scope->count) return;
+    /* Acquire-load: pairs with alloc_slot's release-store of count (the
+     * gate runs before slot_lock is taken, so the lock cannot order it). */
+    if (!scope || slot < 0 || slot >= __atomic_load_n(&scope->count, __ATOMIC_ACQUIRE)) return;
     /* Plan 83.11 Ф.3.B: lock so alloc_slot's scan cannot observe this slot
      * as NULL while we are in the middle of other epilogue work (GC root clear).
      * Without the lock, a concurrent alloc_slot could claim this slot before
@@ -2723,7 +2725,13 @@ static inline NovaResumeOutcome nova_resume_fiber(mco_coro* co, void* tls_ctx,
         abort();
     }
 
-    if (save_inner) save_inner(tls_ctx);
+    /* A fiber that just ran to completion (MCO_DEAD) freed its worker slot
+     * in its own epilogue (nova_scope_free_slot) BEFORE this point — the
+     * slot may already be reused by a concurrent alloc_slot on another
+     * worker, so saving its TLS back into the scope's per-slot arrays would
+     * race the new occupant (and is useless: the fiber never resumes).
+     * Skip the save for the dead; the outer-TLS restore below still runs. */
+    if (save_inner && mco_status(co) != MCO_DEAD) save_inner(tls_ctx);
 
     /* Restore the caller's TLS. */
     _nova_active_scope  = outer_scope;
