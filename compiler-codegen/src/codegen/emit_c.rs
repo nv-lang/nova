@@ -39841,7 +39841,19 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     // the pointer (`Nova_X_p`→`Nova_X*`); value payloads (no `_p`
                     // suffix: `nova_int`, `NovaValue_…`, `NovaTuple_…`) pass through
                     // unchanged, so this is byte-identical for every non-pointer payload.
-                    let payload_c = Self::desanitize_c_from_ident(sani);
+                    // 221.1 (chan_nested_mono_payload, 2026-12-06): the name-guess is
+                    // AMBIGUOUS for a NESTED Option payload — in
+                    // `NovaOpt_NovaOpt_Nova_CnmHook_p` the trailing `_p` belongs to the
+                    // INNER Option's real typedef (`NovaOpt_Nova_CnmHook_p`, an
+                    // Option-over-pointer), not to a pointer marker of the outer
+                    // payload, and stripping it named the never-declared
+                    // `NovaOpt_Nova_CnmHook*` → CC-FAIL. Ask the registry that
+                    // recorded the REAL payload C type at declaration time first
+                    // (`novaopt_value_types`, the same idiom as the `Some(v)` pattern
+                    // binding ~52812); desanitize stays as the not-yet-registered
+                    // fallback only.
+                    let payload_c = self.novaopt_value_types.borrow().get(sani).cloned()
+                        .unwrap_or_else(|| Self::desanitize_c_from_ident(sani));
                     // [M-402-coalesce-match-eager-side-effect] (реестр 221.1 №402,
                     // вскрыто ПОСЛЕ фикса CC-FAIL выше — фикс типа обнажил живущий
                     // ПОД ним рантайм-баг, тот же файл, та же волна): когда `right`
@@ -67530,7 +67542,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         // channel to a clean `Nova_Ver*`).
                         let sani = lhs_ty.strip_prefix("NovaOpt_")
                             .unwrap_or_else(|| panic!("[P67] nova_int collapse in legacy"));
-                        Self::desanitize_c_from_ident(sani)
+                        // 221.1 (chan_nested_mono_payload, 2026-12-06): same
+                        // ambiguity as the Coalesce EMISSION arm — a nested
+                        // Option payload's trailing `_p` belongs to the inner
+                        // Option's real typedef, so the blind strip names an
+                        // undeclared type. Registry first, guess as fallback.
+                        self.novaopt_value_types.borrow().get(sani).cloned()
+                            .unwrap_or_else(|| Self::desanitize_c_from_ident(sani))
                     } else if Self::is_result_like(&lhs_ty) {
                         // Plan 172.1 [M-172.1-coalesce-result-okty] (2026-06-30): `Result[T,E] ?? fb`
                         // yields the Ok type `T`, NOT the fallback `rhs` type — mirror the `Try`/`Bang`

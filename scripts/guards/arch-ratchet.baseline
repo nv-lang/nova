@@ -1,3 +1,7 @@
+# 2026-12-06, select window (thr_pmkx7mzkum): emit_c 70162 -> 70180 (+18). Registry 221.1 (chan_nested_mono_payload):
+#   the D86 coalesce arms (emission + type inference) ask novaopt_value_types for the REAL payload C type before
+#   falling back to the `_p`-strip name guess -- the guess named an undeclared type for a nested Option payload.
+#   Emit-layer by necessity (the guess lives in the emitter); the checker channel is respected.
 # 2026-11-29, integrator (ZCode): emit_c 69172 -> 69157 (-15). Stage 2 of row 1030: the D381 helpers
 #   moved to emit_c/type_identity.rs; the file is measured on integrate/1030-p1-accept.
 # 2026-11-29, integrator (ZCode): emit_c 69010 -> 69029 (+19). Registry 221.1 #1850/#2061: a bare str literal lowered to the zero-copy bytes view at a call argument (the overload-shape probe), and tagged-Option eq bodies deferred to the schema-complete drain; emit-layer by necessity, the checker channel is respected.
@@ -1397,7 +1401,7 @@
 # Lint-canon cleanup of the select window, 2026-12-06 (thr_itraw82jih): emit_c 70160 -> 70162 (+2) --
 #   the "LAST base field" comments in emit_c.rs now name the real order (anchor,
 #   then _nova_select_pool last); comment-only growth, no code.
-lines=70162
+lines=70180
 xfer=247
 infer=247
 # 2026-08-06 (окно p172-lit-ctor-eq, репро-регресс `neg_str_from_retracted`):
