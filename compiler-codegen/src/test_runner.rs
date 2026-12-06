@@ -6315,8 +6315,14 @@ mod tests {
         let slots = main.matches("__sret(s, (&").count();
         assert_eq!(
             slots,
-            9,
-            "the direct argument, the `ro` binding, the free function, the generic callee, the `once` call, the three returned views bound in `main` and the returned view that is a direct argument -- each lends one slot:\n{main}"
+            13,
+            "the direct argument, the `ro` binding, the free function, the generic callee, the `once` call, the three returned views bound in `main`, the returned view that is a direct argument, the two appends of `twice` and the two of the `chain` -- each lends one slot:\n{main}"
+        );
+        // A string literal receiver: the view of `_nova_strlit_*` is lent too.
+        assert_eq!(
+            main.matches("Nova_str_method_bytes__sret(_nova_strlit_").count(),
+            1,
+            "the literal receiver's view is lent a slot:\n{main}"
         );
         assert!(main.contains("Nova_Vec____nova_byte _nv_tmp_") && main.contains("= {0};"), "the slots are declared in the caller's frame:\n{main}");
         // A named argument: the lowering's own statement is rewritten -- the

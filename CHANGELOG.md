@@ -112,8 +112,6 @@ Oracle compiles Nova to C and then to a native binary.
 
 ### Known issues
 
-- `sb.append(s.bytes())` still allocates once per call, where other
-  positions of a non-escaping byte view allocate nothing (row 2178).
 - An unhandled typed `Fail` prints `nova: unhandled Fail: <typed err>`
   instead of naming the type (row 692).
 - `select` over `std.concurrency.nvchan` is not part of this release yet.
