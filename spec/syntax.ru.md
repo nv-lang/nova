@@ -938,6 +938,39 @@ Oracle 0.1.11 и проверенная сборка Карины отклоня
 элементах между двумя указателями — `p.offset_from(q)`; прежнее имя
 `dist` ретрактировано с диагностикой (Oracle 0.1.12).
 
+### Расстояние между указателями и копирование диапазона
+
+`p.offset_from(q)` возвращает знаковое расстояние от `q` до `p`
+в элементах. Используйте `unsafe` и указатели внутри одного массива.
+Прежнее имя `dist` на указателе вызывает `E_POINTER_DIST_RENAMED`.
+
+`dst.copy_from(src, count)` допускает перекрытие. Для неперекрывающихся
+диапазонов есть `copy_from_nonoverlapping`. Счёт задаётся в элементах.
+Программа печатает `2`, затем `20`.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_pointer_bulk_example.nv -->
+
+```nova
+module standalone.spec_pointer_bulk_example
+
+fn main() Io -> () {
+    mut values []int = [10, 20, 30]
+    unsafe {
+        ro start = values.ptr()
+        println(start.offset(2).offset_from(start))
+        start.copy_from(start.offset(1), 2)
+    }
+    println(values[0])
+}
+```
+
+Для массовых операций через указатели обеспечьте допустимые
+диапазоны чтения и записи. `zero_elements` обнуляет представление
+элементов. До чтения обеспечьте допустимое значение типа элемента.
+`fill_bytes` требует `*mut u8`, а `compare_bytes` принимает `*u8`.
+Для этих двух методов счёт задаётся в байтах.
+[D216](decisions/02-types.md#current-d216)
+
 ### Типы ссылок
 
 Используйте `ref T` для чтения и `ref mut T` для записи через ссылку.

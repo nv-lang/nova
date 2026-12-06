@@ -183,3 +183,42 @@ fn main() Io -> () {
     }
 }
 ```
+
+## Parking and waking a fiber
+
+`std.runtime.sync.fiber_park_until(pred, timeout)` suspends the
+current fiber until `pred()` returns `true`, the timeout elapses, or
+the enclosing scope is cancelled. The timeout has type
+`Option[Duration]`. Pass `None` to wait without a deadline. The
+example predicate stays false, so the program prints `timed out`.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_fiber_park_example.nv -->
+
+```nova
+module standalone.spec_fiber_park_example
+
+import std.runtime.sync.{ParkOutcome, fiber_park_until}
+import std.time.duration
+
+fn main() Io -> () {
+    match fiber_park_until(|| false, Some(10.to_millis())) {
+        ParkOutcome.ParkTimedOut => { println("timed out") }
+        ParkOutcome.ParkWoken => { assert(false) }
+    }
+}
+```
+
+Readiness returns `ParkWoken`, and a deadline returns `ParkTimedOut`.
+Scope cancellation interrupts the park.
+`fiber_wake_token() -> WakeToken` returns the current fiber's token.
+`fiber_wake(t WakeToken) -> ()` wakes the fiber named by the token and
+does nothing when there is no park pending. A wake between the
+readiness check and parking is retained. The fiber rechecks the
+predicate after waking.
+The caller synchronizes use of the token and ensures the fiber is
+still alive and registered.
+
+`AtomicIntCell` and `AtomicBoolCell` provide shared atomic state by
+reference. The underlying atomics retain their copying restrictions.
+[D93](decisions/06-concurrency.md#current-d93) ·
+[D447](decisions/02-types.md#current-d447)

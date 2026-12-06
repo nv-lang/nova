@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT timed out
+
+module standalone.spec_fiber_park_example
+
+import std.runtime.sync.{ParkOutcome, fiber_park_until}
+import std.time.duration
+
+fn main() Io -> () {
+    match fiber_park_until(|| false, Some(10.to_millis())) {
+        ParkOutcome.ParkTimedOut => { println("timed out") }
+        ParkOutcome.ParkWoken => { assert(false) }
+    }
+}

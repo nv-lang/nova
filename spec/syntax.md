@@ -921,6 +921,38 @@ pointers follow the pointer's access mode. The signed element distance
 between two pointers is `p.offset_from(q)`; the former name `dist` is
 retracted with a diagnostic (Oracle 0.1.12).
 
+### Pointer distance and range copying
+
+`p.offset_from(q)` returns the signed distance from `q` to `p` in
+elements. Use `unsafe` and pointers within the same array. The former
+pointer method name `dist` raises `E_POINTER_DIST_RENAMED`.
+
+`dst.copy_from(src, count)` allows overlap. Use
+`copy_from_nonoverlapping` for disjoint ranges. The count is in
+elements. The program prints `2`, then `20`.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_pointer_bulk_example.nv -->
+
+```nova
+module standalone.spec_pointer_bulk_example
+
+fn main() Io -> () {
+    mut values []int = [10, 20, 30]
+    unsafe {
+        ro start = values.ptr()
+        println(start.offset(2).offset_from(start))
+        start.copy_from(start.offset(1), 2)
+    }
+    println(values[0])
+}
+```
+
+Provide valid read and write ranges for bulk pointer operations.
+`zero_elements` clears the elements' representation. Ensure it holds
+a valid value of the element type before reading it. `fill_bytes`
+requires `*mut u8`, and `compare_bytes` accepts `*u8`. Both counts
+are in bytes. [D216](decisions/02-types.md#current-d216)
+
 ### Reference types
 
 Use `ref T` for read access to a location and `ref mut T` for write

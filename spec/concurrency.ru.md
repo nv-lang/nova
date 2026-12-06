@@ -192,3 +192,41 @@ fn main() Io -> () {
     }
 }
 ```
+
+## Парковка и пробуждение файбера
+
+`std.runtime.sync.fiber_park_until(pred, timeout)` приостанавливает
+текущий файбер, пока `pred()` не вернёт `true`, не истечёт срок
+или не будет отменена область. `timeout` имеет тип `Option[Duration]`.
+`None` означает ожидание без срока. В примере условие остаётся
+ложным, поэтому программа печатает `timed out`.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_fiber_park_example.nv -->
+
+```nova
+module standalone.spec_fiber_park_example
+
+import std.runtime.sync.{ParkOutcome, fiber_park_until}
+import std.time.duration
+
+fn main() Io -> () {
+    match fiber_park_until(|| false, Some(10.to_millis())) {
+        ParkOutcome.ParkTimedOut => { println("timed out") }
+        ParkOutcome.ParkWoken => { assert(false) }
+    }
+}
+```
+
+При готовности результат — `ParkWoken`, при истечении срока —
+`ParkTimedOut`. Отмена прерывает парковку по правилам области.
+`fiber_wake_token() -> WakeToken` возвращает токен текущего файбера.
+`fiber_wake(t WakeToken) -> ()` будит файбер, который указывает токен,
+и не выполняет действий вне ожидания. Пробуждение между проверкой
+готовности и парковкой сохраняется. После пробуждения файбер снова
+проверяет условие готовности. Вызывающий синхронизирует использование токена
+и гарантирует, что файбер ещё жив и зарегистрирован.
+
+`AtomicIntCell` и `AtomicBoolCell` дают разделяемое атомарное
+состояние через ссылку. Ограничения на копирование базовых атомиков
+сохраняются. [D93](decisions/06-concurrency.md#current-d93) ·
+[D447](decisions/02-types.md#current-d447)

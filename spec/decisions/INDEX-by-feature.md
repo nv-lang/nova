@@ -14,6 +14,7 @@ This index covers decisions tagged for the consolidated specification.
 | [D79](06-concurrency.md#current-d79) | [D91](06-concurrency.md#current-d91), [D94](06-concurrency.md#current-d94) | — |
 | [D91](06-concurrency.md#current-d91) | — | [D79](06-concurrency.md#current-d79) |
 | [D92](06-concurrency.md#current-d92) | — | — |
+| [D93](06-concurrency.md#current-d93) | — | — |
 | [D94](06-concurrency.md#current-d94) | [D414](06-concurrency.md#current-d414) | [D79](06-concurrency.md#current-d79) |
 | [D188](03-syntax.md#current-d188) | [D314](03-syntax.md#current-d314) | — |
 | [D408](06-concurrency.md#current-d408) | [D442](06-concurrency.md#current-d442), [D449](06-concurrency.md#current-d449) | [D75](06-concurrency.md#current-d75) |

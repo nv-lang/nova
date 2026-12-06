@@ -2633,6 +2633,8 @@ ro v = rx.recv()
 ---
 
 ## D93. Park/wake — нормативный runtime primitive для блокирующих операций
+<a name="current-d93"></a>
+<!-- feature: concurrency; revised-by: -; revises: - -->
 
 > **Введён:** Plan 22 Ф.3 (2026-05-11).
 > **Реализация:** `compiler-codegen/nova_rt/sched.h` (header-only inline).
