@@ -47733,7 +47733,7 @@ struct ConsumeCtx<'a> {
     /// #666, где ту же передачу владения не видел КОДОГЕН (не дизармил
     /// auto-cleanup) — один корень: конструктор суммы как точка передачи
     /// владения был невидим обеим сторонам.
-    variant_ctor_names: HashSet<String>,
+    variant_ctor_names: &'a HashSet<String>,
     /// №325 Ш.2 (D156-амендмент 2026-08-04): module AST, needed ONLY by
     /// `infer_let_type_ref`'s generic-aware `type_is_consume` call
     /// (container-inherits-linearity — `Vec[Res]` is must-consume when
@@ -47753,6 +47753,7 @@ impl<'a> ConsumeCtx<'a> {
         lin_reg: &'a LinearityRegistry,
         rebind_shadows: &'a HashMap<String, String>,
         module: &'a Module,
+        variant_ctor_names: &'a HashSet<String>,
     ) -> Self {
         ConsumeCtx {
             reg,
@@ -47785,7 +47786,7 @@ impl<'a> ConsumeCtx<'a> {
             guard_violations: Vec::new(),
             coerce_consumed_via: HashMap::new(),
             current_fn_effects: None,
-            variant_ctor_names: collect_variant_ctor_names(module),
+            variant_ctor_names,
             module,
         }
     }
@@ -50326,11 +50327,14 @@ fn check_consume(module: &Module, errors: &mut Vec<Diagnostic>) {
         reg.absorb_external(bm);
     }
     check_linearity_markers(module, &lin_reg, errors);
+    let variant_ctor_names = collect_variant_ctor_names(module);
 
     for item in &module.items {
         match item {
             Item::Fn(f) => {
-                let mut ctx = ConsumeCtx::new(&reg, &lin_reg, &module.rebind_shadows, module);
+                let mut ctx = ConsumeCtx::new(
+                    &reg, &lin_reg, &module.rebind_shadows, module, &variant_ctor_names,
+                );
                 // D432-амендмент 2026-08-04 (№315 fix): fn's own declared
                 // effects, consulted by `check_obligations_at_exit` against
                 // a leftover fallible-`@cleanup` binding's effect row.
@@ -50514,7 +50518,9 @@ fn check_consume(module: &Module, errors: &mut Vec<Diagnostic>) {
                 }
             }
             Item::Test(t) => {
-                let mut ctx = ConsumeCtx::new(&reg, &lin_reg, &module.rebind_shadows, module);
+                let mut ctx = ConsumeCtx::new(
+                    &reg, &lin_reg, &module.rebind_shadows, module, &variant_ctor_names,
+                );
                 consume_walk_block(&mut ctx, &t.body, errors);
                 // Plan 100.1 (D133): exit-point checks for test scope.
                 ctx.check_obligations_at_exit(t.body.span, errors);
