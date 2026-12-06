@@ -53716,7 +53716,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             this.line("}");
             Ok(())
         };
-        emit_phase(self, "try_fire", true)?;
+        emit_phase(self, "fire_now", true)?;
         self.line(&format!("if ({} < 0) {{", which_tmp));
         self.indent += 1;
         let (rewind, _) = call0(self, span, &next_id, method(span, &next_id, ident(span, &next_id, &arms_tmp), "rewind"), Vec::new(), unit_ty())?;

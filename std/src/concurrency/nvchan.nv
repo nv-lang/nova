@@ -483,7 +483,7 @@ fn select_recv[T](mut w SelectRecv[T], mut arms SelectArms, arm int, mode Select
 /// never touches the channel's waiter lists at all -- no link, no unlink,
 /// no position fixups (the measured waste of the ready path). A miss is
 /// re-examined by `@probe` in the second phase, which registers.
-export fn SelectRecv[T] mut @try_fire(mut ch Chan[T]) -> int {
+export fn SelectRecv[T] mut @fire_now(mut ch Chan[T]) -> int {
     consume guard = ch.mutex.lock()
     mut result = SELECT_DEAD
     if ch.select_offer_recv(@) {
@@ -661,9 +661,9 @@ fn select_send_arm[T](mut w SelectSend[T], mut arms SelectArms, arm int, v T, en
     }
 }
 
-/// The send twin of `SelectRecv.try_fire`: the first-phase try without
+/// The send twin of `SelectRecv.fire_now`: the first-phase try without
 /// registration.
-export fn SelectSend[T] mut @try_fire(mut ch Chan[T]) -> int {
+export fn SelectSend[T] mut @fire_now(mut ch Chan[T]) -> int {
     consume guard = ch.mutex.lock()
     mut result = SELECT_WAITING
     if ch.closed {

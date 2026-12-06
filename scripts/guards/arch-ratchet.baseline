@@ -1,3 +1,6 @@
+# 2026-12-06, select window (thr_pmkx7mzkum): emit_c 70303 -> 70336 (+33). Plan 244 ready-path step 1:
+#   the probe loop emission became a two-phase helper (fire_now, then probe behind `if (which < 0)`)
+#   plus the once-per-select arm_token call. Same shape as the loop it replaces, emitted twice.
 # 2026-12-06, select window (thr_pmkx7mzkum): emit_c 70295 -> 70303 (+8). Plan 244 CAS arbiter: the
 #   atomic cells are registered as runtime-backed newtypes (AtomicIntCell/AtomicBoolCell in the three
 #   runtime-type lists). Registry data only, no emission logic.
@@ -1417,7 +1420,7 @@
 #   thr_itraw82jih): emit_c 70180 -> 70194 (+14) -- the offset_from dispatch arm
 #   and the E_POINTER_DIST_RENAMED retraction diagnostics in both contours;
 #   the rename itself is line-neutral, the growth is the new diagnostic paths.
-lines=70303
+lines=70336
 xfer=247
 infer=247
 # 2026-08-06 (окно p172-lit-ctor-eq, репро-регресс `neg_str_from_retracted`):

@@ -1533,7 +1533,7 @@ fn collect_expr(e: &Expr, out: &mut HashSet<String>) {
             for seeded in [
                 "SelectArms", "SelectRecv", "SelectSend",
                 "new", "select_value", "select_closed", "select_any", "select_send",
-                "start", "next", "finish", "probe", "try_fire", "rewind", "arm_token",
+                "start", "next", "finish", "probe", "fire_now", "rewind", "arm_token",
                 "leave", "unwrap",
                 "recycle", "select_pool_takes", "select_pool_misses",
             ] {
