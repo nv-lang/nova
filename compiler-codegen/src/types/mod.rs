@@ -8206,28 +8206,14 @@ impl<'a> TypeCheckCtx<'a> {
     ///   primitive, `str` ................... STOP    finite leaf
     ///   unresolvable name .................. STOP    cannot prove a cycle
     ///
-    /// The direction of error matters and is chosen: over-detection is SAFE
-    /// (recursive => stays on the heap => exactly today's behaviour), while
-    /// under-detection is not. The one rule that has to guess -- an unknown
-    /// generic instantiation -- walks BOTH the template body and the type
-    /// arguments, which can only add cycles, never hide one.
+    /// A generic declaration contributes its own inline fields plus the
+    /// actual arguments of parameters stored inline. A type argument used
+    /// only behind a reference cannot introduce a layout cycle.
     pub(crate) fn sum_is_recursive(&self, td: &TypeDecl) -> bool {
-        if !matches!(&td.kind, TypeDeclKind::Sum(_)) {
-            return false;
-        }
-        let mut gs: GenericScope = HashMap::new();
-        for g in &td.generics {
-            gs.insert(g.name.clone(), g.clone());
-        }
-        let root = td.name.clone();
-        let mut on_path: HashSet<String> = HashSet::new();
-        on_path.insert(root);
-        for field_ty in Self::sumrec_inline_edges(td) {
-            if self.sumrec_dfs(field_ty, &mut on_path, &gs) {
-                return true;
-            }
-        }
-        false
+        matches!(&td.kind, TypeDeclKind::Sum(_))
+            && Self::sumrec_inline_edges(td).iter().any(|field| {
+                self.sumrec_dfs(field, &mut HashSet::from([td.span]), td)
+            })
     }
 
     /// A2: every INLINE-edge `TypeRef` of a decl under the "sums are values"
@@ -8247,7 +8233,7 @@ impl<'a> TypeCheckCtx<'a> {
                 }
                 out
             }
-            TypeDeclKind::Record(fields) => fields.iter().map(|f| &f.ty).collect(),
+            TypeDeclKind::Record(fields) if !td.allocation.is_heap() => fields.iter().map(|f| &f.ty).collect(),
             TypeDeclKind::NamedTuple(fields) => fields.iter().map(|f| &f.ty).collect(),
             TypeDeclKind::Newtype(inner) => vec![inner],
             TypeDeclKind::Alias(inner) => vec![inner],
@@ -8266,87 +8252,90 @@ impl<'a> TypeCheckCtx<'a> {
         )
     }
 
-    /// A2: DFS half of `sum_is_recursive`. True iff this `TypeRef` reaches, over
-    /// INLINE edges only, some type already on the walk stack.
     fn sumrec_dfs(
-        &self,
-        t: &TypeRef,
-        on_path: &mut HashSet<String>,
-        gs: &GenericScope,
+        &self, ty: &TypeRef, on_path: &mut HashSet<Span>, owner: &TypeDecl,
     ) -> bool {
-        match t {
-            TypeRef::Named { path, generics, .. } => {
-                let Some(name) = path.last() else { return false };
-                // A bare generic param of the root decl is not a user type.
-                if gs.contains_key(name) {
-                    return false;
-                }
-                if Self::is_primitive_type_name(name) {
-                    return false;
-                }
-                // `Option[T]` is a by-value `NovaOpt_T`: it does NOT break the
-                // cycle, so walk straight into T. This single rule is what most
-                // separates this walk from the size walk, and it is why
-                // `type N enum Leaf | Node(Option[N])` has to stay on the heap.
-                if name == "Option" {
-                    return generics.iter().any(|g| self.sumrec_dfs(g, on_path, gs));
-                }
-                if Self::sumrec_is_boxing_container(name) {
-                    return false;
-                }
-                // Back-edge into a node already on the stack is the cycle. Checked
-                // BEFORE resolution, so a generic self-reference (`LinkedList[T]`
-                // inside `LinkedList`) is caught too.
-                if on_path.contains(name) {
-                    return true;
-                }
-                let Some(decl) = self.types_get_here(name) else { return false };
-                // A heap record reference is a pointer, so the cycle stops here.
-                // This is where this walk agrees with the size walk again.
-                if matches!(&decl.kind, TypeDeclKind::Record(_)) && decl.allocation.is_heap() {
-                    return false;
-                }
-                let inline = matches!(
-                    &decl.kind,
-                    TypeDeclKind::Sum(_)
-                        | TypeDeclKind::Record(_)
-                        | TypeDeclKind::NamedTuple(_)
-                        | TypeDeclKind::Newtype(_)
-                        | TypeDeclKind::Alias(_)
-                );
-                if !inline {
-                    return false;
-                }
-                on_path.insert(name.clone());
-                let mut found = false;
-                for field_ty in Self::sumrec_inline_edges(decl) {
-                    if self.sumrec_dfs(field_ty, on_path, gs) {
-                        found = true;
-                        break;
-                    }
-                }
-                // An unknown generic instantiation can hide a cycle in its type
-                // arguments; walking them can only ADD cycles, never mask one.
-                if !found {
-                    for g in generics {
-                        if self.sumrec_dfs(g, on_path, gs) {
-                            found = true;
-                            break;
-                        }
-                    }
-                }
-                on_path.remove(name);
-                found
-            }
-            TypeRef::Tuple(elems, _) => elems.iter().any(|e| self.sumrec_dfs(e, on_path, gs)),
-            TypeRef::FixedArray(_, elem, _) => self.sumrec_dfs(elem, on_path, gs),
-            TypeRef::Readonly(inner, _)
-            | TypeRef::Mut(inner, _)
-            | TypeRef::Uninit(inner, _) => self.sumrec_dfs(inner, on_path, gs),
-            // Pointer / ref / slice -- indirection, 8 or 16 bytes. STOP.
-            TypeRef::Pointer(_, _) | TypeRef::Ref(_, _) | TypeRef::Array(_, _) => false,
-            TypeRef::Unit(_) | TypeRef::Func { .. } | TypeRef::Protocol { .. } => false,
+        let TypeRef::Named { path, generics, span } = ty else {
+            return Self::sumrec_inline_parts(ty).any(|ty| self.sumrec_dfs(ty, on_path, owner));
+        };
+        let Some(name) = path.last() else { return false };
+        if path.len() == 1 && owner.generics.iter().any(|param| &param.name == name) {
+            return false;
         }
+        if name == "Option" {
+            return generics.iter().any(|ty| self.sumrec_dfs(ty, on_path, owner));
+        }
+        if Self::is_primitive_type_name(name) || Self::sumrec_is_boxing_container(name) {
+            return false;
+        }
+        let Some(decl) = self.types_get_for_file(name, span.file_id) else { return false };
+        if !on_path.insert(decl.span) {
+            return true;
+        }
+        let cycle = Self::sumrec_inline_edges(decl).iter().any(|field| self.sumrec_dfs(field, on_path, decl));
+        on_path.remove(&decl.span);
+
+        // These arguments are written in the caller's declaration. Visit them
+        // after unwinding the template itself: e.g. Wrapper[Wrapper[int]]
+        // repeats a declaration in syntax without forming a containment cycle.
+        cycle || generics.iter().enumerate().any(|(index, arg)| {
+            self.sumrec_embeds_parameter(decl, index, &mut HashSet::new())
+                && self.sumrec_dfs(arg, on_path, owner)
+        })
+    }
+
+    fn sumrec_inline_parts(ty: &TypeRef) -> impl Iterator<Item = &TypeRef> {
+        let items: &[TypeRef] = match ty {
+            TypeRef::Tuple(items, _) => items,
+            TypeRef::FixedArray(n, inner, _) if *n > 0 => std::slice::from_ref(inner.as_ref()),
+            TypeRef::Readonly(inner, _) | TypeRef::Mut(inner, _) | TypeRef::Uninit(inner, _) =>
+                std::slice::from_ref(inner.as_ref()),
+            _ => &[],
+        };
+        items.iter()
+    }
+
+    /// Follow the dependencies between formal parameters until one is stored
+    /// inline. Revisiting a dependency cannot establish a new storage site.
+    fn sumrec_embeds_parameter(
+        &self, decl: &TypeDecl, index: usize, active: &mut HashSet<(Span, usize)>,
+    ) -> bool {
+        let Some(param) = decl.generics.get(index) else { return false };
+        if !active.insert((decl.span, index)) {
+            return false;
+        }
+        let inline = Self::sumrec_inline_edges(decl).iter().any(|field| {
+            self.sumrec_mentions_parameter(field, decl, &param.name, active)
+        });
+        active.remove(&(decl.span, index));
+        inline
+    }
+
+    fn sumrec_mentions_parameter(
+        &self, ty: &TypeRef, owner: &TypeDecl, param: &str, active: &mut HashSet<(Span, usize)>,
+    ) -> bool {
+        let TypeRef::Named { path, generics, span } = ty else {
+            return Self::sumrec_inline_parts(ty).any(|ty| {
+                self.sumrec_mentions_parameter(ty, owner, param, active)
+            });
+        };
+        let Some(name) = path.last() else { return false };
+        if path.len() == 1 && owner.generics.iter().any(|generic| &generic.name == name) {
+            return name == param;
+        }
+        let carries_param = |ty, active: &mut HashSet<(Span, usize)>| {
+            self.sumrec_mentions_parameter(ty, owner, param, active)
+        };
+        if name == "Option" {
+            return generics.iter().any(|arg| carries_param(arg, active));
+        }
+        if Self::is_primitive_type_name(name) || Self::sumrec_is_boxing_container(name) {
+            return false;
+        }
+        let Some(decl) = self.types_get_for_file(name, span.file_id) else { return false };
+        generics.iter().enumerate().any(|(index, ty)| {
+            carries_param(ty, active) && self.sumrec_embeds_parameter(decl, index, active)
+        })
     }
 
     /// A2 detect mode. `NOVA_DETECT_SUMREC=1` prints one line per sum declaration
