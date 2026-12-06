@@ -284,12 +284,8 @@ type SelectSinkCell {
 // (221.1, TSan on nvchan_select_mn_stress / _pool_fibers).
 ro SELECT_SINK = SelectSinkCell { slot: Some(SelectSlot.new()) }
 
-fn SelectSinkCell mut @get() -> SelectSlot {
-    match @slot {
-        Some(s) => s
-        None => panic("SELECT_SINK: module init did not run")
-    }
-}
+fn SelectSinkCell mut @get() -> SelectSlot =>
+    @slot ?? panic("SELECT_SINK: module init did not run")
 
 /// The selecting fiber's side of one `select`: the enabled arms and the
 /// order to probe them in. Not `#share` — only the selecting fiber touches
@@ -303,7 +299,7 @@ fn SelectSinkCell mut @get() -> SelectSlot {
 type SelectArms {
     kind   int        // the emitter writes it once and checks it on take
     sel    SelectSlot
-    arms   Vec[int]   // enabled arms, in probe order after `start`
+    arms   []int      // enabled arms, in probe order after `start`
     mut pos int       // the next arm to probe
 }
 
@@ -314,7 +310,7 @@ type SelectArms {
 export fn SelectArms.new() -> SelectArms => {
     kind: 0,
     sel: SelectSlot.new(),
-    arms: Vec[int].new(),
+    arms: []int.new(),
     pos: 0,
 }
 
@@ -379,7 +375,7 @@ export fn SelectArms mut @start() -> () {
         ro tmp = @arms[i]
         @arms[i] = @arms[j]
         @arms[j] = tmp
-        i = i - 1
+        i -= 1
     }
     @pos = 0
 }
@@ -390,7 +386,7 @@ export fn SelectArms mut @next() -> int {
         return SELECT_PENDING
     }
     ro arm = @arms[@pos]
-    @pos = @pos + 1
+    @pos += 1
     arm
 }
 
@@ -474,10 +470,8 @@ export fn SelectRecv[T] mut @probe(mut ch Chan[T]) -> int {
 }
 
 /// The value of a `Some(v) = rx` arm that won.
-export fn SelectRecv[T] @unwrap() -> T => match @slot {
-    Some(v) => v
-    None => panic("select: the arm won without a value")
-}
+export fn SelectRecv[T] @unwrap() -> T =>
+    @slot ?? panic("select: the arm won without a value")
 
 fn SelectRecv[T] mut @set_pos(pos int) -> () {
     @pos = pos
@@ -596,7 +590,7 @@ fn Chan[T] mut @select_fire_recv() -> () {
         if !w.fired {
             @select_offer_recv(w)
         }
-        i = i + 1
+        i += 1
     }
 }
 
@@ -606,7 +600,7 @@ fn Chan[T] mut @select_unlink_recv(pos int) -> () {
     while k < @recv_waiters.len() {
         mut w = @recv_waiters[k]
         w.set_pos(k)
-        k = k + 1
+        k += 1
     }
 }
 
@@ -648,10 +642,8 @@ export fn SelectSend[T] mut @probe(mut ch Chan[T]) -> int {
     result
 }
 
-fn SelectSend[T] @take_value() -> T => match @val {
-    Some(v) => v
-    None => panic("select: send arm without a value")
-}
+fn SelectSend[T] @take_value() -> T =>
+    @val ?? panic("select: send arm without a value")
 
 fn SelectSend[T] mut @set_pos(pos int) -> () {
     @pos = pos
@@ -716,7 +708,7 @@ fn Chan[T] mut @select_fill_send() -> () {
         if !w.fired {
             @select_claim_send(w)
         }
-        i = i + 1
+        i += 1
     }
 }
 
@@ -726,7 +718,7 @@ fn Chan[T] mut @select_unlink_send(pos int) -> () {
     while k < @send_waiters.len() {
         mut w = @send_waiters[k]
         w.set_pos(k)
-        k = k + 1
+        k += 1
     }
 }
 

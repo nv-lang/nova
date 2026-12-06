@@ -22,13 +22,11 @@ fn main() Io -> () {
     a.tx.close()
     mut seen = ""
     mut closed_early = false
-    mut i = 0
-    while i < 2 {
+    for i in 0..2 {
         select {
             Some(v) = a.rx => { seen = "${seen}${v.to_str()}" }
             None = a.rx => { closed_early = true }
         }
-        i = i + 1
     }
     assert(!closed_early)
     assert(seen == "12")

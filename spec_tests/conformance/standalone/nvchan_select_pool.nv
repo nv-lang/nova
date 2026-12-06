@@ -31,14 +31,12 @@ const N = 100
 /// `n` selects on `x` (always fed) next to `y` (never): the sum of what `x` gave.
 fn feed_and_select(x ChanRx[int], y ChanRx[int], tx ChanTx[int], n int) -> int {
     mut acc = 0
-    mut i = 0
-    while i < n {
+    for i in 0..n {
         tx.send(i)
         select {
-            Some(v) = x => { acc = acc + v }
-            Some(_) = y => { acc = acc + 1000000 }
+            Some(v) = x => { acc += v }
+            Some(_) = y => { acc += 1000000 }
         }
-        i = i + 1
     }
     acc
 }
@@ -150,8 +148,7 @@ fn main() Io -> () {
     ro ks = Chan[str].new(1)
     supervised {
         spawn {
-            mut i = 0
-            while i < 20 {
+            for i in 0..20 {
                 mut sent = 0
                 select {
                     Some(_) = ki.rx => { sent = -1 }
@@ -161,7 +158,6 @@ fn main() Io -> () {
                 if sent != 1 || ku.rx.recv() != Some(i) {
                     panic("pool: a waiter came back as another kind at ${i.to_str()}")
                 }
-                i = i + 1
             }
         }
     }

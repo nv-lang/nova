@@ -23,10 +23,10 @@ fn main() Io -> () {
         x.tx.send(i)
         y.tx.send(i)
         select {
-            Some(_) = x.rx => { xs = xs + 1 }
-            Some(_) = y.rx => { ys = ys + 1 }
+            Some(_) = x.rx => { xs += 1 }
+            Some(_) = y.rx => { ys += 1 }
         }
-        i = i + 1
+        i += 1
     }
     assert(xs > 40)
     assert(ys > 40)
@@ -38,10 +38,10 @@ fn main() Io -> () {
     i = 0
     while i < 200 {
         select {
-            p.tx.send(i) => { ps = ps + 1 }
-            q.tx.send(i) => { qs = qs + 1 }
+            p.tx.send(i) => { ps += 1 }
+            q.tx.send(i) => { qs += 1 }
         }
-        i = i + 1
+        i += 1
     }
     assert(ps > 40)
     assert(qs > 40)

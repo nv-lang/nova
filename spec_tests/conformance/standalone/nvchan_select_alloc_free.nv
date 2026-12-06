@@ -31,32 +31,32 @@ fn main() Io -> () {
     while i < n {
         a.tx.send(1)
         select {
-            Some(v) = a.rx => { acc = acc + v }
-            Some(_) = b.rx => { acc = acc - 1 }
+            Some(v) = a.rx => { acc += v }
+            Some(_) = b.rx => { acc -= 1 }
         }
-        i = i + 1
+        i += 1
     }
     ro s0 = gc.alloc_count()
     i = 0
     while i < n {
         a.tx.send(1)
-        i = i + 1
+        i += 1
     }
     ro sends = gc.alloc_count() - s0
     i = 0
     while i < n {
         select {
-            Some(v) = a.rx => { acc = acc + v }
-            Some(_) = b.rx => { acc = acc - 1 }
+            Some(v) = a.rx => { acc += v }
+            Some(_) = b.rx => { acc -= 1 }
         }
-        i = i + 1
+        i += 1
     }
     ro selects = gc.alloc_count() - s0 - sends
     ro t0 = ChanRx.select_pool_takes()
     a.tx.send(1)
     select {
-        Some(v) = a.rx => { acc = acc + v }
-        Some(_) = b.rx => { acc = acc - 1 }
+        Some(v) = a.rx => { acc += v }
+        Some(_) = b.rx => { acc -= 1 }
     }
     ro takes = ChanRx.select_pool_takes() - t0
     println("selects ${selects} sends ${sends} takes ${takes}")

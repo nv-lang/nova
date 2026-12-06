@@ -30,12 +30,10 @@ type Pair {
 
 fn make_pairs(n int) -> Vec[Pair] {
     mut pairs = Vec[Pair].new()
-    mut i = 0
-    while i < n {
+    for i in 0..n {
         ro p = Chan[int].new(1)
         ro q = Chan[int].new(1)
         pairs.push(Pair { a: p.rx, b: q.rx, ta: p.tx, tb: q.tx })
-        i = i + 1
     }
     pairs
 }
@@ -54,18 +52,15 @@ fn fill_all(pairs Vec[Pair]) -> () {
 fn main() Io -> () {
     mut lost = AtomicInt.new(0)
     mut fired = AtomicInt.new(0)
-    mut r = 0
-    while r < ROUNDS {
+    for r in 0..ROUNDS {
         ro pairs = make_pairs(WIDTH)
         supervised {
             spawn { fill_all(pairs) }
             for p in pairs {
-                ro a = p.a
-                ro b = p.b
                 spawn {
                     select {
-                        Some(_) = a => {}
-                        Some(_) = b => {}
+                        Some(_) = p.a => {}
+                        Some(_) = p.b => {}
                     }
                     fired.fetch_add(1)
                 }
@@ -76,7 +71,6 @@ fn main() Io -> () {
                 lost.fetch_add(1)
             }
         }
-        r = r + 1
     }
     assert(fired.load() == ROUNDS * WIDTH)
     assert(lost.load() == 0)

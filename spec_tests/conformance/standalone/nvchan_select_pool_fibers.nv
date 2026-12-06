@@ -22,19 +22,17 @@ fn one_fiber() -> () {
     ro x = Chan[int].new(4)
     ro y = Chan[int].new(1)
     mut acc = 0
-    mut i = 0
-    while i < ROUNDS {
+    for i in 0..ROUNDS {
         x.tx.send(i)
         select {
-            Some(v) = x.rx => { acc = acc + v }
-            Some(_) = y.rx => { acc = acc + 1000000 }
+            Some(v) = x.rx => { acc += v }
+            Some(_) = y.rx => { acc += 1000000 }
         }
         // Garbage on purpose: nobody keeps it, the collector reclaims it.
         ro junk = Vec[int].new(cap: 4000)
         if junk.len() != 0 {
             panic("pool fibers: a fresh buffer is not empty")
         }
-        i = i + 1
     }
     if acc != (ROUNDS * (ROUNDS - 1)) / 2 {
         panic("pool fibers: a fiber saw values that were not its own: ${acc.to_str()}")
@@ -43,10 +41,8 @@ fn one_fiber() -> () {
 
 fn main() Io -> () {
     supervised {
-        mut k = 0
-        while k < FIBERS {
+        for k in 0..FIBERS {
             spawn { one_fiber() }
-            k = k + 1
         }
     }
     println("nvchan select pool fibers ok")

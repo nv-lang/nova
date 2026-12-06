@@ -47,7 +47,7 @@ fn main() Io -> () {
         select {
             Some(v) = y.rx => {
                 if v % 2 == 0 {
-                    i = i + 1
+                    i += 1
                     continue
                 }
                 seen = "${seen}${v.to_str()}"
@@ -57,7 +57,7 @@ fn main() Io -> () {
         if i == 5 {
             break
         }
-        i = i + 1
+        i += 1
     }
     if seen != "135" || i != 5 {
         panic("nvchan select early exit: continue/break gave ${seen} at ${i.to_str()}")
