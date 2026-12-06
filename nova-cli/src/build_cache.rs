@@ -32,7 +32,6 @@
 //! нужен полный набор промежуточных артефактов реальной сборки).
 
 use nova_codegen::ast::{ContractsMode, PeerFile};
-use sha2::{Digest, Sha256};
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
@@ -173,7 +172,7 @@ pub fn clang_version(clang: &Path) -> Option<String> {
 /// Content key for a compiled translation unit.
 #[derive(Debug, PartialEq, Eq)]
 #[allow(dead_code, reason = "Plan 297: consumed by the per-module build driver")]
-pub struct ObjectKey(String);
+pub struct ObjectKey(u64);
 
 /// Pass effective flags in command-line order (including the target) and
 /// the first line of the toolchain version.
@@ -183,22 +182,19 @@ pub fn compute_obj_key(
     flags: &[impl AsRef<std::ffi::OsStr>],
     version: &str,
 ) -> ObjectKey {
-    let mut hasher = Sha256::new();
-    hasher.update(b"nova-obj-cache-v1");
-    hasher.update(Sha256::digest(c_code.as_bytes()));
-    hasher.update((version.len() as u64).to_le_bytes());
-    hasher.update(version.as_bytes());
-    // Length prefixes preserve argument boundaries even for flags with spaces.
+    let mut hasher = DefaultHasher::new();
+    "nova-obj-cache-v1".hash(&mut hasher);
+    c_code.hash(&mut hasher);
+    version.hash(&mut hasher);
+    flags.len().hash(&mut hasher);
     for flag in flags {
-        let bytes = flag.as_ref().as_encoded_bytes();
-        hasher.update((bytes.len() as u64).to_le_bytes());
-        hasher.update(bytes);
+        flag.as_ref().hash(&mut hasher);
     }
-    ObjectKey(format!("{:x}", hasher.finalize()))
+    ObjectKey(hasher.finish())
 }
 
 fn obj_path(repo: &Path, key: &ObjectKey) -> PathBuf {
-    cache_dir(repo).join("obj").join(format!("{}.o", key.0))
+    cache_dir(repo).join("obj").join(format!("{:016x}.o", key.0))
 }
 
 /// Return the path to a cached object, or `None` on a miss.
