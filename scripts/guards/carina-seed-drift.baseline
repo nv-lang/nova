@@ -219,3 +219,4 @@ std/src/prelude/protocols.nv # task 174 (plan 174.5 RawMem migration, Oracle 0.1
 std/src/runtime/raw_mem.nv # task 174 (plan 174.5 RawMem migration, Oracle 0.1.12)
 std/src/concurrency/nvchan.nv # task 244 (plan 244 phase 2: select over nvchan -- SelectSlot arbiter, pooled typed waiters, direct hand-off, Oracle 0.1.12; seed re-pins at the next Carina release)
 novac/src/source/source.nv # task 244 (D216 amend 2026-12-06: pointer dist renamed to offset_from, bootstrap call site; seed re-pins at the next Carina release)
+std/src/runtime/sync.nv # task 244 (plan 244: park/wake primitives fiber_park_until/fiber_wake + AtomicIntCell/AtomicBoolCell for the CAS select arbiter, Oracle 0.1.12; seed re-pins at the next Carina release)
