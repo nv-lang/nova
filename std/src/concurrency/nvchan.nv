@@ -278,11 +278,19 @@ fn SelectSinkCell mut @get() -> SelectSlot =>
 /// Pooled on the fiber like the waiters: the arbiter with its mutex and
 /// condvar is the dearer part of a `select`, and a fiber that selects in a
 /// loop would allocate one every time.
+// How many arms live inline in the record (plan 244, ready-path step 2):
+// a `select` of up to this many arms touches no heap list at all. The
+// pooled record keeps the inline buffer warm; a wider select spills into
+// `over`, which the pool also keeps warm.
+const SELECT_INLINE_ARMS = 8
+
 type SelectArms {
     kind   int        // the emitter writes it once and checks it on take
     sel    SelectSlot
-    arms   []int      // enabled arms, in probe order after `start`
-    mut pos int       // the next arm to probe
+    mut inline_arms [8]int   // the first arms, no heap (= SELECT_INLINE_ARMS)
+    mut over []int    // arms beyond SELECT_INLINE_ARMS (rare, pooled)
+    mut n    int      // enabled arms total, in probe order after `start`
+    mut pos  int      // the next arm to probe
 }
 
 /// Start a `select` over `Chan` channels. The compiler pairs this with a
@@ -291,8 +299,11 @@ type SelectArms {
 /// `kind` itself.
 export fn SelectArms.new() -> SelectArms => {
     kind: 0,
+    // The literal is the SELECT_INLINE_ARMS initializer; change both together.
+    inline_arms: [0, 0, 0, 0, 0, 0, 0, 0],
+    over: []int.new(),
+    n: 0,
     sel: SelectSlot.new(),
-    arms: []int.new(),
     pos: 0,
 }
 
@@ -307,13 +318,36 @@ export fn SelectArms mut @recycle() -> int {
     // Every waiter that knew this slot has left (see above), so a plain
     // store is enough: no fiber can be inside an election on it.
     @sel.state.store(SELECT_PENDING)
-    @arms.clear()
+    @n = 0
+    @over.clear()
     @pos = 0
     1
 }
 
 fn SelectArms mut @add(arm int) -> () {
-    @arms.push(arm)
+    if @n < SELECT_INLINE_ARMS {
+        @inline_arms[@n] = arm
+    } else {
+        @over.push(arm)
+    }
+    @n += 1
+}
+
+/// The arm at probe position `i` (inline first, overflow after).
+fn SelectArms @arm_at(i int) -> int {
+    if i < SELECT_INLINE_ARMS {
+        @inline_arms[i]
+    } else {
+        @over[i - SELECT_INLINE_ARMS]
+    }
+}
+
+fn SelectArms mut @set_arm_at(i int, v int) -> () {
+    if i < SELECT_INLINE_ARMS {
+        @inline_arms[i] = v
+    } else {
+        @over[i - SELECT_INLINE_ARMS] = v
+    }
 }
 
 // Per-process tick seeding the shuffle: every `select` gets its own, so
@@ -344,7 +378,7 @@ fn SelectSeed mut @next() -> u64 {
 /// Shuffle the enabled arms (Fisher–Yates, D94 rules 2 and 5 — no
 /// starvation) and rewind.
 export fn SelectArms mut @start() -> () {
-    ro n = @arms.len()
+    ro n = @n
     mut rng = SELECT_SEED.next()
     mut i = n - 1
     while i > 0 {
@@ -352,9 +386,9 @@ export fn SelectArms mut @start() -> () {
         rng = rng ^ (rng << 25)
         rng = rng ^ (rng >> 27)
         ro j = (rng % ((i + 1) as u64)) as int
-        ro tmp = @arms[i]
-        @arms[i] = @arms[j]
-        @arms[j] = tmp
+        ro tmp = @arm_at(i)
+        @set_arm_at(i, @arm_at(j))
+        @set_arm_at(j, tmp)
         i -= 1
     }
     @pos = 0
@@ -375,10 +409,10 @@ export fn SelectArms mut @arm_token() -> () {
 
 /// The next enabled arm to probe; `SELECT_PENDING` once they are exhausted.
 export fn SelectArms mut @next() -> int {
-    if @pos >= @arms.len() {
+    if @pos >= @n {
         return SELECT_PENDING
     }
-    ro arm = @arms[@pos]
+    ro arm = @arm_at(@pos)
     @pos += 1
     arm
 }
@@ -387,7 +421,7 @@ export fn SelectArms mut @next() -> int {
 /// `SELECT_PENDING`), `dead` how many can never fire. Decides between the
 /// `_` arm and the park, and refuses the two cases that would wait forever.
 export fn SelectArms mut @finish(probed int, dead int, has_default bool) -> int {
-    ro n = @arms.len()
+    ro n = @n
     if probed >= 0 {
         return probed
     }
