@@ -568,6 +568,109 @@ export fn SelectRecv[T] mut @leave(won int, mut ch Chan[T]) -> int {
     1
 }
 
+/// Wake one parked plain RECEIVER: the hint first — claim an armed
+/// token and fiber_wake it directly, no mutex anywhere; the condvar only
+/// when parkers overflowed the single hint slot.
+fn Chan[T] mut @wake_recv() -> () {
+    if @recv_hint_seq.exchange_if(2, 3) {
+        ro sc = @recv_hint_scope
+        ro sl = @recv_hint_slot
+        @recv_hint_seq.store(0)
+        fiber_wake(WakeToken(sc, sl))
+    } else if @parked_recv.load() > 0 {
+        consume wake_guard = @mutex.lock()
+        @not_empty.notify_one()
+        wake_guard.unlock()
+    }
+}
+
+/// The sender twin of wake_recv.
+fn Chan[T] mut @wake_send() -> () {
+    if @send_hint_seq.exchange_if(2, 3) {
+        ro sc = @send_hint_scope
+        ro sl = @send_hint_slot
+        @send_hint_seq.store(0)
+        fiber_wake(WakeToken(sc, sl))
+    } else if @parked_send.load() > 0 {
+        consume wake_guard = @mutex.lock()
+        @not_full.notify_one()
+        wake_guard.unlock()
+    }
+}
+
+/// Park until the ring has a value or the channel closes: the hint slot
+/// first (the direct primitive), the condvar as the overflow lane.
+fn Chan[T] mut @park_recv() -> () {
+    loop {
+        if @ring_len() > 0 || @closed.load() {
+            return
+        }
+        ro tok = fiber_wake_token()
+        if @recv_hint_seq.exchange_if(0, 1) {
+            @recv_hint_scope = tok.scope
+            @recv_hint_slot = tok.slot
+            @recv_hint_seq.store(2)
+            // The predicate captures CELL HANDLES, not `@`: a method-self
+            // capture in a closure is not emitted (nova_self undeclared).
+            ro p_tail = @ring_tail
+            ro p_head = @ring_head
+            ro p_closed = @closed
+            match fiber_park_until(|| (p_tail.load() - p_head.load()).max(0) > 0 || p_closed.load(), None) {
+                ParkOutcome.ParkWoken => {}
+                ParkOutcome.ParkTimedOut => {}   // no timeout: unreachable
+            }
+            // Disarm if nobody claimed the hint (a predicate-true wake);
+            // a claimed slot was already freed by the waker.
+            @recv_hint_seq.exchange_if(2, 0)
+        } else {
+            // Overflow lane: publish-then-recheck, then the condvar.
+            @parked_recv.fetch_add(1)
+            if @ring_len() == 0 && !@closed.load() {
+                consume guard = @mutex.lock()
+                if @ring_len() == 0 && !@closed.load() {
+                    @not_empty.wait(@mutex)
+                }
+                guard.unlock()
+            }
+            @parked_recv.fetch_sub(1)
+        }
+    }
+}
+
+/// The sender twin of park_recv.
+fn Chan[T] mut @park_send() -> () {
+    loop {
+        if @ring_len() < @cap || @closed.load() {
+            return
+        }
+        ro tok = fiber_wake_token()
+        if @send_hint_seq.exchange_if(0, 1) {
+            @send_hint_scope = tok.scope
+            @send_hint_slot = tok.slot
+            @send_hint_seq.store(2)
+            ro p_tail = @ring_tail
+            ro p_head = @ring_head
+            ro p_closed = @closed
+            ro p_cap = @cap
+            match fiber_park_until(|| (p_tail.load() - p_head.load()).max(0) < p_cap || p_closed.load(), None) {
+                ParkOutcome.ParkWoken => {}
+                ParkOutcome.ParkTimedOut => {}
+            }
+            @send_hint_seq.exchange_if(2, 0)
+        } else {
+            @parked_send.fetch_add(1)
+            if @ring_len() == @cap && !@closed.load() {
+                consume guard = @mutex.lock()
+                if @ring_len() == @cap && !@closed.load() {
+                    @not_full.wait(@mutex)
+                }
+                guard.unlock()
+            }
+            @parked_send.fetch_sub(1)
+        }
+    }
+}
+
 /// Enqueue one value. One CAS claims the lap; the value is in place
 /// before the seq store publishes it. `false` — the ring is full right
 /// now. Correct with or without the channel mutex: concurrent producers
@@ -935,6 +1038,24 @@ type Chan[T] {
     // too.
     parked_recv AtomicIntCell
     parked_send AtomicIntCell
+    // The WAKE HINT (plan 244 step 3, the token blocking layer): ONE
+    // parker per side parks on the direct primitive instead of the
+    // condvar — it reserves the slot (seq 0->1), writes its WakeToken,
+    // arms it (store 2); a fast waker claims an armed hint (CAS 2->3),
+    // reads the token, frees the slot (store 0) and calls fiber_wake —
+    // no mutex, no condvar, no notify storm in the fast path. The
+    // reserve/arm split closes the claim-before-token race: a waker that
+    // sees 1 pushed its value BEFORE looking, and the parker's
+    // park_until checks the predicate (ring state) before sleeping, so
+    // nothing is lost. Further parkers overflow to the condvar (rare),
+    // and every consumer that leaves values behind chains a notify to
+    // them.
+    recv_hint_seq   AtomicIntCell
+    mut recv_hint_scope int
+    mut recv_hint_slot  int
+    send_hint_seq   AtomicIntCell
+    mut send_hint_scope int
+    mut send_hint_slot  int
     // Select arms BOUND right now (incremented at bind, decremented when
     // the arm's leave spends it). The lock-free fast paths run only when
     // this is 0: an armed select must see every value through the offer
@@ -994,6 +1115,12 @@ export fn Chan[T].new(cap int) -> ChanPair[T]
         cap,
         parked_recv: AtomicIntCell.new(0),
         parked_send: AtomicIntCell.new(0),
+        recv_hint_seq: AtomicIntCell.new(0),
+        recv_hint_scope: 0,
+        recv_hint_slot: 0,
+        send_hint_seq: AtomicIntCell.new(0),
+        send_hint_scope: 0,
+        send_hint_slot: 0,
         arms_n: AtomicIntCell.new(0),
         in_flight: AtomicIntCell.new(0),
         closed: AtomicBoolCell.new(false),
@@ -1016,38 +1143,41 @@ export fn Chan[T].new(cap int) -> ChanPair[T]
 #stable(since = "0.1")
 export fn ChanTx[T] @send(v T) -> bool {
     mut ch = @ch
-    // Lock-free fast path (plan 244 step 3 M2): no select arm bound on
-    // this channel. The send-vs-close epoch: in_flight is incremented
-    // BEFORE the closed re-read, and close stores the flag BEFORE it
-    // drains in_flight — one SeqCst order, so either this send sees the
-    // flag (and bails) or close's drain sees this send (and waits for the
-    // push): no value lands "after" a completed close.
+    // The TOKEN lane (plan 244 step 3): while no select arm is bound, the
+    // whole operation is mutex-free — the ring carries the value, the
+    // epoch (in_flight BEFORE the closed re-read; close stores the flag
+    // BEFORE draining) keeps send-vs-close linearizable, and a full ring
+    // parks on the WakeToken hint (fiber_park_until), not the condvar.
     if ch.arms_n.load() == 0 {
-        ch.in_flight.fetch_add(1)
-        if ch.closed.load() {
-            ch.in_flight.fetch_sub(1)
-            return false
-        }
-        if ch.ring_push(v) {
-            ch.in_flight.fetch_sub(1)
-            // Dekker wake: the parker stores its counter BEFORE re-checking
-            // the ring; this push happened BEFORE the counter load — one
-            // SeqCst order, so either the parker's re-check sees the value
-            // or this load sees the parker. The notify itself takes the
-            // mutex, which the parker holds until it is IN the condvar —
-            // the wake cannot slip between.
-            if ch.parked_recv.load() > 0 {
-                consume wake_guard = ch.mutex.lock()
-                ch.not_empty.notify_one()
-                wake_guard.unlock()
+        loop {
+            ch.in_flight.fetch_add(1)
+            if ch.closed.load() {
+                ch.in_flight.fetch_sub(1)
+                return false
             }
-            return true
+            ro pushed = ch.ring_push(v)
+            ch.in_flight.fetch_sub(1)
+            if pushed {
+                ch.wake_recv()
+                // An arm bound while this send ran: fire it (its own probe
+                // saw the ring before this push).
+                if ch.arms_n.load() > 0 {
+                    consume fire_guard = ch.mutex.lock()
+                    ch.select_fire_recv()
+                    fire_guard.unlock()
+                }
+                return true
+            }
+            // Full: park on the hint (or the condvar overflow), retry.
+            ch.park_send()
+            if ch.arms_n.load() > 0 {
+                break
+            }
         }
-        ch.in_flight.fetch_sub(1)
-        // Ring full — the slow path below parks on not_full.
     }
+    // The ARMS lane: a select arm is bound — every value must go through
+    // the offer machinery, so the operation takes the channel mutex.
     consume guard = ch.mutex.lock()
-    // Publish-then-recheck — the mirror of the receive loop below.
     while ch.ring_len() == ch.cap && !ch.closed.load() {
         ch.parked_send.fetch_add(1)
         if ch.ring_len() == ch.cap && !ch.closed.load() {
@@ -1082,8 +1212,6 @@ export fn ChanTx[T] @send(v T) -> bool {
 #stable(since = "0.1")
 export fn ChanTx[T] @try_send(v T) -> bool {
     mut ch = @ch
-    // The same fast path and epoch as `send`; a full ring is simply
-    // `false` here, no park.
     if ch.arms_n.load() == 0 {
         ch.in_flight.fetch_add(1)
         if ch.closed.load() {
@@ -1093,10 +1221,11 @@ export fn ChanTx[T] @try_send(v T) -> bool {
         ro pushed = ch.ring_push(v)
         ch.in_flight.fetch_sub(1)
         if pushed {
-            if ch.parked_recv.load() > 0 {
-                consume wake_guard = ch.mutex.lock()
-                ch.not_empty.notify_one()
-                wake_guard.unlock()
+            ch.wake_recv()
+            if ch.arms_n.load() > 0 {
+                consume fire_guard = ch.mutex.lock()
+                ch.select_fire_recv()
+                fire_guard.unlock()
             }
         }
         return pushed
@@ -1117,11 +1246,6 @@ export fn ChanTx[T] @try_send(v T) -> bool {
     ok
 }
 
-/// Close this write handle. Idempotent — a second (or Nth) call is a no-op
-/// beyond re-waking any waiters (harmless, they re-check the predicate).
-/// Wakes BOTH condvars: blocked senders must unblock with `false`, blocked
-/// receivers must unblock to drain-then-None. A receive arm waiting for
-/// the closed state fires.
 #stable(since = "0.1")
 export fn ChanTx[T] @close() -> () {
     mut ch = @ch
@@ -1132,6 +1256,10 @@ export fn ChanTx[T] @close() -> () {
     // A fast sender that starts after the store sees the flag and bails.
     while ch.in_flight.load() > 0 {
     }
+    // Wake the token-lane parkers: their predicates read the closed flag,
+    // the wake only has to reach them.
+    ch.wake_recv()
+    ch.wake_send()
     consume guard = ch.mutex.lock()
     ch.select_fire_recv()
     ch.not_empty.notify_all()
@@ -1156,31 +1284,36 @@ export fn ChanTx[T] @is_closed() -> bool {
 #stable(since = "0.1")
 export fn ChanRx[T] @recv() -> Option[T] {
     mut ch = @ch
-    // Lock-free fast path: no select arm bound. A pop from a closed
-    // channel is the drain half of the close contract; an empty ring
-    // falls through to the slow path, which parks or reports the close.
+    // The TOKEN lane: mutex-free pop; an empty ring parks on the WakeToken
+    // hint. A pop from a closed channel is the drain half of the close
+    // contract; empty-and-closed reports None.
     if ch.arms_n.load() == 0 {
-        match ch.ring_pop() {
-            Some(v) => {
-                // Symmetric Dekker wake for a parked plain sender.
-                if ch.parked_send.load() > 0 {
-                    consume wake_guard = ch.mutex.lock()
-                    ch.not_full.notify_one()
-                    wake_guard.unlock()
+        loop {
+            match ch.ring_pop() {
+                Some(v) => {
+                    ch.wake_send()
+                    // An arm bound while this recv ran: offer it the state.
+                    if ch.arms_n.load() > 0 {
+                        consume fire_guard = ch.mutex.lock()
+                        ch.select_fire_recv()
+                        fire_guard.unlock()
+                    }
+                    return Some(v)
                 }
-                return Some(v)
+                None => {
+                    if ch.closed.load() {
+                        return None
+                    }
+                    ch.park_recv()
+                    if ch.arms_n.load() > 0 {
+                        break
+                    }
+                }
             }
-            None => {}
         }
     }
+    // The ARMS lane: the offer machinery owns the values — take the mutex.
     consume guard = ch.mutex.lock()
-    // Publish-then-recheck (plan 244 M2): the counter must be visible
-    // BEFORE the condition is re-read — a fast producer that misses the
-    // counter would skip the wake, and the condvar's own mutex cannot
-    // help because the fast path never takes it. SeqCst order: either
-    // this re-check sees the pushed value, or the producer's counter
-    // load sees this parker and its notify lands on a registered waiter
-    // (the parker holds the mutex from the re-check into the wait).
     while ch.ring_len() == 0 && !ch.closed.load() {
         ch.parked_recv.fetch_add(1)
         if ch.ring_len() == 0 && !ch.closed.load() {
@@ -1214,15 +1347,14 @@ export fn ChanRx[T] @recv() -> Option[T] {
 #stable(since = "0.1")
 export fn ChanRx[T] @try_recv() -> Option[T] {
     mut ch = @ch
-    // The same fast path as `recv`; `None` on an empty ring is the whole
-    // contract, closed or not.
     if ch.arms_n.load() == 0 {
         match ch.ring_pop() {
             Some(v) => {
-                if ch.parked_send.load() > 0 {
-                    consume wake_guard = ch.mutex.lock()
-                    ch.not_full.notify_one()
-                    wake_guard.unlock()
+                ch.wake_send()
+                if ch.arms_n.load() > 0 {
+                    consume fire_guard = ch.mutex.lock()
+                    ch.select_fire_recv()
+                    fire_guard.unlock()
                 }
                 return Some(v)
             }
