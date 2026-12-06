@@ -1,0 +1,68 @@
+name: Plan 172.14 ARM64 controls
+
+on:
+  push:
+    branches:
+      - bb/nova-172-14-2-thr_ya7iyxqz2k
+    paths:
+      - .github/workflows/plan-17214-arm.yml
+      - docs/plans/wip/172.14-f2-probes/arm-orderings.c
+
+permissions:
+  contents: read
+
+jobs:
+  native-controls:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    env:
+      ORACLE_SHA: 00a177f61b2f8c247e63a3de3246cfa64280e17e
+      NOVA_CACHE: "0"
+      CC: clang
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: controls
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 00a177f61b2f8c247e63a3de3246cfa64280e17e
+          path: oracle
+          submodules: recursive
+          persist-credentials: false
+      - name: Validate native architecture and install dependencies
+        working-directory: oracle
+        run: |
+          uname -m
+          test "$(uname -m)" = aarch64
+          test "$(git rev-parse HEAD)" = "$ORACLE_SHA"
+          bash scripts/tools/ci-apt-install.sh clang libgc-dev
+          clang --version
+          echo "TMPDIR=$(mktemp -d "$RUNNER_TEMP/nova-17214.XXXXXX")" >> "$GITHUB_ENV"
+      - name: Build Oracle
+        working-directory: oracle
+        run: |
+          cargo build --locked --release --manifest-path nova-cli/Cargo.toml
+          sha256sum nova-cli/target/release/nova
+      - name: Allocation and ABI probes in both A4 modes
+        working-directory: oracle
+        run: |
+          nova=./nova-cli/target/release/nova
+          fixtures=spec_tests/conformance/standalone
+          for kill in 0 1; do
+            export NOVA_KILL_A4="$kill"
+            echo "NOVA_KILL_A4=$kill"
+            "$nova" test "$fixtures/atomic_int_ordering_literals.nv" --mode release --toolchain clang --jobs 1
+            "$nova" test "$fixtures/nested_generic_pattern_opt_payload.nv" --mode release --toolchain clang --jobs 1
+            "$nova" build "$fixtures/p17214_mono_sum_call_abi.nv" --mode release --toolchain clang -o "$TMPDIR/sum-abi-$kill"
+            result=$("$TMPDIR/sum-abi-$kill")
+            printf '%s\n' "$result"
+            test "$result" = "generic calls 10 direct $kill indirect 1"
+          done
+      - name: Native memory ordering controls
+        working-directory: oracle
+        run: |
+          clang -O2 -pthread -DNOVA_USE_LIBUV=1 -include math.h \
+            -I compiler-codegen/nova_rt/libuv/include -iquote compiler-codegen/nova_rt \
+            ../controls/docs/plans/wip/172.14-f2-probes/arm-orderings.c -o "$TMPDIR/arm-orderings"
+          timeout 30 "$TMPDIR/arm-orderings"
