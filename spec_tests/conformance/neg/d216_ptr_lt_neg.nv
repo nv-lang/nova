@@ -1,5 +1,5 @@
 // Plan 174.5 Ф.3 (retraction, §3/§9, D216 amend) — `p<q` pointer ordering is
-// retired. Use the sign of `p.dist(q)`.
+// retired. Use the sign of `p.offset_from(q)`.
 //
 // EXPECT_COMPILE_ERROR E_POINTER_OP_USE_METHOD
 

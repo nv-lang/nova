@@ -3,7 +3,7 @@
 //!
 //! The amendment made ACCESS through a valid pointer safe (`p.read()`,
 //! `p.write(v)`, `p*.field`) and kept `unsafe` exactly where the type stops
-//! answering: «адресная арифметика (`read_at`, `write_at`, `offset`, `dist`,
+//! answering: «адресная арифметика (`read_at`, `write_at`, `offset`, `offset_from`,
 //! `copy_from`/`copy_to`, невыровненный и volatile доступ)»; `view_at` is
 //! address arithmetic too («живёт там же, где `read_at`», D216 амендмент
 //! 2026-09-25 п. 3), and so are the indexed consume forms.
@@ -33,7 +33,7 @@ pub(super) fn is_address_arithmetic(name: &str) -> bool {
         "read_at" | "write_at"
             | "read_consume_at" | "write_consume_at"
             | "view_at"
-            | "offset" | "dist"
+            | "offset" | "offset_from"
             | "copy_from" | "copy_from_nonoverlapping"
             | "copy_to" | "copy_to_nonoverlapping"
             // D216 bulk memory operations (plan 174.5, Oracle 0.1.12).

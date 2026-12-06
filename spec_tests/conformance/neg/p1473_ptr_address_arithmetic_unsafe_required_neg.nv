@@ -27,8 +27,8 @@ test "every address-arithmetic method outside unsafe is refused" {
     d.write_at(0, 9)
     // nova:expect E_UNSAFE_REQUIRED -- offset
     ro q = p.offset(2)
-    // nova:expect E_UNSAFE_REQUIRED -- dist
-    ro n = q.dist(p)
+    // nova:expect E_UNSAFE_REQUIRED -- offset_from (was dist)
+    ro n = q.offset_from(p)
     // nova:expect E_UNSAFE_REQUIRED -- copy_from
     d.copy_from(s, 2)
     // nova:expect E_UNSAFE_REQUIRED -- copy_from_nonoverlapping
