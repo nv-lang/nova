@@ -1,3 +1,11 @@
+# 2026-12-07 (линия 0.1.14, поток thr_iassk4a2tf): contract 72 -> 75, behavior
+#   62 -> 64 — носитель волны Ф.2 (суммы по значению, план 172.14): фикстуры
+#   `novac/fixtures/value_arg_*`, `value_recv`, `variant_arm_sibling` приняты
+#   обоими и совпали байт-в-байт. Прогон: 351 фикстура, совпали 342, KNOWN-RED 0,
+#   не судились 9 (пять `must_consume` и `nested_variant/pos_1` — оракул
+#   отвергает, все в divergences.allow; три `p1875_match_block_*_neg` —
+#   EXPECT_COMPILE_ERROR). Рост — охват; поднят по предписанию стража тем же
+#   коммитом (§10.4).
 # 2026-09-05 (окно 274): contract 57 -> 58, behavior 49 -> 50 — носитель волны В1а
 #   плана 274.7 `examples/basics/interp_families.nv` (слоты интерполяции всех
 #   примитивных семей): принят обоими и совпал байт-в-байт.
@@ -388,8 +396,8 @@
 #   и базу не поднимал). Поимённо прибавки этим прогоном не названы.
 # Five Roads corpus run: 67 accepted by both plus 5 rejected by both;
 # 62 accepted examples matched at runtime. Both counters grew by one.
-contract-match 72
-behavior-match 62
+contract-match 75
+behavior-match 64
 # 58/50 -> 60/52 (2026-09-05, волна 274.7 В1б-1 — свой тип в слоте интерполяции
 # через его `display(mut f Fmt)`, D422). Два файла корпуса перешли из «отставание»
 # в «совпали-приняли», оба поведенчески байт-в-байт: `examples/basics/interp_display.nv`
