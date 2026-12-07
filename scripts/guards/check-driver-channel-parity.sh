@@ -100,6 +100,7 @@ nova-cli/src/bench/run.rs|const_fn_mono::specialize_mixed_const_fns|#1023 — т
 nova-cli/src/bench/run.rs|field_cache::cache_module|#1023 — то же; ТИХО искажает замер, числа прежних бенчей выведены из обращения
 nova-cli/src/bench/run.rs|number_exprs::number_unset_exprs|#1023 — бенч зовёт number_exprs; разница по функции не измерена
 nova-cli/src/main.rs|const_fn_mono::specialize_mixed_const_fns|#1023 — найдено тем же замером у nova build, НЕ исследовано
+nova-cli/src/bench/run.rs|const_fn_eval::rewrite_const_fn_calls_with_layout|#1023 — не вставлен: нужна проба на каждый проход, вставка по аналогии запрещена
 "
 
 TRP=$(pass_set "$TR")

@@ -92,6 +92,24 @@ pub fn note_import_resolve() {
     IMPORT_RESOLVES.fetch_add(1, Ordering::Relaxed);
 }
 
+thread_local! {
+    /// Обращения к ФС, сделанные ЭТИМ потоком. Суммарные счётчики выше — на
+    /// весь процесс: в `cargo test` их пополняют и соседние тесты, поэтому
+    /// мерило «ноль обращений» для одного потока сверяется по этой метке.
+    static FS_THIS_THREAD: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Одно обращение к ФС: в суммарный счётчик и в метку текущего потока.
+fn note_fs(counter: &AtomicU64) {
+    counter.fetch_add(1, Ordering::Relaxed);
+    FS_THIS_THREAD.with(|c| c.set(c.get() + 1));
+}
+
+/// Число обращений к ФС, сделанных текущим потоком.
+pub fn fs_calls_on_this_thread() -> u64 {
+    FS_THIS_THREAD.with(|c| c.get())
+}
+
 /// Суммарное число обращений к ФС, сделанных резолвом импортов.
 pub fn fs_calls() -> u64 {
     FS_READ_DIR.load(Ordering::Relaxed)
@@ -281,7 +299,7 @@ fn probe_case_insensitive(dir: &Path, by_name: &HashMap<String, Ent>, lower_coll
         if flipped == *name {
             continue;
         }
-        FS_STAT.fetch_add(1, Ordering::Relaxed);
+        note_fs(&FS_STAT);
         return std::fs::symlink_metadata(dir.join(&flipped)).is_ok();
     }
     // Каталог пуст либо все имена не содержат букв — вердикт не наблюдаем и
@@ -290,7 +308,7 @@ fn probe_case_insensitive(dir: &Path, by_name: &HashMap<String, Ent>, lower_coll
 }
 
 fn build_dir_index(dir: &Path) -> DirIndex {
-    FS_READ_DIR.fetch_add(1, Ordering::Relaxed);
+    note_fs(&FS_READ_DIR);
     let rd = match std::fs::read_dir(dir) {
         Ok(rd) => rd,
         Err(_) => {
@@ -327,7 +345,7 @@ fn build_dir_index(dir: &Path) -> DirIndex {
             t => {
                 symlink = t.map(|t| t.is_symlink()).unwrap_or(false);
                 has_symlink |= symlink;
-                FS_STAT.fetch_add(1, Ordering::Relaxed);
+                note_fs(&FS_STAT);
                 match std::fs::metadata(e.path()) {
                     Ok(m) if m.is_file() => Kind::File,
                     Ok(m) if m.is_dir() => Kind::Dir,
@@ -438,7 +456,7 @@ pub fn dir_has_symlink(dir: &Path) -> bool {
 
 /// Прямой ответ ОС — для путей, которые именем не адресуются.
 fn direct_kind(path: &Path) -> Option<Kind> {
-    FS_STAT.fetch_add(1, Ordering::Relaxed);
+    note_fs(&FS_STAT);
     match std::fs::metadata(path) {
         Ok(m) if m.is_file() => Some(Kind::File),
         Ok(m) if m.is_dir() => Some(Kind::Dir),
@@ -497,7 +515,7 @@ pub fn nv_files(dir: &Path) -> Arc<Vec<PathBuf>> {
 /// ошибку (нет файла, нет прав, не UTF-8).
 pub fn file_text(path: &Path) -> Option<Arc<String>> {
     if !on() {
-        FS_READ_FILE.fetch_add(1, Ordering::Relaxed);
+        note_fs(&FS_READ_FILE);
         return std::fs::read_to_string(path).ok().map(Arc::new);
     }
     // Одна работа на ключ — см. `dir_index`.
@@ -507,13 +525,13 @@ pub fn file_text(path: &Path) -> Option<Arc<String>> {
             if let Some(v) = g.get(path) {
                 return v.clone();
             }
-            FS_READ_FILE.fetch_add(1, Ordering::Relaxed);
+            note_fs(&FS_READ_FILE);
             let text = std::fs::read_to_string(path).ok().map(Arc::new);
             g.insert(path.to_path_buf(), text.clone());
             text
         }
         Err(_) => {
-            FS_READ_FILE.fetch_add(1, Ordering::Relaxed);
+            note_fs(&FS_READ_FILE);
             std::fs::read_to_string(path).ok().map(Arc::new)
         }
     }
@@ -552,7 +570,7 @@ pub fn header_text(path: &Path) -> Option<(Arc<String>, bool)> {
     } else {
         None
     };
-    FS_READ_FILE.fetch_add(1, Ordering::Relaxed);
+    note_fs(&FS_READ_FILE);
     let res = (|| {
         let mut f = std::fs::File::open(path).ok()?;
         let mut buf = vec![0u8; HEADER_BYTES];
@@ -590,7 +608,7 @@ pub fn header_text(path: &Path) -> Option<(Arc<String>, bool)> {
 /// `fs::canonicalize`, посчитанный по разу на путь.
 pub fn canonicalize(path: &Path) -> Option<PathBuf> {
     if !on() {
-        FS_CANON.fetch_add(1, Ordering::Relaxed);
+        note_fs(&FS_CANON);
         return std::fs::canonicalize(path).ok();
     }
     // Одна работа на ключ — см. `dir_index`.
@@ -600,13 +618,13 @@ pub fn canonicalize(path: &Path) -> Option<PathBuf> {
             if let Some(v) = g.get(path) {
                 return v.clone();
             }
-            FS_CANON.fetch_add(1, Ordering::Relaxed);
+            note_fs(&FS_CANON);
             let canon = std::fs::canonicalize(path).ok();
             g.insert(path.to_path_buf(), canon.clone());
             canon
         }
         Err(_) => {
-            FS_CANON.fetch_add(1, Ordering::Relaxed);
+            note_fs(&FS_CANON);
             std::fs::canonicalize(path).ok()
         }
     }
@@ -715,7 +733,8 @@ mod tests {
         enable_snapshot();
         // Прогрев: один `read_dir` (+ возможная проба регистра).
         assert!(is_file(&d.join("a.nv")));
-        let before = fs_calls();
+        // Метка своего потока: суммарный счётчик пополняют соседние тесты пула.
+        let before = fs_calls_on_this_thread();
         for _ in 0..1000 {
             assert!(is_file(&d.join("a.nv")));
             assert!(is_dir(&d.join("sub")));
@@ -723,7 +742,7 @@ mod tests {
             assert!(!is_dir(&d.join("nope")));
             assert_eq!(nv_files(&d).len(), 1);
         }
-        let after = fs_calls();
+        let after = fs_calls_on_this_thread();
         assert_eq!(
             after, before,
             "5000 ответов индекса стоили {} обращений к ФС вместо нуля",

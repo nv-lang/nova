@@ -32,4 +32,4 @@ for run in first second; do
 done
 
 diff -qr -- "$work/first-c" "$work/second-c"
-printf '%s\n' 'Per-module C output is byte-identical across two builds.'
+printf '%s\n' "check-per-module-c-determinism ok: per-module C output is byte-identical across two builds (${#modules[@]} module C files, ${#headers[@]} shared header; $source)"

@@ -89,6 +89,10 @@ GC_DONT_GC=1 TSAN_OPTIONS="halt_on_error=0${EXTRA_TSAN_OPTS:+ $EXTRA_TSAN_OPTS}"
     timeout 300 setarch -R "$WORK/stress" > "$WORK/out.txt" 2>&1
 RC=$?
 set -e
+if [ "$RC" -eq 124 ]; then
+    echo "tsan-smoke: СНЯТ ПРЕДЕЛОМ 300с: вердикта нет (стресс не дошёл до конца, отчётов TSan не слышно)"
+    exit 1
+fi
 
 N="$(grep -c 'WARNING: ThreadSanitizer' "$WORK/out.txt" || true)"
 echo "tsan-smoke: rc=$RC, TSan reports: $N"
