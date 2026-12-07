@@ -1071,3 +1071,27 @@ that fought Windows artifact paths; invest in the diagnostic. (b) **NEW: per-pla
 sweeps must include `basics`.** Plan 139.2's sweep omitted `basics` and shipped the SEGV; an
 **independent broad verification before merge** caught it. Make `basics` + a wide spread mandatory
 in any codegen-touching plan's regression gate, and re-verify independently before merging to main.
+
+## ThreadSanitizer для рантайма файберов
+
+На Linux соберите Oracle codegen и запустите ту же батарею, что и CI:
+
+```sh
+cargo build --release --manifest-path compiler-codegen/Cargo.toml --bin nova-codegen
+bash scripts/guards/tsan_concurrency.sh
+```
+
+Для одной фикстуры передайте её путь скрипту. Прогон проверяет парковку,
+MPMC-кольцо, конкурентный `select` и отмену. Тайм-аут, аварийное завершение,
+отчёт TSan или отсутствие ожидаемого вывода завершают проверку ошибкой.
+
+Аннотации переключения файберов уже встроены в minicoro. Чтобы они попали
+в тестовый бинарник, скрипт собирает **сам `fibers.c`** с
+`-fsanitize=thread` вместе с другими единицами рантайма и сгенерированным C.
+Обычный архив `libnova_rt.a` для этого прогона не подходит. Подробности
+о флагах, `setarch -R` и путях заголовков приведены в
+[`tsan-smoke.sh`](../../scripts/tools/tsan-smoke.sh).
+
+Для инструментированного процесса задан `GC_DONT_GC=1`: остановка
+потоков сборщиком Boehm конфликтует с TSan на этом стенде. Аллокатор
+остаётся Boehm, а работа сборщика проверяется обычными прогонами.

@@ -40,6 +40,9 @@ its own notes in `docs/dev/`.
 
 ### Fixed
 
+- The nvchan parker now waits for the waker to copy its token before
+  releasing the hint slot for reuse. A Linux ThreadSanitizer job checks
+  fiber parking, MPMC traffic, concurrent select and cancellation.
 - Fixed fiber park/wake synchronization and a worker-slot ownership race
   at fiber exit.
 - Fixed nested option patterns losing the concrete generic sum type and

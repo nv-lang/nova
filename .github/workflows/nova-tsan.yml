@@ -1,0 +1,34 @@
+name: nova-tsan
+
+on:
+  push:
+    branches: [main, integrate, 'integrate/**']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  nova-tsan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.85"
+
+      - name: Install system dependencies
+        run: bash scripts/tools/ci-apt-install.sh clang cmake make libgc-dev build-essential
+        timeout-minutes: 10
+
+      - name: Build Oracle codegen
+        run: cargo build --release --manifest-path compiler-codegen/Cargo.toml --bin nova-codegen
+
+      - name: Run concurrency fixtures with ThreadSanitizer
+        run: bash scripts/guards/tsan_concurrency.sh

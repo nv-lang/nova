@@ -2,10 +2,7 @@
 # scripts/tools/tsan-smoke.sh — TSan-прогон одной фикстуры с ЖИВЫМИ
 # fiber-аннотациями minicoro.
 #
-# ЗАЧЕМ. Постоянного TSan-гейта нет (scripts/guards/tsan_concurrency.sh
-# мёртв, реестр 221.1 №1041), а ручной рецепт нетривиален и дважды
-# наступал на одни и те же грабли. Этот скрипт — единственная дверь:
-#
+# CI and manual usage:
 #   bash scripts/tools/tsan-smoke.sh spec_tests/conformance/standalone/nvchan_select_mn_stress.nv
 #
 # ТРИ НЕОЧЕВИДНОСТИ, которые скрипт инкапсулирует (реестр 221.1, запись
@@ -31,11 +28,6 @@
 # против записи состояния в mco_yield и т.п.) — классифицированы в записи
 # 221.1; это НЕ вывод «гонок нет» и НЕ автоматически дефекты.
 #
-# ХВОСТ ПРОГОНА. После отчётов Boehm GC может абортьнуть процесс
-# («Signals delivery fails constantly»): stop-the-world сигналы GC под
-# TSan — среда, не диагноз; отчёты к этому моменту уже напечатаны, скрипт
-# их считает до анализа кода возврата.
-#
 # Зависимости: gcc (TSan-рантайм), setarch (util-linux), libgc-dev,
 # собранный compiler-codegen/target/{debug,release}/nova-codegen.
 
@@ -54,14 +46,18 @@ command -v setarch >/dev/null || { echo "tsan-smoke: setarch (util-linux) requir
 WORK="$(mktemp -d /tmp/nova-tsan-smoke.XXXXXX)"
 trap 'rm -rf "$WORK"' EXIT
 
+cd "$ROOT"
 echo "tsan-smoke: codegen $FIXTURE"
-"$CODEGEN" test-build "$FIXTURE" --toolchain clang --keep-artifacts >/dev/null
-GEN_C="$(ls -t /tmp/nova_tests/*.c | head -1)"
-[ -n "$GEN_C" ] || { echo "tsan-smoke: generated C not found" >&2; exit 2; }
-cp "$GEN_C" "$WORK/main.c"
+NOVA_CACHE=0 NOVA_MULTI_TU=0 "$CODEGEN" test-build "$FIXTURE" \
+    --toolchain clang --tmp-dir "$WORK/generated" --keep-artifacts
+shopt -s nullglob
+generated=("$WORK"/generated/*.c)
+[ "${#generated[@]}" -eq 1 ] || { echo "tsan-smoke: expected one generated C file" >&2; exit 2; }
+cp "${generated[0]}" "$WORK/main.c"
 
-LIBUV_A="$(ls -t "$ROOT"/target/libuv-cache/*/libuv.a 2>/dev/null | head -1)"
-[ -n "$LIBUV_A" ] || { echo "tsan-smoke: libuv.a cache not found (run nova test once)" >&2; exit 2; }
+LIBUV_A="$(find "$ROOT/target/libuv-cache" -name libuv.a -printf '%T@ %p\n' \
+    | sort -nr | sed -n '1s/^[^ ]* //p')"
+[ -f "$LIBUV_A" ] || { echo "tsan-smoke: libuv.a cache not found" >&2; exit 2; }
 
 TSAN_CFLAGS=(-fsanitize=thread -O0 -g -w -fPIC -fno-omit-frame-pointer
              -D_GNU_SOURCE -DNOVA_USE_LIBUV=1 -DNOVA_GC_BOEHM -DGC_THREADS)
@@ -87,19 +83,24 @@ gcc -fsanitize=thread -no-pie -o "$WORK/stress" "$WORK"/*.o "$LIBUV_A" \
 
 echo "tsan-smoke: running under setarch -R"
 set +e
-TSAN_OPTIONS="halt_on_error=0${EXTRA_TSAN_OPTS:+ $EXTRA_TSAN_OPTS}" \
+# Boehm stop-the-world signals can abort an instrumented process. Keep the
+# allocator and disable collection only for this bounded concurrency probe.
+GC_DONT_GC=1 TSAN_OPTIONS="halt_on_error=0${EXTRA_TSAN_OPTS:+ $EXTRA_TSAN_OPTS}" \
     timeout 300 setarch -R "$WORK/stress" > "$WORK/out.txt" 2>&1
 RC=$?
 set -e
 
 N="$(grep -c 'WARNING: ThreadSanitizer' "$WORK/out.txt" || true)"
 echo "tsan-smoke: rc=$RC, TSan reports: $N"
-if [ "$N" -gt 0 ]; then
-    echo "tsan-smoke: top frames:"
-    grep -A2 'WARNING: ThreadSanitizer' "$WORK/out.txt" \
-        | grep -E '#0 ' | sed 's/ (.*//' | sort | uniq -c | sort -rn | head -10
-    echo "tsan-smoke: full log kept at $WORK/out.txt (workdir not removed)"
-    trap - EXIT
+if [ "$N" -gt 0 ] || [ "$RC" -ne 0 ]; then
+    cat "$WORK/out.txt"
+    exit 1
+fi
+
+EXPECTED="$(sed -n 's|^// EXPECT_STDOUT ||p' "$FIXTURE" | sed -n '1p')"
+if [ -n "$EXPECTED" ] && ! grep -Fq -- "$EXPECTED" "$WORK/out.txt"; then
+    cat "$WORK/out.txt"
+    echo "tsan-smoke: missing expected output: $EXPECTED" >&2
     exit 1
 fi
 echo "tsan-smoke: clean"

@@ -574,10 +574,11 @@ export fn SelectRecv[T] mut @leave(won int, mut ch Chan[T]) -> int {
 fn Chan[T] mut @wake_recv() -> () {
     if @recv_hint_seq.exchange_if(2, 3) {
         ro wk = @recv_hint_woken
-        wk.store(true)
         ro sc = @recv_hint_scope
         ro sl = @recv_hint_slot
-        // The slot stays CLAIMED (3) until the OWNER's cleanup below:
+        wk.store(true)
+        @recv_hint_seq.store(4)
+        // Only the owner frees the slot after the waker publishes state 4:
         // freeing it here let a third parker re-arm while the woken
         // owner's disarm CAS(2->0) then destroyed that NEW registration
         // (the lost-ready freeze, registry 221.1).
@@ -597,9 +598,10 @@ fn Chan[T] mut @wake_recv() -> () {
 fn Chan[T] mut @wake_send() -> () {
     if @send_hint_seq.exchange_if(2, 3) {
         ro wk = @send_hint_woken
-        wk.store(true)
         ro sc = @send_hint_scope
         ro sl = @send_hint_slot
+        wk.store(true)
+        @send_hint_seq.store(4)
         fiber_wake(WakeToken(sc, sl))   // slot freed by the OWNER (see recv side)
     } else if @parked_send.load() > 0 {
         @not_full.notify_one()   // no channel mutex — see wake_recv
@@ -634,11 +636,16 @@ fn Chan[T] mut @park_recv() -> () {
                 ParkOutcome.ParkWoken => {}
                 ParkOutcome.ParkTimedOut => {}   // no timeout: unreachable
             }
-            // Owner cleanup: release MY arm, claimed (3) or not (2). Only
-            // the owner releases -- a third party's disarm could destroy a
-            // re-armed registration (registry 221.1 lost-ready).
+            // Only the owner releases the slot: either while it is still
+            // unclaimed (2), or after the waker has copied the token (4).
             if !@recv_hint_seq.exchange_if(2, 0) {
-                @recv_hint_seq.exchange_if(3, 0)
+                // The waker owns the token fields while the slot is claimed.
+                // Its 3 -> 4 section has no suspension point.
+                loop {
+                    if @recv_hint_seq.exchange_if(4, 0) {
+                        break
+                    }
+                }
             }
         } else {
             // Overflow lane: publish-then-recheck, then the condvar.
@@ -677,7 +684,13 @@ fn Chan[T] mut @park_send() -> () {
                 ParkOutcome.ParkTimedOut => {}
             }
             if !@send_hint_seq.exchange_if(2, 0) {
-                @send_hint_seq.exchange_if(3, 0)
+                // The waker owns the token fields while the slot is claimed.
+                // Its 3 -> 4 section has no suspension point.
+                loop {
+                    if @send_hint_seq.exchange_if(4, 0) {
+                        break
+                    }
+                }
             }
         } else {
             @parked_send.fetch_add(1)
