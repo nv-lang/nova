@@ -573,9 +573,14 @@ export fn SelectRecv[T] mut @leave(won int, mut ch Chan[T]) -> int {
 /// when parkers overflowed the single hint slot.
 fn Chan[T] mut @wake_recv() -> () {
     if @recv_hint_seq.exchange_if(2, 3) {
+        ro wk = @recv_hint_woken
+        wk.store(true)
         ro sc = @recv_hint_scope
         ro sl = @recv_hint_slot
-        @recv_hint_seq.store(0)
+        // The slot stays CLAIMED (3) until the OWNER's cleanup below:
+        // freeing it here let a third parker re-arm while the woken
+        // owner's disarm CAS(2->0) then destroyed that NEW registration
+        // (the lost-ready freeze, registry 221.1).
         fiber_wake(WakeToken(sc, sl))
     } else if @parked_recv.load() > 0 {
         consume wake_guard = @mutex.lock()
@@ -587,10 +592,11 @@ fn Chan[T] mut @wake_recv() -> () {
 /// The sender twin of wake_recv.
 fn Chan[T] mut @wake_send() -> () {
     if @send_hint_seq.exchange_if(2, 3) {
+        ro wk = @send_hint_woken
+        wk.store(true)
         ro sc = @send_hint_scope
         ro sl = @send_hint_slot
-        @send_hint_seq.store(0)
-        fiber_wake(WakeToken(sc, sl))
+        fiber_wake(WakeToken(sc, sl))   // slot freed by the OWNER (see recv side)
     } else if @parked_send.load() > 0 {
         consume wake_guard = @mutex.lock()
         @not_full.notify_one()
@@ -607,21 +613,27 @@ fn Chan[T] mut @park_recv() -> () {
         }
         ro tok = fiber_wake_token()
         if @recv_hint_seq.exchange_if(0, 1) {
+            ro my_woken = AtomicBoolCell.new(false)
             @recv_hint_scope = tok.scope
             @recv_hint_slot = tok.slot
+            @recv_hint_woken = my_woken
             @recv_hint_seq.store(2)
             // The predicate captures CELL HANDLES, not `@`: a method-self
             // capture in a closure is not emitted (nova_self undeclared).
             ro p_tail = @ring_tail
             ro p_head = @ring_head
             ro p_closed = @closed
-            match fiber_park_until(|| (p_tail.load() - p_head.load()).max(0) > 0 || p_closed.load(), None) {
+            ro p_woken = my_woken
+            match fiber_park_until(|| (p_tail.load() - p_head.load()).max(0) > 0 || p_closed.load() || p_woken.load(), None) {
                 ParkOutcome.ParkWoken => {}
                 ParkOutcome.ParkTimedOut => {}   // no timeout: unreachable
             }
-            // Disarm if nobody claimed the hint (a predicate-true wake);
-            // a claimed slot was already freed by the waker.
-            @recv_hint_seq.exchange_if(2, 0)
+            // Owner cleanup: release MY arm, claimed (3) or not (2). Only
+            // the owner releases -- a third party's disarm could destroy a
+            // re-armed registration (registry 221.1 lost-ready).
+            if !@recv_hint_seq.exchange_if(2, 0) {
+                @recv_hint_seq.exchange_if(3, 0)
+            }
         } else {
             // Overflow lane: publish-then-recheck, then the condvar.
             @parked_recv.fetch_add(1)
@@ -645,18 +657,23 @@ fn Chan[T] mut @park_send() -> () {
         }
         ro tok = fiber_wake_token()
         if @send_hint_seq.exchange_if(0, 1) {
+            ro my_woken = AtomicBoolCell.new(false)
             @send_hint_scope = tok.scope
             @send_hint_slot = tok.slot
+            @send_hint_woken = my_woken
             @send_hint_seq.store(2)
             ro p_tail = @ring_tail
             ro p_head = @ring_head
             ro p_closed = @closed
             ro p_cap = @cap
-            match fiber_park_until(|| (p_tail.load() - p_head.load()).max(0) < p_cap || p_closed.load(), None) {
+            ro p_woken = my_woken
+            match fiber_park_until(|| (p_tail.load() - p_head.load()).max(0) < p_cap || p_closed.load() || p_woken.load(), None) {
                 ParkOutcome.ParkWoken => {}
                 ParkOutcome.ParkTimedOut => {}
             }
-            @send_hint_seq.exchange_if(2, 0)
+            if !@send_hint_seq.exchange_if(2, 0) {
+                @send_hint_seq.exchange_if(3, 0)
+            }
         } else {
             @parked_send.fetch_add(1)
             if @ring_len() == @cap && !@closed.load() {
@@ -1048,6 +1065,21 @@ type Chan[T] {
     send_hint_seq   AtomicIntCell
     mut send_hint_scope int
     mut send_hint_slot  int
+    mut recv_hint_woken AtomicBoolCell
+    mut send_hint_woken AtomicBoolCell
+    // (see the STICKY note above)
+    // STICKY per-parker wake flags (registry 221.1 lost-ready, 2026-12-07):
+    // the hint is a ONE-SHOT registration, but park_until legitimately
+    // absorbs a wake as spurious (the ring predicate can read false again
+    // at the recheck -- a racing peer re-claimed the freed lap, and ring
+    // head/tail move at lap CLAIM) and re-parks INSIDE itself, where the
+    // outer loop's re-arm never runs. A parker whose hint was spent then
+    // sleeps with nothing armed and no waker owing it a wake: the MPMC
+    // bench froze deterministically. The claim therefore also sets the
+    // parker's OWN flag, which its park predicate watches: a spent hint
+    // always terminates the park, the outer loop re-arms or falls to the
+    // self-healing condvar lane. Written before the arm (seq store 2), so
+    // a waker that won the claim CAS sees the fresh reference.
     // Select arms BOUND right now (incremented at bind, decremented when
     // the arm's leave spends it). The lock-free fast paths run only when
     // this is 0: an armed select must see every value through the offer
@@ -1107,6 +1139,8 @@ export fn Chan[T].new(cap int) -> ChanPair[T]
         cap,
         parked_recv: AtomicIntCell.new(0),
         parked_send: AtomicIntCell.new(0),
+        recv_hint_woken: AtomicBoolCell.new(false),
+        send_hint_woken: AtomicBoolCell.new(false),
         recv_hint_seq: AtomicIntCell.new(0),
         recv_hint_scope: 0,
         recv_hint_slot: 0,
