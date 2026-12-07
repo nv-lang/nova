@@ -587,6 +587,25 @@ static inline void nova_sched_park_until(NovaFiberQueue* scope, int slot,
             _nova_park_clear_slot(scope, slot);
             return;
         }
+        {
+            /* [lost-ready diag] NOVA_DIAG_PARK_POLL=1: never truly sleep --
+             * cooperative-yield poll. If the bench then completes, the freeze
+             * is a missing wake, not a false predicate. Counts parks that
+             * needed more than the first predicate check. */
+            static nova_atomic_int _poll_env;
+            if (__atomic_load_n(&_poll_env, __ATOMIC_RELAXED) == 0) {
+                const char* e = getenv("NOVA_DIAG_PARK_POLL");
+                __atomic_store_n(&_poll_env, (e && e[0] && e[0] != '0') ? 2 : 1, __ATOMIC_RELAXED);
+            }
+            if (__atomic_load_n(&_poll_env, __ATOMIC_RELAXED) == 2) {
+                nova_dg_inc(8);
+                _nova_park_clear_slot(scope, slot);
+                for (;;) {
+                    if (pred(ctx)) return;
+                    mco_yield(mco_running());  /* cooperative: worker requeues via yielded-FIFO */
+                }
+            }
+        }
         nova_gopark(NULL, NULL, pred, ctx);
         _nova_park_clear_slot(scope, slot);
         if (pred(ctx)) return;           /* predicate satisfied */

@@ -317,6 +317,7 @@ static nova_atomic_int _dg_win_wait, _dg_win_desc, _dg_hand_complete;
 static nova_atomic_int _dg_disp_same, _dg_disp_cross, _dg_wp_drain;
 static nova_atomic_int _dg_owned, _dg_drop_notsusp, _dg_drop_cas;
 static nova_atomic_int _dg_wake_nullpco, _dg_wake_calls;
+static nova_atomic_int _dg_park_poll;
 #define DG_INC(c) do { if (__atomic_load_n(&_dg_enabled, __ATOMIC_RELAXED)) nova_aint_inc(&c); } while (0)
 
 void nova_diag656_count_spawn(void)     { nova_aint_inc(&_g656_spawn_disp); }
@@ -331,6 +332,7 @@ void nova_dg_inc(int which) {
         case 5: DG_INC(_dg_drop_cas); break;
         case 6: DG_INC(_dg_wake_nullpco); break;
         case 7: DG_INC(_dg_wake_calls); break;
+        case 8: DG_INC(_dg_park_poll); break;
     }
 }
 static void _dg_init_once(void) {
@@ -452,8 +454,9 @@ void nova_runtime_dump_state(const char* reason) {
             (int)nova_aint_load(&_dg_wp_drain),
             (int)nova_aint_load(&_dg_owned),
             (int)nova_aint_load(&_dg_drop_notsusp), (int)nova_aint_load(&_dg_drop_cas));
-        fprintf(stderr, "[dg2] wake_calls=%d wake_nullpco=%d\n",
-            (int)nova_aint_load(&_dg_wake_calls), (int)nova_aint_load(&_dg_wake_nullpco));
+        fprintf(stderr, "[dg2] wake_calls=%d wake_nullpco=%d park_poll=%d\n",
+            (int)nova_aint_load(&_dg_wake_calls), (int)nova_aint_load(&_dg_wake_nullpco),
+            (int)nova_aint_load(&_dg_park_poll));
     }
     fprintf(stderr, "[globals] n_workers=%d driver_started=%d armed=%d materialized=%d\n",
             _n_workers,
