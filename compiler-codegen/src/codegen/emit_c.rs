@@ -2554,7 +2554,7 @@ pub struct CEmitter {
     /// external never collides; `assert_multi_tu_symbol_uniqueness` (A3)
     /// double-checks this invariant defensively.
     multi_tu_enabled: bool,
-    program_units: Option<super::module_units::ModuleUnits>,
+    pub(super) program_units: Option<super::module_units::ModuleUnits>,
 }
 
 /// Plan 20 Ф.4: per-defer-stmt entry — tracks one `defer { ... }` statement.
@@ -9452,6 +9452,9 @@ impl CEmitter {
                 // Plan 157: associated `ro Type.NAME` -- storage keyed by the qualified `Type_NAME` symbol.
                 let symbol = format!("{}_{}", tn, ac.name);
                 let ty_c = match &ac.ty { Some(ty) => self.type_ref_to_c(ty)?, None => self.infer_expr_c_type(value) };
+                if let Some(units) = self.program_units.as_mut().filter(|_| !ac.is_export) {
+                    units.mark_private(format!("_nova_const_{symbol}_value"));
+                }
                 self.emit_lazy_const(&symbol, &symbol, &ty_c, value).map_err(|e| format!("assoc ro `{}` codegen failed: {:#}", key, e))?;
                 continue;
             }
@@ -9461,6 +9464,9 @@ impl CEmitter {
             let ty_c = match &l.ty { Some(ty) => self.type_ref_to_c(ty)?, None => self.infer_expr_c_type(&l.value) };
             // [M-175-lazy-const-crossmodule-collision]: module-level `ro` is module-private -- the pre-pass's qualified name.
             let c_name = self.private_const_c_names.get(&(l.span.file_id, key.clone())).cloned().unwrap_or_else(|| key.clone());
+            if let Some(units) = &mut self.program_units {
+                units.mark_private(format!("_nova_const_{c_name}_value"));
+            }
             self.emit_lazy_const(key, &c_name, &ty_c, &l.value)?;
         }
 
@@ -10267,6 +10273,18 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // Plan 139 Ф.6: interned string-literal statics splice. Collected
         // during body emission (intern_str_literal), emitted at the preamble
         // marker as one shared rodata buffer + one nova_str value per content.
+        if let Some(units) = &mut self.program_units {
+            for (sym, _, _) in &self.interned_str_emit {
+                units.mark_private(sym.clone());
+                units.mark_private(format!("{sym}_buf"));
+            }
+            for (sym, _) in &self.interned_blob_emit {
+                units.mark_private(sym.clone());
+            }
+            for (sym, ..) in &self.interned_callerloc_emit {
+                units.mark_private(sym.clone());
+            }
+        }
         let interned = self.render_interned_str_literals();
         // Plan 186 (D412): blob statics share the same preamble marker
         // (plain uint8_t arrays -- no type dependencies).
@@ -10843,6 +10861,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             });
         if c.is_export && self.colliding_const_names.contains(&c.name) {
             self.const_qualified_by_name.insert(c.name.clone(), c_name.clone());
+        }
+        if let Some(units) = self.program_units.as_mut().filter(|_| !c.is_export) {
+            let symbol = if c_name == c.name { Self::mangle_field_name(&c_name) } else { c_name.clone() };
+            units.mark_private(symbol);
+            units.mark_private(format!("_nova_const_{c_name}_value"));
         }
         // Emit as a static const variable (MSVC-safe, no VLAs or macros needed)
         // We emit the value as an expression; for string literals this needs
@@ -18573,6 +18596,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 self.user_fn_variadic.insert(f.name.clone());
             }
         }
+        if let Some(units) = self.program_units.as_mut().filter(|_| !f.is_export) {
+            units.mark_private(mangled.clone());
+        }
         self.line(&format!("{}{} {}({});", self.top_level_storage(), ret, mangled, params));
         // Plan 172.14 (sret/_out §2): forward-decl `__sret`-варианта для
         // sret-eligible методов (та же классификация, что в emit_fn).
@@ -18582,6 +18608,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             } else {
                 format!("{}, {} _out", params, ret)
             };
+            if let Some(units) = self.program_units.as_mut().filter(|_| !f.is_export) {
+                units.mark_private(format!("{mangled}__sret"));
+            }
             self.line(&format!("{}{} {}__sret({});", self.top_level_storage(), ret, mangled, params_sret));
         }
         Ok(())

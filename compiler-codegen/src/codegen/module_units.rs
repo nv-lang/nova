@@ -16,6 +16,7 @@ pub(super) struct ModuleUnits {
     entry: String,
     owners: HashMap<FileId, String>,
     modules: BTreeMap<String, String>,
+    private_symbols: HashSet<String>,
     instances: BTreeMap<String, (String, String)>,
 }
 
@@ -53,12 +54,16 @@ impl ModuleUnits {
         let entry = names[&entry_key].clone();
         let owners = owners.into_iter().map(|(file, key)| (file, names[&key].clone())).collect();
         let modules = names.into_values().map(|name| (name, String::new())).collect();
-        Self { entry, owners, modules, instances: BTreeMap::new() }
+        Self { entry, owners, modules, private_symbols: HashSet::new(), instances: BTreeMap::new() }
     }
 
     pub(super) fn push(&mut self, file: FileId, body: &str) {
         let owner = self.owners.get(&file).unwrap_or(&self.entry);
         self.modules.get_mut(owner).expect("module buffer initialized").push_str(body);
+    }
+
+    pub(super) fn mark_private(&mut self, symbol: String) {
+        self.private_symbols.insert(symbol);
     }
 
     pub(super) fn insert_instance(
@@ -82,8 +87,9 @@ impl ModuleUnits {
             "\nnova_int nova_program_os_arg_count(void) { return os_arg_count(); }\n\
              nova_str nova_program_os_arg_at(nova_int i) { return os_arg_at(i); }\n",
         );
-        let (common_h, support) =
-            super::split_tu::split_program_support(&support_with_args, cu_name, &instance_names)?;
+        let (common_h, support, private_decls) = super::split_tu::split_program_support(
+            &support_with_args, cu_name, &instance_names, &self.private_symbols,
+        )?;
         let include = format!("#include \"{cu_name}_common.h\"\n");
         self.modules.get_mut(&self.entry).expect("entry module buffer initialized")
             .push_str(support.strip_prefix(&include).unwrap_or(&support));
@@ -91,7 +97,7 @@ impl ModuleUnits {
         // Index concrete C symbol references, including uses through function pointers.
         // Each module receives prototypes and the transitive closure of its instances.
         let references = |text: &str| {
-            text.split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            super::split_tu::c_words(text)
                 .filter_map(|word| instance_names.get(word).copied())
                 .collect::<BTreeSet<_>>()
         };
@@ -119,6 +125,15 @@ impl ModuleUnits {
             for name in &used {
                 let (signature, _) = &self.instances[*name];
                 let _ = writeln!(unit, "static {signature};");
+            }
+            let private_used: BTreeSet<_> = std::iter::once(body.as_str())
+                .chain(used.iter().map(|name| self.instances[*name].1.as_str()))
+                .flat_map(super::split_tu::c_words)
+                .filter_map(|word| private_decls.get_key_value(word))
+                .map(|(name, _)| name)
+                .collect();
+            for name in private_used {
+                unit.push_str(&private_decls[name]);
             }
             unit.push_str(body);
             for name in used {

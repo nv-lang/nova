@@ -29,8 +29,19 @@ impl ModuleSources {
         Ok(Self { source_dir, dependencies, _lock: lock })
     }
 
-    pub(super) fn depfile(&self, name: &str) -> PathBuf {
-        self.dependencies.join(name).with_extension("d")
+    pub(super) fn dependency_profile(
+        &self,
+        compiler: &str,
+        flags: &[OsString],
+    ) -> io::Result<PathBuf> {
+        // The preprocessor's dependency graph can change with any compiler
+        // option, include path, forced include or compiler environment.
+        let mut digest = DefaultHasher::new();
+        compiler.hash(&mut digest);
+        flags.hash(&mut digest);
+        let path = self.dependencies.join(format!("{:016x}", digest.finish()));
+        fs::create_dir_all(&path)?;
+        Ok(path)
     }
 
 }

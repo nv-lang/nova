@@ -63,7 +63,7 @@
 //!    `_partK.c` = `#include "<cu>_common.h"` + its assigned definitions
 //!    (original relative order preserved within a part).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// Known macro-invocation STATEMENTS (not `#define`s themselves — plain
 /// `IDENT;` top-level statements) that expand to actual global storage
@@ -896,16 +896,26 @@ fn extract_effect_count_line(src: &str) -> (&str, &str) {
 /// reorganized), so calling it unconditionally would break the Plan 209
 /// byte-identical-default guarantee.
 pub fn split_tu(finalized: &str, cu_name: &str, threshold_bytes: usize) -> Result<SplitResult, String> {
-    partition_support(finalized, cu_name, threshold_bytes, &HashSet::new())
+    partition_support(finalized, cu_name, threshold_bytes, &HashSet::new(), None)
+        .map(|(split, _)| split)
 }
+
+pub(super) fn c_words(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').filter(|word| !word.is_empty())
+}
+
+type PrivateDecls = HashMap<String, String>;
 
 pub(super) fn split_program_support(
     support: &str,
     cu_name: &str,
     local_instances: &HashSet<&str>,
-) -> Result<(String, String), String> {
-    let split = partition_support(support, cu_name, usize::MAX, local_instances)?;
-    Ok((split.common_h, split.parts.into_iter().next().unwrap_or_default()))
+    private_symbols: &HashSet<String>,
+) -> Result<(String, String, PrivateDecls), String> {
+    let (split, declarations) = partition_support(
+        support, cu_name, usize::MAX, local_instances, Some(private_symbols),
+    )?;
+    Ok((split.common_h, split.parts.into_iter().next().unwrap_or_default(), declarations))
 }
 
 fn partition_support(
@@ -913,7 +923,8 @@ fn partition_support(
     cu_name: &str,
     threshold_bytes: usize,
     local_instances: &HashSet<&str>,
-) -> Result<SplitResult, String> {
+    private_symbols: Option<&HashSet<String>>,
+) -> Result<(SplitResult, PrivateDecls), String> {
     let (effect_count_line, rest) = extract_effect_count_line(finalized);
 
     let guard = format!("NOVA_{}_COMMON_H", sanitize_guard(cu_name));
@@ -969,32 +980,63 @@ fn partition_support(
         part_sizes[cur] += text.len();
     };
 
+    let mut shared_uses = HashSet::new();
+    if let Some(private_symbols) = private_symbols {
+        // Inline helpers and macro bodies remain in the common header. Their
+        // dependencies must still be declared before those bodies are seen.
+        for (unit, kind) in raw_units.iter().zip(&kinds) {
+            let text = match kind {
+                UnitKind::HeaderVerbatim => *unit,
+                UnitKind::CondBlockWithDef { header_mirror } => header_mirror,
+                _ => continue,
+            };
+            shared_uses.extend(c_words(text).filter_map(|word| private_symbols.get(word)));
+        }
+    }
+
+    let mut private_decls = HashMap::<String, String>::new();
+    let mut emit_decl = |name: Option<String>, text: &str, needs_newline| {
+        let name_is_private = name.as_ref().is_some_and(|name| {
+            private_symbols.is_some_and(|private| private.contains(name)) && !shared_uses.contains(name)
+        });
+        let target = match name {
+            Some(name) if name_is_private => {
+                private_decls.entry(name).or_default()
+            }
+            _ => &mut common_h,
+        };
+        // The splitter attaches inter-unit whitespace to the next unit.
+        // Canonicalize it so moving a declaration cannot leave a header diff.
+        let text = if private_symbols.is_some() { text.trim() } else { text };
+        if private_symbols.is_some() && text.is_empty() {
+            return;
+        }
+        target.push_str(text);
+        if needs_newline || private_symbols.is_some() {
+            target.push('\n');
+        }
+    };
     for (unit, kind) in raw_units.iter().zip(kinds.into_iter()) {
         match kind {
-            UnitKind::HeaderVerbatim => {
-                common_h.push_str(unit);
-            }
+            UnitKind::HeaderVerbatim => emit_decl(None, unit, false),
             UnitKind::DeclOnly { name } => {
-                // Dedup: drop if a definition with the same name exists
-                // anywhere — the authoritative decl is auto-generated from
-                // that definition instead (see below).
+                // A definition in the support buffer supplies the authoritative
+                // declaration. Local generic instances supply their own.
                 let superseded = name.as_deref().is_some_and(|n| defined_names.contains(n) || local_instances.contains(n));
                 if !superseded {
-                    common_h.push_str(unit);
+                    emit_decl(name, unit, false);
                 }
             }
-            UnitKind::FnDef { proto, .. } => {
-                common_h.push_str(&proto);
-                common_h.push('\n');
+            UnitKind::FnDef { name, proto } => {
+                emit_decl(Some(name), &proto, true);
                 push_to_part(unit, &mut parts, &mut part_sizes);
             }
-            UnitKind::GlobalDef { extern_decl, .. } => {
-                common_h.push_str(&extern_decl);
-                common_h.push('\n');
+            UnitKind::GlobalDef { name, extern_decl } => {
+                emit_decl(Some(name), &extern_decl, true);
                 push_to_part(unit, &mut parts, &mut part_sizes);
             }
             UnitKind::CondBlockWithDef { header_mirror } => {
-                common_h.push_str(&header_mirror);
+                emit_decl(None, &header_mirror, false);
                 push_to_part(unit, &mut parts, &mut part_sizes);
             }
             UnitKind::KnownPartOnlyMacro => {
@@ -1010,22 +1052,14 @@ fn partition_support(
         .map(|body| format!("{}{}", include_line, body))
         .collect();
 
-    // Plan 209 Ф.1 (A3), second half of the invariant: every decl-only unit
-    // we DROPPED as superseded must have had its authoritative replacement
-    // actually emitted into `_common.h` (a prototype/extern derived from
-    // the matching definition) — i.e. no call site loses its declaration.
-    // By construction every `FnDef`/`GlobalDef` unconditionally pushes its
-    // `proto`/`extern_decl` into `common_h` above, so this holds trivially;
-    // assert it defensively in case that invariant is ever weakened.
     for name in &defined_names {
         debug_assert!(
-            common_h.contains(name.as_str()),
-            "split_tu (A3): definition `{}` has no corresponding declaration text in _common.h",
-            name
+            common_h.contains(name.as_str()) || private_decls.contains_key(name),
+            "split_tu (A3): definition `{name}` has no corresponding declaration"
         );
     }
 
-    Ok(SplitResult { common_h, parts })
+    Ok((SplitResult { common_h, parts }, private_decls))
 }
 
 fn sanitize_guard(cu_name: &str) -> String {
