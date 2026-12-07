@@ -52,7 +52,7 @@ fi
 
 # ── (2) бинарь печатает её ──────────────────────────────────────────────
 if [ ! -x "$BIN" ]; then
-    echo "check-binary-version ok (декларативно): Cargo=$CARGO_V == тегу $TAG; бинарь не собран — печать не судим"
+    echo "check-binary-version ok: Cargo=$CARGO_V ($VERSION_SOURCE); binary not built"
     exit 0
 fi
 PRINTED_V=$("$BIN" --version 2>/dev/null | awk '{print $2}')
@@ -61,4 +61,4 @@ if [ "$PRINTED_V" != "$CARGO_V" ]; then
     echo "    Пересобери: бинарь старее правки версии (stale-build класс)." >&2
     exit 1
 fi
-echo "check-binary-version ok: Cargo=$CARGO_V == тегу $TAG == печати бинаря"
+echo "check-binary-version ok: Cargo=$CARGO_V ($VERSION_SOURCE) matches the binary"
