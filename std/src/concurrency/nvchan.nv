@@ -583,9 +583,13 @@ fn Chan[T] mut @wake_recv() -> () {
         // (the lost-ready freeze, registry 221.1).
         fiber_wake(WakeToken(sc, sl))
     } else if @parked_recv.load() > 0 {
-        consume wake_guard = @mutex.lock()
+        // NO channel mutex here: the Nova condvar's notify_one takes the
+        // condvar's own lock, and the missed-wakeup window is closed by
+        // the parker's publish-then-recheck protocol, not by this mutex.
+        // Holding ch.mutex across notify_one formed an AB-BA with the
+        // woken waiter's re-acquire path (ch.mutex <-> cv->mu) — the
+        // residual MPMC freeze (registry 221.1 lost-ready round 4).
         @not_empty.notify_one()
-        wake_guard.unlock()
     }
 }
 
@@ -598,9 +602,7 @@ fn Chan[T] mut @wake_send() -> () {
         ro sl = @send_hint_slot
         fiber_wake(WakeToken(sc, sl))   // slot freed by the OWNER (see recv side)
     } else if @parked_send.load() > 0 {
-        consume wake_guard = @mutex.lock()
-        @not_full.notify_one()
-        wake_guard.unlock()
+        @not_full.notify_one()   // no channel mutex — see wake_recv
     }
 }
 
