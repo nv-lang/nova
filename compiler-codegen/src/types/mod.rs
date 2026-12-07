@@ -52947,6 +52947,14 @@ fn chain_crosses_ro_field(module: &Module, root_ty: Option<&str>, e: &Expr) -> O
     }
 }
 
+/// The chain link's own type, when this pass can name it.
+fn chain_link_type(module: &Module, root_ty: Option<&str>, e: &Expr) -> Option<String> {
+    match chain_link(module, root_ty, e) {
+        ChainLink::Named(t) => Some(t),
+        _ => None,
+    }
+}
+
 fn chain_passes_mut_pointer(module: &Module, root_ty: Option<&str>, e: &Expr) -> bool {
     matches!(chain_link(module, root_ty, e), ChainLink::MutPointer)
 }
@@ -52987,10 +52995,25 @@ fn chain_link(module: &Module, root_ty: Option<&str>, e: &Expr) -> ChainLink {
 /// Plan 128.2 / Plan 135: a chain's method mutates when it is registered `mut`
 /// on any type and has no `ro` overload anywhere, or is a builtin mut-method --
 /// conservative, the receiver type of a chain link is not known here.
-fn chain_method_is_mut(reg: &ConsumeRegistry, method: &str) -> bool {
+///
+/// Registry 221.1: `recv_ty` is the chain link's own type when the pass can
+/// name it (`chain_link`); then the Plan-135 pair is read on THAT type. A
+/// `ro` overload on some OTHER type is no pair: `AtomicIntCell @fetch_add`
+/// (a handle, its word is the synchronized state) must not un-mut
+/// `AtomicInt mut @fetch_add`, or a call through a `ro` field compiled again.
+fn chain_method_is_mut(reg: &ConsumeRegistry, method: &str, recv_ty: Option<&str>) -> bool {
     let is_registered_mut_any = reg.mut_methods.iter().any(|(_, m)| m == method);
-    let has_any_ro_overload = reg.ro_methods.iter().any(|(_, m)| m == method);
-    (is_registered_mut_any && !has_any_ro_overload) || is_builtin_mut_method(method)
+    match recv_ty.map(str::trim) {
+        Some(t) if is_registered_mut_any => {
+            let mut_here = reg.mut_methods.iter().any(|(r, m)| m == method && r.split('[').next().unwrap_or(r) == t);
+            let ro_here = reg.ro_methods.iter().any(|(r, m)| m == method && r.split('[').next().unwrap_or(r) == t);
+            (mut_here && !ro_here) || is_builtin_mut_method(method)
+        }
+        _ => {
+            let has_any_ro_overload = reg.ro_methods.iter().any(|(_, m)| m == method);
+            (is_registered_mut_any && !has_any_ro_overload) || is_builtin_mut_method(method)
+        }
+    }
 }
 
 fn lvalue_root_ident(e: &Expr) -> Option<&str> {
@@ -53727,7 +53750,8 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                             // #1636 (D246 P4/P5): a chain that reaches its method
                             // THROUGH a `*mut` field mutates the pointee, not the
                             // binding -- the ro-view stops at every `*`.
-                            let is_mut_method = chain_method_is_mut(ctx.reg, method)
+                            let link_ty = chain_link_type(ctx.module, recv_ty.as_deref(), obj);
+                            let is_mut_method = chain_method_is_mut(ctx.reg, method, link_ty.as_deref())
                                 && !(method.as_str() == "copy_from" && args.len() == 2)
                                 && !chain_passes_mut_pointer(ctx.module, recv_ty.as_deref(), obj);
                             if is_mut_method {
@@ -53805,7 +53829,11 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                             }
                         } else if !matches!(obj.kind, ExprKind::SelfAccess)
                             && lvalue_root_is_self(obj)
-                            && chain_method_is_mut(ctx.reg, method)
+                            && chain_method_is_mut(
+                                ctx.reg,
+                                method,
+                                chain_link_type(ctx.module, ctx.self_type.as_deref(), obj).as_deref(),
+                            )
                             && !chain_passes_mut_pointer(ctx.module, ctx.self_type.as_deref(), obj)
                             && chain_crosses_ro_field(ctx.module, ctx.self_type.as_deref(), obj).is_some()
                         {
@@ -53824,7 +53852,11 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                             && lvalue_root_is_self(obj)
                             && ctx.self_recv.is_some()
                             && !ctx.self_recv_is_mut
-                            && chain_method_is_mut(ctx.reg, method)
+                            && chain_method_is_mut(
+                                ctx.reg,
+                                method,
+                                chain_link_type(ctx.module, ctx.self_type.as_deref(), obj).as_deref(),
+                            )
                             && !chain_passes_mut_pointer(ctx.module, ctx.self_type.as_deref(), obj)
                         {
                             // Registry 221.1 #1636: the chain's root is the receiver
