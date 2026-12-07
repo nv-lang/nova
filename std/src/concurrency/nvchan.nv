@@ -613,17 +613,21 @@ fn Chan[T] mut @park_recv() -> () {
         }
         ro tok = fiber_wake_token()
         if @recv_hint_seq.exchange_if(0, 1) {
-            ro my_woken = AtomicBoolCell.new(false)
+            // The PERSISTENT per-side flag, reset at reserve: the previous
+            // owner's release (seq -> 0) strictly follows its waker's
+            // store(true) — the owner exits via that flag — so the reset
+            // cannot race a late store, and no per-park cell is allocated
+            // (the per-park new was an uncollectable leak per park).
+            @recv_hint_woken.store(false)
             @recv_hint_scope = tok.scope
             @recv_hint_slot = tok.slot
-            @recv_hint_woken = my_woken
             @recv_hint_seq.store(2)
             // The predicate captures CELL HANDLES, not `@`: a method-self
             // capture in a closure is not emitted (nova_self undeclared).
             ro p_tail = @ring_tail
             ro p_head = @ring_head
             ro p_closed = @closed
-            ro p_woken = my_woken
+            ro p_woken = @recv_hint_woken
             match fiber_park_until(|| (p_tail.load() - p_head.load()).max(0) > 0 || p_closed.load() || p_woken.load(), None) {
                 ParkOutcome.ParkWoken => {}
                 ParkOutcome.ParkTimedOut => {}   // no timeout: unreachable
@@ -657,16 +661,15 @@ fn Chan[T] mut @park_send() -> () {
         }
         ro tok = fiber_wake_token()
         if @send_hint_seq.exchange_if(0, 1) {
-            ro my_woken = AtomicBoolCell.new(false)
+            @send_hint_woken.store(false)   // persistent cell — see recv side
             @send_hint_scope = tok.scope
             @send_hint_slot = tok.slot
-            @send_hint_woken = my_woken
             @send_hint_seq.store(2)
             ro p_tail = @ring_tail
             ro p_head = @ring_head
             ro p_closed = @closed
             ro p_cap = @cap
-            ro p_woken = my_woken
+            ro p_woken = @send_hint_woken
             match fiber_park_until(|| (p_tail.load() - p_head.load()).max(0) < p_cap || p_closed.load() || p_woken.load(), None) {
                 ParkOutcome.ParkWoken => {}
                 ParkOutcome.ParkTimedOut => {}
@@ -1065,9 +1068,8 @@ type Chan[T] {
     send_hint_seq   AtomicIntCell
     mut send_hint_scope int
     mut send_hint_slot  int
-    mut recv_hint_woken AtomicBoolCell
-    mut send_hint_woken AtomicBoolCell
-    // (see the STICKY note above)
+    recv_hint_woken AtomicBoolCell
+    send_hint_woken AtomicBoolCell
     // STICKY per-parker wake flags (registry 221.1 lost-ready, 2026-12-07):
     // the hint is a ONE-SHOT registration, but park_until legitimately
     // absorbs a wake as spurious (the ring predicate can read false again
@@ -1078,8 +1080,10 @@ type Chan[T] {
     // bench froze deterministically. The claim therefore also sets the
     // parker's OWN flag, which its park predicate watches: a spent hint
     // always terminates the park, the outer loop re-arms or falls to the
-    // self-healing condvar lane. Written before the arm (seq store 2), so
-    // a waker that won the claim CAS sees the fresh reference.
+    // self-healing condvar lane. ONE cell per side, reset at reserve (the
+    // previous cycle's store(true) strictly precedes the owner's release,
+    // which precedes the next reserve — no ABA), so a park allocates
+    // nothing.
     // Select arms BOUND right now (incremented at bind, decremented when
     // the arm's leave spends it). The lock-free fast paths run only when
     // this is 0: an armed select must see every value through the offer

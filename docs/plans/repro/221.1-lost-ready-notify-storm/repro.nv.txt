@@ -39,7 +39,7 @@ fn bench_nvchan() -> i64 {
         spawn {
             for k in 0..5 {
                 500.to_millis().sleep()
-                println("WATCH consumed=${consumed.load()} ${ch.rx.dbg_state()}")
+                println("WATCH consumed=${consumed.load()}")
             }
         }
     }
