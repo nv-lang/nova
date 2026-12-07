@@ -854,6 +854,129 @@ static inline nova_bool Nova_AtomicBool_method_fetch_xor_MemOrdering(NovaValue_A
     return (nova_bool)cur;
 }
 
+/* ── Registry 221.1 (masked-cancel handoff): wait for the handoff, not for a wake ──
+ *
+ * Every sync primitive here parks a fiber on a STACK waiter record linked
+ * into a list guarded by the primitive's nova_park_mutex_t, with no
+ * stop_cb. Its waker dequeues the record under that lock first and wakes
+ * the fiber second, so on resume "my record is no longer linked" is the
+ * only proof that the handoff (ownership, permits, the count, DONE)
+ * took place. The cancel fan-out (and a stale token) wakes the fiber
+ * WITHOUT dequeueing it.
+ *
+ * [item 19 root 3] taught the resume path to tell the two apart by the
+ * queue -- but only through nova_sync_cancel_scope(), which is NULL while
+ * the fiber's cancel is MASKED (ConsumeScope shield, and the re-acquire of
+ * Condvar.wait). Under a mask the check was skipped and the call returned
+ * as if handed off: a Mutex guard with the record still queued and the
+ * previous owner still inside, a WaitGroup.wait with count > 0, an
+ * Once.run with the body still running. The next unlock then handed the
+ * primitive to the record of a finished call (measured: a walk of the
+ * mutex queue through a dead record, SIGSEGV 60 of 60).
+ *
+ * nova_sync_wait_handoff is the one resume rule for all of them:
+ *  - record gone from the list  -> the handoff (or the timer) happened;
+ *  - record linked, cancel observable -> unlink it here (no record of a
+ *    finished call stays behind) and let the caller throw CANCEL;
+ *  - record linked, nothing to observe -> the wake carried nothing: a
+ *    cancel under the mask or a stale token. The D188 R3 shield defers
+ *    the throw, and a deferred throw is not a handoff either, so the
+ *    waiter parks again and returns only with the real thing. The mask
+ *    is the fiber's own, so a masked waiter stays parked until its
+ *    waker comes; a shield is bounded by its cleanup by contract.
+ * The readiness predicate takes the slot mark BEFORE the park, and the
+ * park publishes the slot before it reads the predicate (the Dekker
+ * order of nova_sched_park_until, registry No.656): a cancel landing in
+ * the re-park window either is read here or finds the slot parked.
+ *
+ * The caller holds the primitive's lock with the record already linked;
+ * the first park releases it. */
+
+typedef struct {
+    void*    res;     /* the primitive */
+    void*    waiter;  /* its stack waiter record */
+    void*    mu;      /* nova_park_mutex_t* guarding the list */
+    nova_bool (*linked)(void* res, void* waiter);  /* under mu */
+    void         (*unlink)(void* res, void* waiter); /* under mu, linked() was true */
+    void         (*retire)(void* res, void* waiter); /* under mu after unlink; NULL allowed */
+    NovaFiberQueue* scope;
+    int      slot;
+    int      mark;    /* wait mark, taken at entry */
+} NovaSyncHandoff;
+
+static void _nova_handoff_unlock_mu(void* mu) {
+    nova_park_mutex_unlock((nova_park_mutex_t*)mu);
+}
+
+/* The cancel of this wait is observable: its scope is cancelled and the
+ * fiber is not masked, or its own slot was interrupted (a direct-body wait
+ * under another block's deadline). Same rule as the Condvar wait. */
+static nova_bool _nova_handoff_cancel_ready(void* p) {
+    NovaSyncHandoff* h = (NovaSyncHandoff*)p;
+    if (nova_sync_cancel_scope()) return true;
+    return nova_cancel_mask_load(mco_running()) == 0 &&
+           nova_sched_wait_interrupted(h->scope, h->slot, h->mark);
+}
+
+/* Returns true: the record left the list (handoff or timer).
+ * Returns false: the record was still linked and a cancel is observable;
+ * it is unlinked and the caller throws CANCEL (nova_sync_throw_wait_cancel).
+ * Never returns with the record linked and no cancel to observe. */
+static inline nova_bool nova_sync_wait_handoff(NovaSyncHandoff* h) {
+    h->mark = nova_sched_wait_mark(h->scope, h->slot);
+    for (;;) {
+        nova_sched_park_with_unlock_or_ready(h->scope, h->slot,
+                                             _nova_handoff_unlock_mu, h->mu,
+                                             _nova_handoff_cancel_ready, h);
+        nova_park_mutex_lock((nova_park_mutex_t*)h->mu);
+        if (!h->linked(h->res, h->waiter)) {
+            nova_park_mutex_unlock((nova_park_mutex_t*)h->mu);
+            return true;
+        }
+        if (_nova_handoff_cancel_ready(h)) {
+            h->unlink(h->res, h->waiter);
+            if (h->retire) h->retire(h->res, h->waiter);
+            nova_park_mutex_unlock((nova_park_mutex_t*)h->mu);
+            return false;
+        }
+        /* Still linked, nothing to observe: wait on. The park releases
+         * the lock. */
+    }
+}
+
+/* The CANCEL of a wait that ended without its handoff: the scope's own
+ * reason when a scope is cancelled, the plain CANCEL of an interrupted
+ * slot otherwise. */
+static inline void nova_sync_throw_wait_cancel(const NovaSyncHandoff* h) {
+    (void)h;
+    NovaFiberQueue* cs = nova_sync_cancel_scope();
+    if (cs) nova_sync_throw_cancel(cs);
+    nova_throw_cancel_reason(nova_str_from_cstr("scope cancelled"), NULL);
+    /* unreachable */
+}
+
+/* linked/unlink/retire for a doubly-linked waiter list. `res` is the
+ * primitive, the record is one of its waiters. */
+#define NOVA_HANDOFF_LIST_FN(ResT, WaiterT, head_field, tail_field, tag)          \
+static nova_bool _nova_##tag##_handoff_linked(void* res, void* w) {               \
+    ResT* r = (ResT*)res;                                                         \
+    for (WaiterT* it = r->head_field; it; it = it->next)                          \
+        if (it == (WaiterT*)w) return true;                                       \
+    return false;                                                                 \
+}                                                                                 \
+static void _nova_##tag##_handoff_unlink(void* res, void* w) {                    \
+    ResT* r = (ResT*)res;                                                         \
+    WaiterT* it = (WaiterT*)w;                                                    \
+    if (it->prev) it->prev->next = it->next; else r->head_field = it->next;       \
+    if (it->next) it->next->prev = it->prev; else r->tail_field = it->prev;       \
+}                                                                                 \
+/* A timed waiter that leaves by cancel must make its pending timer a no-op. */ \
+static void _nova_##tag##_handoff_retire(void* res, void* w) {                    \
+    (void)res;                                                                    \
+    WaiterT* it = (WaiterT*)w;                                                    \
+    if (it->tlf_handle) it->tlf_handle->waiter = NULL;                            \
+}
+
 /* ── Plan 103.3: TLF timer state (lock_for / read_for / write_for)
  *
  * NovaMutexTLFHandle is raw-malloc'd (NOT GC-managed). Lifecycle:
@@ -907,7 +1030,80 @@ typedef struct {
     bool              unfair;   /* Plan 103.3: LIFO pop if true */
     NovaMutexWaiter*  head;
     NovaMutexWaiter*  tail;
+    /* Test door only (registry 221.1 masked-cancel handoff): fixture
+     * fibers parked in mutex_wait_queued(). NULL unless a fixture uses it. */
+    struct NovaTestMutexDoor* _test_door;
 } Nova_Mutex;
+
+/* ── Test door (registry 221.1, masked-cancel handoff) ─────────────────
+ *
+ * Two doors, for fixtures only; nothing in the runtime waits on them.
+ *  - nova_fn_mutex_waiter_count(m): the length of the lock queue.
+ *  - nova_fn_mutex_wait_queued(m, n): park the calling fiber until the
+ *    queue holds at least n waiters. The queue is the runtime event the
+ *    fixture orders its steps by; a spin on the count is not a substitute
+ *    (under a loaded runner it runs out before the waiter is queued).
+ * The door list hangs off the mutex and is guarded by m->mu, the lock the
+ * enqueue path already holds: _nova_test_mutex_door_notify() runs under it
+ * when lock() queues a waiter, so a door registered before the enqueue is
+ * woken by it and one registered after it sees the count on entry. A door
+ * waiter must not be cancelled while it waits: nothing but the enqueue
+ * wakes it. */
+
+typedef struct NovaTestMutexDoor {
+    int                        n;      /* wake me at this queue length */
+    NovaFiberQueue*            scope;
+    int                        slot;
+    struct NovaTestMutexDoor*  next;
+} NovaTestMutexDoor;
+
+/* Called by lock() with m->mu held, right after a waiter is queued. */
+static inline void _nova_test_mutex_door_notify(Nova_Mutex* m) {
+    if (!m->_test_door) return;
+    int count = 0;
+    for (NovaMutexWaiter* it = m->head; it; it = it->next) count++;
+    for (NovaTestMutexDoor* d = m->_test_door; d; d = d->next)
+        if (count >= d->n) nova_sched_wake(d->scope, d->slot);
+}
+
+/* The number of waiters queued on the mutex. A fixture checks with it that
+ * a queue is empty afterwards. */
+static inline nova_int nova_fn_mutex_waiter_count(Nova_Mutex* m) {
+    nova_int n = 0;
+    nova_park_mutex_lock(&m->mu);
+    for (NovaMutexWaiter* it = m->head; it; it = it->next) n++;
+    nova_park_mutex_unlock(&m->mu);
+    return n;
+}
+
+typedef struct { Nova_Mutex* m; int n; } NovaTestMutexDoorWait;
+
+static nova_bool _nova_test_mutex_door_ready(void* p) {
+    NovaTestMutexDoorWait* w = (NovaTestMutexDoorWait*)p;
+    int count = 0;
+    nova_park_mutex_lock(&w->m->mu);
+    for (NovaMutexWaiter* it = w->m->head; it; it = it->next) count++;
+    nova_park_mutex_unlock(&w->m->mu);
+    return count >= w->n;
+}
+
+/* Returns the queue length that ended the wait. */
+static inline nova_int nova_fn_mutex_wait_queued(Nova_Mutex* m, nova_int n) {
+    if (_nova_active_slot < 0 || !m) return nova_fn_mutex_waiter_count(m);
+    NovaTestMutexDoorWait wait = { m, (int)n };
+    NovaTestMutexDoor door = { (int)n, _nova_active_scope, _nova_active_slot, NULL };
+    nova_park_mutex_lock(&m->mu);
+    door.next = m->_test_door;
+    m->_test_door = &door;
+    nova_park_mutex_unlock(&m->mu);
+    nova_sched_park_until(door.scope, door.slot, _nova_test_mutex_door_ready, &wait);
+    nova_park_mutex_lock(&m->mu);
+    NovaTestMutexDoor** pp = &m->_test_door;
+    while (*pp && *pp != &door) pp = &(*pp)->next;
+    if (*pp) *pp = door.next;
+    nova_park_mutex_unlock(&m->mu);
+    return nova_fn_mutex_waiter_count(m);
+}
 
 /* ── Mutex timer callback (fires when lock_for timeout expires) ─
  * Defined after Nova_Mutex so we can use it by name (forward-compat: we used
@@ -947,6 +1143,7 @@ static inline Nova_Mutex* Nova_Mutex_static_new(void) {
     m->unfair  = false;
     m->head   = NULL;
     m->tail   = NULL;
+    m->_test_door = NULL;
     return m;
 }
 
@@ -956,6 +1153,8 @@ static inline Nova_Mutex* Nova_Mutex_static_new_unfair(void) {
     m->unfair = true;
     return m;
 }
+
+NOVA_HANDOFF_LIST_FN(Nova_Mutex, NovaMutexWaiter, head, tail, mutex)
 
 static inline nova_bool Nova_Mutex_method_try_lock(Nova_Mutex* m) {
     nova_park_mutex_lock(&m->mu);
@@ -1003,37 +1202,17 @@ static inline Nova_MutexGuard* Nova_Mutex_method_lock__sret(Nova_Mutex* m, Nova_
         if (m->tail) m->tail->next = &w;
         else         m->head = &w;
         m->tail = &w;
+        _nova_test_mutex_door_notify(m);
         /* park_with_unlock: parks fiber first, then releases mu. Prevents
          * lost-wakeup race (unlock cannot fire before park is registered). */
-        nova_sched_park_with_unlock(_nova_active_scope, _nova_active_slot,
-                                     (void(*)(void*))nova_park_mutex_unlock, &m->mu);
-        /* [item 19 root 3] Resumed by unlock (ownership transferred), by the
-         * lock_for timer, or by a scope-cancel bare wake. Observe cancel and
-         * throw CANCEL rather than return into a cancelled scope. Membership
-         * under m->mu distinguishes the cases: unlock() dequeues the waiter
-         * BEFORE transferring ownership, so a waiter still linked was woken
-         * without ownership (cancel/timer) — unlink it so no dangling stack
-         * waiter remains; a dequeued waiter owns the lock (locked stays true),
-         * which the caller's guard releases on CANCEL unwind. */
+                /* [registry 221.1 masked-cancel handoff] Return only with the handoff, never on a bare wake: a dequeued
+         * waiter owns the lock and its guard releases it on the later
+         * CANCEL unwind. */
         {
-            NovaFiberQueue* _cs = nova_sync_cancel_scope();
-            if (_cs) {
-                nova_park_mutex_lock(&m->mu);
-                NovaMutexWaiter* it = m->head;
-                bool linked = false;
-                while (it) { if (it == &w) { linked = true; break; } it = it->next; }
-                if (linked) {
-                    if (w.prev) w.prev->next = w.next; else m->head = w.next;
-                    if (w.next) w.next->prev = w.prev; else m->tail = w.prev;
-                }
-                nova_park_mutex_unlock(&m->mu);
-                /* Throw only if still linked (woken without ownership). A
-                 * dequeued waiter was granted the lock by unlock() even though
-                 * the scope is also cancelled — fall through so the guard below
-                 * takes ownership and releases it on the later CANCEL unwind;
-                 * throwing here would leak the locked mutex with no owner. */
-                if (linked) nova_sync_throw_cancel(_cs);
-            }
+            NovaSyncHandoff _h = { m, &w, &m->mu, _nova_mutex_handoff_linked,
+                                   _nova_mutex_handoff_unlink, NULL,
+                                   _nova_active_scope, _nova_active_slot, 0 };
+            if (!nova_sync_wait_handoff(&_h)) nova_sync_throw_wait_cancel(&_h);
         }
         /* Resumed: lock ownership transferred from unlock() — no re-check needed. */
     }
@@ -1138,26 +1317,12 @@ static inline nova_bool Nova_Mutex_method_lock_for(Nova_Mutex* m,
     }
 
     /* Park atomically with mu release. */
-    nova_sched_park_with_unlock(_nova_active_scope, _nova_active_slot,
-                                 (void(*)(void*))nova_park_mutex_unlock, &m->mu);
-    /* [item 19 root 3] observe scope cancel on resume (see lock() fiber path):
-     * a still-linked waiter was woken without ownership — unlink it; a dequeued
-     * waiter either owns the lock (guard releases on unwind) or timed out. */
+        /* [registry 221.1 masked-cancel handoff] Return only with the handoff or with the timer. */
     {
-        NovaFiberQueue* _cs = nova_sync_cancel_scope();
-        if (_cs) {
-            nova_park_mutex_lock(&m->mu);
-            NovaMutexWaiter* it = m->head;
-            bool linked = false;
-            while (it) { if (it == &w) { linked = true; break; } it = it->next; }
-            if (linked) {
-                if (w.prev) w.prev->next = w.next; else m->head = w.next;
-                if (w.next) w.next->prev = w.prev; else m->tail = w.prev;
-                if (w.tlf_handle) w.tlf_handle->waiter = NULL;
-            }
-            nova_park_mutex_unlock(&m->mu);
-            if (linked) nova_sync_throw_cancel(_cs);
-        }
+        NovaSyncHandoff _h = { m, &w, &m->mu, _nova_mutex_handoff_linked,
+                               _nova_mutex_handoff_unlink, _nova_mutex_handoff_retire,
+                               _nova_active_scope, _nova_active_slot, 0 };
+        if (!nova_sync_wait_handoff(&_h)) nova_sync_throw_wait_cancel(&_h);
     }
     /* Resumed: either lock transferred (timed_out=false) or timer fired (timed_out=true). */
     return !w.timed_out;
@@ -1354,6 +1519,9 @@ static inline bool _nova_rwlock_start_timed_waiter(
 
 /* Plan 103.9: Nova_RwLock_method_read returns Nova_ReadGuard* (V2 guard API).
  * Old callers discarding the result still compile — C ignores non-void returns. */
+NOVA_HANDOFF_LIST_FN(Nova_RwLock, NovaRwLockWaiter, reader_head, reader_tail, rwlock_reader)
+NOVA_HANDOFF_LIST_FN(Nova_RwLock, NovaRwLockWaiter, writer_head, writer_tail, rwlock_writer)
+
 static inline Nova_ReadGuard* Nova_RwLock_method_read(Nova_RwLock* rw) {
     nova_park_mutex_lock(&rw->mu);
     bool block = rw->write_locked || (!rw->reader_priority && rw->write_waiting);
@@ -1379,29 +1547,15 @@ static inline Nova_ReadGuard* Nova_RwLock_method_read(Nova_RwLock* rw) {
         if (rw->reader_tail) rw->reader_tail->next = &w;
         else                 rw->reader_head = &w;
         rw->reader_tail = &w;
-        nova_sched_park_with_unlock(_nova_active_scope, _nova_active_slot,
-                                     (void(*)(void*))nova_park_mutex_unlock, &rw->mu);
-        /* [item 19 root 3] cancel-aware resume (see Mutex lock): the wake path
-         * dequeues the waiter before granting, so a still-linked waiter was
-         * woken without a read grant — unlink and throw CANCEL. A dequeued
-         * waiter holds a read count; fall through so the guard below releases
-         * it on the later CANCEL unwind (throwing here would leak the count). */
-        {
-            NovaFiberQueue* _cs = nova_sync_cancel_scope();
-            if (_cs) {
-                nova_park_mutex_lock(&rw->mu);
-                NovaRwLockWaiter* it = rw->reader_head;
-                bool linked = false;
-                while (it) { if (it == &w) { linked = true; break; } it = it->next; }
-                if (linked) {
-                    if (w.prev) w.prev->next = w.next; else rw->reader_head = w.next;
-                    if (w.next) w.next->prev = w.prev; else rw->reader_tail = w.prev;
-                }
-                nova_park_mutex_unlock(&rw->mu);
-                if (linked) nova_sync_throw_cancel(_cs);
-            }
+                /* [registry 221.1 masked-cancel handoff] Return only with the read grant: a dequeued waiter holds a read
+         * count and its guard releases it on the later CANCEL unwind. */
+        {}
+
+            NovaSyncHandoff _h = { rw, &w, &rw->mu, _nova_rwlock_reader_handoff_linked,
+                                   _nova_rwlock_reader_handoff_unlink, NULL,
+                                   _nova_active_scope, _nova_active_slot, 0 };
+            if (!nova_sync_wait_handoff(&_h)) nova_sync_throw_wait_cancel(&_h);
         }
-    }
     Nova_ReadGuard* _g = (Nova_ReadGuard*)nova_alloc(sizeof(Nova_ReadGuard));
     _g->ptr = (nova_int)(uintptr_t)rw;
     return _g;
@@ -1452,24 +1606,12 @@ static inline nova_bool Nova_RwLock_method_read_for(Nova_RwLock* rw, void* timeo
         nova_park_mutex_unlock(&rw->mu);
         return false;
     }
-    nova_sched_park_with_unlock(_nova_active_scope, _nova_active_slot,
-                                 (void(*)(void*))nova_park_mutex_unlock, &rw->mu);
-    /* [item 19 root 3] cancel-aware resume (see read() fiber path). */
+        /* [registry 221.1 masked-cancel handoff] Return only with the read grant or with the timer. */
     {
-        NovaFiberQueue* _cs = nova_sync_cancel_scope();
-        if (_cs) {
-            nova_park_mutex_lock(&rw->mu);
-            NovaRwLockWaiter* it = rw->reader_head;
-            bool linked = false;
-            while (it) { if (it == &w) { linked = true; break; } it = it->next; }
-            if (linked) {
-                if (w.prev) w.prev->next = w.next; else rw->reader_head = w.next;
-                if (w.next) w.next->prev = w.prev; else rw->reader_tail = w.prev;
-                if (w.tlf_handle) w.tlf_handle->waiter = NULL;
-            }
-            nova_park_mutex_unlock(&rw->mu);
-            if (linked) nova_sync_throw_cancel(_cs);
-        }
+        NovaSyncHandoff _h = { rw, &w, &rw->mu, _nova_rwlock_reader_handoff_linked,
+                               _nova_rwlock_reader_handoff_unlink, _nova_rwlock_reader_handoff_retire,
+                               _nova_active_scope, _nova_active_slot, 0 };
+        if (!nova_sync_wait_handoff(&_h)) nova_sync_throw_wait_cancel(&_h);
     }
     return !w.timed_out;
 }
@@ -1520,28 +1662,15 @@ static inline Nova_WriteGuard* Nova_RwLock_method_write(Nova_RwLock* rw) {
         if (rw->writer_tail) rw->writer_tail->next = &w;
         else                 rw->writer_head = &w;
         rw->writer_tail = &w;
-        nova_sched_park_with_unlock(_nova_active_scope, _nova_active_slot,
-                                     (void(*)(void*))nova_park_mutex_unlock, &rw->mu);
-        /* [item 19 root 3] cancel-aware resume (see read() fiber path): a
-         * still-linked waiter was woken without write ownership — unlink and
-         * throw; a dequeued waiter owns the write lock, fall through so the
-         * guard releases it on the later CANCEL unwind. */
-        {
-            NovaFiberQueue* _cs = nova_sync_cancel_scope();
-            if (_cs) {
-                nova_park_mutex_lock(&rw->mu);
-                NovaRwLockWaiter* it = rw->writer_head;
-                bool linked = false;
-                while (it) { if (it == &w) { linked = true; break; } it = it->next; }
-                if (linked) {
-                    if (w.prev) w.prev->next = w.next; else rw->writer_head = w.next;
-                    if (w.next) w.next->prev = w.prev; else rw->writer_tail = w.prev;
-                }
-                nova_park_mutex_unlock(&rw->mu);
-                if (linked) nova_sync_throw_cancel(_cs);
-            }
+                /* [registry 221.1 masked-cancel handoff] Return only with write ownership: a dequeued waiter owns the
+         * write lock and its guard releases it on the later CANCEL unwind. */
+        {}
+
+            NovaSyncHandoff _h = { rw, &w, &rw->mu, _nova_rwlock_writer_handoff_linked,
+                                   _nova_rwlock_writer_handoff_unlink, NULL,
+                                   _nova_active_scope, _nova_active_slot, 0 };
+            if (!nova_sync_wait_handoff(&_h)) nova_sync_throw_wait_cancel(&_h);
         }
-    }
     Nova_WriteGuard* _g = (Nova_WriteGuard*)nova_alloc(sizeof(Nova_WriteGuard));
     _g->ptr = (nova_int)(uintptr_t)rw;
     return _g;
@@ -1596,24 +1725,12 @@ static inline nova_bool Nova_RwLock_method_write_for(Nova_RwLock* rw, void* time
         nova_park_mutex_unlock(&rw->mu);
         return false;
     }
-    nova_sched_park_with_unlock(_nova_active_scope, _nova_active_slot,
-                                 (void(*)(void*))nova_park_mutex_unlock, &rw->mu);
-    /* [item 19 root 3] cancel-aware resume (see write() fiber path). */
+        /* [registry 221.1 masked-cancel handoff] Return only with write ownership or with the timer. */
     {
-        NovaFiberQueue* _cs = nova_sync_cancel_scope();
-        if (_cs) {
-            nova_park_mutex_lock(&rw->mu);
-            NovaRwLockWaiter* it = rw->writer_head;
-            bool linked = false;
-            while (it) { if (it == &w) { linked = true; break; } it = it->next; }
-            if (linked) {
-                if (w.prev) w.prev->next = w.next; else rw->writer_head = w.next;
-                if (w.next) w.next->prev = w.prev; else rw->writer_tail = w.prev;
-                if (w.tlf_handle) w.tlf_handle->waiter = NULL;
-            }
-            nova_park_mutex_unlock(&rw->mu);
-            if (linked) nova_sync_throw_cancel(_cs);
-        }
+        NovaSyncHandoff _h = { rw, &w, &rw->mu, _nova_rwlock_writer_handoff_linked,
+                               _nova_rwlock_writer_handoff_unlink, _nova_rwlock_writer_handoff_retire,
+                               _nova_active_scope, _nova_active_slot, 0 };
+        if (!nova_sync_wait_handoff(&_h)) nova_sync_throw_wait_cancel(&_h);
     }
     if (w.timed_out) {
         /* Timer won: update write_waiting flag (may have become false). */
@@ -1739,6 +1856,8 @@ static inline Nova_ReentrantMutex* Nova_ReentrantMutex_static_new(void) {
     return rm;
 }
 
+NOVA_HANDOFF_LIST_FN(Nova_ReentrantMutex, NovaReMutexWaiter, head, tail, remutex)
+
 static inline nova_unit Nova_ReentrantMutex_method_lock(Nova_ReentrantMutex* rm) {
     nova_park_mutex_lock(&rm->mu);
     /* Reentrant: same fiber re-acquires without blocking. */
@@ -1777,29 +1896,12 @@ static inline nova_unit Nova_ReentrantMutex_method_lock(Nova_ReentrantMutex* rm)
     if (rm->tail) rm->tail->next = &w;
     else          rm->head = &w;
     rm->tail = &w;
-    nova_sched_park_with_unlock(_nova_active_scope, _nova_active_slot,
-                                 (void(*)(void*))nova_park_mutex_unlock, &rm->mu);
-    /* [item 19 root 3] observe scope cancel on resume (see Mutex lock fiber
-     * path): unlock() dequeues the waiter before transferring ownership, so a
-     * still-linked waiter was woken without ownership — unlink it; a dequeued
-     * waiter owns the lock (caller cleanup releases on CANCEL unwind). */
+        /* [registry 221.1 masked-cancel handoff] Return only with the handoff: a dequeued waiter owns the lock. */
     {
-        NovaFiberQueue* _cs = nova_sync_cancel_scope();
-        if (_cs) {
-            nova_park_mutex_lock(&rm->mu);
-            NovaReMutexWaiter* it = rm->head;
-            bool linked = false;
-            while (it) { if (it == &w) { linked = true; break; } it = it->next; }
-            if (linked) {
-                if (w.prev) w.prev->next = w.next; else rm->head = w.next;
-                if (w.next) w.next->prev = w.prev; else rm->tail = w.prev;
-            }
-            nova_park_mutex_unlock(&rm->mu);
-            /* Throw only if still linked: a dequeued waiter owns the lock
-             * (grant raced the cancel) — return so caller cleanup releases it
-             * on the later CANCEL unwind instead of leaking ownership. */
-            if (linked) nova_sync_throw_cancel(_cs);
-        }
+        NovaSyncHandoff _h = { rm, &w, &rm->mu, _nova_remutex_handoff_linked,
+                               _nova_remutex_handoff_unlink, NULL,
+                               _nova_active_scope, _nova_active_slot, 0 };
+        if (!nova_sync_wait_handoff(&_h)) nova_sync_throw_wait_cancel(&_h);
     }
     return NOVA_UNIT;
 }
@@ -1889,24 +1991,12 @@ static inline nova_bool Nova_ReentrantMutex_method_lock_for(
         uv_close((uv_handle_t*)&handle->timer, _nova_remutex_tlf_close_cb);
         return false;
     }
-    nova_sched_park_with_unlock(_nova_active_scope, _nova_active_slot,
-                                 (void(*)(void*))nova_park_mutex_unlock, &rm->mu);
-    /* [item 19 root 3] observe scope cancel on resume (see lock() fiber path). */
+        /* [registry 221.1 masked-cancel handoff] Return only with the handoff or with the timer. */
     {
-        NovaFiberQueue* _cs = nova_sync_cancel_scope();
-        if (_cs) {
-            nova_park_mutex_lock(&rm->mu);
-            NovaReMutexWaiter* it = rm->head;
-            bool linked = false;
-            while (it) { if (it == &w) { linked = true; break; } it = it->next; }
-            if (linked) {
-                if (w.prev) w.prev->next = w.next; else rm->head = w.next;
-                if (w.next) w.next->prev = w.prev; else rm->tail = w.prev;
-                if (w.tlf_handle) w.tlf_handle->waiter = NULL;
-            }
-            nova_park_mutex_unlock(&rm->mu);
-            if (linked) nova_sync_throw_cancel(_cs);
-        }
+        NovaSyncHandoff _h = { rm, &w, &rm->mu, _nova_remutex_handoff_linked,
+                               _nova_remutex_handoff_unlink, _nova_remutex_handoff_retire,
+                               _nova_active_scope, _nova_active_slot, 0 };
+        if (!nova_sync_wait_handoff(&_h)) nova_sync_throw_wait_cancel(&_h);
     }
     return !w.timed_out;
 }
@@ -2053,6 +2143,19 @@ static inline nova_unit Nova_WaitGroup_method_done(Nova_WaitGroup* wg) {
     return NOVA_UNIT;
 }
 
+/* The WaitGroup waiter has no timer: linked/unlink only. */
+static nova_bool _nova_wg_handoff_linked(void* res, void* w) {
+    for (NovaWGWaiter* it = ((Nova_WaitGroup*)res)->head; it; it = it->next)
+        if (it == (NovaWGWaiter*)w) return true;
+    return false;
+}
+static void _nova_wg_handoff_unlink(void* res, void* w) {
+    Nova_WaitGroup* r = (Nova_WaitGroup*)res;
+    NovaWGWaiter* it = (NovaWGWaiter*)w;
+    if (it->prev) it->prev->next = it->next; else r->head = it->next;
+    if (it->next) it->next->prev = it->prev; else r->tail = it->prev;
+}
+
 static inline nova_unit Nova_WaitGroup_method_wait(Nova_WaitGroup* wg) {
     nova_park_mutex_lock(&wg->mu);
     if (wg->count <= 0) {
@@ -2081,26 +2184,12 @@ static inline nova_unit Nova_WaitGroup_method_wait(Nova_WaitGroup* wg) {
     if (wg->tail) wg->tail->next = &w;
     else          wg->head = &w;
     wg->tail = &w;
-    nova_sched_park_with_unlock(_nova_active_scope, _nova_active_slot,
-                                 (void(*)(void*))nova_park_mutex_unlock, &wg->mu);
-    /* [item 19 root 3] cancel-aware resume: done() detaches the whole waiter
-     * list before waking, so a still-linked waiter was woken by a scope-cancel
-     * bare wake (count never reached 0) — unlink and throw CANCEL. A detached
-     * waiter was released by done(); fall through and return normally. */
+        /* [registry 221.1 masked-cancel handoff] Return only when done() released the waiter. */
     {
-        NovaFiberQueue* _cs = nova_sync_cancel_scope();
-        if (_cs) {
-            nova_park_mutex_lock(&wg->mu);
-            NovaWGWaiter* it = wg->head;
-            bool linked = false;
-            while (it) { if (it == &w) { linked = true; break; } it = it->next; }
-            if (linked) {
-                if (w.prev) w.prev->next = w.next; else wg->head = w.next;
-                if (w.next) w.next->prev = w.prev; else wg->tail = w.prev;
-            }
-            nova_park_mutex_unlock(&wg->mu);
-            if (linked) nova_sync_throw_cancel(_cs);
-        }
+        NovaSyncHandoff _h = { wg, &w, &wg->mu, _nova_wg_handoff_linked,
+                               _nova_wg_handoff_unlink, NULL,
+                               _nova_active_scope, _nova_active_slot, 0 };
+        if (!nova_sync_wait_handoff(&_h)) nova_sync_throw_wait_cancel(&_h);
     }
     return NOVA_UNIT;
 }
@@ -2155,6 +2244,20 @@ static inline Nova_Once* Nova_Once_static_new(void) {
 /* run(): transitions state NEW→RUNNING for the first caller (returns true).
  * Subsequent callers park (fiber) or spin (OS thread) until DONE, then
  * return false. Callers arriving after DONE return false immediately. */
+/* Once keeps a singly-linked LIFO list; the same resume rule. */
+static nova_bool _nova_once_handoff_linked(void* res, void* w) {
+    for (NovaOnceWaiter* it = ((Nova_Once*)res)->waiters; it; it = it->next)
+        if (it == (NovaOnceWaiter*)w) return true;
+    return false;
+}
+static void _nova_once_handoff_unlink(void* res, void* w) {
+    NovaOnceWaiter** pp = &((Nova_Once*)res)->waiters;
+    while (*pp) {
+        if (*pp == (NovaOnceWaiter*)w) { *pp = ((NovaOnceWaiter*)w)->next; return; }
+        pp = &(*pp)->next;
+    }
+}
+
 static inline nova_bool Nova_Once_method_run(Nova_Once* o) {
     /* Fast path: acquire-load without mutex. Safe because DONE is terminal
      * and the release-store in done() synchronizes with this acquire-load. */
@@ -2190,24 +2293,12 @@ static inline nova_bool Nova_Once_method_run(Nova_Once* o) {
     w.slot     = _nova_active_slot;
     w.next     = o->waiters;
     o->waiters = &w;
-    nova_sched_park_with_unlock(_nova_active_scope, _nova_active_slot,
-                                 (void(*)(void*))nova_park_mutex_unlock, &o->mu);
-    /* [item 19 root 3] cancel-aware resume: done() detaches the waiter list
-     * before waking, so a still-linked waiter was woken by a scope-cancel bare
-     * wake (state never reached DONE) — unlink and throw CANCEL. A detached
-     * waiter saw done(); fall through and return false. Singly-linked list:
-     * unlink via pointer-to-pointer (handles head and interior uniformly). */
+        /* [registry 221.1 masked-cancel handoff] Return only when done() detached the waiter. */
     {
-        NovaFiberQueue* _cs = nova_sync_cancel_scope();
-        if (_cs) {
-            nova_park_mutex_lock(&o->mu);
-            NovaOnceWaiter** pp = &o->waiters;
-            bool linked = false;
-            while (*pp) { if (*pp == &w) { linked = true; break; } pp = &(*pp)->next; }
-            if (linked) *pp = w.next;
-            nova_park_mutex_unlock(&o->mu);
-            if (linked) nova_sync_throw_cancel(_cs);
-        }
+        NovaSyncHandoff _h = { o, &w, &o->mu, _nova_once_handoff_linked,
+                               _nova_once_handoff_unlink, NULL,
+                               _nova_active_scope, _nova_active_slot, 0 };
+        if (!nova_sync_wait_handoff(&_h)) nova_sync_throw_wait_cancel(&_h);
     }
     /* Woken by done() — state is NOVA_ONCE_DONE. */
     return false;
@@ -2345,20 +2436,12 @@ static inline nova_unit Nova_Once_method_call_once(Nova_Once* o, NovaClosBase* b
         _oc_w.slot     = _nova_active_slot;
         _oc_w.next     = o->waiters;
         o->waiters     = &_oc_w;
-        nova_sched_park_with_unlock(_nova_active_scope, _nova_active_slot,
-                                     (void(*)(void*))nova_park_mutex_unlock, &o->mu);
-        /* [item 19 root 3] cancel-aware resume (see Once.run fiber path). */
+                /* [registry 221.1 masked-cancel handoff] Return only when the runner detached the waiter. */
         {
-            NovaFiberQueue* _cs = nova_sync_cancel_scope();
-            if (_cs) {
-                nova_park_mutex_lock(&o->mu);
-                NovaOnceWaiter** pp = &o->waiters;
-                bool linked = false;
-                while (*pp) { if (*pp == &_oc_w) { linked = true; break; } pp = &(*pp)->next; }
-                if (linked) *pp = _oc_w.next;
-                nova_park_mutex_unlock(&o->mu);
-                if (linked) nova_sync_throw_cancel(_cs);
-            }
+            NovaSyncHandoff _h = { o, &_oc_w, &o->mu, _nova_once_handoff_linked,
+                                   _nova_once_handoff_unlink, NULL,
+                                   _nova_active_scope, _nova_active_slot, 0 };
+            if (!nova_sync_wait_handoff(&_h)) nova_sync_throw_wait_cancel(&_h);
         }
         /* Woken by runner — check resulting state. */
         _st = __atomic_load_n(&o->state, __ATOMIC_ACQUIRE);
@@ -2767,15 +2850,36 @@ static inline nova_int nova_fn_fiber_park_until_ns(NovaClosBase* pred,
             abort();
         }
     }
-    nova_sched_park_until(c->scope, c->slot, _nova_fiber_park_ready, c);
-    /* Classify. User readiness wins over a simultaneous timeout/cancel:
-     * the value is there, take it. */
-    nova_bool woken = ((nova_bool (*)(void*))pred->fn)(pred->env);
-    /* Read the outcome BEFORE retiring the timer: the deferred close
-     * frees the heap ctx on the owning loop's thread, which may run
-     * concurrently with us when this fiber resumed on another worker. */
-    nova_bool timed_out = has_dl &&
-        __atomic_load_n(&c->timed_out, __ATOMIC_ACQUIRE);
+    nova_bool woken = false;
+    nova_bool timed_out = false;
+    for (;;) {
+        nova_sched_park_until(c->scope, c->slot, _nova_fiber_park_ready, c);
+        /* Classify. User readiness wins over a simultaneous timeout/cancel:
+         * the value is there, take it. */
+        woken = ((nova_bool (*)(void*))pred->fn)(pred->env);
+        /* Read the outcome BEFORE retiring the timer: the deferred close
+         * frees the heap ctx on the owning loop's thread, which may run
+         * concurrently with us when this fiber resumed on another worker. */
+        timed_out = has_dl &&
+            __atomic_load_n(&c->timed_out, __ATOMIC_ACQUIRE);
+        if (woken || timed_out) break;
+        /* Cancel: same policy as Condvar.wait — a supervised-scope cancel
+         * throws its scope's error, an interrupt throws CANCEL, unless the
+         * fiber's cancel mask suppresses it. */
+        {
+            NovaFiberQueue* cscope = nova_sync_cancel_scope();
+            if (cscope) nova_sync_throw_cancel(cscope);
+            if (nova_sched_wait_interrupted(c->scope, c->slot, c->mark) &&
+                nova_cancel_mask_load(mco_running()) == 0) {
+                nova_throw_cancel_reason(nova_str_from_cstr("scope cancelled"), NULL);
+            }
+        }
+        /* [registry 221.1 masked-cancel handoff] Not ready, not timed out,
+         * no cancel to observe: park_until returned because its readiness
+         * predicate saw the cancel through the mask. That wake carried
+         * nothing -- returning 0 here reported the predicate true while it
+         * was false. Wait on for the readiness or the deadline. */
+    }
     if (has_dl) {
         /* Retire the timer: `closed` stops the fire callback from using
          * the ctx (check-and-set — exactly one side claims it), and the
@@ -2786,18 +2890,7 @@ static inline nova_int nova_fn_fiber_park_until_ns(NovaClosBase* pred,
                               _nova_fiber_park_dl_close_cb);
     }
     if (woken) return 0;
-    /* Cancel: same policy as Condvar.wait — a supervised-scope cancel
-     * throws its scope's error, an interrupt throws CANCEL, unless the
-     * fiber's cancel mask suppresses it. */
-    {
-        NovaFiberQueue* cscope = nova_sync_cancel_scope();
-        if (cscope) nova_sync_throw_cancel(cscope);
-        if (nova_sched_wait_interrupted(c->scope, c->slot, c->mark) &&
-            nova_cancel_mask_load(mco_running()) == 0) {
-            nova_throw_cancel_reason(nova_str_from_cstr("scope cancelled"), NULL);
-        }
-    }
-    return timed_out ? 1 : 0;
+    return 1;
 }
 
 #ifdef __cplusplus

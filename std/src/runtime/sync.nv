@@ -1690,6 +1690,20 @@ export extern "nova" fn Mutex @is_locked() -> bool
 ///
 /// - `[RwLock.with_read]` / `[RwLock.with_write]` — the RwLock analogue
 /// - `[ReentrantMutex.with_lock]` — the ReentrantMutex analogue
+
+/// Test door (registry 221.1, masked-cancel handoff): how many fibers are
+/// queued on `this` for the lock. Observability only, for fixtures that
+/// must order their steps by runtime events; never for synchronization
+/// decisions.
+export extern "nova" fn mutex_waiter_count(m Mutex) -> int
+
+/// Test door (registry 221.1, masked-cancel handoff): park until at least
+/// `n` fibers are queued on `this` for the lock; returns the queue length
+/// that ended the wait. The caller must not be cancelled while it waits.
+/// Observability only: for fixtures that order their steps by runtime
+/// events.
+export extern "nova" fn mutex_wait_queued(m Mutex, n int) -> int
+
 #parks
 #stable(since = "0.1")
 export fn Mutex @with_lock[R](body fn() -> R) -> R {

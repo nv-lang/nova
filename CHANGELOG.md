@@ -40,6 +40,16 @@ its own notes in `docs/dev/`.
 
 ### Fixed
 
+- A sync primitive no longer returns from a wait on a bare wake while the
+  fiber's cancel is masked. `Mutex`, `RwLock`, `ReentrantMutex`,
+  `Semaphore`, `CountDownLatch`, `Barrier`, `WaitGroup` and `Once` now
+  return only when the waiter was really handed off, and a cancelled
+  waiter unlinks itself first, so no record of a finished call is left in
+  the queue. Before the fix a `Condvar.wait` cancelled during its
+  re-acquire returned a `Mutex` guard while still queued and the previous
+  owner still held the lock; the next unlock then followed a dead record
+  (a probe crashed 60 of 60 times). `fiber_park_until` no longer reports
+  the predicate true when a masked cancel ended the park.
 - The nvchan parker now waits for the waker to copy its token before
   releasing the hint slot for reuse. A Linux ThreadSanitizer job checks
   fiber parking, MPMC traffic, concurrent select and cancellation.

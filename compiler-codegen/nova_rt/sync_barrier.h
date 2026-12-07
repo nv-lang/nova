@@ -118,6 +118,22 @@ static void _nova_barrier_dequeue(Nova_Barrier* b, NovaBarrierWaiter* w) {
     else         b->tail = w->prev;
 }
 
+/* [registry 221.1 masked-cancel handoff] the same resume rule for the
+ * barrier's waiter list (see nova_sync_wait_handoff). */
+static nova_bool _nova_barrier_handoff_linked(void* res, void* w) {
+    for (NovaBarrierWaiter* it = ((Nova_Barrier*)res)->head; it; it = it->next)
+        if (it == (NovaBarrierWaiter*)w) return true;
+    return false;
+}
+static void _nova_barrier_handoff_unlink(void* res, void* w) {
+    _nova_barrier_dequeue((Nova_Barrier*)res, (NovaBarrierWaiter*)w);
+}
+static void _nova_barrier_handoff_retire(void* res, void* w) {
+    (void)res;
+    NovaBarrierWaiter* it = (NovaBarrierWaiter*)w;
+    if (it->tlf_handle) it->tlf_handle->waiter = NULL;
+}
+
 /* Mark all current waiters as broken, null out their TLF handles, and detach
  * the waiter list. Does NOT modify b->broken (caller decides).
  * Returns the detached head for the caller to wake. */
@@ -268,23 +284,12 @@ static inline nova_int Nova_Barrier_method_wait(Nova_Barrier* b) {
     w.timed_out  = false;
     w.tlf_handle = NULL;
     _nova_barrier_enqueue(b, &w);
-    nova_sched_park_with_unlock(_nova_active_scope, _nova_active_slot,
-                                 (void(*)(void*))nova_park_mutex_unlock, &b->mu);
-    /* [item 19 root 3] cancel-aware resume: completion/reset detach the waiter
-     * list before waking, so a still-linked waiter was woken by a scope-cancel
-     * bare wake — dequeue and throw CANCEL. A detached waiter completed or was
-     * broken; fall through to the normal resume handling below. */
+        /* [registry 221.1 masked-cancel handoff] Return only when the round detached the waiter. */
     {
-        NovaFiberQueue* _cs = nova_sync_cancel_scope();
-        if (_cs) {
-            nova_park_mutex_lock(&b->mu);
-            NovaBarrierWaiter* it = b->head;
-            bool linked = false;
-            while (it) { if (it == &w) { linked = true; break; } it = it->next; }
-            if (linked) _nova_barrier_dequeue(b, &w);
-            nova_park_mutex_unlock(&b->mu);
-            if (linked) nova_sync_throw_cancel(_cs);
-        }
+        NovaSyncHandoff _h = { b, &w, &b->mu, _nova_barrier_handoff_linked,
+                               _nova_barrier_handoff_unlink, NULL,
+                               _nova_active_scope, _nova_active_slot, 0 };
+        if (!nova_sync_wait_handoff(&_h)) nova_sync_throw_wait_cancel(&_h);
     }
     /* Resumed. Reason: broken (reset/timeout) or normal completion. */
     if (w.broken) {
@@ -357,20 +362,12 @@ static inline nova_int Nova_Barrier_method_wait_with_action(Nova_Barrier* b, voi
     w.timed_out  = false;
     w.tlf_handle = NULL;
     _nova_barrier_enqueue(b, &w);
-    nova_sched_park_with_unlock(_nova_active_scope, _nova_active_slot,
-                                 (void(*)(void*))nova_park_mutex_unlock, &b->mu);
-    /* [item 19 root 3] cancel-aware resume (see wait()). */
+        /* [registry 221.1 masked-cancel handoff] Return only when the round detached the waiter. */
     {
-        NovaFiberQueue* _cs = nova_sync_cancel_scope();
-        if (_cs) {
-            nova_park_mutex_lock(&b->mu);
-            NovaBarrierWaiter* it = b->head;
-            bool linked = false;
-            while (it) { if (it == &w) { linked = true; break; } it = it->next; }
-            if (linked) _nova_barrier_dequeue(b, &w);
-            nova_park_mutex_unlock(&b->mu);
-            if (linked) nova_sync_throw_cancel(_cs);
-        }
+        NovaSyncHandoff _h = { b, &w, &b->mu, _nova_barrier_handoff_linked,
+                               _nova_barrier_handoff_unlink, NULL,
+                               _nova_active_scope, _nova_active_slot, 0 };
+        if (!nova_sync_wait_handoff(&_h)) nova_sync_throw_wait_cancel(&_h);
     }
     if (w.broken) {
         Nova_Fail_fail(nova_str_from_cstr("Barrier.wait_with_action(): barrier was reset or timed out"));
@@ -496,24 +493,12 @@ static inline NovaOpt_nova_int Nova_Barrier_method_wait_for(Nova_Barrier* b, voi
     }
 
     /* Park atomically with mutex release (prevents lost-wakeup race). */
-    nova_sched_park_with_unlock(_nova_active_scope, _nova_active_slot,
-                                 (void(*)(void*))nova_park_mutex_unlock, &b->mu);
-    /* [item 19 root 3] cancel-aware resume (see wait()). Nullify the timer
-     * handle under b->mu so a pending timer_cb becomes a no-op. */
+        /* [registry 221.1 masked-cancel handoff] Return only when the round detached the waiter, or with the timer. */
     {
-        NovaFiberQueue* _cs = nova_sync_cancel_scope();
-        if (_cs) {
-            nova_park_mutex_lock(&b->mu);
-            NovaBarrierWaiter* it = b->head;
-            bool linked = false;
-            while (it) { if (it == &w) { linked = true; break; } it = it->next; }
-            if (linked) {
-                _nova_barrier_dequeue(b, &w);
-                if (w.tlf_handle) w.tlf_handle->waiter = NULL;
-            }
-            nova_park_mutex_unlock(&b->mu);
-            if (linked) nova_sync_throw_cancel(_cs);
-        }
+        NovaSyncHandoff _h = { b, &w, &b->mu, _nova_barrier_handoff_linked,
+                               _nova_barrier_handoff_unlink, _nova_barrier_handoff_retire,
+                               _nova_active_scope, _nova_active_slot, 0 };
+        if (!nova_sync_wait_handoff(&_h)) nova_sync_throw_wait_cancel(&_h);
     }
     /* Resumed: timed_out=true (timer fired for us), broken=true (other timeout/reset),
      * or neither (normal completion — _nova_barrier_complete_round nulled handle->waiter). */
