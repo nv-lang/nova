@@ -5141,7 +5141,7 @@ impl CEmitter {
         // reveals no param) from the checker's resolved call type — via the
         // same `try_infer_variant_mono_args` the bare-Ident door uses.
         if self.is_generic(&sum_base) || self.is_generic(recv_type) {
-            let Some((_, mangled, _)) = self.try_infer_variant_mono_args(variant, args, call_id)
+            let Some((_, mangled, _)) = self.try_infer_variant_mono_args(&sum_base, variant, args, call_id)
             else {
                 return Ok(None);
             };
@@ -24735,16 +24735,15 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// need usage-context propagation (deferred to V2).
     fn try_infer_variant_mono_args(
         &self,
+        parent_type: &str,
         variant_name: &str,
         args: &[crate::ast::CallArg],
         call_id: Option<crate::ast::ExprId>,
     ) -> Option<(String, String, Vec<String>)> {
         use crate::ast::{TypeDeclKind, SumVariantKind};
-        // 1. Find parent sum-type by variant name.
-        // Plan 62.A.bis Ф.2.2: registry-driven variant resolution.
-        let (parent_type, _) = self.variant_sum_by_name(variant_name)?;
+        // Keep the sum selected by the constructor path, including collisions.
         // 2. Must be a generic template (has type params).
-        let template = self.generic_template(&parent_type)?.clone();
+        let template = self.generic_template(parent_type)?.clone();
         if self.value_generic_sum_templates.contains(&template.name)
             && self.current_fn_return_ty.as_deref() == Some(&format!("Nova_{}*", template.name))
         {
@@ -24855,17 +24854,17 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             .map(|(_, opt)| opt.clone())
             .collect::<Option<Vec<String>>>()?;
         // 6. Compute mangled instance name and enqueue for mono emit.
-        let mangled = self.compute_generic_type_c_name(&parent_type, &type_args_c);
+        let mangled = self.compute_generic_type_c_name(parent_type, &type_args_c);
         if !self.emitted_generic_type_instances.contains(&mangled) {
             let mut wl = self.generic_type_worklist.borrow_mut();
             if !wl.iter().any(|(_, _, m)| m == &mangled) {
-                wl.push((self.generic_key_str(&parent_type), Self::args_lift(&type_args_c), mangled.clone()));
+                wl.push((self.generic_key_str(parent_type), Self::args_lift(&type_args_c), mangled.clone()));
             }
         }
         self.generic_type_instance_info.borrow_mut()
             .entry(mangled.clone())
-            .or_insert_with(|| (self.generic_key_str(&parent_type), Self::args_lift(&type_args_c)));
-        Some((parent_type, mangled, type_args_c))
+            .or_insert_with(|| (self.generic_key_str(parent_type), Self::args_lift(&type_args_c)));
+        Some((parent_type.to_string(), mangled, type_args_c))
     }
 
     /// реестр 221.1 №502: twin of `try_infer_variant_mono_args` just above, for a
@@ -36940,7 +36939,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 if let Some((type_name, fields)) = self.debt_find_variant_ctx(name, Some(0)) {
                     if fields.is_empty() {
                         if let Some((_, mangled, _)) =
-                            self.try_infer_variant_mono_args(name, &[], Some(expr.id))
+                            self.try_infer_variant_mono_args(&type_name, name, &[], Some(expr.id))
                         {
                             return Ok(format!("nova_make_{mangled}_{name}()"));
                         }
@@ -37242,7 +37241,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     let type_name_raw = &parts[0];
                     let variant_name = &parts[1];
                     if let Some((_, mangled, _)) =
-                        self.try_infer_variant_mono_args(variant_name, &[], Some(expr.id))
+                        self.try_infer_variant_mono_args(type_name_raw, variant_name, &[], Some(expr.id))
                     {
                         return Ok(format!("nova_make_{mangled}_{variant_name}()"));
                     }
@@ -38635,7 +38634,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     if have_schema {
                         // Unit variant: `TypeName.Variant` → `nova_make_TypeName_Variant()`
                         if let Some((_, mangled, _)) =
-                            self.try_infer_variant_mono_args(name, &[], Some(expr.id))
+                            self.try_infer_variant_mono_args(&type_name, name, &[], Some(expr.id))
                         {
                             return Ok(format!("nova_make_{mangled}_{name}()"));
                         }
@@ -42522,7 +42521,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         // Plan 48 Ф.7.4 (partial): generic parent sum-type
                         // с выводимыми type-args (`Ok2(42)` → Result2[int])
                         // → mono-pipeline (concrete C struct receiver).
-                        self.try_infer_variant_mono_args(name, args, Some(call_id))
+                        self.try_infer_variant_mono_args(&type_name, name, args, Some(call_id))
                     {
                         format!("nova_make_{}_{}", mangled, name)
                     } else {
@@ -49197,11 +49196,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // the monomorphized instance which expects concrete types — skip the
         // void* boxing so the arg type matches the mono signature.
         let is_generic_call = if let ExprKind::Ident(name) = &func.kind {
-            // Plan 62.A.bis Ф.2.2: registry-driven variant resolution.
-            if let Some((type_name, _)) = self.variant_sum_by_name(name) {
-                self.is_generic(&type_name)
-                    && self.try_infer_variant_mono_args(name, args, Some(call_id)).is_none()
-            } else { false }
+            self.channel_variant_ctx(call_id, name, args.len())
+                .or_else(|| self.debt_find_variant_ctx(name, Some(args.len())))
+                .is_some_and(|(type_name, _)| self.is_generic(&type_name)
+                    && self.try_infer_variant_mono_args(&type_name, name, args, Some(call_id)).is_none())
         } else { false };
         // Bidirectional inference: extract callee name for HOF context lookup.
         let callee_name_for_hof: Option<String> = match &func.kind {
@@ -64881,7 +64879,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     if let Some((tname, _)) = self.channel_variant_ctx(expr.id, vname, args.len()) {
                         if tname != "Option" && tname != "Result" && tname != "NovaOpt_nova_int" {
                             if let Some((_, mangled, _)) =
-                                self.try_infer_variant_mono_args(vname, args, Some(expr.id))
+                                self.try_infer_variant_mono_args(&tname, vname, args, Some(expr.id))
                             {
                                 return self.value_aware_generic_c_type(&format!("{}*", mangled));
                             }
@@ -65494,7 +65492,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         };
                         return self.result_repr_c_type(&ok_c, &err_c);
                     }
-                    if let Some((_, mangled, _)) = self.try_infer_variant_mono_args(name, args, Some(expr.id)) {
+                    if let Some((_, mangled, _)) = self.try_infer_variant_mono_args(&type_name, name, args, Some(expr.id)) {
                         return self.value_aware_generic_c_type(&format!("{}*", mangled));
                     }
                     return self.a4_sum_c_type(&type_name);
