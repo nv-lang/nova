@@ -15,8 +15,9 @@
 // tag, missed BOTH arms, and `x` came out of uninitialised stack memory:
 // `got=4` for an input of 42, silently.
 //
-// Kill-switch NOVA_KILL_567=1 restores that on the same binary, and this file
-// goes red -- which is the whole reason it exists next to its peer.
+// With NOVA_KILL_A4=1, NOVA_KILL_567=1 restores that legacy pointer-path
+// failure. With A4 enabled, the fixture also checks that the bare constructor
+// and the parameter use the same concrete value ABI.
 module standalone.p567_variant_name_collides_with_runtime_sum
 
 type P567Outcome[T] enum Done(T) | Cancelled
