@@ -24,12 +24,30 @@ its own notes in `docs/dev/`.
 - Literal memory orders passed to `AtomicInt.load` and `AtomicInt.store`
   reuse the existing runtime ABI without allocating.
 
+- The `std.concurrency.nvchan` channel buffer is a lap-numbered MPMC ring
+  (Vyukov) with a mutex-free fast path: send and receive proceed without
+  the channel mutex when no `select` arms are registered, wakeups go
+  through one-shot wake tokens with direct fiber parking, and `select`
+  arms force the slow path. Measured on the Selectel stand (paired
+  interleaved 2x7 runs, 400,000 values through a 64-slot channel,
+  4 producers x 4 consumers): nvchan ~121-125 ms against ~141-173 ms for
+  the built-in `Channel` -- 15-30% faster, zero freezes (plan 244, step 3).
+
 ### Fixed
 
 - Fixed fiber park/wake synchronization and a worker-slot ownership race
   at fiber exit.
 - Fixed nested option patterns losing the concrete generic sum type and
   payload access form.
+- The nvchan wake protocol no longer loses wakeups under load: a woken
+  parker's cleanup could destroy another parker's live registration (the
+  hint slot is now freed only by its owner, with a sticky per-parker wake
+  flag in the park predicate), and the wake path no longer takes the
+  channel mutex around `notify`. Under an MPMC benchmark at capacity 64
+  this froze deterministically before; 24 of 24 runs now complete.
+- A `??` coalesce binding in a generic method no longer takes the
+  left-hand `Option` type: the checker channel kept the unrecoverable
+  type parameter, degenerating `Option[T]` to a bare `Option`.
 
 ## [0.1.13] - 2026-12-06
 
