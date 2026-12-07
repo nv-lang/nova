@@ -17,8 +17,10 @@ module spec_tests.conformance
 
 type RmGaugeList[T] enum
     | RmGaugeNil
-    | RmGaugeCons(T, RmGaugeList[T])
+    | indirect RmGaugeCons(T, RmGaugeList[T])
 
+// The indirect variant makes the recursive layout finite under D477.
+// The recursive call below still uses the same receiver and method instance.
 // Method-level generic U (independent of receiver's T) — return type
 // `RmGaugeList[U]` mentions U, a type-param in scope only for THIS mono
 // instantiation; body calls itself recursively on `rest` (same receiver

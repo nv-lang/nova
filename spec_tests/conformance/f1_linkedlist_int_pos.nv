@@ -7,7 +7,7 @@
 module spec_tests.conformance
 type LinkedList1[T]
     | Nil1
-    | Cons1(T, LinkedList1[T])
+    | indirect Cons1(T, LinkedList1[T])
 
 fn len_int(l LinkedList1[int]) -> int {
     match l {

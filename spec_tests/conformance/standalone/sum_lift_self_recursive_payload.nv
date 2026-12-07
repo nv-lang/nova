@@ -34,12 +34,12 @@ type ZzVal
     | ZzI2(int)
     | ZzT4(str)
     | ZzL5([]ZzVal)
-    | ZzS9(ZzVal)
+    | indirect ZzS9(ZzVal)
 
 type ZzSpec
     | ZzSInt
     | ZzSText
-    | ZzSOpt(ZzSpec)
+    | indirect ZzSOpt(ZzSpec)
 
 fn kind(v ZzVal) -> int {
     match v {
