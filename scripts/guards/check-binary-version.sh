@@ -30,7 +30,20 @@ if [ -z "$TAG" ]; then
     exit 0
 fi
 TAG_V="${TAG#oracle-v}"
-if [ "$CARGO_V" != "$TAG_V" ]; then
+EXPECTED_V="$TAG_V"
+VERSION_SOURCE="tag $TAG"
+# Release candidates must pass CI before the owner creates their tag.
+# Only the matching integration branch may check the next patch version.
+if [[ "${GITHUB_ACTIONS:-}" == true &&
+      "${GITHUB_REF:-}" == "refs/heads/integrate/oracle-$CARGO_V" &&
+      "$TAG_V" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+    NEXT_PATCH="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.$((10#${BASH_REMATCH[3]} + 1))"
+    if [[ "$CARGO_V" == "$NEXT_PATCH" ]] && git merge-base --is-ancestor "$TAG^{commit}" HEAD; then
+        EXPECTED_V="$NEXT_PATCH"
+        VERSION_SOURCE="release candidate $GITHUB_REF"
+    fi
+fi
+if [ "$CARGO_V" != "$EXPECTED_V" ]; then
     echo "check-binary-version: FAIL — nova-cli/Cargo.toml version=$CARGO_V, а последний тег $TAG (= $TAG_V)." >&2
     echo "    Урок перевыпуска 0.1.3: бамп версии — тем же коммитом, что и тег," >&2
     echo "    иначе бинари релиза печатают прежнюю версию (класс «известно с 0.1.1»)." >&2
