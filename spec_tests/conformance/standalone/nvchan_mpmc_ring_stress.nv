@@ -1,0 +1,124 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT nvchan mpmc ring stress ok
+//
+// Plan 244 step 3: the lock-free ring under real MPMC contention. Four
+// producers push disjoint ranges through one bounded channel while four
+// consumers pop concurrently; every value must arrive exactly once
+// (per-value flags, not just a sum — a lost AND a duplicated value could
+// cancel in a sum). A second phase closes the channel under load: sends
+// racing the close must either deliver (linearized before it) or report
+// false, and the drained count must match the accepted count exactly.
+//
+// The runtime arms its workers on the first spawn (NOVA_AUTOARM);
+// NOVA_MAXPROCS=1 is the sequential control.
+
+module standalone.nvchan_mpmc_ring_stress
+
+import std.concurrency.nvchan.{Chan}
+import std.runtime.sync.{AtomicInt, AtomicIntCell}
+
+const PRODUCERS = 4
+const CONSUMERS = 4
+const PER_PRODUCER = 5000
+
+/// The exactly-once ledger. `#share` vouches for the buffer: it is filled
+/// BEFORE any spawn and never grows afterwards, and every element access
+/// is an ATOMIC swap — no unsynchronized byte is ever touched by two
+/// fibers.
+#share
+type Flags {
+    data []AtomicIntCell
+}
+
+/// true — the value was ALREADY marked (a duplicate delivery): the CAS
+/// from 0 to 1 fails on the second mark.
+fn Flags @mark(v int) -> bool {
+    ro cell = @data[v]
+    !cell.exchange_if(0, 1)
+}
+
+fn Flags @marked(v int) -> bool {
+    ro cell = @data[v]
+    cell.load() != 0
+}
+
+fn main() Io -> () {
+    ro total = PRODUCERS * PER_PRODUCER
+    ro ch = Chan[int].new(4)
+    mut raw = Vec[AtomicIntCell].new(cap: total)
+    for i in 0..total {
+        raw.push(AtomicIntCell.new(0))
+    }
+    ro seen = Flags { data: raw }
+    mut consumed = AtomicInt.new(0)
+    mut dup = AtomicInt.new(0)
+    supervised {
+        for p in 0..PRODUCERS {
+            spawn {
+                for i in 0..PER_PRODUCER {
+                    ch.tx.send(p * PER_PRODUCER + i)
+                }
+            }
+        }
+        for c in 0..CONSUMERS {
+            spawn {
+                loop {
+                    match ch.rx.recv() {
+                        Some(v) => {
+                            if seen.mark(v) {
+                                dup.fetch_add(1)
+                            }
+                            // The fiber that consumes the LAST value
+                            // closes the channel: a sibling parked in recv
+                            // wakes with None and leaves — otherwise it
+                            // would wait forever on a channel nobody feeds.
+                            if consumed.fetch_add(1) + 1 == total {
+                                ch.tx.close()
+                                break
+                            }
+                        }
+                        None => { break }
+                    }
+                }
+            }
+        }
+    }
+    assert(dup.load() == 0)
+    assert(consumed.load() == total)
+    for i in 0..total {
+        assert(seen.marked(i))
+    }
+
+    // Close under load: accepted sends + drained values must agree.
+    ro ch2 = Chan[int].new(2)
+    mut accepted = AtomicInt.new(0)
+    mut drained = AtomicInt.new(0)
+    supervised {
+        for p in 0..PRODUCERS {
+            spawn {
+                for i in 0..1000 {
+                    if ch2.tx.send(i) {
+                        accepted.fetch_add(1)
+                    } else {
+                        break
+                    }
+                }
+            }
+        }
+        spawn {
+            1.to_millis().sleep()
+            ch2.tx.close()
+        }
+        spawn {
+            loop {
+                match ch2.rx.recv() {
+                    Some(_) => { drained.fetch_add(1) }
+                    None => { break }
+                }
+            }
+        }
+    }
+    assert(drained.load() == accepted.load())
+
+    println("nvchan mpmc ring stress ok")
+}

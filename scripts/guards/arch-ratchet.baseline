@@ -1,3 +1,8 @@
+# 2026-12-07, select window (thr_pmkx7mzkum): emit_c 70386 -> 70463 (+74). Plan 244 step 3 M1: the unified
+#   type section emits forward typedefs for pointer-referenced NovaRes_/NovaOpt_ names at its top (the ring
+#   shifted registration order and exposed the missing-forward hole, chan_nested_mono_payload), and the
+#   lifted-block take prepends the pointee forward for pointer payloads. Plus the two-phase probe leftovers
+#   already chronicled. Emit-layer by necessity (the section sort lives here).
 # 2026-12-06, select window (thr_pmkx7mzkum): emit_c 70303 -> 70317 (+14). Registry 221.1 (AtomicPtrCell
 #   mono leak): emit_monomorphized_method_scoped_inner now takes/restores promoted_primitive_locals and
 #   promoted_value_record_locals around the mono body -- the same per-function scoping emit_fn_scoped_inner
@@ -1432,7 +1437,7 @@
 #   per-module CU emission (module units, shared header, static instances) and the
 #   scope write journal replacing the HashMap clones (codegen ~36 s -> ~2.4 s on
 #   Canopus; 930 conformance artifacts byte-identical). Measured on the merged tree.
-lines=70386
+lines=70463
 xfer=247
 infer=247
 # 2026-08-06 (окно p172-lit-ctor-eq, репро-регресс `neg_str_from_retracted`):

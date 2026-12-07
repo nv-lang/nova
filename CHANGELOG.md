@@ -31,7 +31,7 @@ its own notes in `docs/dev/`.
 - Fixed nested option patterns losing the concrete generic sum type and
   payload access form.
 
-## [0.1.13] - Unreleased
+## [0.1.13] - 2026-12-06
 
 Oracle 0.1.13 (alpha) speeds up the ready path of `select` over the
 nvchan channels, removes the shared-header runtime state that blocked
@@ -223,15 +223,17 @@ Oracle compiles Nova to C and then to a native binary.
 - An unhandled typed `Fail` prints `nova: unhandled Fail: <typed err>`
   instead of naming the type (row 692).
 - `select` over `std.concurrency.nvchan` is slower than over the built-in
-  `Channel` on the READY path. Measured on 100,000 ready two-arm selects
-  (release, Clang, paired interleaved runs): nvchan takes ~17.6 ms against
-  ~3.3 ms for the built-in channel, with no allocations on either side.
-  The BLOCKING path is at parity class since the CAS arbiter and the
-  direct fiber park (plan 244, 2026-12-06): a ping-pong of 20,000 parked
-  selects runs in ~137 ms against ~117 ms for the built-in (~1.2×, was
-  ~2.3×), with the same allocation profile. The remaining ready-path gap
-  is the per-arm probe/registration machinery and the channel mutex, not
-  the arbiter; closing it is tracked in plan 244.
+  `Channel` on the READY path only. Measured on 100,000 ready two-arm
+  selects (release, Clang, paired interleaved runs): nvchan takes ~16.5 ms
+  against ~3.3 ms for the built-in channel, with no allocations on either
+  side; the remainder is the fixed cost of the `.nv` select layer, tracked
+  in plan 244. The BLOCKING path is at parity class (a ping-pong of 20,000
+  parked selects: ~1.2× the built-in), and under MPMC contention the
+  lock-free channel (plan 244 step 3: lap-numbered ring + mutex-free fast
+  paths + WakeToken parking) is FASTER than the built-in: 400,000 values
+  through a 64-slot channel with 4 producers × 4 consumers run in
+  ~121–125 ms against ~141–173 ms for the built-in (paired interleaved
+  rounds, Selectel i5-14500).
 
 ## [0.1.11] - 2026-12-02
 

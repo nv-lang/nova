@@ -764,6 +764,10 @@ uv_close(&st->timer, cb);         /* закрывает только побед�
    Симметрично единая воронка `nova_resume_fiber` не зовёт save_inner для
    MCO_DEAD: сохранять TLS файберу, который не воскреснет, незачем, а
    гонка с новым владельцем слота — реальна.
+   `nova_sched.h`. То же про `child_error[]/child_ctx[]`: читатель-подборщик
+   (`nova_scope_retain_or_release_child`) обязан брать `child_lock`, как это
+   уже делают grow и report, — иначе его запись уезжает в осиротевший
+   старый массив (механизм потери событий №173/№243, один call-site в стороне).
 
 Отдельно: `mco_coro.state` в вендорном minicoro читается кросс-поточно
 (`mco_status` в `nova_goready`) — доступы relaxed-атомарные (`_MCO_STATE_*`);

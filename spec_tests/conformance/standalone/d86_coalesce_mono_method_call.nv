@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT got 7
+// Regression: docs/plans/221.1-bug-sweep.md, TBD coalesce in a generic method.
+module standalone.d86_coalesce_mono_method_call
+
+type Box[T] {
+    mut v Option[T]
+}
+
+fn Box[T] mut @pop() -> Option[T] {
+    ro r = @v
+    @v = None
+    r
+}
+
+fn Box[T] mut @take() -> T {
+    ro x = @pop() ?? panic("empty")
+    x
+}
+
+fn main() Io -> () {
+    mut b Box[int] = { v: Some(7) }
+    println("got ${b.take()}")
+    mut text Box[str] = { v: Some("payload") }
+    assert(text.take() == "payload")
+    mut nested Box[Option[int]] = { v: Some(Some(19)) }
+    ro inner = nested.take()
+    assert((inner ?? 0) == 19)
+}
