@@ -33,6 +33,7 @@ jobs:
           persist-credentials: false
       - name: Validate native architecture and install dependencies
         working-directory: oracle
+        timeout-minutes: 15
         run: |
           uname -m
           test "$(uname -m)" = aarch64

@@ -61,6 +61,17 @@ ORACLE="$(novac_find_oracle "$(pwd)" || true)"
     printf '%s\n' "$ORACLE" > "$CACHE/oracle.path"
 fi
 read -r ORACLE < "$CACHE/oracle.path"
+# СВОЙ ОРАКУЛ ДЕРЕВА СТАРШЕ ЗАПОМНЕННОГО ПУТИ (реестр 221.1). Каталог кэша
+# общий на все деревья машины, а `oracle.path` писался первым пришедшим деревом
+# и жил неделями: 2026-12-07 смоуки линии 0.1.14 судили оракулом ЧУЖОЙ копии
+# от 29 ноября — 342 «оракул не собрал» про `.compare_bytes`, которых свежий
+# оракул этого дерева не печатал. Запись остаётся для дерева без своей сборки;
+# у дерева со своей сборкой старше она.
+if [ -f "$ROOT/nova-cli/target/release/nova.exe" ]; then
+    ORACLE="$ROOT/nova-cli/target/release/nova.exe"
+elif [ -f "$ROOT/nova-cli/target/release/nova" ]; then
+    ORACLE="$ROOT/nova-cli/target/release/nova"
+fi
 # КЛЮЧ КЭША ВКЛЮЧАЕТ ЗАГОЛОВКИ РАНТАЙМА (2026-08-23). PCH прелюдии собирается
 # из `nova_rt/nova_rt.h` и всего, что тот втягивает, а ключ знал только штамп
 # ОРАКУЛА. Слияние main тронуло `nova_rt/fibers.h`, и clang отказался пятью

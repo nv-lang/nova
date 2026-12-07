@@ -882,6 +882,11 @@ python docs/plans/wip/172.14-f2-probes/a3-alloc-census.py \
 `compiler-codegen/src/codegen/emit_c/sum_placement.rs` (581 строка), в
 `emit_c.rs` — только вызовы. Всё за выключателем `NOVA_KILL_A4=1`.
 
+Список сумм, взятых по значению в данной единице компиляции, печатает детектор
+`NOVA_DETECT_A4=1` (строка `[a4-valuesum] eligible=N names=…` в stderr) —
+руковой пробник среза Ф.2: им сверяют, какие суммы план value-ABI отобрал, а
+не только то, что сборка прошла.
+
 ### A4.1 Что именно эмитится
 
 Пригодная сумма (payload-less, не-generic, вне ограды) получает
