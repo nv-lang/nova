@@ -17,6 +17,11 @@ its own notes in `docs/dev/`.
 
 ### Changed
 
+- Experimental per-module builds (plan 297, stage two) scope private C
+  declarations to the units that use them and retain separate depfiles
+  for each compilation profile. On the Canopus stand a private function
+  edit rebuilt 2 of 91 objects instead of 91. Returning to either warm
+  profile reused all 91 objects. Ownership checks share a constructor index.
 - Oracle represents sums by value, including concrete generic instances,
   `Option` payloads and `Vec` elements (D477, D488, D507). Recursive variants
   need explicit `indirect` where their payload would otherwise have infinite
