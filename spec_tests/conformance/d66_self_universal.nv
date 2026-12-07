@@ -77,7 +77,7 @@ test "Self для generic ≡ D66Pair[A,B] — параметры наследу
 
 type D66Tree enum
     | D66Leaf
-    | D66Node(int, D66Tree, D66Tree)
+    | indirect D66Node(int, D66Tree, D66Tree)
 
 fn D66Tree @count() -> int => match @ {
     D66Leaf          => 0

@@ -592,7 +592,11 @@
 # is a follow-up port commit, not part of this regeneration.
 # Plan 296 adds index and provenance metadata to the decision journal. The machine
 # recount includes all decision-journal commits present in this branch.
-#   spec-queue: 232
+# 232 -> 266 (2026-12-07, Oracle 0.1.14 line): the 0.1.14 wave moved the spec --
+#   D507/value-ABI phase 2 (D477/D488 amends), D506 (per-module CU), the D216
+#   offset_from amendment, D93 park/wake, plan-244 drafts -- Carina ports in its
+#   own cycle (owner, 2026-12-06); the conscious spec-point move records the debt.
+#   spec-queue: 266
 #   oracle-pin: 670756351
 #   stage: E2
 # stage is the CURRENT stage of plan 274 (E1, E2, E2b1, E2b2, E2b3, E3, E4, E5,
