@@ -1698,8 +1698,8 @@ export extern "nova" fn Mutex @is_locked() -> bool
 export extern "nova" fn mutex_waiter_count(m Mutex) -> int
 
 /// Test door (registry 221.1, masked-cancel handoff): park until at least
-/// `n` fibers are queued on `this` for the lock; returns the queue length
-/// that ended the wait. The caller must not be cancelled while it waits.
+/// `n` fibers are queued on `this` for the lock. Returns the queue length
+/// that ended the wait, or -1 if the wait was cancelled or interrupted.
 /// Observability only: for fixtures that order their steps by runtime
 /// events.
 export extern "nova" fn mutex_wait_queued(m Mutex, n int) -> int

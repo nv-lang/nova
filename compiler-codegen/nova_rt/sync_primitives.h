@@ -1047,8 +1047,8 @@ typedef struct {
  * enqueue path already holds: _nova_test_mutex_door_notify() runs under it
  * when lock() queues a waiter, so a door registered before the enqueue is
  * woken by it and one registered after it sees the count on entry. A door
- * waiter must not be cancelled while it waits: nothing but the enqueue
- * wakes it. */
+ * waiter woken by anything but the enqueue finds the count short and parks
+ * again; an observable cancel ends the wait with -1. */
 
 typedef struct NovaTestMutexDoor {
     int                        n;      /* wake me at this queue length */
@@ -1076,33 +1076,58 @@ static inline nova_int nova_fn_mutex_waiter_count(Nova_Mutex* m) {
     return n;
 }
 
-typedef struct { Nova_Mutex* m; int n; } NovaTestMutexDoorWait;
+typedef struct {
+    Nova_Mutex*        m;
+    int                n;
+    NovaTestMutexDoor* door;
+    int                mark;   /* wait mark, taken at entry */
+} NovaTestMutexDoorWait;
 
-static nova_bool _nova_test_mutex_door_ready(void* p) {
+
+/* The cancel of the door wait is observable: same rule as any sync wait. */
+static nova_bool _nova_test_mutex_door_cancel_ready(void* p) {
     NovaTestMutexDoorWait* w = (NovaTestMutexDoorWait*)p;
-    int count = 0;
-    nova_park_mutex_lock(&w->m->mu);
-    for (NovaMutexWaiter* it = w->m->head; it; it = it->next) count++;
-    nova_park_mutex_unlock(&w->m->mu);
-    return count >= w->n;
+    if (nova_sync_cancel_scope()) return true;
+    return nova_cancel_mask_load(mco_running()) == 0 &&
+           nova_sched_wait_interrupted(w->door->scope, w->door->slot, w->mark);
 }
 
-/* Returns the queue length that ended the wait. */
+/* Returns the queue length that ended the wait, or -1 when the wait was
+ * cancelled (the scope's cancel, or the deadline of a block this door is
+ * written directly in the body of). The caller is never left parked on a
+ * cancelled fiber: the door record is unlinked before -1 returns. */
 static inline nova_int nova_fn_mutex_wait_queued(Nova_Mutex* m, nova_int n) {
     if (_nova_active_slot < 0 || !m) return nova_fn_mutex_waiter_count(m);
-    NovaTestMutexDoorWait wait = { m, (int)n };
     NovaTestMutexDoor door = { (int)n, _nova_active_scope, _nova_active_slot, NULL };
+    NovaTestMutexDoorWait wait = { m, (int)n, &door, 0 };
+    wait.mark = nova_sched_wait_mark(door.scope, door.slot);
     nova_park_mutex_lock(&m->mu);
     door.next = m->_test_door;
     m->_test_door = &door;
-    nova_park_mutex_unlock(&m->mu);
-    nova_sched_park_until(door.scope, door.slot, _nova_test_mutex_door_ready, &wait);
-    nova_park_mutex_lock(&m->mu);
-    NovaTestMutexDoor** pp = &m->_test_door;
-    while (*pp && *pp != &door) pp = &(*pp)->next;
-    if (*pp) *pp = door.next;
-    nova_park_mutex_unlock(&m->mu);
-    return nova_fn_mutex_waiter_count(m);
+    for (;;) {
+        /* Parks first, releases m->mu after: the enqueue that wakes the
+         * door runs under m->mu, so no wake is lost between the count
+         * check below and the park. */
+        nova_sched_park_with_unlock_or_ready(door.scope, door.slot,
+                                             _nova_handoff_unlock_mu, &m->mu,
+                                             _nova_test_mutex_door_cancel_ready, &wait);
+        nova_park_mutex_lock(&m->mu);
+        int count = 0;
+        for (NovaMutexWaiter* it = m->head; it; it = it->next) count++;
+        nova_bool cancelled = count < (int)n && _nova_test_mutex_door_cancel_ready(&wait);
+        if (count >= (int)n || cancelled) {
+            NovaTestMutexDoor** pp = &m->_test_door;
+            while (*pp && *pp != &door) pp = &(*pp)->next;
+            if (*pp) *pp = door.next;
+        }
+        nova_park_mutex_unlock(&m->mu);
+        if (count >= (int)n) return count;
+        if (cancelled) {
+            if (!nova_sync_cancel_scope())
+                nova_sched_wait_interrupt_note(door.scope, door.slot, wait.mark);
+            return -1;
+        }
+    }
 }
 
 /* ── Mutex timer callback (fires when lock_for timeout expires) ─
