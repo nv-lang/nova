@@ -723,11 +723,7 @@ fn Chan[T] mut @ring_pop() -> Option[T] {
         ro s = cell.seq.load()
         if s == want {
             if @ring_head.exchange_if(h, h + 1) {
-                // nova:allow W_MANUAL_COALESCE -- `?? panic` miscompiles in a mono method (the let takes the LEFT type); registry 221.1
-                ro out = match cell.v {
-                    Some(x) => x
-                    None => panic("ring: a claimed cell without a value")
-                }
+                ro out = cell.v ?? panic("ring: a claimed cell without a value")
                 cell.v = None   // the GC sees the freed cell hold nothing
                 cell.seq.store(want + 1)
                 return Some(out)
@@ -788,11 +784,7 @@ fn Chan[T] mut @select_claim_value(mut w SelectRecv[T]) -> bool {
     }
     w.fired = true
     // The offer saw a value under this same mutex; the pop cannot miss.
-    // nova:allow W_MANUAL_COALESCE -- `?? panic` miscompiles in a mono method; registry 221.1
-    ro got = match @ring_pop() {
-        Some(x) => x
-        None => panic("select: the offered value vanished")
-    }
+    ro got = @ring_pop() ?? panic("select: the offered value vanished")
     w.slot = Some(got)
     sel.state.store(2 * w.arm + 1)
     fiber_wake(sel.token)
@@ -1325,11 +1317,7 @@ export fn ChanRx[T] @recv() -> Option[T] {
     if ch.ring_len() > 0 {
         // Under this mutex the ring is non-empty and no other consumer
         // runs: the pop cannot miss.
-        // nova:allow W_MANUAL_COALESCE -- `?? panic` miscompiles in a mono method; registry 221.1
-        ro v = match ch.ring_pop() {
-            Some(x) => x
-            None => panic("recv: the checked ring came up empty")
-        }
+        ro v = ch.ring_pop() ?? panic("recv: the checked ring came up empty")
         ch.select_fill_send()
         ch.select_fire_recv()
         if ch.parked_send.load() > 0 {
@@ -1364,11 +1352,7 @@ export fn ChanRx[T] @try_recv() -> Option[T] {
     consume guard = ch.mutex.lock()
     mut result Option[T] = None
     if ch.ring_len() > 0 {
-        // nova:allow W_MANUAL_COALESCE -- `?? panic` miscompiles in a mono method; registry 221.1
-        ro v = match ch.ring_pop() {
-            Some(x) => x
-            None => panic("try_recv: the checked ring came up empty")
-        }
+        ro v = ch.ring_pop() ?? panic("try_recv: the checked ring came up empty")
         ch.select_fill_send()
         ch.select_fire_recv()
         if ch.parked_send.load() > 0 {

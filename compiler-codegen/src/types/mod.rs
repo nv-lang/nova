@@ -473,6 +473,24 @@ mod resolved_type_tests {
     }
 
     #[test]
+    fn named_roundtrip_never_drops_unresolved_generic_arguments() {
+        let span = Span::dummy();
+        let option = |arg| ResolvedType::Named {
+            name: "Option".into(), module: vec![], args: vec![arg],
+        };
+        let residual = option(ResolvedType::TypeParam("T".into()));
+        assert!(ResolvedType::resolved_to_typeref(&residual, span).is_none());
+        let result = ResolvedType::Named {
+            name: "Result".into(), module: vec![],
+            args: vec![residual, ResolvedType::Str],
+        };
+        assert!(ResolvedType::resolved_to_typeref(&result, span).is_none());
+        let concrete = option(r("int"));
+        let tr = ResolvedType::resolved_to_typeref(&concrete, span).unwrap();
+        assert_eq!(ResolvedType::from_type_ref(&tr), concrete);
+    }
+
+    #[test]
     fn primitives_lossless_width_sign() {
         // `int`≡`i64` and `uint`≡`u64` on (width, signed) — the arithmetic /
         // narrowing axis — but DIFFER on `wide_default` (the D227 range-check axis).
@@ -26433,7 +26451,11 @@ impl ResolvedType {
                 path.push(name.clone());
                 TypeRef::Named {
                     path,
-                    generics: args.iter().filter_map(|a| Self::resolved_to_typeref(a, span)).collect(),
+                    // A residual argument makes the entire conversion unknown.
+                    // Dropping it turned Option[T] into bare Option and poisoned
+                    // the coalesce result channel in generic method bodies (221.1).
+                    generics: args.iter().map(|a| Self::resolved_to_typeref(a, span))
+                        .collect::<Option<Vec<_>>>()?,
                     span,
                 }
             }
@@ -26927,8 +26949,8 @@ impl<'a> TypeCheckCtx<'a> {
                         return Some(generics[0].clone());
                     }
                 }
-                // Unknown: return the outer type of `a` unchanged.
-                Some(a_tr)
+                // An unknown carrier does not establish its payload type.
+                None
             }
             // A block expression's value is its trailing expr. Conservative:
             // only infer when the block has NO statements, so the trailing
