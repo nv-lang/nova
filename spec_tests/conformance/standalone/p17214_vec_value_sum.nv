@@ -11,14 +11,12 @@ fn main() Io -> () {
     mut v = Vec[P17214VecFlag].new()
     v.push(P17214VecStop)
     ro before = gc.alloc_count()
-    mut i = 0
-    while i < 1000 {
+    for i in 0..1000 {
         v[0] = P17214VecGo
         match v[0] {
             P17214VecGo => {}
             _ => assert(false)
         }
-        i += 1
     }
     ro calls = gc.alloc_count() - before
     println("vec sum allocations ${calls}")

@@ -9,15 +9,13 @@ import std.runtime.gc
 fn main() Io -> () {
     mut atom = AtomicInt.new(0)
     ro before = gc.alloc_count()
-    mut i = 0
-    while i < 1000 {
+    for i in 0..1000 {
         atom.store(i, MemOrdering.SeqCst)
         assert(atom.load(MemOrdering.SeqCst) == i)
         atom.store(i + 1, MemOrdering.Release)
         assert(atom.load(MemOrdering.Acquire) == i + 1)
         atom.store(i + 2, MemOrdering.Relaxed)
         assert(atom.load(MemOrdering.Relaxed) == i + 2)
-        i += 1
     }
     ro calls = gc.alloc_count() - before
     println("allocations ${calls}")

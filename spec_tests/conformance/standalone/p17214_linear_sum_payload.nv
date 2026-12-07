@@ -7,7 +7,7 @@ import std.runtime.gc
 
 type P172LinearResource consume { id int }
 fn P172LinearResource consume @cleanup(_outcome ScopeOutcome) -> () => ()
-fn P172LinearResource consume @close() -> int => @id
+fn P172LinearResource consume @into_close() -> int => @id
 
 type P172LinearTicket consume enum
     | P172LinearEmpty
@@ -15,8 +15,8 @@ type P172LinearTicket consume enum
     | indirect P172LinearIndirect(P172LinearResource)
 
 fn p172_close_ticket(consume ticket P172LinearTicket) -> int => match consume ticket {
-    P172LinearDirect(consume resource) => resource.close()
-    P172LinearIndirect(consume resource) => resource.close()
+    P172LinearDirect(consume resource) => resource.into_close()
+    P172LinearIndirect(consume resource) => resource.into_close()
     P172LinearEmpty => 0
 }
 
