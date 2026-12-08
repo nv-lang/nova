@@ -1,0 +1,53 @@
+// Scratch variant B of the W6 probe: the cancel is ordered right after the
+// nested block is entered (the owner sends from the block's body, before it
+// spawns the empty child). The scope is live and bound when the cancel
+// delivers; the exit of the block is not racing.
+module standalone.probe_wa_scope_exit_ordered_bound
+
+import std.concurrency.nvchan.{Chan}
+
+const ROUNDS int = 2000
+
+fn loop_one(seed int) -> () {
+    mut r = 0
+    while r < ROUNDS {
+        ro tok = CancelToken.new()
+        ro bound = Chan[int].new(1)
+        ro spins = ((r * 1103515245 + 12345 + seed) % 700 + 700) % 700
+        supervised {
+            spawn {
+                match bound.rx.recv() {
+                    Some(_) => ()
+                    None => ()
+                }
+                mut i = 0
+                while i < spins {
+                    i = i + 1
+                }
+                tok.cancel("ordered after the bind")
+            }
+            spawn {
+                supervised(cancel: tok) {
+                    bound.tx.send(1)
+                    spawn {
+                        ()
+                    }
+                }
+            }
+        }
+        r = r + 1
+    }
+}
+
+fn main() {
+    supervised {
+        spawn { loop_one(1) }
+        spawn { loop_one(2) }
+        spawn { loop_one(3) }
+        spawn { loop_one(4) }
+        spawn { loop_one(5) }
+        spawn { loop_one(6) }
+        spawn { loop_one(7) }
+    }
+    println("probe ordered-bound finished")
+}

@@ -40,6 +40,15 @@ typedef struct NovaTestParkDoor {
 
 extern NovaTestParkDoor _nova_test_park_door_state;
 
+/* Point 5 is named here, not in nova_sched.h: its hook is called from
+ * nova_cancel_token_cancel_reason (fibers.h), which is compiled before
+ * nova_sched.h. The hook itself is _nova_test_park_door there. */
+#define NOVA_TEST_PARK_DOOR_TOKEN_CANCEL 5
+/* Observations of point 5: 1 -- it fired (stays after the hold), 16 --
+ * the canceller's thread is held right now (cleared before the hook
+ * returns). */
+#define NOVA_TEST_PARK_DOOR_OBS_HELD 16
+
 /* nova_scope_free_slot: a fiber gave its slot back. Inert unless a fixture
  * armed point 3. Any queue: a fiber's slot lives in its home worker's
  * queue, which the fixture cannot name in advance. `scope` is void* for

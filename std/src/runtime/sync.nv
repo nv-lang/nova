@@ -1713,6 +1713,13 @@ export extern "nova" fn mutex_waiter_count(m Mutex) -> int
 ///     reuses it).
 ///   `point` 4: no stop: fires when the deadline timer of a
 ///     `fiber_park_until` next fires, of any fiber.
+///   `point` 5: the calling fiber's NEXT `tok.cancel()` stops after it
+///     claimed the cancellation and before it reads the token's scope, and
+///     HOLDS the fiber's thread until `park_door_release()` (2 s at most).
+///     There the fixture plays the exit of the scope the token is bound
+///     to. The report keeps bit 1 and adds bit 16 for as long as the
+///     thread is held. Hold a fiber that runs on its own thread (the
+///     supervised body): a held worker starves every fiber of its queue.
 #realtime
 export extern "nova" fn park_door_arm(point int) -> ()
 

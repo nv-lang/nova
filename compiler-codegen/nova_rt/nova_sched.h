@@ -329,7 +329,18 @@ static inline void nova_goready(mco_coro* co) {
  *  - SLOT_FREED (park_door_arm(3)): no stop. The hook in
  *    nova_scope_free_slot reports that a fiber gave its slot back (any
  *    queue: the slot lives in the home worker's queue) -- the event after
- *    which the next fiber of that queue reuses the slot. */
+ *    which the next fiber of that queue reuses the slot.
+ *  - TOKEN_CANCEL (park_door_arm(5)): the calling fiber's next
+ *    tok.cancel() stops after it claimed the cancellation and before it
+ *    reads the token's scope, and holds the thread until the fixture
+ *    calls park_door_release(), 2 s at most (the exit it waits for is
+ *    serialized behind it on the fixed tree, so no fixture fiber can let
+ *    it go there). There the fixture plays the exit of the scope the
+ *    token is bound to (registry 221.1, the cancel racing the scope's
+ *    exit). No fiber is readied: unlike point 1, the held fiber goes on
+ *    by itself once let go. The report keeps the FIRED bit and adds
+ *    OBS_HELD (16) for as long as the thread is held: what the owner of
+ *    the scope reads when it leaves the block. */
 #define NOVA_TEST_PARK_DOOR_OFF         0
 #define NOVA_TEST_PARK_DOOR_BEFORE_WAIT 1
 #define NOVA_TEST_PARK_DOOR_BEFORE_MARK 2
@@ -346,18 +357,26 @@ static inline void _nova_test_park_door(int point, NovaFiberQueue* scope,
     if (_nova_test_park_door_state.scope != (void*)scope ||
         _nova_test_park_door_state.slot != slot) return;
     int obs = NOVA_TEST_PARK_DOOR_OBS_FIRED;
-    if (point == NOVA_TEST_PARK_DOOR_BEFORE_WAIT) {
+    if (point == NOVA_TEST_PARK_DOOR_BEFORE_WAIT ||
+        point == NOVA_TEST_PARK_DOOR_TOKEN_CANCEL) {
         int releases = __atomic_load_n(&_nova_test_park_door_state.releases, __ATOMIC_ACQUIRE);
+        int waits = point == NOVA_TEST_PARK_DOOR_TOKEN_CANCEL ? 20000 : 10000;
         __atomic_store_n(&_nova_test_park_door_state.held, 1, __ATOMIC_RELEASE);
-        nova_goready(co);
+        if (point == NOVA_TEST_PARK_DOOR_BEFORE_WAIT) {
+            nova_goready(co);
+        } else {
+            obs |= NOVA_TEST_PARK_DOOR_OBS_HELD;
+        }
         __atomic_store_n(&_nova_test_park_door_state.armed, 0, __ATOMIC_RELEASE);
         __atomic_store_n(&_nova_test_park_door_state.observations, obs, __ATOMIC_RELEASE);
         struct timespec tick = { 0, 50 * 1000 };
-        for (int waited = 0; waited < 10000; waited++) {
+        for (int waited = 0; waited < waits; waited++) {
             if (__atomic_load_n(&_nova_test_park_door_state.releases, __ATOMIC_ACQUIRE) != releases) break;
             nanosleep(&tick, NULL);
         }
+        if (point == NOVA_TEST_PARK_DOOR_TOKEN_CANCEL) obs = NOVA_TEST_PARK_DOOR_OBS_FIRED;
         __atomic_store_n(&_nova_test_park_door_state.held, 0, __ATOMIC_RELEASE);
+        __atomic_store_n(&_nova_test_park_door_state.observations, obs, __ATOMIC_RELEASE);
         return;
     }
     __atomic_store_n(&_nova_test_park_door_state.armed, 0, __ATOMIC_RELEASE);

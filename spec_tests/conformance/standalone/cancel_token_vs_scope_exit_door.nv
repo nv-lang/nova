@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT cancel token vs scope exit ok
+// EXPECT_TIMEOUT_MS 20000
+// ENV NOVA_MAXPROCS=2
+//
+// Registry 221.1 (№TBD, the cancel racing the exit of its own scope; rule
+// В5 of docs/dev/mn-coding-conventions.md §16): the ownership of a token
+// -- which scope it is bound to -- changes under one lock, and the
+// canceller and the exit of the scope are serialized by it.
+//
+// tok.cancel() used to read the token's scope without synchronization
+// against the owner's exit. A cancel that read the pointer a moment
+// before the owner left the block delivered into a frame that was being
+// taken apart: SIGSEGV and hangs on a tree with no sync primitive at all
+// (the probes of the hunter report 2026-12-08-w6-mech).
+//
+// The door (point 5) holds the canceller between its claim and its read
+// of the token's scope, and reports bit 16 while it holds. There the
+// other side plays: the owner leaves its block and, right after it, reads
+// the door. What the fixture holds: the owner cannot be out of its block
+// while the canceller stands before the read -- the exit is either done
+// before (then the canceller finds the token unbound) or it waits for the
+// canceller. On the tree without the change the owner is out and reads
+// bit 16.
+//
+//   body (the main thread): arms the door and calls tok.cancel(); the
+//     door holds the body's thread for 2 s at most.
+//   owner (a worker fiber): supervised(cancel: tok) { … } -- the block is
+//     bound to the token, its child ends at once; after the block the
+//     owner reads the door and reports bit 16.
+//
+// The body is the held fiber on purpose: a held worker thread starves
+// every fiber of its queue, and the owner must run while the canceller
+// stands. On the fixed tree the owner waits for the body for the whole
+// hold (no fixture fiber can let the body go: the owner itself is the one
+// that waits), so the fixture takes those 2 s there. The hold is the
+// only time in the fixture; the order of the steps is taken by the
+// door's report and a channel.
+
+module standalone.cancel_token_vs_scope_exit_door
+
+import std.runtime.sync.{park_door_arm, park_door_take, park_door_peek}
+import std.concurrency.nvchan.{Chan, ChanPair}
+import std.time.duration
+
+const BOUND int = 1
+const HELD int = 16
+const OUT_WHILE_HELD int = 2
+const OUT_AFTER int = 3
+
+fn owner(events ChanPair[int], tok CancelToken) -> () {
+    supervised(cancel: tok) {
+        events.tx.send(BOUND)
+        spawn {
+            ()
+        }
+    }
+    // Out of the block: is the canceller still standing before its read?
+    if (park_door_peek() & HELD) != 0 {
+        events.tx.send(OUT_WHILE_HELD)
+    } else {
+        events.tx.send(OUT_AFTER)
+    }
+}
+
+fn main() {
+    ro events = Chan[int].new(8)
+    ro tok = CancelToken.new()
+    mut door_fired = false
+    mut owner_report = 0
+    supervised {
+        spawn { owner(events, tok) }
+        // The body cancels only a token that is bound: the pre-cancelled
+        // bind delivers from the owner's own thread and races nobody.
+        match events.rx.recv() {
+            Some(v) => {
+                if v != BOUND {
+                    owner_report = -1
+                }
+            }
+            None => { owner_report = -1 }
+        }
+        park_door_arm(5)
+        tok.cancel("cancel against the exit of its scope")
+        door_fired = (park_door_peek() & 1) != 0
+        ro _ = park_door_take()
+        if owner_report >= 0 {
+            match events.rx.recv() {
+                Some(v) => { owner_report = v }
+                None => { owner_report = -2 }
+            }
+        }
+    }
+    if owner_report == -1 {
+        println("BAD: the owner did not report its block bound")
+    } else if !door_fired {
+        println("BAD: the door did not fire for the canceller")
+    } else if owner_report == OUT_WHILE_HELD {
+        println("VIOLATION: the owner is out of its block while its token's cancel stands before the read of the scope")
+    } else if owner_report != OUT_AFTER {
+        println("BAD: the owner's report is ${owner_report}")
+    } else if !tok.is_cancelled() {
+        println("VIOLATION: the token is not cancelled after tok.cancel() returned")
+    } else {
+        println("cancel token vs scope exit ok")
+    }
+}
