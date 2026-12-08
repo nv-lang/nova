@@ -22,8 +22,9 @@
 //     fields read in the other module's order (300 read back as 1);
 //   * a generic sum or record: NOT affected -- the No.1030 detector saw them.
 //
-// // The C of a call: in module A the cast is to `(void*, nova_int)`, in module
-// B to `(void*, int8_t)`; before the fix both read `(void*, int8_t)`.
+// // The C of a call: in module A it is `NOVA_CLOS_CALL_ii(h, x)` -- the
+// `nova_int (*)(void *, nova_int)` closure -- in module B a cast to
+// `(void*, int8_t)`; before the fix both were cast to `(void*, int8_t)`.
 module p27_same_name_fn_newtype.entry_p27_same_name_fn_newtype
 
 import slot_a.{slot_run, slot_make}
