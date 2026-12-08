@@ -722,7 +722,6 @@ fn Chan[T] mut @park_recv() -> () {
                 }
                 guard.unlock()
             }
-            @parked_recv.fetch_sub(1)
         }
     }
 }
@@ -775,7 +774,6 @@ fn Chan[T] mut @park_send() -> () {
                 }
                 guard.unlock()
             }
-            @parked_send.fetch_sub(1)
         }
     }
 }
@@ -1596,6 +1594,21 @@ export fn ChanRx @send_hint_state() -> int {
 export fn ChanTx @send_hint_state() -> int {
     ro ch = @ch
     ch.send_hint_seq.load()
+}
+
+/// How many receivers are parked on the overflow (condvar) lane right now.
+/// Observability for fixtures, not a stable API.
+#unstable
+export fn ChanRx @parked_recv_count() -> int {
+    ro ch = @ch
+    ch.parked_recv.load()
+}
+
+/// How many senders are parked on the overflow (condvar) lane right now.
+#unstable
+export fn ChanRx @parked_send_count() -> int {
+    ro ch = @ch
+    ch.parked_send.load()
 }
 
 /// How many send arms of running selects are registered on the channel.
