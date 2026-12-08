@@ -31661,9 +31661,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                             re_consume: false,
                         }),
                     });
-                    self.line(&format!("int {} = 0;", active_var));
-                    self.line(&format!("int64_t {} = 0;", prevdl_var));
-                    self.line(&format!("int {} = 0;", ccount_var));
+                    // volatile: written after the scope's setjmp and read on
+                    // its longjmp landing (C11 7.13.2.1p3, registry 221.1
+                    // No.691).
+                    self.line(&format!("volatile int {} = 0;", active_var));
+                    self.line(&format!("volatile int64_t {} = 0;", prevdl_var));
+                    self.line(&format!("volatile int {} = 0;", ccount_var));
                     self.auto_cleanup_arm_sites.insert(decl.span, (block_id, idx, init_c_type));
                     idx += 1;
                     continue;
@@ -31682,7 +31685,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 outcome_binding,
                 consume_policy: None,
             });
-            self.line(&format!("int {} = 0;", var));
+            // volatile: armed after the scope's setjmp, read on its landing.
+            self.line(&format!("volatile int {} = 0;", var));
             idx += 1;
         }
         self.prescan_restore_lets(prescan_shadowed);
@@ -31773,7 +31777,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // defer. Spec D90 п.8: defer fires on throw. Без local fail-frame'а
         // throw скипает scope с longjmp'ом, defer cleanup пропускается.
         // Plan 173 Ф.1 (#4): все defer'ы плейн — бегут на fail-path (LIFO).
-        self.line(&format!("int {} = 0;", failframe_popped_var));
+        // The bookkeeping flags are volatile: each is written after a setjmp
+        // and read after the longjmp onto it (C11 7.13.2.1p3, registry 221.1
+        // No.691). Without the qualifier an -O1+ build keeps the pre-setjmp
+        // value in a register that longjmp restores -- the landing then sees
+        // "nothing armed" and skips every cleanup of the scope.
+        self.line(&format!("volatile int {} = 0;", failframe_popped_var));
         self.line(&format!("NovaFailFrame {};", failframe_var));
         self.line(&format!("nova_fail_push(&{});", failframe_var));
         self.line(&format!("if (setjmp({}.jmp) != 0) {{", failframe_var));
@@ -31859,7 +31868,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // же value, чтобы outer interrupt-frame получил value.
         let intframe_var = format!("_defer_{}_if", block_id);
         let intframe_popped_var = format!("_defer_{}_if_popped", block_id);
-        self.line(&format!("int {} = 0;", intframe_popped_var));
+        self.line(&format!("volatile int {} = 0;", intframe_popped_var));
         self.line(&format!("NovaInterruptFrame {};", intframe_var));
         // Plan 61 followup #1: defer scopes использ kind=DEFER_SCOPE — это
         // tells nova_interrupt route handler-arm interrupts через cleanup
@@ -32833,14 +32842,19 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             .to_string();
         let active = format!("_defer_{}_active", c_ident);
         // Exactly-once + partial-init: 0 until the caller captures the resource.
-        self.line(&format!("int {} = 0;", active));
+        self.line(&format!("volatile int {} = 0;", active));
         // Plan 173 Ф.5 (#8, D188 R2): runtime exactly-once counter — genuine
         // per-invocation check (not merely the structural `active` flag),
         // see `emit_consume_entry_cleanup`.
-        self.line(&format!("int {} = 0;", policy.count_var));
+        self.line(&format!("volatile int {} = 0;", policy.count_var));
         let failframe_var = format!("_defer_{}_ff", block_id);
         let failframe_popped_var = format!("_defer_{}_ff_popped", block_id);
-        self.line(&format!("int {} = 0;", failframe_popped_var));
+        // The bookkeeping flags are volatile: each is written after a setjmp
+        // and read after the longjmp onto it (C11 7.13.2.1p3, registry 221.1
+        // No.691). Without the qualifier an -O1+ build keeps the pre-setjmp
+        // value in a register that longjmp restores -- the landing then sees
+        // "nothing armed" and skips every cleanup of the scope.
+        self.line(&format!("volatile int {} = 0;", failframe_popped_var));
         self.line(&format!("NovaFailFrame {};", failframe_var));
         self.line(&format!("nova_fail_push(&{});", failframe_var));
         self.line(&format!("if (setjmp({}.jmp) != 0) {{", failframe_var));
@@ -32876,7 +32890,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // consume-cleanup with a Failure("interrupt") outcome, then re-interrupt.
         let intframe_var = format!("_defer_{}_if", block_id);
         let intframe_popped_var = format!("_defer_{}_if_popped", block_id);
-        self.line(&format!("int {} = 0;", intframe_popped_var));
+        self.line(&format!("volatile int {} = 0;", intframe_popped_var));
         self.line(&format!("NovaInterruptFrame {};", intframe_var));
         self.line(&format!("nova_interrupt_push_defer(&{});", intframe_var));
         self.line(&format!("if (setjmp({}.jmp) != 0) {{", intframe_var));
