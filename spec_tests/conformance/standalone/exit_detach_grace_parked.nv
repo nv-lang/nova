@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT main done
+// EXPECT_EXIT_CODE 0
+// EXPECT_TIMEOUT_MS 15000
+//
+// Rule V5 + V8, owner's decision of 2026-12-09: a detached fiber parked on
+// a wait takes its cancel and unwinds inside the grace -- it is not a
+// leftover: no report, main's own exit code, and the exit takes the time of
+// the unwinding, not the early orphan stop of [221.1 #791] (1 s on the tree
+// before the decision, then the same code).
+//
+// The detached fiber waits on a channel receive that nobody ever sends to.
+// The sleep is the subject: the fiber must be parked when main returns.
+//
+// The exit-code lane judges the code only, and the code is 0 on both trees:
+// a guard of the boundary. The time of the exit -- 1.15 s before, 0.15 s
+// after -- is measured by the probe parked-detach of the hunt report.
+
+module standalone.exit_detach_grace_parked
+
+import std.concurrency.nvchan.{Chan}
+import std.time.duration
+
+fn main() Detach -> () => {
+    mut ch = Chan[int].new(1)
+    detach {
+        ro _ = ch.rx.recv()
+        println("unreachable")
+    }
+    100.to_millis().sleep()
+    println("main done")
+}
