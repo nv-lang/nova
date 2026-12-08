@@ -14,7 +14,7 @@
 module neg.exclusive_forbid_unknown_effect_neg
 
 // nova:expect E_FORBID_UNKNOWN_EFFECT -- `forbid Dbb`: no effect of that name (D493 §3)
-fn excl_take(g fn() Io, forbid Dbb -> int) -> int => 0
+fn excl_take(g fn() Io forbid Dbb -> int) -> int => 0
 
 fn main() Io -> () {
     ()

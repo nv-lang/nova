@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// EXPECT_STDOUT multi:local=1 multi:turbofish=1 multi:extra=1
+//
+// Plan 279, wave 3, point 2 (owner's decision 2026-12-08, point 3): a row of
+// SEVERAL effects is written as ONE type argument, separated by whitespace
+// as in the row of a fn type — `Handler[Job Time]`. Before: the parser's
+// `expected ']', got identifier`; `Handler[Job, Time]` was two arguments
+// against one parameter (E7310). The same row in an explicit turbofish:
+// `call_via[Job Time](f)`.
+//
+// The row is judged by inclusion, like the row of any fn type (D448): a
+// value carrying MORE effects passes (`fn() Job Time Io -> ()` in a
+// `Handler[Job Time]` slot); a value carrying FEWER is refused —
+// neg/effect_row_type_arg_multi_neg.nv.
+//
+//     nova test spec_tests std --filter effect_row --full
+
+module standalone.effect_row_type_arg_multi_pos
+
+type Job effect {
+    fn job(n int) -> int
+}
+
+type Handler[E effects] fn() E -> ()
+
+fn call_via[E effects](f fn() E -> ()) E -> () {
+    f()
+}
+
+fn both() Job Time -> () {}
+
+fn more() Job Time Io -> () {}
+
+fn main() Job Time Io -> () {
+    ro h Handler[Job Time] = both
+    h()
+    ro local = 1
+    call_via[Job Time](both)
+    ro turbofish = 1
+    // Inclusion: the slot's row is a lower bound.
+    ro x Handler[Job Time] = more
+    x()
+    ro extra = 1
+    println("multi:local=${local} multi:turbofish=${turbofish} multi:extra=${extra}")
+}

@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Plan 279, wave 3, point 2: `Handler[Job Time]` is a row like any fn
+// type's — judged by inclusion (D448). A value whose row carries only ONE of
+// the two demanded effects is refused. Before: a parse error (`expected ']',
+// got identifier`), so the row could not be judged at all. Positive side:
+// standalone/effect_row_type_arg_multi_pos.nv.
+//
+//     nova test spec_tests std --filter effect_row --full
+
+// EXPECT_COMPILE_ERROR E_FN_EFFECT_ROW_MISSING
+
+module neg.effect_row_type_arg_multi_neg
+
+type Job effect {
+    fn job(n int) -> int
+}
+
+type Handler[E effects] fn() E -> ()
+
+fn only_job() Job -> () {}
+
+fn main() Job -> () {
+    // nova:expect E_FN_EFFECT_ROW_MISSING -- `only_job` carries `Job` but not `Time`, which `Handler[Job Time]` demands (D448)
+    ro h Handler[Job Time] = only_job
+    ro _ = h
+}

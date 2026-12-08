@@ -4,10 +4,9 @@
 //
 // Plan 279 E3 (D493 §3): an EMPTY concrete row closed by `forbid` alone —
 // `fn() forbid Exclusive -> ()`, the contract form of the Polaris target view
-// (plan 279, "Целевой вид Polaris"). The comma of `Io, forbid Db` separates
-// `forbid` from space-separated effects; with no effect before it there is
-// nothing to separate. The non-empty row still needs it:
-// neg/effect_row_forbid_no_comma_neg.nv.
+// (plan 279, "Целевой вид Polaris"). Wave 3 (owner's decision 2026-12-08):
+// no comma is written before `forbid` in any row, empty or not; the comma is
+// refused: neg/effect_row_forbid_comma_neg.nv.
 
 module standalone.effect_row_forbid_concrete_empty_pos
 

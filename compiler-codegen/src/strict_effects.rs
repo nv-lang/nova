@@ -77,7 +77,7 @@ pub enum EffectClass {
 
 /// Marker effects without a handler (D493 §1, §4). The only members of
 /// [`EffectClass::Marker`].
-pub const MARKER_EFFECTS: &[&str] = &["Exclusive"];
+pub const MARKER_EFFECTS: &[&'static str] = &["Exclusive"];
 
 /// Capabilities named in D493 §1 — examples; the class is defined by the
 /// criterion (has a handler), not by this list.

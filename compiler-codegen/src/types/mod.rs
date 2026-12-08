@@ -39446,6 +39446,8 @@ impl<'a> CapabilityCtx<'a> {
                 }
                 let actual = self.arg_fn_row(arg.expr(), state);
                 let row: Vec<TypeRef> = match explicit.and_then(|tas| tas.get(gi)) {
+                    // `call_via[Net Time](f)`: the written row may be a tuple of names.
+                    Some(TypeRef::Tuple(members, _)) => members.clone(),
                     Some(written) => vec![written.clone()],
                     None => match &actual {
                         Some(found) => found.clone(),
@@ -44990,8 +44992,11 @@ fn subst_typeref(t: &TypeRef, subst: &HashMap<String, TypeRef>) -> TypeRef {
             params: params.iter().map(|p| subst_typeref(p, subst)).collect(),
             // Plan 279 Э1.г (D493 §2): the row too — a row VARIABLE standing
             // in the effect row (`fn() E -> ()` at `E = Io`) names the same
-            // parameter as a parameter position does.
-            effects: effects.iter().map(|e| subst_typeref(e, subst)).collect(),
+            // parameter as a parameter position does. A row of several
+            // effects written as one type argument (`Handler[Net Time]`) is a
+            // tuple: its members are spliced into the row, so that the row
+            // is judged by inclusion like any fn type's (D448).
+            effects: splice_row(effects, subst),
             return_type: return_type.as_ref().map(|r| Box::new(subst_typeref(r, subst))),
             extern_abi: extern_abi.clone(),
             forbid: forbid.iter().map(|e| subst_typeref(e, subst)).collect(),
@@ -45000,6 +45005,19 @@ fn subst_typeref(t: &TypeRef, subst: &HashMap<String, TypeRef>) -> TypeRef {
         // Protocol/Unit -- nothing here names a type parameter the callers need.
         _ => t.clone(),
     }
+}
+
+/// Plan 279, wave 3: substitute a row's entries; an entry instantiated by a
+/// tuple of effect names (`E = (Net, Time)`) becomes those names.
+fn splice_row(effects: &[TypeRef], subst: &HashMap<String, TypeRef>) -> Vec<TypeRef> {
+    let mut out = Vec::with_capacity(effects.len());
+    for e in effects {
+        match subst_typeref(e, subst) {
+            TypeRef::Tuple(members, _) if matches!(e, TypeRef::Named { .. }) => out.extend(members),
+            other => out.push(other),
+        }
+    }
+    out
 }
 
 /// Plan 172.2: map a generic method's RECEIVER type-params to the concrete

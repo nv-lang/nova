@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Plan 279, wave 3, point 4 (entry point (б) CHANNEL with a NAMED carrier):
+// the element's carrier has a row variable with NO bound against the marker
+// (`OpenHandler[E effects]`). The carrier is judged as the fn type it stands
+// for; the slot does not forbid the marker, so a fn value sent through it is
+// `Undecided` — even a clean one. The row of the carrier is named in the
+// refusal (before wave 3 it was rendered empty). Positive side:
+// standalone/exclusive_carrier_channel_pos.nv.
+//
+// Switched: fires only with NOVA_EXCLUSIVE=1; `// ENV` does not reach the
+// type check, so the caller sets the variable:
+//
+//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
+
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+
+module neg.exclusive_carrier_channel_neg_unproven
+
+type OpenHandler[E effects] fn(int) E -> int
+
+fn main() {
+    ro h OpenHandler = fn(x int) -> int { x + 1 }
+    ro { tx, rx } = Channel[OpenHandler].new(4)
+    // nova:expect E_FIBER_UNSAFE_CALL -- the element is `OpenHandler`, whose row `fn(..) E -> ..` forbids no marker: the slot is not proven (D493 §2)
+    tx.send(h)
+    tx.close()
+    ro _ = rx
+}

@@ -3991,8 +3991,13 @@ fn cpp_check_call(
 // `Undecided` wherever that frame is.
 // ============================================================================
 
-/// The one marker effect (D493 §4; `strict_effects::MARKER_EFFECTS`).
-const MARKER: &str = "Exclusive";
+/// The marker effects (D493 §4; `strict_effects::MARKER_EFFECTS`). A slot
+/// proves a value safe only by forbidding EVERY one of them (owner's decision
+/// 2026-12-08, plan 279 «Правило полного запрета»): a new marker in the
+/// table reddens the former carriers instead of opening a hole.
+fn markers() -> &'static [&'static str] {
+    crate::strict_effects::MARKER_EFFECTS
+}
 
 /// The row of a fn value as seen at one point of the module.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -4004,6 +4009,10 @@ enum Row {
     /// proves the marker absent only by an explicit `forbid Exclusive`.
     Slot {
         proven: bool,
+        /// The marker effects the slot does NOT forbid (empty when proven).
+        /// They are passed in, not read off the table, so that the rule can
+        /// be proven on a table of two markers.
+        missing: Vec<&'static str>,
         /// Names the slot for the diagnostic: where the value was read from.
         what: String,
         /// A fn parameter without a proven row — Д5.
@@ -4246,17 +4255,47 @@ fn render_fn_row(ty: &TypeRef) -> String {
     row
 }
 
-/// Does a name, or the row variable of that name, forbid the marker?
-fn forbids_marker(names: &[TypeRef], generics: &[GenericParam]) -> bool {
-    names.iter().any(|f| {
-        let Some(n) = effect_name(f) else { return false };
-        n == MARKER
-            || generics
-                .iter()
-                .find(|g| g.name == n)
-                .map(|g| g.forbid.iter().any(|x| effect_name(x) == Some(MARKER)))
-                .unwrap_or(false)
-    })
+/// The marker effects that no entry of `names` forbids — neither as the
+/// marker's own name, nor through the bound of the row variable it names.
+/// Empty: every marker is forbidden.
+fn unforbidden_markers(names: &[TypeRef], generics: &[GenericParam], markers: &[&'static str]) -> Vec<&'static str> {
+    markers
+        .iter()
+        .filter(|m| {
+            let m = **m;
+            !names.iter().any(|f| {
+                let Some(n) = effect_name(f) else { return false };
+                n == m
+                    || generics
+                        .iter()
+                        .find(|g| g.name == n)
+                        .map(|g| g.forbid.iter().any(|x| effect_name(x).as_deref() == Some(m)))
+                        .unwrap_or(false)
+            })
+        })
+        .copied()
+        .collect()
+}
+
+/// `forbid Exclusive` of a diagnostic: one marker is named as before, several
+/// are named in a row.
+fn forbid_text(missing: &[&str]) -> String {
+    missing.join(" ")
+}
+
+/// Д3 for an `Undecided` value: the slot it comes from does not forbid every
+/// marker; the ones it leaves unforbidden are named.
+fn unfit_undecided_msg(code: &str, value: &str, target: &str, what: &str, missing: &[&str]) -> String {
+    format!(
+        "[{code}] {value} passed to {target} is not proven free of {} \
+         (`Undecided`): it is read from {what}, whose row has no `forbid {}` (D493 \
+         §2, amendment of 2026-12-08; NOVA_EXCLUSIVE=1){}. Fix: add `forbid {}` to \
+         the row of that slot.",
+        if missing.len() > 1 { "the marker effects".to_string() } else { format!("`{}`", missing[0]) },
+        forbid_text(missing),
+        if missing.len() > 1 { " — a slot must forbid every marker effect of the table, not one of them" } else { "" },
+        forbid_text(missing)
+    )
 }
 
 /// The fn type a named carrier stands for: `Handler[E forbid Exclusive]
@@ -4326,23 +4365,49 @@ fn carrier_fn_type_inner(
 /// Does a (chain of) carrier(s) declare a row variable that forbids the
 /// marker? `Handler[E forbid Exclusive] fn(int) E -> int` — yes; the bound
 /// travels to every instantiation of the name.
-fn carrier_row_variable_forbids(ty: &TypeRef, type_decls: &HashMap<String, &TypeDecl>, depth: u32) -> bool {
-    if depth > 16 {
-        return false;
-    }
-    let TypeRef::Named { path, .. } = peel_ty(ty) else { return false };
+fn carrier_row_variable_forbids(
+    ty: &TypeRef,
+    type_decls: &HashMap<String, &TypeDecl>,
+    depth: u32,
+    markers: &[&'static str],
+) -> bool {
+    carrier_unforbidden(ty, type_decls, depth, markers).is_empty()
+}
+
+/// The markers no row variable of the (chain of) carrier(s) forbids. A
+/// marker is forbidden when ANY carrier of the chain bounds a row variable
+/// against it; a non-carrier leaves every marker unforbidden.
+fn carrier_unforbidden(
+    ty: &TypeRef,
+    type_decls: &HashMap<String, &TypeDecl>,
+    depth: u32,
+    markers: &[&'static str],
+) -> Vec<&'static str> {
+    let forbidden = carrier_forbidden_names(ty, type_decls, depth);
+    markers.iter().filter(|m| !forbidden.contains(**m)).copied().collect()
+}
+
+fn carrier_forbidden_names(
+    ty: &TypeRef,
+    type_decls: &HashMap<String, &TypeDecl>,
+    depth: u32,
+) -> HashSet<String> {
+    let mut forbidden = HashSet::new();
+    // Nothing is proven past the guard or outside a carrier.
+    let TypeRef::Named { path, .. } = peel_ty(ty) else { return forbidden };
     let Some(td) = type_decls.get(path.last().map(|s| s.as_str()).unwrap_or("")).copied() else {
-        return false;
+        return forbidden;
     };
-    if td.generics.iter().any(|g| forbids_marker(&g.forbid, &[])) {
-        return true;
+    if depth > 16 {
+        return forbidden;
     }
-    match &td.kind {
-        TypeDeclKind::Newtype(inner) | TypeDeclKind::Alias(inner) => {
-            carrier_row_variable_forbids(inner, type_decls, depth + 1)
-        }
-        _ => false,
+    for g in &td.generics {
+        forbidden.extend(g.forbid.iter().filter_map(|x| effect_name(x).map(str::to_string)));
     }
+    if let TypeDeclKind::Newtype(inner) | TypeDeclKind::Alias(inner) = &td.kind {
+        forbidden.extend(carrier_forbidden_names(inner, type_decls, depth + 1));
+    }
+    forbidden
 }
 
 /// The contract of a fn-type slot: `Some` only for a fn type, inline or
@@ -4354,6 +4419,19 @@ fn fn_row_of_type(
     generics: &[GenericParam],
     what: String,
     param: Option<String>,
+) -> Option<Row> {
+    fn_row_of_type_in(ty, type_decls, generics, what, param, markers())
+}
+
+/// [`fn_row_of_type`] against a given marker table (the table of two markers
+/// is what the unit check proves the rule on).
+fn fn_row_of_type_in(
+    ty: &TypeRef,
+    type_decls: &HashMap<String, &TypeDecl>,
+    generics: &[GenericParam],
+    what: String,
+    param: Option<String>,
+    markers: &[&'static str],
 ) -> Option<Row> {
     let (expanded, mut vars) = match peel_ty(ty) {
         TypeRef::Func { .. } => (None, Vec::<GenericParam>::new()),
@@ -4367,7 +4445,7 @@ fn fn_row_of_type(
     // `Handler[E forbid Exclusive] fn(int) E -> int` is proven for EVERY
     // instantiation, and a written argument (`Handler[Io]`) says nothing
     // about the bound — it is read off the declaration, not the expansion.
-    let carrier_bound = expanded.is_some() && carrier_row_variable_forbids(ty, type_decls, 0);
+    let carrier_bound = expanded.is_some() && carrier_row_variable_forbids(ty, type_decls, 0, markers);
     // A written argument (`Open[E]`, `E` being the frame's row variable) is
     // the frame's name; an unwritten one is the carrier's own parameter.
     let unwritten = matches!(peel_ty(ty), TypeRef::Named { generics: args, .. } if args.is_empty());
@@ -4384,11 +4462,17 @@ fn fn_row_of_type(
     } else {
         vars.extend(generics.iter().cloned());
     }
-    Some(Row::Slot {
-        proven: carrier_bound || forbids_marker(forbid, &vars) || forbids_marker(effects, &vars),
-        what,
-        param,
-    })
+    // Every marker must be forbidden, by the `forbid` list OR by the row
+    // (a row variable of it, bounded against the marker): a marker missing
+    // from both keeps the slot `Undecided` and is named in the diagnostic.
+    let by_forbid = unforbidden_markers(forbid, &vars, markers);
+    let by_effects = unforbidden_markers(effects, &vars, markers);
+    let mut missing: Vec<&'static str> =
+        by_forbid.iter().filter(|m| by_effects.contains(m)).copied().collect();
+    if carrier_bound {
+        missing.clear();
+    }
+    Some(Row::Slot { proven: missing.is_empty(), missing, what, param })
 }
 
 /// The row of a slot, with the row rendered into `what` for the diagnostic.
@@ -5293,7 +5377,7 @@ impl<'a> Judge<'a> {
         self.f.decls[di]
             .init
             .and_then(|i| i.id.is_set().then(|| i.id).and_then(|id| self.resolved_types.get(&id)))
-            .map(|_| Row::Slot { proven: false, what: format!("the local `{}`", d.name), param: None })
+            .map(|_| Row::Slot { proven: false, missing: markers().to_vec(), what: format!("the local `{}`", d.name), param: None })
     }
 
     fn decl_src_ty(&self, di: usize) -> Option<TypeRef> {
@@ -5353,7 +5437,7 @@ impl<'a> Judge<'a> {
                 }
                 match self.resolved_types.get(&e.id) {
                     Some(super::ResolvedType::Func { .. }) => {
-                        Some(Row::Slot { proven: false, what: "a fn-typed value".to_string(), param: None })
+                        Some(Row::Slot { proven: false, missing: markers().to_vec(), what: "a fn-typed value".to_string(), param: None })
                     }
                     _ => None,
                 }
@@ -5362,7 +5446,7 @@ impl<'a> Judge<'a> {
     }
 
     fn decl_marked(fd: &FnDecl) -> bool {
-        fd.effects.iter().any(|x| effect_name(x) == Some(MARKER))
+        fd.effects.iter().any(|x| effect_name(x).as_deref().is_some_and(|n| markers().contains(&n)))
     }
 
     // ── Э3.б: the marker of a closure literal ──────────────────────────
@@ -5472,14 +5556,18 @@ impl<'a> Judge<'a> {
                  Fix: declare the parameter as `fn() forbid Exclusive -> ()`, or give the function \
                  a row variable with that bound, so a marked argument is refused where it is passed."
             ),
-            Row::Slot { proven: false, what, param: None } => format!(
+            Row::Slot { proven: false, missing, what, param: None } => format!(
                 "[E_FIBER_UNSAFE_CALL] call to `{callee}` inside a `{bd}` body — the value is read \
-                 from {what}, and that row has no `forbid Exclusive` (D493 §2, amendment of \
+                 from {what}, and that row has no `forbid {}` (D493 §2, amendment of \
                  2026-12-08; NOVA_EXCLUSIVE=1): for a marker effect a slot proves the marker absent \
-                 only by an explicit prohibition, so the value is `Undecided` here — a plain fn slot \
-                 may hold a closure whose row carries `Exclusive`. Fix: add `forbid Exclusive` to \
-                 the row of that slot (or `[E forbid Exclusive]` to its function); marked values \
-                 are then refused where they are stored or passed."
+                 only by an explicit prohibition{}, so the value is `Undecided` here — a plain fn slot \
+                 may hold a closure whose row carries {}. Fix: add `forbid {}` to \
+                 the row of that slot (or a bound forbidding it to its function); marked values \
+                 are then refused where they are stored or passed.",
+                forbid_text(missing),
+                if missing.len() > 1 { " — every marker effect of the table, not one of them" } else { "" },
+                missing.iter().map(|m| format!("`{m}`")).collect::<Vec<_>>().join(", "),
+                forbid_text(missing)
             ),
         };
         // Plan 279 Э3.г, Д4–Д5: the cure is a proposal, not an edit — it
@@ -5513,12 +5601,7 @@ impl<'a> Judge<'a> {
                  `Exclusive`, which that row forbids (`forbid Exclusive`; D493 §3–§4; \
                  NOVA_EXCLUSIVE=1). Fix: {CURE}."
             ),
-            Some(Row::Slot { proven: false, what, .. }) => format!(
-                "[{code}] {value} passed to {target} is not proven free of `Exclusive` \
-                 (`Undecided`): it is read from {what}, whose row has no `forbid Exclusive` (D493 \
-                 §2, amendment of 2026-12-08; NOVA_EXCLUSIVE=1). Fix: add `forbid Exclusive` to \
-                 the row of that slot."
-            ),
+            Some(Row::Slot { proven: false, missing, what, .. }) => unfit_undecided_msg(code, value, target, what, missing),
             _ => return,
         };
         // Plan 279 Э3.г, Д3: no edit — the cure is `#share`, `consume` or
@@ -5602,16 +5685,22 @@ impl<'a> Judge<'a> {
     fn check_send(&mut self, obj: &Expr, value: &Expr) {
         let Some(ty) = self.expr_type(obj, 0) else { return };
         let Some(elem) = self.elem_of_seq_like(&ty, true) else { return };
-        let Some(Row::Slot { proven, .. }) = fn_row_of_type(&elem, self.type_decls, &self.f.generics, String::new(), None) else {
+        let Some(Row::Slot { proven, missing, .. }) = fn_row_of_type(&elem, self.type_decls, &self.f.generics, String::new(), None) else {
             return;
         };
         if !proven {
+            // A named carrier is rendered as the fn type it stands for.
+            let row = carrier_fn_type(&elem, self.type_decls, 0).map(|(t, _)| t).unwrap_or_else(|| elem.clone());
             let msg = format!(
                 "[E_FIBER_UNSAFE_CALL] `send` at a fiber boundary — the channel's element row `{}` \
-                 has no `forbid Exclusive` (D493 §2, amendment of 2026-12-08; NOVA_EXCLUSIVE=1): \
+                 has no `forbid {}` (D493 §2, amendment of 2026-12-08; NOVA_EXCLUSIVE=1): \
                  a fn value sent to another fiber is `Undecided` unless the slot it leaves through \
-                 forbids the marker. Fix: declare the channel as `Channel[fn() forbid Exclusive -> ()]`."
-                , render_fn_row(&elem)
+                 forbids the marker{}. Fix: declare the channel's element as a fn type with that \
+                 prohibition in its row, or as a carrier whose row variable is bound `[E forbid {}]`."
+                , render_fn_row(&row),
+                forbid_text(&missing),
+                if missing.len() > 1 { " — every marker effect of the table" } else { "" },
+                forbid_text(&missing)
             );
             self.errors.push(crate::diag::Diagnostic::new(msg, value.span));
             return;
@@ -5943,6 +6032,82 @@ mod exclusive_tests {
         assert_eq!(proven(&func(&["E"], &[]), &none), Some(false));
         // Not a fn type: nothing to judge.
         assert_eq!(proven(&named("int"), &none), None);
+    }
+
+    // Owner's decision 2026-12-08, «Правило полного запрета»: a slot passes a
+    // value only when it forbids EVERY marker of the table. Proven on a table
+    // of two markers; the one-marker table of today is the same rule.
+    #[test]
+    fn slot_must_forbid_every_marker_of_the_table() {
+        let two: &[&'static str] = &["Exclusive", "Second"];
+        let none: Vec<GenericParam> = Vec::new();
+        let judged = |t: &TypeRef, g: &[GenericParam]| {
+            fn_row_of_type_in(t, &HashMap::new(), g, String::new(), None, two)
+                .map(|r| match r {
+                    Row::Slot { proven, missing, .. } => (proven, missing),
+                    _ => panic!("a slot"),
+                })
+        };
+        // Forbidding the first marker only: the second is named.
+        assert_eq!(judged(&func(&[], &[]), &none), Some((false, vec!["Exclusive", "Second"])));
+        assert_eq!(judged(&func(&[], &["Exclusive"]), &none), Some((false, vec!["Second"])));
+        assert_eq!(judged(&func(&[], &["Second"]), &none), Some((false, vec!["Exclusive"])));
+        assert_eq!(judged(&func(&["Io"], &["Exclusive", "Db"]), &none), Some((false, vec!["Second"])));
+        // Both forbidden — in any order, beside other names.
+        assert_eq!(judged(&func(&["Io"], &["Second", "Exclusive"]), &none), Some((true, vec![])));
+        // Through the bound of a row variable.
+        assert_eq!(judged(&func(&["E"], &[]), &[row_var("E", &["Exclusive"], false)]), Some((false, vec!["Second"])));
+        assert_eq!(judged(&func(&["E"], &[]), &[row_var("E", &["Second", "Exclusive"], true)]), Some((true, vec![])));
+        // On a carrier: its bound must forbid both.
+        let g = GenericParam {
+            forbid: vec![named("Exclusive")],
+            ..row_var("E", &[], false)
+        };
+        let td = TypeDecl {
+            name: "Handler".to_string(),
+            generics: vec![g],
+            kind: TypeDeclKind::Newtype(func(&["E"], &[])),
+            ..TypeDecl::default()
+        };
+        let own = HashMap::from([("Handler".to_string(), &*Box::leak(Box::new(td)))]);
+        let row = fn_row_of_type_in(&carrier(&[]), &own, &none, String::new(), None, two).unwrap();
+        assert!(matches!(&row, Row::Slot { proven: false, missing, .. } if missing == &["Second"]));
+        // An unbounded carrier, a carrier over a plain fn type and a
+        // non-carrier name all leave every marker unforbidden.
+        let open = handler_decls(&[]);
+        assert_eq!(
+            fn_row_of_type_in(&carrier(&[]), &open, &none, String::new(), None, two).unwrap(),
+            Row::Slot { proven: false, missing: vec!["Exclusive", "Second"], what: String::new(), param: None }
+        );
+        assert_eq!(carrier_unforbidden(&carrier(&[]), &own, 0, two), vec!["Second"]);
+        assert_eq!(carrier_unforbidden(&func(&[], &[]), &own, 0, two), vec!["Exclusive", "Second"]);
+        assert_eq!(carrier_unforbidden(&named("int"), &own, 0, two), vec!["Exclusive", "Second"]);
+        // Against today's one-marker table the same carrier is proven: the
+        // rule changes nothing while the table has one member.
+        assert!(!carrier_row_variable_forbids(&carrier(&[]), &own, 0, two));
+        assert!(carrier_row_variable_forbids(&carrier(&[]), &own, 0, &["Exclusive"]));
+
+        // The refusal names the marker left unforbidden.
+        assert_eq!(
+            unfit_undecided_msg("E_FIBER_UNSAFE_ARG", "argument `h`", "the slot", "parameter `h`", &["Second"]),
+            "[E_FIBER_UNSAFE_ARG] argument `h` passed to the slot is not proven free of `Second` \
+             (`Undecided`): it is read from parameter `h`, whose row has no `forbid Second` (D493 \
+             §2, amendment of 2026-12-08; NOVA_EXCLUSIVE=1). Fix: add `forbid Second` to \
+             the row of that slot."
+        );
+        // Both missing: the whole row of them, and the rule said in the text.
+        let both = unfit_undecided_msg("E_FIBER_UNSAFE_ARG", "argument `h`", "the slot", "parameter `h`", &["Exclusive", "Second"]);
+        assert!(both.contains("not proven free of the marker effects"), "{both}");
+        assert!(both.contains("has no `forbid Exclusive Second`"), "{both}");
+        assert!(both.contains("must forbid every marker effect of the table"), "{both}");
+        // Today's one-marker table: the wording a carrier has always had.
+        assert_eq!(
+            unfit_undecided_msg("E_FIBER_UNSAFE_ARG", "argument `h`", "the slot", "parameter `h`", &["Exclusive"]),
+            "[E_FIBER_UNSAFE_ARG] argument `h` passed to the slot is not proven free of `Exclusive` \
+             (`Undecided`): it is read from parameter `h`, whose row has no `forbid Exclusive` (D493 \
+             §2, amendment of 2026-12-08; NOVA_EXCLUSIVE=1). Fix: add `forbid Exclusive` to \
+             the row of that slot."
+        );
     }
 
     #[test]

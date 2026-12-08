@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Plan 279, wave 3, point 1 (owner's decision 2026-12-08, «Правило полного
+// запрета»): a slot proves the marker absent only by forbidding EVERY marker
+// of the table. A slot that forbids a CAPABILITY (`[E forbid Db]`) forbids no
+// marker: its value is `Undecided` and is refused where a contract demands
+// `forbid Exclusive`. Positive side:
+// exclusive/exclusive_full_forbid_pos.nv.
+//
+// Switched: fires only with NOVA_EXCLUSIVE=1; `// ENV` does not reach the
+// type check, so the caller sets the variable:
+//
+//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
+
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_ARG
+
+module neg.exclusive_full_forbid_neg
+
+fn excl_contract(g fn() forbid Exclusive -> ()) {}
+
+fn excl_via_db[E forbid Db](f fn() E -> ()) E -> () {
+    excl_contract(f)
+}
+
+fn main() Io -> () {
+    excl_via_db(fn() Io -> () {})
+}

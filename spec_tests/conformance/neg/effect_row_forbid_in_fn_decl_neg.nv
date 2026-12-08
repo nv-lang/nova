@@ -1,0 +1,15 @@
+// EXPECT_COMPILE_ERROR E_EFFECT_ROW_FORBID_IN_FN_DECL
+//
+// Plan 279 wave 3 (owner's decision 2026-12-08): the comma before `forbid` is
+// gone and the bare form is the canon — but only on a fn TYPE, which keeps
+// its prohibitions. The row of a NAMED function has nowhere to keep them:
+// `fn g() Io forbid Db -> ()` is refused by name. Before the wave this file
+// pinned `E_EFFECT_ROW_FORBID_NO_COMMA` on a fn type.
+module neg.effect_row_forbid_in_fn_decl_neg
+
+// nova:expect E_EFFECT_ROW_FORBID_IN_FN_DECL -- `forbid` in the row of a named fn: the contract lives on a fn type or a row-variable bound
+fn g() Io forbid Db -> () {}
+
+fn main() Io -> () {
+    g()
+}
