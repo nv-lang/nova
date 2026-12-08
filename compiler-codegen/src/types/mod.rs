@@ -37790,6 +37790,16 @@ fn nogc_blacklisted_call(callee_path: &[String]) -> bool {
 
 /// Plan 16: registry для capability enforcement.
 struct CapabilityCtx<'a> {
+    /// Plan 279 Э3.г (Д2 fixit): the file of each peer of this module, by
+    /// `file_id` — the text is read from it only when the fixit of
+    /// `E_UNDECLARED_MARKER_EFFECT` is built (the same read
+    /// `SourceMap::from_peer_files` makes to render a diagnostic).
+    peer_paths: HashMap<FileId, std::path::PathBuf>,
+    /// The named fns of this module as `(whole span, row site)`, in source
+    /// order — the fixit of `E_UNDECLARED_MARKER_EFFECT` names the fn that
+    /// ENCLOSSES the offending call by its span (the walk state is not
+    /// reliable there: the same error is raised from more than one walk).
+    fn_sites: Vec<(Span, crate::strict_effects::MarkerRowSite)>,
     /// Plan 172.1 U.2.3.2: shared base signature registry — replaces the local
     /// `fn_decls`/`method_table` build (§0 single source). Read via
     /// `self.sig.fn_decls` / `self.sig.method_table` (base only). D84 overload
@@ -38095,6 +38105,11 @@ impl<'a> CapabilityCtx<'a> {
             sig, effect_decls, type_decls, spawn_tainted_params,
             thread_affine_leaves, thread_affine_transitive, spawn_tainted_fields,
             spawn_tainted_method_params,
+            peer_paths: module.peer_files.iter().map(|pf| (pf.file_id, pf.path.clone())).collect(),
+            fn_sites: module.items.iter().filter_map(|item| match item {
+                Item::Fn(fd) => Some((fd.span, crate::strict_effects::MarkerRowSite::of(fd))),
+                _ => None,
+            }).collect(),
         }
     }
 
@@ -39581,6 +39596,22 @@ impl<'a> CapabilityCtx<'a> {
     /// suppressible: `#allow_transit` / `[lints].transit_effects` have no
     /// say in this arm (neither is read here). Without the switch a marker
     /// falls through to the capability arm below, i.e. the pre-279 behavior.
+    /// Plan 279 Э3.г (Д2 fixit): the zero-width point of the enclosing fn's
+    /// effect row where a declared marker goes. The file's text is read
+    /// here, on the error path only (`SourceMap::from_peer_files` makes the
+    /// same read to render the diagnostic). `None` when the text does not
+    /// have the expected shape — then the diagnostic carries its text hint.
+    fn marker_row_at(&self, call: Span) -> Option<Span> {
+        // The innermost named fn that encloses the call.
+        let (span, site) = self.fn_sites.iter()
+            .filter(|(s, _)| s.file_id == call.file_id && s.start <= call.start && call.end <= s.end)
+            .min_by_key(|(s, _)| s.end - s.start)?;
+        let path = self.peer_paths.get(&span.file_id)?;
+        let text = crate::source_index::file_text(path)?;
+        let at = crate::strict_effects::marker_row_insertion(&text, site)?;
+        Some(Span::new(at, at))
+    }
+
     fn check_transitive_effect_strict(
         &self,
         callee_effects: &[TypeRef],
@@ -39626,6 +39657,17 @@ impl<'a> CapabilityCtx<'a> {
                     ),
                     span,
                 ));
+                // Э3.г: machine-applicable — the marker is DECLARED in the
+                // row of the fn that names it (D493 §4).
+                if let Some(at) = self.marker_row_at(span) {
+                    let diagnostic = errors.last_mut().unwrap();
+                    diagnostic.suggestion = Some(crate::diag::Suggestion {
+                        message: format!("declare `{name}` in the effect row of the enclosing function"),
+                        span: at,
+                        replacement: format!(" {name}"),
+                        applicability: crate::diag::Applicability::MachineApplicable,
+                    });
+                }
                 continue;
             }
             errors.push(Diagnostic::new(

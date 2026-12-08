@@ -108,6 +108,85 @@ pub fn markers_strict_enabled() -> bool {
     }
 }
 
+/// Plan 279 Э3.г, Д2: the bytes of a named fn's signature that the marker
+/// fixit needs — an owned copy, so the checker's state carries no lifetime.
+#[derive(Clone, Copy, Debug)]
+pub struct MarkerRowSite {
+    fn_start: usize,
+    /// End of the last parameter's span (`None` — no parameters).
+    params_end: Option<usize>,
+    /// End of the last generic parameter's span (`None` — no generics).
+    generics_end: Option<usize>,
+    /// End of the last effect's span (`None` — an empty row).
+    last_effect_end: Option<usize>,
+}
+
+impl MarkerRowSite {
+    pub fn of(f: &crate::ast::FnDecl) -> Self {
+        Self {
+            fn_start: f.span.start,
+            params_end: f.params.last().map(|p| p.span.end),
+            generics_end: f.generics.last().map(|g| g.span.end),
+            last_effect_end: f.effects.last().map(|e| e.span().end),
+        }
+    }
+}
+
+/// Plan 279 Э3.г, Д2: where ` Exclusive` goes in the effect row of a fn —
+/// the fixit of `E_UNDECLARED_MARKER_EFFECT` (a marker is declared, not
+/// inferred: D493 §4). Returns the byte offset of a zero-width INSERTION
+/// point in `source` (the text of the fn's own file); the text is always
+/// `" Exclusive"`.
+///
+/// A non-empty row grows at its last effect (`fn f() Io -> ()` →
+/// `fn f() Io Exclusive -> ()`). An empty row is born after the parameter
+/// list: the first token after `)` — the arrow, or the body when there is
+/// no return type (`fn f() Exclusive -> ()`, `fn f() Exclusive { … }`).
+/// `None` when the text does not have the expected shape (never a guess):
+/// then the diagnostic carries its text hint only.
+pub fn marker_row_insertion(source: &str, site: &MarkerRowSite) -> Option<usize> {
+    if let Some(at) = site.last_effect_end {
+        return (at <= source.len()).then_some(at);
+    }
+    let after_name = site.params_end.or(site.generics_end).unwrap_or(site.fn_start + 2);
+    if after_name > source.len() {
+        return None;
+    }
+    // No parameter list to lean on: the closing paren is the first `)`
+    // after the fn's name.
+    let close = if site.params_end.is_none() && site.generics_end.is_none() {
+        source[after_name..].find(')').map(|i| after_name + i)
+    } else {
+        Some(after_name)
+    }?;
+    // The NEAREST of the three closes the signature (a later fn's arrow must
+    // not win), and nothing but whitespace may stand between it and `)`.
+    let rest = &source[close..];
+    let nearest = ["->", "{", "=>"].iter().filter_map(|t| rest.find(t)).min()?;
+    if !rest[1..nearest].trim().is_empty() {
+        return None;
+    }
+    // Right after `)`: the whitespace the author already wrote stays.
+    Some(close + 1)
+}
+
+/// Plan 279 Э3.г, Д3–Д5: the advice of an `E_FIBER_UNSAFE_*` refusal as a
+/// structured suggestion. NOT machine-applicable on purpose (plan 279
+/// «Диагностика и fixit»: the cure edits a foreign signature, and the
+/// choice between `forbid Exclusive` and a row variable is the author's) —
+/// the edit is empty, `HasPlaceholders` carries "a note, not an action".
+pub fn fiber_unsafe_suggestion(
+    message: String,
+    at: crate::diag::Span,
+) -> crate::diag::Suggestion {
+    crate::diag::Suggestion {
+        message,
+        span: crate::diag::Span::new(at.start, at.start),
+        replacement: String::new(),
+        applicability: crate::diag::Applicability::HasPlaceholders,
+    }
+}
+
 #[cfg(test)]
 mod classify_tests {
     use super::*;
@@ -141,5 +220,121 @@ pub fn strict_effects_enabled() -> bool {
     match std::env::var("NOVA_STRICT_EFFECTS") {
         Ok(v) => v == "1" || v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("on"),
         Err(_) => false,
+    }
+}
+
+#[cfg(test)]
+mod marker_fixit_tests {
+    use super::{fiber_unsafe_suggestion, marker_row_insertion, MarkerRowSite};
+    use crate::ast::Item;
+
+    /// The fn of a one-fn module, parsed by the real parser (spans are the
+    /// parser's, not a hand-built likeness of them).
+    fn first_fn(src: &str) -> MarkerRowSite {
+        let tokens = crate::lexer::lex(src).expect("lex");
+        let module = crate::parser::Parser::new(tokens).parse_module().expect("parse");
+        let Item::Fn(fd) = &module.items[0] else { panic!("no fn") };
+        MarkerRowSite::of(fd)
+    }
+
+    /// The source with `" Exclusive"` applied where the fixit points.
+    fn applied(src: &str) -> Option<String> {
+        let at = marker_row_insertion(src, &first_fn(src))?;
+        Some(format!("{} Exclusive{}", &src[..at], &src[at..]))
+    }
+
+    fn check(before: &str, after: &str) {
+        let src = format!("module t\n\n{before}\n");
+        let want = format!("module t\n\n{after}\n");
+        assert_eq!(applied(&src).as_deref(), Some(want.as_str()));
+    }
+
+    // One sequential test on purpose (the classifier's precedent): a wrong
+    // insertion point fails at its first line.
+    #[test]
+    fn empty_row_is_born_after_the_parameter_list() {
+        check("fn helper() -> () {}", "fn helper() Exclusive -> () {}");
+        check("fn helper() { marked() }", "fn helper() Exclusive { marked() }");
+        check("fn helper() => marked()", "fn helper() Exclusive => marked()");
+    }
+
+    #[test]
+    fn empty_row_with_params_starts_after_the_last_param() {
+        // A fn-typed param carries an arrow of its own: the search starts
+        // after the parameter list, not at the first `->` of the text.
+        check(
+            "fn helper(cb fn() -> int, x int) -> () {}",
+            "fn helper(cb fn() -> int, x int) Exclusive -> () {}",
+        );
+        check(
+            "fn helper[T](x T) -> () {}",
+            "fn helper[T](x T) Exclusive -> () {}",
+        );
+    }
+
+    #[test]
+    fn non_empty_row_grows_at_its_last_effect() {
+        check(
+            "fn helper(h fn() -> ()) Io Db -> () {}",
+            "fn helper(h fn() -> ()) Io Db Exclusive -> () {}",
+        );
+        check("fn helper() => 1", "fn helper() Exclusive => 1");
+    }
+
+    /// The arrow of a LATER fn must not be taken for this fn's: the nearest
+    /// token after the parameter list is the one (seen as a wrong fixit
+    /// pointing into the next function's row).
+    #[test]
+    fn a_later_fn_arrow_is_not_this_fn_row() {
+        check(
+            "fn helper() {\n    marked()\n}\n\nfn user() Io -> () {\n    helper()\n}",
+            "fn helper() Exclusive {\n    marked()\n}\n\nfn user() Io -> () {\n    helper()\n}",
+        );
+    }
+
+    /// A site parsed from one text, applied to another: the bytes after the
+    /// signature decide, never the parse (the LSP checks a buffer that may
+    /// have moved on since the AST was built).
+    fn site_of_empty_row() -> MarkerRowSite {
+        first_fn("module t\n\nfn helper() -> () {}\n")
+    }
+
+    #[test]
+    fn the_authors_whitespace_stays() {
+        let applied_to = |text: &str| marker_row_insertion(text, &site_of_empty_row())
+            .map(|at| format!("{} Exclusive{}", &text[..at], &text[at..]));
+        assert_eq!(
+            applied_to("module t\n\nfn helper()->() {}\n").as_deref(),
+            Some("module t\n\nfn helper() Exclusive->() {}\n"),
+        );
+        assert_eq!(
+            applied_to("module t\n\nfn helper()   => 1\n").as_deref(),
+            Some("module t\n\nfn helper() Exclusive   => 1\n"),
+        );
+    }
+
+    #[test]
+    fn unexpected_shape_is_no_insertion() {
+        // No body and no arrow.
+        assert_eq!(marker_row_insertion("module t\n\nfn helper()\n", &site_of_empty_row()), None);
+        // Something other than whitespace between `)` and the arrow.
+        assert_eq!(
+            marker_row_insertion("module t\n\nfn helper() nonsense -> () {}\n", &site_of_empty_row()),
+            None,
+        );
+        // A non-empty row ends past the end of the text.
+        let site = first_fn("module t\n\nfn helper() Io -> () {}\n");
+        assert_eq!(marker_row_insertion("module t\n\nfn helper() I", &site), None);
+    }
+
+    #[test]
+    fn fiber_unsafe_advice_is_a_note_not_an_action() {
+        let s = fiber_unsafe_suggestion(
+            "add `forbid Exclusive` to the row of that slot".to_string(),
+            crate::diag::Span::new(7, 9),
+        );
+        assert_eq!((s.span.start, s.span.end), (7, 7));
+        assert_eq!(s.replacement, "");
+        assert_eq!(s.applicability, crate::diag::Applicability::HasPlaceholders);
     }
 }

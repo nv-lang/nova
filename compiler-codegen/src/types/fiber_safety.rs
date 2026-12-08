@@ -5296,7 +5296,25 @@ impl<'a> Judge<'a> {
                  are then refused where they are stored or passed."
             ),
         };
-        self.errors.push(crate::diag::Diagnostic::new(msg, site));
+        // Plan 279 Э3.г, Д4–Д5: the cure is a proposal, not an edit — it
+        // changes a foreign signature (the choice between `forbid Exclusive`
+        // and a row variable is the author's).
+        let advice = match row {
+            Row::Exact { marked: true } => CURE,
+            Row::Slot { param: Some(_), .. } => {
+                "declare the parameter `fn(..) forbid Exclusive -> ..`, or give its function a row \
+                 variable with the bound `[E forbid Exclusive]` (or `[E effects]`, naming the row)"
+            }
+            _ => {
+                "add `forbid Exclusive` to the row of the slot the value is read from, or \
+                 `[E forbid Exclusive]` to the function that declares it"
+            }
+        };
+        self.errors.push(
+            crate::diag::Diagnostic::new(msg, site).with_suggestion(
+                crate::strict_effects::fiber_unsafe_suggestion(advice.to_string(), site),
+            ),
+        );
     }
 
     /// Д3: a value stored into a slot whose row forbids the marker. `code` is
@@ -5317,7 +5335,17 @@ impl<'a> Judge<'a> {
             ),
             _ => return,
         };
-        self.errors.push(crate::diag::Diagnostic::new(msg, site));
+        // Plan 279 Э3.г, Д3: no edit — the cure is `#share`, `consume` or
+        // an honest marker somewhere else (plan 279 «Диагностика и fixit»).
+        let advice = match row {
+            Some(Row::Exact { marked: true }) => CURE,
+            _ => "add `forbid Exclusive` to the row of the slot the value is read from",
+        };
+        self.errors.push(
+            crate::diag::Diagnostic::new(msg, site).with_suggestion(
+                crate::strict_effects::fiber_unsafe_suggestion(advice.to_string(), site),
+            ),
+        );
     }
 
     fn describe_value(e: &Expr) -> String {
