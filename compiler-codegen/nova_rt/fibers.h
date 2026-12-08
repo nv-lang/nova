@@ -775,20 +775,52 @@ typedef struct NovaSchedState {
      * pointer is __ATOMIC_RELEASE-published into the directory slot, then
      * read with __ATOMIC_ACQUIRE in the accessors. Chunks are never freed/
      * moved/realloc'd ⇒ &X_chunks[c][o] is immutable for slot's lifetime. */
-    nova_bool*       parked_chunks[NOVA_SCHED_MAX_CHUNKS];         /* [c][o] */
     void**           pending_handle_chunks[NOVA_SCHED_MAX_CHUNKS]; /* [c][o] */
     NovaSchedStopCb* pending_stop_cb_chunks[NOVA_SCHED_MAX_CHUNKS];/* [c][o] */
-    /* Plan 83-go-cmn Ф.2: per-slot parked co-pointer directory. REPLACES the
-     * deleted pending_wake counter directory (same chunk geometry / never-realloc
-     * stable-address). Set at gopark (BY co = mco_running()), cleared at goready/
-     * cancel. This is the cancel-by-co carrier (review correction #1): the cancel
-     * walk resolves the GENUINELY-parked fiber via parked_co[slot] — NOT via
-     * scope->fibers[slot], which may be NULL'd-but-alive (alloc_slot skip-stale)
-     * or reused by a different fiber. Plain pointer store/load (RELEASE/ACQUIRE);
-     * the single-winner election is on _nova_park_state, not here. */
+    /* Vela В2 (the wait registry; docs/dev/mn-coding-conventions.md §16). The
+     * per-slot WAITER NODE: the pointer of the fiber that is waiting under
+     * this (scope, slot). Published by the parking fiber when it parks and
+     * taken back when it leaves its wait, both under `wait_lock`. A wake by
+     * the slot CLAIMS the node under the same lock (the cell is emptied in
+     * the same critical section) and then wakes the POINTER through
+     * nova_goready; the status word of that fiber is what decides whether
+     * the wake is legal. Nothing here wakes a cell: the cell is the way the
+     * scope finds the pointer of a fiber that has nobody else to speak for
+     * it (the cancel walk, the slot-addressed legacy door), never the
+     * identity of the wake.
+     *
+     * It replaces two things: the parked[] flag directory and the flag +
+     * pointer pair they used to form. One cell is one fact ("this fiber is
+     * waiting here") instead of two that could disagree -- the stale-cell
+     * class of registry 221.1 (fiber_stale_cell_carrier; CountDownLatch
+     * c03a38c85: a wake by a record the woken fiber had already released).
+     * The fiber's own state is NOT here: it is the fiber's status word
+     * (nova_fiber_word_*, В1). Every access to a cell is atomic: the lock
+     * decides WHO may take the node, and the lock-free filter reads
+     * (nova_sched_parked_load) stay well-formed against the writes. */
     mco_coro**       parked_co_chunks[NOVA_SCHED_MAX_CHUNKS];      /* [c][o] */
+    /* The registry's lock. 0 = free, 1 = held; zero-init by nova_alloc. */
+    nova_atomic_int  wait_lock;
     int              capacity;            /* published slots = chunks_pub<<SHIFT */
 } NovaSchedState;
+
+/* Bounded acquisition of the registry lock (rule В4: no endless spin). A
+ * NOVA_WAIT_LOCK_SPINS run of CAS attempts, then the OS thread sleeps for a
+ * tick before the next run -- a preempted holder is never spun against. */
+#define NOVA_WAIT_LOCK_SPINS 64
+static inline void nova_sched_wait_lock(NovaSchedState* st) {
+    for (int attempt = 0;; attempt++) {
+        int32_t expected = 0;
+        if (__atomic_compare_exchange_n(&st->wait_lock, &expected, 1, false,
+                                        __ATOMIC_ACQUIRE, __ATOMIC_ACQUIRE)) {
+            return;
+        }
+        if (attempt >= NOVA_WAIT_LOCK_SPINS) uv_sleep(0);
+    }
+}
+static inline void nova_sched_wait_unlock(NovaSchedState* st) {
+    __atomic_store_n(&st->wait_lock, 0, __ATOMIC_RELEASE);
+}
 
 /* ─── Hot-path element accessors (Ф.1b) ───────────────────────────────
  *
@@ -803,19 +835,6 @@ typedef struct NovaSchedState {
  * Returns NULL if the chunk has not been published yet; callers keep their
  * existing slot<capacity guard, which (paired with grow's publish-before-
  * capacity RELEASE) makes a non-NULL return guaranteed when slot<capacity. */
-static inline nova_bool* nova_sched_parked_at(NovaSchedState* st, int slot) {
-    int c = slot >> NOVA_SCHED_CHUNK_SHIFT, o = slot & NOVA_SCHED_CHUNK_MASK;
-    nova_bool* ch = __atomic_load_n(&st->parked_chunks[c], __ATOMIC_ACQUIRE);
-    return ch ? &ch[o] : NULL;
-}
-/* Atomic read of the parked[] bit. Writers use __atomic store/CAS
- * (nova_sched.h _nova_park_mark_slot / goready); a plain dereference of the
- * returned lvalue is a formal data race against them (TSan-confirmed at
- * runtime.c cancel walk vs _nova_park_mark_slot). NULL-safe. */
-static inline nova_bool nova_sched_parked_load(NovaSchedState* st, int slot) {
-    nova_bool* p = nova_sched_parked_at(st, slot);
-    return p ? (nova_bool)__atomic_load_n((volatile bool*)p, __ATOMIC_ACQUIRE) : (nova_bool)0;
-}
 static inline void** nova_sched_pending_handle_at(NovaSchedState* st, int slot) {
     int c = slot >> NOVA_SCHED_CHUNK_SHIFT, o = slot & NOVA_SCHED_CHUNK_MASK;
     void** ch = __atomic_load_n(&st->pending_handle_chunks[c], __ATOMIC_ACQUIRE);
@@ -826,11 +845,20 @@ static inline NovaSchedStopCb* nova_sched_pending_stop_cb_at(NovaSchedState* st,
     NovaSchedStopCb* ch = __atomic_load_n(&st->pending_stop_cb_chunks[c], __ATOMIC_ACQUIRE);
     return ch ? &ch[o] : NULL;
 }
-/* Plan 83-go-cmn Ф.2: element address of the per-slot parked co-pointer. */
+/* Vela В2: element address of the per-slot waiter node (see NovaSchedState).
+ * Writers hold the registry lock; a reader that will ACT on the pointer
+ * takes the lock too (claim), a plain load is a diagnostic read only. */
 static inline mco_coro** nova_sched_parked_co_at(NovaSchedState* st, int slot) {
     int c = slot >> NOVA_SCHED_CHUNK_SHIFT, o = slot & NOVA_SCHED_CHUNK_MASK;
     mco_coro** ch = __atomic_load_n(&st->parked_co_chunks[c], __ATOMIC_ACQUIRE);
     return ch ? &ch[o] : NULL;
+}
+/* Vela В2: "a fiber is waiting under this slot" -- the wait registry's cell
+ * is non-NULL. A filter for walks and dumps; the wake itself claims the
+ * cell under the registry lock (nova_sched_wake_registered). NULL-safe. */
+static inline nova_bool nova_sched_parked_load(NovaSchedState* st, int slot) {
+    mco_coro** p = nova_sched_parked_co_at(st, slot);
+    return p ? (nova_bool)(__atomic_load_n(p, __ATOMIC_ACQUIRE) != NULL) : (nova_bool)0;
 }
 
 /* Plan 83-go-cmn Ф.1b followup [M-83.11-f1b-acquire-capacity]: ACQUIRE-read of
@@ -889,6 +917,13 @@ static inline int  nova_sched_count_parked(NovaFiberQueue* scope);
 static inline int  nova_sched_count_ready(NovaFiberQueue* scope);
 static inline void nova_sched_park(NovaFiberQueue* scope, int slot);
 static inline void nova_sched_wake(NovaFiberQueue* scope, int slot);
+/* Vela В2: claim the waiter node registered at (scope, slot) and wake that
+ * fiber by its pointer. The by-slot door of the runtime's own walks. */
+static inline void nova_sched_wake_registered(NovaFiberQueue* scope, int slot);
+/* Vela В2: wake a known waiter by pointer, if it is the one registered at
+ * the slot (sleep close_cb, blocking after_work_cb, the driver's close). */
+static inline void nova_sched_wake_expected(NovaFiberQueue* scope, int slot,
+                                             mco_coro* expected);
 static inline nova_bool nova_sched_is_parked(NovaFiberQueue* scope, int slot);
 /* Plan 83.4.1: park-with-predicate forward decl — definition in nova_sched.h. */
 typedef nova_bool (*NovaParkPredicate)(void* ctx);
@@ -1281,7 +1316,7 @@ static inline int nova_scope_alloc_slot(NovaFiberQueue* scope, mco_coro* co) {
                      * NULL'd-but-alive window is handled by the by-co wake (driver
                      * Fix-B dispatches expected_co directly; cancel/primitive wake
                      * uses parked_co[i], never fibers[i]). */
-                    bool _das_pk = __atomic_load_n((volatile bool*)nova_sched_parked_at(_das, i), __ATOMIC_SEQ_CST);
+                    bool _das_pk = nova_sched_parked_load(_das, i);
                     if (_das_pk) {
                         /* Skip: do NOT reset parked, do NOT assign co here. The
                          * genuine wake (close_cb Fix-B / goready) clears parked[i]
@@ -1878,6 +1913,16 @@ static inline void nova_cancel_token_unregister_resource(NovaCancelToken* t, int
  * Needed here because nova_cancel_token_cancel_reason (below) now calls it
  * for its bound_scope branch (Plan 221.1 №165 dedup — see that call site). */
 static inline void nova_scope_deliver_cancel(NovaFiberQueue* q, void* reason_ptr);
+/* Vela В5: THE cancel request of a scope -- the one entry (cause says who
+ * asks); nova_scope_deliver_cancel is its token-bound form. */
+typedef enum {
+    NOVA_CANCEL_CAUSE_TOKEN = 0,       /* a bound cancel token was cancelled */
+    NOVA_CANCEL_CAUSE_DEADLINE,        /* the scope's own timeout:/deadline: */
+    NOVA_CANCEL_CAUSE_ORPHAN_STOP,     /* the pre-exit drain's stop of a detached scope */
+    NOVA_CANCEL_CAUSE_ANCESTOR,        /* an enclosing scope is cancelled */
+} NovaCancelCause;
+static inline void nova_scope_cancel_request(NovaFiberQueue* q, void* reason_ptr,
+                                             NovaCancelCause cause);
 /* Test door of the park core (nova_sched.h): defined below, called by
  * nova_cancel_token_cancel_reason (point 5). */
 static inline void _nova_test_park_door(int point, NovaFiberQueue* scope,
@@ -2212,11 +2257,12 @@ static inline NovaCancelToken* nova_cancel_token_merge2(
  * corruption) на armed multi-worker runtime.
  *
  * Race scenario до этого fix'а:
- *   1. Fiber F parked на channel.recv (parked[slot]=true).
- *   2. Sender A: nova_sched_wake(scope, slot) → parked[slot]=false →
- *      dispatch_ready(co) → push F в worker deque.
- *   3. Concurrent cancel: nova_scope_cancel_wake_all → reads parked[slot]
- *      stale-true → nova_sched_wake → dispatch_ready(co) → push F AGAIN.
+ *   1. Fiber F parked на channel.recv (its node in the wait registry).
+ *   2. Sender A: nova_goready(F) → the status CAS → dispatch_ready(co) →
+ *      push F в worker deque.
+ *   3. Concurrent cancel: a second wake of F → the status CAS fails (F is
+ *      no longer DESC) → no second push. (Before: a stale read of the
+ *      parked[] flag → dispatch_ready(co) → push F AGAIN.)
  *   4. Worker pops F twice → mco_resume(F) on two iterations → TIB swap
  *      conflict / fiber arena slot 0 corruption → access violation.
  *
@@ -2234,32 +2280,69 @@ static inline NovaCancelToken* nova_cancel_token_merge2(
 #define NOVA_FIBER_STATE_PARKED  2  /* park called; waiting for wake */
 #define NOVA_FIBER_STATE_DEAD    3  /* mco_status==DEAD; never resume */
 
-/* ─── Plan 83-go-cmn Ф.2: gopark/goready 4-state park-latch ───────────
+/* ─── The fiber's ONE status word (Vela В1; mn-coding-conventions §0.5, plan
+ *     250; the model is Go's `g.atomicstatus` + `casgstatus` and Tokio's
+ *     unpark token) ────────────────────────────────────────────────────────
  *
- * Go runtime gopark/goready handshake. Lives in NovaSpawnCtxBase as
- * `_nova_park_state` (by-pointer via mco_get_user_data, zero-init = NIL).
- * Orthogonal to _nova_fiber_state (resume-ownership): this is the
- * wait/ready handshake — who gets to re-queue + the ready-before-park latch.
+ * The word is `NovaSpawnCtxBase._nova_park_state`, reached by the fiber's
+ * pointer (mco_get_user_data), zero-init = IDLE with no token. Every piece
+ * of the fiber's wait/run state is IN this word; nothing else is consulted
+ * to decide whether a fiber runs, waits or is woken:
  *
- *   NIL=0        — not in a gopark transaction (resting; zero-init value).
- *   WAIT=1       — gopark committed; fiber about to / has yielded; awaiting goready.
- *   READY=2      — goready fired BEFORE gopark committed WAIT (the latch sentinel);
- *                  gopark's commit-recheck consumes it (READY->DISPATCHED) and
- *                  returns WITHOUT yielding (ready-before-park, no hang).
- *   DISPATCHED=3 — goready won WAIT->DISPATCHED: it (and only it) dispatch_ready's
- *                  the fiber. Also: the transient "alive, requeue-in-flight" state
- *                  that parked[]-reading liveness gates must NOT treat as 'gone'.
+ *   bits 0..7  status:   NOVA_FIBER_STATE_* (IDLE / RUNNING / PARKED / DEAD)
+ *                       plus NOVA_PARK_DESC -- PARKED and fully descheduled:
+ *                       its worker saved the fiber's TLS, so a waker may
+ *                       dispatch it from another thread.
+ *   bit 8      token:    the wake token (Tokio `unpark` token). A waker that
+ *                       finds the fiber RUNNING or merely PARKED (not yet
+ *                       descheduled) cannot dispatch it; it leaves the token
+ *                       instead, and the fiber consumes it itself.
  *
- * Single-winner moves from parked[slot] CAS to _nova_park_state WAIT->DISPATCHED. */
+ * Transitions (who, and what makes the move legal):
+ *   IDLE    → RUNNING   the resumer, by CAS (nova_resume_fiber): the single
+ *                        door into mco_resume; the loser of the CAS does not
+ *                        touch the fiber.
+ *   RUNNING → PARKED    the fiber itself, at the top of nova_gopark.
+ *   PARKED  → RUNNING   the fiber itself: its commit took a token that a
+ *                        waker left before it got there -- ready before
+ *                        park, no yield.
+ *   PARKED  → DESC      the resuming worker, after mco_resume returned and
+ *                        the fiber's TLS is saved: nobody woke it yet.
+ *   PARKED  → IDLE      the resuming worker, same point, finding the token:
+ *                        it dispatches the fiber itself.
+ *   DESC    → IDLE      a waker, by CAS (nova_goready): it won, it dispatches.
+ *   DESC    stays      under a waker that lost the CAS above: idempotent.
+ *   RUNNING → IDLE      the resumer, after a cooperative yield.
+ *   RUNNING → DEAD      the resumer, the body ran to its end.
+ *   token: set by a waker on RUNNING or PARKED, consumed by the word's own
+ *          fiber (commit) or by the PARKED → IDLE dispatch; carried untouched
+ *          by every status move that is not one of those.
+ *
+ * The park_state names below are VIEWS of the word (nova_park_state_load),
+ * kept for the sites that reason in their terms: WAIT = PARKED without a
+ * token, DISPATCHED = a token is pending (on PARKED: the worker dispatches;
+ * the older code kept DISPATCHED after its dispatch as well -- that span is
+ * now "IDLE in a deque", which the readers treat the same way), READY = a
+ * token on a fiber that has not reached its park, DESC = descheduled.
+ *
+ * `_nova_fiber_state` below is NOT read or written any more: the field
+ * stays in the struct because the code generator mirrors this layout
+ * byte for byte (emit_c.rs, emit_detach.rs), and the word here is what
+ * nova_fiber_state_load/cas/store act on. */
+
+#define NOVA_FIBER_STATE_IDLE    0  /* suspended, NOT in any deque/wake-queue */
+#define NOVA_FIBER_STATE_RUNNING 1  /* mco_resume in-progress on some thread */
+#define NOVA_FIBER_STATE_PARKED  2  /* park called; waiting for wake */
+#define NOVA_FIBER_STATE_DEAD    3  /* mco_status==DEAD; never resume */
+#define NOVA_PARK_DESC           4  /* parked AND fully descheduled */
+
 #define NOVA_PARK_NIL        0
 #define NOVA_PARK_WAIT       1
 #define NOVA_PARK_READY      2
 #define NOVA_PARK_DISPATCHED 3
-/* 221.1 park/wake TSan sweep: committed AND fully descheduled (TLS saved by
- * the resuming worker). Only from DESC may a waker dispatch directly; a
- * WAIT->DISPATCHED winner defers the dispatch to the worker's recheck.
- * Full protocol note at nova_sched.h's goready. */
-#define NOVA_PARK_DESC       4
+
+#define NOVA_FW_STATUS_MASK  0x0FF
+#define NOVA_FW_TOKEN        0x100
 
 typedef struct {
     NovaFiberQueue*      _nova_parent_scope;
@@ -2287,9 +2370,8 @@ typedef struct {
      * fiber_effect_snapshot[slot]. NULL для single-thread spawn path
      * (nova_fiber_spawn_into сам save'ит). */
     NovaEffectSnapshot*  _nova_init_snapshot;
-    /* Plan 83.4.5.7 (2026-05-23): atomic state machine. nova_alloc
-     * zero-init → starts as NOVA_FIBER_STATE_IDLE (= 0). State machine
-     * documented above. */
+    /* Vela В1: kept ONLY for the code generator's mirror of this layout;
+     * never read or written. The fiber's state is _nova_park_state (below). */
     nova_atomic_int      _nova_fiber_state;
     /* Plan 83.6 (2026-05-24): allocation size — used by free path для
      * routing ctx обратно в P-local SpawnCtx pool. 0 means не из pool
@@ -2311,12 +2393,13 @@ typedef struct {
      * ONE-SHOT stderr-варн «fiber stuck in cleanup» (НЕ прерывание;
      * cleanup добегает). 0 = not armed. */
     int64_t              _nova_cancel_deadline_ns;
-    /* Plan 83-go-cmn Ф.2: gopark/goready 4-state park-latch (NIL/WAIT/READY/
-     * DISPATCHED). By-pointer via mco_get_user_data; zero-init = NOVA_PARK_NIL.
-     * Inserted BEFORE schedlink so schedlink stays the LAST base field (Ф.1
-     * invariant). MUST be mirrored in BOTH codegen SpawnCtx_N layouts
-     * (emit_c.rs emit_spawn + emit_detach), before schedlink — same FATAL as
-     * Ф.1a if forgotten. Accessed via nova_park_state_* helpers below. */
+    /* Vela В1: THE status word of the fiber (status + wake token; the table
+     * is above, at NOVA_FIBER_STATE_IDLE). By-pointer via mco_get_user_data;
+     * zero-init = IDLE, no token. Inserted BEFORE schedlink so schedlink
+     * stays the LAST base field (Ф.1 invariant). MUST be mirrored in BOTH
+     * codegen SpawnCtx_N layouts (emit_c.rs emit_spawn + emit_detach), before
+     * schedlink — same FATAL as Ф.1a if forgotten. Accessed ONLY through the
+     * nova_fiber_* / nova_park_state_* helpers below. */
     nova_atomic_int      _nova_park_state;
     /* Plan 83-go-cmn Ф.1: intrusive overflow link. Used ONLY while this fiber
      * lives on the global overflow queue (NovaGlobalRunq) after a
@@ -2361,66 +2444,95 @@ typedef struct {
  * Safe для co без NovaSpawnCtxBase (legacy nova_fiber_run): base==NULL
  * → returns true (no atomic guard available, but single-shot fibers
  * doesn't have race window). */
-static inline nova_bool nova_fiber_state_cas(mco_coro* co, int32_t from, int32_t to) {
-    if (!co) return false;
-    NovaSpawnCtxBase* base = (NovaSpawnCtxBase*)mco_get_user_data(co);
-    if (!base) return true;  /* legacy fiber без base — no guard */
-    int32_t expected = from;
-    return nova_aint_cas(&base->_nova_fiber_state, &expected, to);
+static inline NovaSpawnCtxBase* _nova_fiber_base(mco_coro* co) {
+    return co ? (NovaSpawnCtxBase*)mco_get_user_data(co) : NULL;
 }
 
-static inline void nova_fiber_state_store(mco_coro* co, int32_t state) {
-    if (!co) return;
-    NovaSpawnCtxBase* base = (NovaSpawnCtxBase*)mco_get_user_data(co);
-    if (!base) return;
-    nova_aint_store(&base->_nova_fiber_state, state);
+/* The word, whole. A fiber without a base (legacy nova_fiber_run) has no
+ * word: IDLE, and every move below is a no-op for it -- such a fiber never
+ * parks through gopark. */
+static inline int32_t nova_fiber_word_load(mco_coro* co) {
+    NovaSpawnCtxBase* base = _nova_fiber_base(co);
+    return base ? __atomic_load_n(&base->_nova_park_state, __ATOMIC_ACQUIRE)
+                : (int32_t)NOVA_FIBER_STATE_IDLE;
 }
 
-static inline int32_t nova_fiber_state_load(mco_coro* co) {
-    if (!co) return NOVA_FIBER_STATE_IDLE;
-    NovaSpawnCtxBase* base = (NovaSpawnCtxBase*)mco_get_user_data(co);
-    if (!base) return NOVA_FIBER_STATE_IDLE;
-    return nova_aint_load(&base->_nova_fiber_state);
-}
-
-/* ─── Plan 83-go-cmn Ф.2: by-co park_state accessors ─────────────────
- *
- * The gopark/goready latch is addressed BY co-pointer (mco_get_user_data),
- * never by (scope,slot) — so the slot-reuse lost-wake that rejected Option A
- * in Ф.1b structurally cannot occur on this path (no slot→ctx resolution).
- * NULL-safe for legacy fibers without a base (treated as a no-op latch:
- * load→NIL, store→noop, CAS→false). Such fibers never park via gopark. */
-static inline nova_bool nova_park_state_cas(mco_coro* co, int32_t from, int32_t to,
+/* Whole-word CAS: the move of a transition whose legality is the word's
+ * previous value (the token changes with the status). */
+static inline nova_bool nova_fiber_word_cas(mco_coro* co, int32_t from, int32_t to,
                                             int success_mo, int failure_mo) {
-    if (!co) return false;
-    NovaSpawnCtxBase* base = (NovaSpawnCtxBase*)mco_get_user_data(co);
+    NovaSpawnCtxBase* base = _nova_fiber_base(co);
     if (!base) return false;
     int32_t expected = from;
     return __atomic_compare_exchange_n(&base->_nova_park_state, &expected, to,
                                        false, success_mo, failure_mo);
 }
 
-static inline void nova_park_state_store(mco_coro* co, int32_t state, int mo) {
-    if (!co) return;
-    NovaSpawnCtxBase* base = (NovaSpawnCtxBase*)mco_get_user_data(co);
-    if (!base) return;
-    __atomic_store_n(&base->_nova_park_state, state, mo);
+/* Take the token (if any) and report whether there was one. The fiber's
+ * own commit: a token found here is a wake that arrived before the park. */
+static inline nova_bool nova_fiber_token_take(mco_coro* co) {
+    NovaSpawnCtxBase* base = _nova_fiber_base(co);
+    if (!base) return false;
+    return (__atomic_fetch_and(&base->_nova_park_state, ~(int32_t)NOVA_FW_TOKEN,
+                               __ATOMIC_ACQ_REL) & NOVA_FW_TOKEN) != 0;
 }
 
-/* [item 19 root 3] exchange helper: returns the PREVIOUS value. gopark's G1
- * must observe what it overwrites — a blindly-stored WAIT clobbers a
- * concurrent goready R3 NIL->READY latch (see nova_gopark's G1 fix). */
-static inline int32_t nova_park_state_xchg(mco_coro* co, int32_t state) {
-    if (!co) return NOVA_PARK_NIL;
-    NovaSpawnCtxBase* base = (NovaSpawnCtxBase*)mco_get_user_data(co);
-    if (!base) return NOVA_PARK_NIL;
-    return __atomic_exchange_n(&base->_nova_park_state, state, __ATOMIC_SEQ_CST);
+/* ── Status moves. Every one is a CAS on the word: the token rides along. ── */
+
+/* Status CAS. A fiber without a base has no guard: true (single-shot fibers
+ * have no race window). */
+static inline nova_bool nova_fiber_state_cas(mco_coro* co, int32_t from, int32_t to) {
+    NovaSpawnCtxBase* base = _nova_fiber_base(co);
+    if (!co) return false;
+    if (!base) return true;
+    int32_t expected = __atomic_load_n(&base->_nova_park_state, __ATOMIC_ACQUIRE);
+    for (;;) {
+        if ((expected & NOVA_FW_STATUS_MASK) != from) return false;
+        int32_t desired = (int32_t)((expected & ~(int32_t)NOVA_FW_STATUS_MASK) | to);
+        int32_t cur = expected;
+        if (__atomic_compare_exchange_n(&base->_nova_park_state, &cur, desired, false,
+                                        __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            return true;
+        }
+        expected = cur;
+    }
 }
+
+/* Status store: a move by the fiber's own resumer after the fiber has left
+ * the stage (DEAD: the body ended; IDLE: a cooperative yield). It changes
+ * the status only; the token is the wakers' and is not touched. */
+static inline void nova_fiber_state_store(mco_coro* co, int32_t state) {
+    NovaSpawnCtxBase* base = _nova_fiber_base(co);
+    if (!co || !base) return;
+    int32_t expected = __atomic_load_n(&base->_nova_park_state, __ATOMIC_ACQUIRE);
+    for (;;) {
+        int32_t desired = (int32_t)((expected & ~(int32_t)NOVA_FW_STATUS_MASK) | state);
+        if (desired == expected) return;
+        int32_t cur = expected;
+        if (__atomic_compare_exchange_n(&base->_nova_park_state, &cur, desired, false,
+                                        __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            return;
+        }
+        expected = cur;
+    }
+}
+
+static inline int32_t nova_fiber_state_load(mco_coro* co) {
+    return (int32_t)(nova_fiber_word_load(co) & NOVA_FW_STATUS_MASK);
+}
+
+/* The word in the park_state names (the table is at NOVA_FIBER_STATE_IDLE).
+ * The readers' question is one of: genuinely waiting (WAIT, DESC), a wake
+ * in flight that its own worker must dispatch (DISPATCHED), or nothing. */
 static inline int32_t nova_park_state_load(mco_coro* co) {
-    if (!co) return NOVA_PARK_NIL;
-    NovaSpawnCtxBase* base = (NovaSpawnCtxBase*)mco_get_user_data(co);
-    if (!base) return NOVA_PARK_NIL;
-    return __atomic_load_n(&base->_nova_park_state, __ATOMIC_ACQUIRE);
+    int32_t w = nova_fiber_word_load(co);
+    int32_t status = w & NOVA_FW_STATUS_MASK;
+    if (status == NOVA_PARK_DESC) return NOVA_PARK_DESC;
+    if (status == NOVA_FIBER_STATE_PARKED)
+        return (w & NOVA_FW_TOKEN) ? NOVA_PARK_DISPATCHED : NOVA_PARK_WAIT;
+    if (status == NOVA_FIBER_STATE_RUNNING)
+        return (w & NOVA_FW_TOKEN) ? NOVA_PARK_READY : NOVA_PARK_NIL;
+    return NOVA_PARK_NIL;
 }
 
 /* ===== Plan 110.2.1.a (D188 R3): cancel-shield primitives =====
@@ -2830,8 +2942,9 @@ static inline NovaResumeOutcome nova_resume_fiber(mco_coro* co, void* tls_ctx,
     if (mco_status(co) == MCO_DEAD) {
         out.dead = true;
     } else {
-        int32_t ps = nova_park_state_load(co);
-        out.parked = (ps == NOVA_PARK_WAIT || ps == NOVA_PARK_DISPATCHED);
+        /* Vela В1: read once, decide on the word. PARKED is the wait itself;
+         * a token on it is a wake its winner left for this worker (below). */
+        out.parked = (nova_fiber_state_load(co) == NOVA_FIBER_STATE_PARKED);
     }
 
     /* Deferred park-unlock: same ordering every pre-unification call site
@@ -2845,26 +2958,37 @@ static inline NovaResumeOutcome nova_resume_fiber(mco_coro* co, void* tls_ctx,
     }
 
     if (out.parked) {
-        /* Deschedule handshake (221.1 park/wake TSan sweep, TLS class; full
-         * protocol note at nova_sched.h's goready). The fiber's TLS save
-         * (save_inner above) must be published to whichever thread dispatches
-         * it next. Two cases, decided by one CAS:
-         *  - WAIT -> DESC succeeds: no waker has won yet. DESC (RELEASE)
-         *    publishes the TLS save; a later waker's DESC -> DISPATCHED CAS
-         *    (ACQUIRE) pairs with it and may dispatch directly.
-         *  - CAS fails: a waker already won WAIT -> DISPATCHED while we were
-         *    still descheduling — it deliberately did NOT dispatch. We
-         *    complete the dispatch HERE, in program order after the TLS
-         *    save. (The re-load cannot observe anything but DISPATCHED:
-         *    READY only arises from NIL, and DISPATCHED -> NIL happens only
-         *    after the next resume, which only our dispatch below enables.)
+        /* Deschedule handshake (Vela В1; the 221.1 park/wake TLS-class
+         * note, kept). The fiber's TLS save (save_inner above) must be
+         * published to whichever thread dispatches it next. One CAS on the
+         * status word decides between two outcomes:
+         *  - PARKED -> DESC succeeds: no waker has claimed this wait yet. DESC
+         *    (RELEASE) publishes the TLS save; a later waker's DESC -> IDLE
+         *    CAS (ACQUIRE) pairs with it and dispatches directly.
+         *  - the word carries the token: a waker came while we were still
+         *    descheduling and deliberately did not dispatch (the fiber's mco
+         *    state was not SUSPENDED yet, its TLS was still being written).
+         *    This worker consumes the token and dispatches here, in program
+         *    order after the TLS save. The token cannot be anything else: a
+         *    waker only ever adds it, and only this worker's dispatch lets
+         *    the fiber run on to a park that would clear it.
          * Placed AFTER the deferred park-unlock so a woken lock-waiter never
          * spins on a mutex this thread still owes a release for. */
-        if (!nova_park_state_cas(co, NOVA_PARK_WAIT, NOVA_PARK_DESC,
-                                 __ATOMIC_RELEASE, __ATOMIC_ACQUIRE)
-            && nova_park_state_load(co) == NOVA_PARK_DISPATCHED) {
-            NovaSpawnCtxBase* pbase = (NovaSpawnCtxBase*)mco_get_user_data(co);
-            if (pbase) _nova_goready_dispatch(co, pbase);
+        int32_t w = nova_fiber_word_load(co);
+        for (;;) {
+            if ((w & NOVA_FW_STATUS_MASK) != NOVA_FIBER_STATE_PARKED) break;
+            if (!(w & NOVA_FW_TOKEN)) {
+                if (nova_fiber_word_cas(co, w, NOVA_PARK_DESC,
+                                        __ATOMIC_RELEASE, __ATOMIC_ACQUIRE)) {
+                    break;
+                }
+            } else if (nova_fiber_word_cas(co, w, NOVA_FIBER_STATE_IDLE,
+                                           __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+                NovaSpawnCtxBase* pbase = _nova_fiber_base(co);
+                if (pbase) _nova_goready_dispatch(co, pbase);
+                break;
+            }
+            w = nova_fiber_word_load(co);
         }
     }
 
@@ -3396,16 +3520,15 @@ static inline int nova_supervised_step(NovaFiberQueue* q) {
         } else if (sched_st && i < sched_st->capacity && nova_sched_parked_load(sched_st, i)
                    && (nova_park_state_load(co) == NOVA_PARK_WAIT
                        || nova_park_state_load(co) == NOVA_PARK_DESC)) {
-            /* Fiber запарковался во время resume'а (park_state==WAIT). gopark уже
-             * store'ил PARKED — НЕ overwrite'ить здесь (correction #4: only WAIT
-             * means genuinely-parked; DISPATCHED/NIL = ready → fall to IDLE).
-             * NB: deliberately NOT `ro.parked` here — that flag treats
-             * WAIT/DISPATCHED alike (right for the worker-side ctx sites,
-             * where DISPATCHED means "requeue already in flight elsewhere");
-             * this site's own correction #4 predates unification and is
-             * WAIT-only by design — preserved exactly, not generalized. */
+            /* Fiber запарковался во время resume'а (WAIT/DESC). Its status is
+             * PARKED or DESC -- nova_resume_fiber's tail made the move -- and
+             * is left alone: a genuinely waiting fiber's status survives
+             * until its waker's CAS takes it out. */
         } else {
-            nova_fiber_state_store(co, NOVA_FIBER_STATE_IDLE);
+            /* Ready: RUNNING -> IDLE, a CAS like every other move of the
+             * word (a status that is not RUNNING is not this site's to
+             * change, and is left as it is). */
+            nova_fiber_state_cas(co, NOVA_FIBER_STATE_RUNNING, NOVA_FIBER_STATE_IDLE);
         }
         if (ro.dead) {
             _nova_gc_remove_fiber_roots(co);
@@ -3651,7 +3774,7 @@ static inline void nova_supervised_drain_main_scope(NovaFiberQueue* q) {
                     && (uv_hrtime() - _ods_first) / 1000000ULL
                        >= (uint64_t)_ods_early_ms) {
                     _ods_early_done = true;
-                    nova_scope_deliver_cancel(q, NULL);
+                    nova_scope_cancel_request(q, NULL, NOVA_CANCEL_CAUSE_ORPHAN_STOP);
                 }
                 if (remote != _ods_last) {
                     _ods_last = remote;
@@ -3659,7 +3782,7 @@ static inline void nova_supervised_drain_main_scope(NovaFiberQueue* q) {
                 } else if ((uv_hrtime() - _ods_mark) / 1000000000ULL
                            >= (uint64_t)_ods_secs) {
                     _ods_mark = uv_hrtime();   /* re-arm: fire again next period */
-                    nova_scope_deliver_cancel(q, NULL);
+                    nova_scope_cancel_request(q, NULL, NOVA_CANCEL_CAUSE_ORPHAN_STOP);
                 }
             }
             /* [221.1 #791] see the banner at the top of this function. */
@@ -3723,14 +3846,41 @@ static inline int64_t nova_deadline_combine(int64_t a, int64_t b) {
     return a < b ? a : b;
 }
 
-/* Deliver cooperative cancellation to a scope directly (no cancel-token). Same
- * wake-fan-out as the bound-scope branch of nova_cancel_token_cancel_reason:
- * mark the scope cancelled, propagate the reason, and wake every parked fiber
- * (SYNC/ASYNC slots, worker-parked fibers, driver-armed timers) so a blocked
- * `Time.sleep` / network park unblocks EARLY instead of running to full term.
- * Idempotent: first-cancel-wins is enforced by the caller checking
- * cancel_requested before calling. */
-static inline void nova_scope_deliver_cancel(NovaFiberQueue* q, void* reason_ptr) {
+/* ─── Vela В5: the cancel of a scope is a FLAG, and one function raises it ──
+ *
+ * nova_scope_cancel_request is the single site in the runtime that publishes
+ * a scope's cancel and walks the scope for it. The sites that used to call
+ * the delivery themselves now only ASK, naming the cause:
+ *
+ *   token (nova_cancel_token_cancel_reason)  -- through the thin
+ *       nova_scope_deliver_cancel wrapper, under the token's cancel lock;
+ *   deadline (the join loop's gate)           -- the scope's own deadline;
+ *   ancestor (the join loop's propagation gate, twice: the first request and
+ *       its 20 ms re-ask)                    -- an enclosing scope's cancel;
+ *   orphan stop (the implicit main-scope drain, twice: the early stop and
+ *       its periodic re-ask) -- a detached scope at the process's exit.
+ *
+ * What each of those sites does with the flag: the join loop's gates read
+ * `q->cancel_requested` first and skip the request while it is already
+ * raised by a token (the deadline must not overwrite a token's reason: the
+ * earliest wins), and the ancestor gate re-asks only while the scope still
+ * has live children. The children themselves are not acted upon by the
+ * sites at all: a RUNNING fiber notices the flag at its own cooperative
+ * check, and a WAITING one is released by the walk inside this one
+ * function -- that walk is the flag's delivery, not a second cancel.
+ *
+ * The walk is repeated on every request (it was, before, on every site):
+ * a fiber that registers its wait after one walk is reached by the next
+ * request, and the requests of the drain and of the ancestor gate are
+ * periodic for exactly that reason ([221.1 #791], [item 19 root 3]). That
+ * repeat is the part of rule В5 the core cannot finish alone: it goes away
+ * when every primitive's wait reads the scope's flag at its own entry
+ * (the primitives are migrated by their own threads); until then a request
+ * is idempotent -- stop_cbs are CAS-guarded and a spurious wake is absorbed
+ * by every park predicate. */
+static inline void nova_scope_cancel_request(NovaFiberQueue* q, void* reason_ptr,
+                                             NovaCancelCause cause) {
+    (void)cause;
     if (!q) return;
     /* Reason first, flag second -- same order and reason as the
      * bound-scope branch of nova_cancel_token_cancel_reason above. */
@@ -3772,6 +3922,12 @@ static inline void nova_scope_deliver_cancel(NovaFiberQueue* q, void* reason_ptr
      * `_nova_sleep_via_driver`). Reach THAT mechanism too, targeted at the
      * same (owner_scope, owner_slot) identity. */
     _nova_cancel_via_driver_slot(q->owner_scope, q->owner_slot);
+}
+
+/* The token's form of the request: the bound scope of a cancelled token.
+ * Kept as the name the token path reads by; it adds nothing to the request. */
+static inline void nova_scope_deliver_cancel(NovaFiberQueue* q, void* reason_ptr) {
+    nova_scope_cancel_request(q, reason_ptr, NOVA_CANCEL_CAUSE_TOKEN);
 }
 
 /* Plan 174 (D349): typed `TimeoutError` throw hook. Assigned by codegen in
@@ -4465,7 +4621,7 @@ static inline void nova_supervised_run_impl(NovaFiberQueue* q,
             && !nova_abool_load(&q->cancel_requested)
             && time_monotonic_ns() >= _dl_ns) {
             _dl_fired = true;
-            nova_scope_deliver_cancel(q, NULL);
+            nova_scope_cancel_request(q, NULL, NOVA_CANCEL_CAUSE_DEADLINE);
         }
         /* [item 19 root 3] ancestor-cancel propagation gate. The join loop
          * exits only when every child is done; cancellation reaches it by
@@ -4525,12 +4681,14 @@ static inline void nova_supervised_run_impl(NovaFiberQueue* q,
                 bool _r3_qflag = nova_abool_load(&q->cancel_requested);
                 int _r3_remote = (int)nova_aint_load(&q->pending_remote);
                 if (!_r3_qflag) {
-                    nova_scope_deliver_cancel(q, _r3_parent->cancel_reason_ptr);
+                    nova_scope_cancel_request(q, _r3_parent->cancel_reason_ptr,
+                                              NOVA_CANCEL_CAUSE_ANCESTOR);
                     _r3_redeliver_ns = time_monotonic_ns();
                 } else if (alive > 0 || _r3_remote > 0) {
                     int64_t _r3_now = time_monotonic_ns();
                     if (_r3_now - _r3_redeliver_ns >= 20000000) {
-                        nova_scope_deliver_cancel(q, _r3_parent->cancel_reason_ptr);
+                        nova_scope_cancel_request(q, _r3_parent->cancel_reason_ptr,
+                                                  NOVA_CANCEL_CAUSE_ANCESTOR);
                         _r3_redeliver_ns = _r3_now;
                     }
                 }
@@ -5260,9 +5418,11 @@ typedef struct NovaSleepState {
     NovaFiberQueue*           cancel_scope;    /* supervised scope (для armed_list) */
     struct NovaSleepState*    next_in_scope;   /* singly-linked, driver-only */
     struct NovaSleepState**   pprev_in_scope;  /* O(1) unlink — pointer to predecessor's next */
-    /* Plan 83.11 Phase B2 diagnostic: fiber pointer captured at ARM_SLEEP time.
-     * close_cb compares scope->fibers[slot] with this to detect slot reuse
-     * or scope/slot mismatch (wrong fiber woken). */
+    /* Vela В2: THE WAITER'S POINTER, captured when the sleep is armed. The
+     * close_cb wakes by it (nova_goready) -- not through the slot, where a
+     * reused slot would name another fiber. Alive for the whole sleep: the
+     * fiber does not leave park_until before CLOSED, and one close_cb
+     * comes for one st. */
     mco_coro*                 expected_co;
     /* [221.1 #2046] driver-global armed-sleep list for the overdue-timer
      * watchdog (driver.c) — separate from the per-cancel-scope list above;
@@ -5295,7 +5455,11 @@ static void _nova_sleep_close_cb(uv_handle_t* h) {
     /* Plan 83.4.1: RELEASE-store предиката — park-predicate в
      * _sleep_stage_is_closed читает с ACQUIRE и видит этот write. */
     nova_aint_store(&st->stage, NOVA_SLEEP_CLOSED);
-    nova_sched_wake(st->scope, st->slot);
+    /* Vela В2: wake by pointer, with the registry as the proof that the
+     * waiter is the fiber that armed this sleep. A close that lands before
+     * the fiber joined (it will find CLOSED at its own re-check) leaves no
+     * token behind on a fiber that is not waiting. */
+    nova_sched_wake_expected(st->scope, st->slot, st->expected_co);
 }
 
 /* Plan 83.4.1 park-predicate: park-until возвращается ТОЛЬКО когда
@@ -5391,6 +5555,7 @@ static inline void _nova_sleep_via_libuv(NovaFiberQueue* scope, int slot,
                    * loop corruption — это runtime bug, не recoverable. */
     }
     st.timer.data = &st;
+    st.expected_co = mco_running();
     rc = nova_timer_start_rel(&st.timer, _nova_sleep_timer_cb, (uint64_t)ms);
     if (rc != 0) {
         fprintf(stderr, "nova: FATAL uv_timer_start failed: %s\n", uv_strerror(rc));
@@ -5485,6 +5650,10 @@ typedef struct NovaBlockingState {
      * thread/owner loop), ACQUIRE-load в park-predicate (worker resume'я
      * fiber'а). На x86 — no extra cost; на ARM — корректные fences. */
     nova_atomic_bool done;
+    /* Vela В2: the waiter's pointer. after_work_cb wakes by it, not through
+     * the slot: a wake through a slot reaches whoever is registered there,
+     * and the pointer reaches the fiber that submitted the work. */
+    mco_coro*        waiter;
 } NovaBlockingState;
 
 /* Выполняется на потоке libuv threadpool. НЕ Boehm-registered, НЕ fiber.
@@ -5497,12 +5666,16 @@ static void _nova_blocking_work_cb(uv_work_t* req) {
 /* Выполняется обратно на loop'е submitting worker'а (libuv threadpool
  * процесс-глобален, after_work_cb приходит на тот loop, что submit'ил).
  * Будит запаркованный fiber. `status` == UV_ECANCELED если работа была
- * отменена до старта — fiber всё равно будится (сам проверит cancel). */
+ * отменена до старта — fiber всё равно будится (сам проверит cancel).
+ * Vela В2: wake by pointer, with the registry as the proof that the waiter
+ * is the fiber that submitted the work (no token is left on a fiber that
+ * is not waiting: a work that finishes before its fiber parks is seen by
+ * the fiber's own re-check of `done`). */
 static void _nova_blocking_after_cb(uv_work_t* req, int status) {
     (void)status;
     NovaBlockingState* st = (NovaBlockingState*)req->data;
     nova_abool_store(&st->done, true);  /* Plan 83.4.1: RELEASE */
-    nova_sched_wake(st->scope, st->slot);
+    nova_sched_wake_expected(st->scope, st->slot, st->waiter);
 }
 
 /* Plan 83.4.1 park-predicate для park-until — возвращается ТОЛЬКО когда
@@ -5530,13 +5703,14 @@ static NovaStopMode _nova_blocking_stop_cb(void* handle) {
  *
  * Plan 83.11 Ф.4: routes via driver UV loop when driver is started.
  * Driver receives ARM_BLOCKING job, calls uv_queue_work on its own loop.
- * after_work_cb fires on driver thread → done=true + nova_sched_wake.
+ * after_work_cb fires on driver thread → done=true + nova_goready(waiter).
  *
  * Wake-before-park race covered by park_until fast-path predicate check:
  * if done=true before park_until is reached, returns immediately. */
 static inline void nova_blocking_offload(NovaFiberQueue* scope, int slot,
                                           void (*fn)(void*), void* arg) {
     NovaBlockingState st = { .scope = scope, .slot = slot, .fn = fn, .arg = arg };
+    st.waiter = mco_running();
     nova_abool_init(&st.done, false);
     st.work.data = &st;
 

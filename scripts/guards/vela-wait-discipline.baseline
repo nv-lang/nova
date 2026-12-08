@@ -25,8 +25,20 @@
 #     будящий примитива отпер замок. Только фикстуры, дверь инертна без
 #     вооружения; тот же приём, что дверь мьютекса nova_fn_mutex_wait_queued
 #     (она входит в прежние 73).
-wake_by_slot 74
+#   wake_by_slot 74 → 65, cancel_fanout_calls 6 → 1 (2026-12-08, Vela RK,
+#     thr_asr7gk8jkv, переделка ядра под восемь правил §16:
+#     docs/dev/mn-coding-conventions.md). Файлы ядра — nova_sched.h и
+#     fibers.h — больше не будят по слоту ни на одном сайте (−9): сон и
+#     Blocking.offload будят по указателю ожидающего с доказательством
+#     тождества (nova_sched_wake_expected), обходы отмены — захватом узла в
+#     реестре ожидающих области (nova_sched_wake_registered); nova_sched_wake
+#     остался тонкой обёрткой для 65 сайтов других файлов, их нити снимают
+#     свои сайты сами. Веер отмены собран в один вход
+#     nova_scope_cancel_request с параметром-причиной (пять сайтов стали его
+#     вызовом, шестой — токен — идёт через обёртку nova_scope_deliver_cancel:
+#     осталось 1).
+wake_by_slot 65
 spin_yields 22
-cancel_fanout_calls 6
+cancel_fanout_calls 1
 worker_wake_sends 10
 resume_sites 3
