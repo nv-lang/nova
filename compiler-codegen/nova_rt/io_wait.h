@@ -48,11 +48,17 @@ static inline int nova_io_publish_ready(NovaIoOutcome* o) {
 }
 
 /* Side of the stop callback: the flag, and the record of which side was
- * first. The only write a canceller makes. */
+ * first. The only write a canceller makes.
+ *
+ * A wait may be cancelled more than once (the cancel walk of its scope,
+ * the deadline timer of its block, the pre-cancel latch of its
+ * registration): the first of those decided the order, and a later one
+ * finds its own bit already there. It must not read the READY of a
+ * completion that lost as one that came first. */
 static inline void nova_io_publish_cancel(NovaIoOutcome* o) {
     int32_t prev = __atomic_fetch_or((volatile int32_t*)&o->word, NOVA_IO_CANCELLED,
                                      __ATOMIC_SEQ_CST);
-    if (prev & NOVA_IO_READY) {
+    if ((prev & NOVA_IO_READY) && !(prev & NOVA_IO_CANCELLED)) {
         __atomic_fetch_or((volatile int32_t*)&o->word, NOVA_IO_READY_FIRST,
                           __ATOMIC_SEQ_CST);
     }
