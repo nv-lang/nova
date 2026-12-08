@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT drained Some(7)
+// EXPECT_STDOUT closed seen
+//
+// D94 over ONE arm: a lone `None = rx` arm fires on closed+empty and never
+// takes a value. A `Some` sibling arm in a multi-arm select drains the
+// buffer; a lone `None` arm has no such sibling, so the buffered value is
+// left for whoever reads the channel, and the arm fires once the channel is
+// closed. Before the fix the codegen lowered the lone arm to a bare
+// `recv()`: the arm itself took the buffered 7, got `Some` where it waited
+// for `None`, and fell through — the value reached nobody and the sibling
+// reader parked forever on the open empty channel (hang, timeout).
+//
+// No sleep: the steps are separated by the channel itself. Whichever fiber
+// runs first, the reader takes the 7 (the `None` arm never competes for
+// it) and its close is what wakes the select.
+
+module standalone.select_lone_arm_none_keeps_value
+
+fn drain_then_close(rx ChanReader[int], tx ChanWriter[int]) -> () {
+    ro v = rx.recv()
+    println("drained ${v}")
+    tx.close()
+}
+
+fn main() Io -> () {
+    ro ch = Channel[int].new(1)
+    ch.tx.send(7)
+    supervised {
+        spawn { drain_then_close(ch.rx, ch.tx) }
+        select {
+            None = ch.rx => { println("closed seen") }
+        }
+        println("fell through")
+    }
+    println("after")
+}

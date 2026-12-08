@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_RUNTIME_PANIC select: no enabled arm
+//
+// D94 over ONE arm: the guard of a lone `Some(v) = rx if g` arm decides
+// whether the arm exists, before anything is taken from the channel. A
+// disabled arm leaves the select with no arm at all — the panic every
+// all-disabled multi-arm select gives (nvchan_select_no_enabled_arm_panic
+// for the `.nv` layer). Before the fix the codegen lowered the lone arm to
+// a bare `recv()` and asked the guard only afterwards: the waiting value
+// left the channel, matched no body and was lost (stdout «fell through»,
+// «left None», exit 0). Now the value stays in the channel; the statement
+// after the select is not reached.
+//
+// The value is sent before the select is entered: no sleep, no order.
+
+module standalone.select_lone_arm_guard_disabled
+
+fn main() Io -> () {
+    ro ch = Channel[int].new(1)
+    ch.tx.send(7)
+    supervised {
+        select {
+            Some(v) = ch.rx if false => { println("got ${v}") }
+        }
+        println("fell through")
+    }
+    ro r = ch.rx.recv()
+    println("left ${r}")
+}

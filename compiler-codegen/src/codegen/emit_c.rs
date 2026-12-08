@@ -52969,86 +52969,16 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.line(&format!("nova_unit {};", result_tmp));
         self.var_types.insert(result_tmp.clone(), "nova_unit".to_string());
 
-        // --- Single-arm fast path ---
-        if n_ch == 1 && !has_default {
-            let arm = arms.iter().find(|a| !matches!(a.op, SelectOp::Default)).unwrap();
-            match &arm.op {
-                SelectOp::Recv { binding, none_arm, chan } => {
-                    let ch = self.emit_expr(chan)?;
-                    let opt_tmp = self.fresh_tmp_named("sel_opt");
-                    self.line(&format!("NovaOpt_nova_int {} = nova_chan_reader_recv({});", opt_tmp, ch));
-                    // Plan 173 Ф.3 п.3: recv-arm dispatch различает результат:
-                    //   `Some(v) = rx` → fires только на Some (tag==Some);
-                    //   `None = rx`    → fires только на None/closed (tag==None);
-                    //   `_ = rx`       → fires на любой результат (value ИЛИ closed).
-                    let cond = if *none_arm {
-                        format!("{}.tag == NOVA_TAG_Option_None", opt_tmp)
-                    } else if binding.is_some() {
-                        format!("{}.tag == NOVA_TAG_Option_Some", opt_tmp)
-                    } else {
-                        // _ = rx: fired whenever recv completed (value or closed)
-                        "1".to_string()
-                    };
-                    self.line(&format!("if ({}) {{", cond));
-                    self.indent += 1;
-                    if let Some(b) = binding {
-                        self.line(&format!("nova_int {} = {}.value;", Self::mangle_field_name(b), opt_tmp));
-                        self.var_types.insert(b.clone(), "nova_int".to_string());
-                    }
-                    if let Some(g) = &arm.guard {
-                        let gv = self.emit_expr(g)?;
-                        self.line(&format!("if ({}) {{", gv));
-                        self.indent += 1;
-                    }
-                    let block_id = self.enter_defer_scope(&arm.body, false);
-                    for stmt in &arm.body.stmts { self.emit_stmt(stmt)?; }
-                    // [M-select-arm-trailing-call-dropped] (concurrency-stress-d415):
-                    // discard via `let _ = ...` silently dropped the C text for
-                    // expr kinds that DON'T self-materialize a statement (e.g. a
-                    // bare method call like `branch.store(1)` — only ExprKind::Assign
-                    // self-emits its own line). Match the codegen-wide convention
-                    // (see spawn/orphan body emit, if-let body emit, etc.): a
-                    // discarded trailing value in a void-context block MUST be
-                    // wrapped in `(void)(...)` so it actually lands in the output.
-                    if let Some(tr) = &arm.body.trailing {
-                        let v = self.emit_expr(tr)?;
-                        self.line(&format!("(void)({});", v));
-                    }
-                    self.leave_defer_scope(block_id);
-                    if arm.guard.is_some() {
-                        self.indent -= 1;
-                        self.line("}");
-                    }
-                    self.indent -= 1;
-                    self.line("}");
-                }
-                SelectOp::Send { chan, value } => {
-                    let ch = self.emit_expr(chan)?;
-                    let v = self.emit_expr(value)?;
-                    self.line(&format!("nova_chan_writer_send({}, {});", ch, v));
-                    if let Some(g) = &arm.guard {
-                        let gv = self.emit_expr(g)?;
-                        self.line(&format!("if ({}) {{", gv));
-                        self.indent += 1;
-                    }
-                    let block_id = self.enter_defer_scope(&arm.body, false);
-                    for stmt in &arm.body.stmts { self.emit_stmt(stmt)?; }
-                    // [M-select-arm-trailing-call-dropped]: see fast-path Recv arm above.
-                    if let Some(tr) = &arm.body.trailing {
-                        let v = self.emit_expr(tr)?;
-                        self.line(&format!("(void)({});", v));
-                    }
-                    self.leave_defer_scope(block_id);
-                    if arm.guard.is_some() {
-                        self.indent -= 1;
-                        self.line("}");
-                    }
-                }
-                SelectOp::Default => unreachable!(),
-            }
-            return Ok(result_tmp);
-        }
-
+        /* D94 rule 7, registry 221.1 (the lone `Some(v)` arm over a closed
+         * channel): a select of ONE arm takes the same SelectCtx path as any
+         * other. A fast path used to lower it to a bare `recv()` guarded by
+         * the arm's tag, and the norm of the full path never ran: a lone
+         * `Some(v)` arm over a closed empty channel fell through the
+         * statement instead of «all channels closed»; the guard was asked
+         * AFTER the value was taken, so a disabled arm lost a value; a lone
+         * `None` arm took a buffered value and dropped it. The outcome of a
+         * select must depend on neither its arm count nor where it stands.
+         * `n_ch == 1 && has_default` already went the full way. */
         // --- Full SelectCtx path ---
         // Plan 44.1 Ф.3-extended: per-call adaptive storage.
         // Эмитим локальные массивы ровно n_ch размера (compound literal
