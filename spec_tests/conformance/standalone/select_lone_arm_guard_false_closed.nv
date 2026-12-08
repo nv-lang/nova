@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_RUNTIME_PANIC select: all channels closed
+//
+// D94 rule 7 over ONE arm with a FALSE guard: a lone `Some(v) = rx if g`
+// over a closed empty channel. A disabled arm takes no value, so nothing
+// can ever unblock it, and the outcome is the one a closed channel gives
+// any select: «all channels closed» — the same as with a true guard
+// (select_lone_arm_guard_enabled_closed). Over an open channel the same
+// arm waits instead (select_lone_arm_guard_false_open).
+//
+// Closed before the select is entered: no sleep, no order.
+
+module standalone.select_lone_arm_guard_false_closed
+
+fn main() Io -> () {
+    ro ch = Channel[int].new(1)
+    ch.tx.close()
+    ro g = 1 > 2
+    supervised {
+        select {
+            Some(v) = ch.rx if g => { println("got ${v}") }
+        }
+        println("fell through")
+    }
+    println("after")
+}

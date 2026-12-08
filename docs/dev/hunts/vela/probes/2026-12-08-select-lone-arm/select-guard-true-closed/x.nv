@@ -1,0 +1,15 @@
+// closed channel, lone Some arm, guard TRUE
+module standalone.wdp1
+
+fn main() Io -> () {
+    ro ch = Channel[int].new(1)
+    ch.tx.close()
+    ro g = 2 > 1
+    supervised {
+        select {
+            Some(v) = ch.rx if g => { println("got ${v}") }
+        }
+        println("fell through")
+    }
+    println("after")
+}

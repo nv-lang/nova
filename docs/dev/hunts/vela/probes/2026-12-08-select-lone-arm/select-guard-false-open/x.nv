@@ -1,0 +1,21 @@
+// open empty channel, lone Some arm, guard FALSE, a value arrives from a sibling; no default
+module standalone.wdp2
+
+fn send_later(tx ChanWriter[int]) -> () {
+    tx.send(7)
+}
+
+fn main() Io -> () {
+    ro ch = Channel[int].new(1)
+    ro g = 1 > 2
+    supervised {
+        spawn { send_later(ch.tx) }
+        select {
+            Some(v) = ch.rx if g => { println("got ${v}") }
+        }
+        println("fell through")
+    }
+    ro r = ch.rx.try_recv()
+    println("left ${r}")
+    println("after")
+}

@@ -1,0 +1,29 @@
+// probe 1c: two Some arms, both channels closed one after the other while parked
+module standalone.nvchan_select_close_hang
+
+import std.concurrency.nvchan.{Chan}
+import std.runtime.sync.{AtomicInt}
+import std.time.duration
+
+fn main() Io -> () {
+    ro c = Chan[int].new(1)
+    ro d = Chan[int].new(1)
+    mut done = AtomicInt.new(0)
+    supervised {
+        spawn {
+            select {
+                Some(v) = c.rx => { done.store(10) }
+                Some(v) = d.rx => { done.store(20 + v) }
+            }
+            done.store(100)
+        }
+        spawn {
+            20.to_millis().sleep()
+            c.tx.close()
+            20.to_millis().sleep()
+            d.tx.close()
+            done.store(5)
+        }
+    }
+    println("after done=${done.load()}")
+}

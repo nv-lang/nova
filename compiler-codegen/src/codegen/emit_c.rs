@@ -52969,19 +52969,131 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.line(&format!("nova_unit {};", result_tmp));
         self.var_types.insert(result_tmp.clone(), "nova_unit".to_string());
 
-        // --- Single-arm fast path ---
-        if n_ch == 1 && !has_default {
+        /* D94 rule 7, registry 221.1 (the lone arm over a closed channel):
+         * the outcome of a select depends on neither its arm count nor
+         * where it stands. A fast path used to lower one arm to a bare
+         * `recv()`/`send()` guarded by the arm's tag, and the norm of the
+         * full path never ran: a lone `Some(v)` arm over a closed empty
+         * channel fell through the statement instead of «all channels
+         * closed», the guard was asked AFTER the value was taken, a lone
+         * send arm ran its body over a closed channel. The fast path is
+         * back for what is PROVEN equivalent to the full path (owner's word
+         * 2026-12-08; probes: docs/dev/hunts/vela/2026-12-08-select-lone-arm.md):
+         * the bare primitive carries the full path's waiting norm itself
+         * (a close while parked re-checked after the park, В6 fired before
+         * cancel), and the two NOVA_THROW sites below carry rule 7. */
+        /* A lone arm on the fast path:
+         *   - `Some(v) = rx`, `_ = rx`, `tx.send(v)` without a guard: the
+         *     bare `recv`/`send` — it waits, retries a spurious wake and
+         *     reports a close exactly as SelectCtx does.
+         *   - any arm WITH A GUARD: the guard decides once the channel is
+         *     ready and BEFORE anything is taken (wait rule В6; owner's
+         *     decision 2026-12-08, awaits its D-block) — see below.
+         * A lone `None = rx` without a guard takes the full path: its
+         * readiness is «closed+empty» and it never takes a value, which a
+         * bare `recv()` cannot say. */
+        let lone_fast = n_ch == 1 && !has_default && arms.iter().any(|a| {
+            !matches!(a.op, SelectOp::Default)
+                && (a.guard.is_some()
+                    || !matches!(&a.op, SelectOp::Recv { none_arm: true, .. }))
+        });
+        if lone_fast {
             let arm = arms.iter().find(|a| !matches!(a.op, SelectOp::Default)).unwrap();
             match &arm.op {
                 SelectOp::Recv { binding, none_arm, chan } => {
                     let ch = self.emit_expr(chan)?;
                     let opt_tmp = self.fresh_tmp_named("sel_opt");
-                    self.line(&format!("NovaOpt_nova_int {} = nova_chan_reader_recv({});", opt_tmp, ch));
+                    let mut done_tmp: Option<String> = None;
+                    let none_c = if *none_arm { "1" } else { "0" };
+                    if let Some(g) = &arm.guard {
+                        /* Wait rule В6, the lone guarded arm (owner's word
+                         * 2026-12-08, awaits its D-block; channels.h,
+                         * nova_chan_reader_wait_ready): over an open channel
+                         * the arm waits until it could fire, the guard is
+                         * asked once — then, and BEFORE anything is taken.
+                         * A disabled arm takes no value: it waits for the
+                         * close (rule 7: «all channels closed») or a cancel.
+                         * The channel expression is evaluated once. */
+                        let ch_tmp = self.fresh_tmp_named("sel_ch");
+                        let asked = self.fresh_tmp_named("sel_g_asked");
+                        let gv = self.fresh_tmp_named("sel_g");
+                        let done = self.fresh_tmp_named("sel_done");
+                        let rdy = self.fresh_tmp_named("sel_ready");
+                        /* Only a `None` arm fires from its loop; a value arm
+                         * dispatches on the result of the take below. */
+                        if *none_arm { done_tmp = Some(done.clone()); }
+                        /* A `None` arm never reads it; a value arm assigns
+                         * it before the read. */
+                        self.line(&format!(
+                            "NovaOpt_nova_int {} = {{ .tag = NOVA_TAG_Option_None, .value = 0 }};",
+                            opt_tmp
+                        ));
+                        self.line(&format!("Nova_ChanReader* {} = ({});", ch_tmp, ch));
+                        self.line(&format!("int {} = 0;", asked));
+                        self.line(&format!("int {} = 0;", gv));
+                        self.line(&format!("int {} = 0;", done));
+                        self.line("for (;;) {");
+                        self.indent += 1;
+                        /* Nothing is asked for but the close once the guard
+                         * has said false; a `None` arm asks for nothing else
+                         * from the start. */
+                        self.line(&format!(
+                            "int {} = nova_chan_reader_wait_ready({}, (({none_c}) || (!{gv} && {asked})) ? 1 : 0);",
+                            rdy, ch_tmp, none_c = none_c, gv = gv, asked = asked
+                        ));
+                        self.line(&format!("if (!{}) {{", asked));
+                        self.indent += 1;
+                        let gexpr = self.emit_expr(g)?;
+                        self.line(&format!("{} = 1;", asked));
+                        self.line(&format!("{} = ({}) ? 1 : 0;", gv, gexpr));
+                        self.indent -= 1;
+                        self.line("}");
+                        self.line(&format!("if ({} == 2) {{", rdy));
+                        self.indent += 1;
+                        if *none_arm {
+                            /* A `None` arm owes no value: a close with the
+                             * guard true is the arm firing, as in any
+                             * other select. */
+                            self.line(&format!("if ({}) {{ {} = 1; break; }}", gv, done));
+                        }
+                        /* D94 rule 7: nothing can ever unblock this arm. */
+                        self.line("NOVA_THROW(\"select: all channels closed\");");
+                        self.indent -= 1;
+                        self.line("}");
+                        self.line(&format!("if ({}) {{ break; }}", gv));
+                        self.indent -= 1;
+                        self.line("}");
+                        self.line(&format!("if (!{}) {{", done));
+                        self.indent += 1;
+                        self.line(&format!(
+                            "{opt} = nova_chan_reader_recv({ch});",
+                            opt = opt_tmp, ch = ch_tmp
+                        ));
+                        self.indent -= 1;
+                        self.line("}");
+                    } else {
+                        self.line(&format!(
+                            "NovaOpt_nova_int {} = nova_chan_reader_recv({});", opt_tmp, ch));
+                    }
+                    /* D94 rule 7 (registry 221.1): a `Some(v)` arm owes a value;
+                     * `recv()` answers `None` only for a closed empty channel.
+                     * The full path throws on it; the old fast path skipped the
+                     * body and fell through the statement, exit 0. */
+                    if binding.is_some() && !*none_arm {
+                        self.line(&format!("if ({}.tag == NOVA_TAG_Option_None) {{", opt_tmp));
+                        self.indent += 1;
+                        self.line("NOVA_THROW(\"select: all channels closed\");");
+                        self.indent -= 1;
+                        self.line("}");
+                    }
                     // Plan 173 Ф.3 п.3: recv-arm dispatch различает результат:
                     //   `Some(v) = rx` → fires только на Some (tag==Some);
                     //   `None = rx`    → fires только на None/closed (tag==None);
                     //   `_ = rx`       → fires на любой результат (value ИЛИ closed).
-                    let cond = if *none_arm {
+                    // A guarded `None` arm fires on the `done` flag its loop set.
+                    let cond = if let Some(done) = &done_tmp {
+                        done.clone()
+                    } else if *none_arm {
                         format!("{}.tag == NOVA_TAG_Option_None", opt_tmp)
                     } else if binding.is_some() {
                         format!("{}.tag == NOVA_TAG_Option_Some", opt_tmp)
@@ -52994,11 +53106,6 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     if let Some(b) = binding {
                         self.line(&format!("nova_int {} = {}.value;", Self::mangle_field_name(b), opt_tmp));
                         self.var_types.insert(b.clone(), "nova_int".to_string());
-                    }
-                    if let Some(g) = &arm.guard {
-                        let gv = self.emit_expr(g)?;
-                        self.line(&format!("if ({}) {{", gv));
-                        self.indent += 1;
                     }
                     let block_id = self.enter_defer_scope(&arm.body, false);
                     for stmt in &arm.body.stmts { self.emit_stmt(stmt)?; }
@@ -53015,22 +53122,67 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         self.line(&format!("(void)({});", v));
                     }
                     self.leave_defer_scope(block_id);
-                    if arm.guard.is_some() {
-                        self.indent -= 1;
-                        self.line("}");
-                    }
                     self.indent -= 1;
                     self.line("}");
                 }
                 SelectOp::Send { chan, value } => {
                     let ch = self.emit_expr(chan)?;
-                    let v = self.emit_expr(value)?;
-                    self.line(&format!("nova_chan_writer_send({}, {});", ch, v));
+                    let sent = self.fresh_tmp_named("sel_sent");
                     if let Some(g) = &arm.guard {
-                        let gv = self.emit_expr(g)?;
+                        /* Wait rule В6, the send twin: the guard is asked once
+                         * the channel could take the value, and only a `true`
+                         * sends (channels.h, nova_chan_writer_wait_ready). The
+                         * channel expression is evaluated once; the value once,
+                         * at the send. */
+                        let ch_tmp = self.fresh_tmp_named("sel_ch");
+                        let asked = self.fresh_tmp_named("sel_g_asked");
+                        let gv = self.fresh_tmp_named("sel_g");
+                        let rdy = self.fresh_tmp_named("sel_ready");
+                        self.line(&format!("Nova_ChanWriter* {} = ({});", ch_tmp, ch));
+                        self.line(&format!("int {} = 0;", asked));
+                        self.line(&format!("int {} = 0;", gv));
+                        self.line(&format!("int {} = 0;", sent));
+                        self.line("for (;;) {");
+                        self.indent += 1;
+                        self.line(&format!(
+                            "int {} = nova_chan_writer_wait_ready({}, (!{gv} && {asked}) ? 1 : 0);",
+                            rdy, ch_tmp, gv = gv, asked = asked
+                        ));
+                        self.line(&format!("if (!{}) {{", asked));
+                        self.indent += 1;
+                        let gexpr = self.emit_expr(g)?;
+                        self.line(&format!("{} = 1;", asked));
+                        self.line(&format!("{} = ({}) ? 1 : 0;", gv, gexpr));
+                        self.indent -= 1;
+                        self.line("}");
+                        /* D94 rule 7: a closed channel never takes the value. */
+                        self.line(&format!("if ({} == 2) {{", rdy));
+                        self.indent += 1;
+                        self.line("NOVA_THROW(\"select: all channels closed\");");
+                        self.indent -= 1;
+                        self.line("}");
+                        self.line(&format!("if ({}) {{ break; }}", gv));
+                        self.indent -= 1;
+                        self.line("}");
                         self.line(&format!("if ({}) {{", gv));
                         self.indent += 1;
+                        let v = self.emit_expr(value)?;
+                        self.line(&format!("{} = nova_chan_writer_send({}, {});", sent, ch_tmp, v));
+                        self.indent -= 1;
+                        self.line("}");
+                    } else {
+                        let v = self.emit_expr(value)?;
+                        self.line(&format!("int {} = nova_chan_writer_send({}, {});", sent, ch, v));
                     }
+                    /* D94 rule 7: `send()` answers `false` only for a closed channel
+                     * (channels.h, nova_chan_writer_send). The full path throws
+                     * on it; the old fast path dropped the answer and ran the
+                     * body as if the value had been delivered. */
+                    self.line(&format!("if (!{}) {{", sent));
+                    self.indent += 1;
+                    self.line("NOVA_THROW(\"select: all channels closed\");");
+                    self.indent -= 1;
+                    self.line("}");
                     let block_id = self.enter_defer_scope(&arm.body, false);
                     for stmt in &arm.body.stmts { self.emit_stmt(stmt)?; }
                     // [M-select-arm-trailing-call-dropped]: see fast-path Recv arm above.
@@ -53039,10 +53191,6 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         self.line(&format!("(void)({});", v));
                     }
                     self.leave_defer_scope(block_id);
-                    if arm.guard.is_some() {
-                        self.indent -= 1;
-                        self.line("}");
-                    }
                 }
                 SelectOp::Default => unreachable!(),
             }

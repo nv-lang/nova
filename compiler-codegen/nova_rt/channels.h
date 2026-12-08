@@ -96,6 +96,14 @@ struct BaseWaiter {
     BaseWaiter*        prev;
     nova_atomic_int    fired;
     nova_atomic_bool   cancelled;
+    /* Wait rule В6, the lone guarded arm: a peek waiter is registered to
+     * be TOLD that the channel changed, never to receive a value. The wake
+     * helpers mark it `fired` and leave it in the list without a hand-off
+     * (for a peek waiter `fired` means «look again», not «a value arrived»)
+     * and go on looking for a waiter that takes the value. Set by
+     * nova_chan_reader_wait_ready / nova_chan_writer_wait_ready only; every
+     * other site initialises it to false. */
+    bool               peek;
 };
 
 /* ChannelWaiter — for plain recv/send park. Identical layout to BaseWaiter. */
@@ -290,11 +298,18 @@ static inline int _nova_channel_wake_recv_with_value(Nova_ChannelState* st,
         if (nova_aint_cas_weak_release(&w->fired, &expected, 1)) {
             /* Won the CAS. Plan 44.1 R8-6: direct-copy value в recv_val
              * field (раньше через send_val type-pun — semantically dirty
-             * для T-generic refactor). */
-            w->recv_val = value;
-            _nova_waiter_unlink_locked(w);
+             * для T-generic refactor). A peek waiter (BaseWaiter.peek)
+             * takes nothing: it stays in the list and the value is still
+             * looked up a receiver for. */
+            bool peek = w->peek;
+            if (!peek) {
+                w->recv_val = value;
+                _nova_waiter_unlink_locked(w);
+            }
             nova_sched_wake(w->scope, w->slot);
-            return 1;
+            if (!peek) return 1;
+            w = next;
+            continue;
         }
         /* CAS failed: another wake already claimed this waiter. Lazy unlink
          * (it's now considered dead). */
@@ -318,13 +333,20 @@ static inline int _nova_channel_wake_send(Nova_ChannelState* st) {
         }
         int32_t expected = 0;
         if (nova_aint_cas_weak_release(&w->fired, &expected, 1)) {
-            /* Won the CAS — promote waiter's send_val into buffer. */
-            int64_t tail = (st->head + st->count) % st->cap;
-            st->buf[tail] = w->send_val;
-            st->count++;
-            _nova_waiter_unlink_locked(w);
+            /* Won the CAS — promote waiter's send_val into buffer. A peek
+             * waiter (BaseWaiter.peek) is only told that room appeared:
+             * nothing is promoted and it stays in the list. */
+            bool peek = w->peek;
+            if (!peek) {
+                int64_t tail = (st->head + st->count) % st->cap;
+                st->buf[tail] = w->send_val;
+                st->count++;
+                _nova_waiter_unlink_locked(w);
+            }
             nova_sched_wake(w->scope, w->slot);
-            return 1;
+            if (!peek) return 1;
+            w = next;
+            continue;
         }
         _nova_waiter_unlink_locked(w);
         w = next;
@@ -426,6 +448,7 @@ static inline NovaOpt_nova_int nova_chan_reader_recv(Nova_ChanReader* rx) {
     w->recv_val = 0;
     w->next     = NULL;
     w->prev     = NULL;
+    w->peek     = false;
     nova_aint_init(&w->fired, 0);
     nova_abool_init(&w->cancelled, false);
     _nova_waiter_insert_locked(w);
@@ -464,7 +487,15 @@ static inline NovaOpt_nova_int nova_chan_reader_recv(Nova_ChanReader* rx) {
      * Honoring `w->cancelled` too closes that gap without changing the
      * same-scope case at all (there `w->cancelled` and `sc->cancel_requested`
      * are always both true together — same stop_cb, same caller). */
-    if (nova_abool_load(&sc->cancel_requested) || nova_abool_load(&w->cancelled)) {
+    /* Wait rule В6 (one outcome per wait; readiness beats cancellation —
+     * convention §16, owner's word pending in §16.1): `fired` is read
+     * BEFORE the cancel check. A sender that won the CAS under this lock
+     * already returned `true` for the value it copied into recv_val; a
+     * cancel landing between that hand-off and our resume used to throw
+     * CANCEL here and the value reached nobody (registry 221.1 №2159). */
+    int32_t fired = nova_aint_load(&w->fired);
+    if (!fired &&
+        (nova_abool_load(&sc->cancel_requested) || nova_abool_load(&w->cancelled))) {
         if (w->channel) _nova_waiter_unlink_locked(w);
         nova_park_mutex_unlock(&st->mu);
         nova_throw_cancel_reason(
@@ -473,7 +504,6 @@ static inline NovaOpt_nova_int nova_chan_reader_recv(Nova_ChanReader* rx) {
     }
 
     /* Plan 44.1 R8-6: wake helper writes в recv_val (раньше через send_val). */
-    int32_t fired = nova_aint_load(&w->fired);
     if (fired) {
         nova_int v = w->recv_val;
         /* waiter already unlinked by wake helper */
@@ -500,6 +530,93 @@ static inline NovaOpt_nova_int nova_chan_reader_recv(Nova_ChanReader* rx) {
      * — loop back and re-park. Returning None here lied «closed» to the
      * consumer (see function header). */
     nova_park_mutex_unlock(&st->mu);
+  }
+}
+
+/* Wait rule В6, the lone arm with a guard (owner's decision 2026-12-08,
+ * awaits its D-block): over an OPEN channel the arm waits until it COULD
+ * fire, and only then is its guard asked — and asked BEFORE anything is
+ * taken. The first lowering took the value and asked after, so a disabled
+ * arm lost it; the full SelectCtx path asks up front and a disabled lone
+ * arm is «select: no enabled arm» at once.
+ *
+ * A peek waiter (BaseWaiter.peek) is parked on the channel: it is woken
+ * when the channel changes and never receives a value, so a disabled arm
+ * leaves every value where it is. Returns, with nothing taken:
+ *   1 — a value is in the buffer (closed_only == 0 only);
+ *   2 — the channel is closed (with closed_only == 1, whatever is buffered).
+ * closed_only == 1 asks for nothing but the close: the guard has already
+ * answered false, the arm can never fire, and the select ends only with
+ * the close (rule 7 D94, the caller throws) or with a cancel. Each round
+ * is ended by an event (a wake or a close); a round with nothing new parks
+ * again — no spinning.
+ *
+ * A cancel outranks a channel that is merely ready: nothing was taken, so
+ * nothing is lost, and the wait throws CANCEL (readiness beats cancellation
+ * only for a value already handed over, as in recv). */
+static inline int nova_chan_reader_wait_ready(Nova_ChanReader* rx, int closed_only) {
+    Nova_ChannelState* st = rx->state;
+  for (;;) {
+    nova_park_mutex_lock(&st->mu);
+    if (!closed_only && st->count > 0) {
+        nova_park_mutex_unlock(&st->mu);
+        return 1;
+    }
+    if (nova_abool_load(&st->closed)) {
+        nova_park_mutex_unlock(&st->mu);
+        return 2;
+    }
+
+    NovaFiberQueue* sc = _nova_active_scope;
+    int             sl = _nova_active_slot;
+    if (!sc || sl < 0) {
+        nova_park_mutex_unlock(&st->mu);
+        nova_throw(nova_str_from_cstr("select called outside fiber context"));
+    }
+
+#if (defined(__linux__) || defined(__APPLE__))
+    /* Stack-allocated — arena GC root покрывает suspended fiber stacks
+     * (the reasoning of nova_chan_reader_recv). */
+    BaseWaiter w_storage;
+    BaseWaiter* w = &w_storage;
+#else
+    BaseWaiter* w = (BaseWaiter*)nova_alloc(sizeof(BaseWaiter));
+#endif
+    w->scope    = sc;
+    w->slot     = sl;
+    w->channel  = st;
+    w->is_recv  = true;
+    w->send_val = 0;
+    w->recv_val = 0;
+    w->next     = NULL;
+    w->prev     = NULL;
+    w->peek     = true;
+    nova_aint_init(&w->fired, 0);
+    nova_abool_init(&w->cancelled, false);
+    _nova_waiter_insert_locked(w);
+
+    nova_sched_register_pending(sc, sl, w, _nova_channel_waiter_stop_cb);
+    /* [221.1 #2050]: an already-cancelled waiter must not park — see recv. */
+    if (nova_abool_load(&w->cancelled)) {
+        nova_park_mutex_unlock(&st->mu);
+    } else {
+        nova_sched_park_with_unlock(sc, sl, _nova_unlock_mutex_cb, &st->mu);
+    }
+    nova_sched_unregister_pending(sc, sl);
+
+    nova_park_mutex_lock(&st->mu);
+    if (w->channel) _nova_waiter_unlink_locked(w);
+    /* Plan 221.1 №165: `w->cancelled` too — a directly wrapped
+     * `supervised(cancel:/timeout:)` reaches this waiter by a targeted
+     * single-slot wake (see recv). */
+    if (nova_abool_load(&sc->cancel_requested) || nova_abool_load(&w->cancelled)) {
+        nova_park_mutex_unlock(&st->mu);
+        nova_throw_cancel_reason(
+            nova_str_from_cstr("scope cancelled"),
+            sc->cancel_reason_ptr);
+    }
+    nova_park_mutex_unlock(&st->mu);
+    /* A wake with nothing this call asks for: park again. */
   }
 }
 
@@ -627,6 +744,7 @@ static inline nova_bool nova_chan_writer_send(Nova_ChanWriter* tx, nova_int v) {
     w->recv_val = 0;
     w->next     = NULL;
     w->prev     = NULL;
+    w->peek     = false;
     nova_aint_init(&w->fired, 0);
     nova_abool_init(&w->cancelled, false);
     _nova_waiter_insert_locked(w);
@@ -648,7 +766,13 @@ static inline nova_bool nova_chan_writer_send(Nova_ChanWriter* tx, nova_int v) {
      * как Fail в supervised_run.
      * Plan 221.1 №165: also honor `w->cancelled` — see nova_chan_reader_recv's
      * matching comment above (same rationale, `send()` twin). */
-    if (nova_abool_load(&sc->cancel_requested) || nova_abool_load(&w->cancelled)) {
+    /* Wait rule В6: `fired` before the cancel check, as in recv. A receiver
+     * that won the CAS under this lock already took `send_val` (into its
+     * own result or into the buffer); the transfer happened, and the
+     * sender reports it — a CANCEL here reported a send that never was. */
+    int32_t fired = nova_aint_load(&w->fired);
+    if (!fired &&
+        (nova_abool_load(&sc->cancel_requested) || nova_abool_load(&w->cancelled))) {
         if (w->channel) _nova_waiter_unlink_locked(w);
         nova_park_mutex_unlock(&st->mu);
         nova_throw_cancel_reason(
@@ -657,7 +781,6 @@ static inline nova_bool nova_chan_writer_send(Nova_ChanWriter* tx, nova_int v) {
     }
 
     /* fired=1 means recv-side / close picked us up. If close — return false. */
-    int32_t fired = nova_aint_load(&w->fired);
     nova_bool closed_now = nova_abool_load(&st->closed) ||
                            nova_abool_load(&st->reader_closed);
     if (w->channel) _nova_waiter_unlink_locked(w);
@@ -757,6 +880,74 @@ static inline nova_int  nova_chan_writer_len(Nova_ChanWriter* tx) {
     nova_park_mutex_unlock(&tx->state->mu);
     return n;
 }
+/* The send twin of nova_chan_reader_wait_ready: a lone send arm with a
+ * guard waits until the channel could take its value (a parked sender
+ * exists only over a full buffer, so room is what a take gives back),
+ * then the guard is asked, and only a `true` sends. Returns, with nothing
+ * sent: 1 — there is room; 2 — the channel is closed for sends. A peek
+ * waiter in the send list is marked `fired` by _nova_channel_wake_send
+ * and left there: its value is not promoted. */
+static inline int nova_chan_writer_wait_ready(Nova_ChanWriter* tx, int closed_only) {
+    Nova_ChannelState* st = tx->state;
+  for (;;) {
+    nova_park_mutex_lock(&st->mu);
+    if (!closed_only && st->count < st->cap) {
+        nova_park_mutex_unlock(&st->mu);
+        return 1;
+    }
+    if (nova_abool_load(&st->closed) || nova_abool_load(&st->reader_closed)) {
+        nova_park_mutex_unlock(&st->mu);
+        return 2;
+    }
+
+    NovaFiberQueue* sc = _nova_active_scope;
+    int             sl = _nova_active_slot;
+    if (!sc || sl < 0) {
+        nova_park_mutex_unlock(&st->mu);
+        nova_throw(nova_str_from_cstr("select called outside fiber context"));
+    }
+
+#if (defined(__linux__) || defined(__APPLE__))
+    BaseWaiter w_storage;
+    BaseWaiter* w = &w_storage;
+#else
+    BaseWaiter* w = (BaseWaiter*)nova_alloc(sizeof(BaseWaiter));
+#endif
+    w->scope    = sc;
+    w->slot     = sl;
+    w->channel  = st;
+    w->is_recv  = false;
+    w->send_val = 0;
+    w->recv_val = 0;
+    w->next     = NULL;
+    w->prev     = NULL;
+    w->peek     = true;
+    nova_aint_init(&w->fired, 0);
+    nova_abool_init(&w->cancelled, false);
+    _nova_waiter_insert_locked(w);
+
+    nova_sched_register_pending(sc, sl, w, _nova_channel_waiter_stop_cb);
+    /* [221.1 #2050]: an already-cancelled waiter must not park — see send. */
+    if (nova_abool_load(&w->cancelled)) {
+        nova_park_mutex_unlock(&st->mu);
+    } else {
+        nova_sched_park_with_unlock(sc, sl, _nova_unlock_mutex_cb, &st->mu);
+    }
+    nova_sched_unregister_pending(sc, sl);
+
+    nova_park_mutex_lock(&st->mu);
+    if (w->channel) _nova_waiter_unlink_locked(w);
+    if (nova_abool_load(&sc->cancel_requested) || nova_abool_load(&w->cancelled)) {
+        nova_park_mutex_unlock(&st->mu);
+        nova_throw_cancel_reason(
+            nova_str_from_cstr("scope cancelled"),
+            sc->cancel_reason_ptr);
+    }
+    nova_park_mutex_unlock(&st->mu);
+    /* A wake with nothing this call asks for: park again. */
+  }
+}
+
 static inline nova_int  nova_chan_writer_capacity(Nova_ChanWriter* tx) {
     return (nova_int)tx->state->cap;
 }
@@ -832,6 +1023,7 @@ static inline SelectCtx nova_select_init(int n_arms,
         ctx.waiters[i].base.prev     = NULL;
         nova_aint_init(&ctx.waiters[i].base.fired, 0);
         nova_abool_init(&ctx.waiters[i].base.cancelled, false);
+        ctx.waiters[i].base.peek     = false;
         ctx.waiters[i].arm_idx       = i;
     }
     return ctx;
@@ -988,6 +1180,37 @@ static inline void _nova_sel_waiter_unlink_locked(SelectWaiter* w) {
     _nova_waiter_unlink_locked(&w->base);
 }
 
+/* D94 rule 7: count the arms that could still unblock this select — an
+ * enabled arm whose channel is not closed, or a closed one that still owes
+ * a value (a recv arm over a non-empty buffer). Each channel is read under
+ * its own lock. 0 means the select has no outcome left: the pre-check
+ * throws on it, and so does the exit of a park that started when the
+ * count was positive. */
+static inline int _nova_select_count_live(SelectCtx* ctx) {
+    int live = 0;
+    for (int i = 0; i < ctx->n_arms; i++) {
+        SelectSlot* arm = &ctx->arms[i];
+        if (!arm->chan || !arm->guard) continue;
+        nova_park_mutex_lock(&arm->chan->mu);
+        nova_bool cl  = nova_abool_load(&arm->chan->closed);
+        nova_bool rcl = nova_abool_load(&arm->chan->reader_closed);
+        /* Plan 173 Ф.3 п.3: a closed+empty recv arm owes nothing; a `None`
+         * arm over a closed channel waits for nothing either (its buffered
+         * values are a sibling `Some` arm's to drain — no extra waiter). */
+        if (arm->is_recv && cl && (arm->chan->count == 0 || arm->want_none)) {
+            nova_park_mutex_unlock(&arm->chan->mu);
+            continue;
+        }
+        if (!arm->is_recv && (cl || rcl)) {
+            nova_park_mutex_unlock(&arm->chan->mu);
+            continue;
+        }
+        nova_park_mutex_unlock(&arm->chan->mu);
+        live++;
+    }
+    return live;
+}
+
 static inline nova_bool _nova_select_ready(void* arg) {
     SelectCtx* ctx = (SelectCtx*)arg;
     if (nova_abool_load(&ctx->scope->cancel_requested)) return true;
@@ -1013,7 +1236,13 @@ static inline nova_bool _nova_select_ready(void* arg) {
         nova_park_mutex_unlock(&st->mu);
         if (ready) return true;
     }
-    return false;
+    /* A channel closed while we were parked unlinks its waiter and wakes
+     * us with no value transferred (nova_chan_writer_close). Nothing is
+     * ready then — and if no arm can unblock any more, re-parking would
+     * wait for a waker that no longer exists (registry 221.1, the close
+     * of a parked `Some` arm). Leaving the park is the only move;
+     * nova_select_park re-counts under the lock and throws. */
+    return _nova_select_count_live(ctx) == 0;
 }
 
 /* Park until one select arm becomes ready. ctx->scope and ctx->slot must
@@ -1055,23 +1284,10 @@ static inline void nova_select_park(SelectCtx* ctx) {
         return;
     }
 
-    /* D94 Ф.6 (pre-check): count arms that could ever unblock us. */
-    int can_unblock = 0;
-    for (i = 0; i < n; i++) {
-        SelectSlot* arm = &ctx->arms[i];
-        if (!arm->chan || !arm->guard) continue;
-        Nova_ChannelState* st = arm->chan;
-        nova_bool cl = nova_abool_load(&st->closed);
-        nova_bool rcl = nova_abool_load(&st->reader_closed);
-        /* Plan 173 Ф.3 п.3: closed+empty recv не разблокирует; `None=rx` на
-         * ЛЮБОМ closed-канале тоже (closed+empty уже сработал бы в
-         * try_immediate до park; closed+буфер — None-арм ждёт пустоты, но
-         * дренаж — задача sibling `Some`-арма; лишний None-waiter не вешаем). */
-        if (arm->is_recv && cl && (st->count == 0 || arm->want_none)) continue;
-        if (!arm->is_recv && (cl || rcl)) continue;
-        can_unblock++;
-    }
-    if (can_unblock == 0) {
+    /* D94 Ф.6 (pre-check): count arms that could ever unblock us
+     * (the count and its Plan 173 Ф.3 п.3 exclusions live in
+     * _nova_select_count_live). */
+    if (_nova_select_count_live(ctx) == 0) {
         nova_throw(nova_str_from_cstr("select: all channels closed"));
     }
 
@@ -1082,108 +1298,135 @@ static inline void nova_select_park(SelectCtx* ctx) {
         abort();
     }
 
-    /* Register a SelectWaiter on every enabled arm's channel waiter-list.
-     * Each channel is locked individually for registration.
-     *
-     * Race window between two registrations is fine: a producer that
-     * fires waiter i fires its CAS; post-park retry of try_immediate
-     * sees the consumed state and picks the winner. */
-    int registered = 0;
-    for (i = 0; i < n; i++) {
-        SelectSlot*   arm = &ctx->arms[i];
-        SelectWaiter*   w = &ctx->waiters[i];
-        w->base.channel = NULL;
-        w->base.scope = NULL;
-        if (!arm->chan || !arm->guard) continue;
-        Nova_ChannelState* st = arm->chan;
-        nova_park_mutex_lock(&st->mu);
-        nova_bool cl  = nova_abool_load(&st->closed);
-        nova_bool rcl = nova_abool_load(&st->reader_closed);
-        /* Plan 173 Ф.3 п.3: не регистрируем waiter на closed-канал для recv
-         * (closed+empty) и для `None=rx` на любом closed (см. can_unblock). */
-        if ((arm->is_recv && cl && (st->count == 0 || arm->want_none)) ||
-            (!arm->is_recv && (cl || rcl))) {
-            nova_park_mutex_unlock(&st->mu);
-            continue;
-        }
-        w->base.scope    = scope;
-        w->base.slot     = slot;
-        w->base.channel  = st;
-        w->base.is_recv  = arm->is_recv;
-        w->base.send_val = arm->send_val;
-        w->base.recv_val = 0;
-        w->base.next     = NULL;
-        w->base.prev     = NULL;
-        nova_aint_init(&w->base.fired, 0);
-        nova_abool_init(&w->base.cancelled, false);
-        w->arm_idx       = i;
-        _nova_waiter_insert_locked(&w->base);
-        nova_park_mutex_unlock(&st->mu);
-        nova_sched_register_pending(scope, slot, w, _nova_select_waiter_stop_cb);
-        registered++;
-    }
-
-    if (registered) nova_sched_park_until(scope, slot, _nova_select_ready, ctx);
-    nova_sched_unregister_pending(scope, slot);
-
-    /* Unlink remaining waiters under their channel's lock. */
-    for (i = 0; i < n; i++) {
-        SelectWaiter* w = &ctx->waiters[i];
-        if (!w->base.scope) continue;
-        Nova_ChannelState* st = ctx->arms[i].chan;
-        nova_park_mutex_lock(&st->mu);
-        if (w->base.channel) {
-            _nova_waiter_unlink_locked(&w->base);
-        }
-        nova_park_mutex_unlock(&st->mu);
-    }
-
-    /* Plan 49 Ф.2: kind=CANCEL (select-сайт).
-     * Plan 221.1 №165: also honor any arm's `w->base.cancelled` — same
-     * rationale as nova_chan_reader_recv/send above (a directly, non-
-     * `spawn`'d nested `supervised(cancel:/timeout:)` reaches select's
-     * waiters via a targeted single-slot wake, which stamps `cancelled` on
-     * each registered SelectWaiter's base but is invisible to a check of
-     * `scope->cancel_requested` alone — `scope` here is the OWNER's real
-     * ambient scope, D439). */
-    nova_bool _nv_sel_cancelled = nova_abool_load(&scope->cancel_requested);
-    if (!_nv_sel_cancelled) {
+    /* One round = register on every arm, park, decide. A round that ends
+     * with no winner and at least one live arm (the readiness that woke
+     * us was taken by another fiber before we resumed) starts the next
+     * round; one with no live arm left throws below. */
+    for (;;) {
+        /* Register a SelectWaiter on every enabled arm's channel waiter-list.
+         * Each channel is locked individually for registration.
+         *
+         * Race window between two registrations is fine: a producer that
+         * fires waiter i fires its CAS; post-park retry of try_immediate
+         * sees the consumed state and picks the winner. */
+        int registered = 0;
         for (i = 0; i < n; i++) {
-            if (nova_abool_load(&ctx->waiters[i].base.cancelled)) {
-                _nv_sel_cancelled = true;
+            SelectSlot*   arm = &ctx->arms[i];
+            SelectWaiter*   w = &ctx->waiters[i];
+            w->base.channel = NULL;
+            w->base.scope = NULL;
+            if (!arm->chan || !arm->guard) continue;
+            Nova_ChannelState* st = arm->chan;
+            nova_park_mutex_lock(&st->mu);
+            nova_bool cl  = nova_abool_load(&st->closed);
+            nova_bool rcl = nova_abool_load(&st->reader_closed);
+            /* Plan 173 Ф.3 п.3: не регистрируем waiter на closed-канал для recv
+             * (closed+empty) и для `None=rx` на любом closed (см.
+             * _nova_select_count_live). */
+            if ((arm->is_recv && cl && (st->count == 0 || arm->want_none)) ||
+                (!arm->is_recv && (cl || rcl))) {
+                nova_park_mutex_unlock(&st->mu);
+                continue;
+            }
+            w->base.scope    = scope;
+            w->base.slot     = slot;
+            w->base.channel  = st;
+            w->base.is_recv  = arm->is_recv;
+            w->base.send_val = arm->send_val;
+            w->base.recv_val = 0;
+            w->base.next     = NULL;
+            w->base.prev     = NULL;
+            nova_aint_init(&w->base.fired, 0);
+            nova_abool_init(&w->base.cancelled, false);
+            w->base.peek     = false;
+            w->arm_idx       = i;
+            _nova_waiter_insert_locked(&w->base);
+            nova_park_mutex_unlock(&st->mu);
+            nova_sched_register_pending(scope, slot, w, _nova_select_waiter_stop_cb);
+            registered++;
+        }
+
+        if (registered) nova_sched_park_until(scope, slot, _nova_select_ready, ctx);
+        nova_sched_unregister_pending(scope, slot);
+
+        /* Unlink remaining waiters under their channel's lock. */
+        for (i = 0; i < n; i++) {
+            SelectWaiter* w = &ctx->waiters[i];
+            if (!w->base.scope) continue;
+            Nova_ChannelState* st = ctx->arms[i].chan;
+            nova_park_mutex_lock(&st->mu);
+            if (w->base.channel) {
+                _nova_waiter_unlink_locked(&w->base);
+            }
+            nova_park_mutex_unlock(&st->mu);
+        }
+
+        /* Plan 49 Ф.2: kind=CANCEL (select-сайт).
+         * Plan 221.1 №165: also honor any arm's `w->base.cancelled` — same
+         * rationale as nova_chan_reader_recv/send above (a directly, non-
+         * `spawn`'d nested `supervised(cancel:/timeout:)` reaches select's
+         * waiters via a targeted single-slot wake, which stamps `cancelled` on
+         * each registered SelectWaiter's base but is invisible to a check of
+         * `scope->cancel_requested` alone — `scope` here is the OWNER's real
+         * ambient scope, D439). */
+        /* Identify the winning arm. First check fired flags (a producer's wake
+         * helper already CAS'd one of our waiters and copied value into its
+         * recv_val via direct-copy, Plan 44.1 R8-6). Read BEFORE the cancel
+         * check (wait rule В6, readiness beats cancellation): a wake helper
+         * that won the CAS took the value out of its channel for us; a
+         * cancel landing between that and our resume used to throw CANCEL
+         * and the value reached nobody. Only a FIRED arm outranks the
+         * cancel — a state that is merely ready still yields to it. */
+        ctx->which = -1;
+        for (i = 0; i < n; i++) {
+            SelectWaiter* w = &ctx->waiters[i];
+            if (nova_aint_load(&w->base.fired)) {
+                ctx->which = w->arm_idx;
+                ctx->recv_val = w->base.recv_val;  /* direct-copy carrier */
                 break;
             }
         }
-    }
-    if (_nv_sel_cancelled) {
-        nova_throw_cancel_reason(
-            nova_str_from_cstr("scope cancelled"),
-            scope->cancel_reason_ptr);
-    }
 
-    /* Identify the winning arm. First check fired flags (a producer's wake
-     * helper already CAS'd one of our waiters and copied value into its
-     * recv_val via direct-copy, Plan 44.1 R8-6). */
-    ctx->which = -1;
-    for (i = 0; i < n; i++) {
-        SelectWaiter* w = &ctx->waiters[i];
-        if (nova_aint_load(&w->base.fired)) {
-            ctx->which = w->arm_idx;
-            ctx->recv_val = w->base.recv_val;  /* direct-copy carrier */
-            break;
+        if (ctx->which < 0) {
+            nova_bool _nv_sel_cancelled = nova_abool_load(&scope->cancel_requested);
+            if (!_nv_sel_cancelled) {
+                for (i = 0; i < n; i++) {
+                    if (nova_abool_load(&ctx->waiters[i].base.cancelled)) {
+                        _nv_sel_cancelled = true;
+                        break;
+                    }
+                }
+            }
+            if (_nv_sel_cancelled) {
+                nova_throw_cancel_reason(
+                    nova_str_from_cstr("scope cancelled"),
+                    scope->cancel_reason_ptr);
+            }
         }
-    }
-    /* No waiter fired — try_immediate retry handles closed-channels case
-     * (wildcard) and any state that changed between registration unlinks. */
-    if (ctx->which < 0) {
-        nova_select_try_immediate(ctx);
-    }
+        /* No waiter fired — try_immediate retry handles closed-channels case
+         * (wildcard) and any state that changed between registration unlinks. */
+        if (ctx->which < 0) {
+            nova_select_try_immediate(ctx);
+        }
+        /* Still no winner. No arm can unblock any more — every value arm
+         * is closed and empty (the close landed while we were parked):
+         * the same outcome the pre-check gives two closed channels, not an
+         * endless park. Otherwise the readiness that woke us is gone
+         * (another fiber took the value): register afresh and park again. */
+        if (ctx->which < 0) {
+            if (_nova_select_count_live(ctx) == 0) {
+                nova_throw(nova_str_from_cstr("select: all channels closed"));
+            }
+            continue;
+        }
 
-    /* Plan 44.1 Ф.2 B7 + audit round 7: fire on_select_lost callbacks for
-     * arms that did not win. Через shared helper (см. try_immediate path).
-     * Если try_immediate уже отстрелял callback'и для нашей ветки —
-     * повторный вызов безопасен (NovaAfterState `cancelled` flag идемпотентен). */
-    _nova_select_fire_lost(ctx);
+        /* Plan 44.1 Ф.2 B7 + audit round 7: fire on_select_lost callbacks for
+         * arms that did not win. Через shared helper (см. try_immediate path).
+         * Если try_immediate уже отстрелял callback'и для нашей ветки —
+         * повторный вызов безопасен (NovaAfterState `cancelled` flag идемпотентен). */
+        _nova_select_fire_lost(ctx);
+        return;
+    }
 }
 
 /* ── Plan 65 Ф.11: Timer observability counters ────────────────────

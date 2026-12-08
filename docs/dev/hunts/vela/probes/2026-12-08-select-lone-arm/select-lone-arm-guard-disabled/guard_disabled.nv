@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Probe, NOT a norm: the lone guarded arm awaits the owner's word
+// (2026-12-08-select-lone-arm.md, «Охрани́тель»). cmd.sh prints what the tree
+// does with a lone `Some(v) = rx if g` arm over an OPEN channel when a value
+// arrives and `g` is false; the current tree keeps the old behaviour — the
+// value is taken, then the guard is asked, the arm does not fire and the
+// statement falls through. Was a fixture pinning the other outcome (the
+// guard asked up front, «select: no enabled arm»); moved here when the
+// integrator did not accept that panic as a consequence of D94 rule 7.
+
+module standalone.select_lone_arm_guard_disabled
+
+fn main() Io -> () {
+    ro ch = Channel[int].new(1)
+    ch.tx.send(7)
+    supervised {
+        select {
+            Some(v) = ch.rx if false => { println("got ${v}") }
+        }
+        println("fell through")
+    }
+    ro r = ch.rx.try_recv()
+    println("left ${r}")
+}

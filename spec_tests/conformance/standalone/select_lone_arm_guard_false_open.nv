@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT left Some(7)
+// EXPECT_STDOUT guard asked 1
+//
+// Wait rule В6 over ONE arm: a lone `Some(v) = rx if g` with a FALSE guard
+// over an OPEN channel (owner's decision 2026-12-08, awaits its D-block).
+// The arm waits until it could fire, the guard is asked then — once — and
+// BEFORE anything is taken: a disabled arm leaves the value in the channel
+// and keeps waiting (the select ends with a cancel here). The guard itself
+// raises the cancel, so it is asked exactly once and the wait after its
+// answer is what the cancel ends. Before the fix
+// the codegen lowered the arm to a bare `recv()`: the value was taken
+// first, the guard answered false, the statement fell through and the
+// sender's 7 reached nobody («left None»).
+//
+// No sleep: the sender's cancel is the last event, after its value.
+
+module standalone.select_lone_arm_guard_false_open
+
+import std.runtime.sync.{AtomicInt}
+
+fn ask_and_cancel(mut asked AtomicInt, tok CancelToken) -> bool {
+    asked.store(asked.load() + 1)
+    tok.cancel("lone disabled arm")
+    1 > 2
+}
+
+fn put(tx ChanWriter[int]) -> () {
+    tx.send(7)
+}
+
+fn main() Io -> () {
+    ro ch = Channel[int].new(1)
+    ro tok = CancelToken.new()
+    mut asked = AtomicInt.new(0)
+    supervised(cancel: tok) {
+        spawn { put(ch.tx) }
+        select {
+            Some(v) = ch.rx if ask_and_cancel(asked, tok) => { println("got ${v}") }
+        }
+        println("fell through")
+    }
+    println("left ${ch.rx.try_recv()}")
+    println("guard asked ${asked.load()}")
+}

@@ -1,0 +1,22 @@
+// probe 2a: INTRINSIC channel, lone Some arm in the scope body, closed and empty.
+// The first version of this probe never closed its channel: the select was
+// right to park on an open empty channel forever, and the hang it reported was
+// the probe's own, not the defect's (2026-12-08-select-lone-arm.md). The
+// defect is the quiet exit 0 the same form gives once the channel IS closed.
+module standalone.select_lone_arm_closed
+
+fn main() Io -> () {
+    ro ch = Channel[int].new(1)
+    ro tx = ch.tx
+    ro rx = ch.rx
+    tx.close()
+    println("before supervised")
+    supervised {
+        println("in body")
+        select {
+            Some(v) = rx => { println("got ${v}") }
+        }
+        println("select returned without a branch")
+    }
+    println("after")
+}

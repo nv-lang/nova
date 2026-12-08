@@ -1,0 +1,29 @@
+// probe 5: wait rule V5 — the state of a channel after a cancelled recv: no stale waiter
+module standalone.chan_cancel_state
+
+import std.runtime.sync.{AtomicInt}
+import std.time.duration
+
+fn cancel_after(d Duration, tok CancelToken) -> () {
+    d.sleep()
+    tok.cancel("v5 probe")
+}
+
+fn main() Io -> () {
+    ro ch = Channel[int].new(1)
+    ro tok = CancelToken.new()
+    mut ran_past = AtomicInt.new(0)
+    supervised(cancel: tok) {
+        spawn {
+            ro _ = ch.rx.recv()
+            ran_past.store(1)
+        }
+        spawn { cancel_after(20.to_millis(), tok) }
+    }
+    assert(ran_past.load() == 0)
+    // A later send must reach a later recv: the cancelled waiter took itself off the list.
+    assert(ch.tx.send(7))
+    assert(ch.rx.recv() == Some(7))
+    assert(ch.rx.try_recv() == None)
+    println("v5 ok")
+}
