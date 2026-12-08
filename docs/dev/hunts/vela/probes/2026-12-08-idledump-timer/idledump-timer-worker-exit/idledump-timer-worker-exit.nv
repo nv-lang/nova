@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// A probe, not a corpus fixture: on the tree it was written against it dies
+// with SIGSEGV on exit when NOVA_WATCHDOG_DUMP_IDLE_SECS is set (registry
+// 221.1, №TBD, the idle-dump timer outliving its worker). The corpus twin
+// is spec_tests/conformance/standalone/vela_idledump_timer_outlives_worker.nv.
+//
+// A nested supervised scope joins on a worker thread; its join starts the
+// thread-local idle-dump timer on the worker's own loop. The process prints
+// its last line and exits; the stop of the pool runs that loop once more.
+
+module standalone.probe_vela_idledump_timer_worker_exit
+
+fn main() {
+    supervised {
+        spawn {
+            supervised {
+                spawn {
+                    ()
+                }
+            }
+        }
+    }
+    println("probe idledump-timer-worker-exit finished")
+}

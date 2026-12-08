@@ -1625,6 +1625,11 @@ static void _worker_main(void* arg) {
         _worker_after_resume(w, co, ro, 1);
     }
     _nova_active_slot = -1;
+    /* Rule V8: close the thread-local diagnostic timer while this thread
+     * and its TLS are alive. nova_runtime_shutdown runs this worker's loop
+     * once more after the join; a timer handle left in the dead TLS block
+     * made that run read freed memory (fibers.h, _nova_idledump_thread_exit). */
+    _nova_idledump_thread_exit();
     /* Plan 44.7: worker thread exiting — its preempt_flag (in NovaWorker,
      * freed by shutdown) must not be dereferenced again. */
     _nova_preempt_ptr = NULL;

@@ -4367,6 +4367,27 @@ static inline void _nova_idledump_disarm(NovaIdleDumpState* st) {
     st->armed = 0;
     if (_nova_idledump_active == st) _nova_idledump_active = st->prev;
 }
+/* Rule V8 (stop is a state): a diagnostic handle must not outlive its
+ * owner. The timer above lives in this thread's TLS and on this thread's
+ * loop. On a worker the TLS block dies with the thread at
+ * `uv_thread_join`, while the loop is run once more by
+ * `nova_runtime_shutdown` (net closes) -- the first `uv_run` walked the
+ * timer heap, read the dead block and the process died with SIGSEGV on
+ * its way out (15 of 15 runs, registry 221.1). The thread that owns both
+ * closes the handle while it is still alive. `uv_close` alone is not
+ * enough: the first version stopped here and the stop tail still died --
+ * the handle stayed linked in the loop's handle queue, which is walked by
+ * the same `uv_run` (gdb: `handle_queue.prev` inside the dead TLS block).
+ * The queue entry is removed by the closing phase, so the loop is pumped
+ * once right here, by its own thread. */
+static inline void _nova_idledump_thread_exit(void) {
+    if (!_nova_idledump_timer_started) return;
+    uv_timer_stop(&_nova_idledump_timer);
+    uv_close((uv_handle_t*)&_nova_idledump_timer, NULL);
+    uv_run(nova_current_loop(), UV_RUN_NOWAIT);
+    _nova_idledump_timer_started = 0;
+    _nova_idledump_active = NULL;
+}
 
 /* Plan 83.11 §12.31: wait for driver to finish processing any in-flight
  * CANCEL_SCOPE jobs that hold a pointer to this scope. NovaFiberQueue is
