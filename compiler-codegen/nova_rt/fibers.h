@@ -1656,6 +1656,12 @@ typedef struct NovaCancelToken {
     NovaCancelResourceCb*     cleanup_cbs;
     int                       cleanup_count;
     int                       cleanup_cap;
+    /* The one primitive of the cancel side of the token (registry 221.1,
+     * park core): cancel() claims the cancellation under it against other
+     * cancels, and register_resource() appends under it against a cancel
+     * that is already running its callbacks. Initialized by
+     * nova_cancel_token_new; never destroyed (the token is GC-managed). */
+    nova_mutex_t              _cancel_lock;
 } NovaCancelToken;
 
 /* Аллокация GC-managed токена. nova_alloc zero-инициализирует — все поля
@@ -1687,7 +1693,9 @@ static inline NovaCancelToken* nova_cancel_token_new(void) {
      * (nova_alloc_uncollectable, см. nova_scope_pin_ctx выше) — 30/30 @10k.
      * Токен сам остаётся collectable (nova_alloc): ctx_pins[] держит его
      * живым, отдельный uncollectable per-token больше не нужен. */
-    return (NovaCancelToken*)nova_alloc(sizeof(NovaCancelToken));
+    NovaCancelToken* t = (NovaCancelToken*)nova_alloc(sizeof(NovaCancelToken));
+    nova_mutex_init(&t->_cancel_lock);
+    return t;
 }
 
 /* Привязать токен к scope'у (вызывается emit_supervised при входе).
@@ -1794,9 +1802,18 @@ static inline int nova_cancel_token_register_resource(NovaCancelToken* t,
                                                       void* handle,
                                                       NovaCancelResourceCb cb) {
     if (!t || !cb || !handle) return -1;
+    /* Appended under the token's lock: a cancel that already passed its
+     * flag check must not run its callbacks over a list this registration
+     * is still writing, and this registration must not land in a list the
+     * cancel has already detached. Either the registration is in the list
+     * before the cancel takes the lock, or it finds the token cancelled
+     * and runs its callback itself. */
+    nova_mutex_lock(&t->_cancel_lock);
     if (nova_abool_load(&t->cancel_requested)) {
         /* Late registration: token уже cancelled — выполняем cleanup
-         * сразу, не записываем в список. */
+         * сразу, не записываем в список. Outside the lock: the callback
+         * may touch the token. */
+        nova_mutex_unlock(&t->_cancel_lock);
         cb(handle);
         return -1;
     }
@@ -1819,15 +1836,22 @@ static inline int nova_cancel_token_register_resource(NovaCancelToken* t,
     int slot = t->cleanup_count++;
     t->cleanup_handles[slot] = handle;
     t->cleanup_cbs[slot]     = cb;
+    nova_mutex_unlock(&t->_cancel_lock);
     return slot;
 }
 
 /* Plan 65 Ф.10: unregister cancel resource (timer fired naturally, etc).
  * Idempotent — slot может быть уже -1 или соответствовать уже-cleared entry. */
 static inline void nova_cancel_token_unregister_resource(NovaCancelToken* t, int slot) {
-    if (!t || slot < 0 || slot >= t->cleanup_count) return;
+    if (!t || slot < 0) return;
+    nova_mutex_lock(&t->_cancel_lock);
+    if (slot >= t->cleanup_count) {
+        nova_mutex_unlock(&t->_cancel_lock);
+        return;
+    }
     t->cleanup_handles[slot] = NULL;
     t->cleanup_cbs[slot]     = NULL;
+    nova_mutex_unlock(&t->_cancel_lock);
 }
 
 /* Forward decl — full definition further down (Plan 174/D349 section).
@@ -1841,23 +1865,39 @@ static inline void nova_scope_deliver_cancel(NovaFiberQueue* q, void* reason_ptr
  * (first-cancel-wins) — как в Go context.Cause. */
 static inline void nova_cancel_token_cancel_reason(NovaCancelToken* t, void* reason_ptr) {
     if (!t) return;
-    if (nova_abool_load(&t->cancel_requested)) return;  /* idempotent — first-cancel-wins */
-    nova_abool_store(&t->cancel_requested, true);
+    /* First-cancel-wins is decided under the token's lock, not by a
+     * load-then-store (registry 221.1, park core): two cancels that both
+     * read "not cancelled" used to overwrite each other's reason and run
+     * the resource callbacks twice. The winner publishes the reason and
+     * then the flag (the flag's release store carries the reason to every
+     * acquire that sees it), and detaches the resource list in the same
+     * critical section -- a registration that appended under the lock is
+     * in it, one that comes later finds the flag and runs its own
+     * callback. */
+    nova_mutex_lock(&t->_cancel_lock);
+    if (nova_abool_load(&t->cancel_requested)) {
+        nova_mutex_unlock(&t->_cancel_lock);
+        return;  /* idempotent — first-cancel-wins */
+    }
     t->reason_ptr = reason_ptr;
     t->has_reason = true;
+    void**               cb_handles = t->cleanup_handles;
+    NovaCancelResourceCb* cb_cbs    = t->cleanup_cbs;
+    int                  cb_count   = t->cleanup_count;
+    t->cleanup_handles = NULL;
+    t->cleanup_cbs     = NULL;
+    t->cleanup_count   = 0;
+    t->cleanup_cap     = 0;
+    nova_abool_store(&t->cancel_requested, true);
+    nova_mutex_unlock(&t->_cancel_lock);
     /* Plan 65 Ф.10: invoke registered cancel-resource cleanup callbacks
      * (timers, FDs, etc.) BEFORE waking parked fibers — так resource
-     * shutdown viewable как atomic с cancel propagation. */
-    for (int i = 0; i < t->cleanup_count; i++) {
-        if (t->cleanup_cbs[i] && t->cleanup_handles[i]) {
-            NovaCancelResourceCb cb = t->cleanup_cbs[i];
-            void* h = t->cleanup_handles[i];
-            /* Clear slot BEFORE invoking, so a cb that calls unregister
-             * (idempotent path) sees a no-op. */
-            t->cleanup_handles[i] = NULL;
-            t->cleanup_cbs[i]     = NULL;
-            cb(h);
-        }
+     * shutdown viewable как atomic с cancel propagation. Outside the
+     * lock: a callback may register or unregister on this token. The list
+     * is detached, so an unregister from a callback finds no slot: a
+     * no-op. */
+    for (int i = 0; i < cb_count; i++) {
+        if (cb_cbs[i] && cb_handles[i]) cb_cbs[i](cb_handles[i]);
     }
     if (t->bound_scope) {
         /* [221.1 #2050] Deliver only to a scope that still carries THIS
