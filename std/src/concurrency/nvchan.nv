@@ -626,6 +626,19 @@ fn Chan[T] mut @park_recv() -> () {
             @recv_hint_scope = tok.scope
             @recv_hint_slot = tok.slot
             @recv_hint_seq.store(2)
+            // The slot is released on EVERY exit from the park — the cancel
+            // throw included. The waiter itself undoes its entry (the
+            // waiting rule В5): a slot left armed sent the next waker
+            // through a stale token, and that wake reached nobody.
+            defer {
+                if !@recv_hint_seq.exchange_if(2, 0) {
+                    loop {
+                        if @recv_hint_seq.exchange_if(4, 0) {
+                            break
+                        }
+                    }
+                }
+            }
             // The predicate captures CELL HANDLES, not `@`: a method-self
             // capture in a closure is not emitted (nova_self undeclared).
             ro p_tail = @ring_tail
@@ -636,20 +649,19 @@ fn Chan[T] mut @park_recv() -> () {
                 ParkOutcome.ParkWoken => {}
                 ParkOutcome.ParkTimedOut => {}   // no timeout: unreachable
             }
-            // Only the owner releases the slot: either while it is still
-            // unclaimed (2), or after the waker has copied the token (4).
-            if !@recv_hint_seq.exchange_if(2, 0) {
-                // The waker owns the token fields while the slot is claimed.
-                // Its 3 -> 4 section has no suspension point.
-                loop {
-                    if @recv_hint_seq.exchange_if(4, 0) {
-                        break
-                    }
-                }
-            }
+            // Only the owner releases the slot (the deferred block above):
+            // either while it is still unclaimed (2), or after the waker
+            // has copied the token (4); the waker's 3 -> 4 section has no
+            // suspension point.
         } else {
             // Overflow lane: publish-then-recheck, then the condvar.
             @parked_recv.fetch_add(1)
+            // The same undo for the overflow lane's entry: a cancel thrown
+            // out of the wait used to skip the decrement, and the inflated
+            // count outlived the waiter.
+            defer {
+                @parked_recv.fetch_sub(1)
+            }
             if @ring_len() == 0 && !@closed.load() {
                 consume guard = @mutex.lock()
                 if @ring_len() == 0 && !@closed.load() {
@@ -674,6 +686,16 @@ fn Chan[T] mut @park_send() -> () {
             @send_hint_scope = tok.scope
             @send_hint_slot = tok.slot
             @send_hint_seq.store(2)
+            // Released on every exit — see the recv side.
+            defer {
+                if !@send_hint_seq.exchange_if(2, 0) {
+                    loop {
+                        if @send_hint_seq.exchange_if(4, 0) {
+                            break
+                        }
+                    }
+                }
+            }
             ro p_tail = @ring_tail
             ro p_head = @ring_head
             ro p_closed = @closed
@@ -683,19 +705,16 @@ fn Chan[T] mut @park_send() -> () {
                 ParkOutcome.ParkWoken => {}
                 ParkOutcome.ParkTimedOut => {}
             }
-            // Only the owner releases the slot: either while it is still
-            // unclaimed (2), or after the waker has copied the token (4).
-            if !@send_hint_seq.exchange_if(2, 0) {
-                // The waker owns the token fields while the slot is claimed.
-                // Its 3 -> 4 section has no suspension point.
-                loop {
-                    if @send_hint_seq.exchange_if(4, 0) {
-                        break
-                    }
-                }
-            }
+            // Only the owner releases the slot (the deferred block above):
+            // either while it is still unclaimed (2), or after the waker
+            // has copied the token (4); the waker's 3 -> 4 section has no
+            // suspension point.
         } else {
             @parked_send.fetch_add(1)
+            // The same undo — see the recv side.
+            defer {
+                @parked_send.fetch_sub(1)
+            }
             if @ring_len() == @cap && !@closed.load() {
                 consume guard = @mutex.lock()
                 if @ring_len() == @cap && !@closed.load() {
