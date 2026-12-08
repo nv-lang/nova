@@ -13,7 +13,8 @@ is refused now: what the refusals mean and the three ways to cure each one.
 
 The check is switched off by default at the time of this writing and is
 turned on by the `NOVA_EXCLUSIVE=1` environment variable; see
-[The switch](#the-switch). Norm: D493 with its two amendments of 2026-12-08.
+[The switch](#the-switch). Norm: D493 with its amendment of 2026-12-08 and the three supplements to it
+of the same day.
 
 For the boundary forms themselves read
 [structured concurrency](structured-concurrency.md); for `consume` read
@@ -194,10 +195,34 @@ fn main() Detach -> () {
 ```
 
 Then a marked argument is refused where it is passed, at the caller's
-registration line, with the name of your parameter in the message. A
-requirement is drawn along the whole chain up to the boundary: every
-function that forwards the value to the boundary declares it too, the way
-`F: Send` is written in Rust.
+registration line, with the name of your parameter in the message.
+
+The requirement is declared once, in the slot, and it protects the
+boundary by itself. A function that only forwards the value — calls it in
+sequence, outside any fiber boundary — declares nothing: the mark is a
+property of the value, not of the row of the function that happens to
+call it. A helper between the author of the closure and the boundary
+keeps its plain row, exactly as a Rust function calling a `!Send`
+closure in sequence needs no `Send` bound.
+
+**Where the prohibition is written.** Five forms, one rule — the
+prohibition belongs to the declaration of the slot:
+
+* a concrete row — `forbid` opens the prohibitions, with no comma before
+  it: `fn() Net Time forbid Exclusive -> ServerResponse`;
+* a row variable — the bound carries the guarantee: `Handler[E forbid
+  Exclusive]`. A variable bound as `[E effects]` takes the effects of the
+  actual value but not its prohibitions, so it proves nothing against
+  `Exclusive` — only `[E forbid Exclusive]` does;
+* not at the place of use — `Handler[Net Time]` names the effects of the
+  argument; the prohibition is not written inside the type argument
+  there, the carrier declares it once;
+* not in a named function — its row says what the function does, and
+  `fn g() Io forbid Db -> ()` is an error; the prohibition is the
+  contract of a slot: a parameter's type, a field, a bound;
+* a bare carrier name — with a row variable of the same name in scope,
+  `Handler` is read by the carrier's own parameter, and `Handler[Io]` by
+  the frame's variable.
 
 ## How to read the refusals
 
@@ -313,14 +338,15 @@ cure is remedy three: `forbid Exclusive` in the parameter's type (the
 accepted code is above), or `[E forbid Exclusive]` on the function. A
 parameter that carries the marker itself is refused with the same code.
 
-**`E_UNDECLARED_MARKER_EFFECT` — a named function calls a value that carries
-the marker and declares nothing.** Marker effects are strict: they are not a
-warning you can suppress, and `#allow_transit` does not apply to them. This
-is the first refusal that appears when a marked closure reaches an ordinary
-helper:
+**No refusal: a helper calls a marked value in sequence.** A named function
+that only calls a marked value — sequentially, outside any fiber boundary —
+gets no refusal, and its own row carries no marker. There is no
+`E_UNDECLARED_MARKER_EFFECT` any more: the mark is a property of the value,
+not of the row of each function up the call chain, and nothing is declared
+"transitively". This compiles as it is:
 
 ```nova
-fn run(f fn() Exclusive -> ()) -> () {
+fn run(f fn() -> ()) -> () {
     f()
 }
 
@@ -331,29 +357,13 @@ fn main() {
 }
 ```
 
-```text
-error: [E_UNDECLARED_MARKER_EFFECT] call to `f` requires marker effect `Exclusive`, not declared in the enclosing function's signature and not handled by an enclosing `with Exclusive = …` block (… NOVA_EXCLUSIVE=1; D493 §1 … marker effects are strict: `#allow_transit` and `transit_effects` do not suppress this class). Hint: add `Exclusive` to the enclosing fn's effect-row.
-```
-
-The fixit is machine-applicable: it adds `Exclusive` to the effect row of the
-enclosing function. The row then travels upwards — every caller of that
-function has to declare it too — so read this refusal as a question: why
-does a marked closure come here at all? In a helper that has no boundary in
-it, the cure is at the caller, the same three: here `acc` becomes an
-`AtomicInt`, no marker is inferred, and the helper keeps its plain row:
-
-```nova
-import std.runtime.sync.{AtomicInt}
-
-fn run(f fn() -> ()) -> () {
-    f()
-}
-
-fn main() {
-    mut acc = AtomicInt.new(0)
-    run(|| { ro _ = acc.fetch_add(1) })
-}
-```
+The value is still marked, and it is still refused where it matters: pass
+it to `run_later` above, to a `forbid Exclusive` slot or to a boundary, and
+the refusal is `E_FIBER_UNSAFE_ARG` or `E_FIBER_UNSAFE_CALL`. The guarantee
+is given by the `forbid Exclusive` of the boundary's slot, not by the rows
+of the functions on the way to it. If the value has to cross the boundary,
+the cure is at the state, the same three remedies: here `acc` becomes an
+`AtomicInt`, no marker is inferred, and nothing is refused anywhere.
 
 ## False marks
 
