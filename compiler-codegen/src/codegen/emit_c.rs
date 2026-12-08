@@ -11755,9 +11755,131 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         let rt = self.resolved_types.get(&call_id)?;
         let crate::types::ResolvedType::Named { name, args, .. } = rt else { return None };
         if name != "Option" || args.len() != 1 { return None; }
-        let c = self.resolved_type_to_c(&args[0]).ok()?;
-        if c.is_empty() || c == "nova_int" { return None; }
+        // The element is lowered EXACTLY the way the whole `Option[T]` lowers
+        // its payload (`resolved_type_to_c`'s `"Option"` arm): a callable
+        // goes through `resolved_type_clos_ptr_c` first. The bare
+        // `resolved_type_to_c` maps a fn type to `void*`, so a
+        // `Channel[fn(..) -> ..]` used to build its `NovaOpt_void_p` — the
+        // name the runtime already declares in `array.h` (redefinition), and a
+        // layout different from the `NovaOpt_NovaClosBase_p` the `Some(f)`
+        // consumer of the same call is typed with (registry 221.1, plan 279
+        // P14). `void*` here is a proxy for "erased" (fn, `any`, `*()`): the
+        // declared type is then `NovaOpt_nova_int`, which is what the runtime
+        // call returns as is — no adapter.
+        let c = match self.resolved_type_clos_ptr_c(&args[0]) {
+            Some(clos) => clos,
+            None => self.resolved_type_to_c(&args[0]).ok()?,
+        };
+        if c.is_empty() || c == "nova_int" || c == "void*" { return None; }
         Some(c)
+    }
+
+    /// Is `name` declared as a free fn / builtin anywhere in this compile unit
+    /// (by any of the maps the free-function arm of `emit_call` reads)?
+    fn name_is_declared_free_fn(&self, name: &str) -> bool {
+        let free_key = (String::new(), name.to_string());
+        self.mono_fn_decls.contains_key(name)
+            || self.method_overloads.contains_key(&free_key)
+            || self.fn_module_map.contains_key(name)
+            || self.external_registry.by_key.contains_key(&free_key)
+    }
+
+    /// Registry 221.1 (plan 279 P14): `(param C types, return C type)` of a
+    /// LOCAL callable, read from the resolved type of the callee expression
+    /// (`emit_call`'s `local fn value` arm). `None` when the expression is not
+    /// a fn type or a fn-newtype — anything else keeps its own dispatch.
+    fn local_fn_value_sig(&self, callee_id: crate::ast::ExprId) -> Option<(Vec<String>, String)> {
+        if !callee_id.is_set() { return None; }
+        self.fn_value_sig_from_rt(self.resolved_types.get(&callee_id)?)
+    }
+
+    /// The signature of a resolved fn type or fn-newtype; `None` for anything
+    /// else.
+    fn fn_value_sig_from_rt(&self, rt: &crate::types::ResolvedType) -> Option<(Vec<String>, String)> {
+        use crate::types::ResolvedType as R;
+        let param_tys: Vec<String>;
+        let ret_ty: String;
+        match rt {
+            R::Func { params, ret, .. } => {
+                param_tys = params.iter()
+                    .map(|p| self.resolved_type_to_c(p).ok())
+                    .collect::<Option<Vec<_>>>()?;
+                ret_ty = match &**ret {
+                    R::Unit => "nova_unit".to_string(),
+                    r => self.resolved_type_to_c(r).ok()?,
+                };
+            }
+            R::Named { name, args, .. } if args.is_empty() => {
+                let crate::ast::TypeRef::Func { params, return_type, .. } =
+                    self.fn_newtype_sigs.get(name)? else { return None };
+                param_tys = params.iter()
+                    .map(|p| self.type_ref_to_c(p).ok())
+                    .collect::<Option<Vec<_>>>()?;
+                ret_ty = match return_type.as_ref().map(|t| (**t).clone()) {
+                    None | Some(crate::ast::TypeRef::Unit(_)) => "nova_unit".to_string(),
+                    Some(t) => self.type_ref_to_c(&t).ok()?,
+                };
+            }
+            _ => return None,
+        }
+        Some((param_tys, ret_ty))
+    }
+
+    /// `(binding name, signature)` of every fn value bound by `pat` against
+    /// the resolved type `rt` — `Ident`, a named `Binding`, the first `Or`
+    /// alternative and the payload of `Some`. Empty for any other shape.
+    fn pattern_fn_value_sigs(
+        &self,
+        pat: &Pattern,
+        rt: &crate::types::ResolvedType,
+    ) -> Vec<(String, (Vec<String>, String))> {
+        use crate::types::ResolvedType as R;
+        let sig = |rt: &R| self.fn_value_sig_from_rt(rt);
+        match pat {
+            Pattern::Ident { name, .. } => sig(rt).map(|s| vec![(name.clone(), s)]).unwrap_or_default(),
+            Pattern::Binding { name, inner, .. } => {
+                let mut out = sig(rt).map(|s| vec![(name.clone(), s)]).unwrap_or_default();
+                out.extend(self.pattern_fn_value_sigs(inner, rt));
+                out
+            }
+            Pattern::Or { alternatives, .. } => alternatives
+                .first()
+                .map(|p| self.pattern_fn_value_sigs(p, rt))
+                .unwrap_or_default(),
+            Pattern::Variant { path, kind, .. } => {
+                let R::Named { name, args, .. } = rt else { return vec![] };
+                if name != "Option" || path.last().map(String::as_str) != Some("Some") || args.len() != 1 {
+                    return vec![];
+                }
+                let VariantPatternKind::Tuple { patterns, .. } = kind else { return vec![] };
+                match patterns.first() {
+                    Some(p) if patterns.len() == 1 => self.pattern_fn_value_sigs(p, &args[0]),
+                    _ => vec![],
+                }
+            }
+            _ => vec![],
+        }
+    }
+
+    /// Puts the signatures of `pattern_fn_value_sigs` into `fn_param_sigs`
+    /// (the name-keyed map every `let` of a callable writes) and returns what
+    /// they replaced, for `restore_fn_param_sigs`.
+    fn register_pattern_fn_sigs(
+        &mut self,
+        pat: &Pattern,
+        scrutinee: &Expr,
+    ) -> Vec<(String, Option<(Vec<String>, String)>)> {
+        let Some(rt) = self.resolved_types.get(&scrutinee.id).cloned() else { return vec![] };
+        self.pattern_fn_value_sigs(pat, &rt).into_iter()
+            .map(|(n, sig)| (n.clone(), self.fn_param_sigs.insert(n, sig)))
+            .collect()
+    }
+
+    /// Reads back what `register_pattern_fn_sigs` put into `fn_param_sigs`.
+    fn restore_fn_param_sigs(&mut self, saved: Vec<(String, Option<(Vec<String>, String)>)>) {
+        for (n, old) in saved.into_iter().rev() {
+            match old { Some(s) => { self.fn_param_sigs.insert(n, s); } None => { self.fn_param_sigs.remove(&n); } }
+        }
     }
 
     /// Plan 221.1 №286/№143 (окно p-chan): builds the ternary that
@@ -40952,6 +41074,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 let cond = self.pattern_cond(pattern, &scr_tmp)?;
                 self.line(&format!("if (!({cond})) break;"));
                 self.pattern_bind_typed(pattern, &scr_tmp, None)?;
+                // Registry 221.1 (plan 279 P14): a fn value bound by the
+                // pattern gets a signature for the loop body, from the
+                // resolved type of the scrutinee. Unlike `if let`, this form
+                // leaves no resolved type on the callee expression of a call
+                // (`f()`), so `emit_call`'s call-site arm cannot help — and
+                // the call linked against an undefined `nova_fn_f`.
+                let saved_fn_sigs = self.register_pattern_fn_sigs(pattern, scrutinee);
                 // Plan 106: guard — evaluated with pattern bindings in scope.
                 // When guard fails, break the loop (pattern matched but guard didn't).
                 if let Some(guard_expr) = guard {
@@ -40962,6 +41091,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 }
                 // Plan 20 Ф.4/Ф.8: defer внутри while-let body на каждой итерации.
                 self.emit_loop_body_inline(body)?;
+                self.restore_fn_param_sigs(saved_fn_sigs);
                 self.indent -= 1;
                 self.line("}");
                 self.line(&format!("{} = NOVA_UNIT;", loop_tmp));
@@ -42457,6 +42587,26 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 let callee_expr = self.spawn_capture_access(name);
                 let callee_str = callee_expr.as_deref().unwrap_or(name.as_str());
                 return self.emit_clos_call_dispatch(callee_str, &param_tys, &ret_ty, args);
+            }
+            // Registry 221.1 (plan 279 P14), second carrier: a LOCAL fn value
+            // that no `let` registered — a payload bound by a pattern
+            // (`if Some(g) = opt { g() }`) — reached the free-function arm
+            // below and linked against a symbol nobody defines (`nova_fn_g`).
+            // `fn_param_sigs` is name-keyed and written by the `let`/param
+            // sites only; the signature is read here from the resolved-types
+            // channel of the callee expression itself. BOTH guards are
+            // needed: a free fn used as a value also resolves to `Func`, and
+            // its direct call must stay a plain call; and `var_types` is
+            // name-keyed across the whole CU, so a local `depth` in ONE file
+            // put the free fn `depth` of ANOTHER (`enum_tree_result.nv`,
+            // folder CU) in reach of this arm — measured: the whole
+            // `spec_tests/conformance` CU CC-FAILed.
+            if self.var_types.contains_key(name) && !self.name_is_declared_free_fn(name) {
+                if let Some((param_tys, ret_ty)) = self.local_fn_value_sig(func.id) {
+                    let callee_expr = self.spawn_capture_access(name);
+                    let callee_str = callee_expr.as_deref().unwrap_or(name.as_str());
+                    return self.emit_clos_call_dispatch(callee_str, &param_tys, &ret_ty, args);
+                }
             }
         }
 
