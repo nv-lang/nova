@@ -1,0 +1,26 @@
+// EXPECT_STDOUT after send
+// EXPECT_STDOUT main done
+//
+// Rule V8, W3: the main fiber calls runtime.shutdown() while a child it
+// will join afterwards is parked in a channel receive, then sends into
+// that channel. The child's home worker is stopped and freed; the wake
+// goes to it anyway. Sleep is the subject: the child must be parked when
+// the pool stops.
+module wake_after_shutdown
+
+import std.runtime.runtime
+import std.time.duration
+import std.concurrency.nvchan.{Chan}
+
+fn main() Io -> () => {
+    supervised {
+        mut ch = Chan[int].new(1)
+        spawn { mut v = ch.rx.recv(); println("child got it") }
+        100.to_millis().sleep()
+        runtime.shutdown()
+        println("after shutdown")
+        ch.tx.send(7)
+        println("after send")
+    }
+    println("main done")
+}
