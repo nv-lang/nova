@@ -1,0 +1,168 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT masked cancel lazy force ok
+//
+// Rule V6 of docs/dev/mn-coding-conventions.md section 16 (one outcome per
+// wait): registry 221.1 (№TBD), the masked-cancel half for the
+// codegen-emitted Lazy[T] -- the wait of force() on a RUNNING value.
+//
+// A waiter in force() while another fiber runs the init is cancelled with
+// the cancel mask on. The cancel fan-out wakes the fiber with a bare
+// wake. The emitted wait had no handoff rule and one outcome word: it
+// took that wake for the end of the wait, found no value, and re-panicked
+// with the poison message of a value that was never poisoned -- inside
+// the cleanup, before the holder's release.
+//
+// The mask is reachable from user code only inside the cleanup of a
+// consume value, so the wait lives in the cleanup of Shield. The
+// primitive is not a field of the shield: a field Lazy[int] of a record
+// makes the codegen forward-declare the instance's type under the name of
+// the instance itself (registry 221.1, №TBD), so the value is a module
+// binding. The possible faults, each pinned by its own cell:
+//   1. the wait returns before the holder's release (a bare wake taken
+//      for a handoff);
+//   2. the primitive is left inconsistent when every fiber is done;
+//   3. the deferred cancel is lost: the waiter runs past its next suspend
+//      point after the cleanup.
+//
+// Right behaviour: A parks again, gets the real handoff, finishes its
+// cleanup and only then takes its CANCEL. Only A is inside the cancelled
+// scope; the holder and the controller live outside it.
+
+module standalone.masked_cancel_lazy_force
+
+import std.runtime.sync.{Lazy, AtomicBoolCell}
+import std.concurrency.nvchan.{Chan}
+import std.time.duration
+
+ro go = Chan[int].new(1)
+ro held = Chan[int].new(1)
+
+fn init() -> int {
+    held.tx.send(1)
+    match go.rx.recv() {
+        Some(_) => ()
+        None => ()
+    }
+    1
+}
+
+ro g_lazy = Lazy[int].new() { init() }
+
+// A cancel shield: its cleanup runs one blocking wait under the cancel
+// mask. This is the only way a user program reaches a wait with the mask on.
+type Shield consume {
+    released AtomicBoolCell,
+    early AtomicBoolCell,
+    done AtomicBoolCell,
+    ready ChanTx[int],
+}
+
+// The wait of the cleanup. A call whose result is not unit cannot be
+// written inside a consume cleanup (registry 221.1, №TBD: the codegen
+// does not type it), so the cleanup calls this plain function.
+fn wait_here(released AtomicBoolCell, early AtomicBoolCell, done AtomicBoolCell) -> () {
+    ro v = g_lazy.force()
+    if !released.load() {
+        early.store(true)
+    }
+    if v != 1 {
+        early.store(true)
+    }
+    done.store(true)
+}
+
+fn Shield consume @cleanup(_outcome ScopeOutcome) -> () => {
+    // `ready` goes out under the mask: the cancel cannot land before it.
+    self.ready.send(1)
+    wait_here(self.released, self.early, self.done)
+}
+
+fn waiter_a(released AtomicBoolCell, early AtomicBoolCell, done AtomicBoolCell, ready ChanTx[int], gate ChanRx[int], resume ChanRx[int], ran_past AtomicBoolCell) -> () {
+    consume s = Shield { released, early, done, ready } {
+        match gate.recv() {
+            Some(_) => ()
+            None => ()
+        }
+    }
+    // The cancel was deferred by the mask: the next suspend point must
+    // deliver it. Nothing below that point may run.
+    match resume.recv() {
+        Some(_) => ()
+        None => ()
+    }
+    ran_past.store(true)
+}
+
+fn holder() -> () {
+    ro v = g_lazy.force()
+    if v != 1 {
+        held.tx.send(2)
+    }
+}
+
+fn main() {
+    ro tok = CancelToken.new()
+    ro go_a = Chan[int].new(1)
+    ro resume = Chan[int].new(1)
+    ro ready = Chan[int].new(1)
+    ro released = AtomicBoolCell.new(false)
+    ro early = AtomicBoolCell.new(false)
+    ro done = AtomicBoolCell.new(false)
+    ro ran_past = AtomicBoolCell.new(false)
+
+    supervised {
+        spawn {
+            supervised(cancel: tok) {
+                spawn { waiter_a(released, early, done, ready.tx, go_a.rx, resume.rx, ran_past) }
+            }
+        }
+        spawn { holder() }
+        spawn {
+            // The holder runs the body of the init.
+            match held.rx.recv() {
+                Some(_) => ()
+                None => ()
+            }
+            go_a.tx.send(1)
+            match ready.rx.recv() {
+                Some(_) => ()
+                None => ()
+            }
+            // Room for A to park in the wait. Not a step of the order: the
+            // cancel is delivered under the mask whenever it lands (A
+            // entered the cleanup before `ready`), and on a fixed runtime
+            // the result does not depend on this sleep.
+            50.to_millis().sleep()
+            tok.cancel("masked cancel lazy probe")
+            // Room for A to take the cancel wake and park again before the handoff.
+            50.to_millis().sleep()
+            released.store(true)
+            go.tx.send(1)
+            // Room for A to finish its cleanup; the token is already there
+            // when A reaches its next suspend point.
+            50.to_millis().sleep()
+            resume.tx.send(1)
+        }
+    }
+
+    mut ok = true
+    if early.load() {
+        println("VIOLATION 1: the wait returned before the holder's release")
+        ok = false
+    }
+    if !done.load() {
+        println("VIOLATION 2: the cleanup never finished")
+        ok = false
+    }
+    if ran_past.load() {
+        println("VIOLATION 3: A ran past the suspend point after its cancelled cleanup")
+        ok = false
+    }
+    if !g_lazy.is_forced() {
+        println("VIOLATION 2: the Lazy is not forced with every fiber done")
+        ok = false
+    }
+    if ok {
+        println("masked cancel lazy force ok")
+    }
+}

@@ -1,0 +1,40 @@
+// Probe D1: a method call with a non-unit result on a field of the consume
+// value, inside its cleanup.
+module probe.d1field
+
+import std.runtime.sync.{Lazy}
+import std.concurrency.nvchan.{Chan}
+
+fn init() -> int {
+    1
+}
+
+type Shield consume {
+    lazy Lazy[int],
+    ready ChanTx[int],
+}
+
+fn Shield consume @cleanup(_outcome ScopeOutcome) -> () => {
+    self.ready.send(1)
+    ro v = self.lazy.force()
+    if v != 1 {
+        self.ready.send(2)
+    }
+}
+
+fn waiter(ready ChanTx[int], gate ChanRx[int]) -> () {
+    ro l = Lazy[int].new() { init() }
+    consume s = Shield { lazy: l, ready } {
+        match gate.recv() {
+            Some(_) => ()
+            None => ()
+        }
+    }
+}
+
+fn main() {
+    ro ch = Chan[int].new(1)
+    supervised {
+        spawn { waiter(ch.tx, ch.rx) }
+    }
+}

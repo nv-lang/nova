@@ -1,0 +1,17 @@
+// Probe D2: a record with a field of type Lazy[int].
+module probe.d2
+
+import std.runtime.sync.{Lazy}
+
+fn init() -> int {
+    1
+}
+
+type Holder {
+    lazy Lazy[int],
+}
+
+fn main() {
+    ro h = Holder { lazy: Lazy[int].new() { init() } }
+    println("probe ${h.lazy.is_forced()}")
+}

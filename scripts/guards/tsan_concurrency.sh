@@ -46,6 +46,12 @@ if [ "$#" -eq 0 ]; then
         $S/masked_cancel_waitgroup_wait.nv \
         $S/masked_cancel_once_run.nv \
         $S/masked_cancel_once_call_once.nv \
+        $S/masked_cancel_lazy_force.nv \
+        $S/oncecell_waiter_cancelled.nv \
+        $S/lazy_waiter_cancelled.nv \
+        $S/oncecell_body_cancelled_poison.nv \
+        $S/lazy_body_cancelled_poison.nv \
+        $S/once_stress_mn_4workers_slow.nv \
         $S/sync_wake_vs_park_stress.nv
 fi
 

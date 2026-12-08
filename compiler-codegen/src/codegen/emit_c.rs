@@ -28789,27 +28789,37 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// Plan 103.5: emit monomorphized OnceCell[T] struct + all methods.
     /// Called from emit_generic_type_instance for Opaque "OnceCell" instances.
     /// mangled = "Nova_OnceCell____nova_int", t_cty = "nova_int".
+    ///
+    /// Wait rules (mn-coding-conventions §16, V2/V4/V6): `state` is the ONE
+    /// word of the cell (the NOVA_ONCE_* values of sync_primitives.h, written
+    /// under `mu`, read without it); a waiter links a NovaOnceWaiter record
+    /// whose node carries its `mco_coro*`, published under `mu` before the
+    /// park, and waits through the runtime's one entry `_nova_wait_handoff`
+    /// (a fiber parks, an OS thread sleeps: no unbounded loop); the waker
+    /// takes the list under `mu` and wakes every record by pointer. A body
+    /// cut short by a cancel poisons the cell (owner's rule for Once).
     fn emit_oncecell_instance(&mut self, mangled: &str, t_cty: &str) {
         let m = mangled;
         let opt_ty = format!("NovaOpt_{}", t_cty);
         // Emit struct
         self.line(&format!("/* ── OnceCell[{t}] — Plan 103.5 ───────────────────────── */", t = t_cty));
-        self.line(&format!("typedef struct {{"));
+        self.line("typedef struct {");
         self.indent += 1;
         self.line("nova_park_mutex_t mu;");
-        self.line("int             state;      /* 0=EMPTY 1=RUNNING 2=DONE */");
+        self.line("int             state;      /* NOVA_ONCE_*: one atomic word, written under mu */");
         self.line("NovaOnceWaiter* waiters;");
-        self.line("nova_bool       has_value;");
         self.line(&format!("{t}         value;", t = t_cty));
         self.indent -= 1;
         self.line(&format!("}} {m};", m = m));
         self.line("");
+        self.emit_once_waiter_handoff_fns(m);
         // static new()
         self.line(&format!("{s}{m}* {m}_static_new(void) {{", s = self.top_level_storage_inline(), m = m));
         self.indent += 1;
         self.line(&format!("{m}* _c = ({m}*)nova_alloc(sizeof({m}));", m = m));
         self.line("nova_park_mutex_init(&_c->mu);");
-        self.line("_c->state = 0; _c->waiters = NULL; _c->has_value = false;");
+        self.line("__atomic_store_n(&_c->state, NOVA_ONCE_NEW, __ATOMIC_RELAXED);");
+        self.line("_c->waiters = NULL;");
         self.line("return _c;");
         self.indent -= 1;
         self.line("}");
@@ -28821,7 +28831,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         let opt_sani = opt_ty.strip_prefix("NovaOpt_").unwrap_or(&opt_ty);
         let some_expr = self.option_some_expr(opt_sani, "_c->value");
         let none_expr = self.option_none_expr(opt_sani);
-        self.line("if (__atomic_load_n(&_c->has_value, __ATOMIC_ACQUIRE)) {");
+        self.line("if (__atomic_load_n(&_c->state, __ATOMIC_ACQUIRE) == NOVA_ONCE_DONE) {");
         self.indent += 1;
         self.line(&format!("return {};", some_expr));
         self.indent -= 1;
@@ -28834,10 +28844,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.line(&format!("{s}nova_bool {m}_method_set({m}* _c, {t} _v) {{", s = self.top_level_storage_inline(), m = m, t = t_cty));
         self.indent += 1;
         self.line("nova_park_mutex_lock(&_c->mu);");
-        self.line("if (_c->has_value) { nova_park_mutex_unlock(&_c->mu); return false; }");
+        self.line("if (_c->state == NOVA_ONCE_DONE) { nova_park_mutex_unlock(&_c->mu); return false; }");
         self.line("_c->value = _v;");
-        self.line("__atomic_store_n(&_c->has_value, true, __ATOMIC_RELEASE);");
-        self.line("_c->state = 2;");
+        self.line("__atomic_store_n(&_c->state, NOVA_ONCE_DONE, __ATOMIC_RELEASE);");
         self.line("nova_park_mutex_unlock(&_c->mu);");
         self.line("return true;");
         self.indent -= 1;
@@ -28847,87 +28856,64 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.line(&format!("{s}{t} {m}_method_get_or_init({m}* _c, NovaClosBase* _init) {{",
             s = self.top_level_storage_inline(), t = t_cty, m = m));
         self.indent += 1;
-        // retry label for re-entry after init failure
+        self.line("int _oc_st;");
+        // one re-entry point: every leave of a wait re-reads the state word
         self.line("_oc_retry:;");
-        self.line("if (__atomic_load_n(&_c->has_value, __ATOMIC_ACQUIRE)) return _c->value;");
+        self.line("_oc_st = __atomic_load_n(&_c->state, __ATOMIC_ACQUIRE);");
+        self.line("if (_oc_st == NOVA_ONCE_DONE) return _c->value;");
+        self.line("if (_oc_st == NOVA_ONCE_POISONED)");
+        self.line("    NOVA_ONCE_REPANIC(\"OnceCell: poisoned by a cancelled initialization\");");
         self.line("nova_park_mutex_lock(&_c->mu);");
-        self.line("if (_c->has_value) { nova_park_mutex_unlock(&_c->mu); return _c->value; }");
-        self.line("if (_c->state == 1 /* RUNNING */) {");
-        self.indent += 1;
-        self.line("if (_nova_active_slot < 0) {");
+        self.line("if (_c->state == NOVA_ONCE_DONE) { nova_park_mutex_unlock(&_c->mu); return _c->value; }");
+        self.line("if (_c->state == NOVA_ONCE_POISONED) {");
         self.indent += 1;
         self.line("nova_park_mutex_unlock(&_c->mu);");
-        self.line("for (;;) {");
+        self.line("NOVA_ONCE_REPANIC(\"OnceCell: poisoned by a cancelled initialization\");");
+        self.indent -= 1;
+        self.line("}");
+        self.line("if (_c->state == NOVA_ONCE_RUNNING) {");
         self.indent += 1;
-        self.line("_nova_cpu_yield();");
-        self.line("if (__atomic_load_n(&_c->has_value, __ATOMIC_ACQUIRE)) return _c->value;");
-        self.line("if (__atomic_load_n(&_c->state, __ATOMIC_ACQUIRE) == 0) goto _oc_retry;");
-        self.indent -= 1;
-        self.line("}");
-        self.indent -= 1;
-        self.line("}");
-        self.line("NovaOnceWaiter _oc_w; _oc_w.scope = _nova_active_scope;");
-        self.line("_oc_w.slot = _nova_active_slot; _oc_w.next = _c->waiters; _c->waiters = &_oc_w;");
-        self.line("nova_sched_park_with_unlock(_nova_active_scope, _nova_active_slot,");
-        self.line("                            (void(*)(void*))nova_park_mutex_unlock, &_c->mu);");
-        self.line("if (__atomic_load_n(&_c->has_value, __ATOMIC_ACQUIRE)) return _c->value;");
-        self.line("goto _oc_retry; /* init failed — retry with our own closure */");
+        self.emit_once_wait_wait(m, "_c", "_oc_w");
+        self.line("/* The record is gone from the list: the runner stored the");
+        self.line(" * terminal state before it took the list. Re-read it. */");
+        self.line("goto _oc_retry;");
         self.indent -= 1;
         self.line("}");
         self.line("/* state == EMPTY: become runner */");
-        self.line("_c->state = 1;");
+        self.line("__atomic_store_n(&_c->state, NOVA_ONCE_RUNNING, __ATOMIC_RELEASE);");
         self.line("nova_park_mutex_unlock(&_c->mu);");
-        self.line("/* Run init with panic capture. */");
-        self.line("/* Plan 103.5: clear _nova_handler_Fail so throw→nova_throw→NOVA_TRY */");
-        self.line("NovaVtable_Fail* _oc_saved_fail = _nova_handler_Fail;");
-        self.line("_nova_handler_Fail = NULL;");
-        self.line("NovaFailFrame _oc_frame; nova_bool _oc_panicked = false; nova_str _oc_msg;");
-        self.line(&format!("{t} _oc_result;", t = t_cty));
-        self.line("if (NOVA_TRY(_oc_frame)) {");
-        self.indent += 1;
-        self.line(&format!("_oc_result = (({t}(*)(void*))_init->fn)(_init->env);", t = t_cty));
-        self.line("nova_fail_pop();");
-        self.indent -= 1;
-        self.line("} else {");
-        self.indent += 1;
-        self.line("_oc_panicked = true; _oc_msg = NOVA_CATCH(_oc_frame);");
-        self.indent -= 1;
-        self.line("}");
-        self.line("_nova_handler_Fail = _oc_saved_fail;");
-        self.line("nova_park_mutex_lock(&_c->mu);");
-        self.line("if (!_oc_panicked) {");
-        self.indent += 1;
-        self.line("_c->value = _oc_result;");
-        self.line("__atomic_store_n(&_c->has_value, true, __ATOMIC_RELEASE);");
-        self.line("_c->state = 2; /* DONE */");
-        self.indent -= 1;
-        self.line("} else { _c->state = 0; /* EMPTY — retry allowed */ }");
-        self.line("NovaOnceWaiter* _oc_wk = _c->waiters; _c->waiters = NULL;");
-        self.line("nova_park_mutex_unlock(&_c->mu);");
-        self.line("while (_oc_wk) { NovaOnceWaiter* _oc_nx = _oc_wk->next;");
-        self.line("    nova_sched_wake(_oc_wk->scope, _oc_wk->slot); _oc_wk = _oc_nx; }");
-        self.line("if (_oc_panicked) { Nova_Fail_fail(_oc_msg); nova_throw(_oc_msg); }");
-        self.line("return _c->value;");
+        self.emit_once_body(
+            t_cty, "_oc", "_init", "_c->mu", "_c->waiters",
+            &[
+                "_c->value = {r};",
+                "__atomic_store_n(&_c->state, NOVA_ONCE_DONE, __ATOMIC_RELEASE);",
+            ],
+            // a failed closure leaves the cell EMPTY (retry allowed, sync.nv);
+            // a body cut short by a cancel is not a published initialization
+            &[
+                "__atomic_store_n(&_c->state, {p}_cut ? NOVA_ONCE_POISONED : NOVA_ONCE_NEW,",
+                "                 __ATOMIC_RELEASE);",
+            ],
+            "if ({p}_panicked) { Nova_Fail_fail({p}_msg); nova_throw({p}_msg); }",
+            "return _c->value;",
+        );
         self.indent -= 1;
         self.line("}");
         self.line("");
         // take() -> Option[T]
         self.line(&format!("{s}{o} {m}_method_take({m}* _c) {{", s = self.top_level_storage_inline(), o = opt_ty, m = m));
         self.indent += 1;
-        self.line("nova_park_mutex_lock(&_c->mu);");
         // Plan 118 Ф.5: NPO-aware constructors.
-        let opt_sani = opt_ty.strip_prefix("NovaOpt_").unwrap_or(&opt_ty);
         let none_expr = self.option_none_expr(opt_sani);
         let some_v_expr = self.option_some_expr(opt_sani, "_v");
-        self.line("if (!_c->has_value) {");
+        self.line("nova_park_mutex_lock(&_c->mu);");
+        self.line("if (_c->state != NOVA_ONCE_DONE) { nova_park_mutex_unlock(&_c->mu);");
         self.indent += 1;
-        self.line("nova_park_mutex_unlock(&_c->mu);");
         self.line(&format!("return {};", none_expr));
         self.indent -= 1;
         self.line("}");
         self.line(&format!("{t} _v = _c->value;", t = t_cty));
-        self.line("__atomic_store_n(&_c->has_value, false, __ATOMIC_RELEASE);");
-        self.line("_c->state = 0; /* EMPTY — re-initializable */");
+        self.line("__atomic_store_n(&_c->state, NOVA_ONCE_NEW, __ATOMIC_RELEASE); /* EMPTY — re-initializable */");
         self.line("nova_park_mutex_unlock(&_c->mu);");
         self.line(&format!("return {};", some_v_expr));
         self.indent -= 1;
@@ -28936,7 +28922,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // is_initialized() -> bool
         self.line(&format!("{s}nova_bool {m}_method_is_initialized({m}* _c) {{", s = self.top_level_storage_inline(), m = m));
         self.indent += 1;
-        self.line("return __atomic_load_n(&_c->has_value, __ATOMIC_ACQUIRE);");
+        self.line("return __atomic_load_n(&_c->state, __ATOMIC_ACQUIRE) == NOVA_ONCE_DONE;");
         self.indent -= 1;
         self.line("}");
         self.line("");
@@ -28945,31 +28931,32 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// Plan 103.5: emit monomorphized Lazy[T] struct + all methods.
     /// Called from emit_generic_type_instance for Opaque "Lazy" instances.
     /// mangled = "Nova_Lazy____nova_int", t_cty = "nova_int".
+    /// Same wait rules as the OnceCell (emit_oncecell_instance); a failed
+    /// closure poisons (unlike the OnceCell's retry).
     fn emit_lazy_instance(&mut self, mangled: &str, t_cty: &str) {
         let m = mangled;
         // Emit struct — includes a stored init closure (NovaClosBase*)
-        // and a poisoned flag for Poisoned semantics (unlike OnceCell retry).
+        // and the poison message for Poisoned semantics (unlike OnceCell retry).
         self.line(&format!("/* ── Lazy[{t}] — Plan 103.5 ────────────────────────────── */", t = t_cty));
-        self.line(&format!("typedef struct {{"));
+        self.line("typedef struct {");
         self.indent += 1;
         self.line("nova_park_mutex_t mu;");
-        self.line("int             state;      /* 0=UNFORCED 1=RUNNING 2=FORCED */");
+        self.line("int             state;      /* NOVA_ONCE_*: one atomic word, written under mu */");
         self.line("NovaOnceWaiter* waiters;");
-        self.line("nova_bool       has_value;");
         self.line(&format!("{t}         value;", t = t_cty));
-        self.line("nova_bool       poisoned;");
         self.line("nova_str        poison_msg;");
         self.line("NovaClosBase*   init_clos;  /* fn() -> T, stored at new() */");
         self.indent -= 1;
         self.line(&format!("}} {m};", m = m));
         self.line("");
+        self.emit_once_waiter_handoff_fns(m);
         // static new(init fn() -> T) -> Self
         self.line(&format!("{s}{m}* {m}_static_new(NovaClosBase* _init) {{", s = self.top_level_storage_inline(), m = m));
         self.indent += 1;
         self.line(&format!("{m}* _l = ({m}*)nova_alloc(sizeof({m}));", m = m));
         self.line("nova_park_mutex_init(&_l->mu);");
-        self.line("_l->state = 0; _l->waiters = NULL; _l->has_value = false;");
-        self.line("_l->poisoned = false; _l->init_clos = _init;");
+        self.line("__atomic_store_n(&_l->state, NOVA_ONCE_NEW, __ATOMIC_RELAXED);");
+        self.line("_l->waiters = NULL; memset(&_l->poison_msg, 0, sizeof(nova_str)); _l->init_clos = _init;");
         self.line("return _l;");
         self.indent -= 1;
         self.line("}");
@@ -28977,86 +28964,191 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // force() -> T  (Poisoned semantics — NOT retry like OnceCell)
         self.line(&format!("{s}{t} {m}_method_force({m}* _l) {{", s = self.top_level_storage_inline(), t = t_cty, m = m));
         self.indent += 1;
+        self.line("int _lz_st;");
+        self.line("_lz_retry:;");
+        self.line("_lz_st = __atomic_load_n(&_l->state, __ATOMIC_ACQUIRE);");
         self.line("/* Fast path A: already forced. */");
-        self.line("if (__atomic_load_n(&_l->has_value, __ATOMIC_ACQUIRE)) return _l->value;");
+        self.line("if (_lz_st == NOVA_ONCE_DONE) return _l->value;");
         self.line("/* Fast path B: poisoned — re-panic through effect system. */");
-        self.line("if (__atomic_load_n(&_l->poisoned, __ATOMIC_ACQUIRE)) { Nova_Fail_fail(_l->poison_msg); nova_throw(_l->poison_msg); }");
+        self.line("if (_lz_st == NOVA_ONCE_POISONED) { Nova_Fail_fail(_l->poison_msg); nova_throw(_l->poison_msg); }");
         self.line("nova_park_mutex_lock(&_l->mu);");
-        self.line("if (_l->has_value) { nova_park_mutex_unlock(&_l->mu); return _l->value; }");
-        self.line("if (_l->poisoned) { nova_park_mutex_unlock(&_l->mu); Nova_Fail_fail(_l->poison_msg); nova_throw(_l->poison_msg); }");
-        self.line("if (_l->state == 1 /* RUNNING */) {");
+        self.line("if (_l->state == NOVA_ONCE_DONE) { nova_park_mutex_unlock(&_l->mu); return _l->value; }");
+        self.line("if (_l->state == NOVA_ONCE_POISONED) { nova_park_mutex_unlock(&_l->mu); Nova_Fail_fail(_l->poison_msg); nova_throw(_l->poison_msg); }");
+        self.line("if (_l->state == NOVA_ONCE_RUNNING) {");
         self.indent += 1;
-        self.line("if (_nova_active_slot < 0) {");
-        self.indent += 1;
-        self.line("nova_park_mutex_unlock(&_l->mu);");
-        self.line("for (;;) {");
-        self.indent += 1;
-        self.line("_nova_cpu_yield();");
-        self.line("if (__atomic_load_n(&_l->has_value, __ATOMIC_ACQUIRE)) return _l->value;");
-        self.line("if (__atomic_load_n(&_l->poisoned, __ATOMIC_ACQUIRE)) { Nova_Fail_fail(_l->poison_msg); nova_throw(_l->poison_msg); }");
-        self.indent -= 1;
-        self.line("}");
-        self.indent -= 1;
-        self.line("}");
-        self.line("NovaOnceWaiter _lz_w; _lz_w.scope = _nova_active_scope;");
-        self.line("_lz_w.slot = _nova_active_slot; _lz_w.next = _l->waiters; _l->waiters = &_lz_w;");
-        self.line("nova_sched_park_with_unlock(_nova_active_scope, _nova_active_slot,");
-        self.line("                            (void(*)(void*))nova_park_mutex_unlock, &_l->mu);");
-        self.line("if (__atomic_load_n(&_l->has_value, __ATOMIC_ACQUIRE)) return _l->value;");
-        self.line("Nova_Fail_fail(_l->poison_msg); nova_throw(_l->poison_msg); /* woken after poison */");
-        self.line("return _l->value; /* unreachable, silence compiler */");
+        self.emit_once_wait_wait(m, "_l", "_lz_w");
+        self.line("/* The record is gone from the list: the runner stored the");
+        self.line(" * terminal state before it took the list. Re-read it. */");
+        self.line("goto _lz_retry;");
         self.indent -= 1;
         self.line("}");
         self.line("/* state == UNFORCED: we become runner */");
-        self.line("_l->state = 1;");
+        self.line("__atomic_store_n(&_l->state, NOVA_ONCE_RUNNING, __ATOMIC_RELEASE);");
         self.line("nova_park_mutex_unlock(&_l->mu);");
         self.line("NovaClosBase* _lz_clos = _l->init_clos;");
-        self.line("/* Plan 103.5: clear _nova_handler_Fail so throw→nova_throw→NOVA_TRY */");
-        self.line("NovaVtable_Fail* _lz_saved_fail = _nova_handler_Fail;");
-        self.line("_nova_handler_Fail = NULL;");
-        self.line("NovaFailFrame _lz_frame; nova_bool _lz_panicked = false; nova_str _lz_msg;");
-        self.line(&format!("{t} _lz_result;", t = t_cty));
-        self.line("if (NOVA_TRY(_lz_frame)) {");
-        self.indent += 1;
-        self.line(&format!("_lz_result = (({t}(*)(void*))_lz_clos->fn)(_lz_clos->env);", t = t_cty));
-        self.line("nova_fail_pop();");
-        self.indent -= 1;
-        self.line("} else {");
-        self.indent += 1;
-        self.line("_lz_panicked = true; _lz_msg = NOVA_CATCH(_lz_frame);");
-        self.indent -= 1;
-        self.line("}");
-        self.line("_nova_handler_Fail = _lz_saved_fail;");
-        self.line("nova_park_mutex_lock(&_l->mu);");
-        self.line("if (!_lz_panicked) {");
-        self.indent += 1;
-        self.line("_l->value = _lz_result;");
-        self.line("__atomic_store_n(&_l->has_value, true, __ATOMIC_RELEASE);");
-        self.line("_l->state = 2;");
-        self.indent -= 1;
-        self.line("} else {");
-        self.indent += 1;
-        self.line("_l->poison_msg = _lz_msg;");
-        self.line("__atomic_store_n(&_l->poisoned, true, __ATOMIC_RELEASE);");
-        self.line("_l->state = 3; /* poisoned terminal state */");
-        self.indent -= 1;
-        self.line("}");
-        self.line("NovaOnceWaiter* _lz_wk = _l->waiters; _l->waiters = NULL;");
-        self.line("nova_park_mutex_unlock(&_l->mu);");
-        self.line("while (_lz_wk) { NovaOnceWaiter* _lz_nx = _lz_wk->next;");
-        self.line("    nova_sched_wake(_lz_wk->scope, _lz_wk->slot); _lz_wk = _lz_nx; }");
-        self.line("if (_lz_panicked) { Nova_Fail_fail(_lz_msg); nova_throw(_lz_msg); }");
-        self.line("return _l->value;");
+        self.emit_once_body(
+            t_cty, "_lz", "_lz_clos", "_l->mu", "_l->waiters",
+            &[
+                "_l->value = {r};",
+                "__atomic_store_n(&_l->state, NOVA_ONCE_DONE, __ATOMIC_RELEASE);",
+            ],
+            &[
+                "if ({p}_panicked) _l->poison_msg = {m};",
+                "else _l->poison_msg = nova_str_from_cstr(\"Lazy: poisoned by a cancelled initialization\");",
+                "__atomic_store_n(&_l->state, NOVA_ONCE_POISONED, __ATOMIC_RELEASE);",
+            ],
+            "if ({p}_panicked) { Nova_Fail_fail({p}_msg); nova_throw({p}_msg); }",
+            "return _l->value;",
+        );
         self.indent -= 1;
         self.line("}");
         self.line("");
         // is_forced() -> bool
         self.line(&format!("{s}nova_bool {m}_method_is_forced({m}* _l) {{", s = self.top_level_storage_inline(), m = m));
         self.indent += 1;
-        self.line("return __atomic_load_n(&_l->has_value, __ATOMIC_ACQUIRE);");
+        self.line("return __atomic_load_n(&_l->state, __ATOMIC_ACQUIRE) == NOVA_ONCE_DONE;");
         self.indent -= 1;
         self.line("}");
         self.line("");
+    }
+
+    /// CX1: the linked/unlink pair of a codegen-emitted once waiter list
+    /// (the singly-linked LIFO list `waiters`), for NovaSyncHandoff.
+    fn emit_once_waiter_handoff_fns(&mut self, m: &str) {
+        self.line(&format!("static nova_bool {m}_handoff_linked(void* res, void* w) {{"));
+        self.indent += 1;
+        self.line(&format!("for (NovaOnceWaiter* it = (({m}*)res)->waiters; it; it = it->next) {{"));
+        self.indent += 1;
+        self.line("if (it == (NovaOnceWaiter*)w) return true;");
+        self.indent -= 1;
+        self.line("}");
+        self.line("return false;");
+        self.indent -= 1;
+        self.line("}");
+        self.line(&format!("static void {m}_handoff_unlink(void* res, void* w) {{"));
+        self.indent += 1;
+        self.line(&format!("NovaOnceWaiter** pp = &((({m}*)res)->waiters);"));
+        self.line("while (*pp) {");
+        self.indent += 1;
+        self.line("if (*pp == (NovaOnceWaiter*)w) { *pp = ((NovaOnceWaiter*)w)->next; return; }");
+        self.line("pp = &(*pp)->next;");
+        self.indent -= 1;
+        self.line("}");
+        self.indent -= 1;
+        self.line("}");
+        self.line("");
+    }
+
+    /// CX1: the wait of an emitted OnceCell[T]/Lazy[T] on a RUNNING body.
+    /// Emitted with the primitive's lock held by the caller. The record's
+    /// node (`mco_coro*`, scope, slot, the outcome word) is initialised and
+    /// linked under that lock, then the wait goes through the runtime's one
+    /// entry `_nova_wait_handoff`: a fiber parks (the park releases the
+    /// lock), an OS thread sleeps in the kernel. Returns with the lock
+    /// released and the record gone; a wait ended by a cancel throws CANCEL
+    /// here, with the record already unlinked (nothing of a finished call
+    /// stays behind). `obj` is the C expression of the cell, `w` the record.
+    fn emit_once_wait_wait(&mut self, m: &str, obj: &str, w: &str) {
+        self.line(&format!("NovaOnceWaiter {w}; _nova_node_init(&{w}.node);"));
+        self.line(&format!("{w}.scope = {w}.node.scope;"));
+        self.line(&format!("{w}.slot = {w}.node.slot;"));
+        self.line(&format!("{w}.next = {obj}->waiters; {obj}->waiters = &{w};"));
+        self.line("{");
+        self.indent += 1;
+        self.line(&format!(
+            "NovaSyncHandoff _h = {{ {obj}, &{w}, &{obj}->mu, {m}_handoff_linked,"));
+        self.line(&format!(
+            "                       {m}_handoff_unlink, NULL, {w}.node.scope, {w}.node.slot, 0,"));
+        self.line(&format!("                       &{w}.node.outcome }};"));
+        self.line(&format!(
+            "if (!_nova_wait_handoff(&_h, &{w}.node, -1)) nova_sync_throw_wait_cancel(&_h);"));
+        self.indent -= 1;
+        self.line("}");
+    }
+
+    /// CX1: run a once body with panic capture, store the terminal state
+    /// and wake the waiter list. `p` is the variable prefix, `clos` the C
+    /// expression of the closure ({ fn, env }), `lock` / `waiters` the C
+    /// expressions of the primitive's mutex and waiter head. `ok`: the
+    /// statements of a body that finished; `bad`: of one that did not --
+    /// `{p}_panicked` is true for the panic, `{p}_cut` for a body cut short
+    /// by a cancel. Both run under the lock. In `ok`/`bad`/`rethrow`
+    /// `{p}` is the prefix, `{r}` the result, `{m}` the panic message.
+    /// `rethrow` and `ret` run after the unlock.
+    fn emit_once_body(
+        &mut self,
+        t_cty: &str,
+        p: &str,
+        clos: &str,
+        lock: &str,
+        waiters: &str,
+        ok: &[&str],
+        bad: &[&str],
+        rethrow: &str,
+        ret: &str,
+    ) {
+        let sub = |l: &str| -> String {
+            l.replace("{p}", p)
+                .replace("{r}", &format!("{p}_result"))
+                .replace("{m}", &format!("{p}_msg"))
+        };
+        self.line("/* Run the body with panic capture. */");
+        self.line("/* Plan 103.5: clear _nova_handler_Fail so throw->nova_throw->NOVA_TRY */");
+        self.line("/* The mark of an interrupted wait, taken before the body and read");
+        self.line(" * after it: a body cut short by a cancel returned, but did not finish. */");
+        self.line("NovaBodyInterrupt _bi;");
+        self.line("_nova_body_interrupt_mark(&_bi);");
+        self.line(&sub("NovaVtable_Fail* {p}_saved_fail = _nova_handler_Fail;"));
+        self.line("_nova_handler_Fail = NULL;");
+        // `_cut`: the body returned, but its wait was interrupted (a cancel).
+        // Read after a normal return only, so plain storage is enough here.
+        self.line(&sub("NovaFailFrame {p}_frame; nova_bool {p}_panicked = false; nova_bool {p}_cut = false;"));
+        self.line(&sub("nova_str {p}_msg; memset(&{p}_msg, 0, sizeof(nova_str));"));
+        self.line(&format!("{t} {p}_result;", t = t_cty));
+        self.line(&sub("if (NOVA_TRY({p}_frame)) {"));
+        self.indent += 1;
+        self.line(&format!("{p}_result = (({t}(*)(void*)){clos}->fn)({clos}->env);", t = t_cty));
+        self.line("nova_fail_pop();");
+        self.line("/* Not a success: the body was cut short by a cancel. The runner");
+        self.line(" * is not re-thrown: its CANCEL is delivered by the frame that owns");
+        self.line(" * the interrupted block. */");
+        self.line(&sub("{p}_cut = _nova_body_interrupted(&_bi);"));
+        self.indent -= 1;
+        self.line("} else {");
+        self.indent += 1;
+        self.line(&sub("{p}_panicked = true; {p}_msg = NOVA_CATCH({p}_frame);"));
+        self.indent -= 1;
+        self.line("}");
+        self.line(&sub("_nova_handler_Fail = {p}_saved_fail;"));
+        self.line(&format!("nova_park_mutex_lock(&{lock});"));
+        self.line(&sub("if (!{p}_panicked && !{p}_cut) {"));
+        self.indent += 1;
+        for l in ok {
+            self.line(&sub(l));
+        }
+        self.indent -= 1;
+        self.line("} else {");
+        self.indent += 1;
+        for l in bad {
+            self.line(&sub(l));
+        }
+        self.indent -= 1;
+        self.line("}");
+        self.line("/* Take the list under the lock and wake every record by pointer");
+        self.line(" * under the same lock: a waiter leaves its record only by taking");
+        self.line(" * this lock, so the pointer names a fiber still inside its wait. */");
+        self.line("NovaOnceWaiter* _wk;");
+        self.line(&format!("_wk = {waiters}; {waiters} = NULL;"));
+        self.line("while (_wk) {");
+        self.indent += 1;
+        self.line("NovaOnceWaiter* _nx = _wk->next; _wk->next = NULL;");
+        self.line("_nova_node_wake(&_wk->node, NOVA_WAIT_GRANTED);");
+        self.line("_wk = _nx;");
+        self.indent -= 1;
+        self.line("}");
+        self.line(&format!("nova_park_mutex_unlock(&{lock});"));
+        self.line(&sub(rethrow));
+        self.line(&sub(ret));
     }
 
     fn emit_monomorphized_fn(
