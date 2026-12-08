@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// EXPECT_STDOUT if:1 while:1 newtype:3
+//
+// Registry 221.1 (plan 279, stream P14), second carrier WITHOUT a channel:
+// a fn value bound by an Option pattern and called. Both binding forms, and
+// a fn-newtype payload:
+//   * `if Some(g) = opt { g() }` — the callee carries a resolved type;
+//   * `while Some(h) = opt { h() }` — it does not; the signature is read
+//     from the resolved type of the scrutinee at the binding.
+// Was: CC-FAIL `undefined reference to 'nova_fn_g'` — the call went to the
+// free-function arm as if `g` were a top-level fn.
+
+module standalone.option_fn_pattern_call_pos
+
+type Handler fn() -> int
+
+fn main() Io -> () {
+    ro opt Option[fn() -> int] = Some(|| { 1 })
+    if Some(g) = opt { print("if:${g()} ") }
+    while Some(h) = opt { print("while:${h()} "); break }
+    ro nt Option[Handler] = Some(|| { 3 })
+    if Some(k) = nt { println("newtype:${k()}") }
+}

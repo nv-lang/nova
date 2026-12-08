@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// EXPECT_STDOUT cap:7
+//
+// Registry 221.1 (plan 279, stream P14), neighbour of
+// chan_fn_value_call_pos: the intrinsic capabilities with a fn-typed
+// element as PARAMETER annotations (`ChanWriter[T]` / `ChanReader[T]`) —
+// the element type travels through the signature, not through a turbofish.
+
+module standalone.chan_fn_reader_writer_param_pos
+
+fn produce(tx ChanWriter[fn() forbid Exclusive -> int]) Io -> () {
+    tx.send(|| { 7 })
+    tx.close()
+}
+
+fn drain(rx ChanReader[fn() forbid Exclusive -> int]) Io -> () {
+    while Some(f) = rx.recv() { println("cap:${f()}") }
+}
+
+fn main() Io -> () {
+    ro { tx, rx } = Channel[fn() forbid Exclusive -> int].new(4)
+    supervised {
+        spawn { produce(tx) }
+        spawn { drain(rx) }
+    }
+}

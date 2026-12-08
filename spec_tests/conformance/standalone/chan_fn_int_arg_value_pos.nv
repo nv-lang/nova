@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// EXPECT_STDOUT ii:42
+//
+// Registry 221.1 (plan 279, stream P14), neighbour of
+// chan_fn_value_call_pos: the element is `fn(int) -> int` — a specialised
+// closure struct (`NovaClos_ii`), not `NovaClosBase`. Received in a `spawn`
+// and called with an argument.
+
+module standalone.chan_fn_int_arg_value_pos
+
+fn main() Io -> () {
+    ro { tx, rx } = Channel[fn(int) forbid Exclusive -> int].new(4)
+    tx.send(|x| { x + 1 })
+    tx.close()
+    supervised { spawn { while Some(f) = rx.recv() { println("ii:${f(41)}") } } }
+}
