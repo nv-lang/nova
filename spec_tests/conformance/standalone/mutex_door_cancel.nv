@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT mutex door cancel ok
+//
+// Registry 221.1 (masked-cancel handoff, the test doors): a fiber that
+// waits in mutex_wait_queued inside a cancelled scope does not stay
+// parked. The door's promise used to be "the caller is not cancelled
+// while it waits"; a door is now a wait like any other: after every wake
+// the count is read again, and a short count with an observable cancel
+// ends the wait with -1, door record removed.
+//
+//   waiter: inside supervised(cancel: tok), waits for 5 queued fibers --
+//           a count nothing will ever reach
+//   owner:  waits until the door record is registered (the event), then
+//           cancels the scope
+//
+// Checked: the waiter returned -1, no door record is left on the mutex,
+// the lock queue is empty, a later door on the same mutex still works,
+// and the program ends. Before the fix the waiter parked again after the
+// cancel wake and the scope never drained (timeout).
+
+module standalone.mutex_door_cancel
+
+import std.runtime.sync.{Mutex, AtomicBoolCell, mutex_waiter_count, mutex_wait_queued, mutex_door_count}
+
+fn waiter(m Mutex, got AtomicBoolCell, neg AtomicBoolCell) -> () {
+    ro r = mutex_wait_queued(m, 5)
+    got.store(true)
+    if r == -1 {
+        neg.store(true)
+    }
+}
+
+fn owner(m Mutex, tok CancelToken) -> () {
+    // The registration is the event; the loop ends by itself because the
+    // waiter always registers its door. No suspend point in it.
+    while mutex_door_count(m) < 1 {
+        ()
+    }
+    tok.cancel("door cancel probe")
+}
+
+fn main() {
+    ro tok = CancelToken.new()
+    ro m = Mutex.new()
+    ro got = AtomicBoolCell.new(false)
+    ro neg = AtomicBoolCell.new(false)
+
+    supervised {
+        spawn { owner(m, tok) }
+        spawn {
+            supervised(cancel: tok) {
+                spawn { waiter(m, got, neg) }
+            }
+        }
+    }
+
+    mut ok = true
+    if !got.load() || !neg.load() {
+        println("VIOLATION: the cancelled door wait did not return -1 (returned ${got.load()}, -1 ${neg.load()})")
+        ok = false
+    }
+    if mutex_door_count(m) != 0 {
+        println("VIOLATION: ${mutex_door_count(m)} door record(s) left on the mutex")
+        ok = false
+    }
+    if mutex_waiter_count(m) != 0 {
+        println("VIOLATION: ${mutex_waiter_count(m)} waiter(s) in the lock queue")
+        ok = false
+    }
+    // The door list is whole after the cancelled wait left it.
+    if mutex_wait_queued(m, 0) != 0 {
+        println("VIOLATION: a later door on the same mutex does not work")
+        ok = false
+    }
+    if ok {
+        println("mutex door cancel ok")
+    }
+}
