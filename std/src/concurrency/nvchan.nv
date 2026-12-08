@@ -1522,6 +1522,26 @@ export fn ChanRx @send_waiters() -> int {
     result
 }
 
+/// How many receive arms of running selects are registered on the channel.
+#unstable
+export fn ChanRx @recv_waiters() -> int {
+    ro ch = @ch
+    consume guard = ch.mutex.lock()
+    ro result = ch.recv_waiters.len()
+    guard.unlock()
+    result
+}
+
+/// `recv_waiters` through the sending half.
+#unstable
+export fn ChanTx @recv_waiters() -> int {
+    ro ch = @ch
+    consume guard = ch.mutex.lock()
+    ro result = ch.recv_waiters.len()
+    guard.unlock()
+    result
+}
+
 // ── timer channel (D94: the timeout is an ordinary receive arm) ──────────
 
 /// Runtime primitive: call `cb` once on the event loop, with no fiber, after
