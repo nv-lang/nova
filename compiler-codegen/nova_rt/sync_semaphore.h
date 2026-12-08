@@ -136,6 +136,14 @@ static inline void _nova_sem_wake_waiters(Nova_Semaphore* s) {
  * Unconditional: n must be >= 1. */
 NOVA_HANDOFF_LIST_FN(Nova_Semaphore, NovaSemaphoreWaiter, head, tail, sem)
 
+/* A waiter without a timer that leaves the queue by cancel: the waiters
+ * behind it may now fit the permits (FIFO stopped at its request). release_n()
+ * is the only other waker, so the leaving head wakes the queue itself. */
+static void _nova_sem_handoff_retire_untimed(void* res, void* w) {
+    (void)w;
+    _nova_sem_wake_waiters((Nova_Semaphore*)res);
+}
+
 static inline nova_unit Nova_Semaphore_method_acquire_n(Nova_Semaphore* s, nova_int n) {
     if (n <= 0) {
         Nova_Fail_fail(nova_str_from_cstr(
@@ -182,7 +190,7 @@ static inline nova_unit Nova_Semaphore_method_acquire_n(Nova_Semaphore* s, nova_
      * Permit guard releases them on the later CANCEL unwind. */
     {
         NovaSyncHandoff _h = { s, &w, &s->mu, _nova_sem_handoff_linked,
-                               _nova_sem_handoff_unlink, NULL,
+                               _nova_sem_handoff_unlink, _nova_sem_handoff_retire_untimed,
                                _nova_active_scope, _nova_active_slot, 0 };
         if (!nova_sync_wait_handoff(&_h)) nova_sync_throw_wait_cancel(&_h);
     }

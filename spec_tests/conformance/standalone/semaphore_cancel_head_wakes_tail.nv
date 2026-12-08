@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT semaphore cancel-head wakes tail ok
+//
+// Registry 221.1 (№TBD): a Semaphore waiter that left the queue by cancel
+// unlinked only itself. When it was the head, the waiters behind it were
+// left parked with nobody to wake them: release_n() is the only waker,
+// and the permits they need were already there.
+//
+//   H: acquire_n(3) -> parks (2 permits available, 3 needed)
+//   T: acquire() -> parks behind H (1 needed, 2 available)
+//   H is cancelled and leaves the queue
+//
+// Before the fix T never returned and the scope never drained (the
+// fixture timed out). After it the leave of the head wakes the tail: T
+// gets its permit. H gets none: the permits are 2 - 1 = 1 afterwards.
+//
+// The sleeps are room for a step to park, never steps of the order: T
+// queues behind H because H queued first and cannot leave before the
+// cancel. Only H lives in the cancelled scope.
+
+module standalone.semaphore_cancel_head_wakes_tail
+
+import std.runtime.sync.{Semaphore, AtomicBoolCell}
+import std.time.duration
+
+fn head(mut sem Semaphore, ran_past_acquire AtomicBoolCell) -> () {
+    sem.acquire_n(3)
+    // H is cancelled: nothing below this line may run.
+    ran_past_acquire.store(true)
+}
+
+fn tail(mut sem Semaphore, got_permit AtomicBoolCell) -> () {
+    sem.acquire()
+    got_permit.store(true)
+    sem.release()
+}
+
+fn main() {
+    ro tok = CancelToken.new()
+    mut sem = Semaphore.new(2)
+    ro ran_past_acquire = AtomicBoolCell.new(false)
+    ro got_permit = AtomicBoolCell.new(false)
+
+    supervised {
+        spawn {
+            supervised(cancel: tok) {
+                spawn { head(sem, ran_past_acquire) }
+            }
+        }
+        spawn {
+            // Room for H to park in acquire_n(3).
+            100.to_millis().sleep()
+            spawn { tail(sem, got_permit) }
+            // Room for T to queue behind H.
+            100.to_millis().sleep()
+            tok.cancel("semaphore cancel-head probe")
+        }
+    }
+
+    mut ok = true
+    if ran_past_acquire.load() {
+        println("VIOLATION: H ran past its cancelled acquire_n(3)")
+        ok = false
+    }
+    if !got_permit.load() {
+        println("VIOLATION: the waiter behind the cancelled head never got its permit")
+        ok = false
+    }
+    if sem.available_permits() != 2 {
+        println("VIOLATION: ${sem.available_permits()} permits left, expected 2")
+        ok = false
+    }
+    if ok {
+        println("semaphore cancel-head wakes tail ok")
+    }
+}
