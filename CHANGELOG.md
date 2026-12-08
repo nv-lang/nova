@@ -47,6 +47,10 @@ its own notes in `docs/dev/`.
   the oracle's struct. The `check-novac-mangle-fixed-point` guard also names
   a stale `novac` binary (older than the shell it embeds) and an empty corpus
   as their own failures instead of answering about names.
+- Carina's initializer of a module value ended with a dead
+  `return _novac_self;` when a `-> @` body had been printed just before it:
+  the function has no receiver, and its C did not compile (the double build
+  of Carina's own source, nine values). The fixture `module_ro/pos_2` holds it.
 - A module-level `const` or `ro` read by bare name in the body of an effect
   handler (`with Ask = effect Ask { ask() -> int { k } }`), in a function or
   in a `test` block, is no longer taken for a capture. `nova check` accepted

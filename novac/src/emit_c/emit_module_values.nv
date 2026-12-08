@@ -62,6 +62,13 @@ fn Emitter mut @emit_module_value_inits() -> () {
         if !is_own_module_value(cd) { continue }
         ro ty = @out.type_of(cd.init[0].id_of())
         @body.append("static ${c_type(@ctx, ty)} ${module_value_init_c_name(cd.name)}(void) {\n")
+        // AN INITIALIZER HAS NO RECEIVER: `@ret_self` is set per callable in
+        // emit_c.nv and stood untouched here. Behind a `-> @` body printed just
+        // before (a `Vec` instance over a `value` record ends with one), the
+        // trailing return printed the receiver after the real return -- a dead
+        // `return _novac_self;` in a function that has none, clang at the
+        // double build of novac's own source (nine values, 2026-12-08).
+        @ret_self = false
         @lo.ir = FnBuilder.new(ty)
         @lo.seed_source_bindings(cd.init[0])
         @lo.lower_place(cd.init[0], @lo.ir.ret_place())

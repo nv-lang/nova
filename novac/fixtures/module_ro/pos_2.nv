@@ -1,0 +1,30 @@
+module module_ro.pos_2
+
+// A module value over a `value` record (D488): `Vec[Pt]` has no instance in the
+// shell, so the std bodies are printed right before the initializers, and the
+// last of them is a `-> @` method. The initializer has NO receiver: until
+// 2026-12-08 it inherited the `-> @` of that body and ended with a dead
+// `return _novac_self;` after its real return -- clang "use of undeclared
+// identifier" at the double build of novac's own source (registry 221.1, nine
+// values). The value is declared AFTER its readers, as `RESERVED_WORDS` is in
+// novac: computed once, before `main`, in dependency order (D200).
+// Behaviour byte-for-byte with the oracle (novac-e1-smoke).
+
+type Pt value {
+    x int
+}
+
+fn total() -> int {
+    mut s = 0
+    for p in POINTS {
+        s += p.x
+    }
+    s
+}
+
+fn main() {
+    println(POINTS.len())
+    println(total())
+}
+
+ro POINTS = []Pt.of(Pt { x: 1 }, Pt { x: 2 }, Pt { x: 3 })
