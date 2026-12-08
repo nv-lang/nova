@@ -15,7 +15,13 @@
 #   worker_wake_sends 12 — uv_async_send(: аргумент №694 держится на этих сайтах.
 #   resume_sites 3 — mco_yield(: nova_gopark, nova_join_yield_to_resumer,
 #     main-flow цикл сна.
-wake_by_slot 73
+#   wake_by_slot 74 (2026-12-08, Vela WH, registry 221.1 walk after unlock):
+#     +1 — тестовая дверь _nova_wake_walk_door (sync_primitives.h) будит по
+#     слоту файбер, который её вооружил; объект ожидания — сам факт, что
+#     будящий примитива отпер замок. Только фикстуры, дверь инертна без
+#     вооружения; тот же приём, что дверь мьютекса nova_fn_mutex_wait_queued
+#     (она входит в прежние 73).
+wake_by_slot 74
 spin_yields 22
 cancel_fanout_calls 6
 worker_wake_sends 12

@@ -93,6 +93,9 @@ typedef struct {
     int            count; /* current count; monotonically non-increasing */
     NovaCDLWaiter* head;
     NovaCDLWaiter* tail;
+    /* Test door only (registry 221.1, walk after unlock): inert unless a
+     * fixture arms it. */
+    NovaWakeWalkDoor _wake_door;
 } Nova_CountDownLatch;
 
 /* ── Timer callback (defined after Nova_CountDownLatch) ─────────── */
@@ -128,6 +131,7 @@ static inline void _nova_cdl_wake_all(Nova_CountDownLatch* cdl) {
     cdl->head = NULL;
     cdl->tail = NULL;
     nova_park_mutex_unlock(&cdl->mu);
+    _nova_wake_walk_door(&cdl->_wake_door, cdl);
     /* Walk waiter list and wake each. For await_for waiters: nullify
      * handle->waiter so timer_cb becomes a no-op when it eventually fires. */
     while (w) {
@@ -157,6 +161,7 @@ static inline Nova_CountDownLatch* Nova_CountDownLatch_static_new(nova_int count
     cdl->count = (int)count;
     cdl->head  = NULL;
     cdl->tail  = NULL;
+    memset(&cdl->_wake_door, 0, sizeof(cdl->_wake_door));
     return cdl;
 }
 
@@ -361,6 +366,36 @@ static inline nova_bool Nova_CountDownLatch_method_await_for(Nova_CountDownLatch
     }
     /* Resumed: either count==0 (timed_out=false) or timer fired (timed_out=true). */
     return !w.timed_out;
+}
+
+/* Test door (registry 221.1, walk after unlock): how many fibers are
+ * queued on `this` in await() / await_for(). Observability only. */
+static inline nova_int nova_fn_cdl_waiter_count(Nova_CountDownLatch* cdl) {
+    nova_int n = 0;
+    nova_park_mutex_lock(&cdl->mu);
+    for (NovaCDLWaiter* it = cdl->head; it; it = it->next) n++;
+    nova_park_mutex_unlock(&cdl->mu);
+    return n;
+}
+
+/* Test door (registry 221.1, walk after unlock): the CountDownLatch
+ * counterpart of wg_wake_walk_door_arm: park the calling fiber until the
+ * waker of `this` (count_down driving the count to zero) has released
+ * the lock with the waiter list in hand, and holds there until
+ * cdl_wake_walk_door_release(). Fixtures only. */
+static inline nova_unit nova_fn_cdl_wake_walk_door_arm(Nova_CountDownLatch* cdl) {
+    _nova_wake_walk_door_arm(&cdl->_wake_door, cdl);
+    return NOVA_UNIT;
+}
+
+/* See nova_fn_wg_wake_walk_door_state. */
+static inline nova_int nova_fn_cdl_wake_walk_door_state(Nova_CountDownLatch* cdl) {
+    return (nova_int)__atomic_load_n(&cdl->_wake_door.armed, __ATOMIC_ACQUIRE);
+}
+
+static inline nova_unit nova_fn_cdl_wake_walk_door_release(Nova_CountDownLatch* cdl) {
+    _nova_wake_walk_door_release(&cdl->_wake_door);
+    return NOVA_UNIT;
 }
 
 /* ── current_count() ────────────────────────────────────────────── */
