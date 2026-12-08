@@ -1,0 +1,10 @@
+// Registry 221.1 (plan 279 P27), module B. The same simple name and the same
+// type arguments as in `tuple_a.nv`, the fields in the other order: one mono
+// instance name for two different layouts.
+module p27_same_name_fn_newtype.tuple_b
+
+export type P27Pair[K, V](second V, first K)
+
+export fn pair_make() -> P27Pair[int, int] => P27Pair(2, 1)
+
+export fn pair_second(p P27Pair[int, int]) -> int => p.second

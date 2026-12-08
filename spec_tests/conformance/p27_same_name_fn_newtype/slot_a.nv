@@ -1,0 +1,12 @@
+// Registry 221.1 (plan 279 P27), module A. Its own row-only fn type: a
+// handler takes an `int`. The same simple name is declared in `slot_b.nv`
+// with ANOTHER signature -- see `entry_p27_same_name_fn_newtype.nv`.
+module p27_same_name_fn_newtype.slot_a
+
+export type P27Handler[E forbid Exclusive] fn(int) E -> int
+
+export fn slot_run(h P27Handler, x int) -> int {
+    h(x)
+}
+
+export fn slot_make() -> P27Handler => fn(x int) -> int { x + 1 }

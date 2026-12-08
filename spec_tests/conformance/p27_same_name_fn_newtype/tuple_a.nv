@@ -1,0 +1,10 @@
+// Registry 221.1 (plan 279 P27), module A. A generic named tuple: here the
+// first field is named `first`. `tuple_b.nv` declares the same simple name
+// with the two fields in the other order.
+module p27_same_name_fn_newtype.tuple_a
+
+export type P27Pair[K, V](first K, second V)
+
+export fn pair_make() -> P27Pair[int, int] => P27Pair(300, 1)
+
+export fn pair_first(p P27Pair[int, int]) -> int => p.first

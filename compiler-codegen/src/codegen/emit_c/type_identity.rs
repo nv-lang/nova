@@ -37,7 +37,7 @@
 //! worse than a loud stop).
 
 use super::CEmitter;
-use crate::ast::{SumVariant, TypeDecl, TypeDeclKind};
+use crate::ast::{SumVariant, TypeDecl, TypeDeclKind, TypeRef};
 use crate::diag::FileId;
 
 impl CEmitter {
@@ -66,6 +66,7 @@ impl CEmitter {
     pub(super) fn type_key_in(&self, fid: Option<FileId>, name: &str) -> String {
         if !self.colliding_type_names.contains(name)
             && !self.generic_colliding_names.contains(name)
+            && !self.fn_shaped_colliding_names.contains(name)
         {
             return name.to_string();
         }
@@ -73,6 +74,39 @@ impl CEmitter {
             return name.to_string();
         };
         Self::lp_type_base(m, name)
+    }
+
+    /// The fn shape behind a newtype/alias-over-fn name (`fn_newtype_sigs`)
+    /// as the current reference's file sees it.
+    ///
+    /// Registry 221.1 (plan 279 P27): that table used to be keyed by the bare
+    /// name, so for `type Handler fn(..) -> ..` declared in two modules it
+    /// kept one shape -- the last declaration's -- and a call through the
+    /// other module's `Handler` was cast to it. Now a name two or more
+    /// modules declare (D381's set, No.1030's set, or -- an alias is of no
+    /// C-side collision set -- `fn_shaped_colliding_names`) is keyed by its
+    /// declaring file, like the template tables, and this is its only
+    /// reader. A name of one module is looked up as before, by itself.
+    ///
+    /// A colliding name the reference's file does not resolve has no shape
+    /// here. It is not answered with another module's: the caller goes on
+    /// without a shape, as it does for any name that is not a fn newtype.
+    pub(super) fn fn_newtype_sig(&self, name: &str) -> Option<&TypeRef> {
+        let key = self.type_key_in(self.ref_file(), name);
+        if key == name
+            && (self.colliding_type_names.contains(name)
+                || self.generic_colliding_names.contains(name)
+                || self.fn_shaped_colliding_names.contains(name))
+        {
+            return None;
+        }
+        self.fn_newtype_sigs.get(&key)
+    }
+
+    /// Is `name` a newtype/alias over a fn type, as the current reference's
+    /// file sees it (`fn_newtype_sig`).
+    pub(super) fn is_fn_newtype_name(&self, name: &str) -> bool {
+        self.fn_newtype_sig(name).is_some()
     }
 
     /// The file a type reference being lowered belongs to: the file the
@@ -215,6 +249,7 @@ impl CEmitter {
     pub(super) fn any_type_file_collision(&self) -> bool {
         !self.colliding_type_names.is_empty()
             || !self.generic_colliding_names.is_empty()
+            || !self.fn_shaped_colliding_names.is_empty()
             || !self.file_priv_type_c_names.is_empty()
     }
 
@@ -365,5 +400,53 @@ mod tests {
             e.generic_key("Slot")
         }))
         .is_err());
+    }
+
+    /// Registry 221.1 (plan 279 P27): the fn shape of a newtype over a fn
+    /// type that two modules declare is read by the file of the reference --
+    /// module A's shape in A, module B's in B -- and never a bare row.
+    #[test]
+    fn fn_newtype_shape_is_read_by_the_reference_file() {
+        use super::TypeRef;
+        use crate::diag::Span;
+        let shape = |ret: Option<Box<TypeRef>>| TypeRef::Func {
+            params: Vec::new(),
+            effects: Vec::new(),
+            return_type: ret,
+            extern_abi: None,
+            forbid: Vec::new(),
+            span: Span::dummy(),
+        };
+        let mut e = CEmitter::new();
+        e.generic_colliding_names.insert("Handler".to_string());
+        e.file_type_module
+            .insert((1, "Handler".to_string()), vec!["a".to_string()]);
+        e.file_type_module
+            .insert((2, "Handler".to_string()), vec!["b".to_string()]);
+        let key = |m: &str| CEmitter::lp_type_base(&[m.to_string()], "Handler");
+        let returns = |sig: Option<&TypeRef>| {
+            matches!(sig, Some(TypeRef::Func { return_type: Some(_), .. }))
+        };
+        // Module A returns a value, module B returns nothing.
+        e.fn_newtype_sigs
+            .insert(key("a"), shape(Some(Box::new(TypeRef::Unit(Span::dummy())))));
+        e.fn_newtype_sigs.insert(key("b"), shape(None));
+        e.current_ref_file.set(Some(1));
+        assert!(returns(e.fn_newtype_sig("Handler")));
+        e.current_ref_file.set(Some(2));
+        assert!(!returns(e.fn_newtype_sig("Handler")));
+        // A file that resolves the name to neither module gets no shape at all.
+        e.current_ref_file.set(Some(3));
+        assert!(e.fn_newtype_sig("Handler").is_none());
+        assert!(!e.is_fn_newtype_name("Handler"));
+        // Nor does a bare row left under the name answer for a colliding one.
+        e.fn_newtype_sigs.insert("Handler".to_string(), shape(None));
+        e.current_ref_file.set(Some(1));
+        assert!(returns(e.fn_newtype_sig("Handler")));
+        e.current_ref_file.set(Some(3));
+        assert!(e.fn_newtype_sig("Handler").is_none());
+        // A name of one module is read by itself, as before.
+        e.fn_newtype_sigs.insert("Solo".to_string(), shape(None));
+        assert!(e.is_fn_newtype_name("Solo"));
     }
 }
