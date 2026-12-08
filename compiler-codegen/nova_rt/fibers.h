@@ -1858,6 +1858,10 @@ static inline void nova_cancel_token_unregister_resource(NovaCancelToken* t, int
  * Needed here because nova_cancel_token_cancel_reason (below) now calls it
  * for its bound_scope branch (Plan 221.1 №165 dedup — see that call site). */
 static inline void nova_scope_deliver_cancel(NovaFiberQueue* q, void* reason_ptr);
+/* Test door of the park core (nova_sched.h): defined below, called by
+ * nova_cancel_token_cancel_reason (point 5). */
+static inline void _nova_test_park_door(int point, NovaFiberQueue* scope,
+                                        int slot, mco_coro* co);
 
 /* Запросить отмену с типизированной причиной (Plan 49 Ф.1). `reason_ptr` —
  * box'нутый T (caller-owned). NULL допустим (отмена без структурированной
@@ -1899,6 +1903,10 @@ static inline void nova_cancel_token_cancel_reason(NovaCancelToken* t, void* rea
     for (int i = 0; i < cb_count; i++) {
         if (cb_cbs[i] && cb_handles[i]) cb_cbs[i](cb_handles[i]);
     }
+    /* Test door (point 5): the canceller stops here, between its claim
+     * and its read of the token's scope. Inert unless a fixture armed it. */
+    _nova_test_park_door(NOVA_TEST_PARK_DOOR_TOKEN_CANCEL, _nova_active_scope,
+                         _nova_active_slot, mco_running());
     if (t->bound_scope) {
         /* [221.1 #2050] Deliver only to a scope that still carries THIS
          * token. `t->bound_scope` is read without synchronization against
