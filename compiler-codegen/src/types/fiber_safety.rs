@@ -4077,6 +4077,29 @@ struct Decl<'a> {
     src: Option<Src<'a>>,
     /// The depth of the closure-like body that declares the name.
     depth: usize,
+    /// Where the name sits in the value its declaration destructures
+    /// (`ro { tx, rx } = ..` reads `tx` as field `tx` OF the value, never as
+    /// the value itself — plan 279 P17). Empty: the name is the whole value.
+    proj: Vec<Proj>,
+}
+
+/// One step from a destructured value to the part a name was declared as.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Proj {
+    /// Element `i` of a tuple.
+    Tuple(usize),
+    /// Element `i` of the tuple payload of the variant `v` (`Ok(x)`).
+    Payload(String, usize),
+    /// A field of a record.
+    Field(String),
+    /// A shorthand field of a pattern, `{ tx, rx }`: the `i`-th field of a
+    /// record, or the `i`-th element of a pair (`Channel.new`'s ends). The
+    /// pattern names every field of the value in its order.
+    Short(String, usize),
+    /// An element of an array / slice (`[a, x]`).
+    Elem,
+    /// The rest of an array / slice (`[..rest]`).
+    Rest,
 }
 
 struct ClosureInfo {
@@ -4197,6 +4220,93 @@ fn pattern_ident(pat: &Pattern) -> Option<&str> {
     }
 }
 
+/// [`pattern_names`], each name with the [`Proj`] steps from the matched
+/// value to the part the name was declared as. Same names, same order.
+fn pattern_paths(pat: &Pattern, out: &mut Vec<(String, Span, bool, Vec<Proj>)>) {
+    pattern_paths_at(pat, &mut Vec::new(), out);
+}
+
+fn pattern_paths_at(
+    pat: &Pattern,
+    at: &mut Vec<Proj>,
+    out: &mut Vec<(String, Span, bool, Vec<Proj>)>,
+) {
+    match pat {
+        Pattern::Ident { name, span, is_mut, .. } => {
+            out.push((name.clone(), *span, *is_mut, at.clone()));
+        }
+        Pattern::Literal(..) | Pattern::Wildcard(_) => {}
+        Pattern::Variant { path, kind, .. } => {
+            if let VariantPatternKind::Tuple { patterns, .. } = kind {
+                let Some(v) = path.last() else { return };
+                for (i, p) in patterns.iter().enumerate() {
+                    at.push(Proj::Payload(v.clone(), i));
+                    pattern_paths_at(p, at, out);
+                    at.pop();
+                }
+            }
+        }
+        Pattern::Record { fields, rest, .. } => {
+            for (i, f) in fields.iter().enumerate() {
+                // A shorthand field is the `i`-th element of a pair — unless
+                // the pattern skips some (`{ a, .. }`): then the position
+                // says nothing, and only a record's field of that name reads.
+                let step = match (&f.pattern, rest) {
+                    (Some(p), _) => {
+                        at.push(Proj::Field(f.name.clone()));
+                        pattern_paths_at(p, at, out);
+                        at.pop();
+                        continue;
+                    }
+                    (None, false) => Proj::Short(f.name.clone(), i),
+                    (None, true) => Proj::Field(f.name.clone()),
+                };
+                at.push(step);
+                out.push((f.name.clone(), f.span, false, at.clone()));
+                at.pop();
+            }
+        }
+        Pattern::Array { elems, .. } => {
+            for el in elems {
+                let (p, step) = match el {
+                    ArrayPatternElem::Item(p) => (Some(p), Proj::Elem),
+                    ArrayPatternElem::RestBind(_) => (None, Proj::Rest),
+                    ArrayPatternElem::Rest => continue,
+                };
+                at.push(step);
+                match p {
+                    Some(p) => pattern_paths_at(p, at, out),
+                    // No span of its own: a zero-width one stands in.
+                    None => {
+                        if let ArrayPatternElem::RestBind(n) = el {
+                            out.push((n.clone(), Span::new(0, 0), false, at.clone()));
+                        }
+                    }
+                }
+                at.pop();
+            }
+        }
+        Pattern::Tuple(items, _) => {
+            for (i, p) in items.iter().enumerate() {
+                at.push(Proj::Tuple(i));
+                pattern_paths_at(p, at, out);
+                at.pop();
+            }
+        }
+        Pattern::Binding { name, inner, span, .. } => {
+            out.push((name.clone(), *span, false, at.clone()));
+            pattern_paths_at(inner, at, out);
+        }
+        Pattern::Or { alternatives, .. } => {
+            // The alternatives bind the same names; the first stands for them.
+            if let Some(p) = alternatives.first() {
+                pattern_paths_at(p, at, out);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
 fn pattern_names(pat: &Pattern, out: &mut Vec<(String, Span, bool)>) {
     match pat {
         Pattern::Ident { name, span, is_mut, .. } => out.push((name.clone(), *span, *is_mut)),
@@ -4508,14 +4618,18 @@ fn slot_of_type(
 }
 
 /// Does the type carry the audited `#share` vouch — its own, or the one of
-/// the newtype / alias it is transparent over (D441 §2)?
+/// the newtype / alias it is transparent over (D441 §2)? For a builtin with
+/// no declaration the vouch is `share_check`'s own listing (the channel
+/// ends): the answer `is_mut_alias_safe` gives a `ro` capture of the same
+/// type, so the two captures do not diverge (plan 279 P17).
 fn has_share_vouch(ty: &TypeRef, type_decls: &HashMap<String, &TypeDecl>, depth: u32) -> bool {
     if depth > 16 {
         return false;
     }
     let TypeRef::Named { path, .. } = peel_ty(ty) else { return false };
-    let Some(td) = type_decls.get(path.last().map(|s| s.as_str()).unwrap_or("")).copied() else {
-        return false;
+    let name = path.last().map(|s| s.as_str()).unwrap_or("");
+    let Some(td) = type_decls.get(name).copied() else {
+        return crate::protocols::share_check::is_builtin_share(name);
     };
     if td.attrs.contains(&crate::ast::TypeAttr::Share) {
         return true;
@@ -4652,6 +4766,7 @@ impl<'a> Collector<'a> {
                         init: None,
                         src: None,
                         depth: 0,
+                        proj: Vec::new(),
                     });
                     forbid_refs(&p.ty, &mut forbids);
                 }
@@ -4713,10 +4828,7 @@ impl<'a> Collector<'a> {
         ty: Option<TypeRef>,
     ) {
         let mut names = Vec::new();
-        pattern_names(pat, &mut names);
-        // An annotation of a tuple / record pattern is the type of the whole
-        // value, not of each name it binds.
-        let ty = if pattern_ident(pat).is_some() { ty } else { None };
+        pattern_paths(pat, &mut names);
         // `Some(x) = rx.recv()` binds the element inside a nested pattern; a
         // plain `x = rx.recv()` binds the WHOLE received value. A loop
         // variable is the element either way.
@@ -4724,7 +4836,7 @@ impl<'a> Collector<'a> {
             Some(Src::Recv(_)) if pattern_ident(pat).is_some() => None,
             other => other,
         };
-        for (name, span, is_mut) in names {
+        for (name, span, is_mut, proj) in names {
             self.frame.decls.push(Decl {
                 name,
                 span,
@@ -4734,6 +4846,10 @@ impl<'a> Collector<'a> {
                 init,
                 src,
                 depth,
+                // `ty` is the annotation of the whole value here; for an
+                // `Ident` pattern that IS the name, for any other pattern
+                // `decl_ty` projects it along `proj`.
+                proj,
             });
         }
     }
@@ -4836,6 +4952,7 @@ impl<'a> Collector<'a> {
                     init: Some(init),
                     src: None,
                     depth: ic,
+                    proj: Vec::new(),
                 });
                 self.expr(init, Role::Read, ic);
                 self.block(body, ic);
@@ -5082,6 +5199,7 @@ impl<'a> Collector<'a> {
                                     init: None,
                                     src: Some(Src::Chan(chan)),
                                     depth: ic,
+                                    proj: Vec::new(),
                                 });
                             }
                             self.expr(chan, Role::Read, ic);
@@ -5321,23 +5439,95 @@ impl<'a> Judge<'a> {
     /// was written with, else what it was pattern-bound from.
     fn decl_ty(&self, di: usize, depth: u32) -> Option<TypeRef> {
         let d = &self.f.decls[di];
-        if let Some(ty) = &d.ty {
-            return Some(ty.clone());
+        if d.proj.is_empty() {
+            if let Some(ty) = &d.ty {
+                return Some(ty.clone());
+            }
         }
         if depth > 16 {
             return None;
         }
-        if let Some(init) = d.init {
-            if let Some(ty) = self.expr_type(init, depth + 1) {
-                return Some(ty);
-            }
+        let whole = if let Some(ty) = &d.ty {
+            Some(ty.clone())
+        } else if let Some(init) = d.init {
+            self.expr_type(init, depth + 1)
+        } else {
+            None
+        };
+        if let Some(ty) = whole {
+            return self.project(&ty, &d.proj, depth);
         }
-        match d.src {
+        let whole = match d.src {
             Some(Src::Recv(e)) => self.elem_of_recv(e, depth + 1),
             Some(Src::Chan(e)) => self.elem_of_seq_like(&self.expr_type(e, depth + 1)?, true),
             Some(Src::Iter(e)) => self.elem_of_seq_like(&self.expr_type(e, depth + 1)?, false),
             None => None,
+        };
+        self.project(&whole?, &d.proj, depth)
+    }
+
+    /// The part of `whole` a destructuring declaration bound a name as; a
+    /// step this pass cannot read leaves the name unread (`None`).
+    fn project(&self, whole: &TypeRef, proj: &[Proj], depth: u32) -> Option<TypeRef> {
+        let mut ty = whole.clone();
+        for step in proj {
+            if depth > 16 {
+                return None;
+            }
+            let peeled = peel_ty(&ty);
+            ty = match (step, peeled) {
+                (Proj::Tuple(i), TypeRef::Tuple(items, _)) => items.get(*i)?.clone(),
+                (Proj::Tuple(i), TypeRef::Named { path, .. }) => {
+                    let td = *self.cx.type_decls.get(path.last()?)?;
+                    match &td.kind {
+                        TypeDeclKind::NamedTuple(fields) => fields.get(*i)?.ty.clone(),
+                        _ => return None,
+                    }
+                }
+                (Proj::Tuple(_), _) => return None,
+                (Proj::Payload(v, i), TypeRef::Named { path, generics, .. }) => {
+                    let n = path.last()?;
+                    // A declared sum: the variant's own payload.
+                    if let Some(td) = self.cx.type_decls.get(n.as_str()).copied() {
+                        let TypeDeclKind::Sum(variants) = &td.kind else { return None };
+                        let var = variants.iter().find(|x| x.name == *v)?;
+                        let crate::ast::SumVariantKind::Tuple(ts) = &var.kind else { return None };
+                        ts.get(*i)?.clone()
+                    } else {
+                        // The prelude `Option[T]` / `Result[T, E]`: no
+                        // declaration to read, the payload is its argument.
+                        match (n.as_str(), v.as_str(), i) {
+                            ("Option", "Some", 0) => generics.first()?.clone(),
+                            ("Result", "Ok", 0) => generics.first()?.clone(),
+                            ("Result", "Err", 1) => generics.get(1)?.clone(),
+                            _ => return None,
+                        }
+                    }
+                }
+                (Proj::Payload(..), _) => return None,
+                (Proj::Field(name), TypeRef::Named { path, .. }) => {
+                    let td = *self.cx.type_decls.get(path.last()?)?;
+                    td_field_ty(td, name)?
+                }
+                (Proj::Field(_), _) => return None,
+                (Proj::Short(_, i), TypeRef::Tuple(items, _)) => items.get(*i)?.clone(),
+                (Proj::Short(name, _), TypeRef::Named { path, .. }) => {
+                    let td = *self.cx.type_decls.get(path.last()?)?;
+                    td_field_ty(td, name)?
+                }
+                (Proj::Short(..), _) => return None,
+                (Proj::Elem, TypeRef::Array(inner, _)) | (Proj::Elem, TypeRef::FixedArray(_, inner, _)) => {
+                    (**inner).clone()
+                }
+                // The rest of a slice is a slice of the same element.
+                (Proj::Rest, _) => peeled.clone(),
+                (Proj::Elem, TypeRef::Named { path, generics, .. }) if path.last().map(|s| s.as_str()) == Some("Vec") => {
+                    generics.first()?.clone()
+                }
+                (Proj::Elem, _) => return None,
+            };
         }
+        Some(ty)
     }
 
     /// A type written in the source: a literal, `T { .. }`, `T[..](..)`, or
@@ -5364,6 +5554,12 @@ impl<'a> Judge<'a> {
             ExprKind::SelfAccess => self.f.receiver_type.clone(),
             ExprKind::Member { obj, name } => {
                 let ty = self.expr_type(obj, depth + 1)?;
+                // `pair.0`: the element of a pair (`Channel[T].new(cap).0`).
+                if let Ok(i) = name.parse::<usize>() {
+                    if let TypeRef::Tuple(items, _) = peel_ty(&ty) {
+                        return items.get(i).cloned();
+                    }
+                }
                 let td = *self.cx.type_decls.get(named_base(&ty)?)?;
                 td_field_ty(td, name)
             }
@@ -5400,6 +5596,18 @@ impl<'a> Judge<'a> {
                 };
                 if let Some((head_expr, generics)) = head {
                     if let Some(n) = static_head_name(head_expr) {
+                        // `Channel[T].new(cap)` hands out the two ends, not a
+                        // `Channel` (D91): `(ChanWriter[T], ChanReader[T])`.
+                        if n == "Channel" {
+                            let t = generics.first()?;
+                            return Some(TypeRef::Tuple(
+                                vec![
+                                    TypeRef::Named { path: vec!["ChanWriter".to_string()], generics: vec![t.clone()], span },
+                                    TypeRef::Named { path: vec!["ChanReader".to_string()], generics: vec![t.clone()], span },
+                                ],
+                                span,
+                            ));
+                        }
                         return Some(TypeRef::Named { path: vec![n.to_string()], generics, span });
                     }
                 }

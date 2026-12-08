@@ -44,7 +44,9 @@
 // **Conservative directions (V1):** an unresolved type name (generic
 // type-param, registry-miss) / fn-type / anonymous-protocol / opaque-без-
 // vouch → NOT share (can't prove it). Effect/Protocol/TypeSet decls → NOT
-// share (no concrete instance identity).
+// share (no concrete instance identity). Two registry misses are NOT
+// unresolved: the builtin channel ends (`ChanWriter`/`ChanReader`, D441 §2
+// item 3) are share for both accesses — [`BUILTIN_SHARE_TYPES`].
 
 use crate::ast::{TypeDecl, TypeDeclKind, TypeRef};
 use std::collections::HashSet;
@@ -61,6 +63,22 @@ pub trait ShareQuery {
 }
 
 const NOVA_PRIMITIVES: &[&str] = crate::protocols::auto_derive::NOVA_PRIMITIVES;
+
+/// Builtin synchronized types with no `.nv` declaration to carry the
+/// `#share` vouch: the channel ends of D91 (`ChanWriter[T]` / `ChanReader[T]`
+/// are compiler intrinsics; `Channel.new` hands them out, nothing declares
+/// them). D441 §2 item 3 lists them in the share whitelist next to the
+/// `#share` types, `Atomic*` and `Mutex`; this listing is where that item
+/// lives, so every judge asking share_check gets the one answer. Bare names:
+/// an end is synchronized whatever its element type is, same as a vouched
+/// type is whatever its fields are.
+const BUILTIN_SHARE_TYPES: &[&str] = &["ChanWriter", "ChanReader"];
+
+/// Is `name` a builtin type of the D441 §2 item 3 whitelist (see
+/// [`BUILTIN_SHARE_TYPES`])?
+pub fn is_builtin_share(name: &str) -> bool {
+    BUILTIN_SHARE_TYPES.contains(&name)
+}
 
 /// Access level an alias grants — selects which memberwise rule applies.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -275,6 +293,9 @@ fn share_rec<Q: ShareQuery>(
             // (their TypeDecl may be registry-only): Option/Result payloads
             // follow the read rule like tuples.
             match name {
+                // The builtin whitelist of D441 §2 item 3: synchronized by
+                // construction for both access levels, like a vouch.
+                n if is_builtin_share(n) => Ok(()),
                 "Option" | "Result" => {
                     if access != Access::Read {
                         return refuse(at, ty, ShareReason::WritableCell);
@@ -508,6 +529,18 @@ mod tests {
         let vec_int = TypeRef::Array(Box::new(named("int")), Span::dummy());
         assert!(is_alias_read_safe(&q, &vec_int));
         assert!(!is_mut_alias_safe(&q, &vec_int));
+    }
+
+    #[test]
+    fn channel_ends_share_for_both_accesses() {
+        // D441 §2 item 3: the builtin ends have no declaration to vouch.
+        let q = MockQuery { types: HashMap::new() };
+        for end in ["ChanWriter", "ChanReader"] {
+            assert!(is_mut_alias_safe(&q, &named(end)));
+            assert!(is_alias_read_safe(&q, &named(end)));
+        }
+        // The listing is by bare name: a near miss stays unresolved.
+        assert!(!is_mut_alias_safe(&q, &named("Chan")));
     }
 
     #[test]
