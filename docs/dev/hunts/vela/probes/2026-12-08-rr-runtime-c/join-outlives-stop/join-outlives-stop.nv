@@ -1,0 +1,23 @@
+// Pool stop while a worker sits in a nested-scope pump: runtime.shutdown() does
+// not return (a hang is the defect; 20 s timeout). Sleep is the subject: the
+// worker must be inside the nested join when the pool stops.
+module join_outlives_stop
+
+import std.runtime.runtime
+import std.time.duration
+
+fn main() Detach -> () => {
+    detach {
+        supervised {
+            spawn {
+                30000.to_millis().sleep()
+                println("inner ran")
+            }
+        }
+        println("nested join returned")
+    }
+    200.to_millis().sleep()
+    println("stopping")
+    runtime.shutdown()
+    println("shutdown returned")
+}

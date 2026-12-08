@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// ENV NOVA_MAXPROCS=1
+// ENV NOVA_TEST_SLEEP_DOOR=1
+// EXPECT_STDOUT second ran
+// EXPECT_STDERR a wake was published to worker 0 and its signal consumed after the drain
+//
+// Rule V7 (the worker sleeps by a rule): a worker does not sleep while an
+// undelivered wake-up is on it.
+//
+// The subject is the order "publish, token, signal" against the worker's
+// sleep decision. The test door (NOVA_TEST_SLEEP_DOOR, runtime.c
+// _sleep_door_play) holds worker 0 once, right after the search of a pass
+// found nothing and after every queue of that pass was drained. The second
+// spawn of the main fiber then publishes into the worker's wake queue; the
+// door makes the worker service its loop once more — the signal that came
+// with the publish is spent there, AFTER the drain — and lets it go on to
+// the sleep decision. That is the interleaving of the lost stop wake
+// (№694), played for a fiber: before the token nothing was left to look at,
+// and the worker blocked for good (the fiber waited in the wake queue of a
+// sleeping worker, the join never returned). Now the decision finds the
+// token and searches again.
+//
+// One worker, and nothing else on its loop: with any pending timer of its
+// own the next pass would have drained the queue without the token, and
+// the fixture would prove nothing. The sleep of the main fiber is not the
+// subject: it only lets the worker reach the door before the publish; the
+// door itself waits for the publish, not for time (5 s at most, then it
+// reports that the fixture did not exercise the rule and the stderr marker
+// is missing). The door line is required: without it the pass is vacuous.
+//
+// RED (the token check of _worker_decide_sleep removed, door kept): the
+// worker blocks in uv_run(UV_RUN_ONCE), "second ran" never prints, the
+// join hangs. GREEN: the token forces one more search, the fiber runs.
+
+module standalone.vela_sleep_rule_token
+
+import std.time.duration
+
+fn main() Io -> () => {
+    supervised {
+        500.to_millis().sleep()
+        spawn { println("second ran") }
+    }
+}
