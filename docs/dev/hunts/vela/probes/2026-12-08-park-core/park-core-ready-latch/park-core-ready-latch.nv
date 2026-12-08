@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT park core bare-park ok
+// EXPECT_TIMEOUT_MS 20000
+//
+// Registry 221.1 (park core, Vela W1): a park without a predicate wrote
+// WAIT over a READY latch.
+//
+// The park core promises a ready-before-park latch: a wake that arrives
+// before the fiber committed its wait is latched as READY, and the fiber
+// takes it instead of going to sleep. The predicate path of nova_gopark
+// kept the promise (it exchanges, sees READY, and returns without the
+// yield); the bare path stored WAIT over it.
+//
+// The interleaving is the one of the cancel fan-out. A fiber queues on an
+// empty intrinsic Channel (a park without a predicate). The scope is
+// cancelled while the fiber is between the publication of its slot and
+// the commit of its wait: the fan-out latches READY (it finds nothing in
+// WAIT to dispatch) and all of its passes are spent. The fiber then
+// commits WAIT over the latch. Nothing is left that could dispatch it:
+// a later cancel finds READY and does nothing, the slot's own wake was
+// consumed by the latch.
+//
+// Steps are ordered by runtime events, never by time. The park-core door
+// stops the waiter's park in that window: it latches READY there, as the
+// fan-out does, and HOLDS the waiter until the body releases it. The
+// body's wait on the door's report is a bounded loop on the door's own
+// event; it is never a step of the order.
+//
+//   waiter: queues on the channel; its park stops at the door (READY
+//           latched, held)
+//   body:   cancels the scope -- the fan-out finds the latch only
+//   body:   lets the waiter go; the waiter commits WAIT over the latch
+//
+// On the defect tree the waiter is lost and the scope never joins: the
+// fixture times out. On a fixed runtime the waiter comes back through
+// the latch without yielding and takes its CANCEL there.
+//
+// The waiter must not be cancelled while it is held: the door blocks a
+// thread, and only the body (the main thread) may run.
+//
+// The subject is the wait, not time: the bound of the loop is large only
+// so that it never decides the outcome.
+
+module standalone.park_core_bare_park_ready_latch
+
+import std.runtime.sync.{park_door_arm, park_door_peek, park_door_release, AtomicBoolCell}
+
+const SPIN_LIMIT int = 100000000
+
+fn main() {
+    ro tok = CancelToken.new()
+    ro (tx, rx) = Channel[int].new(1)
+    ro ran_past = AtomicBoolCell.new(false)
+    supervised(cancel: tok) {
+        spawn {
+            park_door_arm(1)
+            match rx.recv() {
+                Some(_) => { ran_past.store(true) }
+                None => { ran_past.store(true) }
+            }
+        }
+        // The door has the waiter: latched, not committed.
+        mut spins = 0
+        while spins < SPIN_LIMIT && park_door_peek() == 0 {
+            spins = spins + 1
+        }
+        tok.cancel("bare-park latch probe")
+        park_door_release()
+    }
+    tx.close()
+    if ran_past.load() {
+        println("VIOLATION: the cancelled waiter ran past its wait")
+    } else {
+        println("park core bare-park ok")
+    }
+}
