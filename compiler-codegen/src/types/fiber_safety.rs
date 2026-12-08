@@ -3989,8 +3989,9 @@ fn cpp_check_call(
 // `E_FIBER_UNSAFE_CALL` (boundary) and `E_FIBER_UNSAFE_ARG` (contract).
 //
 // ── What this pass does not see (reported, not hidden) ─────────────────
-// Types come from annotations and from syntax (a literal, `T { .. }`,
-// `T.new(..)`, a declared return), falling back to the checker's
+// Types come from annotations — a parameter's and a local's — and from
+// syntax (a literal, `T { .. }`, `T.new(..)`, the declared return of a
+// named fn, the bare name of one), falling back to the checker's
 // `resolved_types`; a value of a shape none of these types is not judged.
 // A binding of an unknown type, `ro` or `mut`, is undecidable: the marker
 // (owner's decision 2026-12-08, plan 279 P12 question 2 — before, a `ro`
@@ -4618,6 +4619,21 @@ struct Collector<'a> {
     /// closure literals and boundary bodies.
     scopes: Vec<Span>,
     fd: Option<&'a FnDecl>,
+    /// Whether the trailing expression of the block being walked is the
+    /// value of its frame's `return`. Off in a branch that produces no
+    /// value (`if c { .. }` as a statement) and in a branch of an `if` /
+    /// `match` that is not what the frame returns.
+    tail_return: bool,
+}
+
+/// An expression whose value is the value of one of its branches — a
+/// block, an `if`, a `match`: the frame returns what the branches return,
+/// not the expression itself (their values are collected separately).
+fn is_branching(e: &Expr) -> bool {
+    matches!(
+        e.kind,
+        ExprKind::Block(_) | ExprKind::If { .. } | ExprKind::IfLet { .. } | ExprKind::Match { .. }
+    )
 }
 
 impl<'a> Collector<'a> {
@@ -4674,12 +4690,33 @@ impl<'a> Collector<'a> {
             forbids,
             scopes: Vec::new(),
             fd,
+            tail_return: true,
         }
     }
 
     fn note_decls(&mut self, pat: &Pattern, init: Option<&'a Expr>, src: Option<Src<'a>>, force_mut: bool, depth: usize) {
+        self.note_decls_ty(pat, init, src, force_mut, depth, None)
+    }
+
+    /// `ty`: the annotation of the `let`, when the pattern binds one name.
+    /// The type of a local IS its annotation (plan 279 P15, registry 221.1
+    /// defect №1): a local annotated `fn() forbid Exclusive -> ()` is read
+    /// by that row like a parameter is.
+    #[allow(clippy::too_many_arguments)]
+    fn note_decls_ty(
+        &mut self,
+        pat: &Pattern,
+        init: Option<&'a Expr>,
+        src: Option<Src<'a>>,
+        force_mut: bool,
+        depth: usize,
+        ty: Option<TypeRef>,
+    ) {
         let mut names = Vec::new();
         pattern_names(pat, &mut names);
+        // An annotation of a tuple / record pattern is the type of the whole
+        // value, not of each name it binds.
+        let ty = if pattern_ident(pat).is_some() { ty } else { None };
         // `Some(x) = rx.recv()` binds the element inside a nested pattern; a
         // plain `x = rx.recv()` binds the WHOLE received value. A loop
         // variable is the element either way.
@@ -4693,7 +4730,7 @@ impl<'a> Collector<'a> {
                 span,
                 mutable: is_mut || force_mut,
                 is_param: false,
-                ty: None,
+                ty: ty.clone(),
                 init,
                 src,
                 depth,
@@ -4734,9 +4771,11 @@ impl<'a> Collector<'a> {
         }
         if let Some(t) = &b.trailing {
             // The trailing expression of the frame's own body is what the
-            // fn returns; inside a nested body it is an ordinary read.
-            let role = if ic == 0 { Role::Return } else { Role::Read };
-            if ic == 0 {
+            // fn returns; inside a nested body — or in a branch that
+            // produces no value — it is an ordinary read.
+            let own = ic == 0 && self.tail_return;
+            let role = if own { Role::Return } else { Role::Read };
+            if own {
                 self.frame.returns.push(t);
             }
             self.expr(t, role, ic);
@@ -4747,7 +4786,7 @@ impl<'a> Collector<'a> {
         match s {
             Stmt::Let(d) => {
                 let bound_name = pattern_ident(&d.pattern).map(|s| s.to_string());
-                self.note_decls(&d.pattern, Some(&d.value), None, d.mutable, ic);
+                self.note_decls_ty(&d.pattern, Some(&d.value), None, d.mutable, ic, d.ty.clone());
                 if is_closure_lit(&d.value) {
                     // The closure is bound by the declaration of its name.
                     let bound = if bound_name.is_some() { self.frame.decls.last().map(|x| x.span) } else { None };
@@ -4820,10 +4859,30 @@ impl<'a> Collector<'a> {
         }
     }
 
-    fn else_(&mut self, e: &'a Option<ElseBranch>, ic: usize) {
+    /// A branch of an `if` / `match` written in `role`: its trailing
+    /// expression is the frame's return value only when the branching
+    /// expression itself is (`role == Role::Return`) and the branch
+    /// produces a value.
+    fn branch(&mut self, b: &'a Block, role: Role, ic: usize, produces_value: bool) {
+        let saved = self.tail_return;
+        self.tail_return = saved && role == Role::Return && produces_value;
+        self.block(b, ic);
+        self.tail_return = saved;
+    }
+
+    /// The same for a branch written as one expression.
+    fn branch_expr(&mut self, e: &'a Expr, role: Role, ic: usize) {
+        let own = role == Role::Return && ic == 0 && self.tail_return;
+        if own {
+            self.frame.returns.push(e);
+        }
+        self.expr(e, if own { Role::Return } else { Role::Read }, ic);
+    }
+
+    fn else_(&mut self, e: &'a Option<ElseBranch>, role: Role, ic: usize) {
         match e {
-            Some(ElseBranch::Block(b)) => self.block(b, ic),
-            Some(ElseBranch::If(x)) => self.expr(x, Role::Read, ic),
+            Some(ElseBranch::Block(b)) => self.branch(b, role, ic, true),
+            Some(ElseBranch::If(x)) => self.expr(x, role, ic),
             None => {}
         }
     }
@@ -4948,10 +5007,15 @@ impl<'a> Collector<'a> {
                 self.expr(right, Role::Read, ic);
             }
             ExprKind::As(x, _) | ExprKind::Is(x, _) => self.expr(x, Role::Read, ic),
+            // An `if` / `match` that is what the frame returns: the frame
+            // returns the value of every branch that produces one (plan 279
+            // P15 — the expression itself is not a value of the frame).
+            // A then-branch without an `else` produces no value.
             ExprKind::If { cond, then, else_ } => {
                 self.expr(cond, Role::Read, ic);
-                self.block(then, ic);
-                self.else_(else_, ic);
+                let as_value = matches!(else_, Some(_));
+                self.branch(then, role, ic, as_value);
+                self.else_(else_, role, ic);
             }
             ExprKind::IfLet { pattern, scrutinee, guard, then, else_ } => {
                 self.note_decls(pattern, None, Some(Src::Recv(scrutinee)), false, ic);
@@ -4959,8 +5023,9 @@ impl<'a> Collector<'a> {
                 if let Some(g) = guard {
                     self.expr(g, Role::Read, ic);
                 }
-                self.block(then, ic);
-                self.else_(else_, ic);
+                let as_value = matches!(else_, Some(_));
+                self.branch(then, role, ic, as_value);
+                self.else_(else_, role, ic);
             }
             ExprKind::Match { scrutinee, arms } => {
                 self.expr(scrutinee, Role::Read, ic);
@@ -4970,8 +5035,8 @@ impl<'a> Collector<'a> {
                         self.expr(g, Role::Read, ic);
                     }
                     match &arm.body {
-                        MatchArmBody::Expr(e2) => self.expr(e2, Role::Read, ic),
-                        MatchArmBody::Block(b) => self.block(b, ic),
+                        MatchArmBody::Expr(e2) => self.branch_expr(e2, role, ic),
+                        MatchArmBody::Block(b) => self.branch(b, role, ic, true),
                     }
                 }
             }
@@ -5289,10 +5354,13 @@ impl<'a> Judge<'a> {
             ExprKind::StrLit(_) => Some(primitive_ty("str", span)),
             ExprKind::CharLit(_) => Some(primitive_ty("char", span)),
             ExprKind::UnitLit => Some(TypeRef::Unit(span)),
-            ExprKind::Ident(name) => {
-                let di = self.decl_at(name, span.start)?;
-                self.decl_ty(di, depth + 1)
-            }
+            ExprKind::Ident(name) => match self.decl_at(name, span.start) {
+                Some(di) => self.decl_ty(di, depth + 1),
+                // A bare name of a named fn (`ro i = clean`): the fn type,
+                // its declared row included. Every overload is a fn value;
+                // the first stands for the type.
+                None => self.cx.fn_decls.get(name).and_then(|c| Self::fn_type(c[0], span)),
+            },
             ExprKind::SelfAccess => self.f.receiver_type.clone(),
             ExprKind::Member { obj, name } => {
                 let ty = self.expr_type(obj, depth + 1)?;
@@ -5359,6 +5427,18 @@ impl<'a> Judge<'a> {
                 }
             }
         }
+    }
+
+    /// The fn type a named fn is written with: `fn(clean) -> T`.
+    fn fn_type(fd: &FnDecl, span: Span) -> Option<TypeRef> {
+        Some(TypeRef::Func {
+            params: fd.params.iter().map(|p| p.ty.clone()).collect(),
+            effects: fd.effects.clone(),
+            return_type: fd.return_type.clone().map(Box::new),
+            extern_abi: None,
+            forbid: Vec::new(),
+            span,
+        })
     }
 
     /// `rx.recv()` → the element row of `rx`'s channel.
@@ -5602,9 +5682,14 @@ impl<'a> Judge<'a> {
             if self.touched_after(di, c.span) || self.other_closure_captures(idx, di) || self.escapes(idx) {
                 return true;
             }
-            // A returned closure leaves its frame — a parameter of that
-            // frame does not: the caller's own binding holds it still.
-            if c.returned && self.f.decls[di].is_param {
+            // A returned closure leaves its frame — a `mut` parameter of
+            // that frame does not: the caller's own binding holds it still,
+            // and the closure writes through its capture (plan 279 P12,
+            // kept by P15). A `ro` parameter is only read — by the closure,
+            // and by a frame that does not touch it after the creation (a
+            // touch is marked above): two readers are the table's single
+            // holder (plan 279 P15, the boundary of the P12 rule).
+            if c.returned && self.f.decls[di].is_param && mutable {
                 return true;
             }
         }
@@ -5716,7 +5801,9 @@ fn returned_row(&self) -> RetVerdict {
     if self.f.returns.is_empty() {
         return RetVerdict::Unknown;
     }
-    worst_of(self.f.returns.iter().map(|e| match self.row_of_expr(e, 0) {
+    // A block, an `if`, a `match` is not a value of its own: its branches
+    // are.
+    worst_of(self.f.returns.iter().filter(|e| !is_branching(e)).map(|e| match self.row_of_expr(e, 0) {
         Some(Row::Exact { marked: false }) => RetVerdict::Clean,
         Some(Row::Exact { marked: true }) => RetVerdict::Marked,
         _ => RetVerdict::Unknown,

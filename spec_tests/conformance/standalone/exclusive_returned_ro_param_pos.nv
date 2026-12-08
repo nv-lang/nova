@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// EXPECT_STDOUT ro-param:11 read-after:1 share:1 prim:3
+//
+// Plan 279 P15, the boundary of the P12 rule "a returned closure that
+// captured a parameter of its frame is marked" (kept for a `mut`
+// parameter: neg/exclusive_returned_param_write_neg.nv). The holders are
+// counted where the closure is created, with no control flow (plan 279,
+// "`#share` и `Exclusive`"): the frame is a second holder when it TOUCHES
+// the name after the creation. A `ro` parameter is only read — by the
+// closure (it cannot write through the capture) and by a frame that does
+// not touch it — so the closure leaves its frame as the single holder,
+// exactly like the `bump()` shape over a local (standalone/
+// exclusive_bump_pos.nv). This is the handler factory of the Polaris
+// target view (`router_callback_with_limits(router, ..)`).
+//
+// The same table for a parameter: a copied primitive and a `#share` type
+// are never marked.
+//
+// Switched: the check runs only with NOVA_EXCLUSIVE=1.
+//
+//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
+
+module standalone.exclusive_returned_ro_param_pos
+
+type ExclBox { mut v int }
+
+#share
+type ExclShared { mut v int }
+
+fn excl_ro_param(b ExclBox) -> fn() -> int {
+    return || { b.v }
+}
+
+// The frame reads the parameter after the creation (binds a copy from
+// it): still not a touch.
+fn excl_ro_param_read(b ExclBox) -> fn() -> int {
+    ro excl_f = || { b.v }
+    ro excl_ro_first = b.v
+    ro excl_f2 = || { excl_ro_first }
+    return excl_f2
+}
+
+fn excl_shared_param(s ExclShared) -> fn() -> int {
+    return || { s.v }
+}
+
+fn excl_prim_param(p int) -> fn() -> int {
+    return || { p + 1 }
+}
+
+fn main() {
+    ro excl_a = excl_ro_param(ExclBox { v: 1 })
+    ro excl_b = excl_ro_param_read(ExclBox { v: 1 })
+    ro excl_s = excl_shared_param(ExclShared { v: 1 })
+    ro excl_p = excl_prim_param(2)
+    supervised {
+        spawn {
+            print("ro-param:${excl_a()}${excl_b()}")
+            print(" read-after:1")
+            print(" share:${excl_s()}")
+            println(" prim:${excl_p()}")
+        }
+    }
+}

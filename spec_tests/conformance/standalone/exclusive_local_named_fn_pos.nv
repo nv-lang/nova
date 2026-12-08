@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// EXPECT_STDOUT fn:7 call:5 unit:1 annotated:1
+//
+// Plan 279 P15 (registry 221.1, defect №1 of the wave 3-4 integration,
+// class): the type of a local is what it was written with. A local bound
+// to the bare name of a named fn (`ro excl_i = excl_five`) has that fn's
+// declared row; a local bound to a call of a named fn (`excl_five()`) has
+// its declared return; a local with an annotation has the annotation —
+// `fn() forbid Exclusive -> ()` included. Before P15 the pass read every
+// such local as a type it cannot see and, by the owner's decision of
+// 2026-12-08 ("an unknown capture is unsafe for `ro` too"), marked every
+// closure that captured it: `exclusive/exclusive_capture_chain_pos.nv:23`
+// and `std/src/testing/handlers/core_test.nv` were refused with
+// `E_FIBER_UNSAFE_CALL`.
+//
+// The decision itself stands: neg/exclusive_unknown_ro_neg.nv (a call
+// through a fn parameter — no declared callee) is refused as before.
+// Negative side of this pair: neg/exclusive_local_named_fn_alias_neg.nv.
+//
+// Switched: the check runs only with NOVA_EXCLUSIVE=1.
+//
+//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
+
+module standalone.exclusive_local_named_fn_pos
+
+fn excl_five() -> int { 5 }
+
+fn excl_unit() -> () {}
+
+fn main() {
+    // The bare name of a named fn: a fn value with a clean row.
+    ro excl_i = excl_five
+    ro excl_a = excl_i() + 2
+    ro excl_outer = || { print("fn:${excl_a}") }
+
+    // The declared return of a named fn: an int, copied.
+    ro excl_n = excl_five()
+    ro excl_num = || { print(" call:${excl_n}") }
+
+    // The annotations of a local: read, not dropped.
+    ro excl_u fn() -> () = excl_unit
+    ro excl_u2 fn() forbid Exclusive -> () = excl_unit
+    ro excl_unit_outer = || { excl_u(); print(" unit:1") }
+    supervised {
+        spawn { excl_outer(); excl_num(); excl_unit_outer() }
+    }
+    excl_u2()
+    println(" annotated:1")
+}

@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Plan 279 P15, the control of standalone/exclusive_returned_ro_param_pos.nv:
+// the same `ro` parameter, but the frame TOUCHES it after the closure is
+// created (hands it to another fn) — two holders at creation, by types,
+// the marker is inferred and the contract `forbid Exclusive` refuses the
+// value where it is passed (D3).
+//
+// Switched: fires only with NOVA_EXCLUSIVE=1.
+//
+//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
+
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_ARG
+
+module neg.exclusive_returned_param_touched_neg
+
+type ExclBox { mut v int }
+
+fn excl_use(f fn() forbid Exclusive -> int) {
+    supervised {
+        spawn { println("${f()}") }
+    }
+}
+
+fn excl_touch(b ExclBox) -> fn() -> int {
+    ro excl_f = || { b.v }
+    println("${excl_take(b)}")
+    return excl_f
+}
+
+fn excl_take(b ExclBox) -> int { b.v }
+
+fn main() Io -> () {
+    // nova:expect E_FIBER_UNSAFE_ARG -- the creating frame touches `b` after the closure is made
+    excl_use(excl_touch(ExclBox { v: 1 }))
+}

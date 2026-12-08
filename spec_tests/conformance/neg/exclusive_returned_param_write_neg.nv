@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Plan 279 P15, the kept half of the P12 rule: a closure that leaves its
+// frame through a `return` and captured a `mut` PARAMETER of that frame is
+// marked. The caller keeps its own binding of the passed value and the
+// closure writes through its capture: the creating frame cannot see how
+// many holders there are after it returns, and an undecidable count is
+// unsafe (owner's decision 2026-12-08, plan 279 «Модель индустрии», 2).
+// The frame does not touch the parameter after the creation — the mark is
+// the caller's binding, not a touch. Positive side:
+// standalone/exclusive_returned_ro_param_pos.nv.
+//
+// Switched: fires only with NOVA_EXCLUSIVE=1.
+//
+//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
+
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_ARG
+
+module neg.exclusive_returned_param_write_neg
+
+type ExclBox { mut v int }
+
+fn excl_use(f fn() forbid Exclusive -> int) {
+    supervised {
+        spawn { println("${f()}") }
+    }
+}
+
+fn excl_write(mut b ExclBox) -> fn() -> int {
+    return || { b.v += 1; b.v }
+}
+
+fn main() Io -> () {
+    mut excl_b = ExclBox { v: 1 }
+    // nova:expect E_FIBER_UNSAFE_ARG -- the returned closure writes a `mut` parameter of its frame: the caller holds it too
+    excl_use(excl_write(excl_b))
+}
