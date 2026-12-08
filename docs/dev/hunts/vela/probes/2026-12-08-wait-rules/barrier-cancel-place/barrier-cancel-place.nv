@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT barrier cancel returns round place ok
+//
+// Registry 221.1 (№TBD): a waiter that left Barrier.wait() by cancel kept
+// its place in the round. arrived_count was rolled back on the timer and
+// error paths only; the cancel leave (ef70e8dd7) unlinked the record and
+// nothing else. A round of three then completed by two live parties.
+//
+//   A, B: wait() -> parked
+//   A:   cancelled, leaves the round
+//   C:   wait() -> must park (two live parties: B and C)
+//   E:   wait() -> the third live party: the round completes
+//
+// Before the fix C's arrival made arrived_count reach parties_total (A's
+// place was still counted): C returned before E ever arrived. The pin is
+// that nobody returns from the round before E's arrival.
+//
+// The two sleeps are room for a step to land, never steps of the order:
+// on a fixed runtime the result does not depend on them, and on the
+// broken one the window is a whole sleep wide. A lives in its own scope.
+
+module standalone.barrier_cancel_returns_round_place
+
+import std.runtime.sync.{Barrier, AtomicBoolCell}
+import std.concurrency.nvchan.{Chan}
+import std.time.duration
+
+fn first_waiter(mut bar Barrier, entered ChanTx[int], ran_past_wait AtomicBoolCell) -> () {
+    entered.send(1)
+    ro idx = bar.wait()
+    // A is cancelled: nothing below this line may run.
+    ran_past_wait.store(true)
+}
+
+fn second_waiter(mut bar Barrier, entered ChanTx[int], returned AtomicBoolCell) -> () {
+    entered.send(1)
+    ro idx = bar.wait()
+    returned.store(true)
+}
+
+fn third_waiter(mut bar Barrier, go ChanRx[int], returned AtomicBoolCell) -> () {
+    match go.recv() {
+        Some(_) => ()
+        None => ()
+    }
+    ro idx = bar.wait()
+    returned.store(true)
+}
+
+fn fourth_waiter(mut bar Barrier, go ChanRx[int]) -> () {
+    match go.recv() {
+        Some(_) => ()
+        None => ()
+    }
+    ro idx = bar.wait()
+}
+
+fn main() {
+    ro tok = CancelToken.new()
+    mut bar = Barrier.new(3)
+    ro entered_a = Chan[int].new(1)
+    ro entered_b = Chan[int].new(1)
+    ro go_c = Chan[int].new(1)
+    ro go_e = Chan[int].new(1)
+    ro ran_past_wait = AtomicBoolCell.new(false)
+    ro b_returned = AtomicBoolCell.new(false)
+    ro c_returned = AtomicBoolCell.new(false)
+    ro c_early = AtomicBoolCell.new(false)
+
+    supervised {
+        spawn {
+            supervised(cancel: tok) {
+                spawn { first_waiter(bar, entered_a.tx, ran_past_wait) }
+            }
+        }
+        spawn { second_waiter(bar, entered_b.tx, b_returned) }
+        spawn { third_waiter(bar, go_c.rx, c_returned) }
+        spawn { fourth_waiter(bar, go_e.rx) }
+        spawn {
+            match entered_a.rx.recv() {
+                Some(_) => ()
+                None => ()
+            }
+            match entered_b.rx.recv() {
+                Some(_) => ()
+                None => ()
+            }
+            // Room for A and B to park.
+            100.to_millis().sleep()
+            tok.cancel("barrier cancel-place probe")
+            // Room for A to leave the round.
+            100.to_millis().sleep()
+            go_c.tx.send(1)
+            // Room for C to park.
+            150.to_millis().sleep()
+            if c_returned.load() {
+                c_early.store(true)
+            }
+            go_e.tx.send(1)
+        }
+    }
+
+    mut ok = true
+    if ran_past_wait.load() {
+        println("VIOLATION: A ran past its cancelled wait()")
+        ok = false
+    }
+    if c_early.load() {
+        println("VIOLATION: the round completed before the third live party arrived")
+        ok = false
+    }
+    if !b_returned.load() || !c_returned.load() {
+        println("VIOLATION: a live party never returned from the round")
+        ok = false
+    }
+    if ok {
+        println("barrier cancel returns round place ok")
+    }
+}

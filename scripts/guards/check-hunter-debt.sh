@@ -132,12 +132,16 @@ SUMMARY=""
 TMPDUP="${TMPDIR:-/tmp}/hunter-debt-dup.$$"
 TMPP="${TMPDIR:-/tmp}/hunter-debt-pairs.$$"
 trap 'rm -f "$TMPDUP" "$TMPP"' 0 2 15
-for TRACK in novac guards spec; do
+for TRACK in novac guards spec vela; do
     BUDGET=$(key1 "budget_$TRACK") || { rc=1; continue; }
     case "$TRACK" in
         novac)  SURFACE="novac/src/*.nv";           EXCL='_test[.]nv$' ;;
         guards) SURFACE="scripts/guards/*";          EXCL='[.](baseline|list)$' ;;
         spec)   SURFACE=":(glob)spec/*.md :(glob)spec/decisions/*.md"; EXCL='^$' ;;
+        # vela — приёмка разработок M:N-рантайма охотой (слово владельца
+        # 2026-12-08): поверхность — код Vela и его пользовательская
+        # поверхность конкурентности, без третьих сторон (libuv, minicoro).
+        vela)   SURFACE="compiler-codegen/nova_rt/* :(glob)std/src/concurrency/*.nv"; EXCL='libuv/|minicoro[.]h$|_test[.]nv$' ;;
     esac
     CLOCK=$(find_clock "$TRACK" | head -1 | cut -d' ' -f1)
     SRC="отчёт"
