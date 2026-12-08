@@ -42,3 +42,8 @@ void nova_fiber_post_create(mco_coro* co) {
     (void)co;
 #endif
 }
+
+/* Vela W1: the state of the park-core test door (test_park_door.h). Zero
+ * = inert; a fixture arms it through park_door_arm(). */
+#include "test_park_door.h"
+NovaTestParkDoor _nova_test_park_door_state = { 0, NULL, -1, 0, 0, 0 };

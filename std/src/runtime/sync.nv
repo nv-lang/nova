@@ -1697,6 +1697,40 @@ export extern "nova" fn Mutex @is_locked() -> bool
 /// decisions.
 export extern "nova" fn mutex_waiter_count(m Mutex) -> int
 
+/// Test door of the park core (registry 221.1, park core; Vela W1). The
+/// door is armed for the calling fiber and fires once. Observability only:
+/// for fixtures that order their steps by runtime events.
+///   `point` 1: the calling fiber's NEXT park stops between the
+///     publication of its slot and the commit of its wait. There the door
+///     plays a waker arriving (it latches READY on the fiber) and HOLDS the
+///     fiber's thread until `park_door_release()`. Never hold a fiber whose
+///     partner runs on the same thread.
+///   `point` 2: the calling fiber's NEXT park stops between a registered
+///     cancel handle and the publication of the slot; there the door plays
+///     a cancel reaching that slot.
+///   `point` 3: no stop: fires when a fiber next gives its slot back, in
+///     any queue (the event after which the next fiber of that queue
+///     reuses it).
+#realtime
+export extern "nova" fn park_door_arm(point int) -> ()
+
+/// What the park-core door saw when it fired, and clear it: 1 = it fired,
+/// 2 = the slot's parked-fiber pointer named ANOTHER fiber (a stale pointer
+/// reached the wake), 4 = a slot was given back. 0 = it has not fired
+/// since `park_door_arm`.
+#realtime
+export extern "nova" fn park_door_take() -> int
+
+/// The same bits without clearing them. The fixture's wait on the door's
+/// report reads this: `park_door_take()` would take the report away from a
+/// predicate of the parked fiber that reads it.
+#realtime
+export extern "nova" fn park_door_peek() -> int
+
+/// Let go of the fiber the door holds (point 1).
+#realtime
+export extern "nova" fn park_door_release() -> ()
+
 /// Test door (registry 221.1, masked-cancel handoff): park until at least
 /// `n` fibers are queued on `this` for the lock; returns the queue length
 /// that ended the wait. The caller must not be cancelled while it waits.
