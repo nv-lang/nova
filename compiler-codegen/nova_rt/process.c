@@ -4,11 +4,17 @@
  * general park/wake/cancel pattern this file follows (D93).
  *
  * SINGLE-SHOT (unlike TcpStream): `os_process_run` spawns AND waits for exit in
- * ONE call, so the request struct's lifetime is bounded by that one call —
- * same shape as `net_dns_lookup`. It is therefore backed by a plain
- * `nova_alloc` (GC-collectable, rooted by this function's own C stack frame
- * across the park), NOT `nova_alloc_uncollectable` — there is no long-lived
- * Nova-visible handle here to keep pinned between separate calls.
+ * ONE call. Its request is nevertheless UNCOLLECTABLE with two existence
+ * units (the waiter's and the exit/close chain's): a cancelled waiter leaves
+ * before the exit_cb / close_cb chain is done with the request.
+ *
+ * Cancel is a flag, not an action (rule В5, mn-coding-conventions.md §16;
+ * the protocol is io_wait.h). Every stop callback of this file publishes the
+ * cancel on the wait's outcome word and returns SYNC; the cancel walk readies
+ * the parked fiber, and the OWNER applies the cancel in its own one site
+ * (_proc_cancel_apply, _pp_cancel_apply, _pc_kill, _pty_kill) after its wake.
+ * One outcome per wait (rule В6): readiness published before the cancel
+ * returns its result.
  */
 
 #ifndef _WIN32
@@ -22,6 +28,7 @@
 #endif
 
 #include "process.h"
+#include "io_wait.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -74,7 +81,8 @@ static inline NovaFiberQueue* _proc_cancel_scope(NovaFiberQueue* scope) {
 typedef struct NovaProcessReq {
     uv_process_t    proc;
     NovaIoWaitNode   wait;       /* the parked fiber (wait rule В2: woken by pointer) */
-    nova_atomic_int done;      /* 0/1 completion latch (set in close_cb) */
+    NovaIoOutcome    outcome;     /* one word: READY / CANCELLED, and which was first */
+    nova_atomic_int owners;       /* the waiter's unit + the exit/close chain's */
     nova_atomic_int killing;   /* 0/1 guard: uv_process_kill issued at most once */
     int64_t         exit_status;
     int             term_signal;
@@ -82,13 +90,21 @@ typedef struct NovaProcessReq {
 
 static nova_bool _proc_ready(void* ctx) {
     NovaProcessReq* req = (NovaProcessReq*)ctx;
-    return nova_aint_load(&req->done) != 0;
+    return nova_io_settled(&req->outcome);
+}
+
+static void _proc_release(NovaProcessReq* req) {
+    if (nova_aint_fetch_sub_release(&req->owners) == 1) {
+        nova_thread_fence_acquire();
+        nova_free_uncollectable(req);
+    }
 }
 
 static void _proc_close_cb(uv_handle_t* h) {
     NovaProcessReq* req = (NovaProcessReq*)h->data;
-    nova_aint_store(&req->done, 1);
+    (void)nova_io_publish_ready(&req->outcome);
     nova_wait_wake(&req->wait);
+    _proc_release(req);   /* the exit/close chain's unit */
 }
 
 /* libuv requires uv_close() after exit_cb fires — do that here, and publish
@@ -106,20 +122,30 @@ static void _proc_exit_cb(uv_process_t* proc, int64_t exit_status, int term_sign
  * real wake happens later, once the (now-triggered) exit_cb/close_cb chain
  * actually completes. Guarded so a cancel racing a natural exit never issues
  * a kill against an already-exited/closing handle twice. */
-static NovaStopMode _proc_stop_cb(void* handle) {
-    NovaProcessReq* req = (NovaProcessReq*)handle;
+/* The one site that applies a cancel to a run -- run by the owner after its
+ * wake (rule В5), or by the owner right after uv_spawn when the cancel
+ * landed while the spawn was in flight. */
+static void _proc_cancel_apply(NovaProcessReq* req) {
     int32_t was = __atomic_exchange_n((volatile int32_t*)&req->killing, 1, __ATOMIC_ACQ_REL);
     /* №2038: the pending slot is registered BEFORE uv_spawn, and a cancel can
      * be delivered from another worker while uv_spawn is still in flight (or
-     * after it failed) — then req->proc.pid is still 0, and the vendored
+     * after it failed) -- then req->proc.pid is still 0, and the vendored
      * libuv's uv_process_kill has no pid guard: kill(0, SIGKILL) would
      * SIGKILL OUR OWN process group (kill(-1) would hit every process we
      * may signal). Never signal a nonpositive pid; when the spawn does
-     * succeed, os_process_run delivers the deferred kill below. */
+     * succeed, os_process_run applies the deferred cancel below. */
     if (!was && req->proc.pid > 0) {
         uv_process_kill(&req->proc, SIGKILL);
     }
-    return NOVA_STOP_ASYNC;
+}
+
+/* Cancel is a flag (rule В5): publish it, nothing else. The cancel walk
+ * readies the parked fiber; the owner applies the cancel above. A cancel
+ * that runs before uv_spawn finished is applied by os_process_run itself. */
+static NovaStopMode _proc_stop_cb(void* handle) {
+    NovaProcessReq* req = (NovaProcessReq*)handle;
+    nova_io_publish_cancel(&req->outcome);
+    return NOVA_STOP_SYNC;
 }
 
 /* ─── argv/env blob helpers ───────────────────────────────────────────────
@@ -195,10 +221,13 @@ nova_int os_process_run(const uint8_t* program, nova_int program_len,
 
     char* cwdz = (cwd_len > 0) ? _proc_dupz(cwd, cwd_len) : NULL;
 
-    NovaProcessReq* req = (NovaProcessReq*)nova_alloc(sizeof(NovaProcessReq));
+    /* Uncollectable, two units: a cancelled waiter leaves before the exit_cb
+     * / close_cb chain is done with the request (io_wait.h). */
+    NovaProcessReq* req = (NovaProcessReq*)nova_alloc_uncollectable(sizeof(NovaProcessReq));
     memset(req, 0, sizeof(*req));
     req->proc.data = req;
-    nova_aint_init(&req->done, 0);
+    nova_io_outcome_init(&req->outcome);
+    nova_aint_init(&req->owners, 2);
     nova_aint_init(&req->killing, 0);
 
     uv_process_options_t opts;
@@ -258,6 +287,9 @@ nova_int os_process_run(const uint8_t* program, nova_int program_len,
 
     if (rc != 0) {
         nova_sched_unregister_pending(scope, slot);
+        nova_wait_retract(&req->wait);
+        nova_aint_store(&req->owners, 1);   /* no exit_cb will come */
+        _proc_release(req);
         return (nova_int)rc;  /* -errno-compatible spawn failure */
     }
 
@@ -265,39 +297,33 @@ nova_int os_process_run(const uint8_t* program, nova_int program_len,
      * and could not kill (see _proc_stop_cb) — deliver the deferred kill now
      * that the pid is real. A second SIGKILL after a delivered one is a
      * harmless no-op on a dying process. */
-    if ((nova_abool_load(&cancel_sc->cancel_requested)
-         || nova_aint_load(&req->killing) != 0)
-        && req->proc.pid > 0) {
-        (void)uv_process_kill(&req->proc, SIGKILL);
+    if (nova_io_cancelled(&req->outcome)
+        || nova_abool_load(&cancel_sc->cancel_requested)) {
+        _proc_cancel_apply(req);
     }
 
     nova_sched_park_until(scope, slot, _proc_ready, req);
     nova_sched_unregister_pending(scope, slot);
     nova_wait_retract(&req->wait);
 
-    /* Cancellation wins regardless of what the (by-now-fired) exit_cb
-     * actually reported — same accepted trade-off as net.c's post-park
-     * cancel_requested check (a genuine "finished right as we cancelled"
-     * race reports Cancelled, not success; benign per that precedent).
-     *
-     * Checks BOTH signals, same as net.c's net_tcp_connect (cancel_requested
-     * AND the handle's own stage==CLOSED) — found the hard way (D453): for a
-     * DIRECT `supervised(timeout:)` body statement (no `spawn`), cancel
-     * delivery goes through `nova_sched_cancel_pending_slot`, which by
-     * documented design does NOT set `scope->cancel_requested` (it belongs
-     * to a DIFFERENT scope — the supervised block's own, not the ambient one
-     * process_run's `scope` snapshot resolves to); it only fires the
-     * REGISTERED stop_cb. `req->killing` is that local signal — set by
-     * `_proc_stop_cb` if and only if it actually killed THIS process, so it
-     * is authoritative regardless of which scope's flag did or didn't get
-     * touched. */
-    if (nova_abool_load(&cancel_sc->cancel_requested) || nova_aint_load(&req->killing) != 0) {
-        return NOVA_PROCESS_CANCELLED;
+    /* One outcome (rule В6): the exit that was published before the cancel
+     * reports its code; a cancel that was first is applied by this fiber --
+     * the owner's one site -- whatever the exit_cb reports afterwards. For a
+     * DIRECT `supervised(timeout:)` body statement the cancel reaches this
+     * slot through nova_sched_cancel_pending_slot, which sets no
+     * scope->cancel_requested: the flag on the request is that signal. */
+    if (!nova_io_ready_won(&req->outcome)) {
+        if (nova_io_cancelled(&req->outcome)
+            || nova_abool_load(&cancel_sc->cancel_requested)) {
+            _proc_cancel_apply(req);
+            _proc_release(req);
+            return NOVA_PROCESS_CANCELLED;
+        }
     }
-
     nova_int code = (nova_int)req->exit_status;
     if (req->term_signal != 0) code = 128 + req->term_signal;
     if (out_exit_code) *out_exit_code = code;
+    _proc_release(req);
     return 0;
 }
 
@@ -342,6 +368,8 @@ static nova_int _proc_neg_errno(int uv) {
     }
 }
 
+typedef struct { struct NovaProcPipe* p; uv_buf_t ubuf; } ProcWriteIssueCtx;
+
 typedef struct NovaProcPipe {
     uv_pipe_t       handle;        /* must be first (uv_close compat) */
     uv_loop_t*      loop;
@@ -360,14 +388,16 @@ typedef struct NovaProcPipe {
     int             read_err;      /* UV code */
     int             read_eof;
     int             eio_eof;       /* PTY master: EIO means the child side is gone */
-    nova_atomic_int read_done;
+    NovaIoOutcome    read_out;     /* one word: READY / CANCELLED, and which was first */
 
     /* write slot (independent: stdin writer and stdout reader are different fibers) */
     uv_write_t      write_req;
     NovaIoWaitNode write_wait;    /* the parked fiber (wait rule В2: woken by pointer) */
     nova_int        write_n;
     int             write_err;
-    nova_atomic_int write_done;
+    NovaIoOutcome    write_out;    /* one word: READY / CANCELLED, and which was first */
+    ProcWriteIssueCtx wctx;        /* the write issue context: the loop thread may read it
+                                    * after a cancelled waiter has left its stack */
 } NovaProcPipe;
 
 static inline void _pp_acquire(NovaProcPipe* p) { (void)nova_aint_inc(&p->refcount); }
@@ -384,16 +414,20 @@ static inline void _pp_release(NovaProcPipe* p) {
 
 static nova_bool _pp_read_ready(void* ctx) {
     NovaProcPipe* p = (NovaProcPipe*)ctx;
-    return nova_aint_load(&p->read_done) != 0 || nova_aint_load(&p->stage) >= PP_CLOSING;
+    return nova_io_settled(&p->read_out) || nova_aint_load(&p->stage) >= PP_CLOSING;
 }
 static nova_bool _pp_write_ready(void* ctx) {
     NovaProcPipe* p = (NovaProcPipe*)ctx;
-    return nova_aint_load(&p->write_done) != 0 || nova_aint_load(&p->stage) >= PP_CLOSING;
+    return nova_io_settled(&p->write_out) || nova_aint_load(&p->stage) >= PP_CLOSING;
 }
 
 static void _pp_close_cb(uv_handle_t* h) {
     NovaProcPipe* p = (NovaProcPipe*)h->data;
     nova_aint_store(&p->stage, PP_CLOSED);
+    /* A waiter cancelled before this close (rule В5) has left without
+     * dropping its references: libuv is done with them here. */
+    p->read_ptr = NULL;
+    memset(&p->write_req, 0, sizeof(p->write_req));
     nova_wait_wake(&p->read_wait);
     nova_wait_wake(&p->write_wait);
     _pp_release(p);   /* existence unit */
@@ -401,14 +435,25 @@ static void _pp_close_cb(uv_handle_t* h) {
 
 /* Scope-cancel for a parked read/write: close the pipe (a cancelled stream is dead,
  * like a cancelled TcpStream); the close callback wakes the parked fiber. */
-static NovaStopMode _pp_stop_cb(void* handle) {
-    NovaProcPipe* p = (NovaProcPipe*)handle;
+/* The one site that applies a cancel to a pipe -- run by the owner of the
+ * cancelled wait after its wake (rule В5). A cancelled stream is dead, like
+ * a cancelled TcpStream: close the pipe. */
+static void _pp_cancel_apply(NovaProcPipe* p) {
     int32_t expected = PP_IDLE;
     if (__atomic_compare_exchange_n((volatile int32_t*)&p->stage, &expected, PP_CLOSING, 0,
                                     __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
         nova_loop_defer_close(p->loop, (uv_handle_t*)&p->handle, _pp_close_cb);
     }
-    return NOVA_STOP_ASYNC;
+}
+
+/* Cancel is a flag (rule В5): publish it on both waits of the pipe (the
+ * registration names the pipe, not the wait) and nothing else. The cancel
+ * walk readies the parked fiber; the owner applies the cancel above. */
+static NovaStopMode _pp_stop_cb(void* handle) {
+    NovaProcPipe* p = (NovaProcPipe*)handle;
+    nova_io_publish_cancel(&p->read_out);
+    nova_io_publish_cancel(&p->write_out);
+    return NOVA_STOP_SYNC;
 }
 
 static NovaProcPipe* _pp_new(uv_loop_t* loop) {
@@ -424,8 +469,6 @@ static NovaProcPipe* _pp_new(uv_loop_t* loop) {
     nova_aint_init(&p->stage, PP_IDLE);
     nova_aint_init(&p->refcount, 2);          /* existence + Nova owner */
     nova_aint_init(&p->user_release_done, 0);
-    nova_aint_init(&p->read_done, 0);
-    nova_aint_init(&p->write_done, 0);
     p->loop = loop;
     p->handle.data = p;
     p->write_req.data = p;
@@ -470,16 +513,19 @@ static void _pp_read_cb(uv_stream_t* stream, ssize_t nread, const uv_buf_t* buf)
      * "echo missing" under load). The node closes the class instead of
      * ordering it: nova_wait_wake claims by CAS, so it only ever clears the
      * publication it read, never a later one. Order kept: done -> wake. */
-    nova_aint_store(&p->read_done, 1);
+    (void)nova_io_publish_ready(&p->read_out);
     nova_wait_wake(&p->read_wait);
 }
 
 static void _pp_do_read_start_deferred(void* argp) {
     NovaProcPipe* p = (NovaProcPipe*)argp;
+    if (nova_aint_load(&p->stage) >= PP_CLOSING || nova_io_cancelled(&p->read_out)) {
+        return;   /* the waiter is gone or leaving: nothing to start */
+    }
     int rc = uv_read_start((uv_stream_t*)&p->handle, _pp_alloc_cb, _pp_read_cb);
     if (rc != 0) {
         p->read_n = 0; p->read_err = rc;
-        nova_aint_store(&p->read_done, 1);
+        (void)nova_io_publish_ready(&p->read_out);
         nova_wait_wake(&p->read_wait);   /* Item 19 root 1: see _pp_read_cb */
     }
 }
@@ -499,7 +545,7 @@ nova_int proc_pipe_read(void* pv, uint8_t* buf, nova_int cap) {
     if (nova_abool_load(&cancel_sc->cancel_requested)) { result = NOVA_PROC_CLOSED; goto out; }
 
     p->read_ptr = buf; p->read_cap = cap; p->read_n = 0; p->read_eof = 0; p->read_err = 0;
-    nova_aint_store(&p->read_done, 0);
+    nova_io_outcome_init(&p->read_out);
     nova_wait_publish(&p->read_wait);
     nova_sched_register_pending(scope, slot, p, _pp_stop_cb);
 
@@ -517,10 +563,17 @@ nova_int proc_pipe_read(void* pv, uint8_t* buf, nova_int cap) {
     nova_sched_park_until(scope, slot, _pp_read_ready, p);
     nova_sched_unregister_pending(scope, slot);
     nova_wait_retract(&p->read_wait);
+    if (!nova_io_ready_won(&p->read_out)) {
+        /* Cancelled (the owner applies it), closed from elsewhere, or its
+         * scope cancelled: `read_ptr` stays -- a read started on the loop
+         * thread may still land in the caller's buffer before the close;
+         * the close callback drops it. */
+        if (nova_io_cancelled(&p->read_out)) _pp_cancel_apply(p);
+        if (nova_io_cancelled(&p->read_out)
+            || nova_abool_load(&cancel_sc->cancel_requested)
+            || nova_aint_load(&p->stage) >= PP_CLOSING) { result = NOVA_PROC_CLOSED; goto out; }
+    }
     p->read_ptr = NULL;   /* do not root the caller's buffer through an uncollectable struct */
-
-    if (nova_abool_load(&cancel_sc->cancel_requested)) { result = NOVA_PROC_CLOSED; goto out; }
-    if (nova_aint_load(&p->stage) >= PP_CLOSING)       { result = NOVA_PROC_CLOSED; goto out; }
     if (p->read_err != 0) { result = _proc_neg_errno(p->read_err); goto out; }
     if (p->read_eof)      { result = 0; goto out; }
     result = p->read_n;
@@ -532,11 +585,10 @@ out:
 static void _pp_write_cb(uv_write_t* req, int status) {
     NovaProcPipe* p = (NovaProcPipe*)req->data;
     p->write_err = status;
-    nova_aint_store(&p->write_done, 1);
+    (void)nova_io_publish_ready(&p->write_out);
     nova_wait_wake(&p->write_wait);   /* Item 19 root 1: see _pp_read_cb */
 }
 
-typedef struct { NovaProcPipe* p; uv_buf_t ubuf; } ProcWriteIssueCtx;
 
 static void _pp_write_issue(ProcWriteIssueCtx* c, int* out_rc) {
     *out_rc = uv_write(&c->p->write_req, (uv_stream_t*)&c->p->handle, &c->ubuf, 1, _pp_write_cb);
@@ -544,11 +596,14 @@ static void _pp_write_issue(ProcWriteIssueCtx* c, int* out_rc) {
 static void _pp_do_write_deferred(void* argp) {
     ProcWriteIssueCtx* c = (ProcWriteIssueCtx*)argp;
     NovaProcPipe* p = c->p;
+    if (nova_aint_load(&p->stage) >= PP_CLOSING || nova_io_cancelled(&p->write_out)) {
+        return;   /* the waiter is gone or leaving: nothing to issue */
+    }
     int rc;
     _pp_write_issue(c, &rc);
     if (rc != 0) {
         p->write_err = rc;
-        nova_aint_store(&p->write_done, 1);
+        (void)nova_io_publish_ready(&p->write_out);
         nova_wait_wake(&p->write_wait);   /* Item 19 root 1: see _pp_read_cb */
     }
 }
@@ -572,7 +627,8 @@ nova_int proc_pipe_write(void* pv, const uint8_t* buf, nova_int len) {
     memset(&p->write_req, 0, sizeof(p->write_req));
     p->write_req.data = p;
     p->write_n = len; p->write_err = 0;
-    nova_aint_store(&p->write_done, 0);
+    nova_io_outcome_init(&p->write_out);
+    p->wctx.p = p; p->wctx.ubuf = ubuf;
     nova_wait_publish(&p->write_wait);
     nova_sched_register_pending(scope, slot, p, _pp_stop_cb);
 
@@ -585,16 +641,21 @@ nova_int proc_pipe_write(void* pv, const uint8_t* buf, nova_int len) {
             result = _proc_neg_errno(rc); goto out;
         }
     } else {
-        nova_loop_defer_call(p->loop, _pp_do_write_deferred, &wctx);
+        nova_loop_defer_call(p->loop, _pp_do_write_deferred, &p->wctx);
     }
 
     nova_sched_park_until(scope, slot, _pp_write_ready, p);
     nova_sched_unregister_pending(scope, slot);
     nova_wait_retract(&p->write_wait);
+    if (!nova_io_ready_won(&p->write_out)) {
+        /* Cancelled, or closed from elsewhere: libuv finishes the write_req
+         * before the close callback, which drops the buffer pointer. */
+        if (nova_io_cancelled(&p->write_out)) _pp_cancel_apply(p);
+        if (nova_io_cancelled(&p->write_out)
+            || nova_abool_load(&cancel_sc->cancel_requested)
+            || nova_aint_load(&p->stage) >= PP_CLOSING) { result = NOVA_PROC_CLOSED; goto out; }
+    }
     memset(&p->write_req, 0, sizeof(p->write_req));   /* drop the pointer to the caller's buffer */
-
-    if (nova_abool_load(&cancel_sc->cancel_requested)) { result = NOVA_PROC_CLOSED; goto out; }
-    if (nova_aint_load(&p->stage) >= PP_CLOSING)       { result = NOVA_PROC_CLOSED; goto out; }
     if (p->write_err != 0) { result = _proc_neg_errno(p->write_err); goto out; }
     result = p->write_n;
 out:
@@ -615,6 +676,7 @@ typedef struct NovaProcChild {
     int             term_signal;
     int             pid;
     NovaIoWaitNode   wait;       /* the parked fiber (wait rule В2: woken by pointer) */
+    NovaIoOutcome    outcome;    /* one word: READY / CANCELLED, and which was first */
     NovaProcPipe*   pipes[3];
     nova_atomic_int taken[3];
     int             group;         /* Tree.Group: every kill hits the whole tree */
@@ -675,6 +737,7 @@ static void _pc_note_exit(NovaProcChild* c, int64_t exit_status, int term_signal
 #endif
     }
     nova_aint_store(&c->exited, 1);
+    (void)nova_io_publish_ready(&c->outcome);
     nova_wait_wake(&c->wait);
 }
 
@@ -747,9 +810,16 @@ static void _pc_assign_job(NovaProcChild* c) {
 }
 #endif
 
+/* Cancel is a flag (rule В5): publish it, nothing else. The cancel walk
+ * readies the parked fiber; the owner of the wait applies the kill. */
 static NovaStopMode _pc_stop_cb(void* handle) {
-    _pc_kill((NovaProcChild*)handle);
-    return NOVA_STOP_ASYNC;   /* the wake comes from exit_cb */
+    nova_io_publish_cancel(&((NovaProcChild*)handle)->outcome);
+    return NOVA_STOP_SYNC;
+}
+
+static nova_bool _pc_wait_settled(void* ctx) {
+    NovaProcChild* c = (NovaProcChild*)ctx;
+    return nova_aint_load(&c->exited) != 0 || nova_io_cancelled(&c->outcome);
 }
 
 void* proc_spawn(const uint8_t* program, nova_int program_len,
@@ -904,12 +974,15 @@ nova_int proc_child_wait(void* cv, nova_int* out_code, nova_int* out_signal) {
         if (nova_abool_load(&cancel_sc->cancel_requested)) { _pc_kill(c); result = NOVA_PROCESS_CANCELLED; goto out; }
         nova_wait_publish(&c->wait);
         nova_sched_register_pending(scope, slot, c, _pc_stop_cb);
-        nova_sched_park_until(scope, slot, _pc_exited, c);
+        nova_sched_park_until(scope, slot, _pc_wait_settled, c);
         nova_sched_unregister_pending(scope, slot);
         nova_wait_retract(&c->wait);
-        /* Same two signals as os_process_run: scope flag, or our own kill marker
-         * (a direct supervised(timeout:) body statement never sets the flag). */
-        if (nova_abool_load(&cancel_sc->cancel_requested) || nova_aint_load(&c->killing) != 0) {
+        /* One outcome (rule В6): an exit published before the cancel reports
+         * its code; a cancel that was first is applied here, by the owner. */
+        if (!nova_io_ready_won(&c->outcome)
+            && (nova_io_cancelled(&c->outcome)
+                || nova_abool_load(&cancel_sc->cancel_requested))) {
+            _pc_kill(c);
             result = NOVA_PROCESS_CANCELLED; goto out;
         }
     }
@@ -1316,6 +1389,7 @@ typedef struct NovaPtyChild {
     int64_t         exit_status;
     int             pid;
     NovaIoWaitNode   wait;       /* the parked fiber (wait rule В2: woken by pointer) */
+    NovaIoOutcome    outcome;    /* one word: READY / CANCELLED, and which was first */
     NovaProcPipe*   in;              /* our write end: the child's keyboard */
     NovaProcPipe*   out;             /* our read end: the child's screen */
     HANDLE          process;
@@ -1373,6 +1447,7 @@ static void _pty_notify_cb(uv_async_t* a) {
     __atomic_store_n(&c->notify_token, 0, __ATOMIC_SEQ_CST);
     if (nova_aint_load(&c->exit_seen) != 0 && nova_aint_load(&c->exited) == 0) {
         nova_aint_store(&c->exited, 1);
+        (void)nova_io_publish_ready(&c->outcome);
         nova_wait_wake(&c->wait);
     }
     int32_t zero = 0;
@@ -1422,9 +1497,16 @@ static void _pty_kill(NovaPtyChild* c) {
     if (!was) (void)_pty_send(c, 9);
 }
 
+/* Cancel is a flag (rule В5): publish it, nothing else. The cancel walk
+ * readies the parked fiber; the owner of the wait applies the kill. */
 static NovaStopMode _pty_stop_cb(void* handle) {
-    _pty_kill((NovaPtyChild*)handle);
-    return NOVA_STOP_ASYNC;              /* the wake comes from the watcher's notify */
+    nova_io_publish_cancel(&((NovaPtyChild*)handle)->outcome);
+    return NOVA_STOP_SYNC;
+}
+
+static nova_bool _pty_wait_settled(void* ctx) {
+    NovaPtyChild* c = (NovaPtyChild*)ctx;
+    return nova_aint_load(&c->exited) != 0 || nova_io_cancelled(&c->outcome);
 }
 
 /* A pipe that never reached Nova: close it and drop the Nova unit too. */
@@ -1639,11 +1721,17 @@ nova_int proc_pty_wait(void* pv, nova_int* out_code, nova_int* out_signal) {
         if (nova_abool_load(&cancel_sc->cancel_requested)) { _pty_kill(c); return NOVA_PROCESS_CANCELLED; }
         nova_wait_publish(&c->wait);
         nova_sched_register_pending(scope, slot, c, _pty_stop_cb);
-        nova_sched_park_until(scope, slot, _pty_exited, c);
+        nova_sched_park_until(scope, slot, _pty_wait_settled, c);
         nova_sched_unregister_pending(scope, slot);
         nova_wait_retract(&c->wait);
-        if (nova_abool_load(&cancel_sc->cancel_requested) || nova_aint_load(&c->killing) != 0)
+        /* One outcome (rule В6): an exit published before the cancel reports
+         * its code; a cancel that was first is applied here, by the owner. */
+        if (!nova_io_ready_won(&c->outcome)
+            && (nova_io_cancelled(&c->outcome)
+                || nova_abool_load(&cancel_sc->cancel_requested))) {
+            _pty_kill(c);
             return NOVA_PROCESS_CANCELLED;
+        }
     }
     if (out_code) *out_code = (nova_int)c->exit_status;
     if (out_signal) *out_signal = 0;

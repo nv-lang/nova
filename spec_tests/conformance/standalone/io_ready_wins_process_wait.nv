@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// EXPECT_STDOUT ready wins process wait ok
+//
+// Registry 221.1 (№TBD) — wait rule В6 of docs/dev/mn-coding-conventions.md
+// §16 (one outcome per wait; readiness beats cancel) on process.c,
+// `Child.wait`. An exit that was published before the cancel was observed
+// reports its code.
+//
+// The interleaving is forced, not raced:
+//   waiter R: starts a child that exits with code 3 some 250 ms later, and
+//             under a cancel mask (the cleanup of a consume value) parks in
+//             `wait`.
+//   controller W: the block's own body, armed the park door's point 6 as
+//             soon as R reported that it started the child. The exit
+//             callback publishes the exit and wakes R -- the door holds that
+//             dispatch: R is awake, the exit published, not yet observed.
+//             W waits until the door reports the held dispatch, cancels the
+//             token, and only then releases the door.
+// Before the rework the resume path read the scope's cancel flag (or its own
+// kill marker) first and reported CANCELLED over an exit that had already
+// happened. Now the outcome word says READY was first: `wait` returns code 3.
+//
+// Steps are ordered by events. Time is the subject in one place: the child's
+// own delay (250 ms) is what keeps the exit behind the arming of the door;
+// the sleeps of W are bounded waits on a report that is polled.
+
+module standalone.io_ready_wins_process_wait
+
+import std.os.{Command, Child, real_os}
+import std.runtime.sync.{AtomicIntCell, park_door_arm, park_door_release, park_door_peek}
+import std.concurrency.nvchan.{Chan, ChanTx, ChanRx}
+import std.time.duration
+
+#cfg(target_os = "windows")
+fn exiter() -> Command => Command.new("cmd").arg("/c").arg("ping -n 3 127.0.0.1 > NUL & exit 3")
+
+#cfg(!target_os = "windows")
+fn exiter() -> Command => Command.new("sh").arg("-c").arg("sleep 0.25; exit 3")
+
+// A cancel shield: its cleanup runs one blocking wait under the cancel mask.
+type Probe consume {
+    consume child Child,
+    got   AtomicIntCell,
+}
+
+fn Probe consume @cleanup(_outcome ScopeOutcome) -> () => {
+    match self.child.wait() {
+        Ok(st) => self.got.store(st.code())
+        Err(_) => self.got.store(-1)
+    }
+}
+
+fn waiter(ready ChanTx[int], gate ChanRx[int], got AtomicIntCell) Os -> () {
+    match exiter().start() {
+        Err(_) => { got.store(-2) }
+        Ok(consume child) => {
+            consume p = Probe { child, got }
+            ready.send(1)
+            match gate.recv() {
+                Some(_) => ()
+                None => ()
+            }
+        }
+    }
+}
+
+fn main() {
+    with Os = real_os() {
+        ro tok = CancelToken.new()
+        ro ready = Chan[int].new(16)
+        ro gate = Chan[int].new(16)
+        ro got = AtomicIntCell.new(0)
+        mut held = false
+        supervised {
+            spawn {
+                supervised(cancel: tok) {
+                    spawn { waiter(ready.tx, gate.rx, got) }
+                }
+            }
+            ro _ = ready.rx.recv()
+            gate.tx.close()
+            park_door_arm(6)
+            mut waits = 0
+            while waits < 5000 && (park_door_peek() & 32) == 0 && got.load() == 0 {
+                1.to_millis().sleep()
+                waits = waits + 1
+            }
+            held = (park_door_peek() & 32) != 0
+            if held {
+                tok.cancel()
+            }
+            park_door_release()
+            waits = 0
+            while waits < 2000 && got.load() == 0 {
+                1.to_millis().sleep()
+                waits = waits + 1
+            }
+        }
+        if !held {
+            println("VIOLATION: the door never held a dispatch (got ${got.load()})")
+        } else if got.load() == 3 {
+            println("ready wins process wait ok")
+        } else {
+            println("VIOLATION: wait after a cancel that came second reported ${got.load()}")
+        }
+    }
+}
