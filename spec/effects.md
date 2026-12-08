@@ -181,7 +181,22 @@ read the row, it also rejects the value. In a function effect row,
 from a fiber boundary, a function slot still accepts any value whose
 row contains the slot's effects, marker or not (D448). To restrict
 ordinary effect operations while a block runs, use a `forbid` block.
-Oracle does not derive `Exclusive` or check it at a boundary yet.
+
+The slot must forbid every marker effect, not only some of them. The
+marker is a property of the value that the compiler resolves where the
+value is used; it is not written into the function type, so calling a
+marked closure in sequence away from a boundary is not an error.
+
+A forbid is written without a comma before `forbid`: in a function
+type's row, `fn() Net Time forbid Exclusive -> ServerResponse`. A forbid
+belongs to the slot's declaration: a row written in full, or a bound on
+a row variable, `[E forbid Exclusive]`. It is not written inside a type
+argument at the place of use. A named function's own row carries no
+forbid. A row variable instantiated by an argument carries the
+argument's effects; a guarantee travels only through an explicit bound.
+Several effects in a type argument are written with spaces:
+`Handler[Net Time]`. Oracle implements all of this behind the
+`NOVA_EXCLUSIVE` switch, off by default.
 [D446](decisions/06-concurrency.md#current-d446) ·
 [D493](decisions/04-effects.md#current-d493) · [D63](decisions/04-effects.md#current-d63).
 [Implementation status](concurrency.md).
