@@ -1358,7 +1358,9 @@ export fn ChanRx[T] @recv() -> Option[T] {
             match ch.ring_pop() {
                 Some(v) => {
                     ch.wake_send()
-                    // An arm bound while this recv ran: offer it the state.
+                    // A send arm registered while this receive ran: the
+                    // slot it waits for is free now (its probe saw the ring
+                    // full). The arms lane does the same under its mutex.
                     if ch.arms_n.load() > 0 {
                         consume fire_guard = ch.mutex.lock()
                         ch.select_fire_recv()
@@ -1413,6 +1415,7 @@ export fn ChanRx[T] @try_recv() -> Option[T] {
         match ch.ring_pop() {
             Some(v) => {
                 ch.wake_send()
+                // The freed slot goes to a registered send arm — see recv.
                 if ch.arms_n.load() > 0 {
                     consume fire_guard = ch.mutex.lock()
                     ch.select_fire_recv()
@@ -1483,6 +1486,17 @@ export fn ChanRx @send_hint_state() -> int {
 export fn ChanTx @send_hint_state() -> int {
     ro ch = @ch
     ch.send_hint_seq.load()
+}
+
+/// How many send arms of running selects are registered on the channel.
+/// Observability for fixtures, not a stable API.
+#unstable
+export fn ChanRx @send_waiters() -> int {
+    ro ch = @ch
+    consume guard = ch.mutex.lock()
+    ro result = ch.send_waiters.len()
+    guard.unlock()
+    result
 }
 
 // ── timer channel (D94: the timeout is an ordinary receive arm) ──────────
