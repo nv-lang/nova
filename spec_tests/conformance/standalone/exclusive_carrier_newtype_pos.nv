@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Plan 279 E1.g / E3 (D493 §2), pair of codegen forms of a carrier with a
+// row variable — the target view of Polaris (plan 279, "Model industrii").
+// With NOVA_EXCLUSIVE unset and set alike this file must BUILD and run:
+//   - `type Handler[E forbid Exclusive] fn(int) E -> int` used at a BARE
+//     field (`h Handler`) and a bare parameter: the C type of the carrier
+//     is the fn pointer for every `E`. Before plan 279 P9 `nova check` was
+//     green and `nova build` failed with `unknown type name 'Nova_Handler'`;
+//   - `type Middleware[E forbid Exclusive] fn(Handler[E]) -> Handler[E]`:
+//     the row variable stands in the effect row, not in storage. Before
+//     plan 279 P9 the declaration was refused with
+//     `E_GENERIC_NEWTYPE_INNER_USES_PARAM`;
+//   - the same carrier as a slice element (`ms []Middleware`): before P9 it
+//     was lowered as a generic struct, `typedef struct Nova_Middleware
+//     Nova_Middleware` against `typedef void* Nova_Middleware` (CC-FAIL).
+// The type checks: neg/exclusive_carrier_neg_*.nv,
+// exclusive/exclusive_carrier_pos.nv.
+
+module standalone.exclusive_carrier_newtype_pos
+
+type Handler[E forbid Exclusive] fn(int) E -> int
+type Middleware[E forbid Exclusive] fn(Handler[E]) -> Handler[E]
+type Slot value { h Handler }
+// The carrier as a slice ELEMENT: the element is lowered before the carrier's
+// declaration is reached, so its C type must be known up front (the Polaris
+// shape `[]Middleware`).
+type Stack value { ms []Middleware }
+
+fn Slot.new(h Handler) -> Slot => { h }
+
+fn Stack.new(ms []Middleware) -> Stack => { ms }
+
+fn Stack @len() -> int {
+    @ms.len()
+}
+
+fn run(handler Handler, x int) -> int {
+    handler(x)
+}
+
+// A middleware applied to a handler: both carriers as bare parameters, the
+// inner one called inside the call.
+fn apply(m Middleware, next Handler, x int) -> int {
+    m(next)(x)
+}
+
+// EXPECT_STDOUT 3 7 5 2
+fn main() -> () {
+    ro add = fn(x int) -> int { x + 1 }
+    ro m Middleware = fn(next Handler) -> Handler => |x| next(next(x))
+    ro slot = Slot.new(fn(x int) -> int { x + 1 })
+    ro stack = Stack.new([m, m])
+    println("${run(add, 2)} ${apply(m, add, 5)} ${run(slot.h, 4)} ${stack.len()}")
+}

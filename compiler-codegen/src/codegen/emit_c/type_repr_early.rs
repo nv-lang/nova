@@ -33,7 +33,10 @@
 //! value; this pass only makes the value known early.
 //!
 //! What is left to the late path, deliberately:
-//!   * generic newtypes (their own branch, per-instance or shared typedef);
+//!   * generic newtypes (their own branch, per-instance or shared typedef) --
+//!     except a newtype over a fn type whose parameters are all row
+//!     variables (plan 279, D493 §2): its C type is the fn pointer for
+//!     every instantiation, so it is registered here like a non-generic one;
 //!   * runtime-backed newtypes and `RUNTIME_DEFINED_TYPES` (the header owns
 //!     their C type);
 //!   * a name declared more than once with DIFFERENT lowerings, or colliding
@@ -60,7 +63,12 @@ impl CEmitter {
                 named_tuples.insert(t.name.clone());
                 continue;
             }
-            if !t.generics.is_empty()
+            // Plan 279 (D493 §2): a newtype over a fn type whose parameters
+            // are all row variables (`type Handler[E forbid Exclusive] fn(..)
+            // E -> ..`) is the fn pointer for every `E` — registered early
+            // like a non-generic one. Left to the late path it lowered as a
+            // generic struct (`Nova_Handler*`) until its declaration.
+            if (!t.generics.is_empty() && !self.is_row_only_fn_type(&t.name))
                 || super::RUNTIME_DEFINED_TYPES.contains(&t.name.as_str())
                 || Self::debt_is_runtime_backed_newtype(t.name.as_str())
                 || self.colliding_type_names.contains(&t.name)

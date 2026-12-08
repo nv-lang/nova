@@ -7829,7 +7829,11 @@ impl<'a> TypeCheckCtx<'a> {
                     let type_params: HashSet<String> = td.generics.iter()
                         .map(|g| g.name.clone())
                         .collect();
-                    if Self::typeref_uses_param(tr, &type_params) {
+                    // Plan 279 (D493 §2): a row variable carried by a
+                    // fn-shaped named type is not storage — `Handler[E]` is
+                    // a fn pointer for every `E`. It is read through the
+                    // carrier, down to the row it instantiates.
+                    if self.inner_uses_param_for_storage(tr, &type_params, 0) {
                         let inner_span = match tr {
                             TypeRef::Named { span, .. } => *span,
                             TypeRef::Array(_, span) => *span,
@@ -8625,6 +8629,47 @@ impl<'a> TypeCheckCtx<'a> {
     #[inline]
     fn typeref_uses_param(tr: &TypeRef, params: &HashSet<String>) -> bool {
         tr.uses_any_type_param(params)
+    }
+
+    /// Plan 279 (D493 §2): does a newtype's inner type use a type parameter
+    /// in STORAGE? An fn-shaped named type is expanded to the fn type it
+    /// stands for (`expand_fn_alias`): there a parameter sits either in a
+    /// parameter / return position (storage) or in the effect row (not
+    /// storage). Everything else is read by `uses_any_type_param`.
+    fn inner_uses_param_for_storage(&self, tr: &TypeRef, params: &HashSet<String>, depth: u32) -> bool {
+        if depth > 16 {
+            return true;
+        }
+        match tr {
+            TypeRef::Named { path, generics, .. } => {
+                if path.len() == 1 && params.contains(&path[0]) {
+                    return true;
+                }
+                if let Some(expanded) = self.fn_alias_expand(tr, depth) {
+                    return self.inner_uses_param_for_storage(&expanded, params, depth + 1);
+                }
+                generics.iter().any(|g| self.inner_uses_param_for_storage(g, params, depth + 1))
+            }
+            TypeRef::Readonly(inner, _)
+            | TypeRef::Mut(inner, _)
+            | TypeRef::Uninit(inner, _)
+            | TypeRef::Ref(inner, _)
+            | TypeRef::Pointer(inner, _)
+            | TypeRef::Array(inner, _)
+            | TypeRef::FixedArray(_, inner, _) => {
+                self.inner_uses_param_for_storage(inner, params, depth + 1)
+            }
+            TypeRef::Tuple(items, _) => {
+                items.iter().any(|t| self.inner_uses_param_for_storage(t, params, depth + 1))
+            }
+            TypeRef::Func { params: ps, return_type, .. } => {
+                ps.iter().any(|t| self.inner_uses_param_for_storage(t, params, depth + 1))
+                    || return_type
+                        .as_ref()
+                        .map_or(false, |t| self.inner_uses_param_for_storage(t, params, depth + 1))
+            }
+            _ => tr.uses_any_type_param(params),
+        }
     }
 
     /// **Plan 184 (Р6):** является ли цель `ref`-типа ПОДТВЕРЖДЁННО кучевой

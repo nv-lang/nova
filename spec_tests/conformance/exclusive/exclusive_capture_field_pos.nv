@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Plan 279 E3 (D493 §4, amendment 2026-12-08; the table "`#share` and
+// `Exclusive`"), pair `exclusive_capture_field`, positive side. What passes
+// with NOVA_EXCLUSIVE=1:
+//   - a `mut` binding of a record carrying the audited `#share` vouch: the
+//     alias is safe, no marker is inferred (the cure the negative side
+//     names — neg/exclusive_capture_field_neg_slice.nv);
+//   - a `ro` binding of a record without the vouch: the closure cannot
+//     write through it (the checker refuses that), so the capture is a read
+//     and the memberwise rule of D441 applies.
+//
+// Switched: the marker is inferred only with NOVA_EXCLUSIVE=1; without it the
+// file compiles and runs the same.
+//
+//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
+
+module conformance.exclusive
+
+#share
+type SafeLog value { mut lock Mutex, mut items []str }
+fn SafeLog.new() -> SafeLog => { lock: Mutex.new(), items: [] }
+fn SafeLog mut @push(line str) {
+    consume g = @lock.lock()
+    @items.push(line)
+    g.unlock()
+}
+fn SafeLog @count() -> int {
+    consume g = @lock.lock()
+    ro n = @items.len()
+    g.unlock()
+    n
+}
+
+type PlainPoint value { x int, y int }
+
+fn excl_field_take(task fn() forbid Exclusive -> ()) -> () {
+    ro _ = task
+}
+
+test "exclusive_capture_field: a share-typed record captured by two closures" {
+    mut log = SafeLog.new()
+    ro a = || { log.push("a") }
+    ro b = || { log.push("b") }
+    excl_field_take(b)
+    a()
+    b()
+    println(log.count())
+}
+
+test "exclusive_capture_field: a ro binding of a record without the vouch" {
+    ro pt = PlainPoint { x: 1, y: 2 }
+    ro a = || { pt.x + pt.y }
+    ro b = || { pt.x * pt.y }
+    excl_field_take(b)
+    println(a() + b())
+}

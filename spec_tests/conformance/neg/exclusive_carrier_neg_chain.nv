@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Plan 279 E3 (D493 §3–§4, amendment 2026-12-08), pair
+// `exclusive_carrier`, negative side (D3): the contract stands on a METHOD
+// parameter and the method is reached through a chain of calls — Polaris's
+// `router.get(h).post(g)`, `mr.delete(h)`. The method is resolved by the
+// type of its receiver: a local, a call returning a named type, a method
+// returning `@`. Before plan 279 P9 only a method on a type name or a
+// plain local of a known type was read; the three calls below were silent.
+// Switched: fires only with `NOVA_EXCLUSIVE=1`.
+
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_ARG
+
+module neg.exclusive_carrier_neg_chain
+
+type Handler[E forbid Exclusive] fn(int) E -> int
+type Route value { n int }
+fn Route.new() -> Route => { n: 0 }
+fn excl_get(h Handler) -> Route { mut r = Route.new(); r.n = 1; r }
+fn Route mut @post(h Handler) -> @ { @n = 2 }
+fn Route mut @delete(h Handler) -> @ { @n = 3 }
+
+fn main() {
+    mut acc = 1
+    // nova:expect E_FIBER_UNSAFE_ARG -- a free fn taking the carrier
+    ro chained = excl_get(fn(x int) -> int { acc += x; acc })
+        // nova:expect E_FIBER_UNSAFE_ARG -- a method on a call result
+        .post(fn(x int) -> int { acc += x; acc })
+        // nova:expect E_FIBER_UNSAFE_ARG -- a method on a method result (`-> @`)
+        .delete(fn(x int) -> int { acc += x; acc })
+    mut own = Route.new()
+    // nova:expect E_FIBER_UNSAFE_ARG -- a method on a local
+    own.post(fn(x int) -> int { acc += x; acc })
+    ro _ = chained.n + own.n
+}

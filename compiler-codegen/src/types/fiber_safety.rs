@@ -3946,6 +3946,11 @@ fn cpp_check_call(
 //   | `#share` type (D441 §2 whitelist)     | any                    | none |
 //   | boxed `mut` primitive / managed value | one (`bump()`)         | none |
 //   |   without `#share`                    | more than one          | mark |
+//   |   — a `mut` capture is share by the   |                        |      |
+//   |     vouch only: it writes non-`mut`   |                        |      |
+//   |     fields too; a `ro` capture, which |                        |      |
+//   |     cannot write, by the memberwise   |                        |      |
+//   |     rule of D441                      |                        |      |
 //   |   "                                   | undecidable            | mark |
 //   | a fn value whose row has `Exclusive`  | any                    | mark |
 // "More than one holder" is read off the declaring frame, with no control
@@ -4254,23 +4259,169 @@ fn forbids_marker(names: &[TypeRef], generics: &[GenericParam]) -> bool {
     })
 }
 
-/// The contract of a fn-type slot: `Some` only for a fn type. A row variable
-/// is proven only by its bound; `[E effects]` and an unbounded `E` leave the
-/// slot `Undecided`.
-fn fn_row_of_type(ty: &TypeRef, generics: &[GenericParam], what: String, param: Option<String>) -> Option<Row> {
+/// The fn type a named carrier stands for: `Handler[E forbid Exclusive]
+/// fn(int) E -> int` written as `Handler[]`, `Handler[E]` or bare `Handler`.
+/// The carrier's own `forbid Exclusive` is a contract of the slot in every
+/// entry point (D441 §3), same as the inline fn type — so the name is
+/// expanded here with the written arguments substituted (the shape of
+/// `types::expand_fn_alias`). A type parameter with no written argument
+/// (`Handler` bare, `Handler[]`) becomes the name itself: resolved against
+/// the frame's row variables it is proven by their bound, otherwise it is an
+/// ordinary effect and the slot stays `Undecided`. Returned with the row
+/// variables the expanded row may name: the outermost carrier's own
+/// parameters (their bounds are part of the carrier's contract) and those of
+/// every carrier nested in it. `None` when the name is not a fn-shaped
+/// alias, a newtype over a fn type, or a chain of those.
+fn carrier_fn_type(
+    ty: &TypeRef,
+    type_decls: &HashMap<String, &TypeDecl>,
+    depth: u32,
+) -> Option<(TypeRef, Vec<GenericParam>)> {
+    let mut vars = Vec::new();
+    let ty = carrier_fn_type_inner(ty, type_decls, depth, &mut vars)?;
+    Some((ty, vars))
+}
+
+fn carrier_fn_type_inner(
+    ty: &TypeRef,
+    type_decls: &HashMap<String, &TypeDecl>,
+    depth: u32,
+    vars: &mut Vec<GenericParam>,
+) -> Option<TypeRef> {
+    if depth > 16 {
+        return None;
+    }
+    let TypeRef::Named { path, generics: args, .. } = peel_ty(ty) else {
+        return None;
+    };
+    let td = *type_decls.get(path.last()?)?;
+    let inner = match &td.kind {
+        TypeDeclKind::Alias(inner) | TypeDeclKind::Newtype(inner) => inner,
+        _ => return None,
+    };
+    if args.len() > td.generics.len() {
+        return None;
+    }
+    let subst: HashMap<String, TypeRef> = td
+        .generics
+        .iter()
+        .enumerate()
+        // An unwritten argument is the parameter's own name.
+        .map(|(i, g)| {
+            let a = args.get(i).cloned().unwrap_or_else(|| primitive_ty(&g.name, td.span));
+            (g.name.clone(), a)
+        })
+        .collect();
+    let applied = super::subst_typeref(inner, &subst);
+    if matches!(peel_ty(&applied), TypeRef::Func { .. }) {
+        *vars = td.generics.clone();
+        return Some(applied);
+    }
+    // Innermost carriers first: their parameter shadows an outer one's.
+    let found = carrier_fn_type_inner(&applied, type_decls, depth + 1, vars);
+    vars.extend(td.generics.iter().cloned());
+    found
+}
+
+/// Does a (chain of) carrier(s) declare a row variable that forbids the
+/// marker? `Handler[E forbid Exclusive] fn(int) E -> int` — yes; the bound
+/// travels to every instantiation of the name.
+fn carrier_row_variable_forbids(ty: &TypeRef, type_decls: &HashMap<String, &TypeDecl>, depth: u32) -> bool {
+    if depth > 16 {
+        return false;
+    }
+    let TypeRef::Named { path, .. } = peel_ty(ty) else { return false };
+    let Some(td) = type_decls.get(path.last().map(|s| s.as_str()).unwrap_or("")).copied() else {
+        return false;
+    };
+    if td.generics.iter().any(|g| forbids_marker(&g.forbid, &[])) {
+        return true;
+    }
+    match &td.kind {
+        TypeDeclKind::Newtype(inner) | TypeDeclKind::Alias(inner) => {
+            carrier_row_variable_forbids(inner, type_decls, depth + 1)
+        }
+        _ => false,
+    }
+}
+
+/// The contract of a fn-type slot: `Some` only for a fn type, inline or
+/// behind a named carrier. A row variable is proven only by its bound;
+/// `[E effects]` and an unbounded `E` leave the slot `Undecided`.
+fn fn_row_of_type(
+    ty: &TypeRef,
+    type_decls: &HashMap<String, &TypeDecl>,
+    generics: &[GenericParam],
+    what: String,
+    param: Option<String>,
+) -> Option<Row> {
+    let (expanded, mut vars) = match peel_ty(ty) {
+        TypeRef::Func { .. } => (None, Vec::<GenericParam>::new()),
+        TypeRef::Named { .. } => {
+            let (t, v) = carrier_fn_type(ty, type_decls, 0)?;
+            (Some(t), v)
+        }
+        _ => return None,
+    };
+    // The row variable declared by a carrier is bounded on the carrier:
+    // `Handler[E forbid Exclusive] fn(int) E -> int` is proven for EVERY
+    // instantiation, and a written argument (`Handler[Io]`) says nothing
+    // about the bound — it is read off the declaration, not the expansion.
+    let carrier_bound = expanded.is_some() && carrier_row_variable_forbids(ty, type_decls, 0);
+    // A written argument (`Open[E]`, `E` being the frame's row variable) is
+    // the frame's name; an unwritten one is the carrier's own parameter.
+    let unwritten = matches!(peel_ty(ty), TypeRef::Named { generics: args, .. } if args.is_empty());
+    let ty = expanded.as_ref().unwrap_or(ty);
     let TypeRef::Func { effects, forbid, .. } = peel_ty(ty) else {
         return None;
     };
+    if !unwritten {
+        // A row variable is read against the frame's parameters first,
+        // then against the carriers' own.
+        let mut ordered = generics.to_vec();
+        ordered.append(&mut vars);
+        vars = ordered;
+    } else {
+        vars.extend(generics.iter().cloned());
+    }
     Some(Row::Slot {
-        proven: forbids_marker(forbid, generics) || forbids_marker(effects, generics),
+        proven: carrier_bound || forbids_marker(forbid, &vars) || forbids_marker(effects, &vars),
         what,
         param,
     })
 }
 
-fn slot_of_type(ty: &TypeRef, generics: &[GenericParam], what: &str) -> Option<Row> {
-    let what = format!("{what} (row `{}`)", render_fn_row(ty));
-    fn_row_of_type(ty, generics, what, None)
+/// The row of a slot, with the row rendered into `what` for the diagnostic.
+fn slot_of_type(
+    ty: &TypeRef,
+    type_decls: &HashMap<String, &TypeDecl>,
+    generics: &[GenericParam],
+    what: &str,
+) -> Option<Row> {
+    let rendered = carrier_fn_type(ty, type_decls, 0).map(|(t, _)| t).unwrap_or_else(|| ty.clone());
+    let what = format!("{what} (row `{}`)", render_fn_row(&rendered));
+    fn_row_of_type(ty, type_decls, generics, what, None)
+}
+
+/// Does the type carry the audited `#share` vouch — its own, or the one of
+/// the newtype / alias it is transparent over (D441 §2)?
+fn has_share_vouch(ty: &TypeRef, type_decls: &HashMap<String, &TypeDecl>, depth: u32) -> bool {
+    if depth > 16 {
+        return false;
+    }
+    let TypeRef::Named { path, .. } = peel_ty(ty) else { return false };
+    let Some(td) = type_decls.get(path.last().map(|s| s.as_str()).unwrap_or("")).copied() else {
+        return false;
+    };
+    if td.attrs.contains(&crate::ast::TypeAttr::Share) {
+        return true;
+    }
+    match &td.kind {
+        TypeDeclKind::Newtype(inner) | TypeDeclKind::Alias(inner) => {
+            has_share_vouch(inner, type_decls, depth + 1)
+        }
+        _ => false,
+    }
 }
 
 fn td_field_ty(td: &TypeDecl, name: &str) -> Option<TypeRef> {
@@ -4871,11 +5022,20 @@ impl<'a> Judge<'a> {
                 Some(n) if is_primitive_name(n) && !mutable => ValueKind::Primitive,
                 Some(n) if is_primitive_name(n) => ValueKind::Managed,
                 Some(_) => {
-                    if crate::protocols::share_check::is_mut_alias_safe(&ShareQ(self.type_decls), &ty) {
-                        ValueKind::Share
+                    // A `mut` binding can write the value whatever its fields
+                    // say — `p.n += 1` and a `mut @` method reach a field
+                    // declared without `mut` (registry 221.1, plan 279 P9).
+                    // D441's memberwise rule reads such a field as a read
+                    // view, so for a writable capture it does not apply: the
+                    // table's "`#share` type" is the audited vouch alone. A
+                    // `ro` binding cannot write through the capture (the
+                    // checker refuses it), so it stays on the memberwise rule.
+                    let share = if mutable {
+                        has_share_vouch(&ty, self.type_decls, 0)
                     } else {
-                        ValueKind::Managed
-                    }
+                        crate::protocols::share_check::is_mut_alias_safe(&ShareQ(self.type_decls), &ty)
+                    };
+                    if share { ValueKind::Share } else { ValueKind::Managed }
                 }
                 None => ValueKind::Managed,
             },
@@ -4984,7 +5144,17 @@ impl<'a> Judge<'a> {
                     }
                 }
                 match self.callee_decl(func, None) {
-                    Some(fd) => fd.return_type.clone(),
+                    // A method returning `@` (`get(h).post(g)` on a router)
+                    // has the type of its receiver.
+                    Some(fd) => match (&fd.return_type, &fd.receiver, fd.returns_receiver) {
+                        (_, Some(r), true) => Some(TypeRef::Named {
+                            path: vec![r.type_name.clone()],
+                            generics: Vec::new(),
+                            span,
+                        }),
+                        (Some(rt), _, _) => Some(rt.clone()),
+                        _ => None,
+                    },
                     None => None,
                 }
             }
@@ -5029,7 +5199,7 @@ impl<'a> Judge<'a> {
 
     /// The named fn a call resolves to by name and arity.
     fn callee_decl(&self, func: &Expr, argc: Option<usize>) -> Option<&'a FnDecl> {
-        let (name, recv): (&str, Option<&str>) = match &func.kind {
+        let (name, recv): (&str, Option<String>) = match &func.kind {
             ExprKind::TurboFish { base, .. } => return self.callee_decl(base, argc),
             ExprKind::Ident(n) => {
                 if self.decl_at(n, func.span.start).is_some() {
@@ -5040,7 +5210,7 @@ impl<'a> Judge<'a> {
             ExprKind::Path(p) => {
                 // `Type.method(..)` written as a path.
                 if p.len() == 2 && p[0].chars().next().map(|c| c.is_uppercase()).unwrap_or(false) {
-                    (p[1].as_str(), Some(p[0].as_str()))
+                    (p[1].as_str(), Some(p[0].to_string()))
                 } else {
                     (p.last()?.as_str(), None)
                 }
@@ -5048,20 +5218,36 @@ impl<'a> Judge<'a> {
             ExprKind::Member { obj, name } => {
                 // A static method `Type.name` or a method on the receiver.
                 match &obj.kind {
-                    ExprKind::SelfAccess => (name.as_str(), self.f.receiver_type.as_ref().and_then(named_base)),
+                    ExprKind::SelfAccess => (name.as_str(), self.f.receiver_type.as_ref().and_then(named_base).map(|s| s.to_string())),
                     ExprKind::Ident(_) | ExprKind::Path(_) => {
                         let t = static_head_name(obj)?;
-                        if self.decl_at(t, obj.span.start).is_some() {
-                            return None;
-                        }
-                        (name.as_str(), Some(t))
+                        // A local receiver (`router.get(h)`) is typed like any
+                        // other expression; a type name is a static method.
+                        // Unknown type of the local: no method is resolved —
+                        // a free fn of the same name must not answer for it.
+                        let recv = match self.decl_at(t, obj.span.start) {
+                            Some(_) => self.expr_type(obj, 0),
+                            None => None,
+                        };
+                        let recv = match recv.as_ref().and_then(named_base) {
+                            Some(rt) => Some(rt.to_string()),
+                            None if self.decl_at(t, obj.span.start).is_none() => Some(t.to_string()),
+                            None => return None,
+                        };
+                        (name.as_str(), recv)
                     }
-                    _ => return None,
+                    // Any other receiver expression (`get(h).post(g)`): the
+                    // method is found by the type of the expression; an
+                    // unreadable one resolves nothing.
+                    _ => {
+                        (name.as_str(), Some(self.expr_type(obj, 0).as_ref().and_then(named_base)?.to_string()))
+                    }
                 }
             }
             _ => return None,
         };
         let candidates = self.fn_decls.get(name)?;
+        let recv = recv.as_deref();
         candidates.iter().copied().find(|fd| {
             let arity = |fd: &FnDecl| argc.map(|n| fd.params.len() == n).unwrap_or(true);
             match recv {
@@ -5079,7 +5265,7 @@ impl<'a> Judge<'a> {
             } else {
                 format!("the local `{}`", d.name)
             };
-            let row = fn_row_of_type(ty, &self.f.generics, what, d.is_param.then(|| d.name.clone()));
+            let row = fn_row_of_type(ty, self.type_decls, &self.f.generics, what, d.is_param.then(|| d.name.clone()));
             // The annotation is a lower bound; where the value is visible in
             // this frame, its own row is the truth about it.
             if !d.is_param {
@@ -5100,7 +5286,7 @@ impl<'a> Judge<'a> {
             }
         }
         if let Some(ty) = self.decl_src_ty(di) {
-            return slot_of_type(&ty, &self.f.generics, &format!("a value received through `{}` (a channel or a task list)", d.name));
+            return slot_of_type(&ty, self.type_decls, &self.f.generics, &format!("a value received through `{}` (a channel or a task list)", d.name));
         }
         // A local whose value this pass cannot read: fn-typed per the checker
         // — an unproven slot.
@@ -5150,7 +5336,7 @@ impl<'a> Judge<'a> {
                 let base = named_base(&ty)?;
                 let td = *self.type_decls.get(base)?;
                 let fty = td_field_ty(td, name)?;
-                slot_of_type(&fty, &self.f.generics, &format!("the field `{name}` of `{base}`"))
+                slot_of_type(&fty, self.type_decls, &self.f.generics, &format!("the field `{name}` of `{base}`"))
             }
             ExprKind::TurboFish { base, .. } => self.row_of_expr(base, depth + 1),
             ExprKind::Try(inner) | ExprKind::RefArg(inner) => self.row_of_expr(inner, depth + 1),
@@ -5159,7 +5345,7 @@ impl<'a> Judge<'a> {
                 // return row is a slot.
                 let fd = self.callee_decl(func, None)?;
                 let ret = fd.return_type.as_ref()?;
-                slot_of_type(ret, &fd.generics, &format!("the return of `{}`", fd.name))
+                slot_of_type(ret, self.type_decls, &fd.generics, &format!("the return of `{}`", fd.name))
             }
             _ => {
                 if !e.id.is_set() {
@@ -5366,17 +5552,22 @@ impl<'a> Judge<'a> {
         let Some(fd) = self.callee_decl(func, Some(argc)) else { return };
         for (p, a) in fd.params.iter().zip(args.iter()) {
             if let Some(Row::Slot { proven: true, .. }) =
-                fn_row_of_type(&p.ty, &fd.generics, String::new(), None)
+                fn_row_of_type(&p.ty, self.type_decls, &fd.generics, String::new(), None)
             {
                 let row = self.row_of_expr(a, 0);
-                let target = format!("`{}`'s parameter `{}` (row `{}`)", fd.name, p.name, render_fn_row(&p.ty));
+                let target = format!(
+                    "`{}`'s parameter `{}` (row `{}`)",
+                    fd.name,
+                    p.name,
+                    render_fn_row(&carrier_fn_type(&p.ty, self.type_decls, 0).map(|(t, _)| t).unwrap_or_else(|| p.ty.clone()))
+                );
                 let value = Self::describe_value(a);
                 self.refuse_unfit(&row, a.span, &value, &target, "E_FIBER_UNSAFE_ARG");
             }
         }
         if let (Some(span), Some(p)) = (trailing_fn, fd.params.last()) {
             if let Some(Row::Slot { proven: true, .. }) =
-                fn_row_of_type(&p.ty, &fd.generics, String::new(), None)
+                fn_row_of_type(&p.ty, self.type_decls, &fd.generics, String::new(), None)
             {
                 let row = Some(Row::Exact { marked: self.closure_marked(span) });
                 let target = format!("`{}`'s parameter `{}`", fd.name, p.name);
@@ -5398,7 +5589,7 @@ impl<'a> Judge<'a> {
         target: &str,
         code: &str,
     ) {
-        let Some(Row::Slot { proven: true, .. }) = fn_row_of_type(slot, generics, String::new(), None) else {
+        let Some(Row::Slot { proven: true, .. }) = fn_row_of_type(slot, self.type_decls, generics, String::new(), None) else {
             return;
         };
         let row = self.row_of_expr(value, 0);
@@ -5411,7 +5602,7 @@ impl<'a> Judge<'a> {
     fn check_send(&mut self, obj: &Expr, value: &Expr) {
         let Some(ty) = self.expr_type(obj, 0) else { return };
         let Some(elem) = self.elem_of_seq_like(&ty, true) else { return };
-        let Some(Row::Slot { proven, .. }) = fn_row_of_type(&elem, &self.f.generics, String::new(), None) else {
+        let Some(Row::Slot { proven, .. }) = fn_row_of_type(&elem, self.type_decls, &self.f.generics, String::new(), None) else {
             return;
         };
         if !proven {
@@ -5655,7 +5846,74 @@ mod exclusive_tests {
     }
 
     fn proven(ty: &TypeRef, generics: &[GenericParam]) -> Option<bool> {
-        fn_row_of_type(ty, generics, String::new(), None).map(|r| matches!(r, Row::Slot { proven: true, .. }))
+        fn_row_of_type(ty, &HashMap::new(), generics, String::new(), None)
+            .map(|r| matches!(r, Row::Slot { proven: true, .. }))
+    }
+
+    // `type Handler[E forbid Exclusive] fn(int) E -> int`, with the row
+    // variable spelled on the carrier's own bound.
+    fn handler_decls(bound: &[&str]) -> HashMap<String, &'static TypeDecl> {
+        let mut g = GenericParam::unbounded("E".to_string(), Span::new(0, 0));
+        g.forbid = bound.iter().map(|n| named(n)).collect();
+        let td = TypeDecl {
+            name: "Handler".to_string(),
+            generics: vec![g],
+            kind: TypeDeclKind::Newtype(TypeRef::Func {
+                params: vec![named("int")],
+                effects: vec![named("E")],
+                return_type: Some(Box::new(named("int"))),
+                extern_abi: None,
+                forbid: Vec::new(),
+                span: Span::new(0, 0),
+            }),
+            ..TypeDecl::default()
+        };
+        // The map the pass reads: names to borrowed declarations.
+        HashMap::from([("Handler".to_string(), &*Box::leak(Box::new(td)))])
+    }
+
+    fn carrier(args: &[TypeRef]) -> TypeRef {
+        TypeRef::Named { path: vec!["Handler".to_string()], generics: args.to_vec(), span: Span::new(0, 0) }
+    }
+
+    // Plan 279 E3.d (P9): a named carrier is judged in every entry point as
+    // the fn type it stands for — before, it was not judged in any of them.
+    #[test]
+    fn named_carrier_is_the_fn_type_it_stands_for() {
+        let none: Vec<GenericParam> = Vec::new();
+        let own = handler_decls(&["Exclusive"]);
+        let row = |t: &TypeRef, g: &[GenericParam]| {
+            fn_row_of_type(t, &own, g, String::new(), None).map(|r| (r.clone(), matches!(r, Row::Slot { proven: true, .. })))
+        };
+        // The bound is written on the carrier: proven with and without the
+        // written argument.
+        assert_eq!(row(&carrier(&[]), &none).map(|(_, p)| p), Some(true));
+        assert_eq!(row(&carrier(&[named("Io")]), &none).map(|(_, p)| p), Some(true));
+        // A carrier whose variable is unbounded is proven only by the frame's
+        // row variable, when that one forbids the marker.
+        let open = handler_decls(&[]);
+        let open_row = |g: &[GenericParam]| {
+            fn_row_of_type(&carrier(&[named("E")]), &open, g, String::new(), None)
+                .map(|r| matches!(r, Row::Slot { proven: true, .. }))
+        };
+        assert_eq!(open_row(&[row_var("E", &["Exclusive"], false)]), Some(true));
+        assert_eq!(open_row(&[row_var("E", &[], true)]), Some(false));
+        assert_eq!(open_row(&none), Some(false));
+        // The carrier's bound does not forbid the marker: `Undecided`.
+        let open = handler_decls(&["Db"]);
+        assert!(!(fn_row_of_type(&carrier(&[]), &open, &none, String::new(), None)
+            .map(|r| matches!(r, Row::Slot { proven: true, .. }))
+            .unwrap_or(false)));
+        // Not a fn-shaped name: nothing to judge.
+        assert!(carrier_fn_type(&named("int"), &own, 0).is_none());
+    }
+
+    #[test]
+    fn carrier_row_is_rendered_expanded() {
+        let own = handler_decls(&["Exclusive"]);
+        let row = slot_of_type(&carrier(&[named("Io")]), &own, &[], "the field `h`").unwrap();
+        let Row::Slot { what, .. } = row else { panic!("a slot") };
+        assert_eq!(what, "the field `h` (row `fn(..) Io -> ..`)");
     }
 
     fn row_var(name: &str, forbid: &[&str], effects_bound: bool) -> GenericParam {

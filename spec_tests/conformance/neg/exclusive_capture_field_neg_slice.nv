@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Plan 279 E3 (D493 §4, amendment 2026-12-08; the table "`#share` and
+// `Exclusive`"), pair `exclusive_capture_field`, negative side (D3): two
+// closures capture a `mut` binding of a record whose mutable state is a
+// collection in a field declared WITHOUT `mut` (`items []str`, written
+// through `mut @push`). The capture is by reference whatever the field
+// says — a managed object without `#share` with more than one holder gets
+// the marker. Before plan 279 P9 the memberwise rule of D441 read the
+// field as a read view and no marker was inferred (registry 221.1, plan
+// 279 P8). The scalar field of the same shape:
+// neg/exclusive_capture_field_neg_scalar.nv. The clean halves:
+// exclusive/exclusive_capture_field_pos.nv. Switched: `NOVA_EXCLUSIVE=1`.
+
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_ARG
+
+module neg.exclusive_capture_field_neg_slice
+
+type PlainLog value { items []str }
+fn PlainLog mut @push(line str) { @items.push(line) }
+
+fn excl_take(task fn() forbid Exclusive -> ()) -> () {
+    ro _ = task
+}
+
+fn main() {
+    mut log = PlainLog { items: [] }
+    ro a = || { log.push("a") }
+    ro b = || { log.push("b") }
+    // nova:expect E_FIBER_UNSAFE_ARG -- `b` captured a `mut` record without `#share`: the marker was inferred
+    excl_take(b)
+}
