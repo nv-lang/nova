@@ -144,8 +144,8 @@ or with `transit_effects = "off"` in `nova.toml`. In
 `--strict-effects` mode, an undeclared transitive effect produces
 `E_UNDECLARED_TRANSITIVE_EFFECT`. This check also applies to private
 functions. The mode still applies the minimum rule for function slots;
-at a fiber boundary a function slot also needs an explicit `forbid` on
-the marker (D493).
+at a fiber boundary a function slot also needs an explicit
+`forbid Exclusive` (D493).
 [D28](decisions/04-effects.md#current-d28) · [D62](decisions/04-effects.md#current-d62) ·
 [D448](decisions/04-effects.md#current-d448)
 
@@ -168,8 +168,9 @@ itself when the closure is created: it looks at the capture types, and
 marks the closure when a capture refers to mutable state of a type that
 is not safe for concurrent use and has more than one holder. The author
 does not write the marker, and creating such a closure is not an error.
-If the compiler cannot establish the number of holders, it treats the
-value as unsafe. The analysis does not follow control flow.
+If the compiler cannot establish the number of holders, the closure gets
+the `Exclusive` marker all the same. The analysis does not follow
+control flow.
 
 A function value crosses a fiber boundary only when the row of the slot
 it is read from explicitly forbids the marker with `forbid Exclusive`.
