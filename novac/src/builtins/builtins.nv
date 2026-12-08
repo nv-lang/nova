@@ -386,6 +386,13 @@ export const REALTIME_ATTR = "realtime"
 /// language spelled in the parser is exactly what P5 forbids.
 export const SUM_MARKER = "enum"
 
+/// The word before a VARIANT'S NAME that puts that variant's payload behind a
+/// pointer and so breaks a recursion of by-value sums (D477):
+/// `| indirect TList(SqlType)`. Contextual like the markers above -- an
+/// identifier by its spelling, and a marker only where a variant's name
+/// follows it, so a variant may still be called `indirect`.
+export const INDIRECT_MARKER = "indirect"
+
 export const ALIAS_MARKER = "alias"
 
 /// The word that makes a record a VALUE: `type Point value { x int, y int }`.
@@ -523,6 +530,14 @@ export const SERIALIZE_METHOD = "serialize"
 #realtime nogc
 export fn is_serde_seq_head(name str) -> bool =>
     name == OPTION_SUM || name == SLICE_HEAD || name == "Set" || name == "HashSet"
+
+/// A container whose elements live behind a pointer, so it BREAKS a cycle of
+/// by-value layout (D477): the walk over by-value edges does not enter it.
+/// `Option` is deliberately absent -- its payload is by value (D507).
+#realtime nogc
+export fn is_boxing_container(name str) -> bool =>
+    name == "Vec" || name == "HashMap" || name == "HashSet" || name == "Set" || name == "Map" ||
+    name == "Chan" || name == "Channel" || name == "Box" || name == "Rc" || name == "Arc"
 
 /// A map std's serde writes as an object (D342; its key must be `str`, Q16).
 #realtime nogc

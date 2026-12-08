@@ -1,0 +1,15 @@
+module sum_indirect.neg_2
+
+// A recursive sum WITH the marker and WITHOUT a base case (D477): the size is
+// finite -- `indirect` made sure -- and still no value can be built, since the
+// only constructor needs a `Chain` already made. The fix differs from
+// neg_1.nv's, so the diagnostic differs too.
+
+// NOVAC_EXPECT E_RECURSIVE_NO_BASE_CASE
+
+type Chain enum
+    | indirect Link(Chain)
+
+fn main() {
+    println("x")
+}

@@ -114,6 +114,10 @@ fn Checker mut @type_file(file Node) -> () {
                     // Not a module value; functions are typed below.
                 }
             }
+            // D477 BEFORE ANY FUNCTION IS TYPED (plan 274 T2): a sum whose
+            // by-value cycle was not broken with `indirect` has no layout to
+            // type against, and the refusal names the cycle.
+            @check_sum_recursion(file)
             for c in file_decls(file) {
                 if c.kind_of() != NodeKind.FnDecl { continue }
                 if @is_inactive_fn_node(c.id_of()) { continue }

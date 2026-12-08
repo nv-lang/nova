@@ -4,6 +4,15 @@
 # сужение без опускания — красный (протухшая база пропустит следующий рост).
 # Снято 2026-08-16. Заметь sem: широчайшая дверь наружу — до-дженериковый реестр.
 #
+#   2026-12-08 (D477/D507 in Carina, stage 1 -- the `indirect` marker): builtins
+#   123 -> 125, sem 412 -> 413. `INDIRECT_MARKER` (the word of the marker, a name
+#   of the language, so it lives in builtins by P5) and `is_boxing_container`
+#   (the containers the by-value cycle walk does not enter: asked from
+#   check/sum_recursion.nv, and named here by the same P5); `variant_name_at` --
+#   the ONE door that tells the variant's name from the D477 marker in front of
+#   it, asked by the collector (sem/collect.nv) and by the checker's rule on
+#   payload types (check/typeref_rules.nv): two copies of "the first identifier"
+#   read the marker as the name twice.
 #   2026-12-05 (RawMem migration, plan 174.5, Oracle 0.1.12): builtins 111 -> 122.
 #   The raw pointer's seven bulk memory operations (D216) -- `PTR_COPY_FROM`,
 #   `PTR_COPY_FROM_NONOVERLAPPING`, `PTR_COPY_TO`, `PTR_COPY_TO_NONOVERLAPPING`,
@@ -403,7 +412,7 @@
 #   E_POINTER_DIST_RENAMED in the oracle): the bootstrap source speaks the new name
 #   and the self-build compiles it with Carina, so the name must live in the one
 #   builtins table. dist stays until Carina's own retraction cycle.
-builtins 123
+builtins 125
 # 2026-10-07, task #29 (221.1 #1787, integrator decision on check-novac-atomics-door): new module `atomics` 0 -> 1,
 #   `c_tls_keyword` -- the one word (`thread_local`) the C-name door's keyword table cannot carry (`builtins` is a
 #   leaf and may not import `atomics`), asked here instead of a literal in `builtins`.
@@ -1342,7 +1351,7 @@ resolve 27
 #   (`@has` answers the other one, callable-or-not). The keys, the roles and the assignment
 #   itself (`c_name`) are the module's own and are not exported.
 # D455: the checker and emitter share the shell Outcome ABI predicate.
-sem 412
+sem 413
 source 7
 # tree 19 -> 21 (2026-08-20): `Node @is_ident` and `Node @ident_str`.
 # Предложение владельца: двухчастный тест «это лист И это идентификатор» стоял в

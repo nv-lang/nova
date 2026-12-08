@@ -38,7 +38,7 @@ import ../lex.{TokenKind}
 import ../tree.{Node, NodeKind}
 import ../builtins.{SELF_TYPE, SUM_MARKER, ALIAS_MARKER, VALUE_MARKER, PROTOCOL_MARKER}
 import ../builtins.{HANDLER_CTOR}
-import ../sem.{FnRow, raw_row}
+import ../sem.{FnRow, raw_row, variant_name_at}
 import ../sem.{branch_children, leaf_kind, leaf_text, generic_names, tparam_slot, param_type_at, field_type_at}
 import ../sem.{param_name_at}
 import ../sem.{expr_leaf_name}
@@ -439,18 +439,10 @@ fn Checker mut @report_if_type_body_undeclared(kids []Node) -> () {
                     // rule (`@report_if_missing_type(`, the Field arm) names it.
                     if @report_if_type_ref_undeclared(ck, at, tps) { continue }
                 } else if kind == NodeKind.Variant {
-                    // The payload types stand after the variant's NAME, the
-                    // first identifier of the group (the collector's rule).
-                    mut name_at = -1
-                    mut j = 0
-                    for vn in ck {
-                        if name_at < 0 && vn.kind_of() == NodeKind.LeafNode && leaf_kind(vn) == TokenKind.Ident {
-                            name_at = j
-                        } else {
-                            // Before the name, or past it: the search is over.
-                        }
-                        j += 1
-                    }
+                    // The payload types stand after the variant's NAME -- the
+                    // collector's own door (`variant_name_at`: the first
+                    // identifier, unless it is the D477 marker `indirect`).
+                    ro name_at = variant_name_at(ck)
                     // A variant with no name is recovery debris the parse
                     // already refused (`@report_err_branch(`).
                     if name_at < 0 { continue }

@@ -1,0 +1,39 @@
+module sum_indirect.pos_1
+
+// A RECURSIVE SUM WITH ITS RECURSION BROKEN EXPLICITLY (D477, plan 274 T2):
+// the `indirect` marker on a variant puts that variant's payload behind a
+// pointer, so `List` has a finite size and the `Cons` arm binds the inner
+// value directly -- no `.value`, no `unsafe`. Without the marker the same
+// declaration is refused (neg_1.nv), never saved by the heap in silence.
+// The record form carries the marker the same way (`| indirect Name { .. }`).
+// Behaviour byte-for-byte with the oracle (novac-e1-smoke).
+
+type List enum
+    | Nil
+    | indirect Cons(int, List)
+
+type Tree enum
+    | Leaf
+    | indirect Node { value int, left Tree, right Tree }
+
+fn sum(l List) -> int {
+    match l {
+        List.Nil => 0
+        List.Cons(head, tail) => head + sum(tail)
+    }
+}
+
+fn total(t Tree) -> int {
+    match t {
+        Tree.Leaf => 0
+        Tree.Node { value, left, right } => value + total(left) + total(right)
+    }
+}
+
+fn main() {
+    ro l = List.Cons(1, List.Cons(2, List.Cons(3, List.Nil)))
+    println(sum(l))
+    ro inner = Tree.Node { value: 20, left: Tree.Leaf, right: Tree.Leaf }
+    ro t = Tree.Node { value: 10, left: inner, right: Tree.Leaf }
+    println(total(t))
+}

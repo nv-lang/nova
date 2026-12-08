@@ -1,0 +1,16 @@
+module sum_indirect.neg_1
+
+// A sum whose by-value recursion is NOT broken (D477, plan 274 T2): the
+// `Node` variant holds the sum itself with no `indirect`, so the type has no
+// size. The refusal names the cycle and the variant to mark -- a diagnostic,
+// not a silent heap and not a stack overflow.
+
+// NOVAC_EXPECT E_RECURSIVE_NEEDS_INDIRECT
+
+type Tree enum
+    | Leaf
+    | Node(int, Tree)
+
+fn main() {
+    println("x")
+}

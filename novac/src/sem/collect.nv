@@ -24,7 +24,8 @@ import ../lex.{TokenKind}
 import ../tree.{Node, NodeKind, NodeId, raw_node, is_node}
 import ../diag.{ice_at}
 import ../names.{NameTable, NamespaceId, DeclId, raw_decl, no_decl, is_decl}
-import ../builtins.{TypeKind, BuiltinType, COERCE_ATTR, UNIT_TYPE_NAME, PRIV_MARKER, is_field_visibility_word}
+import ../builtins.{TypeKind, BuiltinType, COERCE_ATTR, UNIT_TYPE_NAME, PRIV_MARKER, INDIRECT_MARKER}
+import ../builtins.{is_field_visibility_word}
 import ../types.{Interner, TyId, no_ty, is_ty}
 
 /// The type and declaration registry of ONE file (without methods:
@@ -80,6 +81,43 @@ fn payload_type_of(pj Node, tps []str, prow []TyId, types []TypeDef, defs DefTab
 fn is_payload_position(pj Node) -> bool {
     if pj.kind_of() == NodeKind.Field { return true }
     pj.kind_of() == NodeKind.LeafNode && leaf_kind(pj) == TokenKind.Ident
+}
+
+/// The index of a variant's NAME in the variant's list of children. THE NAME
+/// IS THE FIRST IDENTIFIER, and not always: the D477 marker (`| indirect
+/// Name(..)`, parse/type_decl.nv) is an identifier too, and when another
+/// identifier follows it the name is that one. A variant called `indirect`
+/// keeps its name -- `indirect(..)` or a bare word: nothing identifiable
+/// stands after it. ONE door for the collector and for the checker's rule on
+/// payload types (two copies of "the first identifier" read the marker as a
+/// name twice, 2026-12-08). -1 for a nameless variant (recovery debris).
+export fn variant_name_at(vk []Node) -> int {
+    mut first = -1
+    for i in 0..vk.len() {
+        if first < 0 && vk[i].kind_of() == NodeKind.LeafNode && leaf_kind(vk[i]) == TokenKind.Ident {
+            first = i
+        } else {
+            // Before the name, or past it: the search is over.
+        }
+    }
+    if first < 0 || leaf_text(vk[first]) != INDIRECT_MARKER { return first }
+    for after in first + 1..vk.len() {
+        if vk[after].kind_of() == NodeKind.LeafNode && leaf_kind(vk[after]) == TokenKind.Ident {
+            return after
+        } else {
+            // A pipe or punctuation between the marker and the name.
+        }
+    }
+    first
+}
+
+/// Is the variant written with the D477 marker -- `| indirect Name(..)`: its
+/// payload lives behind a pointer. The marker is the identifier leaf right
+/// before the name; a pipe, or nothing, stands there for an unmarked variant.
+fn variant_is_indirect(vk []Node) -> bool {
+    ro name_at = variant_name_at(vk)
+    name_at > 0 && vk[name_at - 1].kind_of() == NodeKind.LeafNode &&
+        leaf_kind(vk[name_at - 1]) == TokenKind.Ident && leaf_text(vk[name_at - 1]) == INDIRECT_MARKER
 }
 
 /// The TYPE NAME a payload position is written with, for the refusal that
@@ -184,15 +222,7 @@ fn register_sum_variants(c Node, mut types []TypeDef, mut defs DefTable,
         // Red(int)` does not -- the first variant of the inline form follows
         // the marker directly. A fixed index 1 read the payload's `(` there and
         // the sum came out with a nameless variant (2026-08-17).
-        mut name_at = -1
-        mut vi = 0
-        for vn in vk {
-            if name_at < 0 && vn.kind_of() == NodeKind.LeafNode
-                && leaf_kind(vn) == TokenKind.Ident {
-                name_at = vi
-            }
-            vi += 1
-        }
+        ro name_at = variant_name_at(vk)
         if name_at < 0 { continue }
         ro vname = leaf_text(vk[name_at])
         // NOT registered in `defs` (wave B6, #964): a variant is a row of its
@@ -230,8 +260,9 @@ fn register_sum_variants(c Node, mut types []TypeDef, mut defs DefTable,
         // an already-seen name is prepended -- the reader walks the chain by id.
         ro prev = chain_head(variant_names, vname)
         variant_names.put(vname, variant_rows.len())
+        ro indirect = variant_is_indirect(vk)
         variant_rows.push(VariantDef { sum_id: sum_ty, name: vname, payload_off: poff, payload_cnt: pcnt,
-                                      lost_type: lost,
+                                      indirect, lost_type: lost,
                                       next_same: if prev < 0 { no_vrow() } else { VariantRow(prev) } })
         vcnt += 1
     }

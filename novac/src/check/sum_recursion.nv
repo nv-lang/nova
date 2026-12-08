@@ -1,0 +1,362 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: none -- D477 is the language's own norm; the walk is the decision
+//   the norm states, written over the interner: a cycle is looked for over
+//   the BY-VALUE edges only, and "has a finite constructor" is a second
+//   question with its own answer.
+// Role: check -- D477 for a sum of the program. A sum is laid out BY VALUE, so
+//   a by-value cycle has no size: the type must say where the recursion is
+//   broken (`| indirect Name(..)`), and one that did not is refused with the
+//   cycle in the text -- E_RECURSIVE_NEEDS_INDIRECT. A type whose every
+//   constructor needs a value of itself has a finite size and still cannot be
+//   built: E_RECURSIVE_NO_BASE_CASE. Two refusals, because the fixes differ.
+// Used by: check/typing.nv `@type_file` -- once per file, before its functions.
+// Guarded by: novac/fixtures/sum_indirect (pos_1 with the marker, neg_1 the
+//   cycle, neg_2 the missing base case) through the differential and
+//   check-novac-fixture-expect.sh; plan 274 T2.
+
+module novac.check
+
+import ../lex.{Token}
+import ../tree.{Node, NodeKind}
+import ../names.{DeclId, raw_decl, no_decl, is_decl}
+import ../diag.{ice_at}
+import ../builtins.{TypeKind, OPTION_SUM, RESULT_SUM, is_boxing_container}
+import ../sem.{Ctx, TypeDef, DefTarget, decl_of_ty, variant_range_of, field_range_of, raw_vrow, raw_frow}
+import ../sem.{no_vrow, no_frow}
+import ../sem.{representation_of, shape_of, RecordShape, branch_children, leaf_text, variant_name_at, file_decls}
+import ../sem.{ty_of_decl}
+import ../types.{TyId, no_ty, is_ty}
+
+/// Is the declaration `d` among the declarations being visited?
+fn on_path(path []DeclId, d DeclId) -> bool {
+    for i in 0..path.len() {
+        if path[i] == d { return true }
+    }
+    false
+}
+
+/// The nominal declaration a type names, or `no_decl()` for a type that names
+/// none (a primitive, a tuple, a parameter, a pointer, a function).
+fn decl_of(ctx Ctx, t TyId) -> DeclId {
+    if !is_ty(t) || !ctx.tys.names_a_decl(t) { return no_decl() }
+    ctx.tys.decl_head_of(t)
+}
+
+/// How many BY-VALUE edges lead out of a type that is not an application: the
+/// components of a tuple; for a nominal term, the edges of its declaration --
+/// the payload types of a sum's variants, the fields of a `value` record or a
+/// tuple record, the representation of a newtype. A heap record is a pointer
+/// and has none. `with_indirect` counts the payload of an `indirect` variant
+/// too: it is no edge of the LAYOUT (the cycle walk leaves it out), but a
+/// construction still needs its fields (the constructor walk counts them).
+fn edge_count(ctx Ctx, t TyId, with_indirect bool) -> int {
+    if !is_ty(t) { return 0 }
+    ro k = ctx.tys.kind_of(t)
+    if k == TypeKind.TkTuple { return ctx.tys.arg_count(t) }
+    if k == TypeKind.TkNewtype { return 1 }
+    if k == TypeKind.TkSum {
+        ro vr = variant_range_of(decl_of_ty(ctx, t)) ?? (no_vrow(), 0)
+        mut n = 0
+        for v in raw_vrow(vr.0)..(raw_vrow(vr.0) + vr.1) {
+            ro vd = ctx.variant_rows[v]
+            if vd.indirect && !with_indirect {
+                // The payload lives behind a pointer: not a by-value edge.
+            } else {
+                n += vd.payload_cnt
+            }
+        }
+        return n
+    } else {
+        // Not a sum: a record or a type without by-value edges, read below.
+    }
+    if k == TypeKind.TkRecord {
+        ro td = decl_of_ty(ctx, t)
+        if td.shape == RecordShape.Record { return 0 }
+        ro fr = field_range_of(td) ?? (no_frow(), 0)
+        return fr.1
+    } else {
+        // A primitive, a parameter, a pointer, a function: no by-value edge.
+    }
+    0
+}
+
+/// The `i`-th by-value edge of `t` -- `edge_count` says how many there are.
+fn edge_at(ctx Ctx, t TyId, i int, with_indirect bool) -> TyId {
+    ro k = ctx.tys.kind_of(t)
+    if k == TypeKind.TkTuple { return ctx.tys.arg(t, i) }
+    if k == TypeKind.TkNewtype { return representation_of(ctx, t) }
+    if k == TypeKind.TkSum {
+        ro vr = variant_range_of(decl_of_ty(ctx, t)) ?? (no_vrow(), 0)
+        mut n = 0
+        for v in raw_vrow(vr.0)..(raw_vrow(vr.0) + vr.1) {
+            ro vd = ctx.variant_rows[v]
+            if vd.indirect && !with_indirect {
+                // Skipped, as in the count.
+            } else {
+                if i < n + vd.payload_cnt { return ctx.payload_types[vd.payload_off + (i - n)] }
+                n += vd.payload_cnt
+            }
+        }
+    } else {
+        // Not a sum: a record, read below, or a type with no edge.
+    }
+    if k == TypeKind.TkRecord {
+        ro td = decl_of_ty(ctx, t)
+        ro fr = field_range_of(td) ?? (no_frow(), 0)
+        return ctx.fields.rows[raw_frow(fr.0) + i].type_id
+    } else {
+        // No by-value edge here: the caller asks past the count, an ice below.
+    }
+    ice_at("novac/src/check/sum_recursion.nv:110", "check: a by-value edge asked of a type that has none")
+}
+
+/// The name of the declaration a type names (`""` for a type that names
+/// none): `Option`/`Result` are told apart by it, application or not.
+fn head_name(ctx Ctx, t TyId) -> str {
+    if !is_ty(t) || !ctx.tys.names_a_decl(t) { return "" }
+    decl_of_ty(ctx, t).name
+}
+
+/// Does a walk from `t` over by-value edges reach the declaration `root` again?
+/// `path` holds the declarations being visited. A declaration met twice ends
+/// the walk, and is the answer only when it is the root: a cycle through
+/// another declaration is that declaration's to report.
+fn reaches(ctx Ctx, t TyId, root DeclId, mut path []DeclId) -> bool {
+    if !is_ty(t) { return false }
+    ro k = ctx.tys.kind_of(t)
+    if ctx.tys.kind_of(t) == TypeKind.TkTuple {
+        for i in 0..edge_count(ctx, t, false) {
+            if reaches(ctx, edge_at(ctx, t, i, false), root, path) { return true }
+        }
+        return false
+    }
+    ro name = head_name(ctx, t)
+    if name == RESULT_SUM || is_boxing_container(name) { return false }
+    ro d = decl_of(ctx, t)
+    if !is_decl(d) { return false }
+    // ON THE PATH BEFORE ITS OWN EDGES ARE WALKED: the declaration that is
+    // being visited is on it, or the first self-edge walks forever.
+    if on_path(path, d) { return d == root }
+    if k == TypeKind.TkApp && name == OPTION_SUM {
+        for i in 0..ctx.tys.arg_count(t) {
+            if reaches(ctx, ctx.tys.arg(t, i), root, path) { return true }
+        }
+        return false
+    } else {
+        // Another application, or a plain nominal term: by its own edges below.
+    }
+    path.push(d)
+    ro own = ctx.types[raw_decl(d)].ty_id
+    for i in 0..edge_count(ctx, own, false) {
+        // NOT POPPED on success: the path is the diagnostic's text.
+        if reaches(ctx, edge_at(ctx, own, i, false), root, path) { return true }
+    }
+    if k == TypeKind.TkApp {
+        // The arguments are written in the caller's declaration: visited after
+        // the template itself, and only where the declaration stores the
+        // parameter inline -- `Wrapper[Wrapper[int]]` repeats a name; a
+        // containment cycle it is not.
+        for i in 0..ctx.tys.arg_count(t) {
+            if embeds_param(ctx, own, i, 0) && reaches(ctx, ctx.tys.arg(t, i), root, path) { return true }
+        }
+    } else {
+        // Not an application: no arguments to visit.
+    }
+    path.pop()
+    false
+}
+
+/// Does the declaration of `t` store its `index`-th type parameter BY VALUE --
+/// does some by-value edge mention that parameter, through the parameters of
+/// the declarations it names? `depth` bounds the walk.
+fn embeds_param(ctx Ctx, t TyId, index int, depth int) -> bool {
+    if depth > 16 { return false }
+    for i in 0..edge_count(ctx, t, false) {
+        if mentions_param(ctx, edge_at(ctx, t, i, false), index, depth + 1) { return true }
+    }
+    false
+}
+
+/// Does the type `t` mention the type parameter number `index` of the
+/// declaration being asked about?
+fn mentions_param(ctx Ctx, t TyId, index int, depth int) -> bool {
+    if !is_ty(t) || depth > 16 { return false }
+    ro k = ctx.tys.kind_of(t)
+    if k == TypeKind.TkParam { return ctx.tys.param_slot_of(t) == index }
+    if k == TypeKind.TkApp {
+        ro name = head_name(ctx, t)
+        if name == OPTION_SUM {
+            for i in 0..ctx.tys.arg_count(t) {
+                if mentions_param(ctx, ctx.tys.arg(t, i), index, depth + 1) { return true }
+            }
+            return false
+        }
+        if name == RESULT_SUM || is_boxing_container(name) { return false }
+        ro d = decl_of(ctx, t)
+        if !is_decl(d) { return false }
+        for i in 0..ctx.tys.arg_count(t) {
+            if mentions_param(ctx, ctx.tys.arg(t, i), index, depth + 1) &&
+                embeds_param(ctx, ctx.types[raw_decl(d)].ty_id, i, depth + 1) {
+                return true
+            }
+        }
+        return false
+    }
+    if k == TypeKind.TkPtr || k == TypeKind.TkFn || k == TypeKind.TkPrim ||
+        k == TypeKind.TkInfer || k == TypeKind.TkEffect {
+        return false
+    }
+    for i in 0..edge_count(ctx, t, false) {
+        if mentions_param(ctx, edge_at(ctx, t, i, false), index, depth + 1) { return true }
+    }
+    false
+}
+
+/// (has a finite constructor, reaches the root again). The variants of a sum
+/// are alternatives -- a disjunction; the fields of one payload are a
+/// conjunction, an `indirect` payload included: one allocation builds it, but
+/// its fields must still be buildable. A declaration met twice supplies no
+/// constructor and says whether it is the root.
+fn constructors(ctx Ctx, t TyId, root DeclId, mut active []DeclId) -> (bool, bool) {
+    if !is_ty(t) { return (true, false) }
+    ro k = ctx.tys.kind_of(t)
+    if k == TypeKind.TkApp {
+        ro name = head_name(ctx, t)
+        if name == RESULT_SUM {
+            mut any = ctx.tys.arg_count(t) == 0
+            mut recurs = false
+            for i in 0..ctx.tys.arg_count(t) {
+                ro (b, r) = constructors(ctx, ctx.tys.arg(t, i), root, active)
+                any = any || b
+                recurs = recurs || r
+            }
+            return (any, recurs)
+        }
+        if name == OPTION_SUM || is_boxing_container(name) { return (true, false) }
+    } else if ctx.tys.kind_of(t) != TypeKind.TkTuple && is_boxing_container(head_name(ctx, t)) {
+        return (true, false)
+    }
+    ro d = decl_of(ctx, t)
+    if !is_decl(d) { return (true, false) }
+    if on_path(active, d) { return (false, d == root) }
+    active.push(d)
+    ro td = ctx.types[raw_decl(d)]
+    if td.kind == TypeKind.TkSum {
+        ro vr = variant_range_of(td) ?? (no_vrow(), 0)
+        mut out = (false, false)
+        for v in raw_vrow(vr.0)..(raw_vrow(vr.0) + vr.1) {
+            ro vd = ctx.variant_rows[v]
+            mut variant_base = true
+            mut variant_recurs = false
+            for p in 0..vd.payload_cnt {
+                ro (b, r) = constructors(ctx, ctx.payload_types[vd.payload_off + p], root, active)
+                variant_base = variant_base && b
+                variant_recurs = variant_recurs || r
+            }
+            out = (out.0 || variant_base, out.1 || variant_recurs)
+        }
+        active.pop()
+        return out
+    }
+    mut out = (true, false)
+    for i in 0..edge_count(ctx, td.ty_id, true) {
+        ro (b, r) = constructors(ctx, edge_at(ctx, td.ty_id, i, true), root, active)
+        out = (out.0 && b, out.1 || r)
+    }
+    active.pop()
+    out
+}
+
+/// THE SUM DECLARATIONS OF THE FILE, each judged for D477 once: a by-value
+/// cycle is named on the variant that closes it; a sum with no finite
+/// constructor is named on its own name, and only when no cycle was named.
+fn Checker mut @check_sum_recursion(file Node) -> () {
+    for d in file_decls(file) {
+        if d.kind_of() != NodeKind.SumDecl { continue }
+        ro nk = branch_children(d)
+        if nk.len() < 2 || nk[1].kind_of() != NodeKind.LeafNode { continue }
+        ro name = leaf_text(nk[1])
+        mut ty = no_ty()
+        match @ctx.defs.def_of(name) {
+            Some(def) => match def.target {
+                DefTarget.DefType(decl) => { ty = ty_of_decl(@ctx, decl) }
+                DefTarget.DefFn(_) | DefTarget.DefConst(_) => {}
+            }
+            None => {}
+        }
+        if !is_ty(ty) { continue }
+        ro td = decl_of_ty(@ctx, ty)
+        ro root = decl_of(@ctx, ty)
+        ro vr = variant_range_of(td) ?? (no_vrow(), 0)
+        // THE ROOT IS ON THE PATH FROM THE START (the oracle's `vec![td]`): a
+        // cycle that closes through another sum is told apart from that sum's
+        // own cycle, and the text names the whole way round.
+        mut path = []DeclId.of(root)
+        mut needs_indirect = false
+        mut on_variant = ""
+        for v in raw_vrow(vr.0)..(raw_vrow(vr.0) + vr.1) {
+            ro vd = @ctx.variant_rows[v]
+            if needs_indirect { break }
+            if vd.indirect { continue }
+            for p in 0..vd.payload_cnt {
+                if reaches(@ctx, @ctx.payload_types[vd.payload_off + p], root, path) {
+                    needs_indirect = true
+                    on_variant = vd.name
+                    break
+                }
+            }
+        }
+        if needs_indirect {
+            @reject_variant_name(nk, on_variant, needs_indirect_msg(cycle_path(@ctx, path, name), on_variant))
+            continue
+        }
+        mut active = []DeclId.new()
+        ro (base, recurs) = constructors(@ctx, td.ty_id, root, active)
+        if !base && recurs {
+            match nk[1] {
+                Leaf(t) => { @reject(t, no_base_case_msg(name)) }
+                Branch { .. } => {}
+            }
+        } else {
+            // A constructor exists, or the sum is empty on its own (legal).
+        }
+    }
+}
+
+/// `A -> B -> A`: the declarations the closing walk left on the path, then
+/// the root again.
+fn cycle_path(ctx Ctx, path []DeclId, root_name str) -> str {
+    consume out = StringBuilder.new()
+    for i in 0..path.len() {
+        out.append("${ctx.types[raw_decl(path[i])].name} -> ")
+    }
+    out.append(root_name)
+    out
+}
+
+/// The refusal that names the cycle and the variant to mark.
+/// The refusal that names the cycle and the variant to mark.
+fn needs_indirect_msg(path str, variant str) -> str =>
+    "inline sum cycle ${path}; add `indirect` before variant `${variant}` (D477, E_RECURSIVE_NEEDS_INDIRECT)"
+
+/// The refusal that says the size is finite and no value can be built.
+/// The refusal that says the size is finite and no value can be built.
+fn no_base_case_msg(name str) -> str =>
+    "sum `${name}` has no finite constructor; add a variant without a recursive payload or make the recursive field an `Option` (D477, E_RECURSIVE_NO_BASE_CASE)"
+
+/// The refusal on the variant's own name token, among the declaration's.
+fn Checker mut @reject_variant_name(nk []Node, variant str, msg str) -> () {
+    for c in nk {
+        if c.kind_of() != NodeKind.Variant { continue }
+        ro vk = branch_children(c)
+        ro at = variant_name_at(vk)
+        if at >= 0 && leaf_text(vk[at]) == variant {
+            match vk[at] {
+                Leaf(t) => { @reject(t, msg) }
+                Branch { .. } => {}
+            }
+            return
+        }
+    }
+    ice_at("novac/src/check/sum_recursion.nv:361", "check: a variant that closes a cycle lost its declaration")
+}
