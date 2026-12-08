@@ -3994,10 +3994,11 @@ fn cpp_check_call(
 // `resolved_types`; a value of a shape none of these types is not judged.
 // A binding of an unknown type, `ro` or `mut`, is undecidable: the marker
 // (owner's decision 2026-12-08, plan 279 P12 question 2 — before, a `ro`
-// one was read as alias-safe). A `handler { .. }` literal has no visible
-// captures here. A closure crosses a fn return inside the module by the
-// returning fn's verdict; from another module, an unresolved callee or a
-// recursive chain it is `Undecided` wherever it is read.
+// one was read as alias-safe). The captures of a `handler { .. }` literal are
+// judged by the same table as a closure's (plan 279 P13). A closure crosses
+// a fn return inside the module by the returning fn's verdict; from another
+// module, an unresolved callee or a recursive chain it is `Undecided`
+// wherever it is read.
 // ============================================================================
 
 /// The marker effects (D493 §4; `strict_effects::MARKER_EFFECTS`). A slot
@@ -4856,7 +4857,29 @@ impl<'a> Collector<'a> {
                 self.note_closure_expr(e, None, None, role);
                 self.expr(body, Role::Read, ic + 1);
             }
-            ExprKind::HandlerLit { methods, .. } | ExprKind::ProtocolLit { methods, .. } => {
+            // Owner's decision 2026-12-08, п.3 (plan 279 P13): the captures
+            // of a `effect X { .. }` literal are judged by the same table
+            // as a closure's — the handler of a `with` around a boundary
+            // runs in the fiber of the failing operation (D441 §3). The
+            // literal is installed, so it always outlives its creation.
+            ExprKind::HandlerLit { methods, .. } => {
+                let mut free = HashSet::new();
+                for m in methods {
+                    let mut shadow: HashSet<String> = m.params.iter().map(|p| p.name.clone()).collect();
+                    match &m.body {
+                        HandlerMethodBody::Block(bb) => super::capture_scan_block(bb, &mut shadow, &mut free),
+                        HandlerMethodBody::Expr(be) => super::capture_scan_expr(be, &mut shadow, &mut free),
+                    }
+                }
+                self.note_closure(e.span, free, None, None, false);
+                for m in methods {
+                    match &m.body {
+                        HandlerMethodBody::Expr(be) => self.expr(be, Role::Read, ic + 1),
+                        HandlerMethodBody::Block(bb) => self.block(bb, ic + 1),
+                    }
+                }
+            }
+            ExprKind::ProtocolLit { methods, .. } => {
                 for m in methods {
                     match &m.body {
                         HandlerMethodBody::Expr(be) => self.expr(be, Role::Read, ic + 1),
@@ -5488,7 +5511,7 @@ impl<'a> Judge<'a> {
             ExprKind::ClosureLight { .. } | ExprKind::ClosureFull(_) | ExprKind::Lambda { .. } => {
                 Some(Row::Exact { marked: self.closure_marked(e.span) })
             }
-            ExprKind::HandlerLit { .. } => Some(Row::Exact { marked: false }),
+            ExprKind::HandlerLit { .. } => Some(Row::Exact { marked: self.closure_marked(e.span) }),
             ExprKind::Ident(name) => match self.decl_at(name, e.span.start) {
                 Some(di) => self.row_of_decl(di, depth),
                 None => self.cx.fn_decls.get(name).map(|c| Row::Exact { marked: Self::decl_marked(c[0]) }),
@@ -6016,6 +6039,8 @@ pub fn check_exclusive(
     let mut all_closures: Vec<Span> = Vec::new();
     let mut collected: Vec<Collected<'_>> = Vec::new();
     let mut forbids_of: Vec<(Option<&FnDecl>, Vec<(&TypeRef, &TypeRef)>)> = Vec::new();
+    // The values the row refused in this module, by the site of the refusal.
+    let mut refused_sites: HashSet<Span> = HashSet::new();
     for item in &module.items {
         let mut col = match item {
             Item::Fn(fd) => {
@@ -6074,6 +6099,7 @@ pub fn check_exclusive(
             errors: Vec::new(),
         };
         judge.run(&collected[ci].sites);
+        refused_sites.extend(judge.errors.iter().map(|d| d.span));
         errors.extend(judge.errors);
     }
     for item in &module.items {
@@ -6098,6 +6124,25 @@ pub fn check_exclusive(
         }
         !all_closures.iter().any(|s| s.start < d.span.start && d.span.end <= s.end)
     });
+
+    // Owner's decision 2026-12-08, п.4 (plan 279 P13, part of E4): one
+    // cause — one refusal. D441's direct checks report a `mut` capture of
+    // the SAME value the row has just refused at the same site (a `with`
+    // handler over a boundary, a closure handed to a contract or a
+    // channel); there the old code is dropped and the row's one stays.
+    // Only that: without a refusal of the row on the value the old code is
+    // the only report (a direct capture of data in a boundary body, a
+    // closure passed where no contract forbids the marker), and
+    // `E_LINEAR_CAPTURE_IN_FIBER` is linearity, not a marker — both stay.
+    if !refused_sites.is_empty() {
+        errors.retain(|d| {
+            !(matches!(
+                d.message.as_str(),
+                m if m.starts_with("[E_CONCURRENT_MUT_CAPTURE]")
+                    || m.starts_with("[E_HANDLER_MUT_CAPTURE_IN_FIBER]")
+            ) && refused_sites.contains(&d.span))
+        });
+    }
 }
 
 #[cfg(test)]

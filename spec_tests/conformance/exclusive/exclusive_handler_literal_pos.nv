@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Plan 279, P13 (owner's decision 2026-12-08, п.3), pair
+// `exclusive_handler_literal`, positive side: the handler LITERAL of a
+// `with` around a fiber boundary captures nothing the marker is inferred
+// for — a `ro` primitive is copied (D493 §4, amendment 2026-12-08, the
+// table of "`#share` and `Exclusive`"). Its row carries no marker, and the
+// boundary passes it.
+// Negative side: neg/exclusive_handler_literal_neg_marked.nv.
+//
+// Runs in both modes: without NOVA_EXCLUSIVE=1 nothing here is judged.
+
+module conformance.exclusive
+
+type Counter effect {
+    fn read() -> int
+}
+
+fn read_counter() Counter -> int => Counter.read()
+
+test "exclusive_handler_literal: clean handler literal around spawn passes the boundary" {
+    ro excl_base = 10
+    supervised {
+        with Counter = effect Counter {
+            read() -> int => excl_base
+        } {
+            spawn {
+                assert(read_counter() == 10)
+            }
+        }
+    }
+}

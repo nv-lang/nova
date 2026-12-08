@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Plan 279, P13 (owner's decision 2026-12-08, п.3), pair
+// `exclusive_handler_literal`, negative side, entry point (c) HANDLER of
+// D441 §3: a handler LITERAL written at the `with` site captures a free
+// `mut` variable, and the body under the `with` holds a fiber boundary —
+// the handler runs in the fiber of the failing operation.
+//
+// The captures of the literal are judged by the table of closure captures
+// (D493 §4, amendment 2026-12-08): a `mut` primitive without `#share`,
+// held by the frame too, infers `Exclusive` into the literal's row, and
+// the handler of a `with` around a boundary is refused by its row — the
+// one code of this cause (п.4: D441's own `E_HANDLER_MUT_CAPTURE_IN_FIBER`
+// is dropped on the same value). Positive side:
+// exclusive/exclusive_handler_literal_pos.nv.
+//
+// Switched: fires only with NOVA_EXCLUSIVE=1; `// ENV` does not reach the
+// type check, so the caller sets the variable:
+//
+//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
+
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+
+module neg.exclusive_handler_literal_neg_marked
+
+type Counter effect {
+    fn read() -> int
+}
+
+fn read_counter() Counter -> int => Counter.read()
+
+fn main() Io -> () {
+    mut excl_count = 0
+    supervised {
+        // nova:expect E_FIBER_UNSAFE_CALL -- the handler literal holds `excl_count` together with its frame: a boundary sits under the `with` (D493 §4)
+        with Counter = effect Counter {
+            read() -> int => { excl_count += 1; excl_count }
+        } {
+            spawn {
+                println(read_counter())
+            }
+        }
+    }
+}
