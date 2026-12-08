@@ -1052,6 +1052,11 @@ See [Concurrency](concurrency.md) for `spawn`, `supervised`,
 ## Restricting effects
 
 A block `forbid Net, Fs { … }` restricts effects in its body.
+In a function type's effect row, a forbid is written without a comma:
+`fn() Net Time forbid Exclusive -> ServerResponse`. A forbid belongs to
+the slot's declaration; it is not written inside a type argument at the
+place of use, and a named function's own row carries none. Several
+effects in a type argument are written with spaces: `Handler[Net Time]`.
 For the call and handler checks, see [Effects](effects.md) and
 [D63](decisions/04-effects.md#current-d63).
 
