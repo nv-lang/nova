@@ -553,7 +553,7 @@ D35/D175) в обоих режимах; отказ в примере, а не в
 | П1 | `bb/279-1-effects-forbid-oracle-0-1-14-thr_j666jpp2dn` · `4a83d1b46` | три формы парсятся и хранятся в типе (`GenericParam::effects_bound`, `GenericParam::forbid`, `TypeRef::Func::forbid`); три новых отказа с neg-фикстурами; `effect_row` 9/0 |
 | П2 | `bb/279-2-exclusive-oracle-0-1-14-thr_r56zc292j7` · `b9f619e23` | таблица классов (`strict_effects.rs`, `classify`), `E_UNDECLARED_MARKER_EFFECT`, переключатель `NOVA_EXCLUSIVE=1` |
 | П3 | `bb/279-3-polaris-oracle-0-1-14-thr_48zi5f8hic` · `0630a774a` | `scripts/tools/exclusive-polaris-control.sh`, 23 фикстуры `exclusive_*` с сегодняшним ожиданием; контроль на 0.1.14 совпал с таблицей |
-| П4 | Polaris `bb/279-p4-examples-09-graceful-mut-receiver` · `a7fe027ef` | `09-graceful`: `fn SharedLog mut @push` — отстал пример (правило `mut @` с 2026-10-02, №1636); Oracle не менялся |
+| П4 | Polaris `bb/279-p4-examples-09-graceful-mut-receiver` · `nova-polaris@a7fe027ef` | `09-graceful`: `fn SharedLog mut @push` — отстал пример (правило `mut @` с 2026-10-02, №1636); Oracle не менялся |
 
 Правки к разделу «Oracle — база проверки» по замеру П4: семь предупреждений
 `unused-import` лежат только в `03-json-api/src/main.nv` (у `01-hello` своих нет) и
@@ -594,7 +594,7 @@ D35/D175) в обоих режимах; отказ в примере, а не в
 | П5 | `bb/279-5-thr_zsvysyh6zd` · `fe3906d973` | тип-носитель `Handler[E effects]`, суд строки на вызове, `E_EFFECT_ROW_FORBID_BOUND`; `effect_row` 16/0 |
 | П6 | `bb/279-6-exclusive-1-thr_xtgr29gvm5` · `c0420b94b` | вывод марки, границы 3 × 5, `ResolvedType::Func::forbid`, `E_FORBID_UNKNOWN_EFFECT`; `exclusive` 30/0 |
 | П7 | интеграция П5 + П6 | кодоген форм без turbofish, позитив `[E forbid Exclusive]`, fixit |
-| П8 | Polaris `bb/279-p8-exclusive-carriers-thr_nqc6vtymv4` · `0310a0b9d` | первый замер: числовой критерий выполнен, но отказы на пользовательском коде не напечатаны — три просвета Oracle |
+| П8 | Polaris `bb/279-p8-exclusive-carriers-thr_nqc6vtymv4` · `nova-polaris@0310a0b9d` | первый замер: числовой критерий выполнен, но отказы на пользовательском коде не напечатаны — три просвета Oracle |
 | П9 | `bb/279-9-oracle-polaris-thr_vdgtfmkggh` · `f44647391` | просветы закрыты; `exclusive` 38/0, `effect_row` 20/0, `cargo test` компилятора 1289/0 |
 
 **Замер Polaris на голове `f44647391`** (клон П9, ветки Polaris не запушены):
@@ -634,7 +634,7 @@ D35/D175) в обоих режимах; отказ в примере, а не в
 - стоимость переключателя на прежних позитивах: параметр без bound'а, вызванный в
   теле границы, отказан (`fiber_param_requirement_pos.nv:25`,
   `mut_capture_transitive_atomic_control_test.nv:22`) — Д5 по модели;
-- `origin/main` Polaris ушёл вперёд (`7c85ca0`), обе ветки Polaris базируются на
+- `origin/main` Polaris ушёл вперёд (`nova-polaris@7c85ca0`), обе ветки Polaris базируются на
   более старом — проверить при слиянии; ветку носителей Polaris переложить на П8.
 
 **Решения владельца 2026-12-08 по итогам волн 1–2 (приняты по рекомендации):**
@@ -735,10 +735,10 @@ D35/D175) в обоих режимах; отказ в примере, а не в
 | П14 (`ee3904405`) | канал с функциональным значением и вызов fn-значения из `if let`/`while let` в кодогене |
 | П-INT2 (`e299a6d48`) | слияние; вскрыло два ложных отказа П12 и пустой замер Polaris |
 | П15 (`54c5e54ee`) | ложные отказы закрыты классом (тип локали — чем она написана); хвост `if`/`match` |
-| П16 (Polaris `bb/279-p16-polaris-exclusive-thr_ypm9k5jjwg`, `6d2a45b`) | целевой вид с настоящими носителями и настоящий замер |
+| П16 (Polaris `bb/279-p16-polaris-exclusive-thr_ypm9k5jjwg`, `nova-polaris@6d2a45b`) | целевой вид с настоящими носителями и настоящий замер |
 | П17 (`bb/279-17-d441-thr_jy79tb3kjd`, `87163608c`) | ложный отказ на концах канала снят: белый список D441 §2 — в одном месте (`share_check.rs`, `is_builtin_share`), `fiber_safety.rs` спрашивает его же; тип имени из деструктуризации проецируется по пути. `exclusive` 61/0; тесты Polaris под переключателем 51 pass / 0 fail |
 
-**Настоящий замер Polaris** (Oracle `54c5e54ee`, Polaris `6d2a45b`):
+**Настоящий замер Polaris** (Oracle `54c5e54ee`, Polaris `nova-polaris@6d2a45b`):
 
 | вид | переключатель | `NOVA_FIBER_INDIRECT=0` | `=1` |
 |---|---|---|---|
