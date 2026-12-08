@@ -44,6 +44,7 @@ pub mod self_return_lower;
 pub mod semver;
 pub mod sig_registry;
 pub mod strict_effects;
+pub mod source_digest;
 pub mod test_runner;
 pub mod testing;
 pub mod types;

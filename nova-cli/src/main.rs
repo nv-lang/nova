@@ -5195,6 +5195,7 @@ fn cmd_build_oracle(
                 contracts_mode,
                 &embed_files,
                 nova_codegen::strict_effects::strict_effects_enabled(),
+                &paths.rt_dir,
             )
         } else {
             None

@@ -152,7 +152,7 @@ pub fn detect_or_build_libuv(
     let cache_dir = repo_root
         .join("target")
         .join("libuv-cache")
-        .join(libuv_cache_key());
+        .join(libuv_cache_key(&libuv_dir));
     let lib_name = if cfg!(target_os = "windows") {
         "libuv.lib"
     } else {
@@ -1172,31 +1172,24 @@ fn rt_archive_sources(rt_dir: &Path, gc_kind: GcKind, libuv: Option<&LibuvConfig
     v
 }
 
-/// Every `nova_rt/*.{c,h}` file that participates in content-hashing for
+/// Every `nova_rt/**/*.{c,h}` file that participates in content-hashing for
 /// invalidation (Plan 218 requirement: hash CONTENT, never mtime — a
-/// `touch` without real changes must NOT bust the cache). Broader than
-/// `rt_archive_sources` on purpose: every archived `.c` `#include`s a chain
-/// of `nova_rt/*.h` — a header-only edit (e.g. `fibers.h`) must invalidate
-/// the archive even though no `.c` itself changed. Only files directly
-/// inside `rt_dir` — does NOT recurse into `rt_dir/libuv` (that submodule
-/// has its own independent cache/lifecycle, see `detect_or_build_libuv`).
-fn rt_hashable_files(rt_dir: &Path) -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    let Ok(entries) = std::fs::read_dir(rt_dir) else {
-        return out;
-    };
-    for entry in entries.flatten() {
-        let p = entry.path();
-        if p.is_dir() {
-            continue;
-        }
-        match p.extension().and_then(|s| s.to_str()) {
-            Some("c") | Some("h") => out.push(p),
-            _ => {}
-        }
-    }
-    out.sort();
-    out
+/// `touch` without real changes must NOT bust the cache).
+///
+/// RECURSIVE, and that is the point (registry 221.1, CX5): this used to list
+/// only the files directly inside `rt_dir`, on the argument that the libuv
+/// submodule "has its own cache". Its headers do not stay in that cache —
+/// `net.c`, `fs.c`, `process.c` and `eventloop.c` all compile against
+/// `<uv.h>` from `rt_dir/libuv/include`, so an edit there (or a submodule
+/// pin bump) changes the archived objects while the key stood still, and the
+/// old archive went on being linked.
+const RT_HASHABLE_EXTENSIONS: [&str; 2] = ["c", "h"];
+
+// `None` when the tree cannot be listed: an empty list would hash to a
+// stable key and serve an archive built from a tree nobody can see.
+fn rt_hashable_files(rt_dir: &Path) -> Option<Vec<PathBuf>> {
+    crate::source_digest::source_files(rt_dir, &RT_HASHABLE_EXTENSIONS)
+        .map(|files| files.into_values().collect())
 }
 
 /// Fingerprint (size + mtime-nanos) of the archive-builder compiler binary
@@ -1225,6 +1218,7 @@ pub fn rt_archive_compiler_fingerprint(cc_path: &Path) -> Option<(u64, u128)> {
 /// treats that exactly like "disabled" (falls back, non-fatal).
 fn rt_archive_key(
     rt_dir: &Path,
+    cg_include: &Path,
     mode: Mode,
     gc_kind: GcKind,
     libuv_present: bool,
@@ -1235,7 +1229,9 @@ fn rt_archive_key(
     use std::collections::hash_map::DefaultHasher;
     use std::hash::{Hash, Hasher};
     let mut h = DefaultHasher::new();
-    "nova-rt-archive-v1".hash(&mut h);
+    // v3 (CX5): recursive source set + compiler environment + the include
+    // root. Buckets built under v1/v2 are never looked up again.
+    "nova-rt-archive-v3".hash(&mut h);
     format!("{:?}", mode).hash(&mut h);
     format!("{:?}", gc_kind).hash(&mut h);
     std::env::consts::OS.hash(&mut h);
@@ -1247,7 +1243,17 @@ fn rt_archive_key(
     }
     cc_fingerprint.hash(&mut h);
 
-    let files = rt_hashable_files(rt_dir);
+    // CX5: the archive is built by `cc` with the INHERITED environment and
+    // `-I <cg_include>`; both pick which headers the translation units see
+    // (and `-I` from `$NOVA_GC_INCLUDE_DIR`/`$VCPKG_ROOT` selects `gc.h`).
+    // None of that is a file under `rt_dir`, so none of it was hashed.
+    crate::source_digest::hash_compiler_env(&mut h);
+    cg_include.to_string_lossy().hash(&mut h);
+    for name in ["NOVA_GC_LIB_DIR", "NOVA_GC_INCLUDE_DIR", "VCPKG_ROOT"] {
+        crate::source_digest::hash_env_input(&mut h, name, std::env::var_os(name).as_deref());
+    }
+
+    let files = rt_hashable_files(rt_dir)?;
     files.len().hash(&mut h);
     for f in &files {
         f.to_string_lossy().hash(&mut h);
@@ -1328,18 +1334,24 @@ pub fn resolve_cc_absolute(name: &str) -> PathBuf {
 /// own `threadpool.c`/`thread.c`/`linux.c`. The failure reads as a broken Nova
 /// compiler and is nothing of the sort.
 ///
-/// WHAT IS FOLDED IN: os, arch, and the COMPILER -- its resolved absolute path
-/// plus size and mtime, the same fingerprint shape the runtime archive uses.
+/// WHAT IS FOLDED IN: os, arch, the COMPILER -- its resolved absolute path
+/// plus size and mtime, the same fingerprint shape the runtime archive uses --
+/// the compiler's environment inputs, and (v2, CX5) the CONTENT of
+/// `libuv/src` and `libuv/include`: a pin bump or a header edit rebuilds.
 ///
 /// WHAT IS NOT, named rather than hidden: the same compiler binary against a
 /// different libc is not distinguished. Reading a libc version portably costs a
 /// subprocess on every run; the measured case (two distros) differs in the
 /// compiler binary too, so this key catches it.
-fn libuv_cache_key() -> String {
+fn libuv_cache_key(libuv_dir: &Path) -> String {
     use std::collections::hash_map::DefaultHasher;
     use std::hash::{Hash, Hasher};
     let mut h = DefaultHasher::new();
-    "nova-libuv-v1".hash(&mut h);
+    // v2 (registry 221.1, CX5): sources and headers of the submodule are
+    // part of the key. v1 keyed the bucket by platform and compiler only, so
+    // a submodule pin bump, or an edit under `libuv/include`, kept linking
+    // the libuv.a built from the previous tree.
+    "nova-libuv-v2".hash(&mut h);
     std::env::consts::OS.hash(&mut h);
     std::env::consts::ARCH.hash(&mut h);
     let cc_name = if cfg!(target_os = "windows") {
@@ -1352,6 +1364,17 @@ fn libuv_cache_key() -> String {
     if let Some((len, nanos)) = rt_archive_compiler_fingerprint(&cc_path) {
         len.hash(&mut h);
         nanos.hash(&mut h);
+    }
+    crate::source_digest::hash_compiler_env(&mut h);
+    // `libuv_dir` is `rt_dir/libuv`: `src/` is what `build_libuv_lib`
+    // compiles, `include/` is what it publishes to every includer. A tree
+    // that cannot be read gets a bucket of its own for this one call -- the
+    // alternative, hashing an absent answer, is #1135's defect in a new coat.
+    for sub in ["src", "include"] {
+        match crate::source_digest::tree_digest(&libuv_dir.join(sub), &["c", "h"]) {
+            Some(digest) => digest.hash(&mut h),
+            None => return format!("unreadable-{sub}-{}", std::process::id()),
+        }
     }
     format!("{:016x}", h.finish())
 }
@@ -1505,6 +1528,7 @@ pub fn detect_or_build_rt_archive_with_effect(
 
         let key = rt_archive_key(
             rt_dir,
+            opts.cg_include,
             opts.mode,
             opts.gc_kind,
             libuv_present,
@@ -1968,5 +1992,106 @@ mod tests {
             effect_count_define_arg_from_line("/* nova-effect-count: 0 */\n", "-D"),
             None
         );
+    }
+
+    fn key_scratch(tag: &str) -> std::path::PathBuf {
+        let root = std::env::temp_dir().join(format!(
+            "nova_rt_key_{}_{}_{}",
+            tag,
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = std::fs::create_dir_all(&root);
+        root
+    }
+
+    /// Registry 221.1 (CX5): the runtime archive is compiled from
+    /// `nova_rt/*.c` against headers at EVERY depth under `nova_rt` --
+    /// `fs.c`/`net.c` include `libuv/include/uv.h`. The key used to hash the
+    /// top level only, so an edit to that header left the bucket unchanged
+    /// and the stale archive went on being linked.
+    #[test]
+    fn archive_key_sees_a_nested_header_and_the_include_environment() {
+        use super::{rt_archive_key, GcKind, Mode};
+        let root = key_scratch("nested");
+        let rt = root.join("compiler-codegen").join("nova_rt");
+        let uv_inc = rt.join("libuv").join("include");
+        std::fs::create_dir_all(&uv_inc).unwrap();
+        std::fs::write(rt.join("fs.c"), b"int fs;").unwrap();
+        std::fs::write(uv_inc.join("uv.h"), b"int uv;").unwrap();
+        let cg = root.join("compiler-codegen");
+        let key = |cg: &std::path::Path| {
+            rt_archive_key(
+                &rt,
+                cg,
+                Mode::Dev,
+                GcKind::Boehm,
+                true,
+                None,
+                &[],
+                Some((1, 2)),
+            )
+        };
+        let base = key(&cg).expect("key");
+
+        // Nested header, SAME LENGTH: only its content tells the buckets apart.
+        std::fs::write(uv_inc.join("uv.h"), b"int uw;").unwrap();
+        assert_ne!(base, key(&cg).expect("key"), "nested header must reach the key");
+
+        // A header added at a depth is a new input.
+        std::fs::create_dir_all(uv_inc.join("uv")).unwrap();
+        let with_nested = key(&cg).expect("key");
+        std::fs::write(uv_inc.join("uv").join("unix.h"), b"int unix;").unwrap();
+        assert_ne!(with_nested, key(&cg).expect("key"), "a deeper header is an input");
+
+        // `-I <cg_include>` selects which tree the quote-includes resolve to.
+        assert_ne!(
+            key(&cg),
+            key(&root.join("other-include")),
+            "the include root must reach the key"
+        );
+
+        // A tree that cannot be listed yields NO key -- never a stable one.
+        assert!(rt_archive_key(
+            &root.join("absent"),
+            &cg,
+            Mode::Dev,
+            GcKind::Boehm,
+            true,
+            None,
+            &[],
+            Some((1, 2))
+        )
+        .is_none());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Same class in the libuv bucket: it was keyed by platform and compiler
+    /// only, so a submodule pin bump kept the previous `libuv.a`.
+    #[test]
+    fn libuv_key_sees_sources_and_headers() {
+        use super::libuv_cache_key;
+        let root = key_scratch("libuv");
+        let uv = root.join("libuv");
+        std::fs::create_dir_all(uv.join("src").join("unix")).unwrap();
+        std::fs::create_dir_all(uv.join("include").join("uv")).unwrap();
+        std::fs::write(uv.join("src").join("unix").join("core.c"), b"int core;").unwrap();
+        std::fs::write(uv.join("include").join("uv.h"), b"int uv;").unwrap();
+        let base = libuv_cache_key(&uv);
+        std::fs::write(uv.join("src").join("unix").join("core.c"), b"int corf;").unwrap();
+        assert_ne!(base, libuv_cache_key(&uv), "a libuv source must reach the key");
+        let with_source = libuv_cache_key(&uv);
+        std::fs::write(uv.join("include").join("uv.h"), b"int uw;").unwrap();
+        assert_ne!(with_source, libuv_cache_key(&uv), "a libuv header must reach the key");
+        let with_header = libuv_cache_key(&uv);
+        std::fs::write(uv.join("include").join("uv").join("unix.h"), b"int unix;").unwrap();
+        assert_ne!(with_header, libuv_cache_key(&uv), "a nested header must reach the key");
+        // An unreadable tree is a bucket of its own, not the bucket of a tree
+        // that exists.
+        assert_ne!(libuv_cache_key(&uv), libuv_cache_key(&root.join("absent-libuv")));
+        let _ = std::fs::remove_dir_all(root);
     }
 }
