@@ -86,6 +86,53 @@ test "a fluent `-> @` takes its receiver by POINTER at any size (#1654, the orac
     assert(!recv_by_pointer_of(ctx, method_of(ctx, pl), pl, ParamMode.ModeRo), "get")
 }
 
+/// A handed sum with a payload (`Sk`: the tag, then a union holding a `str`
+/// -- 24 bytes) and two `value` records over it: one of exactly that sum (16
+/// bytes) and one with a `str` beside (40 bytes). Each record declares one
+/// `ro @` method.
+fn shell_sum_ctx() -> Ctx {
+    mut std = recv_decls()
+    std.push("module std.sv\n\
+export type Sk enum\n    | Nn\n    | Ss(str)\n\
+export fn Sk @tag() -> int => 0\n\
+export type Sv value { k Sk }\n\
+export fn Sv @get() -> int => @k.tag()\n\
+export type Se value { k Sk, p str }\n\
+export fn Se @to_str() -> str => \"\"\n")
+    mut ctx = context(parse(tokens_of("fn main() {}")), parse_decls(std), InteropTable.new())
+    // The shell lays `Sk` out by value, as it does std's `SerErrorKind` (F.2 A7).
+    ctx.interop.add_body("NovaValue_Sk")
+    ctx
+}
+
+test "a sum the shell lays out by value is sized as the oracle's struct: 24 bytes, not a pointer's 8" {
+    ro ctx = shell_sum_ctx()
+    // `Sv` is the tag and the union -- 16 bytes, a copy under the three words (R5).
+    ro sv = ty_named(ctx, "Sv")
+    assert(!value_recv_by_pointer(ctx, sv, ParamMode.ModeRo), "Sv: 16 bytes")
+    // CONTROL, the carrier of fixtures/serde_encode/pos_4: with a `str` beside the
+    // sum the record is 40 bytes and its `ro @` crosses by pointer, as the shell's
+    // `Nova_SerError_method_to_str(NovaValue_SerError*)` takes it. Counted as a
+    // pointer (8), the sum left this record at 24 and the call went by copy.
+    ro se = ty_named(ctx, "Se")
+    assert(value_recv_by_pointer(ctx, se, ParamMode.ModeRo), "Se: 40 bytes")
+    assert(recv_by_pointer_of(ctx, method_of(ctx, se), se, ParamMode.ModeRo), "to_str")
+}
+
+test "the same sum left on the heap by the shell keeps the pointer's size (8): the shell answers, not the shape" {
+    mut std = recv_decls()
+    std.push("module std.sv\n\
+export type Sk enum\n    | Nn\n    | Ss(str)\n\
+export type Sv value { k Sk }\n\
+export fn Sv @get() -> int => 0\n\
+export type Se value { k Sk, p str }\n\
+export fn Se @to_str() -> str => \"\"\n")
+    // No shell body under either spelling: the sum is a pointer, as std's `DeErrorKind` is.
+    ro ctx = context(parse(tokens_of("fn main() {}")), parse_decls(std), InteropTable.new())
+    ro se = ty_named(ctx, "Se")
+    assert(!value_recv_by_pointer(ctx, se, ParamMode.ModeRo), "Se: 24 bytes with a pointer's sum")
+}
+
 // --- part 10/11 of p274-carina-k1: a temporary receiver spilled (D32), `-> @` by reference (R6/R8) ---
 // The SHELL's by-pointer row on a temporary (registry 2141, `temp_dir().len()`) has no
 // carrier here: the embedded shell of a module test carries no such symbol to call.

@@ -40,6 +40,13 @@ its own notes in `docs/dev/`.
 
 ### Fixed
 
+- Carina passed a `ro @` receiver by copy when a `value` record held a std
+  sum with a payload: the sum was counted as a pointer's 8 bytes, and a
+  `SerError` came to 24 bytes where the shell lays it out as 40 and takes
+  the receiver by pointer. A sum the shell lays out by value is now sized as
+  the oracle's struct. The `check-novac-mangle-fixed-point` guard also names
+  a stale `novac` binary (older than the shell it embeds) and an empty corpus
+  as their own failures instead of answering about names.
 - A module-level `const` or `ro` read by bare name in the body of an effect
   handler (`with Ask = effect Ask { ask() -> int { k } }`), in a function or
   in a `test` block, is no longer taken for a capture. `nova check` accepted

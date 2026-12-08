@@ -145,7 +145,9 @@ export fn call_returns_recv_ref(ctx Ctx, out CheckOut, e Node) -> bool {
 
 /// The C (size, alignment) of a type laid out INLINE, or (-1, -1) when novac
 /// does not compute it. A plain record or a sum with a payload is a pointer
-/// (8, 8); a `value` record is its fields with C's padding.
+/// (8, 8) -- unless the SHELL lays that sum out by value (F.2 A7), when it is
+/// the oracle's struct: `value_sum_size_align`; a `value` record is its fields
+/// with C's padding.
 fn c_size_align(ctx Ctx, t TyId) -> (int, int) {
     if !is_ty(t) { return (-1, -1) }
     ro k = ctx.tys.kind_of(t)
@@ -155,12 +157,81 @@ fn c_size_align(ctx Ctx, t TyId) -> (int, int) {
         return value_record_size_align(ctx, t)
     }
     if k == TypeKind.TkSum {
-        if is_value_sum(ctx, t) { return (-1, -1) }
-        return (8, 8)
+        // THE SHELL'S ANSWER FIRST (#1830): a std sum with a payload is laid out
+        // the way the oracle emitted the probe -- `SerErrorKind` by value (24
+        // bytes), `DeErrorKind` on the heap -- and the layout was decided once
+        // there. Counted as a pointer until 2026-12-08, a `SerError` came to 24
+        // bytes and its `ro @` left by copy where the shell takes a pointer
+        // (clang, fixtures/serde_encode/pos_4).
+        match shell_value_sum_size_align(ctx, t) {
+            Some(laid_out) => { return laid_out }
+            None => {}
+        }
+        return heap_or_own_sum_size_align(ctx, t)
     }
     // An application, a parameter, a newtype, a structural form, a pointer:
     // not laid out here -- the caller answers "pointer".
     (-1, -1)
+}
+
+/// The C (size, alignment) of a sum `t` the SHELL lays out BY VALUE with a
+/// payload -- `None` for every other sum. Asked by `c_size_align` before its
+/// own rule: a std sum's layout was decided once, when the oracle emitted the
+/// probe, and the shell glued into every unit carries the answer.
+fn shell_value_sum_size_align(ctx Ctx, t TyId) -> Option[(int, int)] {
+    if !sum_has_payload(ctx, t) { return None }
+    match shell_fence(ctx, t) {
+        Some(false) => Some(value_sum_size_align(ctx, t))
+        Some(true) | None => None
+    }
+}
+
+/// Every other sum: one of the program's, or of the shell's on the heap. A
+/// payload-free one by value (A4) is not laid out here -- the caller answers
+/// "pointer"; the rest is a pointer's (8, 8).
+fn heap_or_own_sum_size_align(ctx Ctx, t TyId) -> (int, int) {
+    if is_value_sum(ctx, t) { return (-1, -1) }
+    (8, 8)
+}
+
+/// Does the sum `t` have a variant with a payload? The A4 question's other
+/// half: `is_value_sum` answers only for a sum without one.
+fn sum_has_payload(ctx Ctx, t TyId) -> bool {
+    ro vr = variant_range_of(decl_of_ty(ctx, t)) ?? (no_vrow(), 0)
+    for v in raw_vrow(vr.0)..(raw_vrow(vr.0) + vr.1) {
+        if ctx.variant_rows[v].payload_cnt != 0 { return true }
+    }
+    false
+}
+
+/// The C (size, alignment) of a sum the shell lays out BY VALUE, as the
+/// oracle's struct: the tag (a C enum, four bytes), then a union of one
+/// struct per variant, padded to the largest alignment -- (-1, -1) when a
+/// payload is of a size novac does not compute, and the caller answers
+/// "pointer", which no program can tell from a copy of a read-only receiver.
+fn value_sum_size_align(ctx Ctx, t TyId) -> (int, int) {
+    match variant_range_of(decl_of_ty(ctx, t)) {
+        None => (-1, -1)
+        Some((first, cnt)) => {
+            mut max_size = 0
+            mut max_align = 4
+            for i in 0..cnt {
+                ro vd = ctx.variant_rows[raw_vrow(first) + i]
+                mut vs = 0
+                mut va = 1
+                for j in 0..vd.payload_cnt {
+                    ro (fs, fa) = c_size_align(ctx, ctx.payload_types[vd.payload_off + j])
+                    if fs < 0 || fa < 1 { return (-1, -1) }
+                    va = va.max(fa)
+                    vs = round_up(vs, fa) + fs
+                }
+                vs = round_up(vs, va)
+                max_size = max_size.max(vs)
+                max_align = max_align.max(va)
+            }
+            (round_up(4 + max_size, max_align), max_align)
+        }
+    }
 }
 
 /// A primitive's C size: the width for a numeric row, the runtime's struct
