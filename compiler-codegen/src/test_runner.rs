@@ -127,6 +127,9 @@ pub use nova_driver_support::process::*;
 pub enum ExpectMarker {
     /// codegen error содержит pattern.
     CompileError(String),
+    /// Plan 279 П18: a `help:` line of the compile error contains the
+    /// pattern. Negative fixtures only, next to a code marker.
+    CompileHelp(String),
     /// C-compiler (cc/clang/cl) error содержит pattern.
     /// Используется для capability-isolation тестов (D91): Nova codegen
     /// успешен, но C-компилятор выдаёт ошибку (no member, undeclared id).
@@ -190,10 +193,21 @@ pub fn parse_expect(src: &str) -> Vec<ExpectMarker> {
     for line in src.lines().take(30) {
         let Some(body) = marker_body(line) else { continue };
 
-        let parsed: Option<ExpectMarker> = if let Some(rest) = body.strip_prefix("EXPECT_COMPILE_ERROR") {
+        // Plan 279 П18: the mode form is read by `parse_mode_expect`; here
+        // it must not fall into the code arm as a pattern starting with `_MODE`.
+        let parsed: Option<ExpectMarker> = if body.starts_with("EXPECT_COMPILE_ERROR_MODE")
+            && body["EXPECT_COMPILE_ERROR_MODE".len()..].starts_with(|c: char| c.is_whitespace())
+        {
+            None
+        } else if let Some(rest) = body.strip_prefix("EXPECT_COMPILE_ERROR") {
             let arg = rest.trim();
             // Empty pattern matches any compile error (same as EXPECT_CC_ERROR behaviour).
             Some(ExpectMarker::CompileError(arg.to_string()))
+        } else if let Some(rest) = body.strip_prefix("EXPECT_COMPILE_HELP") {
+            // Plan 279 П18: a `help:` line of the compile error contains the
+            // pattern. Multi-pattern, like STDOUT/STDERR.
+            let arg = rest.trim();
+            (!arg.is_empty()).then(|| ExpectMarker::CompileHelp(arg.to_string()))
         } else if let Some(rest) = body.strip_prefix("EXPECT_CC_ERROR") {
             let arg = rest.trim();
             Some(ExpectMarker::CcError(arg.to_string()))
@@ -232,8 +246,8 @@ pub fn parse_expect(src: &str) -> Vec<ExpectMarker> {
                 ExpectMarker::CcError(_)      => found.iter().any(|m| matches!(m, ExpectMarker::CcError(_))),
                 ExpectMarker::RuntimePanic(_) => found.iter().any(|m| matches!(m, ExpectMarker::RuntimePanic(_))),
                 ExpectMarker::ExitCode(_)     => found.iter().any(|m| matches!(m, ExpectMarker::ExitCode(_))),
-                // STDOUT, STDERR, COMPILE_WARNING, LINT_WARNING allow multiple patterns.
-                ExpectMarker::Stdout(_) | ExpectMarker::Stderr(_)
+                // STDOUT, STDERR, COMPILE_WARNING, LINT_WARNING, COMPILE_HELP allow multiple patterns.
+                ExpectMarker::Stdout(_) | ExpectMarker::Stderr(_) | ExpectMarker::CompileHelp(_)
                 | ExpectMarker::CompileWarning(_) | ExpectMarker::LintWarning(_) => false,
             };
             if is_dup {
@@ -247,6 +261,106 @@ pub fn parse_expect(src: &str) -> Vec<ExpectMarker> {
         }
     }
     found
+}
+
+/// Plan 279 П18: a mode-dependent expectation, ONE line of a fixture:
+///
+/// ```text
+/// // EXPECT_COMPILE_ERROR_MODE VAR=VALUE CODE_WITHOUT CODE_WITH
+/// ```
+///
+/// "Without the switch the compile error carries CODE_WITHOUT, with
+/// `VAR=VALUE` it carries CODE_WITH." Both halves are CHECKED, not assumed:
+/// the runner compiles the unit twice — once with VAR absent, whatever the
+/// caller's environment holds, once with `VAR=VALUE` — and each compile must
+/// fail with its code in an error header of the entry file. A third compile
+/// under the fixture's own mode feeds the rest of the pipeline, so the unit
+/// still counts as negative.
+///
+/// It is FILE-level, like `EXPECT_COMPILE_ERROR`: the codes are matched
+/// anywhere among the error headers, not pinned to a line. Together with
+/// a reasoned `nova:expect` pin it is refused, never ignored — a pin takes
+/// the pinned path, and a mode line silently dropped there would leave the
+/// fixture asserting one half of what it says. The var must be a mode
+/// variable (`MODE_ENV_VARS`): a line naming any other variable changes no
+/// check and would pass both halves with the same error.
+///
+/// The first line wins; a second one is reported and ignored.
+pub fn parse_mode_expect(src: &str) -> Vec<Result<ModeExpect, String>> {
+    let mut out = Vec::new();
+    for line in src.lines().take(30) {
+        let Some(body) = marker_body(line) else { continue };
+        let Some(rest) = body.strip_prefix("EXPECT_COMPILE_ERROR_MODE") else { continue };
+        // A separator after the name: `…_MODEX` is some other marker.
+        if !rest.starts_with(|c: char| c.is_whitespace()) {
+            continue;
+        }
+        let bad = |why: &str| Err(format!("EXPECT_COMPILE_ERROR_MODE: {why}"));
+        let parts: Vec<&str> = rest.split_whitespace().collect();
+        if parts.len() != 3 {
+            out.push(bad("expected exactly `VAR=VALUE CODE_WITHOUT CODE_WITH`"));
+            continue;
+        }
+        let Some((name, value)) = parts[0].split_once('=') else {
+            out.push(bad("expected exactly `VAR=VALUE CODE_WITHOUT CODE_WITH`"));
+            continue;
+        };
+        if name.is_empty() || !is_mode_env_var(name) {
+            out.push(bad(&format!(
+                "`{name}` is not a mode variable (one the compiler reads while checking)")))
+            ;
+            continue;
+        }
+        out.push(Ok(ModeExpect {
+            var: name.to_string(),
+            value: value.to_string(),
+            code_without: parts[1].to_string(),
+            code_with: parts[2].to_string(),
+        }));
+    }
+    out
+}
+
+/// Plan 279 П18: one parsed `EXPECT_COMPILE_ERROR_MODE` line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModeExpect {
+    pub var: String,
+    pub value: String,
+    pub code_without: String,
+    pub code_with: String,
+}
+
+impl ModeExpect {
+    /// `(var, None)` — the check without the switch.
+    pub fn without(&self) -> ModeEnvOverride {
+        (self.var.clone(), None)
+    }
+
+    /// `(var, value)` — the check with it.
+    pub fn with(&self) -> ModeEnvOverride {
+        (self.var.clone(), Some(self.value.clone()))
+    }
+}
+
+/// Does `rendered` carry a compile error whose HEADER (the `file:line:col:
+/// error: …` line, not a note or a help under it) matches `pattern`? The
+/// same matcher as the pins: an `E_` code is a token, anything else a
+/// substring.
+pub fn compile_error_has_code(rendered: &str, pattern: &str) -> bool {
+    rendered
+        .lines()
+        .filter_map(compile_error_header)
+        .any(|(_, _, message)| compile_error_matches(message, pattern))
+}
+
+/// The `help:` lines of a rendered compile error, as the checker prints
+/// them under the header they belong to (`  help: … --> file:line:col [tag]`).
+pub fn compile_help_lines(rendered: &str) -> Vec<&str> {
+    rendered
+        .lines()
+        .filter(|l| l.trim_start().starts_with("help:"))
+        .map(|l| l.trim())
+        .collect()
 }
 
 // ---------- toolchain detection ----------
@@ -1467,6 +1581,27 @@ pub enum ExpectMismatch {
     /// №463: `EXPECT_LINT_WARNING <rule_id>` не найден среди находок
     /// `nova lint` CONV_RULES-реестра (`lints::run_conv_rules`).
     WrongLintWarning { expected_pat: String, got: String },
+    /// Plan 279 П18: `EXPECT_COMPILE_HELP <pat>` не найден среди `help:`
+    /// строк ошибки компиляции.
+    WrongCompileHelp { expected_pat: String, got: String },
+    /// Plan 279 П18: `EXPECT_COMPILE_HELP` without a code marker — the
+    /// fixture would pass on any error that happens to carry the help.
+    HelpWithoutCode { expected_pat: String },
+    /// Plan 279 П18: `EXPECT_COMPILE_ERROR_MODE` together with a reasoned
+    /// `nova:expect` pin (the pin takes the pinned path; the mode line
+    /// would be dropped there).
+    ModeWithPins,
+    /// Plan 279 П18: an `EXPECT_COMPILE_ERROR_MODE` line the runner cannot
+    /// read (wrong number of fields, no `=`, or a variable that is not a
+    /// mode one).
+    MalformedMode { why: String },
+    /// Plan 279 П18: `EXPECT_COMPILE_ERROR_MODE` — the check WITHOUT the
+    /// switch did not fail with the code the line names.
+    ModeWithoutSwitch {
+        var: String,
+        expected_pat: String,
+        got: String,
+    },
 }
 
 impl Outcome {
@@ -1524,6 +1659,11 @@ impl Outcome {
                     ExpectMismatch::WrongStderr { .. } => "NEG-WRONG-STDERR",
                     ExpectMismatch::WrongCompileWarning { .. } => "NEG-WRONG-WARN",
                     ExpectMismatch::WrongLintWarning { .. } => "NEG-WRONG-LINT-WARN",
+                    ExpectMismatch::WrongCompileHelp { .. } => "NEG-WRONG-HELP",
+                    ExpectMismatch::HelpWithoutCode { .. } => "NEG-HELP-NO-CODE",
+                    ExpectMismatch::ModeWithPins => "NEG-MODE-WITH-PINS",
+                    ExpectMismatch::MalformedMode { .. } => "NEG-MODE-MALFORMED",
+                    ExpectMismatch::ModeWithoutSwitch { .. } => "NEG-MODE-WITHOUT",
                 },
             },
         }
@@ -1620,6 +1760,21 @@ impl ExpectMismatch {
                 format!("expected `nova lint` rule '{}' not found among CONV_RULES findings: {}",
                     expected_pat, snippet)
             }
+            ExpectMismatch::WrongCompileHelp { expected_pat, got } => {
+                let help: Vec<&str> = compile_help_lines(got);
+                let got = if help.is_empty() { "no `help:` line".to_string() } else { help.join(" | ") };
+                format!("expected a `help:` line containing '{}' in the compile error, got: {}", expected_pat, got)
+            }
+            ExpectMismatch::HelpWithoutCode { expected_pat } => format!(
+                "`EXPECT_COMPILE_HELP {}` needs a code marker in the same file (`EXPECT_COMPILE_ERROR` or `nova:expect`)",
+                expected_pat
+            ),
+            ExpectMismatch::ModeWithPins => "`EXPECT_COMPILE_ERROR_MODE` is file-level and cannot be combined with a reasoned `nova:expect` pin: the pin takes the pinned path and the mode line would be dropped".to_string(),
+            ExpectMismatch::ModeWithoutSwitch { var, expected_pat, got } => {
+                let got = if got.is_empty() { "compiled without error".to_string() } else { got.chars().take(400).collect() };
+                format!("`EXPECT_COMPILE_ERROR_MODE`: without `{}` expected compile error `{}`, got: {}", var, expected_pat, got)
+            }
+            ExpectMismatch::MalformedMode { why } => why.clone(),
         }
     }
 }
@@ -1839,7 +1994,18 @@ pub fn run_one(opts: &TestBuildOpts, split_out: &mut (u128, u128)) -> Outcome {
     // `// ENV NOVA_EXCLUSIVE=1` used to hold for the run step only, and
     // every negative that stands under the switch was NEG-NO-ERROR in a
     // plain `nova test` unless the caller exported the variable by hand.
-    let check_env: Vec<ModeEnvOverride> = check_env_of(&env_vars);
+    // The main compile below runs under these; the mode line adds its own.
+    let mode_lines = parse_mode_expect(&src);
+    let malformed_mode = mode_lines.iter().find_map(|m| m.as_ref().err());
+    let mode_expect: Option<ModeExpect> = mode_lines.iter().find_map(|m| m.as_ref().ok()).cloned();
+    if mode_lines.len() > 1 {
+        eprintln!("warning: duplicate EXPECT_COMPILE_ERROR_MODE line — taking the first");
+    }
+    let mut check_env: Vec<ModeEnvOverride> = check_env_of(&env_vars);
+    if let Some(mode) = &mode_expect {
+        check_env.retain(|(k, _)| *k != mode.var);
+        check_env.push(mode.with());
+    }
 
     // Plan 27 Б.3: capture stdout/stderr на PASS при --verbose.
     let verbose = matches!(opts.verbosity, Verbosity::Verbose);
@@ -1962,13 +2128,43 @@ pub fn run_one(opts: &TestBuildOpts, split_out: &mut (u128, u128)) -> Outcome {
     // panic (`[P67-LEGACY]` and any other) is caught HERE and reported
     // through the same `Err(String)` channel as an ordinary compile error,
     // instead of killing the whole batch (see `catch_unit_panic` doc above).
+    let compile_unit = || {
+        codegen_to_c(
+            opts.nv_file, &src, opts.mono_depth, contracts_mode, opts.repo, opts.stdlib_dir,
+            opts.tmp_dir,
+        )
+    };
+    if let Some(why) = malformed_mode {
+        return Outcome::Fail {
+            stage: Stage::Expectation { mismatch: ExpectMismatch::MalformedMode { why: why.clone() } },
+            elapsed: start.elapsed(),
+        };
+    }
+    if mode_expect.is_some() && !nova_expect.iter().any(|e| e.has_reason) {
+        // The half the line promises and nothing else checks: the SAME unit,
+        // the switch absent, fails with the code the line names first.
+        let mode = mode_expect.as_ref().expect("guarded by is_some");
+        let without = catch_unit_panic(std::panic::AssertUnwindSafe(|| {
+            with_mode_env(&[mode.without()], || compile_unit())
+        }));
+        let bad = |got: String| Outcome::Fail {
+            stage: Stage::Expectation {
+                mismatch: ExpectMismatch::ModeWithoutSwitch {
+                    var: mode.var.clone(),
+                    expected_pat: mode.code_without.clone(),
+                    got,
+                },
+            },
+            elapsed: start.elapsed(),
+        };
+        match without {
+            Err(msg) if compile_error_has_code(&msg, &mode.code_without) => {}
+            Err(msg) => return bad(msg),
+            Ok(_) => return bad(String::new()),
+        }
+    }
     let codegen_result = catch_unit_panic(std::panic::AssertUnwindSafe(|| {
-        with_mode_env(&check_env, || {
-            codegen_to_c(
-                opts.nv_file, &src, opts.mono_depth, contracts_mode, opts.repo, opts.stdlib_dir,
-                opts.tmp_dir,
-            )
-        })
+        with_mode_env(&check_env, || compile_unit())
     }));
     let codegen_warnings: Vec<String> = match &codegen_result {
         Ok((ws, _, _, _)) => ws.clone(),
@@ -1999,14 +2195,33 @@ pub fn run_one(opts: &TestBuildOpts, split_out: &mut (u128, u128)) -> Outcome {
     let pinned_expect: Vec<&crate::lints::NovaExpectEntry> =
         nova_expect.iter().filter(|e| e.has_reason).collect();
     let file_pat = find_compile_error();
-    if file_pat.is_some() || !pinned_expect.is_empty() {
+    let find_compile_helps = || expect.iter().filter_map(|m| if let ExpectMarker::CompileHelp(p) = m { Some(p.as_str()) } else { None }).collect::<Vec<_>>();
+    if mode_expect.is_some() && !pinned_expect.is_empty() {
+        return Outcome::Fail {
+            stage: Stage::Expectation { mismatch: ExpectMismatch::ModeWithPins },
+            elapsed: start.elapsed(),
+        };
+    }
+    if file_pat.is_some() || !pinned_expect.is_empty() || mode_expect.is_some() {
         let display_pat = || -> String {
             if let Some(p) = file_pat { return p.clone(); }
+            if let Some(mode) = &mode_expect { return mode.code_with.clone(); }
             pinned_expect
                 .iter()
                 .flat_map(|e| e.rule_ids.iter().cloned())
                 .collect::<Vec<_>>()
                 .join(",")
+        };
+        // Plan 279 П18: the code is right and the `help:` under it is what
+        // the fixture also names — every `EXPECT_COMPILE_HELP` pattern sits
+        // on some `help:` line of the same compile error.
+        let check_helps = |msg: &str| -> Result<(), ExpectMismatch> {
+            for pat in find_compile_helps() {
+                if !compile_help_lines(msg).iter().any(|l| l.contains(pat)) {
+                    return Err(ExpectMismatch::WrongCompileHelp { expected_pat: pat.to_string(), got: msg.to_owned() });
+                }
+            }
+            Ok(())
         };
         return match &codegen_result {
             Ok(_) => Outcome::Fail {
@@ -2016,20 +2231,51 @@ pub fn run_one(opts: &TestBuildOpts, split_out: &mut (u128, u128)) -> Outcome {
                 elapsed: start.elapsed(),
             },
             Err(msg) => {
+                // Plan 279 П18: the compile error — `note:` and `help:`
+                // lines included — is the negative's captured stderr, so
+                // `--verbose` shows the fixit a pass stands on.
+                let negative_pass = || make_pass("(negative)".to_string(), start.elapsed(), None, Some(msg));
+                let with_help = |verdict: Result<(), ExpectMismatch>| verdict.and_then(|()| check_helps(msg));
                 if !pinned_expect.is_empty() {
-                    match check_pinned_compile_errors(opts.nv_file, &pinned_expect, msg) {
-                        Ok(()) => make_pass("(negative)".to_string(), start.elapsed(), None, None),
+                    match with_help(check_pinned_compile_errors(opts.nv_file, &pinned_expect, msg)) {
+                        Ok(()) => negative_pass(),
                         Err(mismatch) => Outcome::Fail {
                             stage: Stage::Expectation { mismatch },
                             elapsed: start.elapsed(),
                         },
+                    }
+                } else if let Some(mode) = &mode_expect {
+                    if compile_error_has_code(msg, &mode.code_with) {
+                        match with_help(Ok(())) {
+                            Ok(()) => negative_pass(),
+                            Err(mismatch) => Outcome::Fail {
+                                stage: Stage::Expectation { mismatch },
+                                elapsed: start.elapsed(),
+                            },
+                        }
+                    } else {
+                        Outcome::Fail {
+                            stage: Stage::Expectation {
+                                mismatch: ExpectMismatch::WrongCompileMsg {
+                                    expected_pat: mode.code_with.clone(),
+                                    got: msg.clone(),
+                                },
+                            },
+                            elapsed: start.elapsed(),
+                        }
                     }
                 } else {
                     // Legacy path, unchanged: file marker matches ANYWHERE
                     // in the compile error (Б.3 backward compat).
                     let pat = file_pat.expect("gated: pinned_expect empty implies file_pat.is_some()");
                     if msg.contains(pat) {
-                        make_pass("(negative)".to_string(), start.elapsed(), None, None)
+                        match with_help(Ok(())) {
+                            Ok(()) => negative_pass(),
+                            Err(mismatch) => Outcome::Fail {
+                                stage: Stage::Expectation { mismatch },
+                                elapsed: start.elapsed(),
+                            },
+                        }
                     } else {
                         Outcome::Fail {
                             stage: Stage::Expectation {
@@ -2049,6 +2295,16 @@ pub fn run_one(opts: &TestBuildOpts, split_out: &mut (u128, u128)) -> Outcome {
     if let Err(msg) = codegen_result {
         return Outcome::Fail {
             stage: Stage::Codegen { error: msg },
+            elapsed: start.elapsed(),
+        };
+    }
+
+    // Plan 279 П18: `EXPECT_COMPILE_HELP` on a unit with no code marker
+    // compiled clean — the line asserts nothing here, and a fixture green
+    // by that road is hollow. The marker needs a negative next to it.
+    if let Some(pat) = find_compile_helps().first() {
+        return Outcome::Fail {
+            stage: Stage::Expectation { mismatch: ExpectMismatch::HelpWithoutCode { expected_pat: pat.to_string() } },
             elapsed: start.elapsed(),
         };
     }
@@ -7218,7 +7474,7 @@ mod plan156_slow_lane_tests {
     }
 }
 
-/// Plan 279 П18: mode variables of the check step and of the build cache key.
+/// Plan 279 П18: mode variables, the mode line, the `help:` line.
 #[cfg(test)]
 mod mode_env_tests {
     use super::*;
@@ -7298,6 +7554,48 @@ mod mode_env_tests {
         );
         assert!(read.contains("NOVA_EXCLUSIVE") && mode.contains("NOVA_EXCLUSIVE"));
     }
+
+    #[test]
+    fn mode_line_is_read_strictly() {
+        let ok = "// EXPECT_COMPILE_ERROR_MODE NOVA_EXCLUSIVE=1 E_OLD E_NEW";
+        let parsed = parse_mode_expect(ok);
+        assert_eq!(parsed.len(), 1);
+        let mode = parsed[0].as_ref().expect("well-formed line");
+        assert_eq!(mode.var, "NOVA_EXCLUSIVE");
+        assert_eq!(mode.with(), ("NOVA_EXCLUSIVE".to_string(), Some("1".to_string())));
+        assert_eq!(mode.without(), ("NOVA_EXCLUSIVE".to_string(), None));
+        assert_eq!(mode.code_without, "E_OLD");
+        assert_eq!(mode.code_with, "E_NEW");
+        assert!(parse_mode_expect(&format!("// prose about it\n{ok}")).len() == 1, "non-comment lines are skipped");
+        assert!(parse_mode_expect(&format!("{}\nfn f() {{}}\n{ok}", "// pad\n".repeat(31))).is_empty(), "beyond 30 lines a directive is not read");
+        assert!(parse_mode_expect("// EXPECT_COMPILE_ERROR_MODEX A=1 E_A E_B").is_empty(), "another marker is not this one");
+        assert!(parse_mode_expect("// EXPECT_COMPILE_ERROR_MODE NOVA_MAXPROCS=1 E_A E_B")[0].is_err(), "a runtime-only variable changes no check");
+        assert!(parse_mode_expect("// EXPECT_COMPILE_ERROR_MODE NOVA_EXCLUSIVE E_A E_B")[0].is_err(), "no `=VALUE`");
+        assert!(parse_mode_expect("// EXPECT_COMPILE_ERROR_MODE NOVA_EXCLUSIVE=1 E_A")[0].is_err(), "one code, not two");
+        assert!(parse_mode_expect("// EXPECT_COMPILE_ERROR_MODE =1 E_A E_B")[0].is_err(), "no variable name");
+        // The mode line is not a file-level code pattern of its own.
+        let markers = parse_expect(ok);
+        assert!(markers.is_empty(), "{markers:?}");
+        let both = parse_expect("// EXPECT_COMPILE_ERROR E_ONE\n// EXPECT_COMPILE_HELP machine-applicable\n// EXPECT_COMPILE_HELP second");
+        assert_eq!(both.len(), 3);
+        assert!(matches!(&both[1], ExpectMarker::CompileHelp(p) if p == "machine-applicable"));
+    }
+
+    #[test]
+    fn code_and_help_are_read_from_the_rendered_error() {
+        let rendered = "a.nv:3:1: error: [E_ONE] first\n  3 | x\n    help: do this --> a.nv:3:5 [machine-applicable]\n  note: see E_TWO\nb.nv:4:1: error: [E_THREE] third";
+        assert!(compile_error_has_code(rendered, "E_ONE"));
+        assert!(compile_error_has_code(rendered, "third"));
+        assert!(!compile_error_has_code(rendered, "E_TWO"), "a code in a note is not an error header");
+        assert!(!compile_error_has_code(rendered, "do this"), "a help line is not an error header");
+        let help = compile_help_lines(rendered);
+        assert_eq!(help, vec!["help: do this --> a.nv:3:5 [machine-applicable]"]);
+        assert!(compile_help_lines("a.nv:1:1: error: plain\n    | x\n  help:").is_empty() == false);
+    }
+
+    /// `with_mode_env` applies mode names only and hands `f` straight
+    /// through when there is nothing to apply: this part touches no
+    /// variable, so it races with nobody.
     #[test]
     fn check_env_holds_mode_variables_only() {
         let env = vec![
@@ -7310,6 +7608,10 @@ mod mode_env_tests {
         assert_eq!(seen, 7, "a non-mode name is ignored, `f` runs unlocked");
         assert!(is_mode_env_var("NOVA_EXCLUSIVE") && !is_mode_env_var("NOVA_TYPE_LOOKUP_TRACE") && !is_mode_env_var("NOVA_MAXPROCS"));
     }
+
+    /// The real door, once: `NOVA_CROSSCHECK` — a mode variable no other
+    /// test writes. Inside the scope the check sees the value; outside, the
+    /// process environment is what it was.
     #[test]
     fn with_mode_env_sets_and_restores() {
         let before = std::env::var_os("NOVA_CROSSCHECK");
@@ -7324,6 +7626,7 @@ mod mode_env_tests {
         assert_eq!(absent, None, "`None` is the variable ABSENT");
         assert_eq!(std::env::var_os("NOVA_CROSSCHECK"), before, "restored after an unset too");
     }
+
     #[test]
     fn mode_env_fingerprint_is_order_stable_and_sees_a_mode_variable() {
         use std::ffi::OsString;

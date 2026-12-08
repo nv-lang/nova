@@ -1,4 +1,5 @@
 // EXPECT_COMPILE_ERROR [E_UNDECLARED_MARKER_EFFECT] call to `f` requires marker effect `Exclusive`
+// EXPECT_COMPILE_HELP [machine-applicable]
 // ENV NOVA_EXCLUSIVE=1
 //
 // Plan 279 Э2 / П2 (D493 §1, D62 §Правило 1 — third row): a MARKER effect
@@ -22,6 +23,11 @@
 // NOTE: a bare `nova test spec_tests` (no variable in the environment)
 // passes this file: the `// ENV` line carries the switch to the type check
 // (plan 279 П18); before it the bare run reported NEG-NO-ERROR here.
+//
+// `EXPECT_COMPILE_HELP` (plan 279 П18) pins the FIXIT of that error: the
+// checker renders a `help:` line under it, tagged `[machine-applicable]`
+// (Э3.г, `strict_effects::marker_fixit`). Remove the fixit from the
+// diagnostic and the line is `NEG-WRONG-HELP`.
 
 module neg.exclusive_marker_undeclared_neg
 

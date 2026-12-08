@@ -1,4 +1,4 @@
-// EXPECT_COMPILE_ERROR E_HANDLER_MUT_CAPTURE_IN_FIBER
+// EXPECT_COMPILE_ERROR_MODE NOVA_EXCLUSIVE=1 E_HANDLER_MUT_CAPTURE_IN_FIBER E_FIBER_UNSAFE_CALL
 //
 // A-V10 (D441 §5 №168 closure — Plan 238 honest-gap #168, `docs/plans/
 // 221.1-bug-sweep.md`): Ф.3 (Plan 238) caught only a handler-LITERAL
@@ -10,6 +10,14 @@
 // closure_arg` already resolves a closure passed by value into a
 // spawn-tainted parameter — the `let`/`ro`-time `closure_free_vars`
 // snapshot.
+
+// MODE (plan 279 П18): both halves are checked. Without `NOVA_EXCLUSIVE`
+// the old check refuses with `E_HANDLER_MUT_CAPTURE_IN_FIBER`; with
+// `NOVA_EXCLUSIVE=1` the same line is refused earlier by the marker rule,
+// `E_FIBER_UNSAFE_CALL`. A plain `EXPECT_COMPILE_ERROR` named the first
+// code and went `NEG-WRONG-MSG` under the switch. When the stream that
+// removes the old checks S1a/Ф.1 lands, this line keeps the off-half
+// honest.
 
 module neg.handler_mut_capture_precomputed_neg
 
