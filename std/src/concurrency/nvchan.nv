@@ -1363,7 +1363,7 @@ export fn ChanRx[T] @recv() -> Option[T] {
                     // full). The arms lane does the same under its mutex.
                     if ch.arms_n.load() > 0 {
                         consume fire_guard = ch.mutex.lock()
-                        ch.select_fire_recv()
+                        ch.select_fill_send()
                         fire_guard.unlock()
                     }
                     return Some(v)
@@ -1418,7 +1418,7 @@ export fn ChanRx[T] @try_recv() -> Option[T] {
                 // The freed slot goes to a registered send arm — see recv.
                 if ch.arms_n.load() > 0 {
                     consume fire_guard = ch.mutex.lock()
-                    ch.select_fire_recv()
+                    ch.select_fill_send()
                     fire_guard.unlock()
                 }
                 return Some(v)
