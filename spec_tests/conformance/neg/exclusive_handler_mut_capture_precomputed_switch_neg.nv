@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Plan 279, P19 (owner's decision 2026-12-08, п.4: one cause — one refusal),
+// the switched twin of handler_mut_capture_precomputed_neg.nv (A-V10, D441 §5
+// №168 closure): a PRECOMPUTED handler — `ro handler = |..| {..}` bound
+// first, then `with X = handler { ...spawn... }` — captures a free `mut`
+// variable, and the body under the `with` holds a fiber boundary. The body
+// is the original's body, unchanged.
+//
+// Under NOVA_EXCLUSIVE=1 the captures of the handler are judged by the table
+// of closure captures (D493 §4, amendment 2026-12-08): a `mut` primitive
+// without `#share`, held by the frame too, infers `Exclusive` into the
+// handler's row, and the handler of a `with` around a boundary is refused by
+// its row with the one code of this cause; D441's own
+// E_HANDLER_MUT_CAPTURE_IN_FIBER is dropped on the same value. The original
+// stays on the old check under NOVA_EXCLUSIVE=0 and expects that code.
+//
+// Switched: fires only with NOVA_EXCLUSIVE=1; the `// ENV` line takes the
+// switch to the type check (plan 279 П18); the targeted command:
+//
+//     nova test spec_tests std --filter handler_mut_capture_precomputed --full
+
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+// ENV NOVA_EXCLUSIVE=1
+
+module neg.exclusive_handler_mut_capture_precomputed_switch_neg
+
+fn main() {
+    mut count = 0
+    ro handler = fn(e int) -> never { count = count + 1; panic("boom: {e}") }
+    supervised {
+        // nova:expect E_FIBER_UNSAFE_CALL -- the precomputed handler `handler` holds `count` together with its frame: a boundary sits under the `with` (D493 §4)
+        with Fail[int] = handler {
+            spawn {
+                println("child")
+            }
+        }
+    }
+}
