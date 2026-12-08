@@ -44899,7 +44899,7 @@ fn generic_args(tr: &TypeRef) -> Option<(String, Vec<&TypeRef>)> {
 /// receiver's concrete type-args (`Vec[T] @push(value T)` + receiver `Vec[u32]`
 /// → param `u32`) so the method-arg narrowing check has a CONCRETE expected type
 /// (a bare `T` would resolve to `ResolvedType::Any` and skip the check).
-fn subst_typeref(t: &TypeRef, subst: &HashMap<String, TypeRef>) -> TypeRef {
+pub(crate) fn subst_typeref(t: &TypeRef, subst: &HashMap<String, TypeRef>) -> TypeRef {
     match t {
         TypeRef::Named { path, generics, span } => {
             if path.len() == 1 && generics.is_empty() {

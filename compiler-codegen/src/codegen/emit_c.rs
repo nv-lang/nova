@@ -5263,6 +5263,58 @@ impl CEmitter {
             && decl.generics.iter().all(|g| g.effects_bound || !g.forbid.is_empty())
     }
 
+    /// Plan 279 P30 (D52, D214): lower a reference WITH type arguments to a
+    /// declaration that has no instance of its own. A generic alias is its
+    /// target with the arguments in place of the parameters (D52: "alias
+    /// unwraps FULLY transparently"); a generic newtype whose inner does not
+    /// name a parameter is the one shared typedef (D214: "all
+    /// monomorphizations share typedef"). `None` for every other shape — a
+    /// record, a newtype over its parameter, an arity mismatch, a row-only fn
+    /// type, a runtime-backed newtype, an argument that is still a type
+    /// parameter — so those keep the mono path unchanged.
+    fn lower_transparent_generic(
+        &self,
+        decl: &crate::ast::TypeDecl,
+        args: &[crate::types::ResolvedType],
+    ) -> Result<Option<String>, String> {
+        use crate::types::ResolvedType as R;
+        let inner = match &decl.kind {
+            crate::ast::TypeDeclKind::Alias(inner) => inner,
+            crate::ast::TypeDeclKind::Newtype(inner)
+                if !Self::debt_is_runtime_backed_newtype(decl.name.as_str()) => inner,
+            _ => return Ok(None),
+        };
+        if decl.generics.len() != args.len() {
+            return Ok(None);
+        }
+        let span = inner.span();
+        let mut subst: std::collections::HashMap<String, TypeRef> =
+            std::collections::HashMap::with_capacity(args.len());
+        for (param, arg) in decl.generics.iter().zip(args) {
+            match R::resolved_to_typeref(arg, span) {
+                Some(tr) => {
+                    subst.insert(param.name.clone(), tr);
+                }
+                // An argument that is still a type parameter: not ours to lower.
+                None => return Ok(None),
+            }
+        }
+        let instantiated = crate::types::subst_typeref(inner, &subst);
+        // `TypeRef` has no `PartialEq`; its `Debug` text stands in for one.
+        if format!("{instantiated:?}") == format!("{inner:?}") {
+            // The parameter is not storage: the reference is the bare typedef.
+            return Ok(self.type_aliases.get(&decl.name).cloned());
+        }
+        if matches!(decl.kind, crate::ast::TypeDeclKind::Newtype(_)) {
+            // Rejected by the checker (E_GENERIC_NEWTYPE_INNER_USES_PARAM);
+            // a slip past it keeps the former path.
+            return Ok(None);
+        }
+        Ok(Some(
+            self.resolved_type_to_c(&R::from_type_ref(&instantiated))?,
+        ))
+    }
+
     fn resolved_named_to_c(
         &self,
         name: &str,
@@ -5491,6 +5543,20 @@ impl CEmitter {
                     if !self.colliding_type_names.contains(name) || alias_key != name {
                         if let Some(alias) = self.type_aliases.get(&alias_key) {
                             return Ok(alias.clone());
+                        }
+                    }
+                }
+                // Plan 279 P30 (D52, D214): a GENERIC alias, or a generic newtype over
+                // an inner that does not name its parameter, is TRANSPARENT when
+                // referenced with arguments. `AA[int]` for `type AA[T] alias Vec[T]`
+                // is `Vec[int]`; `Box[int]` for `type Box[T](int)` is the one shared
+                // typedef `Nova_Box`. Neither has an instance of its own, so the mono
+                // path below only ever produced a name nobody emits
+                // (`Nova_AA____nova_int`, CC-FAIL `unknown type name`).
+                if !args.is_empty() && !self.is_row_only_fn_type(&full) {
+                    if let Some(decl) = self.generic_template(&full) {
+                        if let Some(c) = self.lower_transparent_generic(decl, args)? {
+                            return Ok(c);
                         }
                     }
                 }
