@@ -4614,8 +4614,6 @@ static inline void nova_supervised_run_impl(NovaFiberQueue* q,
      * `_dl_fired` so the tail throws a typed TimeoutError. */
     int64_t _dl_ns    = q->deadline_ns;
     bool    _dl_fired = false;
-    /* [item 19 root 3] throttle clock for ancestor-cancel re-delivery (below). */
-    int64_t _r3_redeliver_ns = 0;
     /* Plan 173.0 Ф.2 R2 tripwire: latch BEFORE the drain loop starts — every
      * remote child was spawned into `q` on this thread earlier in program
      * order (see NovaChildError comment). nova_scope_grow_children asserts
@@ -4666,17 +4664,20 @@ static inline void nova_supervised_run_impl(NovaFiberQueue* q,
          * fallback identity as nova_fiber_yield's cancel check (ctx set once
          * at spawn, never repointed).
          *
-         * RE-DELIVERY: a one-shot deliver_cancel(q) races children that park
-         * AFTER the fan-out ran — they miss the wake and, with q already
-         * flagged, a fire-once gate never reaches them again (measured: 8/12
-         * clean exits, orphan pending_remote stalled at the count of stuck
-         * join-loop drivers, their nested q's children still parked). So while
-         * the ancestor is cancelled and q still has outstanding children
-         * (alive>0 || pending_remote>0), re-deliver the cancel on a 20ms
-         * throttle until q drains. deliver_cancel is idempotent and always
-         * re-runs the fan-out; the throttle keeps the cold drain path off the
-         * hot pump loop. Once q drains (alive==0 && remote==0) the loop exits
-         * and re-delivery stops. */
+         * ONE request (rule V5). A one-shot request raced children that
+         * parked AFTER its walk ran: they missed the wake, and with q
+         * already flagged a fire-once gate never reached them again
+         * (measured then: 8/12 clean exits). The loop used to repeat the
+         * request every 20 ms until q drained. The repeat is gone: a wait
+         * reads the flag of its scope at its own entry (the primitives
+         * are migrated), so a child that enters its wait after the walk
+         * interrupts itself, and the walk is only the delivery to what
+         * already sleeps. Carrier: cancel_after_walk_interrupts_waits --
+         * Condvar.wait, Mutex.lock and a receive entered 0, 1 and 2 yields
+         * around the cancel, 150 rounds; 10 of 10 with the repeat, 10 of 10
+         * without. What still leans on a repeat is written in the registry
+         * (the sleep: its No.2146 note has no reader in the body of a
+         * child). */
         {
             /* [221.1 #2048] ANY cancelled ancestor, not only the direct parent.
              * The gate above assumed the parent's own driver keeps looping and
@@ -4694,19 +4695,9 @@ static inline void nova_supervised_run_impl(NovaFiberQueue* q,
              * driver fiber outlives the scope. */
             NovaFiberQueue* _r3_parent = nova_scope_cancelled_ancestor(q);
             if (_r3_parent) {
-                bool _r3_qflag = nova_abool_load(&q->cancel_requested);
-                int _r3_remote = (int)nova_aint_load(&q->pending_remote);
-                if (!_r3_qflag) {
+                if (!nova_abool_load(&q->cancel_requested)) {
                     nova_scope_cancel_request(q, _r3_parent->cancel_reason_ptr,
                                               NOVA_CANCEL_CAUSE_ANCESTOR);
-                    _r3_redeliver_ns = time_monotonic_ns();
-                } else if (alive > 0 || _r3_remote > 0) {
-                    int64_t _r3_now = time_monotonic_ns();
-                    if (_r3_now - _r3_redeliver_ns >= 20000000) {
-                        nova_scope_cancel_request(q, _r3_parent->cancel_reason_ptr,
-                                                  NOVA_CANCEL_CAUSE_ANCESTOR);
-                        _r3_redeliver_ns = _r3_now;
-                    }
                 }
             }
         }

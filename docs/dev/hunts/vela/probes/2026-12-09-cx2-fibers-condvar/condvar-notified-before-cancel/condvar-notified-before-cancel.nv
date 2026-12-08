@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT condvar notified before cancel ok
+//
+// Rule V6 of docs/dev/mn-coding-conventions.md section 16 (one outcome per
+// wait): registry 221.1 (№TBD), Vela rework of sync_condvar.h, the
+// "readiness wins" half (section 16.1: an operation that finished before
+// the cancel was observed returns its result).
+//
+// The outcome of a Condvar wait is ONE word of its record, written under
+// cv->mu. The notifier writes NOTIFIED together with the dequeue; from
+// that moment the wait is over, and a cancel that lands afterwards must
+// not turn the Notified into a CANCEL.
+//
+//   A: locks m, parks in cv.wait(m)
+//   N: takes m (so it holds it for the rest of the order), notify_one()
+//      -- A's record is dequeued, NOTIFIED, A is woken and queues on m
+//   N: cancels A's scope, then unlocks m
+//   A: gets m back, the wait returns; its next suspend point is a receive
+//      on a channel nobody writes to
+//
+// Invariants:
+//   1. A's wait returns Notified (the code after it runs: `got` is set);
+//   2. A does not run past that receive (the cancel is still delivered
+//      there: the receive throws, nothing below it runs);
+//   3. m is whole when every fiber is done.
+//
+// No sleep: the order is held by m. N can take m only once A has parked
+// (the park releases m), and A cannot return from the wait while N holds m.
+
+module standalone.condvar_notified_before_cancel
+
+import std.runtime.sync.{Mutex, Condvar, AtomicBoolCell, mutex_waiter_count}
+import std.concurrency.nvchan.{Chan}
+
+fn waiter_a(cv Condvar, m Mutex, parked ChanTx[int], got AtomicBoolCell, silent ChanRx[int], ran_past AtomicBoolCell) -> () {
+    consume g = m.lock()
+    parked.send(1)
+    cv.wait(m)
+    got.store(true)
+    g.unlock()
+    // The cancel landed after the wait: the next suspend point delivers
+    // it. Nothing below that point may run.
+    match silent.recv() {
+        Some(_) => ()
+        None => ()
+    }
+    ran_past.store(true)
+}
+
+fn notifier(mut cv Condvar, m Mutex, parked ChanRx[int], tok CancelToken) -> () {
+    match parked.recv() {
+        Some(_) => ()
+        None => ()
+    }
+    consume g = m.lock()
+    cv.notify_one()
+    // The record is already NOTIFIED: A only waits for m now.
+    tok.cancel("after the notification")
+    g.unlock()
+}
+
+fn main() {
+    ro tok = CancelToken.new()
+    mut cv = Condvar.new()
+    mut m = Mutex.new()
+    ro parked = Chan[int].new(1)
+    // Opened before the scope and silent written to: the receive of A can
+    // end only by the cancel.
+    ro silent = Chan[int].new(1)
+    ro got = AtomicBoolCell.new(false)
+    ro ran_past = AtomicBoolCell.new(false)
+
+    supervised {
+        spawn {
+            supervised(cancel: tok) {
+                spawn { waiter_a(cv, m, parked.tx, got, silent.rx, ran_past) }
+            }
+        }
+        spawn { notifier(cv, m, parked.rx, tok) }
+    }
+
+    mut ok = true
+    if !got.load() {
+        println("VIOLATION 1: the wait was notified, the cancel threw CANCEL through it")
+        ok = false
+    }
+    if ran_past.load() {
+        println("VIOLATION 2: A ran past the suspend point after its cancelled wait")
+        ok = false
+    }
+    if mutex_waiter_count(m) != 0 {
+        println("VIOLATION 3: ${mutex_waiter_count(m)} waiter(s) queued on m when every fiber is done")
+        ok = false
+    }
+    consume g = m.lock()
+    g.unlock()
+    if ok {
+        println("condvar notified before cancel ok")
+    }
+}
