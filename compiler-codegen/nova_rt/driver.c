@@ -788,15 +788,15 @@ static void _nova_driver_handle_arm_blocking(NovaBlockingState* st) {
                 uv_strerror(rc));
         /* uv_queue_work has no failure to report on libuv >= 1.x (it
          * returns 0 and queues the item even when the pool cannot grow),
-         * so this branch is unreachable; it is kept as the fatal it is.
-         * It must not wake by (scope, slot): NovaBlockingState carries no
-         * wait node (its waiter is parked by fibers.h), and a wake by slot
-         * is exactly what wait rule В2 retires. The legacy worker-loop
-         * branch of nova_blocking_offload treats the same failure as
-         * FATAL -- same answer here. */
+         * so this branch is unreachable. Had it failed, no work would be
+         * queued and no after_work_cb would come: the waiter would park
+         * for ever. Hand it what the after callback would -- done, then
+         * one wake by the waiter's own pointer, the same proof of identity
+         * as _nova_blocking_after_cb (NovaBlockingState.waiter, wait rule
+         * В2) -- instead of a fatal under a parked fiber. The leaf stays
+         * unrun; the fiber goes on and its caller sees that. */
         nova_abool_store(&st->done, true);
-        fprintf(stderr, "nova: FATAL driver ARM_BLOCKING could not be queued\n");
-        abort();
+        nova_sched_wake_expected(st->scope, st->slot, st->waiter);
     }
 }
 
