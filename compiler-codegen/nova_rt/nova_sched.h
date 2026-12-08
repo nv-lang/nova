@@ -503,6 +503,15 @@ static inline void _nova_park_clear_slot(NovaFiberQueue* scope, int slot) {
         __atomic_compare_exchange_n(
             (volatile bool*)nova_sched_parked_at(st, slot), &exp_t, false,
             false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+        /* The fiber that published its pointer takes it back with the
+         * flag: the slot then names nobody, and a wake by slot that reads
+         * it after the flag finds NULL. Flag first, pointer second -- the
+         * mirror of _nova_park_mark_slot (pointer, then flag), so a wake
+         * that reads the flag true reads a pointer at least as new.
+         * (registry 221.1, park core; it used to clear the flag only and
+         * leave the pointer to whatever the slot's next user found.) */
+        mco_coro** pco = nova_sched_parked_co_at(st, slot);
+        if (pco) __atomic_store_n(pco, (mco_coro*)NULL, __ATOMIC_RELEASE);
     }
 }
 
