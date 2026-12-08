@@ -5,6 +5,14 @@
 #include <stdlib.h>   /* abort — invariant-violation fail-fast */
 #include "test_park_door.h"  /* Vela W1: park-core test door state */
 #include <time.h>     /* nanosleep — the test door's hold (fixtures only) */
+/* Point 6 (the deferred-dispatch probe): while it is armed, the NEXT
+ * dispatch tail of any wake holds its dispatch back (READY_DEFERRED) and
+ * remembers the fiber; park_door_release() completes it -- the waker's
+ * step after its unlock. It matches any (scope, slot) but the arming
+ * fiber itself: the fixture wakes through its own primitive, and the
+ * waker's own dispatches pass. */
+#define NOVA_TEST_PARK_DOOR_DEFER_WAKE 6
+#define NOVA_TEST_PARK_DOOR_OBS_DEFERRED 32  /* a dispatch is being held */
 
 /* Plan 22 Ф.3 (D93): нормативный park/wake API для блокирующих операций.
  *
@@ -203,6 +211,18 @@ static inline void _nova_goready_dispatch(mco_coro* co, NovaSpawnCtxBase* base) 
     NovaFiberQueue* scope = base->_nova_fiber_scope;
     int slot = base->_nova_worker_slot;
     if (mco_status(co) == MCO_DEAD) return;
+    /* Test door, point 6: the fixture's own wake plays the waker that
+     * holds a foreign lock -- the dispatch is owed to its release. */
+    if (__atomic_load_n(&_nova_test_park_door_state.armed, __ATOMIC_ACQUIRE) ==
+            NOVA_TEST_PARK_DOOR_DEFER_WAKE &&
+        (void*)co != _nova_test_park_door_state.scope) {
+        __atomic_store_n(&_nova_test_park_door_state.armed, 0, __ATOMIC_RELEASE);
+        _nova_test_park_door_state.scope = (void*)co;
+        __atomic_store_n(&_nova_test_park_door_state.observations,
+                         NOVA_TEST_PARK_DOOR_OBS_DEFERRED, __ATOMIC_RELEASE);
+        nova_fiber_state_cas(co, NOVA_FIBER_STATE_IDLE, NOVA_FIBER_STATE_READY_DEFERRED);
+        return;
+    }
     if (scope && slot >= 0) {
         NovaSchedState* st = nova_sched_find_state(scope);
         if (st && slot < nova_sched_cap_acq(st)) {
@@ -261,6 +281,46 @@ static inline nova_bool _nova_goready_elect(mco_coro* co, NovaSpawnCtxBase** bas
         }
         return false;  /* IDLE (dispatched or never waiting) / DEAD: no-op */
     }
+}
+
+/* ─── Deferred dispatch (Vela В2; Go's semaphore handoff) ─────────────
+ *
+ * For a waker that holds a LOCK OF ITS OWN -- the primitive's -- when it
+ * wakes a waiter:
+ *
+ *     lock(my_mutex);
+ *     ... take the waiter's node off the queue ...
+ *     nova_goready_deferred(waiter);        // the wake is won HERE
+ *     unlock(my_mutex);
+ *     nova_goready_dispatch_pending(waiter); // the fiber is queued HERE
+ *
+ * nova_goready under a foreign lock dispatches from under it: the fiber
+ * lands in a deque at once, another worker resumes it, and it turns back
+ * on the mutex its waker has not released yet (Go does the same wake in
+ * two: the sudog leaves the queue under the treap lock, readyWithTime
+ * runs after the unlock). The deferred pair makes that impossible: the
+ * election is the same CAS on the fiber's word, but a win parks the fiber
+ * in READY_DEFERRED -- awake, in no queue, closed to the resume door --
+ * and only the completion after the unlock runs the dispatch tail.
+ *
+ * The completion is the caller's, on the same thread, straight after its
+ * unlock: between the two calls there is nothing that can fail. It is
+ * idempotent and a no-op for a fiber that owes nothing. A fiber left in
+ * READY_DEFERRED by a caller that skipped the completion is never
+ * dispatched: the pair is one obligation. */
+static inline void nova_goready_deferred(mco_coro* co) {
+    NovaSpawnCtxBase* base = NULL;
+    if (!_nova_goready_elect(co, &base)) return;
+    /* Won: IDLE now. Hold the dispatch back until the completion. */
+    nova_fiber_state_cas(co, NOVA_FIBER_STATE_IDLE, NOVA_FIBER_STATE_READY_DEFERRED);
+}
+
+/* The second half of nova_goready_deferred: after the waker's unlock. */
+static inline void nova_goready_dispatch_pending(mco_coro* co) {
+    if (!co) return;
+    if (!nova_fiber_state_cas(co, NOVA_FIBER_STATE_READY_DEFERRED, NOVA_FIBER_STATE_IDLE)) return;
+    NovaSpawnCtxBase* base = (NovaSpawnCtxBase*)mco_get_user_data(co);
+    if (base) _nova_goready_dispatch(co, base);
 }
 
 /* nova_goready(co): THE wake, by pointer. Idempotent, safe from any thread.
@@ -381,6 +441,10 @@ static inline void _nova_test_park_door_deadline_fire(void) {
 static inline nova_unit nova_fn_park_door_arm(nova_int point) {
     _nova_test_park_door_state.scope = (void*)_nova_active_scope;
     _nova_test_park_door_state.slot  = _nova_active_slot;
+    /* Point 6 names the ARMING fiber in `scope`: its own dispatches (a
+     * sleep of the waker under its lock) pass the door untouched. */
+    if (point == NOVA_TEST_PARK_DOOR_DEFER_WAKE)
+        _nova_test_park_door_state.scope = (void*)mco_running();
     /* Point 3 adds its bit to what is already there: a fixture arms it
      * while the report of point 1 is still waiting for its reader. */
     if (point != NOVA_TEST_PARK_DOOR_SLOT_FREED && point != NOVA_TEST_PARK_DOOR_DEADLINE_FIRE)
@@ -401,9 +465,14 @@ static inline nova_int nova_fn_park_door_peek(void) {
     return __atomic_load_n(&_nova_test_park_door_state.observations, __ATOMIC_ACQUIRE);
 }
 
-/* Let go of the fiber the door holds at point 1. */
+/* Let go of the fiber the door holds at point 1. At point 6 it is the
+ * waker's exit from under its lock: the dispatch the door held back. */
 static inline nova_unit nova_fn_park_door_release(void) {
     __atomic_fetch_add(&_nova_test_park_door_state.releases, 1, __ATOMIC_ACQ_REL);
+    if (__atomic_exchange_n(&_nova_test_park_door_state.observations, 0, __ATOMIC_ACQ_REL) &
+        NOVA_TEST_PARK_DOOR_OBS_DEFERRED) {
+        nova_goready_dispatch_pending((mco_coro*)_nova_test_park_door_state.scope);
+    }
     return NOVA_UNIT;
 }
 

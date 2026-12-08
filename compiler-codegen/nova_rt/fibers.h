@@ -2310,6 +2310,11 @@ static inline NovaCancelToken* nova_cancel_token_merge2(
  *                        the fiber's TLS is saved: nobody woke it yet.
  *   PARKED  → IDLE      the resuming worker, same point, finding the token:
  *                        it dispatches the fiber itself.
+ *   DESC    → READY_DEFERRED  a waker by CAS that holds a foreign lock
+ *                        (nova_goready_deferred): it won, and owes the
+ *                        dispatch to its own exit from under that lock.
+ *   READY_DEFERRED → IDLE  the same waker after its unlock
+ *                        (nova_goready_dispatch_pending), then it dispatches.
  *   DESC    → IDLE      a waker, by CAS (nova_goready): it won, it dispatches.
  *   DESC    stays      under a waker that lost the CAS above: idempotent.
  *   RUNNING → IDLE      the resumer, after a cooperative yield.
@@ -2335,6 +2340,16 @@ static inline NovaCancelToken* nova_cancel_token_merge2(
 #define NOVA_FIBER_STATE_PARKED  2  /* park called; waiting for wake */
 #define NOVA_FIBER_STATE_DEAD    3  /* mco_status==DEAD; never resume */
 #define NOVA_PARK_DESC           4  /* parked AND fully descheduled */
+/* Vela В2, deferred dispatch (Go runtime/sema.go: a sudog taken off the
+ * queue under the semaphore's lock is readied only after the unlock). A
+ * waker that holds a FOREIGN lock -- the primitive's own -- must not push
+ * the woken fiber into a deque from under it: the fiber would be resumed
+ * at once and turn back on the very lock its waker still holds. The wake
+ * is won under the lock (DESC -> READY_DEFERRED); the fiber is awake but
+ * in no queue, and no resumer may take it (the resume door opens from
+ * IDLE only); the same waker completes the dispatch right after its
+ * unlock (READY_DEFERRED -> IDLE + the dispatch tail). */
+#define NOVA_FIBER_STATE_READY_DEFERRED 5  /* woken; the dispatch is owed */
 
 #define NOVA_PARK_NIL        0
 #define NOVA_PARK_WAIT       1
@@ -2528,6 +2543,7 @@ static inline int32_t nova_park_state_load(mco_coro* co) {
     int32_t w = nova_fiber_word_load(co);
     int32_t status = w & NOVA_FW_STATUS_MASK;
     if (status == NOVA_PARK_DESC) return NOVA_PARK_DESC;
+    if (status == NOVA_FIBER_STATE_READY_DEFERRED) return NOVA_PARK_DISPATCHED;
     if (status == NOVA_FIBER_STATE_PARKED)
         return (w & NOVA_FW_TOKEN) ? NOVA_PARK_DISPATCHED : NOVA_PARK_WAIT;
     if (status == NOVA_FIBER_STATE_RUNNING)
