@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// A probe, not a corpus fixture: it crashes and hangs on the tree it was
+// written against (registry 221.1, №TBD, the cancel racing the scope's exit).
+// No sync primitive: a nested scope bound to a token with one child that
+// finishes at once, and a canceller that cancels after a pseudo-random spin.
+//
+// Runs on this machine, fifteen per configuration:
+//   NOVA_MAXPROCS=1   15 ok
+//   NOVA_MAXPROCS=2   13 ok, 1 SIGSEGV, 1 hang
+//   no limit          12 ok, 3 hangs
+// The defect is rare: a second series at NOVA_MAXPROCS=2 gave 6 ok of 6.
+// Under ThreadSanitizer (NOVA_MAXPROCS=2): 27 reports in one run, among
+// them fibers.h:1851 and fibers.h:1881 of nova_cancel_token_cancel_reason
+// against nova_cancel_token_unbind, and runtime.c:2575 of the cancel walk
+// against nova_scope_free_slot.
+
+module standalone.probe_vela_w6_cancel_vs_scope_exit
+
+import std.concurrency.nvchan.{Chan}
+
+// 2000, not more: at 6000 the probe also picks up the nested-scope hang
+// (the sibling probe nested-scope-channel-hang) and stops distinguishing.
+const ROUNDS int = 2000
+
+fn loop_one(seed int) -> () {
+    mut r = 0
+    while r < ROUNDS {
+        ro tok = CancelToken.new()
+        ro entered = Chan[int].new(1)
+        ro spins = ((r * 1103515245 + 12345 + seed) % 700 + 700) % 700
+        supervised {
+            spawn {
+                match entered.rx.recv() {
+                    Some(_) => ()
+                    None => ()
+                }
+                mut i = 0
+                while i < spins {
+                    i = i + 1
+                }
+                tok.cancel("cancel vs scope exit probe")
+            }
+            spawn {
+                entered.tx.send(1)
+                supervised(cancel: tok) {
+                    spawn {
+                        ()
+                    }
+                }
+            }
+        }
+        r = r + 1
+    }
+}
+
+fn main() {
+    supervised {
+        spawn { loop_one(1) }
+        spawn { loop_one(2) }
+        spawn { loop_one(3) }
+        spawn { loop_one(4) }
+        spawn { loop_one(5) }
+        spawn { loop_one(6) }
+        spawn { loop_one(7) }
+    }
+    println("probe cancel-vs-scope-exit finished")
+}

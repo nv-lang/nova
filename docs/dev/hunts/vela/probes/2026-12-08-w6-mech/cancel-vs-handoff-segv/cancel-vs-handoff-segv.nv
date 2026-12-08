@@ -1,0 +1,495 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// A probe, not a corpus fixture: it crashes on the tree it was written
+// against (registry 221.1, №TBD, the cancel racing the scope's exit).
+//
+// SIGSEGV in 10 of 30 runs with NOVA_MAXPROCS=2, 3 of 30 with 4, 2 of 30
+// without the limit, 0 of 30 with NOVA_MAXPROCS=1 (this machine). Alone at
+// NOVA_MAXPROCS=2, twelve runs per site: CountDownLatch.await and
+// WaitGroup.wait crashed once each, Once.call_once hung once; a site alone
+// reproduces too slowly to bisect on, run the whole probe.
+//
+// Two crash shapes under gdb:
+//   - nova_cancel_token_cancel_reason, fibers.h:1881
+//     (`t->bound_scope->bound_token`): the canceller's tok.cancel() races
+//     the exit of the scope bound to the token; the pointer is read
+//     without synchronization against the owner's unbind, as the comment
+//     above the line says;
+//   - nova_sched_wait_interrupted, nova_sched.h:862: nova_aint_load through
+//     0x19 from a pre-cancel record of a fiber parking in a channel receive
+//     or in a sync wait. Interleaving not derived.
+//
+// Rule V6 of docs/dev/mn-coding-conventions.md section 16 (one outcome per
+// wait), probed:
+module standalone.probe_vela_w6_cancel_vs_handoff_segv
+
+import std.runtime.sync.{Mutex, RwLock, Semaphore, CountDownLatch, WaitGroup, Barrier, Once, AtomicBoolCell, AtomicIntCell, fiber_wake_token, fiber_wake, fiber_park_until}
+import std.concurrency.nvchan.{Chan}
+import std.time.duration
+
+// Longer than any round: the holder's untimed take of its primitive.
+fn long() -> Duration => 10.to_seconds()
+
+// Iterations of the whole race budget; keeps a round under a millisecond.
+const ROUNDS int = 400
+const SPAN int = 4000
+// The releaser's Barrier wait: it is alone in the round when A is cancelled.
+const ALONE_MS int = 5
+
+fn spin(n int) -> () {
+    mut i = 0
+    while i < n {
+        i = i + 1
+    }
+}
+
+// The canceller of a round: starts on `start` and cancels after its share
+// of the spin budget. The releaser starts from the same signal and spins
+// the rest of the budget, so over the rounds the cancel lands before the
+// release, at it, and after it. The split is read from a cell: a closure
+// would have to cross a fiber boundary.
+fn canceller(start ChanRx[int], split AtomicIntCell, tok CancelToken) -> () {
+    match start.recv() {
+        Some(_) => ()
+        None => ()
+    }
+    spin(split.load())
+    tok.cancel("cancel vs handoff probe")
+}
+
+fn next_split(seed AtomicIntCell) -> int {
+    ro s = seed.fetch_add(1)
+    ro x = (s * 1103515245 + 12345) % 2147483647
+    x % SPAN
+}
+
+fn site_mutex(seed AtomicIntCell, bad AtomicIntCell) -> () {
+    mut r = 0
+    while r < ROUNDS {
+        ro m = Mutex.new()
+        ro tok = CancelToken.new()
+        ro held = Chan[int].new(1)
+        ro go_a = Chan[int].new(1)
+        ro entered = Chan[int].new(1)
+        ro start = Chan[int].new(1)
+        ro split = AtomicIntCell.new(0)
+        ro got = AtomicBoolCell.new(false)
+        supervised {
+            spawn { canceller(start.rx, split, tok) }
+            spawn {
+                // The holder: takes the lock first, releases it in the race.
+                ro locked = m.lock_for(long())
+                held.tx.send(1)
+                match go_a.rx.recv() {
+                    Some(_) => ()
+                    None => ()
+                }
+                match entered.rx.recv() {
+                    Some(_) => ()
+                    None => ()
+                }
+                split.store(next_split(seed))
+                start.tx.send(1)
+                spin(SPAN - 1 - split.load())
+                m.unlock()
+            }
+            spawn {
+                match held.rx.recv() {
+                    Some(_) => ()
+                    None => ()
+                }
+                go_a.tx.send(1)
+                supervised(cancel: tok) {
+                    spawn {
+                        entered.tx.send(1)
+                        consume lg = m.lock()
+                        got.store(true)
+                        lg.unlock()
+                    }
+                }
+            }
+        }
+        if !m.try_lock() {
+            bad.fetch_add(1)
+        } else {
+            m.unlock()
+        }
+        r = r + 1
+    }
+}
+
+fn site_rwlock(seed AtomicIntCell, bad AtomicIntCell) -> () {
+    mut r = 0
+    while r < ROUNDS {
+        ro rw = RwLock.new()
+        ro tok = CancelToken.new()
+        ro held = Chan[int].new(1)
+        ro go_a = Chan[int].new(1)
+        ro entered = Chan[int].new(1)
+        ro start = Chan[int].new(1)
+        ro split = AtomicIntCell.new(0)
+        ro got = AtomicBoolCell.new(false)
+        supervised {
+            spawn { canceller(start.rx, split, tok) }
+            spawn {
+                ro rd = rw.read_for(long())
+                held.tx.send(1)
+                match go_a.rx.recv() {
+                    Some(_) => ()
+                    None => ()
+                }
+                match entered.rx.recv() {
+                    Some(_) => ()
+                    None => ()
+                }
+                split.store(next_split(seed))
+                start.tx.send(1)
+                spin(SPAN - 1 - split.load())
+                rw.read_unlock()
+            }
+            spawn {
+                match held.rx.recv() {
+                    Some(_) => ()
+                    None => ()
+                }
+                go_a.tx.send(1)
+                supervised(cancel: tok) {
+                    spawn {
+                        entered.tx.send(1)
+                        consume g = rw.write()
+                        got.store(true)
+                        g.unlock()
+                    }
+                }
+            }
+        }
+        if rw.reader_count() != 0 || rw.is_write_locked() || !rw.try_write() {
+            bad.fetch_add(1)
+        } else {
+            rw.write_unlock()
+        }
+        r = r + 1
+    }
+}
+
+fn site_semaphore(seed AtomicIntCell, bad AtomicIntCell) -> () {
+    mut r = 0
+    while r < ROUNDS {
+        mut sem = Semaphore.new(0)
+        ro tok = CancelToken.new()
+        ro go_a = Chan[int].new(1)
+        ro entered = Chan[int].new(1)
+        ro start = Chan[int].new(1)
+        ro split = AtomicIntCell.new(0)
+        ro got = AtomicBoolCell.new(false)
+        supervised {
+            spawn { canceller(start.rx, split, tok) }
+            spawn {
+                match go_a.rx.recv() {
+                    Some(_) => ()
+                    None => ()
+                }
+                match entered.rx.recv() {
+                    Some(_) => ()
+                    None => ()
+                }
+                split.store(next_split(seed))
+                start.tx.send(1)
+                spin(SPAN - 1 - split.load())
+                sem.release()
+            }
+            spawn {
+                go_a.tx.send(1)
+                supervised(cancel: tok) {
+                    spawn {
+                        entered.tx.send(1)
+                        consume p = sem.acquire()
+                        got.store(true)
+                    }
+                }
+            }
+        }
+        // Exactly one permit: either the releaser's, left on the semaphore
+        // when A was cancelled, or the one A took and its cleanup gave back.
+        if sem.available_permits() != 1 {
+            bad.fetch_add(1)
+        }
+        r = r + 1
+    }
+}
+
+fn site_latch(seed AtomicIntCell, bad AtomicIntCell) -> () {
+    mut r = 0
+    while r < ROUNDS {
+        mut latch = CountDownLatch.new(1)
+        ro tok = CancelToken.new()
+        ro go_a = Chan[int].new(1)
+        ro entered = Chan[int].new(1)
+        ro start = Chan[int].new(1)
+        ro split = AtomicIntCell.new(0)
+        ro got = AtomicBoolCell.new(false)
+        supervised {
+            spawn { canceller(start.rx, split, tok) }
+            spawn {
+                match go_a.rx.recv() {
+                    Some(_) => ()
+                    None => ()
+                }
+                match entered.rx.recv() {
+                    Some(_) => ()
+                    None => ()
+                }
+                split.store(next_split(seed))
+                start.tx.send(1)
+                spin(SPAN - 1 - split.load())
+                latch.count_down()
+            }
+            spawn {
+                go_a.tx.send(1)
+                supervised(cancel: tok) {
+                    spawn {
+                        entered.tx.send(1)
+                        latch.await()
+                        got.store(true)
+                    }
+                }
+            }
+        }
+        if latch.current_count() != 0 {
+            bad.fetch_add(1)
+        }
+        r = r + 1
+    }
+}
+
+fn site_waitgroup(seed AtomicIntCell, bad AtomicIntCell) -> () {
+    mut r = 0
+    while r < ROUNDS {
+        mut wg = WaitGroup.new()
+        wg.add(1)
+        ro tok = CancelToken.new()
+        ro go_a = Chan[int].new(1)
+        ro entered = Chan[int].new(1)
+        ro start = Chan[int].new(1)
+        ro split = AtomicIntCell.new(0)
+        ro got = AtomicBoolCell.new(false)
+        supervised {
+            spawn { canceller(start.rx, split, tok) }
+            spawn {
+                match go_a.rx.recv() {
+                    Some(_) => ()
+                    None => ()
+                }
+                match entered.rx.recv() {
+                    Some(_) => ()
+                    None => ()
+                }
+                split.store(next_split(seed))
+                start.tx.send(1)
+                spin(SPAN - 1 - split.load())
+                wg.done()
+            }
+            spawn {
+                go_a.tx.send(1)
+                supervised(cancel: tok) {
+                    spawn {
+                        entered.tx.send(1)
+                        wg.wait()
+                        got.store(true)
+                    }
+                }
+            }
+        }
+        r = r + 1
+    }
+}
+
+fn site_barrier(seed AtomicIntCell) -> () {
+    mut r = 0
+    while r < ROUNDS {
+        mut bar = Barrier.new(2)
+        ro tok = CancelToken.new()
+        ro go_a = Chan[int].new(1)
+        ro entered = Chan[int].new(1)
+        ro start = Chan[int].new(1)
+        ro split = AtomicIntCell.new(0)
+        ro got = AtomicBoolCell.new(false)
+        supervised {
+            spawn { canceller(start.rx, split, tok) }
+            spawn {
+                match go_a.rx.recv() {
+                    Some(_) => ()
+                    None => ()
+                }
+                match entered.rx.recv() {
+                    Some(_) => ()
+                    None => ()
+                }
+                // The second party's arrival is the handoff. Its wait is
+                // timed: when A is cancelled the round has one live party,
+                // and that timeout breaks the barrier (the primitive's contract).
+                split.store(next_split(seed))
+                start.tx.send(1)
+                spin(SPAN - 1 - split.load())
+                if !bar.is_broken() {
+                    match bar.wait_for(ALONE_MS.to_millis()) {
+                        Some(_) => ()
+                        None => ()
+                    }
+                }
+            }
+            spawn {
+                go_a.tx.send(1)
+                supervised(cancel: tok) {
+                    spawn {
+                        entered.tx.send(1)
+                        ro idx = bar.wait()
+                        got.store(true)
+                    }
+                }
+            }
+        }
+        r = r + 1
+    }
+}
+
+fn noop() -> () => ()
+
+fn site_once(seed AtomicIntCell, bad AtomicIntCell) -> () {
+    mut r = 0
+    while r < ROUNDS {
+        mut once = Once.new()
+        ro tok = CancelToken.new()
+        ro go_a = Chan[int].new(1)
+        ro entered = Chan[int].new(1)
+        ro start = Chan[int].new(1)
+        ro split = AtomicIntCell.new(0)
+        ro got = AtomicBoolCell.new(false)
+        supervised {
+            spawn { canceller(start.rx, split, tok) }
+            spawn {
+                // The runner: wins the Once and commits it in the race.
+                match once.start() {
+                    Some(consume g) => {
+                        go_a.tx.send(1)
+                        match entered.rx.recv() {
+                            Some(_) => ()
+                            None => ()
+                        }
+                        split.store(next_split(seed))
+                        start.tx.send(1)
+                        spin(SPAN - 1 - split.load())
+                        g.commit()
+                    }
+                    None => go_a.tx.send(1)
+                }
+            }
+            spawn {
+                match go_a.rx.recv() {
+                    Some(_) => ()
+                    None => ()
+                }
+                supervised(cancel: tok) {
+                    spawn {
+                        entered.tx.send(1)
+                        once.call_once(noop)
+                        got.store(true)
+                    }
+                }
+            }
+        }
+        if !once.is_completed() {
+            bad.fetch_add(1)
+        }
+        r = r + 1
+    }
+}
+
+fn site_park_until(seed AtomicIntCell, bad AtomicIntCell) -> () {
+    mut r = 0
+    while r < ROUNDS {
+        ro tok = CancelToken.new()
+        ro go_a = Chan[int].new(1)
+        ro entered = Chan[int].new(1)
+        ro start = Chan[int].new(1)
+        ro split = AtomicIntCell.new(0)
+        ro token = Chan[WakeToken].new(1)
+        ro flag = AtomicBoolCell.new(false)
+        ro got = AtomicBoolCell.new(false)
+        supervised {
+            spawn { canceller(start.rx, split, tok) }
+            spawn {
+                match go_a.rx.recv() {
+                    Some(_) => ()
+                    None => ()
+                }
+                match entered.rx.recv() {
+                    Some(_) => ()
+                    None => ()
+                }
+                match token.rx.recv() {
+                    Some(t) => {
+                        split.store(next_split(seed))
+                        start.tx.send(1)
+                        spin(SPAN - 1 - split.load())
+                        flag.store(true)
+                        fiber_wake(t)
+                    }
+                    None => ()
+                }
+            }
+            spawn {
+                go_a.tx.send(1)
+                supervised(cancel: tok) {
+                    spawn {
+                        token.tx.send(fiber_wake_token())
+                        entered.tx.send(1)
+                        match fiber_park_until(|| flag.load(), None) {
+                            ParkOutcome.ParkWoken => got.store(true)
+                            ParkOutcome.ParkTimedOut => ()
+                        }
+                    }
+                }
+            }
+        }
+        // A returned only with the predicate true, or not at all.
+        if !flag.load() && got.load() {
+            bad.fetch_add(1)
+        }
+        r = r + 1
+    }
+}
+
+fn main() {
+    ro seed = AtomicIntCell.new(1)
+    ro bad_mutex = AtomicIntCell.new(0)
+    ro bad_rwlock = AtomicIntCell.new(0)
+    ro bad_semaphore = AtomicIntCell.new(0)
+    ro bad_latch = AtomicIntCell.new(0)
+    ro bad_waitgroup = AtomicIntCell.new(0)
+    ro bad_once = AtomicIntCell.new(0)
+    ro bad_park = AtomicIntCell.new(0)
+
+    // One site at a time: seven such loops as siblings load the nested
+    // scope lifecycle rather than the wait (registry 221.1, №TBD, the
+    // nested supervised channel hang).
+    site_mutex(seed, bad_mutex)
+    site_rwlock(seed, bad_rwlock)
+    site_semaphore(seed, bad_semaphore)
+    site_latch(seed, bad_latch)
+    site_waitgroup(seed, bad_waitgroup)
+    site_barrier(seed)
+    site_once(seed, bad_once)
+    site_park_until(seed, bad_park)
+
+    mut ok = true
+    ro total = bad_mutex.load() + bad_rwlock.load() + bad_semaphore.load() +
+        bad_latch.load() + bad_waitgroup.load() +
+        bad_once.load() + bad_park.load()
+    if total != 0 {
+        println("VIOLATION: ${total} inconsistent round(s): mutex=${bad_mutex.load()} rwlock=${bad_rwlock.load()} semaphore=${bad_semaphore.load()} latch=${bad_latch.load()} waitgroup=${bad_waitgroup.load()} once=${bad_once.load()} park=${bad_park.load()}")
+        ok = false
+    }
+    if ok {
+        println("probe cancel-vs-handoff-segv finished")
+    }
+}

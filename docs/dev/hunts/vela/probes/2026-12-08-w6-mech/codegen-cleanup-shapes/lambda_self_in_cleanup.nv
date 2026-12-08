@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// A probe, not a corpus fixture (registry 221.1, №TBD): a lambda written in
+// the body of a consume cleanup and reading a field of `self` passes
+// `nova check` and fails in the C compiler with «use of undeclared identifier
+// 'nova_self'» inside the lambda body.
+
+module standalone.probe_vela_w6_lambda_self_in_cleanup
+
+import std.runtime.sync.{AtomicBoolCell, ParkOutcome, fiber_park_until}
+
+type Shield consume {
+    flag AtomicBoolCell,
+}
+
+fn Shield consume @cleanup(_outcome ScopeOutcome) -> () => {
+    match fiber_park_until(|| self.flag.load(), None) {
+        ParkOutcome.ParkWoken => ()
+        ParkOutcome.ParkTimedOut => ()
+    }
+}
+
+fn use_shield(flag AtomicBoolCell) -> () {
+    consume s = Shield { flag }
+    ()
+}
+
+fn main() {
+    ro flag = AtomicBoolCell.new(true)
+    use_shield(flag)
+    println("probe lambda_self_in_cleanup finished")
+}
