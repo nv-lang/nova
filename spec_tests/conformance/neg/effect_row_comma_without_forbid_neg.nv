@@ -1,0 +1,12 @@
+// EXPECT_COMPILE_ERROR E_EFFECT_ROW_EXPECT_FORBID
+//
+// Plan 279 Э1.в (D493 §3): after the comma of an effect row only `forbid`
+// may follow — a comma is not a separator for the row's own effects.
+module neg.effect_row_comma_without_forbid_neg
+
+// nova:expect E_EFFECT_ROW_EXPECT_FORBID -- a comma in the row, then an effect name instead of `forbid` (D493 §3)
+fn takes(f fn() Job Io, Db -> int) -> int => f()
+
+fn main() Job Io -> () {
+    ()
+}

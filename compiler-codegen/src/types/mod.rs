@@ -748,6 +748,7 @@ mod resolved_type_tests {
             return_type: None,
             effects: vec![named(&["Fail"], vec![named(&["MyErr"], vec![])])],
             extern_abi: None,
+            forbid: vec![],
             span: Span::dummy(),
         };
         match ResolvedType::from_type_ref(&func) {
@@ -774,6 +775,7 @@ mod resolved_type_tests {
             return_type: None,
             effects: vec![named(&["Db"], vec![named(&["std", "Conn"], vec![])])],
             extern_abi: None,
+            forbid: vec![],
             span: Span::dummy(),
         };
         if let ResolvedType::Func { effects, .. } = ResolvedType::from_type_ref(&func2) {
@@ -10025,6 +10027,7 @@ impl<'a> TypeCheckCtx<'a> {
                     sb.return_type.clone().unwrap_or(TypeRef::Unit(value.span)),
                 )),
                 extern_abi: None,
+                forbid: Vec::new(),
                 span: value.span,
             }),
             ExprKind::ClosureLight { params: lp, body, .. } => {
@@ -10050,6 +10053,7 @@ impl<'a> TypeCheckCtx<'a> {
                     effects: Vec::new(),
                     return_type: Some(Box::new(ret)),
                     extern_abi: None,
+                    forbid: Vec::new(),
                     span: value.span,
                 })
             }
@@ -19477,6 +19481,7 @@ impl<'a> TypeCheckCtx<'a> {
                         effects: Vec::new(),
                         return_type: return_type.clone(),
                         extern_abi: None,
+                        forbid: Vec::new(),
                         span: call_span,
                     }),
                     params.len(),
@@ -24993,6 +24998,7 @@ impl<'a> TypeCheckCtx<'a> {
                 effects: Vec::new(),
                 return_type: sb.return_type.clone().map(Box::new),
                 extern_abi: None,
+                forbid: Vec::new(),
                 span: sb.span,
             };
             if !typeref_equal(&param_func, &arg_func) {
@@ -26821,6 +26827,7 @@ impl<'a> TypeCheckCtx<'a> {
                             effects: f.effects.clone(),
                             return_type: f.return_type.clone().map(Box::new),
                             extern_abi: None,
+                            forbid: Vec::new(),
                             span: expr.span,
                         });
                     }
@@ -27351,6 +27358,7 @@ impl<'a> TypeCheckCtx<'a> {
                                         effects: Vec::new(),
                                         return_type: Some(Box::new(ret)),
                                         extern_abi: None,
+                                        forbid: Vec::new(),
                                         span: expr.span,
                                     });
                                 }
@@ -33451,6 +33459,11 @@ fn check_generic_bound_declarations(
             }
         }
     }
+    // Plan 279 Э1.а (D493 §2): the kind word of an effect-row variable
+    // (`[E effects]`) and the `forbid` list of a row bound (`[E forbid …]`)
+    // are not protocol bounds. The parser keeps them off `bounds`, in
+    // `GenericParam::effects_bound` / `GenericParam::forbid`, so they never
+    // reach `check_bound` and raise no `E_BOUND_UNKNOWN`.
     let check_bound = |b: &TypeRef, errors: &mut Vec<Diagnostic>| {
         let TypeRef::Named { path, span, .. } = b else { return; };
         let Some(name) = path.last() else { return; };
@@ -44345,11 +44358,12 @@ fn subst_typeref(t: &TypeRef, subst: &HashMap<String, TypeRef>) -> TypeRef {
         // the type parameters too -- `id_of fn(T) -> u64` at `Repo[User]` is
         // `fn(User) -> u64`. Cloned as-is, a closure in such a field got no
         // parameter type and codegen defaulted it to `nova_int`.
-        TypeRef::Func { params, effects, return_type, extern_abi, span } => TypeRef::Func {
+        TypeRef::Func { params, effects, return_type, extern_abi, forbid, span } => TypeRef::Func {
             params: params.iter().map(|p| subst_typeref(p, subst)).collect(),
             effects: effects.clone(),
             return_type: return_type.as_ref().map(|r| Box::new(subst_typeref(r, subst))),
             extern_abi: extern_abi.clone(),
+            forbid: forbid.clone(),
             span: *span,
         },
         // Protocol/Unit -- nothing here names a type parameter the callers need.
@@ -59711,11 +59725,12 @@ fn ffi_subst_apply(ty: &TypeRef, subst: &HashMap<String, TypeRef>) -> TypeRef {
         }
         TR::Mut(inner, span) => TR::Mut(Box::new(ffi_subst_apply(inner, subst)), *span),
         TR::Uninit(inner, span) => TR::Uninit(Box::new(ffi_subst_apply(inner, subst)), *span),
-        TR::Func { params, effects, return_type, extern_abi, span } => TR::Func {
+        TR::Func { params, effects, return_type, extern_abi, forbid, span } => TR::Func {
             params: params.iter().map(|p| ffi_subst_apply(p, subst)).collect(),
             effects: effects.clone(),
             return_type: return_type.as_ref().map(|r| Box::new(ffi_subst_apply(r, subst))),
             extern_abi: extern_abi.clone(),
+            forbid: forbid.clone(),
             span: *span,
         },
         other => other.clone(),

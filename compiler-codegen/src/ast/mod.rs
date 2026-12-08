@@ -991,12 +991,20 @@ pub struct GenericParam {
     /// как consume-obligations (must be consumed before scope-exit).
     /// Backward-compat: без bound — silent-ignore (D133 default).
     pub consume_bound: bool,
+    /// Plan 279 Э1.а (D493 §2): `[E effects]` — the parameter is an effect-row
+    /// VARIABLE. The kind word `effects` is not a protocol name, so it is not
+    /// stored in `bounds`.
+    pub effects_bound: bool,
+    /// Plan 279 Э1.б (D493 §3): `[E forbid Exclusive Db]` — effects the row
+    /// variable must NOT carry. `forbid` itself names the kind of `E`, so
+    /// `effects_bound` stays false for this form.
+    pub forbid: Vec<TypeRef>,
 }
 
 impl GenericParam {
     /// Helper для legacy кода: если bound не нужен.
     pub fn unbounded(name: String, span: Span) -> Self {
-        Self { name, bounds: Vec::new(), default: None, span, consume_bound: false }
+        Self { name, bounds: Vec::new(), default: None, span, consume_bound: false, effects_bound: false, forbid: Vec::new() }
     }
 
     /// Plan 101.3 helper: первый bound (legacy single-bound API).
@@ -1933,6 +1941,10 @@ pub enum TypeRef {
         return_type: Option<Box<TypeRef>>,
         /// D353: `Some("C")` для `*extern "C" fn`, `None` для Nova-ABI `*fn`.
         extern_abi: Option<String>,
+        /// Plan 279 Э1.в (D493 §3): effects the concrete row must NOT carry,
+        /// written after a comma — `fn() Job Io, forbid Db -> ()`. Empty for
+        /// every row without a `forbid` clause.
+        forbid: Vec<TypeRef>,
         span: Span,
     },
     /// Plan 97 Ф.2 (D53 §628, D142): анонимный protocol-тип в позиции
@@ -3659,6 +3671,7 @@ mod typeref_uses_any_type_param_tests {
             return_type: Some(Box::new(named(&["bool"]))),
             effects: vec![],
             extern_abi: None,
+            forbid: vec![],
             span: sp(),
         };
         assert!(ty.uses_any_type_param(&params));
@@ -3672,6 +3685,7 @@ mod typeref_uses_any_type_param_tests {
             return_type: Some(Box::new(named(&["U"]))),
             effects: vec![],
             extern_abi: None,
+            forbid: vec![],
             span: sp(),
         };
         assert!(ty.uses_any_type_param(&params));
@@ -3749,6 +3763,7 @@ mod typeref_uses_any_type_param_tests {
             return_type: Some(Box::new(named(&["bool"]))),
             effects: vec![],
             extern_abi: None,
+            forbid: vec![],
             span: sp(),
         };
         assert!(!ty.uses_any_type_param(&params));

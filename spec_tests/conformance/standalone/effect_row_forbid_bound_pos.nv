@@ -1,0 +1,19 @@
+// EXPECT_STDOUT row:bound
+//
+// Plan 279 Э1.б (D493 §3): `forbid` as a bound of a row variable —
+// `[E forbid Exclusive Db]`, with no kind word: `forbid` itself names the
+// kind of E. Before: `expected type, got forbid`. Parsing and storage only;
+// the names after `forbid` are not resolved here (the marker table is Э3.а).
+// A call that instantiates E is refused until the propagation of Э1.д, so
+// `main` does not call `run`.
+module standalone.effect_row_forbid_bound_pos
+
+fn run[E forbid Exclusive Db](f fn() E -> ()) E -> () => f()
+
+fn plain() -> () {
+    ()
+}
+
+fn main() -> () {
+    println("row:bound")
+}

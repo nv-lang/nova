@@ -1,0 +1,19 @@
+// EXPECT_STDOUT row:declared
+//
+// Plan 279 Э1.а (D493 §2): `[E effects]` declares E as an effect-ROW VARIABLE.
+// The kind word `effects` is not a protocol name, so the declaration raises no
+// `E_BOUND_UNKNOWN` (before: `[E effects]` parsed as a protocol bound named
+// `effects` and was refused as unknown). Parsing and storage only: a call that
+// instantiates E is refused until the propagation of Э1.д, so `main` does not
+// call `run`.
+module standalone.effect_row_var_pos
+
+fn run[E effects](f fn() E -> ()) E -> () => f()
+
+fn io_fn() Io -> () {
+    ()
+}
+
+fn main() Io -> () {
+    println("row:declared")
+}
