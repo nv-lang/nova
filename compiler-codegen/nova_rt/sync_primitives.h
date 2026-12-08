@@ -3050,7 +3050,15 @@ static inline void _nova_thread_probe_hold(nova_int held_ns) {
 }
 
 /* Join the thread. The timed lock reports a deadline as negated CPU time;
- * a thread that never started as a full spin (the hold). */
+ * a thread that never started as a full spin (the hold).
+ *
+ * The negated value is always strictly negative: -(cpu + 1). A thread that
+ * slept through its whole deadline can have burned NO measurable CPU --
+ * GetThreadTimes of Windows counts in units of 15.6 ms, so a 100 ms sleep
+ * reads as 0 -- and the plain negation of zero is zero, which the caller
+ * reads as "the lock was granted" (the carrier thread_waiter_bounded.nv
+ * reported exactly that on MSVC). One nanosecond of offset keeps the two
+ * outcomes apart whatever the clock's resolution. */
 static inline nova_int _nova_thread_probe_join(NovaThreadProbeRun* r, nova_int held_ns) {
     if (!r->started) return held_ns;
 #if defined(_WIN32)
@@ -3061,7 +3069,7 @@ static inline nova_int _nova_thread_probe_join(NovaThreadProbeRun* r, nova_int h
 #endif
     if (r->c.cpu_ns < 0) return held_ns;
     if (r->c.kind == NOVA_THREAD_PROBE_LOCK_FOR && !r->c.acquired)
-        return (nova_int)-r->c.cpu_ns;
+        return (nova_int)-(r->c.cpu_ns + 1);
     return (nova_int)r->c.cpu_ns;
 }
 
