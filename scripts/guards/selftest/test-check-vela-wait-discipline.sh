@@ -7,8 +7,12 @@
 # ОБА свойства:
 #   (1) ЛОВИТ нарушение — каждый из пяти счётчиков краснеет на новом сайте,
 #       жёсткое правило краснеет на отложенном отпирании вне nova_gopark;
+#       раздел В (сгенерированный C OnceCell/Lazy) краснеет на будении по
+#       слоту, ожидании без предела, пробуждении после отпирания, будении не по
+#       узлу, паре слов состояния и отсутствующем компиляторе;
 #   (2) НЕ ловит законный случай — равенство базе, снижение, обнуление колбэка,
-#       строка-объявление, сторонние и тестовые файлы, реальная репа.
+#       строка-объявление, сторонние и тестовые файлы, реальная репа, C,
+#       который ждёт по правилам.
 #
 # Игрушечная репа собирается с КОПИЕЙ стража и своей базой: страж читает базу
 # рядом с собой, поэтому натравливать его на чужой каталог нельзя.
@@ -112,6 +116,78 @@ run "$tmp/third"; check "НЕ ловит minicoro.h и test_*.c" 0 $?
 
 # (11) НЕ ловит реальную репу (страж не ломает себя).
 run "$REPO_ROOT"; check "НЕ ловит реальную репу" 0 $?
+
+# ── Раздел В: сгенерированный C OnceCell[T] / Lazy[T] ──────────────────────
+# Носитель есть в игрушечной репе, компилятор — подставной ($NOVA_BIN): он
+# «собирает» носитель, записывая $FAKE_C в C-файл рядом с -o.
+
+mk_toy_cg() { # $1 = каталог, $2 = содержимое сгенерированного C
+    mk_toy "$1"
+    mkdir -p "$1/spec_tests/conformance/standalone"
+    : > "$1/spec_tests/conformance/standalone/oncecell_lazy_wait_rules.nv"
+    cat > "$1/fake-nova.sh" <<'SH'
+#!/usr/bin/env bash
+# Подставной компилятор: $FAKE_C становится C-файлом сборки.
+out=""
+while [ $# -gt 0 ]; do
+    if [ "$1" = "-o" ]; then out="$2"; shift 2; else shift; fi
+done
+printf '%s\n' "$FAKE_C" > "$(dirname "$out")/gen.c"
+SH
+    chmod +x "$1/fake-nova.sh"
+    printf '%s\n' "$2" > "$1/fake.c"
+}
+
+run_cg() { # $1 = репа; C — из fake.c, куда его положил mk_toy_cg
+    FAKE_C="$(cat "$1/fake.c")" NOVA_BIN="$1/fake-nova.sh" bash "$1/scripts/guards/check-vela-wait-discipline.sh" "$1" >/dev/null 2>&1
+}
+
+# Ожидание по правилам: узел опубликован до ожидания, один вход ядра, список
+# взят и разбужен по указателю под замком.
+CG_GOOD='static inline int Nova_OnceCell____nova_int_method_get_or_init(void* _c) {
+    nova_park_mutex_lock(&_c->mu);
+    NovaOnceWaiter w; _nova_node_init(&w.node);
+    w.next = _c->waiters; _c->waiters = &w;
+    if (!_nova_wait_handoff(&_h, &w.node, -1)) nova_sync_throw_wait_cancel(&_h);
+    nova_park_mutex_lock(&_c->mu);
+    _c->waiters = NULL;
+    _nova_node_wake(&w.node, 1);
+    nova_park_mutex_unlock(&_c->mu);
+}'
+
+# (12) НЕ ловит сгенерированный C, который ждёт по правилам.
+mk_toy_cg "$tmp/cg_good" "$CG_GOOD"; run_cg "$tmp/cg_good"
+check "НЕ ловит ожидание по правилам в сгенерированном C" 0 $?
+
+# (13) ЛОВИТ: будит по слоту (правило 2).
+mk_toy_cg "$tmp/cg_wake" "$CG_GOOD
+void x(void) { nova_sched_wake(s, 1); }"; run_cg "$tmp/cg_wake"
+check "ловит nova_sched_wake( в сгенерированном C" 1 $?
+
+# (14) ЛОВИТ: ожидание без предела (правило 4).
+mk_toy_cg "$tmp/cg_spin" "${CG_GOOD/    nova_park_mutex_lock(&_c->mu);\n    NovaOnceWaiter/    for (;;) { _nova_cpu_yield(); }\n    nova_park_mutex_lock(&_c->mu);\n    NovaOnceWaiter}"; run_cg "$tmp/cg_spin"
+check "ловит for(;;) в теле ожидания" 1 $?
+
+# (15) ЛОВИТ: будит после отпирания замка (правила 2, 3).
+mk_toy_cg "$tmp/cg_late" "$(printf '%s\n' "$CG_GOOD" | sed -e '/_nova_node_wake/d' -e 's|    nova_park_mutex_unlock(&_c->mu);|    nova_park_mutex_unlock(&_c->mu); _nova_node_wake(\&w.node, 1);|')"; run_cg "$tmp/cg_late"
+check "ловит пробуждение после отпирания замка" 1 $?
+
+# (16) ЛОВИТ: будит не по узлу ожидающего (правило 2).
+mk_toy_cg "$tmp/cg_nowake" "$(printf '%s\n' "$CG_GOOD" | sed -e '/_nova_node_wake/d')"; run_cg "$tmp/cg_nowake"
+check "ловит ожидание без пробуждения по указателю" 1 $?
+
+# (17) ЛОВИТ: пара слов состояния вместо одного (правило 6).
+mk_toy_cg "$tmp/cg_state" "$CG_GOOD
+void y(void) { if (c->has_value) x(); }"; run_cg "$tmp/cg_state"
+check "ловит has_value рядом со state" 1 $?
+
+# (18) ЛОВИТ: носитель есть, компилятор не собран.
+mk_toy_cg "$tmp/cg_nobin" "$CG_GOOD"
+NOVA_BIN="$tmp/cg_nobin/no-such-nova" bash "$tmp/cg_nobin/scripts/guards/check-vela-wait-discipline.sh" "$tmp/cg_nobin" >/dev/null 2>&1
+check "ловит отсутствующий компилятор при наличии носителя" 1 $?
+
+# (19) НЕ ловит репу без носителя: раздел В пропущен (игрушечные репы выше).
+run "$tmp/clean"; check "НЕ ловит репу без носителя раздела В" 0 $?
 
 if [ "$fails" -ne 0 ]; then
     echo "самотест check-vela-wait-discipline: FAIL ($fails)" >&2

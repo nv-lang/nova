@@ -28,13 +28,34 @@
 #      запер, и сразу (правило 3); «воркер отпирает потом» из второго места —
 #      это тот класс, на котором держится остаток D442.
 #
+# В. СГЕНЕРИРОВАННЫЙ C (базы нет, нарушение = красный): C-код OnceCell[T] и
+#    Lazy[T] пишет компилятор (compiler-codegen/src/codegen/emit_c.rs), а не
+#    рука в nova_rt — раздел А его не видит, и он будил по слоту и крутился в
+#    for(;;) вне базы. Страж собирает носитель
+#    spec_tests/conformance/standalone/oncecell_lazy_wait_rules.nv,
+#    оставляет C (--keep-artifacts) и читает два тела, которые ждут:
+#    get_or_init() и force() каждой инстанции.
+#      codegen_wait_by_slot   — nova_sched_wake( в сгенерированном C [правило 2]
+#      codegen_wait_spin      — for(;;) / while (1) / _nova_cpu_yield в теле
+#                               ожидания [правило 4]
+#      codegen_wait_node      — узел ожидающего опубликован до ожидания
+#                               (_nova_node_init) и ожидание идёт через один
+#                               вход ядра (_nova_wait_handoff) [правило 2]
+#      codegen_wake_order     — будящий берёт список и будит по указателю
+#                               (_nova_node_wake) ПОД замком примитива, до его
+#                               отпирания [правила 2, 3, 6]
+#      codegen_state_words    — состояние клетки — одно слово `state` [правило 6]
+#    Компилятор: $NOVA_BIN, иначе nova-cli/target/release/nova. Нет носителя —
+#    раздел пропущен (игрушечная репа самотеста); носитель есть, компилятора
+#    нет — красный.
+#
 # НЕ ПРОВЕРЯЕТ: качество самих сайтов (ratchet судит число, не смысл — норму
 #    судит приёмка); правило 1 (одно слово состояния — его держит §0.5 и
-#    check-single-mco-resume); правило 6 и 8 — их держат фикстуры.
+#    check-single-mco-resume); правило 8 — его держат фикстуры.
 #
 # ИСПОЛЬЗОВАНИЕ:
 #   scripts/guards/check-vela-wait-discipline.sh [корень-репы]
-# Выход: 0 — все счётчики ≤ базы и жёсткое правило цело; 1 — рост или
+# Выход: 0 — все счётчики ≤ базы и жёсткие правила целы; 1 — рост или
 # нарушение жёсткого правила (печатает какой счётчик и на сколько).
 # План: docs/plans/278-defect-hunter-agent.md (трек vela — приёмка разработок
 #   Vela охотой по клеткам «модуль × правило»). Реестр 221.1: записи №TBD
@@ -115,6 +136,117 @@ if [ -n "$deferred_bad" ]; then
     status=1
 else
     echo "  = deferred_unlock: только nova_sched.h"
+fi
+
+# В. Сгенерированный C OnceCell[T] / Lazy[T].
+CARRIER="$REPO_ROOT/spec_tests/conformance/standalone/oncecell_lazy_wait_rules.nv"
+if [ ! -f "$CARRIER" ]; then
+    echo "  - codegen: нет носителя $CARRIER — раздел пропущен"
+else
+    NOVA_BIN="${NOVA_BIN:-$REPO_ROOT/nova-cli/target/release/nova}"
+    if [ ! -x "$NOVA_BIN" ]; then
+        echo "  ✗ codegen: компилятор не собран ($NOVA_BIN; cd nova-cli && cargo build --release)" >&2
+        status=1
+    else
+        if [ -n "${BB_THREAD_STORAGE:-}" ]; then
+            mkdir -p -- "$BB_THREAD_STORAGE/scratchpad"
+            cg_work="$(mktemp -d -- "$BB_THREAD_STORAGE/scratchpad/vela-codegen.XXXXXXXX")"
+        else
+            cg_work="$(mktemp -d -- "${TMPDIR:-/tmp}/vela-codegen.XXXXXXXX")"
+        fi
+        trap 'rm -rf -- "$cg_work"' EXIT
+        # Кэш сборки не замечает смены заголовков: носитель собирается мимо кэша.
+        if ! TMPDIR="$cg_work" NOVA_CACHE=0 "$NOVA_BIN" build "$CARRIER" \
+                --toolchain clang --keep-artifacts -o "$cg_work/carrier.bin" \
+                > "$cg_work/build.log" 2>&1; then
+            echo "  ✗ codegen: носитель не собрался (лог: $cg_work/build.log):" >&2
+            tail -5 -- "$cg_work/build.log" | sed 's/^/      /' >&2
+            trap - EXIT
+            status=1
+        else
+            cg_fail=0
+            # cg_bad <ключ> <что> — записать нарушение раздела В.
+            cg_bad() {
+                echo "  ✗ $1: $2" >&2
+                cg_fail=1
+            }
+            # cg_ok <ключ> — строка «=» раздела В (по одному ключу на носитель).
+            cg_ok() { echo "  = $1"; }
+            # Тело одного ОПРЕДЕЛЕНИЯ C-функции (не места вызова): от строки
+            # определения `static ... <Имя><подпись>` до закрывающей скобки в
+            # колонке 0. $1 = подпись метода, $2 = C-файл.
+            cg_fn_body() {
+                awk -v sig="$1" '
+                    !open && index($0, sig) {
+                        i = index($0, sig)
+                        if ($0 ~ /^static / && i > 1 && substr($0, i - 1, 1) ~ /[A-Za-z_0-9]/) open = 1
+                    }
+                    open { print; if ($0 == "}") exit }' "$2"
+            }
+            cg_have=0
+            while IFS= read -r cg_c; do
+                grep -q -- '_method_get_or_init(' "$cg_c" || continue
+                cg_have=1
+                # codegen_wait_by_slot: весь файл, не только тело ожидания.
+                if grep -q -- 'nova_sched_wake(' "$cg_c"; then
+                    cg_bad codegen_wait_by_slot "nova_sched_wake( в сгенерированном C ($cg_c)"
+                fi
+                # codegen_state_words: состояние клетки — одно слово `state`.
+                if grep -q -- 'has_value' "$cg_c"; then
+                    cg_bad codegen_state_words "has_value — второе слово состояния рядом со state в сгенерированном C ($cg_c)"
+                fi
+                for cg_sig in '_method_get_or_init(' '_method_force('; do
+                    # метода в этом файле нет (другая инстанция) — не его судят
+                    grep -q -- "$cg_sig" "$cg_c" || continue
+                    cg_body="$(cg_fn_body "$cg_sig" "$cg_c")"
+                    if [ -z "$cg_body" ]; then
+                        cg_bad codegen_wait_node "определение с $cg_sig не найдено в $cg_c"
+                        continue
+                    fi
+                    cg_where="в $(printf '%s\n' "$cg_body" | head -1 | sed -E 's/^static (inline )?[^ ]+ //; s/[ (].*//') ($cg_c)"
+                    # codegen_wait_spin (правило 4): в теле ожидания нет цикла без предела.
+                    if printf '%s\n' "$cg_body" | grep -Eq -- 'for ?\(\;;\)|while ?\((1|true)\)|_nova_cpu_yield'; then
+                        cg_bad codegen_wait_spin "ожидание без предела $cg_where"
+                    fi
+                    # codegen_wait_node (правило 2): узел ожидающего инициализирован,
+                    # опубликован в списке ДО ожидания, ожидание — через один вход ядра.
+                    cg_line() { printf '%s\n' "$cg_body" | grep -n -F -- "$1" | "$2" -1 | cut -d: -f1; }
+                    cg_link="$(cg_line '->waiters = &' head -1)"
+                    cg_wait="$(cg_line '_nova_wait_handoff(&_h,' head -1)"
+                    if ! printf '%s\n' "$cg_body" | grep -q -- '_nova_node_init(&'; then
+                        cg_bad codegen_wait_node "узел ожидающего не инициализирован $cg_where"
+                    elif [ -z "$cg_link" ] || [ -z "$cg_wait" ] || [ "$cg_link" -ge "$cg_wait" ]; then
+                        cg_bad codegen_wait_node "запись ожидающего не опубликована до ожидания $cg_where"
+                    fi
+                    # codegen_wake_order (правила 2, 3, 6): будящий берёт список и будит
+                    # по указателю ПОД замком примитива, до его отпирания.
+                    cg_lock="$(cg_line 'nova_park_mutex_lock(&' tail -1)"
+                    cg_take="$(cg_line '->waiters = NULL;' head -1)"
+                    cg_wake="$(cg_line '_nova_node_wake(&' head -1)"
+                    cg_unlock="$(cg_line 'nova_park_mutex_unlock(&' tail -1)"
+                    if [ -z "$cg_lock" ] || [ -z "$cg_take" ] || [ -z "$cg_wake" ] || [ -z "$cg_unlock" ] \
+                            || [ "$cg_lock" -ge "$cg_take" ] || [ "$cg_take" -ge "$cg_wake" ] \
+                            || [ "$cg_wake" -ge "$cg_unlock" ]; then
+                        cg_bad codegen_wake_order "замок < взять список < будить по указателю < отпереть — нарушено $cg_where"
+                    fi
+                done
+            done < <(find "$cg_work" -type f -name '*.c')
+            if [ "$cg_have" -eq 0 ]; then
+                cg_bad codegen_wait_node "носитель не содержит инстанции OnceCell[T]"
+            fi
+            if [ "$cg_fail" -ne 0 ]; then
+                echo "  (лог сборки носителя сохранён: $cg_work)" >&2
+                trap - EXIT
+                status=1
+            else
+                cg_ok "codegen_wait_by_slot: 0"
+                cg_ok "codegen_wait_spin: 0"
+                cg_ok "codegen_wait_node: узел опубликован, ожидание через _nova_wait_handoff"
+                cg_ok "codegen_wake_order: список взят и разбужен по указателю под замком"
+                cg_ok "codegen_state_words: одно слово state"
+            fi
+        fi
+    fi
 fi
 
 if [ "$status" -ne 0 ]; then
