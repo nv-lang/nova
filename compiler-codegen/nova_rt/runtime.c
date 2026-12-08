@@ -3471,10 +3471,10 @@ static void _orphan_scope_ensure_init(void) {
 }
 
 void nova_runtime_spawn_orphan(void (*entry)(mco_coro*), void* user) {
-    /* Rule V8: a detach after the stop began is refused like a spawn —
-     * not queued for the cooperative orphan scope, which has no pool left
-     * to run its fibers. */
-    if (nova_aint_load(&_pool_state) >= NOVA_POOL_STOPPING)
+    /* Rule V8: a detach while the pool is stopping is refused like a
+     * spawn bound for that pool. After the COMPLETED stop `_armed` is
+     * false and codegen never comes here (nova_runtime_is_initialized). */
+    if (nova_aint_load(&_pool_state) == NOVA_POOL_STOPPING)
         _pool_refuse_spawn(_current_worker_id >= 0);
     _orphan_scope_ensure_init();
     /* Plan 83.4.5.2: armed branch → push в worker deque напрямую
@@ -3546,16 +3546,19 @@ void nova_runtime_drain_orphans(void) {
      * the last fence before exit. The drain reports what is left and
      * returns; the count is the orphan scope's own pending counter (one
      * increment per detached spawn, paid back by the fiber's epilogue). */
-    if (nova_aint_load(&_pool_state) >= NOVA_POOL_STOPPING) {
+    /* The account is settled once, by the first drain after the stop: the
+     * counter is zeroed, so the drain below waits for the detached fibers
+     * of the cooperative runtime only (spawned after the stop, when the
+     * pool no longer exists) — those still have to run. Main thread only. */
+    if (nova_aint_load(&_pool_state) == NOVA_POOL_STOPPED) {
         int left = (int)nova_aint_load(&_nova_orphan_scope.pending_remote);
-        if (left > 0) {
+        if (left > 0 && nova_aint_cas(&_nova_orphan_scope.pending_remote, &left, 0)) {
             fprintf(stderr,
-                    "nova: orphan drain skipped: the worker pool is stopping, "
+                    "nova: orphan drain: the worker pool is stopped, "
                     "%d detached fiber(s) never ran again\n",
                     left);
             fflush(stderr);
         }
-        return;
     }
     nova_supervised_drain_main_scope(&_nova_orphan_scope);
     /* После drain orphan scope's q->count = 0 — готов к re-use. */
@@ -3600,13 +3603,16 @@ int nova_runtime_current_worker_id(void) {
  * ещё не материализован — это lazy). worker_count() == 0 до первого
  * spawn даже при is_initialized() == true. */
 bool nova_runtime_is_initialized(void) {
-    /* Rule V8: a STOPPED pool still counts as initialised. Codegen routes
-     * a spawn / detach by this answer: `false` is the cooperative
-     * single-thread runtime, where the fiber would simply run on the main
-     * thread — the pool never hears of it. After a stop that must not
-     * happen: the spawn has to reach nova_runtime_spawn_into, which
-     * refuses it with a language-visible error. `false` returns only
-     * through an explicit runtime.init() (STOPPED → UNINIT) or when the
-     * runtime was never armed. */
-    return _armed || nova_aint_load(&_pool_state) == NOVA_POOL_STOPPED;
+    /* Deliberately NOT "true while STOPPED" (Rule V8, tried and taken back,
+     * 2026-12-08): codegen routes a spawn / detach by this answer, and
+     * `false` is the cooperative single-thread runtime — after a completed
+     * runtime.shutdown() a spawn runs there, on the main thread, with no
+     * pool involved. Refusing it (the direction of mn-coding-conventions
+     * section 16.1) turned every spawn of the corpus CU
+     * spec_tests/conformance after its test that calls runtime.shutdown()
+     * into a panic. The refusal holds where the spawn is bound for the
+     * pool being torn down (STOPPING: nova_runtime_spawn_into and
+     * friends); what a spawn after a COMPLETED stop means is the open norm
+     * of section 16.1 — the owner's decision, not this function's. */
+    return _armed;
 }
