@@ -143,7 +143,9 @@ effect produces a warning. You can suppress it with `#allow_transit`
 or with `transit_effects = "off"` in `nova.toml`. In
 `--strict-effects` mode, an undeclared transitive effect produces
 `E_UNDECLARED_TRANSITIVE_EFFECT`. This check also applies to private
-functions. The mode still applies the minimum rule for function slots.
+functions. The mode still applies the minimum rule for function slots;
+at a fiber boundary a function slot also needs an explicit `forbid` on
+the marker (D493).
 [D28](decisions/04-effects.md#current-d28) · [D62](decisions/04-effects.md#current-d62) ·
 [D448](decisions/04-effects.md#current-d448)
 
@@ -160,12 +162,25 @@ to marker effects.
 
 When a function value can run across a fiber boundary, its captures
 must permit concurrent use. The boundary declares its requirements in
-the function type. D493 defines `Exclusive` for a captured alias that
-requires exclusive access. If the checker cannot prove the property
-required at the boundary, it rejects the value. In a function effect
-row, `forbid` guarantees the absence of the specified marker effects.
-To restrict ordinary effect operations while a block runs, use a
-`forbid` block.
+the function type. D493 defines the marker `Exclusive` for a captured
+alias that requires exclusive access. The compiler derives the marker
+itself when the closure is created: it looks at the capture types, and
+marks the closure when a capture refers to mutable state of a type that
+is not safe for concurrent use and has more than one holder. The author
+does not write the marker, and creating such a closure is not an error.
+If the compiler cannot establish the number of holders, it treats the
+value as unsafe. The analysis does not follow control flow.
+
+A function value crosses a fiber boundary only when the row of the slot
+it is read from explicitly forbids the marker with `forbid Exclusive`.
+A slot row without that forbiddal does not prove that the value is free
+of the marker, and the checker rejects the value. If the checker cannot
+read the row, it also rejects the value. In a function effect row,
+`forbid` guarantees the absence of the specified marker effects. Away
+from a fiber boundary, a function slot still accepts any value whose
+row contains the slot's effects, marker or not (D448). To restrict
+ordinary effect operations while a block runs, use a `forbid` block.
+Oracle does not derive `Exclusive` or check it at a boundary yet.
 [D446](decisions/06-concurrency.md#current-d446) ·
 [D493](decisions/04-effects.md#current-d493) · [D63](decisions/04-effects.md#current-d63).
 [Implementation status](concurrency.md).

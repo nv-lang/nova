@@ -25,7 +25,7 @@ This index covers decisions tagged for the consolidated specification.
 | [D446](06-concurrency.md#current-d446) | [D493](04-effects.md#current-d493) | [D415](06-concurrency.md#current-d415), [D441](06-concurrency.md#current-d441) |
 | [D449](06-concurrency.md#current-d449) | [D455](06-concurrency.md#current-d455) | [D408](06-concurrency.md#current-d408) |
 | [D455](06-concurrency.md#current-d455) | — | [D75](06-concurrency.md#current-d75), [D449](06-concurrency.md#current-d449) |
-| [D493](04-effects.md#current-d493) | — | [D446](06-concurrency.md#current-d446) |
+| [D493](04-effects.md#current-d493) | — | [D62](04-effects.md#current-d62), [D63](04-effects.md#current-d63), [D446](06-concurrency.md#current-d446), [D448](04-effects.md#current-d448) |
 | [D501](06-concurrency.md#current-d501) | — | [D50](06-concurrency.md#current-d50), [D442](06-concurrency.md#current-d442) |
 | [D503](06-concurrency.md#current-d503) | — | [D415](06-concurrency.md#current-d415), [D441](06-concurrency.md#current-d441) |
 
@@ -61,8 +61,8 @@ This index covers decisions tagged for the consolidated specification.
 | [D28](04-effects.md#current-d28) | — | — |
 | [D31](04-effects.md#current-d31) | — | — |
 | [D61](04-effects.md#current-d61) | [D434](04-effects.md#current-d434) | — |
-| [D62](04-effects.md#current-d62) | — | — |
-| [D63](04-effects.md#current-d63) | — | — |
+| [D62](04-effects.md#current-d62) | [D493](04-effects.md#current-d493) | — |
+| [D63](04-effects.md#current-d63) | [D493](04-effects.md#current-d493) | — |
 | [D85](04-effects.md#current-d85) | — | — |
 | [D86](04-effects.md#current-d86) | — | — |
 | [D142](02-types.md#current-d142) | — | — |
@@ -72,7 +72,7 @@ This index covers decisions tagged for the consolidated specification.
 | [D416](06-concurrency.md#current-d416) | — | — |
 | [D431](04-effects.md#current-d431) | — | — |
 | [D434](04-effects.md#current-d434) | — | [D61](04-effects.md#current-d61) |
-| [D448](04-effects.md#current-d448) | — | — |
+| [D448](04-effects.md#current-d448) | [D493](04-effects.md#current-d493) | — |
 | [D453](04-effects.md#current-d453) | [D492](04-effects.md#current-d492) | — |
 | [D456](04-effects.md#current-d456) | — | — |
 | [D462](08-runtime.md#current-d462) | [D463](08-runtime.md#current-d463) | — |
