@@ -6072,7 +6072,9 @@ fn returned_row(&self) -> RetVerdict {
             Row::Exact { marked: true } => CURE,
             Row::Slot { param: Some(_), .. } => {
                 "declare the parameter `fn(..) forbid Exclusive -> ..`, or give its function a row \
-                 variable with the bound `[E forbid Exclusive]` (or `[E effects]`, naming the row)"
+                 variable whose bound contains `forbid Exclusive` (`[E forbid Exclusive]`); \
+                 `[E effects]` carries the effects of the actual value and none of its \
+                 prohibitions, so it does not prove the slot"
             }
             _ => {
                 "add `forbid Exclusive` to the row of the slot the value is read from, or \
