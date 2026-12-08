@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Проба «waker-behind-last-send»: отправка в канал — ПОСЛЕДНИЙ оператор тела
+// `supervised`. Принявший файбер не запускается никогда.
+//
+//   main (тело supervised): спавнит W; `go.tx.send(1)` — и тело кончается,
+//     остаётся ждать детей;
+//   W: `go.rx.recv()` → `done.store(true)`.
+//
+// На дереве до правки: висение 12 из 12 (и на базе перепридания 276f2de1a —
+// 12 из 12). Любая работа после send (хотя бы println) снимает висение —
+// значит, дефект в переходе тела supervised от «отправил» к «жду детей», а
+// не в канале. Выход 0 и `done=true` — правильно.
+module standalone.waker_behind_last_send
+
+import std.concurrency.nvchan.{Chan}
+import std.runtime.sync.{AtomicBoolCell}
+
+fn receiver(go ChanRx[int], done AtomicBoolCell) -> () {
+    match go.recv() {
+        Some(_) => ()
+        None => ()
+    }
+    done.store(true)
+}
+
+fn main() {
+    ro go = Chan[int].new(1)
+    ro done = AtomicBoolCell.new(false)
+    supervised {
+        spawn { receiver(go.rx, done) }
+        go.tx.send(1)
+    }
+    println("done=${done.load()}")
+}
