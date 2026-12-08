@@ -5,15 +5,18 @@
 // installed with `with`, and the body under it holds a fiber boundary — the
 // handler runs in the fiber of the failing operation.
 //
-// TODAY (Oracle 0.1.14, no E1-E3 code): rejected by D441 §5 (registry 221.1
-// No. 168 closure) — the handler value is resolved through its `ro` binding
-// and its capture is checked.
+// E3 (amendment 2026-12-08, NOVA_EXCLUSIVE=1): the handler is used after its
+// creation (it is installed, not called in place), so it holds `excl_count`
+// together with the frame — the marker is inferred, and the handler of a
+// `with` around a boundary is refused by its row (D4, `E_FIBER_UNSAFE_CALL`).
+// D441 §5's own report (E_HANDLER_MUT_CAPTURE_IN_FIBER) still fires beside
+// it until E4 retires that list of recognized forms.
+// Switched: fires only with `NOVA_EXCLUSIVE=1`; `// ENV` does not reach the
+// type check, so the caller sets the variable:
 //
-// AFTER E3: the rejection is by the row of the handler value (D4,
-// `E_FIBER_UNSAFE_CALL`); this file turns red the day the check moves, and
-// its marker line is rewritten to the new code then.
+//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
 
-// EXPECT_COMPILE_ERROR E_HANDLER_MUT_CAPTURE_IN_FIBER
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
 
 module neg.exclusive_boundary_neg_handler
 

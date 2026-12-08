@@ -11,7 +11,7 @@
 // the captured fn value carries `Exclusive`, so the outer closure gets the
 // marker through its capture (D4).
 
-module spec_tests.conformance
+module conformance.exclusive
 
 fn excl_chain_clean() -> () {}
 

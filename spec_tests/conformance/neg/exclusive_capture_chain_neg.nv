@@ -5,17 +5,13 @@
 // marker travels with the value through the capture, so the outer closure is
 // marked too and is rejected at the boundary.
 //
-// TODAY (Oracle 0.1.14, no E1-E3 code): Oracle is SILENT — the call of the
-// outer closure passes.
-// The honesty control (a deliberate, unrelated type error at the end of the
-// file) is what makes this a `neg/` fixture TODAY: it proves the file is read
-// to the end and that the silence on the point under test is not a truncated
-// scan (plan 238 F.7 methodology). It carries no claim about effects.
-//
-// AFTER E3: the marker line becomes `EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL`
-// and the honesty control line is removed.
+// E3 (D493 §4, amendment 2026-12-08): `excl_inner`'s row carries a written
+// `Exclusive`; the outer closure captures it and is marked through the
+// capture, so the boundary refuses `excl_outer()` (D4,
+// `E_FIBER_UNSAFE_CALL`). Before E3 Oracle was silent. Switched: fires only
+// with `NOVA_EXCLUSIVE=1`.
 
-// EXPECT_COMPILE_ERROR E7301
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
 
 module neg.exclusive_capture_chain_neg
 
@@ -29,5 +25,4 @@ fn main() {
             excl_outer()
         }
     }
-    ro _honesty_control int = "not an int"
 }

@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Plan 279 E3 (D493 §3), negative side of the store: the field's row forbids
+// the marker, and a closure that carries it is stored anyway. The frame
+// mutates `excl_hits` after the closure is created, so the marker is inferred
+// (D493 §4), and the contract of the slot refuses the value where it is
+// stored — Д3, `E_FIBER_UNSAFE_ARG`. This is the cure side of
+// neg/exclusive_polaris_neg_store_plain.nv.
+// Switched: fires only with `NOVA_EXCLUSIVE=1`; `// ENV` does not reach the
+// type check, so the caller sets the variable:
+//
+//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
+
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_ARG
+
+module neg.exclusive_field_store_marked_neg
+
+type ExclProvenSlot value {
+    task fn() forbid Exclusive -> ()
+}
+
+fn main() {
+    mut excl_hits = 0
+    ro excl_g = || { excl_hits += 1 }
+    ro excl_slot = ExclProvenSlot { task: excl_g }
+    excl_hits += 1
+}

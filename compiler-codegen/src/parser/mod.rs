@@ -4527,6 +4527,15 @@ impl Parser {
     /// Парсит список эффектов между `)` и (`->` | `{` | `=>`).
     /// Эффект — TypeRef (обычно Named, но может быть с generics: Fail[E]).
     fn parse_effects_until_arrow_or_body(&mut self) -> Result<Vec<TypeRef>, Diagnostic> {
+        self.parse_effects_row(false)
+    }
+
+    /// `bare_forbid`: an EMPTY row may be closed by `forbid` with no comma —
+    /// `fn() forbid Exclusive -> ()`, the contract form of D493 (plan 279,
+    /// "Целевой вид Polaris"). The comma exists to keep `forbid` apart from
+    /// space-separated effects; with no effect before it there is nothing to
+    /// keep apart. A non-empty row still needs the comma.
+    fn parse_effects_row(&mut self, bare_forbid: bool) -> Result<Vec<TypeRef>, Diagnostic> {
         let mut effects = Vec::new();
         loop {
             match self.peek().kind {
@@ -4534,6 +4543,7 @@ impl Parser {
                 TokenKind::Ident(_) => {
                     effects.push(self.parse_type()?);
                 }
+                TokenKind::KwForbid if bare_forbid && effects.is_empty() => break,
                 // Plan 279 Э1.в (D493 §3): `forbid` right after the row is the
                 // forgotten comma — name it instead of the generic "expected X".
                 TokenKind::KwForbid => {
@@ -7906,10 +7916,15 @@ impl Parser {
             }
         }
         self.expect(&TokenKind::RParen)?;
-        let effects = self.parse_effects_until_arrow_or_body()?;
-        // Plan 279 Э1.в (D493 §3): `, forbid Db` closes the row.
+        let effects = self.parse_effects_row(true)?;
+        // Plan 279 Э1.в (D493 §3): `, forbid Db` closes the row; an empty
+        // row is closed by `forbid` itself (plan 279 Э3, the contract form).
         let forbid = match self.eat(&TokenKind::Comma) {
             Some(comma) => self.parse_row_forbid(comma.span)?,
+            None if effects.is_empty() && matches!(self.peek().kind, TokenKind::KwForbid) => {
+                let forbid_span = self.peek().span;
+                self.parse_row_forbid(forbid_span)?
+            }
             None => Vec::new(),
         };
         let return_type = if self.eat(&TokenKind::Arrow).is_some() {

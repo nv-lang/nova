@@ -3,27 +3,19 @@
 // Plan 279 E3 (D493 §3), pair `exclusive_forbid`, negative side (D3): a
 // marked fn value is passed to a `forbid Exclusive` contract.
 //
-// TODAY (Oracle 0.1.14, no E1-E3 code): Oracle is SILENT — `forbid` in a
-// concrete fn row does not parse yet, so the contract is spelled as a plain
-// row and the call passes.
-// The honesty control (a deliberate, unrelated type error at the end of the
-// file) is what makes this a `neg/` fixture TODAY: it proves the file is read
-// to the end and that the silence on the point under test is not a truncated
-// scan (plan 238 F.7 methodology). It carries no claim about effects.
-//
-// AFTER E3: the parameter of `excl_take` becomes `fn() forbid Exclusive -> ()`
-// (E1.v), the marker line becomes `EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_ARG`,
-// and the honesty control line is removed.
+// E3 (D493 §3, amendment 2026-12-08): the row of the argument is read at
+// the call against the contract of the parameter; a written `Exclusive` is
+// refused (D3, `E_FIBER_UNSAFE_ARG`). Before E3 Oracle was silent. Switched:
+// fires only with `NOVA_EXCLUSIVE=1`.
 
-// EXPECT_COMPILE_ERROR E7301
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_ARG
 
 module neg.exclusive_forbid_neg_marked_arg
 
-fn excl_take(g fn() -> ()) {}
+fn excl_take(g fn() forbid Exclusive -> ()) {}
 
 fn excl_marked() Exclusive -> () {}
 
 fn main() {
     excl_take(excl_marked)
-    ro _honesty_control int = "not an int"
 }

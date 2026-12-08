@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Plan 279 E3 (D493), pair `exclusive_boundary`, negative side, entry point
+// (b) CHANNEL, marked value: the channel's element row DOES forbid the
+// marker, and a closure that carries it is sent anyway. The frame mutates
+// `excl_order` after the closure is created, so the marker is inferred
+// (D493 §4) and the contract of the slot refuses the value at the `send`
+// (D3 by the row of the slot; `E_FIBER_UNSAFE_CALL` at the boundary point).
+// Positive side: standalone/exclusive_channel_forbid_pos.nv.
+// Switched: fires only with `NOVA_EXCLUSIVE=1`; `// ENV` does not reach the
+// type check, so the caller sets the variable:
+//
+//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
+
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+
+module neg.exclusive_boundary_neg_channel_marked
+
+fn main() {
+    mut excl_order = Vec[int].new()
+    ro excl_push = || { excl_order.push(1) }
+
+    ro { tx, rx } = Channel[fn() forbid Exclusive -> ()].new(4)
+    tx.send(excl_push)
+    tx.close()
+    excl_order.push(2)
+
+    supervised {
+        spawn {
+            while Some(excl_f) = rx.recv() {
+                excl_f()
+            }
+        }
+    }
+}

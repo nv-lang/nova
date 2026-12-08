@@ -19,7 +19,7 @@
 // Negative side: neg/exclusive_implicit_neg_direct.nv,
 // neg/exclusive_implicit_neg_two.nv.
 
-module spec_tests.conformance
+module conformance.exclusive
 
 test "exclusive_implicit: bump() — one holder, empty row" {
     mut excl_acc = 0

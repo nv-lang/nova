@@ -99,10 +99,11 @@ fn subst_rt(rt: &R, subst: &std::collections::HashMap<&str, &R>) -> R {
         R::Readonly(inner) => R::Readonly(Box::new(subst_rt(inner, subst))),
         R::TypedPtr(m, inner) => R::TypedPtr(m.clone(), Box::new(subst_rt(inner, subst))),
         R::Tuple(items) => R::Tuple(items.iter().map(|i| subst_rt(i, subst)).collect()),
-        R::Func { params, ret, effects } => R::Func {
+        R::Func { params, ret, effects, forbid } => R::Func {
             params: params.iter().map(|p| subst_rt(p, subst)).collect(),
             ret: Box::new(subst_rt(ret, subst)),
             effects: effects.clone(),
+            forbid: forbid.clone(),
         },
         other => other.clone(),
     }

@@ -94,9 +94,10 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::ast::{
-    Block, CallArg, ClosureBody, ElseBranch, Expr, ExprId, ExprKind, FnBody, FnDecl,
-    FnSigBody, Item, MatchArmBody, Module, Param, Pattern, RecordField, Stmt, Trailing,
-    TypeDecl, TypeDeclKind, TypeRef,
+    ArrayElem, ArrayPatternElem, Block, CallArg, ClosureBody, ElseBranch, Expr, ExprId,
+    ExprKind, FnBody, FnDecl, FnSigBody, GenericParam, HandlerMethodBody, InterpStrPart, Item,
+    MapElem, MatchArmBody, Module, Param, Pattern, RecordField, SelectOp, Stmt, Trailing,
+    TypeDecl, TypeDeclKind, TypeRef, VariantPatternKind,
 };
 use crate::diag::Span;
 
@@ -3926,5 +3927,1777 @@ fn cpp_check_call(
              that only touches exclusively-owned/`#share`-verified state.",
         );
         errors.push(crate::diag::Diagnostic::new(msg, arg_span));
+    }
+}
+
+// ============================================================================
+// Plan 279 Э3 (D493 + amendment 2026-12-08, "модель индустрии"): the
+// `Exclusive` marker — inferred at closure creation (Э3.б) and judged at
+// fiber boundaries and `forbid Exclusive` contracts (Э3.в).
+//
+// Switched by `NOVA_EXCLUSIVE=1` (`strict_effects::markers_strict_enabled`);
+// without it nothing here runs and Oracle is byte-identical.
+//
+// ── Э3.б, the rule (plan 279, "`#share` и `Exclusive`") ────────────────
+// For every free name a closure captures:
+//   | captured                              | holders after creation | row  |
+//   |---------------------------------------|------------------------|------|
+//   | `ro` primitive (copied)               | any                    | none |
+//   | `#share` type (D441 §2 whitelist)     | any                    | none |
+//   | boxed `mut` primitive / managed value | one (`bump()`)         | none |
+//   |   without `#share`                    | more than one          | mark |
+//   |   "                                   | undecidable            | mark |
+//   | a fn value whose row has `Exclusive`  | any                    | mark |
+// "More than one holder" is read off the declaring frame, with no control
+// flow: the frame uses the name again in a way other than a read, another
+// closure of the same frame captures it, or the closure itself outlives its
+// creation. `bump()` is the one shape that keeps a single holder: the
+// closure is bound to a name and every later use of that name is a direct
+// call in the frame. The marker lives in a side table keyed by the closure's
+// span. Written into the checker's `ResolvedType::Func` it would reach Д2's
+// `value_callee_effect_rows` and refuse a plain sequential call of a marked
+// closure, which the amendment forbids ("отказы — только при передаче в
+// контракт forbid и на границе").
+//
+// ── Э3.в, the rule ─────────────────────────────────────────────────────
+// A fn value crosses a boundary (`spawn`, `parallel for`, `detach`) only
+// when the row of the slot it is read from forbids the marker explicitly; a
+// slot without `forbid Exclusive` does not prove its absence (D493 §2
+// amendment). So, at every point:
+//   direct     a fn value called in the boundary body: its own row;
+//   (a) param  a fn parameter called in a boundary: its declared row —
+//              without `forbid Exclusive` / a `[E forbid Exclusive]` bound
+//              it is `Undecided` (Д5);
+//   (b) send   `tx.send(g)`: the channel's element row and the row of `g`;
+//   (c) with   the handler of a `with` around a body holding a boundary;
+//   (d) field  a fn field read and called in the boundary: the field's row.
+// A contract `forbid Exclusive` (concrete row or row-variable bound) refuses
+// a marked argument and an `Undecided` one at the argument (Д3). Every
+// refusal is fail-closed; the codes are D446's existing
+// `E_FIBER_UNSAFE_CALL` (boundary) and `E_FIBER_UNSAFE_ARG` (contract).
+//
+// ── What this pass does not see (reported, not hidden) ─────────────────
+// Types come from annotations and from syntax (a literal, `T { .. }`,
+// `T.new(..)`, a declared return), falling back to the checker's
+// `resolved_types`; a value of a shape none of these types is not judged.
+// A `ro` binding of an unknown type is treated as alias-safe, a `mut` one
+// as unsafe. A `handler { .. }` literal has no visible captures here.
+// Nothing crosses a fn return: a closure read in another frame is
+// `Undecided` wherever that frame is.
+// ============================================================================
+
+/// The one marker effect (D493 §4; `strict_effects::MARKER_EFFECTS`).
+const MARKER: &str = "Exclusive";
+
+/// The row of a fn value as seen at one point of the module.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Row {
+    /// A closure literal or a named fn: the row IS the value's row.
+    Exact { marked: bool },
+    /// A value read from a slot (a parameter, a field, a channel, a local
+    /// with a fn-type annotation): the row is a LOWER bound (D448 §2). It
+    /// proves the marker absent only by an explicit `forbid Exclusive`.
+    Slot {
+        proven: bool,
+        /// Names the slot for the diagnostic: where the value was read from.
+        what: String,
+        /// A fn parameter without a proven row — Д5.
+        param: Option<String>,
+    },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Role {
+    /// The callee of a call: `g(..)`.
+    Call,
+    /// The root of an assignment target.
+    Mut,
+    /// A bare argument of a call.
+    Arg,
+    /// The receiver of a method call.
+    Receiver,
+    /// Anything else: a read.
+    Read,
+}
+
+struct Use {
+    name: String,
+    span: Span,
+    role: Role,
+    /// How many closure-like bodies (a closure literal, a boundary body, a
+    /// defer, a handler method) enclose the use.
+    depth: usize,
+}
+
+/// Where a pattern-bound name gets its type from.
+#[derive(Clone, Copy)]
+enum Src<'a> {
+    /// `Some(x) = rx.recv()`: `x` has the channel's element type.
+    Recv(&'a Expr),
+    /// `x = rx.recv()` in a `select` arm: the element itself.
+    Chan(&'a Expr),
+    /// `for x in xs`: the element of a slice / `Vec`.
+    Iter(&'a Expr),
+}
+
+struct Decl<'a> {
+    name: String,
+    span: Span,
+    mutable: bool,
+    is_param: bool,
+    ty: Option<TypeRef>,
+    init: Option<&'a Expr>,
+    src: Option<Src<'a>>,
+    /// The depth of the closure-like body that declares the name.
+    depth: usize,
+}
+
+struct ClosureInfo {
+    span: Span,
+    free: Vec<String>,
+    /// The `let` that binds the closure to a name, by its declaration span.
+    bound: Option<Span>,
+    bound_name: Option<String>,
+    /// `(|| { .. })()` — called where it is created.
+    immediate: bool,
+}
+
+enum ValueKind {
+    Fn,
+    /// Copied into the closure environment.
+    Primitive,
+    Share,
+    /// Aliased: needs more than one holder to be marked.
+    Managed,
+    /// A `mut` binding whose type this pass cannot see: undecidable.
+    Undecided,
+    /// A `ro` binding of a type this pass cannot see.
+    Unknown,
+}
+
+/// One fn body (or test/bench body): every name declared in it, every
+/// closure literal written in it, every use of a name. Lookups are positional
+/// — a use resolves to the latest declaration of that name before it.
+struct Frame<'a> {
+    decls: Vec<Decl<'a>>,
+    closures: Vec<ClosureInfo>,
+    uses: Vec<Use>,
+    generics: Vec<GenericParam>,
+    receiver_type: Option<TypeRef>,
+}
+
+// ── Sites: what the collector hands the judge, in source order ────────────
+
+/// A `with` block open around a site, identified by its handler's span start.
+type WithId = usize;
+
+enum Site<'a> {
+    Call {
+        func: &'a Expr,
+        args: Vec<&'a Expr>,
+        /// The row of a trailing `fn(..) { .. }` closure, by its span.
+        trailing_fn: Option<Span>,
+        /// The boundary body the call stands in, if any.
+        bd: Option<&'static str>,
+        /// `obj.name(..)` when the callee is a member.
+        member: Option<(&'a Expr, &'a str)>,
+    },
+    /// Entering a boundary: the handlers of the `with` blocks around it are
+    /// judged here (entry point (c)).
+    Boundary { withs: Vec<WithId> },
+    Handler { handler: &'a Expr, with: WithId },
+    RecordField { type_name: &'a str, field: &'a str, value: &'a Expr },
+    FieldAssign { obj: &'a Expr, field: &'a str, value: &'a Expr },
+}
+
+fn is_closure_lit(e: &Expr) -> bool {
+    matches!(e.kind, ExprKind::ClosureLight { .. } | ExprKind::ClosureFull(_) | ExprKind::Lambda { .. })
+}
+
+fn peel_ty(ty: &TypeRef) -> &TypeRef {
+    match ty {
+        TypeRef::Readonly(inner, _)
+        | TypeRef::Mut(inner, _)
+        | TypeRef::Uninit(inner, _)
+        | TypeRef::Ref(inner, _) => peel_ty(inner),
+        _ => ty,
+    }
+}
+
+/// The last path segment of a named type — the key every effect check uses.
+fn effect_name(ty: &TypeRef) -> Option<&str> {
+    match peel_ty(ty) {
+        TypeRef::Named { path, .. } => path.last().map(|s| s.as_str()),
+        _ => None,
+    }
+}
+
+fn named_base(ty: &TypeRef) -> Option<&str> {
+    match peel_ty(ty) {
+        TypeRef::Named { path, .. } => path.last().map(|s| s.as_str()),
+        _ => None,
+    }
+}
+
+fn is_primitive_name(name: &str) -> bool {
+    matches!(
+        name,
+        "int" | "i8" | "i16" | "i32" | "i64" | "uint" | "u8" | "u16" | "u32" | "u64"
+            | "f32" | "f64" | "bool" | "char" | "str" | "byte"
+    ) || crate::protocols::auto_derive::NOVA_PRIMITIVES.contains(&name)
+}
+
+fn is_channel_name(name: &str) -> bool {
+    name.contains("Channel") || name.starts_with("Chan")
+}
+
+fn primitive_ty(name: &str, span: Span) -> TypeRef {
+    TypeRef::Named { path: vec![name.to_string()], generics: vec![], span }
+}
+
+/// The single name a `let` binds, when it binds one.
+fn pattern_ident(pat: &Pattern) -> Option<&str> {
+    match pat {
+        Pattern::Ident { name, .. } => Some(name.as_str()),
+        _ => None,
+    }
+}
+
+fn pattern_names(pat: &Pattern, out: &mut Vec<(String, Span, bool)>) {
+    match pat {
+        Pattern::Ident { name, span, is_mut, .. } => out.push((name.clone(), *span, *is_mut)),
+        Pattern::Literal(..) | Pattern::Wildcard(_) => {}
+        Pattern::Variant { kind, .. } => {
+            if let VariantPatternKind::Tuple { patterns, .. } = kind {
+                for p in patterns {
+                    pattern_names(p, out);
+                }
+            }
+        }
+        Pattern::Record { fields, .. } => {
+            for f in fields {
+                match &f.pattern {
+                    Some(p) => pattern_names(p, out),
+                    // Shorthand `{ tx, rx }`: the field name is the binding.
+                    None => out.push((f.name.clone(), f.span, false)),
+                }
+            }
+        }
+        Pattern::Array { elems, .. } => {
+            for el in elems {
+                match el {
+                    ArrayPatternElem::Item(p) => pattern_names(p, out),
+                    // No span of its own: a zero-width one stands in.
+                    ArrayPatternElem::RestBind(n) => {
+                        out.push((n.clone(), Span::new(0, 0), false));
+                    }
+                    ArrayPatternElem::Rest => {}
+                }
+            }
+        }
+        Pattern::Tuple(items, _) => {
+            for p in items {
+                pattern_names(p, out);
+            }
+        }
+        Pattern::Binding { name, inner, span, .. } => {
+            out.push((name.clone(), *span, false));
+            pattern_names(inner, out);
+        }
+        Pattern::Or { alternatives, .. } => {
+            for p in alternatives {
+                pattern_names(p, out);
+            }
+        }
+    }
+}
+
+struct ShareQ<'a>(&'a HashMap<String, &'a TypeDecl>);
+
+impl<'a> crate::protocols::share_check::ShareQuery for ShareQ<'a> {
+    fn lookup_type(&self, name: &str) -> Option<&TypeDecl> {
+        self.0.get(name).copied()
+    }
+}
+
+/// `fn() Job Io, forbid Db -> int` — enough of the row for a diagnostic.
+fn render_fn_row(ty: &TypeRef) -> String {
+    let TypeRef::Func { effects, forbid, .. } = peel_ty(ty) else {
+        return String::new();
+    };
+    let names = |ts: &[TypeRef]| ts.iter().filter_map(effect_name).collect::<Vec<_>>().join(" ");
+    let (eff, fb) = (names(effects), names(forbid));
+    let mut row = String::from("fn(..)");
+    if !eff.is_empty() {
+        row.push(' ');
+        row.push_str(&eff);
+    }
+    if !fb.is_empty() {
+        row.push_str(if eff.is_empty() { " " } else { ", " });
+        row.push_str("forbid ");
+        row.push_str(&fb);
+    }
+    row.push_str(" -> ..");
+    row
+}
+
+/// Does a name, or the row variable of that name, forbid the marker?
+fn forbids_marker(names: &[TypeRef], generics: &[GenericParam]) -> bool {
+    names.iter().any(|f| {
+        let Some(n) = effect_name(f) else { return false };
+        n == MARKER
+            || generics
+                .iter()
+                .find(|g| g.name == n)
+                .map(|g| g.forbid.iter().any(|x| effect_name(x) == Some(MARKER)))
+                .unwrap_or(false)
+    })
+}
+
+/// The contract of a fn-type slot: `Some` only for a fn type. A row variable
+/// is proven only by its bound; `[E effects]` and an unbounded `E` leave the
+/// slot `Undecided`.
+fn fn_row_of_type(ty: &TypeRef, generics: &[GenericParam], what: String, param: Option<String>) -> Option<Row> {
+    let TypeRef::Func { effects, forbid, .. } = peel_ty(ty) else {
+        return None;
+    };
+    Some(Row::Slot {
+        proven: forbids_marker(forbid, generics) || forbids_marker(effects, generics),
+        what,
+        param,
+    })
+}
+
+fn slot_of_type(ty: &TypeRef, generics: &[GenericParam], what: &str) -> Option<Row> {
+    let what = format!("{what} (row `{}`)", render_fn_row(ty));
+    fn_row_of_type(ty, generics, what, None)
+}
+
+fn td_field_ty(td: &TypeDecl, name: &str) -> Option<TypeRef> {
+    match &td.kind {
+        TypeDeclKind::Record(fields) => fields.iter().find(|f| f.name == name).map(|f| f.ty.clone()),
+        _ => None,
+    }
+}
+
+/// The checker's own type of an expression, as a `TypeRef` this pass reads.
+fn rt_to_typeref(rt: &super::ResolvedType) -> Option<TypeRef> {
+    let span = Span::new(0, 0);
+    match rt {
+        super::ResolvedType::Readonly(inner) => rt_to_typeref(inner),
+        super::ResolvedType::Named { name, args, .. } => Some(TypeRef::Named {
+            path: vec![name.clone()],
+            generics: args.iter().filter_map(rt_to_typeref).collect(),
+            span,
+        }),
+        super::ResolvedType::Scalar { .. } => Some(primitive_ty("int", span)),
+        super::ResolvedType::Float { .. } => Some(primitive_ty("f64", span)),
+        super::ResolvedType::Str => Some(primitive_ty("str", span)),
+        super::ResolvedType::Bool => Some(primitive_ty("bool", span)),
+        super::ResolvedType::Array(inner) => rt_to_typeref(inner).map(|t| TypeRef::Array(Box::new(t), span)),
+        _ => None,
+    }
+}
+
+/// The type a static receiver names: `T`, `T[int]`, or the path `T.m`.
+fn static_head_name(e: &Expr) -> Option<&str> {
+    match &e.kind {
+        ExprKind::Ident(n) => Some(n.as_str()),
+        ExprKind::TurboFish { base, .. } => match &base.kind {
+            ExprKind::Ident(n) => Some(n.as_str()),
+            ExprKind::Path(p) => p.first().map(|s| s.as_str()),
+            _ => None,
+        },
+        ExprKind::Path(p) => p.first().map(|s| s.as_str()),
+        _ => None,
+    }
+}
+
+/// Every `forbid` clause written in a type, as (the fn type, one name).
+fn forbid_refs<'t>(ty: &'t TypeRef, out: &mut Vec<(&'t TypeRef, &'t TypeRef)>) {
+    match ty {
+        TypeRef::Named { generics, .. } => {
+            for g in generics {
+                forbid_refs(g, out);
+            }
+        }
+        TypeRef::Array(inner, _)
+        | TypeRef::FixedArray(_, inner, _)
+        | TypeRef::Readonly(inner, _)
+        | TypeRef::Mut(inner, _)
+        | TypeRef::Uninit(inner, _)
+        | TypeRef::Pointer(inner, _)
+        | TypeRef::Ref(inner, _) => forbid_refs(inner, out),
+        TypeRef::Tuple(items, _) => {
+            for t in items {
+                forbid_refs(t, out);
+            }
+        }
+        TypeRef::Func { params, effects, return_type, forbid, .. } => {
+            for t in params.iter().chain(effects.iter()) {
+                forbid_refs(t, out);
+            }
+            if let Some(r) = return_type {
+                forbid_refs(r, out);
+            }
+            for f in forbid {
+                out.push((ty, f));
+            }
+        }
+        TypeRef::Protocol { .. } | TypeRef::Unit(_) => {}
+    }
+}
+
+// ============================================================================
+// The collector: one frame → declarations, closures, uses, sites
+// ============================================================================
+
+struct Collector<'a> {
+    frame: Frame<'a>,
+    sites: Vec<Site<'a>>,
+    bd: Option<&'static str>,
+    /// The `with` blocks open around the point being walked.
+    withs_stack: Vec<WithId>,
+    /// Every `forbid` clause of the frame's annotations.
+    forbids: Vec<(&'a TypeRef, &'a TypeRef)>,
+    /// The closure-like bodies that inherit a marker instead of reporting Д2:
+    /// closure literals and boundary bodies.
+    scopes: Vec<Span>,
+    fd: Option<&'a FnDecl>,
+}
+
+impl<'a> Collector<'a> {
+    fn new(fd: Option<&'a FnDecl>) -> Self {
+        let mut decls = Vec::new();
+        let mut forbids = Vec::new();
+        let (generics, receiver_type) = match fd {
+            Some(fd) => {
+                for p in &fd.params {
+                    decls.push(Decl {
+                        name: p.name.clone(),
+                        span: p.span,
+                        mutable: p.is_mut,
+                        is_param: true,
+                        ty: Some(p.ty.clone()),
+                        init: None,
+                        src: None,
+                        depth: 0,
+                    });
+                    forbid_refs(&p.ty, &mut forbids);
+                }
+                if let Some(r) = &fd.return_type {
+                    forbid_refs(r, &mut forbids);
+                }
+                // `[E forbid Exclusive Db]`: the bound of a row variable.
+                for g in &fd.generics {
+                    for f in &g.forbid {
+                        forbids.push((f, f));
+                    }
+                }
+                (
+                    fd.generics.clone(),
+                    fd.receiver.as_ref().map(|r| TypeRef::Named {
+                        path: vec![r.type_name.clone()],
+                        generics: vec![],
+                        span: r.span,
+                    }),
+                )
+            }
+            None => (Vec::new(), None),
+        };
+        Collector {
+            frame: Frame { decls, closures: Vec::new(), uses: Vec::new(), generics, receiver_type },
+            sites: Vec::new(),
+            bd: None,
+            withs_stack: Vec::new(),
+            forbids,
+            scopes: Vec::new(),
+            fd,
+        }
+    }
+
+    fn note_decls(&mut self, pat: &Pattern, init: Option<&'a Expr>, src: Option<Src<'a>>, force_mut: bool, depth: usize) {
+        let mut names = Vec::new();
+        pattern_names(pat, &mut names);
+        // `Some(x) = rx.recv()` binds the element inside a nested pattern; a
+        // plain `x = rx.recv()` binds the WHOLE received value. A loop
+        // variable is the element either way.
+        let src = match src {
+            Some(Src::Recv(_)) if pattern_ident(pat).is_some() => None,
+            other => other,
+        };
+        for (name, span, is_mut) in names {
+            self.frame.decls.push(Decl {
+                name,
+                span,
+                mutable: is_mut || force_mut,
+                is_param: false,
+                ty: None,
+                init,
+                src,
+                depth,
+            });
+        }
+    }
+
+    fn note_closure(&mut self, span: Span, free: HashSet<String>, bound: Option<Span>, bound_name: Option<String>, immediate: bool) {
+        self.scopes.push(span);
+        self.frame.closures.push(ClosureInfo {
+            span,
+            free: free.into_iter().collect(),
+            bound,
+            bound_name,
+            immediate,
+        });
+    }
+
+    fn note_closure_expr(&mut self, e: &'a Expr, bound: Option<Span>, bound_name: Option<String>, immediate: bool) {
+        let mut free = HashSet::new();
+        super::capture_scan_expr(e, &mut HashSet::new(), &mut free);
+        self.note_closure(e.span, free, bound, bound_name, immediate);
+    }
+
+    fn block(&mut self, b: &'a Block, ic: usize) {
+        for s in &b.stmts {
+            self.stmt(s, ic);
+        }
+        if let Some(t) = &b.trailing {
+            self.expr(t, Role::Read, ic);
+        }
+    }
+
+    fn stmt(&mut self, s: &'a Stmt, ic: usize) {
+        match s {
+            Stmt::Let(d) => {
+                let bound_name = pattern_ident(&d.pattern).map(|s| s.to_string());
+                self.note_decls(&d.pattern, Some(&d.value), None, d.mutable, ic);
+                if is_closure_lit(&d.value) {
+                    // The closure is bound by the declaration of its name.
+                    let bound = if bound_name.is_some() { self.frame.decls.last().map(|x| x.span) } else { None };
+                    self.note_closure_expr(&d.value, bound, bound_name, false);
+                }
+                if let Some(ty) = &d.ty {
+                    forbid_refs(ty, &mut self.forbids);
+                }
+                self.expr(&d.value, Role::Read, ic);
+            }
+            Stmt::Expr(e) => self.expr(e, Role::Read, ic),
+            Stmt::Assign { target, value, .. } => {
+                if let ExprKind::Member { obj, name } = &target.kind {
+                    self.sites.push(Site::FieldAssign { obj, field: name, value });
+                }
+                self.expr(target, Role::Mut, ic);
+                self.expr(value, Role::Read, ic);
+            }
+            Stmt::TupleAssign { lhs, rhs, .. } => {
+                for e in lhs {
+                    self.expr(e, Role::Mut, ic);
+                }
+                for e in rhs {
+                    self.expr(e, Role::Read, ic);
+                }
+            }
+            Stmt::Return { value, .. } => {
+                if let Some(v) = value {
+                    self.expr(v, Role::Read, ic);
+                }
+            }
+            Stmt::Throw { value, .. } => self.expr(value, Role::Read, ic),
+            Stmt::Defer { body, .. } => self.expr(body, Role::Read, ic + 1),
+            Stmt::ConsumeScope { binding, init, body, span, .. } => {
+                self.frame.decls.push(Decl {
+                    name: binding.clone(),
+                    span: *span,
+                    mutable: true,
+                    is_param: false,
+                    ty: None,
+                    init: Some(init),
+                    src: None,
+                    depth: ic,
+                });
+                self.expr(init, Role::Read, ic);
+                self.block(body, ic);
+            }
+            Stmt::AssertStatic { expr, .. } | Stmt::Assume { expr, .. } => self.expr(expr, Role::Read, ic),
+            // Constants, control transfer and proof steps carry no fn value
+            // that crosses anything.
+            Stmt::Const(_) | Stmt::Break(_) | Stmt::Continue(_) => {}
+            Stmt::Apply { .. } | Stmt::Calc { .. } | Stmt::Reveal { .. } => {}
+        }
+    }
+
+    fn fn_sig_body(&mut self, sb: &'a FnSigBody, ic: usize) {
+        for p in &sb.params {
+            forbid_refs(&p.ty, &mut self.forbids);
+        }
+        match &sb.body {
+            FnBody::Expr(e) => self.expr(e, Role::Read, ic + 1),
+            FnBody::Block(b) => self.block(b, ic + 1),
+            FnBody::External => {}
+        }
+    }
+
+    fn else_(&mut self, e: &'a Option<ElseBranch>, ic: usize) {
+        match e {
+            Some(ElseBranch::Block(b)) => self.block(b, ic),
+            Some(ElseBranch::If(x)) => self.expr(x, Role::Read, ic),
+            None => {}
+        }
+    }
+
+    /// A fiber boundary is entered: the handlers of every `with` block open
+    /// around it are judged, once each.
+    fn enter_boundary(&mut self) {
+        self.sites.push(Site::Boundary { withs: self.withs_stack.clone() });
+    }
+
+    fn expr(&mut self, e: &'a Expr, role: Role, ic: usize) {
+        match &e.kind {
+            ExprKind::Ident(name) => {
+                self.frame.uses.push(Use { name: name.clone(), span: e.span, role, depth: ic });
+            }
+            ExprKind::ClosureLight { body, .. } => {
+                self.note_closure_expr(e, None, None, role == Role::Call);
+                match body {
+                    ClosureBody::Expr(be) => self.expr(be, Role::Read, ic + 1),
+                    ClosureBody::Block(bb) => self.block(bb, ic + 1),
+                }
+            }
+            ExprKind::ClosureFull(sb) => {
+                self.note_closure_expr(e, None, None, role == Role::Call);
+                self.fn_sig_body(sb, ic);
+            }
+            ExprKind::Lambda { body, .. } => {
+                self.note_closure_expr(e, None, None, role == Role::Call);
+                self.expr(body, Role::Read, ic + 1);
+            }
+            ExprKind::HandlerLit { methods, .. } | ExprKind::ProtocolLit { methods, .. } => {
+                for m in methods {
+                    match &m.body {
+                        HandlerMethodBody::Expr(be) => self.expr(be, Role::Read, ic + 1),
+                        HandlerMethodBody::Block(bb) => self.block(bb, ic + 1),
+                    }
+                }
+            }
+            ExprKind::Call { func, args, trailing } => {
+                let member = match &func.kind {
+                    ExprKind::Member { obj, name } => Some((&**obj, name.as_str())),
+                    _ => None,
+                };
+                let trailing_fn = match trailing {
+                    Some(Trailing::Fn(fsb)) => Some(fsb.span),
+                    _ => None,
+                };
+                self.sites.push(Site::Call {
+                    func,
+                    args: args.iter().map(|a| a.expr()).collect(),
+                    trailing_fn,
+                    bd: self.bd,
+                    member,
+                });
+                self.expr(func, Role::Call, ic);
+                for a in args {
+                    let x = a.expr();
+                    let arg_role = if matches!(x.kind, ExprKind::Ident(_)) && !a.is_spread() {
+                        Role::Arg
+                    } else {
+                        Role::Read
+                    };
+                    self.expr(x, arg_role, ic);
+                }
+                if let Some(t) = trailing {
+                    match t {
+                        Trailing::Block(b) => self.block(b, ic + 1),
+                        Trailing::Fn(fsb) => {
+                            let mut free = HashSet::new();
+                            super::capture_scan_fn_sig_body(fsb, &mut HashSet::new(), &mut free);
+                            self.note_closure(fsb.span, free, None, None, false);
+                            self.fn_sig_body(fsb, ic);
+                        }
+                        Trailing::LegacyBlockWithParams(_) => {}
+                    }
+                }
+            }
+            ExprKind::Member { obj, .. } => {
+                let obj_role = match role {
+                    Role::Call => Role::Receiver,
+                    Role::Mut => Role::Mut,
+                    _ => Role::Read,
+                };
+                self.expr(obj, obj_role, ic);
+            }
+            ExprKind::Index { obj, index } => {
+                self.expr(obj, if role == Role::Mut { Role::Mut } else { Role::Read }, ic);
+                self.expr(index, Role::Read, ic);
+            }
+            ExprKind::TurboFish { base, .. } => self.expr(base, Role::Read, ic),
+            ExprKind::Unary { operand, .. }
+            | ExprKind::Try(operand)
+            | ExprKind::Bang(operand)
+            | ExprKind::RefArg(operand) => self.expr(operand, Role::Read, ic),
+            ExprKind::Binary { left, right, .. } | ExprKind::Coalesce(left, right) => {
+                self.expr(left, Role::Read, ic);
+                self.expr(right, Role::Read, ic);
+            }
+            ExprKind::As(x, _) | ExprKind::Is(x, _) => self.expr(x, Role::Read, ic),
+            ExprKind::If { cond, then, else_ } => {
+                self.expr(cond, Role::Read, ic);
+                self.block(then, ic);
+                self.else_(else_, ic);
+            }
+            ExprKind::IfLet { pattern, scrutinee, guard, then, else_ } => {
+                self.note_decls(pattern, None, Some(Src::Recv(scrutinee)), false, ic);
+                self.expr(scrutinee, Role::Read, ic);
+                if let Some(g) = guard {
+                    self.expr(g, Role::Read, ic);
+                }
+                self.block(then, ic);
+                self.else_(else_, ic);
+            }
+            ExprKind::Match { scrutinee, arms } => {
+                self.expr(scrutinee, Role::Read, ic);
+                for arm in arms {
+                    self.note_decls(&arm.pattern, None, Some(Src::Recv(scrutinee)), false, ic);
+                    if let Some(g) = &arm.guard {
+                        self.expr(g, Role::Read, ic);
+                    }
+                    match &arm.body {
+                        MatchArmBody::Expr(e2) => self.expr(e2, Role::Read, ic),
+                        MatchArmBody::Block(b) => self.block(b, ic),
+                    }
+                }
+            }
+            ExprKind::For { pattern, iter, body, .. } => {
+                self.note_decls(pattern, None, Some(Src::Iter(iter)), false, ic);
+                self.expr(iter, Role::Read, ic);
+                self.block(body, ic);
+            }
+            ExprKind::ParallelFor { pattern, iter, body, .. } => {
+                self.note_decls(pattern, None, Some(Src::Iter(iter)), false, ic);
+                self.expr(iter, Role::Read, ic);
+                self.enter_boundary();
+                self.scopes.push(body.span);
+                let saved = self.bd;
+                self.bd = Some("parallel for");
+                self.block(body, ic + 1);
+                self.bd = saved;
+            }
+            ExprKind::While { cond, body, .. } => {
+                self.expr(cond, Role::Read, ic);
+                self.block(body, ic);
+            }
+            ExprKind::WhileLet { pattern, scrutinee, guard, body, .. } => {
+                self.note_decls(pattern, None, Some(Src::Recv(scrutinee)), false, ic);
+                self.expr(scrutinee, Role::Read, ic);
+                if let Some(g) = guard {
+                    self.expr(g, Role::Read, ic);
+                }
+                self.block(body, ic);
+            }
+            ExprKind::Loop { body, .. } => self.block(body, ic),
+            ExprKind::Select { arms } => {
+                for arm in arms {
+                    match &arm.op {
+                        SelectOp::Recv { binding, chan, .. } => {
+                            if let Some(n) = binding {
+                                self.frame.decls.push(Decl {
+                                    name: n.clone(),
+                                    span: arm.span,
+                                    mutable: false,
+                                    is_param: false,
+                                    ty: None,
+                                    init: None,
+                                    src: Some(Src::Chan(chan)),
+                                    depth: ic,
+                                });
+                            }
+                            self.expr(chan, Role::Read, ic);
+                        }
+                        SelectOp::Send { chan, value } => {
+                            self.expr(chan, Role::Read, ic);
+                            self.expr(value, Role::Read, ic);
+                        }
+                        SelectOp::Default => {}
+                    }
+                    if let Some(g) = &arm.guard {
+                        self.expr(g, Role::Read, ic);
+                    }
+                    self.block(&arm.body, ic);
+                }
+            }
+            ExprKind::With { bindings, body } => {
+                let open = self.withs_stack.len();
+                for b in bindings {
+                    let id = b.handler.span.start;
+                    self.withs_stack.push(id);
+                    self.sites.push(Site::Handler { handler: &b.handler, with: id });
+                    self.expr(&b.handler, Role::Read, ic);
+                }
+                self.block(body, ic);
+                self.withs_stack.truncate(open);
+            }
+            ExprKind::Spawn(inner) => {
+                self.enter_boundary();
+                self.scopes.push(inner.span);
+                let saved = self.bd;
+                self.bd = Some("spawn");
+                self.expr(inner, Role::Read, ic + 1);
+                self.bd = saved;
+            }
+            ExprKind::Detach(b) => {
+                self.enter_boundary();
+                self.scopes.push(b.span);
+                let saved = self.bd;
+                self.bd = Some("detach");
+                self.block(b, ic + 1);
+                self.bd = saved;
+            }
+            // `blocking` is not a boundary of D493 (plan 279, "Границы").
+            ExprKind::Blocking(b) => self.block(b, ic + 1),
+            ExprKind::Supervised { body, cancel, deadline, on_timeout } => {
+                if let Some(c) = cancel {
+                    self.expr(c, Role::Read, ic);
+                }
+                if let Some(d) = deadline {
+                    self.expr(&d.expr, Role::Read, ic);
+                }
+                if let Some(o) = on_timeout {
+                    self.expr(o, Role::Read, ic);
+                }
+                self.block(body, ic);
+            }
+            ExprKind::Block(b) => self.block(b, ic),
+            ExprKind::ArrayLit(elems) => {
+                for el in elems {
+                    match el {
+                        ArrayElem::Item(x) | ArrayElem::Spread(x) => self.expr(x, Role::Read, ic),
+                    }
+                }
+            }
+            ExprKind::MapLit { elems, .. } => {
+                for el in elems {
+                    match el {
+                        MapElem::Pair(k, v) => {
+                            self.expr(k, Role::Read, ic);
+                            self.expr(v, Role::Read, ic);
+                        }
+                        MapElem::Spread(x) => self.expr(x, Role::Read, ic),
+                    }
+                }
+            }
+            ExprKind::TupleLit(items) => {
+                for x in items {
+                    self.expr(x, Role::Read, ic);
+                }
+            }
+            ExprKind::RecordLit { type_name, fields, .. } => {
+                if let Some(t) = type_name.as_ref().and_then(|p| p.last()) {
+                    for f in fields {
+                        if let Some(v) = &f.value {
+                            self.sites.push(Site::RecordField { type_name: t, field: &f.name, value: v });
+                        }
+                    }
+                }
+                for f in fields {
+                    if let Some(v) = &f.value {
+                        self.expr(v, Role::Read, ic);
+                    }
+                }
+            }
+            ExprKind::InterpolatedStr { parts } => {
+                for p in parts {
+                    if let InterpStrPart::Expr { expr, .. } = p {
+                        self.expr(expr, Role::Read, ic);
+                    }
+                }
+            }
+            ExprKind::Throw(x) => self.expr(x, Role::Read, ic),
+            ExprKind::Interrupt(v) => {
+                if let Some(x) = v {
+                    self.expr(x, Role::Read, ic);
+                }
+            }
+            ExprKind::Forbid { body, .. } | ExprKind::Realtime { body, .. } => self.block(body, ic),
+            ExprKind::Range { start, end, .. } => {
+                if let Some(s) = start {
+                    self.expr(s, Role::Read, ic);
+                }
+                if let Some(x) = end {
+                    self.expr(x, Role::Read, ic);
+                }
+            }
+            ExprKind::Forall { body, .. } | ExprKind::Exists { body, .. } => self.expr(body, Role::Read, ic),
+            ExprKind::TaggedTemplate { tag, args, .. } => {
+                self.expr(tag, Role::Read, ic);
+                for x in args {
+                    self.expr(x, Role::Read, ic);
+                }
+            }
+            // Literals, `self`, type paths: nothing to record.
+            _ => {}
+        }
+    }
+}
+
+// ============================================================================
+// The judge
+// ============================================================================
+
+struct Judge<'a> {
+    f: &'a Frame<'a>,
+    type_decls: &'a HashMap<String, &'a TypeDecl>,
+    fn_decls: &'a HashMap<String, Vec<&'a FnDecl>>,
+    resolved_types: &'a HashMap<ExprId, super::ResolvedType>,
+    marked: std::cell::RefCell<HashMap<Span, bool>>,
+    marking: std::cell::RefCell<Vec<Span>>,
+    judged_handlers: HashSet<WithId>,
+    errors: Vec<crate::diag::Diagnostic>,
+}
+
+const CURE: &str = "keep the state out of the fiber — a `#share` type (`Mutex`, `AtomicInt`), `consume`, `spawn consume` — so no marker is inferred";
+
+impl<'a> Judge<'a> {
+    // ── names and types ────────────────────────────────────────────────
+
+    fn value_kind(&self, ty: Option<TypeRef>, mutable: bool) -> ValueKind {
+        let Some(ty) = ty else {
+            return if mutable { ValueKind::Undecided } else { ValueKind::Unknown };
+        };
+        match peel_ty(&ty) {
+            TypeRef::Func { .. } => ValueKind::Fn,
+            TypeRef::Named { path, .. } => match path.last().map(|s| s.as_str()) {
+                // A `mut` primitive is boxed to be writable from the closure:
+                // an alias, not a copy.
+                Some(n) if is_primitive_name(n) && !mutable => ValueKind::Primitive,
+                Some(n) if is_primitive_name(n) => ValueKind::Managed,
+                Some(_) => {
+                    if crate::protocols::share_check::is_mut_alias_safe(&ShareQ(self.type_decls), &ty) {
+                        ValueKind::Share
+                    } else {
+                        ValueKind::Managed
+                    }
+                }
+                None => ValueKind::Managed,
+            },
+            _ => ValueKind::Managed,
+        }
+    }
+
+    fn decl_at(&self, name: &str, pos: usize) -> Option<usize> {
+        let mut best: Option<usize> = None;
+        for (i, d) in self.f.decls.iter().enumerate() {
+            if d.name == name && d.span.end <= pos {
+                match best {
+                    None => best = Some(i),
+                    Some(b) => {
+                        if self.f.decls[i].span.start > self.f.decls[b].span.start {
+                            best = Some(i)
+                        }
+                    }
+                }
+            }
+        }
+        best
+    }
+
+    /// The type of a declaration: its annotation, else the type its value
+    /// was written with, else what it was pattern-bound from.
+    fn decl_ty(&self, di: usize, depth: u32) -> Option<TypeRef> {
+        let d = &self.f.decls[di];
+        if let Some(ty) = &d.ty {
+            return Some(ty.clone());
+        }
+        if depth > 16 {
+            return None;
+        }
+        if let Some(init) = d.init {
+            if let Some(ty) = self.expr_type(init, depth + 1) {
+                return Some(ty);
+            }
+        }
+        match d.src {
+            Some(Src::Recv(e)) => self.elem_of_recv(e, depth + 1),
+            Some(Src::Chan(e)) => self.elem_of_seq_like(&self.expr_type(e, depth + 1)?, true),
+            Some(Src::Iter(e)) => self.elem_of_seq_like(&self.expr_type(e, depth + 1)?, false),
+            None => None,
+        }
+    }
+
+    /// A type written in the source: a literal, `T { .. }`, `T[..](..)`, or
+    /// the declared return of a named fn.
+    fn expr_type(&self, e: &Expr, depth: u32) -> Option<TypeRef> {
+        if depth > 16 {
+            return None;
+        }
+        let span = e.span;
+        match &e.kind {
+            ExprKind::IntLit(_) => Some(primitive_ty("int", span)),
+            ExprKind::FloatLit(_) => Some(primitive_ty("f64", span)),
+            ExprKind::BoolLit(_) => Some(primitive_ty("bool", span)),
+            ExprKind::StrLit(_) => Some(primitive_ty("str", span)),
+            ExprKind::CharLit(_) => Some(primitive_ty("char", span)),
+            ExprKind::UnitLit => Some(TypeRef::Unit(span)),
+            ExprKind::Ident(name) => {
+                let di = self.decl_at(name, span.start)?;
+                self.decl_ty(di, depth + 1)
+            }
+            ExprKind::SelfAccess => self.f.receiver_type.clone(),
+            ExprKind::Member { obj, name } => {
+                let ty = self.expr_type(obj, depth + 1)?;
+                let td = *self.type_decls.get(named_base(&ty)?)?;
+                td_field_ty(td, name)
+            }
+            ExprKind::TurboFish { base, type_args } => Some(TypeRef::Named {
+                path: vec![static_head_name(base)?.to_string()],
+                generics: type_args.clone(),
+                span,
+            }),
+            ExprKind::RecordLit { type_name: Some(p), .. } => Some(TypeRef::Named {
+                path: vec![p.last()?.clone()],
+                generics: vec![],
+                span,
+            }),
+            ExprKind::Call { func, .. } => {
+                // `T.new(..)` / `T[int].new(..)`: the type is the receiver.
+                let head: Option<(&Expr, Vec<TypeRef>)> = match &func.kind {
+                    ExprKind::Member { obj, .. } => match &obj.kind {
+                        // `T[int].new(..)`
+                        ExprKind::TurboFish { type_args, .. } => Some((&**obj, type_args.clone())),
+                        // `T.new(..)`
+                        ExprKind::Ident(n)
+                            if self.decl_at(n, obj.span.start).is_none()
+                                && n.chars().next().map(|c| c.is_uppercase()).unwrap_or(false) =>
+                        {
+                            Some((&**obj, vec![]))
+                        }
+                        _ => None,
+                    },
+                    // `T.new(..)` written as a path
+                    ExprKind::Path(p) if p.len() == 2 && p[0].chars().next().map(|c| c.is_uppercase()).unwrap_or(false) => {
+                        Some((func, vec![]))
+                    }
+                    _ => None,
+                };
+                if let Some((head_expr, generics)) = head {
+                    if let Some(n) = static_head_name(head_expr) {
+                        return Some(TypeRef::Named { path: vec![n.to_string()], generics, span });
+                    }
+                }
+                match self.callee_decl(func, None) {
+                    Some(fd) => fd.return_type.clone(),
+                    None => None,
+                }
+            }
+            ExprKind::Try(inner) | ExprKind::RefArg(inner) => self.expr_type(inner, depth + 1),
+            _ => {
+                if e.id.is_set() {
+                    self.resolved_types.get(&e.id).and_then(|rt| rt_to_typeref(rt))
+                } else {
+                    None
+                }
+            }
+        }
+    }
+
+    /// `rx.recv()` → the element row of `rx`'s channel.
+    fn elem_of_recv(&self, e: &Expr, depth: u32) -> Option<TypeRef> {
+        let ExprKind::Call { func, .. } = &e.kind else { return None };
+        let ExprKind::Member { obj, name } = &func.kind else { return None };
+        if !matches!(name.as_str(), "recv" | "try_recv" | "recv_timeout") {
+            return None;
+        }
+        let ty = self.expr_type(obj, depth)?;
+        self.elem_of_seq_like(&ty, true)
+    }
+
+    /// The element of `Channel[T]` (or a `Chan*` endpoint) — and of a slice
+    /// / `Vec[T]` when `seq` is set.
+    fn elem_of_seq_like(&self, ty: &TypeRef, channel: bool) -> Option<TypeRef> {
+        match peel_ty(ty) {
+            TypeRef::Array(inner, _) if !channel => Some((**inner).clone()),
+            TypeRef::Named { path, generics, .. } => {
+                let n = path.last()?;
+                if (channel && is_channel_name(n)) || (!channel && n == "Vec") {
+                    generics.first().cloned()
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// The named fn a call resolves to by name and arity.
+    fn callee_decl(&self, func: &Expr, argc: Option<usize>) -> Option<&'a FnDecl> {
+        let (name, recv): (&str, Option<&str>) = match &func.kind {
+            ExprKind::TurboFish { base, .. } => return self.callee_decl(base, argc),
+            ExprKind::Ident(n) => {
+                if self.decl_at(n, func.span.start).is_some() {
+                    return None;
+                }
+                (n.as_str(), None)
+            }
+            ExprKind::Path(p) => {
+                // `Type.method(..)` written as a path.
+                if p.len() == 2 && p[0].chars().next().map(|c| c.is_uppercase()).unwrap_or(false) {
+                    (p[1].as_str(), Some(p[0].as_str()))
+                } else {
+                    (p.last()?.as_str(), None)
+                }
+            }
+            ExprKind::Member { obj, name } => {
+                // A static method `Type.name` or a method on the receiver.
+                match &obj.kind {
+                    ExprKind::SelfAccess => (name.as_str(), self.f.receiver_type.as_ref().and_then(named_base)),
+                    ExprKind::Ident(_) | ExprKind::Path(_) => {
+                        let t = static_head_name(obj)?;
+                        if self.decl_at(t, obj.span.start).is_some() {
+                            return None;
+                        }
+                        (name.as_str(), Some(t))
+                    }
+                    _ => return None,
+                }
+            }
+            _ => return None,
+        };
+        let candidates = self.fn_decls.get(name)?;
+        candidates.iter().copied().find(|fd| {
+            let arity = |fd: &FnDecl| argc.map(|n| fd.params.len() == n).unwrap_or(true);
+            match recv {
+                Some(t) => fd.receiver.as_ref().map(|r| r.type_name == t).unwrap_or(false) && arity(fd),
+                None => fd.receiver.is_none() && arity(fd),
+            }
+        })
+    }
+
+    fn row_of_decl(&self, di: usize, depth: u32) -> Option<Row> {
+        let d = &self.f.decls[di];
+        if let Some(ty) = &d.ty {
+            let what = if d.is_param {
+                format!("parameter `{}`", d.name)
+            } else {
+                format!("the local `{}`", d.name)
+            };
+            let row = fn_row_of_type(ty, &self.f.generics, what, d.is_param.then(|| d.name.clone()));
+            // The annotation is a lower bound; where the value is visible in
+            // this frame, its own row is the truth about it.
+            if !d.is_param {
+                if let Some(init) = d.init {
+                    if let Some(r @ Row::Exact { .. }) = self.row_of_expr(init, depth + 1) {
+                        return Some(r);
+                    }
+                }
+            }
+            return row;
+        }
+        if d.is_param {
+            return None;
+        }
+        if let Some(init) = d.init {
+            if let Some(r) = self.row_of_expr(init, depth + 1) {
+                return Some(r);
+            }
+        }
+        if let Some(ty) = self.decl_src_ty(di) {
+            return slot_of_type(&ty, &self.f.generics, &format!("a value received through `{}` (a channel or a task list)", d.name));
+        }
+        // A local whose value this pass cannot read: fn-typed per the checker
+        // — an unproven slot.
+        self.f.decls[di]
+            .init
+            .and_then(|i| i.id.is_set().then(|| i.id).and_then(|id| self.resolved_types.get(&id)))
+            .map(|_| Row::Slot { proven: false, what: format!("the local `{}`", d.name), param: None })
+    }
+
+    fn decl_src_ty(&self, di: usize) -> Option<TypeRef> {
+        let d = &self.f.decls[di];
+        match d.src? {
+            Src::Recv(e) => self.elem_of_recv(e, 0),
+            Src::Chan(e) => {
+                let ty = self.expr_type(e, 0)?;
+                self.elem_of_seq_like(&ty, true)
+            }
+            Src::Iter(e) => {
+                let ty = self.expr_type(e, 0)?;
+                self.elem_of_seq_like(&ty, false)
+            }
+        }
+    }
+
+    fn row_of_expr(&self, e: &Expr, depth: u32) -> Option<Row> {
+        if depth > 16 {
+            return None;
+        }
+        match &e.kind {
+            ExprKind::ClosureLight { .. } | ExprKind::ClosureFull(_) | ExprKind::Lambda { .. } => {
+                Some(Row::Exact { marked: self.closure_marked(e.span) })
+            }
+            ExprKind::HandlerLit { .. } => Some(Row::Exact { marked: false }),
+            ExprKind::Ident(name) => match self.decl_at(name, e.span.start) {
+                Some(di) => self.row_of_decl(di, depth),
+                None => self.fn_decls.get(name).map(|c| Row::Exact { marked: Self::decl_marked(c[0]) }),
+            },
+            ExprKind::Path(p) => {
+                let n = p.last()?;
+                match self.decl_at(n, e.span.start) {
+                    Some(di) => self.row_of_decl(di, depth),
+                    None => self.fn_decls.get(n).map(|c| Row::Exact { marked: Self::decl_marked(c[0]) }),
+                }
+            }
+            ExprKind::Member { obj, name } => {
+                let ty = self.expr_type(obj, depth)?;
+                let base = named_base(&ty)?;
+                let td = *self.type_decls.get(base)?;
+                let fty = td_field_ty(td, name)?;
+                slot_of_type(&fty, &self.f.generics, &format!("the field `{name}` of `{base}`"))
+            }
+            ExprKind::TurboFish { base, .. } => self.row_of_expr(base, depth + 1),
+            ExprKind::Try(inner) | ExprKind::RefArg(inner) => self.row_of_expr(inner, depth + 1),
+            ExprKind::Call { func, .. } => {
+                // A closure that left its frame through a return: the declared
+                // return row is a slot.
+                let fd = self.callee_decl(func, None)?;
+                let ret = fd.return_type.as_ref()?;
+                slot_of_type(ret, &fd.generics, &format!("the return of `{}`", fd.name))
+            }
+            _ => {
+                if !e.id.is_set() {
+                    return None;
+                }
+                match self.resolved_types.get(&e.id) {
+                    Some(super::ResolvedType::Func { .. }) => {
+                        Some(Row::Slot { proven: false, what: "a fn-typed value".to_string(), param: None })
+                    }
+                    _ => None,
+                }
+            }
+        }
+    }
+
+    fn decl_marked(fd: &FnDecl) -> bool {
+        fd.effects.iter().any(|x| effect_name(x) == Some(MARKER))
+    }
+
+    // ── Э3.б: the marker of a closure literal ──────────────────────────
+
+    fn closure_marked(&self, span: Span) -> bool {
+        if let Some(m) = self.marked.borrow().get(&span) {
+            return *m;
+        }
+        let Some(idx) = self.f.closures.iter().position(|c| c.span == span) else { return false };
+        if self.marking.borrow().contains(&span) {
+            return false;
+        }
+        // A closure created earlier cannot capture one created later, so a
+        // closure never waits on its own verdict here.
+        self.marking.borrow_mut().push(span);
+        let m = self.infer_closure(idx);
+        self.marking.borrow_mut().pop();
+        self.marked.borrow_mut().insert(span, m);
+        m
+    }
+
+    fn infer_closure(&self, idx: usize) -> bool {
+        let c = &self.f.closures[idx];
+        for name in &c.free {
+            let Some(di) = self.decl_at(name, c.span.start) else { continue };
+            // A captured fn value: the marker travels with it (D493 §4).
+            if matches!(self.row_of_decl(di, 0), Some(Row::Exact { marked: true })) {
+                return true;
+            }
+            let mutable = self.f.decls[di].mutable;
+            match self.value_kind(self.decl_ty(di, 0), mutable) {
+                ValueKind::Managed => {}
+                ValueKind::Undecided => return true,
+                _ => continue,
+            }
+            if self.touched_after(di, c.span) || self.other_closure_captures(idx, di) || self.escapes(idx) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// The frame uses the name again after the closure is created, in a way
+    /// other than a read.
+    fn touched_after(&self, di: usize, closure: Span) -> bool {
+        let name = &self.f.decls[di].name;
+        self.f.uses.iter().any(|u| {
+            u.span.start >= closure.end
+                && &u.name == name
+                && self.decl_at(name, u.span.start) == Some(di)
+                && matches!(u.role, Role::Mut | Role::Arg | Role::Receiver)
+        })
+    }
+
+    /// A second closure of the same frame holds the same name.
+    fn other_closure_captures(&self, idx: usize, di: usize) -> bool {
+        let me = self.f.closures[idx].span;
+        let name = &self.f.decls[di].name;
+        self.f.closures.iter().enumerate().any(|(j, c)| {
+            let inside = |outer: Span, inner: Span| outer.start <= inner.start && inner.end <= outer.end;
+            j != idx
+                && c.free.iter().any(|n| n == name)
+                && self.decl_at(name, c.span.start) == Some(di)
+                && !inside(me, c.span)
+                && !inside(c.span, me)
+        })
+    }
+
+    /// Does the closure outlive its creation? `bump()` — bound to a name
+    /// whose every later use is a direct call in the frame — does not.
+    fn escapes(&self, idx: usize) -> bool {
+        let c = &self.f.closures[idx];
+        let (Some(let_span), Some(name)) = (&c.bound, &c.bound_name) else {
+            return !c.immediate;
+        };
+        self.f.uses.iter().any(|u| {
+            if &u.name != name || u.span.start < c.span.end {
+                return false;
+            }
+            let Some(di) = self.decl_at(name, u.span.start) else { return false };
+            if self.f.decls[di].span != *let_span {
+                return false;
+            }
+            // A call is "direct" only in the body that declared the name:
+            // `bump()` written inside a `spawn` body is still one holder.
+            u.role != Role::Call || u.depth > self.f.decls[di].depth
+        })
+    }
+
+    // ── Э3.в: refusals ─────────────────────────────────────────────────
+
+    fn refuse_boundary(&mut self, row: &Row, site: Span, bd: &str, callee: &str) {
+        let msg = match row {
+            Row::Exact { marked: false } | Row::Slot { proven: true, .. } => return,
+            Row::Exact { marked: true } => format!(
+                "[E_FIBER_UNSAFE_CALL] call to `{callee}` inside a `{bd}` body — the value's row \
+                 carries the marker effect `Exclusive` (D493 §4, amendment of 2026-12-08; \
+                 NOVA_EXCLUSIVE=1): it holds an alias that needs exclusive access, and under M:N \
+                 scheduling this fiber may run concurrently with the frame that owns it. The author \
+                 does not write the marker: it is inferred where a closure is created over such an \
+                 alias (D4). Fix: {CURE}, or compute the result BEFORE `{bd}` and capture it `ro`."
+            ),
+            Row::Slot { proven: false, param: Some(p), .. } => format!(
+                "[E_FIBER_UNSAFE_CALL] call to parameter `{p}` inside a `{bd}` body — the parameter \
+                 may carry `Exclusive`: its row does not forbid the marker, and it has no row \
+                 variable with the bound `[E forbid Exclusive]` (D493 §4, D446; NOVA_EXCLUSIVE=1). \
+                 Fix: declare the parameter as `fn() forbid Exclusive -> ()`, or give the function \
+                 a row variable with that bound, so a marked argument is refused where it is passed."
+            ),
+            Row::Slot { proven: false, what, param: None } => format!(
+                "[E_FIBER_UNSAFE_CALL] call to `{callee}` inside a `{bd}` body — the value is read \
+                 from {what}, and that row has no `forbid Exclusive` (D493 §2, amendment of \
+                 2026-12-08; NOVA_EXCLUSIVE=1): for a marker effect a slot proves the marker absent \
+                 only by an explicit prohibition, so the value is `Undecided` here — a plain fn slot \
+                 may hold a closure whose row carries `Exclusive`. Fix: add `forbid Exclusive` to \
+                 the row of that slot (or `[E forbid Exclusive]` to its function); marked values \
+                 are then refused where they are stored or passed."
+            ),
+        };
+        self.errors.push(crate::diag::Diagnostic::new(msg, site));
+    }
+
+    /// Д3: a value stored into a slot whose row forbids the marker. `code` is
+    /// `E_FIBER_UNSAFE_ARG` at a contract and `E_FIBER_UNSAFE_CALL` where the
+    /// store is itself a boundary (`send`).
+    fn refuse_unfit(&mut self, row: &Option<Row>, site: Span, value: &str, target: &str, code: &str) {
+        let msg = match row {
+            Some(Row::Exact { marked: true }) => format!(
+                "[{code}] {value} passed to {target} carries the marker effect \
+                 `Exclusive`, which that row forbids (`forbid Exclusive`; D493 §3–§4; \
+                 NOVA_EXCLUSIVE=1). Fix: {CURE}."
+            ),
+            Some(Row::Slot { proven: false, what, .. }) => format!(
+                "[{code}] {value} passed to {target} is not proven free of `Exclusive` \
+                 (`Undecided`): it is read from {what}, whose row has no `forbid Exclusive` (D493 \
+                 §2, amendment of 2026-12-08; NOVA_EXCLUSIVE=1). Fix: add `forbid Exclusive` to \
+                 the row of that slot."
+            ),
+            _ => return,
+        };
+        self.errors.push(crate::diag::Diagnostic::new(msg, site));
+    }
+
+    fn describe_value(e: &Expr) -> String {
+        match &e.kind {
+            ExprKind::Ident(n) => format!("argument `{n}`"),
+            ExprKind::ClosureLight { .. } | ExprKind::ClosureFull(_) | ExprKind::Lambda { .. } => {
+                "this closure".to_string()
+            }
+            ExprKind::Member { name, .. } => format!("the value of field `{name}`"),
+            _ => "this value".to_string(),
+        }
+    }
+
+    /// Д3 at a call: every parameter whose row is a `forbid Exclusive`
+    /// contract judges the argument written against it.
+    fn check_contract(&mut self, func: &Expr, args: &[&Expr], trailing_fn: Option<Span>) {
+        let argc = args.len() + usize::from(trailing_fn.is_some());
+        let Some(fd) = self.callee_decl(func, Some(argc)) else { return };
+        for (p, a) in fd.params.iter().zip(args.iter()) {
+            if let Some(Row::Slot { proven: true, .. }) =
+                fn_row_of_type(&p.ty, &fd.generics, String::new(), None)
+            {
+                let row = self.row_of_expr(a, 0);
+                let target = format!("`{}`'s parameter `{}` (row `{}`)", fd.name, p.name, render_fn_row(&p.ty));
+                let value = Self::describe_value(a);
+                self.refuse_unfit(&row, a.span, &value, &target, "E_FIBER_UNSAFE_ARG");
+            }
+        }
+        if let (Some(span), Some(p)) = (trailing_fn, fd.params.last()) {
+            if let Some(Row::Slot { proven: true, .. }) =
+                fn_row_of_type(&p.ty, &fd.generics, String::new(), None)
+            {
+                let row = Some(Row::Exact { marked: self.closure_marked(span) });
+                let target = format!("`{}`'s parameter `{}`", fd.name, p.name);
+                self.refuse_unfit(&row, span, "this closure", &target, "E_FIBER_UNSAFE_ARG");
+            }
+        }
+    }
+
+    /// Д3 at a field of a record, a slice / `Vec` element, a channel.
+    fn check_slot_store(&mut self, slot: &TypeRef, generics: &[GenericParam], value: &Expr, target: &str) {
+        self.check_slot_store_as(slot, generics, value, target, "E_FIBER_UNSAFE_ARG")
+    }
+
+    fn check_slot_store_as(
+        &mut self,
+        slot: &TypeRef,
+        generics: &[GenericParam],
+        value: &Expr,
+        target: &str,
+        code: &str,
+    ) {
+        let Some(Row::Slot { proven: true, .. }) = fn_row_of_type(slot, generics, String::new(), None) else {
+            return;
+        };
+        let row = self.row_of_expr(value, 0);
+        let what = Self::describe_value(value);
+        self.refuse_unfit(&row, value.span, &what, target, code);
+    }
+
+    /// Entry point (b): `tx.send(g)` — the channel's element row must forbid
+    /// the marker, and `g` must then be free of it.
+    fn check_send(&mut self, obj: &Expr, value: &Expr) {
+        let Some(ty) = self.expr_type(obj, 0) else { return };
+        let Some(elem) = self.elem_of_seq_like(&ty, true) else { return };
+        let Some(Row::Slot { proven, .. }) = fn_row_of_type(&elem, &self.f.generics, String::new(), None) else {
+            return;
+        };
+        if !proven {
+            let msg = format!(
+                "[E_FIBER_UNSAFE_CALL] `send` at a fiber boundary — the channel's element row `{}` \
+                 has no `forbid Exclusive` (D493 §2, amendment of 2026-12-08; NOVA_EXCLUSIVE=1): \
+                 a fn value sent to another fiber is `Undecided` unless the slot it leaves through \
+                 forbids the marker. Fix: declare the channel as `Channel[fn() forbid Exclusive -> ()]`."
+                , render_fn_row(&elem)
+            );
+            self.errors.push(crate::diag::Diagnostic::new(msg, value.span));
+            return;
+        }
+        // The store IS the boundary here (entry point (b)): the boundary code.
+        self.check_slot_store_as(&elem, &self.f.generics, value, "the channel's element slot", "E_FIBER_UNSAFE_CALL");
+    }
+
+    /// `tasks.push(g)` on a slice / `Vec` of fn values with a contract.
+    fn check_push(&mut self, obj: &Expr, name: &str, args: &[&Expr]) {
+        let idx = match name {
+            "push" | "add" | "enqueue" | "append" | "offer" => 0,
+            "insert" => 1,
+            _ => return,
+        };
+        let Some(ty) = self.expr_type(obj, 0) else { return };
+        let Some(elem) = self.elem_of_seq_like(&ty, false) else { return };
+        let Some(value) = args.get(idx) else { return };
+        self.check_slot_store(&elem, &self.f.generics, value, "the element slot of the container");
+    }
+
+    fn judge_handler(&mut self, handler: &Expr, with: WithId) {
+        if !self.judged_handlers.insert(with) {
+            return;
+        }
+        match self.row_of_expr(handler, 0) {
+            Some(row) => self.refuse_boundary(&row, handler.span, "with", "the handler installed by `with`"),
+            None => {}
+        }
+    }
+
+    fn run(&mut self, sites: &[Site<'a>]) {
+        for site in sites {
+            match site {
+                Site::Boundary { withs } => {
+                    for w in withs {
+                        if let Some(Site::Handler { handler, with }) =
+                            sites.iter().find(|s| matches!(s, Site::Handler { with, .. } if with == w))
+                        {
+                            self.judge_handler(handler, *with);
+                        }
+                    }
+                }
+                Site::Handler { .. } => {}
+                Site::RecordField { type_name, field, value } => {
+                    let Some(td) = self.type_decls.get(*type_name).copied() else { continue };
+                    let Some(fty) = td_field_ty(td, field) else { continue };
+                    let target = format!("field `{field}` of `{type_name}`");
+                    self.check_slot_store(&fty, &self.f.generics, value, &target);
+                }
+                Site::FieldAssign { obj, field, value } => {
+                    let Some(ty) = self.expr_type(obj, 0) else { continue };
+                    let Some(base) = named_base(&ty) else { continue };
+                    let Some(td) = self.type_decls.get(base).copied() else { continue };
+                    let Some(fty) = td_field_ty(td, field) else { continue };
+                    let target = format!("field `{field}` of `{base}`");
+                    self.check_slot_store(&fty, &self.f.generics, value, &target);
+                }
+                Site::Call { func, args, trailing_fn, bd, member } => {
+                    if let Some((obj, name)) = member {
+                        if *name == "send" {
+                            if let Some(v) = args.first() {
+                                self.check_send(obj, v);
+                            }
+                        } else {
+                            self.check_push(obj, name, args);
+                        }
+                    }
+                    if let Some(bd) = bd {
+                        if let Some(row) = self.row_of_expr(func, 0) {
+                            let callee = match &func.kind {
+                                ExprKind::Ident(n) => n.clone(),
+                                _ => "a fn value".to_string(),
+                            };
+                            self.refuse_boundary(&row, func.span, bd, &callee);
+                        }
+                    }
+                    self.check_contract(func, args, *trailing_fn);
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// Entry points
+// ============================================================================
+
+fn build_fn_name_index(module: &Module) -> HashMap<String, Vec<&FnDecl>> {
+    let mut idx: HashMap<String, Vec<&FnDecl>> = HashMap::new();
+    for item in &module.items {
+        if let Item::Fn(fd) = item {
+            idx.entry(fd.name.clone()).or_default().push(fd);
+        }
+    }
+    idx
+}
+
+/// Every `forbid` name is resolved by the effect class table
+/// (`strict_effects::classify`): a marker, `Fail`, a built-in capability or
+/// an effect declared with `effect`. A name that is none of these would
+/// forbid nothing, silently — refused (registry: the same is not checked for
+/// a row's own effects, #971).
+fn check_forbid_names(
+    fd: Option<&FnDecl>,
+    forbids: &[(&TypeRef, &TypeRef)],
+    known: &HashSet<String>,
+    errors: &mut Vec<crate::diag::Diagnostic>,
+) {
+    let generics: Vec<&str> = fd.map(|f| f.generics.iter().map(|g| g.name.as_str()).collect()).unwrap_or_default();
+    let check = |ty: &TypeRef, errors: &mut Vec<crate::diag::Diagnostic>| {
+        let TypeRef::Named { path, span, .. } = peel_ty(ty) else { return };
+        let Some(name) = path.last() else { return };
+        if known.contains(name) || generics.contains(&name.as_str()) {
+            return;
+        }
+        errors.push(crate::diag::Diagnostic::new(
+            format!(
+                "[E_FORBID_UNKNOWN_EFFECT] `forbid {name}`: `{name}` is not an effect this module \
+                 knows (D493 §3; NOVA_EXCLUSIVE=1). The names after `forbid` are resolved by the \
+                 effect class table — a marker (`Exclusive`), `Fail`, a built-in capability, or an \
+                 effect declared with `effect` — and a name outside the table forbids nothing, \
+                 silently. Fix: check the spelling, or declare the effect."
+            ),
+            *span,
+        ));
+    };
+    for (_, name) in forbids {
+        check(name, errors);
+    }
+}
+
+/// Plan 279 Э3: the `Exclusive` marker of one module. No-op without
+/// `NOVA_EXCLUSIVE=1`.
+pub fn check_exclusive(
+    module: &Module,
+    resolved_types: &HashMap<ExprId, super::ResolvedType>,
+    errors: &mut Vec<crate::diag::Diagnostic>,
+) {
+    if !crate::strict_effects::markers_strict_enabled() {
+        return;
+    }
+    let type_decls = build_type_decls(module);
+    let fn_decls = build_fn_name_index(module);
+    let mut known: HashSet<String> = crate::lints::collect_effect_names(module);
+    known.extend(crate::strict_effects::MARKER_EFFECTS.iter().map(|s| s.to_string()));
+    known.extend(type_decls.keys().cloned());
+
+    let mut all_closures: Vec<Span> = Vec::new();
+    for item in &module.items {
+        let mut col = match item {
+            Item::Fn(fd) => {
+                let mut col = Collector::new(Some(fd));
+                match &fd.body {
+                    FnBody::Block(b) => col.block(b, 0),
+                    // `fn f(..) => expr`
+                    FnBody::Expr(e) => col.expr(e, Role::Read, 0),
+                    FnBody::External => continue,
+                }
+                col
+            }
+            Item::Test(td) => {
+                let mut col = Collector::new(None);
+                col.block(&td.body, 0);
+                col
+            }
+            Item::Bench(bd) => {
+                let mut col = Collector::new(None);
+                col.block(&bd.measure_body, 0);
+                col
+            }
+            _ => continue,
+        };
+        all_closures.extend(col.scopes.iter().copied());
+        check_forbid_names(col.fd, &col.forbids, &known, errors);
+        // Type fields are module-level: their `forbid` is checked once below.
+        let frame = col.frame;
+        let mut judge = Judge {
+            f: &frame,
+            type_decls: &type_decls,
+            fn_decls: &fn_decls,
+            resolved_types,
+            marked: std::cell::RefCell::new(HashMap::new()),
+            marking: std::cell::RefCell::new(Vec::new()),
+            judged_handlers: HashSet::new(),
+            errors: Vec::new(),
+        };
+        judge.run(&col.sites);
+        errors.extend(judge.errors);
+    }
+    for item in &module.items {
+        if let Item::Type(td) = item {
+            if let TypeDeclKind::Record(fields) = &td.kind {
+                let mut forbids = Vec::new();
+                for f in fields {
+                    forbid_refs(&f.ty, &mut forbids);
+                }
+                check_forbid_names(None, &forbids, &known, errors);
+            }
+        }
+    }
+
+    // Д2 (`E_UNDECLARED_MARKER_EFFECT`) is for a NAMED function calling a
+    // marked value. Inside a closure literal the closure itself inherits the
+    // marker through the capture (D493 §4) — the boundary or the contract
+    // refuses it there, so the Д2 report at the call is dropped.
+    errors.retain(|d| {
+        if !d.message.contains("[E_UNDECLARED_MARKER_EFFECT]") {
+            return true;
+        }
+        !all_closures.iter().any(|s| s.start < d.span.start && d.span.end <= s.end)
+    });
+}
+
+#[cfg(test)]
+mod exclusive_tests {
+    use super::*;
+
+    fn named(n: &str) -> TypeRef {
+        TypeRef::Named { path: vec![n.to_string()], generics: vec![], span: Span::new(0, 0) }
+    }
+
+    fn func(effects: &[&str], forbid: &[&str]) -> TypeRef {
+        TypeRef::Func {
+            params: vec![],
+            effects: effects.iter().map(|n| named(n)).collect(),
+            return_type: None,
+            extern_abi: None,
+            forbid: forbid.iter().map(|n| named(n)).collect(),
+            span: Span::new(0, 0),
+        }
+    }
+
+    fn proven(ty: &TypeRef, generics: &[GenericParam]) -> Option<bool> {
+        fn_row_of_type(ty, generics, String::new(), None).map(|r| matches!(r, Row::Slot { proven: true, .. }))
+    }
+
+    fn row_var(name: &str, forbid: &[&str], effects_bound: bool) -> GenericParam {
+        let mut g = GenericParam::unbounded(name.to_string(), Span::new(0, 0));
+        g.effects_bound = effects_bound;
+        g.forbid = forbid.iter().map(|n| named(n)).collect();
+        g
+    }
+
+    // One sequential test on purpose (the classifier's own precedent): a
+    // wrong rule fails at its first line.
+    #[test]
+    fn slot_is_proven_only_by_an_explicit_forbid() {
+        let none: Vec<GenericParam> = Vec::new();
+        // D493 §2 amendment: a row without the prohibition proves nothing.
+        assert_eq!(proven(&func(&[], &[]), &none), Some(false));
+        assert_eq!(proven(&func(&["Io"], &[]), &none), Some(false));
+        // `forbid Db` forbids a capability, not the marker.
+        assert_eq!(proven(&func(&["Io"], &["Db"]), &none), Some(false));
+        assert_eq!(proven(&func(&[], &["Exclusive"]), &none), Some(true));
+        assert_eq!(proven(&func(&["Io"], &["Exclusive", "Db"]), &none), Some(true));
+        // A row variable is proven by its bound only.
+        assert_eq!(proven(&func(&["E"], &[]), &[row_var("E", &[], true)]), Some(false));
+        assert_eq!(proven(&func(&["E"], &[]), &[row_var("E", &["Db"], false)]), Some(false));
+        assert_eq!(proven(&func(&["E"], &[]), &[row_var("E", &["Exclusive"], false)]), Some(true));
+        // A name that is not a row variable of this fn is an ordinary effect.
+        assert_eq!(proven(&func(&["E"], &[]), &none), Some(false));
+        // Not a fn type: nothing to judge.
+        assert_eq!(proven(&named("int"), &none), None);
+    }
+
+    #[test]
+    fn rendered_row_names_the_prohibition() {
+        assert_eq!(render_fn_row(&func(&[], &[])), "fn(..) -> ..");
+        assert_eq!(render_fn_row(&func(&["Job", "Io"], &["Db"])), "fn(..) Job Io, forbid Db -> ..");
+        assert_eq!(render_fn_row(&func(&[], &["Exclusive"])), "fn(..) forbid Exclusive -> ..");
+    }
+
+    #[test]
+    fn record_shorthand_fields_bind_their_own_name() {
+        let pat = Pattern::Record {
+            type_path: None,
+            fields: vec![crate::ast::RecordPatternField {
+                name: "tx".to_string(),
+                pattern: None,
+                span: Span::new(5, 7),
+            }],
+            rest: false,
+            span: Span::new(0, 9),
+        };
+        let mut out = Vec::new();
+        pattern_names(&pat, &mut out);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].0, "tx");
+        assert_eq!((out[0].1.start, out[0].1.end), (5, 7));
+    }
+
+    #[test]
+    fn forbid_refs_reach_every_fn_type_of_a_tree() {
+        // `([]fn() Exclusive, forbid Exclusive -> (), fn() forbid Db -> int)`
+        let ty = TypeRef::Tuple(
+            vec![
+                TypeRef::Array(Box::new(func(&["Exclusive"], &["Exclusive"])), Span::new(0, 0)),
+                func(&[], &["Db"]),
+            ],
+            Span::new(0, 0),
+        );
+        let mut out = Vec::new();
+        forbid_refs(&ty, &mut out);
+        let names: Vec<&str> = out.iter().filter_map(|(_, f)| effect_name(f)).collect();
+        assert_eq!(names, vec!["Exclusive", "Db"]);
     }
 }

@@ -189,7 +189,17 @@ pub enum ResolvedType {
     /// on `name`/structure, so the effect args stay INVISIBLE to `cat_compatible_rt`/
     /// `distinct_mono` (they never recurse into `effects`); only `from_type_ref` writes it
     /// and NO consumer reads it yet → byte-identical by construction (parity with U.5.5(a)).
-    Func { params: Vec<ResolvedType>, ret: Box<ResolvedType>, effects: Vec<ResolvedType> },
+    Func {
+        params: Vec<ResolvedType>,
+        ret: Box<ResolvedType>,
+        effects: Vec<ResolvedType>,
+        /// Plan 279 Э3 (D493 §3): effects the row must NOT carry, written
+        /// after a comma (`fn() Job Io, forbid Db -> ()`). Lowered from
+        /// `TypeRef::Func::forbid` so the contract survives to the point
+        /// where an argument is judged against it (`fiber_safety.rs`).
+        /// Invisible to category/identity, like `effects`.
+        forbid: Vec<ResolvedType>,
+    },
     /// Plan 172.12 A1′ — TRANSITIONAL DEBT carrier (the single `String`→`ResolvedType`
     /// lift target for `current_type_subst`). A mono type-arg C-name that is born as a
     /// C-string at the subst layer (the subst producers read the string-native mono
@@ -292,9 +302,16 @@ impl ResolvedType {
             // in its own `R::FixedArray` variant (was `R::Array`, dropping `N`).
             TypeRef::FixedArray(n, inner, _) => R::FixedArray(*n, Box::new(R::from_type_ref(inner))),
             TypeRef::Tuple(elems, _) => R::Tuple(elems.iter().map(R::from_type_ref).collect()),
-            TypeRef::Func { params, return_type, effects, .. } => R::Func {
+            TypeRef::Func { params, return_type, effects, forbid, .. } => R::Func {
                 params: params.iter().map(R::from_type_ref).collect(),
                 ret: Box::new(return_type.as_ref().map(|t| R::from_type_ref(t)).unwrap_or(R::Unit)),
+                forbid: forbid
+                    .iter()
+                    .filter_map(|e| match e {
+                        TypeRef::Named { .. } => Some(R::from_type_ref(e)),
+                        _ => None,
+                    })
+                    .collect(),
                 // U.5.5(c) (D315 lossless): carry the FULL effect type (name + module +
                 // args via the U.5.5(a)-lossless `Named`), not just `path.last()` — so
                 // `Fail[E]` keeps `E`. Effects are always `Named`; non-Named are dropped
@@ -2162,6 +2179,11 @@ fn check_module_impl(
         &mut errors,
     );
     perf.mark("fiber_safety::check_param_passing (238 Ф.3)");
+    // Plan 279 Э3 (D493 + amendment 2026-12-08): the `Exclusive` marker —
+    // inferred at closure creation, judged at fiber boundaries and
+    // `forbid Exclusive` contracts. No-op without `NOVA_EXCLUSIVE=1`.
+    fiber_safety::check_exclusive(module, &type_check_ctx.resolved_types_buf.borrow(), &mut errors);
+    perf.mark("fiber_safety::check_exclusive (279 Э3)");
 
     // Plan 174.6 M1 (D282 rule 2 / D353): validate that `extern "C" fn`
     // signatures (params + return) — and every `*extern "C" fn` fn-pointer
@@ -12072,6 +12094,7 @@ impl<'a> TypeCheckCtx<'a> {
                                             params: ps,
                                             ret: Box::new(ret_rt),
                                             effects: vec![],
+                                            forbid: vec![],
                                         },
                                     );
                                 }
@@ -14558,6 +14581,7 @@ impl<'a> TypeCheckCtx<'a> {
                                         params: vec![],
                                         ret: Box::new(rt),
                                         effects: vec![],
+                                        forbid: vec![],
                                     },
                                 );
                             }
@@ -14607,6 +14631,7 @@ impl<'a> TypeCheckCtx<'a> {
                             params: params_rt,
                             ret: Box::new(ret_rt),
                             effects: vec![],
+                            forbid: vec![],
                         },
                     );
                 }
@@ -16185,7 +16210,7 @@ impl<'a> TypeCheckCtx<'a> {
                 Ty::Tuple(items.iter().map(|i| Self::ty_from_resolved_vars(i, vars)).collect())
             }
             R::Array(inner) => Ty::Array(Box::new(Self::ty_from_resolved_vars(inner, vars))),
-            R::Func { params, ret, effects } if effects.is_empty() => Ty::Func {
+            R::Func { params, ret, effects, forbid: _ } if effects.is_empty() => Ty::Func {
                 params: params.iter().map(|p| Self::ty_from_resolved_vars(p, vars)).collect(),
                 ret: Box::new(Self::ty_from_resolved_vars(ret, vars)),
             },
@@ -22988,6 +23013,7 @@ impl<'a> TypeCheckCtx<'a> {
                                         params: ps,
                                         ret: Box::new(ret_rt),
                                         effects: vec![],
+                                        forbid: vec![],
                                     },
                                 );
                             }
@@ -26470,10 +26496,11 @@ impl<'a> TypeCheckCtx<'a> {
             }
             R::TypedPtr(m, inner) => R::TypedPtr(m, Box::new(Self::mark_type_params(*inner, params))),
             R::Readonly(inner) => R::Readonly(Box::new(Self::mark_type_params(*inner, params))),
-            R::Func { params: ps, ret, effects } => R::Func {
+            R::Func { params: ps, ret, effects, forbid } => R::Func {
                 params: ps.into_iter().map(|p| Self::mark_type_params(p, params)).collect(),
                 ret: Box::new(Self::mark_type_params(*ret, params)),
                 effects,
+                forbid,
             },
             other => other,
         }
@@ -40525,7 +40552,7 @@ fn capture_scan_else(else_: &Option<ElseBranch>, shadow: &mut HashSet<String>, f
     }
 }
 
-fn capture_scan_fn_sig_body(sb: &FnSigBody, shadow: &mut HashSet<String>, free: &mut HashSet<String>) {
+pub(crate) fn capture_scan_fn_sig_body(sb: &FnSigBody, shadow: &mut HashSet<String>, free: &mut HashSet<String>) {
     let mut inner_shadow = shadow.clone();
     for p in &sb.params {
         inner_shadow.insert(p.name.clone());

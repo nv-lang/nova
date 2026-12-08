@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// EXPECT_COMPILE_ERROR E_FORBID_UNKNOWN_EFFECT
+//
+// Plan 279 E3 (D493 §3): the names after `forbid` are resolved. A name that
+// is not an effect — a typo of `Db`, here — would forbid nothing, silently.
+// Both forms: the concrete row and the bound of a row variable.
+//
+// Switched: fires only with `NOVA_EXCLUSIVE=1`; `// ENV` does not reach the
+// type check, so the caller sets the variable:
+//
+//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
+
+module neg.exclusive_forbid_unknown_effect_neg
+
+// nova:expect E_FORBID_UNKNOWN_EFFECT -- `forbid Dbb`: no effect of that name (D493 §3)
+fn excl_take(g fn() Io, forbid Dbb -> int) -> int => 0
+
+fn main() Io -> () {
+    ()
+}

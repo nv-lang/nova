@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Plan 279 E3 (D493 amendment 2026-12-08, point 4), pair `exclusive_boundary`,
+// positive side: a closure created INSIDE the fiber boundary, over state
+// created there too. Nothing crosses the boundary, so there is nothing to
+// prove at it.
+//
+// TODAY (Oracle 0.1.14, no E1-E3 code): passes; the mut state is local to
+// the `spawn` body, so D415 does not fire.
+//
+// E3 (NOVA_EXCLUSIVE=1) keeps that, and adds the PROVEN side of entry
+// point (a) PARAMETER: a parameter whose row forbids the marker passes the
+// boundary, and a clean closure passes the contract. Negative sides, one per
+// entry point of D441 §3: neg/exclusive_boundary_neg_direct.nv, _neg_param.nv,
+// _neg_channel.nv, _neg_handler.nv, _neg_field.nv.
+
+module conformance.exclusive
+
+test "exclusive_boundary: closure over state created inside the boundary body" {
+    supervised {
+        spawn {
+            mut excl_local = 0
+            ro excl_inc = || { excl_local += 1 }
+            excl_inc()
+            assert(excl_local == 1)
+        }
+    }
+}
+
+// Entry point (a), proven side (D493 §2 amendment 2026-12-08): the parameter's
+// row carries `forbid Exclusive`, so `handler()` inside the `spawn` body is
+// proven free of the marker; the clean closure satisfies the contract.
+fn excl_run_proven(handler fn() forbid Exclusive -> ()) {
+    supervised {
+        spawn {
+            handler()
+        }
+    }
+}
+
+test "exclusive_boundary: parameter with a `forbid Exclusive` row crosses spawn" {
+    excl_run_proven(|| {})
+}

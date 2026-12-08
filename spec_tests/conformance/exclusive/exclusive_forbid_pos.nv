@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Plan 279 E3 (D493 §3, amendment 2026-12-08), pair `exclusive_forbid`,
+// positive side: values free of the marker are accepted by a contract
+// `forbid Exclusive`.
+//
+// E3 (NOVA_EXCLUSIVE=1): the parameter carries the contract now. What passes:
+//   - a clean named fn — its row is its own;
+//   - a clean closure literal — no alias is captured, no marker is inferred;
+//   - a value read from a slot that forbids the marker itself — proven.
+// A value read from a slot WITHOUT the prohibition is `Undecided` and is
+// refused, clean or not: neg/exclusive_forbid_neg_undecided_slot.nv. A marked
+// value: neg/exclusive_forbid_neg_marked_arg.nv.
+
+module conformance.exclusive
+
+type ExclProvenSlot value {
+    task fn() forbid Exclusive -> ()
+}
+
+fn excl_take(g fn() forbid Exclusive -> ()) {}
+
+fn excl_clean() -> () {}
+
+test "exclusive_forbid: clean named fn into the contract" {
+    excl_take(excl_clean)
+}
+
+test "exclusive_forbid: clean closure literal into the contract" {
+    excl_take(|| {})
+}
+
+test "exclusive_forbid: value from a slot that forbids the marker" {
+    ro excl_slot = ExclProvenSlot { task: excl_clean }
+    excl_take(excl_slot.task)
+}

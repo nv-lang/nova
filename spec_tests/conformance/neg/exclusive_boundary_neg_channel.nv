@@ -5,14 +5,16 @@
 // and called by the fiber on the receiving side, while the sender keeps the
 // captured state. Probe `p06` of the table of 15 (plan 279, E3).
 //
-// TODAY (Oracle 0.1.14, no E1-E3 code): rejected by D415 — the capture check
-// reaches the closure literal at `tx.send`.
+// E3 (amendment 2026-12-08, NOVA_EXCLUSIVE=1): the refusal is at the `send`
+// itself. The channel's element row has no `forbid Exclusive`, so a fn value
+// sent through it is `Undecided` — D4, `E_FIBER_UNSAFE_CALL`. (Before E3:
+// D415's capture check reached the closure literal at `tx.send`.)
+// Switched: fires only with `NOVA_EXCLUSIVE=1`; `// ENV` does not reach the
+// type check, so the caller sets the variable:
 //
-// AFTER E3: the rejection must be at the `send` itself, by the row of the
-// value sent (D4); this file turns red the day the check moves, and its
-// marker line is rewritten to the new code then.
+//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
 
-// EXPECT_COMPILE_ERROR E_CONCURRENT_MUT_CAPTURE
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
 
 module neg.exclusive_boundary_neg_channel
 

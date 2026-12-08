@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Plan 279 E3 (D493 §2 amendment 2026-12-08), pair `exclusive_polaris`, the
+// `slot` probe with a CLEAN fn and a field whose row has no `forbid
+// Exclusive`: the value read from the field is `Undecided` at the call inside
+// the `spawn` body — D4, `E_FIBER_UNSAFE_CALL`. The proven carrier:
+// exclusive_polaris_pos.nv. Redness control of the boundary rule, with
+// exclusive_polaris_neg_queue_clean_unproven.nv.
+// Switched: fires only with `NOVA_EXCLUSIVE=1`; `// ENV` does not reach the
+// type check, so the caller sets the variable:
+//
+//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
+
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+
+module neg.exclusive_polaris_neg_slot_clean_unproven
+
+type ExclSlot value {
+    task fn() -> ()
+}
+
+fn excl_drain(bg ExclSlot) {
+    ro excl_task = bg.task
+    supervised {
+        spawn {
+            excl_task()
+        }
+    }
+}
+
+fn excl_noop() -> () {}
+
+fn main() {
+    ro excl_bg = ExclSlot { task: excl_noop }
+    excl_drain(excl_bg)
+}

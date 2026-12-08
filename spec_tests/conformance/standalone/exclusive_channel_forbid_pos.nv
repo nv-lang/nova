@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// EXPECT_STDOUT channel:clean
+//
+// Plan 279 E3 (D493 §2 amendment 2026-12-08), pair `exclusive_boundary`,
+// entry point (b) CHANNEL, positive side: the element row of the channel
+// forbids the marker, so the `send` — the boundary point — accepts a clean
+// closure (it captures nothing, no marker is inferred) and the program runs.
+// The closure is not executed: see the note on the receiving side below.
+// Negative sides:
+// neg/exclusive_boundary_neg_channel.nv (slot without the prohibition),
+// neg/exclusive_boundary_neg_channel_marked.nv (marked value).
+//
+// The receiving side (`rx.recv()` and a call of the received fn) is NOT run
+// here: `Option[fn() -> ()]` of a channel does not compile in C on Oracle
+// today, with or without this plan (registry 221.1, the `NovaOpt_void_p`
+// redefinition). The read side is covered where it is refused:
+// neg/exclusive_boundary_neg_channel.nv calls the received fn in a `spawn`.
+//
+// Switched: the check runs only with NOVA_EXCLUSIVE=1; without it this file
+// compiles and runs the same.
+//
+//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
+
+module standalone.exclusive_channel_forbid_pos
+
+fn main() {
+    ro { tx, rx } = Channel[fn() forbid Exclusive -> ()].new(4)
+    tx.send(|| { println("never runs: the receiving side is not exercised") })
+    tx.close()
+    ro _ = rx
+    println("channel:clean")
+}

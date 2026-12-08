@@ -2936,7 +2936,7 @@ fn human_key(desc: &Option<String>, pairs: &[(Expr, Expr)], idx: usize) -> Strin
 /// consults `collect_effect_names`) no longer treats `Mem` in an
 /// effect-row position as a legitimate effect name — which is now
 /// accurate: `Mem` never belongs in an effect row.
-fn collect_effect_names(m: &Module) -> HashSet<String> {
+pub(crate) fn collect_effect_names(m: &Module) -> HashSet<String> {
     let mut names: HashSet<String> = [
         "Fail", "Io", "Net", "Db", "Fs", "Time", "Random",
         "Log", "Trace", "Ask", "Alloc", "Detach", "Blocking",

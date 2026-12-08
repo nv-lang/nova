@@ -86,7 +86,7 @@ impl Ty {
                 args: args.iter().map(Ty::from_resolved).collect(),
             },
             ResolvedType::Array(inner) => Ty::Array(Box::new(Ty::from_resolved(inner))),
-            ResolvedType::Func { params, ret, effects } if effects.is_empty() => Ty::Func {
+            ResolvedType::Func { params, ret, effects, forbid: _ } if effects.is_empty() => Ty::Func {
                 params: params.iter().map(Ty::from_resolved).collect(),
                 ret: Box::new(Ty::from_resolved(ret)),
             },
@@ -450,6 +450,7 @@ impl Solver {
                     params,
                     ret: Box::new(ret),
                     effects: vec![],
+                    forbid: vec![],
                 })
             }
         }

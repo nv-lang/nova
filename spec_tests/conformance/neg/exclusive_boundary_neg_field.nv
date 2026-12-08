@@ -5,14 +5,16 @@
 // field; the field is read and called inside a fiber boundary. The Polaris
 // carrier is `BackgroundTasks.tasks []fn() -> ()` (S1a).
 //
-// TODAY (Oracle 0.1.14, no E1-E3 code): rejected by D415 — the write site of
-// the tainted field.
+// E3 (amendment 2026-12-08, NOVA_EXCLUSIVE=1): the field's row has no
+// `forbid Exclusive`, so the value read from it is `Undecided` at the call
+// inside the boundary — D4, `E_FIBER_UNSAFE_CALL`. (Before E3: D415 at the
+// write into the field.)
+// Switched: fires only with `NOVA_EXCLUSIVE=1`; `// ENV` does not reach the
+// type check, so the caller sets the variable:
 //
-// AFTER E3: the rejection is by the row of the slot at the read inside the
-// boundary (D4); this file turns red the day the check moves, and its marker
-// line is rewritten to the new code then.
+//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
 
-// EXPECT_COMPILE_ERROR E_CONCURRENT_MUT_CAPTURE
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
 
 module neg.exclusive_boundary_neg_field
 
