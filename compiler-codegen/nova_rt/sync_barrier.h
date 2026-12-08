@@ -354,24 +354,33 @@ static inline nova_int Nova_Barrier_method_wait_with_action(Nova_Barrier* b, voi
              * through it once the waiters are awake. */
             NovaVtable_Fail* _ba_saved_fail = _nova_handler_Fail;
             _nova_handler_Fail = NULL;
+            NovaBodyInterrupt _ba_interrupt;
+            _nova_body_interrupt_mark(&_ba_interrupt);
             NovaFailFrame _ba_frame;
             nova_bool     _ba_panicked = false;
+            nova_bool     _ba_cut = false;   /* action returned, its wait was interrupted */
             nova_str      _ba_msg;
             if (NOVA_TRY(_ba_frame)) {
                 ((nova_unit(*)(void*))clos->fn)(clos->env);
                 nova_fail_pop();
+                /* A cancel cuts the action short without a throw (No.2146):
+                 * the round it completed is not whole. Same rule as the
+                 * Once body (sync_primitives.h); the CANCEL of the fiber
+                 * that ran the action is delivered by its owning frame. */
+                _ba_cut = _nova_body_interrupted(&_ba_interrupt);
             } else {
                 _ba_panicked = true;
                 _ba_msg = NOVA_CATCH(_ba_frame);
             }
             _nova_handler_Fail = _ba_saved_fail;
-            if (_ba_panicked) {
+            if (_ba_panicked || _ba_cut) {
                 NovaBarrierWaiter* cur = chain;
                 while (cur) { cur->broken = true; cur = cur->next; }
                 nova_park_mutex_lock(&b->mu);
                 b->broken = true;
                 nova_park_mutex_unlock(&b->mu);
                 _nova_barrier_wake_chain(chain);
+                if (_ba_cut) return my_index;   /* the owning frame delivers CANCEL */
                 Nova_Fail_fail(_ba_msg);
                 nova_throw(_ba_msg);
             }

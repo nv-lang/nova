@@ -4,6 +4,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <time.h>      /* nanosleep — the wake-walk test door's hold (fixtures only) */
 #include "timer_start.h"
 
 #ifdef __cplusplus
@@ -953,6 +954,35 @@ static inline void nova_sync_throw_wait_cancel(const NovaSyncHandoff* h) {
     if (cs) nova_sync_throw_cancel(cs);
     nova_throw_cancel_reason(nova_str_from_cstr("scope cancelled"), NULL);
     /* unreachable */
+}
+
+/* ── Interrupted body (registry 221.1 №TBD) ─────────────────────────────
+ *
+ * A wait interrupted by its fiber's cancel does not throw where it stands
+ * (No.2146): it returns by its contract and leaves a note, and the frame
+ * that owns the block delivers the CANCEL after its own call. A body run
+ * by a primitive on the fiber's behalf (Once.call_once, a barrier action)
+ * therefore returns "normally" while cut short. The primitive publishes
+ * the body's result before any owning frame sees the note, so it reads the
+ * note itself: mark taken before the body, read after it. Same rule as
+ * the Condvar wait: the scope is cancelled and the fiber is not masked, or
+ * its own slot was interrupted. */
+typedef struct {
+    NovaFiberQueue* scope;
+    int      slot;
+    int      mark;
+} NovaBodyInterrupt;
+
+static inline void _nova_body_interrupt_mark(NovaBodyInterrupt* b) {
+    b->scope = _nova_active_scope;
+    b->slot  = _nova_active_slot;
+    b->mark  = nova_sched_wait_mark(b->scope, b->slot);
+}
+
+static inline nova_bool _nova_body_interrupted(const NovaBodyInterrupt* b) {
+    if (nova_sync_cancel_scope()) return true;
+    return nova_cancel_mask_load(mco_running()) == 0 &&
+           nova_sched_wait_interrupted(b->scope, b->slot, b->mark);
 }
 
 /* linked/unlink/retire for a doubly-linked waiter list. `res` is the
@@ -2094,6 +2124,90 @@ static void _nova_remutex_tlf_timer_cb(uv_timer_t* h) {
     uv_close((uv_handle_t*)h, _nova_remutex_tlf_close_cb);
 }
 
+/* ── Test door (registry 221.1, walk after unlock; Vela WH) ───────────
+ *
+ * The waker of a wake-all primitive (WaitGroup.done, CountDownLatch
+ * count_down) takes the waiter list off the primitive under its lock and
+ * walks it after the unlock. That walk is a window a fixture cannot order
+ * its steps by: a waiter the walk has not reached yet is free to leave by
+ * cancel meanwhile, and its record lives on that fiber's stack.
+ *
+ * nova_fn_<prim>_wake_walk_door_arm(res) parks the calling fiber until the
+ * waker of `res` has released the primitive's lock with a list in hand.
+ * There the waker publishes HELD, wakes the arming fiber and HOLDS its
+ * thread until nova_fn_<prim>_wake_walk_door_release(res) (10 s at most);
+ * the arming fiber plays the other side of the interleaving in the hold.
+ * The release also lets the arming fiber go if no waker came for it
+ * (RELEASED), so a fixture can tell the waker's wake from a stranger's:
+ * an arming fiber that returns with the door still ARMED was woken by
+ * somebody who does not belong to the primitive. Arm before the waker can
+ * reach that point. The door state is embedded in the primitive; unarmed
+ * costs one acquire load. Fixtures only. The hold starts right after the
+ * unlock, so whatever the waker still does with the records afterwards
+ * happens inside the hold. */
+
+#define NOVA_WAKE_WALK_DOOR_OFF      0
+#define NOVA_WAKE_WALK_DOOR_ARMED    1
+#define NOVA_WAKE_WALK_DOOR_HELD     2
+#define NOVA_WAKE_WALK_DOOR_RELEASED 3
+
+typedef struct NovaWakeWalkDoor {
+    void*            res;       /* the primitive (identity check) */
+    int              armed;     /* NOVA_WAKE_WALK_DOOR_* */
+    int              releases;  /* bumped by release */
+    NovaFiberQueue*  scope;     /* the arming fiber */
+    int              slot;
+} NovaWakeWalkDoor;
+
+static inline void _nova_wake_walk_door_wake_arming(NovaWakeWalkDoor* d) {
+    nova_sched_wake(d->scope, d->slot);
+}
+
+/* The waker's side, with the primitive's lock NOT held. Inert unless
+ * armed. Holds the waker's thread. */
+static inline void _nova_wake_walk_door(NovaWakeWalkDoor* d, void* res) {
+    if (!d || d->res != res ||
+        __atomic_load_n(&d->armed, __ATOMIC_ACQUIRE) != NOVA_WAKE_WALK_DOOR_ARMED) return;
+    int releases = __atomic_load_n(&d->releases, __ATOMIC_ACQUIRE);
+    __atomic_store_n(&d->armed, NOVA_WAKE_WALK_DOOR_HELD, __ATOMIC_RELEASE);
+    _nova_wake_walk_door_wake_arming(d);
+    struct timespec tick = { 0, 50 * 1000 };
+    for (int waited = 0; waited < 10000; waited++) {
+        if (__atomic_load_n(&d->releases, __ATOMIC_ACQUIRE) != releases) break;
+        nanosleep(&tick, NULL);
+    }
+    __atomic_store_n(&d->armed, NOVA_WAKE_WALK_DOOR_OFF, __ATOMIC_RELEASE);
+}
+
+/* The arming fiber's side: register, then park until the waker holds or
+ * the fixture releases. */
+static inline void _nova_wake_walk_door_arm(NovaWakeWalkDoor* d, void* prim) {
+    if (_nova_active_slot < 0) return;
+    d->res      = prim;
+    d->releases = 0;
+    d->scope    = _nova_active_scope;
+    d->slot     = _nova_active_slot;
+    __atomic_store_n(&d->armed, NOVA_WAKE_WALK_DOOR_ARMED, __ATOMIC_RELEASE);
+    nova_sched_park(d->scope, d->slot);
+}
+
+/* Let the waker go. An armed door that no waker took yet is released
+ * instead: its fiber returns with RELEASED. */
+static inline void _nova_wake_walk_door_release(NovaWakeWalkDoor* d) {
+    int st = __atomic_load_n(&d->armed, __ATOMIC_ACQUIRE);
+    if (st == NOVA_WAKE_WALK_DOOR_ARMED) {
+        st = __atomic_exchange_n(&d->armed, NOVA_WAKE_WALK_DOOR_RELEASED, __ATOMIC_ACQ_REL);
+        if (st == NOVA_WAKE_WALK_DOOR_ARMED) {
+            _nova_wake_walk_door_wake_arming(d);
+            return;
+        }
+        if (st != NOVA_WAKE_WALK_DOOR_HELD) return;
+    } else if (st != NOVA_WAKE_WALK_DOOR_HELD) {
+        return;
+    }
+    __atomic_fetch_add(&d->releases, 1, __ATOMIC_ACQ_REL);
+}
+
 /* ── WaitGroup waiter ──────────────────────────────────────────── */
 
 typedef struct NovaWGWaiter {
@@ -2118,7 +2232,42 @@ typedef struct {
     int             count;
     NovaWGWaiter*   head;
     NovaWGWaiter*   tail;
+    /* Test door only (registry 221.1, walk after unlock): inert unless a
+     * fixture arms it. */
+    NovaWakeWalkDoor _wake_door;
 } Nova_WaitGroup;
+
+/* Test door (registry 221.1, walk after unlock): how many fibers are
+ * queued on `this` in wait(). Observability only. */
+static inline nova_int nova_fn_wg_waiter_count(Nova_WaitGroup* wg) {
+    nova_int n = 0;
+    nova_park_mutex_lock(&wg->mu);
+    for (NovaWGWaiter* it = wg->head; it; it = it->next) n++;
+    nova_park_mutex_unlock(&wg->mu);
+    return n;
+}
+
+/* Test door (registry 221.1, walk after unlock): park the calling fiber
+ * until the waker of `this` (done() driving the count to zero) has
+ * released the lock with the waiter list in hand, and holds there until
+ * wg_wake_walk_door_release(). The caller must not be cancelled while it
+ * waits. Fixtures only. */
+static inline nova_unit nova_fn_wg_wake_walk_door_arm(Nova_WaitGroup* wg) {
+    _nova_wake_walk_door_arm(&wg->_wake_door, wg);
+    return NOVA_UNIT;
+}
+
+/* NOVA_WAKE_WALK_DOOR_ARMED: the door is armed and its fiber parked. If
+ * that fiber returns from the arm with the door still here, a stranger woke
+ * its slot. NOVA_WAKE_WALK_DOOR_HELD: the waker holds. */
+static inline nova_int nova_fn_wg_wake_walk_door_state(Nova_WaitGroup* wg) {
+    return (nova_int)__atomic_load_n(&wg->_wake_door.armed, __ATOMIC_ACQUIRE);
+}
+
+static inline nova_unit nova_fn_wg_wake_walk_door_release(Nova_WaitGroup* wg) {
+    _nova_wake_walk_door_release(&wg->_wake_door);
+    return NOVA_UNIT;
+}
 
 static inline Nova_WaitGroup* Nova_WaitGroup_static_new(void) {
     Nova_WaitGroup* wg = (Nova_WaitGroup*)nova_alloc(sizeof(Nova_WaitGroup));
@@ -2126,6 +2275,7 @@ static inline Nova_WaitGroup* Nova_WaitGroup_static_new(void) {
     wg->count = 0;
     wg->head  = NULL;
     wg->tail  = NULL;
+    memset(&wg->_wake_door, 0, sizeof(wg->_wake_door));
     return wg;
 }
 
@@ -2142,21 +2292,26 @@ static inline nova_unit Nova_WaitGroup_method_done(Nova_WaitGroup* wg) {
                      "WaitGroup.done() called more times than add() — counter underflow");
     wg->count -= 1;
     if (wg->count == 0) {
-        /* Detach the whole waiter list under lock, then wake outside.
-         * Waking under the lock would cause the woken fiber to immediately
-         * contend for the lock again — releasing first is more efficient. */
+        /* The waiter records live on the stacks of the waiters, and a
+         * waiter the walk has not reached yet may leave by cancel: it
+         * wakes, finds its record gone from the list and returns. So the
+         * walk stays under wg->mu -- a waiter can leave its record only by
+         * taking that lock (nova_sync_wait_handoff). Registry 221.1 (walk
+         * after unlock): the walk used to run after the unlock and read
+         * the record of a waiter that had already gone. */
         NovaWGWaiter* w = wg->head;
         wg->head = NULL;
         wg->tail = NULL;
-        nova_park_mutex_unlock(&wg->mu);
         while (w) {
             NovaWGWaiter* next = w->next;
             nova_sched_wake(w->scope, w->slot);
             w = next;
         }
-    } else {
-        nova_park_mutex_unlock(&wg->mu);
     }
+    nova_park_mutex_unlock(&wg->mu);
+    /* Test door: whatever the waker still does with the records after the
+     * unlock happens inside the hold. Nothing does. */
+    _nova_wake_walk_door(&wg->_wake_door, wg);
     return NOVA_UNIT;
 }
 
@@ -2476,15 +2631,24 @@ static inline nova_unit Nova_Once_method_call_once(Nova_Once* o, NovaClosBase* b
      * `with Fail { interrupt () }` handler that would bypass NOVA_TRY and leave
      * Once stuck in RUNNING state. We re-throw via Nova_Fail_fail after state
      * is finalized so user handlers see the panic. */
+    NovaBodyInterrupt _oc_interrupt;
+    _nova_body_interrupt_mark(&_oc_interrupt);
     NovaVtable_Fail* _oc_saved_fail = _nova_handler_Fail;
     _nova_handler_Fail = NULL;
 
     NovaFailFrame _oc_frame;
     nova_bool     _oc_panicked = false;
+    nova_bool     _oc_cut = false;   /* body returned, its wait was interrupted */
     nova_str      _oc_msg;
     if (NOVA_TRY(_oc_frame)) {
         ((nova_unit(*)(void*))body->fn)(body->env);
         nova_fail_pop(); /* success: pop our TRY frame */
+        /* Not a success: the body was cut short by a cancel (same shape as
+         * the barrier action, sync_barrier.h). DONE would publish an
+         * initialization the body never finished; POISONED is the terminal
+         * state of a failed body. The runner is not re-thrown: its CANCEL
+         * is delivered by the frame that owns the interrupted block. */
+        _oc_cut = _nova_body_interrupted(&_oc_interrupt);
     } else {
         _oc_panicked = true;
         _oc_msg = NOVA_CATCH(_oc_frame); /* catch: pops frame + returns msg */
@@ -2492,6 +2656,7 @@ static inline nova_unit Nova_Once_method_call_once(Nova_Once* o, NovaClosBase* b
 
     /* Restore user handler before finalizing + re-throw. */
     _nova_handler_Fail = _oc_saved_fail;
+    _oc_panicked = _oc_panicked || _oc_cut;
 
     /* Finalize state and wake all waiters. */
     nova_park_mutex_lock(&o->mu);

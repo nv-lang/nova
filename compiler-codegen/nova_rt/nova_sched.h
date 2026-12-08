@@ -341,6 +341,7 @@ static inline void nova_goready(mco_coro* co) {
  *    by itself once let go. The report keeps the FIRED bit and adds
  *    OBS_HELD (16) for as long as the thread is held: what the owner of
  *    the scope reads when it leaves the block. */
+ *    which the next fiber of that queue reuses the slot. */
 #define NOVA_TEST_PARK_DOOR_OFF         0
 #define NOVA_TEST_PARK_DOOR_BEFORE_WAIT 1
 #define NOVA_TEST_PARK_DOOR_BEFORE_MARK 2
@@ -377,6 +378,18 @@ static inline void _nova_test_park_door(int point, NovaFiberQueue* scope,
         if (point == NOVA_TEST_PARK_DOOR_TOKEN_CANCEL) obs = NOVA_TEST_PARK_DOOR_OBS_FIRED;
         __atomic_store_n(&_nova_test_park_door_state.held, 0, __ATOMIC_RELEASE);
         __atomic_store_n(&_nova_test_park_door_state.observations, obs, __ATOMIC_RELEASE);
+    if (point == NOVA_TEST_PARK_DOOR_BEFORE_WAIT) {
+        int releases = __atomic_load_n(&_nova_test_park_door_state.releases, __ATOMIC_ACQUIRE);
+        __atomic_store_n(&_nova_test_park_door_state.held, 1, __ATOMIC_RELEASE);
+        nova_goready(co);
+        __atomic_store_n(&_nova_test_park_door_state.armed, 0, __ATOMIC_RELEASE);
+        __atomic_store_n(&_nova_test_park_door_state.observations, obs, __ATOMIC_RELEASE);
+        struct timespec tick = { 0, 50 * 1000 };
+        for (int waited = 0; waited < 10000; waited++) {
+            if (__atomic_load_n(&_nova_test_park_door_state.releases, __ATOMIC_ACQUIRE) != releases) break;
+            nanosleep(&tick, NULL);
+        }
+        __atomic_store_n(&_nova_test_park_door_state.held, 0, __ATOMIC_RELEASE);
         return;
     }
     __atomic_store_n(&_nova_test_park_door_state.armed, 0, __ATOMIC_RELEASE);
@@ -416,6 +429,7 @@ static inline nova_unit nova_fn_park_door_arm(nova_int point) {
      * while the report of point 1 is still waiting for its reader. */
     if (point != NOVA_TEST_PARK_DOOR_SLOT_FREED && point != NOVA_TEST_PARK_DOOR_DEADLINE_FIRE)
         _nova_test_park_door_state.observations = 0;
+    if (point != NOVA_TEST_PARK_DOOR_SLOT_FREED) _nova_test_park_door_state.observations = 0;
     __atomic_store_n(&_nova_test_park_door_state.armed, (int)point, __ATOMIC_RELEASE);
     return NOVA_UNIT;
 }
