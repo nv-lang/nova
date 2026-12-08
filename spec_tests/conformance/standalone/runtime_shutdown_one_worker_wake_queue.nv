@@ -2,18 +2,33 @@
 // EXPECT_STDOUT busy ran
 // EXPECT_STDOUT second ran
 // EXPECT_STDOUT main done
+// EXPECT_STDERR runtime.shutdown() has no effect
 // EXPECT_TIMEOUT_MS 60000
 // ENV NOVA_MAXPROCS=1
 //
 // Rule V8 (stop is a state), W3: a fiber waiting in the wake queue of a
-// worker that is stopping must not be lost. One worker; it is inside the
-// busy fiber when the second child is spawned, so the child waits in
-// wake_pending. runtime.shutdown() is called from the main fiber right
-// after the spawn: the worker meets `stop` at its next loop head, BEFORE
-// the drain that would have claimed the child. Before the fix the stop tail
-// read every queue but wake_pending, the child never started, and the
-// supervised area waited for it forever. The sleep is the subject: it puts
-// the second spawn inside the busy fiber's time slice.
+// worker must not be lost when the worker stops. One worker; it is inside
+// the busy fiber when the second child is spawned, so the child waits in
+// wake_pending. The main fiber calls runtime.shutdown() right after the
+// spawn.
+//
+// Owner's decision of 2026-12-09: THE stop is the exit from main, the
+// call has no force. So the pool is not stopped here at all, the worker
+// never meets `stop` before its drain, and the second child runs as any
+// child does. The exit-time half of the property -- the stop tail of a
+// worker drains wake_pending, and what reaches the queue after its last
+// look is counted by the stop -- is the same code the call used to reach;
+// it has no carrier of its own at the exit (a fiber queued at the exit is
+// cancelled in place and whether the count is non-zero is not fixed by
+// the order). Before the W3 fix the stop tail read every queue but
+// wake_pending, the child never started, and the supervised area waited
+// for it forever. The sleep is the subject: it puts the second spawn
+// inside the busy fiber's time slice.
+//
+// RED (tree before the decision): the pool is stopped by the call, the
+// stderr note is missing and -- before the W3 fix -- a hang. GREEN: the
+// three lines, the note, 0.
+
 module standalone.runtime_shutdown_one_worker_wake_queue
 
 import std.runtime.runtime

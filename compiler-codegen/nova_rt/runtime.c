@@ -2412,16 +2412,28 @@ static void _ensure_materialized(void) {
 
 void nova_runtime_shutdown(void) {
     if (!_init_mu_inited) return;
-    /* Rule V8 (stop is a state): the pool is stopped by a thread that does
-     * not belong to it. From a fiber on a worker this call used to join the
-     * caller's own thread, then return into that fiber with `_workers`
-     * already freed — its TLS `_nova_preempt_ptr` still pointed into the
-     * freed array, and the first safepoint read freed memory (SIGSEGV, 5/5).
-     * Refuse and say so; the fiber keeps running. */
-    if (_current_worker_id >= 0) {
-        fprintf(stderr, "nova: runtime.shutdown() refused: called from a fiber on worker %d; "
-                        "the worker pool is stopped by the main thread only\n",
-                _current_worker_id);
+    /* Rule V8 (stop is a state): THE stop is the exit from main. Owner's
+     * decision of 2026-12-09 -- there is no "pool stopped, program alive":
+     * main returns, the runtime waits for the root area (the join of a
+     * scope ends by the scope's own rules, never by the pool's state),
+     * then drains the pool and exits. So `runtime.shutdown()` has no user
+     * force. User code always runs in a coroutine -- the main flow, a
+     * detached main, a fiber on a worker -- while this function is called
+     * with no running coroutine from exactly two places, both of them the
+     * exit: the epilogue of main (before the event loop is closed) and
+     * the atexit registration. A call from a coroutine returns at once.
+     * The one from a worker keeps its own text: it used to join the
+     * caller's own thread and come back into a fiber whose worker array
+     * was already freed (SIGSEGV, 5/5 at the first safepoint). */
+    if (mco_running() != NULL) {
+        if (_current_worker_id >= 0) {
+            fprintf(stderr, "nova: runtime.shutdown() refused: called from a fiber on "
+                            "worker %d; the worker pool is stopped when main returns\n",
+                    _current_worker_id);
+        } else {
+            fprintf(stderr, "nova: runtime.shutdown() has no effect: the worker pool "
+                            "is stopped when main returns\n");
+        }
         return;
     }
     nova_mutex_lock(&_init_mu);
