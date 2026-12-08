@@ -42,28 +42,28 @@
  *  own still-linked record back because its cancel is observable. The
  *  RESULT of the wait follows the word and nothing else.
  *
- *  Cancel against the result (В6, section 16.1: readiness wins). The
- *  RESULT of the wait follows the word and nothing else, and the word is
- *  read once, after the caller's mutex is back in its hands:
- *    - NOTIFIED / TIMED_OUT -- the notifier or the timer wrote it before
- *      the cancel was observed. The wait returns that result; a cancel that
- *      landed after it stays latched on the scope and is delivered at the
- *      fiber's next suspend point. It does not throw through a wait that
- *      is over (condvar_notified_before_cancel: 0 of 10 on the tree where
- *      it threw, 10 of 10 here).
- *    - INTERRUPTED -- nothing was handed over and the fiber's own cancel is
- *      observable: the CANCEL is thrown HERE, from the kernel, before one
- *      line of the caller runs. The No.2146 note is not used for that: the
- *      note is delivered by a frame that owns an interrupted block, the
- *      body of a child owns none, and with the note the child of a
- *      cancelled scope ran on past cv.wait() (RS2: 0 of 10 against 10 of 10
- *      on condvar_empty_wake_reparks and masked_cancel_condvar_wait_for).
- *      Under the cancel mask nothing is thrown; the note stays for the
- *      frame that owns the cleanup, as before.
- *  Timeout against cancel is the same word: whichever wrote first is the
- *  outcome, as in Mutex.lock_for. The re-acquire of the caller's mutex
- *  runs under the mask, so the CANCEL cannot land in the middle of it.
-
+ *  The point where the outcome is settled (В6, section 16.1: readiness
+ *  wins). A Condvar wait is one operation with two halves: the notifier
+ *  takes the record off the list, and the waiter takes the caller's mutex
+ *  back. The operation is over only when the waiter HOLDS that mutex
+ *  again; a NOTIFIED or TIMED_OUT written by the notifier or the timer is
+ *  a CANDIDATE for the outcome until then. The word is settled at that one
+ *  point, by the waiter, after its re-acquire:
+ *    - the fiber's scope is cancelled and the cancel is not masked: the
+ *      outcome is INTERRUPTED whatever the candidate was. The cancel came
+ *      before the operation was over, so it wins.
+ *    - otherwise the candidate is the outcome: NOTIFIED / TIMED_OUT is
+ *      returned as it is.
+ *  INTERRUPTED -- the settled one, or the fiber's own still-linked record
+ *  taken back -- throws the CANCEL HERE, from the kernel: the frame that
+ *  called the wait does not run its next line. Under the cancel mask
+ *  nothing is thrown; the note stays for the frame that owns the cleanup.
+ *  Carriers: condvar_notified_before_cancel (both orders),
+ *  mutex_cancel_mask_handoff (notified, queued for the re-acquire, then
+ *  cancelled: CANCEL).
+ *  Timeout against cancel is the same word. The re-acquire of the caller's
+ *  mutex runs under the mask, so the CANCEL cannot land in the middle of it.
+ *
  *  Bounded waiting for cv->mu (В4). A fiber that needs cv->mu — to enqueue,
  *  or to take its record back after the wait — retries a bounded number
  *  of times (NOVA_CONDVAR_LOCK_ATTEMPTS, at most NOVA_CONDVAR_LOCK_BUDGET_NS)
@@ -411,6 +411,15 @@ static int _nova_condvar_wait_park(Nova_Condvar* cv, NovaCondvarWaiter* w,
  * cancel, which stays on the scope for the next suspend point. Only an
  * INTERRUPTED wait throws, here in the kernel: the frame that called the
  * wait does not get to run its next line. */
+/* The one point where the outcome is settled: the waiter holds cv->mu no
+ * more and the caller's mutex again. The cancel is read HERE and not
+ * after: with it observable the wait was interrupted before it was over. */
+static inline int _nova_condvar_settle(const NovaCondvarCancel* cancel, int outcome) {
+    (void)cancel;
+    if (nova_sync_cancel_scope()) return NOVA_WAIT_INTERRUPTED;
+    return outcome;
+}
+
 static inline void _nova_condvar_finish(const NovaCondvarCancel* cancel, int outcome) {
     if (outcome != NOVA_WAIT_INTERRUPTED) return;
     NovaFiberQueue* scope = nova_sync_cancel_scope();
@@ -468,6 +477,7 @@ static inline nova_unit Nova_Condvar_method_wait_Mutex(Nova_Condvar* cv,
     nova_cancel_mask_inc(co);
     Nova_Mutex_method_lock(m);
     nova_cancel_mask_dec(co);
+    outcome = _nova_condvar_settle(&cancel, outcome);
     _nova_condvar_finish(&cancel, outcome);
     return NOVA_UNIT;
 }
@@ -519,6 +529,7 @@ static inline nova_unit Nova_Condvar_method_wait_ReentrantMutex(
     nova_cancel_mask_inc(co);
     Nova_ReentrantMutex_method_lock(rm);
     nova_cancel_mask_dec(co);
+    outcome = _nova_condvar_settle(&cancel, outcome);
     _nova_condvar_finish(&cancel, outcome);
     return NOVA_UNIT;
 }
@@ -627,6 +638,7 @@ static inline Nova_WaitResult* Nova_Condvar_method_wait_for(
     nova_cancel_mask_inc(co);
     Nova_Mutex_method_lock(m);
     nova_cancel_mask_dec(co);
+    outcome = _nova_condvar_settle(&cancel, outcome);
     _nova_condvar_finish(&cancel, outcome);
     /* One outcome: the timer's word, or the notifier's. */
     return outcome == NOVA_WAIT_TIMED_OUT
