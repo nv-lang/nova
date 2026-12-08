@@ -25,8 +25,15 @@
 #     будящий примитива отпер замок. Только фикстуры, дверь инертна без
 #     вооружения; тот же приём, что дверь мьютекса nova_fn_mutex_wait_queued
 #     (она входит в прежние 73).
-wake_by_slot 74
+#   wake_by_slot 74 → 72, worker_wake_sends 10 → 6 (2026-12-08, RR
+#     thr_76eqq4sdut, runtime.c under the eight waiting rules): the two
+#     nova_sched_wake( of nova_runtime_cancel_worker_fibers wake by pointer
+#     (nova_goready on parked_co[j]); every signal of runtime.c — the wake
+#     handle site, nova_runtime_signal_main, both deferred queue sites —
+#     goes through the one _wake_signal (one uv_async_send( line left in
+#     the file). The other five lines are other threads' files.
+wake_by_slot 72
 spin_yields 22
 cancel_fanout_calls 6
-worker_wake_sends 10
+worker_wake_sends 6
 resume_sites 3
