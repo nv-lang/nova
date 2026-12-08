@@ -210,7 +210,7 @@ transitive effect is an error with `--strict-effects`. In a function
 value's type, the row specifies a minimum under
 [D448](decisions/04-effects.md#current-d448). At a fiber boundary the
 minimum rule has one exception: a function value passes only from a
-slot whose row explicitly forbids a marker effect (D493).
+slot whose row explicitly says `forbid Exclusive` (D493).
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_closure_example.nv -->
 
