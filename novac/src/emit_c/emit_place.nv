@@ -29,7 +29,7 @@ import ../sem.{c_type, vec_op_c, raw_vrow, is_value_record, c_maker, VariantRow,
 // callee spell, what are the children) and the output printer asks the carrier of a type.
 import ../sem.{branch_children, is_expr_kind, carrier_of, slice_shape_of}
 import ../sem.{FnRow, raw_row, c_callable, coerce_shell_symbol, c_shell_method, row_recv_by_pointer}
-import ../sem.{is_shell_outcome}
+import ../sem.{is_shell_outcome, is_value_sum}
 import ../types.{TyId, is_ty}
 import ../lower.{Local, LocalDecl, AssignStmt, StoreStmt, Rvalue, Operand, OutputStmt, no_local}
 import ../builtins.{VEC_INDEX_METHOD, VEC_INDEX_SET_OP, VEC_LEN_METHOD, NEXT_METHOD, bool_c_literal}
@@ -291,8 +291,14 @@ fn Emitter mut @emit_assign(a AssignStmt) -> () {
             ro vname = @ctx.variant_rows[raw_vrow(r.vrow)].name
             @emit_assign_head(d)
             ro scr = @lo.ir.decl_of(r.scr)
+            ro vd = @ctx.variant_rows[raw_vrow(r.vrow)]
             if is_shell_outcome(@ctx, scr.ty) {
                 @body.append("*((${c_type(@ctx, d.ty)}*)${scr.name}->payload.${vname}._${r.slot});\n")
+            } else if is_value_sum(@ctx, scr.ty) {
+                // BY VALUE (D477): the union is in the scrutinee; the payload of
+                // an `indirect` variant is reached through its pointer.
+                ro inner = if vd.indirect { "->" } else { "." }
+                @body.append("${scr.name}.payload.${vname}${inner}_${r.slot};\n")
             } else {
                 @body.append("${scr.name}->payload.${vname}._${r.slot};\n")
             }
@@ -314,7 +320,7 @@ fn Emitter @operand_name(op Operand) -> str {
     match op {
         Place(src) => @lo.ir.decl_of(src).name
         Tree(_) => ice_at(
-            "novac/src/emit_c/emit_place.nv:316",
+            "novac/src/emit_c/emit_place.nv:322",
             "emit_c: an operand of the tree reached emit_assign -- the bridge is Rvalue.Expr")
     }
 }
@@ -456,7 +462,7 @@ fn Emitter mut @emit_element_store(st StoreStmt, built Option[str]) -> () {
     ro rt = @out.type_if_known(kids[0].id_of())
     if !is_ty(rt) {
         ice_at(
-            "novac/src/emit_c/emit_place.nv:458",
+            "novac/src/emit_c/emit_place.nv:464",
             "emit: an element store whose receiver type the checker did not record")
     } else {
         // Decided: the receiver's temporary is typed from it.

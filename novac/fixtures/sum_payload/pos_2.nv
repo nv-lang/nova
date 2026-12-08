@@ -1,0 +1,53 @@
+module sum_payload.pos_2
+
+// A sum of the program BY VALUE with methods on it (D477, D488): a `ro @`
+// whose sum is at most three words passes a copy, a larger one a pointer; a
+// `mut @` rewrites the receiver in place through a `match` on `@`. The
+// `indirect` variant is one pointer in the union and one allocation per
+// construction of it (D477) -- none for the two others.
+// Behaviour byte-for-byte with the oracle (novac-e1-smoke).
+
+type Small enum
+    | NoneS
+    | One(int)
+
+type Big enum
+    | indirect Wrap(Big)
+    | Three(int, int, int)
+
+fn Small @tag() -> int {
+    match @ {
+        Small.NoneS => { 0 }
+        Small.One(n) => { n + 1 }
+    }
+}
+
+fn Big @sum() -> int {
+    match @ {
+        Big.Wrap(inner) => { 1000 + inner.sum() }
+        Big.Three(x, y, z) => { x + y + z }
+    }
+}
+
+fn Big mut @bump() {
+    match @ {
+        Big.Three(x, _, _) => { @ = Big.Three(x + 1, 0, 0) }
+        Big.Wrap(inner) => { @ = Big.Wrap(inner) }
+    }
+}
+
+fn main() {
+    ro s = Small.One(4)
+    println(s.tag())
+    ro t = Small.NoneS
+    println(t.tag())
+    ro b = Big.Three(1, 2, 3)
+    println(b.sum())
+    println(Big.Three(4, 5, 6).sum())
+    ro w = Big.Wrap(Big.Three(7, 8, 9))
+    println(w.sum())
+    println(Big.Wrap(Big.Wrap(Big.Three(1, 1, 1))).sum())
+    mut m = Big.Three(1, 2, 3)
+    m.bump()
+    println(m.sum())
+}

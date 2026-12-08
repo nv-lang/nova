@@ -88,20 +88,52 @@ export fn carrier_of(ctx Ctx, t TyId) -> TyId {
         "mangle: a newtype chain longer than the registry -- a cycle reached the carrier door")
 }
 
-/// A4: is this sum emitted BY VALUE (`NovaValue_<X>`) instead of as a heap
-/// `Nova_<X>*`? The rule is the ORACLE's, taken word for word from plan 172.14
-/// F.2 atom A4 (`compiler-codegen/src/codegen/emit_c/sum_placement.rs`, merge
-/// `efbe73ff5`): payload-less, non-generic, unfenced, not runtime-pinned.
+/// Is this sum emitted BY VALUE (`NovaValue_<X>`) instead of as a heap
+/// `Nova_<X>*`? ONE door for every sum (D477), and the order of its questions
+/// is the order of the answers' owners:
 ///
-/// Payload-less means ZERO inline edges, so such a sum is non-recursive by
-/// construction and no recursion detector is consulted -- the donor states the
-/// same consequence in the same words.
+///  * a sum WITHOUT a payload follows atom A4 of plan 172.14 F.2, unchanged:
+///    by value unless fenced -- and a sum of the SHELL is laid out the way the
+///    oracle emitted the probe, its layout decided once there (`shell_fence`,
+///    registry 221.1 #1830);
+///  * a sum WITH a payload that is the SHELL's is asked of the shell the same
+///    way;
+///  * a sum WITH a payload of the program follows D477: by value whenever its
+///    size is computable (`sum_layout`) -- a recursive one is refused by the
+///    checker unless the recursion is broken with `indirect`, and the
+///    `indirect` variant is one pointer. It is fenced like the payload-free
+///    one until sums inside `Option`/`Vec` move by value (D507).
 ///
-/// GENERICS are out of the subset BY CONSTRUCTION, not by check: an applied
-/// type ices in `c_type` ("arrives with E2-b2"), so a generic sum cannot reach
-/// emission at all. When E2-b2 lands, the parameter test joins this door.
-/// The fence is the PROGRAM's (`is_fenced`, #1813), as the oracle's is.
-export fn is_value_sum(ctx Ctx, t TyId) -> bool => is_payload_free_sum(ctx, t) && !is_fenced(ctx, t)
+/// A runtime-pinned sum (`Result`, `MemOrdering`, ..) is never the program's
+/// to place. A generic template is not placed here: an instance is.
+export fn is_value_sum(ctx Ctx, t TyId) -> bool {
+    if !sum_placed_by_value(ctx, t) { return false }
+    match sum_layout(ctx, t, 0) {
+        Some(_) => { return true }
+        None => { return false }
+    }
+}
+
+/// The questions of the door above that do not open the layout: the kind,
+/// the runtime pin, the A4 answer of a payload-free sum, the shell's answer
+/// for its own sum, the template and the fence. Asked apart so that a LAYOUT
+/// can ask whether a nested sum is the program's to lay out without the two
+/// doors calling each other (`sum_layout` asks `c_size_align`, which asks
+/// `is_value_sum`).
+fn sum_placed_by_value(ctx Ctx, t TyId) -> bool {
+    if !is_ty(t) || ctx.tys.kind_of(t) != TypeKind.TkSum { return false }
+    ro td = decl_of_ty(ctx, t)
+    if is_runtime_abi_sum(td.name) { return false }
+    if is_payload_free_sum_shape(ctx, td) { return !is_fenced(ctx, t) }
+    match shell_fence(ctx, t) {
+        // The shell's answer is its fence: `Some(true)` is "on the heap".
+        Some(on_heap) => { return !on_heap }
+        None => {}
+    }
+    if td.tparam_cnt > 0 { return false }
+    if is_fenced(ctx, t) { return false }
+    true
+}
 
 /// Is this a PAYLOAD-FREE sum of the file's own kind (not a runtime-pinned one)
 /// -- the A4 question WITHOUT the fence? Its value is its tag wherever it is
@@ -117,7 +149,12 @@ export fn is_payload_free_sum(ctx Ctx, t TyId) -> bool {
         // TkEffect: an effect is not a sum -- the A4 question answers false.
         TkPrim | TkRecord | TkApp | TkParam | TkInfer | TkNewtype | TkTuple | TkEffect | TkPtr | TkFn => { return false }
     }
-    ro td = decl_of_ty(ctx, t)
+    is_payload_free_sum_shape(ctx, decl_of_ty(ctx, t))
+}
+
+/// The shape half of the question above, asked of a declaration: at least one
+/// variant and not one payload among them.
+fn is_payload_free_sum_shape(ctx Ctx, td TypeDef) -> bool {
     if is_runtime_abi_sum(td.name) { return false }
     ro vr = variant_range_of(td) ?? (no_vrow(), 0)
     if vr.1 == 0 { return false }
@@ -355,16 +392,16 @@ fn c_layout(ctx Ctx, t TyId) -> CLayout {
                 return CLayout { base: c_struct(ctx, t), by_ptr: true }
             }
             TkParam => { ice_at(
-                "novac/src/sem/mangle.nv:357",
+                "novac/src/sem/mangle.nv:394",
                 "mangle: c_type of a type parameter — layout is asked before substitution") }
             TkInfer => { ice_at(
-                "novac/src/sem/mangle.nv:360",
+                "novac/src/sem/mangle.nv:397",
                 "mangle: c_type of an inference variable — a variable escaped its body") }
             // TkEffect: unreachable while the with-doors refuse non-handler values;
             // ice, not a fallback (E4 wave). Effect types get a C spelling with the
             // Effect-type stage, not by masquerading as a record pointer here.
             TkEffect => { ice_at(
-                "novac/src/sem/mangle.nv:366",
+                "novac/src/sem/mangle.nv:403",
                 "mangle: c_type of an EFFECT type — effect values are typed by with-doors, which are not built yet (E4 wave)") }
             // A tuple is a BY-VALUE mono struct (D123): its C type IS its
             // struct name, no pointer -- the same word `value` means on a
@@ -386,7 +423,7 @@ fn c_layout(ctx Ctx, t TyId) -> CLayout {
             TkFn => { return CLayout { base: "NovaClosBase", by_ptr: true } }
         }
     }
-    ice_at("novac/src/sem/mangle.nv:389", "mangle: type id outside the registry — no silent int default (#652 class)")
+    ice_at("novac/src/sem/mangle.nv:426", "mangle: type id outside the registry — no silent int default (#652 class)")
 }
 
 /// C name of a user type's struct (no pointer): `Nova_<name>`.
@@ -405,15 +442,15 @@ export fn c_struct(ctx Ctx, t TyId) -> str
 /// The SCHEME of a struct's name (c_name_door.nv dispatches here).
 fn struct_scheme(ctx Ctx, t TyId) -> str {
     if !is_ty(t) {
-        ice_at("novac/src/sem/mangle.nv:408", "mangle: struct name asked for `no type`")
+        ice_at("novac/src/sem/mangle.nv:445", "mangle: struct name asked for `no type`")
     }
     match ctx.tys.kind_of(t) {
-        TkPrim => { ice_at("novac/src/sem/mangle.nv:411", "mangle: a primitive has no struct name") }
+        TkPrim => { ice_at("novac/src/sem/mangle.nv:448", "mangle: a primitive has no struct name") }
         TkPtr => { ice_at(
-            "novac/src/sem/mangle.nv:412",
+            "novac/src/sem/mangle.nv:449",
             "mangle: a pointer has no struct name -- it is its pointee's type with a star") }
         TkFn => { ice_at(
-            "novac/src/sem/mangle.nv:415",
+            "novac/src/sem/mangle.nv:452",
             "mangle: a function type has no struct name -- its values are not emitted while closures are refused (task 134)") }
         // THE SHAPE decides the prefix, and all three spellings are the
         // ORACLE's, measured off its own emission (P25 -- the fixed point of
@@ -442,16 +479,16 @@ fn struct_scheme(ctx Ctx, t TyId) -> str {
             return instance_struct_scheme(ctx, t)
         }
         TkParam => { ice_at(
-            "novac/src/sem/mangle.nv:444",
+            "novac/src/sem/mangle.nv:481",
             "mangle: struct name of a type parameter — no layout before substitution") }
         TkInfer => { ice_at(
-            "novac/src/sem/mangle.nv:447",
+            "novac/src/sem/mangle.nv:484",
             "mangle: struct name of an inference variable — a variable escaped its body") }
         // TkEffect: unreachable while the with-doors refuse non-handler values;
         // ice, not a fallback (E4 wave). An effect owns operation rows, not a C
         // struct.
         TkEffect => { ice_at(
-            "novac/src/sem/mangle.nv:453",
+            "novac/src/sem/mangle.nv:490",
             "mangle: struct name of an EFFECT type — an effect declares no C struct; with-doors refuse non-handler values (E4 wave)") }
         // The typedef is self-named (`typedef struct X {...} X;`), so the
         // struct name and the C type are the one string.
@@ -532,7 +569,7 @@ export fn vec_op_c(ctx Ctx, vec_t TyId, name str, row FnRow) -> str {
     if ctx.interop.has(shell) { return shell }
     if raw_row(row) < 0 {
         ice_at(
-            "novac/src/sem/mangle.nv:534",
+            "novac/src/sem/mangle.nv:571",
             "mangle: an implicit vector operation the shell lacks reached emission with no row recorded")
     } else {
         // The row the checker recorded for this operation.
@@ -856,7 +893,7 @@ export fn subst_type(ctx Ctx, t TyId, subst []TyId) -> TyId {
             ro r = ctx.tys.subst_known(t, subst)
             if !is_ty(r) {
                 ice_at(
-                    "novac/src/sem/mangle.nv:858",
+                    "novac/src/sem/mangle.nv:895",
                     "mangle: a substituted type the checker never interned -- the instance was not typed through it")
             } else {
                 // Interned: the one id this term has.

@@ -127,8 +127,12 @@ export type Sv value { k Sk }\n\
 export fn Sv @get() -> int => 0\n\
 export type Se value { k Sk, p str }\n\
 export fn Se @to_str() -> str => \"\"\n")
-    // No shell body under either spelling: the sum is a pointer, as std's `DeErrorKind` is.
-    ro ctx = context(parse(tokens_of("fn main() {}")), parse_decls(std), InteropTable.new())
+    // The shell lays the sum out on the heap (`struct Nova_Sk`): a pointer, as
+    // std's `DeErrorKind` is. Its body is named by the HEAP spelling -- since
+    // 2026-12-08 (D477, sums with a payload) a sum the shell lays out under
+    // NEITHER spelling is the program's to place, by value.
+    mut ctx = context(parse(tokens_of("fn main() {}")), parse_decls(std), InteropTable.new())
+    ctx.interop.add_body("Nova_Sk")
     ro se = ty_named(ctx, "Se")
     assert(!value_recv_by_pointer(ctx, se, ParamMode.ModeRo), "Se: 24 bytes with a pointer's sum")
 }

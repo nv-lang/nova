@@ -4,6 +4,16 @@
 # сужение без опускания — красный (протухшая база пропустит следующий рост).
 # Снято 2026-08-16. Заметь sem: широчайшая дверь наружу — до-дженериковый реестр.
 #
+#   2026-12-08 (D477/D507 in Carina, stage 2 -- sums of the program with a
+#   payload by value), sem 413 -> 415: `sum_layout` -- the C (size, alignment)
+#   of a by-value sum, ONE place that computes it (asked from sem/mangle.nv and
+#   sem/value_recv.nv, both of this module; exported for the module test
+#   pipeline/sum_layout_test.nv, which reads the numbers). `type_base` (already
+#   there, made exported): the emitter names an `indirect` variant's payload
+#   struct `NovaSumPayload_<base>_<variant>` after the sum's own C base, as the
+#   oracle does -- the name is the door's, so the emitter asks the door. The
+#   placement door's questions without the layout (`sum_placed_by_value`) stay
+#   private to sem.
 #   2026-12-08 (D477/D507 in Carina, stage 1 -- the `indirect` marker): builtins
 #   123 -> 125, sem 412 -> 413. `INDIRECT_MARKER` (the word of the marker, a name
 #   of the language, so it lives in builtins by P5) and `is_boxing_container`
@@ -1351,7 +1361,7 @@ resolve 27
 #   (`@has` answers the other one, callable-or-not). The keys, the roles and the assignment
 #   itself (`c_name`) are the module's own and are not exported.
 # D455: the checker and emitter share the shell Outcome ABI predicate.
-sem 413
+sem 415
 source 7
 # tree 19 -> 21 (2026-08-20): `Node @is_ident` and `Node @ident_str`.
 # Предложение владельца: двухчастный тест «это лист И это идентификатор» стоял в

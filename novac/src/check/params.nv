@@ -26,7 +26,7 @@ import ../lex.{TokenKind}
 import ../tree.{Node, NodeKind}
 import ../diag.{ice_at}
 import ../sem.{param_name_at, param_type_at, param_mode_at, leaf_kind, leaf_text, raw_row, FnRow}
-import ../sem.{generic_head_cnt, shape_of, is_value_record, branch_children}
+import ../sem.{generic_head_cnt, shape_of, is_value_record, is_value_sum, branch_children}
 import ../types.{no_ty, is_ty}
 
 /// One parameter of a declaration: bind its name to its type in the scope.
@@ -155,7 +155,7 @@ fn Checker mut @bind_typed_param(pm Node, pk []Node, tat int, row FnRow, slot in
         return false
     }
     ro mut_value = match param_mode_at(pk) {
-        ModeMut => is_value_record(@ctx, pt)
+        ModeMut => is_value_record(@ctx, pt) || is_value_sum(@ctx, pt)
         ModeRo | ModeConsume => false
     }
     if mut_value {

@@ -1,0 +1,47 @@
+module sum_payload.pos_1
+
+// A sum of the PROGRAM with a payload is laid out BY VALUE (D477): `Shape` is
+// `struct NovaValue_Shape` -- the tag and a union of one struct per variant --
+// constructed without one allocation, passed to a function by copy, held in a
+// `value` record and read back through `match`. Before 2026-12-08 novac
+// emitted `Nova_Shape *` and `nova_alloc` here.
+// Behaviour byte-for-byte with the oracle (novac-e1-smoke).
+
+type Shape enum
+    | Circle(int)
+    | Rect(int, int)
+
+
+fn area(s Shape) -> int {
+    match s {
+        Circle(r) => { 3 * r * r }
+        Rect(w, h) => { w * h }
+    }
+}
+
+fn describe(s Shape) -> str {
+    match s {
+        Circle(r) => { "circle ${r}" }
+        Rect(w, h) => { "rect ${w}x${h}" }
+    }
+}
+
+type Framed value {
+    shape Shape
+    name str
+}
+
+fn main() {
+    ro a = Shape.Circle(2)
+    ro b = Shape.Rect(3, 4)
+    println(describe(a))
+    println(describe(b))
+    println(area(a))
+    println(area(b))
+    ro f = Framed { shape: b, name: "f" }
+    println("${f.name}: ${area(f.shape)}")
+    mut cur = Shape.Circle(1)
+    println(describe(cur))
+    cur = b
+    println(describe(cur))
+}

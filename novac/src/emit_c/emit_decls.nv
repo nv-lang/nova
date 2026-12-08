@@ -20,7 +20,7 @@ module novac.emit_c
 import ../sem.{Ctx, branch_children, c_type, c_struct, c_tag_enum, c_tag, c_maker}
 import ../sem.{VariantRow, variant_range_of, raw_vrow, is_value_sum, is_value_record}
 import ../sem.{field_range_of, no_frow, raw_frow, no_vrow}
-import ../sem.{c_ident}
+import ../sem.{c_ident, type_base, VariantDef}
 import ../types.{TyId, is_ty, raw_ty}
 import ../sem.{decl_index_of_ty, carrier_of, shape_of, RecordShape}
 import ../diag.{ice_at}
@@ -73,6 +73,28 @@ fn Emitter mut @emit_record_decl(rec_id int) -> () {
 /// shape (fixed point on match_demo.nv), novac's own namespace. The type's
 /// variant rows are the TypeDef.rows range (the VariantRows arm); each variant's payload
 /// rows are VariantDef.payload_off/cnt — no filter loops (compile speed first).
+/// The fields of a variant's payload, each on its own line at `pad`: the
+/// declaration's types in the declaration's order.
+fn Emitter mut @emit_payload_fields(vd VariantDef, pad str) -> () {
+    for p in 0..vd.payload_cnt {
+        @body.append(pad)
+        @body.append(c_type(@ctx, @ctx.payload_types[vd.payload_off + p]))
+        @body.append(" _${p};\n")
+    }
+}
+
+/// The C name of the struct an `indirect` variant's payload lives in -- the
+/// oracle's: `NovaSumPayload_<sum>_<variant>`.
+fn indirect_payload_c(ctx Ctx, td TypeDef, vd VariantDef) -> str =>
+    "NovaSumPayload_${type_base(ctx, td.ty_id)}_${vd.name}"
+
+/// Sum: tag enum + tagged union + a maker per variant — the oracle's exact
+/// shape (fixed point on match_demo.nv), novac's own namespace. The type's
+/// variant rows are the TypeDef.rows range (the VariantRows arm); each variant's payload
+/// rows are VariantDef.payload_off/cnt — no filter loops (compile speed first).
+/// By value (D477) the struct is printed first and every maker fills a local;
+/// an `indirect` variant is a pointer to a payload struct printed before the
+/// makers, and its maker makes ONE allocation.
 fn Emitter mut @emit_sum_decl(sum_id int) -> () {
     // A DECL index; the C name comes from the row's own type id (see above).
     ro td = @ctx.types[sum_id]
@@ -94,18 +116,30 @@ fn Emitter mut @emit_sum_decl(sum_id int) -> () {
     // The struct typedef comes from the forward pass (see @emit_record_decl).
     // The TAG enum stays here: only this type's own body and its makers name
     // it, and all of them follow it.
+    // D477: an `indirect` variant's payload lives behind a pointer to a struct
+    // of its own (one allocation per construction); every other variant is an
+    // anonymous struct inside the union. The sum is printed first and the
+    // payload structs after it: a payload may hold the sum itself by value,
+    // and the sum holds only a pointer to the payload.
     @body.append("struct ${sn} {\n    ${te} tag;\n    union {\n")
     for v in vstart..vend {
         ro vd = @ctx.variant_rows[v]
-        @body.append("        struct {\n")
-        for p in 0..vd.payload_cnt {
-            @body.append("            ")
-            @body.append(c_type(@ctx, @ctx.payload_types[vd.payload_off + p]))
-            @body.append(" _${p};\n")
+        if vd.indirect && vd.payload_cnt > 0 {
+            @body.append("        struct ${indirect_payload_c(@ctx, td, vd)} *${vd.name};\n")
+        } else {
+            @body.append("        struct {\n")
+            @emit_payload_fields(vd, "            ")
+            @body.append("        } ${vd.name};\n")
         }
-        @body.append("        } ${vd.name};\n")
     }
     @body.append("    } payload;\n};\n\n")
+    for v in vstart..vend {
+        ro vd = @ctx.variant_rows[v]
+        if !vd.indirect || vd.payload_cnt == 0 { continue }
+        @body.append("struct ${indirect_payload_c(@ctx, td, vd)} {\n")
+        @emit_payload_fields(vd, "    ")
+        @body.append("};\n\n")
+    }
     for v in vstart..vend {
         ro vd = @ctx.variant_rows[v]
         @body.append(if is_val { "static ${sn} ${c_maker(@ctx, VariantRow(v))}(" }
@@ -125,8 +159,18 @@ fn Emitter mut @emit_sum_decl(sum_id int) -> () {
         @body.append(if is_val { ") {\n    ${sn} _r;\n" }
                      else { ") {\n    ${sn}* _r = (${sn}*)nova_alloc(sizeof(${sn}));\n" })
         @body.append("    _r${arrow}tag = ${c_tag(@ctx, VariantRow(v))};\n")
-        for q in 0..vd.payload_cnt {
-            @body.append("    _r${arrow}payload.${vd.name}._${q} = _${q};\n")
+        if vd.indirect && vd.payload_cnt > 0 {
+            // THE ONE ALLOCATION of an `indirect` variant (D477): the data
+            // behind the pointer, never the sum itself.
+            ro ps = indirect_payload_c(@ctx, td, vd)
+            @body.append("    _r${arrow}payload.${vd.name} = (struct ${ps} *)nova_alloc(sizeof(struct ${ps}));\n")
+            for q in 0..vd.payload_cnt {
+                @body.append("    _r${arrow}payload.${vd.name}->_${q} = _${q};\n")
+            }
+        } else {
+            for q in 0..vd.payload_cnt {
+                @body.append("    _r${arrow}payload.${vd.name}._${q} = _${q};\n")
+            }
         }
         @body.append("    return _r;\n}\n\n")
     }
@@ -264,7 +308,7 @@ fn Emitter mut @emit_type_decls(insts []Instantiation) -> () {
         }
         if moved == 0 {
             ice_at(
-                "novac/src/emit_c/emit_decls.nv:266",
+                "novac/src/emit_c/emit_decls.nv:310",
                 "emit_c: a cycle of by-value fields -- a type of infinite size reached the emitter")
         }
     }
@@ -494,6 +538,9 @@ fn Emitter @inline_deps_done(decl_id int, done []bool) -> bool {
     ro vrange = variant_range_of(td) ?? (no_vrow(), 0)
     for v in raw_vrow(vrange.0)..raw_vrow(vrange.0) + vrange.1 {
         ro vd = @ctx.variant_rows[v]
+        // An `indirect` payload is a POINTER: its body may come after, and a
+        // recursive sum's would be this very declaration -- waiting is a cycle.
+        if vd.indirect { continue }
         for k in 0..vd.payload_cnt {
             if !@dep_done(@ctx.payload_types[vd.payload_off + k], done) { return false }
         }
@@ -564,7 +611,7 @@ fn Emitter mut @emit_decl_kind(t int, fwd_only bool) -> () {
         TkRecord => { if fwd_only { @emit_type_fwd(t) } else { @emit_record_decl(t) } }
         TkSum => { if fwd_only { @emit_type_fwd(t) } else { @emit_sum_decl(t) } }
         TkApp => ice_at(
-            "novac/src/emit_c/emit_decls.nv:566",
+            "novac/src/emit_c/emit_decls.nv:613",
             "emit_c: declaration of an applied type — instances are emitted by mono, E2-b2")
             // A type parameter DECLARES nothing: it has no layout until a
             // substitution names one, and the instance that carries the
@@ -580,24 +627,24 @@ fn Emitter mut @emit_decl_kind(t int, fwd_only bool) -> () {
             // unreferenced typedef would be text nobody reads.
         TkNewtype => {}
         TkInfer => ice_at(
-            "novac/src/emit_c/emit_decls.nv:582",
+            "novac/src/emit_c/emit_decls.nv:629",
             "emit_c: declaration of an inference variable — a variable escaped its body")
             // TkEffect: unreachable while the with-doors refuse non-handler values;
             // ice, not a fallback (E4 wave). An effect declares OPERATION rows, not
             // a C struct; its emission arrives with the Effect-type stage.
         TkPtr => ice_at(
-            "novac/src/emit_c/emit_decls.nv:588",
+            "novac/src/emit_c/emit_decls.nv:635",
             "emit_c: declaration of a POINTER type — a pointer is a structural term, nothing declares one")
         TkFn => ice_at(
-            "novac/src/emit_c/emit_decls.nv:591",
+            "novac/src/emit_c/emit_decls.nv:638",
             "emit_c: declaration of a FUNCTION type — a fn type is a structural term, nothing declares one (task 134)")
         TkEffect => ice_at(
-            "novac/src/emit_c/emit_decls.nv:594",
+            "novac/src/emit_c/emit_decls.nv:641",
             "emit_c: declaration of an EFFECT type — an effect owns operations, not a C layout; with-doors refuse non-handler values (E4 wave)")
             // A tuple is a structural TERM: nothing ever declares one, so a
             // registry row with this kind is a harvest bug, not a decl to emit.
         TkTuple => ice_at(
-            "novac/src/emit_c/emit_decls.nv:599",
+            "novac/src/emit_c/emit_decls.nv:646",
             "emit_c: a structural term among declarations — a structural term declares nothing")
     }
 }

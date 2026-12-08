@@ -56,7 +56,7 @@ import ../types.{TyId}
 /// `Nova__<Name>`: the oracle collapses that to the bare name, which in our
 /// unit IS the shell's struct, and a type name never starts with `_` (D30), so
 /// the doubled separator cannot meet a bare name.
-fn type_base(ctx Ctx, t TyId) -> str => c_name_type_base(ctx, ctx.tys.decl_head_of(t))
+export fn type_base(ctx Ctx, t TyId) -> str => c_name_type_base(ctx, ctx.tys.decl_head_of(t))
 
 /// THE ONE DOOR "the shell's type or the program's" (registry 221.1 #1786,
 /// #1790 (a)): `Some(<module path in C shape>)` when declaration `d` is the

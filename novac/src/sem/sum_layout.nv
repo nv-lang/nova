@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: none — the layout is D477's norm, not borrowed code: the tag, then
+//   a union of one struct per variant, an `indirect` variant sized as a
+//   pointer. Nobody's planner is taken: those keep a poison set and walk
+//   written type references, novac asks the interner; the shapes agree, the
+//   routes do not.
+// Role: sem -- the C (size, alignment) of a sum laid out BY VALUE (D477), the
+//   one place that computes it. The placement door asks it ("is the size
+//   computable at all?"), the receiver rule asks it (D488 R5: a `ro @` by
+//   copy up to three words), and a record or a sum holding this sum inline
+//   asks it through `c_size_align`.
+// Used by: sem/mangle.nv `is_value_sum`, sem/value_recv.nv `c_size_align`.
+// Guarded by: check-novac-module-tests.sh (novac/src/pipeline/sum_layout_test.nv:
+//   the numbers, the `indirect` pointer, the unknown payload);
+//   check-novac-differential.sh (novac/fixtures/sum_payload: the behaviour
+//   over the layout, byte for byte with the oracle).
+
+module novac.sem
+
+import ../builtins.{TypeKind}
+import ../types.{TyId, is_ty}
+
+/// The tag of a by-value sum: a C enum of its variants -- four bytes.
+const TAG_SIZE = 4
+
+/// How deep a layout may nest before novac stops asking: a cycle of by-value
+/// sums is refused by the checker (`check/sum_recursion.nv`), and this bound
+/// only keeps a type the checker did not judge (one handed from std, laid out
+/// by nobody) from walking forever.
+const LAYOUT_DEPTH = 32
+
+/// The C (size, alignment) of the sum `t` laid out BY VALUE, or `None` when a
+/// payload is of a size novac does not compute -- the caller then keeps the
+/// sum on the heap or passes its receiver by pointer.
+///
+/// As the oracle prints it: `struct NovaValue_X { Nova_X_Tag tag; union { struct
+/// { ... } V; } payload; }`. The union is as large as its largest variant and
+/// as aligned as its most aligned one; a variant's fields follow C's struct
+/// layout; an `indirect` variant is one pointer (D477: one allocation per
+/// construction). The tag is aligned to the union, and the whole is rounded up
+/// to the union's alignment. A sum without a payload is the tag alone.
+export fn sum_layout(ctx Ctx, t TyId, depth int) -> Option[(int, int)] {
+    if !is_ty(t) || ctx.tys.kind_of(t) != TypeKind.TkSum || depth > LAYOUT_DEPTH {
+        return None
+    }
+    ro vr = variant_range_of(decl_of_ty(ctx, t)) ?? (no_vrow(), 0)
+    if vr.1 == 0 { return None }
+    mut union_size = 0
+    mut align = TAG_SIZE
+    for v in raw_vrow(vr.0)..(raw_vrow(vr.0) + vr.1) {
+        ro vd = ctx.variant_rows[v]
+        ro (vs, va) = variant_size_align(ctx, vd, depth)
+        if vs < 0 { return None }
+        union_size = union_size.max(vs)
+        align = align.max(va)
+    }
+    Some((round_up(round_up(TAG_SIZE, align) + union_size, align), align))
+}
+
+/// The C (size, alignment) of ONE variant's payload: the fields in
+/// declaration order, each aligned; (-1, -1) when a field has no computed
+/// size. An `indirect` payload is a pointer whatever its fields name.
+fn variant_size_align(ctx Ctx, vd VariantDef, depth int) -> (int, int) {
+    if vd.indirect { return (8, 8) }
+    mut size = 0
+    mut va = 1
+    for p in 0..vd.payload_cnt {
+        ro (fs, fa) = sum_layout_payload_size_align(ctx, ctx.payload_types[vd.payload_off + p], depth)
+        if fs < 0 || fa < 1 { return (-1, -1) }
+        va = va.max(fa)
+        size = round_up(size, fa) + fs
+    }
+    (round_up(size, va), va)
+}
+
+/// `c_size_align` for a field of a variant, with one sum laid out HERE when
+/// it is the program's by-value sum: the same door asked with the depth
+/// carried on, so that a nesting of sums ends at `LAYOUT_DEPTH` instead of
+/// the two doors calling each other. Everything else is `c_size_align`'s.
+fn sum_layout_payload_size_align(ctx Ctx, t TyId, depth int) -> (int, int) {
+    if is_ty(t) && ctx.tys.kind_of(t) == TypeKind.TkSum && sum_placed_by_value(ctx, t) {
+        return sum_size_or_unknown(ctx, t, depth + 1)
+    }
+    // Not a by-value sum of the program: the general rule answers.
+    c_size_align(ctx, t)
+}
+
+/// The layout of a by-value sum nested `depth` levels deep, (-1, -1) when it
+/// is not computed -- the end of the branch above, spelled as one expression.
+fn sum_size_or_unknown(ctx Ctx, t TyId, depth int) -> (int, int) {
+    match sum_layout(ctx, t, depth) {
+        Some(laid_out) => { return laid_out }
+        None => { return (-1, -1) }
+    }
+}

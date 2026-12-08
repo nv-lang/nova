@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Role: D477 -- the C (size, alignment) of a sum of the program laid out BY
+//   VALUE, as the oracle's struct (`struct NovaValue_X { tag; union { ... }
+//   payload; }`): the tag, the union of the largest variant, an `indirect`
+//   variant one pointer; `None` when a payload is of a size novac does not
+//   compute, and the placement door answering the same.
+// Used by: nova test novac/src/pipeline (the module-test batch of the gate).
+// Guarded by: check-novac-module-tests, check-novac-file-size.py; the fixtures
+//   sum_payload/ through check-novac-differential (the behaviour over the
+//   layout end to end).
+
+module novac.pipeline
+
+import ../parse.{parse}
+import ../sem.{InteropTable, is_value_sum, sum_layout, ty_of_decl}
+import ../types.{TyId, no_ty}
+
+/// The unit's context over a handed module and a unit of the program.
+fn layout_ctx_over(std []str, unit str) -> Ctx => context(parse(tokens_of(unit)), parse_decls(std), InteropTable.new())
+
+/// The term of the program's type `name`, through the name door.
+fn sum_ty_named(ctx Ctx, name str) -> TyId {
+    match ctx.defs.def_of(name) {
+        Some(d) => match d.target {
+            DefType(decl) => ty_of_decl(ctx, decl)
+            DefFn(_) | DefConst(_) => no_ty()
+        }
+        None => no_ty()
+    }
+}
+
+/// The layout of `name` as text, `None` spelled out.
+fn sum_laid_out_as(ctx Ctx, name str) -> str {
+    match sum_layout(ctx, sum_ty_named(ctx, name), 0) {
+        Some(l) => { return "${l.0}/${l.1}" }
+        None => { return "None" }
+    }
+}
+
+/// The sums of the program this test lays out: a payload-free one, two
+/// primitives, one with a `str`, an `indirect` recursive one, a generic one.
+const SUMS = "type Bare enum\n    | B0\n    | B1\n\
+type Two enum\n    | T0\n    | T1(int, int)\n\
+type WithStr enum\n    | W0(int)\n    | W1(str)\n\
+type Nest enum\n    | N0(int)\n    | indirect N1(Nest)\n\
+type Gen enum\n    | G0(g)\n"
+
+test "a sum of the program by value is the oracle's struct: tag, then the largest variant, aligned to it (D477)" {
+    ro ctx = layout_ctx_over(std_decls(), "${SUMS}fn main() {}")
+    // No payload: the tag alone, four bytes.
+    assert(sum_laid_out_as(ctx, "Bare") == "4/4", sum_laid_out_as(ctx, "Bare"))
+    // One variant of two words: the tag is padded to the union's alignment.
+    assert(sum_laid_out_as(ctx, "Two") == "24/8", sum_laid_out_as(ctx, "Two"))
+    // A `str` is 16 bytes / 8: the union is the larger variant.
+    assert(sum_laid_out_as(ctx, "WithStr") == "24/8", sum_laid_out_as(ctx, "WithStr"))
+    // CONTROL: one variant of ONE word -- the tag and the union in two words.
+    ro one = layout_ctx_over(std_decls(), "type One enum\n    | O0\n    | O1(int)\nfn main() {}")
+    assert(sum_laid_out_as(one, "One") == "16/8", sum_laid_out_as(one, "One"))
+    // An `indirect` variant is one pointer whatever it names -- the recursion
+    // costs no size and is not walked.
+    assert(sum_laid_out_as(ctx, "Nest") == "16/8", sum_laid_out_as(ctx, "Nest"))
+}
+
+test "a layout is not computed when a payload's size is not: a type parameter (D477: the instance is placed, not the template)" {
+    ro ctx = layout_ctx_over(std_decls(), "${SUMS}fn main() {}")
+    assert(sum_laid_out_as(ctx, "Gen") == "None", sum_laid_out_as(ctx, "Gen"))
+}
+
+test "the placement door: a sum of the program with a payload is by value, a generic template is not (D477)" {
+    ro ctx = layout_ctx_over(std_decls(), "${SUMS}fn main() {}")
+    assert(is_value_sum(ctx, sum_ty_named(ctx, "Two")), "Two")
+    assert(is_value_sum(ctx, sum_ty_named(ctx, "WithStr")), "WithStr")
+    assert(is_value_sum(ctx, sum_ty_named(ctx, "Nest")), "Nest: indirect")
+    assert(is_value_sum(ctx, sum_ty_named(ctx, "Bare")), "Bare: A4, unchanged")
+    assert(!is_value_sum(ctx, sum_ty_named(ctx, "Gen")), "Gen: a template")
+}
