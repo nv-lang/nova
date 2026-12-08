@@ -73,8 +73,7 @@ static inline NovaFiberQueue* _proc_cancel_scope(NovaFiberQueue* scope) {
 
 typedef struct NovaProcessReq {
     uv_process_t    proc;
-    NovaFiberQueue* wait_scope;
-    int             wait_slot;
+    NovaWaitNode   wait;       /* the parked fiber (wait rule В2: woken by pointer) */
     nova_atomic_int done;      /* 0/1 completion latch (set in close_cb) */
     nova_atomic_int killing;   /* 0/1 guard: uv_process_kill issued at most once */
     int64_t         exit_status;
@@ -89,9 +88,7 @@ static nova_bool _proc_ready(void* ctx) {
 static void _proc_close_cb(uv_handle_t* h) {
     NovaProcessReq* req = (NovaProcessReq*)h->data;
     nova_aint_store(&req->done, 1);
-    NovaFiberQueue* sc = req->wait_scope; int sl = req->wait_slot;
-    req->wait_scope = NULL;
-    if (sc) nova_sched_wake(sc, sl);
+    nova_wait_wake(&req->wait);
 }
 
 /* libuv requires uv_close() after exit_cb fires — do that here, and publish
@@ -235,8 +232,7 @@ nova_int os_process_run(const uint8_t* program, nova_int program_len,
     opts.flags |= UV_PROCESS_WINDOWS_HIDE_CONSOLE | UV_PROCESS_WINDOWS_HIDE_GUI;
 #endif
 
-    req->wait_scope = scope;
-    req->wait_slot  = slot;
+    nova_wait_publish(&req->wait);
     nova_sched_register_pending(scope, slot, req, _proc_stop_cb);
 
     PROC_SPAWN_SHARED_BEGIN();
@@ -277,6 +273,7 @@ nova_int os_process_run(const uint8_t* program, nova_int program_len,
 
     nova_sched_park_until(scope, slot, _proc_ready, req);
     nova_sched_unregister_pending(scope, slot);
+    nova_wait_retract(&req->wait);
 
     /* Cancellation wins regardless of what the (by-now-fired) exit_cb
      * actually reported — same accepted trade-off as net.c's post-park
@@ -356,8 +353,7 @@ typedef struct NovaProcPipe {
 #endif
 
     /* read slot */
-    NovaFiberQueue* read_scope;
-    int             read_slot;
+    NovaWaitNode read_wait;     /* the parked fiber (wait rule В2: woken by pointer) */
     uint8_t*        read_ptr;
     nova_int        read_cap;
     nova_int        read_n;
@@ -368,8 +364,7 @@ typedef struct NovaProcPipe {
 
     /* write slot (independent: stdin writer and stdout reader are different fibers) */
     uv_write_t      write_req;
-    NovaFiberQueue* write_scope;
-    int             write_slot;
+    NovaWaitNode write_wait;    /* the parked fiber (wait rule В2: woken by pointer) */
     nova_int        write_n;
     int             write_err;
     nova_atomic_int write_done;
@@ -399,8 +394,8 @@ static nova_bool _pp_write_ready(void* ctx) {
 static void _pp_close_cb(uv_handle_t* h) {
     NovaProcPipe* p = (NovaProcPipe*)h->data;
     nova_aint_store(&p->stage, PP_CLOSED);
-    if (p->read_scope)  { NovaFiberQueue* sc = p->read_scope;  int sl = p->read_slot;  p->read_scope = NULL;  nova_sched_wake(sc, sl); }
-    if (p->write_scope) { NovaFiberQueue* sc = p->write_scope; int sl = p->write_slot; p->write_scope = NULL; nova_sched_wake(sc, sl); }
+    nova_wait_wake(&p->read_wait);
+    nova_wait_wake(&p->write_wait);
     _pp_release(p);   /* existence unit */
 }
 
@@ -467,17 +462,16 @@ static void _pp_read_cb(uv_stream_t* stream, ssize_t nread, const uv_buf_t* buf)
     if (nread == UV_EOF || (p->eio_eof && nread == UV_EIO)) { p->read_n = 0; p->read_eof = 1; p->read_err = 0; }
     else if (nread < 0)    { p->read_n = 0; p->read_err = (int)nread; }
     else                   { p->read_n = (nova_int)nread; p->read_err = 0; }
-    /* Item 19 root 1 (repro_child_pipes): clear the registration BEFORE the
-     * done-store. The worker, once it sees read_done == 1, returns and may
-     * register the NEXT operation (a fresh p->read_scope) at any moment; a
-     * late plain NULL store from this callback would erase that new
-     * registration, the next callback then finds scope == NULL, skips
-     * nova_sched_wake, and the fiber parks forever ("WRITER STUCK" /
-     * "echo missing" under load). Order: clear -> done-store -> wake. */
-    NovaFiberQueue* sc = p->read_scope; int sl = p->read_slot;
-    p->read_scope = NULL;
+    /* Item 19 root 1 (repro_child_pipes): the registration must not be
+     * erased under the NEXT operation. The worker, once it sees read_done ==
+     * 1, returns and may publish the NEXT operation's wait node at any
+     * moment; a late plain NULL store from this callback used to erase that
+     * new registration and the fiber parked forever ("WRITER STUCK" /
+     * "echo missing" under load). The node closes the class instead of
+     * ordering it: nova_wait_wake claims by CAS, so it only ever clears the
+     * publication it read, never a later one. Order kept: done -> wake. */
     nova_aint_store(&p->read_done, 1);
-    if (sc) nova_sched_wake(sc, sl);
+    nova_wait_wake(&p->read_wait);
 }
 
 static void _pp_do_read_start_deferred(void* argp) {
@@ -485,11 +479,8 @@ static void _pp_do_read_start_deferred(void* argp) {
     int rc = uv_read_start((uv_stream_t*)&p->handle, _pp_alloc_cb, _pp_read_cb);
     if (rc != 0) {
         p->read_n = 0; p->read_err = rc;
-        /* Item 19 root 1: clear before the done-store (see _pp_read_cb). */
-        NovaFiberQueue* sc = p->read_scope; int sl = p->read_slot;
-        p->read_scope = NULL;
         nova_aint_store(&p->read_done, 1);
-        if (sc) nova_sched_wake(sc, sl);
+        nova_wait_wake(&p->read_wait);   /* Item 19 root 1: see _pp_read_cb */
     }
 }
 
@@ -509,14 +500,14 @@ nova_int proc_pipe_read(void* pv, uint8_t* buf, nova_int cap) {
 
     p->read_ptr = buf; p->read_cap = cap; p->read_n = 0; p->read_eof = 0; p->read_err = 0;
     nova_aint_store(&p->read_done, 0);
-    p->read_scope = scope; p->read_slot = slot;
+    nova_wait_publish(&p->read_wait);
     nova_sched_register_pending(scope, slot, p, _pp_stop_cb);
 
     if (nova_current_loop() == p->loop) {
         int rc = uv_read_start((uv_stream_t*)&p->handle, _pp_alloc_cb, _pp_read_cb);
         if (rc != 0) {
             nova_sched_unregister_pending(scope, slot);
-            p->read_scope = NULL;
+            nova_wait_retract(&p->read_wait);
             result = _proc_neg_errno(rc); goto out;
         }
     } else {
@@ -525,6 +516,7 @@ nova_int proc_pipe_read(void* pv, uint8_t* buf, nova_int cap) {
 
     nova_sched_park_until(scope, slot, _pp_read_ready, p);
     nova_sched_unregister_pending(scope, slot);
+    nova_wait_retract(&p->read_wait);
     p->read_ptr = NULL;   /* do not root the caller's buffer through an uncollectable struct */
 
     if (nova_abool_load(&cancel_sc->cancel_requested)) { result = NOVA_PROC_CLOSED; goto out; }
@@ -540,11 +532,8 @@ out:
 static void _pp_write_cb(uv_write_t* req, int status) {
     NovaProcPipe* p = (NovaProcPipe*)req->data;
     p->write_err = status;
-    /* Item 19 root 1: clear before the done-store (see _pp_read_cb). */
-    NovaFiberQueue* sc = p->write_scope; int sl = p->write_slot;
-    p->write_scope = NULL;
     nova_aint_store(&p->write_done, 1);
-    if (sc) nova_sched_wake(sc, sl);
+    nova_wait_wake(&p->write_wait);   /* Item 19 root 1: see _pp_read_cb */
 }
 
 typedef struct { NovaProcPipe* p; uv_buf_t ubuf; } ProcWriteIssueCtx;
@@ -559,11 +548,8 @@ static void _pp_do_write_deferred(void* argp) {
     _pp_write_issue(c, &rc);
     if (rc != 0) {
         p->write_err = rc;
-        /* Item 19 root 1: clear before the done-store (see _pp_read_cb). */
-        NovaFiberQueue* sc = p->write_scope; int sl = p->write_slot;
-        p->write_scope = NULL;
         nova_aint_store(&p->write_done, 1);
-        if (sc) nova_sched_wake(sc, sl);
+        nova_wait_wake(&p->write_wait);   /* Item 19 root 1: see _pp_read_cb */
     }
 }
 
@@ -587,7 +573,7 @@ nova_int proc_pipe_write(void* pv, const uint8_t* buf, nova_int len) {
     p->write_req.data = p;
     p->write_n = len; p->write_err = 0;
     nova_aint_store(&p->write_done, 0);
-    p->write_scope = scope; p->write_slot = slot;
+    nova_wait_publish(&p->write_wait);
     nova_sched_register_pending(scope, slot, p, _pp_stop_cb);
 
     if (nova_current_loop() == p->loop) {
@@ -595,7 +581,7 @@ nova_int proc_pipe_write(void* pv, const uint8_t* buf, nova_int len) {
         _pp_write_issue(&wctx, &rc);
         if (rc != 0) {
             nova_sched_unregister_pending(scope, slot);
-            p->write_scope = NULL;
+            nova_wait_retract(&p->write_wait);
             result = _proc_neg_errno(rc); goto out;
         }
     } else {
@@ -604,6 +590,7 @@ nova_int proc_pipe_write(void* pv, const uint8_t* buf, nova_int len) {
 
     nova_sched_park_until(scope, slot, _pp_write_ready, p);
     nova_sched_unregister_pending(scope, slot);
+    nova_wait_retract(&p->write_wait);
     memset(&p->write_req, 0, sizeof(p->write_req));   /* drop the pointer to the caller's buffer */
 
     if (nova_abool_load(&cancel_sc->cancel_requested)) { result = NOVA_PROC_CLOSED; goto out; }
@@ -627,8 +614,7 @@ typedef struct NovaProcChild {
     int64_t         exit_status;
     int             term_signal;
     int             pid;
-    NovaFiberQueue* wait_scope;
-    int             wait_slot;
+    NovaWaitNode   wait;       /* the parked fiber (wait rule В2: woken by pointer) */
     NovaProcPipe*   pipes[3];
     nova_atomic_int taken[3];
     int             group;         /* Tree.Group: every kill hits the whole tree */
@@ -689,9 +675,7 @@ static void _pc_note_exit(NovaProcChild* c, int64_t exit_status, int term_signal
 #endif
     }
     nova_aint_store(&c->exited, 1);
-    NovaFiberQueue* sc = c->wait_scope; int sl = c->wait_slot;
-    c->wait_scope = NULL;
-    if (sc) nova_sched_wake(sc, sl);
+    nova_wait_wake(&c->wait);
 }
 
 static void _pc_exit_cb(uv_process_t* proc, int64_t exit_status, int term_signal) {
@@ -918,11 +902,11 @@ nova_int proc_child_wait(void* cv, nova_int* out_code, nova_int* out_signal) {
 
     if (nova_aint_load(&c->exited) == 0) {
         if (nova_abool_load(&cancel_sc->cancel_requested)) { _pc_kill(c); result = NOVA_PROCESS_CANCELLED; goto out; }
-        c->wait_scope = scope; c->wait_slot = slot;
+        nova_wait_publish(&c->wait);
         nova_sched_register_pending(scope, slot, c, _pc_stop_cb);
         nova_sched_park_until(scope, slot, _pc_exited, c);
         nova_sched_unregister_pending(scope, slot);
-        c->wait_scope = NULL;
+        nova_wait_retract(&c->wait);
         /* Same two signals as os_process_run: scope flag, or our own kill marker
          * (a direct supervised(timeout:) body statement never sets the flag). */
         if (nova_abool_load(&cancel_sc->cancel_requested) || nova_aint_load(&c->killing) != 0) {
@@ -980,9 +964,9 @@ static void _pc_reap(NovaProcChild* c) {
         NovaFiberQueue* scope = _nova_active_scope;
         int slot = _nova_active_slot;
         if (scope) {
-            c->wait_scope = scope; c->wait_slot = slot;
+            nova_wait_publish(&c->wait);
             nova_sched_park_until(scope, slot, _pc_exited, c);   /* no stop_cb: not cancellable */
-            c->wait_scope = NULL;
+            nova_wait_retract(&c->wait);
         }
     }
 }
@@ -1325,13 +1309,13 @@ typedef struct NovaPtyChild {
     nova_atomic_int exited;          /* published on the loop; wait() parks on it */
     nova_atomic_int watch_done;      /* the watcher is about to end */
     nova_atomic_int notify_closing;
+    nova_atomic_int notify_token; /* В7 wake token: one signal is owed while it is 1 */
     nova_atomic_int killing;         /* a kill on purpose (scope cancellation) */
     nova_atomic_int release_done;
     nova_atomic_int console_closed;
     int64_t         exit_status;
     int             pid;
-    NovaFiberQueue* wait_scope;
-    int             wait_slot;
+    NovaWaitNode   wait;       /* the parked fiber (wait rule В2: woken by pointer) */
     NovaProcPipe*   in;              /* our write end: the child's keyboard */
     NovaProcPipe*   out;             /* our read end: the child's screen */
     HANDLE          process;
@@ -1362,6 +1346,18 @@ static void _pty_close_console(NovaPtyChild* c) {
     if (h) _pty_close_fn(h);
 }
 
+/* Wait rule В7 (mn-coding-conventions.md §16), one wake site per driver: the
+ * watcher publishes its state FIRST, then takes the token, and signals the
+ * loop only when it took it -- a signal that is already owed is not sent
+ * twice. The loop's callback gives the token back BEFORE it re-reads the
+ * watcher's state, so whichever side runs second sees the other. */
+static void _pty_notify_wake(NovaPtyChild* c) {
+    int32_t expected = 0;
+    if (nova_aint_cas(&c->notify_token, &expected, 1)) {
+        uv_async_send(&c->notify);
+    }
+}
+
 static void _pty_notify_close_cb(uv_handle_t* h) {
     NovaPtyChild* c = (NovaPtyChild*)h->data;
     if (c->watcher) { CloseHandle(c->watcher); c->watcher = NULL; }
@@ -1373,16 +1369,17 @@ static void _pty_notify_close_cb(uv_handle_t* h) {
 
 static void _pty_notify_cb(uv_async_t* a) {
     NovaPtyChild* c = (NovaPtyChild*)a->data;
+    /* Give the token back first, then read what the watcher published. */
+    __atomic_store_n(&c->notify_token, 0, __ATOMIC_SEQ_CST);
     if (nova_aint_load(&c->exit_seen) != 0 && nova_aint_load(&c->exited) == 0) {
         nova_aint_store(&c->exited, 1);
-        NovaFiberQueue* sc = c->wait_scope; int sl = c->wait_slot;
-        c->wait_scope = NULL;
-        if (sc) nova_sched_wake(sc, sl);
+        nova_wait_wake(&c->wait);
     }
     int32_t zero = 0;
     if (nova_aint_load(&c->watch_done) != 0 && nova_aint_cas(&c->notify_closing, &zero, 1)) {
-        /* The watcher's last act is one more uv_async_send: let it finish, so that send is
-         * either delivered or pending (libuv closes a handle with a pending send safely). */
+        /* The watcher's last act is one more wake signal: let it finish, so that signal is
+         * either delivered, or skipped because its token is still owed (libuv closes a handle
+         * with a pending signal safely). */
         WaitForSingleObject(c->watcher, INFINITE);
         uv_close((uv_handle_t*)a, _pty_notify_close_cb);
     }
@@ -1402,10 +1399,10 @@ static DWORD WINAPI _pty_watch(LPVOID arg) {
     c->exit_status = (int64_t)code;
     if (c->job) TerminateJobObject(c->job, 1);   /* the tree does not outlive its leader */
     nova_aint_store(&c->exit_seen, 1);
-    uv_async_send(&c->notify);                   /* wait() returns now, even if the close below waits */
+    _pty_notify_wake(c);                         /* wait() returns now, even if the close below waits */
     _pty_close_console(c);                       /* the reader gets end of stream after the last byte */
     nova_aint_store(&c->watch_done, 1);
-    uv_async_send(&c->notify);
+    _pty_notify_wake(c);
     return 0;
 }
 
@@ -1640,11 +1637,11 @@ nova_int proc_pty_wait(void* pv, nova_int* out_code, nova_int* out_signal) {
     NovaFiberQueue* cancel_sc = _proc_cancel_scope(scope);
     if (nova_aint_load(&c->exited) == 0) {
         if (nova_abool_load(&cancel_sc->cancel_requested)) { _pty_kill(c); return NOVA_PROCESS_CANCELLED; }
-        c->wait_scope = scope; c->wait_slot = slot;
+        nova_wait_publish(&c->wait);
         nova_sched_register_pending(scope, slot, c, _pty_stop_cb);
         nova_sched_park_until(scope, slot, _pty_exited, c);
         nova_sched_unregister_pending(scope, slot);
-        c->wait_scope = NULL;
+        nova_wait_retract(&c->wait);
         if (nova_abool_load(&cancel_sc->cancel_requested) || nova_aint_load(&c->killing) != 0)
             return NOVA_PROCESS_CANCELLED;
     }
@@ -1678,9 +1675,9 @@ void proc_pty_close(void* pv) {
             scope = _nova_active_scope;
             int slot = _nova_active_slot;
             if (scope) {
-                c->wait_scope = scope; c->wait_slot = slot;
+                nova_wait_publish(&c->wait);
                 nova_sched_park_until(scope, slot, _pty_exited, c);   /* not cancellable */
-                c->wait_scope = NULL;
+                nova_wait_retract(&c->wait);
             }
         }
     }
@@ -1943,9 +1940,9 @@ void proc_pty_close(void* cv) {
         (void)_pc_send(c, 9);
         if (nova_aint_load(&c->exited) == 0 && scope) {
             int slot = _nova_active_slot;
-            c->wait_scope = scope; c->wait_slot = slot;
+            nova_wait_publish(&c->wait);
             nova_sched_park_until(scope, slot, _pc_exited, c);
-            c->wait_scope = NULL;
+            nova_wait_retract(&c->wait);
         }
     }
     _pc_release(c);                    /* Nova unit */

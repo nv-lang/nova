@@ -64,8 +64,9 @@ static nova_int _fs_fail(int uvrc) {
 /* ─── Request + park/wake plumbing ─────────────────────────────────── */
 
 typedef struct {
-    NovaFiberQueue* scope;
+    NovaFiberQueue* scope;       /* where the request's fiber parks (cancel reach) */
     int             slot;
+    NovaWaitNode    wait;        /* the parked fiber (wait rule В2: woken by pointer) */
     nova_atomic_bool done;
     uv_fs_t         req;
     /* scandir-handle-only fields (unused by every other op): the entry the
@@ -78,10 +79,8 @@ typedef struct {
 
 static void _fs_cb(uv_fs_t* req) {
     _NovaFsReq* fr = (_NovaFsReq*)req->data;
-    NovaFiberQueue* sc = fr->scope;
-    int sl = fr->slot;
     nova_abool_store(&fr->done, true);
-    if (sc) nova_sched_wake(sc, sl);
+    nova_wait_wake(&fr->wait);
 }
 
 static NovaStopMode _fs_stop_cb(void* handle) {
@@ -104,6 +103,9 @@ static _NovaFsReq* _fs_begin(void) {
         fprintf(stderr, "nova/fs: filesystem op outside a supervised scope\n");
         abort();
     }
+    /* Published before any request is issued: the completion callback may
+     * land before the park (see _fs_wait). */
+    nova_wait_publish(&fr->wait);
     return fr;
 }
 
@@ -115,12 +117,16 @@ static nova_bool _fs_ready(void* arg) {
 /* Park until the issued request completes. Returns req.result (>= 0 or the
  * negative UV code). Caller uv_fs_req_cleanup's AFTER reading statbuf/ptr. */
 static ssize_t _fs_wait(_NovaFsReq* fr, int issue_rc) {
-    if (issue_rc < 0) return issue_rc;
+    if (issue_rc < 0) {
+        nova_wait_retract(&fr->wait);   /* never issued: no callback will come */
+        return issue_rc;
+    }
     NovaFiberQueue* scope = fr->scope;
     int slot = fr->slot;
     nova_sched_register_pending(scope, slot, fr, _fs_stop_cb);
     nova_sched_park_until(scope, slot, _fs_ready, fr);
     nova_sched_unregister_pending(scope, slot);
+    nova_wait_retract(&fr->wait);
     return (ssize_t)fr->req.result;
 }
 
