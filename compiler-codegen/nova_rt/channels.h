@@ -464,7 +464,15 @@ static inline NovaOpt_nova_int nova_chan_reader_recv(Nova_ChanReader* rx) {
      * Honoring `w->cancelled` too closes that gap without changing the
      * same-scope case at all (there `w->cancelled` and `sc->cancel_requested`
      * are always both true together — same stop_cb, same caller). */
-    if (nova_abool_load(&sc->cancel_requested) || nova_abool_load(&w->cancelled)) {
+    /* Wait rule В6 (one outcome per wait; readiness beats cancellation —
+     * convention §16, owner's word pending in §16.1): `fired` is read
+     * BEFORE the cancel check. A sender that won the CAS under this lock
+     * already returned `true` for the value it copied into recv_val; a
+     * cancel landing between that hand-off and our resume used to throw
+     * CANCEL here and the value reached nobody (registry 221.1 №2159). */
+    int32_t fired = nova_aint_load(&w->fired);
+    if (!fired &&
+        (nova_abool_load(&sc->cancel_requested) || nova_abool_load(&w->cancelled))) {
         if (w->channel) _nova_waiter_unlink_locked(w);
         nova_park_mutex_unlock(&st->mu);
         nova_throw_cancel_reason(
@@ -473,7 +481,6 @@ static inline NovaOpt_nova_int nova_chan_reader_recv(Nova_ChanReader* rx) {
     }
 
     /* Plan 44.1 R8-6: wake helper writes в recv_val (раньше через send_val). */
-    int32_t fired = nova_aint_load(&w->fired);
     if (fired) {
         nova_int v = w->recv_val;
         /* waiter already unlinked by wake helper */
@@ -648,7 +655,13 @@ static inline nova_bool nova_chan_writer_send(Nova_ChanWriter* tx, nova_int v) {
      * как Fail в supervised_run.
      * Plan 221.1 №165: also honor `w->cancelled` — see nova_chan_reader_recv's
      * matching comment above (same rationale, `send()` twin). */
-    if (nova_abool_load(&sc->cancel_requested) || nova_abool_load(&w->cancelled)) {
+    /* Wait rule В6: `fired` before the cancel check, as in recv. A receiver
+     * that won the CAS under this lock already took `send_val` (into its
+     * own result or into the buffer); the transfer happened, and the
+     * sender reports it — a CANCEL here reported a send that never was. */
+    int32_t fired = nova_aint_load(&w->fired);
+    if (!fired &&
+        (nova_abool_load(&sc->cancel_requested) || nova_abool_load(&w->cancelled))) {
         if (w->channel) _nova_waiter_unlink_locked(w);
         nova_park_mutex_unlock(&st->mu);
         nova_throw_cancel_reason(
@@ -657,7 +670,6 @@ static inline nova_bool nova_chan_writer_send(Nova_ChanWriter* tx, nova_int v) {
     }
 
     /* fired=1 means recv-side / close picked us up. If close — return false. */
-    int32_t fired = nova_aint_load(&w->fired);
     nova_bool closed_now = nova_abool_load(&st->closed) ||
                            nova_abool_load(&st->reader_closed);
     if (w->channel) _nova_waiter_unlink_locked(w);
@@ -1176,24 +1188,14 @@ static inline void nova_select_park(SelectCtx* ctx) {
          * each registered SelectWaiter's base but is invisible to a check of
          * `scope->cancel_requested` alone — `scope` here is the OWNER's real
          * ambient scope, D439). */
-        nova_bool _nv_sel_cancelled = nova_abool_load(&scope->cancel_requested);
-        if (!_nv_sel_cancelled) {
-            for (i = 0; i < n; i++) {
-                if (nova_abool_load(&ctx->waiters[i].base.cancelled)) {
-                    _nv_sel_cancelled = true;
-                    break;
-                }
-            }
-        }
-        if (_nv_sel_cancelled) {
-            nova_throw_cancel_reason(
-                nova_str_from_cstr("scope cancelled"),
-                scope->cancel_reason_ptr);
-        }
-
         /* Identify the winning arm. First check fired flags (a producer's wake
          * helper already CAS'd one of our waiters and copied value into its
-         * recv_val via direct-copy, Plan 44.1 R8-6). */
+         * recv_val via direct-copy, Plan 44.1 R8-6). Read BEFORE the cancel
+         * check (wait rule В6, readiness beats cancellation): a wake helper
+         * that won the CAS took the value out of its channel for us; a
+         * cancel landing between that and our resume used to throw CANCEL
+         * and the value reached nobody. Only a FIRED arm outranks the
+         * cancel — a state that is merely ready still yields to it. */
         ctx->which = -1;
         for (i = 0; i < n; i++) {
             SelectWaiter* w = &ctx->waiters[i];
@@ -1201,6 +1203,23 @@ static inline void nova_select_park(SelectCtx* ctx) {
                 ctx->which = w->arm_idx;
                 ctx->recv_val = w->base.recv_val;  /* direct-copy carrier */
                 break;
+            }
+        }
+
+        if (ctx->which < 0) {
+            nova_bool _nv_sel_cancelled = nova_abool_load(&scope->cancel_requested);
+            if (!_nv_sel_cancelled) {
+                for (i = 0; i < n; i++) {
+                    if (nova_abool_load(&ctx->waiters[i].base.cancelled)) {
+                        _nv_sel_cancelled = true;
+                        break;
+                    }
+                }
+            }
+            if (_nv_sel_cancelled) {
+                nova_throw_cancel_reason(
+                    nova_str_from_cstr("scope cancelled"),
+                    scope->cancel_reason_ptr);
             }
         }
         /* No waiter fired — try_immediate retry handles closed-channels case
