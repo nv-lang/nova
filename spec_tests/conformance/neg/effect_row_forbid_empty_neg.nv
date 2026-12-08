@@ -1,0 +1,14 @@
+// EXPECT_COMPILE_ERROR E_FORBID_EFFECTS_MISSING
+//
+// Plan 279 Э1.б (D493 §3): a bare `forbid` names no effect. `forbid` is not
+// a marker — it is the kind word of a row variable AND a list of forbidden
+// effects, so an empty list is refused. Same refusal for the redundant form
+// `[E effects forbid]`.
+module neg.effect_row_forbid_empty_neg
+
+// nova:expect E_FORBID_EFFECTS_MISSING -- `[E forbid]` with no effect after the kind word (D493 §3)
+fn run[E forbid](f fn() E -> ()) E -> () => f()
+
+fn main() -> () {
+    ()
+}

@@ -1,0 +1,19 @@
+// EXPECT_STDOUT row:job=1
+//
+// Plan 279 Э1.в (D493 §3): `forbid` in a CONCRETE effect row, after a comma —
+// `fn() Job Io, forbid Db -> int`. The comma is mandatory (effects of the row
+// are separated by whitespace). Before: `expected identifier, got forbid`.
+// The contract is stored on the fn-type slot; it is not judged here (Э3.в).
+module standalone.effect_row_forbid_concrete_pos
+
+type Job effect {
+    fn job(n int) -> int
+}
+
+fn takes(f fn() Job Io, forbid Db -> int) -> int => f()
+
+fn job() Job Io -> int => 1
+
+fn main() Job Io -> () {
+    println("row:job=${takes(job)}")
+}

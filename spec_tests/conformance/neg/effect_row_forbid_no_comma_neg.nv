@@ -1,0 +1,13 @@
+// EXPECT_COMPILE_ERROR E_EFFECT_ROW_FORBID_NO_COMMA
+//
+// Plan 279 Э1.в (D493 §3): in a concrete row `forbid` is written after a
+// COMMA. Effects of the row are space-separated, so `Io forbid Db` is
+// ambiguous and is refused. Before: the generic `expected ',', got forbid`.
+module neg.effect_row_forbid_no_comma_neg
+
+// nova:expect E_EFFECT_ROW_FORBID_NO_COMMA -- `Io forbid Db` without the comma: the row is space-separated, so `forbid` must follow `,` (D493 §3)
+fn takes(f fn() Job Io forbid Db -> int) -> int => f()
+
+fn main() Job Io -> () {
+    ()
+}

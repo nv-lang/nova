@@ -12850,6 +12850,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     effects: Vec::new(),
                     return_type: Some(Box::new(r)),
                     extern_abi: None,
+                    forbid: Vec::new(),
                     span,
                 })
             }
