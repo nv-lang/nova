@@ -177,7 +177,8 @@ extern void _nova_install_segv_handler(void);  /* Plan 83.11 §12.31 — segv_di
  *
  * `NOVA_GC_INCREMENTAL=0` — выключить всегда (как раньше); `=1` — включить
  * БЕЗУСЛОВНО, в том числе поверх защиты страниц: это ключ пробы в обе
- * стороны на одном бинаре, не режим для работы. */
+ * стороны на одном бинаре, не режим для работы; `=auto` — включить по ответу
+ * пробы ниже (на Linux это больше не умолчание: см. `_nova_gc_incremental_wanted`). */
 #if defined(__linux__)
 #  include <signal.h>
 #  include <unistd.h>
@@ -216,13 +217,22 @@ static int _nova_gc_incremental_wanted(void) {
     const char* e = getenv("NOVA_GC_INCREMENTAL");
     if (e && strcmp(e, "0") == 0) return 0;
     if (e && strcmp(e, "1") == 0) return 1;
+#if defined(__linux__)
+    /* Linux: OFF by default (owner's decision 2026-12-08, Vela audit). On
+     * kernel 7.0 / libgc 8.2.6 the probe below says GC_PROTECTS_NONE, the
+     * mode turns on, and a cancel handoff stress SIGSEGVs 6 of 12 against
+     * 0 of 12 with the full collector -- on a tree where the cancel race
+     * itself is already fixed. What exactly is damaged is not shown
+     * address-wise (registry 221.1, the entry "SIGSEGV depending on the
+     * incremental mode"). `NOVA_GC_INCREMENTAL=auto` restores the probe. */
+    if (e && strcmp(e, "auto") == 0) return _nova_gc_incremental_needs_no_protection();
+    return 0;
+#endif
 #if defined(_WIN32)
     /* GWW_VDB: ядро ведёт журнал записи, страницы не защищаются — если libgc
      * не велели обойтись без него (тот же ключ, что она читает сама). */
     const char* g = getenv("GC_USE_GETWRITEWATCH");
     return !(g && strcmp(g, "0") == 0);
-#elif defined(__linux__)
-    return _nova_gc_incremental_needs_no_protection();
 #else
     return 0;   /* macOS и прочие: только защита страниц */
 #endif
