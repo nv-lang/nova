@@ -1,0 +1,42 @@
+name: nova-release
+
+# Release-mode fixtures. The corpus has no release lane: `nova test` builds
+# in dev mode, and a defect that only an optimizing C compiler exposes is
+# invisible to every other workflow. The first one is the cancelled parked
+# nvchan `select` (registry 221.1, select-cancel entry): at -O0 its deferred
+# cleanup runs, at -O2 it was skipped and the fixture hung.
+
+on:
+  push:
+    branches: [main, integrate, 'integrate/**']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  nova-release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.85"
+
+      - name: Install system dependencies
+        run: bash scripts/tools/ci-apt-install.sh clang cmake make libgc-dev build-essential
+        timeout-minutes: 10
+
+      - name: Build nova-cli (release)
+        run: cargo build --release --manifest-path nova-cli/Cargo.toml
+
+      # Hard gate. `--timeout 60` bounds one fixture; on the defect the run
+      # ends by TIMEOUT and the step is red.
+      - name: nvchan select cancel (release)
+        run: ./nova-cli/target/release/nova test spec_tests/conformance/standalone --filter nvchan_select_cancel --mode release --toolchain clang --timeout 60
