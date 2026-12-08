@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Plan 279 P12 (D493 §4, amendment 2026-12-08), research §6 `caller()`: the
+// control that P12 must not weaken. The closure `excl_g` is created in the
+// frame of `excl_caller`, the frame goes on using it — it is read inside a
+// `spawn` body — and the frame reads `excl_acc` afterwards: the frame and
+// the closure both hold the boxed `excl_acc`, the marker is inferred, and
+// the boundary refuses the call (D4). The holders are counted at creation,
+// and at creation this closure has two of them — unlike the `bump()` shape
+// of standalone/exclusive_bump_pos.nv, where the closure leaves its frame
+// as the only holder.
+//
+// Switched: fires only with `NOVA_EXCLUSIVE=1` — `// ENV` does not reach the
+// type check, so the caller sets the variable:
+//
+//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
+
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+
+module neg.exclusive_alias_frame_neg
+
+fn excl_caller() {
+    mut excl_acc = 0
+    ro excl_g = || { excl_acc += 1 }
+    supervised {
+        spawn {
+            excl_g()
+        }
+    }
+    println("${excl_acc}")
+}
+
+fn main() {
+    excl_caller()
+}
