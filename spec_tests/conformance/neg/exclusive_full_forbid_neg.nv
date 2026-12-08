@@ -5,7 +5,7 @@
 // of the table. A slot that forbids a CAPABILITY (`[E forbid Db]`) forbids no
 // marker: its value is `Undecided` and is refused where a contract demands
 // `forbid Exclusive`. Positive side:
-// exclusive/exclusive_full_forbid_pos.nv.
+// standalone/exclusive_full_forbid_pos.nv.
 //
 // Switched: fires only with NOVA_EXCLUSIVE=1; `// ENV` does not reach the
 // type check, so the caller sets the variable:
