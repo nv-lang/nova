@@ -5220,6 +5220,27 @@ impl CEmitter {
         }
     }
 
+    /// Plan 279 Э1.г (D493 §2): a fn-shaped type whose generics are ALL row
+    /// variables — `type Handler[E forbid Exclusive] fn(int) E -> int` —
+    /// lowers like its bare name. An effect row is erased in C like every
+    /// fn type's, so the type arguments carry nothing the C type can keep:
+    /// the mono path would mint `Nova_Handler____Nova_Io_p`, a struct nobody
+    /// declares (CC-FAIL `use of undeclared identifier`). Only this shape:
+    /// a generic over VALUE parameters (`type F[T] fn(T) -> T`) keeps the mono
+    /// path. Declared row variables only — an effect that is not a generic
+    /// of the type is not looked at.
+    fn is_row_only_fn_type(&self, full: &str) -> bool {
+        let Some(decl) = self.generic_template(full) else { return false };
+        let inner = match &decl.kind {
+            crate::ast::TypeDeclKind::Alias(inner) => Some(inner),
+            crate::ast::TypeDeclKind::Newtype(inner @ crate::ast::TypeRef::Func { .. }) => Some(inner),
+            _ => None,
+        };
+        let Some(crate::ast::TypeRef::Func { .. }) = inner else { return false };
+        !decl.generics.is_empty()
+            && decl.generics.iter().all(|g| g.effects_bound || !g.forbid.is_empty())
+    }
+
     fn resolved_named_to_c(
         &self,
         name: &str,
@@ -5432,7 +5453,8 @@ impl CEmitter {
                 // Type alias (skip when referenced WITH args AND a known generic template —
                 // mirrors type_ref_to_c's guard so the mono path is not bypassed).
                 let is_generic_template_with_args =
-                    !args.is_empty() && self.generic_template(&full).is_some();
+                    !args.is_empty() && self.generic_template(&full).is_some()
+                    && !self.is_row_only_fn_type(&full);
                 if !is_generic_template_with_args {
                     let alias_key = if self.colliding_type_names.contains(name) {
                         // A resolved owner takes precedence over the referencing file's bare name.
@@ -12803,7 +12825,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             TypeRef::Readonly(inner, _) | TypeRef::Mut(inner, _) | TypeRef::Uninit(inner, _) => {
                 self.resolve_fn_typeref(inner)
             }
-            TypeRef::Named { path, generics, .. } if generics.is_empty() => {
+            // Plan 279 Э1.г (D493 §2): the INSTANTIATED row-only form
+            // (`Handler[E]` inside a generic body, `Handler[Io]` outside)
+            // peels the same way — its type arguments are a row, erased in C.
+            TypeRef::Named { path, generics, .. }
+                if generics.is_empty()
+                    || path.last().is_some_and(|n| self.is_row_only_fn_type(n)) =>
+            {
                 let name = path.last()?;
                 self.fn_newtype_sigs.get(name).cloned()
             }
@@ -25418,6 +25446,20 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         self.infer_type_param_binding(&generics[0], &thrown_c, &mut subst);
                     }
                 }
+            }
+        }
+        // Plan 279 Э1.д (D493 §2): a ROW VARIABLE left unresolved —
+        // `fn run[E effects](f fn() E -> ()) E -> ()` called as `run(io_fn)`.
+        // The row of the fn-argument instantiates `E` in the checker
+        // (`check_row_instantiation`, types/mod.rs); an effect row is erased
+        // in C, so codegen has nothing to unify against and the slot stays
+        // `None`. Bind it to a marker name that is no C type: it reaches the
+        // mono-instance name only, and a row variable that leaked into a
+        // value position fails in C instead of compiling to a wrong type.
+        // The explicit form `run[Io](f)` keeps its own lowering of `Io`.
+        for (gp, slot) in fn_decl.generics.iter().zip(subst.iter_mut()) {
+            if slot.1.is_none() && (gp.effects_bound || !gp.forbid.is_empty()) {
+                slot.1 = Some("Nova_EffectRow".to_string());
             }
         }
         // Collect results — error on unresolved

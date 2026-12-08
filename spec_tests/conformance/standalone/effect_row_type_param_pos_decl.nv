@@ -3,11 +3,11 @@
 // Plan 279 Э1.г (D493 §2): a type carries a row VARIABLE —
 // `type Handler[E effects] fn() E -> ()` — and a fn-parameter row may
 // combine the variable with concrete effects; an explicit turbofish
-// instantiates both. A LOCAL of type `Handler[Io]` and a value parameter
-// typed `Handler[E]` pass `nova check` but are not runtime carriers yet:
-// codegen lowers neither (registry 221.1, №TBD); their judge is pinned by
+// instantiates both. The judge of the slot is pinned by
 // neg/effect_row_type_param_missing_neg.nv and
-// neg/effect_row_type_param_forbid_neg.nv.
+// neg/effect_row_type_param_forbid_neg.nv; the instantiated type as a
+// runtime carrier — a local, a parameter, a record field, no turbofish —
+// is effect_row_type_param_pos_local.nv.
 module standalone.effect_row_type_param_pos_decl
 
 type Handler[E effects] fn() E -> ()
