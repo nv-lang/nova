@@ -1,0 +1,25 @@
+// min 1: one receiver parked on the wake hint, woken by a send
+module standalone.m1
+
+import std.concurrency.nvchan.{Chan}
+import std.runtime.runtime
+
+fn main() Io -> () {
+    ro a = Chan[int].new(1)
+    ro done = Chan[int].new(1)
+    supervised {
+        spawn {
+            ro v = a.rx.recv()
+            done.tx.send(v ?? -1)
+        }
+        mut tries = 0
+        while a.rx.recv_hint_state() != 2 && tries < 100000 {
+            runtime.yield()
+            tries += 1
+        }
+        assert(a.rx.recv_hint_state() == 2)
+        assert(a.tx.send(1))
+        assert(done.rx.recv() == Some(1))
+    }
+    println("m1 ok")
+}

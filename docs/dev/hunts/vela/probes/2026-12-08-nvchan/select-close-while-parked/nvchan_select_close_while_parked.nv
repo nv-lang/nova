@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_RUNTIME_PANIC select: all channels closed
+//
+// Plan 244 Ф.2, D94 rule 7 (the nvchan twin of select_close_while_parked_
+// panic of the intrinsic channel): both arms are value arms, parked; the
+// channels are closed one after another while the select IS parked. A
+// value arm never fires on a closed channel, so with the second close
+// nothing can ever fire: a panic, the same one the select gives when both
+// channels are closed before it starts — not a park without a waker.
+//
+// The steps are ordered by events, no sleep: the closer waits (yield)
+// until each channel lists its receive arm, so the arms ARE registered
+// when the first channel closes.
+
+module standalone.nvchan_select_close_while_parked
+
+import std.concurrency.nvchan.{Chan}
+import std.runtime.runtime
+
+fn closer(c ChanTx[int], d ChanTx[int]) -> () {
+    mut tries = 0
+    while c.recv_waiters() != 1 && tries < 100000 {
+        runtime.yield()
+        tries += 1
+    }
+    c.close()
+    mut tries2 = 0
+    while d.recv_waiters() != 1 && tries2 < 100000 {
+        runtime.yield()
+        tries2 += 1
+    }
+    d.close()
+}
+
+fn main() Io -> () {
+    ro c = Chan[int].new(1)
+    ro d = Chan[int].new(1)
+    supervised {
+        spawn {
+            select {
+                Some(v) = c.rx => { println("c ${v}") }
+                Some(v) = d.rx => { println("d ${v}") }
+            }
+        }
+        spawn { closer(c.tx, d.tx) }
+    }
+}
