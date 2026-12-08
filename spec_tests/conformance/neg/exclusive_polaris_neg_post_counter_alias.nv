@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Plan 279 E3 (D493), pair `exclusive_polaris`, alias half of
+// `post-counter`: the Polaris user handler of examples/03-json-api
+// (`next_id += 1` in a POST handler) reaches a `detach` through a parameter.
+//
+// TODAY (Oracle 0.1.14, no E1-E3 code): rejected by D446 at the call site.
+//
+// AFTER E3: D3 — the marked argument is refused by
+// `excl_serve[E forbid Exclusive]` (`E_FIBER_UNSAFE_ARG`).
+
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_ARG
+
+module neg.exclusive_polaris_neg_post_counter_alias
+
+fn excl_serve(handler fn([]u8) -> int) Detach -> () {
+    detach {
+        ro _ = handler([])
+    }
+}
+
+fn main() Detach -> () {
+    mut excl_next_id = 1
+    excl_serve(fn(_req []u8) -> int {
+        ro excl_id = excl_next_id
+        excl_next_id += 1
+        excl_id
+    })
+}

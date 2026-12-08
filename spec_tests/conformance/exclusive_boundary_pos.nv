@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Plan 279 E3 (D493 amendment 2026-12-08, point 4), pair `exclusive_boundary`,
+// positive side: a closure created INSIDE the fiber boundary, over state
+// created there too. Nothing crosses the boundary, so there is nothing to
+// prove at it.
+//
+// TODAY (Oracle 0.1.14, no E1-E3 code): passes; the mut state is local to
+// the `spawn` body, so D415 does not fire.
+//
+// AFTER E3 the expectation is unchanged. Negative sides, one per entry point
+// of D441 §3: neg/exclusive_boundary_neg_direct.nv, _neg_param.nv,
+// _neg_channel.nv, _neg_handler.nv, _neg_field.nv.
+
+module spec_tests.conformance
+
+test "exclusive_boundary: closure over state created inside the boundary body" {
+    supervised {
+        spawn {
+            mut excl_local = 0
+            ro excl_inc = || { excl_local += 1 }
+            excl_inc()
+            assert(excl_local == 1)
+        }
+    }
+}

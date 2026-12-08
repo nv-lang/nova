@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Plan 279 E3 (D493), pair `exclusive_boundary`, negative side, entry point
+// (d) FIELD (D441 §3): a closure over mutable state is written into a record
+// field; the field is read and called inside a fiber boundary. The Polaris
+// carrier is `BackgroundTasks.tasks []fn() -> ()` (S1a).
+//
+// TODAY (Oracle 0.1.14, no E1-E3 code): rejected by D415 — the write site of
+// the tainted field.
+//
+// AFTER E3: the rejection is by the row of the slot at the read inside the
+// boundary (D4); this file turns red the day the check moves, and its marker
+// line is rewritten to the new code then.
+
+// EXPECT_COMPILE_ERROR E_CONCURRENT_MUT_CAPTURE
+
+module neg.exclusive_boundary_neg_field
+
+type ExclTasks value {
+    task fn() -> ()
+}
+
+fn excl_drain(bg ExclTasks) {
+    ro excl_task = bg.task
+    supervised {
+        spawn {
+            excl_task()
+        }
+    }
+}
+
+fn main() {
+    mut excl_hits = 0
+    ro excl_bg = ExclTasks { task: || { excl_hits += 1 } }
+    excl_drain(excl_bg)
+}

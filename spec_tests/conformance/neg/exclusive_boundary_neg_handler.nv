@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Plan 279 E3 (D493), pair `exclusive_boundary`, negative side, entry point
+// (c) HANDLER (D441 §3): a precomputed handler over mutable state is
+// installed with `with`, and the body under it holds a fiber boundary — the
+// handler runs in the fiber of the failing operation.
+//
+// TODAY (Oracle 0.1.14, no E1-E3 code): rejected by D441 §5 (registry 221.1
+// No. 168 closure) — the handler value is resolved through its `ro` binding
+// and its capture is checked.
+//
+// AFTER E3: the rejection is by the row of the handler value (D4,
+// `E_FIBER_UNSAFE_CALL`); this file turns red the day the check moves, and
+// its marker line is rewritten to the new code then.
+
+// EXPECT_COMPILE_ERROR E_HANDLER_MUT_CAPTURE_IN_FIBER
+
+module neg.exclusive_boundary_neg_handler
+
+fn main() {
+    mut excl_count = 0
+    ro excl_handler = fn(_e int) -> never { excl_count = excl_count + 1; panic("boom") }
+    supervised {
+        with Fail[int] = excl_handler {
+            spawn {
+                println("child")
+            }
+        }
+    }
+}

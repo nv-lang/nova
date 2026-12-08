@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Plan 279 E3 (D493 §4), pair `exclusive_capture_chain`, positive side: a
+// closure captured a CLEAN fn value. The marker travels with the value
+// through the capture, and a clean capture leaves the outer row clean.
+//
+// TODAY (Oracle 0.1.14, no E1-E3 code): passes; nothing travels yet.
+//
+// AFTER E3 the expectation is unchanged (the row of the outer closure stays
+// free of `Exclusive`). Negative side: neg/exclusive_capture_chain_neg.nv —
+// the captured fn value carries `Exclusive`, so the outer closure gets the
+// marker through its capture (D4).
+
+module spec_tests.conformance
+
+fn excl_chain_clean() -> () {}
+
+test "exclusive_capture_chain: closure over a clean fn value crosses spawn" {
+    ro excl_inner = excl_chain_clean
+    ro excl_outer = || { excl_inner() }
+    supervised {
+        spawn {
+            excl_outer()
+        }
+    }
+}

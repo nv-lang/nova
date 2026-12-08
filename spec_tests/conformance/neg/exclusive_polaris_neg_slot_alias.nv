@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Plan 279 E3 (D493), pair `exclusive_polaris`, alias half of `slot`: a
+// closure over mutable state lies in a record field read inside a boundary.
+//
+// TODAY (Oracle 0.1.14, no E1-E3 code): rejected by D415 at the record literal.
+//
+// AFTER E3: D4 — the row of the slot is read at the read inside the boundary
+// (`E_FIBER_UNSAFE_CALL`); this file turns red the day the check moves, and
+// its marker line is rewritten to the new code then.
+
+// EXPECT_COMPILE_ERROR E_CONCURRENT_MUT_CAPTURE
+
+module neg.exclusive_polaris_neg_slot_alias
+
+type ExclSlot value {
+    task fn() -> ()
+}
+
+fn excl_drain(bg ExclSlot) {
+    ro excl_task = bg.task
+    supervised {
+        spawn {
+            excl_task()
+        }
+    }
+}
+
+fn main() {
+    mut excl_hits = 0
+    ro excl_bg = ExclSlot { task: || { excl_hits += 1 } }
+    excl_drain(excl_bg)
+}
