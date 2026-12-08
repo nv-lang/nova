@@ -206,7 +206,9 @@ Availability follows the enclosing function's effects and active
 A full closure declares its own effect row under
 [D62](decisions/04-effects.md#current-d62). Omitting the effect position declares
 an empty row. An undeclared direct effect is an error. An undeclared
-transitive effect is an error with `--strict-effects`. In a function
+transitive effect is an error with `--strict-effects`. A marker effect
+is an exception: nobody declares it, and a named function that only
+calls a marked value in sequence gets no error (D493). In a function
 value's type, the row specifies a minimum under
 [D448](decisions/04-effects.md#current-d448). At a fiber boundary the
 minimum rule has one exception: a function value passes only from a

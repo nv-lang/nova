@@ -114,8 +114,8 @@ The value crosses the boundary only from a slot whose row explicitly
 forbids the marker; a slot without that `forbid` does not prove the
 value safe, and the checker rejects it. The slot must forbid every
 marker effect, not only some of them. A closure gets its marker from
-the compiler; a named function that calls a marked value accounts for
-the marker in its own row or excludes it with a bound.
+the compiler; a named function that only calls a marked value in
+sequence does not declare it and gets no error.
 [D415](decisions/06-concurrency.md#current-d415) → [D446](decisions/06-concurrency.md#current-d446) → [D493](decisions/04-effects.md#current-d493)
 
 Oracle currently accepts `#share` as the author's assertion. The
