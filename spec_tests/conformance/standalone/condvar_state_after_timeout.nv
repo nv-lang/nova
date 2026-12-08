@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT condvar state after timeout ok
+//
+// Registry 221.1 (№TBD), Vela rework (sync_condvar.h, the eight waiting
+// rules, docs/dev/mn-coding-conventions.md section 16): the state of a
+// Condvar after wait_for() timed out.
+//
+// Rule V6 (one outcome per wait): the timer takes its waiter off the queue
+// under cv->mu and writes TIMED_OUT; the waiter returns TimedOut, and the
+// caller's mutex is back in its hands (unlock through the guard succeeds).
+//
+//   T1: lock m; wait_for(m, 150 ms) -> TimedOut
+//   T2: the same, queued behind T1
+//
+// Invariants:
+//   1. both return TimedOut and both still own m on return (the guard's
+//      unlock succeeds: m is lockable right after each of them);
+//   2. the queue is empty: notify_all() and notify_one() right after wake
+//      nobody (a later waiter parks and answers only when notified);
+//   3. a later waiter is woken by notify_one() alone: Notified.
+//
+// The timeouts are the subject of the fixture (the timers must fire).
+
+module standalone.condvar_state_after_timeout
+
+import std.runtime.sync.{Mutex, Condvar, mutex_waiter_count}
+import std.concurrency.nvchan.{Chan}
+import std.time.duration
+
+// Reports 1 for TimedOut, 0 otherwise; unlocks through the guard it took
+// before the wait (the wait leaves m with its caller).
+fn timed_waiter(mut m Mutex, mut cv Condvar, result ChanTx[int]) -> () {
+    consume g = m.lock()
+    match cv.wait_for(m, 150.to_millis()) {
+        WaitResult.TimedOut => result.send(1)
+        WaitResult.Notified => result.send(0)
+    }
+    g.unlock()
+}
+
+// Parks in wait_for and reports what woke it (1: Notified, 0: TimedOut).
+fn later_waiter(mut m Mutex, mut cv Condvar, go ChanRx[int], ready ChanTx[int], result ChanTx[int]) -> () {
+    match go.recv() {
+        Some(_) => ()
+        None => ()
+    }
+    consume g = m.lock()
+    ready.send(1)
+    match cv.wait_for(m, 5.to_seconds()) {
+        WaitResult.Notified => result.send(1)
+        WaitResult.TimedOut => result.send(0)
+    }
+    g.unlock()
+}
+
+fn main() {
+    mut cv = Condvar.new()
+    mut m = Mutex.new()
+    ro r1 = Chan[int].new(1)
+    ro r2 = Chan[int].new(1)
+    ro go3 = Chan[int].new(1)
+    ro ready = Chan[int].new(1)
+    ro r3 = Chan[int].new(1)
+    ro checked = Chan[int].new(1)
+
+    supervised {
+        spawn { later_waiter(m, cv, go3.rx, ready.tx, r3.tx) }
+        spawn {
+            supervised {
+                spawn { timed_waiter(m, cv, r1.tx) }
+                spawn {
+                    // Room for T1 to take m and park; T2 queues behind it
+                    // either way (m serialises them).
+                    30.to_millis().sleep()
+                    timed_waiter(m, cv, r2.tx)
+                }
+            }
+            // Invariant 2: nobody is left on the queue the timers emptied.
+            consume g = m.lock()
+            if mutex_waiter_count(m) != 0 {
+                println("VIOLATION 2: ${mutex_waiter_count(m)} waiter(s) queued on m after the timeouts")
+            }
+            cv.notify_all()
+            cv.notify_one()
+            g.unlock()
+            checked.tx.send(1)
+
+            // Invariant 3: a fresh waiter answers the next notify alone.
+            go3.tx.send(1)
+            match ready.rx.recv() {
+                Some(_) => ()
+                None => ()
+            }
+            consume g2 = m.lock()
+            cv.notify_one()
+            g2.unlock()
+        }
+    }
+
+    mut ok = true
+    ro a1 = match r1.rx.recv() {
+        Some(v) => v
+        None => -100
+    }
+    ro a2 = match r2.rx.recv() {
+        Some(v) => v
+        None => -100
+    }
+    if a1 != 1 || a2 != 1 {
+        println("VIOLATION 1: wait_for answered ${a1}, ${a2}, expected 1, 1 (TimedOut)")
+        ok = false
+    }
+    ro c = match checked.rx.recv() {
+        Some(v) => v
+        None => 0
+    }
+    if c != 1 {
+        println("VIOLATION 2: m was not lockable after the timed-out waits")
+        ok = false
+    }
+    ro r = match r3.rx.recv() {
+        Some(v) => v
+        None => -100
+    }
+    if r != 1 {
+        println("VIOLATION 3: the later waiter answered ${r}, expected 1 (Notified)")
+        ok = false
+    }
+    consume g3 = m.lock()
+    g3.unlock()
+    if ok {
+        println("condvar state after timeout ok")
+    }
+}
