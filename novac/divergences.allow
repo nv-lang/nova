@@ -24,3 +24,4 @@ novac/fixtures/disj_in_option/pos_1.nv
 novac/fixtures/consume_diverging_call/pos_2.nv
 novac/fixtures/consume_diverging_call/pos_3.nv
 novac/fixtures/nested_variant/pos_1.nv
+spec_tests/conformance/neg/exclusive_marker_named_in_boundary_neg.nv
