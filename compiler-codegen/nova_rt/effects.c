@@ -443,8 +443,8 @@ __declspec(thread) int                 _nova_active_slot_tls   = -1;
  * mco_yield; called by worker loop AFTER mco_resume returns (= after fiber is
  * truly MCO_SUSPENDED). Prevents race where cross-thread wake clears parked
  * flag before mco_yield, causing double-push to worker deque. */
-__declspec(thread) void (*_nova_park_unlock_fn)(void*) = NULL;
-__declspec(thread) void*               _nova_park_unlock_arg = NULL;
+__declspec(thread) void (*_nova_park_unlock_fn_tls)(void*) = NULL;
+__declspec(thread) void*               _nova_park_unlock_arg_tls = NULL;
 __declspec(thread) volatile int*       _nova_preempt_ptr   = NULL;  /* Plan 44.7 */
 /* Plan 110.9.3 V1.1 [M-110.9.3-register-finalizer-lifo]: active finalizer
  * stack for Application effect. Saved+initialized в `with Application = ...`
@@ -465,8 +465,8 @@ __thread NovaVtable_Time*     _nova_handler_Time_tls     = NULL;
 __thread void*               _nova_forbid_top_tls       = NULL;  /* D63 runtime barrier */
 __thread NovaFiberQueue*     _nova_active_scope_tls  = NULL;
 __thread int                 _nova_active_slot_tls   = -1;
-__thread void (*_nova_park_unlock_fn)(void*)  = NULL;
-__thread void*               _nova_park_unlock_arg = NULL;
+__thread void (*_nova_park_unlock_fn_tls)(void*)  = NULL;
+__thread void*               _nova_park_unlock_arg_tls = NULL;
 __thread volatile int*       _nova_preempt_ptr   = NULL;  /* Plan 44.7 */
 /* Plan 110.9.3 V1.1 [M-110.9.3-register-finalizer-lifo]: см. MSVC branch. */
 __thread NovaFinalizerStack* _nova_active_finalizer_stack_tls = NULL;
