@@ -114,7 +114,7 @@ RED на базовом заголовке — прямая сборка `nova b
 (VIOLATION 1 в 10 из 10); со своим заголовком — 10 из 10 и 10 из 10.
 
 GREEN на исправленном дереве (`NOVA_CACHE=0`, адресные запуски):
-condvar 6, barrier 11, latch 7, semaphore 6, `state_after` 5 (5 раз по 5),
+condvar 6, barrier 10, latch 6, semaphore 5, `state_after` 5 (5 раз по 5),
 `masked_cancel` 19, `item19` 3, `mutex_cancel_mask_handoff` (3 раза по 1),
 `fiber_wake_ping_stress`, `sync_wake_vs_park_stress`,
 `sync_timeout_vs_cancel_stress`, `park_core` 4, `rwlock` 6, `once_` 5,
