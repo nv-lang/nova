@@ -3620,7 +3620,19 @@ static inline void _nova_pump_wait_once(uv_loop_t* loop, int64_t deadline_ns) {
  * it wakes at least this often for them. */
 #define NOVA_DRAIN_TICK_NS (250LL * 1000000LL)
 
+/* Rule V5 + V8 (the exit from main settles the detached fibers, runtime.c
+ * nova_runtime_drain_orphans): declared here, before its one caller -- the
+ * generated TU includes this header on its own, without runtime.h. */
+void nova_runtime_main_epilogue_note(void);
+
 static inline void nova_supervised_drain_main_scope(NovaFiberQueue* q) {
+    /* Rule V5 + V8: this drain is the epilogue of main (its only caller,
+     * emit_main_wrapper) -- main is returning. The orphan drain that
+     * follows settles the detached fibers under the exit grace
+     * (runtime.c, nova_runtime_drain_orphans); the orphan-stop machinery
+     * below is no longer on the road to the exit, it serves a user's
+     * runtime.drain_orphans() made from a fiber. */
+    nova_runtime_main_epilogue_note();
     /* [221.1 #791] PRE-EXIT WATCHDOG. This fence had NO watchdog and no state
      * dump at all, while `nova_supervised_run_impl`'s twin loop has both --
      * and that asymmetry is why #791 read for weeks as "the process simply
