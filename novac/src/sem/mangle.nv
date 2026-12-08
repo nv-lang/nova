@@ -101,8 +101,9 @@ export fn carrier_of(ctx Ctx, t TyId) -> TyId {
 ///  * a sum WITH a payload of the program follows D477: by value whenever its
 ///    size is computable (`sum_layout`) -- a recursive one is refused by the
 ///    checker unless the recursion is broken with `indirect`, and the
-///    `indirect` variant is one pointer. It is fenced like the payload-free
-///    one until sums inside `Option`/`Vec` move by value (D507).
+///    `indirect` variant is one pointer. It takes NO fence (D507): inside
+///    `Option`/`Vec` it is the element itself, and the instance name carries
+///    the value spelling.
 ///
 /// A runtime-pinned sum (`Result`, `MemOrdering`, ..) is never the program's
 /// to place. A generic template is not placed here: an instance is.
@@ -131,7 +132,6 @@ fn sum_placed_by_value(ctx Ctx, t TyId) -> bool {
         None => {}
     }
     if td.tparam_cnt > 0 { return false }
-    if is_fenced(ctx, t) { return false }
     true
 }
 

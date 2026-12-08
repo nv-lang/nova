@@ -368,7 +368,9 @@ fn instance_arg_spelling(ctx Ctx, a TyId) -> str {
         } else {
             "${instance_struct_scheme(ctx, a)}_p"
         }
-        TkSum => "Nova_${type_base(ctx, a)}_p"
+        // A sum follows its PLACEMENT (D477): `Vec[Shape]` over a by-value sum is
+        // `Nova_Vec____NovaValue_Shape`, over a heap one `Nova_Vec____X_p`.
+        TkSum => if is_value_sum(ctx, a) { "NovaValue_${type_base(ctx, a)}" } else { "Nova_${type_base(ctx, a)}_p" }
         // A NEWTYPE inside an instance name is its REPRESENTATION (274.7 B7,
         // #940): `[Meters(1.0), Meters(2.0)]` with `type Meters f64` is
         // `Nova_Vec____nova_f64` in the oracle's C (measured 2026-09-05, the
@@ -379,24 +381,24 @@ fn instance_arg_spelling(ctx Ctx, a TyId) -> str {
         // used to be the second answer, an ice after a green check.
         TkNewtype => instance_arg_spelling(ctx, representation_of(ctx, a))
         TkTuple => ice_at(
-            "novac/src/sem/mangle_instance.nv:381",
+            "novac/src/sem/mangle_instance.nv:383",
             "mangle: a structural term as an instance argument — its in-name spelling is not measured on the shell")
         TkPtr => ice_at(
-            "novac/src/sem/mangle_instance.nv:384",
+            "novac/src/sem/mangle_instance.nv:386",
             "mangle: a POINTER as an instance argument — its in-name spelling is not measured on the shell")
         TkFn => ice_at(
-            "novac/src/sem/mangle_instance.nv:387",
+            "novac/src/sem/mangle_instance.nv:389",
             "mangle: a FUNCTION type as an instance argument — its in-name spelling is not measured on the shell (task 134)")
         // TkEffect: unreachable while the with-doors refuse non-handler values;
         // ice, not a fallback (E4 wave). An effect has no in-name spelling.
         TkEffect => ice_at(
-            "novac/src/sem/mangle_instance.nv:392",
+            "novac/src/sem/mangle_instance.nv:394",
             "mangle: an EFFECT as an instance argument — an effect value reaches a generic instance only through a with-door bug (E4 wave)")
         TkParam => ice_at(
-            "novac/src/sem/mangle_instance.nv:395",
+            "novac/src/sem/mangle_instance.nv:397",
             "mangle: a type parameter as an instance argument — layout asked before substitution")
         TkInfer => ice_at(
-            "novac/src/sem/mangle_instance.nv:398",
+            "novac/src/sem/mangle_instance.nv:400",
             "mangle: an inference variable as an instance argument — a variable escaped its body")
     }
 }
