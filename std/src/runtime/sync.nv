@@ -1709,16 +1709,18 @@ export extern "nova" fn wg_waiter_count(wg WaitGroup) -> int
 /// Park the calling fiber until the waker of `wg` (`done()` driving the
 /// count to zero) has released the lock with the waiter list in hand; it
 /// holds there until `wg_wake_walk_door_release`. Arm before that `done()`
-/// can run. The caller must not be cancelled while it waits.
+/// can run. The caller must not be cancelled while it waits. The fiber
+/// returns with the door HELD (2) when the waker woke it, RELEASED (3) when
+/// the fixture did; ARMED (1) means a stranger woke its slot.
 #parks
 export extern "nova" fn wg_wake_walk_door_arm(wg WaitGroup) -> ()
 
-/// Let go of the waker `wg_wake_walk_door_arm` holds.
+/// Let go of the waker `wg_wake_walk_door_arm` holds. A door that no waker
+/// took yet is released instead: its fiber returns with RELEASED.
 export extern "nova" fn wg_wake_walk_door_release(wg WaitGroup) -> ()
 
-/// Where the door of `wg` stands: 0 off, 1 armed (its fiber is parked; if
-/// that fiber returns with the door still armed, a stranger woke its slot),
-/// 2 the waker holds.
+/// Where the door of `wg` stands: 0 off, 1 armed (its fiber is parked),
+/// 2 the waker holds, 3 released by the fixture.
 export extern "nova" fn wg_wake_walk_door_state(wg WaitGroup) -> int
 
 /// Test door (registry 221.1, walk after unlock; Vela WH): the
@@ -1735,11 +1737,14 @@ export extern "nova" fn cdl_waiter_count(latch CountDownLatch) -> int
 #parks
 export extern "nova" fn cdl_wake_walk_door_arm(latch CountDownLatch) -> ()
 
-/// Let go of the waker `cdl_wake_walk_door_arm` holds.
+/// Let go of the waker `cdl_wake_walk_door_arm` holds. A door that no waker
+/// took yet is released instead: its fiber returns with RELEASED.
 export extern "nova" fn cdl_wake_walk_door_release(latch CountDownLatch) -> ()
 
-/// Where the door of `latch` stands: 0 off, 1 armed, 2 the waker holds.
+/// Where the door of `latch` stands: 0 off, 1 armed, 2 the waker holds,
+/// 3 released by the fixture.
 export extern "nova" fn cdl_wake_walk_door_state(latch CountDownLatch) -> int
+
 /// Test door of the park core (registry 221.1, park core; Vela W1). The
 /// door is armed for the calling fiber and fires once. Observability only:
 /// for fixtures that order their steps by runtime events.

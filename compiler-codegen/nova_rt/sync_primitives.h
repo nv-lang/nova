@@ -2134,18 +2134,22 @@ static void _nova_remutex_tlf_timer_cb(uv_timer_t* h) {
  *
  * nova_fn_<prim>_wake_walk_door_arm(res) parks the calling fiber until the
  * waker of `res` has released the primitive's lock with a list in hand.
- * There the waker publishes `armed == 2` (held), wakes the arming fiber
- * and HOLDS its thread until nova_fn_<prim>_wake_walk_door_release(res)
- * (10 s at most); the arming fiber plays the other side of the
- * interleaving in the hold. Arm before the waker can reach that point.
- * The door state is embedded in the primitive; unarmed costs one acquire
- * load. Fixtures only. The door sits right after the unlock, so whatever
- * the waker still does with the records afterwards happens inside the
- * hold. */
+ * There the waker publishes HELD, wakes the arming fiber and HOLDS its
+ * thread until nova_fn_<prim>_wake_walk_door_release(res) (10 s at most);
+ * the arming fiber plays the other side of the interleaving in the hold.
+ * The release also lets the arming fiber go if no waker came for it
+ * (RELEASED), so a fixture can tell the waker's wake from a stranger's:
+ * an arming fiber that returns with the door still ARMED was woken by
+ * somebody who does not belong to the primitive. Arm before the waker can
+ * reach that point. The door state is embedded in the primitive; unarmed
+ * costs one acquire load. Fixtures only. The hold starts right after the
+ * unlock, so whatever the waker still does with the records afterwards
+ * happens inside the hold. */
 
-#define NOVA_WAKE_WALK_DOOR_OFF   0
-#define NOVA_WAKE_WALK_DOOR_ARMED 1
-#define NOVA_WAKE_WALK_DOOR_HELD  2
+#define NOVA_WAKE_WALK_DOOR_OFF      0
+#define NOVA_WAKE_WALK_DOOR_ARMED    1
+#define NOVA_WAKE_WALK_DOOR_HELD     2
+#define NOVA_WAKE_WALK_DOOR_RELEASED 3
 
 typedef struct NovaWakeWalkDoor {
     void*            res;       /* the primitive (identity check) */
@@ -2155,13 +2159,18 @@ typedef struct NovaWakeWalkDoor {
     int              slot;
 } NovaWakeWalkDoor;
 
+static inline void _nova_wake_walk_door_wake_arming(NovaWakeWalkDoor* d) {
+    nova_sched_wake(d->scope, d->slot);
+}
+
 /* The waker's side, with the primitive's lock NOT held. Inert unless
  * armed. Holds the waker's thread. */
 static inline void _nova_wake_walk_door(NovaWakeWalkDoor* d, void* res) {
-    if (!d || __atomic_load_n(&d->armed, __ATOMIC_ACQUIRE) != NOVA_WAKE_WALK_DOOR_ARMED) return;
+    if (!d || d->res != res ||
+        __atomic_load_n(&d->armed, __ATOMIC_ACQUIRE) != NOVA_WAKE_WALK_DOOR_ARMED) return;
     int releases = __atomic_load_n(&d->releases, __ATOMIC_ACQUIRE);
     __atomic_store_n(&d->armed, NOVA_WAKE_WALK_DOOR_HELD, __ATOMIC_RELEASE);
-    nova_sched_wake(d->scope, d->slot);
+    _nova_wake_walk_door_wake_arming(d);
     struct timespec tick = { 0, 50 * 1000 };
     for (int waited = 0; waited < 10000; waited++) {
         if (__atomic_load_n(&d->releases, __ATOMIC_ACQUIRE) != releases) break;
@@ -2170,7 +2179,8 @@ static inline void _nova_wake_walk_door(NovaWakeWalkDoor* d, void* res) {
     __atomic_store_n(&d->armed, NOVA_WAKE_WALK_DOOR_OFF, __ATOMIC_RELEASE);
 }
 
-/* The arming fiber's side: register, then park until the waker holds. */
+/* The arming fiber's side: register, then park until the waker holds or
+ * the fixture releases. */
 static inline void _nova_wake_walk_door_arm(NovaWakeWalkDoor* d, void* prim) {
     if (_nova_active_slot < 0) return;
     d->res      = prim;
@@ -2181,7 +2191,20 @@ static inline void _nova_wake_walk_door_arm(NovaWakeWalkDoor* d, void* prim) {
     nova_sched_park(d->scope, d->slot);
 }
 
+/* Let the waker go. An armed door that no waker took yet is released
+ * instead: its fiber returns with RELEASED. */
 static inline void _nova_wake_walk_door_release(NovaWakeWalkDoor* d) {
+    int st = __atomic_load_n(&d->armed, __ATOMIC_ACQUIRE);
+    if (st == NOVA_WAKE_WALK_DOOR_ARMED) {
+        st = __atomic_exchange_n(&d->armed, NOVA_WAKE_WALK_DOOR_RELEASED, __ATOMIC_ACQ_REL);
+        if (st == NOVA_WAKE_WALK_DOOR_ARMED) {
+            _nova_wake_walk_door_wake_arming(d);
+            return;
+        }
+        if (st != NOVA_WAKE_WALK_DOOR_HELD) return;
+    } else if (st != NOVA_WAKE_WALK_DOOR_HELD) {
+        return;
+    }
     __atomic_fetch_add(&d->releases, 1, __ATOMIC_ACQ_REL);
 }
 
@@ -2269,22 +2292,26 @@ static inline nova_unit Nova_WaitGroup_method_done(Nova_WaitGroup* wg) {
                      "WaitGroup.done() called more times than add() — counter underflow");
     wg->count -= 1;
     if (wg->count == 0) {
-        /* Detach the whole waiter list under lock, then wake outside.
-         * Waking under the lock would cause the woken fiber to immediately
-         * contend for the lock again — releasing first is more efficient. */
+        /* The waiter records live on the stacks of the waiters, and a
+         * waiter the walk has not reached yet may leave by cancel: it
+         * wakes, finds its record gone from the list and returns. So the
+         * walk stays under wg->mu -- a waiter can leave its record only by
+         * taking that lock (nova_sync_wait_handoff). Registry 221.1 (walk
+         * after unlock): the walk used to run after the unlock and read
+         * the record of a waiter that had already gone. */
         NovaWGWaiter* w = wg->head;
         wg->head = NULL;
         wg->tail = NULL;
-        nova_park_mutex_unlock(&wg->mu);
-        _nova_wake_walk_door(&wg->_wake_door, wg);
         while (w) {
             NovaWGWaiter* next = w->next;
             nova_sched_wake(w->scope, w->slot);
             w = next;
         }
-    } else {
-        nova_park_mutex_unlock(&wg->mu);
     }
+    nova_park_mutex_unlock(&wg->mu);
+    /* Test door: whatever the waker still does with the records after the
+     * unlock happens inside the hold. Nothing does. */
+    _nova_wake_walk_door(&wg->_wake_door, wg);
     return NOVA_UNIT;
 }
 
