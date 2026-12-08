@@ -4871,7 +4871,7 @@ impl<'a> Collector<'a> {
                         HandlerMethodBody::Expr(be) => super::capture_scan_expr(be, &mut shadow, &mut free),
                     }
                 }
-                self.note_closure(e.span, free, None, None, false);
+                self.note_closure(e.span, free, None, None, false, false);
                 for m in methods {
                     match &m.body {
                         HandlerMethodBody::Expr(be) => self.expr(be, Role::Read, ic + 1),
