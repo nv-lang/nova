@@ -66,7 +66,7 @@ static nova_int _fs_fail(int uvrc) {
 typedef struct {
     NovaFiberQueue* scope;       /* where the request's fiber parks (cancel reach) */
     int             slot;
-    NovaWaitNode    wait;        /* the parked fiber (wait rule В2: woken by pointer) */
+    NovaIoWaitNode    wait;        /* the parked fiber (wait rule В2: woken by pointer) */
     nova_atomic_bool done;
     uv_fs_t         req;
     /* scandir-handle-only fields (unused by every other op): the entry the

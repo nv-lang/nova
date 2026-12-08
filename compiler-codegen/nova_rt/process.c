@@ -73,7 +73,7 @@ static inline NovaFiberQueue* _proc_cancel_scope(NovaFiberQueue* scope) {
 
 typedef struct NovaProcessReq {
     uv_process_t    proc;
-    NovaWaitNode   wait;       /* the parked fiber (wait rule В2: woken by pointer) */
+    NovaIoWaitNode   wait;       /* the parked fiber (wait rule В2: woken by pointer) */
     nova_atomic_int done;      /* 0/1 completion latch (set in close_cb) */
     nova_atomic_int killing;   /* 0/1 guard: uv_process_kill issued at most once */
     int64_t         exit_status;
@@ -353,7 +353,7 @@ typedef struct NovaProcPipe {
 #endif
 
     /* read slot */
-    NovaWaitNode read_wait;     /* the parked fiber (wait rule В2: woken by pointer) */
+    NovaIoWaitNode read_wait;     /* the parked fiber (wait rule В2: woken by pointer) */
     uint8_t*        read_ptr;
     nova_int        read_cap;
     nova_int        read_n;
@@ -364,7 +364,7 @@ typedef struct NovaProcPipe {
 
     /* write slot (independent: stdin writer and stdout reader are different fibers) */
     uv_write_t      write_req;
-    NovaWaitNode write_wait;    /* the parked fiber (wait rule В2: woken by pointer) */
+    NovaIoWaitNode write_wait;    /* the parked fiber (wait rule В2: woken by pointer) */
     nova_int        write_n;
     int             write_err;
     nova_atomic_int write_done;
@@ -614,7 +614,7 @@ typedef struct NovaProcChild {
     int64_t         exit_status;
     int             term_signal;
     int             pid;
-    NovaWaitNode   wait;       /* the parked fiber (wait rule В2: woken by pointer) */
+    NovaIoWaitNode   wait;       /* the parked fiber (wait rule В2: woken by pointer) */
     NovaProcPipe*   pipes[3];
     nova_atomic_int taken[3];
     int             group;         /* Tree.Group: every kill hits the whole tree */
@@ -1315,7 +1315,7 @@ typedef struct NovaPtyChild {
     nova_atomic_int console_closed;
     int64_t         exit_status;
     int             pid;
-    NovaWaitNode   wait;       /* the parked fiber (wait rule В2: woken by pointer) */
+    NovaIoWaitNode   wait;       /* the parked fiber (wait rule В2: woken by pointer) */
     NovaProcPipe*   in;              /* our write end: the child's keyboard */
     NovaProcPipe*   out;             /* our read end: the child's screen */
     HANDLE          process;

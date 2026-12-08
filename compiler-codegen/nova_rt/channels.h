@@ -79,20 +79,20 @@ extern "C" {
  *
  * One waiter per node at a time: an op's node is published by the fiber
  * that owns the op for the length of one wait. */
-typedef struct NovaWaitNode {
+typedef struct NovaIoWaitNode {
     mco_coro* volatile waiter;
-} NovaWaitNode;
+} NovaIoWaitNode;
 
-static inline void nova_wait_publish(NovaWaitNode* n) {
+static inline void nova_wait_publish(NovaIoWaitNode* n) {
     __atomic_store_n(&n->waiter, mco_running(), __ATOMIC_SEQ_CST);
 }
 
-static inline void nova_wait_retract(NovaWaitNode* n) {
+static inline void nova_wait_retract(NovaIoWaitNode* n) {
     __atomic_exchange_n(&n->waiter, (mco_coro*)NULL, __ATOMIC_SEQ_CST);
 }
 
 /* Returns 1 when this call claimed the node and readied its fiber. */
-static inline int nova_wait_wake(NovaWaitNode* n) {
+static inline int nova_wait_wake(NovaIoWaitNode* n) {
     mco_coro* co = __atomic_load_n(&n->waiter, __ATOMIC_ACQUIRE);
     while (co) {
         mco_coro* expected = co;

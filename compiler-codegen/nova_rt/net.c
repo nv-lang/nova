@@ -20,7 +20,7 @@
  * handle struct, which is exactly what fixes the M:N data race (Д2).
  *
  * WAIT NODE (wait rule В2, mn-coding-conventions.md §16; rework 2026-12-08):
- * the fiber publishes itself into the op's NovaWaitNode (nova_wait_publish)
+ * the fiber publishes itself into the op's NovaIoWaitNode (nova_wait_publish)
  * BEFORE the op is issued, and takes the publication back (nova_wait_retract)
  * on every exit after the park. The waker Claims the node by CAS -- only the
  * claimant calls nova_goready, on a pointer it took from the node under that
@@ -371,7 +371,7 @@ typedef struct NovaNet2Listener {
     uv_tcp_t        handle;        /* must be first (uv_close compat) */
     uv_loop_t*      loop;
     nova_atomic_int stage;
-    NovaWaitNode accept_wait;   /* the parked fiber (wait rule В2: woken by pointer) */
+    NovaIoWaitNode accept_wait;   /* the parked fiber (wait rule В2: woken by pointer) */
     nova_atomic_int pending_conns; /* incremented by connection_cb (loop thread) */
     nova_atomic_int refcount;      /* [M-boehm-...] variant (b), see below */
     nova_atomic_int close_release_done; /* [#456] one-shot release guard, see below */
@@ -385,12 +385,12 @@ typedef struct NovaNet2Stream {
 
     /* connect path */
     uv_connect_t    connect_req;
-    NovaWaitNode op_wait;   /* the parked fiber (wait rule В2: woken by pointer) */
+    NovaIoWaitNode op_wait;   /* the parked fiber (wait rule В2: woken by pointer) */
     int             op_err;        /* UV code (0 = ok) */
     nova_atomic_int op_done;       /* completion latch (lost-wake fix) */
 
     /* read path (independent slot → full-duplex without a split C-API) */
-    NovaWaitNode read_wait;   /* the parked fiber (wait rule В2: woken by pointer) */
+    NovaIoWaitNode read_wait;   /* the parked fiber (wait rule В2: woken by pointer) */
     uint8_t*        read_ptr;      /* caller's buffer — libuv reads straight in */
     nova_int        read_cap;
     nova_int        read_n;        /* >0 bytes / 0 EOF (via read_eof) */
@@ -400,7 +400,7 @@ typedef struct NovaNet2Stream {
 
     /* write path (independent slot) */
     uv_write_t      write_req;
-    NovaWaitNode write_wait;   /* the parked fiber (wait rule В2: woken by pointer) */
+    NovaIoWaitNode write_wait;   /* the parked fiber (wait rule В2: woken by pointer) */
     nova_int        write_n;
     int             write_err;
     nova_atomic_int write_done;    /* completion latch */
@@ -664,7 +664,7 @@ typedef struct {
     NovaNet2Listener* lst;
     NovaNet2Stream*   st;
     int               rc;          /* out: 0 or a UV error code */
-    NovaWaitNode wait;       /* the parked fiber (wait rule В2: woken by pointer) */
+    NovaIoWaitNode wait;       /* the parked fiber (wait rule В2: woken by pointer) */
     nova_atomic_int   done;         /* completion latch (cross-thread path only) */
 } Nn2AcceptIssueCtx;
 
@@ -1617,7 +1617,7 @@ typedef struct NovaNet2Udp {
     nova_atomic_int refcount;      /* [M-boehm-...] variant (b), see below */
 
     /* recv path */
-    NovaWaitNode recv_wait;   /* the parked fiber (wait rule В2: woken by pointer) */
+    NovaIoWaitNode recv_wait;   /* the parked fiber (wait rule В2: woken by pointer) */
     uint8_t*        recv_ptr;      /* caller's buffer (zero-copy) */
     nova_int        recv_cap;
     nova_int        recv_n;
@@ -1628,7 +1628,7 @@ typedef struct NovaNet2Udp {
 
     /* send path */
     uv_udp_send_t   send_req;
-    NovaWaitNode send_wait;   /* the parked fiber (wait rule В2: woken by pointer) */
+    NovaIoWaitNode send_wait;   /* the parked fiber (wait rule В2: woken by pointer) */
     int             send_err;
     nova_atomic_int send_done;     /* completion latch */
 } NovaNet2Udp;
@@ -1947,7 +1947,7 @@ void net_udp_close(void* sockv) {
 
 typedef struct {
     uv_getaddrinfo_t req;
-    NovaWaitNode wait;       /* the parked fiber (wait rule В2: woken by pointer) */
+    NovaIoWaitNode wait;       /* the parked fiber (wait rule В2: woken by pointer) */
     int              status;
     struct addrinfo* res;
     nova_atomic_int  done;       /* completion latch (lost-wake fix) */
