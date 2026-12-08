@@ -185,6 +185,10 @@ static inline void nova_sched_drop_state(NovaFiberQueue* scope) {
  *            fiber_state PARKED->IDLE, clear parked[slot], dispatch_ready)
  *            | R3 CAS NIL->READY (ready-before-park latch) | R4 else no-op
  *            (idempotent).
+ *   The latch is kept by BOTH gopark paths: the predicate path through
+ *   G3, the bare path by the exchange of G1 itself (a bare park has no
+ *   completion to re-check, so READY alone brings it back as a spurious
+ *   wake; registry 221.1, park core).
  *
  * NOTE: the unlockf is run by the SCHEDULER (runtime.c / supervised_step) AFTER
  * the fiber yields — gopark only STASHES it (G2). G1=WAIT (SEQ_CST) is the
@@ -402,8 +406,10 @@ static inline nova_unit nova_fn_park_door_release(void) {
 typedef nova_bool (*NovaParkPredicate)(void* ctx);
 
 /* Commit the current fiber to a wait. A predicate-backed wait may finish
- * inline if its operation is complete and no waker has taken dispatch.
- * For lock-backed waits the scheduler releases unlock_fn after yield. */
+ * inline if its operation is complete and no waker has taken dispatch; a
+ * bare one comes back inline when a waker latched READY before the commit.
+ * For lock-backed waits the scheduler releases unlock_fn after yield (the
+ * inline returns release it themselves). */
 static inline void nova_gopark(void (*unlock_fn)(void*), void* unlock_arg,
                                NovaParkPredicate pred, void* pred_ctx) {
     mco_coro* co = mco_running();
@@ -432,7 +438,23 @@ static inline void nova_gopark(void (*unlock_fn)(void*), void* unlock_arg,
         }
         /* If a waker won the CAS, its queue entry requires this yield. */
     } else {
-        nova_park_state_store(co, NOVA_PARK_WAIT, __ATOMIC_SEQ_CST);
+        /* The bare park takes the latch the same way (registry 221.1, park
+         * core). It used to store WAIT over a READY latch: a wake that
+         * arrived in the window between the slot's publication and this
+         * commit -- the cancel fan-out latches exactly so -- was consumed
+         * (on READY its later passes are no-ops) and then overwritten, and
+         * the fiber slept with nothing left to dispatch it. Exchange, and
+         * on READY come back without the yield. The return is a spurious
+         * wake for the caller: a bare park is always re-checked after
+         * (channels.h loops under its lock), which is the documented
+         * contract. The lock is released here, by the fiber that took it,
+         * exactly as on the predicate path. */
+        if (nova_park_state_xchg(co, NOVA_PARK_WAIT) == NOVA_PARK_READY) {
+            nova_fiber_state_store(co, NOVA_FIBER_STATE_RUNNING);
+            nova_park_state_store(co, NOVA_PARK_NIL, __ATOMIC_RELEASE);
+            if (unlock_fn) unlock_fn(unlock_arg);
+            return;
+        }
     }
     _nova_park_unlock_fn  = unlock_fn;
     _nova_park_unlock_arg = unlock_arg;
