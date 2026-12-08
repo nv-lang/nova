@@ -1,0 +1,94 @@
+// EXPECT_STDOUT mpmc bench done
+module standalone.zz_mpmc_bench
+import std.concurrency.nvchan.{Chan}
+import std.runtime.sync.{AtomicInt}
+import std.time.duration
+
+const P = 4
+const C = 4
+const PER = 100000
+const CAP = 64
+
+fn bench_nvchan() -> i64 {
+    ro total = P * PER
+    ro ch = Chan[int].new(CAP)
+    mut consumed = AtomicInt.new(0)
+    ro t0 = Monotonic.now()
+    supervised {
+        for p in 0..P {
+            spawn {
+                for i in 0..PER {
+                    ch.tx.send(i)
+                }
+            }
+        }
+        for c in 0..C {
+            spawn {
+                loop {
+                    match ch.rx.recv() {
+                        Some(_) => {
+                            if consumed.fetch_add(1) + 1 == total {
+                                ch.tx.close()
+                            }
+                        }
+                        None => { break }
+                    }
+                }
+            }
+        }
+        spawn {
+            for k in 0..5 {
+                500.to_millis().sleep()
+                println("WATCH consumed=${consumed.load()}")
+            }
+        }
+    }
+    (Monotonic.now() - t0).nanos() as i64
+}
+
+fn bench_builtin() -> i64 {
+    ro total = P * PER
+    ro ch = Channel[int].new(CAP)
+    mut consumed = AtomicInt.new(0)
+    ro t0 = Monotonic.now()
+    supervised {
+        for p in 0..P {
+            spawn {
+                for i in 0..PER {
+                    ch.tx.send(i)
+                }
+            }
+        }
+        for c in 0..C {
+            spawn {
+                loop {
+                    match ch.rx.recv() {
+                        Some(_) => {
+                            if consumed.fetch_add(1) + 1 == total {
+                                ch.tx.close()
+                            }
+                        }
+                        None => { break }
+                    }
+                }
+            }
+        }
+    }
+    (Monotonic.now() - t0).nanos() as i64
+}
+
+fn main() Io -> () {
+    println("warm nvchan ${bench_nvchan()}")
+    println("warm builtin ${bench_builtin()}")
+    for _ in 0..2 {
+        ro a = bench_nvchan()
+        ro b = bench_builtin()
+        if a + b < 0 { panic("neg") }
+    }
+    for r in 0..7 {
+        ro n = bench_nvchan()
+        ro b = bench_builtin()
+        println("round ${r} nvchan ${n} builtin ${b}")
+    }
+    println("mpmc bench done")
+}
