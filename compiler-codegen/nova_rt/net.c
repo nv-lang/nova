@@ -13,9 +13,24 @@
  *   2. Register a stop_cb for cancel integration (D93).
  *   3. Park the current fiber via nova_sched_park_until (predicate!).
  *   4. The libuv callback (on the owning loop thread) stores the result INTO the
- *      per-operation fields of the handle, sets the op's atomic `done` flag,
- *      and wakes the fiber by pointer: nova_wait_wake() on the op's wait node.
- *   5. The fiber resumes, unregisters, checks cancel_requested.
+ *      per-operation fields of the handle, publishes READY on the op's
+ *      outcome word, and wakes the fiber by pointer: nova_wait_wake() on the
+ *      op's wait node.
+ *   5. The fiber resumes, unregisters, and reads the outcome of its wait.
+ *
+ * CANCEL IS A FLAG, NOT AN ACTION (wait rules В5 and В6,
+ * mn-coding-conventions.md §16; the protocol is io_wait.h). Every stop_cb of
+ * this file publishes CANCELLED on the outcome word of the wait it is asked
+ * to interrupt and returns NOVA_STOP_SYNC -- that is all it does: it closes
+ * no handle, on no thread. The cancel walk readies the parked fiber, and the
+ * OWNER of the wait applies the cancel in its own one site after its wake
+ * (_nn2_listener_cancel_apply, _nn2_stream_cancel_apply, _nn2_udp_cancel_apply;
+ * a DNS lookup has nothing to close). One outcome per wait: a completion
+ * published before the cancel returns its result, a cancel that was first
+ * is applied whatever the callback reports afterwards. A waiter cancelled
+ * before its operation completed may leave while libuv still references the
+ * stream: the stream's own reference units keep it alive, and the close
+ * callback drops what the waiter did not (read_ptr, write_req).
  * The result never transits a __thread slot — it lands in the parked fiber's own
  * handle struct, which is exactly what fixes the M:N data race (Д2).
  *
@@ -40,10 +55,10 @@
  * published (SEQ_CST) before the predicate is re-read after the slot mark,
  * the waker publishes `done` before its CAS on the node: at least one side
  * sees the other (Dekker), a completion is never lost. Predicates also treat
- * stage >= CLOSING as completion so close/cancel wakes are never waited out.
- * A scope cancel reaches the parked fiber through the slot it marked for
- * the cancel walk (nova_sched.h): that wake is the scheduler's, not this
- * file's.
+ * stage >= CLOSING as completion so a close from another fiber is never
+ * waited out. A scope cancel reaches a parked fiber as its stop_cb's flag
+ * plus the wake of the cancel walk (nova_sched.h); that wake is the
+ * scheduler's, not this file's.
  *
  * LOOP-AFFINITY CONTRACT (Plan 183 Ф.4, found by UDP flake ~2/10 TIMEOUT):
  * a uv handle is pinned to the loop it was created on (nova_current_loop() at
@@ -67,6 +82,7 @@
 #endif
 
 #include "net.h"
+#include "io_wait.h"
 #include "timer_start.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -372,10 +388,13 @@ typedef struct NovaNet2Listener {
     uv_loop_t*      loop;
     nova_atomic_int stage;
     NovaIoWaitNode accept_wait;   /* the parked fiber (wait rule В2: woken by pointer) */
+    NovaIoOutcome  accept_out;    /* one word: READY / CANCELLED, and which was first */
     nova_atomic_int pending_conns; /* incremented by connection_cb (loop thread) */
     nova_atomic_int refcount;      /* [M-boehm-...] variant (b), see below */
     nova_atomic_int close_release_done; /* [#456] one-shot release guard, see below */
 } NovaNet2Listener;
+
+typedef struct { struct NovaNet2Stream* s; uv_buf_t ubuf; } Nn2WriteIssueCtx;
 
 typedef struct NovaNet2Stream {
     uv_tcp_t        handle;        /* must be first */
@@ -387,7 +406,7 @@ typedef struct NovaNet2Stream {
     uv_connect_t    connect_req;
     NovaIoWaitNode op_wait;   /* the parked fiber (wait rule В2: woken by pointer) */
     int             op_err;        /* UV code (0 = ok) */
-    nova_atomic_int op_done;       /* completion latch (lost-wake fix) */
+    NovaIoOutcome    op_out;      /* one word: READY / CANCELLED, and which was first */
 
     /* read path (independent slot → full-duplex without a split C-API) */
     NovaIoWaitNode read_wait;   /* the parked fiber (wait rule В2: woken by pointer) */
@@ -396,14 +415,17 @@ typedef struct NovaNet2Stream {
     nova_int        read_n;        /* >0 bytes / 0 EOF (via read_eof) */
     int             read_err;      /* UV code (0 = ok) */
     int             read_eof;
-    nova_atomic_int read_done;     /* completion latch */
+    NovaIoOutcome    read_out;    /* one word: READY / CANCELLED, and which was first */
 
     /* write path (independent slot) */
     uv_write_t      write_req;
     NovaIoWaitNode write_wait;   /* the parked fiber (wait rule В2: woken by pointer) */
     nova_int        write_n;
     int             write_err;
-    nova_atomic_int write_done;    /* completion latch */
+    NovaIoOutcome    write_out;   /* one word: READY / CANCELLED, and which was first */
+    /* The cross-thread write issue context: the loop thread may read it
+     * after a cancelled waiter has left its stack. */
+    Nn2WriteIssueCtx write_ictx;
 
     /* shutdown (half-close) */
     uv_shutdown_t   shutdown_req;
@@ -507,22 +529,23 @@ static inline void _nn2_listener_release(NovaNet2Listener* lst) {
 
 static nova_bool _nn2_accept_ready(void* ctx) {
     NovaNet2Listener* lst = (NovaNet2Listener*)ctx;
-    return nova_aint_load(&lst->pending_conns) > 0
+    return nova_io_settled(&lst->accept_out)
+        || nova_aint_load(&lst->pending_conns) > 0
         || nova_aint_load(&lst->stage) >= NN2_CLOSING;
 }
 static nova_bool _nn2_stream_op_ready(void* ctx) {
     NovaNet2Stream* s = (NovaNet2Stream*)ctx;
-    return nova_aint_load(&s->op_done) != 0
+    return nova_io_settled(&s->op_out)
         || nova_aint_load(&s->stage) >= NN2_CLOSING;
 }
 static nova_bool _nn2_stream_read_ready(void* ctx) {
     NovaNet2Stream* s = (NovaNet2Stream*)ctx;
-    return nova_aint_load(&s->read_done) != 0
+    return nova_io_settled(&s->read_out)
         || nova_aint_load(&s->stage) >= NN2_CLOSING;
 }
 static nova_bool _nn2_stream_write_ready(void* ctx) {
     NovaNet2Stream* s = (NovaNet2Stream*)ctx;
-    return nova_aint_load(&s->write_done) != 0
+    return nova_io_settled(&s->write_out)
         || nova_aint_load(&s->stage) >= NN2_CLOSING;
 }
 
@@ -540,6 +563,7 @@ static void _nn2_connection_cb(uv_stream_t* srv, int status) {
         /* Publish BEFORE the wake attempt — the accept predicate reads it. */
         __atomic_fetch_add((volatile int32_t*)&lst->pending_conns, 1,
                            __ATOMIC_ACQ_REL);
+        (void)nova_io_publish_ready(&lst->accept_out);
     }
     nova_wait_wake(&lst->accept_wait);
 }
@@ -609,15 +633,22 @@ void* net_tcp_listen(const NovaNetAddr* addr, nova_int backlog, nova_int* out_er
     return lst;
 }
 
-static NovaStopMode _nn2_listener_stop_cb(void* handle) {
-    NovaNet2Listener* lst = (NovaNet2Listener*)handle;
+/* The one site that applies a cancel to a listener -- run by the owner of
+ * the cancelled accept after its wake (rule В5). */
+static void _nn2_listener_cancel_apply(NovaNet2Listener* lst) {
     int32_t expected = NN2_IDLE;
     if (__atomic_compare_exchange_n((volatile int32_t*)&lst->stage,
             &expected, NN2_CLOSING, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
         nova_loop_defer_close(lst->loop, (uv_handle_t*)&lst->handle,
                               _nn2_listener_close_cb);
     }
-    return NOVA_STOP_ASYNC;
+}
+
+/* Cancel is a flag (rule В5): publish it, nothing else. The cancel walk
+ * readies the parked fiber; the owner applies the cancel above. */
+static NovaStopMode _nn2_listener_stop_cb(void* handle) {
+    nova_io_publish_cancel(&((NovaNet2Listener*)handle)->accept_out);
+    return NOVA_STOP_SYNC;
 }
 
 static void _nn2_listener_close_cb(uv_handle_t* h) {
@@ -735,14 +766,22 @@ void* net_tcp_accept(void* lstv, nova_int* out_err) {
         }
         /* Publish the waiter BEFORE parking; the predicate absorbs a
          * connection_cb that fires in the gap (lost-wake-free). */
+        nova_io_outcome_init(&lst->accept_out);
         nova_wait_publish(&lst->accept_wait);
         nova_sched_register_pending(scope, slot, lst, _nn2_listener_stop_cb);
         nova_sched_park_until(scope, slot, _nn2_accept_ready, lst);
         nova_sched_unregister_pending(scope, slot);
         nova_wait_retract(&lst->accept_wait);
 
-        if (nova_abool_load(&cancel_sc->cancel_requested)) {
-            if (out_err) *out_err = UV_ECANCELED; result = NULL; goto out;
+        /* One outcome (rule В6): a connection published before the cancel
+         * is accepted below; a cancel that was first is applied here, by
+         * the owner. */
+        if (!nova_io_ready_won(&lst->accept_out)) {
+            if (nova_io_cancelled(&lst->accept_out)) _nn2_listener_cancel_apply(lst);
+            if (nova_io_cancelled(&lst->accept_out)
+                || nova_abool_load(&cancel_sc->cancel_requested)) {
+                if (out_err) *out_err = UV_ECANCELED; result = NULL; goto out;
+            }
         }
         if (nova_aint_load(&lst->stage) >= NN2_CLOSING) {
             if (out_err) *out_err = UV_ECANCELED; result = NULL; goto out;
@@ -873,24 +912,35 @@ void net_listener_close(void* lstv) {
 static void _nn2_connect_cb(uv_connect_t* req, int status) {
     NovaNet2Stream* s = (NovaNet2Stream*)req->data;
     s->op_err = status;
-    nova_aint_store(&s->op_done, 1);   /* results published → latch → wake */
+    (void)nova_io_publish_ready(&s->op_out);
     nova_wait_wake(&s->op_wait);
 }
 
-static NovaStopMode _nn2_stream_stop_cb(void* handle) {
-    NovaNet2Stream* s = (NovaNet2Stream*)handle;
+/* The one site that applies a cancel to a stream -- run by the owner of
+ * the cancelled connect / read / write after its wake (rule В5). Try
+ * IDLE→CLOSING; if a read/write is PENDING, transition that too. */
+static void _nn2_stream_cancel_apply(NovaNet2Stream* s) {
     int32_t expected = NN2_IDLE;
-    /* Try IDLE→CLOSING; if a read/write is PENDING, transition that too. */
     if (!__atomic_compare_exchange_n((volatile int32_t*)&s->stage,
             &expected, NN2_CLOSING, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
         expected = NN2_PENDING;
         if (!__atomic_compare_exchange_n((volatile int32_t*)&s->stage,
                 &expected, NN2_CLOSING, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
-            return NOVA_STOP_ASYNC;  /* already closing/closed */
+            return;  /* already closing/closed */
         }
     }
     nova_loop_defer_close(s->loop, (uv_handle_t*)&s->handle, _nn2_stream_close_cb);
-    return NOVA_STOP_ASYNC;
+}
+
+/* Cancel is a flag (rule В5): publish it on all three waits of the stream
+ * (the registration names the stream, not the wait) and nothing else. The
+ * cancel walk readies the parked fiber; the owner applies the cancel above. */
+static NovaStopMode _nn2_stream_stop_cb(void* handle) {
+    NovaNet2Stream* s = (NovaNet2Stream*)handle;
+    nova_io_publish_cancel(&s->op_out);
+    nova_io_publish_cancel(&s->read_out);
+    nova_io_publish_cancel(&s->write_out);
+    return NOVA_STOP_SYNC;
 }
 
 static void _nn2_stream_close_cb(uv_handle_t* h) {
@@ -903,6 +953,9 @@ static void _nn2_stream_close_cb(uv_handle_t* h) {
      * where libuv no longer touches the req — the deferred half of the
      * M-boehm clear in net_tcp_write. */
     memset(&s->write_req, 0, sizeof(s->write_req));
+    /* A read cancelled before this close (rule В5) left its buffer pointer:
+     * a read started on the loop thread may still have landed in it. */
+    s->read_ptr = NULL;
     /* Wake every parked waiter so each unwinds with "closed". */
     nova_wait_wake(&s->op_wait);
     nova_wait_wake(&s->read_wait);
@@ -956,7 +1009,7 @@ void* net_tcp_connect(const NovaNetAddr* addr, nova_int* out_err) {
     /* Publish waiter + latch BEFORE issuing the op (lost-wake-free): the
      * connect_cb may fire on the loop thread before we park. */
     nova_aint_store(&s->stage, NN2_PENDING);
-    nova_aint_init(&s->op_done, 0);
+    nova_io_outcome_init(&s->op_out);
     nova_wait_publish(&s->op_wait);
     nova_sched_register_pending(scope, slot, s, _nn2_stream_stop_cb);
 
@@ -976,11 +1029,16 @@ void* net_tcp_connect(const NovaNetAddr* addr, nova_int* out_err) {
     nova_sched_unregister_pending(scope, slot);
     nova_wait_retract(&s->op_wait);
 
-    if (nova_abool_load(&cancel_sc->cancel_requested)) {
-        if (out_err) *out_err = UV_ECANCELED; result = NULL; goto out;
-    }
-    if (nova_aint_load(&s->stage) == NN2_CLOSED) {
-        if (out_err) *out_err = UV_ECANCELED; result = NULL; goto out;
+    /* One outcome (rule В6): a connect that reported before the cancel
+     * returns its result; a cancel that was first is applied here, by the
+     * owner. */
+    if (!nova_io_ready_won(&s->op_out)) {
+        if (nova_io_cancelled(&s->op_out)) _nn2_stream_cancel_apply(s);
+        if (nova_io_cancelled(&s->op_out)
+            || nova_abool_load(&cancel_sc->cancel_requested)
+            || nova_aint_load(&s->stage) == NN2_CLOSED) {
+            if (out_err) *out_err = UV_ECANCELED; result = NULL; goto out;
+        }
     }
     if (s->op_err != 0) { if (out_err) *out_err = s->op_err; result = NULL; goto out; }
 
@@ -1038,7 +1096,7 @@ static void _nn2_read_cb(uv_stream_t* stream, ssize_t nread,
         s->read_n   = nread;   /* data already in the caller's buffer */
         s->read_err = 0;
     }
-    nova_aint_store(&s->read_done, 1);  /* results published → latch → wake */
+    (void)nova_io_publish_ready(&s->read_out);
     nova_wait_wake(&s->read_wait);
 }
 
@@ -1058,12 +1116,15 @@ static void _nn2_read_start_raw(NovaNet2Stream* s, int* out_rc) {
 
 static void _nn2_do_read_start_deferred(void* argp) {
     NovaNet2Stream* s = (NovaNet2Stream*)argp;
+    if (nova_aint_load(&s->stage) >= NN2_CLOSING || nova_io_cancelled(&s->read_out)) {
+        return;   /* the waiter is gone or leaving: nothing to start */
+    }
     int rc;
     _nn2_read_start_raw(s, &rc);
     if (rc != 0) {
         s->read_n   = 0;
         s->read_err = rc;
-        nova_aint_store(&s->read_done, 1);
+        (void)nova_io_publish_ready(&s->read_out);
         nova_wait_wake(&s->read_wait);
     }
 }
@@ -1103,7 +1164,7 @@ nova_int net_tcp_read(void* sv, uint8_t* buf, nova_int cap) {
     s->read_n   = 0;
     s->read_eof = 0;
     s->read_err = 0;
-    nova_aint_store(&s->read_done, 0);
+    nova_io_outcome_init(&s->read_out);
     nova_wait_publish(&s->read_wait);
     nova_sched_register_pending(scope, slot, s, _nn2_stream_stop_cb);
 
@@ -1131,10 +1192,18 @@ nova_int net_tcp_read(void* sv, uint8_t* buf, nova_int cap) {
      * `s->read_ptr` pointing at the caller's []u8 backing ROOTS that buffer
      * forever — a real leak that grows ∝ buffer size per connection. Drop the
      * reference now that libuv is done with it (the next read re-sets it). */
+    /* One outcome (rule В6): data published before the cancel -- or before
+     * the deadline of the block this read is written in -- is returned. A
+     * cancel that was first is applied here, by the owner; `read_ptr` then
+     * stays until the close callback (see _nn2_do_read_start_deferred). */
+    if (!nova_io_ready_won(&s->read_out)) {
+        if (nova_io_cancelled(&s->read_out)) _nn2_stream_cancel_apply(s);
+        if (nova_io_cancelled(&s->read_out)
+            || nova_abool_load(&cancel_sc->cancel_requested)
+            || nova_sched_wait_interrupted(scope, slot, _nv_wm)
+            || nova_aint_load(&s->stage) >= NN2_CLOSING) { result = UV_ECANCELED; goto out; }
+    }
     s->read_ptr = NULL;
-
-    if (nova_abool_load(&cancel_sc->cancel_requested) || nova_sched_wait_interrupted(scope, slot, _nv_wm)) { result = UV_ECANCELED; goto out; }
-    if (nova_aint_load(&s->stage) >= NN2_CLOSING)       { result = UV_ECANCELED; goto out; }
 
     if (s->read_err != 0) { result = s->read_err; goto out; }
     if (s->read_eof)      { result = 0; goto out; }   /* clean EOF: 0 bytes */
@@ -1154,7 +1223,7 @@ out:
 static void _nn2_write_cb(uv_write_t* req, int status) {
     NovaNet2Stream* s = (NovaNet2Stream*)req->data;
     s->write_err = status;
-    nova_aint_store(&s->write_done, 1);  /* results published → latch → wake */
+    (void)nova_io_publish_ready(&s->write_out);
     nova_wait_wake(&s->write_wait);
 }
 
@@ -1162,16 +1231,9 @@ static void _nn2_write_cb(uv_write_t* req, int status) {
  * handle's owning thread. Same-thread path: direct call, rc handled
  * synchronously by the caller — NO latch/wake (see the read-fix comment for
  * why this matters: a same-thread reentrant wake here would race THIS
- * fiber's own not-yet-parked park-state). `ctx` for the deferred path lives
- * on the ISSUING fiber's own coroutine stack (safe: net_tcp_write does not
- * return past nova_sched_park_until until write_done is published, so the
- * deferred job — which runs strictly before that — always sees a live
- * `ctx`). */
-typedef struct {
-    NovaNet2Stream* s;
-    uv_buf_t        ubuf;
-} Nn2WriteIssueCtx;
-
+ * fiber's own not-yet-parked park-state). `ctx` for the deferred path is
+ * the stream's own write_ictx, not a stack local: a cancelled write returns
+ * before the deferred job runs. */
 static void _nn2_write_issue_raw(Nn2WriteIssueCtx* ctx, int* out_rc) {
     NovaNet2Stream* s = ctx->s;
     *out_rc = uv_write(&s->write_req, (uv_stream_t*)&s->handle, &ctx->ubuf, 1,
@@ -1181,11 +1243,14 @@ static void _nn2_write_issue_raw(Nn2WriteIssueCtx* ctx, int* out_rc) {
 static void _nn2_do_write_issue_deferred(void* argp) {
     Nn2WriteIssueCtx* ctx = (Nn2WriteIssueCtx*)argp;
     NovaNet2Stream* s = ctx->s;
+    if (nova_aint_load(&s->stage) >= NN2_CLOSING || nova_io_cancelled(&s->write_out)) {
+        return;   /* the waiter is gone or leaving: nothing to issue */
+    }
     int rc;
     _nn2_write_issue_raw(ctx, &rc);
     if (rc != 0) {
         s->write_err = rc;
-        nova_aint_store(&s->write_done, 1);
+        (void)nova_io_publish_ready(&s->write_out);
         nova_wait_wake(&s->write_wait);
     }
 }
@@ -1218,11 +1283,10 @@ nova_int net_tcp_write(void* sv, const uint8_t* buf, nova_int len) {
      * Publish waiter + latch BEFORE uv_write (lost-wake-free); no stage
      * transition (full-duplex with a concurrent read, see read comment). */
     uv_buf_t ubuf = uv_buf_init((char*)(uintptr_t)buf, (unsigned int)len);
-    Nn2WriteIssueCtx wctx_defer;  /* only populated/used on the cross-thread path */
     s->write_req.data = s;
     s->write_n   = len;
     s->write_err = 0;
-    nova_aint_store(&s->write_done, 0);
+    nova_io_outcome_init(&s->write_out);
     nova_wait_publish(&s->write_wait);
     nova_sched_register_pending(scope, slot, s, _nn2_stream_stop_cb);
 
@@ -1241,9 +1305,9 @@ nova_int net_tcp_write(void* sv, const uint8_t* buf, nova_int len) {
          * (not the else-block) — its storage lives until net_tcp_write
          * returns, which only happens after the unconditional park below, so
          * the deferred job always sees a live pointer. */
-        wctx_defer.s = s;
-        wctx_defer.ubuf = ubuf;
-        nova_loop_defer_call(s->loop, _nn2_do_write_issue_deferred, &wctx_defer);
+        s->write_ictx.s = s;
+        s->write_ictx.ubuf = ubuf;
+        nova_loop_defer_call(s->loop, _nn2_do_write_issue_deferred, &s->write_ictx);
     }
 
     nova_sched_park_until(scope, slot, _nn2_stream_write_ready, s);
@@ -1270,12 +1334,19 @@ nova_int net_tcp_write(void* sv, const uint8_t* buf, nova_int len) {
      * and a parked joiner that never wakes when the corrupted close never
      * reaches close_cb. The stale buffer pointer is dropped in
      * `_nn2_stream_close_cb` instead, once libuv is done with the handle. */
-    if (nova_aint_load(&s->write_done)) {
+    /* One outcome (rule В6): a write that reported before the cancel is
+     * returned as written. A cancel that was first is applied here, by the
+     * owner; the req stays linked for libuv to finish (close_cb drops it). */
+    if (!nova_io_ready_won(&s->write_out)) {
+        if (nova_io_cancelled(&s->write_out)) _nn2_stream_cancel_apply(s);
+        if (nova_io_cancelled(&s->write_out)
+            || nova_abool_load(&cancel_sc->cancel_requested)
+            || nova_sched_wait_interrupted(scope, slot, _nv_wm)
+            || nova_aint_load(&s->stage) >= NN2_CLOSING) { result = UV_ECANCELED; goto out; }
+    }
+    if (nova_io_ready(&s->write_out)) {
         memset(&s->write_req, 0, sizeof(s->write_req));
     }
-
-    if (nova_abool_load(&cancel_sc->cancel_requested) || nova_sched_wait_interrupted(scope, slot, _nv_wm)) { result = UV_ECANCELED; goto out; }
-    if (nova_aint_load(&s->stage) >= NN2_CLOSING)       { result = UV_ECANCELED; goto out; }
 
     if (s->write_err != 0) { result = s->write_err; goto out; }
     result = s->write_n;
@@ -1624,7 +1695,7 @@ typedef struct NovaNet2Udp {
     int             recv_err;
     struct sockaddr_storage recv_sender;
     int             recv_sender_valid;
-    nova_atomic_int recv_done;     /* completion latch (lost-wake fix) */
+    NovaIoOutcome    recv_out;    /* one word: READY / CANCELLED, and which was first */
 
     /* send path */
     uv_udp_send_t   send_req;
@@ -1649,7 +1720,7 @@ static NovaStopMode _nn2_udp_stop_cb(void* handle);
 
 static nova_bool _nn2_udp_recv_ready(void* ctx) {
     NovaNet2Udp* sock = (NovaNet2Udp*)ctx;
-    return nova_aint_load(&sock->recv_done) != 0
+    return nova_io_settled(&sock->recv_out)
         || nova_aint_load(&sock->stage) >= NN2_CLOSING;
 }
 static nova_bool _nn2_udp_send_ready(void* ctx) {
@@ -1797,24 +1868,32 @@ static void _nn2_udp_recv_cb(uv_udp_t* handle, ssize_t nread,
             sock->recv_sender_valid = 1;
         }
     }
-    nova_aint_store(&sock->recv_done, 1);  /* results published → latch → wake */
+    (void)nova_io_publish_ready(&sock->recv_out);
     nova_wait_wake(&sock->recv_wait);
 }
 
-static NovaStopMode _nn2_udp_stop_cb(void* handle) {
-    NovaNet2Udp* sock = (NovaNet2Udp*)handle;
+/* The one site that applies a cancel to a UDP socket -- run by the owner of
+ * the cancelled recv after its wake (rule В5). */
+static void _nn2_udp_cancel_apply(NovaNet2Udp* sock) {
     int32_t expected = NN2_PENDING;
     if (__atomic_compare_exchange_n((volatile int32_t*)&sock->stage,
             &expected, NN2_CLOSING, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
         nova_loop_defer_close(sock->loop, (uv_handle_t*)&sock->handle,
                               _nn2_udp_close_cb);
     }
-    return NOVA_STOP_ASYNC;
+}
+
+/* Cancel is a flag (rule В5): publish it, nothing else. The cancel walk
+ * readies the parked fiber; the owner applies the cancel above. */
+static NovaStopMode _nn2_udp_stop_cb(void* handle) {
+    nova_io_publish_cancel(&((NovaNet2Udp*)handle)->recv_out);
+    return NOVA_STOP_SYNC;
 }
 
 static void _nn2_udp_close_cb(uv_handle_t* h) {
     NovaNet2Udp* sock = (NovaNet2Udp*)h->data;
     nova_aint_store(&sock->stage, NN2_CLOSED);
+    sock->recv_ptr = NULL;   /* a recv cancelled before this close may have started */
     nova_wait_wake(&sock->recv_wait);
     /* [M-boehm-...] variant (b): libuv is done with `sock`. Release the
      * "existence" unit; frees now iff no send/recv call is currently in
@@ -1831,11 +1910,14 @@ static void _nn2_udp_recv_start_raw(NovaNet2Udp* sock, int* out_rc) {
 
 static void _nn2_do_udp_recv_start_deferred(void* argp) {
     NovaNet2Udp* sock = (NovaNet2Udp*)argp;
+    if (nova_aint_load(&sock->stage) >= NN2_CLOSING || nova_io_cancelled(&sock->recv_out)) {
+        return;   /* the waiter is gone or leaving: nothing to start */
+    }
     int rc;
     _nn2_udp_recv_start_raw(sock, &rc);
     if (rc != 0) {
         sock->recv_err = rc;
-        nova_aint_store(&sock->recv_done, 1);
+        (void)nova_io_publish_ready(&sock->recv_out);
         nova_wait_wake(&sock->recv_wait);
     }
 }
@@ -1870,7 +1952,7 @@ nova_int net_udp_recv_from(void* sockv, uint8_t* buf, nova_int cap,
     sock->recv_n   = 0;
     sock->recv_err = 0;
     sock->recv_sender_valid = 0;
-    nova_aint_store(&sock->recv_done, 0);
+    nova_io_outcome_init(&sock->recv_out);
     nova_aint_store(&sock->stage, NN2_PENDING);
     nova_wait_publish(&sock->recv_wait);
     nova_sched_register_pending(scope, slot, sock, _nn2_udp_stop_cb);
@@ -1892,8 +1974,16 @@ nova_int net_udp_recv_from(void* sockv, uint8_t* buf, nova_int cap,
     nova_sched_unregister_pending(scope, slot);
     nova_wait_retract(&sock->recv_wait);
 
-    if (nova_abool_load(&cancel_sc->cancel_requested) || nova_sched_wait_interrupted(scope, slot, _nv_wm)) { result = UV_ECANCELED; goto out; }
-    if (nova_aint_load(&sock->stage) >= NN2_CLOSING)    { result = UV_ECANCELED; goto out; }
+    /* One outcome (rule В6): a datagram published before the cancel is
+     * returned. A cancel that was first is applied here, by the owner;
+     * `recv_ptr` stays until the close callback. */
+    if (!nova_io_ready_won(&sock->recv_out)) {
+        if (nova_io_cancelled(&sock->recv_out)) _nn2_udp_cancel_apply(sock);
+        if (nova_io_cancelled(&sock->recv_out)
+            || nova_abool_load(&cancel_sc->cancel_requested)
+            || nova_sched_wait_interrupted(scope, slot, _nv_wm)
+            || nova_aint_load(&sock->stage) >= NN2_CLOSING) { result = UV_ECANCELED; goto out; }
+    }
     nova_aint_store(&sock->stage, NN2_IDLE);
 
     if (sock->recv_err != 0) { result = sock->recv_err; goto out; }
@@ -1950,7 +2040,7 @@ typedef struct {
     NovaIoWaitNode wait;       /* the parked fiber (wait rule В2: woken by pointer) */
     int              status;
     struct addrinfo* res;
-    nova_atomic_int  done;       /* completion latch (lost-wake fix) */
+    NovaIoOutcome    outcome;    /* one word: READY / CANCELLED, and which was first */
     /* Registry 221.1 No.2029: a cancel releases the waiter at once, while the
      * pool thread may still be inside getaddrinfo writing this request. The
      * request is therefore allocated UNCOLLECTABLE and freed by whichever
@@ -1963,7 +2053,7 @@ typedef struct {
 } NovaNet2DnsReq;
 
 static nova_bool _nn2_dns_ready(void* ctx) {
-    return nova_aint_load(&((NovaNet2DnsReq*)ctx)->done) != 0;
+    return nova_io_settled(&((NovaNet2DnsReq*)ctx)->outcome);
 }
 
 /* `bit` is the caller's own side (1 = pool callback, 2 = waiter). The last
@@ -1978,16 +2068,15 @@ static void _nn2_dns_release(NovaNet2DnsReq* dr, int bit) {
 static void _nn2_dns_cb(uv_getaddrinfo_t* req, int status,
                         struct addrinfo* res) {
     NovaNet2DnsReq* dr = (NovaNet2DnsReq*)req->data;
-    if (nova_aint_load(&dr->cancelled)) {
-        /* The waiter was released by a cancel and no longer owns this
-         * request: the answer is not needed. */
+    if (!nova_io_publish_ready(&dr->outcome)) {
+        /* The cancel was first: the waiter has been released and no longer
+         * owns this request -- the answer is not needed. */
         dr->res = res;
         _nn2_dns_release(dr, 1);
         return;
     }
     dr->status = status;
     dr->res    = res;
-    __atomic_store_n(&dr->done, 1, __ATOMIC_RELEASE);  /* results published → latch → wake */
     /* Before the release: it may free the request that carries the node.
      * A cancelled waiter has already retracted its node: nothing is woken
      * and the late answer is dropped below. */
@@ -1998,17 +2087,12 @@ static void _nn2_dns_cb(uv_getaddrinfo_t* req, int status,
     _nn2_dns_release(dr, 1);
 }
 
+/* Cancel is a flag (rule В5): publish it, nothing else. The cancel walk
+ * readies the parked fiber; the owner of the wait applies the cancel (it
+ * releases the waiter's unit and reports UV_ECANCELED). uv_getaddrinfo cannot
+ * be interrupted: the callback discards a late answer. */
 static NovaStopMode _nn2_dns_stop_cb(void* handle) {
-    NovaNet2DnsReq* dr = (NovaNet2DnsReq*)handle;
-    int32_t expect = 0;
-    if (!__atomic_compare_exchange_n(&dr->cancelled, &expect, 1, 0,
-                                     __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
-        return NOVA_STOP_ASYNC;  /* already released by an earlier cancel */
-    }
-    /* uv_getaddrinfo cannot be interrupted. Publish the cancellation and
-     * release the waiter now; the callback discards the late answer. */
-    dr->status = UV_ECANCELED;
-    __atomic_store_n(&dr->done, 1, __ATOMIC_RELEASE);
+    nova_io_publish_cancel(&((NovaNet2DnsReq*)handle)->outcome);
     return NOVA_STOP_SYNC;
 }
 
@@ -2073,8 +2157,11 @@ nova_int net_dns_lookup(const uint8_t* host, nova_int host_len, uint16_t port,
 
     /* Every path below is through with the request: the release frees the
      * address list and, once the pool callback is done, the request itself. */
-    if (nova_aint_load(&dr->cancelled)
-        || nova_abool_load(&cancel_sc->cancel_requested)) {
+    /* One outcome (rule В6): an answer published before the cancel is
+     * returned; a cancel that was first is applied here, by the owner. */
+    if (!nova_io_ready_won(&dr->outcome)
+        && (nova_io_cancelled(&dr->outcome)
+            || nova_abool_load(&cancel_sc->cancel_requested))) {
         if (out_err) *out_err = UV_ECANCELED;
         _nn2_dns_release(dr, 2);
         return -1;
