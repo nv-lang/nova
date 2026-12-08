@@ -82,7 +82,9 @@ pub fn compute_c_key(
     // Версия схемы ключа — смена формата кэша инвалидирует все записи.
     // v2 (Plan 194 A2.1): `contracts_off: bool` → `contracts_mode: ContractsMode`
     // (3 варианта вместо 2) — старые v1-ключи больше не сопоставимы.
-    "nova-c-cache-v2".hash(&mut h);
+    // v3 (plan 279 П18): режимные переменные входят в ключ — записи без них
+    // могли отдать `.c`, проверенный в другом режиме.
+    "nova-c-cache-v3".hash(&mut h);
 
     // Отпечаток компилятора Nova: пересборка компилятора меняет
     // кодогенерацию и ОБЯЗАНА инвалидировать кэш. mtime+size надёжно
@@ -109,6 +111,14 @@ pub fn compute_c_key(
     contracts_mode.hash(&mut h);
     // Plan 197: strict-effects gate — see param doc above.
     strict_effects.hash(&mut h);
+    // Plan 279 П18 (класс реестра 221.1 №2156): режимные переменные — те,
+    // что компилятор читает при проверке и что меняют вердикт или байты
+    // для ТЕХ ЖЕ исходников (`NOVA_EXCLUSIVE`, `NOVA_FIBER_INDIRECT`,
+    // `NOVA_KILL_*`…). Список — `nova_codegen::test_runner::MODE_ENV_VARS`,
+    // один на два door'а: этот ключ и шаг проверки тест-раннера. `nova
+    // build` с `NOVA_FIBER_INDIRECT=1` сразу после сборки без него была
+    // cache-hit'ом непроверенного `.c`.
+    nova_codegen::test_runner::mode_env_fingerprint().hash(&mut h);
 
     // Каждый исходный файл сборки: путь + содержимое. Сортировка по
     // пути — детерминированный порядок независимо от обхода резолвера.
@@ -242,6 +252,11 @@ pub fn store_obj(repo: &Path, key: &ObjectKey, object: &Path) -> Option<PathBuf>
 mod tests {
     use super::*;
 
+    /// `compute_c_key` reads the process environment (the mode variables),
+    /// and the tests go in parallel in ONE process: every test that computes
+    /// a key holds this lock, including the one test that writes a variable.
+    static KEY_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn object_key_is_stable_and_tracks_compilation_inputs() {
         let c = "int x;";
@@ -300,6 +315,7 @@ mod tests {
 
     #[test]
     fn key_is_stable_and_content_sensitive() {
+        let _env = KEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let root = tmp_root("key");
         std::fs::create_dir_all(&root).unwrap();
         let a = root.join("a.nv");
@@ -320,6 +336,7 @@ mod tests {
 
     #[test]
     fn key_reflects_cfg_inputs() {
+        let _env = KEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let root = tmp_root("cfg");
         std::fs::create_dir_all(&root).unwrap();
         let a = root.join("a.nv");
@@ -345,8 +362,53 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// Plan 279 П18: режимная переменная входит в ключ. Чистая часть —
+    /// отпечаток по подставке; чтение среды — РОВНО один тест, следующий.
+    #[test]
+    fn mode_env_fingerprint_follows_the_variable() {
+        use nova_codegen::test_runner::{mode_env_fingerprint_with, MODE_ENV_VARS};
+        let off = mode_env_fingerprint_with(|_| None);
+        assert_eq!(off, mode_env_fingerprint_with(|_| None), "same environment → same fingerprint");
+        let on = mode_env_fingerprint_with(|name| (name == "NOVA_EXCLUSIVE").then(|| "1".into()));
+        assert_ne!(off, on, "NOVA_EXCLUSIVE=1 is a different mode");
+        assert_ne!(on, mode_env_fingerprint_with(|name| (name == "NOVA_EXCLUSIVE").then(|| "0".into())),
+            "a value other than 1 is a third mode, not the unset one");
+        let trace = mode_env_fingerprint_with(|name| (name == "NOVA_TYPE_LOOKUP_TRACE").then(|| "1".into()));
+        assert_eq!(off, trace, "a trace flag empties no cache");
+        let listed = mode_env_fingerprint_with(|name| (name == MODE_ENV_VARS[0]).then(|| "x".into()));
+        assert_ne!(off, listed, "every listed variable is hashed by NAME");
+    }
+
+    /// Plan 279 П18: смена режимной переменной даёт ПРОМАХ по ключу —
+    /// через настоящую дверь (`compute_c_key` читает среду сам). Единственный
+    /// тест крейта, правящий `NOVA_EXCLUSIVE` (`check-test-env-races`).
+    #[test]
+    fn key_misses_when_a_mode_variable_changes() {
+        let _env = KEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let root = tmp_root("mode");
+        std::fs::create_dir_all(&root).unwrap();
+        let a = root.join("a.nv");
+        std::fs::write(&a, "module t\nfn main() -> int => 0\n").unwrap();
+        let peers = vec![mk_peer(a)];
+        let key = || compute_c_key(&peers, &[], "windows", None, ContractsMode::Checked, &[], false).expect("key");
+        let before = std::env::var_os("NOVA_EXCLUSIVE");
+        std::env::remove_var("NOVA_EXCLUSIVE");
+        let unset = key();
+        std::env::set_var("NOVA_EXCLUSIVE", "1");
+        let set = key();
+        match &before {
+            Some(v) => std::env::set_var("NOVA_EXCLUSIVE", v),
+            None => std::env::remove_var("NOVA_EXCLUSIVE"),
+        }
+        let restored = key();
+        assert_eq!(unset, restored, "the environment is restored after the test");
+        assert_ne!(unset, set, "NOVA_EXCLUSIVE=1 after an unset build must be a cache MISS");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn key_reflects_embed_files() {
+        let _env = KEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         // Plan 186 (D412): содержимое embed-файла входит в ключ.
         let root = tmp_root("embed");
         std::fs::create_dir_all(&root).unwrap();
