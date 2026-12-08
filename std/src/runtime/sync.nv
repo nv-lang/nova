@@ -1711,12 +1711,15 @@ export extern "nova" fn mutex_waiter_count(m Mutex) -> int
 ///   `point` 3: no stop: fires when a fiber next gives its slot back, in
 ///     any queue (the event after which the next fiber of that queue
 ///     reuses it).
+///   `point` 4: no stop: fires when the deadline timer of a
+///     `fiber_park_until` next fires, of any fiber.
 #realtime
 export extern "nova" fn park_door_arm(point int) -> ()
 
 /// What the park-core door saw when it fired, and clear it: 1 = it fired,
 /// 2 = the slot's parked-fiber pointer named ANOTHER fiber (a stale pointer
-/// reached the wake), 4 = a slot was given back. 0 = it has not fired
+/// reached the wake), 4 = a slot was given back, 8 = a deadline timer
+/// fired. 0 = it has not fired
 /// since `park_door_arm`.
 #realtime
 export extern "nova" fn park_door_take() -> int

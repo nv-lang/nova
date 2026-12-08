@@ -2805,6 +2805,9 @@ typedef struct {
  * callback must not touch anything but the flag. */
 static void _nova_fiber_park_dl_cb(uv_timer_t* h) {
     NovaFiberParkCtx* c = (NovaFiberParkCtx*)h->data;
+    /* Test door (Vela W1): a fixture may wait for this event. Inert unless
+     * a fixture armed it. */
+    _nova_test_park_door_deadline_fire();
     if (__atomic_exchange_n(&c->closed, 1, __ATOMIC_ACQ_REL)) return;
     __atomic_store_n(&c->timed_out, 1, __ATOMIC_RELEASE);
     nova_sched_wake(c->scope, c->slot);
@@ -2869,6 +2872,9 @@ static inline nova_int nova_fn_fiber_park_until_ns(NovaClosBase* pred,
     }
     nova_bool woken = false;
     nova_bool timed_out = false;
+    /* The cancel to throw once the timer is retired (see the retire below). */
+    NovaFiberQueue* cancel_scope = NULL;
+    nova_bool cancel_interrupted = false;
     for (;;) {
         nova_sched_park_until(c->scope, c->slot, _nova_fiber_park_ready, c);
         /* Classify. User readiness wins over a simultaneous timeout/cancel:
@@ -2883,14 +2889,17 @@ static inline nova_int nova_fn_fiber_park_until_ns(NovaClosBase* pred,
         /* Cancel: same policy as Condvar.wait — a supervised-scope cancel
          * throws its scope's error, an interrupt throws CANCEL, unless the
          * fiber's cancel mask suppresses it. */
-        {
-            NovaFiberQueue* cscope = nova_sync_cancel_scope();
-            if (cscope) nova_sync_throw_cancel(cscope);
-            if (nova_sched_wait_interrupted(c->scope, c->slot, c->mark) &&
-                nova_cancel_mask_load(mco_running()) == 0) {
-                nova_throw_cancel_reason(nova_str_from_cstr("scope cancelled"), NULL);
-            }
+        /* The throw is taken after the loop, not here: a deadline timer
+         * that is still armed would outlive the unwinding wait, fire into
+         * its heap ctx and wake the slot by address -- the slot the next
+         * fiber of the queue holds by then (registry 221.1, park core). */
+        cancel_scope = nova_sync_cancel_scope();
+        if (!cancel_scope) {
+            cancel_interrupted =
+                nova_sched_wait_interrupted(c->scope, c->slot, c->mark) &&
+                nova_cancel_mask_load(mco_running()) == 0;
         }
+        if (cancel_scope || cancel_interrupted) break;
         /* [registry 221.1 masked-cancel handoff] Not ready, not timed out,
          * no cancel to observe: park_until returned because its readiness
          * predicate saw the cancel through the mask. That wake carried
@@ -2905,6 +2914,10 @@ static inline nova_int nova_fn_fiber_park_until_ns(NovaClosBase* pred,
         (void)__atomic_exchange_n(&c->closed, 1, __ATOMIC_ACQ_REL);
         nova_loop_defer_close(c->timer.loop, (uv_handle_t*)&c->timer,
                               _nova_fiber_park_dl_close_cb);
+    }
+    if (cancel_scope) nova_sync_throw_cancel(cancel_scope);
+    if (cancel_interrupted) {
+        nova_throw_cancel_reason(nova_str_from_cstr("scope cancelled"), NULL);
     }
     if (woken) return 0;
     return 1;

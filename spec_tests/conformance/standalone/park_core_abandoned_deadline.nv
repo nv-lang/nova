@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT park core abandoned deadline ok
+// EXPECT_TIMEOUT_MS 20000
+//
+// Registry 221.1 (park core, Vela W1): a deadline timer outlived the wait
+// it belonged to.
+//
+// fiber_park_until with a timeout arms a timer on a heap context. A scope
+// cancel unwound the wait before the timer was retired: the throw stood
+// in the loop, the retirement after it. The timer stayed armed, fired
+// into the context the wait had left, and woke the slot by address --
+// the slot that the next wait of that address holds.
+//
+// The observation is the fire itself, reported by the park-core door
+// (point 4: a deadline timer of a fiber_park_until fired, any fiber's).
+// The subject is the timer, so the two terms below are the subject and
+// not an order: the cancelled wait's deadline is 200 ms, and the body
+// then waits 2 s for a fire that must not come.
+//
+//   body: a cancellable block parks with a 200 ms deadline on a predicate
+//         that never turns true; a child cancels the block once the body
+//         is in the wait (ordered by the channel).
+//   body: parks again, with no deadline of its own, until the door
+//         reports a fire or a child wakes it after 2 s.
+//
+// On the defect tree the abandoned timer fires at its 200 ms: the door
+// reports it and the fixture says so. With the fix the timer is retired
+// before the throw and nothing fires: the 2 s wake ends the wait.
+//
+// Two tries at another observation were dropped, and why: a count of
+// the next fiber's returns from its park showed the same extra return in
+// a control without any cancel (a wake by token of the channel, not the
+// timer), and gc.heap_size() gave the same number with and without the
+// fix (it does not go down after a collection: it cannot hear a leak).
+
+module standalone.park_core_abandoned_deadline
+
+import std.runtime.sync.{fiber_park_until, park_door_arm, park_door_take, fiber_wake_token, fiber_wake, AtomicBoolCell}
+import std.concurrency.nvchan.{Chan}
+import std.time.duration
+
+fn canceller(go ChanRx[int], tok CancelToken) -> () {
+    match go.recv() {
+        Some(_) => { tok.cancel("abandoned deadline probe") }
+        None => ()
+    }
+}
+
+fn waker(token WakeToken, stop AtomicBoolCell) -> () {
+    2000.to_millis().sleep()
+    stop.store(true)
+    fiber_wake(token)
+}
+
+fn any_event(fired AtomicBoolCell, stop AtomicBoolCell) -> bool {
+    if (park_door_take() & 8) != 0 {
+        fired.store(true)
+    }
+    fired.load() || stop.load()
+}
+
+fn main() {
+    ro tok = CancelToken.new()
+    ro go = Chan[int].new(1)
+    supervised(cancel: tok) {
+        spawn { canceller(go.rx, tok) }
+        go.tx.send(1)
+        match fiber_park_until(|| false, Some(200.to_millis())) {
+            ParkOutcome.ParkWoken => ()
+            ParkOutcome.ParkTimedOut => ()
+        }
+    }
+    ro fired = AtomicBoolCell.new(false)
+    ro stop = AtomicBoolCell.new(false)
+    park_door_arm(4)
+    supervised {
+        // The body's own token, taken where the park below runs.
+        ro token = fiber_wake_token()
+        spawn { waker(token, stop) }
+        match fiber_park_until(|| any_event(fired, stop), None) {
+            ParkOutcome.ParkWoken => ()
+            ParkOutcome.ParkTimedOut => ()
+        }
+    }
+    if fired.load() {
+        println("VIOLATION: the cancelled wait's deadline timer fired after the wait had ended")
+    } else {
+        println("park core abandoned deadline ok")
+    }
+}

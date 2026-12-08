@@ -373,6 +373,21 @@ static inline void _nova_test_park_door(int point, NovaFiberQueue* scope,
     __atomic_store_n(&_nova_test_park_door_state.observations, obs, __ATOMIC_RELEASE);
 }
 
+/* Deadline fire of fiber_park_until (_nova_fiber_park_dl_cb), any fiber's
+ * timer: the event a fixture waits on to learn that a timer is still
+ * armed. One-shot like the other points; adds its bit. */
+#define NOVA_TEST_PARK_DOOR_DEADLINE_FIRE 4
+#define NOVA_TEST_PARK_DOOR_OBS_DEADLINE_FIRE 8
+
+static inline void _nova_test_park_door_deadline_fire(void) {
+    if (__atomic_load_n(&_nova_test_park_door_state.armed, __ATOMIC_ACQUIRE) !=
+        NOVA_TEST_PARK_DOOR_DEADLINE_FIRE) return;
+    __atomic_store_n(&_nova_test_park_door_state.armed, 0, __ATOMIC_RELEASE);
+    __atomic_fetch_add(&_nova_test_park_door_state.observations,
+                       NOVA_TEST_PARK_DOOR_OBS_FIRED | NOVA_TEST_PARK_DOOR_OBS_DEADLINE_FIRE,
+                       __ATOMIC_ACQ_REL);
+}
+
 /* Arm the door for the calling fiber's next park at `point` (3: for the
  * next slot of any queue that is given back). */
 static inline nova_unit nova_fn_park_door_arm(nova_int point) {
@@ -380,7 +395,8 @@ static inline nova_unit nova_fn_park_door_arm(nova_int point) {
     _nova_test_park_door_state.slot  = _nova_active_slot;
     /* Point 3 adds its bit to what is already there: a fixture arms it
      * while the report of point 1 is still waiting for its reader. */
-    if (point != NOVA_TEST_PARK_DOOR_SLOT_FREED) _nova_test_park_door_state.observations = 0;
+    if (point != NOVA_TEST_PARK_DOOR_SLOT_FREED && point != NOVA_TEST_PARK_DOOR_DEADLINE_FIRE)
+        _nova_test_park_door_state.observations = 0;
     __atomic_store_n(&_nova_test_park_door_state.armed, (int)point, __ATOMIC_RELEASE);
     return NOVA_UNIT;
 }
