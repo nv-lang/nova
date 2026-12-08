@@ -1,0 +1,49 @@
+// EXPECT_STDOUT 7|77|100|5
+//
+// Registry 221.1 №TBD, measured 2026-12-08 on the 0.1.14 candidate: a module-private `const` (and a lazy
+// `ro`) read by bare name in the body of an EFFECT HANDLER -- `with Ask = effect Ask { ask() -> int { k } }`
+// -- was taken for a capture. `nova check` was green, `nova build` failed in C: the `with` site wrote
+// `_ctx->..._k = k;` for a name C never declares (the value lives under `Nova_const_<module>_k`). The #1399
+// filter stood in the closure's capture collection only; the handler literal had its own, without it.
+// A module value is not a capture: the body reads its symbol. A LOCAL of the same name still is.
+// Cells: handler in a fn, two nested `with` levels, a lazy `ro`, a local named like the const.
+module standalone.pTBD_const_in_effect_handler_fn
+
+type PTBDAsk effect { fn ask() -> int }
+
+const k = 7
+fn ptbd_base() -> int => 100
+ro r = ptbd_base()
+
+fn in_fn() -> int {
+    with PTBDAsk = effect PTBDAsk { ask() -> int { k } } {
+        PTBDAsk.ask()
+    }
+}
+
+fn two_levels() -> int {
+    with PTBDAsk = effect PTBDAsk { ask() -> int {
+        with PTBDAsk = effect PTBDAsk { ask() -> int { k } } {
+            PTBDAsk.ask() * 10 + k
+        }
+    } } {
+        PTBDAsk.ask()
+    }
+}
+
+fn lazy_ro() -> int {
+    with PTBDAsk = effect PTBDAsk { ask() -> int { r } } {
+        PTBDAsk.ask()
+    }
+}
+
+fn local_same_name() -> int {
+    ro k = 5
+    with PTBDAsk = effect PTBDAsk { ask() -> int { k } } {
+        PTBDAsk.ask()
+    }
+}
+
+fn main() {
+    print("${in_fn()}|${two_levels()}|${lazy_ro()}|${local_same_name()}")
+}

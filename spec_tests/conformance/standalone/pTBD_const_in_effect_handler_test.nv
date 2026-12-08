@@ -1,0 +1,40 @@
+// EXPECT_STDOUT handler-in-test-ok
+//
+// Registry 221.1 №TBD: the other carrier of the class pTBD_const_in_effect_handler_fn.nv names -- the same
+// handler literal inside a `test` block. Red in C on the 0.1.14 candidate, with and without NOVA_MULTI_TU.
+// Cells: handler in a test block reading a private const and a lazy `ro`; a lambda inside the handler body
+// reading the same const; a test-block local named like the const still captured.
+module standalone.pTBD_const_in_effect_handler_test
+
+type PTBDAskT effect { fn ask() -> int }
+
+const k = 9
+fn ptbd_base() -> int => 10
+ro r = ptbd_base()
+
+test "an effect handler in a test block reads a private const" {
+    with PTBDAskT = effect PTBDAskT { ask() -> int { k } } {
+        assert(PTBDAskT.ask() == 9)
+    }
+}
+
+test "an effect handler in a test block reads a lazy ro" {
+    with PTBDAskT = effect PTBDAskT { ask() -> int { r } } {
+        assert(PTBDAskT.ask() == 10)
+    }
+}
+
+test "a lambda inside the handler body reads the const" {
+    ro f = fn() -> int => k * 2
+    with PTBDAskT = effect PTBDAskT { ask() -> int { f() } } {
+        assert(PTBDAskT.ask() == 18)
+    }
+}
+
+test "a test-block local named like the const is still captured" {
+    ro k = 500
+    with PTBDAskT = effect PTBDAskT { ask() -> int { k } } {
+        assert(PTBDAskT.ask() == 500)
+    }
+    println("handler-in-test-ok")
+}
