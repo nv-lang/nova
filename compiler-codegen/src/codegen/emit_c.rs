@@ -13893,6 +13893,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 if all_captures.iter().any(|(n, _)| n == &name) {
                     continue;
                 }
+                // A module `const` / `ro` is not a capture (`is_capture`): the op body reads its symbol, and
+                // the `with` site wrote the bare source name.
+                let body_file = match &m.body {
+                    HandlerMethodBody::Expr(e) => e.span.file_id,
+                    HandlerMethodBody::Block(b) => b.span.file_id,
+                };
+                if !self.is_capture(body_file, &name) { continue; }
                 if let Some(ty) = self.var_types.get(&name).cloned() {
                     all_captures.push((name, ty));
                 }
@@ -14485,6 +14492,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             for name in refs {
                 if method_param_names.contains(&name) { continue; }
                 if all_captures.iter().any(|(n, _)| n == &name) { continue; }
+                let body_file = match &m.body { // a module value is not a capture (`is_capture`)
+                    HandlerMethodBody::Expr(e) => e.span.file_id,
+                    HandlerMethodBody::Block(b) => b.span.file_id,
+                };
+                if !self.is_capture(body_file, &name) { continue; }
                 if let Some(ty) = self.var_types.get(&name).cloned() {
                     all_captures.push((name, ty));
                 }
@@ -14979,11 +14991,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             // Skip it: the body's Ident emission — with no capture-rewrite entry
             // — falls through to the `private_const_c_names` lookup and reads the
             // global directly (visible at file scope inside the fiber fn).
-            if self.private_const_c_names
-                .contains_key(&(body.span.file_id, name.clone()))
-            {
-                continue;
-            }
+            // The skip is now the one rule every nested body uses (`is_capture`: a lazy `ro` and a
+            // qualified `const` are module values too, #1399).
+            if !self.is_capture(body.span.file_id, &name) { continue; }
             if let Some(ty) = self.var_types.get(&name).cloned() {
                 let is_mut = self.var_mutable.contains(&name);
                 // Registry 221.1 №2047: a consume-binding init is a move, not an alias.
@@ -16896,11 +16906,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             if bound.contains(&name) { continue; }
             // [M-spawn-module-const-capture]: module-level const — resolves to
             // its mangled file-scope global, never a capture (see emit_spawn).
-            if self.private_const_c_names
-                .contains_key(&(body.span.file_id, name.clone()))
-            {
-                continue;
-            }
+            // One rule for every nested body (`is_capture`, #1399).
+            if !self.is_capture(body.span.file_id, &name) { continue; }
             if let Some(ty) = self.var_types.get(&name).cloned() {
                 let is_mut = self.var_mutable.contains(&name);
                 let by_value = !is_mut;
@@ -40972,7 +40979,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 Self::collect_bound_names_block(&tb.body, &mut bound);
                 for p in &tb.params { bound.insert(p.name.clone()); }
                 let mut v: Vec<(String, String)> = raw.into_iter()
-                    .filter(|n| !bound.contains(n))
+                    .filter(|n| !bound.contains(n) && self.is_capture(tb.body.span.file_id, n))
                     .filter_map(|n| self.var_types.get(&n).map(|ty| (n, ty.clone())))
                     .collect();
                 v.sort_by_key(|(n, _)| n.clone()); // deterministic ordering
@@ -57399,7 +57406,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         let mut resolved_fn_call_names: HashSet<String> = HashSet::new();
         self.collect_resolved_call_target_names_expr(body, &mut resolved_fn_call_names);
         let mut free_vars: Vec<(String, String)> = body_idents.iter()
-            .filter(|n| !param_names.contains(*n) && self.var_types.contains_key(*n))
+            .filter(|n| !param_names.contains(*n) && self.is_capture(body.span.file_id, n)) // #1399
             .filter(|n| {
                 // Exclude names the checker resolved as a call-callee to a
                 // genuine global fn/method declaration at THIS call site —
@@ -57407,7 +57414,6 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // regardless; only the bogus capture-field init was the bug).
                 !resolved_fn_call_names.contains(*n)
             })
-            .filter(|n| !self.is_module_value_read(body.span.file_id, n)) // #1399
             .map(|n| (n.clone(), self.var_types.get(n).cloned().unwrap_or_else(|| "nova_int".into())))
             .collect();
         // [M-hashmap-order-bare-variant-flake] (2026-07-13): `body_idents` is a

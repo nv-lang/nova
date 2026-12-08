@@ -137,6 +137,19 @@ pub fn collect_truly_free_idents(
             }
             for n in saved { bound.remove(&n); }
         }
+        // #TBD (221.1): a protocol literal's method bodies read the same way -- a param or a local of the fn
+        // holding the literal, read in a method body, was seen as FREE in the fn's frame and taken for a module
+        // value (not captured; the body read the module const of that name).
+        ExprKind::ProtocolLit { methods, .. } => for m in methods {
+            let saved: Vec<String> = m.params.iter()
+                .filter_map(|p| if bound.insert(p.name.clone()) { Some(p.name.clone()) } else { None })
+                .collect();
+            match &m.body {
+                crate::ast::HandlerMethodBody::Expr(e) => collect_truly_free_idents(e, bound, out),
+                crate::ast::HandlerMethodBody::Block(b) => collect_truly_free_idents_block(b, bound, out),
+            }
+            for n in saved { bound.remove(&n); }
+        },
         // #1421: a handler literal's op bodies read names like a closure's body (its params bound) -- a closure
         // holding one must capture what the literal reads.
         ExprKind::HandlerLit { methods, .. } => for m in methods {

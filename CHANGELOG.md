@@ -40,6 +40,14 @@ its own notes in `docs/dev/`.
 
 ### Fixed
 
+- A module-level `const` or `ro` read by bare name in the body of an effect
+  handler (`with Ask = effect Ask { ask() -> int { k } }`), in a function or
+  in a `test` block, is no longer taken for a capture. `nova check` accepted
+  it and `nova build` failed in C with `use of undeclared identifier`. Every
+  nested body now uses one rule for deciding what is a capture (closure,
+  handler and protocol literals, trailing block, `spawn`, `detach`). A
+  protocol method body also reads a local of its enclosing function again
+  where a module value of the same name exists.
 - A sync primitive no longer returns from a wait on a bare wake while the
   fiber's cancel is masked. `Mutex`, `RwLock`, `ReentrantMutex`,
   `Semaphore`, `CountDownLatch`, `Barrier`, `WaitGroup` and `Once` now

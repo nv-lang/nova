@@ -1,0 +1,36 @@
+// EXPECT_STDOUT 7|26|5
+//
+// Registry 221.1 №TBD, the third nested body of the class: a protocol LITERAL's method body
+// (`protocol Greeter { greet() -> int { k } }`) collected captures like the handler literal did, without the
+// #1399 filter, and wrote `_ctx->k = k;` for a module-private const. One rule for every nested body now
+// (`is_capture`). Second finding of the same probe, fixed with it: the scope-aware collector had no arm for a
+// protocol literal, so a method body's read of the holding fn's LOCAL was seen as free in the fn's frame, taken
+// for a module value, and read the module const of that name (7 where 5 belongs). Cells: const in a protocol
+// method body, lazy `ro`, a local named like the const.
+module standalone.pTBD_const_in_protocol_lit
+
+type PTBDGreeter protocol { @greet() -> int }
+
+const k = 7
+fn ptbd_base() -> int => 20
+ro r = ptbd_base() + 6
+
+fn by_const() -> int {
+    ro g = protocol PTBDGreeter { greet() -> int { k } }
+    g.greet()
+}
+
+fn by_lazy_ro() -> int {
+    ro g = protocol PTBDGreeter { greet() -> int { r } }
+    g.greet()
+}
+
+fn local_same_name() -> int {
+    ro k = 5
+    ro g = protocol PTBDGreeter { greet() -> int { k } }
+    g.greet()
+}
+
+fn main() {
+    print("${by_const()}|${by_lazy_ro()}|${local_same_name()}")
+}

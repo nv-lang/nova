@@ -160,4 +160,12 @@ impl CEmitter {
     pub(crate) fn is_module_value_read(&self, file_id: crate::diag::FileId, name: &str) -> bool {
         !self.is_local_read(name) && (self.lazy_const_sym(file_id, name).is_some() || self.init_dep_sym(file_id, name) != name)
     }
+
+    /// Is `name`, read free in the nested body of `file_id` being emitted, a capture of this body? One rule for
+    /// every nested body -- closure, handler op, protocol method, trailing block, `spawn`, `detach`, `blocking`
+    /// (`emit_c.rs`: the filter the closure already had) -- so that a module value is never captured in one body
+    /// and read by its symbol in the next.
+    pub(crate) fn is_capture(&self, file_id: crate::diag::FileId, name: &str) -> bool {
+        self.var_types.contains_key(name) && !self.is_module_value_read(file_id, name)
+    }
 }
