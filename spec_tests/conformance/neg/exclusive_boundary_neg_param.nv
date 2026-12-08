@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Plan 279 E3 (D493), pair `exclusive_boundary`, negative side, entry point
+// (a) PARAMETER (D441 §3): `excl_serve` calls its fn parameter inside its
+// own `detach`; `main` passes a closure over outer mutable state. The Polaris
+// carrier is `src/net/serve.nv`, `serve_connection`.
+//
+// TODAY (Oracle 0.1.14, no E1-E3 code): rejected by D446 — the requirement
+// of the parameter is inferred from the `detach` body and checked at the
+// call site.
+//
+// AFTER E3: same rejection, as D3 — the row of the passed value is read at
+// the call against the contract of the parameter (`E_FIBER_UNSAFE_ARG`); with
+// `excl_serve` left without a bound a CLEAN argument is D5 (that case lives
+// in exclusive_polaris_pos.nv until then).
+
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_ARG
+
+module neg.exclusive_boundary_neg_param
+
+fn excl_serve(handler fn() -> ()) Detach -> () {
+    detach {
+        handler()
+    }
+}
+
+fn main() Detach -> () {
+    mut excl_order = Vec[int].new()
+    excl_serve(|| { excl_order.push(1) })
+}

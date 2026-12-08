@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Plan 279 E3 (D493), pair `exclusive_boundary`, negative side, entry point
+// (b) CHANNEL (D441 §3): a closure over mutable state is sent down a channel
+// and called by the fiber on the receiving side, while the sender keeps the
+// captured state. Probe `p06` of the table of 15 (plan 279, E3).
+//
+// TODAY (Oracle 0.1.14, no E1-E3 code): rejected by D415 — the capture check
+// reaches the closure literal at `tx.send`.
+//
+// AFTER E3: the rejection must be at the `send` itself, by the row of the
+// value sent (D4); this file turns red the day the check moves, and its
+// marker line is rewritten to the new code then.
+
+// EXPECT_COMPILE_ERROR E_CONCURRENT_MUT_CAPTURE
+
+module neg.exclusive_boundary_neg_channel
+
+fn main() {
+    mut excl_acc = Vec[int].new()
+    ro excl_push = || { excl_acc.push(1) }
+
+    ro { tx, rx } = Channel[fn() -> ()].new(4)
+    tx.send(excl_push)
+    tx.close()
+
+    supervised {
+        spawn {
+            while Some(excl_f) = rx.recv() {
+                excl_f()
+            }
+        }
+    }
+
+    excl_acc.push(2)
+}

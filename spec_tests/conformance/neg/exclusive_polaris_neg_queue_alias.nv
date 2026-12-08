@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Plan 279 E3 (D493), pair `exclusive_polaris`, alias half of `queue`: a
+// closure over mutable state is queued in a task list and drained in spawns.
+// The Polaris carrier is `BackgroundTasks`.
+//
+// TODAY (Oracle 0.1.14, no E1-E3 code): rejected by D415 at the write into the
+// queue.
+//
+// AFTER E3: D3 at `@add` once its parameter is `fn() forbid Exclusive -> ()`;
+// this file turns red the day the check moves, and its marker line is
+// rewritten to the new code then.
+
+// EXPECT_COMPILE_ERROR E_CONCURRENT_MUT_CAPTURE
+
+module neg.exclusive_polaris_neg_queue_alias
+
+type ExclTasks value priv {
+    tasks []fn() -> ()
+}
+
+fn ExclTasks.new() -> ExclTasks => { tasks: [] }
+
+fn ExclTasks mut @add(task fn() -> ()) -> @ {
+    @tasks.push(task)
+}
+
+fn ExclTasks mut @drain() {
+    for excl_t in @tasks {
+        ro excl_task = excl_t
+        supervised {
+            spawn {
+                excl_task()
+            }
+        }
+    }
+}
+
+fn main() {
+    mut excl_bg = ExclTasks.new()
+    mut excl_order = Vec[int].new()
+    excl_bg.add(|| { excl_order.push(1) })
+    excl_bg.drain()
+}

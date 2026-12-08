@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Plan 279 E3 (D493), pair `exclusive_polaris`, probe `store-plain`: a
+// closure over mutable state is stored in a slot whose row carries neither a
+// row variable nor a prohibition, then read inside a fiber boundary. This is
+// the owner's example of 2026-12-08 (plan 279, R1): the marker is erased by
+// the plain slot, and the boundary has nothing to read.
+//
+// TODAY (Oracle 0.1.14, no E1-E3 code): rejected by D415 — the closure
+// literal inside the record literal. The store itself is legal today and
+// stays legal (D448: a slot without a requirement accepts any compatible
+// value); only the boundary refuses.
+//
+// AFTER E3 (question No. 7 closed by the industry model, variant B): the
+// slot is `Undecided` at the boundary, D4 `E_FIBER_UNSAFE_CALL`, with the
+// name of the slot in the message; the cure is `forbid Exclusive` in the row
+// of the field, and the marked closure is then refused at the store (D3).
+
+// EXPECT_COMPILE_ERROR E_CONCURRENT_MUT_CAPTURE
+
+module neg.exclusive_polaris_neg_store_plain
+
+type ExclPlainSlot value {
+    task fn() -> ()
+}
+
+fn main() {
+    mut excl_hits = 0
+    ro excl_g = || { excl_hits += 1 }
+    ro excl_slot = ExclPlainSlot { task: excl_g }
+    supervised {
+        spawn {
+            excl_slot.task()
+        }
+    }
+}

@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Plan 279 E3 (D493), pair `exclusive_implicit`, negative side, `two()`
+// (D3): ONE box shared by TWO closures, so the capture has more than one
+// holder by construction; one of them is passed to a `forbid Exclusive`
+// contract.
+//
+// TODAY (Oracle 0.1.14, no E1-E3 code): Oracle is SILENT — `forbid` in a
+// concrete fn row does not parse yet, so the contract is spelled as a plain
+// row and the call passes.
+// The honesty control (a deliberate, unrelated type error at the end of the
+// file) is what makes this a `neg/` fixture TODAY: it proves the file is read
+// to the end and that the silence on the point under test is not a truncated
+// scan (plan 238 F.7 methodology). It carries no claim about effects.
+//
+// AFTER E3: the parameter of `excl_take` becomes `fn() forbid Exclusive -> ()`
+// (E1.v), the marker line becomes `EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_ARG`,
+// and the honesty control line is removed.
+
+// EXPECT_COMPILE_ERROR E7301
+
+module neg.exclusive_implicit_neg_two
+
+fn excl_take(g fn() -> ()) {}
+
+fn main() {
+    mut excl_order = Vec[int].new()
+    ro excl_first = || { excl_order.push(1) }
+    ro excl_second = || { excl_order.push(2) }
+    excl_take(excl_second)
+    ro _honesty_control int = "not an int"
+}

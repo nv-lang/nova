@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Plan 279 E3 (D493), pair `exclusive_marker_transit`, negative side: a
+// marked fn value is passed to a parameter WITHOUT a bound and called in a
+// fiber boundary (D2/D5). Probe `marker` of plan 279 "Oracle — база
+// проверки" — the first negative of that list.
+//
+// TODAY (Oracle 0.1.14, no E1-E3 code): Oracle is SILENT on the point — the
+// call passes, the row `Exclusive` is inert.
+// The honesty control (a deliberate, unrelated type error at the end of the
+// file) is what makes this a `neg/` fixture TODAY: it proves the file is read
+// to the end and that the silence on the point under test is not a truncated
+// scan (plan 238 F.7 methodology). It carries no claim about effects.
+//
+// AFTER E3: the marker line becomes `EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL`
+// (the parameter of `excl_run` carries no bound, so the call in the `spawn`
+// body is D5), and the honesty control line is removed.
+
+// EXPECT_COMPILE_ERROR E7301
+
+module neg.exclusive_marker_transit_neg
+
+fn excl_run(g fn() -> ()) {
+    supervised {
+        spawn {
+            g()
+        }
+    }
+}
+
+fn excl_marked() Exclusive -> () {}
+
+fn main() {
+    excl_run(excl_marked)
+    ro _honesty_control int = "not an int"
+}
