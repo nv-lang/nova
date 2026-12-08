@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0
+﻿/* SPDX-License-Identifier: MIT OR Apache-2.0
  *
  * sync_condvar.h — Nova_Condvar: fiber-aware condition variable.
  * Plan 103.4 (D170 §Ф.4): Condvar tied to Mutex (M10).
@@ -273,14 +273,18 @@ static void _nova_condvar_tlf_timer_cb(uv_timer_t* h) {
     if (w != NULL) {
         /* Timer won the race: the waiter leaves the list with outcome
          * TIMED_OUT and its fiber is woken by pointer, all under cv->mu. */
+        /* The wake is deferred: dispatched after the unlock. */
+        NOVA_DWAKE(dw);
         mco_coro* co = w->co;
         _nova_condvar_dequeue_locked(cv, w);
         w->outcome = NOVA_WAIT_TIMED_OUT;
-        nova_goready(co);
+        _nova_dwake_add(&dw, co);
+        NOVA_DWAKE_EXIT(cv, &dw, nova_park_mutex_unlock(&cv->mu));
+    } else {
+        nova_park_mutex_unlock(&cv->mu);
     }
     /* waiter == NULL: notify_one/all already took this waiter, or the
      * waiter left by itself -- no-op. */
-    nova_park_mutex_unlock(&cv->mu);
     uv_close((uv_handle_t*)h, _nova_condvar_tlf_close_cb);
 }
 
@@ -646,15 +650,20 @@ static inline nova_unit Nova_Condvar_method_wait_until(
 static inline nova_unit Nova_Condvar_method_notify_one(Nova_Condvar* cv) {
     _nova_condvar_lock(cv);
     NovaCondvarWaiter* w = cv->head;
+    NOVA_DWAKE(dw);
     if (w != NULL) {
-        /* Dequeue FIFO head (fair: oldest waiter woken first) and wake its
-         * fiber by pointer, under cv->mu: the wake is the last access. */
+        /* Dequeue FIFO head (fair: oldest waiter woken first) and win its
+         * wake under cv->mu -- the wake is the last access of the record.
+         * The notifier usually holds the user mutex too, and the woken
+         * fiber comes back for that one: it is dispatched only after
+         * cv->mu is released, not from under it (Go sync/mutex.go: the
+         * sudog is readied after the semaphore's lock). */
         mco_coro* co = w->co;
         _nova_condvar_dequeue_locked(cv, w);
         w->outcome = NOVA_WAIT_NOTIFIED;
-        nova_goready(co);
+        _nova_dwake_add(&dw, co);
     }
-    nova_park_mutex_unlock(&cv->mu);
+    NOVA_DWAKE_EXIT(cv, &dw, nova_park_mutex_unlock(&cv->mu));
     return NOVA_UNIT;
 }
 
@@ -662,17 +671,20 @@ static inline nova_unit Nova_Condvar_method_notify_one(Nova_Condvar* cv) {
 
 static inline nova_unit Nova_Condvar_method_notify_all(Nova_Condvar* cv) {
     _nova_condvar_lock(cv);
-    /* Each waiter is dequeued, given its outcome and woken by pointer under
-     * the lock. Cancellation may independently wake a waiter, so a detached
-     * list of stack entries cannot be walked after releasing cv->mu. */
+    NOVA_DWAKE(dw);
+    /* Each waiter is dequeued, given its outcome and its wake won by pointer
+     * under the lock. Cancellation may independently wake a waiter, so a
+     * detached list of stack entries cannot be walked after releasing
+     * cv->mu -- the batch keeps the pointers a WON wake holds in place.
+     * Dispatched after the unlock. */
     while (cv->head) {
         NovaCondvarWaiter* w = cv->head;
         mco_coro* co = w->co;
         _nova_condvar_dequeue_locked(cv, w);
         w->outcome = NOVA_WAIT_NOTIFIED;
-        nova_goready(co);
+        _nova_dwake_add(&dw, co);
     }
-    nova_park_mutex_unlock(&cv->mu);
+    NOVA_DWAKE_EXIT(cv, &dw, nova_park_mutex_unlock(&cv->mu));
     return NOVA_UNIT;
 }
 
