@@ -25,16 +25,15 @@
 #     будящий примитива отпер замок. Только фикстуры, дверь инертна без
 #     вооружения; тот же приём, что дверь мьютекса nova_fn_mutex_wait_queued
 #     (она входит в прежние 73).
+#   wake_by_slot 74 → 72, worker_wake_sends 10 → 6 (2026-12-08, RR
+#     thr_76eqq4sdut, runtime.c under the eight waiting rules): the two
+#     nova_sched_wake( of nova_runtime_cancel_worker_fibers wake by pointer
+#     (nova_goready on parked_co[j]); every signal of runtime.c — the wake
+#     handle site, nova_runtime_signal_main, both deferred queue sites —
+#     goes through the one _wake_signal (one uv_async_send( line left in
+#     the file). The other five lines are other threads' files.
+wake_by_slot 72
+spin_yields 22
 cancel_fanout_calls 6
-worker_wake_sends 10
+worker_wake_sends 6
 resume_sites 3
-#   wake_by_slot 74 → 65, spin_yields 22 → 14 (2026-12-08, RS2 thr_8d2yje2fss,
-#     Vela rework under the eight waiting rules, 221.1 «RS2: Barrier,
-#     Condvar, CountDownLatch, Semaphore»): sync_barrier.h (2 wake, 3 spin),
-#     sync_condvar.h (3 wake, 1 spin), sync_countdown_latch.h (2 wake, 2 spin)
-#     and sync_semaphore.h (2 wake, 2 spin) wake every waiter by its own
-#     pointer (nova_goready, read under the primitive's lock) and poll
-#     with a bound (a caller that is not a fiber sleeps the OS thread after
-#     NOVA_WAIT_POLL_SPINS attempts). In those four files both counters are 0.
-wake_by_slot 65
-spin_yields 14
