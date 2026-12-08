@@ -1,0 +1,35 @@
+// EXPECT_COMPILE_ERROR E_FN_EFFECT_ROW_MISSING
+//
+// Plan 279 Э1.д (D493 §2, D448): a row variable in a fn-parameter's row is
+// not a demand — it is INSTANTIATED by the value; the CONCRETE part of the
+// row stays a lower bound. `run[E effects](f fn() E Io -> ())` accepts
+// `run(io_fn)` and `run[Io](both)` (superset row — inclusion), and refuses a
+// value without `Io`, naming `Io`. Before Э1.д every call was refused with
+// `E_FN_EFFECT_ROW_MISSING` naming the VARIABLE `E`.
+module neg.effect_row_propagation_missing_neg
+
+fn run[E effects](f fn() E Io -> ()) E -> () {
+    f()
+}
+
+fn pure_fn() -> () {
+    ()
+}
+
+fn io_fn() Io -> () {
+    ()
+}
+
+fn both() Io Db -> () {
+    ()
+}
+
+fn ok() Io Db -> () {
+    run(io_fn)
+    run[Io](both)
+}
+
+fn main() Io -> () {
+    // nova:expect E_FN_EFFECT_ROW_MISSING -- `Io` is the concrete part of the slot's row, `pure_fn` does not carry it (D448)
+    run(pure_fn)
+}

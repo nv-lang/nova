@@ -1,0 +1,23 @@
+// Plan 279 Э1.д (--strict-effects fixture, NEGATIVE). Diagnostic:
+// E_UNDECLARED_TRANSITIVE_EFFECT. Must compile CLEAN without
+// --strict-effects. Must FAIL with it: an instantiated row variable is
+// DECLARED knowledge of the caller, not a transitivity warning (D493 §2) —
+// `run[Io](io_fn)` from a function that declares neither `Io` nor a row
+// variable is refused, naming `Io`. Before Э1.д a turbofish call skipped the
+// capability pass entirely, so this was never judged. The inferred form
+// (`run(io_fn)`) behaves the same under `nova check` but is no runtime
+// carrier yet (codegen cannot infer a row variable, registry 221.1 №TBD).
+
+module strict_effects.neg_effect_row_instantiation
+
+fn run[E effects](f fn() E -> ()) E -> () {
+    f()
+}
+
+fn io_fn() Io -> () {
+    ()
+}
+
+fn turbo() -> () {
+    run[Io](io_fn)
+}

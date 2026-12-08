@@ -1,0 +1,38 @@
+// EXPECT_COMPILE_ERROR E_EFFECT_ROW_FORBID_BOUND
+//
+// Plan 279 (D493 §3, §4): `forbid` as a bound of a callee's row variable —
+// `run[E forbid Db](f fn() E -> ())`. Inferred (`run(db_fn)`) and explicit
+// (`run[Io](both)`) instantiation are both judged against the ACTUAL row of
+// the value: `Db` is refused, naming `Db`. `run(io_fn)` is accepted and must
+// raise nothing (`nova:expect` is line-pinned). The explicit form reached no
+// judge before: a turbofish call skipped the capability pass entirely
+// (registry 221.1, №TBD).
+module neg.effect_row_propagation_forbid_neg
+
+fn run[E forbid Db](f fn() E -> ()) E -> () {
+    f()
+}
+
+fn io_fn() Io -> () {
+    ()
+}
+
+fn db_fn() Db -> () {
+    ()
+}
+
+fn both() Io Db -> () {
+    ()
+}
+
+fn ok() Io -> () {
+    run(io_fn)
+    run[Io](io_fn)
+}
+
+fn main() Io Db -> () {
+    // nova:expect E_EFFECT_ROW_FORBID_BOUND -- `Db` forbidden for `E`, `db_fn` carries it (D493 §3)
+    run(db_fn)
+    // nova:expect E_EFFECT_ROW_FORBID_BOUND -- the value's actual row `Io Db` carries the forbidden `Db`, whatever row the caller wrote
+    run[Io](both)
+}

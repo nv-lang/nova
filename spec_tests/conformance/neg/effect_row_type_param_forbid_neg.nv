@@ -1,0 +1,29 @@
+// EXPECT_COMPILE_ERROR E_EFFECT_ROW_FORBID_BOUND
+//
+// Plan 279 (D493 §3): `forbid` as a bound of a type's row variable —
+// `type Handler[E forbid Db] fn() E -> ()`. The contract is judged where a
+// value is passed: a value whose row carries `Db` is refused, naming `Db`.
+// A value without `Db` is accepted (`ok`), and the accepting lines must
+// raise nothing (`nova:expect` below is line-pinned).
+module neg.effect_row_type_param_forbid_neg
+
+type Handler[E forbid Db] fn() E -> ()
+
+fn io_fn() Io -> () {
+    ()
+}
+
+fn both() Io Db -> () {
+    ()
+}
+
+fn ok() Io -> () {
+    ro a Handler[Io] = io_fn
+    a()
+}
+
+fn main() Io Db -> () {
+    // nova:expect E_EFFECT_ROW_FORBID_BOUND -- `Db` is forbidden for `E`, `both` carries it (D493 §3)
+    ro h Handler[Io] = both
+    h()
+}

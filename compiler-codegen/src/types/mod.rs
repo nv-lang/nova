@@ -8680,8 +8680,30 @@ impl<'a> TypeCheckCtx<'a> {
     ) {
         match tr {
             TypeRef::Named { path, generics, span } => {
-                for g in generics {
-                    self.walk_typeref(g, gs, errors);
+                // Plan 279 Э1.г (D493 §2): the argument of a row VARIABLE of
+                // the named type (`Io` in `Handler[Io]` for `type Handler[E
+                // effects] …`) is an effect row, not a type — it is walked as
+                // one (`walk_effect_ref`), so an effect name raises no
+                // `E_UNKNOWN_TYPE`.
+                let row_positions: Vec<bool> = path
+                    .last()
+                    .and_then(|n| self.types_get_here(n))
+                    .map(|td| {
+                        generics
+                            .iter()
+                            .enumerate()
+                            .map(|(i, _)| {
+                                td.generics.get(i).is_some_and(|g| g.effects_bound || !g.forbid.is_empty())
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                for (i, g) in generics.iter().enumerate() {
+                    if row_positions.get(i) == Some(&true) {
+                        self.walk_effect_ref(g, gs, errors);
+                    } else {
+                        self.walk_typeref(g, gs, errors);
+                    }
                 }
                 let Some(name) = path.last() else { return; };
                 // Plan 118 Ф.5 A22 (D216 §7): W_OPTION_DOUBLE_NESTED warning
@@ -9045,8 +9067,27 @@ impl<'a> TypeCheckCtx<'a> {
     ) {
         match &e.kind {
             ExprKind::TurboFish { base, type_args } => {
-                for t in type_args {
-                    self.walk_typeref(t, gs, errors);
+                // Plan 279 Э1.д (D493 §2): a turbofish argument that lands on
+                // a row VARIABLE of the callee (`run[E](f)` inside
+                // `twice[E effects]`) names an effect row, not a type.
+                let row_positions: Vec<bool> = match &base.kind {
+                    ExprKind::Ident(n) => self.sig.fn_decls.get(n).and_then(|ov| ov.first()),
+                    _ => None,
+                }
+                .map(|fd| {
+                    (0..type_args.len())
+                        .map(|i| {
+                            fd.generics.get(i).is_some_and(|g| g.effects_bound || !g.forbid.is_empty())
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+                for (i, t) in type_args.iter().enumerate() {
+                    if row_positions.get(i) == Some(&true) {
+                        self.walk_effect_ref(t, gs, errors);
+                    } else {
+                        self.walk_typeref(t, gs, errors);
+                    }
                 }
                 // Если turbofish целится в известный тип — проверить
                 // арность самого turbofish'а (`HashMap[str].new()`).
@@ -20577,6 +20618,22 @@ impl<'a> TypeCheckCtx<'a> {
             return;
         };
         let callee_gs = fn_generic_scope(callee);
+        // Plan 279 Э1.д: row variables of the callee, bound by an explicit
+        // complete turbofish. Type parameters are left to the ordinary
+        // substitution above — a row is not a type.
+        let row_subst: Option<HashMap<String, TypeRef>> = match explicit_type_args {
+            Some(tas) if tas.len() == callee.generics.len() => {
+                let m: HashMap<String, TypeRef> = callee
+                    .generics
+                    .iter()
+                    .zip(tas.iter())
+                    .filter(|(g, _)| g.effects_bound || !g.forbid.is_empty())
+                    .map(|(g, a)| (g.name.clone(), a.clone()))
+                    .collect();
+                (!m.is_empty()).then_some(m)
+            }
+            _ => None,
+        };
         for (pi, binding) in bindings.iter().enumerate() {
             let ai = match binding {
                 crate::argbind::ArgBinding::Positional(i)
@@ -20738,6 +20795,19 @@ impl<'a> TypeCheckCtx<'a> {
                 }
             } else {
                 &param.ty
+            };
+            // Plan 279 Э1.д (D493 §2): an explicit, complete turbofish
+            // (`run[Io](f)`) INSTANTIATES the callee's row variables with the
+            // written rows — the argument door then judges the concrete row
+            // (`Io`) by ordinary D448 inclusion. Without it the row variable
+            // stays and is bound from the value itself (`check_row_instantiation`).
+            let row_bound_owned;
+            let checked_ty: &TypeRef = match &row_subst {
+                Some(rs) => {
+                    row_bound_owned = subst_typeref(checked_ty, rs);
+                    &row_bound_owned
+                }
+                None => checked_ty,
             };
             let arg_compat = self.assignable(arg.expr(), checked_ty, gs, &callee_gs, scope);
             // #1452: a `#coerce` view accepted just above must not bind a writable param.
@@ -24805,8 +24875,33 @@ impl<'a> TypeCheckCtx<'a> {
                     _ => false,
                 }
             }
+            // Plan 279 Э1.г (D493 §2): an INSTANTIATED fn-shaped named type —
+            // `Handler[Io]` for `type Handler[E effects] fn(int) E -> int`.
+            TypeRef::Named { .. } => self.fn_alias_expand(tr, depth).is_some(),
             _ => false,
         }
+    }
+
+    /// Plan 279 Э1.г (D493 §2): `expand_fn_alias` against this context's
+    /// type declarations (see the free function).
+    fn fn_alias_expand(&self, tr: &TypeRef, depth: u32) -> Option<TypeRef> {
+        expand_fn_alias(tr, depth, |n| self.types_get_here(n))
+    }
+
+    /// Plan 279 Э1.д (D493 §2): the generic scope of a row-carrying type —
+    /// the scope a judge needs to tell a row VARIABLE from a concrete effect.
+    fn alias_generic_scope(&self, tr: &TypeRef) -> GenericScope {
+        let mut gs: GenericScope = HashMap::new();
+        if let TypeRef::Named { path, .. } = tr {
+            if let Some(n) = path.last() {
+                if let Some(td) = self.types_get_here(n) {
+                    for g in &td.generics {
+                        gs.insert(g.name.clone(), g.clone());
+                    }
+                }
+            }
+        }
+        gs
     }
 
     /// [M-generic-mono-multi-instantiation-concrete-sibling-collision]
@@ -24837,6 +24932,10 @@ impl<'a> TypeCheckCtx<'a> {
                     _ => None,
                 }
             }
+            // Plan 279 Э1.г (D493 §2): an instantiated fn-shaped named type.
+            TypeRef::Named { .. } => self
+                .fn_alias_expand(tr, depth)
+                .and_then(|f| self.peel_func_return_depth(&f, depth + 1)),
             _ => None,
         }
     }
@@ -25242,6 +25341,25 @@ impl<'a> TypeCheckCtx<'a> {
         // `resolved_cat_of` зеркалит `cat_of` (alias/Vec/Named/Any), но int-семья несёт
         // точные (width, signed) вместо `TyCat::Int`-коллапса.
         let exp_rt = self.resolved_cat_of(expected, exp_gs);
+        // Plan 279 Э1.г (D493 §2): an INSTANTIATED fn-shaped named type
+        // (`Handler[Io]`) is nominal by category, so the `Any` door below
+        // never saw it and its row went unjudged. Judge the fn-type it
+        // expands to — D448 inclusion plus the `forbid` lists of the type's
+        // row variables. Only the instantiated form: a bare name keeps the
+        // legacy path of every existing carrier.
+        if matches!(expected, TypeRef::Named { generics, .. } if !generics.is_empty()) {
+            if let Some(expanded) = self.fn_alias_expand(expected, 0) {
+                let alias_gs = self.alias_generic_scope(expected);
+                let forbids: Vec<Vec<TypeRef>> = alias_gs
+                    .values()
+                    .filter(|p| !p.forbid.is_empty())
+                    .map(|p| p.forbid.clone())
+                    .collect();
+                if let Some(c) = self.fn_type_mismatch_judge(expr, &expanded, expr_gs, &alias_gs, &forbids, scope) {
+                    return c;
+                }
+            }
+        }
         // #1611: a tuple literal against a tuple type and a map literal against
         // `HashMap[K, V]` are judged element by element, as an array literal is below.
         // Both used to pass unjudged -- `(d, 1)` with `d f64` for `(int, int)` truncated.
@@ -26244,6 +26362,21 @@ impl<'a> TypeCheckCtx<'a> {
         exp_gs: &GenericScope,
         scope: &HashMap<String, TypeRef>,
     ) -> Option<Compat> {
+        self.fn_type_mismatch_judge(expr, expected, expr_gs, exp_gs, &[], scope)
+    }
+
+    /// The body of `fn_type_mismatch_found`; `extra_forbids` carries the
+    /// `forbid` lists of row variables that an alias expansion (Plan 279
+    /// Э1.г) has already instantiated out of the row.
+    fn fn_type_mismatch_judge(
+        &self,
+        expr: &Expr,
+        expected: &TypeRef,
+        expr_gs: &GenericScope,
+        exp_gs: &GenericScope,
+        extra_forbids: &[Vec<TypeRef>],
+        scope: &HashMap<String, TypeRef>,
+    ) -> Option<Compat> {
         fn peel(mut t: &TypeRef) -> &TypeRef {
             loop {
                 t = match t {
@@ -26256,7 +26389,17 @@ impl<'a> TypeCheckCtx<'a> {
             }
         }
         let TypeRef::Func { params: exp_params, return_type: exp_ret, effects: exp_effects, .. } = peel(expected) else {
-            return None; // Tuple/other Any-source — untouched, unrelated to this fix
+            // Plan 279 Э1.г (D493 §2): an instantiated fn-shaped named type
+            // (`Handler[Io]`) is judged as the fn-type it expands to; its row
+            // variables are known through the type's own generic scope.
+            let Some(expanded) = self.fn_alias_expand(expected, 0) else { return None; };
+            let alias_gs = self.alias_generic_scope(expected);
+            let forbids: Vec<Vec<TypeRef>> = alias_gs
+                .values()
+                .filter(|p| !p.forbid.is_empty())
+                .map(|p| p.forbid.clone())
+                .collect();
+            return self.fn_type_mismatch_judge(expr, &expanded, expr_gs, &alias_gs, &forbids, scope);
         };
         // №101/p1642 (2026-11-15): a CLOSURE literal's inferred Func shape is
         // partial — judging it excluded legitimate overload candidates.
@@ -26352,7 +26495,20 @@ impl<'a> TypeCheckCtx<'a> {
         // slot demands an effect the (decidable) found fn-type does not carry.
         // Closure literals / never / generic pieces already returned None above
         // (п.7 permissive); erased/Any shapes keep their Any-collapse.
-        let missing = effect_row_missing(exp_effects, found_effects);
+        // Plan 279 Э1.д (D493 §2): a row VARIABLE of the slot's row is not a
+        // demand — it is INSTANTIATED by the row of the value written into
+        // the slot (`run[E effects](f fn() E -> ())` at `run(io_fn)`: `E` is
+        // `Io`). Only the concrete part of the slot's row is a lower bound
+        // here; the instantiated row is judged at the call
+        // (`check_row_instantiation`).
+        let is_row_var = |e: &TypeRef| {
+            matches!(e, TypeRef::Named { path, .. } if path.last().is_some_and(|n| {
+                exp_gs.get(n).is_some_and(|p| p.effects_bound || !p.forbid.is_empty())
+            }))
+        };
+        let required: Vec<TypeRef> =
+            exp_effects.iter().filter(|e| !is_row_var(e)).cloned().collect();
+        let missing = effect_row_missing(&required, found_effects);
         if !missing.is_empty() {
             return Some(Compat::FnDoor {
                 msg: format!(
@@ -26361,6 +26517,31 @@ impl<'a> TypeCheckCtx<'a> {
                      a LOWER bound — expected.effects subset-of found.effects). Add the effect(s) to \
                      the value's fn-type, or discharge them before passing.",
                     missing.join(", "),
+                ),
+            });
+        }
+        // D493 §3: `[E forbid …]` — the slot's row variable may not be
+        // instantiated by a value carrying a forbidden effect. The contract
+        // is checked on the ARGUMENT, not inside the callee.
+        let forbids: Vec<Vec<TypeRef>> = exp_effects
+            .iter()
+            .filter_map(|e| match e {
+                TypeRef::Named { path, .. } => path.last().and_then(|n| exp_gs.get(n)),
+                _ => None,
+            })
+            .filter(|p| p.effects_bound || !p.forbid.is_empty())
+            .map(|p| p.forbid.clone())
+            .chain(extra_forbids.iter().cloned())
+            .collect();
+        let forbidden = forbidden_row_found(&forbids, found_effects);
+        if !forbidden.is_empty() {
+            return Some(Compat::FnDoor {
+                msg: format!(
+                    "[E_EFFECT_ROW_FORBID_BOUND] fn-type slot forbids effect(s) `{}` for its row \
+                     variable, but the passed function value carries it (D493 §3: `forbid` as a \
+                     bound of a row variable is checked where the value is passed). Pass a value \
+                     whose row does not carry the forbidden effect(s).",
+                    forbidden.join(", "),
                 ),
             });
         }
@@ -35104,7 +35285,11 @@ impl<'a> BoundCtx<'a> {
                 | TypeRef::Readonly(inner, _)
                 | TypeRef::Mut(inner, _)
                 | TypeRef::Ref(inner, _) => is_callable_local_ty(inner, fn_type_names, depth + 1),
-                TypeRef::Named { path, generics, .. } if generics.is_empty() => {
+                // Plan 279 Э1.г: with type arguments too — an instantiated
+                // fn-shaped type (`Handler[Io]`) is as callable as the
+                // bare name; the name is in the set only when it
+                // resolves to a `Func`.
+                TypeRef::Named { path, .. } => {
                     path.last().map(|n| fn_type_names.contains_key(n)).unwrap_or(false)
                 }
                 _ => false,
@@ -38926,6 +39111,14 @@ impl<'a> CapabilityCtx<'a> {
                 }
             }
             ExprKind::Ident(n) => vec![n.clone()],
+            // Plan 279 Э1.д: a free call with an explicit turbofish
+            // (`run[Io](f)`) is the same named callee — before this arm it
+            // fell into the catch-all and skipped EVERY check below.
+            ExprKind::TurboFish { base, .. } => match &base.kind {
+                ExprKind::Ident(n) => vec![n.clone()],
+                ExprKind::Path(parts) => parts.clone(),
+                _ => return,
+            },
             _ => return,
         };
         // Registry 221.1 №1916/№1917: a call THROUGH A VALUE — a fn-typed
@@ -39017,7 +39210,28 @@ impl<'a> CapabilityCtx<'a> {
                         if !cap_call_arity_matches(callee, args) {
                             continue;
                         }
-                        self.check_callee_effects(callee, &path[0], state, e.span, errors);
+                        // Plan 279 Э1.д: a row VARIABLE in the callee's own row
+                        // (`E -> ()`) is not an obligation of this caller —
+                        // it is judged instantiated, below.
+                        let has_row_var = callee.generics.iter().any(|g| g.effects_bound || !g.forbid.is_empty());
+                        if has_row_var {
+                            let declared: Vec<TypeRef> = callee
+                                .effects
+                                .iter()
+                                .filter(|e| {
+                                    !effect_name(e).is_some_and(|n| {
+                                        callee.generics.iter().any(|g| {
+                                            g.name == n && (g.effects_bound || !g.forbid.is_empty())
+                                        })
+                                    })
+                                })
+                                .cloned()
+                                .collect();
+                            self.check_callee_effect_rows(&path[0], &declared, &declared, state, e.span, errors);
+                            self.check_row_instantiation(callee, &path[0], func, args, state, e.span, errors);
+                        } else {
+                            self.check_callee_effects(callee, &path[0], state, e.span, errors);
+                        }
                     }
                 }
             }
@@ -39079,6 +39293,138 @@ impl<'a> CapabilityCtx<'a> {
         errors: &mut Vec<Diagnostic>,
     ) {
         self.check_callee_effect_rows(callee_label, &callee.effects, &callee.effects, state, span, errors);
+    }
+
+    /// Plan 279 Э1.д (D493 §2): the row of a call that INSTANTIATES the
+    /// callee's row variables — `run[E effects](f fn() E -> ()) E -> ()` at
+    /// `run(io_fn)`. The row of the actual fn-argument instantiates `E`
+    /// (an explicit complete turbofish `run[Io](..)` wins) and the
+    /// instantiated row counts as DECLARED knowledge of the caller: it is
+    /// judged exactly like the declared row of a named callee, hard under
+    /// `--strict-effects` and never a transitivity warning
+    /// (`E_UNDECLARED_TRANSITIVE_EFFECT`, D62 Правило 1). Instantiating is
+    /// not transitivity: no call graph is walked. A row that is itself the
+    /// caller's own row variable (`run[E](f)` inside `twice[E effects]`)
+    /// passes through — the caller declares `E`. Undecidable (a closure
+    /// literal, an unannotated value, an overload set) stays silent.
+    /// D493 §3: with an explicit turbofish the `forbid` list of the row
+    /// variable is checked here against the value's actual row (the argument
+    /// door has already instantiated the variable out of the row there).
+    fn check_row_instantiation(
+        &self,
+        callee: &FnDecl,
+        callee_label: &str,
+        func: &Expr,
+        args: &[CallArg],
+        state: &CapState,
+        span: Span,
+        errors: &mut Vec<Diagnostic>,
+    ) {
+        let is_row_var = |g: &GenericParam| g.effects_bound || !g.forbid.is_empty();
+        if !callee.generics.iter().any(is_row_var) {
+            return;
+        }
+        let explicit: Option<&[TypeRef]> = match &func.kind {
+            ExprKind::TurboFish { type_args, .. } if type_args.len() == callee.generics.len() => {
+                Some(type_args.as_slice())
+            }
+            _ => None,
+        };
+        let Ok(bindings) = crate::argbind::bind_call_args(&callee.params, args) else { return };
+        // Declared order, one entry per row variable: `None` = not instantiated.
+        let mut rows: Vec<Option<(Vec<TypeRef>, Span)>> = callee.generics.iter().map(|_| None).collect();
+        // The rows of the values themselves, by variable name.
+        let mut rows_actual: HashMap<String, Vec<TypeRef>> = HashMap::new();
+        for (pi, binding) in bindings.iter().enumerate() {
+            let Some(param) = callee.params.get(pi) else { continue };
+            let TypeRef::Func { effects, .. } = peel_fn_wrappers(&param.ty) else { continue };
+            let arg_index = match binding {
+                crate::argbind::ArgBinding::Positional(i) | crate::argbind::ArgBinding::Named(i) => {
+                    Some(*i)
+                }
+                _ => None,
+            };
+            let Some(arg) = args.get(arg_index.unwrap_or(usize::MAX)) else { continue };
+            for (gi, g) in callee.generics.iter().enumerate() {
+                if !is_row_var(g) || !effects.iter().any(|e| effect_named(e, &g.name)) {
+                    continue;
+                }
+                let actual = self.arg_fn_row(arg.expr(), state);
+                let row: Vec<TypeRef> = match explicit.and_then(|tas| tas.get(gi)) {
+                    Some(written) => vec![written.clone()],
+                    None => match &actual {
+                        Some(found) => found.clone(),
+                        None => continue,
+                    },
+                };
+                if let Some(found) = actual {
+                    let entry = rows_actual.entry(g.name.clone()).or_default();
+                    for e in found {
+                        if !entry.iter().any(|x| effect_name(x) == effect_name(&e)) {
+                            entry.push(e);
+                        }
+                    }
+                }
+                let entry = rows[gi].get_or_insert_with(|| (Vec::new(), arg.expr().span));
+                for e in row {
+                    if !entry.0.iter().any(|x| {
+                        match effect_name(&e) {
+                            Some(n) => effect_named(x, &n),
+                            None => false,
+                        }
+                    }) {
+                        entry.0.push(e);
+                    }
+                }
+            }
+        }
+        for (g, row) in callee.generics.iter().zip(rows.iter()) {
+            let Some((row, arg_span)) = row else { continue };
+            if explicit.is_some() && !g.forbid.is_empty() {
+                // The contract is on the VALUE's row (D493 §4), not on the
+                // row the caller wrote.
+                let actual = rows_actual.get(&g.name).cloned().unwrap_or_default();
+                let forbidden = forbidden_row_found(std::slice::from_ref(&g.forbid), &actual);
+                if !forbidden.is_empty() {
+                    errors.push(Diagnostic::new(
+                        format!(
+                            "[E_EFFECT_ROW_FORBID_BOUND] row variable `{}` of `{}` forbids effect(s) \
+                             `{}`, but the passed function value carries them (D493 §3: `forbid` as a \
+                             bound of a row variable is checked where the value is passed). Pass a \
+                             value whose row does not carry the forbidden effect(s).",
+                            g.name, callee_label, forbidden.join(", "),
+                        ),
+                        *arg_span,
+                    ));
+                }
+            }
+            let names: Vec<TypeRef> = row.clone();
+            self.check_callee_effect_rows(callee_label, &names, &names, state, span, errors);
+        }
+    }
+
+    /// Plan 279 Э1.д: the effect row of a fn VALUE written as a call
+    /// argument — a binding of fn type (or of an instantiated fn-alias
+    /// type), or a bare reference to a single non-generic free function.
+    fn arg_fn_row(&self, expr: &Expr, state: &CapState) -> Option<Vec<TypeRef>> {
+        let ExprKind::Ident(name) = &expr.kind else { return None };
+        if let Some(b) = self.lookup_binding(name, state) {
+            let ty = b.ty.as_ref()?;
+            let expanded = expand_fn_alias(ty, 0, |n| self.type_decls.get(n).copied());
+            if let Some(TypeRef::Func { effects, .. }) = expanded {
+                return Some(effects);
+            }
+            if let TypeRef::Func { effects, .. } = peel_fn_wrappers(ty) {
+                return Some(effects.clone());
+            }
+            return None;
+        }
+        let overloads = self.sig.fn_decls.get(name)?;
+        let [fd] = overloads.as_slice() else { return None };
+        if fd.receiver.is_some() || !fd.generics.is_empty() {
+            return None;
+        }
+        Some(fd.effects.clone())
     }
 
     /// Registry 221.1 №1916/№1917: effect-rows form of `check_callee_effects`.
@@ -39842,6 +40188,16 @@ impl<'a> CapabilityCtx<'a> {
                 let concrete = b.fn_value_effects.clone();
                 if let Some(TypeRef::Func { effects, .. }) = &b.ty {
                     return Some(vec![(name.clone(), effects.clone(), concrete)]);
+                }
+                // Plan 279 Э1.д (D493 §2): a binding typed by an instantiated
+                // fn-shaped type (`h Handler[Io]`) carries the expanded
+                // row — `h()` is the same obligation as calling a `fn … Io`
+                // value.
+                if let Some(ty) = &b.ty {
+                    let expanded = expand_fn_alias(ty, 0, |n| self.type_decls.get(n).copied());
+                    if let Some(TypeRef::Func { effects, .. }) = expanded {
+                        return Some(vec![(name.clone(), effects, concrete)]);
+                    }
                 }
                 let c = concrete?;
                 Some(vec![(name.clone(), c.clone(), Some(c))])
@@ -43631,6 +43987,110 @@ fn mode_axis_candidate_desc(f: &FnDecl) -> String {
     format!("{}{}({})", recv, f.name, params.join(", "))
 }
 
+/// Plan 279 Э1.г (D493 §2): expand an instantiated fn-shaped named type
+/// fn-type with the written generic arguments substituted — `Handler[Io]`
+/// for `type Handler[E effects] fn(int) E -> int` is `fn(int) Io -> int`.
+/// This is the carrier that keeps an effect row (and a marker in it)
+/// through a type: the row variable `E` is instantiated by the argument.
+/// `None` when `tr` is not (transitively) a fn-shaped alias, or the
+/// generic arity differs — the caller then stays exactly as permissive as
+/// before this stage. View wrappers (`ro`, `ref`, …) are peeled. `lookup`
+/// is the type declaration of a simple name (each context has its own).
+fn expand_fn_alias<'a>(
+    tr: &TypeRef,
+    depth: u32,
+    lookup: impl Fn(&str) -> Option<&'a TypeDecl>,
+) -> Option<TypeRef> {
+    if depth > 16 {
+        return None; // cycle guard, same limit as `typeref_is_func_compatible_depth`
+    }
+    let mut t = tr;
+    loop {
+        t = match t {
+            TypeRef::Readonly(inner, _)
+            | TypeRef::Mut(inner, _)
+            | TypeRef::Uninit(inner, _)
+            | TypeRef::Ref(inner, _)
+            | TypeRef::Pointer(inner, _) => inner.as_ref(),
+            _ => break,
+        };
+    }
+    let TypeRef::Named { path, generics, .. } = t else { return None; };
+    let n = path.last()?;
+    let td = lookup(n)?;
+    if td.generics.len() != generics.len() {
+        return None;
+    }
+    // `type X[E …] fn(..)` is written without the `alias` word and parses as
+    // a generic fn-newtype; its instantiated form is judged like an alias.
+    // A NON-generic newtype stays on the legacy path of every caller.
+    let inner = match &td.kind {
+        TypeDeclKind::Alias(inner) => inner,
+        TypeDeclKind::Newtype(inner) if !td.generics.is_empty() => inner,
+        _ => return None,
+    };
+    let subst: HashMap<String, TypeRef> = td
+        .generics
+        .iter()
+        .zip(generics.iter())
+        .map(|(g, a)| (g.name.clone(), a.clone()))
+        .collect();
+    let applied = subst_typeref(inner, &subst);
+    if matches!(applied, TypeRef::Func { .. }) {
+        return Some(applied);
+    }
+    expand_fn_alias(&applied, depth + 1, lookup)
+}
+
+/// Plan 279: the last path segment of an effect entry (`None` for a
+/// non-named entry).
+fn effect_name(e: &TypeRef) -> Option<String> {
+    match e {
+        TypeRef::Named { path, .. } => path.last().cloned(),
+        _ => None,
+    }
+}
+
+/// Plan 279: does the row entry `e` name the effect `n`?
+fn effect_named(e: &TypeRef, n: &str) -> bool {
+    effect_name(e).as_deref() == Some(n)
+}
+
+/// Plan 279 (D493 §3): names of `forbid_lists` that the concrete row
+/// `found` carries. Empty ⇒ the bound holds (or no `forbid` list).
+fn forbidden_row_found(forbid_lists: &[Vec<TypeRef>], found: &[TypeRef]) -> Vec<String> {
+    let carried: HashSet<String> = found.iter().filter_map(effect_name).collect();
+    let mut out: Vec<String> = Vec::new();
+    for list in forbid_lists {
+        for f in list {
+            if let TypeRef::Named { path, .. } = f {
+                if let Some(fname) = path.last() {
+                    if carried.contains(fname) && !out.iter().any(|o| o == fname) {
+                        out.push(fname.clone());
+                    }
+                }
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// Plan 279: peel the view wrappers of a `TypeRef` (`ro`, `mut`, `uninit`,
+/// `ref`, pointer) down to the type they wrap.
+fn peel_fn_wrappers(mut t: &TypeRef) -> &TypeRef {
+    loop {
+        t = match t {
+            TypeRef::Readonly(inner, _)
+            | TypeRef::Mut(inner, _)
+            | TypeRef::Uninit(inner, _)
+            | TypeRef::Ref(inner, _)
+            | TypeRef::Pointer(inner, _) => inner.as_ref(),
+            _ => return t,
+        };
+    }
+}
+
 /// D497 п.5/6 (D448 inclusion): effect names present in `required` but absent
 /// from `provided` (last-path-segment convention, mirrors `CapabilityCtx`).
 /// Empty result ⇒ required ⊆ provided. Sorted
@@ -44360,10 +44820,13 @@ fn subst_typeref(t: &TypeRef, subst: &HashMap<String, TypeRef>) -> TypeRef {
         // parameter type and codegen defaulted it to `nova_int`.
         TypeRef::Func { params, effects, return_type, extern_abi, forbid, span } => TypeRef::Func {
             params: params.iter().map(|p| subst_typeref(p, subst)).collect(),
-            effects: effects.clone(),
+            // Plan 279 Э1.г (D493 §2): the row too — a row VARIABLE standing
+            // in the effect row (`fn() E -> ()` at `E = Io`) names the same
+            // parameter as a parameter position does.
+            effects: effects.iter().map(|e| subst_typeref(e, subst)).collect(),
             return_type: return_type.as_ref().map(|r| Box::new(subst_typeref(r, subst))),
             extern_abi: extern_abi.clone(),
-            forbid: forbid.clone(),
+            forbid: forbid.iter().map(|e| subst_typeref(e, subst)).collect(),
             span: *span,
         },
         // Protocol/Unit -- nothing here names a type parameter the callers need.
