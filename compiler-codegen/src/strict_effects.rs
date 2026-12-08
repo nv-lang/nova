@@ -48,6 +48,95 @@
 /// that NEITHER the ~99 `check_module*` call-sites across the workspace need a
 /// new parameter threaded through (§0 "no drive-by refactors" — this flag is
 /// experimental and may be retracted).
+// ── Plan 279 Э2 (D493 §1): effect → class, the ONE table ──────────────────────
+//
+// Three classes, one criterion — is there a handler (`docs/plans/279`, section
+// «Модель индустрии»; D493 §1 "Классы и транзитивность"):
+//
+// | class | members | transitive undeclared |
+// |---|---|---|
+// | [`EffectClass::Capability`] | `Io`, `Db`, `Net`, `Fs`, `Log`, `Time`, every user `effect` | D62 Правило 1: warning (`--strict-effects` promotes it) |
+// | [`EffectClass::Control`] | `Fail[E]` | D62 Правило 2: strict, unconditional — NOT this module's check |
+// | [`EffectClass::Marker`] | [`MARKER_EFFECTS`] | compile error, not suppressed by `#allow_transit` / `transit_effects` |
+//
+// `CAPABILITY_EXAMPLES` is documentation, not a membership list: an effect
+// declared with the `effect` keyword is a capability by the criterion, so
+// the classifier reads only the marker set and `Fail`. `MARKER_EFFECTS` is
+// the closed list; `SameThread` (D493 §4) is deferred to Э5 and is NOT here.
+
+/// Effect classes of D493 §1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EffectClass {
+    /// Has a handler: extends the row implicitly.
+    Capability,
+    /// `Fail[E]` — strict by control, D62 Правило 2, unchanged.
+    Control,
+    /// No handler: only an explicit declaration carries it.
+    Marker,
+}
+
+/// Marker effects without a handler (D493 §1, §4). The only members of
+/// [`EffectClass::Marker`].
+pub const MARKER_EFFECTS: &[&str] = &["Exclusive"];
+
+/// Capabilities named in D493 §1 — examples; the class is defined by the
+/// criterion (has a handler), not by this list.
+pub const CAPABILITY_EXAMPLES: &[&str] = &["Io", "Db", "Net", "Fs", "Log", "Time"];
+
+/// Classifies one effect by its NAME (the last path segment, the same key
+/// `check_transitive_effect_strict` and `state.declared_effects` use).
+pub fn classify(name: &str) -> EffectClass {
+    if MARKER_EFFECTS.contains(&name) {
+        EffectClass::Marker
+    } else if name == "Fail" {
+        EffectClass::Control
+    } else {
+        EffectClass::Capability
+    }
+}
+
+/// Э3 switch (plan 279 «Проверка после Э1–Э3 на Oracle»: a refusal must be
+/// attributable to Э3). `NOVA_EXCLUSIVE=1` turns on the marker rule —
+/// `E_UNDECLARED_MARKER_EFFECT` in `CapabilityCtx::check_transitive_effect_strict`,
+/// independent of `--strict-effects`. Unset: Oracle is byte-identical to
+/// before this table existed (the marker class falls back to the capability
+/// path, where it is gated by `--strict-effects` exactly as before).
+pub fn markers_strict_enabled() -> bool {
+    match std::env::var("NOVA_EXCLUSIVE") {
+        Ok(v) => v == "1" || v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("on"),
+        Err(_) => false,
+    }
+}
+
+#[cfg(test)]
+mod classify_tests {
+    use super::*;
+
+    // One sequential test on purpose: a wrong table must fail on its first
+    // line (plan 279 Э2 redness proof — moving `Io` into the marker class
+    // reddens this at the `Io` assert).
+    #[test]
+    fn classifier_table() {
+        assert_eq!(classify("Io"), EffectClass::Capability);
+        for name in CAPABILITY_EXAMPLES {
+            assert_eq!(classify(name), EffectClass::Capability, "{name}");
+        }
+        // A user `effect` is a capability by the criterion (has a handler).
+        assert_eq!(classify("Job"), EffectClass::Capability);
+        assert_eq!(classify("Counter"), EffectClass::Capability);
+        assert_eq!(classify("Fail"), EffectClass::Control);
+        assert_eq!(classify("Exclusive"), EffectClass::Marker);
+        // Deferred to Э5: not a marker until it is implemented.
+        assert_eq!(classify("SameThread"), EffectClass::Capability);
+        // The table is closed: no name is in two classes.
+        for name in MARKER_EFFECTS {
+            assert_eq!(classify(name), EffectClass::Marker, "{name}");
+            assert!(!CAPABILITY_EXAMPLES.contains(&name), "{name}");
+            assert_ne!(*name, "Fail", "{name}");
+        }
+    }
+}
+
 pub fn strict_effects_enabled() -> bool {
     match std::env::var("NOVA_STRICT_EFFECTS") {
         Ok(v) => v == "1" || v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("on"),
