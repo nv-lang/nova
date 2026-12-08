@@ -13,6 +13,18 @@ its own notes in `docs/dev/`.
 
 ## [Unreleased]
 
+### Carina (the self-hosted compiler, `novac/`)
+
+- Sums of the program **with a payload are laid out by value** (D477): one
+  placement door decides for every sum, the layout is computed in one place
+  (`novac/src/sem/sum_layout.nv`), and the same sum stays by value inside
+  `Option` and `Vec` (D507). `indirect` before a variant is parsed, and a
+  by-value cycle of sums is refused with `E_RECURSIVE_NEEDS_INDIRECT` or
+  `E_RECURSIVE_NO_BASE_CASE`. A by-value sum with a payload as an argument of
+  an application is no longer fenced onto the heap.
+- Behaviour is unchanged: 348 of 357 Carina fixtures match the oracle byte
+  for byte, the rest are named non-judged; the double build is byte-identical.
+
 ## [0.1.14] - Unreleased
 
 ### Changed
