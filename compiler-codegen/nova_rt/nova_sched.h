@@ -3,6 +3,8 @@
 
 #include <stdio.h>    /* fprintf — abort-path diagnostics (grow_state/get_state/park/gopark) */
 #include <stdlib.h>   /* abort — invariant-violation fail-fast */
+#include "test_park_door.h"  /* Vela W1: park-core test door state */
+#include <time.h>     /* nanosleep — the test door's hold (fixtures only) */
 
 /* Plan 22 Ф.3 (D93): нормативный park/wake API для блокирующих операций.
  *
@@ -298,6 +300,105 @@ static inline void nova_goready(mco_coro* co) {
 
 }
 
+/* ─── Test door (Vela W1, registry 221.1 park core) ──────────────────
+ *
+ * Three points, each without a runtime event a fixture could order its
+ * steps by. The door is armed for one fiber's (scope, slot) and fires
+ * once; `armed == 0` costs one acquire load. Fixtures only.
+ *
+ *  - BEFORE_WAIT (park_door_arm(1)): after the fiber published its slot,
+ *    before the WAIT commit. The hook plays the cross-thread waker that
+ *    arrives in that window and finds NIL: it latches READY on the parking
+ *    fiber itself (nova_goready's R3, no dispatch) -- what the cancel
+ *    fan-out's nova_scope_cancel_wake_all does to a fiber it no longer
+ *    reaches. Then it HOLDS the parking fiber's thread (nanosleep loop,
+ *    10 s at most) until the fixture calls park_door_release(): without
+ *    the hold the other fiber's wake lands after the commit in practice,
+ *    and the window is never reached. The hold blocks a worker thread,
+ *    so a fixture may hold only a fiber whose partner runs elsewhere
+ *    (the supervised body runs on the main thread).
+ *  - BEFORE_MARK (park_door_arm(2)): after the caller's register_pending,
+ *    before the slot is published. The hook records what parked_co[slot]
+ *    holds there (OBS_STALE: another fiber) and plays the cancel that
+ *    reaches the slot in that window (nova_sched_cancel_pending_slot, the
+ *    per-slot body of the cancel fan-out).
+ *  - SLOT_FREED (park_door_arm(3)): no stop. The hook in
+ *    nova_scope_free_slot reports that a fiber gave its slot back (any
+ *    queue: the slot lives in the home worker's queue) -- the event after
+ *    which the next fiber of that queue reuses the slot. */
+#define NOVA_TEST_PARK_DOOR_OFF         0
+#define NOVA_TEST_PARK_DOOR_BEFORE_WAIT 1
+#define NOVA_TEST_PARK_DOOR_BEFORE_MARK 2
+#define NOVA_TEST_PARK_DOOR_SLOT_FREED  3
+#define NOVA_TEST_PARK_DOOR_OBS_FIRED   1  /* the hook ran */
+#define NOVA_TEST_PARK_DOOR_OBS_STALE   2  /* parked_co[slot] named another fiber */
+#define NOVA_TEST_PARK_DOOR_OBS_SLOT_FREED 4  /* a slot of the scope was freed */
+
+static inline void nova_sched_cancel_pending_slot(NovaFiberQueue* scope, int slot);
+
+static inline void _nova_test_park_door(int point, NovaFiberQueue* scope,
+                                        int slot, mco_coro* co) {
+    if (__atomic_load_n(&_nova_test_park_door_state.armed, __ATOMIC_ACQUIRE) != point) return;
+    if (_nova_test_park_door_state.scope != (void*)scope ||
+        _nova_test_park_door_state.slot != slot) return;
+    int obs = NOVA_TEST_PARK_DOOR_OBS_FIRED;
+    if (point == NOVA_TEST_PARK_DOOR_BEFORE_WAIT) {
+        int releases = __atomic_load_n(&_nova_test_park_door_state.releases, __ATOMIC_ACQUIRE);
+        __atomic_store_n(&_nova_test_park_door_state.held, 1, __ATOMIC_RELEASE);
+        nova_goready(co);
+        __atomic_store_n(&_nova_test_park_door_state.armed, 0, __ATOMIC_RELEASE);
+        __atomic_store_n(&_nova_test_park_door_state.observations, obs, __ATOMIC_RELEASE);
+        struct timespec tick = { 0, 50 * 1000 };
+        for (int waited = 0; waited < 10000; waited++) {
+            if (__atomic_load_n(&_nova_test_park_door_state.releases, __ATOMIC_ACQUIRE) != releases) break;
+            nanosleep(&tick, NULL);
+        }
+        __atomic_store_n(&_nova_test_park_door_state.held, 0, __ATOMIC_RELEASE);
+        return;
+    }
+    __atomic_store_n(&_nova_test_park_door_state.armed, 0, __ATOMIC_RELEASE);
+    if (point == NOVA_TEST_PARK_DOOR_BEFORE_MARK) {
+        NovaSchedState* st = nova_sched_find_state(scope);
+        if (st && slot < nova_sched_cap_acq(st)) {
+            mco_coro** pco = nova_sched_parked_co_at(st, slot);
+            mco_coro* held_co = pco ? __atomic_load_n(pco, __ATOMIC_ACQUIRE) : NULL;
+            if (held_co && held_co != co) obs |= NOVA_TEST_PARK_DOOR_OBS_STALE;
+        }
+        nova_sched_cancel_pending_slot(scope, slot);
+    }
+    __atomic_store_n(&_nova_test_park_door_state.observations, obs, __ATOMIC_RELEASE);
+}
+
+/* Arm the door for the calling fiber's next park at `point` (3: for the
+ * next slot of any queue that is given back). */
+static inline nova_unit nova_fn_park_door_arm(nova_int point) {
+    _nova_test_park_door_state.scope = (void*)_nova_active_scope;
+    _nova_test_park_door_state.slot  = _nova_active_slot;
+    /* Point 3 adds its bit to what is already there: a fixture arms it
+     * while the report of point 1 is still waiting for its reader. */
+    if (point != NOVA_TEST_PARK_DOOR_SLOT_FREED) _nova_test_park_door_state.observations = 0;
+    __atomic_store_n(&_nova_test_park_door_state.armed, (int)point, __ATOMIC_RELEASE);
+    return NOVA_UNIT;
+}
+
+/* The NOVA_TEST_PARK_DOOR_OBS_* bits of the fire, and zero them. */
+static inline nova_int nova_fn_park_door_take(void) {
+    return __atomic_exchange_n(&_nova_test_park_door_state.observations, 0, __ATOMIC_ACQ_REL);
+}
+
+/* The observations without clearing them: for the fixture's own wait on
+ * the door's report, which must not take the report away from a predicate
+ * that reads it. */
+static inline nova_int nova_fn_park_door_peek(void) {
+    return __atomic_load_n(&_nova_test_park_door_state.observations, __ATOMIC_ACQUIRE);
+}
+
+/* Let go of the fiber the door holds at point 1. */
+static inline nova_unit nova_fn_park_door_release(void) {
+    __atomic_fetch_add(&_nova_test_park_door_state.releases, 1, __ATOMIC_ACQ_REL);
+    return NOVA_UNIT;
+}
+
 typedef nova_bool (*NovaParkPredicate)(void* ctx);
 
 /* Commit the current fiber to a wait. A predicate-backed wait may finish
@@ -314,6 +415,8 @@ static inline void nova_gopark(void (*unlock_fn)(void*), void* unlock_arg,
      * SEQ_CST G1 store publishes PARKED too (single coherent observation point
      * for goready's R2 PARKED->IDLE — review fence_hazard #1). */
     nova_fiber_state_store(co, NOVA_FIBER_STATE_PARKED);
+    _nova_test_park_door(NOVA_TEST_PARK_DOOR_BEFORE_WAIT, _nova_active_scope,
+                         _nova_active_slot, co);
     /* G1 publishes PARKED before a waker can win WAIT->DISPATCHED. */
     if (pred) {
         /* Acquire a READY latch that raced the commit, then read the actual
@@ -413,6 +516,7 @@ static inline void nova_sched_park(NovaFiberQueue* scope, int slot) {
         fprintf(stderr, "nova: nova_sched_park: not in fiber context\n");
         abort();
     }
+    _nova_test_park_door(NOVA_TEST_PARK_DOOR_BEFORE_MARK, scope, slot, co);
     _nova_park_mark_slot(scope, slot, co);
     nova_gopark(NULL, NULL, NULL, NULL);
     _nova_park_clear_slot(scope, slot);
@@ -467,6 +571,7 @@ static inline void nova_sched_park_with_unlock_or_ready(NovaFiberQueue* scope, i
     /* Mark the slot (parked[] + parked_co[]) WHILE the resource lock is still
      * held by the caller (gopark releases it only post-yield). A racing waker
      * thus observes parked_co before it can reach us via the unlocked resource. */
+    _nova_test_park_door(NOVA_TEST_PARK_DOOR_BEFORE_MARK, scope, slot, co);
     _nova_park_mark_slot(scope, slot, co);
     nova_gopark(unlock_fn, unlock_arg, ready, ready_ctx);
     _nova_park_clear_slot(scope, slot);
@@ -576,6 +681,7 @@ static inline void nova_sched_park_until(NovaFiberQueue* scope, int slot,
             nova_sched_park(scope, slot); /* его же честный abort границ */
             return;
         }
+        _nova_test_park_door(NOVA_TEST_PARK_DOOR_BEFORE_MARK, scope, slot, _co656);
         _nova_park_mark_slot(scope, slot, _co656);
         if (pred(ctx)) {
             _nova_park_clear_slot(scope, slot);

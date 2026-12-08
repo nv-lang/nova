@@ -104,6 +104,7 @@ static inline void _nova_gc_remove_fiber_roots(mco_coro* co) { (void)co; }
 #define _NOVA_MCO_HEADER_OVERHEAD 8192
 #if (defined(__linux__) || defined(__APPLE__) || defined(_WIN32))
   #include "fiber_arena.h"
+  #include "test_park_door.h"  /* Vela W1: park-core test door state (inert unless armed) */
   #if NOVA_FIBER_ARENA_ENABLED
     static inline mco_desc _nova_mco_desc_init_arena(void (*entry)(mco_coro*)) {
         /* Plan 149 (review must_fix #1/#2): derive minicoro stack_size from
@@ -1365,6 +1366,9 @@ static inline void nova_scope_free_slot(NovaFiberQueue* scope, int slot) {
     scope->fiber_ctx[slot] = NULL;  /* release SpawnCtx GC root */
     __atomic_store_n(&scope->slot_lock, 0, __ATOMIC_RELEASE);
     /* sched_state parked[slot] is already false (wake cleared it). */
+    /* Test door (Vela W1): a fixture may wait for this event. Inert unless
+     * a fixture armed it. */
+    _nova_test_park_door_slot_freed((void*)scope);
 }
 
 /* Plan 221.1 №162 [REJECTED APPROACH — kept as a comment, not code, so the
