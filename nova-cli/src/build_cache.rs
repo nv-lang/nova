@@ -17,16 +17,25 @@
 //!
 //! **Ключ** = хэш(содержимое всех исходных файлов сборки + отпечаток
 //! исполняемого файла компилятора Nova + активные `#cfg`-features +
-//! target OS + mono-depth). `.c` НЕ зависит от C-тулчейна — поэтому
-//! ключ его не включает; clang запускается всегда, и его обновления
-//! применяются немедленно (нет риска устаревшего бинарника после
-//! апгрейда clang). Любое изменение входа → другой ключ → промах →
-//! полная пересборка. Кэш пишется ТОЛЬКО после успешной сборки —
+//! target OS + mono-depth + содержимое `compiler-codegen/nova_rt/**/*.{c,h}`).
+//! `.c` НЕ зависит от C-тулчейна — поэтому ключ его не включает; clang
+//! запускается всегда, и его обновления применяются немедленно (нет риска
+//! устаревшего бинарника после апгрейда clang). Любое изменение входа →
+//! другой ключ → промах → полная пересборка.
+//!
+//! Заголовки рантайма (CX5): сгенерированный `.c` — это `#include
+//! "nova_rt/nova_rt.h"` плюс код программы, т.е. заголовки входят в каждую
+//! единицу трансляции. Они не меняют текст `.c`, поэтому раньше не попадали
+//! в ключ, и правка заголовка давала «build cache hit» на программе,
+//! скомпилированной из другого рантайма. Попадание само по себе безвредно
+//! (clang перечитывает заголовки), но запись кэша обязана называть то, из
+//! чего она собрана: тот же ключ служит именем записи, и ничто не отличает
+//! запись «до правки» от записи «после». Кэш пишется ТОЛЬКО после успешной сборки —
 //! значит попадание гарантирует, что вход байт-в-байт совпадает с
 //! ранее успешно собранным (и, следовательно, успешно прошедшим
 //! type-check).
 //!
-//! Хранилище: `<repo>/target/.nova-cache/<key>.c`. v1 без eviction —
+//! Хранилище: `<repo>/target/.nova-cache/<key>.c` (v3 ключа). v1 без eviction —
 //! каталог можно удалить вручную (`target/` — disposable). Отключается
 //! через `NOVA_CACHE=0`; пропускается при `--keep-artifacts` (там
 //! нужен полный набор промежуточных артефактов реальной сборки).
@@ -77,12 +86,16 @@ pub fn compute_c_key(
     // — флаг перестал бы быть гейтом. `.c` от флага не зависит (та же
     // codegen), но право на cache-HIT — зависит.
     strict_effects: bool,
+    // CX5: каталог C-рантайма (`compiler-codegen/nova_rt`). Заголовки
+    // входят в каждую единицу трансляции — см. doc модуля.
+    runtime_dir: &Path,
 ) -> Option<String> {
     let mut h = DefaultHasher::new();
     // Версия схемы ключа — смена формата кэша инвалидирует все записи.
     // v2 (Plan 194 A2.1): `contracts_off: bool` → `contracts_mode: ContractsMode`
     // (3 варианта вместо 2) — старые v1-ключи больше не сопоставимы.
-    "nova-c-cache-v2".hash(&mut h);
+    // v3 (CX5): в ключ вошло содержимое `nova_rt/**/*.{c,h}`.
+    "nova-c-cache-v3".hash(&mut h);
 
     // Отпечаток компилятора Nova: пересборка компилятора меняет
     // кодогенерацию и ОБЯЗАНА инвалидировать кэш. mtime+size надёжно
@@ -131,6 +144,10 @@ pub fn compute_c_key(
         let bytes = std::fs::read(ef).ok()?;
         bytes.hash(&mut h);
     }
+    // CX5: содержимое рантайма на любой глубине (`libuv/include/uv.h`
+    // включают и архив, и программа). Непрочитываемое дерево — не «тот же
+    // ключ», а отсутствие ключа: полная сборка без кэша.
+    nova_codegen::source_digest::tree_digest(runtime_dir, &["c", "h"])?.hash(&mut h);
     Some(format!("{:016x}", h.finish()))
 }
 
@@ -302,17 +319,21 @@ mod tests {
     fn key_is_stable_and_content_sensitive() {
         let root = tmp_root("key");
         std::fs::create_dir_all(&root).unwrap();
+        // CX5: the key hashes `runtime_dir`; an existing empty tree is the
+        // neutral input here.
+        let rt = root.join("nova_rt");
+        std::fs::create_dir_all(&rt).unwrap();
         let a = root.join("a.nv");
         std::fs::write(&a, "module t\nfn main() -> int => 0\n").unwrap();
         let peers = vec![mk_peer(a.clone())];
 
-        let k1 = compute_c_key(&peers, &[], "windows", None, ContractsMode::Checked, &[], false).expect("key");
-        let k2 = compute_c_key(&peers, &[], "windows", None, ContractsMode::Checked, &[], false).expect("key");
+        let k1 = compute_c_key(&peers, &[], "windows", None, ContractsMode::Checked, &[], false, &rt).expect("key");
+        let k2 = compute_c_key(&peers, &[], "windows", None, ContractsMode::Checked, &[], false, &rt).expect("key");
         assert_eq!(k1, k2, "identical inputs → identical key");
 
         // Изменение содержимого файла → другой ключ.
         std::fs::write(&a, "module t\nfn main() -> int => 1\n").unwrap();
-        let k3 = compute_c_key(&peers, &[], "windows", None, ContractsMode::Checked, &[], false).expect("key");
+        let k3 = compute_c_key(&peers, &[], "windows", None, ContractsMode::Checked, &[], false, &rt).expect("key");
         assert_ne!(k1, k3, "changed source content → different key");
 
         let _ = std::fs::remove_dir_all(&root);
@@ -322,20 +343,24 @@ mod tests {
     fn key_reflects_cfg_inputs() {
         let root = tmp_root("cfg");
         std::fs::create_dir_all(&root).unwrap();
+        // CX5: the key hashes `runtime_dir`; an existing empty tree is the
+        // neutral input here.
+        let rt = root.join("nova_rt");
+        std::fs::create_dir_all(&rt).unwrap();
         let a = root.join("a.nv");
         std::fs::write(&a, "module t\nfn main() -> int => 0\n").unwrap();
         let peers = vec![mk_peer(a)];
 
-        let base = compute_c_key(&peers, &[], "windows", None, ContractsMode::Checked, &[], false).unwrap();
-        let other_target = compute_c_key(&peers, &[], "linux", None, ContractsMode::Checked, &[], false).unwrap();
+        let base = compute_c_key(&peers, &[], "windows", None, ContractsMode::Checked, &[], false, &rt).unwrap();
+        let other_target = compute_c_key(&peers, &[], "linux", None, ContractsMode::Checked, &[], false, &rt).unwrap();
         let with_feat =
-            compute_c_key(&peers, &["z3".to_string()], "windows", None, ContractsMode::Checked, &[], false).unwrap();
-        let other_depth = compute_c_key(&peers, &[], "windows", Some(900), ContractsMode::Checked, &[], false).unwrap();
+            compute_c_key(&peers, &["z3".to_string()], "windows", None, ContractsMode::Checked, &[], false, &rt).unwrap();
+        let other_depth = compute_c_key(&peers, &[], "windows", Some(900), ContractsMode::Checked, &[], false, &rt).unwrap();
         // Plan 194 A2.1: contract build-policy режим входит в ключ.
-        let other_contracts_mode = compute_c_key(&peers, &[], "windows", None, ContractsMode::Optimized, &[], false).unwrap();
+        let other_contracts_mode = compute_c_key(&peers, &[], "windows", None, ContractsMode::Optimized, &[], false, &rt).unwrap();
         // Plan 197: --strict-effects входит в ключ (иначе cache-hit тихо
         // пропускал бы check_module под флагом — см. param doc).
-        let strict_on = compute_c_key(&peers, &[], "windows", None, ContractsMode::Checked, &[], true).unwrap();
+        let strict_on = compute_c_key(&peers, &[], "windows", None, ContractsMode::Checked, &[], true, &rt).unwrap();
         assert_ne!(base, other_target, "target OS is part of the key");
         assert_ne!(base, with_feat, "active features are part of the key");
         assert_ne!(base, other_depth, "mono-depth is part of the key");
@@ -350,6 +375,8 @@ mod tests {
         // Plan 186 (D412): содержимое embed-файла входит в ключ.
         let root = tmp_root("embed");
         std::fs::create_dir_all(&root).unwrap();
+        let rt = root.join("nova_rt");
+        std::fs::create_dir_all(&rt).unwrap();
         let a = root.join("a.nv");
         std::fs::write(&a, "module t
 fn main() -> int => 0
@@ -358,15 +385,69 @@ fn main() -> int => 0
         std::fs::write(&blob, [0x48u8, 0x69]).unwrap();
         let peers = vec![mk_peer(a)];
 
-        let no_embed = compute_c_key(&peers, &[], "windows", None, ContractsMode::Checked, &[], false).unwrap();
+        let no_embed = compute_c_key(&peers, &[], "windows", None, ContractsMode::Checked, &[], false, &rt).unwrap();
         let with_embed =
-            compute_c_key(&peers, &[], "windows", None, ContractsMode::Checked, &[blob.clone()], false).unwrap();
+            compute_c_key(&peers, &[], "windows", None, ContractsMode::Checked, &[blob.clone()], false, &rt).unwrap();
         assert_ne!(no_embed, with_embed, "embed file set is part of the key");
 
         std::fs::write(&blob, [0x48u8, 0x69, 0x00]).unwrap();
         let changed =
-            compute_c_key(&peers, &[], "windows", None, ContractsMode::Checked, &[blob.clone()], false).unwrap();
+            compute_c_key(&peers, &[], "windows", None, ContractsMode::Checked, &[blob.clone()], false, &rt).unwrap();
         assert_ne!(with_embed, changed, "embed file CONTENT is part of the key");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// CX5: the generated `.c` is `#include "nova_rt/nova_rt.h"` plus the
+    /// program, so the runtime headers are part of every compilation unit.
+    /// They do not change the TEXT of the `.c`, and a key over that text
+    /// alone named one entry for two different runtimes.
+    #[test]
+    fn key_reflects_runtime_headers_at_every_depth() {
+        let root = tmp_root("runtime");
+        std::fs::create_dir_all(&root).unwrap();
+        let a = root.join("a.nv");
+        std::fs::write(&a, "module t\nfn main() -> int => 0\n").unwrap();
+        let peers = vec![mk_peer(a)];
+        let rt = root.join("nova_rt");
+        let deep = rt.join("libuv").join("include");
+        std::fs::create_dir_all(&deep).unwrap();
+        std::fs::write(rt.join("fibers.h"), b"#define NOVA_A 1\n").unwrap();
+        std::fs::write(deep.join("uv.h"), b"#define UV_A 1\n").unwrap();
+        let key = |rt: &Path| {
+            compute_c_key(&peers, &[], "linux", None, ContractsMode::Checked, &[], false, rt)
+                .expect("key")
+        };
+        let base = key(&rt);
+        assert_eq!(base, key(&rt), "identical runtime -> identical key");
+
+        // Top-level header, same length.
+        std::fs::write(rt.join("fibers.h"), b"#define NOVA_A 2\n").unwrap();
+        let top = key(&rt);
+        assert_ne!(base, top, "a runtime header is part of the key");
+
+        // Nested header, same length: the case the archive cache missed.
+        std::fs::write(deep.join("uv.h"), b"#define UV_A 2\n").unwrap();
+        let nested = key(&rt);
+        assert_ne!(top, nested, "a nested runtime header is part of the key");
+
+        // A new runtime source file is an input too.
+        std::fs::write(rt.join("extra.c"), b"int extra;\n").unwrap();
+        assert_ne!(nested, key(&rt), "a runtime source file is part of the key");
+
+        // A runtime directory that cannot be read gives NO key: a full
+        // build without the cache, never a hit on an unreadable tree.
+        assert!(compute_c_key(
+            &peers,
+            &[],
+            "linux",
+            None,
+            ContractsMode::Checked,
+            &[],
+            false,
+            &root.join("absent")
+        )
+        .is_none());
 
         let _ = std::fs::remove_dir_all(&root);
     }

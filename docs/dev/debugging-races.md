@@ -838,6 +838,17 @@ finish in 33 seconds and call a healthy crate red; a corpus baseline captured wi
 an instrumented compiler made the first diff meaningless. One form:
 **the artefact outlived its tree, and the measuring instrument did not notice.**
 
+**Header edits no longer need the clear (registry 221.1, CX5).** Every native
+cache key now hashes the CONTENT of `compiler-codegen/nova_rt/**/*.{c,h}` at
+every depth -- the runtime archive (`target/rt-archive-cache`) also folds in
+the compiler environment, the libuv archive (`target/libuv-cache`) the
+`libuv/src` and `libuv/include` trees. Before CX5 the archive hashed the top
+level of `nova_rt/` only: an edit to `libuv/include/uv.h` was served from the
+old bucket. `NOVA_CACHE=0` was never the switch for that path -- it disables
+the `.c` cache alone; `NOVA_RT_ARCHIVE=0` is the one for the archive. The
+rule above stands unchanged: the `.c` key does not know codegen flags, so an
+A/B over a flag still starts by clearing `target/.nova-cache`.
+
 **Two detectors that have actually fired, both cheap:**
 
 * *the step finished suspiciously fast* -- 33 seconds where 1897 tests need

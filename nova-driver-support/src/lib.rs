@@ -8,6 +8,7 @@ pub mod native_build;
 pub mod native_runtime;
 pub mod pkg_proxy;
 pub mod process;
+pub mod source_digest;
 pub mod resolver;
 pub mod semver;
 use anyhow::{anyhow, Result};
