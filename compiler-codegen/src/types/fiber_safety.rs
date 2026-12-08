@@ -3958,8 +3958,15 @@ fn cpp_check_call(
 // closure of the same frame captures it, or the closure itself outlives its
 // creation. `bump()` is the one shape that keeps a single holder: the
 // closure is bound to a name and every later use of that name is a direct
-// call in the frame. The marker lives in a side table keyed by the closure's
-// span. Written into the checker's `ResolvedType::Func` it would reach Д2's
+// call in the frame, or the value of a `return` — after the frame has
+// returned, the closure is the only holder (`bump()`). A closure returned
+// by a named fn of the same module is read at the call by that fn's own
+// frame: every fn is judged for what it returns, and the verdict travels to
+// the caller (`ro f = bump()` is clean when `bump()` returns a clean
+// closure). A fn of another module, an unresolved callee or a recursive
+// chain stays what it was: an unproven slot at the call (`Undecided`).
+// The marker lives in a side table keyed by the closure's span. Written into the
+// checker's `ResolvedType::Func` it would reach Д2's
 // `value_callee_effect_rows` and refuse a plain sequential call of a marked
 // closure, which the amendment forbids ("отказы — только при передаче в
 // контракт forbid и на границе").
@@ -3985,10 +3992,12 @@ fn cpp_check_call(
 // Types come from annotations and from syntax (a literal, `T { .. }`,
 // `T.new(..)`, a declared return), falling back to the checker's
 // `resolved_types`; a value of a shape none of these types is not judged.
-// A `ro` binding of an unknown type is treated as alias-safe, a `mut` one
-// as unsafe. A `handler { .. }` literal has no visible captures here.
-// Nothing crosses a fn return: a closure read in another frame is
-// `Undecided` wherever that frame is.
+// A binding of an unknown type, `ro` or `mut`, is undecidable: the marker
+// (owner's decision 2026-12-08, plan 279 P12 question 2 — before, a `ro`
+// one was read as alias-safe). A `handler { .. }` literal has no visible
+// captures here. A closure crosses a fn return inside the module by the
+// returning fn's verdict; from another module, an unresolved callee or a
+// recursive chain it is `Undecided` wherever it is read.
 // ============================================================================
 
 /// The marker effects (D493 §4; `strict_effects::MARKER_EFFECTS`). A slot
@@ -4030,6 +4039,8 @@ enum Role {
     Arg,
     /// The receiver of a method call.
     Receiver,
+    /// The value of a `return` written in the body that declared the name.
+    Return,
     /// Anything else: a read.
     Read,
 }
@@ -4074,6 +4085,8 @@ struct ClosureInfo {
     bound_name: Option<String>,
     /// `(|| { .. })()` — called where it is created.
     immediate: bool,
+    /// `return || { .. }` — the value of a `return` of its frame.
+    returned: bool,
 }
 
 enum ValueKind {
@@ -4085,8 +4098,10 @@ enum ValueKind {
     Managed,
     /// A `mut` binding whose type this pass cannot see: undecidable.
     Undecided,
-    /// A `ro` binding of a type this pass cannot see.
-    Unknown,
+    /// A `ro` binding of a type this pass cannot see: undecidable too
+    /// (owner's decision 2026-12-08, plan 279 P12: a type parameter without
+    /// a bound is not `Send` in Rust either).
+    UndecidedRo,
 }
 
 /// One fn body (or test/bench body): every name declared in it, every
@@ -4098,6 +4113,9 @@ struct Frame<'a> {
     uses: Vec<Use>,
     generics: Vec<GenericParam>,
     receiver_type: Option<TypeRef>,
+    /// The values of the frame's own `return`s (and of its trailing
+    /// expressions), for what the fn returns.
+    returns: Vec<&'a Expr>,
 }
 
 // ── Sites: what the collector hands the judge, in source order ────────────
@@ -4641,7 +4659,14 @@ impl<'a> Collector<'a> {
             None => (Vec::new(), None),
         };
         Collector {
-            frame: Frame { decls, closures: Vec::new(), uses: Vec::new(), generics, receiver_type },
+            frame: Frame {
+                decls,
+                closures: Vec::new(),
+                uses: Vec::new(),
+                generics,
+                receiver_type,
+                returns: Vec::new(),
+            },
             sites: Vec::new(),
             bd: None,
             withs_stack: Vec::new(),
@@ -4675,7 +4700,16 @@ impl<'a> Collector<'a> {
         }
     }
 
-    fn note_closure(&mut self, span: Span, free: HashSet<String>, bound: Option<Span>, bound_name: Option<String>, immediate: bool) {
+    #[allow(clippy::too_many_arguments)]
+    fn note_closure(
+        &mut self,
+        span: Span,
+        free: HashSet<String>,
+        bound: Option<Span>,
+        bound_name: Option<String>,
+        immediate: bool,
+        returned: bool,
+    ) {
         self.scopes.push(span);
         self.frame.closures.push(ClosureInfo {
             span,
@@ -4683,13 +4717,14 @@ impl<'a> Collector<'a> {
             bound,
             bound_name,
             immediate,
+            returned,
         });
     }
 
-    fn note_closure_expr(&mut self, e: &'a Expr, bound: Option<Span>, bound_name: Option<String>, immediate: bool) {
+    fn note_closure_expr(&mut self, e: &'a Expr, bound: Option<Span>, bound_name: Option<String>, role: Role) {
         let mut free = HashSet::new();
         super::capture_scan_expr(e, &mut HashSet::new(), &mut free);
-        self.note_closure(e.span, free, bound, bound_name, immediate);
+        self.note_closure(e.span, free, bound, bound_name, role == Role::Call, role == Role::Return);
     }
 
     fn block(&mut self, b: &'a Block, ic: usize) {
@@ -4697,7 +4732,13 @@ impl<'a> Collector<'a> {
             self.stmt(s, ic);
         }
         if let Some(t) = &b.trailing {
-            self.expr(t, Role::Read, ic);
+            // The trailing expression of the frame's own body is what the
+            // fn returns; inside a nested body it is an ordinary read.
+            let role = if ic == 0 { Role::Return } else { Role::Read };
+            if ic == 0 {
+                self.frame.returns.push(t);
+            }
+            self.expr(t, role, ic);
         }
     }
 
@@ -4709,7 +4750,7 @@ impl<'a> Collector<'a> {
                 if is_closure_lit(&d.value) {
                     // The closure is bound by the declaration of its name.
                     let bound = if bound_name.is_some() { self.frame.decls.last().map(|x| x.span) } else { None };
-                    self.note_closure_expr(&d.value, bound, bound_name, false);
+                    self.note_closure_expr(&d.value, bound, bound_name, Role::Read);
                 }
                 if let Some(ty) = &d.ty {
                     forbid_refs(ty, &mut self.forbids);
@@ -4734,7 +4775,13 @@ impl<'a> Collector<'a> {
             }
             Stmt::Return { value, .. } => {
                 if let Some(v) = value {
-                    self.expr(v, Role::Read, ic);
+                    // A `return` of the frame itself hands its value over;
+                    // one written in a nested body does not.
+                    let role = if ic == 0 { Role::Return } else { Role::Read };
+                    if ic == 0 {
+                        self.frame.returns.push(v);
+                    }
+                    self.expr(v, role, ic);
                 }
             }
             Stmt::Throw { value, .. } => self.expr(value, Role::Read, ic),
@@ -4787,23 +4834,26 @@ impl<'a> Collector<'a> {
     }
 
     fn expr(&mut self, e: &'a Expr, role: Role, ic: usize) {
+        // `Role::Return` is the frame's own: a `return` written in a nested
+        // body hands its value to that body, not out of the frame.
+        let role = if role == Role::Return && ic != 0 { Role::Read } else { role };
         match &e.kind {
             ExprKind::Ident(name) => {
                 self.frame.uses.push(Use { name: name.clone(), span: e.span, role, depth: ic });
             }
             ExprKind::ClosureLight { body, .. } => {
-                self.note_closure_expr(e, None, None, role == Role::Call);
+                self.note_closure_expr(e, None, None, role);
                 match body {
                     ClosureBody::Expr(be) => self.expr(be, Role::Read, ic + 1),
                     ClosureBody::Block(bb) => self.block(bb, ic + 1),
                 }
             }
             ExprKind::ClosureFull(sb) => {
-                self.note_closure_expr(e, None, None, role == Role::Call);
+                self.note_closure_expr(e, None, None, role);
                 self.fn_sig_body(sb, ic);
             }
             ExprKind::Lambda { body, .. } => {
-                self.note_closure_expr(e, None, None, role == Role::Call);
+                self.note_closure_expr(e, None, None, role);
                 self.expr(body, Role::Read, ic + 1);
             }
             ExprKind::HandlerLit { methods, .. } | ExprKind::ProtocolLit { methods, .. } => {
@@ -4846,7 +4896,7 @@ impl<'a> Collector<'a> {
                         Trailing::Fn(fsb) => {
                             let mut free = HashSet::new();
                             super::capture_scan_fn_sig_body(fsb, &mut HashSet::new(), &mut free);
-                            self.note_closure(fsb.span, free, None, None, false);
+                            self.note_closure(fsb.span, free, None, None, false, false);
                             self.fn_sig_body(fsb, ic);
                         }
                         Trailing::LegacyBlockWithParams(_) => {}
@@ -5078,15 +5128,50 @@ impl<'a> Collector<'a> {
 // The judge
 // ============================================================================
 
-struct Judge<'a> {
-    f: &'a Frame<'a>,
+/// What a named fn returns, judged on its own frame: the row of the
+/// closure it returns is known, or it is not.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RetVerdict {
+    Clean,
+    Marked,
+    Unknown,
+}
+
+/// One item of the module, collected: what a judge reads.
+struct Collected<'a> {
+    fd: Option<&'a FnDecl>,
+    frame: Frame<'a>,
+    sites: Vec<Site<'a>>,
+}
+
+/// Everything every judge of the module shares.
+struct JudgeCtx<'a> {
     type_decls: &'a HashMap<String, &'a TypeDecl>,
     fn_decls: &'a HashMap<String, Vec<&'a FnDecl>>,
     resolved_types: &'a HashMap<ExprId, super::ResolvedType>,
+    all: &'a [Collected<'a>],
+    /// A named fn's declaration, by address, to its collected frame.
+    frame_of: HashMap<usize, usize>,
+    verdicts: std::cell::RefCell<HashMap<usize, RetVerdict>>,
+    judging: std::cell::RefCell<Vec<usize>>,
+}
+
+struct Judge<'a> {
+    f: &'a Frame<'a>,
+    cx: &'a JudgeCtx<'a>,
     marked: std::cell::RefCell<HashMap<Span, bool>>,
     marking: std::cell::RefCell<Vec<Span>>,
     judged_handlers: HashSet<WithId>,
     errors: Vec<crate::diag::Diagnostic>,
+}
+
+/// `Unknown` over `Marked` over `Clean`.
+fn worst_of(vs: impl IntoIterator<Item = RetVerdict>) -> RetVerdict {
+    vs.into_iter().fold(RetVerdict::Clean, |worst, v| match (worst, v) {
+        (RetVerdict::Unknown, _) | (_, RetVerdict::Unknown) => RetVerdict::Unknown,
+        (RetVerdict::Marked, _) | (_, RetVerdict::Marked) => RetVerdict::Marked,
+        _ => RetVerdict::Clean,
+    })
 }
 
 const CURE: &str = "keep the state out of the fiber — a `#share` type (`Mutex`, `AtomicInt`), `consume`, `spawn consume` — so no marker is inferred";
@@ -5096,7 +5181,7 @@ impl<'a> Judge<'a> {
 
     fn value_kind(&self, ty: Option<TypeRef>, mutable: bool) -> ValueKind {
         let Some(ty) = ty else {
-            return if mutable { ValueKind::Undecided } else { ValueKind::Unknown };
+            return if mutable { ValueKind::Undecided } else { ValueKind::UndecidedRo };
         };
         match peel_ty(&ty) {
             TypeRef::Func { .. } => ValueKind::Fn,
@@ -5115,9 +5200,9 @@ impl<'a> Judge<'a> {
                     // `ro` binding cannot write through the capture (the
                     // checker refuses it), so it stays on the memberwise rule.
                     let share = if mutable {
-                        has_share_vouch(&ty, self.type_decls, 0)
+                        has_share_vouch(&ty, self.cx.type_decls, 0)
                     } else {
-                        crate::protocols::share_check::is_mut_alias_safe(&ShareQ(self.type_decls), &ty)
+                        crate::protocols::share_check::is_mut_alias_safe(&ShareQ(self.cx.type_decls), &ty)
                     };
                     if share { ValueKind::Share } else { ValueKind::Managed }
                 }
@@ -5188,7 +5273,7 @@ impl<'a> Judge<'a> {
             ExprKind::SelfAccess => self.f.receiver_type.clone(),
             ExprKind::Member { obj, name } => {
                 let ty = self.expr_type(obj, depth + 1)?;
-                let td = *self.type_decls.get(named_base(&ty)?)?;
+                let td = *self.cx.type_decls.get(named_base(&ty)?)?;
                 td_field_ty(td, name)
             }
             ExprKind::TurboFish { base, type_args } => Some(TypeRef::Named {
@@ -5245,7 +5330,7 @@ impl<'a> Judge<'a> {
             ExprKind::Try(inner) | ExprKind::RefArg(inner) => self.expr_type(inner, depth + 1),
             _ => {
                 if e.id.is_set() {
-                    self.resolved_types.get(&e.id).and_then(|rt| rt_to_typeref(rt))
+                    self.cx.resolved_types.get(&e.id).and_then(|rt| rt_to_typeref(rt))
                 } else {
                     None
                 }
@@ -5330,7 +5415,7 @@ impl<'a> Judge<'a> {
             }
             _ => return None,
         };
-        let candidates = self.fn_decls.get(name)?;
+        let candidates = self.cx.fn_decls.get(name)?;
         let recv = recv.as_deref();
         candidates.iter().copied().find(|fd| {
             let arity = |fd: &FnDecl| argc.map(|n| fd.params.len() == n).unwrap_or(true);
@@ -5349,7 +5434,7 @@ impl<'a> Judge<'a> {
             } else {
                 format!("the local `{}`", d.name)
             };
-            let row = fn_row_of_type(ty, self.type_decls, &self.f.generics, what, d.is_param.then(|| d.name.clone()));
+            let row = fn_row_of_type(ty, self.cx.type_decls, &self.f.generics, what, d.is_param.then(|| d.name.clone()));
             // The annotation is a lower bound; where the value is visible in
             // this frame, its own row is the truth about it.
             if !d.is_param {
@@ -5370,13 +5455,13 @@ impl<'a> Judge<'a> {
             }
         }
         if let Some(ty) = self.decl_src_ty(di) {
-            return slot_of_type(&ty, self.type_decls, &self.f.generics, &format!("a value received through `{}` (a channel or a task list)", d.name));
+            return slot_of_type(&ty, self.cx.type_decls, &self.f.generics, &format!("a value received through `{}` (a channel or a task list)", d.name));
         }
         // A local whose value this pass cannot read: fn-typed per the checker
         // — an unproven slot.
         self.f.decls[di]
             .init
-            .and_then(|i| i.id.is_set().then(|| i.id).and_then(|id| self.resolved_types.get(&id)))
+            .and_then(|i| i.id.is_set().then(|| i.id).and_then(|id| self.cx.resolved_types.get(&id)))
             .map(|_| Row::Slot { proven: false, missing: markers().to_vec(), what: format!("the local `{}`", d.name), param: None })
     }
 
@@ -5406,36 +5491,44 @@ impl<'a> Judge<'a> {
             ExprKind::HandlerLit { .. } => Some(Row::Exact { marked: false }),
             ExprKind::Ident(name) => match self.decl_at(name, e.span.start) {
                 Some(di) => self.row_of_decl(di, depth),
-                None => self.fn_decls.get(name).map(|c| Row::Exact { marked: Self::decl_marked(c[0]) }),
+                None => self.cx.fn_decls.get(name).map(|c| Row::Exact { marked: Self::decl_marked(c[0]) }),
             },
             ExprKind::Path(p) => {
                 let n = p.last()?;
                 match self.decl_at(n, e.span.start) {
                     Some(di) => self.row_of_decl(di, depth),
-                    None => self.fn_decls.get(n).map(|c| Row::Exact { marked: Self::decl_marked(c[0]) }),
+                    None => self.cx.fn_decls.get(n).map(|c| Row::Exact { marked: Self::decl_marked(c[0]) }),
                 }
             }
             ExprKind::Member { obj, name } => {
                 let ty = self.expr_type(obj, depth)?;
                 let base = named_base(&ty)?;
-                let td = *self.type_decls.get(base)?;
+                let td = *self.cx.type_decls.get(base)?;
                 let fty = td_field_ty(td, name)?;
-                slot_of_type(&fty, self.type_decls, &self.f.generics, &format!("the field `{name}` of `{base}`"))
+                slot_of_type(&fty, self.cx.type_decls, &self.f.generics, &format!("the field `{name}` of `{base}`"))
             }
             ExprKind::TurboFish { base, .. } => self.row_of_expr(base, depth + 1),
             ExprKind::Try(inner) | ExprKind::RefArg(inner) => self.row_of_expr(inner, depth + 1),
             ExprKind::Call { func, .. } => {
-                // A closure that left its frame through a return: the declared
-                // return row is a slot.
-                let fd = self.callee_decl(func, None)?;
+                // A closure that left its frame through a return of a named
+                // fn of this module: the row it was created with (plan 279
+                // P12, holders counted at creation).
+                let picked = self.callee_decl(func, None);
+                match self.verdict_of_call(func, picked) {
+                    RetVerdict::Clean => return Some(Row::Exact { marked: false }),
+                    RetVerdict::Marked => return Some(Row::Exact { marked: true }),
+                    RetVerdict::Unknown => {}
+                }
+                // Any other return: the declared return row is a slot.
+                let fd = picked?;
                 let ret = fd.return_type.as_ref()?;
-                slot_of_type(ret, self.type_decls, &fd.generics, &format!("the return of `{}`", fd.name))
+                slot_of_type(ret, self.cx.type_decls, &fd.generics, &format!("the return of `{}`", fd.name))
             }
             _ => {
                 if !e.id.is_set() {
                     return None;
                 }
-                match self.resolved_types.get(&e.id) {
+                match self.cx.resolved_types.get(&e.id) {
                     Some(super::ResolvedType::Func { .. }) => {
                         Some(Row::Slot { proven: false, missing: markers().to_vec(), what: "a fn-typed value".to_string(), param: None })
                     }
@@ -5479,10 +5572,16 @@ impl<'a> Judge<'a> {
             let mutable = self.f.decls[di].mutable;
             match self.value_kind(self.decl_ty(di, 0), mutable) {
                 ValueKind::Managed => {}
-                ValueKind::Undecided => return true,
+                // A binding of a type this pass cannot see, `ro` too.
+                ValueKind::Undecided | ValueKind::UndecidedRo => return true,
                 _ => continue,
-            }
+            };
             if self.touched_after(di, c.span) || self.other_closure_captures(idx, di) || self.escapes(idx) {
+                return true;
+            }
+            // A returned closure leaves its frame — a parameter of that
+            // frame does not: the caller's own binding holds it still.
+            if c.returned && self.f.decls[di].is_param {
                 return true;
             }
         }
@@ -5520,7 +5619,7 @@ impl<'a> Judge<'a> {
     fn escapes(&self, idx: usize) -> bool {
         let c = &self.f.closures[idx];
         let (Some(let_span), Some(name)) = (&c.bound, &c.bound_name) else {
-            return !c.immediate;
+            return !(c.immediate || c.returned);
         };
         self.f.uses.iter().any(|u| {
             if &u.name != name || u.span.start < c.span.end {
@@ -5531,10 +5630,75 @@ impl<'a> Judge<'a> {
                 return false;
             }
             // A call is "direct" only in the body that declared the name:
-            // `bump()` written inside a `spawn` body is still one holder.
-            u.role != Role::Call || u.depth > self.f.decls[di].depth
+            // `bump()` written inside a `spawn` body is still one holder. The
+            // value of the frame's own `return` leaves the frame, which then
+            // holds nothing (`let f = || { .. }; return f`).
+            let own = u.depth == self.f.decls[di].depth;
+            !(own && matches!(u.role, Role::Call | Role::Return))
         })
     }
+
+// ── what a named fn returns ─────────────────────────────────────────
+
+fn verdict_of(&self, fd: &'a FnDecl) -> RetVerdict {
+    let key = std::ptr::from_ref(fd) as usize;
+    if let Some(v) = self.cx.verdicts.borrow().get(&key) {
+        return *v;
+    }
+    let Some(ci) = self.cx.frame_of.get(&key).copied() else { return RetVerdict::Unknown };
+    if self.cx.judging.borrow().contains(&key) {
+        // A recursive chain: undecidable.
+        return RetVerdict::Unknown;
+    }
+    self.cx.judging.borrow_mut().push(key);
+    let v = self.for_frame(ci).returned_row();
+    self.cx.judging.borrow_mut().pop();
+    self.cx.verdicts.borrow_mut().insert(key, v);
+    v
+}
+
+/// Every named fn a call resolves to must answer the same.
+fn verdict_of_call(&self, func: &Expr, picked: Option<&'a FnDecl>) -> RetVerdict {
+    let Some(fd) = picked else { return RetVerdict::Unknown };
+    let name = match &func.kind {
+        ExprKind::TurboFish { base, .. } => return self.verdict_of_call(base, picked),
+        ExprKind::Ident(n) | ExprKind::Member { name: n, .. } => n.clone(),
+        ExprKind::Path(p) => p.last().cloned().unwrap_or_default(),
+        _ => return RetVerdict::Unknown,
+    };
+    let Some(group) = self.cx.fn_decls.get(&name) else { return RetVerdict::Unknown };
+    worst_of(
+        group
+            .iter()
+            .filter(|c| c.receiver.is_some() == fd.receiver.is_some())
+            .map(|c| self.verdict_of(c)),
+    )
+}
+
+fn for_frame(&self, ci: usize) -> Judge<'a> {
+    Judge {
+        f: &self.cx.all[ci].frame,
+        cx: self.cx,
+        marked: std::cell::RefCell::new(HashMap::new()),
+        marking: std::cell::RefCell::new(Vec::new()),
+        judged_handlers: HashSet::new(),
+        errors: Vec::new(),
+    }
+}
+
+/// The verdict on this frame: over every value it returns, the worst
+/// row. Nothing fn-shaped returned: unknown (the declared return row is
+/// a slot, as before).
+fn returned_row(&self) -> RetVerdict {
+    if self.f.returns.is_empty() {
+        return RetVerdict::Unknown;
+    }
+    worst_of(self.f.returns.iter().map(|e| match self.row_of_expr(e, 0) {
+        Some(Row::Exact { marked: false }) => RetVerdict::Clean,
+        Some(Row::Exact { marked: true }) => RetVerdict::Marked,
+        _ => RetVerdict::Unknown,
+    }))
+}
 
     // ── Э3.в: refusals ─────────────────────────────────────────────────
 
@@ -5635,14 +5799,14 @@ impl<'a> Judge<'a> {
         let Some(fd) = self.callee_decl(func, Some(argc)) else { return };
         for (p, a) in fd.params.iter().zip(args.iter()) {
             if let Some(Row::Slot { proven: true, .. }) =
-                fn_row_of_type(&p.ty, self.type_decls, &fd.generics, String::new(), None)
+                fn_row_of_type(&p.ty, self.cx.type_decls, &fd.generics, String::new(), None)
             {
                 let row = self.row_of_expr(a, 0);
                 let target = format!(
                     "`{}`'s parameter `{}` (row `{}`)",
                     fd.name,
                     p.name,
-                    render_fn_row(&carrier_fn_type(&p.ty, self.type_decls, 0).map(|(t, _)| t).unwrap_or_else(|| p.ty.clone()))
+                    render_fn_row(&carrier_fn_type(&p.ty, self.cx.type_decls, 0).map(|(t, _)| t).unwrap_or_else(|| p.ty.clone()))
                 );
                 let value = Self::describe_value(a);
                 self.refuse_unfit(&row, a.span, &value, &target, "E_FIBER_UNSAFE_ARG");
@@ -5650,7 +5814,7 @@ impl<'a> Judge<'a> {
         }
         if let (Some(span), Some(p)) = (trailing_fn, fd.params.last()) {
             if let Some(Row::Slot { proven: true, .. }) =
-                fn_row_of_type(&p.ty, self.type_decls, &fd.generics, String::new(), None)
+                fn_row_of_type(&p.ty, self.cx.type_decls, &fd.generics, String::new(), None)
             {
                 let row = Some(Row::Exact { marked: self.closure_marked(span) });
                 let target = format!("`{}`'s parameter `{}`", fd.name, p.name);
@@ -5672,7 +5836,7 @@ impl<'a> Judge<'a> {
         target: &str,
         code: &str,
     ) {
-        let Some(Row::Slot { proven: true, .. }) = fn_row_of_type(slot, self.type_decls, generics, String::new(), None) else {
+        let Some(Row::Slot { proven: true, .. }) = fn_row_of_type(slot, self.cx.type_decls, generics, String::new(), None) else {
             return;
         };
         let row = self.row_of_expr(value, 0);
@@ -5685,12 +5849,12 @@ impl<'a> Judge<'a> {
     fn check_send(&mut self, obj: &Expr, value: &Expr) {
         let Some(ty) = self.expr_type(obj, 0) else { return };
         let Some(elem) = self.elem_of_seq_like(&ty, true) else { return };
-        let Some(Row::Slot { proven, missing, .. }) = fn_row_of_type(&elem, self.type_decls, &self.f.generics, String::new(), None) else {
+        let Some(Row::Slot { proven, missing, .. }) = fn_row_of_type(&elem, self.cx.type_decls, &self.f.generics, String::new(), None) else {
             return;
         };
         if !proven {
             // A named carrier is rendered as the fn type it stands for.
-            let row = carrier_fn_type(&elem, self.type_decls, 0).map(|(t, _)| t).unwrap_or_else(|| elem.clone());
+            let row = carrier_fn_type(&elem, self.cx.type_decls, 0).map(|(t, _)| t).unwrap_or_else(|| elem.clone());
             let msg = format!(
                 "[E_FIBER_UNSAFE_CALL] `send` at a fiber boundary — the channel's element row `{}` \
                  has no `forbid {}` (D493 §2, amendment of 2026-12-08; NOVA_EXCLUSIVE=1): \
@@ -5746,7 +5910,7 @@ impl<'a> Judge<'a> {
                 }
                 Site::Handler { .. } => {}
                 Site::RecordField { type_name, field, value } => {
-                    let Some(td) = self.type_decls.get(*type_name).copied() else { continue };
+                    let Some(td) = self.cx.type_decls.get(*type_name).copied() else { continue };
                     let Some(fty) = td_field_ty(td, field) else { continue };
                     let target = format!("field `{field}` of `{type_name}`");
                     self.check_slot_store(&fty, &self.f.generics, value, &target);
@@ -5754,7 +5918,7 @@ impl<'a> Judge<'a> {
                 Site::FieldAssign { obj, field, value } => {
                     let Some(ty) = self.expr_type(obj, 0) else { continue };
                     let Some(base) = named_base(&ty) else { continue };
-                    let Some(td) = self.type_decls.get(base).copied() else { continue };
+                    let Some(td) = self.cx.type_decls.get(base).copied() else { continue };
                     let Some(fty) = td_field_ty(td, field) else { continue };
                     let target = format!("field `{field}` of `{base}`");
                     self.check_slot_store(&fty, &self.f.generics, value, &target);
@@ -5850,6 +6014,8 @@ pub fn check_exclusive(
     known.extend(type_decls.keys().cloned());
 
     let mut all_closures: Vec<Span> = Vec::new();
+    let mut collected: Vec<Collected<'_>> = Vec::new();
+    let mut forbids_of: Vec<(Option<&FnDecl>, Vec<(&TypeRef, &TypeRef)>)> = Vec::new();
     for item in &module.items {
         let mut col = match item {
             Item::Fn(fd) => {
@@ -5857,7 +6023,10 @@ pub fn check_exclusive(
                 match &fd.body {
                     FnBody::Block(b) => col.block(b, 0),
                     // `fn f(..) => expr`
-                    FnBody::Expr(e) => col.expr(e, Role::Read, 0),
+                    FnBody::Expr(e) => {
+                        col.frame.returns.push(e);
+                        col.expr(e, Role::Return, 0);
+                    }
                     FnBody::External => continue,
                 }
                 col
@@ -5875,20 +6044,36 @@ pub fn check_exclusive(
             _ => continue,
         };
         all_closures.extend(col.scopes.iter().copied());
-        check_forbid_names(col.fd, &col.forbids, &known, errors);
-        // Type fields are module-level: their `forbid` is checked once below.
-        let frame = col.frame;
+        forbids_of.push((col.fd, std::mem::take(&mut col.forbids)));
+        collected.push(Collected { fd: col.fd, frame: col.frame, sites: col.sites });
+    }
+    let mut frame_of: HashMap<usize, usize> = HashMap::new();
+    for (ci, c) in collected.iter().enumerate() {
+        if let Some(fd) = c.fd {
+            frame_of.insert(std::ptr::from_ref(fd) as usize, ci);
+        }
+    }
+    let cx = JudgeCtx {
+        type_decls: &type_decls,
+        fn_decls: &fn_decls,
+        resolved_types,
+        all: &collected,
+        frame_of,
+        verdicts: std::cell::RefCell::new(HashMap::new()),
+        judging: std::cell::RefCell::new(Vec::new()),
+    };
+    // Type fields are module-level: their `forbid` is checked once below.
+    for (ci, (fd, forbids)) in forbids_of.iter().enumerate() {
+        check_forbid_names(*fd, forbids, &known, errors);
         let mut judge = Judge {
-            f: &frame,
-            type_decls: &type_decls,
-            fn_decls: &fn_decls,
-            resolved_types,
+            f: &collected[ci].frame,
+            cx: &cx,
             marked: std::cell::RefCell::new(HashMap::new()),
             marking: std::cell::RefCell::new(Vec::new()),
             judged_handlers: HashSet::new(),
             errors: Vec::new(),
         };
-        judge.run(&col.sites);
+        judge.run(&collected[ci].sites);
         errors.extend(judge.errors);
     }
     for item in &module.items {
@@ -6108,6 +6293,19 @@ mod exclusive_tests {
              §2, amendment of 2026-12-08; NOVA_EXCLUSIVE=1). Fix: add `forbid Exclusive` to \
              the row of that slot."
         );
+    }
+
+    // Plan 279 P12: what a frame returns is the worst row over every value
+    // it returns; nothing returned is not a proof (the declared return row
+    // stays an unproven slot).
+    #[test]
+    fn returned_verdict_is_the_worst_row() {
+        assert_eq!(worst_of([]), RetVerdict::Clean);
+        assert_eq!(worst_of([RetVerdict::Clean, RetVerdict::Clean]), RetVerdict::Clean);
+        assert_eq!(worst_of([RetVerdict::Clean, RetVerdict::Marked]), RetVerdict::Marked);
+        assert_eq!(worst_of([RetVerdict::Marked, RetVerdict::Clean]), RetVerdict::Marked);
+        assert_eq!(worst_of([RetVerdict::Clean, RetVerdict::Unknown]), RetVerdict::Unknown);
+        assert_eq!(worst_of([RetVerdict::Unknown, RetVerdict::Marked]), RetVerdict::Unknown);
     }
 
     #[test]

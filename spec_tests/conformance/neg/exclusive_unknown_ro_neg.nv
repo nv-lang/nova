@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Plan 279 P12 (D493 §4, amendment 2026-12-08), owner's decision 2026-12-08,
+// question 2: a capture whose type the capture analysis cannot read is
+// UNSAFE for a `ro` binding too. `excl_tag` is bound without an annotation
+// from `excl_mk()`, a call through a fn VALUE: the analysis of the frame
+// sees neither an annotation nor a named callee, so the type — and with it
+// the number of holders — is undecidable. Before P12 such a `ro` binding
+// was read as alias-safe and the closure crossed the fiber boundary with no
+// marker; a type parameter without a bound is not `Send` in Rust either.
+// Now the marker is inferred (`Undecided` at creation, no error there) and
+// the boundary refuses the call. The `mut` twin behaved so before P12
+// already: neg/exclusive_unknown_mut_neg.nv.
+//
+// Switched: fires only with `NOVA_EXCLUSIVE=1`.
+//
+//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
+
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+
+module neg.exclusive_unknown_ro_neg
+
+fn excl_hold(excl_mk fn() -> int) {
+    ro excl_tag = excl_mk()
+    ro excl_g = || { println("${excl_tag}") }
+    supervised {
+        spawn {
+            // nova:expect E_FIBER_UNSAFE_CALL -- `excl_tag` is of a type the analysis cannot read: undecidable, the marker
+            excl_g()
+        }
+    }
+}
+
+fn main() {
+    excl_hold(fn() -> int { 7 })
+}

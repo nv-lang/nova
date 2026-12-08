@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Plan 279 P12 (D493 §4, amendment 2026-12-08), owner's decision 2026-12-08,
+// question 2, the `mut` twin of neg/exclusive_unknown_ro_neg.nv: a capture
+// of an unreadable type (the result of a call through a fn value) is unsafe
+// for a `mut` binding (as before P12) as it now is for a `ro` one.
+//
+// Switched: fires only with `NOVA_EXCLUSIVE=1`.
+//
+//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
+
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+
+module neg.exclusive_unknown_mut_neg
+
+fn excl_hold(excl_mk fn() -> int) {
+    mut excl_tag = excl_mk()
+    ro excl_g = || { excl_tag += 1; println("${excl_tag}") }
+    supervised {
+        spawn {
+            // nova:expect E_FIBER_UNSAFE_CALL -- `excl_tag` is of a type the analysis cannot read: undecidable, the marker
+            excl_g()
+        }
+    }
+}
+
+fn main() {
+    excl_hold(fn() -> int { 7 })
+}
