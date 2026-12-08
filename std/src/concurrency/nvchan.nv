@@ -683,6 +683,8 @@ fn Chan[T] mut @park_send() -> () {
                 ParkOutcome.ParkWoken => {}
                 ParkOutcome.ParkTimedOut => {}
             }
+            // Only the owner releases the slot: either while it is still
+            // unclaimed (2), or after the waker has copied the token (4).
             if !@send_hint_seq.exchange_if(2, 0) {
                 // The waker owns the token fields while the slot is claimed.
                 // Its 3 -> 4 section has no suspension point.
@@ -1437,6 +1439,31 @@ export fn ChanRx[T] @is_closed() -> bool {
     ro result = ch.closed.load()
     guard.unlock()
     result
+}
+
+// ── observability for fixtures ───────────────────────────────────────────
+
+/// The state of the receive wake hint: 0 free, 1 reserved, 2 armed (a
+/// receiver is parked on it), 3 claimed by a waker, 4 spent.
+/// Observability for fixtures, not a stable API.
+#unstable
+export fn ChanRx @recv_hint_state() -> int {
+    ro ch = @ch
+    ch.recv_hint_seq.load()
+}
+
+/// The state of the send wake hint, same encoding. Through either half:
+/// a receiver holds only `ChanRx`, a sender only `ChanTx`.
+#unstable
+export fn ChanRx @send_hint_state() -> int {
+    ro ch = @ch
+    ch.send_hint_seq.load()
+}
+
+#unstable
+export fn ChanTx @send_hint_state() -> int {
+    ro ch = @ch
+    ch.send_hint_seq.load()
 }
 
 // ── timer channel (D94: the timeout is an ordinary receive arm) ──────────
