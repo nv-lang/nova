@@ -1,0 +1,434 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT sync timeout vs cancel ok
+//
+// Rule V6 of docs/dev/mn-coding-conventions.md section 16 (one outcome per
+// wait): the timer of a timed wait and the cancel of its scope race for one
+// waiter, and whichever wins, the other leaves no trace. The waiter A lives
+// in a cancelled scope; once it is in its timed wait, the canceller sleeps
+// k milliseconds (k = 0..2T-1, stepping with the round counter) and cancels.
+// So over the rounds the cancel lands before the deadline, at it, and after
+// it.
+//
+// Pinned per site, when every fiber of the round is done:
+//   - A either returned from the wait (by its timer, `returned` is set only
+//     on that path, and what it got it gave back) or took its CANCEL;
+//   - the primitive is consistent: free lock, the one permit where it
+//     belongs, a latch at zero;
+//   - over the site, both outcomes did happen (otherwise the race was not
+//     exercised and the fixture says so).
+//
+// Sites: Mutex.lock_for, RwLock.read_for, RwLock.write_for,
+// ReentrantMutex.lock_for, Semaphore.acquire_for, CountDownLatch.await_for,
+// Barrier.wait_for.
+//
+// Time is the subject of this fixture: the deadline is the racing event.
+// The sites run one after another, ROUNDS rounds each.
+
+module standalone.sync_timeout_vs_cancel_stress
+
+import std.runtime.sync.{Mutex, RwLock, ReentrantMutex, Semaphore, CountDownLatch, Barrier, AtomicBoolCell, AtomicIntCell}
+import std.concurrency.nvchan.{Chan}
+import std.time.duration
+
+// The deadline of every timed wait of the race.
+const T_MS int = 10
+// The second party's Barrier wait: it is alone when A left the round.
+const ALONE_MS int = 5
+const ROUNDS int = 60
+// Longer than any round: the holder's take of its primitive.
+fn long() -> Duration => 10.to_seconds()
+fn deadline() -> Duration => T_MS.to_millis()
+
+// Delay of the canceller of round r: 0..2T-1 ms, stepping with r, so
+// that the cancel lands on both sides of the deadline.
+fn delay_ms(r int) -> int {
+    r % (2 * T_MS)
+}
+
+// The canceller: waits for the holder and A to be in place (three hops of
+// the `sync` channel), then races the deadline. The controller after it
+// lets the round settle before the holder gives the primitive back.
+fn canceller(sync ChanRx[int], r int, tok CancelToken, a_done ChanRx[int], go ChanTx[int]) -> () {
+    mut k = 0
+    while k < 3 {
+        match sync.recv() {
+            Some(_) => ()
+            None => ()
+        }
+        k = k + 1
+    }
+    delay_ms(r).to_millis().sleep()
+    tok.cancel("timeout vs cancel probe")
+    match a_done.recv() {
+        Some(_) => ()
+        None => ()
+    }
+    go.send(1)
+}
+
+
+fn site_mutex(seed_unused AtomicIntCell, bad AtomicIntCell, n_return AtomicIntCell, n_cancel AtomicIntCell) -> () {
+    mut r = 0
+    while r < ROUNDS {
+        ro m = Mutex.new()
+        ro tok = CancelToken.new()
+        ro sync = Chan[int].new(3)
+        ro a_done = Chan[int].new(1)
+        ro go = Chan[int].new(1)
+        ro returned = AtomicBoolCell.new(false)
+        ro rr = r
+        supervised {
+            spawn { canceller(sync.rx, rr, tok, a_done.rx, go.tx) }
+            spawn {
+                ro locked = m.lock_for(long())
+                sync.tx.send(1)
+                match go.rx.recv() {
+                    Some(_) => ()
+                    None => ()
+                }
+                m.unlock()
+            }
+            spawn {
+                sync.tx.send(1)
+                supervised(cancel: tok) {
+                    spawn {
+                        sync.tx.send(1)
+                        ro got = m.lock_for(deadline())
+                        returned.store(true)
+                        if got {
+                            m.unlock()
+                        }
+                    }
+                }
+                a_done.tx.send(1)
+            }
+        }
+        if returned.load() {
+            n_return.fetch_add(1)
+        } else {
+            n_cancel.fetch_add(1)
+        }
+        if !m.try_lock() {
+            bad.fetch_add(1)
+        } else {
+            m.unlock()
+        }
+        r = r + 1
+    }
+}
+
+fn site_rwlock(kind int, bad AtomicIntCell, n_return AtomicIntCell, n_cancel AtomicIntCell) -> () {
+    mut r = 0
+    while r < ROUNDS {
+        ro rw = RwLock.new()
+        ro tok = CancelToken.new()
+        ro sync = Chan[int].new(3)
+        ro a_done = Chan[int].new(1)
+        ro go = Chan[int].new(1)
+        ro returned = AtomicBoolCell.new(false)
+        ro rr = r
+        supervised {
+            spawn { canceller(sync.rx, rr, tok, a_done.rx, go.tx) }
+            spawn {
+                // kind 0: the holder writes and A reads; kind 1: the other way.
+                ro hd = if kind == 0 { rw.write_for(long()) } else { rw.read_for(long()) }
+                sync.tx.send(1)
+                match go.rx.recv() {
+                    Some(_) => ()
+                    None => ()
+                }
+                if kind == 0 {
+                    rw.write_unlock()
+                } else {
+                    rw.read_unlock()
+                }
+            }
+            spawn {
+                sync.tx.send(1)
+                supervised(cancel: tok) {
+                    spawn {
+                        sync.tx.send(1)
+                        ro got = if kind == 0 { rw.read_for(deadline()) } else { rw.write_for(deadline()) }
+                        returned.store(true)
+                        if got {
+                            if kind == 0 {
+                                rw.read_unlock()
+                            } else {
+                                rw.write_unlock()
+                            }
+                        }
+                    }
+                }
+                a_done.tx.send(1)
+            }
+        }
+        if returned.load() {
+            n_return.fetch_add(1)
+        } else {
+            n_cancel.fetch_add(1)
+        }
+        if rw.reader_count() != 0 || rw.is_write_locked() || !rw.try_write() {
+            bad.fetch_add(1)
+        } else {
+            rw.write_unlock()
+        }
+        r = r + 1
+    }
+}
+
+fn site_reentrant(bad AtomicIntCell, n_return AtomicIntCell, n_cancel AtomicIntCell) -> () {
+    mut r = 0
+    while r < ROUNDS {
+        mut rm = ReentrantMutex.new()
+        ro tok = CancelToken.new()
+        ro sync = Chan[int].new(3)
+        ro a_done = Chan[int].new(1)
+        ro go = Chan[int].new(1)
+        ro returned = AtomicBoolCell.new(false)
+        ro rr = r
+        supervised {
+            spawn { canceller(sync.rx, rr, tok, a_done.rx, go.tx) }
+            spawn {
+                ro locked = rm.lock_for(long())
+                sync.tx.send(1)
+                match go.rx.recv() {
+                    Some(_) => ()
+                    None => ()
+                }
+                rm.unlock()
+            }
+            spawn {
+                sync.tx.send(1)
+                supervised(cancel: tok) {
+                    spawn {
+                        sync.tx.send(1)
+                        ro got = rm.lock_for(deadline())
+                        returned.store(true)
+                        if got {
+                            rm.unlock()
+                        }
+                    }
+                }
+                a_done.tx.send(1)
+            }
+        }
+        if returned.load() {
+            n_return.fetch_add(1)
+        } else {
+            n_cancel.fetch_add(1)
+        }
+        if rm.lock_count() != 0 || !rm.try_lock() {
+            bad.fetch_add(1)
+        } else {
+            rm.unlock()
+        }
+        r = r + 1
+    }
+}
+
+fn site_semaphore(bad AtomicIntCell, n_return AtomicIntCell, n_cancel AtomicIntCell) -> () {
+    mut r = 0
+    while r < ROUNDS {
+        mut sem = Semaphore.new(0)
+        ro tok = CancelToken.new()
+        ro sync = Chan[int].new(3)
+        ro a_done = Chan[int].new(1)
+        ro go = Chan[int].new(1)
+        ro returned = AtomicBoolCell.new(false)
+        ro rr = r
+        supervised {
+            spawn { canceller(sync.rx, rr, tok, a_done.rx, go.tx) }
+            spawn {
+                sync.tx.send(1)
+                match go.rx.recv() {
+                    Some(_) => ()
+                    None => ()
+                }
+                // The release is the handoff: it comes when the round has
+                // settled, so a permit is never handed to a cancelled waiter.
+                sem.release()
+            }
+            spawn {
+                sync.tx.send(1)
+                supervised(cancel: tok) {
+                    spawn {
+                        sync.tx.send(1)
+                        // Nothing to wait for: the permit is released only
+                        // after the race. A's wait ends by its timer.
+                        ro got = sem.acquire_for(deadline())
+                        returned.store(true)
+                        if got {
+                            sem.release()
+                        }
+                    }
+                }
+                a_done.tx.send(1)
+            }
+        }
+        if returned.load() {
+            n_return.fetch_add(1)
+        } else {
+            n_cancel.fetch_add(1)
+        }
+        // The holder's permit is on the semaphore, never taken by A.
+        if sem.available_permits() != 1 {
+            bad.fetch_add(1)
+        }
+        r = r + 1
+    }
+}
+
+fn site_latch(bad AtomicIntCell, n_return AtomicIntCell, n_cancel AtomicIntCell) -> () {
+    mut r = 0
+    while r < ROUNDS {
+        mut latch = CountDownLatch.new(1)
+        ro tok = CancelToken.new()
+        ro sync = Chan[int].new(3)
+        ro a_done = Chan[int].new(1)
+        ro go = Chan[int].new(1)
+        ro returned = AtomicBoolCell.new(false)
+        ro rr = r
+        supervised {
+            spawn { canceller(sync.rx, rr, tok, a_done.rx, go.tx) }
+            spawn {
+                sync.tx.send(1)
+                match go.rx.recv() {
+                    Some(_) => ()
+                    None => ()
+                }
+                latch.count_down()
+            }
+            spawn {
+                sync.tx.send(1)
+                supervised(cancel: tok) {
+                    spawn {
+                        sync.tx.send(1)
+                        ro got = latch.await_for(deadline())
+                        returned.store(true)
+                    }
+                }
+                a_done.tx.send(1)
+            }
+        }
+        if returned.load() {
+            n_return.fetch_add(1)
+        } else {
+            n_cancel.fetch_add(1)
+        }
+        if latch.current_count() != 0 {
+            bad.fetch_add(1)
+        }
+        r = r + 1
+    }
+}
+
+fn site_barrier(n_return AtomicIntCell, n_cancel AtomicIntCell) -> () {
+    mut r = 0
+    while r < ROUNDS {
+        mut bar = Barrier.new(2)
+        ro tok = CancelToken.new()
+        ro sync = Chan[int].new(3)
+        ro a_done = Chan[int].new(1)
+        ro go = Chan[int].new(1)
+        ro returned = AtomicBoolCell.new(false)
+        ro rr = r
+        supervised {
+            spawn { canceller(sync.rx, rr, tok, a_done.rx, go.tx) }
+            spawn {
+                sync.tx.send(1)
+                match go.rx.recv() {
+                    Some(_) => ()
+                    None => ()
+                }
+                // The second party arrives when the round has settled; it
+                // is alone whenever A left the round, and A's timeout breaks
+                // the barrier (the primitive's contract): then there is no
+                // round left to join.
+                if !bar.is_broken() {
+                    match bar.wait_for(ALONE_MS.to_millis()) {
+                        Some(_) => ()
+                        None => ()
+                    }
+                }
+            }
+            spawn {
+                sync.tx.send(1)
+                supervised(cancel: tok) {
+                    spawn {
+                        sync.tx.send(1)
+                        match bar.wait_for(deadline()) {
+                            Some(_) => ()
+                            None => ()
+                        }
+                        returned.store(true)
+                    }
+                }
+                a_done.tx.send(1)
+            }
+        }
+        if returned.load() {
+            n_return.fetch_add(1)
+        } else {
+            n_cancel.fetch_add(1)
+        }
+        r = r + 1
+    }
+}
+
+fn main() {
+    ro unused = AtomicIntCell.new(0)
+    ro bad_mutex = AtomicIntCell.new(0)
+    ro bad_rwlock_read = AtomicIntCell.new(0)
+    ro bad_rwlock_write = AtomicIntCell.new(0)
+    ro bad_reentrant = AtomicIntCell.new(0)
+    ro bad_semaphore = AtomicIntCell.new(0)
+    ro bad_latch = AtomicIntCell.new(0)
+    ro ret_mutex = AtomicIntCell.new(0)
+    ro ret_rwlock_read = AtomicIntCell.new(0)
+    ro ret_rwlock_write = AtomicIntCell.new(0)
+    ro ret_reentrant = AtomicIntCell.new(0)
+    ro ret_semaphore = AtomicIntCell.new(0)
+    ro ret_latch = AtomicIntCell.new(0)
+    ro ret_barrier = AtomicIntCell.new(0)
+    ro can_mutex = AtomicIntCell.new(0)
+    ro can_rwlock_read = AtomicIntCell.new(0)
+    ro can_rwlock_write = AtomicIntCell.new(0)
+    ro can_reentrant = AtomicIntCell.new(0)
+    ro can_semaphore = AtomicIntCell.new(0)
+    ro can_latch = AtomicIntCell.new(0)
+    ro can_barrier = AtomicIntCell.new(0)
+
+    // One site at a time: several such loops as siblings load the nested
+    // scope lifecycle rather than the wait (registry 221.1, №TBD, the
+    // nested supervised channel hang).
+    site_mutex(unused, bad_mutex, ret_mutex, can_mutex)
+    site_rwlock(0, bad_rwlock_read, ret_rwlock_read, can_rwlock_read)
+    site_rwlock(1, bad_rwlock_write, ret_rwlock_write, can_rwlock_write)
+    site_reentrant(bad_reentrant, ret_reentrant, can_reentrant)
+    site_semaphore(bad_semaphore, ret_semaphore, can_semaphore)
+    site_latch(bad_latch, ret_latch, can_latch)
+    site_barrier(ret_barrier, can_barrier)
+
+    mut ok = true
+    ro total = bad_mutex.load() + bad_rwlock_read.load() + bad_rwlock_write.load() +
+        bad_reentrant.load() + bad_semaphore.load() + bad_latch.load()
+    if total != 0 {
+        println("VIOLATION: ${total} inconsistent round(s): mutex=${bad_mutex.load()} read=${bad_rwlock_read.load()} write=${bad_rwlock_write.load()} reentrant=${bad_reentrant.load()} semaphore=${bad_semaphore.load()} latch=${bad_latch.load()}")
+        ok = false
+    }
+    // Both outcomes must have happened on every site.
+    ro one_sided = (if ret_mutex.load() == 0 || can_mutex.load() == 0 { 1 } else { 0 }) +
+        (if ret_rwlock_read.load() == 0 || can_rwlock_read.load() == 0 { 1 } else { 0 }) +
+        (if ret_rwlock_write.load() == 0 || can_rwlock_write.load() == 0 { 1 } else { 0 }) +
+        (if ret_reentrant.load() == 0 || can_reentrant.load() == 0 { 1 } else { 0 }) +
+        (if ret_semaphore.load() == 0 || can_semaphore.load() == 0 { 1 } else { 0 }) +
+        (if ret_latch.load() == 0 || can_latch.load() == 0 { 1 } else { 0 }) +
+        (if ret_barrier.load() == 0 || can_barrier.load() == 0 { 1 } else { 0 })
+    if one_sided != 0 {
+        println("NO RACE: ${one_sided} site(s) saw one outcome only: mutex ${ret_mutex.load()}/${can_mutex.load()} read ${ret_rwlock_read.load()}/${can_rwlock_read.load()} write ${ret_rwlock_write.load()}/${can_rwlock_write.load()} reentrant ${ret_reentrant.load()}/${can_reentrant.load()} semaphore ${ret_semaphore.load()}/${can_semaphore.load()} latch ${ret_latch.load()}/${can_latch.load()} barrier ${ret_barrier.load()}/${can_barrier.load()} (returned/cancelled)")
+        ok = false
+    }
+    if ok {
+        println("sync timeout vs cancel ok")
+    }
+}
