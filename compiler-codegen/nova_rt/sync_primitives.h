@@ -1235,18 +1235,16 @@ static inline int32_t _nova_node_outcome(const NovaWaitNode* n) {
 
 /* Record the outcome and wake the waiter. Called with the primitive's lock
  * held, after the record was unlinked from the primitive's list. A fiber's
- * wake is DEFERRED into `dw`: the caller completes it with NOVA_DWAKE_EXIT
- * right after its unlock. `dw == NULL` is for a caller that holds no lock
- * while it wakes. A thread waiter has nothing to dispatch: it is signalled
- * where it stands. */
+ * wake is DEFERRED into `dw` -- there is no other wake under a lock in
+ * this file -- and the caller completes it with NOVA_DWAKE_EXIT right
+ * after its unlock. A thread waiter has nothing to dispatch: it is
+ * signalled where it stands. */
 static inline void _nova_node_wake(NovaWaitNode* n, int32_t result, NovaDWake* dw) {
     __atomic_store_n(&n->outcome, result, __ATOMIC_RELEASE);
     if (!n->co) {
         _nova_thread_wait_signal(&n->tw);
-    } else if (dw) {
-        _nova_dwake_add(dw, n->co);
     } else {
-        nova_goready(n->co);
+        _nova_dwake_add(dw, n->co);
     }
 }
 
