@@ -758,6 +758,26 @@ fn Chan[T] mut @ring_push(v T) -> bool {
     false
 }
 
+/// Push with a bounded retry, for the paths that hold the channel mutex
+/// and saw room: a lock-free receiver (it read `arms_n == 0` before an arm
+/// was bound) may sit between its head CAS and its seq store — the lap is
+/// counted free already, but the cell still reads full. The push is
+/// retried until that store lands; `false` when it did not in time (the
+/// caller then treats the ring as full — never a panic: the room it saw
+/// was real, only not published yet).
+fn Chan[T] mut @ring_push_checked(v T) -> bool {
+    mut tries = 0
+    mut pushed = false
+    while tries < 1024 {
+        pushed = @ring_push(v)
+        if pushed {
+            return true
+        }
+        tries += 1
+    }
+    false
+}
+
 /// Dequeue one value, `None` when the ring is empty right now. The
 /// symmetric twin of ring_push: the head CAS arbitrates consumers, the
 /// cell's seq Release-store hands the freed lap back to the producers.
@@ -987,11 +1007,13 @@ fn Chan[T] mut @select_claim_send(mut w SelectSend[T]) -> bool {
         if !sel.state.exchange_if(SELECT_PENDING, 2 * w.arm) {
             return false
         }
-        w.fired = true
-        // The full-check above held under this mutex; the push cannot fail.
-        if !@ring_push(w.take_value()) {
-            panic("select: the checked-free ring refused the value")
+        if !@ring_push_checked(w.take_value()) {
+            // The arm loses nothing: it stays registered, and the receiver
+            // that is freeing the cell offers the room again.
+            sel.state.store(SELECT_PENDING)
+            return false
         }
+        w.fired = true
         if @parked_recv.load() > 0 {
             @not_empty.notify_one()
         }
@@ -1244,22 +1266,23 @@ export fn ChanTx[T] @send(v T) -> bool {
     // The ARMS lane: a select arm is bound — every value must go through
     // the offer machinery, so the operation takes the channel mutex.
     consume guard = ch.mutex.lock()
-    while ch.ring_len() == ch.cap && !ch.closed.load() {
-        ch.parked_send.fetch_add(1)
-        if ch.ring_len() == ch.cap && !ch.closed.load() {
-            ch.not_full.wait(ch.mutex)
+    mut pushed = false
+    while !pushed && !ch.closed.load() {
+        while ch.ring_len() == ch.cap && !ch.closed.load() {
+            ch.parked_send.fetch_add(1)
+            if ch.ring_len() == ch.cap && !ch.closed.load() {
+                ch.not_full.wait(ch.mutex)
+            }
+            ch.parked_send.fetch_sub(1)
         }
-        ch.parked_send.fetch_sub(1)
+        if !ch.closed.load() {
+            // Room under this mutex; a lock-free receiver may still owe its
+            // seq store — the checked push waits it out, or we wait again.
+            pushed = ch.ring_push_checked(v)
+        }
     }
     mut ok = false
-    if ch.closed.load() {
-        ok = false
-    } else {
-        // Under this mutex the ring has room (the wait above saw it) and
-        // no other producer can interfere: the push cannot fail.
-        if !ch.ring_push(v) {
-            panic("send: the checked-free ring refused the value")
-        }
+    if pushed {
         ch.select_fire_recv()
         // A receive arm took the value: no plain receiver needs a wake;
         // nobody parked on the condvar: no wake either (the notify would
@@ -1299,14 +1322,14 @@ export fn ChanTx[T] @try_send(v T) -> bool {
     consume guard = ch.mutex.lock()
     mut ok = false
     if !ch.closed.load() && ch.ring_len() < ch.cap {
-        if !ch.ring_push(v) {
-            panic("try_send: the checked-free ring refused the value")
-        }
+        // Not accepted right now if the cell is still being freed.
+        ok = ch.ring_push_checked(v)
+    }
+    if ok {
         ch.select_fire_recv()
         if ch.ring_len() > 0 && ch.parked_recv.load() > 0 {
             ch.not_empty.notify_one()
         }
-        ok = true
     }
     guard.unlock()
     ok
