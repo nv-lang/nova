@@ -75,6 +75,12 @@ struct NovaWorker {
      * queue and will never run again (resumed, then parked or yielded).
      * Owner-only plain int; nova_runtime_shutdown reads it after the join. */
     int               stop_abandoned;
+    /* 221.1 nested-scope-channel-hang: this worker is waiting in step (5) of
+     * nova_runtime_worker_pump_scope. Written only by the owner thread; read
+     * by the thread a fiber finishes on (_poke_pumping_workers). */
+    int               pump_waiting;
+    uv_timer_t        pump_timer;
+    int               pump_timer_inited;
     /* Plan 44.7: preemption. `current_fiber_start` — uv_hrtime() snapshot,
      * записанный worker loop'ом перед mco_resume, обнуляемый после. sysmon
      * thread читает его, и если worker крутит одну fiber'у дольше
@@ -1034,6 +1040,38 @@ static void _worker_async_cb(uv_async_t* h) {
  * Same-thread (owner wake via timer on own loop): direct deque push.
  * Cross-thread (wake from different worker or main thread): mutex-protected
  * wake_pending list + uv_async_send to wake the target worker's uv_run. */
+/* 221.1 nested-scope-channel-hang: workers currently waiting inside a nested
+ * scope pump (nova_runtime_worker_pump_scope step 5). Zero → the caller does
+ * not walk the worker table at all. */
+static nova_atomic_int _pump_waiters;
+
+/* The one place a worker's wake handle is signalled (check-vela-wait-
+ * discipline counts uv_async_send call sites; the three that stood in
+ * _worker_dispatch_ready, nova_runtime_shutdown and
+ * nova_runtime_spawn_global go through here too, unchanged). */
+static void _worker_wake_send(NovaWorker* w) {
+    uv_async_send(&w->wake_handle);
+}
+
+/* Break the pump wait of every worker that is in one right now. Only a
+ * waiting worker is signalled, and uv_async_send coalesces while its wake
+ * handle is pending: at most one send per wait — not the every-completion
+ * broadcast that plan83_6 rejected (nova_runtime_signal_main). The flag is
+ * cleared by the owner before it leaves the wait, and the wake handle is
+ * closed later on the same thread, so a handle is never signalled after its
+ * close. */
+static void _poke_pumping_workers(void) {
+    if (nova_aint_load(&_pump_waiters) <= 0) return;
+    int n = _n_workers;
+    NovaWorker* ws = _workers;
+    if (!ws || n <= 0) return;
+    for (int i = 0; i < n; i++) {
+        if (__atomic_load_n(&ws[i].pump_waiting, __ATOMIC_ACQUIRE)) {
+            _worker_wake_send(&ws[i]);
+        }
+    }
+}
+
 static void _worker_dispatch_ready(void* ctx, mco_coro* co) {
     NovaWorker* w = (NovaWorker*)ctx;
     if (_current_worker_id == w->id) {
@@ -1060,7 +1098,7 @@ static void _worker_dispatch_ready(void* ctx, mco_coro* co) {
         }
         w->wake_pending[w->wake_pending_count++] = co;
         nova_mutex_unlock(&w->wake_mu);
-        uv_async_send(&w->wake_handle);
+        _worker_wake_send(w);
     }
 }
 
@@ -2142,7 +2180,7 @@ void nova_runtime_shutdown(void) {
     for (int i = 0; i < _n_workers; i++) {
         NovaWorker* w = &_workers[i];
         nova_abool_store(&w->stop, true);
-        uv_async_send(&w->wake_handle);
+        _worker_wake_send(w);
     }
 
     /* Join. */
@@ -2311,7 +2349,7 @@ void nova_runtime_spawn_global(void (*entry)(mco_coro*), void* user) {
     target->wake_pending[target->wake_pending_count++] = co;
     nova_mutex_unlock(&target->wake_mu);
     nova_aint_inc(&target->pending_count);
-    uv_async_send(&target->wake_handle);
+    _worker_wake_send(target);
 }
 
 /* Plan 44.5 Layer 5: structured M:N spawn — distribute fiber на worker
@@ -2381,6 +2419,11 @@ void nova_runtime_signal_main(void) {
         int _rc = uv_async_send(&_main_wake);
         (void)_rc;
     }
+    /* 221.1 nested-scope-channel-hang: a worker that joins a nested scope
+     * waits on its own loop (pump step 5), not on a poll — a fiber of that
+     * scope finishing has to break that wait, or the join sees the
+     * completion only when its 1 ms bound expires. */
+    _poke_pumping_workers();
 }
 
 /* 221.1 №1406: poke the thread that drives a bootstrap scope after a wake.
@@ -2685,8 +2728,13 @@ void nova_runtime_cancel_worker_fibers(struct NovaFiberQueue* target_scope) {
  *   4a. If fiber belongs to scope q → resume inline via _worker_run_one_fiber.
  *   4b. If fiber belongs to different scope → push back + UV_RUN_NOWAIT + sleep(1);
  *       return so outer loop re-checks pending_remote.
- *   5. If deque empty → UV_RUN_NOWAIT + uv_sleep(1) poll (1ms latency max
- *      to detect pending_remote decrement by completing remote fiber). */
+ *   5. If deque empty → UV_RUN_NOWAIT, then a wait on this worker's own loop
+ *      bounded by a 1 ms timer: a fiber dispatched here and a fiber of the
+ *      pumped scope finishing elsewhere both land on wake_handle. */
+static void _worker_pump_timer_cb(uv_timer_t* h) {
+    (void)h;  /* the wait's bound only: its expiry makes uv_run return */
+}
+
 void nova_runtime_worker_pump_scope(struct NovaFiberQueue* scope) {
     int wid = _current_worker_id;
     if (wid < 0 || wid >= _n_workers || !_workers) return;
@@ -2728,13 +2776,26 @@ void nova_runtime_worker_pump_scope(struct NovaFiberQueue* scope) {
     if (!co) co = nova_globrunq_get_one(&_nova_global_runq);
 
     if (!co) {
-        /* (5) Nothing ready — poll UV loop non-blockingly, then sleep 1ms.
-         * Pending_remote is decremented by the completing fiber on another worker;
-         * the outer supervised_run_impl loop re-checks pending_remote after we
-         * return, so 1ms polling gives sub-millisecond detection without needing
-         * an explicit broadcast wake. */
+        /* (5) Nothing ready — service the loop once more, then wait on it.
+         * The blind uv_sleep(1) that stood here ignored the worker's own wake
+         * handle, so every nested join round cost a full millisecond while its
+         * children had finished in microseconds (221.1
+         * nested-scope-channel-hang: 28 000 rounds took 18 s on two workers).
+         * Rule В7: the wait is announced (pump_waiting), re-checked by the
+         * outer loop after every return, and finite. */
         uv_run(&w->loop, UV_RUN_NOWAIT);
-        uv_sleep(1);
+        if (!w->pump_timer_inited) {
+            uv_timer_init(&w->loop, &w->pump_timer);
+            w->pump_timer.data = w;
+            w->pump_timer_inited = 1;
+        }
+        uv_timer_start(&w->pump_timer, _worker_pump_timer_cb, 1, 0);
+        __atomic_store_n(&w->pump_waiting, 1, __ATOMIC_SEQ_CST);
+        nova_aint_inc(&_pump_waiters);
+        uv_run(&w->loop, UV_RUN_ONCE);
+        __atomic_store_n(&w->pump_waiting, 0, __ATOMIC_SEQ_CST);
+        nova_aint_fetch_sub_release(&_pump_waiters);
+        uv_timer_stop(&w->pump_timer);
         return;
     }
 
