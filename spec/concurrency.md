@@ -108,7 +108,11 @@ requires a type that permits safe mutation through aliases. A mutable
 scalar alone does not meet that requirement. The compiler must verify
 that every mutating operation of a shared mutable type is atomic or
 protected. Function effect rows express safety requirements at call
-boundaries.
+boundaries. For a function value, the compiler derives the marker
+`Exclusive` from the closure's captures when the closure is created.
+The value crosses the boundary only from a slot whose row explicitly
+forbids the marker; a slot without that `forbid` does not prove the
+value safe, and the checker rejects it.
 [D415](decisions/06-concurrency.md#current-d415) → [D446](decisions/06-concurrency.md#current-d446) → [D493](decisions/04-effects.md#current-d493)
 
 Oracle currently accepts `#share` as the author's assertion. The
