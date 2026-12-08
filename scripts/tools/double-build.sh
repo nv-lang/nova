@@ -279,10 +279,17 @@ build_stage() {
     echo "double-build:   emitted $W/$_n.c ($(wc -c < "$W/$_n.c" | tr -d '[:space:]') bytes) in $(( $(date +%s) - _t0 ))s"
     grep -q '^#include "nova_rt/nova_rt.h"$' "$W/$_n.c" \
         || verdict "не собралась $_n (emit by $(basename "$_by") printed no prelude include: not a C program; $W/$_n.c)" 1
-    sed '0,/^#include "nova_rt\/nova_rt.h"$/{//d}' "$W/$_n.c" > "$W/$_n.body.c"
+    # ONE BASE NAME PER STAGE, AS AT THE LINK (below): the source's FILE NAME
+    # reaches the object inside a clang-made private name of the shape
+    # `<fn>.<file>.<const>.<n>` (measured, Linux clang, 2026-12-08: the only
+    # byte B.o and C.o differed by was the stage's letter in `<fn>.B.body.c.`).
+    # The build-id carried it on: nine bytes of the two executables. The stage
+    # is the DIRECTORY; the name is `body.c` for both.
+    mkdir -p "$W/$_n"
+    sed '0,/^#include "nova_rt\/nova_rt.h"$/{//d}' "$W/$_n.c" > "$W/$_n/body.c"
     # -ferror-limit=0: the first run's job is to NAME every refusal (one
     # registry row per class), and clang stops at 20 errors by default.
-    eval "\"$REAL_CLANG\" $(tr '\n' ' ' < "$CFLAGS") -ferror-limit=0 -include-pch \"$PCH\" -c \"$W/$_n.body.c\" -o \"$W/$_n.o\"" \
+    eval "\"$REAL_CLANG\" $(tr '\n' ' ' < "$CFLAGS") -ferror-limit=0 -include-pch \"$PCH\" -c \"$W/$_n/body.c\" -o \"$W/$_n.o\"" \
         > "$W/$_n.cc.log" 2>&1 \
         || { echo "double-build:   clang errors by class (quoted names folded to 'X'):"
              grep ' error: ' "$W/$_n.cc.log" | sed "s/^.*error: //; s/'[^']*'/'X'/g" | sort | uniq -c | sort -rn | head -n 15 | sed 's/^/double-build:   /'
