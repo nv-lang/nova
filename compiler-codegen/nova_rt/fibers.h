@@ -1736,8 +1736,15 @@ static inline void nova_cancel_token_bind(NovaCancelToken* t, NovaFiberQueue* q)
      * outer.bind LATER только частично пропагирует) leaves outer's worker
      * fibers parked → supervised_run hangs до watchdog timeout. */
     if (nova_abool_load(&t->cancel_requested)) {
-        nova_abool_store(&q->cancel_requested, true);
+        /* Reason first, flag second (registry 221.1, park core). The flag
+         * is what a fiber reads (acquire) to learn that it is cancelled;
+         * the reason is a plain word it reads after the flag. Published in
+         * the other order, a fiber that read the flag between the two
+         * stores -- from its own thread, in a park predicate or a suspend
+         * check -- threw CANCEL with an empty reason. The release store of
+         * the flag carries the reason to every acquire that sees it. */
         q->cancel_reason_ptr = t->reason_ptr;
+        nova_abool_store(&q->cancel_requested, true);
         nova_sched_cancel_all_pending(q);
         nova_scope_cancel_wake_all(q);
         {
@@ -3652,8 +3659,10 @@ static inline int64_t nova_deadline_combine(int64_t a, int64_t b) {
  * cancel_requested before calling. */
 static inline void nova_scope_deliver_cancel(NovaFiberQueue* q, void* reason_ptr) {
     if (!q) return;
-    nova_abool_store(&q->cancel_requested, true);
+    /* Reason first, flag second -- same order and reason as the
+     * bound-scope branch of nova_cancel_token_cancel_reason above. */
     q->cancel_reason_ptr = reason_ptr;
+    nova_abool_store(&q->cancel_requested, true);
     nova_sched_cancel_all_pending(q);
     nova_scope_cancel_wake_all(q);
     {
