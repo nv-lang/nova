@@ -2689,6 +2689,8 @@ static inline nova_unit Nova_Once_method_call_once(Nova_Once* o, NovaClosBase* b
     NovaFailFrame _oc_frame;
     nova_bool     _oc_panicked = false;
     nova_bool     _oc_cut = false;   /* body returned, its wait was interrupted */
+    nova_bool     _oc_cancel = false; /* body left by the CANCEL of its scope */
+    void*         _oc_reason = NULL;
     nova_str      _oc_msg;
     if (NOVA_TRY(_oc_frame)) {
         ((nova_unit(*)(void*))body->fn)(body->env);
@@ -2702,6 +2704,16 @@ static inline nova_unit Nova_Once_method_call_once(Nova_Once* o, NovaClosBase* b
     } else {
         _oc_panicked = true;
         _oc_msg = NOVA_CATCH(_oc_frame); /* catch: pops frame + returns msg */
+        /* Rule V5 (section 16.1): the wait of a cancelled scope leaves the
+         * body by a CANCEL throw when the body runs in a fiber that does
+         * not own the block (nova_sched.h, nova_sched_wait_cancelled).
+         * It lands here like a panic -- and it is not one: the cell is
+         * POISONED either way (the body did not finish), and the runner
+         * must unwind by the CANCEL, not by a Fail. The reason travels on. */
+        if (NOVA_CATCH_KIND(_oc_frame) == NOVA_THROW_CANCEL) {
+            _oc_cancel = true;
+            _oc_reason = NOVA_CATCH_REASON(_oc_frame);
+        }
     }
 
     /* Restore user handler before finalizing + re-throw. */
@@ -2724,6 +2736,8 @@ static inline nova_unit Nova_Once_method_call_once(Nova_Once* o, NovaClosBase* b
     }
     nova_park_mutex_unlock(&o->mu);
 
+    /* The runner leaves by the same CANCEL, with the scope's reason. */
+    if (_oc_cancel) nova_throw_cancel_reason(_oc_msg, _oc_reason);
     /* Re-throw through user handler (Nova_Fail_fail), then nova_throw fallback. */
     if (_oc_panicked) { Nova_Fail_fail(_oc_msg); nova_throw(_oc_msg); }
     return NOVA_UNIT;
