@@ -152,9 +152,13 @@ at a fiber boundary a function slot also needs an explicit
 If an unhandled typed failure can escape a function, its effect list
 must account for `Fail[E]`. The same requirement applies to a
 transitive failure. The compiler can infer the effect in a private
-function. An unhandled transitive marker effect must also be declared.
-The suppression settings for ordinary transitive effects do not apply
-to marker effects.
+function. A marker effect is different: a closure gets its marker from
+the compiler, not from its author, and nobody declares it on the
+closure. What is declared is the named function that calls a value
+whose row carries a marker: it accounts for the marker in its own row,
+or excludes it with a bound on its row variable. The suppression
+settings for ordinary transitive effects do not apply to marker
+effects.
 [D62](decisions/04-effects.md#current-d62) · [D85](decisions/04-effects.md#current-d85) ·
 [D493](decisions/04-effects.md#current-d493)
 
