@@ -1084,6 +1084,9 @@ guard "$ROOT/scripts/guards/check-no-path-deps.sh" "$ROOT" || fail "path-зав�
 step loop "single-mco-resume (№446/№447 — единственный resume-сайт в Vela)"
 guard "$ROOT/scripts/guards/check-single-mco-resume.sh" "$ROOT" || fail "посторонний mco_resume() вне fibers.h::nova_resume_fiber (№446/№447)"
 
+step loop "vela-wait-discipline (дисциплина ожидания в Vela — mn-coding-conventions §16, согласовано 2026-12-08)"
+guard "$ROOT/scripts/guards/check-vela-wait-discipline.sh" "$ROOT" || fail "новый сайт пробуждения по слоту / вращения / веера отмены / uv_async_send вне базы, или отложенное отпирание вне nova_gopark (mn §16)"
+
 
 
 step loop "doc-hygiene (язык/чистота публичной доки, правило владельца 2026-07-31)"
