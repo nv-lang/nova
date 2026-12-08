@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT condvar empty wake reparks ok
+//
+// Registry 221.1 (№TBD), Vela rework (sync_condvar.h, the eight waiting
+// rules, docs/dev/mn-coding-conventions.md section 16): a wake that
+// carries nothing does not end a Condvar wait.
+//
+// Rule V6 (one outcome per wait): the outcome of a Condvar wait is a word
+// in its record, written under cv->mu by the notifier or by the timer,
+// each with the dequeue. A bare wake -- the cancel fan-out, a stale
+// token -- finds the record still linked and its outcome WAITING: the
+// fiber parks again. Before the rework it returned from the wait there,
+// as from a "spurious wakeup", with its record gone from the queue.
+//
+//   A: lock m; sends its wake token; cv.wait(m) -> parks
+//   W: fiber_wake(A's token) -- a bare wake, nobody notified
+//
+// Invariants:
+//   1. A does not return from the wait on the bare wake (its record is
+//      still in the queue: the wait is still on);
+//   2. A returns on the notify that follows, and m is whole afterwards.
+//
+// fiber_wake() is the documented direct wake of a parked fiber by its
+// (scope, slot): the one bare wake a user program can order by hand.
+//
+// The sleeps are room for a step to park or to take the wake, never steps
+// of the order: A sends its token under m, so the notify at the end can
+// overtake nothing (it needs m, which A releases only by parking).
+
+module standalone.condvar_empty_wake_reparks
+
+import std.runtime.sync.{Mutex, Condvar, AtomicBoolCell, WakeToken, fiber_wake_token, fiber_wake}
+import std.concurrency.nvchan.{Chan}
+import std.time.duration
+
+fn waiter(m Mutex, mut cv Condvar, token ChanTx[int], returned AtomicBoolCell) -> () {
+    consume g = m.lock()
+    ro t = fiber_wake_token()
+    token.send(t.scope)
+    token.send(t.slot)
+    cv.wait(m)
+    returned.store(true)
+    g.unlock()
+}
+
+fn waker(m Mutex, mut cv Condvar, token ChanRx[int], returned AtomicBoolCell, empty_won AtomicBoolCell) -> () {
+    ro sc = match token.recv() {
+        Some(v) => v
+        None => 0
+    }
+    ro sl = match token.recv() {
+        Some(v) => v
+        None => -1
+    }
+    // Room for A to park in the wait.
+    100.to_millis().sleep()
+    fiber_wake(WakeToken(sc, sl))
+    // Room for A to take the bare wake, if it takes it for a return.
+    100.to_millis().sleep()
+    if returned.load() {
+        empty_won.store(true)
+    }
+    // The real handoff.
+    consume g = m.lock()
+    cv.notify_one()
+    g.unlock()
+}
+
+fn main() {
+    mut cv = Condvar.new()
+    mut m = Mutex.new()
+    ro token = Chan[int].new(2)
+    ro returned = AtomicBoolCell.new(false)
+    ro empty_won = AtomicBoolCell.new(false)
+
+    supervised {
+        spawn { waiter(m, cv, token.tx, returned) }
+        spawn { waker(m, cv, token.rx, returned, empty_won) }
+    }
+
+    mut ok = true
+    if empty_won.load() {
+        println("VIOLATION 1: the wait returned on a wake that carried nothing")
+        ok = false
+    }
+    if !returned.load() {
+        println("VIOLATION 2: the waiter never returned from the notify")
+        ok = false
+    }
+    consume g = m.lock()
+    g.unlock()
+    if ok {
+        println("condvar empty wake reparks ok")
+    }
+}

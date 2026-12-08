@@ -25,20 +25,16 @@
 #     будящий примитива отпер замок. Только фикстуры, дверь инертна без
 #     вооружения; тот же приём, что дверь мьютекса nova_fn_mutex_wait_queued
 #     (она входит в прежние 73).
-#   wake_by_slot 74 → 59 (2026-12-08, RS1 thr_huw78dsmt9, eight waiting
-#     rules rework of sync_primitives.h): -15 — every wake of the file is
-#     now by pointer (nova_goready on the waiter's mco_coro*, read under the
-#     primitive's lock next to the unlink), incl. the test doors and the
-#     deadline timer of fiber_park_until (a registry keyed by the token's
-#     (scope, slot) carries the pointer). The file holds 0 sites.
-#   spin_yields 22 → 8 (2026-12-08, RS1 thr_huw78dsmt9): -14 — the 12
-#     non-fiber spin loops of sync_primitives.h queue a waiter node and
-#     sleep on it (NovaThreadWait) after a bounded number of attempts; the
-#     2 sites of nova_park_mutex_lock (sync.h) are a bounded CAS prologue
-#     (NOVA_PMUTEX_SPIN_ATTEMPTS = 64) and then an OS sleep on the word.
-#     Both files hold 0 sites.
-wake_by_slot 59
-spin_yields 8
 cancel_fanout_calls 6
 worker_wake_sends 10
 resume_sites 3
+#   wake_by_slot 74 → 65, spin_yields 22 → 14 (2026-12-08, RS2 thr_8d2yje2fss,
+#     Vela rework under the eight waiting rules, 221.1 «RS2: Barrier,
+#     Condvar, CountDownLatch, Semaphore»): sync_barrier.h (2 wake, 3 spin),
+#     sync_condvar.h (3 wake, 1 spin), sync_countdown_latch.h (2 wake, 2 spin)
+#     and sync_semaphore.h (2 wake, 2 spin) wake every waiter by its own
+#     pointer (nova_goready, read under the primitive's lock) and poll
+#     with a bound (a caller that is not a fiber sleeps the OS thread after
+#     NOVA_WAIT_POLL_SPINS attempts). In those four files both counters are 0.
+wake_by_slot 65
+spin_yields 14

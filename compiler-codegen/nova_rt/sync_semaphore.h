@@ -5,9 +5,27 @@
 // Fair FIFO waiter queue (Plan 103.3 M6 consistency).
 //
 // Included from sync_primitives.h after all other sync headers.
-// Depends on: nova_sched_{park_with_unlock,wake}, nova_alloc_uncollectable,
+// Depends on: nova_sched_park_with_unlock, nova_goready, nova_alloc_uncollectable,
 //             Nova_Fail_fail, nova_throw, uv_timer_*, _nova_active_scope/slot,
-//             _nova_cpu_yield, time_monotonic_ns, NovaMutexTLFHandle pattern.
+//             time_monotonic_ns, NovaMutexTLFHandle pattern.
+//
+// Waiting rules (docs/dev/mn-coding-conventions.md §16, Vela rework):
+//  - A waiter record carries its fiber (mco_coro*). The waker reads the
+//    pointer under s->mu, while the record is still linked, and wakes by it
+//    (nova_goready); nothing is woken by slot.
+//  - One outcome word per acquire (outcome). The waker writes READY under
+//    s->mu together with the transfer of the permits and the dequeue; the
+//    timer callback writes TIMED_OUT under s->mu together with the dequeue.
+//    A waiter that leaves by cancel unlinks its record under s->mu itself
+//    and throws there: it holds no permits, one wait, one outcome.
+//  - Whoever takes a waiter off the head of the queue -- release_n() by
+//    transfer, the timer, a cancel -- wakes the queue behind it under the
+//    same lock: FIFO stops at the head's request, so the waiters behind it
+//    were held for a request that is gone (registry 221.1, cancel head;
+//    the same for a head that times out).
+//  - A caller that is not a fiber has no coroutine to park and no pointer
+//    anyone could wake: it polls with a bound (NOVA_WAIT_POLL_SPINS attempts
+//    back to back, then the OS thread sleeps between attempts).
 //
 // Naming convention: Nova_Semaphore_{static|method}_<name>[_<suffix>].
 // All runtime invariants are unconditional (fire in Dev AND Release — per
@@ -28,8 +46,10 @@
  *  - acquire_for: alloc handle, enqueue timed waiter, start timer, park.
  *  - On acquire (release transfers permits): set handle->waiter=NULL, wake.
  *    Timer fires later, sees waiter==NULL, calls uv_close.
- *  - On timeout (timer fires first): remove waiter from queue,
- *    set waiter->timed_out=true, set handle->waiter=NULL, wake fiber. */
+ *  - On timeout (timer fires first): remove waiter from queue, write its
+ *    outcome TIMED_OUT, set handle->waiter=NULL, wake fiber by pointer.
+ *  - On cancel (the waiter leaves without permits): handle->waiter=NULL
+ *    under s->mu (handoff retire). */
 typedef struct NovaSemaphoreTLFHandle {
     uv_timer_t  timer;    /* embedded; must be first (timer.data = handle) */
     void*       sem;      /* Nova_Semaphore* — void* avoids forward-decl dep */
@@ -44,14 +64,15 @@ static void _nova_sem_tlf_close_cb(uv_handle_t* h) {
  *
  * Stack-allocated in the parking fiber's call frame — same pattern as
  * NovaMutexWaiter. Safe because the fiber stack (8 MB) persists until resume.
- * Zero-init: timed_out=false, tlf_handle=NULL for plain acquire() callers. */
+ * Every field is set by its acquirer; tlf_handle=NULL for plain acquire() callers. */
 typedef struct NovaSemaphoreWaiter {
-    NovaFiberQueue*             scope;
+    mco_coro*                   co;              /* the waiting fiber: woken by this pointer */
+    NovaFiberQueue*             scope;           /* park address (scope, slot) of the fiber */
     int                         slot;
     struct NovaSemaphoreWaiter* next;
     struct NovaSemaphoreWaiter* prev;
     nova_int                    permits_needed;  /* 1 for acquire(); n for acquire_n(n) */
-    bool                        timed_out;       /* set by timer_cb before wake */
+    int                         outcome;         /* NOVA_WAIT_*; written under s->mu */
     NovaSemaphoreTLFHandle*     tlf_handle;      /* NULL for plain waiters */
 } NovaSemaphoreWaiter;
 
@@ -99,33 +120,36 @@ static inline Nova_Semaphore* Nova_Semaphore_static_new(nova_int permits) {
     return s;
 }
 
+/* ── Internal: dequeue a waiter (under s->mu held) ─────────────────────── */
+
+static void _nova_sem_dequeue(Nova_Semaphore* s, NovaSemaphoreWaiter* w) {
+    if (w->prev) w->prev->next = w->next;
+    else         s->head = w->next;
+    if (w->next) w->next->prev = w->prev;
+    else         s->tail = w->prev;
+}
+
 /* ── Internal: wake front-of-queue waiters (under s->mu held) ─────────────
  *
  * Pops head waiters while permits >= head->permits_needed (FIFO fairness).
- * Skips timed-out waiters (tlf_handle->waiter == NULL). On each wake,
- * permits are decremented BEFORE the fiber resumes — no re-check needed. */
+ * A record leaves the queue only here, in the timer callback or by its own
+ * fiber's cancel -- all under s->mu -- so every record still in the queue is
+ * waiting. On each wake the permits are transferred, the outcome is written
+ * READY and the record is dequeued under the lock, BEFORE the fiber is woken
+ * by pointer: on resume the waiter does NOT re-check. */
 static inline void _nova_sem_wake_waiters(Nova_Semaphore* s) {
     while (s->head) {
         NovaSemaphoreWaiter* w = s->head;
-        /* Skip timed-out waiters that timer_cb already removed from time-slot. */
-        if (w->tlf_handle && w->tlf_handle->waiter == NULL) {
-            s->head = w->next;
-            if (s->head) s->head->prev = NULL;
-            else         s->tail = NULL;
-            continue;
-        }
         /* FIFO: stop if head needs more permits than available. */
         if (s->permits < w->permits_needed) break;
+        mco_coro* co = w->co;
         /* Transfer permits — deducted before wake (waiter does NOT re-check). */
         s->permits -= w->permits_needed;
-        s->head = w->next;
-        if (s->head) s->head->prev = NULL;
-        else         s->tail = NULL;
+        _nova_sem_dequeue(s, w);
+        w->outcome = NOVA_WAIT_READY;
         /* Nullify tlf_handle->waiter so timer_cb becomes no-op on timeout race. */
         if (w->tlf_handle) w->tlf_handle->waiter = NULL;
-        NovaFiberQueue* scope = w->scope;
-        int             slot  = w->slot;
-        nova_sched_wake(scope, slot);
+        nova_goready(co);
     }
 }
 
@@ -136,11 +160,20 @@ static inline void _nova_sem_wake_waiters(Nova_Semaphore* s) {
  * Unconditional: n must be >= 1. */
 NOVA_HANDOFF_LIST_FN(Nova_Semaphore, NovaSemaphoreWaiter, head, tail, sem)
 
-/* A waiter without a timer that leaves the queue by cancel: the waiters
- * behind it may now fit the permits (FIFO stopped at its request). release_n()
- * is the only other waker, so the leaving head wakes the queue itself. */
+/* A waiter that leaves the queue by cancel: the waiters behind it may now
+ * fit the permits (FIFO stopped at its request). release_n() is the only
+ * other waker, so the leaving head wakes the queue itself (registry 221.1,
+ * a cancelled head left the tail parked for good). Without a timer there is
+ * nothing else to retire. */
 static void _nova_sem_handoff_retire_untimed(void* res, void* w) {
     (void)w;
+    _nova_sem_wake_waiters((Nova_Semaphore*)res);
+}
+
+/* The same leave of a TIMED waiter: its pending timer becomes a no-op, and
+ * the queue behind it is woken. */
+static void _nova_sem_handoff_retire_timed(void* res, void* w) {
+    _nova_sem_handoff_retire(res, w);
     _nova_sem_wake_waiters((Nova_Semaphore*)res);
 }
 
@@ -159,12 +192,14 @@ static inline nova_unit Nova_Semaphore_method_acquire_n(Nova_Semaphore* s, nova_
         return NOVA_UNIT;
     }
     if (_nova_active_slot < 0) {
-        /* Non-fiber: spin until permits available. */
+        /* Not a fiber: nothing to park, nobody holds a pointer to wake --
+         * poll with a bound, then sleeping. Same fairness as the fast path:
+         * no permits while the queue is non-empty. */
         nova_park_mutex_unlock(&s->mu);
-        for (;;) {
-            _nova_cpu_yield();
+        for (int attempt = 0;; attempt++) {
+            _nova_wait_thread_sleep(_nova_wait_poll_pause(attempt, -1));
             nova_park_mutex_lock(&s->mu);
-            if (s->permits >= n) {
+            if (s->head == NULL && s->permits >= n) {
                 s->permits -= n;
                 nova_park_mutex_unlock(&s->mu);
                 return NOVA_UNIT;
@@ -174,13 +209,14 @@ static inline nova_unit Nova_Semaphore_method_acquire_n(Nova_Semaphore* s, nova_
     }
     /* Fiber path: enqueue at tail and park. */
     NovaSemaphoreWaiter w;
-    w.scope          = _nova_active_scope;
-    w.slot           = _nova_active_slot;
-    w.next           = NULL;
-    w.prev           = s->tail;
-    w.permits_needed = n;
-    w.timed_out      = false;
-    w.tlf_handle     = NULL;
+    w.co              = mco_running();
+    w.scope           = _nova_active_scope;
+    w.slot            = _nova_active_slot;
+    w.next            = NULL;
+    w.prev            = s->tail;
+    w.permits_needed  = n;
+    w.outcome         = NOVA_WAIT_WAITING;
+    w.tlf_handle      = NULL;
     if (s->tail) s->tail->next = &w;
     else         s->head = &w;
     s->tail = &w;
@@ -194,7 +230,8 @@ static inline nova_unit Nova_Semaphore_method_acquire_n(Nova_Semaphore* s, nova_
                                _nova_active_scope, _nova_active_slot, 0 };
         if (!nova_sync_wait_handoff(&_h)) nova_sync_throw_wait_cancel(&_h);
     }
-    /* Resumed: permits already decremented by _nova_sem_wake_waiters. */
+    /* Resumed with outcome READY: the permits were transferred, and the
+     * record dequeued, by _nova_sem_wake_waiters under s->mu before the wake. */
     return NOVA_UNIT;
 }
 
@@ -258,7 +295,7 @@ static inline nova_int Nova_Semaphore_method_ptr_as_int(Nova_Semaphore* s) {
  * Attempt to acquire within timeout. Returns true if acquired, false if
  * timeout expired. timeout <= 0 → behaves as try_acquire().
  * Fiber path: arms a libuv timer; parks until permit acquired or timer fires.
- * Non-fiber path: spin-poll until deadline.
+ * Not a fiber: poll with a bound until the deadline.
  *
  * timeout is Nova_Duration* — void* avoids include-order dependency;
  * first field is int64_t nanos. */
@@ -276,13 +313,13 @@ static inline nova_bool Nova_Semaphore_method_acquire_for(Nova_Semaphore* s,
     }
 
     if (_nova_active_slot < 0) {
-        /* Non-fiber: spin-poll with deadline. */
+        /* Not a fiber: poll with a bound until the deadline. */
         nova_park_mutex_unlock(&s->mu);
         int64_t deadline = time_monotonic_ns() + nanos;
-        for (;;) {
-            _nova_cpu_yield();
+        for (int attempt = 0;; attempt++) {
+            _nova_wait_thread_sleep(_nova_wait_poll_pause(attempt, deadline - time_monotonic_ns()));
             nova_park_mutex_lock(&s->mu);
-            if (s->permits > 0) {
+            if (s->head == NULL && s->permits > 0) {
                 s->permits--;
                 nova_park_mutex_unlock(&s->mu);
                 return true;
@@ -308,13 +345,14 @@ static inline nova_bool Nova_Semaphore_method_acquire_for(Nova_Semaphore* s,
 
     /* Stack waiter (valid until fiber returns from this function). */
     NovaSemaphoreWaiter w;
-    w.scope          = _nova_active_scope;
-    w.slot           = _nova_active_slot;
-    w.next           = NULL;
-    w.prev           = s->tail;
-    w.permits_needed = 1;
-    w.timed_out      = false;
-    w.tlf_handle     = handle;
+    w.co              = mco_running();
+    w.scope           = _nova_active_scope;
+    w.slot            = _nova_active_slot;
+    w.next            = NULL;
+    w.prev            = s->tail;
+    w.permits_needed  = 1;
+    w.outcome         = NOVA_WAIT_WAITING;
+    w.tlf_handle      = handle;
     handle->waiter   = &w;
 
     /* Enqueue at tail (under mu held since fast-path check above). */
@@ -325,17 +363,18 @@ static inline nova_bool Nova_Semaphore_method_acquire_for(Nova_Semaphore* s,
     /* Start timer. */
     int rc = uv_timer_init(nova_current_loop(), &handle->timer);
     if (rc != 0) {
-        /* Remove waiter and bail. */
-        if (w.prev) w.prev->next = NULL; else s->head = NULL;
-        s->tail = w.prev;
+        /* Remove the waiter and bail. It may be the head the queue was
+         * stopped at: wake what fits behind it. */
+        _nova_sem_dequeue(s, &w);
+        _nova_sem_wake_waiters(s);
         nova_park_mutex_unlock(&s->mu);
         free(handle);
         return false;
     }
     rc = nova_timer_start_rel(&handle->timer, _nova_sem_tlf_timer_cb, delay_ms);
     if (rc != 0) {
-        if (w.prev) w.prev->next = NULL; else s->head = NULL;
-        s->tail = w.prev;
+        _nova_sem_dequeue(s, &w);
+        _nova_sem_wake_waiters(s);
         nova_park_mutex_unlock(&s->mu);
         uv_close((uv_handle_t*)&handle->timer, _nova_sem_tlf_close_cb);
         return false;
@@ -345,12 +384,13 @@ static inline nova_bool Nova_Semaphore_method_acquire_for(Nova_Semaphore* s,
         /* [registry 221.1 masked-cancel handoff] Return only with the permits or with the timer. */
     {
         NovaSyncHandoff _h = { s, &w, &s->mu, _nova_sem_handoff_linked,
-                               _nova_sem_handoff_unlink, _nova_sem_handoff_retire,
+                               _nova_sem_handoff_unlink, _nova_sem_handoff_retire_timed,
                                _nova_active_scope, _nova_active_slot, 0 };
         if (!nova_sync_wait_handoff(&_h)) nova_sync_throw_wait_cancel(&_h);
     }
-    /* Resumed: timed_out=false → permit acquired; timed_out=true → timeout. */
-    return !w.timed_out;
+    /* Resumed with one outcome: READY (the permit was transferred before
+     * the wake) or TIMED_OUT (the timer took the record). */
+    return w.outcome == NOVA_WAIT_READY;
 }
 
 /* ── available_permits() ───────────────────────────────────────────────────
@@ -363,7 +403,11 @@ static inline nova_int Nova_Semaphore_method_available_permits(const Nova_Semaph
 
 /* ── Timer callback (fires when acquire_for timeout expires) ───────────
  *
- * Defined after Nova_Semaphore (used Nova_Semaphore* via handle->sem void*). */
+ * Defined after Nova_Semaphore (used Nova_Semaphore* via handle->sem void*).
+ * One critical section: the waiter leaves the queue with outcome TIMED_OUT,
+ * its fiber is woken by pointer, and the queue that FIFO stopped at its
+ * request is woken -- a waiter needing 1 permit behind a head that needed 3
+ * and timed out must not wait for the next release_n(). */
 static void _nova_sem_tlf_timer_cb(uv_timer_t* h) {
     NovaSemaphoreTLFHandle* handle = (NovaSemaphoreTLFHandle*)h->data;
     Nova_Semaphore* s = (Nova_Semaphore*)handle->sem;
@@ -371,20 +415,16 @@ static void _nova_sem_tlf_timer_cb(uv_timer_t* h) {
     NovaSemaphoreWaiter* w = (NovaSemaphoreWaiter*)handle->waiter;
     if (w != NULL) {
         /* Timer won the race — remove waiter from FIFO queue. */
-        if (w->prev) w->prev->next = w->next;
-        else         s->head = w->next;
-        if (w->next) w->next->prev = w->prev;
-        else         s->tail = w->prev;
-        w->timed_out   = true;
+        mco_coro* co = w->co;
+        _nova_sem_dequeue(s, w);
+        w->outcome = NOVA_WAIT_TIMED_OUT;
         handle->waiter = NULL;
-        NovaFiberQueue* scope = w->scope;
-        int slot = w->slot;
-        nova_park_mutex_unlock(&s->mu);
-        nova_sched_wake(scope, slot);
-    } else {
-        /* release_n already transferred permits to this waiter: no-op. */
-        nova_park_mutex_unlock(&s->mu);
+        _nova_sem_wake_waiters(s);
+        nova_goready(co);
     }
+    /* waiter == NULL: release_n() already transferred permits to this
+     * waiter, or the waiter was cancelled: no-op. */
+    nova_park_mutex_unlock(&s->mu);
     uv_close((uv_handle_t*)h, _nova_sem_tlf_close_cb);
 }
 

@@ -1,0 +1,136 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT condvar state after cancel ok
+//
+// Registry 221.1 (№TBD), Vela rework (sync_condvar.h, the eight waiting
+// rules, docs/dev/mn-coding-conventions.md section 16): the state of a
+// Condvar after a waiter left cv.wait() by cancel.
+//
+// Rule V5 (cancel is a flag): the woken waiter takes its own record off the
+// queue under cv->mu, its outcome is INTERRUPTED, and it throws CANCEL
+// there -- with the caller's mutex back in its hands, so the guard's
+// cleanup can unlock it. Rule V2: a notifier wakes by pointer, under
+// cv->mu, a record that is linked; a record of a finished call is not in
+// the list to be walked.
+//
+//   W: lock m; cv.wait(m) -> cancelled (the CANCEL unwinds W)
+//   [the cancelled scope is drained: W is gone]
+//   C: lock m (it is free again), notify_all() and notify_one() on the
+//      empty queue, unlock
+//
+// Invariants:
+//   1. W never runs past its cancelled wait;
+//   2. m is not leaked by the cancelled wait: C locks and unlocks it;
+//   3. a notify on the queue W left wakes nobody and breaks nothing:
+//      a later waiter (W2) parks on cv.wait_for(m), is woken by
+//      notify_one() alone and answers Notified, and m is lockable after.
+//
+// The sleeps are room for a step to park, never steps of the order: the
+// scope of W is joined by `gone`, and W2 is in its wait by `ready`.
+
+module standalone.condvar_state_after_cancel
+
+import std.runtime.sync.{Mutex, Condvar}
+import std.concurrency.nvchan.{Chan}
+import std.time.duration
+
+// A waiter that must be cancelled inside cv.wait(): nothing below the
+// wait may run.
+fn cancelled_waiter(m Mutex, mut cv Condvar, ran_past AtomicBoolCell) -> () {
+    consume g = m.lock()
+    cv.wait(m)
+    ran_past.store(true)
+}
+
+// The later waiter: parks in wait_for and reports what woke it (1:
+// Notified, 0: TimedOut, -1: something else).
+fn later_waiter(mut m Mutex, mut cv Condvar, go ChanRx[int], ready ChanTx[int], result ChanTx[int]) -> () {
+    match go.recv() {
+        Some(_) => ()
+        None => ()
+    }
+    consume g = m.lock()
+    ready.send(1)
+    match cv.wait_for(m, 5.to_seconds()) {
+        WaitResult.Notified => result.send(1)
+        WaitResult.TimedOut => result.send(0)
+    }
+}
+
+fn main() {
+    ro tok = CancelToken.new()
+    mut cv = Condvar.new()
+    mut m = Mutex.new()
+    ro gone = Chan[int].new(1)
+    ro go2 = Chan[int].new(1)
+    ro ready = Chan[int].new(1)
+    ro result = Chan[int].new(1)
+    ro checked = Chan[int].new(1)
+    ro ran_past = AtomicBoolCell.new(false)
+    ro lockable = AtomicBoolCell.new(false)
+
+    supervised {
+        spawn {
+            supervised(cancel: tok) {
+                spawn { cancelled_waiter(m, cv, ran_past) }
+            }
+            // The cancelled scope is drained: W is gone, its record must
+            // be out of the queue.
+            gone.tx.send(1)
+        }
+        spawn { later_waiter(m, cv, go2.rx, ready.tx, result.tx) }
+        spawn {
+            // Room for W to take m and park in the wait.
+            100.to_millis().sleep()
+            tok.cancel("condvar state after cancel probe")
+            match gone.rx.recv() {
+                Some(_) => ()
+                None => ()
+            }
+            // Invariant 2: the mutex W waited under is not leaked.
+            consume g = m.lock()
+            lockable.store(true)
+            // Invariant 3: notifies on the queue the waiter left.
+            cv.notify_all()
+            cv.notify_one()
+            g.unlock()
+            checked.tx.send(1)
+
+            // Invariant 3: a fresh waiter is woken by notify_one() alone.
+            go2.tx.send(1)
+            match ready.rx.recv() {
+                Some(_) => ()
+                None => ()
+            }
+            consume g2 = m.lock()
+            cv.notify_one()
+            g2.unlock()
+        }
+    }
+
+    mut ok = true
+    if ran_past.load() {
+        println("VIOLATION 1: W ran past its cancelled cv.wait()")
+        ok = false
+    }
+    ro c = match checked.rx.recv() {
+        Some(v) => v
+        None => 0
+    }
+    if c != 1 || !lockable.load() {
+        println("VIOLATION 2: the mutex was not lockable after the cancelled wait")
+        ok = false
+    }
+    ro r = match result.rx.recv() {
+        Some(v) => v
+        None => -100
+    }
+    if r != 1 {
+        println("VIOLATION 3: the later waiter answered ${r}, expected 1 (Notified)")
+        ok = false
+    }
+    consume g3 = m.lock()
+    g3.unlock()
+    if ok {
+        println("condvar state after cancel ok")
+    }
+}

@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT barrier round wakes all ok
+//
+// Registry 221.1 (№TBD), Vela rework (sync_barrier.h, the eight waiting
+// rules, docs/dev/mn-coding-conventions.md section 16): every waiter of a
+// completed round is woken, by its own pointer.
+//
+// Rule V2 (wake by pointer): a waiter record carries its fiber; the last
+// arrival completes the round and, in the same critical section, takes
+// every record off the list and wakes its fiber by that pointer. A record
+// skipped here has no other waker: its fiber is parked for good.
+//
+//   P0, P1, P2: wait() -> park
+//   P3: wait() -> the last arrival: completes the round, wakes the three
+//
+// Invariants:
+//   1. all four parties return (a skipped wake hangs the scope);
+//   2. the indices are 0, 1, 2, 3 in some order;
+//   3. the barrier is whole: one more round of four completes.
+//
+// No step is ordered by time: the round completes on the fourth arrival
+// whoever it is.
+
+module standalone.barrier_round_wakes_all
+
+import std.runtime.sync.{Barrier}
+import std.concurrency.nvchan.{Chan}
+
+fn party(mut bar Barrier, result ChanTx[int]) -> () {
+    result.send(bar.wait())
+}
+
+fn take(r ChanRx[int]) -> int {
+    match r.recv() {
+        Some(v) => v
+        None => -100
+    }
+}
+
+fn main() {
+    mut bar = Barrier.new(4)
+    ro r0 = Chan[int].new(1)
+    ro r1 = Chan[int].new(1)
+    ro r2 = Chan[int].new(1)
+    ro r3 = Chan[int].new(1)
+
+    mut ok = true
+    mut round = 0
+    while round < 2 {
+        supervised {
+            spawn { party(bar, r0.tx) }
+            spawn { party(bar, r1.tx) }
+            spawn { party(bar, r2.tx) }
+            spawn { party(bar, r3.tx) }
+        }
+        ro i0 = take(r0.rx)
+        ro i1 = take(r1.rx)
+        ro i2 = take(r2.rx)
+        ro i3 = take(r3.rx)
+        if i0 + i1 + i2 + i3 != 6 || i0 < 0 || i1 < 0 || i2 < 0 || i3 < 0 {
+            println("VIOLATION 2: round ${round} answered ${i0}, ${i1}, ${i2}, ${i3}, expected a permutation of 0, 1, 2, 3")
+            ok = false
+        }
+        if bar.is_broken() {
+            println("VIOLATION 3: the barrier broke in a clean round")
+            ok = false
+        }
+        round = round + 1
+    }
+
+    if ok {
+        println("barrier round wakes all ok")
+    }
+}

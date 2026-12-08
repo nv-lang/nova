@@ -1,0 +1,124 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT countdown latch state after timeout ok
+//
+// Registry 221.1 (№TBD), Vela rework (sync_countdown_latch.h, the eight
+// waiting rules, docs/dev/mn-coding-conventions.md section 16): the state
+// of a CountDownLatch after await_for() timed out.
+//
+// Rule V6: one outcome word per await. The timer takes its waiter off the
+// queue and writes TIMED_OUT, under cdl->mu; the count is not touched.
+// Rule V5: the waiter that left by the timer leaves nothing behind.
+//
+//   T1, T2: await_for(150 ms) -> false (count is 2, nobody counts down)
+//
+// Invariants:
+//   1. both return false;
+//   2. the count is still 2 and the queue is empty (cdl_waiter_count);
+//   3. the latch still works: count_down() makes it 1, a third timed
+//      await succeeds after the second count_down() (it returns true),
+//      a plain await() behind it returns; count 0, queue empty.
+//
+// The timeouts are the subject of the fixture (the timer must fire).
+
+module standalone.countdown_latch_state_after_timeout
+
+import std.runtime.sync.{CountDownLatch, cdl_waiter_count}
+import std.concurrency.nvchan.{Chan}
+import std.time.duration
+
+fn timed_waiter(mut latch CountDownLatch, result ChanTx[int]) -> () {
+    if latch.await_for(150.to_millis()) {
+        result.send(1)
+    } else {
+        result.send(0)
+    }
+}
+
+fn patient_waiter(mut latch CountDownLatch, result ChanTx[int]) -> () {
+    if latch.await_for(5.to_seconds()) {
+        result.send(1)
+    } else {
+        result.send(0)
+    }
+}
+
+fn plain_waiter(mut latch CountDownLatch, result ChanTx[int]) -> () {
+    latch.await()
+    result.send(1)
+}
+
+fn take(r ChanRx[int]) -> int {
+    match r.recv() {
+        Some(v) => v
+        None => -100
+    }
+}
+
+fn main() {
+    mut latch = CountDownLatch.new(2)
+    ro r1 = Chan[int].new(1)
+    ro r2 = Chan[int].new(1)
+    ro r3 = Chan[int].new(1)
+
+    supervised {
+        spawn { timed_waiter(latch, r1.tx) }
+        spawn { timed_waiter(latch, r2.tx) }
+    }
+    ro a1 = take(r1.rx)
+    ro a2 = take(r2.rx)
+
+    mut ok = true
+    if a1 != 0 || a2 != 0 {
+        println("VIOLATION 1: await_for answered ${a1}, ${a2}, expected 0, 0")
+        ok = false
+    }
+    ro count_after = latch.current_count()
+    ro queue_after = cdl_waiter_count(latch)
+    if count_after != 2 {
+        println("VIOLATION 2: the count is ${count_after} after two timeouts, expected 2")
+        ok = false
+    }
+    if queue_after != 0 {
+        println("VIOLATION 2: ${queue_after} waiter record(s) left in the queue")
+        ok = false
+    }
+
+    // The latch still counts down and still wakes: one plain and one
+    // timed waiter, then two count_down().
+    supervised {
+        spawn { patient_waiter(latch, r3.tx) }
+        spawn { plain_waiter(latch, r1.tx) }
+        spawn {
+            // Room for both waiters to queue; the order of the two
+            // count_down() is the event, the room is not.
+            50.to_millis().sleep()
+            latch.count_down()
+            if latch.current_count() != 1 {
+                println("VIOLATION 3: the count is not 1 after one count_down()")
+            }
+            latch.count_down()
+        }
+    }
+    ro a3 = take(r3.rx)
+    ro a4 = take(r1.rx)
+    if a3 != 1 || a4 != 1 {
+        println("VIOLATION 3: the waiters after the timeouts answered ${a3}, ${a4}, expected 1, 1")
+        ok = false
+    }
+    if latch.current_count() != 0 {
+        println("VIOLATION 3: the count is ${latch.current_count()}, expected 0")
+        ok = false
+    }
+    if cdl_waiter_count(latch) != 0 {
+        println("VIOLATION 3: ${cdl_waiter_count(latch)} waiter record(s) left in the queue")
+        ok = false
+    }
+    if !latch.try_await() {
+        println("VIOLATION 3: try_await() is false at count 0")
+        ok = false
+    }
+
+    if ok {
+        println("countdown latch state after timeout ok")
+    }
+}
