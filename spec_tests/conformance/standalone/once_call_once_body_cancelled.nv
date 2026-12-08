@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT once call_once body cancelled ok
+//
+// Registry 221.1 (№TBD): the runner of Once.call_once() was cancelled
+// inside the once-body. An interrupted wait does not throw where it
+// stands (No.2146: it returns and the owning frame delivers the CANCEL),
+// so the body ran on past its sleep and call_once() marked the Once DONE:
+// a body cut short by a cancel was published as a completed
+// initialization, and every later caller returned normally into state
+// the body never finished building.
+//
+//   R: call_once(body) -> the body parks on a 10 s sleep
+//   R's scope is cancelled: the sleep returns, the body ends
+//   L: call_once(body) after the scope drained
+//
+// After the fix call_once() reads the interrupt note before it
+// finalizes: the Once is POISONED, is_completed() stays false, and the
+// late caller re-panics like any caller of a poisoned Once. R's own
+// CANCEL is still delivered by the frame of its block. The late call
+// runs under Supervisor=stop: its re-panic is contained at the fibre
+// boundary and the cell stays false.
+//
+// The sleep before the cancel is room for the body to reach its own
+// sleep, never a step of the order: the cancel lands at 300 ms and the
+// body's sleep is 10 s.
+
+module standalone.once_call_once_body_cancelled
+
+import std.runtime.sync.{Once, AtomicBoolCell}
+import std.time.duration
+import std.concurrency.supervisor as sup
+
+fn body() -> () {
+    // Returns early once the scope is cancelled.
+    10000.to_millis().sleep()
+}
+
+fn runner(mut once Once) -> () {
+    once.call_once() { body() }
+}
+
+fn late_caller(mut once Once, returned AtomicBoolCell) -> () {
+    once.call_once() { body() }
+    // The Once is poisoned: nothing below this line may run.
+    returned.store(true)
+}
+
+fn main() {
+    mut once = Once.new()
+    ro tok = CancelToken.new()
+    ro returned = AtomicBoolCell.new(false)
+    ro t0 = Timestamp.now().unix_millis()
+    supervised {
+        spawn {
+            supervised(cancel: tok) {
+                spawn { runner(once) }
+            }
+        }
+        spawn {
+            300.to_millis().sleep()
+            tok.cancel("once body cancel probe")
+        }
+    }
+    ro elapsed = Timestamp.now().unix_millis() - t0
+    with Supervisor = sup.stop() {
+        supervised {
+            spawn { late_caller(once, returned) }
+        }
+    }
+
+    mut ok = true
+    if returned.load() {
+        println("VIOLATION: a late caller returned from the Once whose body was cancelled")
+        ok = false
+    }
+    if elapsed > 5000 {
+        println("VIOLATION: the body's 10 s sleep was not interrupted (${elapsed} ms)")
+        ok = false
+    }
+    if once.is_completed() {
+        println("VIOLATION: the Once is completed after its body was cancelled")
+        ok = false
+    }
+    if ok {
+        println("once call_once body cancelled ok")
+    }
+}

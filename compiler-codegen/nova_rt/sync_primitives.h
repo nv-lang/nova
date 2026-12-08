@@ -955,6 +955,35 @@ static inline void nova_sync_throw_wait_cancel(const NovaSyncHandoff* h) {
     /* unreachable */
 }
 
+/* ── Interrupted body (registry 221.1 №TBD) ─────────────────────────────
+ *
+ * A wait interrupted by its fiber's cancel does not throw where it stands
+ * (No.2146): it returns by its contract and leaves a note, and the frame
+ * that owns the block delivers the CANCEL after its own call. A body run
+ * by a primitive on the fiber's behalf (Once.call_once, a barrier action)
+ * therefore returns "normally" while cut short. The primitive publishes
+ * the body's result before any owning frame sees the note, so it reads the
+ * note itself: mark taken before the body, read after it. Same rule as
+ * the Condvar wait: the scope is cancelled and the fiber is not masked, or
+ * its own slot was interrupted. */
+typedef struct {
+    NovaFiberQueue* scope;
+    int      slot;
+    int      mark;
+} NovaBodyInterrupt;
+
+static inline void _nova_body_interrupt_mark(NovaBodyInterrupt* b) {
+    b->scope = _nova_active_scope;
+    b->slot  = _nova_active_slot;
+    b->mark  = nova_sched_wait_mark(b->scope, b->slot);
+}
+
+static inline nova_bool _nova_body_interrupted(const NovaBodyInterrupt* b) {
+    if (nova_sync_cancel_scope()) return true;
+    return nova_cancel_mask_load(mco_running()) == 0 &&
+           nova_sched_wait_interrupted(b->scope, b->slot, b->mark);
+}
+
 /* linked/unlink/retire for a doubly-linked waiter list. `res` is the
  * primitive, the record is one of its waiters. */
 #define NOVA_HANDOFF_LIST_FN(ResT, WaiterT, head_field, tail_field, tag)          \
@@ -2476,15 +2505,24 @@ static inline nova_unit Nova_Once_method_call_once(Nova_Once* o, NovaClosBase* b
      * `with Fail { interrupt () }` handler that would bypass NOVA_TRY and leave
      * Once stuck in RUNNING state. We re-throw via Nova_Fail_fail after state
      * is finalized so user handlers see the panic. */
+    NovaBodyInterrupt _oc_interrupt;
+    _nova_body_interrupt_mark(&_oc_interrupt);
     NovaVtable_Fail* _oc_saved_fail = _nova_handler_Fail;
     _nova_handler_Fail = NULL;
 
     NovaFailFrame _oc_frame;
     nova_bool     _oc_panicked = false;
+    nova_bool     _oc_cut = false;   /* body returned, its wait was interrupted */
     nova_str      _oc_msg;
     if (NOVA_TRY(_oc_frame)) {
         ((nova_unit(*)(void*))body->fn)(body->env);
         nova_fail_pop(); /* success: pop our TRY frame */
+        /* Not a success: the body was cut short by a cancel (same shape as
+         * the barrier action, sync_barrier.h). DONE would publish an
+         * initialization the body never finished; POISONED is the terminal
+         * state of a failed body. The runner is not re-thrown: its CANCEL
+         * is delivered by the frame that owns the interrupted block. */
+        _oc_cut = _nova_body_interrupted(&_oc_interrupt);
     } else {
         _oc_panicked = true;
         _oc_msg = NOVA_CATCH(_oc_frame); /* catch: pops frame + returns msg */
@@ -2492,6 +2530,7 @@ static inline nova_unit Nova_Once_method_call_once(Nova_Once* o, NovaClosBase* b
 
     /* Restore user handler before finalizing + re-throw. */
     _nova_handler_Fail = _oc_saved_fail;
+    _oc_panicked = _oc_panicked || _oc_cut;
 
     /* Finalize state and wake all waiters. */
     nova_park_mutex_lock(&o->mu);
