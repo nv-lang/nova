@@ -1693,16 +1693,22 @@ export extern "nova" fn Mutex @is_locked() -> bool
 
 /// Test door (registry 221.1, masked-cancel handoff): how many fibers are
 /// queued on `this` for the lock. Observability only, for fixtures that
-/// must order their steps by runtime events; never for synchronization
+/// order their steps by runtime events; never for synchronization
 /// decisions.
 export extern "nova" fn mutex_waiter_count(m Mutex) -> int
 
 /// Test door (registry 221.1, masked-cancel handoff): park until at least
-/// `n` fibers are queued on `this` for the lock; returns the queue length
-/// that ended the wait. The caller must not be cancelled while it waits.
-/// Observability only: for fixtures that order their steps by runtime
-/// events.
+/// `n` fibers are queued on `this` for the lock. Returns the queue length
+/// that ended the wait, or -1 when the cancel of the current fiber ended
+/// it: its scope is cancelled, or the deadline of a block the wait is
+/// written directly in fired. After -1 the door record is already removed
+/// from the mutex. Observability only: for fixtures that order their
+/// steps by runtime events.
 export extern "nova" fn mutex_wait_queued(m Mutex, n int) -> int
+
+/// Test door (registry 221.1, masked-cancel handoff): how many waits of
+/// `mutex_wait_queued` are registered on `this`. Observability only.
+export extern "nova" fn mutex_door_count(m Mutex) -> int
 
 #parks
 #stable(since = "0.1")
