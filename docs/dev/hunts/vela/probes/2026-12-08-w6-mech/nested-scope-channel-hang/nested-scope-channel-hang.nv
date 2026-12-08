@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// A probe, not a corpus fixture: it hangs on the tree it was written against
+// (registry 221.1, №TBD, the nested supervised channel hang).
+//
+// Seven sibling fibers each run ROUNDS rounds of one nested supervised
+// scope: a child that receives from a fresh channel and a sibling that
+// sends into it. No sync primitive is involved. With NOVA_MAXPROCS=2 the
+// scope join stalls on most rounds runs (12 of 20 without the limit, 6 of
+// 6 with it, 0 of 6 with NOVA_MAXPROCS=1 on this machine); the watchdog
+// dump shows the scope with count=0 and pending_remote=1.
+//
+// What the controls say (eight runs each):
+//   - the same seven loops with an empty child instead of the receiver: 0 hangs;
+//   - the receiver being the loop fiber itself and the child only sending: 0;
+//   - the value already in the channel before the receiver is spawned: 0;
+//   - one loop instead of seven: 0 of 20.
+
+module standalone.probe_vela_w6_nested_scope_channel_hang
+
+import std.concurrency.nvchan.{Chan}
+
+const ROUNDS int = 4000
+const LOOPS int = 7
+
+fn loop_one() -> () {
+    mut r = 0
+    while r < ROUNDS {
+        ro entered = Chan[int].new(1)
+        supervised {
+            spawn {
+                match entered.rx.recv() {
+                    Some(_) => ()
+                    None => ()
+                }
+            }
+            spawn {
+                entered.tx.send(1)
+            }
+        }
+        r = r + 1
+    }
+}
+
+fn main() {
+    supervised {
+        spawn { loop_one() }
+        spawn { loop_one() }
+        spawn { loop_one() }
+        spawn { loop_one() }
+        spawn { loop_one() }
+        spawn { loop_one() }
+        spawn { loop_one() }
+    }
+    println("probe nested-scope-channel-hang finished")
+}

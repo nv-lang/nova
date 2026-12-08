@@ -1,0 +1,153 @@
+// Wake latency probe (thread W6): "the waker published" -> "the woken started".
+// BUSY = number of fibers spinning on the same workers as the pair.
+// FLOOD = size of one batch of short spinning fibers; 0 = no flood.
+// The knobs are constants: one build per configuration.
+module standalone.probe_vela_w6_wake_latency_idle
+
+import std.runtime.sync.{AtomicBoolCell, AtomicIntCell, WakeToken, fiber_wake_token, fiber_wake, fiber_park_until}
+import std.concurrency.nvchan.{Chan}
+
+// libuv's high-resolution clock: nanoseconds, monotonic. libuv is linked
+// into every binary; the bench-mode clock is not available to a plain build.
+extern "C" fn uv_hrtime() -> u64
+
+fn now_ns() -> int => uv_hrtime() as int
+
+const SAMPLES int = 10000
+const BUSY int = 0
+const FLOOD int = 0
+const FLOOD_SPIN int = 200000
+// 1: the busy fibers yield between their slices (a suspend point).
+const YIELD int = 0
+
+fn spin(n int) -> () {
+    mut i = 0
+    while i < n {
+        i = i + 1
+    }
+}
+
+// A long fiber without a suspend point: it ends only when told to.
+fn busy(stop AtomicBoolCell) -> () {
+    mut x = 0
+    while !stop.load() {
+        mut i = 0
+        while i < 1000000 {
+            x = x + 1
+            i = i + 1
+        }
+        if YIELD > 0 {
+            runtime.yield()
+        }
+    }
+    if x < 0 {
+        println("unreachable")
+    }
+}
+
+fn sleeper(flag AtomicBoolCell, tkc ChanTx[WakeToken], t0 AtomicIntCell, lat ChanTx[int], again ChanTx[int]) -> () {
+    tkc.send(fiber_wake_token())
+    // The first round is on the sleeper: the waker waits for this.
+    again.send(1)
+    mut i = 0
+    mut d = 0
+    while i < SAMPLES {
+        match fiber_park_until(|| flag.load(), None) {
+            ParkOutcome.ParkWoken => ()
+            ParkOutcome.ParkTimedOut => lat.send(-1)
+        }
+        d = now_ns() - t0.load()
+        lat.send(d)
+        flag.store(false)
+        again.send(1)
+        i = i + 1
+    }
+}
+
+fn waker(flag AtomicBoolCell, tkc ChanRx[WakeToken], t0 AtomicIntCell, again ChanRx[int]) -> () {
+    ro tk = match tkc.recv() {
+        Some(t) => t
+        None => fiber_wake_token()
+    }
+    mut i = 0
+    while i < SAMPLES {
+        match again.recv() {
+            Some(_) => ()
+            None => ()
+        }
+        t0.store(now_ns())
+        flag.store(true)
+        fiber_wake(tk)
+        i = i + 1
+    }
+}
+
+fn flood(stop AtomicBoolCell) -> () {
+    while !stop.load() {
+        supervised {
+            mut i = 0
+            while i < FLOOD {
+                spawn { spin(FLOOD_SPIN) }
+                i = i + 1
+            }
+        }
+    }
+}
+
+fn main() {
+    ro flag = AtomicBoolCell.new(false)
+    ro t0 = AtomicIntCell.new(0)
+    ro tkc = Chan[WakeToken].new(1)
+    ro lat = Chan[int].new(1024)
+    ro again = Chan[int].new(1)
+    ro stop = AtomicBoolCell.new(false)
+    mut v = Vec[int].new()
+    ro tk_tx = tkc.tx
+    ro tk_rx = tkc.rx
+    ro lat_tx = lat.tx
+    ro lat_rx = lat.rx
+    ro again_tx = again.tx
+    ro again_rx = again.rx
+
+    supervised {
+        mut b = 0
+        while b < BUSY {
+            spawn { busy(stop) }
+            b = b + 1
+        }
+        if FLOOD > 0 {
+            spawn { flood(stop) }
+        }
+        spawn {
+            sleeper(flag, tk_tx, t0, lat_tx, again_tx)
+        }
+        spawn { waker(flag, tk_rx, t0, again_rx) }
+        // The collector: main itself, inside the scope.
+        mut n = 0
+        while n < SAMPLES {
+            match lat_rx.recv() {
+                Some(x) => {
+                    v.push(x)
+                    n = n + 1
+                }
+                None => ()
+            }
+        }
+        stop.store(true)
+    }
+
+    // Percentiles over the sorted samples (ns).
+    v.sort()
+    ro p50 = v[SAMPLES / 2]
+    ro p99 = v[(SAMPLES * 99) / 100]
+    ro p999 = v[(SAMPLES * 999) / 1000]
+    ro mx = v[SAMPLES - 1]
+    ro mn = v[0]
+    mut sum = 0
+    mut i = 0
+    while i < SAMPLES {
+        sum = sum + v[i]
+        i = i + 1
+    }
+    println("LAT busy=${BUSY} flood=${FLOOD} n=${v.len()} min=${mn} p50=${p50} p99=${p99} p999=${p999} max=${mx} mean=${sum / SAMPLES}")
+}

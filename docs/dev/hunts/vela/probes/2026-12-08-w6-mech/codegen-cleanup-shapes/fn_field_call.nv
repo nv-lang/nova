@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// A probe, not a corpus fixture (registry 221.1, №TBD): calling a function
+// typed field of a struct passes `nova check` and fails in the C compiler
+// with «called object type 'void *' is not a function or function pointer»
+// on the call line of the generated C.
+
+module standalone.probe_vela_w6_fn_field_call
+
+type Hook consume {
+    body fn() -> (),
+}
+
+fn Hook consume @cleanup(_outcome ScopeOutcome) -> () => self.body()
+
+fn hook_new(body fn() -> ()) -> Hook => { body }
+
+fn use_hook() -> () {
+    consume h = hook_new(|| { () })
+    ()
+}
+
+fn main() {
+    use_hook()
+    println("probe fn_field_call finished")
+}

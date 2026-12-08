@@ -1,0 +1,274 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT sync wake vs park ok
+//
+// Rule V2 / V7 of docs/dev/mn-coding-conventions.md section 16: a fiber is
+// woken by pointer and the wake must meet the park, whatever the order of
+// the two. The waiter publishes `entered` right before its wait; the
+// releaser acts on that signal after a pseudo-random spin of 0..299
+// iterations, so over the rounds its release lands before the waiter's
+// enqueue, between the enqueue and the park, and after the park. A wake
+// that is lost on any of these intervals leaves its waiter parked for good
+// (the scope never drains) or leaves the primitive inconsistent.
+//
+// Sites: Mutex.lock against unlock, RwLock.read against write_unlock,
+// Semaphore.acquire against release, CountDownLatch.await against
+// count_down, WaitGroup.wait against done, Barrier.wait against the last
+// arrival, fiber_park_until against a Release store plus fiber_wake.
+//
+// The spin is the subject of the fixture (it spreads the release over the
+// waiter's park window); it is never a step of the order. Every round
+// ends with the primitive free and every fiber done. ROUNDS per site;
+// the sites run as siblings.
+
+module standalone.sync_wake_vs_park_stress
+
+import std.runtime.sync.{Mutex, RwLock, Semaphore, CountDownLatch, WaitGroup, Barrier, AtomicBoolCell, AtomicIntCell, fiber_wake_token, fiber_wake, fiber_park_until}
+import std.concurrency.nvchan.{Chan}
+
+// Iterations of the longest release delay; keeps the run under a minute.
+const ROUNDS int = 4000
+const SPAN int = 300
+
+// Pseudo-random delay in [0, SPAN): a Lehmer step on the round counter.
+fn jitter(seed AtomicIntCell) -> int {
+    ro s = seed.fetch_add(1)
+    ro x = (s * 1103515245 + 12345) % 2147483647
+    x % SPAN
+}
+
+fn spin(n int) -> () {
+    mut i = 0
+    while i < n {
+        i = i + 1
+    }
+}
+
+fn site_mutex(seed AtomicIntCell, bad AtomicIntCell) -> () {
+    mut r = 0
+    while r < ROUNDS {
+        ro m = Mutex.new()
+        ro entered = Chan[int].new(1)
+        supervised {
+            spawn {
+                consume g = m.lock()
+                match entered.rx.recv() {
+                    Some(_) => ()
+                    None => ()
+                }
+                spin(jitter(seed))
+                // The guard's cleanup unlocks: the wake.
+            }
+            spawn {
+                entered.tx.send(1)
+                consume g = m.lock()
+            }
+        }
+        if !m.try_lock() {
+            bad.fetch_add(1)
+        } else {
+            m.unlock()
+        }
+        r = r + 1
+    }
+}
+
+fn site_rwlock(seed AtomicIntCell, bad AtomicIntCell) -> () {
+    mut r = 0
+    while r < ROUNDS {
+        ro rw = RwLock.new()
+        ro entered = Chan[int].new(1)
+        supervised {
+            spawn {
+                consume g = rw.write()
+                match entered.rx.recv() {
+                    Some(_) => ()
+                    None => ()
+                }
+                spin(jitter(seed))
+            }
+            spawn {
+                entered.tx.send(1)
+                consume g = rw.read()
+            }
+        }
+        if rw.reader_count() != 0 || rw.is_write_locked() || !rw.try_write() {
+            bad.fetch_add(1)
+        } else {
+            rw.write_unlock()
+        }
+        r = r + 1
+    }
+}
+
+fn site_semaphore(seed AtomicIntCell, bad AtomicIntCell) -> () {
+    mut r = 0
+    while r < ROUNDS {
+        mut sem = Semaphore.new(0)
+        ro entered = Chan[int].new(1)
+        supervised {
+            spawn {
+                match entered.rx.recv() {
+                    Some(_) => ()
+                    None => ()
+                }
+                spin(jitter(seed))
+                sem.release()
+            }
+            spawn {
+                entered.tx.send(1)
+                // The permit's cleanup gives it back when the fiber ends.
+                consume p = sem.acquire()
+            }
+        }
+        if sem.available_permits() != 1 {
+            bad.fetch_add(1)
+        }
+        r = r + 1
+    }
+}
+
+fn site_latch(seed AtomicIntCell, bad AtomicIntCell) -> () {
+    mut r = 0
+    while r < ROUNDS {
+        mut latch = CountDownLatch.new(1)
+        ro entered = Chan[int].new(1)
+        supervised {
+            spawn {
+                match entered.rx.recv() {
+                    Some(_) => ()
+                    None => ()
+                }
+                spin(jitter(seed))
+                latch.count_down()
+            }
+            spawn {
+                entered.tx.send(1)
+                latch.await()
+            }
+        }
+        if latch.current_count() != 0 {
+            bad.fetch_add(1)
+        }
+        r = r + 1
+    }
+}
+
+fn site_waitgroup(seed AtomicIntCell, bad AtomicIntCell) -> () {
+    mut r = 0
+    while r < ROUNDS {
+        mut wg = WaitGroup.new()
+        wg.add(1)
+        ro entered = Chan[int].new(1)
+        supervised {
+            spawn {
+                match entered.rx.recv() {
+                    Some(_) => ()
+                    None => ()
+                }
+                spin(jitter(seed))
+                wg.done()
+            }
+            spawn {
+                entered.tx.send(1)
+                wg.wait()
+            }
+        }
+        r = r + 1
+    }
+}
+
+fn site_barrier(seed AtomicIntCell, bad AtomicIntCell) -> () {
+    mut r = 0
+    while r < ROUNDS {
+        mut bar = Barrier.new(2)
+        ro entered = Chan[int].new(1)
+        supervised {
+            spawn {
+                match entered.rx.recv() {
+                    Some(_) => ()
+                    None => ()
+                }
+                spin(jitter(seed))
+                ro idx = bar.wait()
+            }
+            spawn {
+                entered.tx.send(1)
+                ro idx = bar.wait()
+            }
+        }
+        if bar.is_broken() {
+            bad.fetch_add(1)
+        }
+        r = r + 1
+    }
+}
+
+fn site_park_until(seed AtomicIntCell, bad AtomicIntCell) -> () {
+    mut r = 0
+    while r < ROUNDS {
+        ro flag = AtomicBoolCell.new(false)
+        ro entered = Chan[int].new(1)
+        ro token = Chan[WakeToken].new(1)
+        supervised {
+            spawn {
+                match entered.rx.recv() {
+                    Some(_) => ()
+                    None => ()
+                }
+                match token.rx.recv() {
+                    Some(t) => {
+                        spin(jitter(seed))
+                        flag.store(true)
+                        fiber_wake(t)
+                    }
+                    None => ()
+                }
+            }
+            spawn {
+                token.tx.send(fiber_wake_token())
+                entered.tx.send(1)
+                match fiber_park_until(|| flag.load(), None) {
+                    ParkOutcome.ParkWoken => ()
+                    ParkOutcome.ParkTimedOut => bad.fetch_add(1)
+                }
+            }
+        }
+        if !flag.load() {
+            bad.fetch_add(1)
+        }
+        r = r + 1
+    }
+}
+
+fn main() {
+    ro seed = AtomicIntCell.new(1)
+    ro bad_mutex = AtomicIntCell.new(0)
+    ro bad_rwlock = AtomicIntCell.new(0)
+    ro bad_semaphore = AtomicIntCell.new(0)
+    ro bad_latch = AtomicIntCell.new(0)
+    ro bad_waitgroup = AtomicIntCell.new(0)
+    ro bad_barrier = AtomicIntCell.new(0)
+    ro bad_park = AtomicIntCell.new(0)
+
+    // One site at a time: seven such loops as siblings load the nested
+    // scope lifecycle rather than the wake (registry 221.1, №TBD, the
+    // nested supervised channel hang).
+    site_mutex(seed, bad_mutex)
+    site_rwlock(seed, bad_rwlock)
+    site_semaphore(seed, bad_semaphore)
+    site_latch(seed, bad_latch)
+    site_waitgroup(seed, bad_waitgroup)
+    site_barrier(seed, bad_barrier)
+    site_park_until(seed, bad_park)
+
+    mut ok = true
+    ro total = bad_mutex.load() + bad_rwlock.load() + bad_semaphore.load() +
+        bad_latch.load() + bad_waitgroup.load() + bad_barrier.load() + bad_park.load()
+    if total != 0 {
+        println("VIOLATION: ${total} inconsistent round(s): mutex=${bad_mutex.load()} rwlock=${bad_rwlock.load()} semaphore=${bad_semaphore.load()} latch=${bad_latch.load()} waitgroup=${bad_waitgroup.load()} barrier=${bad_barrier.load()} park=${bad_park.load()}")
+        ok = false
+    }
+    if ok {
+        println("sync wake vs park ok")
+    }
+}
