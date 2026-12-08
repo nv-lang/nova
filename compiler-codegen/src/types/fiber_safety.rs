@@ -4729,9 +4729,6 @@ struct Collector<'a> {
     withs_stack: Vec<WithId>,
     /// Every `forbid` clause of the frame's annotations.
     forbids: Vec<(&'a TypeRef, &'a TypeRef)>,
-    /// The closure-like bodies that inherit a marker instead of reporting Д2:
-    /// closure literals and boundary bodies.
-    scopes: Vec<Span>,
     fd: Option<&'a FnDecl>,
     /// Whether the trailing expression of the block being walked is the
     /// value of its frame's `return`. Off in a branch that produces no
@@ -4803,7 +4800,6 @@ impl<'a> Collector<'a> {
             bd: None,
             withs_stack: Vec::new(),
             forbids,
-            scopes: Vec::new(),
             fd,
             tail_return: true,
         }
@@ -4864,7 +4860,6 @@ impl<'a> Collector<'a> {
         immediate: bool,
         returned: bool,
     ) {
-        self.scopes.push(span);
         self.frame.closures.push(ClosureInfo {
             span,
             free: free.into_iter().collect(),
@@ -5166,7 +5161,6 @@ impl<'a> Collector<'a> {
                 self.note_decls(pattern, None, Some(Src::Iter(iter)), false, ic);
                 self.expr(iter, Role::Read, ic);
                 self.enter_boundary();
-                self.scopes.push(body.span);
                 let saved = self.bd;
                 self.bd = Some("parallel for");
                 self.block(body, ic + 1);
@@ -5229,7 +5223,6 @@ impl<'a> Collector<'a> {
             }
             ExprKind::Spawn(inner) => {
                 self.enter_boundary();
-                self.scopes.push(inner.span);
                 let saved = self.bd;
                 self.bd = Some("spawn");
                 self.expr(inner, Role::Read, ic + 1);
@@ -5237,7 +5230,6 @@ impl<'a> Collector<'a> {
             }
             ExprKind::Detach(b) => {
                 self.enter_boundary();
-                self.scopes.push(b.span);
                 let saved = self.bd;
                 self.bd = Some("detach");
                 self.block(b, ic + 1);
@@ -6331,7 +6323,6 @@ pub fn check_exclusive(
     known.extend(crate::strict_effects::MARKER_EFFECTS.iter().map(|s| s.to_string()));
     known.extend(type_decls.keys().cloned());
 
-    let mut all_closures: Vec<Span> = Vec::new();
     let mut collected: Vec<Collected<'_>> = Vec::new();
     let mut forbids_of: Vec<(Option<&FnDecl>, Vec<(&TypeRef, &TypeRef)>)> = Vec::new();
     // The values the row refused in this module, by the site of the refusal.
@@ -6363,7 +6354,6 @@ pub fn check_exclusive(
             }
             _ => continue,
         };
-        all_closures.extend(col.scopes.iter().copied());
         forbids_of.push((col.fd, std::mem::take(&mut col.forbids)));
         collected.push(Collected { fd: col.fd, frame: col.frame, sites: col.sites });
     }
@@ -6408,17 +6398,6 @@ pub fn check_exclusive(
             }
         }
     }
-
-    // Д2 (`E_UNDECLARED_MARKER_EFFECT`) is for a NAMED function calling a
-    // marked value. Inside a closure literal the closure itself inherits the
-    // marker through the capture (D493 §4) — the boundary or the contract
-    // refuses it there, so the Д2 report at the call is dropped.
-    errors.retain(|d| {
-        if !d.message.contains("[E_UNDECLARED_MARKER_EFFECT]") {
-            return true;
-        }
-        !all_closures.iter().any(|s| s.start < d.span.start && d.span.end <= s.end)
-    });
 
     // Owner's decision 2026-12-08, п.4 (plan 279 P13, part of E4): one
     // cause — one refusal. D441's direct checks report a `mut` capture of

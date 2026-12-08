@@ -37835,16 +37835,6 @@ fn nogc_blacklisted_call(callee_path: &[String]) -> bool {
 
 /// Plan 16: registry для capability enforcement.
 struct CapabilityCtx<'a> {
-    /// Plan 279 Э3.г (Д2 fixit): the file of each peer of this module, by
-    /// `file_id` — the text is read from it only when the fixit of
-    /// `E_UNDECLARED_MARKER_EFFECT` is built (the same read
-    /// `SourceMap::from_peer_files` makes to render a diagnostic).
-    peer_paths: HashMap<FileId, std::path::PathBuf>,
-    /// The named fns of this module as `(whole span, row site)`, in source
-    /// order — the fixit of `E_UNDECLARED_MARKER_EFFECT` names the fn that
-    /// ENCLOSSES the offending call by its span (the walk state is not
-    /// reliable there: the same error is raised from more than one walk).
-    fn_sites: Vec<(Span, crate::strict_effects::MarkerRowSite)>,
     /// Plan 172.1 U.2.3.2: shared base signature registry — replaces the local
     /// `fn_decls`/`method_table` build (§0 single source). Read via
     /// `self.sig.fn_decls` / `self.sig.method_table` (base only). D84 overload
@@ -38150,11 +38140,6 @@ impl<'a> CapabilityCtx<'a> {
             sig, effect_decls, type_decls, spawn_tainted_params,
             thread_affine_leaves, thread_affine_transitive, spawn_tainted_fields,
             spawn_tainted_method_params,
-            peer_paths: module.peer_files.iter().map(|pf| (pf.file_id, pf.path.clone())).collect(),
-            fn_sites: module.items.iter().filter_map(|item| match item {
-                Item::Fn(fd) => Some((fd.span, crate::strict_effects::MarkerRowSite::of(fd))),
-                _ => None,
-            }).collect(),
         }
     }
 
@@ -39612,11 +39597,7 @@ impl<'a> CapabilityCtx<'a> {
         // promotion of "undeclared transitive effect" from the (currently
         // unimplemented) default warning to a hard error. No-op unless the
         // CLI flag is set — see `crate::strict_effects::strict_effects_enabled()`.
-        // Plan 279 Э2 (D493 §1): the marker class has its own switch,
-        // `NOVA_EXCLUSIVE=1` — `crate::strict_effects::markers_strict_enabled()`.
-        if crate::strict_effects::strict_effects_enabled()
-            || crate::strict_effects::markers_strict_enabled()
-        {
+        if crate::strict_effects::strict_effects_enabled() {
             self.check_transitive_effect_strict(strict_effects, callee_label, state, span, errors);
         }
     }
@@ -39635,30 +39616,16 @@ impl<'a> CapabilityCtx<'a> {
     /// transitivity strict and UNCONDITIONAL (a separate, pre-existing
     /// concern, not gated by this experimental flag).
     ///
-    /// Plan 279 Э2 (D493 §1, D62 §Правило 1 third row): a MARKER effect
-    /// (class table: `crate::strict_effects::classify`) is judged by the same
-    /// two discharges (declared row / lexical `with`), but as a hard error
-    /// `[E_UNDECLARED_MARKER_EFFECT]` under its own switch
-    /// `NOVA_EXCLUSIVE=1` — independent of `--strict-effects`, and not
-    /// suppressible: `#allow_transit` / `[lints].transit_effects` have no
-    /// say in this arm (neither is read here). Without the switch a marker
-    /// falls through to the capability arm below, i.e. the pre-279 behavior.
-    /// Plan 279 Э3.г (Д2 fixit): the zero-width point of the enclosing fn's
-    /// effect row where a declared marker goes. The file's text is read
-    /// here, on the error path only (`SourceMap::from_peer_files` makes the
-    /// same read to render the diagnostic). `None` when the text does not
-    /// have the expected shape — then the diagnostic carries its text hint.
-    fn marker_row_at(&self, call: Span) -> Option<Span> {
-        // The innermost named fn that encloses the call.
-        let (span, site) = self.fn_sites.iter()
-            .filter(|(s, _)| s.file_id == call.file_id && s.start <= call.start && call.end <= s.end)
-            .min_by_key(|(s, _)| s.end - s.start)?;
-        let path = self.peer_paths.get(&span.file_id)?;
-        let text = crate::source_index::file_text(path)?;
-        let at = crate::strict_effects::marker_row_insertion(&text, site)?;
-        Some(Span::new(at, at))
-    }
-
+    /// Plan 279 П22 (D493, third addition of 2026-12-08): a MARKER effect
+    /// (class table: `crate::strict_effects::classify`) is never an
+    /// obligation of the caller. A named fn that only CALLS a marked value,
+    /// sequentially, gets no refusal and carries no marker in its row:
+    /// soundness is kept where the value leaves for another fiber — a slot
+    /// with `forbid Exclusive` and the boundary read the row of the SLOT,
+    /// not the row of the caller (`fiber_safety::check_exclusive`). Under
+    /// `NOVA_EXCLUSIVE=1` the marker is skipped here, whatever
+    /// `--strict-effects` says. Without the switch a marker falls through
+    /// to the capability arm below, i.e. the pre-279 behavior.
     fn check_transitive_effect_strict(
         &self,
         callee_effects: &[TypeRef],
@@ -39675,10 +39642,9 @@ impl<'a> CapabilityCtx<'a> {
         for eff in callee_effects {
             let TypeRef::Named { path, .. } = eff else { continue; };
             let Some(name) = path.last() else { continue; };
-            let mut marker = false;
             match crate::strict_effects::classify(name) {
                 crate::strict_effects::EffectClass::Control => continue,
-                crate::strict_effects::EffectClass::Marker if markers_strict => marker = true,
+                crate::strict_effects::EffectClass::Marker if markers_strict => continue,
                 crate::strict_effects::EffectClass::Marker | crate::strict_effects::EffectClass::Capability => {
                     if !strict {
                         continue;
@@ -39689,32 +39655,6 @@ impl<'a> CapabilityCtx<'a> {
                 continue;
             }
             if state.with_handler_stack.iter().any(|h| h == name) {
-                continue;
-            }
-            if marker {
-                errors.push(Diagnostic::new(
-                    format!(
-                        "[E_UNDECLARED_MARKER_EFFECT] call to `{}` requires marker effect `{}`, \
-                         not declared in the enclosing function's signature and not handled \
-                         by an enclosing `with {} = …` block (NOVA_EXCLUSIVE=1; D493 §1, D62 \
-                         §Правило 1 — marker effects are strict: `#allow_transit` and \
-                         `transit_effects` do not suppress this class). Hint: add `{}` to the \
-                         enclosing fn's effect-row.",
-                        callee_label, name, name, name
-                    ),
-                    span,
-                ));
-                // Э3.г: machine-applicable — the marker is DECLARED in the
-                // row of the fn that names it (D493 §4).
-                if let Some(at) = self.marker_row_at(span) {
-                    let diagnostic = errors.last_mut().unwrap();
-                    diagnostic.suggestion = Some(crate::diag::Suggestion {
-                        message: format!("declare `{name}` in the effect row of the enclosing function"),
-                        span: at,
-                        replacement: format!(" {name}"),
-                        applicability: crate::diag::Applicability::MachineApplicable,
-                    });
-                }
                 continue;
             }
             errors.push(Diagnostic::new(

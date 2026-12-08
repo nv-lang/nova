@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// ENV NOVA_EXCLUSIVE=1
+//
+// EXPECT_STDOUT clean:1
+//
+// Plan 279 P22 (D493, third addition of 2026-12-08): a clean value still
+// passes THROUGH wrappers whose parameters are declared `forbid Exclusive`.
+// The contract judges the row of the value at every hop — a proven
+// parameter handed on to a proven parameter stays proven (D493 §2), and a
+// clean closure literal is proven where it is written. Lifting the caller's
+// obligation (exclusive_marker_seq_call_wrapper_pos.nv) changed nothing
+// here: the guarantee is the explicit slot, not the caller's row.
+// Negative side: neg/exclusive_marker_plain_wrapper_forbid_neg.nv.
+
+module standalone.exclusive_marker_forbid_wrapper_pos
+
+fn excl_outer(h fn() forbid Exclusive -> ()) -> () {
+    excl_mid(h)
+}
+
+fn excl_mid(h fn() forbid Exclusive -> ()) -> () {
+    supervised {
+        spawn { h() }
+    }
+}
+
+fn main() {
+    ro clean = fn() -> () { println("clean:1") }
+    excl_outer(clean)
+}

@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// ENV NOVA_EXCLUSIVE=1
+//
+// Plan 279 P22 (D493, third addition of 2026-12-08), negative side of
+// exclusive_marker_seq_call_wrapper_pos.nv: a marked value is passed
+// through a chain of PLAIN parameters (`excl_wrap` -> `excl_inner`) to a
+// fiber boundary. The caller declares nothing and is refused nothing — and
+// the boundary still refuses: `excl_inner`'s parameter has neither
+// `forbid Exclusive` nor a row variable with that bound, so `g()` inside
+// the `spawn` body is Д5 (`E_FIBER_UNSAFE_CALL`, D493 §4, D446). The
+// lifted obligation was never what stood here: the row of the SLOT is.
+// The same refusal as neg/exclusive_marker_transit_neg.nv, one hop longer.
+// The call in `main` carries one more, older refusal — D446 (plan 238 Ф.3):
+// a closure with a `mut` capture handed to a fn that forwards it into a
+// fiber body. It is not about the marker and is pinned only so that the one
+// of this file is the only other error.
+//
+//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive_marker --full
+
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+
+module neg.exclusive_marker_plain_wrapper_boundary_neg
+
+fn excl_wrap(g fn() -> ()) -> () {
+    excl_inner(g)
+}
+
+fn excl_inner(g fn() -> ()) -> () {
+    supervised {
+        spawn {
+// nova:expect E_FIBER_UNSAFE_CALL -- the parameter may carry `Exclusive`: its row does not forbid the marker
+            g()
+        }
+    }
+}
+
+fn main() {
+    mut acc = 1
+    ro g = fn() -> () { acc += 1 }
+// nova:expect E_FIBER_UNSAFE_ARG -- D446 (plan 238 Ф.3), not the marker: the closure holds a `mut` capture
+    excl_wrap(g)
+}

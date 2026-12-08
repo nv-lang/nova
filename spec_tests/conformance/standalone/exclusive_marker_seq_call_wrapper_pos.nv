@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// ENV NOVA_EXCLUSIVE=1
+//
+// EXPECT_STDOUT acc:2
+//
+// Plan 279 P22 (D493, third addition of 2026-12-08; the industry model):
+// a marked closure is passed THROUGH a wrapper whose parameter is a plain
+// slot (`fn() -> ()`) and called there sequentially. A plain slot takes any
+// compatible value (D448), and a sequential call of a marked value outside
+// a fiber boundary is not an error: the author declares nothing, the
+// compiler is silent. `g` is marked by the capture analysis itself (one
+// alias, two holders: the frame and the closure); `excl_marked` carries a
+// written marker — both go through the same wrapper.
+// Negative side: neg/exclusive_marker_plain_wrapper_boundary_neg.nv (the
+// same wrapper with a boundary in its body).
+
+module standalone.exclusive_marker_seq_call_wrapper_pos
+
+fn excl_marked() Exclusive -> () {}
+
+fn excl_wrap(g fn() -> ()) -> () {
+    g()
+}
+
+fn main() {
+    mut acc = 1
+    ro g = fn() -> () { acc += 1 }
+    excl_wrap(g)
+    excl_wrap(excl_marked)
+    println("acc:${acc}")
+}
