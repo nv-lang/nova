@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// The control of none_duration_in_measure.nv: the same `None`, written in a
+// plain function that `measure` calls. Compiles and runs.
+
+module m_n.v_none_via_fn
+
+import std.runtime.sync.{fiber_park_until}
+
+fn plain_none() -> () {
+    match fiber_park_until(|| true, None) {
+        ParkOutcome.ParkWoken => ()
+        ParkOutcome.ParkTimedOut => ()
+    }
+}
+
+bench "None as Option Duration in a plain function" {
+    measure {
+        plain_none()
+        bench.elements(1)
+    }
+}

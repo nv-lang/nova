@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// A probe, not a corpus fixture (registry 221.1, the codegen entry, item 5):
+// `None` for an `Option[Duration]` parameter written inside `measure` is
+// lowered as the `None` of an integer option. `nova check` passes;
+// `nova bench run` stops in the C compiler with «passing 'NovaOpt_nova_int'
+// to parameter of incompatible type 'NovaOpt_NovaValue_Duration'». The same
+// call in a plain function called from `measure` compiles (none_via_fn.nv).
+// Seen on the tree before the Vela rework (91266613e) and on its base after
+// (276f2de1a). The run: cmd.sh next to the parent directory.
+
+module m_n.v_none_duration_in_measure
+
+import std.runtime.sync.{fiber_park_until}
+
+bench "None as Option Duration in measure" {
+    measure {
+        match fiber_park_until(|| true, None) {
+            ParkOutcome.ParkWoken => ()
+            ParkOutcome.ParkTimedOut => ()
+        }
+        bench.elements(1)
+    }
+}
