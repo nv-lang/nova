@@ -122,7 +122,7 @@
 
 - адресный корпус `mutex`, `lock`, `rwlock_`, `once_`, `waitgroup`, `barrier`,
   `condvar`, `sema`, `countdown_latch`, `masked_cancel`, `stress`, `sync`,
-  `wake_deferred` — 113 проходов, 0 провалов;
+  `wake_deferred` — 103 прохода, 0 провалов;
 - `tsan_concurrency.sh` на 14 фикстурах (оба носителя, отмены и таймауты
   каждого тронутого примитива, `sync_wake_vs_park_stress`) — чисто;
 - храповик `check-vela-wait-discipline`: счётчики не трогал — `nova_goready`
