@@ -26559,7 +26559,15 @@ impl<'a> TypeCheckCtx<'a> {
             .map(|p| p.forbid.clone())
             .chain(extra_forbids.iter().cloned())
             .collect();
-        let forbidden = forbidden_row_found(&forbids, found_effects);
+        // Plan 279 Д3 (one code per cause): a MARKER refused by its contract
+        // is reported by the `Exclusive` judge at the same argument as
+        // `E_FIBER_UNSAFE_ARG` (`check_contract`); it is dropped here while
+        // the marker rule is on, so the argument carries one code.
+        let marker_owned = crate::strict_effects::markers_strict_enabled();
+        let forbidden: Vec<String> = forbidden_row_found(&forbids, found_effects)
+            .into_iter()
+            .filter(|n| !(marker_owned && crate::strict_effects::classify(n) == crate::strict_effects::EffectClass::Marker))
+            .collect();
         if !forbidden.is_empty() {
             return Some(Compat::FnDoor {
                 msg: format!(
@@ -39425,8 +39433,17 @@ impl<'a> CapabilityCtx<'a> {
                     ));
                 }
             }
-            let names: Vec<TypeRef> = row.clone();
-            self.check_callee_effect_rows(callee_label, &names, &names, state, span, errors);
+            // D493 §4: `[E forbid X]` forbids the conditional inheritance
+            // of the marker X — a callee whose row variable forbids it
+            // cannot hand it to the caller, and the contract has already
+            // refused the argument that carries it. One code per cause: the
+            // forbidden effect is not also declared to the caller.
+            let forbids_name = |e: &TypeRef| {
+                effect_name(e).is_some_and(|n| g.forbid.iter().any(|f| effect_named(f, &n)))
+            };
+            let names: Vec<TypeRef> = row.iter().filter(|e| !forbids_name(e)).cloned().collect();
+            let names_all: Vec<TypeRef> = row.clone();
+            self.check_callee_effect_rows(callee_label, &names, &names_all, state, span, errors);
         }
     }
 
