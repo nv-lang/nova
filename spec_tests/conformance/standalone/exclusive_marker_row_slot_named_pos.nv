@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// ENV NOVA_EXCLUSIVE=1
+//
+// EXPECT_STDOUT named:1
+//
+// Plan 279 P26 (D493, amendment of 2026-12-08 item 5): outside a fiber
+// boundary a slot without a requirement takes any compatible value (D448).
+// The effects half of a slot's row only NAMES the marker — `fn() Exclusive
+// -> ()` is a slot a marked value fits, the row being a minimum — and is no
+// prohibition. Before P26 this file was refused with `E_FIBER_UNSAFE_ARG`
+// "... carries the marker effect `Exclusive`, which that row forbids", a
+// prohibition the row never wrote: the judge of a slot read the marker named
+// in the effects half as `forbid Exclusive` (registry 221.1, the P26 row).
+//
+// The marker is the compiler's own: `excl_count` is written after the
+// closure is made, so the closure's row is inferred `Exclusive` (D493 §4).
+// The refusal that stays: neg/exclusive_marker_row_slot_boundary_neg.nv
+// (the same slot, called inside a boundary). A slot that DOES forbid the
+// marker still refuses a marked value: neg/exclusive_forbid_neg_marked_arg.
+//
+//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive_marker --full
+
+module standalone.exclusive_marker_row_slot_named_pos
+
+fn excl_call(f fn() Exclusive -> ()) -> () {
+    f()
+}
+
+fn main() -> () {
+    mut excl_count = 0
+    ro excl_bump = || { excl_count += 1; println("named:1") }
+    excl_call(excl_bump)
+}

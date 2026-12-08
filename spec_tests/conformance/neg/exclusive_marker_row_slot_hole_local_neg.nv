@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// ENV NOVA_EXCLUSIVE=1
+//
+// Plan 279 P26 (D493, amendment of 2026-12-08 item 4), the hole of the
+// registry row (221.1, P26): a marked value lies in a slot whose row merely
+// NAMES the marker and is called inside a fiber boundary. The local is
+// annotated `fn() Exclusive -> ()`, and its initializer is an `if` — a value
+// whose own row this pass does not read — so the judge falls back to the row
+// of the slot. Before P26 that judge read the named marker as a prohibition:
+// the slot counted as proven and this file COMPILED and ran, a marked value
+// inside a `spawn` body (registry 221.1, the P26 row).
+//
+// The marker is the compiler's own: `excl_hits` is written after the
+// closures are made. Negative side of the slot rule; the cure is the
+// prohibition itself — write the local `fn() forbid Exclusive -> ()`, and
+// the marked initializer is refused where it is written.
+//
+//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive_marker --full
+
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+
+module neg.exclusive_marker_row_slot_hole_local_neg
+
+fn main() -> () {
+    mut excl_hits = 0
+    ro excl_first = || { excl_hits += 1 }
+    ro excl_second = || { excl_hits += 2 }
+    ro excl_pick = true
+    ro excl_task fn() Exclusive -> () = if excl_pick { excl_first } else { excl_second }
+    supervised {
+        spawn {
+// nova:expect E_FIBER_UNSAFE_CALL -- the local's row names `Exclusive`; it does not forbid it
+            excl_task()
+        }
+    }
+}

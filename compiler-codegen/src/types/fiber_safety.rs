@@ -4407,6 +4407,25 @@ fn unforbidden_markers(names: &[TypeRef], generics: &[GenericParam], markers: &[
         .collect()
 }
 
+/// The marker effects that no entry of `names` forbids through the bound of
+/// the row variable it names. The effects half of a row only NAMES an effect
+/// (D493 §2: the row of a slot is a minimum, so `fn() Exclusive -> ()` is a
+/// slot a marked value fits); a prohibition is written `forbid Exclusive`.
+/// Empty: every marker is forbidden by a bound.
+fn unbound_markers(names: &[TypeRef], generics: &[GenericParam], markers: &[&'static str]) -> Vec<&'static str> {
+    markers
+        .iter()
+        .filter(|m| {
+            let m = **m;
+            !generics
+                .iter()
+                .filter(|g| names.iter().any(|f| effect_name(f).as_deref() == Some(g.name.as_str())))
+                .any(|g| g.forbid.iter().any(|x| effect_name(x).as_deref() == Some(m)))
+        })
+        .copied()
+        .collect()
+}
+
 /// `forbid Exclusive` of a diagnostic: one marker is named as before, several
 /// are named in a row.
 fn forbid_text(missing: &[&str]) -> String {
@@ -4592,11 +4611,13 @@ fn fn_row_of_type_in(
     } else {
         vars.extend(generics.iter().cloned());
     }
-    // Every marker must be forbidden, by the `forbid` list OR by the row
-    // (a row variable of it, bounded against the marker): a marker missing
-    // from both keeps the slot `Undecided` and is named in the diagnostic.
+    // Every marker must be forbidden, by the `forbid` list OR by a row
+    // variable of the row bounded against the marker (in either half): a
+    // marker missing from both keeps the slot `Undecided` and is named in the
+    // diagnostic. A marker merely NAMED in the effects half of the row is no
+    // prohibition (D493, amendment of 2026-12-08 item 4 and its additions).
     let by_forbid = unforbidden_markers(forbid, &vars, markers);
-    let by_effects = unforbidden_markers(effects, &vars, markers);
+    let by_effects = unbound_markers(effects, &vars, markers);
     let mut missing: Vec<&'static str> =
         by_forbid.iter().filter(|m| by_effects.contains(m)).copied().collect();
     if carrier_bound {
@@ -6528,6 +6549,10 @@ mod exclusive_tests {
         assert_eq!(proven(&func(&["Io"], &["Db"]), &none), Some(false));
         assert_eq!(proven(&func(&[], &["Exclusive"]), &none), Some(true));
         assert_eq!(proven(&func(&["Io"], &["Exclusive", "Db"]), &none), Some(true));
+        // A marker NAMED in the effects half is no prohibition (D493,
+        // amendment of 2026-12-08 item 5: a plain slot takes a marked value).
+        assert_eq!(proven(&func(&["Exclusive"], &[]), &none), Some(false));
+        assert_eq!(proven(&func(&["Io", "Exclusive"], &["Db"]), &none), Some(false));
         // A row variable is proven by its bound only.
         assert_eq!(proven(&func(&["E"], &[]), &[row_var("E", &[], true)]), Some(false));
         assert_eq!(proven(&func(&["E"], &[]), &[row_var("E", &["Db"], false)]), Some(false));

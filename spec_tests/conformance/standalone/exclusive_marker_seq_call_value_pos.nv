@@ -13,10 +13,10 @@
 // up to `main` and protected nothing.
 //
 // The value is a local with a written row, as the row of a fn parameter it
-// used to be: a marked value handed to a PARAMETER `fn() Exclusive -> ()`
-// is still refused as `E_FIBER_UNSAFE_ARG` — a slot that names the marker
-// is judged as if it forbade it (registry 221.1, the P22 row). That refusal
-// is not this norm's and is not pinned here.
+// used to be. A marked value handed to a PARAMETER `fn() Exclusive -> ()`
+// is not refused either (plan 279 P26, D493 amendment item 5: outside a
+// boundary a plain slot takes any compatible value) — that form is
+// standalone/exclusive_marker_row_slot_named_pos.nv.
 //
 // The refusals that stay are the negatives of this stream:
 // neg/exclusive_marker_plain_wrapper_forbid_neg.nv (a marked value handed
