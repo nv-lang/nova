@@ -389,7 +389,9 @@ static inline void _nova_test_park_door(int point, NovaFiberQueue* scope,
     if (point == NOVA_TEST_PARK_DOOR_BEFORE_WAIT ||
         point == NOVA_TEST_PARK_DOOR_TOKEN_CANCEL) {
         int releases = __atomic_load_n(&_nova_test_park_door_state.releases, __ATOMIC_ACQUIRE);
-        int waits = point == NOVA_TEST_PARK_DOOR_TOKEN_CANCEL ? 20000 : 10000;
+        /* The hold: at most 1 s (0.5 s), NOVA_TEST_DOOR_TICKS (sync.h). */
+        int64_t waits = NOVA_TEST_DOOR_TICKS(point == NOVA_TEST_PARK_DOOR_TOKEN_CANCEL
+                                             ? 1000 * 1000 * 1000LL : 500 * 1000 * 1000LL);
         __atomic_store_n(&_nova_test_park_door_state.held, 1, __ATOMIC_RELEASE);
         if (point == NOVA_TEST_PARK_DOOR_BEFORE_WAIT) {
             nova_goready(co);
@@ -398,10 +400,9 @@ static inline void _nova_test_park_door(int point, NovaFiberQueue* scope,
         }
         __atomic_store_n(&_nova_test_park_door_state.armed, 0, __ATOMIC_RELEASE);
         __atomic_store_n(&_nova_test_park_door_state.observations, obs, __ATOMIC_RELEASE);
-        struct timespec tick = { 0, 50 * 1000 };
-        for (int waited = 0; waited < waits; waited++) {
+        for (int64_t waited = 0; waited < waits; waited++) {
             if (__atomic_load_n(&_nova_test_park_door_state.releases, __ATOMIC_ACQUIRE) != releases) break;
-            nanosleep(&tick, NULL);
+            _nova_os_thread_sleep_ns(NOVA_TEST_DOOR_TICK_NS);
         }
         if (point == NOVA_TEST_PARK_DOOR_TOKEN_CANCEL) obs = NOVA_TEST_PARK_DOOR_OBS_FIRED;
         __atomic_store_n(&_nova_test_park_door_state.held, 0, __ATOMIC_RELEASE);

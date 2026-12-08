@@ -2440,10 +2440,11 @@ static inline void _nova_wake_walk_door(NovaWakeWalkDoor* d, void* res) {
     if (!__atomic_compare_exchange_n(&d->armed, &expected, NOVA_WAKE_WALK_DOOR_HELD,
                                      false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return;
     _nova_wake_walk_door_wake_arming(d);
-    struct timespec tick = { 0, 50 * 1000 };
-    for (int waited = 0; waited < 10000; waited++) {
+    /* The hold: at most 0.5 s (NOVA_TEST_DOOR_TICKS, sync.h). */
+    int64_t ticks = NOVA_TEST_DOOR_TICKS(500 * 1000 * 1000LL);
+    for (int64_t waited = 0; waited < ticks; waited++) {
         if (__atomic_load_n(&d->releases, __ATOMIC_ACQUIRE) != releases) break;
-        nanosleep(&tick, NULL);
+        _nova_os_thread_sleep_ns(NOVA_TEST_DOOR_TICK_NS);
     }
     __atomic_store_n(&d->armed, NOVA_WAKE_WALK_DOOR_OFF, __ATOMIC_RELEASE);
 }
@@ -3296,7 +3297,15 @@ static inline void _nova_thread_probe_hold(nova_int held_ns) {
 }
 
 /* Join the thread. The timed lock reports a deadline as negated CPU time;
- * a thread that never started as a full spin (the hold). */
+ * a thread that never started as a full spin (the hold).
+ *
+ * The negated value is always strictly negative: -(cpu + 1). A thread that
+ * slept through its whole deadline can have burned NO measurable CPU --
+ * GetThreadTimes of Windows counts in units of 15.6 ms, so a 100 ms sleep
+ * reads as 0 -- and the plain negation of zero is zero, which the caller
+ * reads as "the lock was granted" (the carrier thread_waiter_bounded.nv
+ * reported exactly that on MSVC). One nanosecond of offset keeps the two
+ * outcomes apart whatever the clock's resolution. */
 static inline nova_int _nova_thread_probe_join(NovaThreadProbeRun* r, nova_int held_ns) {
     if (!r->started) return held_ns;
 #if defined(_WIN32)
@@ -3307,7 +3316,7 @@ static inline nova_int _nova_thread_probe_join(NovaThreadProbeRun* r, nova_int h
 #endif
     if (r->c.cpu_ns < 0) return held_ns;
     if (r->c.kind == NOVA_THREAD_PROBE_LOCK_FOR && !r->c.acquired)
-        return (nova_int)-r->c.cpu_ns;
+        return (nova_int)-(r->c.cpu_ns + 1);
     return (nova_int)r->c.cpu_ns;
 }
 

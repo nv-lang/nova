@@ -222,29 +222,36 @@ static inline void _nova_condvar_dequeue_locked(Nova_Condvar* cv, NovaCondvarWai
  * NOVA_CONDVAR_LOCK_PARK_MS (the ordinary fiber sleep) before it retries.
  *
  * The word is compared-and-swapped here and not through
- * nova_park_mutex_lock: that one has no bounded form. Toolchains without
- * the atomic builtins (MSVC proper, see sync.h) have no word to take and
- * keep the plain lock. */
+ * nova_park_mutex_lock: that one has no bounded form. Every Tier-1
+ * toolchain takes the word (MSVC gets the builtins from
+ * nova_msvc_compat.h, sync.h); only the sync.h fallback, a toolchain with
+ * no word at all, keeps the plain lock. A toolchain that cannot take the
+ * word must not reach the loop below: it would retry for good. */
 #define NOVA_CONDVAR_LOCK_ATTEMPTS  4096
 #define NOVA_CONDVAR_LOCK_BUDGET_NS 20000LL   /* 20 us */
 #define NOVA_CONDVAR_LOCK_PARK_MS   1
 
-#if defined(__GNUC__) || defined(__clang__)
+#if defined(__GNUC__) || defined(__clang__) || defined(_MSC_VER)
+  #define NOVA_CONDVAR_HAS_WORD 1
 static inline nova_bool _nova_condvar_mu_take(Nova_Condvar* cv) {
     int32_t expected = 0;
     return (nova_bool)__atomic_compare_exchange_n(&cv->mu.v, &expected, 1, true,
                                                   __ATOMIC_ACQUIRE, __ATOMIC_RELAXED);
 }
 #else
+  #define NOVA_CONDVAR_HAS_WORD 0
 static inline nova_bool _nova_condvar_mu_take(Nova_Condvar* cv) {
     (void)cv;
     return false;
 }
 #endif
 
-/* True when the running fiber can park: a coroutine with a reserved slot. */
+/* True when the running fiber can park: a coroutine with a reserved slot,
+ * on a toolchain that has the word. Without the word the fiber takes the
+ * plain lock like any thread (see _nova_condvar_lock). */
 static inline nova_bool _nova_condvar_can_park(void) {
-    return mco_running() != NULL && _nova_active_scope && _nova_active_slot >= 0;
+    return NOVA_CONDVAR_HAS_WORD &&
+           mco_running() != NULL && _nova_active_scope && _nova_active_slot >= 0;
 }
 
 static void _nova_condvar_lock(Nova_Condvar* cv) {

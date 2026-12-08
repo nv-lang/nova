@@ -1,0 +1,163 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT mutex masked-cancel handoff ok
+//
+// Registry 221.1 (lost-ready entry, the separate mutex defect): a wake
+// that arrives while the fiber's cancel is MASKED must not be taken for a
+// handoff of the mutex.
+//
+// Condvar.wait re-acquires the user mutex under nova_cancel_mask_inc. If
+// the scope is cancelled while the waiter is queued for that re-acquire,
+// the cancel fan-out wakes it with a bare wake. Before the fix the resume
+// path looked for the cancel through nova_sync_cancel_scope(), which is
+// NULL under the mask, skipped the queue check and returned a guard while
+// the stack waiter was still linked and the previous owner still held the
+// lock. The owner's later unlock then handed the lock to a record of a
+// finished call.
+//
+// Steps are ordered by runtime events, never by time: the waiter is in the
+// Condvar queue before the owner can take the lock (the lock is released
+// only by the park), and the test door mutex_wait_queued() parks the owner
+// until a waiter is queued for the re-acquire.
+//
+//   A: takes m, enters Condvar.wait (parks, releases m)
+//   B: takes m, notifies A — A queues for the re-acquire under the mask
+//   C: queues behind A
+//   B: cancels A's scope. A is woken by the cancel, not by an unlock.
+//
+// Only A is inside the cancelled scope. B and C live outside it: a
+// cancelled fiber takes its CANCEL at the next suspend point (under load,
+// at a preemption in the middle of any loop), and B's unwind would
+// release m legitimately -- with `released` not yet set, which would read
+// as a violation that is not one.
+//
+// Two invariants:
+//   1. A owns m only after B's unlock. Before the fix A's guard cleanup
+//      unlocked m while B was still inside: the queue shrank under B's
+//      feet (seen here), or the lock went to C early.
+//   2. When A leaves the re-acquire, its record is not in the queue: the
+//      queue is empty and the mutex is free once every fiber is done.
+//      Before the fix the record of A's finished call stayed queued, and
+//      the walk of the queue through it crashed: 60 of 60 runs SIGSEGV on
+//      the unfixed runtime, 60 of 60 pass on the fixed one (under load,
+//      20 parallel runs: 56 of 60 and 60 of 60).
+//
+// The two waits before the cancel block on the queue (mutex_wait_queued):
+// no step of the order depends on time. The loop after the cancel only
+// gives A's worker room to take the cancel wake before B's unlock; it is
+// never a step of the order -- on a fixed runtime the queue cannot change
+// there whatever the timing, so it cannot turn a correct runtime red.
+
+module standalone.mutex_cancel_mask_handoff
+
+import std.runtime.sync.{Mutex, Condvar, AtomicBoolCell, mutex_waiter_count, mutex_wait_queued}
+import std.concurrency.nvchan.{Chan}
+
+// Room for A's worker to take the cancel wake before B's unlock. Not a
+// step of the order: on a fixed runtime the queue cannot change there.
+const SPIN_LIMIT int = 200000
+
+fn waiter_a(m Mutex, mut cv Condvar, ready ChanTx[int], ran_past_wait AtomicBoolCell) -> () {
+    consume g = m.lock()
+    ready.send(1)
+    cv.wait(m)
+    // A is cancelled: nothing below this line may run.
+    ran_past_wait.store(true)
+}
+
+fn owner_b(m Mutex, mut cv Condvar, ready ChanRx[int], go ChanTx[int], tok CancelToken,
+           shrank AtomicBoolCell, released AtomicBoolCell, bad_order AtomicBoolCell) -> () {
+    match ready.recv() {
+        Some(_) => ()
+        None => ()
+    }
+    consume g = m.lock()
+    cv.notify_one()
+    // The queue is the event: A queues for the re-acquire (under the
+    // mask), then C queues behind it.
+    if mutex_wait_queued(m, 1) < 1 {
+        bad_order.store(true)
+    }
+    go.send(1)
+    ro queued = mutex_wait_queued(m, 2)
+    if queued < 2 {
+        bad_order.store(true)
+    }
+    tok.cancel("masked handoff probe")
+    // The queue may not change before the unlock below: only an unlock
+    // dequeues a waiter.
+    mut spins = 0
+    while spins < SPIN_LIMIT {
+        if mutex_waiter_count(m) < queued {
+            shrank.store(true)
+            break
+        }
+        spins = spins + 1
+    }
+    released.store(true)
+}
+
+fn waiter_c(m Mutex, go ChanRx[int], released AtomicBoolCell, early AtomicBoolCell) -> () {
+    match go.recv() {
+        Some(_) => ()
+        None => ()
+    }
+    consume g = m.lock()
+    if !released.load() {
+        early.store(true)
+    }
+}
+
+fn main() {
+    ro tok = CancelToken.new()
+    ro m = Mutex.new()
+    mut cv = Condvar.new()
+    ro ready = Chan[int].new(1)
+    ro go = Chan[int].new(1)
+    ro ran_past_wait = AtomicBoolCell.new(false)
+    ro shrank = AtomicBoolCell.new(false)
+    ro released = AtomicBoolCell.new(false)
+    ro early = AtomicBoolCell.new(false)
+    ro bad_order = AtomicBoolCell.new(false)
+
+    supervised {
+        spawn { waiter_c(m, go.rx, released, early) }
+        spawn { owner_b(m, cv, ready.rx, go.tx, tok, shrank, released, bad_order) }
+        spawn {
+            supervised(cancel: tok) {
+                spawn { waiter_a(m, cv, ready.tx, ran_past_wait) }
+            }
+        }
+    }
+
+    mut ok = true
+    if bad_order.load() {
+        println("BAD ORDER: a waiter never queued (door returned early)")
+        ok = false
+    }
+    if shrank.load() {
+        println("VIOLATION 1: the queue shrank before the owner's unlock")
+        ok = false
+    }
+    if early.load() {
+        println("VIOLATION 1: a waiter got the lock before the owner's unlock")
+        ok = false
+    }
+    if ran_past_wait.load() {
+        println("VIOLATION: A ran past its cancelled wait")
+        ok = false
+    }
+    // Invariant 2: no record of a finished call is left in the queue.
+    if mutex_waiter_count(m) != 0 {
+        println("VIOLATION 2: ${mutex_waiter_count(m)} waiter(s) left in the queue")
+        ok = false
+    }
+    if !m.try_lock() {
+        println("VIOLATION 2: the mutex is still held with every fiber done")
+        ok = false
+    } else {
+        m.unlock()
+    }
+    if ok {
+        println("mutex masked-cancel handoff ok")
+    }
+}
