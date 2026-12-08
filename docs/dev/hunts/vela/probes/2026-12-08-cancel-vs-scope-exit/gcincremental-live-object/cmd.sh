@@ -15,6 +15,8 @@
 # git apply -R dlink.patch. Патч меняет рантайм — только во временном дереве.
 set -uo pipefail
 ROOT="${NOVA_REPO_ROOT:?укажи корень репозитория}"
+# `nova build` ищет nova.toml от текущего каталога: собираем из корня.
+cd "$ROOT"
 N="${N:-30}"
 BIN="$(mktemp -d)"; trap 'rm -rf "$BIN"' EXIT
 NOVA="$ROOT/nova-cli/target/release/nova"

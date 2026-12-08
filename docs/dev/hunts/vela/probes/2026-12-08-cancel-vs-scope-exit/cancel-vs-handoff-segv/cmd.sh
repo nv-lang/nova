@@ -6,6 +6,8 @@
 # реестра — закрыться). Собранного бинаря проба не несёт.
 set -uo pipefail
 ROOT="${NOVA_REPO_ROOT:?укажи корень репозитория}"
+# `nova build` ищет nova.toml от текущего каталога: собираем из корня.
+cd "$ROOT"
 N="${N:-30}"
 BIN="$(mktemp -d)"; trap 'rm -rf "$BIN"' EXIT
 "$ROOT/nova-cli/target/release/nova" build \

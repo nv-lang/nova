@@ -10,6 +10,8 @@
 # дереве без исправления гонки (на этой машине 19 из 30 и 7 из 30 без него).
 set -uo pipefail
 ROOT="${NOVA_REPO_ROOT:?укажи корень репозитория}"
+# `nova build` ищет nova.toml от текущего каталога: собираем из корня.
+cd "$ROOT"
 N="${N:-30}"
 HERE="$ROOT/docs/dev/hunts/vela/probes/2026-12-08-cancel-vs-scope-exit/nested-empty-child-ordered"
 BIN="$(mktemp -d)"; trap 'rm -rf "$BIN"' EXIT

@@ -7,6 +7,8 @@
 # области выходит и сам докладывает, стоял ли отменяющий ещё у двери.
 set -uo pipefail
 ROOT="${NOVA_REPO_ROOT:?укажи корень репозитория}"
+# `nova build` ищет nova.toml от текущего каталога: собираем из корня.
+cd "$ROOT"
 N="${N:-5}"
 BIN="$(mktemp -d)"; trap 'rm -rf "$BIN"' EXIT
 "$ROOT/nova-cli/target/release/nova" build \
