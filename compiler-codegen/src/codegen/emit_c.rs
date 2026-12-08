@@ -5229,8 +5229,24 @@ impl CEmitter {
     /// a generic over VALUE parameters (`type F[T] fn(T) -> T`) keeps the mono
     /// path. Declared row variables only — an effect that is not a generic
     /// of the type is not looked at.
+    ///
+    /// For a REFERENCE (`Handler[Io]` in a type position): the template is
+    /// looked up by the current reference's file. A generic name that file
+    /// does not resolve is not judged here (`None`, the former answer) --
+    /// `generic_template` would stop with the No.1030 internal error, and
+    /// this predicate is asked of every named type that carries arguments.
+    /// A DECLARATION is judged by `Self::decl_is_row_only_fn_type` on itself:
+    /// there is no reference and no file, and the name alone is no identity
+    /// (registry 221.1, the reopening of No.1030).
     fn is_row_only_fn_type(&self, full: &str) -> bool {
-        let Some(decl) = self.generic_template(full) else { return false };
+        let key = self.type_key_in(self.ref_file(), full);
+        self.generic_type_templates
+            .get(&key)
+            .is_some_and(Self::decl_is_row_only_fn_type)
+    }
+
+    /// `is_row_only_fn_type` of a declaration, read off the declaration.
+    fn decl_is_row_only_fn_type(decl: &crate::ast::TypeDecl) -> bool {
         let inner = match &decl.kind {
             crate::ast::TypeDeclKind::Alias(inner) => Some(inner),
             crate::ast::TypeDeclKind::Newtype(inner @ crate::ast::TypeRef::Func { .. }) => Some(inner),
