@@ -138,6 +138,9 @@ const SELECT_ABANDONED = -2
 const SELECT_DEAD = -3
 /// A probe's other answer: the arm is registered and waits.
 const SELECT_WAITING = -1
+/// Published by the LAST closer: every arm of the parked `select` is dead
+/// (closed, and for a value arm empty). The parked selecter panics.
+const SELECT_ALL_DEAD = -4
 
 /// What a receive arm waits for (D414 §3).
 type SelectMode enum
@@ -166,20 +169,44 @@ type SelectMode enum
 // operations use the SeqCst doors WITHOUT ordering arguments: an ordering
 // literal at an extern boundary is a heap allocation (the measured 4-per-
 // select regression this comment exists to prevent).
+//
+// The dead count is the second outcome (D94 rule 7): an arm that can never
+// fire — a closed channel, empty for a value arm — is counted here once,
+// by whoever observes its death: the selecter at its probe, the closer of
+// the channel while the arm is linked. When the count reaches the number
+// of arms, nobody is left to publish a winner, and the last counter
+// publishes SELECT_ALL_DEAD instead. Both cells are written before any
+// arm registers (`start`, `finish`) or under the channel's mutex.
 #share
 type SelectSlot {
     state AtomicIntCell
     mut token WakeToken   // the selecting fiber; written before any arm registers
+    dead AtomicIntCell    // arms that can never fire
+    arms AtomicIntCell    // enabled arms; 0 until `finish`
 }
 
 fn SelectSlot.new() -> SelectSlot => {
     state: AtomicIntCell.new(SELECT_PENDING),
     token: WakeToken(0, 0),
+    dead: AtomicIntCell.new(0),
+    arms: AtomicIntCell.new(0),
+}
+
+/// One more arm of this `select` can never fire. The counter that reaches
+/// the arm count publishes the dead outcome and wakes the selecter.
+fn SelectSlot mut @note_dead() -> () {
+    ro d = @dead.fetch_add(1) + 1
+    ro n = @arms.load()
+    if n > 0 && d >= n {
+        @state.exchange_if(SELECT_PENDING, SELECT_ALL_DEAD)
+        fiber_wake(@token)
+    }
 }
 
 /// The published winner encoded in `s`, or SELECT_PENDING / SELECT_ABANDONED.
 fn select_published_of(s int) -> int {
     if s == SELECT_ABANDONED { return SELECT_ABANDONED }
+    if s == SELECT_ALL_DEAD { return SELECT_ALL_DEAD }
     if s >= 0 && s % 2 == 1 { return (s - 1) / 2 }
     SELECT_PENDING
 }
@@ -201,7 +228,11 @@ fn SelectSlot mut @wait() -> int {
         ParkOutcome.ParkWoken => {}
         ParkOutcome.ParkTimedOut => {}   // no timeout: unreachable
     }
-    select_published_of(@state.load())
+    ro published = select_published_of(@state.load())
+    if published == SELECT_ALL_DEAD {
+        panic("select: all channels closed")
+    }
+    published
 }
 
 /// Receive arm of one `select`: typed, so it can carry the handed-off
@@ -378,6 +409,10 @@ fn SelectSeed mut @next() -> u64 {
 /// Shuffle the enabled arms (Fisher–Yates, D94 rules 2 and 5 — no
 /// starvation) and rewind.
 export fn SelectArms mut @start() -> () {
+    // The dead count is per `select`: a cancelled `select` leaves no
+    // finish to read it, so it is cleared here, never at the exit.
+    @sel.dead.store(0)
+    @sel.arms.store(0)
     ro n = @n
     mut rng = SELECT_SEED.next()
     mut i = n - 1
@@ -425,11 +460,15 @@ export fn SelectArms mut @finish(probed int, dead int, has_default bool) -> int 
     if probed >= 0 {
         return probed
     }
-    if n == 0 || (dead == n && !has_default) {
-        if !has_default {
-            if n == 0 {
-                panic("select: no enabled arm")
-            }
+    if n == 0 {
+        panic("select: no enabled arm")
+    }
+    if !has_default {
+        // The count the closers compare against. A death seen in either
+        // phase is already in the slot; one that lands after this read is
+        // the last counter's to publish.
+        @sel.arms.store(n)
+        if dead == n || @sel.dead.load() >= n {
             panic("select: all channels closed")
         }
     }
@@ -492,6 +531,7 @@ export fn SelectRecv[T] mut @fire_now(mut ch Chan[T]) -> int {
     if ch.select_offer_recv(@) {
         result = @arm
     } else if @mode == SelectValue && ch.closed.load() {
+        @settle_dead()
         result = SELECT_DEAD
     } else {
         result = SELECT_PENDING
@@ -508,6 +548,8 @@ export fn SelectRecv[T] mut @probe(mut ch Chan[T]) -> int {
     if ch.select_offer_recv(@) {
         result = @arm
     } else if @mode == SelectValue && ch.closed.load() {
+        // Dead in the second phase: counted here, or already in the first.
+        @settle_dead()
         result = SELECT_DEAD
     } else {
         @pos = ch.recv_waiters.len()
@@ -521,6 +563,17 @@ export fn SelectRecv[T] mut @probe(mut ch Chan[T]) -> int {
 /// The value of a `Some(v) = rx` arm that won.
 export fn SelectRecv[T] @unwrap() -> T =>
     @slot ?? panic("select: the arm won without a value")
+
+/// This arm can never fire (a value arm on a closed, empty channel):
+/// counted once. `fired` doubles as the settled flag — a dead arm never
+/// wins, so the offer loops skip it the same way. The caller is the
+/// selecter itself, or holds the channel's mutex.
+fn SelectRecv[T] mut @settle_dead() -> () {
+    if !@fired {
+        @fired = true
+        @sel.note_dead()
+    }
+}
 
 fn SelectRecv[T] mut @set_pos(pos int) -> () {
     @pos = pos
@@ -929,6 +982,7 @@ export fn SelectSend[T] mut @fire_now(mut ch Chan[T]) -> int {
     consume guard = ch.mutex.lock()
     mut result = SELECT_WAITING
     if ch.closed.load() {
+        @settle_dead()
         result = SELECT_DEAD
     } else if ch.select_claim_send(@) {
         result = @arm
@@ -945,6 +999,7 @@ export fn SelectSend[T] mut @probe(mut ch Chan[T]) -> int {
     consume guard = ch.mutex.lock()
     mut result = SELECT_WAITING
     if ch.closed.load() {
+        @settle_dead()
         result = SELECT_DEAD
     } else if ch.select_claim_send(@) {
         result = @arm
@@ -962,6 +1017,36 @@ export fn SelectSend[T] mut @probe(mut ch Chan[T]) -> int {
 
 fn SelectSend[T] @take_value() -> T =>
     @val ?? panic("select: send arm without a value")
+
+/// The send twin of `SelectRecv.settle_dead`: a send arm on a closed
+/// channel can never fire.
+fn SelectSend[T] mut @settle_dead() -> () {
+    if !@fired {
+        @fired = true
+        @sel.note_dead()
+    }
+}
+
+/// Count the linked arms that can never fire on this channel — called by
+/// the paths that close it, after the offer. Caller holds the mutex.
+fn Chan[T] mut @select_settle_dead() -> () {
+    mut i = 0
+    while i < @recv_waiters.len() {
+        mut w = @recv_waiters[i]
+        if !w.fired && w.mode == SelectValue && @closed.load() && @ring_len() == 0 {
+            w.settle_dead()
+        }
+        i += 1
+    }
+    mut k = 0
+    while k < @send_waiters.len() {
+        mut w = @send_waiters[k]
+        if !w.fired && @closed.load() {
+            w.settle_dead()
+        }
+        k += 1
+    }
+}
 
 fn SelectSend[T] mut @set_pos(pos int) -> () {
     @pos = pos
@@ -1351,6 +1436,8 @@ export fn ChanTx[T] @close() -> () {
     ch.wake_send()
     consume guard = ch.mutex.lock()
     ch.select_fire_recv()
+    // Every arm still linked can never fire: count it.
+    ch.select_settle_dead()
     ch.not_empty.notify_all()
     ch.not_full.notify_all()
     guard.unlock()
@@ -1634,6 +1721,7 @@ fn Chan[T] mut @after_stopped(a SelectAfter) -> () {
                 @after = None
                 @closed.store(true)
                 @select_fire_recv()
+                @select_settle_dead()
                 @not_empty.notify_all()
             }
         }
