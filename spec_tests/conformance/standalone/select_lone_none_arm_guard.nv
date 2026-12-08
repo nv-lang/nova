@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT closed seen
+// EXPECT_STDOUT left Some(7)
+//
+// Wait rule В6 over ONE arm: a lone `None = rx if g` with a TRUE guard.
+// The arm owes no value and takes none: the buffered 7 stays in the
+// channel, the arm waits for the close and fires on it, the guard asked
+// once. The guard is asked when the arm could fire (at the close), not at
+// the entry — the same rule as for a `Some(v)` arm. Before the fix the
+// arm was lowered to a bare `recv()`: it took the 7 itself, got `Some`
+// where it waited for `None`, and fell through.
+//
+// No sleep: the close is the only event.
+
+module standalone.select_lone_none_arm_guard
+
+import std.runtime.sync.{AtomicInt}
+
+fn ask(mut asked AtomicInt) -> bool {
+    asked.store(asked.load() + 1)
+    2 > 1
+}
+
+fn close_later(tx ChanWriter[int]) -> () {
+    tx.close()
+}
+
+fn main() Io -> () {
+    ro ch = Channel[int].new(1)
+    ch.tx.send(7)
+    mut asked = AtomicInt.new(0)
+    supervised {
+        spawn { close_later(ch.tx) }
+        select {
+            None = ch.rx if ask(asked) => { println("closed seen") }
+        }
+        println("fell through")
+    }
+    println("guard asked ${asked.load()}")
+    println("left ${ch.rx.try_recv()}")
+}

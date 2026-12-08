@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT nothing sent
+//
+// Wait rule В6 over ONE arm, the send side: a lone `tx.send(v) if g` with
+// a FALSE guard over an OPEN channel. The guard is asked once the channel
+// could take the value and BEFORE the send: a disabled arm sends nothing
+// and keeps waiting (the select ends with a cancel here). Before the fix
+// the codegen lowered the arm to a bare `send()`: the value was delivered
+// first and the guard asked after it — an arm that was off had sent.
+//
+// No sleep: the cancel is the only event.
+
+module standalone.select_lone_send_guard_false_open
+
+fn cancel_later(tok CancelToken) -> () {
+    tok.cancel("lone disabled send arm")
+}
+
+fn main() Io -> () {
+    ro ch = Channel[int].new(1)
+    ro tok = CancelToken.new()
+    ro g = 1 > 2
+    supervised(cancel: tok) {
+        spawn { cancel_later(tok) }
+        select {
+            ch.tx.send(1) if g => { println("sent") }
+        }
+        println("fell through")
+    }
+    if ch.rx.try_recv() == None {
+        println("nothing sent")
+    } else {
+        println("the disabled arm sent")
+    }
+}
