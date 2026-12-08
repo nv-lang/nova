@@ -1,0 +1,23 @@
+// EXPECT_STDOUT io
+//
+// Plan 279 Э1.д (D493 §2): an explicit turbofish instantiates the callee's
+// row VARIABLE — `run[Io](io_fn)` for `run[E effects](f fn() E -> ()) E ->
+// ()`. The written row `Io` is declared knowledge of the caller (`main`
+// declares it), and the call runs the value's own row: `f()` prints `io`.
+// Inference without the turbofish (`run(io_fn)`) passes `nova check` but is
+// not a runtime fixture yet: codegen cannot infer a row variable (registry
+// 221.1, №TBD).
+module standalone.effect_row_propagation_pos_explicit
+
+fn run[E effects](f fn() E -> ()) E -> () {
+    f()
+    f()
+}
+
+fn io_fn() Io -> () {
+    println("io")
+}
+
+fn main() Io -> () {
+    run[Io](io_fn)
+}

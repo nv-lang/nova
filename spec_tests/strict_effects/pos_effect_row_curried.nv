@@ -1,0 +1,25 @@
+// Plan 279 Э1.д (--strict-effects fixture, POSITIVE control).
+// Diagnostic: E_UNDECLARED_TRANSITIVE_EFFECT. Must compile CLEAN with and
+// without --strict-effects: inside `twice[E effects]` the turbofish names
+// the caller's own row variable (`run[E](f)`), so the callee's row is
+// instantiated with `E` — which `twice` declares. Before this stage the
+// callee's own row `E` was reported as undeclared on top of the
+// instantiated row (a false refusal of every row-polymorphic caller).
+
+module strict_effects.pos_effect_row_curried
+
+fn run[E effects](f fn() E -> ()) E -> () {
+    f()
+}
+
+fn twice[E effects](f fn() E -> ()) E -> () {
+    run[E](f)
+}
+
+fn io_fn() Io -> () {
+    ()
+}
+
+fn ok() Io -> () {
+    twice[Io](io_fn)
+}

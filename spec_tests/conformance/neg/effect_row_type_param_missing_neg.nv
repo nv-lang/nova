@@ -1,0 +1,39 @@
+// EXPECT_COMPILE_ERROR E_FN_EFFECT_ROW_MISSING
+//
+// Plan 279 Э1.г (D493 §2, D448): the row of an instantiated fn-shaped type
+// is a LOWER bound. `Handler[Io]` (for `type Handler[E effects] fn() E ->
+// ()`) accepts a value whose row carries `Io` and a value with a SUPERSET
+// row (`Io Db` — inclusion, D448), and calling such a local is the `Io`
+// obligation of the caller; a value WITHOUT `Io` is refused, naming `Io`.
+// The accepting lines live in `ok` on purpose: they must raise nothing
+// (an unexpected error reddens the fixture — `nova:expect` is line-pinned).
+// Before Э1.г: `E7301` (non-fn-compatible type) on every binding and
+// `E_CALL_NOT_CALLABLE` on every call.
+module neg.effect_row_type_param_missing_neg
+
+type Handler[E effects] fn() E -> ()
+
+fn pure_fn() -> () {
+    ()
+}
+
+fn io_fn() Io -> () {
+    ()
+}
+
+fn surplus() Io Db -> () {
+    ()
+}
+
+fn ok() Io Db -> () {
+    ro a Handler[Io] = io_fn
+    ro b Handler[Io] = surplus
+    a()
+    b()
+}
+
+fn main() -> () {
+    // nova:expect E_FN_EFFECT_ROW_MISSING -- `Io` demanded by the slot `Handler[Io]`, not carried by `pure_fn` (D448)
+    ro h Handler[Io] = pure_fn
+    h()
+}
