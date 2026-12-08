@@ -1,0 +1,26 @@
+Residual MPMC freeze (registry 221.1): who zeroes the deferred park-unlock slot
+Tree 9d5fa8173, carrier = docs/plans/repro/221.1-lost-ready-notify-storm/repro.nv.txt (nvchan + built-in Channel, 4P x 4C, 400,000 values, cap 64).
+Probe (never committed): the slot pair lives alone on a 4 KiB TLS page, made read-only;
+every store faults in a SIGSEGV handler, is logged with its RIP, let through for one instruction (trap flag) and the page is protected again.
+A healthy run: 2.2-2.6 million logged writes, 6 distinct RIPs, all in the writer's own page.
+5 of 9 healthy runs ALSO hold writes into ANOTHER thread's page (12-48 per run, always in groups of four):
+
+[dbg.w.rogue #0] tid=3932257 own_page=0 addr=760ae2fdc000 bytes=48 c7 03 00 00 00 00 48 c7 43 08 00 
+[dbg.w.rogue #1] tid=3932257 own_page=0 addr=760ae2fdc008 bytes=48 c7 43 08 00 00 00 00 4c 89 f7 e8 
+[dbg.w.rogue #2] tid=3932255 own_page=0 addr=760ae1fda000 bytes=48 c7 03 00 00 00 00 48 c7 43 08 00 
+[dbg.w.rogue #3] tid=3932255 own_page=0 addr=760ae1fda008 bytes=48 c7 43 08 00 00 00 00 4c 89 f7 e8 
+
+RIP of every cross-thread write (both groups):
+  ffffffffffff7817 nova_fn_7runtime4sync16fiber_park_until 0x2f7
+  ffffffffffff781e nova_fn_7runtime4sync16fiber_park_until 0x2fe
+  bytes 48 c7 03 00 00 00 00 | 48 c7 43 08 00 00 00 00 | 4c 89 f7 | e8 ..  =  slot.fn = NULL; slot.arg = NULL; <arg to rdi>; call
+  = nova_gopark's post-yield clear (nova_sched.h:343-344) inlined into nova_sched_park_until -> fiber_park_until:
+  a PREDICATE park (unlock_fn == NULL). rbx holds &slot computed BEFORE mco_yield; the fiber was resumed on
+  another worker, so rbx names the previous worker's TLS page. mco_running() != NULL: a fiber context.
+
+Consequence: the previous worker's slot is zeroed. If it was between another fiber's park stash and its
+own drain (RUN block of nova_resume_fiber), that fiber's mutex is never released.
+
+Writer code at the fault (gdb, same probe, different site -- the stash of a predicate park, movq $0,(%rbx) before mco_yield):
+  #0 nova_fn_7runtime4sync16fiber_park_until+736   movq $0x0,(%rbx)   ; +743 movq $0x0,0x8(%rbx)   ; +751 call mco_yield
+  rbx = 0x7fffefe78000 = the thread's own page start = &_nova_park_unlock_pg (that one is the legit first store).
