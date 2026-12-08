@@ -58,6 +58,11 @@ static __declspec(thread) int _nova_gc_explicitly_registered = 0;
 static __thread int _nova_gc_explicitly_registered = 0;
 #endif
 
+/* The registry of the incremental mode: defined below, see its comment. */
+static int _black_on;
+static void _nova_gc_black_pin(void* p);
+static void _nova_gc_black_drain_grave(void);
+
 int nova_gc_register_my_thread(void) {
     struct GC_stack_base sb;
     if (GC_get_stack_base(&sb) != GC_SUCCESS) return 0;
@@ -284,6 +289,12 @@ void nova_gc_init(void) {
      * ничьё наблюдаемое поведение, кроме частоты триггера коллектора. */
     if (_nova_gc_incremental_wanted()) {
         GC_enable_incremental();
+        /* NOVA_GC_MARK_PINS=0: the discriminator of the registry -- the
+         * incremental mode without it, on one binary. */
+        {
+            const char* pins = getenv("NOVA_GC_MARK_PINS");
+            _black_on = !(pins && pins[0] == '0' && pins[1] == 0);
+        }
     }
     GC_expand_hp(4 * 1024 * 1024);
 
@@ -333,6 +344,10 @@ void* nova_alloc(size_t size) {
         fflush(stdout);
         fflush(stderr);
         abort();
+    }
+    if (_black_on) {
+        _nova_gc_black_pin(p);
+        _nova_gc_black_drain_grave();
     }
     __atomic_fetch_add(&_alloc_count, 1, __ATOMIC_RELAXED);
     return p;
@@ -402,6 +417,133 @@ void* nova_gc_pin(void* p) {
     }
     *cell = p;
     return p;
+}
+
+/* 221.1 №TBD (Vela WG, 2026-12-08): keep the objects of the current mark
+ * interval alive until after the next root scan. A MITIGATION of the
+ * SIGSEGV the incremental mode causes; the class is not named to the end
+ * (registry 221.1, "SIGSEGV ... depending on the incremental mode").
+ *
+ * Measured. Under gdb, NOVA_GC_INCREMENTAL=1, the cancel-vs-handoff-segv
+ * stress, NOVA_MAXPROCS=2, six crashes of six of one shape: the grown
+ * latch array of a worker scope (nova_sched_pre_cancel_ensure; 96 bytes;
+ * owner `_workers + 68504`, a calloc'd GC_add_roots root) is found inside
+ * another object -- GC_size 16 or 256 -- and nova_sched_wait_interrupted
+ * reads garbage as a NovaEarlyDl* (nova_sched.h). An object referenced by a
+ * registered root was reclaimed and its block reused. With this registry on,
+ * the same stress is clean (RED 22 ok / 3 SIGSEGV / 5 hangs of 30 without
+ * it, GREEN 30 / 0 / 0 with it), so the lost objects are allocated during
+ * the mark cycle that reclaims them.
+ *
+ * Not established. By which root store the collector misses such an object
+ * is NOT shown: no crash frame is tied to a root scan and a store. Two
+ * readings were refuted or left open: (a) "GC_add_roots roots are scanned
+ * once per cycle" -- wrong, libgc 8.2.6 reads soft-dirty bits for them too
+ * (os_dep.c GC_soft_read_dirty) and pushes them by dirtiness (mark_rts.c
+ * GC_push_roots -> GC_push_conditional_static), and a standalone program
+ * publishing into such a root right after a root scan lost nothing in
+ * 20000 trials; (b) the same standalone program publishing into a range
+ * pushed by a push_other_roots callback with GC_push_all_eager and no
+ * dirty check -- the shape of this runtime's fiber arenas, native stacks
+ * and main stack (fiber_arena.c _nova_gc_push_other_roots) -- lost nothing
+ * in 1200 trials either; its control without any root lost 400 of 400, so
+ * a fresh object is not black in the cycle it is allocated in. The
+ * standalone cycles are ~50 allocations long; the runtime's are longer.
+ *
+ * How it works: while the incremental mode is on, every nova_alloc result
+ * is kept by an uncollectable registry until after the next root scan has
+ * passed, so an object allocated after root scan N is still referenced when
+ * root scan N+1 runs. Two generations: the registry takes a new generation
+ * at every root scan (nova_gc_root_scan_started, called from the runtime's
+ * push_other_roots callback) and retires the one before it; the retired
+ * chunks are freed by the next allocation, outside the collector's
+ * callback. An allocator suspended by the world stop between GC_malloc and
+ * the pin store lands its pin in the older generation: pinned longer, never
+ * shorter. NOVA_GC_MARK_PINS=0 turns the registry off.
+ *
+ * Not closed: an allocator suspended there until the sweep of its
+ * own cycle -- the object is then on that thread's stack only. One series
+ * of 30 without NOVA_MAXPROCS gave 3 SIGSEGV with this registry on (0 of
+ * 30 without it in the same session); it did not recur in 160 further runs,
+ * and under gdb it was never caught (0 of 38). Unexplained.
+ *
+ * Cost: with the incremental mode off -- none. On -- the objects of the
+ * last two mark intervals are retained: the stress measured 26 MB against
+ * 14.6 MB of peak RSS. The chunks are uncollectable, so they survive on
+ * their own; a pin stored into a chunk after this cycle's root scan reaches
+ * the marker through the dirty-page rescan, as every store into a GC-heap
+ * object does. */
+#define NOVA_GC_BLACK_SLOTS 2048
+
+typedef struct NovaBlackChunk {
+    struct NovaBlackChunk* next;
+    size_t volatile used;                 /* slots claimed, atomic */
+    void* pin[NOVA_GC_BLACK_SLOTS];
+} NovaBlackChunk;
+
+static NovaBlackChunk* volatile _black_cur   = NULL;
+static NovaBlackChunk* volatile _black_old   = NULL;
+static NovaBlackChunk* volatile _black_grave = NULL;
+
+static void _nova_gc_black_pin(void* p) {
+    for (;;) {
+        NovaBlackChunk* c = __atomic_load_n(&_black_cur, __ATOMIC_ACQUIRE);
+        if (c) {
+            size_t i = __atomic_fetch_add(&c->used, 1, __ATOMIC_RELAXED);
+            if (i < NOVA_GC_BLACK_SLOTS) {
+                c->pin[i] = p;
+                return;
+            }
+            /* Full: claim another chunk; the overrun claims stay on `c`. */
+        }
+        NovaBlackChunk* nc =
+            (NovaBlackChunk*)GC_malloc_uncollectable(sizeof(NovaBlackChunk));
+        if (!nc) {
+            fprintf(stderr, "nova: out of memory (black allocation)\n");
+            fflush(stdout);
+            fflush(stderr);
+            abort();
+        }
+        nc->used = 0;
+        do {
+            c = __atomic_load_n(&_black_cur, __ATOMIC_ACQUIRE);
+            nc->next = c;
+        } while (!__atomic_compare_exchange_n(&_black_cur, &c, nc, 0,
+                                              __ATOMIC_RELEASE, __ATOMIC_ACQ_REL));
+    }
+}
+
+/* Frees the chunks retired by the earlier root scans. Mutator context: the
+ * collector holds no lock here, GC_free of an uncollectable object is legal
+ * (the same call as nova_free_uncollectable). */
+static void _nova_gc_black_drain_grave(void) {
+    NovaBlackChunk* g =
+        __atomic_exchange_n(&_black_grave, (NovaBlackChunk*)NULL, __ATOMIC_ACQ_REL);
+    while (g) {
+        NovaBlackChunk* next = g->next;
+        GC_free(g);
+        g = next;
+    }
+}
+
+void nova_gc_root_scan_started(void) {
+    if (!_black_on) return;
+    /* The world is stopped: no allocator runs, a suspended one lands in the
+     * older generation (see the comment above). */
+    NovaBlackChunk* cur =
+        __atomic_exchange_n(&_black_cur, (NovaBlackChunk*)NULL, __ATOMIC_ACQ_REL);
+    NovaBlackChunk* old =
+        __atomic_exchange_n(&_black_old, cur, __ATOMIC_ACQ_REL);
+    if (old) {
+        NovaBlackChunk* tail = old;
+        while (tail->next) tail = tail->next;
+        NovaBlackChunk* g;
+        do {
+            g = __atomic_load_n(&_black_grave, __ATOMIC_ACQUIRE);
+            tail->next = g;
+        } while (!__atomic_compare_exchange_n(&_black_grave, &g, old, 0,
+                                              __ATOMIC_RELEASE, __ATOMIC_ACQ_REL));
+    }
 }
 
 void nova_free_uncollectable(void* ptr) {

@@ -64,6 +64,14 @@ void  nova_gc_add_root(void* lo, void* hi);
  * not per call. Under malloc: returns `p` unchanged. */
 void* nova_gc_pin(void* p);
 
+/* 221.1 №TBD: the collector's root scan of a new cycle is starting (the
+ * runtime's push_other_roots callback calls it first, the world stopped).
+ * Under Boehm with the incremental mode on it turns over the registry that
+ * keeps the objects of the current mark interval alive (alloc_boehm.c,
+ * "keep the objects of the current mark interval alive"); under malloc and
+ * with the mode off: no-op. */
+void nova_gc_root_scan_started(void);
+
 /* Instrumentation — available in all alloc implementations.
  * nova_gc_alloc_count : total allocations since nova_gc_init
  * nova_gc_free_count  : total frees/releases since nova_gc_init

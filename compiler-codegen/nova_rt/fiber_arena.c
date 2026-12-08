@@ -559,6 +559,9 @@ static void _nova_push_main_stack_vma(void) {
  * "THE HANDLER SLOTS OF EVERY THREAD ARE GC ROOTS"). Declared here, not by
  * including effects.h: this TU stays off nova_rt.h. */
 void nova_effect_roots_push(void (*push)(void* lo, void* hi));
+/* 221.1 №TBD (alloc.h): the registry of the incremental mode turns over
+ * at every root scan, before anything is pushed. */
+void nova_gc_root_scan_started(void);
 static void _nova_gc_push_eager(void* lo, void* hi) {
     GC_push_all_eager((char*)lo, (char*)hi);
 }
@@ -566,6 +569,7 @@ static void _nova_gc_push_eager(void* lo, void* hi) {
 /* Mark-фаза, мир остановлен → arena-list append-only + bitmap/high_water
  * стабильны; обход без лока безопасен (симметрия с Windows). */
 static void _nova_gc_push_other_roots(void) {
+    nova_gc_root_scan_started();
     /* №1857: the installed effect handlers -- TLS is not scanned by Boehm. */
     nova_effect_roots_push(_nova_gc_push_eager);
     /* (а) main-стек (текущая VMA). */
