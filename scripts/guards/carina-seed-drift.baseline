@@ -223,3 +223,8 @@ std/src/runtime/sync.nv # task 244 (plan 244: park/wake primitives fiber_park_un
 std/src/collections/linkedlist.nv # task 172 (plan 172.14 phase 2 value ABI, D507: sums by value across std; seed re-pins at the next Carina release)
 std/src/reflect.nv # task 172 (plan 172.14 phase 2 value ABI, D507: sums by value across std; seed re-pins at the next Carina release)
 std/src/text/regex.nv # task 172 (plan 172.14 phase 2 value ABI, D507: sums by value across std; seed re-pins at the next Carina release)
+
+novac/src/check/sum_recursion.nv # task 274 (D477: the by-value cycle walk of sums)
+novac/src/check/typeref_rules.nv # task 274 (D477: the variant name is read through variant_name_at)
+novac/src/pipeline/sum_layout_test.nv # task 274 (D477: the layout of a by-value sum and the placement door)
+novac/src/sem/sum_layout.nv # task 274 (D477: the C size and alignment of a by-value sum)
