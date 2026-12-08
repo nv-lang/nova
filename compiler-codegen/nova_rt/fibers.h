@@ -1659,8 +1659,11 @@ typedef struct NovaCancelToken {
     /* The one primitive of the cancel side of the token (registry 221.1,
      * park core): cancel() claims the cancellation under it against other
      * cancels, and register_resource() appends under it against a cancel
-     * that is already running its callbacks. Initialized by
-     * nova_cancel_token_new; never destroyed (the token is GC-managed). */
+     * that is already running its callbacks. It also owns the binding:
+     * `bound_scope` is read and written under it by the bind, the unbind
+     * and the cancel's delivery (registry 221.1, the cancel racing the
+     * scope's exit). Initialized by nova_cancel_token_new; never destroyed
+     * (the token is GC-managed). */
     nova_mutex_t              _cancel_lock;
 } NovaCancelToken;
 
@@ -1701,10 +1704,17 @@ static inline NovaCancelToken* nova_cancel_token_new(void) {
 /* Привязать токен к scope'у (вызывается emit_supervised при входе).
  * Bind-check: токен уже привязан к живому scope'у → runtime panic.
  * Если cancel() уже был вызван до bind'а — отмена немедленно
- * пробрасывается в свежепривязанный scope. */
+ * пробрасывается в свежепривязанный scope.
+ *
+ * The binding (`bound_scope` and the scope's `bound_token`) is written
+ * under the token's lock -- see nova_cancel_token_cancel_reason. The lock
+ * is taken before the bind-check, so the check and the store are one
+ * step against another bind of the same token. */
 static inline void nova_cancel_token_bind(NovaCancelToken* t, NovaFiberQueue* q) {
     if (!t || !q) return;
+    nova_mutex_lock(&t->_cancel_lock);
     if (t->bound_scope != NULL) {
+        nova_mutex_unlock(&t->_cancel_lock);
         fprintf(stderr, "nova: panic: token already bound to a live scope\n");
         /* №7745, вторая фикстура строки: НЕ abort(). Ошибка ПРОГРАММЫ
          * (D75: один токен нельзя привязать к двум ЖИВЫМ scopeам) уже
@@ -1767,13 +1777,22 @@ static inline void nova_cancel_token_bind(NovaCancelToken* t, NovaFiberQueue* q)
          * nova_sched_register_pending to find at the body's first wait. */
         nova_scope_arm_pre_cancel(q);
     }
+    nova_mutex_unlock(&t->_cancel_lock);
 }
 
 /* Отвязать токен от scope'а (вызывается emit_supervised на выходе, включая
  * throw-путь). Intent-флаг (cancel_requested) НЕ сбрасывается — токен
- * помнит, что был отменён. */
+ * помнит, что был отменён.
+ *
+ * Under the token's lock, like the bind and the cancel (registry 221.1,
+ * the cancel racing the scope's exit). The scope's frame is taken apart
+ * right after this returns, so the unbinding is the last point at which
+ * a cancel may still find the scope: a canceller that holds the lock is
+ * delivering into it, and this call waits (a plain mutex, bounded by that
+ * delivery) until it is through. */
 static inline void nova_cancel_token_unbind(NovaCancelToken* t) {
     if (!t) return;
+    nova_mutex_lock(&t->_cancel_lock);
     /* Plan 65 Ф.10: clear reverse-pointer too. */
     if (t->bound_scope) {
         t->bound_scope->bound_token = NULL;
@@ -1785,8 +1804,9 @@ static inline void nova_cancel_token_unbind(NovaCancelToken* t) {
          * nova_supervised_run_impl); that path therefore releases here,
          * the normal one in nova_supervised_run_impl. Idempotent. */
         nova_scope_release_pre_cancel(t->bound_scope);
+        t->bound_scope = NULL;
     }
-    t->bound_scope = NULL;
+    nova_mutex_unlock(&t->_cancel_lock);
 }
 
 /* Plan 65 Ф.10: register cancel-aware resource. Returns slot index for
@@ -1903,25 +1923,31 @@ static inline void nova_cancel_token_cancel_reason(NovaCancelToken* t, void* rea
     for (int i = 0; i < cb_count; i++) {
         if (cb_cbs[i] && cb_handles[i]) cb_cbs[i](cb_handles[i]);
     }
+    /* The scope is taken under the same lock as the bind and the unbind
+     * (registry 221.1, the cancel racing the scope's exit; rule В5). The
+     * pointer used to be read without synchronization: a cancel that won
+     * the claim, then lost a few microseconds to the owner, held a pointer
+     * to a frame the owner was taking apart, and delivered into it --
+     * `nova_scope_deliver_cancel` walks the scope's slots and its
+     * scheduler state while `nova_supervised_run_impl` drops that state
+     * and returns. SIGSEGV and hangs on a tree with no sync primitive
+     * (hunter report 2026-12-08-w6-mech, probes cancel-vs-scope-exit and
+     * cancel-vs-handoff-segv). Now the two are serialized: the canceller
+     * holds the lock from before the read until the delivery is through,
+     * and the owner's unbind -- the last step before the frame goes --
+     * waits for it. So the scope found here is whole for as long as the
+     * lock is held, and it carries this token: `bound_token` is written
+     * only by the bind and the unbind, under the same lock. The
+     * `bound_token == t` guard of [221.1 #2050] is thereby the lock
+     * itself. The resource callbacks and the cascade run outside, as
+     * before: a callback may touch the token. */
+    nova_mutex_lock(&t->_cancel_lock);
     /* Test door (point 5): the canceller stops here, between its claim
-     * and its read of the token's scope. Inert unless a fixture armed it. */
+     * and its read of the token's scope -- with the lock held. Inert
+     * unless a fixture armed it. */
     _nova_test_park_door(NOVA_TEST_PARK_DOOR_TOKEN_CANCEL, _nova_active_scope,
                          _nova_active_slot, mco_running());
     if (t->bound_scope) {
-        /* [221.1 #2050] Deliver only to a scope that still carries THIS
-         * token. `t->bound_scope` is read without synchronization against
-         * the owner's unbind, so a cancel racing the scope's exit can hold
-         * a pointer to a frame that is gone — and a later `supervised` of
-         * the same coroutine is often built at that very address. The scope
-         * that lives there now belongs to another token (or to none), and
-         * `bound_token` says so: it is set by bind and cleared by unbind,
-         * both on the owner thread, before the frame can be reused. The
-         * check used to matter little (a stray flag write into a dead
-         * frame); the pre-cancel latch made it load-bearing: an arm through
-         * a stale pointer counts a delivery on the new scope's owner slot
-         * that the new scope never releases, and every later wait of that
-         * coroutine is interrupted (measured: 3000 rounds of cancel racing
-         * exit left the main fiber's next sleep returning in 0 ms). */
         /* Plan 221.1 №165: this used to be five separate calls duplicating
          * nova_scope_deliver_cancel's own body verbatim (cancel_requested
          * store + reason + nova_sched_cancel_all_pending +
@@ -1937,10 +1963,9 @@ static inline void nova_cancel_token_cancel_reason(NovaCancelToken* t, void* rea
          * order, byte-identical behaviour, plus the new one now reached
          * from every cancel-delivery site instead of just the scope-
          * deadline one. */
-        if (t->bound_scope->bound_token == (void*)t) {
-            nova_scope_deliver_cancel(t->bound_scope, reason_ptr);
-        }
+        nova_scope_deliver_cancel(t->bound_scope, reason_ptr);
     }
+    nova_mutex_unlock(&t->_cancel_lock);
     /* Каскад: отменяем все linked-токены (kill-switch composition).
      * Plan 49 Ф.6 cross-type: если для link есть converter — применяем
      * `converter(reason_ptr)` чтобы child получил correctly-typed reason
@@ -4567,6 +4592,22 @@ static inline void nova_supervised_run_impl(NovaFiberQueue* q,
         }
     }
     _nova_idledump_disarm(&_watchdog_idle_state);  /* Registry 221.1 No.2155 */
+    /* Registry 221.1, the cancel racing the scope's exit: unbind the
+     * token HERE, before the frame is taken apart, not at the tail. The
+     * join loop is over: nothing below needs the binding, and everything
+     * below takes the scope to pieces -- the driver jobs are drained, the
+     * scheduler state is dropped, the latch is released. A cancel that
+     * finds the token bound delivers into all of that: under the token's
+     * lock the scope was whole as long as the frame lived, but a delivery
+     * between the drain of the driver jobs and the unbind submitted a job
+     * for a frame that was about to return, and read `sched_state` while
+     * nova_sched_drop_state cleared it (ThreadSanitizer on the door
+     * fixture: nova_sched_find_state against nova_sched_drop_state).
+     * Unbound first, the canceller finds nothing to deliver to; one that
+     * is delivering holds the lock, and this call waits for it. The
+     * repeat at the tail is then a no-op that keeps every longjmp exit
+     * behind an unbound token. */
+    if (tok) nova_cancel_token_unbind(tok);
     /* Plan 83.11 Phase A: clear watchdog scope before cleanup. */
     if (_watchdog_enabled) {
         nova_runtime_set_watchdog_scope(NULL);
@@ -4647,7 +4688,10 @@ static inline void nova_supervised_run_impl(NovaFiberQueue* q,
     /* Plan 47: unbind токен ПЕРЕД любым longjmp'ом (re-throw / interrupt).
      * После unbind'а `tok->bound_scope == NULL` → последующий `tok.cancel()`
      * / повторный bind безопасны; `tok` (caller-owned, GC) переживает
-     * unwind. На normal-пути (нет err/pending) unbind тоже здесь. */
+     * unwind. На normal-пути (нет err/pending) unbind тоже здесь.
+     * Since the fix of the cancel racing the scope's exit it already ran
+     * at the start of the teardown (see there); this is the idempotent
+     * repeat. */
     if (tok) nova_cancel_token_unbind(tok);
     /* Plan 83.11 §11.6 V2 [M-83.11-ctx-pins-scope-cleanup] (2026-06-08):
      * free uncollectable ctx_pins[] array on scope exit. Без этого array
