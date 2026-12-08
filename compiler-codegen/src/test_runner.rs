@@ -1101,14 +1101,17 @@ pub fn parse_contracts_policy(src: &str) -> Option<ast::ContractsMode> {
 }
 
 /// Plan 83.1 Ф.2: парсит директивы `// ENV NAME=VALUE` из первых 30
-/// строк файла. Каждая выставляет переменную окружения **только** для
-/// шага запуска тестового исполняемого файла (не для codegen/компиляции
-/// C — те детерминированы по исходнику). Несколько директив допустимы.
+/// строк файла. Каждая выставляет переменную окружения для шага запуска
+/// тестового исполняемого файла; та из них, что входит в
+/// [`MODE_ENV_VARS`] (компилятор читает её во время проверки, план 279
+/// П18), — ещё и для шага проверки типов (`with_mode_env`). Остальные
+/// переменные на проверку не влияют: кодоген по ним детерминирован по
+/// исходнику. Несколько директив допустимы.
 ///
 /// Формат строгий: `// ENV` + whitespace + `NAME=VALUE`. `NAME` не может
 /// быть пустым; `VALUE` может (тогда переменная задаётся пустой строкой).
 /// Используется для тестов рантайм-конфигурации — например
-/// `NOVA_MAXPROCS` (Plan 83.1).
+/// `NOVA_MAXPROCS` (Plan 83.1) — и для режимных фикстур (`NOVA_EXCLUSIVE`).
 pub fn parse_env(src: &str) -> Vec<(String, String)> {
     let mut out = Vec::new();
     for line in src.lines().take(30) {
@@ -1130,6 +1133,262 @@ pub fn parse_env(src: &str) -> Vec<(String, String)> {
         }
     }
     out
+}
+
+// ---------- Plan 279 П18: mode variables of the check step ----------
+//
+// A MODE variable is an environment variable the compiler reads while
+// checking or generating, whose value changes the verdict or the bytes for
+// the SAME sources: `NOVA_EXCLUSIVE=1` refuses what the unset run passes.
+// Two doors had no idea the variable existed:
+//
+//   1. `// ENV` reached the run step only. A negative fixture that holds
+//      under `NOVA_EXCLUSIVE=1` was `NEG-NO-ERROR` in a plain `nova test`
+//      unless the caller exported the variable by hand.
+//   2. The build cache key (`nova-cli/src/build_cache.rs`) held no mode
+//      variable: `nova build` under `NOVA_FIBER_INDIRECT=1` right after a
+//      build with it unset was a cache HIT of the unchecked `.c`
+//      (registry 221.1 №2156 class).
+//
+// One list serves both doors, and the unit test below pins it to the
+// sources: every `NOVA_*` the compiler reads is either a mode variable or
+// is listed as changing neither verdict nor bytes. A new read is red until
+// it is classified — the list cannot drift the way a hand-kept one does.
+// A variable cached in a process-wide `OnceLock` (`NOVA_REACH_DCE`) is
+// read once per process: the build cache sees it (a build is one process),
+// a per-fixture override does not.
+
+/// Mode variables, sorted. Every one is read by the compiler, and its
+/// value belongs in the build cache key and in the check step of a
+/// fixture's `// ENV`.
+pub const MODE_ENV_VARS: &[&str] = &[
+    "NOVA_CROSSCHECK",
+    "NOVA_CVC5",
+    "NOVA_DETECT_A4",
+    "NOVA_DETECT_SUMREC",
+    "NOVA_EXCLUSIVE",
+    "NOVA_FC_CALL_CYCLES",
+    "NOVA_FC_LEGACY_ITERATIVE_CLOSURE",
+    "NOVA_FC_LOAD_CYCLES",
+    "NOVA_FC_LOOP_ITERS",
+    "NOVA_FEATURES",
+    "NOVA_FIBER_INDIRECT",
+    "NOVA_FIELD_CACHE",
+    "NOVA_FIELD_CACHE_CHAIN",
+    "NOVA_FIELD_CACHE_CHAIN_DEPTH",
+    "NOVA_FIELD_CACHE_CHAIN_THRESHOLD",
+    "NOVA_FIELD_CACHE_IPA",
+    "NOVA_FIELD_CACHE_IPA_ITER",
+    "NOVA_FIELD_CACHE_LICM",
+    "NOVA_FIELD_CACHE_LICM_MAX",
+    "NOVA_FIELD_CACHE_LICM_THRESHOLD",
+    "NOVA_FIELD_CACHE_MAX",
+    "NOVA_FIELD_CACHE_PURE",
+    "NOVA_FIELD_CACHE_PURE_THRESHOLD",
+    "NOVA_FIELD_CACHE_SCC_CACHE",
+    "NOVA_FIELD_CACHE_THRESHOLD",
+    "NOVA_KILL_1409",
+    "NOVA_KILL_1649",
+    "NOVA_KILL_567",
+    "NOVA_KILL_567_NEG",
+    "NOVA_KILL_613",
+    "NOVA_KILL_712",
+    "NOVA_KILL_744",
+    "NOVA_KILL_A4",
+    "NOVA_KILL_BOUND_CALL_RET",
+    "NOVA_KILL_CLEANUP_REGISTRY",
+    "NOVA_KILL_CONCAT_LOOP_LANE",
+    "NOVA_KILL_D55NT",
+    "NOVA_KILL_DETACH_CALLEE_SKIP",
+    "NOVA_KILL_ESCAPE_TYPE_CHANNEL",
+    "NOVA_KILL_HANDLER_CALLEE_SKIP",
+    "NOVA_KILL_INTERP_CALLEE_SKIP",
+    "NOVA_KILL_MONO_DOOR",
+    "NOVA_KILL_PROVENANCE",
+    "NOVA_KILL_RETURN_COMPAT",
+    "NOVA_KILL_SCC_THREAD_SCOPE",
+    "NOVA_KILL_VARIANT_SHADOW",
+    "NOVA_MONO_DEPTH",
+    "NOVA_REACH_DCE",
+    "NOVA_SMT_BACKEND",
+    "NOVA_STD_PATH",
+    "NOVA_STRICT_EFFECTS",
+    "NOVA_STRICT_LEGACY",
+    "NOVA_TARGET_OS",
+    "NOVA_VERIFY",
+];
+
+/// Read by the compiler, but changing neither a verdict nor a generated
+/// byte: trace prints, timers, the cache switch, toolchain selection, and
+/// the knobs of commands other than a build. Deliberately NOT keyed: a
+/// trace flag must not empty the cache of the user who turned it on.
+pub const NON_SEMANTIC_ENV_VARS: &[&str] = &[
+    "NOVA_196_B11Q_SITE_TRACE",
+    "NOVA_A1PP_TRACE",
+    "NOVA_AI_API_KEY",
+    "NOVA_AI_MODEL",
+    "NOVA_AI_PROVIDER",
+    "NOVA_B12C_LOCATE",
+    "NOVA_B5_MEANINGFUL_TRACE",
+    "NOVA_B5_TRACE",
+    "NOVA_BAIL_GAPLOG",
+    "NOVA_BENCH_REMOTES",
+    "NOVA_BENCH_RUNNER_ID",
+    "NOVA_C23_EMBED",
+    "NOVA_CACHE",
+    "NOVA_CACHE_DIR",
+    "NOVA_CALL_TRACE",
+    "NOVA_CARINA_SEED_URL",
+    "NOVA_CARINA_SEED_ZIP",
+    "NOVA_CH2_TRACE",
+    "NOVA_CLANG",
+    "NOVA_CROSSCHECK_LOG",
+    "NOVA_C_COMPILER",
+    "NOVA_DAEMON",
+    "NOVA_DAEMON_IDLE_SECS",
+    "NOVA_DEBUG_CC_DUMP",
+    "NOVA_DEBUG_FIBER_SAFETY",
+    "NOVA_DEBUG_FIBER_SAFETY_VERBOSE",
+    "NOVA_DEBUG_IF_INFER",
+    "NOVA_DEBUG_MONO",
+    "NOVA_DEBUG_RUN_DUMP",
+    "NOVA_DEBUG_TIMEOUT_DUMP",
+    "NOVA_DIAG_658",
+    "NOVA_DOC_EXPERIMENTAL_IMPLEMENTORS",
+    "NOVA_DOC_EXTERN_LINKS",
+    "NOVA_DOC_GENERATED_AT",
+    "NOVA_DOC_SITE_URL",
+    "NOVA_DOC_SOURCE_URL_TEMPLATE",
+    "NOVA_DOC_WORKSPACE_ROOT",
+    "NOVA_F1_TRACE",
+    "NOVA_IDX_TRACE",
+    "NOVA_ID_TRACE",
+    "NOVA_IMPORTS_STATS",
+    "NOVA_MEMBER_INT_TRACE",
+    "NOVA_MULTI_TU",
+    "NOVA_MULTI_TU_JOBS",
+    "NOVA_MULTI_TU_LTO",
+    "NOVA_NODE_SUBSTS_TRACE",
+    "NOVA_P67_TRACE",
+    "NOVA_PERF",
+    "NOVA_PERF_TIMER",
+    "NOVA_PERF_TIMER_AGGREGATE",
+    "NOVA_PERF_TIMER_LOG",
+    "NOVA_RL_TRACE",
+    "NOVA_RTBUF_PTR_TRACE",
+    "NOVA_SRC_INDEX",
+    "NOVA_TP_TRACE",
+    "NOVA_TRACE_ICR",
+    "NOVA_TRACE_MLRFS",
+    "NOVA_TYPE_COLLISION_REPORT",
+    "NOVA_TYPE_LOOKUP_TRACE",
+    "NOVA_VCVARS",
+    "NOVA_VERIFY_STATS",
+    "NOVA_VERSION",
+];
+
+pub fn is_mode_env_var(name: &str) -> bool {
+    MODE_ENV_VARS.contains(&name)
+}
+
+/// One variable of the check step: `Some(value)` sets it, `None` unsets it
+/// ("without the switch" is the variable ABSENT, whatever the caller's
+/// environment holds).
+pub type ModeEnvOverride = (String, Option<String>);
+
+/// The overrides a fixture's `// ENV` directives give to the check step:
+/// the mode variables only. A runtime-only directive (`NOVA_MAXPROCS`)
+/// stays where it was — the run step.
+pub fn check_env_of(env_vars: &[(String, String)]) -> Vec<ModeEnvOverride> {
+    env_vars
+        .iter()
+        .filter(|(k, _)| is_mode_env_var(k))
+        .map(|(k, v)| (k.clone(), Some(v.clone())))
+        .collect()
+}
+
+thread_local! {
+    static IN_MODE_ENV: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Every check in this process takes this lock for reading; a unit whose
+/// mode differs from the process's takes it for writing. `nova test` runs
+/// `jobs` threads in ONE process, and the environment is the process's:
+/// without the lock, a neighbouring unit's check would see the neighbour's
+/// `NOVA_EXCLUSIVE=1` — or half of it.
+static MODE_ENV_LOCK: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
+/// Taken by every check (`codegen_to_c`). `None` on the thread that holds
+/// the write lock: `with_mode_env` calls the check it scopes.
+fn mode_env_read_guard() -> Option<std::sync::RwLockReadGuard<'static, ()>> {
+    if IN_MODE_ENV.with(|c| c.get()) {
+        return None;
+    }
+    Some(MODE_ENV_LOCK.read().unwrap_or_else(|e| e.into_inner()))
+}
+
+/// Runs `f` (a check) under the given mode variables, restoring the
+/// process environment afterwards — on a panic too, the restorer is a drop
+/// guard, so a panicking unit cannot leave its switch on for the queue.
+/// Names outside [`MODE_ENV_VARS`] are ignored: the function is handed a
+/// fixture's whole `// ENV` and applies what changes a check.
+pub fn with_mode_env<T>(overrides: &[ModeEnvOverride], f: impl FnOnce() -> T) -> T {
+    let applied: Vec<&ModeEnvOverride> =
+        overrides.iter().filter(|(k, _)| is_mode_env_var(k)).collect();
+    if applied.is_empty() {
+        return f();
+    }
+    let _write = MODE_ENV_LOCK.write().unwrap_or_else(|e| e.into_inner());
+    struct Restore(Vec<(String, Option<OsString>)>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            for (name, value) in &self.0 {
+                match value {
+                    Some(v) => std::env::set_var(name, v),
+                    None => std::env::remove_var(name),
+                }
+            }
+        }
+    }
+    let saved = Restore(
+        applied
+            .iter()
+            .map(|(k, _)| (k.clone(), std::env::var_os(k)))
+            .collect(),
+    );
+    let was_in = IN_MODE_ENV.with(|c| c.replace(true));
+    for (name, value) in &applied {
+        match value {
+            Some(v) => std::env::set_var(name, v),
+            None => std::env::remove_var(name),
+        }
+    }
+    struct Leave(bool);
+    impl Drop for Leave {
+        fn drop(&mut self) {
+            IN_MODE_ENV.with(|c| c.set(self.0));
+        }
+    }
+    let _leave = Leave(was_in);
+    let _hold = (&saved, &_write);
+    f()
+}
+
+/// The mode part of the build cache key: name and value of every mode
+/// variable, in list order. `get` is the environment, so the key can be
+/// tested without one (`check-test-env-races`).
+pub fn mode_env_fingerprint_with(get: impl Fn(&str) -> Option<OsString>) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for name in MODE_ENV_VARS {
+        name.hash(&mut h);
+        get(name).hash(&mut h);
+    }
+    h.finish()
+}
+
+pub fn mode_env_fingerprint() -> u64 {
+    mode_env_fingerprint_with(|name| std::env::var_os(name))
 }
 
 // ---------- Plan 26 Ф.6: Outcome — typed test result ----------
@@ -1576,6 +1835,12 @@ pub fn run_one(opts: &TestBuildOpts, split_out: &mut (u128, u128)) -> Outcome {
         merged
     };
 
+    // Plan 279 П18: mode variables reach the CHECK step too. A fixture's
+    // `// ENV NOVA_EXCLUSIVE=1` used to hold for the run step only, and
+    // every negative that stands under the switch was NEG-NO-ERROR in a
+    // plain `nova test` unless the caller exported the variable by hand.
+    let check_env: Vec<ModeEnvOverride> = check_env_of(&env_vars);
+
     // Plan 27 Б.3: capture stdout/stderr на PASS при --verbose.
     let verbose = matches!(opts.verbosity, Verbosity::Verbose);
 
@@ -1698,10 +1963,12 @@ pub fn run_one(opts: &TestBuildOpts, split_out: &mut (u128, u128)) -> Outcome {
     // through the same `Err(String)` channel as an ordinary compile error,
     // instead of killing the whole batch (see `catch_unit_panic` doc above).
     let codegen_result = catch_unit_panic(std::panic::AssertUnwindSafe(|| {
-        codegen_to_c(
-            opts.nv_file, &src, opts.mono_depth, contracts_mode, opts.repo, opts.stdlib_dir,
-            opts.tmp_dir,
-        )
+        with_mode_env(&check_env, || {
+            codegen_to_c(
+                opts.nv_file, &src, opts.mono_depth, contracts_mode, opts.repo, opts.stdlib_dir,
+                opts.tmp_dir,
+            )
+        })
     }));
     let codegen_warnings: Vec<String> = match &codegen_result {
         Ok((ws, _, _, _)) => ws.clone(),
@@ -3027,6 +3294,9 @@ fn codegen_to_c(
     // into a temp dir with automatic cleanup; only this path had not caught up.
     out_dir: &Path,
 ) -> Result<(Vec<String>, Vec<String>, bool, CodegenArtifact), String> {
+    // Plan 279 П18: the whole check runs with the mode variables it read
+    // held still (see `MODE_ENV_LOCK`).
+    let _mode_env_read = mode_env_read_guard();
     // Plan 57.D.1: PerfTimer wraps вокруг каждого pass. Markers эмитятся
     // если NOVA_PERF_TIMER=1, accumulated если NOVA_PERF_TIMER_AGGREGATE=1.
     let mut module = {
@@ -6945,5 +7215,125 @@ mod plan156_slow_lane_tests {
         assert!(matches!(parse_alloc_constraint("//ALLOC_REQUIRES boehm"), AllocConstraint::Requires(GcKindTag::Boehm)));
         assert!(matches!(parse_alloc_constraint("//   ALLOC_EXCLUDES malloc"), AllocConstraint::Excludes(GcKindTag::Malloc)));
         assert!(matches!(parse_alloc_constraint("// not ALLOC_REQUIRES boehm"), AllocConstraint::None));
+    }
+}
+
+/// Plan 279 П18: mode variables of the check step and of the build cache key.
+#[cfg(test)]
+mod mode_env_tests {
+    use super::*;
+
+    const fn needle(bare: bool) -> &'static str {
+        if bare {
+            concat!("env::var", "(\"NOVA_")
+        } else {
+            concat!("env::var", "_os(\"NOVA_")
+        }
+    }
+
+    fn sources_under(root: &Path, out: &mut Vec<PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(root) else { return };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                sources_under(&path, out);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                out.push(path);
+            }
+        }
+    }
+
+    /// Every `NOVA_*` name the compiler reads is classified — a mode
+    /// variable, or one that changes neither a verdict nor a byte — and
+    /// every classified name is really read. A new read is red here until
+    /// it is put in one of the two lists; a name that stopped being read
+    /// is red until it leaves the list.
+    #[test]
+    fn mode_lists_cover_every_variable_the_compiler_reads() {
+        let own = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let cli = Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("crate dir has a parent").join("nova-cli").join("src");
+        let mut files = Vec::new();
+        sources_under(&own, &mut files);
+        assert!(!files.is_empty(), "no sources under {}", own.display());
+        let cli_present = cli.is_dir();
+        if cli_present {
+            sources_under(&cli, &mut files);
+        }
+        let mut read = std::collections::BTreeSet::new();
+        for file in &files {
+            let text = std::fs::read_to_string(file).expect("source is utf-8");
+            for line in text.lines() {
+                for bare in [true, false] {
+                    if let Some(at) = line.find(needle(bare)) {
+                        let rest = &line[at + needle(bare).len()..];
+                        if let Some(end) = rest.find('"') {
+                            read.insert(format!("NOVA_{}", &rest[..end]));
+                        }
+                    }
+                }
+            }
+        }
+        let mode: std::collections::BTreeSet<String> = MODE_ENV_VARS.iter().map(|s| s.to_string()).collect();
+        let non: std::collections::BTreeSet<String> = NON_SEMANTIC_ENV_VARS.iter().map(|s| s.to_string()).collect();
+        assert_eq!(MODE_ENV_VARS, {
+            let mut v = MODE_ENV_VARS.to_vec();
+            v.sort_unstable();
+            v
+        }, "MODE_ENV_VARS is kept sorted");
+        assert_eq!(NON_SEMANTIC_ENV_VARS, {
+            let mut v = NON_SEMANTIC_ENV_VARS.to_vec();
+            v.sort_unstable();
+            v
+        }, "NON_SEMANTIC_ENV_VARS is kept sorted");
+        assert!(mode.is_disjoint(&non), "a variable is in both lists: {:?}", mode.intersection(&non).collect::<Vec<_>>());
+        let unclassified: Vec<_> = read.difference(&mode).filter(|n| !non.contains(*n)).collect();
+        assert!(
+            unclassified.is_empty(),
+            "read by the compiler and in neither list (a new read is classified BEFORE it ships): {unclassified:?}"
+        );
+        let unread: Vec<_> = mode.union(&non).filter(|n| !read.contains(*n)).collect();
+        assert!(
+            unread.is_empty(),
+            "listed but read nowhere (a stale entry leaves its list): {unread:?}; nova-cli sources scanned: {cli_present}"
+        );
+        assert!(read.contains("NOVA_EXCLUSIVE") && mode.contains("NOVA_EXCLUSIVE"));
+    }
+    #[test]
+    fn check_env_holds_mode_variables_only() {
+        let env = vec![
+            ("NOVA_MAXPROCS".to_string(), "1".to_string()),
+            ("NOVA_EXCLUSIVE".to_string(), "1".to_string()),
+            ("GC_USE_GETWRITEWATCH".to_string(), "0".to_string()),
+        ];
+        assert_eq!(check_env_of(&env), vec![("NOVA_EXCLUSIVE".to_string(), Some("1".to_string()))]);
+        let seen = with_mode_env(&[("NOVA_MAXPROCS".to_string(), Some("1".to_string()))], || 7);
+        assert_eq!(seen, 7, "a non-mode name is ignored, `f` runs unlocked");
+        assert!(is_mode_env_var("NOVA_EXCLUSIVE") && !is_mode_env_var("NOVA_TYPE_LOOKUP_TRACE") && !is_mode_env_var("NOVA_MAXPROCS"));
+    }
+    #[test]
+    fn with_mode_env_sets_and_restores() {
+        let before = std::env::var_os("NOVA_CROSSCHECK");
+        let inside = with_mode_env(&[("NOVA_CROSSCHECK".to_string(), Some("1".to_string()))], || {
+            std::env::var("NOVA_CROSSCHECK").ok()
+        });
+        assert_eq!(inside.as_deref(), Some("1"));
+        assert_eq!(std::env::var_os("NOVA_CROSSCHECK"), before, "restored after the scope");
+        let absent = with_mode_env(&[("NOVA_CROSSCHECK".to_string(), None)], || {
+            std::env::var_os("NOVA_CROSSCHECK")
+        });
+        assert_eq!(absent, None, "`None` is the variable ABSENT");
+        assert_eq!(std::env::var_os("NOVA_CROSSCHECK"), before, "restored after an unset too");
+    }
+    #[test]
+    fn mode_env_fingerprint_is_order_stable_and_sees_a_mode_variable() {
+        use std::ffi::OsString;
+        let none = mode_env_fingerprint_with(|_| None);
+        assert_eq!(none, mode_env_fingerprint_with(|_| None));
+        assert_ne!(none, mode_env_fingerprint_with(|n| (n == "NOVA_FIBER_INDIRECT").then(|| OsString::from("1"))));
+        assert_ne!(
+            mode_env_fingerprint_with(|n| (n == "NOVA_FIBER_INDIRECT").then(|| OsString::from("1"))),
+            mode_env_fingerprint_with(|n| (n == "NOVA_VERIFY").then(|| OsString::from("1"))),
+            "two variables differ by name"
+        );
     }
 }

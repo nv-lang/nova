@@ -8,7 +8,7 @@
 // author declares it or the call is refused.
 //
 // Switched: fires only with `NOVA_EXCLUSIVE=1`; without it the file compiles
-// clean. `// ENV` is applied to the run step only by the test runner —
+// clean. The `// ENV` line takes the switch to the type check (plan 279 П18); the targeted command —
 //
 //     NOVA_EXCLUSIVE=1 nova test spec_tests --filter exclusive_marker
 

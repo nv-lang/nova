@@ -15,6 +15,7 @@
 //     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
 
 // EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_ARG
+// ENV NOVA_EXCLUSIVE=1
 
 module neg.exclusive_returned_param_write_neg
 

@@ -10,12 +10,13 @@
 // is `[]fn() forbid Exclusive -> ()` on the field and on `@add`
 // (exclusive_polaris_pos.nv), which then refuses the marked closure at `@add`.
 
-// Switched: fires only with `NOVA_EXCLUSIVE=1`; `// ENV` does not reach the
-// type check, so the caller sets the variable:
+// Switched: fires only with `NOVA_EXCLUSIVE=1`; the `// ENV` line takes the
+// switch to the type check (plan 279 П18); the targeted command:
 //
 //     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
 
 // EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+// ENV NOVA_EXCLUSIVE=1
 
 module neg.exclusive_polaris_neg_queue_alias
 

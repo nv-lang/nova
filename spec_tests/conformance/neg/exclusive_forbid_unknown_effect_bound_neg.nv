@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //
 // EXPECT_COMPILE_ERROR E_FORBID_UNKNOWN_EFFECT
+// ENV NOVA_EXCLUSIVE=1
 //
 // Plan 279 E3 (D493 §3): the same resolution for the bound of a row variable
 // — `[E forbid Exclusiv]` is a typo, not a contract. The concrete row:
 // neg/exclusive_forbid_unknown_effect_neg.nv.
 //
-// Switched: fires only with `NOVA_EXCLUSIVE=1`; `// ENV` does not reach the
-// type check, so the caller sets the variable.
+// Switched: fires only with `NOVA_EXCLUSIVE=1`; the `// ENV` line takes the
+// switch to the type check (plan 279 П18).
 
 module neg.exclusive_forbid_unknown_effect_bound_neg
 

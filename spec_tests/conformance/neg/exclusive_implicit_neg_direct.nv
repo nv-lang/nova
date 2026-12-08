@@ -11,12 +11,12 @@
 // it — the frame and the closure both hold `excl_acc`, the marker is
 // inferred, and the boundary refuses the call (D4, `E_FIBER_UNSAFE_CALL`).
 // Before E3 Oracle was silent here (registry 221.1 No. 866). Switched: fires
-// only with `NOVA_EXCLUSIVE=1` — `// ENV` does not reach the type check, so
-// the caller sets the variable:
+// only with `NOVA_EXCLUSIVE=1` — The `// ENV` line takes the switch to the type check (plan 279 П18).
 //
 //     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
 
 // EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+// ENV NOVA_EXCLUSIVE=1
 
 module neg.exclusive_implicit_neg_direct
 

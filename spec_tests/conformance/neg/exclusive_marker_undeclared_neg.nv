@@ -9,8 +9,8 @@
 // THE RULE IS SWITCHED: it fires only with `NOVA_EXCLUSIVE=1` (the Э3 switch).
 // Without the variable this file compiles clean — Oracle is byte-identical to
 // its pre-279 behavior — which is the "silence" this fixture is written
-// against. The `ENV` directive records the switch; the test runner applies
-// `// ENV` to the run step only, so the caller must set the variable:
+// against. The `// ENV` line takes the switch to the type check (plan 279
+// П18); the targeted command is:
 //
 //     NOVA_EXCLUSIVE=1 nova test spec_tests --filter exclusive_marker
 //
@@ -19,8 +19,9 @@
 // is checked where the value is called, registry 221.1 №1917) and declares
 // nothing: one `f()` — one error.
 //
-// NOTE: the bare `nova test spec_tests` (no variable) reports this file as
-// NEG-NO-ERROR by design of the switch; see the П2 report.
+// NOTE: a bare `nova test spec_tests` (no variable in the environment)
+// passes this file: the `// ENV` line carries the switch to the type check
+// (plan 279 П18); before it the bare run reported NEG-NO-ERROR here.
 
 module neg.exclusive_marker_undeclared_neg
 

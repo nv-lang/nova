@@ -10,8 +10,7 @@
 // The clean halves: exclusive/exclusive_forbid_row_var_pos.nv.
 // Switched: fires only with `NOVA_EXCLUSIVE=1`; without the variable the
 // contract of the row variable is the generic one,
-// `E_EFFECT_ROW_FORBID_BOUND`. `// ENV` does not reach the type check, so
-// the caller sets the variable:
+// `E_EFFECT_ROW_FORBID_BOUND`. The `// ENV` line takes the switch to the type check (plan 279 П18).
 //
 //     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
 

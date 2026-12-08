@@ -6,12 +6,13 @@
 // may carry `Exclusive` — Д5, `E_FIBER_UNSAFE_CALL` at the call in the
 // `detach` body. The argument itself is clean; what is refused is the
 // unproven parameter. The proven carrier: exclusive_polaris_pos.nv.
-// Switched: fires only with `NOVA_EXCLUSIVE=1`; `// ENV` does not reach the
-// type check, so the caller sets the variable:
+// Switched: fires only with `NOVA_EXCLUSIVE=1`; the `// ENV` line takes the
+// switch to the type check (plan 279 П18); the targeted command:
 //
 //     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
 
 // EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+// ENV NOVA_EXCLUSIVE=1
 
 module neg.exclusive_polaris_neg_detach_clean_unbounded
 

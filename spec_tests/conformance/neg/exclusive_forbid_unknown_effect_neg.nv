@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //
 // EXPECT_COMPILE_ERROR E_FORBID_UNKNOWN_EFFECT
+// ENV NOVA_EXCLUSIVE=1
 //
 // Plan 279 E3 (D493 §3): the names after `forbid` are resolved. A name that
 // is not an effect — a typo of `Db`, here — would forbid nothing, silently.
 // Both forms: the concrete row and the bound of a row variable.
 //
-// Switched: fires only with `NOVA_EXCLUSIVE=1`; `// ENV` does not reach the
-// type check, so the caller sets the variable:
+// Switched: fires only with `NOVA_EXCLUSIVE=1`; the `// ENV` line takes the
+// switch to the type check (plan 279 П18); the targeted command:
 //
 //     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
 

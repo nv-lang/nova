@@ -13,6 +13,7 @@
 // exclusive/exclusive_capture_field_pos.nv. Switched: `NOVA_EXCLUSIVE=1`.
 
 // EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_ARG
+// ENV NOVA_EXCLUSIVE=1
 
 module neg.exclusive_capture_field_neg_slice
 

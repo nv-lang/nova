@@ -12,12 +12,13 @@
 // One cause — one refusal (owner's decision 2026-12-08, п.4; plan 279 P13):
 // D441 §3's own report (E_HANDLER_MUT_CAPTURE_IN_FIBER) fired beside it on
 // the same handler; under the switch it is dropped where the row refused.
-// Switched: fires only with `NOVA_EXCLUSIVE=1`; `// ENV` does not reach the
-// type check, so the caller sets the variable:
+// Switched: fires only with `NOVA_EXCLUSIVE=1`; the `// ENV` line takes the
+// switch to the type check (plan 279 П18); the targeted command:
 //
 //     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
 
 // EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+// ENV NOVA_EXCLUSIVE=1
 
 module neg.exclusive_boundary_neg_handler
 

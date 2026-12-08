@@ -10,6 +10,7 @@
 // Switched: fires only with `NOVA_EXCLUSIVE=1`.
 
 // EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_ARG
+// ENV NOVA_EXCLUSIVE=1
 
 module neg.exclusive_carrier_neg_chain
 

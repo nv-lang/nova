@@ -12,6 +12,7 @@
 // exclusive/exclusive_carrier_pos.nv. Switched: `NOVA_EXCLUSIVE=1`.
 
 // EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+// ENV NOVA_EXCLUSIVE=1
 
 module neg.exclusive_carrier_neg_boundary
 

@@ -6,12 +6,13 @@
 // (D493 §4), and the contract of the slot refuses the value where it is
 // stored — Д3, `E_FIBER_UNSAFE_ARG`. This is the cure side of
 // neg/exclusive_polaris_neg_store_plain.nv.
-// Switched: fires only with `NOVA_EXCLUSIVE=1`; `// ENV` does not reach the
-// type check, so the caller sets the variable:
+// Switched: fires only with `NOVA_EXCLUSIVE=1`; the `// ENV` line takes the
+// switch to the type check (plan 279 П18); the targeted command:
 //
 //     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
 
 // EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_ARG
+// ENV NOVA_EXCLUSIVE=1
 
 module neg.exclusive_field_store_marked_neg
 
