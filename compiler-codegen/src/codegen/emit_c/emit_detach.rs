@@ -212,11 +212,7 @@ impl CEmitter {
             }
             // [M-spawn-module-const-capture]: module-level const — resolves to
             // its mangled file-scope global, never a capture (see emit_spawn).
-            if self.private_const_c_names
-                .contains_key(&(body.span.file_id, name.clone()))
-            {
-                continue;
-            }
+            if !self.is_capture(body.span.file_id, &name) { continue; }
             if let Some(ty) = self.var_types.get(&name).cloned() {
                 // Plan 248 (wave 3, third mega-CU regression,
                 // [M-detach-capture-mut-param-not-in-var-mutable]):
