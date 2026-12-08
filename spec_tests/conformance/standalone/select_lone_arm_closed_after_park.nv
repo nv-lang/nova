@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_RUNTIME_PANIC select: all channels closed
+//
+// D94 rule 7 over ONE arm, the close landing WHILE the arm waits: a lone
+// `Some(v) = rx` arm parks over an open empty channel and a sibling closes
+// the channel. The outcome is the one a close before the entry gives
+// (select_lone_arm_closed_supervised): «all channels closed», not a silent
+// exit from the statement. Pins the fast path of the lone arm (a bare
+// `recv()`, which re-checks the close after its park) against the full
+// SelectCtx path; the hunt's probes ran the same steps on both.
+//
+// No sleep: the close is the only event. Whether it lands before or after
+// the park, the outcome is the same.
+
+module standalone.select_lone_arm_closed_after_park
+
+fn close_later(tx ChanWriter[int]) -> () {
+    tx.close()
+}
+
+fn main() Io -> () {
+    ro ch = Channel[int].new(1)
+    supervised {
+        spawn { close_later(ch.tx) }
+        select {
+            Some(v) = ch.rx => { println("got ${v}") }
+        }
+        println("fell through")
+    }
+    println("after")
+}

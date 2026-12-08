@@ -52969,30 +52969,35 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.line(&format!("nova_unit {};", result_tmp));
         self.var_types.insert(result_tmp.clone(), "nova_unit".to_string());
 
-        /* D94 rule 7, registry 221.1 (the lone `Some(v)` arm over a closed
-         * channel): a select of ONE arm takes the same SelectCtx path as any
-         * other. A fast path used to lower it to a bare `recv()` guarded by
-         * the arm's tag, and the norm of the full path never ran: a lone
-         * `Some(v)` arm over a closed empty channel fell through the
-         * statement instead of «all channels closed»; the guard was asked
-         * AFTER the value was taken, so a disabled arm lost a value; a lone
-         * `None` arm took a buffered value and dropped it. The outcome of a
-         * select must depend on neither its arm count nor where it stands.
-         * `n_ch == 1 && has_default` already went the full way. */
-        /* A lone arm WITH A GUARD keeps the fast path — AWAITING THE NORM
-         * (integrator, 2026-12-08). Its guard is asked after the take, as the
-         * fast path always did: over an open channel the select waits for a
-         * value, then asks the guard, and a disabled arm leaves the statement
-         * with the value taken. The full path asks the guard up front (a
-         * disabled lone arm: «select: no enabled arm» at once) — that is a
-         * behaviour change for code that compiles today, and it is not a
-         * consequence of D94 rule 7, which is about a closed channel. The
-         * closed-channel outcome (the two NOVA_THROW sites below) is rule 7
-         * and is not deferred. A lone arm without a guard takes the full path
-         * (comment above). */
-        let lone_guarded = n_ch == 1 && !has_default && arms.iter()
-            .any(|a| !matches!(a.op, SelectOp::Default) && a.guard.is_some());
-        if lone_guarded {
+        /* D94 rule 7, registry 221.1 (the lone arm over a closed channel):
+         * the outcome of a select depends on neither its arm count nor
+         * where it stands. A fast path used to lower one arm to a bare
+         * `recv()`/`send()` guarded by the arm's tag, and the norm of the
+         * full path never ran: a lone `Some(v)` arm over a closed empty
+         * channel fell through the statement instead of «all channels
+         * closed», the guard was asked AFTER the value was taken, a lone
+         * send arm ran its body over a closed channel. The fast path is
+         * back for what is PROVEN equivalent to the full path (owner's word
+         * 2026-12-08; probes: docs/dev/hunts/vela/2026-12-08-select-lone-arm.md):
+         * the bare primitive carries the full path's waiting norm itself
+         * (a close while parked re-checked after the park, В6 fired before
+         * cancel), and the two NOVA_THROW sites below carry rule 7. */
+        /* A lone arm on the fast path:
+         *   - `Some(v) = rx`, `_ = rx`, `tx.send(v)` without a guard: the
+         *     bare `recv`/`send` — it waits, retries a spurious wake and
+         *     reports a close exactly as SelectCtx does.
+         *   - any arm WITH A GUARD: the guard decides once the channel is
+         *     ready and BEFORE anything is taken (wait rule В6; owner's
+         *     decision 2026-12-08, awaits its D-block) — see below.
+         * A lone `None = rx` without a guard takes the full path: its
+         * readiness is «closed+empty» and it never takes a value, which a
+         * bare `recv()` cannot say. */
+        let lone_fast = n_ch == 1 && !has_default && arms.iter().any(|a| {
+            !matches!(a.op, SelectOp::Default)
+                && (a.guard.is_some()
+                    || !matches!(&a.op, SelectOp::Recv { none_arm: true, .. }))
+        });
+        if lone_fast {
             let arm = arms.iter().find(|a| !matches!(a.op, SelectOp::Default)).unwrap();
             match &arm.op {
                 SelectOp::Recv { binding, none_arm, chan } => {
