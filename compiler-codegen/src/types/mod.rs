@@ -39147,7 +39147,11 @@ impl<'a> CapabilityCtx<'a> {
         // promotion of "undeclared transitive effect" from the (currently
         // unimplemented) default warning to a hard error. No-op unless the
         // CLI flag is set — see `crate::strict_effects::strict_effects_enabled()`.
-        if crate::strict_effects::strict_effects_enabled() {
+        // Plan 279 Э2 (D493 §1): the marker class has its own switch,
+        // `NOVA_EXCLUSIVE=1` — `crate::strict_effects::markers_strict_enabled()`.
+        if crate::strict_effects::strict_effects_enabled()
+            || crate::strict_effects::markers_strict_enabled()
+        {
             self.check_transitive_effect_strict(strict_effects, callee_label, state, span, errors);
         }
     }
@@ -39165,6 +39169,15 @@ impl<'a> CapabilityCtx<'a> {
     /// `Fail` is excluded — D62 §Правило 2 already makes `Fail`
     /// transitivity strict and UNCONDITIONAL (a separate, pre-existing
     /// concern, not gated by this experimental flag).
+    ///
+    /// Plan 279 Э2 (D493 §1, D62 §Правило 1 third row): a MARKER effect
+    /// (class table: `crate::strict_effects::classify`) is judged by the same
+    /// two discharges (declared row / lexical `with`), but as a hard error
+    /// `[E_UNDECLARED_MARKER_EFFECT]` under its own switch
+    /// `NOVA_EXCLUSIVE=1` — independent of `--strict-effects`, and not
+    /// suppressible: `#allow_transit` / `[lints].transit_effects` have no
+    /// say in this arm (neither is read here). Without the switch a marker
+    /// falls through to the capability arm below, i.e. the pre-279 behavior.
     fn check_transitive_effect_strict(
         &self,
         callee_effects: &[TypeRef],
@@ -39176,16 +39189,40 @@ impl<'a> CapabilityCtx<'a> {
         if state.effect_root {
             return;
         }
+        let strict = crate::strict_effects::strict_effects_enabled();
+        let markers_strict = crate::strict_effects::markers_strict_enabled();
         for eff in callee_effects {
             let TypeRef::Named { path, .. } = eff else { continue; };
             let Some(name) = path.last() else { continue; };
-            if name == "Fail" {
-                continue;
+            let mut marker = false;
+            match crate::strict_effects::classify(name) {
+                crate::strict_effects::EffectClass::Control => continue,
+                crate::strict_effects::EffectClass::Marker if markers_strict => marker = true,
+                crate::strict_effects::EffectClass::Marker | crate::strict_effects::EffectClass::Capability => {
+                    if !strict {
+                        continue;
+                    }
+                }
             }
             if state.declared_effects.contains(name) {
                 continue;
             }
             if state.with_handler_stack.iter().any(|h| h == name) {
+                continue;
+            }
+            if marker {
+                errors.push(Diagnostic::new(
+                    format!(
+                        "[E_UNDECLARED_MARKER_EFFECT] call to `{}` requires marker effect `{}`, \
+                         not declared in the enclosing function's signature and not handled \
+                         by an enclosing `with {} = …` block (NOVA_EXCLUSIVE=1; D493 §1, D62 \
+                         §Правило 1 — marker effects are strict: `#allow_transit` and \
+                         `transit_effects` do not suppress this class). Hint: add `{}` to the \
+                         enclosing fn's effect-row.",
+                        callee_label, name, name, name
+                    ),
+                    span,
+                ));
                 continue;
             }
             errors.push(Diagnostic::new(
