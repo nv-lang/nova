@@ -1,0 +1,4332 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// ENV NOVA_MAXPROCS=2
+// EXPECT_STDOUT stale carrier lost=0 of 20
+//
+// Registry 221.1, nested-scope-channel-hang. A fiber that leaves
+// fiber_park_until through the post-mark path (predicate true after the
+// mark) does not clear the carrier of its cell; the cell is freed and
+// reused, and a hint aimed at the old cell resolves the dead coroutine,
+// whose context block another fiber has inherited. That other fiber is
+// flipped to DISPATCHED and dropped from every queue: its own wake finds
+// an empty cell and it is lost. One attempt = A parks on the post-mark
+// path, a churn scope recycles contexts, the creator fires the stale hint
+// at the victim's cell and then wakes the victim for real. Unrolled: the
+// cells are per attempt and the language has no capture-free loop over
+// them. The victim parks with a timeout so a lost wake is counted, not
+// hung.
+// Two workers (ENV below): with the default pool the context blocks rarely
+// land on the victim (0 lost attempts of 240 in 12 runs on the tree before
+// the fix); on two workers that tree hung past the test timeout in 6 of 6
+// runs (TIMEOUT 3 of 3 through nova test), and the victim's timeout did not
+// rescue it. After the fix: 0 of 120 through nova test, 6 of 6 runs.
+
+module standalone.fiber_stale_cell_carrier
+import std.runtime.sync.{AtomicIntCell, WakeToken, ParkOutcome}
+import std.runtime.sync.{fiber_wake_token, fiber_wake, fiber_park_until}
+import std.runtime.runtime
+import std.time.duration
+
+fn attempt0() Io -> i64 {
+    mut a_scope = AtomicIntCell.new(0)
+    mut a_slot = AtomicIntCell.new(0)
+    mut a_calls = AtomicIntCell.new(0)
+    mut k_scope = AtomicIntCell.new(0)
+    mut k_slot = AtomicIntCell.new(0)
+    mut k_flag = AtomicIntCell.new(0)
+    mut k_woken = AtomicIntCell.new(0)
+    mut k_ready = AtomicIntCell.new(0)
+    mut d_scope = AtomicIntCell.new(0)
+    mut d_slot = AtomicIntCell.new(0)
+    mut d_go = AtomicIntCell.new(0)
+    mut phase = AtomicIntCell.new(0)
+    mut p0 = AtomicIntCell.new(0)
+    mut p1 = AtomicIntCell.new(0)
+    mut p2 = AtomicIntCell.new(0)
+    mut p3 = AtomicIntCell.new(0)
+    mut p4 = AtomicIntCell.new(0)
+    mut p5 = AtomicIntCell.new(0)
+    mut p6 = AtomicIntCell.new(0)
+    mut p7 = AtomicIntCell.new(0)
+    mut p8 = AtomicIntCell.new(0)
+    mut p9 = AtomicIntCell.new(0)
+    mut p10 = AtomicIntCell.new(0)
+    mut p11 = AtomicIntCell.new(0)
+    mut p12 = AtomicIntCell.new(0)
+    mut p13 = AtomicIntCell.new(0)
+    mut p14 = AtomicIntCell.new(0)
+    mut p15 = AtomicIntCell.new(0)
+    mut p16 = AtomicIntCell.new(0)
+    mut p17 = AtomicIntCell.new(0)
+    mut p18 = AtomicIntCell.new(0)
+    mut p19 = AtomicIntCell.new(0)
+    mut p20 = AtomicIntCell.new(0)
+    mut p21 = AtomicIntCell.new(0)
+    mut p22 = AtomicIntCell.new(0)
+    mut p23 = AtomicIntCell.new(0)
+    mut p24 = AtomicIntCell.new(0)
+    mut p25 = AtomicIntCell.new(0)
+    mut p26 = AtomicIntCell.new(0)
+    mut p27 = AtomicIntCell.new(0)
+    mut p28 = AtomicIntCell.new(0)
+    mut p29 = AtomicIntCell.new(0)
+    mut p30 = AtomicIntCell.new(0)
+    mut p31 = AtomicIntCell.new(0)
+    mut p32 = AtomicIntCell.new(0)
+    mut p33 = AtomicIntCell.new(0)
+    mut p34 = AtomicIntCell.new(0)
+    mut p35 = AtomicIntCell.new(0)
+    mut p36 = AtomicIntCell.new(0)
+    mut p37 = AtomicIntCell.new(0)
+    mut p38 = AtomicIntCell.new(0)
+    mut p39 = AtomicIntCell.new(0)
+    mut p40 = AtomicIntCell.new(0)
+    mut p41 = AtomicIntCell.new(0)
+    mut p42 = AtomicIntCell.new(0)
+    mut p43 = AtomicIntCell.new(0)
+    mut p44 = AtomicIntCell.new(0)
+    mut p45 = AtomicIntCell.new(0)
+    mut p46 = AtomicIntCell.new(0)
+    mut p47 = AtomicIntCell.new(0)
+    mut p48 = AtomicIntCell.new(0)
+    mut p49 = AtomicIntCell.new(0)
+    mut p50 = AtomicIntCell.new(0)
+    mut p51 = AtomicIntCell.new(0)
+    mut p52 = AtomicIntCell.new(0)
+    mut p53 = AtomicIntCell.new(0)
+    mut p54 = AtomicIntCell.new(0)
+    mut p55 = AtomicIntCell.new(0)
+    mut p56 = AtomicIntCell.new(0)
+    mut p57 = AtomicIntCell.new(0)
+    mut p58 = AtomicIntCell.new(0)
+    mut p59 = AtomicIntCell.new(0)
+    mut p60 = AtomicIntCell.new(0)
+    mut p61 = AtomicIntCell.new(0)
+    mut p62 = AtomicIntCell.new(0)
+    mut p63 = AtomicIntCell.new(0)
+    supervised {
+        spawn {
+            p0.store(1)
+            p1.store(2)
+            p2.store(3)
+            p3.store(4)
+            p4.store(5)
+            p5.store(6)
+            p6.store(7)
+            p7.store(8)
+            p8.store(9)
+            p9.store(10)
+            p10.store(11)
+            p11.store(12)
+            p12.store(13)
+            p13.store(14)
+            p14.store(15)
+            p15.store(16)
+            p16.store(17)
+            p17.store(18)
+            p18.store(19)
+            p19.store(20)
+            p20.store(21)
+            p21.store(22)
+            p22.store(23)
+            p23.store(24)
+            p24.store(25)
+            p25.store(26)
+            p26.store(27)
+            p27.store(28)
+            p28.store(29)
+            p29.store(30)
+            p30.store(31)
+            p31.store(32)
+            p32.store(33)
+            p33.store(34)
+            p34.store(35)
+            p35.store(36)
+            p36.store(37)
+            p37.store(38)
+            p38.store(39)
+            p39.store(40)
+            p40.store(41)
+            p41.store(42)
+            p42.store(43)
+            p43.store(44)
+            p44.store(45)
+            p45.store(46)
+            p46.store(47)
+            p47.store(48)
+            p48.store(49)
+            p49.store(50)
+            p50.store(51)
+            p51.store(52)
+            p52.store(53)
+            p53.store(54)
+            p54.store(55)
+            p55.store(56)
+            p56.store(57)
+            p57.store(58)
+            p58.store(59)
+            p59.store(60)
+            p60.store(61)
+            p61.store(62)
+            p62.store(63)
+            p63.store(64)
+            ro dt = fiber_wake_token()
+            d_scope.store(dt.scope)
+            d_slot.store(dt.slot)
+            phase.store(1)
+            match fiber_park_until(|| d_go.load() == 1, Some(10.to_seconds())) {
+                ParkOutcome.ParkWoken => {}
+                ParkOutcome.ParkTimedOut => { panic("creator timed out") }
+            }
+            supervised {
+                spawn {
+                    k_flag.store(0)
+                    k_woken.store(0)
+                    k_scope.store(fiber_wake_token().scope)
+                    k_slot.store(fiber_wake_token().slot)
+                    k_ready.store(1)
+                    match fiber_park_until(|| k_flag.load() == 1, Some(2.to_seconds())) {
+                        ParkOutcome.ParkWoken => { k_woken.store(1) }
+                        ParkOutcome.ParkTimedOut => { k_woken.store(0) }
+                    }
+                }
+                while k_ready.load() == 0 {
+                    runtime.yield()
+                }
+                for i in 0..300 {
+                    fiber_wake(WakeToken(a_scope.load(), a_slot.load()))
+                    runtime.yield()
+                }
+                k_flag.store(1)
+                fiber_wake(WakeToken(k_scope.load(), k_slot.load()))
+            }
+        }
+        while phase.load() < 1 {
+            runtime.yield()
+        }
+        for i in 0..50 {
+            runtime.yield()
+        }
+        supervised {
+            spawn {
+                ro at = fiber_wake_token()
+                a_scope.store(at.scope)
+                a_slot.store(at.slot)
+                match fiber_park_until(|| a_calls.fetch_add(1) > 0, None) {
+                    ParkOutcome.ParkWoken => {}
+                    ParkOutcome.ParkTimedOut => {}
+                }
+            }
+        }
+        supervised {
+            spawn {
+                p0.store(1)
+                p1.store(2)
+                p2.store(3)
+                p3.store(4)
+                p4.store(5)
+                p5.store(6)
+                p6.store(7)
+                p7.store(8)
+                for i in 0..2000 {
+                    runtime.yield()
+                }
+            }
+            spawn {
+                runtime.yield()
+            }
+        }
+        d_go.store(1)
+        fiber_wake(WakeToken(d_scope.load(), d_slot.load()))
+    }
+    if k_woken.load() == 0 { 1 } else { 0 }
+}
+
+fn attempt1() Io -> i64 {
+    mut a_scope = AtomicIntCell.new(0)
+    mut a_slot = AtomicIntCell.new(0)
+    mut a_calls = AtomicIntCell.new(0)
+    mut k_scope = AtomicIntCell.new(0)
+    mut k_slot = AtomicIntCell.new(0)
+    mut k_flag = AtomicIntCell.new(0)
+    mut k_woken = AtomicIntCell.new(0)
+    mut k_ready = AtomicIntCell.new(0)
+    mut d_scope = AtomicIntCell.new(0)
+    mut d_slot = AtomicIntCell.new(0)
+    mut d_go = AtomicIntCell.new(0)
+    mut phase = AtomicIntCell.new(0)
+    mut p0 = AtomicIntCell.new(0)
+    mut p1 = AtomicIntCell.new(0)
+    mut p2 = AtomicIntCell.new(0)
+    mut p3 = AtomicIntCell.new(0)
+    mut p4 = AtomicIntCell.new(0)
+    mut p5 = AtomicIntCell.new(0)
+    mut p6 = AtomicIntCell.new(0)
+    mut p7 = AtomicIntCell.new(0)
+    mut p8 = AtomicIntCell.new(0)
+    mut p9 = AtomicIntCell.new(0)
+    mut p10 = AtomicIntCell.new(0)
+    mut p11 = AtomicIntCell.new(0)
+    mut p12 = AtomicIntCell.new(0)
+    mut p13 = AtomicIntCell.new(0)
+    mut p14 = AtomicIntCell.new(0)
+    mut p15 = AtomicIntCell.new(0)
+    mut p16 = AtomicIntCell.new(0)
+    mut p17 = AtomicIntCell.new(0)
+    mut p18 = AtomicIntCell.new(0)
+    mut p19 = AtomicIntCell.new(0)
+    mut p20 = AtomicIntCell.new(0)
+    mut p21 = AtomicIntCell.new(0)
+    mut p22 = AtomicIntCell.new(0)
+    mut p23 = AtomicIntCell.new(0)
+    mut p24 = AtomicIntCell.new(0)
+    mut p25 = AtomicIntCell.new(0)
+    mut p26 = AtomicIntCell.new(0)
+    mut p27 = AtomicIntCell.new(0)
+    mut p28 = AtomicIntCell.new(0)
+    mut p29 = AtomicIntCell.new(0)
+    mut p30 = AtomicIntCell.new(0)
+    mut p31 = AtomicIntCell.new(0)
+    mut p32 = AtomicIntCell.new(0)
+    mut p33 = AtomicIntCell.new(0)
+    mut p34 = AtomicIntCell.new(0)
+    mut p35 = AtomicIntCell.new(0)
+    mut p36 = AtomicIntCell.new(0)
+    mut p37 = AtomicIntCell.new(0)
+    mut p38 = AtomicIntCell.new(0)
+    mut p39 = AtomicIntCell.new(0)
+    mut p40 = AtomicIntCell.new(0)
+    mut p41 = AtomicIntCell.new(0)
+    mut p42 = AtomicIntCell.new(0)
+    mut p43 = AtomicIntCell.new(0)
+    mut p44 = AtomicIntCell.new(0)
+    mut p45 = AtomicIntCell.new(0)
+    mut p46 = AtomicIntCell.new(0)
+    mut p47 = AtomicIntCell.new(0)
+    mut p48 = AtomicIntCell.new(0)
+    mut p49 = AtomicIntCell.new(0)
+    mut p50 = AtomicIntCell.new(0)
+    mut p51 = AtomicIntCell.new(0)
+    mut p52 = AtomicIntCell.new(0)
+    mut p53 = AtomicIntCell.new(0)
+    mut p54 = AtomicIntCell.new(0)
+    mut p55 = AtomicIntCell.new(0)
+    mut p56 = AtomicIntCell.new(0)
+    mut p57 = AtomicIntCell.new(0)
+    mut p58 = AtomicIntCell.new(0)
+    mut p59 = AtomicIntCell.new(0)
+    mut p60 = AtomicIntCell.new(0)
+    mut p61 = AtomicIntCell.new(0)
+    mut p62 = AtomicIntCell.new(0)
+    mut p63 = AtomicIntCell.new(0)
+    supervised {
+        spawn {
+            p0.store(1)
+            p1.store(2)
+            p2.store(3)
+            p3.store(4)
+            p4.store(5)
+            p5.store(6)
+            p6.store(7)
+            p7.store(8)
+            p8.store(9)
+            p9.store(10)
+            p10.store(11)
+            p11.store(12)
+            p12.store(13)
+            p13.store(14)
+            p14.store(15)
+            p15.store(16)
+            p16.store(17)
+            p17.store(18)
+            p18.store(19)
+            p19.store(20)
+            p20.store(21)
+            p21.store(22)
+            p22.store(23)
+            p23.store(24)
+            p24.store(25)
+            p25.store(26)
+            p26.store(27)
+            p27.store(28)
+            p28.store(29)
+            p29.store(30)
+            p30.store(31)
+            p31.store(32)
+            p32.store(33)
+            p33.store(34)
+            p34.store(35)
+            p35.store(36)
+            p36.store(37)
+            p37.store(38)
+            p38.store(39)
+            p39.store(40)
+            p40.store(41)
+            p41.store(42)
+            p42.store(43)
+            p43.store(44)
+            p44.store(45)
+            p45.store(46)
+            p46.store(47)
+            p47.store(48)
+            p48.store(49)
+            p49.store(50)
+            p50.store(51)
+            p51.store(52)
+            p52.store(53)
+            p53.store(54)
+            p54.store(55)
+            p55.store(56)
+            p56.store(57)
+            p57.store(58)
+            p58.store(59)
+            p59.store(60)
+            p60.store(61)
+            p61.store(62)
+            p62.store(63)
+            p63.store(64)
+            ro dt = fiber_wake_token()
+            d_scope.store(dt.scope)
+            d_slot.store(dt.slot)
+            phase.store(1)
+            match fiber_park_until(|| d_go.load() == 1, Some(10.to_seconds())) {
+                ParkOutcome.ParkWoken => {}
+                ParkOutcome.ParkTimedOut => { panic("creator timed out") }
+            }
+            supervised {
+                spawn {
+                    k_flag.store(0)
+                    k_woken.store(0)
+                    k_scope.store(fiber_wake_token().scope)
+                    k_slot.store(fiber_wake_token().slot)
+                    k_ready.store(1)
+                    match fiber_park_until(|| k_flag.load() == 1, Some(2.to_seconds())) {
+                        ParkOutcome.ParkWoken => { k_woken.store(1) }
+                        ParkOutcome.ParkTimedOut => { k_woken.store(0) }
+                    }
+                }
+                while k_ready.load() == 0 {
+                    runtime.yield()
+                }
+                for i in 0..300 {
+                    fiber_wake(WakeToken(a_scope.load(), a_slot.load()))
+                    runtime.yield()
+                }
+                k_flag.store(1)
+                fiber_wake(WakeToken(k_scope.load(), k_slot.load()))
+            }
+        }
+        while phase.load() < 1 {
+            runtime.yield()
+        }
+        for i in 0..50 {
+            runtime.yield()
+        }
+        supervised {
+            spawn {
+                ro at = fiber_wake_token()
+                a_scope.store(at.scope)
+                a_slot.store(at.slot)
+                match fiber_park_until(|| a_calls.fetch_add(1) > 0, None) {
+                    ParkOutcome.ParkWoken => {}
+                    ParkOutcome.ParkTimedOut => {}
+                }
+            }
+        }
+        supervised {
+            spawn {
+                p0.store(1)
+                p1.store(2)
+                p2.store(3)
+                p3.store(4)
+                p4.store(5)
+                p5.store(6)
+                p6.store(7)
+                p7.store(8)
+                for i in 0..2000 {
+                    runtime.yield()
+                }
+            }
+            spawn {
+                runtime.yield()
+            }
+        }
+        d_go.store(1)
+        fiber_wake(WakeToken(d_scope.load(), d_slot.load()))
+    }
+    if k_woken.load() == 0 { 1 } else { 0 }
+}
+
+fn attempt2() Io -> i64 {
+    mut a_scope = AtomicIntCell.new(0)
+    mut a_slot = AtomicIntCell.new(0)
+    mut a_calls = AtomicIntCell.new(0)
+    mut k_scope = AtomicIntCell.new(0)
+    mut k_slot = AtomicIntCell.new(0)
+    mut k_flag = AtomicIntCell.new(0)
+    mut k_woken = AtomicIntCell.new(0)
+    mut k_ready = AtomicIntCell.new(0)
+    mut d_scope = AtomicIntCell.new(0)
+    mut d_slot = AtomicIntCell.new(0)
+    mut d_go = AtomicIntCell.new(0)
+    mut phase = AtomicIntCell.new(0)
+    mut p0 = AtomicIntCell.new(0)
+    mut p1 = AtomicIntCell.new(0)
+    mut p2 = AtomicIntCell.new(0)
+    mut p3 = AtomicIntCell.new(0)
+    mut p4 = AtomicIntCell.new(0)
+    mut p5 = AtomicIntCell.new(0)
+    mut p6 = AtomicIntCell.new(0)
+    mut p7 = AtomicIntCell.new(0)
+    mut p8 = AtomicIntCell.new(0)
+    mut p9 = AtomicIntCell.new(0)
+    mut p10 = AtomicIntCell.new(0)
+    mut p11 = AtomicIntCell.new(0)
+    mut p12 = AtomicIntCell.new(0)
+    mut p13 = AtomicIntCell.new(0)
+    mut p14 = AtomicIntCell.new(0)
+    mut p15 = AtomicIntCell.new(0)
+    mut p16 = AtomicIntCell.new(0)
+    mut p17 = AtomicIntCell.new(0)
+    mut p18 = AtomicIntCell.new(0)
+    mut p19 = AtomicIntCell.new(0)
+    mut p20 = AtomicIntCell.new(0)
+    mut p21 = AtomicIntCell.new(0)
+    mut p22 = AtomicIntCell.new(0)
+    mut p23 = AtomicIntCell.new(0)
+    mut p24 = AtomicIntCell.new(0)
+    mut p25 = AtomicIntCell.new(0)
+    mut p26 = AtomicIntCell.new(0)
+    mut p27 = AtomicIntCell.new(0)
+    mut p28 = AtomicIntCell.new(0)
+    mut p29 = AtomicIntCell.new(0)
+    mut p30 = AtomicIntCell.new(0)
+    mut p31 = AtomicIntCell.new(0)
+    mut p32 = AtomicIntCell.new(0)
+    mut p33 = AtomicIntCell.new(0)
+    mut p34 = AtomicIntCell.new(0)
+    mut p35 = AtomicIntCell.new(0)
+    mut p36 = AtomicIntCell.new(0)
+    mut p37 = AtomicIntCell.new(0)
+    mut p38 = AtomicIntCell.new(0)
+    mut p39 = AtomicIntCell.new(0)
+    mut p40 = AtomicIntCell.new(0)
+    mut p41 = AtomicIntCell.new(0)
+    mut p42 = AtomicIntCell.new(0)
+    mut p43 = AtomicIntCell.new(0)
+    mut p44 = AtomicIntCell.new(0)
+    mut p45 = AtomicIntCell.new(0)
+    mut p46 = AtomicIntCell.new(0)
+    mut p47 = AtomicIntCell.new(0)
+    mut p48 = AtomicIntCell.new(0)
+    mut p49 = AtomicIntCell.new(0)
+    mut p50 = AtomicIntCell.new(0)
+    mut p51 = AtomicIntCell.new(0)
+    mut p52 = AtomicIntCell.new(0)
+    mut p53 = AtomicIntCell.new(0)
+    mut p54 = AtomicIntCell.new(0)
+    mut p55 = AtomicIntCell.new(0)
+    mut p56 = AtomicIntCell.new(0)
+    mut p57 = AtomicIntCell.new(0)
+    mut p58 = AtomicIntCell.new(0)
+    mut p59 = AtomicIntCell.new(0)
+    mut p60 = AtomicIntCell.new(0)
+    mut p61 = AtomicIntCell.new(0)
+    mut p62 = AtomicIntCell.new(0)
+    mut p63 = AtomicIntCell.new(0)
+    supervised {
+        spawn {
+            p0.store(1)
+            p1.store(2)
+            p2.store(3)
+            p3.store(4)
+            p4.store(5)
+            p5.store(6)
+            p6.store(7)
+            p7.store(8)
+            p8.store(9)
+            p9.store(10)
+            p10.store(11)
+            p11.store(12)
+            p12.store(13)
+            p13.store(14)
+            p14.store(15)
+            p15.store(16)
+            p16.store(17)
+            p17.store(18)
+            p18.store(19)
+            p19.store(20)
+            p20.store(21)
+            p21.store(22)
+            p22.store(23)
+            p23.store(24)
+            p24.store(25)
+            p25.store(26)
+            p26.store(27)
+            p27.store(28)
+            p28.store(29)
+            p29.store(30)
+            p30.store(31)
+            p31.store(32)
+            p32.store(33)
+            p33.store(34)
+            p34.store(35)
+            p35.store(36)
+            p36.store(37)
+            p37.store(38)
+            p38.store(39)
+            p39.store(40)
+            p40.store(41)
+            p41.store(42)
+            p42.store(43)
+            p43.store(44)
+            p44.store(45)
+            p45.store(46)
+            p46.store(47)
+            p47.store(48)
+            p48.store(49)
+            p49.store(50)
+            p50.store(51)
+            p51.store(52)
+            p52.store(53)
+            p53.store(54)
+            p54.store(55)
+            p55.store(56)
+            p56.store(57)
+            p57.store(58)
+            p58.store(59)
+            p59.store(60)
+            p60.store(61)
+            p61.store(62)
+            p62.store(63)
+            p63.store(64)
+            ro dt = fiber_wake_token()
+            d_scope.store(dt.scope)
+            d_slot.store(dt.slot)
+            phase.store(1)
+            match fiber_park_until(|| d_go.load() == 1, Some(10.to_seconds())) {
+                ParkOutcome.ParkWoken => {}
+                ParkOutcome.ParkTimedOut => { panic("creator timed out") }
+            }
+            supervised {
+                spawn {
+                    k_flag.store(0)
+                    k_woken.store(0)
+                    k_scope.store(fiber_wake_token().scope)
+                    k_slot.store(fiber_wake_token().slot)
+                    k_ready.store(1)
+                    match fiber_park_until(|| k_flag.load() == 1, Some(2.to_seconds())) {
+                        ParkOutcome.ParkWoken => { k_woken.store(1) }
+                        ParkOutcome.ParkTimedOut => { k_woken.store(0) }
+                    }
+                }
+                while k_ready.load() == 0 {
+                    runtime.yield()
+                }
+                for i in 0..300 {
+                    fiber_wake(WakeToken(a_scope.load(), a_slot.load()))
+                    runtime.yield()
+                }
+                k_flag.store(1)
+                fiber_wake(WakeToken(k_scope.load(), k_slot.load()))
+            }
+        }
+        while phase.load() < 1 {
+            runtime.yield()
+        }
+        for i in 0..50 {
+            runtime.yield()
+        }
+        supervised {
+            spawn {
+                ro at = fiber_wake_token()
+                a_scope.store(at.scope)
+                a_slot.store(at.slot)
+                match fiber_park_until(|| a_calls.fetch_add(1) > 0, None) {
+                    ParkOutcome.ParkWoken => {}
+                    ParkOutcome.ParkTimedOut => {}
+                }
+            }
+        }
+        supervised {
+            spawn {
+                p0.store(1)
+                p1.store(2)
+                p2.store(3)
+                p3.store(4)
+                p4.store(5)
+                p5.store(6)
+                p6.store(7)
+                p7.store(8)
+                for i in 0..2000 {
+                    runtime.yield()
+                }
+            }
+            spawn {
+                runtime.yield()
+            }
+        }
+        d_go.store(1)
+        fiber_wake(WakeToken(d_scope.load(), d_slot.load()))
+    }
+    if k_woken.load() == 0 { 1 } else { 0 }
+}
+
+fn attempt3() Io -> i64 {
+    mut a_scope = AtomicIntCell.new(0)
+    mut a_slot = AtomicIntCell.new(0)
+    mut a_calls = AtomicIntCell.new(0)
+    mut k_scope = AtomicIntCell.new(0)
+    mut k_slot = AtomicIntCell.new(0)
+    mut k_flag = AtomicIntCell.new(0)
+    mut k_woken = AtomicIntCell.new(0)
+    mut k_ready = AtomicIntCell.new(0)
+    mut d_scope = AtomicIntCell.new(0)
+    mut d_slot = AtomicIntCell.new(0)
+    mut d_go = AtomicIntCell.new(0)
+    mut phase = AtomicIntCell.new(0)
+    mut p0 = AtomicIntCell.new(0)
+    mut p1 = AtomicIntCell.new(0)
+    mut p2 = AtomicIntCell.new(0)
+    mut p3 = AtomicIntCell.new(0)
+    mut p4 = AtomicIntCell.new(0)
+    mut p5 = AtomicIntCell.new(0)
+    mut p6 = AtomicIntCell.new(0)
+    mut p7 = AtomicIntCell.new(0)
+    mut p8 = AtomicIntCell.new(0)
+    mut p9 = AtomicIntCell.new(0)
+    mut p10 = AtomicIntCell.new(0)
+    mut p11 = AtomicIntCell.new(0)
+    mut p12 = AtomicIntCell.new(0)
+    mut p13 = AtomicIntCell.new(0)
+    mut p14 = AtomicIntCell.new(0)
+    mut p15 = AtomicIntCell.new(0)
+    mut p16 = AtomicIntCell.new(0)
+    mut p17 = AtomicIntCell.new(0)
+    mut p18 = AtomicIntCell.new(0)
+    mut p19 = AtomicIntCell.new(0)
+    mut p20 = AtomicIntCell.new(0)
+    mut p21 = AtomicIntCell.new(0)
+    mut p22 = AtomicIntCell.new(0)
+    mut p23 = AtomicIntCell.new(0)
+    mut p24 = AtomicIntCell.new(0)
+    mut p25 = AtomicIntCell.new(0)
+    mut p26 = AtomicIntCell.new(0)
+    mut p27 = AtomicIntCell.new(0)
+    mut p28 = AtomicIntCell.new(0)
+    mut p29 = AtomicIntCell.new(0)
+    mut p30 = AtomicIntCell.new(0)
+    mut p31 = AtomicIntCell.new(0)
+    mut p32 = AtomicIntCell.new(0)
+    mut p33 = AtomicIntCell.new(0)
+    mut p34 = AtomicIntCell.new(0)
+    mut p35 = AtomicIntCell.new(0)
+    mut p36 = AtomicIntCell.new(0)
+    mut p37 = AtomicIntCell.new(0)
+    mut p38 = AtomicIntCell.new(0)
+    mut p39 = AtomicIntCell.new(0)
+    mut p40 = AtomicIntCell.new(0)
+    mut p41 = AtomicIntCell.new(0)
+    mut p42 = AtomicIntCell.new(0)
+    mut p43 = AtomicIntCell.new(0)
+    mut p44 = AtomicIntCell.new(0)
+    mut p45 = AtomicIntCell.new(0)
+    mut p46 = AtomicIntCell.new(0)
+    mut p47 = AtomicIntCell.new(0)
+    mut p48 = AtomicIntCell.new(0)
+    mut p49 = AtomicIntCell.new(0)
+    mut p50 = AtomicIntCell.new(0)
+    mut p51 = AtomicIntCell.new(0)
+    mut p52 = AtomicIntCell.new(0)
+    mut p53 = AtomicIntCell.new(0)
+    mut p54 = AtomicIntCell.new(0)
+    mut p55 = AtomicIntCell.new(0)
+    mut p56 = AtomicIntCell.new(0)
+    mut p57 = AtomicIntCell.new(0)
+    mut p58 = AtomicIntCell.new(0)
+    mut p59 = AtomicIntCell.new(0)
+    mut p60 = AtomicIntCell.new(0)
+    mut p61 = AtomicIntCell.new(0)
+    mut p62 = AtomicIntCell.new(0)
+    mut p63 = AtomicIntCell.new(0)
+    supervised {
+        spawn {
+            p0.store(1)
+            p1.store(2)
+            p2.store(3)
+            p3.store(4)
+            p4.store(5)
+            p5.store(6)
+            p6.store(7)
+            p7.store(8)
+            p8.store(9)
+            p9.store(10)
+            p10.store(11)
+            p11.store(12)
+            p12.store(13)
+            p13.store(14)
+            p14.store(15)
+            p15.store(16)
+            p16.store(17)
+            p17.store(18)
+            p18.store(19)
+            p19.store(20)
+            p20.store(21)
+            p21.store(22)
+            p22.store(23)
+            p23.store(24)
+            p24.store(25)
+            p25.store(26)
+            p26.store(27)
+            p27.store(28)
+            p28.store(29)
+            p29.store(30)
+            p30.store(31)
+            p31.store(32)
+            p32.store(33)
+            p33.store(34)
+            p34.store(35)
+            p35.store(36)
+            p36.store(37)
+            p37.store(38)
+            p38.store(39)
+            p39.store(40)
+            p40.store(41)
+            p41.store(42)
+            p42.store(43)
+            p43.store(44)
+            p44.store(45)
+            p45.store(46)
+            p46.store(47)
+            p47.store(48)
+            p48.store(49)
+            p49.store(50)
+            p50.store(51)
+            p51.store(52)
+            p52.store(53)
+            p53.store(54)
+            p54.store(55)
+            p55.store(56)
+            p56.store(57)
+            p57.store(58)
+            p58.store(59)
+            p59.store(60)
+            p60.store(61)
+            p61.store(62)
+            p62.store(63)
+            p63.store(64)
+            ro dt = fiber_wake_token()
+            d_scope.store(dt.scope)
+            d_slot.store(dt.slot)
+            phase.store(1)
+            match fiber_park_until(|| d_go.load() == 1, Some(10.to_seconds())) {
+                ParkOutcome.ParkWoken => {}
+                ParkOutcome.ParkTimedOut => { panic("creator timed out") }
+            }
+            supervised {
+                spawn {
+                    k_flag.store(0)
+                    k_woken.store(0)
+                    k_scope.store(fiber_wake_token().scope)
+                    k_slot.store(fiber_wake_token().slot)
+                    k_ready.store(1)
+                    match fiber_park_until(|| k_flag.load() == 1, Some(2.to_seconds())) {
+                        ParkOutcome.ParkWoken => { k_woken.store(1) }
+                        ParkOutcome.ParkTimedOut => { k_woken.store(0) }
+                    }
+                }
+                while k_ready.load() == 0 {
+                    runtime.yield()
+                }
+                for i in 0..300 {
+                    fiber_wake(WakeToken(a_scope.load(), a_slot.load()))
+                    runtime.yield()
+                }
+                k_flag.store(1)
+                fiber_wake(WakeToken(k_scope.load(), k_slot.load()))
+            }
+        }
+        while phase.load() < 1 {
+            runtime.yield()
+        }
+        for i in 0..50 {
+            runtime.yield()
+        }
+        supervised {
+            spawn {
+                ro at = fiber_wake_token()
+                a_scope.store(at.scope)
+                a_slot.store(at.slot)
+                match fiber_park_until(|| a_calls.fetch_add(1) > 0, None) {
+                    ParkOutcome.ParkWoken => {}
+                    ParkOutcome.ParkTimedOut => {}
+                }
+            }
+        }
+        supervised {
+            spawn {
+                p0.store(1)
+                p1.store(2)
+                p2.store(3)
+                p3.store(4)
+                p4.store(5)
+                p5.store(6)
+                p6.store(7)
+                p7.store(8)
+                for i in 0..2000 {
+                    runtime.yield()
+                }
+            }
+            spawn {
+                runtime.yield()
+            }
+        }
+        d_go.store(1)
+        fiber_wake(WakeToken(d_scope.load(), d_slot.load()))
+    }
+    if k_woken.load() == 0 { 1 } else { 0 }
+}
+
+fn attempt4() Io -> i64 {
+    mut a_scope = AtomicIntCell.new(0)
+    mut a_slot = AtomicIntCell.new(0)
+    mut a_calls = AtomicIntCell.new(0)
+    mut k_scope = AtomicIntCell.new(0)
+    mut k_slot = AtomicIntCell.new(0)
+    mut k_flag = AtomicIntCell.new(0)
+    mut k_woken = AtomicIntCell.new(0)
+    mut k_ready = AtomicIntCell.new(0)
+    mut d_scope = AtomicIntCell.new(0)
+    mut d_slot = AtomicIntCell.new(0)
+    mut d_go = AtomicIntCell.new(0)
+    mut phase = AtomicIntCell.new(0)
+    mut p0 = AtomicIntCell.new(0)
+    mut p1 = AtomicIntCell.new(0)
+    mut p2 = AtomicIntCell.new(0)
+    mut p3 = AtomicIntCell.new(0)
+    mut p4 = AtomicIntCell.new(0)
+    mut p5 = AtomicIntCell.new(0)
+    mut p6 = AtomicIntCell.new(0)
+    mut p7 = AtomicIntCell.new(0)
+    mut p8 = AtomicIntCell.new(0)
+    mut p9 = AtomicIntCell.new(0)
+    mut p10 = AtomicIntCell.new(0)
+    mut p11 = AtomicIntCell.new(0)
+    mut p12 = AtomicIntCell.new(0)
+    mut p13 = AtomicIntCell.new(0)
+    mut p14 = AtomicIntCell.new(0)
+    mut p15 = AtomicIntCell.new(0)
+    mut p16 = AtomicIntCell.new(0)
+    mut p17 = AtomicIntCell.new(0)
+    mut p18 = AtomicIntCell.new(0)
+    mut p19 = AtomicIntCell.new(0)
+    mut p20 = AtomicIntCell.new(0)
+    mut p21 = AtomicIntCell.new(0)
+    mut p22 = AtomicIntCell.new(0)
+    mut p23 = AtomicIntCell.new(0)
+    mut p24 = AtomicIntCell.new(0)
+    mut p25 = AtomicIntCell.new(0)
+    mut p26 = AtomicIntCell.new(0)
+    mut p27 = AtomicIntCell.new(0)
+    mut p28 = AtomicIntCell.new(0)
+    mut p29 = AtomicIntCell.new(0)
+    mut p30 = AtomicIntCell.new(0)
+    mut p31 = AtomicIntCell.new(0)
+    mut p32 = AtomicIntCell.new(0)
+    mut p33 = AtomicIntCell.new(0)
+    mut p34 = AtomicIntCell.new(0)
+    mut p35 = AtomicIntCell.new(0)
+    mut p36 = AtomicIntCell.new(0)
+    mut p37 = AtomicIntCell.new(0)
+    mut p38 = AtomicIntCell.new(0)
+    mut p39 = AtomicIntCell.new(0)
+    mut p40 = AtomicIntCell.new(0)
+    mut p41 = AtomicIntCell.new(0)
+    mut p42 = AtomicIntCell.new(0)
+    mut p43 = AtomicIntCell.new(0)
+    mut p44 = AtomicIntCell.new(0)
+    mut p45 = AtomicIntCell.new(0)
+    mut p46 = AtomicIntCell.new(0)
+    mut p47 = AtomicIntCell.new(0)
+    mut p48 = AtomicIntCell.new(0)
+    mut p49 = AtomicIntCell.new(0)
+    mut p50 = AtomicIntCell.new(0)
+    mut p51 = AtomicIntCell.new(0)
+    mut p52 = AtomicIntCell.new(0)
+    mut p53 = AtomicIntCell.new(0)
+    mut p54 = AtomicIntCell.new(0)
+    mut p55 = AtomicIntCell.new(0)
+    mut p56 = AtomicIntCell.new(0)
+    mut p57 = AtomicIntCell.new(0)
+    mut p58 = AtomicIntCell.new(0)
+    mut p59 = AtomicIntCell.new(0)
+    mut p60 = AtomicIntCell.new(0)
+    mut p61 = AtomicIntCell.new(0)
+    mut p62 = AtomicIntCell.new(0)
+    mut p63 = AtomicIntCell.new(0)
+    supervised {
+        spawn {
+            p0.store(1)
+            p1.store(2)
+            p2.store(3)
+            p3.store(4)
+            p4.store(5)
+            p5.store(6)
+            p6.store(7)
+            p7.store(8)
+            p8.store(9)
+            p9.store(10)
+            p10.store(11)
+            p11.store(12)
+            p12.store(13)
+            p13.store(14)
+            p14.store(15)
+            p15.store(16)
+            p16.store(17)
+            p17.store(18)
+            p18.store(19)
+            p19.store(20)
+            p20.store(21)
+            p21.store(22)
+            p22.store(23)
+            p23.store(24)
+            p24.store(25)
+            p25.store(26)
+            p26.store(27)
+            p27.store(28)
+            p28.store(29)
+            p29.store(30)
+            p30.store(31)
+            p31.store(32)
+            p32.store(33)
+            p33.store(34)
+            p34.store(35)
+            p35.store(36)
+            p36.store(37)
+            p37.store(38)
+            p38.store(39)
+            p39.store(40)
+            p40.store(41)
+            p41.store(42)
+            p42.store(43)
+            p43.store(44)
+            p44.store(45)
+            p45.store(46)
+            p46.store(47)
+            p47.store(48)
+            p48.store(49)
+            p49.store(50)
+            p50.store(51)
+            p51.store(52)
+            p52.store(53)
+            p53.store(54)
+            p54.store(55)
+            p55.store(56)
+            p56.store(57)
+            p57.store(58)
+            p58.store(59)
+            p59.store(60)
+            p60.store(61)
+            p61.store(62)
+            p62.store(63)
+            p63.store(64)
+            ro dt = fiber_wake_token()
+            d_scope.store(dt.scope)
+            d_slot.store(dt.slot)
+            phase.store(1)
+            match fiber_park_until(|| d_go.load() == 1, Some(10.to_seconds())) {
+                ParkOutcome.ParkWoken => {}
+                ParkOutcome.ParkTimedOut => { panic("creator timed out") }
+            }
+            supervised {
+                spawn {
+                    k_flag.store(0)
+                    k_woken.store(0)
+                    k_scope.store(fiber_wake_token().scope)
+                    k_slot.store(fiber_wake_token().slot)
+                    k_ready.store(1)
+                    match fiber_park_until(|| k_flag.load() == 1, Some(2.to_seconds())) {
+                        ParkOutcome.ParkWoken => { k_woken.store(1) }
+                        ParkOutcome.ParkTimedOut => { k_woken.store(0) }
+                    }
+                }
+                while k_ready.load() == 0 {
+                    runtime.yield()
+                }
+                for i in 0..300 {
+                    fiber_wake(WakeToken(a_scope.load(), a_slot.load()))
+                    runtime.yield()
+                }
+                k_flag.store(1)
+                fiber_wake(WakeToken(k_scope.load(), k_slot.load()))
+            }
+        }
+        while phase.load() < 1 {
+            runtime.yield()
+        }
+        for i in 0..50 {
+            runtime.yield()
+        }
+        supervised {
+            spawn {
+                ro at = fiber_wake_token()
+                a_scope.store(at.scope)
+                a_slot.store(at.slot)
+                match fiber_park_until(|| a_calls.fetch_add(1) > 0, None) {
+                    ParkOutcome.ParkWoken => {}
+                    ParkOutcome.ParkTimedOut => {}
+                }
+            }
+        }
+        supervised {
+            spawn {
+                p0.store(1)
+                p1.store(2)
+                p2.store(3)
+                p3.store(4)
+                p4.store(5)
+                p5.store(6)
+                p6.store(7)
+                p7.store(8)
+                for i in 0..2000 {
+                    runtime.yield()
+                }
+            }
+            spawn {
+                runtime.yield()
+            }
+        }
+        d_go.store(1)
+        fiber_wake(WakeToken(d_scope.load(), d_slot.load()))
+    }
+    if k_woken.load() == 0 { 1 } else { 0 }
+}
+
+fn attempt5() Io -> i64 {
+    mut a_scope = AtomicIntCell.new(0)
+    mut a_slot = AtomicIntCell.new(0)
+    mut a_calls = AtomicIntCell.new(0)
+    mut k_scope = AtomicIntCell.new(0)
+    mut k_slot = AtomicIntCell.new(0)
+    mut k_flag = AtomicIntCell.new(0)
+    mut k_woken = AtomicIntCell.new(0)
+    mut k_ready = AtomicIntCell.new(0)
+    mut d_scope = AtomicIntCell.new(0)
+    mut d_slot = AtomicIntCell.new(0)
+    mut d_go = AtomicIntCell.new(0)
+    mut phase = AtomicIntCell.new(0)
+    mut p0 = AtomicIntCell.new(0)
+    mut p1 = AtomicIntCell.new(0)
+    mut p2 = AtomicIntCell.new(0)
+    mut p3 = AtomicIntCell.new(0)
+    mut p4 = AtomicIntCell.new(0)
+    mut p5 = AtomicIntCell.new(0)
+    mut p6 = AtomicIntCell.new(0)
+    mut p7 = AtomicIntCell.new(0)
+    mut p8 = AtomicIntCell.new(0)
+    mut p9 = AtomicIntCell.new(0)
+    mut p10 = AtomicIntCell.new(0)
+    mut p11 = AtomicIntCell.new(0)
+    mut p12 = AtomicIntCell.new(0)
+    mut p13 = AtomicIntCell.new(0)
+    mut p14 = AtomicIntCell.new(0)
+    mut p15 = AtomicIntCell.new(0)
+    mut p16 = AtomicIntCell.new(0)
+    mut p17 = AtomicIntCell.new(0)
+    mut p18 = AtomicIntCell.new(0)
+    mut p19 = AtomicIntCell.new(0)
+    mut p20 = AtomicIntCell.new(0)
+    mut p21 = AtomicIntCell.new(0)
+    mut p22 = AtomicIntCell.new(0)
+    mut p23 = AtomicIntCell.new(0)
+    mut p24 = AtomicIntCell.new(0)
+    mut p25 = AtomicIntCell.new(0)
+    mut p26 = AtomicIntCell.new(0)
+    mut p27 = AtomicIntCell.new(0)
+    mut p28 = AtomicIntCell.new(0)
+    mut p29 = AtomicIntCell.new(0)
+    mut p30 = AtomicIntCell.new(0)
+    mut p31 = AtomicIntCell.new(0)
+    mut p32 = AtomicIntCell.new(0)
+    mut p33 = AtomicIntCell.new(0)
+    mut p34 = AtomicIntCell.new(0)
+    mut p35 = AtomicIntCell.new(0)
+    mut p36 = AtomicIntCell.new(0)
+    mut p37 = AtomicIntCell.new(0)
+    mut p38 = AtomicIntCell.new(0)
+    mut p39 = AtomicIntCell.new(0)
+    mut p40 = AtomicIntCell.new(0)
+    mut p41 = AtomicIntCell.new(0)
+    mut p42 = AtomicIntCell.new(0)
+    mut p43 = AtomicIntCell.new(0)
+    mut p44 = AtomicIntCell.new(0)
+    mut p45 = AtomicIntCell.new(0)
+    mut p46 = AtomicIntCell.new(0)
+    mut p47 = AtomicIntCell.new(0)
+    mut p48 = AtomicIntCell.new(0)
+    mut p49 = AtomicIntCell.new(0)
+    mut p50 = AtomicIntCell.new(0)
+    mut p51 = AtomicIntCell.new(0)
+    mut p52 = AtomicIntCell.new(0)
+    mut p53 = AtomicIntCell.new(0)
+    mut p54 = AtomicIntCell.new(0)
+    mut p55 = AtomicIntCell.new(0)
+    mut p56 = AtomicIntCell.new(0)
+    mut p57 = AtomicIntCell.new(0)
+    mut p58 = AtomicIntCell.new(0)
+    mut p59 = AtomicIntCell.new(0)
+    mut p60 = AtomicIntCell.new(0)
+    mut p61 = AtomicIntCell.new(0)
+    mut p62 = AtomicIntCell.new(0)
+    mut p63 = AtomicIntCell.new(0)
+    supervised {
+        spawn {
+            p0.store(1)
+            p1.store(2)
+            p2.store(3)
+            p3.store(4)
+            p4.store(5)
+            p5.store(6)
+            p6.store(7)
+            p7.store(8)
+            p8.store(9)
+            p9.store(10)
+            p10.store(11)
+            p11.store(12)
+            p12.store(13)
+            p13.store(14)
+            p14.store(15)
+            p15.store(16)
+            p16.store(17)
+            p17.store(18)
+            p18.store(19)
+            p19.store(20)
+            p20.store(21)
+            p21.store(22)
+            p22.store(23)
+            p23.store(24)
+            p24.store(25)
+            p25.store(26)
+            p26.store(27)
+            p27.store(28)
+            p28.store(29)
+            p29.store(30)
+            p30.store(31)
+            p31.store(32)
+            p32.store(33)
+            p33.store(34)
+            p34.store(35)
+            p35.store(36)
+            p36.store(37)
+            p37.store(38)
+            p38.store(39)
+            p39.store(40)
+            p40.store(41)
+            p41.store(42)
+            p42.store(43)
+            p43.store(44)
+            p44.store(45)
+            p45.store(46)
+            p46.store(47)
+            p47.store(48)
+            p48.store(49)
+            p49.store(50)
+            p50.store(51)
+            p51.store(52)
+            p52.store(53)
+            p53.store(54)
+            p54.store(55)
+            p55.store(56)
+            p56.store(57)
+            p57.store(58)
+            p58.store(59)
+            p59.store(60)
+            p60.store(61)
+            p61.store(62)
+            p62.store(63)
+            p63.store(64)
+            ro dt = fiber_wake_token()
+            d_scope.store(dt.scope)
+            d_slot.store(dt.slot)
+            phase.store(1)
+            match fiber_park_until(|| d_go.load() == 1, Some(10.to_seconds())) {
+                ParkOutcome.ParkWoken => {}
+                ParkOutcome.ParkTimedOut => { panic("creator timed out") }
+            }
+            supervised {
+                spawn {
+                    k_flag.store(0)
+                    k_woken.store(0)
+                    k_scope.store(fiber_wake_token().scope)
+                    k_slot.store(fiber_wake_token().slot)
+                    k_ready.store(1)
+                    match fiber_park_until(|| k_flag.load() == 1, Some(2.to_seconds())) {
+                        ParkOutcome.ParkWoken => { k_woken.store(1) }
+                        ParkOutcome.ParkTimedOut => { k_woken.store(0) }
+                    }
+                }
+                while k_ready.load() == 0 {
+                    runtime.yield()
+                }
+                for i in 0..300 {
+                    fiber_wake(WakeToken(a_scope.load(), a_slot.load()))
+                    runtime.yield()
+                }
+                k_flag.store(1)
+                fiber_wake(WakeToken(k_scope.load(), k_slot.load()))
+            }
+        }
+        while phase.load() < 1 {
+            runtime.yield()
+        }
+        for i in 0..50 {
+            runtime.yield()
+        }
+        supervised {
+            spawn {
+                ro at = fiber_wake_token()
+                a_scope.store(at.scope)
+                a_slot.store(at.slot)
+                match fiber_park_until(|| a_calls.fetch_add(1) > 0, None) {
+                    ParkOutcome.ParkWoken => {}
+                    ParkOutcome.ParkTimedOut => {}
+                }
+            }
+        }
+        supervised {
+            spawn {
+                p0.store(1)
+                p1.store(2)
+                p2.store(3)
+                p3.store(4)
+                p4.store(5)
+                p5.store(6)
+                p6.store(7)
+                p7.store(8)
+                for i in 0..2000 {
+                    runtime.yield()
+                }
+            }
+            spawn {
+                runtime.yield()
+            }
+        }
+        d_go.store(1)
+        fiber_wake(WakeToken(d_scope.load(), d_slot.load()))
+    }
+    if k_woken.load() == 0 { 1 } else { 0 }
+}
+
+fn attempt6() Io -> i64 {
+    mut a_scope = AtomicIntCell.new(0)
+    mut a_slot = AtomicIntCell.new(0)
+    mut a_calls = AtomicIntCell.new(0)
+    mut k_scope = AtomicIntCell.new(0)
+    mut k_slot = AtomicIntCell.new(0)
+    mut k_flag = AtomicIntCell.new(0)
+    mut k_woken = AtomicIntCell.new(0)
+    mut k_ready = AtomicIntCell.new(0)
+    mut d_scope = AtomicIntCell.new(0)
+    mut d_slot = AtomicIntCell.new(0)
+    mut d_go = AtomicIntCell.new(0)
+    mut phase = AtomicIntCell.new(0)
+    mut p0 = AtomicIntCell.new(0)
+    mut p1 = AtomicIntCell.new(0)
+    mut p2 = AtomicIntCell.new(0)
+    mut p3 = AtomicIntCell.new(0)
+    mut p4 = AtomicIntCell.new(0)
+    mut p5 = AtomicIntCell.new(0)
+    mut p6 = AtomicIntCell.new(0)
+    mut p7 = AtomicIntCell.new(0)
+    mut p8 = AtomicIntCell.new(0)
+    mut p9 = AtomicIntCell.new(0)
+    mut p10 = AtomicIntCell.new(0)
+    mut p11 = AtomicIntCell.new(0)
+    mut p12 = AtomicIntCell.new(0)
+    mut p13 = AtomicIntCell.new(0)
+    mut p14 = AtomicIntCell.new(0)
+    mut p15 = AtomicIntCell.new(0)
+    mut p16 = AtomicIntCell.new(0)
+    mut p17 = AtomicIntCell.new(0)
+    mut p18 = AtomicIntCell.new(0)
+    mut p19 = AtomicIntCell.new(0)
+    mut p20 = AtomicIntCell.new(0)
+    mut p21 = AtomicIntCell.new(0)
+    mut p22 = AtomicIntCell.new(0)
+    mut p23 = AtomicIntCell.new(0)
+    mut p24 = AtomicIntCell.new(0)
+    mut p25 = AtomicIntCell.new(0)
+    mut p26 = AtomicIntCell.new(0)
+    mut p27 = AtomicIntCell.new(0)
+    mut p28 = AtomicIntCell.new(0)
+    mut p29 = AtomicIntCell.new(0)
+    mut p30 = AtomicIntCell.new(0)
+    mut p31 = AtomicIntCell.new(0)
+    mut p32 = AtomicIntCell.new(0)
+    mut p33 = AtomicIntCell.new(0)
+    mut p34 = AtomicIntCell.new(0)
+    mut p35 = AtomicIntCell.new(0)
+    mut p36 = AtomicIntCell.new(0)
+    mut p37 = AtomicIntCell.new(0)
+    mut p38 = AtomicIntCell.new(0)
+    mut p39 = AtomicIntCell.new(0)
+    mut p40 = AtomicIntCell.new(0)
+    mut p41 = AtomicIntCell.new(0)
+    mut p42 = AtomicIntCell.new(0)
+    mut p43 = AtomicIntCell.new(0)
+    mut p44 = AtomicIntCell.new(0)
+    mut p45 = AtomicIntCell.new(0)
+    mut p46 = AtomicIntCell.new(0)
+    mut p47 = AtomicIntCell.new(0)
+    mut p48 = AtomicIntCell.new(0)
+    mut p49 = AtomicIntCell.new(0)
+    mut p50 = AtomicIntCell.new(0)
+    mut p51 = AtomicIntCell.new(0)
+    mut p52 = AtomicIntCell.new(0)
+    mut p53 = AtomicIntCell.new(0)
+    mut p54 = AtomicIntCell.new(0)
+    mut p55 = AtomicIntCell.new(0)
+    mut p56 = AtomicIntCell.new(0)
+    mut p57 = AtomicIntCell.new(0)
+    mut p58 = AtomicIntCell.new(0)
+    mut p59 = AtomicIntCell.new(0)
+    mut p60 = AtomicIntCell.new(0)
+    mut p61 = AtomicIntCell.new(0)
+    mut p62 = AtomicIntCell.new(0)
+    mut p63 = AtomicIntCell.new(0)
+    supervised {
+        spawn {
+            p0.store(1)
+            p1.store(2)
+            p2.store(3)
+            p3.store(4)
+            p4.store(5)
+            p5.store(6)
+            p6.store(7)
+            p7.store(8)
+            p8.store(9)
+            p9.store(10)
+            p10.store(11)
+            p11.store(12)
+            p12.store(13)
+            p13.store(14)
+            p14.store(15)
+            p15.store(16)
+            p16.store(17)
+            p17.store(18)
+            p18.store(19)
+            p19.store(20)
+            p20.store(21)
+            p21.store(22)
+            p22.store(23)
+            p23.store(24)
+            p24.store(25)
+            p25.store(26)
+            p26.store(27)
+            p27.store(28)
+            p28.store(29)
+            p29.store(30)
+            p30.store(31)
+            p31.store(32)
+            p32.store(33)
+            p33.store(34)
+            p34.store(35)
+            p35.store(36)
+            p36.store(37)
+            p37.store(38)
+            p38.store(39)
+            p39.store(40)
+            p40.store(41)
+            p41.store(42)
+            p42.store(43)
+            p43.store(44)
+            p44.store(45)
+            p45.store(46)
+            p46.store(47)
+            p47.store(48)
+            p48.store(49)
+            p49.store(50)
+            p50.store(51)
+            p51.store(52)
+            p52.store(53)
+            p53.store(54)
+            p54.store(55)
+            p55.store(56)
+            p56.store(57)
+            p57.store(58)
+            p58.store(59)
+            p59.store(60)
+            p60.store(61)
+            p61.store(62)
+            p62.store(63)
+            p63.store(64)
+            ro dt = fiber_wake_token()
+            d_scope.store(dt.scope)
+            d_slot.store(dt.slot)
+            phase.store(1)
+            match fiber_park_until(|| d_go.load() == 1, Some(10.to_seconds())) {
+                ParkOutcome.ParkWoken => {}
+                ParkOutcome.ParkTimedOut => { panic("creator timed out") }
+            }
+            supervised {
+                spawn {
+                    k_flag.store(0)
+                    k_woken.store(0)
+                    k_scope.store(fiber_wake_token().scope)
+                    k_slot.store(fiber_wake_token().slot)
+                    k_ready.store(1)
+                    match fiber_park_until(|| k_flag.load() == 1, Some(2.to_seconds())) {
+                        ParkOutcome.ParkWoken => { k_woken.store(1) }
+                        ParkOutcome.ParkTimedOut => { k_woken.store(0) }
+                    }
+                }
+                while k_ready.load() == 0 {
+                    runtime.yield()
+                }
+                for i in 0..300 {
+                    fiber_wake(WakeToken(a_scope.load(), a_slot.load()))
+                    runtime.yield()
+                }
+                k_flag.store(1)
+                fiber_wake(WakeToken(k_scope.load(), k_slot.load()))
+            }
+        }
+        while phase.load() < 1 {
+            runtime.yield()
+        }
+        for i in 0..50 {
+            runtime.yield()
+        }
+        supervised {
+            spawn {
+                ro at = fiber_wake_token()
+                a_scope.store(at.scope)
+                a_slot.store(at.slot)
+                match fiber_park_until(|| a_calls.fetch_add(1) > 0, None) {
+                    ParkOutcome.ParkWoken => {}
+                    ParkOutcome.ParkTimedOut => {}
+                }
+            }
+        }
+        supervised {
+            spawn {
+                p0.store(1)
+                p1.store(2)
+                p2.store(3)
+                p3.store(4)
+                p4.store(5)
+                p5.store(6)
+                p6.store(7)
+                p7.store(8)
+                for i in 0..2000 {
+                    runtime.yield()
+                }
+            }
+            spawn {
+                runtime.yield()
+            }
+        }
+        d_go.store(1)
+        fiber_wake(WakeToken(d_scope.load(), d_slot.load()))
+    }
+    if k_woken.load() == 0 { 1 } else { 0 }
+}
+
+fn attempt7() Io -> i64 {
+    mut a_scope = AtomicIntCell.new(0)
+    mut a_slot = AtomicIntCell.new(0)
+    mut a_calls = AtomicIntCell.new(0)
+    mut k_scope = AtomicIntCell.new(0)
+    mut k_slot = AtomicIntCell.new(0)
+    mut k_flag = AtomicIntCell.new(0)
+    mut k_woken = AtomicIntCell.new(0)
+    mut k_ready = AtomicIntCell.new(0)
+    mut d_scope = AtomicIntCell.new(0)
+    mut d_slot = AtomicIntCell.new(0)
+    mut d_go = AtomicIntCell.new(0)
+    mut phase = AtomicIntCell.new(0)
+    mut p0 = AtomicIntCell.new(0)
+    mut p1 = AtomicIntCell.new(0)
+    mut p2 = AtomicIntCell.new(0)
+    mut p3 = AtomicIntCell.new(0)
+    mut p4 = AtomicIntCell.new(0)
+    mut p5 = AtomicIntCell.new(0)
+    mut p6 = AtomicIntCell.new(0)
+    mut p7 = AtomicIntCell.new(0)
+    mut p8 = AtomicIntCell.new(0)
+    mut p9 = AtomicIntCell.new(0)
+    mut p10 = AtomicIntCell.new(0)
+    mut p11 = AtomicIntCell.new(0)
+    mut p12 = AtomicIntCell.new(0)
+    mut p13 = AtomicIntCell.new(0)
+    mut p14 = AtomicIntCell.new(0)
+    mut p15 = AtomicIntCell.new(0)
+    mut p16 = AtomicIntCell.new(0)
+    mut p17 = AtomicIntCell.new(0)
+    mut p18 = AtomicIntCell.new(0)
+    mut p19 = AtomicIntCell.new(0)
+    mut p20 = AtomicIntCell.new(0)
+    mut p21 = AtomicIntCell.new(0)
+    mut p22 = AtomicIntCell.new(0)
+    mut p23 = AtomicIntCell.new(0)
+    mut p24 = AtomicIntCell.new(0)
+    mut p25 = AtomicIntCell.new(0)
+    mut p26 = AtomicIntCell.new(0)
+    mut p27 = AtomicIntCell.new(0)
+    mut p28 = AtomicIntCell.new(0)
+    mut p29 = AtomicIntCell.new(0)
+    mut p30 = AtomicIntCell.new(0)
+    mut p31 = AtomicIntCell.new(0)
+    mut p32 = AtomicIntCell.new(0)
+    mut p33 = AtomicIntCell.new(0)
+    mut p34 = AtomicIntCell.new(0)
+    mut p35 = AtomicIntCell.new(0)
+    mut p36 = AtomicIntCell.new(0)
+    mut p37 = AtomicIntCell.new(0)
+    mut p38 = AtomicIntCell.new(0)
+    mut p39 = AtomicIntCell.new(0)
+    mut p40 = AtomicIntCell.new(0)
+    mut p41 = AtomicIntCell.new(0)
+    mut p42 = AtomicIntCell.new(0)
+    mut p43 = AtomicIntCell.new(0)
+    mut p44 = AtomicIntCell.new(0)
+    mut p45 = AtomicIntCell.new(0)
+    mut p46 = AtomicIntCell.new(0)
+    mut p47 = AtomicIntCell.new(0)
+    mut p48 = AtomicIntCell.new(0)
+    mut p49 = AtomicIntCell.new(0)
+    mut p50 = AtomicIntCell.new(0)
+    mut p51 = AtomicIntCell.new(0)
+    mut p52 = AtomicIntCell.new(0)
+    mut p53 = AtomicIntCell.new(0)
+    mut p54 = AtomicIntCell.new(0)
+    mut p55 = AtomicIntCell.new(0)
+    mut p56 = AtomicIntCell.new(0)
+    mut p57 = AtomicIntCell.new(0)
+    mut p58 = AtomicIntCell.new(0)
+    mut p59 = AtomicIntCell.new(0)
+    mut p60 = AtomicIntCell.new(0)
+    mut p61 = AtomicIntCell.new(0)
+    mut p62 = AtomicIntCell.new(0)
+    mut p63 = AtomicIntCell.new(0)
+    supervised {
+        spawn {
+            p0.store(1)
+            p1.store(2)
+            p2.store(3)
+            p3.store(4)
+            p4.store(5)
+            p5.store(6)
+            p6.store(7)
+            p7.store(8)
+            p8.store(9)
+            p9.store(10)
+            p10.store(11)
+            p11.store(12)
+            p12.store(13)
+            p13.store(14)
+            p14.store(15)
+            p15.store(16)
+            p16.store(17)
+            p17.store(18)
+            p18.store(19)
+            p19.store(20)
+            p20.store(21)
+            p21.store(22)
+            p22.store(23)
+            p23.store(24)
+            p24.store(25)
+            p25.store(26)
+            p26.store(27)
+            p27.store(28)
+            p28.store(29)
+            p29.store(30)
+            p30.store(31)
+            p31.store(32)
+            p32.store(33)
+            p33.store(34)
+            p34.store(35)
+            p35.store(36)
+            p36.store(37)
+            p37.store(38)
+            p38.store(39)
+            p39.store(40)
+            p40.store(41)
+            p41.store(42)
+            p42.store(43)
+            p43.store(44)
+            p44.store(45)
+            p45.store(46)
+            p46.store(47)
+            p47.store(48)
+            p48.store(49)
+            p49.store(50)
+            p50.store(51)
+            p51.store(52)
+            p52.store(53)
+            p53.store(54)
+            p54.store(55)
+            p55.store(56)
+            p56.store(57)
+            p57.store(58)
+            p58.store(59)
+            p59.store(60)
+            p60.store(61)
+            p61.store(62)
+            p62.store(63)
+            p63.store(64)
+            ro dt = fiber_wake_token()
+            d_scope.store(dt.scope)
+            d_slot.store(dt.slot)
+            phase.store(1)
+            match fiber_park_until(|| d_go.load() == 1, Some(10.to_seconds())) {
+                ParkOutcome.ParkWoken => {}
+                ParkOutcome.ParkTimedOut => { panic("creator timed out") }
+            }
+            supervised {
+                spawn {
+                    k_flag.store(0)
+                    k_woken.store(0)
+                    k_scope.store(fiber_wake_token().scope)
+                    k_slot.store(fiber_wake_token().slot)
+                    k_ready.store(1)
+                    match fiber_park_until(|| k_flag.load() == 1, Some(2.to_seconds())) {
+                        ParkOutcome.ParkWoken => { k_woken.store(1) }
+                        ParkOutcome.ParkTimedOut => { k_woken.store(0) }
+                    }
+                }
+                while k_ready.load() == 0 {
+                    runtime.yield()
+                }
+                for i in 0..300 {
+                    fiber_wake(WakeToken(a_scope.load(), a_slot.load()))
+                    runtime.yield()
+                }
+                k_flag.store(1)
+                fiber_wake(WakeToken(k_scope.load(), k_slot.load()))
+            }
+        }
+        while phase.load() < 1 {
+            runtime.yield()
+        }
+        for i in 0..50 {
+            runtime.yield()
+        }
+        supervised {
+            spawn {
+                ro at = fiber_wake_token()
+                a_scope.store(at.scope)
+                a_slot.store(at.slot)
+                match fiber_park_until(|| a_calls.fetch_add(1) > 0, None) {
+                    ParkOutcome.ParkWoken => {}
+                    ParkOutcome.ParkTimedOut => {}
+                }
+            }
+        }
+        supervised {
+            spawn {
+                p0.store(1)
+                p1.store(2)
+                p2.store(3)
+                p3.store(4)
+                p4.store(5)
+                p5.store(6)
+                p6.store(7)
+                p7.store(8)
+                for i in 0..2000 {
+                    runtime.yield()
+                }
+            }
+            spawn {
+                runtime.yield()
+            }
+        }
+        d_go.store(1)
+        fiber_wake(WakeToken(d_scope.load(), d_slot.load()))
+    }
+    if k_woken.load() == 0 { 1 } else { 0 }
+}
+
+fn attempt8() Io -> i64 {
+    mut a_scope = AtomicIntCell.new(0)
+    mut a_slot = AtomicIntCell.new(0)
+    mut a_calls = AtomicIntCell.new(0)
+    mut k_scope = AtomicIntCell.new(0)
+    mut k_slot = AtomicIntCell.new(0)
+    mut k_flag = AtomicIntCell.new(0)
+    mut k_woken = AtomicIntCell.new(0)
+    mut k_ready = AtomicIntCell.new(0)
+    mut d_scope = AtomicIntCell.new(0)
+    mut d_slot = AtomicIntCell.new(0)
+    mut d_go = AtomicIntCell.new(0)
+    mut phase = AtomicIntCell.new(0)
+    mut p0 = AtomicIntCell.new(0)
+    mut p1 = AtomicIntCell.new(0)
+    mut p2 = AtomicIntCell.new(0)
+    mut p3 = AtomicIntCell.new(0)
+    mut p4 = AtomicIntCell.new(0)
+    mut p5 = AtomicIntCell.new(0)
+    mut p6 = AtomicIntCell.new(0)
+    mut p7 = AtomicIntCell.new(0)
+    mut p8 = AtomicIntCell.new(0)
+    mut p9 = AtomicIntCell.new(0)
+    mut p10 = AtomicIntCell.new(0)
+    mut p11 = AtomicIntCell.new(0)
+    mut p12 = AtomicIntCell.new(0)
+    mut p13 = AtomicIntCell.new(0)
+    mut p14 = AtomicIntCell.new(0)
+    mut p15 = AtomicIntCell.new(0)
+    mut p16 = AtomicIntCell.new(0)
+    mut p17 = AtomicIntCell.new(0)
+    mut p18 = AtomicIntCell.new(0)
+    mut p19 = AtomicIntCell.new(0)
+    mut p20 = AtomicIntCell.new(0)
+    mut p21 = AtomicIntCell.new(0)
+    mut p22 = AtomicIntCell.new(0)
+    mut p23 = AtomicIntCell.new(0)
+    mut p24 = AtomicIntCell.new(0)
+    mut p25 = AtomicIntCell.new(0)
+    mut p26 = AtomicIntCell.new(0)
+    mut p27 = AtomicIntCell.new(0)
+    mut p28 = AtomicIntCell.new(0)
+    mut p29 = AtomicIntCell.new(0)
+    mut p30 = AtomicIntCell.new(0)
+    mut p31 = AtomicIntCell.new(0)
+    mut p32 = AtomicIntCell.new(0)
+    mut p33 = AtomicIntCell.new(0)
+    mut p34 = AtomicIntCell.new(0)
+    mut p35 = AtomicIntCell.new(0)
+    mut p36 = AtomicIntCell.new(0)
+    mut p37 = AtomicIntCell.new(0)
+    mut p38 = AtomicIntCell.new(0)
+    mut p39 = AtomicIntCell.new(0)
+    mut p40 = AtomicIntCell.new(0)
+    mut p41 = AtomicIntCell.new(0)
+    mut p42 = AtomicIntCell.new(0)
+    mut p43 = AtomicIntCell.new(0)
+    mut p44 = AtomicIntCell.new(0)
+    mut p45 = AtomicIntCell.new(0)
+    mut p46 = AtomicIntCell.new(0)
+    mut p47 = AtomicIntCell.new(0)
+    mut p48 = AtomicIntCell.new(0)
+    mut p49 = AtomicIntCell.new(0)
+    mut p50 = AtomicIntCell.new(0)
+    mut p51 = AtomicIntCell.new(0)
+    mut p52 = AtomicIntCell.new(0)
+    mut p53 = AtomicIntCell.new(0)
+    mut p54 = AtomicIntCell.new(0)
+    mut p55 = AtomicIntCell.new(0)
+    mut p56 = AtomicIntCell.new(0)
+    mut p57 = AtomicIntCell.new(0)
+    mut p58 = AtomicIntCell.new(0)
+    mut p59 = AtomicIntCell.new(0)
+    mut p60 = AtomicIntCell.new(0)
+    mut p61 = AtomicIntCell.new(0)
+    mut p62 = AtomicIntCell.new(0)
+    mut p63 = AtomicIntCell.new(0)
+    supervised {
+        spawn {
+            p0.store(1)
+            p1.store(2)
+            p2.store(3)
+            p3.store(4)
+            p4.store(5)
+            p5.store(6)
+            p6.store(7)
+            p7.store(8)
+            p8.store(9)
+            p9.store(10)
+            p10.store(11)
+            p11.store(12)
+            p12.store(13)
+            p13.store(14)
+            p14.store(15)
+            p15.store(16)
+            p16.store(17)
+            p17.store(18)
+            p18.store(19)
+            p19.store(20)
+            p20.store(21)
+            p21.store(22)
+            p22.store(23)
+            p23.store(24)
+            p24.store(25)
+            p25.store(26)
+            p26.store(27)
+            p27.store(28)
+            p28.store(29)
+            p29.store(30)
+            p30.store(31)
+            p31.store(32)
+            p32.store(33)
+            p33.store(34)
+            p34.store(35)
+            p35.store(36)
+            p36.store(37)
+            p37.store(38)
+            p38.store(39)
+            p39.store(40)
+            p40.store(41)
+            p41.store(42)
+            p42.store(43)
+            p43.store(44)
+            p44.store(45)
+            p45.store(46)
+            p46.store(47)
+            p47.store(48)
+            p48.store(49)
+            p49.store(50)
+            p50.store(51)
+            p51.store(52)
+            p52.store(53)
+            p53.store(54)
+            p54.store(55)
+            p55.store(56)
+            p56.store(57)
+            p57.store(58)
+            p58.store(59)
+            p59.store(60)
+            p60.store(61)
+            p61.store(62)
+            p62.store(63)
+            p63.store(64)
+            ro dt = fiber_wake_token()
+            d_scope.store(dt.scope)
+            d_slot.store(dt.slot)
+            phase.store(1)
+            match fiber_park_until(|| d_go.load() == 1, Some(10.to_seconds())) {
+                ParkOutcome.ParkWoken => {}
+                ParkOutcome.ParkTimedOut => { panic("creator timed out") }
+            }
+            supervised {
+                spawn {
+                    k_flag.store(0)
+                    k_woken.store(0)
+                    k_scope.store(fiber_wake_token().scope)
+                    k_slot.store(fiber_wake_token().slot)
+                    k_ready.store(1)
+                    match fiber_park_until(|| k_flag.load() == 1, Some(2.to_seconds())) {
+                        ParkOutcome.ParkWoken => { k_woken.store(1) }
+                        ParkOutcome.ParkTimedOut => { k_woken.store(0) }
+                    }
+                }
+                while k_ready.load() == 0 {
+                    runtime.yield()
+                }
+                for i in 0..300 {
+                    fiber_wake(WakeToken(a_scope.load(), a_slot.load()))
+                    runtime.yield()
+                }
+                k_flag.store(1)
+                fiber_wake(WakeToken(k_scope.load(), k_slot.load()))
+            }
+        }
+        while phase.load() < 1 {
+            runtime.yield()
+        }
+        for i in 0..50 {
+            runtime.yield()
+        }
+        supervised {
+            spawn {
+                ro at = fiber_wake_token()
+                a_scope.store(at.scope)
+                a_slot.store(at.slot)
+                match fiber_park_until(|| a_calls.fetch_add(1) > 0, None) {
+                    ParkOutcome.ParkWoken => {}
+                    ParkOutcome.ParkTimedOut => {}
+                }
+            }
+        }
+        supervised {
+            spawn {
+                p0.store(1)
+                p1.store(2)
+                p2.store(3)
+                p3.store(4)
+                p4.store(5)
+                p5.store(6)
+                p6.store(7)
+                p7.store(8)
+                for i in 0..2000 {
+                    runtime.yield()
+                }
+            }
+            spawn {
+                runtime.yield()
+            }
+        }
+        d_go.store(1)
+        fiber_wake(WakeToken(d_scope.load(), d_slot.load()))
+    }
+    if k_woken.load() == 0 { 1 } else { 0 }
+}
+
+fn attempt9() Io -> i64 {
+    mut a_scope = AtomicIntCell.new(0)
+    mut a_slot = AtomicIntCell.new(0)
+    mut a_calls = AtomicIntCell.new(0)
+    mut k_scope = AtomicIntCell.new(0)
+    mut k_slot = AtomicIntCell.new(0)
+    mut k_flag = AtomicIntCell.new(0)
+    mut k_woken = AtomicIntCell.new(0)
+    mut k_ready = AtomicIntCell.new(0)
+    mut d_scope = AtomicIntCell.new(0)
+    mut d_slot = AtomicIntCell.new(0)
+    mut d_go = AtomicIntCell.new(0)
+    mut phase = AtomicIntCell.new(0)
+    mut p0 = AtomicIntCell.new(0)
+    mut p1 = AtomicIntCell.new(0)
+    mut p2 = AtomicIntCell.new(0)
+    mut p3 = AtomicIntCell.new(0)
+    mut p4 = AtomicIntCell.new(0)
+    mut p5 = AtomicIntCell.new(0)
+    mut p6 = AtomicIntCell.new(0)
+    mut p7 = AtomicIntCell.new(0)
+    mut p8 = AtomicIntCell.new(0)
+    mut p9 = AtomicIntCell.new(0)
+    mut p10 = AtomicIntCell.new(0)
+    mut p11 = AtomicIntCell.new(0)
+    mut p12 = AtomicIntCell.new(0)
+    mut p13 = AtomicIntCell.new(0)
+    mut p14 = AtomicIntCell.new(0)
+    mut p15 = AtomicIntCell.new(0)
+    mut p16 = AtomicIntCell.new(0)
+    mut p17 = AtomicIntCell.new(0)
+    mut p18 = AtomicIntCell.new(0)
+    mut p19 = AtomicIntCell.new(0)
+    mut p20 = AtomicIntCell.new(0)
+    mut p21 = AtomicIntCell.new(0)
+    mut p22 = AtomicIntCell.new(0)
+    mut p23 = AtomicIntCell.new(0)
+    mut p24 = AtomicIntCell.new(0)
+    mut p25 = AtomicIntCell.new(0)
+    mut p26 = AtomicIntCell.new(0)
+    mut p27 = AtomicIntCell.new(0)
+    mut p28 = AtomicIntCell.new(0)
+    mut p29 = AtomicIntCell.new(0)
+    mut p30 = AtomicIntCell.new(0)
+    mut p31 = AtomicIntCell.new(0)
+    mut p32 = AtomicIntCell.new(0)
+    mut p33 = AtomicIntCell.new(0)
+    mut p34 = AtomicIntCell.new(0)
+    mut p35 = AtomicIntCell.new(0)
+    mut p36 = AtomicIntCell.new(0)
+    mut p37 = AtomicIntCell.new(0)
+    mut p38 = AtomicIntCell.new(0)
+    mut p39 = AtomicIntCell.new(0)
+    mut p40 = AtomicIntCell.new(0)
+    mut p41 = AtomicIntCell.new(0)
+    mut p42 = AtomicIntCell.new(0)
+    mut p43 = AtomicIntCell.new(0)
+    mut p44 = AtomicIntCell.new(0)
+    mut p45 = AtomicIntCell.new(0)
+    mut p46 = AtomicIntCell.new(0)
+    mut p47 = AtomicIntCell.new(0)
+    mut p48 = AtomicIntCell.new(0)
+    mut p49 = AtomicIntCell.new(0)
+    mut p50 = AtomicIntCell.new(0)
+    mut p51 = AtomicIntCell.new(0)
+    mut p52 = AtomicIntCell.new(0)
+    mut p53 = AtomicIntCell.new(0)
+    mut p54 = AtomicIntCell.new(0)
+    mut p55 = AtomicIntCell.new(0)
+    mut p56 = AtomicIntCell.new(0)
+    mut p57 = AtomicIntCell.new(0)
+    mut p58 = AtomicIntCell.new(0)
+    mut p59 = AtomicIntCell.new(0)
+    mut p60 = AtomicIntCell.new(0)
+    mut p61 = AtomicIntCell.new(0)
+    mut p62 = AtomicIntCell.new(0)
+    mut p63 = AtomicIntCell.new(0)
+    supervised {
+        spawn {
+            p0.store(1)
+            p1.store(2)
+            p2.store(3)
+            p3.store(4)
+            p4.store(5)
+            p5.store(6)
+            p6.store(7)
+            p7.store(8)
+            p8.store(9)
+            p9.store(10)
+            p10.store(11)
+            p11.store(12)
+            p12.store(13)
+            p13.store(14)
+            p14.store(15)
+            p15.store(16)
+            p16.store(17)
+            p17.store(18)
+            p18.store(19)
+            p19.store(20)
+            p20.store(21)
+            p21.store(22)
+            p22.store(23)
+            p23.store(24)
+            p24.store(25)
+            p25.store(26)
+            p26.store(27)
+            p27.store(28)
+            p28.store(29)
+            p29.store(30)
+            p30.store(31)
+            p31.store(32)
+            p32.store(33)
+            p33.store(34)
+            p34.store(35)
+            p35.store(36)
+            p36.store(37)
+            p37.store(38)
+            p38.store(39)
+            p39.store(40)
+            p40.store(41)
+            p41.store(42)
+            p42.store(43)
+            p43.store(44)
+            p44.store(45)
+            p45.store(46)
+            p46.store(47)
+            p47.store(48)
+            p48.store(49)
+            p49.store(50)
+            p50.store(51)
+            p51.store(52)
+            p52.store(53)
+            p53.store(54)
+            p54.store(55)
+            p55.store(56)
+            p56.store(57)
+            p57.store(58)
+            p58.store(59)
+            p59.store(60)
+            p60.store(61)
+            p61.store(62)
+            p62.store(63)
+            p63.store(64)
+            ro dt = fiber_wake_token()
+            d_scope.store(dt.scope)
+            d_slot.store(dt.slot)
+            phase.store(1)
+            match fiber_park_until(|| d_go.load() == 1, Some(10.to_seconds())) {
+                ParkOutcome.ParkWoken => {}
+                ParkOutcome.ParkTimedOut => { panic("creator timed out") }
+            }
+            supervised {
+                spawn {
+                    k_flag.store(0)
+                    k_woken.store(0)
+                    k_scope.store(fiber_wake_token().scope)
+                    k_slot.store(fiber_wake_token().slot)
+                    k_ready.store(1)
+                    match fiber_park_until(|| k_flag.load() == 1, Some(2.to_seconds())) {
+                        ParkOutcome.ParkWoken => { k_woken.store(1) }
+                        ParkOutcome.ParkTimedOut => { k_woken.store(0) }
+                    }
+                }
+                while k_ready.load() == 0 {
+                    runtime.yield()
+                }
+                for i in 0..300 {
+                    fiber_wake(WakeToken(a_scope.load(), a_slot.load()))
+                    runtime.yield()
+                }
+                k_flag.store(1)
+                fiber_wake(WakeToken(k_scope.load(), k_slot.load()))
+            }
+        }
+        while phase.load() < 1 {
+            runtime.yield()
+        }
+        for i in 0..50 {
+            runtime.yield()
+        }
+        supervised {
+            spawn {
+                ro at = fiber_wake_token()
+                a_scope.store(at.scope)
+                a_slot.store(at.slot)
+                match fiber_park_until(|| a_calls.fetch_add(1) > 0, None) {
+                    ParkOutcome.ParkWoken => {}
+                    ParkOutcome.ParkTimedOut => {}
+                }
+            }
+        }
+        supervised {
+            spawn {
+                p0.store(1)
+                p1.store(2)
+                p2.store(3)
+                p3.store(4)
+                p4.store(5)
+                p5.store(6)
+                p6.store(7)
+                p7.store(8)
+                for i in 0..2000 {
+                    runtime.yield()
+                }
+            }
+            spawn {
+                runtime.yield()
+            }
+        }
+        d_go.store(1)
+        fiber_wake(WakeToken(d_scope.load(), d_slot.load()))
+    }
+    if k_woken.load() == 0 { 1 } else { 0 }
+}
+
+fn attempt10() Io -> i64 {
+    mut a_scope = AtomicIntCell.new(0)
+    mut a_slot = AtomicIntCell.new(0)
+    mut a_calls = AtomicIntCell.new(0)
+    mut k_scope = AtomicIntCell.new(0)
+    mut k_slot = AtomicIntCell.new(0)
+    mut k_flag = AtomicIntCell.new(0)
+    mut k_woken = AtomicIntCell.new(0)
+    mut k_ready = AtomicIntCell.new(0)
+    mut d_scope = AtomicIntCell.new(0)
+    mut d_slot = AtomicIntCell.new(0)
+    mut d_go = AtomicIntCell.new(0)
+    mut phase = AtomicIntCell.new(0)
+    mut p0 = AtomicIntCell.new(0)
+    mut p1 = AtomicIntCell.new(0)
+    mut p2 = AtomicIntCell.new(0)
+    mut p3 = AtomicIntCell.new(0)
+    mut p4 = AtomicIntCell.new(0)
+    mut p5 = AtomicIntCell.new(0)
+    mut p6 = AtomicIntCell.new(0)
+    mut p7 = AtomicIntCell.new(0)
+    mut p8 = AtomicIntCell.new(0)
+    mut p9 = AtomicIntCell.new(0)
+    mut p10 = AtomicIntCell.new(0)
+    mut p11 = AtomicIntCell.new(0)
+    mut p12 = AtomicIntCell.new(0)
+    mut p13 = AtomicIntCell.new(0)
+    mut p14 = AtomicIntCell.new(0)
+    mut p15 = AtomicIntCell.new(0)
+    mut p16 = AtomicIntCell.new(0)
+    mut p17 = AtomicIntCell.new(0)
+    mut p18 = AtomicIntCell.new(0)
+    mut p19 = AtomicIntCell.new(0)
+    mut p20 = AtomicIntCell.new(0)
+    mut p21 = AtomicIntCell.new(0)
+    mut p22 = AtomicIntCell.new(0)
+    mut p23 = AtomicIntCell.new(0)
+    mut p24 = AtomicIntCell.new(0)
+    mut p25 = AtomicIntCell.new(0)
+    mut p26 = AtomicIntCell.new(0)
+    mut p27 = AtomicIntCell.new(0)
+    mut p28 = AtomicIntCell.new(0)
+    mut p29 = AtomicIntCell.new(0)
+    mut p30 = AtomicIntCell.new(0)
+    mut p31 = AtomicIntCell.new(0)
+    mut p32 = AtomicIntCell.new(0)
+    mut p33 = AtomicIntCell.new(0)
+    mut p34 = AtomicIntCell.new(0)
+    mut p35 = AtomicIntCell.new(0)
+    mut p36 = AtomicIntCell.new(0)
+    mut p37 = AtomicIntCell.new(0)
+    mut p38 = AtomicIntCell.new(0)
+    mut p39 = AtomicIntCell.new(0)
+    mut p40 = AtomicIntCell.new(0)
+    mut p41 = AtomicIntCell.new(0)
+    mut p42 = AtomicIntCell.new(0)
+    mut p43 = AtomicIntCell.new(0)
+    mut p44 = AtomicIntCell.new(0)
+    mut p45 = AtomicIntCell.new(0)
+    mut p46 = AtomicIntCell.new(0)
+    mut p47 = AtomicIntCell.new(0)
+    mut p48 = AtomicIntCell.new(0)
+    mut p49 = AtomicIntCell.new(0)
+    mut p50 = AtomicIntCell.new(0)
+    mut p51 = AtomicIntCell.new(0)
+    mut p52 = AtomicIntCell.new(0)
+    mut p53 = AtomicIntCell.new(0)
+    mut p54 = AtomicIntCell.new(0)
+    mut p55 = AtomicIntCell.new(0)
+    mut p56 = AtomicIntCell.new(0)
+    mut p57 = AtomicIntCell.new(0)
+    mut p58 = AtomicIntCell.new(0)
+    mut p59 = AtomicIntCell.new(0)
+    mut p60 = AtomicIntCell.new(0)
+    mut p61 = AtomicIntCell.new(0)
+    mut p62 = AtomicIntCell.new(0)
+    mut p63 = AtomicIntCell.new(0)
+    supervised {
+        spawn {
+            p0.store(1)
+            p1.store(2)
+            p2.store(3)
+            p3.store(4)
+            p4.store(5)
+            p5.store(6)
+            p6.store(7)
+            p7.store(8)
+            p8.store(9)
+            p9.store(10)
+            p10.store(11)
+            p11.store(12)
+            p12.store(13)
+            p13.store(14)
+            p14.store(15)
+            p15.store(16)
+            p16.store(17)
+            p17.store(18)
+            p18.store(19)
+            p19.store(20)
+            p20.store(21)
+            p21.store(22)
+            p22.store(23)
+            p23.store(24)
+            p24.store(25)
+            p25.store(26)
+            p26.store(27)
+            p27.store(28)
+            p28.store(29)
+            p29.store(30)
+            p30.store(31)
+            p31.store(32)
+            p32.store(33)
+            p33.store(34)
+            p34.store(35)
+            p35.store(36)
+            p36.store(37)
+            p37.store(38)
+            p38.store(39)
+            p39.store(40)
+            p40.store(41)
+            p41.store(42)
+            p42.store(43)
+            p43.store(44)
+            p44.store(45)
+            p45.store(46)
+            p46.store(47)
+            p47.store(48)
+            p48.store(49)
+            p49.store(50)
+            p50.store(51)
+            p51.store(52)
+            p52.store(53)
+            p53.store(54)
+            p54.store(55)
+            p55.store(56)
+            p56.store(57)
+            p57.store(58)
+            p58.store(59)
+            p59.store(60)
+            p60.store(61)
+            p61.store(62)
+            p62.store(63)
+            p63.store(64)
+            ro dt = fiber_wake_token()
+            d_scope.store(dt.scope)
+            d_slot.store(dt.slot)
+            phase.store(1)
+            match fiber_park_until(|| d_go.load() == 1, Some(10.to_seconds())) {
+                ParkOutcome.ParkWoken => {}
+                ParkOutcome.ParkTimedOut => { panic("creator timed out") }
+            }
+            supervised {
+                spawn {
+                    k_flag.store(0)
+                    k_woken.store(0)
+                    k_scope.store(fiber_wake_token().scope)
+                    k_slot.store(fiber_wake_token().slot)
+                    k_ready.store(1)
+                    match fiber_park_until(|| k_flag.load() == 1, Some(2.to_seconds())) {
+                        ParkOutcome.ParkWoken => { k_woken.store(1) }
+                        ParkOutcome.ParkTimedOut => { k_woken.store(0) }
+                    }
+                }
+                while k_ready.load() == 0 {
+                    runtime.yield()
+                }
+                for i in 0..300 {
+                    fiber_wake(WakeToken(a_scope.load(), a_slot.load()))
+                    runtime.yield()
+                }
+                k_flag.store(1)
+                fiber_wake(WakeToken(k_scope.load(), k_slot.load()))
+            }
+        }
+        while phase.load() < 1 {
+            runtime.yield()
+        }
+        for i in 0..50 {
+            runtime.yield()
+        }
+        supervised {
+            spawn {
+                ro at = fiber_wake_token()
+                a_scope.store(at.scope)
+                a_slot.store(at.slot)
+                match fiber_park_until(|| a_calls.fetch_add(1) > 0, None) {
+                    ParkOutcome.ParkWoken => {}
+                    ParkOutcome.ParkTimedOut => {}
+                }
+            }
+        }
+        supervised {
+            spawn {
+                p0.store(1)
+                p1.store(2)
+                p2.store(3)
+                p3.store(4)
+                p4.store(5)
+                p5.store(6)
+                p6.store(7)
+                p7.store(8)
+                for i in 0..2000 {
+                    runtime.yield()
+                }
+            }
+            spawn {
+                runtime.yield()
+            }
+        }
+        d_go.store(1)
+        fiber_wake(WakeToken(d_scope.load(), d_slot.load()))
+    }
+    if k_woken.load() == 0 { 1 } else { 0 }
+}
+
+fn attempt11() Io -> i64 {
+    mut a_scope = AtomicIntCell.new(0)
+    mut a_slot = AtomicIntCell.new(0)
+    mut a_calls = AtomicIntCell.new(0)
+    mut k_scope = AtomicIntCell.new(0)
+    mut k_slot = AtomicIntCell.new(0)
+    mut k_flag = AtomicIntCell.new(0)
+    mut k_woken = AtomicIntCell.new(0)
+    mut k_ready = AtomicIntCell.new(0)
+    mut d_scope = AtomicIntCell.new(0)
+    mut d_slot = AtomicIntCell.new(0)
+    mut d_go = AtomicIntCell.new(0)
+    mut phase = AtomicIntCell.new(0)
+    mut p0 = AtomicIntCell.new(0)
+    mut p1 = AtomicIntCell.new(0)
+    mut p2 = AtomicIntCell.new(0)
+    mut p3 = AtomicIntCell.new(0)
+    mut p4 = AtomicIntCell.new(0)
+    mut p5 = AtomicIntCell.new(0)
+    mut p6 = AtomicIntCell.new(0)
+    mut p7 = AtomicIntCell.new(0)
+    mut p8 = AtomicIntCell.new(0)
+    mut p9 = AtomicIntCell.new(0)
+    mut p10 = AtomicIntCell.new(0)
+    mut p11 = AtomicIntCell.new(0)
+    mut p12 = AtomicIntCell.new(0)
+    mut p13 = AtomicIntCell.new(0)
+    mut p14 = AtomicIntCell.new(0)
+    mut p15 = AtomicIntCell.new(0)
+    mut p16 = AtomicIntCell.new(0)
+    mut p17 = AtomicIntCell.new(0)
+    mut p18 = AtomicIntCell.new(0)
+    mut p19 = AtomicIntCell.new(0)
+    mut p20 = AtomicIntCell.new(0)
+    mut p21 = AtomicIntCell.new(0)
+    mut p22 = AtomicIntCell.new(0)
+    mut p23 = AtomicIntCell.new(0)
+    mut p24 = AtomicIntCell.new(0)
+    mut p25 = AtomicIntCell.new(0)
+    mut p26 = AtomicIntCell.new(0)
+    mut p27 = AtomicIntCell.new(0)
+    mut p28 = AtomicIntCell.new(0)
+    mut p29 = AtomicIntCell.new(0)
+    mut p30 = AtomicIntCell.new(0)
+    mut p31 = AtomicIntCell.new(0)
+    mut p32 = AtomicIntCell.new(0)
+    mut p33 = AtomicIntCell.new(0)
+    mut p34 = AtomicIntCell.new(0)
+    mut p35 = AtomicIntCell.new(0)
+    mut p36 = AtomicIntCell.new(0)
+    mut p37 = AtomicIntCell.new(0)
+    mut p38 = AtomicIntCell.new(0)
+    mut p39 = AtomicIntCell.new(0)
+    mut p40 = AtomicIntCell.new(0)
+    mut p41 = AtomicIntCell.new(0)
+    mut p42 = AtomicIntCell.new(0)
+    mut p43 = AtomicIntCell.new(0)
+    mut p44 = AtomicIntCell.new(0)
+    mut p45 = AtomicIntCell.new(0)
+    mut p46 = AtomicIntCell.new(0)
+    mut p47 = AtomicIntCell.new(0)
+    mut p48 = AtomicIntCell.new(0)
+    mut p49 = AtomicIntCell.new(0)
+    mut p50 = AtomicIntCell.new(0)
+    mut p51 = AtomicIntCell.new(0)
+    mut p52 = AtomicIntCell.new(0)
+    mut p53 = AtomicIntCell.new(0)
+    mut p54 = AtomicIntCell.new(0)
+    mut p55 = AtomicIntCell.new(0)
+    mut p56 = AtomicIntCell.new(0)
+    mut p57 = AtomicIntCell.new(0)
+    mut p58 = AtomicIntCell.new(0)
+    mut p59 = AtomicIntCell.new(0)
+    mut p60 = AtomicIntCell.new(0)
+    mut p61 = AtomicIntCell.new(0)
+    mut p62 = AtomicIntCell.new(0)
+    mut p63 = AtomicIntCell.new(0)
+    supervised {
+        spawn {
+            p0.store(1)
+            p1.store(2)
+            p2.store(3)
+            p3.store(4)
+            p4.store(5)
+            p5.store(6)
+            p6.store(7)
+            p7.store(8)
+            p8.store(9)
+            p9.store(10)
+            p10.store(11)
+            p11.store(12)
+            p12.store(13)
+            p13.store(14)
+            p14.store(15)
+            p15.store(16)
+            p16.store(17)
+            p17.store(18)
+            p18.store(19)
+            p19.store(20)
+            p20.store(21)
+            p21.store(22)
+            p22.store(23)
+            p23.store(24)
+            p24.store(25)
+            p25.store(26)
+            p26.store(27)
+            p27.store(28)
+            p28.store(29)
+            p29.store(30)
+            p30.store(31)
+            p31.store(32)
+            p32.store(33)
+            p33.store(34)
+            p34.store(35)
+            p35.store(36)
+            p36.store(37)
+            p37.store(38)
+            p38.store(39)
+            p39.store(40)
+            p40.store(41)
+            p41.store(42)
+            p42.store(43)
+            p43.store(44)
+            p44.store(45)
+            p45.store(46)
+            p46.store(47)
+            p47.store(48)
+            p48.store(49)
+            p49.store(50)
+            p50.store(51)
+            p51.store(52)
+            p52.store(53)
+            p53.store(54)
+            p54.store(55)
+            p55.store(56)
+            p56.store(57)
+            p57.store(58)
+            p58.store(59)
+            p59.store(60)
+            p60.store(61)
+            p61.store(62)
+            p62.store(63)
+            p63.store(64)
+            ro dt = fiber_wake_token()
+            d_scope.store(dt.scope)
+            d_slot.store(dt.slot)
+            phase.store(1)
+            match fiber_park_until(|| d_go.load() == 1, Some(10.to_seconds())) {
+                ParkOutcome.ParkWoken => {}
+                ParkOutcome.ParkTimedOut => { panic("creator timed out") }
+            }
+            supervised {
+                spawn {
+                    k_flag.store(0)
+                    k_woken.store(0)
+                    k_scope.store(fiber_wake_token().scope)
+                    k_slot.store(fiber_wake_token().slot)
+                    k_ready.store(1)
+                    match fiber_park_until(|| k_flag.load() == 1, Some(2.to_seconds())) {
+                        ParkOutcome.ParkWoken => { k_woken.store(1) }
+                        ParkOutcome.ParkTimedOut => { k_woken.store(0) }
+                    }
+                }
+                while k_ready.load() == 0 {
+                    runtime.yield()
+                }
+                for i in 0..300 {
+                    fiber_wake(WakeToken(a_scope.load(), a_slot.load()))
+                    runtime.yield()
+                }
+                k_flag.store(1)
+                fiber_wake(WakeToken(k_scope.load(), k_slot.load()))
+            }
+        }
+        while phase.load() < 1 {
+            runtime.yield()
+        }
+        for i in 0..50 {
+            runtime.yield()
+        }
+        supervised {
+            spawn {
+                ro at = fiber_wake_token()
+                a_scope.store(at.scope)
+                a_slot.store(at.slot)
+                match fiber_park_until(|| a_calls.fetch_add(1) > 0, None) {
+                    ParkOutcome.ParkWoken => {}
+                    ParkOutcome.ParkTimedOut => {}
+                }
+            }
+        }
+        supervised {
+            spawn {
+                p0.store(1)
+                p1.store(2)
+                p2.store(3)
+                p3.store(4)
+                p4.store(5)
+                p5.store(6)
+                p6.store(7)
+                p7.store(8)
+                for i in 0..2000 {
+                    runtime.yield()
+                }
+            }
+            spawn {
+                runtime.yield()
+            }
+        }
+        d_go.store(1)
+        fiber_wake(WakeToken(d_scope.load(), d_slot.load()))
+    }
+    if k_woken.load() == 0 { 1 } else { 0 }
+}
+
+fn attempt12() Io -> i64 {
+    mut a_scope = AtomicIntCell.new(0)
+    mut a_slot = AtomicIntCell.new(0)
+    mut a_calls = AtomicIntCell.new(0)
+    mut k_scope = AtomicIntCell.new(0)
+    mut k_slot = AtomicIntCell.new(0)
+    mut k_flag = AtomicIntCell.new(0)
+    mut k_woken = AtomicIntCell.new(0)
+    mut k_ready = AtomicIntCell.new(0)
+    mut d_scope = AtomicIntCell.new(0)
+    mut d_slot = AtomicIntCell.new(0)
+    mut d_go = AtomicIntCell.new(0)
+    mut phase = AtomicIntCell.new(0)
+    mut p0 = AtomicIntCell.new(0)
+    mut p1 = AtomicIntCell.new(0)
+    mut p2 = AtomicIntCell.new(0)
+    mut p3 = AtomicIntCell.new(0)
+    mut p4 = AtomicIntCell.new(0)
+    mut p5 = AtomicIntCell.new(0)
+    mut p6 = AtomicIntCell.new(0)
+    mut p7 = AtomicIntCell.new(0)
+    mut p8 = AtomicIntCell.new(0)
+    mut p9 = AtomicIntCell.new(0)
+    mut p10 = AtomicIntCell.new(0)
+    mut p11 = AtomicIntCell.new(0)
+    mut p12 = AtomicIntCell.new(0)
+    mut p13 = AtomicIntCell.new(0)
+    mut p14 = AtomicIntCell.new(0)
+    mut p15 = AtomicIntCell.new(0)
+    mut p16 = AtomicIntCell.new(0)
+    mut p17 = AtomicIntCell.new(0)
+    mut p18 = AtomicIntCell.new(0)
+    mut p19 = AtomicIntCell.new(0)
+    mut p20 = AtomicIntCell.new(0)
+    mut p21 = AtomicIntCell.new(0)
+    mut p22 = AtomicIntCell.new(0)
+    mut p23 = AtomicIntCell.new(0)
+    mut p24 = AtomicIntCell.new(0)
+    mut p25 = AtomicIntCell.new(0)
+    mut p26 = AtomicIntCell.new(0)
+    mut p27 = AtomicIntCell.new(0)
+    mut p28 = AtomicIntCell.new(0)
+    mut p29 = AtomicIntCell.new(0)
+    mut p30 = AtomicIntCell.new(0)
+    mut p31 = AtomicIntCell.new(0)
+    mut p32 = AtomicIntCell.new(0)
+    mut p33 = AtomicIntCell.new(0)
+    mut p34 = AtomicIntCell.new(0)
+    mut p35 = AtomicIntCell.new(0)
+    mut p36 = AtomicIntCell.new(0)
+    mut p37 = AtomicIntCell.new(0)
+    mut p38 = AtomicIntCell.new(0)
+    mut p39 = AtomicIntCell.new(0)
+    mut p40 = AtomicIntCell.new(0)
+    mut p41 = AtomicIntCell.new(0)
+    mut p42 = AtomicIntCell.new(0)
+    mut p43 = AtomicIntCell.new(0)
+    mut p44 = AtomicIntCell.new(0)
+    mut p45 = AtomicIntCell.new(0)
+    mut p46 = AtomicIntCell.new(0)
+    mut p47 = AtomicIntCell.new(0)
+    mut p48 = AtomicIntCell.new(0)
+    mut p49 = AtomicIntCell.new(0)
+    mut p50 = AtomicIntCell.new(0)
+    mut p51 = AtomicIntCell.new(0)
+    mut p52 = AtomicIntCell.new(0)
+    mut p53 = AtomicIntCell.new(0)
+    mut p54 = AtomicIntCell.new(0)
+    mut p55 = AtomicIntCell.new(0)
+    mut p56 = AtomicIntCell.new(0)
+    mut p57 = AtomicIntCell.new(0)
+    mut p58 = AtomicIntCell.new(0)
+    mut p59 = AtomicIntCell.new(0)
+    mut p60 = AtomicIntCell.new(0)
+    mut p61 = AtomicIntCell.new(0)
+    mut p62 = AtomicIntCell.new(0)
+    mut p63 = AtomicIntCell.new(0)
+    supervised {
+        spawn {
+            p0.store(1)
+            p1.store(2)
+            p2.store(3)
+            p3.store(4)
+            p4.store(5)
+            p5.store(6)
+            p6.store(7)
+            p7.store(8)
+            p8.store(9)
+            p9.store(10)
+            p10.store(11)
+            p11.store(12)
+            p12.store(13)
+            p13.store(14)
+            p14.store(15)
+            p15.store(16)
+            p16.store(17)
+            p17.store(18)
+            p18.store(19)
+            p19.store(20)
+            p20.store(21)
+            p21.store(22)
+            p22.store(23)
+            p23.store(24)
+            p24.store(25)
+            p25.store(26)
+            p26.store(27)
+            p27.store(28)
+            p28.store(29)
+            p29.store(30)
+            p30.store(31)
+            p31.store(32)
+            p32.store(33)
+            p33.store(34)
+            p34.store(35)
+            p35.store(36)
+            p36.store(37)
+            p37.store(38)
+            p38.store(39)
+            p39.store(40)
+            p40.store(41)
+            p41.store(42)
+            p42.store(43)
+            p43.store(44)
+            p44.store(45)
+            p45.store(46)
+            p46.store(47)
+            p47.store(48)
+            p48.store(49)
+            p49.store(50)
+            p50.store(51)
+            p51.store(52)
+            p52.store(53)
+            p53.store(54)
+            p54.store(55)
+            p55.store(56)
+            p56.store(57)
+            p57.store(58)
+            p58.store(59)
+            p59.store(60)
+            p60.store(61)
+            p61.store(62)
+            p62.store(63)
+            p63.store(64)
+            ro dt = fiber_wake_token()
+            d_scope.store(dt.scope)
+            d_slot.store(dt.slot)
+            phase.store(1)
+            match fiber_park_until(|| d_go.load() == 1, Some(10.to_seconds())) {
+                ParkOutcome.ParkWoken => {}
+                ParkOutcome.ParkTimedOut => { panic("creator timed out") }
+            }
+            supervised {
+                spawn {
+                    k_flag.store(0)
+                    k_woken.store(0)
+                    k_scope.store(fiber_wake_token().scope)
+                    k_slot.store(fiber_wake_token().slot)
+                    k_ready.store(1)
+                    match fiber_park_until(|| k_flag.load() == 1, Some(2.to_seconds())) {
+                        ParkOutcome.ParkWoken => { k_woken.store(1) }
+                        ParkOutcome.ParkTimedOut => { k_woken.store(0) }
+                    }
+                }
+                while k_ready.load() == 0 {
+                    runtime.yield()
+                }
+                for i in 0..300 {
+                    fiber_wake(WakeToken(a_scope.load(), a_slot.load()))
+                    runtime.yield()
+                }
+                k_flag.store(1)
+                fiber_wake(WakeToken(k_scope.load(), k_slot.load()))
+            }
+        }
+        while phase.load() < 1 {
+            runtime.yield()
+        }
+        for i in 0..50 {
+            runtime.yield()
+        }
+        supervised {
+            spawn {
+                ro at = fiber_wake_token()
+                a_scope.store(at.scope)
+                a_slot.store(at.slot)
+                match fiber_park_until(|| a_calls.fetch_add(1) > 0, None) {
+                    ParkOutcome.ParkWoken => {}
+                    ParkOutcome.ParkTimedOut => {}
+                }
+            }
+        }
+        supervised {
+            spawn {
+                p0.store(1)
+                p1.store(2)
+                p2.store(3)
+                p3.store(4)
+                p4.store(5)
+                p5.store(6)
+                p6.store(7)
+                p7.store(8)
+                for i in 0..2000 {
+                    runtime.yield()
+                }
+            }
+            spawn {
+                runtime.yield()
+            }
+        }
+        d_go.store(1)
+        fiber_wake(WakeToken(d_scope.load(), d_slot.load()))
+    }
+    if k_woken.load() == 0 { 1 } else { 0 }
+}
+
+fn attempt13() Io -> i64 {
+    mut a_scope = AtomicIntCell.new(0)
+    mut a_slot = AtomicIntCell.new(0)
+    mut a_calls = AtomicIntCell.new(0)
+    mut k_scope = AtomicIntCell.new(0)
+    mut k_slot = AtomicIntCell.new(0)
+    mut k_flag = AtomicIntCell.new(0)
+    mut k_woken = AtomicIntCell.new(0)
+    mut k_ready = AtomicIntCell.new(0)
+    mut d_scope = AtomicIntCell.new(0)
+    mut d_slot = AtomicIntCell.new(0)
+    mut d_go = AtomicIntCell.new(0)
+    mut phase = AtomicIntCell.new(0)
+    mut p0 = AtomicIntCell.new(0)
+    mut p1 = AtomicIntCell.new(0)
+    mut p2 = AtomicIntCell.new(0)
+    mut p3 = AtomicIntCell.new(0)
+    mut p4 = AtomicIntCell.new(0)
+    mut p5 = AtomicIntCell.new(0)
+    mut p6 = AtomicIntCell.new(0)
+    mut p7 = AtomicIntCell.new(0)
+    mut p8 = AtomicIntCell.new(0)
+    mut p9 = AtomicIntCell.new(0)
+    mut p10 = AtomicIntCell.new(0)
+    mut p11 = AtomicIntCell.new(0)
+    mut p12 = AtomicIntCell.new(0)
+    mut p13 = AtomicIntCell.new(0)
+    mut p14 = AtomicIntCell.new(0)
+    mut p15 = AtomicIntCell.new(0)
+    mut p16 = AtomicIntCell.new(0)
+    mut p17 = AtomicIntCell.new(0)
+    mut p18 = AtomicIntCell.new(0)
+    mut p19 = AtomicIntCell.new(0)
+    mut p20 = AtomicIntCell.new(0)
+    mut p21 = AtomicIntCell.new(0)
+    mut p22 = AtomicIntCell.new(0)
+    mut p23 = AtomicIntCell.new(0)
+    mut p24 = AtomicIntCell.new(0)
+    mut p25 = AtomicIntCell.new(0)
+    mut p26 = AtomicIntCell.new(0)
+    mut p27 = AtomicIntCell.new(0)
+    mut p28 = AtomicIntCell.new(0)
+    mut p29 = AtomicIntCell.new(0)
+    mut p30 = AtomicIntCell.new(0)
+    mut p31 = AtomicIntCell.new(0)
+    mut p32 = AtomicIntCell.new(0)
+    mut p33 = AtomicIntCell.new(0)
+    mut p34 = AtomicIntCell.new(0)
+    mut p35 = AtomicIntCell.new(0)
+    mut p36 = AtomicIntCell.new(0)
+    mut p37 = AtomicIntCell.new(0)
+    mut p38 = AtomicIntCell.new(0)
+    mut p39 = AtomicIntCell.new(0)
+    mut p40 = AtomicIntCell.new(0)
+    mut p41 = AtomicIntCell.new(0)
+    mut p42 = AtomicIntCell.new(0)
+    mut p43 = AtomicIntCell.new(0)
+    mut p44 = AtomicIntCell.new(0)
+    mut p45 = AtomicIntCell.new(0)
+    mut p46 = AtomicIntCell.new(0)
+    mut p47 = AtomicIntCell.new(0)
+    mut p48 = AtomicIntCell.new(0)
+    mut p49 = AtomicIntCell.new(0)
+    mut p50 = AtomicIntCell.new(0)
+    mut p51 = AtomicIntCell.new(0)
+    mut p52 = AtomicIntCell.new(0)
+    mut p53 = AtomicIntCell.new(0)
+    mut p54 = AtomicIntCell.new(0)
+    mut p55 = AtomicIntCell.new(0)
+    mut p56 = AtomicIntCell.new(0)
+    mut p57 = AtomicIntCell.new(0)
+    mut p58 = AtomicIntCell.new(0)
+    mut p59 = AtomicIntCell.new(0)
+    mut p60 = AtomicIntCell.new(0)
+    mut p61 = AtomicIntCell.new(0)
+    mut p62 = AtomicIntCell.new(0)
+    mut p63 = AtomicIntCell.new(0)
+    supervised {
+        spawn {
+            p0.store(1)
+            p1.store(2)
+            p2.store(3)
+            p3.store(4)
+            p4.store(5)
+            p5.store(6)
+            p6.store(7)
+            p7.store(8)
+            p8.store(9)
+            p9.store(10)
+            p10.store(11)
+            p11.store(12)
+            p12.store(13)
+            p13.store(14)
+            p14.store(15)
+            p15.store(16)
+            p16.store(17)
+            p17.store(18)
+            p18.store(19)
+            p19.store(20)
+            p20.store(21)
+            p21.store(22)
+            p22.store(23)
+            p23.store(24)
+            p24.store(25)
+            p25.store(26)
+            p26.store(27)
+            p27.store(28)
+            p28.store(29)
+            p29.store(30)
+            p30.store(31)
+            p31.store(32)
+            p32.store(33)
+            p33.store(34)
+            p34.store(35)
+            p35.store(36)
+            p36.store(37)
+            p37.store(38)
+            p38.store(39)
+            p39.store(40)
+            p40.store(41)
+            p41.store(42)
+            p42.store(43)
+            p43.store(44)
+            p44.store(45)
+            p45.store(46)
+            p46.store(47)
+            p47.store(48)
+            p48.store(49)
+            p49.store(50)
+            p50.store(51)
+            p51.store(52)
+            p52.store(53)
+            p53.store(54)
+            p54.store(55)
+            p55.store(56)
+            p56.store(57)
+            p57.store(58)
+            p58.store(59)
+            p59.store(60)
+            p60.store(61)
+            p61.store(62)
+            p62.store(63)
+            p63.store(64)
+            ro dt = fiber_wake_token()
+            d_scope.store(dt.scope)
+            d_slot.store(dt.slot)
+            phase.store(1)
+            match fiber_park_until(|| d_go.load() == 1, Some(10.to_seconds())) {
+                ParkOutcome.ParkWoken => {}
+                ParkOutcome.ParkTimedOut => { panic("creator timed out") }
+            }
+            supervised {
+                spawn {
+                    k_flag.store(0)
+                    k_woken.store(0)
+                    k_scope.store(fiber_wake_token().scope)
+                    k_slot.store(fiber_wake_token().slot)
+                    k_ready.store(1)
+                    match fiber_park_until(|| k_flag.load() == 1, Some(2.to_seconds())) {
+                        ParkOutcome.ParkWoken => { k_woken.store(1) }
+                        ParkOutcome.ParkTimedOut => { k_woken.store(0) }
+                    }
+                }
+                while k_ready.load() == 0 {
+                    runtime.yield()
+                }
+                for i in 0..300 {
+                    fiber_wake(WakeToken(a_scope.load(), a_slot.load()))
+                    runtime.yield()
+                }
+                k_flag.store(1)
+                fiber_wake(WakeToken(k_scope.load(), k_slot.load()))
+            }
+        }
+        while phase.load() < 1 {
+            runtime.yield()
+        }
+        for i in 0..50 {
+            runtime.yield()
+        }
+        supervised {
+            spawn {
+                ro at = fiber_wake_token()
+                a_scope.store(at.scope)
+                a_slot.store(at.slot)
+                match fiber_park_until(|| a_calls.fetch_add(1) > 0, None) {
+                    ParkOutcome.ParkWoken => {}
+                    ParkOutcome.ParkTimedOut => {}
+                }
+            }
+        }
+        supervised {
+            spawn {
+                p0.store(1)
+                p1.store(2)
+                p2.store(3)
+                p3.store(4)
+                p4.store(5)
+                p5.store(6)
+                p6.store(7)
+                p7.store(8)
+                for i in 0..2000 {
+                    runtime.yield()
+                }
+            }
+            spawn {
+                runtime.yield()
+            }
+        }
+        d_go.store(1)
+        fiber_wake(WakeToken(d_scope.load(), d_slot.load()))
+    }
+    if k_woken.load() == 0 { 1 } else { 0 }
+}
+
+fn attempt14() Io -> i64 {
+    mut a_scope = AtomicIntCell.new(0)
+    mut a_slot = AtomicIntCell.new(0)
+    mut a_calls = AtomicIntCell.new(0)
+    mut k_scope = AtomicIntCell.new(0)
+    mut k_slot = AtomicIntCell.new(0)
+    mut k_flag = AtomicIntCell.new(0)
+    mut k_woken = AtomicIntCell.new(0)
+    mut k_ready = AtomicIntCell.new(0)
+    mut d_scope = AtomicIntCell.new(0)
+    mut d_slot = AtomicIntCell.new(0)
+    mut d_go = AtomicIntCell.new(0)
+    mut phase = AtomicIntCell.new(0)
+    mut p0 = AtomicIntCell.new(0)
+    mut p1 = AtomicIntCell.new(0)
+    mut p2 = AtomicIntCell.new(0)
+    mut p3 = AtomicIntCell.new(0)
+    mut p4 = AtomicIntCell.new(0)
+    mut p5 = AtomicIntCell.new(0)
+    mut p6 = AtomicIntCell.new(0)
+    mut p7 = AtomicIntCell.new(0)
+    mut p8 = AtomicIntCell.new(0)
+    mut p9 = AtomicIntCell.new(0)
+    mut p10 = AtomicIntCell.new(0)
+    mut p11 = AtomicIntCell.new(0)
+    mut p12 = AtomicIntCell.new(0)
+    mut p13 = AtomicIntCell.new(0)
+    mut p14 = AtomicIntCell.new(0)
+    mut p15 = AtomicIntCell.new(0)
+    mut p16 = AtomicIntCell.new(0)
+    mut p17 = AtomicIntCell.new(0)
+    mut p18 = AtomicIntCell.new(0)
+    mut p19 = AtomicIntCell.new(0)
+    mut p20 = AtomicIntCell.new(0)
+    mut p21 = AtomicIntCell.new(0)
+    mut p22 = AtomicIntCell.new(0)
+    mut p23 = AtomicIntCell.new(0)
+    mut p24 = AtomicIntCell.new(0)
+    mut p25 = AtomicIntCell.new(0)
+    mut p26 = AtomicIntCell.new(0)
+    mut p27 = AtomicIntCell.new(0)
+    mut p28 = AtomicIntCell.new(0)
+    mut p29 = AtomicIntCell.new(0)
+    mut p30 = AtomicIntCell.new(0)
+    mut p31 = AtomicIntCell.new(0)
+    mut p32 = AtomicIntCell.new(0)
+    mut p33 = AtomicIntCell.new(0)
+    mut p34 = AtomicIntCell.new(0)
+    mut p35 = AtomicIntCell.new(0)
+    mut p36 = AtomicIntCell.new(0)
+    mut p37 = AtomicIntCell.new(0)
+    mut p38 = AtomicIntCell.new(0)
+    mut p39 = AtomicIntCell.new(0)
+    mut p40 = AtomicIntCell.new(0)
+    mut p41 = AtomicIntCell.new(0)
+    mut p42 = AtomicIntCell.new(0)
+    mut p43 = AtomicIntCell.new(0)
+    mut p44 = AtomicIntCell.new(0)
+    mut p45 = AtomicIntCell.new(0)
+    mut p46 = AtomicIntCell.new(0)
+    mut p47 = AtomicIntCell.new(0)
+    mut p48 = AtomicIntCell.new(0)
+    mut p49 = AtomicIntCell.new(0)
+    mut p50 = AtomicIntCell.new(0)
+    mut p51 = AtomicIntCell.new(0)
+    mut p52 = AtomicIntCell.new(0)
+    mut p53 = AtomicIntCell.new(0)
+    mut p54 = AtomicIntCell.new(0)
+    mut p55 = AtomicIntCell.new(0)
+    mut p56 = AtomicIntCell.new(0)
+    mut p57 = AtomicIntCell.new(0)
+    mut p58 = AtomicIntCell.new(0)
+    mut p59 = AtomicIntCell.new(0)
+    mut p60 = AtomicIntCell.new(0)
+    mut p61 = AtomicIntCell.new(0)
+    mut p62 = AtomicIntCell.new(0)
+    mut p63 = AtomicIntCell.new(0)
+    supervised {
+        spawn {
+            p0.store(1)
+            p1.store(2)
+            p2.store(3)
+            p3.store(4)
+            p4.store(5)
+            p5.store(6)
+            p6.store(7)
+            p7.store(8)
+            p8.store(9)
+            p9.store(10)
+            p10.store(11)
+            p11.store(12)
+            p12.store(13)
+            p13.store(14)
+            p14.store(15)
+            p15.store(16)
+            p16.store(17)
+            p17.store(18)
+            p18.store(19)
+            p19.store(20)
+            p20.store(21)
+            p21.store(22)
+            p22.store(23)
+            p23.store(24)
+            p24.store(25)
+            p25.store(26)
+            p26.store(27)
+            p27.store(28)
+            p28.store(29)
+            p29.store(30)
+            p30.store(31)
+            p31.store(32)
+            p32.store(33)
+            p33.store(34)
+            p34.store(35)
+            p35.store(36)
+            p36.store(37)
+            p37.store(38)
+            p38.store(39)
+            p39.store(40)
+            p40.store(41)
+            p41.store(42)
+            p42.store(43)
+            p43.store(44)
+            p44.store(45)
+            p45.store(46)
+            p46.store(47)
+            p47.store(48)
+            p48.store(49)
+            p49.store(50)
+            p50.store(51)
+            p51.store(52)
+            p52.store(53)
+            p53.store(54)
+            p54.store(55)
+            p55.store(56)
+            p56.store(57)
+            p57.store(58)
+            p58.store(59)
+            p59.store(60)
+            p60.store(61)
+            p61.store(62)
+            p62.store(63)
+            p63.store(64)
+            ro dt = fiber_wake_token()
+            d_scope.store(dt.scope)
+            d_slot.store(dt.slot)
+            phase.store(1)
+            match fiber_park_until(|| d_go.load() == 1, Some(10.to_seconds())) {
+                ParkOutcome.ParkWoken => {}
+                ParkOutcome.ParkTimedOut => { panic("creator timed out") }
+            }
+            supervised {
+                spawn {
+                    k_flag.store(0)
+                    k_woken.store(0)
+                    k_scope.store(fiber_wake_token().scope)
+                    k_slot.store(fiber_wake_token().slot)
+                    k_ready.store(1)
+                    match fiber_park_until(|| k_flag.load() == 1, Some(2.to_seconds())) {
+                        ParkOutcome.ParkWoken => { k_woken.store(1) }
+                        ParkOutcome.ParkTimedOut => { k_woken.store(0) }
+                    }
+                }
+                while k_ready.load() == 0 {
+                    runtime.yield()
+                }
+                for i in 0..300 {
+                    fiber_wake(WakeToken(a_scope.load(), a_slot.load()))
+                    runtime.yield()
+                }
+                k_flag.store(1)
+                fiber_wake(WakeToken(k_scope.load(), k_slot.load()))
+            }
+        }
+        while phase.load() < 1 {
+            runtime.yield()
+        }
+        for i in 0..50 {
+            runtime.yield()
+        }
+        supervised {
+            spawn {
+                ro at = fiber_wake_token()
+                a_scope.store(at.scope)
+                a_slot.store(at.slot)
+                match fiber_park_until(|| a_calls.fetch_add(1) > 0, None) {
+                    ParkOutcome.ParkWoken => {}
+                    ParkOutcome.ParkTimedOut => {}
+                }
+            }
+        }
+        supervised {
+            spawn {
+                p0.store(1)
+                p1.store(2)
+                p2.store(3)
+                p3.store(4)
+                p4.store(5)
+                p5.store(6)
+                p6.store(7)
+                p7.store(8)
+                for i in 0..2000 {
+                    runtime.yield()
+                }
+            }
+            spawn {
+                runtime.yield()
+            }
+        }
+        d_go.store(1)
+        fiber_wake(WakeToken(d_scope.load(), d_slot.load()))
+    }
+    if k_woken.load() == 0 { 1 } else { 0 }
+}
+
+fn attempt15() Io -> i64 {
+    mut a_scope = AtomicIntCell.new(0)
+    mut a_slot = AtomicIntCell.new(0)
+    mut a_calls = AtomicIntCell.new(0)
+    mut k_scope = AtomicIntCell.new(0)
+    mut k_slot = AtomicIntCell.new(0)
+    mut k_flag = AtomicIntCell.new(0)
+    mut k_woken = AtomicIntCell.new(0)
+    mut k_ready = AtomicIntCell.new(0)
+    mut d_scope = AtomicIntCell.new(0)
+    mut d_slot = AtomicIntCell.new(0)
+    mut d_go = AtomicIntCell.new(0)
+    mut phase = AtomicIntCell.new(0)
+    mut p0 = AtomicIntCell.new(0)
+    mut p1 = AtomicIntCell.new(0)
+    mut p2 = AtomicIntCell.new(0)
+    mut p3 = AtomicIntCell.new(0)
+    mut p4 = AtomicIntCell.new(0)
+    mut p5 = AtomicIntCell.new(0)
+    mut p6 = AtomicIntCell.new(0)
+    mut p7 = AtomicIntCell.new(0)
+    mut p8 = AtomicIntCell.new(0)
+    mut p9 = AtomicIntCell.new(0)
+    mut p10 = AtomicIntCell.new(0)
+    mut p11 = AtomicIntCell.new(0)
+    mut p12 = AtomicIntCell.new(0)
+    mut p13 = AtomicIntCell.new(0)
+    mut p14 = AtomicIntCell.new(0)
+    mut p15 = AtomicIntCell.new(0)
+    mut p16 = AtomicIntCell.new(0)
+    mut p17 = AtomicIntCell.new(0)
+    mut p18 = AtomicIntCell.new(0)
+    mut p19 = AtomicIntCell.new(0)
+    mut p20 = AtomicIntCell.new(0)
+    mut p21 = AtomicIntCell.new(0)
+    mut p22 = AtomicIntCell.new(0)
+    mut p23 = AtomicIntCell.new(0)
+    mut p24 = AtomicIntCell.new(0)
+    mut p25 = AtomicIntCell.new(0)
+    mut p26 = AtomicIntCell.new(0)
+    mut p27 = AtomicIntCell.new(0)
+    mut p28 = AtomicIntCell.new(0)
+    mut p29 = AtomicIntCell.new(0)
+    mut p30 = AtomicIntCell.new(0)
+    mut p31 = AtomicIntCell.new(0)
+    mut p32 = AtomicIntCell.new(0)
+    mut p33 = AtomicIntCell.new(0)
+    mut p34 = AtomicIntCell.new(0)
+    mut p35 = AtomicIntCell.new(0)
+    mut p36 = AtomicIntCell.new(0)
+    mut p37 = AtomicIntCell.new(0)
+    mut p38 = AtomicIntCell.new(0)
+    mut p39 = AtomicIntCell.new(0)
+    mut p40 = AtomicIntCell.new(0)
+    mut p41 = AtomicIntCell.new(0)
+    mut p42 = AtomicIntCell.new(0)
+    mut p43 = AtomicIntCell.new(0)
+    mut p44 = AtomicIntCell.new(0)
+    mut p45 = AtomicIntCell.new(0)
+    mut p46 = AtomicIntCell.new(0)
+    mut p47 = AtomicIntCell.new(0)
+    mut p48 = AtomicIntCell.new(0)
+    mut p49 = AtomicIntCell.new(0)
+    mut p50 = AtomicIntCell.new(0)
+    mut p51 = AtomicIntCell.new(0)
+    mut p52 = AtomicIntCell.new(0)
+    mut p53 = AtomicIntCell.new(0)
+    mut p54 = AtomicIntCell.new(0)
+    mut p55 = AtomicIntCell.new(0)
+    mut p56 = AtomicIntCell.new(0)
+    mut p57 = AtomicIntCell.new(0)
+    mut p58 = AtomicIntCell.new(0)
+    mut p59 = AtomicIntCell.new(0)
+    mut p60 = AtomicIntCell.new(0)
+    mut p61 = AtomicIntCell.new(0)
+    mut p62 = AtomicIntCell.new(0)
+    mut p63 = AtomicIntCell.new(0)
+    supervised {
+        spawn {
+            p0.store(1)
+            p1.store(2)
+            p2.store(3)
+            p3.store(4)
+            p4.store(5)
+            p5.store(6)
+            p6.store(7)
+            p7.store(8)
+            p8.store(9)
+            p9.store(10)
+            p10.store(11)
+            p11.store(12)
+            p12.store(13)
+            p13.store(14)
+            p14.store(15)
+            p15.store(16)
+            p16.store(17)
+            p17.store(18)
+            p18.store(19)
+            p19.store(20)
+            p20.store(21)
+            p21.store(22)
+            p22.store(23)
+            p23.store(24)
+            p24.store(25)
+            p25.store(26)
+            p26.store(27)
+            p27.store(28)
+            p28.store(29)
+            p29.store(30)
+            p30.store(31)
+            p31.store(32)
+            p32.store(33)
+            p33.store(34)
+            p34.store(35)
+            p35.store(36)
+            p36.store(37)
+            p37.store(38)
+            p38.store(39)
+            p39.store(40)
+            p40.store(41)
+            p41.store(42)
+            p42.store(43)
+            p43.store(44)
+            p44.store(45)
+            p45.store(46)
+            p46.store(47)
+            p47.store(48)
+            p48.store(49)
+            p49.store(50)
+            p50.store(51)
+            p51.store(52)
+            p52.store(53)
+            p53.store(54)
+            p54.store(55)
+            p55.store(56)
+            p56.store(57)
+            p57.store(58)
+            p58.store(59)
+            p59.store(60)
+            p60.store(61)
+            p61.store(62)
+            p62.store(63)
+            p63.store(64)
+            ro dt = fiber_wake_token()
+            d_scope.store(dt.scope)
+            d_slot.store(dt.slot)
+            phase.store(1)
+            match fiber_park_until(|| d_go.load() == 1, Some(10.to_seconds())) {
+                ParkOutcome.ParkWoken => {}
+                ParkOutcome.ParkTimedOut => { panic("creator timed out") }
+            }
+            supervised {
+                spawn {
+                    k_flag.store(0)
+                    k_woken.store(0)
+                    k_scope.store(fiber_wake_token().scope)
+                    k_slot.store(fiber_wake_token().slot)
+                    k_ready.store(1)
+                    match fiber_park_until(|| k_flag.load() == 1, Some(2.to_seconds())) {
+                        ParkOutcome.ParkWoken => { k_woken.store(1) }
+                        ParkOutcome.ParkTimedOut => { k_woken.store(0) }
+                    }
+                }
+                while k_ready.load() == 0 {
+                    runtime.yield()
+                }
+                for i in 0..300 {
+                    fiber_wake(WakeToken(a_scope.load(), a_slot.load()))
+                    runtime.yield()
+                }
+                k_flag.store(1)
+                fiber_wake(WakeToken(k_scope.load(), k_slot.load()))
+            }
+        }
+        while phase.load() < 1 {
+            runtime.yield()
+        }
+        for i in 0..50 {
+            runtime.yield()
+        }
+        supervised {
+            spawn {
+                ro at = fiber_wake_token()
+                a_scope.store(at.scope)
+                a_slot.store(at.slot)
+                match fiber_park_until(|| a_calls.fetch_add(1) > 0, None) {
+                    ParkOutcome.ParkWoken => {}
+                    ParkOutcome.ParkTimedOut => {}
+                }
+            }
+        }
+        supervised {
+            spawn {
+                p0.store(1)
+                p1.store(2)
+                p2.store(3)
+                p3.store(4)
+                p4.store(5)
+                p5.store(6)
+                p6.store(7)
+                p7.store(8)
+                for i in 0..2000 {
+                    runtime.yield()
+                }
+            }
+            spawn {
+                runtime.yield()
+            }
+        }
+        d_go.store(1)
+        fiber_wake(WakeToken(d_scope.load(), d_slot.load()))
+    }
+    if k_woken.load() == 0 { 1 } else { 0 }
+}
+
+fn attempt16() Io -> i64 {
+    mut a_scope = AtomicIntCell.new(0)
+    mut a_slot = AtomicIntCell.new(0)
+    mut a_calls = AtomicIntCell.new(0)
+    mut k_scope = AtomicIntCell.new(0)
+    mut k_slot = AtomicIntCell.new(0)
+    mut k_flag = AtomicIntCell.new(0)
+    mut k_woken = AtomicIntCell.new(0)
+    mut k_ready = AtomicIntCell.new(0)
+    mut d_scope = AtomicIntCell.new(0)
+    mut d_slot = AtomicIntCell.new(0)
+    mut d_go = AtomicIntCell.new(0)
+    mut phase = AtomicIntCell.new(0)
+    mut p0 = AtomicIntCell.new(0)
+    mut p1 = AtomicIntCell.new(0)
+    mut p2 = AtomicIntCell.new(0)
+    mut p3 = AtomicIntCell.new(0)
+    mut p4 = AtomicIntCell.new(0)
+    mut p5 = AtomicIntCell.new(0)
+    mut p6 = AtomicIntCell.new(0)
+    mut p7 = AtomicIntCell.new(0)
+    mut p8 = AtomicIntCell.new(0)
+    mut p9 = AtomicIntCell.new(0)
+    mut p10 = AtomicIntCell.new(0)
+    mut p11 = AtomicIntCell.new(0)
+    mut p12 = AtomicIntCell.new(0)
+    mut p13 = AtomicIntCell.new(0)
+    mut p14 = AtomicIntCell.new(0)
+    mut p15 = AtomicIntCell.new(0)
+    mut p16 = AtomicIntCell.new(0)
+    mut p17 = AtomicIntCell.new(0)
+    mut p18 = AtomicIntCell.new(0)
+    mut p19 = AtomicIntCell.new(0)
+    mut p20 = AtomicIntCell.new(0)
+    mut p21 = AtomicIntCell.new(0)
+    mut p22 = AtomicIntCell.new(0)
+    mut p23 = AtomicIntCell.new(0)
+    mut p24 = AtomicIntCell.new(0)
+    mut p25 = AtomicIntCell.new(0)
+    mut p26 = AtomicIntCell.new(0)
+    mut p27 = AtomicIntCell.new(0)
+    mut p28 = AtomicIntCell.new(0)
+    mut p29 = AtomicIntCell.new(0)
+    mut p30 = AtomicIntCell.new(0)
+    mut p31 = AtomicIntCell.new(0)
+    mut p32 = AtomicIntCell.new(0)
+    mut p33 = AtomicIntCell.new(0)
+    mut p34 = AtomicIntCell.new(0)
+    mut p35 = AtomicIntCell.new(0)
+    mut p36 = AtomicIntCell.new(0)
+    mut p37 = AtomicIntCell.new(0)
+    mut p38 = AtomicIntCell.new(0)
+    mut p39 = AtomicIntCell.new(0)
+    mut p40 = AtomicIntCell.new(0)
+    mut p41 = AtomicIntCell.new(0)
+    mut p42 = AtomicIntCell.new(0)
+    mut p43 = AtomicIntCell.new(0)
+    mut p44 = AtomicIntCell.new(0)
+    mut p45 = AtomicIntCell.new(0)
+    mut p46 = AtomicIntCell.new(0)
+    mut p47 = AtomicIntCell.new(0)
+    mut p48 = AtomicIntCell.new(0)
+    mut p49 = AtomicIntCell.new(0)
+    mut p50 = AtomicIntCell.new(0)
+    mut p51 = AtomicIntCell.new(0)
+    mut p52 = AtomicIntCell.new(0)
+    mut p53 = AtomicIntCell.new(0)
+    mut p54 = AtomicIntCell.new(0)
+    mut p55 = AtomicIntCell.new(0)
+    mut p56 = AtomicIntCell.new(0)
+    mut p57 = AtomicIntCell.new(0)
+    mut p58 = AtomicIntCell.new(0)
+    mut p59 = AtomicIntCell.new(0)
+    mut p60 = AtomicIntCell.new(0)
+    mut p61 = AtomicIntCell.new(0)
+    mut p62 = AtomicIntCell.new(0)
+    mut p63 = AtomicIntCell.new(0)
+    supervised {
+        spawn {
+            p0.store(1)
+            p1.store(2)
+            p2.store(3)
+            p3.store(4)
+            p4.store(5)
+            p5.store(6)
+            p6.store(7)
+            p7.store(8)
+            p8.store(9)
+            p9.store(10)
+            p10.store(11)
+            p11.store(12)
+            p12.store(13)
+            p13.store(14)
+            p14.store(15)
+            p15.store(16)
+            p16.store(17)
+            p17.store(18)
+            p18.store(19)
+            p19.store(20)
+            p20.store(21)
+            p21.store(22)
+            p22.store(23)
+            p23.store(24)
+            p24.store(25)
+            p25.store(26)
+            p26.store(27)
+            p27.store(28)
+            p28.store(29)
+            p29.store(30)
+            p30.store(31)
+            p31.store(32)
+            p32.store(33)
+            p33.store(34)
+            p34.store(35)
+            p35.store(36)
+            p36.store(37)
+            p37.store(38)
+            p38.store(39)
+            p39.store(40)
+            p40.store(41)
+            p41.store(42)
+            p42.store(43)
+            p43.store(44)
+            p44.store(45)
+            p45.store(46)
+            p46.store(47)
+            p47.store(48)
+            p48.store(49)
+            p49.store(50)
+            p50.store(51)
+            p51.store(52)
+            p52.store(53)
+            p53.store(54)
+            p54.store(55)
+            p55.store(56)
+            p56.store(57)
+            p57.store(58)
+            p58.store(59)
+            p59.store(60)
+            p60.store(61)
+            p61.store(62)
+            p62.store(63)
+            p63.store(64)
+            ro dt = fiber_wake_token()
+            d_scope.store(dt.scope)
+            d_slot.store(dt.slot)
+            phase.store(1)
+            match fiber_park_until(|| d_go.load() == 1, Some(10.to_seconds())) {
+                ParkOutcome.ParkWoken => {}
+                ParkOutcome.ParkTimedOut => { panic("creator timed out") }
+            }
+            supervised {
+                spawn {
+                    k_flag.store(0)
+                    k_woken.store(0)
+                    k_scope.store(fiber_wake_token().scope)
+                    k_slot.store(fiber_wake_token().slot)
+                    k_ready.store(1)
+                    match fiber_park_until(|| k_flag.load() == 1, Some(2.to_seconds())) {
+                        ParkOutcome.ParkWoken => { k_woken.store(1) }
+                        ParkOutcome.ParkTimedOut => { k_woken.store(0) }
+                    }
+                }
+                while k_ready.load() == 0 {
+                    runtime.yield()
+                }
+                for i in 0..300 {
+                    fiber_wake(WakeToken(a_scope.load(), a_slot.load()))
+                    runtime.yield()
+                }
+                k_flag.store(1)
+                fiber_wake(WakeToken(k_scope.load(), k_slot.load()))
+            }
+        }
+        while phase.load() < 1 {
+            runtime.yield()
+        }
+        for i in 0..50 {
+            runtime.yield()
+        }
+        supervised {
+            spawn {
+                ro at = fiber_wake_token()
+                a_scope.store(at.scope)
+                a_slot.store(at.slot)
+                match fiber_park_until(|| a_calls.fetch_add(1) > 0, None) {
+                    ParkOutcome.ParkWoken => {}
+                    ParkOutcome.ParkTimedOut => {}
+                }
+            }
+        }
+        supervised {
+            spawn {
+                p0.store(1)
+                p1.store(2)
+                p2.store(3)
+                p3.store(4)
+                p4.store(5)
+                p5.store(6)
+                p6.store(7)
+                p7.store(8)
+                for i in 0..2000 {
+                    runtime.yield()
+                }
+            }
+            spawn {
+                runtime.yield()
+            }
+        }
+        d_go.store(1)
+        fiber_wake(WakeToken(d_scope.load(), d_slot.load()))
+    }
+    if k_woken.load() == 0 { 1 } else { 0 }
+}
+
+fn attempt17() Io -> i64 {
+    mut a_scope = AtomicIntCell.new(0)
+    mut a_slot = AtomicIntCell.new(0)
+    mut a_calls = AtomicIntCell.new(0)
+    mut k_scope = AtomicIntCell.new(0)
+    mut k_slot = AtomicIntCell.new(0)
+    mut k_flag = AtomicIntCell.new(0)
+    mut k_woken = AtomicIntCell.new(0)
+    mut k_ready = AtomicIntCell.new(0)
+    mut d_scope = AtomicIntCell.new(0)
+    mut d_slot = AtomicIntCell.new(0)
+    mut d_go = AtomicIntCell.new(0)
+    mut phase = AtomicIntCell.new(0)
+    mut p0 = AtomicIntCell.new(0)
+    mut p1 = AtomicIntCell.new(0)
+    mut p2 = AtomicIntCell.new(0)
+    mut p3 = AtomicIntCell.new(0)
+    mut p4 = AtomicIntCell.new(0)
+    mut p5 = AtomicIntCell.new(0)
+    mut p6 = AtomicIntCell.new(0)
+    mut p7 = AtomicIntCell.new(0)
+    mut p8 = AtomicIntCell.new(0)
+    mut p9 = AtomicIntCell.new(0)
+    mut p10 = AtomicIntCell.new(0)
+    mut p11 = AtomicIntCell.new(0)
+    mut p12 = AtomicIntCell.new(0)
+    mut p13 = AtomicIntCell.new(0)
+    mut p14 = AtomicIntCell.new(0)
+    mut p15 = AtomicIntCell.new(0)
+    mut p16 = AtomicIntCell.new(0)
+    mut p17 = AtomicIntCell.new(0)
+    mut p18 = AtomicIntCell.new(0)
+    mut p19 = AtomicIntCell.new(0)
+    mut p20 = AtomicIntCell.new(0)
+    mut p21 = AtomicIntCell.new(0)
+    mut p22 = AtomicIntCell.new(0)
+    mut p23 = AtomicIntCell.new(0)
+    mut p24 = AtomicIntCell.new(0)
+    mut p25 = AtomicIntCell.new(0)
+    mut p26 = AtomicIntCell.new(0)
+    mut p27 = AtomicIntCell.new(0)
+    mut p28 = AtomicIntCell.new(0)
+    mut p29 = AtomicIntCell.new(0)
+    mut p30 = AtomicIntCell.new(0)
+    mut p31 = AtomicIntCell.new(0)
+    mut p32 = AtomicIntCell.new(0)
+    mut p33 = AtomicIntCell.new(0)
+    mut p34 = AtomicIntCell.new(0)
+    mut p35 = AtomicIntCell.new(0)
+    mut p36 = AtomicIntCell.new(0)
+    mut p37 = AtomicIntCell.new(0)
+    mut p38 = AtomicIntCell.new(0)
+    mut p39 = AtomicIntCell.new(0)
+    mut p40 = AtomicIntCell.new(0)
+    mut p41 = AtomicIntCell.new(0)
+    mut p42 = AtomicIntCell.new(0)
+    mut p43 = AtomicIntCell.new(0)
+    mut p44 = AtomicIntCell.new(0)
+    mut p45 = AtomicIntCell.new(0)
+    mut p46 = AtomicIntCell.new(0)
+    mut p47 = AtomicIntCell.new(0)
+    mut p48 = AtomicIntCell.new(0)
+    mut p49 = AtomicIntCell.new(0)
+    mut p50 = AtomicIntCell.new(0)
+    mut p51 = AtomicIntCell.new(0)
+    mut p52 = AtomicIntCell.new(0)
+    mut p53 = AtomicIntCell.new(0)
+    mut p54 = AtomicIntCell.new(0)
+    mut p55 = AtomicIntCell.new(0)
+    mut p56 = AtomicIntCell.new(0)
+    mut p57 = AtomicIntCell.new(0)
+    mut p58 = AtomicIntCell.new(0)
+    mut p59 = AtomicIntCell.new(0)
+    mut p60 = AtomicIntCell.new(0)
+    mut p61 = AtomicIntCell.new(0)
+    mut p62 = AtomicIntCell.new(0)
+    mut p63 = AtomicIntCell.new(0)
+    supervised {
+        spawn {
+            p0.store(1)
+            p1.store(2)
+            p2.store(3)
+            p3.store(4)
+            p4.store(5)
+            p5.store(6)
+            p6.store(7)
+            p7.store(8)
+            p8.store(9)
+            p9.store(10)
+            p10.store(11)
+            p11.store(12)
+            p12.store(13)
+            p13.store(14)
+            p14.store(15)
+            p15.store(16)
+            p16.store(17)
+            p17.store(18)
+            p18.store(19)
+            p19.store(20)
+            p20.store(21)
+            p21.store(22)
+            p22.store(23)
+            p23.store(24)
+            p24.store(25)
+            p25.store(26)
+            p26.store(27)
+            p27.store(28)
+            p28.store(29)
+            p29.store(30)
+            p30.store(31)
+            p31.store(32)
+            p32.store(33)
+            p33.store(34)
+            p34.store(35)
+            p35.store(36)
+            p36.store(37)
+            p37.store(38)
+            p38.store(39)
+            p39.store(40)
+            p40.store(41)
+            p41.store(42)
+            p42.store(43)
+            p43.store(44)
+            p44.store(45)
+            p45.store(46)
+            p46.store(47)
+            p47.store(48)
+            p48.store(49)
+            p49.store(50)
+            p50.store(51)
+            p51.store(52)
+            p52.store(53)
+            p53.store(54)
+            p54.store(55)
+            p55.store(56)
+            p56.store(57)
+            p57.store(58)
+            p58.store(59)
+            p59.store(60)
+            p60.store(61)
+            p61.store(62)
+            p62.store(63)
+            p63.store(64)
+            ro dt = fiber_wake_token()
+            d_scope.store(dt.scope)
+            d_slot.store(dt.slot)
+            phase.store(1)
+            match fiber_park_until(|| d_go.load() == 1, Some(10.to_seconds())) {
+                ParkOutcome.ParkWoken => {}
+                ParkOutcome.ParkTimedOut => { panic("creator timed out") }
+            }
+            supervised {
+                spawn {
+                    k_flag.store(0)
+                    k_woken.store(0)
+                    k_scope.store(fiber_wake_token().scope)
+                    k_slot.store(fiber_wake_token().slot)
+                    k_ready.store(1)
+                    match fiber_park_until(|| k_flag.load() == 1, Some(2.to_seconds())) {
+                        ParkOutcome.ParkWoken => { k_woken.store(1) }
+                        ParkOutcome.ParkTimedOut => { k_woken.store(0) }
+                    }
+                }
+                while k_ready.load() == 0 {
+                    runtime.yield()
+                }
+                for i in 0..300 {
+                    fiber_wake(WakeToken(a_scope.load(), a_slot.load()))
+                    runtime.yield()
+                }
+                k_flag.store(1)
+                fiber_wake(WakeToken(k_scope.load(), k_slot.load()))
+            }
+        }
+        while phase.load() < 1 {
+            runtime.yield()
+        }
+        for i in 0..50 {
+            runtime.yield()
+        }
+        supervised {
+            spawn {
+                ro at = fiber_wake_token()
+                a_scope.store(at.scope)
+                a_slot.store(at.slot)
+                match fiber_park_until(|| a_calls.fetch_add(1) > 0, None) {
+                    ParkOutcome.ParkWoken => {}
+                    ParkOutcome.ParkTimedOut => {}
+                }
+            }
+        }
+        supervised {
+            spawn {
+                p0.store(1)
+                p1.store(2)
+                p2.store(3)
+                p3.store(4)
+                p4.store(5)
+                p5.store(6)
+                p6.store(7)
+                p7.store(8)
+                for i in 0..2000 {
+                    runtime.yield()
+                }
+            }
+            spawn {
+                runtime.yield()
+            }
+        }
+        d_go.store(1)
+        fiber_wake(WakeToken(d_scope.load(), d_slot.load()))
+    }
+    if k_woken.load() == 0 { 1 } else { 0 }
+}
+
+fn attempt18() Io -> i64 {
+    mut a_scope = AtomicIntCell.new(0)
+    mut a_slot = AtomicIntCell.new(0)
+    mut a_calls = AtomicIntCell.new(0)
+    mut k_scope = AtomicIntCell.new(0)
+    mut k_slot = AtomicIntCell.new(0)
+    mut k_flag = AtomicIntCell.new(0)
+    mut k_woken = AtomicIntCell.new(0)
+    mut k_ready = AtomicIntCell.new(0)
+    mut d_scope = AtomicIntCell.new(0)
+    mut d_slot = AtomicIntCell.new(0)
+    mut d_go = AtomicIntCell.new(0)
+    mut phase = AtomicIntCell.new(0)
+    mut p0 = AtomicIntCell.new(0)
+    mut p1 = AtomicIntCell.new(0)
+    mut p2 = AtomicIntCell.new(0)
+    mut p3 = AtomicIntCell.new(0)
+    mut p4 = AtomicIntCell.new(0)
+    mut p5 = AtomicIntCell.new(0)
+    mut p6 = AtomicIntCell.new(0)
+    mut p7 = AtomicIntCell.new(0)
+    mut p8 = AtomicIntCell.new(0)
+    mut p9 = AtomicIntCell.new(0)
+    mut p10 = AtomicIntCell.new(0)
+    mut p11 = AtomicIntCell.new(0)
+    mut p12 = AtomicIntCell.new(0)
+    mut p13 = AtomicIntCell.new(0)
+    mut p14 = AtomicIntCell.new(0)
+    mut p15 = AtomicIntCell.new(0)
+    mut p16 = AtomicIntCell.new(0)
+    mut p17 = AtomicIntCell.new(0)
+    mut p18 = AtomicIntCell.new(0)
+    mut p19 = AtomicIntCell.new(0)
+    mut p20 = AtomicIntCell.new(0)
+    mut p21 = AtomicIntCell.new(0)
+    mut p22 = AtomicIntCell.new(0)
+    mut p23 = AtomicIntCell.new(0)
+    mut p24 = AtomicIntCell.new(0)
+    mut p25 = AtomicIntCell.new(0)
+    mut p26 = AtomicIntCell.new(0)
+    mut p27 = AtomicIntCell.new(0)
+    mut p28 = AtomicIntCell.new(0)
+    mut p29 = AtomicIntCell.new(0)
+    mut p30 = AtomicIntCell.new(0)
+    mut p31 = AtomicIntCell.new(0)
+    mut p32 = AtomicIntCell.new(0)
+    mut p33 = AtomicIntCell.new(0)
+    mut p34 = AtomicIntCell.new(0)
+    mut p35 = AtomicIntCell.new(0)
+    mut p36 = AtomicIntCell.new(0)
+    mut p37 = AtomicIntCell.new(0)
+    mut p38 = AtomicIntCell.new(0)
+    mut p39 = AtomicIntCell.new(0)
+    mut p40 = AtomicIntCell.new(0)
+    mut p41 = AtomicIntCell.new(0)
+    mut p42 = AtomicIntCell.new(0)
+    mut p43 = AtomicIntCell.new(0)
+    mut p44 = AtomicIntCell.new(0)
+    mut p45 = AtomicIntCell.new(0)
+    mut p46 = AtomicIntCell.new(0)
+    mut p47 = AtomicIntCell.new(0)
+    mut p48 = AtomicIntCell.new(0)
+    mut p49 = AtomicIntCell.new(0)
+    mut p50 = AtomicIntCell.new(0)
+    mut p51 = AtomicIntCell.new(0)
+    mut p52 = AtomicIntCell.new(0)
+    mut p53 = AtomicIntCell.new(0)
+    mut p54 = AtomicIntCell.new(0)
+    mut p55 = AtomicIntCell.new(0)
+    mut p56 = AtomicIntCell.new(0)
+    mut p57 = AtomicIntCell.new(0)
+    mut p58 = AtomicIntCell.new(0)
+    mut p59 = AtomicIntCell.new(0)
+    mut p60 = AtomicIntCell.new(0)
+    mut p61 = AtomicIntCell.new(0)
+    mut p62 = AtomicIntCell.new(0)
+    mut p63 = AtomicIntCell.new(0)
+    supervised {
+        spawn {
+            p0.store(1)
+            p1.store(2)
+            p2.store(3)
+            p3.store(4)
+            p4.store(5)
+            p5.store(6)
+            p6.store(7)
+            p7.store(8)
+            p8.store(9)
+            p9.store(10)
+            p10.store(11)
+            p11.store(12)
+            p12.store(13)
+            p13.store(14)
+            p14.store(15)
+            p15.store(16)
+            p16.store(17)
+            p17.store(18)
+            p18.store(19)
+            p19.store(20)
+            p20.store(21)
+            p21.store(22)
+            p22.store(23)
+            p23.store(24)
+            p24.store(25)
+            p25.store(26)
+            p26.store(27)
+            p27.store(28)
+            p28.store(29)
+            p29.store(30)
+            p30.store(31)
+            p31.store(32)
+            p32.store(33)
+            p33.store(34)
+            p34.store(35)
+            p35.store(36)
+            p36.store(37)
+            p37.store(38)
+            p38.store(39)
+            p39.store(40)
+            p40.store(41)
+            p41.store(42)
+            p42.store(43)
+            p43.store(44)
+            p44.store(45)
+            p45.store(46)
+            p46.store(47)
+            p47.store(48)
+            p48.store(49)
+            p49.store(50)
+            p50.store(51)
+            p51.store(52)
+            p52.store(53)
+            p53.store(54)
+            p54.store(55)
+            p55.store(56)
+            p56.store(57)
+            p57.store(58)
+            p58.store(59)
+            p59.store(60)
+            p60.store(61)
+            p61.store(62)
+            p62.store(63)
+            p63.store(64)
+            ro dt = fiber_wake_token()
+            d_scope.store(dt.scope)
+            d_slot.store(dt.slot)
+            phase.store(1)
+            match fiber_park_until(|| d_go.load() == 1, Some(10.to_seconds())) {
+                ParkOutcome.ParkWoken => {}
+                ParkOutcome.ParkTimedOut => { panic("creator timed out") }
+            }
+            supervised {
+                spawn {
+                    k_flag.store(0)
+                    k_woken.store(0)
+                    k_scope.store(fiber_wake_token().scope)
+                    k_slot.store(fiber_wake_token().slot)
+                    k_ready.store(1)
+                    match fiber_park_until(|| k_flag.load() == 1, Some(2.to_seconds())) {
+                        ParkOutcome.ParkWoken => { k_woken.store(1) }
+                        ParkOutcome.ParkTimedOut => { k_woken.store(0) }
+                    }
+                }
+                while k_ready.load() == 0 {
+                    runtime.yield()
+                }
+                for i in 0..300 {
+                    fiber_wake(WakeToken(a_scope.load(), a_slot.load()))
+                    runtime.yield()
+                }
+                k_flag.store(1)
+                fiber_wake(WakeToken(k_scope.load(), k_slot.load()))
+            }
+        }
+        while phase.load() < 1 {
+            runtime.yield()
+        }
+        for i in 0..50 {
+            runtime.yield()
+        }
+        supervised {
+            spawn {
+                ro at = fiber_wake_token()
+                a_scope.store(at.scope)
+                a_slot.store(at.slot)
+                match fiber_park_until(|| a_calls.fetch_add(1) > 0, None) {
+                    ParkOutcome.ParkWoken => {}
+                    ParkOutcome.ParkTimedOut => {}
+                }
+            }
+        }
+        supervised {
+            spawn {
+                p0.store(1)
+                p1.store(2)
+                p2.store(3)
+                p3.store(4)
+                p4.store(5)
+                p5.store(6)
+                p6.store(7)
+                p7.store(8)
+                for i in 0..2000 {
+                    runtime.yield()
+                }
+            }
+            spawn {
+                runtime.yield()
+            }
+        }
+        d_go.store(1)
+        fiber_wake(WakeToken(d_scope.load(), d_slot.load()))
+    }
+    if k_woken.load() == 0 { 1 } else { 0 }
+}
+
+fn attempt19() Io -> i64 {
+    mut a_scope = AtomicIntCell.new(0)
+    mut a_slot = AtomicIntCell.new(0)
+    mut a_calls = AtomicIntCell.new(0)
+    mut k_scope = AtomicIntCell.new(0)
+    mut k_slot = AtomicIntCell.new(0)
+    mut k_flag = AtomicIntCell.new(0)
+    mut k_woken = AtomicIntCell.new(0)
+    mut k_ready = AtomicIntCell.new(0)
+    mut d_scope = AtomicIntCell.new(0)
+    mut d_slot = AtomicIntCell.new(0)
+    mut d_go = AtomicIntCell.new(0)
+    mut phase = AtomicIntCell.new(0)
+    mut p0 = AtomicIntCell.new(0)
+    mut p1 = AtomicIntCell.new(0)
+    mut p2 = AtomicIntCell.new(0)
+    mut p3 = AtomicIntCell.new(0)
+    mut p4 = AtomicIntCell.new(0)
+    mut p5 = AtomicIntCell.new(0)
+    mut p6 = AtomicIntCell.new(0)
+    mut p7 = AtomicIntCell.new(0)
+    mut p8 = AtomicIntCell.new(0)
+    mut p9 = AtomicIntCell.new(0)
+    mut p10 = AtomicIntCell.new(0)
+    mut p11 = AtomicIntCell.new(0)
+    mut p12 = AtomicIntCell.new(0)
+    mut p13 = AtomicIntCell.new(0)
+    mut p14 = AtomicIntCell.new(0)
+    mut p15 = AtomicIntCell.new(0)
+    mut p16 = AtomicIntCell.new(0)
+    mut p17 = AtomicIntCell.new(0)
+    mut p18 = AtomicIntCell.new(0)
+    mut p19 = AtomicIntCell.new(0)
+    mut p20 = AtomicIntCell.new(0)
+    mut p21 = AtomicIntCell.new(0)
+    mut p22 = AtomicIntCell.new(0)
+    mut p23 = AtomicIntCell.new(0)
+    mut p24 = AtomicIntCell.new(0)
+    mut p25 = AtomicIntCell.new(0)
+    mut p26 = AtomicIntCell.new(0)
+    mut p27 = AtomicIntCell.new(0)
+    mut p28 = AtomicIntCell.new(0)
+    mut p29 = AtomicIntCell.new(0)
+    mut p30 = AtomicIntCell.new(0)
+    mut p31 = AtomicIntCell.new(0)
+    mut p32 = AtomicIntCell.new(0)
+    mut p33 = AtomicIntCell.new(0)
+    mut p34 = AtomicIntCell.new(0)
+    mut p35 = AtomicIntCell.new(0)
+    mut p36 = AtomicIntCell.new(0)
+    mut p37 = AtomicIntCell.new(0)
+    mut p38 = AtomicIntCell.new(0)
+    mut p39 = AtomicIntCell.new(0)
+    mut p40 = AtomicIntCell.new(0)
+    mut p41 = AtomicIntCell.new(0)
+    mut p42 = AtomicIntCell.new(0)
+    mut p43 = AtomicIntCell.new(0)
+    mut p44 = AtomicIntCell.new(0)
+    mut p45 = AtomicIntCell.new(0)
+    mut p46 = AtomicIntCell.new(0)
+    mut p47 = AtomicIntCell.new(0)
+    mut p48 = AtomicIntCell.new(0)
+    mut p49 = AtomicIntCell.new(0)
+    mut p50 = AtomicIntCell.new(0)
+    mut p51 = AtomicIntCell.new(0)
+    mut p52 = AtomicIntCell.new(0)
+    mut p53 = AtomicIntCell.new(0)
+    mut p54 = AtomicIntCell.new(0)
+    mut p55 = AtomicIntCell.new(0)
+    mut p56 = AtomicIntCell.new(0)
+    mut p57 = AtomicIntCell.new(0)
+    mut p58 = AtomicIntCell.new(0)
+    mut p59 = AtomicIntCell.new(0)
+    mut p60 = AtomicIntCell.new(0)
+    mut p61 = AtomicIntCell.new(0)
+    mut p62 = AtomicIntCell.new(0)
+    mut p63 = AtomicIntCell.new(0)
+    supervised {
+        spawn {
+            p0.store(1)
+            p1.store(2)
+            p2.store(3)
+            p3.store(4)
+            p4.store(5)
+            p5.store(6)
+            p6.store(7)
+            p7.store(8)
+            p8.store(9)
+            p9.store(10)
+            p10.store(11)
+            p11.store(12)
+            p12.store(13)
+            p13.store(14)
+            p14.store(15)
+            p15.store(16)
+            p16.store(17)
+            p17.store(18)
+            p18.store(19)
+            p19.store(20)
+            p20.store(21)
+            p21.store(22)
+            p22.store(23)
+            p23.store(24)
+            p24.store(25)
+            p25.store(26)
+            p26.store(27)
+            p27.store(28)
+            p28.store(29)
+            p29.store(30)
+            p30.store(31)
+            p31.store(32)
+            p32.store(33)
+            p33.store(34)
+            p34.store(35)
+            p35.store(36)
+            p36.store(37)
+            p37.store(38)
+            p38.store(39)
+            p39.store(40)
+            p40.store(41)
+            p41.store(42)
+            p42.store(43)
+            p43.store(44)
+            p44.store(45)
+            p45.store(46)
+            p46.store(47)
+            p47.store(48)
+            p48.store(49)
+            p49.store(50)
+            p50.store(51)
+            p51.store(52)
+            p52.store(53)
+            p53.store(54)
+            p54.store(55)
+            p55.store(56)
+            p56.store(57)
+            p57.store(58)
+            p58.store(59)
+            p59.store(60)
+            p60.store(61)
+            p61.store(62)
+            p62.store(63)
+            p63.store(64)
+            ro dt = fiber_wake_token()
+            d_scope.store(dt.scope)
+            d_slot.store(dt.slot)
+            phase.store(1)
+            match fiber_park_until(|| d_go.load() == 1, Some(10.to_seconds())) {
+                ParkOutcome.ParkWoken => {}
+                ParkOutcome.ParkTimedOut => { panic("creator timed out") }
+            }
+            supervised {
+                spawn {
+                    k_flag.store(0)
+                    k_woken.store(0)
+                    k_scope.store(fiber_wake_token().scope)
+                    k_slot.store(fiber_wake_token().slot)
+                    k_ready.store(1)
+                    match fiber_park_until(|| k_flag.load() == 1, Some(2.to_seconds())) {
+                        ParkOutcome.ParkWoken => { k_woken.store(1) }
+                        ParkOutcome.ParkTimedOut => { k_woken.store(0) }
+                    }
+                }
+                while k_ready.load() == 0 {
+                    runtime.yield()
+                }
+                for i in 0..300 {
+                    fiber_wake(WakeToken(a_scope.load(), a_slot.load()))
+                    runtime.yield()
+                }
+                k_flag.store(1)
+                fiber_wake(WakeToken(k_scope.load(), k_slot.load()))
+            }
+        }
+        while phase.load() < 1 {
+            runtime.yield()
+        }
+        for i in 0..50 {
+            runtime.yield()
+        }
+        supervised {
+            spawn {
+                ro at = fiber_wake_token()
+                a_scope.store(at.scope)
+                a_slot.store(at.slot)
+                match fiber_park_until(|| a_calls.fetch_add(1) > 0, None) {
+                    ParkOutcome.ParkWoken => {}
+                    ParkOutcome.ParkTimedOut => {}
+                }
+            }
+        }
+        supervised {
+            spawn {
+                p0.store(1)
+                p1.store(2)
+                p2.store(3)
+                p3.store(4)
+                p4.store(5)
+                p5.store(6)
+                p6.store(7)
+                p7.store(8)
+                for i in 0..2000 {
+                    runtime.yield()
+                }
+            }
+            spawn {
+                runtime.yield()
+            }
+        }
+        d_go.store(1)
+        fiber_wake(WakeToken(d_scope.load(), d_slot.load()))
+    }
+    if k_woken.load() == 0 { 1 } else { 0 }
+}
+
+fn main() Io -> () {
+    ro total = attempt0() + attempt1() + attempt2() + attempt3() + attempt4() + attempt5() + attempt6() + attempt7() + attempt8() + attempt9() + attempt10() + attempt11() + attempt12() + attempt13() + attempt14() + attempt15() + attempt16() + attempt17() + attempt18() + attempt19()
+    println("stale carrier lost=${total} of 20")
+}

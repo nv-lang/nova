@@ -378,6 +378,20 @@ static inline void _nova_park_clear_slot(NovaFiberQueue* scope, int slot) {
         __atomic_compare_exchange_n(
             (volatile bool*)nova_sched_parked_at(st, slot), &exp_t, false,
             false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+        /* The carrier leaves with the flag. Left behind, it keeps naming this
+         * coroutine after the cell is freed and handed to another fiber: a
+         * hint aimed at the old cell then resolves a dead coroutine whose
+         * context block the new owner has inherited (registry 221.1,
+         * nested-scope-channel-hang). Cleared only while it still names us:
+         * the goready winner may have cleared it, or the cell may already be
+         * someone else's. */
+        mco_coro* co = mco_running();
+        mco_coro** pco = co ? nova_sched_parked_co_at(st, slot) : NULL;
+        if (pco) {
+            mco_coro* exp_co = co;
+            __atomic_compare_exchange_n(pco, &exp_co, NULL,
+                false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+        }
     }
 }
 
@@ -504,6 +518,17 @@ static inline void nova_sched_wake(NovaFiberQueue* scope, int slot) {
      * nova_goready, the by-co single-winner. */
     mco_coro** pco = nova_sched_parked_co_at(st, slot);
     mco_coro* co = pco ? __atomic_load_n(pco, __ATOMIC_ACQUIRE) : NULL;
+    /* The carrier is trusted only while it still names the owner recorded
+     * for the cell. A carrier left by a fiber that returned through the
+     * post-mark path names a dead coroutine; its context block may by now be
+     * another fiber's, and goready would flip THAT fiber to DISPATCHED and
+     * drop it from every queue (rule В2: a wake by cell verifies its
+     * carrier). Drop it from the cell; the flag is cleared by the owner. */
+    if (co && (slot >= __atomic_load_n(&scope->count, __ATOMIC_ACQUIRE)
+               || __atomic_load_n(&scope->fibers[slot], __ATOMIC_ACQUIRE) != co)) {
+        __atomic_compare_exchange_n(pco, &co, NULL, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+        return;
+    }
     if (co) nova_goready(co);
 }
 
