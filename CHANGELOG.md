@@ -37,6 +37,10 @@ its own notes in `docs/dev/`.
   interleaved 2x7 runs, 400,000 values through a 64-slot channel,
   4 producers x 4 consumers): nvchan ~121-125 ms against ~141-173 ms for
   the built-in `Channel` -- 15-30% faster, zero freezes (plan 244, step 3).
+- The `std.concurrency.nvchan` property setters follow the one-name rule
+  (D84, D117): `SelectArms.set_arm_at(i, v)` is the fluent writer
+  `arm_at(i, v) -> @` of the reader `arm_at(i)`, and `SelectRecv.set_pos`
+  with `SelectSend.set_pos` are `pos(v) -> @`. The old names are gone.
 
 ### Fixed
 

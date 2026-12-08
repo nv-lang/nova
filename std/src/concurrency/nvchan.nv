@@ -342,7 +342,7 @@ fn SelectArms @arm_at(i int) -> int {
     }
 }
 
-fn SelectArms mut @set_arm_at(i int, v int) -> () {
+fn SelectArms mut @arm_at(i int, v int) -> @ {
     if i < SELECT_INLINE_ARMS {
         @inline_arms[i] = v
     } else {
@@ -387,8 +387,8 @@ export fn SelectArms mut @start() -> () {
         rng = rng ^ (rng >> 27)
         ro j = (rng % ((i + 1) as u64)) as int
         ro tmp = @arm_at(i)
-        @set_arm_at(i, @arm_at(j))
-        @set_arm_at(j, tmp)
+        @arm_at(i, @arm_at(j))
+        @arm_at(j, tmp)
         i -= 1
     }
     @pos = 0
@@ -522,8 +522,8 @@ export fn SelectRecv[T] mut @probe(mut ch Chan[T]) -> int {
 export fn SelectRecv[T] @unwrap() -> T =>
     @slot ?? panic("select: the arm won without a value")
 
-fn SelectRecv[T] mut @set_pos(pos int) -> () {
-    @pos = pos
+fn SelectRecv[T] mut @pos(v int) -> @ {
+    @pos = v
 }
 
 /// Unlink the arm from its channel and drop its references. A non-winning
@@ -857,7 +857,7 @@ fn Chan[T] mut @select_unlink_recv(pos int) -> () {
     mut k = pos
     while k < @recv_waiters.len() {
         mut w = @recv_waiters[k]
-        w.set_pos(k)
+        w.pos(k)
         k += 1
     }
 }
@@ -922,8 +922,8 @@ export fn SelectSend[T] mut @probe(mut ch Chan[T]) -> int {
 fn SelectSend[T] @take_value() -> T =>
     @val ?? panic("select: send arm without a value")
 
-fn SelectSend[T] mut @set_pos(pos int) -> () {
-    @pos = pos
+fn SelectSend[T] mut @pos(v int) -> @ {
+    @pos = v
 }
 
 /// Unlink the arm and drop its references; returns 1 when the waiter is
@@ -998,7 +998,7 @@ fn Chan[T] mut @select_unlink_send(pos int) -> () {
     mut k = pos
     while k < @send_waiters.len() {
         mut w = @send_waiters[k]
-        w.set_pos(k)
+        w.pos(k)
         k += 1
     }
 }
