@@ -71,6 +71,10 @@ struct NovaWorker {
     mco_coro**        wake_pending;
     int               wake_pending_count;
     int               wake_pending_cap;
+    /* Rule V8 (stop is a state): fibers this worker's stop tail took off a
+     * queue and will never run again (resumed, then parked or yielded).
+     * Owner-only plain int; nova_runtime_shutdown reads it after the join. */
+    int               stop_abandoned;
     /* Plan 44.7: preemption. `current_fiber_start` — uv_hrtime() snapshot,
      * записанный worker loop'ом перед mco_resume, обнуляемый после. sysmon
      * thread читает его, и если worker крутит одну fiber'у дольше
@@ -1140,6 +1144,68 @@ static void _nova_resume_save_ctx_tls(void* vctx) {
     }
 }
 
+/* Rule V8 — ONE post-resume classification for all three ctx-based resume
+ * sites (the main loop below, its stop tail and _worker_run_one_fiber used
+ * to carry three copies that had drifted apart). Caller passes an outcome
+ * with `ro.owned == true` and must not touch `co` otherwise.
+ *
+ * `draining` is the stop tail. Nothing the tail takes off a queue goes back:
+ * the tail re-queues nothing and services no timers, so a fiber that parks
+ * or yields there is abandoned. It is COUNTED (the report is printed by
+ * nova_runtime_shutdown after the join), never re-pushed and never left in
+ * an unaccounted queue. */
+static void _worker_after_resume(NovaWorker* w, mco_coro* co, NovaResumeOutcome ro,
+                                 int draining) {
+    if (ro.dead) {
+        /* Plan 83.4.5.8 (2026-05-24): grab ctx pointer ДО mco_destroy
+         * (destroy frees co, не ctx — separate allocations). All ctx
+         * allocated через nova_alloc_uncollectable под armed M:N
+         * (codegen emit_spawn / emit_detach choice based on
+         * nova_runtime_is_initialized()). Free здесь — гарантирует
+         * lifecycle ends точно когда fiber finishes.
+         *
+         * Snapshot adoption note (init_snapshot): moved to
+         * scope->fiber_effect_snapshot[slot] by the preamble; nothing
+         * to free here (see nova_scope_sweep_dead_child doc). */
+        NovaSpawnCtxBase* dead_ctx = (NovaSpawnCtxBase*)mco_get_user_data(co);
+        nova_fiber_state_store(co, NOVA_FIBER_STATE_DEAD);
+        mco_destroy(co);
+        if (dead_ctx) {
+            /* Plan 83.6: route через pool release. base->_nova_pool_size
+             * decides: pool route (size > 0, push back) либо direct
+             * Boehm free (size == 0).
+             * Plan 173.0 Ф.3 (A3.3, R1-guard): UNLESS this child failed
+             * under a supervised parent — then retain the ctx instead
+             * of releasing/recycling it (nova_scope_retain_or_release_
+             * child, fibers.h); nova_supervised_run_impl's decision-loop
+             * frees it later, after the failure has been observed. */
+            /* [196.6 / D466 §6 class]: unified sweep — retain/release +
+             * pending_sweeps release-decrement (scope-lifetime fence). */
+            nova_scope_sweep_dead_child(dead_ctx);
+        }
+    } else if (ro.parked) {
+        /* Parked: nova_sched_park уже store'ил PARKED state. dispatch_ready
+         * (through the wake CAS PARKED→IDLE) handles requeue + state. */
+        if (draining) w->stop_abandoned++;
+    } else {
+        /* Yielded (mco_status is MCO_SUSPENDED — the only other
+         * possibility for a fiber we just resumed ourselves): cooperative
+         * yield (preemption or runtime.yield) → RUNNING → IDLE. In the
+         * main loop the fiber goes to the yielded-FIFO, NOT the deque:
+         * re-pushing to the LIFO deque would make the worker immediately
+         * re-pop the same fiber, starving every peer below it (Plan 44.7).
+         * §447: IDLE is stored only when NOT parked — a genuinely parked
+         * fiber's PARKED state must survive, the waker's CAS PARKED→IDLE
+         * is the only legal transition out of it. */
+        nova_fiber_state_store(co, NOVA_FIBER_STATE_IDLE);
+        if (draining) {
+            w->stop_abandoned++;
+        } else {
+            _worker_yielded_push(w, co);
+        }
+    }
+}
+
 static void _worker_main(void* arg) {
     NovaWorker* w = (NovaWorker*)arg;
     _current_worker_id = w->id;
@@ -1453,57 +1519,19 @@ static void _worker_main(void* arg) {
             continue;
         }
 
-        if (ro.dead) {
-            /* Plan 83.4.5.8 (2026-05-24): grab ctx pointer ДО mco_destroy
-             * (destroy frees co, не ctx — separate allocations). All ctx
-             * allocated через nova_alloc_uncollectable под armed M:N
-             * (codegen emit_spawn / emit_detach choice based on
-             * nova_runtime_is_initialized()). Free здесь — гарантирует
-             * lifecycle ends точно когда fiber finishes.
-             *
-             * Snapshot adoption note (init_snapshot): moved to
-             * scope->fiber_effect_snapshot[slot] by the preamble; nothing
-             * to free here (see nova_scope_sweep_dead_child doc). */
-            NovaSpawnCtxBase* dead_ctx = (NovaSpawnCtxBase*)mco_get_user_data(co);
-            nova_fiber_state_store(co, NOVA_FIBER_STATE_DEAD);
-            mco_destroy(co);
-            if (dead_ctx) {
-                /* Plan 83.6: route через pool release. base->_nova_pool_size
-                 * decides: pool route (size > 0, push back) либо direct
-                 * Boehm free (size == 0).
-                 * Plan 173.0 Ф.3 (A3.3, R1-guard): UNLESS this child failed
-                 * under a supervised parent — then retain the ctx instead
-                 * of releasing/recycling it (nova_scope_retain_or_release_
-                 * child, fibers.h); nova_supervised_run_impl's decision-loop
-                 * frees it later, after the failure has been observed. */
-                /* [196.6 / D466 §6 class]: unified sweep — retain/release +
-                 * pending_sweeps release-decrement (scope-lifetime fence). */
-                nova_scope_sweep_dead_child(dead_ctx);
-            }
-        } else {
-            /* Yielded (mco_status is MCO_SUSPENDED — the only other
-             * possibility for a fiber we just resumed ourselves): if
-             * parked (timer/channel wait) → dispatch_ready re-queues. If
-             * not parked (cooperative yield via preemption or
-             * runtime.yield) → yielded-FIFO, NOT the deque. Re-pushing to
-             * the LIFO deque would make the worker immediately re-pop the
-             * same fiber, starving every peer below it (Plan 44.7). */
-            if (ro.parked) {
-                /* Parked: nova_sched_park уже store'ил PARKED state. dispatch_ready
-                 * (через wake CAS PARKED→IDLE) handle'ит requeue + state-transition. */
-            } else {
-                /* Voluntary yield: RUNNING → IDLE; push в yielded-FIFO. */
-                nova_fiber_state_store(co, NOVA_FIBER_STATE_IDLE);
-                _worker_yielded_push(w, co);
-            }
-        }
+        _worker_after_resume(w, co, ro, 0);
     }
 
     /* Cleanup — drain remaining items в deque + yielded-FIFO + runnext
      * (Plan 44.7, Plan 83.7).
      * Plan 83.4.5.7 (2026-05-23): CAS-guard для double-resume race.
      * Plan 83.4.5.8 (2026-05-24): free uncollectable ctx после mco_destroy.
-     * Plan 83.7 (2026-05-25): drain runnext priority slot. */
+     * Plan 83.7 (2026-05-25): drain runnext priority slot.
+     * Rule V8: wake_pending too. The list is the arrival queue of every
+     * cross-thread wake and every worker-bound spawn; a worker that sees
+     * `stop` before its next loop head used to leave it unclaimed and
+     * nova_runtime_shutdown freed it silently. An entry pushed after this
+     * tail's last look is counted by nova_runtime_shutdown under wake_mu. */
     while (true) {
         mco_coro* co = NULL;
         if (w->runnext) {
@@ -1513,7 +1541,24 @@ static void _worker_main(void* arg) {
         if (!co) co = nova_runq_get(&w->runq);
         if (!co) co = _worker_yielded_pop(w);
         if (!co) co = nova_globrunq_get_one(&_nova_global_runq); /* Ф.1: drain overflow */
+        if (!co) {
+            nova_mutex_lock(&w->wake_mu);
+            if (w->wake_pending_count > 0) {
+                co = w->wake_pending[0];
+                w->wake_pending_count--;
+                memmove(w->wake_pending, w->wake_pending + 1,
+                        (size_t)w->wake_pending_count * sizeof(mco_coro*));
+            }
+            nova_mutex_unlock(&w->wake_mu);
+        }
         if (!co) break;
+        /* Same slice start as the main loop (Plan 44.7): a clean preempt
+         * flag. Without the store a flag sysmon raised for the last
+         * main-loop fiber survived the exit from the loop, and the first
+         * fiber resumed here yielded at its first safepoint. */
+        __atomic_store_n(&w->preempt_flag, 0, __ATOMIC_RELAXED);  /* [M-211-preempt-flag-plain-race] */
+        __atomic_store_n(&w->current_fiber_start, uv_hrtime(), __ATOMIC_RELAXED);
+
         /* presume-cas-gate (221.1 №446/№447): same unified resume as the
          * main loop above — this closes TWO bugs this drain tail used to
          * have on its own:
@@ -1531,33 +1576,15 @@ static void _worker_main(void* arg) {
         NovaSpawnCtxBase* drain_base = (NovaSpawnCtxBase*)mco_get_user_data(co);
         NovaResumeOutcome ro = nova_resume_fiber(co, drain_base,
             _nova_resume_restore_ctx_tls, _nova_resume_save_ctx_tls);
+
+        __atomic_store_n(&w->current_fiber_start, 0, __ATOMIC_RELAXED);
+
         if (!ro.owned) {
             /* CAS lost, or co wasn't even SUSPENDED (duplicate pop) — not
              * ours to dispose. Don't touch co further. */
             continue;
         }
-        if (ro.dead) {
-            NovaSpawnCtxBase* dead_ctx = (NovaSpawnCtxBase*)mco_get_user_data(co);
-            nova_fiber_state_store(co, NOVA_FIBER_STATE_DEAD);
-            mco_destroy(co);
-            if (dead_ctx) {
-                /* Plan 83.6: pool release.
-                 * Plan 173.0 Ф.3 (A3.3, R1-guard): retain instead of
-                 * releasing if this child failed under a supervised parent
-                 * (see nova_scope_retain_or_release_child, fibers.h). */
-                /* [196.6 / D466 §6 class]: unified sweep — retain/release +
-                 * pending_sweeps release-decrement (scope-lifetime fence). */
-                nova_scope_sweep_dead_child(dead_ctx);
-            }
-        } else if (!ro.parked) {
-            /* Cooperative yield (not a genuine park) — §447: only store
-             * IDLE when NOT parked, mirroring the main loop / gopark
-             * protocol (runtime.c §1462-1469-equivalent, fibers.h). A
-             * genuinely parked fiber's PARKED state must survive untouched
-             * — the waker's CAS PARKED→IDLE is the only legal transition
-             * out of it. */
-            nova_fiber_state_store(co, NOVA_FIBER_STATE_IDLE);
-        }
+        _worker_after_resume(w, co, ro, 1);
     }
     _nova_active_slot = -1;
     /* Plan 44.7: worker thread exiting — its preempt_flag (in NovaWorker,
@@ -2071,6 +2098,18 @@ static void _ensure_materialized(void) {
 
 void nova_runtime_shutdown(void) {
     if (!_init_mu_inited) return;
+    /* Rule V8 (stop is a state): the pool is stopped by a thread that does
+     * not belong to it. From a fiber on a worker this call used to join the
+     * caller's own thread, then return into that fiber with `_workers`
+     * already freed — its TLS `_nova_preempt_ptr` still pointed into the
+     * freed array, and the first safepoint read freed memory (SIGSEGV, 5/5).
+     * Refuse and say so; the fiber keeps running. */
+    if (_current_worker_id >= 0) {
+        fprintf(stderr, "nova: runtime.shutdown() refused: called from a fiber on worker %d; "
+                        "the worker pool is stopped by the main thread only\n",
+                _current_worker_id);
+        return;
+    }
     nova_mutex_lock(&_init_mu);
     if (!_armed) {
         nova_mutex_unlock(&_init_mu);
@@ -2109,6 +2148,28 @@ void nova_runtime_shutdown(void) {
     /* Join. */
     for (int i = 0; i < _n_workers; i++) {
         uv_thread_join(&_workers[i].thread);
+    }
+
+    /* Rule V8 — every fiber is accounted for. A stop tail re-queues
+     * nothing: a fiber that parked or yielded inside it, and an entry that
+     * reached wake_pending after the tail's last look, will never run.
+     * Nothing here decides what their waiters do (no shutdown norm yet —
+     * mn-coding-conventions.md §16.1); the report only ends the silence. */
+    {
+        int abandoned = 0;
+        int unclaimed = 0;
+        for (int i = 0; i < _n_workers; i++) {
+            abandoned += _workers[i].stop_abandoned;
+            nova_mutex_lock(&_workers[i].wake_mu);
+            unclaimed += _workers[i].wake_pending_count;
+            nova_mutex_unlock(&_workers[i].wake_mu);
+        }
+        if (abandoned + unclaimed > 0) {
+            fprintf(stderr,
+                    "nova: runtime shutdown: %d fiber(s) never ran again: "
+                    "%d parked or yielded in the stop tail, %d left in a wake queue\n",
+                    abandoned + unclaimed, abandoned, unclaimed);
+        }
     }
 
     /* Plan 82 Ф.3: worker-потоки join'нуты (мертвы) — освободить их
@@ -2399,29 +2460,7 @@ static void _worker_run_one_fiber(NovaWorker* w, mco_coro* co) {
 
     if (!ro.owned) return;  /* другой owner, или co не был SUSPENDED: skip dispose */
 
-    if (ro.dead) {
-        NovaSpawnCtxBase* dead_ctx = (NovaSpawnCtxBase*)mco_get_user_data(co);
-        nova_fiber_state_store(co, NOVA_FIBER_STATE_DEAD);
-        mco_destroy(co);
-        if (dead_ctx) {
-            /* Plan 173.0 Ф.3 (A3.3, R1-guard): retain instead of releasing
-             * if this child failed under a supervised parent (see
-             * nova_scope_retain_or_release_child, fibers.h). */
-            /* [196.6 / D466 §6 class]: unified sweep — see nova_scope_sweep_dead_child. */
-            nova_scope_sweep_dead_child(dead_ctx);
-        }
-    } else {
-        /* Yielded (the only other possibility post-resume): */
-        if (ro.parked) {
-            /* Parked: dispatch_ready (via nova_sched_wake timer/channel cb)
-             * will re-queue when ready. No action here. */
-        } else {
-            /* Voluntary yield: push to yielded-FIFO (not deque — avoids
-             * LIFO starvation, matches _worker_main behavior). */
-            nova_fiber_state_store(co, NOVA_FIBER_STATE_IDLE);
-            _worker_yielded_push(w, co);
-        }
-    }
+    _worker_after_resume(w, co, ro, 0);
 }
 
 /* [PERMANENT REGRESSION PROBE — 221.1 №446] trivial fiber body — returns
