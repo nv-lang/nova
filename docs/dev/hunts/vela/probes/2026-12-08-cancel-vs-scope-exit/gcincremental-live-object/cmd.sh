@@ -1,18 +1,24 @@
 #!/usr/bin/env bash
 # Проба «gcincremental-live-object»: собрать полный носитель
-# «cancel-vs-handoff-segv» из дерева $NOVA_REPO_ROOT и сравнить число падений
-# при NOVA_MAXPROCS=4 в трёх режимах сборщика, N прогонов на режим:
-#   1) режим по умолчанию рантайма;
-#   2) NOVA_GC_INCREMENTAL=0 (полный сборщик);
-#   3) GC_DONT_GC=1 (сборщик выключен).
-# Выход 0 — в режиме по умолчанию падений больше, чем в режимах 2 и 3, и там
-# их ноль: живые объекты теряет инкрементальный сборщик, а не гонка. Выход 1 —
-# режимы не различаются (на машине, где libgc отвечает GC_PROTECTS_NONE, но
-# следит за записью, так и должно быть). Прямое доказательство — патч
-# dlink.patch рядом: исчезающая ссылка Boehm на каждый выросший массив
-# записей латча; применяется вручную (git apply dlink.patch), сборка и прогоны
-# носителя печатают «DLINK MIDRUN … TAKEN by the collector», затем
-# git apply -R dlink.patch. Патч меняет рантайм — только во временном дереве.
+# «cancel-vs-handoff-segv» из дерева $NOVA_REPO_ROOT и сравнить его при
+# NOVA_MAXPROCS=2 в режимах сборщика NOVA_GC_INCREMENTAL=1 (инкрементальный
+# включён явно) и =0 (полный), N прогонов на режим. Считаются падения (код 139)
+# и висения (код 124). Выход 0 — дефект жив: при =1 есть падение или вис, при
+# =0 их нет. Выход 1 — режимы не различаются: на дереве со смягчением
+# alloc_boehm.c так и должно быть, а на дереве без исправления гонки токена
+# (до 9b43c2238) носитель красен в обоих режимах (другая запись реестра).
+#
+# История: первая версия считала только падения при NOVA_MAXPROCS=4 и была
+# слабым носителем (0 из 12 у координатора в трёх режимах); с NOVA_MAXPROCS=2
+# нить WG сняла 22 ok / 3 SIGSEGV / 5 висов из 30 при =1 и 30 / 0 / 0 при =0.
+# Та же проба в каталоге hunts/vela/probes/2026-12-08-gc-incremental-roots/
+# (cmd.sh) — носитель записи о SIGSEGV, зависящем от инкрементального режима.
+#
+# Прямое доказательство утраты — патч dlink.patch рядом: исчезающая ссылка
+# Boehm на каждый выросший массив записей латча; применяется вручную
+# (git apply dlink.patch), сборка и прогоны носителя печатают «DLINK MIDRUN …
+# TAKEN by the collector», затем git apply -R dlink.patch. Патч меняет
+# рантайм — только во временном дереве.
 set -uo pipefail
 ROOT="${NOVA_REPO_ROOT:?укажи корень репозитория}"
 # `nova build` ищет nova.toml от текущего каталога: собираем из корня.
@@ -23,17 +29,15 @@ NOVA="$ROOT/nova-cli/target/release/nova"
 "$NOVA" build \
     "$ROOT/docs/dev/hunts/vela/probes/2026-12-08-cancel-vs-scope-exit/cancel-vs-handoff-segv/cancel-vs-handoff-segv.nv" \
     -o "$BIN/probe" >/dev/null 2>&1 || { echo "проба: сборка не удалась"; exit 1; }
-count() { # $1 = режим для отчёта; остальное — окружение; печатает число падений
-    local label="$1"; shift
-    local bad=0 rc
+count() { # $1 = режим для отчёта; $2 = NOVA_GC_INCREMENTAL; печатает число отказов
+    local label="$1" bad=0 rc
     for i in $(seq 1 "$N"); do
-        env NOVA_MAXPROCS=4 "$@" timeout 20 "$BIN/probe" >/dev/null 2>&1; rc=$?
-        case "$rc" in 0|124) ;; *) bad=$((bad+1));; esac
+        env NOVA_MAXPROCS=2 NOVA_GC_INCREMENTAL="$2" timeout 20 "$BIN/probe" >/dev/null 2>&1; rc=$?
+        case "$rc" in 139|124) bad=$((bad+1));; esac
     done
-    echo "проба: $label — падений $bad из $N (NOVA_MAXPROCS=4)"
+    echo "проба: $label — падений и висов $bad из $N (NOVA_MAXPROCS=2)"
     LAST="$bad"
 }
-count "режим по умолчанию" NOVA_GC_INCREMENTAL=1; d="$LAST"
-count "NOVA_GC_INCREMENTAL=0" NOVA_GC_INCREMENTAL=0; a="$LAST"
-count "GC_DONT_GC=1" GC_DONT_GC=1; b="$LAST"
-[ "$d" -gt "$a" ] && [ "$d" -gt "$b" ] && [ "$a" -eq 0 ] && [ "$b" -eq 0 ]
+count "NOVA_GC_INCREMENTAL=1" 1; d="$LAST"
+count "NOVA_GC_INCREMENTAL=0" 0; a="$LAST"
+[ "$d" -gt 0 ] && [ "$a" -eq 0 ]
