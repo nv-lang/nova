@@ -460,7 +460,7 @@ export fn SelectArms mut @finish(probed int, dead int, has_default bool) -> int 
     if probed >= 0 {
         return probed
     }
-    if n == 0 {
+    if n == 0 && !has_default {
         panic("select: no enabled arm")
     }
     if !has_default {
