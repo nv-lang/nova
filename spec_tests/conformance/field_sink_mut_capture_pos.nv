@@ -21,14 +21,19 @@
 // The `let`-binding form is both the codegen-SAFE idiom AND is tracked by
 // `spawn_tainted_fields_of_module` the same way a for-loop's own pattern
 // variable already is (see the module doc comment on that pre-pass).
+//
+// Plan 279 (D493, amendment 2026-12-08): `@run()` executes the field in a
+// `spawn` body, so the stored slot has to forbid the marker itself — the two
+// field rows and the `@set` parameters that fill them are written
+// `fn() forbid Exclusive -> ()` (point «(г) поле», D4).
 
 module spec_tests.conformance
 
-type S1aFieldSinkHandlerShare { mut on_error fn() -> () }
+type S1aFieldSinkHandlerShare { mut on_error fn() forbid Exclusive -> () }
 
 fn S1aFieldSinkHandlerShare.new() -> S1aFieldSinkHandlerShare => { on_error: || {} }
 
-fn S1aFieldSinkHandlerShare mut @set(f fn() -> ()) -> () {
+fn S1aFieldSinkHandlerShare mut @set(f fn() forbid Exclusive -> ()) -> () {
     @on_error = f
 }
 
@@ -56,11 +61,11 @@ fn S1aFieldSinkLog mut @append(msg str) -> () {
     g.unlock()
 }
 
-type S1aFieldSinkHandlerLog { mut on_done fn() -> () }
+type S1aFieldSinkHandlerLog { mut on_done fn() forbid Exclusive -> () }
 
 fn S1aFieldSinkHandlerLog.new() -> S1aFieldSinkHandlerLog => { on_done: || {} }
 
-fn S1aFieldSinkHandlerLog mut @set(f fn() -> ()) -> () {
+fn S1aFieldSinkHandlerLog mut @set(f fn() forbid Exclusive -> ()) -> () {
     @on_done = f
 }
 

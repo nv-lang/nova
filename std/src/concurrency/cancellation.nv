@@ -2,7 +2,7 @@
 // `CancelToken`.
 //
 // API (этот файл):
-//   race2[T](a fn() -> T, b fn() -> T) -> T
+//   race2[T](a fn() forbid Exclusive -> T, b fn() forbid Exclusive -> T) -> T
 //     — два fiber'а соревнуются, возвращается первый завершившийся;
 //       second отменяется через CancelToken. Аналог Go `select` для
 //       двух операций. (`race[T](competitors []fn() -> T)` — V2,
@@ -59,8 +59,13 @@ module concurrency.cancellation
 ///
 /// V2: `race[T](competitors []fn() -> T)` — deferred until array-of-closures
 /// support in a generic context (Plan 48 Ф.4).
+///
+/// Plan 279 (D493, amendment 2026-12-08): both competitors run in their own
+/// fiber, so each slot forbids the `Exclusive` marker. A closure that keeps
+/// an alias of a non-`#share` value is refused at the call site; the cure is
+/// shared state (`Mutex`, atomics, channel ends) or `consume`.
 #stable(since = "0.1")
-export fn race2[T](a fn() -> T, b fn() -> T) -> T {
+export fn race2[T](a fn() forbid Exclusive -> T, b fn() forbid Exclusive -> T) -> T {
     ro tok = CancelToken.new()
     // Победитель — через канал, НЕ mut-захват. Старый код
     // (`winner = Some(r)` из двух sibling-fiber'ов под

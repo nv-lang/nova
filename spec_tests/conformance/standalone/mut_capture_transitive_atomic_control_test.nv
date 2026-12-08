@@ -8,13 +8,18 @@
 // именно в отсутствии синхронизации у неудачного варианта, а не в баге
 // самого рантайма/спавна.
 //
+// Plan 279 (D493, amendment 2026-12-08): `f` is executed in a `spawn` body,
+// so its slot forbids the marker (`fn() forbid Exclusive -> ()`). The
+// closure below captures an `AtomicInt` — a `#share` type — so the compiler
+// does not infer the marker for it and it passes the contract.
+//
 // Бежит ARMED на дефолтном worker-count (M:N — периметр правила).
 
 module standalone.mut_capture_transitive_atomic_control_test
 
 import std.runtime.sync.{AtomicInt}
 
-fn parallel_spawn(f fn() -> (), n int, m int) {
+fn parallel_spawn(f fn() forbid Exclusive -> (), n int, m int) {
     supervised {
         for _ in 0..n {
             spawn {
