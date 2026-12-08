@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT after shutdown
+// EXPECT_STDOUT inner ran
+// EXPECT_STDOUT main done
+// EXPECT_STDERR runtime.shutdown() refused
+//
+// Rule V8 (stop is a state), W3: runtime.shutdown() called from a fiber that
+// runs on a worker must refuse with a diagnostic and return. Before the fix
+// the caller joined its own thread, came back into its fiber with the worker
+// array already freed, and its first safepoint read freed memory (SIGSEGV).
+// The refusal leaves the pool alone: the caller finishes, the sleeping child
+// finishes, the supervised area joins it. The inner sleep is the subject (a
+// child must be alive at the call).
+module standalone.runtime_shutdown_from_worker_fiber
+
+import std.runtime.runtime
+import std.time.duration
+
+fn main() Io -> () => {
+    supervised {
+        spawn {
+            spawn { 300.to_millis().sleep(); println("inner ran") }
+            100.to_millis().sleep()
+            runtime.shutdown()
+            println("after shutdown")
+        }
+    }
+    println("main done")
+}
