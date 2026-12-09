@@ -209,8 +209,8 @@ fn main() Io -> () {
 запрета не несёт. Переменная строки, инстанцированная аргументом,
 переносит эффекты аргумента; гарантия едет только через явный bound.
 Несколько эффектов в аргументе типа пишутся через пробел:
-`Handler[Net Time]`. Oracle реализует всё это за переключателем
-`NOVA_EXCLUSIVE`, по умолчанию выключенным.
+`Handler[Net Time]`. В Oracle нет переключателя для этого правила: путь
+маркера единственный (`NOVA_EXCLUSIVE` снят).
 [D446](decisions/06-concurrency.md#current-d446) ·
 [D493](decisions/04-effects.md#current-d493) · [D63](decisions/04-effects.md#current-d63).
 [Статус реализации](concurrency.ru.md).

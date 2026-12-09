@@ -207,8 +207,8 @@ argument at the place of use. A named function's own row carries no
 forbid. A row variable instantiated by an argument carries the
 argument's effects; a guarantee travels only through an explicit bound.
 Several effects in a type argument are written with spaces:
-`Handler[Net Time]`. Oracle implements all of this behind the
-`NOVA_EXCLUSIVE` switch, off by default.
+`Handler[Net Time]`. Oracle has no switch for this: the marker path is the
+only one (`NOVA_EXCLUSIVE` is gone).
 [D446](decisions/06-concurrency.md#current-d446) ·
 [D493](decisions/04-effects.md#current-d493) · [D63](decisions/04-effects.md#current-d63).
 [Implementation status](concurrency.md).

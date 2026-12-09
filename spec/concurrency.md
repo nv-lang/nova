@@ -118,6 +118,12 @@ the compiler; a named function that only calls a marked value in
 sequence does not declare it and gets no error.
 [D415](decisions/06-concurrency.md#current-d415) → [D446](decisions/06-concurrency.md#current-d446) → [D493](decisions/04-effects.md#current-d493)
 
+A function value is judged by the row of the slot it is read from, including a
+value reached through a parameter, a field, a local, a pattern or a factory.
+There is no separate opt-in mode for indirect calls: the former switch
+`NOVA_FIBER_INDIRECT` and its diagnostic `E_FIBER_INDIRECT_CALL` are gone.
+[D446](decisions/06-concurrency.md#current-d446)
+
 Oracle currently accepts `#share` as the author's assertion. The
 transition to a checked property requires compiler work. [Implementation status](decisions/README.md#consolidation-pilot)
 
