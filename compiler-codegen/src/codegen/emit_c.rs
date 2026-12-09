@@ -947,6 +947,14 @@ pub struct CEmitter {
     /// the declaration was already emitted above the setjmp. The name is removed
     /// from this set on first use so sibling scopes with the same name work normally.
     hoisted_let_vars: HashSet<String>,
+    // The locals of the C function being emitted and the ids of its C
+    // blocks open right now. `c_block_seq` only counts.
+    fn_locals: Vec<FrameLocal>,
+    c_open_blocks: Vec<u64>,
+    c_block_seq: u64,
+    c_brace_depth: usize,
+    c_fn_stack: Vec<OpenCFn>,
+    frame_typedef_seq: usize,
     /// Plan 72 P0 (E7201): variables whose declared Nova type is a protocol type
     /// (erased to void*). Maps var_name → protocol type name for diagnostics.
     /// Used to detect method calls on erased protocol values at compile time.
@@ -2561,7 +2569,23 @@ pub struct CEmitter {
 ///
 /// Plan 173 Ф.1 (#4): `errdefer`/`okdefer`/`defer |result|` ретрактнуты (D189);
 /// все defer'ы теперь плейн — бегут на ВСЕХ exit-paths. `DeferKind` и
-/// path-selective skip-логика удалены как мёртвая поверхность.
+/// A local the emitter declared in the C function being emitted, with the
+/// open C blocks at its declaration (one id per open brace). Registered so
+/// that a landing pad can re-read it after a longjmp (see
+/// `emit_landing_refresh`): C11 7.13.2.1p3 leaves a local changed between
+/// `setjmp` and `longjmp` indeterminate unless it is read back through a
+/// volatile access. `c_ty` names a typedef of its declared type.
+#[derive(Clone)]
+struct FrameLocal { c_name: String, c_ty: String, scope: Vec<u64> }
+
+/// A C function being emitted: the brace depth outside it, and the blocks
+/// and locals of the C function it was written into (see `track_c_blocks`).
+struct OpenCFn {
+    base_depth: usize,
+    outer_blocks: Vec<u64>,
+    outer_locals: Vec<FrameLocal>,
+}
+
 struct DeferEntry {
     /// C variable name of the `int` activation flag. Initialized to 0
     /// at block start; set to 1 inline at the defer's textual position
@@ -2869,6 +2893,12 @@ impl CEmitter {
             pattern_binding_overrides: RefCell::new(HashMap::new()),
             var_mutable: HashSet::new(),
             hoisted_let_vars: HashSet::new(),
+            fn_locals: Vec::new(),
+            c_open_blocks: Vec::new(),
+            c_block_seq: 0,
+            c_brace_depth: 0,
+            c_fn_stack: Vec::new(),
+            frame_typedef_seq: 0,
             protocol_vars: HashMap::new(),
             result_type_params: HashMap::new(),
             fn_result_type_params: HashMap::new(),
@@ -13617,6 +13647,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.line("} else {");
         self.indent += 1;
         // Interrupt path: read from the slot matching the category.
+        // Interrupt path: read from the slot matching the category.
+        self.emit_landing_refresh();
         match category {
             WithResultCategory::IntLike | WithResultCategory::UnitVoid => {
                 self.line(&format!("{} = {iframe}.value;", result_tmp, iframe = iframe));
@@ -13640,6 +13672,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             self.line("} else {");
             self.indent += 1;
             // Plan 173 Ф.2.C: fail-frame caught a throw. Раньше здесь был
+            // Plan 173 Ф.2.C: fail-frame caught a throw. Раньше здесь был
+            self.emit_landing_refresh();
             // дублированный per-kind dispatch (if CANCEL {…throw_cancel…} /
             // if PANIC {…rethrow…} / USER default) — класс дефекта «кадр забыл
             // kind» ([M-172-with-fail-swallows-panic]). Теперь: пометить `caught`
@@ -14826,6 +14860,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.line("} else {");
         self.indent += 1;
         self.line("/* [221.1 №431] late cancel with no handler — retire THIS fiber only */");
+        self.line("/* [221.1 №431] late cancel with no handler — retire THIS fiber only */");
+        self.emit_landing_refresh();
         self.line("_nova_fail_top = NULL;");
         self.line("_nova_interrupt_top = NULL;");
         self.line("_nova_current_handler_iframe = NULL;");
@@ -15532,6 +15568,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.line("} else {");
         self.indent += 1;
         self.line("nova_fail_pop();");
+        self.line("nova_fail_pop();");
+        self.emit_landing_refresh();
         // D61: distinguish real error from cross-mco-boundary `interrupt v`
         // (nova_interrupt sets the sentinel message "__nova_interrupt__" and
         // populates scope->interrupt_pending/interrupt_value). For interrupt
@@ -16121,6 +16159,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             self.indent -= 1;
             self.line("} else {");
             self.indent += 1;
+            self.emit_landing_refresh();
             self.line(&format!("nova_fail_pop();"));
             self.line(&format!("nova_scope_disarm_early_deadline({});", early_dl_var));
             if let Some(tv) = &cancel_tok_var {
@@ -16202,7 +16241,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             self.line("} else {");
             self.indent += 1;
             self.line("nova_fail_pop();");
+            self.line("nova_fail_pop();");
+            self.emit_landing_refresh();
             self.line(&format!("_nova_active_scope = {};", prev_scope_var));
+            self.line(&format!("_nova_active_scope = {};", prev_scope_var));
+            self.emit_landing_refresh();
             self.line(&format!(
                 "if ({f}.error_user_type_id == NOVA_TID_USER_TimeoutError) {{",
                 f = f
@@ -16223,6 +16266,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             self.indent -= 1;
             self.line("} else {");
             self.indent += 1;
+            self.emit_landing_refresh();
             self.line(&format!(
                 "nova_rethrow_scope({f}.error_msg.ptr, {f}.error_kind, \
                  {f}.error_user_payload, {f}.error_user_type_id, {f}.error_suppressed);",
@@ -16796,6 +16840,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.line("} else {");
         self.indent += 1;
         self.line("nova_fail_pop();");
+        self.line("nova_fail_pop();");
+        self.emit_landing_refresh();
         // Identical error routing to emit_spawn: interrupt sentinel passes
         // through silently; real errors (incl. the CANCEL thrown by recv when
         // a failing child auto-cancels the scope) are reported kinded.
@@ -31023,6 +31069,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.line("} else {");
         self.indent += 1;
         self.line("nova_fail_pop();");
+        self.line("nova_fail_pop();");
+        self.emit_landing_refresh();
         self.line("if (_ff.error_msg.ptr && _ff.error_msg.len == 18 && memcmp(_ff.error_msg.ptr, \"__nova_interrupt__\", 18) == 0) {");
         self.indent += 1;
         self.line("/* interrupt: scope state already set, fiber dies cleanly (mirrors emit_spawn). */");
@@ -31534,6 +31582,186 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// Push a new defer scope onto the stack and emit its prologue:
     /// declaration of activation flags (zero-init), and the NovaFailFrame
     /// setjmp wrapper for errdefer-bearing blocks. Returns block_id.
+    /// Follow the C blocks of the emitted text and the C functions. Every
+    /// `{` outside a string, a character literal and a comment opens a
+    /// block and gets an id, every `}` closes the innermost one.
+    ///
+    /// A function header -- column 0, ends with `{`, or any brace that opens
+    /// from depth 0 -- starts a C function. The emitter writes nested C
+    /// functions (a spawn or lambda body, a method instantiated on the way)
+    /// while the enclosing one is still being emitted, so the new function
+    /// hides the enclosing function's locals: a landing pad of the inner
+    /// one must not name them. When the function's own brace closes they
+    /// come back.
+    fn track_c_blocks(&mut self, s: &str) {
+        let mut started = false;
+        if self.indent == 0 && s.ends_with('{') {
+            self.start_c_fn();
+            started = true;
+        }
+        let b = s.as_bytes();
+        let mut i = 0usize;
+        while i < b.len() {
+            match b[i] {
+                b'/' if i + 1 < b.len() && b[i + 1] == b'/' => break,
+                b'/' if i + 1 < b.len() && b[i + 1] == b'*' => {
+                    match s[i + 2..].find("*/") {
+                        Some(k) => i += k + 4,
+                        None => break,
+                    }
+                }
+                b'"' | b'\'' => {
+                    let q = b[i];
+                    i += 1;
+                    while i < b.len() && b[i] != q {
+                        i += if b[i] == b'\\' { 2 } else { 1 };
+                    }
+                    i += 1;
+                }
+                b'{' => {
+                    if self.c_brace_depth == 0 && !started {
+                        self.start_c_fn();
+                    }
+                    started = false;
+                    self.c_brace_depth += 1;
+                    self.c_block_seq += 1;
+                    let id = self.c_block_seq;
+                    self.c_open_blocks.push(id);
+                    i += 1;
+                }
+                b'}' => {
+                    if self.c_brace_depth > 0 { self.c_brace_depth -= 1; }
+                    self.c_open_blocks.pop();
+                    if let Some(f) = self.c_fn_stack.last() {
+                        if f.base_depth == self.c_brace_depth {
+                            // The C function's own brace closed: the
+                            // enclosing one continues from where it stopped.
+                            let f = self.c_fn_stack.pop().unwrap();
+                            self.c_open_blocks = f.outer_blocks;
+                            self.fn_locals = f.outer_locals;
+                        }
+                    }
+                    i += 1;
+                }
+                _ => i += 1,
+            }
+        }
+    }
+
+    /// A C function begins: remember the enclosing function's blocks and
+    /// locals (empty for a top-level one) and start clean.
+    fn start_c_fn(&mut self) {
+        let outer_blocks = std::mem::take(&mut self.c_open_blocks);
+        let outer_locals = std::mem::take(&mut self.fn_locals);
+        self.c_fn_stack.push(OpenCFn {
+            base_depth: self.c_brace_depth,
+            outer_blocks,
+            outer_locals,
+        });
+    }
+
+    /// A declaration line of the emitted C: `<type> <name> = ...`. Only the
+    /// shape is recognised -- identifiers and stars before the name, no
+    /// brackets, parens or member access on the left of `=` -- so an
+    /// assignment, a `for` header, a member store and a designated
+    /// initializer never pass. Returns the name and the declared type.
+    fn declared_local(s: &str) -> Option<(String, String)> {
+        let t = s.trim_start();
+        let c0 = t.chars().next()?;
+        if !(c0.is_ascii_alphabetic() || c0 == '_') || t.starts_with("typedef") {
+            return None;
+        }
+        let b = t.as_bytes();
+        let mut eq = None;
+        let mut i = 0usize;
+        while i + 1 < b.len() {
+            match b[i] {
+                b'=' => {
+                    if b[i + 1] != b'=' && (i == 0 || b[i - 1] != b'!' && b[i - 1] != b'<' && b[i - 1] != b'>' && b[i - 1] != b'=') {
+                        eq = Some(i);
+                    }
+                    break;
+                }
+                b'(' | b')' | b'[' | b']' | b'{' | b'}' | b';' | b':' | b',' | b'.' | b'?' | b'+' | b'-' | b'/' | b'%' | b'!' | b'<' | b'>' | b'&' | b'|' => break,
+                _ => {}
+            }
+            i += 1;
+        }
+        let eq = eq?;
+        let lhs = t[..eq].trim_end();
+        let (ty, name) = lhs.rsplit_once(char::is_whitespace)?;
+        if name.is_empty()
+            || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+            || !name.chars().next().unwrap().is_ascii_alphabetic() && name.chars().next().unwrap() != '_'
+            || ty.is_empty()
+            || !ty.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '*' || c == ' ')
+            || ty.ends_with('*') && ty.contains(char::is_whitespace) && !ty.trim_end_matches(" *").chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        {
+            return None;
+        }
+        // `return x = 1;`-like statements: a keyword where a type should be.
+        if ["return", "else", "do", "case", "goto", "sizeof"].contains(&ty) {
+            return None;
+        }
+        Some((name.to_string(), ty.to_string()))
+    }
+
+    /// Remember a `mut` local just declared in the C function being emitted,
+    /// so that a landing pad re-reads it after a longjmp. Only `mut` ones:
+    /// a `ro` local never changes after its `setjmp`, and pinning every
+    /// local to memory would cost an optimized build its registers. The
+    /// declared type gets a private typedef: the re-read casts the address,
+    /// and a typedef keeps that well-formed for any declarator. An array is
+    /// left alone -- it cannot be assigned to, and its elements are read in
+    /// place. Emitter temporaries (`_nv_` names) are not user state.
+    fn register_frame_local(&mut self, s: &str) {
+        let Some((name, ty)) = Self::declared_local(s) else { return };
+        let raw = self.var_mutable.contains(&name)
+            || Self::mangle_field_name(&name) != name
+                && self.var_mutable.contains(&Self::mangle_field_name(&name));
+        if !raw || name.starts_with("_nv_") {
+            return;
+        }
+        self.register_frame_name(name, ty);
+    }
+
+    /// Record one local under a private typedef of its type. An array is
+    /// left alone: it cannot be assigned to, and its elements are read in
+    /// place.
+    fn register_frame_name(&mut self, name: String, ty: String) {
+        if name.is_empty() || ty.is_empty() || ty.contains('[') {
+            return;
+        }
+        self.frame_typedef_seq += 1;
+        let td = format!("_nv_lvt_{}", self.frame_typedef_seq);
+        let indent = "    ".repeat(self.indent);
+        let _ = writeln!(self.out, "{}typedef {} {};", indent, ty, td);
+        let scope = self.c_open_blocks.clone();
+        self.fn_locals.push(FrameLocal {
+            c_name: name, c_ty: td, scope });
+    }
+
+    /// Emit, at the entry of a landing pad, a re-read of every local of the
+    /// C function that is in scope there: `x = *(volatile T *)&x`. After a
+    /// longjmp an optimized build otherwise keeps serving the value `x` had
+    /// before the `setjmp` -- in a register or in a cached load -- while the
+    /// real one moved on (a cleanup wrote it, the body wrote it). The volatile
+    /// access is also what keeps the local in memory at all. A local counts
+    /// as in scope when every C block open at its declaration is open now.
+    /// Registry 221.1 No.691.
+    fn emit_landing_refresh(&mut self) {
+        let open = &self.c_open_blocks;
+        let mut lines: Vec<String> = Vec::new();
+        for l in self.fn_locals.iter().rev() {
+            if open.starts_with(&l.scope) {
+                lines.push(format!("{} = *(volatile {} *)&{};", l.c_name, l.c_ty, l.c_name));
+            }
+        }
+        if lines.is_empty() { return; }
+        self.line("/* re-read the locals: the jump restored their old register values */");
+        for l in lines { self.line(&l); }
+    }
+
     fn enter_defer_scope(&mut self, block: &Block, is_loop_body: bool) -> usize {
         if !Self::block_has_defers(block) && !self.block_has_auto_cleanup_lets(block) {
             return 0;
@@ -31592,6 +31820,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                             self.line(&format!(
                                 "{} {} = {};  /* Plan 217: hoisted for auto-cleanup FAIL/INTERRUPT run-site */",
                                 init_c_type, name_c, init_expr));
+                            self.register_frame_name(name_c.clone(), init_c_type.clone());
                             self.hoisted_let_vars.insert(name.clone());
                             self.var_types.insert(name.clone(), init_c_type.clone());
                         }
@@ -31749,6 +31978,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                 // by the raw Nova name.
                                 self.line(&format!("{} {} = {};  /* hoisted for errdefer */",
                                     c_ty, Self::mangle_field_name(name), init));
+                                self.register_frame_name(Self::mangle_field_name(name), c_ty.clone());
                                 self.hoisted_let_vars.insert(name.clone());
                                 // [M-runtime-sync-guard-consume-p67] fix: the C-level
                                 // forward-decl above is not enough — the FAIL-path
@@ -31794,6 +32024,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.line(&format!("nova_fail_push(&{});", failframe_var));
         self.line(&format!("if (setjmp({}.jmp) != 0) {{", failframe_var));
         self.indent += 1;
+        self.indent += 1;
+        self.emit_landing_refresh();
         // Error path: invoke defer + errdefer; SKIP okdefer (D160: success-only).
         // Plan 100.4.4 (D161): per-defer NovaFailFrame wrap; LIFO continues
         // despite individual failures. Primary error = scope's outer fail-frame
@@ -31847,6 +32079,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             self.line("} else {");
             self.indent += 1;
             self.line("nova_fail_pop();");
+            self.line("nova_fail_pop();");
+            self.emit_landing_refresh();
             // Plan 173 Ф.2.B3-merge (D314 §4a): panic-dominance compose.
             self.emit_fail_cleanup_compose(&df, &failframe_var, &comp_chain_t);
             self.indent -= 1;
@@ -31883,6 +32117,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.line(&format!("nova_interrupt_push_defer(&{});", intframe_var));
         self.line(&format!("if (setjmp({}.jmp) != 0) {{", intframe_var));
         self.indent += 1;
+        self.indent += 1;
+        self.emit_landing_refresh();
         // Interrupt path: invoke defer (Plan 173 Ф.1 #4 — все defer'ы плейн,
         // бегут на interrupt так же как на normal/error exit).
         //
@@ -31942,6 +32178,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             self.line("} else {");
             self.indent += 1;
             self.line("nova_fail_pop();");
+            self.line("nova_fail_pop();");
+            self.emit_landing_refresh();
             // Cleanup failed while unwinding an interrupt-recovered error.
             self.line(&format!("if ({}.error_kind == NOVA_THROW_PANIC) {{", idf));
             self.indent += 1;
@@ -32075,6 +32313,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             self.line("} else {");
             self.indent += 1;
             self.line("nova_fail_pop();");
+            self.line("nova_fail_pop();");
+            self.emit_landing_refresh();
             // Plan 173 Ф.2.B3-merge (D314 §4a): panic-dominance. A cleanup that
             // PANICs dominates any prior cleanup-throw-primary (D13: panic =
             // abort-class bug > recoverable throw) — override the compose slot to
@@ -32866,6 +33106,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.line(&format!("nova_fail_push(&{});", failframe_var));
         self.line(&format!("if (setjmp({}.jmp) != 0) {{", failframe_var));
         self.indent += 1;
+        self.indent += 1;
+        self.emit_landing_refresh();
         // FAIL run-site: body threw/panicked/cancelled. Run the consume-cleanup
         // with the outcome derived from the fail-frame, compose per §4a; the
         // generic pop + rethrow below carries the primary (body-throw, or a
@@ -32902,6 +33144,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.line(&format!("nova_interrupt_push_defer(&{});", intframe_var));
         self.line(&format!("if (setjmp({}.jmp) != 0) {{", intframe_var));
         self.indent += 1;
+        self.indent += 1;
+        self.emit_landing_refresh();
         self.line(&format!("if ({}) {{", active));
         self.indent += 1;
         self.line(&format!("{} = 0;", active));
@@ -57943,6 +58187,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     }
 
     pub(crate) fn line(&mut self, s: &str) { // pub(crate) [fix #1361]: used by assoc_ro.rs
+        // The declaration is registered before the line is tracked: the
+        // typedef goes above it, into the scope the local is declared in.
+        self.register_frame_local(s);
+        self.track_c_blocks(s);
         let indent = "    ".repeat(self.indent);
         let _ = writeln!(self.out, "{}{}", indent, s);
     }

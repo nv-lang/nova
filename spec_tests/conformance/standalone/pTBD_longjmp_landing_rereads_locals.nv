@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT landing locals ok
+//
+// Registry 221.1 No.691: a local that changes between a `setjmp` and the
+// `longjmp` back onto it must be read back through a volatile access on the
+// landing pad. The emitter re-reads every local in scope at each landing:
+// a defer scope, a `with` handler, a consume scope.
+//
+// Each check moves a local and reads it where an optimized build used to
+// serve the value from before the `setjmp` -- an old register copy restored
+// by `longjmp`, or a cleanup skipped because its own "armed" flag read 0.
+//
+//   A. a `defer(o)` body writes a local on the failure path
+//   B. a plain `defer` on the failure path reads what the body wrote
+//   C. a consume cleanup runs exactly once on the failure path
+//   D. the same with a `with` block nested one C block deeper
+//
+// Red only under `--mode release`: at -O0 every local lives in memory.
+
+module standalone.pTBD_longjmp_landing_rereads_locals
+
+type LErr { msg str }
+
+fn l_throws() Fail[LErr] -> () {
+    throw LErr { msg: "boom" }
+}
+
+// A. The cleanup appends "F" on the failure path; the function returns the
+// local after the `with` block resumed.
+fn a_defer_outcome_writes() -> str {
+    mut trail = ""
+    with Fail = effect Fail { fail(_m) -> never { interrupt () } } {
+        defer(o ScopeOutcome) {
+            match o {
+                Success    => { trail += "S" }
+                Failure(_) => { trail += "F" }
+                Panic(_)   => { trail += "P" }
+            }
+        }
+        l_throws()
+    }
+    trail
+}
+
+// B. `n` changes after the defer is registered; the throw unwinds through
+// the defer, which must see the new value.
+fn b_defer_reads_body_write() -> int {
+    mut seen = 0
+    with Fail = effect Fail { fail(_m) -> never { interrupt () } } {
+        mut n = 0
+        defer { seen = n * 10 }
+        n = 7
+        l_throws()
+    }
+    seen
+}
+
+// D. The handler's effect runs on the landing pad of a `with` block that
+// sits one block deeper than the local it writes.
+fn d_nested_block() -> int {
+    mut acc = 0
+    if true {
+        with Fail = effect Fail { fail(_m) -> never { interrupt () } } {
+            defer(o ScopeOutcome) {
+                match o {
+                    Success    => { acc += 1 }
+                    Failure(_) => { acc += 3 }
+                    Panic(_)   => { acc += 5 }
+                }
+            }
+            l_throws()
+        }
+    }
+    acc
+}
+
+type LRes { ro id int }
+fn LRes.new(id int) -> LRes => { id }
+fn LRes consume @cleanup(_o ScopeOutcome) -> () => ()
+
+fn main() {
+    assert(a_defer_outcome_writes() == "F")
+    assert(b_defer_reads_body_write() == 70)
+    assert(d_nested_block() == 3)
+
+    // C. One clean cleanup dispatch on the failure path: the trace handler
+    // is the observable, as in f5_consume_exactly_once.
+    mut exit_calls = 0
+    with ResourceTrace = effect ResourceTrace {
+        on_resource_enter(_label) -> () { return () }
+        on_resource_exit(_label, _outcome, _duration_ms, _overrun) -> () {
+            exit_calls += 1
+            return ()
+        }
+    } {
+        with Fail = effect Fail { fail(_m) -> never { interrupt () } } {
+            consume r = LRes.new(8) { l_throws() }
+        }
+    }
+    assert(exit_calls == 1)
+
+    println("landing locals ok")
+}
