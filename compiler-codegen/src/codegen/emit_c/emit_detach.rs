@@ -307,7 +307,7 @@ impl CEmitter {
                 let _ = writeln!(self.lambda_forward_decls, "    {}* {};", ty, Self::mangle_field_name(cap));
             }
         }
-        let _ = writeln!(self.lambda_forward_decls, "}} {};", ctx_ty);
+        self.emit_spawn_ctx_typedef_close(&ctx_ty);
         let _ = writeln!(self.lambda_forward_decls,
             "{}void {}(mco_coro* _co);", self.top_level_storage(), detach_id);
 

@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// ENV NOVA_TEST_DRIVER_SLEEP_DOOR=1
+// EXPECT_STDOUT driver-sleep-door ok
+// EXPECT_STDERR driver sleep door: a job was published after the sleep declaration
+//
+// Rule V7 (the driver sleeps by a rule): a job published after the driver
+// declared its sleep, before it blocked, wakes the driver by its signal.
+//
+// The subject is the window between the driver's declaration "I sleep"
+// (the empty take, driver.c _nova_driver_take_jobs) and its block in
+// uv_run(UV_RUN_ONCE). The test door (NOVA_TEST_DRIVER_SLEEP_DOOR, driver.c
+// _nova_driver_sleep_door_play) holds the driver there once: at its first
+// empty take after a processed batch, taken while no sleep timer is armed.
+// The driver blocks again only after a job was submitted: the submission
+// found the driver declared asleep, so the rule owes exactly one signal,
+// and the block must return for it.
+//
+// The sleeps are the subject: four of them, asked 5 ms, allowed 500 each.
+// Between two sleeps main and the child exchange a value over two channels
+// (request and reply) 100 times: a channel wait is a fiber park, the
+// driver takes no part in it,
+// and the hops hold the next publish back long after the fired timer --
+// otherwise main may submit the next sleep's job before the driver is back
+// from its block, and the door finds nothing to hold for. The door takes
+// the first empty take after a processed batch with no timer armed; the
+// next publish is then the next sleep, the one it holds for. The door is
+// one shot, so it plays for one of the four; every one is measured. A lost
+// signal is caught only by the driver's 1 s watchdog tick -- that sleep
+// takes about a second and the program fails. The door line is required:
+// without it the pass is vacuous (the door says so itself when no job
+// reached it).
+//
+// RED (the signal of a submission not sent / the counter not returned by
+// the take / the sleep not declared): a 5 ms sleep waits for the watchdog
+// tick, the program reports the overrun and fails. GREEN: about 5 ms each.
+
+module standalone.driver_sleep_door
+
+import std.time.duration
+
+fn main() Io -> () {
+    supervised {
+        ro req = Channel[int].new(1)
+        ro rsp = Channel[int].new(1)
+        spawn {
+            for _ in 0..400 {
+                match req.rx.recv() {
+                    Some(_) => {}
+                    None => {}
+                }
+                rsp.tx.send(1)
+            }
+        }
+        for _ in 0..4 {
+            ro t0 = Monotonic.now().nanos()
+            5.to_millis().sleep()
+            ro ms = (Monotonic.now().nanos() - t0) / 1000000
+            if ms >= 500 {
+                panic("driver-sleep-door: a 5 ms sleep took ${ms} ms — the driver slept through its signal")
+            }
+            for _ in 0..100 {
+                req.tx.send(1)
+                match rsp.rx.recv() {
+                    Some(_) => {}
+                    None => {}
+                }
+            }
+        }
+    }
+    println("driver-sleep-door ok")
+}

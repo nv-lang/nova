@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Проба «tail-send-join-hang» — носитель побочной находки нити CZ2 (вне её
+// территории, НЕ исправлена; реестр 221.1, запись «хвостовой send»).
+//
+// `ch.tx.send(1)` — ПОСЛЕДНЕЕ выражение тела `supervised`, его результат
+// отброшен. Ребёнок принимает и печатает «child done» (сообщение дошло), а
+// главный файбер области остаётся «припаркован», и join области не
+// возвращается: «after» не печатается, программа висит. Тот же `send` в
+// позиции оператора (`ro _ = ch.tx.send(1)`) или с любым оператором после
+// себя проходит. В сгенерированном C различие одно: в хвосте вызов эмиттится
+// как `_nova_sup_res_0 = nova_chan_writer_send(...); NOVA_DIRECT_AFTER();`
+// без прелюдии `(NOVA_DIRECT_AFTER(), вызов)`, которую имеет оператор.
+// Порог судит cmd.sh: код 0 за 10 с — прошёл, 124 — висение.
+module standalone.tail_send_join_hang
+
+fn main() Io -> () {
+    supervised {
+        ro ch = Channel[int].new(1)
+        spawn {
+            match ch.rx.recv() {
+                Some(_) => {}
+                None => {}
+            }
+            println("child done")
+        }
+        ch.tx.send(1)
+    }
+    println("after")
+}
