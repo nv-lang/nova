@@ -29136,17 +29136,25 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.line("}");
         self.line("/* Take the list under the lock and wake every record by pointer");
         self.line(" * under the same lock: a waiter leaves its record only by taking");
-        self.line(" * this lock, so the pointer names a fiber still inside its wait. */");
+        self.line(" * this lock, so the pointer names a fiber still inside its wait.");
+        self.line(" * The wake is deferred into the batch and dispatched right after");
+        self.line(" * the unlock (NOVA_DWAKE_EXIT): no fiber runs under this lock. */");
+        // The primitive behind `lock` (`<primitive>->mu`): what the deferred
+        // dispatch needs for its door check.
+        let prim = lock.trim_end_matches("->mu").to_string();
+        self.line("NOVA_DWAKE(_dw);");
         self.line("NovaOnceWaiter* _wk;");
         self.line(&format!("_wk = {waiters}; {waiters} = NULL;"));
         self.line("while (_wk) {");
         self.indent += 1;
         self.line("NovaOnceWaiter* _nx = _wk->next; _wk->next = NULL;");
-        self.line("_nova_node_wake(&_wk->node, NOVA_WAIT_GRANTED);");
+        self.line("_nova_node_wake(&_wk->node, NOVA_WAIT_GRANTED, &_dw);");
         self.line("_wk = _nx;");
         self.indent -= 1;
         self.line("}");
-        self.line(&format!("nova_park_mutex_unlock(&{lock});"));
+        self.line(&format!(
+            "NOVA_DWAKE_EXIT({prim}, &_dw, nova_park_mutex_unlock(&{lock}));"
+        ));
         self.line(&sub(rethrow));
         self.line(&sub(ret));
     }
