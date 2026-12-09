@@ -7,8 +7,6 @@
 // table of "`#share` and `Exclusive`"). Its row carries no marker, and the
 // boundary passes it.
 // Negative side: neg/exclusive_handler_literal_neg_marked.nv.
-//
-// Runs in both modes: without NOVA_EXCLUSIVE=1 nothing here is judged.
 
 module conformance.exclusive
 

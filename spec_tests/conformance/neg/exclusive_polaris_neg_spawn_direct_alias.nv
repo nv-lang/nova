@@ -4,7 +4,7 @@
 // the body of `spawn` writes a free `mut` variable of the enclosing scope.
 //
 // TODAY (Oracle 0.1.14, no E1-E3 code): rejected by D415 — the source control
-// of the probe, the same in both NOVA_FIBER_INDIRECT modes.
+// of the probe, whatever the old `NOVA_FIBER_INDIRECT` flag said.
 //
 // AFTER E3: unchanged for this pair — E3 does not alter the direct boundary;
 // the code becomes `E_FIBER_UNSAFE_CALL` once the boundary reads the row of

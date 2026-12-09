@@ -10,7 +10,7 @@
 // field as a read view and no marker was inferred (registry 221.1, plan
 // 279 P8). The scalar field of the same shape:
 // neg/exclusive_capture_field_neg_scalar.nv. The clean halves:
-// exclusive/exclusive_capture_field_pos.nv. Switched: `NOVA_EXCLUSIVE=1`.
+// exclusive/exclusive_capture_field_pos.nv.
 
 // EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_ARG
 

@@ -8,10 +8,6 @@
 // same boxed `excl_count`. The outer closure captures `excl_i`, the marker
 // travels with the value (D493 §4), and the boundary refuses the call —
 // the annotation does not erase it.
-//
-// Switched: fires only with NOVA_EXCLUSIVE=1.
-//
-//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
 
 // EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
 

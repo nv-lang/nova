@@ -16,12 +16,6 @@
 // the `NovaOpt_void_p` redefinition): `Option[fn() -> ()]` of a channel did
 // not compile in C. It is covered on its own by
 // standalone/chan_fn_value_call_pos.nv and its neighbours.
-//
-// Switched: the check runs only with NOVA_EXCLUSIVE=1; without it this file
-// compiles and runs the same.
-//
-//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
-
 module standalone.exclusive_channel_forbid_pos
 
 fn main() {

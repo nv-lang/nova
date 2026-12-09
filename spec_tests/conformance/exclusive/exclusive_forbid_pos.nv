@@ -4,7 +4,7 @@
 // positive side: values free of the marker are accepted by a contract
 // `forbid Exclusive`.
 //
-// E3 (NOVA_EXCLUSIVE=1): the parameter carries the contract now. What passes:
+// E3: the parameter carries the contract now. What passes:
 //   - a clean named fn — its row is its own;
 //   - a clean closure literal — no alias is captured, no marker is inferred;
 //   - a value read from a slot that forbids the marker itself — proven.

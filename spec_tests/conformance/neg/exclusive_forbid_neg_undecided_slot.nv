@@ -9,9 +9,7 @@
 // E3 (D493 §2 amendment 2026-12-08): the argument is read from a field
 // whose row has no `forbid Exclusive`, so nothing proves it free of the
 // marker — `Undecided` is refused at the contract (D3, `E_FIBER_UNSAFE_ARG`),
-// even though a clean fn was stored. Switched: fires only with
-// `NOVA_EXCLUSIVE=1`.
-
+// even though a clean fn was stored.
 // EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_ARG
 
 module neg.exclusive_forbid_neg_undecided_slot

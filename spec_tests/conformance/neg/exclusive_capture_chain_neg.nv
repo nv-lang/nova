@@ -8,8 +8,7 @@
 // E3 (D493 §4, amendment 2026-12-08): `excl_inner`'s row carries a written
 // `Exclusive`; the outer closure captures it and is marked through the
 // capture, so the boundary refuses `excl_outer()` (D4,
-// `E_FIBER_UNSAFE_CALL`). Before E3 Oracle was silent. Switched: fires only
-// with `NOVA_EXCLUSIVE=1`.
+// `E_FIBER_UNSAFE_CALL`). Before E3 Oracle was silent.
 
 // EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
 

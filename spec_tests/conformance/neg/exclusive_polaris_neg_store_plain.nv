@@ -6,18 +6,13 @@
 // the owner's example of 2026-12-08 (plan 279, R1): the marker is erased by
 // the plain slot, and the boundary has nothing to read.
 //
-// E3 (amendment 2026-12-08, NOVA_EXCLUSIVE=1, question No. 7 closed by the
+// E3 (amendment 2026-12-08, question No. 7 closed by the
 // industry model, variant B): the slot is `Undecided` at the boundary — D4,
 // `E_FIBER_UNSAFE_CALL`, naming the field the value was read from. The store
 // itself stays legal (D448: a slot without a requirement accepts any
 // compatible value); the cure is `forbid Exclusive` in the row of the field,
 // and the marked closure is then refused at the store (D3,
 // neg/exclusive_field_store_marked_neg.nv).
-
-// Switched: fires only with `NOVA_EXCLUSIVE=1`; `// ENV` does not reach the
-// type check, so the caller sets the variable:
-//
-//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
 
 // EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
 

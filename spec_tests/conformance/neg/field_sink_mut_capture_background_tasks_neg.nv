@@ -1,4 +1,4 @@
-// EXPECT_COMPILE_ERROR [E_CONCURRENT_MUT_CAPTURE]
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
 //
 // Plan S1a (D441 §5 "class «замыкание как ПОЛЕ структуры»" — реестр 221.1
 // №117/№242§3): the exact `BackgroundTasks` shape the spec names verbatim
@@ -26,6 +26,9 @@
 // The POS twin (`field_sink_mut_capture_pos.nv`) uses the codegen-SAFE
 // `let`-binding form instead, precisely because it must actually build.
 
+// Plan 279 П29: the old S1a write-site check (`E_CONCURRENT_MUT_CAPTURE` at
+// the store into the field) is gone. D493 judges the row of the slot where
+// its value is READ inside the boundary — `E_FIBER_UNSAFE_CALL` (Д4).
 module neg.field_sink_mut_capture_background_tasks_neg
 
 type FieldSinkBgTasks { mut tasks Vec[fn() -> ()] }
@@ -40,6 +43,7 @@ fn FieldSinkBgTasks @drain() -> () {
     supervised {
         for t in @tasks {
             spawn {
+// nova:expect E_FIBER_UNSAFE_CALL -- D493: the field's row forbids nothing, so the value read here is `Undecided`
                 t()
             }
         }

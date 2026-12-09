@@ -2394,17 +2394,6 @@ fn collect_seed_calls_stmt(s: &Stmt, out: &mut Vec<SeedCall>, locals: &mut HashS
     }
 }
 
-/// Приёмка интегратора 2026-08-06 (p238-f2): `E_FIBER_INDIRECT_CALL`'s
-/// on/off switch. Default OFF (unset/anything other than `"1"`) — indirect
-/// calls (D446 §4) need a type-level safety marker on the function-typed
-/// parameter to be migratable, and that marker's syntax is an OPEN owner
-/// decision (not yet made) — enforcing unconditionally today breaks corpus
-/// patterns (`race2[T]`, task queues, route dispatch) with NO available
-/// fix. Fixtures exercising the indirect path run with `NOVA_FIBER_
-/// INDIRECT=1` set explicitly (see each fixture's own header comment).
-fn indirect_enforcement_enabled() -> bool {
-    std::env::var("NOVA_FIBER_INDIRECT").ok().as_deref() == Some("1")
-}
 
 /// П.2 (Ф.8-НОВАЯ): for every call reached in ONE seed body, resolve its
 /// target and gate it.
@@ -2421,19 +2410,16 @@ fn indirect_enforcement_enabled() -> bool {
 ///     blanket primitive-receiver methods like `T@to_millis()`, and the
 ///     `__array::Elem.new(...)` slice-sugar constructor shape) — resolved
 ///     via `name_index`'s unique-name fallback.
-/// Only once BOTH fallbacks decline (no builtin match, and the name is
-/// either unknown or ambiguous in `name_index`) is a call treated as
-/// GENUINELY indirect (D446 §4 — a value of function type invoked through a
-/// param/field, target set undecidable) and flagged `E_FIBER_INDIRECT_
-/// CALL` — "target undecidable ⇒ unsafe", false rejections expected/
-/// accepted per П.2.
+/// Once BOTH fallbacks decline (no builtin match, and the name is either
+/// unknown or ambiguous in `name_index`) the call is not judged here at all
+/// (plan 279 П29: the flag that refused it as `E_FIBER_INDIRECT_CALL` is
+/// gone; a functional value reached that way is judged by
+/// [`check_exclusive`] by the row of its slot).
 ///
 /// A call whose target DOES resolve (directly, or via the name fallback) is
-/// gated by [`check_resolved_target`]: `Safe` passes silently; anything
-/// else is `E_FIBER_UNSAFE_CALL` with the backward chain
-/// ([`render_chain`]) to the root cause; a target with NO tag at all is a
-/// genuine cross-compile-unit gap (Ф.1 report §6 point 3) — same
-/// conservative default, no new channel needed.
+/// gated by [`check_resolved_target`]: `Safe` passes silently; a tag that
+/// is neither `Safe` nor `Undecided` is `E_FIBER_UNSAFE_CALL` with the
+/// backward chain ([`render_chain`]) to the root cause.
 fn check_one_seed(
     boundary: &'static str,
     calls: &[SeedCall],
@@ -2442,7 +2428,7 @@ fn check_one_seed(
     fn_index: &HashMap<Span, &FnDecl>,
     name_index: &HashMap<String, Vec<Span>>,
     type_method_index: &HashMap<(String, String), Vec<Span>>,
-    own_param_names: &HashSet<String>,
+    _own_param_names: &HashSet<String>,
     errors: &mut Vec<crate::diag::Diagnostic>,
 ) {
     for call in calls {
@@ -2480,69 +2466,16 @@ fn check_one_seed(
             Some(target) => check_resolved_target(
                 boundary, call.site, target, call.local_receiver, tags, fn_index, errors,
             ),
-            None => {
-                let whitelisted = call.name.as_deref().map(is_builtin_channel_or_timer_op).unwrap_or(false);
-                if whitelisted {
-                    continue; // D446 sync brick 3 — channel endpoint, safe by construction.
-                }
-                // Plan 238 Ф.3 (D446 §4/§5 амендмент): a call whose bare
-                // name matches one of THIS Item::Fn's OWN function-typed
-                // parameters is the base case `compute_required_params`
-                // itself infers from THIS exact shape (rule 1 — called
-                // directly inside a spawn/detach/parallel-for reached in
-                // the declaring fn's own body). The real risk (an unsafe
-                // closure reaching this parameter) is now checked at every
-                // site that PASSES an argument into it
-                // (`check_param_passing`, `E_FIBER_UNSAFE_ARG`) — flagging
-                // the call to the PARAMETER itself here too would be a
-                // duplicate, strictly-worse-worded finding for the exact
-                // same risk (no chain to the actual unsafe capture, no
-                // knowledge of which callers are even safe) — retracted
-                // unconditionally, not just under the flag (this specific
-                // shape no longer needs `NOVA_FIBER_INDIRECT=1` at all,
-                // `PROGRESS-p238-f3.md` §2/§5).
-                if call.name.as_deref().map(|n| own_param_names.contains(n)).unwrap_or(false) {
-                    continue;
-                }
-                // Приёмка интегратора 2026-08-06 (p238-f2): E_FIBER_UNSAFE_
-                // CALL (direct — a RESOLVED target whose бирка isn't Safe)
-                // stays enforced unconditionally — direct enforcement is
-                // sound and the corpus is migratable (see PROGRESS-p238-f2
-                // §"background.nv"/№364-style fixes). E_FIBER_INDIRECT_CALL
-                // (a call whose target CANNOT be resolved at all — D446 §4)
-                // is a DIFFERENT question: it needs a type-level safety
-                // marker on the function-typed parameter (owner-designed,
-                // Plan 248-adjacent, not yet specified) to be migratable
-                // rather than just suppressed — enforcing it unconditionally
-                // TODAY breaks `std`/`nova-polaris` on patterns (`race2[T]`,
-                // background task queues, route dispatch) that have no fix
-                // available yet. Gated behind `NOVA_FIBER_INDIRECT=1`
-                // (default OFF) — mechanism stays fully wired (still walks
-                // every seed, still resolves via all three fallbacks/
-                // whitelist first), only the FINAL diagnostic emission for
-                // a genuinely-undecidable target is suppressed by default.
-                if !indirect_enforcement_enabled() {
-                    continue;
-                }
-                errors.push(crate::diag::Diagnostic::new(
-                    format!(
-                        "[E_FIBER_INDIRECT_CALL] indirect call inside a `{boundary}` \
-                         body — the callee is reached through a parameter/field of \
-                         function type, so its concrete target is not statically known \
-                         (D446 §4/Ф.8-НОВАЯ П.2: an indeterminable target set is treated \
-                         as unsafe — false rejections are expected and accepted here, a \
-                         silent pass is the failure mode this wave closes). Under M:N \
-                         scheduling this fiber may run concurrently with, or migrate \
-                         across threads from, its parent/siblings — an unproven callee \
-                         reached this way could touch unguarded shared state. Fix: call \
-                         the concrete function BEFORE `{boundary}` (capture its result \
-                         `ro`), or change the parameter/field's type to a closed set your \
-                         call site can resolve statically.",
-                        boundary = boundary,
-                    ),
-                    call.site,
-                ));
-            }
+            // Plan 279 П29: a target this pass cannot resolve — a builtin
+            // channel/timer op, a call of another compile unit, a genuinely
+            // indirect callee (D446 §4) — is not judged here. The old
+            // `NOVA_FIBER_INDIRECT=1` path refused the last two as
+            // "not proven"; it rejected every call across the unit boundary
+            // (`println` inside `spawn`; registry 221.1 No. 866) and is
+            // gone. A FUNCTIONAL value reached through a parameter, a
+            // field, a local, a pattern or a factory is judged where its
+            // row is read: `check_exclusive` (D493).
+            None => {}
         }
     }
 }
@@ -2627,30 +2560,15 @@ fn check_resolved_target(
         // Cross-compile-unit gap (Ф.1 report §6 point 3): this compile
         // unit never computed a tag for `target` at all — genuinely
         // "cannot prove either way", the Undecided family, gated the same.
-        None => {
-            if !indirect_enforcement_enabled() {
-                return;
-            }
-            let name = fn_index.get(&target).map(|fd| render_fn_name(fd)).unwrap_or_default();
-            errors.push(crate::diag::Diagnostic::new(
-                format!(
-                    "[E_FIBER_UNSAFE_CALL] call to `{name}` inside a `{boundary}` \
-                     body — `{name}` belongs to a DIFFERENT compile unit (its M:N-\
-                     safety tag was computed in a separate `run`, not this one — \
-                     D446 Ф.1 report §6 point 3's cross-compile-unit gap) and is \
-                     therefore UNPROVEN here. D446 Ф.8-НОВАЯ П.2: not proven ⇒ \
-                     unsafe, by default. Fix: if `{name}` is genuinely M:N-safe, \
-                     recompile the crossing package alongside this one so the tag \
-                     is visible, or restructure so the call happens BEFORE \
-                     `{boundary}`.",
-                    name = name, boundary = boundary,
-                ),
-                site,
-            ));
-        }
-        // `Tag::Undecided` — the model's limit, not a proven finding —
-        // gated behind the SAME flag as an indirect call.
-        Some(fs) if fs.tag == Tag::Undecided && !indirect_enforcement_enabled() => {}
+        // Plan 279 П29: a target of ANOTHER compile unit, and a target whose
+        // tag is `Undecided`, are not judged here. Both were refused only
+        // under `NOVA_FIBER_INDIRECT=1` — a path that rejected every call
+        // across the unit boundary (`println` inside `spawn`; registry
+        // 221.1 No. 866) and is gone. What it caught on FUNCTIONAL values —
+        // a closure reached through a parameter, a field, a local, a
+        // pattern, a factory — is judged by `check_exclusive` (D493).
+        None => {}
+        Some(fs) if fs.tag == Tag::Undecided => {}
         Some(fs) if fs.tag != Tag::Safe => {
             let name = fn_index.get(&target).map(|fd| render_fn_name(fd)).unwrap_or_default();
             let chain = render_chain(target, tags, fn_index);
@@ -2750,8 +2668,7 @@ fn terminal_reason_text(reason: &str) -> &'static str {
 // (retracted above, `signature_undecided_reason`'s doc) used to blanket-gate
 // EVERY function taking a closure, regardless of what it does with it, and
 // left the actual risk (an unsafe closure crossing INTO a required
-// parameter) invisible to the checker entirely — reachable only under
-// `NOVA_FIBER_INDIRECT=1`, off by default, i.e. a silent hole matching
+// parameter) invisible to the checker entirely — a silent hole matching
 // exactly the owner's stated worry ("default without a marker is a big
 // hole — a rare user will remember it").
 //
@@ -2828,16 +2745,17 @@ fn terminal_reason_text(reason: &str) -> &'static str {
 // `PROGRESS-p238-f2.md` §4's own distinction; capture is a different,
 // harder-evidenced question than "is this one argument fresh").
 // `Safe` closures pass silently; anything else is `E_FIBER_UNSAFE_ARG`,
-// new code, NOT gated behind `NOVA_FIBER_INDIRECT` (this is an EXACT
-// check, not a conservative-by-necessity one — the argument's shape is
+// new code, unconditional (this is an EXACT check, not a
+// conservative-by-necessity one — the argument's shape is
 // syntactically known at the point of the diagnostic), carrying BOTH the
 // "why does the PARAMETER require" chain ([`RequiredParams::render_chain`])
 // and, when the closure's own unsafety is itself a further graph hop
 // (`calls_unsafe`/`calls_undecided`), the existing `render_chain` for that
 // too.
 //
-// ── What stays under `NOVA_FIBER_INDIRECT` after this section ─────────
-// See `PROGRESS-p238-f3.md` §5 for the full, measured remainder — in
+// ── What this inference cannot see a NAME for ─────────────────────────
+// (Plan 279 П29: what is below is judged by the marker `Exclusive` where
+// the value's slot is read, `check_exclusive`.) See `PROGRESS-p238-f3.md` §5 for the full, measured remainder — in
 // summary, everything this inference structurally cannot see a NAME for:
 // a call through a STRUCT FIELD of function type (`self.handler(..)` —
 // `place_root`/`resolve_arg_closover` only ever look at bare `Ident`
@@ -3935,8 +3853,8 @@ fn cpp_check_call(
 // `Exclusive` marker — inferred at closure creation (Э3.б) and judged at
 // fiber boundaries and `forbid Exclusive` contracts (Э3.в).
 //
-// Switched by `NOVA_EXCLUSIVE=1` (`strict_effects::markers_strict_enabled`);
-// without it nothing here runs and Oracle is byte-identical.
+// Unconditional (plan 279 П29: the rollout switch `NOVA_EXCLUSIVE` is
+// gone).
 //
 // ── Э3.б, the rule (plan 279, "`#share` и `Exclusive`") ────────────────
 // For every free name a closure captures:
@@ -5782,11 +5700,131 @@ impl<'a> Judge<'a> {
             return slot_of_type(&ty, self.cx.type_decls, &self.f.generics, &format!("a value received through `{}` (a channel or a task list)", d.name));
         }
         // A local whose value this pass cannot read: fn-typed per the checker
-        // — an unproven slot.
-        self.f.decls[di]
-            .init
-            .and_then(|i| i.id.is_set().then(|| i.id).and_then(|id| self.cx.resolved_types.get(&id)))
-            .map(|_| Row::Slot { proven: false, missing: markers().to_vec(), what: format!("the local `{}`", d.name), param: None })
+        // — an unproven slot. Only a fn type: a local of any other type is
+        // not a functional value and has no row (plan 279 П29 — before, any
+        // resolved type was taken for a slot).
+        let init_id = self.f.decls[di].init.and_then(|i| i.id.is_set().then_some(i.id));
+        match init_id.and_then(|id| self.cx.resolved_types.get(&id)) {
+            Some(super::ResolvedType::Func { .. }) => Some(Row::Slot {
+                proven: false,
+                missing: markers().to_vec(),
+                what: format!("the local `{}`", d.name),
+                param: None,
+            }),
+            // A name bound by a pattern out of a value built around a
+            // closure (`Some(f) => f()` over `ro o = Some(|| { .. })`): the
+            // pattern projects a closure this pass cannot type — an unproven
+            // slot (plan 279 П29; the old `NOVA_FIBER_INDIRECT` path refused
+            // this shape).
+            _ if !d.proj.is_empty()
+                && d.src
+                    .map(|s| match s {
+                        Src::Recv(e) | Src::Chan(e) | Src::Iter(e) => e,
+                    })
+                    .or(d.init)
+                    .is_some_and(|e| self.value_holds_closure(e, 0)) =>
+            {
+                Some(Row::Slot {
+                    proven: false,
+                    missing: markers().to_vec(),
+                    what: format!("the local `{}` (bound by a pattern from a value holding a closure)", d.name),
+                    param: None,
+                })
+            }
+            _ => None,
+        }
+    }
+
+    /// Is `func` a closure factory written here, or a name bound to one?
+    fn is_closure_factory_callee(&self, func: &Expr) -> bool {
+        match &func.kind {
+            ExprKind::Ident(name) => match self.decl_at(name, func.span.start) {
+                Some(di) => self.f.decls[di].init.is_some_and(|i| self.is_closure_factory(i, 0)),
+                None => false,
+            },
+            _ => self.is_closure_factory(func, 0),
+        }
+    }
+
+    /// A closure literal whose body evaluates to a closure literal.
+    fn is_closure_factory(&self, e: &Expr, depth: u32) -> bool {
+        if depth > 8 {
+            return false;
+        }
+        match &e.kind {
+            ExprKind::Lambda { body, .. } => self.is_closure_literal_or_block(body, depth + 1),
+            ExprKind::ClosureLight { body, .. } => match body {
+                crate::ast::ClosureBody::Expr(be) => self.is_closure_literal_or_block(be, depth + 1),
+                crate::ast::ClosureBody::Block(bb) => self.block_yields_closure(bb, depth + 1),
+            },
+            ExprKind::ClosureFull(sb) => match &sb.body {
+                crate::ast::FnBody::Expr(be) => self.is_closure_literal_or_block(be, depth + 1),
+                crate::ast::FnBody::Block(bb) => self.block_yields_closure(bb, depth + 1),
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    fn is_closure_literal_or_block(&self, e: &Expr, depth: u32) -> bool {
+        match &e.kind {
+            ExprKind::Block(b) => self.block_yields_closure(b, depth),
+            ExprKind::Lambda { .. } | ExprKind::ClosureLight { .. } | ExprKind::ClosureFull(_) => true,
+            _ => false,
+        }
+    }
+
+    fn block_yields_closure(&self, b: &crate::ast::Block, depth: u32) -> bool {
+        if let Some(t) = &b.trailing {
+            return self.is_closure_literal_or_block(t, depth);
+        }
+        match b.stmts.last() {
+            Some(crate::ast::Stmt::Expr(e)) => self.is_closure_literal_or_block(e, depth),
+            _ => false,
+        }
+    }
+
+    /// `holds_closure_literal`, reading through a name to what it was
+    /// bound to (`o` of `ro o = Some(|| { .. })`).
+    fn value_holds_closure(&self, e: &Expr, depth: u32) -> bool {
+        if depth > 8 {
+            return false;
+        }
+        match &e.kind {
+            ExprKind::Ident(name) => match self.decl_at(name, e.span.start) {
+                Some(di) => self.f.decls[di]
+                    .src
+                    .map(|s| match s {
+                        Src::Recv(x) | Src::Chan(x) | Src::Iter(x) => x,
+                    })
+                    .or(self.f.decls[di].init)
+                    .is_some_and(|x| self.value_holds_closure(x, depth + 1)),
+                None => false,
+            },
+            _ => self.holds_closure_literal(e, depth),
+        }
+    }
+
+    /// Does `e` — a value expression: a call's callee and arguments, a
+    /// tuple, a record — contain a closure literal? The bodies of the
+    /// closures found are not entered.
+    fn holds_closure_literal(&self, e: &Expr, depth: u32) -> bool {
+        if depth > 8 {
+            return false;
+        }
+        match &e.kind {
+            ExprKind::Lambda { .. } | ExprKind::ClosureLight { .. } | ExprKind::ClosureFull(_) => true,
+            ExprKind::Call { func, args, .. } => {
+                self.holds_closure_literal(func, depth + 1)
+                    || args.iter().any(|a| self.holds_closure_literal(a.expr(), depth + 1))
+            }
+            ExprKind::TupleLit(items) => items.iter().any(|i| self.holds_closure_literal(i, depth + 1)),
+            ExprKind::RecordLit { fields, .. } => fields
+                .iter()
+                .any(|f| f.value.as_ref().is_some_and(|v| self.holds_closure_literal(v, depth + 1))),
+            ExprKind::Try(inner) | ExprKind::RefArg(inner) => self.holds_closure_literal(inner, depth + 1),
+            _ => false,
+        }
     }
 
     fn decl_src_ty(&self, di: usize) -> Option<TypeRef> {
@@ -5813,14 +5851,22 @@ impl<'a> Judge<'a> {
                 Some(Row::Exact { marked: self.closure_marked(e.span) })
             }
             ExprKind::HandlerLit { .. } => Some(Row::Exact { marked: self.closure_marked(e.span) }),
+            // Plan 279 П29 (the old `NOVA_FIBER_INDIRECT` path is gone): a
+            // binding this pass reads no row for — a name bound by a
+            // PATTERN (`Some(f) => f()`), a param without an annotation —
+            // is judged by the checker's own type: a fn type is an unproven
+            // slot, anything else has no row (D493 amendment item 2: what is
+            // not proven is unsafe).
             ExprKind::Ident(name) => match self.decl_at(name, e.span.start) {
-                Some(di) => self.row_of_decl(di, depth),
+                Some(di) => self.row_of_decl(di, depth)
+                    .or_else(|| self.resolved_fn_slot(e, &format!("the local `{name}`"))),
                 None => self.cx.fn_decls.get(name).map(|c| Row::Exact { marked: Self::decl_marked(c[0]) }),
             },
             ExprKind::Path(p) => {
                 let n = p.last()?;
                 match self.decl_at(n, e.span.start) {
-                    Some(di) => self.row_of_decl(di, depth),
+                    Some(di) => self.row_of_decl(di, depth)
+                        .or_else(|| self.resolved_fn_slot(e, &format!("the local `{n}`"))),
                     None => self.cx.fn_decls.get(n).map(|c| Row::Exact { marked: Self::decl_marked(c[0]) }),
                 }
             }
@@ -5843,22 +5889,43 @@ impl<'a> Judge<'a> {
                     RetVerdict::Marked => return Some(Row::Exact { marked: true }),
                     RetVerdict::Unknown => {}
                 }
+                // A factory of this frame — a closure whose body evaluates
+                // to a closure (`ro inner = mk()` with `ro mk = || { || { .. } }`):
+                // the value it hands out is a closure whose captures this pass
+                // has not judged, an unproven slot (plan 279 П29; the old
+                // `NOVA_FIBER_INDIRECT` path refused this shape).
+                if picked.is_none() && self.is_closure_factory_callee(func) {
+                    return Some(Row::Slot {
+                        proven: false,
+                        missing: markers().to_vec(),
+                        what: "the result of a call to a closure factory".to_string(),
+                        param: None,
+                    });
+                }
                 // Any other return: the declared return row is a slot.
                 let fd = picked?;
                 let ret = fd.return_type.as_ref()?;
                 slot_of_type(ret, self.cx.type_decls, &fd.generics, &format!("the return of `{}`", fd.name))
+                    // No declared return row: the checker's type of the call.
+                    .or_else(|| self.resolved_fn_slot(e, "a fn value returned by a call"))
             }
-            _ => {
-                if !e.id.is_set() {
-                    return None;
-                }
-                match self.cx.resolved_types.get(&e.id) {
-                    Some(super::ResolvedType::Func { .. }) => {
-                        Some(Row::Slot { proven: false, missing: markers().to_vec(), what: "a fn-typed value".to_string(), param: None })
-                    }
-                    _ => None,
-                }
+            // A value the checker typed as a function, read through a shape
+            // this pass does not walk: an unproven slot.
+            _ => self.resolved_fn_slot(e, "a fn-typed value"),
+        }
+    }
+
+    /// The checker's own type of `e`: a fn type is an unproven slot named
+    /// `what`; anything else — no row.
+    fn resolved_fn_slot(&self, e: &Expr, what: &str) -> Option<Row> {
+        if !e.id.is_set() {
+            return None;
+        }
+        match self.cx.resolved_types.get(&e.id) {
+            Some(super::ResolvedType::Func { .. }) => {
+                Some(Row::Slot { proven: false, missing: markers().to_vec(), what: what.to_string(), param: None })
             }
+            _ => None,
         }
     }
 
@@ -6123,6 +6190,20 @@ fn returned_row(&self) -> RetVerdict {
         }
     }
 
+    /// How a refusal of an ARGUMENT names the value: `h.f` for a field
+    /// read, the name of a binding, else the generic wording — the same
+    /// forms the arm for a direct call prints.
+    fn render_value(e: &Expr) -> String {
+        match &e.kind {
+            ExprKind::Ident(n) => n.clone(),
+            ExprKind::Member { obj, name } => match &obj.kind {
+                ExprKind::Ident(o) => format!("{o}.{name}"),
+                _ => name.to_string(),
+            },
+            _ => "a fn value".to_string(),
+        }
+    }
+
     /// Д3 at a call: every parameter whose row is a `forbid Exclusive`
     /// contract judges the argument written against it.
     fn check_contract(&mut self, func: &Expr, args: &[&Expr], trailing_fn: Option<Span>) {
@@ -6272,6 +6353,21 @@ fn returned_row(&self) -> RetVerdict {
                             };
                             self.refuse_boundary(&row, func.span, bd, &callee);
                         }
+                        // Plan 279 П29 (the old S1a field-sink check is gone,
+                        // D493 amendment item 4): the row of a slot is judged
+                        // where it is READ in the body of a boundary, whatever
+                        // the body then does with the value. A direct call is
+                        // the arm above; an argument is this one —
+                        // `spawn { call_it(h.f) }` hands the value read from
+                        // the unproven field `f` to a fn that calls its own
+                        // parameter, in the fiber of the body.
+                        for a in args {
+                            let Some(row) = self.row_of_expr(a, 0) else { continue };
+                            if matches!(row, Row::Exact { marked: false } | Row::Slot { proven: true, .. }) {
+                                continue;
+                            }
+                            self.refuse_boundary(&row, a.span, bd, &Self::render_value(a));
+                        }
                     }
                     self.check_contract(func, args, *trailing_fn);
                 }
@@ -6328,16 +6424,13 @@ fn check_forbid_names(
     }
 }
 
-/// Plan 279 Э3: the `Exclusive` marker of one module. No-op without
-/// `NOVA_EXCLUSIVE=1`.
+/// Plan 279 Э3: the `Exclusive` marker of one module. Unconditional
+/// (plan 279 П29: the rollout switch is gone).
 pub fn check_exclusive(
     module: &Module,
     resolved_types: &HashMap<ExprId, super::ResolvedType>,
     errors: &mut Vec<crate::diag::Diagnostic>,
 ) {
-    if !crate::strict_effects::markers_strict_enabled() {
-        return;
-    }
     let type_decls = build_type_decls(module);
     let fn_decls = build_fn_name_index(module);
     let mut known: HashSet<String> = crate::lints::collect_effect_names(module);

@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// ENV NOVA_EXCLUSIVE=1
 //
 // Plan 279 P26 (D493, amendment of 2026-12-08 item 4), the hole of the
 // registry row (221.1, P26): a marked value lies in a slot whose row merely
@@ -14,8 +13,6 @@
 // closures are made. Negative side of the slot rule; the cure is the
 // prohibition itself — write the local `fn() forbid Exclusive -> ()`, and
 // the marked initializer is refused where it is written.
-//
-//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive_marker --full
 
 // EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
 

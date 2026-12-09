@@ -5,18 +5,13 @@
 // installed with `with`, and the body under it holds a fiber boundary — the
 // handler runs in the fiber of the failing operation.
 //
-// E3 (amendment 2026-12-08, NOVA_EXCLUSIVE=1): the handler is used after its
+// E3 (amendment 2026-12-08): the handler is used after its
 // creation (it is installed, not called in place), so it holds `excl_count`
 // together with the frame — the marker is inferred, and the handler of a
 // `with` around a boundary is refused by its row (D4, `E_FIBER_UNSAFE_CALL`).
 // One cause — one refusal (owner's decision 2026-12-08, п.4; plan 279 P13):
 // D441 §3's own report (E_HANDLER_MUT_CAPTURE_IN_FIBER) fired beside it on
 // the same handler; under the switch it is dropped where the row refused.
-// Switched: fires only with `NOVA_EXCLUSIVE=1`; `// ENV` does not reach the
-// type check, so the caller sets the variable:
-//
-//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
-
 // EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
 
 module neg.exclusive_boundary_neg_handler

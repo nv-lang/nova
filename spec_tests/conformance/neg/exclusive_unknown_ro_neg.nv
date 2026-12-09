@@ -11,10 +11,6 @@
 // Now the marker is inferred (`Undecided` at creation, no error there) and
 // the boundary refuses the call. The `mut` twin behaved so before P12
 // already: neg/exclusive_unknown_mut_neg.nv.
-//
-// Switched: fires only with `NOVA_EXCLUSIVE=1`.
-//
-//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
 
 // EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
 

@@ -1,4 +1,4 @@
-// EXPECT_COMPILE_ERROR [E_CONCURRENT_MUT_CAPTURE]
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
 //
 // p-s1a2 (№289 — adversarial-pass hole in S1a, form 1 "parenthesized
 // call"): the OWNER'S OWN repro, verbatim. S1a's `spawn_tainted_fields_of_
@@ -29,6 +29,9 @@
 //     grep any `.new()` in this repo) now falls back to the enclosing
 //     method's own receiver type when resolving which field is written.
 
+// Plan 279 П29: the old S1a write-site check (`E_CONCURRENT_MUT_CAPTURE` at
+// the store into the field) is gone. D493 judges the row of the slot where
+// its value is READ inside the boundary — `E_FIBER_UNSAFE_CALL` (Д4).
 module neg.field_sink_call_paren_neg
 
 type FieldSinkCallHolder1 { f fn() -> () }
@@ -40,6 +43,7 @@ fn main() {
     ro h = FieldSinkCallHolder1.new(|| { counter += 1 })
     supervised {
         spawn {
+// nova:expect E_FIBER_UNSAFE_CALL -- D493: the field's row forbids nothing, so the value read here is `Undecided`
             (h.f)()
         }
     }

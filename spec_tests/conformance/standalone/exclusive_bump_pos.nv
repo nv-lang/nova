@@ -16,12 +16,6 @@
 // Negative sides: neg/exclusive_alias_frame_neg.nv (the frame keeps a second
 // holder), neg/exclusive_bump_two_closures_neg.nv (a second closure of the
 // creating frame).
-//
-// Switched: the check runs only with NOVA_EXCLUSIVE=1; without it this file
-// compiles and runs the same.
-//
-//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
-
 module standalone.exclusive_bump_pos
 
 fn excl_bump() -> fn() -> int {

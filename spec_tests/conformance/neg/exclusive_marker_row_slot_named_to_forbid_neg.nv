@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// ENV NOVA_EXCLUSIVE=1
 //
 // Plan 279 P26 (D493, amendment of 2026-12-08 item 4), Д3 at a `forbid
 // Exclusive` contract: a value read from a slot whose row merely NAMES the
@@ -13,8 +12,6 @@
 // `excl_pass(excl_marked)` in `main` got the false `E_FIBER_UNSAFE_ARG` of
 // the slot-named marker ("which that row forbids"). That refusal has no pin
 // now; the one of this file stands on the slot's own row.
-//
-//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive_marker --full
 
 // EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_ARG
 

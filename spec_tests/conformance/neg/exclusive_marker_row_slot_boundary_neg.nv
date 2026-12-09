@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// ENV NOVA_EXCLUSIVE=1
 //
 // Plan 279 P26 (D493, amendment of 2026-12-08 item 4): a slot is proven
 // ONLY by a prohibition. `fn() Exclusive -> ()` names the marker in the
@@ -17,8 +16,6 @@
 // a lower bound, `E_FN_EFFECT_ROW_MISSING`); the proven form of the same
 // function is neg/exclusive_boundary_neg_param.nv's positive,
 // `fn() forbid Exclusive -> ()`.
-//
-//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive_marker --full
 
 // EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
 

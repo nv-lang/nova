@@ -15,10 +15,6 @@
 // as the returned value, `std.testing.handlers.mut_clock`) is the value of
 // that frame's `return`, the same as a closure: it leaves the frame, and a
 // local alias it holds has one holder after the return.
-//
-// Switched: the check runs only with NOVA_EXCLUSIVE=1.
-//
-//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
 
 module standalone.exclusive_returned_branch_pos
 

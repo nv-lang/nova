@@ -2,7 +2,7 @@
 //
 // Plan 279 E3 (D493 §4, amendment 2026-12-08; the table "`#share` and
 // `Exclusive`"), pair `exclusive_capture_field`, positive side. What passes
-// with NOVA_EXCLUSIVE=1:
+// What passes:
 //   - a `mut` binding of a record carrying the audited `#share` vouch: the
 //     alias is safe, no marker is inferred (the cure the negative side
 //     names — neg/exclusive_capture_field_neg_slice.nv);
@@ -10,10 +10,6 @@
 //     write through it (the checker refuses that), so the capture is a read
 //     and the memberwise rule of D441 applies.
 //
-// Switched: the marker is inferred only with NOVA_EXCLUSIVE=1; without it the
-// file compiles and runs the same.
-//
-//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
 
 module conformance.exclusive
 

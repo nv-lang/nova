@@ -2155,7 +2155,7 @@ fn check_module_impl(
     // call reached inside a `spawn`/`detach`/`parallel for` body must
     // resolve to a `Safe`-tagged fn/method — an indirect call (D446 §4) or
     // a call whose tag is `Unsafe`/`Undecided` is a hard error
-    // (`E_FIBER_UNSAFE_CALL`/`E_FIBER_INDIRECT_CALL`). Checker-channel only
+    // (`E_FIBER_UNSAFE_CALL`). Checker-channel only
     // (§0/196) — reuses the SAME `resolved_callees`/`fiber_safety_tags` this
     // module already computed, emits into the SAME `errors` every other
     // checker pass in this fn writes to.
@@ -2181,7 +2181,7 @@ fn check_module_impl(
     perf.mark("fiber_safety::check_param_passing (238 Ф.3)");
     // Plan 279 Э3 (D493 + amendment 2026-12-08): the `Exclusive` marker —
     // inferred at closure creation, judged at fiber boundaries and
-    // `forbid Exclusive` contracts. No-op without `NOVA_EXCLUSIVE=1`.
+    // `forbid Exclusive` contracts. Unconditional (plan 279 П29).
     fiber_safety::check_exclusive(module, &type_check_ctx.resolved_types_buf.borrow(), &mut errors);
     perf.mark("fiber_safety::check_exclusive (279 Э3)");
 
@@ -26606,12 +26606,11 @@ impl<'a> TypeCheckCtx<'a> {
             .collect();
         // Plan 279 Д3 (one code per cause): a MARKER refused by its contract
         // is reported by the `Exclusive` judge at the same argument as
-        // `E_FIBER_UNSAFE_ARG` (`check_contract`); it is dropped here while
-        // the marker rule is on, so the argument carries one code.
-        let marker_owned = crate::strict_effects::markers_strict_enabled();
+        // `E_FIBER_UNSAFE_ARG` (`check_contract`); it is dropped here, so
+        // the argument carries one code.
         let forbidden: Vec<String> = forbidden_row_found(&forbids, found_effects)
             .into_iter()
-            .filter(|n| !(marker_owned && crate::strict_effects::classify(n) == crate::strict_effects::EffectClass::Marker))
+            .filter(|n| crate::strict_effects::classify(n) != crate::strict_effects::EffectClass::Marker)
             .collect();
         if !forbidden.is_empty() {
             return Some(Compat::FnDoor {
@@ -37850,19 +37849,6 @@ struct CapabilityCtx<'a> {
     /// builtin-модули типа sync.nv — иначе `Mutex`/`RwLock`/etc, у которых
     /// TypeDecl приходит ТОЛЬКО через `builtin_sig_modules()`, не резолвятся).
     type_decls: HashMap<String, &'a TypeDecl>,
-    /// Plan 238 Ф.1 (D441 §1-2): pre-pass, computed once in `build` — per
-    /// free-fn name, the set of that fn's OWN fn-typed PARAMETER names which
-    /// are invoked somewhere inside a `spawn`/`detach`/`parallel for`/
-    /// `blocking` body within the fn's own definition (any nesting depth).
-    /// Consulted at each CALL SITE (`check_transitive_closure_arg`) so a
-    /// closure passed BY VALUE into such a parameter gets the same
-    /// share-safety check as if it were inlined directly at the boundary —
-    /// closing the transitive gap `race150/b_closure_bypass.nv` measures
-    /// (closure created outside `spawn`, crosses the fiber boundary as data
-    /// via a plain fn-parameter, invisible to the syntactic-boundary-only
-    /// check). See `spawn_tainted_params_of_fn` for the (documented,
-    /// conservative-UNDER-approximation) AST coverage.
-    spawn_tainted_params: HashMap<String, HashSet<String>>,
     /// A-V10 (D441 §5 №167 closure): names of free fns declared
     /// `#thread_affine` directly (`extern` leaves — checker enforces
     /// `is_external`, see `E_THREAD_AFFINE_NOT_EXTERN`). Base case for the
@@ -37884,30 +37870,6 @@ struct CapabilityCtx<'a> {
     /// starts the chain to `leaf` — at least one intermediate frame for the
     /// diagnostic (D441 §5 №167 wording).
     thread_affine_transitive: HashMap<String, (String, String)>,
-    /// Plan S1a (D441 §5 "closure-as-field" class — №117/№242§3): pre-pass,
-    /// computed once in `build` — `(TypeName, field)` pairs whose value is
-    /// INVOKED somewhere inside a `spawn`/`detach`/`parallel for`/`blocking`
-    /// body within one of `TypeName`'s OWN methods (any nesting depth,
-    /// through a `for`/`parallel for` loop driving the boundary from a
-    /// direct field-read `@field`). Consulted at each WRITE site into such a
-    /// field (`.push`/`.append`/… mutator call, plain assignment, record
-    /// literal) so a closure value stored there gets the same share-safety
-    /// check as a direct capture — closes the honest gap D441 §5 names
-    /// verbatim ("Класс «замыкание как ПОЛЕ структуры»… НЕ проверяется").
-    /// See `spawn_tainted_fields_of_module` for the (documented,
-    /// conservative-UNDER-approximation) AST coverage.
-    spawn_tainted_fields: HashSet<(String, String)>,
-    /// Plan S1a (D441 §5 "closure-as-field" — №117 wrapper-method shape,
-    /// the owner's original report `bg.add(|| { log.push(..) })`): one hop
-    /// further than `spawn_tainted_fields` — per `(TypeName, method_name)`,
-    /// which of THAT method's OWN parameter names its body WRITES into an
-    /// already-tainted field (`fn BackgroundTasks mut @add(f fn()->()) {
-    /// @tasks.push(f) }` — `f` is tainted for `(BackgroundTasks, "add")`).
-    /// Consulted at method CALL sites (`obj.method(arg)`) the same way
-    /// `spawn_tainted_params` is consulted for free-fn calls — one
-    /// documented hop, not a fixed-point closure (matches the existing
-    /// honest depth limit D441 §5 already accepts for §3(а)/(в)).
-    spawn_tainted_method_params: HashMap<(String, String), HashSet<String>>,
 }
 
 /// Plan 173.3 (D415 §2): adapter — `CapabilityCtx.type_decls` as a
@@ -37945,18 +37907,12 @@ struct ScopeBinding {
     /// (computed once, via `capture_scan_expr` on the init expr, at
     /// `Stmt::Let` registration time). `None` for anything else (fn
     /// PARAMETERS of a fn-type included — opaque at the definition site,
-    /// their concrete captures are only known at each CALL site, see
-    /// `spawn_tainted_params_of_fn`/`check_transitive_closure_arg`).
+    /// their concrete captures are only known at each CALL site).
     ///
-    /// Closes the №150 Ф.1 transitive gap: a closure created OUTSIDE
-    /// `spawn`/`detach`/`parallel for`, then passed as a plain `Ident` VALUE
-    /// into a call whose callee invokes it inside one of those boundaries,
-    /// carried its captured environment across the fiber boundary
-    /// completely invisibly to the original (direct-boundary-only)
-    /// `check_capture_boundary`. Recording the literal's free vars here lets
-    /// `check_transitive_closure_arg` re-run the SAME share-safety
-    /// resolution against them at the call site, as if the closure body
-    /// were inlined there.
+    /// Read by the channel-send check and by `check_handler_capture`'s
+    /// precomputed-handler arm. (Plan 279 П29: the transitive parameter
+    /// path that also read it is gone — D493 judges the slot at the
+    /// boundary.)
     closure_free_vars: Option<Vec<String>>,
     /// Registry 221.1 №1916/№1917: the effects of the fn VALUE a binding
     /// was initialised with, when that is known syntactically at the bind
@@ -38063,11 +38019,10 @@ struct CapState {
     /// named-fn transitive class. Left `false` (default) for `Item::Test`/
     /// `Item::Let`/`Item::Const` roots — never export, never hard-gated.
     is_export: bool,
-    /// Plan S1a (D441 §5 "closure-as-field" — №117/№242§3): the receiver
-    /// TYPE NAME of the enclosing method (`fd.receiver.type_name`), `None`
-    /// for a free fn/test/module-level initializer. Lets a WRITE into
-    /// `@field` resolve which type's `spawn_tainted_fields` entry to check
-    /// without re-deriving it from `state.scopes` (self has no scope
+    /// The receiver TYPE NAME of the enclosing method
+    /// (`fd.receiver.type_name`), `None` for a free fn/test/module-level
+    /// initializer. Lets `value_receiver_types` resolve `@field` without
+    /// re-deriving it from `state.scopes` (self has no scope
     /// binding — `SelfAccess` is a distinct AST node, not an `Ident`).
     current_receiver_type: Option<String>,
     /// Registry 221.1 №1916/№1917: the enclosing fn's generic params as
@@ -38111,35 +38066,12 @@ impl<'a> CapabilityCtx<'a> {
                 }
             }
         }
-        // Plan 238 Ф.1 (D441 §1-2): compute the spawn-tainted-parameter
-        // pre-pass over ALL free fns in this compile-unit's module BEFORE
-        // any call-site is checked — a caller earlier in file order than
-        // its callee must still see the callee's taint fact.
-        let mut spawn_tainted_params: HashMap<String, HashSet<String>> = HashMap::new();
-        for item in &module.items {
-            if let Item::Fn(fd) = item {
-                let tainted = spawn_tainted_params_of_fn(fd);
-                if !tainted.is_empty() {
-                    spawn_tainted_params.insert(fd.name.clone(), tainted);
-                }
-            }
-        }
         // A-V10 (D441 §5 №167 closure): thread-affine leaf/transitive
-        // pre-pass, same "computed once over module.items before any
-        // call-site is checked" timing as `spawn_tainted_params` above.
+        // pre-pass, computed once over module.items before any call-site
+        // is checked.
         let (thread_affine_leaves, thread_affine_transitive) = thread_affine_closure(module);
-        // Plan S1a (D441 §5 "closure-as-field" — №117/№242§3): same
-        // once-before-any-call-site timing as the two pre-passes above.
-        let spawn_tainted_fields = spawn_tainted_fields_of_module(module);
-        // Plan S1a (D441 §5 "closure-as-field" — №117 wrapper-method shape):
-        // one hop further, DEPENDS on `spawn_tainted_fields` above (computed
-        // first, sequentially — not a fixed point, one documented hop).
-        let spawn_tainted_method_params =
-            spawn_tainted_method_params_of_module(module, &spawn_tainted_fields);
         CapabilityCtx {
-            sig, effect_decls, type_decls, spawn_tainted_params,
-            thread_affine_leaves, thread_affine_transitive, spawn_tainted_fields,
-            spawn_tainted_method_params,
+            sig, effect_decls, type_decls, thread_affine_leaves, thread_affine_transitive,
         }
     }
 
@@ -38276,10 +38208,10 @@ impl<'a> CapabilityCtx<'a> {
                 }
             }
         }
-        // Plan S1a (D441 §5 "closure-as-field"): record this method's own
-        // receiver type name (`None` for a free fn) — write-site checks
-        // resolve `@field`'s owner from this, `state.scopes` has no entry
-        // for `self` (`SelfAccess` is its own AST node, not an `Ident`).
+        // Record this method's own receiver type name (`None` for a free
+        // fn) — `value_receiver_types` reads it, `state.scopes` has no
+        // entry for `self` (`SelfAccess` is its own AST node, not an
+        // `Ident`).
         state.current_receiver_type = f.receiver.as_ref().map(|r| r.type_name.clone());
         // №1916/№1917: generic bounds of this fn (see `CapState::current_generics`).
         state.current_generics = f.generics.iter().map(|g| {
@@ -38334,12 +38266,9 @@ impl<'a> CapabilityCtx<'a> {
                 // resolve without full inference (CapabilityCtx has none).
                 // Plan 238 Ф.1 (D441 §1-2): if the init expr is a closure
                 // literal, record its OWN free-variable set now (before it
-                // can be shadowed) — `check_transitive_closure_arg` looks
-                // this up later when the bound name is passed BY VALUE into
-                // a call whose callee invokes it inside a spawn/detach/
-                // parallel-for/channel-send boundary (the transitive path
-                // repro `race150/b_closure_bypass.nv` exercises: `ro push =
-                // || { v.push(1) }` then `parallel_spawn(push, ..)`).
+                // can be shadowed) — the channel-send check looks
+                // this up later when the bound name is sent into a channel
+                // (e.g. `ro push = || { v.push(1) }` then `tx.send(push)`).
                 let closure_vars: Option<Vec<String>> = match &d.value.kind {
                     ExprKind::Lambda { .. }
                     | ExprKind::ClosureLight { .. }
@@ -38423,17 +38352,6 @@ impl<'a> CapabilityCtx<'a> {
             Stmt::Assign { target, value, .. } => {
                 self.walk_expr(target, state, errors);
                 self.walk_expr(value, state, errors);
-                // Plan S1a (D441 §5 "closure-as-field", №117/№242§3): plain
-                // assignment into a spawn-tainted field (`@field = v` /
-                // `obj.field = v`) — same crossing-point machine as the
-                // mutator-call and record-lit write sites below.
-                if let ExprKind::Member { obj, name: field } = &target.kind {
-                    if let Some(owner) = self.resolve_field_owner_type(obj, state) {
-                        if self.spawn_tainted_fields.contains(&(owner.clone(), field.clone())) {
-                            self.check_field_sink_write(value, &owner, field, state, errors);
-                        }
-                    }
-                }
             }
             Stmt::Return { value, .. } => {
                 if let Some(v) = value { self.walk_expr(v, state, errors); }
@@ -38596,85 +38514,6 @@ impl<'a> CapabilityCtx<'a> {
                         _ => {}
                     }
                 }
-                // Plan 238 Ф.1(а) (D441 §1-2): transitive parameter-crossing
-                // — this call's callee may invoke ONE OF ITS OWN fn-typed
-                // parameters inside `spawn`/`detach`/`parallel for`/
-                // `blocking` (`spawn_tainted_params`, precomputed pre-pass).
-                // If the ARGUMENT at that position is a closure we can
-                // resolve (literal, or a plain name snapshotted at its
-                // `let`), check its captures for share-safety exactly as if
-                // it were inlined at the boundary — closes the
-                // `race150/b_closure_bypass.nv` gap (closure created
-                // outside `spawn`, crosses as data via a fn-parameter).
-                if let ExprKind::Ident(callee_name) = &func.kind {
-                    if let Some(tainted) = self.spawn_tainted_params.get(callee_name) {
-                        if let Some(fdecls) = self.sig.free_fns(callee_name) {
-                            // D84 overloads: V1 does not disambiguate — match
-                            // by arity (conservative: the common case is a
-                            // single free-fn definition per name anyway).
-                            if let Some(fd) = fdecls.iter().find(|f| f.params.len() == args.len()) {
-                                for (i, p) in fd.params.iter().enumerate() {
-                                    if !tainted.contains(&p.name) { continue; }
-                                    if let Some(arg) = args.get(i) {
-                                        self.check_transitive_closure_arg(
-                                            arg.expr(), callee_name, &p.name, state, errors,
-                                        );
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                // Plan S1a (D441 §5 "closure-as-field" — №117 wrapper-method
-                // shape, owner's original report `bg.add(|| { log.push(..)
-                // })`): method-call twin of the free-fn check above — a
-                // METHOD call `obj.method(arg)` parses as `Call{func:
-                // Member{obj, name: method}, ..}`, invisible to the
-                // `Ident(callee_name)` arm above (which only matches
-                // free-fn-call syntax). `method`'s OWN parameter may be
-                // WRITTEN (not called) into an already-tainted field inside
-                // `method`'s body — `spawn_tainted_method_params` records
-                // that one hop.
-                //
-                // p-s1a2 (№289): a STATIC-receiver call — `Holder.new(..)`,
-                // no bound instance — does NOT parse as `Member{obj, name}`
-                // at all: the grammar gives `Type.method` its own node,
-                // `ExprKind::Path(vec![Type, method])` (see `capture_
-                // syntactic_init_type`'s existing `Path` arm, which already
-                // special-cases exactly this for the SAME reason). Every
-                // idiomatic `.new()`/`.of()` ctor call is spelled this way,
-                // so it needed its OWN owner/method resolution branch here —
-                // the `Member` arm alone silently never fired for it.
-                let member_owner_method: Option<(String, &String)> = match &func.kind {
-                    ExprKind::Member { obj, name: method } => {
-                        self.resolve_field_owner_type(obj, state).map(|owner| (owner, method))
-                    }
-                    ExprKind::Path(parts) if parts.len() == 2 => {
-                        Some((parts[0].clone(), &parts[1]))
-                    }
-                    _ => None,
-                };
-                if let Some((owner, method)) = member_owner_method {
-                    if let Some(tainted) =
-                        self.spawn_tainted_method_params.get(&(owner.clone(), method.clone()))
-                    {
-                        if let Some(overloads) = self.sig.method_overloads(&owner, method) {
-                            // D84 overloads: V1 does not disambiguate — match
-                            // by arity, same conservative stance as the
-                            // free-fn arm above.
-                            if let Some(fd) = overloads.iter().find(|f| f.params.len() == args.len()) {
-                                for (i, p) in fd.params.iter().enumerate() {
-                                    if !tainted.contains(&p.name) { continue; }
-                                    if let Some(arg) = args.get(i) {
-                                        self.check_field_write_via_method_param(
-                                            arg.expr(), &owner, method, &p.name, state, errors,
-                                        );
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
                 // Plan 238 Ф.1(б) (D441 §1-2): channel-send of a closure —
                 // `chan.send(value)` name-heuristic (same approximation
                 // `state.const_init` already uses above for `send`/`recv`:
@@ -38710,30 +38549,6 @@ impl<'a> CapabilityCtx<'a> {
                                     "E_CONCURRENT_MUT_CAPTURE",
                                     errors,
                                 );
-                            }
-                        }
-                    }
-                }
-                // Plan S1a (D441 §5 "closure-as-field", №117/№242§3): write
-                // into a spawn-tainted field's CONTAINER via a known
-                // mutator method name — `@tasks.push(f)` /
-                // `@routes.insert(path, handler)` etc. Same name-heuristic
-                // approximation the `chan.send` check above already uses
-                // (no static container-type proof — matches project
-                // convention, D441 §3(б) doc comment).
-                if let ExprKind::Member { obj: recv_expr, name: method } = &func.kind {
-                    const FIELD_SINK_MUTATORS: &[&str] =
-                        &["push", "append", "add", "insert", "push_back", "push_front", "set"];
-                    if FIELD_SINK_MUTATORS.contains(&method.as_str()) {
-                        if let ExprKind::Member { obj, name: field } = &recv_expr.kind {
-                            if let Some(owner) = self.resolve_field_owner_type(obj, state) {
-                                if self.spawn_tainted_fields.contains(&(owner.clone(), field.clone())) {
-                                    if let Some(value_arg) = args.last() {
-                                        self.check_field_sink_write(
-                                            value_arg.expr(), &owner, field, state, errors,
-                                        );
-                                    }
-                                }
                             }
                         }
                     }
@@ -38848,48 +38663,17 @@ impl<'a> CapabilityCtx<'a> {
             ExprKind::TupleLit(elems) => {
                 for e in elems { self.walk_expr(e, state, errors); }
             }
-            ExprKind::RecordLit { fields, type_name, .. } => {
-                // Plan S1a (D441 §5 "closure-as-field", №117/№242§3): a
-                // constructor literal writing directly into a spawn-tainted
-                // field (`BackgroundTasks { tasks: [f], .. }`) is the same
-                // write-site class as the mutator-call/assignment checks
-                // above — `type_name` is resolved statically here (record
-                // literal, no scope lookup needed).
-                // p-s1a2 (№289): a BARE record literal (no explicit
-                // type-name prefix — `{ f }`, not `Holder { f }`) is the
-                // overwhelmingly idiomatic `.new()`/ctor body style across
-                // this corpus; its `type_name` is `None`, with the type
-                // established purely by context (declared return type /
-                // receiver). No general type inference is available here,
-                // so fall back to `state.current_receiver_type` — the
-                // enclosing method's OWN receiver, which for a ctor-style
-                // method IS the constructed type in the common case. Same
-                // fallback + rationale as the taint-scan twin
-                // (`field_write_param_scan_expr`'s `RecordLit` arm).
-                let owner: Option<String> = type_name.as_ref()
-                    .and_then(|p| p.last().cloned())
-                    .or_else(|| state.current_receiver_type.clone());
-                let owner = owner.as_deref();
+            ExprKind::RecordLit { fields, .. } => {
                 for f in fields {
-                    // p-s1a2 (№289): D52 field-punning shorthand `{ name }`
-                    // parses with `value: None` (MANDATORY spelling when the
-                    // field name matches its source — D52 §2, see the
+                    // D52 field-punning shorthand `{ name }` parses with
+                    // `value: None` (MANDATORY spelling when the field name
+                    // matches its source — D52 §2, see the
                     // `RecordLitField.value` doc; the explicit `{ name: name
-                    // }` spelling is itself a hard compile error). Without
-                    // this synthesized stand-in, a taint-sink ctor written
-                    // the only legal way (`fn Holder.new(f fn()->()) ->
-                    // Holder => { f }`) was invisible to this write-site
-                    // check — the whole `if let Some(v)` arm below silently
-                    // skipped every shorthand field.
+                    // }` spelling is itself a hard compile error).
                     let shorthand_ident = f.value.is_none()
                         .then(|| Expr::new(ExprKind::Ident(f.name.clone()), f.span));
                     let v: Option<&Expr> = f.value.as_ref().or(shorthand_ident.as_ref());
                     if let Some(v) = v {
-                        if let Some(owner) = owner {
-                            if self.spawn_tainted_fields.contains(&(owner.to_string(), f.name.clone())) {
-                                self.check_field_sink_write(v, owner, &f.name, state, errors);
-                            }
-                        }
                         self.walk_expr(v, state, errors);
                     }
                 }
@@ -39622,10 +39406,8 @@ impl<'a> CapabilityCtx<'a> {
     /// sequentially, gets no refusal and carries no marker in its row:
     /// soundness is kept where the value leaves for another fiber — a slot
     /// with `forbid Exclusive` and the boundary read the row of the SLOT,
-    /// not the row of the caller (`fiber_safety::check_exclusive`). Under
-    /// `NOVA_EXCLUSIVE=1` the marker is skipped here, whatever
-    /// `--strict-effects` says. Without the switch a marker falls through
-    /// to the capability arm below, i.e. the pre-279 behavior.
+    /// not the row of the caller (`fiber_safety::check_exclusive`). The
+    /// marker is skipped here, whatever `--strict-effects` says.
     fn check_transitive_effect_strict(
         &self,
         callee_effects: &[TypeRef],
@@ -39638,14 +39420,13 @@ impl<'a> CapabilityCtx<'a> {
             return;
         }
         let strict = crate::strict_effects::strict_effects_enabled();
-        let markers_strict = crate::strict_effects::markers_strict_enabled();
         for eff in callee_effects {
             let TypeRef::Named { path, .. } = eff else { continue; };
             let Some(name) = path.last() else { continue; };
             match crate::strict_effects::classify(name) {
                 crate::strict_effects::EffectClass::Control => continue,
-                crate::strict_effects::EffectClass::Marker if markers_strict => continue,
-                crate::strict_effects::EffectClass::Marker | crate::strict_effects::EffectClass::Capability => {
+                crate::strict_effects::EffectClass::Marker => continue,
+                crate::strict_effects::EffectClass::Capability => {
                     if !strict {
                         continue;
                     }
@@ -39894,9 +39675,8 @@ impl<'a> CapabilityCtx<'a> {
     /// (1) a `spawn`/`detach`/`parallel for` body itself (`crossing_desc`
     /// = "captured by reference in a …body"); (2) a `with`-handler
     /// installed around a fiber-containing body (Ф.3,
-    /// `check_handler_capture`); (3) a closure passed BY VALUE into a
-    /// spawn-tainted parameter or a channel send (Ф.1 transitive path,
-    /// `check_transitive_closure_arg`). `mut_code` lets the handler call
+    /// `check_handler_capture`); (3) a closure sent into a channel
+    /// (Ф.1(б) transitive path). `mut_code` lets the handler call
     /// site use a distinct E-code (`E_HANDLER_MUT_CAPTURE_IN_FIBER`) from
     /// the direct/transitive ones (`E_CONCURRENT_MUT_CAPTURE`) while
     /// sharing the same message body and share/linear classification.
@@ -40097,31 +39877,6 @@ impl<'a> CapabilityCtx<'a> {
         }
     }
 
-    /// Plan 238 Ф.1 (D441 §1-2): call-site half of the transitive-parameter
-    /// check. `arg` is the expression passed at a position `spawn_tainted_
-    /// params` flagged for the callee (that parameter IS invoked inside a
-    /// `spawn`/`detach`/`parallel for`/`blocking` body somewhere in the
-    /// callee's own definition). Resolve `arg`'s free variables — either
-    /// directly (a closure LITERAL passed inline) or via the `let`-time
-    /// snapshot (`ScopeBinding.closure_free_vars`, a plain `Ident`
-    /// referencing a previously-bound closure, exactly `race150/
-    /// b_closure_bypass.nv`'s `parallel_spawn(push, ..)` shape) — then run
-    /// them through the SAME share-safety resolution as a direct spawn-body
-    /// capture would get, AT THE CALLER's scope (where the closure's own
-    /// captures still resolve, since Nova has no closure re-entry that
-    /// would rebind them differently).
-    ///
-    /// Plan S1a (D441 §5 "closure-as-field", №117/№242§3): resolve the
-    /// static TYPE NAME a field-access receiver `obj` belongs to — `@field`
-    /// (`SelfAccess`) resolves to the enclosing method's OWN receiver type
-    /// (`state.current_receiver_type`); a bare `Ident` resolves through its
-    /// `ScopeBinding.ty` IF annotated/syntactically inferred (mirrors the
-    /// same `TypeCheckCtx::typeref_named_base` unwrap `flag_boundary_
-    /// captures` already uses for the mut-capture type lookup). Anything
-    /// else (a call result, an unannotated bare-Ident receiver, `obj.field.
-    /// field2` chains) is a documented conservative no-op — under-
-    /// approximation, same honesty stance as `check_transitive_closure_
-    /// arg`'s own opaque-expression case below.
     /// Registry 221.1 №1916/№1917: innermost `ScopeBinding` for `name`, if any.
     fn lookup_binding<'s>(&self, name: &str, state: &'s CapState) -> Option<&'s ScopeBinding> {
         state.scopes.iter().rev().find_map(|f| f.get(name))
@@ -40346,171 +40101,6 @@ impl<'a> CapabilityCtx<'a> {
         }
     }
 
-    fn resolve_field_owner_type(&self, obj: &Expr, state: &CapState) -> Option<String> {
-        match &obj.kind {
-            ExprKind::SelfAccess => state.current_receiver_type.clone(),
-            ExprKind::Ident(name) => state.scopes.iter().rev()
-                .find_map(|f| f.get(name))
-                .and_then(|b| b.ty.as_ref())
-                .and_then(TypeCheckCtx::typeref_named_base)
-                .map(|s| s.to_string())
-                // p-s1a2 (№289): no local BINDING named `name` — it may be
-                // the TYPE name itself, a STATIC-call receiver (`Holder.new(..)`,
-                // `ReceiverKind::Static`, parsed with NO `self`/`@` — see
-                // parser `fn TypeName.method(..)` receiver-qualifier dispatch).
-                // A bound variable always wins when both would match (shadowing
-                // a type name with a local of the same name is legal Nova and
-                // must resolve to the VARIABLE's type, checked first above).
-                .or_else(|| self.type_decls.contains_key(name.as_str()).then(|| name.clone())),
-            _ => None,
-        }
-    }
-
-    /// Plan S1a (D441 §5 "closure-as-field", №117/№242§3): the write-site
-    /// half of the field-sink taint check — `value` is being stored into a
-    /// field already proven `spawn_tainted_fields`-tainted (its value gets
-    /// INVOKED inside a `spawn`/`detach`/`parallel for`/`blocking` body
-    /// SOMEWHERE in `owner`'s own methods). Resolve `value` to a closure
-    /// EXACTLY the way `check_transitive_closure_arg`/the `chan.send` check
-    /// already do (literal, or a `let`/`ro`-time `closure_free_vars`
-    /// snapshot) and run it through the SAME `flag_boundary_captures` core
-    /// as every other crossing point — one machine, one diagnostic family.
-    fn check_field_sink_write(
-        &self,
-        value: &Expr,
-        owner: &str,
-        field: &str,
-        state: &CapState,
-        errors: &mut Vec<Diagnostic>,
-    ) {
-        let mut shadow = HashSet::new();
-        let mut free = HashSet::new();
-        let free_opt = match &value.kind {
-            ExprKind::Lambda { .. } | ExprKind::ClosureLight { .. } | ExprKind::ClosureFull(_) => {
-                capture_scan_expr(value, &mut shadow, &mut free);
-                Some(free)
-            }
-            ExprKind::Ident(vname) => state.scopes.iter().rev()
-                .find_map(|f| f.get(vname))
-                .and_then(|b| b.closure_free_vars.as_ref())
-                .map(|v| v.iter().cloned().collect()),
-            _ => None,
-        };
-        if let Some(free) = free_opt {
-            let crossing = format!(
-                "created outside any fiber boundary, then written into `{owner}.{field}` \
-                 — this field's value is INVOKED inside a `spawn`/`detach`/`parallel for`/\
-                 `blocking` body elsewhere in `{owner}`'s own methods (D441 §5 \"замыкание \
-                 как ПОЛЕ структуры\" class, Plan S1a №117/№242§3: the value carries its \
-                 captured environment across the fiber boundary just like a direct capture \
-                 would, only through storage — a field/container write — instead of a \
-                 direct call)",
-                owner = owner, field = field,
-            );
-            self.flag_boundary_captures(
-                free, value.span, state, &crossing, "E_CONCURRENT_MUT_CAPTURE", errors,
-            );
-        }
-    }
-
-    /// Plan S1a (D441 §5 "closure-as-field" — №117 wrapper-method shape):
-    /// call-site half of `spawn_tainted_method_params` — `arg` is passed
-    /// into a method whose OWN body writes its parameter `param` into a
-    /// tainted field (`fn BackgroundTasks mut @add(f fn()->()) { @tasks.
-    /// push(f) }`). Resolution is IDENTICAL to `check_transitive_closure_
-    /// arg`'s (literal, or `let`/`ro`-time snapshot) — only the crossing
-    /// description differs (names the two-hop wrapper shape explicitly).
-    fn check_field_write_via_method_param(
-        &self,
-        arg: &Expr,
-        owner: &str,
-        method: &str,
-        param: &str,
-        state: &CapState,
-        errors: &mut Vec<Diagnostic>,
-    ) {
-        let free_vars: Option<HashSet<String>> = match &arg.kind {
-            ExprKind::Lambda { .. } | ExprKind::ClosureLight { .. } | ExprKind::ClosureFull(_) => {
-                let mut shadow = HashSet::new();
-                let mut free = HashSet::new();
-                capture_scan_expr(arg, &mut shadow, &mut free);
-                Some(free)
-            }
-            ExprKind::Ident(name) => state.scopes.iter().rev()
-                .find_map(|f| f.get(name))
-                .and_then(|b| b.closure_free_vars.as_ref())
-                .map(|v| v.iter().cloned().collect()),
-            _ => None,
-        };
-        if let Some(free) = free_vars {
-            let crossing = format!(
-                "created outside any fiber boundary, then passed BY VALUE into \
-                 `{owner}.{method}`'s parameter `{param}` — `{method}` WRITES `{param}` \
-                 into a field of `{owner}` whose value is invoked inside a `spawn`/`detach`/\
-                 `parallel for`/`blocking` body elsewhere in `{owner}`'s own methods (D441 §5 \
-                 \"замыкание как ПОЛЕ структуры\" class, Plan S1a №117/№242§3 — the \
-                 `BackgroundTasks.add(f) {{ @tasks.push(f) }}` shape: the value carries its \
-                 captured environment across the fiber boundary two hops away — through a \
-                 wrapper method's parameter, then through field storage)",
-                owner = owner, method = method, param = param,
-            );
-            self.flag_boundary_captures(free, arg.span, state, &crossing, "E_CONCURRENT_MUT_CAPTURE", errors);
-        }
-    }
-
-    /// Anything else (an opaque expression we cannot trace to a literal or
-    /// a recorded snapshot — e.g. a further fn-parameter passed through
-    /// unchanged, a field read, a call returning a closure) is a
-    /// documented, conservative no-op: under-approximation, not a false
-    /// positive (Plan 238 report — honest limitation, not silently grown
-    /// scope).
-    fn check_transitive_closure_arg(
-        &self,
-        arg: &Expr,
-        callee_name: &str,
-        param_name: &str,
-        state: &CapState,
-        errors: &mut Vec<Diagnostic>,
-    ) {
-        let free_vars: Option<HashSet<String>> = match &arg.kind {
-            ExprKind::Lambda { .. } | ExprKind::ClosureLight { .. } | ExprKind::ClosureFull(_) => {
-                let mut shadow = HashSet::new();
-                let mut free = HashSet::new();
-                capture_scan_expr(arg, &mut shadow, &mut free);
-                Some(free)
-            }
-            ExprKind::Ident(name) => state.scopes.iter().rev()
-                .find_map(|f| f.get(name))
-                .and_then(|b| b.closure_free_vars.as_ref())
-                .map(|v| v.iter().cloned().collect()),
-            _ => None,
-        };
-        if let Some(free) = free_vars {
-            // A-V10 (D441 §5 №168 closure): `{param}` is tainted either
-            // because `{callee}` INVOKES it inside its own `spawn`/`detach`/
-            // `parallel for`/`blocking` body (Ф.1а, original), or because
-            // `{callee}` INSTALLS it as a `with`-handler around such a body
-            // (install-position extension, `collect_fiber_boundary_frees_
-            // expr`'s `With` arm) — one shared message covers both, since
-            // both are the identical transitive-crossing shape from the
-            // caller's point of view (a value created outside any fiber
-            // boundary, carried across it by value, one function-call hop
-            // away from the syntactic boundary).
-            let crossing = format!(
-                "created outside any fiber boundary, then passed BY VALUE \
-                 into `{callee}`'s parameter `{param}` — `{callee}` invokes \
-                 `{param}`, OR installs it as a `with`-handler around a body \
-                 that invokes it, inside its OWN `spawn`/`detach`/`parallel \
-                 for`/`blocking` body (D441 §1/§5 №168: transitive crossing — \
-                 the value carries its captured environment across the fiber \
-                 boundary just like a direct capture would, only one \
-                 function-call hop away from the syntactic boundary)",
-                callee = callee_name, param = param_name,
-            );
-            self.flag_boundary_captures(free, arg.span, state, &crossing, "E_CONCURRENT_MUT_CAPTURE", errors);
-        }
-    }
-
     /// Plan 238 Ф.3 (D441 §3): check a `with`-handler's mut-captures when
     /// its body (the `with … { body }` it is installed around) contains a
     /// `spawn`/`detach`/`parallel for` — Ф.0 measured the handler executes
@@ -40533,6 +40123,12 @@ impl<'a> CapabilityCtx<'a> {
                 let mut shadow = HashSet::new();
                 let mut free = HashSet::new();
                 capture_scan_expr(handler, &mut shadow, &mut free);
+                // Plan 279 П29: under the one mode this code never reaches
+                // the output — a handler holding a `mut` capture without
+                // `#share` gets the marker `Exclusive`, and the row's refusal
+                // at the same site drops this one (one cause — one refusal,
+                // owner's decision 2026-12-08, п.4; `check_exclusive`).
+                // nova:shadowed-by E_FIBER_UNSAFE_CALL
                 self.flag_boundary_captures(free, handler.span, state, crossing, "E_HANDLER_MUT_CAPTURE_IN_FIBER", errors);
             }
             ExprKind::HandlerLit { methods, .. } => {
@@ -40551,17 +40147,15 @@ impl<'a> CapabilityCtx<'a> {
             // `with X = h { ...spawn... }`) — the literal is not written at
             // the `with`-site itself, so it was invisible to the two arms
             // above (Plan 238 Ф.3's original honest gap, D441 §5 point 6).
-            // Resolve it the SAME way Ф.1's `check_transitive_closure_arg`
-            // already resolves a closure passed BY VALUE into a
-            // spawn-tainted parameter: the `let`/`ro`-time snapshot
+            // Resolve it the SAME way the channel-send check resolves a
+            // bound closure sent by name: the `let`/`ro`-time snapshot
             // (`ScopeBinding.closure_free_vars`, populated in `walk_stmt`'s
             // `Stmt::Let` arm for every closure-literal init, REGARDLESS of
             // how the bound name is later used — recorded before it can be
             // shadowed). A name that does NOT resolve to a recorded
             // snapshot (fn declared elsewhere, effect-op factory result,
             // etc.) stays a documented conservative no-op — under-
-            // approximation, never a false positive, same honesty stance as
-            // `check_transitive_closure_arg`'s own opaque-expression case.
+            // approximation, never a false positive.
             ExprKind::Ident(name) => {
                 if let Some(free) = state.scopes.iter().rev()
                     .find_map(|f| f.get(name))
@@ -40966,34 +40560,6 @@ pub(crate) fn capture_scan_fn_sig_body(sb: &FnSigBody, shadow: &mut HashSet<Stri
     }
 }
 
-/// Plan 238 Ф.1 (D441 §1-2): is `ty` a fn/closure-shaped type (unwrapping the
-/// transparent binding-modifier wrappers `ro`/`mut`/uninit/`ref`, mirroring
-/// `share_check::share_rec`'s own unwrap)? Used to find a fn's OWN
-/// fn-typed parameters for the spawn-tainted-parameter pre-pass.
-fn typeref_is_func_shaped(ty: &TypeRef) -> bool {
-    match ty {
-        TypeRef::Func { .. } => true,
-        TypeRef::Readonly(inner, _) | TypeRef::Mut(inner, _) | TypeRef::Ref(inner, _) => {
-            typeref_is_func_shaped(inner)
-        }
-        _ => false,
-    }
-}
-
-/// Plan 238 Ф.1 (D441 §1-2): does `b` contain, ANYWHERE (any nesting depth),
-/// a `spawn`/`detach`/`parallel for`/`blocking` node? Used both by the
-/// spawn-tainted-parameter pre-pass and by the Ф.3 with-handler check (a
-/// handler installed around a body with NO fiber boundary at all runs
-/// synchronously in the parent — capturing `mut` there is ordinary
-/// sequential code, not a race; gating on this predicate is what keeps the
-/// (very common) sequential `with Fail[T] = |e| { mut x = .. } { ..no
-/// spawn.. }` idiom legal).
-///
-/// Conservative UNDER-approximation (documented, safe direction — matches
-/// this module's stance elsewhere): an unhandled AST shape (e.g. a boundary
-/// buried inside an array/map/tuple-literal element, or behind a NESTED
-/// closure literal) can only cause a MISSED detection (false negative,
-/// i.e. a real violation slips through), never a false positive.
 fn block_contains_fiber_boundary(b: &Block) -> bool {
     b.stmts.iter().any(stmt_contains_fiber_boundary)
         || b.trailing.as_ref().map_or(false, |t| expr_contains_fiber_boundary(t))
@@ -41099,42 +40665,12 @@ fn else_branch_contains_fiber_boundary(else_: &Option<ElseBranch>) -> bool {
     }
 }
 
-/// Plan 238 Ф.1 (D441 §1-2): which of `fd`'s OWN fn-typed parameters are
-/// invoked inside a `spawn`/`detach`/`parallel for`/`blocking` body
-/// somewhere in `fd`'s definition? Free function (no `CapabilityCtx` need —
-/// pure AST fact, computed once per fn in the `build` pre-pass).
-fn spawn_tainted_params_of_fn(fd: &FnDecl) -> HashSet<String> {
-    let func_params: HashSet<String> = fd.params.iter()
-        .filter(|p| typeref_is_func_shaped(&p.ty))
-        .map(|p| p.name.clone())
-        .collect();
-    if func_params.is_empty() {
-        return HashSet::new();
-    }
-    let mut boundaries: Vec<HashSet<String>> = Vec::new();
-    match &fd.body {
-        FnBody::Block(b) => collect_fiber_boundary_frees_block(b, &mut boundaries),
-        FnBody::Expr(e) => collect_fiber_boundary_frees_expr(e, &mut boundaries),
-        FnBody::External => {}
-    }
-    let mut tainted = HashSet::new();
-    for free in &boundaries {
-        for p in &func_params {
-            if free.contains(p) {
-                tainted.insert(p.clone());
-            }
-        }
-    }
-    tainted
-}
-
 /// A-V10 (D441 §5 №167 closure): whole-module pre-pass — which free fns are
 /// `#thread_affine` LEAVES, and which free fns TRANSITIVELY (directly or
 /// through further named calls, in their OWN fiber — see
 /// `own_fiber_call_names`) reach one? Fixed-point worklist over the named
-/// free-fn call graph, mirroring `spawn_tainted_params_of_fn`'s "computed
-/// once in `build`, keyed by fn name" shape (the closest existing
-/// transitive-inference precedent in this module — neither `infer_effects`
+/// free-fn call graph — "computed once in `build`, keyed by fn name"
+/// (neither `infer_effects`
 /// (№131, per-fn direct-effect detection, explicitly NOT transitive across
 /// callers per its own doc comment) nor `#pure` (a manually-declared
 /// attribute, never inferred) is a literal call-graph closure; this is a
@@ -41365,963 +40901,7 @@ fn own_fiber_call_names_expr(e: &Expr, out: &mut HashSet<String>) {
 /// to FIND boundaries (as opposed to `capture_scan_*`, which folds
 /// everything transitively into ONE set and never distinguishes "inside a
 /// boundary" from "outside one").
-fn collect_fiber_boundary_frees_block(b: &Block, out: &mut Vec<HashSet<String>>) {
-    for s in &b.stmts {
-        collect_fiber_boundary_frees_stmt(s, out);
-    }
-    if let Some(t) = &b.trailing {
-        collect_fiber_boundary_frees_expr(t, out);
-    }
-}
-
-fn collect_fiber_boundary_frees_stmt(s: &Stmt, out: &mut Vec<HashSet<String>>) {
-    match s {
-        Stmt::Expr(e) => collect_fiber_boundary_frees_expr(e, out),
-        Stmt::Let(d) => collect_fiber_boundary_frees_expr(&d.value, out),
-        Stmt::Assign { target, value, .. } => {
-            collect_fiber_boundary_frees_expr(target, out);
-            collect_fiber_boundary_frees_expr(value, out);
-        }
-        Stmt::Return { value, .. } => {
-            if let Some(v) = value { collect_fiber_boundary_frees_expr(v, out); }
-        }
-        Stmt::Throw { value, .. } => collect_fiber_boundary_frees_expr(value, out),
-        Stmt::Defer { body, .. } => collect_fiber_boundary_frees_expr(body, out),
-        Stmt::ConsumeScope { init, body, .. } => {
-            collect_fiber_boundary_frees_expr(init, out);
-            collect_fiber_boundary_frees_block(body, out);
-        }
-        Stmt::TupleAssign { lhs, rhs, .. } => {
-            for e in lhs { collect_fiber_boundary_frees_expr(e, out); }
-            for e in rhs { collect_fiber_boundary_frees_expr(e, out); }
-        }
-        _ => {}
-    }
-}
-
-fn collect_fiber_boundary_frees_expr(e: &Expr, out: &mut Vec<HashSet<String>>) {
-    match &e.kind {
-        ExprKind::Spawn(inner) => {
-            let mut shadow = HashSet::new();
-            let mut free = HashSet::new();
-            capture_scan_expr(inner, &mut shadow, &mut free);
-            out.push(free);
-            collect_fiber_boundary_frees_expr(inner, out);
-        }
-        ExprKind::Detach(b) | ExprKind::Blocking(b) => {
-            let mut shadow = HashSet::new();
-            let mut free = HashSet::new();
-            capture_scan_block(b, &mut shadow, &mut free);
-            out.push(free);
-            collect_fiber_boundary_frees_block(b, out);
-        }
-        ExprKind::ParallelFor { iter, body, .. } => {
-            collect_fiber_boundary_frees_expr(iter, out);
-            let mut shadow = HashSet::new();
-            let mut free = HashSet::new();
-            capture_scan_block(body, &mut shadow, &mut free);
-            out.push(free);
-            collect_fiber_boundary_frees_block(body, out);
-        }
-        ExprKind::Block(b) => collect_fiber_boundary_frees_block(b, out),
-        ExprKind::If { cond, then, else_ } => {
-            collect_fiber_boundary_frees_expr(cond, out);
-            collect_fiber_boundary_frees_block(then, out);
-            match else_ {
-                Some(ElseBranch::Block(b)) => collect_fiber_boundary_frees_block(b, out),
-                Some(ElseBranch::If(e2)) => collect_fiber_boundary_frees_expr(e2, out),
-                None => {}
-            }
-        }
-        ExprKind::IfLet { scrutinee, guard, then, else_, .. } => {
-            collect_fiber_boundary_frees_expr(scrutinee, out);
-            if let Some(g) = guard { collect_fiber_boundary_frees_expr(g, out); }
-            collect_fiber_boundary_frees_block(then, out);
-            match else_ {
-                Some(ElseBranch::Block(b)) => collect_fiber_boundary_frees_block(b, out),
-                Some(ElseBranch::If(e2)) => collect_fiber_boundary_frees_expr(e2, out),
-                None => {}
-            }
-        }
-        ExprKind::Match { scrutinee, arms } => {
-            collect_fiber_boundary_frees_expr(scrutinee, out);
-            for a in arms {
-                if let Some(g) = &a.guard { collect_fiber_boundary_frees_expr(g, out); }
-                match &a.body {
-                    MatchArmBody::Expr(be) => collect_fiber_boundary_frees_expr(be, out),
-                    MatchArmBody::Block(bb) => collect_fiber_boundary_frees_block(bb, out),
-                }
-            }
-        }
-        ExprKind::For { iter, body, .. } => {
-            collect_fiber_boundary_frees_expr(iter, out);
-            collect_fiber_boundary_frees_block(body, out);
-        }
-        ExprKind::While { cond, body, .. } => {
-            collect_fiber_boundary_frees_expr(cond, out);
-            collect_fiber_boundary_frees_block(body, out);
-        }
-        ExprKind::WhileLet { scrutinee, guard, body, .. } => {
-            collect_fiber_boundary_frees_expr(scrutinee, out);
-            if let Some(g) = guard { collect_fiber_boundary_frees_expr(g, out); }
-            collect_fiber_boundary_frees_block(body, out);
-        }
-        ExprKind::Loop { body, .. } => collect_fiber_boundary_frees_block(body, out),
-        ExprKind::Supervised { body, cancel, deadline, on_timeout } => {
-            if let Some(c) = cancel { collect_fiber_boundary_frees_expr(c, out); }
-            if let Some(dl) = deadline { collect_fiber_boundary_frees_expr(&dl.expr, out); }
-            if let Some(oh) = on_timeout { collect_fiber_boundary_frees_expr(oh, out); }
-            collect_fiber_boundary_frees_block(body, out);
-        }
-        ExprKind::With { bindings, body } => {
-            // A-V10 (D441 §5 №168 closure — install-position transitivity):
-            // when `body` contains a fiber boundary (same gate the Ф.3
-            // with-handler check itself uses — `block_contains_fiber_
-            // boundary`), the HANDLER EXPRESSION is itself an install-
-            // position crossing: a fn-typed parameter `h` used as
-            // `with X = h { ...spawn... }` is exactly as tainted as one
-            // literally INVOKED inside the boundary (Ф.1а's original
-            // scan). Push the handler's own free-variable set as a
-            // boundary set too, so `spawn_tainted_params_of_fn` (which
-            // just tests `free.contains(param_name)`) picks up `h` the
-            // SAME way it already picks up a spawn-tainted callee param —
-            // no separate pre-pass needed. A bare `Ident("h")` handler's
-            // free-var set from `capture_scan_expr` is just `{h}`, which
-            // is exactly what's needed here.
-            if block_contains_fiber_boundary(body) {
-                for b in bindings {
-                    let mut shadow = HashSet::new();
-                    let mut free = HashSet::new();
-                    capture_scan_expr(&b.handler, &mut shadow, &mut free);
-                    out.push(free);
-                }
-            }
-            for b in bindings { collect_fiber_boundary_frees_expr(&b.handler, out); }
-            collect_fiber_boundary_frees_block(body, out);
-        }
-        ExprKind::Forbid { body, .. } | ExprKind::Realtime { body, .. } => {
-            collect_fiber_boundary_frees_block(body, out)
-        }
-        ExprKind::Try(inner) | ExprKind::Bang(inner) | ExprKind::RefArg(inner) => {
-            collect_fiber_boundary_frees_expr(inner, out)
-        }
-        ExprKind::Coalesce(a, b) => {
-            collect_fiber_boundary_frees_expr(a, out);
-            collect_fiber_boundary_frees_expr(b, out);
-        }
-        ExprKind::Binary { left, right, .. } => {
-            collect_fiber_boundary_frees_expr(left, out);
-            collect_fiber_boundary_frees_expr(right, out);
-        }
-        ExprKind::Unary { operand, .. } => collect_fiber_boundary_frees_expr(operand, out),
-        ExprKind::Member { obj, .. } => collect_fiber_boundary_frees_expr(obj, out),
-        ExprKind::Index { obj, index } => {
-            collect_fiber_boundary_frees_expr(obj, out);
-            collect_fiber_boundary_frees_expr(index, out);
-        }
-        ExprKind::Call { func, args, trailing } => {
-            collect_fiber_boundary_frees_expr(func, out);
-            for a in args { collect_fiber_boundary_frees_expr(a.expr(), out); }
-            if let Some(t) = trailing {
-                match t {
-                    crate::ast::Trailing::Block(b) => collect_fiber_boundary_frees_block(b, out),
-                    crate::ast::Trailing::LegacyBlockWithParams(tb) => {
-                        collect_fiber_boundary_frees_block(&tb.body, out)
-                    }
-                    crate::ast::Trailing::Fn(sb) => match &sb.body {
-                        FnBody::Block(b) => collect_fiber_boundary_frees_block(b, out),
-                        FnBody::Expr(e2) => collect_fiber_boundary_frees_expr(e2, out),
-                        FnBody::External => {}
-                    },
-                }
-            }
-        }
-        _ => {}
-    }
-}
-
-/// Plan S1a (D441 §5 "class «замыкание как ПОЛЕ структуры»" — №117/№242§3):
-/// pre-pass, computed once in `CapabilityCtx::build` (same timing as
-/// `spawn_tainted_params`/`thread_affine_closure`) — which `(TypeName,
-/// field)` pairs have their value INVOKED somewhere inside a `spawn`/
-/// `detach`/`parallel for`/`blocking` body within one of `TypeName`'s OWN
-/// methods (`Item::Fn` with `receiver: Some(_)` — Nova has no separate
-/// `Item::Impl`, methods ARE `Item::Fn`). Two shapes recognized:
-///
-/// - **bare fn-typed field, called directly**: `spawn { @on_error() }` —
-///   `@field()`/`self.field()` called while inside the boundary;
-/// - **container-of-fn field, driving the boundary through a loop
-///   variable**: `for t in @tasks { spawn { t() } }` (the `BackgroundTasks.
-///   drain()` shape — measured live pattern, D441 §5) or the one-construct
-///   collapse `parallel for t in @tasks { t() }`. The loop must iterate a
-///   DIRECT `@field` read (no intermediate `let`); the boundary must call
-///   the loop's OWN pattern variable by its bare name.
-///
-/// Consulted at every WRITE site into such a field (assignment / `.push`-
-/// class mutator call / record literal) so a closure stored there gets the
-/// same share-safety check `flag_boundary_captures` already runs for every
-/// other crossing point (a/б/в) — see `check_field_sink_write`.
-///
-/// **Documented V1 limits (honest, not silent — companion D441 §5 entry
-/// required before landing):** no cross-method transitivity (a field tainted
-/// via a boundary in method B is NOT inherited by method A calling B); no
-/// 2+-hop container indirection (`let ts = @tasks; for t in ts {..}` is
-/// invisible — the iterable must be the direct `@field` read, mirrors the
-/// same snapshot-only depth limit §3(а)/(в) already accept); receiver of
-/// unknown static type — no-op.
-/// p-s1a2 (№289 — S1a adversarial-pass gap): whole-module pre-pass — which
-/// `(TypeName, field)` pairs hold a fn/closure VALUE that gets INVOKED
-/// inside a `spawn`/`detach`/`parallel for`/`blocking` boundary ANYWHERE in
-/// the module. The original S1a version only walked `Item::Fn` with a
-/// `receiver`, and only recognized `@field()` (a direct `SelfAccess`
-/// member-call) as a "call the field" shape — that is why `spawn { (h.f)()
-/// }` at a bare test-level `ro h = Holder.new(..)` slipped through: no
-/// method, no `self`, so the self-only match never fired (parenthesizing
-/// `h.f` before the call is NOT a distinct AST shape — this grammar has no
-/// `Paren` node, so `(h.f)()` and `h.f()` parse identically; the actual gap
-/// was scope, not syntax).
-///
-/// This version:
-/// - scans EVERY function-shaped body: instance methods, STATIC methods
-///   (`fn Type.new(..)` — `fd.receiver` is `Some` for these too, see the
-///   parser's `ReceiverKind::Static` dispatch; only truly receiver-less
-///   free fns get `self_ty = None`), AND `Item::Test` bodies (the exact
-///   scope `spawn { (h.f)() }` lives in);
-/// - resolves the general `obj.field()` call shape for `obj` = `self`, a
-///   local binding of syntactically-known type (`var_types`, seeded from
-///   fn params / `let` type annotations / ctor-call sketches), one level of
-///   nested-field access (`o.inner.f`), or a `Vec[T]`/`[]T` index
-///   (`v[i].f`) — not just `@field()`;
-/// - generalizes the old single-slot `loop_var` (for-loop pattern var
-///   reading `@field`) into a full `field_bindings` map (name → `(owner,
-///   field)`) so `let g = h.f; g()` is the SAME mechanism, not a special
-///   case, and works for an arbitrary resolved `obj`, not just `self`;
-/// - additionally recognizes the "field-read passed as a call ARGUMENT"
-///   crossing (`spawn { call_it(h.f) }` where `call_it`'s OWN body calls
-///   its parameter directly, `fn call_it(g fn()->()) => g()`) via
-///   `directly_called_param_positions_of_module`.
-fn spawn_tainted_fields_of_module(module: &Module) -> HashSet<(String, String)> {
-    let mut type_decls: HashMap<String, &TypeDecl> = HashMap::new();
-    for item in &module.items {
-        if let Item::Type(t) = item {
-            type_decls.insert(t.name.clone(), t);
-        }
-    }
-    for ext_mod in crate::codegen::external_registry::builtin_sig_modules() {
-        for item in &ext_mod.items {
-            if let Item::Type(td) = item {
-                type_decls.entry(td.name.clone()).or_insert(td);
-            }
-        }
-    }
-    let called_params = directly_called_param_positions_of_module(module);
-    let mut out: HashSet<(String, String)> = HashSet::new();
-    for item in &module.items {
-        match item {
-            Item::Fn(fd) => {
-                let self_ty: Option<String> = fd.receiver.as_ref().map(|r| r.type_name.clone());
-                let mut var_types: HashMap<String, TypeRef> = HashMap::new();
-                for p in &fd.params {
-                    var_types.insert(p.name.clone(), p.ty.clone());
-                }
-                let field_bindings: HashMap<String, (String, String)> = HashMap::new();
-                match &fd.body {
-                    FnBody::Block(b) => field_taint_block(
-                        b, self_ty.as_deref(), false, var_types, field_bindings,
-                        &type_decls, &called_params, &mut out,
-                    ),
-                    FnBody::Expr(e) => field_taint_expr(
-                        e, self_ty.as_deref(), false, &var_types, &field_bindings,
-                        &type_decls, &called_params, &mut out,
-                    ),
-                    FnBody::External => {}
-                }
-            }
-            Item::Test(t) => field_taint_block(
-                &t.body, None, false, HashMap::new(), HashMap::new(),
-                &type_decls, &called_params, &mut out,
-            ),
-            _ => {}
-        }
-    }
-    out
-}
-
-/// Resolve the STATIC type name of an arbitrary object expression: `self`
-/// (via `self_ty`), a local binding of syntactically-known type
-/// (`var_types`), one level+ of nested field access (`o.inner` — looks up
-/// `inner`'s declared field type on `o`'s owner record), or a `Vec[T]`/
-/// `[]T` index (`v[i]` — element type `T`). Conservative: an unresolved
-/// shape (generic param, unannotated non-ctor `let`, deeper chains) returns
-/// `None` — a missed detection (false negative), never a false positive,
-/// matching this module's stance everywhere else in the D441 §5 machinery.
-fn resolve_owner_typeref(
-    e: &Expr,
-    self_ty: Option<&str>,
-    var_types: &HashMap<String, TypeRef>,
-    type_decls: &HashMap<String, &TypeDecl>,
-) -> Option<TypeRef> {
-    match &e.kind {
-        ExprKind::SelfAccess => self_ty.map(|s| TypeRef::Named {
-            path: vec![s.to_string()],
-            generics: vec![],
-            span: e.span,
-        }),
-        ExprKind::Ident(name) => var_types.get(name).cloned(),
-        ExprKind::Member { obj, name: field } => {
-            let owner_ref = resolve_owner_typeref(obj, self_ty, var_types, type_decls)?;
-            let owner_name = TypeCheckCtx::typeref_named_base(&owner_ref)?;
-            field_type_of(owner_name, field, type_decls)
-        }
-        ExprKind::Index { obj, .. } => {
-            let owner_ref = resolve_owner_typeref(obj, self_ty, var_types, type_decls)?;
-            typeref_element_type(&owner_ref).cloned()
-        }
-        _ => None,
-    }
-}
-
-/// Name-only wrapper around `resolve_owner_typeref` — every existing
-/// `(TypeName, field)` taint-set entry is keyed by plain `String`.
-fn resolve_owner_type(
-    e: &Expr,
-    self_ty: Option<&str>,
-    var_types: &HashMap<String, TypeRef>,
-    type_decls: &HashMap<String, &TypeDecl>,
-) -> Option<String> {
-    resolve_owner_typeref(e, self_ty, var_types, type_decls)
-        .as_ref()
-        .and_then(TypeCheckCtx::typeref_named_base)
-        .map(|s| s.to_string())
-}
-
-/// Is `e` itself a field-READ (`obj.field`, resolved via `resolve_owner_
-/// type`), or a bare name previously bound to one via `field_bindings`
-/// (`let g = h.f` / a `for`-loop's own pattern variable)? One recognizer
-/// for both the direct-call shape (`func` in a `Call`) and the
-/// pass-as-argument shape (`args[i]` in a `Call`) — see call sites in
-/// `field_taint_expr`.
-fn resolve_field_read(
-    e: &Expr,
-    self_ty: Option<&str>,
-    var_types: &HashMap<String, TypeRef>,
-    field_bindings: &HashMap<String, (String, String)>,
-    type_decls: &HashMap<String, &TypeDecl>,
-) -> Option<(String, String)> {
-    match &e.kind {
-        ExprKind::Member { obj, name: field } => {
-            let owner = resolve_owner_type(obj, self_ty, var_types, type_decls)?;
-            Some((owner, field.clone()))
-        }
-        ExprKind::Ident(name) => field_bindings.get(name).cloned(),
-        _ => None,
-    }
-}
-
-/// `Vec[T]`/`[]T` element type — the ONLY container shape resolved (V1,
-/// same documented depth limit as the rest of this pre-pass).
-fn typeref_element_type(t: &TypeRef) -> Option<&TypeRef> {
-    match t {
-        TypeRef::Array(inner, _) => Some(inner),
-        TypeRef::Named { path, generics, .. }
-            if path.last().map(|s| s.as_str()) == Some("Vec") && !generics.is_empty() =>
-        {
-            Some(&generics[0])
-        }
-        TypeRef::Readonly(inner, _) | TypeRef::Mut(inner, _) | TypeRef::Uninit(inner, _) => {
-            typeref_element_type(inner)
-        }
-        _ => None,
-    }
-}
-
-/// Declared type of `owner.field`, looked up in `type_decls` (`Record` /
-/// `NamedTuple` kinds only — the only two `TypeDeclKind`s with named,
-/// individually-typed fields).
-fn field_type_of(owner: &str, field: &str, type_decls: &HashMap<String, &TypeDecl>) -> Option<TypeRef> {
-    let td = *type_decls.get(owner)?;
-    match &td.kind {
-        TypeDeclKind::Record(fields) => fields.iter().find(|f| f.name == field).map(|f| f.ty.clone()),
-        TypeDeclKind::NamedTuple(fields) => fields.iter().find(|f| f.name == field).map(|f| f.ty.clone()),
-        _ => None,
-    }
-}
-
-/// p-s1a2 (№289 form 4/5): syntactic type-sketch for an unannotated `let`
-/// init expression, richer than `capture_syntactic_init_type` (which
-/// collapses a ctor call to a bare `Named(name)`, losing generics) —
-/// needed specifically to keep a `Vec[Holder]` local's ELEMENT type visible
-/// for a later `v[i].field` index-then-field-call chain. Recognizes
-/// `Type.new(..)` / `Type.of(..)` / `Type.from(..)` (the project's ctor
-/// naming convention) and their turbofish form `Type[T1, T2].ctor(..)`;
-/// anything else falls back to the (generics-losing but broader)
-/// `capture_syntactic_init_type`.
-fn syntactic_ctor_typeref(e: &Expr, type_decls: &HashMap<String, &TypeDecl>) -> Option<TypeRef> {
-    if let ExprKind::Call { func, .. } = &e.kind {
-        if let ExprKind::Member { obj, name: method } = &func.kind {
-            if matches!(method.as_str(), "new" | "of" | "from") {
-                let (base, generics) = match &obj.kind {
-                    ExprKind::TurboFish { base, type_args } => (&base.kind, type_args.clone()),
-                    other => (other, Vec::new()),
-                };
-                if let ExprKind::Ident(tyname) = base {
-                    return Some(TypeRef::Named {
-                        path: vec![tyname.clone()],
-                        generics,
-                        span: e.span,
-                    });
-                }
-            }
-        }
-    }
-    capture_syntactic_init_type(e, type_decls)
-}
-
-/// p-s1a2 (№289 form 3): for every free fn (no receiver), which of its OWN
-/// parameter POSITIONS get referenced by name anywhere in its body —
-/// `fn call_it(g fn()->()) => g()` calls `g` directly, with NO nested
-/// `spawn` inside `call_it` itself; the boundary is at call_it's OWN call
-/// site (`spawn { call_it(h.f) }`), so the "called inside a boundary"
-/// pattern this pre-pass otherwise relies on never appears inside
-/// `call_it`'s body at all.
-///
-/// Reuses the existing free-variable scanner (`capture_scan_expr`/
-/// `capture_scan_block` — the project's general "names referenced, not
-/// locally shadowed" collector, already used for closure/spawn-capture
-/// analysis elsewhere in this file) rather than a bespoke walker: a fn's
-/// OWN params are never locally shadowed by anything inside its own body,
-/// so every reference to a func-shaped param name shows up as "free" here.
-/// This is a deliberate, bounded OVER-approximation (referenced ⊇ called —
-/// e.g. `fn store_it(g fn()->()) => registry.push(g)` also counts `g` as
-/// "referenced", even though it is stored rather than invoked): consistent
-/// with this suite's "escaping ⇔ dangerous" stance (№242§3) rather than a
-/// stray false positive, and matches the project's other name-heuristic
-/// approximations (`FIELD_SINK_MUTATORS`, `chan.send`).
-fn directly_called_param_positions_of_module(module: &Module) -> HashMap<String, HashSet<usize>> {
-    let mut out: HashMap<String, HashSet<usize>> = HashMap::new();
-    for item in &module.items {
-        if let Item::Fn(fd) = item {
-            if fd.receiver.is_some() {
-                continue;
-            }
-            let func_param_names: HashSet<&str> = fd.params.iter()
-                .filter(|p| typeref_is_func_shaped(&p.ty))
-                .map(|p| p.name.as_str())
-                .collect();
-            if func_param_names.is_empty() {
-                continue;
-            }
-            let mut shadow = HashSet::new();
-            let mut free = HashSet::new();
-            match &fd.body {
-                FnBody::Block(b) => capture_scan_block(b, &mut shadow, &mut free),
-                FnBody::Expr(e) => capture_scan_expr(e, &mut shadow, &mut free),
-                FnBody::External => {}
-            }
-            let positions: HashSet<usize> = fd.params.iter().enumerate()
-                .filter(|(_, p)| func_param_names.contains(p.name.as_str()) && free.contains(&p.name))
-                .map(|(i, _)| i)
-                .collect();
-            if !positions.is_empty() {
-                out.insert(fd.name.clone(), positions);
-            }
-        }
-    }
-    out
-}
-
-fn field_taint_block(
-    b: &Block,
-    self_ty: Option<&str>,
-    in_boundary: bool,
-    mut var_types: HashMap<String, TypeRef>,
-    mut field_bindings: HashMap<String, (String, String)>,
-    type_decls: &HashMap<String, &TypeDecl>,
-    called_params: &HashMap<String, HashSet<usize>>,
-    out: &mut HashSet<(String, String)>,
-) {
-    for s in &b.stmts {
-        field_taint_stmt(
-            s, self_ty, in_boundary, &var_types, &field_bindings, type_decls, called_params, out,
-        );
-        // p-s1a2 (№289): `ro/mut x = obj.field` — a plain `let` reading a
-        // field directly INTO A LOCAL, called later in a NESTED boundary
-        // within the same block, is the SAME crossing shape as a for-loop's
-        // own pattern variable — one `let` instead of one loop iteration.
-        // Generalized from S1a's self-only, single-slot `loop_var` to a
-        // full map keyed by binding name, resolved for ANY known-type
-        // `obj` (not just `self`). Shadows any prior entry of the SAME name
-        // for the REST of this block only — one level of tracking, matching
-        // this pre-pass's other conservative depth limits.
-        if let Stmt::Let(d) = s {
-            if let Some(name) = simple_ident_pattern(&d.pattern) {
-                if let Some(fr) = resolve_field_read(&d.value, self_ty, &var_types, &field_bindings, type_decls) {
-                    field_bindings.insert(name.to_string(), fr);
-                } else if let Some(ty) = d.ty.clone().or_else(|| syntactic_ctor_typeref(&d.value, type_decls)) {
-                    var_types.insert(name.to_string(), ty);
-                }
-            }
-        }
-    }
-    if let Some(t) = &b.trailing {
-        field_taint_expr(t, self_ty, in_boundary, &var_types, &field_bindings, type_decls, called_params, out);
-    }
-}
-
-fn field_taint_stmt(
-    s: &Stmt,
-    self_ty: Option<&str>,
-    in_boundary: bool,
-    var_types: &HashMap<String, TypeRef>,
-    field_bindings: &HashMap<String, (String, String)>,
-    type_decls: &HashMap<String, &TypeDecl>,
-    called_params: &HashMap<String, HashSet<usize>>,
-    out: &mut HashSet<(String, String)>,
-) {
-    match s {
-        Stmt::Expr(e) => field_taint_expr(e, self_ty, in_boundary, var_types, field_bindings, type_decls, called_params, out),
-        Stmt::Let(d) => field_taint_expr(&d.value, self_ty, in_boundary, var_types, field_bindings, type_decls, called_params, out),
-        Stmt::Assign { target, value, .. } => {
-            field_taint_expr(target, self_ty, in_boundary, var_types, field_bindings, type_decls, called_params, out);
-            field_taint_expr(value, self_ty, in_boundary, var_types, field_bindings, type_decls, called_params, out);
-        }
-        Stmt::Return { value, .. } => {
-            if let Some(v) = value { field_taint_expr(v, self_ty, in_boundary, var_types, field_bindings, type_decls, called_params, out); }
-        }
-        Stmt::Throw { value, .. } => field_taint_expr(value, self_ty, in_boundary, var_types, field_bindings, type_decls, called_params, out),
-        Stmt::Defer { body, .. } => field_taint_expr(body, self_ty, in_boundary, var_types, field_bindings, type_decls, called_params, out),
-        Stmt::ConsumeScope { init, body, .. } => {
-            field_taint_expr(init, self_ty, in_boundary, var_types, field_bindings, type_decls, called_params, out);
-            field_taint_block(body, self_ty, in_boundary, var_types.clone(), field_bindings.clone(), type_decls, called_params, out);
-        }
-        Stmt::TupleAssign { lhs, rhs, .. } => {
-            for e in lhs { field_taint_expr(e, self_ty, in_boundary, var_types, field_bindings, type_decls, called_params, out); }
-            for e in rhs { field_taint_expr(e, self_ty, in_boundary, var_types, field_bindings, type_decls, called_params, out); }
-        }
-        _ => {}
-    }
-}
-
-fn field_taint_expr(
-    e: &Expr,
-    self_ty: Option<&str>,
-    in_boundary: bool,
-    var_types: &HashMap<String, TypeRef>,
-    field_bindings: &HashMap<String, (String, String)>,
-    type_decls: &HashMap<String, &TypeDecl>,
-    called_params: &HashMap<String, HashSet<usize>>,
-    out: &mut HashSet<(String, String)>,
-) {
-    match &e.kind {
-        ExprKind::Call { func, args, trailing } => {
-            if in_boundary {
-                // Direct field-read call: `obj.field()` (self / local var /
-                // nested member / `Vec`-index), OR a name previously bound
-                // via `let g = obj.field` / a `for`-loop's own pattern var
-                // (`field_bindings`) — ONE recognizer for both the S1a
-                // `@field()`-only shape AND the general form (p-s1a2 №289
-                // forms 1/2/4/5).
-                if let Some((owner, field)) = resolve_field_read(func, self_ty, var_types, field_bindings, type_decls) {
-                    out.insert((owner, field));
-                }
-                // p-s1a2 (№289 form 3): `spawn { call_it(h.f) }` where
-                // `call_it` directly calls its own parameter — the closure
-                // crosses as a plain call ARGUMENT, not via storage.
-                if let ExprKind::Ident(callee) = &func.kind {
-                    if let Some(positions) = called_params.get(callee) {
-                        for (i, a) in args.iter().enumerate() {
-                            if !positions.contains(&i) { continue; }
-                            if let Some((owner, field)) =
-                                resolve_field_read(a.expr(), self_ty, var_types, field_bindings, type_decls)
-                            {
-                                out.insert((owner, field));
-                            }
-                        }
-                    }
-                }
-            }
-            field_taint_expr(func, self_ty, in_boundary, var_types, field_bindings, type_decls, called_params, out);
-            for a in args { field_taint_expr(a.expr(), self_ty, in_boundary, var_types, field_bindings, type_decls, called_params, out); }
-            if let Some(t) = trailing {
-                match t {
-                    crate::ast::Trailing::Block(b) => field_taint_block(b, self_ty, in_boundary, var_types.clone(), field_bindings.clone(), type_decls, called_params, out),
-                    crate::ast::Trailing::LegacyBlockWithParams(tb) => {
-                        field_taint_block(&tb.body, self_ty, in_boundary, var_types.clone(), field_bindings.clone(), type_decls, called_params, out)
-                    }
-                    crate::ast::Trailing::Fn(_) => {}
-                }
-            }
-        }
-        ExprKind::Spawn(inner) => field_taint_expr(inner, self_ty, true, var_types, field_bindings, type_decls, called_params, out),
-        ExprKind::Detach(b) | ExprKind::Blocking(b) => field_taint_block(b, self_ty, true, var_types.clone(), field_bindings.clone(), type_decls, called_params, out),
-        ExprKind::ParallelFor { pattern, iter, body, .. } => {
-            field_taint_expr(iter, self_ty, in_boundary, var_types, field_bindings, type_decls, called_params, out);
-            let mut fb = field_bindings.clone();
-            if let (Some(fr), Some(name)) = (
-                resolve_field_read(iter, self_ty, var_types, field_bindings, type_decls),
-                simple_ident_pattern(pattern),
-            ) {
-                fb.insert(name.to_string(), fr);
-            }
-            // `body` IS the per-element boundary (D441 §0 `ParallelFor`
-            // desugar doc: `supervised { for x in iter { spawn { body } } }`).
-            field_taint_block(body, self_ty, true, var_types.clone(), fb, type_decls, called_params, out);
-        }
-        ExprKind::For { pattern, iter, body, .. } => {
-            field_taint_expr(iter, self_ty, in_boundary, var_types, field_bindings, type_decls, called_params, out);
-            let mut fb = field_bindings.clone();
-            if let (Some(fr), Some(name)) = (
-                resolve_field_read(iter, self_ty, var_types, field_bindings, type_decls),
-                simple_ident_pattern(pattern),
-            ) {
-                fb.insert(name.to_string(), fr);
-            }
-            // NOT itself a boundary — `in_boundary` unchanged; a nested
-            // `spawn`/`detach`/`blocking` further down flips it to true
-            // (the `BackgroundTasks.drain()` shape: `for t in @tasks {
-            // spawn { t() } }`).
-            field_taint_block(body, self_ty, in_boundary, var_types.clone(), fb, type_decls, called_params, out);
-        }
-        ExprKind::Block(b) => field_taint_block(b, self_ty, in_boundary, var_types.clone(), field_bindings.clone(), type_decls, called_params, out),
-        ExprKind::If { cond, then, else_ } => {
-            field_taint_expr(cond, self_ty, in_boundary, var_types, field_bindings, type_decls, called_params, out);
-            field_taint_block(then, self_ty, in_boundary, var_types.clone(), field_bindings.clone(), type_decls, called_params, out);
-            match else_ {
-                Some(ElseBranch::Block(b)) => field_taint_block(b, self_ty, in_boundary, var_types.clone(), field_bindings.clone(), type_decls, called_params, out),
-                Some(ElseBranch::If(e2)) => field_taint_expr(e2, self_ty, in_boundary, var_types, field_bindings, type_decls, called_params, out),
-                None => {}
-            }
-        }
-        ExprKind::IfLet { scrutinee, guard, then, else_, .. } => {
-            field_taint_expr(scrutinee, self_ty, in_boundary, var_types, field_bindings, type_decls, called_params, out);
-            if let Some(g) = guard { field_taint_expr(g, self_ty, in_boundary, var_types, field_bindings, type_decls, called_params, out); }
-            field_taint_block(then, self_ty, in_boundary, var_types.clone(), field_bindings.clone(), type_decls, called_params, out);
-            match else_ {
-                Some(ElseBranch::Block(b)) => field_taint_block(b, self_ty, in_boundary, var_types.clone(), field_bindings.clone(), type_decls, called_params, out),
-                Some(ElseBranch::If(e2)) => field_taint_expr(e2, self_ty, in_boundary, var_types, field_bindings, type_decls, called_params, out),
-                None => {}
-            }
-        }
-        ExprKind::Match { scrutinee, arms } => {
-            field_taint_expr(scrutinee, self_ty, in_boundary, var_types, field_bindings, type_decls, called_params, out);
-            for a in arms {
-                if let Some(g) = &a.guard { field_taint_expr(g, self_ty, in_boundary, var_types, field_bindings, type_decls, called_params, out); }
-                match &a.body {
-                    MatchArmBody::Expr(be) => field_taint_expr(be, self_ty, in_boundary, var_types, field_bindings, type_decls, called_params, out),
-                    MatchArmBody::Block(bb) => field_taint_block(bb, self_ty, in_boundary, var_types.clone(), field_bindings.clone(), type_decls, called_params, out),
-                }
-            }
-        }
-        ExprKind::While { cond, body, .. } => {
-            field_taint_expr(cond, self_ty, in_boundary, var_types, field_bindings, type_decls, called_params, out);
-            field_taint_block(body, self_ty, in_boundary, var_types.clone(), field_bindings.clone(), type_decls, called_params, out);
-        }
-        ExprKind::WhileLet { scrutinee, guard, body, .. } => {
-            field_taint_expr(scrutinee, self_ty, in_boundary, var_types, field_bindings, type_decls, called_params, out);
-            if let Some(g) = guard { field_taint_expr(g, self_ty, in_boundary, var_types, field_bindings, type_decls, called_params, out); }
-            field_taint_block(body, self_ty, in_boundary, var_types.clone(), field_bindings.clone(), type_decls, called_params, out);
-        }
-        ExprKind::Loop { body, .. } => field_taint_block(body, self_ty, in_boundary, var_types.clone(), field_bindings.clone(), type_decls, called_params, out),
-        ExprKind::Supervised { body, cancel, deadline, on_timeout } => {
-            if let Some(c) = cancel { field_taint_expr(c, self_ty, in_boundary, var_types, field_bindings, type_decls, called_params, out); }
-            if let Some(dl) = deadline { field_taint_expr(&dl.expr, self_ty, in_boundary, var_types, field_bindings, type_decls, called_params, out); }
-            if let Some(oh) = on_timeout { field_taint_expr(oh, self_ty, in_boundary, var_types, field_bindings, type_decls, called_params, out); }
-            field_taint_block(body, self_ty, in_boundary, var_types.clone(), field_bindings.clone(), type_decls, called_params, out);
-        }
-        ExprKind::With { bindings, body } => {
-            for b in bindings { field_taint_expr(&b.handler, self_ty, in_boundary, var_types, field_bindings, type_decls, called_params, out); }
-            field_taint_block(body, self_ty, in_boundary, var_types.clone(), field_bindings.clone(), type_decls, called_params, out);
-        }
-        ExprKind::Forbid { body, .. } | ExprKind::Realtime { body, .. } => {
-            field_taint_block(body, self_ty, in_boundary, var_types.clone(), field_bindings.clone(), type_decls, called_params, out)
-        }
-        ExprKind::Try(inner) | ExprKind::Bang(inner) | ExprKind::RefArg(inner) => {
-            field_taint_expr(inner, self_ty, in_boundary, var_types, field_bindings, type_decls, called_params, out)
-        }
-        ExprKind::Coalesce(a, b) => {
-            field_taint_expr(a, self_ty, in_boundary, var_types, field_bindings, type_decls, called_params, out);
-            field_taint_expr(b, self_ty, in_boundary, var_types, field_bindings, type_decls, called_params, out);
-        }
-        ExprKind::Binary { left, right, .. } => {
-            field_taint_expr(left, self_ty, in_boundary, var_types, field_bindings, type_decls, called_params, out);
-            field_taint_expr(right, self_ty, in_boundary, var_types, field_bindings, type_decls, called_params, out);
-        }
-        ExprKind::Unary { operand, .. } => field_taint_expr(operand, self_ty, in_boundary, var_types, field_bindings, type_decls, called_params, out),
-        ExprKind::Member { obj, .. } => field_taint_expr(obj, self_ty, in_boundary, var_types, field_bindings, type_decls, called_params, out),
-        ExprKind::Index { obj, index } => {
-            field_taint_expr(obj, self_ty, in_boundary, var_types, field_bindings, type_decls, called_params, out);
-            field_taint_expr(index, self_ty, in_boundary, var_types, field_bindings, type_decls, called_params, out);
-        }
-        _ => {}
-    }
-}
-
-/// A `for`/`parallel for`/`let` pattern that binds exactly one bare name
-/// (the common `for t in ..` / `ro t = ..` case) — zero-copy match on
-/// `Pattern::Ident` directly (narrower than `pattern_capture_names`, which
-/// also unpacks a single-element tuple/record destructure to one name;
-/// restricting to the literal bare-ident shape is the common case and
-/// keeps this borrowed rather than allocating).
-fn simple_ident_pattern(p: &Pattern) -> Option<&str> {
-    if let Pattern::Ident { name, .. } = p { Some(name.as_str()) } else { None }
-}
-
-/// Plan S1a (D441 §5 "closure-as-field" — №117 wrapper-method shape, the
-/// owner's original report `bg.add(|| { log.push(..) })`): one hop further
-/// than `spawn_tainted_fields_of_module` — per `(TypeName, method_name)`,
-/// which of that method's OWN parameter names its body writes into an
-/// already-tainted field. DEPENDS on `tainted_fields` (computed first,
-/// sequentially — one documented hop, not a fixed-point closure).
-fn spawn_tainted_method_params_of_module(
-    module: &Module,
-    tainted_fields: &HashSet<(String, String)>,
-) -> HashMap<(String, String), HashSet<String>> {
-    let mut out: HashMap<(String, String), HashSet<String>> = HashMap::new();
-    for item in &module.items {
-        if let Item::Fn(fd) = item {
-            if let Some(recv) = &fd.receiver {
-                let mut written: HashSet<String> = HashSet::new();
-                match &fd.body {
-                    FnBody::Block(b) => field_write_param_scan_block(b, &recv.type_name, tainted_fields, &mut written),
-                    FnBody::Expr(e) => field_write_param_scan_expr(e, &recv.type_name, tainted_fields, &mut written),
-                    FnBody::External => {}
-                }
-                // Keep only names that are actually THIS fn's own params —
-                // `field_write_param_scan_*` collects any bare-Ident value
-                // written to a tainted field, some of which may be a local
-                // `let`, not a parameter (those are handled by the DIRECT
-                // write-site check already, no need to double-report here).
-                let param_names: HashSet<&str> = fd.params.iter().map(|p| p.name.as_str()).collect();
-                let tainted: HashSet<String> =
-                    written.into_iter().filter(|n| param_names.contains(n.as_str())).collect();
-                if !tainted.is_empty() {
-                    out.entry((recv.type_name.clone(), fd.name.clone()))
-                        .or_insert_with(HashSet::new)
-                        .extend(tainted);
-                }
-            }
-        }
-    }
-    out
-}
-
-fn field_write_param_scan_block(
-    b: &Block,
-    self_ty: &str,
-    tainted: &HashSet<(String, String)>,
-    out: &mut HashSet<String>,
-) {
-    for s in &b.stmts {
-        field_write_param_scan_stmt(s, self_ty, tainted, out);
-    }
-    if let Some(t) = &b.trailing {
-        field_write_param_scan_expr(t, self_ty, tainted, out);
-    }
-}
-
-fn field_write_param_scan_stmt(
-    s: &Stmt,
-    self_ty: &str,
-    tainted: &HashSet<(String, String)>,
-    out: &mut HashSet<String>,
-) {
-    match s {
-        Stmt::Expr(e) => field_write_param_scan_expr(e, self_ty, tainted, out),
-        Stmt::Let(d) => field_write_param_scan_expr(&d.value, self_ty, tainted, out),
-        Stmt::Assign { target, value, .. } => {
-            field_write_param_scan_expr(target, self_ty, tainted, out);
-            field_write_param_scan_expr(value, self_ty, tainted, out);
-            if let ExprKind::Member { obj, name: field } = &target.kind {
-                if matches!(obj.kind, ExprKind::SelfAccess)
-                    && tainted.contains(&(self_ty.to_string(), field.clone()))
-                {
-                    if let ExprKind::Ident(vname) = &value.kind { out.insert(vname.clone()); }
-                }
-            }
-        }
-        Stmt::Return { value, .. } => {
-            if let Some(v) = value { field_write_param_scan_expr(v, self_ty, tainted, out); }
-        }
-        Stmt::Throw { value, .. } => field_write_param_scan_expr(value, self_ty, tainted, out),
-        Stmt::Defer { body, .. } => field_write_param_scan_expr(body, self_ty, tainted, out),
-        Stmt::ConsumeScope { init, body, .. } => {
-            field_write_param_scan_expr(init, self_ty, tainted, out);
-            field_write_param_scan_block(body, self_ty, tainted, out);
-        }
-        Stmt::TupleAssign { lhs, rhs, .. } => {
-            for e in lhs { field_write_param_scan_expr(e, self_ty, tainted, out); }
-            for e in rhs { field_write_param_scan_expr(e, self_ty, tainted, out); }
-        }
-        _ => {}
-    }
-}
-
-fn field_write_param_scan_expr(
-    e: &Expr,
-    self_ty: &str,
-    tainted: &HashSet<(String, String)>,
-    out: &mut HashSet<String>,
-) {
-    match &e.kind {
-        ExprKind::Call { func, args, trailing } => {
-            const FIELD_SINK_MUTATORS: &[&str] =
-                &["push", "append", "add", "insert", "push_back", "push_front", "set"];
-            if let ExprKind::Member { obj: recv_expr, name: method } = &func.kind {
-                if FIELD_SINK_MUTATORS.contains(&method.as_str()) {
-                    if let ExprKind::Member { obj, name: field } = &recv_expr.kind {
-                        if matches!(obj.kind, ExprKind::SelfAccess)
-                            && tainted.contains(&(self_ty.to_string(), field.clone()))
-                        {
-                            if let Some(last) = args.last() {
-                                if let ExprKind::Ident(vname) = &last.expr().kind {
-                                    out.insert(vname.clone());
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            field_write_param_scan_expr(func, self_ty, tainted, out);
-            for a in args { field_write_param_scan_expr(a.expr(), self_ty, tainted, out); }
-            if let Some(t) = trailing {
-                match t {
-                    crate::ast::Trailing::Block(b) => field_write_param_scan_block(b, self_ty, tainted, out),
-                    crate::ast::Trailing::LegacyBlockWithParams(tb) => {
-                        field_write_param_scan_block(&tb.body, self_ty, tainted, out)
-                    }
-                    crate::ast::Trailing::Fn(_) => {}
-                }
-            }
-        }
-        ExprKind::RecordLit { fields, type_name, .. } => {
-            // p-s1a2 (№289): a BARE record literal (no explicit type-name
-            // prefix — `{ f }`, not `Holder { f }`) is the OVERWHELMINGLY
-            // idiomatic `.new()`/ctor body style across this entire corpus
-            // (`fn Holder.new(f fn()->()) -> Holder => { f }` — grep any
-            // `*.nv` ctor). Its `type_name` field is `None`; the type is
-            // established purely by CONTEXT (the enclosing fn's declared
-            // return type / receiver). This pre-pass has no general type
-            // inference, so it falls back to `self_ty` — the enclosing
-            // method's OWN receiver type, which for a `.new()`/ctor-style
-            // method IS the constructed type in the overwhelming common
-            // case. Without this fallback EVERY idiomatic ctor's bare-brace
-            // return was invisible to this write-site check (found while
-            // closing №289 — the S1a-era fixtures never exercised this path
-            // because their taint always wrote via `@field = f` assignment
-            // inside a DIFFERENT method, not through a ctor's own return).
-            let owner: Option<String> = type_name.as_ref()
-                .and_then(|p| p.last().cloned())
-                .or_else(|| Some(self_ty.to_string()));
-            let owner = owner.as_deref();
-            for f in fields {
-                if let Some(v) = &f.value {
-                    if let Some(owner) = owner {
-                        if tainted.contains(&(owner.to_string(), f.name.clone())) {
-                            if let ExprKind::Ident(vname) = &v.kind { out.insert(vname.clone()); }
-                        }
-                    }
-                    field_write_param_scan_expr(v, self_ty, tainted, out);
-                } else {
-                    // p-s1a2 (№289): shorthand `{ name }` (D52 §2, MANDATORY
-                    // spelling when the field name matches its source — the
-                    // explicit `{ name: name }` form is itself a hard
-                    // compile error) is semantically `{ name: name }`;
-                    // `value: None` in the AST must not silently skip this
-                    // write-site check (same fix + full rationale as the
-                    // runtime twin, `walk_expr`'s `ExprKind::RecordLit` arm).
-                    if let Some(owner) = owner {
-                        if tainted.contains(&(owner.to_string(), f.name.clone())) {
-                            out.insert(f.name.clone());
-                        }
-                    }
-                }
-            }
-        }
-        ExprKind::Spawn(inner) => field_write_param_scan_expr(inner, self_ty, tainted, out),
-        ExprKind::Detach(b) | ExprKind::Blocking(b) => field_write_param_scan_block(b, self_ty, tainted, out),
-        ExprKind::ParallelFor { iter, body, .. } => {
-            field_write_param_scan_expr(iter, self_ty, tainted, out);
-            field_write_param_scan_block(body, self_ty, tainted, out);
-        }
-        ExprKind::For { iter, body, .. } => {
-            field_write_param_scan_expr(iter, self_ty, tainted, out);
-            field_write_param_scan_block(body, self_ty, tainted, out);
-        }
-        ExprKind::Block(b) => field_write_param_scan_block(b, self_ty, tainted, out),
-        ExprKind::If { cond, then, else_ } => {
-            field_write_param_scan_expr(cond, self_ty, tainted, out);
-            field_write_param_scan_block(then, self_ty, tainted, out);
-            match else_ {
-                Some(ElseBranch::Block(b)) => field_write_param_scan_block(b, self_ty, tainted, out),
-                Some(ElseBranch::If(e2)) => field_write_param_scan_expr(e2, self_ty, tainted, out),
-                None => {}
-            }
-        }
-        ExprKind::IfLet { scrutinee, guard, then, else_, .. } => {
-            field_write_param_scan_expr(scrutinee, self_ty, tainted, out);
-            if let Some(g) = guard { field_write_param_scan_expr(g, self_ty, tainted, out); }
-            field_write_param_scan_block(then, self_ty, tainted, out);
-            match else_ {
-                Some(ElseBranch::Block(b)) => field_write_param_scan_block(b, self_ty, tainted, out),
-                Some(ElseBranch::If(e2)) => field_write_param_scan_expr(e2, self_ty, tainted, out),
-                None => {}
-            }
-        }
-        ExprKind::Match { scrutinee, arms } => {
-            field_write_param_scan_expr(scrutinee, self_ty, tainted, out);
-            for a in arms {
-                if let Some(g) = &a.guard { field_write_param_scan_expr(g, self_ty, tainted, out); }
-                match &a.body {
-                    MatchArmBody::Expr(be) => field_write_param_scan_expr(be, self_ty, tainted, out),
-                    MatchArmBody::Block(bb) => field_write_param_scan_block(bb, self_ty, tainted, out),
-                }
-            }
-        }
-        ExprKind::While { cond, body, .. } => {
-            field_write_param_scan_expr(cond, self_ty, tainted, out);
-            field_write_param_scan_block(body, self_ty, tainted, out);
-        }
-        ExprKind::WhileLet { scrutinee, guard, body, .. } => {
-            field_write_param_scan_expr(scrutinee, self_ty, tainted, out);
-            if let Some(g) = guard { field_write_param_scan_expr(g, self_ty, tainted, out); }
-            field_write_param_scan_block(body, self_ty, tainted, out);
-        }
-        ExprKind::Loop { body, .. } => field_write_param_scan_block(body, self_ty, tainted, out),
-        ExprKind::Supervised { body, cancel, deadline, on_timeout } => {
-            if let Some(c) = cancel { field_write_param_scan_expr(c, self_ty, tainted, out); }
-            if let Some(dl) = deadline { field_write_param_scan_expr(&dl.expr, self_ty, tainted, out); }
-            if let Some(oh) = on_timeout { field_write_param_scan_expr(oh, self_ty, tainted, out); }
-            field_write_param_scan_block(body, self_ty, tainted, out);
-        }
-        ExprKind::With { bindings, body } => {
-            for b in bindings { field_write_param_scan_expr(&b.handler, self_ty, tainted, out); }
-            field_write_param_scan_block(body, self_ty, tainted, out);
-        }
-        ExprKind::Forbid { body, .. } | ExprKind::Realtime { body, .. } => {
-            field_write_param_scan_block(body, self_ty, tainted, out)
-        }
-        ExprKind::Try(inner) | ExprKind::Bang(inner) | ExprKind::RefArg(inner) => {
-            field_write_param_scan_expr(inner, self_ty, tainted, out)
-        }
-        ExprKind::Coalesce(a, b) => {
-            field_write_param_scan_expr(a, self_ty, tainted, out);
-            field_write_param_scan_expr(b, self_ty, tainted, out);
-        }
-        ExprKind::Binary { left, right, .. } => {
-            field_write_param_scan_expr(left, self_ty, tainted, out);
-            field_write_param_scan_expr(right, self_ty, tainted, out);
-        }
-        ExprKind::Unary { operand, .. } => field_write_param_scan_expr(operand, self_ty, tainted, out),
-        ExprKind::Member { obj, .. } => field_write_param_scan_expr(obj, self_ty, tainted, out),
-        ExprKind::Index { obj, index } => {
-            field_write_param_scan_expr(obj, self_ty, tainted, out);
-            field_write_param_scan_expr(index, self_ty, tainted, out);
-        }
-        _ => {}
-    }
-}
-
-// ============================================================================
+/// ============================================================================
 // Name-resolution фаза.
 //
 // Pre-collects top-level имена (fns/types/consts/variants/built-ins) +

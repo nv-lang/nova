@@ -6,10 +6,6 @@
 // same boxed `excl_count` — two holders at creation, by types, with no
 // control flow. The marker is inferred, travels with the value through the
 // return of `excl_make_two`, and the boundary refuses the call in `main`.
-//
-// Switched: fires only with `NOVA_EXCLUSIVE=1`.
-//
-//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
 
 // EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
 

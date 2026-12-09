@@ -5,14 +5,10 @@
 // and called by the fiber on the receiving side, while the sender keeps the
 // captured state. Probe `p06` of the table of 15 (plan 279, E3).
 //
-// E3 (amendment 2026-12-08, NOVA_EXCLUSIVE=1): the refusal is at the `send`
+// E3 (amendment 2026-12-08): the refusal is at the `send`
 // itself. The channel's element row has no `forbid Exclusive`, so a fn value
 // sent through it is `Undecided` — D4, `E_FIBER_UNSAFE_CALL`. (Before E3:
 // D415's capture check reached the closure literal at `tx.send`.)
-// Switched: fires only with `NOVA_EXCLUSIVE=1`; `// ENV` does not reach the
-// type check, so the caller sets the variable:
-//
-//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
 
 // EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
 

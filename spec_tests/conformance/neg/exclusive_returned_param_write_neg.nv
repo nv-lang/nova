@@ -9,10 +9,6 @@
 // The frame does not touch the parameter after the creation — the mark is
 // the caller's binding, not a touch. Positive side:
 // standalone/exclusive_returned_ro_param_pos.nv.
-//
-// Switched: fires only with NOVA_EXCLUSIVE=1.
-//
-//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
 
 // EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_ARG
 

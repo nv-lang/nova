@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// ENV NOVA_EXCLUSIVE=1
 //
 // EXPECT_STDOUT called:1
 //
@@ -23,8 +22,6 @@
 // on to a `forbid Exclusive` contract through a plain parameter) and
 // neg/exclusive_marker_plain_wrapper_boundary_neg.nv (the same through a
 // fiber boundary).
-//
-//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive_marker --full
 
 module standalone.exclusive_marker_seq_call_value_pos
 

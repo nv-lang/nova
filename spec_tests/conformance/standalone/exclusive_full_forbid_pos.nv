@@ -13,12 +13,6 @@
 // capability instead of the marker), neg/exclusive_forbid_neg_marked_arg.nv
 // (a marked value). The rule on a table of two markers is the unit check
 // `slot_must_forbid_every_marker_of_the_table`.
-//
-// Switched: the check runs only with NOVA_EXCLUSIVE=1; without it this file
-// compiles and runs the same.
-//
-//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
-
 module standalone.exclusive_full_forbid_pos
 
 type FullHandler[E forbid Exclusive] fn(int) E -> int

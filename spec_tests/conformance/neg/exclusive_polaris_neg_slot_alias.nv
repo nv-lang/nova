@@ -3,16 +3,11 @@
 // Plan 279 E3 (D493), pair `exclusive_polaris`, alias half of `slot`: a
 // closure over mutable state lies in a record field read inside a boundary.
 //
-// E3 (amendment 2026-12-08, NOVA_EXCLUSIVE=1): the field's row has no
+// E3 (amendment 2026-12-08): the field's row has no
 // `forbid Exclusive`, so the value read into `excl_task` is `Undecided` at
 // the call inside the `spawn` body — D4, `E_FIBER_UNSAFE_CALL`. The cure is
 // `forbid Exclusive` in the row of the field (exclusive_polaris_pos.nv),
 // which then refuses the marked closure at the record literal.
-
-// Switched: fires only with `NOVA_EXCLUSIVE=1`; `// ENV` does not reach the
-// type check, so the caller sets the variable:
-//
-//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
 
 // EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
 

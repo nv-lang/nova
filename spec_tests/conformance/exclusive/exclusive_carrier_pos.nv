@@ -5,7 +5,7 @@
 // bound `[E forbid Exclusive]` — `Handler[E forbid Exclusive] fn(int) E ->
 // int`, the shape of Polaris's `Handler` — is the proof of its slot in every
 // entry point, written bare (`h Handler`) or with the argument (`Handler[E]`).
-// What passes with NOVA_EXCLUSIVE=1:
+// What passes:
 //   - a clean named fn and a clean closure literal into a carrier parameter
 //     (the contract judges the argument; a marked one is refused in
 //     neg/exclusive_carrier_neg_marked_arg.nv);
@@ -13,10 +13,6 @@
 //   - a carrier parameter called inside a `detach` (entry point (a)): the
 //     carrier's bound proves the row, no D5.
 //
-// Switched: the contract is judged only with NOVA_EXCLUSIVE=1; without it the
-// file compiles and runs the same.
-//
-//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
 
 module conformance.exclusive
 

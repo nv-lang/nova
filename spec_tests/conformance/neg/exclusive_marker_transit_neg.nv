@@ -8,8 +8,7 @@
 // E3 (D493 §4, amendment 2026-12-08): `excl_run`'s parameter carries no
 // `forbid Exclusive` and no row variable, so `g()` inside the `spawn` body
 // is D5 — the parameter may carry `Exclusive` (`E_FIBER_UNSAFE_CALL`).
-// Before E3 Oracle was silent: the row `Exclusive` was inert. Switched: fires
-// only with `NOVA_EXCLUSIVE=1`.
+// Before E3 Oracle was silent: the row `Exclusive` was inert.
 
 // EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
 

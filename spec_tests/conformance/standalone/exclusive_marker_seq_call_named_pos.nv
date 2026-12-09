@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// ENV NOVA_EXCLUSIVE=1
 //
 // EXPECT_STDOUT marked
 // helper:done
@@ -11,8 +10,6 @@
 // still not inferred into the caller's row (no `Fail`-style auto-push,
 // D62 §Правило 2): it is simply no longer demanded.
 // The value half: exclusive_marker_seq_call_value_pos.nv.
-//
-//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive_marker --full
 
 module standalone.exclusive_marker_seq_call_named_pos
 

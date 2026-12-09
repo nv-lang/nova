@@ -1,4 +1,4 @@
-// EXPECT_COMPILE_ERROR [E_CONCURRENT_MUT_CAPTURE]
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
 //
 // p-s1a2 (№289, form 3 "passed as a call argument"): `call_it`'s OWN body
 // calls its parameter directly (`fn call_it(g fn()->()) => g()`) — no
@@ -15,6 +15,9 @@
 // `capture_scan_block` — a fn's own params are never locally shadowed by
 // anything inside its own body, so a reference IS a call-candidate).
 
+// Plan 279 П29: the old S1a write-site check (`E_CONCURRENT_MUT_CAPTURE` at
+// the store into the field) is gone. D493 judges the row of the slot where
+// its value is READ inside the boundary — `E_FIBER_UNSAFE_CALL` (Д4).
 module neg.field_sink_call_param_pass_neg
 
 type FieldSinkCallHolder3 { f fn() -> () }
@@ -28,6 +31,7 @@ fn main() {
     ro h = FieldSinkCallHolder3.new(|| { counter += 1 })
     supervised {
         spawn {
+// nova:expect E_FIBER_UNSAFE_CALL -- D493: `h.f` is read in the boundary body from a field whose row forbids nothing
             call_it(h.f)
         }
     }

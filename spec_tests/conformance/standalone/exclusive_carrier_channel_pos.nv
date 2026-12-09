@@ -16,12 +16,6 @@
 // The closure is not executed on the receiving side: `Option[fn]` of a
 // channel does not compile in C on Oracle today (see
 // standalone/exclusive_channel_forbid_pos.nv).
-//
-// Switched: the check runs only with NOVA_EXCLUSIVE=1; without it this file
-// compiles and runs the same.
-//
-//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
-
 module standalone.exclusive_carrier_channel_pos
 
 type ExclHandler[E forbid Exclusive] fn(int) E -> int

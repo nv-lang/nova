@@ -9,8 +9,7 @@
 // the first because the frame creates a second closure over the same box,
 // the second because the first one holds it. `excl_take`'s parameter is a
 // `forbid Exclusive` contract, so the argument is refused at the call (D3,
-// `E_FIBER_UNSAFE_ARG`). Before E3 Oracle was silent. Switched: fires only
-// with `NOVA_EXCLUSIVE=1`.
+// `E_FIBER_UNSAFE_ARG`). Before E3 Oracle was silent.
 
 // EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_ARG
 

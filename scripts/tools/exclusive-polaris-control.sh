@@ -2,10 +2,11 @@
 # exclusive-polaris-control.sh — baseline control of Polaris examples on the
 # Oracle compiler (plan 279, stream P3; section "Oracle — база проверки").
 #
-# Runs `nova check` on three Polaris entries in both NOVA_FIBER_INDIRECT modes,
-# `nova build` on 03-json-api, and prints one table:
+# Runs `nova check` on three Polaris entries, `nova build` on 03-json-api, and
+# prints one table (plan 279 П29: one mode, the `NOVA_FIBER_INDIRECT` switch
+# is gone):
 #
-#     input x mode -> rc, PASS/FAIL, warnings, first diagnostic codes
+#     input -> rc, PASS/FAIL, warnings, first diagnostic codes
 #
 # Usage (from anywhere; the script cds into the Oracle tree itself):
 #   scripts/tools/exclusive-polaris-control.sh <polaris-checkout> [options]
@@ -24,12 +25,10 @@
 # resolves its dependencies only with NOVA_STD_PATH set (without it: import
 # errors, not a verdict). The built binary is not started.
 #
-# Every leg runs with NOVA_CACHE=0: the key of the generated-C cache does
-# not include NOVA_FIBER_INDIRECT (registry 221.1 No. 2156 class), so a cached
-# build of the other mode would answer for this one.
+# Every leg runs with NOVA_CACHE=0, so that a cached build answers for nothing.
 #
-# The exit code is 0 when every NOVA_FIBER_INDIRECT=0 row except a
-# known-blocked entry is PASS, else 1.
+# The exit code is 0 when every row except a known-blocked entry is PASS,
+# else 1.
 
 set -u
 
@@ -96,16 +95,15 @@ scratch=$(cd "$scratch" && pwd)
 
 # The verdict must not depend on the caller's shell. Color off: the warning
 # count is a line count of `warning:` headers.
-unset NOVAC_SELF_PATH NOVA_COMPAT_PATH NOVA_FIBER_INDIRECT
+unset NOVAC_SELF_PATH NOVA_COMPAT_PATH
 export TMPDIR="$scratch/tmp" NOVA_HOME="$scratch/nova-home" NOVA_STD_PATH="$repo/std/src"
 export NO_COLOR=1
 
 examples=(01-hello 03-json-api 09-graceful)
-modes=(0 1)
 
 # Entries the plan lists as blocked for reasons independent of `Exclusive`
 # (plan 279, "Блокеры Polaris на Oracle"): a FAIL there is expected today and
-# does not make the script fail. Everything else must be PASS in mode 0.
+# does not make the script fail. Everything else must be PASS.
 known_blocked=" 09-graceful "
 
 summarize() { # <output file> -> warnings, codes
@@ -118,18 +116,17 @@ verdict_of() { # <rc> -> PASS | FAIL
 }
 
 # A FAIL of the default mode is a regression, unless the entry is known-blocked.
-counts_for_exit() { # <entry> <mode> <verdict> -> 0 when it must stay green
-    [ "$2" = 0 ] || return 1
-    [ "$3" = FAIL ] || return 1
+counts_for_exit() { # <entry> <verdict> -> 0 when it must stay green
+    [ "$2" = FAIL ] || return 1
     case "$known_blocked" in *" $1 "*) return 1 ;; esac
     return 0
 }
 
-add_row() { # <input> <mode> <rc> <output file>
-    summarize "$4"
-    verdict=$(verdict_of "$3")
-    counts_for_exit "$1" "$2" "$verdict" && green=0
-    rows+=("$(printf '%s\t%s\t%s\t%s\t%s\t%s' "$1" "$2" "$3" "$verdict" "$warnings" "${codes:--}")")
+add_row() { # <input> <rc> <output file>
+    summarize "$3"
+    verdict=$(verdict_of "$2")
+    counts_for_exit "$1" "$verdict" && green=0
+    rows+=("$(printf '%s\t%s\t%s\t%s\t%s' "$1" "$2" "$verdict" "$warnings" "${codes:--}")")
 }
 
 printf 'Oracle tree : %s\n' "$repo"
@@ -142,48 +139,40 @@ rows=()
 green=1
 
 for entry in "${examples[@]}"; do
-    for mode in "${modes[@]}"; do
-        out="$scratch/logs/check-$entry-fiber$mode.out"
-        # shellcheck disable=SC2086  # the mode is one digit by construction
-        (cd "$repo" && NOVA_CACHE=0 NOVA_FIBER_INDIRECT=$mode timeout "$timeout_secs" "$nova_bin" \
-            check "$polaris/examples/$entry/src/main.nv") >"$out" 2>&1
-        add_row "$entry" "$mode" "$?" "$out"
-    done
+    out="$scratch/logs/check-$entry.out"
+    (cd "$repo" && NOVA_CACHE=0 timeout "$timeout_secs" "$nova_bin" \
+        check "$polaris/examples/$entry/src/main.nv") >"$out" 2>&1
+    add_row "$entry" "$?" "$out"
 done
 
 if [ "$do_build" -eq 1 ]; then
-    for mode in "${modes[@]}"; do
-        out="$scratch/logs/build-03-json-api-fiber$mode.out"
-        bin="$scratch/json-api-fiber$mode"
-        rm -f "$bin"
-        # shellcheck disable=SC2086  # the mode is one digit by construction
-        (cd "$repo" && NOVA_CACHE=0 NOVA_FIBER_INDIRECT=$mode timeout "$timeout_secs" "$nova_bin" \
-            build "$polaris/examples/03-json-api/src/main.nv" --toolchain clang -o "$bin") >"$out" 2>&1
-        add_row "03-json-api(build)" "$mode" "$?" "$out"
-        if [ -x "$bin" ]; then
-            bin_note="$bin ($(du -h "$bin" | cut -f1), not started)"
-        else
-            bin_note="none"
-        fi
-        build_note[$mode]="NOVA_FIBER_INDIRECT=$mode -> binary: $bin_note"
-    done
+    out="$scratch/logs/build-03-json-api.out"
+    bin="$scratch/json-api"
+    rm -f "$bin"
+    (cd "$repo" && NOVA_CACHE=0 timeout "$timeout_secs" "$nova_bin" \
+        build "$polaris/examples/03-json-api/src/main.nv" --toolchain clang -o "$bin") >"$out" 2>&1
+    add_row "03-json-api(build)" "$?" "$out"
+    if [ -x "$bin" ]; then
+        bin_note="$bin ($(du -h "$bin" | cut -f1), not started)"
+    else
+        bin_note="none"
+    fi
 fi
 
-printf 'input | NOVA_FIBER_INDIRECT | rc | verdict | warnings | first diagnostic codes\n\n'
+printf 'input | rc | verdict | warnings | first diagnostic codes\n\n'
 for row in "${rows[@]}"; do
     printf '%s\n' "$row"
 done
 printf '\n'
 printf 'check  logs and full output: %s/logs\n' "$scratch"
 if [ "$do_build" -eq 1 ]; then
-    printf 'build  %s\n' "${build_note[0]}"
-    printf 'build  %s\n' "${build_note[1]}"
+    printf 'build  binary: %s\n' "$bin_note"
 fi
-printf 'note   exit code counts NOVA_FIBER_INDIRECT=0 rows only; 09-graceful is listed as blocked\n'
-printf 'note   independently of `Exclusive` (plan 279), its FAIL does not fail the script\n'
+printf 'note   09-graceful is listed as blocked independently of `Exclusive` (plan 279):\n'
+printf 'note   its FAIL does not fail the script\n'
 
 if [ "$emit_json" -eq 1 ]; then
-    printf '\n# tsv: input\tflag\trc\tverdict\twarnings\tcodes\n'
+    printf '\n# tsv: input\trc\tverdict\twarnings\tcodes\n'
     for row in "${rows[@]}"; do
         printf '%s\n' "$row"
     done
@@ -193,5 +182,5 @@ if [ "$green" -eq 1 ]; then
     printf 'note   ok\n'
     exit 0
 fi
-printf 'note   REGRESSION: a NOVA_FIBER_INDIRECT=0 row that is not known-blocked failed\n'
+printf 'note   REGRESSION: a row that is not known-blocked failed\n'
 exit 1

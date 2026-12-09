@@ -10,12 +10,6 @@
 // and the bound proves the marker absent. Negative sides:
 // neg/exclusive_carrier_handler_neg_unproven.nv (a carrier without the
 // bound), neg/exclusive_carrier_handler_neg_marked.nv (a marked handler).
-//
-// Switched: the check runs only with NOVA_EXCLUSIVE=1; without it this file
-// compiles and runs the same.
-//
-//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
-
 module standalone.exclusive_carrier_handler_pos
 
 type ExclHandler[E forbid Exclusive] fn(int) -> int

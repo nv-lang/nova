@@ -5,8 +5,8 @@
 // function whose total M:N-safety бирка (Ф.1,
 // `compiler-codegen/src/types/fiber_safety.rs`) is `Tag::Unsafe` (a
 // self/`@`-rooted touch with no live lock, no `#share`/`consume` proof —
-// PROVEN unsafe, not a model limit) is a hard error, ALWAYS, independent
-// of `NOVA_FIBER_INDIRECT`. `Counter.bump` mutates its own `@count` field;
+// PROVEN unsafe, not a model limit) is a hard error, ALWAYS.
+// `Counter.bump` mutates its own `@count` field;
 // `Counter` is an ordinary record (no `#share`, no `consume`), so its
 // бирка is `Unsafe("unguarded_mutation")` UNCONDITIONALLY.
 //

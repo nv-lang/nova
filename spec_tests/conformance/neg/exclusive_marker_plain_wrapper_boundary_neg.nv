@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// ENV NOVA_EXCLUSIVE=1
 //
 // Plan 279 P22 (D493, third addition of 2026-12-08), negative side of
 // exclusive_marker_seq_call_wrapper_pos.nv: a marked value is passed
@@ -14,8 +13,6 @@
 // a closure with a `mut` capture handed to a fn that forwards it into a
 // fiber body. It is not about the marker and is pinned only so that the one
 // of this file is the only other error.
-//
-//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive_marker --full
 
 // EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
 

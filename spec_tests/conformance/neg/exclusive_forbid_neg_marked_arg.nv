@@ -5,8 +5,7 @@
 //
 // E3 (D493 §3, amendment 2026-12-08): the row of the argument is read at
 // the call against the contract of the parameter; a written `Exclusive` is
-// refused (D3, `E_FIBER_UNSAFE_ARG`). Before E3 Oracle was silent. Switched:
-// fires only with `NOVA_EXCLUSIVE=1`.
+// refused (D3, `E_FIBER_UNSAFE_ARG`). Before E3 Oracle was silent.
 
 // EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_ARG
 

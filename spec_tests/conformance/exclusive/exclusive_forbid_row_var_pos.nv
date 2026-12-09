@@ -8,7 +8,7 @@
 // as the proof a boundary requires, and the Polaris carrier
 // `Handler[E forbid Exclusive]` has this shape.
 //
-// E3 (NOVA_EXCLUSIVE=1): what passes at the call and at the `detach`:
+// E3: what passes at the call and at the `detach`:
 //   - a clean named handler — its row is its own;
 //   - a clean closure literal — no alias is captured, no marker is inferred.
 // The row of the argument instantiates `E` (plan 279 E1.d) and nothing else
@@ -16,10 +16,6 @@
 // does not hand it on (D493 §4). A marked handler:
 // neg/exclusive_forbid_row_var_neg_marked.nv (`E_FIBER_UNSAFE_ARG`).
 //
-// Switched: the contract is judged only with NOVA_EXCLUSIVE=1; without it the
-// file compiles and runs the same.
-//
-//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
 
 module conformance.exclusive
 

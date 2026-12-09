@@ -8,11 +8,6 @@
 // refusal (before wave 3 it was rendered empty). Positive side:
 // standalone/exclusive_carrier_channel_pos.nv.
 //
-// Switched: fires only with NOVA_EXCLUSIVE=1; `// ENV` does not reach the
-// type check, so the caller sets the variable:
-//
-//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
-
 // EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
 
 module neg.exclusive_carrier_channel_neg_unproven

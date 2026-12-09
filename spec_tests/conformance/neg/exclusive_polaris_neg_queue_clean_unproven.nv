@@ -8,11 +8,6 @@
 // `E_FIBER_UNSAFE_CALL`. The proven carrier: exclusive_polaris_pos.nv.
 // This file is the redness control of the boundary rule: drop the demand for
 // an explicit `forbid Exclusive` and it goes `NEG-NO-ERROR`.
-// Switched: fires only with `NOVA_EXCLUSIVE=1`; `// ENV` does not reach the
-// type check, so the caller sets the variable:
-//
-//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
-
 // EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
 
 module neg.exclusive_polaris_neg_queue_clean_unproven

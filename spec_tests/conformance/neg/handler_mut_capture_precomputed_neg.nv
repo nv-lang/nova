@@ -1,4 +1,4 @@
-// EXPECT_COMPILE_ERROR E_HANDLER_MUT_CAPTURE_IN_FIBER
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
 //
 // A-V10 (D441 §5 №168 closure — Plan 238 honest-gap #168, `docs/plans/
 // 221.1-bug-sweep.md`): Ф.3 (Plan 238) caught only a handler-LITERAL
@@ -10,6 +10,12 @@
 // closure_arg` already resolves a closure passed by value into a
 // spawn-tainted parameter — the `let`/`ro`-time `closure_free_vars`
 // snapshot.
+//
+// Plan 279 П29 (the same file in both modes before: one code per mode —
+// variant A of the owner's decision 2026-12-08): the handler's row carries
+// the marker `Exclusive`, and the row's refusal is the one that stays at
+// the install site (one cause — one refusal, D493; the old
+// `E_HANDLER_MUT_CAPTURE_IN_FIBER` text is dropped where the row refused).
 
 module neg.handler_mut_capture_precomputed_neg
 
@@ -17,6 +23,7 @@ fn main() {
     mut count = 0
     ro handler = fn(e int) -> never { count = count + 1; panic("boom: {e}") }
     supervised {
+// nova:expect E_FIBER_UNSAFE_CALL -- the installed handler's row carries the marker
         with Fail[int] = handler {
             spawn {
                 println("child")

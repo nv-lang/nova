@@ -7,11 +7,6 @@
 // `forbid Exclusive`. Positive side:
 // standalone/exclusive_full_forbid_pos.nv.
 //
-// Switched: fires only with NOVA_EXCLUSIVE=1; `// ENV` does not reach the
-// type check, so the caller sets the variable:
-//
-//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
-
 // EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_ARG
 
 module neg.exclusive_full_forbid_neg

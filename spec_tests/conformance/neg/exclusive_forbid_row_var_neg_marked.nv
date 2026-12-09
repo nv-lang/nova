@@ -8,15 +8,7 @@
 // the same: `E_FIBER_UNSAFE_ARG` on the argument, and no second code for the
 // one cause (plan 279 "Diagnostika i fixit": one code per cause class).
 // The clean halves: exclusive/exclusive_forbid_row_var_pos.nv.
-// Switched: fires only with `NOVA_EXCLUSIVE=1`; without the variable the
-// contract of the row variable is the generic one,
-// `E_EFFECT_ROW_FORBID_BOUND`. `// ENV` does not reach the type check, so
-// the caller sets the variable:
-//
-//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
-
 // EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_ARG
-// ENV NOVA_EXCLUSIVE=1
 
 module neg.exclusive_forbid_row_var_neg_marked
 
