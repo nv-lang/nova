@@ -233,17 +233,20 @@ static int _nova_gc_incremental_wanted(void) {
     if (e && strcmp(e, "0") == 0) return 0;
     if (e && strcmp(e, "1") == 0) return 1;
 #if defined(__linux__)
-    if (e && strcmp(e, "auto") == 0) e = NULL;
-    /* Linux: ON by the probe (221.1 №474, №1461; owner's decision of
-     * 2026-12-08 to switch it off was lifted by №TBD). Off it was since the
-     * audit of 2026-12-08: a cancel handoff stress SIGSEGVed 6 of 12 against
-     * 0 of 12 with the full collector. The cause is named in №TBD -- the
-     * collector never reads the last page of an unaligned root -- and the
-     * roots of the runtime are scanned by the registry above on every
-     * collection; the same stress, NOVA_MAXPROCS=2: 22 ok / 4 SIGSEGV / 4
-     * hangs of 30 without the registry, 30 / 0 / 0 with it. `NOVA_GC_INCREMENTAL=0`
-     * stays the explicit way back to the full collector. */
-    return _nova_gc_incremental_needs_no_protection();
+    /* Linux: OFF by default -- the owner's decision of 2026-12-09 keeps the
+     * decision of 2026-12-08. The cause of the SIGSEGV is named (registry
+     * 221.1, the last page of an unaligned root that the collector never
+     * reads) and the roots of the runtime are scanned by the registry above
+     * on every collection; on the tree where the SIGSEGV reproduced the
+     * stress cancel-vs-handoff-segv went from 22 ok / 4 SIGSEGV / 4 hangs of
+     * 30 to 30 / 0 / 0. That is not enough to turn the mode on: on the
+     * reworked runtime the stress is clean with and without the registry, so
+     * the fix is not shown there, and under load a few SIGSEGVs remain that
+     * have no frame. The mode is turned on again after a soak on the
+     * reworked runtime shows none. `NOVA_GC_INCREMENTAL=auto` asks the libgc
+     * probe, `=1` forces the mode on, `=0` the full collector. */
+    if (e && strcmp(e, "auto") == 0) return _nova_gc_incremental_needs_no_protection();
+    return 0;
 #endif
 #if defined(_WIN32)
     /* GWW_VDB: ядро ведёт журнал записи, страницы не защищаются — если libgc
