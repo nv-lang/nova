@@ -2398,6 +2398,13 @@ pub struct CEmitter {
     /// Used to detect blocking Once/OnceCell/Lazy method calls that may park the
     /// fiber, which is forbidden in realtime context (E_EFFECT_REALTIME_VIOLATION).
     in_realtime: bool,
+    /// True from the moment an expression STATEMENT starts to emit until
+    /// the `emit_expr_inner` it called reads it: the expression's value is
+    /// about to be discarded. Only `ExprKind::Supervised` looks at it (a
+    /// scope whose value is discarded has no value to keep past the join);
+    /// every other expression statement consumes it unread, so nothing
+    /// nested inside a larger expression ever sees it.
+    stmt_value_discarded: bool,
     /// Plan 103.6: true when currently emitting inside a `blocking { }` block.
     /// Park-ing sync calls are forbidden; wake-only calls are allowed.
     in_blocking: bool,
@@ -3145,6 +3152,7 @@ impl CEmitter {
                 r
             },
             in_realtime: false,
+            stmt_value_discarded: false,
             in_blocking: false,
             // Plan 127 Ф.2: escape analysis result populated на emit_module
             // entry. None при direct construction (unit tests).
@@ -15719,6 +15727,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         cancel: Option<&Expr>,
         deadline: Option<&crate::ast::SupervisedDeadline>,
         on_timeout: Option<&Expr>,
+        value_discarded: bool,
     ) -> Result<String, String>
     {
         let id = self.supervised_counter;
@@ -15777,7 +15786,16 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 }
             }
         }
-        let result_var_ty = body.trailing.as_ref().and_then(|t| {
+        // Owner's decision of 2026-12-09 (registry 221.1, `supervised` with a
+        // `send` as its last statement). The rule of the block comment above
+        // is about USE, not about type: D414 §4 keeps past the join only a
+        // trailing that is the VALUE of the scope. A scope standing as an
+        // expression statement has its value discarded, so its trailing --
+        // whatever the type, `send`/`recv`/any non-unit call included -- is
+        // the last STATEMENT of the body and runs before the join, at its
+        // source position. Deferred it hanged: the child slept in `recv`
+        // waiting for the send, the join waited for the child.
+        let result_var_ty = if value_discarded { None } else { body.trailing.as_ref().and_then(|t| {
             let ty = self.infer_expr_c_type(t);
             // Empty string is `infer_expr_c_type`'s own "unhandled ExprKind, caller
             // should degrade to nova_unit" convention (see its final wildcard arm) —
@@ -15789,7 +15807,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 let var = format!("_nova_sup_res_{}", id);
                 Some((ty, var))
             }
-        });
+        }) };
         for (name, old) in saved_body_locals.into_iter().rev() {
             match old {
                 Some(t) => { self.var_types.insert(name, t); }
@@ -16452,7 +16470,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         span,
                     );
                     let supervised_block = Block { stmts: vec![Stmt::Expr(for_expr)], trailing: None, span, is_unsafe: false };
-                    self.emit_supervised(&supervised_block, None, None, None)?;
+                    self.emit_supervised(&supervised_block, None, None, None, false)?;
                     self.indent -= 1;
                     self.line("}");
                     self.indent -= 1;
@@ -16473,7 +16491,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 span,
             );
             let supervised_block = Block { stmts: vec![Stmt::Expr(for_expr)], trailing: None, span, is_unsafe: false };
-            return self.emit_supervised(&supervised_block, None, None, None);
+            return self.emit_supervised(&supervised_block, None, None, None, false);
         }
 
         // ──────────────────────────────────────────────────────────────────
@@ -35236,6 +35254,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // shape proven safe (gated on `consume_receiver_methods`).
                 let active = self.reconsume_active_names();
                 self.mark_discard(e); // #1443
+                // The value of an expression statement is discarded.
+                self.stmt_value_discarded = true;
                 let val = if active.is_empty() {
                     self.emit_expr(e)?
                 } else {
@@ -35243,7 +35263,14 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 };
                 // Plan 55 Ф.3: nova_unit — struct{}; `_tmp;` invalid C для struct.
                 // Cast в (void) даёт valid expression-statement и работает для всех типов.
-                let ty = self.infer_expr_c_type(e);
+                // A `supervised` statement keeps no value variable (see
+                // `emit_supervised`): it yields `NOVA_UNIT`, whatever the type
+                // of its trailing -- the static type below is not what came back.
+                let ty = if matches!(e.kind, ExprKind::Supervised { .. }) {
+                    "nova_unit".to_string()
+                } else {
+                    self.infer_expr_c_type(e)
+                };
                 if ty == "nova_unit" || Self::is_struct_type(&ty) {
                     self.line(&format!("(void)({});", val));
                 } else {
@@ -36944,6 +36971,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     }
 
     fn emit_expr_inner(&mut self, expr: &Expr) -> Result<String, String> {
+        // Read once, by the expression statement's own expression only.
+        let stmt_value_discarded =
+            std::mem::take(&mut self.stmt_value_discarded) && matches!(expr.kind, ExprKind::Supervised { .. });
         match &expr.kind {
             // Plan 172.5 (D326 R4/R5): call-site `ref <place>` — pass the
             // address of the addressable place. A `mut ref`/`ro ref` parameter
@@ -40322,7 +40352,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 self.emit_spawn(body)
             }
             ExprKind::Supervised { body, cancel, deadline, on_timeout } => {
-                self.emit_supervised(body, cancel.as_deref(), deadline.as_ref(), on_timeout.as_deref())
+                self.emit_supervised(
+                    body,
+                    cancel.as_deref(),
+                    deadline.as_ref(),
+                    on_timeout.as_deref(),
+                    stmt_value_discarded,
+                )
             }
             ExprKind::Detach(body) => {
                 self.emit_detach(body)
