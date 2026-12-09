@@ -1,0 +1,30 @@
+// Minimal carrier of registry 221.1, the d184 module `ro` entry.
+//
+//   nova build minimal.nv -o minimal --mode release --toolchain clang && ./minimal
+//   -> prints "three|" and dies with SIGSEGV (exit 139)
+//   nova build minimal.nv -o minimal --mode dev --toolchain clang && ./minimal
+//   -> prints "three|A|"
+//
+// Same on the line base 953f1b0f7 and on the fix of registry 221.1 No.691.
+// No setjmp landing is on the path: the crash is a call through a NULL
+// function pointer right after the first print of `main`.
+//
+// Controls, all in release:
+//   - drop the `ro b = three()` line: prints "A|" -- no crash;
+//   - replace `print("A|")` with `print("${b}|")`: no crash;
+//   - a function that prints but does not initialise a `ro`: no crash.
+// The crash needs a module `ro` initialised by a printing function AND a
+// print of something else in `main`.
+
+module scratch.minimal
+
+fn three() -> int {
+    print("three|")
+    3
+}
+
+ro b = three()
+
+fn main() Io -> () {
+    print("A|")
+}
