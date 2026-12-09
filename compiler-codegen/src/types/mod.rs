@@ -12211,6 +12211,8 @@ impl<'a> TypeCheckCtx<'a> {
                 // #1645: its payload against the fields every instance shares -- AFTER
                 // the arguments are walked (#1692: a call's type is known only then).
                 self.check_variant_ctor_payload(e, gs, scope, errors);
+                // Registry 221.1 №971: the name a constructor call builds.
+                self.check_ctor_callee_declared(e, gs, scope, errors);
                 self.f1_check_call(
                     func, args, trailing.is_some(), gs, scope, errors, e.id,
                 );

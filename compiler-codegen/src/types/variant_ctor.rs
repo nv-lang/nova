@@ -372,6 +372,55 @@ impl<'a> TypeCheckCtx<'a> {
         }
     }
 
+    /// Registry 221.1 №971, the constructor-call door (plan 279 P31): the name
+    /// a bare call constructs by must name something this file can see. Every
+    /// door above starts with `types_get_here(&ctor.sum)` and returns on
+    /// `None`, and the identifier walker lets every UpperCamelCase name
+    /// through (its "a cross-file type arrives undeclared" conservatism) --
+    /// so `Box(300)` and `Box[int](300)` with no `type Box` anywhere passed
+    /// `check` and died in the C compiler on an undeclared identifier. The
+    /// callee is an annotation position like any other (#971's own test,
+    /// `annotation_type_name_visible`) unless it is a function or a local
+    /// value the call goes through.
+    pub(super) fn check_ctor_callee_declared(
+        &self,
+        expr: &Expr,
+        gs: &GenericScope,
+        scope: &HashMap<String, TypeRef>,
+        errors: &mut Vec<Diagnostic>,
+    ) {
+        let ExprKind::Call { func, .. } = &expr.kind else { return };
+        let (name, span) = match &func.kind {
+            ExprKind::Ident(n) => (n, func.span),
+            ExprKind::TurboFish { base, .. } => match &base.kind {
+                ExprKind::Ident(n) => (n, base.span),
+                _ => return,
+            },
+            _ => return,
+        };
+        // The identifier walker's own line: a SCREAMING_SNAKE name is a
+        // constant and already refused there when unknown (#882).
+        if !name.chars().next().is_some_and(|c| c.is_ascii_uppercase()) {
+            return;
+        }
+        let screaming = name.chars().all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit() || ch == '_')
+            && name.contains('_');
+        if screaming {
+            return;
+        }
+        // The UpperCamelCase names of the capability pass's builtin table.
+        if matches!(name.as_str(), "Detach" | "Fail" | "RuntimeError") {
+            return;
+        }
+        if self.sig.fn_decls.contains_key(name)
+            || scope.contains_key(name)
+            || self.annotation_type_name_visible(name, gs)
+        {
+            return;
+        }
+        errors.push(Self::unknown_annotation_type_diag(name, span));
+    }
+
     /// #1517 door 3: `ro x = None` -- a binding with no declared type whose
     /// value is a generic sum's constructor leaving a parameter unfixed (its
     /// payload does not mention it and it has no default).

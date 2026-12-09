@@ -1,0 +1,33 @@
+// EXPECT_COMPILE_ERROR E_UNKNOWN_TYPE
+//
+// Registry 221.1 №971, the constructor-call door (plan 279 P31, the row
+// "a constructor call of an undeclared generic name passes `check` in
+// silence"). The doors of #1645/#1517 start with `types_get_here` and return
+// on `None`, and the identifier walker lets every UpperCamelCase name
+// through -- so `Box(300)` with no `type Box` anywhere passed `nova check`
+// and the C compiler stopped on `use of undeclared identifier 'b'`. A check
+// that promises to check and then dies in C is the "check does not see
+// codegen" class. The callee of a constructor call is judged by #971's own
+// visibility test.
+//
+// BEFORE: `nova check` -- ok. AFTER: E_UNKNOWN_TYPE on the callee.
+//
+//     nova test spec_tests std --filter p971_undeclared_ctor_call --full
+
+module neg.p971_undeclared_ctor_call_neg
+
+type Real { v int }
+
+fn main() -> () {
+    // nova:expect [E_UNKNOWN_TYPE] unknown type `Box` -- a constructor call names no visible type, function, builtin or local (#971)
+    ro b = Box(300)
+    // nova:expect [E_UNKNOWN_TYPE] unknown type `Box` -- the same door under an explicit type argument
+    ro c = Box[int](300)
+    // Controls -- declared names, nothing to report.
+    ro r = Real { v: 1 }
+    ro o = Some(1)
+    ro _ = b
+    ro _ = c
+    ro _ = r
+    ro _ = o
+}
