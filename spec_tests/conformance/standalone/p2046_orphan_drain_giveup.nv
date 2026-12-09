@@ -1,24 +1,31 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // EXPECT_STDOUT main done
-// EXPECT_STDERR NOVA_ORPHAN_DRAIN_GIVEUP_SECS=0 restores
-// EXPECT_EXIT_CODE 70
-// EXPECT_TIMEOUT_MS 60000
+// EXPECT_STDERR did not finish within the exit grace
+// EXPECT_EXIT_CODE 0
+// EXPECT_TIMEOUT_MS 20000
 //
-// Registry 221.1 #2046 (owner word 2026-11-28): the pre-exit orphan drain
-// used to wait FOREVER for a detached fiber it cannot cancel — one blocked
-// in a raw extern "C" call has no safepoints and registers no stop_cb, so
-// neither the early orphan cancel nor the periodic stop ever reaches it
-// (carrier: hub_test wide run, all checks green, then a silent hang with
-// `pre-exit-drain-...-remote-4`). The fix: no decrease of the remote count
-// for NOVA_ORPHAN_DRAIN_GIVEUP_SECS seconds (default 60) -> a loud stderr
-// line, a final state dump, and _exit(70) (EX_SOFTWARE).
+// Registry 221.1 #2046 (owner word 2026-11-28, changed by the owner's
+// decision of 2026-12-09, docs/dev/mn-coding-conventions.md section 16.1,
+// addition 3): a detached fiber blocked in a raw extern "C" call has no
+// safepoints and registers no stop_cb, so no cancel reaches it. Until
+// 2026-11-28 the pre-exit orphan drain waited for it FOREVER (carrier:
+// hub_test wide run, all checks green, then a silent hang with
+// `pre-exit-drain-...-remote-4`); the fix of that day was a give-up after
+// NOVA_ORPHAN_DRAIN_GIVEUP_SECS with _exit(70).
+//
+// Since 2026-12-09 the stop is the exit from main only: detached fibers
+// get the cancel at once, the runtime waits NOVA_EXIT_GRACE_MS (default
+// 1000) and ends the process with a report on stderr. The exit code is
+// main's own: a detached fiber that did not settle does not turn a program
+// that finished normally into a failed one (Go: the exit of main does not
+// wait for goroutines at all).
 //
 // This fixture is the RED shape made deterministic: a detached fiber
 // blocked 30 s in a raw libc Sleep/sleep (the carrier's candidate (a)),
-// give-up shortened to 5 s via the env the drain reads at exit. Expected:
-// "main done", the give-up line on stderr, exit code 70 — the process must
-// NOT wait out the 30 s block and must NOT hang. On a pre-fix runtime this
-// fixture times out instead (EXPECT_TIMEOUT_MS is the red verdict).
+// the grace shortened to 5 s. Expected: "main done", the report line on
+// stderr, exit code 0 — the process must NOT wait out the 30 s block and
+// must NOT hang (EXPECT_TIMEOUT_MS is the red verdict on a runtime that
+// waits or hangs).
 
 module standalone.p2046_orphan_drain_giveup
 
@@ -37,12 +44,12 @@ fn blocker() -> () { Sleep(30000) }
 fn blocker() -> () { ro _ = sleep(30) }
 
 fn main() Io Os Detach -> () {
-    match env("NOVA_ORPHAN_DRAIN_GIVEUP_SECS", "5") {
+    match env("NOVA_EXIT_GRACE_MS", "5000") {
         Ok(_) => ()
         Err(e) => panic("set env failed")
     }
     detach { blocker() }
     println("main done")
-    // Pre-exit orphan drain from here: the blocked detached fiber never
-    // finishes; 5 s without progress -> stderr line + dump + exit 70.
+    // The exit from main comes next: the blocked detached fiber never
+    // finishes; 5 s of grace -> the report on stderr, exit code 0.
 }

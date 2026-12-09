@@ -1,0 +1,17 @@
+module standalone.panic_parked_child
+
+fn child(rx ChanReader[int]) -> () {
+    match rx.recv() {
+        Some(_) => ()
+        None => ()
+    }
+}
+
+fn main() {
+    ro ch = Channel[int].new(1)
+    supervised {
+        spawn { child(ch.rx) }
+        panic("boom with a parked child: the process must exit, not hang")
+    }
+    println("after")
+}

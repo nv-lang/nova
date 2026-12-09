@@ -133,9 +133,13 @@ extern "C" {
  * thread-local mutexes (runtime.c wake_mu/_init_mu, eventloop queues)
  * keep pthread/SRWLOCK.
  *
- * Fallback: toolchains without __atomic builtins (MSVC proper) alias the
- * type to nova_mutex_t — the old behavior, formally UB on the handoff
- * path, is preserved there; Tier-1 Windows is clang, which has builtins. */
+ * Every Tier-1 toolchain compiles this path: GCC/Clang have the __atomic
+ * builtins, MSVC gets them from nova_msvc_compat.h (forced into each TU
+ * by the driver, and pulled in here so the header stands on its own). The
+ * sleep is the same word wait on every platform (rule 4: a bound, then
+ * the kernel). Fallback: a toolchain with neither — a compiler that is
+ * neither GNUC nor Clang nor MSVC — aliases the type to nova_mutex_t; the
+ * old behavior, formally UB on the handoff path, is preserved there. */
 
 #ifndef NOVA_CPU_YIELD_DEFINED
 #define NOVA_CPU_YIELD_DEFINED
@@ -152,7 +156,43 @@ static inline void _nova_cpu_yield(void) {
 }
 #endif
 
-#if defined(__GNUC__) || defined(__clang__)
+#if defined(__GNUC__) || defined(__clang__) || defined(_MSC_VER)
+
+#if defined(_MSC_VER) && !defined(__clang__)
+  #include "nova_msvc_compat.h"   /* __atomic_* builtins for cl.exe */
+  /* WaitOnAddress / WakeByAddressSingle live in synchronization.lib, not in
+   * kernel32.lib (checked with dumpbin on SDK 10.0.26100.0): the linker
+   * reports LNK2019 without it. The driver adds no extra libs, so the
+   * header asks for its own (the precedent is bcrypt.lib in runtime.c). */
+  #pragma comment(lib, "synchronization.lib")
+#endif
+
+/* Sleep the calling OS thread for `ns` nanoseconds (the tick of a test
+ * door's hold). Windows Sleep() takes whole milliseconds. */
+static inline void _nova_os_thread_sleep_ns(int64_t ns) {
+#if defined(_WIN32)
+    Sleep((DWORD)((ns + 999999LL) / 1000000LL));
+#else
+    struct timespec tick;
+    tick.tv_sec  = (time_t)(ns / 1000000000LL);
+    tick.tv_nsec = (long)(ns % 1000000000LL);
+    nanosleep(&tick, NULL);
+#endif
+}
+
+/* The tick of a test door's hold, and the number of ticks a hold of
+ * `total_ns` is allowed: a door polls its release once per tick and gives
+ * up after that many (rule 4: the hold is bounded). POSIX sleeps 50 us a
+ * tick; Windows Sleep() takes whole milliseconds, so a door there takes
+ * fewer, longer ticks -- the hold's total bound is the same. */
+#if defined(_WIN32)
+  #define NOVA_TEST_DOOR_TICK_NS 1000000LL
+#else
+  #define NOVA_TEST_DOOR_TICK_NS 50000LL
+#endif
+#define NOVA_TEST_DOOR_TICKS(total_ns) ((int64_t)(total_ns) / NOVA_TEST_DOOR_TICK_NS)
+
+#include "test_park_door.h"  /* the release's test door, point 7 */
 
 /* ── OS thread wait (rule В4: "after a bound the thread yields") ─────
  *
@@ -185,6 +225,8 @@ static inline void _nova_cpu_yield(void) {
   #if defined(__linux__)
     #include <linux/futex.h>
   #endif
+#else
+  #include <time.h>   /* struct timespec (UCRT) */
 #endif
 
 #if defined(_WIN32)
@@ -308,6 +350,12 @@ static inline bool _nova_thread_wait_wait(NovaThreadWait* w, int64_t timeout_ns)
 
 #define NOVA_PMUTEX_SPIN_ATTEMPTS 64
 
+/* Test door, point 7 (NOVA_TEST_PARK_DOOR_PMUTEX_UNLOCK): the hook of the
+ * release. Declared here, defined in runtime.c -- it reads the running
+ * fiber, which this header does not know. Inert unless a fixture armed the
+ * point (one relaxed load of the door's word per release). */
+void _nova_test_park_mutex_unlock_door(int32_t* v);
+
 static inline void nova_park_mutex_init(nova_park_mutex_t* m) {
     __atomic_store_n(&m->v, 0, __ATOMIC_RELAXED);
 }
@@ -333,13 +381,46 @@ static inline void nova_park_mutex_lock(nova_park_mutex_t* m) {
         cur = __atomic_exchange_n(&m->v, 2, __ATOMIC_ACQUIRE);
     }
 }
+/* THE release, and why it is an exchange and not a store (wait rule В2
+ * read through rule В4: a wake may not be lost on any exit of a wait).
+ *
+ * The exchange is the one place that learns whether a sleeper published
+ * on the word. A release written as "read the word; if nobody sleeps,
+ * store 0" has a hole, and the park core's test door (point 7) holds it
+ * open for the fixture park_mutex_unlock_late_sleeper:
+ *
+ *   releaser                       late sleeper
+ *   read: 1 (nobody sleeps)
+ *                                  spin attempts spent: exchange(word, 2)
+ *                                  FUTEX_WAIT(word == 2)
+ *   store: 0      <- wipes the "2"
+ *
+ * The sleeper is in the kernel, the word is free, nobody will ever wake
+ * it: the next lock of the same mutex takes it, and the sleeper hangs for
+ * good. A re-read of a waiter count after the store does not close the
+ * hole: "store, then load" is the one order a processor may invert (the
+ * store buffer), so the releaser can read the old count and miss the
+ * sleeper; closing it takes a seq_cst fence between its store and its
+ * load, which on x86 is `mfence` -- measured dearer than this exchange
+ * (docs/dev/hunts/vela/2026-12-09-cx8-fibers-unlock-cost.md). The
+ * exchange is the cheapest seq_cst store the machine has, and it already
+ * carries the answer. Carrier: spec_tests/conformance/standalone/
+ * park_mutex_unlock_late_sleeper.nv.
+ *
+ * The door sits AFTER the last read the release consults and BEFORE its
+ * write: a release that decides from a read first keeps the door between
+ * that read and its write, or the fixture proves nothing. */
 static inline void nova_park_mutex_unlock(nova_park_mutex_t* m) {
+    if (__atomic_load_n(&_nova_test_park_door_state.armed, __ATOMIC_RELAXED) ==
+            NOVA_TEST_PARK_DOOR_PMUTEX_UNLOCK) {
+        _nova_test_park_mutex_unlock_door(&m->v);
+    }
     int32_t cur = __atomic_exchange_n(&m->v, 0, __ATOMIC_RELEASE);
     if (cur > 1) _nova_os_wake(&m->v);
 }
 static inline void nova_park_mutex_destroy(nova_park_mutex_t* m) { (void)m; }
 
-#else  /* no __atomic builtins (MSVC proper) — see fallback note above */
+#else  /* no __atomic builtins — see fallback note above */
 
 typedef nova_mutex_t nova_park_mutex_t;
 #define nova_park_mutex_init    nova_mutex_init

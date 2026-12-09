@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Проба-близнец «waker-behind-last-send-println»: та же программа, после send стоит println: отправка в канал — ПОСЛЕДНИЙ оператор тела
+// `supervised`. Принявший файбер не запускается никогда.
+//
+//   main (тело supervised): спавнит W; `go.tx.send(1)` — и тело кончается,
+//     остаётся ждать детей;
+//   W: `go.rx.recv()` → `done.store(true)`.
+//
+// ЧТО ЗДЕСЬ ПРОИСХОДИТ (охота 2026-12-09-cx8-fibers-unlock-cost): это НЕ
+// потерянная пробудка рантайма. `send` возвращает bool — не unit, — и по D414
+// §4 (spec/decisions/06-concurrency.md, «supervised — value-expression»)
+// хвостное выражение тела вычисляется ПОСЛЕ join всех детей. В сгенерированном C
+// отправка стоит после `nova_supervised_run`: join ждёт W, W ждёт значения,
+// которое отправят после join. Пробудку никто не ставил: трасса парка
+// показывает коммит `recv` и ни одного входа в реестр пробуждений.
+// Висение 20 из 20 при NOVA_MAXPROCS 1, 2, 4 и без лимита. Любая работа после
+// send (хотя бы println) снимает висение: send перестаёт быть хвостом и
+// уходит внутрь области (проба waker-behind-last-send-println).
+// Выход 0 и `done=true` — если бы хвост считался до join.
+module standalone.waker_behind_last_send_println
+
+import std.concurrency.nvchan.{Chan}
+import std.runtime.sync.{AtomicBoolCell}
+
+fn receiver(go ChanRx[int], done AtomicBoolCell) -> () {
+    match go.recv() {
+        Some(_) => ()
+        None => ()
+    }
+    done.store(true)
+}
+
+fn main() {
+    ro go = Chan[int].new(1)
+    ro done = AtomicBoolCell.new(false)
+    supervised {
+        spawn { receiver(go.rx, done) }
+        go.tx.send(1)
+        println("sent")
+    }
+    println("done=${done.load()}")
+}

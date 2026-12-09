@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// ENV NOVA_MAXPROCS=2
+//
+// CX9, probe "condvar-notify-twice": two wakes of one waiter out of ONE
+// critical section of a primitive, through the deferred batch
+// (_nova_dwake_add). The waiter parks in cv.wait(m); the notifier, under
+// m, calls notify_one() and then notify_all() before its unlock. The
+// first notify takes the record and wins the wake; the second must find
+// nothing to adopt. Expected on stdout: "condvar notify twice ok".
+// Steps are ordered by events (the `parked` channel), no sleep.
+
+module standalone.condvar_notify_twice_probe
+
+import std.runtime.sync.{Mutex, Condvar}
+import std.concurrency.nvchan.{Chan}
+
+fn waiter(cv Condvar, m Mutex, parked ChanTx[int], done ChanTx[int]) -> () {
+    consume g = m.lock()
+    parked.send(1)
+    cv.wait(m)
+    done.send(1)
+}
+
+fn notifier(mut cv Condvar, m Mutex, parked ChanRx[int], done ChanRx[int]) -> () {
+    match parked.recv() {
+        Some(_) => ()
+        None => ()
+    }
+    consume g = m.lock()
+    cv.notify_one()
+    cv.notify_all()
+    g.unlock()
+    match done.recv() {
+        Some(_) => ()
+        None => ()
+    }
+}
+
+fn main() {
+    mut cv = Condvar.new()
+    ro m = Mutex.new()
+    ro parked = Chan[int].new(1)
+    ro done = Chan[int].new(1)
+    supervised {
+        spawn { waiter(cv, m, parked.tx, done.tx) }
+        spawn { notifier(cv, m, parked.rx, done.rx) }
+    }
+    println("condvar notify twice ok")
+}

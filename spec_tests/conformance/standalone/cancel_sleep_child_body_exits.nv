@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT cancel sleep child body exits ok
+// EXPECT_TIMEOUT_MS 20000
+//
+// Rule V5 of docs/dev/mn-coding-conventions.md section 16 (cancel is a
+// flag, not an action) and the owner's norm of section 16.1: code after an
+// interrupted wait does not run. Registry 221.1 (No.TBD), the Vela rework of
+// fibers.h; the probe cancel-after-walk-sleep of the cx2 hunt.
+//
+// A child of a cancelled scope sleeps inside a plain function of its body.
+// The sleep found the scope cancelled, left a note (No.2146) and returned;
+// the note is read only by a frame that OWNS the interrupted block, and the
+// body of a child owns none -- nobody read it, the child ran the rest of
+// its loop and stored `ran`. Measured 5 of 5: 100000 sleeps of 1 s ran
+// through in a moment.
+//
+// The sleep is the subject, so the only other wait is the canceller's own
+// delay before it asks for the cancel (200 ms, well inside the child's
+// 1 s sleep): it is the step of the order and is not replaced.
+//
+// Invariants:
+//   1. the join returns (the child is not left sleeping);
+//   2. nothing after the sleep in the child's body runs: `ran` stays false.
+
+module standalone.cancel_sleep_child_body_exits
+
+import std.runtime.sync.{AtomicBoolCell}
+import std.time.duration
+
+fn sleeper(ran AtomicBoolCell) -> () {
+    mut i = 0
+    while i < 100000 {
+        1000.to_millis().sleep()
+        i = i + 1
+    }
+    ran.store(true)
+}
+
+fn main() {
+    ro tok = CancelToken.new()
+    ro ran = AtomicBoolCell.new(false)
+    ro joined = AtomicBoolCell.new(false)
+    supervised {
+        spawn {
+            supervised(cancel: tok) {
+                spawn { sleeper(ran) }
+            }
+            joined.store(true)
+        }
+        spawn {
+            200.to_millis().sleep()
+            tok.cancel("loop")
+        }
+    }
+    mut ok = true
+    if !joined.load() {
+        println("VIOLATION: the cancelled scope did not join")
+        ok = false
+    }
+    if ran.load() {
+        println("VIOLATION: a child ran past the sleep of its cancelled scope")
+        ok = false
+    }
+    if ok {
+        println("cancel sleep child body exits ok")
+    }
+}

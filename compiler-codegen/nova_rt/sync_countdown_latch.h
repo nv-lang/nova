@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+﻿// SPDX-License-Identifier: MIT OR Apache-2.0
 // Plan 103.4 Agent-C — CountDownLatch: one-shot count-down rendezvous.
 //
 // Java-style: immutable initial count, only count_down() decreases.
@@ -123,11 +123,13 @@ typedef struct {
 static void _nova_cdl_tlf_timer_cb(uv_timer_t* h) {
     NovaCDLTLFHandle* handle = (NovaCDLTLFHandle*)h->data;
     Nova_CountDownLatch* cdl = (Nova_CountDownLatch*)handle->cdl;
+    NOVA_DWAKE(dw);
     nova_park_mutex_lock(&cdl->mu);
     NovaCDLWaiter* w = (NovaCDLWaiter*)handle->waiter;
     if (w != NULL) {
         /* Timer won the race: the waiter leaves the queue, its outcome is
-         * TIMED_OUT, its fiber is woken by pointer. */
+         * TIMED_OUT, its fiber's wake is won under cdl->mu and dispatched
+         * after the unlock. */
         mco_coro* co = w->co;
         if (w->prev) w->prev->next = w->next;
         else         cdl->head = w->next;
@@ -135,11 +137,11 @@ static void _nova_cdl_tlf_timer_cb(uv_timer_t* h) {
         else         cdl->tail = w->prev;
         w->outcome = NOVA_WAIT_TIMED_OUT;
         handle->waiter = NULL;
-        nova_goready(co);
+        _nova_dwake_add(&dw, co);
     }
     /* waiter == NULL: count reached 0 first, or the waiter was cancelled.
      * Timer fires as a no-op. */
-    nova_park_mutex_unlock(&cdl->mu);
+    NOVA_DWAKE_EXIT(cdl, &dw, nova_park_mutex_unlock(&cdl->mu));
     uv_close((uv_handle_t*)h, _nova_cdl_tlf_close_cb);
 }
 
@@ -154,9 +156,13 @@ static void _nova_cdl_tlf_timer_cb(uv_timer_t* h) {
  * used to run after the unlock, wrote the handle of a waiter whose timer
  * had already fired (SIGSEGV in _nova_cdl_wake_all, 6 of 6) and let the
  * timer mark a woken waiter timed out. The outcome of every waiter is
- * written here, under the lock, before its fiber is woken by pointer; the
- * fiber's own resume (behind the same lock) reads it. */
+ * the lock, before its fiber is woken by pointer; the
+ * fiber's own resume reads it. The wake is won under cdl->mu and
+ * DISPATCHED after the unlock: a fiber resumed from under the lock turns
+ * straight back on it (it leaves through nova_sync_wait_handoff, which
+ * takes cdl->mu). */
 static inline void _nova_cdl_wake_all(Nova_CountDownLatch* cdl) {
+    NOVA_DWAKE(dw);
     NovaCDLWaiter* w = cdl->head;
     cdl->head = NULL;
     cdl->tail = NULL;
@@ -167,10 +173,10 @@ static inline void _nova_cdl_wake_all(Nova_CountDownLatch* cdl) {
          * no-op when it eventually fires. */
         if (w->tlf_handle) w->tlf_handle->waiter = NULL;
         w->outcome = NOVA_WAIT_READY;
-        nova_goready(co);
+        _nova_dwake_add(&dw, co);
         w = nxt;
     }
-    nova_park_mutex_unlock(&cdl->mu);
+    NOVA_DWAKE_EXIT(cdl, &dw, nova_park_mutex_unlock(&cdl->mu));
     /* Test door: whatever the waker still does with the records after the
      * unlock happens inside the hold. Nothing does. */
     _nova_wake_walk_door(&cdl->_wake_door, cdl);
@@ -374,14 +380,14 @@ static inline nova_bool Nova_CountDownLatch_method_await_for(Nova_CountDownLatch
     int rc = uv_timer_init(nova_current_loop(), &handle->timer);
     if (rc != 0) {
         /* Remove waiter from queue and bail. */
-        _nova_cdl_handoff_unlink(cdl, &w);
+        _nova_cdl_handoff_unlink(cdl, &w, NULL);
         nova_park_mutex_unlock(&cdl->mu);
         free(handle);
         return false;
     }
     rc = nova_timer_start_rel(&handle->timer, _nova_cdl_tlf_timer_cb, delay_ms);
     if (rc != 0) {
-        _nova_cdl_handoff_unlink(cdl, &w);
+        _nova_cdl_handoff_unlink(cdl, &w, NULL);
         nova_park_mutex_unlock(&cdl->mu);
         uv_close((uv_handle_t*)&handle->timer, _nova_cdl_tlf_close_cb);
         return false;

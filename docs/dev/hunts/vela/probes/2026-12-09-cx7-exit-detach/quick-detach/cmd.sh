@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Проба «quick detach»: собрать пробу из дерева $NOVA_REPO_ROOT и запустить 5 раз.
+# Считает прогоны с кодом 0, закончившиеся не позже чем за 2 с, без строки отчёта «nova: exit:» на stderr — зелёная сторона;
+# всё остальное (другой код, висение, дамп состояния) — красная. На дереве до исправления блокированные
+# пробы держат процесс 30 с (пока не вернётся сам вызов sleep), припаркованная — 1,15 с.
+set -uo pipefail
+ROOT="${NOVA_REPO_ROOT:?укажи корень репозитория}"
+BIN="$(mktemp -d)"; trap 'rm -rf "$BIN"' EXIT
+P="$ROOT/docs/dev/hunts/vela/probes/2026-12-09-cx7-exit-detach/quick-detach/quick-detach.nv"
+"$ROOT/nova-cli/target/release/nova" build "$P" -o "$BIN/probe" >/dev/null 2>&1 || { echo "проба: сборка не удалась"; exit 1; }
+ok=0; bad=0
+for i in $(seq 1 5); do
+    s=$(date +%s%N)
+    env NOVA_CACHE=0 NOVA_GC_INCREMENTAL=0 timeout 14 "$BIN/probe" >"$BIN/out" 2>"$BIN/err"; rc=$?
+    secs=$(( ( $(date +%s%N) - s ) / 1000000 ))
+    good=1
+    [ $rc -eq 0 ] && [ $secs -le 2000 ] || good=0
+    grep -q 'nova: exit:' "$BIN/err" && good=0
+    grep -q 'NOVA_RUNTIME_DUMP' "$BIN/err" && good=0
+    if [ $good -eq 1 ]; then ok=$((ok+1)); else bad=$((bad+1)); echo "  прогон $i: код $rc, $secs мс"; fi
+done
+echo "quick detach: свойство держится $ok из 5, нарушено $bad"
+[ $bad -eq 0 ]

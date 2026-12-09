@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT main done
+// EXPECT_EXIT_CODE 0
+// EXPECT_TIMEOUT_MS 15000
+//
+// Rule V5 + V8, owner's decision of 2026-12-09: a detached fiber does not
+// hold the process. When main returns, the detached fibers still alive get
+// the cancel (the same entry as the children of the root area), the runtime
+// waits for them up to the exit grace (NOVA_EXIT_GRACE_MS, 1000 ms), and
+// ends the process with a report of the fibers that did not make it. The
+// exit code is main's own: a detached fiber never changes it.
+//
+// The detached fiber is blocked in a raw extern "C" call: it has no
+// safepoint, so no cancel reaches it. Before the decision this shape was
+// registry 221.1 #2046 -- the exit waited for it without end, then gave up
+// after 60 s without progress and ended the process with 70.
+//
+// RED (tree before the decision): the process is still alive at the budget
+// of this fixture (the give-up of #2046 fires at 60 s; with
+// NOVA_ORPHAN_DRAIN_GIVEUP_SECS=5 the verdict is WrongExit 70). GREEN: "main
+// done", exit code 0, about one second after main returned.
+
+module standalone.exit_detach_grace_blocked
+
+#cfg(target_os = "windows")
+extern "C" fn Sleep(ms int) -> ()
+
+#cfg(!target_os = "windows")
+extern "C" fn sleep(secs int) -> int
+
+#cfg(target_os = "windows")
+fn blocker() -> () { Sleep(30000) }
+
+#cfg(!target_os = "windows")
+fn blocker() -> () { ro _ = sleep(30) }
+
+fn main() Io Detach -> () {
+    detach { blocker() }
+    println("main done")
+}

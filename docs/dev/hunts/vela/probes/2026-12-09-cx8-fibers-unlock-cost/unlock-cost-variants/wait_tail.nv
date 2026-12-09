@@ -1,0 +1,346 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// A probe, not a corpus fixture: the tail of ONE waiting operation, before
+// and after the Vela rework under the eight waiting rules. The report:
+// docs/dev/hunts/vela/2026-12-09-rework-perf.md; the run: cmd.sh next to it.
+//
+// `nova bench` measures batches (its sample target is one millisecond), so
+// its p99 is a p99 of batch averages, and a `bench` scope cannot keep a
+// helper fiber across its `measure` blocks (a spawn outside `supervised`
+// is refused, D50). This program keeps the helper fibers alive for the
+// whole run and times every operation alone with the monotonic clock; the
+// clock is read twice per operation, so its own cost is inside every
+// figure; the `clock` row measures that cost.
+//
+// Steps are ordered by runtime events only (a channel, a flag read by the
+// parked fiber); nothing here sleeps. One operation is:
+//   - park: wake the sleeper (it parks through `fiber_park_until` on a
+//     flag) and get its next announcement back: one wake and one park;
+//   - channel: one message to the echo and one back, the built-in
+//     capacity-1 channel pair, strict alternation;
+//   - nvchan: the same through std.concurrency.nvchan;
+//   - spawn: one `spawn` of an empty body and the join of its area;
+//   - mutex / semaphore: one fiber's acquire and release, alone (mutex,
+//     semaphore) and with four fibers on one primitive (mutex4, semaphore4);
+//   - parkbatch / channelbatch / nvchanbatch: the mean of the same operation
+//     over a batch with the clock read at the ends only (one figure per
+//     run) — the cross-check of the per-operation figure against the clock;
+//   - clock: two reads of the clock with nothing between them — the floor
+//     every other figure carries.
+//
+// Output: per kind a head line `KIND <kind> <n>` and then `n` lines, one
+// timing (ns) each.
+
+module standalone.probe_vela_rework_perf_wait_tail
+
+import std.runtime.sync.{AtomicBoolCell, fiber_wake_token, fiber_wake, fiber_park_until, WakeToken, Mutex, Semaphore}
+import std.concurrency.nvchan.{Chan, ChanRx, ChanTx}
+import std.time.duration
+
+const OPS int = 20000
+
+fn ignore(x Option[int]) -> () {
+    match x {
+        Some(_) => ()
+        None => ()
+    }
+}
+
+fn now_ns() -> i64 => Monotonic.now().nanos() as i64
+
+// Announces itself, parks on the flag, again until `stop`.
+fn sleeper(stop AtomicBoolCell, flag AtomicBoolCell, ready ChanWriter[int], token ChanTx[WakeToken]) -> () {
+    token.send(fiber_wake_token())
+    while !stop.load() {
+        flag.store(false)
+        ready.send(1)
+        match fiber_park_until(|| flag.load(), None) {
+            ParkOutcome.ParkWoken => ()
+            ParkOutcome.ParkTimedOut => ()
+        }
+    }
+}
+
+fn chan_echo(req ChanReader[int], rep ChanWriter[int]) -> () {
+    loop {
+        match req.recv() {
+            Some(_) => rep.send(1)
+            None => break
+        }
+    }
+}
+
+fn nvchan_echo(req ChanRx[int], rep ChanTx[int]) -> () {
+    loop {
+        match req.recv() {
+            Some(_) => rep.send(1)
+            None => break
+        }
+    }
+}
+
+fn empty() -> () {
+    bench_opaque(1)
+}
+
+fn bench_opaque(v int) -> int => v
+
+fn take_token(token ChanRx[WakeToken]) -> WakeToken {
+    match token.recv() {
+        Some(t) => t
+        None => fiber_wake_token()
+    }
+}
+
+// Output: per kind a head line `KIND <kind> <n>` and then `n` lines, one
+// timing (ns) each. The contenders print from four fibers at once, so a
+// line carries one number only.
+// The ends of the measuring areas.
+fn sleeper_stop(stop AtomicBoolCell, flag AtomicBoolCell, t WakeToken) -> () {
+    stop.store(true)
+    flag.store(true)
+    fiber_wake(t)
+}
+
+fn channel_stop(req_tx ChanWriter[int]) -> () {
+    req_tx.close()
+}
+
+fn nvchan_stop(req_tx ChanTx[int]) -> () {
+    req_tx.close()
+}
+
+fn emit(kind str, raw []i64) -> () {
+    println("KIND ${kind} ${raw.len()}")
+    emit_values(raw)
+}
+
+fn emit_one(kind str, v i64) -> () {
+    println("KIND ${kind} 1")
+    println("${v}")
+}
+
+fn emit_head(kind str, n int) -> () {
+    println("KIND ${kind} ${n}")
+}
+
+fn emit_values(raw []i64) -> () {
+    for i in 0..raw.len() {
+        println("${raw[i]}")
+    }
+}
+
+// One fiber's rounds on a primitive, each timed by the fiber itself; the
+// timings are kept in the fiber's own buffer (a shared mutable buffer
+// cannot cross a fiber boundary).
+fn mutex_rounds(m Mutex, rounds int, mut raw []i64) -> () {
+    mut i = 0
+    while i < rounds {
+        ro t0 = now_ns()
+        consume g = m.lock()
+        g.unlock()
+        ro t1 = now_ns()
+        raw.push(t1 - t0)
+        i = i + 1
+    }
+}
+
+fn permit_rounds(mut sem Semaphore, rounds int, mut raw []i64) -> () {
+    mut i = 0
+    while i < rounds {
+        ro t0 = now_ns()
+        consume p = sem.acquire()
+        p.release()
+        ro t1 = now_ns()
+        raw.push(t1 - t0)
+        i = i + 1
+    }
+}
+
+fn mutex_contender(m Mutex, rounds int) -> () {
+    mut raw = Vec[i64].new()
+    mutex_rounds(m, rounds, raw)
+    emit_values(raw)
+}
+
+fn semaphore_contender(mut sem Semaphore, rounds int) -> () {
+    mut raw = Vec[i64].new()
+    permit_rounds(sem, rounds, raw)
+    emit_values(raw)
+}
+
+// The contended primitives: four fibers, each timing its own acquire and
+// release on one primitive. One operation is one fiber's round.
+fn contend_mutex() -> () {
+    ro m = Mutex.new()
+    emit_head("mutex4", OPS)
+    supervised {
+        spawn { mutex_contender(m, OPS / 4) }
+        spawn { mutex_contender(m, OPS / 4) }
+        spawn { mutex_contender(m, OPS / 4) }
+        spawn { mutex_contender(m, OPS / 4) }
+    }
+}
+
+fn contend_semaphore() -> () {
+    mut sem = Semaphore.new(1)
+    emit_head("semaphore4", OPS)
+    supervised {
+        spawn { semaphore_contender(sem, OPS / 4) }
+        spawn { semaphore_contender(sem, OPS / 4) }
+        spawn { semaphore_contender(sem, OPS / 4) }
+        spawn { semaphore_contender(sem, OPS / 4) }
+    }
+}
+
+// The measuring fibers. A spawned fiber, not the root fiber the `main`
+// runs on: the root's park and wake go through the main thread, and that
+// is not the path a program's fibers take.
+fn park_measure(stop AtomicBoolCell, flag AtomicBoolCell, ready_rx ChanReader[int], token ChanRx[WakeToken]) -> () {
+    ro t = take_token(token)
+    ignore(ready_rx.recv())
+    mut raw = Vec[i64].new()
+    mut i = 0
+    while i < OPS {
+        ro t0 = now_ns()
+        flag.store(true)
+        fiber_wake(t)
+        ignore(ready_rx.recv())
+        ro t1 = now_ns()
+        raw.push(t1 - t0)
+        i = i + 1
+    }
+    // The same operation in a batch, the clock read at the ends only.
+    ro b0 = now_ns()
+    i = 0
+    while i < OPS {
+        flag.store(true)
+        fiber_wake(t)
+        ignore(ready_rx.recv())
+        i = i + 1
+    }
+    ro b1 = now_ns()
+    sleeper_stop(stop, flag, t)
+    emit("park", raw)
+    emit_one("parkbatch", (b1 - b0) / OPS as i64)
+}
+
+fn channel_measure(req_tx ChanWriter[int], rep_rx ChanReader[int]) -> () {
+    mut raw = Vec[i64].new()
+    mut i = 0
+    while i < OPS {
+        ro t0 = now_ns()
+        req_tx.send(1)
+        ignore(rep_rx.recv())
+        ro t1 = now_ns()
+        raw.push(t1 - t0)
+        i = i + 1
+    }
+    ro b0 = now_ns()
+    i = 0
+    while i < OPS {
+        req_tx.send(1)
+        ignore(rep_rx.recv())
+        i = i + 1
+    }
+    ro b1 = now_ns()
+    channel_stop(req_tx)
+    emit("channel", raw)
+    emit_one("channelbatch", (b1 - b0) / OPS as i64)
+}
+
+fn nvchan_measure(req ChanPair[int], rep ChanPair[int]) -> () {
+    mut raw = Vec[i64].new()
+    mut i = 0
+    while i < OPS {
+        ro t0 = now_ns()
+        req.tx.send(1)
+        ignore(rep.rx.recv())
+        ro t1 = now_ns()
+        raw.push(t1 - t0)
+        i = i + 1
+    }
+    ro b0 = now_ns()
+    i = 0
+    while i < OPS {
+        req.tx.send(1)
+        ignore(rep.rx.recv())
+        i = i + 1
+    }
+    ro b1 = now_ns()
+    nvchan_stop(req.tx)
+    emit("nvchan", raw)
+    emit_one("nvchanbatch", (b1 - b0) / OPS as i64)
+}
+
+fn spawn_measure() -> () {
+    mut raw = Vec[i64].new()
+    mut i = 0
+    while i < OPS {
+        ro t0 = now_ns()
+        supervised {
+            spawn { empty() }
+        }
+        ro t1 = now_ns()
+        raw.push(t1 - t0)
+        i = i + 1
+    }
+    emit("spawn", raw)
+}
+
+fn main() {
+    // The floor: two clock reads with nothing between them. Every figure
+    // below carries it.
+    mut clock_raw = Vec[i64].new()
+    mut c = 0
+    while c < OPS {
+        ro t0 = now_ns()
+        ro t1 = now_ns()
+        clock_raw.push(t1 - t0)
+        c = c + 1
+    }
+    emit("clock", clock_raw)
+
+    // Mutex and semaphore, one fiber alone: nothing parks, so the root
+    // fiber measures them itself.
+    ro m = Mutex.new()
+    mut solo_sem = Semaphore.new(1)
+    mut mu_raw = Vec[i64].new()
+    mut se_raw = Vec[i64].new()
+    mutex_rounds(m, OPS, mu_raw)
+    permit_rounds(solo_sem, OPS, se_raw)
+    emit("mutex", mu_raw)
+    emit("semaphore", se_raw)
+    contend_mutex()
+    contend_semaphore()
+
+    // park
+    ro stop = AtomicBoolCell.new(false)
+    ro flag = AtomicBoolCell.new(false)
+    ro ready = Channel[int].new(1)
+    ro token = Chan[WakeToken].new(1)
+    supervised {
+        spawn { sleeper(stop, flag, ready.tx, token.tx) }
+        spawn { park_measure(stop, flag, ready.rx, token.rx) }
+    }
+
+    // channel
+    ro req = Channel[int].new(1)
+    ro rep = Channel[int].new(1)
+    supervised {
+        spawn { chan_echo(req.rx, rep.tx) }
+        spawn { channel_measure(req.tx, rep.rx) }
+    }
+
+    // nvchan
+    ro nreq = Chan[int].new(1)
+    ro nrep = Chan[int].new(1)
+    supervised {
+        spawn { nvchan_echo(nreq.rx, nrep.tx) }
+        spawn { nvchan_measure(nreq, nrep) }
+    }
+
+    // spawn
+    supervised {
+        spawn { spawn_measure() }
+    }
+}

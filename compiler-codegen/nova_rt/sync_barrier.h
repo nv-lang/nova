@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+﻿// SPDX-License-Identifier: MIT OR Apache-2.0
 // Plan 103.4 — Barrier (CyclicBarrier-style, reusable N-party rendezvous).
 // Included from sync_primitives.h via AGENT-B marker after array.h + effects.h.
 //
@@ -206,7 +206,8 @@ static nova_bool _nova_barrier_handoff_linked(void* res, void* w) {
 /* The cancel leave. The waiter took a place in the round on entry and never
  * got it back: without the rollback the round completed by
  * parties_total - 1 live parties (registry 221.1, 72b120644). Under b->mu. */
-static void _nova_barrier_handoff_unlink(void* res, void* w) {
+static void _nova_barrier_handoff_unlink(void* res, void* w, NovaDWake* dw) {
+    (void)dw; /* the rollback of a place wakes nobody */
     Nova_Barrier* b = (Nova_Barrier*)res;
     NovaBarrierWaiter* it = (NovaBarrierWaiter*)w;
     _nova_barrier_dequeue(b, it);
@@ -215,7 +216,8 @@ static void _nova_barrier_handoff_unlink(void* res, void* w) {
 
 /* A timed waiter that leaves without the round: its pending timer becomes
  * a no-op. Under b->mu. */
-static void _nova_barrier_handoff_retire(void* res, void* w) {
+static void _nova_barrier_handoff_retire(void* res, void* w, NovaDWake* dw) {
+    (void)dw; /* retires a timer, wakes nobody */
     (void)res;
     NovaBarrierWaiter* it = (NovaBarrierWaiter*)w;
     if (it->tlf_handle) it->tlf_handle->waiter = NULL;
@@ -240,7 +242,8 @@ static void _nova_barrier_complete_round(Nova_Barrier* b) {
  * wrote when the release breaks it), and wake it by its own pointer. A
  * record is touched only while it is linked, under b->mu, and its wake is
  * the last access. */
-static void _nova_barrier_release_gen(Nova_Barrier* b, nova_int gen, int outcome) {
+static void _nova_barrier_release_gen(Nova_Barrier* b, nova_int gen, int outcome,
+                                      NovaDWake* dw) {
     NovaBarrierWaiter* cur = b->head;
     while (cur) {
         NovaBarrierWaiter* next = cur->next;
@@ -249,7 +252,7 @@ static void _nova_barrier_release_gen(Nova_Barrier* b, nova_int gen, int outcome
             _nova_barrier_dequeue(b, cur);
             cur->outcome = outcome;
             if (cur->tlf_handle) cur->tlf_handle->waiter = NULL;
-            nova_goready(co);
+            _nova_dwake_add(dw, co);
         }
         cur = next;
     }
@@ -257,7 +260,7 @@ static void _nova_barrier_release_gen(Nova_Barrier* b, nova_int gen, int outcome
 
 /* Break every linked waiter — the current round, and a completed round whose
  * action is still running — and wake it by its own pointer. */
-static void _nova_barrier_break_all(Nova_Barrier* b) {
+static void _nova_barrier_break_all(Nova_Barrier* b, NovaDWake* dw) {
     NovaBarrierWaiter* cur = b->head;
     while (cur) {
         NovaBarrierWaiter* next = cur->next;
@@ -265,16 +268,16 @@ static void _nova_barrier_break_all(Nova_Barrier* b) {
         _nova_barrier_dequeue(b, cur);
         cur->outcome = NOVA_WAIT_BROKEN;
         if (cur->tlf_handle) cur->tlf_handle->waiter = NULL;
-        nova_goready(co);
+        _nova_dwake_add(dw, co);
         cur = next;
     }
 }
 
 /* Complete the round and release it, in one critical section (b->mu held). */
-static void _nova_barrier_complete_and_release(Nova_Barrier* b) {
+static void _nova_barrier_complete_and_release(Nova_Barrier* b, NovaDWake* dw) {
     nova_int gen = b->generation;
     _nova_barrier_complete_round(b);
-    _nova_barrier_release_gen(b, gen, NOVA_WAIT_READY);
+    _nova_barrier_release_gen(b, gen, NOVA_WAIT_READY, dw);
 }
 
 /* ── Constructor ─────────────────────────────────────────────────── */
@@ -313,6 +316,7 @@ static inline Nova_Barrier* Nova_Barrier_static_new(nova_int parties) {
 static void _nova_barrier_tlf_timer_cb(uv_timer_t* h) {
     NovaBarrierTLFHandle* handle = (NovaBarrierTLFHandle*)h->data;
     Nova_Barrier* b = (Nova_Barrier*)handle->barrier;
+    NOVA_DWAKE(dw);
     nova_park_mutex_lock(&b->mu);
     NovaBarrierWaiter* w = (NovaBarrierWaiter*)handle->waiter;
     if (w != NULL) {
@@ -328,11 +332,12 @@ static void _nova_barrier_tlf_timer_cb(uv_timer_t* h) {
             b->arrived_count = 0;
             b->generation++;
         }
-        /* Wake the timed-out fiber, then every party still waiting for that round: broken. */
-        nova_goready(co);
-        _nova_barrier_release_gen(b, gen, NOVA_WAIT_BROKEN);
+        /* Wake the timed-out fiber, then every party still waiting for that
+         * round: broken. Both deferred, dispatched after the unlock. */
+        _nova_dwake_add(&dw, co);
+        _nova_barrier_release_gen(b, gen, NOVA_WAIT_BROKEN, &dw);
     }
-    nova_park_mutex_unlock(&b->mu);
+    NOVA_DWAKE_EXIT(b, &dw, nova_park_mutex_unlock(&b->mu));
     uv_close((uv_handle_t*)h, _nova_barrier_tlf_close_cb);
 }
 
@@ -368,8 +373,8 @@ static void _nova_barrier_wait_park(Nova_Barrier* b, NovaBarrierWaiter* w) {
             return;
         }
         if (_nova_handoff_cancel_ready(&_h)) {
-            _nova_barrier_handoff_unlink(b, w);
-            _nova_barrier_handoff_retire(b, w);
+            _nova_barrier_handoff_unlink(b, w, NULL);
+            _nova_barrier_handoff_retire(b, w, NULL);
             nova_park_mutex_unlock(&b->mu);
             nova_sync_throw_wait_cancel(&_h);
             /* unreachable */
@@ -432,9 +437,11 @@ static inline nova_int Nova_Barrier_method_wait(Nova_Barrier* b) {
     nova_int my_index = b->arrived_count - 1;
 
     if (b->arrived_count == b->parties_total) {
-        /* Last arrival — complete the round and wake everyone. */
-        _nova_barrier_complete_and_release(b);
-        nova_park_mutex_unlock(&b->mu);
+        /* Last arrival — complete the round and wake everyone: under
+         * b->mu, dispatched after its release. */
+        NOVA_DWAKE(dw);
+        _nova_barrier_complete_and_release(b, &dw);
+        NOVA_DWAKE_EXIT(b, &dw, nova_park_mutex_unlock(&b->mu));
         return my_index;
     }
 
@@ -527,16 +534,18 @@ static inline nova_int Nova_Barrier_method_wait_with_action(Nova_Barrier* b, voi
                 /* The round is not whole: break the barrier, break the round. */
                 nova_park_mutex_lock(&b->mu);
                 b->broken = true;
-                _nova_barrier_release_gen(b, gen, NOVA_WAIT_BROKEN);
-                nova_park_mutex_unlock(&b->mu);
+                NOVA_DWAKE(_ba_dw);
+                _nova_barrier_release_gen(b, gen, NOVA_WAIT_BROKEN, &_ba_dw);
+                NOVA_DWAKE_EXIT(b, &_ba_dw, nova_park_mutex_unlock(&b->mu));
                 if (_ba_cut) return my_index;   /* the owning frame delivers CANCEL */
                 Nova_Fail_fail(_ba_msg);
                 nova_throw(_ba_msg);
             }
         }
         nova_park_mutex_lock(&b->mu);
-        _nova_barrier_release_gen(b, gen, NOVA_WAIT_READY);
-        nova_park_mutex_unlock(&b->mu);
+        NOVA_DWAKE(dw);
+        _nova_barrier_release_gen(b, gen, NOVA_WAIT_READY, &dw);
+        NOVA_DWAKE_EXIT(b, &dw, nova_park_mutex_unlock(&b->mu));
         return my_index;
     }
 
@@ -593,9 +602,11 @@ static inline NovaOpt_nova_int Nova_Barrier_method_wait_for(Nova_Barrier* b, voi
     nova_int my_index = b->arrived_count - 1;
 
     if (b->arrived_count == b->parties_total) {
-        /* Last arrival — complete normally. */
-        _nova_barrier_complete_and_release(b);
-        nova_park_mutex_unlock(&b->mu);
+        /* Last arrival — complete normally: the waiters are woken under
+         * b->mu, dispatched after its release. */
+        NOVA_DWAKE(dw);
+        _nova_barrier_complete_and_release(b, &dw);
+        NOVA_DWAKE_EXIT(b, &dw, nova_park_mutex_unlock(&b->mu));
         return nova_make_Option_Some(my_index);
     }
 
@@ -679,15 +690,17 @@ static inline nova_bool Nova_Barrier_method_is_broken(const Nova_Barrier* b) {
  * panic (their wait() / wait_with_action() sees BROKEN).
  */
 static inline nova_unit Nova_Barrier_method_reset(Nova_Barrier* b) {
+    NOVA_DWAKE(dw);
     nova_park_mutex_lock(&b->mu);
     /* Break and wake everyone linked: the current round, and a completed
-     * round whose action is still running. */
-    _nova_barrier_break_all(b);
+     * round whose action is still running. The woken are dispatched after
+     * the unlock -- they come back for b->mu (see _nova_barrier_wait_park). */
+    _nova_barrier_break_all(b, &dw);
     /* Reset state: clear broken, reset counters, increment generation. */
     b->arrived_count = 0;
     b->generation++;
     b->broken = false;  /* clear for fresh use */
-    nova_park_mutex_unlock(&b->mu);
+    NOVA_DWAKE_EXIT(b, &dw, nova_park_mutex_unlock(&b->mu));
     return NOVA_UNIT;
 }
 

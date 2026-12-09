@@ -1,0 +1,10 @@
+--- a/compiler-codegen/nova_rt/sync_primitives.h
++++ b/compiler-codegen/nova_rt/sync_primitives.h
+@@ -979,6 +979,7 @@
+         b        = nb;
+     }
+     b->co[b->n++] = co;
++    nova_goready_dispatch_pending(co); /* SABOTAGE CX4: dispatch at once, under the lock */
+ }
+ 
+ /* After the waker's unlock: queue every fiber the critical section woke. */
