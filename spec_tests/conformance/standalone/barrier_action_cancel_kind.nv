@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT barrier action cancel kind ok
+//
+// Registry 221.1 (№TBD "a body of a primitive, interrupted by a cancel,
+// was published as a success"): the KIND of the leave of the barrier
+// action. Rule V5 (docs/dev/mn-coding-conventions.md section 16.1): the
+// sleep of the action -- the body of a CHILD, no frame of which owns the
+// cancelled block -- leaves the action by a CANCEL throw. The action's
+// TRY frame of Barrier.wait_with_action() caught it like a panic and
+// re-threw it through Nova_Fail_fail: the CANCEL came out as a Fail
+// ("nova: unhandled Fail: scope cancelled", exit code 101), the same loss
+// of kind Once.call_once had before its fix.
+//
+//   A: wait_for(10 s) -> parked
+//   B: wait_with_action(action), last arrival; the action parks on a
+//      10 s sleep; B's scope is cancelled: the sleep throws CANCEL
+//
+// After the fix the action leaves by the same CANCEL, with the scope's
+// reason: B's fibre ends as a cancelled one, not as a failure, and the
+// default Supervisor sees no Fail. The round is broken all the same: A's
+// wait_for() returns None without an index, B stores nothing after
+// wait_with_action(). A waits with wait_for(): a broken round returns
+// None there, where wait() throws.
+//
+// The sleeps before the cancel are room for the parties to arrive,
+// never a step of the order: the cancel lands at 300 ms, the action's
+// sleep is 10 s.
+
+module standalone.barrier_action_cancel_kind
+
+import std.runtime.sync.{Barrier, AtomicBoolCell}
+import std.concurrency.nvchan.{Chan}
+import std.time.duration
+
+fn sleeping_action() -> () {
+    10000.to_millis().sleep()
+}
+
+fn first_waiter(mut bar Barrier, returned AtomicBoolCell) -> () {
+    ro res = bar.wait_for(10000.to_millis())
+    match res {
+        Some(_) => ()
+        None => ()
+    }
+    returned.store(true)
+}
+
+fn last_arrival(mut bar Barrier, go ChanRx[int], returned AtomicBoolCell) -> () {
+    match go.recv() {
+        Some(_) => ()
+        None => ()
+    }
+    ro idx = bar.wait_with_action(sleeping_action)
+    returned.store(true)
+}
+
+fn main() {
+    mut bar = Barrier.new(2)
+    ro tok = CancelToken.new()
+    ro a_returned = AtomicBoolCell.new(false)
+    ro b_returned = AtomicBoolCell.new(false)
+    ro go = Chan[int].new(1)
+
+    supervised {
+        spawn { first_waiter(bar, a_returned) }
+        spawn {
+            supervised(cancel: tok) {
+                spawn { last_arrival(bar, go.rx, b_returned) }
+            }
+        }
+        spawn {
+            100.to_millis().sleep()
+            go.tx.send(1)
+            200.to_millis().sleep()
+            tok.cancel("barrier action cancel kind")
+        }
+    }
+
+    mut ok = true
+    if !a_returned.load() {
+        println("VIOLATION: A is still parked on the broken round")
+        ok = false
+    }
+    if b_returned.load() {
+        println("VIOLATION: B ran past a wait_with_action() whose action was cancelled")
+        ok = false
+    }
+    if !bar.is_broken() {
+        println("VIOLATION: the barrier is not broken after its action was cancelled")
+        ok = false
+    }
+    if ok {
+        println("barrier action cancel kind ok")
+    }
+}
