@@ -4356,7 +4356,7 @@ fn unfit_undecided_msg(code: &str, value: &str, target: &str, what: &str, missin
     format!(
         "[{code}] {value} passed to {target} is not proven free of {} \
          (`Undecided`): it is read from {what}, whose row has no `forbid {}` (D493 \
-         §2, amendment of 2026-12-08; NOVA_EXCLUSIVE=1){}. Fix: add `forbid {}` to \
+         §2, amendment of 2026-12-08){}. Fix: add `forbid {}` to \
          the row of that slot.",
         if missing.len() > 1 { "the marker effects".to_string() } else { format!("`{}`", missing[0]) },
         forbid_text(missing),
@@ -6105,8 +6105,8 @@ fn returned_row(&self) -> RetVerdict {
             Row::Exact { marked: false } | Row::Slot { proven: true, .. } => return,
             Row::Exact { marked: true } => format!(
                 "[E_FIBER_UNSAFE_CALL] call to `{callee}` inside a `{bd}` body — the value's row \
-                 carries the marker effect `Exclusive` (D493 §4, amendment of 2026-12-08; \
-                 NOVA_EXCLUSIVE=1): it holds an alias that needs exclusive access, and under M:N \
+                 carries the marker effect `Exclusive` (D493 §4, amendment of 2026-12-08): \
+                 it holds an alias that needs exclusive access, and under M:N \
                  scheduling this fiber may run concurrently with the frame that owns it. The author \
                  does not write the marker: it is inferred where a closure is created over such an \
                  alias (D4). Fix: {CURE}, or compute the result BEFORE `{bd}` and capture it `ro`."
@@ -6114,14 +6114,14 @@ fn returned_row(&self) -> RetVerdict {
             Row::Slot { proven: false, param: Some(p), .. } => format!(
                 "[E_FIBER_UNSAFE_CALL] call to parameter `{p}` inside a `{bd}` body — the parameter \
                  may carry `Exclusive`: its row does not forbid the marker, and it has no row \
-                 variable with the bound `[E forbid Exclusive]` (D493 §4, D446; NOVA_EXCLUSIVE=1). \
+                 variable with the bound `[E forbid Exclusive]` (D493 §4, D446). \
                  Fix: declare the parameter as `fn() forbid Exclusive -> ()`, or give the function \
                  a row variable with that bound, so a marked argument is refused where it is passed."
             ),
             Row::Slot { proven: false, missing, what, param: None } => format!(
                 "[E_FIBER_UNSAFE_CALL] call to `{callee}` inside a `{bd}` body — the value is read \
                  from {what}, and that row has no `forbid {}` (D493 §2, amendment of \
-                 2026-12-08; NOVA_EXCLUSIVE=1): for a marker effect a slot proves the marker absent \
+                 2026-12-08): for a marker effect a slot proves the marker absent \
                  only by an explicit prohibition{}, so the value is `Undecided` here — a plain fn slot \
                  may hold a closure whose row carries {}. Fix: add `forbid {}` to \
                  the row of that slot (or a bound forbidding it to its function); marked values \
@@ -6160,8 +6160,8 @@ fn returned_row(&self) -> RetVerdict {
         let msg = match row {
             Some(Row::Exact { marked: true }) => format!(
                 "[{code}] {value} passed to {target} carries the marker effect \
-                 `Exclusive`, which that row forbids (`forbid Exclusive`; D493 §3–§4; \
-                 NOVA_EXCLUSIVE=1). Fix: {CURE}."
+                 `Exclusive`, which that row forbids (`forbid Exclusive`; D493 §3–§4). \
+                 Fix: {CURE}."
             ),
             Some(Row::Slot { proven: false, missing, what, .. }) => unfit_undecided_msg(code, value, target, what, missing),
             _ => return,
@@ -6269,7 +6269,7 @@ fn returned_row(&self) -> RetVerdict {
             let row = carrier_fn_type(&elem, self.cx.type_decls, 0).map(|(t, _)| t).unwrap_or_else(|| elem.clone());
             let msg = format!(
                 "[E_FIBER_UNSAFE_CALL] `send` at a fiber boundary — the channel's element row `{}` \
-                 has no `forbid {}` (D493 §2, amendment of 2026-12-08; NOVA_EXCLUSIVE=1): \
+                 has no `forbid {}` (D493 §2, amendment of 2026-12-08): \
                  a fn value sent to another fiber is `Undecided` unless the slot it leaves through \
                  forbids the marker{}. Fix: declare the channel's element as a fn type with that \
                  prohibition in its row, or as a carrier whose row variable is bound `[E forbid {}]`."
@@ -6411,7 +6411,7 @@ fn check_forbid_names(
         errors.push(crate::diag::Diagnostic::new(
             format!(
                 "[E_FORBID_UNKNOWN_EFFECT] `forbid {name}`: `{name}` is not an effect this module \
-                 knows (D493 §3; NOVA_EXCLUSIVE=1). The names after `forbid` are resolved by the \
+                 knows (D493 §3). The names after `forbid` are resolved by the \
                  effect class table — a marker (`Exclusive`), `Fail`, a built-in capability, or an \
                  effect declared with `effect` — and a name outside the table forbids nothing, \
                  silently. Fix: check the spelling, or declare the effect."
@@ -6714,7 +6714,7 @@ mod exclusive_tests {
             unfit_undecided_msg("E_FIBER_UNSAFE_ARG", "argument `h`", "the slot", "parameter `h`", &["Second"]),
             "[E_FIBER_UNSAFE_ARG] argument `h` passed to the slot is not proven free of `Second` \
              (`Undecided`): it is read from parameter `h`, whose row has no `forbid Second` (D493 \
-             §2, amendment of 2026-12-08; NOVA_EXCLUSIVE=1). Fix: add `forbid Second` to \
+             §2, amendment of 2026-12-08). Fix: add `forbid Second` to \
              the row of that slot."
         );
         // Both missing: the whole row of them, and the rule said in the text.
@@ -6727,7 +6727,7 @@ mod exclusive_tests {
             unfit_undecided_msg("E_FIBER_UNSAFE_ARG", "argument `h`", "the slot", "parameter `h`", &["Exclusive"]),
             "[E_FIBER_UNSAFE_ARG] argument `h` passed to the slot is not proven free of `Exclusive` \
              (`Undecided`): it is read from parameter `h`, whose row has no `forbid Exclusive` (D493 \
-             §2, amendment of 2026-12-08; NOVA_EXCLUSIVE=1). Fix: add `forbid Exclusive` to \
+             §2, amendment of 2026-12-08). Fix: add `forbid Exclusive` to \
              the row of that slot."
         );
     }
