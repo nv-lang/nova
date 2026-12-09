@@ -1,0 +1,175 @@
+--- a/os_dep.c	2026-12-08 23:59:24.535628494 +0300
++++ b/os_dep.c	2026-12-09 01:20:46.684869209 +0300
+@@ -1069,6 +1069,10 @@
+ #ifdef HPUX_STACKBOTTOM
+ 
+ #include <sys/param.h>
++
++/* scratch diagnostic: lock-free logging (a suspended thread must not hold the stderr lock) */
++#include <unistd.h>
++#define NOVA_LOG(...) do { char nb_[224]; int nl_ = snprintf(nb_, sizeof nb_, __VA_ARGS__);     if (nl_ > 0) { ssize_t wr_ = write(2, nb_, (size_t)nl_); (void)wr_; } } while (0)
+ #include <sys/pstat.h>
+ 
+   GC_INNER ptr_t GC_get_register_stack_base(void)
+@@ -3915,6 +3919,7 @@
+       /* This malfunction of the soft-dirty bits implementation is      */
+       /* observed on some Linux kernels on Power9 (e.g. in Fedora 36).  */
+       clear_soft_dirty_bits();
++    if (getenv("NOVA_GCDbg")) NOVA_LOG("GCDbg dirty-read done, clearing gc_no=%lu\n", (unsigned long)GC_gc_no);
+       *vaddr = 0;
+     }
+     return TRUE; /* success */
+@@ -3987,6 +3992,7 @@
+     return TRUE;
+   }
+ 
++  static int nova_in_roots = 0;
+   static off_t pagemap_buf_fpos; /* valid only if pagemap_buf_len > 0 */
+   static size_t pagemap_buf_len;
+ 
+@@ -4078,7 +4084,9 @@
+ 
+       limit_buf = ((word)vaddr & ~(word)(GC_page_size-1))
+                   + (res / sizeof(pagemap_elem_t)) * GC_page_size;
+-      for (; (word)vaddr < limit_buf; vaddr += GC_page_size, bufp++)
++      for (; (word)vaddr < limit_buf; vaddr += GC_page_size, bufp++) {
++        if (nova_in_roots == 2 && getenv("NOVA_GCDbg") && atoi(getenv("NOVA_GCDbg")) >= 2)
++            NOVA_LOG("GCDbg   GL %p %llx\n", (void *)vaddr, (unsigned long long)*bufp);
+         if ((*bufp & PM_SOFTDIRTY_MASK) != 0) {
+           struct hblk * h;
+           ptr_t next_vaddr = vaddr + GC_page_size;
+@@ -4093,6 +4101,7 @@
+             set_pht_entry_from_index(GC_grungy_pages, index);
+           }
+         }
++      }
+       /* Read the next portion of pagemap file if incomplete.   */
+     }
+   }
+@@ -4117,6 +4126,7 @@
+       }
+ #   endif
+ 
++    if (getenv("NOVA_GCDbg")) NOVA_LOG("GCDbg dirty-read start gc_no=%lu\n", (unsigned long)GC_gc_no);
+     if (!output_unneeded) {
+       word i;
+ 
+@@ -4135,16 +4145,36 @@
+ #     endif
+ 
+ #     ifndef NO_VDB_FOR_STATIC_ROOTS
++        nova_in_roots = 1;
+         for (i = 0; (int)i < n_root_sets; ++i) {
++          nova_in_roots = ((int)i == n_root_sets-1) ? 2 : 1;
+           soft_set_grungy_pages(GC_static_roots[i].r_start,
+                                 GC_static_roots[i].r_end,
+                                 (int)i < n_root_sets-1 ?
+                                     GC_static_roots[i+1].r_start : NULL);
+         }
++        nova_in_roots = 0;
++        if (getenv("NOVA_GCDbg")) {
++          int verbose = atoi(getenv("NOVA_GCDbg")) >= 2;
++          for (i = 0; (int)i < n_root_sets; ++i) {
++            ptr_t p2; word nd = 0, nt = 0;
++            for (p2 = (ptr_t)((word)GC_static_roots[i].r_start & ~(word)(GC_page_size-1));
++                 (word)p2 < (word)GC_static_roots[i].r_end; p2 += GC_page_size) {
++              ++nt;
++              if (get_pht_entry_from_index(GC_grungy_pages, PHT_HASH(p2))) ++nd; else {
++              if (verbose) NOVA_LOG("GCDbg   clean root page %p\n", (void *)p2);
++}
++            }
++            NOVA_LOG("GCDbg gc_no=%lu static root %d %p..%p dirty %lu/%lu\n",
++                          (unsigned long)GC_gc_no, (int)i,
++                          (void *)GC_static_roots[i].r_start, (void *)GC_static_roots[i].r_end, nd, nt);
++          }
++        }
+ #     endif
+     }
+ 
+     clear_soft_dirty_bits();
++    if (getenv("NOVA_GCDbg")) NOVA_LOG("GCDbg clear done gc_no=%lu\n", (unsigned long)GC_gc_no);
+   }
+ #endif /* SOFT_VDB */
+ 
+--- a/mark.c	2026-12-08 23:59:24.534628478 +0300
++++ b/mark.c	2026-12-09 01:02:06.596189789 +0300
+@@ -17,6 +17,10 @@
+ 
+ #include "private/gc_pmark.h"
+ 
++/* scratch diagnostic: lock-free logging (a suspended thread must not hold the stderr lock) */
++#include <unistd.h>
++#define NOVA_LOG(...) do { char nb_[224]; int nl_ = snprintf(nb_, sizeof nb_, __VA_ARGS__);     if (nl_ > 0) { ssize_t wr_ = write(2, nb_, (size_t)nl_); (void)wr_; } } while (0)
++
+ #include <stdio.h>
+ 
+ /* Make arguments appear live to compiler.  Put here to minimize the    */
+@@ -228,6 +232,7 @@
+         ABORT("Unexpected state");
+     } /* Else this is really a full collection, and mark bits are invalid. */
+     GC_scan_ptr = NULL;
++    if (getenv("NOVA_GCDbg")) NOVA_LOG("GCDbg begin cycle next=%lu\n", (unsigned long)(GC_gc_no + 1));
+ }
+ 
+ #ifdef PARALLEL_MARK
+@@ -1293,6 +1298,7 @@
+       /* manual VDB is on.                                              */
+       STATIC GC_bool GC_static_page_was_dirty(struct hblk *h)
+       {
++        if (getenv("NOVA_GCA")) return TRUE;
+         return get_pht_entry_from_index(GC_grungy_pages, PHT_HASH(h));
+       }
+ #   endif
+@@ -1838,6 +1844,7 @@
+   /* Test whether any page in the given block is dirty.   */
+   STATIC GC_bool GC_block_was_dirty(struct hblk *h, hdr *hhdr)
+   {
++    if (getenv("NOVA_GCB")) return TRUE;
+     word sz;
+ 
+ #   ifdef AO_HAVE_load
+--- a/alloc.c	2026-12-08 23:59:24.526628344 +0300
++++ b/alloc.c	2026-12-09 01:02:06.596890522 +0300
+@@ -18,6 +18,10 @@
+ 
+ #include "private/gc_priv.h"
+ 
++/* scratch diagnostic: lock-free logging (a suspended thread must not hold the stderr lock) */
++#include <unistd.h>
++#define NOVA_LOG(...) do { char nb_[224]; int nl_ = snprintf(nb_, sizeof nb_, __VA_ARGS__);     if (nl_ > 0) { ssize_t wr_ = write(2, nb_, (size_t)nl_); (void)wr_; } } while (0)
++
+ #include <stdio.h>
+ #if !defined(MACOS) && !defined(MSWINCE)
+ # include <signal.h>
+@@ -872,6 +876,7 @@
+             GC_clear_a_few_frames();
+             GC_noop6(0,0,0,0,0,0);
+ 
++        if (getenv("NOVA_GCDbg")) NOVA_LOG("GCDbg world stopped gc_no=%lu\n", (unsigned long)GC_gc_no);
+         GC_initiate_gc();
+ #       ifdef PARALLEL_MARK
+           if (stop_func != GC_never_stop_func)
+--- a/reclaim.c	2026-12-08 23:59:24.536628511 +0300
++++ b/reclaim.c	2026-12-09 01:02:06.597329071 +0300
+@@ -346,6 +346,10 @@
+     struct obj_kind * ok = &GC_obj_kinds[hhdr -> hb_obj_kind];
+     void **flh = &(ok -> ok_freelist[BYTES_TO_GRANULES(sz)]);
+ 
++    if (getenv("NOVA_GCDbg") && atoi(getenv("NOVA_GCDbg")) >= 2)
++        NOVA_LOG("GCDbg sweep gc_no=%lu hblk=%p kind=%u sz=%lu last_recl=%u\n",
++                      (unsigned long)GC_gc_no, (void *)hbp, (unsigned)hhdr->hb_obj_kind,
++                      (unsigned long)sz, (unsigned)hhdr -> hb_last_reclaimed);
+     hhdr -> hb_last_reclaimed = (unsigned short) GC_gc_no;
+ 
+     if (report_if_found) {
+@@ -595,6 +599,10 @@
+ 
+ #include "gc_inline.h" /* for GC_print_free_list prototype */
+ 
++/* scratch diagnostic: lock-free logging (a suspended thread must not hold the stderr lock) */
++#include <unistd.h>
++#define NOVA_LOG(...) do { char nb_[224]; int nl_ = snprintf(nb_, sizeof nb_, __VA_ARGS__);     if (nl_ > 0) { ssize_t wr_ = write(2, nb_, (size_t)nl_); (void)wr_; } } while (0)
++
+ /* Currently for debugger use only: */
+ GC_API void GC_CALL GC_print_free_list(int kind, size_t sz_in_granules)
+ {

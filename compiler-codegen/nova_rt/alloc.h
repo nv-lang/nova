@@ -54,8 +54,16 @@ void  nova_free_uncollectable(void* ptr);
  * a lazy-static held a large GC graph — the Unicode tables). The lazy-const
  * getter calls this once to register its storage cell as a root.
  *
- * Under malloc/RC backends: no-op (nothing is collected). */
+ * Under malloc/RC backends: no-op (nothing is collected).
+ *
+ * On Linux the range also enters the registry of alloc_boehm.c (221.1 №TBD),
+ * which nova_gc_push_registered_roots scans on every collection: the
+ * incremental collector misses the last page of an unaligned range. */
 void  nova_gc_add_root(void* lo, void* hi);
+
+/* Push every range of that registry into the mark phase. Called by the
+ * push_other_roots callback of fiber_arena.c only; Linux and Boehm only. */
+void  nova_gc_push_registered_roots(void);
 
 /* 221.1 №1420: pin `p` and its whole object graph for the rest of the process;
  * returns `p`. For an object whose only other reference is a thread-local slot
