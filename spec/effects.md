@@ -120,7 +120,8 @@ call. Use `forbid` to restrict which effects may run in a block.
 ### Restricting effects
 
 In `forbid X { … }`, the compiler rejects a call whose declared
-direct effects include `X`. It also rejects installing a handler
+direct effects include `X`. Several effects in the block are separated
+by spaces, as in a function type's effect row; a comma is not a separator. It also rejects installing a handler
 for `X` in the block. If execution reaches a forbidden operation,
 the runtime stops it.
 [D63](decisions/04-effects.md#current-d63) ·
