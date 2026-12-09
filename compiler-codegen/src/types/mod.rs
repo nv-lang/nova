@@ -39154,9 +39154,20 @@ impl<'a> CapabilityCtx<'a> {
     /// state'ом, не вызывая check'ов на собственном узле.
     fn check_capabilities_at(&self, e: &Expr, state: &CapState, errors: &mut Vec<Diagnostic>) {
         let ExprKind::Call { func, args, .. } = &e.kind else { return; };
+        // Registry 221.1 (plan 279 P31): an explicit METHOD-level turbofish
+        // (`l.pick[int](3)`, `Lamp.make[int](3)`) parses as
+        // `TurboFish{base: Member{obj, name}, type_args}` — the wrapper sits
+        // OUTSIDE the `Member`. Before this the wrapper fell into the
+        // `_ => return` catch-all, so the method call with explicit type
+        // arguments skipped EVERY check below, exactly as the free call did
+        // before plan 279 Э1.д. The callee is the `Member` under the wrapper.
+        let callee: &Expr = match &func.kind {
+            ExprKind::TurboFish { base, .. } if matches!(base.kind, ExprKind::Member { .. }) => base,
+            _ => func,
+        };
         // Path-form: `Type.method`, `Effect.op` или `[]T.method`.
         // Для `[]T.method()` парсер строит Member{obj: Path(["__array", T]), name}.
-        let path: Vec<String> = match &func.kind {
+        let path: Vec<String> = match &callee.kind {
             ExprKind::Path(parts) => parts.clone(),
             ExprKind::Member { obj, name } => {
                 // #273: peel off an explicit generic-application (turbofish)
@@ -39212,7 +39223,7 @@ impl<'a> CapabilityCtx<'a> {
         // nor `--strict-effects` fired for them. Resolve what the value's
         // static type says; unresolved (no annotation, opaque expression)
         // stays a documented no-op — false negatives only, never a guess.
-        let through_value = match &func.kind {
+        let through_value = match &callee.kind {
             ExprKind::Ident(n) => self.lookup_binding(n, state).is_some(),
             ExprKind::Member { obj, .. } => match &obj.kind {
                 ExprKind::Ident(n) => self.lookup_binding(n, state).is_some(),
@@ -39221,7 +39232,7 @@ impl<'a> CapabilityCtx<'a> {
             _ => false,
         };
         if through_value {
-            if let Some(rows) = self.value_callee_effect_rows(func, args, state) {
+            if let Some(rows) = self.value_callee_effect_rows(callee, args, state) {
                 for (label, row, concrete) in rows {
                     let mut all = row.clone();
                     if let Some(c) = &concrete { all.extend(c.iter().cloned()); }
