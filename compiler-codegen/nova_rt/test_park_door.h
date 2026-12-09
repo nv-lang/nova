@@ -49,6 +49,17 @@ extern NovaTestParkDoor _nova_test_park_door_state;
  * returns). */
 #define NOVA_TEST_PARK_DOOR_OBS_HELD 16
 
+/* Point 7 is named here for the same reason: its hook is called from
+ * nova_park_mutex_unlock (sync.h), which is included before
+ * nova_sched.h. The arming fiber's thread stops right before the write
+ * of a park mutex's release, and is let go once a contender has spent
+ * its spin attempts on that word and published "somebody sleeps on it"
+ * (`*v == 2`) -- the sleeper that appeared after the releaser's last
+ * read. `scope` names the arming fiber (its mco_coro*). Bounded: 5 s
+ * without such a sleeper, then the door gives up and reports only that
+ * it fired (the fixture then fails on its deadline). */
+#define NOVA_TEST_PARK_DOOR_PMUTEX_UNLOCK 7
+
 /* nova_scope_free_slot: a fiber gave its slot back. Inert unless a fixture
  * armed point 3. Any queue: a fiber's slot lives in its home worker's
  * queue, which the fixture cannot name in advance. `scope` is void* for

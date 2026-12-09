@@ -23,6 +23,11 @@
  * GC_register_my_thread / GC_allow_register_threads for M:N workers. */
 #include <gc.h>
 
+#if defined(__linux__)
+#  include <dlfcn.h>     /* dlsym -- the collector's own GC_add_roots */
+#  include <pthread.h>   /* the mutex of the root registry */
+#endif
+
 #include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>  /* getenv — NOVA_UNCOLL_QUAR дискриминатор */
@@ -175,10 +180,10 @@ extern void _nova_install_segv_handler(void);  /* Plan 83.11 §12.31 — segv_di
  * GC_PREFER_MPROTECT_VDB), значит выбор зависит только от
  * `GC_USE_GETWRITEWATCH` — его и читаем, как читает libgc.
  *
- * `NOVA_GC_INCREMENTAL=0` — выключить всегда (как раньше); `=1` — включить
- * БЕЗУСЛОВНО, в том числе поверх защиты страниц: это ключ пробы в обе
- * стороны на одном бинаре, не режим для работы; `=auto` — включить по ответу
- * пробы ниже (на Linux это больше не умолчание: см. `_nova_gc_incremental_wanted`). */
+ * `NOVA_GC_INCREMENTAL=0` — выключить всегда; `=1` — включить БЕЗУСЛОВНО,
+ * в том числе поверх защиты страниц: это ключ пробы в обе стороны на одном
+ * бинаре, не режим для работы; без переменной и с `=auto` — включить по ответу
+ * пробы ниже (№TBD: умолчание Linux снова здесь). */
 #if defined(__linux__)
 #  include <signal.h>
 #  include <unistd.h>
@@ -199,8 +204,18 @@ static int _nova_gc_incremental_needs_no_protection(void) {
         alarm(5);
         GC_disable();
         GC_enable_incremental();
-        _exit(!GC_is_incremental_mode() ? 2
-              : GC_incremental_protection_needs() == GC_PROTECTS_NONE ? 0 : 1);
+        if (!GC_is_incremental_mode()) _exit(2);
+        if (GC_incremental_protection_needs() != GC_PROTECTS_NONE) _exit(1);
+        /* 221.1 №TBD: the mode is safe only while every mark finishes under
+         * the stop of the world. A libgc that abandons a mark at a time limit
+         * marks on with the mutator running, pushes the roots once per cycle
+         * and sweeps at the end: a pointer stored into a root after that
+         * push, to an object allocated in the same cycle, is not seen. The
+         * registry of roots below does not cover that (its push is the same
+         * one call), so such a libgc answers "no" here. By the lines of
+         * GC_stopped_mark and GC_collect_a_little_inner (alloc.c, v8.2.6);
+         * not reproduced: the libgc of this machine has no limit. */
+        _exit(GC_get_time_limit() == GC_TIME_UNLIMITED ? 0 : 3);
     }
     if (pid > 0) {
         int st = 0;
@@ -218,13 +233,18 @@ static int _nova_gc_incremental_wanted(void) {
     if (e && strcmp(e, "0") == 0) return 0;
     if (e && strcmp(e, "1") == 0) return 1;
 #if defined(__linux__)
-    /* Linux: OFF by default (owner's decision 2026-12-08, Vela audit). On
-     * kernel 7.0 / libgc 8.2.6 the probe below says GC_PROTECTS_NONE, the
-     * mode turns on, and a cancel handoff stress SIGSEGVs 6 of 12 against
-     * 0 of 12 with the full collector -- on a tree where the cancel race
-     * itself is already fixed. What exactly is damaged is not shown
-     * address-wise (registry 221.1, the entry "SIGSEGV depending on the
-     * incremental mode"). `NOVA_GC_INCREMENTAL=auto` restores the probe. */
+    /* Linux: OFF by default -- the owner's decision of 2026-12-09 keeps the
+     * decision of 2026-12-08. The cause of the SIGSEGV is named (registry
+     * 221.1, the last page of an unaligned root that the collector never
+     * reads) and the roots of the runtime are scanned by the registry above
+     * on every collection; on the tree where the SIGSEGV reproduced the
+     * stress cancel-vs-handoff-segv went from 22 ok / 4 SIGSEGV / 4 hangs of
+     * 30 to 30 / 0 / 0. That is not enough to turn the mode on: on the
+     * reworked runtime the stress is clean with and without the registry, so
+     * the fix is not shown there, and under load a few SIGSEGVs remain that
+     * have no frame. The mode is turned on again after a soak on the
+     * reworked runtime shows none. `NOVA_GC_INCREMENTAL=auto` asks the libgc
+     * probe, `=1` forces the mode on, `=0` the full collector. */
     if (e && strcmp(e, "auto") == 0) return _nova_gc_incremental_needs_no_protection();
     return 0;
 #endif
@@ -366,10 +386,114 @@ void* nova_alloc_uncollectable(size_t size) {
     return p;
 }
 
+#if defined(__linux__)
+/* 221.1 №TBD: the registry of the roots registered at run time.
+ *
+ * The incremental collector of bdw-gc 8.2.6 (soft-dirty bits, Linux) learns
+ * whether a page of a registered root changed in soft_set_grungy_pages
+ * (os_dep.c): it steps by whole pages from the range start and reads
+ * ceil((end - start) / page) entries of the pagemap. A range whose start is
+ * not page-aligned touches one page more than it reads, so its LAST page is
+ * never seen dirty and a partial collection never scans it. Measured on the
+ * worker array of runtime.c (start 0x2f0 past the page, 0x10f60 bytes): 17
+ * reads for 18 pages. A full collection pushes every root, which hides the
+ * loss, and the marks stay between two full collections, so exactly one
+ * object dies: one allocated after the last full collection, published into
+ * that page, and still there when the next partial collection sweeps. The
+ * latch array of nova_sched_pre_cancel_ensure is such an object; the reader
+ * of its record then finds another object in its place.
+ *
+ * The registry is pushed whole by _nova_gc_push_other_roots (fiber_arena.c),
+ * which the collector calls in every collection: the dirtiness of the page
+ * is not consulted any more. The collector is told as well, by its own
+ * GC_add_roots: a registry without that call loses objects in the
+ * incremental mode (a timed-scope probe: 4 SIGSEGV of 4; with the call 0 of
+ * 4) -- why the collector needs its own copy is not established.
+ *
+ * Append-only. Chunks come from malloc, never from the collected heap. The
+ * mutex, not a spin: the waiting is bounded by the OS. A registering thread
+ * never holds the collector's allocation lock while it waits here, and the
+ * collector takes this mutex with its own lock held, so the two locks do not
+ * nest in both directions. */
+typedef struct { char* lo; char* hi; } NovaGcRoot;
+#  define NOVA_GC_ROOTS_PER_CHUNK 256
+typedef struct NovaGcRootChunk {
+    struct NovaGcRootChunk* next;
+    size_t n;
+    NovaGcRoot e[NOVA_GC_ROOTS_PER_CHUNK];
+} NovaGcRootChunk;
+static NovaGcRootChunk* _nova_gc_roots = NULL;
+static pthread_mutex_t _nova_gc_roots_mu = PTHREAD_MUTEX_INITIALIZER;
+
+static void _nova_gc_roots_add(char* lo, char* hi) {
+    if ((uintptr_t)hi <= (uintptr_t)lo) return; /* empty */
+    pthread_mutex_lock(&_nova_gc_roots_mu);
+    if (!_nova_gc_roots || _nova_gc_roots->n == NOVA_GC_ROOTS_PER_CHUNK) {
+        NovaGcRootChunk* c = (NovaGcRootChunk*)calloc(1, sizeof(NovaGcRootChunk));
+        if (!c) {
+            pthread_mutex_unlock(&_nova_gc_roots_mu);
+            fprintf(stderr, "nova: out of memory (gc root registry)\n");
+            fflush(stdout);
+            fflush(stderr);
+            abort();
+        }
+        c->next = _nova_gc_roots;
+        _nova_gc_roots = c;
+    }
+    _nova_gc_roots->e[_nova_gc_roots->n].lo = lo;
+    _nova_gc_roots->e[_nova_gc_roots->n].hi = hi;
+    _nova_gc_roots->n++;
+    pthread_mutex_unlock(&_nova_gc_roots_mu);
+}
+
+/* The collector's GC_add_roots, behind this file's definition of it. */
+static void (*_nova_gc_real_add_roots)(void*, void*) = NULL;
+
+static void _nova_gc_real_add_roots_init(void) {
+    void (*real)(void*, void*) =
+        (void(*)(void*, void*))dlsym(RTLD_NEXT, "GC_add_roots");
+    if (!real) {
+        /* A libgc linked statically would have failed the link on the
+         * definition below; anything else is not a build of this runtime. */
+        fprintf(stderr, "nova: libgc GC_add_roots not found behind the runtime\n");
+        fflush(stdout);
+        fflush(stderr);
+        abort();
+    }
+    _nova_gc_real_add_roots = real;
+}
+
+/* gc.h declares it with the high address INCLUSIVE. On Linux every
+ * GC_add_roots of the runtime resolves here: runtime.c registers the worker
+ * array and the orphan scope by calling the collector directly, and that
+ * array is the carrier of №TBD -- so the call is routed instead of leaving
+ * a rule to remember. The collector's own calls stay inside libgc. */
+void GC_add_roots(void* low_address, void* high_address_incl);
+void GC_add_roots(void* low_address, void* high_address_incl) {
+    if ((uintptr_t)high_address_incl < (uintptr_t)low_address) return; /* empty */
+    if (!_nova_gc_real_add_roots) _nova_gc_real_add_roots_init();
+    _nova_gc_roots_add((char*)low_address, (char*)high_address_incl + 1);
+    _nova_gc_real_add_roots(low_address, high_address_incl);
+}
+
+/* Called from _nova_gc_push_other_roots (fiber_arena.c) on every root scan:
+ * partial, full and the rescans after a mark stack overflow. */
+void nova_gc_push_registered_roots(void) {
+    pthread_mutex_lock(&_nova_gc_roots_mu);
+    for (const NovaGcRootChunk* c = _nova_gc_roots; c; c = c->next) {
+        for (size_t i = 0; i < c->n; i++) GC_push_all(c->e[i].lo, c->e[i].hi);
+    }
+    pthread_mutex_unlock(&_nova_gc_roots_mu);
+}
+#endif
+
 /* Plan 152.4: register [lo, hi) as a GC root. Needed because GC_set_no_dls(1)
  * (see nova_gc_init) leaves the program's static/BSS data unscanned, so a
  * module-level lazy-static `static T* _value;` would otherwise not be a root
- * and its (possibly large) object graph would be collected under pressure. */
+ * and its (possibly large) object graph would be collected under pressure.
+ *
+ * On Linux this is the collector's GC_add_roots of this file (№TBD): the
+ * range lands in the registry and is scanned by every collection. */
 void nova_gc_add_root(void* lo, void* hi) {
     GC_add_roots((char*)lo, (char*)hi);
 }

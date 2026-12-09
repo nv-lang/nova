@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// ENV NOVA_MAXPROCS=2
+// EXPECT_STDOUT semaphore deferred dispatch ok
+//
+// Vela V2/V3, deferred dispatch (Go runtime/sema.go, sync/mutex.go: a
+// sudog is readied only after the semaphore's lock is released). A waker
+// that holds the lock of its own primitive wins the waiter's wake UNDER
+// that lock and must not dispatch it from there. Dispatched from under
+// it, the waiter is resumed at once and turns straight back on that
+// lock -- inside acquire(), before any of its own code: the resume rule
+// of the wait (nova_sync_wait_handoff) takes s's lock to read the queue.
+// The fiber sits on the lock its waker still holds, and its worker with
+// it.
+//
+// The order lives inside one function (Semaphore.release_n: the wake, the
+// unlock), so no step of a fixture can stand between the two -- and the
+// park-core door of point 6 cannot tell them apart either (it sits on the
+// dispatch tail, which both orders enter). The wake-hold door stands in
+// the waker's critical section instead, and the wait marks its own
+// resume:
+//
+//   P: asks a permit of an empty semaphore and parks in its queue.
+//   W: the supervised body. Once P is in the queue (sem_waiter_count) it
+//      arms the door and releases a permit: release() finds P queued, wins
+//      P's wake under s's lock and stands in the door's hold there. The
+//      door stays HELD until W's exit from under the lock is complete.
+//      (The door fires for a wake only: a release that finds nobody
+//      queued wakes nobody and reports nothing.)
+//   P's first step on resume -- before it takes s's lock -- is marked
+//      ARRIVED while the door is HELD.
+//   C: waits for HELD, keeps 300 ms, and reads ARRIVED -- still under the
+//      hold, s's lock still W's. Then it releases the door.
+//
+// What is read: ARRIVED. A waker that dispatches from under the lock has
+// P resumed at once on its own worker: P arrives at s's lock while W
+// still holds it. A waker that defers has P in no queue and on no worker
+// until W's exit is complete, and by then the door is no longer HELD: the
+// mark cannot be set.
+//
+// The time is the subject at C's sleep: it is how long the waker is known
+// to stand under its lock after the wake (the resumed P needs a few
+// milliseconds to reach the lock; 300 are given).
+//
+// Workers (ENV, two): one for P, one for C. W is the supervised body on
+// its own thread -- a held worker starves every fiber of its queue.
+
+module standalone.semaphore_wake_deferred_dispatch
+
+import std.runtime.sync.{Semaphore, AtomicBoolCell, sem_waiter_count}
+import std.runtime.sync.{wake_hold_door_arm_semaphore, wake_hold_door_peek}
+import std.runtime.sync.{wake_hold_door_arrived, wake_hold_door_release}
+import std.time.duration
+
+fn waiter(mut s Semaphore, attempted AtomicBoolCell) -> () {
+    s.acquire()
+    attempted.store(true)
+}
+
+fn controller(held AtomicBoolCell, arrived AtomicBoolCell) -> () {
+    // Event: the waker stands in its critical section, s's lock in hand.
+    mut waits = 0
+    while waits < 2000 && wake_hold_door_peek() != 2 {
+        1.to_millis().sleep()
+        waits = waits + 1
+    }
+    held.store(wake_hold_door_peek() == 2)
+    // The subject: this long the waker is held under its lock.
+    300.to_millis().sleep()
+    // Read while the door still holds: once it lets go, P is meant to run.
+    mut arrived_now = false
+    if wake_hold_door_peek() == 2 {
+        arrived_now = wake_hold_door_arrived() == 1
+    }
+    arrived.store(arrived_now)
+    wake_hold_door_release()
+}
+
+fn main() {
+    mut s = Semaphore.new(0)
+    ro attempted = AtomicBoolCell.new(false)
+    ro held = AtomicBoolCell.new(false)
+    ro arrived = AtomicBoolCell.new(false)
+    supervised {
+        spawn { waiter(s, attempted) }
+        spawn { controller(held, arrived) }
+        // Event: the waiter is in the queue of the semaphore.
+        mut waits = 0
+        while waits < 2000 && sem_waiter_count(s) == 0 {
+            1.to_millis().sleep()
+            waits = waits + 1
+        }
+        // The wake is won under s's lock; the door holds this thread
+        // right after it, before the unlock.
+        wake_hold_door_arm_semaphore(s)
+        s.release()
+    }
+    if !held.load() {
+        println("VIOLATION: the waker never stood in its critical section")
+    } else if arrived.load() {
+        println("VIOLATION: the woken fiber ran under the lock that waked it")
+    } else if !attempted.load() {
+        println("VIOLATION: the woken waiter never ran after the release")
+    } else {
+        println("semaphore deferred dispatch ok")
+    }
+}

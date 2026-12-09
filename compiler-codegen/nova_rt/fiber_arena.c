@@ -566,6 +566,11 @@ static void _nova_gc_push_eager(void* lo, void* hi) {
 /* Mark-фаза, мир остановлен → arena-list append-only + bitmap/high_water
  * стабильны; обход без лока безопасен (симметрия с Windows). */
 static void _nova_gc_push_other_roots(void) {
+    /* 221.1 №TBD: the roots registered at run time (alloc_boehm.c). The
+     * collector reads the dirtiness of such a range by soft-dirty bits and
+     * misses the last page of an unaligned one; pushed here, the range is
+     * scanned by every collection regardless of its pages. */
+    nova_gc_push_registered_roots();
     /* №1857: the installed effect handlers -- TLS is not scanned by Boehm. */
     nova_effect_roots_push(_nova_gc_push_eager);
     /* (а) main-стек (текущая VMA). */

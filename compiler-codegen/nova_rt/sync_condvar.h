@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0
+﻿/* SPDX-License-Identifier: MIT OR Apache-2.0
  *
  * sync_condvar.h — Nova_Condvar: fiber-aware condition variable.
  * Plan 103.4 (D170 §Ф.4): Condvar tied to Mutex (M10).
@@ -42,28 +42,28 @@
  *  own still-linked record back because its cancel is observable. The
  *  RESULT of the wait follows the word and nothing else.
  *
- *  Cancel against the result (В6, section 16.1: readiness wins). The
- *  RESULT of the wait follows the word and nothing else, and the word is
- *  read once, after the caller's mutex is back in its hands:
- *    - NOTIFIED / TIMED_OUT -- the notifier or the timer wrote it before
- *      the cancel was observed. The wait returns that result; a cancel that
- *      landed after it stays latched on the scope and is delivered at the
- *      fiber's next suspend point. It does not throw through a wait that
- *      is over (condvar_notified_before_cancel: 0 of 10 on the tree where
- *      it threw, 10 of 10 here).
- *    - INTERRUPTED -- nothing was handed over and the fiber's own cancel is
- *      observable: the CANCEL is thrown HERE, from the kernel, before one
- *      line of the caller runs. The No.2146 note is not used for that: the
- *      note is delivered by a frame that owns an interrupted block, the
- *      body of a child owns none, and with the note the child of a
- *      cancelled scope ran on past cv.wait() (RS2: 0 of 10 against 10 of 10
- *      on condvar_empty_wake_reparks and masked_cancel_condvar_wait_for).
- *      Under the cancel mask nothing is thrown; the note stays for the
- *      frame that owns the cleanup, as before.
- *  Timeout against cancel is the same word: whichever wrote first is the
- *  outcome, as in Mutex.lock_for. The re-acquire of the caller's mutex
- *  runs under the mask, so the CANCEL cannot land in the middle of it.
-
+ *  The point where the outcome is settled (В6, section 16.1: readiness
+ *  wins). A Condvar wait is one operation with two halves: the notifier
+ *  takes the record off the list, and the waiter takes the caller's mutex
+ *  back. The operation is over only when the waiter HOLDS that mutex
+ *  again; a NOTIFIED or TIMED_OUT written by the notifier or the timer is
+ *  a CANDIDATE for the outcome until then. The word is settled at that one
+ *  point, by the waiter, after its re-acquire:
+ *    - the fiber's scope is cancelled and the cancel is not masked: the
+ *      outcome is INTERRUPTED whatever the candidate was. The cancel came
+ *      before the operation was over, so it wins.
+ *    - otherwise the candidate is the outcome: NOTIFIED / TIMED_OUT is
+ *      returned as it is.
+ *  INTERRUPTED -- the settled one, or the fiber's own still-linked record
+ *  taken back -- throws the CANCEL HERE, from the kernel: the frame that
+ *  called the wait does not run its next line. Under the cancel mask
+ *  nothing is thrown; the note stays for the frame that owns the cleanup.
+ *  Carriers: condvar_notified_before_cancel (both orders),
+ *  mutex_cancel_mask_handoff (notified, queued for the re-acquire, then
+ *  cancelled: CANCEL).
+ *  Timeout against cancel is the same word. The re-acquire of the caller's
+ *  mutex runs under the mask, so the CANCEL cannot land in the middle of it.
+ *
  *  Bounded waiting for cv->mu (В4). A fiber that needs cv->mu — to enqueue,
  *  or to take its record back after the wait — retries a bounded number
  *  of times (NOVA_CONDVAR_LOCK_ATTEMPTS, at most NOVA_CONDVAR_LOCK_BUDGET_NS)
@@ -222,29 +222,36 @@ static inline void _nova_condvar_dequeue_locked(Nova_Condvar* cv, NovaCondvarWai
  * NOVA_CONDVAR_LOCK_PARK_MS (the ordinary fiber sleep) before it retries.
  *
  * The word is compared-and-swapped here and not through
- * nova_park_mutex_lock: that one has no bounded form. Toolchains without
- * the atomic builtins (MSVC proper, see sync.h) have no word to take and
- * keep the plain lock. */
+ * nova_park_mutex_lock: that one has no bounded form. Every Tier-1
+ * toolchain takes the word (MSVC gets the builtins from
+ * nova_msvc_compat.h, sync.h); only the sync.h fallback, a toolchain with
+ * no word at all, keeps the plain lock. A toolchain that cannot take the
+ * word must not reach the loop below: it would retry for good. */
 #define NOVA_CONDVAR_LOCK_ATTEMPTS  4096
 #define NOVA_CONDVAR_LOCK_BUDGET_NS 20000LL   /* 20 us */
 #define NOVA_CONDVAR_LOCK_PARK_MS   1
 
-#if defined(__GNUC__) || defined(__clang__)
+#if defined(__GNUC__) || defined(__clang__) || defined(_MSC_VER)
+  #define NOVA_CONDVAR_HAS_WORD 1
 static inline nova_bool _nova_condvar_mu_take(Nova_Condvar* cv) {
     int32_t expected = 0;
     return (nova_bool)__atomic_compare_exchange_n(&cv->mu.v, &expected, 1, true,
                                                   __ATOMIC_ACQUIRE, __ATOMIC_RELAXED);
 }
 #else
+  #define NOVA_CONDVAR_HAS_WORD 0
 static inline nova_bool _nova_condvar_mu_take(Nova_Condvar* cv) {
     (void)cv;
     return false;
 }
 #endif
 
-/* True when the running fiber can park: a coroutine with a reserved slot. */
+/* True when the running fiber can park: a coroutine with a reserved slot,
+ * on a toolchain that has the word. Without the word the fiber takes the
+ * plain lock like any thread (see _nova_condvar_lock). */
 static inline nova_bool _nova_condvar_can_park(void) {
-    return mco_running() != NULL && _nova_active_scope && _nova_active_slot >= 0;
+    return NOVA_CONDVAR_HAS_WORD &&
+           mco_running() != NULL && _nova_active_scope && _nova_active_slot >= 0;
 }
 
 static void _nova_condvar_lock(Nova_Condvar* cv) {
@@ -281,14 +288,18 @@ static void _nova_condvar_tlf_timer_cb(uv_timer_t* h) {
     if (w != NULL) {
         /* Timer won the race: the waiter leaves the list with outcome
          * TIMED_OUT and its fiber is woken by pointer, all under cv->mu. */
+        /* The wake is deferred: dispatched after the unlock. */
+        NOVA_DWAKE(dw);
         mco_coro* co = w->co;
         _nova_condvar_dequeue_locked(cv, w);
         w->outcome = NOVA_WAIT_TIMED_OUT;
-        nova_goready(co);
+        _nova_dwake_add(&dw, co);
+        NOVA_DWAKE_EXIT(cv, &dw, nova_park_mutex_unlock(&cv->mu));
+    } else {
+        nova_park_mutex_unlock(&cv->mu);
     }
     /* waiter == NULL: notify_one/all already took this waiter, or the
      * waiter left by itself -- no-op. */
-    nova_park_mutex_unlock(&cv->mu);
     uv_close((uv_handle_t*)h, _nova_condvar_tlf_close_cb);
 }
 
@@ -411,6 +422,15 @@ static int _nova_condvar_wait_park(Nova_Condvar* cv, NovaCondvarWaiter* w,
  * cancel, which stays on the scope for the next suspend point. Only an
  * INTERRUPTED wait throws, here in the kernel: the frame that called the
  * wait does not get to run its next line. */
+/* The one point where the outcome is settled: the waiter holds cv->mu no
+ * more and the caller's mutex again. The cancel is read HERE and not
+ * after: with it observable the wait was interrupted before it was over. */
+static inline int _nova_condvar_settle(const NovaCondvarCancel* cancel, int outcome) {
+    (void)cancel;
+    if (nova_sync_cancel_scope()) return NOVA_WAIT_INTERRUPTED;
+    return outcome;
+}
+
 static inline void _nova_condvar_finish(const NovaCondvarCancel* cancel, int outcome) {
     if (outcome != NOVA_WAIT_INTERRUPTED) return;
     NovaFiberQueue* scope = nova_sync_cancel_scope();
@@ -468,6 +488,7 @@ static inline nova_unit Nova_Condvar_method_wait_Mutex(Nova_Condvar* cv,
     nova_cancel_mask_inc(co);
     Nova_Mutex_method_lock(m);
     nova_cancel_mask_dec(co);
+    outcome = _nova_condvar_settle(&cancel, outcome);
     _nova_condvar_finish(&cancel, outcome);
     return NOVA_UNIT;
 }
@@ -519,6 +540,7 @@ static inline nova_unit Nova_Condvar_method_wait_ReentrantMutex(
     nova_cancel_mask_inc(co);
     Nova_ReentrantMutex_method_lock(rm);
     nova_cancel_mask_dec(co);
+    outcome = _nova_condvar_settle(&cancel, outcome);
     _nova_condvar_finish(&cancel, outcome);
     return NOVA_UNIT;
 }
@@ -627,6 +649,7 @@ static inline Nova_WaitResult* Nova_Condvar_method_wait_for(
     nova_cancel_mask_inc(co);
     Nova_Mutex_method_lock(m);
     nova_cancel_mask_dec(co);
+    outcome = _nova_condvar_settle(&cancel, outcome);
     _nova_condvar_finish(&cancel, outcome);
     /* One outcome: the timer's word, or the notifier's. */
     return outcome == NOVA_WAIT_TIMED_OUT
@@ -658,15 +681,20 @@ static inline nova_unit Nova_Condvar_method_wait_until(
 static inline nova_unit Nova_Condvar_method_notify_one(Nova_Condvar* cv) {
     _nova_condvar_lock(cv);
     NovaCondvarWaiter* w = cv->head;
+    NOVA_DWAKE(dw);
     if (w != NULL) {
-        /* Dequeue FIFO head (fair: oldest waiter woken first) and wake its
-         * fiber by pointer, under cv->mu: the wake is the last access. */
+        /* Dequeue FIFO head (fair: oldest waiter woken first) and win its
+         * wake under cv->mu -- the wake is the last access of the record.
+         * The notifier usually holds the user mutex too, and the woken
+         * fiber comes back for that one: it is dispatched only after
+         * cv->mu is released, not from under it (Go sync/mutex.go: the
+         * sudog is readied after the semaphore's lock). */
         mco_coro* co = w->co;
         _nova_condvar_dequeue_locked(cv, w);
         w->outcome = NOVA_WAIT_NOTIFIED;
-        nova_goready(co);
+        _nova_dwake_add(&dw, co);
     }
-    nova_park_mutex_unlock(&cv->mu);
+    NOVA_DWAKE_EXIT(cv, &dw, nova_park_mutex_unlock(&cv->mu));
     return NOVA_UNIT;
 }
 
@@ -674,17 +702,20 @@ static inline nova_unit Nova_Condvar_method_notify_one(Nova_Condvar* cv) {
 
 static inline nova_unit Nova_Condvar_method_notify_all(Nova_Condvar* cv) {
     _nova_condvar_lock(cv);
-    /* Each waiter is dequeued, given its outcome and woken by pointer under
-     * the lock. Cancellation may independently wake a waiter, so a detached
-     * list of stack entries cannot be walked after releasing cv->mu. */
+    NOVA_DWAKE(dw);
+    /* Each waiter is dequeued, given its outcome and its wake won by pointer
+     * under the lock. Cancellation may independently wake a waiter, so a
+     * detached list of stack entries cannot be walked after releasing
+     * cv->mu -- the batch keeps the pointers a WON wake holds in place.
+     * Dispatched after the unlock. */
     while (cv->head) {
         NovaCondvarWaiter* w = cv->head;
         mco_coro* co = w->co;
         _nova_condvar_dequeue_locked(cv, w);
         w->outcome = NOVA_WAIT_NOTIFIED;
-        nova_goready(co);
+        _nova_dwake_add(&dw, co);
     }
-    nova_park_mutex_unlock(&cv->mu);
+    NOVA_DWAKE_EXIT(cv, &dw, nova_park_mutex_unlock(&cv->mu));
     return NOVA_UNIT;
 }
 

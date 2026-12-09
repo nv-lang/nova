@@ -902,6 +902,7 @@ static inline void nova_sched_arm_deadline_interrupt(NovaFiberQueue* owner, int 
 static inline int  nova_sched_wait_mark(NovaFiberQueue* scope, int slot);
 static inline nova_bool nova_sched_wait_interrupted(NovaFiberQueue* scope, int slot, int mark);
 static inline void nova_sched_note_set(void);
+static inline void nova_sched_wait_cancelled(NovaFiberQueue* cancel_scope);  /* Rule V5 */
 static inline void nova_sched_wait_interrupt_note(NovaFiberQueue* scope, int slot, int mark);
 static inline void nova_sched_direct_after(void);
 /* [221.1 №2184] publish / retract the timed block armed on the owner's slot. */
@@ -5548,18 +5549,24 @@ static inline void _nova_sleep_via_libuv(NovaFiberQueue* scope, int slot,
      * was already cancelled unwinds immediately instead of skipping the
      * sleep silently. */
     if (nova_abool_load(&cancel_scope->cancel_requested)) {
-        /* Registry 221.1 No.2146: a note for the frame that owns the scope,
-         * never a throw from here -- the wait may run frames deep inside a
-         * layer, and a throw would skip the layer's protocol and cleanup. */
-        nova_sched_note_set();
+        /* Rule V5: the owner's frame gets the note (No.2146), a child's
+         * body gets the CANCEL thrown here (nova_sched.h). */
+        nova_sched_wait_cancelled(cancel_scope);
         return;
     }
     /* [221.1 №2060] the same for the cancel of a `supervised` block this
      * sleep is written DIRECTLY in the body of: delivered before this sleep
      * registered, it waits on the owner's slot (the pre-cancel latch). */
     if (nova_sched_pre_cancelled(scope, slot)) {
-        /* No.2146: a note for the owning frame, never a throw from here. */
-        nova_sched_wait_interrupt_note(scope, slot, 0);
+        /* No.2146: a note for the owning frame, never a throw from here.
+         * Rule V5: the latch is counted on a pair a child may park under
+         * too -- a child of the cancelled scope gets the CANCEL here, by
+         * the same delivery as its exit (nova_sched.h). */
+        if (nova_abool_load(&cancel_scope->cancel_requested)) {
+            nova_sched_wait_cancelled(cancel_scope);
+        } else {
+            nova_sched_wait_interrupt_note(scope, slot, 0);
+        }
         return;
     }
     /* [221.1 №2060] what the deadline-interrupt count of this slot is
@@ -5613,7 +5620,11 @@ static inline void _nova_sleep_via_libuv(NovaFiberQueue* scope, int slot,
     /* [221.1 №2060] interrupted by the cancel or the deadline of a
      * `supervised` block this sleep is written directly in the body of: the
      * same CANCEL a spawned child's sleep throws below, for the same reason. */
-    if (nova_abool_load(&cancel_scope->cancel_requested)) nova_sched_note_set();  /* No.2146: a cancelled scope, not only an interrupt latch */
+    if (nova_abool_load(&cancel_scope->cancel_requested)) {
+        /* Rule V5: one delivery for a cancelled scope -- the note for its
+         * owner, the CANCEL for a child (nova_sched.h). */
+        nova_sched_wait_cancelled(cancel_scope);
+    }
     nova_sched_wait_interrupt_note(scope, slot, _nv_wm);
 
     /* [M-178-server-graceful-deadline] fix (Plan 173 Ф.3, 2026-07-12): see the
@@ -5623,10 +5634,9 @@ static inline void _nova_sleep_via_libuv(NovaFiberQueue* scope, int slot,
      * dropping the cancel-throw a spawned child needs to actually unwind
      * instead of running its remaining body to completion. */
     if (nova_abool_load(&cancel_scope->cancel_requested)) {
-        /* Registry 221.1 No.2146: a note for the frame that owns the scope,
-         * never a throw from here -- the wait may run frames deep inside a
-         * layer, and a throw would skip the layer's protocol and cleanup. */
-        nova_sched_note_set();
+        /* Rule V5: one delivery for a cancelled scope -- the note for its
+         * owner, the CANCEL for a child (nova_sched.h). */
+        nova_sched_wait_cancelled(cancel_scope);
     }
 }
 
@@ -5821,10 +5831,9 @@ static inline void _nova_sleep_via_driver(NovaFiberQueue* scope, int slot,
      * throw here too, shield-aware — same reasoning as the identical
      * amendment in _nova_sleep_via_libuv above. */
     if (nova_abool_load(&cancel_scope->cancel_requested)) {
-        /* Registry 221.1 No.2146: a note for the frame that owns the scope,
-         * never a throw from here -- the wait may run frames deep inside a
-         * layer, and a throw would skip the layer's protocol and cleanup. */
-        nova_sched_note_set();
+        /* Rule V5: the owner's frame gets the note (No.2146), a child's
+         * body gets the CANCEL thrown here (nova_sched.h). */
+        nova_sched_wait_cancelled(cancel_scope);
         return;
     }
     /* [221.1 #2050] A cancel delivered to a lexically enclosing
@@ -5848,8 +5857,15 @@ static inline void _nova_sleep_via_driver(NovaFiberQueue* scope, int slot,
      * here would run through the frames of a layer the sleep was called
      * through, ahead of that layer's protocol and cleanup. */
     if (nova_sched_pre_cancelled(scope, slot)) {
-        /* No.2146: a note for the owning frame, never a throw from here. */
-        nova_sched_wait_interrupt_note(scope, slot, 0);
+        /* No.2146: a note for the owning frame, never a throw from here.
+         * Rule V5: the latch is counted on a pair a child may park under
+         * too -- a child of the cancelled scope gets the CANCEL here, by
+         * the same delivery as its exit (nova_sched.h). */
+        if (nova_abool_load(&cancel_scope->cancel_requested)) {
+            nova_sched_wait_cancelled(cancel_scope);
+        } else {
+            nova_sched_wait_interrupt_note(scope, slot, 0);
+        }
         return;
     }
     int _nv_wm = nova_sched_wait_mark(scope, slot);
@@ -5969,7 +5985,11 @@ static inline void _nova_sleep_via_driver(NovaFiberQueue* scope, int slot,
     nova_sched_park_until(scope, slot, _nova_sleep_drv_state_is_closed, &st);
     /* [221.1 №2060] interrupted by the cancel or the deadline of a
      * `supervised` block this sleep is written directly in the body of. */
-    if (nova_abool_load(&cancel_scope->cancel_requested)) nova_sched_note_set();  /* No.2146: a cancelled scope, not only an interrupt latch */
+    if (nova_abool_load(&cancel_scope->cancel_requested)) {
+        /* Rule V5: one delivery for a cancelled scope -- the note for its
+         * owner, the CANCEL for a child (nova_sched.h). */
+        nova_sched_wait_cancelled(cancel_scope);
+    }
     nova_sched_wait_interrupt_note(scope, slot, _nv_wm);
 
     /* After CLOSED: st unlinked from armed_list by close_cb. Fiber safe to
@@ -5994,10 +6014,9 @@ static inline void _nova_sleep_via_driver(NovaFiberQueue* scope, int slot,
      * latched on the scope; sleep returns normally so `defer`/cleanup code
      * completes-by-default). */
     if (nova_abool_load(&cancel_scope->cancel_requested)) {
-        /* Registry 221.1 No.2146: a note for the frame that owns the scope,
-         * never a throw from here -- the wait may run frames deep inside a
-         * layer, and a throw would skip the layer's protocol and cleanup. */
-        nova_sched_note_set();
+        /* Rule V5: one delivery for a cancelled scope -- the note for its
+         * owner, the CANCEL for a child (nova_sched.h). */
+        nova_sched_wait_cancelled(cancel_scope);
     }
 }
 
