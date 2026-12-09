@@ -3,18 +3,21 @@
 // EXPECT_EXIT_CODE 0
 // EXPECT_TIMEOUT_MS 15000
 //
-// Rule V5 + V8, owner's decision of 2026-12-09: a detached fiber parked on
-// a wait takes its cancel and unwinds inside the grace -- it is not a
-// leftover: no report, main's own exit code, and the exit takes the time of
-// the unwinding, not the early orphan stop of [221.1 #791] (1 s on the tree
-// before the decision, then the same code).
+// Rule V5 + V8, owner's decision of 2026-12-09 and the order of the same
+// day (grace first, cancel after it is spent): a detached fiber parked on
+// a wait that never comes is given the whole grace, then it is reported,
+// cancelled, and unwinds inside the cancel window -- it is not a leftover
+// the process abandons: main's own exit code, no state dump, and the exit
+// costs the grace plus the unwinding (with the cancel at once, the first
+// order, it took 140-161 ms and printed no report).
 //
 // The detached fiber waits on a channel receive that nobody ever sends to.
 // The sleep is the subject: the fiber must be parked when main returns.
 //
-// The exit-code lane judges the code only, and the code is 0 on both trees:
-// a guard of the boundary. The time of the exit -- 1.15 s before, 0.15 s
-// after -- is measured by the probe parked-detach of the hunt report.
+// The exit-code lane judges the code only, and the code is 0 on every
+// tree: a guard of the boundary. The time of the exit and the report --
+// 1.125-1.127 s before the decision, 1.12-1.13 s and a report now -- are
+// measured by the probe parked-detach of the hunt report.
 
 module standalone.exit_detach_grace_parked
 

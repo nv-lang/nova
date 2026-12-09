@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT main done
+// EXPECT_STDOUT work done
+// EXPECT_EXIT_CODE 0
+// EXPECT_TIMEOUT_MS 15000
+//
+// Rule V5 + V8, owner's word of 2026-12-09 on the order: a detached fiber
+// alive at the exit is GIVEN the exit grace to finish; the cancel comes
+// only once the grace is spent. The detached fiber here needs 500 ms (ten
+// sleeps of 50 ms) against the default grace of 1000 ms: it finishes its
+// work, prints its last line, and the exit takes its time -- before the
+// word it was turned around at once (22-34 ms, the same last line printed
+// without the work behind it).
+//
+// The exit-code lane judges the code and stdout only, and both are the
+// same on a tree that cancels at once: this fixture is the carrier of the
+// norm, the time and the absent report are measured by the probe
+// work-detach of the hunt report (three graces, five runs each).
+
+module standalone.exit_detach_grace_work
+
+import std.time.duration
+
+fn worker() -> () {
+    for i in 0..10 { 50.to_millis().sleep() }
+    println("work done")
+}
+
+fn main() Time Detach -> () {
+    detach { worker() }
+    println("main done")
+}
