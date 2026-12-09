@@ -13,8 +13,12 @@
 // wait reads the scope's flag at its own entry -- the flag is the cancel,
 // the walk is only its delivery to what already sleeps.
 //
-// One round is one scope with its own token and four children, each on a
-// different wait; the fifth child yields 0, 1 or 2 times and cancels. The
+// One round is one scope with its own token and five children, four on
+// different wait; the fifth child yields 0, 1 or 2 times and cancels.
+// The sleep is one of the arms since rule V5 (registry 221.1, the Vela
+// rework of fibers.h): a child's sleep of a cancelled scope throws the
+// CANCEL in the body of the child; the standalone carrier of that defect
+// is cancel_sleep_child_body_exits. The
 // count of yields moves the cancel across the children's entries: in some
 // rounds a child is parked before the walk, in some it enters its wait
 // after the walk, in some it is between the two.
@@ -22,10 +26,7 @@
 //   cv:     Condvar.wait under a mutex
 //   mutex:  Mutex.lock on a mutex held from outside the scope
 //   recv:   a receive nobody sends to
-//
-// The sleep is not an arm: on this tree a child runs on past a sleep of its
-// cancelled scope (registry 221.1, the No.2146 note has no reader in the
-// body of a child; probe cancel-after-walk-sleep of the cx2 hunt).
+//   sleep:  a 10 s sleep
 //
 // Invariants, over ROUNDS rounds:
 //   1. every join returns (a child that missed the walk is not left
@@ -38,6 +39,7 @@ module standalone.cancel_after_walk_interrupts_waits
 
 import std.runtime.sync.{Mutex, Condvar, AtomicBoolCell, mutex_waiter_count}
 import std.runtime.runtime
+import std.time.duration
 import std.concurrency.nvchan.{Chan}
 
 const ROUNDS int = 150
@@ -61,6 +63,11 @@ fn recv_waiter(rx ChanRx[int], ran AtomicBoolCell) -> () {
     ran.store(true)
 }
 
+fn sleep_waiter(ran AtomicBoolCell) -> () {
+    10000.to_millis().sleep()
+    ran.store(true)
+}
+
 fn canceller(tok CancelToken, yields int) -> () {
     mut i = 0
     while i < yields {
@@ -78,6 +85,7 @@ fn main() {
     ro ran_cv = AtomicBoolCell.new(false)
     ro ran_mu = AtomicBoolCell.new(false)
     ro ran_rx = AtomicBoolCell.new(false)
+    ro ran_sl = AtomicBoolCell.new(false)
     ro started = AtomicBoolCell.new(false)
 
     consume h = held.lock()
@@ -89,6 +97,7 @@ fn main() {
             spawn { cv_waiter(cv, m, ran_cv) }
             spawn { mutex_waiter(held, ran_mu) }
             spawn { recv_waiter(ch.rx, ran_rx) }
+            spawn { sleep_waiter(ran_sl) }
             spawn { canceller(tok, yields) }
         }
         started.store(true)
@@ -111,6 +120,10 @@ fn main() {
     }
     if ran_rx.load() {
         println("VIOLATION: a child ran past a receive of its cancelled scope")
+        ok = false
+    }
+    if ran_sl.load() {
+        println("VIOLATION: a child ran past a sleep of its cancelled scope")
         ok = false
     }
     if mutex_waiter_count(held) != 0 {

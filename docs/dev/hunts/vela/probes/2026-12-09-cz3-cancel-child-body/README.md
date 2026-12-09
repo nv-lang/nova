@@ -1,0 +1,11 @@
+<!-- SPDX-License-Identifier: CC-BY-4.0 -->
+Пробы нити CZ3, отчёт `../../2026-12-09-cz3-cancel-child-body.md`.
+
+Запуск: `NOVA_REPO_ROOT=<корень> bash docs/dev/hunts/vela/probes/2026-12-09-cz3-cancel-child-body/cmd.sh [N]`.
+
+Каждая проба — каталог `<имя>/<имя>.nv` (модуль назван с подчёркиваниями:
+`cancel-child-body-exits` -> `cancel_child_body_exits_probe`). Три первые
+пробы — копии фикстур корпуса (`cancel_sleep_child_body_exits`,
+`cancel_child_waits_leave_body`, `once_call_once_body_cancelled`). Четвёртая,
+`barrier-action-cancel-kind.nv`, — `barrier_action_cancelled_breaks_round`
+без `Supervisor = stop`: носитель не принят, в корпус не положена.

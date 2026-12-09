@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT late sleeper woken ok
+//
+// Carrier for the release of the park mutex (sync.h, nova_park_mutex_unlock):
+// the sleeper that appears AFTER the releaser's last read of the word. The
+// release must wake it -- a release written as "read; nobody sleeps; store 0"
+// wipes the sleeper's "somebody sleeps on it" and leaves it in the kernel
+// for good (docs/dev/hunts/vela/2026-12-09-cx8-fibers-unlock-cost.md).
+//
+//   main (the supervised body): takes m, tells C, arms the park door (point 7)
+//     and unlocks: the door holds main's thread right before the write of the
+//     release.
+//   C: hammers try_lock; with main inside its unlock the lock word is held,
+//     so try_lock spends its spin attempts on the word and sleeps on it in the
+//     kernel -- the "2" the door waits for. The door lets main go 100 ms
+//     later: C is asleep, the release runs.
+//   W: 1.5 s later C must have come back from its sleep and taken m with
+//     its try_lock; if not, a line of diagnostics and exit_process(1) --
+//     a sleeper that was never woken prints nothing.
+//
+// The deadline is the subject of the fixture: it is what turns the silent
+// hang into a line of diagnostics. The sleep is the watchdog's, nothing
+// else is ordered by time: C starts on the channel, main is released by the
+// door, main tells C to stop only after its unlock returned.
+// NOVA_MAXPROCS 1 and up: C runs on a worker thread, the body on main.
+
+module standalone.park_mutex_unlock_late_sleeper
+
+import std.runtime.sync.{Mutex, AtomicBoolCell, park_door_arm}
+import std.concurrency.nvchan.{Chan}
+import std.time.duration
+import std.os.{exit_process}
+
+fn contender(m Mutex, go ChanRx[int], stop AtomicBoolCell, acquired AtomicBoolCell) -> () {
+    match go.recv() {
+        Some(_) => ()
+        None => ()
+    }
+    // Every attempt fails while the holder owns m. A try_lock that
+    // succeeds takes m (it is the acquisition), and it can succeed only
+    // after the holder's release has run AND reached this fiber: the word
+    // was taken back after the sleep on it. A sleeper the release did not
+    // wake never gets here.
+    while !stop.load() {
+        if m.try_lock() {
+            acquired.store(true)
+            m.unlock()
+            return
+        }
+    }
+}
+
+fn watchdog(acquired AtomicBoolCell) -> () {
+    1500.to_millis().sleep()
+    if !acquired.load() {
+        println("late sleeper LOST: the contender still sleeps on a free lock word")
+        exit_process(1)
+    }
+}
+
+fn main() {
+    ro m = Mutex.new()
+    ro go = Chan[int].new(1)
+    ro stop = AtomicBoolCell.new(false)
+    ro acquired = AtomicBoolCell.new(false)
+
+    supervised {
+        spawn { contender(m, go.rx, stop, acquired) }
+        spawn { watchdog(acquired) }
+        consume g = m.lock()
+        go.tx.send(1)
+        park_door_arm(7)
+        g.unlock()
+        stop.store(true)
+        ()
+    }
+    println("late sleeper woken ok")
+}

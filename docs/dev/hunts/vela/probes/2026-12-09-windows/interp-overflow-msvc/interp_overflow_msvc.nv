@@ -1,0 +1,7 @@
+module standalone.interp_overflow_msvc
+
+fn main() {
+    println("start")
+    ro x = 40
+    println("v=${x} interpolated int")
+}

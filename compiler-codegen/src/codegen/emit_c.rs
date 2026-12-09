@@ -28958,9 +28958,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 "__atomic_store_n(&_c->state, NOVA_ONCE_DONE, __ATOMIC_RELEASE);",
             ],
             // a failed closure leaves the cell EMPTY (retry allowed, sync.nv);
-            // a body cut short by a cancel is not a published initialization
+            // a body cut short by a cancel is not a published initialization:
+            // the cancel leaves the body either as a normal return read by
+            // `_cut`, or as a CANCEL throw read by `_cancel` (a wait of the
+            // body, or of a function it called, was interrupted)
             &[
-                "__atomic_store_n(&_c->state, {p}_cut ? NOVA_ONCE_POISONED : NOVA_ONCE_NEW,",
+                "__atomic_store_n(&_c->state, ({p}_cut || {p}_cancel) ? NOVA_ONCE_POISONED : NOVA_ONCE_NEW,",
                 "                 __ATOMIC_RELEASE);",
             ],
             "if ({p}_panicked) { Nova_Fail_fail({p}_msg); nova_throw({p}_msg); }",
@@ -29172,6 +29175,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // `_cut`: the body returned, but its wait was interrupted (a cancel).
         // Read after a normal return only, so plain storage is enough here.
         self.line(&sub("NovaFailFrame {p}_frame; nova_bool {p}_panicked = false; nova_bool {p}_cut = false;"));
+        // A body that left by CANCEL (a wait of the body was interrupted):
+        // the cell is POISONED and the runner leaves by the same CANCEL with
+        // the scope's reason, never by a Fail (the runtime Once does the same).
+        self.line(&sub("nova_bool {p}_cancel = false; void* {p}_reason = NULL;"));
         self.line(&sub("nova_str {p}_msg; memset(&{p}_msg, 0, sizeof(nova_str));"));
         self.line(&format!("{t} {p}_result;", t = t_cty));
         self.line(&sub("if (NOVA_TRY({p}_frame)) {"));
@@ -29186,6 +29193,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.line("} else {");
         self.indent += 1;
         self.line(&sub("{p}_panicked = true; {p}_msg = NOVA_CATCH({p}_frame);"));
+        self.line(&sub(
+            "if (NOVA_CATCH_KIND({p}_frame) == NOVA_THROW_CANCEL) { {p}_cancel = true; {p}_reason = NOVA_CATCH_REASON({p}_frame); }",
+        ));
         self.indent -= 1;
         self.line("}");
         self.line(&sub("_nova_handler_Fail = {p}_saved_fail;"));
@@ -29205,17 +29215,27 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.line("}");
         self.line("/* Take the list under the lock and wake every record by pointer");
         self.line(" * under the same lock: a waiter leaves its record only by taking");
-        self.line(" * this lock, so the pointer names a fiber still inside its wait. */");
+        self.line(" * this lock, so the pointer names a fiber still inside its wait.");
+        self.line(" * The wake is deferred into the batch and dispatched right after");
+        self.line(" * the unlock (NOVA_DWAKE_EXIT): no fiber runs under this lock. */");
+        // The primitive behind `lock` (`<primitive>->mu`): what the deferred
+        // dispatch needs for its door check.
+        let prim = lock.trim_end_matches("->mu").to_string();
+        self.line("NOVA_DWAKE(_dw);");
         self.line("NovaOnceWaiter* _wk;");
         self.line(&format!("_wk = {waiters}; {waiters} = NULL;"));
         self.line("while (_wk) {");
         self.indent += 1;
         self.line("NovaOnceWaiter* _nx = _wk->next; _wk->next = NULL;");
-        self.line("_nova_node_wake(&_wk->node, NOVA_WAIT_GRANTED);");
+        self.line("_nova_node_wake(&_wk->node, NOVA_WAIT_GRANTED, &_dw);");
         self.line("_wk = _nx;");
         self.indent -= 1;
         self.line("}");
-        self.line(&format!("nova_park_mutex_unlock(&{lock});"));
+        self.line(&format!(
+            "NOVA_DWAKE_EXIT({prim}, &_dw, nova_park_mutex_unlock(&{lock}));"
+        ));
+        // The CANCEL goes first: it is the kind the body left by.
+        self.line(&sub("if ({p}_cancel) nova_throw_cancel_reason({p}_msg, {p}_reason);"));
         self.line(&sub(rethrow));
         self.line(&sub(ret));
     }

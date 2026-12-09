@@ -1,0 +1,123 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT thread waiter bounded ok
+//
+// Rule V4 of docs/dev/mn-coding-conventions.md section 16, rework RS1: an
+// OS thread with no fiber (a caller outside every supervised scope) waits
+// on Mutex.lock, Mutex.lock_for, WaitGroup.wait and Once.run. It has no
+// fiber to park, so it queues a waiter record like a fiber does and, after
+// a bounded number of attempts, SLEEPS on the record until the waker
+// unlinks it. It used to spin with a CPU hint until the primitive was
+// free: no bound and no sleep (the old twelve spin loops).
+//
+// What is measured: the CPU time the waiting thread burns inside its wait
+// while the fixture holds the primitive for HELD. A thread that sleeps
+// burns microseconds; a thread that spins burns the whole hold.
+//   mutex_thread_wait / wg_thread_wait / once_thread_wait (test doors of
+//   sync_primitives.h): hold the primitive on the calling fiber, start the
+//   thread, keep the hold for HELD, release, join, return the thread's
+//   CPU time in nanoseconds. mutex_thread_wait with a deadline returns
+//   that time negated when the wait ended by its deadline.
+//   park_mutex_thread_wait: the thread takes and releases the primitive's
+//   own park mutex (nova_park_mutex_lock of sync.h) -- the lock every wait
+//   above is serialized with; its contended path is bounded too.
+//
+// Sleeps: the hold is the subject of the fixture -- it is the wait the
+// thread is measured on.
+//
+// RED side: the sabotage probe thread-waiter-spin
+// (docs/dev/hunts/vela/probes/2026-12-08-rs1-wait-rules) replaces the
+// sleep of _nova_thread_wait_wait with an unbounded loop.
+
+module standalone.thread_waiter_bounded
+
+import std.runtime.sync.{Mutex, WaitGroup, Once, mutex_waiter_count, wg_waiter_count}
+
+extern "nova" fn mutex_thread_wait(m Mutex, held_ns int, timeout_ns int) -> int
+extern "nova" fn wg_thread_wait(wg WaitGroup, held_ns int) -> int
+extern "nova" fn once_thread_wait(o Once, held_ns int) -> int
+extern "nova" fn park_mutex_thread_wait(m Mutex, held_ns int) -> int
+
+// The hold, and the most CPU a sleeping thread may burn on it.
+const HELD int = 400 * 1000 * 1000
+const LIMIT int = HELD / 10
+
+fn main() {
+    ro m = Mutex.new()
+    mut ok = true
+
+    // Mutex.lock: no deadline. The thread gets the lock when the hold ends.
+    ro lock_cpu = mutex_thread_wait(m, HELD, -1)
+    if lock_cpu < 0 {
+        println("VIOLATION: lock() of the thread timed out without a deadline")
+        ok = false
+    } else if lock_cpu > LIMIT {
+        println("VIOLATION: the thread spun in lock(): ${lock_cpu} ns of CPU for a ${HELD} ns hold")
+        ok = false
+    }
+    if mutex_waiter_count(m) != 0 {
+        println("VIOLATION: ${mutex_waiter_count(m)} waiter record(s) left on the mutex")
+        ok = false
+    }
+    if !m.try_lock() {
+        println("VIOLATION: the mutex is still held after the thread returned")
+        ok = false
+    } else {
+        m.unlock()
+    }
+
+    // Mutex.lock_for: the deadline (a quarter of the hold) ends the wait.
+    // The thread returns by it, negative CPU time; the primitive is clean.
+    ro for_cpu = mutex_thread_wait(m, HELD, HELD / 4)
+    if for_cpu >= 0 {
+        println("VIOLATION: lock_for() returned the lock although the holder kept it past the deadline")
+        ok = false
+    } else if -for_cpu > LIMIT {
+        println("VIOLATION: the thread spun in lock_for(): ${-for_cpu} ns of CPU for a ${HELD / 4} ns deadline")
+        ok = false
+    }
+    if mutex_waiter_count(m) != 0 {
+        println("VIOLATION: ${mutex_waiter_count(m)} waiter record(s) left on the mutex after the deadline")
+        ok = false
+    }
+    if !m.try_lock() {
+        println("VIOLATION: the mutex is still held after the thread's deadline")
+        ok = false
+    } else {
+        m.unlock()
+    }
+
+    // The park mutex itself: bounded attempts, then the OS sleep.
+    ro pm_cpu = park_mutex_thread_wait(m, HELD)
+    if pm_cpu > LIMIT {
+        println("VIOLATION: the thread spun on the park mutex: ${pm_cpu} ns of CPU for a ${HELD} ns hold")
+        ok = false
+    }
+
+    // WaitGroup.wait: released by done() at the end of the hold.
+    ro wg = WaitGroup.new()
+    ro wg_cpu = wg_thread_wait(wg, HELD)
+    if wg_cpu > LIMIT {
+        println("VIOLATION: the thread spun in WaitGroup.wait(): ${wg_cpu} ns of CPU for a ${HELD} ns hold")
+        ok = false
+    }
+    if wg_waiter_count(wg) != 0 {
+        println("VIOLATION: ${wg_waiter_count(wg)} waiter record(s) left on the WaitGroup")
+        ok = false
+    }
+
+    // Once.run: the thread waits for the runner's done() at the end of the hold.
+    ro o = Once.new()
+    ro once_cpu = once_thread_wait(o, HELD)
+    if once_cpu > LIMIT {
+        println("VIOLATION: the thread spun in Once.run(): ${once_cpu} ns of CPU for a ${HELD} ns hold")
+        ok = false
+    }
+    if !o.is_completed() {
+        println("VIOLATION: the Once is not completed after its runner and its waiter are done")
+        ok = false
+    }
+
+    if ok {
+        println("thread waiter bounded ok")
+    }
+}
