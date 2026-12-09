@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// A probe, not a corpus fixture (registry 221.1, №TBD). It was written to
+// carry the last-page loss on the tree of the rework: every fiber enters a
+// timed block (its entry allocates the latch record in the owner's array),
+// then every fiber allocates garbage -- partial collections follow -- and
+// only then parks in a sleep that the deadline has to interrupt.
+//
+// It is NOT a carrier there: "ok" with and without the registry of roots,
+// NOVA_MAXPROCS of 2, 13, 15 and 17, NOVA_GC_INCREMENTAL=1. The loss on that
+// tree is carried by the standalone libgc program next to this file and, at
+// the runtime level, by the stress of the donor tree (cmd.sh, part two).
+// What this probe did show: a registry of roots that is not also given to
+// the collector loses the fiber's coroutine and the `parked` array of a
+// scope -- 4 SIGSEGV of 4 in the incremental mode, 0 of 4 with the full
+// collector and 0 of 4 once the collector is told as well.
+//
+// GC is the subject of the probe: the sleep is what the deadline interrupts.
+module standalone.probe_vela_gc_static_root_last_page
+
+import std.runtime.sync.{Barrier, AtomicIntCell}
+import std.time.duration
+
+const FIBERS int = 64
+const PER_ROUND int = 4000
+const ROUNDS int = 8
+
+fn waiter(mut barrier Barrier, mut timeouts AtomicIntCell, mut ran_out AtomicIntCell) -> () {
+    with Fail[TimeoutError] = |_e| {
+        timeouts.fetch_add(1)
+    } {
+        supervised(timeout: 150.to_millis()) {
+            barrier.wait()
+            for k in 0..ROUNDS {
+                mut garbage []str = []
+                for j in 0..PER_ROUND {
+                    garbage.push("garbage_${j}_${k}")
+                }
+            }
+            3000.to_millis().sleep()
+            ran_out.fetch_add(1)
+        }
+    }
+}
+
+fn main() {
+    mut barrier = Barrier.new(FIBERS)
+    mut timeouts = AtomicIntCell.new(0)
+    mut ran_out = AtomicIntCell.new(0)
+    supervised {
+        for _i in 0..FIBERS {
+            spawn { waiter(barrier, timeouts, ran_out) }
+        }
+    }
+    ro t = timeouts.load()
+    ro r = ran_out.load()
+    if t == FIBERS && r == 0 {
+        println("ok")
+    } else {
+        println("timeouts=${t} ran_out=${r} of ${FIBERS}")
+    }
+}

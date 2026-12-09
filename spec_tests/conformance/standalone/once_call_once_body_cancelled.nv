@@ -20,6 +20,17 @@
 // runs under Supervisor=stop: its re-panic is contained at the fibre
 // boundary and the cell stays false.
 //
+// Rule V5 (docs/dev/mn-coding-conventions.md section 16.1, the Vela rework
+// of fibers.h): the body of the runner is the body of a CHILD -- no frame
+// of it owns the cancelled block -- so its sleep now leaves the body by a
+// CANCEL throw, not by a note (cancel_sleep_child_body_exits). The throw
+// lands on the TRY frame of call_once like a panic; the cell is POISONED
+// all the same, and the runner unwinds by the same CANCEL with the scope's
+// reason, not by a Fail ("nova: unhandled Fail: scope cancelled", exit
+// code 101, was the regression of the throw alone). R's own CANCEL is that
+// throw. The note path stays for a body that runs in the fiber owning the
+// block.
+//
 // The sleep before the cancel is room for the body to reach its own
 // sleep, never a step of the order: the cancel lands at 300 ms and the
 // body's sleep is 10 s.

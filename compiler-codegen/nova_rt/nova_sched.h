@@ -396,7 +396,9 @@ static inline void _nova_test_park_door(int point, NovaFiberQueue* scope,
     if (point == NOVA_TEST_PARK_DOOR_BEFORE_WAIT ||
         point == NOVA_TEST_PARK_DOOR_TOKEN_CANCEL) {
         int releases = __atomic_load_n(&_nova_test_park_door_state.releases, __ATOMIC_ACQUIRE);
-        int waits = point == NOVA_TEST_PARK_DOOR_TOKEN_CANCEL ? 20000 : 10000;
+        /* The hold: at most 1 s (0.5 s), NOVA_TEST_DOOR_TICKS (sync.h). */
+        int64_t waits = NOVA_TEST_DOOR_TICKS(point == NOVA_TEST_PARK_DOOR_TOKEN_CANCEL
+                                             ? 1000 * 1000 * 1000LL : 500 * 1000 * 1000LL);
         __atomic_store_n(&_nova_test_park_door_state.held, 1, __ATOMIC_RELEASE);
         if (point == NOVA_TEST_PARK_DOOR_BEFORE_WAIT) {
             nova_goready(co);
@@ -405,10 +407,9 @@ static inline void _nova_test_park_door(int point, NovaFiberQueue* scope,
         }
         __atomic_store_n(&_nova_test_park_door_state.armed, 0, __ATOMIC_RELEASE);
         __atomic_store_n(&_nova_test_park_door_state.observations, obs, __ATOMIC_RELEASE);
-        struct timespec tick = { 0, 50 * 1000 };
-        for (int waited = 0; waited < waits; waited++) {
+        for (int64_t waited = 0; waited < waits; waited++) {
             if (__atomic_load_n(&_nova_test_park_door_state.releases, __ATOMIC_ACQUIRE) != releases) break;
-            nanosleep(&tick, NULL);
+            _nova_os_thread_sleep_ns(NOVA_TEST_DOOR_TICK_NS);
         }
         if (point == NOVA_TEST_PARK_DOOR_TOKEN_CANCEL) obs = NOVA_TEST_PARK_DOOR_OBS_FIRED;
         __atomic_store_n(&_nova_test_park_door_state.held, 0, __ATOMIC_RELEASE);
@@ -1115,7 +1116,97 @@ static inline int* _nova_interrupt_note_slot(void) {
  * what tells its own frame to deliver the CANCEL now (a child that only got
  * `Err(Cancelled)` ran on into the rest of its body: measured on
  * supervised_deadline_test with one worker). */
+/* Takes the note of the fiber that runs now: 1 when there was one. */
+static inline int nova_sched_note_take(void) {
+    int* note = _nova_interrupt_note_slot();
+    if (!note || !*note) return 0;
+    *note = 0;
+    return 1;
+}
+
+/* Rule V5 (docs/dev/mn-coding-conventions.md section 16.1, the owner's word of
+ * 2026-12-08): code after an interrupted wait does not run -- the wait
+ * leaves the body. The note is read only by a frame that OWNS the
+ * interrupted block (NOVA_DIRECT_AFTER); nested frames get no check, so a
+ * child whose body sleeps inside a plain function returned from the sleep
+ * with a note nobody read and ran on (registry 221.1, probe
+ * cancel-after-walk-sleep). One delivery for the wait of a cancelled
+ * scope, decided by WHO waits, not by the call stack:
+ *
+ *   the fiber that owns the cancelled block waits (a wait written straight
+ *       in its body, or reached from it through calls): the note. The
+ *       block's own frame delivers the CANCEL after its call, and a layer
+ *       the wait runs in finishes its protocol first (No.2146, D442: the
+ *       owner's word of 2026-11-29, carrier r2146_layer_cleanup_before_delivery);
+ *
+ *   any other fiber (a child spawned into the block): the CANCEL is thrown
+ *       right here, with the scope's reason. There is no owning frame in
+ *       this fiber to deliver it, and the next statement must not run
+ *       (Kotlin, Java: the cancellation unwinds the body).
+ *
+ * Under a cancel mask (D188 R3) neither happens: the cleanup completes, the
+ * note stays for the owning frame, and the next unshielded suspend point of
+ * the fiber throws. */
+static inline int nova_sched_wait_in_owner(NovaFiberQueue* q) {
+    mco_coro* co = mco_running();
+    if (!co || !q) return 0;
+    /* No owner identity: nothing can deliver to a frame, keep the note. */
+    if (!q->owner_scope || q->owner_slot < 0) return 1;
+    /* ACQUIRE pairs with the RELEASE store in nova_scope_alloc_slot, as in
+     * nova_scope_chain_up. A scope outlives its children, so its owner pair
+     * is a live link while a child of it runs. */
+    int count = (int)__atomic_load_n(&q->owner_scope->count, __ATOMIC_ACQUIRE);
+    if (q->owner_slot >= count) return 0;
+    return q->owner_scope->fibers[q->owner_slot] == co;
+}
+
+/* Called by a wait that found `cancel_scope` (the scope it waits under)
+ * cancelled: delivers as the doc above says. Does not return for a fiber
+ * that does not own the scope and is not masked. */
+static inline void nova_sched_wait_cancelled(NovaFiberQueue* cancel_scope) {
+    mco_coro* co = mco_running();
+    if (!co) return;
+    if (nova_cancel_mask_load(co) == 0 && !nova_sched_wait_in_owner(cancel_scope)) {
+        if (getenv("NOVA_DEBUG_DIRECT_THROW")) nova_dbg_dump_current_fiber("CANCEL thrown by the wait of a child");
+        nova_throw_cancel_reason(nova_str_from_cstr("scope cancelled"),
+                                 cancel_scope->cancel_reason_ptr);
+        /* unreachable */
+    }
+    /* The note itself, not nova_sched_note_set: that one delivers a
+     * cancelled scope through this function. */
+    {
+        int* note = _nova_interrupt_note_slot();
+        if (note) *note = 1;
+    }
+}
+
+/* The cancelled scope the running fiber waits under, if any: the active
+ * scope first, then the fiber's spawn-time parent -- the two nova_fiber_yield
+ * reads. NULL when neither is cancelled. */
+static inline NovaFiberQueue* nova_sched_fiber_cancelled_scope(void) {
+    mco_coro* co = mco_running();
+    if (!co) return NULL;
+    NovaFiberQueue* s = _nova_active_scope;
+    if (s && nova_abool_load(&s->cancel_requested)) return s;
+    NovaSpawnCtxBase* base = (NovaSpawnCtxBase*)mco_get_user_data(co);
+    s = base ? (NovaFiberQueue*)base->_nova_parent_scope : NULL;
+    return (s && nova_abool_load(&s->cancel_requested)) ? s : NULL;
+}
+
 static inline void nova_sched_note_set(void) {
+    /* The I/O and fs waits (net.c, fs.c) come here when their scope is
+     * cancelled -- the op is through with its own state by then, as the
+     * sleep is at its exit. Same delivery, by the same rule: the scope is
+     * found the way nova_fiber_yield finds it (the active scope first, then
+     * the fiber's spawn-time parent). A cancelled scope that is neither is
+     * not this fiber's to be thrown for: the note, as before. */
+    if (mco_running()) {
+        NovaFiberQueue* s = nova_sched_fiber_cancelled_scope();
+        if (s) {
+            nova_sched_wait_cancelled(s);
+            return;
+        }
+    }
     int* note = _nova_interrupt_note_slot();
     if (note) *note = 1;
 }
@@ -1124,14 +1215,6 @@ static inline void nova_sched_wait_interrupt_note(NovaFiberQueue* scope, int slo
                                                   int mark) {
     if (!nova_sched_wait_interrupted(scope, slot, mark)) return;
     nova_sched_note_set();
-}
-
-/* Takes the note of the fiber that runs now: 1 when there was one. */
-static inline int nova_sched_note_take(void) {
-    int* note = _nova_interrupt_note_slot();
-    if (!note || !*note) return 0;
-    *note = 0;
-    return 1;
 }
 
 /* The form the generated code writes after a call: nothing is done unless a

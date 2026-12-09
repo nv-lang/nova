@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+﻿// SPDX-License-Identifier: MIT OR Apache-2.0
 // Plan 103.4 — Semaphore (Agent A)
 //
 // Fiber-aware counting semaphore. Bounded permits (M11).
@@ -137,7 +137,7 @@ static void _nova_sem_dequeue(Nova_Semaphore* s, NovaSemaphoreWaiter* w) {
  * waiting. On each wake the permits are transferred, the outcome is written
  * READY and the record is dequeued under the lock, BEFORE the fiber is woken
  * by pointer: on resume the waiter does NOT re-check. */
-static inline void _nova_sem_wake_waiters(Nova_Semaphore* s) {
+static inline void _nova_sem_wake_waiters(Nova_Semaphore* s, NovaDWake* dw) {
     while (s->head) {
         NovaSemaphoreWaiter* w = s->head;
         /* FIFO: stop if head needs more permits than available. */
@@ -149,7 +149,7 @@ static inline void _nova_sem_wake_waiters(Nova_Semaphore* s) {
         w->outcome = NOVA_WAIT_READY;
         /* Nullify tlf_handle->waiter so timer_cb becomes no-op on timeout race. */
         if (w->tlf_handle) w->tlf_handle->waiter = NULL;
-        nova_goready(co);
+        _nova_dwake_add(dw, co);
     }
 }
 
@@ -165,16 +165,16 @@ NOVA_HANDOFF_LIST_FN(Nova_Semaphore, NovaSemaphoreWaiter, head, tail, sem)
  * other waker, so the leaving head wakes the queue itself (registry 221.1,
  * a cancelled head left the tail parked for good). Without a timer there is
  * nothing else to retire. */
-static void _nova_sem_handoff_retire_untimed(void* res, void* w) {
+static void _nova_sem_handoff_retire_untimed(void* res, void* w, NovaDWake* dw) {
     (void)w;
-    _nova_sem_wake_waiters((Nova_Semaphore*)res);
+    _nova_sem_wake_waiters((Nova_Semaphore*)res, dw);
 }
 
 /* The same leave of a TIMED waiter: its pending timer becomes a no-op, and
  * the queue behind it is woken. */
-static void _nova_sem_handoff_retire_timed(void* res, void* w) {
-    _nova_sem_handoff_retire(res, w);
-    _nova_sem_wake_waiters((Nova_Semaphore*)res);
+static void _nova_sem_handoff_retire_timed(void* res, void* w, NovaDWake* dw) {
+    _nova_sem_handoff_retire(res, w, dw);
+    _nova_sem_wake_waiters((Nova_Semaphore*)res, dw);
 }
 
 static inline nova_unit Nova_Semaphore_method_acquire_n(Nova_Semaphore* s, nova_int n) {
@@ -257,10 +257,12 @@ static inline nova_unit Nova_Semaphore_method_release_n(Nova_Semaphore* s, nova_
         nova_throw(nova_str_from_cstr(
             "Semaphore.release_n: n must be >= 1"));
     }
+    NOVA_DWAKE(dw);
     nova_park_mutex_lock(&s->mu);
     s->permits += n;
-    _nova_sem_wake_waiters(s);
-    nova_park_mutex_unlock(&s->mu);
+    /* Won under s->mu, dispatched after its release. */
+    _nova_sem_wake_waiters(s, &dw);
+    NOVA_DWAKE_EXIT(s, &dw, nova_park_mutex_unlock(&s->mu));
     return NOVA_UNIT;
 }
 
@@ -365,17 +367,19 @@ static inline nova_bool Nova_Semaphore_method_acquire_for(Nova_Semaphore* s,
     if (rc != 0) {
         /* Remove the waiter and bail. It may be the head the queue was
          * stopped at: wake what fits behind it. */
+        NOVA_DWAKE(dw);
         _nova_sem_dequeue(s, &w);
-        _nova_sem_wake_waiters(s);
-        nova_park_mutex_unlock(&s->mu);
+        _nova_sem_wake_waiters(s, &dw);
+        NOVA_DWAKE_EXIT(s, &dw, nova_park_mutex_unlock(&s->mu));
         free(handle);
         return false;
     }
     rc = nova_timer_start_rel(&handle->timer, _nova_sem_tlf_timer_cb, delay_ms);
     if (rc != 0) {
+        NOVA_DWAKE(dw);
         _nova_sem_dequeue(s, &w);
-        _nova_sem_wake_waiters(s);
-        nova_park_mutex_unlock(&s->mu);
+        _nova_sem_wake_waiters(s, &dw);
+        NOVA_DWAKE_EXIT(s, &dw, nova_park_mutex_unlock(&s->mu));
         uv_close((uv_handle_t*)&handle->timer, _nova_sem_tlf_close_cb);
         return false;
     }
@@ -397,6 +401,19 @@ static inline nova_bool Nova_Semaphore_method_acquire_for(Nova_Semaphore* s,
  *
  * Best-effort observability. NOT for synchronization decisions.
  * Relaxed load: consistent with Plan 103.3 is_locked() pattern. */
+/* Test door (registry 221.1, dispatch under the waker's lock): the number
+ * of waiters queued on the semaphore. The mutex analogue
+ * (nova_fn_mutex_waiter_count): the runtime event a fixture orders its
+ * steps by -- "the waiter is in the queue" -- before a release that must
+ * wake under the lock. Observability only. */
+static inline nova_int nova_fn_sem_waiter_count(Nova_Semaphore* s) {
+    nova_int n = 0;
+    nova_park_mutex_lock(&s->mu);
+    for (NovaSemaphoreWaiter* it = s->head; it; it = it->next) n++;
+    nova_park_mutex_unlock(&s->mu);
+    return n;
+}
+
 static inline nova_int Nova_Semaphore_method_available_permits(const Nova_Semaphore* s) {
     return (nova_int)__atomic_load_n(&s->permits, __ATOMIC_RELAXED);
 }
@@ -411,20 +428,23 @@ static inline nova_int Nova_Semaphore_method_available_permits(const Nova_Semaph
 static void _nova_sem_tlf_timer_cb(uv_timer_t* h) {
     NovaSemaphoreTLFHandle* handle = (NovaSemaphoreTLFHandle*)h->data;
     Nova_Semaphore* s = (Nova_Semaphore*)handle->sem;
+    NOVA_DWAKE(dw);
     nova_park_mutex_lock(&s->mu);
     NovaSemaphoreWaiter* w = (NovaSemaphoreWaiter*)handle->waiter;
     if (w != NULL) {
-        /* Timer won the race — remove waiter from FIFO queue. */
+        /* Timer won the race — remove waiter from FIFO queue. Its wake and
+         * the ones of the queue behind it are won under s->mu, dispatched
+         * after the unlock. */
         mco_coro* co = w->co;
         _nova_sem_dequeue(s, w);
         w->outcome = NOVA_WAIT_TIMED_OUT;
         handle->waiter = NULL;
-        _nova_sem_wake_waiters(s);
-        nova_goready(co);
+        _nova_sem_wake_waiters(s, &dw);
+        _nova_dwake_add(&dw, co);
     }
     /* waiter == NULL: release_n() already transferred permits to this
      * waiter, or the waiter was cancelled: no-op. */
-    nova_park_mutex_unlock(&s->mu);
+    NOVA_DWAKE_EXIT(s, &dw, nova_park_mutex_unlock(&s->mu));
     uv_close((uv_handle_t*)h, _nova_sem_tlf_close_cb);
 }
 

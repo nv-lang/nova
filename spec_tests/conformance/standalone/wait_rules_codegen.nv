@@ -1,0 +1,120 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT wait rules codegen ok 7 8 3
+//
+// Carrier of the generated C for every emitter that waits (wait rules V1-V8,
+// docs/dev/mn-coding-conventions.md §16). The reader is the guard
+// scripts/guards/check-vela-wait-discipline.sh, section C: it keeps this
+// file's C and judges it, so the file is written to make every waiting
+// construct reach the C:
+//   OnceCell[T].get_or_init / Lazy[T].force       -- the handoff node wait
+//   Channel send / recv, `match ch.rx.recv()`     -- nova_chan_writer_send,
+//                                                    nova_chan_reader_recv
+//   select over two arms                           -- nova_select_park
+//   select over ONE arm with a guard (recv, send)  -- nova_chan_*_wait_ready
+//                                                    in an unbounded loop
+//   supervised + spawn (the join of the children)  -- nova_supervised_run
+//   detach + runtime.drain_orphans()               -- nova_runtime_spawn_orphan
+//   sleep                                          -- time_sleep_ms
+//   a `#blocking fn` call                          -- nova_blocking_offload
+// The program itself only has to terminate and print one line: the fibers
+// are ordered by channels, the one sleep gives the select its moment, and
+// main collects nine receipts (cap 16, so no sender is ever held).
+module standalone.wait_rules_codegen
+
+import std.time.duration
+import std.runtime.sync.{OnceCell, Lazy, AtomicInt}
+
+#blocking fn wr_blk_add(mut a AtomicInt, d int) -> () {
+    ro _ = a.fetch_add(d)
+}
+
+fn wr_sender(tx ChanWriter[int], done ChanWriter[int]) -> () {
+    if tx.send(1) {
+        if tx.send(2) {
+            done.send(10)
+        } else {
+            done.send(11)
+        }
+    } else {
+        done.send(12)
+    }
+}
+
+fn wr_guarded_recv(rx ChanReader[int], done ChanWriter[int]) -> () {
+    select {
+        Some(z) = rx if true => { done.send(500 + z) }
+    }
+}
+
+fn wr_guarded_send(tx ChanWriter[int], done ChanWriter[int]) -> () {
+    select {
+        tx.send(7) if true => { done.send(600) }
+    }
+}
+
+fn wr_recv_one(rx ChanReader[int], done ChanWriter[int]) -> () {
+    match rx.recv() {
+        Some(_) => { done.send(601) }
+        None => { done.send(602) }
+    }
+}
+
+fn wr_send_four(tx ChanWriter[int]) -> () {
+    ro _ = tx.send(4)
+}
+
+
+fn main() Io Detach -> () {
+    mut cell = OnceCell[int].new()
+    ro v = cell.get_or_init() { 7 }
+    mut lazy = Lazy[int].new() { v + 1 }
+    ro w = lazy.force()
+    mut cnt = AtomicInt.new(0)
+    ro a = Channel[int].new(1)
+    ro b = Channel[int].new(1)
+    ro done = Channel[int].new(16)
+    ro c = Channel[int].new(1)
+    ro d = Channel[int].new(1)
+    supervised {
+        spawn { wr_sender(a.tx, done.tx) }
+        spawn { wr_guarded_recv(c.rx, done.tx) }
+        spawn { wr_send_four(c.tx) }
+        spawn { wr_guarded_send(d.tx, done.tx) }
+        spawn { wr_recv_one(d.rx, done.tx) }
+        spawn {
+            select {
+                Some(x) = a.rx => { done.tx.send(100 + x) }
+                Some(y) = b.rx => { done.tx.send(200 + y) }
+            }
+        }
+        spawn {
+            10.to_millis().sleep()
+            if b.tx.send(5) {
+                done.tx.send(1)
+            } else {
+                done.tx.send(2)
+            }
+        }
+        detach {
+            wr_blk_add(cnt, 1)
+            done.tx.send(3)
+        }
+        match a.rx.recv() {
+            Some(x) => { done.tx.send(300 + x) }
+            None => { done.tx.send(301) }
+        }
+        match b.rx.recv() {
+            Some(y) => { done.tx.send(400 + y) }
+            None => { done.tx.send(401) }
+        }
+        wr_blk_add(cnt, 2)
+        for _ in 0..9 {
+            match done.rx.recv() {
+                Some(_) => {}
+                None => {}
+            }
+        }
+    }
+    runtime.drain_orphans()
+    println("wait rules codegen ok ${v} ${w} ${cnt.load()}")
+}

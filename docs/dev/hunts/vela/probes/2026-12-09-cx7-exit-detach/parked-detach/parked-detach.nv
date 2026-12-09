@@ -1,0 +1,15 @@
+// A detached fiber parked on a receive nobody sends to: it takes its cancel and unwinds.
+module standalone.probe_parked_detach
+
+import std.concurrency.nvchan.{Chan}
+import std.time.duration
+
+fn main() Detach -> () {
+    mut ch = Chan[int].new(1)
+    detach {
+        ro _ = ch.rx.recv()
+        println("unreachable")
+    }
+    100.to_millis().sleep()
+    println("main done")
+}
