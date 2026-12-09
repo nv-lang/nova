@@ -12,10 +12,11 @@
 #                  записью: красна;
 #     store_fence— store + seq_cst-забор + счётчик ожидающих: зелёная.
 #
-# Числа: по 10 прямых прогонов бинарника на NOVA_MAXPROCS 1 и 4.
+# Числа: по 10 прямых прогонов бинарника на NOVA_MAXPROCS 1, 2, 4 и без
+# лимита (MPS="1 2 4 default"; default — переменная снята).
 set -uo pipefail
 ROOT="${NOVA_REPO_ROOT:?укажи корень репозитория}"
-RUNS="${RUNS:-10}"
+RUNS="${RUNS:-10}"; MPS="${MPS:-1 2 4 default}"
 DIR="$(cd "$(dirname "$0")" && pwd)"
 SYNC="$ROOT/compiler-codegen/nova_rt/sync.h"
 FIX="$ROOT/spec_tests/conformance/standalone/park_mutex_unlock_late_sleeper.nv"
@@ -32,10 +33,14 @@ for v in xchg store loadstore store_fence; do
     restore
 done
 for v in xchg store loadstore store_fence; do
-    for mp in 1 4; do
+    for mp in $MPS; do
         ok=0
         for i in $(seq 1 "$RUNS"); do
-            out="$(NOVA_MAXPROCS=$mp timeout 12 "$WORK/fix_$v" 2>/dev/null)"
+            if [ "$mp" = default ]; then
+                out="$(env -u NOVA_MAXPROCS timeout 12 "$WORK/fix_$v" 2>/dev/null)"
+            else
+                out="$(NOVA_MAXPROCS=$mp timeout 12 "$WORK/fix_$v" 2>/dev/null)"
+            fi
             [ "$out" = "late sleeper woken ok" ] && ok=$((ok+1))
         done
         echo "$v NOVA_MAXPROCS=$mp: разбужен $ok/$RUNS, потерян $((RUNS - ok))/$RUNS"
