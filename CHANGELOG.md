@@ -50,6 +50,19 @@ its own notes in `docs/dev/`.
   handler and protocol literals, trailing block, `spawn`, `detach`). A
   protocol method body also reads a local of its enclosing function again
   where a module value of the same name exists.
+- An optimized runtime no longer pins nothing. `nova_gc_pin`, which keeps
+  the lazily installed default effect handler alive (registry 221.1
+  No.1420), stores the pointer into an uncollectable cell that nothing in
+  the program reads back; `gc.h` declares the allocator with
+  `GC_ATTR_MALLOC`, so the `-O2` build of the runtime dropped the store and
+  the first collection swept the handler. A program that printed before
+  its main fiber (from a module-level `ro` initializer) and printed again
+  in `main` then crashed with SIGSEGV in release mode only; the dev build
+  kept the store. The store is volatile now. The two `d184_module_ro_*`
+  fixtures went from SIGSEGV in both release runs to 0 failures in 5 of 5
+  runs, and a new fixture, `gc_pin_default_handler_survives_collect`,
+  forces the collection and tells the two builds apart (SIGSEGV in
+  release with the plain store, pass with the fix).
 - The deferred park-unlock slot no longer loses a pending unlock when a
   fiber changes its OS thread. The slot is thread-local, and a predicate
   park kept its address in a register across its own yield; resumed on
