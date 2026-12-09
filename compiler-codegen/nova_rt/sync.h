@@ -154,6 +154,8 @@ static inline void _nova_cpu_yield(void) {
 
 #if defined(__GNUC__) || defined(__clang__)
 
+#include "test_park_door.h"  /* the release's test door, point 7 */
+
 /* ── OS thread wait (rule В4: "after a bound the thread yields") ─────
  *
  * The two platform calls every bounded wait in the sync layer ends in. A
@@ -308,6 +310,12 @@ static inline bool _nova_thread_wait_wait(NovaThreadWait* w, int64_t timeout_ns)
 
 #define NOVA_PMUTEX_SPIN_ATTEMPTS 64
 
+/* Test door, point 7 (NOVA_TEST_PARK_DOOR_PMUTEX_UNLOCK): the hook of the
+ * release. Declared here, defined in runtime.c -- it reads the running
+ * fiber, which this header does not know. Inert unless a fixture armed the
+ * point (one relaxed load of the door's word per release). */
+void _nova_test_park_mutex_unlock_door(int32_t* v);
+
 static inline void nova_park_mutex_init(nova_park_mutex_t* m) {
     __atomic_store_n(&m->v, 0, __ATOMIC_RELAXED);
 }
@@ -333,7 +341,40 @@ static inline void nova_park_mutex_lock(nova_park_mutex_t* m) {
         cur = __atomic_exchange_n(&m->v, 2, __ATOMIC_ACQUIRE);
     }
 }
+/* THE release, and why it is an exchange and not a store (wait rule В2
+ * read through rule В4: a wake may not be lost on any exit of a wait).
+ *
+ * The exchange is the one place that learns whether a sleeper published
+ * on the word. A release written as "read the word; if nobody sleeps,
+ * store 0" has a hole, and the park core's test door (point 7) holds it
+ * open for the fixture park_mutex_unlock_late_sleeper:
+ *
+ *   releaser                       late sleeper
+ *   read: 1 (nobody sleeps)
+ *                                  spin attempts spent: exchange(word, 2)
+ *                                  FUTEX_WAIT(word == 2)
+ *   store: 0      <- wipes the "2"
+ *
+ * The sleeper is in the kernel, the word is free, nobody will ever wake
+ * it: the next lock of the same mutex takes it, and the sleeper hangs for
+ * good. A re-read of a waiter count after the store does not close the
+ * hole: "store, then load" is the one order a processor may invert (the
+ * store buffer), so the releaser can read the old count and miss the
+ * sleeper; closing it takes a seq_cst fence between its store and its
+ * load, which on x86 is `mfence` -- measured dearer than this exchange
+ * (docs/dev/hunts/vela/2026-12-09-cx8-fibers-unlock-cost.md). The
+ * exchange is the cheapest seq_cst store the machine has, and it already
+ * carries the answer. Carrier: spec_tests/conformance/standalone/
+ * park_mutex_unlock_late_sleeper.nv.
+ *
+ * The door sits AFTER the last read the release consults and BEFORE its
+ * write: a release that decides from a read first keeps the door between
+ * that read and its write, or the fixture proves nothing. */
 static inline void nova_park_mutex_unlock(nova_park_mutex_t* m) {
+    if (__atomic_load_n(&_nova_test_park_door_state.armed, __ATOMIC_RELAXED) ==
+            NOVA_TEST_PARK_DOOR_PMUTEX_UNLOCK) {
+        _nova_test_park_mutex_unlock_door(&m->v);
+    }
     int32_t cur = __atomic_exchange_n(&m->v, 0, __ATOMIC_RELEASE);
     if (cur > 1) _nova_os_wake(&m->v);
 }

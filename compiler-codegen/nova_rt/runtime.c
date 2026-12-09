@@ -1218,6 +1218,40 @@ static bool _worker_wake_send(NovaWorker* w) {
  * writes it. Leave happens BEFORE the token is taken at the sleep decision
  * (announce "not searching", then re-read the sources), the order the
  * table in `_worker_decide_sleep` relies on. */
+/* Test door, point 7 (test_park_door.h): the late sleeper of a park
+ * mutex's release. The caller saw `armed == 7`; only the arming fiber's
+ * own release stops here. The hold ends when the word says a contender
+ * sleeps on it (2), plus 100 ms for that sleeper to reach the kernel --
+ * then the release goes on and must wake it. Inert without the fixture. */
+#define NOVA_UNLOCK_DOOR_WAIT_NS 5000000000ULL
+void _nova_test_park_mutex_unlock_door(int32_t* v) {
+    if (_nova_test_park_door_state.scope != (void*)mco_running()) return;
+    __atomic_store_n(&_nova_test_park_door_state.armed, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&_nova_test_park_door_state.observations,
+                     NOVA_TEST_PARK_DOOR_OBS_FIRED | NOVA_TEST_PARK_DOOR_OBS_HELD,
+                     __ATOMIC_RELEASE);
+    __atomic_store_n(&_nova_test_park_door_state.held, 1, __ATOMIC_RELEASE);
+    uint64_t deadline = uv_hrtime() + NOVA_UNLOCK_DOOR_WAIT_NS;
+    bool sleeper = false;
+    while (uv_hrtime() < deadline) {
+        if (__atomic_load_n(v, __ATOMIC_ACQUIRE) == 2) {
+            sleeper = true;
+            break;
+        }
+        uv_sleep(1);
+    }
+    if (sleeper) {
+        uv_sleep(100);
+    } else {
+        fprintf(stderr, "nova: unlock door: no contender slept on the word while the "
+                        "releaser was held (5 s) — the fixture did not exercise the rule\n");
+        fflush(stderr);
+    }
+    __atomic_store_n(&_nova_test_park_door_state.held, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&_nova_test_park_door_state.observations,
+                     NOVA_TEST_PARK_DOOR_OBS_FIRED, __ATOMIC_RELEASE);
+}
+
 static void _worker_enter_search(NovaWorker* w) {
     nova_aint_store(&w->searching, 1);
     nova_aint_inc(&_nsearching);
