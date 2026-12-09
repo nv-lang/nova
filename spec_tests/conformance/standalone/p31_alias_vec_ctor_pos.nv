@@ -1,0 +1,84 @@
+// EXPECT_STDOUT alias constructor 9 5
+module standalone.p31_alias_vec_ctor_pos
+
+// Plan 279, stream P31 (registry 221.1): D52 makes `type X alias Y` transparent,
+// so a constructor is called through an alias exactly as through the type it
+// expands to. Before the fix the type arguments of a bracket-less constructor
+// were taken from the annotation of the `let` by NAME, and an alias gave them
+// no way through: `mut k Keys = Vec.new()` was refused with E7301 (`Vec` vs
+// `Keys`), `Keys.new()` passed `check` and failed in the C, and `AA.new()`
+// under an `AA[int]` slot was rewritten to `AA[int].new()`, which the checker
+// accepted and the link refused. Every line below was red before the fix.
+
+import std.collections.hash_map.{HashMap}
+import std.collections.vec.{Vec}
+
+type Keys alias Vec[int]
+type AA[T] alias Vec[T]
+type Counts alias HashMap[str, int]
+type Mapped[V] alias HashMap[str, V]
+
+// A parameter, a field and a return type named by an alias.
+fn take(v Keys) -> int => v.len()
+fn count_of(c Counts) -> int => c.len()
+type Holder { ks Keys, aa AA[int] }
+
+fn main() -> () {
+    // A non-generic alias: the slot names the alias, the callee names the type.
+    mut k Keys = Vec.new()
+    k.push(1)
+    k.push(2)
+    // The callee names the alias, with no annotation to take arguments from.
+    mut k2 = Keys.new()
+    k2.push(7)
+    // The explicit receiver names the type.
+    mut k3 Keys = Vec[int].new()
+    k3.push(1)
+
+    // A generic alias: the slot `AA[int]`, the callee `Vec`.
+    mut w AA[int] = Vec.new()
+    w.push(4)
+    // The callee names the alias, bracket-less and with the bracket.
+    mut w2 AA[int] = AA.new()
+    w2.push(5)
+    mut w3 AA[int] = AA[int].new()
+    w3.push(6)
+
+    // Through a parameter, a field and an alias of a plain Vec value.
+    mut plain Vec[int] = Vec.new()
+    plain.push(7)
+    ro h = Holder { ks: plain, aa: w }
+
+    // Values, not only lengths: an element read through the wrong type would
+    // pass a length check.
+    assert(k.get(1) == Some(2))
+    assert(take(k2) == 1)
+    assert(k2.get(0) == Some(7))
+    assert(h.ks.get(0) == Some(7))
+    assert(k3.get(0) == Some(1))
+    assert(w.get(0) == Some(4))
+    assert(w2.get(0) == Some(5))
+    assert(w3.get(0) == Some(6))
+    assert(h.aa.get(0) == Some(4))
+
+    // The same class on a type with two parameters.
+    mut c Counts = HashMap.new()
+    c.insert("a", 1)
+    c.insert("b", 2)
+    mut c2 = Counts.new()
+    c2.insert("c", 3)
+    mut m Mapped[int] = HashMap.new()
+    m.insert("d", 4)
+    mut m2 Mapped[int] = Mapped.new()
+    m2.insert("e", 5)
+    mut m3 Mapped[int] = Mapped[int].new()
+    m3.insert("f", 6)
+    assert(count_of(c) == 2)
+    assert(c.get("a") == Some(1))
+    assert(c2.get("c") == Some(3))
+    assert(m.get("d") == Some(4))
+    assert(m2.get("e") == Some(5))
+    assert(m3.get("f") == Some(6))
+
+    println("alias constructor 9 5")
+}

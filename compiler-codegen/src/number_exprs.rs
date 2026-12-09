@@ -26,7 +26,10 @@ use std::collections::HashMap;
 /// ResolvedType` for the seeded literals. Mirrors `desugar::desugar_module`'s
 /// reach (`module.items` + `peer_files`).
 pub fn number_exprs(module: &mut Module) -> HashMap<ExprId, crate::types::ResolvedType> {
-    let mut n = Numberer { next: 1, lits: HashMap::new(), only_unset: false };
+    let mut n = Numberer {
+        next: 1, lits: HashMap::new(), only_unset: false,
+        aliases: collect_aliases(module),
+    };
     for item in &mut module.items {
         n.item(item);
     }
@@ -47,12 +50,66 @@ pub fn number_exprs(module: &mut Module) -> HashMap<ExprId, crate::types::Resolv
 pub fn number_unset_exprs(module: &mut Module) -> HashMap<ExprId, crate::types::ResolvedType> {
     // Оффсет 2^30 — гарантированно выше первой нумерации (линейная с 1);
     // коллизии исключены без скана.
-    let mut n = Numberer { next: 1 << 30, lits: HashMap::new(), only_unset: true };
+    let mut n = Numberer { next: 1 << 30, lits: HashMap::new(), only_unset: true, aliases: Vec::new() };
     for item in &mut module.items { n.item(item); }
     for pf in &mut module.peer_files {
         for item in &mut pf.items_here { n.item(item); }
     }
     n.lits
+}
+
+/// Registry 221.1 (plan 279 P31): the alias declarations a `Module` carries -- its
+/// own items and the per-peer copies (`peer_files`). Keyed by the declared name;
+/// parameters keep their order for the substitution in `substitute_alias_params`.
+fn collect_aliases(module: &Module) -> Vec<(String, Vec<String>, TypeRef)> {
+    let of = |items: &[Item]| -> Vec<(String, Vec<String>, TypeRef)> {
+        items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Type(t) => match &t.kind {
+                    TypeDeclKind::Alias(inner) => Some((
+                        t.name.clone(),
+                        t.generics.iter().map(|g| g.name.clone()).collect(),
+                        inner.clone(),
+                    )),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect()
+    };
+    let mut out = of(&module.items);
+    for pf in &module.peer_files {
+        out.extend(of(&pf.items_here));
+    }
+    out
+}
+
+/// Registry 221.1 (plan 279 P31): `inner` with the alias parameters replaced by the
+/// arguments of the reference -- `Vec[T]` under `[int]` gives `Vec[int]`. A type
+/// argument that is not a parameter is left as written. Function and protocol types
+/// carry no parameter of an alias target in practice and are cloned as they are.
+fn substitute_alias_params(inner: &TypeRef, params: &[String], args: &[TypeRef]) -> TypeRef {
+    let subst = |t: &TypeRef| substitute_alias_params(t, params, args);
+    match inner {
+        TypeRef::Named { path, generics, span } => {
+            if path.len() == 1 {
+                if let Some(i) = params.iter().position(|p| p == &path[0]) {
+                    return args[i].clone();
+                }
+            }
+            TypeRef::Named { path: path.clone(), generics: generics.iter().map(subst).collect(), span: *span }
+        }
+        TypeRef::Array(inner, span) => TypeRef::Array(Box::new(subst(inner)), *span),
+        TypeRef::FixedArray(n, inner, span) => TypeRef::FixedArray(*n, Box::new(subst(inner)), *span),
+        TypeRef::Tuple(items, span) => TypeRef::Tuple(items.iter().map(subst).collect(), *span),
+        TypeRef::Readonly(inner, span) => TypeRef::Readonly(Box::new(subst(inner)), *span),
+        TypeRef::Mut(inner, span) => TypeRef::Mut(Box::new(subst(inner)), *span),
+        TypeRef::Uninit(inner, span) => TypeRef::Uninit(Box::new(subst(inner)), *span),
+        TypeRef::Ref(inner, span) => TypeRef::Ref(Box::new(subst(inner)), *span),
+        TypeRef::Pointer(inner, span) => TypeRef::Pointer(Box::new(subst(inner)), *span),
+        other => other.clone(),
+    }
 }
 
 struct Numberer {
@@ -65,6 +122,10 @@ struct Numberer {
     lits: HashMap<ExprId, crate::types::ResolvedType>,
     /// 172.1.2: true — присваивать id только UNSET-узлам (post-normalize pass).
     only_unset: bool,
+    /// Registry 221.1 (plan 279 P31): every `type X alias Y` of the unit --
+    /// (name, parameter names, `Y`). Read by `spell_expected` to spell the
+    /// expected type of a bracket-less constructor through its aliases.
+    aliases: Vec<(String, Vec<String>, TypeRef)>,
 }
 
 impl Numberer {
@@ -72,6 +133,7 @@ impl Numberer {
         if !self.only_unset || !e.id.is_set() {
             e.id = ExprId(self.next);
             self.next += 1;
+            self.spell_alias_callee(e);
         }
         // children FIRST: arithmetic/Neg seeding (post-order) reads operand types
         // from `lits`; literals/bool-ops are order-independent.
@@ -212,18 +274,106 @@ impl Numberer {
     /// left untouched.
     fn infer_ctor_type_args(&mut self, value: &mut Expr, expected: &TypeRef) {
         let TypeRef::Named { path, generics, .. } = expected else { return };
-        if generics.is_empty() {
-            return;
-        }
-        let Some(base) = path.last() else { return };
+        let Some(written) = path.last() else { return };
+        // Registry 221.1 (plan 279 P31): D52 makes an alias transparent, so the
+        // expected type is read through its aliases first. `Keys` (alias `Vec[int]`)
+        // and `AA[int]` (alias `Vec[T]`) both spell `Vec` + `[int]`; the callee may
+        // name either the alias or the type it expands to. Before this the rewrite
+        // was keyed on the written name alone: a `Keys` slot gave no type to
+        // `Vec.new()` (E7301 `Vec` vs `Keys`), and `AA.new()` under `AA[int]` was
+        // rewritten to `AA[int].new()`, which the checker accepted and the C link
+        // refused. A non-alias expected type spells itself, as before.
+        let Some((base, type_args)) = self.spell_expected(path, generics) else { return };
         let ExprKind::Call { func, .. } = &mut value.kind else { return };
         let ExprKind::Path(parts) = &func.kind else { return };
-        if parts.len() != 2 || &parts[0] != base {
+        if parts.len() != 2 || (&parts[0] != written && &parts[0] != &base) {
             return;
         }
+        let method = parts[1].clone();
+        self.rewrite_path_call(func, base, method, type_args);
+    }
+
+    /// Registry 221.1 (plan 279 P31): a static call whose receiver is spelled through
+    /// an alias is rewritten to the alias target, so the checker and codegen take
+    /// the path of a type that declares the method. D52 makes the alias
+    /// transparent; before this `Keys.new()` (alias `Vec[int]`) passed `check` and
+    /// the C failed (`E_RECV_METHOD_MISMATCH`: `new` was resolved to another
+    /// type's method), and so did the explicit `AA[int].new()` (alias `Vec[T]`:
+    /// undefined reference). Two shapes, both fixed by the declaration alone --
+    /// nothing is guessed:
+    /// - the path `Keys.new(...)`: the alias takes no parameters and expands to
+    ///   a generic type;
+    /// - the explicit receiver `AA[int].new(...)`: the alias's own parameters are
+    ///   substituted by the written arguments.
+    /// An alias with parameters in the path shape (`AA.new()` with no expected
+    /// type) is left alone: the checker's `E_GENERIC_CTOR_UNTYPED` names it.
+    fn spell_alias_callee(&mut self, e: &mut Expr) {
+        let ExprKind::Call { func, .. } = &mut e.kind else { return };
+        // The rewritten receiver: (target type, its type arguments) and, for the
+        // path shape, the method name.
+        let spelled = match &func.kind {
+            ExprKind::Path(parts) if parts.len() == 2 => {
+                match self.spell_expected(std::slice::from_ref(&parts[0]), &[]) {
+                    Some((base, type_args)) if base != parts[0] => Some((base, type_args, Some(parts[1].clone()))),
+                    _ => None,
+                }
+            }
+            ExprKind::Member { obj, .. } => match &obj.kind {
+                ExprKind::TurboFish { base, type_args, .. } => match &base.kind {
+                    ExprKind::Ident(n) => match self.spell_expected(std::slice::from_ref(n), type_args) {
+                        Some((target, args)) if target != *n => Some((target, args, None)),
+                        _ => None,
+                    },
+                    _ => None,
+                },
+                _ => None,
+            },
+            _ => None,
+        };
+        let Some((base, type_args, method)) = spelled else { return };
+        match method {
+            Some(method) => self.rewrite_path_call(func, base, method, type_args),
+            None => {
+                let ExprKind::Member { obj, .. } = &mut func.kind else { return };
+                let ExprKind::TurboFish { base: recv, type_args: recv_args, .. } = &mut obj.kind else {
+                    return;
+                };
+                recv.kind = ExprKind::Ident(base);
+                *recv_args = type_args;
+            }
+        }
+    }
+
+    /// Registry 221.1 (plan 279 P31): the expected type spelled through its
+    /// aliases -- `Some((type name, type arguments))` once the chain ends in a
+    /// generic instantiation; `None` for a type with no arguments, a reference
+    /// whose argument count differs from the declaration, and a chain longer
+    /// than eight links (a cycle).
+    fn spell_expected(&self, path: &[String], generics: &[TypeRef]) -> Option<(String, Vec<TypeRef>)> {
+        let (mut path, mut generics) = (path.to_vec(), generics.to_vec());
+        for _ in 0..8 {
+            let name = path.last()?;
+            let Some((_, params, inner)) = self.aliases.iter().find(|(n, _, _)| n == name) else {
+                return (!generics.is_empty()).then(|| (name.clone(), generics));
+            };
+            if params.len() != generics.len() {
+                return None;
+            }
+            let TypeRef::Named { path: p, generics: g, .. } =
+                substitute_alias_params(inner, params, &generics)
+            else {
+                return None;
+            };
+            path = p;
+            generics = g;
+        }
+        None
+    }
+
+    /// The call of the two-segment path `Type.method(...)` rewritten to the AST of
+    /// the explicit form `Type[args].method(...)`.
+    fn rewrite_path_call(&mut self, func: &mut Expr, base_name: String, method: String, type_args: Vec<TypeRef>) {
         let span = func.span;
-        let type_args = generics.clone();
-        let (base_name, method) = (parts[0].clone(), parts[1].clone());
         let base_id = self.fresh_id();
         func.kind = ExprKind::Member {
             obj: Box::new(Expr {
