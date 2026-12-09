@@ -78,6 +78,63 @@ static void _nova_driver_wake(void) {
     (void)uv_async_send(&_nova_driver.job_async);
 }
 
+/* Test door of the driver's sleep rule (Rule V7), armed by
+ * NOVA_TEST_DRIVER_SLEEP_DOOR=1. It plays the one interleaving the rule
+ * exists for, without hoping for a rare race: the driver has ALREADY taken
+ * an empty batch (its sleep is declared, the source was re-read) and a job
+ * is published BEFORE the driver blocks. Armed, the driver stops there
+ * once -- at its first empty take after it processed a batch, taken when no
+ * sleep timer is armed (holding the driver with an armed timer would strand
+ * that timer: nobody else runs the loop) -- until a job is pending
+ * (inflight > 0 under jobs.mu; bounded -- NOVA_DRIVER_SLEEP_DOOR_MAX_POLLS
+ * 1 ms sleeps, then the door gives up and reports nothing), and only then
+ * blocks in uv_run(UV_RUN_ONCE). The submission found the driver declared
+ * asleep, so the rule owes it a signal for exactly that block: a sleep that
+ * returns for the signal costs about the sleep asked; without the signal
+ * the job waits for the 1 s watchdog tick.
+ *
+ * "After a batch" is marked in the take itself (most batches are drained by
+ * the async callback inside uv_run, not by the main loop): a take with no
+ * batch taken yet has inflight == 0, the
+ * first job is "first of a new batch" by construction, and a counter the
+ * take never returns could not be seen. One shot; inert unless the knob is
+ * set. */
+#define NOVA_DRIVER_SLEEP_DOOR_MAX_POLLS 5000
+static nova_atomic_int _nova_driver_door_armed;
+static nova_atomic_int _nova_driver_door_claimed;
+static bool              _nova_driver_door_after_batch; /* driver thread only */
+static void _nova_driver_door_env_init(void) {
+    const char* e = getenv("NOVA_TEST_DRIVER_SLEEP_DOOR");
+    if (e && e[0] == '1') nova_aint_store(&_nova_driver_door_armed, 1);
+}
+/* The window itself, called by the driver right before its block, after a
+ * take that took nothing. Returns true when the door played. */
+static bool _nova_driver_sleep_door_play(void) {
+    if (!nova_aint_load(&_nova_driver_door_armed)) return false;
+    if (!_nova_driver_door_after_batch) return false;
+    /* A sleep timer is armed: holding the driver here would strand it. The
+     * list mirrors the armed timers exactly (_nova_driver_arm_list_unlink
+     * is the one exit of every armed timer). Not this take. */
+    if (_nova_driver_wd_head) return false;
+    if (!nova_aint_cas(&_nova_driver_door_claimed, &(int32_t){0}, 1)) return false;
+    for (int polls = 0; polls < NOVA_DRIVER_SLEEP_DOOR_MAX_POLLS; polls++) {
+        nova_mutex_lock(&_nova_driver.jobs.mu);
+        int32_t inflight = _nova_driver_inflight;
+        nova_mutex_unlock(&_nova_driver.jobs.mu);
+        if (inflight > 0) {
+            fprintf(stderr, "nova: driver sleep door: a job was published after the "
+                            "sleep declaration, before the block\n");
+            fflush(stderr);
+            return true;
+        }
+        uv_sleep(1);
+    }
+    fprintf(stderr, "nova: driver sleep door: no job was published while the driver "
+                    "was held (5 s) — the fixture did not exercise the rule\n");
+    fflush(stderr);
+    return false;
+}
+
 /* ── Forward declarations (file-private) ─────────────────────────── */
 static void _nova_driver_main(void* arg);
 static void _nova_driver_job_async_cb(uv_async_t* h);
@@ -112,6 +169,8 @@ void nova_driver_init(void) {
 #ifndef _WIN32
     signal(SIGPIPE, SIG_IGN);
 #endif
+
+    _nova_driver_door_env_init();
 
     /* Init job queue. */
     nova_mutex_init(&_nova_driver.jobs.mu);
@@ -288,6 +347,7 @@ static void _nova_driver_main(void* arg) {
          * A submission that found the driver declared asleep sent the
          * signal and this sleep returns for it; the job is taken at the top
          * of the loop, together with the next declaration. */
+        if (nova_aint_load(&_nova_driver_door_armed)) (void)_nova_driver_sleep_door_play();
         uv_run(&_nova_driver.loop, UV_RUN_ONCE);
     }
 
@@ -346,6 +406,7 @@ static NovaDriverJob* _nova_driver_take_jobs(void) {
     _nova_driver.jobs.head = NULL;
     _nova_driver.jobs.tail = NULL;
     _nova_driver_inflight -= taken;
+    if (taken > 0) _nova_driver_door_after_batch = true; /* test door only; driver thread */
     __atomic_store_n(&_nova_driver_asleep, 1, __ATOMIC_SEQ_CST);
     nova_mutex_unlock(&_nova_driver.jobs.mu);
     return job;
