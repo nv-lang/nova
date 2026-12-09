@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// ENV NOVA_MAXPROCS=2
+// EXPECT_STDOUT park core deferred dispatch ok
+//
+// Vela В2, deferred dispatch (Go runtime/sema.go: the sudog is readied
+// only after the semaphore's lock is released). A waiter woken by a fiber
+// that still holds its own lock must not be resumed under that lock: it
+// would turn straight back on the mutex its waker has not released.
+// Two fibers of one supervised area, ordered by events; the subject here
+// is time only in one place -- how long the waker keeps its lock -- and
+// that place is named below.
+//
+//   waiter:  parks (fiber_park_until) until `go`; once past the park it
+//            records `attempted` and takes the lock.
+//   waker:   takes the lock, wakes the waiter under it through the door's
+//            point 6 (the wake is won, its dispatch is held back), then --
+//            still under the lock -- publishes `go` and wakes the waiter
+//            once more (under the held dispatch that wake has nothing
+//            left to do: the waiter is awake already). It keeps the lock
+//            for 100 ms and checks: `attempted` is still false. Then it
+//            releases the door -- the waker's step right after its own
+//            unlock -- and the waiter runs on to `done`.
+//
+// Why the second wake. A waiter that is not parked yet ignores a wake, so
+// the waker asks until the door reports a held dispatch; `go` can be
+// published only after that report (a waiter woken before `go` was set
+// goes straight back to its park), and a dispatch that is NOT held back
+// lands the waiter back in its park with `go` still false. The second
+// wake, under the lock, is the one a runtime without the hold would run
+// at once: the waiter finds `go`, records `attempted` and queues on the
+// very lock its waker still holds.
+//
+// The time is the subject at the waker's sleep: with the dispatch NOT held
+// back the waiter is resumed at once and needs far less than 100 ms to
+// record `attempted`; with it held back no worker can run the waiter at
+// all before the release, whatever the time. Two workers (ENV): the
+// waiter has a thread of its own while the waker sleeps.
+// The waiter's wake goes through fiber_wake -- a wake by slot -- and the
+// door sits on the dispatch tail, which every wake shares.
+
+module standalone.park_core_deferred_no_second_wake_probe
+
+import std.runtime.sync.{AtomicBoolCell, AtomicIntCell, park_door_arm, park_door_release, park_door_peek}
+import std.runtime.sync.{fiber_wake_token, fiber_wake, fiber_park_until}
+import std.time.duration
+
+fn main() {
+    ro m = Mutex.new()
+    ro tok_scope = AtomicIntCell.new(0)
+    ro tok_slot = AtomicIntCell.new(0)
+    ro handed = AtomicBoolCell.new(false)
+    ro attempted = AtomicBoolCell.new(false)
+    ro go = AtomicBoolCell.new(false)
+    ro done = AtomicBoolCell.new(false)
+    mut violated = false
+    mut finished = false
+    supervised {
+        spawn {
+            ro tok = fiber_wake_token()
+            tok_scope.store(tok.scope)
+            tok_slot.store(tok.slot)
+            handed.store(true)
+            fiber_park_until(|| go.load(), None)
+            attempted.store(true)
+            m.lock()
+            m.unlock()
+            done.store(true)
+        }
+        // Event: the waiter has handed out its token.
+        mut spins = 0
+        while spins < 100000000 && handed.load() == false {
+            spins = spins + 1
+        }
+        m.lock()
+        park_door_arm(6)
+        // The waiter may still be between handing out its token and
+        // parking: a wake that finds nobody is a no-op, so ask again
+        // until the door reports a held dispatch (`go` is not published
+        // before that: see the head of the file).
+        mut asks = 0
+        while asks < 500 && park_door_peek() == 0 {
+            fiber_wake(WakeToken(tok_scope.load(), tok_slot.load()))
+            1.to_millis().sleep()
+            asks = asks + 1
+        }
+        if asks >= 500 {
+            m.unlock()
+            park_door_release()
+            println("VIOLATION: the waiter was never woken under the lock")
+            return
+        }
+        // The readiness, published under the lock the waiter will take,
+        // and the wake that reads it.
+        // No second wake: the hold of the door is read on its own.
+        go.store(true)
+        // The subject: the lock is kept this long after the wake.
+        100.to_millis().sleep()
+        if attempted.load() {
+            violated = true
+        }
+        m.unlock()
+        // The waker's step right after its unlock: the dispatch completes.
+        park_door_release()
+        mut waits = 0
+        while waits < 500 && done.load() == false {
+            10.to_millis().sleep()
+            waits = waits + 1
+        }
+        finished = done.load()
+    }
+    if !finished {
+        println("VIOLATION: the woken waiter never ran after the release")
+    } else if violated {
+        println("VIOLATION: the waiter ran under the lock that waked it")
+    } else {
+        println("park core deferred dispatch ok")
+    }
+}

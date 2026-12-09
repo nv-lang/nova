@@ -939,9 +939,15 @@ static inline nova_bool Nova_AtomicBool_method_fetch_xor_MemOrdering(NovaValue_A
  * fiber may finish before the completion: its pointer is not kept. A won
  * one holds the fiber in READY_DEFERRED -- in no queue, closed to the
  * resume door -- until the completion, so the pointer names a fiber that
- * cannot leave. The completion is idempotent: a second waker of the same
- * fiber (two lists, two locks) may see READY_DEFERRED and complete the
- * first one's dispatch early; the first completion then finds nothing. */
+ * cannot leave. "Won" is THIS wake's election (_nova_goready_elect), never
+ * the fiber's status: READY_DEFERRED says that somebody owes the dispatch,
+ * not who. The park-core test door (point 6, registry 221.1, dispatch
+ * under the waker's lock) holds a fiber in the same status until the
+ * fixture releases it, and its node is still linked: a second wake
+ * through the registry that read the status as its own win queued the
+ * fiber under the very lock the door stands for. A second waker that
+ * lost the election owes nothing; the one that won completes its own
+ * dispatch. */
 
 #define NOVA_DWAKE_INLINE 16
 
@@ -963,8 +969,11 @@ typedef struct {
 /* Under the waker's lock: win the wake, hold its dispatch back. */
 static inline void _nova_dwake_add(NovaDWake* dw, mco_coro* co) {
     if (!co) return;  /* a record of another file: an OS thread has nothing to park */
-    nova_goready_deferred(co);
-    if (nova_fiber_state_load(co) != NOVA_FIBER_STATE_READY_DEFERRED) return;
+    /* The body of nova_goready_deferred, with the election's result kept:
+     * the function reports nothing, and the status is not the answer. */
+    NovaSpawnCtxBase* base = NULL;
+    if (!_nova_goready_elect(co, &base)) return;
+    nova_fiber_state_cas(co, NOVA_FIBER_STATE_IDLE, NOVA_FIBER_STATE_READY_DEFERRED);
     NovaDWakeBlock* b = dw->tail;
     if (b->n == NOVA_DWAKE_INLINE) {
         NovaDWakeBlock* nb = (NovaDWakeBlock*)malloc(sizeof(NovaDWakeBlock));
