@@ -1,0 +1,32 @@
+/* Microbench: one uncontended lock + unlock, three unlock variants.
+   exchange  : the tree (xchg on the word)            -- sound
+   store     : release-store only                    -- loses a late sleeper
+   twoword   : release-store, then seq_cst load of a sleeper count
+               (sleeper: count++ (seq_cst RMW), then xchg on the word) */
+#include <stdatomic.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <stdint.h>
+#include <time.h>
+static atomic_int v;
+static atomic_int waiters;
+enum { XCH, STO, TWO };
+static inline uint64_t now(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return t.tv_sec*1000000000ull+t.tv_nsec;}
+static inline void unlock_(int kind){
+    if (kind==XCH) { atomic_exchange_explicit(&v,0,memory_order_release); }
+    else {
+        atomic_store_explicit(&v,0,memory_order_release);
+        if (kind==TWO && atomic_load_explicit(&waiters,memory_order_seq_cst)) { }
+    }
+}
+int main(int argc,char**argv){
+    int R=argc>1?atoi(argv[1]):200; const int N=1000000;
+    for(int k=0;k<3;k++){ int kind=k; double med[400]; int nm=0;
+      for(int r=0;r<R;r++){ uint64_t best=~0ull;
+        for(int rep=0;rep<5;rep++){ uint64_t t0=now(); for(int i=0;i<N;i++){
+            int e=0; atomic_compare_exchange_strong_explicit(&v,&e,1,memory_order_acquire,memory_order_relaxed); unlock_(kind);} uint64_t d=now()-t0; if(d<best)best=d; }
+        med[nm++]=(double)best/N; }
+      for(int i=1;i<nm;i++){double x=med[i];int j=i-1;while(j>=0&&med[j]>x){med[j+1]=med[j];j--;}med[j+1]=x;}
+      const char* n[3]={"exchange","store","twoword(store+seq_cst load)"};
+      printf("%-30s min %.1f ns  median %.1f ns  (rounds %d)\n",n[k],med[0],med[nm/2],nm); }
+    return 0; }
