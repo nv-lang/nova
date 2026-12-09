@@ -2,9 +2,12 @@ name: nova-release
 
 # Release-mode fixtures. The corpus has no release lane: `nova test` builds
 # in dev mode, and a defect that only an optimizing C compiler exposes is
-# invisible to every other workflow. The first one is the cancelled parked
-# nvchan `select` (registry 221.1, select-cancel entry): at -O0 its deferred
-# cleanup runs, at -O2 it was skipped and the fixture hung.
+# invisible to every other workflow. The fixtures below are the carriers of
+# registry 221.1 No.691 -- a local that changed between a `setjmp` and the
+# `longjmp` back onto it was read back stale at -O2, while at -O0 it lives
+# in memory and everything passes. Not listed, still red in release on the
+# line base (registry 221.1, the d184 module `ro` entry):
+# d184_module_ro_assoc_order, d184_module_ro_dependency_order.
 
 on:
   push:
@@ -36,7 +39,22 @@ jobs:
       - name: Build nova-cli (release)
         run: cargo build --release --manifest-path nova-cli/Cargo.toml
 
-      # Hard gate. `--timeout 60` bounds one fixture; on the defect the run
-      # ends by TIMEOUT and the step is red.
-      - name: nvchan select cancel (release)
-        run: ./nova-cli/target/release/nova test spec_tests/conformance/standalone --filter nvchan_select_cancel --mode release --toolchain clang --timeout 60
+      # Hard gate: every fixture must pass. `--timeout 150` bounds one
+      # fixture; on a defect a run ends by TIMEOUT and the step is red.
+      - name: Release-mode fixtures (registry 221.1 No.691)
+        run: |
+          for f in nvchan_select_cancel mutex_cancel_mask_handoff \
+                   m_net2stream_split_close_refcount_uaf nvchan_select_pool \
+                   p1402_with_early_exit_throw deadline_interrupts_lookup \
+                   m2217_15b_cancel_consume_shield_narrowed \
+                   m2211_2050 m2211_2060 f2v_supervisor_sees_suppressed \
+                   pTBD_longjmp_landing_rereads_locals; do
+            ./nova-cli/target/release/nova test spec_tests/conformance/standalone \
+              --filter "$f" --mode release --toolchain clang --timeout 150 || exit 1
+          done
+          ./nova-cli/target/release/nova test spec_tests/conformance \
+            --filter p253_outcome --mode release --toolchain clang --timeout 300 || exit 1
+          for f in supervised_cancel_outcome_test proc_control_test; do
+            ./nova-cli/target/release/nova test std/src \
+              --filter "$f" --mode release --toolchain clang --timeout 150 || exit 1
+          done

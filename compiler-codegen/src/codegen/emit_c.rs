@@ -15568,7 +15568,6 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.line("} else {");
         self.indent += 1;
         self.line("nova_fail_pop();");
-        self.line("nova_fail_pop();");
         self.emit_landing_refresh();
         // D61: distinguish real error from cross-mco-boundary `interrupt v`
         // (nova_interrupt sets the sentinel message "__nova_interrupt__" and
@@ -16241,9 +16240,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             self.line("} else {");
             self.indent += 1;
             self.line("nova_fail_pop();");
-            self.line("nova_fail_pop();");
             self.emit_landing_refresh();
-            self.line(&format!("_nova_active_scope = {};", prev_scope_var));
             self.line(&format!("_nova_active_scope = {};", prev_scope_var));
             self.emit_landing_refresh();
             self.line(&format!(
@@ -16839,7 +16836,6 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.indent -= 1;
         self.line("} else {");
         self.indent += 1;
-        self.line("nova_fail_pop();");
         self.line("nova_fail_pop();");
         self.emit_landing_refresh();
         // Identical error routing to emit_spawn: interrupt sentinel passes
@@ -31069,7 +31065,6 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.line("} else {");
         self.indent += 1;
         self.line("nova_fail_pop();");
-        self.line("nova_fail_pop();");
         self.emit_landing_refresh();
         self.line("if (_ff.error_msg.ptr && _ff.error_msg.len == 18 && memcmp(_ff.error_msg.ptr, \"__nova_interrupt__\", 18) == 0) {");
         self.indent += 1;
@@ -32079,7 +32074,6 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             self.line("} else {");
             self.indent += 1;
             self.line("nova_fail_pop();");
-            self.line("nova_fail_pop();");
             self.emit_landing_refresh();
             // Plan 173 Ф.2.B3-merge (D314 §4a): panic-dominance compose.
             self.emit_fail_cleanup_compose(&df, &failframe_var, &comp_chain_t);
@@ -32177,7 +32171,6 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             self.indent -= 1;
             self.line("} else {");
             self.indent += 1;
-            self.line("nova_fail_pop();");
             self.line("nova_fail_pop();");
             self.emit_landing_refresh();
             // Cleanup failed while unwinding an interrupt-recovered error.
@@ -32312,7 +32305,6 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             self.indent -= 1;
             self.line("} else {");
             self.indent += 1;
-            self.line("nova_fail_pop();");
             self.line("nova_fail_pop();");
             self.emit_landing_refresh();
             // Plan 173 Ф.2.B3-merge (D314 §4a): panic-dominance. A cleanup that
