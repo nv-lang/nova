@@ -1,0 +1,7 @@
+PASS           spec_tests/conformance/standalone/nvchan_park_unlock_tls_slot_stress  # (stdout/stderr)
+===== cell release
+1 resume calls with a hoisted TLS address in frame: <nova_runtime_drain_orphans>:
+1 resume calls with a hoisted TLS address in frame: <nova_runtime_worker_pump_scope>:
+1 resume calls with a hoisted TLS address in frame: <nova_supervised_drain_main_scope.constprop.0>:
+1 resume calls with a hoisted TLS address in frame: <nova_supervised_step>:
+2 resume calls with a hoisted TLS address in frame: <_worker_main>:
