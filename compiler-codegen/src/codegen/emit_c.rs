@@ -14775,6 +14775,72 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             "    void* _nova_select_pool;");
     }
 
+    /// Every field of `NovaSpawnCtxBase`, in the order of fibers.h. The
+    /// layout mirrors and the self-check below are both generated from this
+    /// one list, so a field added here cannot be mirrored without being
+    /// checked (Vela V1: the two layouts drift together or not at all).
+    const SPAWN_CTX_BASE_FIELDS: &'static [&'static str] = &[
+        "_nova_parent_scope",
+        "_nova_parent_slot",
+        "_nova_worker_slot",
+        "_nova_saved_fail_top",
+        "_nova_saved_interrupt_top",
+        "_nova_saved_handler_iframe",
+        "_nova_saved_finalizer_stack",
+        "_nova_fiber_scope",
+        "_nova_init_snapshot",
+        "_nova_fiber_state",
+        "_nova_pool_size",
+        "_nova_cancel_mask_count",
+        "_nova_cancel_deadline_ns",
+        "_nova_park_state",
+        "schedlink",
+        "_nova_fiber_anchor",
+        "_nova_select_pool",
+    ];
+
+    /// Closes the typedef of a `NovaSpawnCtxBase` mirror (`} T;`) and emits
+    /// the layout check after it. Every mirror closes through this helper; a
+    /// context that is NOT a mirror (the blocking-function contexts) closes
+    /// with a plain `} T;` and is never checked.
+    fn emit_spawn_ctx_typedef_close(&mut self, ctx_ty: &str) {
+        let _ = writeln!(self.lambda_forward_decls, "}} {};", ctx_ty);
+        self.emit_spawn_ctx_layout_check(ctx_ty);
+    }
+
+    /// Vela V1: the mirror checks itself. The runtime reaches a spawned
+    /// fiber's context through `NovaSpawnCtxBase*` (mco_get_user_data), so a
+    /// mirror that drifted by one field is not a type error in C — it is a
+    /// write onto the neighbouring field, or past the struct into a user
+    /// capture. This emits, right after the mirror's typedef, one
+    /// `_Static_assert` per base field comparing the two offsets. A mirror
+    /// that lacks a field, adds one, or orders one differently fails to
+    /// COMPILE, naming the first field that moved. The check macro is
+    /// emitted once per translation unit (`#ifndef`), the invocation once per
+    /// context type, and always at file scope: its body is a list of
+    /// declarations, not a statement (a `do { } while (0)` wrapper does not
+    /// compile there), so it must never be called inside a function.
+    fn emit_spawn_ctx_layout_check(&mut self, ctx_ty: &str) {
+        let _ = writeln!(self.lambda_forward_decls,
+            "#ifndef NOVA_SPAWN_CTX_MIRROR_CHECK");
+        let _ = writeln!(self.lambda_forward_decls,
+            "#define NOVA_SPAWN_CTX_MIRROR_CHECK(T) \\");
+        for field in Self::SPAWN_CTX_BASE_FIELDS {
+            let _ = writeln!(self.lambda_forward_decls,
+                "    _Static_assert(offsetof(T, {f}) == offsetof(NovaSpawnCtxBase, {f}), \\",
+                f = field);
+            let _ = writeln!(self.lambda_forward_decls,
+                "        \"spawn context mirror of NovaSpawnCtxBase drifted at {f} (fibers.h vs the code generator)\"); \\",
+                f = field);
+        }
+        // The last assert's line ends in a continuation: this line closes the
+        // macro body (without it `#endif` would become part of the macro).
+        let _ = writeln!(self.lambda_forward_decls, "    /* end */");
+        let _ = writeln!(self.lambda_forward_decls, "#endif");
+        let _ = writeln!(self.lambda_forward_decls,
+            "NOVA_SPAWN_CTX_MIRROR_CHECK({});", ctx_ty);
+    }
+
     /// Arm the anchor and open the region it guards. Must be emitted right
     /// after `_c` is fetched and BEFORE anything else — including the
     /// prologue safepoint, which can itself deliver a cancel at a moment when
@@ -15228,11 +15294,14 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // directly в scope's parallel array).
         let _ = writeln!(self.lambda_forward_decls,
             "    NovaEffectSnapshot* _nova_init_snapshot;");
-        // Plan 83.4.5.7 (2026-05-23): atomic fiber state machine. nova_alloc
-        // zero-init → starts as NOVA_FIBER_STATE_IDLE. Must match fibers.h
-        // NovaSpawnCtxBase layout exactly — runtime.c worker loop cast'ает
-        // user_data к NovaSpawnCtxBase* и читает _nova_fiber_state по
-        // фиксированному offset.
+        // Vela V1 (mn-coding-conventions 16): a layout mirror of a field the
+        // runtime no longer reads or writes (`_nova_fiber_state`; the fiber's
+        // ONE status word is `_nova_park_state` below). It is here ONLY so
+        // that every later field keeps the offset it has in fibers.h: the
+        // runtime casts user_data to NovaSpawnCtxBase* and reaches each field
+        // at a fixed offset. Removing it is a change of BOTH layouts in one
+        // commit; the self-check emitted by `emit_spawn_ctx_layout_check`
+        // turns a one-sided removal into a compile error.
         let _ = writeln!(self.lambda_forward_decls,
             "    nova_atomic_int _nova_fiber_state;");
         // Plan 83.6 (2026-05-24): allocation size — used by free path для
@@ -15291,7 +15360,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 "    Nova_ChanWriter* _nova_par_tx;");
         }
         // Note: no `_nova_result` field — spawn returns unit (D50/D71).
-        let _ = writeln!(self.lambda_forward_decls, "}} {};", ctx_ty);
+        self.emit_spawn_ctx_typedef_close(&ctx_ty);
         // №379 fix (`disarm_outer_auto_cleanup_for_fiber_body`, emit_detach.rs) — MUST run before the `self.out` swap below.
         if let ExprKind::Block(b) = &body.kind { self.disarm_outer_auto_cleanup_for_fiber_body(b); }
 
@@ -16681,7 +16750,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             "    Nova_ChanReader* _nova_pf_rx;");
         let _ = writeln!(self.lambda_forward_decls,
             "    {}* _nova_pf_acc;", vec_mangled);
-        let _ = writeln!(self.lambda_forward_decls, "}} {};", ctx_ty);
+        self.emit_spawn_ctx_typedef_close(&ctx_ty);
         let _ = writeln!(self.lambda_forward_decls,
             "{}void {}(mco_coro* _co);", self.top_level_storage(), drain_id);
 
