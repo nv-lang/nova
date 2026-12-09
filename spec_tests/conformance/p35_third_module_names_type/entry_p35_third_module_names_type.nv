@@ -1,0 +1,18 @@
+// Registry 221.1 (plan 279 P35): a third module that imports a type name
+// from two modules under two aliases uses each alias as the module it came
+// from -- for the C name of the type and for the fn shape behind it.
+// `d_both.nv`: the C of `call_a` is `NOVA_CLOS_CALL_ii(h, x)`, of `call_b`
+// a cast to `(void*, int8_t)`.
+module p35_third_module_names_type.entry_p35_third_module_names_type
+
+import d_both.{direct, from_a, from_b}
+
+test "P35: a type imported under an alias from module A is module A's" {
+    assert(from_a(300) == 301)
+    assert(from_a(300) != 45)
+    assert(direct(300) == 301)
+}
+
+test "P35: a type imported under an alias from module B is module B's" {
+    assert(from_b(100 as i8) == 101)
+}

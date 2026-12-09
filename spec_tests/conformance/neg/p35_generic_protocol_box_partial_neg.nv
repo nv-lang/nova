@@ -1,0 +1,22 @@
+// EXPECT_COMPILE_ERROR E7310
+//
+// Registry 221.1 (plan 279 P35): a generic protocol named as a VALUE type
+// (the existential form of D72, `fn f(x Hash)`) with fewer type arguments
+// than it declares is refused by the checker. `P35Gate` declares two
+// parameters and the parameter type names one. This refusal is what keeps
+// the box form of a generic protocol out of the C backend before any C is
+// written; the form with ALL its arguments is measured on the same
+// registry row (a loud CC-FAIL, the same on every binary).
+module neg.p35_generic_protocol_box_partial_neg
+
+export type P35Gate[S, B] protocol {
+    @initial() -> S
+    @shiftx(state S, event B) -> S
+}
+
+// nova:expect E7310 -- `P35Gate` declares two type parameters; one is named
+export fn run(p P35Gate[int], x int) -> int => p.shiftx(p.initial(), x)
+
+test "generic protocol as a value type with partial type arguments is refused" {
+    assert(true)
+}

@@ -1,0 +1,10 @@
+// Registry 221.1 (plan 279 P35), CONTROL for the two `p35_third_module_*`
+// packages: two modules declare the same names, and the third imports what
+// it uses -- the type from ONE module, as the checker requires.
+module p35_control_duo.t1
+
+export type P35CtlTri fn(int) -> int
+
+export fn make() -> P35CtlTri => fn(x int) -> int { x + 1 }
+
+export fn run(h P35CtlTri, x int) -> int => h(x)

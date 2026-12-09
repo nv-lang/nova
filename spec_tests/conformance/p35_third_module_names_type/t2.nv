@@ -1,0 +1,8 @@
+// Registry 221.1 (plan 279 P35), module B: the same names as `t1.nv`.
+module p35_third_module_names_type.t2
+
+export type P35Tri fn(i8) -> int
+
+export fn make() -> P35Tri => fn(x i8) -> int { x as int + 1 }
+
+export fn run(h P35Tri, x i8) -> int => h(x)

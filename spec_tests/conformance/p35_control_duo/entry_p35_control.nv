@@ -1,0 +1,12 @@
+// Registry 221.1 (plan 279 P35), CONTROL entry: two modules, a third one
+// importing the type by the rules -- each handler answers by its own
+// signature on every binary.
+module p35_control_duo.entry_p35_control
+
+import t1.{make as make_a}
+import d_user.{from_a, from_b}
+
+test "P35 control: two modules, a third one importing the type from one of them" {
+    assert(from_a(make_a(), 300) == 301)
+    assert(from_b(100 as i8) == 101)
+}

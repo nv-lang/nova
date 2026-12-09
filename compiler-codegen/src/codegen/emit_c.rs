@@ -1045,6 +1045,13 @@ pub struct CEmitter {
     /// of such a name is the other axis (an alias is not qualified by D381);
     /// its FN SHAPE is keyed by the declaring file, as a template is.
     fn_shaped_colliding_names: HashSet<String>,
+    /// Registry 221.1 (plan 279 P35): a type reference the import-alias pass
+    /// rewrote (`TriA` -> `Tri`), by its span, -> the module of the declaration
+    /// it names. Read by `type_ref_to_c` into `current_ref_module`.
+    type_ref_span_modules: HashMap<Span, Vec<String>>,
+    /// Registry 221.1 (plan 279 P35): the `type_ref_span_modules` entry of the
+    /// reference being lowered right now; `None` for every other reference.
+    current_ref_module: std::cell::RefCell<Option<Vec<String>>>,
     /// No.1030: the file of the type reference being lowered right now
     /// (`type_ref_to_c` sets it for its own call). A colliding name resolves
     /// by the file the reference is WRITTEN in; `current_emit_file_id` is the
@@ -1644,6 +1651,12 @@ pub struct CEmitter {
     /// Maps function name → (param_c_tys, ret_c_ty) when the function returns a fn(...) type.
     /// Used to register let-bindings of function-call results in fn_param_sigs.
     fn_returns_fn_sig: HashMap<String, (Vec<String>, String)>,
+    /// Registry 221.1 (plan 279 P35): the same signature by the declaration
+    /// it was computed from (`FnDecl.span`). `fn_returns_fn_sig` is keyed by
+    /// the bare fn name, so for a name two modules declare it keeps the last
+    /// one's; a call site that the checker resolved (`resolved_callees`)
+    /// reads the declaration it names here.
+    fn_returns_fn_sig_by_decl: HashMap<Span, (Vec<String>, String)>,
     /// Set of function names that are generic (have type parameters).
     /// Generic functions are emitted with void* erasure; call sites must box/unbox.
     generic_fns: HashSet<String>,
@@ -2896,6 +2909,8 @@ impl CEmitter {
             colliding_type_names: HashSet::new(),
             generic_colliding_names: HashSet::new(),
             fn_shaped_colliding_names: HashSet::new(),
+            type_ref_span_modules: HashMap::new(),
+            current_ref_module: std::cell::RefCell::new(None),
             current_ref_file: std::cell::Cell::new(None),
             colliding_fn_names: HashSet::new(),
             emit_file_module: HashMap::new(),
@@ -2987,6 +3002,7 @@ impl CEmitter {
             trailing_block_counter: 0,
             lambda_counter: 0,
             fn_returns_fn_sig: HashMap::new(),
+            fn_returns_fn_sig_by_decl: HashMap::new(),
             generic_fns: HashSet::new(),
             generic_types: HashSet::new(),
             protocol_types: HashSet::new(),
@@ -6850,43 +6866,44 @@ impl CEmitter {
                     }
                 }
             }
+            // Registry 221.1 (plan 279 P35): a reference the import-alias pass
+            // rewrote (`import t1.{Tri as TriA}` -- `TriA` is `Tri` in the
+            // AST now) is resolved by its own record. The file imports the
+            // NAME from two modules, so the bare-name view above is ambiguous
+            // and the C kept an unqualified `Nova_Tri` (a loud CC-FAIL, after
+            // a quieter one it replaced). Every rewritten reference carries
+            // the import it was written through (`Module::import_alias_refs`).
+            for (span, r) in &module.import_alias_refs {
+                let Some(cands) = type_def_modules
+                    .get(&r.name)
+                    .or_else(|| generic_def_modules.get(&r.name))
+                    .or_else(|| fn_shaped_def_modules.get(&r.name))
+                else {
+                    continue;
+                };
+                let mut hit: Option<&Vec<String>> = None;
+                for cand in cands {
+                    let by_suffix = cand == &r.path
+                        || (cand.len() <= r.path.len() && r.path.ends_with(cand))
+                        || (r.path.len() <= cand.len() && cand.ends_with(&r.path));
+                    if !by_suffix {
+                        continue;
+                    }
+                    match hit {
+                        None => hit = Some(cand),
+                        Some(h) if h != cand => {
+                            hit = None;
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
+                if let Some(m) = hit {
+                    self.type_ref_span_modules.insert(*span, m.clone());
+                }
+            }
         }
 
-        // Registry 221.1 (plan 279 P27): the pre-scan above keys its table by
-        // the bare name, so for a newtype/alias over a fn type that two or
-        // more modules declare it kept ONE fn shape -- the last
-        // declaration's -- and every call through the other module's type was
-        // cast to it (a module declared `fn(int) -> int` and its call went
-        // through `fn(i8) -> int`: the argument was cut to a byte). The C
-        // names follow the collision scan (D381 for a concrete newtype,
-        // No.1030 for a generic one, `fn_shaped_colliding_names` for the
-        // rest); the fn shape follows it here: such a name is re-keyed by the
-        // declaring file, the way the template tables are. A name declared in
-        // one module only is untouched.
-        if !self.colliding_type_names.is_empty()
-            || !self.generic_colliding_names.is_empty()
-            || !self.fn_shaped_colliding_names.is_empty()
-        {
-            let is_colliding = |name: &str| {
-                self.colliding_type_names.contains(name)
-                    || self.generic_colliding_names.contains(name)
-                    || self.fn_shaped_colliding_names.contains(name)
-            };
-            let mut keyed: HashMap<String, TypeRef> = HashMap::new();
-            for (name, func_ty) in std::mem::take(&mut self.fn_newtype_sigs) {
-                if !is_colliding(&name) {
-                    keyed.insert(name, func_ty);
-                }
-            }
-            for (fid, name, inner) in &fn_newtype_decls {
-                if !is_colliding(name) {
-                    continue;
-                }
-                let Some(func_ty) = fn_shape_of(*fid, inner) else { continue };
-                keyed.insert(self.generic_decl_key(name, *fid), func_ty);
-            }
-            self.fn_newtype_sigs = keyed;
-        }
         // [M-198-f4c-1-privfile-type-not-discriminated]: file-discriminated
         // naming for a `priv(file) type` colliding with ANOTHER declaration in
         // a peer file of the SAME folder-module (the D381 block just above
@@ -6927,6 +6944,48 @@ impl CEmitter {
                     }
                 }
             }
+        }
+
+        // Registry 221.1 (plan 279 P27): the pre-scan above keys its table by
+        // the bare name, so for a newtype/alias over a fn type that two or
+        // more modules declare it kept ONE fn shape -- the last
+        // declaration's -- and every call through the other module's type was
+        // cast to it (a module declared `fn(int) -> int` and its call went
+        // through `fn(i8) -> int`: the argument was cut to a byte). The C
+        // names follow the collision scan (D381 for a concrete newtype,
+        // No.1030 for a generic one, `fn_shaped_colliding_names` for the
+        // rest); the fn shape follows it here: such a name is re-keyed by the
+        // declaring file, the way the template tables are. A name declared in
+        // one module only is untouched.
+        //
+        // Registry 221.1 (plan 279 P35): the block stands BELOW the M-198
+        // per-file block -- a `priv(file) type` of two peer files is a
+        // collision on that axis, and the key it mints is read here.
+        if !self.colliding_type_names.is_empty()
+            || !self.generic_colliding_names.is_empty()
+            || !self.fn_shaped_colliding_names.is_empty()
+            || !self.file_priv_type_c_names.is_empty()
+        {
+            let is_colliding = |name: &str| {
+                self.colliding_type_names.contains(name)
+                    || self.generic_colliding_names.contains(name)
+                    || self.fn_shaped_colliding_names.contains(name)
+                    || self.file_priv_type_c_names.keys().any(|(_, n)| n == name)
+            };
+            let mut keyed: HashMap<String, TypeRef> = HashMap::new();
+            for (name, func_ty) in std::mem::take(&mut self.fn_newtype_sigs) {
+                if !is_colliding(&name) {
+                    keyed.insert(name, func_ty);
+                }
+            }
+            for (fid, name, inner) in &fn_newtype_decls {
+                if !is_colliding(name) {
+                    continue;
+                }
+                let Some(func_ty) = fn_shape_of(*fid, inner) else { continue };
+                keyed.insert(self.generic_decl_key(name, *fid), func_ty);
+            }
+            self.fn_newtype_sigs = keyed;
         }
 
         // [fix M-samename-export-const-cross-module-c-symbol-collision,
@@ -13049,9 +13108,16 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // No.1030: a colliding type name resolves by the file this reference
         // is written in -- the position the checker resolved it by. A no-op
         // for every name that is not colliding.
+        // Registry 221.1 (plan 279 P35): a reference rewritten from an import
+        // alias names the module of THAT import, whatever the file's bare-name
+        // view of it is.
+        let saved_ref_module = self
+            .current_ref_module
+            .replace(self.type_ref_span_modules.get(&ty.span()).cloned());
         let saved_ref_file = self.current_ref_file.replace(Some(ty.span().file_id));
         let lowered = self.resolved_type_to_c(&crate::types::ResolvedType::from_type_ref(ty));
         self.current_ref_file.set(saved_ref_file);
+        *self.current_ref_module.borrow_mut() = saved_ref_module;
         lowered
     }
 
@@ -13077,6 +13143,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     || path.last().is_some_and(|n| self.is_row_only_fn_type(n)) =>
             {
                 let name = path.last()?;
+                // Registry 221.1 (plan 279 P35): an annotation rewritten from
+                // an import alias (`TriA` -> `Tri`) carries the module of ITS
+                // import; a file that imports the name from two modules has no
+                // bare-name view of it, and the shape was taken from neither.
+                if let Some(m) = self.type_ref_span_modules.get(&ty.span()) {
+                    return self.fn_newtype_sigs.get(&Self::lp_type_base(m, name)).cloned();
+                }
                 self.fn_newtype_sig(name).cloned()
             }
             _ => None,
@@ -18802,9 +18875,17 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // ~line 30058 AND by the chain-call dispatch in `emit_call`/
         // `infer_call_ret_c` added by this fix) never got an entry for a
         // fn-newtype-returning fn — root cause of forms (а)/(б)/(в).
-        if let Some(TypeRef::Func { params: fp, return_type, .. }) = f.return_type.as_ref()
-            .and_then(|rt| self.resolve_fn_typeref(rt))
-        {
+        // Registry 221.1 (plan 279 P35): the shape is read as the DECLARING
+        // file sees the return type's name. The forward-decl loop runs with no
+        // emission file of its own, so a name declared in two modules
+        // (`fn make() -> Tri` in each) had no shape here or another module's.
+        let saved_ref_file = self.current_ref_file.replace(Some(f.span.file_id));
+        let registered = (|| -> Result<(), String> {
+            let Some(TypeRef::Func { params: fp, return_type, .. }) =
+                f.return_type.as_ref().and_then(|rt| self.resolve_fn_typeref(rt))
+            else {
+                return Ok(());
+            };
             // Plan 70 PhaseA1.2: strict mode — return-fn signature lowering.
             // fn-returning-fn (HOF that returns closure): translate params + return
             // through type_ref_to_c. Fail = invalid generic/missing type = compiler bug.
@@ -18821,8 +18902,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 ))?,
                 None => "nova_unit".to_string(),
             };
+            self.fn_returns_fn_sig_by_decl.insert(f.span, (ptys.clone(), rty.clone()));
             self.fn_returns_fn_sig.insert(f.name.clone(), (ptys, rty));
-        }
+            Ok(())
+        })();
+        self.current_ref_file.set(saved_ref_file);
+        registered?;
         // Plan 14 Ф.3: регистрируем сигнатуру free fn в user_fn_sigs для
         // emit free-fn-as-value (`let f = inc`, `xs.map(inc)`).
         // Только для top-level fn без receiver'а (не методы) и не для
@@ -28939,6 +29024,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             let batch: Vec<(String, Vec<crate::types::ResolvedType>, String)> =
                 self.generic_type_worklist.borrow_mut().drain(..).collect();
             for (base_name, type_args_c, mangled) in batch {
+                // Registry 221.1 (plan 279 P35): a row pushed under the bare
+                // name whose instance name was minted by the reference's file
+                // (a `priv(file)` generic of two peer files) is keyed by that
+                // identity here -- the drain runs in the CALLER's file, which
+                // owns neither declaration.
+                let base_name = self.worklist_key(&base_name, &type_args_c, &mangled);
                 if self.emitted_generic_type_instances.contains(&mangled) { continue; }
                 // Plan 55 followup ([M-erased-generic-method-dispatch]): skip
                 // type-instance emit когда type-args содержат placeholder
@@ -42629,9 +42720,18 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 ExprKind::Member { name, .. } if !name.starts_with('@') => Some(name.clone()),
                 _ => None,
             };
-            if let Some((param_tys, ret_ty)) = inner_name
-                .and_then(|n| self.fn_returns_fn_sig.get(n.as_str()).cloned())
-            {
+            // Registry 221.1 (plan 279 P35): the declaration the checker
+            // resolved the inner call to comes first -- two modules may declare
+            // a same-named fn with different returned shapes; the bare name
+            // keeps only the last one's.
+            let by_decl = inner_func.id.is_set()
+                .then(|| self.resolved_callees.get(&inner_func.id))
+                .flatten()
+                .and_then(|sp| self.fn_returns_fn_sig_by_decl.get(sp))
+                .cloned();
+            if let Some((param_tys, ret_ty)) = by_decl.or_else(|| {
+                inner_name.and_then(|n| self.fn_returns_fn_sig.get(n.as_str()).cloned())
+            }) {
                 // Hoist to a temp — `emit_clos_call_dispatch`'s expansion reads
                 // the callee text TWICE (once for `->fn`, once for `->env`);
                 // for a plain Ident that is harmless (re-reading a variable),

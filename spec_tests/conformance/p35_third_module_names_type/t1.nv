@@ -1,0 +1,9 @@
+// Registry 221.1 (plan 279 P35), module A: a newtype over a fn type and a
+// factory of it. `t2.nv` declares the same names with other signatures.
+module p35_third_module_names_type.t1
+
+export type P35Tri fn(int) -> int
+
+export fn make() -> P35Tri => fn(x int) -> int { x + 1 }
+
+export fn run(h P35Tri, x int) -> int => h(x)
