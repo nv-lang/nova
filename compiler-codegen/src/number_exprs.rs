@@ -85,33 +85,6 @@ fn collect_aliases(module: &Module) -> Vec<(String, Vec<String>, TypeRef)> {
     out
 }
 
-/// Registry 221.1 (plan 279 P31): `inner` with the alias parameters replaced by the
-/// arguments of the reference -- `Vec[T]` under `[int]` gives `Vec[int]`. A type
-/// argument that is not a parameter is left as written. Function and protocol types
-/// carry no parameter of an alias target in practice and are cloned as they are.
-fn substitute_alias_params(inner: &TypeRef, params: &[String], args: &[TypeRef]) -> TypeRef {
-    let subst = |t: &TypeRef| substitute_alias_params(t, params, args);
-    match inner {
-        TypeRef::Named { path, generics, span } => {
-            if path.len() == 1 {
-                if let Some(i) = params.iter().position(|p| p == &path[0]) {
-                    return args[i].clone();
-                }
-            }
-            TypeRef::Named { path: path.clone(), generics: generics.iter().map(subst).collect(), span: *span }
-        }
-        TypeRef::Array(inner, span) => TypeRef::Array(Box::new(subst(inner)), *span),
-        TypeRef::FixedArray(n, inner, span) => TypeRef::FixedArray(*n, Box::new(subst(inner)), *span),
-        TypeRef::Tuple(items, span) => TypeRef::Tuple(items.iter().map(subst).collect(), *span),
-        TypeRef::Readonly(inner, span) => TypeRef::Readonly(Box::new(subst(inner)), *span),
-        TypeRef::Mut(inner, span) => TypeRef::Mut(Box::new(subst(inner)), *span),
-        TypeRef::Uninit(inner, span) => TypeRef::Uninit(Box::new(subst(inner)), *span),
-        TypeRef::Ref(inner, span) => TypeRef::Ref(Box::new(subst(inner)), *span),
-        TypeRef::Pointer(inner, span) => TypeRef::Pointer(Box::new(subst(inner)), *span),
-        other => other.clone(),
-    }
-}
-
 struct Numberer {
     /// Next id to hand out. Starts at 1 — `ExprId::UNSET` (0) is reserved for
     /// post-numbering synthesis (desugar/codegen scaffolding).
@@ -360,7 +333,10 @@ impl Numberer {
                 return None;
             }
             let TypeRef::Named { path: p, generics: g, .. } =
-                substitute_alias_params(inner, params, &generics)
+                crate::types::subst_typeref(
+                    inner,
+                    &params.iter().cloned().zip(generics.iter().cloned()).collect(),
+                )
             else {
                 return None;
             };

@@ -1,0 +1,59 @@
+// EXPECT_COMPILE_ERROR cannot pass value of type
+//
+// Plan 279, stream P31 (registry 221.1): D52 makes an alias transparent, but
+// the value doors of the checker read the generic ARGUMENTS of a type, and a
+// reference written through an alias carries the alias's own arguments or
+// none. Two doors were blind to it, and both were reachable on 953f1b0f7
+// without any constructor (`mut k Keys = v`):
+//   * the instancing re-check of the compatibility door -- a slot `Mapped[int]`
+//     (alias `HashMap[str, V]`) against a value `HashMap[str, str]` shared no
+//     base name and was not judged: `nova check` passed, the program BUILT and
+//     RAN with a `str` where the slot promised an `int` (a direct
+//     `HashMap[str, int]` slot is refused);
+//   * the method-call door -- a value of an alias type was looked up under the
+//     alias's name, which owns no method, so `k.push("s")` on `k Keys` (alias
+//     `Vec[int]`) skipped every argument check; `nova check` passed and only
+//     the C compiler refused.
+// The positive half -- the same slots with right values, constructors through
+// the alias included -- is `standalone/p31_alias_vec_ctor_pos.nv`.
+
+module neg.p31_alias_slot_value_neg
+
+import std.collections.hash_map.{HashMap}
+import std.collections.vec.{Vec}
+
+type Keys alias Vec[int]
+type Mapped[V] alias HashMap[str, V]
+
+fn wrong_instancing() -> () {
+    mut m Mapped[int] = HashMap[str, str].new()
+    // nova:expect [E7301] cannot assign value of type `HashMap[str, str]` to `m` declared as `Mapped[int]`
+    ro _ = m
+}
+
+fn wrong_instancing_through_alias_value() -> () {
+    mut a Mapped[str] = HashMap.new()
+    mut b Mapped[int] = a
+    // nova:expect [E7301] cannot assign value of type `Mapped[str]` to `b` declared as `Mapped[int]`
+    ro _ = b
+}
+
+fn wrong_method_argument() -> () {
+    mut v Vec[int] = Vec.new()
+    mut k Keys = v
+    k.push("s")
+    // nova:expect [E7301] cannot pass value of type `str` as argument `v` of type `int`
+}
+
+fn wrong_method_argument_on_generic_alias() -> () {
+    mut m Mapped[int] = HashMap.new()
+    m.insert("a", "s")
+    // nova:expect [E7301] cannot pass value of type `str` as argument `value` of type `int`
+}
+
+fn main() -> () {
+    wrong_instancing()
+    wrong_instancing_through_alias_value()
+    wrong_method_argument()
+    wrong_method_argument_on_generic_alias()
+}

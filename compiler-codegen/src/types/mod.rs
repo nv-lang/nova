@@ -18913,6 +18913,14 @@ impl<'a> TypeCheckCtx<'a> {
                         || self.has_linearity_pair(t, method_name))
             }
         }) else { return; };
+        // Plan 279 P31 (registry 221.1, D52): the receiver through its aliases.
+        // A value of an alias type used to be looked up under the alias's own
+        // name, which owns no method: the call took the "no such type" way out
+        // and every check below -- the overload, the argument types against the
+        // receiver's type arguments (`Keys` = `Vec[int]`: `k.push("s")`) -- was
+        // skipped, while codegen lowered the call on the aliased type. The
+        // spelled type is the one the methods are declared on.
+        let recv_ty = self.spell_through_aliases(&recv_ty);
         // Plan 172.2: normalize the receiver to a single `type_name`, mapping
         // `[]T`/`[N]T` → "Vec" (D239 slice alias) and peeling `ro`/`mut`, so method
         // calls on a SLICE receiver (`out.push(x)` where `out: []u8`) resolve to Vec's
@@ -24467,6 +24475,44 @@ impl<'a> TypeCheckCtx<'a> {
         Some((tname, idx))
     }
 
+    /// Plan 279 P31 (registry 221.1, D52): a type reference spelled through its
+    /// aliases, as the type it names -- `Mapped[int]` (alias `HashMap[str, V]`)
+    /// gives `HashMap[str, int]`, `Keys` (alias `Vec[int]`) gives `Vec[int]`.
+    /// The value doors judge instancing and method arguments by the generic
+    /// ARGUMENTS of a type; a reference written through an alias carries the
+    /// alias's own arguments or none, so before this such a slot was judged by
+    /// a name that matched nothing and a parameter of a method on it stayed an
+    /// unresolved `T`. Only a reference whose argument count equals the alias
+    /// declaration's parameter count is unfolded; anything else -- not an
+    /// alias, another count, a chain past eight links -- is returned where the
+    /// chain stopped.
+    fn spell_through_aliases(&self, tr: &TypeRef) -> TypeRef {
+        let mut peeled = tr;
+        loop {
+            peeled = match peeled {
+                TypeRef::Readonly(inner, _) | TypeRef::Mut(inner, _) => inner.as_ref(),
+                _ => break,
+            };
+        }
+        let mut cur = peeled.clone();
+        for _ in 0..8 {
+            let TypeRef::Named { path, generics, .. } = &cur else { return cur };
+            let Some(td) = path.last().and_then(|n| self.types_get_here(n)) else { return cur };
+            let TypeDeclKind::Alias(inner) = &td.kind else { return cur };
+            if td.generics.len() != generics.len() {
+                return cur;
+            }
+            let subst: HashMap<String, TypeRef> = td
+                .generics
+                .iter()
+                .zip(generics.iter())
+                .map(|(g, a)| (g.name.clone(), a.clone()))
+                .collect();
+            cur = subst_typeref(inner, &subst);
+        }
+        cur
+    }
+
     /// Registry 221.1 №1015 (hunt 2026-09-07; fixed 2026-11-14): the ONE
     /// compatibility door must also judge GENERIC INSTANCING. The old
     /// instancing check lived ONLY in the argument pass (the
@@ -24655,8 +24701,14 @@ impl<'a> TypeCheckCtx<'a> {
                 }
             }
         };
-        let (base_p, args_p) = generic_args(expected)?;
-        let (base_a, args_a) = generic_args(&found_tr)?;
+        // Plan 279 P31: both sides through their aliases (D52). A slot written
+        // `Mapped[int]` against a value `HashMap[str, str]` shared no base name
+        // and was not judged: the program passed `check` and ran with a `str`
+        // where the slot promised an `int`.
+        let expected_spelled = self.spell_through_aliases(expected);
+        let found_spelled = self.spell_through_aliases(&found_tr);
+        let (base_p, args_p) = generic_args(&expected_spelled)?;
+        let (base_a, args_a) = generic_args(&found_spelled)?;
         if base_p != base_a || args_p.len() != args_a.len() {
             return None;
         }
@@ -29241,6 +29293,8 @@ impl<'a> TypeCheckCtx<'a> {
         }
         let ret = f.return_type.as_ref()?;
         // Subst: receiver carrier generics (`Vec[int]` → T=int) + `Self` → concrete receiver.
+        // Plan 279 P31: the receiver through its aliases (D52).
+        let recv_ty = &self.spell_through_aliases(recv_ty);
         let mut subst = build_recv_subst(recv, recv_ty);
         subst.insert("Self".to_string(), peeled.clone());
         let out = crate::const_fn_trampoline::subst_type_ref_pub(ret, &subst);
@@ -30328,7 +30382,9 @@ impl<'a> TypeCheckCtx<'a> {
         }
         let method_names: HashSet<String> =
             f.generics.iter().map(|g| g.name.clone()).collect();
-        let mut subst = build_recv_subst(recv, &recv_ty);
+        // Plan 279 P31: the receiver through its aliases (D52).
+        let recv_ty = &self.spell_through_aliases(&recv_ty);
+        let mut subst = build_recv_subst(recv, recv_ty);
         subst.insert("Self".to_string(), peeled.clone());
         for (i, (pd, a)) in f.params.iter().zip(args.iter()).enumerate() {
             let TypeRef::Func { params: fp, .. } = &pd.ty else { continue };
@@ -30673,6 +30729,8 @@ impl<'a> TypeCheckCtx<'a> {
         // no stable order, but the `node_substs` write at the tail needs positional order.
         let method_names_ordered: Vec<String> =
             f.generics.iter().map(|g| g.name.clone()).collect();
+        // Plan 279 P31: the receiver through its aliases (D52).
+        let recv_ty = &self.spell_through_aliases(recv_ty);
         let mut subst = build_recv_subst(recv, recv_ty);
         // Plan 186 [bug-1 audit-197 fix]: `build_recv_subst` extracts the
         // carrier-binding names ONLY from `recv.generics` (the `Type[T,U]`
