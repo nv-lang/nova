@@ -1,0 +1,28 @@
+// EXPECT_COMPILE_ERROR use of effect `D63Fs` is forbidden by enclosing `forbid D63Fs` block (D63)
+//
+// Plan 279 P33 (D63 amendment 2026-12-09, second rule): the file attribute
+// `#forbid` lists its effects separated by SPACES. The SECOND effect of
+// the list is refused in every function of the file, as the first one is.
+#forbid D63Net D63Fs D63Db
+module neg.d63_forbid_attr_second_neg
+
+type D63Net effect {
+    fn get() -> int
+}
+
+type D63Fs effect {
+    fn read() -> int
+}
+
+type D63Db effect {
+    fn query() -> int
+}
+
+fn d63_sandbox() -> int {
+    // nova:expect use of effect `D63Fs` is forbidden by enclosing `forbid D63Fs` block (D63) -- the second effect of the attribute is refused in the whole file
+    D63Fs.read()
+}
+
+fn main() Io -> () {
+    ()
+}

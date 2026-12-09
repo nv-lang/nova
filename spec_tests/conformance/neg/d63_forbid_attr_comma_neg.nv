@@ -1,0 +1,12 @@
+// EXPECT_COMPILE_ERROR effects in a `forbid` list are separated by a space, not a comma
+//
+// Plan 279 P33 (D63 amendment 2026-12-09, second rule): the effects of the
+// file attribute `#forbid` are separated by SPACES; the comma is not a
+// separator and names the separator in its place.
+// nova:expect effects in a `forbid` list are separated by a space, not a comma -- the file attribute spells it `#forbid D63Net D63Fs` (D63 amendment 2026-12-09)
+#forbid D63Net, D63Fs
+module neg.d63_forbid_attr_comma_neg
+
+fn main() Io -> () {
+    ()
+}
