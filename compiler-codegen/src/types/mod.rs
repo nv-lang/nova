@@ -18920,7 +18920,25 @@ impl<'a> TypeCheckCtx<'a> {
         // receiver's type arguments (`Keys` = `Vec[int]`: `k.push("s")`) -- was
         // skipped, while codegen lowered the call on the aliased type. The
         // spelled type is the one the methods are declared on.
-        let recv_ty = self.spell_through_aliases(&recv_ty);
+        // The alias's own method of that name wins over the target's
+        // (`fn JsonObject @len()`): only a call the alias does NOT declare is
+        // looked up on the aliased type.
+        let recv_ty = {
+            let mut rt = &recv_ty;
+            loop {
+                rt = match rt {
+                    TypeRef::Readonly(i, _) | TypeRef::Mut(i, _) => i.as_ref(),
+                    _ => break,
+                };
+            }
+            let own = match rt {
+                TypeRef::Named { path, .. } if path.len() == 1 => {
+                    self.method_overloads(&path[0], method_name).is_some()
+                }
+                _ => false,
+            };
+            if own { recv_ty } else { self.spell_through_aliases(&recv_ty) }
+        };
         // Plan 172.2: normalize the receiver to a single `type_name`, mapping
         // `[]T`/`[N]T` → "Vec" (D239 slice alias) and peeling `ro`/`mut`, so method
         // calls on a SLICE receiver (`out.push(x)` where `out: []u8`) resolve to Vec's

@@ -29,6 +29,7 @@ pub fn number_exprs(module: &mut Module) -> HashMap<ExprId, crate::types::Resolv
     let mut n = Numberer {
         next: 1, lits: HashMap::new(), only_unset: false,
         aliases: collect_aliases(module),
+        own_methods: collect_own_methods(module),
     };
     for item in &mut module.items {
         n.item(item);
@@ -50,12 +51,36 @@ pub fn number_exprs(module: &mut Module) -> HashMap<ExprId, crate::types::Resolv
 pub fn number_unset_exprs(module: &mut Module) -> HashMap<ExprId, crate::types::ResolvedType> {
     // Оффсет 2^30 — гарантированно выше первой нумерации (линейная с 1);
     // коллизии исключены без скана.
-    let mut n = Numberer { next: 1 << 30, lits: HashMap::new(), only_unset: true, aliases: Vec::new() };
+    let mut n = Numberer {
+        next: 1 << 30, lits: HashMap::new(), only_unset: true,
+        aliases: Vec::new(), own_methods: Vec::new(),
+    };
     for item in &mut module.items { n.item(item); }
     for pf in &mut module.peer_files {
         for item in &mut pf.items_here { n.item(item); }
     }
     n.lits
+}
+
+/// Registry 221.1 (plan 279 P31): the `(receiver type, method name)` pairs the
+/// unit declares itself, with the `@` of an instance method dropped.
+fn collect_own_methods(module: &Module) -> Vec<(String, String)> {
+    let of = |items: &[Item]| -> Vec<(String, String)> {
+        items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Fn(f) => f.receiver.as_ref().map(|r| {
+                    (r.type_name.clone(), f.name.trim_start_matches('@').to_string())
+                }),
+                _ => None,
+            })
+            .collect()
+    };
+    let mut out = of(&module.items);
+    for pf in &module.peer_files {
+        out.extend(of(&pf.items_here));
+    }
+    out
 }
 
 /// Registry 221.1 (plan 279 P31): the alias declarations a `Module` carries -- its
@@ -99,6 +124,11 @@ struct Numberer {
     /// (name, parameter names, `Y`). Read by `spell_expected` to spell the
     /// expected type of a bracket-less constructor through its aliases.
     aliases: Vec<(String, Vec<String>, TypeRef)>,
+    /// Registry 221.1 (plan 279 P31): every `(receiver type, method)` the unit
+    /// declares on its own -- `fn JsonObject.new()`. An alias that declares a
+    /// static method under a call's name keeps that call: `JsonObject.new()`
+    /// is its own constructor, not `IndexMap[str, JsonValue].new()`.
+    own_methods: Vec<(String, String)>,
 }
 
 impl Numberer {
@@ -282,28 +312,30 @@ impl Numberer {
     /// type) is left alone: the checker's `E_GENERIC_CTOR_UNTYPED` names it.
     fn spell_alias_callee(&mut self, e: &mut Expr) {
         let ExprKind::Call { func, .. } = &mut e.kind else { return };
-        // The rewritten receiver: (target type, its type arguments) and, for the
-        // path shape, the method name.
-        let spelled = match &func.kind {
-            ExprKind::Path(parts) if parts.len() == 2 => {
-                match self.spell_expected(std::slice::from_ref(&parts[0]), &[]) {
-                    Some((base, type_args)) if base != parts[0] => Some((base, type_args, Some(parts[1].clone()))),
-                    _ => None,
-                }
-            }
+        // The callee as written: (the alias it names, the arguments written on
+        // it, the method's name -- `None` for the explicit receiver, where the
+        // method sits in the `Member`).
+        let written = match &func.kind {
+            ExprKind::Path(parts) if parts.len() == 2 => Some((parts[0].clone(), Vec::new(), Some(parts[1].clone()))),
             ExprKind::Member { obj, .. } => match &obj.kind {
                 ExprKind::TurboFish { base, type_args, .. } => match &base.kind {
-                    ExprKind::Ident(n) => match self.spell_expected(std::slice::from_ref(n), type_args) {
-                        Some((target, args)) if target != *n => Some((target, args, None)),
-                        _ => None,
-                    },
+                    ExprKind::Ident(n) => Some((n.clone(), type_args.clone(), None)),
                     _ => None,
                 },
                 _ => None,
             },
             _ => None,
         };
-        let Some((base, type_args, method)) = spelled else { return };
+        let Some((alias, args, method)) = written else { return };
+        // The alias's own method of that name wins over the target's:
+        // `fn JsonObject.new()` makes `JsonObject.new()` that constructor.
+        if self.own_methods.contains(&(alias.clone(), method.clone().unwrap_or_default())) {
+            return;
+        }
+        let Some((base, type_args)) = self.spell_expected(std::slice::from_ref(&alias), &args) else { return };
+        if base == alias {
+            return;
+        }
         match method {
             Some(method) => self.rewrite_path_call(func, base, method, type_args),
             None => {
