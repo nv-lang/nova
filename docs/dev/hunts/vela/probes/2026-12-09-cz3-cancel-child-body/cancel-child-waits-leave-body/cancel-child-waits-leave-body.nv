@@ -1,0 +1,105 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT cancel child waits leave body ok
+// EXPECT_TIMEOUT_MS 20000
+//
+// Rule V5 of docs/dev/mn-coding-conventions.md section 16 (cancel is a
+// flag, not an action) and the owner's norm of section 16.1: an interrupted
+// wait leaves the body. Registry 221.1 (No.TBD), the Vela rework of
+// fibers.h. Companion of cancel_sleep_child_body_exits: there the wait is
+// a sleep, here every other kind, each one written inside a plain function
+// called from the body of a child -- the shape that has no frame owning the
+// interrupted block, where a note (No.2146) has no reader.
+//
+// One scope, one token, three children:
+//   recv:    ChanRx.recv, nobody sends
+//   mutex:   Mutex.lock on a mutex held from outside the scope
+//   accept:  TcpListener.accept on a loopback port of its own, nobody connects
+// Each is followed by a store into its own cell.
+//
+// The order is not stepped: a child that did not reach its wait when the
+// cancel lands meets the flag at the wait's entry, and the invariant is the
+// same one. The 200 ms sleep is the canceller's own delay, the one step of
+// the order.
+//
+// Invariants:
+//   1. the join returns;
+//   2. no child runs past its wait: the cancel ends the body of each;
+//   3. the held mutex keeps no waiter of the scope.
+
+module cancel_child_waits_leave_body_probe
+
+import std.net.{SocketAddr, TcpListener, real_net}
+import std.runtime.sync.{Mutex, AtomicBoolCell, mutex_waiter_count}
+import std.concurrency.nvchan.{Chan}
+import std.time.duration
+
+fn recv_waiter(rx ChanRx[int], ran AtomicBoolCell) -> () {
+    match rx.recv() {
+        Some(_) => ()
+        None => ()
+    }
+    ran.store(true)
+}
+
+fn mutex_waiter(m Mutex, ran AtomicBoolCell) -> () {
+    consume g = m.lock()
+    ran.store(true)
+}
+
+// The listener is the child's own: a consume value does not cross a spawn.
+fn accept_waiter(ran AtomicBoolCell) Io Net -> () {
+    consume lst = match TcpListener.bind(SocketAddr.loopback(0)) {
+        Ok(consume l)  => l
+        Err(_)         => panic("cancel_child_waits_leave_body: bind failed")
+    }
+    match lst.accept() {
+        Ok(consume s) => { s.close() }
+        Err(_) => ()
+    }
+    ran.store(true)
+}
+
+fn canceller(tok CancelToken) -> () {
+    200.to_millis().sleep()
+    tok.cancel("body of a child")
+}
+
+fn main() Io Time Net -> () {
+    with Net = real_net() {
+        ro ch = Chan[int].new(1)
+        ro held = Mutex.new()
+        ro ran_rx = AtomicBoolCell.new(false)
+        ro ran_mu = AtomicBoolCell.new(false)
+        ro ran_io = AtomicBoolCell.new(false)
+        ro tok = CancelToken.new()
+
+        consume h = held.lock()
+        supervised(cancel: tok) {
+            spawn { recv_waiter(ch.rx, ran_rx) }
+            spawn { mutex_waiter(held, ran_mu) }
+            spawn { accept_waiter(ran_io) }
+            spawn { canceller(tok) }
+        }
+
+        mut ok = true
+        if ran_rx.load() {
+            println("VIOLATION: a child ran past a receive of its cancelled scope")
+            ok = false
+        }
+        if ran_mu.load() {
+            println("VIOLATION: a child ran past Mutex.lock of its cancelled scope")
+            ok = false
+        }
+        if ran_io.load() {
+            println("VIOLATION: a child ran past TcpListener.accept of its cancelled scope")
+            ok = false
+        }
+        if mutex_waiter_count(held) != 0 {
+            println("VIOLATION: ${mutex_waiter_count(held)} waiter(s) left on the held mutex")
+            ok = false
+        }
+        if ok {
+            println("cancel child waits leave body ok")
+        }
+    }
+}
