@@ -1,0 +1,26 @@
+// EXPECT_STDOUT install|seed=1|after
+//
+// The lazy default handler of an effect (`_nova_handler_<E> = nova_gc_pin(<ctor>())`
+// in the generated dispatcher) is held only by its pin cell: the thread-local slot
+// is not a GC root. This installs the `Io` default handler before the main fiber
+// starts (a print in a module-level `ro` initializer), forces a collection, and
+// prints again. The registry 221.1 d184 entry: an optimised build of `nova_gc_pin`
+// dropped the store into the cell, so the first sweep reclaimed the pinned vtable
+// and the next print called a null pointer. Deterministic where the two
+// `d184_module_ro_*` carriers depend on a collection happening inside runtime
+// start-up.
+module standalone.gc_pin_default_handler_survives_collect
+
+fn gc_pin_install() -> int {
+    print("install|")
+    1
+}
+
+ro gc_pin_seed = gc_pin_install()
+
+fn main() Io -> () {
+    gc.collect()
+    print("seed=${gc_pin_seed}|")
+    gc.collect()
+    print("after|")
+}

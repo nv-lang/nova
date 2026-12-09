@@ -390,7 +390,16 @@ void* nova_gc_pin(void* p) {
         fflush(stderr);
         abort();
     }
-    *cell = p;
+    /* The cell never escapes this function: nothing in the program reads it
+     * back, only the collector does. `gc.h` declares GC_malloc_uncollectable
+     * with GC_ATTR_MALLOC, so an optimising C compiler is allowed to prove
+     * the store unreachable and drop it (registry 221.1, the d184 module `ro`
+     * release crash: the store was gone from the -O2 runtime, the cell stayed
+     * zero, the pinned default handler was swept and the next print of a
+     * program that printed before its main fiber jumped through NULL). The
+     * dev build kept the store, so the fixture was green there. A volatile
+     * store is the one form the optimizer must keep. */
+    *(void* volatile*)cell = p;
     return p;
 }
 
