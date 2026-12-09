@@ -1,0 +1,16 @@
+// Dozens of detached fibers parked on a channel receive at the exit.
+module standalone.probe_many_parked_detach
+
+import std.concurrency.nvchan.{Chan}
+
+fn waiter(ch ChanPair[int], i int) -> () {
+    ro _ = ch.rx.recv()
+    println("detach {i} got a value")
+}
+
+fn main() Detach -> () => {
+    mut ch = Chan[int].new(1)
+    for i in 0..40 { detach { waiter(ch, i) } }
+    100.to_millis().sleep()
+    println("main done")
+}

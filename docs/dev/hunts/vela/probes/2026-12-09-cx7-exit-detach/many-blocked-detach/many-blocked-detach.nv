@@ -1,0 +1,14 @@
+// Dozens of detached fibers alive at the exit, each blocked in a raw call.
+module standalone.probe_many_blocked_detach
+
+extern "C" fn sleep(secs int) -> int
+
+fn blocker(i int) -> () {
+    println("detach {i} started")
+    ro _ = sleep(30)
+}
+
+fn main() Io Detach -> () {
+    for i in 0..40 { detach { blocker(i) } }
+    println("main done")
+}

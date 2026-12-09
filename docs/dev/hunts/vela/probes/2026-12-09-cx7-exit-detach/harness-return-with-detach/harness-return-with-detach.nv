@@ -1,0 +1,11 @@
+// The exit reached from the return of the test harness: every test passed,
+// a detached fiber is still blocked when the harness's main returns.
+module standalone.probe_harness_return_with_detach
+
+extern "C" fn sleep(secs int) -> int
+
+fn blocker() -> () { ro _ = sleep(30) }
+
+test "passing" { assert(true) }
+
+test "leaves a blocked detached fiber" { detach { blocker() } }
