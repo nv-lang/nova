@@ -52,12 +52,14 @@
 
 ## Свидетельство
 
-Пробы: `NOVA_REPO_ROOT=<корень> bash docs/dev/hunts/vela/probes/2026-12-09-cx9-deferred-dispatch/second-wake-under-door/cmd.sh`.
+Пробы: `NOVA_REPO_ROOT=<корень> bash docs/dev/hunts/vela/probes/2026-12-09-cx9-deferred-dispatch/<проба>/cmd.sh`.
 «До» — патч откачен командой `git apply -R` на том же дереве.
 
 | Проба / фикстура | До (база `6853c5cde`) | С правкой |
 |---|---|---|
 | `second-wake-under-door` (проба, 10 запусков бинарника) | VIOLATION 0 из 10 | 10 из 10 |
+| `no-second-wake` (проба-различитель: та же фикстура без второго будения) | 10 из 10 | 10 из 10 — краснит именно второе будение, не само удержание |
+| `condvar-notify-twice` (проба: `notify_one` + `notify_all` из одной критической секции Condvar) | 10 из 10 | 10 из 10 — через примитив записи уже сняты,подхватывать нечего; красной стороны нет, проба — регрессионный свидетель |
 | `park_core_deferred_dispatch` (раннер, `--filter`) | 0 из 12 (и 0 из 6 до начала работы) | 12 из 12 |
 | то же, саботаж: `_nova_dwake_add` → `nova_goready(co)` сразу под замком | — | 10 из 10 зелёная: фикстура этот порядок не судит |
 | фильтры `park`, `wake`, `ready`, `mutex`, `lock`, `sema`, `condvar`, `wake_deferred`, `stress`, `cancel` | не гонялись | fail 0 в каждом |
