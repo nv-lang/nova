@@ -124,6 +124,10 @@ direct effects include `X`. Several effects in the block are separated
 by spaces, as in a function type's effect row; a comma is not a separator. It also rejects installing a handler
 for `X` in the block. If execution reaches a forbidden operation,
 the runtime stops it.
+
+The file attribute `#forbid Net Fs` forbids the listed effects in a
+file. Its effects are separated by spaces in the same way, and a comma
+is not a separator there either.
 [D63](decisions/04-effects.md#current-d63) ·
 [Runtime restriction test](../spec_tests/conformance/standalone/r1916_forbid_runtime_barrier.nv).
 

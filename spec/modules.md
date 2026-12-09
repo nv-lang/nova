@@ -23,6 +23,13 @@ that contains `src`. For example, in the `http_proxy_chain` directory,
 declares `module http_proxy_chain.app`.
 [D78](decisions/07-modules.md#current-d78)
 
+A file can carry the attribute `#forbid Net Fs` before its `module`
+declaration. It forbids the listed effects in that file. Several effects
+are separated by spaces, as in a `forbid` block; a comma is not a
+separator. The list ends with the line of the attribute: the next
+attribute or the declaration after it is not part of the list.
+[D29](decisions/07-modules.md#current-d29)
+
 [Nested module test](../spec_tests/conformance/standalone/nested_module_two_levels_pos.nv).
 
 ## Imports and re-exports

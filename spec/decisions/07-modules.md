@@ -444,12 +444,21 @@ breaking external API.
 
 #### File-level `#forbid` attribute (Plan 42 Sub-plan 42.1)
 
-Attribute `#forbid Eff1, Eff2` **перед** `module X` declaration
+> **Амендмент D63 2026-12-09, второе правило**
+> ([04-effects.md](04-effects.md#current-d63)): в атрибуте `#forbid` эффекты тоже
+> разделены пробелом, как в блоке `forbid`; запятая разделителем не является.
+> Основание: единый разделитель для списков эффектов во всех конструкциях.
+
+Attribute `#forbid Eff1 Eff2` **перед** `module X` declaration
 (Plan 42.16) applies к **этому файлу** (per-file scope). Все
-functions/tests в этом файле получают forbidden effects.
+functions/tests в этом файле получают forbidden effects. Separator между
+эффектами — пробел; запятая не является разделителем.
+
+**Граница списка.** Список эффектов заканчивается концом строки атрибута:
+следующий атрибут или объявление `module` в список не поглощается.
 
 ```nova
-#forbid Net, Fs
+#forbid Net Fs
 module admin
 
 // все fn в этом файле гарантированно не используют Net/Fs.
@@ -2292,7 +2301,7 @@ admin/
 2. Может содержать **ТОЛЬКО** module-level attributes — никаких
    `items` (Fn/Type/Const/Test/Let). Парсер не enforced'ит, но
    convention strict.
-3. `#forbid X, Y` — applied capability-check'ом ко всем functions
+3. `#forbid X Y` — applied capability-check'ом ко всем functions
    compiled module (включая peer'ы и transitive imports).
 4. `#doc "..."` — accumulated for [D101](#d101) → Plan 45 consumer.
 5. `#cfg(...)` — определяет active state ВСЕГО folder-module (если
