@@ -73,14 +73,19 @@ its own notes in `docs/dev/`.
 - The nvchan parker now waits for the waker to copy its token before
   releasing the hint slot for reuse. A Linux ThreadSanitizer job checks
   fiber parking, MPMC traffic, concurrent select and cancellation.
-- An optimized build no longer skips the cleanup of a `defer` or `consume`
-  scope when a throw, a cancel or an interrupt unwinds it. The scope's
-  bookkeeping flags are declared `volatile`: they are written after the
-  scope's `setjmp` and read after the `longjmp`, where C leaves a plain
-  local indeterminate (C11 7.13.2.1p3). A cancelled parked nvchan `select`
-  stayed registered on all its arms, its stale waiter swallowed the next
-  value and the following `recv()` hung (`nvchan_select_cancel` timed out
-  in 100 of 100 release runs; now 0 of 100).
+- An optimized build no longer serves a stale local after a `setjmp`
+  landing (registry 221.1 No.691). C leaves a local changed between the
+  `setjmp` and the `longjmp` indeterminate unless it is read back through a
+  volatile access; at -O2 the value came back from a restored register or a
+  cached load. The bookkeeping flags of `defer` and `consume` scopes are
+  `volatile`, and every landing pad of the generated C -- defer and consume
+  scopes, `with` handlers, the body guard and timeout frame of
+  `supervised`, fiber entries -- re-reads each `mut` local still in scope.
+  Before the fix a cancelled parked nvchan `select` stayed registered on all
+  its arms and the following `recv()` hung (`nvchan_select_cancel` timed out
+  in 100 of 100 release runs, now 0 of 100), and a cleanup read values from
+  before the body had written them. A release-mode lane,
+  `nova-release.yml`, runs the carrier fixtures.
 - Fixed fiber park/wake synchronization and a worker-slot ownership race
   at fiber exit.
 - Fixed nested option patterns losing the concrete generic sum type and
