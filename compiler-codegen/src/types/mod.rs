@@ -4343,6 +4343,10 @@ struct TypeCheckCtx<'a> {
     /// `types_get_here`. Замер площадок, которым это нужно, —
     /// docs/plans/repro/p705/README.md (23 из 71).
     current_file: std::cell::Cell<Option<crate::diag::FileId>>,
+    /// Plan 279 P31: depth of the walks over the BOUNDS of generic parameters.
+    /// A bound may name a generic protocol bare (`[T Iter]`); the value-position
+    /// door in `walk_typeref` is suspended while a bound is walked.
+    bound_walk_depth: std::cell::Cell<u32>,
     /// [#441] Объявленная нагрузка `Fail[E]` той функции, чьё тело
     /// проверяется сейчас. `None` означает «не судим» — см.
     /// `declared_fail_payload`, там перечислены все случаи воздержания.
@@ -5536,6 +5540,7 @@ impl<'a> TypeCheckCtx<'a> {
         TypeCheckCtx { arity, entry_type_files, sig, synth_methods, blanket_method_names, module_const_names, types: TypeTable::new(types, colliding_type_names.clone()), const_types, assoc_const_types, coerce_pairs, generic_coerce_patterns, current_coerce_decl_span: std::cell::RefCell::new(None), variant_owners, file_local_types, file_imports, file_fn_imports, import_alias_refs: module.import_alias_refs.clone(), wide_int_spans: module.wide_int_spans.clone(), file_paths,
             colliding_type_names, imported_modules,
             current_file: std::cell::Cell::new(None),
+            bound_walk_depth: std::cell::Cell::new(0),
             current_fail_payload: std::cell::RefCell::new(None),
             import_prefix_to_module_last,
             entry_imported_modules,
@@ -7636,7 +7641,9 @@ impl<'a> TypeCheckCtx<'a> {
         // Bounds и defaults generic-параметров.
         for g in &fd.generics {
             for b in &g.bounds {
+                self.bound_walk_depth.set(self.bound_walk_depth.get() + 1);
                 self.walk_typeref(b, &gs, errors);
+                self.bound_walk_depth.set(self.bound_walk_depth.get() - 1);
             }
             if let Some(d) = &g.default {
                 self.walk_typeref(d, &gs, errors);
@@ -7736,7 +7743,9 @@ impl<'a> TypeCheckCtx<'a> {
         self.add_bound_introduced_vars(&td.generics, &mut gs); // #971, D355
         for g in &td.generics {
             for b in &g.bounds {
+                self.bound_walk_depth.set(self.bound_walk_depth.get() + 1);
                 self.walk_typeref(b, &gs, errors);
+                self.bound_walk_depth.set(self.bound_walk_depth.get() - 1);
             }
             if let Some(d) = &g.default {
                 self.walk_typeref(d, &gs, errors);
@@ -8823,6 +8832,25 @@ impl<'a> TypeCheckCtx<'a> {
                 // когда аргументы УКАЗАНЫ, но их число неверно.
                 if actual > 0 && actual != info.count {
                     errors.push(arity_diag(name, &info, actual, *span));
+                }
+                // Plan 279 P31 (registry 221.1, the class found by P35): the BARE
+                // name of a generic protocol in a value position -- a parameter, a
+                // local, a field, a return type, at any depth of the type. Nothing
+                // can infer the arguments of a value type, so this is the ordinary
+                // arity refusal; before it the protocol arm answered `Any`, `nova
+                // check` was green and the C carried the protocol's box without
+                // its arguments (an unbound `Nova_T` where a member names the
+                // parameter). The instantiated form stays legal: a concrete type
+                // implementing the protocol is boxed into it
+                // (`m221_protocolbox_callarg_ok`). A BOUND is not a value
+                // position (`fn[I Next[T]]`, D72).
+                if actual == 0
+                    && self.bound_walk_depth.get() == 0
+                    && self.types_get_here(name).is_some_and(|td| {
+                        matches!(td.kind, TypeDeclKind::Protocol { .. }) && !td.generics.is_empty()
+                    })
+                {
+                    errors.push(arity_diag(name, &info, 0, *span));
                 }
             }
             TypeRef::Array(inner, _) | TypeRef::FixedArray(_, inner, _) => {
@@ -33309,6 +33337,25 @@ fn arity_diag(name: &str, info: &ArityInfo, actual: usize, span: Span) -> Diagno
     }
 }
 
+/// Plan 279 P31 (registry 221.1, the class found by P35): the refusal for a
+/// LITERAL of a generic protocol -- `count` is the number of the protocol's type
+/// parameters. The instantiated protocol itself is a legal value type (a
+/// concrete type implementing it is boxed into it); the literal is what the
+/// backend cannot lower.
+fn generic_protocol_value_diag(name: &str, count: usize, span: Span) -> Diagnostic {
+    Diagnostic::new(
+        format!(
+            "[E_GENERIC_PROTOCOL_VALUE] a protocol literal of a generic protocol is not \
+             supported: `{name}` is declared with {count} type parameter{} and the box of \
+             the literal would reach C without them, as an unbound type parameter. Pass a \
+             concrete type that implements the protocol instead -- a parameter \
+             `{name}[...]` takes one.",
+            if count == 1 { "" } else { "s" },
+        ),
+        span,
+    )
+}
+
 /// Plan 101.4 (D145 Ред. 5): protocol composition validation.
 ///
 /// Проверяет три инварианта на `type X protocol { use Y  use Z  ... }`:
@@ -35193,6 +35240,16 @@ impl<'a> BoundCtx<'a> {
             }
             return;
         };
+        // Plan 279 P31: a literal of a GENERIC protocol is the one value this
+        // compiler cannot lower (see `generic_protocol_value_diag`): the box of
+        // `protocol Src[int] { ... }` is named without its arguments and a member
+        // naming the parameter is emitted with an unbound `Nova_T`, while `nova
+        // check` stayed green. Refused at the literal, annotated or not.
+        if let Some(count) = self.type_decls.get(&name).map(|td| td.generics.len())
+            .filter(|count| *count > 0)
+        {
+            errors.push(generic_protocol_value_diag(&name, count, span));
+        }
         // Static-method-impl rejection (Ф.4.3).
         for spec_m in spec_methods.iter() {
             if spec_m.is_static {
