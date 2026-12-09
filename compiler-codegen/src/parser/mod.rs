@@ -8,13 +8,6 @@ use crate::ast::*;
 use crate::diag::{Diagnostic, Span};
 use crate::lexer::{Token, TokenKind};
 
-/// D63 amendment 2026-12-09: both `forbid` constructs -- the block and the
-/// file attribute `#forbid` -- separate their effects by a space.
-const FORBID_COMMA_HINT: &str =
-    "effects in a `forbid` list are separated by a space, not a comma: \
-     write `forbid Net Fs { ... }` (a block) or `#forbid Net Fs` (a file \
-     attribute) (D63 amendment 2026-12-09).";
-
 /// Plan 164 Ф.1 (D268 amend): helper — extract the bare protocol name from
 /// an impl-spec string that may carry generic args, e.g.:
 ///   "Next"       → "Next"
@@ -1443,16 +1436,13 @@ impl Parser {
 
             if is_forbid {
                 self.bump(); // forbid
-                // Space-separated names (D63 amendment 2026-12-09, second
-                // rule); the list ends at the end of the attribute's line.
                 let mut effects: Vec<String> = Vec::new();
                 loop {
                     let (name, _) = self.parse_ident()?;
                     effects.push(name);
-                    if let Some(comma) = self.eat(&TokenKind::Comma) {
-                        return Err(Diagnostic::new(FORBID_COMMA_HINT, comma.span));
-                    }
-                    if !matches!(self.peek().kind, TokenKind::Ident(_)) {
+                    if matches!(self.peek().kind, TokenKind::Comma) {
+                        self.bump();
+                    } else {
                         break;
                     }
                 }
@@ -12581,20 +12571,17 @@ impl Parser {
         ))
     }
 
-    /// `forbid X1 X2 ... { body }` — capability sandbox (D63).
+    /// `forbid X1, X2, ... { body }` — capability sandbox (D63).
     fn parse_forbid(&mut self) -> Result<Expr, Diagnostic> {
         let start = self.expect(&TokenKind::KwForbid)?.span;
-        // The effects are separated by spaces, as in a function type's effect
-        // row (D63 amendment 2026-12-09): one or more names up to the `{`.
+        // Список эффектов через запятую до открывающего `{`.
         let mut effects = Vec::new();
         loop {
             effects.push(self.parse_type()?);
-            if let Some(comma) = self.eat(&TokenKind::Comma) {
-                return Err(Diagnostic::new(FORBID_COMMA_HINT, comma.span));
-            }
-            if !matches!(self.peek().kind, TokenKind::Ident(_)) {
+            if self.eat(&TokenKind::Comma).is_none() {
                 break;
             }
+            self.skip_newlines();
         }
         let body = self.parse_block()?;
         let end = body.span;

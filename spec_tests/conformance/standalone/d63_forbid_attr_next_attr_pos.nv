@@ -1,10 +1,10 @@
 // EXPECT_STDOUT next-attr clean=7
 //
-// Plan 279 P33 (D63 amendment 2026-12-09, second rule): the effect list of the
-// file attribute `#forbid` ends at the end of the attribute's line. The next
+// Plan 279 P33: the effect list of the file attribute `#forbid` (a comma
+// list, D63) ends at the end of the attribute's line. The next
 // attribute is not swallowed into the list, and neither is the `module`
 // declaration.
-#forbid D63Net D63Fs D63Db
+#forbid D63Net, D63Fs, D63Db
 #doc "d63: a #forbid list ends at its line, the next attribute is its own"
 module standalone.d63_forbid_attr_next_attr_pos
 

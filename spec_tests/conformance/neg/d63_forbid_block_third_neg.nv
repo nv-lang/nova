@@ -1,7 +1,7 @@
 // EXPECT_COMPILE_ERROR forbidden by enclosing `forbid D63Db` block (D63)
 //
-// Plan 279 P33 (D63 amendment 2026-12-09): a `forbid` block lists its effects
-// separated by SPACES. A call that needs the LAST (third) effect of the list
+// Plan 279 P33: a `forbid` block lists its effects separated by commas (D63).
+// A call that needs the LAST (third) effect of the list
 // is refused inside the block, exactly like one that needs the first.
 module neg.d63_forbid_block_third_neg
 
@@ -27,7 +27,7 @@ fn d63_query() D63Db -> int =>
     D63Db.query()
 
 fn d63_sandbox() -> int {
-    forbid D63Net D63Fs D63Db {
+    forbid D63Net, D63Fs, D63Db {
         // nova:expect function `d63_query` requires effect `D63Db` -- the last effect of the list is refused inside the block (D63)
         d63_query()
     }
