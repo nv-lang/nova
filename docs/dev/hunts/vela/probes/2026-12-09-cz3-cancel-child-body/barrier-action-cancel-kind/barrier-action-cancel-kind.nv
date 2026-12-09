@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// NOT A FIXTURE: barrier_action_cancelled_breaks_round without Supervisor =
+// stop. The expected line is never printed on either tree; the probe reads the
+// first line of the exit instead (cmd.sh).
+//
+// Registry 221.1 (№TBD): the action of the last arrival of
+// Barrier.wait_with_action() was cut short by a cancel of its fiber. An
+// interrupted wait does not throw where it stands (No.2146), so the
+// action returned "normally" and the round was published as complete
+// with its action half run. Same class as the Once body marked DONE
+// after a cancelled body, on another primitive.
+//
+//   A: wait() -> parked
+//   B: wait_with_action(action), last arrival; the action parks on a
+//      10 s sleep; B's scope is cancelled: the sleep returns
+//
+// After the fix the action's leave breaks the round: A is woken with
+// broken=true and its wait() throws instead of returning an index. Both
+// live under Supervisor=stop, so the failures are contained at the fibre
+// boundary and the cells are readable. B's own CANCEL is delivered by
+// the frame of its block.
+//
+// The sleep before the cancel is room for the action to reach its own
+// sleep, never a step of the order: the cancel lands at 300 ms and the
+// action's sleep is 10 s.
+
+module barrier_action_cancel_kind_probe
+
+import std.runtime.sync.{Barrier, AtomicBoolCell}
+import std.concurrency.nvchan.{Chan}
+import std.time.duration
+
+fn sleeping_action() -> () {
+    // Returns early once the scope is cancelled.
+    10000.to_millis().sleep()
+}
+
+fn first_waiter(mut bar Barrier, returned AtomicBoolCell) -> () {
+    ro idx = bar.wait()
+    // The round is broken: wait() must throw, nothing below may run.
+    returned.store(true)
+}
+
+fn last_arrival(mut bar Barrier, go ChanRx[int]) -> () {
+    match go.recv() {
+        Some(_) => ()
+        None => ()
+    }
+    ro idx = bar.wait_with_action(sleeping_action)
+}
+
+fn main() {
+    mut bar = Barrier.new(2)
+    ro tok = CancelToken.new()
+    ro returned = AtomicBoolCell.new(false)
+    ro go = Chan[int].new(1)
+
+        supervised {
+            spawn { first_waiter(bar, returned) }
+            spawn {
+                supervised(cancel: tok) {
+                    spawn { last_arrival(bar, go.rx) }
+                }
+            }
+            spawn {
+                // Room for A to park, then B becomes the last arrival.
+                100.to_millis().sleep()
+                go.tx.send(1)
+                // Room for the action to reach its sleep.
+                200.to_millis().sleep()
+                tok.cancel("barrier action cancel probe")
+            }
+        }
+
+    mut ok = true
+    if returned.load() {
+        println("VIOLATION: A returned from a round whose action was cancelled")
+        ok = false
+    }
+    if !bar.is_broken() {
+        println("VIOLATION: the barrier is not broken after its action was cancelled")
+        ok = false
+    }
+    if ok {
+        println("barrier action cancelled breaks round ok")
+    }
+}
