@@ -355,6 +355,13 @@ static inline void nova_goready(mco_coro* co) {
  *    holds there (OBS_STALE: another fiber) and plays the cancel that
  *    reaches the slot in that window (nova_sched_cancel_pending_slot, the
  *    per-slot body of the cancel fan-out).
+ *  - PMUTEX_UNLOCK (park_door_arm(7)): the arming fiber's thread stops
+ *    right before the write of its next park mutex release (sync.h,
+ *    nova_park_mutex_unlock) until a contender has published that it
+ *    sleeps on that word, plus 100 ms for it to reach the kernel. The
+ *    late sleeper of a release: the one that appeared after the
+ *    releaser's last read. The hook is _nova_test_park_mutex_unlock_door
+ *    (runtime.c); `scope` names the arming fiber.
  *  - SLOT_FREED (park_door_arm(3)): no stop. The hook in
  *    nova_scope_free_slot reports that a fiber gave its slot back (any
  *    queue: the slot lives in the home worker's queue) -- the event after
@@ -444,7 +451,8 @@ static inline nova_unit nova_fn_park_door_arm(nova_int point) {
     _nova_test_park_door_state.slot  = _nova_active_slot;
     /* Point 6 names the ARMING fiber in `scope`: its own dispatches (a
      * sleep of the waker under its lock) pass the door untouched. */
-    if (point == NOVA_TEST_PARK_DOOR_DEFER_WAKE)
+    if (point == NOVA_TEST_PARK_DOOR_DEFER_WAKE ||
+        point == NOVA_TEST_PARK_DOOR_PMUTEX_UNLOCK)
         _nova_test_park_door_state.scope = (void*)mco_running();
     /* Point 3 adds its bit to what is already there: a fixture arms it
      * while the report of point 1 is still waiting for its reader. */
