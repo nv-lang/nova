@@ -5475,9 +5475,11 @@ typedef struct NovaSleepState {
     struct NovaSleepState**   pprev_in_scope;  /* O(1) unlink — pointer to predecessor's next */
     /* Vela В2: THE WAITER'S POINTER, captured when the sleep is armed. The
      * close_cb wakes by it (nova_goready) -- not through the slot, where a
-     * reused slot would name another fiber. Alive for the whole sleep: the
-     * fiber does not leave park_until before CLOSED, and one close_cb
-     * comes for one st. */
+     * reused slot would name another fiber. Alive until the wake: the
+     * fiber does not leave park_until before CLOSED, one close_cb comes
+     * for one st, and the close_cb wakes BEFORE it publishes CLOSED
+     * (nova_goready_publish, nova_sched.h) -- after CLOSED the fiber may
+     * return, die and have its memory reused. */
     mco_coro*                 expected_co;
     /* [221.1 #2046] driver-global armed-sleep list for the overdue-timer
      * watchdog (driver.c) — separate from the per-cancel-scope list above;
@@ -5487,6 +5489,13 @@ typedef struct NovaSleepState {
     struct NovaSleepState*    wd_next;
     struct NovaSleepState**   wd_pprev;   /* O(1) unlink, same idiom as above */
     uint64_t                  wd_due_ms;
+    /* Vela В2: the identity of the CANCEL_TIMER job the sleeper queued
+     * against this sleep (the job's own address), NULL when it queued
+     * none. The job outlives the frame it was queued from -- the fiber
+     * leaves once another path closed the timer -- so the driver resolves
+     * the job's node through its armed list and this identity, never
+     * through the bare pointer (driver.c, _nova_driver_handle_cancel_timer). */
+    void*                     cancel_job;
 } NovaSleepState;
 
 /* Forward-decl close_cb для использования в timer_cb / stop_cb. */
@@ -5982,7 +5991,17 @@ static inline void _nova_sleep_via_driver(NovaFiberQueue* scope, int slot,
         if (cjob) {
             cjob->kind = NOVA_DRV_JOB_CANCEL_TIMER;
             cjob->u.cancel_timer.st = &st;
+            cjob->u.cancel_timer.scope = cancel_scope;
+            /* Published before the job can be processed: the driver's
+             * identity check reads it under its own list (NovaSleepState.
+             * cancel_job). The count keeps cancel_scope's frame alive until
+             * the driver is done with it (_nova_cancel_via_driver). */
+            st.cancel_job = cjob;
+            nova_aint_inc(&cancel_scope->pending_driver_jobs);
             if (nova_driver_submit_job(cjob) != 0) {
+                (void)__atomic_fetch_sub(&cancel_scope->pending_driver_jobs, 1,
+                                         __ATOMIC_ACQ_REL);
+                st.cancel_job = NULL;
                 free(cjob);
                 /* driver gone; stage = NEW, park predicate loops until
                  * timer fires naturally (worst-case: full sleep duration) */
