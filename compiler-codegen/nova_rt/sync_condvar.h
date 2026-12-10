@@ -449,7 +449,9 @@ static inline Nova_WaitResult* Nova_Condvar_method_wait_for(
         _nova_condvar_dequeue_locked(cv, &w);
         nova_park_mutex_unlock(&cv->mu);
         free(handle);
-        Nova_Mutex_method_lock(m);
+        /* The caller never released m: the park would have. Re-locking a
+         * non-reentrant mutex its owner holds queued the fiber behind
+         * itself for good (registry 221.1 №TBD). */
         return nova_make_WaitResult_TimedOut();
     }
     rc = nova_timer_start_rel(&handle->timer, _nova_condvar_tlf_timer_cb, delay_ms);
@@ -457,7 +459,7 @@ static inline Nova_WaitResult* Nova_Condvar_method_wait_for(
         _nova_condvar_dequeue_locked(cv, &w);
         nova_park_mutex_unlock(&cv->mu);
         uv_close((uv_handle_t*)&handle->timer, _nova_condvar_tlf_close_cb);
-        Nova_Mutex_method_lock(m);
+        /* Same as above: m is still held by the caller. */
         return nova_make_WaitResult_TimedOut();
     }
 
