@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT value 7 from the live arm
+//
+// D94: a close of ONE arm's channel while the select is parked is not the
+// select's outcome — the other arm is still live, the select keeps
+// waiting and its value is taken. Guards the fix of
+// select_close_while_parked_panic against panicking on the first close:
+// «all channels closed» needs every value arm closed and empty. Before
+// the fix the close-side wake ended the statement with no arm: the value
+// sent to the live arm 20 ms later was never received (stdout «fell
+// through», exit 0).
+//
+// The sleeps are the parking gap and the separation of the two events: a
+// channel has no test door (the «queued» door exists for Mutex only).
+
+module standalone.select_close_while_parked_live_arm
+
+import std.time.duration
+
+fn close_later(tx ChanWriter[int], d Duration) -> () {
+    d.sleep()
+    tx.close()
+}
+
+fn send_later(tx ChanWriter[int], v int, d Duration) -> () {
+    d.sleep()
+    tx.send(v)
+}
+
+fn main() Io -> () {
+    ro c = Channel[int].new(1)
+    ro d = Channel[int].new(1)
+    supervised {
+        spawn {
+            close_later(c.tx, 20.to_millis())
+            send_later(d.tx, 7, 20.to_millis())
+        }
+        select {
+            Some(v) = c.rx => { println("c ${v}") }
+            Some(v) = d.rx => { println("value ${v} from the live arm") }
+        }
+    }
+    assert(d.tx.try_send(8) == true)
+    assert(d.rx.recv() == Some(8))
+}

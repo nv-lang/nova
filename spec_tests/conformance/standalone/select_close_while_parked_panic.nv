@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_RUNTIME_PANIC select: all channels closed
+//
+// D94 rule 7, the twin of select_all_closed for a close that lands AFTER
+// the park: two `Some(v)` arms wait for values; both channels are closed
+// one after the other while the select is parked. Before the park that
+// state panics «all channels closed»; after the park it must end the same
+// way. The close-side wake transfers nothing (channels.h, writer_close), so
+// neither arm is fired nor satisfiable: the select has no outcome left.
+// Before the fix the select returned from the park and fell through the
+// whole statement — no arm, no panic (stdout «fell through», exit 0).
+//
+// The 20 ms sleeps are the parking gap and the separation of the two
+// closes: a channel has no test door (the «queued» door exists for Mutex
+// only). The outcome does not depend on the order — a close that lands
+// before the park is seen by the pre-check, with the same message.
+
+module standalone.select_close_while_parked_panic
+
+import std.time.duration
+
+fn close_later(tx ChanWriter[int], d Duration) -> () {
+    d.sleep()
+    tx.close()
+}
+
+fn main() Io -> () {
+    ro c = Channel[int].new(1)
+    ro d = Channel[int].new(1)
+    supervised {
+        spawn {
+            close_later(c.tx, 20.to_millis())
+            close_later(d.tx, 20.to_millis())
+        }
+        select {
+            Some(v) = c.rx => { println("c ${v}") }
+            Some(v) = d.rx => { println("d ${v}") }
+        }
+        println("fell through")
+    }
+    println("after")
+}

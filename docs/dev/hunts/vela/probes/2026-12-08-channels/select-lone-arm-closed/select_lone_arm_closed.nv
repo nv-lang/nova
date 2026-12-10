@@ -1,0 +1,29 @@
+// probe 2a: INTRINSIC channel, lone Some arm in the scope body, closed while parked
+module standalone.select_lone_arm_closed
+
+import std.time.duration
+
+fn close_later(tx ChanWriter[int], d Duration) -> () {
+    d.sleep()
+    tx.close()
+}
+
+fn send_later(tx ChanWriter[int], v int, d Duration) -> () {
+    d.sleep()
+    tx.send(v)
+}
+
+fn main() Io -> () {
+    ro ch = Channel[int].new(1)
+    ro tx = ch.tx
+    ro rx = ch.rx
+    println("before supervised")
+    supervised {
+        println("in body")
+        select {
+            Some(v) = rx => { println("got ${v}") }
+        }
+        println("select returned without a branch")
+    }
+    println("after")
+}

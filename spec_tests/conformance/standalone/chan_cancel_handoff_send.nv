@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT send handoff survives the cancel
+// ENV NOVA_MAXPROCS=1
+//
+// Registry 221.1 №2159, the handed-value half, the sender's side; wait
+// rule В6. A sender is parked in `send()` over a full channel; a receiver
+// takes the buffered value and the parked sender's value is promoted into
+// the buffer — CAS on `fired` — and the scope is cancelled before the
+// sender resumes. Before the fix the sender checked the cancel first and
+// threw CANCEL for a transfer that had already happened (`returned 0,
+// the value is in the channel`).
+//
+// One worker makes the order a scheduling fact (see the recv twin).
+
+module standalone.chan_cancel_handoff_send
+
+import std.runtime.sync.{AtomicInt}
+import std.time.duration
+
+fn take_then_cancel(rx ChanReader[int], d Duration, tok CancelToken, mut seen AtomicInt) -> () {
+    d.sleep()
+    match rx.recv() {
+        Some(y) => { seen.store(y) }
+        None => { seen.store(-1) }
+    }
+    tok.cancel("handoff probe")
+}
+
+fn main() Io -> () {
+    ro ch = Channel[int].new(1)
+    ro tok = CancelToken.new()
+    mut returned_true = AtomicInt.new(0)
+    mut seen = AtomicInt.new(0)
+    ch.tx.send(1)
+    supervised(cancel: tok) {
+        spawn {
+            if ch.tx.send(42) {
+                returned_true.store(1)
+            } else {
+                returned_true.store(2)
+            }
+        }
+        spawn { take_then_cancel(ch.rx, 20.to_millis(), tok, seen) }
+    }
+    assert(seen.load() == 1)
+    // The transfer happened: the sender says so, and the value is there.
+    assert(returned_true.load() == 1)
+    assert(ch.rx.recv() == Some(42))
+    println("send handoff survives the cancel")
+}

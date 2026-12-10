@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT recv handoff survives the cancel
+// ENV NOVA_MAXPROCS=1
+//
+// Registry 221.1 №2159, the handed-value half; wait rule В6 (one outcome
+// per wait, readiness beats cancellation). A receiver is parked in
+// `recv()`; a sender hands it the value — CAS on `fired`, the value copied
+// into the waiter, `send()` returns true — and the scope is cancelled
+// before the receiver resumes. Before the fix the receiver checked the
+// cancel first and threw CANCEL: the sender had reported a sent value that
+// reached nobody (`got 0, sent 1, channel empty`).
+//
+// One worker makes the order a scheduling fact rather than a race: the
+// sender's `send()` and `tok.cancel()` run back to back, and the woken
+// receiver is resumed only afterwards. The 20 ms sleep is the parking gap
+// (a channel has no test door); the hand-off and the cancel are separated
+// by nothing on purpose — that adjacency is the defect's window.
+// Measured without the fix on 20 workers as well: 4 of 4 lose the value.
+
+module standalone.chan_cancel_handoff_recv
+
+import std.runtime.sync.{AtomicInt}
+import std.time.duration
+
+fn deliver_then_cancel(tx ChanWriter[int], d Duration, tok CancelToken, mut sent AtomicInt) -> () {
+    d.sleep()
+    if tx.send(42) {
+        sent.store(1)
+    } else {
+        sent.store(0)
+    }
+    tok.cancel("handoff probe")
+}
+
+fn main() Io -> () {
+    ro ch = Channel[int].new(1)
+    ro tok = CancelToken.new()
+    mut got = AtomicInt.new(0)
+    mut sent = AtomicInt.new(0)
+    supervised(cancel: tok) {
+        spawn {
+            match ch.rx.recv() {
+                Some(x) => { got.store(x) }
+                None => { got.store(-1) }
+            }
+        }
+        spawn { deliver_then_cancel(ch.tx, 20.to_millis(), tok, sent) }
+    }
+    assert(sent.load() == 1)
+    // The value the sender paid for was delivered exactly once.
+    assert(got.load() == 42)
+    assert(ch.rx.try_recv() == None)
+    println("recv handoff survives the cancel")
+}

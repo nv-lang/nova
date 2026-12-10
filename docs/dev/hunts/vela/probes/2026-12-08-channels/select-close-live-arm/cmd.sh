@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Проба «select-close-live-arm»: собрать пробу из дерева $NOVA_REPO_ROOT и запустить. Фикстура — гостья из spec_tests/conformance/standalone/.
+# Выход 0 — ожидаемый исход; 1 — нарушение (в том числе висение: код 124).
+# Никакого собранного бинаря не несёт.
+set -uo pipefail
+ROOT="${NOVA_REPO_ROOT:?укажи корень репозитория}"
+HERE="$(cd "$(dirname "$0")" && pwd)"
+BIN="$(mktemp -d)"; trap 'rm -rf "$BIN"' EXIT
+cd "$ROOT" || exit 9
+"$ROOT/nova-cli/target/release/nova" build "$ROOT/spec_tests/conformance/standalone/select_close_while_parked_live_arm.nv" -o "$BIN/probe" >/dev/null 2>&1 || { echo "проба: сборка не удалась"; exit 1; }
+out="$(timeout 20 "$BIN/probe" 2>&1)"; rc=$?
+[ "$rc" -eq 0 ] || { echo "проба: код $rc (124 = висение)"; exit 1; }
+printf '%s' "$out" | grep -qF 'value 7 from the live arm' || { echo "проба: unexpected output: $out"; exit 1; }
+echo "проба ok"
