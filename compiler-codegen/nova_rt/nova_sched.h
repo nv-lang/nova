@@ -607,9 +607,20 @@ static inline void nova_gopark(void (*unlock_fn)(void*), void* unlock_arg,
     mco_yield(co);
     /* Resumed: the scheduler already drained the unlock (yield path), and
      * the resumer's door (IDLE -> RUNNING) has put the word back to
-     * RUNNING. Nothing is left over from the wait on the fiber. */
-    _nova_park_unlock_fn  = NULL;
-    _nova_park_unlock_arg = NULL;
+     * RUNNING. Nothing is left over from the wait on the fiber.
+     *
+     * The pair is NOT cleared here (Vela В3; registry 1988, the class of
+     * the park-unlock TLS slot). It was stashed on the thread the fiber
+     * parked on, and that same thread drained it -- read, cleared, called
+     * -- in nova_resume_fiber, right after mco_yield returned to it and
+     * before any dispatch of this fiber. A clear here runs on whichever
+     * thread resumes the fiber, which may be another one: it writes that
+     * thread's pair, which is already empty. So the store was never
+     * needed, and it was the one access to the pair from a thread other
+     * than the one that owns it: an address of this pair held across the
+     * yield (the optimizer is free to keep one in a register) would have
+     * cleared the parking thread's slot instead -- a lost deferred
+     * unlock. Without it the pair is touched by its own thread only. */
 }
 
 /* ─── The wait registry: park under (scope, slot), wake by pointer ────
