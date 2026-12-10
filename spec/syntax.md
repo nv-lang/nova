@@ -1119,6 +1119,12 @@ forms `[]T` and `[N]T`.
 [D16](decisions/03-syntax.md#current-d16) · [D72](decisions/02-types.md#current-d72) ·
 [D27](decisions/03-syntax.md#current-d27).
 
+A generic protocol in a value position is written in full, as `Src[int]`.
+The bare name `Src` and a literal with type arguments,
+`protocol Src[int] { … }`, are errors: `E7310` and
+`E_GENERIC_PROTOCOL_VALUE`. A bound is not a value position.
+[D72](decisions/02-types.md#current-d72).
+
 Bounds filter overload candidates. A candidate is rejected when
 its substitution fails the bound. If several candidates remain,
 D84 and D464 govern selection. The special choice between otherwise
