@@ -1,0 +1,156 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT masked cancel rwlock write ok
+//
+// Rule V6 of docs/dev/mn-coding-conventions.md section 16 (one outcome per
+// wait): registry 221.1 (№TBD), the masked-cancel half of the translated
+// waits. A writer in RwLock.write() behind a reader is cancelled while the cancel mask is on: the cancel
+// fan-out wakes the fiber with a bare wake, and the resume path must not
+// take that wake for a handoff.
+//
+// The mask is reachable from user code only inside the cleanup of a
+// consume value, so the wait lives in the cleanup of Shield and the
+// primitive is one of its fields. The three possible faults, each pinned
+// by its own cell:
+//   1. the wait returns before the holder's release (a bare wake taken
+//      for a handoff; for fiber_park_until: before the predicate is true);
+//   2. the primitive is left inconsistent when every fiber is done
+//      (a leaked lock, a queued record of a finished call);
+//   3. the deferred cancel is lost: the waiter runs past its next suspend
+//      point after the cleanup.
+//
+// Right behaviour: A parks again, gets the real handoff, finishes its
+// cleanup and only then takes its CANCEL. Only A is inside the cancelled
+// scope; the holder and the controller live outside it.
+
+module standalone.masked_cancel_rwlock_write
+
+import std.runtime.sync.{RwLock, AtomicBoolCell}
+import std.concurrency.nvchan.{Chan}
+import std.time.duration
+
+// A cancel shield: its cleanup runs one blocking wait under the cancel
+// mask. This is the only way a user program reaches a wait with the mask on.
+type Shield consume {
+    rw RwLock,
+    released AtomicBoolCell,
+    early AtomicBoolCell,
+    done AtomicBoolCell,
+    ready ChanTx[int],
+    go_a ChanRx[int],
+}
+
+fn Shield consume @cleanup(_outcome ScopeOutcome) -> () => {
+    // `ready` goes out under the mask: the cancel cannot land before it.
+    self.ready.send(1)
+    consume g = self.rw.write()
+    if !self.released.load() {
+        self.early.store(true)
+    }
+    self.done.store(true)
+}
+
+fn waiter_a(rw RwLock, released AtomicBoolCell, early AtomicBoolCell, done AtomicBoolCell, ready ChanTx[int], go_a ChanRx[int], gate ChanRx[int], resume ChanRx[int], ran_past AtomicBoolCell) -> () {
+    consume s = Shield { rw, released, early, done, ready, go_a } {
+        match gate.recv() {
+            Some(_) => ()
+            None => ()
+        }
+    }
+    // The cancel was deferred by the mask: the next suspend point must
+    // deliver it. Nothing below that point may run.
+    match resume.recv() {
+        Some(_) => ()
+        None => ()
+    }
+    ran_past.store(true)
+}
+
+fn holder(rw RwLock, go ChanRx[int], released AtomicBoolCell, held ChanTx[int]) -> () {
+        consume hg = rw.read()
+    held.send(1)
+    match go.recv() {
+        Some(_) => ()
+        None => ()
+    }
+    released.store(true)
+    hg.unlock()
+}
+
+fn main() {
+    ro tok = CancelToken.new()
+    ro rw = RwLock.new()
+    ro ready = Chan[int].new(1)
+    ro go = Chan[int].new(1)
+    ro held = Chan[int].new(1)
+    ro go_a = Chan[int].new(1)
+    ro resume = Chan[int].new(1)
+    ro released = AtomicBoolCell.new(false)
+    ro early = AtomicBoolCell.new(false)
+    ro done = AtomicBoolCell.new(false)
+    ro ran_past = AtomicBoolCell.new(false)
+    ro bad_order = AtomicBoolCell.new(false)
+
+    supervised {
+        spawn {
+            supervised(cancel: tok) {
+                spawn { waiter_a(rw, released, early, done, ready.tx, go_a.rx, go_a.rx, resume.rx, ran_past) }
+            }
+        }
+        spawn { holder(rw, go.rx, released, held.tx) }
+        spawn {
+    match held.rx.recv() {
+        Some(_) => ()
+        None => ()
+    }
+    go_a.tx.send(1)
+            match ready.rx.recv() {
+                Some(_) => ()
+                None => ()
+            }
+    // Room for A to park in the wait. Not a step of the order: the cancel
+    // is delivered under the mask whenever it lands (A entered the cleanup
+    // before `ready`), and on a fixed runtime the result does not depend
+    // on this sleep.
+    50.to_millis().sleep()
+    tok.cancel("masked cancel probe")
+    // Room for A to take the cancel wake and park again before the handoff.
+    50.to_millis().sleep()
+            go.tx.send(1)
+            // Room for A to finish its cleanup; the token is already there
+            // when A reaches its next suspend point.
+            50.to_millis().sleep()
+            resume.tx.send(1)
+        }
+    }
+
+    mut ok = true
+    if bad_order.load() {
+        println("BAD ORDER: the waiter never queued (door returned early)")
+        ok = false
+    }
+    if early.load() {
+        println("VIOLATION 1: the wait returned before the holder's release")
+        ok = false
+    }
+    if !done.load() {
+        println("VIOLATION 2: the cleanup never finished")
+        ok = false
+    }
+    if ran_past.load() {
+        println("VIOLATION 3: A ran past the suspend point after its cancelled cleanup")
+        ok = false
+    }
+    if rw.reader_count() != 0 || rw.is_write_locked() {
+        println("VIOLATION 2: the lock is not free with every fiber done")
+        ok = false
+    }
+    if !rw.try_write() {
+        println("VIOLATION 2: the write lock is still held with every fiber done")
+        ok = false
+    } else {
+        rw.write_unlock()
+    }
+    if ok {
+        println("masked cancel rwlock write ok")
+    }
+}
