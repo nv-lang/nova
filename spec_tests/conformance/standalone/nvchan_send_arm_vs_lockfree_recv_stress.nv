@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT nvchan send arm vs lockfree recv stress ok
+//
+// Plan 244 Ф.2 — a send arm of a `select` against a receive that takes the
+// lock-free lane, 4000 rounds, both fibers started together.
+//
+// The carrier of a NARROW race, so it is a stress: the receive reads
+// "no select arm bound" and takes the lock-free lane; the sender binds its
+// arm right after that read and registers it on the full ring; the receive
+// frees the slot. The fast lane used to offer the freed slot to nobody —
+// only the paths under the channel mutex did — and the send arm then
+// waited for a receive that never came. The sleep here is none: every
+// round is two spawns and a join; what varies is where the scheduler
+// places the two fibers relative to each other.
+//
+// A run that hits nothing proves little: on the tree without the fix about
+// 7 runs of 30 hang. The same stress is the carrier of the checked-free
+// push panic (a lock-free receiver between its head CAS and its seq
+// store): about 6 runs of 30 panic there.
+
+module standalone.nvchan_send_arm_vs_lockfree_recv_stress
+
+import std.concurrency.nvchan.{Chan}
+
+fn sender(ch ChanTx[int], done ChanTx[int]) -> () {
+    select {
+        ch.send(2) => { done.send(1) }
+    }
+}
+
+fn main() Io -> () {
+    for i in 0..4000 {
+        ro c = Chan[int].new(1)
+        ro done = Chan[int].new(1)
+        assert(c.tx.send(0))
+        supervised {
+            spawn { sender(c.tx, done.tx) }
+            spawn { c.rx.recv() }
+        }
+        assert(done.rx.recv() == Some(1))
+        assert(c.rx.recv() == Some(2))
+    }
+    println("nvchan send arm vs lockfree recv stress ok")
+}

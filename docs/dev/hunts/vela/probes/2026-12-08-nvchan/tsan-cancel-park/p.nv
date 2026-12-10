@@ -1,0 +1,25 @@
+// min 2: one receiver parked on the wake hint, cancelled
+module standalone.m2
+
+import std.concurrency.nvchan.{Chan}
+import std.runtime.runtime
+
+fn main() Io -> () {
+    ro a = Chan[int].new(1)
+    ro done = Chan[int].new(1)
+    ro tok = CancelToken.new()
+    supervised {
+        supervised(cancel: tok) {
+            spawn { a.rx.recv() }
+            mut tries = 0
+            while a.rx.recv_hint_state() != 2 && tries < 100000 {
+                runtime.yield()
+                tries += 1
+            }
+            assert(a.rx.recv_hint_state() == 2)
+            tok.cancel("x")
+        }
+        assert(a.rx.recv_hint_state() == 0)
+    }
+    println("m2 ok")
+}
