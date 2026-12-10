@@ -1,0 +1,39 @@
+===== cell release
+PASS           spec_tests/conformance/standalone/nvchan_park_unlock_tls_slot_stress  # (stdout/stderr)
+4563:    9663:	call   1ab00 <mco_yield>
+4819:    9a80:	call   1ab00 <mco_yield>
+15002:   13fe6:	call   1ab00 <mco_yield>
+        964c:	call   30450 <uv_run>
+        9651:	mov    $0x1,%edi
+        9656:	call   31d70 <uv_sleep>
+        965b:	call   1ac20 <mco_running>
+        9660:	mov    %rax,%rdi
+        9663:	call   1ab00 <mco_yield>
+        9668:	mov    %r12,0x20(%rsp)
+        966d:	nopl   (%rax)
+        9670:	mov    %rbx,%rdi
+        9673:	call   a1e0 <nova_supervised_step>
+    ----
+        9a69:	call   30450 <uv_run>
+        9a6e:	mov    $0x1,%edi
+        9a73:	call   31d70 <uv_sleep>
+        9a78:	call   1ac20 <mco_running>
+        9a7d:	mov    %rax,%rdi
+        9a80:	call   1ab00 <mco_yield>
+        9a85:	jmp    9670 <nova_supervised_run+0x160>
+        9a8a:	call   2a890 <nova_current_loop>
+        9a8f:	mov    %rax,%rdi
+        9a92:	mov    %r13,%rsi
+    ----
+       13fd3:	call   b760 <nova_park_unlock_fn_slot>
+       13fd8:	mov    %r14,(%rax)
+       13fdb:	call   b780 <nova_park_unlock_arg_slot>
+       13fe0:	mov    %r13,(%rax)
+       13fe3:	mov    %r15,%rdi
+       13fe6:	call   1ab00 <mco_yield>
+       13feb:	call   b760 <nova_park_unlock_fn_slot>
+       13ff0:	movq   $0x0,(%rax)
+       13ff7:	call   b780 <nova_park_unlock_arg_slot>
+       13ffc:	movq   $0x0,(%rax)
+    ----
+

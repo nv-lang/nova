@@ -1,0 +1,45 @@
+# Listing: the drain sites that keep the address of the pair in a callee-saved register / stack slot (clang release, tree 67a6b0a4b).
+# nova_supervised_step: address computed once before the loop (a249), used after mco_resume (a90c).
+    a21d:	mov    0x54(%rbx),%eax
+    a220:	mov    %rax,0x60(%rsp)
+    a225:	test   %eax,%eax
+    a227:	jle    aae4 <nova_supervised_step+0x904>
+    a22d:	mov    %fs:0x0,%rax
+    a236:	lea    -0x10320(%rax),%rcx
+    a23d:	mov    %rcx,0x28(%rsp)
+    a242:	lea    -0x103b8(%rax),%r14
+    a249:	lea    -0x103c8(%rax),%r13
+    a250:	lea    -0x103d0(%rax),%rax
+    a257:	mov    %rax,0x30(%rsp)
+    a25c:	xor    %ebp,%ebp
+    a25e:	xor    %r12d,%r12d
+    a261:	jmp    a281 <nova_supervised_step+0xa1>
+    a263:	data16 data16 data16 cs nopw 0x0(%rax,%rax,1)
+    a270:	inc    %r12d
+    a273:	inc    %rbp
+    a276:	cmp    0x60(%rsp),%rbp
+    a27b:	je     aae4 <nova_supervised_step+0x904>
+    a281:	mov    (%rbx),%rax
+    a284:	mov    (%rax,%rbp,8),%r15
+    a288:	test   %r15,%r15
+    a28b:	je     a273 <nova_supervised_step+0x93>
+    a28d:	mov    %r15,%rdi
+    a290:	call   1abd0 <mco_status>
+    a295:	test   %eax,%eax
+    a297:	je     aac0 <nova_supervised_step+0x8e0>
+    a29d:	mov    0x8(%rbx),%rax
+    a2a1:	mov    (%rax,%rbp,8),%rax
+...
+    a8f6:	call   1abf0 <mco_get_user_data>
+    a8fb:	test   %rax,%rax
+    a8fe:	je     a917 <nova_supervised_step+0x737>
+    a900:	mov    0x60(%rax),%eax
+    a903:	cmp    $0x2,%al
+    a905:	sete   %r12b
+    a909:	mov    %r13,%rcx
+    a90c:	mov    0x0(%r13),%rax
+    a910:	test   %rax,%rax
+    a913:	jne    a926 <nova_supervised_step+0x746>
+    a915:	jmp    a93e <nova_supervised_step+0x75e>
+    a917:	xor    %r12d,%r12d
+    a91a:	mov    %r13,%rcx

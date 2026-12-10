@@ -1,0 +1,396 @@
+===== cell release
+PASS           spec_tests/conformance/standalone/nvchan_park_unlock_tls_slot_stress  # (stdout/stderr)
+4563:    9663:	call   1aae0 <mco_yield>
+4819:    9a80:	call   1aae0 <mco_yield>
+14984:   13fc8:	call   1aae0 <mco_yield>
+        964c:	call   30540 <uv_run>
+        9651:	mov    $0x1,%edi
+        9656:	call   31e60 <uv_sleep>
+        965b:	call   1ac00 <mco_running>
+        9660:	mov    %rax,%rdi
+        9663:	call   1aae0 <mco_yield>
+        9668:	mov    %r12,0x20(%rsp)
+        966d:	nopl   (%rax)
+        9670:	mov    %rbx,%rdi
+        9673:	call   a1e0 <nova_supervised_step>
+    ----
+        9a69:	call   30540 <uv_run>
+        9a6e:	mov    $0x1,%edi
+        9a73:	call   31e60 <uv_sleep>
+        9a78:	call   1ac00 <mco_running>
+        9a7d:	mov    %rax,%rdi
+        9a80:	call   1aae0 <mco_yield>
+        9a85:	jmp    9670 <nova_supervised_run+0x160>
+        9a8a:	call   2a980 <nova_current_loop>
+        9a8f:	mov    %rax,%rdi
+        9a92:	mov    %r13,%rsi
+    ----
+       13fae:	call   *%r14
+       13fb1:	jmp    13fe7 <nova_gopark+0x257>
+       13fb3:	mov    %r14,%fs:0xfffffffffffefc38
+       13fbc:	mov    %r13,%fs:0xfffffffffffefc30
+       13fc5:	mov    %r15,%rdi
+       13fc8:	call   1aae0 <mco_yield>
+       13fcd:	movq   $0x0,%fs:0xfffffffffffefc38
+       13fda:	movq   $0x0,%fs:0xfffffffffffefc30
+       13fe7:	mov    %fs:0x28,%rax
+       13ff0:	cmp    0x20(%rsp),%rax
+    ----
+
+===== cell mtu
+PASS           spec_tests/conformance/standalone/nvchan_park_unlock_tls_slot_stress  # (stdout/stderr)
+5317:    9e48:	call   1acc0 <mco_yield>
+8827:    d603:	call   1acc0 <mco_yield>
+9083:    da20:	call   1acc0 <mco_yield>
+        9e2e:	call   *%r14
+        9e31:	jmp    9e67 <nova_gopark+0x257>
+        9e33:	mov    %r14,%fs:0xfffffffffffefc38
+        9e3c:	mov    %r13,%fs:0xfffffffffffefc30
+        9e45:	mov    %r15,%rdi
+        9e48:	call   1acc0 <mco_yield>
+        9e4d:	movq   $0x0,%fs:0xfffffffffffefc38
+        9e5a:	movq   $0x0,%fs:0xfffffffffffefc30
+        9e67:	mov    %fs:0x28,%rax
+        9e70:	cmp    0x20(%rsp),%rax
+    ----
+        d5ec:	call   30720 <uv_run>
+        d5f1:	mov    $0x1,%edi
+        d5f6:	call   32040 <uv_sleep>
+        d5fb:	call   1ade0 <mco_running>
+        d600:	mov    %rax,%rdi
+        d603:	call   1acc0 <mco_yield>
+        d608:	mov    %r12,0x20(%rsp)
+        d60d:	nopl   (%rax)
+        d610:	mov    %rbx,%rdi
+        d613:	call   8110 <nova_supervised_step>
+    ----
+        da09:	call   30720 <uv_run>
+        da0e:	mov    $0x1,%edi
+        da13:	call   32040 <uv_sleep>
+        da18:	call   1ade0 <mco_running>
+        da1d:	mov    %rax,%rdi
+        da20:	call   1acc0 <mco_yield>
+        da25:	jmp    d610 <nova_supervised_run+0x160>
+        da2a:	call   2ab60 <nova_current_loop>
+        da2f:	mov    %rax,%rdi
+        da32:	mov    %r13,%rsi
+    ----
+
+===== cell dev
+PASS           spec_tests/conformance/standalone/nvchan_park_unlock_tls_slot_stress  # (stdout/stderr)
+5535:    aa3d:	call   28bed <mco_yield>
+11000:   105d6:	call   28bed <mco_yield>
+28392:   24ea8:	call   28bed <mco_yield>
+        aa26:	mov    -0x38(%rbp),%rsi
+        aa2a:	call   aad0 <nova_throw_cancel_reason>
+        aa2f:	jmp    aa34 <nova_fiber_yield+0x144>
+        aa34:	call   abc0 <nv_shield_check_deadline>
+        aa39:	mov    -0x8(%rbp),%rdi
+        aa3d:	call   28bed <mco_yield>
+        aa42:	add    $0x50,%rsp
+        aa46:	pop    %rbp
+        aa47:	ret
+        aa48:	nopl   0x0(%rax,%rax,1)
+    ----
+       105be:	mov    %fs:0x0,%rax
+       105c7:	add    %rdx,%rax
+       105ca:	mov    %rcx,(%rax)
+       105cd:	call   10ca0 <nova_assert_no_ambient_error_staging>
+       105d2:	mov    -0x28(%rbp),%rdi
+       105d6:	call   28bed <mco_yield>
+       105db:	mov    $0xfffffffffffeff18,%rcx
+       105e2:	mov    %fs:0x0,%rax
+       105eb:	add    %rcx,%rax
+       105ee:	movq   $0x0,(%rax)
+    ----
+       24e91:	call   3dde0 <uv_run>
+       24e96:	mov    $0x1,%edi
+       24e9b:	call   3f700 <uv_sleep>
+       24ea0:	call   28d52 <mco_running>
+       24ea5:	mov    %rax,%rdi
+       24ea8:	call   28bed <mco_yield>
+       24ead:	pop    %rbp
+       24eae:	ret
+       24eaf:	nop
+    
+    ----
+
+===== cell gcc
+PASS           spec_tests/conformance/standalone/nvchan_park_unlock_tls_slot_stress  # (stdout/stderr)
+9736:    e181:	call   1d660 <mco_yield>
+11034:    f616:	call   1d660 <mco_yield>
+11941:   104e7:	call   1d660 <mco_yield>
+12755:   1124b:	call   1d660 <mco_yield>
+12925:   114d3:	call   1d660 <mco_yield>
+13641:   12013:	call   1d660 <mco_yield>
+15292:   13f47:	call   1d660 <mco_yield>
+15534:   143b2:	call   1d660 <mco_yield>
+15739:   14774:	call   1d660 <mco_yield>
+16999:   15c63:	call   1d660 <mco_yield>
+17148:   15ed3:	call   1d660 <mco_yield>
+17622:   165c3:	call   1d660 <mco_yield>
+17872:   169e3:	call   1d660 <mco_yield>
+18037:   16c7d:	call   1d660 <mco_yield>
+18154:   16e77:	call   1d660 <mco_yield>
+18286:   17093:	call   1d660 <mco_yield>
+18488:   17383:	call   1d660 <mco_yield>
+19432:   182ad:	call   1d660 <mco_yield>
+20350:   19333:	call   1d660 <mco_yield>
+20421:   19453:	call   1d660 <mco_yield>
+20492:   19573:	call   1d660 <mco_yield>
+21707:   1ab55:	call   1d660 <mco_yield>
+22022:   1b0f3:	call   1d660 <mco_yield>
+        e166:	mov    $0xfffffffffffefc30,%r12
+        e16d:	mov    %rbx,%rdi
+        e170:	mov    %rax,%fs:0x0(%r13)
+        e175:	mov    -0x1b8(%rbp),%rax
+        e17c:	mov    %rax,%fs:(%r12)
+        e181:	call   1d660 <mco_yield>
+        e186:	movq   $0x0,%fs:0x0(%r13)
+        e18f:	movq   $0x0,%fs:(%r12)
+        e198:	jmp    ddd2 <Nova_Mutex_method_lock__sret.lto_priv.0+0x362>
+        e19d:	nopl   (%rax)
+    ----
+        f5f3:	mov    $0xfffffffffffefc38,%r12
+        f5fa:	mov    $0xfffffffffffefc30,%rbp
+        f601:	mov    %rbx,%rdi
+        f604:	movq   $0x0,%fs:(%r12)
+        f60d:	movq   $0x0,%fs:0x0(%rbp)
+        f616:	call   1d660 <mco_yield>
+        f61b:	movq   $0x0,%fs:(%r12)
+        f624:	movq   $0x0,%fs:0x0(%rbp)
+        f62d:	jmp    f48c <nova_fn_fiber_park_until_ns.lto_priv.0+0x5fc>
+        f632:	nopw   0x0(%rax,%rax,1)
+    ----
+       104d0:	call   330c0 <uv_run>
+       104d5:	mov    $0x1,%edi
+       104da:	call   349e0 <uv_sleep>
+       104df:	call   1d780 <mco_running>
+       104e4:	mov    %rax,%rdi
+       104e7:	call   1d660 <mco_yield>
+       104ec:	jmp    10220 <nova_supervised_run_impl.constprop.0+0xd0>
+       104f1:	nopl   0x0(%rax)
+       104f8:	cmp    %rbp,%r13
+       104fb:	je     104b9 <_nova_current_loop+0xa9>
+    ----
+       1123b:	mov    (%rax),%rdi
+       1123e:	xor    %eax,%eax
+       11240:	call   6f10 <__fprintf_chk@plt>
+       11245:	nopl   (%rax)
+       11248:	mov    %rbp,%rdi
+       1124b:	call   1d660 <mco_yield>
+       11250:	jmp    110d1 <nova_lambda_1_body.lto_priv.0+0x21>
+       11255:	nopl   (%rax)
+       11258:	mov    %rbp,%rdi
+       1125b:	call   1d770 <mco_get_user_data>
+    ----
+       114c3:	mov    (%rax),%rdi
+       114c6:	xor    %eax,%eax
+       114c8:	call   6f10 <__fprintf_chk@plt>
+       114cd:	nopl   (%rax)
+       114d0:	mov    %rbp,%rdi
+       114d3:	call   1d660 <mco_yield>
+       114d8:	jmp    11371 <nova_lambda_2_body.lto_priv.0+0x21>
+       114dd:	nopl   (%rax)
+       114e0:	mov    %rbp,%rdi
+       114e3:	call   1d770 <mco_get_user_data>
+    ----
+       12000:	je     12010 <ChanRx____nova_int_method_recv+0x2d0>
+       12002:	call   32600 <uv_hrtime>
+       12007:	cmp    %rax,%r13
+       1200a:	jl     12742 <ChanRx____nova_int_method_recv+0xa02>
+       12010:	mov    %rbp,%rdi
+       12013:	call   1d660 <mco_yield>
+       12018:	jmp    11e25 <ChanRx____nova_int_method_recv+0xe5>
+       1201d:	nopl   (%rax)
+       12020:	mov    %rbp,%rdi
+       12023:	call   1d770 <mco_get_user_data>
+    ----
+       13f2f:	call   32600 <uv_hrtime>
+       13f34:	mov    0x8(%rsp),%rdx
+       13f39:	cmp    %rax,%rdx
+       13f3c:	jl     14344 <_nova_main_fiber_entry+0x1294>
+       13f42:	mov    0x50(%rsp),%rdi
+       13f47:	call   1d660 <mco_yield>
+       13f4c:	mov    0x8(%r15),%rdx
+       13f50:	jmp    132bc <_nova_main_fiber_entry+0x20c>
+       13f55:	mov    0x50(%rsp),%rdi
+       13f5a:	mov    %rcx,0x18(%rsp)
+    ----
+       1439e:	mov    $0x2,%esi
+       143a3:	mov    (%rax),%rdi
+       143a6:	xor    %eax,%eax
+       143a8:	call   6f10 <__fprintf_chk@plt>
+       143ad:	mov    0x50(%rsp),%rdi
+       143b2:	call   1d660 <mco_yield>
+       143b7:	mov    0x8(%r15),%rdx
+       143bb:	jmp    132bc <_nova_main_fiber_entry+0x20c>
+       143c0:	mov    0x228(%r15),%rsi
+       143c7:	jmp    14204 <_nova_main_fiber_entry+0x1154>
+    ----
+       14762:	mov    $0x2,%esi
+       14767:	mov    (%rax),%rdi
+       1476a:	xor    %eax,%eax
+       1476c:	call   6f10 <__fprintf_chk@plt>
+       14771:	mov    %r12,%rdi
+       14774:	call   1d660 <mco_yield>
+       14779:	jmp    145cd <_nova_main_fiber_entry+0x151d>
+       1477e:	mov    0x1a8(%r13),%rdx
+       14785:	lea    0x39f8b(%rip),%rdi        # 4e717 <_nova_strlit_0250720e1373d025_buf+0x1497>
+       1478c:	mov    $0xf,%esi
+    ----
+       15c52:	mov    (%rax),%rdi
+       15c55:	xor    %eax,%eax
+       15c57:	call   6f10 <__fprintf_chk@plt>
+       15c5c:	nopl   0x0(%rax)
+       15c60:	mov    %r12,%rdi
+       15c63:	call   1d660 <mco_yield>
+       15c68:	jmp    15ab2 <Vec____nova_byte_method_reserve.isra.0+0x22>
+       15c6d:	nopl   (%rax)
+       15c70:	mov    %r12,%rdi
+       15c73:	call   1d770 <mco_get_user_data>
+    ----
+       15ebf:	mov    (%rax),%rdi
+       15ec2:	xor    %eax,%eax
+       15ec4:	call   6f10 <__fprintf_chk@plt>
+       15ec9:	nopl   0x0(%rax)
+       15ed0:	mov    %rbp,%rdi
+       15ed3:	call   1d660 <mco_yield>
+       15ed8:	jmp    15d32 <Chan____nova_int_method_select_claim_value.isra.0+0x22>
+       15edd:	nopl   (%rax)
+       15ee0:	mov    %rbp,%rdi
+       15ee3:	call   1d770 <mco_get_user_data>
+    ----
+       165b2:	mov    (%rax),%rdi
+       165b5:	xor    %eax,%eax
+       165b7:	call   6f10 <__fprintf_chk@plt>
+       165bc:	nopl   0x0(%rax)
+       165c0:	mov    %r13,%rdi
+       165c3:	call   1d660 <mco_yield>
+       165c8:	jmp    1641f <Nova_StringBuilder_method_append.isra.0+0x2f>
+       165cd:	nopl   (%rax)
+       165d0:	mov    %r13,%rdi
+       165d3:	call   1d770 <mco_get_user_data>
+    ----
+       169d2:	mov    (%rax),%rdi
+       169d5:	xor    %eax,%eax
+       169d7:	call   6f10 <__fprintf_chk@plt>
+       169dc:	nopl   0x0(%rax)
+       169e0:	mov    %r12,%rdi
+       169e3:	call   1d660 <mco_yield>
+       169e8:	jmp    16878 <Chan____nova_int_method_wake_recv.isra.0+0x28>
+       169ed:	nopl   (%rax)
+       169f0:	mov    %r12,%rdi
+       169f3:	call   1d770 <mco_get_user_data>
+    ----
+       16c63:	test   %rdx,%rdx
+       16c66:	mov    %rdx,0x20(%rsp)
+       16c6b:	jne    16df6 <Chan____nova_int_method_select_fill_send.isra.0+0x356>
+       16c71:	nopl   0x0(%rax)
+       16c78:	mov    0x18(%rsp),%rdi
+       16c7d:	call   1d660 <mco_yield>
+       16c82:	jmp    16b98 <Chan____nova_int_method_select_fill_send.isra.0+0xf8>
+       16c87:	nopw   0x0(%rax,%rax,1)
+       16c90:	movb   $0x1,0x28(%r14)
+       16c95:	mov    0x40(%r13),%rax
+    ----
+       16e63:	mov    $0x2,%esi
+       16e68:	mov    (%rax),%rdi
+       16e6b:	xor    %eax,%eax
+       16e6d:	call   6f10 <__fprintf_chk@plt>
+       16e72:	mov    0x18(%rsp),%rdi
+       16e77:	call   1d660 <mco_yield>
+       16e7c:	jmp    16b98 <Chan____nova_int_method_select_fill_send.isra.0+0xf8>
+       16e81:	call   2d490 <nova_evloop>
+       16e86:	test   %rax,%rax
+       16e89:	je     16b98 <Chan____nova_int_method_select_fill_send.isra.0+0xf8>
+    ----
+       17082:	mov    (%rax),%rdi
+       17085:	xor    %eax,%eax
+       17087:	call   6f10 <__fprintf_chk@plt>
+       1708c:	nopl   0x0(%rax)
+       17090:	mov    %r12,%rdi
+       17093:	call   1d660 <mco_yield>
+       17098:	jmp    16f2c <Chan____nova_int_method_wake_send.isra.0+0x2c>
+       1709d:	nopl   (%rax)
+       170a0:	mov    %r12,%rdi
+       170a3:	call   1d770 <mco_get_user_data>
+    ----
+       1736e:	test   %rdx,%rdx
+       17371:	mov    %rdx,(%rsp)
+       17375:	jne    17406 <Chan____nova_int_method_select_fire_recv.isra.0+0x2b6>
+       1737b:	nopl   0x0(%rax,%rax,1)
+       17380:	mov    %rbp,%rdi
+       17383:	call   1d660 <mco_yield>
+       17388:	jmp    1720a <Chan____nova_int_method_select_fire_recv.isra.0+0xba>
+       1738d:	nopl   (%rax)
+       17390:	mov    %rbp,%rdi
+       17393:	call   1d770 <mco_get_user_data>
+    ----
+       18294:	mov    %rbx,%rdi
+       18297:	mov    $0xfffffffffffefc30,%rbp
+       1829e:	mov    %rax,%fs:(%r12)
+       182a3:	mov    0x8(%rsp),%rax
+       182a8:	mov    %rax,%fs:0x0(%rbp)
+       182ad:	call   1d660 <mco_yield>
+       182b2:	movq   $0x0,%fs:(%r12)
+       182bb:	movq   $0x0,%fs:0x0(%rbp)
+       182c4:	jmp    18148 <Nova_Condvar_method_wait_Mutex.isra.0+0x2a8>
+       182c9:	nopl   0x0(%rax)
+    ----
+       19321:	mov    $0x2,%esi
+       19326:	mov    (%rax),%rdi
+       19329:	xor    %eax,%eax
+       1932b:	call   6f10 <__fprintf_chk@plt>
+       19330:	mov    %r13,%rdi
+       19333:	call   1d660 <mco_yield>
+       19338:	jmp    19152 <ChanTx____nova_int_method_send.isra.0+0x212>
+       1933d:	nopl   (%rax)
+       19340:	mov    (%rax),%edx
+       19342:	test   %edx,%edx
+    ----
+       19441:	mov    $0x2,%esi
+       19446:	mov    (%rax),%rdi
+       19449:	xor    %eax,%eax
+       1944b:	call   6f10 <__fprintf_chk@plt>
+       19450:	mov    %r13,%rdi
+       19453:	call   1d660 <mco_yield>
+       19458:	jmp    191c8 <ChanTx____nova_int_method_send.isra.0+0x288>
+       1945d:	nopl   (%rax)
+       19460:	mov    (%rax),%edx
+       19462:	test   %edx,%edx
+    ----
+       19561:	mov    $0x2,%esi
+       19566:	mov    (%rax),%rdi
+       19569:	xor    %eax,%eax
+       1956b:	call   6f10 <__fprintf_chk@plt>
+       19570:	mov    %r13,%rdi
+       19573:	call   1d660 <mco_yield>
+       19578:	jmp    191a7 <ChanTx____nova_int_method_send.isra.0+0x267>
+       1957d:	nopl   (%rax)
+       19580:	mov    (%rsp),%rax
+       19584:	mov    0x38(%rax),%rax
+    ----
+       1ab32:	mov    $0xfffffffffffefc38,%r12
+       1ab39:	mov    $0xfffffffffffefc30,%rbp
+       1ab40:	mov    %rbx,%rdi
+       1ab43:	movq   $0x0,%fs:(%r12)
+       1ab4c:	movq   $0x0,%fs:0x0(%rbp)
+       1ab55:	call   1d660 <mco_yield>
+       1ab5a:	movq   $0x0,%fs:(%r12)
+       1ab63:	movq   $0x0,%fs:0x0(%rbp)
+       1ab6c:	jmp    1aa9c <time_sleep_ms.isra.0+0x73c>
+       1ab71:	nopl   0x0(%rax)
+    ----
+       1b0d0:	mov    $0xfffffffffffefc38,%r12
+       1b0d7:	mov    $0xfffffffffffefc30,%rbp
+       1b0de:	mov    %rbx,%rdi
+       1b0e1:	movq   $0x0,%fs:(%r12)
+       1b0ea:	movq   $0x0,%fs:0x0(%rbp)
+       1b0f3:	call   1d660 <mco_yield>
+       1b0f8:	movq   $0x0,%fs:(%r12)
+       1b101:	movq   $0x0,%fs:0x0(%rbp)
+       1b10a:	jmp    1afcc <time_sleep_ms.isra.0+0xc6c>
+       1b10f:	nop
+    ----
+
