@@ -2659,19 +2659,30 @@ static inline nova_unit Nova_WaitGroup_method_wait(Nova_WaitGroup* wg) {
 
 /* ── Once waiter ───────────────────────────────────────────────── */
 
-/* ABI, not a free choice: the codegen-emitted OnceCell[T] and Lazy[T]
- * bodies (compiler-codegen/src/codegen/emit_c.rs) fill `scope`, `slot` and
- * `next` of a record of this type themselves and park bare, so these three
- * lead the record and keep their order. That emitted code is not a wait of
- * this file: it still wakes by slot and parks without the handoff rule --
- * a site for its owner (registry 221.1, RS1). */
+/* Shared with the codegen-emitted OnceCell[T] and Lazy[T] bodies
+ * (compiler-codegen/src/codegen/emit_c.rs, emit_once_wait_wait), which fill
+ * a record of this type by field name: the layout is not this file's alone
+ * to change.
+ *
+ * What fills it, the emitted waits and the waits of this file alike
+ * (run, call_once): `_nova_node_init(&w.node)` -- who waits, its scope and
+ * slot, the one outcome word; `next`, linked under the primitive's lock;
+ * then `_nova_wait_handoff(&_h, &w.node, -1)`: a fiber parks by the handoff
+ * rule (the park releases that lock), an OS thread sleeps in the kernel.
+ * The waiter is woken by POINTER to its node -- `_nova_node_wake(&w->node,
+ * NOVA_WAIT_GRANTED, dw)` in done() / force() -- never by slot. The emitted
+ * wait is one of this file's; the guard reads it (check-vela-wait-discipline:
+ * codegen_wait_node, codegen_wake_order).
+ *
+ * `scope` and `slot` are copies of the node's own fields, written by the
+ * filler and read by nobody: the wait and every wake go through `node`.
+ * They stay until the emitter stops writing them. */
 typedef struct NovaOnceWaiter {
-    NovaFiberQueue*        scope;
-    int                    slot;
-    struct NovaOnceWaiter* next;  /* singly-linked: LIFO order, but once is
-                                   * always just one burst of wakeups */
-    /* The waits of THIS file (run, call_once): who waits and the one
-     * outcome word. */
+    NovaFiberQueue*        scope;  /* copy of node.scope; not read */
+    int                    slot;   /* copy of node.slot; not read */
+    struct NovaOnceWaiter* next;   /* singly-linked: LIFO order, but once is
+                                    * always just one burst of wakeups */
+    /* The waiter: who waits and the one outcome word. */
     NovaWaitNode           node;
 } NovaOnceWaiter;
 
