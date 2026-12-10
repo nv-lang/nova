@@ -58,7 +58,10 @@ void  nova_free_uncollectable(void* ptr);
  *
  * On Linux the range also enters the registry of alloc_boehm.c (221.1 №TBD),
  * which nova_gc_push_registered_roots scans on every collection: the
- * incremental collector misses the last page of an unaligned range. */
+ * incremental collector misses the last page of an unaligned range. The
+ * range [lo, hi): every root of the runtime and of the generated code comes
+ * through here, and the runtime does not define GC_add_roots of the
+ * collector, so it links with a shared or a static libgc. */
 void  nova_gc_add_root(void* lo, void* hi);
 
 /* Push every range of that registry into the mark phase. Called by the
