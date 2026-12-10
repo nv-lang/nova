@@ -40,6 +40,14 @@ its own notes in `docs/dev/`.
 
 ### Fixed
 
+- `NOVA_MULTI_TU=1` with `--toolchain=msvc` builds a single C unit instead
+  of failing with "multi-TU compile+link is not implemented for the MSVC
+  toolchain". The split is an optimisation and is skipped on a toolchain
+  that cannot compile several units. Multi-TU stays opt-in and off by
+  default: turning it on lost two tests that pass with it off (plan 260,
+  measure 8).
+- With `NOVA_MULTI_TU=1`, a program that uses `TimeoutError` failed to link
+  with an undefined reference to `_nova_throw_scope_timeout_impl`.
 - A module-level `const` or `ro` read by bare name in the body of an effect
   handler (`with Ask = effect Ask { ask() -> int { k } }`), in a function or
   in a `test` block, is no longer taken for a capture. `nova check` accepted

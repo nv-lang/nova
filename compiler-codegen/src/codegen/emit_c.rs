@@ -2814,6 +2814,25 @@ fn variant_shadow_fix_disabled() -> bool {
     })
 }
 
+/// The ONE door answering "does this run split C into several translation
+/// units?" (registry 221.1 No. 577 / No. 583: every split decision goes
+/// through here). Two inputs:
+///
+/// * `value` — `NOVA_MULTI_TU` as read from the environment (`None` = unset).
+///   Opt-in, OFF by default: only `1` / `true` turns it on. Turning it ON by
+///   default was measured on 2026-12-11 and rejected for 0.1.14 (plan 260
+///   measure 8, registry No. 575): the full corpus lost two tests that pass
+///   with it off, and ran 19 % slower end to end.
+/// * `capable` — can the selected C toolchain compile several units? The
+///   multi-TU compile path is implemented for clang and gcc only; MSVC has no
+///   arm in `compile_translation_units`. The split is an OPTIMISATION, never
+///   semantics, so an incapable toolchain gets the single-`.c` path
+///   (byte-identical to the opt-out) instead of a build error.
+pub fn multi_tu_requested(capable: bool, value: Option<&str>) -> bool {
+    let on = matches!(value, Some(v) if v == "1" || v.eq_ignore_ascii_case("true"));
+    on && capable
+}
+
 fn exceeds_multi_tu_threshold(finalized: &str) -> bool {
     if finalized.len() > MULTI_TU_SIZE_THRESHOLD_BYTES {
         return true;
@@ -3178,14 +3197,12 @@ impl CEmitter {
             consume_ccount_structs: HashSet::new(),
             record_consume_fields: HashMap::new(),
             record_field_names: HashMap::new(),
-            // Plan 209 Ф.6: переворот умолчания ОТКАЧЕН 2026-08-11 тем же днём.
-            // Флаг снова opt-in — но уже не «просто не взведён», а ЗАБЛОКИРОВАН
-            // измерением: с `NOVA_MULTI_TU=1` мега-CU одного файла не
-            // линкуется (`undefined symbol: nova_fn_T_reflect`) — реестр №577.
-            // Пока линковка не починена, включать по умолчанию нельзя.
-            multi_tu_enabled: std::env::var("NOVA_MULTI_TU")
-                .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-                .unwrap_or(false),
+            // Plan 209 F.6: still opt-in. The default flip (plan 260 measure
+            // 8) was measured on 2026-12-11 and NOT taken — see
+            // `multi_tu_requested`. A caller whose toolchain cannot compile
+            // several units narrows this through `set_multi_tu_enabled`
+            // BEFORE emitting.
+            multi_tu_enabled: multi_tu_requested(true, std::env::var("NOVA_MULTI_TU").ok().as_deref()),
             program_units: None,
         }
     }
@@ -3199,6 +3216,39 @@ impl CEmitter {
     /// helpers meant to be duplicated verbatim per-TU via `_common.h`
     /// inclusion (e.g. `nova_typeid_user_name`, per-E throw fast-path) — those
     /// stay hardcoded `"static inline "` always (see 209-recon-notes.md §2).
+    /// Narrows the multi-TU decision for THIS emitter (see
+    /// `multi_tu_requested`): the toolchain is known to the caller, not to
+    /// the emitter. Only ever called to turn it OFF.
+    pub fn set_multi_tu_enabled(&mut self, enabled: bool) {
+        self.multi_tu_enabled = enabled;
+    }
+
+    /// A block spliced into the preamble that `main()` refers to (the
+    /// `_impl` functions assigned to a runtime hook). Its storage class comes
+    /// from the door, not from the block's text: under a split
+    /// (`NOVA_MULTI_TU=1`) `main` may live in another part, and a `static`
+    /// definition is invisible there — an undefined reference at link time,
+    /// the class of registry No. 577 / No. 583. The first `static` of the
+    /// block is its definition; a comment may precede it.
+    pub(crate) fn storage_through_door(&self, block: String) -> String {
+        match block.find("\nstatic ") {
+            Some(at) if block[..at].trim_end().ends_with("*/") || at == 0 => {
+                let mut out = String::with_capacity(block.len() + 8);
+                out.push_str(&block[..at + 1]);
+                out.push_str(self.top_level_storage());
+                out.push_str(&block[at + 1 + "static ".len()..]);
+                out
+            }
+            _ => block,
+        }
+    }
+
+    /// Test-only view of the decision `CEmitter::new` took.
+    #[cfg(test)]
+    pub(crate) fn multi_tu_decision_for_test(&self) -> bool {
+        self.multi_tu_enabled
+    }
+
     #[inline]
     pub(crate) fn top_level_storage(&self) -> &'static str { // pub(crate) [fix #1361]: used by assoc_ro.rs
         if self.multi_tu_enabled { "" } else { "static " }
@@ -10166,6 +10216,7 @@ static nova_int _nova_supervisor_decide_impl(void* _scope_v, nova_int _idx, cons
         } else {
             (String::new(), String::new())
         };
+        let sup_impl = self.storage_through_door(sup_impl);
         self.out = self.out.replace("/*__SUPERVISOR_DECIDE_IMPL__*/", &sup_impl);
         self.out = self.out.replace("/*__SUPERVISOR_DECIDE_INIT__*/", &sup_init);
 
@@ -10263,6 +10314,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         } else {
             (String::new(), String::new())
         };
+        let to_impl = self.storage_through_door(to_impl);
         self.out = self.out.replace("/*__SCOPE_TIMEOUT_IMPL__*/", &to_impl);
         self.out = self.out.replace("/*__SCOPE_TIMEOUT_INIT__*/", &to_init);
 

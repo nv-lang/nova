@@ -5181,8 +5181,15 @@ fn cmd_build_oracle(
         Single(String),
         Modules(nova_codegen::codegen::ProgramModules),
     }
-    let per_module = std::env::var("NOVA_MULTI_TU")
-        .is_ok_and(|value| value == "1" || value.eq_ignore_ascii_case("true"));
+    // Opt-in (`NOVA_MULTI_TU=1`), OFF by default — the default flip of plan
+    // 260 measure 8 was measured and not taken. The toolchain is detected
+    // only later (after codegen), so an explicitly requested MSVC is read
+    // off the preference here: MSVC has no arm in the multi-TU compile path,
+    // and the per-module build IS the multi-TU shape.
+    let per_module = nova_codegen::codegen::multi_tu_requested(
+        !matches!(test_runner::ToolchainPref::parse(toolchain)?, test_runner::ToolchainPref::Msvc),
+        std::env::var("NOVA_MULTI_TU").ok().as_deref(),
+    );
     let cache_key: Option<String> =
         if !per_module && build_cache::cache_enabled() && !keep_artifacts {
             let feats: Vec<String> =
