@@ -2317,9 +2317,12 @@ static void _materialize_pool(void) {
      * Без явного root они достижимы лишь из не-сканируемой C-heap →
      * premature collect → UAF. Один GC_add_roots на весь worker-массив
      * (НЕ per-fiber — лимит MAX_ROOT_SETS не задет). Снимается в
-     * nova_runtime_shutdown перед free(_workers). */
-    GC_add_roots(_workers,
-                 (char*)_workers + (size_t)n_workers * sizeof(NovaWorker));
+     * nova_runtime_shutdown перед free(_workers). Через nova_gc_add_root, не
+     * напрямую: тот вход заносит диапазон и в реестр корней alloc_boehm.c,
+     * который каждая сборка пушит целиком — иначе последняя страница массива
+     * (pre_cancels последнего воркера) выпадает из частичной сборки. */
+    nova_gc_add_root(_workers,
+                     (char*)_workers + (size_t)n_workers * sizeof(NovaWorker));
 #endif
 
     /* Plan 211 §7.3 [M-runq-init-steal-race]: расщеплено на 2 фазы (было один
@@ -3541,9 +3544,10 @@ static void _orphan_scope_ensure_init(void) {
          * (_workers, ниже в nova_runtime_init). Регистрируется ДО
          * инициализации — массивы выделяются по одному, и сбор между ними
          * забрал бы первый. Корень на всё время процесса: область живёт до
-         * atexit-дренажа. */
-        GC_add_roots(&_nova_orphan_scope,
-                     (char*)&_nova_orphan_scope + sizeof(_nova_orphan_scope));
+         * atexit-дренажа. Через nova_gc_add_root — как worker-массив выше
+         * (реестр корней alloc_boehm.c). */
+        nova_gc_add_root(&_nova_orphan_scope,
+                         (char*)&_nova_orphan_scope + sizeof(_nova_orphan_scope));
 #endif
         nova_scope_init_container(&_nova_orphan_scope);
         _nova_orphan_scope_inited = true;
