@@ -39,6 +39,10 @@ its own notes in `docs/dev/`.
   the built-in `Channel` -- 15-30% faster (plan 244, step 3). Freezes
   are not gone: one class is fixed below, another stays open (registry
   221.1, fibers left in DISPATCHED: 3 of 300 runs under load).
+- The `std.concurrency.nvchan` property setters follow the one-name rule
+  (D84, D117): `SelectArms.set_arm_at(i, v)` is the fluent writer
+  `arm_at(i, v) -> @` of the reader `arm_at(i)`, and `SelectRecv.set_pos`
+  with `SelectSend.set_pos` are `pos(v) -> @`. The old names are gone.
 
 ### Fixed
 
