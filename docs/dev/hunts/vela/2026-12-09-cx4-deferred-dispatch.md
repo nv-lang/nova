@@ -27,7 +27,7 @@
 ## Свидетельство
 
 Обе пробы запускаются из дерева:
-`NOVA_REPO_ROOT=<корень> bash docs/dev/hunts/vela/probes/2026-12-09-deferred-wake/<проба>/cmd.sh`.
+`NOVA_REPO_ROOT=<корень> bash docs/dev/hunts/vela/probes/2026-12-09-cx4-deferred-dispatch/<проба>/cmd.sh`.
 Все прогоны — `NOVA_CACHE=0 NOVA_GC_INCREMENTAL=0` (режим GC: инкрементальный
 выключен).
 
@@ -186,7 +186,7 @@
 ожидающий берёт `wait_for`, который на сорванном раунде возвращает `None`, а не
 бросает; последнего пришедшего держит обычный Supervisor — Fail из его файбера
 и есть нарушение). Проба и способ показать RED откатом правки —
-`probes/2026-12-09-deferred-wake/barrier-action-cancel-kind/cmd.sh`. Носитель
+`probes/2026-12-09-cx4-deferred-dispatch/barrier-action-cancel-kind/cmd.sh`. Носитель
 CZ3 `barrier_action_cancelled_breaks_round` под `Supervisor = stop` вида не
 различает — зелёный до и после. Группа `barrier` 11 из 11 в двух раундах,
 `once_` 5 из 5.
@@ -207,7 +207,7 @@ CZ3 `barrier_action_cancelled_breaks_round` под `Supervisor = stop` вида 
   (seq_cst) и лишь затем обменивает слово замка; освобождение — release-store
   0, затем seq_cst-чтение `waiters`, wake, если ненулевой. Это вариант CX8
   «store + забор + счётчик» без забора. Цена — как у store: микробенч
-  `probes/2026-12-09-deferred-wake/unlock-two-word` (неконкурирующие захват +
+  `probes/2026-12-09-cx4-deferred-dispatch/unlock-two-word` (неконкурирующие захват +
   освобождение, минимум по 200 раундов): обмен 8,5, store 5,9, два слова
   6,0 нс (машина была загружена; второй запуск, ниже, — тише). **Но он дыряв в модели памяти**, и носитель «ожидающий появился
   между чтением и store — пробуждение не потеряно» для него построить нельзя:

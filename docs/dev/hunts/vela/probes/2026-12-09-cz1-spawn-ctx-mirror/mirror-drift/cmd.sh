@@ -16,7 +16,7 @@ CC_FLAGS=(-fsyntax-only -w -DNOVA_USE_LIBUV=1 -I "$ROOT/compiler-codegen" $UV)
 env NOVA_CACHE=0 "$ROOT/nova-cli/target/release/nova" build --keep-artifacts \
     "$ROOT/spec_tests/conformance/standalone/fiber_park_until.nv" -o "$W/probe" >"$W/build" 2>&1 \
     || { echo "проба: сборка не удалась"; exit 1; }
-C="$(find /tmp -maxdepth 3 -path '/tmp/nova_tests-*/build-*/*.c' -newer "$STAMP" 2>/dev/null | head -1)"
+C="$(find /tmp -maxdepth 3 -path '/tmp/*-nova_tests/build-*/*.c' -newer "$STAMP" 2>/dev/null | head -1)"
 [ -n "$C" ] || { echo "проба: сгенерированный C не найден"; exit 1; }
 
 grep -q 'NOVA_SPAWN_CTX_MIRROR_CHECK(NovaSpawnCtx_' "$C" || {
