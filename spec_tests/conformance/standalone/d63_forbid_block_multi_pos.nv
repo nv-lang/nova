@@ -1,10 +1,11 @@
 // EXPECT_STDOUT open clean=21 first=1 second=2 third=3 after=8
 //
-// Plan 279 P33: a `forbid` block lists its effects separated by commas (D63,
-// `forbid Net, Db, Fs { ... }`).
+// Plan 279 P33 (D63 amendment 2026-12-09): a `forbid` block lists its effects
+// separated by SPACES, like the effect row of a function type. Before the fix
+// the parser of the block took ONE effect: `forbid D63Net D63Fs D63Db {` was
+// `expected `{`, got identifier`.
 //
-// This file pins the accepting half: three effects in one comma-separated
-// block, pure code
+// This file pins the accepting half: three effects in one block, pure code
 // inside it still runs, and the block yields its value. The rejecting half
 // (a call that needs the second or the third effect) is
 // neg/d63_forbid_block_second_neg.nv, neg/d63_forbid_block_third_neg.nv.
@@ -42,13 +43,13 @@ fn d63_pure(a int) -> int => a * 2 + 1
 fn d63_run(f fn() -> int) -> int => f()
 
 fn d63_clean() -> int =>
-    forbid D63Net, D63Fs, D63Db {
+    forbid D63Net D63Fs D63Db {
         d63_pure(10)
     }
 
 test "D63 multi-effect block: the barrier refuses the SECOND effect" panics "effect D63Fs is forbidden in current scope" {
     with D63Fs = effect D63Fs { read() -> int => 2 } {
-        forbid D63Net, D63Fs, D63Db {
+        forbid D63Net D63Fs D63Db {
             ro _ = d63_run(d63_read)
         }
     }
@@ -56,7 +57,7 @@ test "D63 multi-effect block: the barrier refuses the SECOND effect" panics "eff
 
 test "D63 multi-effect block: the barrier refuses the THIRD effect" panics "effect D63Db is forbidden in current scope" {
     with D63Db = effect D63Db { query() -> int => 3 } {
-        forbid D63Net, D63Fs, D63Db {
+        forbid D63Net D63Fs D63Db {
             ro _ = d63_run(d63_query)
         }
     }

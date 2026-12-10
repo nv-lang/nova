@@ -1,14 +1,15 @@
 // EXPECT_STDOUT attr clean=21 after=8
 //
-// Plan 279 P33: the file attribute `#forbid` lists its effects separated by
-// commas (D63, `#forbid Net, Fs`), as the `forbid` block does.
+// Plan 279 P33 (D63 amendment 2026-12-09, second rule): the file attribute
+// `#forbid` lists its effects separated by SPACES, as the `forbid` block
+// does. Before the fix the attribute took a comma-separated list.
 //
 // Three effects in one attribute; the list ends at the end of its line (the
 // `module` declaration is not swallowed); pure code still runs. Every function
 // of the file is under the attribute, so the effect operations themselves
 // cannot be spelled in this file -- that is the rejecting half, in
 // neg/d63_forbid_attr_second_neg.nv and neg/d63_forbid_attr_third_neg.nv.
-#forbid D63Net, D63Fs, D63Db
+#forbid D63Net D63Fs D63Db
 module standalone.d63_forbid_attr_multi_pos
 
 type D63Net effect {

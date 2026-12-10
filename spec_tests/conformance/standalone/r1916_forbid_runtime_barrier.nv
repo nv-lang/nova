@@ -38,7 +38,7 @@ fn r1916_run_ts(f fn() -> Timestamp) -> Timestamp => f()
 type R1916Holder { f fn() -> int }
 
 fn r1916_early_return() -> int {
-    forbid R1916Counter, Io {
+    forbid R1916Counter Io {
         return 1
     }
 }
@@ -142,7 +142,7 @@ test "D63: a typed throw in a spawned fiber sees an empty chain" {
 }
 
 test "D63: pure code inside the block runs" {
-    forbid R1916Counter, Time, Io, Fail {
+    forbid R1916Counter Time Io Fail {
         ro v = r1916_run(r1916_pure)
         assert(v == 1)
     }
