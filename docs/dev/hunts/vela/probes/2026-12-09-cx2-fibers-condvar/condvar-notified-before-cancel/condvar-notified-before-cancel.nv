@@ -1,5 +1,6 @@
-// Rule V6 of docs/dev/mn-coding-conventions.md section 16 (one outcome per
 // EXPECT_STDOUT condvar notified before cancel ok
+// Rule V6 of docs/dev/mn-coding-conventions.md section 16 (one outcome per
+// wait): registry 221.1 (No.TBD), Vela rework of sync_condvar.h, the point
 // where the outcome of a Condvar wait is settled.
 //
 // A Condvar wait is one operation with two halves: the notifier takes the
