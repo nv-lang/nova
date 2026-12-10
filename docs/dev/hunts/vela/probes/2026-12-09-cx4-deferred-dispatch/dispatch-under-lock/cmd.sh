@@ -4,7 +4,7 @@
 # RED показывается саботажем: sabotage-dispatch-now.patch рядом с этим файлом
 # (диспетчеризация в момент выигрыша пробуждения, ПОД замком примитива —
 # порядок базы до перепридания). Применить на дереве с исправлением:
-#   git apply docs/dev/hunts/vela/probes/2026-12-09-deferred-wake/dispatch-under-lock/sabotage-dispatch-now.patch
+#   git apply docs/dev/hunts/vela/probes/2026-12-09-cx4-deferred-dispatch/dispatch-under-lock/sabotage-dispatch-now.patch
 #   NOVA_REPO_ROOT=<корень> bash .../dispatch-under-lock/cmd.sh      # RED 16 из 16
 #   git apply -R .../sabotage-dispatch-now.patch                       # GREEN
 set -uo pipefail
