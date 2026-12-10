@@ -1,0 +1,99 @@
+=== NOVA_RUNTIME_DUMP === reason=supervised-join-idle-2s
+[656] spawn_dispatched=104 first_run=105 (равенство = потеря ниже воронки резюма)
+[globals] n_workers=20 driver_started=1 armed=1 materialized=1
+[worker 0] runnext=(nil) wake_pending=0 preempt_flag=0 stop=0 yielded=0/8 ring=0 global=0
+[w.0.scope] q=0x7055ab74f3f8 count=1 cancel_req=0 pending_remote=0
+[w.0.parked  cap=64] 1000000000000000000000000000000000000000000000000000000000000000
+[w.0.pstate  cap=64] 4000000000000000000000000000000000000000000000000000000000000000
+[w.0.fiber.s0] co=0x6f0545404000 mco_status=3 fstate=2 parent_scope=0x6f05443fdc38 parked=1 pstate=4 hdl=(nil) stop_cb=(nil)
+      frames (innermost first; @off = from nova_runtime_dump_state, nm names it): @0xffffffffffff8b5b @0xffffffffffff9452 @0xfffffffffffecc92 @0xfffffffffffe4ec7 @0xfffffffffffecbef @0xfffffffffffecc2f @0xfffffffffffecbef @0xfffffffffffeb4a4 @0xfffffffffffe4662 @0xfffffffffffecc2f @0xfffffffffffecbef @0xfffffffffffea768 @0xfffffffffffe9292 @0xfffffffffffeb11f @0xfffffffffffe4110 @0xffffffffffff0a03 @0xffffffffffff8933 @0xa6b6 @0xffffffffffff8b5b @0xffffffffffff8933 @0xffffffffffff9452 @0xfffffffffffdfd49 @0xfffffffffffdfba1 @0xfffffffffffe349b @0xffffffffffff8933 @0xfffffffffffead1b @0xfffffffffffee759 sigsuspend+0x5d @0xfffffffffffeb4b0 @0xfffffffffffebf31 @0xfffffffffffe94cf @0xfffffffffffefcb2 @0xffffffffffff8933 @0xffffffffffff8933 GC_malloc_kind_global+0xb0 @0xffffffffffff8933 @0xffffffffffff6c61 @0xfffffffffffe60d1 @0xfffffffffffe0a8d @0xffffffffffff8933
+[worker 1] runnext=(nil) wake_pending=0 preempt_flag=0 stop=0 yielded=0/8 ring=0 global=0
+[w.1.scope] q=0x7055ab757ba8 count=1 cancel_req=0 pending_remote=0
+[w.1.parked  cap=64] 1000000000000000000000000000000000000000000000000000000000000000
+[w.1.pstate  cap=64] 4000000000000000000000000000000000000000000000000000000000000000
+[w.1.fiber.s0] co=0x6f0545804000 mco_status=3 fstate=2 parent_scope=0x6f05443fdc38 parked=1 pstate=4 hdl=(nil) stop_cb=(nil)
+      frames (innermost first; @off = from nova_runtime_dump_state, nm names it): @0xffffffffffff8b5b @0xffffffffffff9452 @0xfffffffffffecb41 @0xfffffffffffe4ec7 @0xfffffffffffeca7f @0xfffffffffffe495b @0xfffffffffffeca7f @0xfffffffffffec811 @0xfffffffffffec40c GC_malloc_kind+0xcc @0xffffffffffff007c sigsuspend+0x4b sigsuspend+0x4b @0xffffffffffff8933 @0xffffffffffff8b5b @0xffffffffffff9452 @0xfffffffffffdfd49 @0xfffffffffffdfba1 @0xfffffffffffe349b @0xfffffffffffead1b @0xffffffffffff8910 @0xfffffffffffebb84 @0xfffffffffffead1b @0xfffffffffffe8ce9 @0xfffffffffffee759 sigsuspend+0x5d @0xfffffffffffe5533 @0xfffffffffffebf31 @0xfffffffffffe94cf @0xfffffffffffefcb2 @0xffffffffffff8933 @0xffffffffffff8933 @0xffffffffffff9452 @0xfffffffffffdfd49 @0xfffffffffffdfba1 @0xfffffffffffe0a8d @0xffffffffffff8933 @0xffffffffffff8933 @0xffffffffffff8b5b @0xffffffffffff8954
+[worker 2] runnext=(nil) wake_pending=0 preempt_flag=0 stop=0 yielded=0/8 ring=0 global=0
+[w.2.scope] q=0x7055ab760358 count=1 cancel_req=0 pending_remote=0
+[w.2.parked  cap=64] 1000000000000000000000000000000000000000000000000000000000000000
+[w.2.pstate  cap=64] 4000000000000000000000000000000000000000000000000000000000000000
+[w.2.fiber.s0] co=0x6f0545c04000 mco_status=3 fstate=2 parent_scope=0x6f05443fdc38 parked=1 pstate=4 hdl=(nil) stop_cb=(nil)
+      frames (innermost first; @off = from nova_runtime_dump_state, nm names it): @0xffffffffffff8b5b @0xffffffffffff9452 @0xfffffffffffecc92 @0xfffffffffffe4ec7 @0xfffffffffffecbef @0xfffffffffffecc2f @0xfffffffffffecbef @0xfffffffffffeb4a4 @0xfffffffffffe4662 @0xfffffffffffecc2f @0xfffffffffffecbef @0xfffffffffffea768 @0xfffffffffffe9292 @0xfffffffffffeb11f @0xfffffffffffe4110 @0xffffffffffff0a03 @0xffffffffffff8933 @0xa6b6 @0xffffffffffff8933 @0x17aa @0xfffffffffffe43b0 @0xffffffffffff8933 @0xfffffffffffead1b @0xfffffffffffee759 @0xfffffffffffe4a68 @0xffffffffffff8b5b @0xfffffffffffe4f9a @0xfffffffffffe4d52 @0xfffffffffffeb4b0 @0xfffffffffffebf31 @0xfffffffffffe94cf @0xfffffffffffefcb2 @0xffffffffffff8933 @0xffffffffffff8933 GC_malloc_kind_global+0xb0 @0xffffffffffff8933 @0xffffffffffff6c61 @0xfffffffffffe60d1 @0xfffffffffffe0a8d @0xffffffffffff8933
+[worker 3] runnext=(nil) wake_pending=0 preempt_flag=0 stop=0 yielded=0/8 ring=0 global=0
+[w.3.scope] q=0x7055ab768b08 count=1 cancel_req=0 pending_remote=0
+[w.3.parked  cap=64] 1000000000000000000000000000000000000000000000000000000000000000
+[w.3.pstate  cap=64] 4000000000000000000000000000000000000000000000000000000000000000
+[w.3.fiber.s0] co=0x6f0546004000 mco_status=3 fstate=2 parent_scope=0x6f05443fdc38 parked=1 pstate=4 hdl=(nil) stop_cb=(nil)
+      frames (innermost first; @off = from nova_runtime_dump_state, nm names it): @0xffffffffffff8b5b @0xffffffffffff9452 @0xfffffffffffecc92 @0xfffffffffffe4ec7 @0xfffffffffffecbef @0xfffffffffffecc2f @0xfffffffffffecbef @0xfffffffffffeb4a4 @0xfffffffffffe4662 @0xfffffffffffecc2f @0xfffffffffffecbef @0xfffffffffffea768 @0xfffffffffffe9292 @0xfffffffffffeb11f @0xfffffffffffe4110 @0xffffffffffff0a03 @0xffffffffffff8933 @0xa6b6 @0xffffffffffff8b5b @0xffffffffffff8933 @0xffffffffffff8b5b @0xffffffffffff9452 @0xfffffffffffdfd49 @0xffffffffffff8933 @0xfffffffffffead1b @0xfffffffffffee759 @0xfffffffffffe4a68 @0xffffffffffff8b5b @0xfffffffffffe4f9a @0xfffffffffffe4d52 @0xfffffffffffeb4b0 @0xfffffffffffebf31 @0xfffffffffffe94cf @0xfffffffffffefcb2 @0xffffffffffff8933 @0xffffffffffff8933 GC_malloc_kind_global+0xb0 @0xffffffffffff8933 @0xffffffffffff6c61 @0xfffffffffffe60d1
+[worker 4] runnext=(nil) wake_pending=0 preempt_flag=0 stop=0 yielded=0/8 ring=0 global=0
+[w.4.scope] q=0x7055ab7712b8 count=1 cancel_req=0 pending_remote=0
+[w.4.parked  cap=64] 0000000000000000000000000000000000000000000000000000000000000000
+[w.4.pstate  cap=64] 0000000000000000000000000000000000000000000000000000000000000000
+[worker 5] runnext=(nil) wake_pending=0 preempt_flag=0 stop=0 yielded=0/8 ring=0 global=0
+[w.5.scope] q=0x7055ab779a68 count=1 cancel_req=0 pending_remote=0
+[w.5.parked  cap=64] 0000000000000000000000000000000000000000000000000000000000000000
+[w.5.pstate  cap=64] 0000000000000000000000000000000000000000000000000000000000000000
+[worker 6] runnext=(nil) wake_pending=0 preempt_flag=0 stop=0 yielded=0/8 ring=0 global=0
+[w.6.scope] q=0x7055ab782218 count=1 cancel_req=0 pending_remote=0
+[w.6.parked  cap=64] 0000000000000000000000000000000000000000000000000000000000000000
+[w.6.pstate  cap=64] 0000000000000000000000000000000000000000000000000000000000000000
+[worker 7] runnext=(nil) wake_pending=0 preempt_flag=0 stop=0 yielded=0/8 ring=0 global=0
+[w.7.scope] q=0x7055ab78a9c8 count=1 cancel_req=0 pending_remote=0
+[w.7.parked  cap=64] 0000000000000000000000000000000000000000000000000000000000000000
+[w.7.pstate  cap=64] 0000000000000000000000000000000000000000000000000000000000000000
+[worker 8] runnext=(nil) wake_pending=0 preempt_flag=0 stop=0 yielded=0/8 ring=0 global=0
+[w.8.scope] q=0x7055ab793178 count=1 cancel_req=0 pending_remote=0
+[w.8.parked  cap=64] 0000000000000000000000000000000000000000000000000000000000000000
+[w.8.pstate  cap=64] 0000000000000000000000000000000000000000000000000000000000000000
+[worker 9] runnext=(nil) wake_pending=0 preempt_flag=0 stop=0 yielded=0/8 ring=0 global=0
+[w.9.scope] q=0x7055ab79b928 count=1 cancel_req=0 pending_remote=0
+[w.9.parked  cap=64] 0000000000000000000000000000000000000000000000000000000000000000
+[w.9.pstate  cap=64] 0000000000000000000000000000000000000000000000000000000000000000
+[worker 10] runnext=(nil) wake_pending=0 preempt_flag=0 stop=0 yielded=0/8 ring=0 global=0
+[w.10.scope] q=0x7055ab7a40d8 count=1 cancel_req=0 pending_remote=0
+[w.10.parked  cap=64] 0000000000000000000000000000000000000000000000000000000000000000
+[w.10.pstate  cap=64] 0000000000000000000000000000000000000000000000000000000000000000
+[worker 11] runnext=(nil) wake_pending=0 preempt_flag=0 stop=0 yielded=0/8 ring=0 global=0
+[w.11.scope] q=0x7055ab7ac888 count=1 cancel_req=0 pending_remote=0
+[w.11.parked  cap=64] 0000000000000000000000000000000000000000000000000000000000000000
+[w.11.pstate  cap=64] 0000000000000000000000000000000000000000000000000000000000000000
+[worker 12] runnext=(nil) wake_pending=0 preempt_flag=0 stop=0 yielded=0/8 ring=0 global=0
+[w.12.scope] q=0x7055ab7b5038 count=1 cancel_req=0 pending_remote=0
+[w.12.parked  cap=64] 0000000000000000000000000000000000000000000000000000000000000000
+[w.12.pstate  cap=64] 0000000000000000000000000000000000000000000000000000000000000000
+[worker 13] runnext=(nil) wake_pending=0 preempt_flag=0 stop=0 yielded=0/8 ring=0 global=0
+[w.13.scope] q=0x7055ab7bd7e8 count=1 cancel_req=0 pending_remote=0
+[w.13.parked  cap=64] 0000000000000000000000000000000000000000000000000000000000000000
+[w.13.pstate  cap=64] 0000000000000000000000000000000000000000000000000000000000000000
+[worker 14] runnext=(nil) wake_pending=0 preempt_flag=0 stop=0 yielded=0/8 ring=0 global=0
+[w.14.scope] q=0x7055ab7c5f98 count=1 cancel_req=0 pending_remote=0
+[w.14.parked  cap=64] 0000000000000000000000000000000000000000000000000000000000000000
+[w.14.pstate  cap=64] 0000000000000000000000000000000000000000000000000000000000000000
+[worker 15] runnext=(nil) wake_pending=0 preempt_flag=0 stop=0 yielded=0/8 ring=0 global=0
+[w.15.scope] q=0x7055ab7ce748 count=1 cancel_req=0 pending_remote=0
+[w.15.parked  cap=64] 0000000000000000000000000000000000000000000000000000000000000000
+[w.15.pstate  cap=64] 0000000000000000000000000000000000000000000000000000000000000000
+[worker 16] runnext=(nil) wake_pending=0 preempt_flag=0 stop=0 yielded=0/8 ring=0 global=0
+[w.16.scope] q=0x7055ab7d6ef8 count=1 cancel_req=0 pending_remote=0
+[w.16.parked  cap=64] 0000000000000000000000000000000000000000000000000000000000000000
+[w.16.pstate  cap=64] 2000000000000000000000000000000000000000000000000000000000000000
+[w.16.fiber.s0] co=(nil) mco_status=-1 fstate=-1 parent_scope=(nil) parked=0 pstate=2 hdl=(nil) stop_cb=(nil)
+[worker 17] runnext=(nil) wake_pending=0 preempt_flag=0 stop=0 yielded=0/8 ring=0 global=0
+[w.17.scope] q=0x7055ab7df6a8 count=1 cancel_req=0 pending_remote=0
+[w.17.parked  cap=64] 0000000000000000000000000000000000000000000000000000000000000000
+[w.17.pstate  cap=64] 2000000000000000000000000000000000000000000000000000000000000000
+[w.17.fiber.s0] co=(nil) mco_status=-1 fstate=-1 parent_scope=(nil) parked=0 pstate=2 hdl=(nil) stop_cb=(nil)
+[worker 18] runnext=(nil) wake_pending=0 preempt_flag=0 stop=0 yielded=0/8 ring=0 global=0
+[w.18.scope] q=0x7055ab7e7e58 count=1 cancel_req=0 pending_remote=0
+[w.18.parked  cap=64] 0000000000000000000000000000000000000000000000000000000000000000
+[w.18.pstate  cap=64] 0000000000000000000000000000000000000000000000000000000000000000
+[worker 19] runnext=(nil) wake_pending=0 preempt_flag=0 stop=0 yielded=0/8 ring=0 global=0
+[w.19.scope] q=0x7055ab7f0608 count=1 cancel_req=0 pending_remote=0
+[w.19.parked  cap=64] 1000000000000000000000000000000000000000000000000000000000000000
+[w.19.pstate  cap=64] 4000000000000000000000000000000000000000000000000000000000000000
+[w.19.fiber.s0] co=0x6f0545004000 mco_status=3 fstate=2 parent_scope=0x6f05443fdc38 parked=1 pstate=4 hdl=(nil) stop_cb=(nil)
+      frames (innermost first; @off = from nova_runtime_dump_state, nm names it): @0xffffffffffff8b5b @0xffffffffffff9452 @0xfffffffffffdfd49 @0xfffffffffffdfba1 @0xfffffffffffdf1bc @0xfffffffffffec2a0 @0xfffffffffffecaaa @0xfffffffffffe4e09 @0xfffffffffffeca7f @0xfffffffffffe495b @0xfffffffffffeca7f @0xfffffffffffec811 @0xfffffffffffe4f9a @0xfffffffffffec40c GC_malloc_kind+0xcc @0xfffffffffffe9757 @0xffffffffffff8933 __write+0x61 __write+0x61 @0xa6b6 @0xffffffffffff8933 @0x17aa @0xfffffffffffe349b @0xfffffffffffe349b @0xfffffffffffe8eb6 @0xfffffffffffead1b @0xfffffffffffe7b9a sigsuspend+0x5d @0xffffffffffff8933 @0xffffffffffff8933 GC_malloc_kind_global+0xb0 @0xffffffffffff8933 @0xffffffffffff6c61 @0xfffffffffffe60d1 @0xffffffffffff94f1 @0xffffffffffff94b7 @0xfffffffffffe49dc @0xfffffffffffe062a @0xffffffffffff8933 @0xffffffffffff8933
+[supervised] scope=0x6f05443fdc38 count=0 pending_remote=5 cancel_req=0 armed_sleeps_head=(nil) first_error=(null)
+[supervised.summary] slots=0 alive=0 dead=0 null=0
+[orphan] scope never initialised (no detach in this program)
+=== END DUMP ===

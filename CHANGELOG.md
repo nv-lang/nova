@@ -36,7 +36,9 @@ its own notes in `docs/dev/`.
   arms force the slow path. Measured on the Selectel stand (paired
   interleaved 2x7 runs, 400,000 values through a 64-slot channel,
   4 producers x 4 consumers): nvchan ~121-125 ms against ~141-173 ms for
-  the built-in `Channel` -- 15-30% faster, zero freezes (plan 244, step 3).
+  the built-in `Channel` -- 15-30% faster (plan 244, step 3). Freezes
+  are not gone: one class is fixed below, another stays open (registry
+  221.1, fibers left in DISPATCHED: 3 of 300 runs under load).
 
 ### Fixed
 
@@ -48,6 +50,16 @@ its own notes in `docs/dev/`.
   handler and protocol literals, trailing block, `spawn`, `detach`). A
   protocol method body also reads a local of its enclosing function again
   where a module value of the same name exists.
+- The deferred park-unlock slot no longer loses a pending unlock when a
+  fiber changes its OS thread. The slot is thread-local, and a predicate
+  park kept its address in a register across its own yield; resumed on
+  another worker, it zeroed the previous worker's slot, so a mutex parked
+  there was never released and the scope never finished (the residual MPMC
+  freeze). Every access now re-reads the address on the current thread, as
+  the other fiber-scoped thread-local slots already do. An nvchan-only
+  carrier froze 3 of 8 runs before and 0 of 40 after; a carrier on the
+  built-in `Channel` alone never had the defect. The full carrier still
+  freezes in 3 of 300 runs under load from a second, open defect.
 - A sync primitive no longer returns from a wait on a bare wake while the
   fiber's cancel is masked. `Mutex`, `RwLock`, `ReentrantMutex`,
   `Semaphore`, `CountDownLatch`, `Barrier`, `WaitGroup` and `Once` now
@@ -61,6 +73,19 @@ its own notes in `docs/dev/`.
 - The nvchan parker now waits for the waker to copy its token before
   releasing the hint slot for reuse. A Linux ThreadSanitizer job checks
   fiber parking, MPMC traffic, concurrent select and cancellation.
+- An optimized build no longer serves a stale local after a `setjmp`
+  landing (registry 221.1 No.691). C leaves a local changed between the
+  `setjmp` and the `longjmp` indeterminate unless it is read back through a
+  volatile access; at -O2 the value came back from a restored register or a
+  cached load. The bookkeeping flags of `defer` and `consume` scopes are
+  `volatile`, and every landing pad of the generated C -- defer and consume
+  scopes, `with` handlers, the body guard and timeout frame of
+  `supervised`, fiber entries -- re-reads each `mut` local still in scope.
+  Before the fix a cancelled parked nvchan `select` stayed registered on all
+  its arms and the following `recv()` hung (`nvchan_select_cancel` timed out
+  in 100 of 100 release runs, now 0 of 100), and a cleanup read values from
+  before the body had written them. A release-mode lane,
+  `nova-release.yml`, runs the carrier fixtures.
 - Fixed fiber park/wake synchronization and a worker-slot ownership race
   at fiber exit.
 - Fixed nested option patterns losing the concrete generic sum type and

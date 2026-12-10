@@ -9,6 +9,13 @@
 //   parked on two receive arms
 //   parked on a send arm: its value is NOT sent
 //   both: direct in the scope body and inside a spawn
+//   two arms of ONE select on one channel
+//
+// The hang this fixture guards is not in the park: the cancelled `select`
+// exits at once. It is the cleanup — the deferred `leave` of every arm,
+// which a release build used to skip (registry 221.1, the select-cancel
+// entry): the stale waiter stayed linked, swallowed the next value and
+// the `recv()` below waited forever. Red only under `--mode release`.
 
 module standalone.nvchan_select_cancel
 
@@ -59,6 +66,32 @@ fn main() Io -> () {
     assert(c.rx.try_recv() == None)
     assert(c.tx.send(3))
     assert(c.rx.recv() == Some(3))
+
+    // Direct in the scope body: the CANCEL leaves the block, and the arms
+    // of THAT select are unregistered too.
+    ro e = Chan[int].new(1)
+    ro f = Chan[int].new(1)
+    ro tok3 = CancelToken.new()
+    supervised(cancel: tok3) {
+        spawn { cancel_after(20.to_millis(), tok3) }
+        parked_recv(e.rx, f.rx)
+        println("never")
+    }
+    assert(e.tx.send(4))
+    assert(e.rx.recv() == Some(4))
+    assert(f.tx.send(5))
+    assert(f.rx.recv() == Some(5))
+
+    // Two arms of one select on one channel: both links must go.
+    ro k = Chan[int].new(4)
+    ro tok4 = CancelToken.new()
+    supervised(cancel: tok4) {
+        spawn { parked_recv(k.rx, k.rx) }
+        spawn { cancel_after(20.to_millis(), tok4) }
+    }
+    assert(k.tx.send(6))
+    assert(k.rx.recv() == Some(6))
+    assert(k.rx.try_recv() == None)
 
     println("nvchan select cancel ok")
 }

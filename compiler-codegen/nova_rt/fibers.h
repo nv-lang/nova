@@ -2554,11 +2554,35 @@ static inline void nova_fiber_spawn_into(NovaFiberQueue* q,
  *  - nova_supervised_step around each mco_resume (fiber-active context)
  *  - emit_supervised entry/exit (main-flow scope context)
  * Externally linked so codegen can write to it from emitted C. */
-#ifdef _MSC_VER
 /* Plan 44.5 Layer 5 deferred-unlock: set by park_with_unlock before mco_yield;
- * called by scheduler (worker loop / supervised_step) after mco_resume returns. */
-__declspec(thread) extern void (*_nova_park_unlock_fn)(void*);
-__declspec(thread) extern void*           _nova_park_unlock_arg;
+ * called by scheduler (worker loop / supervised_step) after mco_resume returns.
+ *
+ * Registry 221.1 №1988 (class): the pair belongs to the OS THREAD exactly as
+ * the handler slots do (nova_rt.h, "Effect-handler TLS slots"), so its address
+ * is re-read on the current thread at every access. It was left out of that
+ * class: a fiber parked with a pending unlock on one thread, was resumed on
+ * another, and the post-resume drain — through an address the optimizer kept
+ * in a callee-saved register across the switch — zeroed the PREVIOUS thread's
+ * slot. That thread was between another park's stash and its own drain, so the
+ * mutex was never released: the residual MPMC freeze (221.1, 2026-12-08). */
+#ifdef _MSC_VER
+__declspec(thread) extern void (*_nova_park_unlock_fn_tls)(void*);
+__declspec(thread) extern void*           _nova_park_unlock_arg_tls;
+#else
+extern __thread void (*_nova_park_unlock_fn_tls)(void*);
+extern __thread void*           _nova_park_unlock_arg_tls;
+#endif
+static inline NOVA_NOINLINE void (**nova_park_unlock_fn_slot(void))(void*) {
+    NOVA_SLOT_BARRIER();
+    return &_nova_park_unlock_fn_tls;
+}
+#define _nova_park_unlock_fn  (*nova_park_unlock_fn_slot())
+static inline NOVA_NOINLINE void** nova_park_unlock_arg_slot(void) {
+    NOVA_SLOT_BARRIER();
+    return &_nova_park_unlock_arg_tls;
+}
+#define _nova_park_unlock_arg (*nova_park_unlock_arg_slot())
+#ifdef _MSC_VER
 /* Plan 44.7: preemption pointer. Each worker thread sets this (in
  * _worker_main) to point at its own NovaWorker.preempt_flag. The sysmon
  * thread raises that flag on a timeslice overrun; codegen safepoints
@@ -2568,8 +2592,13 @@ __declspec(thread) extern void*           _nova_park_unlock_arg;
  * is stuck inside mco_resume for the whole CPU-loop and can't re-copy. */
 __declspec(thread) extern volatile int*   _nova_preempt_ptr;
 #else
-extern __thread void (*_nova_park_unlock_fn)(void*);
-extern __thread void*           _nova_park_unlock_arg;
+/* Plan 44.7: preemption pointer. Each worker thread sets this (in
+ * _worker_main) to point at its own NovaWorker.preempt_flag. The sysmon
+ * thread raises that flag on a timeslice overrun; codegen safepoints
+ * (nova_preempt_check) dereference this ptr to read the LIVE flag and
+ * cooperatively yield. NULL on the main thread / single-thread mode → the
+ * safepoint is a pure no-op. A snapshot wouldn't work — the worker thread
+ * is stuck inside mco_resume for the whole CPU-loop and can't re-copy. */
 extern __thread volatile int*   _nova_preempt_ptr;
 #endif
 
