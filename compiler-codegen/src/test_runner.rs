@@ -483,7 +483,7 @@ fn compile_translation_units(
             return Err(anyhow!(
                 "multi-TU compile+link is not implemented for the MSVC \
                  toolchain yet (Plan 209 Ф.2 remainder) — pass \
-                 --toolchain=clang, or unset NOVA_MULTI_TU"
+                 --toolchain=clang, or set NOVA_MULTI_TU=0"
             ));
         }
     };
@@ -1700,7 +1700,7 @@ pub fn run_one(opts: &TestBuildOpts, split_out: &mut (u128, u128)) -> Outcome {
     let codegen_result = catch_unit_panic(std::panic::AssertUnwindSafe(|| {
         codegen_to_c(
             opts.nv_file, &src, opts.mono_depth, contracts_mode, opts.repo, opts.stdlib_dir,
-            opts.tmp_dir,
+            opts.tmp_dir, multi_tu_capable(opts.toolchain),
         )
     }));
     let codegen_warnings: Vec<String> = match &codegen_result {
@@ -2983,6 +2983,13 @@ fn attribute_merged_cu_crash(stderr: &str, peer_paths: &[PathBuf]) -> Option<Pat
 /// после type-check, ДО desugar — иначе MapLit/RecordLit-узлы уже
 /// заменены на Block'и, и lint check_map_literal_lints не сработает.
 ///
+/// Plan 260 measure 8: can `tc` compile several translation units? The
+/// multi-TU compile path has arms for clang and gcc only. THIS is what keeps
+/// an MSVC run on the single-`.c` path now that multi-TU is on by default.
+pub fn multi_tu_capable(tc: &Toolchain) -> bool {
+    !matches!(tc, Toolchain::Msvc { .. })
+}
+
 /// Plan 209 Ф.2: which shape `codegen_to_c` produced.
 ///
 /// `Single` — the existing/default behavior, UNCHANGED: a single `.c`
@@ -3026,6 +3033,9 @@ fn codegen_to_c(
     // `.c` sitting beside its `.nv`. `nova build` had long written its `.c`
     // into a temp dir with automatic cleanup; only this path had not caught up.
     out_dir: &Path,
+    // Plan 260 measure 8: can the selected C toolchain compile several
+    // units? `false` keeps this CU as one `.c` even with multi-TU on.
+    multi_tu_capable: bool,
 ) -> Result<(Vec<String>, Vec<String>, bool, CodegenArtifact), String> {
     // Plan 57.D.1: PerfTimer wraps вокруг каждого pass. Markers эмитятся
     // если NOVA_PERF_TIMER=1, accumulated если NOVA_PERF_TIMER_AGGREGATE=1.
@@ -3343,6 +3353,10 @@ fn codegen_to_c(
     let (emit_output, warnings) = {
         let _t = crate::perf_timer::PerfTimer::new("codegen");
         let mut emitter = CEmitter::new();
+        emitter.set_multi_tu_enabled(crate::codegen::multi_tu_requested(
+            multi_tu_capable,
+            std::env::var("NOVA_MULTI_TU").ok().as_deref(),
+        ));
         emitter.set_source_for_annotations(src.to_string());
         // Plan 140.1 Ф.2 (D24/D13 amend): source file name for the
         // location-first contract/assert diagnostic prefix.
@@ -6246,7 +6260,7 @@ mod tests {
         let stdlib_dir = crate::manifest::resolve_std_path(&repo);
         let result = codegen_to_c(
             &nv_path, &src, None, ast::ContractsMode::Checked, &repo, &stdlib_dir,
-            &std::env::temp_dir(),
+            &std::env::temp_dir(), true,
         );
         assert!(result.is_ok(), "P3-B vtable dispatch: codegen должен успешно скомпилировать, но: {:?}", result.err());
     }
@@ -6255,13 +6269,15 @@ mod tests {
     // `str.bytes()` is lent ONLY against the declaration the call provably
     // goes to. Checked on the C itself -- a run can read a stale slot and
     // still print the right thing. The body of one function definition of
-    // the generated C, by the name its definition line ends with.
+    // the generated C, by the name its definition line ends with. A definition
+    // line starts with `static ` in a single unit and without it once the
+    // splitter promoted it (multi-TU is on by default) — both are the body.
     fn c_function_body<'c>(c: &'c str, definition_ends_with: &str) -> &'c str {
         let mut starts = std::iter::once(0).chain(c.match_indices('\n').map(|(i, _)| i + 1));
         let start = starts
             .find(|&i| {
                 let line = c[i..].split('\n').next().unwrap_or("");
-                line.starts_with("static ") && line.ends_with(definition_ends_with)
+                line.ends_with(definition_ends_with)
             })
             .unwrap_or_else(|| panic!("no definition ending with {definition_ends_with}"));
         let end = c[start..].find("\n}\n").expect("function end") + 3;
@@ -6295,15 +6311,10 @@ mod tests {
         let out_dir = std::env::temp_dir().join(format!("nova_guard_slot_c_{}", std::process::id()));
         let _ = std::fs::create_dir_all(&out_dir);
         let result = codegen_to_c(
-            &nv_path, &src, None, ast::ContractsMode::Checked, &repo, &stdlib_dir, &out_dir,
+            &nv_path, &src, None, ast::ContractsMode::Checked, &repo, &stdlib_dir, &out_dir, true,
         );
-        result.expect("the guard fixture compiles");
-        let c_path = std::fs::read_dir(&out_dir)
-            .expect("the output directory")
-            .map(|e| e.expect("an entry").path())
-            .find(|p| p.extension().map_or(false, |e| e == "c"))
-            .expect("the generated C");
-        let c = std::fs::read_to_string(&c_path).expect("read the generated C");
+        let text = result.as_ref().expect("the fixture compiles");
+        let c = generated_c_text(text, &out_dir);
         let _ = std::fs::remove_dir_all(&out_dir);
         let lent = |body: &str| body.contains("Nova_Mutex_method_lock__sret(");
         let heap = |body: &str| body.contains("= Nova_Mutex_method_lock(");
@@ -6383,15 +6394,10 @@ mod tests {
         let out_dir = std::env::temp_dir().join(format!("nova_sret_no_arg_c_{}", std::process::id()));
         let _ = std::fs::create_dir_all(&out_dir);
         let result = codegen_to_c(
-            &nv_path, &src, None, ast::ContractsMode::Checked, &repo, &stdlib_dir, &out_dir,
+            &nv_path, &src, None, ast::ContractsMode::Checked, &repo, &stdlib_dir, &out_dir, true,
         );
-        result.expect("the fixture compiles");
-        let c_path = std::fs::read_dir(&out_dir)
-            .expect("the output directory")
-            .map(|e| e.expect("an entry").path())
-            .find(|p| p.extension().map_or(false, |e| e == "c"))
-            .expect("the generated C");
-        let c = std::fs::read_to_string(&c_path).expect("read the generated C");
+        let text = result.as_ref().expect("the fixture compiles");
+        let c = generated_c_text(text, &out_dir);
         let _ = std::fs::remove_dir_all(&out_dir);
         let main = c_function_body(&c, "nova_unit nova_fn_main_impl(void) {");
         // The producer takes no argument: the argument rewrite lends it a slot,
@@ -6437,16 +6443,10 @@ mod tests {
         let out_dir = std::env::temp_dir().join(format!("nova_d488_c_{}", std::process::id()));
         let _ = std::fs::create_dir_all(&out_dir);
         let result = codegen_to_c(
-            &nv_path, &src, None, ast::ContractsMode::Checked, &repo, &stdlib_dir, &out_dir,
+            &nv_path, &src, None, ast::ContractsMode::Checked, &repo, &stdlib_dir, &out_dir, true,
         );
-        result.expect("the D488 fixture compiles");
-        // `codegen_to_c` names the file after the source, uniquely.
-        let c_path = std::fs::read_dir(&out_dir)
-            .expect("the output directory")
-            .map(|e| e.expect("an entry").path())
-            .find(|p| p.extension().map_or(false, |e| e == "c"))
-            .expect("the generated C");
-        let c = std::fs::read_to_string(&c_path).expect("read the generated C");
+        let text = result.as_ref().expect("the fixture compiles");
+        let c = generated_c_text(text, &out_dir);
         let _ = std::fs::remove_dir_all(&out_dir);
         let lent = |body: &str| body.contains("Nova_str_method_bytes__sret(s, (&");
         let heap = |body: &str| body.contains("Nova_str_method_bytes(s)");
@@ -6945,5 +6945,85 @@ mod plan156_slow_lane_tests {
         assert!(matches!(parse_alloc_constraint("//ALLOC_REQUIRES boehm"), AllocConstraint::Requires(GcKindTag::Boehm)));
         assert!(matches!(parse_alloc_constraint("//   ALLOC_EXCLUDES malloc"), AllocConstraint::Excludes(GcKindTag::Malloc)));
         assert!(matches!(parse_alloc_constraint("// not ALLOC_REQUIRES boehm"), AllocConstraint::None));
+    }
+}
+
+/// The whole generated C of a `codegen_to_c` result, whatever its shape: the
+/// single `.c` the runner wrote, or `_common.h` followed by the parts. Tests
+/// that judge the TEXT of generated code read this — with multi-TU on by
+/// default a CU over the threshold is split and no single file is written.
+fn generated_c_text(
+    result: &(Vec<String>, Vec<String>, bool, CodegenArtifact),
+    out_dir: &Path,
+) -> String {
+    match &result.3 {
+        CodegenArtifact::Single => {
+            let c_path = std::fs::read_dir(out_dir)
+                .expect("the output directory")
+                .map(|e| e.expect("an entry").path())
+                .find(|p| p.extension().map_or(false, |e| e == "c"))
+                .expect("the generated C");
+            std::fs::read_to_string(&c_path).expect("read the generated C")
+        }
+        CodegenArtifact::Split { common_h, parts } => {
+            let mut text = common_h.clone();
+            for part in parts {
+                text.push_str(part);
+            }
+            text
+        }
+    }
+}
+
+/// The multi-TU decision door. The decision is a pure function of (toolchain
+/// capable?, `NOVA_MULTI_TU` text) so these tests read no environment
+/// variable (one process, one environment).
+#[cfg(test)]
+mod multi_tu_decision_tests {
+    use super::{multi_tu_capable, Toolchain};
+    use crate::codegen::multi_tu_requested;
+
+    fn msvc() -> Toolchain {
+        Toolchain::Msvc { env: vec![], vcvars: None }
+    }
+
+    fn clang() -> Toolchain {
+        Toolchain::Clang { clang: "clang".into(), env: vec![], vcvars: None }
+    }
+
+    #[test]
+    fn on_by_default_and_zero_opts_out() {
+        assert!(multi_tu_requested(true, None), "unset: ON (0.1.14 default)");
+        for on in ["1", "true", "yes"] {
+            assert!(multi_tu_requested(true, Some(on)), "{on:?}: only 0/false/off opts out");
+        }
+        for off in ["0", "false", "off", "", " 0 ", "OFF"] {
+            assert!(!multi_tu_requested(true, Some(off)), "{off:?} must opt out");
+        }
+    }
+
+    #[test]
+    fn incapable_toolchain_stays_single_tu_whatever_the_flag_says() {
+        // MSVC has no arm in `compile_translation_units`; the split is an
+        // optimisation, so it yields instead of failing the build.
+        assert!(!multi_tu_requested(false, None));
+        assert!(!multi_tu_requested(false, Some("1")));
+        assert!(!multi_tu_requested(false, Some("0")));
+    }
+
+    #[test]
+    fn only_msvc_is_incapable() {
+        assert!(!multi_tu_capable(&msvc()));
+        assert!(multi_tu_capable(&clang()));
+    }
+
+    #[test]
+    fn the_door_and_the_emitter_agree_when_the_flag_is_unset() {
+        // `CEmitter::new` reads the environment, so this one runs under the
+        // test runner's environment: assert only while the flag is unset.
+        if std::env::var("NOVA_MULTI_TU").is_err() {
+            let emitter = crate::codegen::CEmitter::new();
+            assert!(emitter.multi_tu_decision_for_test(), "unset: the emitter splits");
+        }
     }
 }

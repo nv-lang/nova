@@ -17,5 +17,5 @@ pub mod unicode_data;
 
 mod module_units;
 pub use module_units::ProgramModules;
-pub use emit_c::{CEmitter, EmitOutput};
+pub use emit_c::{multi_tu_requested, CEmitter, EmitOutput};
 pub use external_registry::{ExternalDecl, ExternalRegistry};

@@ -17,6 +17,16 @@ its own notes in `docs/dev/`.
 
 ### Changed
 
+- Large generated C is split into several translation units compiled in
+  parallel by default (plan 209, plan 260 measure 8). `nova test` splits any
+  unit over ~2 MB or ~200 top-level functions; `nova build` emits one C unit
+  per logical module. `NOVA_MULTI_TU=0` restores the single-`.c` build of
+  0.1.13. A unit whose top-level definitions collide is built unsplit, so
+  what it reports does not change. Measured on Linux, 20 cores, clang 18.1.3,
+  three runs per mode: the conformance mega-CU 22.3 s -> 17.9 s; the full
+  `spec_tests` + `std` corpus 113 s -> 129 s; a warm `nova build` of the
+  aggregator flagship 2.26 s -> 1.10 s (the per-module emission is cached
+  like the single `.c`).
 - Experimental per-module builds (plan 297, stage two) scope private C
   declarations to the units that use them and retain separate depfiles
   for each compilation profile. On the Canopus stand a private function
@@ -46,6 +56,14 @@ its own notes in `docs/dev/`.
 
 ### Fixed
 
+- `NOVA_MULTI_TU=1` with `--toolchain=msvc` builds a single C unit instead
+  of failing with "multi-TU compile+link is not implemented for the MSVC
+  toolchain". The split is an optimisation and is skipped on a toolchain
+  that cannot compile several units.
+- A split build did not link a program that uses `TimeoutError` or a
+  `Supervisor` handler: their `_impl` functions kept `static` in one part
+  while `main` landed in another. Every top-level definition the splitter
+  routes to a part now loses `static` there.
 - A module-level `const` or `ro` read by bare name in the body of an effect
   handler (`with Ask = effect Ask { ask() -> int { k } }`), in a function or
   in a `test` block, is no longer taken for a capture. `nova check` accepted

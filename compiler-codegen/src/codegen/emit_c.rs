@@ -2838,6 +2838,29 @@ fn variant_shadow_fix_disabled() -> bool {
     })
 }
 
+/// The ONE door answering "does this run split C into several translation
+/// units?" (registry 221.1 No. 575, No. 577 / No. 583). Two inputs:
+///
+/// * `value` — `NOVA_MULTI_TU` as read from the environment (`None` = unset).
+///   ON by default since 0.1.14 (plan 260 measure 8, registry No. 575);
+///   `0` / `false` / `off` / empty opts OUT and gives the single-`.c` build
+///   of 0.1.13.
+/// * `capable` — can the selected C toolchain compile several units? The
+///   multi-TU compile path is implemented for clang and gcc only; MSVC has no
+///   arm in `compile_translation_units`. The split is an OPTIMISATION, never
+///   semantics, so an incapable toolchain gets the single-`.c` path
+///   (byte-identical to the opt-out) instead of a build error.
+pub fn multi_tu_requested(capable: bool, value: Option<&str>) -> bool {
+    let on = match value {
+        None => true,
+        Some(v) => {
+            let v = v.trim();
+            !(v.is_empty() || v == "0" || v.eq_ignore_ascii_case("false") || v.eq_ignore_ascii_case("off"))
+        }
+    };
+    on && capable
+}
+
 fn exceeds_multi_tu_threshold(finalized: &str) -> bool {
     if finalized.len() > MULTI_TU_SIZE_THRESHOLD_BYTES {
         return true;
@@ -3208,14 +3231,11 @@ impl CEmitter {
             consume_ccount_structs: HashSet::new(),
             record_consume_fields: HashMap::new(),
             record_field_names: HashMap::new(),
-            // Plan 209 Ф.6: переворот умолчания ОТКАЧЕН 2026-08-11 тем же днём.
-            // Флаг снова opt-in — но уже не «просто не взведён», а ЗАБЛОКИРОВАН
-            // измерением: с `NOVA_MULTI_TU=1` мега-CU одного файла не
-            // линкуется (`undefined symbol: nova_fn_T_reflect`) — реестр №577.
-            // Пока линковка не починена, включать по умолчанию нельзя.
-            multi_tu_enabled: std::env::var("NOVA_MULTI_TU")
-                .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-                .unwrap_or(false),
+            // Plan 209 F.6 / plan 260 measure 8: ON by default since 0.1.14,
+            // `NOVA_MULTI_TU=0` opts out — see `multi_tu_requested`. A caller
+            // whose toolchain cannot compile several units narrows this
+            // through `set_multi_tu_enabled` BEFORE emitting.
+            multi_tu_enabled: multi_tu_requested(true, std::env::var("NOVA_MULTI_TU").ok().as_deref()),
             program_units: None,
         }
     }
@@ -3229,6 +3249,19 @@ impl CEmitter {
     /// helpers meant to be duplicated verbatim per-TU via `_common.h`
     /// inclusion (e.g. `nova_typeid_user_name`, per-E throw fast-path) — those
     /// stay hardcoded `"static inline "` always (see 209-recon-notes.md §2).
+    /// Narrows the multi-TU decision for THIS emitter (see
+    /// `multi_tu_requested`): the toolchain is known to the caller, not to
+    /// the emitter. Only ever called to turn it OFF.
+    pub fn set_multi_tu_enabled(&mut self, enabled: bool) {
+        self.multi_tu_enabled = enabled;
+    }
+
+    /// Test-only view of the decision `CEmitter::new` took.
+    #[cfg(test)]
+    pub(crate) fn multi_tu_decision_for_test(&self) -> bool {
+        self.multi_tu_enabled
+    }
+
     #[inline]
     pub(crate) fn top_level_storage(&self) -> &'static str { // pub(crate) [fix #1361]: used by assoc_ro.rs
         if self.multi_tu_enabled { "" } else { "static " }
@@ -10390,7 +10423,22 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         if !multi_tu_enabled || !exceeds_multi_tu_threshold(&finalized) {
             return Ok((EmitOutput::Single(finalized), warnings));
         }
-        let split = super::split_tu::split_tu(&finalized, cu_name, MULTI_TU_PART_THRESHOLD_BYTES)?;
+        let split = match super::split_tu::split_tu(&finalized, cu_name, MULTI_TU_PART_THRESHOLD_BYTES) {
+            Ok(split) => split,
+            Err(reason) => {
+                // Registry 221.1 (the `d55_fn_newtype_ambiguous_lift_neg` row):
+                // a CU whose top-level definitions collide cannot be split
+                // without inventing a diagnostic of its own. Splitting is an
+                // optimisation and must not change what a program reports, so
+                // such a CU is built as ONE unit — the C compiler then says
+                // exactly what it says with multi-TU off.
+                let mut warnings = warnings;
+                warnings.push(format!(
+                    "multi-TU split skipped for `{cu_name}`: {reason}; built as one translation unit"
+                ));
+                return Ok((EmitOutput::Single(finalized), warnings));
+            }
+        };
         Ok((
             EmitOutput::Split { common_h: split.common_h, parts: split.parts },
             warnings,
