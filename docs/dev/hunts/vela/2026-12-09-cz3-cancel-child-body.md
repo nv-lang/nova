@@ -25,6 +25,14 @@
 
 НАХОДКА | В5 | emit_c.rs | oncecell-body-cancel-kind | oncecell-body-cancel-kind | `emit_once_body` ловит тело `OnceCell.get_or_init` / `Lazy.force` в `NOVA_TRY` и перевыбрасывает через `Nova_Fail_fail` | вид броска CANCEL потерян — тот же класс, что у `Once`, но шаблон эмитит кодоген | `oncecell_body_cancelled_poison`, `lazy_body_cancelled_poison`: «unhandled Fail: scope cancelled». НЕ ИСПРАВЛЕНО: `emit_c.rs` вне территории нити; готовая правка — в реестре
 
+НАХОДКА | V5 | net.c | cancel-child-io-fs-waits | cancel-child-io-fs-waits | ожидания `net.c`/`fs.c` после своей операции зовут `nova_sched_note_set` | та же заметка без читателя в теле дитяти, роды ожиданий вне первой пробы: `TcpStream.read`, `write_all` при молчащем пире, `UdpSocket.recv_from`, `File.open` FIFO без писателя | на откате патча все четыре плеча печатают VIOLATION, 5 из 5; с правкой GREEN 5 из 5 (фикстура `cancel_child_io_fs_waits_leave_body`)
+
+НАХОДКА | V1 | runtime.c | cancel-after-walk-interrupts-waits | cancel_after_walk_interrupts_waits | слот воркера пишет одна сторона под `slot_lock` (`fibers.h:1330`, `1401`) | обход отмены читает `w->scope.fibers[j]` (`runtime.c:3077`) без этого замка, под замком токена отменяющего | TSan: 12, 12, 12 отчётов в трёх прогонах; реестр, запись «Обход отмены читает таблицу слотов воркера…», вне территории нити — НЕ ИСПРАВЛЕНО
+
+НАХОДКА | V6 | fibers.h | cancel-after-walk-interrupts-waits | cancel_after_walk_interrupts_waits | исход пишет одна сторона в одном порядке | `nova_fiber_report_atomic_kinded`: указатель публикуется CAS-ом, поля вида и причины — обычными записями после (`fibers.h:3154`), читатель берёт вид обычным чтением (`fibers.h:3168`) | TSan: 7, 6, 7 отчётов в трёх прогонах — НЕ ИСПРАВЛЕНО
+
+НАХОДКА | V2 | driver.c | cancel-after-walk-interrupts-waits | cancel_after_walk_interrupts_waits | будят по указателю, принадлежащему живому файберу | `_nova_driver_sleep_close_cb` (`driver.c:818`) будит `expected_co`, чья память уже обнуляется `mco_init` нового файбера (`minicoro.h:1726`) | TSan: по 1 отчёту в каждом из трёх прогонов, кандидат в use-after-free — НЕ ИСПРАВЛЕНО
+
 ## Что сделано
 
 Одно место доставки — `nova_sched_wait_cancelled(cancel_scope)` в
@@ -110,3 +118,41 @@ CANCEL с причиной. Новые функции: `nova_sched_wait_in_owner
   Supervisor не принят.
 - `read`/`write`/`recv_from`/`fs` в теле дитяти идут через ту же
   `nova_sched_note_set`, отдельными фикстурами не покрыты.
+
+## Добор 2026-12-09 (слитое дерево `67a6b0a4b`)
+
+- Покрытие: фикстура `cancel_child_io_fs_waits_leave_body` — `read`,
+  `write_all`, `recv_from`, FIFO-open в теле дитяти. Откат патча: RED 5 из 5,
+  с правкой GREEN 5 из 5 (`NOVA_CACHE=0 NOVA_GC_INCREMENTAL=0`). Строка
+  раннера обрезает вывод: в ней видно два нарушения, полный вывод собранного
+  бинарника на откате — четыре, по одному на каждое плечо.
+- `OnceCell`/`Lazy`: правка шаблона пришла в базу от нити кодогена
+  (`3b7265751`), не от CZ3. На слитом дереве `oncecell_body_cancelled_poison`
+  и `lazy_body_cancelled_poison` — PASS по 5 из 5. Запись в реестре
+  переписана под это; пункт «Не сделано» выше устарел.
+- TSan на `cancel_after_walk_interrupts_waits`: три прогона — 18, 17, 17
+  отчётов, все на трёх сайтах (строки — в таблице находок и в реестре). Ни
+  один не в функциях, изменённых CZ3. Формулировка «класс один: спавн против
+  отмены области» выше была неточной: верхние кадры относятся к трём разным
+  сайтам. В батарею стража `scripts/guards/tsan_concurrency.sh` фикстуру НЕ
+  ставить (она идёт в CI, `nova-tsan.yml`; решение координатора
+  2026-12-09). Готовая строка для батареи, когда три сайта будут починены,
+  в список `set --` после `sync_wake_vs_park_stress.nv`:
+
+      $S/cancel_after_walk_interrupts_waits.nv \
+- Гонки в массиве слотов: `cancel_` на слитом дереве 55 зелёных, 0 красных
+  в четырёх прогонах из пяти; в пятом раннер упал на внешнюю причину —
+  каталог `/tmp/nova_tests-*` исчез посреди прогона («No such file or
+  directory» у записи сгенерированного C и у запуска бинарника), не дефект
+  фикстур.
+
+- `std` (слитое дерево, напрямую, мимо слота, load 18–36): 10 прогонов — 7
+  зелёных по 87/0 и 3 RUN-FAIL сливного CU `d324_os_env_args_cwd_test`
+  (`uv_close: Assertion '0' failed` на выходе). Всего с правкой 5 отказов в
+  30 завершённых прогонах; с откатом патча CZ3 — 1 в 32, в том числе в
+  чередовании A/B по одной нагрузке (пара 11, откат, load 27). От CZ3 не
+  зависит; сайт и числа — в реестре, запись «На выходе программы обход цикла
+  закрывает память запроса процесса…». Механизм — гипотеза. Побочная
+  находка: 12 из 35+24 прогонов набора упали по внешней причине — каталог
+  раннера `/tmp/nova_tests-*` исчезает посреди прогона и отказ линковщика
+  под нагрузкой.
