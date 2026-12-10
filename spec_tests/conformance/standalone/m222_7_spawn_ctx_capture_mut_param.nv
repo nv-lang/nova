@@ -1,3 +1,4 @@
+// EXPECT_TIMEOUT_MS 30000
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Regression for [M-nv-spawn-ctx-capture-mut-param-ptr-mismatch] (222.7
 // bug-sweep, found in nova-http's servernet `policy.nv` — `spawn consume ws
@@ -31,7 +32,6 @@
 // INLINE as a `spawn consume` initializer, referencing a `mut TcpStream`
 // function PARAMETER, over a real loopback connection.
 //
-// EXPECT_TIMEOUT_MS 30000
 
 module standalone.m222_7_spawn_ctx_capture_mut_param
 
