@@ -111,6 +111,18 @@ static void _proc_close_cb(uv_handle_t* h) {
  * the completion latch + wake only once uv_close's own close_cb confirms
  * libuv is fully done with the handle (mirrors net.c's listener close_cb,
  * which wakes at CLOSE time, not at the earlier "event happened" callback). */
+/* A spawn that failed. uv_spawn keeps the handle it initialised in the
+ * loop's list (libuv only unlinks it when a stdio slot fails to open, not
+ * when the exec does), so the request must stay alive until libuv is done
+ * with it: the handle is closed here and this callback releases the chain's
+ * unit. Before, the request was freed at once and the exit walk of the loop
+ * closed freed memory (registry 221.1, the X1 entry). No waiter is woken:
+ * the owner has already left with the spawn error. */
+static void _proc_spawn_fail_close_cb(uv_handle_t* h) {
+    NovaProcessReq* req = (NovaProcessReq*)h->data;
+    _proc_release(req);
+}
+
 static void _proc_exit_cb(uv_process_t* proc, int64_t exit_status, int term_signal) {
     NovaProcessReq* req = (NovaProcessReq*)proc->data;
     req->exit_status = exit_status;
@@ -288,7 +300,9 @@ nova_int os_process_run(const uint8_t* program, nova_int program_len,
     if (rc != 0) {
         nova_sched_unregister_pending(scope, slot);
         nova_wait_retract(&req->wait);
-        nova_aint_store(&req->owners, 1);   /* no exit_cb will come */
+        /* No exit_cb will come: the handle is closing. Two units stay --
+         * this one and the close callback's (see _proc_spawn_fail_close_cb). */
+        uv_close((uv_handle_t*)&req->proc, _proc_spawn_fail_close_cb);
         _proc_release(req);
         return (nova_int)rc;  /* -errno-compatible spawn failure */
     }
