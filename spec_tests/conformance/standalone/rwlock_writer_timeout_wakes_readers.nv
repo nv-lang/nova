@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT rwlock writer-timeout wakes readers ok
+//
+// Registry 221.1 (№TBD), the timer half of the RwLock writer-gate defect:
+// a writer that leaves the queue by TIMEOUT (write_for) raised the
+// write_waiting gate on entry, and the timer callback cleared the flag
+// without waking the readers it held back. Only write_unlock() woke
+// queued readers, and a timed-out writer never unlocks.
+//
+//   R0: holds the read lock
+//   W:  write_for(300 ms) -> parks; the timer fires, W leaves without
+//       the lock and returns false
+//   R1: read() -> parked on the gate before the timer fired
+//   R0: releases the read lock: no writer is queued, nobody wakes R1
+//
+// Before the fix R1 never returned and the scope never drained. After it
+// the timer callback rolls the gate back and wakes the readers it held.
+// No cancel is involved: this is not the masked-cancel path.
+//
+// The sleeps order the steps by time (the timer is the subject), never
+// by queue events: RwLock has no test door. On a fixed runtime the
+// result does not depend on them; on the broken one the window is the
+// whole 300 ms of the timer.
+
+module standalone.rwlock_writer_timeout_wakes_readers
+
+import std.runtime.sync.{RwLock, AtomicBoolCell}
+import std.concurrency.nvchan.{Chan}
+import std.time.duration
+
+fn holder(rw RwLock, held ChanTx[int], go ChanRx[int]) -> () {
+    consume g = rw.read()
+    held.send(1)
+    // Returns when the controller releases it: the guard frees the read lock.
+    match go.recv() {
+        Some(_) => ()
+        None => ()
+    }
+}
+
+fn timed_writer(rw RwLock, held ChanRx[int], waiting ChanTx[int], timed_out AtomicBoolCell) -> () {
+    match held.recv() {
+        Some(_) => ()
+        None => ()
+    }
+    waiting.send(1)
+    ro got = rw.write_for(300.to_millis())
+    if !got {
+        timed_out.store(true)
+    }
+}
+
+fn queued_reader(rw RwLock, go2 ChanRx[int], got_read AtomicBoolCell) -> () {
+    match go2.recv() {
+        Some(_) => ()
+        None => ()
+    }
+    consume g = rw.read()
+    got_read.store(true)
+}
+
+fn main() {
+    ro rw = RwLock.new()
+    ro held = Chan[int].new(1)
+    ro waiting = Chan[int].new(1)
+    ro go = Chan[int].new(1)
+    ro go2 = Chan[int].new(1)
+    ro timed_out = AtomicBoolCell.new(false)
+    ro got_read = AtomicBoolCell.new(false)
+
+    supervised {
+        spawn { queued_reader(rw, go2.rx, got_read) }
+        spawn { holder(rw, held.tx, go.rx) }
+        spawn { timed_writer(rw, held.rx, waiting.tx, timed_out) }
+        spawn {
+            match waiting.rx.recv() {
+                Some(_) => ()
+                None => ()
+            }
+            // Room for W to park in write_for.
+            100.to_millis().sleep()
+            go2.tx.send(1)
+            // Room for R1 to queue and for W's timer (300 ms) to fire.
+            500.to_millis().sleep()
+            // R0 releases the read lock.
+            go.tx.send(1)
+        }
+    }
+
+    mut ok = true
+    if !timed_out.load() {
+        println("VIOLATION: W did not leave by timeout (the probe did not reach the defect)")
+        ok = false
+    }
+    if !got_read.load() {
+        println("VIOLATION: the reader behind the timed-out writer never got the read lock")
+        ok = false
+    }
+    if ok {
+        println("rwlock writer-timeout wakes readers ok")
+    }
+}

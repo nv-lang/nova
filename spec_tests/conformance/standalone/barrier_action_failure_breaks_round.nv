@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT barrier action failure breaks round ok
+//
+// Registry 221.1 (№TBD): the last arrival of Barrier.wait_with_action()
+// runs the action after the waiter list is detached and before it is
+// woken. A failing action unwound in between: the chain was never woken,
+// and a waiter with no other waker stayed parked for good. Same class as
+// Once stuck in RUNNING (Plan 103.5), on another primitive.
+//
+//   A: wait() -> parked
+//   B: wait_with_action(action) -> last arrival; the action fails
+//
+// After the fix a failing action breaks the round it completed: A is
+// woken with broken=true and its wait() throws instead of returning an
+// index. The scope runs under Supervisor=stop, so both failures are
+// contained at the fibre boundary and the cells are readable.
+//
+// Before the fix A never returned and the scope never drained (the
+// fixture timed out). The sleep is room for A to park, never a step of
+// the order: A's `entered` precedes its wait().
+
+module standalone.barrier_action_failure_breaks_round
+
+import std.runtime.sync.{Barrier, AtomicBoolCell}
+import std.concurrency.nvchan.{Chan}
+import std.time.duration
+import std.concurrency.supervisor as sup
+
+fn failing_action() -> () {
+    panic("barrier action failed")
+}
+
+fn first_waiter(mut bar Barrier, entered ChanTx[int], returned AtomicBoolCell) -> () {
+    entered.send(1)
+    ro idx = bar.wait()
+    // The round is broken: wait() must throw, nothing below may run.
+    returned.store(true)
+}
+
+fn last_arrival(mut bar Barrier, entered ChanRx[int]) -> () {
+    match entered.recv() {
+        Some(_) => ()
+        None => ()
+    }
+    100.to_millis().sleep()
+    ro idx = bar.wait_with_action(failing_action)
+}
+
+fn main() {
+    mut bar = Barrier.new(2)
+    ro entered = Chan[int].new(1)
+    ro a_returned = AtomicBoolCell.new(false)
+
+    with Supervisor = sup.stop() {
+        supervised {
+            spawn { first_waiter(bar, entered.tx, a_returned) }
+            spawn { last_arrival(bar, entered.rx) }
+        }
+    }
+
+    mut ok = true
+    if a_returned.load() {
+        println("VIOLATION: A returned from a round whose action failed")
+        ok = false
+    }
+    if !bar.is_broken() {
+        println("VIOLATION: the barrier is not broken after its action failed")
+        ok = false
+    }
+    if ok {
+        println("barrier action failure breaks round ok")
+    }
+}

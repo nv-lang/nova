@@ -64,6 +64,7 @@ typedef struct NovaBarrierWaiter {
     struct NovaBarrierWaiter* next;
     struct NovaBarrierWaiter* prev;
     nova_int                  my_index;   /* arrival index captured before park */
+    nova_int                  my_gen;     /* generation captured before park */
     bool                      broken;     /* set before wake by timer_cb or reset() */
     bool                      timed_out;  /* set before wake by timer_cb (own fiber) */
     NovaBarrierTLFHandle*     tlf_handle; /* NULL for wait() / wait_with_action() */
@@ -80,8 +81,14 @@ typedef struct NovaBarrierWaiter {
  *      increments generation, and wakes all parked waiters.
  *   3. A new round can begin immediately.
  *
- * Broken state: set by reset() or by a wait_for() timeout. Any wait() on a
- * broken barrier panics immediately; call reset() to repair.
+ * Broken state: set by reset(), by a wait_for() timeout, or when the action
+ * of wait_with_action() fails. Any wait() on a broken barrier panics
+ * immediately; call reset() to repair.
+ *
+ * arrived_count is the number of arrivals of the CURRENT generation, parked
+ * waiters included: a waiter that leaves by cancel gives its place back
+ * (_nova_barrier_handoff_unlink), so a round never completes with fewer
+ * live parties than parties_total.
  *
  * Thread-safety: all mutable state under mu. is_broken() uses atomic read.
  * GC: nova_alloc_uncollectable (Plan 103.3 M6 GC-race fix for M:N Windows).
@@ -125,8 +132,15 @@ static nova_bool _nova_barrier_handoff_linked(void* res, void* w) {
         if (it == (NovaBarrierWaiter*)w) return true;
     return false;
 }
+/* The cancel leave (the only caller: nova_sync_wait_handoff, branch
+ * "linked and a cancel is observable"). The waiter took a place in the
+ * round on entry and never got it back: without the rollback the round
+ * completed by parties_total - 1 live parties. Under b->mu. */
 static void _nova_barrier_handoff_unlink(void* res, void* w) {
-    _nova_barrier_dequeue((Nova_Barrier*)res, (NovaBarrierWaiter*)w);
+    Nova_Barrier* b = (Nova_Barrier*)res;
+    NovaBarrierWaiter* it = (NovaBarrierWaiter*)w;
+    _nova_barrier_dequeue(b, it);
+    if (b->generation == it->my_gen && b->arrived_count > 0) b->arrived_count--;
 }
 static void _nova_barrier_handoff_retire(void* res, void* w) {
     (void)res;
@@ -283,6 +297,7 @@ static inline nova_int Nova_Barrier_method_wait(Nova_Barrier* b) {
     w.broken     = false;
     w.timed_out  = false;
     w.tlf_handle = NULL;
+    w.my_gen     = b->generation;
     _nova_barrier_enqueue(b, &w);
         /* [registry 221.1 masked-cancel handoff] Return only when the round detached the waiter. */
     {
@@ -309,6 +324,11 @@ static inline nova_int Nova_Barrier_method_wait(Nova_Barrier* b) {
  *   2. Other waiters see the effect of action before they proceed.
  *
  * action: void* cast to NovaClosBase* — fn() -> () closure.
+ *
+ * If the action fails, the round it completed is broken: the waiters it
+ * was about to wake get broken=true (they throw, as after a timeout) and
+ * the barrier stays broken until reset(). Before, a failing action
+ * unwound between the detach and the wake and left them parked for good.
  */
 static inline nova_int Nova_Barrier_method_wait_with_action(Nova_Barrier* b, void* action) {
     nova_park_mutex_lock(&b->mu);
@@ -328,7 +348,33 @@ static inline nova_int Nova_Barrier_method_wait_with_action(Nova_Barrier* b, voi
          * inside barrier before wake" — §Ф.2). Mutex is released, so re-entry is safe. */
         if (action != NULL) {
             NovaClosBase* clos = (NovaClosBase*)action;
-            ((nova_unit(*)(void*))clos->fn)(clos->env);
+            /* Same panic capture as Once.call_once: with a user Fail
+             * handler installed, a throw inside the action bypasses
+             * NOVA_TRY; it is disabled for the call and re-thrown
+             * through it once the waiters are awake. */
+            NovaVtable_Fail* _ba_saved_fail = _nova_handler_Fail;
+            _nova_handler_Fail = NULL;
+            NovaFailFrame _ba_frame;
+            nova_bool     _ba_panicked = false;
+            nova_str      _ba_msg;
+            if (NOVA_TRY(_ba_frame)) {
+                ((nova_unit(*)(void*))clos->fn)(clos->env);
+                nova_fail_pop();
+            } else {
+                _ba_panicked = true;
+                _ba_msg = NOVA_CATCH(_ba_frame);
+            }
+            _nova_handler_Fail = _ba_saved_fail;
+            if (_ba_panicked) {
+                NovaBarrierWaiter* cur = chain;
+                while (cur) { cur->broken = true; cur = cur->next; }
+                nova_park_mutex_lock(&b->mu);
+                b->broken = true;
+                nova_park_mutex_unlock(&b->mu);
+                _nova_barrier_wake_chain(chain);
+                Nova_Fail_fail(_ba_msg);
+                nova_throw(_ba_msg);
+            }
         }
         _nova_barrier_wake_chain(chain);
         return my_index;
@@ -361,6 +407,7 @@ static inline nova_int Nova_Barrier_method_wait_with_action(Nova_Barrier* b, voi
     w.broken     = false;
     w.timed_out  = false;
     w.tlf_handle = NULL;
+    w.my_gen     = b->generation;
     _nova_barrier_enqueue(b, &w);
         /* [registry 221.1 masked-cancel handoff] Return only when the round detached the waiter. */
     {
@@ -472,6 +519,7 @@ static inline NovaOpt_nova_int Nova_Barrier_method_wait_for(Nova_Barrier* b, voi
     w.timed_out  = false;
     w.tlf_handle = handle;
     handle->waiter = &w;
+    w.my_gen = b->generation;
 
     _nova_barrier_enqueue(b, &w);
 

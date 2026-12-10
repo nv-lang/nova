@@ -1573,6 +1573,25 @@ static inline bool _nova_rwlock_start_timed_waiter(
 NOVA_HANDOFF_LIST_FN(Nova_RwLock, NovaRwLockWaiter, reader_head, reader_tail, rwlock_reader)
 NOVA_HANDOFF_LIST_FN(Nova_RwLock, NovaRwLockWaiter, writer_head, writer_tail, rwlock_writer)
 
+/* A writer that leaves the queue WITHOUT the lock (cancel, timeout) leaves
+ * the write_waiting gate it raised on entry: read() blocks on that flag
+ * alone. With no writer left the gate is gone, and the readers it held
+ * back must go -- nobody else wakes them: _nova_rwlock_wake_readers is
+ * called from write_unlock() only, and a cancelled or timed-out writer
+ * never unlocks. Under rw->mu. */
+static void _nova_rwlock_writer_queue_emptied(Nova_RwLock* rw) {
+    if (rw->writer_head) return;
+    rw->write_waiting = false;
+    if (!rw->write_locked) _nova_rwlock_wake_readers(rw);
+}
+
+/* A cancelled writer unlinks its own record; the rollback of the gate is
+ * part of that leave. Under rw->mu. */
+static void _nova_rwlock_writer_cancel_unlink(void* res, void* w) {
+    _nova_rwlock_writer_handoff_unlink(res, w);
+    _nova_rwlock_writer_queue_emptied((Nova_RwLock*)res);
+}
+
 static inline Nova_ReadGuard* Nova_RwLock_method_read(Nova_RwLock* rw) {
     nova_park_mutex_lock(&rw->mu);
     bool block = rw->write_locked || (!rw->reader_priority && rw->write_waiting);
@@ -1718,7 +1737,7 @@ static inline Nova_WriteGuard* Nova_RwLock_method_write(Nova_RwLock* rw) {
         {}
 
             NovaSyncHandoff _h = { rw, &w, &rw->mu, _nova_rwlock_writer_handoff_linked,
-                                   _nova_rwlock_writer_handoff_unlink, NULL,
+                                   _nova_rwlock_writer_cancel_unlink, NULL,
                                    _nova_active_scope, _nova_active_slot, 0 };
             if (!nova_sync_wait_handoff(&_h)) nova_sync_throw_wait_cancel(&_h);
         }
@@ -1779,15 +1798,13 @@ static inline nova_bool Nova_RwLock_method_write_for(Nova_RwLock* rw, void* time
         /* [registry 221.1 masked-cancel handoff] Return only with write ownership or with the timer. */
     {
         NovaSyncHandoff _h = { rw, &w, &rw->mu, _nova_rwlock_writer_handoff_linked,
-                               _nova_rwlock_writer_handoff_unlink, _nova_rwlock_writer_handoff_retire,
+                               _nova_rwlock_writer_cancel_unlink, _nova_rwlock_writer_handoff_retire,
                                _nova_active_scope, _nova_active_slot, 0 };
         if (!nova_sync_wait_handoff(&_h)) nova_sync_throw_wait_cancel(&_h);
     }
     if (w.timed_out) {
-        /* Timer won: update write_waiting flag (may have become false). */
-        nova_park_mutex_lock(&rw->mu);
-        if (!rw->writer_head) rw->write_waiting = false;
-        nova_park_mutex_unlock(&rw->mu);
+        /* Timer won: the writer left the queue in timer_cb, which already
+         * rolled the gate back; nothing left to do here. */
         return false;
     }
     return true;
@@ -1834,7 +1851,7 @@ static void _nova_rwlock_tlf_timer_cb(uv_timer_t* h) {
         if (handle->is_writer) {
             if (w->prev) w->prev->next = w->next; else rw->writer_head = w->next;
             if (w->next) w->next->prev = w->prev; else rw->writer_tail = w->prev;
-            if (!rw->writer_head) rw->write_waiting = false;
+            _nova_rwlock_writer_queue_emptied(rw);
         } else {
             if (w->prev) w->prev->next = w->next; else rw->reader_head = w->next;
             if (w->next) w->next->prev = w->prev; else rw->reader_tail = w->prev;
@@ -2839,6 +2856,9 @@ typedef struct {
  * callback must not touch anything but the flag. */
 static void _nova_fiber_park_dl_cb(uv_timer_t* h) {
     NovaFiberParkCtx* c = (NovaFiberParkCtx*)h->data;
+    /* Test door (Vela W1): a fixture may wait for this event. Inert unless
+     * a fixture armed it. */
+    _nova_test_park_door_deadline_fire();
     if (__atomic_exchange_n(&c->closed, 1, __ATOMIC_ACQ_REL)) return;
     __atomic_store_n(&c->timed_out, 1, __ATOMIC_RELEASE);
     nova_sched_wake(c->scope, c->slot);
@@ -2903,6 +2923,9 @@ static inline nova_int nova_fn_fiber_park_until_ns(NovaClosBase* pred,
     }
     nova_bool woken = false;
     nova_bool timed_out = false;
+    /* The cancel to throw once the timer is retired (see the retire below). */
+    NovaFiberQueue* cancel_scope = NULL;
+    nova_bool cancel_interrupted = false;
     for (;;) {
         nova_sched_park_until(c->scope, c->slot, _nova_fiber_park_ready, c);
         /* Classify. User readiness wins over a simultaneous timeout/cancel:
@@ -2917,14 +2940,17 @@ static inline nova_int nova_fn_fiber_park_until_ns(NovaClosBase* pred,
         /* Cancel: same policy as Condvar.wait — a supervised-scope cancel
          * throws its scope's error, an interrupt throws CANCEL, unless the
          * fiber's cancel mask suppresses it. */
-        {
-            NovaFiberQueue* cscope = nova_sync_cancel_scope();
-            if (cscope) nova_sync_throw_cancel(cscope);
-            if (nova_sched_wait_interrupted(c->scope, c->slot, c->mark) &&
-                nova_cancel_mask_load(mco_running()) == 0) {
-                nova_throw_cancel_reason(nova_str_from_cstr("scope cancelled"), NULL);
-            }
+        /* The throw is taken after the loop, not here: a deadline timer
+         * that is still armed would outlive the unwinding wait, fire into
+         * its heap ctx and wake the slot by address -- the slot the next
+         * fiber of the queue holds by then (registry 221.1, park core). */
+        cancel_scope = nova_sync_cancel_scope();
+        if (!cancel_scope) {
+            cancel_interrupted =
+                nova_sched_wait_interrupted(c->scope, c->slot, c->mark) &&
+                nova_cancel_mask_load(mco_running()) == 0;
         }
+        if (cancel_scope || cancel_interrupted) break;
         /* [registry 221.1 masked-cancel handoff] Not ready, not timed out,
          * no cancel to observe: park_until returned because its readiness
          * predicate saw the cancel through the mask. That wake carried
@@ -2939,6 +2965,10 @@ static inline nova_int nova_fn_fiber_park_until_ns(NovaClosBase* pred,
         (void)__atomic_exchange_n(&c->closed, 1, __ATOMIC_ACQ_REL);
         nova_loop_defer_close(c->timer.loop, (uv_handle_t*)&c->timer,
                               _nova_fiber_park_dl_close_cb);
+    }
+    if (cancel_scope) nova_sync_throw_cancel(cancel_scope);
+    if (cancel_interrupted) {
+        nova_throw_cancel_reason(nova_str_from_cstr("scope cancelled"), NULL);
     }
     if (woken) return 0;
     return 1;

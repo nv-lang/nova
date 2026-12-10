@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT park core door fired
+// EXPECT_STDOUT park core door ok
+//
+// Registry 221.1 (park core, Vela W1): the test door of the park core.
+//
+// The door stops the calling fiber's next park at a point that has no
+// runtime event to order steps by, and plays there the other side of the
+// interleaving. Point 1 is the window between the publication of the
+// fiber's slot and the commit of its wait: the door latches READY on the
+// fiber, as a cross-thread waker does when it finds the fiber not yet in
+// WAIT (nova_goready's ready-before-park latch).
+//
+// The door holds the fiber after the latch until the body lets it go; the
+// body waits for the door's report first (a bounded loop on the door's own
+// event, never a step of the order). The predicate of the wait is "the
+// door has fired", so the fiber comes back through the latch: the park
+// returns without ever yielding. The predicate stays true afterwards (the
+// door reports once), which is what lets the park return instead of
+// re-parking. If the door did not fire the wait never ends, and the
+// fixture times out.
+//
+// The subject here is the door itself: the runtime behaviour it shows is
+// the one the base tree already has. The fixtures on the defects it makes
+// reachable are park_core_bare_park_ready_latch and
+// park_core_stale_slot_pointer.
+
+module standalone.park_core_door
+
+const SPIN_LIMIT int = 100000000
+
+import std.runtime.sync.{park_door_arm, park_door_take, park_door_peek, park_door_release, fiber_park_until, AtomicBoolCell}
+
+// The door reports once; the predicate must stay true after it did.
+fn door_pred(fired AtomicBoolCell) -> bool {
+    if park_door_take() != 0 {
+        fired.store(true)
+    }
+    fired.load()
+}
+
+fn main() {
+    supervised {
+        ro fired = AtomicBoolCell.new(false)
+        spawn {
+            ro fired = AtomicBoolCell.new(false)
+            park_door_arm(1)
+            match fiber_park_until(|| door_pred(fired), None) {
+                ParkOutcome.ParkWoken => { println("park core door fired") }
+                ParkOutcome.ParkTimedOut => { println("BAD: the door wait timed out") }
+            }
+        }
+        mut spins = 0
+        while spins < SPIN_LIMIT && park_door_peek() == 0 {
+            spins = spins + 1
+        }
+        park_door_release()
+    }
+    println("park core door ok")
+}

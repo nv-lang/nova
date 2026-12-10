@@ -1,0 +1,145 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT park core stale slot ok
+// EXPECT_TIMEOUT_MS 20000
+// ENV NOVA_MAXPROCS=1
+//
+// Registry 221.1 (park core, Vela W1): a slot may keep the pointer of a
+// fiber that has left it, and a wake by slot follows the pointer.
+//
+// parked_co[slot] carries the parked fiber to a wake by slot. Leaving the
+// slot cleared the flag only; the pointer stayed, and a wake by slot
+// loaded it and called nova_goready on it without asking whether the slot
+// was still occupied. The pointer is now taken back with the flag.
+//
+// This fixture is a PIN, not a proof of the defect: on the tree without
+// the change the pointer was already NULL at the point it reads -- the
+// worker's cleanup of a finished fiber (runtime.c) clears it before the
+// slot is handed out again. A pointer that survives its fiber was not
+// reached by a run on that tree; whether another exit leaves one is an
+// open question of the registry entry. What the fixture holds: when the
+// next fiber of the slot registers a cancel handle, the slot names nobody
+// and the cancel played there wakes no other fiber.
+//
+// A fiber's slot lives in the queue of its home worker, a long-lived
+// queue whose slots are given back and handed out again. With one worker
+// (NOVA_MAXPROCS=1) the next fiber takes the slot the previous one gave
+// back.
+//
+//   A: parks with a predicate; the park-core door (point 1) latches READY
+//      in the window before the WAIT commit, the predicate turns true, and
+//      the park returns without a yield -- the exit that does not take
+//      the pointer back itself. A finishes; the body waits for the event
+//      "a slot of A's queue was given back" (door, point 3).
+//   B: spawned afterwards, takes A's slot (checked: both tokens name one
+//      pair) and sleeps. The sleep registers its cancel handle first; the
+//      door (point 2) stops the park before the slot is published and
+//      plays the cancel arriving there (nova_sched_cancel_pending_slot, the
+//      per-slot body of the cancel fan-out). The door reports whose
+//      pointer the slot held.
+//
+// The door reports 1 (fired, the slot names nobody). It would report 3
+// if the slot named another fiber.
+
+module standalone.park_core_stale_slot_pointer
+
+import std.runtime.sync.{park_door_arm, park_door_take, park_door_peek, park_door_release, fiber_wake_token, fiber_park_until, WakeToken, AtomicBoolCell}
+import std.concurrency.nvchan.{Chan}
+import std.time.duration
+
+type Report value {
+    ro token WakeToken
+    ro obs   int
+}
+
+// The door reports once; the predicate must stay true after it did.
+fn door_pred(fired AtomicBoolCell) -> bool {
+    if park_door_take() != 0 {
+        fired.store(true)
+    }
+    fired.load()
+}
+
+const SPIN_LIMIT int = 100000000
+
+// A direct op of a nested block's body parks under the owner coroutine's
+// real (scope, slot): the pair the parent's queue hands to the next child
+// once this coroutine is gone. Both fibers do their wait inside a nested
+// `supervised` body for that reason.
+fn fiber_a(reports ChanTx[Report]) -> () {
+    supervised {
+        ro token = fiber_wake_token()
+        // A cell of this fiber: the predicate closure reads the same word.
+        mut fired = AtomicBoolCell.new(false)
+        park_door_arm(1)
+        match fiber_park_until(|| door_pred(fired), None) {
+            ParkOutcome.ParkWoken => { reports.send(Report { token, obs: 0 }) }
+            ParkOutcome.ParkTimedOut => { reports.send(Report { token, obs: -1 }) }
+        }
+    }
+}
+
+fn fiber_b(reports ChanTx[Report]) -> () {
+    supervised {
+        ro token = fiber_wake_token()
+        park_door_arm(2)
+        300.to_millis().sleep()
+        reports.send(Report { token, obs: park_door_take() })
+    }
+}
+
+fn main() {
+    ro reports = Chan[Report].new(2)
+    mut obs_a = 0
+    mut obs_b = 0
+    mut same_slot = false
+    mut token_a_scope = 0
+    mut token_a_slot = -1
+    mut token_b_scope = 0
+    mut token_b_slot = -1
+    supervised {
+        spawn { fiber_a(reports.tx) }
+        // The door holds A at its latch until it is let go (bounded loop
+        // on the door's own report; never a step of the order).
+        mut spins = 0
+        while spins < SPIN_LIMIT && park_door_peek() == 0 {
+            spins = spins + 1
+        }
+        // Armed before the release: A may give its slot back at once. The
+        // event belongs to A's home queue, which the body does not name:
+        // the door reports any queue's slot.
+        park_door_arm(3)
+        park_door_release()
+        match reports.rx.recv() {
+            Some(r) => {
+                obs_a = r.obs
+                token_a_scope = r.token.scope
+                token_a_slot = r.token.slot
+            }
+            None => { obs_a = -2 }
+        }
+        mut waits = 0
+        while waits < SPIN_LIMIT && (park_door_peek() & 4) == 0 {
+            waits = waits + 1
+        }
+        ro _ = park_door_take()
+        spawn { fiber_b(reports.tx) }
+        match reports.rx.recv() {
+            Some(r) => {
+                obs_b = r.obs
+                token_b_scope = r.token.scope
+                token_b_slot = r.token.slot
+                same_slot = r.token.scope == token_a_scope && r.token.slot == token_a_slot
+            }
+            None => { obs_b = -2 }
+        }
+    }
+    if obs_a != 0 {
+        println("BAD: fiber A's door wait ended with ${obs_a}")
+    } else if !same_slot {
+        println("BAD ORDER: fiber B did not take fiber A's slot (${token_a_scope}/${token_a_slot} vs ${token_b_scope}/${token_b_slot})")
+    } else if obs_b != 1 {
+        println("VIOLATION: the slot's parked-fiber pointer was followed (door saw ${obs_b})")
+    } else {
+        println("park core stale slot ok")
+    }
+}

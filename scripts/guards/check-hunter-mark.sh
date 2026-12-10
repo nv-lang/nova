@@ -72,7 +72,7 @@ trap 'rm -rf "$T"' 0 2 15
 
 # ── форма меток: дата + трек, по строкам-записям ─────────────────────────
 BADMARK=$(grep -nE "НАЙДЕНО ОХОТНИКОМ" "$REG" 2>/dev/null \
-    | grep -vE "НАЙДЕНО ОХОТНИКОМ 20[0-9]{2}-[0-9]{2}-[0-9]{2} \((novac|oracle|guards|spec)\)" \
+    | grep -vE "НАЙДЕНО ОХОТНИКОМ 20[0-9]{2}-[0-9]{2}-[0-9]{2} \((novac|oracle|guards|spec|vela)\)" \
     | head -3)
 if [ -n "$BADMARK" ]; then
     echo "check-hunter-mark: FAIL — строка реестра с меткой без даты (YYYY-MM-DD) или без трека «(novac)»/«(oracle)»/«(guards)»/«(spec)» после даты:" >&2
@@ -99,18 +99,18 @@ hashes_of_dir() {
 # реестра, метка НЕ в бэктиках (обёрнутая — цитата чужой записи).
 awk '
     /^\| *[0-9]+ \|/ {
-        split("novac guards spec", tr, " ")
+        split("novac guards spec vela", tr, " ")
         for (i = 1; i <= 3; i++) {
             line = $0
             gsub("`НАЙДЕНО ОХОТНИКОМ [0-9-]+ \\(" tr[i] "\\)`", "", line)
             if (line ~ ("НАЙДЕНО ОХОТНИКОМ [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] \\(" tr[i] "\\)")) n[tr[i]]++
         }
     }
-    END { split("novac guards spec", tr, " "); for (i = 1; i <= 3; i++) print tr[i], n[tr[i]]+0 }
+    END { split("novac guards spec vela", tr, " "); for (i = 1; i <= 4; i++) print tr[i], n[tr[i]]+0 }
 ' "$REG" > "$T/marks" 2>/dev/null
 
 SUMMARY=""
-for TRACK in novac guards spec; do
+for TRACK in novac guards spec vela; do
     DIR="$HUNTS_BASE/$TRACK"
     if [ ! -d "$DIR" ]; then
         echo "check-hunter-mark: FAIL — нет каталога трека $DIR (треки — решение владельца 2026-08-30; guards — его слово 2026-09-04)" >&2
