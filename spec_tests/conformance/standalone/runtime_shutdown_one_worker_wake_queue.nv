@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT busy ran
+// EXPECT_STDOUT second ran
+// EXPECT_STDOUT main done
+// EXPECT_TIMEOUT_MS 60000
+// ENV NOVA_MAXPROCS=1
+//
+// Rule V8 (stop is a state), W3: a fiber waiting in the wake queue of a
+// worker that is stopping must not be lost. One worker; it is inside the
+// busy fiber when the second child is spawned, so the child waits in
+// wake_pending. runtime.shutdown() is called from the main fiber right
+// after the spawn: the worker meets `stop` at its next loop head, BEFORE
+// the drain that would have claimed the child. Before the fix the stop tail
+// read every queue but wake_pending, the child never started, and the
+// supervised area waited for it forever. The sleep is the subject: it puts
+// the second spawn inside the busy fiber's time slice.
+module standalone.runtime_shutdown_one_worker_wake_queue
+
+import std.runtime.runtime
+import std.time.duration
+
+fn main() Io -> () => {
+    supervised {
+        spawn {
+            mut total = 0
+            for i in 0..30000000 { total = (total + i) % 1000003 }
+            println("busy ran")
+        }
+        100.to_millis().sleep()
+        spawn { println("second ran") }
+        runtime.shutdown()
+    }
+    println("main done")
+}
