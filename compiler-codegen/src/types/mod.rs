@@ -10534,6 +10534,10 @@ impl<'a> TypeCheckCtx<'a> {
                     self.f1_check_assign_let(
                         &d.value, ann, &name, d.mutable, gs, scope, errors,
                     );
+                    // Registry 221.1 (plan 279 P31), the sibling of #2055: under an
+                    // annotation that does not instantiate the call's own type the
+                    // bracket-less constructor is as open as with no annotation.
+                    self.check_untyped_generic_static_ctor_in(&d.value, &name, Some(ann), scope, errors);
                 } else if let Some(name) = pattern_simple_name(&d.pattern) {
                     // #1517: `ro x = None` -- nothing fixes the sum's parameter.
                     self.check_untyped_variant_ctor(&d.value, &name, scope, errors);

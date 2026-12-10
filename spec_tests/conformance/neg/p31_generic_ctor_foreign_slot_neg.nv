@@ -1,0 +1,57 @@
+// EXPECT_COMPILE_ERROR has no type to take here
+//
+// Plan 279, stream P31 (registry 221.1, the sibling of the numbered row 2055).
+// #2055 refuses a bracket-less constructor of a generic type in a binding
+// with NO declared type (`mut m = HashMap.new()`): nothing fixes its type
+// parameters, the value has no type, codegen emits the erased type. The door
+// stopped at a binding WITH an annotation -- on the assumption that the
+// annotation types the call. It does so only when it instantiates the call's
+// own type. Under any other annotation the call was as open as with none:
+//
+//   mut v Vec[int] = HashMap.new()      -- nova check green, SIGSEGV at run
+//
+// because the compatibility door saw no type in the value and answered
+// `Unknown`. The same diagnostic now names the annotation that does not
+// instantiate the callee's type. A generic parameter that an argument, a
+// default (D88) or a bound types is never reported, as before.
+//
+// The legal neighbours -- the annotation instantiates the callee's type,
+// directly or through an alias (D52) -- are `standalone/p31_alias_vec_ctor_pos.nv`.
+
+module neg.p31_generic_ctor_foreign_slot_neg
+
+import std.collections.hash_map.{HashMap}
+import std.collections.vec.{Vec}
+
+type Keys alias Vec[int]
+
+fn another_type() -> () {
+    mut v Vec[int] = HashMap.new()
+    // nova:expect [E_GENERIC_CTOR_UNTYPED] `HashMap.new` has no type to take here: nothing fixes `K`
+    v.push(1)
+}
+
+fn another_type_through_an_alias() -> () {
+    mut k Keys = HashMap.new()
+    // nova:expect [E_GENERIC_CTOR_UNTYPED] `HashMap.new` has no type to take here: nothing fixes `K`
+    k.push(1)
+}
+
+fn bare_annotation() -> () {
+    mut m HashMap = HashMap.new()
+    // nova:expect [E_GENERIC_CTOR_UNTYPED] `HashMap.new` has no type to take here: nothing fixes `K`
+    ro _ = m
+}
+
+fn too_few_arguments() -> () {
+    mut m HashMap[str] = HashMap.new()
+    // nova:expect [E_GENERIC_CTOR_UNTYPED] `HashMap.new` has no type to take here: nothing fixes `K`
+    ro _ = m
+}
+
+fn main() -> () {
+    another_type()
+    another_type_through_an_alias()
+    bare_annotation()
+    too_few_arguments()
+}
