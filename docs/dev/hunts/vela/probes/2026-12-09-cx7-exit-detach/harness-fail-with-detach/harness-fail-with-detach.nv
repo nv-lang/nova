@@ -1,0 +1,11 @@
+// The exit reached from atexit first on the test harness: a failed test
+// makes the harness call exit(1) while a detached fiber is still blocked.
+module standalone.probe_harness_fail_with_detach
+
+extern "C" fn sleep(secs int) -> int
+
+fn blocker() -> () { ro _ = sleep(30) }
+
+test "leaves a blocked detached fiber" { detach { blocker() } }
+
+test "failing" { assert(false) }

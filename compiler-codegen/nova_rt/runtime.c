@@ -414,6 +414,10 @@ static NovaFiberQueue _nova_orphan_scope;
 static bool           _nova_orphan_scope_inited;
 static int  _nova_exit_detached_leftover;   /* rule V5 + V8: see nova_runtime_drain_orphans */
 static bool _nova_exit_detached_settled;
+/* True only inside the atexit registration of the orphan scope
+ * (nova_runtime_orphan_atexit): the process is ending through exit() while
+ * a coroutine may run on this thread. Owner-thread plain bool. */
+static bool _nova_orphan_atexit_exit;
 static bool _nova_main_epilogue;            /* the drain of the root area ran: main is returning */
 
 /* Registry 221.1 No.2155: WHERE a parked fiber stands. A parked coroutine
@@ -2467,9 +2471,20 @@ void nova_runtime_shutdown(void) {
             fprintf(stderr, "nova: runtime.shutdown() refused: called from a fiber on "
                             "worker %d; the worker pool is stopped when main returns\n",
                     _current_worker_id);
+        } else if (_nova_exit_detached_leftover > 0 && _nova_orphan_atexit_exit) {
+            /* Rule V5 + V8, the third road (atexit from inside a coroutine,
+             * see nova_runtime_drain_orphans): the same pool state as the
+             * no-coroutine leftover below -- the workers are flagged, the
+             * pool is STOPPED, nothing is joined; `exit()` ends the process. */
+            for (int i = 0; i < _n_workers; i++) {
+                NovaWorker* w = &_workers[i];
+                nova_abool_store(&w->stop, true);
+                _worker_wake_send(w);
+            }
+            nova_aint_store(&_pool_state, NOVA_POOL_STOPPED);
         } else {
-            fprintf(stderr, "nova: runtime.shutdown() has no effect: the worker pool "
-                            "is stopped when main returns\n");
+            fprintf(stderr, "nova: runtime.shutdown() has no effect: the worker pool is "
+                            "stopped when main returns\n");
         }
         return;
     }
@@ -3496,6 +3511,7 @@ int nova_loop_defer_call(uv_loop_t* loop, NovaDeferredCallFn fn, void* arg) {
 static NovaFiberQueue _nova_orphan_scope;
 static bool           _nova_orphan_scope_inited = false;
 static bool           _nova_orphan_atexit_registered = false;
+static void nova_runtime_orphan_atexit(void);
 static nova_mutex_t   _nova_orphan_mu;
 static bool           _nova_orphan_mu_inited = false;
 
@@ -3535,7 +3551,7 @@ static void _orphan_scope_ensure_init(void) {
     if (!_nova_orphan_atexit_registered) {
         /* Drain перед exit'ом гарантирует bootstrap orphans завершат
          * body. atexit вызывается ДО уничтожения static state'а. */
-        atexit(nova_runtime_drain_orphans);
+        atexit(nova_runtime_orphan_atexit);
         _nova_orphan_atexit_registered = true;
     }
     nova_mutex_unlock(&_nova_orphan_mu);
@@ -3603,22 +3619,25 @@ struct NovaFiberQueue* nova_runtime_orphan_scope(void) {
  *
  * Owner's decision of 2026-12-09: a detached fiber does not hold the
  * process. When main returns, the detached fibers still alive get the
- * cancel -- through the one entry the children of the root area know,
- * nova_scope_cancel_request; there is no second fan-out -- then the runtime
- * waits for them up to the exit grace and ends the process with a report
- * of the fibers that did not make it. The children of the root area are
- * waited for without a deadline, the detached fibers with one.
+ * exit grace to finish; those alive when it is spent get the cancel --
+ * through the one entry the children of the root area know,
+ * nova_scope_cancel_request; there is no second fan-out -- then a window
+ * to unwind, and the process ends with a report. The order -- grace first,
+ * cancel after -- is the owner's word of the same day (it replaced the
+ * cancel at once, _nova_exit_detached_settle). The children of the root
+ * area are waited for without a deadline, the detached fibers with one.
  *
  * The grace is a parameter of the runtime, never of an operation:
  * NOVA_EXIT_GRACE_MS, read once -- the first exit reads it, every later one
  * uses the same number. Default 1000 ms: it is the window the corpus was
  * already tuned to (the early orphan stop of [221.1 #791] fired at 1 s, and
  * the hub has to exit without a pre-exit dump inside 10 s), long enough for
- * a fiber to unwind its cancel, short enough not to read as a hang. 0 waits
+ * a fiber to do its last work, short enough not to read as a hang. 0 waits
  * for nobody.
  *
- * Both roads to the exit -- the epilogue of main and the atexit
- * registration -- come through nova_runtime_drain_orphans and this one
+ * All three roads to the exit -- the epilogue of main, the atexit
+ * registration and atexit reached from inside a coroutine -- come through
+ * nova_runtime_drain_orphans and this one
  * settle. What a detached fiber that outlives the grace costs: nothing is
  * freed under it (its stack, its frames and its home worker are left as
  * they are), and the workers are not joined -- a worker may be inside the
@@ -3665,8 +3684,40 @@ static const char* _nova_exit_fiber_state(mco_coro* co) {
 
 /* One line per detached fiber that is still alive: those in the orphan
  * scope's own queue (the cooperative runtime), then those on a worker whose
- * scope is the orphan one. A fiber read from a worker is a snapshot; a
- * fiber that cannot be attributed is counted, not invented. */
+ * scope is the orphan one, then those still in a worker's wake_pending
+ * (spawned, not started yet: nova_runtime_spawn_global puts every worker-
+ * bound fiber there first, and a worker shows ONE fiber in its scope at a
+ * time -- measured 2026-12-09: 40 blocked detached fibers, 20 workers, 20
+ * lines and "20 not attributable"). A fiber is one line: the scope slot
+ * is looked through first, wake_pending lists what has no slot.
+ * wake_pending is the one queue read
+ * here under a lock: the worker takes from it under wake_mu, so a fiber
+ * listed there is alive. The worker's run queue and its runnext slot have
+ * no reading API without taking (not this file's), so their fibers are
+ * counted, not read. A fiber read from a worker is a snapshot. Returns the
+ * number of fibers not listed one by one. */
+/* The fibers already listed by this report. A fiber preempted out of its
+ * worker is re-queued through wake_pending while its slot in the worker's
+ * scope stays -- measured 2026-12-09, one run in eight -- and a fiber is
+ * one line. Freed before the report returns. */
+static mco_coro** _nova_exit_seen = NULL;
+static int       _nova_exit_seen_n = 0;
+static int       _nova_exit_seen_cap = 0;
+
+static bool _nova_exit_mark_seen(mco_coro* co) {
+    for (int i = 0; i < _nova_exit_seen_n; i++)
+        if (_nova_exit_seen[i] == co) return true;
+    if (_nova_exit_seen_n == _nova_exit_seen_cap) {
+        int cap = _nova_exit_seen_cap ? _nova_exit_seen_cap * 2 : 64;
+        mco_coro** grown = (mco_coro**)realloc(_nova_exit_seen, (size_t)cap * sizeof(mco_coro*));
+        if (!grown) return false;   /* not remembered: the line may repeat */
+        _nova_exit_seen = grown;
+        _nova_exit_seen_cap = cap;
+    }
+    _nova_exit_seen[_nova_exit_seen_n++] = co;
+    return false;
+}
+
 static int _nova_exit_report_fibers(int remote) {
     int shown = 0;
     NovaFiberQueue* osc = &_nova_orphan_scope;
@@ -3674,6 +3725,7 @@ static int _nova_exit_report_fibers(int remote) {
     for (int i = 0; i < count; i++) {
         mco_coro* co = osc->fibers ? osc->fibers[i] : NULL;
         if (!co || (int)mco_status(co) == MCO_DEAD) continue;
+        if (_nova_exit_mark_seen(co)) continue;
         shown++;
         fprintf(stderr, "nova: detach-fiber %p [slot %d: %s]\n",
                 (void*)co, i, _nova_exit_fiber_state(co));
@@ -3689,20 +3741,43 @@ static int _nova_exit_report_fibers(int remote) {
                 if (!co || (int)mco_status(co) == MCO_DEAD) continue;
                 NovaSpawnCtxBase* base = (NovaSpawnCtxBase*)mco_get_user_data(co);
                 if (!base || base->_nova_parent_scope != (NovaFiberQueue*)osc) continue;
+                if (_nova_exit_mark_seen(co)) continue;
                 attributed++;
                 shown++;
                 fprintf(stderr, "nova: detach-fiber %p [worker %d slot %d: %s]\n",
                         (void*)co, wi, i, _nova_exit_fiber_state(co));
             }
         }
+        for (int wi = 0; wi < n; wi++) {
+            NovaWorker* w = &_workers[wi];
+            nova_mutex_lock(&w->wake_mu);
+            int pending = w->wake_pending_count;
+            for (int i = 0; i < pending; i++) {
+                mco_coro* co = w->wake_pending ? w->wake_pending[i] : NULL;
+                if (!co || (int)mco_status(co) == MCO_DEAD) continue;
+                NovaSpawnCtxBase* base = (NovaSpawnCtxBase*)mco_get_user_data(co);
+                if (!base || base->_nova_parent_scope != (NovaFiberQueue*)osc) continue;
+                if (_nova_exit_mark_seen(co)) continue;
+                attributed++;
+                shown++;
+                fprintf(stderr, "nova: detach-fiber %p [worker %d, queued to start: %s]\n",
+                        (void*)co, wi, _nova_exit_fiber_state(co));
+            }
+            nova_mutex_unlock(&w->wake_mu);
+        }
     }
     if (remote > attributed) {
         fprintf(stderr,
-                "nova: detach-fiber ? [on a worker, %d not attributable at the exit]\n",
+                "nova: detach-fiber ? [%d of them in a worker's run queue or runnext "
+                "slot, not listed at the exit]\n",
                 remote - attributed);
     }
     (void)shown;
-    return attributed;
+    int left = remote > attributed ? remote - attributed : 0;
+    free(_nova_exit_seen);
+    _nova_exit_seen = NULL;
+    _nova_exit_seen_n = _nova_exit_seen_cap = 0;
+    return left;
 }
 
 /* The settle. Main thread, no coroutine running, the root area already
@@ -3721,31 +3796,62 @@ static int _nova_exit_detached_settle(void) {
      * moment to run before the process ends finds the flag. The request is
      * made once something alive is seen -- an exit with every detached
      * fiber already done leaves the scope as it is. */
-    bool asked = false;
-    uint64_t last_ask = begin;
+    /* Owner's decision of 2026-12-09 (the order, confirmed by the
+     * coordinator): a detached fiber still alive at the exit is GIVEN THE
+     * GRACE to finish -- no cancel is asked while the grace runs; the
+     * cancel comes only once the grace is spent. Measured before, cancel
+     * at once: a fiber that needed 500 ms was turned around in 26 ms and
+     * printed its last line without having done the work. The price, paid
+     * on purpose: a fiber parked for good costs the whole grace. */
+    bool spent = false;
+    int  delayed = 0;
+    uint64_t last_ask = 0;
+    uint64_t unwind_deadline = 0;
     for (;;) {
         int alive = nova_supervised_step(osc);
         int remote = (int)nova_aint_load(&osc->pending_remote);
         if (alive == 0 && remote == 0) break;
         uint64_t now = uv_hrtime();
-        if (!asked || now - last_ask >= (uint64_t)NOVA_DRAIN_TICK_NS) {
-            asked = true;
-            last_ask = now;
-            nova_scope_cancel_request(osc, NULL, NOVA_CANCEL_CAUSE_ORPHAN_STOP);
-        }
         if (now >= deadline) {
-            fprintf(stderr,
-                    "nova: exit: %d detached fiber(s) did not finish within the exit "
-                    "grace of %d ms (NOVA_EXIT_GRACE_MS); the process ends without "
-                    "them, the exit code is main's own\n",
-                    alive + remote, grace_ms);
-            _nova_exit_report_fibers(remote);
-            /* Not touched: no sweep is waited for, no state is dropped under
-             * a fiber that may still read it. */
-            return alive + remote;
+            if (!spent) {
+                spent = true;
+                delayed = alive + remote;
+                fprintf(stderr,
+                        "nova: exit: %d detached fiber(s) did not finish within the exit "
+                        "grace of %d ms (NOVA_EXIT_GRACE_MS); they are cancelled, the "
+                        "process ends without the ones that do not unwind, the exit code "
+                        "is main's own\n",
+                        delayed, grace_ms);
+                _nova_exit_report_fibers(remote);
+                /* The cancel is a flag (rule V5): this one request
+                 * publishes it and walks the scope once; a fiber that
+                 * registers a wait after the walk is reached by the next
+                 * request, so the walk is repeated every tick while the
+                 * unwind window runs. */
+                nova_scope_cancel_request(osc, NULL, NOVA_CANCEL_CAUSE_ORPHAN_STOP);
+                last_ask = now;
+                /* The window a cancelled fiber gets to unwind: the same
+                 * number as the grace, never more than the default -- a
+                 * fiber stuck in a raw call never unwinds, and it must not
+                 * cost a second long wait. 0 with no grace. */
+                unwind_deadline = now + (uint64_t)(grace_ms < NOVA_EXIT_GRACE_DEFAULT_MS
+                                                   ? grace_ms : NOVA_EXIT_GRACE_DEFAULT_MS)
+                                          * 1000000ULL;
+            } else {
+                if (now - last_ask >= (uint64_t)NOVA_DRAIN_TICK_NS) {
+                    last_ask = now;
+                    nova_scope_cancel_request(osc, NULL, NOVA_CANCEL_CAUSE_ORPHAN_STOP);
+                }
+                if (alive == 0 && remote == 0) return 0;
+                if (now >= unwind_deadline) {
+                    /* Not touched: no sweep is waited for, no state is
+                     * dropped under a fiber that may still read it. */
+                    return alive + remote;
+                }
+            }
         }
-        uint64_t until = deadline < last_ask + (uint64_t)NOVA_DRAIN_TICK_NS
-            ? deadline : last_ask + (uint64_t)NOVA_DRAIN_TICK_NS;
+        uint64_t until = !spent ? deadline : unwind_deadline;
+        if (until > now + (uint64_t)NOVA_DRAIN_TICK_NS) until = now + (uint64_t)NOVA_DRAIN_TICK_NS;
         _nova_pump_wait_once(nova_current_loop(), time_monotonic_ns() + (int64_t)(until - now));
     }
     /* Every detached fiber is done. Its worker still owes the sweep of the
@@ -3792,6 +3898,30 @@ void nova_runtime_drain_orphans(void) {
      * registration, one road. No coroutine runs there, and nobody else will
      * ever run a detached fiber: the settle cancels, waits under the grace
      * and reports. It runs once; the second road finds it settled. */
+    /* The exit reached from atexit with a coroutine running on this thread:
+     * `exit()` was called from inside a fiber -- the test harness does it
+     * when a test failed (emit_c.rs, `if (_nova_tests_failed > 0)
+     * exit(1)`). Measured 2026-12-09 on the merged tree, before this branch
+     * existed: 30,02-30,03 s and a `pre-exit-drain-10s` dump, the fiber
+     * was waited for until its raw call returned (a blocked one: the 60 s
+     * give-up and its code 70 instead of the harness's own 1). The same
+     * settle as the two other roads: it steps the orphan scope only, the
+     * coroutine that called exit() belongs to another one, and the drain
+     * road below stepped that scope under a running coroutine too. The code
+     * of exit() is not this thread's to know, so nothing ends the process
+     * here. From a worker -- exit() called inside a detached fiber itself
+     * -- the settle is not made: the owner thread is still running the
+     * program; the cancel is published, and nothing is waited for. */
+    if (mco_running() != NULL && _nova_orphan_atexit_exit) {
+        if (_current_worker_id >= 0) {
+            nova_scope_cancel_request(&_nova_orphan_scope, NULL, NOVA_CANCEL_CAUSE_ORPHAN_STOP);
+            return;
+        }
+        if (_nova_exit_detached_settled) return;
+        _nova_exit_detached_settled = true;
+        _nova_exit_detached_leftover = _nova_exit_detached_settle();
+        return;
+    }
     if (mco_running() == NULL) {
         if (_nova_exit_detached_settled) return;
         _nova_exit_detached_settled = true;
@@ -3841,6 +3971,16 @@ void nova_runtime_drain_orphans(void) {
     }
     nova_supervised_drain_main_scope(&_nova_orphan_scope);
     /* После drain orphan scope's q->count = 0 — готов к re-use. */
+}
+
+/* The atexit registration of the orphan scope (its only one,
+ * _orphan_scope_ensure_init). Sets the mark nova_runtime_drain_orphans
+ * reads for its third road -- exit() from inside a coroutine -- and
+ * takes it back: a drain made later by a hand of the user is not an exit. */
+static void nova_runtime_orphan_atexit(void) {
+    _nova_orphan_atexit_exit = true;
+    nova_runtime_drain_orphans();
+    _nova_orphan_atexit_exit = false;
 }
 
 /* ── Diagnostic ───────────────────────────────────────────────── */
