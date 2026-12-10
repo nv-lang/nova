@@ -516,6 +516,8 @@ static inline nova_int Nova_Barrier_method_wait_with_action(Nova_Barrier* b, voi
             NovaFailFrame _ba_frame;
             nova_bool     _ba_panicked = false;
             nova_bool     _ba_cut = false;   /* action returned, its wait was interrupted */
+            nova_bool     _ba_cancel = false; /* the action left by the CANCEL of its scope */
+            void*         _ba_reason = NULL;
             nova_str      _ba_msg;
             if (NOVA_TRY(_ba_frame)) {
                 ((nova_unit(*)(void*))clos->fn)(clos->env);
@@ -527,7 +529,19 @@ static inline nova_int Nova_Barrier_method_wait_with_action(Nova_Barrier* b, voi
                 _ba_cut = _nova_body_interrupted(&_ba_interrupt);
             } else {
                 _ba_panicked = true;
-                _ba_msg = NOVA_CATCH(_ba_frame);
+                _ba_msg = NOVA_CATCH(_ba_frame); /* catch: pops frame + returns msg */
+                /* Rule V5 (section 16.1): the wait of a cancelled scope leaves
+                 * the action by a CANCEL throw when it runs in a fiber that does
+                 * not own the block (nova_sched.h, nova_sched_wait_cancelled).
+                 * It lands here like a panic -- and it is not one: the round is
+                 * broken either way (the action did not finish), and the last
+                 * arrival must unwind by the CANCEL, not by a Fail. Same rule as
+                 * the Once body (sync_primitives.h, Nova_Once_method_call_once).
+                 * Carrier: barrier_action_cancel_kind.nv. */
+                if (NOVA_CATCH_KIND(_ba_frame) == NOVA_THROW_CANCEL) {
+                    _ba_cancel = true;
+                    _ba_reason = NOVA_CATCH_REASON(_ba_frame);
+                }
             }
             _nova_handler_Fail = _ba_saved_fail;
             if (_ba_panicked || _ba_cut) {
@@ -538,6 +552,9 @@ static inline nova_int Nova_Barrier_method_wait_with_action(Nova_Barrier* b, voi
                 _nova_barrier_release_gen(b, gen, NOVA_WAIT_BROKEN, &_ba_dw);
                 NOVA_DWAKE_EXIT(b, &_ba_dw, nova_park_mutex_unlock(&b->mu));
                 if (_ba_cut) return my_index;   /* the owning frame delivers CANCEL */
+                /* The last arrival leaves by the same CANCEL, with the scope's
+                 * reason. */
+                if (_ba_cancel) nova_throw_cancel_reason(_ba_msg, _ba_reason);
                 Nova_Fail_fail(_ba_msg);
                 nova_throw(_ba_msg);
             }
