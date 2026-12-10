@@ -6269,13 +6269,15 @@ mod tests {
     // `str.bytes()` is lent ONLY against the declaration the call provably
     // goes to. Checked on the C itself -- a run can read a stale slot and
     // still print the right thing. The body of one function definition of
-    // the generated C, by the name its definition line ends with.
+    // the generated C, by the name its definition line ends with. A definition
+    // line starts with `static ` in a single unit and without it once the
+    // splitter promoted it (multi-TU is on by default) — both are the body.
     fn c_function_body<'c>(c: &'c str, definition_ends_with: &str) -> &'c str {
         let mut starts = std::iter::once(0).chain(c.match_indices('\n').map(|(i, _)| i + 1));
         let start = starts
             .find(|&i| {
                 let line = c[i..].split('\n').next().unwrap_or("");
-                line.starts_with("static ") && line.ends_with(definition_ends_with)
+                line.ends_with(definition_ends_with)
             })
             .unwrap_or_else(|| panic!("no definition ending with {definition_ends_with}"));
         let end = c[start..].find("\n}\n").expect("function end") + 3;
@@ -6311,13 +6313,8 @@ mod tests {
         let result = codegen_to_c(
             &nv_path, &src, None, ast::ContractsMode::Checked, &repo, &stdlib_dir, &out_dir, true,
         );
-        result.expect("the guard fixture compiles");
-        let c_path = std::fs::read_dir(&out_dir)
-            .expect("the output directory")
-            .map(|e| e.expect("an entry").path())
-            .find(|p| p.extension().map_or(false, |e| e == "c"))
-            .expect("the generated C");
-        let c = std::fs::read_to_string(&c_path).expect("read the generated C");
+        let text = result.as_ref().expect("the fixture compiles");
+        let c = generated_c_text(text, &out_dir);
         let _ = std::fs::remove_dir_all(&out_dir);
         let lent = |body: &str| body.contains("Nova_Mutex_method_lock__sret(");
         let heap = |body: &str| body.contains("= Nova_Mutex_method_lock(");
@@ -6399,13 +6396,8 @@ mod tests {
         let result = codegen_to_c(
             &nv_path, &src, None, ast::ContractsMode::Checked, &repo, &stdlib_dir, &out_dir, true,
         );
-        result.expect("the fixture compiles");
-        let c_path = std::fs::read_dir(&out_dir)
-            .expect("the output directory")
-            .map(|e| e.expect("an entry").path())
-            .find(|p| p.extension().map_or(false, |e| e == "c"))
-            .expect("the generated C");
-        let c = std::fs::read_to_string(&c_path).expect("read the generated C");
+        let text = result.as_ref().expect("the fixture compiles");
+        let c = generated_c_text(text, &out_dir);
         let _ = std::fs::remove_dir_all(&out_dir);
         let main = c_function_body(&c, "nova_unit nova_fn_main_impl(void) {");
         // The producer takes no argument: the argument rewrite lends it a slot,
@@ -6453,14 +6445,8 @@ mod tests {
         let result = codegen_to_c(
             &nv_path, &src, None, ast::ContractsMode::Checked, &repo, &stdlib_dir, &out_dir, true,
         );
-        result.expect("the D488 fixture compiles");
-        // `codegen_to_c` names the file after the source, uniquely.
-        let c_path = std::fs::read_dir(&out_dir)
-            .expect("the output directory")
-            .map(|e| e.expect("an entry").path())
-            .find(|p| p.extension().map_or(false, |e| e == "c"))
-            .expect("the generated C");
-        let c = std::fs::read_to_string(&c_path).expect("read the generated C");
+        let text = result.as_ref().expect("the fixture compiles");
+        let c = generated_c_text(text, &out_dir);
         let _ = std::fs::remove_dir_all(&out_dir);
         let lent = |body: &str| body.contains("Nova_str_method_bytes__sret(s, (&");
         let heap = |body: &str| body.contains("Nova_str_method_bytes(s)");
@@ -6962,6 +6948,33 @@ mod plan156_slow_lane_tests {
     }
 }
 
+/// The whole generated C of a `codegen_to_c` result, whatever its shape: the
+/// single `.c` the runner wrote, or `_common.h` followed by the parts. Tests
+/// that judge the TEXT of generated code read this — with multi-TU on by
+/// default a CU over the threshold is split and no single file is written.
+fn generated_c_text(
+    result: &(Vec<String>, Vec<String>, bool, CodegenArtifact),
+    out_dir: &Path,
+) -> String {
+    match &result.3 {
+        CodegenArtifact::Single => {
+            let c_path = std::fs::read_dir(out_dir)
+                .expect("the output directory")
+                .map(|e| e.expect("an entry").path())
+                .find(|p| p.extension().map_or(false, |e| e == "c"))
+                .expect("the generated C");
+            std::fs::read_to_string(&c_path).expect("read the generated C")
+        }
+        CodegenArtifact::Split { common_h, parts } => {
+            let mut text = common_h.clone();
+            for part in parts {
+                text.push_str(part);
+            }
+            text
+        }
+    }
+}
+
 /// The multi-TU decision door. The decision is a pure function of (toolchain
 /// capable?, `NOVA_MULTI_TU` text) so these tests read no environment
 /// variable (one process, one environment).
@@ -6979,12 +6992,13 @@ mod multi_tu_decision_tests {
     }
 
     #[test]
-    fn off_by_default_and_only_one_or_true_opts_in() {
-        assert!(!multi_tu_requested(true, None), "unset: OFF (0.1.14 default)");
-        assert!(multi_tu_requested(true, Some("1")));
-        assert!(multi_tu_requested(true, Some("true")));
-        for off in ["0", "false", "off", "", " 0 ", "yes"] {
-            assert!(!multi_tu_requested(true, Some(off)), "{off:?} must stay off");
+    fn on_by_default_and_zero_opts_out() {
+        assert!(multi_tu_requested(true, None), "unset: ON (0.1.14 default)");
+        for on in ["1", "true", "yes"] {
+            assert!(multi_tu_requested(true, Some(on)), "{on:?}: only 0/false/off opts out");
+        }
+        for off in ["0", "false", "off", "", " 0 ", "OFF"] {
+            assert!(!multi_tu_requested(true, Some(off)), "{off:?} must opt out");
         }
     }
 
@@ -7004,29 +7018,12 @@ mod multi_tu_decision_tests {
     }
 
     #[test]
-    fn spliced_impl_blocks_take_their_storage_class_from_the_door() {
-        // The shape of both `_impl` splices: a comment, then the definition.
-        let block = "/* why */\nstatic void _nova_probe_impl(int64_t d) {\n    (void)d;\n}\n".to_string();
-        let mut on = crate::codegen::CEmitter::new();
-        on.set_multi_tu_enabled(true);
-        let split = on.storage_through_door(block.clone());
-        assert!(split.starts_with("/* why */\nvoid _nova_probe_impl(int64_t d) {"), "{split}");
-        assert!(!split.contains("static "), "{split}");
-        let mut off = crate::codegen::CEmitter::new();
-        off.set_multi_tu_enabled(false);
-        assert_eq!(off.storage_through_door(block.clone()), block, "off: byte-identical");
-        // A block without a leading `static` is returned untouched.
-        let plain = "/* x */\nvoid g(void) {\n}\n".to_string();
-        assert_eq!(on.storage_through_door(plain.clone()), plain);
-    }
-
-    #[test]
     fn the_door_and_the_emitter_agree_when_the_flag_is_unset() {
         // `CEmitter::new` reads the environment, so this one runs under the
         // test runner's environment: assert only while the flag is unset.
         if std::env::var("NOVA_MULTI_TU").is_err() {
             let emitter = crate::codegen::CEmitter::new();
-            assert!(!emitter.multi_tu_decision_for_test());
+            assert!(emitter.multi_tu_decision_for_test(), "unset: the emitter splits");
         }
     }
 }

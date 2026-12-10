@@ -5181,17 +5181,34 @@ fn cmd_build_oracle(
         Single(String),
         Modules(nova_codegen::codegen::ProgramModules),
     }
-    // Opt-in (`NOVA_MULTI_TU=1`), OFF by default — the default flip of plan
-    // 260 measure 8 was measured and not taken. The toolchain is detected
-    // only later (after codegen), so an explicitly requested MSVC is read
-    // off the preference here: MSVC has no arm in the multi-TU compile path,
-    // and the per-module build IS the multi-TU shape.
+    // Plan 260 measure 8: ON by default, `NOVA_MULTI_TU=0` opts out. The
+    // toolchain is detected again after codegen; here it is asked only to
+    // learn whether the per-module build (the multi-TU shape) is possible at
+    // all — MSVC has no arm in the multi-TU compile path. An explicitly
+    // requested MSVC is read off the preference; under `auto` it is detected
+    // up front, and a detection failure is left to the later, reporting one.
+    let pref = test_runner::ToolchainPref::parse(toolchain)?;
+    let msvc_selected = match pref {
+        test_runner::ToolchainPref::Msvc => true,
+        test_runner::ToolchainPref::Auto => {
+            let probe = test_runner::detect_toolchain(&test_runner::ToolchainOpts {
+                pref,
+                explicit_clang: clang.clone(),
+                explicit_vcvars: vcvars.clone(),
+            });
+            matches!(probe, Ok(ref tc) if matches!(tc, test_runner::Toolchain::Msvc { .. }))
+        }
+        _ => false,
+    };
     let per_module = nova_codegen::codegen::multi_tu_requested(
-        !matches!(test_runner::ToolchainPref::parse(toolchain)?, test_runner::ToolchainPref::Msvc),
+        !msvc_selected,
         std::env::var("NOVA_MULTI_TU").ok().as_deref(),
     );
+    // The content key is shared by both emission shapes; they live in
+    // different files (`.c` and `.modules`), so a flipped default can never
+    // be served the other shape's cache entry.
     let cache_key: Option<String> =
-        if !per_module && build_cache::cache_enabled() && !keep_artifacts {
+        if build_cache::cache_enabled() && !keep_artifacts {
             let feats: Vec<String> =
                 nova_codegen::imports::enabled_features().into_iter().collect();
             build_cache::compute_c_key(
@@ -5207,15 +5224,19 @@ fn cmd_build_oracle(
             None
         };
 
-    let emit_output = match cache_key
-        .as_deref()
-        .and_then(|k| build_cache::load_c(&repo, k))
-    {
+    let cached_output = cache_key.as_deref().and_then(|k| {
+        if per_module {
+            build_cache::load_modules(&repo, k).map(BuildEmission::Modules)
+        } else {
+            build_cache::load_c(&repo, k).map(BuildEmission::Single)
+        }
+    });
+    let emit_output = match cached_output {
         Some(cached) => {
             // Cache hit. Кэш пишется ТОЛЬКО после успешной сборки —
             // байт-идентичный вход уже прошёл type-check и codegen.
             eprintln!("{} build cache hit — reusing generated C", green("note:"));
-            BuildEmission::Single(cached)
+            cached
         }
         None => {
             // Cache miss — полный Rust-side пайплайн.
@@ -5486,10 +5507,13 @@ fn cmd_build_oracle(
             for w in &warnings {
                 eprintln!("{}", w);
             }
-            // Store the single-unit artifact only after successful codegen.
-            // Module sources and objects use the native build cache below.
-            if let (Some(k), BuildEmission::Single(c)) = (&cache_key, &emit_output) {
-                build_cache::store_c(&repo, k, c);
+            // Store the emission only after successful codegen: the single
+            // unit as `.c`, the per-module shape as `.modules`. Module
+            // objects use the native build cache below.
+            match (&cache_key, &emit_output) {
+                (Some(k), BuildEmission::Single(c)) => build_cache::store_c(&repo, k, c),
+                (Some(k), BuildEmission::Modules(o)) => build_cache::store_modules(&repo, k, o),
+                _ => {}
             }
             emit_output
         }

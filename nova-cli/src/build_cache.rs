@@ -134,6 +134,80 @@ pub fn compute_c_key(
     Some(format!("{:016x}", h.finish()))
 }
 
+/// Сериализация per-module эмиссии (план 297) для кэша: тот же ключ, что у
+/// одиночного `.c`, другое расширение — `.modules`. Формат: строка с числом
+/// единиц, строка с длиной общего заголовка, общий заголовок, затем на каждую
+/// единицу строку `<длина имени> <длина тела>` и подряд имя и тело. Длины —
+/// в байтах.
+pub(crate) fn encode_modules(output: &nova_codegen::codegen::ProgramModules) -> String {
+    let mut out = format!("{}
+{}
+", output.modules.len(), output.common_h.len());
+    out.push_str(&output.common_h);
+    for (name, body) in &output.modules {
+        out.push_str(&format!("{} {}
+", name.len(), body.len()));
+        out.push_str(name);
+        out.push_str(body);
+    }
+    out
+}
+
+/// Обратная к `encode_modules`. `None` — файл повреждён или не того формата.
+pub(crate) fn decode_modules(text: &str) -> Option<nova_codegen::codegen::ProgramModules> {
+    fn line<'a>(rest: &mut &'a str) -> Option<&'a str> {
+        let (head, tail) = rest.split_once('\n')?;
+        *rest = tail;
+        Some(head)
+    }
+    let mut rest = text;
+    let count: usize = line(&mut rest)?.parse().ok()?;
+    let common_len: usize = line(&mut rest)?.parse().ok()?;
+    let common_h = rest.get(..common_len)?.to_string();
+    rest = rest.get(common_len..)?;
+    let mut modules = std::collections::BTreeMap::new();
+    for _ in 0..count {
+        let mut sizes = line(&mut rest)?.split_whitespace();
+        let name_len: usize = sizes.next()?.parse().ok()?;
+        let body_len: usize = sizes.next()?.parse().ok()?;
+        let name = rest.get(..name_len)?.to_string();
+        rest = rest.get(name_len..)?;
+        let body = rest.get(..body_len)?.to_string();
+        rest = rest.get(body_len..)?;
+        modules.insert(name, body);
+    }
+    Some(nova_codegen::codegen::ProgramModules { common_h, modules })
+}
+
+/// Прочитать закэшированную per-module эмиссию по ключу. `None` — промах.
+pub(crate) fn load_modules(
+    repo: &Path,
+    key: &str,
+) -> Option<nova_codegen::codegen::ProgramModules> {
+    let path = cache_dir(repo).join(format!("{}.modules", key));
+    decode_modules(&std::fs::read_to_string(path).ok()?)
+}
+
+/// Сохранить per-module эмиссию в кэш. Лучшее усилие, запись атомарна —
+/// как у `store_c`.
+pub(crate) fn store_modules(
+    repo: &Path,
+    key: &str,
+    output: &nova_codegen::codegen::ProgramModules,
+) {
+    let dir = cache_dir(repo);
+    if std::fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    let final_path = dir.join(format!("{}.modules", key));
+    let tmp_path = dir.join(format!("{}.{}.tmp", key, std::process::id()));
+    if std::fs::write(&tmp_path, encode_modules(output)).is_ok() {
+        if std::fs::rename(&tmp_path, &final_path).is_err() {
+            let _ = std::fs::remove_file(&tmp_path);
+        }
+    }
+}
+
 /// Прочитать закэшированный `.c` по ключу. `None` — промах.
 pub fn load_c(repo: &Path, key: &str) -> Option<String> {
     let path = cache_dir(repo).join(format!("{}.c", key));
@@ -379,6 +453,32 @@ fn main() -> int => 0
         store_c(&root, key, "/* generated C */\nint main(){return 0;}\n");
         let loaded = load_c(&root, key).expect("hit after store");
         assert!(loaded.contains("int main()"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn modules_roundtrip_and_separation_from_single_c() {
+        let root = tmp_root("modules");
+        let key = "feedfacefeedface";
+        let mut modules = std::collections::BTreeMap::new();
+        modules.insert("a".to_string(), "int a(void) { return 1; }\n".to_string());
+        modules.insert("b".to_string(), "/* unit, not C: }{ */\n".to_string());
+        let output = nova_codegen::codegen::ProgramModules {
+            common_h: "#ifndef H\n#define H\nint a(void);\n#endif\n".to_string(),
+            modules,
+        };
+        assert!(load_modules(&root, key).is_none(), "miss before store");
+        store_modules(&root, key, &output);
+        let loaded = load_modules(&root, key).expect("hit after store");
+        assert_eq!(loaded.common_h, output.common_h);
+        assert_eq!(loaded.modules, output.modules);
+        // Same key, other file: a stored single-unit `.c` is not served to a
+        // per-module build, and the other way round.
+        assert!(load_c(&root, key).is_none());
+        store_c(&root, key, "int main(void){return 0;}\n");
+        assert!(load_c(&root, key).is_some());
+        assert!(load_modules(&root, key).is_some());
+        assert!(decode_modules("garbage").is_none());
         let _ = std::fs::remove_dir_all(&root);
     }
 }

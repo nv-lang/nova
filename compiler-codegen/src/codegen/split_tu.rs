@@ -63,6 +63,7 @@
 //!    `_partK.c` = `#include "<cu>_common.h"` + its assigned definitions
 //!    (original relative order preserved within a part).
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 /// Known macro-invocation STATEMENTS (not `#define`s themselves — plain
@@ -435,7 +436,9 @@ fn sig_has_inline_keyword(sig: &str) -> bool {
 
 fn decl_from_fn_def(unit: &str) -> Option<(String, String)> {
     let brace = find_top_level_open_brace(unit)?;
-    let sig = unit[..brace].trim_end();
+    // Trimmed on both sides: a promoted unit ("static" removed) may start
+    // with the whitespace that followed the keyword.
+    let sig = unit[..brace].trim();
     if !sig.ends_with(')') { return None; } // must look like a fn signature
     let paren = find_first_real_paren(sig)?;
     let name = trailing_identifier(&sig[..paren])?;
@@ -571,7 +574,7 @@ fn find_top_level_eq(s: &str) -> Option<usize> {
 /// bracket group(s) first so `trailing_identifier` sees the true name.
 fn decl_from_global_def(unit: &str) -> Option<(String, String)> {
     let eq = find_top_level_eq(unit)?;
-    let lhs = unit[..eq].trim_end();
+    let lhs = unit[..eq].trim();
     let name = trailing_identifier(strip_trailing_array_brackets(lhs))?;
     Some((name, format!("extern {};", lhs)))
 }
@@ -934,7 +937,10 @@ fn partition_support(
 
     // Collect (unit text, kind) for every unit, then a name -> exists-as-
     // definition set for the dedup pass.
-    let raw_units = segment_top_level(rest);
+    // Every unit is promoted BEFORE classification, so the declaration this
+    // function generates for `_common.h` is derived from the promoted text.
+    let raw_units: Vec<Cow<'_, str>> =
+        segment_top_level(rest).iter().map(|u| promote_static_storage(u)).collect();
     let mut kinds: Vec<UnitKind> = Vec::with_capacity(raw_units.len());
     let mut defined_names: HashSet<String> = HashSet::new();
 
@@ -986,7 +992,7 @@ fn partition_support(
         // dependencies must still be declared before those bodies are seen.
         for (unit, kind) in raw_units.iter().zip(&kinds) {
             let text = match kind {
-                UnitKind::HeaderVerbatim => *unit,
+                UnitKind::HeaderVerbatim => unit.as_ref(),
                 UnitKind::CondBlockWithDef { header_mirror } => header_mirror,
                 _ => continue,
             };
@@ -1060,6 +1066,125 @@ fn partition_support(
     }
 
     Ok((SplitResult { common_h, parts }, private_decls))
+}
+
+/// Registry 221.1 No. 577 / No. 583 class, closed here rather than per site: a
+/// top-level definition that still says `static` (hand-written in the emitter,
+/// outside `CEmitter::top_level_storage`) is invisible from any part but its
+/// own. Every definition this splitter routes to a part is therefore promoted:
+/// the first `static` of the declaration specifier (before the signature's
+/// `(` or the initializer's `=`) is removed, and `_common.h` gets the ordinary
+/// declaration generated from the promoted text. `static inline` is left
+/// alone — such a unit is kept whole in `_common.h`. A `static` inside the
+/// body, in a comment or in a literal is not the storage class and is not
+/// touched.
+pub(super) fn promote_static_storage(unit: &str) -> Cow<'_, str> {
+    if unit.trim_start().starts_with('#') {
+        return Cow::Borrowed(unit);
+    }
+    let Some(boundary) = first_real_paren_or_eq(unit) else { return Cow::Borrowed(unit) };
+    let Some(at) = storage_class_static(&unit[..boundary]) else { return Cow::Borrowed(unit) };
+    let mut out = String::with_capacity(unit.len());
+    out.push_str(&unit[..at]);
+    // The keyword goes together with the spaces that followed it.
+    let mut rest = at + "static".len();
+    while unit[rest..].starts_with(' ') || unit[rest..].starts_with('\t') {
+        rest += 1;
+    }
+    out.push_str(&unit[rest..]);
+    Cow::Owned(out)
+}
+
+/// The first `(` or `=` outside comments and string/char literals — the end
+/// of a declaration specifier (a function signature opens at `(`, an object
+/// initializer at `=`).
+fn first_real_paren_or_eq(s: &str) -> Option<usize> {
+    let bytes = s.as_bytes();
+    let n = bytes.len();
+    let mut i = 0usize;
+    let mut mode = 0u8; // 0 normal, 1 string, 2 char, 3 line comment, 4 block comment
+    while i < n {
+        let c = bytes[i];
+        match mode {
+            3 => { if c == b'\n' { mode = 0; } i += 1; }
+            4 => {
+                if c == b'*' && i + 1 < n && bytes[i + 1] == b'/' { mode = 0; i += 2; } else { i += 1; }
+            }
+            1 | 2 => {
+                if c == b'\\' && i + 1 < n { i += 2; } else {
+                    if (mode == 1 && c == b'"') || (mode == 2 && c == b'\'') { mode = 0; }
+                    i += 1;
+                }
+            }
+            _ => {
+                if c == b'/' && i + 1 < n && bytes[i + 1] == b'/' { mode = 3; i += 2; }
+                else if c == b'/' && i + 1 < n && bytes[i + 1] == b'*' { mode = 4; i += 2; }
+                else if c == b'"' { mode = 1; i += 1; }
+                else if c == b'\'' { mode = 2; i += 1; }
+                else if c == b'(' || c == b'=' { return Some(i); }
+                else { i += 1; }
+            }
+        }
+    }
+    None
+}
+
+/// Byte offset of the storage-class `static` in a declaration specifier: the
+/// whole-word token whose next token is not `inline`. `None` when absent.
+fn storage_class_static(specifier: &str) -> Option<usize> {
+    let bytes = specifier.as_bytes();
+    let n = bytes.len();
+    let mut i = 0usize;
+    let mut mode = 0u8;
+    let mut at_word = false;
+    while i < n {
+        let c = bytes[i];
+        match mode {
+            3 => { if c == b'\n' { mode = 0; } i += 1; }
+            4 => {
+                if c == b'*' && i + 1 < n && bytes[i + 1] == b'/' { mode = 0; i += 2; } else { i += 1; }
+            }
+            1 | 2 => {
+                if c == b'\\' && i + 1 < n { i += 2; } else {
+                    if (mode == 1 && c == b'"') || (mode == 2 && c == b'\'') { mode = 0; }
+                    i += 1;
+                }
+            }
+            _ => {
+                if c == b'/' && i + 1 < n && bytes[i + 1] == b'/' { mode = 3; at_word = false; i += 2; }
+                else if c == b'/' && i + 1 < n && bytes[i + 1] == b'*' { mode = 4; at_word = false; i += 2; }
+                else if c == b'"' { mode = 1; at_word = false; i += 1; }
+                else if c == b'\'' { mode = 2; at_word = false; i += 1; }
+                else if c.is_ascii_alphanumeric() || c == b'_' {
+                    if at_word { i += 1; continue; }
+                    at_word = true;
+                    let start = i;
+                    while i < n && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') { i += 1; }
+                    if &specifier[start..i] == "static" && next_token(specifier, i).as_deref() != Some("inline") {
+                        return Some(start);
+                    }
+                } else { at_word = false; i += 1; }
+            }
+        }
+    }
+    None
+}
+
+/// The next identifier-shaped token at or after `from`, trivia skipped.
+fn next_token(s: &str, from: usize) -> Option<&str> {
+    let mut rest = &s[from..];
+    loop {
+        rest = rest.trim_start();
+        if let Some(after) = rest.strip_prefix("//") {
+            rest = after.split_once('\n').map_or("", |(_, b)| b);
+        } else if let Some(after) = rest.strip_prefix("/*") {
+            rest = after.split_once("*/").map_or("", |(_, b)| b);
+        } else {
+            break;
+        }
+    }
+    let end = rest.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).unwrap_or(rest.len());
+    (end > 0).then(|| &rest[..end])
 }
 
 fn sanitize_guard(cu_name: &str) -> String {
@@ -1501,5 +1626,78 @@ mod tests {
         assert_eq!(def_occurrences, 1, "the array global's definition must appear in exactly one part");
         assert!(r.common_h.contains("extern const uint8_t _nova_strlit_x_buf[];"));
         assert!(!r.common_h.contains("\"hi\""), "the header mirror must never carry the initializer");
+    }
+}
+
+/// Registry 221.1 No. 577 / No. 583 class: storage class of a part-bound
+/// definition is decided by the splitter, never by the emitter's text.
+#[cfg(test)]
+mod promotion_tests {
+    use super::*;
+
+    fn fn_part_and_header(src: &str) -> (String, String) {
+        let r = split_tu(src, "cu", 1 << 20).expect("split_tu");
+        let joined = r.parts.concat();
+        (joined, r.common_h)
+    }
+
+    #[test]
+    fn static_fn_definition_is_promoted_and_declared() {
+        // The two real carriers: `_impl` spliced into the preamble, assigned
+        // in `main()` which lands in another part.
+        let src = "/* assigned in main() */\nstatic void _nova_probe_impl(int64_t d) {\n    (void)d;\n}\n\n"
+            .to_string()
+            + &"int main(void) {\n".to_string()
+            + &vec!["    nova_alloc(1);\n"; 400].concat()
+            + "    _nova_probe_impl(1);\n    return 0;\n}\n";
+        let (parts, common) = fn_part_and_header(&src);
+        assert!(!parts.contains("static void _nova_probe_impl"), "{parts}");
+        assert!(parts.contains("/* assigned in main() */\nvoid _nova_probe_impl(int64_t d) {"), "{parts}");
+        assert!(common.contains("void _nova_probe_impl(int64_t d);"), "{common}");
+        assert!(!common.contains("static void _nova_probe_impl"), "{common}");
+    }
+
+    #[test]
+    fn static_object_definition_is_promoted_and_declared() {
+        let unit = "\nstatic const NovaTypeInfo NOVA_TYPEINFO_X = { 42, \"X\" };\n";
+        let promoted = promote_static_storage(unit);
+        assert_eq!(promoted, "\nconst NovaTypeInfo NOVA_TYPEINFO_X = { 42, \"X\" };\n");
+        match classify_unit(&promoted) {
+            UnitKind::GlobalDef { extern_decl, .. } => {
+                assert_eq!(extern_decl, "extern const NovaTypeInfo NOVA_TYPEINFO_X;")
+            }
+            other => panic!("expected GlobalDef, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn what_is_not_a_storage_class_stays() {
+        // `static` inside the body.
+        let body = "void f(void) {\n    static int kept = 0;\n    kept++;\n}\n";
+        assert_eq!(promote_static_storage(body), body);
+        // `static` in a leading comment, including right before a `(`.
+        let commented = "/* static */\nvoid g(void) {\n}\n";
+        assert_eq!(promote_static_storage(commented), commented);
+        // `static` in a string literal of an initializer.
+        let literal = "const char* s = \"static \";\n";
+        assert_eq!(promote_static_storage(literal), literal);
+        // A directive unit is never touched.
+        let directive = "#define X static\n";
+        assert_eq!(promote_static_storage(directive), directive);
+    }
+
+    #[test]
+    fn static_inline_helpers_keep_their_storage_class() {
+        let unit = "static inline nova_unit _nova_throw_typed_Work(Nova_Work* p) {\n    return NOVA_UNIT;\n}\n";
+        assert_eq!(promote_static_storage(unit), unit);
+        let spaced = "static\ninline int h(void) {\n    return 1;\n}\n";
+        assert_eq!(promote_static_storage(spaced), spaced);
+    }
+
+    #[test]
+    fn second_static_in_the_specifier_is_not_confused_with_the_first() {
+        // `static` then a type: removing the token leaves exactly one space run.
+        let unit = "static  void  two(void) {\n}\n";
+        assert_eq!(promote_static_storage(unit), "void  two(void) {\n}\n");
     }
 }

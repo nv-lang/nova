@@ -2815,21 +2815,25 @@ fn variant_shadow_fix_disabled() -> bool {
 }
 
 /// The ONE door answering "does this run split C into several translation
-/// units?" (registry 221.1 No. 577 / No. 583: every split decision goes
-/// through here). Two inputs:
+/// units?" (registry 221.1 No. 575, No. 577 / No. 583). Two inputs:
 ///
 /// * `value` — `NOVA_MULTI_TU` as read from the environment (`None` = unset).
-///   Opt-in, OFF by default: only `1` / `true` turns it on. Turning it ON by
-///   default was measured on 2026-12-11 and rejected for 0.1.14 (plan 260
-///   measure 8, registry No. 575): the full corpus lost two tests that pass
-///   with it off, and ran 19 % slower end to end.
+///   ON by default since 0.1.14 (plan 260 measure 8, registry No. 575);
+///   `0` / `false` / `off` / empty opts OUT and gives the single-`.c` build
+///   of 0.1.13.
 /// * `capable` — can the selected C toolchain compile several units? The
 ///   multi-TU compile path is implemented for clang and gcc only; MSVC has no
 ///   arm in `compile_translation_units`. The split is an OPTIMISATION, never
 ///   semantics, so an incapable toolchain gets the single-`.c` path
 ///   (byte-identical to the opt-out) instead of a build error.
 pub fn multi_tu_requested(capable: bool, value: Option<&str>) -> bool {
-    let on = matches!(value, Some(v) if v == "1" || v.eq_ignore_ascii_case("true"));
+    let on = match value {
+        None => true,
+        Some(v) => {
+            let v = v.trim();
+            !(v.is_empty() || v == "0" || v.eq_ignore_ascii_case("false") || v.eq_ignore_ascii_case("off"))
+        }
+    };
     on && capable
 }
 
@@ -3197,11 +3201,10 @@ impl CEmitter {
             consume_ccount_structs: HashSet::new(),
             record_consume_fields: HashMap::new(),
             record_field_names: HashMap::new(),
-            // Plan 209 F.6: still opt-in. The default flip (plan 260 measure
-            // 8) was measured on 2026-12-11 and NOT taken — see
-            // `multi_tu_requested`. A caller whose toolchain cannot compile
-            // several units narrows this through `set_multi_tu_enabled`
-            // BEFORE emitting.
+            // Plan 209 F.6 / plan 260 measure 8: ON by default since 0.1.14,
+            // `NOVA_MULTI_TU=0` opts out — see `multi_tu_requested`. A caller
+            // whose toolchain cannot compile several units narrows this
+            // through `set_multi_tu_enabled` BEFORE emitting.
             multi_tu_enabled: multi_tu_requested(true, std::env::var("NOVA_MULTI_TU").ok().as_deref()),
             program_units: None,
         }
@@ -3221,26 +3224,6 @@ impl CEmitter {
     /// the emitter. Only ever called to turn it OFF.
     pub fn set_multi_tu_enabled(&mut self, enabled: bool) {
         self.multi_tu_enabled = enabled;
-    }
-
-    /// A block spliced into the preamble that `main()` refers to (the
-    /// `_impl` functions assigned to a runtime hook). Its storage class comes
-    /// from the door, not from the block's text: under a split
-    /// (`NOVA_MULTI_TU=1`) `main` may live in another part, and a `static`
-    /// definition is invisible there — an undefined reference at link time,
-    /// the class of registry No. 577 / No. 583. The first `static` of the
-    /// block is its definition; a comment may precede it.
-    pub(crate) fn storage_through_door(&self, block: String) -> String {
-        match block.find("\nstatic ") {
-            Some(at) if block[..at].trim_end().ends_with("*/") || at == 0 => {
-                let mut out = String::with_capacity(block.len() + 8);
-                out.push_str(&block[..at + 1]);
-                out.push_str(self.top_level_storage());
-                out.push_str(&block[at + 1 + "static ".len()..]);
-                out
-            }
-            _ => block,
-        }
     }
 
     /// Test-only view of the decision `CEmitter::new` took.
@@ -10216,7 +10199,6 @@ static nova_int _nova_supervisor_decide_impl(void* _scope_v, nova_int _idx, cons
         } else {
             (String::new(), String::new())
         };
-        let sup_impl = self.storage_through_door(sup_impl);
         self.out = self.out.replace("/*__SUPERVISOR_DECIDE_IMPL__*/", &sup_impl);
         self.out = self.out.replace("/*__SUPERVISOR_DECIDE_INIT__*/", &sup_init);
 
@@ -10314,7 +10296,6 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         } else {
             (String::new(), String::new())
         };
-        let to_impl = self.storage_through_door(to_impl);
         self.out = self.out.replace("/*__SCOPE_TIMEOUT_IMPL__*/", &to_impl);
         self.out = self.out.replace("/*__SCOPE_TIMEOUT_INIT__*/", &to_init);
 
@@ -10412,7 +10393,22 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         if !multi_tu_enabled || !exceeds_multi_tu_threshold(&finalized) {
             return Ok((EmitOutput::Single(finalized), warnings));
         }
-        let split = super::split_tu::split_tu(&finalized, cu_name, MULTI_TU_PART_THRESHOLD_BYTES)?;
+        let split = match super::split_tu::split_tu(&finalized, cu_name, MULTI_TU_PART_THRESHOLD_BYTES) {
+            Ok(split) => split,
+            Err(reason) => {
+                // Registry 221.1 (the `d55_fn_newtype_ambiguous_lift_neg` row):
+                // a CU whose top-level definitions collide cannot be split
+                // without inventing a diagnostic of its own. Splitting is an
+                // optimisation and must not change what a program reports, so
+                // such a CU is built as ONE unit — the C compiler then says
+                // exactly what it says with multi-TU off.
+                let mut warnings = warnings;
+                warnings.push(format!(
+                    "multi-TU split skipped for `{cu_name}`: {reason}; built as one translation unit"
+                ));
+                return Ok((EmitOutput::Single(finalized), warnings));
+            }
+        };
         Ok((
             EmitOutput::Split { common_h: split.common_h, parts: split.parts },
             warnings,
