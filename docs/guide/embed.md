@@ -352,7 +352,8 @@ longer than the byte itself). Two practical rules follow from this:
   not the originally discussed 64 MiB: a 64 MiB payload would produce a
   ~340 MB `.c` file, which `clang` chokes on well before the build becomes
   merely inconvenient.
-- **Multi-TU (`NOVA_MULTI_TU=1`, Plan 209):** blob statics are emitted into
+- **Multi-TU (on by default since 0.1.14, `NOVA_MULTI_TU=0` opts out — Plan 209):**
+  blob statics are emitted into
   the prologue — in multi-TU that means `_common.h`, and EVERY `part` would
   recompile the whole array (the exact opposite of Plan 209's goal — cut
   duplicate compilation across `part`s). Blob definitions must go into ONE
