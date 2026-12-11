@@ -1232,7 +1232,8 @@ static bool _worker_wake_send(NovaWorker* w) {
  * then the release goes on and must wake it. Inert without the fixture. */
 #define NOVA_UNLOCK_DOOR_WAIT_NS 5000000000ULL
 void _nova_test_park_mutex_unlock_door(int32_t* v) {
-    if (_nova_test_park_door_state.scope != (void*)mco_running()) return;
+    if (__atomic_load_n(&_nova_test_park_door_state.scope, __ATOMIC_ACQUIRE) !=
+        (void*)mco_running()) return;
     __atomic_store_n(&_nova_test_park_door_state.armed, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&_nova_test_park_door_state.observations,
                      NOVA_TEST_PARK_DOOR_OBS_FIRED | NOVA_TEST_PARK_DOOR_OBS_HELD,
