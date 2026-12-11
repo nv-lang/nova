@@ -1,0 +1,10 @@
+module x5b.drain_in_spawn
+fn main() Io Detach -> () {
+    supervised {
+        spawn {
+            detach { ro _ = 1 }
+            runtime.drain_orphans()
+            println("drained in spawn")
+        }
+    }
+}

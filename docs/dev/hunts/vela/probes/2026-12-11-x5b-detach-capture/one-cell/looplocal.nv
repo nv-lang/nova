@@ -1,0 +1,29 @@
+module x5b.looplocal
+import std.runtime.sync.{AtomicInt}
+import std.concurrency.nvchan.{Chan}
+
+fn probe(n int) Detach -> int {
+    ro ack = Chan[int].new(16)
+    mut i = 0
+    while i < n {
+        mut c = AtomicInt.new(100)
+        ro _ = c.fetch_add(i)
+        detach { ro _ = ack.tx.send(c.load()) }
+        i += 1
+    }
+    mut s = 0
+    mut k = 0
+    while k < n {
+        match ack.rx.recv() {
+            Some(v) => { s += v }
+            None => { }
+        }
+        k += 1
+    }
+    runtime.drain_orphans()
+    return s
+}
+
+fn main() Io Detach -> () {
+    println("looplocal=${probe(4)}")
+}

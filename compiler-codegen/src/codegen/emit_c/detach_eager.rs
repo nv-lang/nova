@@ -17,27 +17,43 @@
 //! goes through the one cell. The lazy site allocation stays for the locals
 //! this pass does not name.
 //!
-//! What the pass names: a `mut` binding declared by a `Stmt::Let` directly in
-//! the function's top-level block, read in some `detach { … }` body of that
-//! block and not bound there. A name bound ANYWHERE in a nested scope (a loop
-//! body, a match arm, a closure parameter) is left alone: `var_boxed` is keyed
-//! by name and flat, so a box made for the outer declaration would also take
-//! the reads of a shadowing one -- such a name keeps the lazy site box, as
-//! before. A `mut` PARAMETER has no declaration site to box at and keeps the
-//! lazy box too. A `detach` inside a closure or a handler method captures
-//! through that body's own box, never lazily, and is not followed.
+//! What the pass names: a `mut` binding declared by a `Stmt::Let` anywhere in
+//! the block's own scope -- its top level or a nested block (a `with` body, a
+//! loop body) --, read in some `detach { … }` body under it and not bound
+//! there, and bound exactly ONCE in that scope. `var_boxed` is keyed by name
+//! and flat, so a box made for one declaration would also take the reads of a
+//! shadowing one: a name bound twice keeps the lazy site box, as before; so
+//! does a name bound in another C function nested here (a closure, a handler
+//! method), and a `mut` PARAMETER, which has no declaration to box at. A
+//! `detach` inside a closure or a handler method captures through that body's
+//! own box, never lazily, and is not followed.
+//!
+//! Registry 221.1 (X5b, 2026-12-11): before, only a top-level `let` was
+//! named. A `let mut c` inside a nested block with a `detach` under it (the
+//! `with` body of the flagship `aggregator`; the top level of a `spawn` body,
+//! which `emit_spawn` now runs through the same pass) kept the lazy box at
+//! the `detach` site: the reads and writes emitted before the site stayed on
+//! the local, the detached body worked on one copy taken at the site -- two
+//! counters. In a loop the box was also declared inside the body, out of
+//! scope for the reads after it.
 
 use super::CEmitter;
+
+fn d_name(pat: &Pattern) -> String {
+    let mut names = HashSet::new();
+    crate::free_idents::collect_pattern_bindings(pat, &mut names);
+    names.into_iter().next().unwrap_or_default()
+}
 use crate::ast::{
     ArrayElem, Block, ClosureBody, ElseBranch, Expr, ExprKind, FnBody, HandlerMethodBody,
     MapElem, MatchArmBody, Pattern, SelectOp, Stmt, Trailing,
 };
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// The mutable locals a `detach` in `block` captures -- the names
 /// `detach_eager_box` boxes at their declaration.
 pub(super) fn eager_names(block: &Block) -> HashSet<String> {
-    let mut walk = Walk { detach: Vec::new(), nested: HashSet::new(), patterns: Vec::new() };
+    let mut walk = Walk { detach: Vec::new(), foreign: HashSet::new(), count: HashMap::new(), lets: HashSet::new() };
     for stmt in &block.stmts { walk.stmt(stmt); }
     if let Some(t) = &block.trailing { walk.expr(t); }
 
@@ -49,16 +65,14 @@ pub(super) fn eager_names(block: &Block) -> HashSet<String> {
         free.extend(read);
         CEmitter::collect_bound_names_block(b, &mut bound_in_detach);
     }
-    for p in &walk.patterns {
-        crate::free_idents::collect_pattern_bindings(p, &mut walk.nested);
-    }
-    // Only a plain `mut` binding declared by a top-level `let` has a
-    // declaration site to box at.
+    // Only a plain `mut` binding declared by a `let` of this scope has a
+    // declaration site to box at, and only when nothing else here binds
+    // the same name (`var_boxed` is flat).
     free.retain(|n| {
         !bound_in_detach.contains(n)
-            && !walk.nested.contains(n)
-            && block.stmts.iter().any(|s| matches!(s,
-                Stmt::Let(d) if d.mutable && !d.consume && !d.is_ghost && binds_alone(&d.pattern, n)))
+            && !walk.foreign.contains(n)
+            && walk.count.get(n) == Some(&1)
+            && walk.lets.contains(n)
     });
     free
 }
@@ -69,31 +83,36 @@ fn binds_alone(pat: &Pattern, name: &str) -> bool {
     names.len() == 1 && names.contains(name)
 }
 
-/// One pass over a function's top-level block: the `detach` bodies under it,
-/// every name bound in a nested scope, and the patterns standing outside any
-/// block (a top-level `for`, `if let`, `match`), which bind in a nested scope
-/// as well.
+/// One pass over a block that is a C function's body (a function, a `spawn`
+/// body): the `detach` bodies under it, the names a `let` of this scope
+/// declares, how many times each name is bound in this scope, and the names
+/// bound in a function nested here (another C function).
 struct Walk<'a> {
     detach: Vec<&'a Block>,
-    nested: HashSet<String>,
-    patterns: Vec<&'a Pattern>,
+    foreign: HashSet<String>,
+    count: HashMap<String, usize>,
+    lets: HashSet<String>,
 }
 
 impl<'a> Walk<'a> {
-    /// A statement of the function's top-level block: its `let` IS the
-    /// declaration a box is made at, so only the value is walked.
+    /// A statement of a block of this scope: its `let` is a declaration a
+    /// box can be made at.
     fn stmt(&mut self, stmt: &'a Stmt) {
-        match stmt {
-            Stmt::Let(d) => self.expr(&d.value),
-            other => self.stmt_in(other),
-        }
+        self.stmt_in(stmt)
     }
 
-    /// A statement of a nested block: a `let` here binds in that block
-    /// (already recorded by `block`), its value is walked like any other.
+    /// A statement of this scope: a `let` here binds in this block.
     fn stmt_in(&mut self, stmt: &'a Stmt) {
         match stmt {
-            Stmt::Let(d) => self.expr(&d.value),
+            Stmt::Let(d) => {
+                if d.mutable && !d.consume && !d.is_ghost {
+                    let name = d_name(&d.pattern);
+                    if binds_alone(&d.pattern, &name) { self.lets.insert(name); }
+                }
+                self.pattern(&d.pattern);
+                self.expr(&d.value)
+            }
+            Stmt::Const(d) => { self.bind(&d.name); self.expr(&d.value) }
             Stmt::Expr(e) => self.expr(e),
             Stmt::Assign { target, value, .. } => { self.expr(target); self.expr(value); }
             Stmt::TupleAssign { lhs, rhs, .. } => {
@@ -102,18 +121,26 @@ impl<'a> Walk<'a> {
             Stmt::Return { value, .. } => { if let Some(v) = value { self.expr(v); } }
             Stmt::Throw { value, .. } | Stmt::AssertStatic { expr: value, .. }
             | Stmt::Assume { expr: value, .. } => self.expr(value),
-            Stmt::Defer { body, .. } => self.expr(body),
-            Stmt::ConsumeScope { init, body, .. } => { self.expr(init); self.block(body); }
+            Stmt::Defer { outcome_binding, body, .. } => {
+                if let Some(o) = outcome_binding { self.bind(o); }
+                self.expr(body)
+            }
+            Stmt::ConsumeScope { binding, init, body, .. } => {
+                // The re-give form (`detach consume x` desugared with init
+                // `x`) reads the OUTER `x`; only a real binding binds here.
+                let regive = matches!(&init.kind, ExprKind::Ident(n) if n == binding);
+                if !regive { self.bind(binding); }
+                self.expr(init);
+                self.block(body);
+            }
             Stmt::Apply { args, .. } => { for a in args { self.expr(a); } }
             _ => {}
         }
     }
 
-    /// A nested block: every name bound anywhere under it is a nested
-    /// declaration, and a `detach` inside it (a loop body is the carrier of
-    /// №2058) captures the top-level locals like any other.
+    /// A nested block of the same scope: its statements bind and read like
+    /// the top-level ones; a `detach` inside it captures like any other.
     fn block(&mut self, b: &'a Block) {
-        CEmitter::collect_bound_names_block(b, &mut self.nested);
         for s in &b.stmts { self.stmt_in(s); }
         if let Some(t) = &b.trailing { self.expr(t); }
     }
@@ -126,22 +153,45 @@ impl<'a> Walk<'a> {
         }
     }
 
+    /// One binding of this scope: `var_boxed` is keyed by name, so what
+    /// matters is how many places bind the name.
+    fn bind(&mut self, name: &str) {
+        *self.count.entry(name.to_string()).or_insert(0) += 1;
+    }
+
+    fn pattern(&mut self, pat: &'a Pattern) {
+        let mut names = HashSet::new();
+        crate::free_idents::collect_pattern_bindings(pat, &mut names);
+        for n in names { self.bind(&n); }
+    }
+
+    /// The body of another C function (a closure, a handler method, a
+    /// trailing `fn`): its `let`s are not declarations of this scope and its
+    /// `detach`s capture through its own box. Its names are remembered so
+    /// that a same-named local here is left to the lazy box.
+    /// An expression-bodied closure: no block of its own. The `detach` in
+    /// it captures through the closure's box, so it is not followed either;
+    /// every name bound under the expression belongs to that other function.
     fn fn_value(&mut self, params: impl Iterator<Item = &'a str>, body: &'a Expr) {
-        self.nested.extend(params.map(str::to_string));
-        // An expression-bodied closure carries no block of its own; the
-        // `detach` in it captures through the closure's box, so it is not
-        // followed either. Only nested blocks matter, and only their names.
-        let mut inner = Walk { detach: Vec::new(), nested: HashSet::new(), patterns: Vec::new() };
-        inner.expr(body);
-        self.nested.extend(inner.nested);
+        self.foreign_fn(params, body)
+    }
+
+    fn foreign_fn(&mut self, params: impl Iterator<Item = &'a str>, body: &'a Expr) {
+        self.foreign.extend(params.map(str::to_string));
+        CEmitter::collect_bound_names_expr(body, &mut self.foreign);
+    }
+
+    fn foreign_block(&mut self, params: impl Iterator<Item = &'a str>, b: &'a Block) {
+        self.foreign.extend(params.map(str::to_string));
+        CEmitter::collect_bound_names_block(b, &mut self.foreign);
     }
 
     fn handler(&mut self, methods: &'a [crate::ast::HandlerMethod]) {
         for m in methods {
-            self.nested.extend(m.params.iter().map(|p| p.name.clone()));
+            let params = m.params.iter().map(|p| p.name.as_str());
             match &m.body {
-                HandlerMethodBody::Expr(e) => self.fn_value(std::iter::empty(), e),
-                HandlerMethodBody::Block(b) => self.block(b),
+                HandlerMethodBody::Expr(e) => self.foreign_fn(params, e),
+                HandlerMethodBody::Block(b) => self.foreign_block(params, b),
             }
         }
     }
@@ -184,16 +234,15 @@ impl<'a> Walk<'a> {
                     match t {
                         Trailing::Block(b) => self.block(b),
                         Trailing::Fn(f) => {
-                            self.nested.extend(f.params.iter().map(|p| p.name.clone()));
+                            let params = f.params.iter().map(|p| p.name.as_str());
                             match &f.body {
-                                FnBody::Expr(x) => self.fn_value(std::iter::empty(), x),
-                                FnBody::Block(b) => self.block(b),
+                                FnBody::Expr(x) => self.foreign_fn(params, x),
+                                FnBody::Block(b) => self.foreign_block(params, b),
                                 _ => {}
                             }
                         }
                         Trailing::LegacyBlockWithParams(tb) => {
-                            self.nested.extend(tb.params.iter().map(|p| p.name.clone()));
-                            self.block(&tb.body);
+                            self.foreign_block(tb.params.iter().map(|p| p.name.as_str()), &tb.body);
                         }
                     }
                 }
@@ -206,7 +255,7 @@ impl<'a> Walk<'a> {
             }
             If { cond, then, else_ } => { self.expr(cond); self.block(then); self.else_(else_); }
             IfLet { pattern, scrutinee, guard, then, else_, .. } => {
-                self.patterns.push(pattern);
+                self.pattern(pattern);
                 self.expr(scrutinee);
                 if let Some(g) = guard { self.expr(g); }
                 self.block(then);
@@ -219,7 +268,7 @@ impl<'a> Walk<'a> {
                 self.block(body);
             }
             WhileLet { pattern, scrutinee, guard, body, invariants, decreases } => {
-                self.patterns.push(pattern);
+                self.pattern(pattern);
                 self.expr(scrutinee);
                 if let Some(g) = guard { self.expr(g); }
                 for x in invariants { self.expr(x); }
@@ -234,7 +283,7 @@ impl<'a> Walk<'a> {
             Match { scrutinee, arms } => {
                 self.expr(scrutinee);
                 for arm in arms {
-                    self.patterns.push(&arm.pattern);
+                    self.pattern(&arm.pattern);
                     if let Some(g) = &arm.guard { self.expr(g); }
                     match &arm.body {
                         MatchArmBody::Expr(x) => self.expr(x),
@@ -243,21 +292,24 @@ impl<'a> Walk<'a> {
                 }
             }
             For { pattern, iter, body, invariants, decreases, .. } => {
-                self.patterns.push(pattern);
+                self.pattern(pattern);
                 self.expr(iter);
                 for x in invariants { self.expr(x); }
                 if let Some(d) = decreases { self.expr(d); }
                 self.block(body);
             }
             ParallelFor { pattern, iter, body, .. } => {
-                self.patterns.push(pattern);
+                self.pattern(pattern);
                 self.expr(iter);
                 self.block(body);
             }
             Select { arms } => {
                 for arm in arms {
                     match &arm.op {
-                        SelectOp::Recv { chan, .. } => self.expr(chan),
+                        SelectOp::Recv { chan, binding, .. } => {
+                            self.expr(chan);
+                            if let Some(b) = binding { self.bind(b); }
+                        }
                         SelectOp::Send { chan, value } => { self.expr(chan); self.expr(value); }
                         SelectOp::Default => {}
                     }
@@ -272,14 +324,14 @@ impl<'a> Walk<'a> {
                 let names = params.iter().map(|p| p.name.as_str());
                 match body {
                     ClosureBody::Expr(x) => self.fn_value(names, x),
-                    ClosureBody::Block(b) => { self.nested.extend(names.map(str::to_string)); self.block(b); }
+                    ClosureBody::Block(b) => self.foreign_block(names, b),
                 }
             }
             ClosureFull(f) => {
-                self.nested.extend(f.params.iter().map(|p| p.name.clone()));
+                let params = f.params.iter().map(|p| p.name.as_str());
                 match &f.body {
-                    FnBody::Expr(x) => self.fn_value(std::iter::empty(), x),
-                    FnBody::Block(b) => self.block(b),
+                    FnBody::Expr(x) => self.foreign_fn(params, x),
+                    FnBody::Block(b) => self.foreign_block(params, b),
                     _ => {}
                 }
             }
