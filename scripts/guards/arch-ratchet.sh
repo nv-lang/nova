@@ -46,9 +46,39 @@ m_lines=$(wc -l < "$EMIT" | tr -d ' ')
 # или с `*` (продолжение блочного комментария).
 m_infer=$(grep -n "infer_expr_c_type" "$EMIT"     | sed -e 's/^[0-9]*://'     | sed -e 's/^[[:space:]]*//'     | grep -vc -E '^(//|\*)')
 fail=0
+[ -r "$BASE_FILE" ] || { echo "ARCH-RATCHET FAIL: базы нет ($BASE_FILE) — судить нечем, а нечем != зелено" >&2; exit 1; }
+[ -r "$EMIT" ] || { echo "ARCH-RATCHET FAIL: нет $EMIT — страж потерял мишень" >&2; exit 1; }
+# 2026-12-11 (реестр 221.1, «arch-ratchet не измеряет xfer и завершается
+# успешно»). Прежняя строка `cur=$(eval echo "\$m_$key")` для ключа базы, у
+# которого в этом скрипте нет метрики, под `set -u` падала (`unbound
+# variable`), сравнение шло с ПУСТЫМ значением («integer expression
+# expected»), а ветка else печатала «ok: <ключ>= <= <база>» — и страж уходил
+# зелёным, не судив этот ключ вовсе. Ключ xfer=247 стоял в базе с 2026-12-05.
+# КЛАСС: строка базы без вычисленной метрики не делает стража красным. Чинится
+# не xfer, а связка «ключ ↔ метрика»: она пишется здесь явно, и ключ без
+# метрики — ОТКАЗ, а не пустое сравнение. Не-число с любой стороны и база без
+# единой метрики — тоже отказ: измеритель, отвечающий одно и то же при
+# предмете и без него (Г19), зелёным не бывает.
+checked=0
 while IFS='=' read -r key base; do
   case "$key" in \#*|'') continue;; esac
-  cur=$(eval echo "\$m_$key")
+  case "$key" in
+    lines) cur=$m_lines ;;
+    infer) cur=$m_infer ;;
+    *)
+      echo "ARCH-RATCHET FAIL: в базе ключ '$key', а метрики для него в этом скрипте нет — ключ не судится" >&2
+      fail=1
+      continue
+      ;;
+  esac
+  checked=$((checked + 1))
+  case "$cur$base" in
+    ''|*[!0-9]*)
+      echo "ARCH-RATCHET FAIL: $key: метрика или база — не число (метрика='$cur', база='$base')" >&2
+      fail=1
+      continue
+      ;;
+  esac
   if [ "$cur" -gt "$base" ]; then
     echo "ARCH-RATCHET FAIL: $key=$cur > baseline=$base (emit_c must not grow; fix belongs to checker channel / IR path)" >&2
     fail=1
@@ -56,4 +86,8 @@ while IFS='=' read -r key base; do
     echo "arch-ratchet ok: $key=$cur <= $base"
   fi
 done < "$BASE_FILE"
+if [ "$checked" -eq 0 ]; then
+  echo "ARCH-RATCHET FAIL: в $BASE_FILE нет ни одной метрики — не судилось ничего" >&2
+  exit 1
+fi
 exit $fail
