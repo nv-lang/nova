@@ -233,7 +233,9 @@ static inline nova_unit Nova_Semaphore_method_acquire_n(Nova_Semaphore* s, nova_
         nova_throw(nova_str_from_cstr(
             "Semaphore.acquire_n: n must be >= 1"));
     }
-    /* Rule В4: NOVA_SEM_SPIN_ATTEMPTS tries on the word, then the queue. */
+    /* The fast path: one CAS on the word. Rule В4: NOVA_SEM_SPIN_ATTEMPTS
+     * more tries, then the queue. */
+    if (_nova_sem_try_take(s, n)) return NOVA_UNIT;
     if (_nova_sync_may_spin()) {
         for (int attempt = 0; attempt < NOVA_SEM_SPIN_ATTEMPTS; attempt++) {
             if (_nova_sem_try_take(s, n)) return NOVA_UNIT;
@@ -376,6 +378,7 @@ static inline nova_bool Nova_Semaphore_method_acquire_for(Nova_Semaphore* s,
 
     /* Fast path: one CAS on the word, before any timer setup. Rule В4: a
      * bounded number of tries, then the deadline path. */
+    if (_nova_sem_try_take(s, 1)) return true;
     if (_nova_sync_may_spin()) {
         for (int attempt = 0; attempt < NOVA_SEM_SPIN_ATTEMPTS; attempt++) {
             if (_nova_sem_try_take(s, 1)) return true;
