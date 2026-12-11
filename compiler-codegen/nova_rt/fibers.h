@@ -941,6 +941,10 @@ static inline void nova_sched_unregister_pending(NovaFiberQueue* scope, int slot
 /* Plan 83.11 Ф.3: forward decls (definitions further down in this file). */
 
 static inline void _nova_sleep_via_driver(NovaFiberQueue* scope, int slot, nova_int ms);
+/* Vela В2: the wake-then-publication order of a driver / libuv sleep's
+ * close callback (defined in nova_sched.h, which follows this file). */
+static inline void nova_goready_publish(mco_coro* co,
+                                         void (*publish)(void*), void* publish_ctx);
 static inline void _nova_cancel_via_driver(NovaFiberQueue* scope);
 /* №398: targeted single-slot counterpart — see driver.h
  * NOVA_DRV_JOB_CANCEL_SLOT doc + nova_scope_deliver_cancel call site. */
@@ -5513,17 +5517,52 @@ static void _nova_sleep_timer_cb(uv_timer_t* h) {
     uv_close((uv_handle_t*)h, _nova_sleep_close_cb);
 }
 
-/* Close completed — handle fully released. Wake parked fiber. */
+/* The publication half of the libuv sleep's wake: CLOSED is what the
+ * sleeper's park predicate reads. */
+static void _nova_sleep_publish_libuv_closed(void* ctx) {
+    nova_aint_store(&((NovaSleepState*)ctx)->stage, NOVA_SLEEP_CLOSED);
+}
+
+/* Close completed — handle fully released. Wake parked fiber.
+ *
+ * The wake comes FIRST and the publication LAST, as in the driver's
+ * close_cb (Vela В2, nova_goready_publish in nova_sched.h). The sleeper
+ * leaves on the predicate CLOSED without taking any wake, so with CLOSED
+ * published first this callback then read a coroutine whose fiber had
+ * already returned, died and had its memory reused. Narrower here than
+ * on the driver: this runs on the sleeper's own loop thread, so the fiber
+ * is ahead of the callback only after a wake from another thread took it
+ * out of its park early (the cancel walk's bare wake) and its re-check
+ * found CLOSED. Everything read from the node -- scope, slot, waiter --
+ * is read before the publication, while the fiber cannot have left; the
+ * waiter is taken from the wait registry, the proof that the fiber is
+ * inside this wait. A cell that names another fiber, or none: the fiber
+ * has not joined yet (it will find CLOSED at its own re-check) or has
+ * left -- the publication alone is its whole wake. */
 static void _nova_sleep_close_cb(uv_handle_t* h) {
     NovaSleepState* st = (NovaSleepState*)h->data;
-    /* Plan 83.4.1: RELEASE-store предиката — park-predicate в
-     * _sleep_stage_is_closed читает с ACQUIRE и видит этот write. */
-    nova_aint_store(&st->stage, NOVA_SLEEP_CLOSED);
-    /* Vela В2: wake by pointer, with the registry as the proof that the
-     * waiter is the fiber that armed this sleep. A close that lands before
-     * the fiber joined (it will find CLOSED at its own re-check) leaves no
-     * token behind on a fiber that is not waiting. */
-    nova_sched_wake_expected(st->scope, st->slot, st->expected_co);
+    NovaFiberQueue* scope = st->scope;
+    int slot = st->slot;
+    mco_coro* expected = st->expected_co;
+    mco_coro* waiter = NULL;
+    if (scope && slot >= 0 &&
+        slot < __atomic_load_n(&scope->count, __ATOMIC_ACQUIRE)) {
+        NovaSchedState* sst = nova_sched_find_state(scope);
+        if (sst && slot < nova_sched_cap_acq(sst)) {
+            mco_coro** cell = nova_sched_parked_co_at(sst, slot);
+            if (cell) {
+                nova_sched_wait_lock(sst);
+                if (__atomic_load_n(cell, __ATOMIC_ACQUIRE) == expected)
+                    waiter = expected;
+                nova_sched_wait_unlock(sst);
+            }
+        }
+    }
+    if (waiter) {
+        nova_goready_publish(waiter, _nova_sleep_publish_libuv_closed, st);
+    } else {
+        _nova_sleep_publish_libuv_closed(st);
+    }
 }
 
 /* Plan 83.4.1 park-predicate: park-until возвращается ТОЛЬКО когда
