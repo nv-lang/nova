@@ -493,7 +493,7 @@ LSP вызывает LLM, получает тело, **компилятор пр
 
 ```nova
 fn run_user_script(code str) Fail -> Result =>
-    forbid Net, Fs, Db {
+    forbid Net Fs Db {
         // внутри этого блока компилятор не позволит
         // вызвать ни одну функцию с эффектами Net, Fs, Db
         eval(code)

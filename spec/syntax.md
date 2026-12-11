@@ -206,9 +206,13 @@ Availability follows the enclosing function's effects and active
 A full closure declares its own effect row under
 [D62](decisions/04-effects.md#current-d62). Omitting the effect position declares
 an empty row. An undeclared direct effect is an error. An undeclared
-transitive effect is an error with `--strict-effects`. In a function
+transitive effect is an error with `--strict-effects`. A marker effect
+is an exception: nobody declares it, and a named function that only
+calls a marked value in sequence gets no error (D493). In a function
 value's type, the row specifies a minimum under
-[D448](decisions/04-effects.md#current-d448).
+[D448](decisions/04-effects.md#current-d448). At a fiber boundary the
+minimum rule has one exception: a function value passes only from a
+slot whose row explicitly says `forbid Exclusive` (D493).
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_closure_example.nv -->
 
@@ -1060,7 +1064,18 @@ See [Concurrency](concurrency.md) for `spawn`, `supervised`,
 
 ## Restricting effects
 
-A block `forbid Net, Fs { … }` restricts effects in its body.
+A block `forbid Net Fs { … }` restricts effects in its body. Several
+effects in the block are separated by spaces, as in a function type's
+effect row; a comma is not a separator. The file attribute `#forbid Net Fs`
+separates its effects by spaces in the same way. Until 2026-12-09 the
+norm prescribed a comma in the block and the compiler accepted it; the
+space is the owner's choice of a uniform separator, and the compiler
+moves to it in a separate pass.
+In a function type's effect row, a forbid is written without a comma:
+`fn() Net Time forbid Exclusive -> ServerResponse`. A forbid belongs to
+the slot's declaration; it is not written inside a type argument at the
+place of use, and a named function's own row carries none. Several
+effects in a type argument are written with spaces: `Handler[Net Time]`.
 For the call and handler checks, see [Effects](effects.md) and
 [D63](decisions/04-effects.md#current-d63).
 
@@ -1103,6 +1118,12 @@ names used by a bound before the bound. D27 defines the array
 forms `[]T` and `[N]T`.
 [D16](decisions/03-syntax.md#current-d16) · [D72](decisions/02-types.md#current-d72) ·
 [D27](decisions/03-syntax.md#current-d27).
+
+A generic protocol in a value position is written in full, as `Src[int]`.
+The bare name `Src` and a literal with type arguments,
+`protocol Src[int] { … }`, are errors: `E7310` and
+`E_GENERIC_PROTOCOL_VALUE`. A bound is not a value position.
+[D72](decisions/02-types.md#current-d72).
 
 Bounds filter overload candidates. A candidate is rejected when
 its substitution fails the bound. If several candidates remain,

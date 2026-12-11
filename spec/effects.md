@@ -120,9 +120,17 @@ call. Use `forbid` to restrict which effects may run in a block.
 ### Restricting effects
 
 In `forbid X { … }`, the compiler rejects a call whose declared
-direct effects include `X`. It also rejects installing a handler
+direct effects include `X`. Several effects in the block are separated
+by spaces, as in a function type's effect row; a comma is not a separator. It also rejects installing a handler
 for `X` in the block. If execution reaches a forbidden operation,
 the runtime stops it.
+
+The file attribute `#forbid Net Fs` forbids the listed effects in a
+file. Its effects are separated by spaces in the same way, and a comma
+is not a separator there either. Until 2026-12-09 the norm prescribed
+a comma and the compiler accepted it; the space is the owner's choice
+of a uniform separator, and the compiler moves to it in a separate
+pass.
 [D63](decisions/04-effects.md#current-d63) ·
 [Runtime restriction test](../spec_tests/conformance/standalone/r1916_forbid_runtime_barrier.nv).
 
@@ -143,14 +151,20 @@ effect produces a warning. You can suppress it with `#allow_transit`
 or with `transit_effects = "off"` in `nova.toml`. In
 `--strict-effects` mode, an undeclared transitive effect produces
 `E_UNDECLARED_TRANSITIVE_EFFECT`. This check also applies to private
-functions. The mode still applies the minimum rule for function slots.
+functions. The mode still applies the minimum rule for function slots;
+at a fiber boundary a function slot also needs an explicit
+`forbid Exclusive` (D493).
 [D28](decisions/04-effects.md#current-d28) · [D62](decisions/04-effects.md#current-d62) ·
 [D448](decisions/04-effects.md#current-d448)
 
 If an unhandled typed failure can escape a function, its effect list
 must account for `Fail[E]`. The same requirement applies to a
 transitive failure. The compiler can infer the effect in a private
-function. An unhandled transitive marker effect must also be declared.
+function. A marker effect is different: a closure gets its marker from
+the compiler, and nobody declares it — neither its author nor a named
+function that merely calls the marked value in sequence. The marker is
+asked for only where the value can reach another fiber: when it is
+passed into a slot that forbids the marker, and at a fiber boundary.
 The suppression settings for ordinary transitive effects do not apply
 to marker effects.
 [D62](decisions/04-effects.md#current-d62) · [D85](decisions/04-effects.md#current-d85) ·
@@ -160,12 +174,41 @@ to marker effects.
 
 When a function value can run across a fiber boundary, its captures
 must permit concurrent use. The boundary declares its requirements in
-the function type. D493 defines `Exclusive` for a captured alias that
-requires exclusive access. If the checker cannot prove the property
-required at the boundary, it rejects the value. In a function effect
-row, `forbid` guarantees the absence of the specified marker effects.
-To restrict ordinary effect operations while a block runs, use a
-`forbid` block.
+the function type. D493 defines the marker `Exclusive` for a captured
+alias that requires exclusive access. The compiler derives the marker
+itself when the closure is created: it looks at the capture types, and
+marks the closure when a capture refers to mutable state of a type that
+is not safe for concurrent use and has more than one holder. The author
+does not write the marker, and creating such a closure is not an error.
+If the compiler cannot establish the number of holders, the closure gets
+the `Exclusive` marker all the same. The analysis does not follow
+control flow.
+
+A function value crosses a fiber boundary only when the row of the slot
+it is read from explicitly forbids the marker with `forbid Exclusive`.
+A slot row without that forbiddal does not prove that the value is free
+of the marker, and the checker rejects the value. If the checker cannot
+read the row, it also rejects the value. In a function effect row,
+`forbid` guarantees the absence of the specified marker effects. Away
+from a fiber boundary, a function slot still accepts any value whose
+row contains the slot's effects, marker or not (D448). To restrict
+ordinary effect operations while a block runs, use a `forbid` block.
+
+The slot must forbid every marker effect, not only some of them. The
+marker is a property of the value that the compiler resolves where the
+value is used; it is not written into the function type, so calling a
+marked closure in sequence away from a boundary is not an error.
+
+A forbid is written without a comma before `forbid`: in a function
+type's row, `fn() Net Time forbid Exclusive -> ServerResponse`. A forbid
+belongs to the slot's declaration: a row written in full, or a bound on
+a row variable, `[E forbid Exclusive]`. It is not written inside a type
+argument at the place of use. A named function's own row carries no
+forbid. A row variable instantiated by an argument carries the
+argument's effects; a guarantee travels only through an explicit bound.
+Several effects in a type argument are written with spaces:
+`Handler[Net Time]`. Oracle has no switch for this: the marker path is the
+only one (`NOVA_EXCLUSIVE` is gone).
 [D446](decisions/06-concurrency.md#current-d446) ·
 [D493](decisions/04-effects.md#current-d493) · [D63](decisions/04-effects.md#current-d63).
 [Implementation status](concurrency.md).

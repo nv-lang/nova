@@ -108,8 +108,21 @@ requires a type that permits safe mutation through aliases. A mutable
 scalar alone does not meet that requirement. The compiler must verify
 that every mutating operation of a shared mutable type is atomic or
 protected. Function effect rows express safety requirements at call
-boundaries.
+boundaries. For a function value, the compiler derives the marker
+`Exclusive` from the closure's captures when the closure is created.
+The value crosses the boundary only from a slot whose row explicitly
+forbids the marker; a slot without that `forbid` does not prove the
+value safe, and the checker rejects it. The slot must forbid every
+marker effect, not only some of them. A closure gets its marker from
+the compiler; a named function that only calls a marked value in
+sequence does not declare it and gets no error.
 [D415](decisions/06-concurrency.md#current-d415) → [D446](decisions/06-concurrency.md#current-d446) → [D493](decisions/04-effects.md#current-d493)
+
+A function value is judged by the row of the slot it is read from, including a
+value reached through a parameter, a field, a local, a pattern or a factory.
+There is no separate opt-in mode for indirect calls: the former switch
+`NOVA_FIBER_INDIRECT` and its diagnostic `E_FIBER_INDIRECT_CALL` are gone.
+[D446](decisions/06-concurrency.md#current-d446)
 
 Oracle currently accepts `#share` as the author's assertion. The
 transition to a checked property requires compiler work. [Implementation status](decisions/README.md#consolidation-pilot)
