@@ -2581,12 +2581,12 @@ static inline nova_unit Nova_Once_method_call_once(Nova_Once* o, NovaClosBase* b
 
     /* Restore user handler before finalizing + re-throw. */
     _nova_handler_Fail = _oc_saved_fail;
-    _oc_panicked = _oc_panicked || _oc_cut;
 
-    /* Finalize state and wake all waiters. */
+    /* Finalize state and wake all waiters. A cut body and a panicking one
+     * share the terminal state: neither finished the initialization. */
     nova_park_mutex_lock(&o->mu);
     __atomic_store_n(&o->state,
-                     _oc_panicked ? NOVA_ONCE_POISONED : NOVA_ONCE_DONE,
+                     (_oc_panicked || _oc_cut) ? NOVA_ONCE_POISONED : NOVA_ONCE_DONE,
                      __ATOMIC_RELEASE);
     NovaOnceWaiter* _oc_waiters = o->waiters;
     o->waiters = NULL;
@@ -2597,6 +2597,10 @@ static inline nova_unit Nova_Once_method_call_once(Nova_Once* o, NovaClosBase* b
         _oc_waiters = _oc_next;
     }
 
+    /* A cut body is not re-thrown: _oc_msg was never caught, and the CANCEL
+     * of the runner is delivered by the frame that owns the interrupted
+     * block (same rule as the barrier action, sync_barrier.h). */
+    if (_oc_cut) return NOVA_UNIT;
     /* Re-throw through user handler (Nova_Fail_fail), then nova_throw fallback. */
     if (_oc_panicked) { Nova_Fail_fail(_oc_msg); nova_throw(_oc_msg); }
     return NOVA_UNIT;

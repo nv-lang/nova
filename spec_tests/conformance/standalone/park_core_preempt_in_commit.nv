@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT park core preempt in commit ok
+// EXPECT_TIMEOUT_MS 20000
+// ENV NOVA_MAXPROCS=1
+//
+// Registry 221.1 (park core, Vela W1): a fiber preempted inside its park
+// commit was retired as parked with nothing left to dispatch it.
+//
+// nova_gopark (predicate path) publishes WAIT, then re-checks the
+// completion -- and the re-check calls the user's predicate, whose
+// safepoints (function prologues, loop backedges) are cooperative
+// preemption points. A fiber yielded there is classified by its worker
+// by park_state == WAIT as parked and retired to DESC. Its wake was
+// already consumed by the commit (the xchg over the READY latch) and its
+// condition is true, so no waker exists: the fiber is lost, and whoever
+// waits for it waits forever. The time-slice preemption now declines to
+// yield a fiber that is in WAIT; it yields at its next safepoint instead.
+//
+// This fixture makes the window deterministic. The park-core door (point
+// 1) holds the parking fiber's thread until park_door_release() or the
+// end of its own bounded wait -- here nobody releases, so the hold lasts
+// the whole wait (10000 ticks of 50 us, well over the preemption slice
+// of 10 ms) and the sysmon thread raises the worker's preempt flag. The
+// door latches READY on the fiber before it holds, so after the hold the
+// predicate is true and the park must return without a yield.
+//
+//   A: parks with a predicate; the door latches READY and holds A's
+//      thread past the preemption slice.
+//   main: waits for A's report. Lost A = no report = the fixture times
+//      out.
+//
+// No step of the order is a sleep: the hold is the door's own bounded
+// wait, an event of the runtime.
+
+module standalone.park_core_preempt_in_commit
+
+import std.runtime.sync.{park_door_arm, park_door_take, fiber_park_until, AtomicBoolCell}
+import std.concurrency.nvchan.{Chan}
+
+type Report value {
+    ro obs   int
+}
+
+// The door reports once; the predicate must stay true after it did.
+fn door_pred(fired AtomicBoolCell) -> bool {
+    if park_door_take() != 0 {
+        fired.store(true)
+    }
+    fired.load()
+}
+
+fn fiber_a(reports ChanTx[Report]) -> () {
+    supervised {
+        // A cell of this fiber: the predicate closure reads the same word.
+        mut fired = AtomicBoolCell.new(false)
+        park_door_arm(1)
+        match fiber_park_until(|| door_pred(fired), None) {
+            ParkOutcome.ParkWoken => { reports.send(Report { obs: 1 }) }
+            ParkOutcome.ParkTimedOut => { reports.send(Report { obs: -1 }) }
+        }
+    }
+}
+
+fn main() {
+    ro reports = Chan[Report].new(1)
+    mut obs = -2
+    supervised {
+        spawn { fiber_a(reports.tx) }
+        match reports.rx.recv() {
+            Some(r) => { obs = r.obs }
+            None => { obs = -2 }
+        }
+    }
+    if obs == 1 {
+        println("park core preempt in commit ok")
+    } else {
+        println("BAD: fiber A's park ended with ${obs}")
+    }
+}

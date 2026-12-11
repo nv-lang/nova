@@ -5039,6 +5039,16 @@ static inline nova_unit nova_vclock_park_until(nova_int deadline_ms) {
 static inline void nova_preempt_check(void) {
     if (NOVA_UNLIKELY(_nova_preempt_ptr != NULL) &&
         __atomic_load_n(_nova_preempt_ptr, __ATOMIC_RELAXED)) {
+        /* A running fiber in WAIT is inside its park commit (nova_gopark:
+         * the WAIT is published, the completion is being re-checked, and the
+         * check calls the user's predicate -- whose safepoints land here).
+         * [INV-PROPERTY] A fiber in WAIT is never at a scheduling point: a
+         * yield here makes the worker classify it as parked and retire it
+         * to DESC, while its wake was already consumed by the commit and its
+         * condition is true -- nothing is left to dispatch it (registry
+         * 221.1, park core). The flag stays raised; the fiber yields at its
+         * next safepoint, once the commit has returned or parked it. */
+        if (nova_park_state_load(mco_running()) == NOVA_PARK_WAIT) return;
         __atomic_store_n(_nova_preempt_ptr, 0, __ATOMIC_RELAXED);
         nova_fiber_yield();
     }
