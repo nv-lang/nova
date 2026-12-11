@@ -423,10 +423,15 @@ use `import` from the entry point.
 | `--keep-artifacts` | off | Keep `.c`/`.exe`/`.obj` in tmp |
 | `--mono-depth N` | `500` (or `NOVA_MONO_DEPTH`) | Monomorphization-instantiation depth limit ([Plan 48](../plans/48-closures-in-generics.md)) |
 
-**Tmp directory:** `$TEMP/nova_tests/build/<path-hash>/` on Windows or
-`$TMPDIR/nova_tests/build/<path-hash>/` on Unix. The hash uses
-`DefaultHasher` over the absolute file path — unique without
-crypto dependency.
+**Tmp directory:** one private root per process, `<TEMP>/<16 random hex>-nova_tests/`
+on Windows or `<TMPDIR>/<16 random hex>-nova_tests/` on Unix (`/tmp` when
+`TMPDIR` is unset), mode `0700`, with `build-<path-hash>/` inside it. The hash
+uses `DefaultHasher` over the absolute file path — unique without
+crypto dependency. The root is removed when the command ends, on success and
+on failure alike. With `--keep-artifacts` it stays, and the command prints
+its path as its last line: `nova: artifacts kept in <root>`. The runner never
+removes any other directory, so a root left by an earlier run (kept artifacts,
+or a process killed outright) has to be deleted by hand.
 
 **Pipeline:**
 

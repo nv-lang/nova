@@ -1451,31 +1451,91 @@ fn build_source_map(
 }
 
 /// [M-test-runner-shared-temp-collision]: root temp directory for a `nova
-/// test`/`nova test-build`/`nova build` process. Includes the current PID so
-/// concurrent `nova.exe` processes (parallel CI agents) — and sequential
-/// re-runs, which are always a *new* process with a *new* PID — never share
-/// the same root. Without the PID suffix, two processes running overlapping
-/// test sets produced identical `test_subdir` hash paths (Plan 26 Ф.2 hashes
-/// only the display name, not the pid) and raced on the same files: one
-/// process's cleanup (`TempSubdir`/`TmpDirGuard` Drop) could delete or
-/// truncate artifacts the other process was still reading/writing, causing
-/// spurious single-test FAILs — observed both across concurrent processes
-/// and across back-to-back sequential invocations (stale/locked directory
-/// from the previous run's cleanup racing the new run's `create_dir_all`).
-/// Determinism WITHIN one run is preserved: the pid is fixed for the whole
-/// process, so `test_subdir`'s per-display hash still resolves to the same
-/// path for the lifetime of a single `nova test` invocation.
+/// test`/`nova test-build`/`nova build` process. One directory per process,
+/// created by `create_private_root` and fixed for the process lifetime (the
+/// `NOVA_C23_EMBED` sidecar and the build both compute paths under it, so two
+/// calls must agree). Determinism WITHIN one run is preserved: `test_subdir`'s
+/// per-display hash still resolves to the same path for a single invocation.
+///
+/// History, two classes:
+/// * processes sharing one root raced on identical `test_subdir` hash paths
+///   (Plan 26 Ф.2 hashes only the display name): one process's cleanup
+///   (`TempSubdir`/`TmpDirGuard` Drop) deleted artifacts another was still
+///   reading. Fixed by a per-process name (`nova_tests-<pid>`, then the random
+///   name below).
+/// * a PREDICTABLE name is a target: the root was `/tmp/nova_tests-<pid>`, and
+///   anything sweeping `/tmp/nova_tests-*` took live runs with it (registry
+///   №2090; the Vela waves lost ~25 % of full runs to `CODEGEN-FAIL ... No such
+///   file`, the sweepers were probe scripts doing `rm -rf /tmp/nova_tests-*`
+///   after copying a binary out). The name now STARTS with a random token and
+///   carries no fixed prefix; the directory is 0700, so a neighbouring user
+///   cannot read or remove the artifacts either.
 fn default_tmp_dir() -> PathBuf {
-    let root_name = format!("nova_tests-{}", std::process::id());
-    if cfg!(target_os = "windows") {
-        if let Some(temp) = std::env::var_os("TEMP") {
-            return PathBuf::from(temp).join(&root_name);
+    // Created on the first call, then frozen: `OnceLock` also serializes two
+    // threads racing on the first call.
+    static ROOT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    if let Some(p) = ROOT.get() {
+        return p.clone();
+    }
+    let base = if cfg!(target_os = "windows") {
+        std::env::var_os("TEMP")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir)
+    } else {
+        std::env::var_os("TMPDIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("/tmp"))
+    };
+    // Fall back to the legacy deterministic name only when the private root
+    // cannot be made at all (read-only base): a run in a shared name beats no
+    // run. `create_dir_all` because the base itself may be missing.
+    let made = create_private_root(&base)
+        .ok()
+        .unwrap_or_else(|| base.join(format!("nova_tests-{}", std::process::id())));
+    // `set` loses to a concurrent first caller; its directory is the root.
+    let _ = ROOT.set(made);
+    ROOT.get().cloned().unwrap_or_else(|| unreachable!("root is set above"))
+}
+
+/// Make the per-process temp root under `base`: `<base>/<16 random hex>-nova_tests`,
+/// mode 0700, created with `create_dir` (fails if it exists — never adopts a
+/// directory someone else made). The random part comes FIRST on purpose: a
+/// cleaner that learned the old prefix (`nova_tests-*`) does not match it. The
+/// suffix stays so a human can still tell whose directory it is.
+fn create_private_root(base: &Path) -> std::io::Result<PathBuf> {
+    let pid = std::process::id();
+    let stack = 0u8;
+    for attempt in 0u64..64 {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0);
+        let mut h = DefaultHasher::new();
+        (pid, nanos, attempt, &stack as *const u8).hash(&mut h);
+        let dir = base.join(format!("{:016x}-nova_tests", h.finish()));
+        match std::fs::create_dir(&dir) {
+            Ok(()) => {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+                }
+                return Ok(dir);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => {
+                if !base.exists() {
+                    std::fs::create_dir_all(base)?;
+                    continue;
+                }
+                return Err(e);
+            }
         }
     }
-    if let Some(tmpdir) = std::env::var_os("TMPDIR") {
-        return PathBuf::from(tmpdir).join(&root_name);
-    }
-    PathBuf::from("/tmp").join(&root_name)
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        "private tmp root: 64 names taken",
+    ))
 }
 
 /// Hash `path` to a short hex string — used to make unique tmp subdirs
@@ -1497,7 +1557,45 @@ impl Drop for TmpDirGuard<'_> {
     fn drop(&mut self) {
         if !self.keep {
             let _ = std::fs::remove_dir_all(self.path);
+            // `nova build` only borrows the per-process root as the parent of
+            // its own `build-<hash>`: take the root back too, but only when
+            // nothing else was put there (`remove_dir` fails on a non-empty
+            // directory, and that failure is the answer).
+            if let Some(root) = self.path.parent() {
+                let _ = std::fs::remove_dir(root);
+            }
         }
+    }
+}
+
+/// RAII owner of the per-process temp root of `nova test` / `nova test-build`
+/// (`default_tmp_dir`). The root goes away on EVERY way out of the command —
+/// a normal return, an `Err`, a panic unwinding through the frame, a test
+/// timeout (which is reported by `run_one`, the command itself returns) —
+/// unless `keep` is set. Not covered: a hard exit (`std::process::exit`,
+/// `SIGKILL`), where no destructor runs; what stays behind then is the root
+/// directory and whatever a killed worker had written into it.
+///
+/// Why the root and not just the per-test subdirs (`TempSubdir`): 2026-12-09,
+/// 938 `/tmp/nova_tests-<pid>` directories holding 95 GB filled the disk.
+/// `--keep-artifacts` is meant to keep the artifacts of ONE run for a look,
+/// and the empty root of every ordinary run also accumulated; before
+/// `default_tmp_dir` created the root, `nova build` left the root behind on
+/// every invocation because nothing removed the parent.
+struct TmpRootGuard<'a> {
+    path: &'a Path,
+    keep: bool,
+}
+
+impl Drop for TmpRootGuard<'_> {
+    fn drop(&mut self) {
+        if self.keep {
+            // Printed here and not at the end of the command so that a failed
+            // or interrupted run says where its artifacts are just the same.
+            eprintln!("nova: artifacts kept in {}", self.path.display());
+            return;
+        }
+        let _ = std::fs::remove_dir_all(self.path);
     }
 }
 
@@ -5400,10 +5498,10 @@ fn cmd_build_oracle(
             };
             // Plan 210 Ф.8 (Go-паритет+, OPT-IN, 2026-07-17): `NOVA_C23_EMBED=1`
             // hands the emitter the SAME tmp dir the `.c` file will land in
-            // below (`path_hash`/`default_tmp_dir` are pure given `path` +
-            // this process's pid, so computing them here and again at the
-            // existing `tmp_path` binding further down yields byte-identical
-            // paths within this one process) so blob statics can sidecar
+            // below (`path_hash` is pure given `path` and `default_tmp_dir`
+            // returns the same per-process root on every call, so computing
+            // them here and again at the existing `tmp_path` binding further
+            // down yields byte-identical paths within this one process) so blob statics can sidecar
             // `#embed` files next to the `.c` instead of inlining hex text.
             // Default (env unset) — this whole block is a no-op, ZERO change
             // to the existing `nova build` hot path (the early hash/mkdir
@@ -5861,6 +5959,7 @@ fn cmd_test(
         Some(Some(n)) => Some(n),
     };
     let tmp_dir = default_tmp_dir();
+    let _tmp_root = TmpRootGuard { path: &tmp_dir, keep: keep_artifacts };
     let opts = test_runner::TestAllOpts {
         input_dirs: &resolved_inputs,
         tests_dir: &paths.tests_dir,
@@ -6023,6 +6122,7 @@ fn cmd_test_build(
 
     let gc_kind = test_runner::GcKind::parse(gc)?;
     let tmp_dir = default_tmp_dir();
+    let _tmp_root = TmpRootGuard { path: &tmp_dir, keep: keep_artifacts };
     let opts = test_runner::TestBuildOpts {
         nv_file: path,
         toolchain: &tc,
@@ -7217,5 +7317,123 @@ mod plan03_1_tests {
         let t = "[package]\nfoo = \"bar\"\n[dependencies]\n";
         let out = insert_dependency(t, "foo", "{ path = \"../foo\" }").unwrap();
         assert!(out.contains("foo = { path = \"../foo\" }"), "out: {}", out);
+    }
+}
+
+/// №2090: the per-process temp root must survive a sweeper that learned the
+/// old prefix, and must be private. The sweeper is played literally — delete
+/// everything under the base matching `nova_tests-*` — as the probe scripts of
+/// the Vela waves did to live runs.
+#[cfg(test)]
+mod tmp_root_tests {
+    use super::{create_private_root, default_tmp_dir};
+
+    fn base(tag: &str) -> std::path::PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let b = std::env::temp_dir().join(format!(
+            "nova_tmp_root_test_{}_{}_{}",
+            tag,
+            std::process::id(),
+            nanos
+        ));
+        std::fs::create_dir_all(&b).unwrap();
+        b
+    }
+
+    fn file_name(p: &std::path::Path) -> String {
+        p.file_name().unwrap().to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn root_survives_a_sweeper_of_the_old_prefix() {
+        let b = base("sweep");
+        // What a live run looked like before: a legacy-named root next to ours.
+        std::fs::create_dir(b.join(format!("nova_tests-{}", std::process::id()))).unwrap();
+        let root = create_private_root(&b).unwrap();
+        let artifact = root.join("t-0");
+        std::fs::create_dir_all(&artifact).unwrap();
+        std::fs::write(artifact.join("a.c"), "int x;").unwrap();
+
+        // The sweeper: `rm -rf <base>/nova_tests-*`.
+        for e in std::fs::read_dir(&b).unwrap() {
+            let e = e.unwrap();
+            if file_name(&e.path()).starts_with("nova_tests-") {
+                std::fs::remove_dir_all(e.path()).unwrap();
+            }
+        }
+        assert_eq!(
+            std::fs::read_to_string(artifact.join("a.c")).unwrap(),
+            "int x;",
+            "the run's root was swept with the legacy-named ones"
+        );
+        std::fs::remove_dir_all(&b).unwrap();
+    }
+
+    #[test]
+    fn roots_are_distinct_private_and_unprefixed() {
+        let b = base("distinct");
+        let a = create_private_root(&b).unwrap();
+        let c = create_private_root(&b).unwrap();
+        assert_ne!(a, c, "two roots must not be the same directory");
+        for r in [&a, &c] {
+            let name = file_name(r);
+            assert!(
+                name.ends_with("-nova_tests") && name.len() == 16 + "-nova_tests".len(),
+                "root name must be <random hex>-nova_tests, got {name}"
+            );
+            assert!(
+                !name.starts_with("nova_tests"),
+                "a fixed leading prefix is what a sweeper matches"
+            );
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mode = std::fs::metadata(r).unwrap().permissions().mode() & 0o777;
+                assert_eq!(mode, 0o700, "root must be private, got {mode:o}");
+            }
+        }
+        // default_tmp_dir: same directory on every call of one process.
+        let r1 = default_tmp_dir();
+        let r2 = default_tmp_dir();
+        assert_eq!(r1, r2, "one process, one root");
+        assert!(r1.is_dir(), "the root must exist once returned");
+        // This process's own root: ours, and no other test uses it.
+        let _ = std::fs::remove_dir_all(&r1);
+        std::fs::remove_dir_all(&b).unwrap();
+    }
+
+    /// The root of a run is removed when the command goes out of scope, and
+    /// is kept whole with `--keep-artifacts`. A panic unwinding through the
+    /// frame takes the same path.
+    #[test]
+    fn root_is_removed_on_exit_and_kept_on_request() {
+        let b = base("guard");
+        let kept = create_private_root(&b).unwrap();
+        std::fs::write(kept.join("unit.c"), "int x;").unwrap();
+        {
+            let _g = super::TmpRootGuard { path: &kept, keep: true };
+        }
+        assert!(kept.join("unit.c").is_file(), "keep must keep the artifacts");
+
+        let removed = create_private_root(&b).unwrap();
+        std::fs::write(removed.join("unit.c"), "int x;").unwrap();
+        let root_copy = removed.clone();
+        let result = std::panic::catch_unwind(|| {
+            let _g = super::TmpRootGuard { path: &root_copy, keep: false };
+            panic!("a failed run");
+        });
+        assert!(result.is_err(), "the panic must not be swallowed");
+        assert!(!removed.exists(), "a panicking run left its root behind");
+
+        let normal = create_private_root(&b).unwrap();
+        std::fs::write(normal.join("unit.c"), "int x;").unwrap();
+        {
+            let _g = super::TmpRootGuard { path: &normal, keep: false };
+        }
+        assert!(!normal.exists(), "an ordinary run left its root behind");
+        std::fs::remove_dir_all(&b).unwrap();
     }
 }

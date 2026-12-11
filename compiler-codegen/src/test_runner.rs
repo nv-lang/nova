@@ -4809,8 +4809,14 @@ pub fn run_all(opts: TestAllOpts) -> Result<Summary> {
     // Registry №1040: folder-modules whose peer (not the entry) matched the
     // filter — the whole compile unit runs, so the run says so below.
     let mut peer_matched_units: Vec<(String, Vec<String>)> = Vec::new();
+    // One display name, one job. The per-test subdir (`test_subdir`) is keyed
+    // by the display name only, so two jobs sharing it shared one directory:
+    // under `--jobs N` the twin that finished first dropped its `TempSubdir`
+    // and removed the directory the other was still compiling into.
+    let mut seen_displays: std::collections::HashSet<String> = std::collections::HashSet::new();
     for nv_path in &inputs {
         let display = display_name(nv_path, &cwd);
+        if !seen_displays.insert(display.clone()) { continue; }
         if !passes_filters(nv_path, &display, true) {
             let Some(filter) = opts.filter else { continue; };
             if !passes_filters(nv_path, &display, false) { continue; }
@@ -4821,6 +4827,7 @@ pub fn run_all(opts: TestAllOpts) -> Result<Summary> {
     }
     for (nv_path, reason) in &excluded_inputs {
         let display = display_name(nv_path, &cwd);
+        if !seen_displays.insert(display.clone()) { continue; }
         if !passes_filters(nv_path, &display, true) { continue; }
         jobs.push((display, nv_path.clone(), Some(SkipReason::LaneExcluded {
             lane: reason.lane_name(),
