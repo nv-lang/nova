@@ -387,6 +387,7 @@ impl CEmitter {
         self.emit_block_direct(body)?;
         if let Some(trailing) = &body.trailing {
             let v = self.emit_expr_direct(trailing)?;
+            self.line(&format!("(void)({});", v));
         }
         self.leave_defer_scope(block_id);
 
