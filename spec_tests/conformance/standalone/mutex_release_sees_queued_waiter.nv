@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT release sees the queued waiter ok
+//
+// Carrier for the release of the Mutex's state word (sync_primitives.h,
+// Nova_Mutex_method_unlock; Vela X3): the waiter that published its node
+// BEFORE the release ran. The release is one locked instruction on the word
+// (xadd -LOCKED): its old value says a waiter is queued, and the release
+// hands the mutex over under the queue lock. A release simplified to a
+// store ("the word is free") sees nothing and wakes nobody: the waiter
+// sleeps for good on a free mutex.
+//
+//   main (the supervised body): takes m, lets C queue for it, unlocks.
+//   C: lock() -- queued, and publishes that it waits.
+//   W: 1.5 s later C must have taken m; if not, a line of diagnostics and
+//     exit_process(1) -- a waiter that was never woken prints nothing.
+//
+// The queue is the event (mutex_wait_queued): the release runs only once
+// the waiter's node is published. The deadline is the subject of the
+// fixture: it turns the silent hang into a line of diagnostics.
+
+module standalone.mutex_release_sees_queued_waiter
+
+import std.runtime.sync.{Mutex, AtomicBoolCell, mutex_wait_queued, mutex_waiter_count}
+import std.concurrency.nvchan.{Chan}
+import std.time.duration
+import std.os.{exit_process}
+
+fn waiter(m Mutex, go ChanRx[int], acquired AtomicBoolCell) -> () {
+    match go.recv() {
+        Some(_) => ()
+        None => ()
+    }
+    consume g = m.lock()
+    acquired.store(true)
+}
+
+fn watchdog(acquired AtomicBoolCell) -> () {
+    1500.to_millis().sleep()
+    if !acquired.load() {
+        println("queued waiter LOST: it still sleeps on a free mutex")
+        exit_process(1)
+    }
+}
+
+fn main() {
+    ro m = Mutex.new()
+    ro go = Chan[int].new(1)
+    ro acquired = AtomicBoolCell.new(false)
+
+    supervised {
+        spawn { waiter(m, go.rx, acquired) }
+        spawn { watchdog(acquired) }
+        consume g = m.lock()
+        go.tx.send(1)
+        // The queue is the event: the waiter's node is published before
+        // the release below reads the word.
+        ro _ = mutex_wait_queued(m, 1)
+        g.unlock()
+        ()
+    }
+    mut ok = true
+    if !acquired.load() {
+        println("VIOLATION: the queued waiter never got the mutex")
+        ok = false
+    }
+    if mutex_waiter_count(m) != 0 {
+        println("VIOLATION: ${mutex_waiter_count(m)} waiter(s) left in the queue")
+        ok = false
+    }
+    if !m.try_lock() {
+        println("VIOLATION: the mutex is still held with every fiber done")
+        ok = false
+    } else {
+        m.unlock()
+    }
+    if ok {
+        println("release sees the queued waiter ok")
+    }
+}
