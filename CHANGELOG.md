@@ -61,6 +61,28 @@ its own notes in `docs/dev/`.
 
 ### Fixed
 
+- `nova test`, `nova test-build` and `nova build` keep their temporary files
+  in a private directory of their own process, `<16 random hex>-nova_tests`
+  under `TMPDIR` (`TEMP` on Windows, `/tmp` by default), mode `0700`. Until
+  now it was `/tmp/nova_tests-<pid>`: a predictable name on a shared
+  machine, and anything sweeping `/tmp/nova_tests-*` deleted the files of a
+  run that was still going, which then failed with `failed to write ...: No
+  such file or directory` (registry 221.1 No.2090).
+- The temporary root of a run is removed when the command ends, whether it
+  passed, failed, hit a test timeout or panicked. It used to stay behind on
+  every run, and `--keep-artifacts` keeps it still: on 2026-12-09 938 such
+  directories holding 95 GB filled the disk. `--keep-artifacts` now also
+  prints the path it kept, `nova: artifacts kept in <root>`, and an ordinary
+  `nova build` no longer leaves an empty root. The runner does not touch
+  directories it did not create: roots left by earlier versions have to be
+  deleted by hand. A process killed outright (`SIGKILL`) still leaves its
+  root.
+- `nova test` runs a file once per run when the input paths overlap
+  (`nova test spec_tests spec_tests/conformance`). Both copies used to run
+  in one shared directory, and under `--jobs N` the one that finished first
+  removed the directory the other was still compiling into: 4 to 13 tests
+  failed per run with `No such file or directory`, a different set each
+  time.
 - `NOVA_MULTI_TU=1` with `--toolchain=msvc` builds a single C unit instead
   of failing with "multi-TU compile+link is not implemented for the MSVC
   toolchain". The split is an optimisation and is skipped on a toolchain

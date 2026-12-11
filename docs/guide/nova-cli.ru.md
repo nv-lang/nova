@@ -429,10 +429,15 @@ nova build FILE [-o OUTPUT] [--mode dev|release] [--toolchain auto|clang|msvc|gc
 | `--keep-artifacts` | off | Не удалять `.c`/`.exe`/`.obj` в tmp |
 | `--mono-depth N` | `500` (или `NOVA_MONO_DEPTH`) | Лимит глубины инстанциации при мономорфизации ([Plan 48](../plans/48-closures-in-generics.md)) |
 
-**Временная директория:** `$TEMP/nova_tests/build/<path-hash>/` (Windows) или
-`$TMPDIR/nova_tests/build/<path-hash>/` (Unix). Хеш через
+**Временная директория:** один приватный корень на процесс, `<TEMP>/<16 случайных hex>-nova_tests/`
+(Windows) или `<TMPDIR>/<16 случайных hex>-nova_tests/` (Unix; `/tmp`, если
+`TMPDIR` не задан), режим `0700`, внутри него `build-<path-hash>/`. Хеш через
 `DefaultHasher` от абсолютного пути файла — обеспечивает
-уникальность без криптозависимости.
+уникальность без криптозависимости. Корень удаляется по завершении команды —
+и при успехе, и при отказе. С `--keep-artifacts` он остаётся, и команда
+печатает его путь последней строкой: `nova: artifacts kept in <root>`. Раннер
+не удаляет чужие каталоги, поэтому корень от прошлого запуска (сохранённые
+артефакты или убитый процесс) удаляется вручную.
 
 **Pipeline:**
 

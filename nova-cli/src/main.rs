@@ -1557,7 +1557,45 @@ impl Drop for TmpDirGuard<'_> {
     fn drop(&mut self) {
         if !self.keep {
             let _ = std::fs::remove_dir_all(self.path);
+            // `nova build` only borrows the per-process root as the parent of
+            // its own `build-<hash>`: take the root back too, but only when
+            // nothing else was put there (`remove_dir` fails on a non-empty
+            // directory, and that failure is the answer).
+            if let Some(root) = self.path.parent() {
+                let _ = std::fs::remove_dir(root);
+            }
         }
+    }
+}
+
+/// RAII owner of the per-process temp root of `nova test` / `nova test-build`
+/// (`default_tmp_dir`). The root goes away on EVERY way out of the command —
+/// a normal return, an `Err`, a panic unwinding through the frame, a test
+/// timeout (which is reported by `run_one`, the command itself returns) —
+/// unless `keep` is set. Not covered: a hard exit (`std::process::exit`,
+/// `SIGKILL`), where no destructor runs; what stays behind then is the root
+/// directory and whatever a killed worker had written into it.
+///
+/// Why the root and not just the per-test subdirs (`TempSubdir`): 2026-12-09,
+/// 938 `/tmp/nova_tests-<pid>` directories holding 95 GB filled the disk.
+/// `--keep-artifacts` is meant to keep the artifacts of ONE run for a look,
+/// and the empty root of every ordinary run also accumulated; before
+/// `default_tmp_dir` created the root, `nova build` left the root behind on
+/// every invocation because nothing removed the parent.
+struct TmpRootGuard<'a> {
+    path: &'a Path,
+    keep: bool,
+}
+
+impl Drop for TmpRootGuard<'_> {
+    fn drop(&mut self) {
+        if self.keep {
+            // Printed here and not at the end of the command so that a failed
+            // or interrupted run says where its artifacts are just the same.
+            eprintln!("nova: artifacts kept in {}", self.path.display());
+            return;
+        }
+        let _ = std::fs::remove_dir_all(self.path);
     }
 }
 
@@ -5921,6 +5959,7 @@ fn cmd_test(
         Some(Some(n)) => Some(n),
     };
     let tmp_dir = default_tmp_dir();
+    let _tmp_root = TmpRootGuard { path: &tmp_dir, keep: keep_artifacts };
     let opts = test_runner::TestAllOpts {
         input_dirs: &resolved_inputs,
         tests_dir: &paths.tests_dir,
@@ -6083,6 +6122,7 @@ fn cmd_test_build(
 
     let gc_kind = test_runner::GcKind::parse(gc)?;
     let tmp_dir = default_tmp_dir();
+    let _tmp_root = TmpRootGuard { path: &tmp_dir, keep: keep_artifacts };
     let opts = test_runner::TestBuildOpts {
         nv_file: path,
         toolchain: &tc,
@@ -7362,6 +7402,38 @@ mod tmp_root_tests {
         assert!(r1.is_dir(), "the root must exist once returned");
         // This process's own root: ours, and no other test uses it.
         let _ = std::fs::remove_dir_all(&r1);
+        std::fs::remove_dir_all(&b).unwrap();
+    }
+
+    /// The root of a run is removed when the command goes out of scope, and
+    /// is kept whole with `--keep-artifacts`. A panic unwinding through the
+    /// frame takes the same path.
+    #[test]
+    fn root_is_removed_on_exit_and_kept_on_request() {
+        let b = base("guard");
+        let kept = create_private_root(&b).unwrap();
+        std::fs::write(kept.join("unit.c"), "int x;").unwrap();
+        {
+            let _g = super::TmpRootGuard { path: &kept, keep: true };
+        }
+        assert!(kept.join("unit.c").is_file(), "keep must keep the artifacts");
+
+        let removed = create_private_root(&b).unwrap();
+        std::fs::write(removed.join("unit.c"), "int x;").unwrap();
+        let root_copy = removed.clone();
+        let result = std::panic::catch_unwind(|| {
+            let _g = super::TmpRootGuard { path: &root_copy, keep: false };
+            panic!("a failed run");
+        });
+        assert!(result.is_err(), "the panic must not be swallowed");
+        assert!(!removed.exists(), "a panicking run left its root behind");
+
+        let normal = create_private_root(&b).unwrap();
+        std::fs::write(normal.join("unit.c"), "int x;").unwrap();
+        {
+            let _g = super::TmpRootGuard { path: &normal, keep: false };
+        }
+        assert!(!normal.exists(), "an ordinary run left its root behind");
         std::fs::remove_dir_all(&b).unwrap();
     }
 }
