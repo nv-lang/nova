@@ -45,9 +45,11 @@ build c2_store  mutex_release_sees_queued_waiter "$PRIM" mu_store
 build c3_tree   mutex_waiter_after_release      "$PRIM" none
 build c3_nolook mutex_waiter_after_release      "$PRIM" mu_no_look
 build c3_store  mutex_waiter_after_release      "$PRIM" mu_store
+build c4_tree   mutex_handoff_not_barged         "$PRIM" none
+build c4_barge  mutex_handoff_not_barged         "$PRIM" mu_barge
 git -C "$ROOT" diff --quiet -- compiler-codegen/nova_rt/sync.h compiler-codegen/nova_rt/sync_primitives.h 2>/dev/null || true
 load1="$(cut -d' ' -f1 /proc/loadavg)"
-for v in c1_tree c1_store c1_ls c2_tree c2_store c3_tree c3_nolook c3_store; do
+for v in ${ONLY:-c1_tree c1_store c1_ls c2_tree c2_store c3_tree c3_nolook c3_store}; do
     for mp in $MPS; do
         ok=0; red=""; n=0
         for i in $(seq 1 "$RUNS"); do
@@ -65,4 +67,22 @@ for v in c1_tree c1_store c1_ls c2_tree c2_store c3_tree c3_nolook c3_store; do
         echo "$v NOVA_MAXPROCS=$mp: зелёных $ok/$RUNS, красных $((RUNS-ok))/$RUNS ${red:+| пример: $red}"
     done
 done
+# The handoff carrier needs four workers (the releaser and the stopped
+# waiter must not share one); with fewer it reports BAD ORDER.
+if [ -n "${C4:-}" ]; then
+    for v in c4_tree c4_barge; do
+        for mp in ${C4_MPS:-4 default}; do
+            ok=0; red=""
+            for i in $(seq 1 "$RUNS"); do
+                if [ "$mp" = default ]; then out="$(env -u NOVA_MAXPROCS timeout 20 "$WORK/$v" 2>&1)"; rc=$?
+                else out="$(NOVA_MAXPROCS=$mp timeout 20 "$WORK/$v" 2>&1)"; rc=$?; fi
+                last="$(printf '%s\n' "$out" | tail -1)"
+                if [ "$rc" = 0 ] && printf '%s' "$last" | grep -q ' ok$'; then ok=$((ok+1)); else
+                    [ -n "$red" ] || red="rc=$rc :: $(printf '%s\n' "$out" | grep -E 'LOST|VIOLATION|BAD ORDER|panic|nova:' | tr '\n' ' ')"
+                fi
+            done
+            echo "$v NOVA_MAXPROCS=$mp: зелёных $ok/$RUNS, красных $((RUNS-ok))/$RUNS ${red:+| пример: $red}"
+        done
+    done
+fi
 echo "load1 на старте прогонов: $load1"

@@ -50,10 +50,18 @@ elif kind == 'mu_store':
     src = swap(src,
                '    if (!(old & NOVA_MUTEX_WAITING)) return NOVA_UNIT;\n',
                '    (void)old;\n    return NOVA_UNIT;\n')
+elif kind == 'mu_barge':
+    # The look after the publish takes a free word with a waiter queued:
+    # the queue check is dropped (the defect of registry 221.1, "Mutex.unlock()
+    # called on an unlocked mutex").
+    src = swap(src,
+               '        if (m->head == NULL &&\n'
+               "            !(__atomic_load_n(&m->st, __ATOMIC_SEQ_CST) & NOVA_MUTEX_LOCKED)) {\n",
+               "        if (!(__atomic_load_n(&m->st, __ATOMIC_SEQ_CST) & NOVA_MUTEX_LOCKED)) {\n")
 elif kind == 'mu_no_look':
     src = swap(src,
-               "        if (!(__atomic_load_n(&m->st, __ATOMIC_SEQ_CST) & NOVA_MUTEX_LOCKED)) {\n",
-               '        if (0) {\n')
+               "            !(__atomic_load_n(&m->st, __ATOMIC_SEQ_CST) & NOVA_MUTEX_LOCKED)) {\n",
+               '            0) {\n')
 else:
     sys.exit(f'patch_word: unknown sabotage {kind}')
 open(path, 'w', encoding='utf-8').write(src)
