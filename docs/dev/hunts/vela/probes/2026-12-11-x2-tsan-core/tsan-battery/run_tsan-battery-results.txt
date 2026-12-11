@@ -1,0 +1,2 @@
+# GREEN, дерево c32ecdc5c, 02:51–03:12, load 27–72 (чужая нагрузка)
+RESULT rc=0 clean=35 with_reports=0
