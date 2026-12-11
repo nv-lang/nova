@@ -1,3 +1,4 @@
+// EXPECT_TIMEOUT_MS 20000
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Regression for [M-cancel-loop-accept-swallowed-residual] (221.1 bug-sweep
 // #15, 2026-07-23 — residual of the already-merged [M-nv-cancel-loop-accept-
@@ -54,7 +55,6 @@
 // variant) is a compound of BOTH factors and remains only partially fixed —
 // see the 221.1 registry entry for the shield follow-up marker.
 //
-// EXPECT_TIMEOUT_MS 20000
 
 module standalone.m2217_15_cancel_busyloop_scope_mismatch
 

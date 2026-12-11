@@ -1,3 +1,4 @@
+// EXPECT_TIMEOUT_MS 20000
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // 221.1 №548 — `return Ok(x)` (or `Err(x)`/`Some(x)`) out of a
 // `consume x { … }` re-consume scope-block did NOT disarm `x`'s scope-exit
@@ -37,7 +38,6 @@
 // anyway, the connection is already closed and this write is silently lost
 // (or fails outright), so the server side never sees the second message.
 //
-// EXPECT_TIMEOUT_MS 20000
 
 module standalone.m548_consume_scope_return_ok_disarm
 
