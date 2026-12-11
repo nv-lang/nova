@@ -295,3 +295,29 @@ test "285 F.1: не-конечные значения — открытый во�
     ro nan = 0.0 / 0.0
     assert(same(ours(nan), theirs(nan)), "написание NaN разошлось с C-библиотекой")
 }
+
+fn check_decimal(v f64, negative bool, significand u64, exponent10 int) -> () {
+    match f64_shortest_decimal(v) {
+        Some(parts) => {
+            assert(parts.negative == negative)
+            assert(parts.significand == significand)
+            assert(parts.exponent10 == exponent10)
+        }
+        None => assert(false)
+    }
+}
+
+test "shortest decimal components" {
+    check_decimal(f64.from_bits(0), false, 0, 0)
+    check_decimal(f64.from_bits(0x8000000000000000 as u64), true, 0, 0)
+    check_decimal(f64.from_bits(1), false, 5, -324)
+    check_decimal(f64.from_bits(0x7fefffffffffffff as u64), false, 17976931348623157, 292)
+    check_decimal(1200.0, false, 12, 2)
+    check_decimal(-1.5e20, true, 15, 19)
+    // The exact binary value is halfway between ...187 and ...188.
+    check_decimal(31250000000000.1875, false, 31250000000000188, -3)
+
+    assert(f64_shortest_decimal(f64.from_bits(0x7ff0000000000000 as u64)).is_none())
+    assert(f64_shortest_decimal(f64.from_bits(0xfff0000000000000 as u64)).is_none())
+    assert(f64_shortest_decimal(f64.from_bits(0x7ff8000000000000 as u64)).is_none())
+}

@@ -93,6 +93,11 @@ floating-point values, the shortest format produces a decimal value
 that parses back to the same floating-point value.
 [D410](decisions/03-syntax.md#current-d410) · [D475](decisions/02-types.md#current-d475).
 
+Use `f64_shortest_decimal` from `std.runtime.fmt_buf` to obtain the
+sign, shortest round-tripping decimal significand and base-10 exponent
+for a custom formatter. It preserves the sign of zero and returns
+`None` for NaN and infinities.
+
 ## `char`, `u8`, `[]u8` and `str`
 
 ### Strings and characters
