@@ -10,6 +10,10 @@ usage: patch_word.py FILE SABOTAGE
                 and returns -- it consults nothing and hands over to nobody.
   mu_no_look    sync_primitives.h: a waiter publishes WAITING and parks
                 without looking at the word again.
+  mu_barge      sync_primitives.h: the look after the publish takes a free word
+                with a waiter queued.
+  sem_one_shot  sync_semaphore.h: try_acquire() returns false when its CAS
+                loses to a concurrent release.
 
 The caller restores the file (cmd.sh keeps a copy and puts it back on exit).
 """
@@ -50,10 +54,28 @@ elif kind == 'mu_store':
     src = swap(src,
                '    if (!(old & NOVA_MUTEX_WAITING)) return NOVA_UNIT;\n',
                '    (void)old;\n    return NOVA_UNIT;\n')
+elif kind == 'mu_barge':
+    # The look after the publish takes a free word with a waiter queued:
+    # the queue check is dropped (the defect of registry 221.1, "Mutex.unlock()
+    # called on an unlocked mutex").
+    src = swap(src,
+               '        if (m->head == NULL &&\n'
+               "            !(__atomic_load_n(&m->st, __ATOMIC_SEQ_CST) & NOVA_MUTEX_LOCKED)) {\n",
+               "        if (!(__atomic_load_n(&m->st, __ATOMIC_SEQ_CST) & NOVA_MUTEX_LOCKED)) {\n")
+elif kind == 'sem_one_shot':
+    # The take returns false when its CAS loses to a concurrent release:
+    # the read-again loop is undone (the defect of registry 221.1,
+    # "Semaphore.try_acquire() refuses a permit that is there").
+    src = swap(src,
+               '        if (__atomic_compare_exchange_n(&s->st, &expected, old - n, false,\n'
+               '                                        __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))\n'
+               '            return true;\n',
+               '        return __atomic_compare_exchange_n(&s->st, &expected, old - n, false,\n'
+               '                                        __ATOMIC_ACQUIRE, __ATOMIC_RELAXED);\n')
 elif kind == 'mu_no_look':
     src = swap(src,
-               "        if (!(__atomic_load_n(&m->st, __ATOMIC_SEQ_CST) & NOVA_MUTEX_LOCKED)) {\n",
-               '        if (0) {\n')
+               "            !(__atomic_load_n(&m->st, __ATOMIC_SEQ_CST) & NOVA_MUTEX_LOCKED)) {\n",
+               '            0) {\n')
 else:
     sys.exit(f'patch_word: unknown sabotage {kind}')
 open(path, 'w', encoding='utf-8').write(src)

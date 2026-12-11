@@ -123,14 +123,31 @@ static inline nova_int _nova_sem_permits(const Nova_Semaphore* s) {
     return __atomic_load_n(&s->st, __ATOMIC_ACQUIRE) & ~NOVA_SEM_WAITING;
 }
 
-/* One attempt to take n permits: only on a word that has them and says no
- * waiter is queued (FIFO: a waiter would be jumped). */
+/* Take n permits: only from a word that has them and says no waiter is
+ * queued (FIFO: a waiter would be jumped). Returns false ONLY for one of
+ * those two reasons -- never because the word changed under the take.
+ *
+ * The CAS is on the word that was read. When it fails, another thread has
+ * just released or taken a permit: that is not "no permit", and a take that
+ * said so refused admission while permits were free (registry 221.1, the
+ * entry "Semaphore.try_acquire() refuses a permit that is there": an HTTP
+ * 503 from a listener whose inflight semaphore was almost empty; carrier
+ * semaphore_try_acquire_no_false_refusal.nv). So the word is read again.
+ * The same form as the donors: Go cansemacquire (runtime/sema.go, a loop
+ * of load-then-Cas that ends when the count reads 0) and glibc's
+ * sem_trywait (a compare-and-exchange loop that ends when the count reads
+ * 0). This is not a wait and has no bound to keep: every lost CAS is
+ * another thread's won one, and the loop ends the moment the word says
+ * there is nothing to take. */
 static inline nova_bool _nova_sem_try_take(Nova_Semaphore* s, nova_int n) {
-    nova_int old = __atomic_load_n(&s->st, __ATOMIC_ACQUIRE);
-    if (old < n || old > NOVA_SEM_PERMITS_MAX) return false;
-    nova_int expected = old;
-    return __atomic_compare_exchange_n(&s->st, &expected, old - n, false,
-                                       __ATOMIC_ACQUIRE, __ATOMIC_RELAXED);
+    for (;;) {
+        nova_int old = __atomic_load_n(&s->st, __ATOMIC_ACQUIRE);
+        if (old < n || old > NOVA_SEM_PERMITS_MAX) return false;
+        nova_int expected = old;
+        if (__atomic_compare_exchange_n(&s->st, &expected, old - n, false,
+                                        __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
+            return true;
+    }
 }
 
 /* Under s->mu: the queue is empty -- the word stops saying a waiter is
@@ -349,8 +366,9 @@ static inline nova_unit Nova_Semaphore_method_release(Nova_Semaphore* s) {
 
 /* ── try_acquire_raw() (private bridge for try_acquire) ─────────────────────────────────────────────────────── */
 static inline nova_bool Nova_Semaphore_method_try_acquire_raw(Nova_Semaphore* s) {
-    /* One attempt on the word: fair by construction (no take on a word
-     * that says a waiter is queued). */
+    /* One take on the word: fair by construction (no take on a word
+     * that says a waiter is queued); false only when there is no permit
+     * to take or a waiter is queued. */
     return _nova_sem_try_take(s, 1);
 }
 

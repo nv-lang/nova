@@ -12,7 +12,11 @@
 #   mutex_waiter_after_release      освобождение упало между попыткой ждущего
 #                                   на слове и его публикацией.
 #
-# Ожидание: правильное дерево -- зелёные все 3; саботаж -- красен свой
+#   semaphore_try_acquire_no_false_refusal (C5=1) захват неблокирующего
+#                                   Semaphore: CAS по устаревшему слову не
+#                                   должен давать отказ.
+#
+# Ожидание: правильное дерево -- зелёные все; саботаж -- красен свой
 # носитель (потерян RUNS из RUNS в каждой клетке).
 set -uo pipefail
 ulimit -c 0
@@ -21,13 +25,14 @@ RUNS="${RUNS:-10}"; MPS="${MPS:-1 2 4 default}"
 DIR="$(cd "$(dirname "$0")" && pwd)"
 SYNC="$ROOT/compiler-codegen/nova_rt/sync.h"
 PRIM="$ROOT/compiler-codegen/nova_rt/sync_primitives.h"
+SEM="$ROOT/compiler-codegen/nova_rt/sync_semaphore.h"
 FIX="$ROOT/spec_tests/conformance/standalone"
 NOVA="$ROOT/nova-cli/target/release/nova"
 WORK="$(mktemp -d)"; mkdir -p "$WORK"
 export TMPDIR="$WORK/tmp" NOVA_CACHE=0 NOVA_GC_INCREMENTAL=0
 mkdir -p "$TMPDIR"
-cp "$SYNC" "$WORK/sync.h.orig"; cp "$PRIM" "$WORK/prim.h.orig"
-restore() { cp "$WORK/sync.h.orig" "$SYNC"; cp "$WORK/prim.h.orig" "$PRIM"; }
+cp "$SYNC" "$WORK/sync.h.orig"; cp "$PRIM" "$WORK/prim.h.orig"; cp "$SEM" "$WORK/sem.h.orig"
+restore() { cp "$WORK/sync.h.orig" "$SYNC"; cp "$WORK/prim.h.orig" "$PRIM"; cp "$WORK/sem.h.orig" "$SEM"; }
 trap 'restore; rm -rf "$WORK"' EXIT
 # variant : fixture : sabotage header
 build() { # name fixture header sabotage
@@ -45,9 +50,12 @@ build c2_store  mutex_release_sees_queued_waiter "$PRIM" mu_store
 build c3_tree   mutex_waiter_after_release      "$PRIM" none
 build c3_nolook mutex_waiter_after_release      "$PRIM" mu_no_look
 build c3_store  mutex_waiter_after_release      "$PRIM" mu_store
-git -C "$ROOT" diff --quiet -- compiler-codegen/nova_rt/sync.h compiler-codegen/nova_rt/sync_primitives.h 2>/dev/null || true
+build c4_tree   mutex_handoff_not_barged         "$PRIM" none
+build c4_barge  mutex_handoff_not_barged         "$PRIM" mu_barge
+build c5_tree   semaphore_try_acquire_no_false_refusal "$SEM" none
+build c5_oneshot semaphore_try_acquire_no_false_refusal "$SEM" sem_one_shot
 load1="$(cut -d' ' -f1 /proc/loadavg)"
-for v in c1_tree c1_store c1_ls c2_tree c2_store c3_tree c3_nolook c3_store; do
+for v in ${ONLY:-c1_tree c1_store c1_ls c2_tree c2_store c3_tree c3_nolook c3_store ${C5:+c5_tree c5_oneshot}}; do
     for mp in $MPS; do
         ok=0; red=""; n=0
         for i in $(seq 1 "$RUNS"); do
@@ -65,4 +73,22 @@ for v in c1_tree c1_store c1_ls c2_tree c2_store c3_tree c3_nolook c3_store; do
         echo "$v NOVA_MAXPROCS=$mp: зелёных $ok/$RUNS, красных $((RUNS-ok))/$RUNS ${red:+| пример: $red}"
     done
 done
+# The handoff carrier needs four workers (the releaser and the stopped
+# waiter must not share one); with fewer it reports BAD ORDER.
+if [ -n "${C4:-}" ]; then
+    for v in c4_tree c4_barge; do
+        for mp in ${C4_MPS:-4 default}; do
+            ok=0; red=""
+            for i in $(seq 1 "$RUNS"); do
+                if [ "$mp" = default ]; then out="$(env -u NOVA_MAXPROCS timeout 20 "$WORK/$v" 2>&1)"; rc=$?
+                else out="$(NOVA_MAXPROCS=$mp timeout 20 "$WORK/$v" 2>&1)"; rc=$?; fi
+                last="$(printf '%s\n' "$out" | tail -1)"
+                if [ "$rc" = 0 ] && printf '%s' "$last" | grep -q ' ok$'; then ok=$((ok+1)); else
+                    [ -n "$red" ] || red="rc=$rc :: $(printf '%s\n' "$out" | grep -E 'LOST|VIOLATION|BAD ORDER|panic|nova:' | tr '\n' ' ')"
+                fi
+            done
+            echo "$v NOVA_MAXPROCS=$mp: зелёных $ok/$RUNS, красных $((RUNS-ok))/$RUNS ${red:+| пример: $red}"
+        done
+    done
+fi
 echo "load1 на старте прогонов: $load1"

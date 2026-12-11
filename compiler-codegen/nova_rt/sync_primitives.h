@@ -1633,6 +1633,13 @@ static inline nova_int nova_fn_mutex_wait_door_peek(void) {
     return __atomic_load_n(&_nova_mutex_wait_door.state, __ATOMIC_ACQUIRE);
 }
 
+/* The state word of `m` as it stands (NOVA_MUTEX_LOCKED | NOVA_MUTEX_WAITING).
+ * A fixture reads it to order a step by the word itself: "the release has
+ * subtracted LOCKED" is an event no other door reports. */
+static inline nova_int nova_fn_mutex_state_peek(Nova_Mutex* m) {
+    return __atomic_load_n(&m->st, __ATOMIC_ACQUIRE);
+}
+
 /* Arm for the next slow-path locker of `m`: its stop before the publish. */
 static inline nova_unit nova_fn_mutex_wait_door_arm(Nova_Mutex* res) {
     _nova_mutex_wait_door.res = res;
@@ -1724,9 +1731,11 @@ static inline nova_bool _nova_mutex_try_take(Nova_Mutex* m) {
  *      cannot miss a release. A release's subtract that ran before the
  *      publish found no waiter and wakes nobody, but it has already cleared
  *      LOCKED, and the look after the publish sees a free mutex and takes
- *      it. A subtract that runs after the publish finds WAITING and hands
- *      the mutex over under m->mu, which this waiter holds until its park
- *      has switched out.
+ *      it -- only while the queue is empty (the word's WAITING is then this
+ *      caller's own). A subtract that runs after the publish finds WAITING
+ *      and hands the mutex over under m->mu, which this waiter holds until
+ *      its park has switched out. With a queued waiter the free word is
+ *      the head's: this caller queues behind it.
  *   4. Queue, and return only with the handoff: the record left the list
  *      (the release took it and left LOCKED set for this caller) or the
  *      timer took it. A bare wake finds the record linked and parks again.
@@ -1760,9 +1769,22 @@ static inline nova_bool _nova_mutex_acquire_slow(Nova_Mutex* m, int64_t nanos) {
         /* Test door: stopped between the try and the publish. */
         _nova_mutex_wait_door_check(m);
         __atomic_fetch_or(&m->st, NOVA_MUTEX_WAITING, __ATOMIC_ACQ_REL);
-        if (!(__atomic_load_n(&m->st, __ATOMIC_SEQ_CST) & NOVA_MUTEX_LOCKED)) {
-            /* Freed between the try and the publish: that release saw no
-             * waiter. Take the free mutex here, under m->mu. */
+        /* The look after the publish. A free word is this caller's to take
+         * ONLY when nobody is queued: WAITING is published under m->mu in
+         * the same critical section that links the record, so an empty
+         * queue here means the bit is this caller's own, and the release
+         * that cleared LOCKED saw no waiter and wakes nobody.
+         *
+         * With a queued waiter a free word means something else: a release
+         * has subtracted LOCKED (sync_primitives.h, the release -- one
+         * instruction outside m->mu) and is on its way to m->mu to hand the
+         * mutex to the head of the queue. That mutex is the head's. A
+         * second taker here would own it together with the head -- two
+         * owners, and the second unlock() of the two finds a free word
+         * (registry 221.1, the entry "Mutex.unlock() called on an unlocked
+         * mutex"; carrier: mutex_handoff_not_barged.nv). */
+        if (m->head == NULL &&
+            !(__atomic_load_n(&m->st, __ATOMIC_SEQ_CST) & NOVA_MUTEX_LOCKED)) {
             __atomic_fetch_or(&m->st, NOVA_MUTEX_LOCKED, __ATOMIC_ACQ_REL);
             _nova_mutex_waiting_clear(m);
             nova_park_mutex_unlock(&m->mu);

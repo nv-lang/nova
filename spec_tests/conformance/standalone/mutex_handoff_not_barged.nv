@@ -1,0 +1,228 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT handoff not barged ok
+//
+// Carrier for the handoff of the Mutex's state word (sync_primitives.h,
+// _nova_mutex_acquire_slow; registry 221.1, "Mutex.unlock() called on an
+// unlocked mutex", Vela X3): a release is one instruction outside the
+// queue lock (xadd -LOCKED), and only then does the releaser take the
+// queue lock to hand the mutex to the head of the queue. In between the
+// word says "free, a waiter is queued". That free word is the head's.
+//
+// A second waiter that is inside its slow path at that moment -- it has
+// taken the queue lock, published its WAITING bit and is about to look at
+// the word -- must NOT take the free word: it would own the mutex together
+// with the head, the releaser hands the mutex over as soon as it gets the
+// queue lock. Two owners, and the second unlock() of the two finds a free
+// word and fails. The look after the publish takes a free word only while
+// the queue is empty.
+//
+//   main (the supervised body, on its own thread): lets O take m, lets H
+//     queue for it, arms the wait door and lets B start; B stops in the
+//     door under the queue lock, before its publish. main waits for the
+//     door, tells O to release, waits for the word to lose its lock bit,
+//     and lets B go.
+//   O: unlock() -- one instruction on the word, then the queue lock: B's
+//     thread holds it, O stops there.
+//   H: lock() -- queued, the head of the queue.
+//   B: publishes, looks: the word is free and H is queued. Correct: B
+//     queues behind H. With the defect: B takes the word and owns m while
+//     the releaser is about to hand m to H.
+//   Detection: a fiber that got m says so, then holds m until main lets it
+//     go -- and lets B go only once H is out. A fiber that got m while the
+//     other still holds it records a violation. Correct order: H, then B.
+//     Defect: B inside first, and main keeps it inside until H arrives.
+//
+// Steps are ordered by runtime events only: the queue (mutex_wait_queued),
+// the door's report (mutex_wait_door_peek), the word (mutex_state_peek),
+// channels. The bounds of the polls and the watchdog's deadline are not
+// steps of the order. The watchdog turns the silent hang of a defect that
+// lost a waiter into a line of diagnostics.
+// NOVA_MAXPROCS 2 and up: O stops in the queue lock with its thread, B in
+// the door with its thread, so both must not share a worker. With one
+// worker this fixture cannot run its order (B's door holds the only one).
+
+module standalone.mutex_handoff_not_barged
+
+import std.runtime.sync.{Mutex, AtomicBoolCell, mutex_wait_queued, mutex_waiter_count, mutex_wait_door_arm, mutex_wait_door_peek, mutex_wait_door_release, mutex_state_peek}
+import std.concurrency.nvchan.{Chan}
+import std.time.duration
+import std.os.{exit_process}
+
+const DOOR_HELD int = 2
+const LOCKED int = 1
+const POLL_LIMIT int = 100000000
+
+// O: takes m first, releases on main's word.
+fn owner(m Mutex, taken ChanTx[int], release ChanRx[int]) -> () {
+    consume g = m.lock()
+    taken.send(1)
+    match release.recv() {
+        Some(_) => ()
+        None => ()
+    }
+    g.unlock()
+}
+
+// H: queues for m; the head of the queue.
+fn head_waiter(m Mutex, go ChanRx[int], got ChanTx[int], let_go ChanRx[int],
+               mine AtomicBoolCell, other AtomicBoolCell, violation AtomicBoolCell) -> () {
+    match go.recv() {
+        Some(_) => ()
+        None => ()
+    }
+    consume g = m.lock()
+    if other.load() {
+        violation.store(true)
+    }
+    mine.store(true)
+    got.send(1)
+    match let_go.recv() {
+        Some(_) => ()
+        None => ()
+    }
+    mine.store(false)
+    g.unlock()
+}
+
+// B: the second waiter; stops in the door before its publish.
+fn second_waiter(m Mutex, go ChanRx[int], got ChanTx[int], let_go ChanRx[int],
+                 mine AtomicBoolCell, other AtomicBoolCell, violation AtomicBoolCell) -> () {
+    match go.recv() {
+        Some(_) => ()
+        None => ()
+    }
+    consume g = m.lock()
+    if other.load() {
+        violation.store(true)
+    }
+    mine.store(true)
+    got.send(1)
+    match let_go.recv() {
+        Some(_) => ()
+        None => ()
+    }
+    mine.store(false)
+    g.unlock()
+}
+
+fn watchdog(got_head AtomicBoolCell, got_second AtomicBoolCell) -> () {
+    1500.to_millis().sleep()
+    if !got_head.load() || !got_second.load() {
+        println("handoff LOST: a waiter never got the mutex")
+        exit_process(1)
+    }
+}
+
+fn main() {
+    ro m = Mutex.new()
+    ro taken = Chan[int].new(1)
+    ro release = Chan[int].new(1)
+    ro go_head = Chan[int].new(1)
+    ro go_second = Chan[int].new(1)
+    ro got_head_c = Chan[int].new(1)
+    ro got_second_c = Chan[int].new(1)
+    ro let_go_head = Chan[int].new(1)
+    ro let_go_second = Chan[int].new(1)
+    ro head_in = AtomicBoolCell.new(false)
+    ro second_in = AtomicBoolCell.new(false)
+    ro violation = AtomicBoolCell.new(false)
+    ro got_head = AtomicBoolCell.new(false)
+    ro got_second = AtomicBoolCell.new(false)
+    ro door_seen = AtomicBoolCell.new(false)
+    ro word_seen = AtomicBoolCell.new(false)
+
+    supervised {
+        spawn { owner(m, taken.tx, release.rx) }
+        spawn { head_waiter(m, go_head.rx, got_head_c.tx, let_go_head.rx, head_in, second_in, violation) }
+        spawn { second_waiter(m, go_second.rx, got_second_c.tx, let_go_second.rx, second_in, head_in, violation) }
+        spawn { watchdog(got_head, got_second) }
+        match taken.rx.recv() {
+            Some(_) => ()
+            None => ()
+        }
+        // The queue is the event: H is queued.
+        go_head.tx.send(1)
+        ro _ = mutex_wait_queued(m, 1)
+        // The door is the event: B is stopped under the queue lock, before
+        // its publish.
+        mutex_wait_door_arm(m)
+        go_second.tx.send(1)
+        mut polls = 0
+        while polls < POLL_LIMIT && mutex_wait_door_peek() != DOOR_HELD {
+            polls = polls + 1
+        }
+        door_seen.store(mutex_wait_door_peek() == DOOR_HELD)
+        // O releases: one instruction on the word, then the queue lock B
+        // holds. The word is the event: its lock bit is gone.
+        release.tx.send(1)
+        polls = 0
+        while polls < POLL_LIMIT && (mutex_state_peek(m) & LOCKED) != 0 {
+            polls = polls + 1
+        }
+        word_seen.store((mutex_state_peek(m) & LOCKED) == 0)
+        // B goes: it publishes and looks at a free word with H queued.
+        mutex_wait_door_release()
+        // Whoever got m reports; main holds each inside until it has let
+        // the other go, so an overlap is seen, not raced through.
+        // The head goes first. The second waiter is let go only once the
+        // head is out: a second waiter that got in before the head then
+        // stays inside until the head arrives, and the head sees it.
+        mut let_second = false
+        mut turns = 0
+        while turns < POLL_LIMIT && !(got_head.load() && got_second.load() && let_second && !second_in.load()) {
+            turns = turns + 1
+            match got_head_c.rx.try_recv() {
+                Some(_) => {
+                    if head_in.load() && !got_head.load() {
+                        got_head.store(true)
+                        let_go_head.tx.send(1)
+                    }
+                }
+                None => ()
+            }
+            match got_second_c.rx.try_recv() {
+                Some(_) => {
+                    if second_in.load() {
+                        got_second.store(true)
+                    }
+                }
+                None => ()
+            }
+            if got_second.load() && got_head.load() && !head_in.load() && !let_second {
+                let_second = true
+                let_go_second.tx.send(1)
+            }
+        }
+        ()
+    }
+    mut ok = true
+    if !door_seen.load() {
+        println("BAD ORDER: the wait door never stopped the second waiter")
+        ok = false
+    }
+    if !word_seen.load() {
+        println("BAD ORDER: the word never lost its lock bit")
+        ok = false
+    }
+    if violation.load() {
+        println("VIOLATION: the second waiter took the word the release owed to the head")
+        ok = false
+    }
+    if !got_head.load() || !got_second.load() {
+        println("VIOLATION: a waiter never got the mutex")
+        ok = false
+    }
+    if mutex_waiter_count(m) != 0 {
+        println("VIOLATION: ${mutex_waiter_count(m)} waiter(s) left in the queue")
+        ok = false
+    }
+    if !m.try_lock() {
+        println("VIOLATION: the mutex is still held with every fiber done")
+        ok = false
+    } else {
+        m.unlock()
+    }
+    if ok {
+        println("handoff not barged ok")
+    }
+}
