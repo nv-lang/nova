@@ -1853,6 +1853,12 @@ export extern "nova" fn mutex_wait_queued(m Mutex, n int) -> int
 #realtime
 export extern "nova" fn mutex_wait_door_arm(m Mutex) -> ()
 
+/// Test door (the state word of `Mutex`; Vela X3): the word as it stands --
+/// bit 0 set: the mutex is held; bit 1 set: a waiter is queued. A fixture
+/// orders a step by it: "the release has subtracted the lock bit" is an
+/// event no other door reports. Observability only.
+export extern "nova" fn mutex_state_peek(m Mutex) -> int
+
 /// Where the wait door stands: 0 off, 1 armed, 2 the locker is stopped
 /// before its publish, 3 released.
 #realtime

@@ -29,8 +29,12 @@
 //
 // The deadline is the subject of the fixture: it is what turns the silent
 // hang into a line of diagnostics. Steps are ordered by runtime events
-// only: C by the queue (mutex_wait_queued), L by the door's report. The
-// bound of L's wait for the report is not a step of the order.
+// only: C by the queue (mutex_wait_queued), L by the door's report. L
+// waits for the report by sleeping, a millisecond at a time, for at most
+// STEP_MS: a count of plain reads is no bound on another thread's
+// scheduling (under load the poll ran out before main reached the door,
+// and the fixture blamed the order). The deadline passes only when main
+// got no CPU for STEP_MS.
 // NOVA_MAXPROCS 1 and up: C and L run on a worker thread, the body on main.
 
 module standalone.park_mutex_unlock_late_sleeper
@@ -42,8 +46,8 @@ import std.os.{exit_process}
 
 // Bit of the park door's report: the thread it armed is held right now.
 const HELD int = 16
-// Bound of the wait for the door's report.
-const POLL_LIMIT int = 100000000
+// Bound of the wait for the door's report, in sleeps of a millisecond.
+const STEP_MS int = 10000
 
 fn queued(m Mutex, go ChanRx[int], acquired AtomicBoolCell) -> () {
     match go.recv() {
@@ -62,7 +66,8 @@ fn late_sleeper(m Mutex, start ChanRx[int], acquired AtomicBoolCell, door_seen A
     // The event: main's thread is stopped inside the release of the queue
     // lock, the lock in hand.
     mut polls = 0
-    while polls < POLL_LIMIT && (park_door_peek() & HELD) == 0 {
+    while polls < STEP_MS && (park_door_peek() & HELD) == 0 {
+        1.to_millis().sleep()
         polls = polls + 1
     }
     door_seen.store((park_door_peek() & HELD) != 0)
@@ -102,7 +107,7 @@ fn main() {
     }
     mut ok = true
     if !door_seen.load() {
-        println("BAD ORDER: the park door never held the owner")
+        println("BAD ORDER: the park door did not hold the owner in ${STEP_MS} ms")
         ok = false
     }
     if !acquired_queued.load() || !acquired_sleeper.load() {

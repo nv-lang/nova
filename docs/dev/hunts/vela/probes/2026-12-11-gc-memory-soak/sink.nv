@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// X4b probe: a TCP server that answers every connection with a short HTTP
+// reply and closes it. The load is 3 requests per 5 s from curl.
+module x4b.sink
+
+import std.net.{SocketAddr, TcpListener, real_net}
+import std.io.{IoError}
+
+fn must[T](r Result[T, NetError]) -> T {
+    match r {
+        Ok(v) => v
+        Err(e) => panic("net: ${e}")
+    }
+}
+
+fn must_io[T](r Result[T, IoError]) -> T {
+    match r {
+        Ok(v) => v
+        Err(e) => panic("io: ${e}")
+    }
+}
+
+fn main() Io {
+    with Net = real_net() {
+        supervised {
+            spawn {
+                mut lst = must(TcpListener.bind(SocketAddr.loopback(0)))
+                println("READY ${lst.local_port()}")
+                mut buf []u8 = []u8.new()
+                buf.resize(8192, 0 as u8)
+                mut n int = 0
+                while n < 10000000 {
+                    mut conn = must(lst.accept())
+                    ro k = must_io(conn.read(buf))
+                    ro body = "hello-${n} bytes-${k}"
+                    ro reply = "HTTP/1.1 200 OK\r\nContent-Length: ${body.byte_len()}\r\nConnection: close\r\n\r\n${body}"
+                    mut bytes []u8 = reply.bytes()
+                    must_io(conn.write(bytes))
+                    conn.close()
+                    n = n + 1
+                }
+                lst.close()
+            }
+        }
+    }
+}

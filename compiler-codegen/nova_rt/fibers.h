@@ -941,6 +941,10 @@ static inline void nova_sched_unregister_pending(NovaFiberQueue* scope, int slot
 /* Plan 83.11 Ф.3: forward decls (definitions further down in this file). */
 
 static inline void _nova_sleep_via_driver(NovaFiberQueue* scope, int slot, nova_int ms);
+/* Vela В2: the wake-then-publication order of a driver / libuv sleep's
+ * close callback (defined in nova_sched.h, which follows this file). */
+static inline void nova_goready_publish(mco_coro* co,
+                                         void (*publish)(void*), void* publish_ctx);
 static inline void _nova_cancel_via_driver(NovaFiberQueue* scope);
 /* №398: targeted single-slot counterpart — see driver.h
  * NOVA_DRV_JOB_CANCEL_SLOT doc + nova_scope_deliver_cancel call site. */
@@ -4413,6 +4417,24 @@ static inline void nova_rethrow_scope_diag(const char* err_cstr, NovaThrowKind k
     nova_throw_ex(msg, suppressed);
 }
 
+/* Re-throw a scope's primary error out of the scope WITH its kind, its
+ * payload and its type id: a typed throw (Plan 83.10 -- `with Fail[int]`
+ * must fire), a panic (Plan 173 Ф.6 -- not degraded to a catchable USER),
+ * and a plain USER otherwise. One function for both halves of the record:
+ * the local branch of the join used to carry less than the cross-worker one
+ * (registry 221.1, the unhandled typed Fail printed as USER). */
+static inline void nova_rethrow_first_error(const char* err_cstr, NovaThrowKind kind,
+                                            void* payload, NovaTypeId tid,
+                                            NovaErrorChain* suppressed,
+                                            const NovaThrowSite* site,
+                                            const NovaThrowTrace* trace) {
+    if (kind == NOVA_THROW_USER_TYPED || kind == NOVA_THROW_PANIC) {
+        nova_rethrow_scope_diag(err_cstr, kind, payload, tid, suppressed, site, trace);
+    }
+    nova_rethrow_scope_diag(err_cstr, NOVA_THROW_USER, NULL, NOVA_TID_NONE,
+                            suppressed, site, trace);
+}
+
 /* Same-fiber переброс (supervised-guard, эмитится codegen'ом): активный
  * бакет принадлежит ЭТОМУ же файберу, throw-site и `?`-трасса в нём уже
  * верные — снимок не передаётся и ничего не перетирает. Сигнатура
@@ -5051,45 +5073,23 @@ static inline void nova_supervised_run_impl(NovaFiberQueue* q,
             }
             _nv_suppressed = _nv_aggf.error_suppressed;
         }
-        /* Plan 83.10 (2026-05-25): fix [M-83.10-armed-user-throw-routing].
-         * USER_TYPED re-throw must preserve payload + tid для typed handler
-         * dispatch. Без этого `with Fail[int]` handler не fires на main thread
-         * — main's nova_throw(str) bypasses dispatch chain.
-         *
-         * Local path: payload/tid stored в q->first_error_user_payload (TBD V2)
-         * либо нужны fields на local NovaFiberQueue. V1: typed throw на main
-         * thread go через _ff.error_user_payload TLS; atomic path для worker
-         * fiber typed throw routes here.
-         *
-         * Atomic path: read payload + tid от atomic fields. */
-        if (kind == NOVA_THROW_USER_TYPED && !q->first_error) {
-            /* Cross-worker typed throw. */
-            void* payload = _nv_afe_payload;
-            NovaTypeId tid = _nv_afe_tid;
-            nova_rethrow_scope_diag(err, NOVA_THROW_USER_TYPED, payload, tid, _nv_suppressed,
-                               &q->first_error_site, &q->first_error_trace);
-            /* unreachable */
-        }
-        /* Plan 173 Ф.6 (§4а, вскрыто panics-миграцией; D13/D414): PANIC
-         * ребёнка НЕ деградирует до ловимого USER при re-throw наружу из
-         * supervised — транспортируем nv_panic'ом (kind=PANIC сохранён:
-         * with-Fail не ловит, panics-клаузула/D13-класс различают). Тот же
-         * класс дефекта, что Ф.1 #1 (with-Fail глотал panic) — прежний
-         * plain nova_throw терял kind на этом сайте. */
-        {
-            NovaThrowKind _rk = q->first_error ? q->first_error_kind
-                                               : _nv_afe_kind;
-            if (_rk == NOVA_THROW_PANIC) {
-                void* payload = q->first_error ? q->first_error_payload : _nv_afe_payload;
-                NovaTypeId tid = q->first_error ? q->first_error_tid : _nv_afe_tid;
-                nova_rethrow_scope_diag(err, NOVA_THROW_PANIC, payload, tid, _nv_suppressed,
-                                   &q->first_error_site, &q->first_error_trace);
-                /* unreachable */
-            }
-        }
-        /* USER либо USER_TYPED (local — see note above): plain throw. */
-        nova_rethrow_scope_diag(err, NOVA_THROW_USER, NULL, NOVA_TID_NONE, _nv_suppressed,
-                           &q->first_error_site, &q->first_error_trace);
+        /* The primary error leaves the scope with its kind, payload and type
+         * id intact -- from whichever half recorded it, the scope's own
+         * (first_error_*) or a worker's (first_error_atomic_*), picked here
+         * once (nova_rethrow_first_error). Registry 221.1, "an unhandled
+         * typed Fail prints the USER landing": this tail used to keep the
+         * kind only on the cross-worker half (Plan 83.10) and to re-throw
+         * the local one as a plain USER throw, so a typed Fail recorded by
+         * the scope itself lost payload and type on its way out and the
+         * typed landing of effects.h was never reached. Plan 173 Ф.6
+         * (D13/D414): a child's PANIC is not degraded to a catchable USER
+         * either. */
+        nova_rethrow_first_error(err,
+                                 q->first_error ? q->first_error_kind : _nv_afe_kind,
+                                 q->first_error ? q->first_error_payload : _nv_afe_payload,
+                                 q->first_error ? q->first_error_tid : _nv_afe_tid,
+                                 _nv_suppressed,
+                                 &q->first_error_site, &q->first_error_trace);
     }
 }
 
@@ -5513,17 +5513,52 @@ static void _nova_sleep_timer_cb(uv_timer_t* h) {
     uv_close((uv_handle_t*)h, _nova_sleep_close_cb);
 }
 
-/* Close completed — handle fully released. Wake parked fiber. */
+/* The publication half of the libuv sleep's wake: CLOSED is what the
+ * sleeper's park predicate reads. */
+static void _nova_sleep_publish_libuv_closed(void* ctx) {
+    nova_aint_store(&((NovaSleepState*)ctx)->stage, NOVA_SLEEP_CLOSED);
+}
+
+/* Close completed — handle fully released. Wake parked fiber.
+ *
+ * The wake comes FIRST and the publication LAST, as in the driver's
+ * close_cb (Vela В2, nova_goready_publish in nova_sched.h). The sleeper
+ * leaves on the predicate CLOSED without taking any wake, so with CLOSED
+ * published first this callback then read a coroutine whose fiber had
+ * already returned, died and had its memory reused. Narrower here than
+ * on the driver: this runs on the sleeper's own loop thread, so the fiber
+ * is ahead of the callback only after a wake from another thread took it
+ * out of its park early (the cancel walk's bare wake) and its re-check
+ * found CLOSED. Everything read from the node -- scope, slot, waiter --
+ * is read before the publication, while the fiber cannot have left; the
+ * waiter is taken from the wait registry, the proof that the fiber is
+ * inside this wait. A cell that names another fiber, or none: the fiber
+ * has not joined yet (it will find CLOSED at its own re-check) or has
+ * left -- the publication alone is its whole wake. */
 static void _nova_sleep_close_cb(uv_handle_t* h) {
     NovaSleepState* st = (NovaSleepState*)h->data;
-    /* Plan 83.4.1: RELEASE-store предиката — park-predicate в
-     * _sleep_stage_is_closed читает с ACQUIRE и видит этот write. */
-    nova_aint_store(&st->stage, NOVA_SLEEP_CLOSED);
-    /* Vela В2: wake by pointer, with the registry as the proof that the
-     * waiter is the fiber that armed this sleep. A close that lands before
-     * the fiber joined (it will find CLOSED at its own re-check) leaves no
-     * token behind on a fiber that is not waiting. */
-    nova_sched_wake_expected(st->scope, st->slot, st->expected_co);
+    NovaFiberQueue* scope = st->scope;
+    int slot = st->slot;
+    mco_coro* expected = st->expected_co;
+    mco_coro* waiter = NULL;
+    if (scope && slot >= 0 &&
+        slot < __atomic_load_n(&scope->count, __ATOMIC_ACQUIRE)) {
+        NovaSchedState* sst = nova_sched_find_state(scope);
+        if (sst && slot < nova_sched_cap_acq(sst)) {
+            mco_coro** cell = nova_sched_parked_co_at(sst, slot);
+            if (cell) {
+                nova_sched_wait_lock(sst);
+                if (__atomic_load_n(cell, __ATOMIC_ACQUIRE) == expected)
+                    waiter = expected;
+                nova_sched_wait_unlock(sst);
+            }
+        }
+    }
+    if (waiter) {
+        nova_goready_publish(waiter, _nova_sleep_publish_libuv_closed, st);
+    } else {
+        _nova_sleep_publish_libuv_closed(st);
+    }
 }
 
 /* Plan 83.4.1 park-predicate: park-until возвращается ТОЛЬКО когда

@@ -212,12 +212,17 @@ static inline void _nova_goready_dispatch(mco_coro* co, NovaSpawnCtxBase* base) 
     int slot = base->_nova_worker_slot;
     if (mco_status(co) == MCO_DEAD) return;
     /* Test door, point 6: the fixture's own wake plays the waker that
-     * holds a foreign lock -- the dispatch is owed to its release. */
+     * holds a foreign lock -- the dispatch is owed to its release. The
+     * door is read and written by whatever threads wake fibers; two wakers
+     * may both see it armed, so its fields are accessed atomically
+     * (registry 221.1, the test door's scope word; a plain compare of the
+     * scope against a plain store of it was a data race between two
+     * wakers -- the process exit note and the driver's sleep close_cb). */
     if (__atomic_load_n(&_nova_test_park_door_state.armed, __ATOMIC_ACQUIRE) ==
             NOVA_TEST_PARK_DOOR_DEFER_WAKE &&
-        (void*)co != _nova_test_park_door_state.scope) {
+        (void*)co != __atomic_load_n(&_nova_test_park_door_state.scope, __ATOMIC_ACQUIRE)) {
         __atomic_store_n(&_nova_test_park_door_state.armed, 0, __ATOMIC_RELEASE);
-        _nova_test_park_door_state.scope = (void*)co;
+        __atomic_store_n(&_nova_test_park_door_state.scope, (void*)co, __ATOMIC_RELEASE);
         __atomic_store_n(&_nova_test_park_door_state.observations,
                          NOVA_TEST_PARK_DOOR_OBS_DEFERRED, __ATOMIC_RELEASE);
         nova_fiber_state_cas(co, NOVA_FIBER_STATE_IDLE, NOVA_FIBER_STATE_READY_DEFERRED);
@@ -460,8 +465,8 @@ static inline void nova_sched_cancel_pending_slot(NovaFiberQueue* scope, int slo
 static inline void _nova_test_park_door(int point, NovaFiberQueue* scope,
                                         int slot, mco_coro* co) {
     if (__atomic_load_n(&_nova_test_park_door_state.armed, __ATOMIC_ACQUIRE) != point) return;
-    if (_nova_test_park_door_state.scope != (void*)scope ||
-        _nova_test_park_door_state.slot != slot) return;
+    if (__atomic_load_n(&_nova_test_park_door_state.scope, __ATOMIC_ACQUIRE) != (void*)scope ||
+        __atomic_load_n(&_nova_test_park_door_state.slot, __ATOMIC_ACQUIRE) != slot) return;
     int obs = NOVA_TEST_PARK_DOOR_OBS_FIRED;
     if (point == NOVA_TEST_PARK_DOOR_BEFORE_WAIT ||
         point == NOVA_TEST_PARK_DOOR_TOKEN_CANCEL) {
@@ -550,7 +555,8 @@ static inline nova_unit nova_fn_park_door_release(void) {
     __atomic_fetch_add(&_nova_test_park_door_state.releases, 1, __ATOMIC_ACQ_REL);
     if (__atomic_exchange_n(&_nova_test_park_door_state.observations, 0, __ATOMIC_ACQ_REL) &
         NOVA_TEST_PARK_DOOR_OBS_DEFERRED) {
-        nova_goready_dispatch_pending((mco_coro*)_nova_test_park_door_state.scope);
+        nova_goready_dispatch_pending((mco_coro*)__atomic_load_n(
+            &_nova_test_park_door_state.scope, __ATOMIC_ACQUIRE));
     }
     return NOVA_UNIT;
 }

@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT try_acquire never refused ok
+//
+// Carrier for the non-blocking take of a Semaphore (sync_semaphore.h,
+// _nova_sem_try_take; registry 221.1, "Semaphore.try_acquire() refuses a
+// permit that is there"; Vela X3). The take reads the word, checks that a
+// permit is there and nobody is queued, and makes one CAS on the word it
+// read. A CAS that fails because the word changed under it -- another fiber
+// released or took a permit in between -- is not "no permit": the take has
+// to read again. A take that returns "no permit" on a failed CAS refuses
+// admission while permits are free (an HTTP 503 from a listener whose
+// inflight semaphore of 1024 was almost empty).
+//
+//   four fibers on different workers, each ROUNDS times:
+//     try_acquire() -- Some: release at once; None: count a refusal.
+//
+// No fiber holds a permit across a step and nothing ever queues, so the
+// word always holds at least INITIAL - WORKERS + 1 permits (for the take:
+// INITIAL - WORKERS): a refusal can never be honest. Invariant: the count
+// of refusals is 0.
+//
+// The donors do the same: Go cansemacquire (runtime/sema.go) and glibc's
+// sem_trywait repeat the CAS until it wins or the count reads 0.
+
+module standalone.semaphore_try_acquire_no_false_refusal
+
+import std.runtime.sync.{Semaphore, AtomicIntCell}
+import std.concurrency.nvchan.{Chan}
+
+const INITIAL int = 1024
+const WORKERS int = 4
+const ROUNDS int = 200000
+
+fn hammer(mut sem Semaphore, start ChanRx[int], refused AtomicIntCell) -> () {
+    match start.recv() {
+        Some(_) => ()
+        None => ()
+    }
+    mut i = 0
+    while i < ROUNDS {
+        match sem.try_acquire() {
+            Some(consume p) => p.release()
+            None => refused.store(refused.load() + 1)
+        }
+        i = i + 1
+    }
+}
+
+fn main() {
+    mut sem = Semaphore.new(INITIAL)
+    ro start = Chan[int].new(1)
+    ro refused = AtomicIntCell.new(0)
+    supervised {
+        spawn { hammer(sem, start.rx, refused) }
+        spawn { hammer(sem, start.rx, refused) }
+        spawn { hammer(sem, start.rx, refused) }
+        spawn { hammer(sem, start.rx, refused) }
+        start.tx.send(1)
+        start.tx.send(1)
+        start.tx.send(1)
+        start.tx.send(1)
+        ()
+    }
+    mut ok = true
+    ro n = refused.load()
+    if n != 0 {
+        println("VIOLATION: ${n} of ${WORKERS * ROUNDS} try_acquire() calls refused a free permit")
+        ok = false
+    }
+    if sem.available_permits() != INITIAL {
+        println("VIOLATION: ${sem.available_permits()} permits left, ${INITIAL} expected")
+        ok = false
+    }
+    if ok {
+        println("try_acquire never refused ok")
+    }
+}
