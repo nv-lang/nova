@@ -1437,7 +1437,29 @@
 #   per-module CU emission (module units, shared header, static instances) and the
 #   scope write journal replacing the HashMap clones (codegen ~36 s -> ~2.4 s on
 #   Canopus; 930 conformance artifacts byte-identical). Measured on the merged tree.
-lines=70463
+# Vela rework base (2026-12-12, bb/vela-rework-base, measured by `wc -l` on 95d34d689,
+# along the first parents from 69c2dbc16 where the file was at this 70463):
+#   emit_c 70463 -> 70577 (+114). The growth is the eight-invariant rework and the
+#   round after it; the four largest parts are named so that the diff is read with
+#   them in mind:
+#   +92 8f262cc52 (+216/-124), cf8e4b845 (+11/-3), 3b7265751 (+14/-2): OnceCell and
+#       Lazy wait through the one runtime entry and wake by pointer (V2, V6); a body
+#       that left by CANCEL poisons the cell. One emitter path, rewritten.
+#   +36 fe086da6c (+42/-6) and +15 c6165f372: the supervised statement runs its last
+#       expression before the join; a mutable local read by a detach body is one cell.
+#       Both are the class of a codegen defect, each with a fixture.
+#   +69 bb43b103b (+76/-7): the spawned-fiber context mirror checks its 17 fields
+#       against NovaSpawnCtxBase by a static assert.
+#   -38 the select line (54b592c9b, 02ae15434, 200984cb6, 6d68a5159): +124/+29/+111/-80.
+#   The rest is the value-sum and park/wake work that came in with the two waves
+#   (+7 -2 d01477ed5, +12 efae191aa, +25/-25 d688be088 and its twin, and the D488
+#   series, which nets about zero). The D488 commits appear twice in the history
+#   because the waves were merged, not because the lines are duplicated.
+#   No dead code or duplicate was found in the growth by reading the four named
+#   parts; the remaining commits were counted, not read line by line.
+#   This base does not carry the 0.1.14 candidate (+649 there), so the two raises
+#   do not add up: the 0.1.15 line starts from the larger of the two after the merge.
+lines=70577
 # 2026-12-11, СТРОКА `xfer=247` УДАЛЕНА: она не была метрикой. Родилась
 #   2026-09-26 как `fer=247` -- обломок соседней `infer=247` при слиянии, -- и
 #   2026-12-05 переименована в `xfer=247`, будто это отдельная метрика. Страж
