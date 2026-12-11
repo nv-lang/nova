@@ -111,13 +111,22 @@ summarize() { # <output file> -> warnings, codes
     codes=$(grep -o -E '\b[EW]_[A-Z0-9_]+\b' "$1" | awk '!seen[$0]++' | head -n 3 | paste -sd ' ' -)
 }
 
-verdict_of() { # <rc> -> PASS | FAIL
-    if [ "$1" -eq 0 ]; then printf 'PASS'; else printf 'FAIL'; fi
+verdict_of() { # <rc> -> PASS | FAIL | TIMEOUT
+    # 124 is the limit taking the command down: nothing was judged, so it is
+    # neither PASS nor FAIL and must not be filed as a FAIL.
+    if [ "$1" -eq 0 ]; then printf 'PASS'
+    elif [ "$1" -eq 124 ]; then printf 'TIMEOUT (снят пределом, вердикта нет)'
+    else printf 'FAIL'; fi
 }
 
 # A FAIL of the default mode is a regression, unless the entry is known-blocked.
+# A TIMEOUT is never green: the entry was not judged at all.
 counts_for_exit() { # <entry> <verdict> -> 0 when it must stay green
-    [ "$2" = FAIL ] || return 1
+    case "$2" in
+        TIMEOUT*) return 0 ;;
+        FAIL) ;;
+        *) return 1 ;;
+    esac
     case "$known_blocked" in *" $1 "*) return 1 ;; esac
     return 0
 }
@@ -142,7 +151,9 @@ for entry in "${examples[@]}"; do
     out="$scratch/logs/check-$entry.out"
     (cd "$repo" && NOVA_CACHE=0 timeout "$timeout_secs" "$nova_bin" \
         check "$polaris/examples/$entry/src/main.nv") >"$out" 2>&1
-    add_row "$entry" "$?" "$out"
+    rc=$?
+    # rc 124: taken down by the limit, the entry was not judged (see verdict_of).
+    add_row "$entry" "$rc" "$out"
 done
 
 if [ "$do_build" -eq 1 ]; then
@@ -151,7 +162,9 @@ if [ "$do_build" -eq 1 ]; then
     rm -f "$bin"
     (cd "$repo" && NOVA_CACHE=0 timeout "$timeout_secs" "$nova_bin" \
         build "$polaris/examples/03-json-api/src/main.nv" --toolchain clang -o "$bin") >"$out" 2>&1
-    add_row "03-json-api(build)" "$?" "$out"
+    rc=$?
+    # rc 124: taken down by the limit, the entry was not judged (see verdict_of).
+    add_row "03-json-api(build)" "$rc" "$out"
     if [ -x "$bin" ]; then
         bin_note="$bin ($(du -h "$bin" | cut -f1), not started)"
     else

@@ -218,9 +218,9 @@
   {
     "path": "scripts/tools/novac-e1-smoke.sh",
     "pattern": "oracle-selector",
-    "count": 3,
-    "lines_sha256": "1c09045196436a79cecca3c4970580a176fe58356badc9a47e54444a896c51a0",
-    "reason": "Existing Oracle compatibility/bootstrap diagnostic or compiler selector; not a normative expected-behavior judge.",
+    "count": 5,
+    "lines_sha256": "10b88833d70594812c329a9af6a7d5e2dfc64fb0e14db1aef1062745e3a6d7e6",
+    "reason": "Existing Oracle compatibility/bootstrap diagnostic or compiler selector; not a normative expected-behavior judge. Updated 2026-12-11: the selector now prefers the tree own nova-cli build over the shared cached oracle.path; still a selector, no new Oracle use as a judge.",
     "due": "Reclassify or replace before promoting this guard to required CI; preserve separately authorized compatibility tests."
   },
   {
