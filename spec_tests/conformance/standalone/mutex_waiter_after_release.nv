@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT waiter after release ok
+//
+// Carrier for the second window of the Mutex's state word (sync_primitives.h,
+// _nova_mutex_acquire_slow; Vela X3): the release that lands between a
+// waiter's attempt on the word and its publish. That release saw no waiter
+// and wakes nobody; the mutex is free while a fiber is about to queue for
+// it. The waiter publishes that it waits and then looks at the word again:
+// a free word is taken, under the queue lock, and the waiter never parks.
+// A waiter that publishes and parks without that look sleeps for good.
+//
+//   main (the supervised body): takes m, arms the wait door, lets W start.
+//   W: lock() -- the word is taken; the slow path takes the queue lock, its
+//     attempt on the word fails, and the door stops W's thread right there,
+//     before the publish.
+//   main: reads the door (2 = W is stopped), unlocks -- one instruction on
+//     the word, no waiter queued, nobody woken -- and lets W go.
+//   W: publishes, looks, takes the free mutex.
+//   D: 1.5 s later W must have taken m; if not, a line of diagnostics and
+//     exit_process(1) -- a waiter parked on a free mutex prints nothing.
+//
+// The door is the event: the release runs only while W is stopped before
+// its publish. The deadline is the subject of the fixture. The bound of
+// main's wait for the door is not a step of the order.
+// NOVA_MAXPROCS 1 and up: W runs on a worker thread, the body on main.
+
+module standalone.mutex_waiter_after_release
+
+import std.runtime.sync.{Mutex, AtomicBoolCell, mutex_wait_door_arm, mutex_wait_door_peek, mutex_wait_door_release, mutex_waiter_count}
+import std.concurrency.nvchan.{Chan}
+import std.time.duration
+import std.os.{exit_process}
+
+// The wait door's report: the locker is stopped before its publish.
+const HELD int = 2
+// Bound of the wait for the door's report.
+const POLL_LIMIT int = 100000000
+
+fn waiter(m Mutex, go ChanRx[int], acquired AtomicBoolCell) -> () {
+    match go.recv() {
+        Some(_) => ()
+        None => ()
+    }
+    consume g = m.lock()
+    acquired.store(true)
+}
+
+fn watchdog(acquired AtomicBoolCell) -> () {
+    1500.to_millis().sleep()
+    if !acquired.load() {
+        println("waiter LOST: it parked on a free mutex after its publish")
+        exit_process(1)
+    }
+}
+
+fn main() {
+    ro m = Mutex.new()
+    ro go = Chan[int].new(1)
+    ro acquired = AtomicBoolCell.new(false)
+    ro door_seen = AtomicBoolCell.new(false)
+
+    supervised {
+        spawn { waiter(m, go.rx, acquired) }
+        spawn { watchdog(acquired) }
+        consume g = m.lock()
+        mutex_wait_door_arm(m)
+        go.tx.send(1)
+        // The door is the event: W is stopped between its attempt on the
+        // word and its publish.
+        mut polls = 0
+        while polls < POLL_LIMIT && mutex_wait_door_peek() != HELD {
+            polls = polls + 1
+        }
+        door_seen.store(mutex_wait_door_peek() == HELD)
+        // The release sees no waiter: the word is free, nobody is woken.
+        g.unlock()
+        mutex_wait_door_release()
+        ()
+    }
+    mut ok = true
+    if !door_seen.load() {
+        println("BAD ORDER: the wait door never stopped the waiter")
+        ok = false
+    }
+    if !acquired.load() {
+        println("VIOLATION: the waiter never took the free mutex")
+        ok = false
+    }
+    if mutex_waiter_count(m) != 0 {
+        println("VIOLATION: ${mutex_waiter_count(m)} waiter(s) left in the queue")
+        ok = false
+    }
+    if !m.try_lock() {
+        println("VIOLATION: the mutex is still held with every fiber done")
+        ok = false
+    } else {
+        m.unlock()
+    }
+    if ok {
+        println("waiter after release ok")
+    }
+}

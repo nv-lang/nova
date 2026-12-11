@@ -89,12 +89,58 @@ typedef struct NovaSemaphoreWaiter {
  *
  * NOT reentrant acquire: calling acquire() while already holding a permit is
  * not tracked. Deadlock possible if permits exhausted and caller re-acquires. */
+/* The semaphore's state word (the same scheme as the Mutex's): the low bits
+ * are the available permits, bit 62 says a waiter is queued. The word is THE
+ * count: s->mu guards the queue only, and only the slow paths take it.
+ *
+ *   acquire():  a load and one CAS (permits -> permits - n). One atomic
+ *               instruction when a permit is there and nobody queues for it.
+ *   release():  one xadd. On the way with no waiter it is the whole release.
+ *
+ * The WAITING bit is what keeps the fast path from jumping the queue: a
+ * take succeeds only on a word without it, and while a waiter is queued the
+ * permits are handed over under s->mu, in arrival order (FIFO fairness).
+ * Why the release is a locked instruction and not a store -- the same hole
+ * and the same carriers as for the Mutex (sync_primitives.h, the state word
+ * of the Mutex). Rule В3: a waiter publishes the bit under s->mu BEFORE the
+ * park that releases s->mu. */
+#define NOVA_SEM_WAITING     ((nova_int)0x4000000000000000LL)
+#define NOVA_SEM_PERMITS_MAX ((nova_int)0x3FFFFFFFFFFFFFFFLL)
+
+/* Rule В4: the slow path tries on the word this many times, then queues --
+ * the Mutex's rule and bound (sync_primitives.h, NOVA_MUTEX_SPIN_ATTEMPTS). */
+#define NOVA_SEM_SPIN_ATTEMPTS 1024
+
 typedef struct {
-    nova_park_mutex_t          mu;       /* guards permits + waiter list */
-    nova_int              permits;  /* current available permits (int64_t) */
+    nova_park_mutex_t          mu;       /* guards the waiter list */
+    nova_int              st;       /* NOVA_SEM_WAITING | available permits */
     NovaSemaphoreWaiter*  head;     /* FIFO front */
     NovaSemaphoreWaiter*  tail;     /* FIFO back */
 } Nova_Semaphore;
+
+/* The available permits: the word without its waiter bit. */
+static inline nova_int _nova_sem_permits(const Nova_Semaphore* s) {
+    return __atomic_load_n(&s->st, __ATOMIC_ACQUIRE) & ~NOVA_SEM_WAITING;
+}
+
+/* One attempt to take n permits: only on a word that has them and says no
+ * waiter is queued (FIFO: a waiter would be jumped). */
+static inline nova_bool _nova_sem_try_take(Nova_Semaphore* s, nova_int n) {
+    nova_int old = __atomic_load_n(&s->st, __ATOMIC_ACQUIRE);
+    if (old < n || old > NOVA_SEM_PERMITS_MAX) return false;
+    nova_int expected = old;
+    return __atomic_compare_exchange_n(&s->st, &expected, old - n, false,
+                                       __ATOMIC_ACQUIRE, __ATOMIC_RELAXED);
+}
+
+/* Under s->mu: the queue is empty -- the word stops saying a waiter is
+ * queued. An exchange, not a store: a fast release may be adding a permit
+ * to the word right now. Every path that unlinks the last waiter ends in
+ * _nova_sem_wake_waiters, which calls it. */
+static inline void _nova_sem_waiting_clear(Nova_Semaphore* s) {
+    if (!s->head)
+        __atomic_fetch_and(&s->st, ~NOVA_SEM_WAITING, __ATOMIC_ACQ_REL);
+}
 
 /* Forward-declare timer callback (defined after Nova_Semaphore). */
 static void _nova_sem_tlf_timer_cb(uv_timer_t* h);
@@ -114,7 +160,7 @@ static inline Nova_Semaphore* Nova_Semaphore_static_new(nova_int permits) {
     }
     Nova_Semaphore* s = (Nova_Semaphore*)nova_alloc_uncollectable(sizeof(Nova_Semaphore));
     nova_park_mutex_init(&s->mu);
-    s->permits = permits;
+    __atomic_store_n(&s->st, (nova_int)permits, __ATOMIC_RELAXED);
     s->head    = NULL;
     s->tail    = NULL;
     return s;
@@ -141,16 +187,19 @@ static inline void _nova_sem_wake_waiters(Nova_Semaphore* s, NovaDWake* dw) {
     while (s->head) {
         NovaSemaphoreWaiter* w = s->head;
         /* FIFO: stop if head needs more permits than available. */
-        if (s->permits < w->permits_needed) break;
+        if (_nova_sem_permits(s) < w->permits_needed) break;
         mco_coro* co = w->co;
-        /* Transfer permits — deducted before wake (waiter does NOT re-check). */
-        s->permits -= w->permits_needed;
+        /* Transfer permits — deducted before wake (waiter does NOT re-check).
+         * An exchange: a fast release adds to the same word. */
+        __atomic_fetch_add(&s->st, -(nova_int)w->permits_needed, __ATOMIC_ACQ_REL);
         _nova_sem_dequeue(s, w);
         w->outcome = NOVA_WAIT_READY;
         /* Nullify tlf_handle->waiter so timer_cb becomes no-op on timeout race. */
         if (w->tlf_handle) w->tlf_handle->waiter = NULL;
         _nova_dwake_add(dw, co);
     }
+    /* The last waiter is gone: the word stops saying a waiter is queued. */
+    _nova_sem_waiting_clear(s);
 }
 
 /* ── acquire_n(n) ──────────────────────────────────────────────────────────
@@ -184,39 +233,56 @@ static inline nova_unit Nova_Semaphore_method_acquire_n(Nova_Semaphore* s, nova_
         nova_throw(nova_str_from_cstr(
             "Semaphore.acquire_n: n must be >= 1"));
     }
-    nova_park_mutex_lock(&s->mu);
-    /* Fast path: no waiters AND enough permits (maintains FIFO — don't jump queue). */
-    if (s->head == NULL && s->permits >= n) {
-        s->permits -= n;
-        nova_park_mutex_unlock(&s->mu);
-        return NOVA_UNIT;
+    /* The fast path: one CAS on the word. Rule В4: NOVA_SEM_SPIN_ATTEMPTS
+     * more tries, then the queue. */
+    if (_nova_sem_try_take(s, n)) return NOVA_UNIT;
+    if (_nova_sync_may_spin()) {
+        for (int attempt = 0; attempt < NOVA_SEM_SPIN_ATTEMPTS; attempt++) {
+            if (_nova_sem_try_take(s, n)) return NOVA_UNIT;
+            _nova_sync_spin_pause();
+        }
     }
+
     if (_nova_active_slot < 0) {
         /* Not a fiber: nothing to park, nobody holds a pointer to wake --
-         * poll with a bound, then sleeping. Same fairness as the fast path:
-         * no permits while the queue is non-empty. */
-        nova_park_mutex_unlock(&s->mu);
+         * poll with a bound, then sleeping. Same fairness as the word: no
+         * permits while the queue is non-empty. */
         for (int attempt = 0;; attempt++) {
             _nova_wait_thread_sleep(_nova_wait_poll_pause(attempt, -1));
             nova_park_mutex_lock(&s->mu);
-            if (s->head == NULL && s->permits >= n) {
-                s->permits -= n;
+            if (s->head == NULL && _nova_sem_permits(s) >= n) {
+                __atomic_fetch_add(&s->st, -(nova_int)n, __ATOMIC_ACQ_REL);
                 nova_park_mutex_unlock(&s->mu);
                 return NOVA_UNIT;
             }
             nova_park_mutex_unlock(&s->mu);
         }
     }
-    /* Fiber path: enqueue at tail and park. */
+    /* Fiber path: queue at tail under s->mu and park.
+     *
+     * Publish the waiter bit, THEN look at the permits -- the one order
+     * that cannot miss a release. A release's add that ran before the
+     * publish found no waiter and wakes nobody, but its permits are in the
+     * word, and the look after the publish takes them. An add that runs
+     * after the publish finds the bit and hands the permits over under
+     * s->mu, which this waiter holds until its park has switched out. */
     NovaSemaphoreWaiter w;
     w.co              = mco_running();
     w.scope           = _nova_active_scope;
     w.slot            = _nova_active_slot;
     w.next            = NULL;
-    w.prev            = s->tail;
     w.permits_needed  = n;
     w.outcome         = NOVA_WAIT_WAITING;
     w.tlf_handle      = NULL;
+    nova_park_mutex_lock(&s->mu);
+    __atomic_fetch_or(&s->st, NOVA_SEM_WAITING, __ATOMIC_ACQ_REL);
+    if (s->head == NULL && _nova_sem_permits(s) >= n) {
+        __atomic_fetch_add(&s->st, -(nova_int)n, __ATOMIC_ACQ_REL);
+        _nova_sem_waiting_clear(s);
+        nova_park_mutex_unlock(&s->mu);
+        return NOVA_UNIT;
+    }
+    w.prev = s->tail;
     if (s->tail) s->tail->next = &w;
     else         s->head = &w;
     s->tail = &w;
@@ -258,8 +324,18 @@ static inline nova_unit Nova_Semaphore_method_release_n(Nova_Semaphore* s, nova_
             "Semaphore.release_n: n must be >= 1"));
     }
     NOVA_DWAKE(dw);
+    /* The fast path: one locked instruction, the whole release when nobody
+     * queues. */
+    nova_int got = __atomic_add_fetch(&s->st, (nova_int)n, __ATOMIC_ACQ_REL);
+    if ((got & ~NOVA_SEM_WAITING) > NOVA_SEM_PERMITS_MAX) {
+        __atomic_fetch_add(&s->st, -(nova_int)n, __ATOMIC_ACQ_REL);
+        Nova_Fail_fail(nova_str_from_cstr(
+            "Semaphore.release_n: permits overflow"));
+        nova_throw(nova_str_from_cstr(
+            "Semaphore.release_n: permits overflow"));
+    }
+    if (!(got & NOVA_SEM_WAITING)) return NOVA_UNIT;
     nova_park_mutex_lock(&s->mu);
-    s->permits += n;
     /* Won under s->mu, dispatched after its release. */
     _nova_sem_wake_waiters(s, &dw);
     NOVA_DWAKE_EXIT(s, &dw, nova_park_mutex_unlock(&s->mu));
@@ -273,15 +349,9 @@ static inline nova_unit Nova_Semaphore_method_release(Nova_Semaphore* s) {
 
 /* ── try_acquire_raw() (private bridge for try_acquire) ─────────────────────────────────────────────────────── */
 static inline nova_bool Nova_Semaphore_method_try_acquire_raw(Nova_Semaphore* s) {
-    nova_park_mutex_lock(&s->mu);
-    /* Fair: only fast-path if no waiters (don't jump the queue). */
-    if (s->head == NULL && s->permits > 0) {
-        s->permits--;
-        nova_park_mutex_unlock(&s->mu);
-        return true;
-    }
-    nova_park_mutex_unlock(&s->mu);
-    return false;
+    /* One attempt on the word: fair by construction (no take on a word
+     * that says a waiter is queued). */
+    return _nova_sem_try_take(s, 1);
 }
 
 /* ── ptr_as_int() ──────────────────────────────────────────────────────
@@ -306,23 +376,24 @@ static inline nova_bool Nova_Semaphore_method_acquire_for(Nova_Semaphore* s,
     int64_t nanos = *(int64_t*)timeout;
     if (nanos <= 0) return Nova_Semaphore_method_try_acquire_raw(s);
 
-    /* Fast path: check immediately before any timer setup. */
-    nova_park_mutex_lock(&s->mu);
-    if (s->head == NULL && s->permits > 0) {
-        s->permits--;
-        nova_park_mutex_unlock(&s->mu);
-        return true;
+    /* Fast path: one CAS on the word, before any timer setup. Rule В4: a
+     * bounded number of tries, then the deadline path. */
+    if (_nova_sem_try_take(s, 1)) return true;
+    if (_nova_sync_may_spin()) {
+        for (int attempt = 0; attempt < NOVA_SEM_SPIN_ATTEMPTS; attempt++) {
+            if (_nova_sem_try_take(s, 1)) return true;
+            _nova_sync_spin_pause();
+        }
     }
+    int64_t deadline = time_monotonic_ns() + nanos;
 
     if (_nova_active_slot < 0) {
         /* Not a fiber: poll with a bound until the deadline. */
-        nova_park_mutex_unlock(&s->mu);
-        int64_t deadline = time_monotonic_ns() + nanos;
         for (int attempt = 0;; attempt++) {
             _nova_wait_thread_sleep(_nova_wait_poll_pause(attempt, deadline - time_monotonic_ns()));
             nova_park_mutex_lock(&s->mu);
-            if (s->head == NULL && s->permits > 0) {
-                s->permits--;
+            if (s->head == NULL && _nova_sem_permits(s) > 0) {
+                __atomic_fetch_add(&s->st, -(nova_int)1, __ATOMIC_ACQ_REL);
                 nova_park_mutex_unlock(&s->mu);
                 return true;
             }
@@ -335,9 +406,21 @@ static inline nova_bool Nova_Semaphore_method_acquire_for(Nova_Semaphore* s,
     uint64_t delay_ms = (uint64_t)((nanos + 999999LL) / 1000000LL);
     if (delay_ms == 0) delay_ms = 1;
 
-    /* Allocate timer state on heap (libuv owns until close_cb frees). */
+    /* Publish the waiter bit, THEN look at the permits (the order of
+     * acquire_n). Under s->mu from here on: the park releases it. */
+    nova_park_mutex_lock(&s->mu);
+    __atomic_fetch_or(&s->st, NOVA_SEM_WAITING, __ATOMIC_ACQ_REL);
+    if (s->head == NULL && _nova_sem_permits(s) > 0) {
+        __atomic_fetch_add(&s->st, -(nova_int)1, __ATOMIC_ACQ_REL);
+        _nova_sem_waiting_clear(s);
+        nova_park_mutex_unlock(&s->mu);
+        return true;
+    }
+
+    /* Allocate timer state on heap (libuv owns until close_cb). */
     NovaSemaphoreTLFHandle* handle = (NovaSemaphoreTLFHandle*)malloc(sizeof(NovaSemaphoreTLFHandle));
     if (!handle) {
+        _nova_sem_waiting_clear(s);
         nova_park_mutex_unlock(&s->mu);
         fprintf(stderr, "nova: Semaphore.acquire_for: malloc failed\n");
         abort();
@@ -415,7 +498,7 @@ static inline nova_int nova_fn_sem_waiter_count(Nova_Semaphore* s) {
 }
 
 static inline nova_int Nova_Semaphore_method_available_permits(const Nova_Semaphore* s) {
-    return (nova_int)__atomic_load_n(&s->permits, __ATOMIC_RELAXED);
+    return _nova_sem_permits(s);
 }
 
 /* ── Timer callback (fires when acquire_for timeout expires) ───────────
