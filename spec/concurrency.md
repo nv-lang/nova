@@ -167,7 +167,10 @@ a child's result, wait for it in a nested scope. If the scope is
 cancelled or times out after the value was computed, the scope returns
 the cancel or the timeout, not that value. This rule also applies to
 `parallel for`. In 0.1.14 a final expression that produces a value runs
-after all children have joined.
+after all children have joined. The rule judges by belonging to the body,
+not by the shape of the last line: a statement, a value-producing
+expression, a tail block `{ ...; v }` with everything inside it, and a
+tail arm of `match` or `if` with its body all count.
 [Evaluation order test](../spec_tests/conformance/standalone/supervised_trailing_parfor_placement.nv).
 
 Suspending a fiber lets the runtime run other fibers.
