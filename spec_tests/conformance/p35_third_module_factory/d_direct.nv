@@ -1,0 +1,13 @@
+// Registry 221.1 (plan 279 P35), the third module: it imports the FACTORY
+// `make` of module A and does not import the type `P35Tri` at all.
+//
+// BEFORE the fix the returned closure was called through module B's
+// signature: the table of "what a fn returns" was keyed by the bare name
+// `make`, two modules declared it, and the last one's row won -- `45` for
+// the argument 300, with no diagnostic. The call to `make` itself reached
+// module A's symbol; only the shape of the result was another module's.
+module p35_third_module_factory.d_direct
+
+import t1.{make as make_a}
+
+export fn from_direct(x int) -> int => make_a()(x)

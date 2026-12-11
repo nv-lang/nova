@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// EXPECT_STDOUT chan-end:sent Some(1) tail Some(8) flagged Some(true)
+//
+// Plan 279 P17 (D441 §2 item 3, D493 §4 as amended 2026-12-08): a closure
+// that captures ONLY a channel end carries no marker — `ChanWriter[T]` /
+// `ChanReader[T]` are in the share whitelist next to the `#share` types,
+// `Atomic*` and `Mutex`, whatever the number of holders. The ends are
+// synchronized by construction (D91), so the alias is safe.
+//
+// BEFORE P17 the marker inference read the type of a destructured name as
+// the type of the WHOLE value: `ro { tx, rx } = Channel[int].new(4)` gave
+// `tx` the pair itself, which is not share — `Managed`, and with the frame
+// still holding `rx` the closure was marked. The same closure passed to
+// `excl_run` refused with `E_FIBER_UNSAFE_ARG` ("carries the marker effect
+// `Exclusive`"); the direct `spawn` form — with `E_FIBER_UNSAFE_CALL`.
+// Both channel ends refuse so; an annotated end (`ro tx ChanWriter[bool] =
+// ..`) passed. Negative sides:
+// neg/exclusive_chan_end_plus_state_neg.nv (an end together with a `mut`
+// cell), neg/exclusive_unknown_ro_neg.nv (the class of an unread type).
+//
+// Both ways an end reaches a closure are here: destructured from
+// `Channel.new`, and a parameter of the frame the closure is created in
+// (`ro { tx, rx } = ..` in a handler, a task closing over `tx`).
+//
+// Switched: the check runs only with NOVA_EXCLUSIVE=1; without it this file
+// compiles and runs the same.
+//
+//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
+
+module standalone.exclusive_chan_end_pos
+
+// A slot that forbids the marker: a marked closure is refused here (D3).
+fn excl_run(task fn() forbid Exclusive -> ()) -> () {
+    supervised {
+        spawn {
+            task()
+        }
+    }
+}
+
+// The Polaris shape: the end is a parameter, the closure is created in a
+// frame that still holds it.
+fn excl_route(ran_tx ChanWriter[bool]) -> () {
+    excl_run(|| { ro _ = ran_tx.try_send(true) })
+}
+
+// The Polaris shape on its own: `excl_route` keeps the end as a parameter
+// of its own frame while the closure is created in it, and this frame still
+// holds the reader of the same channel.
+fn excl_flagged() -> Option[bool] {
+    ro { tx, rx } = Channel[bool].new(4)
+    excl_route(tx)
+    ro flagged = rx.recv()
+    return flagged
+}
+
+fn main() {
+    // Destructured ends: the frame keeps `rx` while `tx` is captured, and
+    // the other way round. The value the receiving closure reads is proved
+    // by what is left to the frame: of `7, 8` the closure takes one, so the
+    // frame's own read gets `8`.
+    ro { tx, rx } = Channel[int].new(4)
+    excl_run(|| { ro _ = tx.send(1) })
+    ro got = rx.recv()
+    excl_run(|| { ro _ = tx.send(7) })
+    excl_run(|| { ro _ = tx.send(8) })
+    excl_run(|| { ro _ = rx.recv() })
+    ro tail = rx.recv()
+    print("chan-end:sent ${got} tail ${tail} ")
+
+    ro flagged = excl_flagged()
+    println("flagged ${flagged}")
+}

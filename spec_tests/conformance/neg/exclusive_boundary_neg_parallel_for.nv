@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Plan 279 E3 (D493 §4), pair `exclusive_boundary`, entry point (a)
+// PARAMETER under the second boundary form, `parallel for`: the loop body
+// calls a fn parameter whose row neither forbids the marker nor carries a
+// row variable with a bound — Д5, `E_FIBER_UNSAFE_CALL`. The third form,
+// `detach`, is neg/exclusive_boundary_neg_param.nv; `spawn` is
+// neg/exclusive_marker_transit_neg.nv.
+// Switched: fires only with `NOVA_EXCLUSIVE=1`; `// ENV` does not reach the
+// type check, so the caller sets the variable:
+//
+//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
+
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+
+module neg.exclusive_boundary_neg_parallel_for
+
+fn excl_each(item int, visit fn(int) -> ()) {
+    parallel for excl_i in 0..item {
+        visit(excl_i)
+    }
+}
+
+fn main() {
+    excl_each(4, fn(_x int) {})
+}

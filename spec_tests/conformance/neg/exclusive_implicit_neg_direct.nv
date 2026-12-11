@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Plan 279 E3 (D493), pair `exclusive_implicit`, negative side (D4): a
+// closure over a boxed mut primitive is created outside the fiber boundary
+// and called inside it. The frame keeps the binding after the closure is
+// created, so the capture has more than one holder and the marker is
+// inferred.
+//
+// E3 (D493, amendment 2026-12-08): `excl_g` is used after its creation
+// inside the `spawn` body, so it outlives the frame statement that created
+// it — the frame and the closure both hold `excl_acc`, the marker is
+// inferred, and the boundary refuses the call (D4, `E_FIBER_UNSAFE_CALL`).
+// Before E3 Oracle was silent here (registry 221.1 No. 866). Switched: fires
+// only with `NOVA_EXCLUSIVE=1` — `// ENV` does not reach the type check, so
+// the caller sets the variable:
+//
+//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
+
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+
+module neg.exclusive_implicit_neg_direct
+
+fn main() {
+    mut excl_acc = 0
+    ro excl_g = || { excl_acc += 1 }
+    supervised {
+        spawn {
+            excl_g()
+        }
+    }
+}

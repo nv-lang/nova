@@ -1,0 +1,16 @@
+// Registry 221.1 (plan 279 P27), module A. The control: a generic SUM of the
+// same simple name in two modules -- the shape the No.1030 detector knew
+// before this fix. It must keep working.
+module p27_same_name_fn_newtype.shape_a
+
+export type P27Shape[T] enum
+    | Held(int)
+    | Other(T)
+
+export fn shape_make() -> P27Shape[int] => Held(300)
+
+export fn shape_held(s P27Shape[int]) -> int =>
+    match s {
+        Held(n) => n
+        Other(n) => n
+    }

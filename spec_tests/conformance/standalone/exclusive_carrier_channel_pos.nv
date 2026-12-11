@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// EXPECT_STDOUT carrier-channel:clean
+//
+// Plan 279, wave 3, point 4 (entry point (б) CHANNEL, D441 §3, with a NAMED
+// carrier): the channel's element is a type-carrier whose row variable is
+// bounded against the marker — `ExclHandler[E forbid Exclusive]`. The
+// carrier is judged as the fn type it stands for, so the `send` — the
+// boundary point — accepts a clean value. Before wave 3 the refusal of the
+// same channel without the bound printed an EMPTY row
+// (`the channel's element row `` has no `forbid Exclusive``): a carrier was
+// not rendered as its fn type.
+// Negative sides:
+// neg/exclusive_carrier_channel_neg_unproven.nv (a carrier without the bound),
+// neg/exclusive_carrier_channel_neg_marked.nv (a marked value).
+// The closure is not executed on the receiving side: `Option[fn]` of a
+// channel does not compile in C on Oracle today (see
+// standalone/exclusive_channel_forbid_pos.nv).
+//
+// Switched: the check runs only with NOVA_EXCLUSIVE=1; without it this file
+// compiles and runs the same.
+//
+//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
+
+module standalone.exclusive_carrier_channel_pos
+
+type ExclHandler[E forbid Exclusive] fn(int) E -> int
+
+fn main() {
+    ro h ExclHandler = fn(x int) -> int { x + 1 }
+    ro { tx, rx } = Channel[ExclHandler].new(4)
+    tx.send(h)
+    tx.close()
+    ro _ = rx
+    println("carrier-channel:clean")
+}

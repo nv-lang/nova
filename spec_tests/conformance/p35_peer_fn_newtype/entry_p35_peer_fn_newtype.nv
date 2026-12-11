@@ -1,0 +1,28 @@
+// Registry 221.1 (plan 279 P35): a `priv(file)` type of two peer files is
+// each file's own -- the fn shape behind a newtype over a fn type, and the
+// layout of a generic named tuple. Third file of the folder-module
+// `conformance.p35_peer_fn_newtype`; `peer_a.nv` declares
+// `P35PeerHandler fn(int) -> int` and `P35PeerPair(first, second)`,
+// `peer_b.nv` the same names as `fn(i8) -> int` and `(second, first)`.
+//
+// The C of a call: in peer A `NOVA_CLOS_CALL_ii(h, x)`, in peer B a cast to
+// `(void*, int8_t)`; before the fix both were cast to `(void*, int8_t)`.
+module conformance.p35_peer_fn_newtype
+
+test "P35: a handler of peer A is called by the signature peer A declares" {
+    assert(peer_run_a(300) == 301)
+    assert(peer_run_a(300) != 45)
+}
+
+test "P35: a handler of peer B is called by the signature peer B declares" {
+    assert(peer_run_b(100 as i8) == 101)
+}
+
+test "P35: a named tuple of peer A is read in the order peer A declares" {
+    assert(peer_first_a() == 300)
+    assert(peer_first_a() != 1)
+}
+
+test "P35: a named tuple of peer B is read in the order peer B declares" {
+    assert(peer_second_b() == 2)
+}

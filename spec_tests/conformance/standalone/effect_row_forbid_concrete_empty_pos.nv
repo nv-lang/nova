@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// EXPECT_STDOUT row:empty=1
+//
+// Plan 279 E3 (D493 §3): an EMPTY concrete row closed by `forbid` alone —
+// `fn() forbid Exclusive -> ()`, the contract form of the Polaris target view
+// (plan 279, "Целевой вид Polaris"). Wave 3 (owner's decision 2026-12-08):
+// no comma is written before `forbid` in any row, empty or not; the comma is
+// refused: neg/effect_row_forbid_comma_neg.nv.
+
+module standalone.effect_row_forbid_concrete_empty_pos
+
+fn excl_take(g fn() forbid Exclusive -> int) -> int => g()
+
+fn main() {
+    println("row:empty=${excl_take(fn() -> int { 1 })}")
+}

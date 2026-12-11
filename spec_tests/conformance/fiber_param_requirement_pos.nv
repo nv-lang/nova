@@ -6,11 +6,16 @@
 //   1. `p238f3_seed_helper`'s parameter `g` is REQUIRED (rule 1 — called
 //      directly by name inside its own `spawn` body); passing a closure
 //      that captures nothing dangerous (`ro` state only) is legal.
+//      Plan 279 (D493, amendment 2026-12-08): the slot of a value executed
+//      in a fiber body has to forbid the marker itself, so `g` is written
+//      `fn() forbid Exclusive -> ()`; a parameter without the forbid is
+//      `Undecided` on the boundary (D5).
 //   2. `p238f3_seed_middleware`'s parameter `f` is required TRANSITIVELY
 //      (rule 2 — forwarded, unchanged, into the helper's own required
 //      `g`) — the owner's own example shape (`middleware(f) → helper(g)`).
 //      Passing the same Safe closure through the forwarding wrapper is
-//      legal too.
+//      legal too. The forwarding parameter carries the same row: a marked
+//      argument is refused at the call site of the wrapper (D3).
 //   3. `#fiber_safe` — explicit marker on an extern (no-body) fn's
 //      parameter, the ONLY boundary inference cannot reach on its own (no
 //      visible body). No such case exists in the corpus today (measured,
@@ -19,7 +24,7 @@
 
 module spec_tests.conformance
 
-fn p238f3_seed_helper(g fn() -> ()) {
+fn p238f3_seed_helper(g fn() forbid Exclusive -> ()) {
     supervised {
         spawn {
             g()
@@ -27,7 +32,7 @@ fn p238f3_seed_helper(g fn() -> ()) {
     }
 }
 
-fn p238f3_seed_middleware(f fn() -> ()) {
+fn p238f3_seed_middleware(f fn() forbid Exclusive -> ()) {
     p238f3_seed_helper(f)
 }
 
@@ -39,7 +44,7 @@ fn p238f3_seed_middleware(f fn() -> ()) {
 // («undefined nova_fn_p238f3_run_on_worker») — фикстура даёт телу заглушку;
 // проверяется ровно то же: атрибут на параметре функционального типа виден
 // проверке передачи, вывод внутрь тела не нужен.
-export fn p238f3_run_on_worker(#fiber_safe task fn() -> ()) -> () => task()
+export fn p238f3_run_on_worker(#fiber_safe task fn() forbid Exclusive -> ()) -> () => task()
 
 test "p238f3: passing a Safe closure directly into a required parameter — legal (rule 1)" {
     ro shared_count = 42

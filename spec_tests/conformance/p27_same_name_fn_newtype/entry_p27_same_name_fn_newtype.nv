@@ -1,0 +1,64 @@
+// Registry 221.1 (plan 279 P27): a type name that two modules declare is
+// each module's own -- for EVERY kind that gets a C representation, not only
+// for sums and records.
+//
+// File order. `entry_` sorts after `plain_*`, `shape_*`, `slot_*` and before
+// `tuple_*`; a collision is judged by module, so the order of these files
+// must not matter, and the pairs are read by their module, never by place.
+// The pre-scan that the fix re-keyed used to keep the LAST declaration of a
+// name in `module.items`, so before the fix the signature that won was the
+// one of the later file: the first test calls module A's handler and expects
+// A's signature.
+//
+// BEFORE, three kinds of declaration shared one C identity across modules:
+//   * a newtype over a fn type (generic over a row variable or plain), and
+//     an alias of one: the table of fn shapes was keyed by the bare name, so
+//     a call in module A was cast to module B's signature. A declared
+//     `fn(int) -> int`, B `fn(i8) -> int`: the argument 300 was cut to 44, the
+//     handler returned 45 where its own declaration gives 301. The C compiled
+//     without a diagnostic; clang refuses only the pairs whose C types are
+//     not implicitly convertible (`int` -> `str`), which is luck, not a check.
+//   * a generic named tuple: one mono instance name for both layouts, the
+//     fields read in the other module's order (300 read back as 1);
+//   * a generic sum or record: NOT affected -- the No.1030 detector saw them.
+//
+// // The C of a call: in module A it is `NOVA_CLOS_CALL_ii(h, x)` -- the
+// `nova_int (*)(void *, nova_int)` closure -- in module B a cast to
+// `(void*, int8_t)`; before the fix both were cast to `(void*, int8_t)`.
+module p27_same_name_fn_newtype.entry_p27_same_name_fn_newtype
+
+import slot_a.{slot_run, slot_make}
+import slot_b.{slot_run as slot_run_b, slot_make as slot_make_b}
+import plain_a.{plain_run, plain_make, relay_run, relay_make}
+import plain_b.{plain_run as plain_run_b, plain_make as plain_make_b}
+import plain_b.{relay_run as relay_run_b, relay_make as relay_make_b}
+import tuple_a.{pair_make as pair_make_a, pair_first}
+import tuple_b.{pair_make as pair_make_b, pair_second}
+import shape_a.{shape_make as shape_make_a, shape_held as shape_held_a}
+import shape_b.{shape_make as shape_make_b, shape_held as shape_held_b}
+
+test "P27: a row-only fn type declared in two modules is called by its own module's signature" {
+    // 300 does not fit an i8: through B's signature the handler would get 44.
+    assert(slot_run(slot_make(), 300) == 301)
+    assert(slot_run_b(slot_make_b(), 100 as i8) == 101)
+}
+
+test "P27: a plain newtype over a fn type declared in two modules is called by its own module's signature" {
+    assert(plain_run(plain_make(), 300) == 301)
+    assert(plain_run_b(plain_make_b(), 100 as i8) == 101)
+}
+
+test "P27: an alias of a fn newtype declared in two modules is called by its own module's signature" {
+    assert(relay_run(relay_make(), 300) == 301)
+    assert(relay_run_b(relay_make_b(), 100 as i8) == 101)
+}
+
+test "P27: a generic named tuple declared in two modules keeps its own field order" {
+    assert(pair_first(pair_make_a()) == 300)
+    assert(pair_second(pair_make_b()) == 2)
+}
+
+test "P27 control: a generic sum declared in two modules keeps its own variants" {
+    assert(shape_held_a(shape_make_a()) == 300)
+    assert(shape_held_b(shape_make_b()) == 3)
+}

@@ -1,0 +1,15 @@
+// Registry 221.1 (plan 279 P35), CONTROL for `p35_peer_fn_newtype`: the
+// folder-module has ONE peer file, so the `priv(file)` names are declared
+// once and nothing collides. The answers are those of the fixture.
+module conformance.p35_control_peer
+
+priv(file) type P35CtlHandler fn(int) -> int
+
+export fn ctl_run(x int) -> int {
+    ro h P35CtlHandler = fn(x int) -> int { x + 1 }
+    h(x)
+}
+
+test "P35 control: one peer in the package, one declaration of the name" {
+    assert(ctl_run(300) == 301)
+}

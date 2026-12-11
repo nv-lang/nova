@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// EXPECT_STDOUT vi:42
+//
+// Registry 221.1 (plan 279, stream P14), neighbour of
+// chan_fn_value_call_pos: the element is `fn() -> int` (`NovaClos_vi`),
+// received and called OUTSIDE a `spawn` — the same `while Some(f)` form
+// with no fiber capture in between.
+
+module standalone.chan_fn_ret_value_pos
+
+fn main() Io -> () {
+    ro { tx, rx } = Channel[fn() forbid Exclusive -> int].new(4)
+    tx.send(|| { 40 + 2 })
+    tx.close()
+    while Some(f) = rx.recv() { println("vi:${f()}") }
+}

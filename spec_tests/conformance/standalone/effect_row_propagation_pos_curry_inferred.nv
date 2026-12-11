@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// EXPECT_STDOUT io
+//
+// Plan 279 Э1.д (D493 §2), currying without a turbofish: `twice[E effects]`
+// passes its own fn-parameter to `run[E effects](f)`, both calls infer. The
+// outer call instantiates `twice`'s `E` with `Io`, the inner one
+// instantiates `run`'s `E` from `twice`'s parameter — one hop, the caller's
+// row variable naming the callee's. Compare effect_row_propagation_pos_curry
+// (the same hops spelled `twice[Io](io_fn)` / `run[E](f)`).
+module standalone.effect_row_propagation_pos_curry_inferred
+
+fn run[E effects](f fn() E -> ()) E -> () {
+    f()
+}
+
+fn twice[E effects](f fn() E -> ()) E -> () => run(f)
+
+fn io_fn() Io -> () {
+    println("io")
+}
+
+fn main() Io -> () {
+    twice(io_fn)
+}

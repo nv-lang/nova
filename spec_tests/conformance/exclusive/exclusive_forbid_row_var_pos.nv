@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Plan 279 E3 (D493 §3–§4, amendment 2026-12-08), pair
+// `exclusive_forbid_row_var`, positive side: the proof of a parameter is a
+// row variable with the bound — `serve[E forbid Exclusive](h fn([]u8) E ->
+// int)`. The same contract as `forbid Exclusive` in the concrete row
+// (exclusive_forbid_pos.nv), spelled on the bound: D493 §2 names both forms
+// as the proof a boundary requires, and the Polaris carrier
+// `Handler[E forbid Exclusive]` has this shape.
+//
+// E3 (NOVA_EXCLUSIVE=1): what passes at the call and at the `detach`:
+//   - a clean named handler — its row is its own;
+//   - a clean closure literal — no alias is captured, no marker is inferred.
+// The row of the argument instantiates `E` (plan 279 E1.d) and nothing else
+// is declared to the caller: a callee whose row variable forbids the marker
+// does not hand it on (D493 §4). A marked handler:
+// neg/exclusive_forbid_row_var_neg_marked.nv (`E_FIBER_UNSAFE_ARG`).
+//
+// Switched: the contract is judged only with NOVA_EXCLUSIVE=1; without it the
+// file compiles and runs the same.
+//
+//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
+
+module conformance.exclusive
+
+fn excl_serve_row[E forbid Exclusive](h fn([]u8) E -> int) Detach -> () {
+    detach {
+        ro excl_hit = h([])
+        ro _ = excl_hit
+    }
+}
+
+fn excl_counter(req []u8) -> int {
+    ro excl_n = req.len()
+    excl_n + 1
+}
+
+test "exclusive_forbid_row_var: clean named fn into the bound's contract" {
+    excl_serve_row(excl_counter)
+    runtime.drain_orphans()
+}
+
+test "exclusive_forbid_row_var: clean closure literal into the bound's contract" {
+    excl_serve_row(fn(_req []u8) -> int { 1 })
+    runtime.drain_orphans()
+}

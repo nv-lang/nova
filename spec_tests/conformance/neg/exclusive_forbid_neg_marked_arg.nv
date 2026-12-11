@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Plan 279 E3 (D493 §3), pair `exclusive_forbid`, negative side (D3): a
+// marked fn value is passed to a `forbid Exclusive` contract.
+//
+// E3 (D493 §3, amendment 2026-12-08): the row of the argument is read at
+// the call against the contract of the parameter; a written `Exclusive` is
+// refused (D3, `E_FIBER_UNSAFE_ARG`). Before E3 Oracle was silent. Switched:
+// fires only with `NOVA_EXCLUSIVE=1`.
+
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_ARG
+
+module neg.exclusive_forbid_neg_marked_arg
+
+fn excl_take(g fn() forbid Exclusive -> ()) {}
+
+fn excl_marked() Exclusive -> () {}
+
+fn main() {
+    excl_take(excl_marked)
+}

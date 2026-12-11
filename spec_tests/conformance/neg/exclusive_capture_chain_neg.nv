@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Plan 279 E3 (D493 §4), pair `exclusive_capture_chain`, negative side
+// (D4): a closure captured a fn value whose row carries `Exclusive`. The
+// marker travels with the value through the capture, so the outer closure is
+// marked too and is rejected at the boundary.
+//
+// E3 (D493 §4, amendment 2026-12-08): `excl_inner`'s row carries a written
+// `Exclusive`; the outer closure captures it and is marked through the
+// capture, so the boundary refuses `excl_outer()` (D4,
+// `E_FIBER_UNSAFE_CALL`). Before E3 Oracle was silent. Switched: fires only
+// with `NOVA_EXCLUSIVE=1`.
+
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+
+module neg.exclusive_capture_chain_neg
+
+fn excl_marked() Exclusive -> () {}
+
+fn main() {
+    ro excl_inner = excl_marked
+    ro excl_outer = || { excl_inner() }
+    supervised {
+        spawn {
+            excl_outer()
+        }
+    }
+}

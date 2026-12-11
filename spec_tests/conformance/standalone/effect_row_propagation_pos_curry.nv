@@ -1,0 +1,22 @@
+// EXPECT_STDOUT io
+//
+// Plan 279 Э1.д (D493 §2): one hop — `twice[E effects]` passes its own
+// fn-parameter to `run[E](f)`. The caller's row variable names the callee's:
+// `run[E](f)` instantiates `run`'s `E` with `twice`'s, nothing is inferred
+// from a call graph, and `twice[Io](io_fn)` carries `Io` to `main`, which
+// declares it.
+module standalone.effect_row_propagation_pos_curry
+
+fn run[E effects](f fn() E -> ()) E -> () {
+    f()
+}
+
+fn twice[E effects](f fn() E -> ()) E -> () => run[E](f)
+
+fn io_fn() Io -> () {
+    println("io")
+}
+
+fn main() Io -> () {
+    twice[Io](io_fn)
+}

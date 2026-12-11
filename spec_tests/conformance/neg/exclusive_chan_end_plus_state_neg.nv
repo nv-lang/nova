@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Plan 279 P17 (D493 §4, amendment 2026-12-08), the other side of
+// standalone/exclusive_chan_end_pos.nv: a channel end in a capture does not
+// make the capture safe. The closure below holds `n`, a `mut` cell without
+// `#share`, next to the end; the frame touches `n` after the closure is
+// created, so the cell has two holders and the marker is inferred — the end
+// being in the share whitelist (D441 §2 item 3) says nothing about `n`.
+// The refusal is on the argument, D3. Without the `n += 1` line the same
+// closure passes (the positive fixture).
+//
+// Switched: fires only with `NOVA_EXCLUSIVE=1`.
+//
+//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
+
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_ARG
+
+module neg.exclusive_chan_end_plus_state_neg
+
+fn excl_run(task fn() forbid Exclusive -> ()) -> () {
+    ro _ = task
+}
+
+fn main() {
+    ro { tx, rx } = Channel[int].new(4)
+    mut n = 0
+    ro count = || {
+        n += 1
+        ro _ = tx.send(n)
+    }
+    // nova:expect E_FIBER_UNSAFE_ARG -- `count` captured the `mut` cell `n` next to the channel end: the marker was inferred
+    excl_run(count)
+    n += 2
+    ro _ = rx
+}

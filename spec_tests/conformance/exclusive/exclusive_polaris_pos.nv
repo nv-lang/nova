@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Plan 279 E3 (D493, amendment 2026-12-08), pair `exclusive_polaris`, clean
+// halves. Forms are the `*-clean` probes of plan 279 "Oracle — база
+// проверки": the five ways a functional value reaches a fiber boundary
+// (D441 §3), each with a clean value.
+//
+// E3 (NOVA_EXCLUSIVE=1, industry model): a boundary requires a PROVEN slot, so
+// the carriers carry the proof — the target view of Polaris (plan 279):
+//   - spawn_direct: unchanged, E3 does not alter the direct boundary;
+//   - detach, post_counter: `handler fn() forbid Exclusive -> ()`;
+//   - queue: `tasks []fn() forbid Exclusive -> ()`;
+//   - slot: `task fn() forbid Exclusive -> ()`.
+// The same code with a slot that has no prohibition is `Undecided` even with a
+// clean closure: neg/exclusive_polaris_neg_queue_clean_unproven.nv,
+// _slot_clean_unproven.nv, _detach_clean_unbounded.nv,
+// _post_counter_clean_unbounded.nv. Alias halves: neg/exclusive_polaris_neg_*.
+
+module conformance.exclusive
+
+type ExclTasks value priv {
+    tasks []fn() forbid Exclusive -> ()
+}
+
+fn ExclTasks.new() -> ExclTasks => { tasks: [] }
+
+fn ExclTasks mut @add(task fn() forbid Exclusive -> ()) -> @ {
+    @tasks.push(task)
+}
+
+fn ExclTasks mut @drain() {
+    for excl_t in @tasks {
+        ro excl_task = excl_t
+        supervised {
+            spawn {
+                excl_task()
+            }
+        }
+    }
+}
+
+type ExclSlot value {
+    task fn() forbid Exclusive -> ()
+}
+
+fn excl_drain(bg ExclSlot) {
+    ro excl_task = bg.task
+    supervised {
+        spawn {
+            excl_task()
+        }
+    }
+}
+
+fn excl_noop() -> () {}
+
+fn excl_serve(handler fn() forbid Exclusive -> ()) Detach -> () {
+    detach {
+        handler()
+    }
+}
+
+fn excl_serve_counter(handler fn([]u8) forbid Exclusive -> int) Detach -> () {
+    detach {
+        ro _ = handler([])
+    }
+}
+
+test "exclusive_polaris: spawn_direct clean — ro primitive captured" {
+    ro excl_hits = 0
+    supervised {
+        spawn {
+            ro _ = excl_hits
+        }
+    }
+    assert(excl_hits == 0)
+}
+
+test "exclusive_polaris: detach clean — empty closure through a proven parameter" {
+    excl_serve(|| {})
+    runtime.drain_orphans()
+}
+
+test "exclusive_polaris: post_counter clean — handler not touching outer state" {
+    excl_serve_counter(fn(_req []u8) -> int { 1 })
+    runtime.drain_orphans()
+}
+
+test "exclusive_polaris: queue clean — task list of a proven row, drained in spawns" {
+    mut excl_bg = ExclTasks.new()
+    excl_bg.add(|| {})
+    excl_bg.drain()
+}
+
+test "exclusive_polaris: slot clean — fn field of a proven row" {
+    ro excl_bg = ExclSlot { task: excl_noop }
+    excl_drain(excl_bg)
+}

@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Plan 279 E3 (D493 §3–§4, amendment 2026-12-08), pair
+// `exclusive_carrier`, negative side (D3): a marked closure is passed to a
+// parameter whose type is a NAMED carrier of an fn type — `Handler[E forbid
+// Exclusive] fn(int) E -> int`, the shape of Polaris's `Handler`. The
+// carrier is judged as the fn type it stands for, so its contract is the
+// contract of the slot (same code as neg/exclusive_forbid_neg_marked_arg.nv,
+// where the row is written inline). Before plan 279 P9 the pass read the
+// name without expanding it and was silent here.
+// The clean halves: exclusive/exclusive_carrier_pos.nv. A marked value
+// stored into a carrier field: neg/exclusive_carrier_neg_field.nv; a chain
+// of method calls: neg/exclusive_carrier_neg_chain.nv; a boundary behind an
+// unproven carrier: neg/exclusive_carrier_neg_boundary.nv.
+// Switched: fires only with `NOVA_EXCLUSIVE=1`.
+
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_ARG
+
+module neg.exclusive_carrier_neg_marked_arg
+
+type Handler[E forbid Exclusive] fn(int) E -> int
+
+fn excl_get(h Handler[]) -> () {
+    ro _ = h(1)
+}
+
+fn main() {
+    mut acc = 1
+// nova:expect E_FIBER_UNSAFE_ARG -- the carrier Handler[E forbid Exclusive] forbids the marker, and the closure holds an alias of `acc`
+    excl_get(fn(x int) -> int { acc += x; acc })
+}

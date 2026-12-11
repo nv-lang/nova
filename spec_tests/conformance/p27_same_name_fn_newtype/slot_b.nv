@@ -1,0 +1,11 @@
+// Registry 221.1 (plan 279 P27), module B. The same simple name as in
+// `slot_a.nv`, another signature: here the handler takes an `i8`.
+module p27_same_name_fn_newtype.slot_b
+
+export type P27Handler[E forbid Exclusive] fn(i8) E -> int
+
+export fn slot_run(h P27Handler, x i8) -> int {
+    h(x)
+}
+
+export fn slot_make() -> P27Handler => fn(x i8) -> int { x as int + 1 }

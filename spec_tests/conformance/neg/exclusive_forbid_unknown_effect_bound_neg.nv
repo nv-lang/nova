@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// EXPECT_COMPILE_ERROR E_FORBID_UNKNOWN_EFFECT
+//
+// Plan 279 E3 (D493 §3): the same resolution for the bound of a row variable
+// — `[E forbid Exclusiv]` is a typo, not a contract. The concrete row:
+// neg/exclusive_forbid_unknown_effect_neg.nv.
+//
+// Switched: fires only with `NOVA_EXCLUSIVE=1`; `// ENV` does not reach the
+// type check, so the caller sets the variable.
+
+module neg.exclusive_forbid_unknown_effect_bound_neg
+
+// nova:expect E_FORBID_UNKNOWN_EFFECT -- `[E forbid Exclusiv]`: no effect of that name (D493 §3)
+fn run[E forbid Exclusiv](f fn() E -> ()) E -> () => f()
+
+fn main() -> () {
+    ()
+}

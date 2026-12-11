@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Plan 279 E3 (D493 §2, §4, amendment 2026-12-08), pair
+// `exclusive_carrier`, negative side (D5, entry point (a) of D441 §3): a
+// fn parameter is called inside a fiber boundary, and its type is a NAMED
+// carrier whose row variable is unbounded — `Open[E effects] fn(int) E ->
+// int`. The expanded slot has no `forbid Exclusive` and no bound to prove
+// it, so the parameter is `Undecided` even for a clean argument. Before
+// plan 279 P9 the name was not expanded and the boundary was silent; the
+// same parameter written inline refused (`E_FIBER_UNSAFE_CALL`).
+// The proven half (a carrier with the bound `[E forbid Exclusive]`):
+// exclusive/exclusive_carrier_pos.nv. Switched: `NOVA_EXCLUSIVE=1`.
+
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+
+module neg.exclusive_carrier_neg_boundary
+
+type Open[E effects] fn(int) E -> int
+
+fn excl_drive(h Open[]) Detach -> () {
+    spawn {
+        // nova:expect E_FIBER_UNSAFE_CALL -- D5: the carrier parameter has no bound proving its row; the inline row refuses the same way
+        ro _ = h(1)
+    }
+}
+
+fn excl_clean(x int) -> int {
+    x + 1
+}
+
+fn main() Detach -> () {
+    excl_drive(excl_clean)
+    runtime.drain_orphans()
+}

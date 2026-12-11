@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Plan 279 E3 (D493 §3–§4, amendment 2026-12-08), pair
+// `exclusive_carrier`, negative side (D3, entry point (d) of D441 §3): a
+// marked closure is stored into a record field whose type is a NAMED carrier
+// with a contract — `h Handler` for `Handler[E forbid Exclusive] fn(int) E
+// -> int`. The bare name is expanded with the carrier's own bound. Before
+// plan 279 P9 the field's contract was not judged.
+// Switched: fires only with `NOVA_EXCLUSIVE=1`.
+
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_ARG
+
+module neg.exclusive_carrier_neg_field
+
+type Handler[E forbid Exclusive] fn(int) E -> int
+type Slot value { h Handler }
+
+fn main() {
+    mut acc = 1
+// nova:expect E_FIBER_UNSAFE_ARG -- a marked closure stored into the carrier field `h`
+    ro slot = Slot { h: fn(x int) -> int { acc += x; acc } }
+    ro _ = slot.h(1)
+}

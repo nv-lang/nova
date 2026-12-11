@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// EXPECT_STDOUT if: 2 3 match: 1 handler:5
+//
+// Plan 279 P15: what a named fn returns is judged on its branches. A fn
+// whose tail — or `return` — is an `if` / `match` returns the value of one
+// of its branches; the frame's verdict is the worst of their rows (the
+// `bump()` shape of standalone/exclusive_bump_pos.nv, per branch). Before
+// P15 the branching expression itself was read as a value of the frame,
+// which has no row: `Unknown`, and every call of such a fn was an
+// unproven slot — `E_FIBER_UNSAFE_ARG` / `E_FIBER_UNSAFE_CALL` on a clean
+// factory with two branches.
+//
+// A handler literal that is the tail of its fn (`effect Counter { .. }`
+// as the returned value, `std.testing.handlers.mut_clock`) is the value of
+// that frame's `return`, the same as a closure: it leaves the frame, and a
+// local alias it holds has one holder after the return.
+//
+// Switched: the check runs only with NOVA_EXCLUSIVE=1.
+//
+//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
+
+module standalone.exclusive_returned_branch_pos
+
+type Counter effect {
+    fn read() -> int
+}
+
+fn read_counter() Counter -> int => Counter.read()
+
+fn excl_use(f fn() forbid Exclusive -> int) {
+    supervised {
+        spawn { print(" ${f()}") }
+    }
+}
+
+fn excl_if(base int, c bool) -> fn() -> int {
+    if c {
+        || { base + 1 }
+    } else {
+        || { base + 2 }
+    }
+}
+
+fn excl_else_if(base int, c int) -> fn() -> int {
+    if c == 0 {
+        || { base }
+    } else if c == 1 {
+        || { base * 3 }
+    } else {
+        || { 0 }
+    }
+}
+
+fn excl_match(base int, c bool) -> fn() -> int => match c {
+    true => || { base }
+    false => || { base * 2 }
+}
+
+fn excl_counter(base int, c bool) -> Effect[Counter] {
+    mut excl_state = base
+    return if c {
+        effect Counter {
+            read() -> int => { excl_state += 1; excl_state }
+        }
+    } else {
+        effect Counter {
+            read() -> int => 0
+        }
+    }
+}
+
+fn main() Io -> () {
+    print("if:")
+    excl_use(excl_if(1, true))
+    excl_use(excl_else_if(1, 1))
+    print(" match:")
+    excl_use(excl_match(1, true))
+    ro excl_h = excl_counter(4, true)
+    supervised {
+        with Counter = excl_h {
+            spawn { print(" handler:${read_counter()}") }
+        }
+    }
+    println("")
+}

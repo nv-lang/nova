@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Plan 279, wave 3, point 4 (entry point (в) HANDLER with a NAMED carrier):
+// the handler is a carrier instance over a MARKED closure: it captures a fn
+// value whose row carries `Exclusive` (a named fn's own row), and the marker
+// travels with the capture (D493 §4). The handler of a `with` around a
+// boundary is refused by its row — the one code of this cause. Positive side:
+// standalone/exclusive_carrier_handler_pos.nv.
+//
+// Switched: fires only with NOVA_EXCLUSIVE=1; `// ENV` does not reach the
+// type check, so the caller sets the variable:
+//
+//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
+
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+
+module neg.exclusive_carrier_handler_neg_marked
+
+type ExclHandler[E forbid Exclusive] fn(int) E -> int
+
+fn excl_marked() Exclusive -> () {}
+
+fn main() {
+    ro excl_inner = excl_marked
+    ro h ExclHandler = fn(x int) -> int { excl_inner(); x }
+    supervised {
+        // nova:expect E_FIBER_UNSAFE_CALL -- the handler `h` carries the marker: a boundary sits under the `with` (D493 §4)
+        with Fail[int] = h {
+            spawn {
+                println("child")
+            }
+        }
+    }
+}

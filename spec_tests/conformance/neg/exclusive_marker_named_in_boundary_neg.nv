@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Plan 279 E3 (D493 §4), pair `exclusive_marker_transit`, negative side: a
+// NAMED fn written `Exclusive` is called inside a fiber boundary. Its row
+// carries the marker, so the boundary refuses it (D4, `E_FIBER_UNSAFE_CALL`).
+// Before E3 the row was inert and this very code was the positive of the
+// pair — the baseline silence `Exclusive` exists to end (probe `marker`).
+// The positive of the pair is the proven parameter: see
+// exclusive_boundary_pos.nv, `forbid Exclusive` contract.
+// Switched: fires only with `NOVA_EXCLUSIVE=1`; `// ENV` does not reach the
+// type check, so the caller sets the variable:
+//
+//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
+
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+
+module neg.exclusive_marker_named_in_boundary_neg
+
+fn excl_marked() Exclusive -> () {}
+
+fn main() {
+    supervised {
+        spawn {
+            excl_marked()
+        }
+    }
+}

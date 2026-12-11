@@ -1,0 +1,23 @@
+// Registry 221.1 (plan 279 P27), module A. The same shape without the row
+// variable: a plain newtype over a fn type, declared here AND in
+// `plain_b.nv` under one simple name with different signatures.
+module p27_same_name_fn_newtype.plain_a
+
+export type P27Plain fn(int) -> int
+
+export fn plain_run(h P27Plain, x int) -> int {
+    h(x)
+}
+
+export fn plain_make() -> P27Plain => fn(x int) -> int { x + 1 }
+
+// The same fn shape behind a second name: an alias of `P27Plain`, declared
+// here AND in `plain_b.nv`. An alias has no C-side collision (D381 does not
+// qualify it), so its fn shape is the only thing that keeps the two apart.
+export type P27Relay alias P27Plain
+
+export fn relay_run(h P27Relay, x int) -> int {
+    h(x)
+}
+
+export fn relay_make() -> P27Relay => fn(x int) -> int { x + 1 }

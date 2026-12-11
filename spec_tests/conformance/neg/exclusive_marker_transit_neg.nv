@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Plan 279 E3 (D493), pair `exclusive_marker_transit`, negative side: a
+// marked fn value is passed to a parameter WITHOUT a bound and called in a
+// fiber boundary (D2/D5). Probe `marker` of plan 279 "Oracle — база
+// проверки" — the first negative of that list.
+//
+// E3 (D493 §4, amendment 2026-12-08): `excl_run`'s parameter carries no
+// `forbid Exclusive` and no row variable, so `g()` inside the `spawn` body
+// is D5 — the parameter may carry `Exclusive` (`E_FIBER_UNSAFE_CALL`).
+// Before E3 Oracle was silent: the row `Exclusive` was inert. Switched: fires
+// only with `NOVA_EXCLUSIVE=1`.
+
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+
+module neg.exclusive_marker_transit_neg
+
+fn excl_run(g fn() -> ()) {
+    supervised {
+        spawn {
+            g()
+        }
+    }
+}
+
+fn excl_marked() Exclusive -> () {}
+
+fn main() {
+    excl_run(excl_marked)
+}

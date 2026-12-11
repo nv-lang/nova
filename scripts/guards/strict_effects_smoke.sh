@@ -92,6 +92,11 @@ done
 check_pass "$FIXTURES_DIR/neg_d432_cleanup_effect_hidden.nv" "neg_d432_cleanup_effect_hidden.nv (no flag)"
 check_fail_with_code "$FIXTURES_DIR/neg_d432_cleanup_effect_hidden.nv" "E_UNDECLARED_TRANSITIVE_EFFECT"
 
+# Plan 279 Э1.д (D493 §2): an instantiated row variable is declared knowledge
+# of the caller, judged hard under the flag (see the fixture's header).
+check_pass "$FIXTURES_DIR/neg_effect_row_instantiation.nv" "neg_effect_row_instantiation.nv (no flag)"
+check_fail_with_code "$FIXTURES_DIR/neg_effect_row_instantiation.nv" "E_UNDECLARED_TRANSITIVE_EFFECT"
+
 echo
 echo "===== strict_effects_smoke: $pass_count passed, $fail_count failed ====="
 rm -f /tmp/strict_effects_smoke.out

@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Plan 279 E3 (D493), pair `exclusive_boundary`, negative side, DIRECT
+// entry point: a free `mut` variable of the enclosing scope is captured by
+// the body of `spawn` and written there.
+//
+// TODAY (Oracle 0.1.14, no E1-E3 code): rejected by D415 — the syntactic
+// capture check of the boundary itself.
+//
+// AFTER E3: the expectation is the same rejection; the code changes to
+// `E_FIBER_UNSAFE_CALL` once the boundary reads the row of the value (D4)
+// and D415's list of recognized forms is retired (E4).
+
+// EXPECT_COMPILE_ERROR E_CONCURRENT_MUT_CAPTURE
+
+module neg.exclusive_boundary_neg_direct
+
+fn main() {
+    mut excl_hits = 0
+    supervised {
+        spawn {
+            excl_hits += 1
+        }
+    }
+}

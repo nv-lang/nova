@@ -1,0 +1,19 @@
+// Registry 221.1 (plan 279 P27), module B. The same simple name as in
+// `plain_a.nv`: here the handler takes an `i8`.
+module p27_same_name_fn_newtype.plain_b
+
+export type P27Plain fn(i8) -> int
+
+export fn plain_run(h P27Plain, x i8) -> int {
+    h(x)
+}
+
+export fn plain_make() -> P27Plain => fn(x i8) -> int { x as int + 1 }
+
+export type P27Relay alias P27Plain
+
+export fn relay_run(h P27Relay, x i8) -> int {
+    h(x)
+}
+
+export fn relay_make() -> P27Relay => fn(x i8) -> int { x as int + 1 }

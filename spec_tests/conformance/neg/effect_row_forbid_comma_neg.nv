@@ -1,0 +1,15 @@
+// EXPECT_COMPILE_ERROR E_EFFECT_ROW_FORBID_COMMA
+//
+// Plan 279 wave 3 (owner's decision 2026-12-08): a comma before `forbid` in
+// a concrete effect row is NOT written — `forbid` is a reserved word and the
+// names after it are the prohibitions: `fn() Job Io forbid Db -> int`.
+// Before the wave this comma form was the canon and the bare one the error
+// (this file was effect_row_forbid_no_comma_neg.nv).
+module neg.effect_row_forbid_comma_neg
+
+// nova:expect E_EFFECT_ROW_FORBID_COMMA -- the comma before `forbid`: the row closes at the reserved word (D493 §3)
+fn takes(f fn() Job Io, forbid Db -> int) -> int => f()
+
+fn main() Job Io -> () {
+    ()
+}

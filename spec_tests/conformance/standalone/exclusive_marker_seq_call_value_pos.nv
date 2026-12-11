@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// ENV NOVA_EXCLUSIVE=1
+//
+// EXPECT_STDOUT called:1
+//
+// Plan 279 P22 (D493, third addition of 2026-12-08): a named function that
+// only CALLS a value whose fn-type row carries `Exclusive`, sequentially,
+// gets no refusal and declares nothing. Before P22 this file was
+// `neg/exclusive_marker_undeclared_neg.nv`: one `f()` — one
+// `E_UNDECLARED_MARKER_EFFECT`. The obligation is lifted: a `forbid
+// Exclusive` slot and the fiber boundary read the row of the SLOT, not the
+// row of the caller, so the marker was demanded of every link of the chain
+// up to `main` and protected nothing.
+//
+// The value is a local with a written row, as the row of a fn parameter it
+// used to be. A marked value handed to a PARAMETER `fn() Exclusive -> ()`
+// is not refused either (plan 279 P26, D493 amendment item 5: outside a
+// boundary a plain slot takes any compatible value) — that form is
+// standalone/exclusive_marker_row_slot_named_pos.nv.
+//
+// The refusals that stay are the negatives of this stream:
+// neg/exclusive_marker_plain_wrapper_forbid_neg.nv (a marked value handed
+// on to a `forbid Exclusive` contract through a plain parameter) and
+// neg/exclusive_marker_plain_wrapper_boundary_neg.nv (the same through a
+// fiber boundary).
+//
+//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive_marker --full
+
+module standalone.exclusive_marker_seq_call_value_pos
+
+fn excl_marked() Exclusive -> () {}
+
+fn excl_caller() -> () {
+    ro f fn() Exclusive -> () = excl_marked
+    f()
+}
+
+fn main() -> () {
+    excl_caller()
+    println("called:1")
+}

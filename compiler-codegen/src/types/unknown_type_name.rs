@@ -107,6 +107,14 @@ impl<'a> TypeCheckCtx<'a> {
         gs: &GenericScope,
         errors: &mut Vec<Diagnostic>,
     ) {
+        // Plan 279, wave 3: a row of several effects written as one type
+        // argument (`Handler[Net Time]`) — every member is an effect.
+        if let TypeRef::Tuple(members, _) = e {
+            for m in members {
+                self.walk_effect_ref(m, gs, errors);
+            }
+            return;
+        }
         if let TypeRef::Named { path, generics, .. } = e {
             if let Some(head) = path.last() {
                 if self.arity_get_here(head).is_none() && !self.annotation_type_name_visible(head, gs) {

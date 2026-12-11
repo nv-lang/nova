@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Plan 279 E3 (D493), pair `exclusive_implicit`, negative side, `two()`
+// (D3): ONE box shared by TWO closures, so the capture has more than one
+// holder by construction; one of them is passed to a `forbid Exclusive`
+// contract.
+//
+// E3 (D493 §3–§4, amendment 2026-12-08): both closures get the marker —
+// the first because the frame creates a second closure over the same box,
+// the second because the first one holds it. `excl_take`'s parameter is a
+// `forbid Exclusive` contract, so the argument is refused at the call (D3,
+// `E_FIBER_UNSAFE_ARG`). Before E3 Oracle was silent. Switched: fires only
+// with `NOVA_EXCLUSIVE=1`.
+
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_ARG
+
+module neg.exclusive_implicit_neg_two
+
+fn excl_take(g fn() forbid Exclusive -> ()) {}
+
+fn main() {
+    mut excl_order = Vec[int].new()
+    ro excl_first = || { excl_order.push(1) }
+    ro excl_second = || { excl_order.push(2) }
+    excl_take(excl_second)
+}

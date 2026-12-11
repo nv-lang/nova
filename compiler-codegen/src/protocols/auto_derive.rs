@@ -2649,6 +2649,8 @@ fn make_serde_method(
             default: None,
             span: fn_span,
             consume_bound: false,
+            effects_bound: false,
+            forbid: Vec::new(),
         }],
         params: vec![Param {
             name: param_name.to_string(),

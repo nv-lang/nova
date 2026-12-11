@@ -37,7 +37,7 @@
 //! worse than a loud stop).
 
 use super::CEmitter;
-use crate::ast::{SumVariant, TypeDecl, TypeDeclKind};
+use crate::ast::{SumVariant, TypeDecl, TypeDeclKind, TypeRef};
 use crate::diag::FileId;
 
 impl CEmitter {
@@ -64,8 +64,24 @@ impl CEmitter {
     /// no view of comes back unchanged, which is not a key of anything (see
     /// `generic_key`).
     pub(super) fn type_key_in(&self, fid: Option<FileId>, name: &str) -> String {
+        // Registry 221.1 (plan 279 P35): the third axis -- a `priv(file)`
+        // declaration of `name` in the file `fid` itself, against a same-named
+        // declaration in a peer file of the same folder-module (M-198). Its C
+        // name is the per-file one (`def_type_base`/`ref_type_base` read the
+        // same map first), so its template and its fn shape are keyed by it.
+        if let Some(mangled) =
+            fid.and_then(|fid| self.file_priv_type_c_names.get(&(fid, name.to_string())))
+        {
+            return mangled.clone();
+        }
+        // Registry 221.1 (plan 279 P35): a reference rewritten from an import
+        // alias -- the module of that import (`type_ref_to_c` sets it).
+        if let Some(m) = self.current_ref_module.borrow().as_deref() {
+            return Self::lp_type_base(&m, name);
+        }
         if !self.colliding_type_names.contains(name)
             && !self.generic_colliding_names.contains(name)
+            && !self.fn_shaped_colliding_names.contains(name)
         {
             return name.to_string();
         }
@@ -73,6 +89,54 @@ impl CEmitter {
             return name.to_string();
         };
         Self::lp_type_base(m, name)
+    }
+
+    /// The fn shape behind a newtype/alias-over-fn name (`fn_newtype_sigs`)
+    /// as the current reference's file sees it.
+    ///
+    /// Registry 221.1 (plan 279 P27): that table used to be keyed by the bare
+    /// name, so for `type Handler fn(..) -> ..` declared in two modules it
+    /// kept one shape -- the last declaration's -- and a call through the
+    /// other module's `Handler` was cast to it. Now a name two or more
+    /// modules declare (D381's set, No.1030's set, or -- an alias is of no
+    /// C-side collision set -- `fn_shaped_colliding_names`) is keyed by its
+    /// declaring file, like the template tables, and this is its only
+    /// reader. A name of one module is looked up as before, by itself.
+    ///
+    /// A colliding name the reference's file does not resolve has no shape
+    /// here. It is not answered with another module's: the caller goes on
+    /// without a shape, as it does for any name that is not a fn newtype.
+    ///
+    /// Registry 221.1 (plan 279 P35): the C name of a type has a THIRD axis
+    /// the module sets above do not carry -- a `priv(file) type` declared
+    /// under one name in two peer files of ONE folder-module
+    /// (`file_priv_type_c_names`, M-198). P27 keyed the fn shape by module
+    /// only, so peer files of one module shared the bare row: the C name was
+    /// `Nova_Handler_f0`, the call in it went through the shape of `_f1`.
+    /// The shape follows the whole identity now: the per-file name first,
+    /// then the module key.
+    pub(super) fn fn_newtype_sig(&self, name: &str) -> Option<&TypeRef> {
+        let key = self.type_key_in(self.ref_file(), name);
+        if key == name && self.is_fn_shape_keyed(name) {
+            return None;
+        }
+        self.fn_newtype_sigs.get(&key)
+    }
+
+    /// Is the fn shape of `name` kept by identity (never under the bare
+    /// name)? True for a name of the three module collision sets and for a
+    /// name some file declares `priv(file)` against a same-named peer.
+    pub(super) fn is_fn_shape_keyed(&self, name: &str) -> bool {
+        self.colliding_type_names.contains(name)
+            || self.generic_colliding_names.contains(name)
+            || self.fn_shaped_colliding_names.contains(name)
+            || self.file_priv_type_c_names.keys().any(|(_, n)| n == name)
+    }
+
+    /// Is `name` a newtype/alias over a fn type, as the current reference's
+    /// file sees it (`fn_newtype_sig`).
+    pub(super) fn is_fn_newtype_name(&self, name: &str) -> bool {
+        self.fn_newtype_sig(name).is_some()
     }
 
     /// The file a type reference being lowered belongs to: the file the
@@ -151,6 +215,40 @@ impl CEmitter {
         .or_else(|| self.sum_schema_registry.find_variant_compat(variant))
     }
 
+    /// The identity key of a `generic_type_worklist` row: `base` when a
+    /// template is registered under it or it is no keyed name at all; else the
+    /// keyed identity of `base` whose instance of `type_args_c` is named
+    /// `mangled`. Registry 221.1 (plan 279 P35): the usage sites push the bare
+    /// name and mint `mangled` by the reference's file; a name with a
+    /// per-file identity (`Name_f<file>`, a `priv(file)` generic of two peer
+    /// files) is then resolved by that name, since the drain runs in another
+    /// file. The row is not dropped: an unresolved one stays as pushed.
+    pub(super) fn worklist_key(
+        &self,
+        base: &str,
+        type_args_c: &[crate::types::ResolvedType],
+        mangled: &str,
+    ) -> String {
+        if self.generic_type_templates.contains_key(base) {
+            return base.to_string();
+        }
+        let args: Vec<String> = type_args_c.iter().map(|a| self.arg_c(a)).collect();
+        let mut per_file: Vec<String> = self
+            .file_priv_type_c_names
+            .values()
+            .filter(|key| key.starts_with(&format!("{base}_f")))
+            .cloned()
+            .collect();
+        per_file.sort();
+        per_file
+            .into_iter()
+            .find(|key| {
+                self.generic_type_templates.contains_key(key.as_str())
+                    && Self::mangle_generic_type_c_name(&key, &args) == mangled
+            })
+            .unwrap_or_else(|| base.to_string())
+    }
+
     /// The template registered under `name`'s identity key.
     pub(super) fn generic_template(&self, name: &str) -> Option<&TypeDecl> {
         self.generic_key(name)
@@ -215,6 +313,7 @@ impl CEmitter {
     pub(super) fn any_type_file_collision(&self) -> bool {
         !self.colliding_type_names.is_empty()
             || !self.generic_colliding_names.is_empty()
+            || !self.fn_shaped_colliding_names.is_empty()
             || !self.file_priv_type_c_names.is_empty()
     }
 
@@ -262,6 +361,11 @@ impl CEmitter {
             fid.and_then(|fid| self.file_priv_type_c_names.get(&(fid, name.to_string())))
         {
             return mangled.clone();
+        }
+        // Registry 221.1 (plan 279 P35): a reference rewritten from an import
+        // alias -- the module of that import (`type_ref_to_c` sets it).
+        if let Some(m) = self.current_ref_module.borrow().as_deref() {
+            return self.qualify_type_base(name, &m);
         }
         if !self.colliding_type_names.contains(name) {
             return name.to_string();
@@ -365,5 +469,118 @@ mod tests {
             e.generic_key("Slot")
         }))
         .is_err());
+    }
+
+    /// Registry 221.1 (plan 279 P27): the fn shape of a newtype over a fn
+    /// type that two modules declare is read by the file of the reference --
+    /// module A's shape in A, module B's in B -- and never a bare row.
+    #[test]
+    fn fn_newtype_shape_is_read_by_the_reference_file() {
+        use super::TypeRef;
+        use crate::diag::Span;
+        let shape = |ret: Option<Box<TypeRef>>| TypeRef::Func {
+            params: Vec::new(),
+            effects: Vec::new(),
+            return_type: ret,
+            extern_abi: None,
+            forbid: Vec::new(),
+            span: Span::dummy(),
+        };
+        let mut e = CEmitter::new();
+        e.generic_colliding_names.insert("Handler".to_string());
+        e.file_type_module
+            .insert((1, "Handler".to_string()), vec!["a".to_string()]);
+        e.file_type_module
+            .insert((2, "Handler".to_string()), vec!["b".to_string()]);
+        let key = |m: &str| CEmitter::lp_type_base(&[m.to_string()], "Handler");
+        let returns = |sig: Option<&TypeRef>| {
+            matches!(sig, Some(TypeRef::Func { return_type: Some(_), .. }))
+        };
+        // Module A returns a value, module B returns nothing.
+        e.fn_newtype_sigs
+            .insert(key("a"), shape(Some(Box::new(TypeRef::Unit(Span::dummy())))));
+        e.fn_newtype_sigs.insert(key("b"), shape(None));
+        e.current_ref_file.set(Some(1));
+        assert!(returns(e.fn_newtype_sig("Handler")));
+        e.current_ref_file.set(Some(2));
+        assert!(!returns(e.fn_newtype_sig("Handler")));
+        // A file that resolves the name to neither module gets no shape at all.
+        e.current_ref_file.set(Some(3));
+        assert!(e.fn_newtype_sig("Handler").is_none());
+        assert!(!e.is_fn_newtype_name("Handler"));
+        // Nor does a bare row left under the name answer for a colliding one.
+        e.fn_newtype_sigs.insert("Handler".to_string(), shape(None));
+        e.current_ref_file.set(Some(1));
+        assert!(returns(e.fn_newtype_sig("Handler")));
+        e.current_ref_file.set(Some(3));
+        assert!(e.fn_newtype_sig("Handler").is_none());
+        // A name of one module is read by itself, as before.
+        e.fn_newtype_sigs.insert("Solo".to_string(), shape(None));
+        assert!(e.is_fn_newtype_name("Solo"));
+    }
+
+    /// Registry 221.1 (plan 279 P35): a `priv(file)` type of two peer files
+    /// is keyed by its per-file C name -- the fn shape behind it, and the
+    /// template of a generic one; a third file gets no shape of it at all.
+    #[test]
+    fn a_priv_file_type_of_two_peer_files_is_keyed_by_its_file() {
+        use super::TypeRef;
+        use crate::diag::Span;
+        use crate::types::ResolvedType;
+        let shape = |ret: Option<Box<TypeRef>>| TypeRef::Func {
+            params: Vec::new(),
+            effects: Vec::new(),
+            return_type: ret,
+            extern_abi: None,
+            forbid: Vec::new(),
+            span: Span::dummy(),
+        };
+        let returns = |sig: Option<&TypeRef>| {
+            matches!(sig, Some(TypeRef::Func { return_type: Some(_), .. }))
+        };
+        let mut e = CEmitter::new();
+        // The name is of ONE module: none of the three module sets holds it.
+        e.file_priv_type_c_names
+            .insert((1, "Peer".to_string()), "Peer_f1".to_string());
+        e.file_priv_type_c_names
+            .insert((2, "Peer".to_string()), "Peer_f2".to_string());
+        e.fn_newtype_sigs
+            .insert("Peer_f1".to_string(), shape(Some(Box::new(TypeRef::Unit(Span::dummy())))));
+        e.fn_newtype_sigs.insert("Peer_f2".to_string(), shape(None));
+        assert!(e.is_fn_shape_keyed("Peer"));
+        e.current_ref_file.set(Some(1));
+        assert!(returns(e.fn_newtype_sig("Peer")));
+        assert_eq!(e.type_key_in(Some(1), "Peer"), "Peer_f1");
+        e.current_ref_file.set(Some(2));
+        assert!(!returns(e.fn_newtype_sig("Peer")));
+        // A file that declares the name under no private form gets no shape.
+        e.current_ref_file.set(Some(3));
+        assert!(e.fn_newtype_sig("Peer").is_none());
+        // Nor does a bare row left under the name answer for it.
+        e.fn_newtype_sigs.insert("Peer".to_string(), shape(None));
+        assert!(e.fn_newtype_sig("Peer").is_none());
+
+        // A generic of that name: a worklist row pushed under the bare name
+        // while its instance name was minted by the owning file.
+        let template = |name: &str| crate::ast::TypeDecl {
+            name: name.to_string(),
+            kind: crate::ast::TypeDeclKind::Record(vec![]),
+            allocation: crate::ast::AllocKind::Heap,
+            ..Default::default()
+        };
+        e.generic_type_templates.insert("Peer_f1".to_string(), template("Peer"));
+        e.generic_type_templates.insert("Peer_f2".to_string(), template("Peer"));
+        let args = [ResolvedType::Scalar { width: 64, signed: true, wide_default: true }];
+        let arg_cs = [e.arg_c(&args[0])];
+        let in_f1 = CEmitter::mangle_generic_type_c_name("Peer_f1", &arg_cs);
+        let in_f2 = CEmitter::mangle_generic_type_c_name("Peer_f2", &arg_cs);
+        assert_ne!(in_f1, in_f2);
+        assert_eq!(e.worklist_key("Peer", &args, &in_f1), "Peer_f1");
+        assert_eq!(e.worklist_key("Peer", &args, &in_f2), "Peer_f2");
+        // A row whose name names no identity stays as pushed.
+        assert_eq!(e.worklist_key("Peer", &args, "Nova_Peer____x"), "Peer");
+        // A base that is a key itself, or no keyed name, is returned as is.
+        assert_eq!(e.worklist_key("Peer_f1", &args, "whatever"), "Peer_f1");
+        assert_eq!(e.worklist_key("Box", &args, "Nova_Box____x"), "Box");
     }
 }

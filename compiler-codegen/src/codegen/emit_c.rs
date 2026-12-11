@@ -1048,6 +1048,18 @@ pub struct CEmitter {
     /// GENERIC template. Their template tables are keyed by identity
     /// (`type_identity.rs`), not by the simple name.
     generic_colliding_names: HashSet<String>,
+    /// Registry 221.1 (plan 279 P27): the names a NEWTYPE or ALIAS over a fn
+    /// type is declared under in two or more modules of the unit. The C type
+    /// of such a name is the other axis (an alias is not qualified by D381);
+    /// its FN SHAPE is keyed by the declaring file, as a template is.
+    fn_shaped_colliding_names: HashSet<String>,
+    /// Registry 221.1 (plan 279 P35): a type reference the import-alias pass
+    /// rewrote (`TriA` -> `Tri`), by its span, -> the module of the declaration
+    /// it names. Read by `type_ref_to_c` into `current_ref_module`.
+    type_ref_span_modules: HashMap<Span, Vec<String>>,
+    /// Registry 221.1 (plan 279 P35): the `type_ref_span_modules` entry of the
+    /// reference being lowered right now; `None` for every other reference.
+    current_ref_module: std::cell::RefCell<Option<Vec<String>>>,
     /// No.1030: the file of the type reference being lowered right now
     /// (`type_ref_to_c` sets it for its own call). A colliding name resolves
     /// by the file the reference is WRITTEN in; `current_emit_file_id` is the
@@ -1647,6 +1659,12 @@ pub struct CEmitter {
     /// Maps function name → (param_c_tys, ret_c_ty) when the function returns a fn(...) type.
     /// Used to register let-bindings of function-call results in fn_param_sigs.
     fn_returns_fn_sig: HashMap<String, (Vec<String>, String)>,
+    /// Registry 221.1 (plan 279 P35): the same signature by the declaration
+    /// it was computed from (`FnDecl.span`). `fn_returns_fn_sig` is keyed by
+    /// the bare fn name, so for a name two modules declare it keeps the last
+    /// one's; a call site that the checker resolved (`resolved_callees`)
+    /// reads the declaration it names here.
+    fn_returns_fn_sig_by_decl: HashMap<Span, (Vec<String>, String)>,
     /// Set of function names that are generic (have type parameters).
     /// Generic functions are emitted with void* erasure; call sites must box/unbox.
     generic_fns: HashSet<String>,
@@ -2943,6 +2961,9 @@ impl CEmitter {
             sum_schemas: HashMap::new(),
             colliding_type_names: HashSet::new(),
             generic_colliding_names: HashSet::new(),
+            fn_shaped_colliding_names: HashSet::new(),
+            type_ref_span_modules: HashMap::new(),
+            current_ref_module: std::cell::RefCell::new(None),
             current_ref_file: std::cell::Cell::new(None),
             colliding_fn_names: HashSet::new(),
             emit_file_module: HashMap::new(),
@@ -3034,6 +3055,7 @@ impl CEmitter {
             trailing_block_counter: 0,
             lambda_counter: 0,
             fn_returns_fn_sig: HashMap::new(),
+            fn_returns_fn_sig_by_decl: HashMap::new(),
             generic_fns: HashSet::new(),
             generic_types: HashSet::new(),
             protocol_types: HashSet::new(),
@@ -5283,6 +5305,43 @@ impl CEmitter {
         }
     }
 
+    /// Plan 279 Э1.г (D493 §2): a fn-shaped type whose generics are ALL row
+    /// variables — `type Handler[E forbid Exclusive] fn(int) E -> int` —
+    /// lowers like its bare name. An effect row is erased in C like every
+    /// fn type's, so the type arguments carry nothing the C type can keep:
+    /// the mono path would mint `Nova_Handler____Nova_Io_p`, a struct nobody
+    /// declares (CC-FAIL `use of undeclared identifier`). Only this shape:
+    /// a generic over VALUE parameters (`type F[T] fn(T) -> T`) keeps the mono
+    /// path. Declared row variables only — an effect that is not a generic
+    /// of the type is not looked at.
+    ///
+    /// For a REFERENCE (`Handler[Io]` in a type position): the template is
+    /// looked up by the current reference's file. A generic name that file
+    /// does not resolve is not judged here (`None`, the former answer) --
+    /// `generic_template` would stop with the No.1030 internal error, and
+    /// this predicate is asked of every named type that carries arguments.
+    /// A DECLARATION is judged by `Self::decl_is_row_only_fn_type` on itself:
+    /// there is no reference and no file, and the name alone is no identity
+    /// (registry 221.1, the reopening of No.1030).
+    fn is_row_only_fn_type(&self, full: &str) -> bool {
+        let key = self.type_key_in(self.ref_file(), full);
+        self.generic_type_templates
+            .get(&key)
+            .is_some_and(Self::decl_is_row_only_fn_type)
+    }
+
+    /// `is_row_only_fn_type` of a declaration, read off the declaration.
+    fn decl_is_row_only_fn_type(decl: &crate::ast::TypeDecl) -> bool {
+        let inner = match &decl.kind {
+            crate::ast::TypeDeclKind::Alias(inner) => Some(inner),
+            crate::ast::TypeDeclKind::Newtype(inner @ crate::ast::TypeRef::Func { .. }) => Some(inner),
+            _ => None,
+        };
+        let Some(crate::ast::TypeRef::Func { .. }) = inner else { return false };
+        !decl.generics.is_empty()
+            && decl.generics.iter().all(|g| g.effects_bound || !g.forbid.is_empty())
+    }
+
     fn resolved_named_to_c(
         &self,
         name: &str,
@@ -5495,7 +5554,8 @@ impl CEmitter {
                 // Type alias (skip when referenced WITH args AND a known generic template —
                 // mirrors type_ref_to_c's guard so the mono path is not bypassed).
                 let is_generic_template_with_args =
-                    !args.is_empty() && self.generic_template(&full).is_some();
+                    !args.is_empty() && self.generic_template(&full).is_some()
+                    && !self.is_row_only_fn_type(&full);
                 if !is_generic_template_with_args {
                     let alias_key = if self.colliding_type_names.contains(name) {
                         // A resolved owner takes precedence over the referencing file's bare name.
@@ -5861,6 +5921,12 @@ impl CEmitter {
         self.tail_instance_methods = tail_instance_methods;
         self.tail_free_fns = tail_free_fns;
 
+        // Registry 221.1 (plan 279 P27): the raw material of this scan stays
+        // past the block -- the fn-shape re-keying after the collision scan
+        // (further below) reads it.
+        let mut fn_newtype_decls: Vec<(crate::diag::FileId, String, TypeRef)> = Vec::new();
+        let mut newtype_raw: HashMap<String, TypeRef> = HashMap::new();
+        let mut alias_raw: HashMap<String, TypeRef> = HashMap::new();
         // [D52-амендмент, ОКНО-5] `fn_newtype_sigs` pre-scan: `type X fn(A)->B`
         // (newtype, one level) / `type X alias fn(A)->B` (alias, transitive
         // through any alias chain) → the underlying `Func` shape. Independent
@@ -5869,18 +5935,21 @@ impl CEmitter {
         // dependency on `emit_type_decl`'s own emission loop, so every
         // function body emitted below already sees the full map.
         {
-            let mut newtype_raw: HashMap<String, TypeRef> = HashMap::new();
-            let mut alias_raw: HashMap<String, TypeRef> = HashMap::new();
+            // Registry 221.1 (plan 279 P27): the two maps keep ONE shape per
+            // name -- the last declaration's; `fn_newtype_decls` keeps every
+            // declaration on its own: its file, its name, its inner type.
             for item in &module.items {
                 if let Item::Type(t) = item {
                     match &t.kind {
                         TypeDeclKind::Newtype(TypeRef::Func { .. }) => {
                             if let TypeDeclKind::Newtype(inner) = &t.kind {
                                 newtype_raw.insert(t.name.clone(), inner.clone());
+                                fn_newtype_decls.push((t.span.file_id, t.name.clone(), inner.clone()));
                             }
                         }
                         TypeDeclKind::Alias(inner) => {
                             alias_raw.insert(t.name.clone(), inner.clone());
+                            fn_newtype_decls.push((t.span.file_id, t.name.clone(), inner.clone()));
                         }
                         _ => {}
                     }
@@ -6491,6 +6560,33 @@ impl CEmitter {
         // path). `emit_file_module` gives any TypeDecl its defining module via
         // `t.span.file_id`; `file_type_module` resolves a bare colliding
         // reference to its defining module as visible in the referring file.
+        // Registry 221.1 (plan 279 P27): the fn shape a newtype/alias
+        // over a fn type resolves to, read from THAT declaration. The
+        // chain starts at the declaration itself; a step names the next
+        // link as this file sees it -- its own file first, then the one
+        // shape the bare maps of the pre-scan kept.
+        let fn_shape_of = |fid: crate::diag::FileId, inner: &TypeRef| -> Option<TypeRef> {
+            let mut cur = (Some(fid), inner.clone());
+            for _ in 0..17 {
+                match cur.1 {
+                    TypeRef::Func { .. } => return Some(cur.1),
+                    TypeRef::Named { path, generics, .. } if generics.is_empty() => {
+                        let Some(n2) = path.last() else { return None };
+                        let here = fn_newtype_decls.iter().find(|(f, n, _)| Some(*f) == cur.0 && n == n2);
+                        cur = match here {
+                            Some((f, _, inner)) => (Some(*f), inner.clone()),
+                            None => match newtype_raw.get(n2).or_else(|| alias_raw.get(n2)) {
+                                Some(inner) => (None, inner.clone()),
+                                None => return None,
+                            },
+                        };
+                    }
+                    _ => return None,
+                }
+            }
+            None
+        };
+
         {
             use std::collections::BTreeSet;
             // file_id → module_name (all peer files, incl. imported modules).
@@ -6504,13 +6600,24 @@ impl CEmitter {
             // name → set of DEFINING modules (distinct module paths declaring a
             // non-generic type of that simple name).
             let mut type_def_modules: HashMap<String, BTreeSet<Vec<String>>> = HashMap::new();
-            // No.1030: the same for GENERIC templates (Record/Sum only). A name
-            // whose every declaration in the unit is a generic template and
-            // that two or more modules declare is colliding too -- its
-            // templates are then registered by identity (type_identity.rs).
+            // No.1030: the same for GENERIC templates. A name whose every
+            // declaration in the unit is a generic template and that two or
+            // more modules declare is colliding too -- its templates are
+            // then registered by identity (type_identity.rs).
             // A name declared both as a generic and as a concrete type in
             // different modules keeps the D29 rule (`user_shadowed_generic_
             // types`) untouched.
+            //
+            // Registry 221.1 (plan 279 P27): every kind the template tables
+            // hold is a carrier of the name, not only Sum and Record. A
+            // generic named tuple (`type Pair[K, V](first K, second V)`) of
+            // two modules shares one mono instance with the other module's
+            // (same name, same arguments) and reads its fields in the
+            // other's order; a newtype over a fn type is resolved below.
+            // The kinds are the ones the 1a pass registers (step "1a"
+            // below): everything generic but Option/Result (the runtime
+            // headers own them) and protocols (no template, their own
+            // tables).
             let mut generic_def_modules: HashMap<String, BTreeSet<Vec<String>>> = HashMap::new();
             // [M-d78-dup-decl-type-cross-import-ambiguous] fix: name → cand
             // (effective_modpath, possibly `dupN`-tagged) → the DEFINING peer
@@ -6566,7 +6673,9 @@ impl CEmitter {
                     || value_record
                     || plain_newtype;
                 if !td.generics.is_empty()
-                    && matches!(td.kind, TypeDeclKind::Sum(_) | TypeDeclKind::Record(_))
+                    && !matches!(td.kind, TypeDeclKind::Protocol { .. })
+                    && td.name != "Option"
+                    && td.name != "Result"
                     && !RUNTIME_DEFINED_TYPES.contains(&td.name.as_str())
                 {
                     generic_def_modules.entry(td.name.clone()).or_default().insert(m.to_vec());
@@ -6610,6 +6719,12 @@ impl CEmitter {
                     }
                 }
             }
+            let mut fn_shaped_def_modules: HashMap<String, BTreeSet<Vec<String>>> = HashMap::new();
+            for (fid, name, inner) in &fn_newtype_decls {
+                if let (Some(m), Some(_)) = (self.emit_file_module.get(fid), fn_shape_of(*fid, inner)) {
+                    fn_shaped_def_modules.entry(name.clone()).or_default().insert(m.clone());
+                }
+            }
             let generic_only: Vec<(String, BTreeSet<Vec<String>>)> = generic_def_modules
                 .iter()
                 .filter(|(name, gens)| gens.len() >= 2 && !type_def_modules.contains_key(*name))
@@ -6624,6 +6739,11 @@ impl CEmitter {
                     self.colliding_type_names.insert(name.clone());
                 }
             }
+            for (name, modules) in &fn_shaped_def_modules {
+                if modules.len() >= 2 {
+                    self.fn_shaped_colliding_names.insert(name.clone());
+                }
+            }
             for (name, module) in value_kinds {
                 if self.colliding_type_names.contains(&name) {
                     let base = self.qualify_type_base(&name, &module);
@@ -6634,16 +6754,21 @@ impl CEmitter {
             // Per-file resolution for colliding names: which defining module does
             // this file see for a bare `Name`? Its own module (if it declares it)
             // or the single module it selectively imports it from.
-            if !self.colliding_type_names.is_empty() || !self.generic_colliding_names.is_empty() {
+            if !self.colliding_type_names.is_empty()
+                || !self.generic_colliding_names.is_empty()
+                || !self.fn_shaped_colliding_names.is_empty()
+            {
                 for pf in &module.peer_files {
                     for name in self
                         .colliding_type_names
                         .iter()
                         .chain(self.generic_colliding_names.iter())
+                        .chain(self.fn_shaped_colliding_names.iter())
                     {
                         let cands = match type_def_modules
                             .get(name)
                             .or_else(|| generic_def_modules.get(name))
+                            .or_else(|| fn_shaped_def_modules.get(name))
                         {
                             Some(c) => c,
                             None => continue,
@@ -6804,6 +6929,42 @@ impl CEmitter {
                     }
                 }
             }
+            // Registry 221.1 (plan 279 P35): a reference the import-alias pass
+            // rewrote (`import t1.{Tri as TriA}` -- `TriA` is `Tri` in the
+            // AST now) is resolved by its own record. The file imports the
+            // NAME from two modules, so the bare-name view above is ambiguous
+            // and the C kept an unqualified `Nova_Tri` (a loud CC-FAIL, after
+            // a quieter one it replaced). Every rewritten reference carries
+            // the import it was written through (`Module::import_alias_refs`).
+            for (span, r) in &module.import_alias_refs {
+                let Some(cands) = type_def_modules
+                    .get(&r.name)
+                    .or_else(|| generic_def_modules.get(&r.name))
+                    .or_else(|| fn_shaped_def_modules.get(&r.name))
+                else {
+                    continue;
+                };
+                let mut hit: Option<&Vec<String>> = None;
+                for cand in cands {
+                    let by_suffix = cand == &r.path
+                        || (cand.len() <= r.path.len() && r.path.ends_with(cand))
+                        || (r.path.len() <= cand.len() && cand.ends_with(&r.path));
+                    if !by_suffix {
+                        continue;
+                    }
+                    match hit {
+                        None => hit = Some(cand),
+                        Some(h) if h != cand => {
+                            hit = None;
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
+                if let Some(m) = hit {
+                    self.type_ref_span_modules.insert(*span, m.clone());
+                }
+            }
         }
 
         // [M-198-f4c-1-privfile-type-not-discriminated]: file-discriminated
@@ -6846,6 +7007,48 @@ impl CEmitter {
                     }
                 }
             }
+        }
+
+        // Registry 221.1 (plan 279 P27): the pre-scan above keys its table by
+        // the bare name, so for a newtype/alias over a fn type that two or
+        // more modules declare it kept ONE fn shape -- the last
+        // declaration's -- and every call through the other module's type was
+        // cast to it (a module declared `fn(int) -> int` and its call went
+        // through `fn(i8) -> int`: the argument was cut to a byte). The C
+        // names follow the collision scan (D381 for a concrete newtype,
+        // No.1030 for a generic one, `fn_shaped_colliding_names` for the
+        // rest); the fn shape follows it here: such a name is re-keyed by the
+        // declaring file, the way the template tables are. A name declared in
+        // one module only is untouched.
+        //
+        // Registry 221.1 (plan 279 P35): the block stands BELOW the M-198
+        // per-file block -- a `priv(file) type` of two peer files is a
+        // collision on that axis, and the key it mints is read here.
+        if !self.colliding_type_names.is_empty()
+            || !self.generic_colliding_names.is_empty()
+            || !self.fn_shaped_colliding_names.is_empty()
+            || !self.file_priv_type_c_names.is_empty()
+        {
+            let is_colliding = |name: &str| {
+                self.colliding_type_names.contains(name)
+                    || self.generic_colliding_names.contains(name)
+                    || self.fn_shaped_colliding_names.contains(name)
+                    || self.file_priv_type_c_names.keys().any(|(_, n)| n == name)
+            };
+            let mut keyed: HashMap<String, TypeRef> = HashMap::new();
+            for (name, func_ty) in std::mem::take(&mut self.fn_newtype_sigs) {
+                if !is_colliding(&name) {
+                    keyed.insert(name, func_ty);
+                }
+            }
+            for (fid, name, inner) in &fn_newtype_decls {
+                if !is_colliding(name) {
+                    continue;
+                }
+                let Some(func_ty) = fn_shape_of(*fid, inner) else { continue };
+                keyed.insert(self.generic_decl_key(name, *fid), func_ty);
+            }
+            self.fn_newtype_sigs = keyed;
         }
 
         // [fix M-samename-export-const-cross-module-c-symbol-collision,
@@ -11811,9 +12014,131 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         let rt = self.resolved_types.get(&call_id)?;
         let crate::types::ResolvedType::Named { name, args, .. } = rt else { return None };
         if name != "Option" || args.len() != 1 { return None; }
-        let c = self.resolved_type_to_c(&args[0]).ok()?;
-        if c.is_empty() || c == "nova_int" { return None; }
+        // The element is lowered EXACTLY the way the whole `Option[T]` lowers
+        // its payload (`resolved_type_to_c`'s `"Option"` arm): a callable
+        // goes through `resolved_type_clos_ptr_c` first. The bare
+        // `resolved_type_to_c` maps a fn type to `void*`, so a
+        // `Channel[fn(..) -> ..]` used to build its `NovaOpt_void_p` — the
+        // name the runtime already declares in `array.h` (redefinition), and a
+        // layout different from the `NovaOpt_NovaClosBase_p` the `Some(f)`
+        // consumer of the same call is typed with (registry 221.1, plan 279
+        // P14). `void*` here is a proxy for "erased" (fn, `any`, `*()`): the
+        // declared type is then `NovaOpt_nova_int`, which is what the runtime
+        // call returns as is — no adapter.
+        let c = match self.resolved_type_clos_ptr_c(&args[0]) {
+            Some(clos) => clos,
+            None => self.resolved_type_to_c(&args[0]).ok()?,
+        };
+        if c.is_empty() || c == "nova_int" || c == "void*" { return None; }
         Some(c)
+    }
+
+    /// Is `name` declared as a free fn / builtin anywhere in this compile unit
+    /// (by any of the maps the free-function arm of `emit_call` reads)?
+    fn name_is_declared_free_fn(&self, name: &str) -> bool {
+        let free_key = (String::new(), name.to_string());
+        self.mono_fn_decls.contains_key(name)
+            || self.method_overloads.contains_key(&free_key)
+            || self.fn_module_map.contains_key(name)
+            || self.external_registry.by_key.contains_key(&free_key)
+    }
+
+    /// Registry 221.1 (plan 279 P14): `(param C types, return C type)` of a
+    /// LOCAL callable, read from the resolved type of the callee expression
+    /// (`emit_call`'s `local fn value` arm). `None` when the expression is not
+    /// a fn type or a fn-newtype — anything else keeps its own dispatch.
+    fn local_fn_value_sig(&self, callee_id: crate::ast::ExprId) -> Option<(Vec<String>, String)> {
+        if !callee_id.is_set() { return None; }
+        self.fn_value_sig_from_rt(self.resolved_types.get(&callee_id)?)
+    }
+
+    /// The signature of a resolved fn type or fn-newtype; `None` for anything
+    /// else.
+    fn fn_value_sig_from_rt(&self, rt: &crate::types::ResolvedType) -> Option<(Vec<String>, String)> {
+        use crate::types::ResolvedType as R;
+        let param_tys: Vec<String>;
+        let ret_ty: String;
+        match rt {
+            R::Func { params, ret, .. } => {
+                param_tys = params.iter()
+                    .map(|p| self.resolved_type_to_c(p).ok())
+                    .collect::<Option<Vec<_>>>()?;
+                ret_ty = match &**ret {
+                    R::Unit => "nova_unit".to_string(),
+                    r => self.resolved_type_to_c(r).ok()?,
+                };
+            }
+            R::Named { name, args, .. } if args.is_empty() => {
+                let crate::ast::TypeRef::Func { params, return_type, .. } =
+                    self.fn_newtype_sig(name)? else { return None };
+                param_tys = params.iter()
+                    .map(|p| self.type_ref_to_c(p).ok())
+                    .collect::<Option<Vec<_>>>()?;
+                ret_ty = match return_type.as_ref().map(|t| (**t).clone()) {
+                    None | Some(crate::ast::TypeRef::Unit(_)) => "nova_unit".to_string(),
+                    Some(t) => self.type_ref_to_c(&t).ok()?,
+                };
+            }
+            _ => return None,
+        }
+        Some((param_tys, ret_ty))
+    }
+
+    /// `(binding name, signature)` of every fn value bound by `pat` against
+    /// the resolved type `rt` — `Ident`, a named `Binding`, the first `Or`
+    /// alternative and the payload of `Some`. Empty for any other shape.
+    fn pattern_fn_value_sigs(
+        &self,
+        pat: &Pattern,
+        rt: &crate::types::ResolvedType,
+    ) -> Vec<(String, (Vec<String>, String))> {
+        use crate::types::ResolvedType as R;
+        let sig = |rt: &R| self.fn_value_sig_from_rt(rt);
+        match pat {
+            Pattern::Ident { name, .. } => sig(rt).map(|s| vec![(name.clone(), s)]).unwrap_or_default(),
+            Pattern::Binding { name, inner, .. } => {
+                let mut out = sig(rt).map(|s| vec![(name.clone(), s)]).unwrap_or_default();
+                out.extend(self.pattern_fn_value_sigs(inner, rt));
+                out
+            }
+            Pattern::Or { alternatives, .. } => alternatives
+                .first()
+                .map(|p| self.pattern_fn_value_sigs(p, rt))
+                .unwrap_or_default(),
+            Pattern::Variant { path, kind, .. } => {
+                let R::Named { name, args, .. } = rt else { return vec![] };
+                if name != "Option" || path.last().map(String::as_str) != Some("Some") || args.len() != 1 {
+                    return vec![];
+                }
+                let VariantPatternKind::Tuple { patterns, .. } = kind else { return vec![] };
+                match patterns.first() {
+                    Some(p) if patterns.len() == 1 => self.pattern_fn_value_sigs(p, &args[0]),
+                    _ => vec![],
+                }
+            }
+            _ => vec![],
+        }
+    }
+
+    /// Puts the signatures of `pattern_fn_value_sigs` into `fn_param_sigs`
+    /// (the name-keyed map every `let` of a callable writes) and returns what
+    /// they replaced, for `restore_fn_param_sigs`.
+    fn register_pattern_fn_sigs(
+        &mut self,
+        pat: &Pattern,
+        scrutinee: &Expr,
+    ) -> Vec<(String, Option<(Vec<String>, String)>)> {
+        let Some(rt) = self.resolved_types.get(&scrutinee.id).cloned() else { return vec![] };
+        self.pattern_fn_value_sigs(pat, &rt).into_iter()
+            .map(|(n, sig)| (n.clone(), self.fn_param_sigs.insert(n, sig)))
+            .collect()
+    }
+
+    /// Reads back what `register_pattern_fn_sigs` put into `fn_param_sigs`.
+    fn restore_fn_param_sigs(&mut self, saved: Vec<(String, Option<(Vec<String>, String)>)>) {
+        for (n, old) in saved.into_iter().rev() {
+            match old { Some(s) => { self.fn_param_sigs.insert(n, s); } None => { self.fn_param_sigs.remove(&n); } }
+        }
     }
 
     /// Plan 221.1 №286/№143 (окно p-chan): builds the ternary that
@@ -12861,9 +13186,16 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // No.1030: a colliding type name resolves by the file this reference
         // is written in -- the position the checker resolved it by. A no-op
         // for every name that is not colliding.
+        // Registry 221.1 (plan 279 P35): a reference rewritten from an import
+        // alias names the module of THAT import, whatever the file's bare-name
+        // view of it is.
+        let saved_ref_module = self
+            .current_ref_module
+            .replace(self.type_ref_span_modules.get(&ty.span()).cloned());
         let saved_ref_file = self.current_ref_file.replace(Some(ty.span().file_id));
         let lowered = self.resolved_type_to_c(&crate::types::ResolvedType::from_type_ref(ty));
         self.current_ref_file.set(saved_ref_file);
+        *self.current_ref_module.borrow_mut() = saved_ref_module;
         lowered
     }
 
@@ -12881,9 +13213,22 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             TypeRef::Readonly(inner, _) | TypeRef::Mut(inner, _) | TypeRef::Uninit(inner, _) => {
                 self.resolve_fn_typeref(inner)
             }
-            TypeRef::Named { path, generics, .. } if generics.is_empty() => {
+            // Plan 279 Э1.г (D493 §2): the INSTANTIATED row-only form
+            // (`Handler[E]` inside a generic body, `Handler[Io]` outside)
+            // peels the same way — its type arguments are a row, erased in C.
+            TypeRef::Named { path, generics, .. }
+                if generics.is_empty()
+                    || path.last().is_some_and(|n| self.is_row_only_fn_type(n)) =>
+            {
                 let name = path.last()?;
-                self.fn_newtype_sigs.get(name).cloned()
+                // Registry 221.1 (plan 279 P35): an annotation rewritten from
+                // an import alias (`TriA` -> `Tri`) carries the module of ITS
+                // import; a file that imports the name from two modules has no
+                // bare-name view of it, and the shape was taken from neither.
+                if let Some(m) = self.type_ref_span_modules.get(&ty.span()) {
+                    return self.fn_newtype_sigs.get(&Self::lp_type_base(m, name)).cloned();
+                }
+                self.fn_newtype_sig(name).cloned()
             }
             _ => None,
         }
@@ -12928,6 +13273,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     effects: Vec::new(),
                     return_type: Some(Box::new(r)),
                     extern_abi: None,
+                    forbid: Vec::new(),
                     span,
                 })
             }
@@ -14934,7 +15280,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     }
                     R::Named { name, args, .. } if args.is_empty() => {
                         if let Some(crate::ast::TypeRef::Func { params, return_type, .. }) =
-                            self.fn_newtype_sigs.get(name).cloned()
+                            self.fn_newtype_sig(name).cloned()
                         {
                             if params.is_empty() {
                                 return Some(match return_type.as_ref() {
@@ -18619,9 +18965,17 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // ~line 30058 AND by the chain-call dispatch in `emit_call`/
         // `infer_call_ret_c` added by this fix) never got an entry for a
         // fn-newtype-returning fn — root cause of forms (а)/(б)/(в).
-        if let Some(TypeRef::Func { params: fp, return_type, .. }) = f.return_type.as_ref()
-            .and_then(|rt| self.resolve_fn_typeref(rt))
-        {
+        // Registry 221.1 (plan 279 P35): the shape is read as the DECLARING
+        // file sees the return type's name. The forward-decl loop runs with no
+        // emission file of its own, so a name declared in two modules
+        // (`fn make() -> Tri` in each) had no shape here or another module's.
+        let saved_ref_file = self.current_ref_file.replace(Some(f.span.file_id));
+        let registered = (|| -> Result<(), String> {
+            let Some(TypeRef::Func { params: fp, return_type, .. }) =
+                f.return_type.as_ref().and_then(|rt| self.resolve_fn_typeref(rt))
+            else {
+                return Ok(());
+            };
             // Plan 70 PhaseA1.2: strict mode — return-fn signature lowering.
             // fn-returning-fn (HOF that returns closure): translate params + return
             // through type_ref_to_c. Fail = invalid generic/missing type = compiler bug.
@@ -18638,8 +18992,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 ))?,
                 None => "nova_unit".to_string(),
             };
+            self.fn_returns_fn_sig_by_decl.insert(f.span, (ptys.clone(), rty.clone()));
             self.fn_returns_fn_sig.insert(f.name.clone(), (ptys, rty));
-        }
+            Ok(())
+        })();
+        self.current_ref_file.set(saved_ref_file);
+        registered?;
         // Plan 14 Ф.3: регистрируем сигнатуру free fn в user_fn_sigs для
         // emit free-fn-as-value (`let f = inc`, `xs.map(inc)`).
         // Только для top-level fn без receiver'а (не методы) и не для
@@ -25509,6 +25867,20 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 }
             }
         }
+        // Plan 279 Э1.д (D493 §2): a ROW VARIABLE left unresolved —
+        // `fn run[E effects](f fn() E -> ()) E -> ()` called as `run(io_fn)`.
+        // The row of the fn-argument instantiates `E` in the checker
+        // (`check_row_instantiation`, types/mod.rs); an effect row is erased
+        // in C, so codegen has nothing to unify against and the slot stays
+        // `None`. Bind it to a marker name that is no C type: it reaches the
+        // mono-instance name only, and a row variable that leaked into a
+        // value position fails in C instead of compiling to a wrong type.
+        // The explicit form `run[Io](f)` keeps its own lowering of `Io`.
+        for (gp, slot) in fn_decl.generics.iter().zip(subst.iter_mut()) {
+            if slot.1.is_none() && (gp.effects_bound || !gp.forbid.is_empty()) {
+                slot.1 = Some("Nova_EffectRow".to_string());
+            }
+        }
         // Collect results — error on unresolved
         let mut result = Vec::new();
         for (name, resolved) in subst {
@@ -28742,6 +29114,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             let batch: Vec<(String, Vec<crate::types::ResolvedType>, String)> =
                 self.generic_type_worklist.borrow_mut().drain(..).collect();
             for (base_name, type_args_c, mangled) in batch {
+                // Registry 221.1 (plan 279 P35): a row pushed under the bare
+                // name whose instance name was minted by the reference's file
+                // (a `priv(file)` generic of two peer files) is keyed by that
+                // identity here -- the drain runs in the CALLER's file, which
+                // owns neither declaration.
+                let base_name = self.worklist_key(&base_name, &type_args_c, &mangled);
                 if self.emitted_generic_type_instances.contains(&mangled) { continue; }
                 // Plan 55 followup ([M-erased-generic-method-dispatch]): skip
                 // type-instance emit когда type-args содержат placeholder
@@ -35065,7 +35443,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         // carry) so both cases share the SAME lowering tail.
                         let peeled: Option<TypeRef> = match &rt {
                             crate::types::ResolvedType::Named { name, args, .. } if args.is_empty() => {
-                                self.fn_newtype_sigs.get(name).cloned()
+                                self.fn_newtype_sig(name).cloned()
                             }
                             crate::types::ResolvedType::Func { .. } => {
                                 self.resolved_type_to_typeref_named(&rt, decl.value.span)
@@ -35308,7 +35686,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                             // no name/registry indirection needed).
                             let sig: Option<(Vec<String>, String)> = match elem_args.first() {
                                 Some(crate::types::ResolvedType::Named { name: elem_name, .. }) =>
-                                    self.fn_newtype_sigs.get(elem_name.as_str()).cloned().map(|f| {
+                                    self.fn_newtype_sig(elem_name.as_str()).cloned().map(|f| {
                                         if let TypeRef::Func { params: fp, return_type, .. } = f {
                                             let ptys: Vec<String> = fp.iter()
                                                 .map(|t| self.type_ref_to_c(t).unwrap_or_else(|e| self.record_strict_error("vec element fn-newtype signature: parameter type", &e)))
@@ -40536,7 +40914,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // always the bare value `void*`, never `Nova_X*`), so this
                 // dereferences UNCONDITIONALLY — no return-position carve-out.
                 let is_fn_newtype_recv = self.current_receiver_type.as_deref()
-                    .map(|t| self.fn_newtype_sigs.contains_key(t))
+                    .map(|t| self.is_fn_newtype_name(t))
                     .unwrap_or(false);
                 if is_fn_newtype_recv {
                     return Ok("(*nova_self)".into());
@@ -41207,6 +41585,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 let cond = self.pattern_cond(pattern, &scr_tmp)?;
                 self.line(&format!("if (!({cond})) break;"));
                 self.pattern_bind_typed(pattern, &scr_tmp, None)?;
+                // Registry 221.1 (plan 279 P14): a fn value bound by the
+                // pattern gets a signature for the loop body, from the
+                // resolved type of the scrutinee. Unlike `if let`, this form
+                // leaves no resolved type on the callee expression of a call
+                // (`f()`), so `emit_call`'s call-site arm cannot help — and
+                // the call linked against an undefined `nova_fn_f`.
+                let saved_fn_sigs = self.register_pattern_fn_sigs(pattern, scrutinee);
                 // Plan 106: guard — evaluated with pattern bindings in scope.
                 // When guard fails, break the loop (pattern matched but guard didn't).
                 if let Some(guard_expr) = guard {
@@ -41217,6 +41602,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 }
                 // Plan 20 Ф.4/Ф.8: defer внутри while-let body на каждой итерации.
                 self.emit_loop_body_inline(body)?;
+                self.restore_fn_param_sigs(saved_fn_sigs);
                 self.indent -= 1;
                 self.line("}");
                 self.line(&format!("{} = NOVA_UNIT;", loop_tmp));
@@ -42596,7 +42982,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         if matches!(func.kind, ExprKind::SelfAccess) {
             if let Some(recv_ty) = self.current_receiver_type.clone() {
                 if let Some(TypeRef::Func { params: fp, return_type, .. }) =
-                    self.fn_newtype_sigs.get(recv_ty.as_str()).cloned()
+                    self.fn_newtype_sig(recv_ty.as_str()).cloned()
                 {
                     let param_tys: Vec<String> = fp.iter()
                         .map(|t| self.type_ref_to_c(t).map_err(|e| self.err_no_int_fallback("fn-newtype self-call: parameter type", &e)))
@@ -42632,9 +43018,18 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 ExprKind::Member { name, .. } if !name.starts_with('@') => Some(name.clone()),
                 _ => None,
             };
-            if let Some((param_tys, ret_ty)) = inner_name
-                .and_then(|n| self.fn_returns_fn_sig.get(n.as_str()).cloned())
-            {
+            // Registry 221.1 (plan 279 P35): the declaration the checker
+            // resolved the inner call to comes first -- two modules may declare
+            // a same-named fn with different returned shapes; the bare name
+            // keeps only the last one's.
+            let by_decl = inner_func.id.is_set()
+                .then(|| self.resolved_callees.get(&inner_func.id))
+                .flatten()
+                .and_then(|sp| self.fn_returns_fn_sig_by_decl.get(sp))
+                .cloned();
+            if let Some((param_tys, ret_ty)) = by_decl.or_else(|| {
+                inner_name.and_then(|n| self.fn_returns_fn_sig.get(n.as_str()).cloned())
+            }) {
                 // Hoist to a temp — `emit_clos_call_dispatch`'s expansion reads
                 // the callee text TWICE (once for `->fn`, once for `->env`);
                 // for a plain Ident that is harmless (re-reading a variable),
@@ -42712,6 +43107,26 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 let callee_expr = self.spawn_capture_access(name);
                 let callee_str = callee_expr.as_deref().unwrap_or(name.as_str());
                 return self.emit_clos_call_dispatch(callee_str, &param_tys, &ret_ty, args);
+            }
+            // Registry 221.1 (plan 279 P14), second carrier: a LOCAL fn value
+            // that no `let` registered — a payload bound by a pattern
+            // (`if Some(g) = opt { g() }`) — reached the free-function arm
+            // below and linked against a symbol nobody defines (`nova_fn_g`).
+            // `fn_param_sigs` is name-keyed and written by the `let`/param
+            // sites only; the signature is read here from the resolved-types
+            // channel of the callee expression itself. BOTH guards are
+            // needed: a free fn used as a value also resolves to `Func`, and
+            // its direct call must stay a plain call; and `var_types` is
+            // name-keyed across the whole CU, so a local `depth` in ONE file
+            // put the free fn `depth` of ANOTHER (`enum_tree_result.nv`,
+            // folder CU) in reach of this arm — measured: the whole
+            // `spec_tests/conformance` CU CC-FAILed.
+            if self.var_types.contains_key(name) && !self.name_is_declared_free_fn(name) {
+                if let Some((param_tys, ret_ty)) = self.local_fn_value_sig(func.id) {
+                    let callee_expr = self.spawn_capture_access(name);
+                    let callee_str = callee_expr.as_deref().unwrap_or(name.as_str());
+                    return self.emit_clos_call_dispatch(callee_str, &param_tys, &ret_ty, args);
+                }
             }
         }
 
@@ -46239,7 +46654,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         // (`Nova_X*` == `void**`) for the receiver ABI — so `obj_c`
                         // must be hoisted to an addressable temp and its ADDRESS
                         // passed, not reinterpreted in place.
-                        let recv_arg = if self.fn_newtype_sigs.contains_key(recv_ty.as_str()) {
+                        let recv_arg = if self.is_fn_newtype_name(recv_ty.as_str()) {
                             let tmp = self.fresh_tmp();
                             self.line(&format!("void* {} = (void*)({});", tmp, obj_c));
                             format!("(&{})", tmp)
@@ -46308,7 +46723,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     if let Some(crate::types::ResolvedType::Named { name: ext_recv_ty, .. }) =
                         ext_recv_rt
                     {
-                        if self.fn_newtype_sigs.contains_key(ext_recv_ty.as_str())
+                        if self.is_fn_newtype_name(ext_recv_ty.as_str())
                             && self.all_methods.contains(&(ext_recv_ty.clone(), method_str.clone()))
                         {
                             let obj_c = self.emit_expr(obj)?;
@@ -58180,7 +58595,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 return Some(format!("{}*", Self::clos_struct_name(&param_cs, &ret_c)));
             }
             R::Named { name, args, .. } if args.is_empty() => {
-                let tr = self.fn_newtype_sigs.get(name)?;
+                let tr = self.fn_newtype_sig(name)?;
                 let crate::ast::TypeRef::Func { params, return_type, .. } = tr else { return None };
                 (
                     params.clone(),
@@ -60797,7 +61212,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         let rt = self.resolved_types.get(&closure_id)?.clone();
         let peeled: Option<TypeRef> = match &rt {
             crate::types::ResolvedType::Named { name, args, .. } if args.is_empty() => {
-                self.fn_newtype_sigs.get(name).cloned()
+                self.fn_newtype_sig(name).cloned()
             }
             crate::types::ResolvedType::Func { .. } => {
                 self.resolved_type_to_typeref_named(&rt, crate::diag::Span::dummy())
@@ -62743,7 +63158,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     // (`fn_newtype_sigs`, same D52-амендмент pre-scan).
                     if matches!(func.kind, ExprKind::SelfAccess) {
                         if let Some(recv_ty) = &self.current_receiver_type {
-                            if let Some(TypeRef::Func { return_type, .. }) = self.fn_newtype_sigs.get(recv_ty.as_str()) {
+                            if let Some(TypeRef::Func { return_type, .. }) = self.fn_newtype_sig(recv_ty.as_str()) {
                                 return match return_type.as_ref() {
                                     Some(rt) => self.type_ref_to_c(rt).unwrap_or_else(|e| self.record_strict_error("fn-newtype self-call return-type inference", &e)),
                                     None => "nova_unit".to_string(),
@@ -65458,7 +65873,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         // double-indirection `Nova_Mid*` receiver type. See that
                         // site's doc for the full root-cause.
                         let is_fn_newtype_recv = self.current_receiver_type.as_deref()
-                            .map(|t| self.fn_newtype_sigs.contains_key(t))
+                            .map(|t| self.is_fn_newtype_name(t))
                             .unwrap_or(false);
                         // Owner fix 2026-08-09 (closes №468): a `mut @`
                         // PRIMITIVE receiver's `nova_self` is ALSO a
@@ -65603,7 +66018,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     // `m1.then(m2)`'s `.then()`-lambda body `outer.apply(inner.
                     // apply(next))` crashed inside the `outer.apply` leg).
                     let is_fn_newtype_recv = self.current_receiver_type.as_deref()
-                        .map(|t| self.fn_newtype_sigs.contains_key(t))
+                        .map(|t| self.is_fn_newtype_name(t))
                         .unwrap_or(false);
                     // Owner fix 2026-08-09 (closes №468): mirror of the
                     // Channel-1 copy above — a by-pointer `mut @` primitive

@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Plan 279 P15 (D493 §2–§4), the boundary of the cure of defect №1: the
+// annotation of a local is READ (standalone/exclusive_local_named_fn_pos.nv),
+// and it is a lower bound, not a proof about the value. `excl_i` is
+// annotated `fn() forbid Exclusive -> ()` and bound to a closure whose
+// row carries the marker: a second closure of the same frame holds the
+// same boxed `excl_count`. The outer closure captures `excl_i`, the marker
+// travels with the value (D493 §4), and the boundary refuses the call —
+// the annotation does not erase it.
+//
+// Switched: fires only with NOVA_EXCLUSIVE=1.
+//
+//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
+
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+
+module neg.exclusive_local_forbid_annot_marked_neg
+
+fn main() {
+    mut excl_count = 0
+    ro excl_first = || { excl_count += 1 }
+    ro excl_i fn() forbid Exclusive -> () = || { excl_count += 1 }
+    ro excl_outer = || { excl_i() }
+    supervised {
+        spawn {
+            // nova:expect E_FIBER_UNSAFE_CALL -- `excl_i` is annotated `forbid Exclusive`, but its VALUE is marked
+            excl_outer()
+        }
+    }
+}

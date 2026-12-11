@@ -1,0 +1,12 @@
+// EXPECT_COMPILE_ERROR E_FORBID_EFFECTS_MISSING
+//
+// Plan 279 Э1.в (D493 §3): `Io forbid ->` — the word `forbid` with no
+// effect named after it.
+module neg.effect_row_concrete_forbid_empty_neg
+
+// nova:expect E_FORBID_EFFECTS_MISSING -- `Io forbid ->`: the word `forbid` is there, the forbidden effect is not (D493 §3)
+fn takes(f fn() Job Io forbid -> int) -> int => f()
+
+fn main() Job Io -> () {
+    ()
+}

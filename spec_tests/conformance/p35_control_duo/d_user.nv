@@ -1,0 +1,10 @@
+// Registry 221.1 (plan 279 P35), CONTROL, the third module: it imports the
+// type from module A and names it in its own signature.
+module p35_control_duo.d_user
+
+import t1.{P35CtlTri}
+import t2.{make as make_b, run as run_b}
+
+export fn from_a(h P35CtlTri, x int) -> int => h(x)
+
+export fn from_b(x i8) -> int => run_b(make_b(), x)

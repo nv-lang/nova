@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// ENV NOVA_EXCLUSIVE=1
+//
+// Plan 279 P22 (D493, third addition of 2026-12-08), negative side of
+// exclusive_marker_forbid_wrapper_pos.nv: a marked value is handed through
+// a PLAIN parameter to a `forbid Exclusive` contract. `excl_hand_off`
+// declares nothing and is refused nothing at its own call — and the
+// contract still refuses `excl_take(g)`: the value is read from a
+// parameter whose row has no `forbid Exclusive`, so it is `Undecided`
+// there (D493 §2–§3, Д3, `E_FIBER_UNSAFE_ARG`). Carrying the marker on to
+// the caller opened no hole: the contract reads the slot the value is read
+// from at the last hop.
+//
+//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive_marker --full
+
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_ARG
+
+module neg.exclusive_marker_plain_wrapper_forbid_neg
+
+fn excl_take(h fn() forbid Exclusive -> ()) -> () {}
+
+fn excl_hand_off(g fn() -> ()) -> () {
+// nova:expect E_FIBER_UNSAFE_ARG -- read from parameter `g`, whose row has no `forbid Exclusive`
+    excl_take(g)
+}
+
+fn main() {
+    mut acc = 1
+    ro g = fn() -> () { acc += 1 }
+    excl_hand_off(g)
+}

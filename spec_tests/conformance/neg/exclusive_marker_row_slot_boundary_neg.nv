@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// ENV NOVA_EXCLUSIVE=1
+//
+// Plan 279 P26 (D493, amendment of 2026-12-08 item 4): a slot is proven
+// ONLY by a prohibition. `fn() Exclusive -> ()` names the marker in the
+// effects half of its row; that is what the slot accepts, not what it
+// forbids. The parameter is not proven, so the call inside the `spawn` body
+// is refused — before the fiber is entered, on the slot, not at the moment
+// the value runs. Before P26 the judge read the named marker as `forbid
+// Exclusive`: the slot counted as proven and this file was SILENT (registry
+// 221.1, the P26 row).
+//
+// The call in `main` carries no refusal of its own: a slot without a
+// requirement takes the marked value (D448). An `E_FIBER_UNSAFE_ARG` on that
+// line — the refusal before P26, "which that row forbids" — has no pin and
+// reddens the file. A clean value does not fit this slot by type (the row is
+// a lower bound, `E_FN_EFFECT_ROW_MISSING`); the proven form of the same
+// function is neg/exclusive_boundary_neg_param.nv's positive,
+// `fn() forbid Exclusive -> ()`.
+//
+//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive_marker --full
+
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+
+module neg.exclusive_marker_row_slot_boundary_neg
+
+fn excl_run(f fn() Exclusive -> ()) -> () {
+    supervised {
+        spawn {
+// nova:expect E_FIBER_UNSAFE_CALL -- the parameter's row names `Exclusive`; it does not forbid it
+            f()
+        }
+    }
+}
+
+fn excl_marked() Exclusive -> () {}
+
+fn main() -> () {
+    excl_run(excl_marked)
+}

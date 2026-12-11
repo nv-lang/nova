@@ -1,0 +1,26 @@
+// Registry 221.1 (plan 279 P35), the third module: it imports the NAME
+// `P35Tri` from both modules, each under its own alias.
+//
+// The import-alias pass rewrites `TriA` to `P35Tri` in the AST, and the
+// per-file view of a colliding name is built from imports of the bare name
+// -- two here, so no view. BEFORE the fix the C named the type
+// `Nova_P35Tri*`, unqualified: `CC-FAIL unknown type name 'Nova_P35Tri'`.
+// With only the C name mended, the call of `h` took the other module's
+// signature: a loud failure became a silent one. Both are mended: the
+// rewritten reference carries the import it was written through.
+module p35_third_module_names_type.d_both
+
+import t1.{P35Tri as TriA, make as make_a}
+import t2.{P35Tri as TriB, make as make_b}
+
+export fn call_a(h TriA, x int) -> int => h(x)
+
+export fn call_b(h TriB, x i8) -> int => h(x)
+
+export fn from_a(x int) -> int => call_a(make_a(), x)
+
+export fn from_b(x i8) -> int => call_b(make_b(), x)
+
+// The factory of module A called through its alias, with no local binding:
+// the same lookup as `p35_third_module_factory`.
+export fn direct(x int) -> int => make_a()(x)

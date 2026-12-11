@@ -4527,12 +4527,37 @@ impl Parser {
     /// Парсит список эффектов между `)` и (`->` | `{` | `=>`).
     /// Эффект — TypeRef (обычно Named, но может быть с generics: Fail[E]).
     fn parse_effects_until_arrow_or_body(&mut self) -> Result<Vec<TypeRef>, Diagnostic> {
+        self.parse_effects_row(false)
+    }
+
+    /// The effect row closes at `forbid`, the arrow or the body.
+    /// `bare_forbid`: the caller STORES the prohibitions (a fn type) — the
+    /// row ends at `forbid`, empty or not, and the caller reads the list:
+    /// `fn() Io forbid Db -> ()` (owner's decision 2026-12-08, plan 279 wave
+    /// 3: `forbid` is a reserved word, the names after it are prohibitions,
+    /// no comma is written). Otherwise (the row of a NAMED function, which
+    /// keeps no prohibitions) `forbid` is refused here by name instead of
+    /// the generic "expected X".
+    fn parse_effects_row(&mut self, bare_forbid: bool) -> Result<Vec<TypeRef>, Diagnostic> {
         let mut effects = Vec::new();
         loop {
             match self.peek().kind {
                 TokenKind::Arrow | TokenKind::FatArrow | TokenKind::LBrace => break,
                 TokenKind::Ident(_) => {
                     effects.push(self.parse_type()?);
+                }
+                TokenKind::KwForbid if bare_forbid => break,
+                // Plan 279 wave 3: the named fn's row has nowhere to keep
+                // the prohibitions — said plainly, the old "write a comma"
+                // advice named a form that is no longer legal.
+                TokenKind::KwForbid => {
+                    return Err(Diagnostic::new(
+                        "[E_EFFECT_ROW_FORBID_IN_FN_DECL] `forbid` in the effect row of a named \
+                         function: the compiler does not keep prohibitions there yet. Write the \
+                         contract on the fn TYPE of the parameter that receives the value \
+                         (`fn() Io forbid Db -> ()`), or bound a row variable `[E forbid Db]`.",
+                        self.peek().span,
+                    ));
                 }
                 _ => break,
             }
@@ -7896,7 +7921,27 @@ impl Parser {
             }
         }
         self.expect(&TokenKind::RParen)?;
-        let effects = self.parse_effects_until_arrow_or_body()?;
+        let effects = self.parse_effects_row(true)?;
+        // Plan 279 wave 3: `forbid Db` closes the row, empty or not — the
+        // contract form of a fn type (plan 279, "Целевой вид Polaris"). A
+        // comma before it is refused with a fixit; a comma and no `forbid`
+        // is not a separator of the row either.
+        let forbid = match self.eat(&TokenKind::Comma) {
+            Some(comma) if matches!(self.peek().kind, TokenKind::KwForbid) => {
+                self.parse_row_forbid(Some(comma.span))?
+            }
+            Some(comma) => {
+                return Err(Diagnostic::new(
+                    "[E_EFFECT_ROW_EXPECT_FORBID] after a comma in an effect row only `forbid` \
+                     may follow — and before `forbid` no comma is written at all: \
+                     `fn() Job Io forbid Db -> ()` (D493 §3). Effects of the row itself are \
+                     separated by whitespace.",
+                    comma.span,
+                ));
+            }
+            None if matches!(self.peek().kind, TokenKind::KwForbid) => self.parse_row_forbid(None)?,
+            None => Vec::new(),
+        };
         let return_type = if self.eat(&TokenKind::Arrow).is_some() {
             Some(Box::new(self.parse_type()?))
         } else {
@@ -7908,8 +7953,35 @@ impl Parser {
             effects,
             return_type,
             extern_abi,
+            forbid,
             span: start.merge(end),
         })
+    }
+
+    /// Plan 279, wave 3 (owner's decision 2026-12-08, point 3): a row of
+    /// SEVERAL effects written as ONE type argument, separated by whitespace
+    /// — `Handler[Net Time]`, the row of a fn type (`fn() Net Time -> ()`).
+    /// The last argument being a bare name, the names that follow it up to
+    /// the end of the list are kept with it as one argument, a tuple of the
+    /// row's members; a row variable is the only parameter that takes them,
+    /// and the row judges by inclusion (D448) once the substitution splices
+    /// the members into the row. Before: `expected ']', got identifier`.
+    /// Prohibitions are not written here (`Handler[Net Time, forbid Db]`
+    /// stays a parse error): they live in the carrier's declaration.
+    fn merge_row_arg(&mut self, args: &mut Vec<TypeRef>) -> Result<(), Diagnostic> {
+        if !matches!(self.peek().kind, TokenKind::Ident(_))
+            || !matches!(args.last(), Some(TypeRef::Named { path, generics, .. }) if path.len() == 1 && generics.is_empty())
+        {
+            return Ok(());
+        }
+        let mut members = vec![args.pop().expect("checked by the guard above")];
+        while matches!(self.peek().kind, TokenKind::Ident(_)) {
+            members.push(self.parse_type()?);
+        }
+        let span = members.first().map(|t| t.span()).unwrap_or_default()
+            .merge(members.last().map(|t| t.span()).unwrap_or_default());
+        args.push(TypeRef::Tuple(members, span));
+        Ok(())
     }
 
     fn parse_type_args(&mut self) -> Result<Vec<TypeRef>, Diagnostic> {
@@ -7920,6 +7992,7 @@ impl Parser {
             // Plan 103.9 (D174): `T consume` — consume-typed generic arg.
             // e.g. `Option[MutexGuard consume]`. Eat the suffix qualifier.
             self.eat(&TokenKind::KwConsume);
+            self.merge_row_arg(&mut args)?;
             if self.eat(&TokenKind::Comma).is_none() {
                 break;
             }
@@ -8023,6 +8096,8 @@ impl Parser {
                             default: None,
                             consume_bound: false,
                             span: tv_span,
+                            effects_bound: false,
+                            forbid: Vec::new(),
                         });
                     }
                 }
@@ -8054,6 +8129,8 @@ impl Parser {
                             default: None,
                             consume_bound: false,
                             span: tv_span,
+                            effects_bound: false,
+                            forbid: Vec::new(),
                         });
                     }
                 }
@@ -8087,6 +8164,26 @@ impl Parser {
             if matches!(self.peek().kind, TokenKind::KwConsume) {
                 consume_bound = true;
                 self.bump();
+            }
+
+            // Plan 279 Э1.а/Э1.б (D493 §2, §3): an effect-row VARIABLE is
+            // named by a kind word right after the parameter name —
+            // `[E effects]`, or `[E forbid Exclusive Db]` (`forbid` is itself
+            // the kind word, so no `effects` there). Neither is a protocol
+            // bound: both are kept off the `+`-chain below, which stays the
+            // protocol chain. `[E effects Hash]` therefore reads as "row
+            // variable whose values also satisfy Hash"; the redundant
+            // `[E effects forbid …]` is not normalised here (no `nova fmt`).
+            let mut effects_bound = false;
+            if matches!(self.peek().kind, TokenKind::Ident(ref w) if w == "effects") {
+                effects_bound = true;
+                self.bump();
+            }
+            let mut forbid: Vec<TypeRef> = Vec::new();
+            if matches!(self.peek().kind, TokenKind::KwForbid) {
+                let forbid_span = self.peek().span;
+                self.bump();
+                forbid = self.parse_forbid_effects(&forbid_span)?;
             }
 
             // Bound(s): если следующий токен — не `,`, `]`, `=`, парсим
@@ -8124,6 +8221,8 @@ impl Parser {
                 bounds,
                 default,
                 consume_bound,
+                effects_bound,
+                forbid,
                 span: name_span.merge(end_span),
             });
             if self.eat(&TokenKind::Comma).is_none() {
@@ -8157,6 +8256,55 @@ impl Parser {
             Vec::new()
         };
         Ok(params)
+    }
+
+    /// Plan 279 Э1.б/Э1.в (D493 §3): the effect list after `forbid` — one or
+    /// more names separated by whitespace (an effect row is space-separated,
+    /// same as the row itself). Stops at whatever ends the enclosing context.
+    /// An empty list is a parse error: `forbid` names effects, it is not a
+    /// marker.
+    fn parse_forbid_effects(&mut self, forbid_span: &crate::diag::Span) -> Result<Vec<TypeRef>, Diagnostic> {
+        let mut list: Vec<TypeRef> = Vec::new();
+        while matches!(self.peek().kind, TokenKind::Ident(_)) {
+            list.push(self.parse_type()?);
+        }
+        if list.is_empty() {
+            return Err(Diagnostic::new(
+                "[E_FORBID_EFFECTS_MISSING] `forbid` must be followed by at least one \
+                 effect name, separated by whitespace: `forbid Exclusive Db` (D493 §3).",
+                *forbid_span,
+            ));
+        }
+        Ok(list)
+    }
+
+    /// Plan 279 wave 3 (owner's decision 2026-12-08): `forbid` in a CONCRETE
+    /// fn-type row is written with NO comma — `fn() Job Io forbid Db -> ()`
+    /// (`forbid` is a reserved word, the names after it are the
+    /// prohibitions). A comma before it is refused: `fn() Job Io, forbid Db`.
+    /// `after_comma` carries the comma's span when one was written.
+    fn parse_row_forbid(&mut self, after_comma: Option<crate::diag::Span>) -> Result<Vec<TypeRef>, Diagnostic> {
+        let forbid_span = self.peek().span;
+        self.bump();
+        let list = self.parse_forbid_effects(&forbid_span)?;
+        if let Some(comma_span) = after_comma {
+            // The list is read first, so `Io, forbid ->` keeps its own report.
+            let mut d = Diagnostic::new(
+                "[E_EFFECT_ROW_FORBID_COMMA] a comma before `forbid` in an effect row is not \
+                 written: `forbid` is a reserved word and the names after it are the \
+                 prohibitions — write `fn() Job Io forbid Db -> ()` (D493 §3; owner's decision \
+                 2026-12-08).",
+                comma_span,
+            );
+            d.suggestion = Some(crate::diag::Suggestion {
+                message: "remove the comma before `forbid`".to_string(),
+                span: comma_span.merge(forbid_span),
+                replacement: "forbid".to_string(),
+                applicability: crate::diag::Applicability::MachineApplicable,
+            });
+            return Err(d);
+        }
+        Ok(list)
     }
 
     /// Plan 153.5 (D263) / [M-153.5-flatten-nested-receiver]: a name is a free
@@ -8326,6 +8474,11 @@ impl Parser {
                 }
             };
             args.push(ty);
+            // A row of several effects (`run[Net Time](f)`) is one argument.
+            if self.merge_row_arg(&mut args).is_err() {
+                self.pos = saved_pos;
+                return None;
+            }
             if self.eat(&TokenKind::Comma).is_none() {
                 break;
             }

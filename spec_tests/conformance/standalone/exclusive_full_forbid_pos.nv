@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// EXPECT_STDOUT full-forbid:ok
+//
+// Plan 279, wave 3, point 1 (owner's decision 2026-12-08, «Правило полного
+// запрета»): the boundary passes a fn value only from a slot that forbids
+// EVERY marker effect of the table (`strict_effects::MARKER_EFFECTS`). The
+// table has one marker today, so a slot with `forbid Exclusive` passes as
+// before — in every entry point the rule reads:
+//   - an inline fn type, a row variable bound `[E forbid Exclusive]`,
+//   - a named carrier `Handler[E forbid Exclusive] fn(int) E -> int`.
+// Negative sides: neg/exclusive_full_forbid_neg.nv (a slot forbidding a
+// capability instead of the marker), neg/exclusive_forbid_neg_marked_arg.nv
+// (a marked value). The rule on a table of two markers is the unit check
+// `slot_must_forbid_every_marker_of_the_table`.
+//
+// Switched: the check runs only with NOVA_EXCLUSIVE=1; without it this file
+// compiles and runs the same.
+//
+//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
+
+module standalone.exclusive_full_forbid_pos
+
+type FullHandler[E forbid Exclusive] fn(int) E -> int
+
+fn full_take[E forbid Exclusive](g fn() E -> ()) E -> () {}
+
+fn full_clean() -> () {}
+
+fn full_by_carrier(h FullHandler) {
+    supervised {
+        spawn {
+            ro _ = h(1)
+            println("carrier:ok")
+        }
+    }
+}
+
+fn main() {
+    // A contract through the bound of a row variable.
+    full_take(full_clean)
+    // The boundary from a slot with the explicit prohibition.
+    ro g fn() forbid Exclusive -> () = full_clean
+    supervised {
+        spawn {
+            g()
+        }
+    }
+    // A named carrier whose row variable is bounded against the marker.
+    ro h FullHandler = fn(x int) -> int { x + 1 }
+    full_by_carrier(h)
+    println("full-forbid:ok")
+}

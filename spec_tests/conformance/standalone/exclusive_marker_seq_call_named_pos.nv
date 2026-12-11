@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// ENV NOVA_EXCLUSIVE=1
+//
+// EXPECT_STDOUT marked
+// helper:done
+//
+// Plan 279 P22 (D493, third addition of 2026-12-08): the named-callee half
+// of the lifted obligation. `excl_helper` calls `excl_marked()` by name and
+// declares nothing: no `E_UNDECLARED_MARKER_EFFECT` (before P22 this very
+// file was `neg/exclusive_marker_named_callee_neg.nv`). The marker is
+// still not inferred into the caller's row (no `Fail`-style auto-push,
+// D62 §Правило 2): it is simply no longer demanded.
+// The value half: exclusive_marker_seq_call_value_pos.nv.
+//
+//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive_marker --full
+
+module standalone.exclusive_marker_seq_call_named_pos
+
+fn excl_marked() Exclusive -> () {
+    println("marked")
+}
+
+fn excl_helper() -> () {
+    excl_marked()
+}
+
+fn main() -> () {
+    excl_helper()
+    println("helper:done")
+}

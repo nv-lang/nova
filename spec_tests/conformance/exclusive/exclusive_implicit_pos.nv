@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Plan 279 E3 (D493), pair `exclusive_implicit`, positive side (the name is
+// historical: under the industry model the marker is inferred, not written).
+// Rule (plan 279, "`#share` and `Exclusive`"): the marker is inferred for a
+// closure only when it captures, by reference, a value of a type without
+// `#share` that has more than one holder after the closure is created.
+//
+// TODAY (Oracle 0.1.14, no E1-E3 code): both shapes pass; nothing is known
+// about holders yet, so the pass does not yet distinguish them from the
+// negatives of the pair.
+//
+// AFTER E3 the expectation is unchanged, and that is the point of the pair:
+//   - `bump()`: one holder (the closure only, the frame never touches `acc`
+//     after the closure is created) — the row stays empty, no marker;
+//   - `#share` type (`AtomicInt`): the alias is safe — no marker, so the
+//     closure crosses the fiber boundary.
+// A marker appearing on either would be a false positive of E3.b.
+// Negative side: neg/exclusive_implicit_neg_direct.nv,
+// neg/exclusive_implicit_neg_two.nv.
+
+module conformance.exclusive
+
+test "exclusive_implicit: bump() — one holder, empty row" {
+    mut excl_acc = 0
+    ro excl_bump = || { excl_acc += 1 }
+    excl_bump()
+    assert(excl_acc == 1)
+}
+
+test "exclusive_implicit: capture of a #share type (AtomicInt) crosses spawn" {
+    mut excl_hits = AtomicInt.new(0)
+    ro excl_bump = || { excl_hits.fetch_add(1) }
+    supervised {
+        spawn {
+            excl_bump()
+        }
+    }
+    assert(excl_hits.load() == 1)
+}

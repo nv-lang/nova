@@ -1,0 +1,16 @@
+// Registry 221.1 (plan 279 P35), peer file B of the folder-module
+// `conformance.p35_peer_fn_newtype` -- the other declaration of
+// every name of `peer_a.nv`. Its file decides which signature a call uses.
+module conformance.p35_peer_fn_newtype
+
+priv(file) type P35PeerHandler fn(i8) -> int
+
+priv(file) fn peer_make_b() -> P35PeerHandler => fn(x i8) -> int { x as int + 1 }
+
+export fn peer_run_b(x i8) -> int => peer_make_b()(x)
+
+priv(file) type P35PeerPair[K, V](second V, first K)
+
+priv(file) fn peer_pair_b() -> P35PeerPair[int, int] => P35PeerPair(2, 1)
+
+export fn peer_second_b() -> int => peer_pair_b().second

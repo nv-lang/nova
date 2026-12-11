@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Plan 279 E3 (D493 §4), pair `exclusive_polaris`, the `detach-http` probe
+// with a CLEAN argument and a parameter WITHOUT a proof: no `forbid
+// Exclusive`, no row variable with a bound. Inside `excl_serve` the parameter
+// may carry `Exclusive` — Д5, `E_FIBER_UNSAFE_CALL` at the call in the
+// `detach` body. The argument itself is clean; what is refused is the
+// unproven parameter. The proven carrier: exclusive_polaris_pos.nv.
+// Switched: fires only with `NOVA_EXCLUSIVE=1`; `// ENV` does not reach the
+// type check, so the caller sets the variable:
+//
+//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
+
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+
+module neg.exclusive_polaris_neg_detach_clean_unbounded
+
+fn excl_serve(handler fn() -> ()) Detach -> () {
+    detach {
+        handler()
+    }
+}
+
+fn main() Detach -> () {
+    excl_serve(|| {})
+}

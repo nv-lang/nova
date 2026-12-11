@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// EXPECT_STDOUT channel:clean
+//
+// Plan 279 E3 (D493 §2 amendment 2026-12-08), pair `exclusive_boundary`,
+// entry point (b) CHANNEL, positive side: the element row of the channel
+// forbids the marker, so the `send` — the boundary point — accepts a clean
+// closure (it captures nothing, no marker is inferred) and the program runs.
+// Both sides of the boundary are exercised: the value is received in a
+// `spawn` and the received fn is CALLED; the line is printed only by that
+// call. Negative sides:
+// neg/exclusive_boundary_neg_channel.nv (slot without the prohibition),
+// neg/exclusive_boundary_neg_channel_marked.nv (marked value).
+//
+// The receiving side was NOT run until plan 279 stream P14 (registry 221.1,
+// the `NovaOpt_void_p` redefinition): `Option[fn() -> ()]` of a channel did
+// not compile in C. It is covered on its own by
+// standalone/chan_fn_value_call_pos.nv and its neighbours.
+//
+// Switched: the check runs only with NOVA_EXCLUSIVE=1; without it this file
+// compiles and runs the same.
+//
+//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
+
+module standalone.exclusive_channel_forbid_pos
+
+fn main() {
+    ro { tx, rx } = Channel[fn() forbid Exclusive -> ()].new(4)
+    tx.send(|| { println("channel:clean") })
+    tx.close()
+    supervised { spawn { while Some(f) = rx.recv() { f() } } }
+}

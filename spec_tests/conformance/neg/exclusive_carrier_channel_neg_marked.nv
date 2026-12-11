@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Plan 279, wave 3, point 4 (entry point (б) CHANNEL with a NAMED carrier):
+// the channel's element forbids the marker (`ExclHandler[E forbid
+// Exclusive]`), and the value is a carrier instance over a MARKED closure:
+// it captures a fn value whose row carries `Exclusive` (a named fn's own
+// row), and the marker travels with the capture (D493 §4). The store that
+// is the boundary refuses it at the `send` — the one code of this cause.
+// Positive side:
+// standalone/exclusive_carrier_channel_pos.nv.
+//
+// Switched: fires only with NOVA_EXCLUSIVE=1; `// ENV` does not reach the
+// type check, so the caller sets the variable:
+//
+//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
+
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+
+module neg.exclusive_carrier_channel_neg_marked
+
+type ExclHandler[E forbid Exclusive] fn(int) E -> int
+
+fn excl_marked() Exclusive -> () {}
+
+fn main() {
+    ro excl_inner = excl_marked
+    ro h ExclHandler = fn(x int) -> int { excl_inner(); x }
+    ro { tx, rx } = Channel[ExclHandler].new(4)
+    // nova:expect E_FIBER_UNSAFE_CALL -- `h` carries the marker, the channel's element slot forbids it (D493 §3)
+    tx.send(h)
+    tx.close()
+    ro _ = rx
+}

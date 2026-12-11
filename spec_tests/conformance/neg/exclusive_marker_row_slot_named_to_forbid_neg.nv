@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// ENV NOVA_EXCLUSIVE=1
+//
+// Plan 279 P26 (D493, amendment of 2026-12-08 item 4), Д3 at a `forbid
+// Exclusive` contract: a value read from a slot whose row merely NAMES the
+// marker is `Undecided` — the name is no prohibition, so nothing proves the
+// value free of the marker (registry 221.1, the P26 row).
+//
+// The text names the slot and the prohibition to write. A slot that forbids
+// the marker is proven: neg/exclusive_marker_plain_wrapper_forbid_neg.nv.
+//
+// Before P26 this file was refused one hop EARLIER and for a wrong reason:
+// `excl_pass(excl_marked)` in `main` got the false `E_FIBER_UNSAFE_ARG` of
+// the slot-named marker ("which that row forbids"). That refusal has no pin
+// now; the one of this file stands on the slot's own row.
+//
+//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive_marker --full
+
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_ARG
+
+module neg.exclusive_marker_row_slot_named_to_forbid_neg
+
+fn excl_call(g fn() forbid Exclusive -> ()) -> () {
+    g()
+}
+
+fn excl_pass(excl_task fn() Exclusive -> ()) -> () {
+// nova:expect E_FIBER_UNSAFE_ARG -- read from parameter `excl_task`, whose row has no `forbid Exclusive`
+    excl_call(excl_task)
+}
+
+fn excl_marked() Exclusive -> () {}
+
+fn main() -> () {
+    excl_pass(excl_marked)
+}

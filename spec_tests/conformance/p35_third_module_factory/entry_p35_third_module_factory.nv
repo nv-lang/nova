@@ -1,0 +1,20 @@
+// Registry 221.1 (plan 279 P35): the result of a call is called by the
+// signature of the declaration the checker resolved the call to, never by
+// the bare name of the fn. `d_direct.nv` calls `make_a()(x)` -- module A's
+// factory; the C is `NOVA_CLOS_CALL_ii(tmp, x)`, before the fix a cast to
+// `(void*, int8_t)` (module B's `P35Tri`).
+module p35_third_module_factory.entry_p35_third_module_factory
+
+import t1.{make as make_one, run as run_one}
+import t2.{make as make_two, run as run_two}
+import d_direct.{from_direct}
+
+test "P35: each module's handler answers by its own signature" {
+    assert(run_one(make_one(), 300) == 301)
+    assert(run_two(make_two(), 100 as i8) == 101)
+}
+
+test "P35: a third module calls the result of module A's factory by A's signature" {
+    assert(from_direct(300) == 301)
+    assert(from_direct(300) != 45)
+}

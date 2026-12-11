@@ -1,0 +1,26 @@
+// Registry 221.1 (plan 279 P35), peer file A of the folder-module
+// `conformance.p35_peer_fn_newtype`. The same name is declared
+// `priv(file)` here AND in `peer_b.nv`, under two different signatures; the
+// tests are in `entry_p35_peer_fn_newtype.nv`.
+//
+// BEFORE the fix the C name of the type was already per-file
+// (`Nova_P35PeerHandler_f12`), but the table of fn shapes behind such names
+// was keyed by the bare name: one row, the LAST declaration's. A call in
+// this file went through peer B's `fn(i8) -> int`: the argument 300 was cut
+// to a byte (44) and the handler returned 45 where its own declaration
+// gives 301. No diagnostic; clang accepted the cast.
+// The generic named tuple below had one mono instance for both layouts
+// (`first` read in B's order: 1 instead of 300).
+module conformance.p35_peer_fn_newtype
+
+priv(file) type P35PeerHandler fn(int) -> int
+
+priv(file) fn peer_make_a() -> P35PeerHandler => fn(x int) -> int { x + 1 }
+
+export fn peer_run_a(x int) -> int => peer_make_a()(x)
+
+priv(file) type P35PeerPair[K, V](first K, second V)
+
+priv(file) fn peer_pair_a() -> P35PeerPair[int, int] => P35PeerPair(300, 1)
+
+export fn peer_first_a() -> int => peer_pair_a().first

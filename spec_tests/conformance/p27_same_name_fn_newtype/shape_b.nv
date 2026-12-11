@@ -1,0 +1,15 @@
+// Registry 221.1 (plan 279 P27), module B. The control's other half: the
+// same simple name, another variant set.
+module p27_same_name_fn_newtype.shape_b
+
+export type P27Shape[T] enum
+    | Held(str)
+    | Nothing
+
+export fn shape_make() -> P27Shape[str] => Held("abc")
+
+export fn shape_held(s P27Shape[str]) -> int =>
+    match s {
+        Held(t) => t.byte_len()
+        Nothing => 0
+    }

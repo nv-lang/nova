@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// EXPECT_STDOUT local:io
+// param:io
+// field:io
+//
+// Plan 279 Э1.г (D493 §2): a type carries a row VARIABLE —
+// `type Handler[E effects] fn() E -> ()` — and the INSTANTIATED type is a
+// runtime carrier on all three slots: a local `Handler[Io]`, a value
+// parameter `Handler[E]` of a generic function, a record field. The row is
+// erased in C like every fn type's (before: CC-FAIL "use of undeclared
+// identifier 'Nova_Handler____Nova_Io_p'"). The judge of the slot is pinned
+// by neg/effect_row_type_param_missing_neg.nv and
+// neg/effect_row_type_param_forbid_neg.nv.
+module standalone.effect_row_type_param_pos_local
+
+type Handler[E effects] fn() E -> ()
+
+type Box value {
+    h Handler[Io]
+}
+
+fn call_via[E effects](f Handler[E]) E -> () {
+    f()
+}
+
+fn io_fn() Io -> () {
+    println("local:io")
+}
+
+fn io_fn2() Io -> () {
+    println("param:io")
+}
+
+fn io_fn3() Io -> () {
+    println("field:io")
+}
+
+fn main() Io -> () {
+    ro h Handler[Io] = io_fn
+    h()
+    call_via(io_fn2)
+    ro b = Box { h: io_fn3 }
+    b.h()
+}
