@@ -1,7 +1,27 @@
 #!/usr/bin/env bash
-# Plan 297 B.6. Usage: bash scripts/guards/check-codegen-determinism.sh [fixture ...]
-# NOVA_BIN may point to a prebuilt nova. Fixtures must be self-contained examples.
-# Exit 0: identical C; 1: different C; 2: could not complete the comparison.
+# check-codegen-determinism.sh -- the single-TU codegen is deterministic.
+#
+# WHY (docs/plans/297-per-module-cu.md, section B.6; docs/dev/rules-for-agents.md,
+# "check-codegen-determinism.sh"). The build reuses C and objects from the
+# cache by comparing text. That reuse is sound only if two independent builds
+# of one source give byte-identical C: any dependence on iteration order,
+# time, paths or a previous run silently invalidates the cache, and the same
+# dependence would make two checkouts of one commit produce different programs.
+# The per-module path has its own guard for this (check-per-module-c-determinism.sh);
+# this one holds the same norm for the single-unit path (NOVA_MULTI_TU=0).
+#
+# WHAT IT CHECKS. For each fixture: two fresh `nova build` runs in one scratch
+# directory, the cached C of each run saved apart, then `cmp`. One verdict per
+# fixture; the loop stops at the first difference.
+#
+# HOW TO RUN:
+#   bash scripts/guards/check-codegen-determinism.sh [fixture ...]
+# Fixtures are repo-relative `examples/*.nv` paths that build offline; without
+# arguments two are taken. NOVA_BIN may point to a prebuilt nova, otherwise
+# nova-cli/target/release/nova is used. Called from scripts/gate.sh (push tier,
+# after the compiler build). Selftest: scripts/guards/selftest/test-check-codegen-determinism.sh.
+# Exit: 0 -- identical C; 1 -- different C; 2 -- no verdict (the build did not
+# complete or the C could not be compared): 2 is not a pass and not a FAIL.
 set -u
 
 unavailable() {

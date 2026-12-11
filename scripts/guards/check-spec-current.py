@@ -1,5 +1,28 @@
 #!/usr/bin/env python3
-"""Check the Plan 296 pilot. See docs/dev/spec-maintenance.md for the source format."""
+"""Check the Plan 296 pilot. See docs/dev/spec-maintenance.md for the source format.
+
+WHY: docs/plans/296-spec-consolidation.md (accepted by the owner 2026-11-28).
+The specification is two layers in two languages: decision blocks (D-blocks,
+normative) and topical pages in English and Russian. Text that is written by
+hand in four places drifts apart silently -- a page stops naming the decision
+that changed it, one language lags the other, an example stops compiling.
+This guard is the "sync guard" that plan asks for: it reads the sources and
+refuses the drift instead of trusting that somebody remembered.
+
+WHAT IT CHECKS: the decisions of every block against its topical page; that
+each page's source is reviewed not later than MAX_LAG_DAYS after the newest
+decision it covers (novac/spec freshness); the English and Russian pairing;
+the examples of a page against their executable fixtures under
+spec_tests/conformance; and, with --base, that every commit in BASE..HEAD
+carries the whole of an atomic specification update together.
+
+HOW TO RUN:
+  python3 scripts/guards/check-spec-current.py [--root ROOT] [--base BASE]
+  python3 scripts/guards/check-spec-current.py --write-index
+  python3 scripts/guards/check-spec-current.py --record-review FEATURE
+Exit: 0 -- current; 1 -- drift or a stale review found (each item is named).
+The gate calls it with --base. Selftest: scripts/guards/selftest/test-check-spec-current.py.
+"""
 
 import argparse
 from dataclasses import dataclass
