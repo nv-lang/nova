@@ -1,3 +1,4 @@
+// EXPECT_TIMEOUT_MS 20000
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // 221.1 №456 remainder — the CANONICAL form the deterministic no-I/O
 // fixture (`m456_consume_scope_explicit_close_disarm.nv`) could NOT cover:
@@ -44,7 +45,6 @@
 // cancellation-while-parked path specifically, not a natural-EOF path that
 // would sidestep the mechanism entirely.
 //
-// EXPECT_TIMEOUT_MS 20000
 
 module standalone.m456_pump_helper_close_real_io
 

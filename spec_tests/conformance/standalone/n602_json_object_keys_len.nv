@@ -1,3 +1,4 @@
+// EXPECT_STDOUT len=3 keys=z_first,a_second,m_third
 // №602 (реестр 221.1): `json_test` failed on `JsonObject: порядок вставки
 // сохраняется при @iter()/@keys()` — `assert(keys.len() == 3)` — the test
 // NAME says "order", but the assert is about LENGTH, and the real value was
@@ -28,7 +29,6 @@
 // actual key COUNT and LIST (лесson from №602 itself: names can lie about
 // what actually broke — print the values, not a vacuous "ok").
 //
-// EXPECT_STDOUT len=3 keys=z_first,a_second,m_third
 
 module standalone.n602_json_object_keys_len
 

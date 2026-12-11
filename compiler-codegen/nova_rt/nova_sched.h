@@ -283,6 +283,76 @@ static inline nova_bool _nova_goready_elect(mco_coro* co, NovaSpawnCtxBase** bas
     }
 }
 
+/* ─── Wake, then publish (Vela В2: the woken pointer must be alive) ────
+ *
+ * For the waker whose waiter leaves on a PUBLISHED FLAG as well as on a
+ * wake -- the driver sleep: its park predicate is the CLOSED stage, so the
+ * fiber may return from the wait and die without ever taking a dispatch.
+ * With CLOSED published first, nova_goready then read a coroutine that
+ * was already destroyed and whose memory the next spawn was zeroing
+ * (registry 221.1, the driver sleep's close_cb). The pointer is the
+ * addressee: it has to be alive for the whole wake, so the wake comes
+ * FIRST and the publication LAST -- and the two must not be simply
+ * swapped either: a token left on a running fiber that then parks again
+ * would wait for a second wake that never comes (the waker is done).
+ *
+ * So the wake is chosen by the fiber's status, read before anything is
+ * published, and after the publication nothing of the fiber is touched
+ * unless the fiber is provably suspended:
+ *
+ *   DESC    -> IDLE by CAS: the fiber is suspended and in no queue. It
+ *              cannot run before its dispatch: publish, then dispatch.
+ *   PARKED  -> publish, then leave the token. The fiber is parked or
+ *              committing to its park; it leaves only through the token
+ *              or through the predicate, and both are a CAS on the word
+ *              this CAS fails against if the fiber has just left.
+ *   RUNNING -> publish only. The fiber is executing its wait on its own
+ *              thread, before the commit: it has not yielded, needs no
+ *              dispatch, and its next predicate check returns.
+ *   other   -> publish only. IDLE (a dispatch is already owed),
+ *              READY_DEFERRED, DEAD: the wake is a no-op.
+ *
+ * With that order every exit of the wait happens after the waker's last
+ * access to the fiber: through the publication (release store, acquire
+ * load), through the token, or through the dispatch. */
+static inline void nova_goready_publish(mco_coro* co,
+                                         void (*publish)(void*), void* publish_ctx) {
+    NovaSpawnCtxBase* base = co ? (NovaSpawnCtxBase*)mco_get_user_data(co) : NULL;
+    if (!base) {
+        /* A fiber without a base never parks through nova_gopark: the
+         * publication alone is its whole wake. */
+        publish(publish_ctx);
+        return;
+    }
+    for (;;) {
+        int32_t w = __atomic_load_n(&base->_nova_park_state, __ATOMIC_ACQUIRE);
+        int32_t status = w & NOVA_FW_STATUS_MASK;
+        if (status == NOVA_PARK_DESC) {
+            int32_t cur = w;
+            if (__atomic_compare_exchange_n(&base->_nova_park_state, &cur,
+                                            (int32_t)NOVA_FIBER_STATE_IDLE, false,
+                                            __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+                publish(publish_ctx);
+                _nova_goready_dispatch(co, base);
+                return;
+            }
+            continue;  /* another waker, or the fiber moved on: re-read */
+        }
+        if (status == NOVA_FIBER_STATE_PARKED && !(w & NOVA_FW_TOKEN)) {
+            publish(publish_ctx);
+            int32_t cur = w;
+            if (__atomic_compare_exchange_n(&base->_nova_park_state, &cur,
+                                            (int32_t)(w | NOVA_FW_TOKEN), false,
+                                            __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+                return;
+            }
+            continue;  /* the fiber left its park on the predicate: re-read */
+        }
+        publish(publish_ctx);
+        return;
+    }
+}
+
 /* ─── Deferred dispatch (Vela В2; Go's semaphore handoff) ─────────────
  *
  * For a waker that holds a LOCK OF ITS OWN -- the primitive's -- when it
@@ -537,9 +607,20 @@ static inline void nova_gopark(void (*unlock_fn)(void*), void* unlock_arg,
     mco_yield(co);
     /* Resumed: the scheduler already drained the unlock (yield path), and
      * the resumer's door (IDLE -> RUNNING) has put the word back to
-     * RUNNING. Nothing is left over from the wait on the fiber. */
-    _nova_park_unlock_fn  = NULL;
-    _nova_park_unlock_arg = NULL;
+     * RUNNING. Nothing is left over from the wait on the fiber.
+     *
+     * The pair is NOT cleared here (Vela В3; registry 1988, the class of
+     * the park-unlock TLS slot). It was stashed on the thread the fiber
+     * parked on, and that same thread drained it -- read, cleared, called
+     * -- in nova_resume_fiber, right after mco_yield returned to it and
+     * before any dispatch of this fiber. A clear here runs on whichever
+     * thread resumes the fiber, which may be another one: it writes that
+     * thread's pair, which is already empty. So the store was never
+     * needed, and it was the one access to the pair from a thread other
+     * than the one that owns it: an address of this pair held across the
+     * yield (the optimizer is free to keep one in a register) would have
+     * cleared the parking thread's slot instead -- a lost deferred
+     * unlock. Without it the pair is touched by its own thread only. */
 }
 
 /* ─── The wait registry: park under (scope, slot), wake by pointer ────
