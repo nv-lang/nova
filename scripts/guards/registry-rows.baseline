@@ -1,3 +1,4 @@
+# 2026-12-11, integrator (0.1.14): row 2190 (release image linked without lld after multi-TU became the default; carrier CLOSED, the "default linker present in the image" check OPEN) numbered; rows 2097 -> 2098, max 2189 -> 2190.
 # 2026-12-11, integrator (0.1.14 candidate): row 2189 (per-module determinism guard exited 1 silently, CLOSED by c5d9eaea3) numbered; rows 2096 -> 2097, max 2188 -> 2189.
 # 2026-12-11, integrator (0.1.14 candidate): rows 2187 (arch-ratchet did not measure xfer, CLOSED by 38d4e8e34) and 2188 (runner removed a neighbouring job directory and left the run root; carrier CLOSED, the vanishing-root residue OPEN) numbered; rows 2094 -> 2096, max 2186 -> 2188.
 # 2026-12-11, rows 2185 and 2186 numbered by the integrator (0.1.14 candidate): both rows
@@ -2614,8 +2615,8 @@ gaps=174-208,210-215,653-654,743,1062,1103,1210-1211,1356,1497,1647,1650,1652,16
 # 2026-11-23, landing of task 320 (wake-loss) + runtime-diagnostic cleanup: rows 2023 (task 320 wake-loss; its text also carries the OPEN stolen-work dispatch window) and 2024 (driver sleep close_cb state UAF) numbered by the integrator; rows 1929->1931, max 2020->2024. 2021-2022 were declared gaps= for the E2-b3 convoy; the convoy arrives on top of this landing with its rows 2021/2022 and clears the gap in the same commit; rows 1931->1933 (2021, 2022), max stays 2024.
 # 2026-11-22, door A landing, plan B: row 2020 (novac-gate job-limit vs push-tier budget, both attempts measured)
 # 2026-11-22, convoy e11-2012-e2b3: row 2021 (oracle accepts flat_map_err with an int body, executor wave E2-b3), row 2022 (mirror-sync green no-op, integrator finding at the door A landing)
-rows=2097
-max=2189
+rows=2098
+max=2190
 
 # 2026-11-26, row 2035 filed by the integrator (local GC rebuild lacks LARGE_CONFIG,
 #   diverges from the release artifact; found by the release window answering Canopus):

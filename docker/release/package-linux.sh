@@ -6,6 +6,19 @@ version=$1
 output=$(realpath "$2")
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
+
+# The default multi-unit build links with lld (ThinLTO, compiler-codegen
+# test_runner.rs, MultiTuLto::Thin) and clang does not pull the linker in as a
+# dependency. The packaging run of 0.1.14 built the compiler and then died on
+# `invalid linker name: -fuse-ld=lld`. Named here, before anything is packed: a
+# missing linker is a defect of the image, and it must say so, not fail as a
+# broken package. Exit 2: no verdict, nothing was packaged.
+if ! printf 'int main(void){return 0;}\n' |
+        clang -fuse-ld=lld -x c - -o "$scratch/linker-probe" >/dev/null 2>&1; then
+    echo "release image has no lld: the default build links with -fuse-ld=lld;" \
+         "install lld in the runtime stage of docker/release/Dockerfile" >&2
+    exit 2
+fi
 name="nova-oracle-$version-linux-x86_64"
 package="$scratch/$name"
 mkdir -p "$package" "$output"

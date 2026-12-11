@@ -56,7 +56,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         make \
         build-essential \
         ca-certificates \
+        lld \
     && rm -rf /var/lib/apt/lists/*
+
+# lld: с умолчанием «много-TU включён» (план 209 Ф.6) ThinLTO-линк идёт через
+# `-fuse-ld=lld` (compiler-codegen/src/test_runner.rs, MultiTuLto::Thin), а
+# clang его не тянет по зависимости. Без lld первая проверка package-linux.sh
+# падала «invalid linker name» (упаковка oracle-v0.1.14, прогон 48730300294).
 
 # Собранный компилятор.
 COPY --from=builder /src/nova-cli/target/release/nova /usr/local/bin/nova
