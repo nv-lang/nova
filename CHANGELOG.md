@@ -135,6 +135,18 @@ its own notes in `docs/dev/`.
   left-hand `Option` type: the checker channel kept the unrecoverable
   type parameter, degenerating `Option[T]` to a bare `Option`.
 
+### Announced for 0.1.15
+
+- The behaviour of `supervised` is unchanged in 0.1.14: a final
+  expression that produces a value is evaluated after all children have
+  joined, and when a wait is cancelled in the block's own body the called
+  layer still runs its code after that wait. The drafts of D414 (variant
+  B) and D442 (case 2) published with this release describe the runtime
+  rework of 0.1.15, not this release: there the whole body, the final
+  expression included, is evaluated before the children are joined, and a
+  cancel is thrown straight out of the wait for the owner and the child
+  alike.
+
 ## [0.1.13] - 2026-12-06
 
 Oracle 0.1.13 (alpha) speeds up the ready path of `select` over the
