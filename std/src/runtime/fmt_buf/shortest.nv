@@ -432,6 +432,25 @@ fn f64_shortest_digits(v f64) -> Option[FloatingDecimal64] {
     }
 }
 
+/// A shortest decimal that rounds back to the original binary64.
+export type ShortestDecimal64 { negative bool, significand u64, exponent10 int }
+
+/// Return the shortest decimal components without choosing a string format.
+/// Preserve the sign of zero and return None for non-finite values.
+export fn f64_shortest_decimal(v f64) -> Option[ShortestDecimal64] {
+    ro bits = v.to_bits()
+    ro negative = (bits >> 63) != 0
+    if (bits << 1) == 0 {
+        return Some(ShortestDecimal64 { negative, significand: 0, exponent10: 0 })
+    }
+    match f64_shortest_digits(v) {
+        Some(parts) => Some(ShortestDecimal64 {
+            negative, significand: parts.mantissa, exponent10: parts.exponent
+        })
+        None => None
+    }
+}
+
 // ─── The byte assembly: OURS, not the donor's ───
 //
 // See the file header for why the donor's `to_chars` is not ported. What follows
