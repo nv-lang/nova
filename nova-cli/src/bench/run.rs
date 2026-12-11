@@ -30,6 +30,9 @@ pub struct BenchRunOpts<'a> {
     pub warmup_ms: Option<u64>,
     /// Override time budget seconds per bench (default 10).
     pub time_budget_s: Option<u64>,
+    /// Worker count of the bench process (`NOVA_MAXPROCS`). `None` keeps the
+    /// default of 1 -- single-worker timings, comparable with the history.
+    pub maxprocs: Option<u32>,
     /// GC backend.
     pub gc_kind: test_runner::GcKind,
     /// Compile timeout per bench (default 120s).
@@ -216,7 +219,7 @@ pub fn run(opts: BenchRunOpts) -> Result<i32> {
     // (work-stealing, sysmon-preemption) искажает single-thread-замеры.
     // Бенч, которому нужен M:N-параллелизм, делает явный runtime.init(N)
     // — explicit бьёт env (D136).
-    cmd.env("NOVA_MAXPROCS", "1");
+    cmd.env("NOVA_MAXPROCS", opts.maxprocs.map(|n| n.max(1).to_string()).unwrap_or_else(|| "1".to_string()));
     if let Some(ref f) = opts.filter {
         cmd.env("NOVA_BENCH_FILTER", f);
     }
@@ -562,6 +565,7 @@ fn run_dir(opts: BenchRunOpts) -> Result<i32> {
             samples: opts.samples,
             warmup_ms: opts.warmup_ms,
             time_budget_s: opts.time_budget_s,
+            maxprocs: opts.maxprocs,
             gc_kind: opts.gc_kind,
             compile_timeout_secs: opts.compile_timeout_secs,
             run_timeout_secs: opts.run_timeout_secs,
