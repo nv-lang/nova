@@ -1437,7 +1437,35 @@
 #   per-module CU emission (module units, shared header, static instances) and the
 #   scope write journal replacing the HashMap clones (codegen ~36 s -> ~2.4 s on
 #   Canopus; 930 conformance artifacts byte-identical). Measured on the merged tree.
-lines=70463
+# 0.1.14 candidate (2026-12-11, owner's word through the integrator, bb/0114-guards):
+#   emit_c 70463 -> 71112 (+649), measured by `wc -l` on the candidate head, along its
+#   first parents. The growth is four merges, and 6 lines of the raise are not growth:
+#   -6  the base was already above the fact. The candidate before the four merges
+#       (38824a507) had emit_c at 70457 against this 70463: 287ce86d5 (re-read locals on
+#       every setjmp landing pad, +249/-1) and 0be2985bb (drop the doubled fail-frame
+#       pop, -8) came in through f0bdacdf9 and left the file 6 below the base set on
+#       the nvchan line (69c2dbc16); the base was not lowered then.
+#   +48 merge aeb1d5938, multi-TU on by default: 9e90397ea (one door for the split,
+#       MSVC falls back to one unit; set_multi_tu_enabled, multi_tu_requested) and
+#       4b74a6db1 (NOVA_MULTI_TU on unless 0) -- the latter is -4 by itself (+31/-35).
+#       No channel to move it to: the emitter asks whether the unit is split.
+#   +415 merge 9b374a8b6, plan 279 P35 peer modules: 22df23a9b +100 (a type name
+#       carries its file and import), 329b9df3e +106 (a name declared in two modules
+#       is each module's own), ee3904405 +150 (one lowering for a fn-typed channel
+#       element and a callable bound by an Option pattern), 264ad507e +42 (lower the
+#       row variable and the row-only fn type), a13b45959 +16, 4a83d1b46 +1.
+#       Eight functions added, none removed; 158 of the lines are comments.
+#   +66 merge 6d69cbf6f, plan 279 P31 capability doors: d91d4f919 (a reference with
+#       type arguments to a generic alias or a phantom generic newtype:
+#       lower_transparent_generic).
+#   +126 merge ea564125d, registry 691: 1517d9fcb (a nested C function is recognised
+#       by the shape of its header: is_c_fn_header and its two match arms).
+#   The P35 and P31 lines (+481) are emit-layer lowering of types that the checker
+#   now resolves and the emitter could not print; they are the larger part of the
+#       raise and are named here so that the diff is read with that in mind.
+#   No dead code or duplicate was found in the growth: every merge adds functions and
+#       removes none. infer stays 240 of 247.
+lines=71112
 # 2026-12-11, СТРОКА `xfer=247` УДАЛЕНА: она не была метрикой. Родилась
 #   2026-09-26 как `fer=247` -- обломок соседней `infer=247` при слиянии, -- и
 #   2026-12-05 переименована в `xfer=247`, будто это отдельная метрика. Страж
