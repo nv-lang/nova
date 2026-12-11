@@ -28,6 +28,7 @@ This index covers decisions tagged for the consolidated specification.
 | [D493](04-effects.md#current-d493) | — | [D62](04-effects.md#current-d62), [D63](04-effects.md#current-d63), [D446](06-concurrency.md#current-d446), [D448](04-effects.md#current-d448) |
 | [D501](06-concurrency.md#current-d501) | — | [D50](06-concurrency.md#current-d50), [D442](06-concurrency.md#current-d442) |
 | [D503](06-concurrency.md#current-d503) | — | [D415](06-concurrency.md#current-d415), [D441](06-concurrency.md#current-d441) |
+| [D508](06-concurrency.md#current-d508) | — | — |
 
 ## conversions
 
