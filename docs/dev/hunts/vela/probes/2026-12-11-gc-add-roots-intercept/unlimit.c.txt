@@ -1,0 +1,5 @@
+/* LD_PRELOAD: the same libgc, the mark time limit lifted. argv-free. */
+#include <gc.h>
+__attribute__((constructor)) static void x4_unlimit(void) {
+    GC_set_time_limit(GC_TIME_UNLIMITED);
+}
