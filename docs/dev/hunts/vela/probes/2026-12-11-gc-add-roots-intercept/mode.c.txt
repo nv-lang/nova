@@ -1,0 +1,8 @@
+/* LD_PRELOAD: на выходе печатает режим libgc и счётчики сборок. */
+#include <gc.h>
+#include <stdio.h>
+__attribute__((destructor)) static void x4_mode(void) {
+    fprintf(stderr, "X4MODE incremental=%d time_limit=%ld gc_no=%lu\n",
+            GC_is_incremental_mode(), (long)GC_get_time_limit(),
+            (unsigned long)GC_get_gc_no());
+}

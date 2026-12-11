@@ -1839,6 +1839,30 @@ export extern "nova" fn park_door_release() -> ()
 /// events.
 export extern "nova" fn mutex_wait_queued(m Mutex, n int) -> int
 
+/// Test door (the state word of `Mutex`; Vela X3). The next fiber that
+/// queues for `this` stops under the mutex's queue lock, after its attempt
+/// on the word failed and before it publishes that it waits, and HOLDS
+/// ITS THREAD there until `mutex_wait_door_release` (10 s at most). In
+/// that hold a fixture lets the owner release -- a release that saw no
+/// waiter and wakes nobody -- then reads `mutex_wait_door_peek`: let go,
+/// the fiber must take the free mutex and must not park on it. One mutex
+/// by address, fires once per arming. Observability only: for fixtures
+/// that order their steps by runtime events. Hold a fiber that runs on its
+/// own thread (the supervised body): a held worker starves every fiber of
+/// its queue.
+#realtime
+export extern "nova" fn mutex_wait_door_arm(m Mutex) -> ()
+
+/// Where the wait door stands: 0 off, 1 armed, 2 the locker is stopped
+/// before its publish, 3 released.
+#realtime
+export extern "nova" fn mutex_wait_door_peek() -> int
+
+/// Let go of the locker the wait door stops. A door no locker came for is
+/// closed by this too: 3 without 2.
+#realtime
+export extern "nova" fn mutex_wait_door_release() -> ()
+
 #parks
 #stable(since = "0.1")
 export fn Mutex @with_lock[R](body fn() -> R) -> R {
