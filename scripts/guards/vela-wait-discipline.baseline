@@ -103,8 +103,17 @@ spin_yields 14
 #   worker_wake_sends 3 — one signal site per driver, process and the pool
 #     (rule 7).
 #   resume_sites 3 — unchanged: nova_gopark, nova_join_yield_to_resumer, main.
+#   spin_yields 0 → 1 (2026-12-11, Vela X3, thr_c753yc8sib, слово состояния
+#     Mutex и Semaphore по директиве владельца «оптимально быстрый алгоритм
+#     на CAS»): +1 — ОДИН сайт _nova_sync_spin_pause (sync_primitives.h),
+#     ограниченное вращение перед парковкой; вызывают его два цикла
+#     (Mutex, Semaphore), каждый считает попытки до NOVA_MUTEX_SPIN_ATTEMPTS
+#     и паркуется на границе, при maxprocs == 1 вращения нет вовсе. Это
+#     вращение ПО ПРЕДЕЛУ (правило 4), а не сайт без предела: без него
+#     честная передача D169 ставит караван -- 13-19 мкс на операцию против
+#     50-200 нс (docs/dev/hunts/vela/2026-12-11-x3-cas-fast-path.md).
 wake_by_slot 0
-spin_yields 0
+spin_yields 1
 cancel_fanout_calls 1
 worker_wake_sends 3
 resume_sites 3

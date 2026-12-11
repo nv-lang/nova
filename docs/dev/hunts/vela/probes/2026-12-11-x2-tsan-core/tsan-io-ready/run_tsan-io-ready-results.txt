@@ -1,0 +1,25 @@
+# RED: фикс. bcbc68037 откачен поверх остальных правок (git apply -R), 3 прогона
+run1 tsan_reports=1
+run2 tsan_reports=1
+run3 tsan_reports=1
+# нетронутое дерево до правки: 1 прогон, 1 отчёт
+# GREEN: bcbc68037 + 41dd9eb21, 6 + 6 прогонов
+run1 tsan_reports=0 reports_after_libuv=0
+run2 tsan_reports=0 reports_after_libuv=0
+run3 tsan_reports=0 reports_after_libuv=0
+run4 tsan_reports=0 reports_after_libuv=0
+run5 tsan_reports=0 reports_after_libuv=0
+run6 tsan_reports=0 reports_after_libuv=0
+
+# группы, дерево 41dd9eb21, load 9-16
+process PASS: 3  FAIL: 0  SKIP: 1 (skipped)
+os_process PASS: 1  FAIL: 0
+d324 PASS: 1  FAIL: 0
+exit PASS: 17  FAIL: 0  SKIP: 13 (skipped)
+cancel PASS: 68  FAIL: 0  SKIP: 3 (skipped)
+park PASS: 14  FAIL: 0  SKIP: 6 (skipped)
+wake PASS: 14  FAIL: 0
+driver_sleep PASS: 1  FAIL: 0
+total PASS 119 FAIL 0
+
+# батарея tsan_concurrency.sh, дерево 41dd9eb21, 05:09-05:17, load 9-21: rc=0 clean=35 with_reports=0
