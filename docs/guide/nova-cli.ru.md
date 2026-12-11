@@ -806,7 +806,7 @@ nova bench <SUBCOMMAND>
 
 ```
 nova bench run FILE [--filter PATTERN] [--samples N] [--warmup-ms MS]
-                    [--time-budget SECS] [--gc boehm|malloc]
+                    [--time-budget SECS] [--maxprocs N] [--gc boehm|malloc]
                     [--mode release|dev] [--toolchain auto|clang|msvc|gcc]
                     [--vcvars PATH] [--clang PATH]
                     [--compile-timeout SECS] [--run-timeout SECS]
@@ -823,6 +823,7 @@ nova bench run FILE [--filter PATTERN] [--samples N] [--warmup-ms MS]
 | `--samples N` | `100` | Переопределяет число замеров |
 | `--warmup-ms` | `500` | Длительность прогрева в мс |
 | `--time-budget` | `10` | Бюджет на каждый bench в секундах |
+| `--maxprocs` | `1` | Число воркеров процесса бенчмарка (`NOVA_MAXPROCS`). По умолчанию один воркер, чтобы прежние числа оставались сравнимы; передайте `4`, чтобы измерить конкуренцию (регрессия нескольких воркеров при одном невидима) |
 | `--gc` | `boehm` | См. [`nova test`](#nova-test) |
 | `--mode` | `release` | `release` (рекомендуется) или `dev` |
 | `--toolchain` | `auto` | См. [`nova build`](#nova-build) |
