@@ -447,7 +447,6 @@ static void _nova_gc_roots_add(char* lo, char* hi) {
     _nova_gc_roots->e[_nova_gc_roots->n].lo = lo;
     _nova_gc_roots->e[_nova_gc_roots->n].hi = hi;
     _nova_gc_roots->n++;
-    fprintf(stderr, "KRROOT lo=%p hi=%p n=%zu\n", (void*)lo, (void*)hi, _nova_gc_roots->n);
     pthread_mutex_unlock(&_nova_gc_roots_mu);
 }
 
