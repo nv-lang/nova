@@ -24,7 +24,6 @@
 #include <gc.h>
 
 #if defined(__linux__)
-#  include <dlfcn.h>     /* dlsym -- the collector's own GC_add_roots */
 #  include <pthread.h>   /* the mutex of the root registry */
 #endif
 
@@ -406,9 +405,17 @@ void* nova_alloc_uncollectable(size_t size) {
  * The registry is pushed whole by _nova_gc_push_other_roots (fiber_arena.c),
  * which the collector calls in every collection: the dirtiness of the page
  * is not consulted any more. The collector is told as well, by its own
- * GC_add_roots: a registry without that call loses objects in the
- * incremental mode (a timed-scope probe: 4 SIGSEGV of 4; with the call 0 of
- * 4) -- why the collector needs its own copy is not established.
+ * GC_add_roots (nova_gc_add_root does both), and that is what covers the
+ * roots between their registration and the first collection that runs the
+ * callback: GC_push_other_roots is installed at the first fiber slot
+ * (_arena_install_gc_roots, fiber_arena.c), while module constants and the
+ * worker array are registered earlier. Measured (2026-12-11): in the merged
+ * conformance CU the first five collections ran with the default callback
+ * of libgc, the registry already holding the forty constants; told to the
+ * collector, the run passes (10 of 10), told hi - 1 -- which empties every
+ * 8-byte cell, see below -- it dies with SIGSEGV on the collected unicode
+ * tables (10 of 10). A standalone program that installs the callback before
+ * it publishes into a callback-only root loses nothing (0 of 16).
  *
  * Append-only. Chunks come from malloc, never from the collected heap. The
  * mutex, not a spin: the waiting is bounded by the OS. A registering thread
@@ -446,36 +453,6 @@ static void _nova_gc_roots_add(char* lo, char* hi) {
     pthread_mutex_unlock(&_nova_gc_roots_mu);
 }
 
-/* The collector's GC_add_roots, behind this file's definition of it. */
-static void (*_nova_gc_real_add_roots)(void*, void*) = NULL;
-
-static void _nova_gc_real_add_roots_init(void) {
-    void (*real)(void*, void*) =
-        (void(*)(void*, void*))dlsym(RTLD_NEXT, "GC_add_roots");
-    if (!real) {
-        /* A libgc linked statically would have failed the link on the
-         * definition below; anything else is not a build of this runtime. */
-        fprintf(stderr, "nova: libgc GC_add_roots not found behind the runtime\n");
-        fflush(stdout);
-        fflush(stderr);
-        abort();
-    }
-    _nova_gc_real_add_roots = real;
-}
-
-/* gc.h declares it with the high address INCLUSIVE. On Linux every
- * GC_add_roots of the runtime resolves here: runtime.c registers the worker
- * array and the orphan scope by calling the collector directly, and that
- * array is the carrier of №TBD -- so the call is routed instead of leaving
- * a rule to remember. The collector's own calls stay inside libgc. */
-void GC_add_roots(void* low_address, void* high_address_incl);
-void GC_add_roots(void* low_address, void* high_address_incl) {
-    if ((uintptr_t)high_address_incl < (uintptr_t)low_address) return; /* empty */
-    if (!_nova_gc_real_add_roots) _nova_gc_real_add_roots_init();
-    _nova_gc_roots_add((char*)low_address, (char*)high_address_incl + 1);
-    _nova_gc_real_add_roots(low_address, high_address_incl);
-}
-
 /* Called from _nova_gc_push_other_roots (fiber_arena.c) on every root scan:
  * partial, full and the rescans after a mark stack overflow. */
 void nova_gc_push_registered_roots(void) {
@@ -492,9 +469,22 @@ void nova_gc_push_registered_roots(void) {
  * module-level lazy-static `static T* _value;` would otherwise not be a root
  * and its (possibly large) object graph would be collected under pressure.
  *
- * On Linux this is the collector's GC_add_roots of this file (№TBD): the
- * range lands in the registry and is scanned by every collection. */
+ * Every root of the runtime and of the generated code comes through here;
+ * nobody calls GC_add_roots of the collector directly -- this file does not
+ * define it, so the call below reaches libgc on every platform and with a
+ * shared or a static one. On Linux (№TBD) the range goes to the registry as
+ * well, which every collection scans whole.
+ *
+ * gc.h names the second argument of GC_add_roots the high address INCLUSIVE,
+ * but GC_add_roots_inner (mark_rts.c of bdw-gc 8.2.6) rounds it DOWN to a
+ * word: it is the end of the range, exclusive. It is passed as it comes;
+ * hi - 1 rounds down to lo for an 8-byte cell, and the collector is told
+ * nothing (the merged CU of the corpus: SIGSEGV 10 of 10). */
 void nova_gc_add_root(void* lo, void* hi) {
+    if ((uintptr_t)hi <= (uintptr_t)lo) return; /* empty */
+#if defined(__linux__)
+    _nova_gc_roots_add((char*)lo, (char*)hi);
+#endif
     GC_add_roots((char*)lo, (char*)hi);
 }
 
