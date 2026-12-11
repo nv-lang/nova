@@ -575,7 +575,6 @@ fn SelectRecv[T] mut @settle_dead() -> () {
     }
 }
 
-fn SelectRecv[T] mut @settle_dead() -> () {
 fn SelectRecv[T] mut @pos(v int) -> @ {
     @pos = v
 }
@@ -1049,7 +1048,6 @@ fn Chan[T] mut @select_settle_dead() -> () {
     }
 }
 
-fn SelectSend[T] mut @settle_dead() -> () {
 fn SelectSend[T] mut @pos(v int) -> @ {
     @pos = v
 }
