@@ -1,0 +1,71 @@
+// EXPECT_STDOUT bound=6 literal=301 field=301 full=62 ret=42
+module standalone.p31_generic_protocol_bound_pos
+
+// Plan 279, stream P31 (registry 221.1): the positive half of the doors that
+// refuse the BARE name of a generic protocol in a value position and its
+// LITERAL (`neg/p31_generic_protocol_value_neg.nv`). They must refuse nothing
+// else, so every legal neighbour is pinned here:
+//   * a generic protocol as a BOUND of a type parameter, with its arguments
+//     (`fn[I Next[T]]`, D72; `Next` is `std`'s generic protocol);
+//   * the INSTANTIATED generic protocol as a value type -- a call argument and
+//     a return value -- filled with a CONCRETE type that implements it;
+//   * a NON-generic protocol as a value type -- a parameter, a local with an
+//     annotation, a literal, a field.
+
+type Src[T] protocol {
+    @get() -> T
+}
+
+type Counter {
+    mut left int
+}
+
+fn Counter mut @next() -> Option[int] {
+    if @left == 0 { return None }
+    @left -= 1
+    Some(@left)
+}
+
+fn[I Next[T]] I mut @p31_sum_with(f fn(T) -> int) -> int {
+    mut total = 0
+    while true {
+        match @next() {
+            Some(x) => {
+                ro y T = x
+                total += f(y)
+            }
+            None => return total
+        }
+    }
+    total
+}
+
+// The instantiated generic protocol, filled with a concrete implementer.
+type Source {
+    base int
+}
+
+fn Source @get() -> int => @base + 1
+
+fn full_param(p Src[int]) -> int => p.get()
+
+fn full_return() -> Src[int] {
+    ro s = Source { base: 41 }
+    return s
+}
+
+type Holder { lamp Lamp }
+
+type Lamp protocol {
+    @apply(x int) -> int
+}
+
+fn take(l Lamp, x int) -> int => l.apply(x)
+
+fn main() Io -> () {
+    mut c = Counter { left: 4 }
+    ro bound = c.p31_sum_with(fn(x int) -> int => x)
+    ro l Lamp = protocol Lamp { apply(x) => x + 1 }
+    ro h = Holder { lamp: l }
+    println("bound=${bound} literal=${take(l, 300)} field=${take(h.lamp, 300)} full=${full_param(Source { base: 61 })} ret=${full_param(full_return())}")
+}

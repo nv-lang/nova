@@ -1,0 +1,30 @@
+// EXPECT_COMPILE_ERROR forbidden by enclosing `forbid Io` block (D63)
+//
+// Plan 279, stream P31 (registry 221.1): an explicit METHOD-level turbofish.
+// `l.pick[int](3)` parses as `TurboFish { base: Member { obj, name } }` -- the
+// wrapper sits OUTSIDE the `Member`. Before the fix the wrapper fell into the
+// catch-all of the capability pass, so a method call with explicit type
+// arguments skipped every check of the `forbid` block. The free call
+// `db_call[int](3)` and the static receiver were checked already.
+
+module neg.effect_row_turbofish_method_forbid_neg
+
+type Lamp { on bool }
+
+fn Lamp @pick[U](u U) Io -> int => 1
+
+fn Lamp @make[U](u U) Io -> int => 2
+
+fn sandbox() -> () {
+    ro l = Lamp { on: false }
+    forbid Io {
+        // nova:expect function `l.pick` requires effect `Io` -- the turbofish wrapper is peeled down to the method (registry 221.1, plan 279 P31)
+        ro a int = l.pick[int](3)
+        ro _ = a
+    }
+    forbid Io {
+        // nova:expect function `Lamp.make` requires effect `Io` -- a static receiver through the same wrapper
+        ro b int = Lamp.make[int](3)
+        ro _ = b
+    }
+}

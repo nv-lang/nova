@@ -23,8 +23,10 @@
 //! (`BufWriter.new(sink)`: `W` from `inner W`; `ArrayGen.default(g)` with `G
 //! Generator[T]`: `T` from `G`'s bound), so these are never reported. Not
 //! this door's: a method whose value does not depend on an open parameter, a
-//! variant of the type, a name two files of the unit declare, a binding that
-//! has a declared type, a value in any position but a binding.
+//! variant of the type, a name two files of the unit declare, a value in any
+//! position but a binding. A binding WITH a declared type is judged by
+//! `check_untyped_generic_static_ctor_in` (registry 221.1, plan 279 P31): the
+//! annotation types the parameters only when it instantiates the call's type.
 
 use super::*;
 
@@ -36,6 +38,26 @@ impl<'a> TypeCheckCtx<'a> {
         &self,
         value: &Expr,
         binding: &str,
+        scope: &HashMap<String, TypeRef>,
+        errors: &mut Vec<Diagnostic>,
+    ) -> bool {
+        self.check_untyped_generic_static_ctor_in(value, binding, None, scope, errors)
+    }
+
+    /// The same door for a binding that HAS a declared type (registry 221.1,
+    /// plan 279 P31: the sibling of #2055). The annotation types the call's
+    /// parameters only when it is an instantiation of the call's own type --
+    /// `Counts` (alias `HashMap[str, int]`) does for `HashMap.new()`. Under
+    /// any other annotation the call is as open as with no annotation at all:
+    /// `mut v Vec[int] = HashMap.new()` passed `check` and the program died
+    /// with SIGSEGV on the first use, because the compatibility door saw no
+    /// type in the value and answered `Unknown`. `declared` is that
+    /// annotation; the diagnostic names it.
+    pub(super) fn check_untyped_generic_static_ctor_in(
+        &self,
+        value: &Expr,
+        binding: &str,
+        declared: Option<&TypeRef>,
         scope: &HashMap<String, TypeRef>,
         errors: &mut Vec<Diagnostic>,
     ) -> bool {
@@ -128,6 +150,25 @@ impl<'a> TypeCheckCtx<'a> {
         if open.is_empty() {
             return false;
         }
+        // A declared type closes the parameters when it instantiates the
+        // call's own type with all of them (`HashMap[str, int]`, or an alias
+        // of it -- D52). Another type, or the bare name, closes none.
+        let mut declared_shown: Option<String> = None;
+        if let Some(ann) = declared {
+            let spelled = self.spell_through_aliases(ann);
+            let own = generic_args(&spelled)
+                .is_some_and(|(base, args)| base == tyname && args.len() == params.len());
+            if own {
+                return false;
+            }
+            declared_shown = Some(typeref_display(ann));
+        }
+        let how_open = match &declared_shown {
+            Some(shown) => format!(
+                "`{binding}` is declared as `{shown}`, which does not instantiate `{tyname}`"
+            ),
+            None => format!("`{binding}` has no declared type"),
+        };
         // A static method whose value does not depend on an open parameter needs
         // none of them: the binding takes its return type regardless. `Self` is
         // the type with all its parameters.
@@ -155,7 +196,7 @@ impl<'a> TypeCheckCtx<'a> {
         errors.push(Diagnostic::new(
             format!(
                 "[E_GENERIC_CTOR_UNTYPED] `{}.{}` has no type to take here: nothing fixes {} of `{}[{}]` -- \
-                 `{}` has no declared type, the call gives no type arguments and its arguments carry none of them. \
+                 {}, the call gives no type arguments and its arguments carry none of them. \
                  Write them in the annotation or in the call: `{} {}[...] = {}.{}` or `{}[...].{}` \
                  (a binding's type comes from its value, never from a later use: D55, D72, D88). \
                  Without them the value has no type and every use of it goes unchecked.",
@@ -164,7 +205,7 @@ impl<'a> TypeCheckCtx<'a> {
                 open.iter().map(|n| format!("`{n}`")).collect::<Vec<_>>().join(", "),
                 tyname,
                 params.join(", "),
-                binding,
+                how_open,
                 binding,
                 tyname,
                 tyname,

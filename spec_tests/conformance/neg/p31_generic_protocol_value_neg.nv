@@ -1,0 +1,91 @@
+// EXPECT_COMPILE_ERROR a protocol literal of a generic protocol is not supported
+//
+// Plan 279, stream P31 (registry 221.1, the class found by P35; the owner's
+// decision of 2026-12-09: no boxing of a generic protocol -- `nova check` must
+// refuse). The C backend lowers the type parameter of a generic protocol as an
+// unbound `Nova_T` and names the box of a literal differently from the box of
+// the slot, so before the fix `nova check` was green on every line below and
+// the C was garbage (`unknown type name 'Nova_B'`, `passing 'NovaBox_Src' ...
+// 'NovaBox_Src_nova_int'`, a vtable member typed with the unbound `Nova_T`).
+//
+// Two doors. A BARE name is the ordinary arity refusal: nothing can infer the
+// arguments of a value type. The INSTANTIATED protocol stays a legal value
+// type (a concrete type implementing it is boxed into it,
+// `m221_protocolbox_callarg_ok`); its LITERAL is refused by name. A bound is
+// not a value position -- `standalone/p31_generic_protocol_bound_pos.nv`.
+
+module neg.p31_generic_protocol_value_neg
+
+type Src[T] protocol {
+    @get() -> T
+}
+
+type Pair[S, B] protocol {
+    @initial() -> S
+    @shiftx(state S, event B) -> S
+}
+
+// A parameter, a return type, a field, a local: the BARE name.
+fn bare_param(p Src) -> int =>
+    p.get()
+// nova:expect [E7310] type `Src` expects 1 type argument, but 0 were provided
+fn two_params(p Pair) -> int =>
+    p.initial()
+// nova:expect [E7310] type `Pair` expects 2 type arguments, but 0 were provided
+fn bare_return() -> Src =>
+    protocol Lamp { apply(x) => 7 }
+// nova:expect [E7310] type `Src` expects 1 type argument, but 0 were provided
+
+type Holder { s Src }
+// nova:expect [E7310] type `Src` expects 1 type argument, but 0 were provided
+type Nested { xs Vec[Src] }
+// nova:expect [E7310] type `Src` expects 1 type argument, but 0 were provided
+
+fn locals() -> () {
+    ro a Src = protocol Lamp { apply(x) => 7 }
+    // nova:expect [E7310] type `Src` expects 1 type argument, but 0 were provided
+    ro _ = a
+}
+
+type Lamp protocol {
+    @apply(x int) -> int
+}
+
+// The INSTANTIATED protocol is a legal value type -- `fn f(p Src[int])` takes
+// a concrete type that implements `Src[int]`. What is not supported is its
+// LITERAL: annotated or not, the box of `protocol Src[int] { ... }` is what
+// reaches C as garbage.
+fn full_param(p Src[int]) -> int =>
+    p.get()
+
+fn full_return() -> Src[int] =>
+    protocol Src[int] { get() => 7 }
+// nova:expect [E_GENERIC_PROTOCOL_VALUE] a protocol literal of a generic protocol is not supported: `Src` is declared with 1 type parameter
+
+fn literal_arg() -> int =>
+    full_param(protocol Src[int] { get() => 7 })
+// nova:expect [E_GENERIC_PROTOCOL_VALUE] a protocol literal of a generic protocol is not supported: `Src` is declared with 1 type parameter
+
+fn locals_annotated() -> () {
+    ro b Src[int] = protocol Src[int] { get() => 7 }
+    // nova:expect [E_GENERIC_PROTOCOL_VALUE] a protocol literal of a generic protocol is not supported: `Src` is declared with 1 type parameter
+    ro _ = b
+}
+
+fn bare_literal() -> () {
+    ro c = protocol Src[str] { get() => "seven" }
+    // nova:expect [E_GENERIC_PROTOCOL_VALUE] a protocol literal of a generic protocol is not supported: `Src` is declared with 1 type parameter
+    ro _ = c
+    ro d = protocol Pair[int, bool] { initial() => 1
+        shiftx(state, event) => state }
+    // nova:expect [E_GENERIC_PROTOCOL_VALUE] a protocol literal of a generic protocol is not supported: `Pair` is declared with 2 type parameters
+    ro _ = d
+}
+
+fn main() -> () {
+    locals()
+    locals_annotated()
+    bare_literal()
+    ro _ = full_return()
+    ro _ = literal_arg()
+}

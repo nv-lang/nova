@@ -1,0 +1,44 @@
+// EXPECT_STDOUT own ctor=2 own method=3 target=1
+module standalone.p31_alias_own_ctor_pos
+
+// Plan 279, stream P31 (registry 221.1): an alias may declare methods of its
+// own (`std`'s `JsonObject` does: `type JsonObject alias IndexMap[str,
+// JsonValue]`, `fn JsonObject.new() -> Self`). A call through such an alias is
+// THAT method, not the target's: the first cut of the constructor rewrite
+// (973c28f61) sent `JsonObject.new()` to `IndexMap[str, JsonValue].new()` and
+// changed the C of `map_literal_transparent_alias`. The alias's own method of
+// the called name wins; only a name the alias does not declare goes to the
+// target. Here the own constructor is told apart by its effect: it seeds one
+// pair, the target's constructor gives an empty map.
+
+import std.collections.index_map.{IndexMap}
+
+type Counts alias IndexMap[str, int]
+
+fn Counts.new() -> Self {
+    mut m = IndexMap[str, int].new()
+    m.insert("seed", 1)
+    m
+}
+
+fn Counts @size() -> int {
+    ro m IndexMap[str, int] = @
+    m.len() + 1
+}
+
+fn main() -> () {
+    // The alias's own constructor: one pair, not zero.
+    mut own = Counts.new()
+    own.insert("a", 2)
+    // The alias's own instance method, then the target's under another name.
+    ro own_method = own.size()
+    // A name the alias does not declare: the target's method, on a value of
+    // the target type, through an annotated alias slot.
+    mut plain Counts = IndexMap[str, int].new()
+    plain.insert("b", 3)
+    ro own_ctor = own.get("a")
+    match own_ctor {
+        Some(n) => println("own ctor=${own.len()} own method=${own_method} target=${n - 1}")
+        None => println("own ctor=0")
+    }
+}

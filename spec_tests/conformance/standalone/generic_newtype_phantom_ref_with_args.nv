@@ -1,0 +1,29 @@
+// EXPECT_STDOUT 600 300 true 7
+// Registry 221.1 (plan 279 P30): a reference to a generic newtype WITH type
+// arguments, over an inner that does not name the parameter. D214 ("Inner
+// non-ptr types"): the parameter is a compile-time marker, every instance has
+// the same C representation — one shared typedef. The reference used to take
+// the generic-template path and name an instance nobody emits
+// (`unknown type name 'Nova_Box____nova_int'`). The parameter is read in
+// three places: an annotated local, a parameter, a field of another type.
+// The inner over a pointer (`.0` on `type X(*T)`) is not in this fixture: it
+// fails for a NON-generic newtype as well and is its own registry row.
+module standalone.generic_newtype_phantom_ref_with_args
+
+type Box[T](int)
+type Wrap[T](bool)
+
+type Holder {
+    ro inner Box[int]
+}
+
+fn twice(b Box[int]) -> int {
+    b.0 + b.0
+}
+
+fn main() {
+    ro b Box[int] = Box[int](300)
+    ro w Wrap[bool] = Wrap[bool](true)
+    ro h = Holder { inner: Box[int](7) }
+    println("${twice(b)} ${b.0} ${w.0} ${h.inner.0}")
+}
