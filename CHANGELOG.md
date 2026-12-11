@@ -17,6 +17,11 @@ its own notes in `docs/dev/`.
 
 ### Changed
 
+- Effects in a `forbid` block and in a `#forbid` file attribute are separated
+  by a space, not a comma: `forbid Net Fs Db { ... }`, `#forbid Net Fs`
+  (D63 amendment). A comma in that list is now a compile error with a hint
+  naming the replacement; code written as `forbid Net, Db { ... }` must be
+  updated before it builds on 0.1.14.
 - Large generated C is split into several translation units compiled in
   parallel by default (plan 209, plan 260 measure 8). `nova test` splits any
   unit over ~2 MB or ~200 top-level functions; `nova build` emits one C unit
