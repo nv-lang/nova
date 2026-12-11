@@ -182,7 +182,8 @@ full buffer. If the channel is closed, `send` returns `false`. `recv()` returns
 is empty. An operation that completed before a cancel was observed
 returns its result: `recv` hands over a value that was already copied in,
 `send` returns `true` once the receiver has taken the value, and in
-`select` only a fired arm outranks the cancel. <!-- D number pending --> [D79](decisions/06-concurrency.md#current-d79) → [D91](decisions/06-concurrency.md#current-d91)
+`select` only a fired arm outranks the cancel.
+[D508](decisions/06-concurrency.md#current-d508) [D79](decisions/06-concurrency.md#current-d79) → [D91](decisions/06-concurrency.md#current-d91)
 
 In `select`, a `Some(value) = rx` arm is ready when a value is
 available. A `None = rx` arm is ready when the channel is closed
