@@ -98,11 +98,11 @@ path in a scope with an explicit or inherited deadline cannot be interrupted,
 it issues a warning. The wait is attributed to the fiber that owns the
 interrupted block: the owner of the scope gets a note and stops at its
 next suspension point; a child of the scope leaves the wait by a `CANCEL`
-throw carrying the scope's reason. The target is one rule for both: the
-cancel is thrown straight out of the wait and the called layer unwinds,
-its cleanup carried by its protected blocks. That code arrives with the
-runtime rework; until it is merged, the owner's note is a deviation in
-force.
+throw carrying the scope's reason. Both cases and the target take effect
+from 0.1.15. The target is one rule for both: the cancel is thrown
+straight out of the wait and the called layer unwinds, its cleanup
+carried by its protected blocks. In 0.1.14 the owner's note is the rule
+in force.
 [D442](decisions/06-concurrency.md#current-d442),
 [D501](decisions/06-concurrency.md#current-d501),
 [D188](decisions/03-syntax.md#current-d188)
@@ -159,14 +159,15 @@ the loop performs the actions and returns `()`. An escalated failure
 interrupts collection under the scope's failure rules.
 [D71](decisions/06-concurrency.md#current-d71) → [D414](decisions/06-concurrency.md#current-d414)
 
-The whole body of `supervised`, including the final expression, is
-evaluated before the children are joined; the scope then waits for the
-children and returns the value it has already computed. The final
-expression therefore does not see the children's mutations: to use a child's
-result, wait for it in a nested scope. If the scope is cancelled or times out
-after the value was computed, the scope returns the cancel or the timeout,
-not that value. This rule also applies
-to `parallel for`.
+From 0.1.15 on, the whole body of `supervised`, including the final
+expression, is evaluated before the children are joined; the scope then
+waits for the children and returns the value it has already computed. The
+final expression therefore does not see the children's mutations: to use
+a child's result, wait for it in a nested scope. If the scope is
+cancelled or times out after the value was computed, the scope returns
+the cancel or the timeout, not that value. This rule also applies to
+`parallel for`. In 0.1.14 a final expression that produces a value runs
+after all children have joined.
 [Evaluation order test](../spec_tests/conformance/standalone/supervised_trailing_parfor_placement.nv).
 
 Suspending a fiber lets the runtime run other fibers.
