@@ -1,17 +1,21 @@
-// EXPECT_COMPILE_ERROR E_D432_CLEANUP_EFFECT_NOT_DECLARED
-// D323/D432 (updated 2026-08-04, №315 fix): a `File` that never `@close`s
-// is no longer D133-not-consumed by itself — D432 §1 amendment made `File`
-// auto-`@cleanup`-eligible (see std/src/fs/fs.nv's type doc). The close
-// error is still NOT ignorable: it becomes THIS function's own direct
-// effect (`Fs Fail[IoError]`, D432 §1) — `d323n_discard` already declares
-// `Fs` but not `Fail[IoError]`, so it now fails for the NEW reason instead.
-// A function that declares BOTH compiles clean (see
-// spec_tests/conformance/d315_fallible_cleanup_effects.nv for the general
-// pos/neg pair — this file is the File-specific regression guard).
+// EXPECT_COMPILE_ERROR D133-not-consumed
+// D323/D432 (updated 2026-12-11): a `consume` PARAMETER is never cleaned up
+// by the compiler. D432, amendment of 2026-08-21 (registry 221.1 #672),
+// form 1: "the caller disarms its own flag when passing (section 4, item 3),
+// the callee never cleans". D432 rev-2 (2026-09-16) widens it only for a type
+// whose `@cleanup` has an EMPTY effect row; `File`'s cleanup is fallible
+// (`Fs Fail[IoError]`, std/src/fs/fs.nv), so section 1 keeps it strictly
+// linear. A `File` parameter left unconsumed is therefore D133-not-consumed
+// at the declaration of the parameter.
+// Before this date the fixture expected `E_D432_CLEANUP_EFFECT_NOT_DECLARED`
+// (header of 2026-08-04): that diagnostic belongs to the auto-cleanup of a
+// bare binding `consume f = ...`, not to a parameter. Still forbidden here:
+// forgetting the parameter. The legal ways -- `@close()`, `return f`,
+// passing on to a consume parameter -- are in d323_file_must_consume_test.nv.
 module neg.d323_file_not_consumed_neg
 
 import std.fs.{File, Fs}
 
-fn d323n_discard(consume f File) Fs -> () {
-    ()   // f is never @close'd → auto-@cleanup needs Fail[IoError] too
+fn d323n_discard(consume f File) Fs Fail[IoError] -> () {
+    ()   // f is never consumed -> D133-not-consumed, even with Fail[IoError] declared
 }
