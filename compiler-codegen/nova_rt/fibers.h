@@ -4417,6 +4417,24 @@ static inline void nova_rethrow_scope_diag(const char* err_cstr, NovaThrowKind k
     nova_throw_ex(msg, suppressed);
 }
 
+/* Re-throw a scope's primary error out of the scope WITH its kind, its
+ * payload and its type id: a typed throw (Plan 83.10 -- `with Fail[int]`
+ * must fire), a panic (Plan 173 Ф.6 -- not degraded to a catchable USER),
+ * and a plain USER otherwise. One function for both halves of the record:
+ * the local branch of the join used to carry less than the cross-worker one
+ * (registry 221.1, the unhandled typed Fail printed as USER). */
+static inline void nova_rethrow_first_error(const char* err_cstr, NovaThrowKind kind,
+                                            void* payload, NovaTypeId tid,
+                                            NovaErrorChain* suppressed,
+                                            const NovaThrowSite* site,
+                                            const NovaThrowTrace* trace) {
+    if (kind == NOVA_THROW_USER_TYPED || kind == NOVA_THROW_PANIC) {
+        nova_rethrow_scope_diag(err_cstr, kind, payload, tid, suppressed, site, trace);
+    }
+    nova_rethrow_scope_diag(err_cstr, NOVA_THROW_USER, NULL, NOVA_TID_NONE,
+                            suppressed, site, trace);
+}
+
 /* Same-fiber переброс (supervised-guard, эмитится codegen'ом): активный
  * бакет принадлежит ЭТОМУ же файберу, throw-site и `?`-трасса в нём уже
  * верные — снимок не передаётся и ничего не перетирает. Сигнатура
@@ -5055,45 +5073,23 @@ static inline void nova_supervised_run_impl(NovaFiberQueue* q,
             }
             _nv_suppressed = _nv_aggf.error_suppressed;
         }
-        /* Plan 83.10 (2026-05-25): fix [M-83.10-armed-user-throw-routing].
-         * USER_TYPED re-throw must preserve payload + tid для typed handler
-         * dispatch. Без этого `with Fail[int]` handler не fires на main thread
-         * — main's nova_throw(str) bypasses dispatch chain.
-         *
-         * Local path: payload/tid stored в q->first_error_user_payload (TBD V2)
-         * либо нужны fields на local NovaFiberQueue. V1: typed throw на main
-         * thread go через _ff.error_user_payload TLS; atomic path для worker
-         * fiber typed throw routes here.
-         *
-         * Atomic path: read payload + tid от atomic fields. */
-        if (kind == NOVA_THROW_USER_TYPED && !q->first_error) {
-            /* Cross-worker typed throw. */
-            void* payload = _nv_afe_payload;
-            NovaTypeId tid = _nv_afe_tid;
-            nova_rethrow_scope_diag(err, NOVA_THROW_USER_TYPED, payload, tid, _nv_suppressed,
-                               &q->first_error_site, &q->first_error_trace);
-            /* unreachable */
-        }
-        /* Plan 173 Ф.6 (§4а, вскрыто panics-миграцией; D13/D414): PANIC
-         * ребёнка НЕ деградирует до ловимого USER при re-throw наружу из
-         * supervised — транспортируем nv_panic'ом (kind=PANIC сохранён:
-         * with-Fail не ловит, panics-клаузула/D13-класс различают). Тот же
-         * класс дефекта, что Ф.1 #1 (with-Fail глотал panic) — прежний
-         * plain nova_throw терял kind на этом сайте. */
-        {
-            NovaThrowKind _rk = q->first_error ? q->first_error_kind
-                                               : _nv_afe_kind;
-            if (_rk == NOVA_THROW_PANIC) {
-                void* payload = q->first_error ? q->first_error_payload : _nv_afe_payload;
-                NovaTypeId tid = q->first_error ? q->first_error_tid : _nv_afe_tid;
-                nova_rethrow_scope_diag(err, NOVA_THROW_PANIC, payload, tid, _nv_suppressed,
-                                   &q->first_error_site, &q->first_error_trace);
-                /* unreachable */
-            }
-        }
-        /* USER либо USER_TYPED (local — see note above): plain throw. */
-        nova_rethrow_scope_diag(err, NOVA_THROW_USER, NULL, NOVA_TID_NONE, _nv_suppressed,
-                           &q->first_error_site, &q->first_error_trace);
+        /* The primary error leaves the scope with its kind, payload and type
+         * id intact -- from whichever half recorded it, the scope's own
+         * (first_error_*) or a worker's (first_error_atomic_*), picked here
+         * once (nova_rethrow_first_error). Registry 221.1, "an unhandled
+         * typed Fail prints the USER landing": this tail used to keep the
+         * kind only on the cross-worker half (Plan 83.10) and to re-throw
+         * the local one as a plain USER throw, so a typed Fail recorded by
+         * the scope itself lost payload and type on its way out and the
+         * typed landing of effects.h was never reached. Plan 173 Ф.6
+         * (D13/D414): a child's PANIC is not degraded to a catchable USER
+         * either. */
+        nova_rethrow_first_error(err,
+                                 q->first_error ? q->first_error_kind : _nv_afe_kind,
+                                 q->first_error ? q->first_error_payload : _nv_afe_payload,
+                                 q->first_error ? q->first_error_tid : _nv_afe_tid,
+                                 _nv_suppressed,
+                                 &q->first_error_site, &q->first_error_trace);
     }
 }
 
