@@ -159,8 +159,10 @@ interrupts collection under the scope's failure rules.
 The whole body of `supervised`, including the final expression, is
 evaluated before the children are joined; the scope then waits for the
 children and returns the value it has already computed. The final
-expression therefore does not see the children's mutations: read a child's
-result after the scope or send it over a channel. This rule also applies
+expression therefore does not see the children's mutations: to use a child's
+result, wait for it in a nested scope. If the scope is cancelled or times out
+after the value was computed, the scope returns the cancel or the timeout,
+not that value. This rule also applies
 to `parallel for`.
 [Evaluation order test](../spec_tests/conformance/standalone/supervised_trailing_parfor_placement.nv).
 
