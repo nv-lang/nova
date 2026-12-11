@@ -1,0 +1,61 @@
+# RED: дерево af68bd78c, без правок нити (3 прогона)
+run1.log total 16
+   6 fibers.h:3168 -> fibers.h:3154
+   3 fibers.h:1401 -> runtime.c:3095
+   2 runtime.c:3095 -> fibers.h:1401
+   2 fibers.h:1330 -> runtime.c:3095
+   2 runtime.c:3095 -> fibers.h:1330
+   1 minicoro.h:1867
+run2.log total 12
+   5 fibers.h:3168 -> fibers.h:3154
+   4 fibers.h:1401 -> runtime.c:3095
+   2 runtime.c:3095 -> fibers.h:1401
+   1 minicoro.h:1867
+run3.log total 7
+   4 fibers.h:1330 -> runtime.c:3095
+   1 fibers.h:1401 -> runtime.c:3095
+   1 runtime.c:3095 -> fibers.h:1401
+   1 minicoro.h:1867
+
+# только п.1 (обход под slot_lock)
+tsan-p1-run1.log total 7
+   6 fibers.h:3168 -> fibers.h:3154
+   1 minicoro.h:1867
+tsan-p1-run2.log total 8
+   7 fibers.h:3168 -> fibers.h:3154
+   1 minicoro.h:1867
+tsan-p1-run3.log total 1
+   1 minicoro.h:1867
+
+# п.1 + п.3
+tsan-p13-run1.log total 1
+   1 minicoro.h:1867
+tsan-p13-run2.log total 1
+   1 minicoro.h:1867
+tsan-p13-run3.log total 1
+   1 minicoro.h:1867
+
+# п.1 + п.3 + п.2 (close_cb), до правки CANCEL_TIMER
+tsan-p123-run1.log total 0
+tsan-p123-run2.log total 1
+   1 sync.h:498
+tsan-p123-run3.log total 0
+tsan-p123-run4.log total 0
+
+# то же с refcount-попыткой (снята)
+tsan-p123b-run1.log total 0
+tsan-p123b-run2.log total 0
+tsan-p123b-run3.log total 0
+tsan-p123b-run4.log total 1
+   1 sync.h:498
+tsan-p123b-run5.log total 1
+   1 sync.h:498
+tsan-p123b-run6.log total 0
+
+# GREEN: все четыре правки (6 прогонов)
+run1.log total 0
+run2.log total 0
+run3.log total 0
+run4.log total 0
+run5.log total 0
+run6.log total 0

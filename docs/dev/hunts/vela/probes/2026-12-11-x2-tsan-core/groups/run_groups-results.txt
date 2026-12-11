@@ -1,0 +1,12 @@
+# GREEN, дерево c32ecdc5c, NOVA_CACHE=0 NOVA_GC_INCREMENTAL=0
+park PASS: 14  FAIL: 0  SKIP: 6 (skipped)  rc=0 end 02:40:26 load 17.40 14.66 9.44
+mutex PASS: 10  FAIL: 0  SKIP: 5 (skipped)  rc=0 end 02:41:05 load 14.72 14.46 9.60
+lock PASS: 24  FAIL: 0  SKIP: 18 (skipped)  rc=0 end 02:41:40 load 14.74 14.56 9.82
+wake PASS: 14  FAIL: 0  rc=0 end 02:41:46 load 14.60 14.53 9.83
+condvar PASS: 7  FAIL: 0  rc=0 end 02:42:51 load 21.08 16.54 10.86
+supervised PASS: 13  FAIL: 0  SKIP: 6 (skipped)  rc=0 end 02:44:00 load 25.62 18.94 12.08
+nested PASS: 29  FAIL: 0  SKIP: 8 (skipped)  rc=0 end 02:45:26 load 18.19 18.90 12.75
+detach PASS: 13  FAIL: 0  SKIP: 10 (skipped)  rc=0 end 02:46:29 load 23.64 20.16 13.56
+exit PASS: 17  FAIL: 0  SKIP: 13 (skipped)  rc=0 end 02:47:40 load 26.42 21.86 14.67
+cancel PASS: 68  FAIL: 0  SKIP: 3 (skipped)  rc=0 end 02:49:27 load 20.91 21.33 15.26
+chan PASS: 32  FAIL: 0  SKIP: 14 (skipped)  rc=0 end 02:50:45 load 25.96 23.04 16.37
