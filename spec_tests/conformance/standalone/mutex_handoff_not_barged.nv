@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // EXPECT_STDOUT handoff not barged ok
+// ENV NOVA_MAXPROCS=4
 //
 // Carrier for the handoff of the Mutex's state word (sync_primitives.h,
 // _nova_mutex_acquire_slow; registry 221.1, "Mutex.unlock() called on an
@@ -34,12 +35,22 @@
 //
 // Steps are ordered by runtime events only: the queue (mutex_wait_queued),
 // the door's report (mutex_wait_door_peek), the word (mutex_state_peek),
-// channels. The bounds of the polls and the watchdog's deadline are not
-// steps of the order. The watchdog turns the silent hang of a defect that
-// lost a waiter into a line of diagnostics.
+// channels. A fiber that has to move for the next event (B into the door, O
+// onto the word, H and B out of their lock()) is waited for by sleeping, a
+// millisecond at a time, for at most STEP_MS: a count of plain reads is no
+// bound on another thread's scheduling (under load the word stayed locked
+// past 100 millions of reads, and the fixture blamed the order). The
+// deadline is not a step of the order either: it passes only when a fiber
+// got no CPU for STEP_MS, and then the fixture names the step that did not
+// happen. The watchdog turns the silent hang of a defect that lost a waiter
+// into a line of diagnostics.
 // NOVA_MAXPROCS 2 and up: O stops in the queue lock with its thread, B in
 // the door with its thread, so both must not share a worker. With one
 // worker this fixture cannot run its order (B's door holds the only one).
+// The harness gives a test NOVA_MAXPROCS = NumCPU / workers (Plan 83.1
+// F.5): with as many workers as CPUs that is 1, and the fixture reported
+// BAD ORDER in every group run while passing alone. The ENV line asks for
+// the four workers the order needs.
 
 module standalone.mutex_handoff_not_barged
 
@@ -50,7 +61,8 @@ import std.os.{exit_process}
 
 const DOOR_HELD int = 2
 const LOCKED int = 1
-const POLL_LIMIT int = 100000000
+const STEP_MS int = 10000
+const WATCHDOG_MS int = 20000
 
 // O: takes m first, releases on main's word.
 fn owner(m Mutex, taken ChanTx[int], release ChanRx[int]) -> () {
@@ -105,9 +117,15 @@ fn second_waiter(m Mutex, go ChanRx[int], got ChanTx[int], let_go ChanRx[int],
     g.unlock()
 }
 
-fn watchdog(got_head AtomicBoolCell, got_second AtomicBoolCell) -> () {
-    1500.to_millis().sleep()
-    if !got_head.load() || !got_second.load() {
+fn watchdog(done AtomicBoolCell) -> () {
+    // A hundredth of the deadline at a time: the body's join waits for this
+    // fiber too, and it has to leave as soon as the order is done.
+    mut waited = 0
+    while waited < WATCHDOG_MS && !done.load() {
+        10.to_millis().sleep()
+        waited = waited + 10
+    }
+    if !done.load() {
         println("handoff LOST: a waiter never got the mutex")
         exit_process(1)
     }
@@ -130,12 +148,13 @@ fn main() {
     ro got_second = AtomicBoolCell.new(false)
     ro door_seen = AtomicBoolCell.new(false)
     ro word_seen = AtomicBoolCell.new(false)
+    ro done = AtomicBoolCell.new(false)
 
     supervised {
         spawn { owner(m, taken.tx, release.rx) }
         spawn { head_waiter(m, go_head.rx, got_head_c.tx, let_go_head.rx, head_in, second_in, violation) }
         spawn { second_waiter(m, go_second.rx, got_second_c.tx, let_go_second.rx, second_in, head_in, violation) }
-        spawn { watchdog(got_head, got_second) }
+        spawn { watchdog(done) }
         match taken.rx.recv() {
             Some(_) => ()
             None => ()
@@ -147,16 +166,20 @@ fn main() {
         // its publish.
         mutex_wait_door_arm(m)
         go_second.tx.send(1)
+        // B has to run into the door.
         mut polls = 0
-        while polls < POLL_LIMIT && mutex_wait_door_peek() != DOOR_HELD {
+        while polls < STEP_MS && mutex_wait_door_peek() != DOOR_HELD {
+            1.to_millis().sleep()
             polls = polls + 1
         }
         door_seen.store(mutex_wait_door_peek() == DOOR_HELD)
         // O releases: one instruction on the word, then the queue lock B
         // holds. The word is the event: its lock bit is gone.
         release.tx.send(1)
+        // O has to run onto the word.
         polls = 0
-        while polls < POLL_LIMIT && (mutex_state_peek(m) & LOCKED) != 0 {
+        while polls < STEP_MS && (mutex_state_peek(m) & LOCKED) != 0 {
+            1.to_millis().sleep()
             polls = polls + 1
         }
         word_seen.store((mutex_state_peek(m) & LOCKED) == 0)
@@ -167,10 +190,12 @@ fn main() {
         // The head goes first. The second waiter is let go only once the
         // head is out: a second waiter that got in before the head then
         // stays inside until the head arrives, and the head sees it.
+        // H and B have to run out of their lock() and their let-go.
         mut let_second = false
         mut turns = 0
-        while turns < POLL_LIMIT && !(got_head.load() && got_second.load() && let_second && !second_in.load()) {
+        while turns < STEP_MS && !(got_head.load() && got_second.load() && let_second && !second_in.load()) {
             turns = turns + 1
+            1.to_millis().sleep()
             match got_head_c.rx.try_recv() {
                 Some(_) => {
                     if head_in.load() && !got_head.load() {
@@ -193,15 +218,18 @@ fn main() {
                 let_go_second.tx.send(1)
             }
         }
+        // The order is done: the watchdog leaves. (The join below waits for
+        // it too, so the mark cannot be made after the join.)
+        done.store(true)
         ()
     }
     mut ok = true
     if !door_seen.load() {
-        println("BAD ORDER: the wait door never stopped the second waiter")
+        println("BAD ORDER: the second waiter did not reach the wait door in ${STEP_MS} ms")
         ok = false
     }
     if !word_seen.load() {
-        println("BAD ORDER: the word never lost its lock bit")
+        println("BAD ORDER: the word did not lose its lock bit in ${STEP_MS} ms after the release was sent")
         ok = false
     }
     if violation.load() {
@@ -209,7 +237,7 @@ fn main() {
         ok = false
     }
     if !got_head.load() || !got_second.load() {
-        println("VIOLATION: a waiter never got the mutex")
+        println("VIOLATION: a waiter never got the mutex in ${STEP_MS} ms after the door was released")
         ok = false
     }
     if mutex_waiter_count(m) != 0 {
