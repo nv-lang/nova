@@ -121,6 +121,19 @@ its own notes in `docs/dev/`.
   in 100 of 100 release runs, now 0 of 100), and a cleanup read values from
   before the body had written them. A release-mode lane,
   `nova-release.yml`, runs the carrier fixtures.
+- Fixed a build break the previous fix introduced (registry 221.1 No.691,
+  returned through another form). The re-read names the `mut` locals of the C
+  function it stands in, and the emitter told one C function from another by
+  the indent of its header or by a brace at depth zero. The operations of an
+  `effect` handler literal are written while the enclosing factory is still
+  open, at the factory's depth, and the indent is reset once before the loop:
+  when the first operation's body left the indent raised, every operation
+  after it was not recognised as a function, and its landing pads named the
+  factory's locals (`use of undeclared identifier 'map'`). Polaris failed to
+  build at all: 0 of 50 tests, and the `05-auth` example. A function header
+  is now recognised by its shape, whatever the indent and the depth. Polaris
+  is 50 passed, 0 failed, 8 skipped without a workaround; the fixture
+  `pTBD_nested_fn_landing_scope` carries the form.
 - Fixed fiber park/wake synchronization and a worker-slot ownership race
   at fiber exit.
 - Fixed nested option patterns losing the concrete generic sum type and
