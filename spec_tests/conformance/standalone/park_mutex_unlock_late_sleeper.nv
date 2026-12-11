@@ -7,53 +7,73 @@
 // wipes the sleeper's "somebody sleeps on it" and leaves it in the kernel
 // for good (docs/dev/hunts/vela/2026-12-09-cx8-fibers-unlock-cost.md).
 //
-//   main (the supervised body): takes m, tells C, arms the park door (point 7)
-//     and unlocks: the door holds main's thread right before the write of the
-//     release.
-//   C: hammers try_lock; with main inside its unlock the lock word is held,
-//     so try_lock spends its spin attempts on the word and sleeps on it in the
-//     kernel -- the "2" the door waits for. The door lets main go 100 ms
-//     later: C is asleep, the release runs.
-//   W: 1.5 s later C must have come back from its sleep and taken m with
-//     its try_lock; if not, a line of diagnostics and exit_process(1) --
-//     a sleeper that was never woken prints nothing.
+// The park mutex is the queue lock of a primitive. Since the state word
+// (Vela X3) try_lock() is one CAS on that word and never touches the queue
+// lock, so the sleeper is made by lock(): its slow path takes the queue
+// lock, and sleeps on it in the kernel while another thread holds it.
+//
+//   main (the supervised body): takes m, lets C queue for it, lets L start,
+//     arms the park door (point 7) and unlocks. The release goes the slow
+//     way: it takes m's queue lock, hands m to C, and its release of the
+//     queue lock stops in the door -- main's thread is held right before
+//     the write, the queue lock in hand.
+//   C: lock() -- queued (main waits for the queue to hold it).
+//   L: waits for the door's report (bit 16: the owner's thread is held),
+//     then lock(): its attempt on the word fails, it takes the queue lock
+//     -- main holds it -- spends the spin attempts on it, publishes
+//     "somebody sleeps on it" (2) and sleeps in the kernel. The door lets
+//     main go 100 ms later: L is asleep, the release runs.
+//   W: 1.5 s later both C and L must have come back and taken m; if not, a
+//     line of diagnostics and exit_process(1) -- a sleeper that was never
+//     woken prints nothing.
 //
 // The deadline is the subject of the fixture: it is what turns the silent
-// hang into a line of diagnostics. The sleep is the watchdog's, nothing
-// else is ordered by time: C starts on the channel, main is released by the
-// door, main tells C to stop only after its unlock returned.
-// NOVA_MAXPROCS 1 and up: C runs on a worker thread, the body on main.
+// hang into a line of diagnostics. Steps are ordered by runtime events
+// only: C by the queue (mutex_wait_queued), L by the door's report. The
+// bound of L's wait for the report is not a step of the order.
+// NOVA_MAXPROCS 1 and up: C and L run on a worker thread, the body on main.
 
 module standalone.park_mutex_unlock_late_sleeper
 
-import std.runtime.sync.{Mutex, AtomicBoolCell, park_door_arm}
+import std.runtime.sync.{Mutex, AtomicBoolCell, park_door_arm, park_door_peek, mutex_wait_queued, mutex_waiter_count}
 import std.concurrency.nvchan.{Chan}
 import std.time.duration
 import std.os.{exit_process}
 
-fn contender(m Mutex, go ChanRx[int], stop AtomicBoolCell, acquired AtomicBoolCell) -> () {
+// Bit of the park door's report: the thread it armed is held right now.
+const HELD int = 16
+// Bound of the wait for the door's report.
+const POLL_LIMIT int = 100000000
+
+fn queued(m Mutex, go ChanRx[int], acquired AtomicBoolCell) -> () {
     match go.recv() {
         Some(_) => ()
         None => ()
     }
-    // Every attempt fails while the holder owns m. A try_lock that
-    // succeeds takes m (it is the acquisition), and it can succeed only
-    // after the holder's release has run AND reached this fiber: the word
-    // was taken back after the sleep on it. A sleeper the release did not
-    // wake never gets here.
-    while !stop.load() {
-        if m.try_lock() {
-            acquired.store(true)
-            m.unlock()
-            return
-        }
-    }
+    consume g = m.lock()
+    acquired.store(true)
 }
 
-fn watchdog(acquired AtomicBoolCell) -> () {
+fn late_sleeper(m Mutex, start ChanRx[int], acquired AtomicBoolCell, door_seen AtomicBoolCell) -> () {
+    match start.recv() {
+        Some(_) => ()
+        None => ()
+    }
+    // The event: main's thread is stopped inside the release of the queue
+    // lock, the lock in hand.
+    mut polls = 0
+    while polls < POLL_LIMIT && (park_door_peek() & HELD) == 0 {
+        polls = polls + 1
+    }
+    door_seen.store((park_door_peek() & HELD) != 0)
+    consume g = m.lock()
+    acquired.store(true)
+}
+
+fn watchdog(acquired_queued AtomicBoolCell, acquired_sleeper AtomicBoolCell) -> () {
     1500.to_millis().sleep()
-    if !acquired.load() {
-        println("late sleeper LOST: the contender still sleeps on a free lock word")
+    if !acquired_queued.load() || !acquired_sleeper.load() {
+        println("late sleeper LOST: a contender still sleeps on a free lock word")
         exit_process(1)
     }
 }
@@ -61,18 +81,47 @@ fn watchdog(acquired AtomicBoolCell) -> () {
 fn main() {
     ro m = Mutex.new()
     ro go = Chan[int].new(1)
-    ro stop = AtomicBoolCell.new(false)
-    ro acquired = AtomicBoolCell.new(false)
+    ro start = Chan[int].new(1)
+    ro acquired_queued = AtomicBoolCell.new(false)
+    ro acquired_sleeper = AtomicBoolCell.new(false)
+    ro door_seen = AtomicBoolCell.new(false)
 
     supervised {
-        spawn { contender(m, go.rx, stop, acquired) }
-        spawn { watchdog(acquired) }
+        spawn { queued(m, go.rx, acquired_queued) }
+        spawn { late_sleeper(m, start.rx, acquired_sleeper, door_seen) }
+        spawn { watchdog(acquired_queued, acquired_sleeper) }
         consume g = m.lock()
         go.tx.send(1)
+        // The queue is the event: C is queued, so the release below goes
+        // under the queue lock, where the door stands.
+        ro queued_count = mutex_wait_queued(m, 1)
+        start.tx.send(1)
         park_door_arm(7)
         g.unlock()
-        stop.store(true)
-        ()
+        ro _ = queued_count
     }
-    println("late sleeper woken ok")
+    mut ok = true
+    if !door_seen.load() {
+        println("BAD ORDER: the park door never held the owner")
+        ok = false
+    }
+    if !acquired_queued.load() || !acquired_sleeper.load() {
+        println("VIOLATION: a contender never got the lock")
+        ok = false
+    }
+    // Invariant: no record of a finished call is left in the queue, and
+    // the mutex is free once every fiber is done.
+    if mutex_waiter_count(m) != 0 {
+        println("VIOLATION: ${mutex_waiter_count(m)} waiter(s) left in the queue")
+        ok = false
+    }
+    if !m.try_lock() {
+        println("VIOLATION: the mutex is still held with every fiber done")
+        ok = false
+    } else {
+        m.unlock()
+    }
+    if ok {
+        println("late sleeper woken ok")
+    }
 }
