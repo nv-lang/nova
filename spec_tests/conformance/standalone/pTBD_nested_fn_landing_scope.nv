@@ -1,0 +1,309 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT nested fn scope ok
+//
+// Registry 221.1 No.691: a landing pad re-reads every `mut` local of the C
+// function it stands in. The emitter tells one C function from another by the
+// text it writes, and a nested function -- written while the enclosing one is
+// still open -- must hide the enclosing function's locals. Before this
+// fixture the header of a nested function was recognised only by its indent
+// (column 0) or by a brace at depth 0, and the second op of an effect handler
+// literal has neither: the ops are written in a loop that resets the indent
+// once, so the op after a body that leaves the indent raised starts at that
+// indent and at the enclosing factory's depth. Its landing pads then named
+// the factory's locals (`map`, `mu`), and the C compiler refused the build:
+// Polaris `auth.nv`, 0 of 50 tests.
+//
+// Each section puts `mut` locals in the OUTER function and a landing pad
+// (a consume or a defer scope) in the NESTED one. Red is a C compile error,
+// in dev and in release alike.
+//
+//   A. an `Effect[...]` factory whose first op leaves the indent raised
+//   B. the same with value parameters only (no `mut` parameter to capture)
+//   C. the same with no parameters at all
+//   D. a factory whose op bodies are arrow bodies with an early `return`
+//   E. a protocol literal
+//   F. a lambda
+//   G. spawn, detach and supervised, each in its own function
+//   H. a parallel for
+//   H. a parallel for
+//
+// Sections E to H are green before the fix too: their writers set the indent
+// to 0 for every header. They are pinned so that the registry stays free of
+// foreign names if a writer stops doing so.
+
+module standalone.pTBD_nested_fn_landing_scope
+
+import std.runtime.sync.{Mutex}
+import std.collections.hash_map.{HashMap}
+
+type ZzStore effect {
+    get(id str) -> Result[Option[int], str]
+    save(id str, data int) -> Result[(), str]
+    destroy(id str) -> Result[(), str]
+}
+
+// A. The first op's body is a `match` whose arm holds an `if`: it leaves the
+// emitter's indent three above where the op found it.
+fn zz_store(ttl int) -> Effect[ZzStore] {
+    mut mu = Mutex.new()
+    mut map = HashMap[str, int].new()
+
+    effect ZzStore {
+        get(id str) -> Result[Option[int], str] {
+            consume g = mu.lock()
+            ro out = match map.get(id) {
+                Some(e) => {
+                    if ttl > 1 {
+                        ro _ = map.remove(id)
+                        Ok(None)
+                    } else {
+                        Ok(Some(e))
+                    }
+                }
+                None => Ok(None)
+            }
+            out
+        }
+        save(id str, data int) -> Result[(), str] {
+            consume g = mu.lock()
+            ro _ = map.insert(id, ttl)
+            Ok(())
+        }
+        destroy(id str) -> Result[(), str] {
+            consume g = mu.lock()
+            ro _ = map.remove(id)
+            Ok(())
+        }
+    }
+}
+
+// B. Value parameters only: the mutable state is derived inside.
+fn zz_store_values(prefix str, tag str) -> Effect[ZzStore] {
+    mut mu = Mutex.new()
+    mut map = HashMap[str, int].new()
+    mut hits = prefix.byte_len() + tag.byte_len()
+
+    effect ZzStore {
+        get(id str) -> Result[Option[int], str] {
+            consume g = mu.lock()
+            ro out = match map.get(id) {
+                Some(e) => {
+                    if hits > 1 {
+                        hits += 1
+                        ro _ = map.remove(id)
+                        Ok(None)
+                    } else {
+                        Ok(Some(e))
+                    }
+                }
+                None => Ok(None)
+            }
+            out
+        }
+        save(id str, data int) -> Result[(), str] {
+            consume g = mu.lock()
+            ro _ = map.insert(id, hits)
+            Ok(())
+        }
+        destroy(id str) -> Result[(), str] {
+            consume g = mu.lock()
+            ro _ = map.remove(id)
+            Ok(())
+        }
+    }
+}
+
+// C. No parameters at all.
+fn zz_store_plain() -> Effect[ZzStore] {
+    mut mu = Mutex.new()
+    mut map = HashMap[str, int].new()
+    mut ttl = 2
+
+    effect ZzStore {
+        get(id str) -> Result[Option[int], str] {
+            consume g = mu.lock()
+            ro out = match map.get(id) {
+                Some(e) => {
+                    if ttl > 1 {
+                        ro _ = map.remove(id)
+                        Ok(None)
+                    } else {
+                        Ok(Some(e))
+                    }
+                }
+                None => Ok(None)
+            }
+            out
+        }
+        save(id str, data int) -> Result[(), str] {
+            consume g = mu.lock()
+            ro _ = map.insert(id, ttl)
+            Ok(())
+        }
+        destroy(id str) -> Result[(), str] {
+            consume g = mu.lock()
+            ro _ = map.remove(id)
+            Ok(())
+        }
+    }
+}
+
+type ZzLink effect {
+    send(text str) -> ()
+    pick() -> Option[str]
+    drop(text str) -> ()
+}
+
+// D. Arrow bodies, and an early `return` inside an `if`.
+fn zz_link(bounded bool) -> Effect[ZzLink] {
+    mut mu = Mutex.new()
+    mut remaining = 4
+    effect ZzLink {
+        send(text str) -> () { remaining -= 1 }
+        pick() -> Option[str] {
+            consume g = mu.lock()
+            if !bounded { return Some("open") }
+            if remaining == 0 { return None }
+            remaining -= 1
+            Some("one")
+        }
+        drop(text str) -> () {
+            consume g = mu.lock()
+            remaining = 0
+            ()
+        }
+    }
+}
+
+type Lamp protocol {
+    @apply(x int) -> int
+    @reset() -> ()
+}
+
+// E. A protocol literal: two methods, each with a defer.
+fn make_lamp() -> Lamp {
+    mut mu = Mutex.new()
+    mut seen = 0
+    protocol Lamp {
+        apply(x int) -> int {
+            defer { seen = 0 }
+            seen += x
+            seen
+        }
+        reset() -> () {
+            defer { seen = 0 }
+            seen = 0
+            ()
+        }
+    }
+}
+
+fn count(v Result[Option[int], str]) -> int =>
+    match v {
+        Ok(Some(n)) => n
+        Ok(None) => 0
+        Err(_) => -1
+    }
+
+fn use_lamp() -> int {
+    mut outer = 4
+    mut mu = Mutex.new()
+    ro l = make_lamp()
+    l.apply(outer)
+}
+
+// F. A lambda with a defer.
+fn use_lambda() -> int {
+    mut n = 1
+    mut mu = Mutex.new()
+    ro f = fn() -> int {
+        defer { n += 100 }
+        n += 1
+        n
+    }
+    f() + n
+}
+
+// G. Spawn with a defer (inside `supervised`, D50); the body does not touch the outer `mut` scalar
+// (a concurrent body may not capture one), the outer function still has it.
+fn use_spawn() -> int {
+    mut n = 1
+    mut mu = Mutex.new()
+    ro r = supervised {
+        spawn {
+            defer { () }
+            ()
+        }
+        7
+    }
+    r + n
+}
+
+// G. Detach with a defer.
+fn use_detach() Detach -> int {
+    mut n = 1
+    mut mu = Mutex.new()
+    detach {
+        defer { () }
+    }
+    n
+}
+
+// G. Supervised with a defer.
+fn use_supervised() -> int {
+    mut n = 1
+    mut mu = Mutex.new()
+    ro r = supervised {
+        defer { n += 100 }
+        n += 1
+        n
+    }
+    r + n
+}
+
+// H. A parallel for with a defer.
+fn use_parfor() -> int {
+    mut mu = Mutex.new()
+    mut total = 0
+    parallel for _i in 0..4 {
+        defer { () }
+        ()
+    }
+    total
+}
+
+fn main() {
+    // A, B, C.
+    ro a = with ZzStore = zz_store(2) {
+        ZzStore.save("a", 5)
+        ro g = ZzStore.get("a")
+        ro d = ZzStore.destroy("a")
+        g
+    }
+    ro b = with ZzStore = zz_store_values("ab", "cd") {
+        ZzStore.save("b", 5)
+        ro g = ZzStore.get("b")
+        ro d = ZzStore.destroy("b")
+        g
+    }
+    ro c = with ZzStore = zz_store_plain() {
+        ZzStore.save("c", 5)
+        ro g = ZzStore.get("c")
+        ro d = ZzStore.destroy("c")
+        g
+    }
+    println("A=${count(a)} B=${count(b)} C=${count(c)}")
+
+    // D.
+    ro l = with ZzLink = zz_link(true) {
+        ZzLink.send("a")
+        ZzLink.drop("a")
+        ZzLink.pick()
+    }
+    println("D=${l.is_some()}")
+
+    // E to H.
+    println("E=${use_lamp()} F=${use_lambda()} G=${use_spawn()} ${use_detach()} ${use_supervised()} H=${use_parfor()}")
+
+    println("nested fn scope ok")
+}

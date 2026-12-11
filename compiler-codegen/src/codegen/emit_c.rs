@@ -2604,6 +2604,58 @@ struct OpenCFn {
     outer_locals: Vec<FrameLocal>,
 }
 
+/// The header shape of `is_c_fn_header`: both sides. The positive lines are
+/// headers the emitter writes for nested C functions, at the indents the
+/// writers leave them at; the negative ones are lines a function body or a
+/// file carries that also end in `{` or hold parentheses.
+#[cfg(test)]
+mod c_fn_header_tests {
+    use super::CEmitter;
+
+    #[test]
+    fn accepts_a_function_definition_on_one_line() {
+        let yes = [
+            "static void _nova_spawn_3(mco_coro* _co) {",
+            "NovaRes_nova_unit* _nova_handler_lit_13_impl_SessionStore_save(void* _ctx, nova_str id) {",
+            "static void _nova_lambda_7(void* _ctx) {",
+            "            static nova_unit op(void* _ctx) {",
+            "\t\tNova_X* _proto_lit_4_impl_apply(void* _ctx, nova_int x) {",
+            "static int64_t f(int (*cb)(void*, nova_int), void* _ctx) {",
+            "static_if_named_like_a_keyword_head while_x(void) {",
+        ];
+        for l in yes {
+            assert!(CEmitter::is_c_fn_header(l), "not taken for a function header: {l:?}");
+        }
+    }
+
+    #[test]
+    fn refuses_statement_heads_and_other_lines() {
+        let no = [
+            "    if (setjmp(_defer_24_ff.jmp) != 0) {",
+            "                } else if (x) {",
+            "    for (uint64_t _b_i = 0; _b_i < 3; _b_i++) {",
+            "    switch (kind) {",
+            "        while (n > 0) {",
+            "    do {",
+            "    NOVA_TRY(_oc_frame) {",
+            "    case 1: {",
+            "    return x; }",
+            "static struct X s = { .a = 1, .b = 2 };",
+            "#define FOO(x) { bar(x); }",
+            "typedef struct {",
+            "    {",
+            "    int a[2] = f() {",
+            "fn_no_type_at_all(x) {",
+            "static int (*f)(void) {",
+            "struct __attribute__((packed)) S f(void) {",
+        ];
+        for l in no {
+            assert!(!CEmitter::is_c_fn_header(l), "took for a function header: {l:?}");
+        }
+    }
+}
+
+
 struct DeferEntry {
     /// C variable name of the `int` activation flag. Initialized to 0
     /// at block start; set to 1 inline at the defer's textual position
@@ -32073,16 +32125,29 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// `{` outside a string, a character literal and a comment opens a
     /// block and gets an id, every `}` closes the innermost one.
     ///
-    /// A function header -- column 0, ends with `{`, or any brace that opens
-    /// from depth 0 -- starts a C function. The emitter writes nested C
-    /// functions (a spawn or lambda body, a method instantiated on the way)
-    /// while the enclosing one is still being emitted, so the new function
-    /// hides the enclosing function's locals: a landing pad of the inner
-    /// one must not name them. When the function's own brace closes they
-    /// come back.
+    /// A function header starts a C function. The emitter writes nested C
+    /// functions (a spawn or lambda body, a handler or protocol method, a
+    /// method instantiated on the way) while the enclosing one is still being
+    /// emitted, so the new function hides the enclosing function's locals: a
+    /// landing pad of the inner one must not name them. When the function's
+    /// own brace closes they come back.
+    ///
+    /// The header is recognised by its SHAPE -- `is_c_fn_header` -- and, for a
+    /// header the shape does not cover, by the two older rules: column 0 with
+    /// a line ending in `{`, or any brace that opens from depth 0. Neither
+    /// older rule is enough on its own. A nested function is mostly written
+    /// into a swapped-out buffer while the enclosing function is open, so
+    /// its depth is the enclosing function's depth, not 0. And its indent is
+    /// 0 only where the writer set it: the ops of an effect handler literal
+    /// are written in a loop that sets it once, so the second op and every
+    /// one after it start at whatever indent the previous body left. Their
+    /// landing pads then named the enclosing function's locals -- `map` and
+    /// `mu` of an `Effect[...]` factory -- and the C compiler refused the
+    /// build (registry 221.1 No.691, the class returned through this form).
     fn track_c_blocks(&mut self, s: &str) {
         let mut started = false;
-        if self.indent == 0 && s.ends_with('{') {
+        let by_shape = Self::is_c_fn_header(s);
+        if by_shape || self.indent == 0 && s.ends_with('{') {
             self.start_c_fn();
             started = true;
         }
@@ -32134,6 +32199,67 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             }
         }
     }
+
+    /// A C function definition written on one line: `<type> <name>(<params>)
+    /// {`, and nothing else. Judged by the text alone, so it holds wherever
+    /// the line is written. The first word is not a statement keyword (an
+    /// `if`, a `switch` or a `for` with a parenthesised head also ends in
+    /// `(...) {`), the type before the name is non-empty and made of
+    /// identifiers and stars only (a macro that takes one parenthesised
+    /// argument and is followed by a block has no type), and the line
+    /// carries no other token before the parameter list. A header the shape
+    /// does not cover is left to the older rules of `track_c_blocks`.
+    fn is_c_fn_header(s: &str) -> bool {
+        let Some(head) = s.trim().strip_suffix('{') else { return false };
+        let head = head.trim_end();
+        let b = head.as_bytes();
+        if !(b.first().is_some_and(|c| c.is_ascii_alphabetic() || *c == b'_')) || !head.ends_with(')') {
+            return false;
+        }
+        // The parameter list is the last balanced `(`...`)` group.
+        let mut depth = 0usize;
+        let mut open = None;
+        for (i, &c) in b.iter().enumerate().rev() {
+            match c {
+                b')' => depth += 1,
+                b'(' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        open = Some(i);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let Some(open) = open else { return false };
+        // A parameter list holds no other token, and neither does the
+        // `<type> <name>` before it.
+        if b[open + 1..].iter().any(|&c| matches!(c, b'=' | b';' | b'{' | b'}'))
+            || b[..open].iter().any(|&c| matches!(c, b'=' | b';' | b'{' | b'}' | b'(' | b')'))
+        {
+            return false;
+        }
+        let before = head[..open].trim_end();
+        let Some((ty, name)) = before.rsplit_once(char::is_whitespace) else { return false };
+        let is_ident = |w: &str| {
+            !w.is_empty()
+                && w.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+                && w.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        };
+        if !is_ident(name)
+            || ty.is_empty()
+            || !ty.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '*' || c == ' ')
+            || matches!(
+                ty.split_whitespace().next(),
+                Some("if" | "for" | "while" | "switch" | "else" | "do" | "return" | "case")
+            )
+        {
+            return false;
+        }
+        true
+    }
+
 
     /// A C function begins: remember the enclosing function's blocks and
     /// locals (empty for a top-level one) and start clean.
