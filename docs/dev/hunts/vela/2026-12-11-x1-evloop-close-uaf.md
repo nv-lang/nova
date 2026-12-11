@@ -103,6 +103,21 @@ close_cb снимает единицу цепочки — форма пути о
 на первом TSan-этапе (процесс исчез, вывода нет; причина неизвестна) — TSan
 повторён вручную, числа выше оттуда.
 
+## Свидетельство после слияния второй базы `a68adfccb` (дерево `6ab34a5cc`)
+
+В базе пришли правки `nova_sched.h` и `driver.c` (X2), рантайм пересобран.
+Load ниже 24 на старте каждого этапа.
+
+| Что | Результат |
+|---|---|
+| носитель на базе `a68adfccb`, `--full` | RED 5 из 5 |
+| носитель с правкой, `--full` | GREEN 10 из 10 |
+| CU `d324_os_env_args_cwd_test` (`--filter d453`) | GREEN 30 из 30 |
+| `process`, `os_process`, `d324`, `exit`, `runtime_exit` | 5/0, 1/0, 1/0, 30/0, 2/0 |
+| `std` целиком, один прогон | 884 PASS / 10 FAIL / 1176 SKIP — те же 9 `E_D78_MODULE_PATH_MISMATCH` и `p1857_long_path_fs_ops`, новых красных нет |
+| TSan: `process_spawn_fail_handle_leaves_loop` | clean, 0 отчётов |
+| TSan: `io_ready_wins_process_wait` | 1 отчёт, тот же сайт `_nova_goready_dispatch` против `_nova_driver_sleep_close_cb` — правки X2 его не сняли |
+
 ## Не сделано
 
 - `eventloop.c`: отдельная защита обходчика не внесена — класс закрыт на
