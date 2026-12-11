@@ -80,6 +80,9 @@ The single home of the prohibitions (root [CLAUDE.md](CLAUDE.md) only orders you
 * Never weaken or delete a test to make it pass. A new `E_*`/`W_*` needs a negative fixture with a line-pinned
   `nova:expect` marker.
 * **Prove it both ways:** break your condition, watch the fixture redden, restore, watch it pass.
+* **Changed a diagnostic text or an expected output:** search the whole corpus for the old text, run every match
+  (`spec_tests/`, `std/`, `nova_tests/`), and update the expectations you find in the same merge. Your own
+  fixture going green says nothing about the neighbour that prints the text you changed.
 
 **Gates**
 
