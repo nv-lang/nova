@@ -95,7 +95,11 @@ that entered the wait. Ordinary execution in that frame stops there.
 effects. A deadline sets the time of the request. Cleanup and the completion
 of uninterruptible work may take longer. If the compiler proves that a
 path in a scope with an explicit or inherited deadline cannot be interrupted,
-it issues a warning.
+it issues a warning. The wait is attributed to the fiber that owns the
+interrupted block: the owner of the scope gets a note and stops at its
+next suspension point; a child of the scope leaves the wait by a `CANCEL`
+throw carrying the scope's reason. In the child's case the norm is the
+target for 0.1.14; its code arrives with the runtime rework.
 [D442](decisions/06-concurrency.md#current-d442),
 [D501](decisions/06-concurrency.md#current-d501),
 [D188](decisions/03-syntax.md#current-d188)
@@ -152,9 +156,12 @@ the loop performs the actions and returns `()`. An escalated failure
 interrupts collection under the scope's failure rules.
 [D71](decisions/06-concurrency.md#current-d71) → [D414](decisions/06-concurrency.md#current-d414)
 
-A value-producing final expression in `supervised` runs after
-all children have joined. A final expression of type `()` runs
-before the join. This rule also applies to `parallel for`.
+The whole body of `supervised`, including the final expression, is
+evaluated before the children are joined; the scope then waits for the
+children and returns the value it has already computed. The final
+expression therefore does not see the children's mutations: read a child's
+result after the scope or send it over a channel. This rule also applies
+to `parallel for`.
 [Evaluation order test](../spec_tests/conformance/standalone/supervised_trailing_parfor_placement.nv).
 
 Suspending a fiber lets the runtime run other fibers.
@@ -167,7 +174,10 @@ Suspending a fiber lets the runtime run other fibers.
 `send` transfers ownership of the value and waits for space in a
 full buffer. If the channel is closed, `send` returns `false`. `recv()` returns
 `Some(value)` for a received value and `None` once the closed buffer
-is empty. [D79](decisions/06-concurrency.md#current-d79) → [D91](decisions/06-concurrency.md#current-d91)
+is empty. An operation that completed before a cancel was observed
+returns its result: `recv` hands over a value that was already copied in,
+`send` returns `true` once the receiver has taken the value, and in
+`select` only a fired arm outranks the cancel. <!-- D number pending --> [D79](decisions/06-concurrency.md#current-d79) → [D91](decisions/06-concurrency.md#current-d91)
 
 In `select`, a `Some(value) = rx` arm is ready when a value is
 available. A `None = rx` arm is ready when the channel is closed
