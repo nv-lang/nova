@@ -11,7 +11,7 @@
 | `trace-walk` | копия рантайма с тремя отпечатками, ручная сборка носителя, один прогон; нужен `compiler-codegen/target/debug/nova-codegen` и `target/libuv-cache` | обход встречает адрес освобождённого запроса (`type=0 flags=0`), SIGABRT в `uv_close` | отпечаток неудачного спавна не ставится (скрипт останавливается: путь изменился) |
 | `merged-os-cu` | сливной CU `std/src/os` (`--filter d453`) | зелёный без нагрузки; 1 из 10 RUN-FAIL при load 31 | GREEN |
 | `stdout-lane-hides-abort` | носитель двумя дорожками: обычной и выхода | обычная — SKIP (дорожка выхода без `--full`), выхода — `NEG-WRONG-EXIT` | PASS |
-| `test-build-missing-dir` | `nova test-build` одного файла | CODEGEN-FAIL 5 из 5 | то же — не исправлено (раннер вне территории) |
+| `test-build-missing-dir` | `nova test-build` одного файла | CODEGEN-FAIL 5 из 5 | PASS 3 из 3 — раннер переписан базой `aa98c6ded` (№2090), вне нити |
 
 Пробы `process-spawn-fail…`, `stdout-lane…` и `trace-walk` на дереве без
 правки запускались на отдельной выгрузке базы `af68bd78c`, в которую файл
