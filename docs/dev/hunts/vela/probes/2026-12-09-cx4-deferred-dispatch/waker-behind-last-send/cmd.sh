@@ -8,7 +8,7 @@ set -uo pipefail
 ROOT="${NOVA_REPO_ROOT:?укажи корень репозитория}"
 BIN="$(mktemp -d)"; trap 'rm -rf "$BIN"' EXIT
 "$ROOT/nova-cli/target/release/nova" build \
-    "$ROOT/docs/dev/hunts/vela/probes/2026-12-09-deferred-wake/waker-behind-last-send/waker_behind_last_send.nv" \
+    "$ROOT/docs/dev/hunts/vela/probes/2026-12-09-cx4-deferred-dispatch/waker-behind-last-send/waker_behind_last_send.nv" \
     -o "$BIN/probe" >/dev/null 2>&1 || { echo "проба: сборка не удалась"; exit 1; }
 out="$(cd "$BIN" && timeout 15 ./probe 2>&1)"; rc=$?
 [ "$rc" -eq 0 ] || { echo "проба: код $rc (124 = висение — дефект жив)"; exit 1; }
