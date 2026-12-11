@@ -98,8 +98,11 @@ path in a scope with an explicit or inherited deadline cannot be interrupted,
 it issues a warning. The wait is attributed to the fiber that owns the
 interrupted block: the owner of the scope gets a note and stops at its
 next suspension point; a child of the scope leaves the wait by a `CANCEL`
-throw carrying the scope's reason. In the child's case the norm is the
-target for 0.1.14; its code arrives with the runtime rework.
+throw carrying the scope's reason. The target is one rule for both: the
+cancel is thrown straight out of the wait and the called layer unwinds,
+its cleanup carried by its protected blocks. That code arrives with the
+runtime rework; until it is merged, the owner's note is a deviation in
+force.
 [D442](decisions/06-concurrency.md#current-d442),
 [D501](decisions/06-concurrency.md#current-d501),
 [D188](decisions/03-syntax.md#current-d188)
