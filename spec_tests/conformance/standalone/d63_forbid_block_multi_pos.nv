@@ -1,0 +1,71 @@
+// EXPECT_STDOUT open clean=21 first=1 second=2 third=3 after=8
+//
+// Plan 279 P33 (D63 amendment 2026-12-09): a `forbid` block lists its effects
+// separated by SPACES, like the effect row of a function type. Before the fix
+// the parser of the block took ONE effect: `forbid D63Net D63Fs D63Db {` was
+// `expected `{`, got identifier`.
+//
+// This file pins the accepting half: three effects in one block, pure code
+// inside it still runs, and the block yields its value. The rejecting half
+// (a call that needs the second or the third effect) is
+// neg/d63_forbid_block_second_neg.nv, neg/d63_forbid_block_third_neg.nv.
+//
+// The `panics` tests below pin the runtime half of D63 for the second and the
+// third effect of the list: an effect reached through a value whose type
+// states no effect is invisible to the compile-time check, only the barrier
+// stands in its way. Per test (D348), no file-level EXPECT_* marker for them.
+module standalone.d63_forbid_block_multi_pos
+
+type D63Net effect {
+    fn get() -> int
+}
+
+type D63Fs effect {
+    fn read() -> int
+}
+
+type D63Db effect {
+    fn query() -> int
+}
+
+fn d63_ping() D63Net -> int =>
+    D63Net.get()
+
+fn d63_read() D63Fs -> int =>
+    D63Fs.read()
+
+fn d63_query() D63Db -> int =>
+    D63Db.query()
+
+fn d63_pure(a int) -> int => a * 2 + 1
+
+// Effect-free fn type: the compile-time check cannot see what the value does.
+fn d63_run(f fn() -> int) -> int => f()
+
+fn d63_clean() -> int =>
+    forbid D63Net D63Fs D63Db {
+        d63_pure(10)
+    }
+
+test "D63 multi-effect block: the barrier refuses the SECOND effect" panics "effect D63Fs is forbidden in current scope" {
+    with D63Fs = effect D63Fs { read() -> int => 2 } {
+        forbid D63Net D63Fs D63Db {
+            ro _ = d63_run(d63_read)
+        }
+    }
+}
+
+test "D63 multi-effect block: the barrier refuses the THIRD effect" panics "effect D63Db is forbidden in current scope" {
+    with D63Db = effect D63Db { query() -> int => 3 } {
+        forbid D63Net D63Fs D63Db {
+            ro _ = d63_run(d63_query)
+        }
+    }
+}
+
+fn main() Io -> () {
+    // The three effects are read OUTSIDE the block, under their own handlers.
+    with D63Net = effect D63Net { get() -> int => 1 }, D63Fs = effect D63Fs { read() -> int => 2 }, D63Db = effect D63Db { query() -> int => 3 } {
+        println("open clean=${d63_clean()} first=${d63_ping()} second=${d63_read()} third=${d63_query()} after=${d63_pure(2) + d63_pure(1)}")
+    }
+}
