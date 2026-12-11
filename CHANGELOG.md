@@ -134,6 +134,23 @@ its own notes in `docs/dev/`.
 - A `??` coalesce binding in a generic method no longer takes the
   left-hand `Option` type: the checker channel kept the unrecoverable
   type parameter, degenerating `Option[T]` to a bare `Option`.
+- A fiber is no longer lost when the time-slice preemption lands inside
+  its park commit. `nova_gopark` publishes WAIT and then re-checks the
+  completion through the user's predicate, whose safepoints are
+  preemption points; a fiber yielded there was retired as parked with
+  its wake already consumed and its condition true, so nothing could
+  dispatch it. The preemption now declines to yield a fiber in WAIT and
+  yields at its next safepoint instead. `park_core_stale_slot_pointer`
+  hung in 75 of 1000 release runs under load, now 0 of 1500 in either
+  mode; the new `park_core_preempt_in_commit` pins the window
+  deterministically.
+- A `Once.call_once` body cut short by a cancel no longer re-throws an
+  uninitialized message. The registry entry of the fix said the runner
+  is not re-thrown, as the barrier action already did; `call_once`
+  re-threw `_oc_msg`, which is only set on a panic. Dev passed on a zeroed
+  stack slot, release exited with `nova: unhandled Fail:` and a garbage
+  message (`once_call_once_body_cancelled`, 20 of 20 runs, now 20 of 20
+  passing).
 
 ## [0.1.13] - 2026-12-06
 
