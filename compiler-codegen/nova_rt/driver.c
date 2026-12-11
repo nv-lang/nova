@@ -33,6 +33,13 @@ NovaDriver _nova_driver = {0};
  * watchdog (below) and the arm/unlink helpers see it. */
 static NovaSleepState* _nova_driver_wd_head = NULL;
 
+/* The publication half of the driver sleep's wake: CLOSED is what the
+ * sleeper's park predicate reads. */
+static void _nova_sleep_publish_closed(void* ctx) {
+    __atomic_store_n(&((NovaSleepState*)ctx)->stage, NOVA_SLEEP_DRV_CLOSED, __ATOMIC_SEQ_CST);
+}
+
+
 /* [221.1 №TBD, wait rule В7] The driver's sleep rule (mn-coding-conventions
  * §16; the shape of Go's wakep / nmspinning). The driver thread sleeps in
  * uv_run(UV_RUN_ONCE); jobs arrive from any worker. One wake site per
@@ -527,11 +534,10 @@ static void _nova_driver_handle_arm_sleep(NovaSleepState* st, uint64_t ms) {
     if (rc != 0) {
         fprintf(stderr, "nova: driver uv_timer_init failed: %s\n", uv_strerror(rc));
         /* Move to CLOSED so worker fiber unparks (with error semantics — TBD). */
-        nova_aint_store(&st->stage, NOVA_SLEEP_DRV_CLOSED);
         /* By pointer: the sleeper published itself (st->expected_co, set by
          * _nova_sleep_via_driver before the ARM_SLEEP submission) and does
-         * not leave the sleep before CLOSED -- this store. */
-        nova_goready(st->expected_co);
+         * not leave the sleep before CLOSED -- published by the wake. */
+        nova_goready_publish(st->expected_co, _nova_sleep_publish_closed, st);
         return;
     }
     st->timer.data = st;
@@ -554,9 +560,8 @@ static void _nova_driver_handle_arm_sleep(NovaSleepState* st, uint64_t ms) {
     if (rc != 0) {
         fprintf(stderr, "nova: driver uv_timer_start failed: %s\n", uv_strerror(rc));
         _nova_driver_arm_list_unlink(st);
-        nova_aint_store(&st->stage, NOVA_SLEEP_DRV_CLOSED);
+        nova_goready_publish(st->expected_co, _nova_sleep_publish_closed, st);  /* by pointer */
         uv_close((uv_handle_t*)&st->timer, NULL);  /* cleanup */
-        nova_goready(st->expected_co);   /* by pointer: see _nova_driver_handle_arm_sleep */
         return;
     }
 
@@ -660,8 +665,37 @@ static void _nova_driver_handle_cancel_slot(NovaFiberQueue* scope, int slot) {
 
 /* CANCEL_TIMER job handler — driver thread. Single-timer cancel (для
  * cleanup callbacks of linked tokens etc). */
-static void _nova_driver_handle_cancel_timer(NovaSleepState* st) {
+static void _nova_driver_handle_cancel_timer(NovaSleepState* st,
+                                            NovaFiberQueue* scope,
+                                            NovaDriverJob* job) {
     if (!st) return;
+    /* Resolve the node BEFORE touching it (Vela В2: a wake addresses its
+     * addressee through a record that is alive). `st` points into the
+     * stack frame of the sleep that queued this job, and that fiber is
+     * free to leave -- and its frame to be reused by the next fiber's
+     * sleep -- as soon as another path closed the timer: the scope's
+     * CANCEL_SCOPE job, or the timer's own expiry. A CANCEL_TIMER
+     * processed after that used to CAS a stage on a frame that was gone
+     * (registry 221.1, the detector on cancel_after_walk_interrupts_waits).
+     * The armed list is the driver's own registry: one entry per live
+     * armed sleep, unlinked by this same thread before CLOSED is
+     * published, so an entry cannot name a sleep whose fiber has left.
+     * Identity is the pointer AND the job: the same stack address can
+     * already carry a later sleep, and that one has its own cancel job
+     * or none. */
+    int live = 0;
+    for (NovaSleepState* e = scope ? scope->armed_sleeps_head : NULL; e;
+         e = e->next_in_scope) {
+        if (e == st && e->cancel_job == (void*)job) {
+            live = 1;
+            break;
+        }
+    }
+    /* The scope's frame is not dereferenced after this point. */
+    if (scope) {
+        (void)__atomic_fetch_sub(&scope->pending_driver_jobs, 1, __ATOMIC_RELEASE);
+    }
+    if (!live) return;
     int32_t expected = NOVA_SLEEP_DRV_ARMED;
     if (nova_aint_cas(&st->stage, &expected, NOVA_SLEEP_DRV_CANCEL_REQ)) {
         uv_close((uv_handle_t*)&st->timer, _nova_driver_sleep_close_cb);
@@ -794,8 +828,12 @@ static void _nova_driver_sleep_close_cb(uv_handle_t* h) {
      * no-op or a spurious READY at worst. For a driver sleep it is
      * unreachable: the sleeper leaves only after this CLOSED store.) */
 
-    /* Publish CLOSED: the sleeper's predicate is satisfied on resume. */
-    __atomic_store_n(&st->stage, NOVA_SLEEP_DRV_CLOSED, __ATOMIC_SEQ_CST);
+    /* Publish CLOSED -- AFTER the wake, not before it (Vela В2, see
+     * nova_goready_publish). Until CLOSED the sleeper cannot leave the
+     * sleep, so the pointer above is alive for the whole wake; published
+     * first, it let the fiber return, die and have its memory taken by
+     * the next spawn while this thread was still in nova_goready. */
+    nova_goready_publish(expected_co, _nova_sleep_publish_closed, st);
 
     /* One wake, by pointer, both sub-cases. By-co wake: goready wins
      * WAIT->DISPATCHED, transitions fiber_state PARKED->IDLE, clears
@@ -815,7 +853,8 @@ static void _nova_driver_sleep_close_cb(uv_handle_t* h) {
      * 62-second hangs of presume_446_stress (registry №656): Linux/2 CPU
      * ~1/10. The ready-before-park latch (R3/G3, nova_sched.h) covers
      * "wake before park" BY CONSTRUCTION, with no slot resolve. */
-    if (expected_co) nova_goready(expected_co);
+    /* The wake itself is the nova_goready_publish call above: the election
+     * and (for a suspended fiber) the dispatch, both with the fiber alive. */
 
     /* [M-driver-sleep-main-thread-wake-gap] — the full writeup is in the
      * doc comment above; it applies to this wake whichever sub-case it was. */
@@ -872,7 +911,8 @@ static void _nova_driver_process_job(NovaDriverJob* job) {
         _nova_driver_handle_cancel_scope(job->u.cancel_scope.scope);
         break;
     case NOVA_DRV_JOB_CANCEL_TIMER:
-        _nova_driver_handle_cancel_timer(job->u.cancel_timer.st);
+        _nova_driver_handle_cancel_timer(job->u.cancel_timer.st,
+                                         job->u.cancel_timer.scope, job);
         break;
     case NOVA_DRV_JOB_ARM_BLOCKING:
         _nova_driver_handle_arm_blocking(job->u.arm_blocking.st);

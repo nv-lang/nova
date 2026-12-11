@@ -471,10 +471,13 @@ typedef struct NovaFiberQueue {
      * NULL = no error. Read через nova_aptr_load(acquire) в main thread
      * после `pending_remote == 0` — корректный happens-before.
      *
-     * Plan 49 Ф.5: kind + reason пишутся ПОСЛЕ успешного CAS на msg
-     * (обычный store, не atomic — happens-before гарантирован release/acquire
-     * на msg pointer). Reader (main supervised_run) читает kind/reason
-     * увидев non-NULL msg. USER-precedence: см. nova_fiber_report_atomic_kinded
+     * Plan 49 Ф.5, corrected (registry 221.1, the child error report
+     * published in two steps): kind + reason + payload + tid are stored
+     * (RELEASE) BEFORE the CAS on msg publishes them; the writers are
+     * serialized on child_lock. Reader (main supervised_run) takes the
+     * pointer and the fields as one snapshot
+     * (nova_scope_first_error_snapshot). USER-precedence: см.
+     * nova_fiber_report_atomic_kinded
      * — compare-kind CAS-loop overwrite CANCEL→USER. */
     nova_atomic_ptr first_error_atomic;
     NovaThrowKind   first_error_atomic_kind;     /* USER (default) или CANCEL */
@@ -3120,20 +3123,13 @@ static inline void nova_fiber_report_error(const char* msg) {
  * report_error_kinded). Reader main supervised_run видит kind/reason
  * через usual release/acquire на msg pointer.
  *
- * Algorithm:
- *   loop {
- *     exp = aptr_load(first_error_atomic);
- *     if (exp == NULL):
- *       CAS NULL → msg; success → store kind/reason → set cancel_requested → break
- *     else: // already set
- *       cur_kind = first_error_atomic_kind;
- *       if (cur_kind == CANCEL && incoming == USER):
- *         CAS prev_msg → msg; success → overwrite kind/reason → break
- *       else: keep (CANCEL keep на CANCEL incoming; USER keep на любое)
- *   }
- * NB: race: между load kind и CAS msg кто-то ещё может overwrite. Acceptable
- * (precedence — best-effort hint, не strict ordering): main reader получит
- * либо USER либо raison; CANCEL никогда не "тащит за собой" USER. */
+ * Algorithm (see the body for the publication order):
+ *   lock child_lock;
+ *   exp = load(first_error_atomic);
+ *   if exp == NULL, or rank(incoming) > rank(current): fields, then CAS -> msg;
+ *   else keep. unlock.
+ * The CAS publishes; it does not elect between concurrent writers -- the
+ * lock does, so a report's fields are never another report's. */
 /* Plan 83.10 (2026-05-25): extended signature — payload + tid для
  * typed throw routing. NULL payload + 0 tid OK для legacy USER/CANCEL
  * (string throws). Worker catch passes _ff.error_user_payload +
@@ -3145,44 +3141,73 @@ static inline void nova_fiber_report_atomic_kinded(NovaFiberQueue* parent,
                                                    void* payload,
                                                    NovaTypeId tid) {
     if (!parent || !msg) return;
-    for (;;) {
-        const void* expected = nova_aptr_load(&parent->first_error_atomic);
-        if (expected == NULL) {
-            const void* exp_for_cas = NULL;
-            if (nova_aptr_cas(&parent->first_error_atomic, &exp_for_cas,
-                              (const void*)msg)) {
-                parent->first_error_atomic_kind = kind;
-                parent->first_error_atomic_reason = reason_ptr;
-                parent->first_error_atomic_payload = payload;     /* Plan 83.10 */
-                parent->first_error_atomic_tid = tid;             /* Plan 83.10 */
-                nova_abool_store(&parent->cancel_requested, true);
-                return;
-            }
-            /* CAS failed → loop: someone else wrote first, re-evaluate. */
-            continue;
-        }
-        /* Already non-NULL: precedence check (Plan 173 Ф.3 п.1).
-         * Overwrite ⇔ rank(incoming) > rank(current) — строгий порядок
-         * PANIC > USER/USER_TYPED > CANCEL. Panic ребёнка бьёт уже-записанный
-         * USER (D13 — не деградирует до ловимого); USER бьёт CANCEL. */
-        NovaThrowKind cur_kind = parent->first_error_atomic_kind;
-        if (nova_throw_kind_precedence(kind) >
-            nova_throw_kind_precedence(cur_kind)) {
-            const void* exp_for_cas = expected;
-            if (nova_aptr_cas(&parent->first_error_atomic, &exp_for_cas,
-                              (const void*)msg)) {
-                parent->first_error_atomic_kind = kind;
-                parent->first_error_atomic_reason = reason_ptr;
-                parent->first_error_atomic_payload = payload;     /* Plan 83.10 */
-                parent->first_error_atomic_tid = tid;             /* Plan 83.10 */
-                /* cancel_requested already true; no change needed. */
-                return;
-            }
-            continue;  /* expected changed под нами — retry. */
-        }
-        /* Keep existing (equal-or-lower rank → first-wins в пределах ранга). */
-        return;
+    /* Publication order (registry 221.1, the child error report published
+     * in two steps): the four fields first, the pointer last. The pointer
+     * is what a reader acquires; a release CAS on it carries the fields
+     * written before it. The fields used to be written AFTER the CAS won --
+     * a competing writer (or the scope's drive thread) that read the kind
+     * next to the fresh pointer could read the previous report's kind.
+     *
+     * The fields cannot be written ahead of the CAS by two writers at
+     * once: the loser of the CAS would have overwritten the winner's
+     * fields with its own. So the writers are serialized on the queue's
+     * child_lock -- the same lock the per-slot retention below uses. Under
+     * it the CAS cannot fail (no other writer, the pointer is never
+     * cleared), and the lock is never held across a wait. */
+    int _fl_exp = 0;
+    while (!__atomic_compare_exchange_n(
+                &parent->child_lock, &_fl_exp, 1,
+                false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        _fl_exp = 0;
     }
+    const void* expected = nova_aptr_load(&parent->first_error_atomic);
+    if (expected != NULL) {
+        /* Already reported: precedence check (Plan 173 Ф.3 п.1).
+         * Overwrite <=> rank(incoming) > rank(current) -- strict order
+         * PANIC > USER/USER_TYPED > CANCEL. A child's PANIC beats a
+         * recorded USER (D13 -- it does not degrade to a catchable one);
+         * USER beats CANCEL. */
+        NovaThrowKind cur_kind = (NovaThrowKind)__atomic_load_n(
+            &parent->first_error_atomic_kind, __ATOMIC_ACQUIRE);
+        if (nova_throw_kind_precedence(kind) <=
+            nova_throw_kind_precedence(cur_kind)) {
+            /* Keep existing (equal-or-lower rank -> first-wins within a rank). */
+            __atomic_store_n(&parent->child_lock, 0, __ATOMIC_RELEASE);
+            return;
+        }
+    }
+    __atomic_store_n(&parent->first_error_atomic_kind, (int)kind, __ATOMIC_RELEASE);
+    __atomic_store_n(&parent->first_error_atomic_reason, reason_ptr, __ATOMIC_RELEASE);
+    __atomic_store_n(&parent->first_error_atomic_payload, payload, __ATOMIC_RELEASE);
+    __atomic_store_n(&parent->first_error_atomic_tid, (unsigned int)tid, __ATOMIC_RELEASE);
+    const void* exp_for_cas = expected;
+    (void)nova_aptr_cas(&parent->first_error_atomic, &exp_for_cas, (const void*)msg);
+    if (expected == NULL) nova_abool_store(&parent->cancel_requested, true);
+    __atomic_store_n(&parent->child_lock, 0, __ATOMIC_RELEASE);
+}
+
+/* The reader's side of nova_fiber_report_atomic_kinded: the report's
+ * pointer together with the fields published with it. The fields are
+ * re-checked against the pointer: a later, higher-rank report may be
+ * between its field stores and its pointer CAS, and the reader must not
+ * pair the old pointer with the new fields. The reports of one scope are
+ * few (a CANCEL, then at most one higher rank over it), so the recheck is
+ * bounded; past the bound the last read is returned as is. */
+static inline const char* nova_scope_first_error_snapshot(NovaFiberQueue* q,
+                                                          NovaThrowKind* kind,
+                                                          void** payload,
+                                                          NovaTypeId* tid) {
+    if (!q) return NULL;
+    const char* msg = NULL;
+    for (int tries = 0; tries < 8; tries++) {
+        msg = (const char*)nova_aptr_load(&q->first_error_atomic);
+        if (!msg) return NULL;
+        *kind = (NovaThrowKind)__atomic_load_n(&q->first_error_atomic_kind, __ATOMIC_ACQUIRE);
+        *payload = __atomic_load_n(&q->first_error_atomic_payload, __ATOMIC_ACQUIRE);
+        *tid = (NovaTypeId)__atomic_load_n(&q->first_error_atomic_tid, __ATOMIC_ACQUIRE);
+        if ((const char*)nova_aptr_load(&q->first_error_atomic) == msg) return msg;
+    }
+    return msg;
 }
 
 /* Plan 173.0 Ф.2 (A2.3): per-child kinded error report for the M:N remote
@@ -3255,8 +3280,9 @@ static inline void nova_fiber_report_child_diag(NovaSpawnCtxBase* base,
         __atomic_store_n(&parent->child_lock, 0, __ATOMIC_RELEASE);
         return;
     }
+    /* The atomic report takes and releases child_lock itself (its
+     * publication order needs the writers serialized). */
     __atomic_store_n(&parent->child_lock, 0, __ATOMIC_RELEASE);
-    /* Default path — byte-parity with pre-173.2 behaviour. */
     nova_fiber_report_atomic_kinded(parent, msg, kind, reason_ptr, payload, tid);
     _cl_exp = 0;
     while (!__atomic_compare_exchange_n(
@@ -4947,9 +4973,18 @@ static inline void nova_supervised_run_impl(NovaFiberQueue* q,
      * cancelled the siblings). CANCEL-only or error-free scope → TimeoutError.
      * Runs after tok-unbind + ctx_pins free above, so the longjmp leaves no
      * dangling scope state (same discipline as the USER re-throw below). */
+    /* The cross-worker report, read as one snapshot (see
+     * nova_scope_first_error_snapshot). Its pointer is the error when the
+     * scope has no local one. */
+    NovaThrowKind _nv_afe_kind = NOVA_THROW_USER;
+    void* _nv_afe_payload = NULL;
+    NovaTypeId _nv_afe_tid = NOVA_TID_NONE;
+    const char* _nv_afe = q->first_error ? NULL
+        : nova_scope_first_error_snapshot(q, &_nv_afe_kind, &_nv_afe_payload, &_nv_afe_tid);
+    if (_nv_afe) err = _nv_afe;
     if (_dl_fired) {
         NovaThrowKind _dk = q->first_error ? q->first_error_kind
-                                           : q->first_error_atomic_kind;
+                                           : _nv_afe_kind;
         if (!err || _dk == NOVA_THROW_CANCEL) {
             nova_throw_scope_timeout(_dl_ns);
             /* unreachable */
@@ -4957,7 +4992,7 @@ static inline void nova_supervised_run_impl(NovaFiberQueue* q,
     }
     if (err) {
         NovaThrowKind kind = q->first_error ? q->first_error_kind
-                                            : q->first_error_atomic_kind;
+                                            : _nv_afe_kind;
         if (kind == NOVA_THROW_CANCEL) {
             /* Отмена не убегает наружу. Caller продолжает выполнение. */
             return;
@@ -5002,9 +5037,9 @@ static inline void nova_supervised_run_impl(NovaFiberQueue* q,
                     if (q->has_supervisor && !_nv_ce->escalated) continue;
                     if (_nv_ce->msg == err
                         && (_nv_prim_local
-                            || (_nv_ce->payload == q->first_error_atomic_payload
-                                && _nv_ce->tid  == q->first_error_atomic_tid
-                                && _nv_ce->kind == q->first_error_atomic_kind))) {
+                            || (_nv_ce->payload == _nv_afe_payload
+                                && _nv_ce->tid  == _nv_afe_tid
+                                && _nv_ce->kind == _nv_afe_kind))) {
                         continue;  /* primary сам */
                     }
                     nv_compose_suppressed(&_nv_aggf,
@@ -5029,8 +5064,8 @@ static inline void nova_supervised_run_impl(NovaFiberQueue* q,
          * Atomic path: read payload + tid от atomic fields. */
         if (kind == NOVA_THROW_USER_TYPED && !q->first_error) {
             /* Cross-worker typed throw. */
-            void* payload = q->first_error_atomic_payload;
-            NovaTypeId tid = q->first_error_atomic_tid;
+            void* payload = _nv_afe_payload;
+            NovaTypeId tid = _nv_afe_tid;
             nova_rethrow_scope_diag(err, NOVA_THROW_USER_TYPED, payload, tid, _nv_suppressed,
                                &q->first_error_site, &q->first_error_trace);
             /* unreachable */
@@ -5043,10 +5078,10 @@ static inline void nova_supervised_run_impl(NovaFiberQueue* q,
          * plain nova_throw терял kind на этом сайте. */
         {
             NovaThrowKind _rk = q->first_error ? q->first_error_kind
-                                               : q->first_error_atomic_kind;
+                                               : _nv_afe_kind;
             if (_rk == NOVA_THROW_PANIC) {
-                void* payload = q->first_error ? q->first_error_payload : q->first_error_atomic_payload;
-                NovaTypeId tid = q->first_error ? q->first_error_tid : q->first_error_atomic_tid;
+                void* payload = q->first_error ? q->first_error_payload : _nv_afe_payload;
+                NovaTypeId tid = q->first_error ? q->first_error_tid : _nv_afe_tid;
                 nova_rethrow_scope_diag(err, NOVA_THROW_PANIC, payload, tid, _nv_suppressed,
                                    &q->first_error_site, &q->first_error_trace);
                 /* unreachable */
@@ -5440,9 +5475,11 @@ typedef struct NovaSleepState {
     struct NovaSleepState**   pprev_in_scope;  /* O(1) unlink — pointer to predecessor's next */
     /* Vela В2: THE WAITER'S POINTER, captured when the sleep is armed. The
      * close_cb wakes by it (nova_goready) -- not through the slot, where a
-     * reused slot would name another fiber. Alive for the whole sleep: the
-     * fiber does not leave park_until before CLOSED, and one close_cb
-     * comes for one st. */
+     * reused slot would name another fiber. Alive until the wake: the
+     * fiber does not leave park_until before CLOSED, one close_cb comes
+     * for one st, and the close_cb wakes BEFORE it publishes CLOSED
+     * (nova_goready_publish, nova_sched.h) -- after CLOSED the fiber may
+     * return, die and have its memory reused. */
     mco_coro*                 expected_co;
     /* [221.1 #2046] driver-global armed-sleep list for the overdue-timer
      * watchdog (driver.c) — separate from the per-cancel-scope list above;
@@ -5452,6 +5489,13 @@ typedef struct NovaSleepState {
     struct NovaSleepState*    wd_next;
     struct NovaSleepState**   wd_pprev;   /* O(1) unlink, same idiom as above */
     uint64_t                  wd_due_ms;
+    /* Vela В2: the identity of the CANCEL_TIMER job the sleeper queued
+     * against this sleep (the job's own address), NULL when it queued
+     * none. The job outlives the frame it was queued from -- the fiber
+     * leaves once another path closed the timer -- so the driver resolves
+     * the job's node through its armed list and this identity, never
+     * through the bare pointer (driver.c, _nova_driver_handle_cancel_timer). */
+    void*                     cancel_job;
 } NovaSleepState;
 
 /* Forward-decl close_cb для использования в timer_cb / stop_cb. */
@@ -5947,7 +5991,17 @@ static inline void _nova_sleep_via_driver(NovaFiberQueue* scope, int slot,
         if (cjob) {
             cjob->kind = NOVA_DRV_JOB_CANCEL_TIMER;
             cjob->u.cancel_timer.st = &st;
+            cjob->u.cancel_timer.scope = cancel_scope;
+            /* Published before the job can be processed: the driver's
+             * identity check reads it under its own list (NovaSleepState.
+             * cancel_job). The count keeps cancel_scope's frame alive until
+             * the driver is done with it (_nova_cancel_via_driver). */
+            st.cancel_job = cjob;
+            nova_aint_inc(&cancel_scope->pending_driver_jobs);
             if (nova_driver_submit_job(cjob) != 0) {
+                (void)__atomic_fetch_sub(&cancel_scope->pending_driver_jobs, 1,
+                                         __ATOMIC_ACQ_REL);
+                st.cancel_job = NULL;
                 free(cjob);
                 /* driver gone; stage = NEW, park predicate loops until
                  * timer fires naturally (worst-case: full sleep duration) */

@@ -61,6 +61,11 @@ typedef struct NovaDriverJob {
         } cancel_scope;
         struct {
             struct NovaSleepState* st;
+            /* Vela В2: the scope whose armed list resolves `st`. The node
+             * lives on the sleeper's stack and the sleeper may be gone by
+             * the time this job runs; the list is the driver's own and
+             * names only live sleeps. */
+            struct NovaFiberQueue* scope;
         } cancel_timer;
         struct {
             struct NovaBlockingState* st;
