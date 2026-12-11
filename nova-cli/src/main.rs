@@ -805,6 +805,11 @@ enum BenchCmd {
         /// Override per-bench time budget in seconds (default 10).
         #[arg(long = "time-budget")]
         time_budget_s: Option<u64>,
+        /// Worker count of the runtime (NOVA_MAXPROCS) for the bench process.
+        /// Default 1 (single-worker timings, Plan 83.1 F.5); `--maxprocs 4`
+        /// runs on four workers so contention costs are measured.
+        #[arg(long)]
+        maxprocs: Option<u32>,
         /// GC backend (malloc|boehm). Default boehm (Plan 27).
         #[arg(long, default_value = "boehm")]
         gc: String,
@@ -6110,7 +6115,7 @@ fn cmd_bench(sub: BenchCmd) -> Result<()> {
         BenchCmd::Run { file, filter, samples, warmup_ms, time_budget_s,
                         gc, mode, toolchain, vcvars, clang, compile_timeout, run_timeout,
                         keep_artifacts, mono_depth, out_json, out_csv, out_md,
-                        out_criterion, profile, histogram } => {
+                        out_criterion, profile, histogram, maxprocs } => {
             let repo = find_repo_root()?;
             let paths = resolve_paths(&repo);
             let pref = test_runner::ToolchainPref::parse(&toolchain)?;
@@ -6133,6 +6138,7 @@ fn cmd_bench(sub: BenchCmd) -> Result<()> {
                 samples,
                 warmup_ms,
                 time_budget_s,
+                maxprocs,
                 gc_kind,
                 compile_timeout_secs: compile_timeout,
                 run_timeout_secs: run_timeout,
