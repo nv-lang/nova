@@ -1,4 +1,9 @@
-// EXPECT_RUNTIME_PANIC unhandled Fail
+// EXPECT_RUNTIME_PANIC unhandled typed Fail
+//
+// The panic text is the typed one since the scope join keeps the kind of a
+// typed throw (fibers.h, the local branch of nova_rethrow_first_error):
+// "nova: unhandled typed Fail (<type#17>): <P680Err>". The untyped wording
+// this fixture used to expect was the join dropping the type.
 //
 // Registry 221.1 #680, the reported form: a throw from a `fail(e) -> never`
 // arm was swallowed and the program carried on with exit 0.
