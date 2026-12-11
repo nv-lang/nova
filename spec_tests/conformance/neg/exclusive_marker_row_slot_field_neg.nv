@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// ENV NOVA_EXCLUSIVE=1
 //
 // Plan 279 P26 (D493, amendment of 2026-12-08 item 4), the field entry point
 // (D441 §3): a field whose row merely NAMES the marker is not a proven slot.
@@ -9,14 +8,11 @@
 // never wrote, and the read inside the boundary was left alone.
 //
 // Outside a boundary the store is the marker's no longer: the `forbid
-// Exclusive` refusal on it is gone. One older refusal stays on it — D441
-// (plan S1a: a `mut` capture written into a field), not about the marker;
-// it is pinned only so that the one of this file is the only other error.
-// The read inside the `spawn` body is refused. The store IS
-// refused where the field forbids the marker:
+// Exclusive` refusal on it is gone. The store carries no refusal at all
+// (plan 279 П29: the old S1a write-site check is gone). The read inside the
+// `spawn` body is refused. The store IS refused where the field forbids
+// the marker:
 // neg/exclusive_field_store_marked_neg.nv.
-//
-//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive_marker --full
 
 // EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
 
@@ -37,7 +33,6 @@ fn excl_drain(excl_bg ExclTasks) -> () {
 
 fn main() -> () {
     mut excl_hits = 0
-// nova:expect E_CONCURRENT_MUT_CAPTURE -- D441 (plan S1a), not the marker: a `mut` capture written into a field
     ro excl_bg = ExclTasks { task: || { excl_hits += 1 } }
     excl_drain(excl_bg)
 }

@@ -12,7 +12,6 @@
 // stored into a carrier field: neg/exclusive_carrier_neg_field.nv; a chain
 // of method calls: neg/exclusive_carrier_neg_chain.nv; a boundary behind an
 // unproven carrier: neg/exclusive_carrier_neg_boundary.nv.
-// Switched: fires only with `NOVA_EXCLUSIVE=1`.
 
 // EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_ARG
 

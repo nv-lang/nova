@@ -95,22 +95,13 @@ pub fn classify(name: &str) -> EffectClass {
     }
 }
 
-/// Э3 switch (plan 279 «Проверка после Э1–Э3 на Oracle»: a refusal must be
-/// attributable to Э3). `NOVA_EXCLUSIVE=1` turns on the marker rule of
-/// `fiber_safety::check_exclusive` — the marker is inferred where a closure
-/// is created and judged where the value is passed to a `forbid Exclusive`
-/// slot or crosses a fiber boundary. It is never an obligation of the
-/// caller: under the switch `CapabilityCtx::check_transitive_effect_strict`
-/// skips the marker class (plan 279 П22, D493 third addition of 2026-12-08).
-/// Unset: the marker falls through to the capability path, gated by
-/// `--strict-effects` exactly as before this table existed.
-pub fn markers_strict_enabled() -> bool {
-    match std::env::var("NOVA_EXCLUSIVE") {
-        Ok(v) => v == "1" || v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("on"),
-        Err(_) => false,
-    }
-}
-
+/// Plan 279 П29 (D493, owner decision 2026-12-09): the `Exclusive` path is
+/// the only one. The marker rule of `fiber_safety::check_exclusive` — the
+/// marker is inferred where a closure is created and judged where the value
+/// is passed to a `forbid Exclusive` slot or crosses a fiber boundary — is
+/// unconditional. It is never an obligation of the caller:
+/// `CapabilityCtx::check_transitive_effect_strict` skips the marker class
+/// (plan 279 П22, D493 third addition of 2026-12-08).
 /// Plan 279 Э3.г, Д3–Д5: the advice of an `E_FIBER_UNSAFE_*` refusal as a
 /// structured suggestion. NOT machine-applicable on purpose (plan 279
 /// «Диагностика и fixit»: the cure edits a foreign signature, and the

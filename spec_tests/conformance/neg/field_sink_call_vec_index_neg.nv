@@ -1,4 +1,4 @@
-// EXPECT_COMPILE_ERROR [E_CONCURRENT_MUT_CAPTURE]
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
 //
 // p-s1a2 (№289, form 4 "collection element"): the field-typed value sits
 // on an element reached through a `Vec[T]` INDEX (`v[0].f`), not a bare
@@ -9,6 +9,9 @@
 // alone collapses `Vec[FieldSinkCallHolder4].of(h)` to a bare
 // `Named("Vec")`, losing the element type entirely).
 
+// Plan 279 П29: the old S1a write-site check (`E_CONCURRENT_MUT_CAPTURE` at
+// the store into the field) is gone. D493 judges the row of the slot where
+// its value is READ inside the boundary — `E_FIBER_UNSAFE_CALL` (Д4).
 module neg.field_sink_call_vec_index_neg
 
 type FieldSinkCallHolder4 { f fn() -> () }
@@ -21,6 +24,7 @@ fn main() {
     ro v = Vec[FieldSinkCallHolder4].of(h)
     supervised {
         spawn {
+// nova:expect E_FIBER_UNSAFE_CALL -- D493: the field's row forbids nothing, so the value read here is `Undecided`
             (v[0].f)()
         }
     }

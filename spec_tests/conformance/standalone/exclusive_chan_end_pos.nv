@@ -22,12 +22,6 @@
 // Both ways an end reaches a closure are here: destructured from
 // `Channel.new`, and a parameter of the frame the closure is created in
 // (`ro { tx, rx } = ..` in a handler, a task closing over `tx`).
-//
-// Switched: the check runs only with NOVA_EXCLUSIVE=1; without it this file
-// compiles and runs the same.
-//
-//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
-
 module standalone.exclusive_chan_end_pos
 
 // A slot that forbids the marker: a marked closure is refused here (D3).

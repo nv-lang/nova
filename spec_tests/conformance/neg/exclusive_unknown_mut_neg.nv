@@ -4,10 +4,6 @@
 // question 2, the `mut` twin of neg/exclusive_unknown_ro_neg.nv: a capture
 // of an unreadable type (the result of a call through a fn value) is unsafe
 // for a `mut` binding (as before P12) as it now is for a `ro` one.
-//
-// Switched: fires only with `NOVA_EXCLUSIVE=1`.
-//
-//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
 
 // EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
 

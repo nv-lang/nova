@@ -10,11 +10,7 @@
 // inside the `spawn` body, so it outlives the frame statement that created
 // it — the frame and the closure both hold `excl_acc`, the marker is
 // inferred, and the boundary refuses the call (D4, `E_FIBER_UNSAFE_CALL`).
-// Before E3 Oracle was silent here (registry 221.1 No. 866). Switched: fires
-// only with `NOVA_EXCLUSIVE=1` — `// ENV` does not reach the type check, so
-// the caller sets the variable:
-//
-//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
+// Before E3 Oracle was silent here (registry 221.1 No. 866).
 
 // EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
 

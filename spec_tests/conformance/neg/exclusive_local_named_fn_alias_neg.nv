@@ -10,10 +10,6 @@
 // value, and the closure over it is marked through the capture (D493 §4).
 // Knowing the callee's declared return type (`fn() -> int`) says nothing
 // about the marker: the verdict of the returning fn does.
-//
-// Switched: fires only with NOVA_EXCLUSIVE=1.
-//
-//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
 
 // EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
 

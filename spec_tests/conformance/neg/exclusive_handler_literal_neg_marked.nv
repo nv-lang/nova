@@ -14,11 +14,6 @@
 // is dropped on the same value). Positive side:
 // exclusive/exclusive_handler_literal_pos.nv.
 //
-// Switched: fires only with NOVA_EXCLUSIVE=1; `// ENV` does not reach the
-// type check, so the caller sets the variable:
-//
-//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
-
 // EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
 
 module neg.exclusive_handler_literal_neg_marked

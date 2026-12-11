@@ -14,7 +14,8 @@
 // (`middleware(f) → helper(g)`) made concrete, and mirrors `docs/plans/
 // wip/p238-paths-probes/p02_two_hop_param` (Ф.7 разведка, branch
 // `p238-paths`) — the ONE probe of that set closed by THIS window
-// WITHOUT `NOVA_FIBER_INDIRECT=1` (`PROGRESS-p238-f3.md` §2/§4). ONLY
+// WITHOUT any switch (before plan 279 П29: without `NOVA_FIBER_INDIRECT=1`,
+// `PROGRESS-p238-f3.md` §2/§4). ONLY
 // `E_FIBER_UNSAFE_ARG` fires here (measured) — D415's own capture-check
 // does not reach two hops, confirming this is a genuinely ADDITIONAL net.
 

@@ -7,7 +7,6 @@
 // type of its receiver: a local, a call returning a named type, a method
 // returning `@`. Before plan 279 P9 only a method on a type name or a
 // plain local of a known type was read; the three calls below were silent.
-// Switched: fires only with `NOVA_EXCLUSIVE=1`.
 
 // EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_ARG
 

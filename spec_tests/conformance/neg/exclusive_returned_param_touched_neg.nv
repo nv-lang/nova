@@ -5,10 +5,6 @@
 // created (hands it to another fn) — two holders at creation, by types,
 // the marker is inferred and the contract `forbid Exclusive` refuses the
 // value where it is passed (D3).
-//
-// Switched: fires only with NOVA_EXCLUSIVE=1.
-//
-//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
 
 // EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_ARG
 

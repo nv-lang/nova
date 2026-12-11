@@ -7,11 +7,6 @@
 // (D493 §4) and the contract of the slot refuses the value at the `send`
 // (D3 by the row of the slot; `E_FIBER_UNSAFE_CALL` at the boundary point).
 // Positive side: standalone/exclusive_channel_forbid_pos.nv.
-// Switched: fires only with `NOVA_EXCLUSIVE=1`; `// ENV` does not reach the
-// type check, so the caller sets the variable:
-//
-//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
-
 // EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
 
 module neg.exclusive_boundary_neg_channel_marked

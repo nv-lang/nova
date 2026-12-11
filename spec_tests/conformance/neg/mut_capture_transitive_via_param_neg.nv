@@ -1,4 +1,4 @@
-// EXPECT_COMPILE_ERROR [E_CONCURRENT_MUT_CAPTURE] outer `mut` binding `v` created outside any fiber boundary, then passed BY VALUE into `parallel_spawn`'s parameter `f`
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_ARG
 //
 // Plan 238 Ф.1/Ф.6 (D441 §3): транзитивный путь №150 — замыкание с
 // mut-захватом создано СНАРУЖИ `spawn`, но пересекает границу файбера КАК
@@ -11,6 +11,10 @@
 // Pos-twin (тот же код, AtomicInt вместо Vec) —
 // `standalone/mut_capture_transitive_atomic_control_test.nv`.
 
+// Plan 279 П29: the old parameter-passing check of plan 238 Ф.1(а)
+// (`E_CONCURRENT_MUT_CAPTURE` at the argument) is gone. D493 judges the
+// row of the parameter where it is called inside the boundary —
+// `E_FIBER_UNSAFE_CALL` (Д5); D446 Ф.3's `E_FIBER_UNSAFE_ARG` stays.
 module neg.mut_capture_transitive_via_param_neg
 
 fn parallel_spawn(f fn() -> (), n int, m int) {
@@ -18,6 +22,7 @@ fn parallel_spawn(f fn() -> (), n int, m int) {
         for _ in 0..n {
             spawn {
                 for _ in 0..m {
+// nova:expect E_FIBER_UNSAFE_CALL -- D493: the parameter has no `forbid Exclusive`, so its row is unproven at the call in the body
                     f()
                 }
             }
@@ -28,6 +33,7 @@ fn parallel_spawn(f fn() -> (), n int, m int) {
 fn main() {
     mut v = Vec[int].new()
     ro push = || { v.push(1) }
+// nova:expect E_FIBER_UNSAFE_ARG -- D446 Ф.3: the closure passed into a parameter that is called inside a boundary
     parallel_spawn(push, 8, 10000)
     println("len=", v.len())
 }

@@ -17,10 +17,6 @@
 // The decision itself stands: neg/exclusive_unknown_ro_neg.nv (a call
 // through a fn parameter — no declared callee) is refused as before.
 // Negative side of this pair: neg/exclusive_local_named_fn_alias_neg.nv.
-//
-// Switched: the check runs only with NOVA_EXCLUSIVE=1.
-//
-//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
 
 module standalone.exclusive_local_named_fn_pos
 

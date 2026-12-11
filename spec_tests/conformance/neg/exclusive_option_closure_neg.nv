@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Plan 279 П29 (D493, amendment of 2026-12-08 item 4; the old
+// `NOVA_FIBER_INDIRECT=1` path is gone): a closure kept inside a sum value
+// and bound back by a PATTERN inside the body of a boundary. The name `f`
+// is a slot this pass cannot type — the pattern projects a closure out of
+// `o` — so its row proves nothing, and the call is `Undecided` at the
+// boundary: Д4, `E_FIBER_UNSAFE_CALL`. Before П29 Oracle was silent here
+// under the marker and refused the call only under the old flag.
+//
+// The cure is the one of the table: the state in a `#share` type, or the
+// closure built INSIDE the boundary.
+
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+
+module neg.exclusive_option_closure_neg
+
+fn main() -> () {
+    mut hits = 0
+    ro o = Some(|| { hits += 1 })
+    supervised {
+        spawn {
+            match o {
+                // nova:expect E_FIBER_UNSAFE_CALL -- a name bound by a pattern from a value holding a closure
+                Some(f) => f()
+                None => {}
+            }
+        }
+    }
+}

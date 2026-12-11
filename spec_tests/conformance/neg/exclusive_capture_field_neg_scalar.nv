@@ -4,7 +4,6 @@
 // negative side (D3): the scalar form of the same hole — two closures write
 // a field declared without `mut` (`p.n += 1`) through a `mut` binding of the
 // record. Before plan 279 P9 no marker was inferred.
-// Switched: fires only with `NOVA_EXCLUSIVE=1`.
 
 // EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_ARG
 

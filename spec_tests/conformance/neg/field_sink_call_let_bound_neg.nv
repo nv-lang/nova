@@ -1,4 +1,4 @@
-// EXPECT_COMPILE_ERROR [E_CONCURRENT_MUT_CAPTURE]
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
 //
 // p-s1a2 (№289, form 2 "let-bound intermediate"): the field's value is
 // read into a LOCAL first (`let g = h.f`), then the LOCAL is called inside
@@ -9,6 +9,9 @@
 // resolved for ANY known-type `obj` (not just `self` — S1a's version only
 // tracked `let x = @field`).
 
+// Plan 279 П29: the old S1a write-site check (`E_CONCURRENT_MUT_CAPTURE` at
+// the store into the field) is gone. D493 judges the row of the slot where
+// its value is READ inside the boundary — `E_FIBER_UNSAFE_CALL` (Д4).
 module neg.field_sink_call_let_bound_neg
 
 type FieldSinkCallHolder2 { f fn() -> () }
@@ -21,6 +24,7 @@ fn main() {
     supervised {
         spawn {
             ro g = h.f
+// nova:expect E_FIBER_UNSAFE_CALL -- D493: the field's row forbids nothing, so the value read here is `Undecided`
             g()
         }
     }

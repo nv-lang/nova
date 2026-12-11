@@ -215,12 +215,16 @@ What follows from that, and it is the only rule you need:
   **as an argument** rather than parking it in a local first — that path is
   checked.
 
-There is a stricter mode (`NOVA_FIBER_INDIRECT=1`) that rejects the uncaught
-shapes above, but it is off by default and not a setting to switch on in a
-project: it enforces "not proven implies unsafe", and outside your own compile
-unit nothing is provable — under it a four-line program calling `println`
-inside `spawn` is rejected. The real fix is a typed safety mark on
-function-typed parameters, which is designed but not yet built.
+The typed safety mark is built: the marker effect `Exclusive` (D493). The
+compiler infers it into the row of a closure that holds an alias needing
+exclusive access, and a fiber boundary admits a functional value only from a
+slot whose row forbids the marker — `forbid Exclusive` in the row, or a row
+variable bound `[E forbid Exclusive]`. The value may be reached through a
+parameter, a field, a local, a pattern or a factory: what is judged is the row
+of the slot it is read from. An unproven slot is refused with
+`E_FIBER_UNSAFE_CALL`; a marked value passed into a `forbid Exclusive` slot
+with `E_FIBER_UNSAFE_ARG`. (The former opt-in switch `NOVA_FIBER_INDIRECT=1`
+is gone: it refused every call across the compile-unit boundary.)
 
 ## See also
 

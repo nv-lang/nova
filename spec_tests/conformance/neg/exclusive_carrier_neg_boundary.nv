@@ -9,7 +9,7 @@
 // plan 279 P9 the name was not expanded and the boundary was silent; the
 // same parameter written inline refused (`E_FIBER_UNSAFE_CALL`).
 // The proven half (a carrier with the bound `[E forbid Exclusive]`):
-// exclusive/exclusive_carrier_pos.nv. Switched: `NOVA_EXCLUSIVE=1`.
+// exclusive/exclusive_carrier_pos.nv.
 
 // EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
 

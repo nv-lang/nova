@@ -6,7 +6,6 @@
 // with a contract — `h Handler` for `Handler[E forbid Exclusive] fn(int) E
 // -> int`. The bare name is expanded with the carrier's own bound. Before
 // plan 279 P9 the field's contract was not judged.
-// Switched: fires only with `NOVA_EXCLUSIVE=1`.
 
 // EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_ARG
 

@@ -1,4 +1,4 @@
-// EXPECT_COMPILE_ERROR E_CONCURRENT_MUT_CAPTURE
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
 //
 // A-V10 (D441 §5 №168 closure — install-position transitivity): a
 // fn-typed parameter used as the HANDLER at an install site
@@ -12,10 +12,14 @@
 // already fires for `race150/b_closure_bypass.nv`'s direct-invocation
 // shape (`neg/mut_capture_transitive_via_param_neg.nv`).
 
+// Plan 279 П29: the old S1a write-site check (`E_CONCURRENT_MUT_CAPTURE` at
+// the store into the field) is gone. D493 judges the row of the slot where
+// its value is READ inside the boundary — `E_FIBER_UNSAFE_CALL` (Д4).
 module neg.handler_mut_capture_precomputed_install_transitive_neg
 
 fn install_and_run(h fn(int) -> never, n int) {
     supervised {
+// nova:expect E_FIBER_UNSAFE_CALL -- D493: the handler is installed around a body with a boundary
         with Fail[int] = h {
             for _ in 0..n {
                 spawn {

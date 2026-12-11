@@ -1,0 +1,30 @@
+// Plan 279 P29 (D493, third addition of 2026-12-08) -- a --strict-effects
+// fixture, POSITIVE: a marker effect is never an obligation of the caller.
+// `excl_helper` only CALLS, by name and outside any fiber boundary, a fn
+// whose row carries `Exclusive`; it declares nothing for that. Under
+// --strict-effects the marker gives neither E_UNDECLARED_MARKER_EFFECT (no
+// longer issued at all) nor E_UNDECLARED_TRANSITIVE_EFFECT: the marker class
+// is skipped by `check_transitive_effect_strict` whatever the flag says.
+// Capabilities are still reported as before (neg_transitive_undeclared.nv,
+// neg_1917_closure_call.nv); here `Io` is declared, so the file is clean.
+// Before the third addition the call to `excl_marked` was refused with
+// E_UNDECLARED_TRANSITIVE_EFFECT for `Exclusive` under the flag (the marker
+// fell through to the capability arm) -- the red side of this file.
+// One mode: the rollout switch `NOVA_EXCLUSIVE` is gone.
+//
+//     NOVA_STRICT_EFFECTS=1 nova check spec_tests/strict_effects/pos_marker_seq_call.nv
+
+module strict_effects.pos_marker_seq_call
+
+fn excl_marked() Io Exclusive -> () {
+    println("marked")
+}
+
+fn excl_helper() Io -> () {
+    excl_marked()
+}
+
+fn main() Io -> () {
+    excl_helper()
+    println("helper:done")
+}

@@ -2,7 +2,7 @@
 //
 // Plan 279 E1.g / E3 (D493 §2), pair of codegen forms of a carrier with a
 // row variable — the target view of Polaris (plan 279, "Model industrii").
-// With NOVA_EXCLUSIVE unset and set alike this file must BUILD and run:
+// This file must BUILD and run:
 //   - `type Handler[E forbid Exclusive] fn(int) E -> int` used at a BARE
 //     field (`h Handler`) and a bare parameter: the C type of the carrier
 //     is the fn pointer for every `E`. Before plan 279 P9 `nova check` was

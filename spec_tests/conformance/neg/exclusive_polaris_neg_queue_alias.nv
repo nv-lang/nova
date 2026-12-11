@@ -4,16 +4,11 @@
 // closure over mutable state is queued in a task list and drained in spawns.
 // The Polaris carrier is `BackgroundTasks`.
 //
-// E3 (amendment 2026-12-08, NOVA_EXCLUSIVE=1): the element row of the task
+// E3 (amendment 2026-12-08): the element row of the task
 // list has no `forbid Exclusive`, so the task read out of it is `Undecided`
 // at the call inside the `spawn` body — D4, `E_FIBER_UNSAFE_CALL`. The cure
 // is `[]fn() forbid Exclusive -> ()` on the field and on `@add`
 // (exclusive_polaris_pos.nv), which then refuses the marked closure at `@add`.
-
-// Switched: fires only with `NOVA_EXCLUSIVE=1`; `// ENV` does not reach the
-// type check, so the caller sets the variable:
-//
-//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
 
 // EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
 

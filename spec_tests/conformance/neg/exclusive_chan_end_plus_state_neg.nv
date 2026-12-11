@@ -8,10 +8,6 @@
 // being in the share whitelist (D441 §2 item 3) says nothing about `n`.
 // The refusal is on the argument, D3. Without the `n += 1` line the same
 // closure passes (the positive fixture).
-//
-// Switched: fires only with `NOVA_EXCLUSIVE=1`.
-//
-//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive --full
 
 // EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_ARG
 

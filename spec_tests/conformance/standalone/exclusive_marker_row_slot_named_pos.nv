@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// ENV NOVA_EXCLUSIVE=1
 //
 // EXPECT_STDOUT named:1
 //
@@ -17,8 +16,6 @@
 // The refusal that stays: neg/exclusive_marker_row_slot_boundary_neg.nv
 // (the same slot, called inside a boundary). A slot that DOES forbid the
 // marker still refuses a marked value: neg/exclusive_forbid_neg_marked_arg.
-//
-//     NOVA_EXCLUSIVE=1 nova test spec_tests std --filter exclusive_marker --full
 
 module standalone.exclusive_marker_row_slot_named_pos
 

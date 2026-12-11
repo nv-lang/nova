@@ -5,7 +5,7 @@
 // проверки": the five ways a functional value reaches a fiber boundary
 // (D441 §3), each with a clean value.
 //
-// E3 (NOVA_EXCLUSIVE=1, industry model): a boundary requires a PROVEN slot, so
+// E3 (industry model): a boundary requires a PROVEN slot, so
 // the carriers carry the proof — the target view of Polaris (plan 279):
 //   - spawn_direct: unchanged, E3 does not alter the direct boundary;
 //   - detach, post_counter: `handler fn() forbid Exclusive -> ()`;
