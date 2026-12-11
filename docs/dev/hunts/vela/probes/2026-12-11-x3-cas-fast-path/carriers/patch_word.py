@@ -31,14 +31,14 @@ if kind == 'pm_store':
                '    if (cur > 1) _nova_os_wake(&m->v);\n',
                '    __atomic_store_n(&m->v, 0, __ATOMIC_RELEASE);\n')
 elif kind == 'pm_loadstore':
-    # The read goes FIRST, the door (already at the top of the function)
-    # then holds the thread between that read and the store.
+    # The read goes FIRST, the door (right below it in the function) then
+    # holds the thread between that read and the store.
     src = swap(src,
-               'static inline void nova_park_mutex_unlock(nova_park_mutex_t* m) {\n'
-               '    if (__atomic_load_n(&_nova_test_park_door_state.armed, __ATOMIC_RELAXED) ==\n',
-               'static inline void nova_park_mutex_unlock(nova_park_mutex_t* m) {\n'
+               '    if (__atomic_load_n(&_nova_test_park_door_state.armed, __ATOMIC_RELAXED) ==\n'
+               '            NOVA_TEST_PARK_DOOR_PMUTEX_UNLOCK) {\n',
                '    int32_t cur = __atomic_load_n(&m->v, __ATOMIC_RELAXED);\n'
-               '    if (__atomic_load_n(&_nova_test_park_door_state.armed, __ATOMIC_RELAXED) ==\n')
+               '    if (__atomic_load_n(&_nova_test_park_door_state.armed, __ATOMIC_RELAXED) ==\n'
+               '            NOVA_TEST_PARK_DOOR_PMUTEX_UNLOCK) {\n')
     src = swap(src,
                '    int32_t cur = __atomic_exchange_n(&m->v, 0, __ATOMIC_RELEASE);\n',
                '    __atomic_store_n(&m->v, 0, __ATOMIC_RELEASE);\n')

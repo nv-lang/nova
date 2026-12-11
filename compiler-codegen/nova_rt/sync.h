@@ -194,6 +194,16 @@ static inline void _nova_os_thread_sleep_ns(int64_t ns) {
 
 #include "test_park_door.h"  /* the release's test door, point 7 */
 
+/* 0 (the default): the test doors of this header are compiled in -- a
+ * corpus fixture is an ordinary release binary, and park_door_arm(7) is how
+ * spec_tests/conformance/standalone/park_mutex_unlock_late_sleeper.nv opens
+ * the window of the release. 1: a build for a product that wants no test
+ * code at all compiles the door out. The doors of the other headers are
+ * not under this switch. */
+#ifndef NOVA_RT_NO_TEST_DOORS
+#define NOVA_RT_NO_TEST_DOORS 0
+#endif
+
 /* ── OS thread wait (rule В4: "after a bound the thread yields") ─────
  *
  * The two platform calls every bounded wait in the sync layer ends in. A
@@ -411,10 +421,18 @@ static inline void nova_park_mutex_lock(nova_park_mutex_t* m) {
  * write: a release that decides from a read first keeps the door between
  * that read and its write, or the fixture proves nothing. */
 static inline void nova_park_mutex_unlock(nova_park_mutex_t* m) {
+#if !NOVA_RT_NO_TEST_DOORS
+    /* The test door of point 7: one relaxed load, on the slow paths only --
+     * since the state word (Vela X3) the fast paths of Mutex and Semaphore
+     * do not release a park mutex at all. A build that defines
+     * NOVA_RT_NO_TEST_DOORS=1 has no door and no load; its carriers cannot
+     * run (park_door_arm(7) then reports nothing, and the fixture fails on
+     * its deadline). */
     if (__atomic_load_n(&_nova_test_park_door_state.armed, __ATOMIC_RELAXED) ==
             NOVA_TEST_PARK_DOOR_PMUTEX_UNLOCK) {
         _nova_test_park_mutex_unlock_door(&m->v);
     }
+#endif
     int32_t cur = __atomic_exchange_n(&m->v, 0, __ATOMIC_RELEASE);
     if (cur > 1) _nova_os_wake(&m->v);
 }
