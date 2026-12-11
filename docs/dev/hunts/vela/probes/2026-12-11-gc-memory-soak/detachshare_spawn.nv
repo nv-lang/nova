@@ -1,0 +1,137 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// X4b probe (registry 221.1, the class of No. 2058 with a capture list): an
+// AtomicInt the parent increments before each detach and the detached body
+// decrements. One object -- the sum is 0; two cells -- n and -n.
+module x4b.detachshare_spawn
+
+import std.runtime.sync.{AtomicInt}
+import std.runtime.sync.{Channel}
+
+fn plain(n int) Detach -> int {
+    mut c = AtomicInt.new(0)
+    mut i = 0
+    while i < n {
+        ro _ = c.fetch_add(1)
+        detach { ro _ = c.fetch_sub(1) }
+        i += 1
+    }
+    runtime.drain_orphans()
+    return c.load()
+}
+
+fn with_capture(n int) Detach -> int {
+    mut c = AtomicInt.new(0)
+    mut i = 0
+    while i < n {
+        ro _ = c.fetch_add(1)
+        ro tok = AtomicInt.new(i)
+        detach consume tok { ro _ = c.fetch_sub(1) }
+        i += 1
+    }
+    runtime.drain_orphans()
+    return c.load()
+}
+
+fn in_match(n int) Detach -> int {
+    mut c = AtomicInt.new(0)
+    mut i = 0
+    while i < n {
+        match Some(i) {
+            Some(v) => {
+                if v >= 0 {
+                    ro _ = c.fetch_add(1)
+                    detach { ro _ = c.fetch_sub(1) }
+                }
+            }
+            None => {}
+        }
+        i += 1
+    }
+    runtime.drain_orphans()
+    return c.load()
+}
+
+fn in_if(n int) Detach -> int {
+    mut c = AtomicInt.new(0)
+    mut i = 0
+    while i < n {
+        if c.load() < 100 {
+            ro _ = c.fetch_add(1)
+            detach { ro _ = c.fetch_sub(1) }
+        }
+        i += 1
+    }
+    runtime.drain_orphans()
+    return c.load()
+}
+
+fn like_aggregator(n int) Detach -> int {
+    mut c = AtomicInt.new(0)
+    mut i = 0
+    while i < n {
+        match Some(i) {
+            Some(v) => {
+                if c.load() >= 100 {
+                    ro _ = 0
+                } else {
+                    ro _ = c.fetch_add(1)
+                    ro tok = AtomicInt.new(v)
+                    detach consume tok { ro _ = c.fetch_sub(1) }
+                }
+            }
+            None => {}
+        }
+        i += 1
+    }
+    runtime.drain_orphans()
+    return c.load()
+}
+
+fn slow_children(n int) Detach -> int {
+    mut c = AtomicInt.new(0)
+    mut i = 0
+    while i < n {
+        ro _ = c.fetch_add(1)
+        detach { 50.to_millis().sleep(); ro _ = c.fetch_sub(1) }
+        i += 1
+    }
+    runtime.drain_orphans()
+    return c.load()
+}
+
+fn spawn_local(n int) Detach -> () {
+    supervised {
+        spawn {
+            mut c = AtomicInt.new(0)
+            mut i = 0
+            while i < n {
+                ro _ = c.fetch_add(1)
+                detach { ro _ = c.fetch_sub(1) }
+                i += 1
+            }
+            runtime.drain_orphans()
+            println("spawn_local=${c.load()}")
+        }
+    }
+}
+
+fn spawn_local(n int) Detach -> () {
+    supervised {
+        spawn {
+            mut c = AtomicInt.new(0)
+            mut i = 0
+            while i < n {
+                ro _ = c.fetch_add(1)
+                detach { ro _ = c.fetch_sub(1) }
+                i += 1
+            }
+            runtime.drain_orphans()
+            println("spawn_local=${c.load()}")
+        }
+    }
+}
+
+fn main() {
+    spawn_local(4)
+    spawn_local(4)
+}
