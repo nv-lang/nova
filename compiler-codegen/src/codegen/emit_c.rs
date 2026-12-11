@@ -15562,7 +15562,22 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // addresses) — only a BARE top-level spawn-body consume-let
                 // hit this second, independent gap.
                 let block_id = self.enter_defer_scope(b, false);
+                // Registry 221.1 (X5b, the class of No. 2058 in a spawned
+                // body): the body is its own C function, and its top-level
+                // `let`s are that function's locals. A `detach` under the
+                // body that reads such a `mut` local gets the box made at
+                // the local's DECLARATION (`detach_eager.rs`), like a
+                // function body does (`emit_block_stmts`). Without this the
+                // enclosing function's set applied here, named nothing of
+                // this body, and the `detach` site made a lazy box: the
+                // parent's accesses emitted before the site stayed on the
+                // local, the detached body worked on a copy taken once, and
+                // the box was declared inside the loop -- not in scope for
+                // the reads after it (CC-FAIL, `_nova_detach_N_box_c`).
+                let saved_eager = std::mem::replace(
+                    &mut self.eager_detach_boxes, detach_eager::eager_names(b));
                 self.emit_block_direct(b)?;
+                self.eager_detach_boxes = saved_eager;
                 if let Some(trailing) = &b.trailing {
                     let v = self.emit_expr(trailing)?;
                     emit_parfor_send(self, &v);
