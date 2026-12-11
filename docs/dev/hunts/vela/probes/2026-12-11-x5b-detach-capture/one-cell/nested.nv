@@ -1,0 +1,22 @@
+module x5b.nested
+import std.runtime.sync.{AtomicInt}
+import std.concurrency.nvchan.{Chan}
+
+fn probe(n int) Detach -> int {
+    ro _ = 1
+    with Fail[int] = |_e| { 0 } {
+        mut c = AtomicInt.new(0)
+        mut i = 0
+        while i < n {
+            ro _ = c.fetch_add(1)
+            detach { ro _ = c.fetch_sub(1) }
+            i += 1
+        }
+        runtime.drain_orphans()
+        c.load()
+    }
+}
+
+fn main() Io Detach -> () {
+    println("nested=${probe(4)}")
+}
