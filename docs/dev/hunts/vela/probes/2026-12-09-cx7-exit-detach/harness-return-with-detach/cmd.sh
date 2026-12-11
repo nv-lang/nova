@@ -8,9 +8,9 @@ ROOT="${NOVA_REPO_ROOT:?укажи корень репозитория}"
 BIN="$(mktemp -d)"; trap 'rm -rf "$BIN"' EXIT
 P="$ROOT/docs/dev/hunts/vela/probes/2026-12-09-cx7-exit-detach"
 "$ROOT/nova-cli/target/release/nova" test "$P/harness-return-with-detach/harness-return-with-detach.nv" --keep-artifacts >/dev/null 2>&1
-X="$(find /tmp/nova_tests-*/t-*/ -maxdepth 1 -type f -executable -name 'harness-return-with-detach' 2>/dev/null | head -1)"
+X="$(find /tmp/*-nova_tests/t-*/ -maxdepth 1 -type f -executable -name 'harness-return-with-detach' 2>/dev/null | head -1)"
 [ -n "$X" ] || { echo "проба: бинарник harness'а не найден"; exit 1; }
-cp "$X" "$BIN/probe"; rm -rf /tmp/nova_tests-*
+cp "$X" "$BIN/probe"; rm -rf "${X%%/t-*}"  # only the root this run made (X6, №2090)
 ok=0; bad=0
 for i in $(seq 1 5); do
     s=$(date +%s%N)

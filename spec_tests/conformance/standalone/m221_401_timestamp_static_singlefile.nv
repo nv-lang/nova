@@ -1,3 +1,4 @@
+// EXPECT_STDOUT M221_401_TIMESTAMP_STATIC_SINGLEFILE_OK
 // m221_401_timestamp_static_singlefile.nv — regression pin, реестр 221.1 №401.
 //
 // Мин-репро класса `[P67-LEGACY] Path call return type unknown for
@@ -34,7 +35,6 @@
 // компиляция single-file/standalone) для `Timestamp.now()` конкретно, так
 // же как №81 пинит его для `Monotonic.now()` — обе стороны одного
 // Path-call-канала (Channel 1: `resolved_callees` → `fn_ret_by_span`).
-// EXPECT_STDOUT M221_401_TIMESTAMP_STATIC_SINGLEFILE_OK
 
 module standalone.m221_401_timestamp_static_singlefile
 

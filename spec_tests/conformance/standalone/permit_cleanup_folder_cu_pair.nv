@@ -1,3 +1,4 @@
+// EXPECT_STDOUT 2-1-2
 // [M-cleanup-permit-lost-in-folder-cu] (реестр 221.1 №122) — standalone half
 // of the fixture PAIR (test-conventions §231-п.3: identical form, two
 // contexts). Folder-CU half: `d170_coordination_primitives.nv`'s first test
@@ -28,7 +29,6 @@
 // builtin/implicit-extern visibility for a `@cleanup` type — kept as a
 // genuine improvement; this pair locks the (already-working) explicit-
 // import shape as a regression test.
-// EXPECT_STDOUT 2-1-2
 
 module standalone.permit_cleanup_folder_cu_pair
 
