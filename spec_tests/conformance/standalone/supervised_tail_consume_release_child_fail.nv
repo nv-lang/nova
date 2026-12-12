@@ -1,0 +1,49 @@
+// D414, the CHILD FAILURE case of the tail resource release (owner
+// decision 2026-12-12; D188), a rule of its own: when the join finds that a
+// child failed, the resource of the tail value, still owned by the scope,
+// is released exactly once, before the failure reaches the caller. The
+// expired-scope case is carried by a separate fixture,
+// supervised_tail_consume_release.nv; the two are kept apart so that a fix
+// of one cannot close the other.
+//
+// EXPECT_STDOUT child failure: released before the handler
+// EXPECT_STDOUT child failure: handler ran 1 time
+// EXPECT_STDOUT -- child failure done
+//
+// One scope: a child throws, the tail makes a resource, the join reports
+// the failure. The scope releases the resource before the caller's handler
+// runs, and the handler runs exactly once. A second dispatch of one cleanup
+// panics (`D188-on-exit-double-invocation`) and fails the run; a missing
+// one, or a release after the handler, fails the lines.
+
+module standalone.supervised_tail_consume_release_child_fail
+
+import std.time.duration
+
+type X5cRes consume { n int, tag str }
+
+fn X5cRes consume @cleanup(_o ScopeOutcome) Io -> () { println("${@tag}: released before the handler") }
+
+fn X5cRes consume @close() -> () { () }
+
+fn make(n int, tag str) -> X5cRes { X5cRes { n, tag } }
+
+fn scope_of(tag str) Fail[str] -> X5cRes {
+    supervised {
+        spawn { throw "child boom" }
+        make(7, tag)
+    }
+}
+
+fn main() Fail[TimeoutError] Fail[str] -> () {
+    mut hits = AtomicInt.new(0)
+    with Fail[TimeoutError] = |_e| { println("unreachable: timed out") } {
+        with Fail[str] = |_m| { hits.fetch_add(1) } {
+            consume r = scope_of("child failure")
+            println("unreachable: got ${r.n}")
+            r.close()
+        }
+    }
+    println("child failure: handler ran ${hits.load()} time")
+    println("-- child failure done")
+}
