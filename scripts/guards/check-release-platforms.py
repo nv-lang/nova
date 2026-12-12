@@ -23,7 +23,12 @@
 #     package appears only by hand;
 #   * every `actions/upload-artifact` step in both carries
 #     `if-no-files-found: error` -- otherwise a build that produced nothing
-#     uploads nothing and stays green.
+#     uploads nothing and stays green;
+#   * the release chain workflow (oracle-release.yml) exists, starts on the
+#     completion of BOTH packaging workflows, carries `contents: write` (the
+#     right to build the draft) and publishes only through
+#     scripts/release/oracle_release.py -- otherwise the assets are attached
+#     by hand again, which is how 0.1.14 lost its Windows package.
 # The triggers are read by indentation, not by a YAML library: the gate's
 # python has no PyYAML guaranteed, and two parsers would be two truths.
 #
@@ -85,6 +90,10 @@ WORKFLOWS = ".github/workflows"
 LINUX = "oracle-release-linux.yml"
 WINDOWS = "windows-oracle-package.yml"
 PACKAGING = (LINUX, WINDOWS)
+# The chain that puts both archives and SHA256SUMS into ONE draft release and
+# publishes only on this guard's green (scripts/release/oracle_release.py).
+CHAIN = "oracle-release.yml"
+CHAIN_SCRIPT = "oracle_release.py"
 TAG_PREFIX = "oracle-v"
 # Names the tag patterns have to cover: the guard must not pass on a filter
 # that matches 0.1.x alone.
@@ -229,6 +238,38 @@ def upload_steps(text):
     return steps
 
 
+def judge_chain(root):
+    """The release chain: listens to both packaging workflows, may write, publishes by script."""
+    problems, facts = [], []
+    path = root / WORKFLOWS / CHAIN
+    if not path.is_file():
+        return ["%s: no such workflow -- the assets are attached by hand" % CHAIN], facts
+    lines = [strip_comment(line).rstrip() for line in path.read_text(encoding="utf-8", errors="replace")
+             .replace("\r\n", "\n").split("\n")]
+    text = "\n".join(lines)
+    names = []
+    found = re.search(r"^\s*workflows\s*:\s*(.*)$", text, re.MULTILINE)
+    if found:
+        names = items(found.group(1))
+        block = re.search(r"^\s*workflows\s*:\s*\n((?:^[ \t]+- .*\n?)+)", text, re.MULTILINE)
+        if block:
+            names = [v.strip().strip("'\"") for v in re.findall(r"^\s*-\s*(.+?)\s*$", block.group(1), re.MULTILINE)]
+    wanted = [LINUX[:-4], WINDOWS[:-4]]
+    deaf = [name for name in wanted if name not in names]
+    if deaf:
+        problems.append("%s: does not start on the completion of %s -- their archives never "
+                        "reach the release" % (CHAIN, ", ".join(deaf)))
+    if not re.search(r"^permissions\s*:\s*\n(?:[ \t]+[^\n]*\n)*?[ \t]+contents\s*:\s*['\"]?write\b", text, re.MULTILINE):
+        problems.append("%s: no `permissions: contents: write` -- the job cannot build the draft "
+                        "release" % CHAIN)
+    publish = re.search(r"^.*--publish\s*$", text, re.MULTILINE)
+    if not publish or CHAIN_SCRIPT not in (publish.group(0) if publish else ""):
+        problems.append("%s: publication is not the `%s attach ... --publish` step -- the draft "
+                        "is not judged by the guard before it is published" % (CHAIN, CHAIN_SCRIPT))
+    facts.append("%s: starts on %s, contents: write" % (CHAIN[:-4], ", ".join(names) or "nothing"))
+    return problems, facts
+
+
 def judge_static(root):
     problems, facts = [], []
     triggers_by_file = {}
@@ -258,6 +299,9 @@ def judge_static(root):
                                 % (name, number))
         facts.append("%s: tags %s, dispatch %s, %d upload step(s)"
                      % (name.replace(".yml", ""), patterns, "yes" if dispatch else "no", len(steps)))
+    chain_problems, chain_facts = judge_chain(root)
+    problems += chain_problems
+    facts += chain_facts
     if len(triggers_by_file) == 2 and set(triggers_by_file[LINUX]) != set(triggers_by_file[WINDOWS]):
         problems.append("%s and %s fire on different tags: %s vs %s"
                         % (LINUX, WINDOWS, sorted(triggers_by_file[LINUX]), sorted(triggers_by_file[WINDOWS])))
@@ -370,7 +414,8 @@ def main():
                   "of the platforms" % NAME, file=sys.stderr)
             return 1
         print("%s ok: both packaging workflows fire on the same tag push and upload "
-              "with if-no-files-found: error" % NAME)
+              "with if-no-files-found: error; the release chain listens to both, may write "
+              "the draft and publishes only through %s" % (NAME, CHAIN_SCRIPT))
         return 0
 
     if not re.match(r"^%s\d+\.\d+\.\d+$" % TAG_PREFIX, args.tag):

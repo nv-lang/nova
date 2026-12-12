@@ -110,7 +110,23 @@ jobs:
 """ % (on, strict)
 
 
-def make_tree(linux=None, windows=None):
+CHAIN_WF = """name: oracle-release
+on:
+  workflow_run:
+    workflows: [oracle-release-linux, windows-oracle-package]
+    types: [completed]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  attach-and-publish:
+    runs-on: ubuntu-22.04
+    steps:
+      - run: python3 scripts/release/oracle_release.py attach --tag "$TAG" --dir dist/release --publish
+"""
+
+
+def make_tree(linux=None, windows=None, chain=None):
     """A scripted repo; an argument of False means the file is absent."""
     tmp = tempfile.mkdtemp(prefix="test-release-platforms.")
     wf = pathlib.Path(tmp) / guard.WORKFLOWS
@@ -119,6 +135,8 @@ def make_tree(linux=None, windows=None):
         (wf / guard.LINUX).write_text(linux_wf() if linux is None else linux, encoding="utf-8")
     if windows is not False:
         (wf / guard.WINDOWS).write_text(windows_wf() if windows is None else windows, encoding="utf-8")
+    if chain is not False:
+        (wf / guard.CHAIN).write_text(CHAIN_WF if chain is None else chain, encoding="utf-8")
     return pathlib.Path(tmp)
 
 
@@ -154,7 +172,21 @@ static_case("разные теги у двух воркфлоу", 1, "fire on di
 static_case("триггер только в комментарии не считается", 1, "does not start on a tag", windows=windows_wf("commented"))
 static_case("строчная запись списка тегов читается", 0, "ok: both packaging workflows", absent_ok=True, windows=windows_wf("block"))
 static_case("`path: |` перед if-no-files-found не рвёт шаг", 0, "ok: both packaging workflows", absent_ok=True)
-static_case("Windows-воркфлоу нет", 1, "no such workflow", windows=False)
+static_case("Windows-воркфлоу нет", 1, "windows-oracle-package.yml: no such workflow", windows=False)
+static_case("воркфлоу цепочки нет: ассеты прикрепляет рука", 1, "oracle-release.yml: no such workflow",
+            chain=False)
+static_case("цепочка слушает только Linux-воркфлоу", 1, "does not start on the completion of windows-oracle-package",
+            chain=CHAIN_WF.replace("workflows: [oracle-release-linux, windows-oracle-package]",
+                                  "workflows: [oracle-release-linux]"))
+static_case("цепочка без contents: write", 1, "no `permissions: contents: write`",
+            chain=CHAIN_WF.replace("contents: write", "contents: read"))
+static_case("цепочка публикует мимо скрипта", 1, "publication is not the",
+            chain=CHAIN_WF.replace(
+                'run: python3 scripts/release/oracle_release.py attach --tag "$TAG" --dir dist/release --publish',
+                "run: gh release edit"))
+static_case("строчная запись списка воркфлоу читается", 0, "ok: both packaging workflows", absent_ok=True,
+            chain=CHAIN_WF.replace("workflows: [oracle-release-linux, windows-oracle-package]",
+                                  "workflows:\n      - oracle-release-linux\n      - 'windows-oracle-package'"))
 # Шаблон, покрывающий только 0.1.x, в ОБОИХ воркфлоу: теги совпадают, но страж
 # обязан видеть, что релиз 0.2.0 останется без упаковки.
 static_case("шаблон тегов не покрывает все версии", 1, "do not cover oracle-v0.2.0",
