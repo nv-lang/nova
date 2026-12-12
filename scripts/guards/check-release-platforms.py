@@ -1,0 +1,404 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+# check-release-platforms.py -- a release is released only with BOTH platforms.
+# SPDX-License-Identifier: MIT OR Apache-2.0
+#
+# WHY. Owner's word, 2026-12-12: "в релиз всегда включать виндовс + линукс
+# сборки -- страж". The release oracle-v0.1.14 (265cb7f0a) was published
+# with a Linux package, sources and SHA256SUMS and NO Windows package. The
+# direct cause was form, not a broken build: .github/workflows/
+# oracle-release-linux.yml runs on a push of an oracle-v* tag, while
+# windows-oracle-package.yml ran only by hand (workflow_dispatch) and
+# uploaded an Actions artifact, so the Windows package never appeared
+# unless somebody remembered. For 0.1.14 the owner decided to skip; this
+# guard does not judge that release retroactively -- it judges the CLASS:
+# a release without one of the platforms is not a released release.
+#
+# WHAT IT JUDGES, two modes.
+#
+# Static (no arguments, no network; tier `loop`):
+#   * both packaging workflows, oracle-release-linux.yml and
+#     windows-oracle-package.yml, start on a push of the SAME tag patterns
+#     and those patterns cover oracle-vX.Y.Z -- otherwise one platform's
+#     package appears only by hand;
+#   * every `actions/upload-artifact` step in both carries
+#     `if-no-files-found: error` -- otherwise a build that produced nothing
+#     uploads nothing and stays green.
+# The triggers are read by indentation, not by a YAML library: the gate's
+# python has no PyYAML guaranteed, and two parsers would be two truths.
+#
+# Live (`--tag oracle-vX.Y.Z`): asks GitHub for the release of that tag and
+# judges its assets:
+#   * nova-oracle-<ver>-linux-x86_64.tar.gz, nova-oracle-<ver>-windows-x86_64.zip
+#     and SHA256SUMS are present;
+#   * every line of SHA256SUMS names an asset that exists;
+#   * every asset except SHA256SUMS is named in SHA256SUMS;
+#   * where GitHub reports an asset digest, it equals the line's hash.
+# With `--draft` the same judgement is made on the DRAFT release of the tag,
+# before publication: build the draft -> run the guard with --draft ->
+# publish -> run it again without the flag. A draft is visible only with a
+# token (GH_TOKEN or GITHUB_TOKEN).
+#
+# Exit codes -- three different words (docs/dev/gate-guard-conventions.md,
+# G9 and G16):
+#   0 -- judged, and everything it asks for is there;
+#   1 -- judged, and something is MISSING: a release without a platform is
+#        this, never an exception to keep in a baseline;
+#   2 -- NO VERDICT: no network, no token for a draft, rate limit, the API
+#        answered with an error, or there is no release for that tag. Nothing
+#        was established; 2 is neither a pass nor a FAIL.
+#
+# HOW TO RUN:
+#   python3 scripts/guards/check-release-platforms.py [ROOT]        static
+#   python3 scripts/guards/check-release-platforms.py ROOT --tag oracle-v0.1.15
+#   python3 scripts/guards/check-release-platforms.py ROOT --tag oracle-v0.1.15 --draft
+# The static mode is called from scripts/gate.sh (step "release platforms").
+# The live mode is run by hand along the release chain; it is not in the gate.
+# Registry: docs/plans/221.1-bug-sweep.md, entry "check-release-platforms".
+# Selftest: scripts/guards/selftest/test-check-release-platforms.py.
+"""check-release-platforms: a release without one of the platforms is not released.
+
+Owner's word 2026-12-12: Windows and Linux packages are always both in a
+release. Static half: both packaging workflows fire on the same tag push and
+upload with if-no-files-found: error. Live half (--tag, optionally --draft):
+the GitHub release of the tag carries both packages and a complete SHA256SUMS.
+Exit 0 judged and complete, 1 judged and something is missing, 2 no verdict.
+Plan: docs/plans/221-release-v0-1.md (registry 221.1); see the comment header.
+"""
+
+import argparse
+import fnmatch
+import json
+import os
+import pathlib
+import re
+import sys
+import urllib.error
+import urllib.request
+
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace", newline="\n")
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace", newline="\n")
+
+NAME = "check-release-platforms"
+WORKFLOWS = ".github/workflows"
+LINUX = "oracle-release-linux.yml"
+WINDOWS = "windows-oracle-package.yml"
+PACKAGING = (LINUX, WINDOWS)
+TAG_PREFIX = "oracle-v"
+# Names the tag patterns have to cover: the guard must not pass on a filter
+# that matches 0.1.x alone.
+PROBES = ("oracle-v0.1.15", "oracle-v0.2.0", "oracle-v1.0.0")
+API = "https://api.github.com"
+REPO = "nv-lang/nova"
+SUMS = "SHA256SUMS"
+SUM_LINE = re.compile(r"^(?P<hash>[0-9a-fA-F]{64})[ \t]+\*?(?P<name>\S+)$")
+
+
+class NoVerdict(Exception):
+    """Nothing was established. Loud, exit 2, never a pass and never a FAIL."""
+
+
+# ── network ────────────────────────────────────────────────────────────────
+
+def token():
+    for name in ("GH_TOKEN", "GITHUB_TOKEN"):
+        value = os.environ.get(name, "")
+        if value.strip():
+            return value.strip()
+    return None
+
+
+def fetch(url, accept, timeout=30):
+    """Body of a GET. Any failure is NoVerdict: the guard never guesses."""
+    headers = {"Accept": accept, "User-Agent": NAME,
+               "X-GitHub-Api-Version": "2022-11-28"}
+    tok = token()
+    if tok:
+        headers["Authorization"] = "Bearer " + tok
+    request = urllib.request.Request(url, headers=headers)
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return response.read().decode("utf-8", errors="replace")
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            raise NoVerdict("GitHub answered 404 for %s" % url)
+        if error.code in (401, 403):
+            raise NoVerdict("GitHub refused the request (HTTP %d): no token, a token "
+                            "without rights, or the rate limit -- %s" % (error.code, url))
+        raise NoVerdict("GitHub answered HTTP %d for %s" % (error.code, url))
+    except urllib.error.URLError as error:
+        raise NoVerdict("no answer from GitHub (%s): %s" % (error.reason, url))
+    except OSError as error:
+        raise NoVerdict("cannot reach GitHub (%s): %s" % (error, url))
+
+
+def fetch_json(url):
+    body = fetch(url, "application/vnd.github+json")
+    try:
+        return json.loads(body)
+    except ValueError:
+        raise NoVerdict("GitHub returned something that is not JSON: %s" % url)
+
+
+# ── static half ────────────────────────────────────────────────────────────
+
+def strip_comment(line):
+    """The line without a `#` comment. A `#` inside quotes is not a comment."""
+    out, quote = [], None
+    for char in line:
+        if quote:
+            if char == quote:
+                quote = None
+        elif char in "'\"":
+            quote = char
+        elif char == "#":
+            break
+        out.append(char)
+    return "".join(out)
+
+
+def items(value):
+    """Patterns of a `tags:` value: inline list, single name, or `- name` lines."""
+    value = value.strip()
+    if value.startswith("["):
+        inner = value.strip("[]")
+        return [v.strip().strip("'\"") for v in inner.split(",") if v.strip()]
+    if value:
+        return [value.strip("'\"")]
+    return []
+
+
+def triggers(text):
+    """(tag patterns of the push trigger, fires by workflow_dispatch)."""
+    lines = [strip_comment(line).rstrip() for line in text.replace("\r\n", "\n").split("\n")]
+    start = next((i for i, line in enumerate(lines) if re.match(r"^(on|\"on\"|'on')\s*:\s*$", line)), None)
+    if start is None:
+        return None, False
+    patterns, dispatch, section, tags_open = [], False, None, False
+    for line in lines[start + 1:]:
+        if not line.strip():
+            continue
+        indent = len(line) - len(line.lstrip())
+        if indent == 0:
+            break                                   # the next top-level key
+        body = line.strip()
+        if indent == 2:
+            section, tags_open = body.rstrip(":"), False
+            if section == "workflow_dispatch" and body.endswith(":"):
+                dispatch = True
+        elif section == "push" and re.match(r"tags\s*:", body):
+            tags_open = True
+            patterns += items(body.split(":", 1)[1])
+        elif tags_open and body.startswith("- "):
+            if indent <= 4:                         # back to the level of `tags:`
+                tags_open = False
+                section = None if indent == 2 else section
+                continue
+            patterns += items(body[2:])
+        elif tags_open and indent <= 6:
+            tags_open = False                       # a sibling key under `push`
+    return patterns, dispatch
+
+
+def upload_steps(text):
+    """For every upload-artifact step: does it carry if-no-files-found: error?
+
+    A step is its `uses:` key and every line indented deeper than that key.
+    The first line back at the key's level, or a new `- item` there, ends it.
+    """
+    lines = [strip_comment(line).rstrip() for line in text.replace("\r\n", "\n").split("\n")]
+    steps = []
+    for i, line in enumerate(lines):
+        if not re.match(r"^\s*-?\s*uses\s*:\s*actions/upload-artifact@", line):
+            continue
+        body = line.lstrip()
+        key_indent = len(line) - len(line.lstrip()) + (2 if body.startswith("- ") else 0)
+        strict = False
+        for other in lines[i + 1:]:
+            if not other.strip():
+                continue
+            indent = len(other) - len(other.lstrip())
+            if indent < key_indent or (indent == key_indent and other.lstrip().startswith("- ")):
+                break
+            found = re.match(r"^\s*if-no-files-found\s*:\s*(.*?)\s*$", other)
+            if found:
+                strict = found.group(1).strip("\'\"") == "error"
+                break
+        steps.append((i + 1, strict))
+    return steps
+
+
+def judge_static(root):
+    problems, facts = [], []
+    triggers_by_file = {}
+    for name in PACKAGING:
+        path = root / WORKFLOWS / name
+        if not path.is_file():
+            problems.append("%s: no such workflow" % name)
+            continue
+        text = path.read_text(encoding="utf-8", errors="replace")
+        patterns, dispatch = triggers(text)
+        if patterns is None:
+            problems.append("%s: no `on:` block found" % name)
+        else:
+            triggers_by_file[name] = patterns
+            uncovered = [probe for probe in PROBES if not any(fnmatch.fnmatchcase(probe, p) for p in patterns)]
+            if not patterns:
+                problems.append("%s: no `push: tags:` -- does not start on a tag" % name)
+            elif uncovered:
+                problems.append("%s: tag patterns %s do not cover %s"
+                                % (name, patterns, ", ".join(uncovered)))
+        steps = upload_steps(text)
+        if not steps:
+            problems.append("%s: no actions/upload-artifact step" % name)
+        for number, strict in steps:
+            if not strict:
+                problems.append("%s:%d: upload-artifact without `if-no-files-found: error`"
+                                % (name, number))
+        facts.append("%s: tags %s, dispatch %s, %d upload step(s)"
+                     % (name.replace(".yml", ""), patterns, "yes" if dispatch else "no", len(steps)))
+    if len(triggers_by_file) == 2 and set(triggers_by_file[LINUX]) != set(triggers_by_file[WINDOWS]):
+        problems.append("%s and %s fire on different tags: %s vs %s"
+                        % (LINUX, WINDOWS, sorted(triggers_by_file[LINUX]), sorted(triggers_by_file[WINDOWS])))
+    return problems, facts
+
+
+# ── live half ──────────────────────────────────────────────────────────────
+
+def release_for(tag, draft):
+    if draft:
+        tok = token()
+        if not tok:
+            raise NoVerdict("a draft release is visible only with a token "
+                            "(GH_TOKEN or GITHUB_TOKEN)")
+        releases = fetch_json("%s/repos/%s/releases?per_page=100" % (API, REPO))
+        if not isinstance(releases, list):
+            raise NoVerdict("GitHub returned no release list for the drafts")
+        found = [r for r in releases if r.get("draft") and r.get("tag_name") == tag]
+        if not found:
+            raise NoVerdict("no draft release with tag %s (a published one is "
+                            "not a draft; run without --draft)" % tag)
+        return max(found, key=lambda r: r.get("id") or 0)
+    release = fetch_json("%s/repos/%s/releases/tags/%s" % (API, REPO, tag))
+    if not isinstance(release, dict) or "assets" not in release:
+        raise NoVerdict("GitHub returned no release for tag %s" % tag)
+    if release.get("draft"):
+        # The by-tag endpoint does not answer with a draft; this holds the line
+        # for a transport that does.
+        raise NoVerdict("the release of %s is a draft; run with --draft" % tag)
+    return release
+
+
+def sums_of(release, asset):
+    """Lines of SHA256SUMS: the published file, or the draft's asset by API url."""
+    url = asset.get("browser_download_url")
+    if url:
+        return fetch(url, "application/octet-stream")
+    tok = token()
+    if not tok:
+        raise NoVerdict("SHA256SUMS of a draft needs a token")
+    return fetch(asset["url"], "application/octet-stream")
+
+
+def judge_release(release, download):
+    """Problems and facts of one release; `download(asset)` returns SHA256SUMS."""
+    problems, facts = [], []
+    tag = release.get("tag_name") or "?"
+    if not tag.startswith(TAG_PREFIX):
+        problems.append("release is on tag %s, not %s*" % (tag, TAG_PREFIX))
+    version = tag[len(TAG_PREFIX):]
+    assets = release.get("assets") or []
+    names = [a.get("name") for a in assets if a.get("name")]
+    expected = ["nova-oracle-%s-linux-x86_64.tar.gz" % version,
+                "nova-oracle-%s-windows-x86_64.zip" % version, SUMS]
+    missing = [name for name in expected if name not in names]
+    for name in missing:
+        where = "the release" if not release.get("draft") else "the draft"
+        problems.append("%s has no %s" % (where, name))
+    listed = {}
+    if SUMS in names:
+        try:
+            body = download(next(a for a in assets if a.get("name") == SUMS))
+        except NoVerdict as error:
+            raise NoVerdict("cannot read %s: %s" % (SUMS, error))
+        for number, raw in enumerate(body.replace("\r\n", "\n").split("\n"), 1):
+            line = raw.strip()
+            if not line:
+                continue
+            match = SUM_LINE.match(line)
+            if not match:
+                problems.append("%s:%d: not a `sha256  name` line: %s" % (SUMS, number, line[:60]))
+                continue
+            listed[match.group("name")] = (match.group("hash").lower(), number)
+        for name, (digest, number) in sorted(listed.items()):
+            if name not in names:
+                problems.append("%s:%d names %s, which is not an asset" % (SUMS, number, name))
+        for name in names:
+            if name != SUMS and name not in listed:
+                problems.append("%s is an asset but is not in %s" % (name, SUMS))
+        digests = {a.get("name"): (a.get("digest") or "").removeprefix("sha256:").lower()
+                   for a in assets if a.get("name")}
+        for name, (digest, number) in sorted(listed.items()):
+            if digests.get(name) and digests[name] != digest:
+                problems.append("%s:%d: hash %s, GitHub's digest of the asset %s"
+                                % (SUMS, number, digest[:12], digests[name][:12]))
+    facts.append("assets: %s" % (", ".join(names) if names else "none"))
+    facts.append("%s: %d line(s)" % (SUMS, len(listed)))
+    return problems, facts
+
+
+# ── entry ──────────────────────────────────────────────────────────────────
+
+def main():
+    parser = argparse.ArgumentParser(prog=NAME, add_help=True)
+    parser.add_argument("root", nargs="?", default=".")
+    parser.add_argument("--root", dest="root_opt")
+    parser.add_argument("--tag")
+    parser.add_argument("--draft", action="store_true")
+    args = parser.parse_args()
+    root = pathlib.Path(args.root_opt or args.root).resolve()
+
+    if not args.tag:
+        problems, facts = judge_static(root)
+        for fact in facts:
+            print("  %s" % fact)
+        if problems:
+            for problem in problems:
+                print("%s: FAIL -- %s" % (NAME, problem), file=sys.stderr)
+            print("%s: FAIL -- a packaging workflow lets a release ship without one "
+                  "of the platforms" % NAME, file=sys.stderr)
+            return 1
+        print("%s ok: both packaging workflows fire on the same tag push and upload "
+              "with if-no-files-found: error" % NAME)
+        return 0
+
+    if not re.match(r"^%s\d+\.\d+\.\d+$" % TAG_PREFIX, args.tag):
+        print("%s: no verdict -- '%s' is not an %sX.Y.Z tag" % (NAME, args.tag, TAG_PREFIX),
+              file=sys.stderr)
+        return 2
+    try:
+        release = release_for(args.tag, args.draft)
+        problems, facts = judge_release(release, lambda asset: sums_of(release, asset))
+    except NoVerdict as error:
+        print("%s: no verdict for %s%s -- %s" % (NAME, args.tag, " (draft)" if args.draft else "",
+                                                 error), file=sys.stderr)
+        print("%s: no verdict -- nothing was established; this is neither a pass nor a FAIL"
+              % NAME, file=sys.stderr)
+        return 2
+    state = "draft" if release.get("draft") else "release"
+    for fact in facts:
+        print("  %s" % fact)
+    if problems:
+        for problem in problems:
+            print("%s: FAIL -- %s" % (NAME, problem), file=sys.stderr)
+        print("%s: FAIL -- the %s of %s is not released on both platforms"
+              % (NAME, state, args.tag), file=sys.stderr)
+        return 1
+    print("%s ok: the %s of %s carries the Linux and the Windows package and a complete %s"
+          % (NAME, state, args.tag, SUMS))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
