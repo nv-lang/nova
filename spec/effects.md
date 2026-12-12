@@ -211,7 +211,9 @@ Several effects in a type argument are written with spaces:
 only one (`NOVA_EXCLUSIVE` is gone).
 Lock isolation also requires checked borrowing, retention and ownership
 contracts. An effect row that forbids `Exclusive` does not prove that a
-view of protected state stays within the lifetime of its guard.
+view of protected state stays within the lifetime of its guard. An erased
+callable slot needs a declared, checked contract to accept a protected view
+as a borrow or receive ownership by valid transfer.
 
 [D446](decisions/06-concurrency.md#current-d446) ·
 [D493](decisions/04-effects.md#current-d493) · [D63](decisions/04-effects.md#current-d63).

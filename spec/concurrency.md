@@ -154,9 +154,9 @@ Scope cleanup follows the [runtime rules](runtime.md). [D188](decisions/03-synta
 ## Lock isolation
 
 A protected field belongs to the lock of a particular object instance.
-With one mutex field, that mutex protects the mutable state that requires
-synchronization. With several mutex fields, each protected field has an
-explicit lock association. Initialization and replacement must leave no
+The association is inferred only when the same receiver has exactly one
+immutable mutex field. Otherwise, each protected field needs an explicit
+association with an immutable lock field of that receiver. Initialization and replacement must leave no
 accessible external mutable alias to the protected state.
 
 `mutex.with_lock { || … }` provides protection while the callback runs.
