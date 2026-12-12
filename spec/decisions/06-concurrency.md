@@ -5978,7 +5978,7 @@ ro total = requests.load(MemOrdering.Relaxed)
 **Почему Relaxed:** счётчик событий не устанавливает happens-before с другими
 данными — Relaxed достаточен и эффективен (на x86 дешевле SeqCst-store).
 
-**Anti-pattern:** `Mutex.with_lock { counter = counter + 1 }` — избыточно,
+**Anti-pattern:** `mutex.with_lock(|| { counter = counter + 1 })` — избыточно,
 serializes всех readers и writers. Atomic — wait-free, без парковки fiber.
 
 ---
@@ -6049,20 +6049,20 @@ ro not_empty = Condvar.new()
 ro buffer: []Item = []
 
 fn producer(item Item) {
-    mu.with_lock { ||
+    mu.with_lock(|| {
         not_full.wait_until(mu, || buffer.len() < MAX_SIZE)
         buffer.push(item)
         not_empty.notify_one()
-    }
+    })
 }
 
 fn consumer() -> Item {
-    mu.with_lock { ||
+    mu.with_lock(|| {
         not_empty.wait_until(mu, || buffer.len() > 0)
         ro item = buffer.pop()
         not_full.notify_one()
         item
-    }
+    })
 }
 ```
 
@@ -6113,7 +6113,7 @@ fn update_config(new_value str) {
 
 ```nova
 // ❌ Sub-optimal: serializes ALL readers
-mutex.with_lock { || config.value }   // только один reader за раз
+mutex.with_lock(|| config.value)   // только один reader за раз
 ```
 
 На read-heavy data `RwLock` даёт N-кратное ускорение (N = кол-во читателей).
@@ -6180,7 +6180,7 @@ fn handle_request(req Request) {
 
 | Anti-pattern | Проблема | Решение |
 |---|---|---|
-| `Mutex.with_lock { counter += 1 }` | Overkill для счётчика; parks fiber | `AtomicI64.fetch_add(1, Relaxed)` |
+| `mutex.with_lock(|| { counter += 1 })` | Overkill для счётчика; parks fiber | `AtomicI64.fetch_add(1, Relaxed)` |
 | DCL без `Once`/`Lazy` | Race condition на ARM (store ordering) | `Once.call_once` / `Lazy.new(fn)` |
 | `Channel[unit]` как semaphore | Verbose; intent не очевиден | `Semaphore.new(N).with_permit(fn)` |
 | `Mutex` вместо `RwLock` на read-heavy | Serializes всех readers | `RwLock.with_read / with_write` |
@@ -6386,7 +6386,7 @@ mu.lock()
 defer mu.unlock()   // deprecated warning
 
 // V1 with_lock (still works, now thin wrapper over guard):
-mu.with_lock { || critical_section() }
+mu.with_lock(|| critical_section())
 
 // V2 (explicit guard):
 consume g = mu.lock()
@@ -9092,7 +9092,23 @@ YAGNI»). D446 его не отменяет: там речь о **перенос
    границы рантайма. `Mutex.lock`, consuming `MutexGuard.unlock` и cleanup
    соответственно создают и завершают охрану одного экземпляра.
    `Mutex.with_lock` вызывает callback под этой охраной и завершает её
-   при выходе. Булев результат `try_lock` или `lock_for` сам по себе
+   при выходе. Принятая блоковая форма `mutex.with_lock() { … }` имеет
+   те же требования к разрешённому методу и идентичности замка.
+   По D170, `Condvar.wait` и `Condvar.wait_for` освобождают переданный им
+   `Mutex` на время ожидания и снова захватывают именно его при возврате.
+   Освобождение завершает срок всех ранее полученных видов, защищённых
+   этим замком. После захвата допустима свежая проекция. Охрана других
+   замков продолжается. Каждое ожидание внутри `Condvar.wait_until`
+   подчиняется тому же правилу. Предикат выполняется под охраной
+   переданного замка, которая жива при конкретном вызове предиката.
+   Проверенный контракт вызова передаёт освобождение и повторное
+   захватывание вместе с идентичностью замка через границы функций и
+   модулей. Контракт слота сохраняет эффект, если он проверен для всех
+   реализаций. Старая охрана при повторном захвате не восстанавливается.
+   Срок охраны при отказе и отмене определяется путём завершения
+   примитива. Эти правила охраны относятся к `Mutex`. Для `RwLock`
+   и `ReentrantMutex` нужны отдельные контракты.
+   Булев результат `try_lock` или `lock_for` сам по себе
    не служит доказательством живости guard. Примитив синхронизации допускает
    совместное использование по собственному контракту. Его внутренние
    исключения не распространяются на пользовательские поля и функции.

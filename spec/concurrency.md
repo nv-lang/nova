@@ -165,6 +165,11 @@ owned guard. Every use of state or a view derived from it requires the
 corresponding guard to be live on every reachable path. Branches, early
 unlock, ownership transfer, failure and cancellation affect that lifetime.
 
+A condition-variable wait ends the lifetime of existing views guarded by
+the `Mutex` it temporarily releases. Reacquiring that mutex allows fresh
+projections. Other locks keep their protection. Checked call contracts carry
+this change across calls and module interfaces.
+
 Checked call contracts preserve borrowing, retention, ownership transfer,
 and result provenance across functions, generic code, protocols, function
 values and module interfaces.

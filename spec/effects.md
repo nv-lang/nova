@@ -218,6 +218,8 @@ These contracts are checked separately from effect rows. The guard used
 for a protected field must come from the receiver’s associated `ro`
 field of type `Mutex`. A borrowed
 alias cannot escape in an effect payload.
+A checked contract also carries the end of existing views when a wait
+temporarily releases their associated `Mutex`.
 
 [D446](decisions/06-concurrency.md#current-d446) ·
 [D493](decisions/04-effects.md#current-d493) · [D63](decisions/04-effects.md#current-d63).
