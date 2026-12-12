@@ -179,7 +179,11 @@ Suspending a fiber lets the runtime run other fibers.
 ## Channels and `select`
 
 `Channel[T].new(capacity)` returns a pair
-`(ChanWriter[T], ChanReader[T])`. Capacity must be positive.
+`(ChanWriter[T], ChanReader[T])`. Capacity must be positive. This built-in
+channel is being replaced by `Chan[T]` of `std.concurrency.nvchan`
+(`Chan[T].new(cap)` gives a pair with `.tx` and `.rx`); the draft of that
+move sets no release boundary yet and issues no warning.
+[D510](decisions/06-concurrency.md#current-d510)
 `send` transfers ownership of the value and waits for space in a
 full buffer. If the channel is closed, `send` returns `false`. `recv()` returns
 `Some(value)` for a received value and `None` once the closed buffer
