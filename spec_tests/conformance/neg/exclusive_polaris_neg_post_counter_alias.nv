@@ -15,12 +15,14 @@ module neg.exclusive_polaris_neg_post_counter_alias
 
 fn excl_serve(handler fn([]u8) -> int) Detach -> () {
     detach {
+        // nova:expect E_FIBER_UNSAFE_CALL -- the parameter `handler` has an unbounded row and may carry `Exclusive`
         ro _ = handler([])
     }
 }
 
 fn main() Detach -> () {
     mut excl_next_id = 1
+    // nova:expect E_FIBER_UNSAFE_ARG -- the handler mutates `excl_next_id` and is passed to the `detach` boundary
     excl_serve(fn(_req []u8) -> int {
         ro excl_id = excl_next_id
         excl_next_id += 1

@@ -24,5 +24,6 @@ fn excl_marked(req []u8) Exclusive -> int {
 }
 
 fn main() Detach -> () {
+    // nova:expect E_FIBER_UNSAFE_ARG -- the row variable `E` is bounded `forbid Exclusive`, and `excl_marked` carries it
     excl_serve_row(excl_marked)
 }

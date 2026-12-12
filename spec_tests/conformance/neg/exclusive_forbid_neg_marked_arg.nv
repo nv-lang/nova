@@ -16,5 +16,6 @@ fn excl_take(g fn() forbid Exclusive -> ()) {}
 fn excl_marked() Exclusive -> () {}
 
 fn main() {
+    // nova:expect E_FIBER_UNSAFE_ARG -- the parameter `g` forbids `Exclusive`, and `excl_marked` carries it
     excl_take(excl_marked)
 }

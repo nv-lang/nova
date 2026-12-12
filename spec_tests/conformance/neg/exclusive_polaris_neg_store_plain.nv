@@ -28,6 +28,7 @@ fn main() {
     ro excl_slot = ExclPlainSlot { task: excl_g }
     supervised {
         spawn {
+            // nova:expect E_FIBER_UNSAFE_CALL -- the field `task` of `ExclPlainSlot` has an unbounded row, so its value is unproven
             excl_slot.task()
         }
     }

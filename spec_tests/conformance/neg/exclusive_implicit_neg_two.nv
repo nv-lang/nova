@@ -21,5 +21,6 @@ fn main() {
     mut excl_order = Vec[int].new()
     ro excl_first = || { excl_order.push(1) }
     ro excl_second = || { excl_order.push(2) }
+    // nova:expect E_FIBER_UNSAFE_ARG -- the parameter `g` forbids `Exclusive`, and `excl_second` carries it
     excl_take(excl_second)
 }

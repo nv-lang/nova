@@ -17,6 +17,7 @@ type ExclProvenSlot value {
 fn main() {
     mut excl_hits = 0
     ro excl_g = || { excl_hits += 1 }
+    // nova:expect E_FIBER_UNSAFE_ARG -- the field `task` forbids `Exclusive`, and `excl_g` carries it
     ro excl_slot = ExclProvenSlot { task: excl_g }
     excl_hits += 1
 }
