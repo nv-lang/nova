@@ -180,6 +180,9 @@ Use `#guarded_by(lock_field)` before a field to declare its lock.
 Named transfer parameters also spell `consume`. In a function type, the
 parameter attribute precedes its unnamed type. A result written
 `-> #isolated T` guarantees detached ownership on success.
+A protocol literal uses its existing parameter syntax and inherits
+consumption from its resolved `#transfer consume` slot. The compiler checks
+the body, ABI and cleanup by the rules for a named implementation.
 
 A protected value can leave the lock as an
 independent copy, a value proven safe to share, or an ownership transfer
