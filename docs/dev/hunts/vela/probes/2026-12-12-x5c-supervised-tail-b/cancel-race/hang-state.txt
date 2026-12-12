@@ -1,0 +1,97 @@
+# Состояние зависания воспроизводителя cancel_race (head_p5.bin, дерево 8f893b0d7)
+# Программа: module x5c.cancel_race (cancel_race.nv рядом). NOVA_CACHE=0 NOVA_GC_INCREMENTAL=0,
+# NOVA_MAXPROCS не задан (20 воркеров), NOVA_WATCHDOG_DUMP_IDLE_SECS=2, ulimit -c 0. load 8-12.
+
+## 1. Дамп рантайма зависшего процесса (как есть; нулевые строки парковки опущены)
+=== NOVA_RUNTIME_DUMP === reason=supervised-join-idle-2s
+[656] spawn_dispatched=107 first_run=245 (равенство = потеря ниже воронки резюма)
+[globals] n_workers=20 driver_started=1 armed=1 materialized=1
+[worker 0] runnext=(nil) wake_pending=0 preempt_flag=0 stop=0 yielded=0/0 ring=0 global=0
+[w.0.scope] q=0x7fffeff2e3f8 count=1 cancel_req=0 pending_remote=0
+[worker 1] runnext=(nil) wake_pending=0 preempt_flag=0 stop=0 yielded=0/0 ring=0 global=0
+[w.1.scope] q=0x7fffeff36c68 count=1 cancel_req=0 pending_remote=0
+[worker 2] runnext=(nil) wake_pending=0 preempt_flag=0 stop=0 yielded=0/0 ring=0 global=0
+[w.2.scope] q=0x7fffeff3f4d8 count=1 cancel_req=0 pending_remote=0
+[worker 3] runnext=(nil) wake_pending=0 preempt_flag=0 stop=0 yielded=0/0 ring=0 global=0
+[w.3.scope] q=0x7fffeff47d48 count=1 cancel_req=0 pending_remote=0
+[worker 4] runnext=(nil) wake_pending=0 preempt_flag=0 stop=0 yielded=0/0 ring=0 global=0
+[w.4.scope] q=0x7fffeff505b8 count=1 cancel_req=0 pending_remote=0
+[worker 5] runnext=(nil) wake_pending=0 preempt_flag=0 stop=0 yielded=0/0 ring=0 global=0
+[w.5.scope] q=0x7fffeff58e28 count=1 cancel_req=0 pending_remote=0
+[worker 6] runnext=(nil) wake_pending=0 preempt_flag=0 stop=0 yielded=0/0 ring=0 global=0
+[w.6.scope] q=0x7fffeff61698 count=1 cancel_req=0 pending_remote=0
+[worker 7] runnext=(nil) wake_pending=0 preempt_flag=0 stop=0 yielded=0/0 ring=0 global=0
+[w.7.scope] q=0x7fffeff69f08 count=1 cancel_req=0 pending_remote=0
+[worker 8] runnext=(nil) wake_pending=0 preempt_flag=0 stop=0 yielded=0/0 ring=0 global=0
+[w.8.scope] q=0x7fffeff72778 count=1 cancel_req=0 pending_remote=0
+[worker 9] runnext=(nil) wake_pending=0 preempt_flag=0 stop=0 yielded=0/0 ring=0 global=0
+[w.9.scope] q=0x7fffeff7afe8 count=1 cancel_req=0 pending_remote=0
+[worker 10] runnext=(nil) wake_pending=0 preempt_flag=0 stop=0 yielded=0/0 ring=0 global=0
+[w.10.scope] q=0x7fffeff83858 count=1 cancel_req=0 pending_remote=0
+[worker 11] runnext=(nil) wake_pending=0 preempt_flag=0 stop=0 yielded=0/0 ring=0 global=0
+[w.11.scope] q=0x7fffeff8c0c8 count=1 cancel_req=0 pending_remote=0
+[worker 12] runnext=(nil) wake_pending=0 preempt_flag=0 stop=0 yielded=0/0 ring=0 global=0
+[w.12.scope] q=0x7fffeff94938 count=1 cancel_req=0 pending_remote=0
+[worker 13] runnext=(nil) wake_pending=0 preempt_flag=0 stop=0 yielded=0/0 ring=0 global=0
+[w.13.scope] q=0x7fffeff9d1a8 count=1 cancel_req=0 pending_remote=0
+[worker 14] runnext=(nil) wake_pending=0 preempt_flag=0 stop=0 yielded=0/0 ring=0 global=0
+[w.14.scope] q=0x7fffeffa5a18 count=1 cancel_req=0 pending_remote=0
+[worker 15] runnext=(nil) wake_pending=0 preempt_flag=0 stop=0 yielded=0/0 ring=0 global=0
+[w.15.scope] q=0x7fffeffae288 count=1 cancel_req=0 pending_remote=0
+[worker 16] runnext=(nil) wake_pending=0 preempt_flag=0 stop=0 yielded=0/0 ring=0 global=0
+[w.16.scope] q=0x7fffeffb6af8 count=1 cancel_req=0 pending_remote=0
+[worker 17] runnext=(nil) wake_pending=0 preempt_flag=0 stop=0 yielded=0/0 ring=0 global=0
+[w.17.scope] q=0x7fffeffbf368 count=1 cancel_req=0 pending_remote=0
+[worker 18] runnext=(nil) wake_pending=0 preempt_flag=0 stop=0 yielded=0/0 ring=0 global=0
+[w.18.scope] q=0x7fffeffc7bd8 count=1 cancel_req=0 pending_remote=0
+[worker 19] runnext=(nil) wake_pending=0 preempt_flag=0 stop=0 yielded=0/0 ring=0 global=0
+[w.19.scope] q=0x7fffeffd0448 count=1 cancel_req=0 pending_remote=0
+[orphan] scope never initialised (no detach in this program)
+=== END DUMP ===
+
+## 2. Стеки всех потоков в момент зависания (gdb, стоп на _nova_idledump_tick)
+### Захват 1, момент A (~9 с после старта зависания) и момент B (на 10 тиков таймера позже)
+Потоков: 39
+      1 #0  _nova_idledump_tick (h=0x7ffff7e59a98)
+     15 __futex_abstimed_wait_common64 (private=0, cancel=true, abstime=0x0, op=393, expected=0, futex_word=0x7ffff7e8a708)
+      1 __GI___clock_nanosleep (clock_id=clock_id@entry=0, flags=flags@entry=0, req=0x7f1fad5eaa60, rem=0x7f1fad5eaa60)
+      1 __GI_epoll_pwait (epfd=100, events=0x7f1fae5e99b0, maxevents=1024, timeout=-1, set=0x0)
+      1 __GI_epoll_pwait (epfd=105, events=0x7f1fadde89b0, maxevents=1024, timeout=-1, set=0x0)
+      1 __GI_epoll_pwait (epfd=10, events=0x7fffefe7c9b0, maxevents=1024, timeout=-1, set=0x0)
+      1 __GI_epoll_pwait (epfd=110, events=0x7f1facde6a00, maxevents=1024, timeout=1000, set=0x0)
+      1 __GI_epoll_pwait (epfd=15, events=0x7fffef67b9b0, maxevents=1024, timeout=-1, set=0x0)
+      1 __GI_epoll_pwait (epfd=20, events=0x7fffeee7a9b0, maxevents=1024, timeout=-1, set=0x0)
+      1 __GI_epoll_pwait (epfd=25, events=0x7fffee6799b0, maxevents=1024, timeout=-1, set=0x0)
+      1 __GI_epoll_pwait (epfd=30, events=0x7fffede789b0, maxevents=1024, timeout=-1, set=0x0)
+      1 __GI_epoll_pwait (epfd=35, events=0x7fffed6779b0, maxevents=1024, timeout=-1, set=0x0)
+      1 __GI_epoll_pwait (epfd=40, events=0x7fffece769b0, maxevents=1024, timeout=-1, set=0x0)
+      1 __GI_epoll_pwait (epfd=45, events=0x7f9fcffeb9b0, maxevents=1024, timeout=-1, set=0x0)
+      1 __GI_epoll_pwait (epfd=50, events=0x7f8fcf5eb9b0, maxevents=1024, timeout=-1, set=0x0)
+      1 __GI_epoll_pwait (epfd=55, events=0x7f8fcedea9b0, maxevents=1024, timeout=-1, set=0x0)
+      1 __GI_epoll_pwait (epfd=60, events=0x7f8fce5e99b0, maxevents=1024, timeout=-1, set=0x0)
+      1 __GI_epoll_pwait (epfd=65, events=0x7f8fcdde89b0, maxevents=1024, timeout=-1, set=0x0)
+      1 __GI_epoll_pwait (epfd=70, events=0x7f8fcd5e79b0, maxevents=1024, timeout=-1, set=0x0)
+      1 __GI_epoll_pwait (epfd=75, events=0x7f8fccde69b0, maxevents=1024, timeout=-1, set=0x0)
+      1 __GI_epoll_pwait (epfd=80, events=0x7f2faffeb9b0, maxevents=1024, timeout=-1, set=0x0)
+      1 __GI_epoll_pwait (epfd=85, events=0x7f1fa75eb9b0, maxevents=1024, timeout=-1, set=0x0)
+      1 __GI_epoll_pwait (epfd=90, events=0x7f1faf5eb9b0, maxevents=1024, timeout=-1, set=0x0)
+      1 __GI_epoll_pwait (epfd=95, events=0x7f1faedea9b0, maxevents=1024, timeout=-1, set=0x0)
+Стеки A и B совпадают по всем потокам: да
+Захваты 2 и 3:  1 #0 _nova_idledump_tick (h=0x7ffff7e59a98) 15 __futex_abstimed_wait_common64 (private=0, cancel=true, abstime=0x0, op=393, expected=0, futex_word=0x7ffff7e8a708) 1 __GI___clock_nanosleep (clock_id=clock_id@entry=0, flags=flags@entry=0, req=0x7f2fb0fe8a60, rem=0x7f2fb0fe8a60) 1 __GI_epoll_pwait (epfd=100, events=0x7f2fb1fe79b0, maxevents=1024, timeout=-1, set=0x0) 1 __GI_epoll_pwait (epfd=105, events=0x7f2fb17e69b0, maxevents=1024, timeout=-1, set=0x0) 1 __GI_epoll_pwait (epfd=10, events=0x7fffefe7c9b0, maxevents=1024, timeout=-1, set=0x0) 1 __GI_epoll_pwait (epfd=110, events=0x7ebf93feba00, maxevents=1024, timeout=1000, set=0x0) 1 __GI_epoll_pwait (epfd=15, events=0x7fffef67b9b0, maxevents=1024, timeout=-1, set=0x0) 1 __GI_epoll_pwait (epfd=20, events=0x7fffeee7a9b0, maxevents=1024, timeout=-1, set=0x0) 1 __GI_epoll_pwait (epfd=25, events=0x7fffee6799b0, maxevents=1024, timeout=-1, set=0x0) 1 __GI_epoll_pwait (epfd=30, events=0x7fffede789b0, maxevents=1024, timeout=-1, set=0x0) 1 __GI_epoll_pwait (epfd=35, events=0x7fffed6779b0, maxevents=1024, timeout=-1, set=0x0) 1 __GI_epoll_pwait (epfd=40, events=0x7fffece769b0, maxevents=1024, timeout=-1, set=0x0) 1 __GI_epoll_pwait (epfd=45, events=0x7fafd7feb9b0, maxevents=1024, timeout=-1, set=0x0) 1 __GI_epoll_pwait (epfd=50, events=0x7fafd77ea9b0, maxevents=1024, timeout=-1, set=0x0) 1 __GI_epoll_pwait (epfd=55, events=0x7fafd6fe99b0, maxevents=1024, timeout=-1, set=0x0) 1 __GI_epoll_pwait (epfd=60, events=0x7fafd67e89b0, maxevents=1024, timeout=-1, set=0x0) 1 __GI_epoll_pwait (epfd=65, events=0x7fafd5fe79b0, maxevents=1024, timeout=-1, set=0x0) 1 __GI_epoll_pwait (epfd=70, events=0x7fafd57e69b0, maxevents=1024, timeout=-1, set=0x0) 1 __GI_epoll_pwait (epfd=75, events=0x7fafd4fe59b0, maxevents=1024, timeout=-1, set=0x0) 1 __GI_epoll_pwait (epfd=80, events=0x7f2fb3feb9b0, maxevents=1024, timeout=-1, set=0x0) 1 __GI_epoll_pwait (epfd=85, events=0x7f2fb37ea9b0, maxevents=1024, timeout=-1, set=0x0) 1 __GI_epoll_pwait (epfd=90, events=0x7f2fb2fe99b0, maxevents=1024, timeout=-1, set=0x0) 1 __GI_epoll_pwait (epfd=95, events=0x7f2fb27e89b0, maxevents=1024, timeout=-1, set=0x0)  |  1 #0 _nova_idledump_tick (h=0x7ffff7e59a98) 15 __futex_abstimed_wait_common64 (private=0, cancel=true, abstime=0x0, op=393, expected=0, futex_word=0x7ffff7e8a708) 1 __GI___clock_nanosleep (clock_id=clock_id@entry=0, flags=flags@entry=0, req=0x7f2fb0fe8a60, rem=0x7f2fb0fe8a60) 1 __GI_epoll_pwait (epfd=100, events=0x7f2fb1fe79b0, maxevents=1024, timeout=-1, set=0x0) 1 __GI_epoll_pwait (epfd=105, events=0x7f2fb17e69b0, maxevents=1024, timeout=-1, set=0x0) 1 __GI_epoll_pwait (epfd=10, events=0x7fffefe7c9b0, maxevents=1024, timeout=-1, set=0x0) 1 __GI_epoll_pwait (epfd=110, events=0x7ebf93feba00, maxevents=1024, timeout=1000, set=0x0) 1 __GI_epoll_pwait (epfd=15, events=0x7fffef67b9b0, maxevents=1024, timeout=-1, set=0x0) 1 __GI_epoll_pwait (epfd=20, events=0x7fffeee7a9b0, maxevents=1024, timeout=-1, set=0x0) 1 __GI_epoll_pwait (epfd=25, events=0x7fffee6799b0, maxevents=1024, timeout=-1, set=0x0) 1 __GI_epoll_pwait (epfd=30, events=0x7fffede789b0, maxevents=1024, timeout=-1, set=0x0) 1 __GI_epoll_pwait (epfd=35, events=0x7fffed6779b0, maxevents=1024, timeout=-1, set=0x0) 1 __GI_epoll_pwait (epfd=40, events=0x7fffece769b0, maxevents=1024, timeout=-1, set=0x0) 1 __GI_epoll_pwait (epfd=45, events=0x7fafd7feb9b0, maxevents=1024, timeout=-1, set=0x0) 1 __GI_epoll_pwait (epfd=50, events=0x7fafd77ea9b0, maxevents=1024, timeout=-1, set=0x0) 1 __GI_epoll_pwait (epfd=55, events=0x7fafd6fe99b0, maxevents=1024, timeout=-1, set=0x0) 1 __GI_epoll_pwait (epfd=60, events=0x7fafd67e89b0, maxevents=1024, timeout=-1, set=0x0) 1 __GI_epoll_pwait (epfd=65, events=0x7fafd5fe79b0, maxevents=1024, timeout=-1, set=0x0) 1 __GI_epoll_pwait (epfd=70, events=0x7fafd57e69b0, maxevents=1024, timeout=-1, set=0x0) 1 __GI_epoll_pwait (epfd=75, events=0x7fafd4fe59b0, maxevents=1024, timeout=-1, set=0x0) 1 __GI_epoll_pwait (epfd=80, events=0x7f2fb3feb9b0, maxevents=1024, timeout=-1, set=0x0) 1 __GI_epoll_pwait (epfd=85, events=0x7f2fb37ea9b0, maxevents=1024, timeout=-1, set=0x0) 1 __GI_epoll_pwait (epfd=90, events=0x7f2fb2fe99b0, maxevents=1024, timeout=-1, set=0x0) 1 __GI_epoll_pwait (epfd=95, events=0x7f2fb27e89b0, maxevents=1024, timeout=-1, set=0x0)  | 
+
+### Стек главного потока (Thread 1), захват 1, момент A
+#0  _nova_idledump_tick (h=0x7ffff7e59a98) at <nova_rt>/fibers.h:4565
+#1  0x000055555557c2fc in uv.run_timers ()
+#2  0x0000555555580bfa in uv_run ()
+#3  0x0000555555567149 in _nova_pump_wait_once (loop=0x5555555ba960 <default_loop_struct>, deadline_ns=0) at <nova_rt>/fibers.h:3630
+#4  0x00005555555668ad in _nova_scope_deadline_run_once (deadline_ns=0) at <nova_rt>/fibers.h:4025
+#5  0x0000555555565a65 in nova_supervised_run_impl (q=0x7fffffffd5e8, tok=0x0) at <nova_rt>/fibers.h:4838
+#6  0x000055555555b2b9 in nova_supervised_run (q=0x7fffffffd5e8) at <nova_rt>/fibers.h:5098
+#7  0x000055555555a456 in main (argc=1, argv=0x7fffffffd9c8) at <build>/zz_p5.c:10581
+
+### Другой экземпляр (захват 4, отдельный запуск): один поток выполнял файбер
+Thread 26 (Thread 0x7fafd6ffd6c0 (LWP 1010150) "head_p5.bin"):
+#12 0x000055555556880c in nova_alloc (size=592) at <nova_rt>/nova_rt/alloc_boehm.c:346
+#13 0x0000555555560bce in nova_scope_alloc_slot (scope=0x7fffeff7afe8, co=0x7eaf8c404000) at <nova_rt>/nova_rt/fibers.h:1352
+#14 0x000055555555e823 in _nova_spawn_0 (_co=0x7eaf8c404000) at <build>/zz_p5.c:10395
+#15 0x000055555556a725 in _mco_main (co=0x7eaf8c404000) at <nova_rt>/nova_rt/minicoro.h:640
