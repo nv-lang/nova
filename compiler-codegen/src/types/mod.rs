@@ -47002,16 +47002,21 @@ enum BindingOrigin {
     /// исключение освобождает.
     BareLet,
     /// Форма (1) №672: `fn eat(consume r T)` — consume-параметр.
-    /// Вызывающий дизармит СВОЙ флаг при передаче, вызываемый не
-    /// чистит никогда — значит освобождать нельзя.
+    /// D432 rev-2: освобождается исключением, если у `T` эффект-ЧИСТЫЙ
+    /// `@cleanup` и тело — блок (см. `auto_cleanup_qualifies`); иначе —
+    /// строгое обязательство D133.
     FnParam,
     /// Форма (2) и arm-паттерн №667: биндинг из паттерна
     /// (`Ok(consume r) => …`, `while Some(consume r) = …`).
     Pattern,
     /// Форма (4) №672: `consume out = consume s { … }` — результат-
-    /// биндинг consume-области (`Stmt::ConsumeScope`).
+    /// биндинг consume-области (`Stmt::ConsumeScope`). D432 rev-2 (слово
+    /// владельца 2026-12-12): освобождается наравне с consume-параметром.
     ConsumeScopeResult,
-    /// Форма (5) №672: параметр замыкания / хендлер-опа.
+    /// Форма (5) №672: параметр замыкания / хендлер-опа. Флаг `consume`
+    /// есть в грамматике только у closure-full (`fn(consume v T) -> …`) и
+    /// trailing-fn, так что освобождение (D432 rev-2, слово владельца
+    /// 2026-12-12) — это всегда параметр замыкания.
     ClosureParam,
     /// `for consume x in …` — переменная consume-цикла (D156).
     /// В пятёрку №672 не входит, но кодоген её тоже не армит.
@@ -47022,8 +47027,23 @@ impl BindingOrigin {
     /// ЗЕРКАЛО `emit_c.rs::auto_cleanup_qualifies`: только bare
     /// `Stmt::Let` с `Pattern::Ident` получает от кодогена авто-cleanup,
     /// значит только она освобождается исключением D432 §2.
-    fn auto_cleanup_qualifies(self) -> bool {
-        matches!(self, BindingOrigin::BareLet)
+    ///
+    /// D432 rev-2 (владелец 2026-09-16) добавляет ТРИ позиции с одними
+    /// условиями: consume-ПАРАМЕТР функции, параметр замыкания и результат
+    /// consume-области. Условия — у типа эффект-чистый `@cleanup` (ПУСТАЯ
+    /// effect-row: fallible-`@cleanup` остаётся строго линейным, п.3-4),
+    /// тип неконтейнерный (кодоген армит запись только для простого типа,
+    /// `emit_c.rs::auto_cleanup_params`) и тело — блок (запись ставит
+    /// `enter_defer_scope`; у тела `=> expr` блока нет). `block_body` подаёт
+    /// вызывающий. Паттерн-биндинги и `for consume` остались строгими.
+    fn auto_cleanup_qualifies(self, cleanup_row: Option<&[TypeRef]>, gated: bool, block_body: bool) -> bool {
+        match self {
+            BindingOrigin::BareLet => true,
+            BindingOrigin::FnParam | BindingOrigin::ConsumeScopeResult | BindingOrigin::ClosureParam => {
+                block_body && !gated && cleanup_row.map_or(false, <[TypeRef]>::is_empty)
+            }
+            _ => false,
+        }
     }
 
     /// Текст для диагностики: чем заведён биндинг.
@@ -47213,6 +47233,9 @@ struct ConsumeCtx<'a> {
     /// проверка молча пропускается (см. PROGRESS-p315.md «Known scope
     /// narrowing»).
     current_fn_effects: Option<&'a [TypeRef]>,
+    /// D432 rev-2: тело текущей функции (замыкания) — блок, а не `=> expr`.
+    /// Кодоген ставит запись авто-cleanup только через `enter_defer_scope`.
+    fn_body_is_block: bool,
     /// #671 (2026-08-15): имена вариантов сумм, ПРИНИМАЮЩИХ аргументы
     /// (tuple/record-payload), плюс builtin `Ok`/`Err`/`Some`. Конструктор
     /// варианта ЗАБИРАЕТ владение аргументом (`Ok(r)` кладёт `r` в payload и
@@ -47277,6 +47300,7 @@ impl<'a> ConsumeCtx<'a> {
             guard_violations: Vec::new(),
             coerce_consumed_via: HashMap::new(),
             current_fn_effects: None,
+            fn_body_is_block: false,
             variant_ctor_names,
             module,
         }
@@ -48231,16 +48255,22 @@ impl<'a> ConsumeCtx<'a> {
             // №672 (2026-08-21, решение владельца) — ГЛАВНАЯ СТРОЧКА ПРАВКИ.
             // Исключение D432 §2 спрашивает ПРОИСХОЖДЕНИЕ биндинга, а не
             // транзиентный флаг вокруг ОДНОГО вызова (№667). Кодоген
-            // армит авто-`@cleanup` только для bare `Stmt::Let` с `Pattern::Ident`
-            // (`auto_cleanup_qualifies`), значит только такой биндинг вправе
+            // армит авто-`@cleanup` для bare `Stmt::Let` с `Pattern::Ident`
+            // (`auto_cleanup_qualifies`), значит такой биндинг вправе
             // молчать. Остальные четыре формы текли именно здесь.
+            // D432 rev-2: consume-ПАРАМЕТР с эффект-чистым `@cleanup` —
+            // вторая позиция, которую кодоген теперь тоже армит.
             let origin = self.origin_of(name);
             let d432_exempt = if provenance_disabled() {
                 // Прежнее поведение байт-в-байт: освобождались ВСЕ, кроме
                 // arm-паттерна (тогдашний `arm_pattern_exit_check`).
                 !matches!(origin, BindingOrigin::Pattern)
             } else {
-                origin.auto_cleanup_qualifies()
+                origin.auto_cleanup_qualifies(
+                    cleanup_row.map(|r| r.as_slice()),
+                    self.lin_reg.cleanup_arg_gates.contains_key(&ty),
+                    self.fn_body_is_block,
+                )
             };
             let is_auto_cleanup_eligible = cleanup_row.is_some() && d432_exempt;
             let leftover_at_exit = matches!(state, Some(VarState::Live) | Some(VarState::MaybeConsumed(_)));
@@ -48318,8 +48348,17 @@ impl<'a> ConsumeCtx<'a> {
                         format!(
                             "происхождение биндинга: {} — авто-`@cleanup` (D432 §2) \
                              ставится ТОЛЬКО на bare-биндинг `consume X = e` с \
-                             ident-паттерном, эта форма его не получает",
-                            origin.describe()),
+                             ident-паттерном, эта форма его не получает{}",
+                        origin.describe(),
+                        if matches!(origin,
+                            BindingOrigin::FnParam | BindingOrigin::ConsumeScopeResult | BindingOrigin::ClosureParam)
+                        {
+                            " (D432 rev-2: эта форма освобождается сама, только если \
+                             у её типа эффект-чистый `@cleanup`, тип неконтейнерный и тело — \
+                             блок)"
+                        } else {
+                            ""
+                        }),
                     ));
                 }
                 Some(VarState::MaybeConsumed(at)) => {
@@ -49830,6 +49869,7 @@ fn check_consume(module: &Module, errors: &mut Vec<Diagnostic>) {
                 // effects, consulted by `check_obligations_at_exit` against
                 // a leftover fallible-`@cleanup` binding's effect row.
                 ctx.current_fn_effects = Some(&f.effects);
+                ctx.fn_body_is_block = matches!(f.body, FnBody::Block(_));
                 // №598: приёмник этого метода — для проверки
                 // «заимствующий метод потребляет свой же приёмник».
                 ctx.self_recv = f.receiver.as_ref()
@@ -51860,20 +51900,26 @@ fn consume_walk_stmt(ctx: &mut ConsumeCtx, s: &Stmt, errors: &mut Vec<Diagnostic
 fn consume_walk_isolated_block(ctx: &mut ConsumeCtx, params: &[ClosureParamInfo],
                                b: &Block, errors: &mut Vec<Diagnostic>) {
     let saved = ctx.states.clone();
+    // D432 rev-2: this body is a block -- its entries get a scope.
+    let saved_block_body = std::mem::replace(&mut ctx.fn_body_is_block, true);
     let obligations_before = ctx.consume_obligations.clone();
     for p in params { declare_closure_param(ctx, p); }
     consume_walk_block(ctx, b, errors);
     check_and_clear_closure_param_obligations(ctx, &obligations_before, b.span, errors);
+    ctx.fn_body_is_block = saved_block_body;
     ctx.states = saved;
 }
 
 fn consume_walk_isolated_expr(ctx: &mut ConsumeCtx, params: &[ClosureParamInfo],
                               e: &Expr, errors: &mut Vec<Diagnostic>) {
     let saved = ctx.states.clone();
+    // D432 rev-2: an arrow body -- no scope for an entry, stay strictly linear.
+    let saved_block_body = std::mem::replace(&mut ctx.fn_body_is_block, false);
     let obligations_before = ctx.consume_obligations.clone();
     for p in params { declare_closure_param(ctx, p); }
     consume_walk_expr(ctx, e, errors);
     check_and_clear_closure_param_obligations(ctx, &obligations_before, e.span, errors);
+    ctx.fn_body_is_block = saved_block_body;
     ctx.states = saved;
 }
 

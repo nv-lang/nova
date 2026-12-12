@@ -2086,6 +2086,34 @@ pub struct CEmitter {
     /// that `Stmt::Let`, to arm the shield + `_active` flag with the exact
     /// C names declared in the prologue. `(block_id, entry_idx, init_c_type)`.
     auto_cleanup_arm_sites: HashMap<Span, (usize, usize, String)>,
+    /// D432 rev-2: `(nova name, C type)` of the current fn's `consume` params
+    /// whose type has an auto-cleanup-eligible `@cleanup` — set by
+    /// `emit_fn_scoped_inner` right before the body, taken by the NEXT
+    /// `enter_defer_scope` (the body's own block) which gives each the same
+    /// `DeferEntry` + flag a bare `consume X = e` gets.
+    pending_param_cleanups: Vec<(String, String)>,
+    /// D432 rev-2 п.1: plain type names whose registered `@cleanup` has an
+    /// EMPTY effect row — the only types a consume PARAMETER is auto-cleaned
+    /// for. Subset of `auto_cleanup_types` (gated containers excluded).
+    auto_cleanup_pure_types: HashSet<String>,
+    /// D432 rev-2: `(type_name, active_var)` of the param entries just declared
+    /// by `enter_defer_scope`; `emit_block_stmts_inner` drains it right after
+    /// the scope's setjmp to arm them (the params already own their values).
+    param_cleanup_arms: Vec<(String, String)>,
+    /// D432 rev-2, form (4): the consume-scope statements of the block being
+    /// entered whose RESULT binding (`consume out = consume s { … }`) gets an
+    /// entry -- keyed by the statement's span. `(active_var, C type of the
+    /// result)`. The statement site reads the type back (so the hoisted
+    /// pre-declaration and the real one agree) and arms the flag there.
+    auto_cleanup_scope_result_arms: HashMap<Span, (String, String)>,
+    /// Names of those result bindings: declared in the block prologue (the
+    /// FAIL/INTERRUPT run-site there names them), so the statement site must
+    /// not declare them a second time.
+    hoisted_scope_result_vars: HashSet<String>,
+    /// D432 rev-2, form (5): names of the `consume` params of the closure-full
+    /// literal being handed to `emit_lambda` right now -- `LambdaParam` has no
+    /// flag, so the dispatch arm passes them aside.
+    closure_consume_params: Vec<String>,
     /// Plan 217 / #1100: consume modes per DECLARATION (D432 §4 points 2-3 —
     /// the call-arg and receiver disarm ask the callee the checker resolved,
     /// `resolved_callees`; see `emit_c/consume_disarm_resolved.rs`).
@@ -3188,6 +3216,12 @@ impl CEmitter {
             auto_cleanup_generic: HashMap::new(),
             instance_method_sigs: HashMap::new(),
             auto_cleanup_arm_sites: HashMap::new(),
+            pending_param_cleanups: Vec::new(),
+            auto_cleanup_pure_types: HashSet::new(),
+            param_cleanup_arms: Vec::new(),
+            auto_cleanup_scope_result_arms: HashMap::new(),
+            hoisted_scope_result_vars: HashSet::new(),
+            closure_consume_params: Vec::new(),
             decl_consume_modes: Default::default(),
             consume_receiver_methods: HashMap::new(),
             zero_on_move_types: HashMap::new(),
@@ -6276,6 +6310,12 @@ impl CEmitter {
                                     .collect();
                                 if gated.is_empty() {
                                     self.auto_cleanup_types.insert(recv.type_name.clone());
+                                    // D432 rev-2 п.1: the consume-PARAMETER entry
+                                    // is for an effect-pure `@cleanup` ONLY (a
+                                    // fallible one stays strictly linear, D133).
+                                    if f.effects.is_empty() {
+                                        self.auto_cleanup_pure_types.insert(recv.type_name.clone());
+                                    }
                                 } else {
                                     self.auto_cleanup_generic
                                         .insert(recv.type_name.clone(), (gated, f.clone()));
@@ -16608,7 +16648,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         ),
                     };
                     let ctx = [("Nova_TimeoutError*".to_string(), ret_c_ty.clone())];
-                    self.emit_lambda(&legacy_params, &body_expr, Some(&ctx), sb.return_type.as_ref(), ohexpr.id)?
+                    self.note_closure_consume_params(&sb.params, &sb.body);
+                    let r = self.emit_lambda(&legacy_params, &body_expr, Some(&ctx), sb.return_type.as_ref(), ohexpr.id)?;
+                    self.closure_consume_params.clear();
+                    r
                 }
                 _ => self.emit_expr(ohexpr)?,
             };
@@ -30601,6 +30644,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             FnBody::External => {}
         }));
         let r = self.emit_fn_scoped_inner(f);
+        // D432 rev-2: also on the error path (`?` inside the body) — a fn that
+        // never reached its body must not leave its params pending for the
+        // next body (`main`/test/lambda bodies do not go through emit_fn_scoped_inner).
+        self.pending_param_cleanups.clear();
         self.leave_body();
         self.override_maps_scope_exit(ovr_saved, r.is_ok());
         r
@@ -31182,6 +31229,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         });
         let prev_promoted_locals = std::mem::take(&mut self.promoted_value_record_locals);
         let prev_promoted_prim_locals = std::mem::take(&mut self.promoted_primitive_locals);
+        // D432 rev-2: the body's own `enter_defer_scope` reads this. Set here,
+        // after the contract prologue (an expression there may open scopes of
+        // its own) and cleared in `emit_fn`, so no stale list outlives the fn.
+        self.pending_param_cleanups = self.auto_cleanup_params(f);
         // emit body — collect into _nova_result if ensures present
         // Plan 140.3: ensures gated INDEPENDENTLY from requires (has_contracts).
         let has_ensures = verifiable
@@ -32114,17 +32165,61 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         if !decl.consume { return None; }
         if !matches!(&decl.pattern, Pattern::Ident { .. }) { return None; }
         let init_c_type = self.infer_expr_c_type(&decl.value);
-        let type_name = self.debt_strip_nova_trim_start(&init_c_type);
-        let type_name = type_name
-            .strip_prefix("NovaValue_")
-            .map(|s| s.to_string())
-            .unwrap_or(type_name);
-        if self.auto_cleanup_types.contains(&type_name)
-            || self.auto_cleanup_generic_instance(&type_name).is_some()
-        {
+        if self.auto_cleanup_c_type_qualifies(&init_c_type) {
             Some(init_c_type)
         } else {
             None
+        }
+    }
+
+    /// D432 rev-2: does a C type name an auto-cleanup-eligible type (itself
+    /// registered, or a #1345 bound-gated container instantiation)? The type
+    /// test of `auto_cleanup_qualifies`, shared with the consume-PARAMETER
+    /// entry (`pending_param_cleanups`).
+    fn auto_cleanup_c_type_qualifies(&self, c_type: &str) -> bool {
+        let type_name = self.auto_cleanup_type_name(c_type);
+        self.auto_cleanup_types.contains(&type_name)
+            || self.auto_cleanup_generic_instance(&type_name).is_some()
+    }
+
+    /// The plain Nova type name behind a C type as `infer_expr_c_type` /
+    /// `type_ref_to_c` spell it.
+    fn auto_cleanup_type_name(&self, c_type: &str) -> String {
+        let type_name = self.debt_strip_nova_trim_start(c_type);
+        type_name
+            .strip_prefix("NovaValue_")
+            .map(|s| s.to_string())
+            .unwrap_or(type_name)
+    }
+
+    /// D432 rev-2: the `consume` params of `f` that get an auto-cleanup entry
+    /// — declared `consume`, type a plain one whose `@cleanup` is
+    /// effect-pure (`auto_cleanup_pure_types`). `(nova name, C type)`.
+    fn auto_cleanup_params(&self, f: &FnDecl) -> Vec<(String, String)> {
+        f.params.iter()
+            .filter(|p| p.consume)
+            .filter_map(|p| {
+                let c_type = self.type_ref_to_c(&p.ty).ok()?;
+                self.auto_cleanup_pure_types
+                    .contains(&self.auto_cleanup_type_name(&c_type))
+                    .then(|| (p.name.clone(), c_type))
+            })
+            .collect()
+    }
+
+    /// D432 rev-2: arm the param entries `enter_defer_scope` just declared —
+    /// same two lines `emit_auto_cleanup_arm` emits for a bare `consume X = e`
+    /// (ResourceTrace enter-event, then `_active = 1`). Runs after the scope's
+    /// setjmp: a param already owns its value on entry, there is no
+    /// partial-init window to wait for.
+    fn emit_param_auto_cleanup_arm(&mut self) {
+        for (type_name, active_var) in std::mem::take(&mut self.param_cleanup_arms) {
+            if self.effect_schemas.contains_key("ResourceTrace") {
+                self.line(&format!(
+                    "if (_nova_handler_ResourceTrace) {{ Nova_ResourceTrace_on_resource_enter(nova_str_from_cstr(\"{}\")); }}",
+                    type_name));
+            }
+            self.line(&format!("{} = 1;  /* D432 rev-2: consume-param auto-cleanup armed */", active_var));
         }
     }
 
@@ -32590,17 +32685,45 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     }
 
     fn enter_defer_scope(&mut self, block: &Block, is_loop_body: bool) -> usize {
-        if !Self::block_has_defers(block) && !self.block_has_auto_cleanup_lets(block) {
+        // D432 rev-2: this body's `consume` params of an effect-pure-cleanup
+        // type force the scope too — they get the first entries (so they run
+        // LAST, after every binding the body declared).
+        let param_cleanups = std::mem::take(&mut self.pending_param_cleanups);
+        let scope_results = self.block_has_auto_cleanup_scope_results(block);
+        if !Self::block_has_defers(block) && !self.block_has_auto_cleanup_lets(block)
+            && param_cleanups.is_empty() && !scope_results
+        {
             return 0;
         }
         self.defer_block_counter += 1;
         let block_id = self.defer_block_counter;
         let mut entries: Vec<DeferEntry> = Vec::new();
-        let mut idx = 0usize;
+        for (nova_binding, init_c_type) in &param_cleanups {
+            entries.push(self.existing_auto_cleanup_entry(nova_binding, init_c_type, "_p", true));
+        }
+        let mut idx = entries.len();
         // #1341: see `prescan_declare_let` -- the scan sees the block's earlier
         // locals, in emission order; undone after the loop.
         let mut prescan_shadowed: Vec<(String, Option<String>, String)> = Vec::new();
         for s in &block.stmts {
+            // D432 rev-2, form (4): the result binding of a consume scope
+            // (`consume out = consume s { … }`) gets the same entry. Its C
+            // variable is pre-declared here too -- the FAIL/INTERRUPT run-site
+            // below names it -- and the statement site only assigns into it.
+            if let Stmt::ConsumeScope { span, binding, init, body, result: Some(r), .. } = s {
+                if let Some(res_c_type) = self.auto_cleanup_scope_result_c_type(binding, init, body) {
+                    let name_c = Self::mangle_field_name(&r.name);
+                    self.line(&format!("{} {};  /* D432 rev-2: hoisted for auto-cleanup FAIL/INTERRUPT run-site */",
+                        res_c_type, name_c));
+                    self.register_frame_name(name_c.clone(), res_c_type.clone());
+                    self.hoisted_scope_result_vars.insert(r.name.clone());
+                    let entry = self.existing_auto_cleanup_entry(&r.name, &res_c_type, "", false);
+                    self.auto_cleanup_scope_result_arms.insert(*span, (entry.active_var.clone(), res_c_type));
+                    entries.push(entry);
+                    idx += 1;
+                    continue;
+                }
+            }
             // Plan 173 Ф.1 (#4): only plain `defer` remains (D189).
             // Plan 217 (гибрид C): bare auto-cleanup-eligible `consume X = e;`
             // gets its OWN entry too (`consume_policy: Some`) — same per-
@@ -33058,6 +33181,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             intframe_popped_var,
             is_loop_body,
         });
+        // D432 rev-2: arm the param entries here -- past both setjmps, on
+        // the normal path, before any statement of the body runs.
+        self.emit_param_auto_cleanup_arm();
         block_id
     }
 
@@ -34824,6 +34950,94 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // отдельный от заведения флага и от постановки defer'а шаг, который
         // форма `spawn consume a, b { … }` и пропустила (№456/№480).
         Ok(())
+    }
+
+    /// D432 rev-2: the `DeferEntry` for a binding that already exists when
+    /// its scope is entered, of an effect-pure `@cleanup` type -- the record
+    /// the prologue scan builds for a bare `consume X = e` (same
+    /// `ConsumePolicy`, same three volatile locals declared here, before the
+    /// scope's setjmp). Two users:
+    /// * a consume PARAMETER (`fn eat(consume r T)`, a closure's too) --
+    ///   `flag_suffix` is `_p`: a consumed param may be re-bound by a
+    ///   `consume r = …` in the SAME block, and two same-named flags in one C
+    ///   scope would not compile. `arm_now`: the param already owns its value,
+    ///   so the scope arms it on entry.
+    /// * the RESULT of a consume scope (`consume out = consume s { … }`) --
+    ///   the let's own flag name; armed by the statement site, once the tail
+    ///   value is in the binding.
+    fn existing_auto_cleanup_entry(&mut self, nova_binding: &str, c_type: &str,
+        flag_suffix: &str, arm_now: bool) -> DeferEntry
+    {
+        let active_var = format!("_defer_{}{}_active", Self::mangle_field_name(nova_binding), flag_suffix);
+        let prevdl_var = format!("_defer_{}{}_prevdl", Self::mangle_field_name(nova_binding), flag_suffix);
+        let ccount_var = format!("_defer_{}{}_ccount", Self::mangle_field_name(nova_binding), flag_suffix);
+        let type_name = self.auto_cleanup_type_name(c_type);
+        let c_binding = if c_type.starts_with("NovaValue_") && !c_type.ends_with('*') {
+            format!("(&{})", Self::mangle_field_name(nova_binding))
+        } else {
+            Self::mangle_field_name(nova_binding)
+        };
+        // volatile: written after the scope's setjmp and read on its longjmp
+        // landing (C11 7.13.2.1p3, registry 221.1 No.691).
+        self.line(&format!("volatile int {} = 0;", active_var));
+        self.line(&format!("volatile int64_t {} = 0;", prevdl_var));
+        self.line(&format!("volatile int {} = 0;", ccount_var));
+        if arm_now {
+            self.param_cleanup_arms.push((type_name.clone(), active_var.clone()));
+        }
+        DeferEntry {
+            active_var,
+            body: Expr::new(ExprKind::UnitLit, Span::default()),
+            outcome_binding: None,
+            consume_policy: Some(ConsumePolicy {
+                type_name,
+                c_binding,
+                prev_deadline_var: prevdl_var,
+                has_resource_trace: self.effect_schemas.contains_key("ResourceTrace"),
+                count_var: ccount_var,
+                // Same literal as the let entry: cancel-shield yes, watchdog no.
+                threshold_var: "0".to_string(),
+                nova_binding: Some(nova_binding.to_string()),
+                re_consume: false,
+            }),
+        }
+    }
+
+    /// D432 rev-2, form (4): the C type of the result binding of
+    /// `consume out = consume s { … }` when that type is effect-pure-cleanup
+    /// -- the same type choice the statement site makes when it declares the
+    /// binding (bare tail `s` -> type of `s`; other tail -> the tail's type;
+    /// no tail -> nothing to own).
+    fn auto_cleanup_scope_result_c_type(&self, binding: &str, init: &Expr, body: &Block) -> Option<String> {
+        let trailing = body.trailing.as_ref()?;
+        let c_type = if matches!(&trailing.kind, ExprKind::Ident(n) if n == binding) {
+            self.infer_expr_c_type(init)
+        } else {
+            let t = self.infer_expr_c_type(trailing);
+            if t.is_empty() { return None; }
+            t
+        };
+        self.auto_cleanup_pure_types
+            .contains(&self.auto_cleanup_type_name(&c_type))
+            .then_some(c_type)
+    }
+
+    fn block_has_auto_cleanup_scope_results(&self, block: &Block) -> bool {
+        block.stmts.iter().any(|s| matches!(s,
+            Stmt::ConsumeScope { binding, init, body, result: Some(_), .. }
+                if self.auto_cleanup_scope_result_c_type(binding, init, body).is_some()))
+    }
+
+    /// D432 rev-2, form (5): remember which params of the closure-full literal
+    /// about to reach `emit_lambda` are `consume` (block body only -- an
+    /// arrow body has no scope to put the entry in, and the checker keeps it
+    /// strictly linear).
+    fn note_closure_consume_params(&mut self, params: &[crate::ast::Param], body: &FnBody) {
+        self.closure_consume_params = if matches!(body, FnBody::Block(_)) {
+            params.iter().filter(|p| p.consume).map(|p| p.name.clone()).collect()
+        } else {
+            Vec::new()
+        };
     }
 
     /// Plan 217 (D-новый, гибрид C): thin wrapper around `emit_stmt_inner`.
@@ -36843,7 +37057,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             // defer-kernel also aligns impl to spec: `@cleanup` now runs on `interrupt`
             // (D314 §2) and on early `return`/`break`/`continue` — the ex-monolith
             // skipped both (raw `return`/no interrupt-frame).
-            Stmt::ConsumeScope { binding, type_annot: _, init, body, re_consume, result, .. } => {
+            Stmt::ConsumeScope { span, binding, type_annot: _, init, body, re_consume, result, .. } => {
                 let init_c_type = self.infer_expr_c_type(init);
                 let init_c_code = self.emit_expr(init)?;
                 // Plan 217 BUGFIX (folder-CU regression, `d188_reconsume_
@@ -36921,7 +37135,28 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     } else {
                         "nova_int".to_string()
                     };
-                    self.line(&format!("{} {};", res_ty, Self::mangle_field_name(&r.name)));
+                    // D432 rev-2, form (4): a result of an effect-pure-cleanup
+                    // type was given its entry (and its C declaration) by the
+                    // block prologue. Its type is the prologue's, so the two
+                    // declarations cannot disagree; a type that qualifies
+                    // HERE but did not THERE is a leak the checker would not
+                    // report -- refuse loudly instead.
+                    let res_ty = match self.auto_cleanup_scope_result_arms.get(span) {
+                        Some((_, hoisted_ty)) => hoisted_ty.clone(),
+                        None => {
+                            if self.auto_cleanup_pure_types
+                                .contains(&self.auto_cleanup_type_name(&res_ty))
+                            {
+                                return Err(format!(
+                                    "D432 rev-2: the consume-scope result `{}` is of an auto-cleanup type the block prologue could not type -- refusing to emit it without a cleanup entry",
+                                    r.name));
+                            }
+                            res_ty
+                        }
+                    };
+                    if !self.hoisted_scope_result_vars.contains(&r.name) {
+                        self.line(&format!("{} {};", res_ty, Self::mangle_field_name(&r.name)));
+                    }
                     self.var_types.insert(r.name.clone(), res_ty);
                 }
                 self.line(&format!("/* Plan 173 Ф.2.B3-merge: consume {} = ... {{ ... }} */", binding));
@@ -37136,6 +37371,17 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     match result {
                         Some(r) => self.line(&format!("{} = {};", Self::mangle_field_name(&r.name), v)),
                         None => self.line(&format!("(void)({});", v)),
+                    }
+                    // D432 rev-2, form (4): the tail value is now in the
+                    // binding -- arm its auto-cleanup (partial-init safety:
+                    // not earlier, the tail itself may have thrown).
+                    if let Some((active_var, type_name)) = self.auto_cleanup_scope_result_arms.remove(span) {
+                        if self.effect_schemas.contains_key("ResourceTrace") {
+                            self.line(&format!(
+                                "if (_nova_handler_ResourceTrace) {{ Nova_ResourceTrace_on_resource_enter(nova_str_from_cstr(\"{}\")); }}",
+                                type_name));
+                        }
+                        self.line(&format!("{} = 1;  /* D432 rev-2: consume-scope result auto-cleanup armed */", active_var));
                     }
                 }
                 // План 253.4 Ф.1: снимать запись отдельным `pop` больше не
@@ -41075,13 +41321,17 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         "closure-full cannot be `external` — only named fn"
                     ),
                 };
-                self.emit_lambda(
+                // D432 rev-2, form (5): `LambdaParam` carries no `consume`.
+                self.note_closure_consume_params(&sb.params, &sb.body);
+                let r = self.emit_lambda(
                     &legacy_params,
                     &body_expr,
                     None,
                     sb.return_type.as_ref(),
                     expr.id,
-                )
+                );
+                self.closure_consume_params.clear();
+                r
             }
             ExprKind::With { bindings, body } => {
                 self.emit_with(bindings, body)
@@ -58959,6 +59209,20 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 }
             }
         }
+        // D432 rev-2, form (5): this closure's `consume` params of an
+        // effect-pure-cleanup type become the body scope's param entries.
+        let closure_param_cleanups: Vec<(String, String)> = {
+            let names = std::mem::take(&mut self.closure_consume_params);
+            params.iter().zip(&param_c_tys)
+                .filter(|(p, _)| names.contains(&p.name))
+                .filter_map(|(p, t)| {
+                    self.auto_cleanup_pure_types.contains(&self.auto_cleanup_type_name(t))
+                        .then(|| (p.name.clone(), t.clone()))
+                })
+                .collect()
+        };
+        let saved_pending_param_cleanups =
+            std::mem::replace(&mut self.pending_param_cleanups, closure_param_cleanups);
         let clo_scope = self.enter_capture_body(&params.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), !free_vars.is_empty(), |bd, fr| crate::free_idents::collect_truly_free_idents(body, bd, fr)); // #1441
         // The closure body is its own C function: its free vars resolve through
         // `_env` (locals unpacked above), never through the enclosing spawn ctx
@@ -58966,6 +59230,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         let prev_spawn_caps = std::mem::replace(&mut self.current_spawn_captures, None);
         let prev_spawn_by_value = std::mem::replace(&mut self.current_spawn_capture_by_value, None);
         let body_val = self.emit_expr_in_place(body, &ret_c_ty)?;
+        self.pending_param_cleanups = saved_pending_param_cleanups;
         self.current_spawn_captures = prev_spawn_caps;
         self.current_spawn_capture_by_value = prev_spawn_by_value;
         if ret_c_ty == "nova_unit" {

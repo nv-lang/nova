@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// EXPECT_STDOUT kept: 20
+// EXPECT_STDOUT closed: 31
+// EXPECT_STDOUT passed on: 51
+// EXPECT_STDOUT escaped then left: 61
+// EXPECT_STDOUT escaped then closed: 62
+//
+// #672 form (4) under D432 rev-2 (owner, 2026-09-16; extended to this form
+// by the owner on 2026-12-12): the RESULT binding of a consume scope
+// (`consume out = consume s { … }`) of a type whose `@cleanup` is
+// effect-pure is released on its own, by the same record as a consume
+// parameter. Until this fix the codegen declared `out` bare -- nobody owned
+// the scope's result. This file was that negative fixture
+// (m672_form4_consume_scope_result_leak_neg).
+//
+// The resource counts its own releases: `@cleanup` adds 10, an explicit
+// `@close()` adds 1. `s` and `out` share the counter, so each cell counts
+// BOTH values: `s` at its block's exit, `out` where its own ownership ends.
+module standalone.m672_form4_consume_scope_result_auto_cleanup
+
+import std.runtime.sync.{AtomicIntCell}
+
+type M672S4 consume { tag int, hits AtomicIntCell }
+
+fn M672S4 consume @cleanup(_outcome ScopeOutcome) -> () { @hits.fetch_add(10) }
+
+fn M672S4 consume @close() -> () { @hits.fetch_add(1) }
+
+fn M672S4 @share() -> M672S4 => { tag: @tag * 10, @hits }
+
+// The value is handed on: the giver is disarmed, the last owner cleans once.
+fn m672_sink(consume r M672S4) -> () {
+    assert(r.tag == 70)
+}
+
+fn m672_cell(hits AtomicIntCell, label str) {
+    println("${label}: ${hits.load()}")
+}
+
+// Each cell is its own function: a result left with the block lives to the
+// end of the block that owns it, so the count is read after the return.
+fn m672_cell_kept(hits AtomicIntCell) -> () {
+    // A fresh result nobody releases: `s` at its block's exit, then `out`.
+    consume s = M672S4 { tag: 7, hits }
+    consume out = consume s { s.share() }
+    assert(out.tag == 70)
+}
+
+fn m672_cell_closed(hits AtomicIntCell) -> () {
+    // An explicit release is the release.
+    consume s = M672S4 { tag: 7, hits }
+    consume out = consume s { s.share() }
+    out.close()
+}
+
+fn m672_cell_passed_on(hits AtomicIntCell) -> () {
+    // Handed to a consume parameter: cleaned there, once.
+    consume s = M672S4 { tag: 7, hits }
+    consume out = consume s { s.share() }
+    m672_sink(out)
+}
+
+fn m672_cell_escaped(hits AtomicIntCell) -> () {
+    // The scope hands `s` itself out: `s`'s block cleanup is disarmed, and
+    // the result binding -- not the block -- releases it.
+    consume s = M672S4 { tag: 7, hits }
+    consume out = consume s { s }
+    assert(out.tag == 7)
+}
+
+fn m672_cell_escaped_closed(hits AtomicIntCell) -> () {
+    consume s = M672S4 { tag: 7, hits }
+    consume out = consume s { s }
+    out.close()
+}
+
+fn main() {
+    ro hits = AtomicIntCell.new(0)
+
+    m672_cell_kept(hits)
+    m672_cell(hits, "kept")
+
+    m672_cell_closed(hits)
+    m672_cell(hits, "closed")
+
+    m672_cell_passed_on(hits)
+    m672_cell(hits, "passed on")
+
+    m672_cell_escaped(hits)
+    m672_cell(hits, "escaped then left")
+
+    m672_cell_escaped_closed(hits)
+    m672_cell(hits, "escaped then closed")
+}

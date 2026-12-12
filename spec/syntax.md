@@ -421,11 +421,13 @@ Do not use them for other purposes.
   `Cleanup` container's cleanup goes from the last to the first, LIFO like `defer` (D161).
 - **Automatic cleanup.** If the type declares an effect-free
   `@cleanup`, the compiler inserts a cleanup call for a single-name
-  `consume x = expr` binding or a `consume` parameter. The call runs
-  on exit if the binding still owns the resource. The parameter rule
-  leaves automatic cleanup of a `consume` receiver open. Bindings
-  from `while Pat = expr` and consume scope results still carry the
-  consume obligation, as do typed closure and handler operation parameters.
+  `consume x = expr` binding, a `consume` parameter of a function or
+  of a closure (`fn(consume v T) -> …`), or the result binding of a
+  consume scope (`out` in `consume out = consume s { … }`). The call
+  runs on exit if the binding still owns the resource. The parameter
+  rule leaves automatic cleanup of a `consume` receiver open.
+  Bindings from `while Pat = expr` still carry the consume
+  obligation. Handler operation parameters cannot declare `consume`.
   [D133](decisions/02-types.md#current-d133) →
   [D432](decisions/02-types.md#current-d432)
 - **Read-only access through an alias.** If a local binding refers to

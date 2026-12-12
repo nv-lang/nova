@@ -1,0 +1,31 @@
+// EXPECT_COMPILE_ERROR D133-not-consumed
+//
+// #672 form (4), the negative control of D432 rev-2 (extended to this form
+// by the owner on 2026-12-12): the result binding of a consume scope is
+// released on its own ONLY when ITS type declares an effect-pure `@cleanup`.
+// The scope's owner must have one (`consume s { … }` requires Cleanup, that
+// is E_D188_NOT_CLEANUP), but the scope may hand out a value of another
+// type: a result with no `@cleanup` stays strictly linear, and leaving it
+// unreleased is an error exactly as before. This file must stay red.
+module neg.m672_form4_consume_scope_result_no_cleanup_neg
+
+// The scope's owner: effect-pure cleanup.
+type M672S4C consume { tag int }
+
+// The scope's result: no `@cleanup` at all.
+type M672NC4 consume { tag int }
+
+fn M672S4C consume @cleanup(_outcome ScopeOutcome) -> () { @close() }
+
+fn M672S4C consume @close() -> () { () }
+
+fn M672NC4 consume @close() -> () { () }
+
+fn M672S4C @plain() -> M672NC4 => { tag: @tag * 10 }
+
+// nova:expect D133-not-consumed -- the RESULT type has no `@cleanup`, so the consume-scope result `out` gets no auto-cleanup under D432 rev-2; the diagnostic sits at the scope exit, i.e. this body (#672 form 4)
+fn main() {
+    consume s = M672S4C { tag: 7 }
+    consume out = consume s { s.plain() }
+    assert(out.tag == 70)
+}

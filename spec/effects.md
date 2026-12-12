@@ -141,7 +141,10 @@ that effect in its signature. For a private function, the compiler can
 infer direct effects from the body. The compiler counts the effects of
 an inserted `@cleanup` call as direct effects of the function that
 owns the resource. If the cleanup can fail, the signature must account
-for the corresponding `Fail[E]`.
+for the corresponding `Fail[E]`. A `consume` parameter of a function or
+closure, and the result binding of a consume scope, are cleaned the same
+way; the rule that admits them requires an effect-free `@cleanup`, so
+their inserted call adds nothing to the signature.
 [D28](decisions/04-effects.md#current-d28) · [D62](decisions/04-effects.md#current-d62) ·
 [D432](decisions/02-types.md#current-d432)
 

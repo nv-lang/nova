@@ -16,8 +16,9 @@ the transfer. Introduce a local owned binding with `consume x = expr`.
 If a binding carries a consume obligation, consume or transfer its
 value on every exit path. If the type declares an effect-free
 `@cleanup`, the compiler inserts a cleanup call for a single-name
-`consume x = expr` binding or a `consume` parameter. The call runs
-on exit if the binding still owns the resource.
+`consume x = expr` binding, a `consume` parameter of a function or
+closure, or the result binding of a consume scope. The call runs on
+exit if the binding still owns the resource.
 [D133](decisions/02-types.md#current-d133) → [D432](decisions/02-types.md#current-d432)
 
 ## Scope cleanup

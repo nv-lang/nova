@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// EXPECT_STDOUT kept: 10
+// EXPECT_STDOUT closed: 11
+// EXPECT_STDOUT passed on: 21
+//
+// #672 form (5) under D432 rev-2 (extended to this form by the owner on
+// 2026-12-12): the `consume` PARAMETER of a closure (`fn(consume v T) -> …`)
+// of a type whose `@cleanup` is effect-pure is released at the end of the
+// closure's body, by the same record as a function's consume parameter.
+// Until this fix the checker demanded an explicit release. This file was
+// that negative fixture (m672_form5_closure_param_leak_neg).
+//
+// The resource counts its own releases: `@cleanup` adds 10, an explicit
+// `@close()` adds 1.
+module standalone.m672_form5_closure_param_auto_cleanup
+
+import std.runtime.sync.{AtomicIntCell}
+
+type M672C5 consume { tag int, hits AtomicIntCell }
+
+fn M672C5 consume @cleanup(_outcome ScopeOutcome) -> () { @hits.fetch_add(10) }
+
+fn M672C5 consume @close() -> () { @hits.fetch_add(1) }
+
+fn m672_sink(consume r M672C5) -> () {
+    assert(r.tag == 5)
+}
+
+fn m672_cell(hits AtomicIntCell, label str) {
+    println("${label}: ${hits.load()}")
+}
+
+fn main() {
+    ro hits = AtomicIntCell.new(0)
+
+    // Left unconsumed at the end of the closure's body.
+    ro keep = fn(consume v M672C5) -> () {
+        assert(v.tag == 5)
+    }
+    keep(M672C5 { tag: 5, hits })
+    m672_cell(hits, "kept")
+
+    // An explicit release is the release.
+    ro release = fn(consume v M672C5) -> () {
+        v.close()
+    }
+    release(M672C5 { tag: 5, hits })
+    m672_cell(hits, "closed")
+
+    // Handed on from the closure: the last owner cleans, once.
+    ro hand_on = fn(consume v M672C5) -> () {
+        m672_sink(v)
+    }
+    hand_on(M672C5 { tag: 5, hits })
+    m672_cell(hits, "passed on")
+}
