@@ -16,6 +16,7 @@
 
 module main
 
+import std.concurrency.nvchan.{Chan}
 import ./domain.{Source, Report}
 import ./app.{Emit, null_emit}
 import ./app.{aggregate, weather_demo_sources, WEATHER_BUDGET_MS, health_demo_sources, HEALTH_BUDGET_MS, chaos_variant}
@@ -208,11 +209,8 @@ fn snapshot_body(legend str, mode str, seed int) Time -> ServerResponse {
 // ── GET /api/events: SSE replay of the run's Emit timeline ─────────────────
 
 // One recorded `Emit` op, timestamped relative to the run's own start.
-// Sent over a `Channel` (lane ops fire from worker fibers — a bare `mut`
+// Sent over a `Chan` (lane ops fire from worker fibers — a bare `mut`
 // capture would be a data race) and drained only after `run_net` returns.
-// Deliberately a heap record (not `value`): `Channel[T].try_send` needs a
-// word-safe payload — a multi-field value-record is not word-safe, a heap
-// record is always a pointer and fits in one word.
 // `kind` is `#serde(skip)` — the SSE event name carries it.
 // `error` is renamed (Rust-field `err`, wire `"error"`) and skipped when empty.
 /// SSE `replay_info` payload — replay timing metadata for the client player.
@@ -236,7 +234,9 @@ type EmitRecord {
 /// to the ambient runtime default.
 fn events_body(legend str, mode str, seed int) Time -> ServerResponse {
     ro t0 Monotonic = Monotonic.now()
-    ro (tx, rx) = Channel[EmitRecord].new(256)
+    ro channel = Chan[EmitRecord].new(256)
+    ro tx = channel.tx
+    ro rx = channel.rx
     ro rr = with Emit = effect Emit {
         lane_started(id str, idx int) -> () {
             ro t_ms = Monotonic.now().elapsed_since(t0).millis() as int

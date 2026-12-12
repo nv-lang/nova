@@ -32,6 +32,7 @@
 
 module std.os
 
+import std.concurrency.nvchan.{Chan}
 import std.io.{IoError, ErrorKind}
 import std.io.{read_to_end}
 import std.time.duration.{Duration}
@@ -329,9 +330,12 @@ export fn Command @output() Proc -> Result[Output, IoError] {
     }
     // The stderr fiber reports through two plain channels (bytes, raw OS code): a
     // `Channel[Result[[]u8, IoError]]` corrupted the received value (registry #1858).
-    // The canonical `(tx, rx)` destructuring: the sender is captured `ro` by the fiber.
-    ro (bytes_tx, bytes_rx) = Channel[[]u8].new(1)
-    ro (code_tx, code_rx) = Channel[int].new(1)
+    ro bytes_channel = Chan[[]u8].new(1)
+    ro bytes_tx = bytes_channel.tx
+    ro bytes_rx = bytes_channel.rx
+    ro code_channel = Chan[int].new(1)
+    ro code_tx = code_channel.tx
+    ro code_rx = code_channel.rx
     mut out_res Result[[]u8, IoError] = Err(output_missing("output: not read"))
     supervised {
         spawn consume e = se {

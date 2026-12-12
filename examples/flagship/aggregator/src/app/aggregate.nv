@@ -14,6 +14,7 @@
 
 module app
 
+import std.concurrency.nvchan.{Chan}
 import ../domain.{Source, SourceData, AggError, TaskStatus, TaskResult, Report}
 import std.net.{SocketAddr, TcpStream}
 
@@ -73,7 +74,9 @@ fn fetch_guarded(source Source, shared_deadline Monotonic, idx int) Net Time Emi
     ro t0 = Monotonic.now()
     ro sid = source.id
     Emit.lane_started(sid, idx)
-    ro { tx, rx } = Channel[TaskStatus].new(1)
+    ro channel = Chan[TaskStatus].new(1)
+    ro tx = channel.tx
+    ro rx = channel.rx
     // Plan 238 (D441 §3, модель памяти между файберами): `with Fail[T]`
     // handler исполняется В ФАЙБЕРЕ падающей операции, не вызывающего
     // scope'а — mut-флаг там был бы гонкой (E_HANDLER_MUT_CAPTURE_IN_FIBER).

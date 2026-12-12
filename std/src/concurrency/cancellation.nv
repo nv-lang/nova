@@ -33,6 +33,8 @@
 
 module concurrency.cancellation
 
+import std.concurrency.nvchan.{Chan}
+
 // NB: std.testing.handlers НЕ импортируется здесь — handlers.nv
 // `mut_clock(start)` обращается к `d.nanos` где d приходит как
 // `nova_int ms` из runtime Time effect signature (schema mismatch
@@ -72,7 +74,9 @@ export fn race2[T](a fn() forbid Exclusive -> T, b fn() forbid Exclusive -> T) -
     // is_cancelled()-проверкой) был настоящим TOCTOU-race: оба могли
     // пройти проверку и писать одновременно. Канал cap 2 (оба могут
     // успеть try_send без блокировки); FIFO-порядок канала = first-wins.
-    ro (tx, rx) = Channel[T].new(2)
+    ro channel = Chan[T].new(2)
+    ro tx = channel.tx
+    ro rx = channel.rx
 
     supervised(cancel: tok) {
         spawn {

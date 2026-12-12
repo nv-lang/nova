@@ -14,9 +14,11 @@
 
 module std.net
 
+import std.concurrency.nvchan.{Chan}
+
 test "net2/pingpong: плотное чередование write→read на одном сокете (TLS-pump паттерн)" {
     with Net = real_net() {
-        ro ch_port = Channel[int].new(1)
+        ro ch_port = Chan[int].new(1)
         supervised {
             // Сервер: на каждый принятый байтовый пакет отвечает пакетом —
             // строгий ping-pong, каждый цикл = write и read впритык.
@@ -71,8 +73,8 @@ test "net2/pingpong: плотное чередование write→read на о�
 
 test "net2/pingpong: две независимые пары пинг-понгуют конкурентно (4 фибры)" {
     with Net = real_net() {
-        ro ch_a = Channel[int].new(1)
-        ro ch_b = Channel[int].new(1)
+        ro ch_a = Chan[int].new(1)
+        ro ch_b = Chan[int].new(1)
         supervised {
             // Пара A: сервер (bind+accept+echo-loop в своей фибре).
             spawn {
