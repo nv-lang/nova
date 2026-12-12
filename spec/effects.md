@@ -219,7 +219,8 @@ for a protected field must come from the receiver’s associated `ro`
 field of type `Mutex`. A borrowed
 alias cannot escape in an effect payload.
 A checked contract also carries the end of existing views when a wait
-temporarily releases their associated `Mutex`.
+temporarily releases their associated `Mutex`. A reachable shallow copy
+still holds its mutable aliases when a call claims to transfer ownership.
 
 [D446](decisions/06-concurrency.md#current-d446) ·
 [D493](decisions/04-effects.md#current-d493) · [D63](decisions/04-effects.md#current-d63).

@@ -184,7 +184,11 @@ parameter attribute precedes its unnamed type. A result written
 A protected value can leave the lock as an
 independent copy, a value proven safe to share, or an ownership transfer
 that leaves valid replacement state before unlock. Copying a handle that
-retains a mutable alias does not create an independent copy.
+retains a mutable alias does not create an independent copy. Ordinary value
+copies follow D32. A shallow wrapper copy can still hold the old mutable
+graph after a field is replaced in the original wrapper. A copied mutex
+handle gives no proof that the wrappers share one protected location.
+An independent clone follows D230 and its checked implementation contract.
 [D446](decisions/06-concurrency.md#current-d446)
 
 ## Parallel loops
