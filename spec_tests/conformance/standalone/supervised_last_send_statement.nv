@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT child got 7
+// ENV NOVA_MAXPROCS=1
+//
+// Registry 221.1, `supervised` with a `send` as its last statement (owner's
+// decision of 2026-12-09). `send` returns `bool`, so the emitter took it
+// for the VALUE of the scope and ran it after the join of the children
+// (D414 §4). The child waited in `recv` for that send, the join waited for
+// the child: a hang, 20 runs out of 20. A scope whose value is discarded
+// has no value: its last expression is a statement and runs BEFORE the
+// join. The steps are separated by channels only, no sleep; the child
+// answers on `ack`, so a child that never ran cannot pass.
+
+module standalone.supervised_last_send_statement
+
+import std.concurrency.nvchan.{Chan}
+
+fn receiver(rx ChanRx[int], ack ChanTx[int]) -> () {
+    match rx.recv() {
+        Some(_) => { ack.send(7) }
+        None => { ack.send(-1) }
+    }
+}
+
+fn main() Io -> () {
+    ro ch = Chan[int].new(1)
+    ro ack = Chan[int].new(1)
+    supervised {
+        spawn { receiver(ch.rx, ack.tx) }
+        ch.tx.send(1)
+    }
+    match ack.rx.recv() {
+        Some(v) => { println("child got ${v}") }
+        None => { println("child got nothing") }
+    }
+}

@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// A probe, not a corpus fixture (registry 221.1, the codegen entry, item 4):
+// an nvchan reached through a variable of the bench scope does not reach C.
+// `nova check` passes; `nova bench run` stops in the C compiler with
+// «no member named 'tx' in 'struct Nova_Chan____nova_int'» — the captured
+// variable is read as the channel value, not the pair. Seen on the tree
+// before the Vela rework (91266613e) and on its base after (276f2de1a).
+// The run: cmd.sh next to the parent directory.
+
+module m_n.v_nvchan_in_measure
+
+import std.concurrency.nvchan.{Chan}
+
+bench "captured nvchan in measure" {
+    ro ch = Chan[int].new(1)
+    measure {
+        ch.tx.send(1)
+        bench.elements(1)
+    }
+}

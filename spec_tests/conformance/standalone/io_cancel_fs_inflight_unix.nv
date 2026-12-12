@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// EXPECT_STDOUT fs cancel before readiness ok
+//
+// Registry 221.1 (№TBD) — wait rules В5 and В6 of
+// docs/dev/mn-coding-conventions.md §16 for the I/O substrates: a cancel of a
+// filesystem operation whose syscall is still running.
+//
+// The carrier is a FIFO: `File.open` for reading blocks inside open(2) on the
+// libuv threadpool until a writer end appears. No callback can come while the
+// reader is alone, so the cancel lands strictly BEFORE readiness, by
+// construction. Two deliveries, each its own round:
+//   A. `cancel:` of the area of a spawned child;
+//   B. `timeout:` of a block whose body calls the open directly.
+// Before the rework the stop callback was an action (uv_cancel, which does
+// not reach a request already inside the syscall) and the waiter stayed
+// parked "until the callback fires": the syscall never ended, the block
+// never returned -- the fixture hung until the runner killed it. Now the
+// stop callback is a flag, the owner applies it and leaves; the request
+// outlives the waiter (two existence units) and the callback that lands
+// later touches a live request.
+//
+// The late callback is played here: after each round the fixture opens the
+// writer end, which lets the stuck open(2) finish, and gives the loop time
+// to run that callback. Its `open` produced a descriptor nobody owns: the
+// callback closes it (fs.c, _fs_discard).
+//
+// Steps are ordered by events. Time is the subject in two places, both named
+// here: the opener is given 150 ms to enter the kernel before the token is
+// cancelled (round A; a cancel that lands earlier reaches a queued request
+// and is also right, but then the syscall is not in flight), and the loop is
+// given 100 ms for the late callback before the round is judged.
+
+module standalone.io_cancel_fs_inflight_unix
+
+import std.fs.{File, remove_file, real_fs}
+import std.os.{Command, real_os}
+import std.runtime.sync.{AtomicBoolCell}
+import std.time.duration
+
+#cfg(!target_os = "windows")
+fn mkfifo(path str) -> Command => Command.new("mkfifo").arg(path)
+
+// The cancelled open. A function of its own: the body of a `spawn` that
+// binds a value inside a match arm is captured wrongly (the compiler's
+// capture list names the arm's binding, registry 221.1 row TBD).
+fn opener(path str, entered AtomicBoolCell) Fs -> () {
+    entered.store(true)
+    match File.open(path.to_path()) {
+        Ok(consume f) => f.close()
+        Err(_) => ()
+    }
+}
+
+fn release_and_drain(path str) Fs Time -> () {
+    // The writer end lets the stuck open(2) finish.
+    match File.options().write(true).open(path.to_path()) {
+        Ok(consume w) => { ro _ = w.close() }
+        Err(_) => ()
+    }
+    // Time, the subject: the late callback of the cancelled open.
+    100.to_millis().sleep()
+}
+
+fn main() Fs Os Time -> () {
+    with Fs = real_fs() {
+        with Os = real_os() {
+            ro path = "/tmp/nova_cx3_cancel_fifo"
+            ro _ = remove_file(path.to_path())   // a leftover of an earlier run
+            match mkfifo(path).run() {
+                Ok(_) => ()
+                Err(_) => panic("io_cancel_fs_inflight: mkfifo failed")
+            }
+
+            // ── Round A: `cancel:` of a spawned child ──────────────────────
+            ro tok = CancelToken.new()
+            ro t0 = Timestamp.now().unix_millis()
+            ro entered = AtomicBoolCell.new(false)
+            supervised {
+                spawn {
+                    supervised(cancel: tok) {
+                        spawn { opener(path, entered) }
+                    }
+                }
+                // Time, the subject: the opener is given this long to enter
+                // the kernel.
+                150.to_millis().sleep()
+                tok.cancel()
+            }
+            ro elapsed_a = Timestamp.now().unix_millis() - t0
+            release_and_drain(path)
+
+            // ── Round B: `timeout:` of a block with a direct open ──────────
+            ro t1 = Timestamp.now().unix_millis()
+            mut direct_entered = false
+            with Fail[TimeoutError] = |_e| {} {
+                supervised(timeout: 400.to_millis()) {
+                    direct_entered = true
+                    match File.open(path.to_path()) {
+                        Ok(consume f) => f.close()
+                        Err(_) => ()
+                    }
+                }
+            }
+            ro elapsed_b = Timestamp.now().unix_millis() - t1
+            release_and_drain(path)
+
+            ro _ = remove_file(path.to_path())
+            if entered.load() && direct_entered && elapsed_a < 1500 && elapsed_b < 1500 {
+                println("fs cancel before readiness ok")
+            } else {
+                println("VIOLATION: entered ${entered.load()} ${direct_entered}, ${elapsed_a} ms, ${elapsed_b} ms")
+            }
+        }
+    }
+}

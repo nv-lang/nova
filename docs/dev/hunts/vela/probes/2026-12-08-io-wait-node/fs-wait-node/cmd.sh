@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Проба «fs-wait-node» (правило В2, fs.c): прогнать живые тесты std из дерева $NOVA_REPO_ROOT.
+# Настоящая файловая система: каждая операция паркует файбер до коллбэка uv_fs.
+# Выход 0 — все файлы зелёные; 1 — хотя бы один красный (висение = таймаут
+# раннера, и есть дефект).
+set -uo pipefail
+ROOT="${NOVA_REPO_ROOT:?укажи корень репозитория}"
+NOVA="$ROOT/nova-cli/target/release/nova"
+rc_all=0
+for f in std/src/fs/d323_real_fs_test.nv std/src/fs/concurrent_stat_test.nv; do
+    rm -rf "$ROOT/target/.nova-cache"
+    out="$(NOVA_GC_INCREMENTAL=0 timeout 300 "$NOVA" test "$ROOT/$f" --full 2>&1)"
+    if printf '%s' "$out" | grep -q 'FAIL: 0'; then
+        echo "проба ok: $f"
+    else
+        echo "проба FAIL: $f"; printf '%s\n' "$out" | tail -6 | cut -c1-300; rc_all=1
+    fi
+done
+exit $rc_all

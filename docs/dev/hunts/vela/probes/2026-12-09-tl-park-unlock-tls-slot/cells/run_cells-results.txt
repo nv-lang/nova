@@ -1,0 +1,37 @@
+cell tls-slot-stress MAXPROCS=2 runs=40 load1=14.56 start=10:28:54
+  10 done: ok=10 fail=0 hang=0 load1=23.40 10:29:32
+  20 done: ok=20 fail=0 hang=0 load1=22.89 10:30:02
+  30 done: ok=30 fail=0 hang=0 load1=25.96 10:30:37
+  40 done: ok=40 fail=0 hang=0 load1=23.92 10:31:11
+RESULT tls-slot-stress MAXPROCS=2 ok=40 fail=0 hang=0
+cell tls-slot-stress MAXPROCS=4 runs=40 load1=23.92 start=10:31:11
+  10 done: ok=10 fail=0 hang=0 load1=25.65 10:31:53
+  20 done: ok=20 fail=0 hang=0 load1=28.44 10:32:34
+  30 done: ok=30 fail=0 hang=0 load1=30.35 10:33:18
+  40 done: ok=40 fail=0 hang=0 load1=28.57 10:33:59
+RESULT tls-slot-stress MAXPROCS=4 ok=40 fail=0 hang=0
+cell tls-slot-stress MAXPROCS=0 runs=40 load1=17.75 start=10:34:59
+  10 done: ok=10 fail=0 hang=0 load1=14.78 10:35:35
+  20 done: ok=20 fail=0 hang=0 load1=18.02 10:36:13
+  30 done: ok=29 fail=0 hang=1 load1=26.37 10:38:59
+  40 done: ok=39 fail=0 hang=1 load1=26.03 10:39:40
+RESULT tls-slot-stress MAXPROCS=0 ok=39 fail=0 hang=1
+cell mpmc-ring-stress MAXPROCS=2 runs=40 load1=22.96 start=10:40:40
+  10 done: ok=10 fail=0 hang=0 load1=22.96 10:40:41
+  20 done: ok=20 fail=0 hang=0 load1=24.33 10:40:41
+  30 done: ok=30 fail=0 hang=0 load1=24.33 10:40:42
+  40 done: ok=40 fail=0 hang=0 load1=24.33 10:40:43
+RESULT mpmc-ring-stress MAXPROCS=2 ok=40 fail=0 hang=0
+cell mpmc-ring-stress MAXPROCS=4 runs=40 load1=23.86 start=10:42:43
+  10 done: ok=10 fail=0 hang=0 load1=23.86 10:42:44
+  20 done: ok=20 fail=0 hang=0 load1=23.86 10:42:45
+  30 done: ok=30 fail=0 hang=0 load1=23.86 10:42:46
+  40 done: ok=40 fail=0 hang=0 load1=24.60 10:42:47
+RESULT mpmc-ring-stress MAXPROCS=4 ok=40 fail=0 hang=0
+cell mpmc-ring-stress MAXPROCS=0 runs=40 load1=22.00 start=10:43:47
+  10 done: ok=10 fail=0 hang=0 load1=22.00 10:43:48
+  20 done: ok=20 fail=0 hang=0 load1=22.00 10:43:50
+  30 done: ok=30 fail=0 hang=0 load1=22.80 10:43:52
+  40 done: ok=40 fail=0 hang=0 load1=22.80 10:43:54
+RESULT mpmc-ring-stress MAXPROCS=0 ok=40 fail=0 hang=0
+ALL DONE 10:43:54

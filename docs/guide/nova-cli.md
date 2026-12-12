@@ -809,7 +809,7 @@ Run `bench "..." { measure { ... } }` declarations.
 
 ```
 nova bench run FILE [--filter PATTERN] [--samples N] [--warmup-ms MS]
-                    [--time-budget SECS] [--gc boehm|malloc]
+                    [--time-budget SECS] [--maxprocs N] [--gc boehm|malloc]
                     [--mode release|dev] [--toolchain auto|clang|msvc|gcc]
                     [--vcvars PATH] [--clang PATH]
                     [--compile-timeout SECS] [--run-timeout SECS]
@@ -826,6 +826,7 @@ nova bench run FILE [--filter PATTERN] [--samples N] [--warmup-ms MS]
 | `--samples N` | `100` | Override sample count |
 | `--warmup-ms` | `500` | Warmup duration in ms |
 | `--time-budget` | `10` | Per-bench budget in seconds |
+| `--maxprocs` | `1` | Worker count of the bench process (`NOVA_MAXPROCS`). The default pins one worker so timings do not move; pass `4` to measure contention (a multi-worker regression is invisible at the default) |
 | `--gc` | `boehm` | See [`nova test`](#nova-test) |
 | `--mode` | `release` | `release` (recommended) or `dev` |
 | `--toolchain` | `auto` | See [`nova build`](#nova-build) |

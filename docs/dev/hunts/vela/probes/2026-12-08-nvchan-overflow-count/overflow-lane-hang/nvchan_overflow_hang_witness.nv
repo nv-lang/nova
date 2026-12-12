@@ -1,0 +1,193 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT nvchan overflow lane count ok
+//
+// Plan 244 — the state of a channel after a wait on its OVERFLOW lane,
+// not only the exit from it. Only one fiber per side parks on the wake
+// hint; a second one waits on the condvar and counts itself in
+// `parked_recv` / `parked_send`. The count is what every waker reads to
+// decide whether a notify is owed. A waiter that left the wait used to
+// count itself out twice, the count went below zero, and no later waker
+// ever notified again: the next overflow waiter slept for good.
+//
+// Each half runs the same shape twice on ONE channel, so the second round
+// inherits the count the first one left. The steps are ordered by events,
+// no sleep:
+//   the overflow waiter starts only on the word of a cancelled scope's
+//   body, and that word comes once the scope's own hint parker is seen
+//   ARMED (2) — the hint is busy, so the waiter can only take the
+//   overflow lane;
+//   the body then waits until the waiter is counted and cancels. Only the
+//   hint parker is inside that scope: the joined scope has given its slot
+//   back, and nobody is left who could take the next value instead;
+//   the ring is empty (receive) / full (send), so the overflow waiter's
+//   own recheck cannot let it through: it is in the condvar, and the next
+//   send / receive owes it a notify.
+// On the tree with the defect the assertions on the count fail — after
+// round 1, and inside round 2's scope; with those assertions removed the
+// same run hangs in round 2: nobody is counted, the waker owes no notify,
+// and the waiter sleeps for good.
+
+module standalone.zz_overflow_hang_witness
+
+import std.concurrency.nvchan.{Chan}
+import std.runtime.runtime
+import std.runtime.sync.{CancelToken}
+
+/// Parks on the receive hint: the ring is empty and the hint is free.
+fn recv_hint_parker(ch ChanRx[int]) -> () {
+    ch.recv()
+}
+
+/// Arrives while the hint is taken: the overflow lane. Waits for the
+/// outer fiber's word first, so it cannot outrun the hint parker. Reports
+/// the value offset by 1000.
+fn recv_overflow_waiter(ch ChanRx[int], done ChanTx[int], start ChanRx[int]) -> () {
+    start.recv()
+    done.send((ch.recv() ?? -1) + 1000)
+}
+
+/// Sends two values into a channel of capacity 1: the ring is full from
+/// the first one on, so the second parks on the send hint (in round 2 the
+/// ring is full already, so the first one parks).
+fn send_hint_parker(ch ChanTx[int]) -> () {
+    ch.send(2)
+    ch.send(2)
+}
+
+/// The send twin of the overflow waiter: the same word first.
+fn send_overflow_waiter(ch ChanTx[int], done ChanTx[int], start ChanRx[int]) -> () {
+    start.recv()
+    done.send(if ch.send(3) { 1003 } else { -1 })
+}
+
+/// Waits (yield) until the function reads true, a bounded number of times.
+fn wait_until(pred fn() -> bool) -> () {
+    mut tries = 0
+    while !pred() && tries < 100000 {
+        runtime.yield()
+        tries += 1
+    }
+}
+
+fn main() Io -> () {
+    // ── receive side ─────────────────────────────────────────────────────
+    ro a = Chan[int].new(1)
+    ro done = Chan[int].new(8)
+    supervised {
+        // Round 1: the overflow waiter is notified by a send.
+        ro start1 = Chan[int].new(1)
+        // The overflow waiter belongs to the OUTER scope: the cancel below
+        // must not reach it. It starts only on the word of the scope body.
+        spawn { recv_overflow_waiter(a.rx, done.tx, start1.rx) }
+        ro tok1 = CancelToken.new()
+        supervised(cancel: tok1) {
+            // Only the hint parker is inside this scope.
+            spawn { recv_hint_parker(a.rx) }
+            wait_until(|| a.rx.recv_hint_state() == 2)
+            // The hint parker IS parked on the hint.
+            assert(a.rx.recv_hint_state() == 2)
+            start1.tx.send(1)
+            wait_until(|| a.rx.parked_recv_count() == 1)
+            // The second waiter IS on the overflow lane.
+            // (state assertion removed)
+            tok1.cancel("retire the hint parker")
+        }
+        // The cancelled scope is joined: the hint is free again, and the
+        // overflow waiter is the only one left.
+        assert(a.rx.recv_hint_state() == 0)
+        assert(a.tx.send(20))
+        assert(done.rx.recv() == Some(1020))
+        // The state after the wait: the waiter counted itself out once.
+        // (state assertion removed)
+
+        // Round 2: the count the first overflow waiter left is what this
+        // round's waker reads. On the tree with the defect the assertion
+        // inside the scope fails: the count never reads one.
+        ro start2 = Chan[int].new(1)
+        // The overflow waiter belongs to the OUTER scope: the cancel below
+        // must not reach it. It starts only on the word of the scope body.
+        spawn { recv_overflow_waiter(a.rx, done.tx, start2.rx) }
+        ro tok2 = CancelToken.new()
+        supervised(cancel: tok2) {
+            // Only the hint parker is inside this scope.
+            spawn { recv_hint_parker(a.rx) }
+            wait_until(|| a.rx.recv_hint_state() == 2)
+            // The hint parker IS parked on the hint.
+            assert(a.rx.recv_hint_state() == 2)
+            start2.tx.send(1)
+            wait_until(|| a.rx.parked_recv_count() == 1)
+            // The second waiter IS on the overflow lane.
+            // (state assertion removed)
+            tok2.cancel("retire the hint parker")
+        }
+        // The cancelled scope is joined: the hint is free again, and the
+        // overflow waiter is the only one left.
+        assert(a.rx.recv_hint_state() == 0)
+        assert(a.tx.send(40))
+        assert(done.rx.recv() == Some(1040))
+    }
+    // Nobody is parked, on either lane.
+    assert(a.rx.parked_recv_count() == 0)
+    assert(a.rx.recv_hint_state() == 0)
+    assert(a.rx.try_recv() == None)
+
+    // ── send side: the same through the other condvar ───────────────────
+    ro b = Chan[int].new(1)
+    ro sent = Chan[int].new(8)
+    supervised {
+        // Round 1.
+        ro start3 = Chan[int].new(1)
+        // The overflow waiter belongs to the OUTER scope (see the receive
+        // side) and starts only on the word of the scope body.
+        spawn { send_overflow_waiter(b.tx, sent.tx, start3.rx) }
+        ro tok3 = CancelToken.new()
+        supervised(cancel: tok3) {
+            // Only the hint parker is inside this scope.
+            spawn { send_hint_parker(b.tx) }
+            wait_until(|| b.rx.send_hint_state() == 2)
+            // The hint parker IS parked on the send hint.
+            assert(b.rx.send_hint_state() == 2)
+            start3.tx.send(1)
+            wait_until(|| b.rx.parked_send_count() == 1)
+            // The second waiter IS on the overflow lane.
+            // (state assertion removed)
+            tok3.cancel("retire the hint parker")
+        }
+        // The cancelled scope is joined: the hint is free again.
+        assert(b.rx.send_hint_state() == 0)
+        assert(b.rx.recv() == Some(2))
+        assert(sent.rx.recv() == Some(1003))
+        // The state after the wait.
+        // (state assertion removed)
+
+        // Round 2: the overflow waiter's value is still in the ring, so
+        // the ring is full when the next hint parker arrives.
+        ro start4 = Chan[int].new(1)
+        // The overflow waiter belongs to the OUTER scope (see the receive
+        // side) and starts only on the word of the scope body.
+        spawn { send_overflow_waiter(b.tx, sent.tx, start4.rx) }
+        ro tok4 = CancelToken.new()
+        supervised(cancel: tok4) {
+            // Only the hint parker is inside this scope.
+            spawn { send_hint_parker(b.tx) }
+            wait_until(|| b.rx.send_hint_state() == 2)
+            // The hint parker IS parked on the send hint.
+            assert(b.rx.send_hint_state() == 2)
+            start4.tx.send(1)
+            wait_until(|| b.rx.parked_send_count() == 1)
+            // The second waiter IS on the overflow lane.
+            // (state assertion removed)
+            tok4.cancel("retire the hint parker")
+        }
+        // The cancelled scope is joined: the hint is free again.
+        assert(b.rx.send_hint_state() == 0)
+        assert(b.rx.recv() == Some(3))
+        assert(sent.rx.recv() == Some(1003))
+    }
+    assert(b.rx.parked_send_count() == 0)
+    assert(b.rx.send_hint_state() == 0)
+    assert(b.rx.recv() == Some(3))
+    assert(b.rx.try_recv() == None)
+
+    println("nvchan overflow lane count ok")
+}

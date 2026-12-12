@@ -1,0 +1,136 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT cancel after the walk still interrupts the waits
+// EXPECT_TIMEOUT_MS 20000
+//
+// Rule V5 of docs/dev/mn-coding-conventions.md section 16 (cancel is a
+// flag, not an action): registry 221.1 (No.TBD), Vela rework of fibers.h,
+// the repeat of the cancel request in the join loop.
+//
+// A cancel request walks the scope once and wakes what is parked at that
+// moment. A child that enters its wait AFTER the walk is reached by nobody:
+// the walk is over. The join loop of fibers.h used to repeat the request
+// every 20 ms for exactly that child. The repeat is not needed once every
+// wait reads the scope's flag at its own entry -- the flag is the cancel,
+// the walk is only its delivery to what already sleeps.
+//
+// One round is one scope with its own token and five children, four on
+// different wait; the fifth child yields 0, 1 or 2 times and cancels.
+// The sleep is one of the arms since rule V5 (registry 221.1, the Vela
+// rework of fibers.h): a child's sleep of a cancelled scope throws the
+// CANCEL in the body of the child; the standalone carrier of that defect
+// is cancel_sleep_child_body_exits. The
+// count of yields moves the cancel across the children's entries: in some
+// rounds a child is parked before the walk, in some it enters its wait
+// after the walk, in some it is between the two.
+//
+//   cv:     Condvar.wait under a mutex
+//   mutex:  Mutex.lock on a mutex held from outside the scope
+//   recv:   a receive nobody sends to
+//   sleep:  a 10 s sleep
+//
+// Invariants, over ROUNDS rounds:
+//   1. every join returns (a child that missed the walk is not left
+//      sleeping: the scope ends, the rounds go on);
+//   2. no child runs past its wait: the cancel ends the body of each.
+//
+// No sleep is a step of the order.
+
+module standalone.cancel_after_walk_interrupts_waits
+
+import std.runtime.sync.{Mutex, Condvar, AtomicBoolCell, mutex_waiter_count}
+import std.runtime.runtime
+import std.time.duration
+import std.concurrency.nvchan.{Chan}
+
+const ROUNDS int = 150
+
+fn cv_waiter(cv Condvar, m Mutex, ran AtomicBoolCell) -> () {
+    consume g = m.lock()
+    cv.wait(m)
+    ran.store(true)
+}
+
+fn mutex_waiter(m Mutex, ran AtomicBoolCell) -> () {
+    consume g = m.lock()
+    ran.store(true)
+}
+
+fn recv_waiter(rx ChanRx[int], ran AtomicBoolCell) -> () {
+    match rx.recv() {
+        Some(_) => ()
+        None => ()
+    }
+    ran.store(true)
+}
+
+fn sleep_waiter(ran AtomicBoolCell) -> () {
+    10000.to_millis().sleep()
+    ran.store(true)
+}
+
+fn canceller(tok CancelToken, yields int) -> () {
+    mut i = 0
+    while i < yields {
+        runtime.yield()
+        i = i + 1
+    }
+    tok.cancel("after the walk")
+}
+
+fn main() {
+    mut cv = Condvar.new()
+    mut m = Mutex.new()
+    mut held = Mutex.new()
+    ro ch = Chan[int].new(1)
+    ro ran_cv = AtomicBoolCell.new(false)
+    ro ran_mu = AtomicBoolCell.new(false)
+    ro ran_rx = AtomicBoolCell.new(false)
+    ro ran_sl = AtomicBoolCell.new(false)
+    ro started = AtomicBoolCell.new(false)
+
+    consume h = held.lock()
+    mut round = 0
+    while round < ROUNDS {
+        ro tok = CancelToken.new()
+        ro yields = round % 3
+        supervised(cancel: tok) {
+            spawn { cv_waiter(cv, m, ran_cv) }
+            spawn { mutex_waiter(held, ran_mu) }
+            spawn { recv_waiter(ch.rx, ran_rx) }
+            spawn { sleep_waiter(ran_sl) }
+            spawn { canceller(tok, yields) }
+        }
+        started.store(true)
+        round = round + 1
+    }
+
+    mut ok = true
+    if !started.load() {
+        println("BAD ORDER: no round ran")
+        ok = false
+    }
+    // One cell per wait: which of them let a child run on is the finding.
+    if ran_cv.load() {
+        println("VIOLATION: a child ran past Condvar.wait of its cancelled scope")
+        ok = false
+    }
+    if ran_mu.load() {
+        println("VIOLATION: a child ran past Mutex.lock of its cancelled scope")
+        ok = false
+    }
+    if ran_rx.load() {
+        println("VIOLATION: a child ran past a receive of its cancelled scope")
+        ok = false
+    }
+    if ran_sl.load() {
+        println("VIOLATION: a child ran past a sleep of its cancelled scope")
+        ok = false
+    }
+    if mutex_waiter_count(held) != 0 {
+        println("VIOLATION: ${mutex_waiter_count(held)} waiter(s) left on the held mutex")
+        ok = false
+    }
+    if ok {
+        println("cancel after the walk still interrupts the waits")
+    }
+}

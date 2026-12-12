@@ -1,14 +1,26 @@
 /* Plan 176 Ф.2 (D323); M:N-safety redesign [M-fs-tls-mn-race] (2026-07-08):
  * nova_rt/fs.c — async filesystem stdlib via libuv uv_fs_*.
  *
- * Park/wake pattern (identical to net.c / Plan 22):
- *   1. Allocate a request on the GC heap (kept alive by the parked fiber's
- *      stack; on the cancel path the fiber stays parked until the completion
- *      callback fires, so the request is never freed under an in-flight op).
+ * Park/wake/cancel pattern (identical to net.c / process.c; the eight waiting
+ * rules, mn-coding-conventions.md §16):
+ *   1. Allocate a request UNCOLLECTABLE with two existence units: the
+ *      waiter's and the completion callback's. Whoever releases the last unit
+ *      cleans the uv_fs_t up and frees the request.
  *   2. Issue uv_fs_* on nova_current_loop() with _fs_cb.
  *   3. register_pending(stop_cb) + park; the completion callback (loop thread)
- *      wakes us.
- *   4. Resume: unregister, read req.result, uv_fs_req_cleanup.
+ *      wakes the waiter by pointer through the wait node.
+ *   4. Resume: read req.result, drop the waiter's unit.
+ *
+ * Cancel is a flag, not an action (rule В5). _fs_stop_cb — whoever runs it,
+ * the cancel walk of a scope or the deadline of a `supervised` block — only
+ * publishes `cancelled` and returns SYNC: the walk readies the parked fiber,
+ * the canceller closes nothing. The OWNER applies the cancel, in one site
+ * (_fs_cancel_apply): readiness first (rule В6 — a request whose callback
+ * already landed returns its result), then uv_cancel, then the owner leaves.
+ * An in-flight syscall cannot be interrupted: its callback lands later on a
+ * request the waiter has left. That is why the request is uncollectable and
+ * why `keepalive` roots the caller's buffer until the callback: the pool
+ * thread still writes into it after the fiber is gone.
  *
  * Errors: UV_E* is translated to a stable POSIX errno (so the Nova-side
  * kind_from_errno is platform-independent) and returned NEGATED.
@@ -18,12 +30,12 @@
  * realpath returns its GC string directly from the resolving call, and scandir
  * is handle-based. Invariant: grep -n "thread)" fs.c == 0.
  */
-
 #ifndef NOVA_USE_LIBUV
 #  error "Plan 176 Ф.2: NOVA_USE_LIBUV required."
 #endif
 
 #include "fs.h"
+#include "io_wait.h"
 #include <string.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -64,9 +76,14 @@ static nova_int _fs_fail(int uvrc) {
 /* ─── Request + park/wake plumbing ─────────────────────────────────── */
 
 typedef struct {
-    NovaFiberQueue* scope;
+    NovaFiberQueue* scope;       /* where the request's fiber parks (cancel reach) */
+    NovaFiberQueue* cancel_scope;
     int             slot;
-    nova_atomic_bool done;
+    int             wait_mark;     /* the slot's deadline-interrupt count at entry */
+    NovaIoWaitNode    wait;        /* the parked fiber (wait rule В2: woken by pointer) */
+    NovaIoOutcome    outcome;     /* one word: READY / CANCELLED, and which was first */
+    nova_atomic_int  owners;     /* waiter unit + callback unit */
+    void*            keepalive;  /* the caller's buffer, rooted until the callback */
     uv_fs_t         req;
     /* scandir-handle-only fields (unused by every other op): the entry the
      * last fs_scandir_next() call landed on, and whether the underlying
@@ -76,27 +93,85 @@ typedef struct {
     int             scandir_done;
 } _NovaFsReq;
 
+static void _fs_done(_NovaFsReq* fr);
+
+static void _fs_release(_NovaFsReq* fr) {
+    if (nova_aint_fetch_sub_release(&fr->owners) == 1) {
+        nova_thread_fence_acquire();
+        uv_fs_req_cleanup(&fr->req);
+        nova_free_uncollectable(fr);
+    }
+}
+
+/* The waiter is through with the request. The uv_fs_t is cleaned here only
+ * once its callback has landed: a cancelled waiter leaves while the pool
+ * thread may still be inside the syscall, reading the request's buffers --
+ * then the callback's own release cleans up. */
+static void _fs_done(_NovaFsReq* fr) {
+    if (nova_io_ready(&fr->outcome)) uv_fs_req_cleanup(&fr->req);
+    _fs_release(fr);
+}
+
+/* The loop a late completion of this request is delivered on. */
+static uv_loop_t* req_loop(_NovaFsReq* fr) { return fr->req.loop; }
+
+static void _fs_discard_close_cb(uv_fs_t* req) {
+    uv_fs_req_cleanup(req);
+    free(req);
+}
+
+/* A cancelled request that completes anyway leaves no resource behind: an
+ * open that went through in the pool thread produced a descriptor nobody
+ * will close -- close it here, on the loop thread, after the callback. */
+static void _fs_discard(_NovaFsReq* fr) {
+    if (fr->req.type == UV_FS_OPEN && fr->req.result >= 0) {
+        uv_fs_t* creq = (uv_fs_t*)malloc(sizeof(*creq));
+        if (!creq) return;
+        memset(creq, 0, sizeof(*creq));
+        if (uv_fs_close(req_loop(fr), creq, (uv_file)fr->req.result,
+                        _fs_discard_close_cb) != 0) {
+            free(creq);
+        }
+    }
+}
+
 static void _fs_cb(uv_fs_t* req) {
     _NovaFsReq* fr = (_NovaFsReq*)req->data;
-    NovaFiberQueue* sc = fr->scope;
-    int sl = fr->slot;
-    nova_abool_store(&fr->done, true);
-    if (sc) nova_sched_wake(sc, sl);
+    /* The pool thread is done with the caller's buffer. */
+    fr->keepalive = NULL;
+    if (!nova_io_publish_ready(&fr->outcome)) {
+        /* The cancel was first: the waiter has left. */
+        _fs_discard(fr);
+    }
+    nova_wait_wake(&fr->wait);
+    _fs_release(fr);
 }
 
+/* Rule В5: publish the flag, nothing else. The cancel walk readies the
+ * parked fiber (SYNC); the owner applies the cancel in _fs_cancel_apply. */
 static NovaStopMode _fs_stop_cb(void* handle) {
     _NovaFsReq* fr = (_NovaFsReq*)handle;
-    /* Best-effort cancel (Q4): uv_cancel only affects a still-queued request; an
-     * in-flight syscall runs to completion and _fs_cb still wakes us. Stay parked
-     * (ASYNC) so the request outlives the abandoned wait — no UAF, no leak. */
-    uv_cancel((uv_req_t*)&fr->req);
-    return NOVA_STOP_ASYNC;
+    nova_io_publish_cancel(&fr->outcome);
+    return NOVA_STOP_SYNC;
 }
 
-static _NovaFsReq* _fs_begin(void) {
-    _NovaFsReq* fr = (_NovaFsReq*)nova_alloc(sizeof(_NovaFsReq));
+static inline NovaFiberQueue* _fs_cancel_scope(NovaFiberQueue* scope) {
+    mco_coro* rc = mco_running();
+    if (rc) {
+        NovaSpawnCtxBase* base = (NovaSpawnCtxBase*)mco_get_user_data(rc);
+        if (base && base->_nova_parent_scope) {
+            return (NovaFiberQueue*)base->_nova_parent_scope;
+        }
+    }
+    return scope;
+}
+
+static _NovaFsReq* _fs_begin(void* keepalive) {
+    _NovaFsReq* fr = (_NovaFsReq*)nova_alloc_uncollectable(sizeof(_NovaFsReq));
     memset(fr, 0, sizeof(*fr));
-    nova_abool_init(&fr->done, false);
+    nova_io_outcome_init(&fr->outcome);
+    nova_aint_init(&fr->owners, 2);
+    fr->keepalive = keepalive;
     fr->req.data = fr;
     fr->scope = _nova_active_scope;
     fr->slot  = _nova_active_slot;
@@ -104,24 +179,56 @@ static _NovaFsReq* _fs_begin(void) {
         fprintf(stderr, "nova/fs: filesystem op outside a supervised scope\n");
         abort();
     }
+    fr->cancel_scope = _fs_cancel_scope(fr->scope);
+    fr->wait_mark = nova_sched_wait_mark(fr->scope, fr->slot);
+    /* Published before any request is issued: the completion callback may
+     * land before the park (see _fs_wait). */
+    nova_wait_publish(&fr->wait);
     return fr;
 }
 
 static nova_bool _fs_ready(void* arg) {
     _NovaFsReq* fr = (_NovaFsReq*)arg;
-    return nova_abool_load(&fr->done);
+    return nova_io_settled(&fr->outcome);
+}
+
+/* The one site that applies a cancel — run by the owner after its wake. */
+static void _fs_cancel_apply(_NovaFsReq* fr) {
+    /* Best-effort: uv_cancel reaches a request that is still queued; one
+     * already inside the syscall runs to its callback. */
+    uv_cancel((uv_req_t*)&fr->req);
 }
 
 /* Park until the issued request completes. Returns req.result (>= 0 or the
- * negative UV code). Caller uv_fs_req_cleanup's AFTER reading statbuf/ptr. */
+ * negative UV code). */
 static ssize_t _fs_wait(_NovaFsReq* fr, int issue_rc) {
-    if (issue_rc < 0) return issue_rc;
-    NovaFiberQueue* scope = fr->scope;
-    int slot = fr->slot;
-    nova_sched_register_pending(scope, slot, fr, _fs_stop_cb);
-    nova_sched_park_until(scope, slot, _fs_ready, fr);
-    nova_sched_unregister_pending(scope, slot);
-    return (ssize_t)fr->req.result;
+    ssize_t r;
+    if (issue_rc < 0) {
+        nova_wait_retract(&fr->wait);   /* never issued: no callback will come */
+        nova_aint_store(&fr->owners, 1);
+        r = issue_rc;
+    } else {
+        NovaFiberQueue* scope = fr->scope;
+        int slot = fr->slot;
+        nova_sched_register_pending(scope, slot, fr, _fs_stop_cb);
+        nova_sched_park_until(scope, slot, _fs_ready, fr);
+        nova_sched_unregister_pending(scope, slot);
+        nova_wait_retract(&fr->wait);
+        /* Readiness wins (rule В6): a callback that landed reports, whatever
+         * the canceller wrote after it. */
+        if (nova_io_ready_won(&fr->outcome)) {
+            r = (ssize_t)fr->req.result;
+        } else {
+            _fs_cancel_apply(fr);
+            r = UV_ECANCELED;
+        }
+    }
+    /* [221.1 №2060] interrupted by the cancel or the deadline of a
+     * `supervised` block this op is written directly in the body of: the op
+     * has returned by its contract, the CANCEL ends the body here. */
+    if (nova_abool_load(&fr->cancel_scope->cancel_requested)) nova_sched_note_set();  /* No.2146 */
+    nova_sched_wait_interrupt_note(fr->scope, fr->slot, fr->wait_mark);
+    return r;
 }
 
 /* Result → Nova int (fd / count on success, negated POSIX errno on failure). */
@@ -157,71 +264,75 @@ static int _open_flags(int nf) {
 /* ─── open / close / read / write ──────────────────────────────────── */
 
 nova_int fs_open(const uint8_t* path, nova_int flags, nova_int mode) {
-    _NovaFsReq* fr = _fs_begin();
+    _NovaFsReq* fr = _fs_begin(NULL);
     int rc = uv_fs_open(nova_current_loop(), &fr->req, (const char*)path,
                         _open_flags((int)flags), (int)mode, _fs_cb);
     ssize_t r = _fs_wait(fr, rc);
-    uv_fs_req_cleanup(&fr->req);
+    _fs_done(fr);
     return _fs_ret(r);
 }
 
 nova_int fs_close(nova_int fd) {
-    _NovaFsReq* fr = _fs_begin();
+    _NovaFsReq* fr = _fs_begin(NULL);
     int rc = uv_fs_close(nova_current_loop(), &fr->req, (uv_file)fd, _fs_cb);
     ssize_t r = _fs_wait(fr, rc);
-    uv_fs_req_cleanup(&fr->req);
+    _fs_done(fr);
     return _fs_ret(r);
 }
 
 nova_int fs_read(nova_int fd, uint8_t* buf, nova_int len) {
-    _NovaFsReq* fr = _fs_begin();
+    _NovaFsReq* fr = _fs_begin(NULL);
     uv_buf_t b = uv_buf_init((char*)buf, (unsigned int)len);
+    fr->keepalive = buf;
     int rc = uv_fs_read(nova_current_loop(), &fr->req, (uv_file)fd, &b, 1, -1, _fs_cb);
     ssize_t r = _fs_wait(fr, rc);
-    uv_fs_req_cleanup(&fr->req);
+    _fs_done(fr);
     return _fs_ret(r);
 }
 
 nova_int fs_write(nova_int fd, const uint8_t* buf, nova_int len) {
-    _NovaFsReq* fr = _fs_begin();
+    _NovaFsReq* fr = _fs_begin(NULL);
     uv_buf_t b = uv_buf_init((char*)(uintptr_t)buf, (unsigned int)len);
+    fr->keepalive = buf;
     int rc = uv_fs_write(nova_current_loop(), &fr->req, (uv_file)fd, &b, 1, -1, _fs_cb);
     ssize_t r = _fs_wait(fr, rc);
-    uv_fs_req_cleanup(&fr->req);
+    _fs_done(fr);
     return _fs_ret(r);
 }
 
 nova_int fs_read_at(nova_int fd, uint8_t* buf, nova_int len, nova_int offset) {
-    _NovaFsReq* fr = _fs_begin();
+    _NovaFsReq* fr = _fs_begin(NULL);
     uv_buf_t b = uv_buf_init((char*)buf, (unsigned int)len);
+    fr->keepalive = buf;
     int rc = uv_fs_read(nova_current_loop(), &fr->req, (uv_file)fd, &b, 1, (int64_t)offset, _fs_cb);
     ssize_t r = _fs_wait(fr, rc);
-    uv_fs_req_cleanup(&fr->req);
+    _fs_done(fr);
     return _fs_ret(r);
 }
 
 nova_int fs_write_at(nova_int fd, const uint8_t* buf, nova_int len, nova_int offset) {
-    _NovaFsReq* fr = _fs_begin();
+    _NovaFsReq* fr = _fs_begin(NULL);
     uv_buf_t b = uv_buf_init((char*)(uintptr_t)buf, (unsigned int)len);
+    fr->keepalive = buf;
     int rc = uv_fs_write(nova_current_loop(), &fr->req, (uv_file)fd, &b, 1, (int64_t)offset, _fs_cb);
     ssize_t r = _fs_wait(fr, rc);
-    uv_fs_req_cleanup(&fr->req);
+    _fs_done(fr);
     return _fs_ret(r);
 }
 
 nova_int fs_fsync(nova_int fd) {
-    _NovaFsReq* fr = _fs_begin();
+    _NovaFsReq* fr = _fs_begin(NULL);
     int rc = uv_fs_fsync(nova_current_loop(), &fr->req, (uv_file)fd, _fs_cb);
     ssize_t r = _fs_wait(fr, rc);
-    uv_fs_req_cleanup(&fr->req);
+    _fs_done(fr);
     return _fs_ret(r);
 }
 
 nova_int fs_fdatasync(nova_int fd) {
-    _NovaFsReq* fr = _fs_begin();
+    _NovaFsReq* fr = _fs_begin(NULL);
     int rc = uv_fs_fdatasync(nova_current_loop(), &fr->req, (uv_file)fd, _fs_cb);
     ssize_t r = _fs_wait(fr, rc);
-    uv_fs_req_cleanup(&fr->req);
+    _fs_done(fr);
     return _fs_ret(r);
 }
 
@@ -264,29 +375,29 @@ static void _fill_stat_image(uint8_t* img, const uv_stat_t* st) {
 }
 
 nova_int fs_stat_into(const uint8_t* path, uint8_t* img) {
-    _NovaFsReq* fr = _fs_begin();
+    _NovaFsReq* fr = _fs_begin(NULL);
     int rc = uv_fs_stat(nova_current_loop(), &fr->req, (const char*)path, _fs_cb);
     ssize_t r = _fs_wait(fr, rc);
     if (r >= 0) _fill_stat_image(img, &fr->req.statbuf);
-    uv_fs_req_cleanup(&fr->req);
+    _fs_done(fr);
     return (r < 0) ? _fs_fail((int)r) : 0;
 }
 
 nova_int fs_lstat_into(const uint8_t* path, uint8_t* img) {
-    _NovaFsReq* fr = _fs_begin();
+    _NovaFsReq* fr = _fs_begin(NULL);
     int rc = uv_fs_lstat(nova_current_loop(), &fr->req, (const char*)path, _fs_cb);
     ssize_t r = _fs_wait(fr, rc);
     if (r >= 0) _fill_stat_image(img, &fr->req.statbuf);
-    uv_fs_req_cleanup(&fr->req);
+    _fs_done(fr);
     return (r < 0) ? _fs_fail((int)r) : 0;
 }
 
 nova_int fs_fstat_into(nova_int fd, uint8_t* img) {
-    _NovaFsReq* fr = _fs_begin();
+    _NovaFsReq* fr = _fs_begin(NULL);
     int rc = uv_fs_fstat(nova_current_loop(), &fr->req, (uv_file)fd, _fs_cb);
     ssize_t r = _fs_wait(fr, rc);
     if (r >= 0) _fill_stat_image(img, &fr->req.statbuf);
-    uv_fs_req_cleanup(&fr->req);
+    _fs_done(fr);
     return (r < 0) ? _fs_fail((int)r) : 0;
 }
 
@@ -311,69 +422,69 @@ void fs_stat_build_into(uint8_t* img, nova_int size, int64_t mtime_ns,
 /* ─── mkdir / unlink / rmdir / rename / symlink / chmod / copyfile ──── */
 
 nova_int fs_mkdir(const uint8_t* path, nova_int mode) {
-    _NovaFsReq* fr = _fs_begin();
+    _NovaFsReq* fr = _fs_begin(NULL);
     int rc = uv_fs_mkdir(nova_current_loop(), &fr->req, (const char*)path, (int)mode, _fs_cb);
     ssize_t r = _fs_wait(fr, rc);
-    uv_fs_req_cleanup(&fr->req);
+    _fs_done(fr);
     return _fs_ret(r);
 }
 
 nova_int fs_unlink(const uint8_t* path) {
-    _NovaFsReq* fr = _fs_begin();
+    _NovaFsReq* fr = _fs_begin(NULL);
     int rc = uv_fs_unlink(nova_current_loop(), &fr->req, (const char*)path, _fs_cb);
     ssize_t r = _fs_wait(fr, rc);
-    uv_fs_req_cleanup(&fr->req);
+    _fs_done(fr);
     return _fs_ret(r);
 }
 
 nova_int fs_rmdir(const uint8_t* path) {
-    _NovaFsReq* fr = _fs_begin();
+    _NovaFsReq* fr = _fs_begin(NULL);
     int rc = uv_fs_rmdir(nova_current_loop(), &fr->req, (const char*)path, _fs_cb);
     ssize_t r = _fs_wait(fr, rc);
-    uv_fs_req_cleanup(&fr->req);
+    _fs_done(fr);
     return _fs_ret(r);
 }
 
 nova_int fs_rename(const uint8_t* from, const uint8_t* to) {
-    _NovaFsReq* fr = _fs_begin();
+    _NovaFsReq* fr = _fs_begin(NULL);
     int rc = uv_fs_rename(nova_current_loop(), &fr->req, (const char*)from, (const char*)to, _fs_cb);
     ssize_t r = _fs_wait(fr, rc);
-    uv_fs_req_cleanup(&fr->req);
+    _fs_done(fr);
     return _fs_ret(r);
 }
 
 nova_int fs_symlink(const uint8_t* target, const uint8_t* link) {
-    _NovaFsReq* fr = _fs_begin();
+    _NovaFsReq* fr = _fs_begin(NULL);
     int rc = uv_fs_symlink(nova_current_loop(), &fr->req, (const char*)target, (const char*)link, 0, _fs_cb);
     ssize_t r = _fs_wait(fr, rc);
-    uv_fs_req_cleanup(&fr->req);
+    _fs_done(fr);
     return _fs_ret(r);
 }
 
 nova_int fs_chmod(const uint8_t* path, nova_int mode) {
-    _NovaFsReq* fr = _fs_begin();
+    _NovaFsReq* fr = _fs_begin(NULL);
     int rc = uv_fs_chmod(nova_current_loop(), &fr->req, (const char*)path, (int)mode, _fs_cb);
     ssize_t r = _fs_wait(fr, rc);
-    uv_fs_req_cleanup(&fr->req);
+    _fs_done(fr);
     return _fs_ret(r);
 }
 
 nova_int fs_copyfile(const uint8_t* from, const uint8_t* to) {
-    _NovaFsReq* fr = _fs_begin();
+    _NovaFsReq* fr = _fs_begin(NULL);
     int rc = uv_fs_copyfile(nova_current_loop(), &fr->req, (const char*)from, (const char*)to, 0, _fs_cb);
     ssize_t r = _fs_wait(fr, rc);
     /* On success uv reports 0; the caller wants the byte count → stat the dest is
      * overkill, so report the source size best-effort via the copyfile result if
      * libuv exposed it. libuv sets result=0 on success; return 0 → the Nova
      * `copy` reports Ok(0). (Byte-accurate copy count → followup.) */
-    uv_fs_req_cleanup(&fr->req);
+    _fs_done(fr);
     return (r < 0) ? _fs_fail((int)r) : 0;
 }
 
 /* ─── realpath → GC string, returned directly (no TLS) ─────────────── */
 
 nova_str fs_realpath_into(const uint8_t* path, nova_int* out_err) {
-    _NovaFsReq* fr = _fs_begin();
+    _NovaFsReq* fr = _fs_begin(NULL);
     int rc = uv_fs_realpath(nova_current_loop(), &fr->req, (const char*)path, _fs_cb);
     ssize_t r = _fs_wait(fr, rc);
     nova_str out;
@@ -385,7 +496,7 @@ nova_str fs_realpath_into(const uint8_t* path, nova_int* out_err) {
         out.len = 0;
         if (out_err) *out_err = _fs_fail((int)r);
     }
-    uv_fs_req_cleanup(&fr->req);
+    _fs_done(fr);
     return out;
 }
 
@@ -398,20 +509,20 @@ nova_int fs_fsync_dir(const uint8_t* path) {
     (void)path;
     return 0;
 #else
-    _NovaFsReq* fo = _fs_begin();
+    _NovaFsReq* fo = _fs_begin(NULL);
     int rc = uv_fs_open(nova_current_loop(), &fo->req, (const char*)path, O_RDONLY, 0, _fs_cb);
     ssize_t r = _fs_wait(fo, rc);
-    uv_fs_req_cleanup(&fo->req);
+    _fs_done(fo);
     if (r < 0) return 0;   /* best-effort */
     uv_file dfd = (uv_file)r;
-    _NovaFsReq* fsn = _fs_begin();
+    _NovaFsReq* fsn = _fs_begin(NULL);
     int rc2 = uv_fs_fsync(nova_current_loop(), &fsn->req, dfd, _fs_cb);
     (void)_fs_wait(fsn, rc2);
-    uv_fs_req_cleanup(&fsn->req);
-    _NovaFsReq* fc = _fs_begin();
+    _fs_done(fsn);
+    _NovaFsReq* fc = _fs_begin(NULL);
     int rc3 = uv_fs_close(nova_current_loop(), &fc->req, dfd, _fs_cb);
     (void)_fs_wait(fc, rc3);
-    uv_fs_req_cleanup(&fc->req);
+    _fs_done(fc);
     return 0;
 #endif
 }
@@ -426,12 +537,12 @@ nova_int fs_fsync_dir(const uint8_t* path) {
  * exits early, since close is idempotent here. */
 
 nova_int fs_scandir_open(const uint8_t* path) {
-    _NovaFsReq* fr = _fs_begin();
+    _NovaFsReq* fr = _fs_begin(NULL);
     int rc = uv_fs_scandir(nova_current_loop(), &fr->req, (const char*)path, 0, _fs_cb);
     ssize_t r = _fs_wait(fr, rc);
     if (r < 0) {
         nova_int e = _fs_fail((int)r);
-        uv_fs_req_cleanup(&fr->req);
+        _fs_done(fr);
         return e;
     }
     return (nova_int)(intptr_t)fr;   /* live req kept by the caller-held handle */
@@ -443,8 +554,8 @@ nova_int fs_scandir_next(nova_int h) {
     int rc = uv_fs_scandir_next(&fr->req, &fr->cur_ent);
     if (rc != 0) {
         /* UV_EOF or error → done; release now (idempotent — flagged). */
-        uv_fs_req_cleanup(&fr->req);
-        fr->scandir_done = 1;
+        fr->scandir_done = 1;   /* before _fs_done: it may free the request */
+        _fs_done(fr);
         return 0;
     }
     return 1;   /* fr->cur_ent holds this entry */
@@ -470,6 +581,6 @@ nova_int fs_scandir_kind(nova_int h) {
 void fs_scandir_close(nova_int h) {
     _NovaFsReq* fr = (_NovaFsReq*)(intptr_t)h;
     if (!fr || fr->scandir_done) return;   /* idempotent: no-op past EOF/close */
-    uv_fs_req_cleanup(&fr->req);
-    fr->scandir_done = 1;
+    fr->scandir_done = 1;   /* before _fs_done: it may free the request */
+    _fs_done(fr);
 }

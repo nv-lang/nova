@@ -13,10 +13,107 @@
 #     спин повторного захвата nova_park_mutex_t без предела и без safepoint.
 #   cancel_fanout_calls 6 — вызовов nova_scope_deliver_cancel(.
 #   worker_wake_sends 12 — uv_async_send(: аргумент №694 держится на этих сайтах.
+#   worker_wake_sends 12 → 10 (2026-12-08, WB thr_apxmqbgvs2, 221.1
+#     nested-scope-channel-hang): сигнал wake_handle воркера в runtime.c собран
+#     в одну функцию _worker_wake_send (насос области, dispatch_ready, shutdown,
+#     spawn_global) — те же четыре вызова, два сайта uv_async_send(.
 #   resume_sites 3 — mco_yield(: nova_gopark, nova_join_yield_to_resumer,
 #     main-flow цикл сна.
-wake_by_slot 73
+#   wake_by_slot 74 (2026-12-08, Vela WH, registry 221.1 walk after unlock):
+#     +1 — тестовая дверь _nova_wake_walk_door (sync_primitives.h) будит по
+#     слоту файбер, который её вооружил; объект ожидания — сам факт, что
+#     будящий примитива отпер замок. Только фикстуры, дверь инертна без
+#     вооружения; тот же приём, что дверь мьютекса nova_fn_mutex_wait_queued
+#     (она входит в прежние 73).
+#   wake_by_slot 74 → 65, cancel_fanout_calls 6 → 1 (2026-12-08, Vela RK,
+#     thr_asr7gk8jkv, переделка ядра под восемь правил §16:
+#     docs/dev/mn-coding-conventions.md). Файлы ядра — nova_sched.h и
+#     fibers.h — больше не будят по слоту ни на одном сайте (−9): сон и
+#     Blocking.offload будят по указателю ожидающего с доказательством
+#     тождества (nova_sched_wake_expected), обходы отмены — захватом узла в
+#     реестре ожидающих области (nova_sched_wake_registered); nova_sched_wake
+#     остался тонкой обёрткой для 65 сайтов других файлов, их нити снимают
+#     свои сайты сами. Веер отмены собран в один вход
+#     nova_scope_cancel_request с параметром-причиной (пять сайтов стали его
+#     вызовом, шестой — токен — идёт через обёртку nova_scope_deliver_cancel:
+#     осталось 1).
+wake_by_slot 65
+#   wake_by_slot 74 → 72, worker_wake_sends 10 → 6 (2026-12-08, RR
+#     thr_76eqq4sdut, runtime.c under the eight waiting rules): the two
+#     nova_sched_wake( of nova_runtime_cancel_worker_fibers wake by pointer
+#     (nova_goready on parked_co[j]); every signal of runtime.c — the wake
+#     handle site, nova_runtime_signal_main, both deferred queue sites —
+#     goes through the one _wake_signal (one uv_async_send( line left in
+#     the file). The other five lines are other threads' files.
+wake_by_slot 72
+spin_yields 22
+cancel_fanout_calls 1
+#   wake_by_slot 74 → 59 (2026-12-08, RS1 thr_huw78dsmt9, eight waiting
+#     rules rework of sync_primitives.h): -15 — every wake of the file is
+#     now by pointer (nova_goready on the waiter's mco_coro*, read under the
+#     primitive's lock next to the unlink), incl. the test doors and the
+#     deadline timer of fiber_park_until (a registry keyed by the token's
+#     (scope, slot) carries the pointer). The file holds 0 sites.
+#   spin_yields 22 → 8 (2026-12-08, RS1 thr_huw78dsmt9): -14 — the 12
+#     non-fiber spin loops of sync_primitives.h queue a waiter node and
+#     sleep on it (NovaThreadWait) after a bounded number of attempts; the
+#     2 sites of nova_park_mutex_lock (sync.h) are a bounded CAS prologue
+#     (NOVA_PMUTEX_SPIN_ATTEMPTS = 64) and then an OS sleep on the word.
+#     Both files hold 0 sites.
+wake_by_slot 59
+spin_yields 8
+cancel_fanout_calls 6
+worker_wake_sends 10
+#   wake_by_slot 74 → 35, worker_wake_sends 10 → 7 (2026-12-08, RI
+#     thr_aidn76ww39, vela rework under the eight wait rules): the I/O
+#     substrates net.c (17), process.c (9), driver.c (5), fs.c (1) and
+#     channels.h (7) wake by pointer -- the fiber is published in the
+#     primitive's wait node (channels.h: NovaWaitNode, BaseWaiter.co) and
+#     the waker readies that pointer; no nova_sched_wake( is left in those
+#     five files. uv_async_send( in them: 5 sites → 2 (driver.c has its one
+#     _nova_driver_wake, process.c its one _pty_notify_wake). The driver's
+#     signal is sent by the first job of a batch to a driver that declared
+#     its sleep (inflight/asleep under the queue lock); the PTY watcher
+#     sends on a wake token (rule 7). Remaining 35 / 7 belong to other files.
+wake_by_slot 35
 spin_yields 22
 cancel_fanout_calls 6
-worker_wake_sends 12
+worker_wake_sends 7
+worker_wake_sends 6
+resume_sites 3
+#   wake_by_slot 74 → 65, spin_yields 22 → 14 (2026-12-08, RS2 thr_8d2yje2fss,
+#     Vela rework under the eight waiting rules, 221.1 «RS2: Barrier,
+#     Condvar, CountDownLatch, Semaphore»): sync_barrier.h (2 wake, 3 spin),
+#     sync_condvar.h (3 wake, 1 spin), sync_countdown_latch.h (2 wake, 2 spin)
+#     and sync_semaphore.h (2 wake, 2 spin) wake every waiter by its own
+#     pointer (nova_goready, read under the primitive's lock) and poll
+#     with a bound (a caller that is not a fiber sleeps the OS thread after
+#     NOVA_WAIT_POLL_SPINS attempts). In those four files both counters are 0.
+wake_by_slot 65
+spin_yields 14
+# 2026-12-08, rework under the eight waiting rules (thr_nkd2kf9yfa, five
+#   threads: core RK, primitives RS1, waits RS2, I/O RI, runtime RR), measured
+#   on the merged tree, minimum of the branches:
+#   wake_by_slot 0 — no wake by slot is left: every waiter publishes a node
+#     with its own mco_coro*, the waker claims it under the owner's lock and
+#     calls nova_goready by pointer (rule 2).
+#   spin_yields 0 — no unbounded spin site is left: a waiter outside a fiber
+#     polls a bounded number of times, then sleeps (rule 4).
+#   cancel_fanout_calls 1 — one cancel entry in the core (rule 5).
+#   worker_wake_sends 3 — one signal site per driver, process and the pool
+#     (rule 7).
+#   resume_sites 3 — unchanged: nova_gopark, nova_join_yield_to_resumer, main.
+#   spin_yields 0 → 1 (2026-12-11, Vela X3, thr_c753yc8sib, слово состояния
+#     Mutex и Semaphore по директиве владельца «оптимально быстрый алгоритм
+#     на CAS»): +1 — ОДИН сайт _nova_sync_spin_pause (sync_primitives.h),
+#     ограниченное вращение перед парковкой; вызывают его два цикла
+#     (Mutex, Semaphore), каждый считает попытки до NOVA_MUTEX_SPIN_ATTEMPTS
+#     и паркуется на границе, при maxprocs == 1 вращения нет вовсе. Это
+#     вращение ПО ПРЕДЕЛУ (правило 4), а не сайт без предела: без него
+#     честная передача D169 ставит караван -- 13-19 мкс на операцию против
+#     50-200 нс (docs/dev/hunts/vela/2026-12-11-x3-cas-fast-path.md).
+wake_by_slot 0
+spin_yields 1
+cancel_fanout_calls 1
+worker_wake_sends 3
 resume_sites 3

@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// A QUESTION, not a carrier: what does a spawn after a COMPLETED
+// runtime.shutdown() mean?
+//
+// Direction of mn-coding-conventions.md section 16.1: refuse with an
+// explicit error. The corpus says otherwise: the test "Permit release
+// restores bounded concurrency" of spec_tests/conformance ends with
+// runtime.shutdown(), and hundreds of tests of that same binary spawn
+// afterwards. Refusing turned the whole CU red in the --full lane
+// (RUN-FAIL "spawn refused: the worker pool is stopping"), so the tree
+// keeps the base behaviour: after a completed stop a spawn runs on the
+// cooperative single-thread runtime, on the main thread.
+//
+// Expected on the tree: "child ran", "never ran", "never reached", exit 0.
+// NOVA_MAXPROCS is pinned only to make the first child deterministic.
+
+module spawn_after_stop
+
+import std.runtime.runtime
+
+fn main() Io -> () => {
+    supervised {
+        spawn { println("child ran") }
+    }
+    runtime.shutdown()
+    supervised {
+        spawn { println("never ran") }
+    }
+    println("never reached")
+}

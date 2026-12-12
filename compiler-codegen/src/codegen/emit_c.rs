@@ -2424,6 +2424,13 @@ pub struct CEmitter {
     /// Used to detect blocking Once/OnceCell/Lazy method calls that may park the
     /// fiber, which is forbidden in realtime context (E_EFFECT_REALTIME_VIOLATION).
     in_realtime: bool,
+    /// True from the moment an expression STATEMENT starts to emit until
+    /// the `emit_expr_inner` it called reads it: the expression's value is
+    /// about to be discarded. Only `ExprKind::Supervised` looks at it (a
+    /// scope whose value is discarded has no value to keep past the join);
+    /// every other expression statement consumes it unread, so nothing
+    /// nested inside a larger expression ever sees it.
+    stmt_value_discarded: bool,
     /// Plan 103.6: true when currently emitting inside a `blocking { }` block.
     /// Park-ing sync calls are forbidden; wake-only calls are allowed.
     in_blocking: bool,
@@ -3272,6 +3279,7 @@ impl CEmitter {
                 r
             },
             in_realtime: false,
+            stmt_value_discarded: false,
             in_blocking: false,
             // Plan 127 Ф.2: escape analysis result populated на emit_module
             // entry. None при direct construction (unit tests).
@@ -15333,6 +15341,72 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             "    void* _nova_select_pool;");
     }
 
+    /// Every field of `NovaSpawnCtxBase`, in the order of fibers.h. The
+    /// layout mirrors and the self-check below are both generated from this
+    /// one list, so a field added here cannot be mirrored without being
+    /// checked (Vela V1: the two layouts drift together or not at all).
+    const SPAWN_CTX_BASE_FIELDS: &'static [&'static str] = &[
+        "_nova_parent_scope",
+        "_nova_parent_slot",
+        "_nova_worker_slot",
+        "_nova_saved_fail_top",
+        "_nova_saved_interrupt_top",
+        "_nova_saved_handler_iframe",
+        "_nova_saved_finalizer_stack",
+        "_nova_fiber_scope",
+        "_nova_init_snapshot",
+        "_nova_fiber_state",
+        "_nova_pool_size",
+        "_nova_cancel_mask_count",
+        "_nova_cancel_deadline_ns",
+        "_nova_park_state",
+        "schedlink",
+        "_nova_fiber_anchor",
+        "_nova_select_pool",
+    ];
+
+    /// Closes the typedef of a `NovaSpawnCtxBase` mirror (`} T;`) and emits
+    /// the layout check after it. Every mirror closes through this helper; a
+    /// context that is NOT a mirror (the blocking-function contexts) closes
+    /// with a plain `} T;` and is never checked.
+    fn emit_spawn_ctx_typedef_close(&mut self, ctx_ty: &str) {
+        let _ = writeln!(self.lambda_forward_decls, "}} {};", ctx_ty);
+        self.emit_spawn_ctx_layout_check(ctx_ty);
+    }
+
+    /// Vela V1: the mirror checks itself. The runtime reaches a spawned
+    /// fiber's context through `NovaSpawnCtxBase*` (mco_get_user_data), so a
+    /// mirror that drifted by one field is not a type error in C — it is a
+    /// write onto the neighbouring field, or past the struct into a user
+    /// capture. This emits, right after the mirror's typedef, one
+    /// `_Static_assert` per base field comparing the two offsets. A mirror
+    /// that lacks a field, adds one, or orders one differently fails to
+    /// COMPILE, naming the first field that moved. The check macro is
+    /// emitted once per translation unit (`#ifndef`), the invocation once per
+    /// context type, and always at file scope: its body is a list of
+    /// declarations, not a statement (a `do { } while (0)` wrapper does not
+    /// compile there), so it must never be called inside a function.
+    fn emit_spawn_ctx_layout_check(&mut self, ctx_ty: &str) {
+        let _ = writeln!(self.lambda_forward_decls,
+            "#ifndef NOVA_SPAWN_CTX_MIRROR_CHECK");
+        let _ = writeln!(self.lambda_forward_decls,
+            "#define NOVA_SPAWN_CTX_MIRROR_CHECK(T) \\");
+        for field in Self::SPAWN_CTX_BASE_FIELDS {
+            let _ = writeln!(self.lambda_forward_decls,
+                "    _Static_assert(offsetof(T, {f}) == offsetof(NovaSpawnCtxBase, {f}), \\",
+                f = field);
+            let _ = writeln!(self.lambda_forward_decls,
+                "        \"spawn context mirror of NovaSpawnCtxBase drifted at {f} (fibers.h vs the code generator)\"); \\",
+                f = field);
+        }
+        // The last assert's line ends in a continuation: this line closes the
+        // macro body (without it `#endif` would become part of the macro).
+        let _ = writeln!(self.lambda_forward_decls, "    /* end */");
+        let _ = writeln!(self.lambda_forward_decls, "#endif");
+        let _ = writeln!(self.lambda_forward_decls,
+            "NOVA_SPAWN_CTX_MIRROR_CHECK({});", ctx_ty);
+    }
+
     /// Arm the anchor and open the region it guards. Must be emitted right
     /// after `_c` is fetched and BEFORE anything else — including the
     /// prologue safepoint, which can itself deliver a cancel at a moment when
@@ -15786,11 +15860,14 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // directly в scope's parallel array).
         let _ = writeln!(self.lambda_forward_decls,
             "    NovaEffectSnapshot* _nova_init_snapshot;");
-        // Plan 83.4.5.7 (2026-05-23): atomic fiber state machine. nova_alloc
-        // zero-init → starts as NOVA_FIBER_STATE_IDLE. Must match fibers.h
-        // NovaSpawnCtxBase layout exactly — runtime.c worker loop cast'ает
-        // user_data к NovaSpawnCtxBase* и читает _nova_fiber_state по
-        // фиксированному offset.
+        // Vela V1 (mn-coding-conventions 16): a layout mirror of a field the
+        // runtime no longer reads or writes (`_nova_fiber_state`; the fiber's
+        // ONE status word is `_nova_park_state` below). It is here ONLY so
+        // that every later field keeps the offset it has in fibers.h: the
+        // runtime casts user_data to NovaSpawnCtxBase* and reaches each field
+        // at a fixed offset. Removing it is a change of BOTH layouts in one
+        // commit; the self-check emitted by `emit_spawn_ctx_layout_check`
+        // turns a one-sided removal into a compile error.
         let _ = writeln!(self.lambda_forward_decls,
             "    nova_atomic_int _nova_fiber_state;");
         // Plan 83.6 (2026-05-24): allocation size — used by free path для
@@ -15849,7 +15926,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 "    Nova_ChanWriter* _nova_par_tx;");
         }
         // Note: no `_nova_result` field — spawn returns unit (D50/D71).
-        let _ = writeln!(self.lambda_forward_decls, "}} {};", ctx_ty);
+        self.emit_spawn_ctx_typedef_close(&ctx_ty);
         // №379 fix (`disarm_outer_auto_cleanup_for_fiber_body`, emit_detach.rs) — MUST run before the `self.out` swap below.
         if let ExprKind::Block(b) = &body.kind { self.disarm_outer_auto_cleanup_for_fiber_body(b); }
 
@@ -16043,7 +16120,22 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // addresses) — only a BARE top-level spawn-body consume-let
                 // hit this second, independent gap.
                 let block_id = self.enter_defer_scope(b, false);
+                // Registry 221.1 (X5b, the class of No. 2058 in a spawned
+                // body): the body is its own C function, and its top-level
+                // `let`s are that function's locals. A `detach` under the
+                // body that reads such a `mut` local gets the box made at
+                // the local's DECLARATION (`detach_eager.rs`), like a
+                // function body does (`emit_block_stmts`). Without this the
+                // enclosing function's set applied here, named nothing of
+                // this body, and the `detach` site made a lazy box: the
+                // parent's accesses emitted before the site stayed on the
+                // local, the detached body worked on a copy taken once, and
+                // the box was declared inside the loop -- not in scope for
+                // the reads after it (CC-FAIL, `_nova_detach_N_box_c`).
+                let saved_eager = std::mem::replace(
+                    &mut self.eager_detach_boxes, detach_eager::eager_names(b));
                 self.emit_block_direct(b)?;
+                self.eager_detach_boxes = saved_eager;
                 if let Some(trailing) = &b.trailing {
                     let v = self.emit_expr(trailing)?;
                     emit_parfor_send(self, &v);
@@ -16209,6 +16301,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         cancel: Option<&Expr>,
         deadline: Option<&crate::ast::SupervisedDeadline>,
         on_timeout: Option<&Expr>,
+        value_discarded: bool,
     ) -> Result<String, String>
     {
         let id = self.supervised_counter;
@@ -16267,7 +16360,16 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 }
             }
         }
-        let result_var_ty = body.trailing.as_ref().and_then(|t| {
+        // Owner's decision of 2026-12-09 (registry 221.1, `supervised` with a
+        // `send` as its last statement). The rule of the block comment above
+        // is about USE, not about type: D414 §4 keeps past the join only a
+        // trailing that is the VALUE of the scope. A scope standing as an
+        // expression statement has its value discarded, so its trailing --
+        // whatever the type, `send`/`recv`/any non-unit call included -- is
+        // the last STATEMENT of the body and runs before the join, at its
+        // source position. Deferred it hanged: the child slept in `recv`
+        // waiting for the send, the join waited for the child.
+        let result_var_ty = if value_discarded { None } else { body.trailing.as_ref().and_then(|t| {
             let ty = self.infer_expr_c_type(t);
             // Empty string is `infer_expr_c_type`'s own "unhandled ExprKind, caller
             // should degrade to nova_unit" convention (see its final wildcard arm) —
@@ -16279,7 +16381,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 let var = format!("_nova_sup_res_{}", id);
                 Some((ty, var))
             }
-        });
+        }) };
         for (name, old) in saved_body_locals.into_iter().rev() {
             match old {
                 Some(t) => { self.var_types.insert(name, t); }
@@ -16946,7 +17048,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         span,
                     );
                     let supervised_block = Block { stmts: vec![Stmt::Expr(for_expr)], trailing: None, span, is_unsafe: false };
-                    self.emit_supervised(&supervised_block, None, None, None)?;
+                    self.emit_supervised(&supervised_block, None, None, None, false)?;
                     self.indent -= 1;
                     self.line("}");
                     self.indent -= 1;
@@ -16967,7 +17069,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 span,
             );
             let supervised_block = Block { stmts: vec![Stmt::Expr(for_expr)], trailing: None, span, is_unsafe: false };
-            return self.emit_supervised(&supervised_block, None, None, None);
+            return self.emit_supervised(&supervised_block, None, None, None, false);
         }
 
         // ──────────────────────────────────────────────────────────────────
@@ -17244,7 +17346,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             "    Nova_ChanReader* _nova_pf_rx;");
         let _ = writeln!(self.lambda_forward_decls,
             "    {}* _nova_pf_acc;", vec_mangled);
-        let _ = writeln!(self.lambda_forward_decls, "}} {};", ctx_ty);
+        self.emit_spawn_ctx_typedef_close(&ctx_ty);
         let _ = writeln!(self.lambda_forward_decls,
             "{}void {}(mco_coro* _co);", self.top_level_storage(), drain_id);
 
@@ -29382,27 +29484,37 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// Plan 103.5: emit monomorphized OnceCell[T] struct + all methods.
     /// Called from emit_generic_type_instance for Opaque "OnceCell" instances.
     /// mangled = "Nova_OnceCell____nova_int", t_cty = "nova_int".
+    ///
+    /// Wait rules (mn-coding-conventions §16, V2/V4/V6): `state` is the ONE
+    /// word of the cell (the NOVA_ONCE_* values of sync_primitives.h, written
+    /// under `mu`, read without it); a waiter links a NovaOnceWaiter record
+    /// whose node carries its `mco_coro*`, published under `mu` before the
+    /// park, and waits through the runtime's one entry `_nova_wait_handoff`
+    /// (a fiber parks, an OS thread sleeps: no unbounded loop); the waker
+    /// takes the list under `mu` and wakes every record by pointer. A body
+    /// cut short by a cancel poisons the cell (owner's rule for Once).
     fn emit_oncecell_instance(&mut self, mangled: &str, t_cty: &str) {
         let m = mangled;
         let opt_ty = format!("NovaOpt_{}", t_cty);
         // Emit struct
         self.line(&format!("/* ── OnceCell[{t}] — Plan 103.5 ───────────────────────── */", t = t_cty));
-        self.line(&format!("typedef struct {{"));
+        self.line("typedef struct {");
         self.indent += 1;
         self.line("nova_park_mutex_t mu;");
-        self.line("int             state;      /* 0=EMPTY 1=RUNNING 2=DONE */");
+        self.line("int             state;      /* NOVA_ONCE_*: one atomic word, written under mu */");
         self.line("NovaOnceWaiter* waiters;");
-        self.line("nova_bool       has_value;");
         self.line(&format!("{t}         value;", t = t_cty));
         self.indent -= 1;
         self.line(&format!("}} {m};", m = m));
         self.line("");
+        self.emit_once_waiter_handoff_fns(m);
         // static new()
         self.line(&format!("{s}{m}* {m}_static_new(void) {{", s = self.top_level_storage_inline(), m = m));
         self.indent += 1;
         self.line(&format!("{m}* _c = ({m}*)nova_alloc(sizeof({m}));", m = m));
         self.line("nova_park_mutex_init(&_c->mu);");
-        self.line("_c->state = 0; _c->waiters = NULL; _c->has_value = false;");
+        self.line("__atomic_store_n(&_c->state, NOVA_ONCE_NEW, __ATOMIC_RELAXED);");
+        self.line("_c->waiters = NULL;");
         self.line("return _c;");
         self.indent -= 1;
         self.line("}");
@@ -29414,7 +29526,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         let opt_sani = opt_ty.strip_prefix("NovaOpt_").unwrap_or(&opt_ty);
         let some_expr = self.option_some_expr(opt_sani, "_c->value");
         let none_expr = self.option_none_expr(opt_sani);
-        self.line("if (__atomic_load_n(&_c->has_value, __ATOMIC_ACQUIRE)) {");
+        self.line("if (__atomic_load_n(&_c->state, __ATOMIC_ACQUIRE) == NOVA_ONCE_DONE) {");
         self.indent += 1;
         self.line(&format!("return {};", some_expr));
         self.indent -= 1;
@@ -29427,10 +29539,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.line(&format!("{s}nova_bool {m}_method_set({m}* _c, {t} _v) {{", s = self.top_level_storage_inline(), m = m, t = t_cty));
         self.indent += 1;
         self.line("nova_park_mutex_lock(&_c->mu);");
-        self.line("if (_c->has_value) { nova_park_mutex_unlock(&_c->mu); return false; }");
+        self.line("if (_c->state == NOVA_ONCE_DONE) { nova_park_mutex_unlock(&_c->mu); return false; }");
         self.line("_c->value = _v;");
-        self.line("__atomic_store_n(&_c->has_value, true, __ATOMIC_RELEASE);");
-        self.line("_c->state = 2;");
+        self.line("__atomic_store_n(&_c->state, NOVA_ONCE_DONE, __ATOMIC_RELEASE);");
         self.line("nova_park_mutex_unlock(&_c->mu);");
         self.line("return true;");
         self.indent -= 1;
@@ -29440,87 +29551,67 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.line(&format!("{s}{t} {m}_method_get_or_init({m}* _c, NovaClosBase* _init) {{",
             s = self.top_level_storage_inline(), t = t_cty, m = m));
         self.indent += 1;
-        // retry label for re-entry after init failure
+        self.line("int _oc_st;");
+        // one re-entry point: every leave of a wait re-reads the state word
         self.line("_oc_retry:;");
-        self.line("if (__atomic_load_n(&_c->has_value, __ATOMIC_ACQUIRE)) return _c->value;");
+        self.line("_oc_st = __atomic_load_n(&_c->state, __ATOMIC_ACQUIRE);");
+        self.line("if (_oc_st == NOVA_ONCE_DONE) return _c->value;");
+        self.line("if (_oc_st == NOVA_ONCE_POISONED)");
+        self.line("    NOVA_ONCE_REPANIC(\"OnceCell: poisoned by a cancelled initialization\");");
         self.line("nova_park_mutex_lock(&_c->mu);");
-        self.line("if (_c->has_value) { nova_park_mutex_unlock(&_c->mu); return _c->value; }");
-        self.line("if (_c->state == 1 /* RUNNING */) {");
-        self.indent += 1;
-        self.line("if (_nova_active_slot < 0) {");
+        self.line("if (_c->state == NOVA_ONCE_DONE) { nova_park_mutex_unlock(&_c->mu); return _c->value; }");
+        self.line("if (_c->state == NOVA_ONCE_POISONED) {");
         self.indent += 1;
         self.line("nova_park_mutex_unlock(&_c->mu);");
-        self.line("for (;;) {");
+        self.line("NOVA_ONCE_REPANIC(\"OnceCell: poisoned by a cancelled initialization\");");
+        self.indent -= 1;
+        self.line("}");
+        self.line("if (_c->state == NOVA_ONCE_RUNNING) {");
         self.indent += 1;
-        self.line("_nova_cpu_yield();");
-        self.line("if (__atomic_load_n(&_c->has_value, __ATOMIC_ACQUIRE)) return _c->value;");
-        self.line("if (__atomic_load_n(&_c->state, __ATOMIC_ACQUIRE) == 0) goto _oc_retry;");
-        self.indent -= 1;
-        self.line("}");
-        self.indent -= 1;
-        self.line("}");
-        self.line("NovaOnceWaiter _oc_w; _oc_w.scope = _nova_active_scope;");
-        self.line("_oc_w.slot = _nova_active_slot; _oc_w.next = _c->waiters; _c->waiters = &_oc_w;");
-        self.line("nova_sched_park_with_unlock(_nova_active_scope, _nova_active_slot,");
-        self.line("                            (void(*)(void*))nova_park_mutex_unlock, &_c->mu);");
-        self.line("if (__atomic_load_n(&_c->has_value, __ATOMIC_ACQUIRE)) return _c->value;");
-        self.line("goto _oc_retry; /* init failed — retry with our own closure */");
+        self.emit_once_wait_wait(m, "_c", "_oc_w");
+        self.line("/* The record is gone from the list: the runner stored the");
+        self.line(" * terminal state before it took the list. Re-read it. */");
+        self.line("goto _oc_retry;");
         self.indent -= 1;
         self.line("}");
         self.line("/* state == EMPTY: become runner */");
-        self.line("_c->state = 1;");
+        self.line("__atomic_store_n(&_c->state, NOVA_ONCE_RUNNING, __ATOMIC_RELEASE);");
         self.line("nova_park_mutex_unlock(&_c->mu);");
-        self.line("/* Run init with panic capture. */");
-        self.line("/* Plan 103.5: clear _nova_handler_Fail so throw→nova_throw→NOVA_TRY */");
-        self.line("NovaVtable_Fail* _oc_saved_fail = _nova_handler_Fail;");
-        self.line("_nova_handler_Fail = NULL;");
-        self.line("NovaFailFrame _oc_frame; nova_bool _oc_panicked = false; nova_str _oc_msg;");
-        self.line(&format!("{t} _oc_result;", t = t_cty));
-        self.line("if (NOVA_TRY(_oc_frame)) {");
-        self.indent += 1;
-        self.line(&format!("_oc_result = (({t}(*)(void*))_init->fn)(_init->env);", t = t_cty));
-        self.line("nova_fail_pop();");
-        self.indent -= 1;
-        self.line("} else {");
-        self.indent += 1;
-        self.line("_oc_panicked = true; _oc_msg = NOVA_CATCH(_oc_frame);");
-        self.indent -= 1;
-        self.line("}");
-        self.line("_nova_handler_Fail = _oc_saved_fail;");
-        self.line("nova_park_mutex_lock(&_c->mu);");
-        self.line("if (!_oc_panicked) {");
-        self.indent += 1;
-        self.line("_c->value = _oc_result;");
-        self.line("__atomic_store_n(&_c->has_value, true, __ATOMIC_RELEASE);");
-        self.line("_c->state = 2; /* DONE */");
-        self.indent -= 1;
-        self.line("} else { _c->state = 0; /* EMPTY — retry allowed */ }");
-        self.line("NovaOnceWaiter* _oc_wk = _c->waiters; _c->waiters = NULL;");
-        self.line("nova_park_mutex_unlock(&_c->mu);");
-        self.line("while (_oc_wk) { NovaOnceWaiter* _oc_nx = _oc_wk->next;");
-        self.line("    nova_sched_wake(_oc_wk->scope, _oc_wk->slot); _oc_wk = _oc_nx; }");
-        self.line("if (_oc_panicked) { Nova_Fail_fail(_oc_msg); nova_throw(_oc_msg); }");
-        self.line("return _c->value;");
+        self.emit_once_body(
+            t_cty, "_oc", "_init", "_c->mu", "_c->waiters",
+            &[
+                "_c->value = {r};",
+                "__atomic_store_n(&_c->state, NOVA_ONCE_DONE, __ATOMIC_RELEASE);",
+            ],
+            // a failed closure leaves the cell EMPTY (retry allowed, sync.nv);
+            // a body cut short by a cancel is not a published initialization:
+            // the cancel leaves the body either as a normal return read by
+            // `_cut`, or as a CANCEL throw read by `_cancel` (a wait of the
+            // body, or of a function it called, was interrupted)
+            &[
+                "__atomic_store_n(&_c->state, ({p}_cut || {p}_cancel) ? NOVA_ONCE_POISONED : NOVA_ONCE_NEW,",
+                "                 __ATOMIC_RELEASE);",
+            ],
+            "if ({p}_panicked) { Nova_Fail_fail({p}_msg); nova_throw({p}_msg); }",
+            "return _c->value;",
+        );
         self.indent -= 1;
         self.line("}");
         self.line("");
         // take() -> Option[T]
         self.line(&format!("{s}{o} {m}_method_take({m}* _c) {{", s = self.top_level_storage_inline(), o = opt_ty, m = m));
         self.indent += 1;
-        self.line("nova_park_mutex_lock(&_c->mu);");
         // Plan 118 Ф.5: NPO-aware constructors.
-        let opt_sani = opt_ty.strip_prefix("NovaOpt_").unwrap_or(&opt_ty);
         let none_expr = self.option_none_expr(opt_sani);
         let some_v_expr = self.option_some_expr(opt_sani, "_v");
-        self.line("if (!_c->has_value) {");
+        self.line("nova_park_mutex_lock(&_c->mu);");
+        self.line("if (_c->state != NOVA_ONCE_DONE) { nova_park_mutex_unlock(&_c->mu);");
         self.indent += 1;
-        self.line("nova_park_mutex_unlock(&_c->mu);");
         self.line(&format!("return {};", none_expr));
         self.indent -= 1;
         self.line("}");
         self.line(&format!("{t} _v = _c->value;", t = t_cty));
-        self.line("__atomic_store_n(&_c->has_value, false, __ATOMIC_RELEASE);");
-        self.line("_c->state = 0; /* EMPTY — re-initializable */");
+        self.line("__atomic_store_n(&_c->state, NOVA_ONCE_NEW, __ATOMIC_RELEASE); /* EMPTY — re-initializable */");
         self.line("nova_park_mutex_unlock(&_c->mu);");
         self.line(&format!("return {};", some_v_expr));
         self.indent -= 1;
@@ -29529,7 +29620,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // is_initialized() -> bool
         self.line(&format!("{s}nova_bool {m}_method_is_initialized({m}* _c) {{", s = self.top_level_storage_inline(), m = m));
         self.indent += 1;
-        self.line("return __atomic_load_n(&_c->has_value, __ATOMIC_ACQUIRE);");
+        self.line("return __atomic_load_n(&_c->state, __ATOMIC_ACQUIRE) == NOVA_ONCE_DONE;");
         self.indent -= 1;
         self.line("}");
         self.line("");
@@ -29538,31 +29629,32 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// Plan 103.5: emit monomorphized Lazy[T] struct + all methods.
     /// Called from emit_generic_type_instance for Opaque "Lazy" instances.
     /// mangled = "Nova_Lazy____nova_int", t_cty = "nova_int".
+    /// Same wait rules as the OnceCell (emit_oncecell_instance); a failed
+    /// closure poisons (unlike the OnceCell's retry).
     fn emit_lazy_instance(&mut self, mangled: &str, t_cty: &str) {
         let m = mangled;
         // Emit struct — includes a stored init closure (NovaClosBase*)
-        // and a poisoned flag for Poisoned semantics (unlike OnceCell retry).
+        // and the poison message for Poisoned semantics (unlike OnceCell retry).
         self.line(&format!("/* ── Lazy[{t}] — Plan 103.5 ────────────────────────────── */", t = t_cty));
-        self.line(&format!("typedef struct {{"));
+        self.line("typedef struct {");
         self.indent += 1;
         self.line("nova_park_mutex_t mu;");
-        self.line("int             state;      /* 0=UNFORCED 1=RUNNING 2=FORCED */");
+        self.line("int             state;      /* NOVA_ONCE_*: one atomic word, written under mu */");
         self.line("NovaOnceWaiter* waiters;");
-        self.line("nova_bool       has_value;");
         self.line(&format!("{t}         value;", t = t_cty));
-        self.line("nova_bool       poisoned;");
         self.line("nova_str        poison_msg;");
         self.line("NovaClosBase*   init_clos;  /* fn() -> T, stored at new() */");
         self.indent -= 1;
         self.line(&format!("}} {m};", m = m));
         self.line("");
+        self.emit_once_waiter_handoff_fns(m);
         // static new(init fn() -> T) -> Self
         self.line(&format!("{s}{m}* {m}_static_new(NovaClosBase* _init) {{", s = self.top_level_storage_inline(), m = m));
         self.indent += 1;
         self.line(&format!("{m}* _l = ({m}*)nova_alloc(sizeof({m}));", m = m));
         self.line("nova_park_mutex_init(&_l->mu);");
-        self.line("_l->state = 0; _l->waiters = NULL; _l->has_value = false;");
-        self.line("_l->poisoned = false; _l->init_clos = _init;");
+        self.line("__atomic_store_n(&_l->state, NOVA_ONCE_NEW, __ATOMIC_RELAXED);");
+        self.line("_l->waiters = NULL; memset(&_l->poison_msg, 0, sizeof(nova_str)); _l->init_clos = _init;");
         self.line("return _l;");
         self.indent -= 1;
         self.line("}");
@@ -29570,86 +29662,208 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // force() -> T  (Poisoned semantics — NOT retry like OnceCell)
         self.line(&format!("{s}{t} {m}_method_force({m}* _l) {{", s = self.top_level_storage_inline(), t = t_cty, m = m));
         self.indent += 1;
+        self.line("int _lz_st;");
+        self.line("_lz_retry:;");
+        self.line("_lz_st = __atomic_load_n(&_l->state, __ATOMIC_ACQUIRE);");
         self.line("/* Fast path A: already forced. */");
-        self.line("if (__atomic_load_n(&_l->has_value, __ATOMIC_ACQUIRE)) return _l->value;");
+        self.line("if (_lz_st == NOVA_ONCE_DONE) return _l->value;");
         self.line("/* Fast path B: poisoned — re-panic through effect system. */");
-        self.line("if (__atomic_load_n(&_l->poisoned, __ATOMIC_ACQUIRE)) { Nova_Fail_fail(_l->poison_msg); nova_throw(_l->poison_msg); }");
+        self.line("if (_lz_st == NOVA_ONCE_POISONED) { Nova_Fail_fail(_l->poison_msg); nova_throw(_l->poison_msg); }");
         self.line("nova_park_mutex_lock(&_l->mu);");
-        self.line("if (_l->has_value) { nova_park_mutex_unlock(&_l->mu); return _l->value; }");
-        self.line("if (_l->poisoned) { nova_park_mutex_unlock(&_l->mu); Nova_Fail_fail(_l->poison_msg); nova_throw(_l->poison_msg); }");
-        self.line("if (_l->state == 1 /* RUNNING */) {");
+        self.line("if (_l->state == NOVA_ONCE_DONE) { nova_park_mutex_unlock(&_l->mu); return _l->value; }");
+        self.line("if (_l->state == NOVA_ONCE_POISONED) { nova_park_mutex_unlock(&_l->mu); Nova_Fail_fail(_l->poison_msg); nova_throw(_l->poison_msg); }");
+        self.line("if (_l->state == NOVA_ONCE_RUNNING) {");
         self.indent += 1;
-        self.line("if (_nova_active_slot < 0) {");
-        self.indent += 1;
-        self.line("nova_park_mutex_unlock(&_l->mu);");
-        self.line("for (;;) {");
-        self.indent += 1;
-        self.line("_nova_cpu_yield();");
-        self.line("if (__atomic_load_n(&_l->has_value, __ATOMIC_ACQUIRE)) return _l->value;");
-        self.line("if (__atomic_load_n(&_l->poisoned, __ATOMIC_ACQUIRE)) { Nova_Fail_fail(_l->poison_msg); nova_throw(_l->poison_msg); }");
-        self.indent -= 1;
-        self.line("}");
-        self.indent -= 1;
-        self.line("}");
-        self.line("NovaOnceWaiter _lz_w; _lz_w.scope = _nova_active_scope;");
-        self.line("_lz_w.slot = _nova_active_slot; _lz_w.next = _l->waiters; _l->waiters = &_lz_w;");
-        self.line("nova_sched_park_with_unlock(_nova_active_scope, _nova_active_slot,");
-        self.line("                            (void(*)(void*))nova_park_mutex_unlock, &_l->mu);");
-        self.line("if (__atomic_load_n(&_l->has_value, __ATOMIC_ACQUIRE)) return _l->value;");
-        self.line("Nova_Fail_fail(_l->poison_msg); nova_throw(_l->poison_msg); /* woken after poison */");
-        self.line("return _l->value; /* unreachable, silence compiler */");
+        self.emit_once_wait_wait(m, "_l", "_lz_w");
+        self.line("/* The record is gone from the list: the runner stored the");
+        self.line(" * terminal state before it took the list. Re-read it. */");
+        self.line("goto _lz_retry;");
         self.indent -= 1;
         self.line("}");
         self.line("/* state == UNFORCED: we become runner */");
-        self.line("_l->state = 1;");
+        self.line("__atomic_store_n(&_l->state, NOVA_ONCE_RUNNING, __ATOMIC_RELEASE);");
         self.line("nova_park_mutex_unlock(&_l->mu);");
         self.line("NovaClosBase* _lz_clos = _l->init_clos;");
-        self.line("/* Plan 103.5: clear _nova_handler_Fail so throw→nova_throw→NOVA_TRY */");
-        self.line("NovaVtable_Fail* _lz_saved_fail = _nova_handler_Fail;");
-        self.line("_nova_handler_Fail = NULL;");
-        self.line("NovaFailFrame _lz_frame; nova_bool _lz_panicked = false; nova_str _lz_msg;");
-        self.line(&format!("{t} _lz_result;", t = t_cty));
-        self.line("if (NOVA_TRY(_lz_frame)) {");
-        self.indent += 1;
-        self.line(&format!("_lz_result = (({t}(*)(void*))_lz_clos->fn)(_lz_clos->env);", t = t_cty));
-        self.line("nova_fail_pop();");
-        self.indent -= 1;
-        self.line("} else {");
-        self.indent += 1;
-        self.line("_lz_panicked = true; _lz_msg = NOVA_CATCH(_lz_frame);");
-        self.indent -= 1;
-        self.line("}");
-        self.line("_nova_handler_Fail = _lz_saved_fail;");
-        self.line("nova_park_mutex_lock(&_l->mu);");
-        self.line("if (!_lz_panicked) {");
-        self.indent += 1;
-        self.line("_l->value = _lz_result;");
-        self.line("__atomic_store_n(&_l->has_value, true, __ATOMIC_RELEASE);");
-        self.line("_l->state = 2;");
-        self.indent -= 1;
-        self.line("} else {");
-        self.indent += 1;
-        self.line("_l->poison_msg = _lz_msg;");
-        self.line("__atomic_store_n(&_l->poisoned, true, __ATOMIC_RELEASE);");
-        self.line("_l->state = 3; /* poisoned terminal state */");
-        self.indent -= 1;
-        self.line("}");
-        self.line("NovaOnceWaiter* _lz_wk = _l->waiters; _l->waiters = NULL;");
-        self.line("nova_park_mutex_unlock(&_l->mu);");
-        self.line("while (_lz_wk) { NovaOnceWaiter* _lz_nx = _lz_wk->next;");
-        self.line("    nova_sched_wake(_lz_wk->scope, _lz_wk->slot); _lz_wk = _lz_nx; }");
-        self.line("if (_lz_panicked) { Nova_Fail_fail(_lz_msg); nova_throw(_lz_msg); }");
-        self.line("return _l->value;");
+        self.emit_once_body(
+            t_cty, "_lz", "_lz_clos", "_l->mu", "_l->waiters",
+            &[
+                "_l->value = {r};",
+                "__atomic_store_n(&_l->state, NOVA_ONCE_DONE, __ATOMIC_RELEASE);",
+            ],
+            &[
+                "if ({p}_panicked) _l->poison_msg = {m};",
+                "else _l->poison_msg = nova_str_from_cstr(\"Lazy: poisoned by a cancelled initialization\");",
+                "__atomic_store_n(&_l->state, NOVA_ONCE_POISONED, __ATOMIC_RELEASE);",
+            ],
+            "if ({p}_panicked) { Nova_Fail_fail({p}_msg); nova_throw({p}_msg); }",
+            "return _l->value;",
+        );
         self.indent -= 1;
         self.line("}");
         self.line("");
         // is_forced() -> bool
         self.line(&format!("{s}nova_bool {m}_method_is_forced({m}* _l) {{", s = self.top_level_storage_inline(), m = m));
         self.indent += 1;
-        self.line("return __atomic_load_n(&_l->has_value, __ATOMIC_ACQUIRE);");
+        self.line("return __atomic_load_n(&_l->state, __ATOMIC_ACQUIRE) == NOVA_ONCE_DONE;");
         self.indent -= 1;
         self.line("}");
         self.line("");
+    }
+
+    /// CX1: the linked/unlink pair of a codegen-emitted once waiter list
+    /// (the singly-linked LIFO list `waiters`), for NovaSyncHandoff.
+    fn emit_once_waiter_handoff_fns(&mut self, m: &str) {
+        self.line(&format!("static nova_bool {m}_handoff_linked(void* res, void* w) {{"));
+        self.indent += 1;
+        self.line(&format!("for (NovaOnceWaiter* it = (({m}*)res)->waiters; it; it = it->next) {{"));
+        self.indent += 1;
+        self.line("if (it == (NovaOnceWaiter*)w) return true;");
+        self.indent -= 1;
+        self.line("}");
+        self.line("return false;");
+        self.indent -= 1;
+        self.line("}");
+        self.line(&format!("static void {m}_handoff_unlink(void* res, void* w) {{"));
+        self.indent += 1;
+        self.line(&format!("NovaOnceWaiter** pp = &((({m}*)res)->waiters);"));
+        self.line("while (*pp) {");
+        self.indent += 1;
+        self.line("if (*pp == (NovaOnceWaiter*)w) { *pp = ((NovaOnceWaiter*)w)->next; return; }");
+        self.line("pp = &(*pp)->next;");
+        self.indent -= 1;
+        self.line("}");
+        self.indent -= 1;
+        self.line("}");
+        self.line("");
+    }
+
+    /// CX1: the wait of an emitted OnceCell[T]/Lazy[T] on a RUNNING body.
+    /// Emitted with the primitive's lock held by the caller. The record's
+    /// node (`mco_coro*`, scope, slot, the outcome word) is initialised and
+    /// linked under that lock, then the wait goes through the runtime's one
+    /// entry `_nova_wait_handoff`: a fiber parks (the park releases the
+    /// lock), an OS thread sleeps in the kernel. Returns with the lock
+    /// released and the record gone; a wait ended by a cancel throws CANCEL
+    /// here, with the record already unlinked (nothing of a finished call
+    /// stays behind). `obj` is the C expression of the cell, `w` the record.
+    fn emit_once_wait_wait(&mut self, m: &str, obj: &str, w: &str) {
+        self.line(&format!("NovaOnceWaiter {w}; _nova_node_init(&{w}.node);"));
+        self.line(&format!("{w}.scope = {w}.node.scope;"));
+        self.line(&format!("{w}.slot = {w}.node.slot;"));
+        self.line(&format!("{w}.next = {obj}->waiters; {obj}->waiters = &{w};"));
+        self.line("{");
+        self.indent += 1;
+        self.line(&format!(
+            "NovaSyncHandoff _h = {{ {obj}, &{w}, &{obj}->mu, {m}_handoff_linked,"));
+        self.line(&format!(
+            "                       {m}_handoff_unlink, NULL, {w}.node.scope, {w}.node.slot, 0,"));
+        self.line(&format!("                       &{w}.node.outcome }};"));
+        self.line(&format!(
+            "if (!_nova_wait_handoff(&_h, &{w}.node, -1)) nova_sync_throw_wait_cancel(&_h);"));
+        self.indent -= 1;
+        self.line("}");
+    }
+
+    /// CX1: run a once body with panic capture, store the terminal state
+    /// and wake the waiter list. `p` is the variable prefix, `clos` the C
+    /// expression of the closure ({ fn, env }), `lock` / `waiters` the C
+    /// expressions of the primitive's mutex and waiter head. `ok`: the
+    /// statements of a body that finished; `bad`: of one that did not --
+    /// `{p}_panicked` is true for the panic, `{p}_cut` for a body cut short
+    /// by a cancel. Both run under the lock. In `ok`/`bad`/`rethrow`
+    /// `{p}` is the prefix, `{r}` the result, `{m}` the panic message.
+    /// `rethrow` and `ret` run after the unlock.
+    fn emit_once_body(
+        &mut self,
+        t_cty: &str,
+        p: &str,
+        clos: &str,
+        lock: &str,
+        waiters: &str,
+        ok: &[&str],
+        bad: &[&str],
+        rethrow: &str,
+        ret: &str,
+    ) {
+        let sub = |l: &str| -> String {
+            l.replace("{p}", p)
+                .replace("{r}", &format!("{p}_result"))
+                .replace("{m}", &format!("{p}_msg"))
+        };
+        self.line("/* Run the body with panic capture. */");
+        self.line("/* Plan 103.5: clear _nova_handler_Fail so throw->nova_throw->NOVA_TRY */");
+        self.line("/* The mark of an interrupted wait, taken before the body and read");
+        self.line(" * after it: a body cut short by a cancel returned, but did not finish. */");
+        self.line("NovaBodyInterrupt _bi;");
+        self.line("_nova_body_interrupt_mark(&_bi);");
+        self.line(&sub("NovaVtable_Fail* {p}_saved_fail = _nova_handler_Fail;"));
+        self.line("_nova_handler_Fail = NULL;");
+        // `_cut`: the body returned, but its wait was interrupted (a cancel).
+        // Read after a normal return only, so plain storage is enough here.
+        self.line(&sub("NovaFailFrame {p}_frame; nova_bool {p}_panicked = false; nova_bool {p}_cut = false;"));
+        // A body that left by CANCEL (a wait of the body was interrupted):
+        // the cell is POISONED and the runner leaves by the same CANCEL with
+        // the scope's reason, never by a Fail (the runtime Once does the same).
+        self.line(&sub("nova_bool {p}_cancel = false; void* {p}_reason = NULL;"));
+        self.line(&sub("nova_str {p}_msg; memset(&{p}_msg, 0, sizeof(nova_str));"));
+        self.line(&format!("{t} {p}_result;", t = t_cty));
+        self.line(&sub("if (NOVA_TRY({p}_frame)) {"));
+        self.indent += 1;
+        self.line(&format!("{p}_result = (({t}(*)(void*)){clos}->fn)({clos}->env);", t = t_cty));
+        self.line("nova_fail_pop();");
+        self.line("/* Not a success: the body was cut short by a cancel. The runner");
+        self.line(" * is not re-thrown: its CANCEL is delivered by the frame that owns");
+        self.line(" * the interrupted block. */");
+        self.line(&sub("{p}_cut = _nova_body_interrupted(&_bi);"));
+        self.indent -= 1;
+        self.line("} else {");
+        self.indent += 1;
+        self.line(&sub("{p}_panicked = true; {p}_msg = NOVA_CATCH({p}_frame);"));
+        self.line(&sub(
+            "if (NOVA_CATCH_KIND({p}_frame) == NOVA_THROW_CANCEL) { {p}_cancel = true; {p}_reason = NOVA_CATCH_REASON({p}_frame); }",
+        ));
+        self.indent -= 1;
+        self.line("}");
+        self.line(&sub("_nova_handler_Fail = {p}_saved_fail;"));
+        self.line(&format!("nova_park_mutex_lock(&{lock});"));
+        self.line(&sub("if (!{p}_panicked && !{p}_cut) {"));
+        self.indent += 1;
+        for l in ok {
+            self.line(&sub(l));
+        }
+        self.indent -= 1;
+        self.line("} else {");
+        self.indent += 1;
+        for l in bad {
+            self.line(&sub(l));
+        }
+        self.indent -= 1;
+        self.line("}");
+        self.line("/* Take the list under the lock and wake every record by pointer");
+        self.line(" * under the same lock: a waiter leaves its record only by taking");
+        self.line(" * this lock, so the pointer names a fiber still inside its wait.");
+        self.line(" * The wake is deferred into the batch and dispatched right after");
+        self.line(" * the unlock (NOVA_DWAKE_EXIT): no fiber runs under this lock. */");
+        // The primitive behind `lock` (`<primitive>->mu`): what the deferred
+        // dispatch needs for its door check.
+        let prim = lock.trim_end_matches("->mu").to_string();
+        self.line("NOVA_DWAKE(_dw);");
+        self.line("NovaOnceWaiter* _wk;");
+        self.line(&format!("_wk = {waiters}; {waiters} = NULL;"));
+        self.line("while (_wk) {");
+        self.indent += 1;
+        self.line("NovaOnceWaiter* _nx = _wk->next; _wk->next = NULL;");
+        self.line("_nova_node_wake(&_wk->node, NOVA_WAIT_GRANTED, &_dw);");
+        self.line("_wk = _nx;");
+        self.indent -= 1;
+        self.line("}");
+        self.line(&format!(
+            "NOVA_DWAKE_EXIT({prim}, &_dw, nova_park_mutex_unlock(&{lock}));"
+        ));
+        // The CANCEL goes first: it is the kind the body left by.
+        self.line(&sub("if ({p}_cancel) nova_throw_cancel_reason({p}_msg, {p}_reason);"));
+        self.line(&sub(rethrow));
+        self.line(&sub(ret));
     }
 
     fn emit_monomorphized_fn(
@@ -35930,6 +36144,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // shape proven safe (gated on `consume_receiver_methods`).
                 let active = self.reconsume_active_names();
                 self.mark_discard(e); // #1443
+                // The value of an expression statement is discarded.
+                self.stmt_value_discarded = true;
                 let val = if active.is_empty() {
                     self.emit_expr(e)?
                 } else {
@@ -35937,7 +36153,14 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 };
                 // Plan 55 Ф.3: nova_unit — struct{}; `_tmp;` invalid C для struct.
                 // Cast в (void) даёт valid expression-statement и работает для всех типов.
-                let ty = self.infer_expr_c_type(e);
+                // A `supervised` statement keeps no value variable (see
+                // `emit_supervised`): it yields `NOVA_UNIT`, whatever the type
+                // of its trailing -- the static type below is not what came back.
+                let ty = if matches!(e.kind, ExprKind::Supervised { .. }) {
+                    "nova_unit".to_string()
+                } else {
+                    self.infer_expr_c_type(e)
+                };
                 if ty == "nova_unit" || Self::is_struct_type(&ty) {
                     self.line(&format!("(void)({});", val));
                 } else {
@@ -37638,6 +37861,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     }
 
     fn emit_expr_inner(&mut self, expr: &Expr) -> Result<String, String> {
+        // Read once, by the expression statement's own expression only.
+        let stmt_value_discarded =
+            std::mem::take(&mut self.stmt_value_discarded) && matches!(expr.kind, ExprKind::Supervised { .. });
         match &expr.kind {
             // Plan 172.5 (D326 R4/R5): call-site `ref <place>` — pass the
             // address of the addressable place. A `mut ref`/`ro ref` parameter
@@ -41016,7 +41242,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 self.emit_spawn(body)
             }
             ExprKind::Supervised { body, cancel, deadline, on_timeout } => {
-                self.emit_supervised(body, cancel.as_deref(), deadline.as_ref(), on_timeout.as_deref())
+                self.emit_supervised(
+                    body,
+                    cancel.as_deref(),
+                    deadline.as_ref(),
+                    on_timeout.as_deref(),
+                    stmt_value_discarded,
+                )
             }
             ExprKind::Detach(body) => {
                 self.emit_detach(body)
@@ -53881,19 +54113,131 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.line(&format!("nova_unit {};", result_tmp));
         self.var_types.insert(result_tmp.clone(), "nova_unit".to_string());
 
-        // --- Single-arm fast path ---
-        if n_ch == 1 && !has_default {
+        /* D94 rule 7, registry 221.1 (the lone arm over a closed channel):
+         * the outcome of a select depends on neither its arm count nor
+         * where it stands. A fast path used to lower one arm to a bare
+         * `recv()`/`send()` guarded by the arm's tag, and the norm of the
+         * full path never ran: a lone `Some(v)` arm over a closed empty
+         * channel fell through the statement instead of «all channels
+         * closed», the guard was asked AFTER the value was taken, a lone
+         * send arm ran its body over a closed channel. The fast path is
+         * back for what is PROVEN equivalent to the full path (owner's word
+         * 2026-12-08; probes: docs/dev/hunts/vela/2026-12-08-select-lone-arm.md):
+         * the bare primitive carries the full path's waiting norm itself
+         * (a close while parked re-checked after the park, В6 fired before
+         * cancel), and the two NOVA_THROW sites below carry rule 7. */
+        /* A lone arm on the fast path:
+         *   - `Some(v) = rx`, `_ = rx`, `tx.send(v)` without a guard: the
+         *     bare `recv`/`send` — it waits, retries a spurious wake and
+         *     reports a close exactly as SelectCtx does.
+         *   - any arm WITH A GUARD: the guard decides once the channel is
+         *     ready and BEFORE anything is taken (wait rule В6; owner's
+         *     decision 2026-12-08, awaits its D-block) — see below.
+         * A lone `None = rx` without a guard takes the full path: its
+         * readiness is «closed+empty» and it never takes a value, which a
+         * bare `recv()` cannot say. */
+        let lone_fast = n_ch == 1 && !has_default && arms.iter().any(|a| {
+            !matches!(a.op, SelectOp::Default)
+                && (a.guard.is_some()
+                    || !matches!(&a.op, SelectOp::Recv { none_arm: true, .. }))
+        });
+        if lone_fast {
             let arm = arms.iter().find(|a| !matches!(a.op, SelectOp::Default)).unwrap();
             match &arm.op {
                 SelectOp::Recv { binding, none_arm, chan } => {
                     let ch = self.emit_expr(chan)?;
                     let opt_tmp = self.fresh_tmp_named("sel_opt");
-                    self.line(&format!("NovaOpt_nova_int {} = nova_chan_reader_recv({});", opt_tmp, ch));
+                    let mut done_tmp: Option<String> = None;
+                    let none_c = if *none_arm { "1" } else { "0" };
+                    if let Some(g) = &arm.guard {
+                        /* Wait rule В6, the lone guarded arm (owner's word
+                         * 2026-12-08, awaits its D-block; channels.h,
+                         * nova_chan_reader_wait_ready): over an open channel
+                         * the arm waits until it could fire, the guard is
+                         * asked once — then, and BEFORE anything is taken.
+                         * A disabled arm takes no value: it waits for the
+                         * close (rule 7: «all channels closed») or a cancel.
+                         * The channel expression is evaluated once. */
+                        let ch_tmp = self.fresh_tmp_named("sel_ch");
+                        let asked = self.fresh_tmp_named("sel_g_asked");
+                        let gv = self.fresh_tmp_named("sel_g");
+                        let done = self.fresh_tmp_named("sel_done");
+                        let rdy = self.fresh_tmp_named("sel_ready");
+                        /* Only a `None` arm fires from its loop; a value arm
+                         * dispatches on the result of the take below. */
+                        if *none_arm { done_tmp = Some(done.clone()); }
+                        /* A `None` arm never reads it; a value arm assigns
+                         * it before the read. */
+                        self.line(&format!(
+                            "NovaOpt_nova_int {} = {{ .tag = NOVA_TAG_Option_None, .value = 0 }};",
+                            opt_tmp
+                        ));
+                        self.line(&format!("Nova_ChanReader* {} = ({});", ch_tmp, ch));
+                        self.line(&format!("int {} = 0;", asked));
+                        self.line(&format!("int {} = 0;", gv));
+                        self.line(&format!("int {} = 0;", done));
+                        self.line("for (;;) {");
+                        self.indent += 1;
+                        /* Nothing is asked for but the close once the guard
+                         * has said false; a `None` arm asks for nothing else
+                         * from the start. */
+                        self.line(&format!(
+                            "int {} = nova_chan_reader_wait_ready({}, (({none_c}) || (!{gv} && {asked})) ? 1 : 0);",
+                            rdy, ch_tmp, none_c = none_c, gv = gv, asked = asked
+                        ));
+                        self.line(&format!("if (!{}) {{", asked));
+                        self.indent += 1;
+                        let gexpr = self.emit_expr(g)?;
+                        self.line(&format!("{} = 1;", asked));
+                        self.line(&format!("{} = ({}) ? 1 : 0;", gv, gexpr));
+                        self.indent -= 1;
+                        self.line("}");
+                        self.line(&format!("if ({} == 2) {{", rdy));
+                        self.indent += 1;
+                        if *none_arm {
+                            /* A `None` arm owes no value: a close with the
+                             * guard true is the arm firing, as in any
+                             * other select. */
+                            self.line(&format!("if ({}) {{ {} = 1; break; }}", gv, done));
+                        }
+                        /* D94 rule 7: nothing can ever unblock this arm. */
+                        self.line("NOVA_THROW(\"select: all channels closed\");");
+                        self.indent -= 1;
+                        self.line("}");
+                        self.line(&format!("if ({}) {{ break; }}", gv));
+                        self.indent -= 1;
+                        self.line("}");
+                        self.line(&format!("if (!{}) {{", done));
+                        self.indent += 1;
+                        self.line(&format!(
+                            "{opt} = nova_chan_reader_recv({ch});",
+                            opt = opt_tmp, ch = ch_tmp
+                        ));
+                        self.indent -= 1;
+                        self.line("}");
+                    } else {
+                        self.line(&format!(
+                            "NovaOpt_nova_int {} = nova_chan_reader_recv({});", opt_tmp, ch));
+                    }
+                    /* D94 rule 7 (registry 221.1): a `Some(v)` arm owes a value;
+                     * `recv()` answers `None` only for a closed empty channel.
+                     * The full path throws on it; the old fast path skipped the
+                     * body and fell through the statement, exit 0. */
+                    if binding.is_some() && !*none_arm {
+                        self.line(&format!("if ({}.tag == NOVA_TAG_Option_None) {{", opt_tmp));
+                        self.indent += 1;
+                        self.line("NOVA_THROW(\"select: all channels closed\");");
+                        self.indent -= 1;
+                        self.line("}");
+                    }
                     // Plan 173 Ф.3 п.3: recv-arm dispatch различает результат:
                     //   `Some(v) = rx` → fires только на Some (tag==Some);
                     //   `None = rx`    → fires только на None/closed (tag==None);
                     //   `_ = rx`       → fires на любой результат (value ИЛИ closed).
-                    let cond = if *none_arm {
+                    // A guarded `None` arm fires on the `done` flag its loop set.
+                    let cond = if let Some(done) = &done_tmp {
+                        done.clone()
+                    } else if *none_arm {
                         format!("{}.tag == NOVA_TAG_Option_None", opt_tmp)
                     } else if binding.is_some() {
                         format!("{}.tag == NOVA_TAG_Option_Some", opt_tmp)
@@ -53906,11 +54250,6 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     if let Some(b) = binding {
                         self.line(&format!("nova_int {} = {}.value;", Self::mangle_field_name(b), opt_tmp));
                         self.var_types.insert(b.clone(), "nova_int".to_string());
-                    }
-                    if let Some(g) = &arm.guard {
-                        let gv = self.emit_expr(g)?;
-                        self.line(&format!("if ({}) {{", gv));
-                        self.indent += 1;
                     }
                     let block_id = self.enter_defer_scope(&arm.body, false);
                     for stmt in &arm.body.stmts { self.emit_stmt(stmt)?; }
@@ -53927,22 +54266,67 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         self.line(&format!("(void)({});", v));
                     }
                     self.leave_defer_scope(block_id);
-                    if arm.guard.is_some() {
-                        self.indent -= 1;
-                        self.line("}");
-                    }
                     self.indent -= 1;
                     self.line("}");
                 }
                 SelectOp::Send { chan, value } => {
                     let ch = self.emit_expr(chan)?;
-                    let v = self.emit_expr(value)?;
-                    self.line(&format!("nova_chan_writer_send({}, {});", ch, v));
+                    let sent = self.fresh_tmp_named("sel_sent");
                     if let Some(g) = &arm.guard {
-                        let gv = self.emit_expr(g)?;
+                        /* Wait rule В6, the send twin: the guard is asked once
+                         * the channel could take the value, and only a `true`
+                         * sends (channels.h, nova_chan_writer_wait_ready). The
+                         * channel expression is evaluated once; the value once,
+                         * at the send. */
+                        let ch_tmp = self.fresh_tmp_named("sel_ch");
+                        let asked = self.fresh_tmp_named("sel_g_asked");
+                        let gv = self.fresh_tmp_named("sel_g");
+                        let rdy = self.fresh_tmp_named("sel_ready");
+                        self.line(&format!("Nova_ChanWriter* {} = ({});", ch_tmp, ch));
+                        self.line(&format!("int {} = 0;", asked));
+                        self.line(&format!("int {} = 0;", gv));
+                        self.line(&format!("int {} = 0;", sent));
+                        self.line("for (;;) {");
+                        self.indent += 1;
+                        self.line(&format!(
+                            "int {} = nova_chan_writer_wait_ready({}, (!{gv} && {asked}) ? 1 : 0);",
+                            rdy, ch_tmp, gv = gv, asked = asked
+                        ));
+                        self.line(&format!("if (!{}) {{", asked));
+                        self.indent += 1;
+                        let gexpr = self.emit_expr(g)?;
+                        self.line(&format!("{} = 1;", asked));
+                        self.line(&format!("{} = ({}) ? 1 : 0;", gv, gexpr));
+                        self.indent -= 1;
+                        self.line("}");
+                        /* D94 rule 7: a closed channel never takes the value. */
+                        self.line(&format!("if ({} == 2) {{", rdy));
+                        self.indent += 1;
+                        self.line("NOVA_THROW(\"select: all channels closed\");");
+                        self.indent -= 1;
+                        self.line("}");
+                        self.line(&format!("if ({}) {{ break; }}", gv));
+                        self.indent -= 1;
+                        self.line("}");
                         self.line(&format!("if ({}) {{", gv));
                         self.indent += 1;
+                        let v = self.emit_expr(value)?;
+                        self.line(&format!("{} = nova_chan_writer_send({}, {});", sent, ch_tmp, v));
+                        self.indent -= 1;
+                        self.line("}");
+                    } else {
+                        let v = self.emit_expr(value)?;
+                        self.line(&format!("int {} = nova_chan_writer_send({}, {});", sent, ch, v));
                     }
+                    /* D94 rule 7: `send()` answers `false` only for a closed channel
+                     * (channels.h, nova_chan_writer_send). The full path throws
+                     * on it; the old fast path dropped the answer and ran the
+                     * body as if the value had been delivered. */
+                    self.line(&format!("if (!{}) {{", sent));
+                    self.indent += 1;
+                    self.line("NOVA_THROW(\"select: all channels closed\");");
+                    self.indent -= 1;
+                    self.line("}");
                     let block_id = self.enter_defer_scope(&arm.body, false);
                     for stmt in &arm.body.stmts { self.emit_stmt(stmt)?; }
                     // [M-select-arm-trailing-call-dropped]: see fast-path Recv arm above.
@@ -53951,10 +54335,6 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         self.line(&format!("(void)({});", v));
                     }
                     self.leave_defer_scope(block_id);
-                    if arm.guard.is_some() {
-                        self.indent -= 1;
-                        self.line("}");
-                    }
                 }
                 SelectOp::Default => unreachable!(),
             }

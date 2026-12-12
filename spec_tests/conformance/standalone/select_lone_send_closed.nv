@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_RUNTIME_PANIC select: all channels closed
+//
+// D94 rule 7 over ONE arm, the send side: a lone `tx.send(v)` arm waits
+// for room in the channel; the channel is closed. The full select path
+// counts a closed channel's send arm as one that can never unblock and
+// panics «all channels closed». Before the fix the codegen lowered the
+// lone arm to a bare `nova_chan_writer_send`, whose `false` was dropped:
+// the arm body ran as if the value had been delivered (stdout «sent»,
+// exit 0) and nothing was delivered.
+//
+// Closed before the select is entered: no sleep, no order.
+
+module standalone.select_lone_send_closed
+
+fn main() Io -> () {
+    ro ch = Channel[int].new(1)
+    ch.tx.close()
+    supervised {
+        select {
+            ch.tx.send(1) => { println("sent") }
+        }
+        println("fell through")
+    }
+    println("after")
+}

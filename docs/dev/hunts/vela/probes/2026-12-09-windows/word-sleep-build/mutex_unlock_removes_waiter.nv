@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT mutex unlock removes waiter ok
+//
+// Carrier for the hunter's sabotage probe (docs/dev/hunts/vela, report
+// 2026-12-08-sync-primitives, probe waker-without-unlink): a waker that
+// wakes a waiter without taking its record off the list first. The wait
+// rule of nova_sync_wait_handoff is "no record in the list -- the handoff
+// happened; the record is linked and no cancel is observable -- wait on".
+// A waker that leaves the record linked makes the waiter park again with
+// nobody left to wake it: a silent hang that no fixture without a timeout
+// can tell from a slow run.
+//
+//   H: takes m
+//   W: lock() -> queued
+//   H: releases m (the guard at the end of its frame)
+//   C: 1.5 s later: W must have the lock; if not, a line of diagnostics
+//      and exit_process(1) -- the hang itself would never print
+//
+// W must get the lock and the queue must be empty afterwards. Steps are
+// ordered by runtime events: W queues only after H holds the lock, and
+// H is released by the test door mutex_wait_queued(), which parks until
+// W is in the queue. The deadline is the subject of the fixture: it is
+// what turns the silent hang into a line of diagnostics (a parked waiter
+// prints nothing and the runner's 60 s kill loses buffered stdout).
+
+module standalone.mutex_unlock_removes_waiter
+
+import std.runtime.sync.{Mutex, AtomicBoolCell, mutex_waiter_count, mutex_wait_queued}
+import std.concurrency.nvchan.{Chan}
+import std.time.duration
+import std.os.{exit_process}
+
+fn holder(m Mutex, locked ChanTx[int], go ChanRx[int]) -> () {
+    consume g = m.lock()
+    locked.send(1)
+    // Returns when the controller releases it: the guard frees the lock.
+    match go.recv() {
+        Some(_) => ()
+        None => ()
+    }
+}
+
+fn waiter(m Mutex, locked ChanRx[int], acquired AtomicBoolCell) -> () {
+    match locked.recv() {
+        Some(_) => ()
+        None => ()
+    }
+    consume g = m.lock()
+    acquired.store(true)
+}
+
+fn main() {
+    ro m = Mutex.new()
+    ro locked = Chan[int].new(1)
+    ro go = Chan[int].new(1)
+    ro acquired = AtomicBoolCell.new(false)
+
+    supervised {
+        spawn { waiter(m, locked.rx, acquired) }
+        spawn { holder(m, locked.tx, go.rx) }
+        spawn {
+            // The queue is the event: W is parked in lock_for().
+            ro queued = mutex_wait_queued(m, 1)
+            if queued < 1 {
+                println("BAD ORDER: the waiter never queued (door returned early)")
+            }
+            go.tx.send(1)
+            // Deadline: a waiter woken without being taken off the list
+            // parks again and nothing ever wakes it.
+            1500.to_millis().sleep()
+            if !acquired.load() {
+                println("VIOLATION: the waiter never got the lock after the holder released it (${mutex_waiter_count(m)} record(s) still queued)")
+                exit_process(1)
+            }
+        }
+    }
+
+    mut ok = true
+    if !acquired.load() {
+        println("VIOLATION: lock_for timed out although the holder released the lock")
+        ok = false
+    }
+    if mutex_waiter_count(m) != 0 {
+        println("VIOLATION: ${mutex_waiter_count(m)} waiter record(s) left in the queue")
+        ok = false
+    }
+    if !m.try_lock() {
+        println("VIOLATION: the mutex is still held with every fiber done")
+        ok = false
+    } else {
+        m.unlock()
+    }
+    if ok {
+        println("mutex unlock removes waiter ok")
+    }
+}

@@ -1,0 +1,125 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// EXPECT_STDOUT ready wins tcp read ok
+//
+// Registry 221.1 (№TBD) — wait rule В6 of docs/dev/mn-coding-conventions.md
+// §16 (one outcome per wait; readiness beats cancel) on net.c, `TcpStream
+// read`. The same interleaving the owner decided on 2026-12-08 (§16.1): an
+// operation that completed before the cancel was observed returns its
+// result.
+//
+// The interleaving is forced, not raced:
+//   reader R: under a cancel mask (the cleanup of a consume value -- the
+//             only way a user program sees what a cancelled wait returned)
+//             parks in `read`.
+//   writer W: the block's own body. It arms the park door's point 6, then
+//             writes five bytes. The read callback publishes the result and
+//             wakes R -- and the door holds that dispatch: R is awake, its
+//             result published, and it has not observed it yet.
+//             W waits until the door reports the held dispatch, cancels the
+//             token, and only then releases the door.
+// So the cancel is published strictly AFTER the readiness, and before the
+// owner's verdict. Before the rework the resume path checked the scope's
+// cancel flag first and reported `Err` over data that was already in the
+// buffer. Now the outcome word says READY was first: `read` returns 5.
+//
+// The door fires on the first dispatch that is not the armer's own: W is
+// the armer, and between the arming and the release only R can be
+// dispatched (R's `ready` went out before, W's own wake from the write is
+// W's own). Steps are ordered by events; the sleeps are bounded waits on a
+// report that is polled, not subjects of the fixture.
+
+module standalone.io_ready_wins_tcp_read
+
+import std.net.{TcpListener, TcpStream, SocketAddr, real_net}
+import std.runtime.sync.{AtomicIntCell, park_door_arm, park_door_release, park_door_peek}
+import std.concurrency.nvchan.{Chan, ChanTx, ChanRx}
+import std.time.duration
+
+// A cancel shield: its cleanup runs one blocking wait under the cancel mask.
+type Probe consume {
+    consume stream TcpStream,
+    got    AtomicIntCell,
+}
+
+fn Probe consume @cleanup(_outcome ScopeOutcome) -> () => {
+    mut buf []u8 = []u8.new()
+    buf.resize(16, 0 as u8)
+    match self.stream.read(buf) {
+        Ok(n) => self.got.store(n)
+        Err(_) => self.got.store(-1)
+    }
+}
+
+fn reader(consume stream TcpStream, ready ChanTx[int], gate ChanRx[int], got AtomicIntCell) -> () {
+    consume p = Probe { stream, got }
+    ready.send(1)
+    match gate.recv() {
+        Some(_) => ()
+        None => ()
+    }
+}
+
+fn main() {
+    with Net = real_net() {
+        ro tok = CancelToken.new()
+        ro port_ch = Chan[int].new(16)
+        ro ready = Chan[int].new(16)
+        ro gate = Chan[int].new(16)
+        ro got = AtomicIntCell.new(0)
+        mut held = false
+        mut opened = false
+        supervised {
+            spawn {
+                supervised(cancel: tok) {
+                    spawn {
+                        consume listener = TcpListener.bind(SocketAddr.loopback(0))!!
+                        port_ch.tx.send(listener.local_port())
+                        consume server = listener.accept()!!
+                        listener.close()
+                        reader(server, ready.tx, gate.rx, got)
+                    }
+                }
+            }
+            ro port = port_ch.rx.recv() ?? 0
+            consume client = TcpStream.connect(SocketAddr.loopback(port))!!
+            opened = true
+            ro _ = ready.rx.recv()
+            gate.tx.close()
+            // The door is armed before the data exists: R's dispatch, and
+            // only R's, is what it will hold.
+            park_door_arm(6)
+            mut data []u8 = []u8.new()
+            data.resize(5, 7 as u8)
+            match client.write_all(data) {
+                Ok(_) => ()
+                Err(_) => ()
+            }
+            mut waits = 0
+            while waits < 2000 && (park_door_peek() & 32) == 0 {
+                1.to_millis().sleep()
+                waits = waits + 1
+            }
+            held = (park_door_peek() & 32) != 0
+            if held {
+                tok.cancel()
+            }
+            park_door_release()
+            waits = 0
+            while waits < 2000 && got.load() == 0 {
+                1.to_millis().sleep()
+                waits = waits + 1
+            }
+            client.close()
+        }
+        if !opened {
+            println("VIOLATION: the peer never connected")
+        } else if !held {
+            println("VIOLATION: the door never held a dispatch")
+        } else if got.load() == 5 {
+            println("ready wins tcp read ok")
+        } else {
+            println("VIOLATION: read after a cancel that came second reported ${got.load()}")
+        }
+    }
+}

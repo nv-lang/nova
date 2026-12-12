@@ -1,0 +1,151 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT semaphore cancel timed head state ok
+//
+// Registry 221.1 (№TBD), Vela rework (sync_semaphore.h, the eight waiting
+// rules, docs/dev/mn-coding-conventions.md section 16): the state of a
+// Semaphore after the HEAD of its queue -- a TIMED waiter -- left by
+// cancel, and after the timer it had armed fires.
+//
+// Rule V5 (cancel is a flag): the cancelled waiter takes its own record
+// off the queue under s->mu and retires its timer there; it holds no
+// permit. Rule V2/V6: release_n() wakes by pointer and writes the
+// outcome with the transfer.
+//
+//   H: acquire_for(300 ms) -> cancelled while it is the head (0 permits)
+//   T: acquire() queued behind H
+//   [H is cancelled: it leaves, its timer is a no-op from now on]
+//   [H's 300 ms timer fires: nothing may happen]
+//   R: release() -> T gets the permit
+//
+// Invariants:
+//   1. H never runs past its cancelled acquire_for (the CANCEL unwinds it);
+//   2. T gets its permit from release(), not before (it answers only after
+//      the release) -- the tail was woken by the leave of the head;
+//   3. the timer of the cancelled head is inert: it wakes nobody and
+//      transfers nothing (the count is 0 while T holds, 1 after T lets go);
+//   4. the queue is empty and the semaphore works: one acquire_for() takes
+//      the permit, a second one times out.
+//
+// The 300 ms of H is the subject of the fixture (its timer must fire
+// between the cancel and the release). The two other sleeps are room for
+// a step to park, never steps of the order.
+
+module standalone.semaphore_cancel_timed_head_state
+
+import std.runtime.sync.{Semaphore, AtomicBoolCell}
+import std.concurrency.nvchan.{Chan}
+import std.time.duration
+
+fn head(mut sem Semaphore, ran_past AtomicBoolCell) -> () {
+    ro got = sem.acquire_for(300.to_millis())
+    // H is cancelled: nothing below this line may run.
+    if got {
+        sem.release()
+    }
+    ran_past.store(true)
+}
+
+fn tail(mut sem Semaphore, got_permit AtomicBoolCell, released AtomicBoolCell, answered ChanTx[int]) -> () {
+    sem.acquire()
+    if !released.load() {
+        answered.send(0)
+    } else {
+        answered.send(1)
+    }
+    got_permit.store(true)
+    sem.release()
+}
+
+fn main() {
+    ro tok = CancelToken.new()
+    mut sem = Semaphore.new(0)
+    ro ran_past = AtomicBoolCell.new(false)
+    ro got_permit = AtomicBoolCell.new(false)
+    ro released = AtomicBoolCell.new(false)
+    ro answered = Chan[int].new(1)
+    ro done = Chan[int].new(1)
+    ro probe = Chan[int].new(1)
+
+    supervised {
+        spawn {
+            supervised(cancel: tok) {
+                spawn { head(sem, ran_past) }
+            }
+            // The cancelled scope is drained: H is gone.
+            done.tx.send(1)
+        }
+        spawn { tail(sem, got_permit, released, answered.tx) }
+        spawn {
+            // Room for H to take the head of the queue and for T to
+            // queue behind it. The cancel cannot overtake either: H
+            // queued before T was spawned, and T cannot leave before the
+            // release.
+            100.to_millis().sleep()
+            tok.cancel("semaphore cancel timed head probe")
+            match done.rx.recv() {
+                Some(_) => ()
+                None => ()
+            }
+            // H is gone; its timer (300 ms from H's call) fires in here.
+            // Nothing may change: T still waits, no permit exists.
+            350.to_millis().sleep()
+            ro permits_before_release = sem.available_permits()
+            if permits_before_release != 0 {
+                println("VIOLATION 3: ${permits_before_release} permit(s) before the release, expected 0")
+            }
+            if got_permit.load() {
+                println("VIOLATION 2: T got a permit before the release")
+            }
+            released.store(true)
+            sem.release()
+            probe.tx.send(1)
+        }
+    }
+
+    mut ok = true
+    ro answer = match answered.rx.recv() {
+        Some(v) => v
+        None => -100
+    }
+    if ran_past.load() {
+        println("VIOLATION 1: H ran past its cancelled acquire_for()")
+        ok = false
+    }
+    if answer != 1 {
+        println("VIOLATION 2: T answered ${answer}, expected 1 (the permit, after the release)")
+        ok = false
+    }
+    if !got_permit.load() {
+        println("VIOLATION 2: T never got its permit")
+        ok = false
+    }
+    ro permits_end = sem.available_permits()
+    if permits_end != 1 {
+        println("VIOLATION 3: ${permits_end} permit(s) at the end, expected 1")
+        ok = false
+    }
+
+    // The queue is empty and the semaphore is whole.
+    ro first = sem.acquire_for(50.to_millis())
+    ro second = if first {
+        ro stale = sem.acquire_for(50.to_millis())
+        sem.release()
+        if stale {
+            sem.release()
+        }
+        stale
+    } else {
+        false
+    }
+    if !first {
+        println("VIOLATION 4: acquire_for() found no permit after the cancel")
+        ok = false
+    }
+    if second {
+        println("VIOLATION 4: a second acquire_for() took a permit out of nowhere")
+        ok = false
+    }
+    if ok {
+        println("semaphore cancel timed head state ok")
+    }
+}

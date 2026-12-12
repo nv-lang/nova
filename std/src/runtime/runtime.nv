@@ -26,7 +26,7 @@
 //
 // API:
 //   runtime.init(n)          // ARM рантайм (0 = auto/NOVA_MAXPROCS)
-//   runtime.shutdown()       // graceful join всех worker'ов
+//   runtime.shutdown()       // совместимая оболочка без силы: пул останавливается на выходе из main
 //   runtime.maxprocs()       // целевое число worker'ов (резолвится и до init)
 //   runtime.worker_count()   // фактически поднятые worker'ы (0 до первого spawn)
 //   runtime.is_initialized() // bool — M:N запрошен (runtime.init вызван)?
@@ -39,8 +39,8 @@
 // Программа без `spawn` идёт на одном главном потоке. `runtime.init` —
 // **одноразовый тюнер**: до первого spawn повторный вызов валидно
 // переопределяет цель; после материализации пула — диагностируемый
-// no-op на stderr. `runtime.shutdown()` останавливает пул; после него
-// `runtime.init` снова валиден.
+// no-op на stderr. `runtime.shutdown()` не останавливает ничего: пул
+// останавливается на выходе из `main`.
 
 module runtime.runtime
 
@@ -66,24 +66,26 @@ module runtime.runtime
 ///
 /// # See Also
 ///
-/// - `[runtime.shutdown]` — stop the workers
+/// - `[runtime.shutdown]` — has no effect (the pool stops when `main` returns)
 /// - `[runtime.maxprocs]` — target number of workers
 /// - `[runtime.worker_count]` — workers actually raised
 #stable(since = "0.1")
 export extern "nova" fn runtime.init(n int) -> ()
 
-/// Graceful shutdown M:N runtime.
+/// Compatibility shell: the worker pool is stopped when `main` returns.
 ///
-/// Signal stop → join workers → free resources. After shutdown a repeated
-/// `[runtime.init]` starts new workers.
+/// The exit from `main` is the only stop (owner's decision of 2026-12-09):
+/// the runtime waits for the root area -- every child is done or has
+/// unwound its cancel by the rules of its scope -- then drains the pool and
+/// ends the process. There is no state "pool stopped, program alive".
 ///
-/// **Plan 83.1 Ф.4:** called automatically on process exit
-/// (via `atexit` — normal return from main and `exit()`). Explicit
-/// calls are optional; idempotent.
+/// A call does not stop anything. It returns at once with a note on
+/// stderr: "has no effect" from the main flow, "refused" from a fiber on a
+/// worker. The program goes on; the fibers, the wake-ups and the `spawn`s
+/// after the call are delivered as before it.
 ///
-/// # Effects
-///
-/// Blocks until all worker threads have finished.
+/// **Plan 83.1 Ф.4:** the stop itself runs on the process exit (the
+/// epilogue of `main` and `atexit`).
 ///
 /// # See Also
 ///

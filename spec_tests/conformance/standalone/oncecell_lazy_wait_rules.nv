@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT oncecell lazy wait rules 7 8
+//
+// The carrier of the generated-C half of the guard
+// scripts/guards/check-vela-wait-discipline.sh (rules V2, V4, V6 of
+// docs/dev/mn-coding-conventions.md section 16; registry 221.1, №TBD).
+//
+// The C of OnceCell[T] and Lazy[T] is emitted by the compiler
+// (compiler-codegen/src/codegen/emit_c.rs), so the ratchet of that guard,
+// which reads the C files of the runtime, never saw it. The guard builds
+// THIS file, keeps the C and reads the two bodies that wait:
+// get_or_init() and force(). Each must publish its waiter's node, wait
+// through the one entry of the runtime and wake by pointer; none may
+// wake by slot or wait without a bound.
+//
+// A program that instantiates both generic cells with their waiting
+// methods is all the guard needs; the behaviour itself is judged by the
+// fixtures oncecell_*_cancelled* and lazy_*_cancelled* next to it.
+
+module standalone.oncecell_lazy_wait_rules
+
+import std.runtime.sync.{OnceCell, Lazy}
+
+fn main() {
+    mut cell = OnceCell[int].new()
+    ro v = cell.get_or_init() { 7 }
+    mut lazy = Lazy[int].new() { v + 1 }
+    ro w = lazy.force()
+    println("oncecell lazy wait rules ${v} ${w}")
+}

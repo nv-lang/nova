@@ -1,0 +1,16 @@
+// A detached fiber that needs 500 ms (ten sleeps of 50 ms) and prints its
+// last line when the work is done. The time between "main done" and the
+// end of the process is the subject, and whether a report is printed.
+module standalone.probe_work_detach
+
+import std.time.duration
+
+fn worker() -> () {
+    for i in 0..10 { 50.to_millis().sleep() }
+    println("work done")
+}
+
+fn main() Time Detach -> () {
+    detach { worker() }
+    println("main done")
+}

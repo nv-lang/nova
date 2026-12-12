@@ -1,0 +1,33 @@
+// EXPECT_STDOUT spawn fail exit ok
+// EXPECT_EXIT_CODE 0
+//
+// Registry 221.1 (entry No.TBD, X1) -- process.c, `os_process_run`: a
+// failed spawn released its request while libuv still listed the handle
+// of that request in the loop (uv_spawn keeps an initialised handle in
+// the loop's list when the exec fails). At the exit the loop's walk met
+// that freed handle and closed it: the memory is no longer a handle, and
+// uv_close aborted. The abort comes after the last line of output, so
+// the stdout marker alone let it through; the exit-code marker is the
+// subject of the fixture.
+//
+// RED (tree before the fix): the line is printed, then SIGABRT -- `uv_close:
+// Assertion '0' failed` -- and the exit code is not 0. GREEN: the line, 0.
+module standalone.process_spawn_fail_handle_leaves_loop
+
+import std.os.{Command, real_os}
+
+fn main() {
+    with Os = real_os() {
+        match Command.new("nova-x1-definitely-not-a-real-program-xyz").run() {
+            Ok(_) => exit(1, "VIOLATION: spawn failure reported Ok")
+            Err(_) => ()
+        }
+        for _ in 0..40 {
+            match Command.new("sh").arg("-c").arg("exit 0").run() {
+                Ok(st) => { if !st.success() { exit(1, "VIOLATION: child failed") } }
+                Err(_) => exit(1, "VIOLATION: spawn failed")
+            }
+        }
+        println("spawn fail exit ok")
+    }
+}

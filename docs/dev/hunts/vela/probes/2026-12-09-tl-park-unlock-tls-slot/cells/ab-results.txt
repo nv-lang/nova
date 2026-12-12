@@ -1,0 +1,22 @@
+# A/B on the fixture from commit 396af6cc6, 40 runs per cell, one process at a time, NOVA_CACHE=0 NOVA_GC_INCREMENTAL=0.
+# patched = runtime part of 396af6cc6 applied to the working tree for the build only (not committed); base = tree 67a6b0a4b.
+# Tree 67a6b0a4b, clang 18.1.3 -O2. load1 = 1-minute load at the checkpoint (20 cores).
+
+A/B start 10:44:46 load1=22.13
+  patched MAXPROCS=0 10 done: ok=10 hang=0 load1=25.10 10:45:31
+  patched MAXPROCS=0 20 done: ok=20 hang=0 load1=27.38 10:46:12
+  patched MAXPROCS=0 30 done: ok=30 hang=0 load1=24.62 10:46:53
+  patched MAXPROCS=0 40 done: ok=40 hang=0 load1=26.42 10:47:34
+RESULT patched MAXPROCS=0 ok=40 hang=0
+  patched MAXPROCS=4 10 done: ok=10 hang=0 load1=24.46 10:48:11
+  patched MAXPROCS=4 20 done: ok=20 hang=0 load1=17.83 10:48:43
+  patched MAXPROCS=4 30 done: ok=30 hang=0 load1=15.94 10:49:15
+  patched MAXPROCS=4 40 done: ok=40 hang=0 load1=14.18 10:49:48
+RESULT patched MAXPROCS=4 ok=40 hang=0
+A/B DONE 10:49:52
+
+-rwxrwxr-x 1 karkas karkas 443016 Dec  9 10:15 cell-release-clang-base/bin
+base repeat start 10:50:06 load1=11.80
+RESULT base MAXPROCS=0 ok=40 hang=0 other=0
+RESULT base MAXPROCS=4 ok=40 hang=0 other=0
+BASE DONE 10:54:30

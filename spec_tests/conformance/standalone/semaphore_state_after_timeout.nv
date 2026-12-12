@@ -1,0 +1,148 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT semaphore state after timeout ok
+//
+// Registry 221.1 (№TBD), Vela rework (sync_semaphore.h, the eight waiting
+// rules, docs/dev/mn-coding-conventions.md section 16): the state of a
+// Semaphore after acquire_for() timed out.
+//
+// Rule V6: one outcome word per acquire. The timer takes its waiter off the
+// queue and writes TIMED_OUT under s->mu; no permit is transferred with it.
+//
+//   H: holds the only permit, then lets go when told
+//   T1: acquire_for(150 ms) -> false (the head of the queue, no permit)
+//   T2: acquire_for(150 ms) -> false (queued behind T1)
+//
+// Invariants:
+//   1. both return false (a permit handed over reads as true);
+//   2. the timeouts handed over nothing: the count is still 0 while H
+//      holds (a permit transferred to a gone waiter would show here);
+//   3. the queue is empty and still wakes: a waiter that parks in
+//      acquire_for() after the timeouts gets the permit from H's release
+//      (true), and the count is 1 when it lets go.
+//
+// The timeouts are the subject of the fixture (the timer must fire).
+
+module standalone.semaphore_state_after_timeout
+
+import std.runtime.sync.{Semaphore, AtomicBoolCell}
+import std.concurrency.nvchan.{Chan}
+import std.time.duration
+
+fn timed_waiter(mut sem Semaphore, result ChanTx[int]) -> () {
+    if sem.acquire_for(150.to_millis()) {
+        // A permit nobody released: hand it back so the count below is
+        // read from a clean state, and report the violation.
+        sem.release()
+        result.send(1)
+    } else {
+        result.send(0)
+    }
+}
+
+// Holds the only permit until told to let go. `acquired` is the event the
+// controller starts the waiters by; `released` says the permit is back.
+fn holder(mut sem Semaphore, acquired ChanTx[int], go ChanRx[int], released ChanTx[int]) -> () {
+    consume p = sem.acquire()
+    acquired.send(1)
+    match go.recv() {
+        Some(_) => ()
+        None => ()
+    }
+    p.release()
+    released.send(1)
+}
+
+// Parks in acquire_for() (no permit: H holds it) once told to, and
+// reports what ended the wait (1: the permit, 0: TimedOut).
+fn taker(mut sem Semaphore, start ChanRx[int], result ChanTx[int]) -> () {
+    match start.recv() {
+        Some(_) => ()
+        None => ()
+    }
+    if sem.acquire_for(2.to_seconds()) {
+        sem.release()
+        result.send(1)
+    } else {
+        result.send(0)
+    }
+}
+
+fn take(r ChanRx[int]) -> int {
+    match r.recv() {
+        Some(v) => v
+        None => -100
+    }
+}
+
+fn main() {
+    mut sem = Semaphore.new(1)
+    ro r1 = Chan[int].new(1)
+    ro r2 = Chan[int].new(1)
+    ro r3 = Chan[int].new(1)
+    ro r4 = Chan[int].new(1)
+    ro go = Chan[int].new(1)
+    ro acquired = Chan[int].new(1)
+    ro start3 = Chan[int].new(1)
+
+    ro clean = AtomicBoolCell.new(true)
+    supervised {
+        spawn { holder(sem, acquired.tx, go.rx, r4.tx) }
+        spawn { taker(sem, start3.rx, r3.tx) }
+        spawn {
+            // H holds the permit: the event the waiters start by.
+            ro acq = take(acquired.rx)
+            if acq != 1 {
+                println("VIOLATION 2: the holder never took the permit (${acq})")
+                clean.store(false)
+            }
+            supervised {
+                spawn { timed_waiter(sem, r1.tx) }
+                spawn {
+                    // Room for T1 to take the head of the queue; T2's
+                    // place behind T1 is what the fixture reads (it waits
+                    // behind T1 either way).
+                    30.to_millis().sleep()
+                    timed_waiter(sem, r2.tx)
+                }
+            }
+            ro a1 = take(r1.rx)
+            ro a2 = take(r2.rx)
+            if a1 != 0 || a2 != 0 {
+                println("VIOLATION 1: acquire_for answered ${a1}, ${a2}, expected 0, 0")
+                clean.store(false)
+            }
+            ro permits_after = sem.available_permits()
+            if permits_after != 0 {
+                println("VIOLATION 2: ${permits_after} free permit(s) while H holds, after two timeouts, expected 0")
+                clean.store(false)
+            }
+
+            // The taker parks first (no permit: H holds it), then H lets
+            // go: the release hands the permit to the parked waiter, which
+            // is woken by it -- the queue the timeouts emptied still wakes.
+            start3.tx.send(1)
+            // Room for the taker to park in acquire_for().
+            50.to_millis().sleep()
+            go.tx.send(1)
+            ro a4 = take(r4.rx)
+            if a4 != 1 {
+                println("VIOLATION 3: the holder answered ${a4}, expected 1")
+                clean.store(false)
+            }
+            ro a3 = take(r3.rx)
+            if a3 != 1 {
+                println("VIOLATION 3: the parked taker answered ${a3}, expected 1 (the permit, from the release)")
+                clean.store(false)
+            }
+            ro permits_end = sem.available_permits()
+            if permits_end != 1 {
+                println("VIOLATION 3: ${permits_end} permit(s) at the end, expected 1")
+                clean.store(false)
+            }
+        }
+    }
+
+    if clean.load() {
+        println("semaphore state after timeout ok")
+    }
+}

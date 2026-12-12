@@ -42,7 +42,6 @@ test "Permit release restores bounded concurrency" {
     wg.wait()
     assert(total.load() == 6)
     assert(sem.available_permits() == k)
-    runtime.shutdown()
 }
 
 test "Permit acquire then release repeatedly" {

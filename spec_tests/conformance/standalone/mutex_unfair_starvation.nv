@@ -1,0 +1,131 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT mutex unfair starvation ok
+//
+// Rule V4/V6 of docs/dev/mn-coding-conventions.md section 16, rework RS1:
+// the starvation mode of the unfair Mutex (Go sync/mutex.go mutexStarving,
+// donor of the rework). An unfair lock hands over LIFO, so a waiter at the
+// head of the queue can lose the lock to every newcomer. A waiter that got
+// the lock after NOVA_MUTEX_STARVATION_NS (1 ms) turns starvation mode on;
+// from then on unlock() hands the lock over in arrival order until the
+// queue runs empty.
+//
+//   H holds the lock; W1, W2, W3 queue in this order (each one confirmed
+//   by the test door mutex_wait_queued()) and all wait past the threshold.
+//   H unlocks: LIFO gives the lock to W3 (the unfair order, unchanged).
+//   W3 waited past the threshold: starvation mode. W3 unlocks -> W1 (the
+//   head), W1 unlocks -> W2.
+//   The order of acquisition must be H, W3, W1, W2. Without the mode it is
+//   H, W3, W2, W1.
+//
+// Sleeps: waiting time is the subject of the fixture -- the threshold is
+// measured on it. The steps themselves are ordered by the queue (the
+// door), not by time.
+
+module standalone.mutex_unfair_starvation
+
+import std.runtime.sync.{Mutex, mutex_waiter_count, mutex_wait_queued}
+import std.concurrency.nvchan.{Chan}
+import std.time.duration
+
+fn worker(m Mutex, id int, order ChanTx[int]) -> () {
+    consume g = m.lock()
+    order.send(id)
+    // Holding the lock past a scheduling quantum: the next waiter must get
+    // it by the handoff, not by a race with this frame's release.
+    2.to_millis().sleep()
+    g.unlock()
+}
+
+fn holder(m Mutex, go ChanRx[int], released ChanTx[int]) -> () {
+    consume hg = m.lock()
+    released.send(1)
+    match go.recv() {
+        Some(_) => ()
+        None => ()
+    }
+    hg.unlock()
+}
+
+fn main() {
+    ro m = Mutex.new_unfair()
+    ro go = Chan[int].new(1)
+    ro released = Chan[int].new(1)
+    ro order = Chan[int].new(4)
+    // The controller's report to main: the three ids packed, 312 = W3, W1, W2.
+    ro report = Chan[int].new(1)
+
+    supervised {
+        spawn { holder(m, go.rx, released.tx) }
+        spawn {
+            match released.rx.recv() {
+                Some(_) => ()
+                None => ()
+            }
+            // The queue is the event: each waiter is parked before the
+            // next one is spawned, so the arrival order is W1, W2, W3.
+            spawn { worker(m, 1, order.tx) }
+            ro q1 = mutex_wait_queued(m, 1)
+            spawn { worker(m, 2, order.tx) }
+            ro q2 = mutex_wait_queued(m, 2)
+            spawn { worker(m, 3, order.tx) }
+            ro q3 = mutex_wait_queued(m, 3)
+            // Every waiter has now waited past the 1 ms threshold.
+            10.to_millis().sleep()
+            go.tx.send(1)
+            mut first = 0
+            mut second = 0
+            mut third = 0
+            match order.rx.recv() {
+                Some(id) => {
+                    first = id
+                }
+                None => ()
+            }
+            match order.rx.recv() {
+                Some(id) => {
+                    second = id
+                }
+                None => ()
+            }
+            match order.rx.recv() {
+                Some(id) => {
+                    third = id
+                }
+                None => ()
+            }
+            report.tx.send(first * 100 + second * 10 + third)
+        }
+    }
+
+    mut packed = 0
+    match report.rx.recv() {
+        Some(v) => {
+            packed = v
+        }
+        None => ()
+    }
+    mut ok = true
+    if packed / 100 != 3 {
+        println("VIOLATION: the first handoff went to W${packed / 100}, the unfair order is LIFO (W3)")
+        ok = false
+    }
+    if packed / 10 % 10 != 1 || packed % 10 != 2 {
+        println("VIOLATION: after a waiter starved past the threshold unlock() handed over W${packed / 10 % 10}, W${packed % 10}; arrival order is W1, W2")
+        ok = false
+    }
+    if mutex_waiter_count(m) != 0 {
+        println("VIOLATION: ${mutex_waiter_count(m)} waiter record(s) left in the queue")
+        ok = false
+    }
+    // The mode is over with the queue: the lock is free and the next
+    // taker gets it at once.
+    if !m.try_lock() {
+        println("VIOLATION: the mutex is still held with every fiber done")
+        ok = false
+    } else {
+        m.unlock()
+    }
+    if ok {
+        println("mutex unfair starvation ok")
+    }
+}

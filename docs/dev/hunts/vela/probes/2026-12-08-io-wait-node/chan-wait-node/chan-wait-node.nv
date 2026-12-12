@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Проба «chan-wait-node» — носитель правила В2 для каналов (channels.h).
+//
+// Канал вместимостью 1, «пинг-понг» из 300 передач: на каждом раунде обе
+// стороны паркуются в списке ожидающих канала (BaseWaiter) и будятся по
+// указателю на файбер (BaseWaiter.co), а не по (scope, slot). Пробуждение,
+// которое убрано из обеих сторон (саботаж S2), оставляет раунд без будильщика:
+// пинг-понг висит навсегда — таймаут в cmd.sh и есть красная сторона.
+// Шаги разведены событиями: канал и есть событие, снов нет.
+module standalone.chan_wait_node
+
+fn main() Io -> () {
+    ro a = Channel[int].new(1)
+    ro b = Channel[int].new(1)
+    supervised {
+        spawn {
+            for i in 0..300 {
+                match a.rx.recv() { Some(_) => {}, None => {} }
+                b.tx.send(i)
+            }
+        }
+        for i in 0..300 {
+            a.tx.send(i)
+            match b.rx.recv() { Some(_) => {}, None => {} }
+        }
+    }
+    println("chan wait node ok")
+}

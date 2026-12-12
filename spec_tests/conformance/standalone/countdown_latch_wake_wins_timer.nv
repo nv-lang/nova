@@ -1,0 +1,127 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT countdown latch wake beats timer ok
+//
+// Registry 221.1 (walk after unlock): _nova_cdl_wake_all takes the waiter
+// list off the latch under its lock, releases the lock and only then, for
+// every await_for waiter, clears handle->waiter and wakes the fiber. In
+// that gap the timer callback of the same waiter takes the lock, still
+// finds its record in handle->waiter and runs the timeout path to the end:
+// it marks the record timed_out and wakes the fiber. await_for() then
+// returns false although count_down() had already driven the count to
+// zero: one wait, two outcomes.
+//
+//   T: await_for(200 ms) -> queued
+//   D: count_down() -> count is 0, list detached, lock released
+//   [the test door holds D right after the unlock]
+//   T's timer fires: sees handle->waiter == T's record -> timed_out = true
+//   C: lets D go; D clears handle->waiter of a record that already left
+//
+// The door (cdl_wake_walk_door_arm) is the event C orders its steps by: it
+// returns when D holds. The 600 ms sleep is the subject of the fixture --
+// the timer has to fire inside the hold -- and nothing else depends on
+// time: T is queued before D runs (D waits for the queue length), and the
+// hold keeps D from the walk for as long as the fixture needs.
+//
+// Invariants on the fixed runtime:
+//   1. await_for() returns true: the count reached zero before the timer.
+//   2. The timer that fires after the wake is a no-op: the queue is empty
+//      and the count is 0 once every fiber is done.
+//   3. A plain await() queued behind the timed waiter returns as well.
+
+module standalone.countdown_latch_wake_wins_timer
+
+import std.runtime.sync.{CountDownLatch, cdl_waiter_count, cdl_wake_walk_door_arm, cdl_wake_walk_door_release}
+import std.concurrency.nvchan.{Chan}
+import std.time.duration
+
+// Room for T to queue; not a step of the order (the queue length is).
+const SPIN_LIMIT int = 200000000
+
+fn timed_waiter(mut latch CountDownLatch, result ChanTx[int]) -> () {
+    if latch.await_for(200.to_millis()) {
+        result.send(1)
+    } else {
+        result.send(0)
+    }
+}
+
+fn plain_waiter(mut latch CountDownLatch, result ChanTx[int]) -> () {
+    latch.await()
+    result.send(1)
+}
+
+fn decrement(mut latch CountDownLatch, go ChanRx[int]) -> () {
+    match go.recv() {
+        Some(_) => ()
+        None => ()
+    }
+    // The queue is the event: both waiters are registered before the
+    // count reaches zero.
+    mut spins = 0
+    while spins < SPIN_LIMIT && cdl_waiter_count(latch) < 2 {
+        spins = spins + 1
+    }
+    latch.count_down()
+}
+
+fn main() {
+    mut latch = CountDownLatch.new(1)
+    ro timed = Chan[int].new(1)
+    ro plain = Chan[int].new(1)
+    ro go = Chan[int].new(1)
+
+    mut timed_ok = false
+    mut plain_ok = false
+    mut count_after = 1
+    mut queue_after = 0
+
+    supervised {
+        spawn { timed_waiter(latch, timed.tx) }
+        spawn { plain_waiter(latch, plain.tx) }
+        spawn { decrement(latch, go.rx) }
+        spawn {
+            go.tx.send(1)
+            // Returns when count_down() holds the detached list.
+            cdl_wake_walk_door_arm(latch)
+            // The timer fires inside the hold.
+            600.to_millis().sleep()
+            cdl_wake_walk_door_release(latch)
+        }
+    }
+
+    match timed.rx.recv() {
+        Some(v) => {
+            timed_ok = v == 1
+        }
+        None => ()
+    }
+    match plain.rx.recv() {
+        Some(v) => {
+            plain_ok = v == 1
+        }
+        None => ()
+    }
+    count_after = latch.current_count()
+    queue_after = cdl_waiter_count(latch)
+
+    mut ok = true
+    if !timed_ok {
+        println("VIOLATION: await_for() returned false although count_down() reached zero first")
+        ok = false
+    }
+    if !plain_ok {
+        println("VIOLATION: the plain await() behind the timed waiter never returned")
+        ok = false
+    }
+    if count_after != 0 {
+        println("VIOLATION: count is ${count_after}, expected 0")
+        ok = false
+    }
+    if queue_after != 0 {
+        println("VIOLATION: ${queue_after} waiter record(s) left in the queue")
+        ok = false
+    }
+    if ok {
+        println("countdown latch wake beats timer ok")
+    }
+}

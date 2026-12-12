@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// X4b probe: one long allocation phase without a park -- OUTER x INNER small
+// strings. KEEP: the phase keeps every string alive; otherwise each outer
+// round drops the previous one (garbage only). A park at the end lets the
+// stats shim take its last samples and run its one forced collection.
+module x4b.sink2
+
+import std.time.duration
+
+const OUTER int = 250
+const INNER int = 100000
+
+fn main() {
+    mut keep []str = []
+    mut live int = 0
+    for k in 0..OUTER {
+        mut garbage []str = []
+        for j in 0..INNER {
+            garbage.push("garbage_${j}_${k}")
+        }
+                for j in 0..INNER { keep.push(garbage[j]) }
+        live = keep.len()
+    }
+    println("done live=${live}")
+    60000.to_millis().sleep()
+}

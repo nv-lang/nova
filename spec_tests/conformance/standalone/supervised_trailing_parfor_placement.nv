@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// EXPECT_STDOUT value-typed: after-join=40 before-join=0
+// EXPECT_STDOUT statement: after-join=0 before-join=40
+// EXPECT_STDOUT value-used: after-join=40 before-join=0 len=40
 // EXPECT_STDOUT unit-typed: after-join=0 before-join=40
 
 // Registry 221.1 No.2041, re-attributed. The report read "parallel for
@@ -19,10 +20,18 @@
 // The same D-block paragraph keeps a unit-typed trailing eager, before the
 // join ("the typical case of `spawn { ... }` as the last statement"). A
 // `parallel for` whose body has no trailing expression is unit-typed and
-// takes that path. Both placements are pinned here on one carrier, 40
-// iterations so that the spawn path is used and not the inline threshold.
-// Whether the loop's own value is used changes nothing: it is the type of
-// the block's last expression that decides.
+// takes that path. 40 iterations, so that the spawn path is used and not
+// the inline threshold.
+//
+// Owner's decision of 2026-12-09 (registry 221.1, a `send` as the last
+// statement of a `supervised`): what decides is not the type of the last
+// expression but whether the scope's VALUE is used. A scope standing as a
+// statement discards its value, so its last expression is the last
+// STATEMENT of the body, whatever its type, and runs before the join --
+// the old "type decides" placement hung a child that waited for that
+// statement. Only a trailing that is the value of the scope -- the result
+// is used -- is evaluated after the join. Three placements are pinned here:
+// statement, value used, unit-typed.
 //
 // A child flips `stage` after one second; every worker body records whether
 // `stage` was still 0 when it ran. Workers that run before the join see 0;
@@ -36,7 +45,8 @@ fn main() -> () {
     mut after_join = AtomicInt.new(0)
     mut before_join = AtomicInt.new(0)
 
-    // Value-typed trailing: the body ends with the expression `seen`.
+    // Statement position: the body ends with the expression `seen`, but the
+    // value of the scope is discarded -- runs before the join.
     supervised {
         spawn {
             1.to_seconds().sleep()
@@ -48,7 +58,26 @@ fn main() -> () {
             seen
         }
     }
-    print("value-typed: after-join=${after_join.load()} before-join=${before_join.load()}")
+    print("statement: after-join=${after_join.load()} before-join=${before_join.load()}")
+
+    stage.store(0)
+    after_join.store(0)
+    before_join.store(0)
+
+    // Value used: the same body, the result of the scope is kept -- the
+    // trailing is the value and is evaluated after the join (D414 section 4).
+    ro res = supervised {
+        spawn {
+            1.to_seconds().sleep()
+            stage.store(2)
+        }
+        parallel for w in 0..40 {
+            ro seen = stage.load()
+            if seen == 2 { after_join.fetch_add(1) } else { before_join.fetch_add(1) }
+            seen
+        }
+    }
+    print("value-used: after-join=${after_join.load()} before-join=${before_join.load()} len=${res.len()}")
 
     stage.store(0)
     after_join.store(0)

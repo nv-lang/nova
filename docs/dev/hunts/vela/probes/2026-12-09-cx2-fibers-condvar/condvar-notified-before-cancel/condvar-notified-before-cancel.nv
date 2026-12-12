@@ -1,0 +1,165 @@
+// EXPECT_STDOUT condvar notified before cancel ok
+// Rule V6 of docs/dev/mn-coding-conventions.md section 16 (one outcome per
+// wait): registry 221.1 (No.TBD), Vela rework of sync_condvar.h, the point
+// where the outcome of a Condvar wait is settled.
+//
+// A Condvar wait is one operation with two halves: the notifier takes the
+// record off the list, and the waiter takes the caller's mutex back. The
+// operation is over only when the waiter holds that mutex again. The
+// notifier's NOTIFIED is a candidate until that point; there the outcome
+// is settled once.
+//
+// Order 1 -- notified, A HOLDS m again, then the cancel:
+//   A: locks m, parks in cv.wait(m)
+//   N: takes m, notify_one(), unlocks m -- A takes m back, the wait is over
+//   N: learns it (A's `returned`), then cancels A's scope
+//   A: its next suspend point delivers the cancel
+//   Result: the wait returned Notified (the code after it ran).
+//
+// Order 2 -- notified, A queued for m, then the cancel:
+//   A: locks m, parks in cv.wait(m)
+//   N: takes m, notify_one() -- A's record is off the list, A queues on m
+//   N: cancels A's scope, then unlocks m
+//   Result: the cancel came before the operation was over: CANCEL from the
+//   wait, the code after it does not run.
+//
+// Invariants:
+//   1. order 1: A returned from the wait (`got` is set) and does not run
+//      past its next suspend point;
+//   2. order 2: nothing after A's wait runs (`got` stays false);
+//   3. both mutexes are whole when every fiber is done.
+//
+// No sleep: each order is held by its mutex. N can take it only once A has
+// parked, and A cannot return from the wait while N holds it.
+//
+// RED on the tree where the candidate was taken for the outcome (the
+// dequeue settled it): VIOLATION 2. RED where the cancel was read after a
+// finished wait too: VIOLATION 1.
+
+module standalone.condvar_notified_before_cancel
+
+import std.runtime.sync.{Mutex, Condvar, AtomicBoolCell, mutex_waiter_count}
+import std.concurrency.nvchan.{Chan}
+
+fn waiter_a(cv Condvar, m Mutex, parked ChanTx[int], got AtomicBoolCell, returned ChanTx[int], silent ChanRx[int], ran_past AtomicBoolCell) -> () {
+    consume g = m.lock()
+    parked.send(1)
+    cv.wait(m)
+    got.store(true)
+    // Order 1 reaches this line: the cancel is not requested yet.
+    returned.send(1)
+    // Order 1: the cancel landed after the wait was over. The next
+    // suspend point delivers it; nothing below that point may run.
+    match silent.recv() {
+        Some(_) => ()
+        None => ()
+    }
+    ran_past.store(true)
+}
+
+// Order 1: the cancel after A took m back.
+fn notifier_after(mut cv Condvar, m Mutex, parked ChanRx[int], tok CancelToken, returned ChanRx[int]) -> () {
+    match parked.recv() {
+        Some(_) => ()
+        None => ()
+    }
+    consume g = m.lock()
+    cv.notify_one()
+    g.unlock()
+    match returned.recv() {
+        Some(_) => ()
+        None => ()
+    }
+    tok.cancel("after the wait was over")
+}
+
+// Order 2: the cancel while A is queued for m.
+fn notifier_during(mut cv Condvar, m Mutex, parked ChanRx[int], tok CancelToken) -> () {
+    match parked.recv() {
+        Some(_) => ()
+        None => ()
+    }
+    consume g = m.lock()
+    cv.notify_one()
+    tok.cancel("before the wait was over")
+    g.unlock()
+}
+
+fn main() {
+    ro silent = Chan[int].new(1)
+    ro got = AtomicBoolCell.new(false)
+    ro ran_past = AtomicBoolCell.new(false)
+
+    // Order 1
+    ro tok1 = CancelToken.new()
+    mut cv1 = Condvar.new()
+    mut m1 = Mutex.new()
+    ro parked1 = Chan[int].new(1)
+    ro returned1 = Chan[int].new(1)
+    supervised {
+        spawn {
+            supervised(cancel: tok1) {
+                spawn { waiter_a(cv1, m1, parked1.tx, got, returned1.tx, silent.rx, ran_past) }
+            }
+        }
+        spawn { notifier_after(cv1, m1, parked1.rx, tok1, returned1.rx) }
+    }
+    ro got1 = got.load()
+    ro ran_past1 = ran_past.load()
+
+    // Order 2
+    ro tok2 = CancelToken.new()
+    mut cv2 = Condvar.new()
+    mut m2 = Mutex.new()
+    ro parked2 = Chan[int].new(1)
+    ro returned2 = Chan[int].new(1)
+    got.store(false)
+    ran_past.store(false)
+    supervised {
+        spawn {
+            supervised(cancel: tok2) {
+                spawn { waiter_a(cv2, m2, parked2.tx, got, returned2.tx, silent.rx, ran_past) }
+            }
+        }
+        spawn { notifier_during(cv2, m2, parked2.rx, tok2) }
+    }
+    ro got2 = got.load()
+    ro ran_past2 = ran_past.load()
+
+    mut ok = true
+    if !got1 {
+        println("VIOLATION 1: A held the mutex again, the cancel still threw CANCEL through the wait")
+        ok = false
+    }
+    if ran_past1 {
+        println("VIOLATION 1: A ran past the suspend point after its cancelled wait")
+        ok = false
+    }
+    if got2 {
+        println("VIOLATION 2: A was queued for the mutex when cancelled, the wait still returned")
+        ok = false
+    }
+    if ran_past2 {
+        println("VIOLATION 2: A ran past the wait cancelled before it was over")
+        ok = false
+    }
+    if mutex_waiter_count(m1) != 0 || mutex_waiter_count(m2) != 0 {
+        println("VIOLATION 3: a waiter is left in a queue when every fiber is done")
+        ok = false
+    }
+    if !m1.try_lock() {
+        println("VIOLATION 3: m1 is held with every fiber done")
+        ok = false
+    } else {
+        m1.unlock()
+    }
+    if !m2.try_lock() {
+        println("VIOLATION 3: m2 is held with every fiber done")
+        ok = false
+    } else {
+        m2.unlock()
+    }
+    if ok {
+        println("condvar notified before cancel ok")
+    }
+}

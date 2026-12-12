@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT masked cancel sleep ok
+// EXPECT_TIMEOUT_MS 20000
+//
+// Rule V5 of docs/dev/mn-coding-conventions.md section 16 (cancel is a
+// flag, not an action): registry 221.1 (No.TBD), the Vela rework of
+// fibers.h. A sleep under the cancel mask, in the body of a child of the
+// cancelled scope. Companion of masked_cancel_once_call_once for the one
+// wait that fixture does not carry.
+//
+// The mask is reachable from user code only inside the cleanup of a
+// consume value. The norm (D188 R3, section 16.1): the cancel is not
+// thrown under the mask -- the interrupted sleep returns, the cleanup
+// completes -- and it is not lost either: the next suspend point after
+// the cleanup delivers it, and nothing below that point runs.
+//
+// The sleeps are the subject (one under the mask) and the one step of the
+// order (the controller's delay, so the cancel lands while the cleanup
+// sleeps); neither is replaced.
+//
+// Invariants:
+//   1. the cleanup completes: `done` is true, and well before the 3 s of
+//      its sleep (the sleep was interrupted, not waited out);
+//   2. the deferred cancel is delivered: `ran_past` stays false;
+//   3. the join returns.
+
+module standalone.masked_cancel_sleep
+
+import std.runtime.sync.{AtomicBoolCell}
+import std.concurrency.nvchan.{Chan}
+import std.time.duration
+
+type Shield consume {
+    done AtomicBoolCell,
+}
+
+fn Shield consume @cleanup(_outcome ScopeOutcome) -> () => {
+    3000.to_millis().sleep()
+    self.done.store(true)
+}
+
+fn waiter(done AtomicBoolCell, entered ChanTx[int],
+          resume ChanRx[int], ran_past AtomicBoolCell) -> () {
+    consume s = Shield { done } {
+        // `entered` goes out under the block: the cancel cannot land before it.
+        entered.send(1)
+    }
+    // The cancel was deferred by the mask: the next suspend point must
+    // deliver it. Nothing below that point may run.
+    match resume.recv() {
+        Some(_) => ()
+        None => ()
+    }
+    ran_past.store(true)
+}
+
+fn controller(entered ChanRx[int], tok CancelToken) -> () {
+    match entered.recv() {
+        Some(_) => ()
+        None => ()
+    }
+    100.to_millis().sleep()
+    tok.cancel("masked sleep")
+}
+
+fn main() {
+    ro tok = CancelToken.new()
+    ro entered = Chan[int].new(1)
+    ro resume = Chan[int].new(1)
+    ro done = AtomicBoolCell.new(false)
+    ro ran_past = AtomicBoolCell.new(false)
+    ro joined = AtomicBoolCell.new(false)
+    ro t0 = Timestamp.now().unix_millis()
+    supervised {
+        spawn {
+            supervised(cancel: tok) {
+                spawn { waiter(done, entered.tx, resume.rx, ran_past) }
+            }
+            joined.store(true)
+        }
+        spawn { controller(entered.rx, tok) }
+    }
+    ro elapsed = Timestamp.now().unix_millis() - t0
+    mut ok = true
+    if !done.load() {
+        println("VIOLATION: the cleanup under the mask did not complete")
+        ok = false
+    }
+    if elapsed > 2500 {
+        println("VIOLATION: the masked sleep was not interrupted (${elapsed} ms)")
+        ok = false
+    }
+    if ran_past.load() {
+        println("VIOLATION: the fiber ran past its first suspend point after the mask")
+        ok = false
+    }
+    if !joined.load() {
+        println("VIOLATION: the cancelled scope did not join")
+        ok = false
+    }
+    if ok {
+        println("masked cancel sleep ok")
+    }
+}

@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// ENV NOVA_WATCHDOG_DUMP_IDLE_SECS=2
+// ENV NOVA_MAXPROCS=8
+// EXPECT_STDOUT idle-dump timer closed
+// EXPECT_EXIT_CODE 0
+//
+// Rule V8 (stop is a state), W6 finding "dump-env-exit-segv": the idle-dump
+// diagnostic starts a thread-local libuv timer on the loop of the thread
+// that joins a supervised scope. A nested scope joins on a worker thread,
+// so the timer lands in the worker's TLS and on the worker's loop. The
+// worker thread dies at the pool stop, and the stop then runs that loop
+// once more to finish the net closes: its first look at the timer heap read
+// the dead TLS block and the process died with SIGSEGV (15 of 15 runs with
+// the knob, 0 of 15 without). The worker now closes the timer before it
+// leaves.
+//
+// The stop is THE exit from main (owner's decision of 2026-12-09): an
+// explicit runtime.shutdown() has no force, so the crash can only land
+// after the last line. The exit code is the marker: a content marker
+// accepts any exit code (D89) and would have passed the SIGSEGV.
+// NOVA_MAXPROCS is pinned: with one or two workers the dead TLS block
+// stays mapped on this machine (0 of 15) and the defect hides. A scope
+// joined on the main thread puts its timer on a loop that is never run
+// again and never showed the defect; the nested scope is the subject.
+//
+// RED (the close of the timer removed from the worker's exit): exit code
+// 139, SIGSEGV, after a complete output. GREEN: the line, exit code 0.
+
+module standalone.vela_idledump_timer_outlives_worker
+
+
+fn main() {
+    supervised {
+        spawn {
+            supervised {
+                spawn {
+                    ()
+                }
+            }
+        }
+    }
+    println("idle-dump timer closed")
+}

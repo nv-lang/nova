@@ -3,14 +3,24 @@
 // EXPECT_STDOUT inner ran
 // EXPECT_STDOUT main done
 // EXPECT_STDERR runtime.shutdown() refused
+// EXPECT_EXIT_CODE 0
 //
-// Rule V8 (stop is a state), W3: runtime.shutdown() called from a fiber that
-// runs on a worker must refuse with a diagnostic and return. Before the fix
-// the caller joined its own thread, came back into its fiber with the worker
-// array already freed, and its first safepoint read freed memory (SIGSEGV).
-// The refusal leaves the pool alone: the caller finishes, the sleeping child
-// finishes, the supervised area joins it. The inner sleep is the subject (a
-// child must be alive at the call).
+// Rule V8 (stop is a state), W3: runtime.shutdown() called from a fiber
+// that runs on a worker must refuse with a diagnostic and return. Before
+// the fix the caller joined its own thread, came back into its fiber with
+// the worker array already freed, and its first safepoint read freed
+// memory (SIGSEGV). The refusal leaves the pool alone: the caller
+// finishes, the sleeping child finishes, the supervised area joins it.
+//
+// Owner's decision of 2026-12-09: THE stop is the exit from main, no call
+// from user code stops the pool. This refusal is the worker's half of
+// that rule; it keeps its own text so that the one case that crashed is
+// still named. The inner sleep is the subject (a child must be alive at
+// the call).
+//
+// RED (tree before the fix): SIGSEGV after the call, "after shutdown"
+// missing. GREEN: the three lines, the refusal, 0.
+
 module standalone.runtime_shutdown_from_worker_fiber
 
 import std.runtime.runtime

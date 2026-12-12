@@ -1,0 +1,11 @@
+// A detached fiber blocked in a raw extern "C" call: no safepoint, no cancel reaches it.
+module standalone.probe_blocked_detach
+
+extern "C" fn sleep(secs int) -> int
+
+fn blocker() -> () { ro _ = sleep(30) }
+
+fn main() Io Detach -> () {
+    detach { blocker() }
+    println("main done")
+}

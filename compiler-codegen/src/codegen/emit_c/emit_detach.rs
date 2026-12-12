@@ -303,7 +303,7 @@ impl CEmitter {
                 let _ = writeln!(self.lambda_forward_decls, "    {}* {};", ty, Self::mangle_field_name(cap));
             }
         }
-        let _ = writeln!(self.lambda_forward_decls, "}} {};", ctx_ty);
+        self.emit_spawn_ctx_typedef_close(&ctx_ty);
         let _ = writeln!(self.lambda_forward_decls,
             "{}void {}(mco_coro* _co);", self.top_level_storage(), detach_id);
 
@@ -396,7 +396,11 @@ impl CEmitter {
         // Не вызываем nova_fiber_report_error — orphan нет parent scope для
         // propagation; errors не должны abort'ить процесс (другие orphans
         // / main flow продолжают).
-        self.line("fprintf(stderr, \"nova: detach orphan fiber error (LogAndDrop): %.*s\\n\", (int)_ff.error_msg.len, _ff.error_msg.ptr ? _ff.error_msg.ptr : \"<no message>\");");
+        // A CANCEL is not an error of the program: it is how a detached fiber
+        // ends when its wait is cancelled (at exit, after the grace -- V8,
+        // owner's decision of 2026-12-09). Nothing is printed for it; every
+        // other outcome keeps the D50 LogAndDrop line.
+        self.line("if (_ff.error_kind != NOVA_THROW_CANCEL) fprintf(stderr, \"nova: detach orphan fiber error (LogAndDrop): %.*s\\n\", (int)_ff.error_msg.len, _ff.error_msg.ptr ? _ff.error_msg.ptr : \"<no message>\");");
         self.indent -= 1;
         self.line("}");
         // [221.1 №431 остаток] Close the anchor region + disarm before the

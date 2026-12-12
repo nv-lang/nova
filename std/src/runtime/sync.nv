@@ -1697,6 +1697,96 @@ export extern "nova" fn Mutex @is_locked() -> bool
 /// decisions.
 export extern "nova" fn mutex_waiter_count(m Mutex) -> int
 
+/// Test door (registry 221.1, dispatch under the waker's lock; Vela V2).
+/// A waker wins the wake of a fiber UNDER its own lock and dispatches it
+/// only after the unlock. The order lives inside one runtime function, so
+/// the door stands in the waker's critical section instead: the next
+/// waker of `m` that wakes a fiber under `m`'s lock HOLDS ITS THREAD there,
+/// lock in hand, until `wake_hold_door_release` (10 s at most). In that
+/// hold a fixture reads `wake_hold_door_arrived`. One primitive by
+/// address, fires once per arming. Observability only: for fixtures that
+/// order their steps by runtime events. Hold a fiber that runs on its own
+/// thread (the supervised body): a held worker starves every fiber of its
+/// queue.
+#realtime
+export extern "nova" fn wake_hold_door_arm_mutex(m Mutex) -> ()
+
+/// The same door for a `Semaphore` waker (`release`, `release_n`).
+#realtime
+export extern "nova" fn wake_hold_door_arm_semaphore(s Semaphore) -> ()
+
+/// Test door (registry 221.1, dispatch under the waker's lock): how many
+/// fibers are queued on `s` in `acquire` / `acquire_n` / `acquire_for`.
+/// Observability only: for fixtures that order their steps by runtime
+/// events.
+export extern "nova" fn sem_waiter_count(s Semaphore) -> int
+
+/// Let go of the waker the wake-hold door holds. A door no waker came for
+/// is closed by this too: RELEASED (3) without HELD (2).
+#realtime
+export extern "nova" fn wake_hold_door_release() -> ()
+
+/// Where the wake-hold door stands: 0 off, 1 armed, 2 the waker holds its
+/// lock and its thread (and still, until its unlock and its dispatch are
+/// complete), 3 released.
+#realtime
+export extern "nova" fn wake_hold_door_peek() -> int
+
+/// 1: a waiter of the armed primitive was resumed INTO its wait -- its
+/// first step there is to take the primitive's lock -- while the waker
+/// had not completed its exit. That is a dispatch from under the waker's
+/// lock: the resumed fiber sits on the lock its waker still holds.
+#realtime
+export extern "nova" fn wake_hold_door_arrived() -> int
+
+/// Test door (registry 221.1, walk after unlock; Vela WH). `done()` takes
+/// the waiter list off the group under its lock and walks it after the
+/// unlock. These functions let a fixture stand inside that walk.
+/// Observability only: for fixtures that order their steps by runtime
+/// events.
+///
+/// How many fibers are queued on `this` in `wait()`.
+export extern "nova" fn wg_waiter_count(wg WaitGroup) -> int
+
+/// Park the calling fiber until the waker of `wg` (`done()` driving the
+/// count to zero) has released the lock with the waiter list in hand; it
+/// holds there until `wg_wake_walk_door_release`. Arm before that `done()`
+/// can run. The caller must not be cancelled while it waits. The fiber
+/// returns with the door HELD (2) when the waker woke it, RELEASED (3) when
+/// the fixture did; ARMED (1) means a stranger woke its slot.
+#parks
+export extern "nova" fn wg_wake_walk_door_arm(wg WaitGroup) -> ()
+
+/// Let go of the waker `wg_wake_walk_door_arm` holds. A door that no waker
+/// took yet is released instead: its fiber returns with RELEASED.
+export extern "nova" fn wg_wake_walk_door_release(wg WaitGroup) -> ()
+
+/// Where the door of `wg` stands: 0 off, 1 armed (its fiber is parked),
+/// 2 the waker holds, 3 released by the fixture.
+export extern "nova" fn wg_wake_walk_door_state(wg WaitGroup) -> int
+
+/// Test door (registry 221.1, walk after unlock; Vela WH): the
+/// CountDownLatch counterpart of the WaitGroup door functions. The
+/// waker is `count_down()` driving the count to zero.
+///
+/// How many fibers are queued on `this` in `await()` / `await_for()`.
+export extern "nova" fn cdl_waiter_count(latch CountDownLatch) -> int
+
+/// Park the calling fiber until the waker of `latch` has released the lock
+/// with the waiter list in hand; it holds there until
+/// `cdl_wake_walk_door_release`. The caller must not be cancelled while it
+/// waits.
+#parks
+export extern "nova" fn cdl_wake_walk_door_arm(latch CountDownLatch) -> ()
+
+/// Let go of the waker `cdl_wake_walk_door_arm` holds. A door that no waker
+/// took yet is released instead: its fiber returns with RELEASED.
+export extern "nova" fn cdl_wake_walk_door_release(latch CountDownLatch) -> ()
+
+/// Where the door of `latch` stands: 0 off, 1 armed, 2 the waker holds,
+/// 3 released by the fixture.
+export extern "nova" fn cdl_wake_walk_door_state(latch CountDownLatch) -> int
+
 /// Test door of the park core (registry 221.1, park core; Vela W1). The
 /// door is armed for the calling fiber and fires once. Observability only:
 /// for fixtures that order their steps by runtime events.
@@ -1713,6 +1803,13 @@ export extern "nova" fn mutex_waiter_count(m Mutex) -> int
 ///     reuses it).
 ///   `point` 4: no stop: fires when the deadline timer of a
 ///     `fiber_park_until` next fires, of any fiber.
+///   `point` 5: the calling fiber's NEXT `tok.cancel()` stops after it
+///     claimed the cancellation and before it reads the token's scope, and
+///     HOLDS the fiber's thread until `park_door_release()` (2 s at most).
+///     There the fixture plays the exit of the scope the token is bound
+///     to. The report keeps bit 1 and adds bit 16 for as long as the
+///     thread is held. Hold a fiber that runs on its own thread (the
+///     supervised body): a held worker starves every fiber of its queue.
 #realtime
 export extern "nova" fn park_door_arm(point int) -> ()
 
@@ -1746,6 +1843,35 @@ export extern "nova" fn mutex_wait_queued(m Mutex, n int) -> int
 /// Test door (registry 221.1, masked-cancel handoff): how many waits of
 /// `mutex_wait_queued` are registered on `this`. Observability only.
 export extern "nova" fn mutex_door_count(m Mutex) -> int
+/// Test door (the state word of `Mutex`; Vela X3). The next fiber that
+/// queues for `this` stops under the mutex's queue lock, after its attempt
+/// on the word failed and before it publishes that it waits, and HOLDS
+/// ITS THREAD there until `mutex_wait_door_release` (10 s at most). In
+/// that hold a fixture lets the owner release -- a release that saw no
+/// waiter and wakes nobody -- then reads `mutex_wait_door_peek`: let go,
+/// the fiber must take the free mutex and must not park on it. One mutex
+/// by address, fires once per arming. Observability only: for fixtures
+/// that order their steps by runtime events. Hold a fiber that runs on its
+/// own thread (the supervised body): a held worker starves every fiber of
+/// its queue.
+#realtime
+export extern "nova" fn mutex_wait_door_arm(m Mutex) -> ()
+
+/// Test door (the state word of `Mutex`; Vela X3): the word as it stands --
+/// bit 0 set: the mutex is held; bit 1 set: a waiter is queued. A fixture
+/// orders a step by it: "the release has subtracted the lock bit" is an
+/// event no other door reports. Observability only.
+export extern "nova" fn mutex_state_peek(m Mutex) -> int
+
+/// Where the wait door stands: 0 off, 1 armed, 2 the locker is stopped
+/// before its publish, 3 released.
+#realtime
+export extern "nova" fn mutex_wait_door_peek() -> int
+
+/// Let go of the locker the wait door stops. A door no locker came for is
+/// closed by this too: 3 without 2.
+#realtime
+export extern "nova" fn mutex_wait_door_release() -> ()
 
 #parks
 #stable(since = "0.1")

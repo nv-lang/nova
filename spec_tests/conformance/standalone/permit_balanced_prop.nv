@@ -41,5 +41,4 @@ test "Semaphore: M:N bounded concurrency with explicit Permit" {
     wg.wait()
     assert(violation.load() == 0)
     assert(sem.available_permits() == k)
-    runtime.shutdown()
 }

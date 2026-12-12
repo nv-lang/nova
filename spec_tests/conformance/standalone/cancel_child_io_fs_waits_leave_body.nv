@@ -1,0 +1,173 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT cancel child io fs waits leave body ok
+// EXPECT_TIMEOUT_MS 30000
+//
+// Rule V5 of docs/dev/mn-coding-conventions.md section 16 (cancel is a
+// flag, not an action) and the owner's norm of section 16.1: an interrupted
+// wait leaves the body. Registry 221.1 (No.TBD), the Vela rework of
+// net.c and fs.c. Companion of cancel_child_waits_leave_body: the waits
+// that come out of their park through nova_sched_note_set (net.c, fs.c) in
+// the body of a child -- the shape that has no frame owning the
+// interrupted block, where a note (No.2146) has no reader.
+//
+// One scope, one token, four children:
+//   read:      TcpStream.read on a stream whose peer never writes
+//   write:     TcpStream.write_all on a stream whose peer never reads,
+//              64 KiB at a time until the socket stalls
+//   recv_from: UdpSocket.recv_from, nobody sends
+//   fs:        File.open for reading on a FIFO with no writer end: the
+//              open blocks inside open(2) on the libuv threadpool
+// Each is followed by a store into its own cell.
+//
+// A TCP child makes its own pair: a listener of its own and a stream
+// connected to it (the handshake completes without an accept), the peer
+// staying in the backlog. A consume value does not cross a spawn.
+//
+// The order is not stepped: a child that did not reach its wait when the
+// cancel lands meets the flag at the wait's entry, and the invariant is the
+// same one. The 200 ms sleep is the canceller's own delay, the one step of
+// the order. Time is the subject in one more place: the fs child is given
+// those 200 ms to enter the kernel, so that the syscall is in flight.
+//
+// Invariants:
+//   1. the join returns;
+//   2. no child runs past its wait: the cancel ends the body of each.
+
+module standalone.cancel_child_io_fs_waits_leave_body
+
+import std.net.{TcpListener, TcpStream, SocketAddr, UdpSocket, real_net}
+import std.fs.{File, remove_file, real_fs}
+import std.os.{Command, real_os}
+import std.runtime.sync.{AtomicBoolCell}
+import std.time.duration
+
+const FIFO_PATH = "/tmp/nova_cz3_child_fifo"
+const WRITE_CHUNKS = 1024
+
+#cfg(!target_os = "windows")
+fn mkfifo(path str) Command -> Command => Command.new("mkfifo").arg(path)
+
+fn read_waiter(ran AtomicBoolCell) Net -> () {
+    consume lst = match TcpListener.bind(SocketAddr.loopback(0)) {
+        Ok(consume l)  => l
+        Err(_)         => panic("cancel_child_io_fs_waits_leave_body: bind failed")
+    }
+    consume stream = match TcpStream.connect(SocketAddr.loopback(lst.local_port())) {
+        Ok(consume s)  => s
+        Err(_)         => panic("cancel_child_io_fs_waits_leave_body: connect failed")
+    }
+    mut buf []u8 = []u8.new()
+    buf.resize(16, 0 as u8)
+    match stream.read(buf) {
+        Ok(_) => ()
+        Err(_) => ()
+    }
+    ran.store(true)
+}
+
+fn write_waiter(ran AtomicBoolCell) Net -> () {
+    consume lst = match TcpListener.bind(SocketAddr.loopback(0)) {
+        Ok(consume l)  => l
+        Err(_)         => panic("cancel_child_io_fs_waits_leave_body: bind failed")
+    }
+    consume stream = match TcpStream.connect(SocketAddr.loopback(lst.local_port())) {
+        Ok(consume s)  => s
+        Err(_)         => panic("cancel_child_io_fs_waits_leave_body: connect failed")
+    }
+    mut data []u8 = []u8.new()
+    data.resize(64 * 1024, 7 as u8)
+    for i in 0..WRITE_CHUNKS {
+        match stream.write_all(data) {
+            Ok(()) => { }
+            Err(_) => { break }
+        }
+    }
+    ran.store(true)
+}
+
+fn recv_from_waiter(ran AtomicBoolCell) Net -> () {
+    consume sock = match UdpSocket.bind(SocketAddr.loopback(0)) {
+        Ok(consume s)  => s
+        Err(_)         => panic("cancel_child_io_fs_waits_leave_body: udp bind failed")
+    }
+    mut buf []u8 = []u8.new()
+    buf.resize(64, 0 as u8)
+    match sock.recv_from(buf) {
+        Ok(_) => ()
+        Err(_) => ()
+    }
+    ran.store(true)
+}
+
+#cfg(!target_os = "windows")
+fn fs_waiter(path str, ran AtomicBoolCell) Fs -> () {
+    match File.open(path.to_path()) {
+        Ok(consume f) => f.close()
+        Err(_) => ()
+    }
+    ran.store(true)
+}
+
+fn canceller(tok CancelToken) -> () {
+    200.to_millis().sleep()
+    tok.cancel("body of a child")
+}
+
+// The writer end lets the open(2) the cancel left in flight finish, and
+// the loop is given time to run its late callback (fs.c, _fs_discard).
+#cfg(!target_os = "windows")
+fn drain_fifo(path str) Fs Time -> () {
+    match File.options().write(true).open(path.to_path()) {
+        Ok(consume w) => { ro _ = w.close() }
+        Err(_) => ()
+    }
+    100.to_millis().sleep()
+}
+
+fn violation(name str, ran bool, mut ok bool) -> bool {
+    if ran {
+        println("VIOLATION: a child ran past ${name} of its cancelled scope")
+        ok = false
+    }
+    ok
+}
+
+fn main() Io Time Net Fs Os -> () {
+    with Net = real_net() {
+        with Fs = real_fs() {
+            with Os = real_os() {
+                ro _ = remove_file(FIFO_PATH.to_path())   // a leftover of an earlier run
+                match mkfifo(FIFO_PATH).run() {
+                    Ok(_) => ()
+                    Err(_) => panic("cancel_child_io_fs_waits_leave_body: mkfifo failed")
+                }
+
+                ro ran_read = AtomicBoolCell.new(false)
+                ro ran_write = AtomicBoolCell.new(false)
+                ro ran_udp = AtomicBoolCell.new(false)
+                ro ran_fs = AtomicBoolCell.new(false)
+                ro tok = CancelToken.new()
+
+                supervised(cancel: tok) {
+                    spawn { read_waiter(ran_read) }
+                    spawn { write_waiter(ran_write) }
+                    spawn { recv_from_waiter(ran_udp) }
+                    spawn { fs_waiter(FIFO_PATH, ran_fs) }
+                    spawn { canceller(tok) }
+                }
+
+                drain_fifo(FIFO_PATH)
+                ro _ = remove_file(FIFO_PATH.to_path())
+
+                mut ok = true
+                ok = violation("TcpStream.read", ran_read.load(), ok)
+                ok = violation("TcpStream.write_all", ran_write.load(), ok)
+                ok = violation("UdpSocket.recv_from", ran_udp.load(), ok)
+                ok = violation("File.open of a FIFO", ran_fs.load(), ok)
+                if ok {
+                    println("cancel child io fs waits leave body ok")
+                }
+            }
+        }
+    }
+}

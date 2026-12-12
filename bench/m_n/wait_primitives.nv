@@ -1,0 +1,289 @@
+// CX6 (2026-12-08): cost of the Vela wait primitives, before and after the
+// rework under the eight waiting rules (docs/dev/mn-coding-conventions.md
+// section 16). Numbers and the method: docs/dev/hunts/vela/2026-12-09-rework-perf.md.
+//
+// Every bench is one unit of waiting work; `bench.elements(n)` makes the
+// per-element figure the ns per operation. Steps inside a bench are ordered
+// by runtime events only (a channel, a flag read by the parked fiber); no
+// bench sleeps, the subject of none of them is time. Each `measure` is one
+// `supervised` area: every fiber of the bench is its child, and the area
+// joins them, so the spawn and the join of the helper fibers are inside the
+// measured time (divided by n).
+//
+// What an operation is, per bench (channel_handoff is the built-in channel,
+// nvchan_roundtrip the lock-free ring from std.concurrency.nvchan):
+//   - park_wake_pair: one fiber parks through `fiber_park_until` on a flag,
+//     another sets the flag and wakes it by token (`fiber_wake`). The pair
+//     is told apart by a capacity-1 channel; its send and receive are part
+//     of the operation (the `channel_handoff` row is the reference for
+//     their cost).
+//   - mutex_uncontended / semaphore_uncontended: acquire and release in
+//     one fiber, nobody else at the primitive.
+//   - mutex_contended_4 / semaphore_contended_4: four fibers, each doing
+//     n / 4 acquire-release rounds on one primitive.
+//   - channel_handoff / nvchan_roundtrip: a strict ping-pong of n messages
+//     through a pair of capacity-1 channels (request one way, reply the
+//     other): a strict alternation, the receiver of every message waits.
+//   - channel_buffered / nvchan_buffered: n messages through a capacity-64
+//     channel, the sender running ahead of the receiver.
+//   - spawn_join: one `spawn` of an empty body and the join of its area.
+//
+// Nova has no unbuffered channel (`Channel[T].new(0)` panics, registry
+// №513), so the rendezvous rows are the capacity-1 ping-pong above.
+//
+// What this file CANNOT show. `nova bench run` starts the benchmarked
+// process with NOVA_MAXPROCS=1 (nova-cli/src/bench/run.rs, Plan 83.1), so
+// every row here is the single-worker path: a handoff is a switch inside
+// one worker, and the contended rows are four fibers taking turns on one
+// worker, not four threads racing. The rows are comparable before and
+// after a change, and they are the throughput of the cheap path. The
+// multi-worker handoff, the real contention and the tail of one operation
+// are measured by the probe
+// docs/dev/hunts/vela/probes/2026-12-09-rework-perf/ (wait_tail.nv).
+
+module m_n.wait_primitives
+
+import std.runtime.sync.{Mutex, Semaphore, AtomicBoolCell, fiber_wake_token, fiber_wake, fiber_park_until}
+import std.concurrency.nvchan.{Chan}
+
+// Messages or rounds per `measure`: enough for the area's spawn and join
+// to be a small part of the row, short enough for a sample to stay near
+// the harness target.
+const N int = 2000
+const WORKERS int = 4
+
+fn ignore(x Option[int]) -> () {
+    match x {
+        Some(_) => ()
+        None => ()
+    }
+}
+
+// One bench is one function that builds its own primitives: the harness
+// runs `measure` as a closure over the bench scope, and a channel captured
+// there does not reach C (registry 221.1, №TBD, the bench closure capture).
+
+fn park_wake_pair(n int) -> () {
+    ro ready = Channel[int].new(1)
+    ro flag = AtomicBoolCell.new(false)
+    ro token = Chan[WakeToken].new(1)
+    supervised {
+        spawn {
+            token.tx.send(fiber_wake_token())
+            mut i = 0
+            while i < n {
+                flag.store(false)
+                ready.tx.send(1)
+                match fiber_park_until(|| flag.load(), None) {
+                    ParkOutcome.ParkWoken => ()
+                    ParkOutcome.ParkTimedOut => ()
+                }
+                i = i + 1
+            }
+        }
+        spawn {
+            match token.rx.recv() {
+                Some(t) => {
+                    mut i = 0
+                    while i < n {
+                        ignore(ready.rx.recv())
+                        flag.store(true)
+                        fiber_wake(t)
+                        i = i + 1
+                    }
+                }
+                None => ()
+            }
+        }
+    }
+}
+
+bench "park_wake_pair" {
+    measure {
+        park_wake_pair(N)
+        bench.elements(N)
+    }
+}
+
+fn lock_rounds(m Mutex, rounds int) -> () {
+    mut i = 0
+    while i < rounds {
+        consume g = m.lock()
+        g.unlock()
+        i = i + 1
+    }
+}
+
+bench "mutex_uncontended" {
+    measure {
+        mut m = Mutex.new()
+        lock_rounds(m, N)
+        bench.elements(N)
+    }
+}
+
+bench "mutex_contended_4" {
+    measure {
+        mut m = Mutex.new()
+        supervised {
+            for w in 0..WORKERS {
+                spawn { lock_rounds(m, N / WORKERS) }
+            }
+        }
+        bench.elements(N)
+    }
+}
+
+fn permit_rounds(mut sem Semaphore, rounds int) -> () {
+    mut i = 0
+    while i < rounds {
+        consume p = sem.acquire()
+        p.release()
+        i = i + 1
+    }
+}
+
+bench "semaphore_uncontended" {
+    measure {
+        mut sem = Semaphore.new(1)
+        permit_rounds(sem, N)
+        bench.elements(N)
+    }
+}
+
+bench "semaphore_contended_4" {
+    measure {
+        mut sem = Semaphore.new(1)
+        supervised {
+            for w in 0..WORKERS {
+                spawn { permit_rounds(sem, N / WORKERS) }
+            }
+        }
+        bench.elements(N)
+    }
+}
+
+fn channel_roundtrip(n int) -> () {
+    ro req = Channel[int].new(1)
+    ro rep = Channel[int].new(1)
+    supervised {
+        spawn {
+            mut i = 0
+            while i < n {
+                req.tx.send(i)
+                ignore(rep.rx.recv())
+                i = i + 1
+            }
+        }
+        spawn {
+            mut i = 0
+            while i < n {
+                ignore(req.rx.recv())
+                rep.tx.send(i)
+                i = i + 1
+            }
+        }
+    }
+}
+
+fn channel_buffered(n int) -> () {
+    ro ch = Channel[int].new(64)
+    supervised {
+        spawn {
+            mut i = 0
+            while i < n {
+                ch.tx.send(i)
+                i = i + 1
+            }
+        }
+        spawn {
+            mut i = 0
+            while i < n {
+                ignore(ch.rx.recv())
+                i = i + 1
+            }
+        }
+    }
+}
+
+bench "channel_handoff" {
+    measure {
+        channel_roundtrip(N)
+        bench.elements(N)
+    }
+}
+
+bench "channel_buffered" {
+    measure {
+        channel_buffered(N)
+        bench.elements(N)
+    }
+}
+
+fn nvchan_roundtrip(n int) -> () {
+    ro req = Chan[int].new(1)
+    ro rep = Chan[int].new(1)
+    supervised {
+        spawn {
+            mut i = 0
+            while i < n {
+                req.tx.send(i)
+                ignore(rep.rx.recv())
+                i = i + 1
+            }
+        }
+        spawn {
+            mut i = 0
+            while i < n {
+                ignore(req.rx.recv())
+                rep.tx.send(i)
+                i = i + 1
+            }
+        }
+    }
+}
+
+fn nvchan_buffered(n int) -> () {
+    ro ch = Chan[int].new(64)
+    supervised {
+        spawn {
+            mut i = 0
+            while i < n {
+                ch.tx.send(i)
+                i = i + 1
+            }
+        }
+        spawn {
+            mut i = 0
+            while i < n {
+                ignore(ch.rx.recv())
+                i = i + 1
+            }
+        }
+    }
+}
+
+bench "nvchan_roundtrip" {
+    measure {
+        nvchan_roundtrip(N)
+        bench.elements(N)
+    }
+}
+
+bench "nvchan_buffered" {
+    measure {
+        nvchan_buffered(N)
+        bench.elements(N)
+    }
+}
+
+bench "spawn_join" {
+    measure {
+        supervised {
+            spawn {
+                bench.opaque(1)
+            }
+        }
+        bench.elements(1)
+    }
+}

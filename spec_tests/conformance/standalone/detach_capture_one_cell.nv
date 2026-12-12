@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT top=0
+// EXPECT_STDOUT nested=0
+// EXPECT_STDOUT record=0
+// EXPECT_STDOUT spawnbody=0
+// EXPECT_STDOUT looplocal=406
+//
+// Registry 221.1 (X5b, the class of No. 2058): a mutable local that a
+// `detach` body reads is ONE cell for the parent and every detached fiber
+// (D71 section 6: a mutable capture is by pointer, "all the fibers write
+// into one cell"). The parent adds before each `detach`, the detached body
+// subtracts: one cell gives 0, two cells give 4 and -4.
+//
+// Four places declare the local; the box used to be made only for the first:
+//   top       -- the function's top level (No. 2058, already green);
+//   nested    -- inside a `with` body (the shape of the flagship
+//                `aggregator`, whose admission counter never came down);
+//   record    -- the same, a `#share` record around the counter: the class
+//                is about any mutable captured value, not `AtomicInt` alone;
+//   spawnbody -- the top level of a `spawn` body. Before the fix this one did
+//                not even compile: the box was declared inside the loop, out
+//                of scope for the read after it.
+// looplocal: a local declared INSIDE the loop is a fresh cell per iteration;
+// each detached fiber reads its own (100 + 101 + 102 + 103), not the copy the
+// first iteration made (400).
+//
+// The parent waits for the detached fibers before it reads (`drain_orphans`;
+// the spawned body counts answers on a channel).
+
+module standalone.detach_capture_one_cell
+
+import std.runtime.sync.{AtomicInt}
+import std.concurrency.nvchan.{Chan}
+
+#share
+type Holder {
+    v AtomicInt
+}
+
+
+fn top(n int) Detach -> int {
+    mut c = AtomicInt.new(0)
+    mut i = 0
+    while i < n {
+        ro _ = c.fetch_add(1)
+        detach { ro _ = c.fetch_sub(1) }
+        i += 1
+    }
+    runtime.drain_orphans()
+    return c.load()
+}
+
+fn nested(n int) Detach -> int {
+    with Fail[int] = |_e| { 0 } {
+        mut c = AtomicInt.new(0)
+        mut i = 0
+        while i < n {
+            ro _ = c.fetch_add(1)
+            detach { ro _ = c.fetch_sub(1) }
+            i += 1
+        }
+        runtime.drain_orphans()
+        c.load()
+    }
+}
+
+fn record(n int) Detach -> int {
+    with Fail[int] = |_e| { 0 } {
+        mut h = Holder { v: AtomicInt.new(0) }
+        mut i = 0
+        while i < n {
+            ro _ = h.v.fetch_add(1)
+            detach { ro _ = h.v.fetch_sub(1) }
+            i += 1
+        }
+        runtime.drain_orphans()
+        h.v.load()
+    }
+}
+
+fn spawnbody(n int) Detach -> int {
+    ro res = Chan[int].new(1)
+    ro ack = Chan[int].new(n)
+    supervised {
+        spawn {
+            mut c = AtomicInt.new(0)
+            mut i = 0
+            while i < n {
+                ro _ = c.fetch_add(1)
+                detach {
+                    ro _ = c.fetch_sub(1)
+                    ro _ = ack.tx.send(1)
+                }
+                i += 1
+            }
+            mut k = 0
+            while k < n {
+                match ack.rx.recv() {
+                    Some(_) => { k += 1 }
+                    None => { k = n }
+                }
+            }
+            ro _ = res.tx.send(c.load())
+        }
+    }
+    match res.rx.recv() {
+        Some(v) => { return v }
+        None => { return -1 }
+    }
+}
+
+fn looplocal(n int) Detach -> int {
+    ro ack = Chan[int].new(n)
+    mut i = 0
+    while i < n {
+        mut c = AtomicInt.new(100)
+        ro _ = c.fetch_add(i)
+        detach { ro _ = ack.tx.send(c.load()) }
+        i += 1
+    }
+    mut s = 0
+    mut k = 0
+    while k < n {
+        match ack.rx.recv() {
+            Some(v) => { s += v }
+            None => { }
+        }
+        k += 1
+    }
+    runtime.drain_orphans()
+    return s
+}
+
+fn main() Io Detach -> () {
+    println("top=${top(4)}")
+    println("nested=${nested(4)}")
+    println("record=${record(4)}")
+    println("spawnbody=${spawnbody(4)}")
+    println("looplocal=${looplocal(4)}")
+}

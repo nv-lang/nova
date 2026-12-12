@@ -1,0 +1,14 @@
+// Two hundred detached fibers spawned right before the exit, grace 0.
+module standalone.probe_many_detach_zero_grace
+
+extern "C" fn sleep(secs int) -> int
+
+fn blocker(i int) -> () {
+    ro _ = sleep(30)
+    println("detach {i} done")
+}
+
+fn main() Io Detach -> () {
+    for i in 0..200 { detach { blocker(i) } }
+    println("main done")
+}

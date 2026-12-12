@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT oncecell waiter cancelled ok
+//
+// Rules V2, V5, V6 of docs/dev/mn-coding-conventions.md section 16 for
+// the codegen-emitted OnceCell[int] (registry 221.1, №TBD): the wait of a caller
+// that arrives while another fiber runs the initialization.
+//
+// The emitted wait used to park bare, with no handoff rule: the cancel
+// fan-out woke the waiter, the park returned, and the code went straight
+// back to the wait -- a cancelled fiber parked again, with a second
+// record linked next to the first, and took its CANCEL only when the
+// runner finished; the wait had no outcome of its own.
+//
+//   R: the first call -> the body waits on `go`
+//   C: lets W enter
+//   W: the same call while R runs -> parks
+//   W's scope is cancelled
+//   C: lets the body of R finish
+//
+// After the fix W's wait is one of the translated waits: W itself
+// unlinks its record and the wait throws CANCEL. W never returns a
+// value, the cell is completed by R alone. W is let in by an event after
+// the body of R began, so R is always the runner. The sleeps are room for
+// W to park and for the cancel to land, never a step of the order.
+
+module standalone.oncecell_waiter_cancelled
+
+import std.runtime.sync.{OnceCell, AtomicBoolCell}
+import std.concurrency.nvchan.{Chan}
+import std.time.duration
+
+fn body(go ChanRx[int], in_body ChanTx[int]) -> int {
+    in_body.send(1)
+    match go.recv() {
+        Some(_) => ()
+        None => ()
+    }
+    42
+}
+
+fn runner(mut cell OnceCell[int], go ChanRx[int], in_body ChanTx[int], seen AtomicBoolCell) -> () {
+    ro v = cell.get_or_init() { body(go, in_body) }
+    if v == 42 {
+        seen.store(true)
+    }
+}
+
+fn waiter(mut cell OnceCell[int], go_w ChanRx[int], entered ChanTx[int], returned AtomicBoolCell) -> () {
+    match go_w.recv() {
+        Some(_) => ()
+        None => ()
+    }
+    entered.send(1)
+    ro v = cell.get_or_init() { 7 }
+    // Cancelled: nothing below this line may run.
+    returned.store(true)
+}
+
+fn main() {
+    ro tok = CancelToken.new()
+    ro go = Chan[int].new(1)
+    ro in_body = Chan[int].new(1)
+    mut cell = OnceCell[int].new()
+    ro go_w = Chan[int].new(1)
+    ro entered = Chan[int].new(1)
+    ro returned = AtomicBoolCell.new(false)
+    ro seen = AtomicBoolCell.new(false)
+    ro t0 = Timestamp.now().unix_millis()
+    supervised {
+        spawn {
+            supervised(cancel: tok) {
+                spawn { waiter(cell, go_w.rx, entered.tx, returned) }
+            }
+        }
+        spawn { runner(cell, go.rx, in_body.tx, seen) }
+        spawn {
+            // R is in the body.
+            match in_body.rx.recv() {
+        Some(_) => ()
+        None => ()
+    }
+            // Only now may W enter: R is the runner.
+            go_w.tx.send(1)
+            // W entered the call.
+            match entered.rx.recv() {
+        Some(_) => ()
+        None => ()
+    }
+            50.to_millis().sleep()
+            tok.cancel("oncecell_waiter_cancelled probe")
+            50.to_millis().sleep()
+            go.tx.send(1)
+        }
+    }
+    ro elapsed = Timestamp.now().unix_millis() - t0
+
+    mut ok = true
+    if returned.load() {
+        println("VIOLATION: the cancelled waiter returned from the call")
+        ok = false
+    }
+    if !cell.is_initialized() {
+        println("VIOLATION: the cell is not completed after the runner finished")
+        ok = false
+    }
+    if !seen.load() {
+        println("VIOLATION: the runner did not get the value of its own body")
+        ok = false
+    }
+    if elapsed > 5000 {
+        println("VIOLATION: the wait did not end at its cancel (${elapsed} ms)")
+        ok = false
+    }
+    if ok {
+        println("oncecell waiter cancelled ok")
+    }
+}

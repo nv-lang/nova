@@ -21,10 +21,18 @@ s = open(p).read()
 a = """            w = m->head;
             m->head = w->next;
             if (m->head) m->head->prev = NULL;
-            else         m->tail = NULL;
+            else {
+                m->tail = NULL;
+                m->starving = false;
+            }
 """
 assert s.count(a) == 1, "строки снятия записи в unlock() не найдены"
-s = s.replace(a, "            w = m->head;  /* sabotage: the record stays linked */\n")
+s = s.replace(a, """            w = m->head;  /* sabotage: the record stays linked */
+            if (0) {
+                m->tail = NULL;
+                m->starving = false;
+            }
+""")
 open(p, "w").write(s)
 PY
 NOVA_CACHE=0 "$ROOT/nova-cli/target/release/nova" build \

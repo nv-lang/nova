@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// ENV NOVA_MAXPROCS=8
+// EXPECT_STDOUT detached ran
+// EXPECT_STDOUT after send
+// EXPECT_STDERR runtime.shutdown() has no effect
+//
+// Rule V8 (stop is a state), owner's decision of 2026-12-09: THE stop is
+// the exit from main. `runtime.shutdown()` called from user code has no
+// force: the pool is not stopped under a living program, so the state
+// "pool stopped, program alive" -- and a wake into a stopped pool --
+// cannot be reached from user code at all.
+//
+// A detached fiber parks in a channel receive. The main fiber calls
+// runtime.shutdown(), then sends into the channel. The wake of the parked
+// fiber must be DELIVERED: the fiber runs, and its home (the scope of the
+// worker that ran it) is never retired under it. Before the decision the
+// call stopped the pool here and the wake was refused (that refusal was
+// this fixture's expectation: it replaced a SIGSEGV into the freed worker
+// array). Now the refusal itself is unreachable.
+//
+// The sleep is the subject: the fiber must be parked when the call is made.
+//
+// RED (tree before the decision): "detached ran" missing -- the wake was
+// refused by the stopped pool, and the note is missing. GREEN: both lines
+// and the note on stderr.
+
+module standalone.runtime_exit_wake_after_stop
+
+import std.concurrency.nvchan.{Chan}
+import std.runtime.runtime
+import std.time.duration
+
+fn main() Detach -> () => {
+    mut ch = Chan[int].new(1)
+    detach {
+        ro _ = ch.rx.recv()
+        println("detached ran")
+    }
+    100.to_millis().sleep()
+    runtime.shutdown()
+    ch.tx.send(7)
+    println("after send")
+}

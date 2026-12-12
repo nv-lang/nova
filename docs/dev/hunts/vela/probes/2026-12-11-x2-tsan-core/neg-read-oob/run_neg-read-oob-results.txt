@@ -1,0 +1,4 @@
+# n: дерево с e22291501: PASS (runtime-panic)
+RESULT mode=n rc=0 verdict=PASS
+# r: правка откачена поверх остальных
+RESULT mode=r rc=1 verdict=NEG-WRONG-PANIC  # expected panic pattern unhandled typed Fail not found in: nova: unhandled Fail: <typed err>

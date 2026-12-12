@@ -45,6 +45,67 @@
 extern "C" {
 #endif
 
+/* ── Wait node (wait rule В2, mn-coding-conventions.md §16) ─────────
+ *
+ * The waiter's own record of who is waiting: a fiber that is about to park
+ * publishes its coroutine pointer into the primitive's node; the waker
+ * wakes by THAT pointer, never by (scope, slot) -- a slot can name a fiber
+ * that already left, a node cannot. Shared by every I/O substrate of the
+ * runtime that parks on a libuv completion (net.c, process.c, fs.c).
+ *
+ * Protocol, lock-free (the owner is a coroutines pointer, claimed by CAS):
+ *   waiter:   publish()  -- before the op is issued / the predicate is
+ *                           re-read; SEQ_CST.
+ *             retract()  -- on EVERY exit after the park; exchange.
+ *   waker:    wake()     -- AFTER publishing the completion the waiter's
+ *                           predicate reads. Loads the pointer, CASes the
+ *                           node back to empty; only the claimant calls
+ *                           nova_goready, on the pointer it loaded.
+ *
+ * Why it is safe to ready that pointer: the claim succeeded, so the fiber
+ * had not retracted; a fiber retracts before it leaves its wait, and it
+ * leaves its wait before it can finish. So the coroutine is alive: not yet
+ * parked (nova_goready latches READY on it and the predicate path returns
+ * it at once), or parked (nova_goready's single-winner election). A fiber
+ * that already left finds the node empty and nobody readies it -- the class
+ * of a callback readying a record the waiter dropped (registry 221.1
+ * c03a38c85, CountDownLatch).
+ *
+ * Why a completion is never lost (Dekker, both stores SEQ_CST): the waker
+ * publishes `done`, then claims; the waiter publishes the node, then
+ * re-reads its predicate (nova_sched_park_until re-checks after the slot
+ * mark). If the claim fails, the waiter had already retracted, and it only
+ * retracts after a predicate read that let it return.
+ *
+ * One waiter per node at a time: an op's node is published by the fiber
+ * that owns the op for the length of one wait. */
+typedef struct NovaIoWaitNode {
+    mco_coro* volatile waiter;
+} NovaIoWaitNode;
+
+static inline void nova_wait_publish(NovaIoWaitNode* n) {
+    __atomic_store_n(&n->waiter, mco_running(), __ATOMIC_SEQ_CST);
+}
+
+static inline void nova_wait_retract(NovaIoWaitNode* n) {
+    __atomic_exchange_n(&n->waiter, (mco_coro*)NULL, __ATOMIC_SEQ_CST);
+}
+
+/* Returns 1 when this call claimed the node and readied its fiber. */
+static inline int nova_wait_wake(NovaIoWaitNode* n) {
+    mco_coro* co = __atomic_load_n(&n->waiter, __ATOMIC_ACQUIRE);
+    while (co) {
+        mco_coro* expected = co;
+        if (__atomic_compare_exchange_n(&n->waiter, &expected, (mco_coro*)NULL,
+                                        false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            nova_goready(co);
+            return 1;
+        }
+        co = expected;  /* re-published by the next waiter of the same op */
+    }
+    return 0;
+}
+
 /* ── Forward declarations ──────────────────────────────────────── */
 
 typedef struct Nova_ChannelState Nova_ChannelState;
@@ -88,6 +149,19 @@ typedef struct SelectWaiter      SelectWaiter;
 struct BaseWaiter {
     NovaFiberQueue*    scope;
     int                slot;
+    /* Wait rule В2 (mn-coding-conventions.md §16): the waiting fiber itself,
+     * THE wait node of a channel. Written by the waiter under the channel
+     * lock, BEFORE it is linked; read by a waker under that same lock, which
+     * readies it by pointer (nova_goready) and never by (scope, slot). The
+     * record is reachable only while it is linked, it is unlinked only
+     * under the lock, and the waiter takes the lock before it leaves its
+     * wait on every path -- so a waker holding the lock readies a fiber that
+     * has not left: not yet parked (nova_goready latches READY; the bare
+     * park returns it at once and the loop under the lock re-checks), or
+     * parked (nova_goready's single-winner election). A CANCELLED record is
+     * never readied: its fiber is released by the cancel walk that stamped
+     * it, and it takes itself off the list when it resumes. */
+    mco_coro*          co;
     Nova_ChannelState* channel;
     bool               is_recv;
     nova_int           send_val;  /* send-waiter: value to commit */
@@ -96,6 +170,14 @@ struct BaseWaiter {
     BaseWaiter*        prev;
     nova_atomic_int    fired;
     nova_atomic_bool   cancelled;
+    /* Wait rule В6, the lone guarded arm: a peek waiter is registered to
+     * be TOLD that the channel changed, never to receive a value. The wake
+     * helpers mark it `fired` and leave it in the list without a hand-off
+     * (for a peek waiter `fired` means «look again», not «a value arrived»)
+     * and go on looking for a waiter that takes the value. Set by
+     * nova_chan_reader_wait_ready / nova_chan_writer_wait_ready only; every
+     * other site initialises it to false. */
+    bool               peek;
 };
 
 /* ChannelWaiter — for plain recv/send park. Identical layout to BaseWaiter. */
@@ -216,14 +298,28 @@ static inline void _nova_waiter_insert_locked(BaseWaiter* w) {
  * wake helpers iterating the waiter list skip cancelled entries (lazy
  * unlink at next wake or at select_park exit).
  *
- * Wake fiber so cancel_scope check fires after park return. */
+ * Wait rule В5: cancellation is a FLAG, not an action. The stop callback
+ * publishes `cancelled` and nothing else: the caller (the cancel walk in
+ * nova_sched.h -- nova_sched_cancel_all_pending, nova_sched_cancel_pending_slot,
+ * nova_runtime_cancel_worker_fibers) is the one site that readies the fiber,
+ * through the slot the waiter marked for exactly that walk; the woken waiter
+ * then takes itself off the list under the lock and undoes its entry. This
+ * callback never touches the list: it runs without the channel lock, and a
+ * wake from here was a second site of the same wake by (scope, slot). */
 static NovaStopMode _nova_channel_waiter_stop_cb(void* handle) {
     BaseWaiter* w = (BaseWaiter*)handle;
     nova_abool_store(&w->cancelled, true);
-    if (w->channel) {
-        nova_sched_wake(w->scope, w->slot);
-    }
     return NOVA_STOP_SYNC;
+}
+
+/* Ready a linked waiter by pointer (wait rule В2). Caller MUST hold the
+ * channel lock (that is what makes the record alive, see BaseWaiter.co).
+ * A cancelled waiter is not readied here: the cancel walk that stamped it
+ * is the one site that releases its fiber (wait rule В5), and a second
+ * readier would race the waiter's own unlink. The wake helpers on the
+ * transfer path already skip cancelled records before they get here. */
+static inline void _nova_channel_ready_waiter(BaseWaiter* w) {
+    if (!nova_abool_load(&w->cancelled)) nova_goready(w->co);
 }
 
 /* Helper to release channel mutex from nova_sched_park_with_unlock callback. */
@@ -290,11 +386,18 @@ static inline int _nova_channel_wake_recv_with_value(Nova_ChannelState* st,
         if (nova_aint_cas_weak_release(&w->fired, &expected, 1)) {
             /* Won the CAS. Plan 44.1 R8-6: direct-copy value в recv_val
              * field (раньше через send_val type-pun — semantically dirty
-             * для T-generic refactor). */
-            w->recv_val = value;
-            _nova_waiter_unlink_locked(w);
-            nova_sched_wake(w->scope, w->slot);
-            return 1;
+             * для T-generic refactor). A peek waiter (BaseWaiter.peek)
+             * takes nothing: it stays in the list and the value is still
+             * looked up a receiver for. */
+            bool peek = w->peek;
+            if (!peek) {
+                w->recv_val = value;
+                _nova_waiter_unlink_locked(w);
+            }
+            nova_goready(w->co);   /* by pointer, under the lock that owns the list */
+            if (!peek) return 1;
+            w = next;
+            continue;
         }
         /* CAS failed: another wake already claimed this waiter. Lazy unlink
          * (it's now considered dead). */
@@ -318,13 +421,20 @@ static inline int _nova_channel_wake_send(Nova_ChannelState* st) {
         }
         int32_t expected = 0;
         if (nova_aint_cas_weak_release(&w->fired, &expected, 1)) {
-            /* Won the CAS — promote waiter's send_val into buffer. */
-            int64_t tail = (st->head + st->count) % st->cap;
-            st->buf[tail] = w->send_val;
-            st->count++;
-            _nova_waiter_unlink_locked(w);
-            nova_sched_wake(w->scope, w->slot);
-            return 1;
+            /* Won the CAS — promote waiter's send_val into buffer. A peek
+             * waiter (BaseWaiter.peek) is only told that room appeared:
+             * nothing is promoted and it stays in the list. */
+            bool peek = w->peek;
+            if (!peek) {
+                int64_t tail = (st->head + st->count) % st->cap;
+                st->buf[tail] = w->send_val;
+                st->count++;
+                _nova_waiter_unlink_locked(w);
+            }
+            nova_goready(w->co);   /* by pointer, under the lock that owns the list */
+            if (!peek) return 1;
+            w = next;
+            continue;
         }
         _nova_waiter_unlink_locked(w);
         w = next;
@@ -420,12 +530,14 @@ static inline NovaOpt_nova_int nova_chan_reader_recv(Nova_ChanReader* rx) {
 #endif
     w->scope    = sc;
     w->slot     = sl;
+    w->co       = mco_running();   /* the wait node: this fiber, by pointer */
     w->channel  = st;
     w->is_recv  = true;
     w->send_val = 0;
     w->recv_val = 0;
     w->next     = NULL;
     w->prev     = NULL;
+    w->peek     = false;
     nova_aint_init(&w->fired, 0);
     nova_abool_init(&w->cancelled, false);
     _nova_waiter_insert_locked(w);
@@ -510,6 +622,94 @@ static inline NovaOpt_nova_int nova_chan_reader_recv(Nova_ChanReader* rx) {
   }
 }
 
+/* Wait rule В6, the lone arm with a guard (owner's decision 2026-12-08,
+ * awaits its D-block): over an OPEN channel the arm waits until it COULD
+ * fire, and only then is its guard asked — and asked BEFORE anything is
+ * taken. The first lowering took the value and asked after, so a disabled
+ * arm lost it; the full SelectCtx path asks up front and a disabled lone
+ * arm is «select: no enabled arm» at once.
+ *
+ * A peek waiter (BaseWaiter.peek) is parked on the channel: it is woken
+ * when the channel changes and never receives a value, so a disabled arm
+ * leaves every value where it is. Returns, with nothing taken:
+ *   1 — a value is in the buffer (closed_only == 0 only);
+ *   2 — the channel is closed (with closed_only == 1, whatever is buffered).
+ * closed_only == 1 asks for nothing but the close: the guard has already
+ * answered false, the arm can never fire, and the select ends only with
+ * the close (rule 7 D94, the caller throws) or with a cancel. Each round
+ * is ended by an event (a wake or a close); a round with nothing new parks
+ * again — no spinning.
+ *
+ * A cancel outranks a channel that is merely ready: nothing was taken, so
+ * nothing is lost, and the wait throws CANCEL (readiness beats cancellation
+ * only for a value already handed over, as in recv). */
+static inline int nova_chan_reader_wait_ready(Nova_ChanReader* rx, int closed_only) {
+    Nova_ChannelState* st = rx->state;
+  for (;;) {
+    nova_park_mutex_lock(&st->mu);
+    if (!closed_only && st->count > 0) {
+        nova_park_mutex_unlock(&st->mu);
+        return 1;
+    }
+    if (nova_abool_load(&st->closed)) {
+        nova_park_mutex_unlock(&st->mu);
+        return 2;
+    }
+
+    NovaFiberQueue* sc = _nova_active_scope;
+    int             sl = _nova_active_slot;
+    if (!sc || sl < 0) {
+        nova_park_mutex_unlock(&st->mu);
+        nova_throw(nova_str_from_cstr("select called outside fiber context"));
+    }
+
+#if (defined(__linux__) || defined(__APPLE__))
+    /* Stack-allocated — arena GC root покрывает suspended fiber stacks
+     * (the reasoning of nova_chan_reader_recv). */
+    BaseWaiter w_storage;
+    BaseWaiter* w = &w_storage;
+#else
+    BaseWaiter* w = (BaseWaiter*)nova_alloc(sizeof(BaseWaiter));
+#endif
+    w->scope    = sc;
+    w->slot     = sl;
+    w->co       = mco_running();   /* the wait node: this fiber, by pointer */
+    w->channel  = st;
+    w->is_recv  = true;
+    w->send_val = 0;
+    w->recv_val = 0;
+    w->next     = NULL;
+    w->prev     = NULL;
+    w->peek     = true;
+    nova_aint_init(&w->fired, 0);
+    nova_abool_init(&w->cancelled, false);
+    _nova_waiter_insert_locked(w);
+
+    nova_sched_register_pending(sc, sl, w, _nova_channel_waiter_stop_cb);
+    /* [221.1 #2050]: an already-cancelled waiter must not park — see recv. */
+    if (nova_abool_load(&w->cancelled)) {
+        nova_park_mutex_unlock(&st->mu);
+    } else {
+        nova_sched_park_with_unlock(sc, sl, _nova_unlock_mutex_cb, &st->mu);
+    }
+    nova_sched_unregister_pending(sc, sl);
+
+    nova_park_mutex_lock(&st->mu);
+    if (w->channel) _nova_waiter_unlink_locked(w);
+    /* Plan 221.1 №165: `w->cancelled` too — a directly wrapped
+     * `supervised(cancel:/timeout:)` reaches this waiter by a targeted
+     * single-slot wake (see recv). */
+    if (nova_abool_load(&sc->cancel_requested) || nova_abool_load(&w->cancelled)) {
+        nova_park_mutex_unlock(&st->mu);
+        nova_throw_cancel_reason(
+            nova_str_from_cstr("scope cancelled"),
+            sc->cancel_reason_ptr);
+    }
+    nova_park_mutex_unlock(&st->mu);
+    /* A wake with nothing this call asks for: park again. */
+  }
+}
+
 static inline NovaChanTryResult nova_chan_reader_try_recv(Nova_ChanReader* rx) {
     Nova_ChannelState* st = rx->state;
     nova_park_mutex_lock(&st->mu);
@@ -559,7 +759,7 @@ static inline void nova_chan_reader_close(Nova_ChanReader* rx) {
     while (st->send_waiters) {
         BaseWaiter* w = st->send_waiters;
         _nova_waiter_unlink_locked(w);
-        nova_sched_wake(w->scope, w->slot);
+        _nova_channel_ready_waiter(w);
     }
     nova_park_mutex_unlock(&st->mu);
 }
@@ -628,12 +828,14 @@ static inline nova_bool nova_chan_writer_send(Nova_ChanWriter* tx, nova_int v) {
 #endif
     w->scope    = sc;
     w->slot     = sl;
+    w->co       = mco_running();   /* the wait node: this fiber, by pointer */
     w->channel  = st;
     w->is_recv  = false;
     w->send_val = v;
     w->recv_val = 0;
     w->next     = NULL;
     w->prev     = NULL;
+    w->peek     = false;
     nova_aint_init(&w->fired, 0);
     nova_abool_init(&w->cancelled, false);
     _nova_waiter_insert_locked(w);
@@ -743,12 +945,12 @@ static inline void nova_chan_writer_close(Nova_ChanWriter* tx) {
     while (st->recv_waiters) {
         BaseWaiter* w = st->recv_waiters;
         _nova_waiter_unlink_locked(w);
-        nova_sched_wake(w->scope, w->slot);
+        _nova_channel_ready_waiter(w);
     }
     while (st->send_waiters) {
         BaseWaiter* w = st->send_waiters;
         _nova_waiter_unlink_locked(w);
-        nova_sched_wake(w->scope, w->slot);
+        _nova_channel_ready_waiter(w);
     }
     nova_park_mutex_unlock(&st->mu);
 }
@@ -769,6 +971,75 @@ static inline nova_int  nova_chan_writer_len(Nova_ChanWriter* tx) {
     nova_park_mutex_unlock(&tx->state->mu);
     return n;
 }
+/* The send twin of nova_chan_reader_wait_ready: a lone send arm with a
+ * guard waits until the channel could take its value (a parked sender
+ * exists only over a full buffer, so room is what a take gives back),
+ * then the guard is asked, and only a `true` sends. Returns, with nothing
+ * sent: 1 — there is room; 2 — the channel is closed for sends. A peek
+ * waiter in the send list is marked `fired` by _nova_channel_wake_send
+ * and left there: its value is not promoted. */
+static inline int nova_chan_writer_wait_ready(Nova_ChanWriter* tx, int closed_only) {
+    Nova_ChannelState* st = tx->state;
+  for (;;) {
+    nova_park_mutex_lock(&st->mu);
+    if (!closed_only && st->count < st->cap) {
+        nova_park_mutex_unlock(&st->mu);
+        return 1;
+    }
+    if (nova_abool_load(&st->closed) || nova_abool_load(&st->reader_closed)) {
+        nova_park_mutex_unlock(&st->mu);
+        return 2;
+    }
+
+    NovaFiberQueue* sc = _nova_active_scope;
+    int             sl = _nova_active_slot;
+    if (!sc || sl < 0) {
+        nova_park_mutex_unlock(&st->mu);
+        nova_throw(nova_str_from_cstr("select called outside fiber context"));
+    }
+
+#if (defined(__linux__) || defined(__APPLE__))
+    BaseWaiter w_storage;
+    BaseWaiter* w = &w_storage;
+#else
+    BaseWaiter* w = (BaseWaiter*)nova_alloc(sizeof(BaseWaiter));
+#endif
+    w->scope    = sc;
+    w->slot     = sl;
+    w->co       = mco_running();   /* the wait node: this fiber, by pointer */
+    w->channel  = st;
+    w->is_recv  = false;
+    w->send_val = 0;
+    w->recv_val = 0;
+    w->next     = NULL;
+    w->prev     = NULL;
+    w->peek     = true;
+    nova_aint_init(&w->fired, 0);
+    nova_abool_init(&w->cancelled, false);
+    _nova_waiter_insert_locked(w);
+
+    nova_sched_register_pending(sc, sl, w, _nova_channel_waiter_stop_cb);
+    /* [221.1 #2050]: an already-cancelled waiter must not park — see send. */
+    if (nova_abool_load(&w->cancelled)) {
+        nova_park_mutex_unlock(&st->mu);
+    } else {
+        nova_sched_park_with_unlock(sc, sl, _nova_unlock_mutex_cb, &st->mu);
+    }
+    nova_sched_unregister_pending(sc, sl);
+
+    nova_park_mutex_lock(&st->mu);
+    if (w->channel) _nova_waiter_unlink_locked(w);
+    if (nova_abool_load(&sc->cancel_requested) || nova_abool_load(&w->cancelled)) {
+        nova_park_mutex_unlock(&st->mu);
+        nova_throw_cancel_reason(
+            nova_str_from_cstr("scope cancelled"),
+            sc->cancel_reason_ptr);
+    }
+    nova_park_mutex_unlock(&st->mu);
+    /* A wake with nothing this call asks for: park again. */
+  }
+}
+
 static inline nova_int  nova_chan_writer_capacity(Nova_ChanWriter* tx) {
     return (nova_int)tx->state->cap;
 }
@@ -836,6 +1107,7 @@ static inline SelectCtx nova_select_init(int n_arms,
         /* BaseWaiter prefix — обнуляем поля чтобы valid state. */
         ctx.waiters[i].base.scope    = NULL;
         ctx.waiters[i].base.slot     = -1;
+        ctx.waiters[i].base.co       = NULL;
         ctx.waiters[i].base.channel  = NULL;
         ctx.waiters[i].base.is_recv  = false;
         ctx.waiters[i].base.send_val = 0;
@@ -844,6 +1116,7 @@ static inline SelectCtx nova_select_init(int n_arms,
         ctx.waiters[i].base.prev     = NULL;
         nova_aint_init(&ctx.waiters[i].base.fired, 0);
         nova_abool_init(&ctx.waiters[i].base.cancelled, false);
+        ctx.waiters[i].base.peek     = false;
         ctx.waiters[i].arm_idx       = i;
     }
     return ctx;
@@ -986,12 +1259,12 @@ static inline int nova_select_try_immediate(SelectCtx* ctx) {
 }
 
 /* stop_cb for select-arm cancel-during-park. Plan 44.1 R2 C2: lock-free —
- * just set the atomic cancelled flag; wake helpers skip lazily. Wake
- * fiber so cancel_scope check fires after park. */
+ * just set the atomic cancelled flag; wake helpers skip lazily. Wait rule
+ * В5: the flag is all (see _nova_channel_waiter_stop_cb); the cancel walk
+ * that called this readies the fiber. */
 static NovaStopMode _nova_select_waiter_stop_cb(void* handle) {
     SelectWaiter* w = (SelectWaiter*)handle;
     nova_abool_store(&w->base.cancelled, true);
-    nova_sched_wake(w->base.scope, w->base.slot);
     return NOVA_STOP_SYNC;
 }
 
@@ -1150,6 +1423,7 @@ static inline void nova_select_park(SelectCtx* ctx) {
             }
             w->base.scope    = scope;
             w->base.slot     = slot;
+            w->base.co       = mco_running();   /* the wait node: this fiber */
             w->base.channel  = st;
             w->base.is_recv  = arm->is_recv;
             w->base.send_val = arm->send_val;
@@ -1158,6 +1432,7 @@ static inline void nova_select_park(SelectCtx* ctx) {
             w->base.prev     = NULL;
             nova_aint_init(&w->base.fired, 0);
             nova_abool_init(&w->base.cancelled, false);
+            w->base.peek     = false;
             w->arm_idx       = i;
             _nova_waiter_insert_locked(&w->base);
             nova_park_mutex_unlock(&st->mu);

@@ -1,0 +1,21 @@
+// exit(code, msg) called by a detached fiber, on a worker, while another
+// detached fiber is blocked in a raw call. The builtin exit ends the
+// process at once (effects.h, nova_process_exit_now: no atexit drain).
+module standalone.probe_builtin_exit_with_detach
+
+import std.time.duration
+
+extern "C" fn sleep(secs int) -> int
+
+fn blocker() -> () { ro _ = sleep(30) }
+
+fn quitter() -> () {
+    200.to_millis().sleep()
+    exit(7, "bye from a detached fiber")
+}
+
+fn main() Io Time Detach -> () {
+    detach { blocker() }
+    detach { quitter() }
+    println("main done")
+}

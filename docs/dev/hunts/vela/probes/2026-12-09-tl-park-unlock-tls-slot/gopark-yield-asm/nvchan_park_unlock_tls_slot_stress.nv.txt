@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT nvchan park-unlock TLS slot stress ok
+//
+// Registry 221.1 (residual MPMC freeze), class of №1988: the deferred
+// park-unlock pair is thread-local, and a fiber changes its OS thread at a
+// context switch. A predicate park (every full or empty ring parks through
+// `fiber_park_until`) kept the address of that pair in a callee-saved
+// register across its own `mco_yield`; resumed on another worker, it zeroed
+// the PREVIOUS worker's pair. If that worker was between another park's
+// stash and its drain, the mutex was never released and the scope never
+// finished. The defect needs the optimizer: the run is a detector under
+// `nova test spec_tests --mode release` only (before the fix 3 of 8 runs
+// froze here, after it 0 of 40); a dev build has nothing to detect.
+//
+// 4 producers x 4 consumers move 400,000 values through one 64-slot channel
+// per round, the last consumer closes the channel; 30 rounds.
+
+module standalone.nvchan_park_unlock_tls_slot_stress
+
+import std.concurrency.nvchan.{Chan}
+import std.runtime.sync.{AtomicInt}
+
+const PRODUCERS = 4
+const CONSUMERS = 4
+const PER_PRODUCER = 100000
+const CAPACITY = 64
+const ROUNDS = 30
+
+fn round() -> i64 {
+    ro total = PRODUCERS * PER_PRODUCER
+    ro ch = Chan[int].new(CAPACITY)
+    mut consumed = AtomicInt.new(0)
+    ro t0 = Monotonic.now()
+    supervised {
+        for p in 0..PRODUCERS {
+            spawn {
+                for i in 0..PER_PRODUCER {
+                    ch.tx.send(i)
+                }
+            }
+        }
+        for c in 0..CONSUMERS {
+            spawn {
+                loop {
+                    match ch.rx.recv() {
+                        Some(_) => {
+                            if consumed.fetch_add(1) + 1 == total {
+                                ch.tx.close()
+                            }
+                        }
+                        None => { break }
+                    }
+                }
+            }
+        }
+    }
+    if consumed.load() != total {
+        panic("lost values: consumed=${consumed.load()} of ${total}")
+    }
+    (Monotonic.now() - t0).nanos() as i64
+}
+
+fn main() Io -> () {
+    for r in 0..ROUNDS {
+        ro elapsed = round()
+        if elapsed < 0 { panic("clock went backwards") }
+    }
+    println("nvchan park-unlock TLS slot stress ok")
+}

@@ -1,0 +1,34 @@
+// Проба «отмена после обхода, сон»: дитя отменённой области спит; выход из
+// сна по отмене. Дефект НЕ исправлен: `ran past: true` — дитя пробежало
+// дальше сна (заметка №2146 в теле дитяти некому доставить); `false` — на
+// этом дереве дефекта нет. Цикл — чтобы хвост тела был длинным: если отмена
+// где-то доставляется, цикл обрывается задолго до 100000 итераций.
+module cancel_after_walk_sleep
+
+import std.time.duration
+
+fn sleeper(ran AtomicBoolCell) -> () {
+    mut i = 0
+    while i < 100000 {
+        1000.to_millis().sleep()
+        i = i + 1
+    }
+    ran.store(true)
+}
+
+fn main() {
+    ro tok = CancelToken.new()
+    ro ran = AtomicBoolCell.new(false)
+    supervised {
+        spawn {
+            supervised(cancel: tok) {
+                spawn { sleeper(ran) }
+            }
+        }
+        spawn {
+            200.to_millis().sleep()
+            tok.cancel("loop")
+        }
+    }
+    println("join returned, ran past: ${ran.load()}")
+}

@@ -75,6 +75,33 @@ struct NovaWorker {
      * queue and will never run again (resumed, then parked or yielded).
      * Owner-only plain int; nova_runtime_shutdown reads it after the join. */
     int               stop_abandoned;
+    /* Rule V8: 1 once this worker's loop is closed for good. Written by
+     * nova_runtime_shutdown under wake_mu, read under the same lock by the
+     * publishers that push into wake_pending — the state of the pool is one
+     * word, this is its per-worker half that makes "pushed, then the
+     * handle closed under the push" impossible. */
+    int               stopped;
+    /* 221.1 nested-scope-channel-hang: this worker is waiting in step (5) of
+     * nova_runtime_worker_pump_scope. Written only by the owner thread; read
+     * by the thread a fiber finishes on (_poke_pumping_workers). */
+    int               pump_waiting;
+    uv_timer_t        pump_timer;
+    int               pump_timer_inited;
+    /* Rule V7 (the worker sleeps by a rule). `wake_token` — undelivered
+     * wake-ups of THIS worker: every publisher adds one BEFORE it signals,
+     * the owner takes all of them at the head of each loop pass and once
+     * more at the sleep decision, so a signal that arrived after the last
+     * drain still forces one more search (the Tokio unpark token / Go
+     * note_wakeup). `searching` — 1 while the owner is between "nothing
+     * found, searching" and "leaving the search"; it is what keeps
+     * `_nsearching` (below) equal to the number of searching workers.
+     * Both are written by their owner alone (the token also by senders),
+     * read by any thread. `idle_passes` / `recheck_rounds` are the owner's
+     * bounded search budget, owner-only plain ints. */
+    nova_atomic_int   wake_token;
+    nova_atomic_int   searching;
+    uint32_t          idle_passes;
+    uint32_t          recheck_rounds;
     /* Plan 44.7: preemption. `current_fiber_start` — uv_hrtime() snapshot,
      * записанный worker loop'ом перед mco_resume, обнуляемый после. sysmon
      * thread читает его, и если worker крутит одну fiber'у дольше
@@ -252,6 +279,67 @@ static NovaWorker*     _workers = NULL;
 static int             _n_workers = 0;          /* materialized worker count */
 static nova_atomic_int _round_robin = 0;
 
+/* Rule V8 (stop is a state): the pool's state machine, one word. It is
+ * written only with `_init_mu` held and read lock-free by every path that
+ * is about to touch `_workers` or a handle inside it.
+ *
+ *   UNINIT --_materialize_pool--> RUNNING --nova_runtime_shutdown--> STOPPING
+ *   STOPPING --workers joined, loops closed--> STOPPED
+ *   STOPPED --explicit nova_runtime_init--> UNINIT (a new pool; the old one
+ *              stays stopped for good)
+ *
+ * RUNNING   — spawns, wakes and deferred loop jobs are accepted.
+ * STOPPING  — the worker array, its scopes and its handles are intact and
+ *             every worker thread is alive until its join: a spawn or a
+ *             wake is still accepted, the stop tail drains it and counts
+ *             what never ran again.
+ * STOPPED   — nothing is accepted. The fibers homed on the stopped pool
+ *             keep their home: `_workers` is retired, not freed, because a
+ *             parked fiber of a worker scope can still be woken after the
+ *             stop (a main-thread fiber sending into its channel), and
+ *             the wake reads `scope->dispatch_ready` of that home. Before
+ *             this word the array was freed and that read was a use-after-
+ *             free (SIGSEGV); now it is a refusal with a diagnostic.
+ *
+ * A spawn after the stop began is refused with a language-visible error
+ * (`nv_panic`, the panic channel the runtime already reports through); a
+ * wake or a deferred loop job has no return path to its caller
+ * (`dispatch_ready` is void, the primitive's send already returned), so it
+ * is refused with a diagnostic and a count. */
+#define NOVA_POOL_UNINIT   0
+#define NOVA_POOL_RUNNING  1
+#define NOVA_POOL_STOPPING 2
+#define NOVA_POOL_STOPPED  3
+static nova_atomic_int _pool_state;
+static nova_atomic_int _pool_refused_wakes;
+static nova_atomic_int _pool_refused_loop_jobs;
+
+/* Rule V8: pools that were stopped. They are never freed — "the fiber's home
+ * lives until its last reader": a fiber parked on a worker scope outlives
+ * the stop, and its wake reads the scope. The Boehm root registered on the
+ * array in `_materialize_pool` stays for the same reason. Grows by one
+ * array per pool stop; each is n_workers * sizeof(NovaWorker). */
+typedef struct NovaRetiredPool {
+    struct NovaRetiredPool* next;
+    NovaWorker*             workers;
+    int                     n_workers;
+} NovaRetiredPool;
+static NovaRetiredPool* _retired_pools = NULL;
+
+/* Rule V7: the number of workers whose `searching` is 1. */
+static nova_atomic_int _nsearching;
+
+/* Bounded search before a worker may sleep (Rule V4: no waiting loop
+ * without a bound). One pass = one service of the loop, one drain of every
+ * queue and one steal scan over all peers; there is no yield or sleep in a
+ * pass, so the bound is what keeps an idle pool from spinning. */
+#define NOVA_WORKER_SEARCH_PASSES   4
+/* Extra search rounds a worker grants itself while some OTHER worker is
+ * still searching at the moment it would sleep (rule V7 (a)), after its
+ * own passes are spent. Bounded: every worker's search ends by its own
+ * pass budget, so these rounds end too. */
+#define NOVA_WORKER_RECHECK_ROUNDS  2
+
 /* Plan 83-go-cmn Ф.1: ONE global overflow run queue per runtime. Workers
  * spill HALF their ring here (nova_runq_put_slow) when it fills, and pull
  * from it (nova_globrunq_get_one) in the find-work loop. Initialized once in
@@ -324,6 +412,13 @@ void nova_diag656_count_first_run(void) { nova_aint_inc(&_g656_first_run); }
  * which would move it away from the code that owns it. */
 static NovaFiberQueue _nova_orphan_scope;
 static bool           _nova_orphan_scope_inited;
+static int  _nova_exit_detached_leftover;   /* rule V5 + V8: see nova_runtime_drain_orphans */
+static bool _nova_exit_detached_settled;
+/* True only inside the atexit registration of the orphan scope
+ * (nova_runtime_orphan_atexit): the process is ending through exit() while
+ * a coroutine may run on this thread. Owner-thread plain bool. */
+static bool _nova_orphan_atexit_exit;
+static bool _nova_main_epilogue;            /* the drain of the root area ran: main is returning */
 
 /* Registry 221.1 No.2155: WHERE a parked fiber stands. A parked coroutine
  * is on no OS thread, so `gdb`'s `thread apply all bt` never shows it. Its
@@ -1034,6 +1129,202 @@ static void _worker_async_cb(uv_async_t* h) {
  * Same-thread (owner wake via timer on own loop): direct deque push.
  * Cross-thread (wake from different worker or main thread): mutex-protected
  * wake_pending list + uv_async_send to wake the target worker's uv_run. */
+/* 221.1 nested-scope-channel-hang: workers currently waiting inside a nested
+ * scope pump (nova_runtime_worker_pump_scope step 5). Zero → the caller does
+ * not walk the worker table at all. */
+static nova_atomic_int _pump_waiters;
+
+/* Rule V7: THE signal site of the runtime's wake handles (check-vela-
+ * wait-discipline counts uv_async_send call sites). Every signal to a
+ * worker's wake_handle and to the main thread's _main_wake goes through
+ * here — the ones that stood in _worker_dispatch_ready, the deferred
+ * close/call queues, nova_runtime_shutdown, nova_runtime_spawn_global and
+ * nova_runtime_signal_main. */
+static void _wake_signal(uv_async_t* h) {
+    uv_async_send(h);
+}
+
+/* Test door of the sleep rule (Rule V7), armed by NOVA_TEST_SLEEP_DOOR=1.
+ *
+ * It plays the losing side of the one interleaving a wake token exists for:
+ * the signal reaches the worker AFTER its last drain of the pass and is
+ * consumed BEFORE the sleep decision — the shape of the lost stop wake
+ * (№694), here for a fiber. Armed, it stops worker 0 once, at its first
+ * sleep decision after the search: the worker stays in that window until
+ * a cross-thread wake was published to it (bounded — 5 s, then the door
+ * gives up and reports nothing), then services its loop once (that
+ * consumes the signal) and continues to the sleep decision. Without the
+ * token the worker blocks there for good: the signal is spent and nothing
+ * is left to re-search on. One shot; inert unless the env knob is set. */
+#define NOVA_SLEEP_DOOR_WAIT_NS 5000000000ULL
+static nova_atomic_int _sleep_door_armed;
+static nova_atomic_int _sleep_door_claimed;
+static nova_atomic_int _sleep_door_held;
+static nova_atomic_int _sleep_door_published;
+static void _sleep_door_env_init(void) {
+    const char* e = getenv("NOVA_TEST_SLEEP_DOOR");
+    if (e && e[0] == '1') nova_aint_store(&_sleep_door_armed, 1);
+}
+/* Called by the cross-thread publisher of worker 0 AFTER its signal, while
+ * the door holds it: the publish the fixture wants to land in the window.
+ * After the signal on purpose — the door consumes that signal, so it must
+ * not learn of the publish before the signal exists. */
+static void _sleep_door_note_publish(NovaWorker* w) {
+    if (__atomic_load_n(&_sleep_door_held, __ATOMIC_ACQUIRE) && w->id == 0)
+        __atomic_add_fetch(&_sleep_door_published, 1, __ATOMIC_RELEASE);
+}
+/* The window itself, at the worker's sleep decision. Returns true when the
+ * door played (the signal of a publish is now consumed); false when the
+ * door is not armed, already used, or not for this worker. */
+static bool _sleep_door_play(NovaWorker* w) {
+    if (w->id != 0) return false;
+    if (!nova_aint_load(&_sleep_door_armed)) return false;
+    if (!nova_aint_cas(&_sleep_door_claimed, &(int32_t){0}, 1)) return false;
+    nova_aint_store(&_sleep_door_held, 1);
+    uint64_t deadline = uv_hrtime() + NOVA_SLEEP_DOOR_WAIT_NS;
+    while (nova_aint_load(&_sleep_door_published) == 0) {
+        if (uv_hrtime() >= deadline) {
+            nova_aint_store(&_sleep_door_held, 0);
+            fprintf(stderr, "nova: sleep door: no publish reached worker 0 while it "
+                            "was held (5 s) — the fixture did not exercise the rule\n");
+            fflush(stderr);
+            return false;
+        }
+    }
+    nova_aint_store(&_sleep_door_held, 0);
+    /* Consume the signal that accompanied the publish. */
+    uv_run(&w->loop, UV_RUN_NOWAIT);
+    fprintf(stderr, "nova: sleep door: a wake was published to worker 0 and its "
+                    "signal consumed after the drain\n");
+    fflush(stderr);
+    return true;
+}
+
+/* Rule V7: publish the token FIRST, then the signal. The order is the
+ * contract: a sender that finds the token at its sleep decision knows a
+ * publish happened before it, and searches again — whether or not the
+ * signal still stands. Returns false when the pool is STOPPED and the
+ * signal was refused (Rule V8); the token is still set, the worker's array
+ * is retired and readable, so the count itself is harmless. */
+static bool _worker_wake_send(NovaWorker* w) {
+    __atomic_add_fetch(&w->wake_token, 1, __ATOMIC_ACQ_REL);
+    if (nova_aint_load(&_pool_state) == NOVA_POOL_STOPPED) return false;
+    _wake_signal(&w->wake_handle);
+    return true;
+}
+
+/* Rule V7: enter / leave the search. The two transitions of the `searching`
+ * word, each with its pair in `_nsearching`:
+ *
+ *   idle ──(no work found, passes left)──> searching : searching 0→1, _nsearching +1
+ *   searching ──(work found | passes spent | stop)──> idle : searching 1→0,
+ *              _nsearching -1, budget zeroed
+ *
+ * The owner is the only writer of `searching` and of the budget, so
+ * enter/leave are plain; `_nsearching` is atomic because every worker
+ * writes it. Leave happens BEFORE the token is taken at the sleep decision
+ * (announce "not searching", then re-read the sources), the order the
+ * table in `_worker_decide_sleep` relies on. */
+/* Test door, point 7 (test_park_door.h): the late sleeper of a park
+ * mutex's release. The caller saw `armed == 7`; only the arming fiber's
+ * own release stops here. The hold ends when the word says a contender
+ * sleeps on it (2), plus 100 ms for that sleeper to reach the kernel --
+ * then the release goes on and must wake it. Inert without the fixture. */
+#define NOVA_UNLOCK_DOOR_WAIT_NS 5000000000ULL
+void _nova_test_park_mutex_unlock_door(int32_t* v) {
+    if (__atomic_load_n(&_nova_test_park_door_state.scope, __ATOMIC_ACQUIRE) !=
+        (void*)mco_running()) return;
+    __atomic_store_n(&_nova_test_park_door_state.armed, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&_nova_test_park_door_state.observations,
+                     NOVA_TEST_PARK_DOOR_OBS_FIRED | NOVA_TEST_PARK_DOOR_OBS_HELD,
+                     __ATOMIC_RELEASE);
+    __atomic_store_n(&_nova_test_park_door_state.held, 1, __ATOMIC_RELEASE);
+    uint64_t deadline = uv_hrtime() + NOVA_UNLOCK_DOOR_WAIT_NS;
+    bool sleeper = false;
+    while (uv_hrtime() < deadline) {
+        if (__atomic_load_n(v, __ATOMIC_ACQUIRE) == 2) {
+            sleeper = true;
+            break;
+        }
+        uv_sleep(1);
+    }
+    if (sleeper) {
+        uv_sleep(100);
+    } else {
+        fprintf(stderr, "nova: unlock door: no contender slept on the word while the "
+                        "releaser was held (5 s) — the fixture did not exercise the rule\n");
+        fflush(stderr);
+    }
+    __atomic_store_n(&_nova_test_park_door_state.held, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&_nova_test_park_door_state.observations,
+                     NOVA_TEST_PARK_DOOR_OBS_FIRED, __ATOMIC_RELEASE);
+}
+
+static void _worker_enter_search(NovaWorker* w) {
+    nova_aint_store(&w->searching, 1);
+    nova_aint_inc(&_nsearching);
+}
+static void _worker_leave_search(NovaWorker* w) {
+    if (nova_aint_load(&w->searching)) {
+        nova_aint_store(&w->searching, 0);
+        nova_aint_fetch_sub_release(&_nsearching);
+    }
+    w->idle_passes   = 0;
+    w->recheck_rounds = 0;
+}
+
+/* Rule V7 — the sleep rule. Called by the owner at "no work found", with
+ * every source of the pass already drained. Returns false: do not sleep,
+ * search again. Returns true: the worker may block in uv_run(UV_RUN_ONCE).
+ *
+ *   1. Search bound (Rule V4). While passes are left the worker is
+ *      searching: steal / check again, no sleep.
+ *   2. The passes are spent: leave the search (announce, then re-read).
+ *   3. Undelivered wake-ups. Take the token. Non-zero — a publisher ran
+ *      since the token was last taken: search again. This is the only
+ *      thing that makes a signal spent before this point harmless.
+ *   4. (a) Another worker is still searching: grant a bounded extra round.
+ *   5. Otherwise sleep. A publish after step 3 leaves its signal pending,
+ *      and uv_run(UV_RUN_ONCE) returns at once (libuv's async is level
+ *      triggered: the signal byte stays in the pipe until the loop reads
+ *      it) — the same argument as the stop re-check below. */
+static bool _worker_decide_sleep(NovaWorker* w) {
+    if (w->idle_passes < NOVA_WORKER_SEARCH_PASSES) {
+        if (w->idle_passes == 0) _worker_enter_search(w);
+        w->idle_passes++;
+        return false;
+    }
+    uint32_t rounds = w->recheck_rounds;
+    _worker_leave_search(w);
+    if (nova_aint_load(&_sleep_door_armed)) (void)_sleep_door_play(w);
+    if (__atomic_exchange_n(&w->wake_token, 0, __ATOMIC_ACQ_REL) != 0) return false;
+    if (nova_aint_load(&_nsearching) > 0 && rounds < NOVA_WORKER_RECHECK_ROUNDS) {
+        w->recheck_rounds = rounds + 1;
+        return false;
+    }
+    return true;
+}
+
+/* Break the pump wait of every worker that is in one right now. Only a
+ * waiting worker is signalled, and uv_async_send coalesces while its wake
+ * handle is pending: at most one send per wait — not the every-completion
+ * broadcast that plan83_6 rejected (nova_runtime_signal_main). The flag is
+ * cleared by the owner before it leaves the wait, and the wake handle is
+ * closed later on the same thread, so a handle is never signalled after its
+ * close. */
+static void _poke_pumping_workers(void) {
+    if (nova_aint_load(&_pump_waiters) <= 0) return;
+    int n = _n_workers;
+    NovaWorker* ws = _workers;
+    if (!ws || n <= 0) return;
+    for (int i = 0; i < n; i++) {
+        if (nova_aint_load(&_pool_state) == NOVA_POOL_STOPPED) break;
+        if (__atomic_load_n(&ws[i].pump_waiting, __ATOMIC_ACQUIRE)) {
+            _worker_wake_send(&ws[i]);
+        }
+    }
+}
+
 static void _worker_dispatch_ready(void* ctx, mco_coro* co) {
     NovaWorker* w = (NovaWorker*)ctx;
     if (_current_worker_id == w->id) {
@@ -1051,6 +1342,23 @@ static void _worker_dispatch_ready(void* ctx, mco_coro* co) {
     } else {
         /* Cross-thread: queue under mutex, wake worker's uv loop. */
         nova_mutex_lock(&w->wake_mu);
+        /* Rule V8: STOPPING still takes the wake (the stop tail of this
+         * worker drains it and counts what never runs again); STOPPED
+         * takes nothing. The state is read under the same wake_mu that
+         * nova_runtime_shutdown holds when it closes the handle and
+         * publishes STOPPED, so a wake accepted here is always followed by
+         * a signal to a handle that is still open. The fiber is left IDLE
+         * and never runs again — said, not dropped. */
+        if (w->stopped || nova_aint_load(&_pool_state) == NOVA_POOL_STOPPED) {
+            nova_mutex_unlock(&w->wake_mu);
+            int n = (int)nova_aint_inc(&_pool_refused_wakes) + 1;
+            fprintf(stderr,
+                    "nova: wake refused: the worker pool is stopped, fiber %p "
+                    "(homed on worker %d) never runs again [%d refused]\n",
+                    (void*)co, w->id, n);
+            fflush(stderr);
+            return;
+        }
         if (w->wake_pending_count >= w->wake_pending_cap) {
             int new_cap = w->wake_pending_cap > 0 ? w->wake_pending_cap * 2 : 8;
             w->wake_pending = (mco_coro**)realloc(w->wake_pending,
@@ -1059,8 +1367,9 @@ static void _worker_dispatch_ready(void* ctx, mco_coro* co) {
             w->wake_pending_cap = new_cap;
         }
         w->wake_pending[w->wake_pending_count++] = co;
+        _worker_wake_send(w);
+        _sleep_door_note_publish(w);
         nova_mutex_unlock(&w->wake_mu);
-        uv_async_send(&w->wake_handle);
     }
 }
 
@@ -1332,6 +1641,16 @@ static void _worker_main(void* arg) {
 #endif
 
     while (!nova_abool_load(&w->stop)) {
+        /* Rule V7: take the wake tokens at the head of every pass — the
+         * "receipt" half of the token. Whatever was published before this
+         * exchange is visible to the drains of THIS pass (the publisher
+         * adds the token after its publish, ACQ_REL on both sides); from
+         * here on a new token can only mean a publish this pass has not
+         * seen, and the sleep decision takes it. Taking here also keeps the
+         * counter bounded: a worker that stays busy does not pile tokens
+         * up. */
+        (void)__atomic_exchange_n(&w->wake_token, 0, __ATOMIC_ACQ_REL);
+
         /* (0) Service the worker's libuv loop non-blockingly EVERY iteration.
          *
          * Plan 44.7: this is mandatory once preemption exists. A CPU-bound
@@ -1458,12 +1777,25 @@ static void _worker_main(void* arg) {
          * Только `stop` и нуждается в перепроводке: остальные побудки
          * (`wake_pending`, глобальная очередь) шлют async ПОСЛЕ того, как
          * шаг (0) этой итерации уже отработал, поэтому их событие доживает
-         * до блокировки. */
+         * до блокировки.
+         *
+         *
+         * Rule V7 (2026-12-08): the stop re-check stays, but it is no longer
+         * the only guard. Whether the worker sleeps is decided by
+         * `_worker_decide_sleep`: a bounded search first (the searching
+         * counter), then the announcement "not searching", then the wake
+         * token. The token also closes the case one re-check could not: the
+         * signal was sent, but step (0) consumed it AFTER the last drain of
+         * this pass. */
         if (!co) {
+            if (nova_abool_load(&w->stop)) break;
+            if (!_worker_decide_sleep(w)) continue;
+            /* The door / the token loop above may have taken time. */
             if (nova_abool_load(&w->stop)) break;
             uv_run(&w->loop, UV_RUN_ONCE);
             continue;
         }
+        _worker_leave_search(w);
 
         /* (5) Run fiber.
          *
@@ -1521,6 +1853,9 @@ static void _worker_main(void* arg) {
 
         _worker_after_resume(w, co, ro, 0);
     }
+    /* Rule V7: a `break` out of the loop head can leave the worker counted
+     * as searching — leave the search before the stop tail. */
+    _worker_leave_search(w);
 
     /* Cleanup — drain remaining items в deque + yielded-FIFO + runnext
      * (Plan 44.7, Plan 83.7).
@@ -1587,6 +1922,11 @@ static void _worker_main(void* arg) {
         _worker_after_resume(w, co, ro, 1);
     }
     _nova_active_slot = -1;
+    /* Rule V8: close the thread-local diagnostic timer while this thread
+     * and its TLS are alive. nova_runtime_shutdown runs this worker's loop
+     * once more after the join; a timer handle left in the dead TLS block
+     * made that run read freed memory (fibers.h, _nova_idledump_thread_exit). */
+    _nova_idledump_thread_exit();
     /* Plan 44.7: worker thread exiting — its preempt_flag (in NovaWorker,
      * freed by shutdown) must not be dereferenced again. */
     _nova_preempt_ptr = NULL;
@@ -1868,6 +2208,11 @@ void nova_runtime_init(int n_workers) {
         nova_mutex_unlock(&_init_mu);
         return;
     }
+    /* Rule V8: an explicit runtime.init() after a completed stop is the one
+     * way back — the stopped pool stays stopped for good (its fibers keep
+     * their home), a new pool is armed for the next spawn. */
+    if (nova_aint_load(&_pool_state) == NOVA_POOL_STOPPED)
+        nova_aint_store(&_pool_state, NOVA_POOL_UNINIT);
 
     /* №664 (носитель №662, 2026-08-15): второй ремень SIG_IGN(SIGPIPE) для
      * программ, зовущих runtime.init() до какого-либо I/O. ГЛАВНАЯ дверь —
@@ -1933,7 +2278,7 @@ static void _materialize_pool(void) {
 
     /* Plan 44.5 Layer 5: init main wake handle на nova_evloop()
      * (main thread's default loop — мы сейчас на main thread). Workers
-     * сделают uv_async_send(&_main_wake) после fiber complete; main
+     * зовут _wake_signal на _main_wake после fiber complete; main
      * thread в uv_run(UV_RUN_ONCE) проснётся и проверит pending_remote. */
     if (!_main_wake_inited) {
         int rc = uv_async_init(nova_evloop(), &_main_wake, _main_wake_cb);
@@ -1963,6 +2308,7 @@ static void _materialize_pool(void) {
     }
     _n_workers = n_workers;
     nova_aint_init(&_round_robin, 0);
+    _sleep_door_env_init();
     nova_globrunq_init(&_nova_global_runq);  /* Plan 83-go-cmn Ф.1: overflow queue */
 
 #ifdef NOVA_GC_BOEHM
@@ -1972,9 +2318,12 @@ static void _materialize_pool(void) {
      * Без явного root они достижимы лишь из не-сканируемой C-heap →
      * premature collect → UAF. Один GC_add_roots на весь worker-массив
      * (НЕ per-fiber — лимит MAX_ROOT_SETS не задет). Снимается в
-     * nova_runtime_shutdown перед free(_workers). */
-    GC_add_roots(_workers,
-                 (char*)_workers + (size_t)n_workers * sizeof(NovaWorker));
+     * nova_runtime_shutdown перед free(_workers). Через nova_gc_add_root, не
+     * напрямую: тот вход заносит диапазон и в реестр корней alloc_boehm.c,
+     * который каждая сборка пушит целиком — иначе последняя страница массива
+     * (pre_cancels последнего воркера) выпадает из частичной сборки. */
+    nova_gc_add_root(_workers,
+                     (char*)_workers + (size_t)n_workers * sizeof(NovaWorker));
 #endif
 
     /* Plan 211 §7.3 [M-runq-init-steal-race]: расщеплено на 2 фазы (было один
@@ -2006,6 +2355,12 @@ static void _materialize_pool(void) {
         w->id = i;
         nova_abool_init(&w->stop, false);
         nova_aint_init(&w->pending_count, 0);
+        /* Rule V7 / V8 per-worker words (see struct NovaWorker). */
+        nova_aint_init(&w->wake_token, 0);
+        nova_aint_init(&w->searching, 0);
+        w->idle_passes    = 0;
+        w->recheck_rounds = 0;
+        w->stopped        = 0;
         /* Plan 44.7: preemption state — calloc'нуто в 0, инициализируем явно.
          * Single-threaded here (before ANY worker's uv_thread_create) — no
          * race yet, but atomic for consistency with the other 3 touch-sites
@@ -2076,6 +2431,10 @@ static void _materialize_pool(void) {
         nova_abool_store(&_sysmon_running, false);
     }
 
+    /* Rule V8: the pool is RUNNING — one word, published under _init_mu
+     * after the whole array is built and before any reader may use it. */
+    nova_aint_store(&_pool_state, NOVA_POOL_RUNNING);
+
     _materialized = true;
 
     /* Plan 83.11 Ф.2: start driver thread AFTER worker pool materialization.
@@ -2098,16 +2457,39 @@ static void _ensure_materialized(void) {
 
 void nova_runtime_shutdown(void) {
     if (!_init_mu_inited) return;
-    /* Rule V8 (stop is a state): the pool is stopped by a thread that does
-     * not belong to it. From a fiber on a worker this call used to join the
-     * caller's own thread, then return into that fiber with `_workers`
-     * already freed — its TLS `_nova_preempt_ptr` still pointed into the
-     * freed array, and the first safepoint read freed memory (SIGSEGV, 5/5).
-     * Refuse and say so; the fiber keeps running. */
-    if (_current_worker_id >= 0) {
-        fprintf(stderr, "nova: runtime.shutdown() refused: called from a fiber on worker %d; "
-                        "the worker pool is stopped by the main thread only\n",
-                _current_worker_id);
+    /* Rule V8 (stop is a state): THE stop is the exit from main. Owner's
+     * decision of 2026-12-09 -- there is no "pool stopped, program alive":
+     * main returns, the runtime waits for the root area (the join of a
+     * scope ends by the scope's own rules, never by the pool's state),
+     * then drains the pool and exits. So `runtime.shutdown()` has no user
+     * force. User code always runs in a coroutine -- the main flow, a
+     * detached main, a fiber on a worker -- while this function is called
+     * with no running coroutine from exactly two places, both of them the
+     * exit: the epilogue of main (before the event loop is closed) and
+     * the atexit registration. A call from a coroutine returns at once.
+     * The one from a worker keeps its own text: it used to join the
+     * caller's own thread and come back into a fiber whose worker array
+     * was already freed (SIGSEGV, 5/5 at the first safepoint). */
+    if (mco_running() != NULL) {
+        if (_current_worker_id >= 0) {
+            fprintf(stderr, "nova: runtime.shutdown() refused: called from a fiber on "
+                            "worker %d; the worker pool is stopped when main returns\n",
+                    _current_worker_id);
+        } else if (_nova_exit_detached_leftover > 0 && _nova_orphan_atexit_exit) {
+            /* Rule V5 + V8, the third road (atexit from inside a coroutine,
+             * see nova_runtime_drain_orphans): the same pool state as the
+             * no-coroutine leftover below -- the workers are flagged, the
+             * pool is STOPPED, nothing is joined; `exit()` ends the process. */
+            for (int i = 0; i < _n_workers; i++) {
+                NovaWorker* w = &_workers[i];
+                nova_abool_store(&w->stop, true);
+                _worker_wake_send(w);
+            }
+            nova_aint_store(&_pool_state, NOVA_POOL_STOPPED);
+        } else {
+            fprintf(stderr, "nova: runtime.shutdown() has no effect: the worker pool is "
+                            "stopped when main returns\n");
+        }
         return;
     }
     nova_mutex_lock(&_init_mu);
@@ -2122,6 +2504,40 @@ void nova_runtime_shutdown(void) {
         _armed = false;
         _target_workers = 0;
         nova_mutex_unlock(&_init_mu);
+        return;
+    }
+
+    /* Rule V8: RUNNING → STOPPING. From this word on a spawn is refused
+     * with a language-visible error; wakes are still taken (see the state
+     * table at `_pool_state`). A second caller finds STOPPING/STOPPED
+     * under the same `_init_mu` and has nothing to do. */
+    {
+        int32_t expect = NOVA_POOL_RUNNING;
+        if (!nova_aint_cas(&_pool_state, &expect, NOVA_POOL_STOPPING)) {
+            nova_mutex_unlock(&_init_mu);
+            return;
+        }
+    }
+
+    /* Rule V5 + V8: detached fibers outlived the exit grace and this
+     * shutdown was reached from atexit, not from the epilogue of main (that
+     * one ends the process itself). A worker may be inside the call a
+     * leftover fiber is stuck in: it is not joined, and nothing of the pool
+     * is closed or freed under the threads still running -- the process is
+     * ending, `exit()` carries its own code. The pool is STOPPED from this
+     * word on, so a spawn is still refused. */
+    if (_nova_exit_detached_leftover > 0) {
+        for (int i = 0; i < _n_workers; i++) {
+            NovaWorker* w = &_workers[i];
+            nova_abool_store(&w->stop, true);
+            _worker_wake_send(w);
+        }
+        nova_aint_store(&_pool_state, NOVA_POOL_STOPPED);
+        nova_mutex_unlock(&_init_mu);
+        fprintf(stderr,
+                "nova: runtime shutdown: the worker pool is not joined -- %d detached "
+                "fiber(s) outlived the exit grace\n",
+                _nova_exit_detached_leftover);
         return;
     }
 
@@ -2142,7 +2558,7 @@ void nova_runtime_shutdown(void) {
     for (int i = 0; i < _n_workers; i++) {
         NovaWorker* w = &_workers[i];
         nova_abool_store(&w->stop, true);
-        uv_async_send(&w->wake_handle);
+        _worker_wake_send(w);
     }
 
     /* Join. */
@@ -2179,9 +2595,20 @@ void nova_runtime_shutdown(void) {
     nova_fiber_arena_release_retired();
 #endif
 
-    /* Cleanup. */
+    /* Cleanup. Rule V8: `stopped` is published under the worker's wake_mu —
+     * the lock every publisher of its wake_pending holds from its state
+     * check to its signal. A publisher that had the lock first pushes and
+     * signals while the handle is still open (this loop is waiting for the
+     * lock); one that comes after sees `stopped` and refuses. Nothing else
+     * runs under wake_mu here: the loop below pumps uv_run, whose close
+     * callbacks may wake a fiber and land in _worker_dispatch_ready — on
+     * the same wake_mu. Lock order of the runtime: wake_mu is outermost,
+     * never taken while a deferred queue's own lock is held. */
     for (int i = 0; i < _n_workers; i++) {
         NovaWorker* w = &_workers[i];
+        nova_mutex_lock(&w->wake_mu);
+        w->stopped = 1;
+        nova_mutex_unlock(&w->wake_mu);
         uv_close((uv_handle_t*)&w->wake_handle, NULL);
         /* Run one more tick to process close. */
         uv_run(&w->loop, UV_RUN_NOWAIT);
@@ -2233,24 +2660,60 @@ void nova_runtime_shutdown(void) {
         nova_call_queue_destroy(&w->call_queue);
     }
 
-#ifdef NOVA_GC_BOEHM
-    /* Plan 82 Ф.3: снять GC-root worker-массива до его free. */
-    GC_remove_roots(_workers,
-                    (char*)_workers + (size_t)_n_workers * sizeof(NovaWorker));
-#endif
-    free(_workers);
+    /* Rule V8: the workers are joined and their loops closed — the pool is
+     * STOPPED. It accepts nothing from here on. The array is RETIRED, not
+     * freed: fibers parked on a worker scope keep that scope as their home
+     * and can still be woken (the read of `scope->dispatch_ready` is what
+     * used to hit freed memory), so the home lives until its last reader.
+     * The Boehm root stays with it for the same reason (Plan 82 Ф.3: the
+     * scope's arrays are GC memory behind this C-heap container). */
+    {
+        NovaRetiredPool* r = (NovaRetiredPool*)malloc(sizeof(NovaRetiredPool));
+        if (r) {
+            r->workers    = _workers;
+            r->n_workers  = _n_workers;
+            r->next       = _retired_pools;
+            _retired_pools = r;
+        } else {
+            /* OOM at stop: the array is still not freed (its scopes must
+             * stay readable); only the bookkeeping node is lost. */
+            fprintf(stderr, "nova: runtime shutdown: OOM retiring the worker array; "
+                            "it is kept alive, unaccounted\n");
+        }
+    }
     _workers = NULL;
     _n_workers = 0;
     _materialized = false;
     _armed = false;
     _target_workers = 0;
+    nova_aint_store(&_pool_state, NOVA_POOL_STOPPED);
 
     nova_mutex_unlock(&_init_mu);
 }
 
 /* ── Spawn ────────────────────────────────────────────────────── */
 
+/* Rule V8: the refusal of a spawn on a stopping / stopped pool. The error
+ * is language-visible: `nv_panic` is the runtime's panic channel (the same
+ * one an out-of-bounds index reports through), so the caller sees a panic
+ * with this text instead of a fiber that is never run. `where` tells a
+ * stop-tail caller (a fiber the drain resumed) from an ordinary one. */
+static void _pool_refuse_spawn(int from_worker) {
+    const char* msg =
+        from_worker
+            ? "spawn refused: the worker pool is stopping (called from a fiber in the stop tail)"
+            : "spawn refused: the worker pool is stopping";
+    fprintf(stderr, "nova: %s\n", msg);
+    fflush(stderr);
+    nv_panic(nova_str_of((const uint8_t*)msg, (int64_t)strlen(msg)));
+}
+
 void nova_runtime_spawn_global(void (*entry)(mco_coro*), void* user) {
+    /* Rule V8: a spawn after the stop began is refused — before the
+     * auto-arm below, which would otherwise arm a fresh pool over a
+     * stopped one. STOPPED is final until an explicit runtime.init(). */
+    if (nova_aint_load(&_pool_state) >= NOVA_POOL_STOPPING)
+        _pool_refuse_spawn(_current_worker_id >= 0);
     /* Plan 83.2 Ф.1: auto-arm на первом spawn (default-on M:N). */
     _auto_arm_if_needed();
     if (!_armed) {
@@ -2300,7 +2763,16 @@ void nova_runtime_spawn_global(void (*entry)(mco_coro*), void* user) {
      * unchanged (≤ 1 worker loop iteration). The mutex guarantees correct
      * visibility of ctx fields without the SEQ_CST fence hack. */
     __atomic_thread_fence(__ATOMIC_SEQ_CST);  /* visibility of ctx fields */
+    /* Rule V8: the push, the state check and the signal sit under the one
+     * wake_mu that shutdown holds while it closes this worker — same
+     * discipline as _worker_dispatch_ready. */
     nova_mutex_lock(&target->wake_mu);
+    if (target->stopped || nova_aint_load(&_pool_state) == NOVA_POOL_STOPPED) {
+        nova_mutex_unlock(&target->wake_mu);
+        mco_destroy(co);
+        _pool_refuse_spawn(_current_worker_id >= 0);
+        return;
+    }
     if (target->wake_pending_count >= target->wake_pending_cap) {
         int new_cap = target->wake_pending_cap > 0 ? target->wake_pending_cap * 2 : 8;
         target->wake_pending = (mco_coro**)realloc(target->wake_pending,
@@ -2309,9 +2781,10 @@ void nova_runtime_spawn_global(void (*entry)(mco_coro*), void* user) {
         target->wake_pending_cap = new_cap;
     }
     target->wake_pending[target->wake_pending_count++] = co;
-    nova_mutex_unlock(&target->wake_mu);
     nova_aint_inc(&target->pending_count);
-    uv_async_send(&target->wake_handle);
+    _worker_wake_send(target);
+    _sleep_door_note_publish(target);
+    nova_mutex_unlock(&target->wake_mu);
 }
 
 /* Plan 44.5 Layer 5: structured M:N spawn — distribute fiber на worker
@@ -2335,6 +2808,11 @@ void nova_runtime_spawn_into(struct NovaFiberQueue* scope,
      * fields ДО worker resume. Симптом: worker reads ctx->_nova_parent_scope
      * == NULL → spawn entry skip'ает preamble + epilogue → main hang в
      * supervised_run_impl wait-loop'е (pending_remote stays > 0). */
+    /* Rule V8: refuse BEFORE the scope is touched — a child slot, a pin
+     * and a pending_remote increment that no child will ever pay back
+     * would hold the parent's join open for good. */
+    if (nova_aint_load(&_pool_state) >= NOVA_POOL_STOPPING)
+        _pool_refuse_spawn(_current_worker_id >= 0);
     nova_scope_pin_ctx((NovaFiberQueue*)scope, user);
     /* Plan 83.2 Ф.1: auto-arm на первом spawn (default-on M:N).
      * supervised{} использует этот путь через codegen — каждый spawn
@@ -2378,9 +2856,13 @@ void nova_runtime_spawn_into(struct NovaFiberQueue* scope,
  * plan83_6 spawn-pool tests. */
 void nova_runtime_signal_main(void) {
     if (_main_wake_inited) {
-        int _rc = uv_async_send(&_main_wake);
-        (void)_rc;
+        _wake_signal(&_main_wake);
     }
+    /* 221.1 nested-scope-channel-hang: a worker that joins a nested scope
+     * waits on its own loop (pump step 5), not on a poll — a fiber of that
+     * scope finishing has to break that wait, or the join sees the
+     * completion only when its 1 ms bound expires. */
+    _poke_pumping_workers();
 }
 
 /* 221.1 №1406: poke the thread that drives a bootstrap scope after a wake.
@@ -2529,6 +3011,8 @@ nova_int nova_p446_sabotage_probe(void) {
     return ok ? 1 : 0;
 }
 
+#define NOVA_CANCEL_WALK_CHUNK 64
+
 /* ── Plan 83.10.2 (2026-05-26): nova_runtime_cancel_worker_fibers ───
  *
  * Under armed M:N, fiber preamble sets _nova_active_scope = &w->scope
@@ -2603,76 +3087,118 @@ void nova_runtime_cancel_worker_fibers(struct NovaFiberQueue* target_scope) {
     for (int i = 0; i < _n_workers; i++) {
         NovaWorker* w = &_workers[i];
         NovaSchedState* st = nova_sched_find_state(&w->scope);
-        /* ACQUIRE-load on count pairs with the RELEASE-store in
-         * nova_scope_alloc_slot, ensuring we see fibers[slot]=co when
-         * we observe count=slot+1. */
-        int wcount = (int)__atomic_load_n(&w->scope.count, __ATOMIC_ACQUIRE);
         if (!st) continue;
-        int _cap = nova_sched_cap_acq(st);
-        int n = wcount < _cap ? wcount : _cap;
-        for (int j = 0; j < n; j++) {
-            mco_coro* co = (j < wcount) ? w->scope.fibers[j] : NULL;
-            NovaSpawnCtxBase* base = co ? (NovaSpawnCtxBase*)mco_get_user_data(co) : NULL;
-            if (!co || mco_status(co) == MCO_DEAD) continue;
-            if (!base || base->_nova_parent_scope != tscope) continue;
-            /* ACQUIRE-load: pairs with RELEASE store in register_pending.
-             * Guarantees visibility of pending_handle when stop_cb != NULL. */
-            NovaSchedStopCb cb;
-            __atomic_load(nova_sched_pending_stop_cb_at(st, j), &cb, __ATOMIC_ACQUIRE);
-            void* hdl = *nova_sched_pending_handle_at(st, j);  /* visible after ACQUIRE on cb */
-            if (cb && hdl) {
-                /* ASYNC stop_cb: initiates cross-thread safe uv_close via
-                 * nova_loop_defer_close; close_cb wakes fiber afterward. Never
-                 * a driver-routed sleep (see fn header) — safe unconditionally,
-                 * including driver mode. This is the actual fix: previously
-                 * unreachable whenever driver_mode was true. */
-                cb(hdl);
-                /* [item 19 root 2] the ASYNC contract leaves the fiber parked
-                 * until the backend close_cb wakes it — but by the time a
-                 * (possibly repeated) cancel reaches this slot the backend
-                 * event may ALREADY have fired and its wake been consumed or
-                 * lost (repro_child_pipes live dump: write_cb completed with
-                 * status 0, write_done=1, stage later CLOSED, yet the fiber
-                 * stayed parked in _pp_write_ready's WAIT forever — the
-                 * pending_remote of the orphan scope never reached 0 and
-                 * pre-exit-drain waited endlessly). Deliver a direct wake as
-                 * well: nova_sched_wake is idempotent (goready single-winner)
-                 * and a SPURIOUS wake is absorbed by every park_until
-                 * predicate's re-check (the documented contract) — the fiber
-                 * either finds its predicate already true (this bug's shape:
-                 * return immediately) or re-parks to wait for the genuine
-                 * backend wake. SYNC stop_cbs wake on their own; the extra
-                 * wake coalesces (R4 no-op). */
-                nova_sched_wake(&w->scope, j);
-            } else if (j < nova_sched_cap_acq(st) && nova_sched_parked_load(st, j)) {
-                /* [item 19 root 3] Bare park (no registered stop_cb): direct
-                 * wake. This reaches the sync-primitive waiters (Mutex/Condvar/
-                 * ReentrantMutex lock+wait park via nova_sched_park_with_unlock
-                 * with NO stop_cb) that a nested supervised scope's cancel must
-                 * release at pre-exit — previously skipped in driver mode, so a
-                 * nvchan.recv condvar waiter parked forever and the orphan
-                 * scope's pending_remote never reached 0.
-                 *
-                 * The old driver-mode gate feared a double-wake against the
-                 * driver's CANCEL_SCOPE close_cb for a driver-routed sleep (also
-                 * bare-parked, no stop_cb). That is now structurally defused:
-                 * nova_sched_wake is a single-winner CAS (goready R2/R3/R4), so
-                 * a concurrent driver close_cb wake coalesces to ONE dispatch;
-                 * and a driver sleep parks under nova_sched_park_until with a
-                 * CLOSED-stage predicate, so an early bare wake is absorbed —
-                 * the fiber re-parks until the driver genuinely closes the
-                 * timer, then observes cancel_scope->cancel_requested and throws
-                 * CANCEL (fibers.h _nova_sleep_via_driver post-park check). The
-                 * sync waiters likewise observe cancel on resume (their own
-                 * post-park nova_sync_cancel_scope check) and throw instead of
-                 * re-parking. No double-dispatch, no permanent park. */
-                nova_sched_wake(&w->scope, j);
+        /* The slot table is read under its own lock, in chunks. The writers
+         * of fibers[] -- nova_scope_alloc_slot (a slot taken or the arrays
+         * grown), nova_scope_free_slot (a slot given back) -- hold slot_lock
+         * for exactly those writes; this walk used to read the table bare
+         * under the cancelling token's lock, which orders nothing here
+         * (registry 221.1, the cancel walk against the slot table). The
+         * chunk is copied and the lock released BEFORE any slot is acted
+         * on: a stop callback and a wake never run under slot_lock. A
+         * pointer in the copy may be gone by the time its slot is handled --
+         * the fiber's memory is the GC's, and every slot action below is
+         * keyed on (st, j) and on the fiber's own scope, never on the
+         * slot's liveness. */
+        for (int j0 = 0; ; j0 += NOVA_CANCEL_WALK_CHUNK) {
+            mco_coro* cos[NOVA_CANCEL_WALK_CHUNK];
+            int n;
+            {
+                int _sl_exp = 0;
+                while (!__atomic_compare_exchange_n(
+                            &w->scope.slot_lock, &_sl_exp, 1,
+                            false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+                    _sl_exp = 0;
+                }
+                int wcount = (int)__atomic_load_n(&w->scope.count, __ATOMIC_ACQUIRE);
+                int _cap = nova_sched_cap_acq(st);
+                n = (wcount < _cap ? wcount : _cap) - j0;
+                if (n > NOVA_CANCEL_WALK_CHUNK) n = NOVA_CANCEL_WALK_CHUNK;
+                for (int k = 0; k < n; k++) cos[k] = w->scope.fibers[j0 + k];
+                __atomic_store_n(&w->scope.slot_lock, 0, __ATOMIC_RELEASE);
             }
-            /* else: fiber not yet parked; FIX 2b in _nova_sleep_via_libuv
+            if (n <= 0) break;
+            for (int k = 0; k < n; k++) {
+            int j = j0 + k;
+                mco_coro* co = cos[k];
+                NovaSpawnCtxBase* base = co ? (NovaSpawnCtxBase*)mco_get_user_data(co) : NULL;
+                if (!co || mco_status(co) == MCO_DEAD) continue;
+                if (!base || base->_nova_parent_scope != tscope) continue;
+                /* ACQUIRE-load: pairs with RELEASE store in register_pending.
+                 * Guarantees visibility of pending_handle when stop_cb != NULL. */
+                NovaSchedStopCb cb;
+                __atomic_load(nova_sched_pending_stop_cb_at(st, j), &cb, __ATOMIC_ACQUIRE);
+                void* hdl = *nova_sched_pending_handle_at(st, j);  /* visible after ACQUIRE on cb */
+                if (cb && hdl) {
+                    /* ASYNC stop_cb: initiates cross-thread safe uv_close via
+                     * nova_loop_defer_close; close_cb wakes fiber afterward. Never
+                     * a driver-routed sleep (see fn header) — safe unconditionally,
+                     * including driver mode. This is the actual fix: previously
+                     * unreachable whenever driver_mode was true. */
+                    cb(hdl);
+                    /* [item 19 root 2] the ASYNC contract leaves the fiber parked
+                     * until the backend close_cb wakes it — but by the time a
+                     * (possibly repeated) cancel reaches this slot the backend
+                     * event may ALREADY have fired and its wake been consumed or
+                     * lost (repro_child_pipes live dump: write_cb completed with
+                     * status 0, write_done=1, stage later CLOSED, yet the fiber
+                     * stayed parked in _pp_write_ready's WAIT forever — the
+                     * pending_remote of the orphan scope never reached 0 and
+                     * pre-exit-drain waited endlessly). Deliver a direct wake as
+                     * well: nova_sched_wake is idempotent (goready single-winner)
+                     * and a SPURIOUS wake is absorbed by every park_until
+                     * predicate's re-check (the documented contract) — the fiber
+                     * either finds its predicate already true (this bug's shape:
+                     * return immediately) or re-parks to wait for the genuine
+                     * backend wake. SYNC stop_cbs wake on their own; the extra
+                     * wake coalesces (R4 no-op).
+                     *
+                     * Rule V2 (2026-12-08): the wake is by pointer. The slot is
+                     * only the address of the lookup: the genuinely parked
+                     * coroutine is read from parked_co[j], and THAT pointer
+                     * goes to nova_goready — never "wake whoever sits in slot
+                     * j now". */
+                    mco_coro** pparked = nova_sched_parked_co_at(st, j);
+                    mco_coro* parked = pparked ? __atomic_load_n(pparked, __ATOMIC_ACQUIRE) : NULL;
+                    if (parked) nova_goready(parked);
+                } else if (j < nova_sched_cap_acq(st) && nova_sched_parked_load(st, j)) {
+                    /* [item 19 root 3] Bare park (no registered stop_cb): direct
+                     * wake. This reaches the sync-primitive waiters (Mutex/Condvar/
+                     * ReentrantMutex lock+wait park via nova_sched_park_with_unlock
+                     * with NO stop_cb) that a nested supervised scope's cancel must
+                     * release at pre-exit — previously skipped in driver mode, so a
+                     * nvchan.recv condvar waiter parked forever and the orphan
+                     * scope's pending_remote never reached 0.
+                     *
+                     * The old driver-mode gate feared a double-wake against the
+                     * driver's CANCEL_SCOPE close_cb for a driver-routed sleep (also
+                     * bare-parked, no stop_cb). That is now structurally defused:
+                     * nova_sched_wake is a single-winner CAS (goready R2/R3/R4), so
+                     * a concurrent driver close_cb wake coalesces to ONE dispatch;
+                     * and a driver sleep parks under nova_sched_park_until with a
+                     * CLOSED-stage predicate, so an early bare wake is absorbed —
+                     * the fiber re-parks until the driver genuinely closes the
+                     * timer, then observes cancel_scope->cancel_requested and throws
+                     * CANCEL (fibers.h _nova_sleep_via_driver post-park check). The
+                     * sync waiters likewise observe cancel on resume (their own
+                     * post-park nova_sync_cancel_scope check) and throw instead of
+                     * re-parking. No double-dispatch, no permanent park.
+                     * Rule V2: by pointer, from parked_co[j] — see above. */
+                    mco_coro** pparked = nova_sched_parked_co_at(st, j);
+                    mco_coro* parked = pparked ? __atomic_load_n(pparked, __ATOMIC_ACQUIRE) : NULL;
+                    if (parked) nova_goready(parked);
+                }
+                /* else: fiber not yet parked; FIX 2b in _nova_sleep_via_libuv
              * will self-initiate close after register_pending completes. */
+            }
         }
     }
 }
+
+/* Rule V4: the bound of the nested-scope pump's wait, in milliseconds
+ * (nova_runtime_worker_pump_scope step 5). The wait ends at the first of:
+ * this timer, an event of the worker's loop, the pool's stop. */
+#define NOVA_PUMP_WAIT_MS 1
 
 /* Plan 83.10.3 (2026-05-26): pump current worker's runnext+deque for a
  * fiber belonging to scope q. Called from nova_supervised_run_impl when
@@ -2685,8 +3211,13 @@ void nova_runtime_cancel_worker_fibers(struct NovaFiberQueue* target_scope) {
  *   4a. If fiber belongs to scope q → resume inline via _worker_run_one_fiber.
  *   4b. If fiber belongs to different scope → push back + UV_RUN_NOWAIT + sleep(1);
  *       return so outer loop re-checks pending_remote.
- *   5. If deque empty → UV_RUN_NOWAIT + uv_sleep(1) poll (1ms latency max
- *      to detect pending_remote decrement by completing remote fiber). */
+ *   5. If deque empty → UV_RUN_NOWAIT, then a wait on this worker's own loop
+ *      bounded by a 1 ms timer: a fiber dispatched here and a fiber of the
+ *      pumped scope finishing elsewhere both land on wake_handle. */
+static void _worker_pump_timer_cb(uv_timer_t* h) {
+    (void)h;  /* the wait's bound only: its expiry makes uv_run return */
+}
+
 void nova_runtime_worker_pump_scope(struct NovaFiberQueue* scope) {
     int wid = _current_worker_id;
     if (wid < 0 || wid >= _n_workers || !_workers) return;
@@ -2709,6 +3240,13 @@ void nova_runtime_worker_pump_scope(struct NovaFiberQueue* scope) {
         co = w->runnext;
         w->runnext = NULL;
     }
+    /* Rule V4 / V8: with nothing ready and the pool stopping, the pump does
+     * not wait — it returns at once so the worker gets back to its own
+     * loop, which is the one that observes `stop`. What a join does with
+     * children that will never run again is the open norm of §16.1 (the
+     * registry: the join loop outlives the stop); this only makes sure the
+     * pump adds no wait of its own to that. */
+    if (!co && nova_aint_load(&_pool_state) >= NOVA_POOL_STOPPING) return;
     if (!co) co = nova_runq_get(&w->runq);
     /* Plan 83.4.5.12 (2026-07-15): also drain THIS worker's yielded-FIFO —
      * cooperatively-preempted fibers (Plan 44.7 sysmon preemption / runtime.
@@ -2728,13 +3266,37 @@ void nova_runtime_worker_pump_scope(struct NovaFiberQueue* scope) {
     if (!co) co = nova_globrunq_get_one(&_nova_global_runq);
 
     if (!co) {
-        /* (5) Nothing ready — poll UV loop non-blockingly, then sleep 1ms.
-         * Pending_remote is decremented by the completing fiber on another worker;
-         * the outer supervised_run_impl loop re-checks pending_remote after we
-         * return, so 1ms polling gives sub-millisecond detection without needing
-         * an explicit broadcast wake. */
+        /* (5) Nothing ready — service the loop once more, then wait on it.
+         * The blind uv_sleep(1) that stood here ignored the worker's own wake
+         * handle, so every nested join round cost a full millisecond while its
+         * children had finished in microseconds (221.1
+         * nested-scope-channel-hang: 28 000 rounds took 18 s on two workers).
+         * Rule В7: the wait is announced (pump_waiting), re-checked by the
+         * outer loop after every return, and finite.
+         *
+         * Rule V4 (the wait has a bound): this is the only wait of the
+         * pump, and it is bounded twice — by NOVA_PUMP_WAIT_MS (a one-shot
+         * timer on the worker's own loop: uv_run(UV_RUN_ONCE) returns no
+         * later than its expiry, whatever is or is not pending on the
+         * loop) and by the wake handle (a fiber of the scope finishing
+         * elsewhere lands on it, nova_runtime_signal_main →
+         * _poke_pumping_workers). The thread yields for the whole wait —
+         * it blocks in poll, it does not spin — so one round of the outer
+         * join loop costs at most one bounded wait and no unbounded pass
+         * exists here. */
         uv_run(&w->loop, UV_RUN_NOWAIT);
-        uv_sleep(1);
+        if (!w->pump_timer_inited) {
+            uv_timer_init(&w->loop, &w->pump_timer);
+            w->pump_timer.data = w;
+            w->pump_timer_inited = 1;
+        }
+        uv_timer_start(&w->pump_timer, _worker_pump_timer_cb, NOVA_PUMP_WAIT_MS, 0);
+        __atomic_store_n(&w->pump_waiting, 1, __ATOMIC_SEQ_CST);
+        nova_aint_inc(&_pump_waiters);
+        uv_run(&w->loop, UV_RUN_ONCE);
+        __atomic_store_n(&w->pump_waiting, 0, __ATOMIC_SEQ_CST);
+        nova_aint_fetch_sub_release(&_pump_waiters);
+        uv_timer_stop(&w->pump_timer);
         return;
     }
 
@@ -2778,6 +3340,32 @@ void nova_runtime_worker_pump_scope(struct NovaFiberQueue* scope) {
  *   worker loop (&w->loop)   → w->close_queue + w->wake_handle
  *
  * Returns 0 on success, -1 on unrecognised loop or OOM. */
+/* Rule V8: the worker whose loop is `loop` — in the running pool, or in
+ * a retired (stopped) one. NULL for the main loop and for an unknown loop. */
+static NovaWorker* _pool_worker_of_loop(uv_loop_t* loop) {
+    for (int i = 0; i < _n_workers; i++) {
+        if (&_workers[i].loop == loop) return &_workers[i];
+    }
+    for (NovaRetiredPool* r = _retired_pools; r; r = r->next) {
+        for (int i = 0; i < r->n_workers; i++) {
+            if (&r->workers[i].loop == loop) return &r->workers[i];
+        }
+    }
+    return NULL;
+}
+
+/* Rule V8: a deferred job for a worker loop that no longer runs. Refused,
+ * said and counted — never queued for a thread that will not come back. */
+static int _pool_refuse_loop_job(NovaWorker* w, const char* what) {
+    (void)w;
+    int n = (int)nova_aint_inc(&_pool_refused_loop_jobs) + 1;
+    fprintf(stderr,
+            "nova: %s refused: the worker pool is stopped, nothing services "
+            "that loop any more [%d refused]\n", what, n);
+    fflush(stderr);
+    return -1;
+}
+
 int nova_loop_defer_close(uv_loop_t* loop,
                           uv_handle_t* handle,
                           uv_close_cb close_cb) {
@@ -2786,17 +3374,18 @@ int nova_loop_defer_close(uv_loop_t* loop,
     /* Find the queue + async wake handle for this loop. */
     NovaDeferredCloseQueue* q    = NULL;
     uv_async_t*             wake = NULL;
+    NovaWorker*             w    = NULL;
 
     if (_main_wake_inited && loop == nova_evloop()) {
         q    = &_main_close_queue;
         wake = &_main_wake;
     } else {
-        for (int i = 0; i < _n_workers; i++) {
-            if (&_workers[i].loop == loop) {
-                q    = &_workers[i].close_queue;
-                wake = &_workers[i].wake_handle;
-                break;
-            }
+        w = _pool_worker_of_loop(loop);
+        if (w && !w->stopped && nova_aint_load(&_pool_state) != NOVA_POOL_STOPPED) {
+            q    = &w->close_queue;
+            wake = &w->wake_handle;
+        } else if (w) {
+            return _pool_refuse_loop_job(w, "nova_loop_defer_close");
         }
     }
 
@@ -2818,6 +3407,16 @@ int nova_loop_defer_close(uv_loop_t* loop,
         return -1;
     }
 
+    /* Rule V8: for a worker loop the whole publish — the `stopped` check,
+     * the enqueue, the signal — sits inside wake_mu, the lock shutdown
+     * takes to publish `stopped` before it closes the wake handle: a job
+     * is either refused or signalled to a loop whose handle is still open.
+     * Lock order: wake_mu (outermost) then the queue's own lock. */
+    if (w) nova_mutex_lock(&w->wake_mu);
+    if (w && w->stopped) {
+        nova_mutex_unlock(&w->wake_mu);
+        return _pool_refuse_loop_job(w, "nova_loop_defer_close");
+    }
     /* Enqueue the job under lock. */
     nova_mutex_lock(&q->mu);
     if (q->count >= q->cap) {
@@ -2826,6 +3425,7 @@ int nova_loop_defer_close(uv_loop_t* loop,
             q->jobs, (size_t)new_cap * sizeof(*new_jobs));
         if (!new_jobs) {
             nova_mutex_unlock(&q->mu);
+            if (w) nova_mutex_unlock(&w->wake_mu);
             /* OOM — fall back to direct close (UB if cross-thread, but rare). */
             uv_close(handle, close_cb);
             return -1;
@@ -2837,9 +3437,9 @@ int nova_loop_defer_close(uv_loop_t* loop,
     q->jobs[q->count].close_cb = close_cb;
     q->count++;
     nova_mutex_unlock(&q->mu);
-
     /* Wake the loop thread so it drains the queue promptly. */
-    uv_async_send(wake);
+    _wake_signal(wake);
+    if (w) nova_mutex_unlock(&w->wake_mu);
     return 0;
 }
 
@@ -2857,17 +3457,18 @@ int nova_loop_defer_call(uv_loop_t* loop, NovaDeferredCallFn fn, void* arg) {
 
     NovaDeferredCallQueue* q    = NULL;
     uv_async_t*            wake = NULL;
+    NovaWorker*            w    = NULL;
 
     if (_main_wake_inited && loop == nova_evloop()) {
         q    = &_main_call_queue;
         wake = &_main_wake;
     } else {
-        for (int i = 0; i < _n_workers; i++) {
-            if (&_workers[i].loop == loop) {
-                q    = &_workers[i].call_queue;
-                wake = &_workers[i].wake_handle;
-                break;
-            }
+        w = _pool_worker_of_loop(loop);
+        if (w && !w->stopped && nova_aint_load(&_pool_state) != NOVA_POOL_STOPPED) {
+            q    = &w->call_queue;
+            wake = &w->wake_handle;
+        } else if (w) {
+            return _pool_refuse_loop_job(w, "nova_loop_defer_call");
         }
     }
 
@@ -2888,6 +3489,13 @@ int nova_loop_defer_call(uv_loop_t* loop, NovaDeferredCallFn fn, void* arg) {
         return -1;
     }
 
+    /* Rule V8, same shape as nova_loop_defer_close: wake_mu outermost,
+     * `stopped` checked, the job enqueued and the signal sent inside it. */
+    if (w) nova_mutex_lock(&w->wake_mu);
+    if (w && w->stopped) {
+        nova_mutex_unlock(&w->wake_mu);
+        return _pool_refuse_loop_job(w, "nova_loop_defer_call");
+    }
     nova_mutex_lock(&q->mu);
     if (q->count >= q->cap) {
         int new_cap = q->cap > 0 ? q->cap * 2 : 8;
@@ -2895,6 +3503,7 @@ int nova_loop_defer_call(uv_loop_t* loop, NovaDeferredCallFn fn, void* arg) {
             q->jobs, (size_t)new_cap * sizeof(*new_jobs));
         if (!new_jobs) {
             nova_mutex_unlock(&q->mu);
+            if (w) nova_mutex_unlock(&w->wake_mu);
             /* OOM — fall back to direct call (UB if cross-thread, but rare). */
             fn(arg);
             return -1;
@@ -2906,8 +3515,8 @@ int nova_loop_defer_call(uv_loop_t* loop, NovaDeferredCallFn fn, void* arg) {
     q->jobs[q->count].arg = arg;
     q->count++;
     nova_mutex_unlock(&q->mu);
-
-    uv_async_send(wake);
+    _wake_signal(wake);
+    if (w) nova_mutex_unlock(&w->wake_mu);
     return 0;
 }
 
@@ -2934,6 +3543,7 @@ int nova_loop_defer_call(uv_loop_t* loop, NovaDeferredCallFn fn, void* arg) {
 static NovaFiberQueue _nova_orphan_scope;
 static bool           _nova_orphan_scope_inited = false;
 static bool           _nova_orphan_atexit_registered = false;
+static void nova_runtime_orphan_atexit(void);
 static nova_mutex_t   _nova_orphan_mu;
 static bool           _nova_orphan_mu_inited = false;
 
@@ -2963,9 +3573,10 @@ static void _orphan_scope_ensure_init(void) {
          * (_workers, ниже в nova_runtime_init). Регистрируется ДО
          * инициализации — массивы выделяются по одному, и сбор между ними
          * забрал бы первый. Корень на всё время процесса: область живёт до
-         * atexit-дренажа. */
-        GC_add_roots(&_nova_orphan_scope,
-                     (char*)&_nova_orphan_scope + sizeof(_nova_orphan_scope));
+         * atexit-дренажа. Через nova_gc_add_root — как worker-массив выше
+         * (реестр корней alloc_boehm.c). */
+        nova_gc_add_root(&_nova_orphan_scope,
+                         (char*)&_nova_orphan_scope + sizeof(_nova_orphan_scope));
 #endif
         nova_scope_init_container(&_nova_orphan_scope);
         _nova_orphan_scope_inited = true;
@@ -2973,13 +3584,18 @@ static void _orphan_scope_ensure_init(void) {
     if (!_nova_orphan_atexit_registered) {
         /* Drain перед exit'ом гарантирует bootstrap orphans завершат
          * body. atexit вызывается ДО уничтожения static state'а. */
-        atexit(nova_runtime_drain_orphans);
+        atexit(nova_runtime_orphan_atexit);
         _nova_orphan_atexit_registered = true;
     }
     nova_mutex_unlock(&_nova_orphan_mu);
 }
 
 void nova_runtime_spawn_orphan(void (*entry)(mco_coro*), void* user) {
+    /* Rule V8: a detach while the pool is stopping is refused like a
+     * spawn bound for that pool. After the COMPLETED stop `_armed` is
+     * false and codegen never comes here (nova_runtime_is_initialized). */
+    if (nova_aint_load(&_pool_state) == NOVA_POOL_STOPPING)
+        _pool_refuse_spawn(_current_worker_id >= 0);
     _orphan_scope_ensure_init();
     /* Plan 83.4.5.2: armed branch → push в worker deque напрямую
      * (worker pool обрабатывает; no scope binding — fiber orphan).
@@ -3032,10 +3648,332 @@ struct NovaFiberQueue* nova_runtime_orphan_scope(void) {
     return (struct NovaFiberQueue*)&_nova_orphan_scope;
 }
 
+/* ─── Rule V5 + V8: the exit from main settles the detached fibers ──────
+ *
+ * Owner's decision of 2026-12-09: a detached fiber does not hold the
+ * process. When main returns, the detached fibers still alive get the
+ * exit grace to finish; those alive when it is spent get the cancel --
+ * through the one entry the children of the root area know,
+ * nova_scope_cancel_request; there is no second fan-out -- then a window
+ * to unwind, and the process ends with a report. The order -- grace first,
+ * cancel after -- is the owner's word of the same day (it replaced the
+ * cancel at once, _nova_exit_detached_settle). The children of the root
+ * area are waited for without a deadline, the detached fibers with one.
+ *
+ * The grace is a parameter of the runtime, never of an operation:
+ * NOVA_EXIT_GRACE_MS, read once -- the first exit reads it, every later one
+ * uses the same number. Default 1000 ms: it is the window the corpus was
+ * already tuned to (the early orphan stop of [221.1 #791] fired at 1 s, and
+ * the hub has to exit without a pre-exit dump inside 10 s), long enough for
+ * a fiber to do its last work, short enough not to read as a hang. 0 waits
+ * for nobody.
+ *
+ * All three roads to the exit -- the epilogue of main, the atexit
+ * registration and atexit reached from inside a coroutine -- come through
+ * nova_runtime_drain_orphans and this one
+ * settle. What a detached fiber that outlives the grace costs: nothing is
+ * freed under it (its stack, its frames and its home worker are left as
+ * they are), and the workers are not joined -- a worker may be inside the
+ * very call the fiber is stuck in. */
+#define NOVA_EXIT_GRACE_DEFAULT_MS 1000
+
+
+static int _nova_exit_grace_ms(void) {
+    static int cached = -1;
+    if (cached < 0) {
+        const char* env = getenv("NOVA_EXIT_GRACE_MS");
+        int v = NOVA_EXIT_GRACE_DEFAULT_MS;
+        if (env && env[0]) {
+            char* end = NULL;
+            long parsed = strtol(env, &end, 10);
+            /* Anything that is not a non-negative number is the default. */
+            if (end != env && *end == '\0' && parsed >= 0 && parsed <= INT_MAX / 4)
+                v = (int)parsed;
+        }
+        cached = v;
+    }
+    return cached;
+}
+
+/* Called from the epilogue of main (fibers.h, nova_supervised_drain_main_scope
+ * -- its only caller is the generated main right before the orphan drain). */
+void nova_runtime_main_epilogue_note(void) {
+    _nova_main_epilogue = true;
+}
+
+/* The state of one fiber for the report, as a word. Read without a lock
+ * from the exiting thread: the word is what the fiber's own CAS moves, so
+ * every value is a state the fiber really had -- possibly a moment ago. */
+static const char* _nova_exit_fiber_state(mco_coro* co) {
+    if (!co) return "gone";
+    if ((int)mco_status(co) == MCO_DEAD) return "done";
+    switch ((int)nova_fiber_state_load(co)) {
+        case NOVA_FIBER_STATE_RUNNING: return "running";
+        case NOVA_FIBER_STATE_PARKED:  return "parked";
+        case NOVA_FIBER_STATE_DEAD:    return "done";
+        default:                       return "ready";
+    }
+}
+
+/* One line per detached fiber that is still alive: those in the orphan
+ * scope's own queue (the cooperative runtime), then those on a worker whose
+ * scope is the orphan one, then those still in a worker's wake_pending
+ * (spawned, not started yet: nova_runtime_spawn_global puts every worker-
+ * bound fiber there first, and a worker shows ONE fiber in its scope at a
+ * time -- measured 2026-12-09: 40 blocked detached fibers, 20 workers, 20
+ * lines and "20 not attributable"). A fiber is one line: the scope slot
+ * is looked through first, wake_pending lists what has no slot.
+ * wake_pending is the one queue read
+ * here under a lock: the worker takes from it under wake_mu, so a fiber
+ * listed there is alive. The worker's run queue and its runnext slot have
+ * no reading API without taking (not this file's), so their fibers are
+ * counted, not read. A fiber read from a worker is a snapshot. Returns the
+ * number of fibers not listed one by one. */
+/* The fibers already listed by this report. A fiber preempted out of its
+ * worker is re-queued through wake_pending while its slot in the worker's
+ * scope stays -- measured 2026-12-09, one run in eight -- and a fiber is
+ * one line. Freed before the report returns. */
+static mco_coro** _nova_exit_seen = NULL;
+static int       _nova_exit_seen_n = 0;
+static int       _nova_exit_seen_cap = 0;
+
+static bool _nova_exit_mark_seen(mco_coro* co) {
+    for (int i = 0; i < _nova_exit_seen_n; i++)
+        if (_nova_exit_seen[i] == co) return true;
+    if (_nova_exit_seen_n == _nova_exit_seen_cap) {
+        int cap = _nova_exit_seen_cap ? _nova_exit_seen_cap * 2 : 64;
+        mco_coro** grown = (mco_coro**)realloc(_nova_exit_seen, (size_t)cap * sizeof(mco_coro*));
+        if (!grown) return false;   /* not remembered: the line may repeat */
+        _nova_exit_seen = grown;
+        _nova_exit_seen_cap = cap;
+    }
+    _nova_exit_seen[_nova_exit_seen_n++] = co;
+    return false;
+}
+
+static int _nova_exit_report_fibers(int remote) {
+    int shown = 0;
+    NovaFiberQueue* osc = &_nova_orphan_scope;
+    int count = (int)nova_aint_load(&osc->count);
+    for (int i = 0; i < count; i++) {
+        mco_coro* co = osc->fibers ? osc->fibers[i] : NULL;
+        if (!co || (int)mco_status(co) == MCO_DEAD) continue;
+        if (_nova_exit_mark_seen(co)) continue;
+        shown++;
+        fprintf(stderr, "nova: detach-fiber %p [slot %d: %s]\n",
+                (void*)co, i, _nova_exit_fiber_state(co));
+    }
+    int attributed = 0;
+    if (_workers) {
+        int n = _n_workers;
+        for (int wi = 0; wi < n; wi++) {
+            NovaFiberQueue* s = &_workers[wi].scope;
+            int scount = (int)nova_aint_load(&s->count);
+            for (int i = 0; i < scount; i++) {
+                mco_coro* co = s->fibers ? s->fibers[i] : NULL;
+                if (!co || (int)mco_status(co) == MCO_DEAD) continue;
+                NovaSpawnCtxBase* base = (NovaSpawnCtxBase*)mco_get_user_data(co);
+                if (!base || base->_nova_parent_scope != (NovaFiberQueue*)osc) continue;
+                if (_nova_exit_mark_seen(co)) continue;
+                attributed++;
+                shown++;
+                fprintf(stderr, "nova: detach-fiber %p [worker %d slot %d: %s]\n",
+                        (void*)co, wi, i, _nova_exit_fiber_state(co));
+            }
+        }
+        for (int wi = 0; wi < n; wi++) {
+            NovaWorker* w = &_workers[wi];
+            nova_mutex_lock(&w->wake_mu);
+            int pending = w->wake_pending_count;
+            for (int i = 0; i < pending; i++) {
+                mco_coro* co = w->wake_pending ? w->wake_pending[i] : NULL;
+                if (!co || (int)mco_status(co) == MCO_DEAD) continue;
+                NovaSpawnCtxBase* base = (NovaSpawnCtxBase*)mco_get_user_data(co);
+                if (!base || base->_nova_parent_scope != (NovaFiberQueue*)osc) continue;
+                if (_nova_exit_mark_seen(co)) continue;
+                attributed++;
+                shown++;
+                fprintf(stderr, "nova: detach-fiber %p [worker %d, queued to start: %s]\n",
+                        (void*)co, wi, _nova_exit_fiber_state(co));
+            }
+            nova_mutex_unlock(&w->wake_mu);
+        }
+    }
+    if (remote > attributed) {
+        fprintf(stderr,
+                "nova: detach-fiber ? [%d of them in a worker's run queue or runnext "
+                "slot, not listed at the exit]\n",
+                remote - attributed);
+    }
+    (void)shown;
+    int left = remote > attributed ? remote - attributed : 0;
+    free(_nova_exit_seen);
+    _nova_exit_seen = NULL;
+    _nova_exit_seen_n = _nova_exit_seen_cap = 0;
+    return left;
+}
+
+/* The settle. Main thread, no coroutine running, the root area already
+ * done. Returns the number of detached fibers that outlived the grace. */
+static int _nova_exit_detached_settle(void) {
+    NovaFiberQueue* osc = &_nova_orphan_scope;
+    int grace_ms = _nova_exit_grace_ms();
+    uint64_t begin = uv_hrtime();
+    uint64_t deadline = begin + (uint64_t)grace_ms * 1000000ULL;
+    /* The cancel is a flag (rule V5): this one request publishes it and
+     * walks the scope once. A fiber that registers a wait after the walk is
+     * reached by the next request, so the walk is repeated while the exit
+     * waits -- the same periodic re-ask the orphan stop of [221.1 #791]
+     * made, bounded here by the grace. With no grace the request is still
+     * made: the scope is cancelled from this word on, a fiber that gets a
+     * moment to run before the process ends finds the flag. The request is
+     * made once something alive is seen -- an exit with every detached
+     * fiber already done leaves the scope as it is. */
+    /* Owner's decision of 2026-12-09 (the order, confirmed by the
+     * coordinator): a detached fiber still alive at the exit is GIVEN THE
+     * GRACE to finish -- no cancel is asked while the grace runs; the
+     * cancel comes only once the grace is spent. Measured before, cancel
+     * at once: a fiber that needed 500 ms was turned around in 26 ms and
+     * printed its last line without having done the work. The price, paid
+     * on purpose: a fiber parked for good costs the whole grace. */
+    bool spent = false;
+    int  delayed = 0;
+    uint64_t last_ask = 0;
+    uint64_t unwind_deadline = 0;
+    for (;;) {
+        int alive = nova_supervised_step(osc);
+        int remote = (int)nova_aint_load(&osc->pending_remote);
+        if (alive == 0 && remote == 0) break;
+        uint64_t now = uv_hrtime();
+        if (now >= deadline) {
+            if (!spent) {
+                spent = true;
+                delayed = alive + remote;
+                fprintf(stderr,
+                        "nova: exit: %d detached fiber(s) did not finish within the exit "
+                        "grace of %d ms (NOVA_EXIT_GRACE_MS); they are cancelled, the "
+                        "process ends without the ones that do not unwind, the exit code "
+                        "is main's own\n",
+                        delayed, grace_ms);
+                _nova_exit_report_fibers(remote);
+                /* The cancel is a flag (rule V5): this one request
+                 * publishes it and walks the scope once; a fiber that
+                 * registers a wait after the walk is reached by the next
+                 * request, so the walk is repeated every tick while the
+                 * unwind window runs. */
+                nova_scope_cancel_request(osc, NULL, NOVA_CANCEL_CAUSE_ORPHAN_STOP);
+                last_ask = now;
+                /* The window a cancelled fiber gets to unwind: the same
+                 * number as the grace, never more than the default -- a
+                 * fiber stuck in a raw call never unwinds, and it must not
+                 * cost a second long wait. 0 with no grace. */
+                unwind_deadline = now + (uint64_t)(grace_ms < NOVA_EXIT_GRACE_DEFAULT_MS
+                                                   ? grace_ms : NOVA_EXIT_GRACE_DEFAULT_MS)
+                                          * 1000000ULL;
+            } else {
+                if (now - last_ask >= (uint64_t)NOVA_DRAIN_TICK_NS) {
+                    last_ask = now;
+                    nova_scope_cancel_request(osc, NULL, NOVA_CANCEL_CAUSE_ORPHAN_STOP);
+                }
+                if (alive == 0 && remote == 0) return 0;
+                if (now >= unwind_deadline) {
+                    /* Not touched: no sweep is waited for, no state is
+                     * dropped under a fiber that may still read it. */
+                    return alive + remote;
+                }
+            }
+        }
+        uint64_t until = !spent ? deadline : unwind_deadline;
+        if (until > now + (uint64_t)NOVA_DRAIN_TICK_NS) until = now + (uint64_t)NOVA_DRAIN_TICK_NS;
+        _nova_pump_wait_once(nova_current_loop(), time_monotonic_ns() + (int64_t)(until - now));
+    }
+    /* Every detached fiber is done. Its worker still owes the sweep of the
+     * slot ([196.6 / D466 §6 class]): waited for under the same grace, not
+     * without end -- a worker held by a fiber stuck in a raw call never
+     * sweeps. */
+    {
+        uint64_t sweep_deadline = uv_hrtime() + (uint64_t)grace_ms * 1000000ULL
+                                  + 100000000ULL;
+        for (;;) {
+            if (nova_aint_load(&osc->pending_sweeps) <= 0) break;
+            if (uv_hrtime() >= sweep_deadline) {
+                int left = (int)nova_aint_load(&osc->pending_sweeps);
+                fprintf(stderr,
+                        "nova: exit: the worker never swept %d finished detached "
+                        "fiber(s); the process ends without that sweep\n",
+                        left);
+                return left;
+            }
+            uv_run(nova_current_loop(), UV_RUN_NOWAIT);
+            if (nova_aint_load(&osc->pending_sweeps) > 0) uv_sleep(1);
+        }
+    }
+    nova_sched_drop_state(osc);
+    /* [221.1 #2050] the settle delivered the scope cancel itself; the latch
+     * those deliveries counted on the owner's slot must not outlive it. */
+    nova_scope_release_pre_cancel(osc);
+    {
+        const char* atomic_err = (const char*)nova_aptr_load(&osc->first_error_atomic);
+        const char* err = osc->first_error ? osc->first_error : atomic_err;
+        if (err) {
+            fprintf(stderr, "nova: detach-fiber error after main: %s\n", err);
+        }
+    }
+    osc->count = 0;
+    return 0;
+}
+
 void nova_runtime_drain_orphans(void) {
     /* Если scope ни разу не initialized — нечего drain'ить (programs
      * без detach'ей). */
     if (!_nova_orphan_scope_inited) return;
+    /* Rule V5 + V8: the exit from main -- the epilogue and the atexit
+     * registration, one road. No coroutine runs there, and nobody else will
+     * ever run a detached fiber: the settle cancels, waits under the grace
+     * and reports. It runs once; the second road finds it settled. */
+    /* The exit reached from atexit with a coroutine running on this thread:
+     * `exit()` was called from inside a fiber -- the test harness does it
+     * when a test failed (emit_c.rs, `if (_nova_tests_failed > 0)
+     * exit(1)`). Measured 2026-12-09 on the merged tree, before this branch
+     * existed: 30,02-30,03 s and a `pre-exit-drain-10s` dump, the fiber
+     * was waited for until its raw call returned (a blocked one: the 60 s
+     * give-up and its code 70 instead of the harness's own 1). The same
+     * settle as the two other roads: it steps the orphan scope only, the
+     * coroutine that called exit() belongs to another one, and the drain
+     * road below stepped that scope under a running coroutine too. The code
+     * of exit() is not this thread's to know, so nothing ends the process
+     * here. From a worker -- exit() called inside a detached fiber itself
+     * -- the settle is not made: the owner thread is still running the
+     * program; the cancel is published, and nothing is waited for. */
+    if (mco_running() != NULL && _nova_orphan_atexit_exit) {
+        if (_current_worker_id >= 0) {
+            nova_scope_cancel_request(&_nova_orphan_scope, NULL, NOVA_CANCEL_CAUSE_ORPHAN_STOP);
+            return;
+        }
+        if (_nova_exit_detached_settled) return;
+        _nova_exit_detached_settled = true;
+        _nova_exit_detached_leftover = _nova_exit_detached_settle();
+        return;
+    }
+    if (mco_running() == NULL) {
+        if (_nova_exit_detached_settled) return;
+        _nova_exit_detached_settled = true;
+        _nova_exit_detached_leftover = _nova_exit_detached_settle();
+        if (_nova_exit_detached_leftover > 0 && _nova_main_epilogue) {
+            /* In the epilogue of main the road back is unsafe with a live
+             * worker: it closes the event loop the workers still signal,
+             * shuts the collector down under their allocations. The process
+             * ends here, with the code main was going to return (the
+             * generated main returns 0 after this call). Reached from atexit
+             * first -- a `exit()` of the runtime or the return of the test
+             * harness -- the code is not this thread's to know: the settle
+             * only records the leftover, and nova_runtime_shutdown abandons
+             * the pool instead of joining it, so `exit()` carries its own
+             * code to the end. */
+            nova_process_exit_now(0);
+        }
+        return;
+    }
     /* Plan 83.4.5.2 bugfix (2026-05-23): mutex НЕ держим во время drain.
      * Inner-detach из тела outer-orphan вызовет spawn_orphan →
      * _orphan_scope_ensure_init, который пытается взять тот же mutex →
@@ -3044,8 +3982,38 @@ void nova_runtime_drain_orphans(void) {
      * вызывается с main thread; workers НЕ зовут drain. Init mutex
      * нужен только для lazy-init под потенциальным cross-thread spawn,
      * не для drain. */
+    /* Rule V8 (stop is a state): a detached fiber runs on the worker pool.
+     * Once the pool is stopped nothing can run it — its home is a worker
+     * scope, not this thread — and waiting here would be a silent hang at
+     * the last fence before exit. The drain reports what is left and
+     * returns; the count is the orphan scope's own pending counter (one
+     * increment per detached spawn, paid back by the fiber's epilogue). */
+    /* The account is settled once, by the first drain after the stop: the
+     * counter is zeroed, so the drain below waits for the detached fibers
+     * of the cooperative runtime only (spawned after the stop, when the
+     * pool no longer exists) — those still have to run. Main thread only. */
+    if (nova_aint_load(&_pool_state) == NOVA_POOL_STOPPED) {
+        int left = (int)nova_aint_load(&_nova_orphan_scope.pending_remote);
+        if (left > 0 && nova_aint_cas(&_nova_orphan_scope.pending_remote, &left, 0)) {
+            fprintf(stderr,
+                    "nova: orphan drain: the worker pool is stopped, "
+                    "%d detached fiber(s) never ran again\n",
+                    left);
+            fflush(stderr);
+        }
+    }
     nova_supervised_drain_main_scope(&_nova_orphan_scope);
     /* После drain orphan scope's q->count = 0 — готов к re-use. */
+}
+
+/* The atexit registration of the orphan scope (its only one,
+ * _orphan_scope_ensure_init). Sets the mark nova_runtime_drain_orphans
+ * reads for its third road -- exit() from inside a coroutine -- and
+ * takes it back: a drain made later by a hand of the user is not an exit. */
+static void nova_runtime_orphan_atexit(void) {
+    _nova_orphan_atexit_exit = true;
+    nova_runtime_drain_orphans();
+    _nova_orphan_atexit_exit = false;
 }
 
 /* ── Diagnostic ───────────────────────────────────────────────── */
@@ -3087,5 +4055,16 @@ int nova_runtime_current_worker_id(void) {
  * ещё не материализован — это lazy). worker_count() == 0 до первого
  * spawn даже при is_initialized() == true. */
 bool nova_runtime_is_initialized(void) {
+    /* Deliberately NOT "true while STOPPED" (Rule V8, tried and taken back,
+     * 2026-12-08): codegen routes a spawn / detach by this answer, and
+     * `false` is the cooperative single-thread runtime — after a completed
+     * runtime.shutdown() a spawn runs there, on the main thread, with no
+     * pool involved. Refusing it (the direction of mn-coding-conventions
+     * section 16.1) turned every spawn of the corpus CU
+     * spec_tests/conformance after its test that calls runtime.shutdown()
+     * into a panic. The refusal holds where the spawn is bound for the
+     * pool being torn down (STOPPING: nova_runtime_spawn_into and
+     * friends); what a spawn after a COMPLETED stop means is the open norm
+     * of section 16.1 — the owner's decision, not this function's. */
     return _armed;
 }

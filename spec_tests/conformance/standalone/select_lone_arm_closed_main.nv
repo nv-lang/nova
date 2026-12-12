@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_RUNTIME_PANIC select: all channels closed
+//
+// D94 rule 7 over ONE arm, in the body of `main`: a lone `Some(v) = rx`
+// arm waits for a value; the channel is closed and empty. Two such arms
+// panic «all channels closed» (select_all_closed,
+// select_close_while_parked_panic) — the outcome must not depend on how
+// many arms the select has. Before the fix the codegen lowered a lone arm
+// to a bare `recv()` and skipped the body when the result was `None`: the
+// statement fell through, exit 0, no panic.
+//
+// The channel is closed before the select is entered, so no sleep and no
+// scheduling order are involved.
+
+module standalone.select_lone_arm_closed_main
+
+fn main() Io -> () {
+    ro ch = Channel[int].new(1)
+    ch.tx.close()
+    select {
+        Some(v) = ch.rx => { println("got ${v}") }
+    }
+    println("fell through")
+}

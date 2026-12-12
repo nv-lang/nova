@@ -1,0 +1,84 @@
+diff --git a/compiler-codegen/nova_rt/fibers.c b/compiler-codegen/nova_rt/fibers.c
+index b49f5b49a..5d86b0bde 100644
+--- a/compiler-codegen/nova_rt/fibers.c
++++ b/compiler-codegen/nova_rt/fibers.c
+@@ -47,3 +47,39 @@ void nova_fiber_post_create(mco_coro* co) {
+  * = inert; a fixture arms it through park_door_arm(). */
+ #include "test_park_door.h"
+ NovaTestParkDoor _nova_test_park_door_state = { 0, NULL, -1, 0, 0, 0 };
++
++/* HUNTER PROBE (dlink.patch; not for the repository): disappearing links on
++ * GC objects that a scope holds. kind: 0 = latch array, 1 = sched state,
++ * 2 = handle chunk. A link is cleared only when the collector finds its
++ * object unreachable. */
++void* _nova_dbg_obj[1024]; void* _nova_dbg_owner[1024]; int _nova_dbg_kind[1024];
++int _nova_dbg_n = 0;
++void _nova_dbg_track(void* obj, void* owner, int kind) {
++    int i = _nova_dbg_n;
++    if (i >= 1024) return;
++    _nova_dbg_n++;
++    _nova_dbg_obj[i] = obj; _nova_dbg_owner[i] = owner; _nova_dbg_kind[i] = kind;
++    GC_general_register_disappearing_link(&_nova_dbg_obj[i], obj);
++}
++void _nova_dbg_check(void) {
++    static int reported = 0;
++    if (reported) return;
++    for (int i = 0; i < _nova_dbg_n; i++) {
++        if (_nova_dbg_obj[i] != NULL) continue;
++        reported = 1;
++        fprintf(stderr, "DLINK MIDRUN: arr#%d kind=%d (owner field %p) TAKEN by the "
++                "collector while the program runs; field now %p\n",
++                i, _nova_dbg_kind[i], _nova_dbg_owner[i], *(void**)_nova_dbg_owner[i]);
++        fflush(stderr);
++    }
++}
++static void _nova_dbg_report(void) {
++    static const char* names[3] = {"latch_array", "sched_state", "handle_chunk"};
++    for (int k = 0; k < 3; k++) {
++        int total = 0, cleared = 0;
++        for (int i = 0; i < _nova_dbg_n; i++)
++            if (_nova_dbg_kind[i] == k) { total++; if (_nova_dbg_obj[i] == NULL) cleared++; }
++        fprintf(stderr, "DLINK %s: total=%d cleared_by_gc=%d\n", names[k], total, cleared);
++    }
++}
++__attribute__((constructor)) static void _nova_dbg_init(void) { atexit(_nova_dbg_report); }
+diff --git a/compiler-codegen/nova_rt/nova_sched.h b/compiler-codegen/nova_rt/nova_sched.h
+index 8744c3513..cf1326700 100644
+--- a/compiler-codegen/nova_rt/nova_sched.h
++++ b/compiler-codegen/nova_rt/nova_sched.h
+@@ -93,6 +93,7 @@ static inline void nova_sched_grow_state(NovaFiberQueue* scope, int new_cap) {
+             fprintf(stderr, "nova: nova_sched_grow_state: nova_alloc failed\n");
+             abort();
+         }
++        if (c == 0) { extern void _nova_dbg_track(void*, void*, int); _nova_dbg_track((void*)nc_handle, (void*)scope, 2); }
+         for (int o = 0; o < NOVA_SCHED_CHUNK; o++) {
+             nc_parked[o]  = false;
+             nc_handle[o]  = NULL;
+@@ -140,6 +141,7 @@ static inline NovaSchedState* nova_sched_get_state(NovaFiberQueue* scope) {
+      * all 4 chunk directories are already all-NULL and capacity==0. No
+      * explicit field init needed beyond documenting the invariant. */
+     scope->sched_state = st;
++    { extern void _nova_dbg_track(void*, void*, int); _nova_dbg_track((void*)st, (void*)scope, 1); }
+     /* Grow до текущего scope.capacity (обычно ≥ NOVA_SCOPE_INITIAL_CAP). */
+     int target = scope->capacity > 0 ? scope->capacity : NOVA_SCOPE_INITIAL_CAP;
+     nova_sched_grow_state(scope, target);
+@@ -873,6 +875,7 @@ static inline NovaPreCancel* nova_sched_pre_cancel_ensure(NovaFiberQueue* owner,
+         }
+         owner->pre_cancels = grown;
+         owner->pre_cancel_cap = new_cap;
++        { extern void _nova_dbg_track(void*, void*, int); _nova_dbg_track((void*)grown, (void*)&owner->pre_cancels, 0); }
+     }
+     rec = &owner->pre_cancels[owner->pre_cancel_count++];
+     rec->slot  = slot;
+diff --git a/compiler-codegen/nova_rt/runtime.c b/compiler-codegen/nova_rt/runtime.c
+index 1ff8ada55..339f2348e 100644
+--- a/compiler-codegen/nova_rt/runtime.c
++++ b/compiler-codegen/nova_rt/runtime.c
+@@ -2561,6 +2561,7 @@ void nova_runtime_cancel_worker_fibers(struct NovaFiberQueue* target_scope) {
+      * `NovaFiberQueue*` (anonymous typedef from fibers.h) for sched helpers. */
+     NovaFiberQueue* tscope = (NovaFiberQueue*)target_scope;
+     if (!tscope || !_materialized) return;
++    { extern void _nova_dbg_check(void); _nova_dbg_check(); } /* HUNTER PROBE (dlink.patch) */
+     for (int i = 0; i < _n_workers; i++) {
+         NovaWorker* w = &_workers[i];
+         NovaSchedState* st = nova_sched_find_state(&w->scope);

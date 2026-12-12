@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 3 7 5 2
 //
 // Plan 279 E1.g / E3 (D493 §2), pair of codegen forms of a carrier with a
 // row variable — the target view of Polaris (plan 279, "Model industrii").
@@ -45,7 +46,6 @@ fn apply(m Middleware, next Handler, x int) -> int {
     m(next)(x)
 }
 
-// EXPECT_STDOUT 3 7 5 2
 fn main() -> () {
     ro add = fn(x int) -> int { x + 1 }
     ro m Middleware = fn(next Handler) -> Handler => |x| next(next(x))

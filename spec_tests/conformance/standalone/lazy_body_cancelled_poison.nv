@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT lazy body cancelled poison ok
+//
+// Owner's rule for a once body (mn-coding-conventions §16.1: a cancelled
+// body poisons, the next caller never sees "done"; registry 221.1, №TBD)
+// for the codegen-emitted Lazy[int].
+//
+// An interrupted wait does not throw where it stands (No.2146: it returns
+// and the owning frame delivers the CANCEL), so the body of the runner
+// returned while cut short by a cancel, and the emitted finalization
+// took that return for the end of the closure.
+// Lazy published no poison message of its own: the next caller
+// re-panicked with an empty one, and the runner read a value the body
+// never built.
+
+// After the fix the mark of the interrupt is read before the Lazy is
+// finalized: it is POISONED, is_forced() stays false, and a late call
+// re-panics like a caller of a poisoned Once. The late call runs under
+// Supervisor=stop: its re-panic is contained at the fibre boundary and
+// `late_returned` stays false. The runner is not re-thrown: its CANCEL
+// is delivered by the frame of its own block.
+//
+// The sleep is the subject of the body: the cancel lands at 300 ms and
+// the body's sleep is 10 s.
+
+module standalone.lazy_body_cancelled_poison
+
+import std.runtime.sync.{Lazy, AtomicBoolCell}
+import std.concurrency.nvchan.{Chan}
+import std.time.duration
+import std.concurrency.supervisor as sup
+
+fn body() -> int {
+    // Returns early once the scope is cancelled.
+    10000.to_millis().sleep()
+    42
+}
+
+fn runner(mut lazy Lazy[int], started ChanTx[int]) -> () {
+    started.send(1)
+    ro v = lazy.force()
+    // The value is not read: the body may have been cut short.
+    if false {
+        println("${v}")
+    }
+}
+
+fn late_caller(mut cell Lazy[int], late_returned AtomicBoolCell) -> () {
+    ro v = cell.force()
+    // Poisoned: nothing below this line may run.
+    late_returned.store(true)
+}
+
+fn main() {
+    mut cell = Lazy[int].new(fn() -> int => { body() })
+    ro tok = CancelToken.new()
+    ro started = Chan[int].new(1)
+    ro late_returned = AtomicBoolCell.new(false)
+    ro t0 = Timestamp.now().unix_millis()
+    supervised {
+        spawn {
+            supervised(cancel: tok) {
+                spawn { runner(cell, started.tx) }
+            }
+        }
+        spawn {
+            match started.rx.recv() {
+        Some(_) => ()
+        None => ()
+    }
+            300.to_millis().sleep()
+            tok.cancel("lazy_body_cancelled_poison probe")
+        }
+    }
+    ro elapsed = Timestamp.now().unix_millis() - t0
+    with Supervisor = sup.stop() {
+        supervised {
+            spawn { late_caller(cell, late_returned) }
+        }
+    }
+
+    mut ok = true
+    if cell.is_forced() {
+        println("VIOLATION: the cell is completed after its body was cancelled")
+        ok = false
+    }
+    if late_returned.load() {
+        println("VIOLATION: a late caller returned from the cell whose body was cancelled")
+        ok = false
+    }
+    if elapsed > 5000 {
+        println("VIOLATION: the body's 10 s sleep was not interrupted (${elapsed} ms)")
+        ok = false
+    }
+    if ok {
+        println("lazy body cancelled poison ok")
+    }
+}

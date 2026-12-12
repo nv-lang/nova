@@ -1,0 +1,52 @@
+// Scratch variant A of the W6 probe: the cancel is ordered AFTER the owner's
+// nested block is left, so the cancel finds the token unbound and delivers
+// to nobody. Same shape otherwise (nested supervised with one empty child).
+module standalone.probe_wa_scope_exit_ordered_after
+
+import std.concurrency.nvchan.{Chan}
+
+const ROUNDS int = 2000
+
+fn loop_one(seed int) -> () {
+    mut r = 0
+    while r < ROUNDS {
+        ro tok = CancelToken.new()
+        ro exited = Chan[int].new(1)
+        ro spins = ((r * 1103515245 + 12345 + seed) % 700 + 700) % 700
+        supervised {
+            spawn {
+                match exited.rx.recv() {
+                    Some(_) => ()
+                    None => ()
+                }
+                mut i = 0
+                while i < spins {
+                    i = i + 1
+                }
+                tok.cancel("ordered after the exit")
+            }
+            spawn {
+                supervised(cancel: tok) {
+                    spawn {
+                        ()
+                    }
+                }
+                exited.tx.send(1)
+            }
+        }
+        r = r + 1
+    }
+}
+
+fn main() {
+    supervised {
+        spawn { loop_one(1) }
+        spawn { loop_one(2) }
+        spawn { loop_one(3) }
+        spawn { loop_one(4) }
+        spawn { loop_one(5) }
+        spawn { loop_one(6) }
+        spawn { loop_one(7) }
+    }
+    println("probe ordered-after finished")
+}

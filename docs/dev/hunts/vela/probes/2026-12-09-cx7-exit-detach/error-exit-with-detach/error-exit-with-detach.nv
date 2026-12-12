@@ -1,0 +1,11 @@
+// The exit reached from atexit first: a program error while a blocked detached fiber is alive.
+module standalone.probe_error_exit_with_detach
+
+extern "C" fn sleep(secs int) -> int
+
+fn blocker() -> () { ro _ = sleep(30) }
+
+fn main() Io Detach -> () {
+    detach { blocker() }
+    throw "boom"
+}

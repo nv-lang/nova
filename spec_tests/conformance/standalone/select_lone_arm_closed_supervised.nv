@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_RUNTIME_PANIC select: all channels closed
+//
+// The twin of select_lone_arm_closed_main, the same lone `Some(v) = rx`
+// arm over a closed empty channel written in the body of a `supervised`
+// block with no children of its own. The outcome must not depend on where
+// the select stands either. Before the fix this form fell through the
+// statement as well (exit 0); a hunter probe that reported a hang for it
+// had simply never closed its channel.
+//
+// Closed before the select is entered: no sleep, no scheduling order.
+
+module standalone.select_lone_arm_closed_supervised
+
+fn main() Io -> () {
+    ro ch = Channel[int].new(1)
+    ch.tx.close()
+    supervised {
+        select {
+            Some(v) = ch.rx => { println("got ${v}") }
+        }
+        println("fell through")
+    }
+    println("after")
+}

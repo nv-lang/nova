@@ -1,0 +1,14 @@
+// A detached fiber that needs 10 ms: unwound inside the grace, not a leftover.
+module standalone.probe_quick_detach
+
+import std.time.duration
+
+fn quick() Time -> () {
+    10.to_millis().sleep()
+    println("detach done")
+}
+
+fn main() Detach Time -> () {
+    detach { quick() }
+    println("main done")
+}

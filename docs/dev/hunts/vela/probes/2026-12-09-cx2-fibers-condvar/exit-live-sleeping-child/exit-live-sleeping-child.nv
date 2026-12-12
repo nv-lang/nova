@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT shutdown returned
+// EXPECT_STDOUT nested join returned
+// EXPECT_STDERR runtime.shutdown() has no effect
+// EXPECT_EXIT_CODE 0
+// EXPECT_TIMEOUT_MS 20000
+//
+// Rule V8 (stop is a state), registry 221.1 (No.TBD, the join outliving the
+// stop; owner's decision of 2026-12-09): THE stop is the exit from main,
+// and it has no deadline of its own. A join ends by the rules of its
+// scope -- every child is done or has unwound its cancel -- never by the
+// state of the pool.
+//
+// A detached fiber waits in a nested supervised join whose child sleeps
+// for 30 s. The main fiber calls runtime.shutdown() while the worker sits
+// in that join. Before the decision the pool went STOPPING under the
+// join: the worker could not leave it (the child was never cancelled), and
+// the call never returned (a hang, 3 of 3 on both trees of the hunter's
+// report). Now the call has no force and returns at once.
+//
+// At the exit the root area is cancelled: the sleeping child unwinds, the
+// nested join returns, and the process ends long before the 30 s.
+//
+// Sleeps: the subject is the moment of the call -- the worker must be
+// inside the nested join when it is made.
+//
+// RED (tree before the decision): the call hangs and the program is
+// killed at the fixture's own budget (TIMEOUT 3 of 3; without a budget of
+// its own the exit-code lane lets the hang through -- measured). GREEN:
+// both lines, the note on stderr, 0.
+
+module standalone.runtime_exit_live_sleeping_child
+
+import std.runtime.runtime
+import std.time.duration
+
+fn main() Detach -> () => {
+    detach {
+        supervised {
+            spawn {
+                30000.to_millis().sleep()
+                println("inner ran")
+            }
+        }
+        println("nested join returned")
+    }
+    200.to_millis().sleep()
+    println("stopping")
+    runtime.shutdown()
+    println("shutdown returned")
+}
