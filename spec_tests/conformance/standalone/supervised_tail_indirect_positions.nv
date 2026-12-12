@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT block tail: child got 7
+// EXPECT_STDOUT block statement: child got 8
+// EXPECT_STDOUT match arm: child got 9
+// ENV NOVA_MAXPROCS=1
+//
+// The same class as `supervised_last_send_statement`, in the three
+// positions the placement "value discarded -> before the join, value used
+// -> after it" (owner's decision of 2026-12-09) left after the join: there
+// the flag "the statement's value is discarded" did not reach. The D414
+// amendment of 2026-12-11 removes the fork -- the whole body runs before
+// the join, the `()` form and the value forms not distinguished -- so the
+// positions no longer matter. A `send` returns `bool` and so was taken for
+// the VALUE of the scope. Three carriers, one channel step at a time, an
+// answer on `ack` per carrier:
+//   1. the scope is the trailing expression of a block whose value is
+//      discarded (`{ ...; supervised { ... } }`);
+//   2. the scope is a statement inside a block expression standing as a
+//      statement;
+//   3. the scope is the trailing expression of a `match` arm body.
+// On the tree before the amendment each of the three took its `send` past
+// the join: the child slept in `recv`, the join waited for the child -- a
+// hang, no `ack`. (Brackets around the `send` and the comma operator are
+// transparent in Nova and do not make a position of their own.)
+
+module standalone.supervised_tail_indirect_positions
+
+import std.concurrency.nvchan.{Chan}
+
+fn receiver(rx ChanRx[int], ack ChanTx[int]) -> () {
+    match rx.recv() {
+        Some(v) => { ack.send(v) }
+        None => { ack.send(-1) }
+    }
+}
+
+fn answer(ack ChanRx[int], what str) -> () {
+    match ack.recv() {
+        Some(v) => { println("${what}: child got ${v}") }
+        None => { println("${what}: child got nothing") }
+    }
+}
+
+fn main() Io -> () {
+    ro ch = Chan[int].new(1)
+    ro ack = Chan[int].new(1)
+    // 1. Trailing expression of a discarded block.
+    {
+        supervised {
+            spawn { receiver(ch.rx, ack.tx) }
+            ch.tx.send(7)
+        }
+    }
+    answer(ack.rx, "block tail")
+    // 2. A statement inside a block expression that stands as a statement.
+    {
+        supervised {
+            spawn { receiver(ch.rx, ack.tx) }
+            ch.tx.send(8)
+        }
+        ()
+    }
+    answer(ack.rx, "block statement")
+    // 3. Trailing expression of a `match` arm body.
+    match true {
+        true => {
+            supervised {
+                spawn { receiver(ch.rx, ack.tx) }
+                ch.tx.send(9)
+            }
+        }
+        false => { () }
+    }
+    answer(ack.rx, "match arm")
+}

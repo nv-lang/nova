@@ -10,6 +10,11 @@
 // has no value: its last expression is a statement and runs BEFORE the
 // join. The steps are separated by channels only, no sleep; the child
 // answers on `ack`, so a child that never ran cannot pass.
+//
+// The D414 amendment of 2026-12-11 (the whole body runs before the join,
+// the `()` form and the value forms not distinguished) keeps this carrier:
+// its rule no longer depends on the value being discarded.
+
 
 module standalone.supervised_last_send_statement
 

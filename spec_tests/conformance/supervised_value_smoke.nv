@@ -16,10 +16,16 @@ test "supervised void-form (no trailing) still unit" {
 
 test "supervised value after spawn join" {
     // D415: голый mut-захват = E_CONCURRENT_MUT_CAPTURE; аккумулятор — #share-тип.
+    // D414 amendment (2026-12-11): the tail of a scope runs BEFORE its own
+    // join, so a scope does not see its children's work in its value. What
+    // the children made is read after an INNER scope's join, in the body
+    // of the outer one.
     mut acc = AtomicInt.new(0)
     ro v = supervised {
-        spawn { acc.fetch_add(1) }
-        spawn { acc.fetch_add(1) }
+        supervised {
+            spawn { acc.fetch_add(1) }
+            spawn { acc.fetch_add(1) }
+        }
         acc.load()
     }
     assert(v == 2)

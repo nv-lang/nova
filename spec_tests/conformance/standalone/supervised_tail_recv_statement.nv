@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT children done: 2
+// EXPECT_STDOUT the tail took element 1
+// ENV NOVA_MAXPROCS=1
+//
+// Registry 221.1, `supervised` with a `recv` as its last expression -- the
+// receive twin of `supervised_last_send_statement` (the decision of
+// 2026-12-09, kept by the D414 amendment of 2026-12-11: the whole body
+// runs before the join). `recv` returns `Option[int]`, so an emitter
+// judging by the TYPE of the tail takes it for the VALUE of the scope and
+// runs it after the join of the children.
+//
+// The channel holds one element and already holds the first when the scope
+// starts. One child sends seven more; the tail takes the first, and a
+// second child drains six -- that is what lets the sender finish and the
+// join complete. With the tail taken past the join the drainer waits
+// inside the scope for an element that only the tail would make room for,
+// and the join waits for the drainer: a hang. Both children answer on
+// `done` after their work, so children that never ran cannot pass. The
+// steps are separated by channels only, no sleep.
+
+// D414 amendment (owner's decision of 2026-12-11): the WHOLE body of a
+// `supervised` block, its trailing expression included, runs BEFORE the
+// join; the `()` form and the value forms are not distinguished.
+
+module standalone.supervised_tail_recv_statement
+
+import std.concurrency.nvchan.{Chan}
+
+fn sender(tx ChanTx[int], done ChanTx[int]) -> () {
+    for i in 2..9 {
+        tx.send(i)
+    }
+    done.send(1)
+}
+
+fn drainer(rx ChanRx[int], done ChanTx[int]) -> () {
+    for _ in 1..7 {
+        rx.recv()
+    }
+    done.send(1)
+}
+
+fn main() Io -> () {
+    ro ch = Chan[int].new(1)
+    ro done = Chan[int].new(8)
+    // The first element is in the buffer before the scope starts: the tail
+    // takes exactly this one, whichever child runs first.
+    ch.tx.send(1)
+    ro first = supervised {
+        spawn { sender(ch.tx, done.tx) }
+        spawn { drainer(ch.rx, done.tx) }
+        ch.rx.recv()
+    }
+    mut answers = AtomicInt.new(0)
+    for _ in 1..3 {
+        match done.rx.recv() {
+            Some(_) => { answers.fetch_add(1) }
+            None => { () }
+        }
+    }
+    println("children done: ${answers.load()}")
+    println("the tail took element ${first.unwrap()}")
+}

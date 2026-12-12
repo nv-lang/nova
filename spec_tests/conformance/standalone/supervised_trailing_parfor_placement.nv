@@ -1,41 +1,33 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // EXPECT_STDOUT statement: after-join=0 before-join=40
-// EXPECT_STDOUT value-used: after-join=40 before-join=0 len=40
+// EXPECT_STDOUT value-used: after-join=0 before-join=40 len=40
 // EXPECT_STDOUT unit-typed: after-join=0 before-join=40
 
-// Registry 221.1 No.2041, re-attributed. The report read "parallel for
-// starves next to an endless spawn-monitor in one supervised scope": with
-// `spawn { monitor }` placed first and `parallel for` as the last element of
-// the block, no worker body ever started, while the same workers spawned from
-// a plain `for` loop started at once.
+// Registry 221.1 No.2041, re-attributed twice. The report read "parallel
+// for starves next to an endless spawn-monitor in one supervised scope":
+// with `spawn { monitor }` placed first and `parallel for` as the last
+// element of the block, no worker body ever started, while the same
+// workers spawned from a plain `for` loop started at once.
 //
-// The scheduler is not involved. A `supervised` block is a value-expression:
-// its trailing expression is evaluated AFTER the join of every child (D71,
-// D414 section 4). A block-final `parallel for` whose body ends with an
-// expression is typed `[]T`, so it IS that trailing expression and runs once
-// every child has completed -- next to a child that never completes, never.
-// The plain `for` is a statement and runs before the join, which is the whole
-// difference the report saw as a workaround.
+// The scheduler is not involved: the trailing expression of the block was
+// evaluated after the join of every child, and next to a child that never
+// completes that is never. The owner's decision of 2026-12-09 then moved
+// the tail before the join when the scope's value was discarded, and left
+// it after the join when the value was used. The decision of 2026-12-11
+// (D414 amendment) removes that distinction: the whole body, the trailing
+// expression included, runs before the join, whatever the type of the tail
+// and whether the value is used or not.
 //
-// The same D-block paragraph keeps a unit-typed trailing eager, before the
-// join ("the typical case of `spawn { ... }` as the last statement"). A
-// `parallel for` whose body has no trailing expression is unit-typed and
-// takes that path. 40 iterations, so that the spawn path is used and not
-// the inline threshold.
-//
-// Owner's decision of 2026-12-09 (registry 221.1, a `send` as the last
-// statement of a `supervised`): what decides is not the type of the last
-// expression but whether the scope's VALUE is used. A scope standing as a
-// statement discards its value, so its last expression is the last
-// STATEMENT of the body, whatever its type, and runs before the join --
-// the old "type decides" placement hung a child that waited for that
-// statement. Only a trailing that is the value of the scope -- the result
-// is used -- is evaluated after the join. Three placements are pinned here:
-// statement, value used, unit-typed.
-//
-// A child flips `stage` after one second; every worker body records whether
-// `stage` was still 0 when it ran. Workers that run before the join see 0;
-// workers evaluated after the join see the flipped value.
+// Three placements, all before the join now: a statement scope, a scope
+// whose value is used, a unit-typed tail. A child flips `stage` after one
+// second; every worker body records whether `stage` was still 0 when it
+// ran. 40 iterations, so that the spawn path is used and not the inline
+// threshold.
+
+// D414 amendment (owner's decision of 2026-12-11): the WHOLE body of a
+// `supervised` block, its trailing expression included, runs BEFORE the
+// join; the `()` form and the value forms are not distinguished.
+
 module standalone.supervised_trailing_parfor_placement
 
 import std.time.duration
@@ -45,8 +37,8 @@ fn main() -> () {
     mut after_join = AtomicInt.new(0)
     mut before_join = AtomicInt.new(0)
 
-    // Statement position: the body ends with the expression `seen`, but the
-    // value of the scope is discarded -- runs before the join.
+    // Statement position: the body ends with the expression `seen`; the
+    // value of the scope is discarded.
     supervised {
         spawn {
             1.to_seconds().sleep()
@@ -64,8 +56,8 @@ fn main() -> () {
     after_join.store(0)
     before_join.store(0)
 
-    // Value used: the same body, the result of the scope is kept -- the
-    // trailing is the value and is evaluated after the join (D414 section 4).
+    // Value used: the same body, the result of the scope is kept. The tail
+    // is the value and still runs before the join.
     ro res = supervised {
         spawn {
             1.to_seconds().sleep()

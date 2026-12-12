@@ -1,14 +1,27 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // EXPECT_STDOUT empty reply timed out
 // EXPECT_STDOUT generic reply timed out
-// EXPECT_STDOUT child reply after join: 42
+// EXPECT_STDOUT child reply after inner join: 42
+// EXPECT_STDOUT trailing recv interrupted by the deadline
+// EXPECT_STDOUT deadline honoured
 // EXPECT_TIMEOUT_MS 5000
+// D414 amendment (owner's decision of 2026-12-11): the WHOLE body of a
+// `supervised` block, its trailing expression included, runs BEFORE the
+// join; the `()` form and the value forms are not distinguished.
+
+// The third case reads what a child sent: the child's work is joined by an
+// inner scope, in the body of the outer one (the outer tail runs before
+// the outer join). The fourth is a tail that WAITS: the receive sits inside
+// the early-deadline window, and the scope ends by its deadline with no
+// `on_timeout:` -- `TimeoutError` reaches the caller's handler, the value
+// is not yielded, and the wait does not outlive the deadline.
+
 module standalone.m2211_2161_supervised_value_deadline
 
 import std.time.duration
 import std.concurrency.nvchan.{Chan}
 
-fn main() {
+fn main() Time Io -> () {
     ro empty = Channel[int].new(1)
     ro missing = supervised(timeout: 100.to_millis(), on_timeout: |_e| { None }) {
         empty.rx.recv()
@@ -25,10 +38,24 @@ fn main() {
 
     ro ready = Channel[int].new(1)
     ro answer = supervised(timeout: 1000.to_millis()) {
-        spawn {
-            ro sent = ready.tx.send(42)
+        supervised {
+            spawn {
+                ready.tx.send(42)
+            }
         }
         ready.rx.try_recv()
     }
-    println("child reply after join: ${answer.unwrap()}")
+    println("child reply after inner join: ${answer.unwrap()}")
+
+    ro late = Channel[int].new(1)
+    ro t0 = Time.now().unix_millis()
+    with Fail[TimeoutError] = |_e| { println("trailing recv interrupted by the deadline") } {
+        ro never = supervised(timeout: 100.to_millis()) {
+            late.rx.recv()
+        }
+        println("unreachable: ${never}")
+    }
+    ro waited = Time.now().unix_millis() - t0
+    assert(waited < 1000, "a tail that waits must not outlive the scope's deadline")
+    println("deadline honoured")
 }

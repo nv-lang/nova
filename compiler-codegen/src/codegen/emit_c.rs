@@ -11,7 +11,7 @@ use std::fmt::Write as FmtWrite;
 // scripts/guards/arch-ratchet.sh only measures this file). See that
 // module's doc comment.
 mod scoped_bindings;
-mod emit_detach; mod direct_cancel; mod supervised_deadline_value; // No.2146: direct_cancel delivers the CANCEL in the frame that owns the block, see its doc
+mod emit_detach; mod direct_cancel; mod supervised_result; // D414 variant B: a resource made by a scope's tail is released when the scope expires // No.2146: direct_cancel delivers the CANCEL in the frame that owns the block, see its doc
 mod value_abi; // D488 rule 2: the one threshold of `ro` passing, see its doc
 mod capture_box; // #1559: capture boxes declared at the function top, see its doc
 mod detach_eager; // №2058: a detach-captured mut local boxed at its declaration, see its doc
@@ -2398,13 +2398,6 @@ pub struct CEmitter {
     /// Used to detect blocking Once/OnceCell/Lazy method calls that may park the
     /// fiber, which is forbidden in realtime context (E_EFFECT_REALTIME_VIOLATION).
     in_realtime: bool,
-    /// True from the moment an expression STATEMENT starts to emit until
-    /// the `emit_expr_inner` it called reads it: the expression's value is
-    /// about to be discarded. Only `ExprKind::Supervised` looks at it (a
-    /// scope whose value is discarded has no value to keep past the join);
-    /// every other expression statement consumes it unread, so nothing
-    /// nested inside a larger expression ever sees it.
-    stmt_value_discarded: bool,
     /// Plan 103.6: true when currently emitting inside a `blocking { }` block.
     /// Park-ing sync calls are forbidden; wake-only calls are allowed.
     in_blocking: bool,
@@ -3152,7 +3145,6 @@ impl CEmitter {
                 r
             },
             in_realtime: false,
-            stmt_value_discarded: false,
             in_blocking: false,
             // Plan 127 Ф.2: escape analysis result populated на emit_module
             // entry. None при direct construction (unit tests).
@@ -15742,7 +15734,6 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         cancel: Option<&Expr>,
         deadline: Option<&crate::ast::SupervisedDeadline>,
         on_timeout: Option<&Expr>,
-        value_discarded: bool,
     ) -> Result<String, String>
     {
         let id = self.supervised_counter;
@@ -15801,16 +15792,17 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 }
             }
         }
-        // Owner's decision of 2026-12-09 (registry 221.1, `supervised` with a
-        // `send` as its last statement). The rule of the block comment above
-        // is about USE, not about type: D414 §4 keeps past the join only a
-        // trailing that is the VALUE of the scope. A scope standing as an
-        // expression statement has its value discarded, so its trailing --
-        // whatever the type, `send`/`recv`/any non-unit call included -- is
-        // the last STATEMENT of the body and runs before the join, at its
-        // source position. Deferred it hanged: the child slept in `recv`
-        // waiting for the send, the join waited for the child.
-        let result_var_ty = if value_discarded { None } else { body.trailing.as_ref().and_then(|t| {
+        // D414, amendment of 2026-12-11 (variant B): ONE rule for the whole
+        // body. Everything, the trailing included, runs BEFORE the join. A
+        // trailing of a non-unit type is stored in the scope's result
+        // variable there and yielded after the join; whether anyone uses
+        // that value changes nothing about the order. So a `send`/`recv`
+        // that ends the body runs at its source position -- deferred, it
+        // hanged: the child slept in `recv` waiting for the send, the join
+        // waited for the child. The trailing therefore does not see the
+        // children's mutations, and its own waits sit inside the early
+        // deadline timer's window (registry 221.1 No. 2161).
+        let result_var_ty = body.trailing.as_ref().and_then(|t| {
             let ty = self.infer_expr_c_type(t);
             // Empty string is `infer_expr_c_type`'s own "unhandled ExprKind, caller
             // should degrade to nova_unit" convention (see its final wildcard arm) —
@@ -15822,7 +15814,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 let var = format!("_nova_sup_res_{}", id);
                 Some((ty, var))
             }
-        }) };
+        });
         for (name, old) in saved_body_locals.into_iter().rev() {
             match old {
                 Some(t) => { self.var_types.insert(name, t); }
@@ -15836,9 +15828,35 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // still emitted (for its side effects / to catch a handler that
         // itself misbehaves) but cast to `nova_unit` and discarded, exactly
         // like the pre-existing unit-typed-trailing path below.
+        let result_var_info = result_var_ty.clone();
         let result_c_ty = result_var_ty.as_ref().map(|(ty, _)| ty.clone());
+        // D414, variant B (registry 221.1, X5c): the tail runs before the
+        // join, so a resource it makes exists before the scope's outcome is
+        // known. When the scope then expires (its deadline, a child's error
+        // the join re-throws, the cancel of an `Outcome` form) the value is
+        // not yielded -- and the resource must not be dropped silently: the
+        // scope itself runs the type's `@cleanup` on the way out
+        // (`supervised_result.rs`), by the ordinary consume protocol.
+        let result_cleanup = result_c_ty.as_ref().and_then(|ty| {
+            let t = self.debt_strip_nova_trim_start(ty);
+            let t = t.strip_prefix("NovaValue_").unwrap_or(&t).to_string();
+            if self.consume_cleanup_declared_types.contains(&t)
+                || self.auto_cleanup_generic_instance(&t).is_some()
+            {
+                Some(t)
+            } else {
+                None
+            }
+        });
+        // Set once the tail is stored: a body that failed earlier made
+        // nothing to release (the result variable is a zero cell).
+        let result_ready = result_cleanup.as_ref().map(|_| format!("_nova_sup_res_ready_{}", id));
         let result_var = result_var_ty.map(|(ty, var)| {
+            // Zero: the join decides whether the value is yielded at all. A
+            // scope that ended by a cancel leaves the outcome to the join,
+            // and an unset cell must not be read as a result.
             self.line(&format!("{} {};", ty, var));
+            Self::emit_zero_assign(self, &var, &ty);
             var
         });
 
@@ -16083,14 +16101,22 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // own scope's deadline. Gated on `on_timeout_var` — a plain
         // `supervised(timeout:)` (no `on_timeout:`) emits none of this,
         // byte-identical to before (D449 compatibility requirement).
-        let on_timeout_frame = on_timeout_var.as_ref().map(|_| {
+        let has_on_timeout = on_timeout_var.is_some();
+        let on_timeout_frame = if has_on_timeout || result_cleanup.is_some() {
             let f = format!("_nova_ontimeout_frame_{}", id);
+            if let Some(r) = &result_ready {
+                self.line(&format!("int {} = 0;", r));
+                self.line(&format!("int64_t _nova_sup_prevdl_{} = 0;", id));
+                self.line(&format!("int _nova_sup_ccount_{} = 0;", id));
+            }
             self.line(&format!("NovaFailFrame {};", f));
             self.line(&format!("nova_fail_push(&{});", f));
             self.line(&format!("if (setjmp({}.jmp) == 0) {{", f));
             self.indent += 1;
-            f
-        });
+            Some(f)
+        } else {
+            None
+        };
 
         // Plan 221.1 №165: arm the early-deadline timer (fibers.h) NOW —
         // `queue_var.deadline_ns` has its final value (inherited via
@@ -16184,13 +16210,20 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         if need_body_guard && self.sup_exits.last().map_or(false, |e| e.id == id) {
             self.sup_exits.pop();
         }
-        // Unit-typed trailing (see [M-supervised-value-unit-trailing] above) stays
-        // eager/pre-join — matches the OLD behaviour exactly (evaluate, discard).
-        // `result_var` is `None` here, so nothing runs post-join for this case.
-        if result_var.is_none() {
-            if let Some(trailing) = &body.trailing {
-                let v = self.emit_expr(trailing)?;
-                self.line(&format!("(void)({}); NOVA_DIRECT_AFTER();", v));  /* No.2146 */
+        // The trailing is the last statement of the body, before the join
+        // (D414, variant B). Of a non-unit type it is stored in the scope's
+        // result variable and yielded after the join; of a unit type it runs
+        // for its effect only.
+        if let Some(trailing) = &body.trailing {
+            let v = self.emit_expr(trailing)?;
+            match &result_var {
+                Some(rv) => {
+                    self.line(&format!("{} = {}; NOVA_DIRECT_AFTER();", rv, v));  /* No.2146 */
+                    if let Some(r) = &result_ready {
+                        self.line(&format!("{} = 1;", r));
+                    }
+                }
+                None => self.line(&format!("(void)({}); NOVA_DIRECT_AFTER();", v)),  /* No.2146 */
             }
         }
         self.leave_defer_scope(block_id);
@@ -16262,17 +16295,35 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // body) — see that comment. `nova_supervised_run_cancel` still owns
         // unbind for ITS OWN exit paths (normal return / re-throw /
         // interrupt / timeout longjmp), unchanged.
+        // A frame that stands for the result's release alone is a
+        // CLEANUP landing, not a handler's: flagged `is_cleanup`, the join's
+        // own throw skips handler dispatch (effects.h, "cleanup-unwind
+        // bypasses handler dispatch") and lands here; the re-throw below
+        // then dispatches the caller's handler exactly once. Unflagged, the
+        // throw ran the handler AND landed here, and the re-throw ran it a
+        // second time. An `on_timeout:` frame keeps the D449 behaviour.
+        let release_only_frame = on_timeout_frame
+            .as_ref()
+            .filter(|_| !has_on_timeout)
+            .cloned();
+        if let Some(f) = &release_only_frame {
+            self.line(&format!("{}.is_cleanup = 1;", f));
+        }
         if let Some(tv) = &cancel_tok_var {
             self.line(&format!("nova_supervised_run_cancel(&{}, {});", queue_var, tv));
         } else {
             self.line(&format!("nova_supervised_run(&{});", queue_var));
         }
+        if let Some(f) = &release_only_frame {
+            self.line(&format!("{}.is_cleanup = 0;", f));
+        }
         // Restore previous active scope (may be NULL or outer scope).
         self.line(&format!("_nova_active_scope = {};", prev_scope_var));
 
-        if let Some(rv) = &result_var {
-            self.emit_supervised_value(id, &queue_var, rv, body, deadline.is_some(), on_timeout_frame.is_some())?;
-        }
+        // The result variable was filled by the body's own tail, before the
+        // join (D414, variant B). Nothing of the body runs after the join: a
+        // scope that timed out threw here and never reaches the yield, and
+        // a cancelled one yields its outcome, not the value.
 
         // D449: close the outer on_timeout catch opened above. Catch
         // branch: restore `_nova_active_scope` (this frame is standing in
@@ -16295,22 +16346,37 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             self.indent += 1;
             self.line("nova_fail_pop();");
             self.line(&format!("_nova_active_scope = {};", prev_scope_var));
+            // D414, variant B: the scope ends here without yielding -- the
+            // resource its tail made is released before the handler runs
+            // (a handler's value replaces it) or the error travels on.
+            if let Some(tn) = &result_cleanup {
+                let (ty, _) = result_var_info.as_ref().expect("a cleanup type is a value type");
+                self.emit_supervised_result_release(tn, ty, &result_var.clone().expect("a value type has a result variable"), &result_ready.clone().expect("set with result_cleanup"), f, id);
+            }
+            // Without `on_timeout:` this frame exists for the release only:
+            // every error travels on.
             self.line(&format!(
-                "if ({f}.error_user_type_id == NOVA_TID_USER_TimeoutError) {{",
-                f = f
-            ));
+                "if ({}) {{",
+                if has_on_timeout {
+                    format!("{f}.error_user_type_id == NOVA_TID_USER_TimeoutError", f = f)
+                } else {
+                    "0".to_string()
+                }));
             self.indent += 1;
-            let callee = on_timeout_var.as_ref()
-                .expect("on_timeout_frame is Some only when on_timeout_var is Some");
-            let ret_for_call = result_c_ty.clone().unwrap_or_else(|| "nova_unit".to_string());
-            let call_expr = format!(
-                "(({ret}(*)(void*, Nova_TimeoutError*))(((NovaClosBase*)({cb}))->fn))\
-                 (((NovaClosBase*)({cb}))->env, (Nova_TimeoutError*)({f}.error_user_payload))",
-                ret = ret_for_call, cb = callee, f = f
-            );
-            match &result_var {
-                Some(rv) => self.line(&format!("{} = {};", rv, call_expr)),
-                None => self.line(&format!("(void)({});", call_expr)),
+            // The frame also exists for the result's release alone (no
+            // `on_timeout:`): the branch above is then dead C and nothing
+            // is emitted into it.
+            if let Some(callee) = on_timeout_var.as_ref() {
+                let ret_for_call = result_c_ty.clone().unwrap_or_else(|| "nova_unit".to_string());
+                let call_expr = format!(
+                    "(({ret}(*)(void*, Nova_TimeoutError*))(((NovaClosBase*)({cb}))->fn))\
+                     (((NovaClosBase*)({cb}))->env, (Nova_TimeoutError*)({f}.error_user_payload))",
+                    ret = ret_for_call, cb = callee, f = f
+                );
+                match &result_var {
+                    Some(rv) => self.line(&format!("{} = {};", rv, call_expr)),
+                    None => self.line(&format!("(void)({});", call_expr)),
+                }
             }
             self.indent -= 1;
             self.line("} else {");
@@ -16326,6 +16392,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             self.line("}");
         }
 
+        // D414 variant B: nothing of the body runs after the join any more;
+        // the "post-join evaluation of the trailing" the next comment speaks
+        // of is the yield of the result variable, filled before the join.
         // Plan 266 (D455): wrap into `Outcome[T]` — `Aborted` if the token
         // was cancelled, `Finished(v)` otherwise. Deliberately checked here,
         // AFTER `result_var` (if any) is already filled just above: this
@@ -16350,6 +16419,17 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 .expect("outcome_mangled is Some only when is_outcome_form, which requires cancel: (cancel_tok_var Some)");
             self.line(&format!("if (nova_cancel_token_is_cancelled({})) {{", tok));
             self.indent += 1;
+            // D414, variant B: `Aborted` carries no value -- a resource the
+            // tail made is released here, with the cancel as its outcome.
+            if let Some(tn) = &result_cleanup {
+                let (ty, _) = result_var_info.as_ref().expect("a cleanup type is a value type");
+                let ab = format!("_nova_sup_abort_frame_{}", id);
+                self.line(&format!("NovaFailFrame {};", ab));
+                self.line(&format!("memset(&{ab}, 0, sizeof({ab}));", ab = ab));
+                self.line(&format!("{ab}.error_kind = NOVA_THROW_CANCEL;", ab = ab));
+                self.line(&format!("{ab}.error_msg = nova_str_from_cstr(\"scope cancelled\");", ab = ab));
+                self.emit_supervised_result_release(tn, ty, &result_var.clone().expect("a value type has a result variable"), &result_ready.clone().expect("set with result_cleanup"), &ab, id);
+            }
             self.line(&format!("{} = nova_make_{}_Aborted();", ov, mangled));
             self.indent -= 1;
             self.line("} else {");
@@ -16485,7 +16565,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         span,
                     );
                     let supervised_block = Block { stmts: vec![Stmt::Expr(for_expr)], trailing: None, span, is_unsafe: false };
-                    self.emit_supervised(&supervised_block, None, None, None, false)?;
+                    self.emit_supervised(&supervised_block, None, None, None)?;
                     self.indent -= 1;
                     self.line("}");
                     self.indent -= 1;
@@ -16506,7 +16586,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 span,
             );
             let supervised_block = Block { stmts: vec![Stmt::Expr(for_expr)], trailing: None, span, is_unsafe: false };
-            return self.emit_supervised(&supervised_block, None, None, None, false);
+            return self.emit_supervised(&supervised_block, None, None, None);
         }
 
         // ──────────────────────────────────────────────────────────────────
@@ -35269,8 +35349,6 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // shape proven safe (gated on `consume_receiver_methods`).
                 let active = self.reconsume_active_names();
                 self.mark_discard(e); // #1443
-                // The value of an expression statement is discarded.
-                self.stmt_value_discarded = true;
                 let val = if active.is_empty() {
                     self.emit_expr(e)?
                 } else {
@@ -35278,14 +35356,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 };
                 // Plan 55 Ф.3: nova_unit — struct{}; `_tmp;` invalid C для struct.
                 // Cast в (void) даёт valid expression-statement и работает для всех типов.
-                // A `supervised` statement keeps no value variable (see
-                // `emit_supervised`): it yields `NOVA_UNIT`, whatever the type
-                // of its trailing -- the static type below is not what came back.
-                let ty = if matches!(e.kind, ExprKind::Supervised { .. }) {
-                    "nova_unit".to_string()
-                } else {
-                    self.infer_expr_c_type(e)
-                };
+                let ty = self.infer_expr_c_type(e);
                 if ty == "nova_unit" || Self::is_struct_type(&ty) {
                     self.line(&format!("(void)({});", val));
                 } else {
@@ -36986,9 +37057,6 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     }
 
     fn emit_expr_inner(&mut self, expr: &Expr) -> Result<String, String> {
-        // Read once, by the expression statement's own expression only.
-        let stmt_value_discarded =
-            std::mem::take(&mut self.stmt_value_discarded) && matches!(expr.kind, ExprKind::Supervised { .. });
         match &expr.kind {
             // Plan 172.5 (D326 R4/R5): call-site `ref <place>` — pass the
             // address of the addressable place. A `mut ref`/`ro ref` parameter
@@ -40372,7 +40440,6 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     cancel.as_deref(),
                     deadline.as_ref(),
                     on_timeout.as_deref(),
-                    stmt_value_discarded,
                 )
             }
             ExprKind::Detach(body) => {

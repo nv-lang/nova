@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT tail saw 0
+// EXPECT_STDOUT nested scope saw 1
+//
+// D414 amendment (owner's decision of 2026-12-11), second point: the
+// trailing value does not see the children's work -- the whole body runs
+// before the join. The child stores 1 after a 50 ms sleep, so the tail,
+// which runs as soon as the spawn returns, reads 0 on every run. What a
+// child made is read after an INNER scope's join, in the body of the outer
+// scope: the second print is the positive control and must see the store.
+
+// D414 amendment (owner's decision of 2026-12-11): the WHOLE body of a
+// `supervised` block, its trailing expression included, runs BEFORE the
+// join; the `()` form and the value forms are not distinguished.
+
+module standalone.supervised_tail_value_no_child_work
+
+import std.time.duration
+
+fn main() Time Io -> () {
+    mut acc = AtomicInt.new(0)
+    ro v = supervised {
+        spawn {
+            50.to_millis().sleep()
+            acc.store(1)
+        }
+        acc.load()
+    }
+    println("tail saw ${v}")
+    acc.store(0)
+    ro w = supervised {
+        supervised {
+            spawn { acc.fetch_add(1) }
+        }
+        acc.load()
+    }
+    println("nested scope saw ${w}")
+}
