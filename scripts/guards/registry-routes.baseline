@@ -1,3 +1,6 @@
+# 2026-12-13, integrator (thr_z8tnskfey5): blockers 121 -> 122. Row 2200 (K1, BLOKIRUET TEG: DA) is the
+#   unexplained SIGSEGV of run 103; row 2193 stays a blocker with its accepted fix daffb15f5
+#   pending the rerun on the exact head. Not silent: both are named in the registry.
 # Oracle 0.1.12 acceptance, 2026-12-05: blockers 118 -> 119. Row 2184 (K1, BLOKIRUET TEG: DA;
 #   the Canopus hub stall, fixed by the owner for 0.1.12) arrived with its route word
 #   missing -- it named its route as MARSHRUT and read as "open K1 without a route".
@@ -1736,7 +1739,7 @@ no_caveat=0
 # 2026-12-12, integrator (0.1.15): row 2197 added, OPEN, BLOKIRUET TEG: DA -- packages return
 #   readonly string bytes under a mutable slice contract; they must pass nova check
 #   on the released compiler. Blockers 120 -> 121.
-blockers=121
+blockers=122
 # 2026-09-23, integrator: 92 -> 85, measured, not derived. The value sat at
 # 92 for two days although the chronicle below already records 92 -> 91:
 # the comment was written and the key was not moved, so the ratchet allowed
