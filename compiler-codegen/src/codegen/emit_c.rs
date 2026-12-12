@@ -54327,6 +54327,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.var_types.insert(dead.clone(), "nova_int".into());
         self.line(&format!("nova_int {dead} = 0;"));
         for (phase, setup) in [("fire", "start"), ("probe", "rewind")] {
+            // D94: a default replaces registration and parking.
+            if has_default && phase == "probe" {
+                break;
+            }
             self.line(&format!("if ({which} < 0) {{"));
             self.indent += 1;
             self.line(&format!("{dead} = 0;"));
@@ -54389,13 +54393,17 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             self.indent -= 1;
             self.line("}");
         }
-        let (finish, _) = call0(self, span, &next_id,
-            method(span, &next_id, ident(span, &next_id, &arbiter), "finish"),
-            vec![ident(span, &next_id, &which), ident(span, &next_id, &dead),
-                lit(span, &next_id, has_default as i64)],
-            int_ty.clone())?;
-        let finish_c = self.emit_expr(&finish)?;
-        self.line(&format!("{which} = {finish_c};"));
+        if has_default {
+            self.line(&format!("if ({which} < 0) {which} = -2;"));
+        } else {
+            let (finish, _) = call0(self, span, &next_id,
+                method(span, &next_id, ident(span, &next_id, &arbiter), "finish"),
+                vec![ident(span, &next_id, &which), ident(span, &next_id, &dead),
+                    lit(span, &next_id, 0)],
+                int_ty.clone())?;
+            let finish_c = self.emit_expr(&finish)?;
+            self.line(&format!("{which} = {finish_c};"));
+        }
 
         // The frame stays rooted through the body, but the channel's access
         // ends before user code runs. On unwind, the same cleanup covers
