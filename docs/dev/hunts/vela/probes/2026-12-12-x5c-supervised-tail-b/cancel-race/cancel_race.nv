@@ -1,0 +1,15 @@
+// 3000 rounds of: a child cancels the token its own scope is bound to.
+module x5c.cancel_race
+
+import std.time.duration
+
+fn main() {
+    for _round in 0..3000 {
+        ro tok = CancelToken.new()
+        supervised(cancel: tok) {
+            spawn { tok.cancel() }
+            1.to_millis().sleep()
+        }
+    }
+    println("ok")
+}

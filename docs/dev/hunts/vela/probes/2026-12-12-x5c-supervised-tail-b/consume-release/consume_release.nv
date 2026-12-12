@@ -1,0 +1,73 @@
+module x5c.consume_release
+
+import std.time.duration
+
+type X5cRes consume { n int, tag str }
+
+fn X5cRes consume @cleanup(_o ScopeOutcome) Io -> () { println("${@tag}: released before the handler") }
+
+fn X5cRes consume @close() -> () { () }
+
+fn make(n int, tag str) -> X5cRes { X5cRes { n, tag } }
+
+fn scope_of(ms int, fail_child bool, tag str) Time Fail[TimeoutError] Fail[str] -> X5cRes {
+    supervised(timeout: ms.to_millis()) {
+        spawn {
+            if fail_child {
+                throw "child boom"
+            }
+            if ms < 1000 {
+                30.to_seconds().sleep()
+            } else {
+                10.to_millis().sleep()
+            }
+        }
+        make(7, tag)
+    }
+}
+
+fn expired() Io Fail[TimeoutError] Fail[str] -> () {
+    // A local: an `AtomicInt` is a value, a counter passed as a parameter
+    // would be counted in its own copy.
+    mut hits = AtomicInt.new(0)
+    with Fail[TimeoutError] = |_e| { hits.fetch_add(1) } {
+        consume r = scope_of(200, false, "expired")
+        println("unreachable: got ${r.n}")
+        r.close()
+    }
+    println("expired: handler ran ${hits.load()} time")
+    println("-- expired done")
+}
+
+fn child_failed() Fail[TimeoutError] Fail[str] -> () {
+    mut hits = AtomicInt.new(0)
+    with Fail[TimeoutError] = |_e| { println("unreachable: timed out") } {
+        with Fail[str] = |_m| { hits.fetch_add(1) } {
+            consume r = scope_of(5000, true, "child failure")
+            println("unreachable: got ${r.n}")
+            r.close()
+        }
+    }
+    println("child failure: handler ran ${hits.load()} time")
+    println("-- child failure done")
+}
+
+fn closed_explicitly() Time Fail[TimeoutError] Fail[str] -> () {
+    consume r = scope_of(5000, false, "explicit")
+    println("explicit close: got ${r.n}")
+    r.close()
+    println("-- explicit close done")
+}
+
+fn released_at_exit() Time Io Fail[TimeoutError] Fail[str] -> () {
+    consume r = scope_of(5000, false, "exit")
+    println("exit: got ${r.n}")
+    println("-- exit done")
+}
+
+fn main() Time Io Fail[TimeoutError] Fail[str] -> () {
+    expired()
+    child_failed()
+    closed_explicitly()
+    released_at_exit()
+}

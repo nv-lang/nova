@@ -1,0 +1,25 @@
+module x5c.tail_value
+
+import std.time.duration
+
+import std.time.duration
+
+fn main() Time Io -> () {
+    mut acc = AtomicInt.new(0)
+    ro v = supervised {
+        spawn {
+            50.to_millis().sleep()
+            acc.store(1)
+        }
+        acc.load()
+    }
+    println("tail saw ${v}")
+    acc.store(0)
+    ro w = supervised {
+        supervised {
+            spawn { acc.fetch_add(1) }
+        }
+        acc.load()
+    }
+    println("nested scope saw ${w}")
+}
