@@ -24124,6 +24124,34 @@ impl<'a> TypeCheckCtx<'a> {
             return;
         }
         }
+        // D246 L2: an explicit readonly view travels with the expression,
+        // even through a reassignable binding. Prefer the type resolved at the
+        // use site: the enclosing block's locals are out of scope by now.
+        if !provenance_disabled() {
+            let readonly_view = self.resolved_types_buf.borrow().get(&value.id)
+                .map(|ty| matches!(ty, ResolvedType::Readonly(_)));
+            let readonly_view = readonly_view.unwrap_or_else(|| {
+                self.infer_expr_type(value, scope).is_some_and(|ty| ty.is_readonly())
+            });
+            // Preserve independent value copies, callable values and the
+            // existing D468 intrinsic result at the return boundary.
+            let caller_location = matches!(&value.kind, ExprKind::Call { func, args, .. }
+                if args.is_empty() && matches!(&func.kind, ExprKind::Ident(name) if name == "caller_loc"))
+                && typeref_flat_name(ret).as_deref() == Some("CallerLoc");
+            if readonly_view
+                && !is_fully_stack_value(ret, &self.types)
+                && !self.typeref_is_func_compatible(ret)
+                && !caller_location
+            {
+                errors.push(Diagnostic::new(
+                    "[E_READONLY_COERCE] cannot return a readonly view as a mutable value. \
+                     Declare a readonly return type or return an independent copy with `.clone()`."
+                        .to_string(),
+                    value.span,
+                ));
+                return;
+            }
+        }
         if let ExprKind::Ident(name) = &value.kind {
             let is_scalar = self.infer_expr_type(value, scope)
                 .map_or(false, |t| is_fully_stack_value(&t, &self.types));
@@ -24257,7 +24285,7 @@ impl<'a> TypeCheckCtx<'a> {
         errors: &mut Vec<Diagnostic>,
     ) {
         match s {
-            Stmt::Return { value: Some(e), .. } => self.check_ro_launder_return(e, ret, scope, errors),
+            Stmt::Return { value: Some(e), .. } => self.check_ro_launder_tail(e, ret, scope, errors),
             Stmt::Expr(e) => self.check_ro_launder_return_in_expr(e, ret, scope, errors),
             Stmt::Defer { body, .. } => self.check_ro_launder_return_in_expr(body, ret, scope, errors),
             Stmt::ConsumeScope { body, .. } => self.check_ro_launder_return_in_block(body, ret, scope, errors),
