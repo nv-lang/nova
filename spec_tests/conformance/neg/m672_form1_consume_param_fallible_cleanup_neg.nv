@@ -1,0 +1,23 @@
+// EXPECT_COMPILE_ERROR D133-not-consumed
+//
+// #672 form (1), second negative control of D432 rev-2: the parameter's own
+// release is for an effect-PURE `@cleanup` only. A fallible `@cleanup` keeps
+// the parameter strictly linear (rev-2 point 3, the D432 section 1 guard),
+// so an unreleased parameter is an error.
+module neg.m672_form1_consume_param_fallible_cleanup_neg
+
+type M672FC consume { tag int }
+
+fn M672FC consume @cleanup(_outcome ScopeOutcome) Fail[str] -> () { @close() }
+
+fn M672FC consume @close() -> () { () }
+
+// nova:expect D133-not-consumed -- a fallible `@cleanup` leaves the consume parameter strictly linear; it must be released here (#672 form 1)
+fn m672_eat_fc(consume r M672FC) -> () {
+    assert(r.tag == 4)
+}
+
+fn main() {
+    consume r = M672FC { tag: 4 }
+    m672_eat_fc(r)
+}

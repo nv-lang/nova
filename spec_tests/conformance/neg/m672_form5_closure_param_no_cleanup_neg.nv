@@ -1,0 +1,20 @@
+// EXPECT_COMPILE_ERROR D133-not-consumed
+//
+// #672 form (5), the negative control of D432 rev-2 (extended to this form
+// by the owner on 2026-12-12): a closure's `consume` parameter is released
+// on its own ONLY when its type declares an effect-pure `@cleanup`. A type
+// with no `@cleanup` at all stays strictly linear, and an unreleased
+// parameter is an error exactly as before. This file must stay red.
+module neg.m672_form5_closure_param_no_cleanup_neg
+
+type M672NC5 consume { tag int }
+
+fn M672NC5 consume @close() -> () { () }
+
+fn main() {
+    // nova:expect D133-not-consumed -- the type has no `@cleanup`, so the closure's consume parameter gets no auto-cleanup under D432 rev-2 either; it must be released in the body (#672 form 5)
+    ro k = fn(consume v M672NC5) -> () {
+        assert(v.tag == 5)
+    }
+    assert(true)
+}
