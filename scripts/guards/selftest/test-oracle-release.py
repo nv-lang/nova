@@ -1,0 +1,431 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+# test-oracle-release.py -- САМОТЕСТ скрипта цепочки релиза
+# `scripts/release/oracle_release.py`.
+#
+# Почему обязателен (docs/plans/231-bug-cycle-exit.md §4в; реестр 221.1 №2192,
+# слово владельца 2026-12-12: «both archives plus common SHA256SUMS, gate on
+# real draft before publication»). Ограничение среды названо прямо: живого
+# черновика релиза здесь НЕТ, и прогон `--draft` на настоящем черновике этим
+# тестом не доказывается -- первый живой замер делает черновик 0.1.15.
+#
+# ЧТО ПОДСТАВЛЕНО и что нет. Подставлен только `urlopen`: и у скрипта, и у
+# стража `check-release-platforms.py`, который скрипт запускает НАСТОЯЩИМ
+# кодом в том же процессе -- он реально ходит в подставной API, реально
+# скачивает SHA256SUMS черновика и реально судит ассеты. Скрипт реально
+# кладёт байты во временный каталог, реально считает sha256 и реально
+# отправляет их в подставной API, где они и хранятся. Проверяются свойства:
+#   СБОРКА ЧЕРНОВИКА: оба архива и исходники в одном черновике; SHA256SUMS
+#     посчитан по байтам, которые ЛЕЖАТ на сервере; prerelease сохранён;
+#     черновик с устаревшими ассетами переиспользуется, ассеты заменяются.
+#   ПУБЛИКАЦИЯ: только по зелёному стражу; красный страж -- публикация не
+#     происходит, черновик остаётся; «вердикта нет» -- то же; без --publish
+#     черновик не публикуется.
+#   ОСТАНОВКИ С ПРИЧИНОЙ: соседний прогон упал; соседний не завершился в
+#     срок; архива нет; GitHub отказал (текст отказа в сообщении); хеш
+#     загруженного не сошёлся с локальным.
+#   ОЖИДАНИЕ: соседний прогон ещё идёт -- ждёт и продолжает.
+#
+# Запуск: python3 scripts/guards/selftest/test-oracle-release.py
+# Выход: 0 -- скрипт исправен, 1 -- сломан (печатает, какое свойство упало).
+
+import contextlib
+import hashlib
+import importlib.util
+import io
+import json
+import os
+import pathlib
+import sys
+import tempfile
+import urllib.error
+
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", newline="\n")
+
+HERE = pathlib.Path(__file__).resolve().parent
+REPO_ROOT = HERE.parents[2]
+
+
+def public(releases):
+    """Releases as the API returns them: no stored bytes."""
+    return [{**r, "assets": [{k: v for k, v in a.items() if not k.startswith("_")} for a in r["assets"]]}
+            for r in releases]
+
+
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+chain = load("chain_under_test", REPO_ROOT / "scripts" / "release" / "oracle_release.py")
+guard = load("guard_for_chain", chain.GUARD)
+
+FAILED = 0
+CASES = 0
+
+
+def ok(text):
+    global CASES
+    CASES += 1
+    print("  ok: %s" % text)
+
+
+def bad(text):
+    global CASES, FAILED
+    CASES += 1
+    FAILED = 1
+    print("  ПРОВАЛ: %s" % text, file=sys.stderr)
+
+
+class Reply:
+    def __init__(self, body):
+        self.body = body.encode("utf-8") if isinstance(body, str) else body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+    def read(self):
+        return self.body
+
+
+class Refused(urllib.error.HTTPError):
+    """A refusal in the shape urlopen raises, so the guard's own handler sees it."""
+
+    def __init__(self, code, body):
+        urllib.error.HTTPError.__init__(self, "https://api.github.com/refused", code, "refused",
+                                        None, io.BytesIO(body.encode("utf-8")))
+
+
+REPO = "example/nova"
+SHA = "0" * 39 + "1"
+VER = "0.1.99"
+TAG = "oracle-v" + VER
+FILES = {"nova-oracle-%s-linux-x86_64.tar.gz" % VER: b"linux archive bytes\x00\x01",
+         "nova-oracle-%s-windows-x86_64.zip" % VER: b"windows archive bytes\x00\x02",
+         "nova-oracle-%s-src.tar.gz" % VER: b"sources bytes\x00\x03"}
+
+
+class GitHub:
+    """The part of the GitHub API the chain and the guard use, with a memory."""
+
+    def __init__(self):
+        self.releases = []
+        self.next_id = 100
+        self.runs = {chain.LINUX_WORKFLOW: [], chain.WINDOWS_WORKFLOW: []}
+        self.log = []
+        self.refuse = {}          # (method, url substring) -> (code, body)
+        self.drop_upload = None   # an upload of this name succeeds but stores nothing
+        self.uploads = 0
+        self.refuse_release_list_after_uploads = False
+        self.time = 0
+
+    def run(self, workflow, status, conclusion=None, event="push"):
+        self.next_id += 1
+        self.runs[workflow].append({"id": self.next_id, "status": status, "conclusion": conclusion,
+                                    "head_sha": SHA, "event": event, "html_url": "https://ci/%d" % self.next_id})
+
+    def __call__(self, request, timeout=None):
+        import urllib.parse
+        url = request.full_url
+        parsed = urllib.parse.urlsplit(url)
+        method = request.get_method()
+        query = urllib.parse.parse_qs(parsed.query)
+        authorized = request.get_header("Authorization") is not None
+        for (m, piece), (code, body) in list(self.refuse.items()):
+            if m == method and piece in url:
+                raise Refused(code, body)
+        body = request.data
+        log = lambda note="": self.log.append("%s %s%s" % (method, parsed.path, note))  # noqa: E731
+
+        if "/actions/workflows/" in url and "/runs" in parsed.path:
+            workflow = parsed.path.split("/workflows/")[1].split("/runs")[0]
+            return Reply(json.dumps({"workflow_runs": self.runs.get(workflow, [])}))
+        if method == "GET" and parsed.path.endswith("/releases"):
+            if self.refuse_release_list_after_uploads and self.uploads >= 3:
+                raise Refused(403, '{"message":"rate limit"}')
+            return Reply(json.dumps(public(self.releases if authorized else
+                                            [r for r in self.releases if not r["draft"]])))
+        if method == "GET" and "/releases/tags/" in parsed.path:
+            tag = parsed.path.split("/tags/")[1]
+            found = [r for r in self.releases if r["tag_name"] == tag and not r["draft"]]
+            if not found:
+                raise Refused(404, '{"message":"Not Found"}')
+            return Reply(json.dumps(public(found)[0]))
+        if method == "POST" and parsed.path.endswith("/releases"):
+            self.next_id += 1
+            release = {"id": self.next_id, "tag_name": json.loads(body)["tag_name"], "draft": True,
+                       "prerelease": True, "assets": [],
+                       "upload_url": "https://uploads.github.com/repos/%s/releases/%s/assets{?name,label}"
+                                     % (REPO, self.next_id)}
+            self.releases.append(release)
+            log(" -> draft %d" % release["id"])
+            return Reply(json.dumps(release))
+        if "/releases/assets/" in parsed.path and method == "DELETE":
+            asset_id = int(parsed.path.rsplit("/", 1)[1])
+            for release in self.releases:
+                release["assets"] = [a for a in release["assets"] if a["id"] != asset_id]
+            return Reply("")
+        if parsed.netloc == "uploads.github.com" and method == "POST":
+            release_id = int(parsed.path.split("/releases/")[1].split("/assets")[0])
+            release = next(r for r in self.releases if r["id"] == release_id)
+            name = query["name"][0]
+            self.uploads += 1
+            # The answer describes what was sent; a dropped upload is simply not stored.
+            answer = {"id": 0, "name": name, "size": len(body), "state": "uploaded",
+                      "digest": "sha256:" + hashlib.sha256(body).hexdigest()}
+            if self.drop_upload != name:
+                self.next_id += 1
+                answer["id"] = self.next_id
+                answer.update({
+                    "url": "https://api.github.com/repos/%s/releases/assets/%d" % (REPO, self.next_id),
+                    "browser_download_url": None if release["draft"] else "https://dl/%s" % name,
+                    "_bytes": body})
+                release["assets"].append(dict(answer))
+            asset = answer
+            return Reply(json.dumps({k: v for k, v in asset.items() if not k.startswith("_")}))
+        if "/releases/assets/" in parsed.path and method == "GET":
+            asset_id = int(parsed.path.rsplit("/", 1)[1])
+            for release in self.releases:
+                for asset in release["assets"]:
+                    if asset["id"] == asset_id:
+                        return Reply(asset["_bytes"])
+            raise Refused(404, '{"message":"Not Found"}')
+        if method == "PATCH" and "/releases/" in parsed.path:
+            release_id = int(parsed.path.rsplit("/", 1)[1])
+            release = next(r for r in self.releases if r["id"] == release_id)
+            release.update(json.loads(body))
+            log(" -> draft=%s prerelease=%s" % (release["draft"], release["prerelease"]))
+            return Reply(json.dumps(public([release])[0]))
+        raise AssertionError("неожиданный запрос: %s %s" % (method, url))
+
+
+def with_stubs(gh, **overrides):
+    chain.urllib.request.urlopen = gh
+    guard.urllib.request.urlopen = gh
+    os.environ["GITHUB_TOKEN"] = "selftest-token"
+    saved = (chain.POLL_SECONDS_OVERRIDE, chain.WAIT_MINUTES)
+    chain.POLL_SECONDS_OVERRIDE = overrides.get("poll", 0)
+    chain.WAIT_MINUTES = overrides.get("wait_minutes", chain.WAIT_MINUTES)
+    return saved
+
+
+def restore(saved):
+    chain.POLL_SECONDS_OVERRIDE, chain.WAIT_MINUTES = saved
+
+
+def run(argv):
+    out, err = io.StringIO(), io.StringIO()
+    saved_argv, saved_out, saved_err = sys.argv, sys.stdout, sys.stderr
+    sys.argv = [str(REPO_ROOT / "scripts" / "release" / "oracle_release.py")] + argv
+    try:
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = chain.main()
+    except Exception as error:                 # a broken chain must not break the test
+        print("скрипт упал: %r" % (error,), file=sys.stderr)
+        rc = "CRASH"
+    finally:
+        sys.argv, sys.stdout, sys.stderr = saved_argv, saved_out, saved_err
+    return rc, out.getvalue(), err.getvalue()
+
+
+def stage(tmp):
+    directory = pathlib.Path(tmp) / "release"
+    directory.mkdir(exist_ok=True)
+    for name, data in FILES.items():
+        (directory / name).write_bytes(data)
+    return directory
+
+
+def fresh_runs(gh):
+    gh.run(chain.LINUX_WORKFLOW, "completed", "success")
+    gh.run(chain.WINDOWS_WORKFLOW, "completed", "success")
+
+
+ATTACH = ["attach", "--repo", REPO, "--tag", TAG]
+WAIT = ["wait", "--repo", REPO, "--sha", SHA]
+
+
+def case(title, argv, expect_rc, needle, gh, tmp=None, in_text=None, staged=True, **overrides):
+    """One run of the chain. `tmp` is staged with the three archives unless told not to."""
+    saved = with_stubs(gh, **overrides)
+    try:
+        if tmp is None:
+            directory = None                      # `wait` takes no --dir
+        else:
+            directory = str(stage(tmp) if staged else pathlib.Path(tmp) / "release")
+        rc, out, err = run(argv + (["--dir", directory] if directory else []))
+    finally:
+        restore(saved)
+    text = out + err
+    good = rc == expect_rc and all(n in text for n in ([needle] if isinstance(needle, str) else needle))
+    if in_text is not None:
+        good = good and all(n in text for n in in_text)
+    if good:
+        ok("%s -- код %d" % (title, expect_rc))
+    else:
+        bad("%s: ожидался код %d и %r, получен код %s; вывод: %s" % (title, expect_rc, needle, rc, text.strip()[:600]))
+    return rc, out, err
+
+
+def release_of(gh):
+    return gh.releases[0] if gh.releases else None
+
+
+def names(gh):
+    return sorted(a["name"] for a in release_of(gh)["assets"]) if gh.releases else []
+
+
+def sums_lines(gh):
+    asset = next(a for a in release_of(gh)["assets"] if a["name"] == "SHA256SUMS")
+    return asset["_bytes"].decode().splitlines()
+
+
+def expect_still_draft(title, gh, gh_ok=True):
+    release = release_of(gh)
+    if release and release["draft"] and release["prerelease"] and not any("PATCH" in l for l in gh.log):
+        ok("%s -- черновик остался, публикация не вызывалась" % title)
+    else:
+        bad("%s: черновик опубликован или потерян: %s; журнал %s" % (title, release and (release["draft"], release["prerelease"]), gh.log))
+
+
+print("== сборка черновика ==")
+gh = GitHub(); fresh_runs(gh)
+tmp = tempfile.mkdtemp(prefix="test-oracle-release.")
+rc, out, err = case("полная цепочка с публикацией", ATTACH + ["--publish"], 0, "published with both archives", gh, tmp)
+rel = release_of(gh)
+if rc == 0 and rel and rel["draft"] is False and rel["prerelease"] is True and \
+        names(gh) == sorted(list(FILES) + ["SHA256SUMS"]):
+    ok("опубликован один релиз: prerelease сохранён, три архива и SHA256SUMS")
+else:
+    bad("релиз не таков, как ожидалось: %s %s" % (rel and (rel["draft"], rel["prerelease"]), names(gh)))
+want = sorted("%s  %s" % (hashlib.sha256(data).hexdigest(), name) for name, data in FILES.items())
+if sorted(sums_lines(gh)) == want:
+    ok("SHA256SUMS посчитан по байтам, которые лежат на сервере")
+else:
+    bad("SHA256SUMS расходится с байтами на сервере: %s" % sums_lines(gh))
+
+gh = GitHub(); fresh_runs(gh)
+case("без --publish черновик не публикуется", ATTACH, 0, "publication not requested", gh, tempfile.mkdtemp(prefix="test-oracle-release."))
+if release_of(gh) and release_of(gh)["draft"]:
+    ok("без --publish релиз остаётся черновиком")
+else:
+    bad("без --publish релиз не черновик")
+
+gh = GitHub(); fresh_runs(gh)
+tmp = pathlib.Path(tempfile.mkdtemp(prefix="test-oracle-release."))
+gh.next_id += 1
+stale = [{"id": 7, "name": name, "state": "uploaded"} for name in list(FILES) + ["SHA256SUMS"]]
+gh.releases.append({"id": gh.next_id, "tag_name": TAG, "draft": True, "prerelease": True, "assets": stale,
+                    "upload_url": "https://uploads.github.com/repos/%s/releases/%d/assets{?name,label}" % (REPO, gh.next_id)})
+case("черновик с устаревшими ассетами переиспользуется", ATTACH + ["--publish"], 0, "reusing draft release", gh, str(tmp))
+if sorted(names(gh)) == sorted(list(FILES) + ["SHA256SUMS"]) and len(release_of(gh)["assets"]) == 4 and len(gh.releases) == 1:
+    ok("устаревшие ассеты заменены, второго черновика нет")
+else:
+    bad("устаревшие ассеты не заменены: %s; черновиков %d" % (names(gh), len(gh.releases)))
+
+print("== публикация только по зелёному стражу ==")
+gh = GitHub(); fresh_runs(gh); gh.drop_upload = "nova-oracle-%s-windows-x86_64.zip" % VER
+case("страж красен на черновике (Windows не лёг на сервер)", ATTACH + ["--publish"], 1,
+     "the guard did not pass on the draft", gh, tempfile.mkdtemp(prefix="test-oracle-release."),
+     in_text=["the draft has no nova-oracle-%s-windows-x86_64.zip" % VER])
+expect_still_draft("страж красен", gh)
+
+gh = GitHub(); fresh_runs(gh); gh.refuse_release_list_after_uploads = True
+case("страж без вердикта на черновике", ATTACH + ["--publish"], 1, "(exit 2): nothing is published", gh,
+     tempfile.mkdtemp(prefix="test-oracle-release."), in_text=["no verdict"])
+expect_still_draft("страж без вердикта", gh)
+
+print("== остановки с причиной ==")
+gh = GitHub(); gh.run(chain.LINUX_WORKFLOW, "completed", "success"); gh.run(chain.WINDOWS_WORKFLOW, "completed", "failure")
+case("соседний прогон упал", WAIT, 1, "ended with 'failure', not 'success'", gh)
+if not any(l.startswith("POST") for l in gh.log):
+    ok("после упавшего соседа черновик не создаётся")
+else:
+    bad("после упавшего соседа были запросы: %s" % gh.log)
+
+gh = GitHub(); gh.run(chain.LINUX_WORKFLOW, "completed", "success")
+case("соседний прогон не завершился в срок", WAIT, 1, "gave up waiting", gh, wait_minutes=0)
+
+gh = GitHub(); gh.run(chain.LINUX_WORKFLOW, "in_progress")
+# Сосед должен ЗАВЕРШИТЬСЯ во время ожидания: подставка завершает его на
+# третьем опросе, так что случай проверяет и само ожидание, и продолжение.
+class Late(GitHub):
+    polls = 0
+
+    def __call__(self, request, timeout=None):
+        if "/actions/workflows/" in request.full_url and request.method == "GET":
+            self.polls += 1
+            if self.polls == 3:
+                self.runs[chain.WINDOWS_WORKFLOW][0].update(status="completed", conclusion="success")
+        return GitHub.__call__(self, request, timeout)
+
+gh = Late(); gh.run(chain.LINUX_WORKFLOW, "completed", "success"); gh.run(chain.WINDOWS_WORKFLOW, "in_progress")
+rc, out, err = case("соседний прогон ещё идёт: ждёт и продолжает", WAIT, 0, "both packaging runs", gh, wait_minutes=5)
+if not (rc == 0 and gh.polls >= 3):
+    bad("соседний прогон не ждался: опросов %d" % gh.polls)
+
+gh = GitHub(); fresh_runs(gh)
+tmp = pathlib.Path(tempfile.mkdtemp(prefix="test-oracle-release."))
+(tmp / "release").mkdir()
+for name in list(FILES)[:2]:
+    (tmp / "release" / name).write_bytes(FILES[name])
+case("архива нет", ATTACH, 1, "archive(s) missing or empty", gh, str(tmp), staged=False)
+if not gh.releases:
+    ok("без архива черновик не создаётся")
+else:
+    bad("без архива создан черновик")
+
+gh = GitHub(); fresh_runs(gh)
+gh.refuse[("POST", "/releases")] = (403, '{"message":"Resource not accessible by integration"}')
+case("GitHub отказал в создании релиза: текст отказа в сообщении", ATTACH, 1,
+     ["HTTP 403", "Resource not accessible by integration"], gh, tempfile.mkdtemp(prefix="test-oracle-release."))
+
+gh = GitHub(); fresh_runs(gh)
+gh.refuse[("POST", "/releases")] = (404, '{"message":"Not Found"}')
+case("GitHub отказал 404: текст отказа в сообщении", ATTACH, 1, ["HTTP 404", "Not Found"], gh,
+     tempfile.mkdtemp(prefix="test-oracle-release."))
+
+class Liar(GitHub):
+    """The server reports a digest that is not the hash of what it was sent."""
+
+    def __call__(self, request, timeout=None):
+        reply = GitHub.__call__(self, request, timeout)
+        if request.method == "POST" and "uploads.github.com" in request.full_url and \
+                "windows" in request.full_url:
+            body = json.loads(reply.body.decode())
+            body["digest"] = "sha256:" + "f" * 64
+            reply.body = json.dumps(body).encode()
+        return reply
+
+gh = Liar(); fresh_runs(gh)
+case("хеш на сервере не сошёлся с локальным", ATTACH + ["--publish"], 1, "uploaded bytes hash to", gh,
+     tempfile.mkdtemp(prefix="test-oracle-release."))
+expect_still_draft("хеш не сошёлся", gh)
+
+gh = GitHub(); fresh_runs(gh)
+case("тег не того вида", ["attach", "--repo", REPO, "--tag", "v" + VER], 1, "is not an oracle-vX.Y.Z tag", gh,
+     str(pathlib.Path(tempfile.mkdtemp(prefix="test-oracle-release."))))
+
+gh = GitHub(); fresh_runs(gh)
+saved_token = os.environ.pop("GITHUB_TOKEN", None)
+try:
+    rc, out, err = run(ATTACH + ["--dir", str(stage(tempfile.mkdtemp(prefix="test-oracle-release.")))])
+finally:
+    os.environ["GITHUB_TOKEN"] = "selftest-token"
+if rc == 2 and "no verdict" in err and "GITHUB_TOKEN is not set" in err:
+    ok("без токена -- вердикта нет, код 2")
+else:
+    bad("без токена: код %d, вывод %s" % (rc, (out + err).strip()[:300]))
+CASES += 1
+
+if FAILED == 0:
+    print("селфтест oracle-release: " + str(CASES) + "/" + str(CASES) + " ok")
+    sys.exit(0)
+print("селфтест oracle-release: ЕСТЬ ПРОВАЛЫ", file=sys.stderr)
+sys.exit(1)

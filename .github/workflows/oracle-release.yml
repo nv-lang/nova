@@ -1,0 +1,99 @@
+name: oracle-release
+
+# The release chain of an oracle-v* tag: both archives and one SHA256SUMS into
+# ONE draft GitHub release, the release-platforms guard on that real draft, and
+# publication as a prerelease only when the guard is green
+# (scripts/release/oracle_release.py; registry 221.1 No.2192).
+#
+# WHY `workflow_run`. The two packaging workflows end at different times and
+# GitHub Actions has no `needs` across workflows. This workflow starts when
+# EITHER of them completes; its one job finds the sibling run of the same
+# commit and waits only for that one. Whoever finishes last proceeds at once.
+# The concurrency group is keyed by that commit, so the instance started by
+# the first workflow is cancelled when the second one starts; the job is
+# idempotent for the case that cancellation catches it mid-way (it reuses the
+# draft of the tag and replaces every asset it owns). A workflow on the tag
+# push would instead wait for both runs, and one orchestrator calling both as
+# reusable workflows would move the tag triggers out of the packaging
+# workflows -- the triggers the guard's static half judges.
+#
+# The build steps of the packaging workflows are not touched.
+#
+# RIGHTS. GitHub's own GITHUB_TOKEN; no other secret. This job needs
+# `contents: write` (create the draft release, upload and delete its assets,
+# publish) and `actions: read` (download the artifacts of the two packaging
+# runs). The packaging workflows stay on `contents: read`: the right to write
+# a release belongs to this job alone.
+#
+# Started by hand (workflow_dispatch) the Windows packaging workflow still
+# makes its Actions artifact only: the job below requires the event `push`,
+# so the manual path publishes nothing.
+#
+# NOT MEASURED ON A REAL DRAFT yet: the first live run is the 0.1.15 draft.
+# If the guard is red on the draft, the draft stays for inspection and this
+# workflow fails before publishing.
+on:
+  workflow_run:
+    workflows: [oracle-release-linux, windows-oracle-package]
+    types: [completed]
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: oracle-release-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: true
+
+jobs:
+  attach-and-publish:
+    name: One draft with both archives, guard on the draft, publish on green
+    if: github.event.workflow_run.event == 'push' && startsWith(github.event.workflow_run.head_branch, 'oracle-v')
+    runs-on: ubuntu-22.04
+    timeout-minutes: 150
+    steps:
+      - name: Checkout the tagged commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+
+      - name: Wait for the other packaging run of this commit
+        id: runs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TAG_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          out=$(python3 scripts/release/oracle_release.py wait --repo "$GITHUB_REPOSITORY" --sha "$TAG_SHA")
+          printf '%s\n' "$out"
+          linux=$(printf '%s\n' "$out" | sed -n 's/^oracle-release-linux=//p')
+          windows=$(printf '%s\n' "$out" | sed -n 's/^windows-oracle-package=//p')
+          test -n "$linux" && test -n "$windows"
+          echo "linux=$linux" >> "$GITHUB_OUTPUT"
+          echo "windows=$windows" >> "$GITHUB_OUTPUT"
+
+      - name: Download the Linux archive and the sources
+        uses: actions/download-artifact@v4
+        with:
+          pattern: linux-and-source-*
+          path: dist/release
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.runs.outputs.linux }}
+          merge-multiple: true
+
+      - name: Download the Windows archive
+        uses: actions/download-artifact@v4
+        with:
+          pattern: nova-oracle-*-windows-x86_64-*
+          path: dist/release
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.runs.outputs.windows }}
+          merge-multiple: true
+
+      - name: One draft, common SHA256SUMS, guard on the draft, publish on green
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          set -euo pipefail
+          python3 scripts/release/oracle_release.py attach --repo "$GITHUB_REPOSITORY" --tag "$TAG_NAME" --dir dist/release --publish
