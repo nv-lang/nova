@@ -54330,6 +54330,15 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             self.line(&format!("if ({which} < 0) {{"));
             self.indent += 1;
             self.line(&format!("{dead} = 0;"));
+            if phase == "probe" {
+                // Publication can target this fiber only after a channel
+                // links the first registration.
+                let (token, _) = call0(self, span, &next_id,
+                    method(span, &next_id, ident(span, &next_id, &arbiter), "arm_token"),
+                    vec![], unit_ty())?;
+                let token_c = self.emit_expr(&token)?;
+                self.line(&format!("(void)({token_c});"));
+            }
             let (rewind, _) = call0(self, span, &next_id,
                 method(span, &next_id, ident(span, &next_id, &arbiter), setup),
                 vec![], unit_ty())?;
