@@ -16,6 +16,7 @@ fn excl_marked() Exclusive -> () {}
 fn main() {
     supervised {
         spawn {
+            // nova:expect E_FIBER_UNSAFE_CALL -- the named `excl_marked` is called inside a `spawn` body
             excl_marked()
         }
     }

@@ -20,11 +20,13 @@ module neg.exclusive_boundary_neg_param
 
 fn excl_serve(handler fn() -> ()) Detach -> () {
     detach {
+        // nova:expect E_FIBER_UNSAFE_CALL -- the parameter `handler` has an unbounded row and may carry `Exclusive`
         handler()
     }
 }
 
 fn main() Detach -> () {
     mut excl_order = Vec[int].new()
+    // nova:expect E_FIBER_UNSAFE_ARG -- the closure mutates `excl_order` and is passed to the `detach` boundary
     excl_serve(|| { excl_order.push(1) })
 }

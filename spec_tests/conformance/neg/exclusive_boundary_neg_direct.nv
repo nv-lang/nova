@@ -18,6 +18,7 @@ module neg.exclusive_boundary_neg_direct
 fn main() {
     mut excl_hits = 0
     supervised {
+        // nova:expect E_CONCURRENT_MUT_CAPTURE -- a free `mut` variable of the enclosing scope is written inside the `spawn` body
         spawn {
             excl_hits += 1
         }

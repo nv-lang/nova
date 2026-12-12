@@ -19,12 +19,14 @@ fn main() {
     ro excl_push = || { excl_acc.push(1) }
 
     ro { tx, rx } = Channel[fn() -> ()].new(4)
+    // nova:expect E_FIBER_UNSAFE_CALL -- the channel's element row does not forbid `Exclusive`
     tx.send(excl_push)
     tx.close()
 
     supervised {
         spawn {
             while Some(excl_f) = rx.recv() {
+                // nova:expect E_FIBER_UNSAFE_CALL -- the received `excl_f` is called inside a `spawn` body, its row unproven
                 excl_f()
             }
         }

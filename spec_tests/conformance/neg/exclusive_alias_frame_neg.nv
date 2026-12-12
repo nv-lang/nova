@@ -19,6 +19,7 @@ fn excl_caller() {
     ro excl_g = || { excl_acc += 1 }
     supervised {
         spawn {
+            // nova:expect E_FIBER_UNSAFE_CALL -- the closure `excl_g` mutates a frame local, so its row carries the `Exclusive` marker
             excl_g()
         }
     }

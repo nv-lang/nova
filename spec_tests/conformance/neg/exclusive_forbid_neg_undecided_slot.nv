@@ -24,5 +24,6 @@ fn excl_clean() -> () {}
 
 fn main() {
     ro excl_slot = ExclUnprovenSlot { task: excl_clean }
+    // nova:expect E_FIBER_UNSAFE_ARG -- the parameter `g` forbids `Exclusive`, and a field of an unbounded row is not proven free of it
     excl_take(excl_slot.task)
 }

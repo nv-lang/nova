@@ -17,6 +17,7 @@ module neg.exclusive_marker_transit_neg
 fn excl_run(g fn() -> ()) {
     supervised {
         spawn {
+            // nova:expect E_FIBER_UNSAFE_CALL -- the parameter `g` has an unbounded row and may carry `Exclusive`
             g()
         }
     }

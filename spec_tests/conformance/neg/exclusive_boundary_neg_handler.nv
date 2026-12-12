@@ -20,6 +20,7 @@ fn main() {
     mut excl_count = 0
     ro excl_handler = fn(_e int) -> never { excl_count = excl_count + 1; panic("boom") }
     supervised {
+        // nova:expect E_FIBER_UNSAFE_CALL -- the handler writes `excl_count`, so its row carries the `Exclusive` marker
         with Fail[int] = excl_handler {
             spawn {
                 println("child")

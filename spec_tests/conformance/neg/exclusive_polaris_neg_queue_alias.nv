@@ -29,6 +29,7 @@ fn ExclTasks mut @drain() {
         ro excl_task = excl_t
         supervised {
             spawn {
+                // nova:expect E_FIBER_UNSAFE_CALL -- `excl_task` comes from a task list, its row unproven, and is called inside a `spawn` body
                 excl_task()
             }
         }

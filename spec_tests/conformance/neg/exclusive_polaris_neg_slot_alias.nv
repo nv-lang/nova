@@ -21,6 +21,7 @@ fn excl_drain(bg ExclSlot) {
     ro excl_task = bg.task
     supervised {
         spawn {
+            // nova:expect E_FIBER_UNSAFE_CALL -- the field `task` of `ExclSlot` has an unbounded row, so its value is unproven
             excl_task()
         }
     }

@@ -16,6 +16,7 @@ fn main() {
     ro excl_push = || { excl_order.push(1) }
 
     ro { tx, rx } = Channel[fn() forbid Exclusive -> ()].new(4)
+    // nova:expect E_FIBER_UNSAFE_CALL -- the channel's element row forbids `Exclusive`, and `excl_push` carries it
     tx.send(excl_push)
     tx.close()
     excl_order.push(2)

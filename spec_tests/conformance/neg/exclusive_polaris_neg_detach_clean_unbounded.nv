@@ -12,6 +12,7 @@ module neg.exclusive_polaris_neg_detach_clean_unbounded
 
 fn excl_serve(handler fn() -> ()) Detach -> () {
     detach {
+        // nova:expect E_FIBER_UNSAFE_CALL -- the parameter `handler` has an unbounded row and may carry `Exclusive`
         handler()
     }
 }

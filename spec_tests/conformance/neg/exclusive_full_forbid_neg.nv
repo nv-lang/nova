@@ -14,6 +14,7 @@ module neg.exclusive_full_forbid_neg
 fn excl_contract(g fn() forbid Exclusive -> ()) {}
 
 fn excl_via_db[E forbid Db](f fn() E -> ()) E -> () {
+    // nova:expect E_FIBER_UNSAFE_ARG -- the parameter `g` forbids `Exclusive`, and the row variable `E` leaves `f` unproven
     excl_contract(f)
 }
 
