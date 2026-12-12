@@ -216,7 +216,7 @@ callable slot needs a declared, checked contract to accept a protected view
 as a `#borrow` argument or receive ownership by valid `#transfer`.
 These contracts are checked separately from effect rows. The guard used
 for a protected field must come from the receiver’s associated `ro`
-mutex field. A borrowed
+field of type `Mutex`. A borrowed
 alias cannot escape in an effect payload.
 
 [D446](decisions/06-concurrency.md#current-d446) ·
