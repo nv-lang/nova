@@ -33,6 +33,7 @@
 #include <stdbool.h>
 #include <stdio.h>    /* fprintf — diagnostics (Nova_Time_after, timer metrics, select_park) */
 #include <stdlib.h>   /* abort/getenv/atexit/malloc/free — Nova_Time_after TLF, timer metrics */
+#include <string.h>   /* memset — clear recycled select result storage */
 /* Plan 44.1 Ф.3-extended: alloca для shuffle order array без VLA
  * (MSVC не поддерживает VLA, но alloca есть на всех toolchain'ах). */
 #ifdef _MSC_VER
@@ -1761,14 +1762,78 @@ typedef struct {
     void*    items[NOVA_SELECT_POOL_CAP];
 } NovaSelectPoolRow;
 
+typedef struct NovaSelectResultFrame {
+    struct NovaSelectResultFrame* parent;
+    void* data;
+    size_t capacity;
+} NovaSelectResultFrame;
+
 typedef struct {
     NovaSelectPoolRow rows[NOVA_SELECT_POOL_ROWS];
+    /* Separate from waiter kinds and statistics. The fiber's rooted context
+     * retains active result frames even when its stack is not scanned. */
+    NovaSelectResultFrame* result_active;
+    NovaSelectResultFrame* result_idle;
 } NovaSelectPool;
 
 static inline NovaSelectPool* nova_select_pool_of_running(void) {
     mco_coro* co = mco_running();
     if (!co) return NULL;               /* main thread: no fiber context */
     return (NovaSelectPool*)((NovaSpawnCtxBase*)mco_get_user_data(co))->_nova_select_pool;
+}
+
+static inline NovaSelectPool* nova_select_pool_ensure(mco_coro* co) {
+    NovaSpawnCtxBase* base = (NovaSpawnCtxBase*)mco_get_user_data(co);
+    if (!base->_nova_select_pool) {
+        base->_nova_select_pool = nova_alloc(sizeof(NovaSelectPool));
+    }
+    return (NovaSelectPool*)base->_nova_select_pool;
+}
+
+/* The emitter supplies a nonempty result union with ordinary C object
+ * alignment. The ordinary thread uses its scanned stack. Fiber storage lives on the
+ * GC heap and is rooted by result_active; the frame remains active through
+ * unlink and the selected arm's use of the payload, including unwind.
+ * nova_alloc has the same maximum alignment guarantee as malloc. */
+static inline void* nova_nvchan_result_enter(void* stack, size_t size) {
+    if (!size) {
+        fputs("nova: empty select result frame\n", stderr);
+        abort();
+    }
+    mco_coro* co = mco_running();
+    if (!co) return stack;
+
+    NovaSelectPool* pool = nova_select_pool_ensure(co);
+    NovaSelectResultFrame* frame = pool->result_idle;
+    pool->result_idle = NULL;
+    if (!frame) {
+        frame = (NovaSelectResultFrame*)nova_alloc(sizeof(*frame));
+    }
+    if (frame->capacity < size) {
+        frame->data = nova_alloc(size);
+        frame->capacity = size;
+    }
+    frame->parent = pool->result_active;
+    pool->result_active = frame;
+    return frame->data;
+}
+
+/* Called in LIFO order after every registered arm has been unlinked. */
+static inline void nova_nvchan_result_leave(void* data) {
+    NovaSelectPool* pool = nova_select_pool_of_running();
+    if (!pool) return;
+
+    NovaSelectResultFrame* frame = pool->result_active;
+    if (!frame || frame->data != data) {
+        fputs("nova: select result frame released out of order\n", stderr);
+        abort();
+    }
+    memset(frame->data, 0, frame->capacity);
+    pool->result_active = frame->parent;
+    frame->parent = NULL;
+    if (!pool->result_idle || pool->result_idle->capacity < frame->capacity) {
+        pool->result_idle = frame;
+    }
 }
 
 /* Observability for the acceptance fixture: how many takes were served
@@ -1812,13 +1877,7 @@ static inline void nova_fn_nvchan_pool_give(nova_int key, void* node) {
     if (!node) return;
     mco_coro* co = mco_running();
     if (!co) return;                    /* not a fiber: nothing to keep it */
-    NovaSpawnCtxBase* base = (NovaSpawnCtxBase*)mco_get_user_data(co);
-    if (!base->_nova_select_pool) {
-        void* p = nova_alloc(sizeof(NovaSelectPool));   /* zeroed */
-        if (!p) return;
-        base->_nova_select_pool = p;
-    }
-    NovaSelectPool* pool = (NovaSelectPool*)base->_nova_select_pool;
+    NovaSelectPool* pool = nova_select_pool_ensure(co);
     NovaSelectPoolRow* free_row = NULL;
     for (int i = 0; i < NOVA_SELECT_POOL_ROWS; i++) {
         NovaSelectPoolRow* r = &pool->rows[i];

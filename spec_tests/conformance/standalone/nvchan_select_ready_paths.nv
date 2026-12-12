@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT nvchan select ready paths ok
+//
+// Plan 244 F.3: ready arms must keep the same results whether or not a
+// wait has already been registered on one of their channels.
+
+module standalone.nvchan_select_ready_paths
+
+import std.concurrency.nvchan.{Chan}
+import std.runtime.runtime
+import std.runtime.sync.{AtomicBoolCell}
+import std.time.duration
+
+fn ready_refill() {
+    ro data = Chan[int].new(1)
+    ro empty = Chan[int].new(1)
+    assert(data.tx.send(1))
+    for expected in 1..129 {
+        select {
+            Some(v) = empty.rx => { assert(false) }
+            Some(v) = data.rx => {
+                assert(v == expected)
+                assert(data.tx.send(v + 1))
+            }
+        }
+    }
+    assert(data.rx.recv() == Some(129))
+    assert(empty.rx.try_recv() == None)
+}
+
+fn ready_with_waiter() -> bool {
+    ro full = Chan[int].new(2)
+    ro other = Chan[int].new(1)
+    ro sent = AtomicBoolCell.new(false)
+    assert(full.tx.send(10))
+    assert(full.tx.send(11))
+    assert(other.tx.send(20))
+    mut picked = 0
+    supervised {
+        spawn {
+            select {
+                full.tx.send(12) => { sent.store(true) }
+            }
+        }
+        mut spins = 0
+        while full.rx.send_waiters() == 0 && spins < 100000 {
+            runtime.yield()
+            spins += 1
+        }
+        assert(full.rx.send_waiters() == 1)
+
+        select {
+            Some(v) = full.rx => { picked = v }
+            Some(v) = other.rx => { picked = v }
+        }
+        if picked == 10 {
+            assert(other.rx.try_recv() == Some(20))
+            assert(full.rx.recv() == Some(11))
+        } else {
+            assert(picked == 20)
+            assert(other.rx.try_recv() == None)
+            assert(full.rx.recv() == Some(10))
+            assert(full.rx.recv() == Some(11))
+        }
+    }
+    assert(sent.load())
+    assert(full.rx.try_recv() == Some(12))
+    assert(full.rx.try_recv() == None)
+    assert(full.rx.send_waiters() == 0)
+    picked == 10
+}
+
+fn closed_and_timer() {
+    ro data = Chan[int].new(1)
+    ro closed = Chan[int].new(1)
+    closed.tx.close()
+    assert(data.tx.send(42))
+    mut picked = 0
+    select {
+        None = closed.rx => { picked = -1 }
+        Some(v) = data.rx => { picked = v }
+    }
+    if picked == -1 {
+        assert(data.rx.try_recv() == Some(42))
+    } else {
+        assert(picked == 42)
+        assert(data.rx.try_recv() == None)
+    }
+
+    ro timer = ChanRx.close_after(1000.to_millis())
+    assert(data.tx.send(43))
+    select {
+        Some(_) = timer => { assert(false) }
+        Some(v) = data.rx => { assert(v == 43) }
+    }
+    // A lost timer arm is closed without delivering its timeout value.
+    assert(timer.recv() == None)
+}
+
+fn main() {
+    ready_refill()
+    mut queued_wins = 0
+    for i in 0..64 {
+        if ready_with_waiter() { queued_wins += 1 }
+    }
+    assert(queued_wins > 8 && queued_wins < 56)
+    closed_and_timer()
+    println("nvchan select ready paths ok")
+}

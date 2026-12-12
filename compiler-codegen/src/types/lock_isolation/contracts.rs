@@ -92,6 +92,7 @@ struct Program<'a, 'm> {
     release: HashSet<Span>,
     unlock: HashSet<Span>,
     waits: HashMap<Span, bool>,
+    atomic_operations: HashSet<Span>,
     projections: &'a HashMap<ExprId, Projection>,
     initializers: &'a HashMap<ExprId, Vec<bool>>,
     iteration_elements: &'a HashMap<ExprId, ResolvedType>,
@@ -176,8 +177,10 @@ impl Body<'_, '_, '_> {
                         // identity, while the copied payload keeps its origins.
                         let copy = self.copies_protected_record(&d.value);
                         let place = (if copy { None } else { self.place(&d.value, &inner) })
-                            .or_else(|| if d.value.id.is_set()
-                                && (copy || matches!(d.value.kind, ExprKind::RecordLit { .. })) {
+                            .or_else(|| if d.value.id.is_set() {
+                                // The binding denotes a single evaluated value even
+                                // when its source is a replaceable projection.
+                                // This identity does not equate it with that source.
                                 Some(Place { root: Origin::Fresh(d.value.id), path: Vec::new() })
                             } else {
                                 None
@@ -340,7 +343,14 @@ impl Body<'_, '_, '_> {
                 inner.held.remove(lock);
             }
         }
-        locals.held.retain(|place, epoch| inner.held.get(place) == Some(epoch));
+        locals.held.retain(|place, epoch| {
+            if let Some(after) = inner.held.get(place) {
+                *epoch = *after;
+                true
+            } else {
+                false
+            }
+        });
         locals.guards.retain(|name, place| inner.guards.get(name) == Some(place));
         locals.places.retain(|name, place| inner.places.get(name) == Some(place));
         for (name, state) in &mut locals.moves {
@@ -515,6 +525,11 @@ impl Body<'_, '_, '_> {
                     crate::ast::TypeDeclKind::Newtype(inner) => self.independently_readable(
                         &ResolvedType::from_type_ref(inner), decl.span, ancestry,
                     ),
+                    crate::ast::TypeDeclKind::NamedTuple(fields) if !decl.consume => {
+                        fields.iter().all(|field| self.independently_readable(
+                            &ResolvedType::from_type_ref(&field.ty), field.span, ancestry,
+                        ))
+                    }
                     crate::ast::TypeDeclKind::Record(fields)
                         if decl.allocation == crate::ast::AllocKind::Value && !decl.consume =>
                     {
@@ -570,7 +585,9 @@ impl Body<'_, '_, '_> {
             ExprKind::Index { obj, index } => {
                 let mut value = self.expr(obj, locals);
                 value.extend(self.expr(index, locals));
-                self.summary.retained.extend(&value);
+                if !self.program.projections.get(&obj.id).is_some_and(|projection| projection.builtin_vec) {
+                    self.summary.retained.extend(&value);
+                }
                 value
             }
             ExprKind::Try(inner) | ExprKind::Bang(inner) => {
@@ -631,12 +648,16 @@ impl Body<'_, '_, '_> {
             }
             ExprKind::If { cond, then, else_, .. } => {
                 self.expr(cond, locals);
-                let mut value = self.block(then, locals);
+                let mut then_state = locals.clone();
+                let mut value = self.block(then, &mut then_state);
+                let mut else_state = locals.clone();
                 value.extend(match else_ {
-                    Some(ElseBranch::Block(block)) => self.block(block, locals),
-                    Some(ElseBranch::If(expr)) => self.expr(expr, locals),
+                    Some(ElseBranch::Block(block)) => self.block(block, &mut else_state),
+                    Some(ElseBranch::If(expr)) => self.expr(expr, &mut else_state),
                     None => Origins::new(),
                 });
+                Self::merge(&mut then_state, &else_state);
+                *locals = then_state;
                 value
             }
             ExprKind::IfLet { pattern, scrutinee, guard, then, else_, .. } => {
@@ -901,7 +922,15 @@ impl Body<'_, '_, '_> {
     }
 
     fn merge(locals: &mut Bindings, branch: &Bindings) {
-        locals.held.retain(|place, epoch| branch.held.get(place) == Some(epoch));
+        let mut divergent_epochs = HashSet::new();
+        locals.held.retain(|place, epoch| {
+            let Some(other_epoch) = branch.held.get(place) else { return false };
+            if epoch != other_epoch {
+                divergent_epochs.insert(*epoch);
+                divergent_epochs.insert(*other_epoch);
+            }
+            true
+        });
         locals.guards.retain(|name, place| branch.guards.get(name) == Some(place));
         locals.places.retain(|name, place| branch.places.get(name) == Some(place));
         locals.guard_results.retain(|id, guard| branch.guard_results.get(id) == Some(guard));
@@ -914,6 +943,11 @@ impl Body<'_, '_, '_> {
             if let Some(inferred) = branch.get(key) {
                 value.extend(inferred);
             }
+            if value.iter().any(|origin| matches!(origin, Origin::View { epoch, .. }
+                if divergent_epochs.contains(epoch)))
+            {
+                value.insert(Origin::ExpiredView);
+            }
         }
     }
 
@@ -924,6 +958,7 @@ impl Body<'_, '_, '_> {
         locals: &mut Bindings,
         lock: Place,
         epoch: ExprId,
+        keep_lock: bool,
     ) -> Option<Origins> {
         let mut callback = Body {
             program: self.program,
@@ -967,7 +1002,13 @@ impl Body<'_, '_, '_> {
         };
         self.synchronous_callbacks.insert(epoch, body_span);
         self.synchronous_callbacks.extend(callback.synchronous_callbacks);
-        scope.held.remove(&lock);
+        if keep_lock {
+            if scope.held.get(&lock) != Some(&epoch) {
+                self.guard_errors.push(body_span);
+            }
+        } else {
+            scope.held.remove(&lock);
+        }
         Self::merge(locals, &scope);
         self.summary.required_locks.extend(callback.summary.required_locks);
         for (site, places) in callback.summary.required_views {
@@ -1134,25 +1175,57 @@ impl Body<'_, '_, '_> {
                     _ => None,
                 };
                 if let (Some(input), Some(lock)) = (input, place.clone()) {
-                    if let Some(result) = self.invoke_literal(input, trailing, locals, lock, site.id) {
+                    if let Some(result) = self.invoke_literal(input, trailing, locals, lock, site.id, false) {
                         return result;
                     }
                 }
             }
         }
-        let values: Vec<_> = args.iter().map(|arg| self.expr(arg.expr(), locals)).collect();
         if let Some(&has_predicate) = target.and_then(|target| self.program.waits.get(&target)) {
             let mutex = args.iter().find(|arg| matches!(arg, CallArg::Named { name, .. } if name == "m"))
                 .or_else(|| args.first().filter(|arg| matches!(arg, CallArg::Item(_))));
+            let predicate = has_predicate.then(|| {
+                args.iter().find(|arg| matches!(arg, CallArg::Named { name, .. } if name == "predicate"))
+                    .or_else(|| args.get(1).filter(|arg| matches!(arg, CallArg::Item(_))))
+            }).flatten();
+            for arg in args {
+                if predicate.is_none_or(|predicate| !std::ptr::eq(arg, predicate)) {
+                    self.expr(arg.expr(), locals);
+                }
+            }
             if let Some(lock) = mutex.and_then(|arg| self.place(arg.expr(), locals)) {
                 self.require_lock(Some(lock.clone()), site.span, locals);
-                self.reacquire(lock, site.id, locals);
+                self.reacquire(lock.clone(), site.id, locals);
+                if has_predicate {
+                    // The predicate may run again after a wait. Existing
+                    // views are stale on that path, while a fresh projection
+                    // is protected by the reacquired epoch.
+                    let predicate = predicate.map(CallArg::expr);
+                    if self.invoke_literal(predicate, trailing, locals, lock, site.id, true).is_none() {
+                        let verified_named = predicate.and_then(|expr| self.program.callees.get(&expr.id))
+                            .and_then(|callee| self.summaries.get(callee))
+                            .is_some_and(|summary| {
+                                !summary.opaque
+                                    && !summary.unknown_lock_requirement
+                                    && summary.required_locks.is_empty()
+                                    && summary.released_locks.is_empty()
+                                    && summary.reacquired_locks.is_empty()
+                            });
+                        if !verified_named {
+                            self.guard_errors.push(predicate.map_or(site.span, |expr| expr.span));
+                        }
+                    }
+                }
             } else {
                 self.guard_errors.push(site.span);
             }
-            if !has_predicate {
-                return Origins::new();
-            }
+            return Origins::new();
+        }
+        let values: Vec<_> = args.iter().map(|arg| self.expr(arg.expr(), locals)).collect();
+        if target.is_some_and(|target| self.program.atomic_operations.contains(&target)) {
+            // These canonical runtime calls take scalar arguments and only
+            // access the cell during the call. They retain no receiver alias.
+            return Origins::new();
         }
         if trailing.is_none() && values.iter().all(Origins::is_empty)
             && target.is_some_and(|target| self.program.std_allocations.contains(&target))
@@ -1524,7 +1597,8 @@ pub(in crate::types) fn check_contracts(
             | ("Vec", "collections/vec/views.nv", "slice")
             | ("Vec", "collections/vec/iter.nv", "iter")
             | ("Vec", "collections/vec/access.nv", "first" | "last" | "get")
-            | ("HashMap", "collections/hash_map/core.nv", "len") => ContainerAccess::View,
+            | ("HashMap", "collections/hash_map/core.nv", "len")
+            | ("Vec", "collections/vec/mutate.nv", "remove") => ContainerAccess::View,
             ("HashMap", "collections/hash_map/core.nv", "iter") => ContainerAccess::HashIter,
             // Vec mutations do not dispatch a user-supplied equality, hash,
             // or comparison routine. Argument graphs are checked below.
@@ -1542,6 +1616,12 @@ pub(in crate::types) fn check_contracts(
         acquire: operation("Mutex", "lock"),
         release: operation("Mutex", "unlock"),
         unlock: operation("MutexGuard", "unlock"),
+        atomic_operations: runtime.iter().filter_map(|fd| {
+            let receiver = fd.receiver.as_ref()?;
+            (matches!(receiver.type_name.as_str(), "AtomicIntCell" | "AtomicBoolCell")
+                && matches!(fd.name.as_str(), "load" | "store" | "fetch_add" | "exchange_if"))
+                .then_some(fd.span)
+        }).collect(),
         waits: runtime.iter().filter_map(|fd| {
             let receiver = fd.receiver.as_ref()?;
             let first = fd.params.first()?;

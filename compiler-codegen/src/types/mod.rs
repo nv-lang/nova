@@ -4597,6 +4597,7 @@ struct TypeCheckCtx<'a> {
     /// not yet consumed by codegen (U.4.3), so byte-identical.
     resolved_callees: std::cell::RefCell<HashMap<crate::ast::ExprId, Span>>,
     lock_associations: lock_isolation::Associations,
+    stdlib_files: &'a HashMap<crate::diag::FileId, std::path::PathBuf>,
     lock_projections: std::cell::RefCell<HashMap<crate::ast::ExprId, lock_isolation::Projection>>,
     lock_initializers: std::cell::RefCell<HashMap<crate::ast::ExprId, Vec<bool>>>,
     lock_iteration_elements: std::cell::RefCell<HashMap<crate::ast::ExprId, ResolvedType>>,
@@ -5614,6 +5615,7 @@ impl<'a> TypeCheckCtx<'a> {
             // Plan 172.1 U.3.4: empty callee channel; filled during the check walk.
             resolved_callees: std::cell::RefCell::new(HashMap::new()),
             lock_associations: HashMap::new(),
+            stdlib_files: &module.stdlib_files,
             lock_projections: std::cell::RefCell::new(HashMap::new()),
             lock_initializers: std::cell::RefCell::new(HashMap::new()),
             lock_iteration_elements: std::cell::RefCell::new(HashMap::new()),
@@ -19936,7 +19938,8 @@ impl<'a> TypeCheckCtx<'a> {
         let id = call.id;
         if self.lock_associations.is_empty()
             || !id.is_set()
-            || !matches!(&callee.kind, ExprKind::Member { name, .. } if name == "with_lock")
+            || !matches!(&callee.kind, ExprKind::Member { name, .. }
+                if matches!(name.as_str(), "with_lock" | "wait_until"))
         {
             return;
         }
@@ -21501,10 +21504,22 @@ impl<'a> TypeCheckCtx<'a> {
                     && (!is_call_func || !self.t_provides_method(tname, name))
                 {
                     if let Some(field) = fields.iter().find(|field| field.name == name) {
+                        let builtin_vec = match field.ty.strip_readonly() {
+                            TypeRef::Array(..) => true,
+                            TypeRef::Named { path, span, .. } if path.last().is_some_and(|name| name == "Vec") => {
+                                self.types_get_for_file("Vec", span.file_id).is_some_and(|decl| {
+                                    self.stdlib_files.get(&decl.span.file_id).is_some_and(|source| {
+                                        source.as_path() == std::path::Path::new("collections/vec/core.nv")
+                                    })
+                                })
+                            }
+                            _ => false,
+                        };
                         self.lock_projections.borrow_mut().insert(member_id, lock_isolation::Projection {
                             field: field.span,
                             access: span,
                             readonly: field.readonly,
+                            builtin_vec,
                             role: self.lock_associations.get(&field.span).copied(),
                         });
                     }

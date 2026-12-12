@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT nvchan select registration races ok
+
+module standalone.nvchan_select_registration_races
+
+import std.concurrency.nvchan.{Chan}
+import std.runtime.sync.{AtomicIntCell}
+import std.time.duration
+
+fn await_registration(rx ChanRx[int], done AtomicIntCell) {
+    while rx.recv_waiters() == 0 && done.load() == 0 {
+        1.to_millis().sleep()
+    }
+}
+
+fn cancel_against_offer() {
+    ro channel = Chan[int].new(2)
+    ro other = Chan[int].new(1)
+    ro delivered = AtomicIntCell.new(0)
+    ro done = AtomicIntCell.new(0)
+    ro tok = CancelToken.new()
+    supervised {
+        spawn {
+            supervised(cancel: tok) {
+                select {
+                    Some(v) = channel.rx => {
+                        assert(v == 7)
+                        ro _ = delivered.fetch_add(1)
+                    }
+                    Some(_) = other.rx => { panic("unused receive arm fired") }
+                }
+            }
+            done.store(1)
+        }
+        spawn {
+            await_registration(channel.rx, done)
+            assert(channel.tx.send(7))
+        }
+        spawn {
+            await_registration(channel.rx, done)
+            tok.cancel("race after registration")
+        }
+    }
+    assert(delivered.load() <= 1)
+    assert(channel.rx.recv_waiters() == 0 && other.rx.recv_waiters() == 0)
+    ro _ = channel.rx.try_recv()
+    assert(channel.tx.send(8))
+    assert(channel.rx.recv() == Some(8))
+}
+
+fn close_against_registration() {
+    ro channel = Chan[int].new(1)
+    ro observed = AtomicIntCell.new(0)
+    supervised {
+        spawn {
+            select {
+                None = channel.rx => { ro _ = observed.fetch_add(1) }
+            }
+        }
+        spawn { channel.tx.close() }
+    }
+    assert(observed.load() == 1)
+    assert(channel.rx.recv_waiters() == 0)
+}
+
+fn timer_against_offer() {
+    ro channel = Chan[int].new(1)
+    ro timer = ChanRx.close_after(1.to_millis())
+    ro observed = AtomicIntCell.new(0)
+    supervised {
+        spawn {
+            select {
+                Some(v) = channel.rx => {
+                    assert(v == 7)
+                    ro _ = observed.fetch_add(1)
+                }
+                Some(v) = timer => {
+                    assert(v == 1)
+                    ro _ = observed.fetch_add(1)
+                }
+            }
+        }
+        spawn { assert(channel.tx.send(7)) }
+    }
+    assert(observed.load() == 1)
+    assert(channel.rx.recv_waiters() == 0 && timer.recv_waiters() == 0)
+}
+
+fn main() {
+    for _ in 0..16 {
+        cancel_against_offer()
+        close_against_registration()
+        timer_against_offer()
+    }
+    print("nvchan select registration races ok")
+}

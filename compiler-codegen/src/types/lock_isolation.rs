@@ -139,6 +139,7 @@ pub(super) struct Projection {
     pub field: Span,
     pub access: Span,
     pub readonly: bool,
+    pub builtin_vec: bool,
     pub role: Option<FieldRole>,
 }
 

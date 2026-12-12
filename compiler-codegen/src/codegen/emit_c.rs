@@ -54136,29 +54136,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         ((hash >> 1) as i64) | 1
     }
 
-    /// Emit `select { ... }` over `std.concurrency.nvchan` channels —
-    /// Plan 244 Ф.2 (D94, D414 §3). The compiler only unfolds the form;
-    /// everything about the channels lives in the `.nv` layer:
-    ///
-    /// ```text
-    /// arms = pool_take(SelectArms) or SelectArms.new()      // pooled like the waiters
-    /// w0   = pool_take(kind) or a fresh record;  rx0.select_value(w0, arms, 0, g0, kind)
-    /// w1   = ...;                                tx1.select_send(w1, arms, 1, v1, g1, kind)
-    /// defer { w0.leave(-1, ch0); w1.leave(-1, ch1) }     // a cancelled park
-    /// arms.start()
-    /// while arms.next() gives an arm: probe it once, in shuffled order
-    /// which = arms.finish(which, dead, has_default)       // `_` arm or the park
-    /// leave(w, which, ch) for every arm; a spent waiter goes back to the pool
-    /// if which == 0 { v = w0.unwrap(); <body> } else if ...
-    /// leave(w, -1, ch) for every arm: the winner's waiter is pooled too
-    /// ```
-    ///
-    /// The waiter comes from the running fiber's pool (channels.h
-    /// `nova_fn_nvchan_pool_take` / `_give`): the runtime keeps an opaque
-    /// pointer and this emitter, which knows the monomorphic C type, casts
-    /// it — Nova has no cast from `*()` to a record. Channel expressions
-    /// and send values are evaluated once, up front, as in the runtime
-    /// path. Every arm that lost is unregistered before any arm body runs.
+    /// Emit nvchan select using a shared arbiter and a typed result frame.
+    /// The channel owns linked registrations. The emitter retains their
+    /// identity and ensures unlink precedes release of the result frame.
     fn emit_select_nvchan(&mut self, arms: &[crate::ast::SelectArm]) -> Result<String, String> {
         use crate::ast::{CallArg, Expr, ExprKind, ExprId, SelectOp};
         use crate::types::ResolvedType;
@@ -54200,396 +54180,309 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             ck.resolved_types.insert(c.id, ret);
             Ok((c, c_ty))
         }
-        // `leave` unlinks the waiter and returns 1 when it is spent; then it
-        // goes back to the fiber's pool. The cast of the opaque pointer is
-        // made here, in C the emitter writes itself.
-        fn release(
-            ck: &mut CEmitter,
-            w: &str,
-            ch_tmp: &str,
-            won: &str,
-            key: i64,
-            waiter_c_type: &str,
-        ) {
-            let leave_sym = format!(
-                "{}_method_leave",
-                waiter_c_type.trim_end_matches('*').strip_prefix("Nova_").unwrap_or(waiter_c_type)
-            );
-            ck.line(&format!(
-                "if ({}({}, {}, {}.ch)) {{ nova_fn_nvchan_pool_give({}, (void*)({})); }}",
-                leave_sym, w, won, ch_tmp, key, w
-            ));
+        struct ArmInput {
+            channel: String,
+            enabled: String,
+            linked: String,
+            suffix: &'static str,
+            arg: Option<(String, ResolvedType)>,
+            payload: Option<(String, String)>,
         }
+
         let next_id = std::cell::Cell::new(0xF000_0000);
         let has_default = arms.iter().any(|a| matches!(a.op, SelectOp::Default));
         let int_ty = ResolvedType::Scalar { width: 64, signed: true, wide_default: true };
-        let unit_ty = || ResolvedType::Named { name: "nova_unit".to_string(), module: vec![], args: vec![] };
-
+        let unit_ty = || ResolvedType::Unit;
         let result_tmp = self.fresh_tmp_named("sel");
-        self.line(&format!("nova_unit {};", result_tmp));
-        self.var_types.insert(result_tmp.clone(), "nova_unit".to_string());
+        self.line(&format!("nova_unit {} = NOVA_UNIT;", result_tmp));
+        self.var_types.insert(result_tmp.clone(), "nova_unit".into());
 
-        // Guards first: a false guard disables its arm for the whole select.
-        let mut guard_tmps: Vec<String> = Vec::new();
+        let mut guards = Vec::with_capacity(arms.len());
         for arm in arms {
-            let tmp = self.fresh_tmp_named("sel_guard");
-            let g_c = match &arm.guard {
+            let code = match &arm.guard {
                 Some(g) => self.emit_expr(g)?,
-                None => "1".to_string(),
+                None => "1".into(),
             };
-            self.line(&format!("int {} = ({}) ? 1 : 0;", tmp, g_c));
-            self.var_types.insert(tmp.clone(), "nova_int".to_string());
-            guard_tmps.push(tmp);
+            let name = self.fresh_tmp_named("sel_enabled");
+            self.line(&format!("volatile nova_bool {name} = ({code}) ? 1 : 0;"));
+            self.var_types.insert(name.clone(), "nova_bool".into());
+            guards.push(name);
         }
 
-        let arms_tmp = self.fresh_tmp_named("sel_arms");
-        let begin = synth(span, &next_id, ExprKind::Path(vec![
-            "SelectArms".into(), "new".into(),
-        ]));
-        let begin_ty = self.resolved_type_to_c(&ResolvedType::Named {
-            name: "SelectArms".to_string(), module: vec![], args: vec![],
-        })?;
-        let begin_call = synth(span, &next_id, ExprKind::Call {
-            func: Box::new(begin),
-            args: Vec::new(),
-            trailing: None,
-        });
-        let begin_rt = ResolvedType::Named {
-            name: "SelectArms".to_string(), module: vec![], args: vec![],
-        };
-        self.resolved_types.insert(begin_call.id, begin_rt);
-        // The arbiter comes from the fiber's pool too: it owns a mutex and
-        // a condvar, the dearer part of a `select`.
-        let arms_key = Self::nvchan_waiter_key("Nova_SelectArms");
-        self.var_types.insert(arms_tmp.clone(), begin_ty.clone());
-        self.line(&format!(
-            "{} {} = ({})nova_fn_nvchan_pool_take({});",
-            begin_ty, arms_tmp, begin_ty, arms_key
-        ));
-        self.line(&format!("if (!{}) {{", arms_tmp));
-        self.indent += 1;
-        let begin_c = self.emit_expr(&begin_call)?;
-        self.line(&format!("{} = {};", arms_tmp, begin_c));
-        self.line(&format!("({})->kind = {};", arms_tmp, arms_key));
-        self.indent -= 1;
-        self.line("}");
-        self.line(&format!("if (({})->kind != {}) {{", arms_tmp, arms_key));
-        self.indent += 1;
-        self.line(
-            "nv_panic(nova_str_from_cstr(\"select: a pooled arbiter came back as another kind\"));",
-        );
-        self.indent -= 1;
-        self.line("}");
-
-        // The wake token, once per select, before any arm can register:
-        // a waker reads it under its channel's lock, taken after this.
-        {
-            let (tok, _) = call0(self, span, &next_id, method(span, &next_id, ident(span, &next_id, &arms_tmp), "arm_token"), Vec::new(), unit_ty())?;
-            let tok_c = self.emit_expr(&tok)?;
-            self.line(&format!("(void)({});", tok_c));
-        }
-
-        // One waiter per channel arm; channel arms are numbered in arm order.
-        let mut waiters: Vec<Option<String>> = Vec::with_capacity(arms.len());
-        // Each arm's channel, evaluated once into a temporary: the probe
-        // and the cleanup take the channel as an argument.
-        let mut chan_tmps: Vec<Option<String>> = Vec::with_capacity(arms.len());
-        // Per arm: its pool kind and the waiter's C type.
-        let mut pool_kinds: Vec<Option<(i64, String)>> = Vec::with_capacity(arms.len());
-        let mut index = 0i64;
+        // The channel and send operand of each arm are evaluated once, before
+        // either pass. The same typed destination is passed to both passes.
+        let frame_type = self.fresh_tmp_named("sel_frame_type");
+        let frame = self.fresh_tmp_named("sel_frame");
+        let mut inputs = Vec::with_capacity(arms.len());
+        let mut fields = Vec::new();
+        let mut null_dst = Vec::new();
         for (i, arm) in arms.iter().enumerate() {
-            // `None = rx` waits for closed+empty, `Some(v) = rx` for a value,
-            // `_ = rx` for either.
-            let (chan, recv, register, value): (&Expr, bool, &str, Option<Box<Expr>>) = match &arm.op {
-                SelectOp::Recv { chan, binding, none_arm, .. } => {
-                    let register = if *none_arm {
-                        "select_closed"
-                    } else if binding.as_deref().is_some_and(|b| b != "_") {
-                        "select_value"
-                    } else {
-                        "select_any"
-                    };
-                    (chan, true, register, None)
-                }
-                SelectOp::Send { chan, value } => (chan, false, "select_send", Some(value.clone())),
+            let (expr, recv, suffix) = match &arm.op {
+                SelectOp::Recv { chan, none_arm: true, .. } => (chan, true, "closed"),
+                SelectOp::Recv { chan, binding: Some(_), .. } => (chan, true, "value"),
+                SelectOp::Recv { chan, .. } => (chan, true, "any"),
+                SelectOp::Send { chan, .. } => (chan, false, "send"),
                 SelectOp::Default => {
-                    waiters.push(None);
-                    chan_tmps.push(None);
-                    pool_kinds.push(None);
+                    inputs.push(None);
                     continue;
                 }
             };
-            let element = self.nvchan_select_arm(chan, recv).ok_or_else(|| {
-                "select: a `std.concurrency.nvchan` channel arm cannot be mixed with a `Channel` arm in one select".to_string()
-            })?;
-            let waiter_ty = ResolvedType::Named {
-                name: if recv { "SelectRecv" } else { "SelectSend" }.to_string(),
-                module: vec![],
-                args: vec![element.clone()],
+            let element = self.nvchan_select_arm(expr, recv)
+                .ok_or("select: incompatible channel arm")?;
+            let element_c = self.resolved_type_to_c(&element)?;
+            let chan_rt = self.resolved_types.get(&expr.id).cloned()
+                .ok_or("select: channel expression has no resolved type")?;
+            let chan_c = self.resolved_type_to_c(&chan_rt)?;
+            let value_c = self.emit_expr(expr)?;
+            let channel = self.fresh_tmp_named("sel_ch");
+            self.line(&format!("{chan_c} {channel} = {value_c};"));
+            self.var_types.insert(channel.clone(), chan_c);
+            let linked = self.fresh_tmp_named("sel_linked");
+            self.line(&format!("volatile nova_bool {linked} = 0;"));
+            self.var_types.insert(linked.clone(), "nova_bool".into());
+
+            let mut payload = None;
+            let arg = match &arm.op {
+                SelectOp::Send { value, .. } => {
+                    let tmp = self.fresh_tmp_named("sel_send");
+                    let code = self.emit_expr_with_target_type(value, &element_c)?;
+                    self.line(&format!("{element_c} {tmp} = {code};"));
+                    self.var_types.insert(tmp.clone(), element_c);
+                    Some((tmp, element))
+                }
+                SelectOp::Recv { binding: Some(b), .. } if suffix == "value" => {
+                    let dst = self.fresh_tmp_named("sel_dst");
+                    let pointer_ty = ResolvedType::TypedPtr(
+                        crate::ast::PointerModifier::Mut, Box::new(element),
+                    );
+                    self.var_types.insert(dst.clone(), format!("{element_c}*"));
+                    if b == "_" {
+                        null_dst.push((element_c, dst.clone()));
+                    } else {
+                        let field = format!("arm_{i}");
+                        fields.push((element_c.clone(), field.clone(), dst.clone()));
+                        payload = Some((element_c, field));
+                    }
+                    Some((dst, pointer_ty))
+                }
+                _ => None,
             };
-            let chan_rt = self.resolved_types.get(&chan.id).cloned().ok_or_else(|| {
-                "select: the channel expression has no resolved type".to_string()
-            })?;
-            let chan_ty = self.resolved_type_to_c(&chan_rt)?;
-            let chan_c = self.emit_expr(chan)?;
-            let chan_tmp = self.fresh_tmp_named("sel_ch");
-            self.line(&format!("{} {} = {};", chan_ty, chan_tmp, chan_c));
-            self.var_types.insert(chan_tmp.clone(), chan_ty);
-            chan_tmps.push(Some(chan_tmp.clone()));
-
-            // The waiter's kind for the fiber's pool: a hash of its
-            // monomorphic C type, so it names element type AND direction.
-            let ty = self.resolved_type_to_c(&waiter_ty)?;
-            let key = Self::nvchan_waiter_key(&ty);
-
-            // The waiter comes from the fiber's pool, or is fresh: a zeroed
-            // record — the bind below writes every mutable field; `kind`
-            // is written here, once, and never changes.
-            let tmp = self.fresh_tmp_named("sel_w");
-            self.var_types.insert(tmp.clone(), ty.clone());
-            self.line(&format!(
-                "{} {} = ({})nova_fn_nvchan_pool_take({});",
-                ty, tmp, ty, key
-            ));
-            self.line(&format!("if (!{}) {{", tmp));
+            inputs.push(Some(ArmInput {
+                channel, linked, suffix, arg, payload, enabled: guards[i].clone(),
+            }));
+        }
+        let has_frame = !fields.is_empty();
+        if has_frame {
+            self.line("typedef union {");
             self.indent += 1;
-            self.line(&format!(
-                "{} = ({})nova_alloc(sizeof({}));",
-                tmp, ty, ty.trim_end_matches('*')
-            ));
-            self.line(&format!("({})->kind = {};", tmp, key));
-            self.indent -= 1;
-            self.line("}");
-            // A pooled waiter must come back as its own kind: the runtime
-            // keys the list by this number, the record remembers it.
-            self.line(&format!("if (({})->kind != {}) {{", tmp, key));
-            self.indent += 1;
-            self.line(
-                "nv_panic(nova_str_from_cstr(\"select: a pooled waiter came back as another kind\"));",
-            );
-            self.indent -= 1;
-            self.line("}");
-
-            // Bind it to this arm of this `select`.
-            let mut args = vec![
-                ident(span, &next_id, &tmp),
-                ident(span, &next_id, &arms_tmp),
-                lit(span, &next_id, index),
-            ];
-            if let Some(value) = value {
-                args.push(*value);
+            for (ty, field, _) in &fields {
+                self.line(&format!("{ty} {field};"));
             }
-            args.push(ident(span, &next_id, &guard_tmps[i]));
-            args.push(lit(span, &next_id, key));
-            let func = method(span, &next_id, ident(span, &next_id, &chan_tmp), register);
-            let (c, _) = call0(self, span, &next_id, func, args, unit_ty())?;
-            let c_str = self.emit_expr(&c)?;
-            self.line(&format!("(void)({});", c_str));
-            pool_kinds.push(Some((key, ty.clone())));
-            index += 1;
-            waiters.push(Some(tmp));
+            self.indent -= 1;
+            self.line(&format!("}} {frame_type};"));
+            let fallback = self.fresh_tmp_named("sel_fallback");
+            self.line(&format!("{frame_type} {fallback} = {{0}};"));
+            self.line(&format!(
+                "{frame_type}* {frame} = ({frame_type}*)nova_nvchan_result_enter(&{fallback}, sizeof {fallback});"
+            ));
+            self.var_types.insert(frame.clone(), format!("{frame_type}*"));
+            for (ty, field, dst) in fields {
+                self.line(&format!("{ty}* {dst} = &{frame}->{field};"));
+            }
+        }
+        for (ty, dst) in null_dst {
+            self.line(&format!("{ty}* {dst} = NULL;"));
         }
 
-        // The waiter's channel: `ChanRx`/`ChanTx` keep it in their `ch` field.
-        let chan_of = |w: &str| -> Option<String> {
-            waiters.iter().position(|t| t.as_deref() == Some(w)).and_then(|i| chan_tmps[i].clone())
+        let arbiter_ty = ResolvedType::Named {
+            name: "SelectArms".into(), module: vec![], args: vec![],
         };
-        // Cleanup on EVERY exit — a cancelled park throws out of `finish`:
-        // one `defer` of every arm's `leave`. Its result is dropped on
-        // purpose: on that path the waiters are only unregistered, not
-        // pooled. The normal path releases with the winner before any arm
-        // body runs and once more after it; `leave` is idempotent.
-        let mut leave_stmts: Vec<crate::ast::Stmt> = Vec::new();
-        for w in waiters.iter().flatten() {
-            let ch_tmp = chan_of(w).expect("every waiter has its channel");
-            let (c, _) = call0(
-                self,
-                span,
-                &next_id,
-                method(span, &next_id, ident(span, &next_id, w), "leave"),
-                vec![lit(span, &next_id, -1), method(span, &next_id, ident(span, &next_id, &ch_tmp), "ch")],
-                int_ty.clone(),
-            )?;
-            leave_stmts.push(crate::ast::Stmt::Expr(c));
+        let arbiter_c = self.resolved_type_to_c(&arbiter_ty)?;
+        let arbiter = self.fresh_tmp_named("sel_arms");
+        let key = Self::nvchan_waiter_key("Nova_SelectArms");
+        self.var_types.insert(arbiter.clone(), arbiter_c.clone());
+        self.line(&format!(
+            "{arbiter_c} {arbiter} = ({arbiter_c})nova_fn_nvchan_pool_take({key});"
+        ));
+        self.line(&format!("if (!{arbiter}) {{"));
+        self.indent += 1;
+        let (new, _) = call0(self, span, &next_id, synth(span, &next_id,
+            ExprKind::Path(vec!["SelectArms".into(), "new".into()])),
+            Vec::new(), arbiter_ty.clone())?;
+        let new_c = self.emit_expr(&new)?;
+        self.line(&format!("{arbiter} = {new_c};"));
+        self.indent -= 1;
+        self.line("}");
+
+        let which = self.fresh_tmp_named("sel_which");
+        self.var_types.insert(which.clone(), "nova_int".into());
+        self.line(&format!("volatile nova_int {which} = -1;"));
+        let block = |stmts| crate::ast::Block {
+            stmts, trailing: None, span, is_unsafe: false,
+        };
+        let mut leave = Vec::new();
+        for (i, input) in inputs.iter().enumerate() {
+            let Some(input) = input else { continue };
+            let (unlink, _) = call0(self, span, &next_id,
+                method(span, &next_id, ident(span, &next_id, &input.channel), "leave_select"),
+                vec![ident(span, &next_id, &arbiter), lit(span, &next_id, i as i64),
+                    ident(span, &next_id, &input.linked), ident(span, &next_id, &which)],
+                unit_ty())?;
+            leave.push(synth(span, &next_id, ExprKind::If {
+                cond: Box::new(ident(span, &next_id, &input.enabled)),
+                then: block(vec![crate::ast::Stmt::Expr(unlink)]),
+                else_: None,
+            }));
         }
-        let defer_stmt = crate::ast::Stmt::Defer {
-            body: synth(span, &next_id, ExprKind::Block(crate::ast::Block {
-                stmts: leave_stmts,
-                trailing: None,
-                span,
-                is_unsafe: false,
-            })),
+
+        let mut cleanup: Vec<_> = leave.iter().cloned().map(crate::ast::Stmt::Expr).collect();
+        let (recycle, _) = call0(self, span, &next_id,
+            method(span, &next_id, ident(span, &next_id, &arbiter), "recycle"),
+            vec![], int_ty.clone())?;
+        let (give, _) = call0(self, span, &next_id,
+            ident(span, &next_id, "nova_fn_nvchan_pool_give"),
+            vec![lit(span, &next_id, key), ident(span, &next_id, &arbiter)], unit_ty())?;
+        let give_symbol = "nova_fn_nvchan_pool_give";
+        let leave_symbol = "nova_nvchan_result_leave";
+        let registered_give = self.c_literal_extern_fns.insert(give_symbol.into());
+        let registered_leave = self.c_literal_extern_fns.insert(leave_symbol.into());
+        cleanup.push(crate::ast::Stmt::Expr(synth(span, &next_id, ExprKind::If {
+            cond: Box::new(recycle), then: block(vec![crate::ast::Stmt::Expr(give)]),
+            else_: None,
+        })));
+        if has_frame {
+            let (drop_frame, _) = call0(self, span, &next_id, ident(span, &next_id, leave_symbol),
+                vec![ident(span, &next_id, &frame)], unit_ty())?;
+            cleanup.push(crate::ast::Stmt::Expr(drop_frame));
+        }
+        let defer = crate::ast::Stmt::Defer {
+            body: synth(span, &next_id, ExprKind::Block(block(cleanup))),
             outcome_binding: None,
             span,
         };
-        let defer_block = crate::ast::Block {
-            stmts: vec![defer_stmt.clone()],
-            trailing: None,
-            span,
-            is_unsafe: false,
-        };
-        let defer_scope = self.enter_defer_scope(&defer_block, false);
-        self.emit_stmt(&defer_stmt)?;
+        let defer_scope = self.enter_defer_scope(&block(vec![defer.clone()]), false);
+        self.emit_stmt(&defer)?;
 
-        // The immediate pass: the enabled arms in shuffled order, probed
-        // by the selecting fiber itself (D94 rules 2 and 5).
-        let (start, _) = call0(self, span, &next_id, method(span, &next_id, ident(span, &next_id, &arms_tmp), "start"), Vec::new(), unit_ty())?;
-        let start_c = self.emit_expr(&start)?;
-        self.line(&format!("(void)({});", start_c));
-
-        let which_tmp = self.fresh_tmp_named("sel_which");
-        let dead_tmp = self.fresh_tmp_named("sel_dead");
-        let next_tmp = self.fresh_tmp_named("sel_next");
-        let probe_tmp = self.fresh_tmp_named("sel_probe");
-        self.var_types.insert(which_tmp.clone(), "nova_int".to_string());
-        self.var_types.insert(dead_tmp.clone(), "nova_int".to_string());
-        self.line(&format!("nova_int {} = -1;", which_tmp));
-        self.line(&format!("nova_int {} = 0;", dead_tmp));
-        // The TWO-PHASE probe (plan 244, ready-path step 1). Phase A walks
-        // the shuffled order with `try_fire` -- fire-only, NO registration:
-        // a select that finds a ready arm never links a waiter into any
-        // channel (no link/unlink, no position fixups). Only when nothing
-        // fired does phase B re-walk the SAME order with `probe`, which
-        // re-checks under the channel lock and registers the arm for the
-        // park. A dead arm (closed) stays dead between the phases, so
-        // phase B does not recount it.
-        let mut emit_phase = |this: &mut Self,
-                              method_name: &str,
-                              count_dead: bool|
-         -> Result<(), String> {
-            this.line("for (;;) {");
-            this.indent += 1;
-            let (next, _) = call0(this, span, &next_id, method(span, &next_id, ident(span, &next_id, &arms_tmp), "next"), Vec::new(), int_ty.clone())?;
-            let next_c = this.emit_expr(&next)?;
-            this.line(&format!("int {} = {};", next_tmp, next_c));
-            this.line(&format!("if ({} < 0) {{", next_tmp));
-            this.indent += 1;
-            this.line("break;");
-            this.indent -= 1;
-            this.line("}");
-            // Each arm is examined exactly once per phase, in the shuffled
-            // order, when the loop reaches it. Every arm gets a block of
-            // its own: a call's temporaries are declared where the call is
-            // emitted, and a chain of `else if` would nest the later arms'
-            // temporaries inside the earlier arms' blocks.
-            for (idx, w) in waiters.iter().enumerate().filter_map(|(i, w)| w.as_ref().map(|w| (i, w))) {
-                let ch_tmp = chan_of(w).expect("every waiter has its channel");
-                let (probe, _) = call0(
-                    this,
-                    span,
-                    &next_id,
-                    method(span, &next_id, ident(span, &next_id, w), method_name),
-                    vec![method(span, &next_id, ident(span, &next_id, &ch_tmp), "ch")],
-                    int_ty.clone(),
-                )?;
-                this.line(&format!("if ({} == {}) {{", next_tmp, idx));
-                this.indent += 1;
-                let probe_c = this.emit_expr(&probe)?;
-                this.line(&format!("int {} = {};", probe_tmp, probe_c));
-                this.line(&format!("if ({} >= 0) {{", probe_tmp));
-                this.indent += 1;
-                this.line(&format!("{} = {};", which_tmp, probe_tmp));
-                this.indent -= 1;
-                if count_dead {
-                    this.line(&format!("}} else if ({} == -3) {{", probe_tmp));
-                    this.indent += 1;
-                    this.line(&format!("{} += 1;", dead_tmp));
-                    this.indent -= 1;
-                }
-                this.line("}");
-                this.indent -= 1;
-                this.line("}");
-            }
-            this.line(&format!("if ({} >= 0) {{", which_tmp));
-            this.indent += 1;
-            this.line("break;");
-            this.indent -= 1;
-            this.line("}");
-            this.indent -= 1;
-            this.line("}");
-            Ok(())
-        };
-        emit_phase(self, "fire_now", true)?;
-        self.line(&format!("if ({} < 0) {{", which_tmp));
-        self.indent += 1;
-        let (rewind, _) = call0(self, span, &next_id, method(span, &next_id, ident(span, &next_id, &arms_tmp), "rewind"), Vec::new(), unit_ty())?;
-        let rewind_c = self.emit_expr(&rewind)?;
-        self.line(&format!("(void)({});", rewind_c));
-        emit_phase(self, "probe", false)?;
-        self.indent -= 1;
-        self.line("}");
-        let (finish, _) = call0(
-            self,
-            span,
-            &next_id,
-            method(span, &next_id, ident(span, &next_id, &arms_tmp), "finish"),
-            vec![ident(span, &next_id, &which_tmp), ident(span, &next_id, &dead_tmp), lit(span, &next_id, has_default as i64)],
-            int_ty.clone(),
-        )?;
-        let finish_c = self.emit_expr(&finish)?;
-        self.line(&format!("{} = {};", which_tmp, finish_c));
-
-        // Losers are unregistered before the winning arm's body runs; the
-        // ones `leave` reports spent go back to the fiber's pool.
-        for (idx, w) in waiters.iter().enumerate().filter_map(|(i, w)| w.as_ref().map(|w| (i, w))) {
-            let ch_tmp = chan_of(w).expect("every waiter has its channel");
-            let (key, ty) = pool_kinds[idx].clone().expect("every waiter has its kind");
-            release(self, w, &ch_tmp, &which_tmp, key, &ty);
+        for (i, input) in inputs.iter().enumerate() {
+            let Some(input) = input else { continue };
+            let (enable, _) = call0(self, span, &next_id,
+                method(span, &next_id, ident(span, &next_id, &arbiter), "enable"),
+                vec![lit(span, &next_id, i as i64)], unit_ty())?;
+            let code = self.emit_expr(&enable)?;
+            self.line(&format!("if ({}) {{ (void)({code}); }}", input.enabled));
         }
-
-        let mut first = true;
-        for (i, arm) in arms.iter().enumerate() {
-            let cond = match &waiters[i] {
-                Some(_) => format!("({} == {})", which_tmp, i),
-                None => format!("({} == -2)", which_tmp),
-            };
-            let kw = if first { "if" } else { "} else if" };
-            first = false;
-            self.line(&format!("{} ({}) {{", kw, cond));
+        let dead = self.fresh_tmp_named("sel_dead");
+        self.var_types.insert(dead.clone(), "nova_int".into());
+        self.line(&format!("nova_int {dead} = 0;"));
+        for (phase, setup) in [("fire", "start"), ("probe", "rewind")] {
+            // D94: a default replaces registration and parking.
+            if has_default && phase == "probe" {
+                break;
+            }
+            self.line(&format!("if ({which} < 0) {{"));
             self.indent += 1;
-            if let (Some(w), SelectOp::Recv { chan, binding: Some(b), .. }) = (&waiters[i], &arm.op) {
-                if b.as_str() != "_" {
-                    let element = self.nvchan_select_arm(chan, true)
-                        .expect("checked when the arm was registered");
-                    let unwrap = method(span, &next_id, ident(span, &next_id, w), "unwrap");
-                    let unwrap = synth(span, &next_id, ExprKind::Call {
-                        func: Box::new(unwrap),
-                        args: Vec::new(),
-                        trailing: None,
-                    });
-                    let ty = self.resolved_type_to_c(&element)?;
-                    self.resolved_types.insert(unwrap.id, element);
-                    let c = self.emit_expr(&unwrap)?;
-                    self.line(&format!("{} {} = {};", ty, Self::mangle_field_name(b), c));
-                    self.var_types.insert(b.clone(), ty);
+            self.line(&format!("{dead} = 0;"));
+            if phase == "probe" {
+                // Publication can target this fiber only after a channel
+                // links the first registration.
+                let (token, _) = call0(self, span, &next_id,
+                    method(span, &next_id, ident(span, &next_id, &arbiter), "arm_token"),
+                    vec![], unit_ty())?;
+                let token_c = self.emit_expr(&token)?;
+                self.line(&format!("(void)({token_c});"));
+            }
+            let (rewind, _) = call0(self, span, &next_id,
+                method(span, &next_id, ident(span, &next_id, &arbiter), setup),
+                vec![], unit_ty())?;
+            let rewind_c = self.emit_expr(&rewind)?;
+            self.line(&format!("(void)({rewind_c});"));
+            self.line("for (;;) {");
+            self.indent += 1;
+            let (next, _) = call0(self, span, &next_id,
+                method(span, &next_id, ident(span, &next_id, &arbiter), "next"),
+                vec![], int_ty.clone())?;
+            let next_c = self.emit_expr(&next)?;
+            let index = self.fresh_tmp_named("sel_index");
+            self.line(&format!("int {index} = (int)({next_c});"));
+            self.line(&format!("if ({index} < 0) break;"));
+            self.line(&format!("switch ({index}) {{"));
+            self.indent += 1;
+            for (i, input) in inputs.iter().enumerate() {
+                let Some(input) = input else { continue };
+                self.line(&format!("case {i}: {{"));
+                self.indent += 1;
+                let mut args = vec![ident(span, &next_id, &arbiter), lit(span, &next_id, i as i64)];
+                if let Some((arg, ty)) = &input.arg {
+                    let expr = ident(span, &next_id, arg);
+                    self.resolved_types.insert(expr.id, ty.clone());
+                    args.push(expr);
                 }
+                let (probe, _) = call0(self, span, &next_id,
+                    method(span, &next_id, ident(span, &next_id, &input.channel),
+                        &format!("{phase}_{}", input.suffix)),
+                    args, int_ty.clone())?;
+                let probe_c = self.emit_expr(&probe)?;
+                let status = self.fresh_tmp_named("sel_status");
+                self.line(&format!("nova_int {status} = {probe_c};"));
+                self.line(&format!("if ({status} >= 0) {which} = {status};"));
+                self.line(&format!("else if ({status} == -3) ++{dead};"));
+                if phase == "probe" {
+                    self.line(&format!("else if ({status} == -5) {} = 1;", input.linked));
+                }
+                self.line("break;");
+                self.indent -= 1;
+                self.line("}");
             }
-            let block_id = self.enter_defer_scope(&arm.body, false);
-            for stmt in &arm.body.stmts { self.emit_stmt(stmt)?; }
-            // [M-select-arm-trailing-call-dropped]: see the runtime path above.
-            if let Some(tr) = &arm.body.trailing {
-                let v = self.emit_expr(tr)?;
-                self.line(&format!("(void)({});", v));
-            }
-            self.leave_defer_scope(block_id);
             self.indent -= 1;
+            self.line("}");
+            self.line(&format!("if ({which} >= 0) break;"));
+            self.indent -= 1;
+            self.line("}");
+            self.indent -= 1;
+            self.line("}");
         }
-        if !first { self.line("}"); }
-        // The winner's waiter, after its body has read the value.
-        for (idx, w) in waiters.iter().enumerate().filter_map(|(i, w)| w.as_ref().map(|w| (i, w))) {
-            let ch_tmp = chan_of(w).expect("every waiter has its channel");
-            let (key, ty) = pool_kinds[idx].clone().expect("every waiter has its kind");
-            release(self, w, &ch_tmp, "((nova_int)-1LL)", key, &ty);
+        if has_default {
+            self.line(&format!("if ({which} < 0) {which} = -2;"));
+        } else {
+            let (finish, _) = call0(self, span, &next_id,
+                method(span, &next_id, ident(span, &next_id, &arbiter), "finish"),
+                vec![ident(span, &next_id, &which), ident(span, &next_id, &dead),
+                    lit(span, &next_id, 0)],
+                int_ty.clone())?;
+            let finish_c = self.emit_expr(&finish)?;
+            self.line(&format!("{which} = {finish_c};"));
         }
-        // Every arm has left: the arbiter can serve the fiber's next
-        // `select`. Not on an early exit out of an arm body — there the
-        // deferred leave only unregisters, and the arbiter is garbage.
-        self.line(&format!(
-            "if (Nova_SelectArms_method_recycle({})) {{ nova_fn_nvchan_pool_give({}, (void*)({})); }}",
-            arms_tmp, arms_key, arms_tmp
-        ));
-        self.leave_defer_scope(defer_scope);
 
+        // The frame stays rooted through the body, but the channel's access
+        // ends before user code runs. On unwind, the same cleanup covers
+        // each enabled arm that has not completed its leave.
+        for (input, call) in inputs.iter().flatten().zip(&leave) {
+            self.emit_stmt(&crate::ast::Stmt::Expr(call.clone()))?;
+            self.line(&format!("{} = 0;", input.enabled));
+        }
+        for (i, arm) in arms.iter().enumerate() {
+            let winner = if inputs[i].is_some() { i as i64 } else { -2 };
+            let keyword = if i == 0 { "if" } else { "else if" };
+            self.line(&format!("{keyword} ({which} == {winner}) {{"));
+            self.indent += 1;
+            if let Some((ty, field)) = inputs[i].as_ref().and_then(|input| input.payload.as_ref()) {
+                let SelectOp::Recv { binding: Some(binding), .. } = &arm.op else { unreachable!() };
+                self.line(&format!("{ty} {} = {frame}->{field};", Self::mangle_field_name(binding)));
+                self.var_types.insert(binding.clone(), ty.clone());
+            }
+            let body = self.enter_defer_scope(&arm.body, false);
+            for stmt in &arm.body.stmts { self.emit_stmt(stmt)?; }
+            if let Some(tr) = &arm.body.trailing {
+                let code = self.emit_expr(tr)?;
+                self.line(&format!("(void)({code});"));
+            }
+            self.leave_defer_scope(body);
+            self.indent -= 1;
+            self.line("}");
+        }
+        self.leave_defer_scope(defer_scope);
+        if registered_give { self.c_literal_extern_fns.remove(give_symbol); }
+        if registered_leave { self.c_literal_extern_fns.remove(leave_symbol); }
         Ok(result_tmp)
     }
 
