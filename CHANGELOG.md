@@ -13,6 +13,26 @@ its own notes in `docs/dev/`.
 
 ## [Unreleased]
 
+### Changed
+
+- Oracle 0.1.15 reports `E_READONLY_COERCE` when a function returns the
+  readonly view from `str.bytes()` as `[]u8` (D246). The view shares the
+  string's storage, so a mutable result would let callers write into the
+  string. Before 0.1.15, this declaration could pass type checking:
+
+  ```nova
+  fn payload_bytes(s str) -> []u8 => s.bytes()
+  ```
+
+  Return `ro []u8` when callers only need to read the bytes. If callers need
+  to modify the result or the API must keep its `[]u8` return type, return
+  an independent copy with `.bytes().clone()`.
+
+  ```nova
+  fn payload_view(s str) -> ro []u8 => s.bytes()
+  fn payload_copy(s str) -> []u8 => s.bytes().clone()
+  ```
+
 ## [0.1.14] - Unreleased
 
 ### Changed
