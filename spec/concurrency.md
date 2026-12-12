@@ -151,6 +151,28 @@ through a field, the compiler rejects that source.
 
 Scope cleanup follows the [runtime rules](runtime.md). [D188](decisions/03-syntax.md#current-d188) → [D314](decisions/03-syntax.md#current-d314)
 
+## Lock isolation
+
+A protected field belongs to the lock of a particular object instance.
+With one mutex field, that mutex protects the mutable state that requires
+synchronization. With several mutex fields, each protected field has an
+explicit lock association. Initialization and replacement must leave no
+accessible external mutable alias to the protected state.
+
+`mutex.with_lock { || … }` provides protection while the callback runs.
+`consume g = mutex.lock()` provides protection for the lifetime of the
+owned guard. Every use of state or a view derived from it requires the
+corresponding guard to be live on every reachable path. Branches, early
+unlock, ownership transfer, failure and cancellation affect that lifetime.
+
+Checked call contracts preserve borrowing, retention, ownership transfer,
+and result provenance across functions, generic code, protocols, function
+values and module interfaces. A protected value can leave the lock as an
+independent copy, a value proven safe to share, or an ownership transfer
+that leaves valid replacement state before unlock. Copying a handle that
+retains a mutable alias does not create an independent copy.
+[D446](decisions/06-concurrency.md#current-d446)
+
 ## Parallel loops
 
 When a `parallel for` body produces a value of type `T`, the loop

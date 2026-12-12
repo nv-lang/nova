@@ -209,6 +209,10 @@ argument's effects; a guarantee travels only through an explicit bound.
 Several effects in a type argument are written with spaces:
 `Handler[Net Time]`. Oracle has no switch for this: the marker path is the
 only one (`NOVA_EXCLUSIVE` is gone).
+Lock isolation also requires checked borrowing, retention and ownership
+contracts. An effect row that forbids `Exclusive` does not prove that a
+view of protected state stays within the lifetime of its guard.
+
 [D446](decisions/06-concurrency.md#current-d446) ·
 [D493](decisions/04-effects.md#current-d493) · [D63](decisions/04-effects.md#current-d63).
 [Implementation status](concurrency.md).
