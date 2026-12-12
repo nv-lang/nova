@@ -1,7 +1,21 @@
+// Plan 270 F.2 supporting probe: a bare "${c}" interpolation baseline with
+// NO user override at all. Kept for traceability behind the interpolation
+// finding noted in the plan doc.
+//
+// Plan 221.1 (D186 amendment, E_INTERP_NO_DISPLAY) migrated this probe: the
+// anomaly it isolated (a garbage number printed instead of the variant text,
+// the numeric-cast fallback) is now a COMPILE ERROR. `Colour` has no
+// `#impl(Display)`, and Display is opt-in, never auto-derived, so the site
+// that used to print garbage must be refused. See
+// spec/decisions/02-types.md#d186 and №2066.
+//
+// EXPECT_COMPILE_ERROR E_INTERP_NO_DISPLAY
+
 module p270.f2_display_baseline
 import std.io
 type Colour enum Red | Green | Blue(int)
 fn main() Io -> () {
     ro c = Colour.Blue(7)
+    // nova:expect E_INTERP_NO_DISPLAY -- bare `${c}`, no #impl(Display)
     print("${c}")
 }
