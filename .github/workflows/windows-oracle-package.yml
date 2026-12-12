@@ -1,8 +1,15 @@
 name: windows-oracle-package
 
-# Private, manual-only packaging path for the owner-approved Oracle Windows
-# asset. This creates an Actions artifact only: no release, tag, or publication.
+# Packaging path for the Oracle Windows package. It starts on the same tag
+# push as oracle-release-linux.yml (oracle-v*) and can still be started by hand
+# (workflow_dispatch), so the Windows package appears without anybody
+# remembering to ask for it. A release without one of the platforms is not a
+# released release (scripts/guards/check-release-platforms.py).
+# This creates an Actions artifact only: it makes no release and no tag, and
+# publishes nothing by itself.
 on:
+  push:
+    tags: ['oracle-v*']
   workflow_dispatch:
 
 permissions:
@@ -17,9 +24,10 @@ jobs:
       - name: Checkout dispatched revision and submodules
         uses: actions/checkout@v4
         with:
-          # The workflow_dispatch branch picker selects the source ref (main by
-          # default); github.sha is its immutable dispatch-time commit, unlike a
-          # later fetch of a moving branch name.
+          # On a tag push github.sha is the tagged commit. Started by hand, the
+          # workflow_dispatch branch picker selects the source ref (main by
+          # default) and github.sha is its immutable dispatch-time commit,
+          # unlike a later fetch of a moving branch name.
           ref: ${{ github.sha }}
           submodules: recursive
 
