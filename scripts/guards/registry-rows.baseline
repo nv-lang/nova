@@ -1,3 +1,4 @@
+# 2026-12-12, integrator (0.1.15): row 2197 (packages return readonly string bytes under a mutable slice contract, 25 sites, OPEN, blocks the 0.1.15 tag until the packages pass on the released compiler) numbered; rows 2104 -> 2105, max 2196 -> 2197.
 # 2026-12-12, integrator (0.1.15): row 2196 (a return erased an explicit readonly view, D246; CLOSED by a0e907664) numbered; rows 2103 -> 2104, max 2195 -> 2196.
 # 2026-12-12, integrator (0.1.15): row 2195 (the release guard could not download a draft asset: browser_download_url answers 404 for a draft; CLOSED by the authenticated asset API route, proven by the release chain dry run) numbered; rows 2102 -> 2103, max 2194 -> 2195.
 # 2026-12-12, integrator (0.1.15): rows 2193 (a cancel token racing its scope exit leaves the join hanging, residue of 2050, OPEN, blocks the 0.1.15 tag) and 2194 (the is_cleanup frame of a supervised scope silences the throw-site, OPEN P3) numbered; rows 2100 -> 2102, max 2192 -> 2194. One new open tag blocker: 119 == base 119.
@@ -2619,8 +2620,8 @@ gaps=174-208,210-215,653-654,743,1062,1103,1210-1211,1356,1497,1647,1650,1652,16
 # 2026-11-23, landing of task 320 (wake-loss) + runtime-diagnostic cleanup: rows 2023 (task 320 wake-loss; its text also carries the OPEN stolen-work dispatch window) and 2024 (driver sleep close_cb state UAF) numbered by the integrator; rows 1929->1931, max 2020->2024. 2021-2022 were declared gaps= for the E2-b3 convoy; the convoy arrives on top of this landing with its rows 2021/2022 and clears the gap in the same commit; rows 1931->1933 (2021, 2022), max stays 2024.
 # 2026-11-22, door A landing, plan B: row 2020 (novac-gate job-limit vs push-tier budget, both attempts measured)
 # 2026-11-22, convoy e11-2012-e2b3: row 2021 (oracle accepts flat_map_err with an int body, executor wave E2-b3), row 2022 (mirror-sync green no-op, integrator finding at the door A landing)
-rows=2104
-max=2196
+rows=2105
+max=2197
 
 # 2026-11-26, row 2035 filed by the integrator (local GC rebuild lacks LARGE_CONFIG,
 #   diverges from the release artifact; found by the release window answering Canopus):
