@@ -278,5 +278,21 @@
     "lines_sha256": "117f4e684c4f52b51112cb28a4b676d5bca9b8ca6dd47799d86b0466706f7682",
     "reason": "Task 140: the advisory oracle-compat contour keeps the seven oracle-dependent gate-novac guards running in the open; building novac with the Oracle is their explicit input, identical to the pinned nova-gate.yml row.",
     "due": "Dies with the contour: when the pinned-seed driver covers the differential and module tests, carina-oracle-compat.yml is deleted wholesale, not edited."
+  },
+  {
+    "path": "scripts/guards/check-release-note-links.py",
+    "pattern": "oracle-version",
+    "count": 2,
+    "lines_sha256": "c73119d592b8939e57d4f244ca97fe7777b598a4aebce24338798561c9539edb",
+    "reason": "Not an Oracle build or judge: the file names Oracle release tags as data (a changelog compare link, tag-name probes). Recorded so the guard does not read a release tag literal as a Carina Oracle build path.",
+    "due": "Reclassify when the guard pattern distinguishes release tag literals from build paths; until then this record follows the file."
+  },
+  {
+    "path": "scripts/guards/check-release-platforms.py",
+    "pattern": "oracle-version",
+    "count": 1,
+    "lines_sha256": "72f27cbcc31663f28fb99e5bf04dde21758afda6f7c85aa9265ad6ec3daa923d",
+    "reason": "Not an Oracle build or judge: the file names Oracle release tags as data (a changelog compare link, tag-name probes). Recorded so the guard does not read a release tag literal as a Carina Oracle build path.",
+    "due": "Reclassify when the guard pattern distinguishes release tag literals from build paths; until then this record follows the file."
   }
 ]
