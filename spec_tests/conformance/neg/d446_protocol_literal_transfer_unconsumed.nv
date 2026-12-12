@@ -1,0 +1,18 @@
+// EXPECT_COMPILE_ERROR D133-not-consumed
+
+module neg.d446_protocol_literal_transfer_unconsumed
+
+type ExplicitTransferResource consume { ro id int }
+
+fn ExplicitTransferResource consume @close() {}
+
+type ExplicitTransferSlot protocol {
+    @accept(#transfer consume resource ExplicitTransferResource) -> int
+}
+
+fn main() {
+    ro implementation = protocol ExplicitTransferSlot {
+        // nova:expect D133-not-consumed -- No cleanup exists for the inherited consuming parameter.
+        accept(resource) -> int => resource.id
+    }
+}

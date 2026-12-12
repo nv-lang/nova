@@ -45,7 +45,13 @@ pub fn builtin_sig_modules() -> &'static Vec<Module> {
             ExternalRegistry::SYNC_SRC,
         ]
         .iter()
-        .filter_map(|src| crate::parser::parse(src).ok())
+        .enumerate()
+        .filter_map(|(index, src)| {
+            // These declarations are outside the program's SourceMap. Keep
+            // their spans distinct from source-backed callable identities.
+            let file_id = crate::diag::FileId::MAX - index as crate::diag::FileId;
+            crate::parser::parse_with_file_id(src, file_id).ok()
+        })
         .collect()
     })
 }

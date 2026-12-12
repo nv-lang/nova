@@ -268,6 +268,8 @@ fn empty_module() -> Module {
         consume_match_scrutinees: std::collections::HashSet::new(),
         wide_int_spans: Default::default(),
         prelude_missing: None,
+        runtime_sync_file: None,
+        stdlib_files: Default::default(),
         import_alias_refs: Default::default(),
     }
 }

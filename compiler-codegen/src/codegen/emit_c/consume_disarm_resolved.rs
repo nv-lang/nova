@@ -102,6 +102,9 @@ impl CEmitter {
     /// Without a resolved callee a position counts only when EVERY declaration
     /// consumes there; declarations that disagree leave the flag armed.
     pub(super) fn resolved_consume_positions(&self, e: &Expr) -> Option<HashSet<usize>> {
+        if let Some(positions) = self.lock_transfer_calls.get(&e.id) {
+            return Some(positions.clone());
+        }
         let modes = self.callee_consume_modes(e);
         let (first, rest) = modes.split_first()?;
         let out: HashSet<usize> = first.1.iter().copied()

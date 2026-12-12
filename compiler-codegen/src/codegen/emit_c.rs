@@ -1353,6 +1353,8 @@ pub struct CEmitter {
     /// [M-172.1-U4-typedir-substrate]
     #[cfg_attr(not(debug_assertions), allow(dead_code))]
     resolved_callees: std::collections::HashMap<crate::ast::ExprId, crate::diag::Span>,
+    lock_transfer_calls: HashMap<crate::ast::ExprId, HashSet<usize>>,
+    lock_synchronous_callbacks: HashMap<crate::ast::ExprId, Span>,
     /// №658 (реестр 221.1): the bare-variant-ctor channel (bare `Variant(args)`
     /// call-site `ExprId` → `(sum simple name as the checker resolved it,
     /// variant index in the declaration)`) the checker populated in
@@ -3057,6 +3059,8 @@ impl CEmitter {
             resolved_types: std::collections::HashMap::new(),
             pattern_variant_types: std::collections::HashMap::new(),
             resolved_callees: std::collections::HashMap::new(),
+            lock_transfer_calls: HashMap::new(),
+            lock_synchronous_callbacks: HashMap::new(),
             resolved_variant_ctors: std::collections::HashMap::new(),
             node_substs: std::collections::HashMap::new(),
             fn_ret_by_span: std::collections::HashMap::new(),
@@ -3893,6 +3897,15 @@ impl CEmitter {
         m: &std::collections::HashMap<crate::ast::ExprId, crate::diag::Span>,
     ) {
         self.resolved_callees = m.clone();
+    }
+
+    pub fn set_lock_codegen_facts(
+        &mut self,
+        calls: &HashMap<crate::ast::ExprId, HashSet<usize>>,
+        callbacks: &HashMap<crate::ast::ExprId, Span>,
+    ) {
+        self.lock_transfer_calls.clone_from(calls);
+        self.lock_synchronous_callbacks.clone_from(callbacks);
     }
 
     /// Plan 196.5 Stage-A: feed the subst-value channel (`ExprId` → ordered
@@ -13381,12 +13394,14 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 generics: Vec::new(),
                 span,
             }),
-            R::Func { params, ret, .. } => {
+            R::Func { params, ret, param_isolation, return_isolated, .. } => {
                 let ps: Option<Vec<TypeRef>> = params.iter()
                     .map(|p| self.resolved_type_to_typeref_named(p, span))
                     .collect();
                 let r = self.resolved_type_to_typeref_named(ret, span)?;
                 Some(TypeRef::Func {
+                    param_isolation: param_isolation.clone(),
+                    return_isolated: *return_isolated,
                     params: ps?,
                     effects: Vec::new(),
                     return_type: Some(Box::new(r)),
@@ -15028,15 +15043,35 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         let (_type_params, proto_methods) = self.protocol_method_registry.get(&proto)
             .ok_or_else(|| format!("protocol `{}` not in registry", proto))?
             .clone();
+        for method in &proto_methods {
+            if !method.params.iter().any(|p| p.isolation == ParamIsolation::Transfer) {
+                continue;
+            }
+            for param in &method.params {
+                self.type_ref_to_c(&param.ty).map_err(|error| {
+                    format!("[E_LOCK_SLOT_UNVERIFIED] cannot lower consuming slot `{}`: {}", method.name, error)
+                })?;
+            }
+            if let Some(ret) = &method.return_type {
+                self.type_ref_to_c(ret).map_err(|error| {
+                    format!("[E_LOCK_SLOT_UNVERIFIED] cannot lower result of consuming slot `{}`: {}", method.name, error)
+                })?;
+            }
+        }
 
         // ---- Captures (free vars not in method params; mirrors emit_handler_lit) ----
         let mut all_captures: Vec<(String, String)> = Vec::new();
         for m in methods {
-            let method_param_names: std::collections::HashSet<String> =
+            let mut bound: HashSet<String> =
                 m.params.iter().map(|p| p.name.clone()).collect();
-            let refs = Self::collect_idents_in_handler_method(m);
+            let mut refs = HashSet::new();
+            match &m.body {
+                HandlerMethodBody::Expr(expr) =>
+                    crate::free_idents::collect_truly_free_idents(expr, &mut bound, &mut refs),
+                HandlerMethodBody::Block(block) =>
+                    crate::free_idents::collect_truly_free_idents_block(block, &mut bound, &mut refs),
+            }
             for name in refs {
-                if method_param_names.contains(&name) { continue; }
                 if all_captures.iter().any(|(n, _)| n == &name) { continue; }
                 let body_file = match &m.body { // a module value is not a capture (`is_capture`)
                     HandlerMethodBody::Expr(e) => e.span.file_id,
@@ -15048,6 +15083,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 }
             }
         }
+        all_captures.sort_by(|left, right| left.0.cmp(&right.0));
 
         // Plan 97.1 hardening (D142): capture-mode разделение —
         // * pointer-types (already heap) → by-pointer (alias).
@@ -39371,6 +39407,18 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 //   ClosureFull-аргумент в конец `args`, trailing
                 //   обнуляем. Codegen дальше обработает как обычный
                 //   closure-аргумент.
+                if let Some(crate::ast::Trailing::Block(block)) = trailing.as_ref()
+                    .filter(|_| self.lock_synchronous_callbacks.contains_key(&expr.id))
+                {
+                    let closure = Expr::new(ExprKind::ClosureLight {
+                        params: Vec::new(),
+                        body: ClosureBody::Block((**block).clone()),
+                    }, block.span);
+                    let mut normalized = args.clone();
+                    normalized.push(CallArg::Item(closure));
+                    let emitted = self.emit_call_with_trailing(func, &normalized, None, expr.id)?;
+                    return self.emit_call_checked(emitted, expr);
+                }
                 if let Some(crate::ast::Trailing::Fn(sb)) = trailing.as_ref() {
                     let closure_expr = Expr::new(
                         ExprKind::ClosureFull(sb.clone()),
@@ -58307,6 +58355,14 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             })
             .map(|n| (n.clone(), self.var_types.get(n).cloned().unwrap_or_else(|| "nova_int".into())))
             .collect();
+        const RECEIVER_CAPTURE: &str = "_nv_d446_receiver";
+        let capture_receiver = body_idents.contains("@")
+            && self.lock_synchronous_callbacks.values().any(|span| *span == body.span);
+        if capture_receiver {
+            if let Some(ty) = self.var_types.get("nova_self") {
+                free_vars.push((RECEIVER_CAPTURE.to_string(), ty.clone()));
+            }
+        }
         // [M-hashmap-order-bare-variant-flake] (2026-07-13): `body_idents` is a
         // `HashSet<String>` — iterating it directly gave `free_vars` a
         // process-random order (Rust's default RandomState hasher reseeds per
@@ -58410,8 +58466,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // already used for `ref_params` sources (below) is therefore sound
         // unconditionally, not merely a narrow patch for this one call site.
         let free_var_is_mut: Vec<bool> = free_vars.iter()
-            .map(|(n, ty)| self.var_mutable.contains(n) || self.ref_params.contains_key(n)
-                || Self::is_value_struct_ptr(ty))
+            .map(|(n, ty)| n != RECEIVER_CAPTURE
+                && (self.var_mutable.contains(n) || self.ref_params.contains_key(n)
+                    || Self::is_value_struct_ptr(ty)))
             .collect();
         let free_var_is_ref_param_src: Vec<bool> = free_vars.iter()
             .map(|(n, ty)| self.ref_params.contains_key(n) || Self::is_value_struct_ptr(ty))
@@ -58575,7 +58632,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     // Register in var_boxed as "_env->field" so Ident emits (*_env->field).
                     self.var_boxed.insert(name.clone(), format!("_env->{}", field));
                 } else {
-                    self.line(&format!("{} {} = _env->{};", ty, Self::mangle_field_name(name), field));
+                    let local = if name == RECEIVER_CAPTURE { "nova_self".to_string() }
+                        else { Self::mangle_field_name(name) };
+                    self.line(&format!("{} {} = _env->{};", ty, local, field));
                 }
             }
         }
@@ -58704,8 +58763,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // Immutable: snapshot value (no escape risk). Inside a spawn
                 // body the value lives in the spawn ctx, not in a local of the
                 // fiber function; read it through `spawn_capture_access`.
-                let rhs = self.spawn_capture_access(name)
-                    .unwrap_or_else(|| Self::mangle_field_name(name));
+                let rhs = if name == RECEIVER_CAPTURE { "nova_self".to_string() } else {
+                    self.spawn_capture_access(name).unwrap_or_else(|| Self::mangle_field_name(name))
+                };
                 self.line(&format!("{}->{} = {};", env_tmp, field, rhs));
             }
         }

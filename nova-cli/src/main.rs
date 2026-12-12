@@ -5571,6 +5571,7 @@ fn cmd_build_oracle(
                 emitter.set_proven_index_sites_contract(&build_env.proven_index_sites_contract);
                 emitter.set_resolved_types(&build_env.resolved_types);
                 emitter.set_resolved_callees(&build_env.resolved_callees);
+                emitter.set_lock_codegen_facts(&build_env.lock_transfer_calls, &build_env.lock_synchronous_callbacks);
                 // #669 (2026-08-15, third occurrence of the F.4c class): the two
                 // OTHER checker channels the test/standalone drivers feed were still
                 // missing HERE -- #279 pattern_variant_types and #658

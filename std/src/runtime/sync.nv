@@ -1625,7 +1625,7 @@ export extern "nova" fn Mutex @try_lock() -> bool
 /// Advantage: fewer context switches in high-contention scenarios
 /// with short critical sections.
 ///
-/// **PREFERRED PATTERN (M15):** use `with_lock { }` instead of lock/unlock.
+/// **PREFERRED PATTERN (M15):** use `with_lock(|| …)` instead of lock/unlock.
 #realtime
 #stable(since = "0.1")
 export extern "nova" fn Mutex.new_unfair() -> Self
@@ -1670,26 +1670,6 @@ export extern "nova" fn Mutex @lock_for(timeout Duration) -> bool
 #realtime
 #stable(since = "0.1")
 export extern "nova" fn Mutex @is_locked() -> bool
-
-/// PREFERRED PATTERN (M15). Acquire + automatic release via `defer` — the
-/// unlock will never be forgotten even on a panic in the body.
-///
-/// V2 (Plan 103.9): a thin wrapper over `MutexGuard consume`; user code
-/// is unchanged.
-///
-/// # Examples
-///
-/// ```nova
-/// mut mu = Mutex.new()
-/// ro result = mu.with_lock { ||
-///     compute_under_lock()
-/// }
-/// ```
-///
-/// # See Also
-///
-/// - `[RwLock.with_read]` / `[RwLock.with_write]` — the RwLock analogue
-/// - `[ReentrantMutex.with_lock]` — the ReentrantMutex analogue
 
 /// Test door (registry 221.1, masked-cancel handoff): how many fibers are
 /// queued on `this` for the lock. Observability only, for fixtures that
@@ -1747,6 +1727,15 @@ export extern "nova" fn mutex_wait_queued(m Mutex, n int) -> int
 /// `mutex_wait_queued` are registered on `this`. Observability only.
 export extern "nova" fn mutex_door_count(m Mutex) -> int
 
+/// Run a callback while holding this mutex. The guard releases the mutex
+/// when the callback completes or unwinds.
+///
+/// ```nova
+/// mut mu = Mutex.new()
+/// ro result = mu.with_lock(|| compute_under_lock())
+/// ```
+///
+/// See `RwLock.with_read`, `RwLock.with_write`, and `ReentrantMutex.with_lock`.
 #parks
 #stable(since = "0.1")
 export fn Mutex @with_lock[R](body fn() -> R) -> R {
@@ -1908,7 +1897,7 @@ export fn RwLock @with_write[R](body fn() -> R) -> R {
 /// ENTIRE lock (count → 0), a wake re-acquires with count=1.
 /// AI-diagnostic `W_REENTRANT_CONDVAR_RECOMMEND` on mixing.
 ///
-/// **PREFERRED PATTERN (M15):** use `with_lock { }`.
+/// **PREFERRED PATTERN (M15):** use `with_lock(|| …)`.
 ///
 /// # Examples
 ///

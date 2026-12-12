@@ -86,7 +86,8 @@ impl Ty {
                 args: args.iter().map(Ty::from_resolved).collect(),
             },
             ResolvedType::Array(inner) => Ty::Array(Box::new(Ty::from_resolved(inner))),
-            ResolvedType::Func { params, ret, effects, forbid: _ } if effects.is_empty() => Ty::Func {
+            ResolvedType::Func { params, ret, effects, param_isolation, return_isolated, .. } if effects.is_empty() && !crate::ast::ParamIsolation::has_declared_contract(param_isolation)
+                && !return_isolated => Ty::Func {
                 params: params.iter().map(Ty::from_resolved).collect(),
                 ret: Box::new(Ty::from_resolved(ret)),
             },
@@ -447,6 +448,8 @@ impl Solver {
                     params.iter().map(|t| self.as_concrete_leaf(t)).collect();
                 let ret = self.as_concrete_leaf(ret)?;
                 params.map(|params| ResolvedType::Func {
+                    param_isolation: Vec::new(),
+                    return_isolated: false,
                     params,
                     ret: Box::new(ret),
                     effects: vec![],

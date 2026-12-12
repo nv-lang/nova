@@ -855,6 +855,8 @@ impl Parser {
             consume_match_scrutinees: std::mem::take(&mut self.consume_match_scrutinees),
             wide_int_spans: std::mem::take(&mut self.wide_int_spans),
             prelude_missing: None,
+            runtime_sync_file: None,
+            stdlib_files: Default::default(),
             import_alias_refs: Default::default(),
         })
     }
@@ -3942,7 +3944,9 @@ impl Parser {
         // Plan 114.4.2 (D199): `-> const T` — comptime-evaluable return.
         // Marks fn as `const fn`. All-or-nothing verified в parse_fn после.
         let mut return_is_const = false;
+        let mut return_isolated = false;
         let return_type = if self.eat(&TokenKind::Arrow).is_some() {
+            return_isolated = self.eat_signature_attr("isolated").is_some();
             if matches!(self.peek().kind, TokenKind::KwConst) {
                 self.bump(); // const
                 return_is_const = true;
@@ -4159,6 +4163,7 @@ impl Parser {
         // Plan 51 Ф.2: `=>`-тело — record-литерал ⇒ тип ровно один раз.
         Self::check_record_lit_type_once(&return_type, receiver.as_ref(), &body)?;
         Ok(FnDecl {
+            return_isolated,
             doc,
             doc_attrs,
             is_export,
@@ -4215,6 +4220,28 @@ impl Parser {
         })
     }
 
+    fn eat_signature_attr(&mut self, name: &str) -> Option<crate::diag::Span> {
+        if matches!(self.peek().kind, TokenKind::Hash)
+            && matches!(&self.peek_at(1).kind, TokenKind::Ident(attr) if attr == name)
+        {
+            let start = self.bump().span;
+            Some(start.merge(self.bump().span))
+        } else {
+            None
+        }
+    }
+
+    fn parse_param_isolation(&mut self) -> crate::ast::ParamIsolation {
+        use crate::ast::ParamIsolation;
+        if self.eat_signature_attr("borrow").is_some() {
+            ParamIsolation::Borrow
+        } else if self.eat_signature_attr("transfer").is_some() {
+            ParamIsolation::Transfer
+        } else {
+            ParamIsolation::Unspecified
+        }
+    }
+
     fn parse_param(&mut self) -> Result<Param, Diagnostic> {
         // Plan 238 Ф.3 (D446 §4/§5 амендмент): `#fiber_safe name Type` —
         // explicit annotation, parsed FIRST (before `...`/`ro`/`const`/
@@ -4227,6 +4254,7 @@ impl Parser {
         // `#cancel_safe` itself is parsed unconditionally on any fn and
         // only CONSULTED where it matters.
         let fiber_safe_attr = self.parse_fiber_safe_attr();
+        let isolation = self.parse_param_isolation();
         // Plan 14 Ф.6 (D69): `...` префикс перед именем — variadic param.
         // Только последний param в списке может быть variadic; check
         // выполняется в parse_fn после сбора всех params'ов.
@@ -4477,8 +4505,21 @@ impl Parser {
         } else {
             None
         };
+        if isolation == crate::ast::ParamIsolation::Transfer && !is_consume {
+            return Err(Diagnostic::new(
+                "#transfer requires a consume parameter",
+                name_span,
+            ));
+        }
+        if isolation == crate::ast::ParamIsolation::Borrow && is_consume {
+            return Err(Diagnostic::new(
+                "#borrow cannot be combined with consume",
+                name_span,
+            ));
+        }
         let span_end = default.as_ref().map(|e| e.span).unwrap_or_else(|| ty.span());
         Ok(Param {
+            isolation,
             name,
             ty: ty.clone(),
             span: name_span.merge(span_end),
@@ -5438,7 +5479,18 @@ impl Parser {
             let mut visible_to: Vec<String> = Vec::new();
             // Plan 180 Ф.6 (D382): `#serde(...)` field-level attributes.
             let mut field_serde_attrs: Vec<crate::ast::SerdeArg> = Vec::new();
+            let mut guarded_by = None;
             while matches!(self.peek().kind, TokenKind::Hash) {
+                if let Some(span) = self.eat_signature_attr("guarded_by") {
+                    if guarded_by.is_some() {
+                        return Err(Diagnostic::new("duplicate #guarded_by on field", span));
+                    }
+                    self.expect(&TokenKind::LParen)?;
+                    guarded_by = Some(self.parse_ident()?.0);
+                    self.expect(&TokenKind::RParen)?;
+                    self.skip_newlines();
+                    continue;
+                }
                 if let TokenKind::Ident(n) = &self.peek_at(1).kind {
                     if n == "serde" {
                         self.parse_serde_attr(&mut field_serde_attrs)?;
@@ -5697,6 +5749,7 @@ impl Parser {
                 name
             };
             fields.push(RecordField {
+                guarded_by,
                 name: final_name,
                 ty: ty.clone(),
                 readonly,
@@ -6137,7 +6190,9 @@ impl Parser {
             }
             self.expect(&TokenKind::RParen)?;
             let effects = self.parse_effects_until_arrow_or_body()?;
+            let mut return_isolated = false;
             let return_type = if self.eat(&TokenKind::Arrow).is_some() {
+                return_isolated = self.eat_signature_attr("isolated").is_some();
                 Some(self.parse_type()?)
             } else {
                 None
@@ -6212,6 +6267,7 @@ impl Parser {
                 ));
             }
             methods.push(EffectMethod {
+                return_isolated,
                 name,
                 generics,
                 params,
@@ -7924,7 +7980,9 @@ impl Parser {
         self.expect(&TokenKind::KwFn)?;
         self.expect(&TokenKind::LParen)?;
         let mut params = Vec::new();
+        let mut param_isolation = Vec::new();
         while !matches!(self.peek().kind, TokenKind::RParen) {
+            param_isolation.push(self.parse_param_isolation());
             params.push(self.parse_type()?);
             if self.eat(&TokenKind::Comma).is_none() {
                 break;
@@ -7952,13 +8010,17 @@ impl Parser {
             None if matches!(self.peek().kind, TokenKind::KwForbid) => self.parse_row_forbid(None)?,
             None => Vec::new(),
         };
+        let mut return_isolated = false;
         let return_type = if self.eat(&TokenKind::Arrow).is_some() {
+            return_isolated = self.eat_signature_attr("isolated").is_some();
             Some(Box::new(self.parse_type()?))
         } else {
             None
         };
         let end = self.tokens[self.pos.saturating_sub(1)].span;
         Ok(TypeRef::Func {
+            param_isolation: crate::ast::ParamIsolation::normalize(param_isolation),
+            return_isolated,
             params,
             effects,
             return_type,
@@ -10590,7 +10652,9 @@ impl Parser {
 
         // Effects между `)` и (`->` | body).
         let effects = self.parse_effects_until_arrow_or_body()?;
+        let mut return_isolated = false;
         let return_type = if self.eat(&TokenKind::Arrow).is_some() {
+            return_isolated = self.eat_signature_attr("isolated").is_some();
             Some(self.parse_type()?)
         } else {
             None
@@ -10615,6 +10679,7 @@ impl Parser {
 
         Ok(Expr::new(
             ExprKind::ClosureFull(Box::new(crate::ast::FnSigBody {
+                return_isolated,
                 params,
                 effects,
                 return_type,

@@ -1,0 +1,3 @@
+module d446_imported_projection.retains
+
+export fn retain_value[T](value T) -> Option[T] => Some(value)

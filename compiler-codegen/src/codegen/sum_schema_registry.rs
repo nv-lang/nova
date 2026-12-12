@@ -1434,6 +1434,7 @@ mod tests {
         // Plan 123 baseline-fix (2026-06-02): Default::default() spread.
         // Robust to future AST field additions — set only what matters.
         let opt_is_some = FnDecl {
+            return_isolated: false,
             is_external: true,
             name: "is_some".to_string(),
             receiver: Some(Receiver {
@@ -1505,6 +1506,7 @@ mod tests {
         reg.init_hardcoded_baseline();
 
         let res_is_ok = FnDecl {
+            return_isolated: false,
             is_external: true,
             name: "is_ok".to_string(),
             receiver: Some(Receiver {
@@ -1556,6 +1558,7 @@ mod tests {
         use crate::diag::Span;
 
         let mk_fn = |name: &str, recv_type: &str, external: bool| FnDecl {
+            return_isolated: false,
             is_external: external,
             name: name.to_string(),
             receiver: Some(Receiver {
@@ -1628,6 +1631,7 @@ mod tests {
         use crate::diag::Span;
 
         let res_is_ok = FnDecl {
+            return_isolated: false,
             name: "is_ok".to_string(),
             receiver: Some(Receiver {
                 type_name: "Result".to_string(),
@@ -1895,6 +1899,7 @@ mod tests {
 
         // Method on Error (record, не sum в registry) — должен игнорироваться.
         let error_method = FnDecl {
+            return_isolated: false,
             is_external: true,
             name: "render".to_string(),
             receiver: Some(Receiver {
