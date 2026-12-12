@@ -167,7 +167,16 @@ unlock, ownership transfer, failure and cancellation affect that lifetime.
 
 Checked call contracts preserve borrowing, retention, ownership transfer,
 and result provenance across functions, generic code, protocols, function
-values and module interfaces. A protected value can leave the lock as an
+values and module interfaces.
+
+Use `#guarded_by(lock_field)` before a field to declare its lock.
+`#borrow` limits an argument's aliases to the call on every outcome.
+`#transfer` requires detached ownership and consumes the argument.
+Named transfer parameters also spell `consume`. In a function type, the
+parameter attribute precedes its unnamed type. A result written
+`-> #isolated T` guarantees detached ownership on success.
+
+A protected value can leave the lock as an
 independent copy, a value proven safe to share, or an ownership transfer
 that leaves valid replacement state before unlock. Copying a handle that
 retains a mutable alias does not create an independent copy.
