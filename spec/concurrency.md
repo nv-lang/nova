@@ -204,6 +204,18 @@ expression, a tail block `{ ...; v }` with everything inside it, and a
 tail arm of `match` or `if` with its body all count.
 [Evaluation order test](../spec_tests/conformance/standalone/supervised_trailing_parfor_placement.nv).
 
+The final value may own a resource. When the scope times out or is
+cancelled, the caller never receives that value, and the scope releases
+the resource itself: exactly once, through the usual `@cleanup` entry, and
+before the caller's handler. The handler runs once and has nothing left to
+release. A scope that completes does not release anything: the value
+belongs to the caller, who releases it as any owned value is.
+[D188](decisions/03-syntax.md#current-d188)
+[Resource release test](../spec_tests/conformance/standalone/supervised_tail_consume_release.nv)
+(arrives with the code of the rule; until then the resource is lost).
+*Proposal of the Vela thread, awaiting the owner's word, not the norm:* the
+same release when the join reports a child's failure.
+
 Suspending a fiber lets the runtime run other fibers.
 [D14](decisions/06-concurrency.md#current-d14)
 
