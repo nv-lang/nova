@@ -213,8 +213,13 @@ belongs to the caller, who releases it as any owned value is.
 [D188](decisions/03-syntax.md#current-d188)
 [Resource release test](../spec_tests/conformance/standalone/supervised_tail_consume_release.nv)
 (arrives with the code of the rule; until then the resource is lost).
-*Proposal of the Vela thread, awaiting the owner's word, not the norm:* the
-same release when the join reports a child's failure.
+
+The same holds when the join finds that a child failed: the resource of
+the tail value, still owned by the scope, is released exactly once, before
+the failure reaches the caller. This case has a fixture of its own, apart
+from the expired-scope one; the two are kept separate.
+[D188](decisions/03-syntax.md#current-d188)
+[Child failure release test](../spec_tests/conformance/standalone/supervised_tail_consume_release_child_fail.nv).
 
 Suspending a fiber lets the runtime run other fibers.
 [D14](decisions/06-concurrency.md#current-d14)
