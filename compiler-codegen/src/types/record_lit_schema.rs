@@ -250,6 +250,30 @@ impl<'a> TypeCheckCtx<'a> {
         faults
     }
 
+    fn note_lock_initializers(
+        &self,
+        id: crate::ast::ExprId,
+        fields: &[RecordLitField],
+        schema: &LitSchema<'_>,
+    ) {
+        if !id.is_set() || self.lock_associations.is_empty() {
+            return;
+        }
+        let protected = |field: &RecordField| {
+            matches!(
+                self.lock_associations.get(&field.span),
+                Some(lock_isolation::FieldRole::State { .. })
+            )
+        };
+        if !schema.fields.iter().any(protected) {
+            return;
+        }
+        let entries = fields.iter().map(|field| {
+            field.is_spread || schema.fields.iter().any(|decl| decl.name == field.name && protected(decl))
+        }).collect();
+        self.lock_initializers.borrow_mut().insert(id, entries);
+    }
+
     /// Named literal door, from `f1_expr_inner`.
     pub(super) fn check_named_record_lit(
         &self,
@@ -261,6 +285,7 @@ impl<'a> TypeCheckCtx<'a> {
         errors: &mut Vec<Diagnostic>,
     ) {
         let Some((schema, owns_missing)) = self.named_lit_schema(path) else { return };
+        self.note_lock_initializers(e.id, fields, &schema);
         for (msg, span) in self.record_lit_faults(fields, &schema, e.span, owns_missing, gs, gs, scope) {
             errors.push(Diagnostic::new(msg, span));
         }
@@ -349,6 +374,7 @@ impl<'a> TypeCheckCtx<'a> {
     ) -> Option<Compat> {
         let TypeRef::Named { path, generics, .. } = expected.strip_modifiers() else { return None };
         let schema = self.record_schema_of_type(path.last()?, generics, 0)?;
+        self.note_lock_initializers(expr.id, fields, &schema);
         let faults = self.record_lit_faults(fields, &schema, expr.span, true, expr_gs, exp_gs, scope);
         Some(if faults.is_empty() { Compat::Ok } else { Compat::RecordLit { faults } })
     }

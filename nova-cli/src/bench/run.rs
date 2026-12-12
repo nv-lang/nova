@@ -159,6 +159,7 @@ pub fn run(opts: BenchRunOpts) -> Result<i32> {
     emitter.set_pattern_variant_types(&bench_env.pattern_variant_types);
     emitter.set_resolved_variant_ctors(&bench_env.resolved_variant_ctors);
     emitter.set_resolved_callees(&bench_env.resolved_callees);
+    emitter.set_lock_codegen_facts(&bench_env.lock_transfer_calls, &bench_env.lock_synchronous_callbacks);
     emitter.set_node_substs(&bench_env.node_substs);
     let (c_code, warnings) = emitter
         .emit_module(&module)
@@ -454,6 +455,7 @@ pub fn compile_for_profile(opts: &BenchRunOpts) -> Result<std::path::PathBuf> {
     emitter.set_pattern_variant_types(&bench_env.pattern_variant_types);
     emitter.set_resolved_variant_ctors(&bench_env.resolved_variant_ctors);
     emitter.set_resolved_callees(&bench_env.resolved_callees);
+    emitter.set_lock_codegen_facts(&bench_env.lock_transfer_calls, &bench_env.lock_synchronous_callbacks);
     emitter.set_node_substs(&bench_env.node_substs);
     let (c_code, _warnings) = emitter
         .emit_module(&module)

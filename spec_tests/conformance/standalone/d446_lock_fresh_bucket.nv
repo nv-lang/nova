@@ -1,0 +1,38 @@
+// EXPECT_STDOUT lock bucket ok
+
+module standalone.d446_lock_fresh_bucket
+
+import std.collections.hash_map.{HashMap}
+import std.concurrency.rate_limiter.{TokenBucket}
+import std.runtime.sync.{Mutex}
+import std.testing.handlers as th
+
+type LockedBucketTable value priv {
+    ro lock Mutex
+    mut buckets HashMap[str, TokenBucket]
+}
+
+fn LockedBucketTable.new() -> LockedBucketTable =>
+    { lock: Mutex.new(), buckets: HashMap[str, TokenBucket].new() }
+
+fn LockedBucketTable mut @acquire(key str) Time -> bool {
+    consume guard = @lock.lock()
+    mut bucket = match @buckets.get(key) {
+        Some(existing) => existing
+        None => {
+            ro created = TokenBucket.new(1, 0.01)
+            ro _ = @buckets.insert(key, created)
+            created
+        }
+    }
+    bucket.acquire()
+}
+
+fn main() {
+    with Time = th.fixed_ms(0) {
+        mut table = LockedBucketTable.new()
+        assert(table.acquire("same"))
+        assert(!table.acquire("same"))
+    }
+    print("lock bucket ok")
+}

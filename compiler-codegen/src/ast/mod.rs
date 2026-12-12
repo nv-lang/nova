@@ -100,6 +100,9 @@ pub struct Module {
     /// Поле ХВОСТОВОЕ намеренно: структуру видит снимок `novac`, и поле,
     /// поставленное не в конец, сдвигает раскладку (№693(2)).
     pub prelude_missing: Option<String>,
+    /// Identity of the loaded standard-library synchronization module.
+    pub runtime_sync_file: Option<crate::diag::FileId>,
+    pub stdlib_files: HashMap<crate::diag::FileId, std::path::PathBuf>,
     /// Registry 221.1 #1419: every reference that named a selectively imported
     /// fn/const by its ALIAS (`import m.{f as g}` ... `g(1)`), keyed by the
     /// Ident's span. `alpha_rename` rewrites such an Ident to the declared name
@@ -523,6 +526,7 @@ pub enum DocAttr {
 /// callers may opt to set only the fields they actually need.
 #[derive(Debug, Clone, Default)]
 pub struct FnDecl {
+    pub return_isolated: bool,
     /// Plan 45 / D104: doc-comment, прикреплённый парсером (один или
     /// несколько подряд идущих `///` непосредственно перед `fn`).
     /// `None` — у функции нет doc-comment'а.
@@ -905,6 +909,7 @@ pub enum ReceiverKind {
 
 #[derive(Debug, Clone)]
 pub struct Param {
+    pub isolation: ParamIsolation,
     pub name: String,
     pub ty: TypeRef,
     pub span: Span,
@@ -958,6 +963,65 @@ pub struct Param {
     /// телом), проверяется только там, где вывод НЕ может сработать.
     /// Default = false (все синтетические/non-parsed конструкторы `Param`).
     pub fiber_safe_attr: bool,
+}
+
+/// D446 call-site treatment of the reachable mutable graph.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ParamIsolation {
+    #[default]
+    Unspecified,
+    Borrow,
+    /// Ordinary consumption in a resolved signature. It gives no D446
+    /// permission to pass a protected value.
+    Consume,
+    Transfer,
+}
+
+impl ParamIsolation {
+    pub fn from_param(param: &Param) -> Self {
+        match (param.isolation, param.consume) {
+            (Self::Unspecified, true) => Self::Consume,
+            (isolation, _) => isolation,
+        }
+    }
+
+    pub fn for_signature(params: &[Param]) -> Vec<Self> {
+        Self::normalize(params.iter().map(Self::from_param).collect())
+    }
+
+    pub fn normalize(mut modes: Vec<Self>) -> Vec<Self> {
+        while modes.last() == Some(&Self::Unspecified) {
+            modes.pop();
+        }
+        modes
+    }
+
+    /// The implementation must accept every argument guaranteed by the slot.
+    pub fn satisfies(self, slot: Self) -> bool {
+        matches!(
+            (self, slot),
+            (Self::Unspecified | Self::Borrow, Self::Unspecified)
+                | (Self::Borrow, Self::Borrow)
+                | (Self::Consume, Self::Consume | Self::Transfer)
+                | (Self::Transfer, Self::Transfer)
+        )
+    }
+
+    pub fn at(modes: &[Self], index: usize) -> Self {
+        modes.get(index).copied().unwrap_or_default()
+    }
+
+    pub fn has_declared_contract(modes: &[Self]) -> bool {
+        modes.iter().any(|mode| matches!(mode, Self::Borrow | Self::Transfer))
+    }
+
+    pub fn annotation(self) -> &'static str {
+        match self {
+            Self::Borrow => "#borrow ",
+            Self::Transfer => "#transfer ",
+            Self::Unspecified | Self::Consume => "",
+        }
+    }
 }
 
 /// Plan 15 (D72): generic-параметр с optional bound.
@@ -1532,6 +1596,7 @@ pub struct NamedTupleField {
 /// Plan 123 baseline-fix (2026-06-02): `Default` derive — see FnDecl.
 #[derive(Debug, Clone, Default)]
 pub struct RecordField {
+    pub guarded_by: Option<String>,
     pub name: String,
     pub ty: TypeRef,
     pub readonly: bool,
@@ -1622,6 +1687,7 @@ pub enum SumVariantKind {
 
 #[derive(Debug, Clone)]
 pub struct EffectMethod {
+    pub return_isolated: bool,
     pub name: String,
     /// Plan 15 (D72): generic-параметры на effect/protocol method.
     pub generics: Vec<GenericParam>,
@@ -1936,6 +2002,8 @@ pub enum TypeRef {
     /// C-representation обоих тегов идентична (function pointer) → codegen
     /// не различает; тег живёт только на уровне типа для checker-валидации.
     Func {
+        param_isolation: Vec<ParamIsolation>,
+        return_isolated: bool,
         params: Vec<TypeRef>,
         effects: Vec<TypeRef>,
         return_type: Option<Box<TypeRef>>,
@@ -3275,6 +3343,7 @@ impl Trailing {
 /// если потребуется — расширить структуру отдельно.
 #[derive(Debug, Clone)]
 pub struct FnSigBody {
+    pub return_isolated: bool,
     pub params: Vec<Param>,
     pub effects: Vec<TypeRef>,
     pub return_type: Option<TypeRef>,
@@ -3667,6 +3736,8 @@ mod typeref_uses_any_type_param_tests {
     fn func_param_uses_type_param() {
         let params = type_params(&["T"]);
         let ty = TypeRef::Func {
+            param_isolation: Vec::new(),
+            return_isolated: false,
             params: vec![named(&["int"]), named(&["T"])],
             return_type: Some(Box::new(named(&["bool"]))),
             effects: vec![],
@@ -3681,6 +3752,8 @@ mod typeref_uses_any_type_param_tests {
     fn func_return_uses_type_param() {
         let params = type_params(&["U"]);
         let ty = TypeRef::Func {
+            param_isolation: Vec::new(),
+            return_isolated: false,
             params: vec![named(&["int"])],
             return_type: Some(Box::new(named(&["U"]))),
             effects: vec![],
@@ -3759,6 +3832,8 @@ mod typeref_uses_any_type_param_tests {
     fn func_all_concrete_no_param() {
         let params = type_params(&["T"]);
         let ty = TypeRef::Func {
+            param_isolation: Vec::new(),
+            return_isolated: false,
             params: vec![named(&["int"]), named(&["str"])],
             return_type: Some(Box::new(named(&["bool"]))),
             effects: vec![],

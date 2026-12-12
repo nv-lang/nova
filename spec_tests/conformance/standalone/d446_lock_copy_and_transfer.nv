@@ -1,0 +1,66 @@
+// EXPECT_STDOUT lock isolation ok
+
+module standalone.d446_lock_copy_and_transfer
+
+import std.runtime.sync.{Mutex}
+import std.io.{println}
+
+type LockIsolationValueList value priv {
+    ro lock Mutex
+    mut entries Vec[int]
+}
+
+fn LockIsolationValueList.new() -> LockIsolationValueList =>
+    { lock: Mutex.new(), entries: [1, 2] }
+
+fn LockIsolationValueList @copy_entries() -> Vec[int] =>
+    @lock.with_lock(|| @entries.clone())
+
+#share
+type LockIsolationTwoLocks priv {
+    ro entries_lock Mutex
+    ro stats_lock Mutex
+    #guarded_by(entries_lock) mut entries Vec[int]
+    #guarded_by(stats_lock) mut stats int
+}
+
+fn LockIsolationTwoLocks.new() -> LockIsolationTwoLocks =>
+    { entries_lock: Mutex.new(), stats_lock: Mutex.new(), entries: [1, 2], stats: 7 }
+
+fn read_count[T](#borrow value Vec[T]) -> int => value.len()
+
+fn LockIsolationTwoLocks @snapshot() -> Vec[int] =>
+    @entries_lock.with_lock(|| @entries.clone())
+
+fn LockIsolationTwoLocks @snapshot_trailing() -> Vec[int] =>
+    @entries_lock.with_lock() { @entries.clone() }
+
+fn LockIsolationTwoLocks @count() -> int {
+    consume guard = @entries_lock.lock()
+    read_count(@entries)
+}
+
+fn LockIsolationTwoLocks @stat() -> int =>
+    @stats_lock.with_lock() { @stats }
+
+fn LockIsolationTwoLocks mut @take() -> #isolated Vec[int] {
+    consume guard = @entries_lock.lock()
+    ro previous = @entries
+    @entries = []
+    previous
+}
+
+fn main() Io {
+    ro value = LockIsolationValueList.new()
+    ro wrapper_copy = value
+    ro independent = wrapper_copy.copy_entries()
+    assert(independent.len() == 2)
+    mut holder = LockIsolationTwoLocks.new()
+    ro snap = holder.snapshot()
+    ro trailing_snap = holder.snapshot_trailing()
+    assert(holder.count() == 2 && holder.stat() == 7)
+    ro previous = holder.take()
+    assert(snap.len() == 2 && trailing_snap.len() == 2)
+    assert(previous.len() == 2 && holder.count() == 0)
+    println("lock isolation ok")
+}

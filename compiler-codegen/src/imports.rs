@@ -1418,6 +1418,14 @@ pub fn resolve_imports_inline_ex(
 
     // Plan 42 Sub-plan 42.4 шаг 2: переносим собранные PeerFile в module.
     // Type-checker (шаг 3) использует это для per-peer name resolution.
+    if let Some(stdlib) = crate::source_index::canonicalize(stdlib_dir) {
+        module.stdlib_files = peer_files.iter().filter_map(|peer| {
+            let path = peer.path.strip_prefix(&stdlib).ok()?;
+            Some((peer.file_id, path.to_path_buf()))
+        }).collect();
+    }
+    module.runtime_sync_file = module.stdlib_files.iter()
+        .find_map(|(&file, path)| (path == Path::new("runtime/sync.nv")).then_some(file));
     module.peer_files = peer_files;
 
     // Plan 42.10: merge inherited attrs из `_module.nv` peers импортированных

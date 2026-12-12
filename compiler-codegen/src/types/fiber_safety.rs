@@ -5571,6 +5571,8 @@ impl<'a> Judge<'a> {
     /// The fn type a named fn is written with: `fn(clean) -> T`.
     fn fn_type(fd: &FnDecl, span: Span) -> Option<TypeRef> {
         Some(TypeRef::Func {
+            param_isolation: crate::ast::ParamIsolation::for_signature(&fd.params),
+            return_isolated: fd.return_isolated,
             params: fd.params.iter().map(|p| p.ty.clone()).collect(),
             effects: fd.effects.clone(),
             return_type: fd.return_type.clone().map(Box::new),
@@ -6545,6 +6547,8 @@ mod exclusive_tests {
 
     fn func(effects: &[&str], forbid: &[&str]) -> TypeRef {
         TypeRef::Func {
+            param_isolation: Vec::new(),
+            return_isolated: false,
             params: vec![],
             effects: effects.iter().map(|n| named(n)).collect(),
             return_type: None,
@@ -6568,6 +6572,8 @@ mod exclusive_tests {
             name: "Handler".to_string(),
             generics: vec![g],
             kind: TypeDeclKind::Newtype(TypeRef::Func {
+                param_isolation: Vec::new(),
+                return_isolated: false,
                 params: vec![named("int")],
                 effects: vec![named("E")],
                 return_type: Some(Box::new(named("int"))),

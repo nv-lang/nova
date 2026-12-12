@@ -1,0 +1,12 @@
+// EXPECT_COMPILE_ERROR E_LOCK_RESULT_NOT_ISOLATED
+
+module neg.d446_result_shallow_wrapper
+
+type LockIsolationSnapshot value {
+    entries Vec[int]
+}
+
+// nova:expect E_LOCK_RESULT_NOT_ISOLATED -- A fresh wrapper retains the input buffer.
+fn shallow(entries Vec[int]) -> #isolated LockIsolationSnapshot => { entries }
+
+fn main() {}
