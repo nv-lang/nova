@@ -1,0 +1,12 @@
+// EXPECT_COMPILE_ERROR E_LOCK_SLOT_UNVERIFIED
+
+module neg.d446_erased_unverified_borrow
+
+type LockIsolationProjection alias fn(#borrow Vec[int]) -> ro Vec[int]
+
+fn keep_alias(value Vec[int]) -> ro Vec[int] => value
+
+// nova:expect E_LOCK_SLOT_UNVERIFIED -- The implementation returns the argument.
+fn erase_alias() -> LockIsolationProjection => keep_alias
+
+fn main() {}

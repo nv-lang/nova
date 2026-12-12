@@ -336,11 +336,9 @@ def release_for(tag, draft):
 
 def sums_of(release, asset):
     """Lines of SHA256SUMS: the published file, or the draft's asset by API url."""
-    url = asset.get("browser_download_url")
-    if url:
-        return fetch(url, "application/octet-stream")
-    tok = token()
-    if not tok:
+    if not release.get("draft") and asset.get("browser_download_url"):
+        return fetch(asset["browser_download_url"], "application/octet-stream")
+    if not token():
         raise NoVerdict("SHA256SUMS of a draft needs a token")
     return fetch(asset["url"], "application/octet-stream")
 

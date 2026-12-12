@@ -1,0 +1,30 @@
+// EXPECT_COMPILE_ERROR E_LOCK_VIEW_ESCAPE
+
+module neg.d446_lock_view_after_wait
+
+import std.runtime.sync.{Mutex, Condvar}
+
+type LockWaitList value priv {
+    ro lock Mutex
+    mut state Vec[int]
+}
+
+fn LockWaitList @wait_for_change(ready Condvar) {
+    ready.wait(@lock)
+}
+
+fn LockWaitList @after_fresh_read(ready Condvar) -> int {
+    consume guard = @lock.lock()
+    @wait_for_change(ready)
+    @state.len()
+}
+
+fn LockWaitList @after_wait(ready Condvar) -> int {
+    consume guard = @lock.lock()
+    ro view = @state
+    @wait_for_change(ready)
+    // nova:expect E_LOCK_VIEW_ESCAPE -- Waiting through a helper ends the old view's lease.
+    view.len()
+}
+
+fn main() {}

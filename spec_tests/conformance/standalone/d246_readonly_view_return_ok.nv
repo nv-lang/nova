@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT readonly returns ok
+
+module standalone.d246_readonly_view_return_ok
+
+fn d246_keep_view(mut src []int) -> ro []int {
+    mut view ro []int = src
+    view
+}
+
+fn d246_clone_view(mut src []int) -> []int {
+    mut view ro []int = src
+    ro copy = view.clone()
+    copy
+}
+
+fn d246_return_fresh() -> []int {
+    ro fresh = []int.of(7, 8)
+    fresh
+}
+
+fn d246_return_shadow(mut src []int, flag bool) -> []int {
+    mut view ro []int = src
+    if flag {
+        mut view = []int.of(9)
+        view
+    } else {
+        view.clone()
+    }
+}
+
+type D246Callback fn(int) -> int
+
+fn D246Callback.new(f fn(int) -> int) -> ro D246Callback => f
+
+fn d246_return_callback() -> D246Callback =>
+    D246Callback.new(fn(n int) -> int => n + 1)
+
+fn d246_caller_location() -> CallerLoc => caller_loc()
+
+fn main() Io -> () {
+    mut src = []int.of(1)
+    mut copy = d246_clone_view(src)
+    copy[0] = 2
+    ro view = d246_keep_view(src)
+    assert(view[0] == 1)
+    assert(d246_return_fresh()[0] == 7)
+    assert(d246_return_shadow(src, true)[0] == 9)
+    assert(d246_return_shadow(src, false)[0] == 1)
+    ro increment = d246_return_callback()
+    assert(increment(1) == 2)
+    assert(d246_caller_location().line > 0)
+    println("readonly returns ok")
+}

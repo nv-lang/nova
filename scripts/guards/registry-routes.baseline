@@ -1728,7 +1728,15 @@ no_caveat=0
 #   load; not fixed in the 0.1.7 candidate). Adds one tag-blocker, blockers 116 -> 117; closure by measure lifts it.
 # 2026-11-25, integrator: row 2029 (a stalled op is not interrupted by the scope deadline) CLOSED by its landing -- the DNS lookup
 #   is interruptible now; the residual is filed as row 2031 (not a tag blocker). Tag blockers 117 -> 116, measured.
-blockers=119
+# 2026-12-12, integrator (0.1.15): two new open tag blockers -- row 2191 (the published
+#   0.1.14 Linux kit exits 70 after its tests passed: the pre-exit orphan drain does
+#   not converge) and row 2193 (a cancel token racing its scope exit leaves the join
+#   hanging, residue of 2050). Both were filed with a carrier and a route; blockers
+#   118 -> 120, base 119 -> 120.
+# 2026-12-12, integrator (0.1.15): row 2197 added, OPEN, BLOKIRUET TEG: DA -- packages return
+#   readonly string bytes under a mutable slice contract; they must pass nova check
+#   on the released compiler. Blockers 120 -> 121.
+blockers=121
 # 2026-09-23, integrator: 92 -> 85, measured, not derived. The value sat at
 # 92 for two days although the chronicle below already records 92 -> 91:
 # the comment was written and the key was not moved, so the ratchet allowed

@@ -1160,7 +1160,7 @@ fn ChanCell[T].new() -> ChanCell[T] => {
 /// below happens under `mutex` held.
 #share
 type Chan[T] {
-    mutex     Mutex
+    ro mutex  Mutex
     not_empty Condvar
     not_full  Condvar
     // The bounded MPMC ring (Vyukov's lap-numbered cells): THE buffer.
@@ -1240,9 +1240,9 @@ type Chan[T] {
     // close (it would have to be a send that linearized before it, which
     // is exactly what the drain waits for).
     in_flight AtomicIntCell
-    mut recv_waiters []SelectRecv[T]   // receive arms of running selects
-    mut send_waiters []SelectSend[T]   // send arms of running selects
-    mut after Option[SelectAfter]      // timer channel: the pending timer
+    #guarded_by(mutex) mut recv_waiters []SelectRecv[T]   // receive arms of running selects
+    #guarded_by(mutex) mut send_waiters []SelectSend[T]   // send arms of running selects
+    #guarded_by(mutex) mut after Option[SelectAfter]      // timer channel: the pending timer
 }
 
 /// Sending half. Copies share one writer capability. Call `share()` to

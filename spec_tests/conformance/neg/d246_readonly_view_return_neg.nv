@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_READONLY_COERCE
+
+module neg.d246_readonly_view_return_neg
+
+type AcpPreset value { id int }
+type AcpClient value { mut settled []AcpPreset }
+
+fn AcpClient mut @take_settled() -> []AcpPreset {
+    mut out ro []AcpPreset = @settled
+    @settled = []AcpPreset.new()
+    // nova:expect E_READONLY_COERCE -- a reassignable binding still has a readonly content view
+    out
+}
+
+fn explicit_return(mut src []int) -> []int {
+    mut view ro []int = src
+    // nova:expect E_READONLY_COERCE -- explicit return also widens the view
+    return view
+}
+
+fn branch_tail(mut src []int, flag bool) -> []int {
+    if flag {
+        mut view ro []int = src
+        // nova:expect E_READONLY_COERCE -- the local view leaves through the branch tail
+        view
+    } else {
+        []int.new()
+    }
+}
+
+fn explicit_branch_return(mut src []int, flag bool) -> []int {
+    return if flag {
+        mut view ro []int = src
+        // nova:expect E_READONLY_COERCE -- a branch tail is also a leaf of an explicit return
+        view
+    } else {
+        []int.new()
+    }
+}
+
+fn readonly_view(mut src []int) -> ro []int => src
+
+fn arrow_return(mut src []int) -> []int =>
+    // nova:expect E_READONLY_COERCE -- the callee returns an explicit readonly view
+    readonly_view(src)
+
+fn main() {
+    mut client = AcpClient { settled: []AcpPreset.of(AcpPreset { id: 1 }) }
+    mut taken = client.take_settled()
+    taken[0] = AcpPreset { id: 2 }
+}

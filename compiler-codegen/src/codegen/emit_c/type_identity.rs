@@ -479,6 +479,8 @@ mod tests {
         use super::TypeRef;
         use crate::diag::Span;
         let shape = |ret: Option<Box<TypeRef>>| TypeRef::Func {
+            param_isolation: Vec::new(),
+            return_isolated: false,
             params: Vec::new(),
             effects: Vec::new(),
             return_type: ret,
@@ -528,6 +530,8 @@ mod tests {
         use crate::diag::Span;
         use crate::types::ResolvedType;
         let shape = |ret: Option<Box<TypeRef>>| TypeRef::Func {
+            param_isolation: Vec::new(),
+            return_isolated: false,
             params: Vec::new(),
             effects: Vec::new(),
             return_type: ret,

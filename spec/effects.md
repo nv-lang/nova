@@ -209,6 +209,21 @@ argument's effects; a guarantee travels only through an explicit bound.
 Several effects in a type argument are written with spaces:
 `Handler[Net Time]`. Oracle has no switch for this: the marker path is the
 only one (`NOVA_EXCLUSIVE` is gone).
+Lock isolation also requires checked borrowing, retention and ownership
+contracts. An effect row that forbids `Exclusive` does not prove that a
+view of protected state stays within the lifetime of its guard. An erased
+callable slot needs a declared, checked contract to accept a protected view
+as a `#borrow` argument or receive ownership by valid `#transfer`.
+These contracts are checked separately from effect rows. The guard used
+for a protected field must come from the receiver’s associated `ro`
+field of type `Mutex`. A borrowed
+alias cannot escape in an effect payload.
+A checked contract also carries the end of existing views when a wait
+temporarily releases their associated `Mutex`. A reachable shallow copy
+still holds its mutable aliases when a call claims to transfer ownership.
+A protocol literal inherits consumption from its resolved transfer slot.
+The implementation must preserve named-implementation cleanup on every outcome.
+
 [D446](decisions/06-concurrency.md#current-d446) ·
 [D493](decisions/04-effects.md#current-d493) · [D63](decisions/04-effects.md#current-d63).
 [Implementation status](concurrency.md).

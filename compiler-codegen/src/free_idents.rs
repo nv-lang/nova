@@ -61,6 +61,7 @@ pub fn collect_truly_free_idents(
     out: &mut HashSet<String>,
 ) {
     match &expr.kind {
+        ExprKind::SelfAccess => { out.insert("@".to_string()); }
         ExprKind::Ident(n) => {
             if !bound.contains(n) {
                 out.insert(n.clone());

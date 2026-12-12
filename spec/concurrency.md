@@ -151,6 +151,49 @@ through a field, the compiler rejects that source.
 
 Scope cleanup follows the [runtime rules](runtime.md). [D188](decisions/03-syntax.md#current-d188) → [D314](decisions/03-syntax.md#current-d314)
 
+## Mutex lock isolation
+
+A protected field belongs to the lock of a particular object instance.
+The association is inferred only when the same receiver has exactly one
+mutex field declared `ro`. Otherwise, each protected field needs an explicit
+association with an immutable lock field of that receiver. Initialization and replacement must leave no
+accessible external mutable alias to the protected state.
+
+`mutex.with_lock(|| …)` provides protection while the callback runs.
+`consume g = mutex.lock()` provides protection for the lifetime of the
+owned guard. Every use of state or a view derived from it requires the
+corresponding guard to be live on every reachable path. Branches, early
+unlock, ownership transfer, failure and cancellation affect that lifetime.
+
+A condition-variable wait ends the lifetime of existing views guarded by
+the `Mutex` it temporarily releases. Reacquiring that mutex allows fresh
+projections. Other locks keep their protection. Checked call contracts carry
+this change across calls and module interfaces.
+
+Checked call contracts preserve borrowing, retention, ownership transfer,
+and result provenance across functions, generic code, protocols, function
+values and module interfaces.
+
+Use `#guarded_by(lock_field)` before a field to declare its lock.
+`#borrow` limits an argument's aliases to the call on every outcome.
+`#transfer` requires detached ownership and consumes the argument.
+Named transfer parameters also spell `consume`. In a function type, the
+parameter attribute precedes its unnamed type. A result written
+`-> #isolated T` guarantees detached ownership on success.
+A protocol literal uses its existing parameter syntax and inherits
+consumption from its resolved `#transfer consume` slot. The compiler checks
+the body, ABI and cleanup by the rules for a named implementation.
+
+A protected value can leave the lock as an
+independent copy, a value proven safe to share, or an ownership transfer
+that leaves valid replacement state before unlock. Copying a handle that
+retains a mutable alias does not create an independent copy. Ordinary value
+copies follow D32. A shallow wrapper copy can still hold the old mutable
+graph after a field is replaced in the original wrapper. A copied mutex
+handle gives no proof that the wrappers share one protected location.
+An independent clone follows D230 and its checked implementation contract.
+[D446](decisions/06-concurrency.md#current-d446)
+
 ## Parallel loops
 
 When a `parallel for` body produces a value of type `T`, the loop
@@ -172,6 +215,23 @@ not by the shape of the last line: a statement, a value-producing
 expression, a tail block `{ ...; v }` with everything inside it, and a
 tail arm of `match` or `if` with its body all count.
 [Evaluation order test](../spec_tests/conformance/standalone/supervised_trailing_parfor_placement.nv).
+
+The final value may own a resource. When the scope times out or is
+cancelled, the caller never receives that value, and the scope releases
+the resource itself: exactly once, through the usual `@cleanup` entry, and
+before the caller's handler. The handler runs once and has nothing left to
+release. A scope that completes does not release anything: the value
+belongs to the caller, who releases it as any owned value is.
+[D188](decisions/03-syntax.md#current-d188)
+[Resource release test](../spec_tests/conformance/standalone/supervised_tail_consume_release.nv)
+(arrives with the code of the rule; until then the resource is lost).
+
+The same holds when the join finds that a child failed: the resource of
+the tail value, still owned by the scope, is released exactly once, before
+the failure reaches the caller. This case has a fixture of its own, apart
+from the expired-scope one; the two are kept separate.
+[D188](decisions/03-syntax.md#current-d188)
+[Child failure release test](../spec_tests/conformance/standalone/supervised_tail_consume_release_child_fail.nv).
 
 Suspending a fiber lets the runtime run other fibers.
 [D14](decisions/06-concurrency.md#current-d14)

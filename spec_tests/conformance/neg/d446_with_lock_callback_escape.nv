@@ -1,0 +1,20 @@
+// EXPECT_COMPILE_ERROR E_LOCK_VIEW_ESCAPE
+
+module neg.d446_with_lock_callback_escape
+
+import std.runtime.sync.{Mutex}
+
+type LockCallbackList priv {
+    ro lock Mutex
+    mut entries Vec[int]
+}
+
+fn LockCallbackList @escape_parenthesized() -> Vec[int] =>
+    // nova:expect E_LOCK_VIEW_ESCAPE -- Returning the original Vec retains a protected alias.
+    @lock.with_lock(|| @entries)
+
+fn LockCallbackList @escape_trailing() -> Vec[int] =>
+    // nova:expect E_LOCK_VIEW_ESCAPE -- A trailing block has the same guard lifetime.
+    @lock.with_lock() { @entries }
+
+fn main() {}

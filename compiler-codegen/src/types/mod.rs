@@ -15,6 +15,7 @@ use std::collections::{HashMap, HashSet};
 /// enforcement (Ф.2). See `fiber_safety.rs`'s module doc for the full
 /// design and `docs/plans/238-fiber-memory-model.md`.
 mod fiber_safety;
+mod lock_isolation;
 
 /// Plan 221.1 п.11 №428 (D62/№113 "форма vs свойство"): transitive `Fail`-
 /// reachability over the resolved call graph — see `fail_reach.rs`'s own
@@ -190,6 +191,8 @@ pub enum ResolvedType {
     /// `distinct_mono` (they never recurse into `effects`); only `from_type_ref` writes it
     /// and NO consumer reads it yet → byte-identical by construction (parity with U.5.5(a)).
     Func {
+        param_isolation: Vec<crate::ast::ParamIsolation>,
+        return_isolated: bool,
         params: Vec<ResolvedType>,
         ret: Box<ResolvedType>,
         effects: Vec<ResolvedType>,
@@ -302,7 +305,11 @@ impl ResolvedType {
             // in its own `R::FixedArray` variant (was `R::Array`, dropping `N`).
             TypeRef::FixedArray(n, inner, _) => R::FixedArray(*n, Box::new(R::from_type_ref(inner))),
             TypeRef::Tuple(elems, _) => R::Tuple(elems.iter().map(R::from_type_ref).collect()),
-            TypeRef::Func { params, return_type, effects, forbid, .. } => R::Func {
+            TypeRef::Func {
+                params, return_type, effects, forbid, param_isolation, return_isolated, ..
+            } => R::Func {
+                param_isolation: param_isolation.clone(),
+                return_isolated: *return_isolated,
                 params: params.iter().map(R::from_type_ref).collect(),
                 ret: Box::new(return_type.as_ref().map(|t| R::from_type_ref(t)).unwrap_or(R::Unit)),
                 forbid: forbid
@@ -761,6 +768,8 @@ mod resolved_type_tests {
         };
         // `fn() Fail[MyErr]` — the `Fail` effect carries its `MyErr` type-arg losslessly.
         let func = TypeRef::Func {
+            param_isolation: Vec::new(),
+            return_isolated: false,
             params: vec![],
             return_type: None,
             effects: vec![named(&["Fail"], vec![named(&["MyErr"], vec![])])],
@@ -788,6 +797,8 @@ mod resolved_type_tests {
         // A module-qualified effect with a nested generic stays fully lossless:
         // `Db[std.Conn]` → `Named{name:Db, args:[Named{name:Conn, module:[std]}]}`.
         let func2 = TypeRef::Func {
+            param_isolation: Vec::new(),
+            return_isolated: false,
             params: vec![],
             return_type: None,
             effects: vec![named(&["Db"], vec![named(&["std", "Conn"], vec![])])],
@@ -1021,6 +1032,10 @@ pub struct ModuleEnv {
     /// byte-identical, mirrors U.4.1); U.4.3 wires the codegen consumption + equivalence
     /// assert.
     pub resolved_callees: HashMap<crate::ast::ExprId, Span>,
+    /// Call-site argument indices that must disarm cleanup under D446.
+    pub lock_transfer_calls: HashMap<crate::ast::ExprId, HashSet<usize>>,
+    /// Resolved synchronous Mutex calls and the spans of their literal bodies.
+    pub lock_synchronous_callbacks: HashMap<crate::ast::ExprId, Span>,
     /// Plan 196.5 Stage-A: per-call SUBST-VALUE channel (call-site `ExprId` → ordered
     /// `(generic-param name → concrete ResolvedType)`, declaration order). Lifted from
     /// `TypeCheckCtx.node_substs` after the check pass (mirrors `resolved_callees`). ADDITIVE
@@ -1775,8 +1790,6 @@ fn check_module_impl(
 
     // Plan 73 (D131): consume-qualifier flow-sensitive check. Use-after-
     // consume и maybe-consumed (consume на части веток) → compile error.
-    check_consume(module, &mut errors);
-    perf.mark("check_consume (D131)");
 
     // №325 Ш.0 barrier (hardcoded 8-name std collection list) REMOVED by
     // Ш.2 (D156-амендмент 2026-08-04, plan 246 step B): container-inherits-
@@ -1903,7 +1916,16 @@ fn check_module_impl(
     // false → the f1_expr walk never records → zero overhead for nova check/build/test.
     type_check_ctx.record_expr_types = record_expr_types;
     type_check_ctx.method_arity_errors = method_arity_errors;
+    type_check_ctx.lock_associations =
+        lock_isolation::check_associations(module, &type_check_ctx, &mut errors);
     type_check_ctx.check_module(module, &mut errors);
+    check_consume(
+        module,
+        &type_check_ctx.lock_callback_bodies.borrow(),
+        &type_check_ctx.lock_call_slots.borrow(),
+        &mut errors,
+    );
+    perf.mark("check_consume (D131)");
     perf.mark("TypeCheckCtx::check_module (main inference pass)");
 
     // **Plan 118.5 V3 Ф.2 / D216 V3 §V3.1 (2026-06-04):** ro+mut conflict
@@ -2149,6 +2171,21 @@ fn check_module_impl(
     // check pass populates it, same requirement `check_unsafe_context_in_
     // module` above already has). Prints nothing unless
     // `NOVA_DEBUG_FIBER_SAFETY=1`.
+    lock_isolation::contracts::check_contracts(
+        module,
+        &type_check_ctx.resolved_callees.borrow(),
+        &type_check_ctx.resolved_types_buf.borrow(),
+        &type_check_ctx.lock_projections.borrow(),
+        &type_check_ctx.lock_initializers.borrow(),
+        &type_check_ctx.lock_iteration_elements.borrow(),
+        &type_check_ctx.lock_call_slots.borrow(),
+        &type_check_ctx.lock_callback_bodies.borrow(),
+        &type_check_ctx.lock_slot_implementations.borrow(),
+        &type_check_ctx,
+        &mut env.lock_transfer_calls,
+        &mut env.lock_synchronous_callbacks,
+        &mut errors,
+    );
     let fiber_safety_tags = fiber_safety::run(module, &type_check_ctx.resolved_callees.borrow());
     perf.mark("fiber_safety::run (238 Ф.1)");
     // Plan 238 Ф.2 (D446 "Ф.8-НОВАЯ" П.2, seeding-point enforcement): every
@@ -4559,6 +4596,13 @@ struct TypeCheckCtx<'a> {
     /// check walk is `&self` (mirrors the other `RefCell` side-tables here). ADDITIVE —
     /// not yet consumed by codegen (U.4.3), so byte-identical.
     resolved_callees: std::cell::RefCell<HashMap<crate::ast::ExprId, Span>>,
+    lock_associations: lock_isolation::Associations,
+    lock_projections: std::cell::RefCell<HashMap<crate::ast::ExprId, lock_isolation::Projection>>,
+    lock_initializers: std::cell::RefCell<HashMap<crate::ast::ExprId, Vec<bool>>>,
+    lock_iteration_elements: std::cell::RefCell<HashMap<crate::ast::ExprId, ResolvedType>>,
+    lock_call_slots: std::cell::RefCell<HashMap<crate::ast::ExprId, lock_isolation::SlotContract>>,
+    lock_callback_bodies: std::cell::RefCell<HashMap<Span, FnDecl>>,
+    lock_slot_implementations: std::cell::RefCell<HashSet<Span>>,
     /// Fallback argument-count diagnostics emitted by the bounds pass, indexed by call.
     method_arity_errors: HashMap<crate::ast::ExprId, usize>,
     /// Plan 196.5 Stage-A: write-buffer for the per-call SUBST-VALUE channel (call-site
@@ -5569,6 +5613,13 @@ impl<'a> TypeCheckCtx<'a> {
             sig_table: crate::imports::ModuleSigTable::new(),
             // Plan 172.1 U.3.4: empty callee channel; filled during the check walk.
             resolved_callees: std::cell::RefCell::new(HashMap::new()),
+            lock_associations: HashMap::new(),
+            lock_projections: std::cell::RefCell::new(HashMap::new()),
+            lock_initializers: std::cell::RefCell::new(HashMap::new()),
+            lock_iteration_elements: std::cell::RefCell::new(HashMap::new()),
+            lock_call_slots: std::cell::RefCell::new(HashMap::new()),
+            lock_callback_bodies: std::cell::RefCell::new(HashMap::new()),
+            lock_slot_implementations: std::cell::RefCell::new(HashSet::new()),
             method_arity_errors: HashMap::new(),
             // Plan 196.5 Stage-A: empty subst-value channel; filled during the check walk.
             node_substs: std::cell::RefCell::new(HashMap::new()),
@@ -10157,6 +10208,8 @@ impl<'a> TypeCheckCtx<'a> {
         }
         match &value.kind {
             ExprKind::ClosureFull(sb) => Some(TypeRef::Func {
+                param_isolation: crate::ast::ParamIsolation::for_signature(&sb.params),
+                return_isolated: sb.return_isolated,
                 params: sb.params.iter().map(|p| p.ty.clone()).collect(),
                 effects: sb.effects.clone(),
                 return_type: Some(Box::new(
@@ -10185,6 +10238,8 @@ impl<'a> TypeCheckCtx<'a> {
                     _ => None,
                 })?;
                 Some(TypeRef::Func {
+                    param_isolation: Vec::new(),
+                    return_isolated: false,
                     params,
                     effects: Vec::new(),
                     return_type: Some(Box::new(ret)),
@@ -10207,6 +10262,7 @@ impl<'a> TypeCheckCtx<'a> {
         name: &str,
         func: &Expr,
         scope: &HashMap<String, TypeRef>,
+        call_id: Option<crate::ast::ExprId>,
     ) -> Option<TypeRef> {
         let mut peeled = self.infer_expr_type(obj, scope)?;
         while let TypeRef::Readonly(i, _) | TypeRef::Mut(i, _) = peeled {
@@ -10217,6 +10273,21 @@ impl<'a> TypeCheckCtx<'a> {
             return None;
         }
         let fn_ty = self.infer_expr_type(func, scope)?;
+        if let Some(id) = call_id {
+            if let Some(TypeRef::Func { params, param_isolation, return_isolated, .. }) =
+                self.peel_func_shape_depth(&fn_ty, 0)
+            {
+                let slot = lock_isolation::SlotContract {
+                    params: param_isolation,
+                    named_params: None,
+                    arity: params.len(),
+                    result_isolated: return_isolated,
+                };
+                if id.is_set() && slot.has_isolation() {
+                    self.lock_call_slots.borrow_mut().insert(id, slot);
+                }
+            }
+        }
         self.peel_func_return_depth(&fn_ty, 0).flatten()
     }
 
@@ -12209,6 +12280,8 @@ impl<'a> TypeCheckCtx<'a> {
                                     self.resolved_types_buf.borrow_mut().insert(
                                         ae.id,
                                         ResolvedType::Func {
+                                            param_isolation: Vec::new(),
+                                            return_isolated: false,
                                             params: ps,
                                             ret: Box::new(ret_rt),
                                             effects: vec![],
@@ -12248,6 +12321,9 @@ impl<'a> TypeCheckCtx<'a> {
                 self.f1_check_call(
                     func, args, trailing.is_some(), gs, scope, errors, e.id,
                 );
+                if let Some(trailing) = trailing {
+                    self.resolve_lock_trailing_callback(e, func, args, trailing, gs, scope);
+                }
                 self.f5_check_tuple_construct(func, args, e.span, scope, errors);
                 self.check_tuple_ctor_values(func, args, gs, scope, errors); // #1692
                 // Plan 172.1.2 [M-172.1-U4-recv-infer]: materialize a method/free-call's
@@ -12357,7 +12433,7 @@ impl<'a> TypeCheckCtx<'a> {
                         // closure field `f` the other record's return won. Same guard as
                         // that arm: no METHOD of this name on the receiver type.
                         if e.id.is_set() && std::env::var_os("NOVA_KILL_1409").is_none() {
-                            if let Some(ret) = self.field_closure_call_return(mo, method, func, scope) {
+                            if let Some(ret) = self.field_closure_call_return(mo, method, func, scope, Some(e.id)) {
                                 if !typeref_mentions_any(&ret, gs) {
                                     let rt = ResolvedType::from_type_ref(&ret);
                                     self.resolved_types_buf.borrow_mut().entry(e.id).or_insert(rt);
@@ -14698,6 +14774,8 @@ impl<'a> TypeCheckCtx<'a> {
                                 self.resolved_types_buf.borrow_mut().insert(
                                     e.id,
                                     ResolvedType::Func {
+                                        param_isolation: Vec::new(),
+                                        return_isolated: false,
                                         params: vec![],
                                         ret: Box::new(rt),
                                         effects: vec![],
@@ -14748,6 +14826,8 @@ impl<'a> TypeCheckCtx<'a> {
                     self.resolved_types_buf.borrow_mut().insert(
                         e.id,
                         ResolvedType::Func {
+                            param_isolation: crate::ast::ParamIsolation::for_signature(&sb.params),
+                            return_isolated: sb.return_isolated,
                             params: params_rt,
                             ret: Box::new(ret_rt),
                             effects: vec![],
@@ -14806,6 +14886,29 @@ impl<'a> TypeCheckCtx<'a> {
                 // Plan 124.2 (D221): destructure pattern in for-in loop.
                 let elem_ty = elem_type.clone()
                     .or_else(|| self.infer_iter_elem_type(iter, scope));
+                if !self.lock_associations.is_empty() && e.id.is_set() {
+                    let checked_element = elem_ty.as_ref().map(ResolvedType::from_type_ref)
+                        .or_else(|| {
+                            let ExprKind::Call { func, .. } = &iter.kind else { return None };
+                            let ExprKind::Member { obj, .. } = &func.kind else { return None };
+                            let receiver = self.infer_expr_type(obj, scope)?;
+                            match receiver.strip_readonly() {
+                                TypeRef::Named { path, generics, .. }
+                                    if path.last().is_some_and(|name| name == "HashMap")
+                                        && generics.len() == 2 =>
+                                {
+                                    Some(ResolvedType::Tuple(generics.iter()
+                                        .map(ResolvedType::from_type_ref).collect()))
+                                }
+                                _ => None,
+                            }
+                        });
+                    if let Some(ty) = checked_element {
+                        self.lock_iteration_elements.borrow_mut().insert(
+                            e.id, ty,
+                        );
+                    }
+                }
                 self.check_priv_pattern_recursive(pattern, elem_ty.as_ref(), errors);
                 // №279: resolve nested bare-variant sub-patterns (see fn doc).
                 self.resolve_pattern_variant_types(pattern, elem_ty.as_ref());
@@ -15001,15 +15104,91 @@ impl<'a> TypeCheckCtx<'a> {
                     }
                 }
             }
-            ExprKind::ProtocolLit { methods, .. } => {
+            ExprKind::ProtocolLit { proto_name, methods } => {
+                let protocol = proto_name.last()
+                    .and_then(|name| self.types_get_for_file(name, e.span.file_id));
                 for m in methods {
+                    if let Some(method) = protocol.and_then(|td| self.protocol_declared_method(td, &m.name)) {
+                        if lock_isolation::SlotContract::from_method(method).has_isolation()
+                            && method.params.len() == m.params.len()
+                        {
+                            let transfer = method.params.iter().any(|p| p.isolation == crate::ast::ParamIsolation::Transfer);
+                            let mut verified_abi = true;
+                            if transfer {
+                                let incompatible_parameter = m.params.iter().zip(&method.params)
+                                    .find(|(actual, declared)| actual.ty.as_ref()
+                                        .is_some_and(|ty| !typeref_equal(ty, &declared.ty)));
+                                if let Some((actual, _)) = incompatible_parameter {
+                                    verified_abi = false;
+                                    errors.push(Diagnostic::new(
+                                        "[E_LOCK_SLOT_UNVERIFIED] this protocol literal parameter type differs from the consuming slot's ABI",
+                                        actual.span,
+                                    ));
+                                } else if proto_name.len() != 1
+                                    || protocol.is_none_or(|decl| !decl.generics.is_empty()
+                                        || self.colliding_type_names.contains(&decl.name)
+                                        || !matches!(&decl.kind, TypeDeclKind::Protocol { methods, .. }
+                                            if methods.iter().any(|own| own.span == method.span)))
+                                    || method.is_static || method.receiver_mut || method.receiver_consume
+                                    || !method.generics.is_empty()
+                                    || method.params.iter().any(|p| p.is_mut || p.default.is_some()
+                                        || p.is_variadic || p.is_const
+                                        || !matches!(p.ty, TypeRef::Named { .. }))
+                                    || m.ret_ty.as_ref().is_some_and(|ret| {
+                                        method.return_type.as_ref().is_none_or(|ty| !typeref_equal(ty, ret))
+                                    })
+                                {
+                                    verified_abi = false;
+                                    errors.push(Diagnostic::new(
+                                        "[E_LOCK_SLOT_UNVERIFIED] this protocol literal cannot supply the slot's consuming implementation",
+                                        m.span,
+                                    ));
+                                }
+                            }
+                            if verified_abi {
+                                let params = method.params.iter().zip(&m.params).map(|(expected, actual)| {
+                                    let mut param = expected.clone();
+                                    param.name = actual.name.clone();
+                                    param.span = actual.span;
+                                    param
+                                }).collect();
+                                let body = match &m.body {
+                                    HandlerMethodBody::Expr(expr) => FnBody::Expr(expr.clone()),
+                                    HandlerMethodBody::Block(block) => FnBody::Block(block.clone()),
+                                };
+                                self.lock_callback_bodies.borrow_mut().insert(m.span, FnDecl {
+                                    params,
+                                    return_type: method.return_type.clone(),
+                                    return_isolated: method.return_isolated,
+                                    effects: method.effects.clone(),
+                                    body,
+                                    span: m.span,
+                                    ..FnDecl::default()
+                                });
+                            }
+                        }
+                    }
                     let mut op_scope = handler_method_scope(scope, m);
+                    let inherited = self.lock_callback_bodies.borrow().get(&m.span).cloned();
+                    if let Some(inherited) = &inherited {
+                        for param in &inherited.params {
+                            op_scope.insert(param.name.clone(), param.ty.clone());
+                        }
+                    }
                     match &m.body {
                         HandlerMethodBody::Expr(e) => {
                             self.f1_expr(e, gs, &mut op_scope, errors)
                         }
                         HandlerMethodBody::Block(b) => {
                             self.f1_block(b, gs, &mut op_scope, errors)
+                        }
+                    }
+                    if let Some(ret) = inherited.as_ref().and_then(|fd| fd.return_type.as_ref()) {
+                        match &m.body {
+                            HandlerMethodBody::Expr(expr) => self.check_return_compat(expr, ret, gs, &op_scope, errors),
+                            HandlerMethodBody::Block(block) => self.check_return_compat_in_block(
+                                block, ret, gs, &op_scope, errors,
+                            ),
                         }
                     }
                 }
@@ -15055,6 +15234,16 @@ impl<'a> TypeCheckCtx<'a> {
         scope: &mut HashMap<String, TypeRef>,
         errors: &mut Vec<Diagnostic>,
     ) {
+        if sb.return_isolated || sb.params.iter().any(|p| p.isolation != crate::ast::ParamIsolation::Unspecified) {
+            self.lock_callback_bodies.borrow_mut().insert(sb.span, FnDecl {
+                params: sb.params.clone(),
+                return_type: sb.return_type.clone(),
+                return_isolated: sb.return_isolated,
+                body: sb.body.clone(),
+                span: sb.span,
+                ..FnDecl::default()
+            });
+        }
         // [#441] У вложенной сигнатуры СВОЙ ряд эффектов: нагрузка внешней
         // функции сюда не распространяется, иначе бросок внутри замыкания
         // судился бы чужим объявлением.
@@ -16330,7 +16519,9 @@ impl<'a> TypeCheckCtx<'a> {
                 Ty::Tuple(items.iter().map(|i| Self::ty_from_resolved_vars(i, vars)).collect())
             }
             R::Array(inner) => Ty::Array(Box::new(Self::ty_from_resolved_vars(inner, vars))),
-            R::Func { params, ret, effects, forbid: _ } if effects.is_empty() => Ty::Func {
+            R::Func { params, ret, effects, param_isolation, return_isolated, .. }
+                if effects.is_empty() && !crate::ast::ParamIsolation::has_declared_contract(param_isolation)
+                    && !return_isolated => Ty::Func {
                 params: params.iter().map(|p| Self::ty_from_resolved_vars(p, vars)).collect(),
                 ret: Box::new(Self::ty_from_resolved_vars(ret, vars)),
             },
@@ -19631,9 +19822,21 @@ impl<'a> TypeCheckCtx<'a> {
         call_id: crate::ast::ExprId,
         errors: &mut Vec<Diagnostic>,
     ) {
-        let Some(TypeRef::Func { params, return_type, .. }) = scope.get(name) else {
+        let Some(slot_ty) = scope.get(name).and_then(|ty| self.peel_func_shape_depth(ty, 0)) else {
             return;
         };
+        let TypeRef::Func { params, return_type, param_isolation, return_isolated, .. } = &slot_ty else {
+            return;
+        };
+        let slot = lock_isolation::SlotContract {
+            params: param_isolation.clone(),
+            named_params: None,
+            arity: params.len(),
+            result_isolated: *return_isolated,
+        };
+        if call_id.is_set() && slot.has_isolation() {
+            self.lock_call_slots.borrow_mut().insert(call_id, slot);
+        }
         // Named/Spread args carry no per-param name/shape info to check against a
         // bare fn-value signature (no `FnDecl` param names/defaults to resolve them
         // against) — stay honest and skip rather than guess (mirrors the codebase's
@@ -19648,6 +19851,8 @@ impl<'a> TypeCheckCtx<'a> {
                      found {}",
                     name,
                     typeref_display(&TypeRef::Func {
+                        param_isolation: Vec::new(),
+                        return_isolated: false,
                         params: params.clone(),
                         effects: Vec::new(),
                         return_type: return_type.clone(),
@@ -19715,6 +19920,55 @@ impl<'a> TypeCheckCtx<'a> {
                     let rt = ResolvedType::from_type_ref(ret);
                     self.resolved_types_buf.borrow_mut().insert(call_id, rt);
                 }
+            }
+        }
+    }
+
+    fn resolve_lock_trailing_callback(
+        &self,
+        call: &Expr,
+        callee: &Expr,
+        args: &[CallArg],
+        trailing: &Trailing,
+        gs: &GenericScope,
+        scope: &HashMap<String, TypeRef>,
+    ) {
+        let id = call.id;
+        if self.lock_associations.is_empty()
+            || !id.is_set()
+            || !matches!(&callee.kind, ExprKind::Member { name, .. } if name == "with_lock")
+        {
+            return;
+        }
+        let closure = match trailing {
+            Trailing::Block(block) => ExprKind::ClosureLight {
+                params: Vec::new(),
+                body: ClosureBody::Block((**block).clone()),
+            },
+            Trailing::Fn(sig) => ExprKind::ClosureFull(sig.clone()),
+            Trailing::LegacyBlockWithParams(_) => return,
+        };
+        let mut normalized = args.to_vec();
+        normalized.push(CallArg::Item(Expr::new(closure, trailing.span())));
+        let mut diagnostics = Vec::new();
+        self.f1_check_call(callee, &normalized, false, gs, scope, &mut diagnostics, id);
+        if !diagnostics.is_empty() {
+            self.resolved_callees.borrow_mut().remove(&id);
+            return;
+        }
+        // Feed Producer B the same callback argument that overload resolution
+        // saw. Codegen reads the substitution by the original call's ID.
+        let normalized_call = Expr {
+            kind: ExprKind::Call {
+                func: Box::new(callee.clone()),
+                args: normalized,
+                trailing: None,
+            },
+            ..call.clone()
+        };
+        if let Some(ret) = self.infer_method_call_channel_type(&normalized_call, scope, gs) {
+            if !typeref_mentions_any(&ret, gs) {
+                self.resolved_types_buf.borrow_mut().insert(id, ResolvedType::from_type_ref(&ret));
             }
         }
     }
@@ -21243,6 +21497,18 @@ impl<'a> TypeCheckCtx<'a> {
         let Some(td) = self.types_get_for_file(tname, obj_tr_span.file_id) else { return; };
         match &td.kind {
             TypeDeclKind::Record(fields) => {
+                if member_id.is_set() && !self.lock_associations.is_empty()
+                    && (!is_call_func || !self.t_provides_method(tname, name))
+                {
+                    if let Some(field) = fields.iter().find(|field| field.name == name) {
+                        self.lock_projections.borrow_mut().insert(member_id, lock_isolation::Projection {
+                            field: field.span,
+                            access: span,
+                            readonly: field.readonly,
+                            role: self.lock_associations.get(&field.span).copied(),
+                        });
+                    }
+                }
                 // embed (`use`) проксирует поля/методы вложенного типа — резолв
                 // слишком сложен для надёжной проверки, пропускаем такой тип.
                 if fields.iter().any(|f| f.is_embed) {
@@ -22181,6 +22447,9 @@ impl<'a> TypeCheckCtx<'a> {
                 if has_explicit {
                     // Compare signature. Find T's fn for method name.
                     if let Some(t_method) = self.find_method_decl(&td.name, &m.name) {
+                        if lock_isolation::SlotContract::from_method(m).has_isolation() {
+                            self.lock_slot_implementations.borrow_mut().insert(t_method.span);
+                        }
                         if let Some(reason) = check_signature_match_with_subst(t_method, m, &proto_arg_subst) {
                             wrong_sig.push((
                                 m.name.clone(),
@@ -22406,6 +22675,9 @@ impl<'a> TypeCheckCtx<'a> {
                 }
             };
             // Signature: params + return type, modulo `Self` ↔ T and generic subst.
+            if lock_isolation::SlotContract::from_method(proto_method).has_isolation() {
+                self.lock_slot_implementations.borrow_mut().insert(fd.span);
+            }
             if let Some(reason) = check_signature_match_with_subst(fd, proto_method, &proto_arg_subst) {
                 errors.push(Diagnostic::new(
                     format!(
@@ -22966,6 +23238,74 @@ impl<'a> TypeCheckCtx<'a> {
         }
     }
 
+    fn note_expected_lock_callback(&self, value: &Expr, expected: &TypeRef) {
+        use crate::ast::ParamIsolation;
+        if !is_closure_literal_expr(value) {
+            return;
+        }
+        let Some(TypeRef::Func {
+            params: expected_params, effects, return_type, param_isolation, return_isolated, ..
+        }) = self.peel_func_shape_depth(expected, 0) else {
+            return;
+        };
+        if !return_isolated && !ParamIsolation::has_declared_contract(&param_isolation) {
+            return;
+        }
+        let (mut params, body, span) = match &value.kind {
+            ExprKind::ClosureFull(body) => (body.params.clone(), body.body.clone(), body.span),
+            ExprKind::ClosureLight { params, body } => {
+                if params.len() != expected_params.len() {
+                    return;
+                }
+                let params = params.iter().zip(&expected_params).map(|(param, ty)| Param {
+                    name: param.name.clone(),
+                    ty: ty.clone(),
+                    span: param.span,
+                    isolation: ParamIsolation::Unspecified,
+                    is_variadic: false,
+                    default: None,
+                    consume: false,
+                    is_mut: false,
+                    is_const: false,
+                    fiber_safe_attr: false,
+                }).collect();
+                let body = match body {
+                    ClosureBody::Expr(expr) => FnBody::Expr((**expr).clone()),
+                    ClosureBody::Block(block) => FnBody::Block(block.clone()),
+                };
+                (params, body, value.span)
+            }
+            _ => return,
+        };
+        if params.len() != expected_params.len() {
+            return;
+        }
+        for (index, param) in params.iter_mut().enumerate() {
+            if ParamIsolation::at(&param_isolation, index) == ParamIsolation::Borrow {
+                param.isolation = ParamIsolation::Borrow;
+            }
+        }
+        let mut callbacks = self.lock_callback_bodies.borrow_mut();
+        if let Some(previous) = callbacks.get_mut(&span) {
+            previous.return_isolated |= return_isolated;
+            for (prev, param) in previous.params.iter_mut().zip(params) {
+                if param.isolation == ParamIsolation::Borrow {
+                    prev.isolation = ParamIsolation::Borrow;
+                }
+            }
+        } else {
+            callbacks.insert(span, FnDecl {
+                params,
+                effects,
+                return_type: return_type.map(|ty| *ty),
+                return_isolated,
+                body,
+                span,
+                ..FnDecl::default()
+            });
+        }
+    }
+
     fn materialize_literal_coercion(&self, value: &Expr, expected: &TypeRef) {
         // Strip compile-time-only type modifiers — they do not change the C width.
         match expected {
@@ -22977,6 +23317,7 @@ impl<'a> TypeCheckCtx<'a> {
             }
             _ => {}
         }
+        self.note_expected_lock_callback(value, expected);
         match &value.kind {
             // Registry 221.1 #1532: an array literal of untyped literals at a known
             // `[]T` / `Vec[T]` position with a primitive `T` -- `f([1, 2, 3])` with
@@ -23185,6 +23526,8 @@ impl<'a> TypeCheckCtx<'a> {
                                 self.resolved_types_buf.borrow_mut().insert(
                                     value.id,
                                     ResolvedType::Func {
+                                        param_isolation: Vec::new(),
+                                        return_isolated: false,
                                         params: ps,
                                         ret: Box::new(ret_rt),
                                         effects: vec![],
@@ -24124,6 +24467,34 @@ impl<'a> TypeCheckCtx<'a> {
             return;
         }
         }
+        // D246 L2: an explicit readonly view travels with the expression,
+        // even through a reassignable binding. Prefer the type resolved at the
+        // use site: the enclosing block's locals are out of scope by now.
+        if !provenance_disabled() {
+            let readonly_view = self.resolved_types_buf.borrow().get(&value.id)
+                .map(|ty| matches!(ty, ResolvedType::Readonly(_)));
+            let readonly_view = readonly_view.unwrap_or_else(|| {
+                self.infer_expr_type(value, scope).is_some_and(|ty| ty.is_readonly())
+            });
+            // Preserve independent value copies, callable values and the
+            // existing D468 intrinsic result at the return boundary.
+            let caller_location = matches!(&value.kind, ExprKind::Call { func, args, .. }
+                if args.is_empty() && matches!(&func.kind, ExprKind::Ident(name) if name == "caller_loc"))
+                && typeref_flat_name(ret).as_deref() == Some("CallerLoc");
+            if readonly_view
+                && !is_fully_stack_value(ret, &self.types)
+                && !self.typeref_is_func_compatible(ret)
+                && !caller_location
+            {
+                errors.push(Diagnostic::new(
+                    "[E_READONLY_COERCE] cannot return a readonly view as a mutable value. \
+                     Declare a readonly return type or return an independent copy with `.clone()`."
+                        .to_string(),
+                    value.span,
+                ));
+                return;
+            }
+        }
         if let ExprKind::Ident(name) = &value.kind {
             let is_scalar = self.infer_expr_type(value, scope)
                 .map_or(false, |t| is_fully_stack_value(&t, &self.types));
@@ -24257,7 +24628,7 @@ impl<'a> TypeCheckCtx<'a> {
         errors: &mut Vec<Diagnostic>,
     ) {
         match s {
-            Stmt::Return { value: Some(e), .. } => self.check_ro_launder_return(e, ret, scope, errors),
+            Stmt::Return { value: Some(e), .. } => self.check_ro_launder_tail(e, ret, scope, errors),
             Stmt::Expr(e) => self.check_ro_launder_return_in_expr(e, ret, scope, errors),
             Stmt::Defer { body, .. } => self.check_ro_launder_return_in_expr(body, ret, scope, errors),
             Stmt::ConsumeScope { body, .. } => self.check_ro_launder_return_in_block(body, ret, scope, errors),
@@ -25268,6 +25639,8 @@ impl<'a> TypeCheckCtx<'a> {
             let ExprKind::ClosureFull(sb) = &arg.expr().kind else { continue; };
             let Some(param_func) = self.peel_func_shape_depth(&param.ty, 0) else { continue; };
             let arg_func = TypeRef::Func {
+                param_isolation: crate::ast::ParamIsolation::for_signature(&sb.params),
+                return_isolated: sb.return_isolated,
                 params: sb.params.iter().map(|p| p.ty.clone()).collect(),
                 effects: Vec::new(),
                 return_type: sb.return_type.clone().map(Box::new),
@@ -26244,6 +26617,7 @@ impl<'a> TypeCheckCtx<'a> {
                         ret: m.return_type.clone(),
                         receiver_mut: m.receiver_mut,
                         receiver_consume: m.receiver_consume,
+                        return_isolated: m.return_isolated,
                         effects: m.effects.clone(),
                     },
                 );
@@ -26439,6 +26813,13 @@ impl<'a> TypeCheckCtx<'a> {
         slot: &ProtoMethodSig,
         name: &str,
     ) -> Option<Compat> {
+        if let Some(reason) = isolation_contract_mismatch(
+            &found.params, found.return_isolated, &slot.params, slot.return_isolated,
+        ) {
+            return Some(Compat::FnDoor {
+                msg: format!("[E_FN_PROTO_METHOD_PARAM_MISMATCH] protocol method `{name}`: {reason}"),
+            });
+        }
         // п.2 param types: exact structural equality (D268 axes, no variance),
         // plus param binding-mode (`mut`/`consume`) which is part of the signature.
         for (fp, sp) in found.params.iter().zip(slot.params.iter()) {
@@ -26563,7 +26944,7 @@ impl<'a> TypeCheckCtx<'a> {
                 };
             }
         }
-        let TypeRef::Func { params: exp_params, return_type: exp_ret, effects: exp_effects, .. } = peel(expected) else {
+        let TypeRef::Func { params: exp_params, return_type: exp_ret, effects: exp_effects, param_isolation: slot_modes, return_isolated: slot_isolated, .. } = peel(expected) else {
             // Plan 279 Э1.г (D493 §2): an instantiated fn-shaped named type
             // (`Handler[Io]`) is judged as the fn-type it expands to; its row
             // variables are known through the type's own generic scope.
@@ -26579,13 +26960,55 @@ impl<'a> TypeCheckCtx<'a> {
         // №101/p1642 (2026-11-15): a CLOSURE literal's inferred Func shape is
         // partial — judging it excluded legitimate overload candidates.
         if is_closure_literal_expr(expr) {
+            use crate::ast::ParamIsolation;
+            if *slot_isolated || ParamIsolation::has_declared_contract(slot_modes) {
+                let modes = match &expr.kind {
+                    ExprKind::ClosureFull(body) => Some(ParamIsolation::for_signature(&body.params)),
+                    ExprKind::ClosureLight { .. } => Some(Vec::new()),
+                    _ => None,
+                };
+                let Some(modes) = modes else {
+                    return Some(Compat::FnDoor {
+                        msg: "[E_LOCK_SLOT_UNVERIFIED] cannot verify this closure's isolation contract".to_string(),
+                    });
+                };
+                if (0..exp_params.len()).any(|i| {
+                    let given = ParamIsolation::at(&modes, i);
+                    let expected = ParamIsolation::at(slot_modes, i);
+                    let inferred_borrow = given == ParamIsolation::Unspecified && expected == ParamIsolation::Borrow;
+                    !inferred_borrow && !given.satisfies(expected)
+                }) {
+                    return Some(Compat::FnDoor {
+                        msg: "[E_LOCK_SLOT_UNVERIFIED] the closure's parameter modes do not satisfy the isolation contract".to_string(),
+                    });
+                }
+            }
             return None;
         }
-        let found_tr = self.infer_expr_type(expr, scope)?;
-        let found_peeled = peel(&found_tr);
-        let TypeRef::Func { params: found_params, return_type: found_ret, effects: found_effects, .. } = found_peeled else {
-            return None; // arg's own type isn't a decidable fn-type here — undecidable, permissive
+        let isolation_required = *slot_isolated
+            || crate::ast::ParamIsolation::has_declared_contract(slot_modes);
+        let unverified = || isolation_required.then(|| Compat::FnDoor {
+            msg: "[E_LOCK_SLOT_UNVERIFIED] this value lacks a verified isolation contract for the function slot".to_string(),
+        });
+        let Some(found_tr) = self.infer_expr_type(expr, scope) else {
+            return unverified();
         };
+        let found_peeled = peel(&found_tr);
+        let TypeRef::Func { params: found_params, return_type: found_ret, effects: found_effects, param_isolation: found_modes, return_isolated: found_isolated, .. } = found_peeled else {
+            return unverified();
+        };
+        use crate::ast::ParamIsolation;
+        if (*slot_isolated && !*found_isolated)
+            || ((ParamIsolation::has_declared_contract(slot_modes)
+                || ParamIsolation::has_declared_contract(found_modes))
+                && (0..exp_params.len()).any(|i| {
+                    !ParamIsolation::at(found_modes, i).satisfies(ParamIsolation::at(slot_modes, i))
+                }))
+        {
+            return Some(Compat::FnDoor {
+                msg: "[E_LOCK_SLOT_UNVERIFIED] the callable does not satisfy the slot's isolation contract".to_string(),
+            });
+        }
         // №101/p1401 (2026-11-15): a found signature with ANY unresolved
         // piece — a missing return, a `never` (diverging tail) or a generic
         // typevar piece — is PARTIAL; judging it excluded legitimate
@@ -26741,7 +27164,16 @@ impl<'a> TypeCheckCtx<'a> {
         for req in required {
             let found = self
                 .method_overloads(type_name, &req.name)
-                .map(|fns| fns.iter().any(|f| f.params.len() == req.params.len()))
+                .map(|fns| fns.iter().any(|f| {
+                    let matched = f.params.len() == req.params.len()
+                        && isolation_contract_mismatch(
+                            &f.params, f.return_isolated, &req.params, req.return_isolated,
+                        ).is_none();
+                    if matched && lock_isolation::SlotContract::from_method(req).has_isolation() {
+                        self.lock_slot_implementations.borrow_mut().insert(f.span);
+                    }
+                    matched
+                }))
                 .unwrap_or(false);
             if !found {
                 if req.default_body.is_some() {
@@ -26833,7 +27265,9 @@ impl<'a> TypeCheckCtx<'a> {
             }
             R::TypedPtr(m, inner) => R::TypedPtr(m, Box::new(Self::mark_type_params(*inner, params))),
             R::Readonly(inner) => R::Readonly(Box::new(Self::mark_type_params(*inner, params))),
-            R::Func { params: ps, ret, effects, forbid } => R::Func {
+            R::Func { params: ps, ret, effects, forbid, param_isolation, return_isolated } => R::Func {
+                param_isolation,
+                return_isolated,
                 params: ps.into_iter().map(|p| Self::mark_type_params(p, params)).collect(),
                 ret: Box::new(Self::mark_type_params(*ret, params)),
                 effects,
@@ -27187,6 +27621,8 @@ impl<'a> TypeCheckCtx<'a> {
                     if let [f] = candidates.as_slice() {
                         let params: Vec<TypeRef> = f.params.iter().map(|p| p.ty.clone()).collect();
                         return Some(TypeRef::Func {
+                            param_isolation: crate::ast::ParamIsolation::for_signature(&f.params),
+                            return_isolated: f.return_isolated,
                             params,
                             effects: f.effects.clone(),
                             return_type: f.return_type.clone().map(Box::new),
@@ -27718,6 +28154,14 @@ impl<'a> TypeCheckCtx<'a> {
                                         .map(|t| crate::const_fn_trampoline::subst_type_ref_pub(&t, &self_subst))
                                         .unwrap_or(TypeRef::Unit(expr.span));
                                     return Some(TypeRef::Func {
+                                        param_isolation: crate::ast::ParamIsolation::normalize(
+                                            std::iter::once(if f.receiver.as_ref().is_some_and(|r| r.consume) {
+                                                crate::ast::ParamIsolation::Consume
+                                            } else {
+                                                crate::ast::ParamIsolation::Unspecified
+                                            }).chain(f.params.iter().map(crate::ast::ParamIsolation::from_param)).collect(),
+                                        ),
+                                        return_isolated: f.return_isolated,
                                         params,
                                         effects: Vec::new(),
                                         return_type: Some(Box::new(ret)),
@@ -29135,6 +29579,9 @@ impl<'a> TypeCheckCtx<'a> {
                 // another type's return type when something did.
                 if let Some(td) = self.types_get_here(&type_name) {
                     if let Some(m) = self.protocol_declared_method(td, method) {
+                        if let Some(id) = call_id {
+                            self.note_protocol_lock_slot(id, m);
+                        }
                         if m.generics.is_empty() {
                             let ret = match &m.return_type {
                                 Some(r) => r.clone(),
@@ -29158,7 +29605,7 @@ impl<'a> TypeCheckCtx<'a> {
                 // the match-scrutinee-only sibling below, to EVERY instance-call receiver
                 // now that `gs` carries bounds, not just names — see that fn's doc for the
                 // shared root cause, `docs/plans/196-one-truth-closeout.md` B11q/B11r).
-                return self.resolve_generic_bound_receiver_method(peeled, method, arity, gs);
+                return self.resolve_generic_bound_receiver_method(peeled, method, arity, gs, call_id);
             }
         };
         // Single overload; при >1 — arity-фильтр (172.1.2): единственная
@@ -29562,12 +30009,20 @@ impl<'a> TypeCheckCtx<'a> {
     ///   passes `None` via its own call path — not this one);
     /// - a method-level generic on the protocol method itself is unsupported (→ try the
     ///   next bound, else `None` — no regression, legacy still covers it).
+    fn note_protocol_lock_slot(&self, id: crate::ast::ExprId, method: &EffectMethod) {
+        let slot = lock_isolation::SlotContract::from_method(method);
+        if id.is_set() && slot.has_isolation() {
+            self.lock_call_slots.borrow_mut().insert(id, slot);
+        }
+    }
+
     fn resolve_generic_bound_receiver_method(
         &self,
         peeled: &TypeRef,
         method: &str,
         arity: Option<usize>,
         gs: &GenericScope,
+        call_id: Option<crate::ast::ExprId>,
     ) -> Option<TypeRef> {
         let TypeRef::Named { path, generics, .. } = peeled else { return None };
         if path.len() != 1 || !generics.is_empty() {
@@ -29599,6 +30054,13 @@ impl<'a> TypeCheckCtx<'a> {
             // blind global slot.
             let Some(td) = self.types_get_for_file(bpath[0].as_str(), bspan.file_id) else { continue };
             let TypeDeclKind::Protocol { methods, .. } = &td.kind else { continue };
+            if let Some(id) = call_id {
+                if let Some(m) = self.protocol_declared_method(td, method) {
+                    if arity.is_none_or(|arity| arity == m.params.len()) {
+                        self.note_protocol_lock_slot(id, m);
+                    }
+                }
+            }
             // [M-196-gs-bounds-parametric-bound-hazard] a PARAMETRIC protocol bound
             // (`D355Source[T]` — Plan 161/D355 blanket dispatch,
             // `spec_tests/conformance/d355_blanket_protocol.nv`) writes its own type-arg
@@ -29636,6 +30098,9 @@ impl<'a> TypeCheckCtx<'a> {
                 // the bound itself was WRITTEN with type-args (`T Debug[X]` — malformed/
                 // unsupported spelling) — decline rather than guess.
                 continue;
+            }
+            if let Some(id) = call_id {
+                self.note_protocol_lock_slot(id, m);
             }
             let ret = match &m.return_type {
                 Some(r) => r.clone(),
@@ -31738,6 +32203,7 @@ struct ProtoMethodSig {
     ret: Option<TypeRef>,
     receiver_mut: bool,
     receiver_consume: bool,
+    return_isolated: bool,
     effects: Vec<TypeRef>,
 }
 
@@ -37760,7 +38226,12 @@ impl<'a> BoundCtx<'a> {
         let mut missing: Vec<String> = Vec::new();
         for req in required {
             let found = concrete_methods.get(&req.name).map(|fns| {
-                fns.iter().any(|f| f.params.len() == req.params.len())
+                fns.iter().any(|f| {
+                    f.params.len() == req.params.len()
+                        && isolation_contract_mismatch(
+                            &f.params, f.return_isolated, &req.params, req.return_isolated,
+                        ).is_none()
+                })
             }).unwrap_or(false);
             if !found {
                 // Plan 91.8a.2 part 2 (D183 amendment) + №384 (Plan p383-bounds,
@@ -42305,6 +42776,30 @@ impl NameResCtx {
     }
 }
 
+fn isolation_contract_mismatch(
+    found_params: &[Param],
+    found_isolated: bool,
+    slot_params: &[Param],
+    slot_isolated: bool,
+) -> Option<String> {
+    use crate::ast::ParamIsolation;
+    for (found, slot) in found_params.iter().zip(slot_params) {
+        let mode = ParamIsolation::from_param(found);
+        let required = ParamIsolation::from_param(slot);
+        if (found.isolation != ParamIsolation::Unspecified
+            || slot.isolation != ParamIsolation::Unspecified)
+            && !mode.satisfies(required)
+        {
+            return Some(format!(
+                "parameter `{}` does not satisfy the slot's isolation contract",
+                slot.name
+            ));
+        }
+    }
+    (slot_isolated && !found_isolated)
+        .then(|| "the slot requires an isolated result".to_string())
+}
+
 /// Render method signature `name(p1 T1, p2 T2) -> Ret` — для diagnostic'а.
 /// Plan 91.9 (D186): compare T's explicit method signature vs protocol's
 /// method requirement. Returns Some(reason) если mismatch, None если ok.
@@ -42358,6 +42853,12 @@ fn check_signature_match(
     }
     let t_ret = t_method.return_type.as_ref();
     let p_ret = proto_method.return_type.as_ref();
+    if let Some(reason) = isolation_contract_mismatch(
+        &t_method.params, t_method.return_isolated,
+        &proto_method.params, proto_method.return_isolated,
+    ) {
+        return Some(reason);
+    }
     let recv_name = t_method.receiver.as_ref()
         .map(|r| r.type_name.as_str()).unwrap_or("");
     // None ↔ Unit equivalence: both forms `fn foo()` и `fn foo() -> ()`
@@ -42602,6 +43103,12 @@ fn check_signature_match_with_subst(
             "arity mismatch: T's `{}` has {} param(s), protocol expects {}",
             t_method.name, t_method.params.len(), proto_method.params.len(),
         ));
+    }
+    if let Some(reason) = isolation_contract_mismatch(
+        &t_method.params, t_method.return_isolated,
+        &proto_method.params, proto_method.return_isolated,
+    ) {
+        return Some(reason);
     }
     let recv_name = t_method.receiver.as_ref()
         .map(|r| r.type_name.as_str()).unwrap_or("");
@@ -42966,9 +43473,16 @@ pub(crate) fn render_type_ref(t: &TypeRef) -> String {
             let s: Vec<String> = items.iter().map(render_type_ref).collect();
             format!("({})", s.join(", "))
         }
-        TypeRef::Func { params, return_type, extern_abi, .. } => {
-            let p: Vec<String> = params.iter().map(render_type_ref).collect();
-            let r = return_type.as_ref().map(|t| format!(" -> {}", render_type_ref(t))).unwrap_or_default();
+        TypeRef::Func { params, return_type, extern_abi, param_isolation, return_isolated, .. } => {
+            use crate::ast::ParamIsolation;
+            let p: Vec<String> = params.iter().enumerate().map(|(i, ty)| {
+                let mode = ParamIsolation::at(param_isolation, i);
+                format!("{}{}", mode.annotation(), render_type_ref(ty))
+            }).collect();
+            let result_attr = if *return_isolated { "#isolated " } else { "" };
+            let r = return_type.as_ref()
+                .map(|t| format!(" -> {result_attr}{}", render_type_ref(t)))
+                .unwrap_or_default();
             // D353: surface the ABI-tag so diagnostics distinguish Nova-ABI
             // `*fn` from C-ABI `*extern "C" fn`.
             let abi = match extern_abi.as_deref() {
@@ -43658,7 +44172,9 @@ pub(crate) fn subst_typeref(t: &TypeRef, subst: &HashMap<String, TypeRef>) -> Ty
         // the type parameters too -- `id_of fn(T) -> u64` at `Repo[User]` is
         // `fn(User) -> u64`. Cloned as-is, a closure in such a field got no
         // parameter type and codegen defaulted it to `nova_int`.
-        TypeRef::Func { params, effects, return_type, extern_abi, forbid, span } => TypeRef::Func {
+        TypeRef::Func { params, effects, return_type, extern_abi, forbid, span, param_isolation, return_isolated } => TypeRef::Func {
+            param_isolation: param_isolation.clone(),
+            return_isolated: *return_isolated,
             params: params.iter().map(|p| subst_typeref(p, subst)).collect(),
             // Plan 279 Э1.г (D493 §2): the row too — a row VARIABLE standing
             // in the effect row (`fn() E -> ()` at `E = Io`) names the same
@@ -44856,7 +45372,7 @@ fn expr_has_throw(e: &crate::ast::Expr) -> bool {
 // ─────────────────────────────────────────────────────────────────────
 
 /// Состояние логической линейности переменной (D131).
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 enum VarState {
     /// Значение доступно.
     Live,
@@ -47014,6 +47530,8 @@ impl BindingOrigin {
 /// Flow-context consume-анализа одной функции / теста.
 struct ConsumeCtx<'a> {
     reg: &'a ConsumeRegistry,
+    checked_callback_bodies: &'a HashMap<Span, FnDecl>,
+    checked_slots: &'a HashMap<crate::ast::ExprId, lock_isolation::SlotContract>,
     /// №598: приёмник ТЕКУЩЕГО метода — `(имя типа, объявлен ли consume)`.
     ///
     /// Нужен, чтобы поймать заимствующий метод, потребляющий СВОЙ ЖЕ
@@ -47217,9 +47735,13 @@ impl<'a> ConsumeCtx<'a> {
         rebind_shadows: &'a HashMap<String, String>,
         module: &'a Module,
         variant_ctor_names: &'a HashSet<String>,
+        checked_callback_bodies: &'a HashMap<Span, FnDecl>,
+        checked_slots: &'a HashMap<crate::ast::ExprId, lock_isolation::SlotContract>,
     ) -> Self {
         ConsumeCtx {
             reg,
+            checked_callback_bodies,
+            checked_slots,
             self_recv: None,
             lin_reg,
             rebind_shadows,
@@ -49777,7 +50299,12 @@ fn check_no_copy_second_name(module: &Module, errors: &mut Vec<Diagnostic>) {
     }
 }
 
-fn check_consume(module: &Module, errors: &mut Vec<Diagnostic>) {
+fn check_consume(
+    module: &Module,
+    checked_callback_bodies: &HashMap<Span, FnDecl>,
+    checked_slots: &HashMap<crate::ast::ExprId, lock_isolation::SlotContract>,
+    errors: &mut Vec<Diagnostic>,
+) {
     let mut reg = ConsumeRegistry::build(module);
     // Plan 100.1 (D133): LinearityRegistry + marker consistency.
     let mut lin_reg = LinearityRegistry::build(module);
@@ -49797,6 +50324,7 @@ fn check_consume(module: &Module, errors: &mut Vec<Diagnostic>) {
             Item::Fn(f) => {
                 let mut ctx = ConsumeCtx::new(
                     &reg, &lin_reg, &module.rebind_shadows, module, &variant_ctor_names,
+                    checked_callback_bodies, checked_slots,
                 );
                 // D432-амендмент 2026-08-04 (№315 fix): fn's own declared
                 // effects, consulted by `check_obligations_at_exit` against
@@ -49983,6 +50511,7 @@ fn check_consume(module: &Module, errors: &mut Vec<Diagnostic>) {
             Item::Test(t) => {
                 let mut ctx = ConsumeCtx::new(
                     &reg, &lin_reg, &module.rebind_shadows, module, &variant_ctor_names,
+                    checked_callback_bodies, checked_slots,
                 );
                 consume_walk_block(&mut ctx, &t.body, errors);
                 // Plan 100.1 (D133): exit-point checks for test scope.
@@ -52939,6 +53468,20 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
 
         // ─── Вызовы — точки consume ───
         ExprKind::Call { func, args, trailing } => {
+            if let Some(slot) = ctx.checked_slots.get(&e.id).filter(|slot| {
+                slot.params.contains(&crate::ast::ParamIsolation::Transfer)
+            }) {
+                if trailing.is_none() {
+                    if let Some(positions) = slot.transfer_argument_indices(args) {
+                        consume_walk_expr(ctx, func, errors);
+                        for arg in args {
+                            consume_walk_expr(ctx, arg.expr(), errors);
+                        }
+                        ctx.consume_args(args, &positions, e.span);
+                        return;
+                    }
+                }
+            }
             // D216 amendment 2026-09-25 (plan 246): `write_consume` /
             // `write_consume_at` consume their value argument whatever the
             // receiver is. The bare-name receiver (`p.write_consume_at(i, v)`) is
@@ -54484,9 +55027,12 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
         // Plan 97 Ф.4 (D142): protocol-литерал — consume-walk идентичен.
         ExprKind::HandlerLit { methods, .. } | ExprKind::ProtocolLit { methods, .. } => {
             for m in methods {
-                let ps: Vec<ClosureParamInfo> = m.params.iter()
-                    .map(|p| ClosureParamInfo::typed(&p.name, p.ty.as_ref()))
-                    .collect();
+                let inherited = ctx.checked_callback_bodies.get(&m.span);
+                let ps: Vec<ClosureParamInfo> = if let Some(body) = inherited {
+                    body.params.iter().map(ClosureParamInfo::from_param).collect()
+                } else {
+                    m.params.iter().map(|p| ClosureParamInfo::typed(&p.name, p.ty.as_ref())).collect()
+                };
                 match &m.body {
                     HandlerMethodBody::Expr(ex) =>
                         consume_walk_isolated_expr(ctx, &ps, ex, errors),
@@ -59044,7 +59590,9 @@ fn ffi_subst_apply(ty: &TypeRef, subst: &HashMap<String, TypeRef>) -> TypeRef {
         }
         TR::Mut(inner, span) => TR::Mut(Box::new(ffi_subst_apply(inner, subst)), *span),
         TR::Uninit(inner, span) => TR::Uninit(Box::new(ffi_subst_apply(inner, subst)), *span),
-        TR::Func { params, effects, return_type, extern_abi, forbid, span } => TR::Func {
+        TR::Func { params, effects, return_type, extern_abi, forbid, span, param_isolation, return_isolated } => TR::Func {
+            param_isolation: param_isolation.clone(),
+            return_isolated: *return_isolated,
             params: params.iter().map(|p| ffi_subst_apply(p, subst)).collect(),
             effects: effects.clone(),
             return_type: return_type.as_ref().map(|r| Box::new(ffi_subst_apply(r, subst))),
@@ -62346,6 +62894,8 @@ mod named_tuple_ctor_infer_tests {
             consume_match_scrutinees: std::collections::HashSet::new(),
             wide_int_spans: Default::default(),
             prelude_missing: None,
+            runtime_sync_file: None,
+            stdlib_files: Default::default(),
             import_alias_refs: Default::default(),
         }
     }
@@ -62600,6 +63150,7 @@ mod named_tuple_ctor_infer_tests {
         // duplicate. We register the user fn manually via an Item::Fn.
         let p = make_named_tuple_impl("P", vec![("x", "int")], &["Equal"]);
         let user_equal = FnDecl {
+            return_isolated: false,
             name: "equal".to_string(),
             receiver: Some(Receiver {
                 type_name: "P".to_string(),
@@ -62631,6 +63182,8 @@ mod named_tuple_ctor_infer_tests {
             consume_match_scrutinees: std::collections::HashSet::new(),
             wide_int_spans: Default::default(),
             prelude_missing: None,
+            runtime_sync_file: None,
+            stdlib_files: Default::default(),
             import_alias_refs: Default::default(),
         };
         let arena = FnDeclArena::new();

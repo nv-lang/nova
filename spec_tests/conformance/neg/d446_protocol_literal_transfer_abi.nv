@@ -1,0 +1,16 @@
+// EXPECT_COMPILE_ERROR E_LOCK_SLOT_UNVERIFIED
+
+module neg.d446_protocol_literal_transfer_abi
+
+type LiteralTransferResource { ro id int }
+
+type LiteralTransferSlot protocol {
+    @accept(#transfer consume resource LiteralTransferResource) -> int
+}
+
+fn main() {
+    ro literal = protocol LiteralTransferSlot {
+        // nova:expect E_LOCK_SLOT_UNVERIFIED -- The annotated ABI cannot receive the slot's resource.
+        accept(resource int) -> int { resource }
+    }
+}

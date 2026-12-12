@@ -201,8 +201,7 @@ V = "0.1.99"
 
 def asset(name, digest=H, draft=False):
     a = {"name": name, "digest": "sha256:" + digest, "url": "https://api.example/assets/" + name}
-    if not draft:
-        a["browser_download_url"] = "https://dl.example/" + name
+    a["browser_download_url"] = "https://dl.example/" + name
     return a
 
 
@@ -255,6 +254,8 @@ class FakeNet:
             # GitHub lists published releases together with drafts.
             return Reply(guard.json.dumps([self.release] if self.release else []))
         for a in self.release["assets"]:
+            if self.release.get("draft") and url == a.get("browser_download_url"):
+                raise urllib.error.HTTPError(url, 404, "Not Found", None, None)
             if url in (a.get("url"), a.get("browser_download_url")):
                 return Reply(a["_text"])
         raise AssertionError("неожиданный адрес: %s" % url)
