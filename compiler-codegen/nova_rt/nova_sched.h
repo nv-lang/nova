@@ -297,13 +297,27 @@ static inline nova_bool _nova_goready_elect(mco_coro* co, NovaSpawnCtxBase** bas
  * was already destroyed and whose memory the next spawn was zeroing
  * (registry 221.1, the driver sleep's close_cb). The pointer is the
  * addressee: it has to be alive for the whole wake, so the wake comes
- * FIRST and the publication LAST -- and the two must not be simply
- * swapped either: a token left on a running fiber that then parks again
- * would wait for a second wake that never comes (the waker is done).
+ * FIRST and the publication LAST. That order holds for the DESC branch
+ * below, where the fiber cannot run before its dispatch. It cannot hold
+ * for a fiber that is not provably suspended: a token left on it would be
+ * taken by its next park BEFORE the publication, and with the predicate
+ * still false the park would return complete and the caller would park
+ * again for a second wake that never comes (the waker is done).
  *
- * So the wake is chosen by the fiber's status, read before anything is
- * published, and after the publication nothing of the fiber is touched
- * unless the fiber is provably suspended:
+ * INVARIANT. The publication comes first and the token last, and the
+ * token is left for EVERY status from which the fiber can still reach G1
+ * of nova_gopark -- PARKED, RUNNING, IDLE, READY_DEFERRED. Publication
+ * without a trace is right only where the fiber cannot reach a predicate
+ * check without seeing the publication first: DESC (publish, then the
+ * dispatch that alone lets it run) and DEAD. A waker that only publishes
+ * on any other status can lose the wake: it read the word, and between
+ * that read and its own publication the fiber passes its predicate check
+ * and yields (registry 221.1 №2193; two statuses measured, RUNNING and
+ * IDLE, the reproducer hung 2--5 of 40).
+ *
+ * The wake is chosen by the fiber's status, read before anything is
+ * published; after the publication nothing of the fiber is touched
+ * unless the fiber is provably suspended or the token is left on its word:
  *
  *   DESC    -> IDLE by CAS: the fiber is suspended and in no queue. It
  *              cannot run before its dispatch: publish, then dispatch.
@@ -311,11 +325,52 @@ static inline nova_bool _nova_goready_elect(mco_coro* co, NovaSpawnCtxBase** bas
  *              committing to its park; it leaves only through the token
  *              or through the predicate, and both are a CAS on the word
  *              this CAS fails against if the fiber has just left.
- *   RUNNING -> publish only. The fiber is executing its wait on its own
- *              thread, before the commit: it has not yielded, needs no
- *              dispatch, and its next predicate check returns.
- *   other   -> publish only. IDLE (a dispatch is already owed),
- *              READY_DEFERRED, DEAD: the wake is a no-op.
+ *   RUNNING -> publish, then leave the token -- the same two steps as for
+ *              PARKED. The fiber is executing the prologue of its wait on
+ *              its own thread. That prologue is, in nova_gopark: the word
+ *              := PARKED (G0), then the token is taken (G1), then the
+ *              predicate is read. A waker that only published here lost
+ *              the wake: it read RUNNING before G0 and published after
+ *              the predicate was read; the fiber yielded with PARKED and
+ *              no token, the resume handshake turned that into DESC, and
+ *              nobody was left to dispatch it.
+ *   IDLE, READY_DEFERRED -> publish, then leave the token. The fiber is
+ *              suspended with a dispatch owed to it (it sits in a deque,
+ *              or in the deferred-dispatch hold); it reaches G1 through
+ *              that resume. The dispatch is not enough by itself, which
+ *              is what this branch used to assume ("a dispatch is already
+ *              owed"): the waker reads the word BEFORE publishing and may
+ *              be delayed up to its publication; the fiber is resumed by
+ *              the dispatch it already had, re-checks its predicate,
+ *              finds it false and parks again -- into DESC, with no
+ *              dispatch and no token left (measured: the waker read IDLE
+ *              between another wake's DESC -> IDLE and the resume's
+ *              IDLE -> RUNNING, and published after the fiber's second
+ *              park).
+ *   DEAD    -> publish only: the wake is a no-op.
+ *   Why a token left on any of these four statuses is not lost on the way
+ *   to G1. Every move of the status bits keeps the token bit: G0 is
+ *   nova_fiber_state_store, which CASes the STATUS bits only (fibers.h,
+ *   `desired = (expected & ~NOVA_FW_STATUS_MASK) | state`), so PARKED
+ *   arrives with the token still on it; the resume door is
+ *   nova_fiber_state_cas(IDLE -> RUNNING) (fibers.h, nova_resume_fiber),
+ *   built on the same masked `desired`, so a fiber woken while IDLE or
+ *   READY_DEFERRED starts running with the token; G1 is
+ *   nova_fiber_token_take, which clears exactly that bit and reports it;
+ *   and the ready-before-park exit of nova_gopark CASes back to RUNNING
+ *   keeping the token bit it reads. No code compares the whole word with
+ *   a bare status: the one status comparison outside these helpers reads
+ *   through NOVA_FW_STATUS_MASK (fibers.h, the `out.parked` of
+ *   nova_resume_fiber); the exact-word CAS (nova_fiber_word_cas) is used
+ *   only with the full word read a line before. With the publication
+ *   before the token, a token that G1 takes always comes with the flag
+ *   already published. A token left by a waker that is not this wait's
+ *   (a second wake of an earlier sleep) costs the fiber one spurious
+ *   return from its next park; every waiter re-checks after it:
+ *   nova_sched_park_until (below, `spurious wake -> re-park`), and the
+ *   three park_with_unlock_or_ready sites, which lock the primitive and
+ *   read the waiter's outcome in a loop (sync_barrier.h, sync_condvar.h,
+ *   sync_primitives.h nova_sync_wait_handoff).
  *
  * With that order every exit of the wait happens after the waker's last
  * access to the fiber: through the publication (release store, acquire
@@ -343,7 +398,14 @@ static inline void nova_goready_publish(mco_coro* co,
             }
             continue;  /* another waker, or the fiber moved on: re-read */
         }
-        if (status == NOVA_FIBER_STATE_PARKED && !(w & NOVA_FW_TOKEN)) {
+        /* PARKED, RUNNING, IDLE, READY_DEFERRED: all of them can still
+         * reach G1 of nova_gopark, so all of them take the token -- the
+         * INVARIANT above. DESC was handled; DEAD takes nothing. The CAS
+         * keeps the status bits and adds the token only. Publication
+         * first: a CAS that fails here means the fiber moved on, and the
+         * next turn reads its new status. */
+        if (status != NOVA_PARK_DESC && status != NOVA_FIBER_STATE_DEAD
+            && !(w & NOVA_FW_TOKEN)) {
             publish(publish_ctx);
             int32_t cur = w;
             if (__atomic_compare_exchange_n(&base->_nova_park_state, &cur,
@@ -351,7 +413,7 @@ static inline void nova_goready_publish(mco_coro* co,
                                             __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
                 return;
             }
-            continue;  /* the fiber left its park on the predicate: re-read */
+            continue;  /* the fiber moved on: re-read */
         }
         publish(publish_ctx);
         return;
