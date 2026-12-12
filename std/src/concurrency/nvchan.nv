@@ -261,6 +261,7 @@ type SelectSend[T] {
     sel   SelectSlot           // the shared sink while the waiter is pooled
     arm   int
     val   Option[T]            // the value to send; None in the pool
+    writer_closed AtomicBoolCell
     mut pos   int        // index in the channel's waiter list, -1 = not linked
     mut fired bool
     mut key   int        // its kind in the fiber's pool; 0 = not pooled
@@ -727,9 +728,9 @@ fn Chan[T] mut @park_recv() -> () {
 }
 
 /// The sender twin of park_recv.
-fn Chan[T] mut @park_send() -> () {
+fn Chan[T] mut @park_send(writer_closed AtomicBoolCell) -> () {
     loop {
-        if @ring_len() < @cap || @closed.load() {
+        if @ring_len() < @cap || writer_closed.load() || @closed.load() {
             return
         }
         ro tok = fiber_wake_token()
@@ -753,7 +754,7 @@ fn Chan[T] mut @park_send() -> () {
             ro p_closed = @closed
             ro p_cap = @cap
             ro p_woken = @send_hint_woken
-            match fiber_park_until(|| (p_tail.load() - p_head.load()).max(0) < p_cap || p_closed.load() || p_woken.load(), None) {
+            match fiber_park_until(|| (p_tail.load() - p_head.load()).max(0) < p_cap || writer_closed.load() || p_closed.load() || p_woken.load(), None) {
                 ParkOutcome.ParkWoken => {}
                 ParkOutcome.ParkTimedOut => {}
             }
@@ -767,9 +768,9 @@ fn Chan[T] mut @park_send() -> () {
             defer {
                 @parked_send.fetch_sub(1)
             }
-            if @ring_len() == @cap && !@closed.load() {
+            if @ring_len() == @cap && !writer_closed.load() && !@closed.load() {
                 consume guard = @mutex.lock()
-                if @ring_len() == @cap && !@closed.load() {
+                if @ring_len() == @cap && !writer_closed.load() && !@closed.load() {
                     @not_full.wait(@mutex)
                 }
                 guard.unlock()
@@ -958,12 +959,13 @@ fn Chan[T] mut @select_unlink_recv(pos int) -> () {
 /// Register a send arm of the running `select`. `v` goes into the channel
 /// only when the arm wins; a disabled arm is neither probed nor registered.
 export fn ChanTx[T] @select_send(mut w SelectSend[T], mut arms SelectArms, arm int, v T, enabled bool, key int) -> () {
-    select_send_arm(w, arms, arm, v, enabled, @ch, key)
+    select_send_arm(w, arms, arm, v, enabled, @ch, @closed, key)
 }
 
-fn select_send_arm[T](mut w SelectSend[T], mut arms SelectArms, arm int, v T, enabled bool, ch Chan[T], key int) -> () {
+fn select_send_arm[T](mut w SelectSend[T], mut arms SelectArms, arm int, v T, enabled bool, ch Chan[T], writer_closed AtomicBoolCell, key int) -> () {
     w.sel = arms.sel
     w.arm = arm
+    w.writer_closed = writer_closed
     w.val = Some(v)
     w.pos = -1
     w.fired = false
@@ -979,7 +981,7 @@ fn select_send_arm[T](mut w SelectSend[T], mut arms SelectArms, arm int, v T, en
 export fn SelectSend[T] mut @fire_now(mut ch Chan[T]) -> int {
     consume guard = ch.mutex.lock()
     mut result = SELECT_WAITING
-    if ch.closed.load() {
+    if @writer_closed.load() || ch.closed.load() {
         @settle_dead()
         result = SELECT_DEAD
     } else if ch.select_claim_send(@) {
@@ -996,7 +998,7 @@ export fn SelectSend[T] mut @fire_now(mut ch Chan[T]) -> int {
 export fn SelectSend[T] mut @probe(mut ch Chan[T]) -> int {
     consume guard = ch.mutex.lock()
     mut result = SELECT_WAITING
-    if ch.closed.load() {
+    if @writer_closed.load() || ch.closed.load() {
         @settle_dead()
         result = SELECT_DEAD
     } else if ch.select_claim_send(@) {
@@ -1016,8 +1018,7 @@ export fn SelectSend[T] mut @probe(mut ch Chan[T]) -> int {
 fn SelectSend[T] @take_value() -> T =>
     @val ?? panic("select: send arm without a value")
 
-/// The send twin of `SelectRecv.settle_dead`: a send arm on a closed
-/// channel can never fire.
+/// A send arm whose writer or channel closed can never fire.
 fn SelectSend[T] mut @settle_dead() -> () {
     if !@fired {
         @fired = true
@@ -1039,7 +1040,7 @@ fn Chan[T] mut @select_settle_dead() -> () {
     mut k = 0
     while k < @send_waiters.len() {
         mut w = @send_waiters[k]
-        if !w.fired && @closed.load() {
+        if !w.fired && (w.writer_closed.load() || @closed.load()) {
             w.settle_dead()
         }
         k += 1
@@ -1175,6 +1176,7 @@ type Chan[T] {
     ring_tail AtomicIntCell   // next lap to produce
     cap       int       // Immutable after construction — no lock needed to read.
     closed    AtomicBoolCell
+    mut writers int   // live writer capabilities, protected by mutex
     // How many PLAIN receivers/senders are parked on the condvars right
     // now. Written only under `mutex` (the increment happens before
     // `wait` releases it), so a sender/receiver holding the lock sees a
@@ -1243,11 +1245,10 @@ type Chan[T] {
     mut after Option[SelectAfter]      // timer channel: the pending timer
 }
 
-/// Sending half. Value type (cheap to pass/capture): the payload is a
-/// reference to the shared `Chan[T]`, so a copy of `ChanTx[T]` aliases the
-/// SAME channel, not an independent one.
+/// Sending half. Copies share one writer capability. Call `share()` to
+/// create a capability with its own lifetime over the same buffer.
 #stable(since = "0.1")
-export type ChanTx[T] value { priv ch Chan[T] }
+export type ChanTx[T] value { priv ch Chan[T], priv closed AtomicBoolCell }
 
 /// Receiving half.
 #stable(since = "0.1")
@@ -1295,11 +1296,12 @@ export fn Chan[T].new(cap int) -> ChanPair[T]
         arms_n: AtomicIntCell.new(0),
         in_flight: AtomicIntCell.new(0),
         closed: AtomicBoolCell.new(false),
+        writers: 1,
         recv_waiters: []SelectRecv[T].new(),
         send_waiters: []SelectSend[T].new(),
         after: None,
     }
-    ro tx ChanTx[T] = { ch }
+    ro tx ChanTx[T] = { ch, closed: AtomicBoolCell.new(false) }
     ro rx ChanRx[T] = { ch }
     ro pair ChanPair[T] = { tx, rx }
     pair
@@ -1307,10 +1309,8 @@ export fn Chan[T].new(cap int) -> ChanPair[T]
 
 // ── sending side ─────────────────────────────────────────────────────────
 
-/// Blocking send. `true` — accepted; `false` — channel already closed (not
-/// a panic). Provisional signature — see the module-header gap note: `v`
-/// is a plain (copying) parameter, not `consume`, until generic
-/// consume-sinks exist.
+/// Blocking send. `true` — accepted; `false` — writer or channel closed.
+/// The value is copied until generic consume-sinks are supported.
 #stable(since = "0.1")
 export fn ChanTx[T] @send(v T) -> bool {
     mut ch = @ch
@@ -1322,7 +1322,7 @@ export fn ChanTx[T] @send(v T) -> bool {
     if ch.arms_n.load() == 0 {
         loop {
             ch.in_flight.fetch_add(1)
-            if ch.closed.load() {
+            if @closed.load() || ch.closed.load() {
                 ch.in_flight.fetch_sub(1)
                 return false
             }
@@ -1340,7 +1340,7 @@ export fn ChanTx[T] @send(v T) -> bool {
                 return true
             }
             // Full: park on the hint (or the condvar overflow), retry.
-            ch.park_send()
+            ch.park_send(@closed)
             if ch.arms_n.load() > 0 {
                 break
             }
@@ -1350,15 +1350,15 @@ export fn ChanTx[T] @send(v T) -> bool {
     // the offer machinery, so the operation takes the channel mutex.
     consume guard = ch.mutex.lock()
     mut pushed = false
-    while !pushed && !ch.closed.load() {
-        while ch.ring_len() == ch.cap && !ch.closed.load() {
+    while !pushed && !@closed.load() && !ch.closed.load() {
+        while ch.ring_len() == ch.cap && !@closed.load() && !ch.closed.load() {
             ch.parked_send.fetch_add(1)
-            if ch.ring_len() == ch.cap && !ch.closed.load() {
+            if ch.ring_len() == ch.cap && !@closed.load() && !ch.closed.load() {
                 ch.not_full.wait(ch.mutex)
             }
             ch.parked_send.fetch_sub(1)
         }
-        if !ch.closed.load() {
+        if !@closed.load() && !ch.closed.load() {
             // Room under this mutex; a lock-free receiver may still owe its
             // seq store — the checked push waits it out, or we wait again.
             pushed = ch.ring_push_checked(v)
@@ -1386,7 +1386,7 @@ export fn ChanTx[T] @try_send(v T) -> bool {
     mut ch = @ch
     if ch.arms_n.load() == 0 {
         ch.in_flight.fetch_add(1)
-        if ch.closed.load() {
+        if @closed.load() || ch.closed.load() {
             ch.in_flight.fetch_sub(1)
             return false
         }
@@ -1404,7 +1404,7 @@ export fn ChanTx[T] @try_send(v T) -> bool {
     }
     consume guard = ch.mutex.lock()
     mut ok = false
-    if !ch.closed.load() && ch.ring_len() < ch.cap {
+    if !@closed.load() && !ch.closed.load() && ch.ring_len() < ch.cap {
         // Not accepted right now if the cell is still being freed.
         ok = ch.ring_push_checked(v)
     }
@@ -1418,37 +1418,54 @@ export fn ChanTx[T] @try_send(v T) -> bool {
     ok
 }
 
+/// Create another writer over this buffer while the channel is open.
+/// Sharing an already closed writer can still create a live writer if
+/// another writer kept the channel open. A closed channel stays closed.
+#stable(since = "0.1")
+export fn ChanTx[T] @share() -> ChanTx[T] {
+    mut ch = @ch
+    consume guard = ch.mutex.lock()
+    ro closed = ch.closed.load()
+    if !closed {
+        ch.writers += 1
+    }
+    guard.unlock()
+    ro tx ChanTx[T] = { ch, closed: AtomicBoolCell.new(closed) }
+    tx
+}
+
+/// Close this writer. Closing the last writer closes the channel and
+/// wakes receivers, which can still drain everything already accepted.
 #stable(since = "0.1")
 export fn ChanTx[T] @close() -> () {
     mut ch = @ch
-    ch.closed.store(true)
-    // Epoch drain: a fast sender that read closed=false before this store
-    // is still between its counter and its push — wait it out (a fast send
-    // is a CAS and a store; the spin is a handful of iterations at worst).
-    // A fast sender that starts after the store sees the flag and bails.
-    while ch.in_flight.load() > 0 {
-    }
-    // Wake the token-lane parkers: their predicates read the closed flag,
-    // the wake only has to reach them.
-    ch.wake_recv()
-    ch.wake_send()
     consume guard = ch.mutex.lock()
-    ch.select_fire_recv()
-    // Every arm still linked can never fire: count it.
+    if @closed.load() {
+        guard.unlock()
+        return
+    }
+    @closed.store(true)
+    ch.writers -= 1
+    if ch.writers == 0 {
+        ch.closed.store(true)
+        // Fast sends retire from the epoch before taking this mutex.
+        while ch.in_flight.load() > 0 {
+        }
+        ch.wake_recv()
+        ch.select_fire_recv()
+        ch.not_empty.notify_all()
+    }
+    // A parked send through this writer must stop even if another writer
+    // keeps the channel open. Both the hint and overflow lanes may hold it.
+    ch.wake_send()
     ch.select_settle_dead()
-    ch.not_empty.notify_all()
     ch.not_full.notify_all()
     guard.unlock()
 }
 
 #stable(since = "0.1")
-export fn ChanTx[T] @is_closed() -> bool {
-    ro ch = @ch
-    consume guard = ch.mutex.lock()
-    ro result = ch.closed.load()
-    guard.unlock()
-    result
-}
+export fn ChanTx[T] @is_closed() -> bool =>
+    @closed.load() || @ch.closed.load()
 
 // ── receiving side ───────────────────────────────────────────────────────
 

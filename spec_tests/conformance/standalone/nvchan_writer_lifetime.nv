@@ -1,0 +1,101 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT nvchan writer lifetime ok
+
+module standalone.nvchan_writer_lifetime
+
+import std.concurrency.nvchan.{Chan}
+import std.runtime.runtime
+import std.runtime.sync.{AtomicBoolCell}
+
+fn writer_lifetime() {
+    ro pair = Chan[int].new(2)
+    ro first = pair.tx
+    ro same_writer = first
+    ro second = first.share()
+    assert(first.send(10))
+
+    first.close()
+    same_writer.close()
+    assert(first.is_closed())
+    assert(!pair.rx.is_closed())
+    assert(!same_writer.send(99))
+    assert(!first.try_send(99))
+    assert(second.try_send(20))
+
+    // Sharing a closed writer follows the channel's lifetime.
+    ro third = first.share()
+    second.close()
+    assert(!pair.rx.is_closed())
+    assert(pair.rx.recv() == Some(10))
+    assert(pair.rx.recv() == Some(20))
+    assert(third.send(30))
+    third.close()
+    assert(pair.rx.is_closed())
+    assert(pair.rx.recv() == Some(30))
+    assert(pair.rx.recv() == None)
+
+    ro late = first.share()
+    assert(late.is_closed())
+    assert(!late.send(99))
+    assert(!late.try_send(99))
+    late.close()
+    late.close()
+    assert(pair.rx.recv() == None)
+}
+
+fn parked_send() {
+    ro pair = Chan[int].new(1)
+    ro other = pair.tx.share()
+    ro rejected = AtomicBoolCell.new(false)
+    assert(other.send(1))
+    supervised {
+        spawn { rejected.store(!pair.tx.send(2)) }
+        while pair.rx.send_hint_state() != 2 {
+            runtime.yield()
+        }
+        pair.tx.close()
+    }
+    assert(rejected.load())
+    assert(!pair.rx.is_closed())
+    assert(pair.rx.recv() == Some(1))
+    assert(pair.rx.try_recv() == None)
+    other.close()
+    assert(pair.rx.recv() == None)
+}
+
+fn parked_select() {
+    ro pair = Chan[int].new(1)
+    ro other = pair.tx.share()
+    ro ready = Chan[int].new(1)
+    ro sent = AtomicBoolCell.new(false)
+    ro chose_recv = AtomicBoolCell.new(false)
+    assert(other.send(1))
+    supervised {
+        spawn {
+            select {
+                pair.tx.send(2) => { sent.store(true) }
+                Some(v) = ready.rx => { chose_recv.store(v == 3) }
+            }
+        }
+        while pair.rx.send_waiters() == 0 {
+            runtime.yield()
+        }
+        pair.tx.close()
+        assert(pair.rx.recv() == Some(1))
+        assert(ready.tx.send(3))
+    }
+    assert(!sent.load())
+    assert(chose_recv.load())
+    assert(pair.rx.try_recv() == None)
+    assert(other.send(4))
+    other.close()
+    assert(pair.rx.recv() == Some(4))
+    assert(pair.rx.recv() == None)
+}
+
+fn main() {
+    writer_lifetime()
+    parked_send()
+    parked_select()
+    println("nvchan writer lifetime ok")
+}
