@@ -1,4 +1,4 @@
-module providers
+module d446_slot_guard_boundary.providers
 
 import std.runtime.sync.{Mutex, Condvar}
 

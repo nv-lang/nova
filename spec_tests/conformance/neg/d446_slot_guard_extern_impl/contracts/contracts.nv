@@ -1,4 +1,4 @@
-module contracts
+module d446_slot_guard_extern_impl.contracts
 
 import std.runtime.sync.{Mutex, Condvar}
 
