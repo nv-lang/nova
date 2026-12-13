@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// EXPECT_STDOUT deadline reached the parked lookup
+// EXPECT_STDOUT deadline reached the scope operation
 // EXPECT_TIMEOUT_MS 60000
 // ENV NOVA_BLOCKING_THREADS=1
 
@@ -10,37 +10,44 @@
 // not interrupt it, the lookup then finished on its own, and every later
 // park of the same scope waited forever.
 //
-// The deadline is already in the past when the scope is entered, so the
-// timer is certain to fire while the owner is parked in the lookup: the
-// answer can only arrive through a later event-loop iteration, and timers
-// run first. The lookup must then return an error at once. Only that lets
-// the program finish: on the Err arm the body ends. On the Ok arm the body
-// waits for a message that never comes -- the park that the consumed shot
-// no longer protects.
+// The deadline is already in the past when the scope is entered. If it wins
+// the lookup wait, cancellation reaches the owning supervised frame. If DNS
+// becomes ready first, V6 permits Ok: UV_RUN_ONCE processes pending callbacks
+// before timers. The Ok arm then waits on a channel that is never sent to;
+// the expired deadline must interrupt that later wait. Neither an arbitrary
+// NetError nor a normal return from recv proves deadline delivery. Only the
+// typed TimeoutError handler and absence of a normal recv return do.
 //
 // NOVA_BLOCKING_THREADS=1 keeps the pool to one thread: the pool is created
 // on the first lookup, and creating threads is slow on some machines.
 module standalone.deadline_interrupts_lookup
 
-import std.net.{real_net, resolve, NetError}
+import std.net.{real_net, resolve}
 import std.time.duration
 
 fn main() -> () {
     with Net = real_net() {
         ro idle = Channel[int].new(1)
         ro { rx: idle_rx } = idle
-        mut interrupted = false
-        with Fail[TimeoutError] = |_e| 0 {
+        mut timed_out = false
+        mut recv_returned = false
+        with Fail[TimeoutError] = |_e| {
+            timed_out = true
+            0
+        } {
             supervised(deadline: Monotonic.now() - 1.to_millis()) {
                 ro answer = resolve("127.0.0.1", 9)
                 match answer {
-                    Ok(_addrs) => { idle_rx.recv() }
-                    Err(_e) => { interrupted = true }
+                    Ok(_addrs) => {
+                        ro _ = idle_rx.recv()
+                        recv_returned = true
+                    }
+                    Err(_e) => ()
                 }
             }
         }
-        if interrupted {
-            print("deadline reached the parked lookup")
+        if timed_out && !recv_returned {
+            print("deadline reached the scope operation")
         } else {
             print("lookup was not interrupted")
         }

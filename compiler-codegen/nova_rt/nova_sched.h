@@ -1173,14 +1173,35 @@ static inline void nova_scope_release_pre_cancel(NovaFiberQueue* q) {
     nova_sched_pre_cancel_locked(q->owner_scope, q, nova_scope_release_pre_cancel_locked, NULL);
 }
 
-/* True while a cancel is waiting on (scope, slot): the next wait that
- * registers there must not block. */
+/* Caller holds pre_cancel_lock. Timed blocks on one owner slot are a stack:
+ * push stores the former head in saved_block, pop restores it, and structured
+ * nesting keeps every ancestor live until its inner block has popped. An
+ * outer deadline may fire while the inner timer has not fired yet, even if
+ * the inner block inherited the same absolute deadline (separate loop
+ * callbacks). Inspect every active ancestor, not just the head. */
+static inline nova_bool nova_sched_active_deadline_fired(void* block) {
+    for (NovaEarlyDl* dl = (NovaEarlyDl*)block; dl;
+         dl = (NovaEarlyDl*)dl->saved_block) {
+        if (nova_aint_load(&dl->fired) != 0) return true;
+    }
+    return false;
+}
+
+/* True while a cancel or the deadline of an active timed block is waiting
+ * on (scope, slot): the next D93 wait that registers there must not block.
+ * A deadline can fire BETWEEN two waits of its body. The count in `dl` is
+ * an edge, not a latch (No.2184); the active block's atomic `fired` bit is
+ * the latch. Read it under the same lock as dl_block push/pop so the block
+ * remains live through the read. The caller invokes stop_cb AFTER unlock,
+ * as it does for token pre-cancel; each op decides READY/CANCEL priority in
+ * its own outcome word (rule V6). */
 static inline nova_bool nova_sched_pre_cancelled(NovaFiberQueue* scope, int slot) {
     if (!scope || slot < 0) return false;
     nova_bool hit = false;
     nova_sched_pre_cancel_lock(scope);
     NovaPreCancel* rec = nova_sched_pre_cancel_record(scope, slot);
-    hit = rec && rec->count > 0;
+    hit = rec && (rec->count > 0 ||
+                  nova_sched_active_deadline_fired(rec->dl_block));
     nova_sched_pre_cancel_unlock(scope);
     return hit;
 }
@@ -1260,8 +1281,7 @@ static inline nova_bool nova_sched_wait_interrupted(NovaFiberQueue* scope, int s
     nova_sched_pre_cancel_lock(scope);
     NovaPreCancel* rec = nova_sched_pre_cancel_record(scope, slot);
     hit = rec && (rec->count > 0 || rec->dl != mark ||
-                  (rec->dl_block != NULL &&
-                   nova_aint_load(&((NovaEarlyDl*)rec->dl_block)->fired) != 0));
+                  nova_sched_active_deadline_fired(rec->dl_block));
     nova_sched_pre_cancel_unlock(scope);
     return hit;
 }
