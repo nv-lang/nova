@@ -1856,6 +1856,8 @@ typedef struct {
     nova_int* state;
     NovaFiberQueue* scope;
     int slot;
+    nova_int* dead;
+    nova_int* arms;
 } NovaSelectReceiveArbiter;
 
 typedef struct NovaSelectReceiveRegistration {
@@ -2051,9 +2053,9 @@ static inline NovaSelectReceiveStatus nova_select_receive_retry(
 /* Complete a reserved arm by publishing its typed payload. A failed
  * validation changes neither the destination nor the arbiter. The caller
  * must finish or release its reservation before releasing the channel mutex. */
-static inline NovaSelectReceiveStatus nova_select_receive_write(
+static inline NovaSelectReceiveStatus nova_select_receive_write_checked(
         uint64_t id, uint64_t generation, size_t arm, const char* type,
-        const void* value, size_t size) {
+        const void* value, size_t size, bool linked_type) {
     nova_select_receive_lock();
     NovaSelectReceiveRegistration* registration = *nova_select_receive_find(id);
     NovaSelectReceiveStatus status = NOVA_SELECT_RECEIVE_STALE;
@@ -2067,7 +2069,8 @@ static inline NovaSelectReceiveStatus nova_select_receive_write(
             if (target->state != NOVA_SELECT_ARM_LINKED) {
                 status = NOVA_SELECT_RECEIVE_NOT_LINKED;
             } else if ((size && !value) ||
-                       !nova_select_receive_type_matches(target, type, size)) {
+                       (linked_type ? target->size != size :
+                           !nova_select_receive_type_matches(target, type, size))) {
                 status = NOVA_SELECT_RECEIVE_BAD_TYPE;
             } else if (registration->published) {
                 status = NOVA_SELECT_RECEIVE_ALREADY_PUBLISHED;
@@ -2086,6 +2089,12 @@ static inline NovaSelectReceiveStatus nova_select_receive_write(
     nova_select_receive_unlock();
     if (scope && slot >= 0) nova_sched_wake(scope, slot);
     return status;
+}
+
+static inline NovaSelectReceiveStatus nova_select_receive_write(
+        uint64_t id, uint64_t generation, size_t arm, const char* type,
+        const void* value, size_t size) {
+    return nova_select_receive_write_checked(id, generation, arm, type, value, size, false);
 }
 
 static inline NovaSelectReceiveStatus nova_select_receive_close(uint64_t id, uint64_t generation) {
@@ -2111,6 +2120,23 @@ static inline NovaSelectReceiveStatus nova_select_receive_close(uint64_t id, uin
     nova_select_receive_unlock();
     return status;
 }
+
+static inline nova_unit nova_select_receive_close_if_open(nova_int id, nova_int generation) {
+    if (generation != 0 && nova_select_receive_close(id, generation) != NOVA_SELECT_RECEIVE_OK) {
+        fputs("nova: select catalogue closed with live receive arms\n", stderr);
+        abort();
+    }
+    return NOVA_UNIT;
+}
+
+/* Private compiler/stdlib ABI. Status mismatches indicate a broken lowering,
+ * not a normal select miss. No pointer into a registered frame is returned. */
+extern nova_int nvchan_catalogue_link(nova_int id, nova_int gen, nova_int arm, const nova_byte* type, nova_int size);
+extern nova_int nvchan_catalogue_unlink(nova_int id, nova_int gen, nova_int arm);
+extern nova_bool nvchan_catalogue_claim(nova_int id, nova_int gen, nova_int arm);
+extern nova_int nvchan_catalogue_retry(nova_int id, nova_int gen, nova_int arm);
+extern nova_int nvchan_catalogue_write(nova_int id, nova_int gen, nova_int arm, const nova_byte* value, nova_int size);
+extern nova_int nvchan_catalogue_dead(nova_int id, nova_int gen, nova_int arm);
 
 /* Observability for the acceptance fixture: how many takes were served
  * from a pool and how many found nothing (the caller allocated). One copy

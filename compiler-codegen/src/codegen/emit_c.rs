@@ -54187,6 +54187,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             suffix: &'static str,
             arg: Option<(String, ResolvedType)>,
             payload: Option<(String, String)>,
+            recv: bool,
         }
 
         let next_id = std::cell::Cell::new(0xF000_0000);
@@ -54249,10 +54250,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     let code = self.emit_expr_with_target_type(value, &element_c)?;
                     self.line(&format!("{element_c} {tmp} = {code};"));
                     let field = format!("send_{i}");
-                    let address = self.fresh_tmp_named("sel_send_addr");
-                    self.var_types.insert(address.clone(), format!("{element_c}*"));
-                    send_fields.push((element_c, field, tmp, address.clone()));
-                    Some((address, element))
+                    send_fields.push((element_c, field.clone(), tmp));
+                    Some((field, element))
                 }
                 SelectOp::Recv { binding: Some(b), .. } if suffix == "value" => {
                     let dst = self.fresh_tmp_named("sel_dst");
@@ -54272,7 +54271,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 _ => None,
             };
             inputs.push(Some(ArmInput {
-                channel, linked, suffix, arg, payload, enabled: guards[i].clone(),
+                channel, linked, suffix, arg, payload, recv, enabled: guards[i].clone(),
             }));
         }
         let has_frame = !fields.is_empty() || !send_fields.is_empty();
@@ -54283,7 +54282,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             for (ty, field, _) in &fields {
                 self.line(&format!("{ty} {field};"));
             }
-            for (ty, field, _, _) in &send_fields {
+            for (ty, field, _) in &send_fields {
                 self.line(&format!("{ty} {field};"));
             }
             self.indent -= 1;
@@ -54297,9 +54296,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             for (ty, field, dst) in fields {
                 self.line(&format!("{ty}* {dst} = &{frame}->{field};"));
             }
-            for (ty, field, value, address) in send_fields {
+            for (_, field, value) in send_fields {
                 self.line(&format!("{frame}->{field} = {value};"));
-                self.line(&format!("{ty}* {address} = &{frame}->{field};"));
             }
         }
         for (ty, dst) in null_dst {
@@ -54326,6 +54324,16 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.indent -= 1;
         self.line("}");
 
+        let has_linked_recv = !has_default && inputs.iter().flatten().any(|arm| arm.recv);
+        let generation = self.fresh_tmp_named("sel_generation");
+        self.var_types.insert(generation.clone(), "nova_int".into());
+        self.line(&format!("volatile nova_int {generation} = 0;"));
+        let registration = self.fresh_tmp_named("sel_registration");
+        if has_linked_recv {
+            self.var_types.insert(registration.clone(), "nova_int".into());
+            self.line(&format!("nova_int {registration} = {arbiter}->sel->registration;"));
+        }
+
         let which = self.fresh_tmp_named("sel_which");
         self.var_types.insert(which.clone(), "nova_int".into());
         self.line(&format!("volatile nova_int {which} = -1;"));
@@ -54335,11 +54343,14 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         let mut leave = Vec::new();
         for (i, input) in inputs.iter().enumerate() {
             let Some(input) = input else { continue };
+            let mut args = vec![ident(span, &next_id, &arbiter), lit(span, &next_id, i as i64),
+                ident(span, &next_id, &input.linked), ident(span, &next_id, &which)];
+            if input.recv {
+                args.push(ident(span, &next_id, &generation));
+            }
             let (unlink, _) = call0(self, span, &next_id,
                 method(span, &next_id, ident(span, &next_id, &input.channel), "leave_select"),
-                vec![ident(span, &next_id, &arbiter), lit(span, &next_id, i as i64),
-                    ident(span, &next_id, &input.linked), ident(span, &next_id, &which)],
-                unit_ty())?;
+                args, unit_ty())?;
             leave.push(synth(span, &next_id, ExprKind::If {
                 cond: Box::new(ident(span, &next_id, &input.enabled)),
                 then: block(vec![crate::ast::Stmt::Expr(unlink)]),
@@ -54348,6 +54359,16 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         }
 
         let mut cleanup: Vec<_> = leave.iter().cloned().map(crate::ast::Stmt::Expr).collect();
+        let close_catalogue_symbol = "nova_select_receive_close_if_open";
+        let registered_close = has_linked_recv &&
+            self.c_literal_extern_fns.insert(close_catalogue_symbol.into());
+        if has_linked_recv {
+            let (close, _) = call0(self, span, &next_id,
+                ident(span, &next_id, close_catalogue_symbol),
+                vec![ident(span, &next_id, &registration), ident(span, &next_id, &generation)],
+                unit_ty())?;
+            cleanup.push(crate::ast::Stmt::Expr(close));
+        }
         let (recycle, _) = call0(self, span, &next_id,
             method(span, &next_id, ident(span, &next_id, &arbiter), "recycle"),
             vec![], int_ty.clone())?;
@@ -54402,6 +54423,30 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     vec![], unit_ty())?;
                 let token_c = self.emit_expr(&token)?;
                 self.line(&format!("(void)({token_c});"));
+                if has_linked_recv {
+                    let descriptors = self.fresh_tmp_named("sel_descriptors");
+                    self.line(&format!("const NovaSelectReceiveArm {descriptors}[] = {{"));
+                    self.indent += 1;
+                    for input in &inputs {
+                        if let Some((ty, field)) = input.as_ref().and_then(|arm| arm.payload.as_ref()) {
+                            let name = Self::escape_c_str(ty);
+                            self.line(&format!("{{offsetof({frame_type}, {field}), sizeof({ty}), \"{name}\", NOVA_SELECT_ARM_NEW}},"));
+                        } else {
+                            self.line("{0, 0, NULL, NOVA_SELECT_ARM_NEW},");
+                        }
+                    }
+                    self.indent -= 1;
+                    self.line("};");
+                    let (data, size) = if has_frame {
+                        (frame.clone(), format!("sizeof({frame_type})"))
+                    } else {
+                        (arbiter.clone(), "0".into())
+                    };
+                    let opened = self.fresh_tmp_named("sel_opened");
+                    self.line(&format!("uint64_t {opened} = 0;"));
+                    self.line(&format!("if (nova_select_receive_open({registration}, {data}, {size}, {descriptors}, {}, &{opened}, (NovaSelectReceiveArbiter){{&{arbiter}->sel->state->v, _nova_active_scope, _nova_active_slot, &{arbiter}->sel->dead->v, &{arbiter}->sel->arms->v}}) != NOVA_SELECT_RECEIVE_OK) abort();", inputs.len()));
+                    self.line(&format!("{generation} = (nova_int){opened};"));
+                }
             }
             let (rewind, _) = call0(self, span, &next_id,
                 method(span, &next_id, ident(span, &next_id, &arbiter), setup),
@@ -54425,19 +54470,37 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 self.indent += 1;
                 let mut args = vec![ident(span, &next_id, &arbiter), lit(span, &next_id, i as i64)];
                 if let Some((arg, ty)) = &input.arg {
-                    let address = ident(span, &next_id, arg);
-                    let expr = if input.suffix == "send" {
-                        self.resolved_types.insert(address.id, ResolvedType::TypedPtr(
-                            crate::ast::PointerModifier::Mut, Box::new(ty.clone()),
-                        ));
-                        synth(span, &next_id, ExprKind::Unary {
-                            op: crate::ast::UnOp::Deref, operand: Box::new(address),
-                        })
+                    let expr = if input.recv {
+                        ident(span, &next_id, arg)
                     } else {
-                        address
+                        let value = self.fresh_tmp_named("sel_send_arg");
+                        let c_type = self.resolved_type_to_c(ty)?;
+                        self.line(&format!("{c_type} {value} = {frame}->{arg};"));
+                        self.var_types.insert(value.clone(), c_type);
+                        ident(span, &next_id, &value)
                     };
                     self.resolved_types.insert(expr.id, ty.clone());
                     args.push(expr);
+                }
+                if phase == "probe" && input.recv {
+                    args.push(ident(span, &next_id, &generation));
+                    if input.suffix == "value" {
+                        let name = self.fresh_tmp_named("sel_payload_type");
+                        self.var_types.insert(name.clone(), "const nova_byte*".into());
+                        if let Some((ty, _)) = &input.payload {
+                            let ty = Self::escape_c_str(ty);
+                            self.line(&format!("const nova_byte* {name} = (const nova_byte*)\"{ty}\";"));
+                        } else {
+                            self.line(&format!("const nova_byte* {name} = NULL;"));
+                        }
+                        let arg = ident(span, &next_id, &name);
+                        self.resolved_types.insert(arg.id, ResolvedType::TypedPtr(
+                            crate::ast::PointerModifier::Ro, Box::new(ResolvedType::Scalar {
+                                width: 8, signed: false, wide_default: false,
+                            }),
+                        ));
+                        args.push(arg);
+                    }
                 }
                 let (probe, _) = call0(self, span, &next_id,
                     method(span, &next_id, ident(span, &next_id, &input.channel),
@@ -54505,6 +54568,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.leave_defer_scope(defer_scope);
         if registered_give { self.c_literal_extern_fns.remove(give_symbol); }
         if registered_leave { self.c_literal_extern_fns.remove(leave_symbol); }
+        if registered_close { self.c_literal_extern_fns.remove(close_catalogue_symbol); }
         Ok(result_tmp)
     }
 

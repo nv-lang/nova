@@ -275,11 +275,13 @@ fn SelectSlot mut @wait() -> int {
 
 /// A registered receive arm. The channel creates and owns the record.
 /// The selecting fiber retains the registration identity and result frame.
-type SelectRecv[T] {
-    ro sel SelectSlot
+type SelectRecv {
+    ro registration int
+    ro generation int
     ro arm int
-    ro mode SelectMode
-    ro result *mut T
+    ro waits_for_value bool
+    ro waits_for_close bool
+    ro writes_value bool
     mut fired bool
 }
 
@@ -461,31 +463,38 @@ export fn SelectArms mut @finish(probed int, dead int, has_default bool) -> int 
 
 // ── receive arms ─────────────────────────────────────────────────────────
 
+extern "C" fn nvchan_catalogue_link(id int, generation int, arm int, type_name *u8, size int) -> int
+extern "C" fn nvchan_catalogue_unlink(id int, generation int, arm int) -> int
+extern "C" fn nvchan_catalogue_claim(id int, generation int, arm int) -> bool
+extern "C" fn nvchan_catalogue_retry(id int, generation int, arm int) -> int
+extern "C" fn nvchan_catalogue_write(id int, generation int, arm int, value *u8, size int) -> int
+extern "C" fn nvchan_catalogue_dead(id int, generation int, arm int) -> int
+
 /// Try a value arm without registering a waiter.
 export fn ChanRx[T] @fire_value(arms SelectArms, arm int, dst *mut T) -> int =>
-    select_recv(arms.sel, arm, SelectValue, dst, @ch, false)
+    select_recv(arms.sel, arm, SelectValue, dst, @ch, 0, 0 as *u8)
 
 /// Try a closed-and-empty arm without registering a waiter.
 export fn ChanRx[T] @fire_closed(arms SelectArms, arm int) -> int =>
-    select_recv(arms.sel, arm, SelectClosed, 0 as *mut T, @ch, false)
+    select_recv(arms.sel, arm, SelectClosed, 0 as *mut T, @ch, 0, 0 as *u8)
 
 /// Try an arm that accepts a value or closure without registering a waiter.
 export fn ChanRx[T] @fire_any(arms SelectArms, arm int) -> int =>
-    select_recv(arms.sel, arm, SelectAny, 0 as *mut T, @ch, false)
+    select_recv(arms.sel, arm, SelectAny, 0 as *mut T, @ch, 0, 0 as *u8)
 
 /// Take a value now or register a channel-owned receive arm.
-export fn ChanRx[T] @probe_value(arms SelectArms, arm int, dst *mut T) -> int =>
-    select_recv(arms.sel, arm, SelectValue, dst, @ch, true)
+export fn ChanRx[T] @probe_value(arms SelectArms, arm int, dst *mut T, generation int, type_name *u8) -> int =>
+    select_recv(arms.sel, arm, SelectValue, dst, @ch, generation, type_name)
 
 /// Observe closure now or register a channel-owned receive arm.
-export fn ChanRx[T] @probe_closed(arms SelectArms, arm int) -> int =>
-    select_recv(arms.sel, arm, SelectClosed, 0 as *mut T, @ch, true)
+export fn ChanRx[T] @probe_closed(arms SelectArms, arm int, generation int) -> int =>
+    select_recv(arms.sel, arm, SelectClosed, 0 as *mut T, @ch, generation, 0 as *u8)
 
 /// Take a value or observe closure now, or register a receive arm.
-export fn ChanRx[T] @probe_any(arms SelectArms, arm int) -> int =>
-    select_recv(arms.sel, arm, SelectAny, 0 as *mut T, @ch, true)
+export fn ChanRx[T] @probe_any(arms SelectArms, arm int, generation int) -> int =>
+    select_recv(arms.sel, arm, SelectAny, 0 as *mut T, @ch, generation, 0 as *u8)
 
-fn select_recv[T](sel SelectSlot, arm int, mode SelectMode, dst *mut T, channel Chan[T], register bool) -> int {
+fn select_recv[T](sel SelectSlot, arm int, mode SelectMode, dst *mut T, channel Chan[T], generation int, type_name *u8) -> int {
     mut ch = channel
     consume guard = ch.mutex.lock()
     ch.arms_n.fetch_add(1)
@@ -493,13 +502,24 @@ fn select_recv[T](sel SelectSlot, arm int, mode SelectMode, dst *mut T, channel 
     if ch.select_offer_recv(sel, arm, mode, dst, false) {
         result = arm
     } else if mode == SelectValue && ch.closed.load() && ch.ring_len() == 0 {
-        if register {
+        if generation != 0 {
             sel.note_dead()
         }
         result = SELECT_DEAD
-    } else if register {
-        ro waiter SelectRecv[T] = { sel, arm, mode, result: dst, fired: false }
-        ch.recv_waiters.push(waiter)
+    } else if generation != 0 {
+        ro registration = sel.registration
+        ro writes_value = dst != (0 as *mut T)
+        ro size = if writes_value { size_of[T]() } else { 0 }
+        ro _ = nvchan_catalogue_link(registration, generation, arm, type_name, size)
+        ro waits_for_value = match mode {
+            SelectClosed => false
+            _ => true
+        }
+        ro waits_for_close = match mode {
+            SelectValue => false
+            _ => true
+        }
+        ch.recv_waiters.push(SelectRecv { registration, generation, arm, waits_for_value, waits_for_close, writes_value, fired: false })
         result = SELECT_WAITING
     }
     if result != SELECT_WAITING {
@@ -510,7 +530,7 @@ fn select_recv[T](sel SelectSlot, arm int, mode SelectMode, dst *mut T, channel 
 }
 
 /// Release an enabled receive arm before leaving the select frame.
-export fn ChanRx[T] @leave_select(arms SelectArms, arm int, linked bool, won int) -> () {
+export fn ChanRx[T] @leave_select(arms SelectArms, arm int, linked bool, won int, generation int) -> () {
     mut ch = @ch
     if linked {
         consume guard = ch.mutex.lock()
@@ -518,7 +538,8 @@ export fn ChanRx[T] @leave_select(arms SelectArms, arm int, linked bool, won int
         ro count = ch.recv_waiters.len()
         for i in 0..count {
             ro waiter = ch.recv_waiters[i]
-            if waiter.sel.registration == registration && waiter.arm == arm {
+            if waiter.registration == registration && waiter.generation == generation && waiter.arm == arm {
+                ro _ = nvchan_catalogue_unlink(registration, generation, arm)
                 ro _ = ch.recv_waiters.remove(i)
                 ch.arms_n.fetch_sub(1)
                 break
@@ -809,13 +830,42 @@ fn Chan[T] mut @select_offer_recv(sel SelectSlot, arm int, mode SelectMode, dst 
     true
 }
 
+// The catalogue copies the local ring payload synchronously. No waiter
+// projection reaches the raw-pointer boundary.
+fn catalogue_publish_value[T](id int, generation int, arm int, got T) -> () {
+    ro _ = unsafe { nvchan_catalogue_write(id, generation, arm, (&got) as *u8, size_of[T]()) }
+}
+
 /// Offer the buffer head or closure to the linked receive arms.
 fn Chan[T] mut @select_fire_recv() -> () {
     mut i = 0
     while i < @recv_waiters.len() {
         mut w = @recv_waiters[i]
-        if !w.fired && @select_offer_recv(w.sel, w.arm, w.mode, w.result, true) {
-            w.fired = true
+        ro available = @ring_len() > 0
+        ro take = available && w.waits_for_value
+        ro closed = !available && @closed.load() && w.waits_for_close
+        if !w.fired && (take || closed) {
+            ro registration = w.registration
+            ro generation = w.generation
+            ro arm = w.arm
+            if nvchan_catalogue_claim(registration, generation, arm) {
+                if take {
+                    match @ring_pop() {
+                        Some(got) => {
+                            w.fired = true
+                            if w.writes_value {
+                                catalogue_publish_value(registration, generation, arm, got)
+                            } else {
+                                ro _ = nvchan_catalogue_write(registration, generation, arm, 0 as *u8, 0)
+                            }
+                        }
+                        None => { ro _ = nvchan_catalogue_retry(registration, generation, arm) }
+                    }
+                } else {
+                    w.fired = true
+                    ro _ = nvchan_catalogue_write(registration, generation, arm, 0 as *u8, 0)
+                }
+            }
         }
         i += 1
     }
@@ -863,13 +913,9 @@ fn Chan[T] mut @select_settle_dead() -> () {
     mut i = 0
     while i < @recv_waiters.len() {
         mut w = @recv_waiters[i]
-        ro waits_for_value = match w.mode {
-            SelectValue => true
-            _ => false
-        }
-        if !w.fired && waits_for_value && @closed.load() && @ring_len() == 0 {
+        if !w.fired && w.waits_for_value && !w.waits_for_close && @closed.load() && @ring_len() == 0 {
             w.fired = true
-            w.sel.note_dead()
+            ro _ = nvchan_catalogue_dead(w.registration, w.generation, w.arm)
         }
         i += 1
     }
@@ -1046,7 +1092,7 @@ type Chan[T] {
     // close (it would have to be a send that linearized before it, which
     // is exactly what the drain waits for).
     in_flight AtomicIntCell
-    #guarded_by(mutex) mut recv_waiters []SelectRecv[T]   // receive arms of running selects
+    #guarded_by(mutex) mut recv_waiters []SelectRecv   // receive arms of running selects
     #guarded_by(mutex) mut send_waiters []SelectSend[T]   // send arms of running selects
     #guarded_by(mutex) mut after int              // timer channel: pending handle, or 0
 }
