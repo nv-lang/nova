@@ -32,7 +32,11 @@ impl CEmitter {
         let chain = self.fresh_tmp();
         self.line(&format!("NovaErrorChain* {} = {}.error_suppressed;", chain, frame));
         let c_binding = if c_ty.starts_with("NovaValue_") && !c_ty.ends_with('*') {
-            format!("(&{})", rv)
+            // Read the volatile slot before passing the discarded value to the
+            // ordinary by-address cleanup ABI.
+            let value = self.fresh_tmp();
+            self.line(&format!("{c_ty} {value} = {rv};"));
+            format!("(&{value})")
         } else {
             rv.to_string()
         };
