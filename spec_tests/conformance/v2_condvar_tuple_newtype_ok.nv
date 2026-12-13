@@ -16,11 +16,11 @@ test "Condvar: new + notify_one no-op (no waiters)" {
 test "Condvar: wait_for with timeout returns TimedOut" {
     mut cv = Condvar.new()
     mut mu = Mutex.new()
-    mu.lock()
+    consume guard = mu.lock()
     ro result = cv.wait_for(mu, 50.to_millis())
     match result {
         WaitResult.TimedOut => {}
         WaitResult.Notified => assert(false)  // shouldn't notify
     }
-    mu.unlock()
+    guard.unlock()
 }
