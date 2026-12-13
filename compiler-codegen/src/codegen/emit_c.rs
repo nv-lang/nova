@@ -23606,8 +23606,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     }
                 }
                 // Instance call `obj.method(...)` — resolve the receiver type
-                // (`Nova_Foo*` → `Foo`) so the key matches the `Type.method`
-                // registration form.
+                // (`Nova_Foo*` / `NovaValue_Foo` → `Foo`) to match the
+                // `Type.method` registration.
                 // [M-172.1-d174-sync-consume-registry] phase-safety: Ident-ресивер
                 // без типа (модульный путь `runtime.init(2)` — модуль не значение;
                 // либо pre-pass до регистрации локала) → этот protocol-key
@@ -23628,8 +23628,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         })?,
                     _ => self.infer_expr_c_type(obj),
                 };
-                let recv = recv_c.trim_end_matches('*').trim()
-                    .strip_prefix("Nova_")?;
+                let recv = Self::debt_strip_value_or_nova_prefix_opt(
+                    recv_c.trim_end_matches('*').trim(),
+                )?;
                 if recv.is_empty() { return None; }
                 Some(format!("{}.{}", recv, name))
             }

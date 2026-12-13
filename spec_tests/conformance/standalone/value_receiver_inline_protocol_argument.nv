@@ -1,0 +1,32 @@
+// EXPECT_STDOUT inline protocol argument ok
+
+module standalone.value_receiver_inline_protocol_argument
+
+type InlineNumberSource protocol {
+    @amount() -> int
+}
+
+#impl(InlineNumberSource)
+type InlineNumber { ro value int }
+
+fn InlineNumber @amount() -> int => @value
+
+type InlineValueReader value { mut total int }
+type InlineHeapReader { ro tag int }
+
+fn InlineValueReader mut @read(source InlineNumberSource) -> int {
+    @total = @total + source.amount()
+    @total
+}
+
+fn InlineHeapReader @read(source InlineNumberSource) -> int => source.amount()
+
+fn main() Io {
+    mut reader = InlineValueReader { total: 0 }
+    ro heap = InlineHeapReader { tag: 0 }
+    assert(reader.read(InlineNumber { value: 7 }) == 7)
+    ro boxed InlineNumberSource = InlineNumber { value: 2 }
+    assert(reader.read(boxed) == 9)
+    assert(heap.read(InlineNumber { value: 3 }) == 3)
+    print("inline protocol argument ok")
+}
