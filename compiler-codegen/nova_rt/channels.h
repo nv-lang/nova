@@ -2098,9 +2098,9 @@ static inline void* nova_nvchan_result_enter(void* stack, size_t size) {
 }
 
 /* Called in LIFO order after every registered arm has been unlinked. */
-static inline void nova_nvchan_result_leave(void* data) {
+static inline nova_unit nova_nvchan_result_leave(void* data) {
     NovaSelectPool* pool = nova_select_pool_of_running();
-    if (!pool) return;
+    if (!pool) return NOVA_UNIT;
 
     NovaSelectResultFrame* frame = pool->result_active;
     if (!frame || frame->data != data) {
@@ -2113,6 +2113,7 @@ static inline void nova_nvchan_result_leave(void* data) {
     if (!pool->result_idle || pool->result_idle->capacity < frame->capacity) {
         pool->result_idle = frame;
     }
+    return NOVA_UNIT;
 }
 
 /* Slow receive registrations contain only the numeric key on the channel
@@ -2156,6 +2157,7 @@ enum { NOVA_SELECT_RECEIVE_BUCKETS = 64 };
 extern NovaSelectReceiveRegistration* _nova_select_receive[NOVA_SELECT_RECEIVE_BUCKETS];
 extern nova_atomic_int _nova_select_receive_lock;
 extern uint64_t _nova_select_receive_generation;
+void nova_select_receive_register_gc_root(void);
 
 typedef enum {
     NOVA_SELECT_RECEIVE_OK,
@@ -2229,6 +2231,7 @@ static inline NovaSelectReceiveStatus nova_select_receive_open(
     }
 
     nova_select_receive_lock();
+    nova_select_receive_register_gc_root();
     NovaSelectReceiveRegistration** at = nova_select_receive_find(id);
     NovaSelectReceiveStatus status = NOVA_SELECT_RECEIVE_BUSY;
     if (!*at && _nova_select_receive_generation != UINT64_MAX) {
@@ -2510,24 +2513,25 @@ static inline void* nova_fn_nvchan_pool_take(nova_int key) {
     return NULL;
 }
 
-static inline void nova_fn_nvchan_pool_give(nova_int key, void* node) {
-    if (!node) return;
+static inline nova_unit nova_fn_nvchan_pool_give(nova_int key, void* node) {
+    if (!node) return NOVA_UNIT;
     mco_coro* co = mco_running();
-    if (!co) return;                    /* not a fiber: nothing to keep it */
+    if (!co) return NOVA_UNIT;                    /* not a fiber: nothing to keep it */
     NovaSelectPool* pool = nova_select_pool_ensure(co);
     NovaSelectPoolRow* free_row = NULL;
     for (int i = 0; i < NOVA_SELECT_POOL_ROWS; i++) {
         NovaSelectPoolRow* r = &pool->rows[i];
         if (r->count > 0 && r->key == (intptr_t)key) {
             if (r->count < NOVA_SELECT_POOL_CAP) r->items[r->count++] = node;
-            return;
+            return NOVA_UNIT;
         }
         if (r->count == 0) free_row = r;   /* empty: reusable for any kind */
     }
-    if (!free_row) return;              /* too many waiter kinds on one fiber */
+    if (!free_row) return NOVA_UNIT;              /* too many waiter kinds on one fiber */
     free_row->key = (intptr_t)key;
     free_row->items[0] = node;
     free_row->count = 1;
+    return NOVA_UNIT;
 }
 
 /* Plan 65 Ф.12.1 / D124: Monotonic.now() — runtime entry. Allocates a

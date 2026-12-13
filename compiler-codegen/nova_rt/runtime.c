@@ -1973,6 +1973,22 @@ NovaSelectReceiveRegistration* _nova_select_receive[NOVA_SELECT_RECEIVE_BUCKETS]
 nova_atomic_int _nova_select_receive_lock;
 uint64_t _nova_select_receive_generation;
 
+/* Called under the catalogue lock before its first publication. Boehm
+ * does not scan BSS. This process-lifetime array stays registered across
+ * runtime shutdown and reinitialization; unlink and close retire individual
+ * entries, and pooled entries drop their frame and arbiter references. */
+void nova_select_receive_register_gc_root(void) {
+#ifdef NOVA_GC_BOEHM
+    static bool registered = false;
+    if (!registered) {
+        nova_gc_add_root(_nova_select_receive,
+                         _nova_select_receive + NOVA_SELECT_RECEIVE_BUCKETS);
+        registered = true;
+    }
+#endif
+}
+
+
 static void nvchan_catalogue_require(NovaSelectReceiveStatus status) {
     if (status != NOVA_SELECT_RECEIVE_OK) {
         fprintf(stderr, "nova: invalid linked select operation (%d)\n", (int)status);
