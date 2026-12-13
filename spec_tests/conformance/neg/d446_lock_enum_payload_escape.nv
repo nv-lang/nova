@@ -1,0 +1,37 @@
+// EXPECT_COMPILE_ERROR E_LOCK_VIEW_ESCAPE
+
+module neg.d446_lock_enum_payload_escape
+
+import std.runtime.sync.{Mutex}
+
+type Packet enum Empty | Data(Vec[int])
+
+#share
+type State value priv {
+    ro lock Mutex
+    packet Packet
+}
+
+fn State @escape() -> Packet {
+    consume guard = @lock.lock()
+    // nova:expect E_LOCK_VIEW_ESCAPE -- Returning the payload may retain its mutable buffer.
+    return @packet
+}
+
+fn State @expired_and(enabled bool) -> bool {
+    consume guard = @lock.lock()
+    ro view = @packet
+    guard.unlock()
+    // nova:expect E_LOCK_VIEW_ESCAPE -- The evaluated right-hand side must still check its view.
+    enabled && (view is Packet.Data)
+}
+
+fn State @expired_or(skip bool) -> bool {
+    consume guard = @lock.lock()
+    ro view = @packet
+    guard.unlock()
+    // nova:expect E_LOCK_VIEW_ESCAPE -- The evaluated right-hand side must still check its view.
+    skip || (view is Packet.Data)
+}
+
+fn main() {}
