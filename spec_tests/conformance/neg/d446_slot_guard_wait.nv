@@ -1,0 +1,67 @@
+// EXPECT_COMPILE_ERROR E_LOCK_VIEW_ESCAPE
+
+module neg.d446_slot_guard_wait
+
+import std.runtime.sync.{Mutex, Condvar}
+
+type Waiter protocol {
+    @pause(mut lock Mutex, cond Condvar) -> ()
+}
+
+#impl(Waiter)
+type RealWaiter { ro tag int }
+
+fn RealWaiter @pause(mut lock Mutex, cond Condvar) -> () {
+    cond.wait(lock)
+}
+
+type Cell value priv {
+    ro lock Mutex
+    mut data Vec[int]
+}
+
+fn Cell mut @run(waiter Waiter, cond Condvar) -> int {
+    consume guard = @lock.lock()
+    ro view = @data
+    waiter.pause(@lock, cond)
+    // nova:expect E_LOCK_VIEW_ESCAPE -- The view predates an abstract call or a direct call that may end its guard.
+    view.len()
+}
+
+fn Cell mut @run_direct(waiter RealWaiter, cond Condvar) -> int {
+    consume guard = @lock.lock()
+    ro view = @data
+    waiter.pause(@lock, cond)
+    // nova:expect E_LOCK_VIEW_ESCAPE -- The view predates an abstract call or a direct call that may end its guard.
+    view.len()
+}
+
+type BorrowWaiter protocol {
+    @pause_borrow(mut lock Mutex, #borrow cond Condvar) -> ()
+}
+
+#impl(BorrowWaiter)
+type RealBorrowWaiter { ro tag int }
+
+fn RealBorrowWaiter @pause_borrow(mut lock Mutex, #borrow cond Condvar) -> () {
+    cond.wait(lock)
+}
+
+fn Cell mut @run_borrow(waiter BorrowWaiter, cond Condvar) -> int {
+    consume guard = @lock.lock()
+    ro view = @data
+    waiter.pause_borrow(@lock, cond)
+    // nova:expect E_LOCK_VIEW_ESCAPE -- The view predates an abstract call or a direct call that may end its guard.
+    view.len()
+}
+
+fn Cell mut @run_exact(cond Condvar) -> int {
+    consume guard = @lock.lock()
+    ro view = @data
+    ro waiter Waiter = RealWaiter { tag: 0 }
+    waiter.pause(@lock, cond)
+    // nova:expect E_LOCK_VIEW_ESCAPE -- The view predates an abstract call or a direct call that may end its guard.
+    view.len()
+}
+
+fn main() {}

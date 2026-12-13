@@ -1,0 +1,7 @@
+module contracts
+
+import std.runtime.sync.{Mutex, Condvar}
+
+export type ForeignWaiter protocol {
+    @pause(mut lock Mutex, #borrow cond Condvar) -> ()
+}

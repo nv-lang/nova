@@ -4601,10 +4601,12 @@ struct TypeCheckCtx<'a> {
     lock_projections: std::cell::RefCell<HashMap<crate::ast::ExprId, lock_isolation::Projection>>,
     lock_initializers: std::cell::RefCell<HashMap<crate::ast::ExprId, Vec<bool>>>,
     lock_unit_variants: std::cell::RefCell<HashSet<crate::ast::ExprId>>,
+    lock_concrete_records: std::cell::RefCell<HashMap<crate::ast::ExprId, Span>>,
     lock_iteration_elements: std::cell::RefCell<HashMap<crate::ast::ExprId, ResolvedType>>,
     lock_call_slots: std::cell::RefCell<HashMap<crate::ast::ExprId, lock_isolation::SlotContract>>,
     lock_callback_bodies: std::cell::RefCell<HashMap<Span, FnDecl>>,
-    lock_slot_implementations: std::cell::RefCell<HashSet<Span>>,
+    lock_slot_implementations: std::cell::RefCell<HashMap<Span, HashSet<Span>>>,
+    lock_slots_requiring_body: std::cell::RefCell<HashSet<Span>>,
     /// Fallback argument-count diagnostics emitted by the bounds pass, indexed by call.
     method_arity_errors: HashMap<crate::ast::ExprId, usize>,
     /// Plan 196.5 Stage-A: write-buffer for the per-call SUBST-VALUE channel (call-site
@@ -5620,10 +5622,12 @@ impl<'a> TypeCheckCtx<'a> {
             lock_projections: std::cell::RefCell::new(HashMap::new()),
             lock_initializers: std::cell::RefCell::new(HashMap::new()),
             lock_unit_variants: std::cell::RefCell::new(HashSet::new()),
+            lock_concrete_records: std::cell::RefCell::new(HashMap::new()),
             lock_iteration_elements: std::cell::RefCell::new(HashMap::new()),
             lock_call_slots: std::cell::RefCell::new(HashMap::new()),
             lock_callback_bodies: std::cell::RefCell::new(HashMap::new()),
-            lock_slot_implementations: std::cell::RefCell::new(HashSet::new()),
+            lock_slot_implementations: std::cell::RefCell::new(HashMap::new()),
+            lock_slots_requiring_body: std::cell::RefCell::new(HashSet::new()),
             method_arity_errors: HashMap::new(),
             // Plan 196.5 Stage-A: empty subst-value channel; filled during the check walk.
             node_substs: std::cell::RefCell::new(HashMap::new()),
@@ -10307,12 +10311,13 @@ impl<'a> TypeCheckCtx<'a> {
                 self.peel_func_shape_depth(&fn_ty, 0)
             {
                 let slot = lock_isolation::SlotContract {
+                    method: None,
                     params: param_isolation,
                     named_params: None,
                     arity: params.len(),
                     result_isolated: return_isolated,
                 };
-                if id.is_set() && slot.has_isolation() {
+                if id.is_set() && (slot.has_isolation() || slot.consumes_argument()) {
                     self.lock_call_slots.borrow_mut().insert(id, slot);
                 }
             }
@@ -15149,9 +15154,7 @@ impl<'a> TypeCheckCtx<'a> {
                     .and_then(|name| self.types_get_for_file(name, e.span.file_id));
                 for m in methods {
                     if let Some(method) = protocol.and_then(|td| self.protocol_declared_method(td, &m.name)) {
-                        if lock_isolation::SlotContract::from_method(method).has_isolation()
-                            && method.params.len() == m.params.len()
-                        {
+                        if method.params.len() == m.params.len() {
                             let transfer = method.params.iter().any(|p| p.isolation == crate::ast::ParamIsolation::Transfer);
                             let mut verified_abi = true;
                             if transfer {
@@ -15186,6 +15189,7 @@ impl<'a> TypeCheckCtx<'a> {
                                 }
                             }
                             if verified_abi {
+                                self.note_lock_slot_implementation(method, m.span);
                                 let params = method.params.iter().zip(&m.params).map(|(expected, actual)| {
                                     let mut param = expected.clone();
                                     param.name = actual.name.clone();
@@ -15209,7 +15213,10 @@ impl<'a> TypeCheckCtx<'a> {
                         }
                     }
                     let mut op_scope = handler_method_scope(scope, m);
-                    let inherited = self.lock_callback_bodies.borrow().get(&m.span).cloned();
+                    let inherited = self.lock_callback_bodies.borrow().get(&m.span)
+                        .filter(|_| protocol.and_then(|td| self.protocol_declared_method(td, &m.name))
+                            .is_some_and(|method| lock_isolation::SlotContract::from_method(method).has_isolation()))
+                        .cloned();
                     if let Some(inherited) = &inherited {
                         for param in &inherited.params {
                             op_scope.insert(param.name.clone(), param.ty.clone());
@@ -19869,12 +19876,13 @@ impl<'a> TypeCheckCtx<'a> {
             return;
         };
         let slot = lock_isolation::SlotContract {
+            method: None,
             params: param_isolation.clone(),
             named_params: None,
             arity: params.len(),
             result_isolated: *return_isolated,
         };
-        if call_id.is_set() && slot.has_isolation() {
+        if call_id.is_set() && (slot.has_isolation() || slot.consumes_argument()) {
             self.lock_call_slots.borrow_mut().insert(call_id, slot);
         }
         // Named/Spread args carry no per-param name/shape info to check against a
@@ -22500,9 +22508,7 @@ impl<'a> TypeCheckCtx<'a> {
                 if has_explicit {
                     // Compare signature. Find T's fn for method name.
                     if let Some(t_method) = self.find_method_decl(&td.name, &m.name) {
-                        if lock_isolation::SlotContract::from_method(m).has_isolation() {
-                            self.lock_slot_implementations.borrow_mut().insert(t_method.span);
-                        }
+                        self.note_lock_slot_implementation(m, t_method.span);
                         if let Some(reason) = check_signature_match_with_subst(t_method, m, &proto_arg_subst) {
                             wrong_sig.push((
                                 m.name.clone(),
@@ -22728,9 +22734,7 @@ impl<'a> TypeCheckCtx<'a> {
                 }
             };
             // Signature: params + return type, modulo `Self` ↔ T and generic subst.
-            if lock_isolation::SlotContract::from_method(proto_method).has_isolation() {
-                self.lock_slot_implementations.borrow_mut().insert(fd.span);
-            }
+            self.note_lock_slot_implementation(proto_method, fd.span);
             if let Some(reason) = check_signature_match_with_subst(fd, proto_method, &proto_arg_subst) {
                 errors.push(Diagnostic::new(
                     format!(
@@ -27222,8 +27226,8 @@ impl<'a> TypeCheckCtx<'a> {
                         && isolation_contract_mismatch(
                             &f.params, f.return_isolated, &req.params, req.return_isolated,
                         ).is_none();
-                    if matched && lock_isolation::SlotContract::from_method(req).has_isolation() {
-                        self.lock_slot_implementations.borrow_mut().insert(f.span);
+                    if matched {
+                        self.note_lock_slot_implementation(req, f.span);
                     }
                     matched
                 }))
@@ -30067,8 +30071,15 @@ impl<'a> TypeCheckCtx<'a> {
     ///   next bound, else `None` — no regression, legacy still covers it).
     fn note_protocol_lock_slot(&self, id: crate::ast::ExprId, method: &EffectMethod) {
         let slot = lock_isolation::SlotContract::from_method(method);
-        if id.is_set() && slot.has_isolation() {
+        if id.is_set() {
             self.lock_call_slots.borrow_mut().insert(id, slot);
+        }
+    }
+
+    fn note_lock_slot_implementation(&self, slot: &EffectMethod, implementation: Span) {
+        self.lock_slot_implementations.borrow_mut().entry(slot.span).or_default().insert(implementation);
+        if lock_isolation::SlotContract::from_method(slot).has_isolation() {
+            self.lock_slots_requiring_body.borrow_mut().insert(slot.span);
         }
     }
 

@@ -1,0 +1,14 @@
+module providers
+
+import std.runtime.sync.{Mutex, Condvar}
+
+export type CollisionWaiter protocol {
+    @pause(mut lock Mutex, cond Condvar) -> ()
+}
+
+#impl(CollisionWaiter)
+export type SlotPeer { ro tag int }
+
+export fn SlotPeer @pause(mut lock Mutex, cond Condvar) -> () {
+    cond.wait(lock)
+}
