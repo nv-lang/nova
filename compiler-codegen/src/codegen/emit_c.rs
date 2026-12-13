@@ -54215,6 +54215,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         let frame = self.fresh_tmp_named("sel_frame");
         let mut inputs = Vec::with_capacity(arms.len());
         let mut fields = Vec::new();
+        let mut send_fields = Vec::new();
         let mut null_dst = Vec::new();
         for (i, arm) in arms.iter().enumerate() {
             let (expr, recv, suffix) = match &arm.op {
@@ -54247,8 +54248,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     let tmp = self.fresh_tmp_named("sel_send");
                     let code = self.emit_expr_with_target_type(value, &element_c)?;
                     self.line(&format!("{element_c} {tmp} = {code};"));
-                    self.var_types.insert(tmp.clone(), element_c);
-                    Some((tmp, element))
+                    let field = format!("send_{i}");
+                    let address = self.fresh_tmp_named("sel_send_addr");
+                    self.var_types.insert(address.clone(), format!("{element_c}*"));
+                    send_fields.push((element_c, field, tmp, address.clone()));
+                    Some((address, element))
                 }
                 SelectOp::Recv { binding: Some(b), .. } if suffix == "value" => {
                     let dst = self.fresh_tmp_named("sel_dst");
@@ -54271,11 +54275,15 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 channel, linked, suffix, arg, payload, enabled: guards[i].clone(),
             }));
         }
-        let has_frame = !fields.is_empty();
+        let has_frame = !fields.is_empty() || !send_fields.is_empty();
         if has_frame {
-            self.line("typedef union {");
+            // Several send operands may remain live until the select ends.
+            self.line("typedef struct {");
             self.indent += 1;
             for (ty, field, _) in &fields {
+                self.line(&format!("{ty} {field};"));
+            }
+            for (ty, field, _, _) in &send_fields {
                 self.line(&format!("{ty} {field};"));
             }
             self.indent -= 1;
@@ -54288,6 +54296,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             self.var_types.insert(frame.clone(), format!("{frame_type}*"));
             for (ty, field, dst) in fields {
                 self.line(&format!("{ty}* {dst} = &{frame}->{field};"));
+            }
+            for (ty, field, value, address) in send_fields {
+                self.line(&format!("{frame}->{field} = {value};"));
+                self.line(&format!("{ty}* {address} = &{frame}->{field};"));
             }
         }
         for (ty, dst) in null_dst {
@@ -54413,7 +54425,17 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 self.indent += 1;
                 let mut args = vec![ident(span, &next_id, &arbiter), lit(span, &next_id, i as i64)];
                 if let Some((arg, ty)) = &input.arg {
-                    let expr = ident(span, &next_id, arg);
+                    let address = ident(span, &next_id, arg);
+                    let expr = if input.suffix == "send" {
+                        self.resolved_types.insert(address.id, ResolvedType::TypedPtr(
+                            crate::ast::PointerModifier::Mut, Box::new(ty.clone()),
+                        ));
+                        synth(span, &next_id, ExprKind::Unary {
+                            op: crate::ast::UnOp::Deref, operand: Box::new(address),
+                        })
+                    } else {
+                        address
+                    };
                     self.resolved_types.insert(expr.id, ty.clone());
                     args.push(expr);
                 }

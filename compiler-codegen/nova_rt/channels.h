@@ -1790,7 +1790,7 @@ static inline NovaSelectPool* nova_select_pool_ensure(mco_coro* co) {
     return (NovaSelectPool*)base->_nova_select_pool;
 }
 
-/* The emitter supplies a nonempty result union with ordinary C object
+/* The emitter supplies a nonempty result frame with ordinary C object
  * alignment. The ordinary thread uses its scanned stack. Fiber storage lives on the
  * GC heap and is rooted by result_active; the frame remains active through
  * unlink and the selected arm's use of the payload, including unwind.
