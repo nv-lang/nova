@@ -22,4 +22,12 @@ fn from_shadow(None Option[Payload]) -> Cell {
     Cell { lock: Mutex.new(), value: None } // nova:expect E_LOCK_INSTALL_ALIAS
 }
 
+type QualifierShadow value {
+    None Option[Payload]
+}
+
+fn from_qualified_shadow(Option QualifierShadow) -> Cell {
+    Cell { lock: Mutex.new(), value: Option.None } // nova:expect E_LOCK_INSTALL_ALIAS
+}
+
 fn main() {}
