@@ -491,7 +491,7 @@ fn select_recv[T](sel SelectSlot, arm int, mode SelectMode, dst *mut T, channel 
         }
         result = SELECT_DEAD
     } else if register {
-        ro waiter SelectRecv[T] = SelectRecv { sel, arm, mode, result: dst, fired: false }
+        ro waiter SelectRecv[T] = { sel, arm, mode, result: dst, fired: false }
         ch.recv_waiters.push(waiter)
         result = SELECT_WAITING
     }
@@ -840,7 +840,7 @@ fn select_send_arm[T](sel SelectSlot, arm int, value T, channel Chan[T], registe
     } else if ch.select_offer_send(sel, arm, value, false) {
         result = arm
     } else if register {
-        ro waiter SelectSend[T] = SelectSend { sel, arm, val: Some(value), fired: false }
+        ro waiter SelectSend[T] = { sel, arm, val: Some(value), fired: false }
         ch.send_waiters.push(waiter)
         result = SELECT_WAITING
         if ch.parked_recv.load() > 0 {
