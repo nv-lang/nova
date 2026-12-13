@@ -507,8 +507,15 @@ export fn ChanRx[T] @leave_select(arms SelectArms, arm int, linked bool, won int
     mut ch = @ch
     if linked {
         consume guard = ch.mutex.lock()
-        if ch.select_unlink_recv(arms.sel.registration, arm) {
-            ch.arms_n.fetch_sub(1)
+        ro registration = arms.sel.registration
+        ro count = ch.recv_waiters.len()
+        for i in 0..count {
+            ro waiter = ch.recv_waiters[i]
+            if waiter.sel.registration == registration && waiter.arm == arm {
+                ro _ = ch.recv_waiters.remove(i)
+                ch.arms_n.fetch_sub(1)
+                break
+            }
         }
         guard.unlock()
     }
@@ -807,17 +814,6 @@ fn Chan[T] mut @select_fire_recv() -> () {
     }
 }
 
-fn Chan[T] mut @select_unlink_recv(registration int, arm int) -> bool {
-    for i in 0..@recv_waiters.len() {
-        ro waiter = @recv_waiters[i]
-        if waiter.sel.registration == registration && waiter.arm == arm {
-            ro _ = @recv_waiters.remove(i)
-            return true
-        }
-    }
-    false
-}
-
 // ── send arms ────────────────────────────────────────────────────────────
 /// Try a send without registering a waiter.
 export fn ChanTx[T] @fire_send(arms SelectArms, arm int, value T) -> int =>
@@ -882,8 +878,15 @@ export fn ChanTx[T] @leave_select(arms SelectArms, arm int, linked bool, _won in
     if linked {
         mut ch = @ch
         consume guard = ch.mutex.lock()
-        if ch.select_unlink_send(arms.sel.registration, arm) {
-            ch.arms_n.fetch_sub(1)
+        ro registration = arms.sel.registration
+        ro count = ch.send_waiters.len()
+        for i in 0..count {
+            ro waiter = ch.send_waiters[i]
+            if waiter.sel.registration == registration && waiter.arm == arm {
+                ro _ = ch.send_waiters.remove(i)
+                ch.arms_n.fetch_sub(1)
+                break
+            }
         }
         guard.unlock()
     }
@@ -921,17 +924,6 @@ fn Chan[T] mut @select_fill_send() -> () {
         }
         i += 1
     }
-}
-
-fn Chan[T] mut @select_unlink_send(registration int, arm int) -> bool {
-    for i in 0..@send_waiters.len() {
-        ro waiter = @send_waiters[i]
-        if waiter.sel.registration == registration && waiter.arm == arm {
-            ro _ = @send_waiters.remove(i)
-            return true
-        }
-    }
-    false
 }
 
 // ── a lost arm ───────────────────────────────────────────────────────────
