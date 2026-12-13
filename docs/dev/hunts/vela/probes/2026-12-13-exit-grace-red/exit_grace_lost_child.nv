@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT main done
+// EXPECT_EXIT_CODE 0
+// EXPECT_TIMEOUT_MS 15000
+//
+// Registry 221.1 #2191 -- the RED carrier of the exit-grace rule of the test
+// runner (docs/dev/test-conventions.md, section 6 of the markers). Not a
+// member of the corpus: on the runner WITH the rule it is a FAIL by design.
+//
+// A detached fiber that needs 1500 ms (thirty sleeps of 50 ms) against the
+// default grace of 1000 ms: at the exit the grace is spent, the runtime
+// prints its report on stderr, cancels the fiber and ends with main's own
+// code 0. The sleeps are never shorter than asked, so the report comes on
+// every machine, however loaded.
+//
+// BEFORE the rule: PASS # (exit-code 0) -- the child is reported as not
+// finished and the test is green. AFTER: RUN-FAIL ... detached fibers did
+// not finish (exit grace): 1 cancelled at the exit, the work is lost.
+//
+// Reproduce (the probe is run by path; --full takes the exit-code lane):
+//
+//   nova test docs/dev/hunts/vela/probes/2026-12-13-exit-grace-red/exit_grace_lost_child.nv --full
+//
+// The same shape lives in the corpus as exit_detach_grace_work (500 ms of
+// work inside the grace, no report) -- that neighbour must stay PASS.
+
+module standalone.probe_exit_grace_lost_child
+
+import std.time.duration
+
+fn worker() Time -> () {
+    for i in 0..30 { 50.to_millis().sleep() }
+    println("work done")
+}
+
+fn main() Time Detach -> () {
+    detach { worker() }
+    println("main done")
+}

@@ -1071,6 +1071,58 @@ pub fn parse_timeout_ms(src: &str) -> Option<Duration> {
     None
 }
 
+/// Registry 221.1 #2191 (owner's word for 0.1.15): for a test whose children
+/// are expected to finish, the runtime's exit report is a FAIL at ANY exit
+/// code. The report line is printed by `_nova_exit_detached_settle`
+/// (`nova_rt/runtime.c`): `nova: exit: <N> detached fiber(s) did not finish
+/// within the exit grace of ...`, with N >= 1. The exit code is main's own,
+/// so the exit-code lane and the no-marker lane both called such a run PASS
+/// and the children's work was lost silently.
+///
+/// Returns the number of detached fibers reported and the line itself. A
+/// line of the report that is not the count line (`nova: detach-fiber ...`)
+/// and prose that merely names the phrase are not a report.
+pub fn exit_grace_leftovers(stderr: &str) -> Option<(usize, &str)> {
+    const HEAD: &str = "nova: exit: ";
+    const TAIL: &str = " detached fiber(s) did not finish within the exit grace of";
+    stderr.lines().find_map(|line| {
+        let rest = line.strip_prefix(HEAD)?;
+        let (count, after) = rest.split_at(rest.find(char::is_whitespace)?);
+        after.trim_start().starts_with(TAIL.trim_start()).then(|| count.parse::<usize>().ok())
+            .flatten().filter(|n| *n >= 1).map(|n| (n, line))
+    })
+}
+
+/// The opt-out of [`exit_grace_leftovers`]: `// ALLOW_EXIT_GRACE` in the
+/// first 30 lines. For a fixture whose SUBJECT is a detached fiber that does
+/// not settle (a fiber blocked in a raw call, the grace itself). A directive,
+/// not a lane: it changes no `TestType`.
+pub fn parse_allow_exit_grace(src: &str) -> bool {
+    src.lines().take(30)
+        .filter_map(marker_body)
+        .any(|body| body.starts_with("ALLOW_EXIT_GRACE"))
+}
+
+/// Registry 221.1 #2191: a PASS whose stderr carries the exit report of
+/// detached fibers that outlived the grace is a FAIL. Only a PASS is turned:
+/// a verdict that already names a failure keeps its own, more precise reason.
+pub fn judge_exit_grace(outcome: Outcome, stderr: &str, allow: bool) -> Outcome {
+    if allow { return outcome; }
+    let Some((n, line)) = exit_grace_leftovers(stderr) else { return outcome; };
+    match outcome {
+        Outcome::Pass { detail, elapsed, .. } => Outcome::Fail {
+            stage: Stage::Run {
+                error: format!(
+                    "detached fibers did not finish (exit grace): {} cancelled at the exit, \
+                     the work is lost | was: {} | {}",
+                    n, if detail.is_empty() { "PASS" } else { &detail }, line),
+            },
+            elapsed,
+        },
+        other => other,
+    }
+}
+
 /// Plan 194 A2.1 (замена Plan 140 Ф.2 / D24 amend): per-fixture директива
 /// `// CONTRACTS checked|optimized|verified` в первых 30 строках. Override
 /// codegen build-policy режима **для этого фикстура** — позволяет
@@ -1624,6 +1676,11 @@ pub fn run_one(opts: &TestBuildOpts, split_out: &mut (u128, u128)) -> Outcome {
         }
         v
     };
+    // Registry 221.1 #2191: the exit-grace opt-out is read from the entry and
+    // from every peer of the module -- in a folder-module CU the stderr is
+    // one for all the peers, so a `// ALLOW_EXIT_GRACE` on any peer excuses
+    // the whole CU.
+    let allow_exit_grace = marker_srcs.iter().any(|s| parse_allow_exit_grace(s));
     // Plan 262 Part Б (owner decision 2026-08-09): `// nova:expect E_CODE --
     // reason` line-pins compile-error matching (see full rationale on
     // `lints::parse_nova_expect_comments`). Scanned from the ENTRY file
@@ -2595,6 +2652,12 @@ pub fn run_one(opts: &TestBuildOpts, split_out: &mut (u128, u128)) -> Outcome {
             }
         }
     };
+
+    // Registry 221.1 #2191 (owner's word: for a test whose children are
+    // expected to finish the exit report is a FAIL at any exit code). Every
+    // lane above is judged by its own marker; the report line is judged
+    // here, once, for all of them.
+    let outcome = judge_exit_grace(outcome, &stderr, allow_exit_grace);
 
     // Plan 169.1 Ф.1: record split timing for the successful run path.
     *split_out = (compile_ms, run_ms);
@@ -6947,6 +7010,7 @@ mod plan156_slow_lane_tests {
         assert_eq!(parse_timeout_ms("//EXPECT_TIMEOUT_MS 50"), Some(Duration::from_millis(50)));
         assert_eq!(parse_timeout_ms("    //  EXPECT_TIMEOUT_MS 50"), Some(Duration::from_millis(50)));
         assert_eq!(parse_timeout_ms("// see EXPECT_TIMEOUT_MS 50"), None);
+
         assert_eq!(parse_smt_backend_requirement("//  REQUIRES_SMT_BACKEND Z3"), Some("z3".to_string()));
         assert_eq!(parse_smt_backend_requirement("// needs REQUIRES_SMT_BACKEND z3"), None);
         assert!(matches!(parse_alloc_constraint("//ALLOC_REQUIRES boehm"), AllocConstraint::Requires(GcKindTag::Boehm)));
@@ -7032,5 +7096,84 @@ mod multi_tu_decision_tests {
             let emitter = crate::codegen::CEmitter::new();
             assert!(emitter.multi_tu_decision_for_test(), "unset: the emitter splits");
         }
+    }
+}
+
+#[cfg(test)]
+mod exit_grace_tests {
+    use super::{exit_grace_leftovers, judge_exit_grace, parse_allow_exit_grace, ExpectMismatch, Outcome, Stage};
+    use std::time::Duration;
+
+    /// Registry 221.1 #2191. The line is the runtime's own, captured 2026-12-13
+    /// off a detached fiber that needed 1500 ms of the 1000 ms grace.
+    const EXIT_GRACE_STDERR: &str = "nova: exit: 1 detached fiber(s) did not finish within the exit grace of 1000 ms (NOVA_EXIT_GRACE_MS); they are cancelled, the process ends without the ones that do not unwind, the exit code is main's own\nnova: detach-fiber 0x7be4e8404000 [worker 0 slot 0: ready]\n";
+
+    fn pass(detail: &str) -> Outcome {
+        Outcome::Pass { detail: detail.to_string(), elapsed: Duration::from_millis(1),
+                        captured_stdout: None, captured_stderr: None, retries: 0 }
+    }
+
+    #[test]
+    fn exit_grace_leftovers_reads_the_report_line() {
+        let (n, line) = exit_grace_leftovers(EXIT_GRACE_STDERR).unwrap();
+        assert_eq!(n, 1);
+        assert!(line.starts_with("nova: exit: 1 detached fiber(s) did not finish"));
+        let five = EXIT_GRACE_STDERR.replacen("exit: 1", "exit: 5", 1);
+        assert_eq!(exit_grace_leftovers(&five).map(|(n, _)| n), Some(5));
+    }
+
+    #[test]
+    fn exit_grace_leftovers_ignores_what_is_not_a_report() {
+        assert_eq!(exit_grace_leftovers(""), None);
+        assert_eq!(exit_grace_leftovers("main done\n"), None);
+        // The listing lines of a report are not the count.
+        assert_eq!(exit_grace_leftovers("nova: detach-fiber 0x1 [slot 0: ready]\n"), None);
+        // Prose naming the phrase, on a line that is not the runtime's.
+        assert_eq!(exit_grace_leftovers("  PASS: a fiber that did not finish within the exit grace of\n"), None);
+        // The count is not a number, or is not there.
+        assert_eq!(exit_grace_leftovers("nova: exit: N detached fiber(s) did not finish within the exit grace of 1 ms\n"), None);
+        // The shape of the line without the phrase.
+        assert_eq!(exit_grace_leftovers("nova: exit: 2 fibers abandoned\n"), None);
+    }
+
+    #[test]
+    fn exit_grace_turns_a_pass_into_a_fail() {
+        let outcome = judge_exit_grace(pass("(exit-code 0)"), EXIT_GRACE_STDERR, false);
+        assert!(!outcome.is_pass());
+        let err = match outcome {
+            Outcome::Fail { stage: Stage::Run { error }, .. } => error,
+            other => panic!("expected Stage::Run, got {:?}", other),
+        };
+        assert!(err.starts_with("detached fibers did not finish (exit grace): 1"), "{}", err);
+        assert!(err.contains("(exit-code 0)"), "{}", err);
+        assert!(err.contains("NOVA_EXIT_GRACE_MS"), "{}", err);
+    }
+
+    #[test]
+    fn exit_grace_keeps_a_pass_without_the_report_or_with_the_opt_out() {
+        assert!(judge_exit_grace(pass(""), "main done\n", false).is_pass());
+        assert!(judge_exit_grace(pass("(stdout/stderr)"), EXIT_GRACE_STDERR, true).is_pass());
+    }
+
+    #[test]
+    fn exit_grace_keeps_an_earlier_failure_as_it_is() {
+        let fail = Outcome::Fail {
+            stage: Stage::Expectation { mismatch: ExpectMismatch::WrongExit { expected: 0, got: 70 } },
+            elapsed: Duration::from_millis(1),
+        };
+        let outcome = judge_exit_grace(fail, EXIT_GRACE_STDERR, false);
+        assert!(matches!(
+            outcome,
+            Outcome::Fail { stage: Stage::Expectation { mismatch: ExpectMismatch::WrongExit { expected: 0, got: 70 } }, .. }
+        ));
+    }
+
+    #[test]
+    fn parse_allow_exit_grace_reads_a_directive_line() {
+        assert!(parse_allow_exit_grace("// SPDX-License-Identifier: MIT\n// EXPECT_EXIT_CODE 0\n// ALLOW_EXIT_GRACE\nmodule x\n"));
+        assert!(parse_allow_exit_grace("    //  ALLOW_EXIT_GRACE: blocked in a raw call\nfn main() {}"));
+        // Prose is not a directive; past the horizon is not read.
+        assert!(!parse_allow_exit_grace("// the fixture ALLOW_EXIT_GRACE is on the next line\nfn main() {}"));
+        assert!(!parse_allow_exit_grace(&format!("{}// ALLOW_EXIT_GRACE\nfn main() {{}}", "// filler\n".repeat(30))));
     }
 }
