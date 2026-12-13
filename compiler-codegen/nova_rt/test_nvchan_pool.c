@@ -49,16 +49,18 @@ static void receive_catalogue(void) {
     uint64_t next_generation = 0;
     int64_t frame[2] = {0, 0};
     int64_t payload = 89;
+    nova_int decision = -1;
+    NovaSelectReceiveArbiter arbiter = {&decision, NULL, -1};
     const NovaSelectReceiveArm arms[] = {
         {0, sizeof(frame[0]), "test.int", NOVA_SELECT_ARM_NEW},
         {sizeof(frame[0]), sizeof(frame[1]), "test.int", NOVA_SELECT_ARM_NEW},
     };
 
-    ASSERT(nova_select_receive_open(id, frame, sizeof(frame[0]), arms, 2, &generation)
+    ASSERT(nova_select_receive_open(id, frame, sizeof(frame[0]), arms, 2, &generation, arbiter)
            == NOVA_SELECT_RECEIVE_BAD_ARM, "reject a destination outside the frame");
-    ASSERT(nova_select_receive_open(id, frame, sizeof(frame), arms, 2, &generation)
+    ASSERT(nova_select_receive_open(id, frame, sizeof(frame), arms, 2, &generation, arbiter)
            == NOVA_SELECT_RECEIVE_OK, "open a typed frame");
-    ASSERT(nova_select_receive_open(id, frame, sizeof(frame), arms, 2, &next_generation)
+    ASSERT(nova_select_receive_open(id, frame, sizeof(frame), arms, 2, &next_generation, arbiter)
            == NOVA_SELECT_RECEIVE_BUSY, "reject a duplicate live registration id");
     ASSERT(nova_select_receive_write(id, generation, 0, "test.int", &payload, sizeof(payload))
            == NOVA_SELECT_RECEIVE_NOT_LINKED, "reject writes before link");
@@ -74,7 +76,20 @@ static void receive_catalogue(void) {
            == NOVA_SELECT_RECEIVE_BAD_TYPE, "reject a distinct type of the same size");
     ASSERT(frame[0] == 0, "rejected write leaves the destination unchanged");
     ASSERT(nova_select_receive_write(id, generation, 0, "test.int", &payload, sizeof(payload))
-           == NOVA_SELECT_RECEIVE_OK && frame[0] == payload, "publish one typed payload");
+           == NOVA_SELECT_RECEIVE_NOT_RESERVED, "reject a writer with no reservation");
+    ASSERT(nova_select_receive_claim(id, generation, 1)
+           == NOVA_SELECT_RECEIVE_OK && decision == 2, "reserve an arm before a retry");
+    ASSERT(nova_select_receive_retry(id, generation, 0)
+           == NOVA_SELECT_RECEIVE_NOT_RESERVED && decision == 2, "reject another arm's retry");
+    ASSERT(nova_select_receive_retry(id, generation, 1)
+           == NOVA_SELECT_RECEIVE_OK && decision == -1, "retry releases only its own reservation");
+    ASSERT(nova_select_receive_claim(id, generation, 0)
+           == NOVA_SELECT_RECEIVE_OK && decision == 0, "claim on the shared decision word");
+    ASSERT(nova_select_receive_claim(id, generation, 1)
+           == NOVA_SELECT_RECEIVE_BUSY, "reject a competing reservation");
+    ASSERT(nova_select_receive_write(id, generation, 0, "test.int", &payload, sizeof(payload))
+           == NOVA_SELECT_RECEIVE_OK && frame[0] == payload && decision == 1,
+           "publish the typed payload before the shared decision");
     ASSERT(nova_select_receive_write(id, generation, 1, "test.int", &payload, sizeof(payload))
            == NOVA_SELECT_RECEIVE_ALREADY_PUBLISHED && frame[1] == 0,
            "reject a second writer even on a different arm");
@@ -88,7 +103,7 @@ static void receive_catalogue(void) {
            == NOVA_SELECT_RECEIVE_OK, "unlink the loser");
     ASSERT(nova_select_receive_close(id, generation)
            == NOVA_SELECT_RECEIVE_OK, "close the fully unlinked registration");
-    ASSERT(nova_select_receive_open(id, frame, sizeof(frame), arms, 2, &next_generation)
+    ASSERT(nova_select_receive_open(id, frame, sizeof(frame), arms, 2, &next_generation, arbiter)
            == NOVA_SELECT_RECEIVE_OK && generation != next_generation, "reuse the id with a new generation");
     ASSERT(nova_select_receive_link(id, generation, 0, "test.int", sizeof(payload))
            == NOVA_SELECT_RECEIVE_STALE, "reject an old generation after id reuse");
