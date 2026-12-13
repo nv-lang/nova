@@ -71828,13 +71828,15 @@ fn take_vr_typedefs_held_by_value(
 mod defer_emission_regression {
     #[test]
     fn rejects_a_module_when_emitting_its_cleanup_fails() {
-        // Bypass type checking to model an invalid synthetic cleanup from a
-        // lowering pass, rather than a user-written ill-typed defer.
-        let module = crate::parser::parse("fn main() {\n defer {\n if 1 { }\n }\n}\n")
-            .expect("parse the synthetic cleanup");
-        let error = super::CEmitter::new().emit_module(&module)
-            .expect_err("an invalid cleanup must fail module emission");
-        assert!(error.contains("failed to emit defer body"), "{error}");
-        assert!(error.contains("condition must be `bool`"), "{error}");
+        crate::testing::on_compiler_stack(|| {
+            // Bypass type checking to model an invalid synthetic cleanup from a
+            // lowering pass, rather than a user-written ill-typed defer.
+            let module = crate::parser::parse("fn main() {\n defer {\n if 1 { }\n }\n}\n")
+                .expect("parse the synthetic cleanup");
+            let error = super::CEmitter::new().emit_module(&module)
+                .expect_err("an invalid cleanup must fail module emission");
+            assert!(error.contains("failed to emit defer body"), "{error}");
+            assert!(error.contains("condition must be `bool`"), "{error}");
+        });
     }
 }
