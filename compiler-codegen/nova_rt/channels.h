@@ -1836,6 +1836,187 @@ static inline void nova_nvchan_result_leave(void* data) {
     }
 }
 
+/* Slow receive registrations contain only the numeric key on the channel
+ * side. The runtime keeps the frame rooted independently of the fiber stack.
+ * The catalogue lock is acquired from a channel mutex, never the reverse. */
+typedef enum {
+    NOVA_SELECT_ARM_NEW,
+    NOVA_SELECT_ARM_LINKED,
+    NOVA_SELECT_ARM_RETIRED,
+} NovaSelectReceiveArmState;
+
+typedef struct {
+    size_t offset;
+    size_t size;
+    const char* type;
+    NovaSelectReceiveArmState state;
+} NovaSelectReceiveArm;
+
+typedef struct NovaSelectReceiveRegistration {
+    struct NovaSelectReceiveRegistration* next;
+    uint64_t id;
+    uint64_t generation;
+    void* frame;
+    size_t arm_count;
+    bool published;
+    NovaSelectReceiveArm arms[];
+} NovaSelectReceiveRegistration;
+
+enum { NOVA_SELECT_RECEIVE_BUCKETS = 64 };
+extern NovaSelectReceiveRegistration* _nova_select_receive[NOVA_SELECT_RECEIVE_BUCKETS];
+extern nova_atomic_int _nova_select_receive_lock;
+extern uint64_t _nova_select_receive_generation;
+
+typedef enum {
+    NOVA_SELECT_RECEIVE_OK,
+    NOVA_SELECT_RECEIVE_STALE,
+    NOVA_SELECT_RECEIVE_BAD_ARM,
+    NOVA_SELECT_RECEIVE_BAD_TYPE,
+    NOVA_SELECT_RECEIVE_NOT_LINKED,
+    NOVA_SELECT_RECEIVE_ALREADY_LINKED,
+    NOVA_SELECT_RECEIVE_RETIRED,
+    NOVA_SELECT_RECEIVE_ALREADY_PUBLISHED,
+    NOVA_SELECT_RECEIVE_BUSY,
+} NovaSelectReceiveStatus;
+
+static inline void nova_select_receive_lock(void) {
+    for (;;) {
+        int32_t expected = 0;
+        if (nova_aint_cas(&_nova_select_receive_lock, &expected, 1)) return;
+        _nova_cpu_yield();
+    }
+}
+
+static inline void nova_select_receive_unlock(void) {
+    nova_aint_store(&_nova_select_receive_lock, 0);
+}
+
+/* The caller holds the catalogue lock. A bucket contains at most one live
+ * registration for a given id, regardless of its generation. */
+static inline NovaSelectReceiveRegistration** nova_select_receive_find(uint64_t id) {
+    NovaSelectReceiveRegistration** at = &_nova_select_receive[id % NOVA_SELECT_RECEIVE_BUCKETS];
+    while (*at && (*at)->id != id) at = &(*at)->next;
+    return at;
+}
+
+/* The generated arm descriptors use a canonical type name, plus the
+ * resolved C size and offset. Copy them so the catalogue owns its metadata. */
+static inline NovaSelectReceiveStatus nova_select_receive_open(
+        uint64_t id, void* frame, size_t frame_size,
+        const NovaSelectReceiveArm* arms, size_t count, uint64_t* generation) {
+    if (!frame || !arms || !count || !generation ||
+        count > (SIZE_MAX - sizeof(NovaSelectReceiveRegistration)) / sizeof(*arms))
+        return NOVA_SELECT_RECEIVE_BAD_ARM;
+    for (size_t i = 0; i < count; ++i) {
+        const NovaSelectReceiveArm* arm = &arms[i];
+        if (arm->size && (!arm->type || arm->offset > frame_size ||
+                          arm->size > frame_size - arm->offset))
+            return NOVA_SELECT_RECEIVE_BAD_ARM;
+    }
+    NovaSelectReceiveRegistration* registration =
+        nova_alloc(sizeof(*registration) + count * sizeof(*arms));
+    registration->next = NULL;
+    registration->id = id;
+    registration->frame = frame;
+    registration->arm_count = count;
+    registration->published = false;
+    for (size_t i = 0; i < count; ++i) {
+        registration->arms[i] = arms[i];
+        registration->arms[i].state = NOVA_SELECT_ARM_NEW;
+    }
+
+    nova_select_receive_lock();
+    NovaSelectReceiveRegistration** at = nova_select_receive_find(id);
+    NovaSelectReceiveStatus status = NOVA_SELECT_RECEIVE_BUSY;
+    if (!*at && _nova_select_receive_generation != UINT64_MAX) {
+        registration->generation = ++_nova_select_receive_generation;
+        *generation = registration->generation;
+        *at = registration;
+        status = NOVA_SELECT_RECEIVE_OK;
+    }
+    nova_select_receive_unlock();
+    return status;
+}
+
+static inline NovaSelectReceiveStatus nova_select_receive_set_linked(
+        uint64_t id, uint64_t generation, size_t arm, bool linked) {
+    nova_select_receive_lock();
+    NovaSelectReceiveRegistration* registration = *nova_select_receive_find(id);
+    NovaSelectReceiveStatus status = NOVA_SELECT_RECEIVE_STALE;
+    if (registration && registration->generation == generation) {
+        status = NOVA_SELECT_RECEIVE_BAD_ARM;
+        if (arm < registration->arm_count) {
+            NovaSelectReceiveArm* target = &registration->arms[arm];
+            if (target->state == NOVA_SELECT_ARM_RETIRED) {
+                status = NOVA_SELECT_RECEIVE_RETIRED;
+            } else if (linked && target->state == NOVA_SELECT_ARM_LINKED) {
+                status = NOVA_SELECT_RECEIVE_ALREADY_LINKED;
+            } else if (!linked && target->state == NOVA_SELECT_ARM_NEW) {
+                status = NOVA_SELECT_RECEIVE_NOT_LINKED;
+            } else {
+                target->state = linked ? NOVA_SELECT_ARM_LINKED : NOVA_SELECT_ARM_RETIRED;
+                status = NOVA_SELECT_RECEIVE_OK;
+            }
+        }
+    }
+    nova_select_receive_unlock();
+    return status;
+}
+
+/* The publisher has already reserved this select's shared arbiter. The
+ * catalogue validates the store and independently refuses a second write.
+ * No pointer into the frame is ever returned to the channel. */
+static inline NovaSelectReceiveStatus nova_select_receive_write(
+        uint64_t id, uint64_t generation, size_t arm, const char* type,
+        const void* value, size_t size) {
+    nova_select_receive_lock();
+    NovaSelectReceiveRegistration* registration = *nova_select_receive_find(id);
+    NovaSelectReceiveStatus status = NOVA_SELECT_RECEIVE_STALE;
+    if (registration && registration->generation == generation) {
+        status = NOVA_SELECT_RECEIVE_BAD_ARM;
+        if (arm < registration->arm_count) {
+            const NovaSelectReceiveArm* target = &registration->arms[arm];
+            if (target->state != NOVA_SELECT_ARM_LINKED) {
+                status = NOVA_SELECT_RECEIVE_NOT_LINKED;
+            } else if (target->size != size ||
+                       (size && (!value || !type || strcmp(target->type, type)))) {
+                status = NOVA_SELECT_RECEIVE_BAD_TYPE;
+            } else if (registration->published) {
+                status = NOVA_SELECT_RECEIVE_ALREADY_PUBLISHED;
+            } else {
+                if (size) memcpy((unsigned char*)registration->frame + target->offset, value, size);
+                registration->published = true;
+                status = NOVA_SELECT_RECEIVE_OK;
+            }
+        }
+    }
+    nova_select_receive_unlock();
+    return status;
+}
+
+static inline NovaSelectReceiveStatus nova_select_receive_close(uint64_t id, uint64_t generation) {
+    nova_select_receive_lock();
+    NovaSelectReceiveRegistration** at = nova_select_receive_find(id);
+    NovaSelectReceiveRegistration* registration = *at;
+    NovaSelectReceiveStatus status = NOVA_SELECT_RECEIVE_STALE;
+    if (registration && registration->generation == generation) {
+        status = NOVA_SELECT_RECEIVE_OK;
+        for (size_t i = 0; i < registration->arm_count; ++i) {
+            if (registration->arms[i].state == NOVA_SELECT_ARM_LINKED) {
+                status = NOVA_SELECT_RECEIVE_BUSY;
+                break;
+            }
+        }
+        if (status == NOVA_SELECT_RECEIVE_OK) {
+            *at = registration->next;
+            registration->next = NULL;
+            registration->frame = NULL;
+        }
+    }
+    nova_select_receive_unlock();
+    return status;
+}
+
 /* Observability for the acceptance fixture: how many takes were served
  * from a pool and how many found nothing (the caller allocated). One copy
  * per PROGRAM: defined in runtime.c, declared here. A `static` definition

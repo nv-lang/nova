@@ -1628,6 +1628,11 @@ uint64_t nova_hash_seed_k1 = 0;
 nova_atomic_int _nova_select_pool_takes;
 nova_atomic_int _nova_select_pool_misses;
 
+/* Rooted slow-select catalogue shared by all generated translation units. */
+NovaSelectReceiveRegistration* _nova_select_receive[NOVA_SELECT_RECEIVE_BUCKETS];
+nova_atomic_int _nova_select_receive_lock;
+uint64_t _nova_select_receive_generation;
+
 /* [221.1 №TBD, class "mutable static in a header-only runtime"]: the ONE
  * definition of every mutable file-scope variable the header-only runtime
  * used to carry as `static` — under the multi-TU split (Plan 209/297) each

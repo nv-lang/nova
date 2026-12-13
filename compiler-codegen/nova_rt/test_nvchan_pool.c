@@ -42,6 +42,58 @@ static int _failed = 0;
     } \
 } while (0)
 
+static void receive_catalogue(void) {
+    nova_gc_init();
+    const uint64_t id = 42;
+    uint64_t generation = 0;
+    uint64_t next_generation = 0;
+    int64_t frame[2] = {0, 0};
+    int64_t payload = 89;
+    const NovaSelectReceiveArm arms[] = {
+        {0, sizeof(frame[0]), "test.int", NOVA_SELECT_ARM_NEW},
+        {sizeof(frame[0]), sizeof(frame[1]), "test.int", NOVA_SELECT_ARM_NEW},
+    };
+
+    ASSERT(nova_select_receive_open(id, frame, sizeof(frame[0]), arms, 2, &generation)
+           == NOVA_SELECT_RECEIVE_BAD_ARM, "reject a destination outside the frame");
+    ASSERT(nova_select_receive_open(id, frame, sizeof(frame), arms, 2, &generation)
+           == NOVA_SELECT_RECEIVE_OK, "open a typed frame");
+    ASSERT(nova_select_receive_open(id, frame, sizeof(frame), arms, 2, &next_generation)
+           == NOVA_SELECT_RECEIVE_BUSY, "reject a duplicate live registration id");
+    ASSERT(nova_select_receive_write(id, generation, 0, "test.int", &payload, sizeof(payload))
+           == NOVA_SELECT_RECEIVE_NOT_LINKED, "reject writes before link");
+    ASSERT(nova_select_receive_set_linked(id, generation, 0, true)
+           == NOVA_SELECT_RECEIVE_OK, "link a receive arm");
+    ASSERT(nova_select_receive_set_linked(id, generation, 1, true)
+           == NOVA_SELECT_RECEIVE_OK, "link a second receive arm");
+    ASSERT(nova_select_receive_close(id, generation)
+           == NOVA_SELECT_RECEIVE_BUSY, "reject frame release while arms are live");
+    ASSERT(nova_select_receive_write(id, generation, 0, "test.float", &payload, sizeof(payload))
+           == NOVA_SELECT_RECEIVE_BAD_TYPE, "reject a distinct type of the same size");
+    ASSERT(frame[0] == 0, "rejected write leaves the destination unchanged");
+    ASSERT(nova_select_receive_write(id, generation, 0, "test.int", &payload, sizeof(payload))
+           == NOVA_SELECT_RECEIVE_OK && frame[0] == payload, "publish one typed payload");
+    ASSERT(nova_select_receive_write(id, generation, 1, "test.int", &payload, sizeof(payload))
+           == NOVA_SELECT_RECEIVE_ALREADY_PUBLISHED && frame[1] == 0,
+           "reject a second writer even on a different arm");
+    ASSERT(nova_select_receive_set_linked(id, generation, 0, false)
+           == NOVA_SELECT_RECEIVE_OK, "unlink the winner");
+    ASSERT(nova_select_receive_write(id, generation, 0, "test.int", &payload, sizeof(payload))
+           == NOVA_SELECT_RECEIVE_NOT_LINKED, "reject channel access after unlink");
+    ASSERT(nova_select_receive_set_linked(id, generation, 0, true)
+           == NOVA_SELECT_RECEIVE_RETIRED, "reject relinking an arm in the same generation");
+    ASSERT(nova_select_receive_set_linked(id, generation, 1, false)
+           == NOVA_SELECT_RECEIVE_OK, "unlink the loser");
+    ASSERT(nova_select_receive_close(id, generation)
+           == NOVA_SELECT_RECEIVE_OK, "close the fully unlinked registration");
+    ASSERT(nova_select_receive_open(id, frame, sizeof(frame), arms, 2, &next_generation)
+           == NOVA_SELECT_RECEIVE_OK && generation != next_generation, "reuse the id with a new generation");
+    ASSERT(nova_select_receive_set_linked(id, generation, 0, true)
+           == NOVA_SELECT_RECEIVE_STALE, "reject an old generation after id reuse");
+    ASSERT(nova_select_receive_close(id, next_generation)
+           == NOVA_SELECT_RECEIVE_OK, "close the replacement frame");
+}
+
 int main(void) {
     /* Off-fiber by construction: main(), no scheduler, no coroutine. */
     if (mco_running() != NULL) {
@@ -73,6 +125,8 @@ int main(void) {
     nova_fn_nvchan_pool_give(42, NULL);
     ASSERT(nova_fn_nvchan_pool_stat_misses() == misses0 + 1,
            "give(NULL) is a no-op");
+
+    receive_catalogue();
 
     printf("%s: %d checks, %d failed\n",
            _failed ? "FAIL" : "PASS", _total, _failed);
