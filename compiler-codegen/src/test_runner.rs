@@ -171,6 +171,14 @@ pub fn marker_body(line: &str) -> Option<&str> {
     Some(line.trim_start().strip_prefix("//")?.trim_start())
 }
 
+/// Require detached fibers to finish within exit grace for this test process.
+fn expects_detached_finish(src: &str) -> bool {
+    src.lines()
+        .take(30)
+        .filter_map(marker_body)
+        .any(|body| body.trim_end() == "EXPECT_DETACHED_FINISH")
+}
+
 /// Парсит D89 EXPECT-маркеры из первых 30 строк.
 ///
 /// Возвращает все маркеры в порядке появления. Несколько маркеров разных
@@ -2600,7 +2608,38 @@ pub fn run_one(opts: &TestBuildOpts, split_out: &mut (u128, u128)) -> Outcome {
     *split_out = (compile_ms, run_ms);
 
     // Cleanup через subdir_guard Drop (RAII).
-    outcome
+    if marker_srcs.iter().any(|src| expects_detached_finish(src)) {
+        judge_exit_grace(outcome, &stderr, exit)
+    } else {
+        outcome
+    }
+}
+
+/// Registry 221.1 #2191: main's exit code can be zero even when detached
+/// children did not finish within the exit grace. Preserve earlier failures.
+fn judge_exit_grace(outcome: Outcome, stderr: &str, exit: i32) -> Outcome {
+    let Outcome::Pass { elapsed, .. } = &outcome else {
+        return outcome;
+    };
+    let report = stderr.lines().find(|line| {
+        let Some((count, message)) = line
+            .strip_prefix("nova: exit: ")
+            .and_then(|report| report.split_once(' '))
+        else {
+            return false;
+        };
+        message.starts_with("detached fiber(s) did not finish within the exit grace of ")
+            && count.parse::<usize>().is_ok_and(|count| count > 0)
+    });
+    let Some(report) = report else {
+        return outcome;
+    };
+    Outcome::Fail {
+        stage: Stage::Run {
+            error: format!("detached fibers did not finish (exit grace), exit code {exit}: {report}"),
+        },
+        elapsed: *elapsed,
+    }
 }
 
 /// Codegen .nv → .c. Возвращает Ok(warnings) на успех, Err(rendered-error-string) на ошибку.
@@ -7033,5 +7072,65 @@ mod multi_tu_decision_tests {
             let emitter = crate::codegen::CEmitter::new();
             assert!(emitter.multi_tu_decision_for_test(), "unset: the emitter splits");
         }
+    }
+}
+
+#[cfg(test)]
+mod exit_grace_tests {
+    use super::{expects_detached_finish, judge_exit_grace, Outcome, Stage};
+    use std::time::Duration;
+
+    const REPORT: &str =
+        "nova: exit: 8 detached fiber(s) did not finish within the exit grace of 1000 ms";
+
+    fn pass() -> Outcome {
+        Outcome::Pass {
+            detail: String::new(),
+            elapsed: Duration::from_millis(1),
+            captured_stdout: None,
+            captured_stderr: None,
+            retries: 0,
+        }
+    }
+
+    #[test]
+    fn exit_grace_directive_is_an_exact_header_comment() {
+        assert!(expects_detached_finish("  //  EXPECT_DETACHED_FINISH  "));
+        assert!(!expects_detached_finish("// EXPECT_DETACHED_FINISH_OTHER"));
+        assert!(!expects_detached_finish("// See EXPECT_DETACHED_FINISH"));
+        assert!(!expects_detached_finish(&format!(
+            "{}// EXPECT_DETACHED_FINISH",
+            "// filler\n".repeat(30)
+        )));
+    }
+
+    #[test]
+    fn exit_grace_fails_a_passing_run_with_exit_code_zero() {
+        let stderr = format!("{REPORT}\n{}", "nova: detach-fiber detail\n".repeat(60));
+        let Outcome::Fail { stage: Stage::Run { error }, .. } =
+            judge_exit_grace(pass(), &stderr, 0)
+        else {
+            panic!("expected a run failure for the exit grace report");
+        };
+        assert!(error.contains("exit code 0"));
+        assert!(error.contains(REPORT));
+    }
+
+    #[test]
+    fn exit_grace_preserves_a_pass_without_a_positive_count_report() {
+        let stderr = format!("note: {REPORT}\n{}", REPORT.replacen("exit: 8", "exit: 0", 1));
+        assert!(matches!(judge_exit_grace(pass(), &stderr, 0), Outcome::Pass { .. }));
+    }
+
+    #[test]
+    fn exit_grace_preserves_an_existing_failure() {
+        let failure = Outcome::Fail {
+            stage: Stage::Run { error: "original failure".into() },
+            elapsed: Duration::from_millis(1),
+        };
+        assert!(matches!(
+            judge_exit_grace(failure, REPORT, 70),
+            Outcome::Fail { stage: Stage::Run { error }, .. } if error == "original failure"
+        ));
     }
 }
