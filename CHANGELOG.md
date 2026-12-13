@@ -13,12 +13,37 @@ its own notes in `docs/dev/`.
 
 ## [Unreleased]
 
+## [0.1.15] - Unreleased
+
 ### Changed
 
-- Oracle 0.1.15 reports `E_READONLY_COERCE` when a function returns the
-  readonly view from `str.bytes()` as `[]u8` (D246). The view shares the
-  string's storage, so a mutable result would let callers write into the
-  string. Before 0.1.15, this declaration could pass type checking:
+- **Breaking:** Shared records with `ro Mutex` fields now check protected
+  state through the resolved lock receiver. Mark fields with
+  `#guarded_by(lock_field)` where association cannot be inferred. A protected
+  view can cross a function, protocol, generic or module boundary only under
+  a checked `#borrow`, `#transfer` or `#isolated` contract; code that lets a
+  mutable view outlive its guard must return an independent copy or transfer
+  ownership with no reachable mutable alias (D446). Calls through an abstract
+  slot without a verified contract no longer grant permission to pass that
+  view.
+- **Breaking:** A `supervised` body's final expression is evaluated before
+  child joins (D414 §4, amendment of 2026-12-11). A cancelled wait in that
+  body stops its continuation; typed timeout delivery follows the scoped
+  outcome (D442).
+- **Breaking:** `runtime.shutdown()` no longer stops and restarts the worker
+  pool while a program is running. It reports that the call has no effect;
+  the pool stops when `main` exits. Remove calls that rely on a mid-program
+  shutdown/reinitialization cycle.
+- **Breaking for direct users of the select support API:**
+  `std.concurrency.nvchan` now uses `SelectArms` registration and typed
+  `ChanRx`/`ChanTx` `fire`, `probe` and `leave_select` methods. The old
+  `SelectRecv`/`SelectSend` probe and leave methods and `select_value`,
+  `select_closed`, `select_any` and `select_send` entry points are gone.
+  Ordinary `select` expressions keep their source form.
+- **Breaking:** Oracle 0.1.15 reports `E_READONLY_COERCE` when a function
+  returns the readonly view from `str.bytes()` as `[]u8` (D246). The view
+  shares the string's storage, so a mutable result would let callers write
+  into the string. Before 0.1.15, this declaration could pass type checking:
 
   ```nova
   fn payload_bytes(s str) -> []u8 => s.bytes()
@@ -33,7 +58,53 @@ its own notes in `docs/dev/`.
   fn payload_copy(s str) -> []u8 => s.bytes().clone()
   ```
 
-## [0.1.14] - Unreleased
+### Added
+
+- `nova bench run --maxprocs N` sets `NOVA_MAXPROCS` for the measured process.
+  The default remains one worker; pass a larger number to measure contention.
+
+### Fixed
+
+- Value-sum `==` and `!=` now use a resolved user `@equal` or `@compare`
+  method where one exists, instead of always taking structural equality.
+- A cancelled `OnceCell` or `Lazy` initializer no longer leaves other waiters
+  waiting on a cell that cannot finish. A completed I/O or process result
+  that wins before cancellation retains its result; late cancellation uses
+  the same settled outcome across the wait paths.
+- Eligible consume parameters, typed closure parameters and consume-scope
+  results with a non-container type and an effect-free `@cleanup` now receive
+  automatic cleanup on otherwise unconsumed block-body exit paths (D432
+  rev-2). Types without such cleanup, including effectful `File` cleanup,
+  remain linear; consume receivers are not covered by this rule. A scoped
+  typed `Fail` retains its error kind when a child join reports it.
+- Imported function type aliases retain the identity of their referenced
+  declaration during type checking. Qualified `Option[Payload].None` uses
+  the contextual generic payload type in generated C rather than `int`.
+  Inline protocol arguments to value-receiver methods now receive the
+  expected boxing, avoiding a native C compilation failure.
+- A failed process spawn closes its native process handle. Runtime GC roots
+  for workers and parked select results remain registered through their
+  ownership lifetime, including collection while a select is parked.
+- `std.concurrency.nvchan` select now publishes a linked arm's result through
+  its typed select frame and removes registrations under the channel lock.
+  This closes the unsafe waiter ownership path while retaining one delivery
+  across cancellation, timer and close races.
+- The native build cache now includes runtime C and header contents in its
+  key, including nested headers. Changing the runtime cannot reuse an entry
+  produced for a different runtime revision.
+- The runtime uses a portable wait for its synchronization diagnostic doors
+  on Windows; their previous `nanosleep` call caused an unresolved symbol at
+  link time even when the doors were inactive.
+- The join idle diagnostic keeps its active wait state with the coroutine,
+  including migration and nested resumes, instead of leaving a pointer to a
+  coroutine stack in an OS-thread local variable. Its timer follows the
+  worker loop. A join that never resumes still has no per-join diagnostic
+  tick; that diagnostic limit has not changed.
+- A timed `supervised` scope now interrupts a wait that registers after its
+  deadline has fired, including a wait inside a nested timed scope. A ready
+  result that wins before cancellation keeps its existing priority (D408, V6).
+
+## [0.1.14] - 2026-12-11
 
 ### Changed
 
@@ -959,7 +1030,10 @@ tracks it.
   a timer was not measured, and the timer fix above does not close the item
   (row 2026).
 
-[Unreleased]: https://github.com/nv-lang/nova/compare/oracle-v0.1.12...HEAD
+[Unreleased]: https://github.com/nv-lang/nova/compare/oracle-v0.1.14...HEAD
+[0.1.15]: https://github.com/nv-lang/nova/compare/oracle-v0.1.14...oracle-v0.1.15
+[0.1.14]: https://github.com/nv-lang/nova/compare/oracle-v0.1.13...oracle-v0.1.14
+[0.1.13]: https://github.com/nv-lang/nova/compare/oracle-v0.1.12...oracle-v0.1.13
 [0.1.12]: https://github.com/nv-lang/nova/compare/oracle-v0.1.11...oracle-v0.1.12
 [0.1.11]: https://github.com/nv-lang/nova/compare/oracle-v0.1.10...oracle-v0.1.11
 [0.1.10]: https://github.com/nv-lang/nova/compare/oracle-v0.1.9...oracle-v0.1.10
