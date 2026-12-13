@@ -36,6 +36,8 @@ import io
 import json
 import os
 import pathlib
+import re
+import subprocess
 import sys
 import tempfile
 import urllib.error
@@ -109,6 +111,35 @@ TAG = "oracle-v" + VER
 FILES = {"nova-oracle-%s-linux-x86_64.tar.gz" % VER: b"linux archive bytes\x00\x01",
          "nova-oracle-%s-windows-x86_64.zip" % VER: b"windows archive bytes\x00\x02",
          "nova-oracle-%s-src.tar.gz" % VER: b"sources bytes\x00\x03"}
+NOTES = ("# Nova Oracle %s (alpha)\n\n## Fixed\n\n" % VER +
+         "- An interrupted operation now completes its cleanup before the scope exits.\n\n" +
+         "[Full changelog](https://github.com/%s/compare/oracle-v0.1.98...%s)\n" % (REPO, TAG))
+
+
+def notes_root(content=NOTES, present=True):
+    root = pathlib.Path(tempfile.mkdtemp(prefix="test-oracle-release-notes."))
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    relative = pathlib.Path("docs/dev/oracle-release-notes-v%s.md" % VER)
+    if present:
+        path = root / relative
+        path.parent.mkdir(parents=True)
+        path.write_text(content, encoding="utf-8")
+        files = [str(relative)]
+    else:
+        (root / "README.md").write_text("no notes\n", encoding="utf-8")
+        files = ["README.md"]
+    subprocess.run(["git", "-C", str(root), "add", "--", *files], check=True)
+    env = os.environ.copy()
+    env.update(GIT_AUTHOR_NAME="release-test", GIT_AUTHOR_EMAIL="release-test@example.invalid",
+               GIT_COMMITTER_NAME="release-test", GIT_COMMITTER_EMAIL="release-test@example.invalid")
+    subprocess.run(["git", "-C", str(root), "commit", "-q", "-s", "-m", "test: versioned notes", "--only", "--", *files],
+                   check=True, env=env)
+    return root
+
+
+NOTES_ROOT = notes_root()
+SOURCE_SHA = subprocess.check_output(["git", "-C", str(NOTES_ROOT), "rev-parse", "HEAD"],
+                                     text=True).strip()
 
 
 class GitHub:
@@ -124,6 +155,8 @@ class GitHub:
         self.uploads = 0
         self.refuse_release_list_after_uploads = False
         self.time = 0
+        self.tag_target = SOURCE_SHA
+        self.tag_type = "tag"
 
     def run(self, workflow, status, conclusion=None, event="push"):
         self.next_id += 1
@@ -143,6 +176,12 @@ class GitHub:
         body = request.data
         log = lambda note="": self.log.append("%s %s%s" % (method, parsed.path, note))  # noqa: E731
 
+        if method == "GET" and parsed.path.endswith("/git/ref/tags/" + TAG):
+            return Reply(json.dumps({"ref": "refs/tags/" + TAG,
+                                     "object": {"type": self.tag_type, "sha": "a" * 40}}))
+        if method == "GET" and parsed.path.endswith("/git/tags/" + "a" * 40):
+            return Reply(json.dumps({"object": {"type": "commit", "sha": self.tag_target}}))
+
         if "/actions/workflows/" in url and "/runs" in parsed.path:
             workflow = parsed.path.split("/workflows/")[1].split("/runs")[0]
             return Reply(json.dumps({"workflow_runs": self.runs.get(workflow, [])}))
@@ -151,6 +190,12 @@ class GitHub:
                 raise Refused(403, '{"message":"rate limit"}')
             return Reply(json.dumps(public(self.releases if authorized else
                                             [r for r in self.releases if not r["draft"]])))
+        if method == "GET" and re.search(r"/releases/\d+$", parsed.path):
+            release_id = int(parsed.path.rsplit("/", 1)[1])
+            found = [r for r in self.releases if r["id"] == release_id]
+            if not found:
+                raise Refused(404, '{"message":"Not Found"}')
+            return Reply(json.dumps(public(found)[0]))
         if method == "GET" and "/releases/tags/" in parsed.path:
             tag = parsed.path.split("/tags/")[1]
             found = [r for r in self.releases if r["tag_name"] == tag and not r["draft"]]
@@ -159,8 +204,9 @@ class GitHub:
             return Reply(json.dumps(public(found)[0]))
         if method == "POST" and parsed.path.endswith("/releases"):
             self.next_id += 1
-            release = {"id": self.next_id, "tag_name": json.loads(body)["tag_name"], "draft": True,
-                       "prerelease": True, "assets": [],
+            sent = json.loads(body)
+            release = {"id": self.next_id, "tag_name": sent["tag_name"], "name": sent["name"],
+                       "body": sent["body"], "draft": True, "prerelease": True, "assets": [],
                        "upload_url": "https://uploads.github.com/repos/%s/releases/%s/assets{?name,label}"
                                      % (REPO, self.next_id)}
             self.releases.append(release)
@@ -247,7 +293,8 @@ def fresh_runs(gh):
     gh.run(chain.WINDOWS_WORKFLOW, "completed", "success")
 
 
-ATTACH = ["attach", "--repo", REPO, "--tag", TAG]
+ATTACH = ["attach", "--repo", REPO, "--tag", TAG,
+          "--source-sha", SOURCE_SHA, "--root", str(NOTES_ROOT)]
 WAIT = ["wait", "--repo", REPO, "--sha", SHA]
 
 
@@ -300,6 +347,7 @@ tmp = tempfile.mkdtemp(prefix="test-oracle-release.")
 rc, out, err = case("полная цепочка с публикацией", ATTACH + ["--publish"], 0, "published with both archives", gh, tmp)
 rel = release_of(gh)
 if rc == 0 and rel and rel["draft"] is False and rel["prerelease"] is True and \
+        rel["name"] == "Nova Oracle %s (alpha)" % VER and rel["body"] == NOTES.split("\n", 1)[1].strip() and \
         names(gh) == sorted(list(FILES) + ["SHA256SUMS"]):
     ok("опубликован один релиз: prerelease сохранён, три архива и SHA256SUMS")
 else:
@@ -342,6 +390,108 @@ case("страж без вердикта на черновике", ATTACH + ["--
 expect_still_draft("страж без вердикта", gh)
 
 print("== остановки с причиной ==")
+for title, root, needle in [
+    ("release notes missing", notes_root(present=False), "tracked release notes missing"),
+    ("release notes empty", notes_root(content=""), "release notes title must be exactly"),
+    ("release notes empty body", notes_root(content="# Nova Oracle %s (alpha)\n" % VER), "body is empty"),
+    ("release notes wrong version", notes_root(content=NOTES.replace(VER, "0.1.98", 1)), "release notes title must be exactly"),
+    ("release notes draft", notes_root(content="<!-- DRAFT -->\n" + NOTES), "still marked draft"),
+]:
+    gh = GitHub(); fresh_runs(gh)
+    root_sha = subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"], text=True).strip()
+    gh.tag_target = root_sha
+    case(title, ATTACH[:5] + ["--source-sha", root_sha, "--root", str(root), "--publish"], 1, needle, gh,
+         tempfile.mkdtemp(prefix="test-oracle-release."))
+    if not gh.releases:
+        ok(title + ": no draft or publication request")
+    else:
+        bad(title + ": a draft was created")
+
+class WrongTitle(GitHub):
+    def __call__(self, request, timeout=None):
+        reply = GitHub.__call__(self, request, timeout)
+        if request.get_method() == "POST" and request.full_url.endswith("/releases"):
+            self.releases[-1]["name"] = "wrong title"
+            return Reply(json.dumps(public([self.releases[-1]])[0]))
+        return reply
+
+gh = WrongTitle(); fresh_runs(gh)
+case("server did not preserve release title", ATTACH + ["--publish"], 1,
+     "draft metadata differs", gh, tempfile.mkdtemp(prefix="test-oracle-release."))
+expect_still_draft("wrong title", gh)
+
+class WrongBody(GitHub):
+    def __call__(self, request, timeout=None):
+        reply = GitHub.__call__(self, request, timeout)
+        if request.get_method() == "POST" and request.full_url.endswith("/releases"):
+            self.releases[-1]["body"] = "wrong body"
+            return Reply(json.dumps(public([self.releases[-1]])[0]))
+        return reply
+
+gh = WrongBody(); fresh_runs(gh)
+case("server did not preserve release body", ATTACH + ["--publish"], 1,
+     "draft metadata differs", gh, tempfile.mkdtemp(prefix="test-oracle-release."))
+expect_still_draft("wrong body", gh)
+
+class IgnoresDraftPatch(GitHub):
+    def __call__(self, request, timeout=None):
+        reply = GitHub.__call__(self, request, timeout)
+        if request.get_method() == "PATCH" and '"draft": true' in (request.data or b"").decode("utf-8").lower():
+            self.releases[0]["body"] = "stale body"
+            return Reply(json.dumps(public([self.releases[0]])[0]))
+        return reply
+
+gh = IgnoresDraftPatch(); fresh_runs(gh)
+gh.next_id += 1
+gh.releases.append({"id": gh.next_id, "tag_name": TAG, "name": "old title", "body": "old body",
+                    "draft": True, "prerelease": True, "assets": [],
+                    "upload_url": "https://uploads.github.com/repos/%s/releases/%d/assets{?name,label}" % (REPO, gh.next_id)})
+case("existing draft did not retain patched body", ATTACH + ["--publish"], 1,
+     "draft metadata differs", gh, tempfile.mkdtemp(prefix="test-oracle-release."))
+if release_of(gh)["draft"] and not any("draft=False" in line for line in gh.log):
+    ok("existing draft wrong body -- no publication request")
+else:
+    bad("existing draft wrong body -- publication request found")
+
+class WrongPublished(GitHub):
+    def __call__(self, request, timeout=None):
+        reply = GitHub.__call__(self, request, timeout)
+        if request.get_method() == "PATCH" and '"draft": false' in (request.data or b"").decode("utf-8").lower():
+            self.releases[0]["body"] = "wrong published body"
+            return Reply(json.dumps(public([self.releases[0]])[0]))
+        return reply
+
+gh = WrongPublished(); fresh_runs(gh)
+case("published release metadata changed", ATTACH + ["--publish"], 1,
+     "published release metadata differs", gh, tempfile.mkdtemp(prefix="test-oracle-release."))
+
+gh = GitHub(); fresh_runs(gh)
+gh.tag_target = "b" * 40
+case("annotated tag targets another commit", ATTACH + ["--publish"], 1,
+     "does not point to packaging source SHA", gh, tempfile.mkdtemp(prefix="test-oracle-release."))
+if not gh.releases:
+    ok("wrong tag target: no draft request")
+else:
+    bad("wrong tag target: draft was created")
+
+gh = GitHub(); fresh_runs(gh)
+gh.tag_type = "commit"
+case("lightweight tag is rejected before draft", ATTACH + ["--publish"], 1,
+     "is not an annotated tag", gh, tempfile.mkdtemp(prefix="test-oracle-release."))
+if not gh.releases:
+    ok("lightweight tag: no draft request")
+else:
+    bad("lightweight tag: draft was created")
+
+other_root = notes_root(content=NOTES + "\n")
+gh = GitHub(); fresh_runs(gh)
+case("checked-out HEAD differs from packaging SHA", ATTACH[:-2] + ["--root", str(other_root), "--publish"], 1,
+     "checked-out HEAD does not equal packaging source SHA", gh, tempfile.mkdtemp(prefix="test-oracle-release."))
+if not gh.releases:
+    ok("wrong HEAD: no draft request")
+else:
+    bad("wrong HEAD: draft was created")
+
 gh = GitHub(); gh.run(chain.LINUX_WORKFLOW, "completed", "success"); gh.run(chain.WINDOWS_WORKFLOW, "completed", "failure")
 case("соседний прогон упал", WAIT, 1, "ended with 'failure', not 'success'", gh)
 if not any(l.startswith("POST") for l in gh.log):
@@ -409,7 +559,8 @@ case("хеш на сервере не сошёлся с локальным", ATT
 expect_still_draft("хеш не сошёлся", gh)
 
 gh = GitHub(); fresh_runs(gh)
-case("тег не того вида", ["attach", "--repo", REPO, "--tag", "v" + VER], 1, "is not an oracle-vX.Y.Z tag", gh,
+case("тег не того вида", ["attach", "--repo", REPO, "--tag", "v" + VER,
+                         "--source-sha", SOURCE_SHA], 1, "is not an oracle-vX.Y.Z tag", gh,
      str(pathlib.Path(tempfile.mkdtemp(prefix="test-oracle-release."))))
 
 gh = GitHub(); fresh_runs(gh)

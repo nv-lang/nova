@@ -1,8 +1,9 @@
 name: oracle-release
 
 # The release chain of an oracle-v* tag: both archives and one SHA256SUMS into
-# ONE draft GitHub release, the release-platforms guard on that real draft, and
-# publication as a prerelease only when the guard is green
+# ONE draft GitHub release with tracked versioned notes, then the
+# release-platforms guard on that real draft. Publication is a separate
+# controlled action after editorial and final-head review
 # (scripts/release/oracle_release.py; registry 221.1 No.2192).
 #
 # WHY `workflow_run`. The two packaging workflows end at different times and
@@ -20,10 +21,9 @@ name: oracle-release
 # The build steps of the packaging workflows are not touched.
 #
 # RIGHTS. GitHub's own GITHUB_TOKEN; no other secret. This job needs
-# `contents: write` (create the draft release, upload and delete its assets,
-# publish) and `actions: read` (download the artifacts of the two packaging
-# runs). The packaging workflows stay on `contents: read`: the right to write
-# a release belongs to this job alone.
+# `contents: write` (create the draft release, upload and delete its assets)
+# and `actions: read` (download the artifacts of the two packaging runs).
+# The packaging workflows stay on `contents: read`.
 #
 # Started by hand (workflow_dispatch) the Windows packaging workflow still
 # makes its Actions artifact only: the job below requires the event `push`,
@@ -31,7 +31,7 @@ name: oracle-release
 #
 # NOT MEASURED ON A REAL DRAFT yet: the first live run is the 0.1.15 draft.
 # If the guard is red on the draft, the draft stays for inspection and this
-# workflow fails before publishing.
+# workflow fails. Even a green draft remains unpublished for final review.
 on:
   workflow_run:
     workflows: [oracle-release-linux, windows-oracle-package]
@@ -47,7 +47,7 @@ concurrency:
 
 jobs:
   attach-and-publish:
-    name: One draft with both archives, guard on the draft, publish on green
+    name: One draft with both archives and versioned notes, guard on the draft
     if: github.event.workflow_run.event == 'push' && startsWith(github.event.workflow_run.head_branch, 'oracle-v')
     runs-on: ubuntu-22.04
     timeout-minutes: 150
@@ -90,10 +90,11 @@ jobs:
           run-id: ${{ steps.runs.outputs.windows }}
           merge-multiple: true
 
-      - name: One draft, common SHA256SUMS, guard on the draft, publish on green
+      - name: One draft, common SHA256SUMS and notes, guard on the draft
         env:
           GITHUB_TOKEN: ${{ github.token }}
           TAG_NAME: ${{ github.event.workflow_run.head_branch }}
+          SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           set -euo pipefail
-          python3 scripts/release/oracle_release.py attach --repo "$GITHUB_REPOSITORY" --tag "$TAG_NAME" --dir dist/release --publish
+          python3 scripts/release/oracle_release.py attach --repo "$GITHUB_REPOSITORY" --tag "$TAG_NAME" --source-sha "$SOURCE_SHA" --dir dist/release

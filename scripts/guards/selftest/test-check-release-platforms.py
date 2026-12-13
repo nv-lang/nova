@@ -119,10 +119,10 @@ permissions:
   contents: write
   actions: read
 jobs:
-  attach-and-publish:
+  attach-draft:
     runs-on: ubuntu-22.04
     steps:
-      - run: python3 scripts/release/oracle_release.py attach --tag "$TAG" --dir dist/release --publish
+      - run: python3 scripts/release/oracle_release.py attach --tag "$TAG" --source-sha "$SOURCE_SHA" --dir dist/release
 """
 
 
@@ -180,10 +180,14 @@ static_case("цепочка слушает только Linux-воркфлоу",
                                   "workflows: [oracle-release-linux]"))
 static_case("цепочка без contents: write", 1, "no `permissions: contents: write`",
             chain=CHAIN_WF.replace("contents: write", "contents: read"))
-static_case("цепочка публикует мимо скрипта", 1, "publication is not the",
+static_case("цепочка не собирает черновик", 1, "no `oracle_release.py attach` step",
             chain=CHAIN_WF.replace(
-                'run: python3 scripts/release/oracle_release.py attach --tag "$TAG" --dir dist/release --publish',
+                'run: python3 scripts/release/oracle_release.py attach --tag "$TAG" --source-sha "$SOURCE_SHA" --dir dist/release',
                 "run: gh release edit"))
+static_case("цепочка не связывает исходник с упаковкой", 1, "does not bind the packaging source SHA",
+            chain=CHAIN_WF.replace(' --source-sha "$SOURCE_SHA"', ""))
+static_case("автоматическая публикация после тега запрещена", 1, "must leave a draft",
+            chain=CHAIN_WF.replace(' --dir dist/release', ' --dir dist/release --publish'))
 static_case("строчная запись списка воркфлоу читается", 0, "ok: both packaging workflows", absent_ok=True,
             chain=CHAIN_WF.replace("workflows: [oracle-release-linux, windows-oracle-package]",
                                   "workflows:\n      - oracle-release-linux\n      - 'windows-oracle-package'"))

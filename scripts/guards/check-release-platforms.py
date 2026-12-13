@@ -26,9 +26,9 @@
 #     uploads nothing and stays green;
 #   * the release chain workflow (oracle-release.yml) exists, starts on the
 #     completion of BOTH packaging workflows, carries `contents: write` (the
-#     right to build the draft) and publishes only through
-#     scripts/release/oracle_release.py -- otherwise the assets are attached
-#     by hand again, which is how 0.1.14 lost its Windows package.
+#     right to build the draft) and invokes scripts/release/oracle_release.py
+#     attach WITHOUT --publish -- otherwise assets are attached by hand or
+#     the release is published before editorial review.
 # The triggers are read by indentation, not by a YAML library: the gate's
 # python has no PyYAML guaranteed, and two parsers would be two truths.
 #
@@ -239,7 +239,7 @@ def upload_steps(text):
 
 
 def judge_chain(root):
-    """The release chain: listens to both packaging workflows, may write, publishes by script."""
+    """The release chain builds a guarded draft without publishing it."""
     problems, facts = [], []
     path = root / WORKFLOWS / CHAIN
     if not path.is_file():
@@ -262,10 +262,14 @@ def judge_chain(root):
     if not re.search(r"^permissions\s*:\s*\n(?:[ \t]+[^\n]*\n)*?[ \t]+contents\s*:\s*['\"]?write\b", text, re.MULTILINE):
         problems.append("%s: no `permissions: contents: write` -- the job cannot build the draft "
                         "release" % CHAIN)
-    publish = re.search(r"^.*--publish\s*$", text, re.MULTILINE)
-    if not publish or CHAIN_SCRIPT not in (publish.group(0) if publish else ""):
-        problems.append("%s: publication is not the `%s attach ... --publish` step -- the draft "
-                        "is not judged by the guard before it is published" % (CHAIN, CHAIN_SCRIPT))
+    attach = re.search(r"^.*%s\s+attach\b[^\n]*$" % re.escape(CHAIN_SCRIPT), text, re.MULTILINE)
+    if not attach:
+        problems.append("%s: no `%s attach` step -- the guarded draft is not built" %
+                        (CHAIN, CHAIN_SCRIPT))
+    elif "--source-sha" not in attach.group(0):
+        problems.append("%s: attach does not bind the packaging source SHA" % CHAIN)
+    if re.search(r"^\s*[^#\n]*--publish\b", text, re.MULTILINE):
+        problems.append("%s: tag-triggered workflow must leave a draft for controlled publication" % CHAIN)
     facts.append("%s: starts on %s, contents: write" % (CHAIN[:-4], ", ".join(names) or "nothing"))
     return problems, facts
 
@@ -413,7 +417,7 @@ def main():
             return 1
         print("%s ok: both packaging workflows fire on the same tag push and upload "
               "with if-no-files-found: error; the release chain listens to both, may write "
-              "the draft and publishes only through %s" % (NAME, CHAIN_SCRIPT))
+              "the guarded draft through %s without automatic publication" % (NAME, CHAIN_SCRIPT))
         return 0
 
     if not re.match(r"^%s\d+\.\d+\.\d+$" % TAG_PREFIX, args.tag):

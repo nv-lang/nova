@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 # scripts/release/oracle_release.py -- the release chain: both archives plus a
-# common SHA256SUMS into ONE draft GitHub release, the guard on the REAL draft,
-# and publication only when the guard is green.
+# common SHA256SUMS and versioned notes into ONE draft GitHub release, the
+# guard on the REAL draft, and optional controlled publication after review.
 # SPDX-License-Identifier: MIT OR Apache-2.0
 #
 # WHY. Registry 221.1 No.2192, owner's word 2026-12-12: "both archives plus
@@ -33,7 +33,8 @@
 # The build steps of the packaging workflows are not touched.
 #
 # WHAT IT DOES, in order (`attach`):
-#   1. the three archives are on disk: nova-oracle-<ver>-linux-x86_64.tar.gz,
+#   1. the three archives and tracked notes of the tagged commit are present:
+#      nova-oracle-<ver>-linux-x86_64.tar.gz,
 #      nova-oracle-<ver>-windows-x86_64.zip, nova-oracle-<ver>-src.tar.gz;
 #   2. find the draft release of the tag, or create one (draft, prerelease);
 #   3. upload the three archives, replacing assets of the same names;
@@ -45,8 +46,9 @@
 #   6. the guard with --draft on this real draft: red -- exit 1, the draft
 #      stays for inspection, nothing is published. "No verdict" (2) stops the
 #      chain the same way: what was not judged is not published;
-#   7. with --publish: publish (prerelease stays true), then the guard once
-#      more without --draft on the published release.
+#   7. leave the reviewed draft unpublished. A separate, explicitly invoked
+#      `attach --publish` after editorial/final-head review publishes it
+#      (prerelease stays true), then checks the published release again.
 #
 # RIGHTS. GitHub's own GITHUB_TOKEN of the workflow. The job that builds the
 # draft needs `permissions: contents: write` (create the release, upload and
@@ -57,7 +59,11 @@
 # HOW TO RUN (the workflow does; by hand only for a rehearsal):
 #   python3 scripts/release/oracle_release.py wait --repo R --sha S [--skip-run N]
 #   python3 scripts/release/oracle_release.py attach --repo R --tag oracle-vX.Y.Z \
-#       --dir dist/release [--publish]
+#       --source-sha S --dir dist/release [--publish]
+# `--publish` is never passed by the tag-triggered workflow.
+# For the controlled publish, use the same tagged source checkout, full peeled
+# commit SHA and downloaded archives after editorial review. The script
+# rechecks the draft, assets and server metadata before changing `draft`.
 # GITHUB_TOKEN is read from the environment.
 #
 # Exit: 0 -- done as asked; 1 -- the chain stopped and says why (a packaging
@@ -80,6 +86,7 @@ import json
 import os
 import pathlib
 import re
+import subprocess
 import sys
 import time
 import urllib.error
@@ -94,6 +101,7 @@ API = "https://api.github.com"
 LINUX_WORKFLOW = "oracle-release-linux.yml"
 WINDOWS_WORKFLOW = "windows-oracle-package.yml"
 GUARD = pathlib.Path(__file__).resolve().parents[1] / "guards" / "check-release-platforms.py"
+NOTES_GUARD = pathlib.Path(__file__).resolve().parents[1] / "guards" / "check-release-note-links.py"
 TAG_PREFIX = "oracle-v"
 SUMS = "SHA256SUMS"
 # How long `wait` lets the sibling run take: the packaging jobs are capped at
@@ -211,6 +219,73 @@ def sha256(path):
     return digest.hexdigest()
 
 
+def notes_for(tag, source_sha, repo_root, repo):
+    """Read versioned notes from the verified immutable source commit."""
+    version = tag[len(TAG_PREFIX):]
+    relative = "docs/dev/oracle-release-notes-v%s.md" % version
+    result = subprocess.run(["git", "-C", str(repo_root), "show", source_sha + ":" + relative],
+                            capture_output=True, check=False)
+    if result.returncode != 0:
+        raise Stopped("tracked release notes missing at source commit: %s" % relative)
+    try:
+        content = result.stdout.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise Stopped("release notes are not UTF-8: %s" % relative)
+    heading = "# Nova Oracle %s (alpha)" % version
+    lines = content.splitlines()
+    titles = [line for line in lines if line.startswith("# ")]
+    if titles != [heading]:
+        raise Stopped("release notes title must be exactly '%s': %s" % (heading, relative))
+    if re.search(r"<!--\s*DRAFT\b|\bTODO\b", content, re.IGNORECASE):
+        raise Stopped("release notes still marked draft or TODO: %s" % relative)
+    body = content.split(heading, 1)[1].strip()
+    if "<!--" in body:
+        raise Stopped("release notes body contains an unpublished comment: %s" % relative)
+    if len(body) < 80 or not re.search(r"(?m)^## (?:Upgrading|Changed|Fixed|Added|Known issues|Artifacts)\s*$", body):
+        raise Stopped("release notes body is empty or lacks a release section: %s" % relative)
+    spec = importlib.util.spec_from_file_location("release_note_links", NOTES_GUARD)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    problems = module.violations(body, repo, tag)
+    if problems:
+        raise Stopped("release notes links failed: %s" % "; ".join(problems))
+    return heading[2:], body
+
+
+def verify_source(repo, tag, source_sha, repo_root):
+    """Bind checkout, both packaging runs and annotated tag before writes."""
+    if not re.fullmatch(r"[0-9a-f]{40}", source_sha):
+        raise Stopped("source SHA must be a full lowercase 40-hex commit ID")
+    head = subprocess.run(["git", "-C", str(repo_root), "rev-parse", "HEAD"],
+                          capture_output=True, text=True, check=False)
+    if head.returncode != 0 or head.stdout.strip() != source_sha:
+        raise Stopped("checked-out HEAD does not equal packaging source SHA %s" % source_sha)
+    ref = api("GET", "/repos/%s/git/ref/tags/%s" % (repo, tag))
+    obj = ref.get("object") or {}
+    if obj.get("type") != "tag" or not re.fullmatch(r"[0-9a-f]{40}", obj.get("sha", "")):
+        raise Stopped("release ref is missing or is not an annotated tag: %s" % tag)
+    annotated = api("GET", "/repos/%s/git/tags/%s" % (repo, obj["sha"]))
+    target = annotated.get("object") or {}
+    if target.get("type") != "commit" or target.get("sha") != source_sha:
+        raise Stopped("annotated tag %s does not point to packaging source SHA %s" %
+                      (tag, source_sha))
+
+
+def checked_draft(release, tag, title, body):
+    """The server's draft must contain the reviewed metadata before publish."""
+    if (release.get("tag_name") != tag or release.get("name") != title or
+            release.get("body") != body or release.get("draft") is not True or
+            release.get("prerelease") is not True):
+        raise Stopped("draft metadata differs from the tracked versioned notes or title")
+
+
+def checked_published(release, tag, title, body):
+    if (release.get("tag_name") != tag or release.get("name") != title or
+            release.get("body") != body or release.get("draft") is not False or
+            release.get("prerelease") is not True):
+        raise Stopped("published release metadata differs from the tagged notes or title")
+
+
 GUARD_MODULE = None
 
 
@@ -235,7 +310,7 @@ def guard(tag, draft, repo_root):
         sys.argv = saved
 
 
-def attach(repo, tag, directory, publish, repo_root):
+def attach(repo, tag, source_sha, directory, publish, repo_root):
     global REPO
     REPO = repo
     version = tag[len(TAG_PREFIX):]
@@ -244,14 +319,22 @@ def attach(repo, tag, directory, publish, repo_root):
     if missing:
         raise Stopped("archive(s) missing or empty, no draft is touched: %s" % ", ".join(missing))
 
+    verify_source(repo, tag, source_sha, repo_root)
+    title, body = notes_for(tag, source_sha, repo_root, repo)
+
     release = draft_of(tag)
     created = release is None
     if created:
         release = api("POST", "/repos/%s/releases" % REPO,
-                      {"tag_name": tag, "name": tag, "draft": True, "prerelease": True})
+                      {"tag_name": tag, "name": title, "body": body,
+                       "draft": True, "prerelease": True})
         print("%s: draft release %s created for %s" % (NAME, release["id"], tag))
     else:
         print("%s: reusing draft release %s of %s" % (NAME, release["id"], tag))
+        release = api("PATCH", "/repos/%s/releases/%s" % (REPO, release["id"]),
+                      {"name": title, "body": body, "draft": True, "prerelease": True})
+
+    checked_draft(release, tag, title, body)
 
     # Idempotent from here: every asset this chain owns is replaced.
     for stale in list(release.get("assets") or []):
@@ -284,11 +367,17 @@ def attach(repo, tag, directory, publish, repo_root):
     if code != 0:
         raise Stopped("the guard did not pass on the draft of %s (exit %d): nothing is published, "
                       "the draft is left as it is for inspection" % (tag, code))
+    checked_draft(api("GET", "/repos/%s/releases/%s" % (REPO, release["id"])),
+                  tag, title, body)
     if not publish:
         print("%s ok: the draft of %s is complete and judged; publication not requested"
               % (NAME, tag))
         return
-    api("PATCH", "/repos/%s/releases/%s" % (REPO, release["id"]), {"draft": False, "prerelease": True})
+    checked_published(api("PATCH", "/repos/%s/releases/%s" % (REPO, release["id"]),
+                          {"draft": False, "prerelease": True, "name": title, "body": body}),
+                      tag, title, body)
+    checked_published(api("GET", "/repos/%s/releases/%s" % (REPO, release["id"])),
+                      tag, title, body)
     print("%s: %s published as a prerelease" % (NAME, tag))
     code = guard(tag, False, repo_root)
     if code != 0:
@@ -312,6 +401,7 @@ def main():
     a = sub.add_parser("attach")
     a.add_argument("--repo", required=True)
     a.add_argument("--tag", required=True)
+    a.add_argument("--source-sha", required=True)
     a.add_argument("--dir", required=True)
     a.add_argument("--publish", action="store_true")
     a.add_argument("--root", default=str(pathlib.Path(__file__).resolve().parents[2]))
@@ -325,7 +415,7 @@ def main():
             return 0
         if not re.match(r"^%s\d+\.\d+\.\d+$" % TAG_PREFIX, args.tag):
             raise Stopped("'%s' is not an %sX.Y.Z tag" % (args.tag, TAG_PREFIX))
-        attach(args.repo, args.tag, pathlib.Path(args.dir), args.publish,
+        attach(args.repo, args.tag, args.source_sha, pathlib.Path(args.dir), args.publish,
                pathlib.Path(args.root).resolve())
         return 0
     except Stopped as error:
