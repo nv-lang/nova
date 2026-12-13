@@ -23990,6 +23990,29 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         (lt, rt, pre)
     }
 
+    /// Adapt value expressions to the selected method's receiver and operand ABI.
+    fn emit_value_comparison_call(
+        &self, cty: &str, type_name: &str, method: &str, sig: &MethodSig, l: &str, r: &str,
+    ) -> String {
+        let arg_is_byref = sig.param_c_types[0].ends_with('*')
+            || self.method_byref_flag(type_name, method, 0);
+        let (wrap, ret) = if method == "equal" {
+            (format!("nova_vr_ueq_{}", type_name), "nova_bool")
+        } else {
+            (format!("nova_vr_eq_call_{}", sig.c_name), sig.return_c_type.as_str())
+        };
+        let mut buf = self.novaopt_eq_fns_buf.borrow_mut();
+        if !buf.contains(&format!("{}(", wrap)) {
+            let (proto, def) = super::operator_dispatch::emit_vr_wrapper(
+                self.top_level_storage(), ret, &wrap, cty, cty,
+                &sig.c_name, arg_is_byref, self.recv_by_copy(cty, sig.recv_mutable),
+            );
+            self.vr_ueq_protos_buf.borrow_mut().push_str(&proto);
+            buf.push_str(&def);
+        }
+        format!("{}({}, {})", wrap, l, r)
+    }
+
     fn emit_field_eq(&self, c_type: &str, l: &str, r: &str, depth: usize) -> String {
         const MAX_EQ_DEPTH: usize = 32;
         let cty = c_type.trim();
@@ -24062,32 +24085,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     if let Some(sig) =
                         sigs.iter().find(|s| s.is_instance && s.param_c_types.len() == 1)
                     {
-                        // 172.4 Ф.3 A3: user @equal имеет receiver-ABI NovaValue_X*
-                        // (D226), а l/r — by-value выражения (возможны rvalue → &
-                        // напрямую нельзя). Per-type обёртка by-value → & (единый
-                        // источник §0; late-emission через novaopt_eq_fns_buf,
-                        // тот же механизм, что nova_opt_eq_*).
-                        let arg_is_ptr = sig // №274: also consult method_byref_flag
-                            .param_c_types
-                            .first()
-                            .map(|p| p.ends_with('*'))
-                            .unwrap_or(false)
-                            || self.method_byref_flag(type_name, "equal", 0);
-                        let wrap = format!("nova_vr_ueq_{}", type_name);
-                        {
-                            let mut buf = self.novaopt_eq_fns_buf.borrow_mut();
-                            let probe = format!("{}(", wrap);
-                            if !buf.contains(&probe) {
-                                let (proto, def) = super::operator_dispatch::emit_vr_wrapper(
-                                    self.top_level_storage(), "nova_bool", &wrap, cty, cty,
-                                    &sig.c_name, arg_is_ptr,
-                                    self.recv_by_copy(cty, sig.recv_mutable), // #1598
-                                );
-                                self.vr_ueq_protos_buf.borrow_mut().push_str(&proto);
-                                buf.push_str(&def);
-                            }
-                        }
-                        return format!("{}({}, {})", wrap, l, r);
+                        return self.emit_value_comparison_call(cty, type_name, "equal", sig, l, r);
                     }
                 }
                 // (2) structural field-by-field over `record_schemas` (BY-VALUE access).

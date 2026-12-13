@@ -1,0 +1,67 @@
+// EXPECT_STDOUT value sum equality dispatch ok
+
+module standalone.d363_value_sum_equality_dispatch
+
+type EqualTag enum EqualFirst | EqualSecond | EqualOther
+type EqualAlias alias EqualTag
+type IsEqual alias bool
+
+fn EqualTag @equal(other EqualAlias) -> IsEqual =>
+    (@ is EqualTag.EqualOther) == (other is EqualTag.EqualOther)
+
+type RankedTag enum RankFirst | RankSecond | RankOther
+
+#impl(Compare)
+fn RankedTag @compare(other RankedTag) -> int {
+    ro left = if @ is RankedTag.RankOther { 1 } else { 0 }
+    ro right = if other is RankedTag.RankOther { 1 } else { 0 }
+    left - right
+}
+
+type PayloadTag enum PayloadNumber(int) | PayloadMissing
+
+fn payload_key(value PayloadTag) -> int => match value {
+    PayloadNumber(n) => n % 2
+    PayloadMissing => 2
+}
+
+fn PayloadTag @equal(other PayloadTag) -> bool => payload_key(@) == payload_key(other)
+
+fn make_payload(n int) -> PayloadTag => PayloadNumber(n)
+
+type PlainTag enum PlainFirst | PlainSecond
+
+type Nested value {
+    equal EqualAlias
+    ranked RankedTag
+}
+
+fn same(a EqualAlias, b EqualAlias) -> bool => a == b
+fn different(a EqualAlias, b EqualAlias) -> bool => a != b
+fn same_rank(a RankedTag, b RankedTag) -> bool => a == b
+fn different_rank(a RankedTag, b RankedTag) -> bool => a != b
+fn same_plain(a PlainTag, b PlainTag) -> bool => a == b
+
+fn main() Io {
+    assert(EqualTag.EqualFirst.equal(EqualTag.EqualSecond))
+    assert(RankedTag.RankFirst.compare(RankedTag.RankSecond) == 0)
+    assert(make_payload(1).equal(make_payload(3)))
+    assert(make_payload(1) == make_payload(3))
+    assert(!(make_payload(1) != make_payload(3)))
+    assert(make_payload(1) != make_payload(2))
+    assert(same(EqualTag.EqualFirst, EqualTag.EqualSecond))
+    assert(!different(EqualTag.EqualFirst, EqualTag.EqualSecond))
+    assert(different(EqualTag.EqualFirst, EqualTag.EqualOther))
+    assert(same_rank(RankedTag.RankFirst, RankedTag.RankSecond))
+    assert(!different_rank(RankedTag.RankFirst, RankedTag.RankSecond))
+    assert(different_rank(RankedTag.RankFirst, RankedTag.RankOther))
+    assert(same_plain(PlainTag.PlainFirst, PlainTag.PlainFirst))
+    assert(!same_plain(PlainTag.PlainFirst, PlainTag.PlainSecond))
+    ro left = Nested { equal: EqualTag.EqualFirst, ranked: RankedTag.RankFirst }
+    ro right = Nested { equal: EqualTag.EqualSecond, ranked: RankedTag.RankSecond }
+    ro other = Nested { equal: EqualTag.EqualSecond, ranked: RankedTag.RankOther }
+    assert(left == right)
+    assert(!(left != right))
+    assert(left != other)
+    print("value sum equality dispatch ok")
+}

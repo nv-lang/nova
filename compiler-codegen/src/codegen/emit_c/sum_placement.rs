@@ -717,6 +717,29 @@ impl CEmitter {
         if cty.ends_with('*') || !self.value_sum_names.contains(bare) {
             return None;
         }
+        // D363 selects Equal before structural comparison, including for
+        // inline sums nested in fields. Compare supplies Equal's default.
+        for (method, result) in [("equal", "nova_bool"), ("compare", "nova_int")] {
+            let Some(sig) = self.method_overloads.get(&(bare.to_string(), method.to_string()))
+                .and_then(|sigs| sigs.iter().find(|sig| {
+                    let [arg] = sig.param_c_types.as_slice() else { return false; };
+                    let arg = arg.trim_start_matches("const ").trim();
+                    let value_arg = arg.strip_suffix('*').unwrap_or(arg).trim_end();
+                    sig.is_instance && !sig.recv_mutable && !sig.recv_consume
+                        && !sig.variadic_last
+                        && sig.param_modes.first().is_none_or(|mode| *mode == 0)
+                        && value_arg == cty && sig.return_c_type == result
+                }))
+            else {
+                continue;
+            };
+            let call = self.emit_value_comparison_call(cty, bare, method, sig, l, r);
+            return Some(if method == "compare" {
+                format!("({} == 0)", call)
+            } else {
+                call
+            });
+        }
         if self.value_sum_layouts.contains_key(cty) {
             if self.struct_eq_stack.borrow().contains(&bare.to_string()) {
                 return Some(self.emit_named_struct_eq_call(bare, l, r));
