@@ -38,7 +38,7 @@
 //!   give no third source, in particular no inference from a later use.
 //!
 //! What is NOT judged, on purpose: a constructor whose name is shadowed by a
-//! local, a free fn or a type, or that two sums share (the bare name then names
+//! local, a module value, a free fn or a type, or that two sums share (the bare name then names
 //! no one sum, #962); a sum whose NAME two files of the unit declare (the lookup
 //! may pick the wrong one -- measured on `std/src/net/error.nv`); a record variant (`record_lit_schema.rs` owns it); an
 //! expected type that is not the constructor's own sum (D55 auto-wrap and
@@ -68,7 +68,7 @@ fn arity_message(sum: &str, variant: &str, want: usize, got: usize) -> String {
 
 impl<'a> TypeCheckCtx<'a> {
     /// The constructor `expr` names, if any: `V`, `V(..)`, `Sum.V`, `Sum.V(..)`.
-    /// A bare name counts only when it is not a local, a free fn or a type, and
+    /// A bare name counts only when it is not a local, module value, free fn or type, and
     /// exactly one sum declares it; a qualified one when `Sum` is a declared sum
     /// with that variant and no static method of the same name.
     pub(super) fn variant_ctor_use<'e>(
@@ -80,9 +80,14 @@ impl<'a> TypeCheckCtx<'a> {
             ExprKind::Call { func, args, .. } => (&**func, Some(args.as_slice())),
             _ => (expr, None),
         };
+        let shadows_type_or_variant = |name: &str| {
+            scope.contains_key(name)
+                || scope.contains_key(&super::local_shadow_key(name))
+                || self.has_visible_module_value(name, callee.span)
+        };
         let (sum, variant) = match &callee.kind {
             ExprKind::Ident(name) => {
-                if scope.contains_key(name)
+                if shadows_type_or_variant(name)
                     || self.sig.fn_decls.contains_key(name)
                     || self.types_get_here(name).is_some()
                 {
@@ -95,9 +100,11 @@ impl<'a> TypeCheckCtx<'a> {
                 let [owner] = owners.as_slice() else { return None };
                 (owner.name.clone(), name.clone())
             }
-            ExprKind::Path(parts) if parts.len() == 2 => (parts[0].clone(), parts[1].clone()),
+            ExprKind::Path(parts) if parts.len() == 2 && !shadows_type_or_variant(&parts[0]) => {
+                (parts[0].clone(), parts[1].clone())
+            }
             ExprKind::Member { obj, name } => match &obj.kind {
-                ExprKind::Ident(q) if !scope.contains_key(q) => (q.clone(), name.clone()),
+                ExprKind::Ident(q) if !shadows_type_or_variant(q) => (q.clone(), name.clone()),
                 _ => return None,
             },
             _ => return None,
@@ -112,7 +119,10 @@ impl<'a> TypeCheckCtx<'a> {
         }
         let td = self.types_get_here(&sum)?;
         let TypeDeclKind::Sum(variants) = &td.kind else { return None };
-        if !variants.iter().any(|v| v.name == variant) || self.method_overloads(&sum, &variant).is_some() {
+        if !variants.iter().any(|v| v.name == variant)
+            || td.assoc_consts.iter().any(|value| value.name == variant)
+            || self.method_overloads(&sum, &variant).is_some()
+        {
             return None;
         }
         Some(CtorUse { sum, variant, args })

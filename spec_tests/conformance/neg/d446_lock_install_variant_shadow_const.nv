@@ -1,0 +1,20 @@
+// EXPECT_COMPILE_ERROR E_LOCK_INSTALL_ALIAS
+
+module neg.d446_lock_install_variant_shadow_const
+
+import std.runtime.sync.{Mutex}
+
+type ConstShadowPayload value {
+    mut bytes [1]u8
+}
+
+#share
+type ConstShadowCell value priv {
+    ro lock Mutex
+    value ConstShadowPayload
+}
+
+const None ConstShadowPayload = { bytes: [1 as u8] }
+fn ConstShadowCell.new() -> ConstShadowCell => { lock: Mutex.new(), value: None } // nova:expect E_LOCK_INSTALL_ALIAS
+
+fn main() {}

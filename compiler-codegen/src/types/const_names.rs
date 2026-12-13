@@ -126,6 +126,10 @@ impl<'a> TypeCheckCtx<'a> {
         Some(imported)
     }
 
+    pub(super) fn has_visible_module_value(&self, name: &str, at: Span) -> bool {
+        self.module_value_decl(name, at).is_some_and(|decls| !decls.is_empty())
+    }
+
     /// The type of one module-level value, or `None` when it has none to give:
     /// unannotated with an untyped numeric/bool/char literal value (adaptive),
     /// or a value the checker cannot type.

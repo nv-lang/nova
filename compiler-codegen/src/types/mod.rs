@@ -11892,9 +11892,14 @@ impl<'a> TypeCheckCtx<'a> {
         }
         if e.id.is_set()
             && matches!(&e.kind, ExprKind::Ident(_) | ExprKind::Path(_) | ExprKind::Member { .. })
-            && self.is_unit_variant_value(e, scope)
         {
-            self.lock_unit_variants.borrow_mut().insert(e.id);
+            let is_unit_variant = self.is_unit_variant_value(e, scope);
+            let mut unit_variants = self.lock_unit_variants.borrow_mut();
+            if is_unit_variant {
+                unit_variants.insert(e.id);
+            } else {
+                unit_variants.remove(&e.id);
+            }
         }
         // Plan 172.1 (P67 literal-annotation): literal types are structurally determined —
         // annotate into the checker channel to eliminate P67_STRICT fall-through for literals.
@@ -27529,7 +27534,10 @@ impl<'a> TypeCheckCtx<'a> {
             }
             _ => return None,
         };
-        if scope.contains_key(owner) || scope.contains_key(&local_shadow_key(owner)) {
+        if scope.contains_key(owner)
+            || scope.contains_key(&local_shadow_key(owner))
+            || self.has_visible_module_value(owner, expr.span)
+        {
             return None;
         }
         let td = self.types_get_for_file(owner, expr.span.file_id)?;

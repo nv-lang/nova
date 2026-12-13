@@ -1,0 +1,20 @@
+// EXPECT_COMPILE_ERROR E_LOCK_INSTALL_ALIAS
+
+module neg.d446_lock_install_variant_shadow_ro
+
+import std.runtime.sync.{Mutex}
+
+type RoShadowPayload value {
+    mut bytes []u8
+}
+
+#share
+type RoShadowCell value priv {
+    ro lock Mutex
+    value Option[RoShadowPayload]
+}
+
+ro None Option[RoShadowPayload] = Some({ bytes: []u8.new() })
+fn RoShadowCell.new() -> RoShadowCell => { lock: Mutex.new(), value: None } // nova:expect E_LOCK_INSTALL_ALIAS
+
+fn main() {}

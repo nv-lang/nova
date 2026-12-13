@@ -15,8 +15,18 @@ type Cell value priv {
 }
 
 fn Cell.new() -> Cell => { lock: Mutex.new(), value: None }
+type InstallChoice enum InstallMissing | InstallPresent(Payload)
+
+#share
+type QualifiedCell value priv {
+    ro lock Mutex
+    value InstallChoice
+}
+
+fn QualifiedCell.new() -> QualifiedCell => { lock: Mutex.new(), value: InstallChoice.InstallMissing }
 
 fn main() Io {
     ro cell = Cell.new()
+    ro qualified = QualifiedCell.new()
     print("empty protected state ok")
 }
