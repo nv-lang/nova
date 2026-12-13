@@ -2398,6 +2398,9 @@ static inline NovaSelectReceiveStatus nova_select_receive_write_checked(
         }
     }
     nova_select_receive_unlock();
+    /* The publishing arm remains linked under its channel mutex. Even if
+     * the selector observes the result without parking, it must acquire
+     * that mutex to unlink before it can retire the frame or scope slot. */
     if (scope && slot >= 0) nova_sched_wake(scope, slot);
     return status;
 }

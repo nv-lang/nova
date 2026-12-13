@@ -804,6 +804,7 @@ typedef struct NovaSchedState {
     mco_coro**       parked_co_chunks[NOVA_SCHED_MAX_CHUNKS];      /* [c][o] */
     /* The registry's lock. 0 = free, 1 = held; zero-init by nova_alloc. */
     nova_atomic_int  wait_lock;
+    nova_atomic_int  grow_lock;            /* serializes chunk publication */
     int              capacity;            /* published slots = chunks_pub<<SHIFT */
 } NovaSchedState;
 
@@ -811,15 +812,18 @@ typedef struct NovaSchedState {
  * NOVA_WAIT_LOCK_SPINS run of CAS attempts, then the OS thread sleeps for a
  * tick before the next run -- a preempted holder is never spun against. */
 #define NOVA_WAIT_LOCK_SPINS 64
-static inline void nova_sched_wait_lock(NovaSchedState* st) {
+static inline void nova_sched_lock_word(nova_atomic_int* word) {
     for (int attempt = 0;; attempt++) {
         int32_t expected = 0;
-        if (__atomic_compare_exchange_n(&st->wait_lock, &expected, 1, false,
+        if (__atomic_compare_exchange_n(word, &expected, 1, false,
                                         __ATOMIC_ACQUIRE, __ATOMIC_ACQUIRE)) {
             return;
         }
         if (attempt >= NOVA_WAIT_LOCK_SPINS) uv_sleep(0);
     }
+}
+static inline void nova_sched_wait_lock(NovaSchedState* st) {
+    nova_sched_lock_word(&st->wait_lock);
 }
 static inline void nova_sched_wait_unlock(NovaSchedState* st) {
     __atomic_store_n(&st->wait_lock, 0, __ATOMIC_RELEASE);
@@ -864,22 +868,20 @@ static inline nova_bool nova_sched_parked_load(NovaSchedState* st, int slot) {
     return p ? (nova_bool)(__atomic_load_n(p, __ATOMIC_ACQUIRE) != NULL) : (nova_bool)0;
 }
 
-/* Plan 83-go-cmn Ф.1b followup [M-83.11-f1b-acquire-capacity]: ACQUIRE-read of
- * capacity for the `slot < capacity` accessor-guards. capacity is RELEASE-stored
- * LAST in nova_sched_grow_state (after every chunk publish), so an ACQUIRE-load
- * here establishes happens-before: a reader observing slot<capacity is
- * guaranteed the chunk for that slot is published → the accessor returns
- * non-NULL. On x86 TSO a plain read sufficed; on weak memory (ARM) the ACQUIRE
- * stops the accessor's chunk-ptr load being speculated ahead of the guard →
- * closes the theoretical NULL-deref window (clean crash, never torn-pointer). */
+/* Capacity is published after all three chunk directories. SC is also
+ * required for the wake-before-first-park handshake when an existing
+ * state must grow: a publisher that misses the new capacity precedes
+ * the selector's post-join SC predicate read. */
 static inline int nova_sched_cap_acq(NovaSchedState* st) {
-    return __atomic_load_n(&st->capacity, __ATOMIC_ACQUIRE);
+    return __atomic_load_n(&st->capacity, __ATOMIC_SEQ_CST);
 }
 
-/* O(1) lookup: pointer-deref. NULL = state ещё не allocated
- * (никто не park'ился в этом scope). */
+/* NULL means no scheduler state has been published. The SC load also
+ * closes the first-park handshake: a predicate publisher stores READY
+ * before checking this pointer, and the waiter publishes the pointer
+ * before its SC predicate recheck. Both sides cannot miss publication. */
 static inline NovaSchedState* nova_sched_find_state(NovaFiberQueue* scope) {
-    return scope ? scope->sched_state : NULL;
+    return scope ? __atomic_load_n(&scope->sched_state, __ATOMIC_SEQ_CST) : NULL;
 }
 
 /* Forward declarations: full implementations в sched.h (header-only).
@@ -1360,7 +1362,7 @@ static inline int nova_scope_alloc_slot(NovaFiberQueue* scope, mco_coro* co) {
     /* No free slot — grow arrays and take the next index. */
     if (scope->count >= scope->capacity) {
         nova_scope_grow(scope, scope->count + 1);
-        if (scope->sched_state) nova_sched_grow_state(scope, scope->capacity);
+        nova_sched_grow_state(scope, scope->capacity);
     }
     /* FIX 83.10.2: Write fibers[slot]=co (and all other slot fields) BEFORE
      * incrementing count. nova_runtime_cancel_worker_fibers reads count then
@@ -2728,9 +2730,7 @@ static inline void nova_fiber_spawn_into(NovaFiberQueue* q,
         nova_scope_grow(q, q->count + 1);
         /* Если sched_state allocated — он тоже grow'нется через
          * nova_sched_grow_state (capacity sync). */
-        if (q->sched_state) {
-            nova_sched_grow_state(q, q->capacity);
-        }
+        nova_sched_grow_state(q, q->capacity);
     }
     mco_desc desc = _NOVA_MCO_DESC_INIT(entry);
     desc.user_data = user;
@@ -3563,7 +3563,7 @@ static inline int nova_supervised_step(NovaFiberQueue* q) {
          * the fiber is 'alive, requeue-in-flight' — count it alive but DO resume
          * it (fall through), since in bootstrap supervised_step IS the dispatcher.
          * Only park_state==WAIT means genuinely-parked → skip+count. */
-        if (sched_st && i < sched_st->capacity && nova_sched_parked_load(sched_st, i)
+        if (sched_st && i < nova_sched_cap_acq(sched_st) && nova_sched_parked_load(sched_st, i)
             && (nova_park_state_load(co) == NOVA_PARK_WAIT
                 || nova_park_state_load(co) == NOVA_PARK_DESC)) {
             alive++;
@@ -3593,7 +3593,7 @@ static inline int nova_supervised_step(NovaFiberQueue* q) {
          * на следующий wake/resume. */
         if (ro.dead) {
             nova_fiber_state_store(co, NOVA_FIBER_STATE_DEAD);
-        } else if (sched_st && i < sched_st->capacity && nova_sched_parked_load(sched_st, i)
+        } else if (sched_st && i < nova_sched_cap_acq(sched_st) && nova_sched_parked_load(sched_st, i)
                    && (nova_park_state_load(co) == NOVA_PARK_WAIT
                        || nova_park_state_load(co) == NOVA_PARK_DESC)) {
             /* Fiber запарковался во время resume'а (WAIT/DESC). Its status is

@@ -560,9 +560,9 @@ void nova_runtime_dump_state(const char* reason) {
             wi, (void*)s, count,
             (int)nova_abool_load(&s->cancel_requested),
             (int)nova_aint_load(&s->pending_remote));
-        NovaSchedState* st = s->sched_state;
-        if (st && st->capacity > 0) {
-            int cap = st->capacity;
+        NovaSchedState* st = nova_sched_find_state(s);
+        int cap = st ? nova_sched_cap_acq(st) : 0;
+        if (cap > 0) {
             int show = cap < 128 ? cap : 128;
             fprintf(stderr, "[w.%d.parked  cap=%d] ", wi, cap);
             for (int i = 0; i < show; i++) {
@@ -645,8 +645,8 @@ void nova_runtime_dump_state(const char* reason) {
             (void*)sup->armed_sleeps_head,
             sup->first_error ? sup->first_error : "(null)");
         /* Show every slot — supervised's scope.fibers[] tracks completion */
-        NovaSchedState* sst = sup->sched_state;
-        int sup_cap = sst ? sst->capacity : 0;
+        NovaSchedState* sst = nova_sched_find_state(sup);
+        int sup_cap = sst ? nova_sched_cap_acq(sst) : 0;
         int sup_limit = sup_count < sup_cap ? sup_count : sup_cap;
         if (sup_limit > 256) sup_limit = 256;
         int alive_count = 0, dead_count = 0, null_count = 0;
@@ -741,9 +741,9 @@ bool nova_runtime_has_stuck_fibers(void) {
         NovaWorker* w = &_workers[wi];
         NovaFiberQueue* s = &w->scope;
         int count = (int)__atomic_load_n(&s->count, __ATOMIC_ACQUIRE);
-        NovaSchedState* st = s->sched_state;
-        if (!st || st->capacity <= 0) continue;
-        int cap = st->capacity;
+        NovaSchedState* st = nova_sched_find_state(s);
+        int cap = st ? nova_sched_cap_acq(st) : 0;
+        if (cap <= 0) continue;
         int detail_max = count < cap ? count : cap;
         for (int i = 0; i < detail_max; i++) {
             mco_coro* co = s->fibers ? s->fibers[i] : NULL;

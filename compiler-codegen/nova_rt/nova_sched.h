@@ -52,31 +52,13 @@ extern "C" {
 
 /* ─── Park/wake state allocation ──────────────────────────────── */
 
-/* Plan 22 Ф.7 / Plan 83-go-cmn Ф.1b: grow sched_state до new_cap.
- *
- * Ф.1b: NEVER realloc. Growth = ADD MISSING CHUNKS only. Existing chunks and
- * their elements are NEVER touched, so a concurrent reader holding
- * the address of a slot's element is never invalidated (this is what closes the torn-pointer
- * grow-vs-wake race — the old realloc + pointer-swap is deleted).
- *
- * BLOCKER 3 (concurrency): grow is NOT single-writer. nova_scope_alloc_slot
- * (fibers.h) holds slot_lock, but nova_fiber_spawn_into, nova_sched_get_state
- * and nova_sched_register_pending all grow WITHOUT slot_lock — two threads
- * can attempt to publish the SAME chunk index concurrently. We therefore
- * publish each chunk with a CAS (directory[c]: NULL → new_chunk). The CAS
- * winner's chunk becomes canonical; a loser frees its own freshly-allocated
- * chunk and uses the winner's. This makes chunk publication idempotent and
- * safe for concurrent growers without any lock. capacity is RELEASE-stored
- * AFTER all chunk pointers are published, so a reader observing slot<capacity
- * (with ACQUIRE in the accessor) is guaranteed to see a published, fully
- * zero-inited chunk. */
-static inline void nova_sched_grow_state(NovaFiberQueue* scope, int new_cap) {
-    if (!scope || !scope->sched_state) return;
-    NovaSchedState* st = scope->sched_state;
-    if (new_cap <= st->capacity) return;
-    /* Round target up to a whole number of chunks (keeps the old capacity-
-     * doubling spirit: capacity is always a multiple of CHUNK). */
-    int cap = st->capacity > 0 ? st->capacity : NOVA_SCOPE_INITIAL_CAP;
+/* Add missing chunks while the state is private or grow_lock is held.
+ * Existing element addresses never change. Publish capacity only after
+ * all three directories cover the new range. */
+static inline void nova_sched_grow_chunks(NovaSchedState* st, int new_cap) {
+    int previous = nova_sched_cap_acq(st);
+    if (new_cap <= previous) return;
+    int cap = previous > 0 ? previous : NOVA_SCOPE_INITIAL_CAP;
     while (cap < new_cap) cap *= 2;
     int needed_chunks = ((cap - 1) >> NOVA_SCHED_CHUNK_SHIFT) + 1;
     if (needed_chunks > NOVA_SCHED_MAX_CHUNKS) {
@@ -87,14 +69,7 @@ static inline void nova_sched_grow_state(NovaFiberQueue* scope, int new_cap) {
             NOVA_SCHED_MAX_CHUNKS * NOVA_SCHED_CHUNK);
         abort();
     }
-    /* Allocate + zero-init + CAS-publish any chunk index that is not yet
-     * published. We scan the whole [0, needed_chunks) range (not just from the
-     * current chunk count) so concurrent growers converge regardless of who
-     * published which index first. */
-    for (int c = 0; c < needed_chunks; c++) {
-        if (__atomic_load_n(&st->parked_co_chunks[c], __ATOMIC_ACQUIRE) != NULL) {
-            continue;  /* already published by us or a peer */
-        }
+    for (int c = previous >> NOVA_SCHED_CHUNK_SHIFT; c < needed_chunks; c++) {
         void**           nc_handle  = (void**)nova_alloc(sizeof(void*) * NOVA_SCHED_CHUNK);
         NovaSchedStopCb* nc_stop_cb = (NovaSchedStopCb*)nova_alloc(sizeof(NovaSchedStopCb) * NOVA_SCHED_CHUNK);
         /* Plan 83-go-cmn Ф.2: parked_co directory replaces the deleted pending_wake. */
@@ -108,61 +83,47 @@ static inline void nova_sched_grow_state(NovaFiberQueue* scope, int new_cap) {
             nc_stop_cb[o] = NULL;
             nc_pco[o]     = NULL;
         }
-        /* CAS-publish parked_co_chunks[c] first; that single index is the
-         * "ownership token" for this chunk index. Whoever wins it publishes
-         * its sibling chunks (handle/stop_cb) too. RELEASE on success
-         * so the zero-inited elements are visible to an ACQUIRE reader. */
-        void* expected_null = NULL;
-        if (__atomic_compare_exchange_n(
-                &st->parked_co_chunks[c], &expected_null, nc_pco,
-                false, __ATOMIC_RELEASE, __ATOMIC_ACQUIRE)) {
-            /* Won this chunk index: publish the 2 siblings (RELEASE). */
-            __atomic_store_n(&st->pending_handle_chunks[c], nc_handle, __ATOMIC_RELEASE);
-            __atomic_store_n(&st->pending_stop_cb_chunks[c], nc_stop_cb, __ATOMIC_RELEASE);
-        }
-        /* Lost the CAS (peer published first) OR sibling slots may already be
-         * populated by the winner: in either case our freshly-allocated
-         * chunks for this index are now redundant. They are plain nova_alloc
-         * (collectable) blocks with no remaining references → GC reclaims them;
-         * no explicit free needed (and nova_alloc has no matching free in this
-         * GC'd runtime). We simply drop them and let the published chunk win. */
+        __atomic_store_n(&st->pending_handle_chunks[c], nc_handle, __ATOMIC_RELEASE);
+        __atomic_store_n(&st->pending_stop_cb_chunks[c], nc_stop_cb, __ATOMIC_RELEASE);
+        __atomic_store_n(&st->parked_co_chunks[c], nc_pco, __ATOMIC_RELEASE);
     }
-    /* Publish capacity LAST (RELEASE) — pairs with the accessor's ACQUIRE +
-     * the caller's slot<capacity guard. capacity = published chunk count<<SHIFT
-     * can never exceed NOVA_SCHED_MAX_CHUNKS<<SHIFT by construction. */
-    __atomic_store_n(&st->capacity, needed_chunks << NOVA_SCHED_CHUNK_SHIFT, __ATOMIC_RELEASE);
+    /* The wake-side SC load also participates in the first-park handshake. */
+    __atomic_store_n(&st->capacity, needed_chunks << NOVA_SCHED_CHUNK_SHIFT, __ATOMIC_SEQ_CST);
 }
 
-/* Lookup-or-create state for given scope. Production-grade Ф.7: lazy
- * heap-alloc + arrays sized под scope.capacity (которая растёт через
- * nova_scope_grow + nova_sched_grow_state в spawn_into). */
+static inline void nova_sched_grow_state(NovaFiberQueue* scope, int new_cap) {
+    NovaSchedState* st = nova_sched_find_state(scope);
+    if (!st || new_cap <= nova_sched_cap_acq(st)) return;
+    nova_sched_lock_word(&st->grow_lock);
+    nova_sched_grow_chunks(st, new_cap);
+    __atomic_store_n(&st->grow_lock, 0, __ATOMIC_RELEASE);
+}
+
+/* Fully initialize a private candidate before one publisher installs it.
+ * The losing GC allocation is never shared. Read count, which is already
+ * published atomically, instead of racing scope capacity growth. */
 static inline NovaSchedState* nova_sched_get_state(NovaFiberQueue* scope) {
     if (!scope) return NULL;
-    if (scope->sched_state) return scope->sched_state;
+    NovaSchedState* existing = nova_sched_find_state(scope);
+    if (existing) return existing;
     NovaSchedState* st = (NovaSchedState*)nova_alloc(sizeof(NovaSchedState));
     if (!st) {
         fprintf(stderr, "nova: nova_sched_get_state: nova_alloc failed\n");
         abort();
     }
-    /* Ф.1b: NovaSchedState is nova_alloc'd (zeroed per alloc.h contract), so
-     * all chunk directories are already all-NULL, wait_lock == 0 and capacity==0. No
-     * explicit field init needed beyond documenting the invariant. */
-    scope->sched_state = st;
-    /* Grow до текущего scope.capacity (обычно ≥ NOVA_SCOPE_INITIAL_CAP). */
-    int target = scope->capacity > 0 ? scope->capacity : NOVA_SCOPE_INITIAL_CAP;
-    nova_sched_grow_state(scope, target);
-    return st;
+    int count = __atomic_load_n(&scope->count, __ATOMIC_ACQUIRE);
+    nova_sched_grow_chunks(st, count > NOVA_SCOPE_INITIAL_CAP ? count : NOVA_SCOPE_INITIAL_CAP);
+    if (__atomic_compare_exchange_n(&scope->sched_state, &existing, st,
+                                    false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {
+        return st;
+    }
+    return existing;
 }
 
-/* Drop state for scope. Production: no-op — GC автоматически соберёт
- * state когда NovaFiberQueue станет unreachable (после supervised_run
- * exit'а). Оставлена как API surface для будущей M:N миграции, где
- * eager-drop может быть полезен. */
+/* Called after scope waits, token delivery and driver jobs are drained.
+ * GC owns the detached state and its chunks. */
 static inline void nova_sched_drop_state(NovaFiberQueue* scope) {
-    /* GC handles это автоматически. Если scope живёт в stack-allocated
-     * NovaFiberQueue (как в emit_c для supervised), sched_state живёт
-     * на managed heap и GC соберёт когда scope-stack-frame uniwind'ит. */
-    if (scope) scope->sched_state = NULL;
+    if (scope) __atomic_store_n(&scope->sched_state, NULL, __ATOMIC_RELEASE);
 }
 
 /* ─── Park / wake ─────────────────────────────────────────────── */
@@ -781,6 +742,7 @@ static inline void nova_gopark(void (*unlock_fn)(void*), void* unlock_arg,
  * same fiber: the cell then names nobody. */
 static inline void _nova_park_join(NovaFiberQueue* scope, int slot, mco_coro* co) {
     NovaSchedState* st = nova_sched_get_state(scope);
+    if (slot >= nova_sched_cap_acq(st)) nova_sched_grow_state(scope, slot + 1);
     if (slot < nova_sched_cap_acq(st)) {
         mco_coro** cell = nova_sched_parked_co_at(st, slot);
         if (cell) {
@@ -1510,7 +1472,7 @@ static inline void nova_sched_register_pending(NovaFiberQueue* scope, int slot,
                                                 NovaSchedStopCb stop_cb) {
     if (!scope || slot < 0) return;
     NovaSchedState* st = nova_sched_get_state(scope);
-    if (slot >= st->capacity) {
+    if (slot >= nova_sched_cap_acq(st)) {
         nova_sched_grow_state(scope, slot + 1);
     }
     /* Write handle BEFORE stop_cb with SEQ_CST so the mfence/xchg on x86
