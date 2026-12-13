@@ -5,7 +5,7 @@ use super::{FieldRole, Projection, SlotContract};
 use crate::types::{consume_join2, VarState};
 
 use crate::ast::{
-    ArrayElem, Block, CallArg, ClosureBody, ElseBranch, Expr, ExprId, ExprKind, FnBody,
+    ArrayElem, BinOp, Block, CallArg, ClosureBody, ElseBranch, Expr, ExprId, ExprKind, FnBody,
     FnDecl, InterpStrPart, Item, MapElem, MatchArmBody, Module, ParamIsolation, Pattern,
     SelectOp, Stmt, Trailing,
 };
@@ -575,6 +575,35 @@ impl Body<'_, '_, '_> {
             && args.iter().all(|arg| self.independently_readable(arg, site.span, &mut HashSet::new()))
     }
 
+    fn unit_sum_declaration(&self, operand: &Expr) -> Option<Span> {
+        let ResolvedType::Named { name, args, module } =
+            self.program.types.get(&operand.id)?.peel_view()
+        else {
+            return None;
+        };
+        if !args.is_empty() || !module.is_empty() {
+            return None;
+        }
+        let ctx = self.program.declarations_by_name;
+        // A bare resolved name can lose its import identity. Also, the
+        // emitter can select @equal or @compare without a callee entry.
+        if ctx.colliding_type_names.contains(name)
+            || ctx.method_overloads(name, "equal").is_some()
+            || ctx.method_overloads(name, "compare").is_some()
+        {
+            return None;
+        }
+        let decl = ctx.types_get_for_file(name, operand.span.file_id)?;
+        match &decl.kind {
+            crate::ast::TypeDeclKind::Sum(variants)
+                if variants.iter().all(|variant| matches!(variant.kind, crate::ast::SumVariantKind::Unit)) =>
+            {
+                Some(decl.span)
+            }
+            _ => None,
+        }
+    }
+
     fn expr(&mut self, expr: &Expr, locals: &mut Bindings) -> Origins {
         if self.program.unit_variants.contains(&expr.id) {
             return Origins::new();
@@ -814,12 +843,28 @@ impl Body<'_, '_, '_> {
             }
             ExprKind::Block(block) | ExprKind::Forbid { body: block, .. }
             | ExprKind::Realtime { body: block, .. } => self.block(block, locals),
-            ExprKind::Binary { left, right, .. } => {
+            ExprKind::Binary { op: BinOp::And | BinOp::Or, left, right } => {
+                self.expr(left, locals);
+                let mut evaluated = locals.clone();
+                self.expr(right, &mut evaluated);
+                Self::merge(locals, &evaluated);
+                Origins::new()
+            }
+            ExprKind::Binary { op, left, right } => {
                 let mut value = self.expr(left, locals);
                 value.extend(self.expr(right, locals));
-                // A user-defined operator may retain its operands.
-                self.summary.retained.extend(&value);
-                value
+                // Equality of a payload-free sum compares the tag only.
+                if matches!(op, BinOp::Eq | BinOp::Neq)
+                    && !self.program.callees.contains_key(&expr.id)
+                    && self.unit_sum_declaration(left)
+                        .is_some_and(|decl| self.unit_sum_declaration(right) == Some(decl))
+                {
+                    Origins::new()
+                } else {
+                    // Other operators may call code that retains their operands.
+                    self.summary.retained.extend(&value);
+                    value
+                }
             }
             ExprKind::Coalesce(left, right) => {
                 let mut value = self.expr(left, locals);

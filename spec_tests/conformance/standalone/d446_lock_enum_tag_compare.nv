@@ -1,0 +1,43 @@
+// EXPECT_STDOUT protected enum comparison ok
+
+module standalone.d446_lock_enum_tag_compare
+
+import std.runtime.sync.{Mutex}
+
+type Phase enum Waiting | Finished
+
+#share
+type State value priv {
+    ro lock Mutex
+    phase Phase
+}
+
+fn State.new() -> State => { lock: Mutex.new(), phase: Phase.Waiting }
+
+fn matches_tag(phase Phase, candidate Phase, enabled bool) -> bool => enabled && phase == candidate
+
+fn differs_tag(phase Phase, candidate Phase, skip bool) -> bool => skip || phase != candidate
+
+fn State @matches_phase(candidate Phase, enabled bool) -> bool {
+    consume guard = @lock.lock()
+    ro result = matches_tag(@phase, candidate, enabled)
+    guard.unlock()
+    result
+}
+
+fn State @differs_or_skips(candidate Phase, skip bool) -> bool {
+    consume guard = @lock.lock()
+    ro result = differs_tag(@phase, candidate, skip)
+    guard.unlock()
+    result
+}
+
+fn main() Io {
+    ro state = State.new()
+    assert(state.matches_phase(Phase.Waiting, true))
+    assert(!state.matches_phase(Phase.Waiting, false))
+    assert(!state.differs_or_skips(Phase.Waiting, false))
+    assert(state.differs_or_skips(Phase.Waiting, true))
+    assert(state.differs_or_skips(Phase.Finished, false))
+    print("protected enum comparison ok")
+}

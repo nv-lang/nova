@@ -1,0 +1,22 @@
+module d446_lock_enum_operator_dispatch.providers
+
+export type CustomEqual enum EqualReady | EqualBusy
+
+export fn CustomEqual @equal(other CustomEqual) -> bool {
+    assert(!(other is CustomEqual.EqualBusy))
+    true
+}
+
+export type CustomCompare enum CompareReady | CompareBusy
+
+export fn CustomCompare @compare(other CustomCompare) -> int {
+    assert(!(other is CustomCompare.CompareBusy))
+    0
+}
+
+export type CollisionTag enum RemoteReady | RemoteBusy
+
+test "custom comparison methods differ from structural tags" {
+    assert(CustomEqual.EqualBusy.equal(CustomEqual.EqualReady))
+    assert(CustomCompare.CompareBusy.compare(CustomCompare.CompareReady) == 0)
+}
