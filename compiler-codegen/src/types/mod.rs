@@ -4600,6 +4600,7 @@ struct TypeCheckCtx<'a> {
     stdlib_files: &'a HashMap<crate::diag::FileId, std::path::PathBuf>,
     lock_projections: std::cell::RefCell<HashMap<crate::ast::ExprId, lock_isolation::Projection>>,
     lock_initializers: std::cell::RefCell<HashMap<crate::ast::ExprId, Vec<bool>>>,
+    lock_unit_variants: std::cell::RefCell<HashSet<crate::ast::ExprId>>,
     lock_iteration_elements: std::cell::RefCell<HashMap<crate::ast::ExprId, ResolvedType>>,
     lock_call_slots: std::cell::RefCell<HashMap<crate::ast::ExprId, lock_isolation::SlotContract>>,
     lock_callback_bodies: std::cell::RefCell<HashMap<Span, FnDecl>>,
@@ -5618,6 +5619,7 @@ impl<'a> TypeCheckCtx<'a> {
             stdlib_files: &module.stdlib_files,
             lock_projections: std::cell::RefCell::new(HashMap::new()),
             lock_initializers: std::cell::RefCell::new(HashMap::new()),
+            lock_unit_variants: std::cell::RefCell::new(HashSet::new()),
             lock_iteration_elements: std::cell::RefCell::new(HashMap::new()),
             lock_call_slots: std::cell::RefCell::new(HashMap::new()),
             lock_callback_bodies: std::cell::RefCell::new(HashMap::new()),
@@ -11887,6 +11889,12 @@ impl<'a> TypeCheckCtx<'a> {
                     }
                 }
             }
+        }
+        if e.id.is_set()
+            && matches!(&e.kind, ExprKind::Ident(_) | ExprKind::Path(_) | ExprKind::Member { .. })
+            && self.is_unit_variant_value(e, scope)
+        {
+            self.lock_unit_variants.borrow_mut().insert(e.id);
         }
         // Plan 172.1 (P67 literal-annotation): literal types are structurally determined —
         // annotate into the checker channel to eliminate P67_STRICT fall-through for literals.

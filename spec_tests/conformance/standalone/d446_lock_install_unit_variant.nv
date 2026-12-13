@@ -1,0 +1,22 @@
+// EXPECT_STDOUT empty protected state ok
+
+module standalone.d446_lock_install_unit_variant
+
+import std.runtime.sync.{Mutex}
+
+type Payload value {
+    mut bytes []u8
+}
+
+#share
+type Cell value priv {
+    ro lock Mutex
+    value Option[Payload]
+}
+
+fn Cell.new() -> Cell => { lock: Mutex.new(), value: None }
+
+fn main() Io {
+    ro cell = Cell.new()
+    print("empty protected state ok")
+}
