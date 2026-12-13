@@ -6007,6 +6007,31 @@ impl<'a> TypeCheckCtx<'a> {
         ends_with(dir)
     }
 
+    /// Resolve a named fn type at its written reference, including references
+    /// inside the declaration reached while following an alias chain.
+    fn fn_type_decl_at(&self, name: &str, at: Span) -> Option<&'a TypeDecl> {
+        if !self.colliding_type_names.contains(name) || at == Span::dummy() {
+            return self.types_get_here(name);
+        }
+        let Some(import) = self.import_alias_refs.get(&at).filter(|r| r.name == name) else {
+            return self.types_get_for_file(name, at.file_id);
+        };
+        let modules = self.file_modules.borrow();
+        let candidates = self.file_local_types.iter().filter_map(|(file, types)| {
+            types.get(name).copied().map(|decl| (file, decl))
+        });
+        // A physical match distinguishes modules with the same declared name.
+        let mut matches = candidates.clone().filter(|(file, _)| {
+            self.file_paths.get(file).is_some_and(|path| Self::path_matches_import(path, &import.path))
+        });
+        if let Some((_, decl)) = matches.next() {
+            return matches.next().is_none().then_some(decl);
+        }
+        let mut matches = candidates.filter(|(file, _)| modules.get(file) == Some(&import.path));
+        let (_, decl) = matches.next()?;
+        matches.next().is_none().then_some(decl)
+    }
+
     /// Plan 162.1 Step 2: returns `true` if `name` is a known free function in
     /// either:
     /// (a) `fn_decls` (free functions already merged into this module),
@@ -6031,9 +6056,9 @@ impl<'a> TypeCheckCtx<'a> {
             TypeRef::Readonly(inner, _) | TypeRef::Mut(inner, _) | TypeRef::Uninit(inner, _) => {
                 self.resolve_fn_newtype_typeref(inner)
             }
-            TypeRef::Named { path, generics, .. } if generics.is_empty() => {
+            TypeRef::Named { path, generics, span } if generics.is_empty() => {
                 let name = path.last()?;
-                match &self.types_get_here(name)?.kind {
+                match &self.fn_type_decl_at(name, *span)?.kind {
                     TypeDeclKind::Newtype(inner) | TypeDeclKind::Alias(inner) => {
                         self.resolve_fn_newtype_typeref(inner)
                     }
@@ -25427,9 +25452,9 @@ impl<'a> TypeCheckCtx<'a> {
             | TypeRef::Uninit(inner, _)
             | TypeRef::Ref(inner, _)
             | TypeRef::Pointer(inner, _) => self.typeref_is_func_compatible_depth(inner, depth + 1),
-            TypeRef::Named { path, generics, .. } if generics.is_empty() => {
+            TypeRef::Named { path, generics, span } if generics.is_empty() => {
                 let Some(n) = path.last() else { return false; };
-                match self.types_get_here(n).map(|td| &td.kind) {
+                match self.fn_type_decl_at(n, *span).map(|td| &td.kind) {
                     Some(TypeDeclKind::Newtype(inner)) | Some(TypeDeclKind::Alias(inner)) => {
                         self.typeref_is_func_compatible_depth(inner, depth + 1)
                     }
@@ -25484,9 +25509,9 @@ impl<'a> TypeCheckCtx<'a> {
             | TypeRef::Uninit(inner, _)
             | TypeRef::Ref(inner, _)
             | TypeRef::Pointer(inner, _) => self.peel_func_return_depth(inner, depth + 1),
-            TypeRef::Named { path, generics, .. } if generics.is_empty() => {
+            TypeRef::Named { path, generics, span } if generics.is_empty() => {
                 let n = path.last()?;
-                match self.types_get_here(n).map(|td| &td.kind) {
+                match self.fn_type_decl_at(n, *span).map(|td| &td.kind) {
                     Some(TypeDeclKind::Newtype(inner)) | Some(TypeDeclKind::Alias(inner)) => {
                         self.peel_func_return_depth(inner, depth + 1)
                     }
@@ -25601,9 +25626,9 @@ impl<'a> TypeCheckCtx<'a> {
             | TypeRef::Uninit(inner, _)
             | TypeRef::Ref(inner, _)
             | TypeRef::Pointer(inner, _) => self.peel_func_shape_depth(inner, depth + 1),
-            TypeRef::Named { path, generics, .. } if generics.is_empty() => {
+            TypeRef::Named { path, generics, span } if generics.is_empty() => {
                 let n = path.last()?;
-                match self.types_get_here(n).map(|td| &td.kind) {
+                match self.fn_type_decl_at(n, *span).map(|td| &td.kind) {
                     Some(TypeDeclKind::Newtype(inner)) | Some(TypeDeclKind::Alias(inner)) => {
                         self.peel_func_shape_depth(inner, depth + 1)
                     }
