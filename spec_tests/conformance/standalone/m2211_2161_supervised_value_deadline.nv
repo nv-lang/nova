@@ -23,12 +23,19 @@ fn main() {
     assert(generic_missing == None)
     println("generic reply timed out")
 
+    ro start = Chan[int].new(1)
     ro ready = Channel[int].new(1)
-    ro answer = supervised(timeout: 1000.to_millis()) {
+    ro sent = supervised(timeout: 1000.to_millis()) {
         spawn {
-            ro sent = ready.tx.send(42)
+            assert(start.rx.recv() == Some(1))
+            assert(ready.tx.send(42))
         }
-        ready.rx.try_recv()
+        // The child cannot reply until the value-producing tail runs.
+        start.tx.send(1)
     }
+    assert(sent)
+    // This nonblocking read succeeds because supervised has joined the child.
+    ro answer = ready.rx.try_recv()
+    assert(answer == Some(42))
     println("child reply after join: ${answer.unwrap()}")
 }

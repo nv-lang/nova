@@ -1,5 +1,9 @@
 // Plan 173.1 Ф.1 smoke: supervised{} — value-expression.
 module spec_tests.conformance
+
+import std.concurrency.nvchan.{Chan}
+import std.time.duration
+
 test "supervised trailing value propagates" {
     ro v = supervised {
         42
@@ -14,15 +18,31 @@ test "supervised void-form (no trailing) still unit" {
     }
 }
 
-test "supervised value after spawn join" {
+fn supervised_smoke_release_children(start ChanTx[int], before int) -> int {
+    assert(start.send(1))
+    assert(start.send(1))
+    before
+}
+
+test "supervised saves the tail value before joining children" {
     // D415: голый mut-захват = E_CONCURRENT_MUT_CAPTURE; аккумулятор — #share-тип.
     mut acc = AtomicInt.new(0)
-    ro v = supervised {
-        spawn { acc.fetch_add(1) }
-        spawn { acc.fetch_add(1) }
-        acc.load()
+    ro start = Chan[int].new(2)
+    ro v = supervised(timeout: 2000.to_millis()) {
+        spawn {
+            assert(start.rx.recv() == Some(1))
+            acc.fetch_add(1)
+        }
+        spawn {
+            assert(start.rx.recv() == Some(1))
+            acc.fetch_add(1)
+        }
+        // D414: take the snapshot before letting either child increment.
+        supervised_smoke_release_children(start.tx, acc.load())
     }
-    assert(v == 2)
+    assert(v == 0)
+    // The returned value is the snapshot. The children have joined by now.
+    assert(acc.load() == 2)
 }
 
 test "supervised nested value" {
