@@ -111,6 +111,42 @@ static void receive_catalogue(void) {
            == NOVA_SELECT_RECEIVE_OK, "close the replacement frame");
 }
 
+static void send_catalogue(void) {
+    const uint64_t id = 43;
+    uint64_t generation = 0;
+    int64_t frame = 71;
+    int64_t copy = 0;
+    nova_int decision = -1;
+    NovaSelectReceiveArbiter arbiter = {&decision, NULL, -1, NULL, NULL};
+    const NovaSelectReceiveArm arm = {0, sizeof(frame), "test.int", NOVA_SELECT_ARM_NEW, true};
+    ASSERT(nova_select_receive_open(id, &frame, sizeof(frame), &arm, 1, &generation, arbiter)
+           == NOVA_SELECT_RECEIVE_OK, "open a typed send cell");
+    ASSERT(nova_select_receive_link(id, generation, 0, "test.int", sizeof(frame))
+           == NOVA_SELECT_RECEIVE_BAD_TYPE, "reject a receive registration for a send cell");
+    ASSERT(nova_select_link(id, generation, 0, "test.int", sizeof(frame), true)
+           == NOVA_SELECT_RECEIVE_OK, "link a typed send cell");
+    ASSERT(nova_select_send_copy(id, generation, 0, &copy, sizeof(copy))
+           == NOVA_SELECT_RECEIVE_NOT_RESERVED, "reject a send copy without reservation");
+    ASSERT(nova_select_receive_claim(id, generation, 0) == NOVA_SELECT_RECEIVE_OK,
+           "reserve the linked send");
+    ASSERT(nova_select_send_copy(id, generation, 0, &copy, sizeof(copy))
+           == NOVA_SELECT_RECEIVE_OK && copy == 71, "copy the selected send cell");
+    ASSERT(nova_select_receive_retry(id, generation, 0)
+           == NOVA_SELECT_RECEIVE_OK && frame == 71 && decision == -1, "rollback preserves send payload");
+    ASSERT(nova_select_receive_claim(id, generation, 0) == NOVA_SELECT_RECEIVE_OK,
+           "reserve the same send again");
+    ASSERT(nova_select_send_copy(id, generation, 0, &copy, sizeof(copy))
+           == NOVA_SELECT_RECEIVE_OK && copy == 71, "copy the same payload after retry");
+    ASSERT(nova_select_receive_write_checked(id, generation, 0, NULL, NULL, 0, true, true)
+           == NOVA_SELECT_RECEIVE_OK && decision == 1 && frame == 0, "publish and clear the send cell");
+    ASSERT(nova_select_receive_write_checked(id, generation, 0, NULL, NULL, 0, true, true)
+           == NOVA_SELECT_RECEIVE_ALREADY_PUBLISHED, "reject duplicate send publication");
+    ASSERT(nova_select_receive_unlink(id, generation, 0) == NOVA_SELECT_RECEIVE_OK,
+           "retire the completed send");
+    ASSERT(nova_select_receive_close(id, generation) == NOVA_SELECT_RECEIVE_OK,
+           "close the send registration");
+}
+
 int main(void) {
     /* Off-fiber by construction: main(), no scheduler, no coroutine. */
     if (mco_running() != NULL) {
@@ -144,6 +180,7 @@ int main(void) {
            "give(NULL) is a no-op");
 
     receive_catalogue();
+    send_catalogue();
 
     printf("%s: %d checks, %d failed\n",
            _failed ? "FAIL" : "PASS", _total, _failed);

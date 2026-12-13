@@ -1850,6 +1850,7 @@ typedef struct {
     size_t size;
     const char* type;
     NovaSelectReceiveArmState state;
+    bool send;
 } NovaSelectReceiveArm;
 
 typedef struct {
@@ -1958,8 +1959,8 @@ static inline bool nova_select_receive_type_matches(
 
 /* Check the channel's concrete element type before installing the waiter.
  * The channel must keep its own mutex from this call through list insertion. */
-static inline NovaSelectReceiveStatus nova_select_receive_link(
-        uint64_t id, uint64_t generation, size_t arm, const char* type, size_t size) {
+static inline NovaSelectReceiveStatus nova_select_link(
+        uint64_t id, uint64_t generation, size_t arm, const char* type, size_t size, bool send) {
     nova_select_receive_lock();
     NovaSelectReceiveRegistration* registration = *nova_select_receive_find(id);
     NovaSelectReceiveStatus status = NOVA_SELECT_RECEIVE_STALE;
@@ -1971,7 +1972,7 @@ static inline NovaSelectReceiveStatus nova_select_receive_link(
                 status = NOVA_SELECT_RECEIVE_RETIRED;
             } else if (target->state == NOVA_SELECT_ARM_LINKED) {
                 status = NOVA_SELECT_RECEIVE_ALREADY_LINKED;
-            } else if (!nova_select_receive_type_matches(target, type, size)) {
+            } else if (target->send != send || !nova_select_receive_type_matches(target, type, size)) {
                 status = NOVA_SELECT_RECEIVE_BAD_TYPE;
             } else {
                 target->state = NOVA_SELECT_ARM_LINKED;
@@ -1981,6 +1982,11 @@ static inline NovaSelectReceiveStatus nova_select_receive_link(
     }
     nova_select_receive_unlock();
     return status;
+}
+
+static inline NovaSelectReceiveStatus nova_select_receive_link(
+        uint64_t id, uint64_t generation, size_t arm, const char* type, size_t size) {
+    return nova_select_link(id, generation, arm, type, size, false);
 }
 
 static inline NovaSelectReceiveStatus nova_select_receive_unlink(
@@ -2055,7 +2061,7 @@ static inline NovaSelectReceiveStatus nova_select_receive_retry(
  * must finish or release its reservation before releasing the channel mutex. */
 static inline NovaSelectReceiveStatus nova_select_receive_write_checked(
         uint64_t id, uint64_t generation, size_t arm, const char* type,
-        const void* value, size_t size, bool linked_type) {
+        const void* value, size_t size, bool linked_type, bool send) {
     nova_select_receive_lock();
     NovaSelectReceiveRegistration* registration = *nova_select_receive_find(id);
     NovaSelectReceiveStatus status = NOVA_SELECT_RECEIVE_STALE;
@@ -2068,16 +2074,22 @@ static inline NovaSelectReceiveStatus nova_select_receive_write_checked(
             nova_int reserved = 2 * (nova_int)arm;
             if (target->state != NOVA_SELECT_ARM_LINKED) {
                 status = NOVA_SELECT_RECEIVE_NOT_LINKED;
-            } else if ((size && !value) ||
-                       (linked_type ? target->size != size :
-                           !nova_select_receive_type_matches(target, type, size))) {
+            } else if (target->send != send ||
+                       (!send && ((size && !value) ||
+                           (linked_type ? target->size != size :
+                               !nova_select_receive_type_matches(target, type, size))))) {
                 status = NOVA_SELECT_RECEIVE_BAD_TYPE;
             } else if (registration->published) {
                 status = NOVA_SELECT_RECEIVE_ALREADY_PUBLISHED;
             } else if (__atomic_load_n(registration->arbiter.state, __ATOMIC_SEQ_CST) != reserved) {
                 status = NOVA_SELECT_RECEIVE_NOT_RESERVED;
             } else {
-                if (size) memcpy((unsigned char*)registration->frame + target->offset, value, size);
+                unsigned char* payload = (unsigned char*)registration->frame + target->offset;
+                if (send) {
+                    memset(payload, 0, target->size);
+                } else if (size) {
+                    memcpy(payload, value, size);
+                }
                 registration->published = true;
                 scope = registration->arbiter.scope;
                 slot = registration->arbiter.slot;
@@ -2094,7 +2106,34 @@ static inline NovaSelectReceiveStatus nova_select_receive_write_checked(
 static inline NovaSelectReceiveStatus nova_select_receive_write(
         uint64_t id, uint64_t generation, size_t arm, const char* type,
         const void* value, size_t size) {
-    return nova_select_receive_write_checked(id, generation, arm, type, value, size, false);
+    return nova_select_receive_write_checked(id, generation, arm, type, value, size, false, false);
+}
+
+/* Copy the selected send cell into caller-owned storage. A failed ring
+ * insertion leaves the source cell intact for retry. */
+static inline NovaSelectReceiveStatus nova_select_send_copy(
+        uint64_t id, uint64_t generation, size_t arm, void* value, size_t size) {
+    nova_select_receive_lock();
+    NovaSelectReceiveRegistration* r = *nova_select_receive_find(id);
+    NovaSelectReceiveStatus status = NOVA_SELECT_RECEIVE_STALE;
+    if (r && r->generation == generation) {
+        status = NOVA_SELECT_RECEIVE_BAD_ARM;
+        if (arm < r->arm_count) {
+            const NovaSelectReceiveArm* target = &r->arms[arm];
+            if (target->state != NOVA_SELECT_ARM_LINKED) {
+                status = NOVA_SELECT_RECEIVE_NOT_LINKED;
+            } else if (!target->send || target->size != size || (size && !value)) {
+                status = NOVA_SELECT_RECEIVE_BAD_TYPE;
+            } else if (__atomic_load_n(r->arbiter.state, __ATOMIC_SEQ_CST) != 2 * (nova_int)arm) {
+                status = NOVA_SELECT_RECEIVE_NOT_RESERVED;
+            } else {
+                if (size) memcpy(value, (unsigned char*)r->frame + target->offset, size);
+                status = NOVA_SELECT_RECEIVE_OK;
+            }
+        }
+    }
+    nova_select_receive_unlock();
+    return status;
 }
 
 static inline NovaSelectReceiveStatus nova_select_receive_close(uint64_t id, uint64_t generation) {
@@ -2132,6 +2171,9 @@ static inline nova_unit nova_select_receive_close_if_open(nova_int id, nova_int 
 /* Private compiler/stdlib ABI. Status mismatches indicate a broken lowering,
  * not a normal select miss. No pointer into a registered frame is returned. */
 extern nova_int nvchan_catalogue_link(nova_int id, nova_int gen, nova_int arm, const nova_byte* type, nova_int size);
+extern nova_int nvchan_catalogue_link_send(nova_int id, nova_int gen, nova_int arm, const nova_byte* type, nova_int size);
+extern nova_int nvchan_catalogue_copy_send(nova_int id, nova_int gen, nova_int arm, nova_byte* value, nova_int size);
+extern nova_int nvchan_catalogue_publish_send(nova_int id, nova_int gen, nova_int arm);
 extern nova_int nvchan_catalogue_unlink(nova_int id, nova_int gen, nova_int arm);
 extern nova_bool nvchan_catalogue_claim(nova_int id, nova_int gen, nova_int arm);
 extern nova_int nvchan_catalogue_retry(nova_int id, nova_int gen, nova_int arm);

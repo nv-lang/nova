@@ -118,6 +118,7 @@
 
 module concurrency.nvchan
 
+import std.runtime.raw_mem.{RawMem}
 import std.runtime.sync.{AtomicInt, AtomicIntCell, Condvar, Mutex, WakeToken}
 import std.runtime.sync.{fiber_wake_token, fiber_wake, fiber_park_until}
 import std.time.duration.{Duration}
@@ -286,10 +287,10 @@ type SelectRecv {
 }
 
 /// A registered send arm. The channel owns the record until unlink.
-type SelectSend[T] {
-    ro sel SelectSlot
+type SelectSend {
+    ro registration int
+    ro generation int
     ro arm int
-    mut val Option[T]
     mut fired bool
 }
 
@@ -464,6 +465,9 @@ export fn SelectArms mut @finish(probed int, dead int, has_default bool) -> int 
 // ── receive arms ─────────────────────────────────────────────────────────
 
 extern "C" fn nvchan_catalogue_link(id int, generation int, arm int, type_name *u8, size int) -> int
+extern "C" fn nvchan_catalogue_link_send(id int, generation int, arm int, type_name *u8, size int) -> int
+extern "C" fn nvchan_catalogue_copy_send(id int, generation int, arm int, value *mut u8, size int) -> int
+extern "C" fn nvchan_catalogue_publish_send(id int, generation int, arm int) -> int
 extern "C" fn nvchan_catalogue_unlink(id int, generation int, arm int) -> int
 extern "C" fn nvchan_catalogue_claim(id int, generation int, arm int) -> bool
 extern "C" fn nvchan_catalogue_retry(id int, generation int, arm int) -> int
@@ -874,27 +878,28 @@ fn Chan[T] mut @select_fire_recv() -> () {
 // ── send arms ────────────────────────────────────────────────────────────
 /// Try a send without registering a waiter.
 export fn ChanTx[T] @fire_send(arms SelectArms, arm int, value T) -> int =>
-    select_send_arm(arms.sel, arm, value, @ch, false)
+    select_send_arm(arms.sel, arm, value, @ch, 0, 0 as *u8)
 
 /// Send now or register a channel-owned send arm.
-export fn ChanTx[T] @probe_send(arms SelectArms, arm int, value T) -> int =>
-    select_send_arm(arms.sel, arm, value, @ch, true)
+export fn ChanTx[T] @probe_send(arms SelectArms, arm int, value T, generation int, type_name *u8) -> int =>
+    select_send_arm(arms.sel, arm, value, @ch, generation, type_name)
 
-fn select_send_arm[T](sel SelectSlot, arm int, value T, channel Chan[T], register bool) -> int {
+fn select_send_arm[T](sel SelectSlot, arm int, value T, channel Chan[T], generation int, type_name *u8) -> int {
     mut ch = channel
     consume guard = ch.mutex.lock()
     ch.arms_n.fetch_add(1)
     mut result = SELECT_PENDING
     if ch.closed.load() {
-        if register {
+        if generation != 0 {
             sel.note_dead()
         }
         result = SELECT_DEAD
     } else if ch.select_offer_send(sel, arm, value, false) {
         result = arm
-    } else if register {
-        ro waiter SelectSend[T] = { sel, arm, val: Some(value), fired: false }
-        ch.send_waiters.push(waiter)
+    } else if generation != 0 {
+        ro registration = sel.registration
+        ro _ = nvchan_catalogue_link_send(registration, generation, arm, type_name, size_of[T]())
+        ch.send_waiters.push(SelectSend { registration, generation, arm, fired: false })
         result = SELECT_WAITING
         if ch.parked_recv.load() > 0 {
             ch.not_empty.notify_one()
@@ -924,14 +929,14 @@ fn Chan[T] mut @select_settle_dead() -> () {
         mut w = @send_waiters[k]
         if !w.fired && @closed.load() {
             w.fired = true
-            w.sel.note_dead()
+            ro _ = nvchan_catalogue_dead(w.registration, w.generation, w.arm)
         }
         k += 1
     }
 }
 
 /// Release an enabled send arm before leaving the select frame.
-export fn ChanTx[T] @leave_select(arms SelectArms, arm int, linked bool, _won int) -> () {
+export fn ChanTx[T] @leave_select(arms SelectArms, arm int, linked bool, _won int, generation int) -> () {
     if linked {
         mut ch = @ch
         consume guard = ch.mutex.lock()
@@ -939,7 +944,8 @@ export fn ChanTx[T] @leave_select(arms SelectArms, arm int, linked bool, _won in
         ro count = ch.send_waiters.len()
         for i in 0..count {
             ro waiter = ch.send_waiters[i]
-            if waiter.sel.registration == registration && waiter.arm == arm {
+            if waiter.registration == registration && waiter.generation == generation && waiter.arm == arm {
+                ro _ = nvchan_catalogue_unlink(registration, generation, arm)
                 ro _ = ch.send_waiters.remove(i)
                 ch.arms_n.fetch_sub(1)
                 break
@@ -965,18 +971,38 @@ fn Chan[T] mut @select_offer_send(sel SelectSlot, arm int, value T, wake bool) -
     true
 }
 
+// Copy from the typed frame while the decision is reserved. The raw read
+// uses staging owned by this invocation and never exposes frame storage.
+fn catalogue_copy_send[T](id int, generation int, arm int) -> T {
+    unsafe {
+        ro size = size_of[T]()
+        ro storage = RawMem.alloc(size)
+        ro _ = nvchan_catalogue_copy_send(id, generation, arm, storage, size)
+        ro data = storage as *T
+        data.read_at(0)
+    }
+}
+
 /// A freed slot goes to the first waiting send arm.
 fn Chan[T] mut @select_fill_send() -> () {
     mut i = 0
     while i < @send_waiters.len() {
         mut w = @send_waiters[i]
-        if !w.fired {
-            ro value = w.val ?? panic("select: send arm without a value")
-            w.val = None
-            if @select_offer_send(w.sel, w.arm, value, true) {
-                w.fired = true
-            } else {
-                w.val = Some(value)
+        if !w.fired && @ring_len() < @cap {
+            ro registration = w.registration
+            ro generation = w.generation
+            ro arm = w.arm
+            if nvchan_catalogue_claim(registration, generation, arm) {
+                ro value T = catalogue_copy_send[T](registration, generation, arm)
+                if @ring_push_checked(value) {
+                    w.fired = true
+                    if @parked_recv.load() > 0 {
+                        @not_empty.notify_one()
+                    }
+                    ro _ = nvchan_catalogue_publish_send(registration, generation, arm)
+                } else {
+                    ro _ = nvchan_catalogue_retry(registration, generation, arm)
+                }
             }
         }
         i += 1
@@ -1093,7 +1119,7 @@ type Chan[T] {
     // is exactly what the drain waits for).
     in_flight AtomicIntCell
     #guarded_by(mutex) mut recv_waiters []SelectRecv   // receive arms of running selects
-    #guarded_by(mutex) mut send_waiters []SelectSend[T]   // send arms of running selects
+    #guarded_by(mutex) mut send_waiters []SelectSend   // send arms of running selects
     #guarded_by(mutex) mut after int              // timer channel: pending handle, or 0
 }
 

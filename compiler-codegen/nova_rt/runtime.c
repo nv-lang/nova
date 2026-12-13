@@ -1645,6 +1645,21 @@ nova_int nvchan_catalogue_link(nova_int id, nova_int gen, nova_int arm, const no
     return 0;
 }
 
+nova_int nvchan_catalogue_link_send(nova_int id, nova_int gen, nova_int arm, const nova_byte* type, nova_int size) {
+    nvchan_catalogue_require(nova_select_link(id, gen, arm, (const char*)type, size, true));
+    return 0;
+}
+
+nova_int nvchan_catalogue_copy_send(nova_int id, nova_int gen, nova_int arm, nova_byte* value, nova_int size) {
+    nvchan_catalogue_require(nova_select_send_copy(id, gen, arm, value, size));
+    return 0;
+}
+
+nova_int nvchan_catalogue_publish_send(nova_int id, nova_int gen, nova_int arm) {
+    nvchan_catalogue_require(nova_select_receive_write_checked(id, gen, arm, NULL, NULL, 0, true, true));
+    return 0;
+}
+
 nova_int nvchan_catalogue_unlink(nova_int id, nova_int gen, nova_int arm) {
     nvchan_catalogue_require(nova_select_receive_unlink(id, gen, arm));
     return 0;
@@ -1694,7 +1709,7 @@ nova_int nvchan_catalogue_retry(nova_int id, nova_int gen, nova_int arm) {
 }
 
 nova_int nvchan_catalogue_write(nova_int id, nova_int gen, nova_int arm, const nova_byte* value, nova_int size) {
-    nvchan_catalogue_require(nova_select_receive_write_checked(id, gen, arm, NULL, value, size, true));
+    nvchan_catalogue_require(nova_select_receive_write_checked(id, gen, arm, NULL, value, size, true, false));
     return 0;
 }
 
