@@ -585,9 +585,12 @@ impl Body<'_, '_, '_> {
             return None;
         }
         let ctx = self.program.declarations_by_name;
-        // A bare resolved name can lose its import identity. Do not use
-        // the legacy name fallback to prove the operand's representation.
-        if ctx.colliding_type_names.contains(name) {
+        // A bare resolved name can lose its import identity. Also, the
+        // emitter can select @equal or @compare without a callee entry.
+        if ctx.colliding_type_names.contains(name)
+            || ctx.method_overloads(name, "equal").is_some()
+            || ctx.method_overloads(name, "compare").is_some()
+        {
             return None;
         }
         let decl = ctx.types_get_for_file(name, operand.span.file_id)?;
