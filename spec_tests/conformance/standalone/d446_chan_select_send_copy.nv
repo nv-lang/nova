@@ -43,7 +43,6 @@ fn main() {
     ro initial Vec[int] = [0]
     assert(parked.tx.send(initial))
     supervised {
-        spawn { source.send_parked(parked.tx) }
         spawn {
             while parked.rx.send_waiters() == 0 {
                 1.to_millis().sleep()
@@ -51,6 +50,7 @@ fn main() {
             ro old = parked.rx.recv() ?? panic("missing initial value")
             assert(old[0] == 0)
         }
+        source.send_parked(parked.tx)
     }
     ro second = parked.rx.recv() ?? panic("missing parked value")
     assert(second[0] == 42)
