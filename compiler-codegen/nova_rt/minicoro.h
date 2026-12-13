@@ -304,6 +304,11 @@ struct mco_coro {
   void* tsan_prev_fiber; /* Used by thread sanitizer. */
   void* tsan_fiber; /* Used by thread sanitizer. */
   size_t magic_number; /* Used to check stack overflow. */
+  /* Nova: a join diagnostic chain borrows frames on THIS coroutine's stack.
+   * Keep it with the coroutine across yields, nested resumes and migration;
+   * an OS-thread TLS pointer may refer to another coroutine's returned frame.
+   * mco_init clears this field, including when an arena slot is reused. */
+  struct NovaIdleDumpState* nova_idle_dump_active;
 };
 
 /* Structure used to initialize a coroutine. */
@@ -1763,6 +1768,7 @@ mco_result mco_uninit(mco_coro* co) {
     co->tsan_fiber = NULL;
   }
 #endif
+  co->nova_idle_dump_active = NULL;
   _mco_destroy_context(co);
   return MCO_SUCCESS;
 }

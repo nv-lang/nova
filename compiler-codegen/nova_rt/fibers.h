@@ -4526,15 +4526,6 @@ static inline bool nova_fiber_has_resumer(void) {
     return me && me->prev_co;
 }
 
-/* Yield without a cancellation safepoint: the join's decision loop owns
- * cancellation delivery. The worker queues this yielded fiber for another
- * turn, allowing the resumer to finish its own independent work. */
-static inline void nova_join_yield_to_resumer(void) {
-    uv_run(nova_current_loop(), UV_RUN_NOWAIT);
-    uv_sleep(1);
-    mco_yield(mco_running());
-}
-
 /* Registry 221.1 No.2155: WHERE the fibers stand when a join does not end.
  * The supervised watchdog dumps only for STUCK fibers; a join whose children
  * are all parked on I/O that nothing will complete reads as "healthy
@@ -4562,9 +4553,15 @@ typedef struct NovaIdleDumpState {
 extern NOVA_THREAD_LOCAL struct NovaIdleDumpState* _nova_idledump_active;
 extern NOVA_THREAD_LOCAL uv_timer_t _nova_idledump_timer;
 extern NOVA_THREAD_LOCAL nova_bool _nova_idledump_timer_started;
-static void _nova_idledump_tick(uv_timer_t* h) {
-    (void)h;
-    NovaIdleDumpState* st = _nova_idledump_active;
+/* A borrowed stack address belongs to the executing coroutine, not the OS
+ * thread. mco_running performs a migration-safe lookup. Native join drivers
+ * use their own TLS chain; resuming a coroutine neither inherits nor replaces
+ * that chain. This also covers raw mco_resume and nova_fiber_run callers. */
+static inline NovaIdleDumpState** _nova_idledump_active_slot(void) {
+    mco_coro* co = mco_running();
+    return co ? &co->nova_idle_dump_active : &_nova_idledump_active;
+}
+static inline void _nova_idledump_check(NovaIdleDumpState* st) {
     if (!st || !st->armed || st->fired || st->secs <= 0) return;
     if ((uv_hrtime() - st->last_progress_ns) / 1000000000ULL < (uint64_t)st->secs) return;
     st->fired = 1;
@@ -4572,8 +4569,24 @@ static void _nova_idledump_tick(uv_timer_t* h) {
     snprintf(buf, sizeof(buf), "supervised-join-idle-%ds", st->secs);
     nova_runtime_dump_state(buf);
 }
+static void _nova_idledump_tick(uv_timer_t* h) {
+    (void)h;
+    _nova_idledump_check(*_nova_idledump_active_slot());
+}
+
+/* Yield without a cancellation safepoint: the join's decision loop owns
+ * cancellation delivery. The worker queues this yielded fiber for another
+ * turn, allowing the resumer to finish its own independent work. */
+static inline void nova_join_yield_to_resumer(NovaIdleDumpState* idle) {
+    uv_run(nova_current_loop(), UV_RUN_NOWAIT);
+    /* A timer tick under the resumer cannot observe this join. */
+    _nova_idledump_check(idle);
+    uv_sleep(1);
+    mco_yield(mco_running());
+}
+
 static inline void _nova_idledump_touch(int alive) {
-    NovaIdleDumpState* st = _nova_idledump_active;
+    NovaIdleDumpState* st = *_nova_idledump_active_slot();
     if (!st) return;
     if (alive != st->last_alive) {
         st->last_alive = alive;
@@ -4586,21 +4599,25 @@ static inline void _nova_idledump_touch(int alive) {
             int v = atoi(env);
             if (v > 0) st->secs = v;
         }
-        if (st->secs > 0 && !_nova_idledump_timer_started) {
-            _nova_idledump_timer_started = 1;
-            uv_timer_init(nova_current_loop(), &_nova_idledump_timer);
-            uv_timer_start(&_nova_idledump_timer, _nova_idledump_tick, 1000, 1000);
-        }
+    }
+    /* A coroutine may already have read the option on a different worker.
+     * The diagnostic handle still belongs to this thread and its own loop. */
+    if (st->secs > 0 && !_nova_idledump_timer_started) {
+        _nova_idledump_timer_started = 1;
+        uv_timer_init(nova_current_loop(), &_nova_idledump_timer);
+        uv_timer_start(&_nova_idledump_timer, _nova_idledump_tick, 1000, 1000);
     }
 }
 static inline void _nova_idledump_arm(NovaIdleDumpState* st) {
-    st->prev = _nova_idledump_active;
+    NovaIdleDumpState** slot = _nova_idledump_active_slot();
+    st->prev = *slot;
     st->armed = 1;
-    _nova_idledump_active = st;
+    *slot = st;
 }
 static inline void _nova_idledump_disarm(NovaIdleDumpState* st) {
+    NovaIdleDumpState** slot = _nova_idledump_active_slot();
     st->armed = 0;
-    if (_nova_idledump_active == st) _nova_idledump_active = st->prev;
+    if (*slot == st) *slot = st->prev;
 }
 /* Rule V8 (stop is a state): a diagnostic handle must not outlive its
  * owner. The timer above lives in this thread's TLS and on this thread's
@@ -4817,7 +4834,7 @@ static inline void nova_supervised_run_impl(NovaFiberQueue* q,
              * broadcast needed — outer loop re-checks pending_remote. */
             /* Let the inline resumer progress before waiting on children. */
             if (nova_fiber_has_resumer()) {
-                nova_join_yield_to_resumer();
+                nova_join_yield_to_resumer(&_watchdog_idle_state);
                 continue;
             }
             if (_nova_on_worker_thread()) {
@@ -4833,7 +4850,7 @@ static inline void nova_supervised_run_impl(NovaFiberQueue* q,
         if (parked > 0 && parked == alive) {
             /* The local-parked wait must also let an inline resumer progress. */
             if (nova_fiber_has_resumer()) {
-                nova_join_yield_to_resumer();
+                nova_join_yield_to_resumer(&_watchdog_idle_state);
                 continue;
             }
             _nova_scope_deadline_run_once(_dl_ns);  /* Plan 174 (D349) */

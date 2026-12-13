@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// ENV NOVA_WATCHDOG_DUMP_IDLE_SECS=1
+// ENV NOVA_MAXPROCS=2
+// EXPECT_STDOUT idle diagnostic complete
+// EXPECT_STDERR supervised-join-idle-1s
+// EXPECT_EXIT_CODE 0
+// Actual diagnostic output is a separate criterion from timer teardown.
+module standalone.vela_idledump_detached_join
+import std.time.duration
+fn main() Detach {
+    detach { supervised { spawn { 2500.to_millis().sleep() } } }
+    3000.to_millis().sleep()
+    println("idle diagnostic complete")
+}
