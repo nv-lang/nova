@@ -1,0 +1,38 @@
+// EXPECT_STDOUT lock predicate ok
+
+module standalone.d446_wait_until_fresh_predicate_view
+
+import std.runtime.sync.{Condvar, Mutex}
+
+#share
+type PredicateWaitPair priv {
+    ro entries_lock Mutex
+    ro audit_lock Mutex
+    #guarded_by(entries_lock) mut entries Vec[int]
+    #guarded_by(audit_lock) mut audit Vec[int]
+}
+
+fn always_ready() -> bool => true
+
+fn PredicateWaitPair @read_ready(ready Condvar, should_wait bool) -> int {
+    consume entries_guard = @entries_lock.lock()
+    consume audit_guard = @audit_lock.lock()
+    ro audit_view = @audit
+    ready.wait_until(@entries_lock, || @entries.len() > 0)
+    ready.wait_until(@entries_lock, always_ready)
+    if should_wait {
+        ready.wait(@entries_lock)
+    }
+    @entries.len() + audit_view.len()
+}
+
+fn main() {
+    ro holder = PredicateWaitPair {
+        entries_lock: Mutex.new(),
+        audit_lock: Mutex.new(),
+        entries: [1, 2],
+        audit: [3],
+    }
+    assert(holder.read_ready(Condvar.new(), false) == 3)
+    print("lock predicate ok")
+}

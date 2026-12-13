@@ -1,0 +1,27 @@
+// EXPECT_COMPILE_ERROR E_LOCK_GUARD_REQUIRED
+
+module neg.d446_lock_other_instance
+
+import std.runtime.sync.{Mutex}
+
+#share
+type LockIsolationInstance value priv {
+    ro lock Mutex
+    mut state Vec[int]
+}
+
+fn LockIsolationInstance mut @wrong_instance(other LockIsolationInstance) {
+    consume guard = other.lock.lock()
+    @state.push(1)
+}
+
+fn main() {
+    mut selected = LockIsolationInstance { lock: Mutex.new(), state: [] }
+    ro other = LockIsolationInstance { lock: Mutex.new(), state: [] }
+    // nova:expect E_LOCK_GUARD_REQUIRED -- The method acquires the guard for the other instance.
+    selected.wrong_instance(other)
+    ro copied = selected
+    consume guard = selected.lock.lock()
+    // nova:expect E_LOCK_GUARD_REQUIRED -- Copying the handle does not identify the protected field.
+    ro _ = copied.state.len()
+}

@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT nvchan select result root ok
+// ENV NOVA_MAXPROCS=1
+//
+// The sending helper returns before collection, after publishing into a
+// parked select. The selector still needs its typed result at that point.
+
+module standalone.nvchan_select_result_root
+
+import std.concurrency.nvchan.{Chan}
+import std.runtime.gc
+import std.runtime.runtime
+
+#share
+type Payload {
+    id int,
+    text str,
+}
+
+fn publish(tx ChanTx[Payload], id int) {
+    ro payload = Payload { id, text: "parked sender ${id}" }
+    assert(tx.send(payload))
+}
+
+fn main() {
+    ro text = Chan[str].new(1)
+    ro numbers = Chan[int].new(1)
+    assert(text.tx.send("ready result"))
+    select {
+        Some(n) = numbers.rx => { assert(n == -1) }
+        Some(s) = text.rx => {
+            gc.collect()
+            assert(s == "ready result")
+        }
+    }
+
+    ro records = Chan[Payload].new(1)
+    supervised {
+        spawn {
+            mut spins = 0
+            while records.tx.recv_waiters() == 0 && spins < 100000 {
+                runtime.yield()
+                spins += 1
+            }
+            assert(records.tx.recv_waiters() == 1)
+            publish(records.tx, 73)
+            gc.collect()
+        }
+        select {
+            Some(n) = numbers.rx => { assert(n == -1) }
+            Some(record) = records.rx => {
+                gc.collect()
+                assert(record.id == 73)
+                assert(record.text == "parked sender 73")
+            }
+        }
+    }
+    assert(records.tx.recv_waiters() == 0)
+    assert(records.rx.try_recv() == None)
+    println("nvchan select result root ok")
+}

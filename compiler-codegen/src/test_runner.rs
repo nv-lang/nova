@@ -3396,6 +3396,7 @@ fn codegen_to_c(
         // FnDecl.span) so codegen reads its OWN view of the chosen callee instead of
         // re-resolving the overload (§0). Stage (a): equivalence-assert (debug).
         emitter.set_resolved_callees(&module_env.resolved_callees);
+        emitter.set_lock_codegen_facts(&module_env.lock_transfer_calls, &module_env.lock_synchronous_callbacks);
         // Plan 196.5 Stage-A: feed the per-call subst-value channel (mirrors
         // set_resolved_callees above).
         emitter.set_node_substs(&module_env.node_substs);

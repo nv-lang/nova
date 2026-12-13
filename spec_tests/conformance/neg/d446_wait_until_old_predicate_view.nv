@@ -1,0 +1,30 @@
+// EXPECT_COMPILE_ERROR E_LOCK_VIEW_ESCAPE
+
+module neg.d446_wait_until_old_predicate_view
+
+import std.runtime.sync.{Condvar, Mutex}
+
+#share
+type PredicateWaitList priv {
+    ro lock Mutex
+    mut entries Vec[int]
+}
+
+fn PredicateWaitList @wait_with_old_view(ready Condvar) {
+    consume guard = @lock.lock()
+    ro previous = @entries
+    // nova:expect E_LOCK_VIEW_ESCAPE -- A subsequent predicate call can follow a release.
+    ready.wait_until(@lock, || previous.len() > 0)
+}
+
+fn PredicateWaitList @read_after_optional_wait(ready Condvar, should_wait bool) -> int {
+    consume guard = @lock.lock()
+    ro previous = @entries
+    if should_wait {
+        ready.wait(@lock)
+    }
+    // nova:expect E_LOCK_VIEW_ESCAPE -- One incoming path reacquired the lock.
+    previous.len()
+}
+
+fn main() {}

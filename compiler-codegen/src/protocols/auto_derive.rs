@@ -1281,6 +1281,7 @@ fn make_synth_method(
         .collect::<Vec<_>>();
     let return_type = return_type.map(|t| at_decl_file(t, file_id));
     FnDecl {
+        return_isolated: false,
         name: method_name.to_string(),
         receiver: Some(Receiver {
             type_name: type_name.to_string(),
@@ -1323,6 +1324,7 @@ fn make_param(name: &str, ty: TypeRef) -> Param {
         consume: false,
         is_mut: false,
         is_const: false,
+        isolation: crate::ast::ParamIsolation::Unspecified,
         fiber_safe_attr: false,
     }
 }
@@ -2632,6 +2634,7 @@ fn make_serde_method(
     // already has an entry for `file_id`).
     let fn_span = Span::with_file(0, 0, file_id);
     FnDecl {
+        return_isolated: false,
         name: method_name.to_string(),
         receiver: Some(Receiver {
             type_name: type_name.to_string(),
@@ -2661,6 +2664,7 @@ fn make_serde_method(
             consume: false,
             is_mut: true,
             is_const: false,
+            isolation: crate::ast::ParamIsolation::Unspecified,
             fiber_safe_attr: false,
         }],
         effects: vec![],
@@ -3731,6 +3735,7 @@ fn sum_repr_expr(mode: &SerdeTagging) -> Expr {
 fn make_reflect_method(type_name: &str, body_expr: Expr, file_id: crate::diag::FileId) -> FnDecl {
     let fn_span = Span::with_file(0, 0, file_id);
     FnDecl {
+        return_isolated: false,
         name: "reflect".to_string(),
         receiver: Some(Receiver {
             type_name: type_name.to_string(),
@@ -4751,6 +4756,8 @@ mod tests {
             consume_match_scrutinees: std::collections::HashSet::new(),
             wide_int_spans: Default::default(),
             prelude_missing: None,
+            runtime_sync_file: None,
+            stdlib_files: Default::default(),
             import_alias_refs: Default::default(),
         }
     }
@@ -4773,6 +4780,7 @@ mod tests {
     /// Build an explicit (user) instance method FnDecl for `type @method`.
     fn user_method(type_name: &str, method: &str) -> FnDecl {
         FnDecl {
+            return_isolated: false,
             name: method.to_string(),
             receiver: Some(Receiver {
                 type_name: type_name.to_string(),

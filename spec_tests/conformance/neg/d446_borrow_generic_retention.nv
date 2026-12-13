@@ -1,0 +1,10 @@
+// EXPECT_COMPILE_ERROR E_LOCK_BORROW_ESCAPE
+
+module neg.d446_borrow_generic_retention
+
+fn wrap[T](value T) -> Option[T] => Some(value)
+
+// nova:expect E_LOCK_BORROW_ESCAPE -- The generic helper retains an alias in its result.
+fn leaking(#borrow items Vec[int]) -> Option[Vec[int]] => wrap(items)
+
+fn main() {}

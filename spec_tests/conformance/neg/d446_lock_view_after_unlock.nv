@@ -1,0 +1,21 @@
+// EXPECT_COMPILE_ERROR E_LOCK_VIEW_ESCAPE
+
+module neg.d446_lock_view_after_unlock
+
+import std.runtime.sync.{Mutex}
+
+#share
+type LockIsolationList value priv {
+    ro lock Mutex
+    mut state Vec[int]
+}
+
+fn LockIsolationList @after_unlock() -> int {
+    consume guard = @lock.lock()
+    ro view = @state
+    guard.unlock()
+    // nova:expect E_LOCK_VIEW_ESCAPE -- The view predates the end of this acquisition.
+    view.len()
+}
+
+fn main() {}

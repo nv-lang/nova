@@ -1,0 +1,20 @@
+// EXPECT_COMPILE_ERROR E_LOCK_VIEW_ESCAPE
+
+module neg.d446_imported_projection
+
+import ./retains.{retain_value}
+import std.runtime.sync.{Mutex}
+
+#share
+type LockIsolationImported value priv {
+    ro lock Mutex
+    mut state Vec[int]
+}
+
+fn LockIsolationImported @bad_projection() -> Option[Vec[int]] {
+    consume guard = @lock.lock()
+    // nova:expect E_LOCK_VIEW_ESCAPE -- The imported helper retains the view in its returned aggregate.
+    retain_value(@state)
+}
+
+fn main() {}

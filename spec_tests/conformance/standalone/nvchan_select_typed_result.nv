@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT nvchan select typed result ok
+
+module standalone.nvchan_select_typed_result
+
+import std.concurrency.nvchan.{Chan}
+import std.runtime.gc
+import std.time.duration
+
+fn main() {
+    ro numbers = Chan[int].new(1)
+    ro words = Chan[str].new(1)
+    assert(numbers.tx.send(17))
+    select {
+        Some(n) = numbers.rx => { assert(n == 17) }
+        Some(_) = words.rx => { panic("empty channel won the ready select") }
+    }
+
+    assert(words.tx.send("ready-${23}"))
+    select {
+        Some(_) = numbers.rx => { panic("empty channel won the ready select") }
+        Some(word) = words.rx => {
+            gc.collect()
+            assert(word == "ready-23")
+        }
+    }
+
+    supervised {
+        spawn {
+            select {
+                Some(n) = numbers.rx => { panic("unexpected number ${n}") }
+                Some(word) = words.rx => {
+                    gc.collect()
+                    assert(word == "parked-29")
+                }
+            }
+        }
+        spawn {
+            while words.rx.recv_waiters() == 0 {
+                1.to_millis().sleep()
+            }
+            assert(words.tx.send("parked-${29}"))
+        }
+    }
+    assert(numbers.rx.recv_waiters() == 0 && words.rx.recv_waiters() == 0)
+    print("nvchan select typed result ok")
+}

@@ -677,6 +677,7 @@ fn lambda_params_to_fn_params(
             consume: false,
             is_mut: false,
             is_const: false,
+            isolation: crate::ast::ParamIsolation::Unspecified,
             fiber_safe_attr: false,
         });
     }
@@ -719,6 +720,7 @@ fn closure_light_params_to_fn_params(
             consume: false,
             is_mut: false,
             is_const: false,
+            isolation: crate::ast::ParamIsolation::Unspecified,
             fiber_safe_attr: false,
         });
     }

@@ -1255,8 +1255,10 @@ fn subst_type_ref(t: &TypeRef, subst: &HashMap<String, TypeRef>) -> TypeRef {
         TR::FixedArray(n, inner, span) => {
             TR::FixedArray(*n, Box::new(subst_type_ref(inner, subst)), *span)
         }
-        TR::Func { params, effects, return_type, extern_abi, forbid, span } => {
+        TR::Func { params, effects, return_type, extern_abi, forbid, span, param_isolation, return_isolated } => {
             TR::Func {
+                param_isolation: param_isolation.clone(),
+                return_isolated: *return_isolated,
                 params: params.iter().map(|p| subst_type_ref(p, subst)).collect(),
                 effects: effects.clone(),
                 return_type: return_type.as_ref().map(|r| Box::new(subst_type_ref(r, subst))),

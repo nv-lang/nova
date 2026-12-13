@@ -1968,6 +1968,96 @@ uint64_t nova_hash_seed_k1 = 0;
 nova_atomic_int _nova_select_pool_takes;
 nova_atomic_int _nova_select_pool_misses;
 
+/* Rooted slow-select catalogue shared by all generated translation units. */
+NovaSelectReceiveRegistration* _nova_select_receive[NOVA_SELECT_RECEIVE_BUCKETS];
+nova_atomic_int _nova_select_receive_lock;
+uint64_t _nova_select_receive_generation;
+
+static void nvchan_catalogue_require(NovaSelectReceiveStatus status) {
+    if (status != NOVA_SELECT_RECEIVE_OK) {
+        fprintf(stderr, "nova: invalid linked select operation (%d)\n", (int)status);
+        abort();
+    }
+}
+
+nova_int nvchan_catalogue_link(nova_int id, nova_int gen, nova_int arm, const nova_byte* type, nova_int size) {
+    nvchan_catalogue_require(nova_select_receive_link(id, gen, arm, (const char*)type, size));
+    return 0;
+}
+
+nova_int nvchan_catalogue_link_send(nova_int id, nova_int gen, nova_int arm, const nova_byte* type, nova_int size) {
+    nvchan_catalogue_require(nova_select_link(id, gen, arm, (const char*)type, size, true));
+    return 0;
+}
+
+nova_int nvchan_catalogue_copy_send(nova_int id, nova_int gen, nova_int arm, nova_byte* value, nova_int size) {
+    nvchan_catalogue_require(nova_select_send_copy(id, gen, arm, value, size));
+    return 0;
+}
+
+nova_int nvchan_catalogue_publish_send(nova_int id, nova_int gen, nova_int arm) {
+    nvchan_catalogue_require(nova_select_receive_write_checked(id, gen, arm, NULL, NULL, 0, true, true));
+    return 0;
+}
+
+nova_int nvchan_catalogue_unlink(nova_int id, nova_int gen, nova_int arm) {
+    nvchan_catalogue_require(nova_select_receive_unlink(id, gen, arm));
+    return 0;
+}
+
+nova_bool nvchan_catalogue_claim(nova_int id, nova_int gen, nova_int arm) {
+    NovaSelectReceiveStatus status = nova_select_receive_claim(id, gen, arm);
+    if (status == NOVA_SELECT_RECEIVE_BUSY) return false;
+    nvchan_catalogue_require(status);
+    return true;
+}
+
+/* Coordinate the last closed arm with attempts whose ring read lost a race. */
+static void nvchan_catalogue_maybe_all_dead(nova_int id, nova_int gen, nova_int arm, bool count) {
+    NovaFiberQueue* scope = NULL;
+    int slot = -1;
+    nova_select_receive_lock();
+    NovaSelectReceiveRegistration* r = *nova_select_receive_find(id);
+    NovaSelectReceiveStatus status = NOVA_SELECT_RECEIVE_STALE;
+    if (r && r->generation == (uint64_t)gen) {
+        status = NOVA_SELECT_RECEIVE_BAD_ARM;
+        if (arm >= 0 && (size_t)arm < r->arm_count && r->arbiter.dead && r->arbiter.arms) {
+            status = NOVA_SELECT_RECEIVE_NOT_LINKED;
+            if (r->arms[arm].state == NOVA_SELECT_ARM_LINKED) {
+                status = NOVA_SELECT_RECEIVE_OK;
+                if (count) __atomic_add_fetch(r->arbiter.dead, 1, __ATOMIC_SEQ_CST);
+                nova_int n = __atomic_load_n(r->arbiter.arms, __ATOMIC_SEQ_CST);
+                nova_int pending = -1;
+                if (n > 0 && __atomic_load_n(r->arbiter.dead, __ATOMIC_SEQ_CST) >= n &&
+                    __atomic_compare_exchange_n(r->arbiter.state, &pending, -4,
+                                                false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {
+                    scope = r->arbiter.scope;
+                    slot = r->arbiter.slot;
+                }
+            }
+        }
+    }
+    nova_select_receive_unlock();
+    nvchan_catalogue_require(status);
+    if (scope && slot >= 0) nova_sched_wake(scope, slot);
+}
+
+nova_int nvchan_catalogue_retry(nova_int id, nova_int gen, nova_int arm) {
+    nvchan_catalogue_require(nova_select_receive_retry(id, gen, arm));
+    nvchan_catalogue_maybe_all_dead(id, gen, arm, false);
+    return 0;
+}
+
+nova_int nvchan_catalogue_write(nova_int id, nova_int gen, nova_int arm, const nova_byte* value, nova_int size) {
+    nvchan_catalogue_require(nova_select_receive_write_checked(id, gen, arm, NULL, value, size, true, false));
+    return 0;
+}
+
+nova_int nvchan_catalogue_dead(nova_int id, nova_int gen, nova_int arm) {
+    nvchan_catalogue_maybe_all_dead(id, gen, arm, true);
+    return 0;
+}
+
 /* [221.1 №TBD, class "mutable static in a header-only runtime"]: the ONE
  * definition of every mutable file-scope variable the header-only runtime
  * used to carry as `static` — under the multi-TU split (Plan 209/297) each

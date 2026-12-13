@@ -1,0 +1,18 @@
+// EXPECT_COMPILE_ERROR
+
+module neg.d446_lock_field_reassignment
+
+import std.runtime.sync.{Mutex}
+
+#share
+type LockAssociationStable value priv {
+    ro lock Mutex
+    mut state Vec[int]
+}
+
+fn LockAssociationStable mut @replace_lock() {
+    // nova:expect E_READONLY_FIELD -- The lock identity must survive state replacement.
+    @lock = Mutex.new()
+}
+
+fn main() {}

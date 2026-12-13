@@ -1528,14 +1528,14 @@ fn collect_expr(e: &Expr, out: &mut HashSet<String>) {
             // wrote. Which `select` that is is decided by types, not syntax, so
             // seed every synthesized selector and its receiver type for ANY
             // `select` — over-keep, never over-prune (G0), a handful of std
-            // methods. Without the seed `SelectArms.decide` was pruned and left
-            // `undefined reference to 'Nova_SelectArms_method_decide'`.
+            // methods. Keep the synthesized calls and their declarations
+            // together, including the unit-returning cleanup methods.
             for seeded in [
                 "SelectArms", "SelectRecv", "SelectSend",
-                "new", "select_value", "select_closed", "select_any", "select_send",
-                "start", "next", "finish", "probe", "fire_now", "rewind", "arm_token",
-                "leave", "unwrap",
-                "recycle", "select_pool_takes", "select_pool_misses",
+                "new", "enable", "start", "next", "finish", "rewind", "arm_token",
+                "fire_value", "fire_closed", "fire_any", "fire_send",
+                "probe_value", "probe_closed", "probe_any", "probe_send",
+                "leave_select", "recycle", "select_pool_takes", "select_pool_misses",
             ] {
                 out.insert(seeded.to_string());
             }

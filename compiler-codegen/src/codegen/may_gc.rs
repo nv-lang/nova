@@ -1339,6 +1339,7 @@ mod tests {
             consume: false,
             is_mut: false,
             is_const: false,
+            isolation: crate::ast::ParamIsolation::Unspecified,
             fiber_safe_attr: false,
         }
     }
@@ -1347,6 +1348,7 @@ mod tests {
     /// it is robust to FnDecl gaining new fields.
     fn free_fn(name: &str, params: Vec<Param>, body: Expr) -> FnDecl {
         FnDecl {
+            return_isolated: false,
             name: name.to_string(),
             receiver: None,
             params,

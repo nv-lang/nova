@@ -1,0 +1,36 @@
+// EXPECT_COMPILE_ERROR
+
+module neg.d446_lock_field_association
+
+import std.runtime.sync.{Mutex}
+
+#share
+type LockAssociationAmbiguous value priv {
+    ro first Mutex
+    ro second Mutex
+    // nova:expect E_LOCK_FIELD_ASSOCIATION -- Two immutable locks require an explicit association.
+    mut state Vec[int]
+}
+
+#share
+type LockAssociationBare value priv {
+    lock Mutex
+    // nova:expect E_LOCK_FIELD_ASSOCIATION -- A bare lock field can be reassigned.
+    mut state Vec[int]
+}
+
+#share
+type LockAssociationMutable value priv {
+    mut lock Mutex
+    // nova:expect E_LOCK_FIELD_ASSOCIATION -- A mutable lock cannot establish an immutable identity.
+    #guarded_by(lock) mut state Vec[int]
+}
+
+#share
+type LockAssociationNotALock value priv {
+    ro lock int
+    // nova:expect E_LOCK_FIELD_ASSOCIATION -- An integer field cannot act as a mutex.
+    #guarded_by(lock) mut state Vec[int]
+}
+
+fn main() {}

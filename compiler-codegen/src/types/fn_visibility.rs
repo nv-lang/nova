@@ -107,6 +107,11 @@ impl<'a> TypeCheckCtx<'a> {
             .filter(|f| !f.file_private || f.span.file_id == caller)
             .collect();
         if visible.len() < 2 {
+            if !self.lock_associations.is_empty() {
+                if let [only] = visible.as_slice() {
+                    self.resolved_callees.borrow_mut().insert(e.id, only.span);
+                }
+            }
             return;
         }
         let own: Vec<&FnDecl> =

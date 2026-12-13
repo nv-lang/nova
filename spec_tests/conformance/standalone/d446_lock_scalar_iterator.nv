@@ -1,0 +1,35 @@
+// EXPECT_STDOUT lock iterator ok
+
+module standalone.d446_lock_scalar_iterator
+
+import std.collections.hash_map.{HashMap}
+import std.runtime.sync.{Mutex}
+
+type LockedCounters value priv {
+    ro lock Mutex
+    mut counters HashMap[str, int]
+}
+
+fn LockedCounters.made() -> LockedCounters =>
+    { lock: Mutex.new(), counters: HashMap[str, int].new() }
+
+fn LockedCounters mut @add(key str, count int) {
+    consume guard = @lock.lock()
+    ro _ = @counters.insert(key, count)
+}
+
+fn LockedCounters @snapshot() -> str {
+    consume guard = @lock.lock()
+    consume text = StringBuilder.new()
+    for (name, count) in @counters.iter() {
+        text.append("${name}=${count}")
+    }
+    text.into_str()
+}
+
+fn main() {
+    mut counters = LockedCounters.made()
+    counters.add("hits", 4)
+    assert(counters.snapshot() == "hits=4")
+    print("lock iterator ok")
+}

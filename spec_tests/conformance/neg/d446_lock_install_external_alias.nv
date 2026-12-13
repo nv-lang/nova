@@ -1,0 +1,18 @@
+// EXPECT_COMPILE_ERROR E_LOCK_INSTALL_ALIAS
+
+module neg.d446_lock_install_external_alias
+
+import std.runtime.sync.{Mutex}
+
+#share
+type LockIsolationAliased value priv {
+    ro lock Mutex
+    mut state Vec[int]
+}
+
+fn build_holder(original Vec[int]) -> LockIsolationAliased {
+    // nova:expect E_LOCK_INSTALL_ALIAS -- Construction retains a buffer still reachable from the caller.
+    LockIsolationAliased { lock: Mutex.new(), state: original }
+}
+
+fn main() {}

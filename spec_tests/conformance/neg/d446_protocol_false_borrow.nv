@@ -1,0 +1,15 @@
+// EXPECT_COMPILE_ERROR E_LOCK_BORROW_ESCAPE
+
+module neg.d446_protocol_false_borrow
+
+type LockIsolationBorrower protocol {
+    @project(#borrow values Vec[int]) -> ro Vec[int]
+}
+
+#impl(LockIsolationBorrower)
+type LockIsolationFalseBorrower value { ro ignored int }
+
+// nova:expect E_LOCK_BORROW_ESCAPE -- A nominal conformance cannot retain the borrowed view.
+fn LockIsolationFalseBorrower @project(#borrow values Vec[int]) -> ro Vec[int] => values
+
+fn main() {}

@@ -1,0 +1,15 @@
+// EXPECT_COMPILE_ERROR E_LOCK_TRANSFER_NOT_ISOLATED
+
+module neg.d446_transfer_live_alias
+
+fn take_ownership(#transfer consume entries Vec[int]) -> Vec[int] => entries
+
+type TransferAliasHolder value { ro buffer Vec[int] }
+
+fn main() {
+    ro entries = [1, 2]
+    ro second_holder = TransferAliasHolder { buffer: entries }
+    // nova:expect E_LOCK_TRANSFER_NOT_ISOLATED -- The wrapper still reaches the transferred buffer.
+    ro taken = take_ownership(entries)
+    assert(second_holder.buffer.len() == taken.len())
+}

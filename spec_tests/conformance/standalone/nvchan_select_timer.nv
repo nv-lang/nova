@@ -55,6 +55,10 @@ fn main() Io -> () {
     }
     assert(branch.load() == 7)
     assert(t3.recv() == None)
+    // The timer has had time to fire. A stopped timer must leave the
+    // channel closed and empty even if its callback was already queued.
+    250.to_millis().sleep()
+    assert(t3.try_recv() == None)
 
     ro c = Chan[int].new(1)
     ro t4 = ChanRx.close_after(5000.to_millis())
