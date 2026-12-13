@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT once cut body owner ok
+//
+// Registry 221.1 (masked-cancel handoff): the cut-body exit of
+// Nova_Once_method_call_once on the note path WITHOUT the cancel mask. The
+// exit is commit d5e4b3dd6; its sibling carrier is
+// once_cut_body_under_mask.nv (the same path under the mask).
+//
+// D442, case 1 (the owner): the fiber that owns the cancelled block gets the
+// interrupt NOTE when a wait of its block is interrupted. The wait returns by
+// its contract (a sleep returns), and the owner's frame delivers the CANCEL
+// right after the call it made. When the call it made is Once.call_once(),
+// the body of the Once is what was cut: it returned, its sleep interrupted,
+// and the initialization never finished.
+//
+// Right behaviour: the cell is POISONED (is_completed() stays false), and
+// the runner is NOT re-thrown out of call_once -- nothing was caught, and
+// the re-throw of a panicking body would carry a message that was never
+// assigned. The owner's CANCEL is delivered by its own frame, after the
+// call: nothing below that call may run.
+//
+//   owner:  the body of supervised(cancel: tok) calls once.call_once(body)
+//           itself -- no spawn between the block and the call
+//   body:   one 10 s sleep, a named function without captures; the cancel
+//            interrupts it and it returns
+//   control: cancels the scope once the owner is in the body's sleep
+//
+// Checked: the whole run is far shorter than the body's sleep (the sleep was
+// interrupted and returned); the Once is NOT completed; the owner ran
+// nothing after the call; the scope joined.
+// once_call_once_body_cancelled.nv carries the other exit (the body leaves
+// by a CANCEL throw: a runner that is a CHILD of the block); this fixture is
+// the owner, where the body returns.
+//
+// The body is a function VALUE, not a closure with captures. A closure that
+// captures belongs to the owner's frame, and the note is read inside it,
+// right after the call of the body: the body then leaves by a CANCEL throw
+// -- the other exit, which this fixture does not carry.
+
+module standalone.once_cut_body_owner
+
+import std.runtime.sync.{Once, AtomicBoolCell}
+import std.time.duration
+
+// The body of the Once: one long sleep. Interrupted by the cancel, it
+// returns (the owner's note path), and the body RETURNS -- it does not
+// throw.
+fn body() -> () => {
+    10000.to_millis().sleep()
+}
+
+fn main() {
+    ro tok = CancelToken.new()
+    mut once = Once.new()
+    ro ran_past_call = AtomicBoolCell.new(false)
+    ro t0 = Timestamp.now().unix_millis()
+
+    supervised {
+        spawn {
+            // Room for the owner to reach the body's sleep. Not a step of
+            // the order: the cancel lands whenever it lands, and the body's
+            // sleep is 10 s.
+            50.to_millis().sleep()
+            tok.cancel("once cut body owner probe")
+        }
+        supervised(cancel: tok) {
+            // The owner's own call into the wait.
+            once.call_once(body)
+            // The owner's frame delivers the CANCEL right after the call:
+            // nothing below it may run.
+            ran_past_call.store(true)
+        }
+    }
+
+    ro elapsed = Timestamp.now().unix_millis() - t0
+    mut ok = true
+    if elapsed >= 5000 {
+        println("VIOLATION 1: the body's sleep was not interrupted (${elapsed} ms)")
+        ok = false
+    }
+    if once.is_completed() {
+        println("VIOLATION 2: the Once is completed after a cut body")
+        ok = false
+    }
+    if ran_past_call.load() {
+        println("VIOLATION 3: the owner ran past the call that was interrupted")
+        ok = false
+    }
+    if ok {
+        println("once cut body owner ok")
+    }
+}

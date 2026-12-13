@@ -1265,6 +1265,32 @@ static inline int* _nova_interrupt_note_slot(void) {
  * what tells its own frame to deliver the CANCEL now (a child that only got
  * `Err(Cancelled)` ran on into the rest of its body: measured on
  * supervised_deadline_test with one worker). */
+/* The second word of the fiber's storage: how many waits of THIS fiber were
+ * ended by the cancel of their scope and returned by their contract instead
+ * of throwing. Counted where such a wait ends (the note branch of
+ * nova_sched_wait_cancelled, the INTERRUPTED exit of a Condvar wait); read by
+ * a primitive that runs a body on the fiber's behalf and has to tell a body
+ * that RETURNED whether it was cut short (NovaBodyInterrupt,
+ * sync_primitives.h). The note itself cannot tell: under the cancel mask it
+ * may be standing since before the body began -- a cleanup runs because of
+ * the cancel. The count is the fiber's own and is touched only while the
+ * fiber runs; it starts at 0 with the fiber (nova_fiber_post_create clears
+ * the whole storage). Registry 221.1, the cut body of Once.call_once under
+ * the cancel mask. */
+static inline int* _nova_interrupt_count_slot(void) {
+    mco_coro* co = mco_running();
+    if (!co || !co->storage || co->storage_size < 2 * (int)sizeof(int)) return NULL;
+    return (int*)co->storage + 1;
+}
+static inline int nova_sched_interrupt_count(void) {
+    int* count = _nova_interrupt_count_slot();
+    return count ? *count : 0;
+}
+static inline void nova_sched_interrupt_count_next(void) {
+    int* count = _nova_interrupt_count_slot();
+    if (count) *count = *count + 1;
+}
+
 /* Takes the note of the fiber that runs now: 1 when there was one. */
 static inline int nova_sched_note_take(void) {
     int* note = _nova_interrupt_note_slot();
@@ -1327,6 +1353,7 @@ static inline void nova_sched_wait_cancelled(NovaFiberQueue* cancel_scope) {
         int* note = _nova_interrupt_note_slot();
         if (note) *note = 1;
     }
+    nova_sched_interrupt_count_next();
 }
 
 /* The cancelled scope the running fiber waits under, if any: the active

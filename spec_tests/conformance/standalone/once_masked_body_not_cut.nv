@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT once masked body not cut ok
+//
+// Registry 221.1 (masked-cancel handoff): the OTHER side of the cut-body
+// reading under the cancel mask. once_cut_body_under_mask.nv shows that a
+// body whose wait was ended by the cancel is cut (POISONED, never DONE).
+// This fixture shows that the reading does not cut everything: under the
+// mask the scope is cancelled for every wait of a cleanup, so "the scope is
+// cancelled" cannot be what marks a body as cut. A body is cut when one of
+// ITS OWN waits was ended by the cancel; the count of such waits is the
+// fiber's, monotonic, and the body's mark is taken when the body begins.
+//
+// One cleanup runs two Once bodies on the same fiber, after one cancel:
+//   first:  its sleep is interrupted by the cancel -- cut, POISONED
+//   second: its channel wait completes by its own event (a value that
+//           arrives) -- NOT cut, although the same fiber was already
+//           interrupted and the scope is cancelled
+// Checked: the first Once is not completed; the second body's wait returned
+// a value, the second Once IS completed; the cleanup finished.
+//
+// A reading that went by "the scope is cancelled" or by "this fiber was
+// ever interrupted" would publish the second body as POISONED.
+
+module standalone.once_masked_body_not_cut
+
+import std.runtime.sync.{Once, AtomicBoolCell}
+import std.concurrency.nvchan.{Chan}
+import std.time.duration
+
+// The cut body: one long sleep, interrupted by the cancel. The cell is set
+// when the body returns past it.
+// The body that is NOT cut: its wait completes by its own event.
+fn body_not_cut(gate ChanRx[int], got AtomicBoolCell) -> () => {
+    match gate.recv() {
+        Some(_) => ()
+        None => ()
+    }
+    got.store(true)
+}
+
+fn body_cut(first_cut AtomicBoolCell) -> () => {
+    10000.to_millis().sleep()
+    first_cut.store(true)
+}
+
+// A cancel shield: its cleanup runs two Once bodies under the cancel mask.
+type Shield consume {
+    first Once,
+    second Once,
+    armed ChanTx[int],
+    gate ChanRx[int],
+    first_cut AtomicBoolCell,
+    second_got AtomicBoolCell,
+    cleanup_done AtomicBoolCell,
+}
+fn Shield consume @cleanup(_outcome ScopeOutcome) -> () => {
+    // `armed` goes out under the mask: the cancel cannot land before it.
+    self.armed.send(1)
+    // The bodies' inputs are bound to locals before the calls, and each
+    // body is a named function: a trailing block of call_once does not lower
+    // its captures inside a cleanup (same limits as in
+    // once_cut_body_under_mask.nv; none of them touches the runtime path).
+    ro first_cut = self.first_cut
+    mut first Once = self.first
+    first.call_once() { body_cut(first_cut) }
+    ro gate = self.gate
+    ro second_got = self.second_got
+    mut second Once = self.second
+    second.call_once() { body_not_cut(gate, second_got) }
+    self.cleanup_done.store(true)
+}
+
+fn runner(first Once, second Once, armed ChanTx[int], gate ChanRx[int], first_cut AtomicBoolCell, second_got AtomicBoolCell, cleanup_done AtomicBoolCell, resume ChanRx[int], ran_past AtomicBoolCell) -> () {
+    consume s = Shield { first, second, armed, gate, first_cut, second_got, cleanup_done } {
+        ()
+    }
+    // The cancel was deferred by the mask of the cleanup: the next suspend
+    // point must deliver it. Nothing below that point may run.
+    match resume.recv() {
+        Some(_) => ()
+        None => ()
+    }
+    ran_past.store(true)
+}
+
+fn main() {
+    ro tok = CancelToken.new()
+    mut first = Once.new()
+    mut second = Once.new()
+    ro armed = Chan[int].new(1)
+    ro gate = Chan[int].new(1)
+    ro resume = Chan[int].new(1)
+    ro first_cut = AtomicBoolCell.new(false)
+    ro second_got = AtomicBoolCell.new(false)
+    ro cleanup_done = AtomicBoolCell.new(false)
+    ro ran_past = AtomicBoolCell.new(false)
+    ro t0 = Timestamp.now().unix_millis()
+
+    supervised {
+        spawn {
+            supervised(cancel: tok) {
+                spawn { runner(first, second, armed.tx, gate.rx, first_cut, second_got, cleanup_done, resume.rx, ran_past) }
+            }
+        }
+        spawn {
+            match armed.rx.recv() {
+                Some(_) => ()
+                None => ()
+            }
+            // Room for the first body to reach its sleep.
+            50.to_millis().sleep()
+            tok.cancel("once masked body not cut probe")
+            // Room for the first body to be cut and the second to reach its
+            // own wait. Then the second body's event: a value for its wait.
+            50.to_millis().sleep()
+            gate.tx.send(1)
+            // Room for the second body to return; then the runner's next
+            // suspend point takes its CANCEL.
+            50.to_millis().sleep()
+            resume.tx.send(1)
+            50.to_millis().sleep()
+        }
+    }
+
+    ro elapsed = Timestamp.now().unix_millis() - t0
+    mut ok = true
+    if !first_cut.load() {
+        println("VIOLATION 1: the first body did not return past its interrupted sleep")
+        ok = false
+    }
+    if first.is_completed() {
+        println("VIOLATION 2: the cut first body is completed")
+        ok = false
+    }
+    if !second_got.load() {
+        println("VIOLATION 3: the second body's wait did not return")
+        ok = false
+    }
+    if !second.is_completed() {
+        println("VIOLATION 3b: the second body was cut although its wait completed by its own event")
+        ok = false
+    }
+    if !cleanup_done.load() {
+        println("VIOLATION 4: the cleanup did not finish")
+        ok = false
+    }
+    if ran_past.load() {
+        println("VIOLATION 5: the runner ran past its suspend point after the cancelled cleanup")
+        ok = false
+    }
+    if elapsed >= 5000 {
+        println("VIOLATION 6: a sleep was waited out (${elapsed} ms)")
+        ok = false
+    }
+    if ok {
+        println("once masked body not cut ok")
+    }
+}
