@@ -192,6 +192,11 @@ copies follow D32. A shallow wrapper copy can still hold the old mutable
 graph after a field is replaced in the original wrapper. A copied mutex
 handle gives no proof that the wrappers share one protected location.
 An independent clone follows D230 and its checked implementation contract.
+In 0.1.15, a `Chan[T]` send arm copies like `ChanTx.send` and can retain
+the argument's aliases after the call. The same checked retention effect
+applies on the ready and parked paths. A protected view that retention could
+carry past its guard is rejected. An independent copy made under the guard
+can be sent.
 [D446](decisions/06-concurrency.md#current-d446)
 
 ## Parallel loops

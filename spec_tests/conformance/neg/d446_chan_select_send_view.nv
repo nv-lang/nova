@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_LOCK_VIEW_ESCAPE
+
+module neg.d446_chan_select_send_view
+
+import std.concurrency.nvchan.{Chan}
+import std.runtime.sync.{Mutex}
+
+type GuardedSendList priv {
+    ro lock Mutex
+    mut entries Vec[int]
+}
+
+fn GuardedSendList @send_ready() -> () {
+    ro channel = Chan[Vec[int]].new(1)
+    consume guard = @lock.lock()
+    select {
+        // nova:expect E_LOCK_VIEW_ESCAPE -- A ready send retains the protected vector in the channel.
+        channel.tx.send(@entries) => {}
+        _ => { panic("fresh channel was not ready") }
+    }
+    guard.unlock()
+}
+
+fn GuardedSendList @send_parked() -> () {
+    ro channel = Chan[Vec[int]].new(1)
+    ro initial Vec[int] = [0]
+    assert(channel.tx.send(initial))
+    consume guard = @lock.lock()
+    select {
+        // nova:expect E_LOCK_VIEW_ESCAPE -- A slow send can retain the protected vector through registration.
+        channel.tx.send(@entries) => {}
+    }
+    guard.unlock()
+}
+
+fn main() {}

@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT d446 chan select send copy ok
+
+module standalone.d446_chan_select_send_copy
+
+import std.concurrency.nvchan.{Chan}
+import std.runtime.sync.{Mutex}
+import std.time.duration
+
+#share
+type GuardedCopySendList priv {
+    ro lock Mutex
+    mut entries Vec[int]
+}
+
+fn GuardedCopySendList @send_ready(tx ChanTx[Vec[int]]) -> () {
+    consume guard = @lock.lock()
+    ro copy = @entries.clone()
+    select {
+        tx.send(copy) => {}
+        _ => { panic("fresh channel was not ready") }
+    }
+    guard.unlock()
+}
+
+fn GuardedCopySendList @send_parked(tx ChanTx[Vec[int]]) -> () {
+    consume guard = @lock.lock()
+    ro copy = @entries.clone()
+    select {
+        tx.send(copy) => {}
+    }
+    guard.unlock()
+}
+
+fn main() {
+    ro source = GuardedCopySendList { lock: Mutex.new(), entries: [42] }
+    ro ready = Chan[Vec[int]].new(1)
+    source.send_ready(ready.tx)
+    ro first = ready.rx.recv() ?? panic("missing ready value")
+    assert(first[0] == 42)
+
+    ro parked = Chan[Vec[int]].new(1)
+    ro initial Vec[int] = [0]
+    assert(parked.tx.send(initial))
+    supervised {
+        spawn { source.send_parked(parked.tx) }
+        spawn {
+            while parked.rx.send_waiters() == 0 {
+                1.to_millis().sleep()
+            }
+            ro old = parked.rx.recv() ?? panic("missing initial value")
+            assert(old[0] == 0)
+        }
+    }
+    ro second = parked.rx.recv() ?? panic("missing parked value")
+    assert(second[0] == 42)
+    assert(parked.rx.send_waiters() == 0)
+    print("d446 chan select send copy ok")
+}

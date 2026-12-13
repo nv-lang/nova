@@ -69,6 +69,13 @@
 // findings compound (D446 rules out `defer`, and non-`defer` + field-cache
 // is what the miscompile needs).
 //
+// ── SEND CONTRACT (D446, 0.1.15) ──
+// ChanTx.send and both select-send paths copy the argument under D32. The
+// signature permits retention beyond the call because the receiving fiber
+// can use the payload later. A protected view that would escape its guard
+// through that retention is rejected on both paths. An independent copy
+// made under the guard may be sent. Consuming send is separate (D91).
+//
 // ── KNOWN GAP (Ф.1 finding, №TBD) — `send`/`try_send` take a PLAIN `v T`,
 // NOT `consume v T` as the plan's design specifies. Verified empirically
 // (three independent probes, 2026-08-07): a `consume v T` PARAMETER has NO
