@@ -1070,10 +1070,10 @@ static inline void _nova_wake_hold_door_check(void* res, NovaDWake* dw) {
                                      NOVA_WAKE_HOLD_DOOR_HELD, false,
                                      __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return;
     int releases = __atomic_load_n(&_nova_wake_hold_door.releases, __ATOMIC_ACQUIRE);
-    struct timespec tick = { 0, 50 * 1000 };
-    for (int waited = 0; waited < 200000; waited++) {
+    int64_t ticks = NOVA_TEST_DOOR_TICKS(10 * 1000 * 1000 * 1000LL);
+    for (int64_t waited = 0; waited < ticks; waited++) {
         if (__atomic_load_n(&_nova_wake_hold_door.releases, __ATOMIC_ACQUIRE) != releases) break;
-        nanosleep(&tick, NULL);
+        _nova_os_thread_sleep_ns(NOVA_TEST_DOOR_TICK_NS);
     }
     /* Stays HELD until the waker's exit is complete (NOVA_DWAKE_EXIT). */
 }
@@ -1719,10 +1719,10 @@ static inline void _nova_mutex_wait_door_check(Nova_Mutex* m) {
                                      NOVA_MUTEX_WAIT_DOOR_HELD, false,
                                      __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return;
     int releases = __atomic_load_n(&_nova_mutex_wait_door.releases, __ATOMIC_ACQUIRE);
-    struct timespec tick = { 0, 50 * 1000 };
-    for (int waited = 0; waited < 200000; waited++) {
+    int64_t ticks = NOVA_TEST_DOOR_TICKS(10 * 1000 * 1000 * 1000LL);
+    for (int64_t waited = 0; waited < ticks; waited++) {
         if (__atomic_load_n(&_nova_mutex_wait_door.releases, __ATOMIC_ACQUIRE) != releases) break;
-        nanosleep(&tick, NULL);
+        _nova_os_thread_sleep_ns(NOVA_TEST_DOOR_TICK_NS);
     }
     /* Stays HELD: the locker went on to its publish and its look. */
 }
