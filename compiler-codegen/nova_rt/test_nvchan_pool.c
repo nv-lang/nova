@@ -62,9 +62,11 @@ static void receive_catalogue(void) {
            == NOVA_SELECT_RECEIVE_BUSY, "reject a duplicate live registration id");
     ASSERT(nova_select_receive_write(id, generation, 0, "test.int", &payload, sizeof(payload))
            == NOVA_SELECT_RECEIVE_NOT_LINKED, "reject writes before link");
-    ASSERT(nova_select_receive_set_linked(id, generation, 0, true)
+    ASSERT(nova_select_receive_link(id, generation, 0, "test.float", sizeof(payload))
+           == NOVA_SELECT_RECEIVE_BAD_TYPE, "reject a mismatched arm before it can register");
+    ASSERT(nova_select_receive_link(id, generation, 0, "test.int", sizeof(payload))
            == NOVA_SELECT_RECEIVE_OK, "link a receive arm");
-    ASSERT(nova_select_receive_set_linked(id, generation, 1, true)
+    ASSERT(nova_select_receive_link(id, generation, 1, "test.int", sizeof(payload))
            == NOVA_SELECT_RECEIVE_OK, "link a second receive arm");
     ASSERT(nova_select_receive_close(id, generation)
            == NOVA_SELECT_RECEIVE_BUSY, "reject frame release while arms are live");
@@ -76,19 +78,19 @@ static void receive_catalogue(void) {
     ASSERT(nova_select_receive_write(id, generation, 1, "test.int", &payload, sizeof(payload))
            == NOVA_SELECT_RECEIVE_ALREADY_PUBLISHED && frame[1] == 0,
            "reject a second writer even on a different arm");
-    ASSERT(nova_select_receive_set_linked(id, generation, 0, false)
+    ASSERT(nova_select_receive_unlink(id, generation, 0)
            == NOVA_SELECT_RECEIVE_OK, "unlink the winner");
     ASSERT(nova_select_receive_write(id, generation, 0, "test.int", &payload, sizeof(payload))
            == NOVA_SELECT_RECEIVE_NOT_LINKED, "reject channel access after unlink");
-    ASSERT(nova_select_receive_set_linked(id, generation, 0, true)
+    ASSERT(nova_select_receive_link(id, generation, 0, "test.int", sizeof(payload))
            == NOVA_SELECT_RECEIVE_RETIRED, "reject relinking an arm in the same generation");
-    ASSERT(nova_select_receive_set_linked(id, generation, 1, false)
+    ASSERT(nova_select_receive_unlink(id, generation, 1)
            == NOVA_SELECT_RECEIVE_OK, "unlink the loser");
     ASSERT(nova_select_receive_close(id, generation)
            == NOVA_SELECT_RECEIVE_OK, "close the fully unlinked registration");
     ASSERT(nova_select_receive_open(id, frame, sizeof(frame), arms, 2, &next_generation)
            == NOVA_SELECT_RECEIVE_OK && generation != next_generation, "reuse the id with a new generation");
-    ASSERT(nova_select_receive_set_linked(id, generation, 0, true)
+    ASSERT(nova_select_receive_link(id, generation, 0, "test.int", sizeof(payload))
            == NOVA_SELECT_RECEIVE_STALE, "reject an old generation after id reuse");
     ASSERT(nova_select_receive_close(id, next_generation)
            == NOVA_SELECT_RECEIVE_OK, "close the replacement frame");

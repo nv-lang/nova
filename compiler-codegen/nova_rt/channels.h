@@ -1938,8 +1938,15 @@ static inline NovaSelectReceiveStatus nova_select_receive_open(
     return status;
 }
 
-static inline NovaSelectReceiveStatus nova_select_receive_set_linked(
-        uint64_t id, uint64_t generation, size_t arm, bool linked) {
+static inline bool nova_select_receive_type_matches(
+        const NovaSelectReceiveArm* target, const char* type, size_t size) {
+    return target->size == size && (!size || (type && !strcmp(target->type, type)));
+}
+
+/* Check the channel's concrete element type before installing the waiter.
+ * The channel must keep its own mutex from this call through list insertion. */
+static inline NovaSelectReceiveStatus nova_select_receive_link(
+        uint64_t id, uint64_t generation, size_t arm, const char* type, size_t size) {
     nova_select_receive_lock();
     NovaSelectReceiveRegistration* registration = *nova_select_receive_find(id);
     NovaSelectReceiveStatus status = NOVA_SELECT_RECEIVE_STALE;
@@ -1949,12 +1956,33 @@ static inline NovaSelectReceiveStatus nova_select_receive_set_linked(
             NovaSelectReceiveArm* target = &registration->arms[arm];
             if (target->state == NOVA_SELECT_ARM_RETIRED) {
                 status = NOVA_SELECT_RECEIVE_RETIRED;
-            } else if (linked && target->state == NOVA_SELECT_ARM_LINKED) {
+            } else if (target->state == NOVA_SELECT_ARM_LINKED) {
                 status = NOVA_SELECT_RECEIVE_ALREADY_LINKED;
-            } else if (!linked && target->state == NOVA_SELECT_ARM_NEW) {
+            } else if (!nova_select_receive_type_matches(target, type, size)) {
+                status = NOVA_SELECT_RECEIVE_BAD_TYPE;
+            } else {
+                target->state = NOVA_SELECT_ARM_LINKED;
+                status = NOVA_SELECT_RECEIVE_OK;
+            }
+        }
+    }
+    nova_select_receive_unlock();
+    return status;
+}
+
+static inline NovaSelectReceiveStatus nova_select_receive_unlink(
+        uint64_t id, uint64_t generation, size_t arm) {
+    nova_select_receive_lock();
+    NovaSelectReceiveRegistration* registration = *nova_select_receive_find(id);
+    NovaSelectReceiveStatus status = NOVA_SELECT_RECEIVE_STALE;
+    if (registration && registration->generation == generation) {
+        status = NOVA_SELECT_RECEIVE_BAD_ARM;
+        if (arm < registration->arm_count) {
+            NovaSelectReceiveArm* target = &registration->arms[arm];
+            if (target->state != NOVA_SELECT_ARM_LINKED) {
                 status = NOVA_SELECT_RECEIVE_NOT_LINKED;
             } else {
-                target->state = linked ? NOVA_SELECT_ARM_LINKED : NOVA_SELECT_ARM_RETIRED;
+                target->state = NOVA_SELECT_ARM_RETIRED;
                 status = NOVA_SELECT_RECEIVE_OK;
             }
         }
@@ -1978,8 +2006,8 @@ static inline NovaSelectReceiveStatus nova_select_receive_write(
             const NovaSelectReceiveArm* target = &registration->arms[arm];
             if (target->state != NOVA_SELECT_ARM_LINKED) {
                 status = NOVA_SELECT_RECEIVE_NOT_LINKED;
-            } else if (target->size != size ||
-                       (size && (!value || !type || strcmp(target->type, type)))) {
+            } else if ((size && !value) ||
+                       !nova_select_receive_type_matches(target, type, size)) {
                 status = NOVA_SELECT_RECEIVE_BAD_TYPE;
             } else if (registration->published) {
                 status = NOVA_SELECT_RECEIVE_ALREADY_PUBLISHED;
