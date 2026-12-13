@@ -4516,46 +4516,19 @@ static inline NovaFiberQueue* nova_scope_cancelled_ancestor(NovaFiberQueue* q) {
     return NULL;
 }
 
-/* [221.1 #2048] True when `outer` drives a scope that encloses `co`: the
- * scope `co` was spawned into, the scope that scope's driver was spawned
- * into, and so on up the chain. */
-static inline bool nova_fiber_encloses(const mco_coro* outer, const mco_coro* co) {
-    if (!outer || !co || outer == co) return outer == co && co != NULL;
-    NovaSpawnCtxBase* ctx = (NovaSpawnCtxBase*)mco_get_user_data((mco_coro*)co);
-    NovaFiberQueue* p = ctx ? ctx->_nova_parent_scope : NULL;
-    for (int depth = 0; p && depth < 256; depth++) {
-        mco_coro* owner = nova_scope_chain_up(&p);
-        if (owner == outer) return true;
-        if (!owner) break;
-    }
-    return false;
-}
-
-/* [221.1 #2048] True when the fiber running now was resumed inline by one
- * of its OWN descendants. A join resumes a ready child inline, and a nested
- * pump (nova_runtime_worker_pump_scope) resumes ANY ready fiber inline,
- * an enclosing driver included -- that is its normal, work-conserving mode:
- * the driver handles what woke it and parks again. The one state it cannot
- * get out of that way is a join of its own: the driver polls for a child
- * that is suspended beneath it in the very resume that started the driver.
- * `prev_co` is the resumer, set by minicoro at every resume and cleared
- * when the fiber yields back, NULL for a resume from a thread's top level.
- * Each resumer is suspended on this thread right now, so its chain is live. */
-static inline bool nova_fiber_resumed_by_descendant(void) {
+/* A join resumed inline must let its resumer make progress before waiting.
+ * The resumer can be an unrelated sibling whose completion supplies a value
+ * this join's child needs (found during registry No.2191). Restricting this to structural
+ * descendants leaves an acyclic program blocked by the nested C call stack.
+ * minicoro keeps prev_co live until this resume returns. */
+static inline bool nova_fiber_has_resumer(void) {
     mco_coro* me = mco_running();
-    if (!me) return false;
-    for (mco_coro* a = me->prev_co; a; a = a->prev_co) {
-        if (nova_fiber_encloses(me, a)) return true;
-    }
-    return false;
+    return me && me->prev_co;
 }
 
-/* [221.1 #2048] A join that must wait while resumed by its own descendant
- * yields back instead of waiting: the descendant's loop then runs, and the
- * driver is resumed again from a queue. The pause keeps the re-resume
- * (the descendant's pump takes the yielded fiber first) from spinning a
- * core. Raw mco_yield on purpose: nova_fiber_yield is a cancellation
- * safepoint, and the join's own gate above owns cancellation here. */
+/* Yield without a cancellation safepoint: the join's decision loop owns
+ * cancellation delivery. The worker queues this yielded fiber for another
+ * turn, allowing the resumer to finish its own independent work. */
 static inline void nova_join_yield_to_resumer(void) {
     uv_run(nova_current_loop(), UV_RUN_NOWAIT);
     uv_sleep(1);
@@ -4842,9 +4815,8 @@ static inline void nova_supervised_run_impl(NovaFiberQueue* q,
              * fibers belonging to q. For fibers on other workers,
              * pump_scope polls with UV_RUN_NOWAIT + uv_sleep(1) (1ms); no
              * broadcast needed — outer loop re-checks pending_remote. */
-            /* [221.1 #2048] resumed by one of our own children: waiting
-             * here is a cycle (see nova_fiber_resumed_by_descendant). */
-            if (nova_fiber_resumed_by_descendant()) {
+            /* Let the inline resumer progress before waiting on children. */
+            if (nova_fiber_has_resumer()) {
                 nova_join_yield_to_resumer();
                 continue;
             }
@@ -4859,8 +4831,8 @@ static inline void nova_supervised_run_impl(NovaFiberQueue* q,
          * Если ready=0 и parked>0 → idle в uv_run UV_RUN_ONCE. */
         int parked = nova_sched_count_parked(q);
         if (parked > 0 && parked == alive) {
-            /* [221.1 #2048] same cycle, the local-parked wait. */
-            if (nova_fiber_resumed_by_descendant()) {
+            /* The local-parked wait must also let an inline resumer progress. */
+            if (nova_fiber_has_resumer()) {
                 nova_join_yield_to_resumer();
                 continue;
             }
