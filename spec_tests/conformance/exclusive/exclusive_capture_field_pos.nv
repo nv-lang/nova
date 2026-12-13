@@ -14,7 +14,7 @@
 module conformance.exclusive
 
 #share
-type SafeLog value { mut lock Mutex, mut items []str }
+type SafeLog value { ro lock Mutex, mut items []str }
 fn SafeLog.new() -> SafeLog => { lock: Mutex.new(), items: [] }
 fn SafeLog mut @push(line str) {
     consume g = @lock.lock()

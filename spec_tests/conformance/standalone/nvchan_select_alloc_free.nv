@@ -1,19 +1,13 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// EXPECT_STDOUT selects 0 sends 0 takes 3
+// EXPECT_STDOUT selects 0 sends 0 takes 1
 //
 // Plan 244 F.2 (D94): a ready `select` over std.concurrency.nvchan in a loop
 // reaches a steady state with no allocation -- the rule of F.3 for parity
 // with the intrinsic `Channel`, which allocates nothing per `select`.
 //
-// The waiters and the arbiter come from the fiber's pool (one pool miss per
-// kind on the first `select`, outside the counted window). What remained
-// after the pool was the five MutexGuard records of a `select` -- of the
-// send, the arm probes, the leaves, the claim and the recycle -- and of the
-// send. D488 rule 1 puts a guard that does not outlive its frame into a
-// stack slot of that frame (registry 221.1 TBD), so the counted window
-// allocates nothing.
-//
-// `takes` counts the pool's hits: two waiters and the arbiter for one `select`.
+// A ready select reuses its arbiter and its typed result frame. It never
+// links a waiter, so precisely one pool take is counted for the arbiter.
+// The strict zero-allocation checks cover both select and plain send.
 
 module standalone.nvchan_select_alloc_free
 

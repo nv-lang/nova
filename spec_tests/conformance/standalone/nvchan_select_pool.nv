@@ -5,11 +5,10 @@
 // waiters to the fiber that ran it, and the fiber's next `select` takes them
 // again.
 //
-//   reuse: in one fiber the runtime counts exactly three takes that found
-//   nothing pooled (the first `select`: two waiters and its arbiter) and
-//   303 served from the pool;
-//   by allocation, the second `select` costs two objects fewer than the
-//   first and 100 more do not accumulate
+//   ready reuse: the first `select` misses on its arbiter; the following
+//   101 selects take that arbiter from the pool. Ready arms do not link waiters.
+//   The second select allocates less than the first, and 100 more do not
+//   accumulate allocations.
 //   three kinds of waiter in one fiber stay themselves
 //   no state crosses a fiber: a fiber that pooled waiters finishes, then
 //   another fiber selects on other channels and gets exactly its own
@@ -69,8 +68,8 @@ fn park_two(a ChanRx[int], b ChanRx[int]) -> () {
 }
 
 fn main() Io -> () {
-    // Same fiber, same code path: the first `select` allocates its two
-    // waiters and its arbiter, the second takes all three from the pool.
+    // Same fiber, same ready path: the first select allocates its arbiter
+    // and result frame; the second reuses both.
     mut first = AtomicInt.new(0)
     mut second = AtomicInt.new(0)
     mut many = AtomicInt.new(0)
@@ -96,11 +95,8 @@ fn main() Io -> () {
     if first.load() < second.load() + 3 {
         panic("pool: the second select of a fiber allocated its waiters or arbiter again: first=${first.load().to_str()} second=${second.load().to_str()}")
     }
-    // The runtime's own count, for the same fiber: its first `select`
-    // found nothing pooled (two waiters and the arbiter), every later one
-    // was served in full.
-    if misses.load() != 3 || takes.load() != 3 * (N + 1) {
-        panic("pool: takes=${takes.load().to_str()} misses=${misses.load().to_str()}, expected 303 and 3")
+    if misses.load() != 1 || takes.load() != N + 1 {
+        panic("pool: ready takes=${takes.load().to_str()} misses=${misses.load().to_str()}, expected 101 and 1")
     }
     // Steady state: N more selects cost about N times the second (slack
     // for the channel buffers' occasional growth) — nothing that

@@ -2040,6 +2040,7 @@ pub struct CEmitter {
     /// `errdefer` cleanup is gated on a per-scope `is_error` flag set by
     /// `setjmp`-handled fail-frame.
     defer_scopes: Vec<DeferScope>,
+    defer_emission_error: Option<String>,
     /// Registry 221.1 №1916 (D63 runtime barrier): C locals holding the
     /// `forbid` chain head saved on entry of each `forbid` block currently
     /// being emitted (innermost last). `emit_with_leave` and
@@ -3213,6 +3214,7 @@ impl CEmitter {
             novares_decls_seen: std::cell::RefCell::new(std::collections::HashSet::new()),
             novares_value_types: std::cell::RefCell::new(std::collections::HashMap::new()),
             defer_scopes: Vec::new(),
+            defer_emission_error: None,
             forbid_open: Vec::new(),
             forbid_block_wrap: None,
             defer_block_counter: 0,
@@ -10773,6 +10775,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 "Plan 70 strict type propagation — {} unique silent fallback site(s) detected:\n\n{}",
                 count, unique.join("\n\n")
             ));
+        }
+        if let Some(error) = self.defer_emission_error.take() {
+            return Err(error);
         }
         Ok((std::mem::take(&mut self.out), warnings))
     }
@@ -33059,7 +33064,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             self.line(&format!("if (setjmp({}.jmp) == 0) {{", df));
             self.indent += 1;
             // Plan 173 Ф.2.B2: throw/panic/cancel-path — outcome из scope fail-frame.
-            let _ = self.emit_defer_body_with_outcome(&entry.outcome_binding, &entry.body, DeferOutcome::FromFrame(&failframe_var));
+            self.emit_defer_body_or_record_error(&entry.outcome_binding, &entry.body, DeferOutcome::FromFrame(&failframe_var));
             self.line("nova_fail_pop();");
             self.indent -= 1;
             self.line("} else {");
@@ -33154,7 +33159,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             self.line(&format!("if (setjmp({}.jmp) == 0) {{", idf));
             self.indent += 1;
             // Plan 173 Ф.2.B2: interrupt-path → Failure (core.nv:130).
-            let _ = self.emit_defer_body_with_outcome(&entry.outcome_binding, &entry.body, DeferOutcome::Interrupt);
+            self.emit_defer_body_or_record_error(&entry.outcome_binding, &entry.body, DeferOutcome::Interrupt);
             self.line("nova_fail_pop();");
             // Clean cleanup: restore the pocket (an inner throw+catch inside the
             // body may have reset it) — the accumulated chain must survive.
@@ -33294,7 +33299,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             self.line(&format!("if (setjmp({}.jmp) == 0) {{", df));
             self.indent += 1;
             // Plan 173 Ф.2.B2: normal-exit path → Success.
-            let _ = self.emit_defer_body_with_outcome(&entry.outcome_binding, &entry.body, DeferOutcome::Success);
+            self.emit_defer_body_or_record_error(&entry.outcome_binding, &entry.body, DeferOutcome::Success);
             self.line("nova_fail_pop();");
             self.indent -= 1;
             self.line("} else {");
@@ -33423,7 +33428,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 self.line(&format!("if ({}) {{", entry.active_var));
                 self.indent += 1;
                 // Plan 173 Ф.2.B2: early-exit (return/break/continue) → Success.
-                let _ = self.emit_defer_body_with_outcome(&entry.outcome_binding, &entry.body, DeferOutcome::Success);
+                self.emit_defer_body_or_record_error(&entry.outcome_binding, &entry.body, DeferOutcome::Success);
                 self.line(&format!("{} = 0;", entry.active_var));
                 self.indent -= 1;
                 self.line("}");
@@ -33831,6 +33836,19 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             var, str_info, ms));
         self.indent -= 1;
         self.line("}");
+    }
+
+    fn emit_defer_body_or_record_error(
+        &mut self,
+        binding: &Option<String>,
+        body: &Expr,
+        outcome: DeferOutcome,
+    ) {
+        // Scope teardown also writes the surrounding C landing pads. Keep its
+        // first emission error so the module never publishes a partial cleanup.
+        if let Err(error) = self.emit_defer_body_with_outcome(binding, body, outcome) {
+            self.defer_emission_error.get_or_insert_with(|| format!("failed to emit defer body: {error}"));
+        }
     }
 
     fn emit_defer_body_with_outcome(&mut self, binding: &Option<String>, body: &Expr, outcome: DeferOutcome) -> Result<(), String> {
@@ -54999,7 +55017,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         }
         let (recycle, _) = call0(self, span, &next_id,
             method(span, &next_id, ident(span, &next_id, &arbiter), "recycle"),
-            vec![], int_ty.clone())?;
+            vec![], unit_ty())?;
         let (give, _) = call0(self, span, &next_id,
             ident(span, &next_id, "nova_fn_nvchan_pool_give"),
             vec![lit(span, &next_id, key), ident(span, &next_id, &arbiter)], unit_ty())?;
@@ -55007,10 +55025,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         let leave_symbol = "nova_nvchan_result_leave";
         let registered_give = self.c_literal_extern_fns.insert(give_symbol.into());
         let registered_leave = self.c_literal_extern_fns.insert(leave_symbol.into());
-        cleanup.push(crate::ast::Stmt::Expr(synth(span, &next_id, ExprKind::If {
-            cond: Box::new(recycle), then: block(vec![crate::ast::Stmt::Expr(give)]),
-            else_: None,
-        })));
+        cleanup.push(crate::ast::Stmt::Expr(recycle));
+        cleanup.push(crate::ast::Stmt::Expr(give));
         if has_frame {
             let (drop_frame, _) = call0(self, span, &next_id, ident(span, &next_id, leave_symbol),
                 vec![ident(span, &next_id, &frame)], unit_ty())?;
@@ -71805,4 +71821,20 @@ fn take_vr_typedefs_held_by_value(
         *buf.borrow_mut() = kept;
     }
     held
+}
+
+
+#[cfg(test)]
+mod defer_emission_regression {
+    #[test]
+    fn rejects_a_module_when_emitting_its_cleanup_fails() {
+        // Bypass type checking to model an invalid synthetic cleanup from a
+        // lowering pass, rather than a user-written ill-typed defer.
+        let module = crate::parser::parse("fn main() {\n defer {\n if 1 { }\n }\n}\n")
+            .expect("parse the synthetic cleanup");
+        let error = super::CEmitter::new().emit_module(&module)
+            .expect_err("an invalid cleanup must fail module emission");
+        assert!(error.contains("failed to emit defer body"), "{error}");
+        assert!(error.contains("condition must be `bool`"), "{error}");
+    }
 }

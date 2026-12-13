@@ -51,7 +51,7 @@ fn S1aFieldSinkHandlerShare @run() -> () {
 // через `lock` (структурно auto-derive этого доказать не может — `buf`
 // сам по себе не `#share`-тип).
 #share
-type S1aFieldSinkLog { mut lock Mutex, mut buf Vec[str] }
+type S1aFieldSinkLog { ro lock Mutex, mut buf Vec[str] }
 
 fn S1aFieldSinkLog.new() -> S1aFieldSinkLog => { lock: Mutex.new(), buf: [] }
 

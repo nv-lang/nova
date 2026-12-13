@@ -2049,7 +2049,11 @@ typedef struct {
      * retains active result frames even when its stack is not scanned. */
     NovaSelectResultFrame* result_active;
     NovaSelectResultFrame* result_idle;
+    struct NovaSelectReceiveRegistration* catalogue_idle;
 } NovaSelectPool;
+
+extern nova_atomic_int _nova_select_pool_takes;
+extern nova_atomic_int _nova_select_pool_misses;
 
 static inline NovaSelectPool* nova_select_pool_of_running(void) {
     mco_coro* co = mco_running();
@@ -2142,6 +2146,7 @@ typedef struct NovaSelectReceiveRegistration {
     uint64_t generation;
     void* frame;
     size_t arm_count;
+    size_t capacity;
     NovaSelectReceiveArbiter arbiter;
     bool published;
     NovaSelectReceiveArm arms[];
@@ -2201,8 +2206,17 @@ static inline NovaSelectReceiveStatus nova_select_receive_open(
                           arm->size > frame_size - arm->offset))
             return NOVA_SELECT_RECEIVE_BAD_ARM;
     }
-    NovaSelectReceiveRegistration* registration =
-        nova_alloc(sizeof(*registration) + count * sizeof(*arms));
+    mco_coro* co = mco_running();
+    NovaSelectPool* pool = co ? nova_select_pool_ensure(co) : NULL;
+    NovaSelectReceiveRegistration* registration = pool ? pool->catalogue_idle : NULL;
+    if (registration && registration->capacity >= count) {
+        pool->catalogue_idle = NULL;
+        nova_aint_inc(&_nova_select_pool_takes);
+    } else {
+        registration = nova_alloc(sizeof(*registration) + count * sizeof(*arms));
+        registration->capacity = count;
+        nova_aint_inc(&_nova_select_pool_misses);
+    }
     registration->next = NULL;
     registration->id = id;
     registration->frame = frame;
@@ -2432,6 +2446,13 @@ static inline NovaSelectReceiveStatus nova_select_receive_close(uint64_t id, uin
         }
     }
     nova_select_receive_unlock();
+    if (status == NOVA_SELECT_RECEIVE_OK) {
+        NovaSelectPool* pool = nova_select_pool_of_running();
+        if (pool && (!pool->catalogue_idle ||
+                     pool->catalogue_idle->capacity < registration->capacity)) {
+            pool->catalogue_idle = registration;
+        }
+    }
     return status;
 }
 
@@ -2462,9 +2483,6 @@ extern nova_int nvchan_catalogue_dead(nova_int id, nova_int gen, nova_int arm);
  * splits a large CU into `<stem>_partK.c` TUs, so a `select` in one part
  * and the stat read in another would see disjoint counters (a falsely red
  * nvchan_select_pool under the mega-CU). */
-extern nova_atomic_int _nova_select_pool_takes;
-extern nova_atomic_int _nova_select_pool_misses;
-
 static inline nova_int nova_fn_nvchan_pool_stat_takes(void) {
     return (nova_int)nova_aint_load(&_nova_select_pool_takes);
 }
