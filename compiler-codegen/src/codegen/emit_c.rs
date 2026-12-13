@@ -54399,8 +54399,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             let (enable, _) = call0(self, span, &next_id,
                 method(span, &next_id, ident(span, &next_id, &arbiter), "enable"),
                 vec![lit(span, &next_id, i as i64)], unit_ty())?;
+            self.line(&format!("if ({}) {{", input.enabled));
+            self.indent += 1;
             let code = self.emit_expr(&enable)?;
-            self.line(&format!("if ({}) {{ (void)({code}); }}", input.enabled));
+            self.line(&format!("(void)({code});"));
+            self.indent -= 1;
+            self.line("}");
         }
         let dead = self.fresh_tmp_named("sel_dead");
         self.var_types.insert(dead.clone(), "nova_int".into());
