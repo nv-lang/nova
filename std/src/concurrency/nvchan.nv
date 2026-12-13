@@ -863,7 +863,11 @@ fn Chan[T] mut @select_settle_dead() -> () {
     mut i = 0
     while i < @recv_waiters.len() {
         mut w = @recv_waiters[i]
-        if !w.fired && w.mode == SelectValue && @closed.load() && @ring_len() == 0 {
+        ro waits_for_value = match w.mode {
+            SelectValue => true
+            _ => false
+        }
+        if !w.fired && waits_for_value && @closed.load() && @ring_len() == 0 {
             w.fired = true
             w.sel.note_dead()
         }
