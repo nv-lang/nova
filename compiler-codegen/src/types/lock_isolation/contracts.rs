@@ -72,6 +72,8 @@ struct Summary {
     unknown_lock_requirement: bool,
     released_locks: HashSet<Place>,
     reacquired_locks: HashSet<Place>,
+    unverified_guard_roots: HashSet<Place>,
+    unverified_guard_scope: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -96,8 +98,10 @@ struct Program<'a, 'm> {
     projections: &'a HashMap<ExprId, Projection>,
     initializers: &'a HashMap<ExprId, Vec<bool>>,
     unit_variants: &'a HashSet<ExprId>,
+    concrete_records: &'a HashMap<ExprId, Span>,
     iteration_elements: &'a HashMap<ExprId, ResolvedType>,
     slots: &'a HashMap<ExprId, SlotContract>,
+    slot_implementations: &'a HashMap<Span, HashSet<Span>>,
     std_copies: HashSet<Span>,
     std_allocations: HashSet<Span>,
     std_container_access: HashMap<Span, ContainerAccess>,
@@ -442,20 +446,25 @@ impl Body<'_, '_, '_> {
         origins.iter().any(|origin| matches!(origin, Origin::View { .. } | Origin::RequiredView(_) | Origin::ExpiredView))
     }
 
-    fn reacquire(&mut self, lock: Place, epoch: ExprId, locals: &mut Bindings) {
-        let previous = locals.held.get(&lock).copied();
+    fn expire_views(&self, lock: &Place, locals: &mut Bindings) -> Option<ExprId> {
+        let previous = locals.held.get(lock).copied();
         for value in locals.values_mut() {
             let size = value.len();
             value.retain(|origin| match origin {
                 Origin::View { epoch, .. } => Some(*epoch) != previous,
                 Origin::RequiredView(view) => !self.summary.required_views.get(view)
-                    .is_some_and(|places| places.iter().any(|place| place.lock == lock)),
+                    .is_some_and(|places| places.iter().any(|place| &place.lock == lock)),
                 _ => true,
             });
             if value.len() != size {
                 value.insert(Origin::ExpiredView);
             }
         }
+        previous
+    }
+
+    fn reacquire(&mut self, lock: Place, epoch: ExprId, locals: &mut Bindings) {
+        let previous = self.expire_views(&lock, locals);
         if previous.is_some() {
             locals.held.insert(lock.clone(), epoch);
         }
@@ -1027,6 +1036,8 @@ impl Body<'_, '_, '_> {
             self.transfer_calls.entry(call).or_default().extend(positions);
         }
         self.summary.released_locks.extend(callback.summary.released_locks);
+        self.summary.unverified_guard_roots.extend(callback.summary.unverified_guard_roots);
+        self.summary.unverified_guard_scope |= callback.summary.unverified_guard_scope;
         self.summary.reacquired_locks.extend(callback.summary.reacquired_locks);
         self.summary.retained.extend(callback.summary.retained);
         self.summary.opaque |= callback.summary.opaque;
@@ -1071,26 +1082,187 @@ impl Body<'_, '_, '_> {
         }
     }
 
+    fn instantiate_call_place(
+        &self,
+        required: &Place,
+        receiver: Option<&Place>,
+        args: &[CallArg],
+        ordered: &[crate::argbind::ArgBinding],
+        locals: &Bindings,
+    ) -> Option<Place> {
+        use crate::argbind::ArgBinding;
+        let mut base = match required.root {
+            Origin::Receiver => receiver.cloned(),
+            Origin::Param(index) => match ordered.get(index) {
+                Some(ArgBinding::Positional(i) | ArgBinding::Named(i)) => {
+                    self.place(args[*i].expr(), locals)
+                }
+                _ => None,
+            },
+            _ => None,
+        }?;
+        base.path.extend(&required.path);
+        Some(base)
+    }
+
+    fn apply_lock_summary(
+        &mut self,
+        summary: &Summary,
+        receiver: Option<&Place>,
+        args: &[CallArg],
+        ordered: &[crate::argbind::ArgBinding],
+        site: &Expr,
+        locals: &mut Bindings,
+    ) {
+        for required in &summary.required_locks {
+            let at_call = self.instantiate_call_place(required, receiver, args, ordered, locals);
+            self.require_lock(at_call, site.span, locals);
+        }
+        for lock in &summary.reacquired_locks {
+            if let Some(lock) = self.instantiate_call_place(lock, receiver, args, ordered, locals) {
+                self.reacquire(lock, site.id, locals);
+            } else {
+                locals.held.clear();
+            }
+        }
+        for released in &summary.released_locks {
+            if let Some(lock) = self.instantiate_call_place(released, receiver, args, ordered, locals) {
+                self.end_guard(lock, locals);
+            } else {
+                locals.held.clear();
+            }
+        }
+        let unverified: Option<Vec<_>> = summary.unverified_guard_roots.iter()
+            .map(|root| self.instantiate_call_place(root, receiver, args, ordered, locals)).collect();
+        if let Some(roots) = unverified.filter(|_| !summary.unverified_guard_scope) {
+            self.forget_guard_roots(&roots, locals);
+        } else {
+            // The caller cannot identify which lock the opaque projection
+            // refers to. Forget its epochs and propagate that uncertainty.
+            let affected: HashSet<_> = locals.held.keys()
+                .chain(self.summary.required_locks.iter()).cloned().collect();
+            for lock in affected {
+                self.end_guard(lock, locals);
+            }
+            self.summary.unverified_guard_scope = true;
+        }
+    }
+
+    fn end_guard(&mut self, lock: Place, locals: &mut Bindings) {
+        self.expire_views(&lock, locals);
+        locals.held.remove(&lock);
+        if matches!(lock.root, Origin::Receiver | Origin::Param(_)) {
+            if lock.path.iter().collect::<HashSet<_>>().len() == lock.path.len() {
+                self.summary.released_locks.insert(lock);
+            } else {
+                locals.held.clear();
+            }
+        }
+    }
+
+    fn consume_slot_guard(&mut self, arg: &Expr, locals: &mut Bindings) {
+        if let ExprKind::Ident(name) = &arg.kind {
+            if let Some(lock) = locals.guards.remove(name) {
+                self.end_guard(lock, locals);
+            }
+        }
+    }
+
+    fn forget_unverified_guards(
+        &mut self,
+        receiver: Option<&Place>,
+        args: &[CallArg],
+        locals: &mut Bindings,
+    ) {
+        let places: Vec<_> = args.iter().filter_map(|arg| self.place(arg.expr(), locals))
+            .chain(receiver.cloned()).collect();
+        self.forget_guard_roots(&places, locals);
+    }
+
+    fn forget_guard_roots(&mut self, places: &[Place], locals: &mut Bindings) {
+        let affected: HashSet<_> = locals.held.keys()
+            .chain(self.summary.required_locks.iter()).filter(|lock| {
+                places.iter().any(|base| lock.root == base.root && lock.path.starts_with(&base.path))
+            }).cloned().collect();
+        for lock in affected {
+            self.end_guard(lock, locals);
+        }
+        self.summary.unverified_guard_roots.extend(places.iter().filter(|place| {
+            matches!(place.root, Origin::Receiver | Origin::Param(_))
+                && place.path.iter().collect::<HashSet<_>>().len() == place.path.len()
+        }).cloned());
+    }
+
+    fn slot_lock_summary(&self, slot: &SlotContract, receiver: &Origins) -> Option<Summary> {
+        // A fresh origin with a concrete type proves the representation of
+        // this receiver. An erased parameter or factory result proves none.
+        if receiver.len() != 1 {
+            return None;
+        }
+        let Origin::Fresh(id) = receiver.iter().next()? else { return None };
+        let declaration = self.program.concrete_records.get(id)?;
+        let implementations = self.program.slot_implementations.get(&slot.method?)?;
+        let mut candidates = implementations.iter().filter(|span| {
+            let Some(fd) = self.program.declarations.get(*span) else { return false };
+            let Some(receiver) = &fd.receiver else { return false };
+            self.program.declarations_by_name.types_get_for_file(&receiver.type_name, fd.span.file_id)
+                .is_some_and(|ty| &ty.span == declaration)
+        });
+        let implementation = candidates.next()?;
+        if candidates.next().is_some() {
+            return None;
+        }
+        let summary = self.summaries.get(implementation)?;
+        (!summary.unknown_lock_requirement && !summary.opaque).then(|| summary.clone())
+    }
+
     fn call_slot(
         &mut self,
         slot: &SlotContract,
         site: &Expr,
         receiver: &Origins,
+        receiver_place: Option<&Place>,
         args: &[CallArg],
         values: &[Origins],
         locals: &mut Bindings,
     ) -> Option<Origins> {
         use crate::argbind::ArgBinding;
         let ordered = if let Some(params) = &slot.named_params {
-            crate::argbind::bind_call_args(params, args).ok()?
+            crate::argbind::bind_call_args(params, args).ok()
+        } else if args.len() == slot.arity && args.iter().all(|arg| matches!(arg, CallArg::Item(_))) {
+            Some((0..args.len()).map(ArgBinding::Positional).collect())
         } else {
-            if args.len() != slot.arity || args.iter().any(|a| !matches!(a, CallArg::Item(_))) {
-                return None;
-            }
-            (0..args.len()).map(ArgBinding::Positional).collect()
+            None
         };
-        if ordered.iter().any(|binding| matches!(binding, ArgBinding::Default | ArgBinding::Variadic(_))) {
+        let Some(ordered) = ordered else {
+            self.forget_unverified_guards(receiver_place, args, locals);
+            for arg in args {
+                self.consume_slot_guard(arg.expr(), locals);
+            }
             return None;
+        };
+        let unverified_default = slot.named_params.is_some() && slot.method.is_none() && slot.has_isolation();
+        if unverified_default || ordered.iter().any(|binding| {
+            matches!(binding, ArgBinding::Default | ArgBinding::Variadic(_))
+        }) {
+            self.forget_unverified_guards(receiver_place, args, locals);
+            for (index, binding) in ordered.iter().enumerate() {
+                if matches!(ParamIsolation::at(&slot.params, index),
+                    ParamIsolation::Consume | ParamIsolation::Transfer)
+                {
+                    if let ArgBinding::Positional(i) | ArgBinding::Named(i) = binding {
+                        self.consume_slot_guard(args[*i].expr(), locals);
+                    }
+                }
+            }
+            return None;
+        }
+        if let Some(summary) = self.slot_lock_summary(slot, receiver) {
+            self.apply_lock_summary(&summary, receiver_place, args, &ordered, site, locals);
+        } else {
+            // An unverified slot does not prove a live epoch for a lock
+            // reachable through its receiver or arguments.
+            self.forget_unverified_guards(receiver_place, args, locals);
         }
         let mut retained = receiver.clone();
         for (pi, binding) in ordered.iter().enumerate() {
@@ -1104,13 +1276,12 @@ impl Body<'_, '_, '_> {
                         if let ExprKind::Ident(name) = &args[*i].expr().kind {
                             locals.places.remove(name);
                             locals.moves.insert(name.clone(), VarState::Consumed(site.span));
-                            if let Some(lock) = locals.guards.remove(name) {
-                                locals.held.remove(&lock);
-                            }
                         }
+                        self.consume_slot_guard(args[*i].expr(), locals);
                     }
                     ParamIsolation::Consume => {
                         self.transfer_calls.entry(site.id).or_default().insert(*i);
+                        self.consume_slot_guard(args[*i].expr(), locals);
                         retained.extend(&values[*i]);
                     }
                     ParamIsolation::Unspecified => retained.extend(&values[*i]),
@@ -1297,45 +1468,7 @@ impl Body<'_, '_, '_> {
                     self.summary.unknown_lock_requirement = true;
                     self.guard_errors.push(site.span);
                 }
-                let instantiate_place = |required: &Place, locals: &Bindings, this: &Self| {
-                    let base = match required.root {
-                        Origin::Receiver => place.clone(),
-                        Origin::Param(index) => match ordered.get(index) {
-                            Some(ArgBinding::Positional(i) | ArgBinding::Named(i)) => {
-                                this.place(args[*i].expr(), locals)
-                            }
-                            _ => None,
-                        },
-                        _ => None,
-                    };
-                    base.map(|mut base| {
-                        base.path.extend(&required.path);
-                        base
-                    })
-                };
-                for required in &summary.required_locks {
-                    let at_call = instantiate_place(required, locals, self);
-                    self.require_lock(at_call, site.span, locals);
-                }
-                for lock in &summary.reacquired_locks {
-                    if let Some(lock) = instantiate_place(lock, locals, self) {
-                        self.reacquire(lock, site.id, locals);
-                    } else {
-                        locals.held.clear();
-                    }
-                }
-                for released in &summary.released_locks {
-                    if let Some(lock) = instantiate_place(released, locals, self) {
-                        locals.held.remove(&lock);
-                        if matches!(lock.root, Origin::Receiver | Origin::Param(_))
-                            && lock.path.iter().collect::<HashSet<_>>().len() == lock.path.len()
-                        {
-                            self.summary.released_locks.insert(lock);
-                        }
-                    } else {
-                        locals.held.clear();
-                    }
-                }
+                self.apply_lock_summary(summary, place.as_ref(), args, &ordered, site, locals);
                 for (index, (param, binding)) in callee.params.iter().zip(&ordered).enumerate() {
                     if !param.consume {
                         continue;
@@ -1385,7 +1518,9 @@ impl Body<'_, '_, '_> {
                         if let Origin::RequiredView(view) = origin {
                             if let Some(locks) = summary.required_views.get(view) {
                                 for required in locks {
-                                    let lock = instantiate_place(&required.lock, locals, self);
+                                    let lock = self.instantiate_call_place(
+                                        &required.lock, place.as_ref(), args, &ordered, locals,
+                                    );
                                     into.extend(self.projected_view(lock, required.field, site, locals));
                                 }
                             } else {
@@ -1398,9 +1533,9 @@ impl Body<'_, '_, '_> {
                 return returned;
             }
         }
-        if target.is_none() && trailing.is_none() {
+        if trailing.is_none() {
             if let Some(slot) = program.slots.get(&site.id) {
-                if let Some(result) = self.call_slot(slot, site, &receiver, args, &values, locals) {
+                if let Some(result) = self.call_slot(slot, site, &receiver, place.as_ref(), args, &values, locals) {
                     return result;
                 }
             }
@@ -1526,7 +1661,7 @@ pub(in crate::types) fn check_contracts(
     iteration_elements: &HashMap<ExprId, ResolvedType>,
     slots: &HashMap<ExprId, SlotContract>,
     callbacks: &HashMap<Span, FnDecl>,
-    slot_implementations: &HashSet<Span>,
+    slot_implementations: &HashMap<Span, HashSet<Span>>,
     declarations_by_name: &TypeCheckCtx<'_>,
     transfer_calls: &mut HashMap<ExprId, HashSet<usize>>,
     synchronous_callbacks: &mut HashMap<ExprId, Span>,
@@ -1614,8 +1749,10 @@ pub(in crate::types) fn check_contracts(
         Some((fd.span, access))
     }).collect();
     let program = Program {
-        callees, types, declarations, projections, initializers, iteration_elements, slots, std_copies, std_allocations,
+        callees, types, declarations, projections, initializers, iteration_elements, slots, slot_implementations,
+        std_copies, std_allocations,
         unit_variants: &declarations_by_name.lock_unit_variants.borrow(),
+        concrete_records: &declarations_by_name.lock_concrete_records.borrow(),
         std_container_access, declarations_by_name,
         with_lock: operation("Mutex", "with_lock"),
         acquire: operation("Mutex", "lock"),
@@ -1638,6 +1775,7 @@ pub(in crate::types) fn check_contracts(
         }).collect(),
     };
     let summaries = infer(&program);
+    let declared_slots = declarations_by_name.lock_slots_requiring_body.borrow();
     let mut declarations: Vec<_> = program.declarations.values().copied().collect();
     declarations.sort_by_key(|fd| (fd.span.file_id, fd.span.start, fd.span.end));
     for fd in declarations {
@@ -1652,10 +1790,24 @@ pub(in crate::types) fn check_contracts(
         let checked = summaries.get(&fd.span).map(|_| {
             analyze_body(fd, &program, &summaries, Summary::default())
         });
-        if (slot_implementations.contains(&fd.span) || callbacks.contains_key(&fd.span))
-            && checked.as_ref().is_none_or(|body| {
-                body.summary.unknown_lock_requirement || !body.summary.required_locks.is_empty()
-            })
+        let mut implementations = slot_implementations.iter()
+            .filter(|(_, methods)| methods.contains(&fd.span)).peekable();
+        let implements_slot = implementations.peek().is_some();
+        let requires_checked_body = implementations.any(|(slot, _)| declared_slots.contains(slot))
+            || (callbacks.contains_key(&fd.span) && (fd.return_isolated
+                || ParamIsolation::has_declared_contract(&ParamIsolation::for_signature(&fd.params))));
+        if (requires_checked_body && checked.is_none())
+            || ((implements_slot || callbacks.contains_key(&fd.span))
+            && checked.as_ref().is_some_and(|body| {
+                body.summary.unknown_lock_requirement
+                    || body.summary.required_locks.iter().any(|lock| {
+                        // A wait/release on an explicit mutex argument can
+                        // be checked by the abstract call against its place.
+                        !matches!(lock.root, Origin::Param(_))
+                            || !(body.summary.reacquired_locks.contains(lock)
+                                || body.summary.released_locks.contains(lock))
+                    })
+            }))
         {
             errors.push(Diagnostic::new(
                 "[E_LOCK_SLOT_UNVERIFIED] this implementation requires a guard the abstract slot does not provide",

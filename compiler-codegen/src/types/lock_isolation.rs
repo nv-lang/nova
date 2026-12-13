@@ -145,6 +145,7 @@ pub(super) struct Projection {
 
 #[derive(Clone)]
 pub(super) struct SlotContract {
+    pub method: Option<Span>,
     pub params: Vec<crate::ast::ParamIsolation>,
     pub named_params: Option<Vec<crate::ast::Param>>,
     pub arity: usize,
@@ -154,6 +155,7 @@ pub(super) struct SlotContract {
 impl SlotContract {
     pub(super) fn from_method(method: &crate::ast::EffectMethod) -> Self {
         Self {
+            method: method.default_body.is_none().then_some(method.span),
             params: crate::ast::ParamIsolation::for_signature(&method.params),
             named_params: Some(method.params.clone()),
             arity: method.params.len(),
@@ -163,6 +165,11 @@ impl SlotContract {
 
     pub(super) fn has_isolation(&self) -> bool {
         self.result_isolated || crate::ast::ParamIsolation::has_declared_contract(&self.params)
+    }
+
+    pub(super) fn consumes_argument(&self) -> bool {
+        self.params.iter().any(|mode| matches!(mode,
+            crate::ast::ParamIsolation::Consume | crate::ast::ParamIsolation::Transfer))
     }
 
     pub(super) fn transfer_argument_indices(&self, args: &[crate::ast::CallArg]) -> Option<Vec<usize>> {

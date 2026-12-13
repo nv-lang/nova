@@ -1,0 +1,28 @@
+// EXPECT_COMPILE_ERROR E_LOCK_VIEW_ESCAPE
+
+module neg.d446_slot_guard_colliding_receivers
+
+import ./providers.{CollisionWaiter, SlotPeer as WaitingPeer}
+import std.runtime.sync.{Mutex, Condvar}
+
+#impl(CollisionWaiter)
+type SlotPeer { ro tag int }
+
+fn SlotPeer @pause(mut lock Mutex, cond Condvar) -> () {}
+
+type CollisionCell value priv {
+    ro lock Mutex
+    mut data Vec[int]
+}
+
+fn CollisionCell mut @run(cond Condvar) -> int {
+    consume guard = @lock.lock()
+    ro view = @data
+    ro known CollisionWaiter = SlotPeer { tag: 0 }
+    ro waiter CollisionWaiter = WaitingPeer { tag: 1 }
+    waiter.pause(@lock, cond)
+    // nova:expect E_LOCK_VIEW_ESCAPE -- The view predates an abstract call or a direct call that may end its guard.
+    view.len()
+}
+
+fn main() {}

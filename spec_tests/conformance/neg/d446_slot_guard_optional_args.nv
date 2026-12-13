@@ -1,0 +1,63 @@
+// EXPECT_COMPILE_ERROR E_LOCK_VIEW_ESCAPE
+
+module neg.d446_slot_guard_optional_args
+
+import std.runtime.sync.{Mutex, Condvar}
+
+type DefaultWaiter protocol {
+    @pause(mut lock Mutex, cond Condvar, token int = 0) -> () => cond.wait(lock)
+}
+
+#impl(DefaultWaiter)
+type UsesDefaultWait { ro tag int }
+
+type VariadicWaiter protocol {
+    @pause_variadic(mut lock Mutex, cond Condvar, ...tokens []int) -> ()
+}
+
+#impl(VariadicWaiter)
+type UsesVariadicWait { ro tag int }
+
+fn UsesVariadicWait @pause_variadic(mut lock Mutex, cond Condvar, ...tokens []int) -> () {
+    cond.wait(lock)
+}
+
+type OptionalCell value priv {
+    ro lock Mutex
+    mut data Vec[int]
+}
+
+fn OptionalCell mut @use_default(waiter DefaultWaiter, cond Condvar) -> int {
+    consume guard = @lock.lock()
+    ro view = @data
+    waiter.pause(@lock, cond)
+    // nova:expect E_LOCK_VIEW_ESCAPE -- The view predates an abstract call or a direct call that may end its guard.
+    view.len()
+}
+
+fn OptionalCell mut @use_variadic(waiter VariadicWaiter, cond Condvar) -> int {
+    consume guard = @lock.lock()
+    ro view = @data
+    waiter.pause_variadic(@lock, cond, 1, 2)
+    // nova:expect E_LOCK_VIEW_ESCAPE -- The view predates an abstract call or a direct call that may end its guard.
+    view.len()
+}
+
+type ForwardedLock value {
+    mut alias_lock Mutex
+}
+
+fn pause_with_default(waiter DefaultWaiter, mut mutex Mutex, cond Condvar) {
+    waiter.pause(mutex, cond)
+}
+
+fn OptionalCell mut @use_wrapper(waiter DefaultWaiter, cond Condvar) -> int {
+    consume guard = @lock.lock()
+    ro view = @data
+    mut forwarded = ForwardedLock { alias_lock: @lock }
+    pause_with_default(waiter, forwarded.alias_lock, cond)
+    // nova:expect E_LOCK_VIEW_ESCAPE -- The view predates an abstract call or a direct call that may end its guard.
+    view.len()
+}
+
+fn main() {}

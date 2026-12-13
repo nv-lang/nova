@@ -1,0 +1,17 @@
+// EXPECT_COMPILE_ERROR E_LOCK_SLOT_UNVERIFIED
+
+module neg.d446_slot_guard_extern_impl
+
+import std.runtime.sync.{Mutex, Condvar}
+
+import ./contracts.{ForeignWaiter}
+
+#impl(ForeignWaiter)
+type ForeignProvider { ro tag int }
+
+// nova:expect E_LOCK_SLOT_UNVERIFIED -- The imported slot has no verified implementation body.
+extern "nova" fn ForeignProvider @pause(mut lock Mutex,
+    // nova:expect E_LOCK_BORROW_ESCAPE -- An external body cannot prove the declared borrow guarantee.
+    #borrow cond Condvar) -> ()
+
+fn main() {}

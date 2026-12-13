@@ -1,0 +1,16 @@
+module providers
+
+import std.runtime.sync.{Mutex, Condvar}
+
+export type BoundaryWaiter protocol {
+    @pause(mut lock Mutex, cond Condvar) -> ()
+}
+
+#impl(BoundaryWaiter)
+type WaitingProvider { ro tag int }
+
+fn WaitingProvider @pause(mut lock Mutex, cond Condvar) -> () {
+    cond.wait(lock)
+}
+
+export fn make_waiter() -> BoundaryWaiter => WaitingProvider { tag: 0 }

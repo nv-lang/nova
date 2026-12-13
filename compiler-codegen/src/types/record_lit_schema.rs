@@ -285,6 +285,13 @@ impl<'a> TypeCheckCtx<'a> {
         errors: &mut Vec<Diagnostic>,
     ) {
         let Some((schema, owns_missing)) = self.named_lit_schema(path) else { return };
+        if e.id.is_set() {
+            if let Some(decl) = path.last().filter(|name| !self.colliding_type_names.contains(*name))
+                .and_then(|name| self.types_get_here(name)).filter(|decl| decl.generics.is_empty())
+            {
+                self.lock_concrete_records.borrow_mut().insert(e.id, decl.span);
+            }
+        }
         self.note_lock_initializers(e.id, fields, &schema);
         for (msg, span) in self.record_lit_faults(fields, &schema, e.span, owns_missing, gs, gs, scope) {
             errors.push(Diagnostic::new(msg, span));

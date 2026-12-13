@@ -1,0 +1,65 @@
+// EXPECT_STDOUT lock slot lifetimes ok
+
+module standalone.d446_slot_guard_lifetimes
+
+import std.runtime.sync.{Mutex, MutexGuard, Condvar}
+import std.time.duration
+
+type ReleaseSlot protocol {
+    @release(consume guard MutexGuard) -> ()
+}
+
+#impl(ReleaseSlot)
+type ReleasesGuard { ro tag int }
+
+fn ReleasesGuard @release(consume guard MutexGuard) -> () {
+    guard.unlock()
+}
+
+type WaitSlot protocol {
+    @pause(mut lock Mutex, #borrow cond Condvar, interval Duration) -> ()
+}
+
+#impl(WaitSlot)
+type TimedWait { ro tag int }
+
+fn TimedWait @pause(mut lock Mutex, #borrow cond Condvar, interval Duration) -> () {
+    ro _ = cond.wait_for(lock, interval)
+}
+
+type Cell value priv {
+    ro first Mutex
+    ro second Mutex
+    #guarded_by(first) mut first_data Vec[int]
+    #guarded_by(second) mut second_data Vec[int]
+}
+
+fn Cell mut @with_slots(releaser ReleaseSlot, cond Condvar) -> int {
+    consume first = @first.lock()
+    consume second = @second.lock()
+    ro unrelated = @second_data
+    ro waiter WaitSlot = TimedWait { tag: 0 }
+    ro before = @first_data.len()
+    waiter.pause(@first, cond, 1.to_millis())
+    ro after = @first_data.len()
+    releaser.release(first)
+    consume next = @first.lock()
+    before + after + @first_data.len() + unrelated.len()
+}
+
+fn Cell mut @other_after_opaque(waiter WaitSlot, cond Condvar) -> int {
+    consume first = @first.lock()
+    consume second = @second.lock()
+    ro unrelated = @second_data
+    waiter.pause(@first, cond, 1.to_millis())
+    unrelated.len()
+}
+
+fn main() Io {
+    mut cell = Cell { first: Mutex.new(), second: Mutex.new(), first_data: [1], second_data: [2, 3] }
+    ro releaser ReleaseSlot = ReleasesGuard { tag: 0 }
+    assert(cell.with_slots(releaser, Condvar.new()) == 5)
+    ro waiter WaitSlot = TimedWait { tag: 0 }
+    assert(cell.other_after_opaque(waiter, Condvar.new()) == 2)
+    print("lock slot lifetimes ok")
+}

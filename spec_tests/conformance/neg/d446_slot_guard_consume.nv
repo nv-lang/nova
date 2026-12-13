@@ -1,0 +1,58 @@
+// EXPECT_COMPILE_ERROR E_LOCK_VIEW_ESCAPE
+
+module neg.d446_slot_guard_consume
+
+import std.runtime.sync.{Mutex, MutexGuard}
+
+type Sink protocol {
+    @finish(consume guard MutexGuard, #borrow marker Vec[int]) -> ()
+}
+
+#impl(Sink)
+type ReleaseGuard { ro tag int }
+
+fn ReleaseGuard @finish(consume guard MutexGuard, #borrow marker Vec[int]) -> () {
+    guard.unlock()
+}
+
+type Cell value priv {
+    ro lock Mutex
+    mut data Vec[int]
+}
+
+fn Cell @run(sink Sink) -> int {
+    consume guard = @lock.lock()
+    ro view = @data
+    sink.finish(guard, [])
+    // nova:expect E_LOCK_VIEW_ESCAPE -- The view predates an abstract call or a direct call that may end its guard.
+    view.len()
+}
+
+fn Cell @run_direct(sink ReleaseGuard) -> int {
+    consume guard = @lock.lock()
+    ro view = @data
+    sink.finish(guard, [])
+    // nova:expect E_LOCK_VIEW_ESCAPE -- The view predates an abstract call or a direct call that may end its guard.
+    view.len()
+}
+
+type OrdinarySink protocol {
+    @discard(consume guard MutexGuard) -> ()
+}
+
+#impl(OrdinarySink)
+type OrdinaryRelease { ro tag int }
+
+fn OrdinaryRelease @discard(consume guard MutexGuard) -> () {
+    guard.unlock()
+}
+
+fn Cell @run_ordinary(sink OrdinarySink) -> int {
+    consume guard = @lock.lock()
+    ro view = @data
+    sink.discard(guard)
+    // nova:expect E_LOCK_VIEW_ESCAPE -- The view predates an abstract call or a direct call that may end its guard.
+    view.len()
+}
+
+fn main() {}
