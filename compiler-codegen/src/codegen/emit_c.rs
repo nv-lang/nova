@@ -16495,8 +16495,14 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             // Zero: the join decides whether the value is yielded at all. A
             // scope that ended by a cancel leaves the outcome to the join,
             // and an unset cell must not be read as a result.
-            self.line(&format!("{} {};", ty, var));
-            Self::emit_zero_assign(self, &var, &ty);
+            if result_cleanup.is_some() {
+                // The cleanup landing reads the result written after setjmp.
+                // Qualify the slot itself, including when its value is a pointer.
+                self.line(&format!("{ty} volatile {var} = {{0}};"));
+            } else {
+                self.line(&format!("{} {};", ty, var));
+                Self::emit_zero_assign(self, &var, &ty);
+            }
             var
         });
 
@@ -16748,7 +16754,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         let on_timeout_frame = if has_on_timeout || result_cleanup.is_some() {
             let f = format!("_nova_ontimeout_frame_{}", id);
             if let Some(r) = &result_ready {
-                self.line(&format!("int {} = 0;", r));
+                self.line(&format!("volatile int {} = 0;", r));
                 self.line(&format!("int64_t _nova_sup_prevdl_{} = 0;", id));
                 self.line(&format!("int _nova_sup_ccount_{} = 0;", id));
             }
