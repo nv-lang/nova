@@ -176,15 +176,33 @@ impl<'a> TypeCheckCtx<'a> {
         scope: &HashMap<String, TypeRef>,
     ) -> Option<Compat> {
         let ctor = self.variant_ctor_use(expr, scope)?;
-        let args = ctor.args?;
+        let expected = if ctor.args.is_none() { expected.strip_modifiers() } else { expected };
         let (sum, targs) = self.expected_sum_instance(expected, 0)?;
         if sum != ctor.sum {
             return None;
         }
         let td = self.types_get_here(&sum)?;
         let TypeDeclKind::Sum(variants) = &td.kind else { return None };
-        let v = variants.iter().find(|v| v.name == ctor.variant)?;
-        self.payload_against_instance(td, &v.name, args, &targs, expr_gs, exp_gs, scope)
+        let (index, variant) = variants.iter().enumerate().find(|(_, v)| v.name == ctor.variant)?;
+        if let Some(args) = ctor.args {
+            return self.payload_against_instance(td, &variant.name, args, &targs, expr_gs, exp_gs, scope);
+        }
+        if targs.is_empty()
+            || !matches!(&expr.kind, ExprKind::Path(_) | ExprKind::Member { .. })
+            || !matches!(variant.kind, SumVariantKind::Unit)
+        {
+            return None;
+        }
+        if expr.id.is_set() {
+            // A qualified unit variant has no arguments from which to infer the instance.
+            self.resolved_types_buf.borrow_mut().insert(expr.id, super::ResolvedType::Named {
+                name: sum.clone(),
+                module: Vec::new(),
+                args: targs.iter().map(super::ResolvedType::from_type_ref).collect(),
+            });
+            self.resolved_variant_ctors_buf.borrow_mut().insert(expr.id, (sum, index));
+        }
+        Some(Compat::Ok)
     }
 
     /// The payload of a tuple variant's constructor against the field types of

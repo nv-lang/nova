@@ -1,0 +1,22 @@
+// EXPECT_STDOUT qualified option ok
+
+module standalone.d446_lock_install_qualified_option
+
+import std.runtime.sync.{Mutex}
+
+type Payload value {
+    mut bytes []u8
+}
+
+#share
+type Cell value priv {
+    ro lock Mutex
+    value Option[Payload]
+}
+
+fn Cell.qualified() -> Cell => { lock: Mutex.new(), value: Option.None }
+
+fn main() Io {
+    ro qualified = Cell.qualified()
+    print("qualified option ok")
+}

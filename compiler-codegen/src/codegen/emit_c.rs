@@ -37784,6 +37784,15 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             .then(|| format!("nova_make_{symbols}_{name}()"))
     }
 
+    fn emit_resolved_qualified_none(&self, id: crate::ast::ExprId) -> Option<String> {
+        let (sum, index) = self.resolved_variant_ctors.get(&id)?;
+        if sum != "Option" || *index != 1 {
+            return None;
+        }
+        let ty = self.resolved_type_to_c(self.resolved_types.get(&id)?).ok()?;
+        Some(self.option_none_expr(ty.strip_prefix("NovaOpt_")?))
+    }
+
     fn emit_expr_with_target_type(&mut self, expr: &Expr, target_ty_c: &str) -> Result<String, String> {
         if let Some(ctor) = self.value_mono_unit_ctor(expr, target_ty_c) {
             return Ok(ctor);
@@ -38731,6 +38740,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         }
                         return self.emit_expr(&acc);
                     }
+                }
+                if let Some(none) = self.emit_resolved_qualified_none(expr.id) {
+                    return Ok(none);
                 }
                 // D109: qualified unit variant constructor: `Type.Variant`.
                 // In monomorphized context, Type may be a generic type (e.g. Slot[K,V]).
@@ -40039,6 +40051,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                             return self.emit_expr(&bare);
                         }
                     }
+                }
+                if let Some(none) = self.emit_resolved_qualified_none(expr.id) {
+                    return Ok(none);
                 }
                 // №716: `Option[int].None` — безнагрузочный вариант, пришедший
                 // как `Member{Index}` (парсер откатил turbofish, потому что за

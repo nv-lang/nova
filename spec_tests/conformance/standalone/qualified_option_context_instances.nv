@@ -1,0 +1,27 @@
+// EXPECT_STDOUT qualified option instances ok
+
+module standalone.qualified_option_context_instances
+
+type LeftPayload value { mut bytes []u8 }
+type RightPayload value { mut values []str }
+
+type OptionInstances value {
+    left Option[LeftPayload]
+    right Option[RightPayload]
+    number Option[int]
+}
+
+fn empty_instances() -> OptionInstances => {
+    left: Option.None,
+    right: Option.None,
+    number: Option.None,
+}
+
+fn main() Io {
+    ro values = empty_instances()
+    ro bare Option[RightPayload] = None
+    assert(values.left == None)
+    assert(values.right == bare)
+    assert(values.number == None)
+    print("qualified option instances ok")
+}
