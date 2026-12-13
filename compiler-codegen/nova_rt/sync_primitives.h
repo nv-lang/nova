@@ -1306,25 +1306,43 @@ static inline nova_bool _nova_wait_handoff(NovaSyncHandoff* h, NovaWaitNode* n,
  * by a primitive on the fiber's behalf (Once.call_once, a barrier action)
  * therefore returns "normally" while cut short. The primitive publishes
  * the body's result before any owning frame sees the note, so it reads the
- * note itself: mark taken before the body, read after it. Same rule as
- * the Condvar wait: the scope is cancelled and the fiber is not masked, or
- * its own slot was interrupted. */
+ * note itself: mark taken before the body, read after it. Not masked: the
+ * same rule as the Condvar wait -- the scope is cancelled, or its own slot
+ * was interrupted. Masked: one of the body's own waits was ended by the
+ * cancel (see _nova_body_interrupted). */
 typedef struct {
     NovaFiberQueue* scope;
     int      slot;
     int      mark;
+    int      interrupts;   /* waits of this fiber ended by a cancel so far */
 } NovaBodyInterrupt;
 
 static inline void _nova_body_interrupt_mark(NovaBodyInterrupt* b) {
     b->scope = _nova_active_scope;
     b->slot  = _nova_active_slot;
     b->mark  = nova_sched_wait_mark(b->scope, b->slot);
+    b->interrupts = nova_sched_interrupt_count();
 }
 
+/* The same three readings, one per way the fiber can meet the cancel:
+ *  - not masked, the scope it waits under is cancelled (nova_sync_cancel_scope
+ *    returns NULL under the mask);
+ *  - not masked, its own slot was interrupted since the mark;
+ *  - masked: the scope is cancelled for every wait of a cleanup, so that
+ *    alone says nothing about THIS body. A body is cut when one of its own
+ *    waits was ended by the cancel and returned by its contract: the count
+ *    of such waits moved while the body ran. A masked body whose every wait
+ *    completed by its own event is not cut, and its result is published.
+ *    Before this reading a masked body that returned was never cut: a body
+ *    cut under the mask was published as DONE (registry 221.1, the cut body
+ *    of Once.call_once under the cancel mask; carrier
+ *    spec_tests/conformance/standalone/once_cut_body_under_mask.nv). */
 static inline nova_bool _nova_body_interrupted(const NovaBodyInterrupt* b) {
     if (nova_sync_cancel_scope()) return true;
-    return nova_cancel_mask_load(mco_running()) == 0 &&
-           nova_sched_wait_interrupted(b->scope, b->slot, b->mark);
+    if (nova_cancel_mask_load(mco_running()) != 0) {
+        return nova_sched_interrupt_count() != b->interrupts;
+    }
+    return nova_sched_wait_interrupted(b->scope, b->slot, b->mark);
 }
 
 /* linked/unlink/retire for a doubly-linked waiter list. `res` is the

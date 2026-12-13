@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT once cut body not rethrown ok
+//
+// Registry 221.1 (masked-cancel handoff): the cut-body exit of
+// Nova_Once_method_call_once. The first form of the exit is commit d5e4b3dd6;
+// its sibling door is the cancel-observable mutex_wait_queued (57ea7739a).
+//
+// A body that Once.call_once() runs on the fiber's behalf can RETURN while
+// cut short: its wait was interrupted, and under the cancel mask the wait
+// does not throw where it stands (No.2146) -- it returns by its contract and
+// leaves the note; the frame that owns the block delivers the CANCEL later.
+// For such a body the cell is POISONED (the initialization never finished)
+// and the runner is NOT re-thrown: nothing was caught, and the re-throw of a
+// panicking body would carry a message that was never assigned. The runner's
+// CANCEL is delivered by the frame of its own consume block, at the next
+// suspend point.
+//
+// once_call_once_body_cancelled.nv carries the other exit of the same
+// function (the body leaves by a CANCEL throw: Rule V5). It does not reach
+// this one: there the runner is a child of the cancelled scope and its wait
+// throws. This fixture reaches the note path by the only door user code has
+// to the mask -- the cleanup of a consume value:
+//
+//   runner:   inside supervised(cancel: tok), holds a Shield with an empty
+//             block; its cleanup runs call_once(body): the runner is the
+//             Once's runner and the fiber that owns the interrupted block
+//   body:     one sleep under the mask (D188 R3: the interrupted sleep
+//             returns); the cancel interrupts it; the body RETURNS, having
+//             stored `body_returned`. A channel wait would not do: under the
+//             mask an interrupted recv parks again and waits on.
+//   control:  waits until the cleanup is armed, cancels the scope, then lets
+//             the runner reach its next suspend point
+//
+// Checked: the body returned past its interrupted sleep, and long before
+// the sleep's own term (the note path was taken, not the throw), the Once is
+// NOT completed (POISONED, never DONE),
+// the cleanup that called call_once ran to its end (the runner left call_once
+// normally: not re-thrown), and the runner took its CANCEL at its own next
+// suspend point. Without the exit the cut body fell into the re-throw with
+// an unassigned message: the cleanup was unwound before `cleanup_done`, and
+// in release the message was stack garbage.
+
+module standalone.once_cut_body_under_mask
+
+import std.runtime.sync.{Once, AtomicBoolCell}
+import std.concurrency.nvchan.{Chan}
+import std.time.duration
+
+// The body of the Once: one long sleep. Interrupted by the cancel, it
+// returns (under the mask the cancel is not thrown), and the body RETURNS --
+// it does not throw. The 10 s is never waited out: the fixture fails if the
+// body took even half of it.
+fn body(body_returned AtomicBoolCell) -> () => {
+    10000.to_millis().sleep()
+    body_returned.store(true)
+}
+
+// A cancel shield: its cleanup runs under the cancel mask. The Once is run
+// FROM the cleanup, so its body waits under the mask too.
+type Shield consume {
+    once Once,
+    armed ChanTx[int],
+    body_returned AtomicBoolCell,
+    cleanup_done AtomicBoolCell,
+}
+fn Shield consume @cleanup(_outcome ScopeOutcome) -> () => {
+    // `armed` goes out under the mask: the cancel cannot land before it.
+    self.armed.send(1)
+    // The body's inputs are bound to locals before the call, the Once is
+    // taken through a local, and the body is a named function: a trailing
+    // block of call_once does not lower its captures inside a cleanup. On a
+    // field of `self` the emitter refuses the block outright
+    // ([INTERNAL-PANIC], method call `.call_once` return type unknown); on a
+    // local receiver a block that reads `self.x` does not compile in C
+    // (`nova_self`), and inline code in the block does not see the locals of
+    // the cleanup. None of this touches the runtime path the fixture carries:
+    // the Once is the same cell, the body the same sleep.
+    ro body_returned = self.body_returned
+    mut once Once = self.once
+    once.call_once() { body(body_returned) }
+    // Reached only when call_once returned without re-throwing the body.
+    self.cleanup_done.store(true)
+}
+
+fn runner(once Once, armed ChanTx[int], body_returned AtomicBoolCell, cleanup_done AtomicBoolCell, resume ChanRx[int], ran_past AtomicBoolCell) -> () {
+    consume s = Shield { once, armed, body_returned, cleanup_done } {
+        ()
+    }
+    // The cancel was deferred by the mask of the cleanup: the next suspend
+    // point must deliver it. Nothing below that point may run.
+    match resume.recv() {
+        Some(_) => ()
+        None => ()
+    }
+    ran_past.store(true)
+}
+
+fn main() {
+    ro tok = CancelToken.new()
+    mut once = Once.new()
+    ro armed = Chan[int].new(1)
+    ro resume = Chan[int].new(1)
+    ro body_returned = AtomicBoolCell.new(false)
+    ro cleanup_done = AtomicBoolCell.new(false)
+    ro ran_past = AtomicBoolCell.new(false)
+
+    ro t0 = Timestamp.now().unix_millis()
+    supervised {
+        spawn {
+            supervised(cancel: tok) {
+                spawn { runner(once, armed.tx, body_returned, cleanup_done, resume.rx, ran_past) }
+            }
+        }
+        spawn {
+            match armed.rx.recv() {
+                Some(_) => ()
+                None => ()
+            }
+            // Room for the body to reach its sleep inside the Once. Not a step of the order: the cancel is
+            // delivered under the mask whenever it lands, and on a fixed
+            // runtime the result does not depend on these sleeps.
+            50.to_millis().sleep()
+            tok.cancel("once cut body probe")
+            // Room for the sleep to return and for the body to return.
+            50.to_millis().sleep()
+            // The runner's next suspend point: its CANCEL is taken there.
+            resume.tx.send(1)
+            // Room for the scope to drain.
+            50.to_millis().sleep()
+        }
+    }
+
+    ro elapsed = Timestamp.now().unix_millis() - t0
+    mut ok = true
+    if !body_returned.load() {
+        println("VIOLATION 1: the body did not return past its interrupted sleep (the throw path, not the note)")
+        ok = false
+    }
+    if elapsed >= 5000 {
+        println("VIOLATION 1b: the body's sleep was not interrupted (${elapsed} ms)")
+        ok = false
+    }
+    if once.is_completed() {
+        println("VIOLATION 2: the Once is completed after a cut body")
+        ok = false
+    }
+    if !cleanup_done.load() {
+        println("VIOLATION 3: the runner was re-thrown out of call_once (the cleanup did not finish)")
+        ok = false
+    }
+    if ran_past.load() {
+        println("VIOLATION 4: the runner ran past its suspend point after the cancelled cleanup")
+        ok = false
+    }
+    if ok {
+        println("once cut body not rethrown ok")
+    }
+}

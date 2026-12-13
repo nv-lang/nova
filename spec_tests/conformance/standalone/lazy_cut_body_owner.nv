@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT lazy cut body owner ok
+//
+// Registry 221.1 (masked-cancel handoff): the cut-body reading of a body a
+// primitive runs on the fiber's behalf, on the note path WITHOUT the cancel
+// mask -- for the codegen-emitted Lazy[int]. Sibling carriers:
+// once_cut_body_owner.nv (the runtime Once), once_cut_body_under_mask.nv
+// (the same path under the mask).
+//
+// D442, case 1 (the owner): the fiber that owns the cancelled block gets the
+// interrupt NOTE; the interrupted wait returns by its contract, and the
+// owner's frame delivers the CANCEL right after the call it made. The call
+// is Lazy.force(): its closure is what was cut -- it returned, its sleep
+// interrupted, and the value was never built.
+//
+// Checked: the Lazy is NOT forced (POISONED, never set), and the owner ran
+// nothing after the call. lazy_body_cancelled_poison.nv carries the other
+// exit (the body leaves by a CANCEL throw: a runner that is a CHILD of the
+// block); this fixture is the owner, where the body returns.
+//
+//   owner:   the body of supervised(cancel: tok) calls force() itself
+//   body:    one 10 s sleep, then 42; the cancel interrupts the sleep and it
+//            returns; the fixture fails if the body took even half of it
+//   control: cancels the scope once the owner is in the body's sleep
+
+module standalone.lazy_cut_body_owner
+
+import std.runtime.sync.{Lazy, AtomicBoolCell}
+import std.time.duration
+
+fn body() -> int {
+    // Returns early once the scope is cancelled.
+    10000.to_millis().sleep()
+    42
+}
+
+fn main() {
+    mut cell = Lazy[int].new(fn() -> int => { body() })
+    ro tok = CancelToken.new()
+    ro ran_past_call = AtomicBoolCell.new(false)
+    ro t0 = Timestamp.now().unix_millis()
+
+    supervised {
+        spawn {
+            // Room for the owner to reach the body's sleep. Not a step of
+            // the order: the cancel lands whenever it lands, the sleep is
+            // 10 s.
+            50.to_millis().sleep()
+            tok.cancel("lazy cut body owner probe")
+        }
+        supervised(cancel: tok) {
+            // The owner's own call into the wait.
+            ro v = cell.force()
+            // The value is not read: the body may have been cut short.
+            if false {
+                println("${v}")
+            }
+            // The owner's frame delivers the CANCEL right after the call:
+            // nothing below it may run.
+            ran_past_call.store(true)
+        }
+    }
+
+    ro elapsed = Timestamp.now().unix_millis() - t0
+    mut ok = true
+    if elapsed >= 5000 {
+        println("VIOLATION 1: the body's sleep was not interrupted (${elapsed} ms)")
+        ok = false
+    }
+    if cell.is_forced() {
+        println("VIOLATION 2: the Lazy is forced after a cut body")
+        ok = false
+    }
+    if ran_past_call.load() {
+        println("VIOLATION 3: the owner ran past the call that was interrupted")
+        ok = false
+    }
+    if ok {
+        println("lazy cut body owner ok")
+    }
+}

@@ -433,6 +433,10 @@ static inline int _nova_condvar_settle(const NovaCondvarCancel* cancel, int outc
 
 static inline void _nova_condvar_finish(const NovaCondvarCancel* cancel, int outcome) {
     if (outcome != NOVA_WAIT_INTERRUPTED) return;
+    /* The wait was ended by the cancel and returns by its contract (the
+     * mask, or the slot alone): count it for a body a primitive runs on this
+     * fiber's behalf (nova_sched_interrupt_count, nova_sched.h). */
+    nova_sched_interrupt_count_next();
     NovaFiberQueue* scope = nova_sync_cancel_scope();
     if (scope) nova_sync_throw_cancel(scope);
     /* Shielded by the cancel mask, or cancelled at the slot alone: the
