@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // EXPECT_STDOUT d446 chan select send copy ok
+// ENV NOVA_MAXPROCS=1
 
 module standalone.d446_chan_select_send_copy
 
 import std.concurrency.nvchan.{Chan}
 import std.runtime.sync.{Mutex}
-import std.time.duration
+import std.runtime.runtime
 
 #share
 type GuardedCopySendList priv {
@@ -44,9 +45,14 @@ fn main() {
     assert(parked.tx.send(initial))
     supervised {
         spawn {
-            while parked.rx.send_waiters() == 0 {
-                1.to_millis().sleep()
+            // With one worker the sender cannot give us control between
+            // linking its only arm and parking at the end of the probe.
+            mut spins = 0
+            while parked.rx.send_waiters() == 0 && spins < 100000 {
+                runtime.yield()
+                spins += 1
             }
+            assert(parked.rx.send_waiters() == 1)
             ro old = parked.rx.recv() ?? panic("missing initial value")
             assert(old[0] == 0)
         }
