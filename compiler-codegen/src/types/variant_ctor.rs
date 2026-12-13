@@ -294,6 +294,23 @@ impl<'a> TypeCheckCtx<'a> {
         format!("{}.{}({})", td.name, variant, shown.join(", "))
     }
 
+    /// A resolved unit variant carries no payload graph.
+    pub(super) fn is_unit_variant_value(
+        &self,
+        expr: &Expr,
+        scope: &HashMap<String, TypeRef>,
+    ) -> bool {
+        let Some(ctor) = self.variant_ctor_use(expr, scope) else { return false };
+        if ctor.args.is_some() {
+            return false;
+        }
+        let Some(td) = self.types_get_here(&ctor.sum) else { return false };
+        let TypeDeclKind::Sum(variants) = &td.kind else { return false };
+        variants.iter().any(|variant| {
+            variant.name == ctor.variant && matches!(variant.kind, SumVariantKind::Unit)
+        })
+    }
+
     /// #1517 door 2: the payload count of a tuple variant's constructor, and a
     /// unit variant called with values.
     pub(super) fn check_variant_ctor_arity(

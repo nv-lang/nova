@@ -1,0 +1,25 @@
+// EXPECT_COMPILE_ERROR E_LOCK_INSTALL_ALIAS
+
+module neg.d446_lock_install_variant_alias
+
+import std.runtime.sync.{Mutex}
+
+type Payload value {
+    mut bytes []u8
+}
+
+#share
+type Cell value priv {
+    ro lock Mutex
+    value Option[Payload]
+}
+
+fn from_payload(input Payload) -> Cell {
+    Cell { lock: Mutex.new(), value: Some(input) } // nova:expect E_LOCK_INSTALL_ALIAS
+}
+
+fn from_shadow(None Option[Payload]) -> Cell {
+    Cell { lock: Mutex.new(), value: None } // nova:expect E_LOCK_INSTALL_ALIAS
+}
+
+fn main() {}

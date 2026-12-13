@@ -95,6 +95,7 @@ struct Program<'a, 'm> {
     atomic_operations: HashSet<Span>,
     projections: &'a HashMap<ExprId, Projection>,
     initializers: &'a HashMap<ExprId, Vec<bool>>,
+    unit_variants: &'a HashSet<ExprId>,
     iteration_elements: &'a HashMap<ExprId, ResolvedType>,
     slots: &'a HashMap<ExprId, SlotContract>,
     std_copies: HashSet<Span>,
@@ -566,6 +567,9 @@ impl Body<'_, '_, '_> {
     }
 
     fn expr(&mut self, expr: &Expr, locals: &mut Bindings) -> Origins {
+        if self.program.unit_variants.contains(&expr.id) {
+            return Origins::new();
+        }
         let value = match &expr.kind {
             ExprKind::Ident(name) => {
                 self.check_move(name, expr.span, locals);
@@ -1611,6 +1615,7 @@ pub(in crate::types) fn check_contracts(
     }).collect();
     let program = Program {
         callees, types, declarations, projections, initializers, iteration_elements, slots, std_copies, std_allocations,
+        unit_variants: &declarations_by_name.lock_unit_variants.borrow(),
         std_container_access, declarations_by_name,
         with_lock: operation("Mutex", "with_lock"),
         acquire: operation("Mutex", "lock"),
