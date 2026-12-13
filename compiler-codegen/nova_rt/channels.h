@@ -92,19 +92,26 @@ static inline void nova_wait_retract(NovaIoWaitNode* n) {
     __atomic_exchange_n(&n->waiter, (mco_coro*)NULL, __ATOMIC_SEQ_CST);
 }
 
-/* Returns 1 when this call claimed the node and readied its fiber. */
-static inline int nova_wait_wake(NovaIoWaitNode* n) {
+/* Transfer the wake obligation to the caller. */
+static inline mco_coro* nova_wait_claim(NovaIoWaitNode* n) {
     mco_coro* co = __atomic_load_n(&n->waiter, __ATOMIC_ACQUIRE);
     while (co) {
         mco_coro* expected = co;
         if (__atomic_compare_exchange_n(&n->waiter, &expected, (mco_coro*)NULL,
                                         false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
-            nova_goready(co);
-            return 1;
+            return co;
         }
         co = expected;  /* re-published by the next waiter of the same op */
     }
-    return 0;
+    return NULL;
+}
+
+/* Returns 1 when this call claimed the node and readied its fiber. */
+static inline int nova_wait_wake(NovaIoWaitNode* n) {
+    mco_coro* co = nova_wait_claim(n);
+    if (!co) return 0;
+    nova_goready(co);
+    return 1;
 }
 
 /* ── Forward declarations ──────────────────────────────────────── */

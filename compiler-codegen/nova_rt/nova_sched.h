@@ -12,6 +12,8 @@
  * fiber itself: the fixture wakes through its own primitive, and the
  * waker's own dispatches pass. */
 #define NOVA_TEST_PARK_DOOR_DEFER_WAKE 6
+#define NOVA_TEST_PARK_DOOR_PROCESS_EXIT 8
+#define NOVA_TEST_PARK_DOOR_PROCESS_EXIT_CLAIMED (-8)
 #define NOVA_TEST_PARK_DOOR_OBS_DEFERRED 32  /* a dispatch is being held */
 
 /* Plan 22 Ф.3 (D93): нормативный park/wake API для блокирующих операций.
@@ -496,6 +498,29 @@ static inline void nova_goready(mco_coro* co) {
     if (_nova_goready_elect(co, &base)) _nova_goready_dispatch(co, base);
 }
 
+/* Point 8: only the process-exit callback calls this, after READY won.
+ * The observation is published after the waiter is held in READY_DEFERRED.
+ * An early callback that can only leave a wake token does not fire the door. */
+static inline void nova_goready_test_process_exit(mco_coro* co) {
+    NovaSpawnCtxBase* base = NULL;
+    if (!_nova_goready_elect(co, &base)) return;
+    int point = NOVA_TEST_PARK_DOOR_PROCESS_EXIT;
+    if (__atomic_compare_exchange_n(&_nova_test_park_door_state.armed, &point,
+            NOVA_TEST_PARK_DOOR_PROCESS_EXIT_CLAIMED, false,
+            __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        nova_bool held = nova_fiber_state_cas(co, NOVA_FIBER_STATE_IDLE,
+                                              NOVA_FIBER_STATE_READY_DEFERRED);
+        if (held) {
+            __atomic_store_n(&_nova_test_park_door_state.scope, (void*)co, __ATOMIC_RELEASE);
+            __atomic_store_n(&_nova_test_park_door_state.observations,
+                             NOVA_TEST_PARK_DOOR_OBS_DEFERRED, __ATOMIC_RELEASE);
+        }
+        __atomic_store_n(&_nova_test_park_door_state.armed, 0, __ATOMIC_RELEASE);
+        if (held) return;
+    }
+    _nova_goready_dispatch(co, base);
+}
+
 /* ─── Test door (Vela W1, registry 221.1 park core) ──────────────────
  *
  * Three points, each without a runtime event a fixture could order its
@@ -611,6 +636,11 @@ static inline void _nova_test_park_door_deadline_fire(void) {
 /* Arm the door for the calling fiber's next park at `point` (3: for the
  * next slot of any queue that is given back). */
 static inline nova_unit nova_fn_park_door_arm(nova_int point) {
+    if (point == NOVA_TEST_PARK_DOOR_PROCESS_EXIT) {
+        __atomic_store_n(&_nova_test_park_door_state.observations, 0, __ATOMIC_RELEASE);
+        __atomic_store_n(&_nova_test_park_door_state.armed, (int)point, __ATOMIC_RELEASE);
+        return NOVA_UNIT;
+    }
     _nova_test_park_door_state.scope = (void*)_nova_active_scope;
     _nova_test_park_door_state.slot  = _nova_active_slot;
     /* Point 6 names the ARMING fiber in `scope`: its own dispatches (a
@@ -641,6 +671,23 @@ static inline nova_int nova_fn_park_door_peek(void) {
 /* Let go of the fiber the door holds at point 1. At point 6 it is the
  * waker's exit from under its lock: the dispatch the door held back. */
 static inline nova_unit nova_fn_park_door_release(void) {
+    /* Point 8 may still be armed on a fixture timeout. Either disarm it,
+     * or wait for the in-flight callback to publish its held dispatch. */
+    int point = NOVA_TEST_PARK_DOOR_PROCESS_EXIT;
+    (void)__atomic_compare_exchange_n(&_nova_test_park_door_state.armed, &point,
+                                      0, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+    for (int64_t waited = 0;
+         __atomic_load_n(&_nova_test_park_door_state.armed, __ATOMIC_ACQUIRE) ==
+             NOVA_TEST_PARK_DOOR_PROCESS_EXIT_CLAIMED;
+         waited++) {
+        if (waited >= NOVA_TEST_DOOR_TICKS(1000 * 1000 * 1000LL)) {
+            /* The callback still owns the dispatch. Fail the fixture instead
+             * of returning without an owner or releasing an unpublished slot. */
+            fprintf(stderr, "nova: test park door 8 timed out claiming the process exit dispatch\n");
+            abort();
+        }
+        _nova_os_thread_sleep_ns(NOVA_TEST_DOOR_TICK_NS);
+    }
     __atomic_fetch_add(&_nova_test_park_door_state.releases, 1, __ATOMIC_ACQ_REL);
     if (__atomic_exchange_n(&_nova_test_park_door_state.observations, 0, __ATOMIC_ACQ_REL) &
         NOVA_TEST_PARK_DOOR_OBS_DEFERRED) {

@@ -751,8 +751,14 @@ static void _pc_note_exit(NovaProcChild* c, int64_t exit_status, int term_signal
 #endif
     }
     nova_aint_store(&c->exited, 1);
-    (void)nova_io_publish_ready(&c->outcome);
-    nova_wait_wake(&c->wait);
+    int ready_first = nova_io_publish_ready(&c->outcome);
+    if (ready_first &&
+        __atomic_load_n(&_nova_test_park_door_state.armed, __ATOMIC_ACQUIRE) ==
+            NOVA_TEST_PARK_DOOR_PROCESS_EXIT) {
+        nova_goready_test_process_exit(nova_wait_claim(&c->wait));
+    } else {
+        nova_wait_wake(&c->wait);
+    }
 }
 
 static void _pc_exit_cb(uv_process_t* proc, int64_t exit_status, int term_signal) {
