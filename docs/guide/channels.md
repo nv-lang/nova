@@ -477,6 +477,13 @@ arm-body     = block | stmt
 > without `.recv()`. The spec also describes `pattern = rx.recv()`;
 > the current compiler only accepts the bare form.
 
+A `select` uses one endpoint family: built-in `Channel` capabilities
+(`ChanReader[T]` for receive, `ChanWriter[T]` for send), or the
+`ChanRx[T]`/`ChanTx[T]` declarations from `std.concurrency.nvchan`.
+The default arm does not choose a family. Imported aliases retain the
+family of their resolved declaration; a different type with the same
+name is not a channel endpoint. See [D94](../../spec/decisions/06-concurrency.md#d94).
+
 **Semantics** ([D94](../../spec/decisions/06-concurrency.md#d94)):
 
 1. **Guard evaluation** — `if <expr>` before the arrow disables the

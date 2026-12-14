@@ -234,7 +234,7 @@ fn main() Io -> () {
 если удерживаемая копия может пережить его охрану.
 [D446](decisions/06-concurrency.md#current-d446) ·
 
-Синтаксис ветки отправки канала описан в [D94](decisions/06-concurrency.md#current-d94).
+Ветки отправки используют концы каналов одного семейства по правилу в [D94](decisions/06-concurrency.md#current-d94).
 
 [D493](decisions/04-effects.md#current-d493) · [D63](decisions/04-effects.md#current-d63).
 [Статус реализации](concurrency.ru.md).

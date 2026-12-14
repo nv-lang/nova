@@ -262,6 +262,15 @@ returns its result: `recv` hands over a value that was already copied in,
 `select` only a fired arm outranks the cancel.
 [D508](decisions/06-concurrency.md#current-d508) [D79](decisions/06-concurrency.md#current-d79) → [D91](decisions/06-concurrency.md#current-d91)
 
+A `select` uses one endpoint family. A receive arm accepts the built-in
+`ChanReader[T]` or the `ChanRx[T]` declared by `std.concurrency.nvchan`;
+a send arm accepts the built-in `ChanWriter[T]` or that module's
+`ChanTx[T]`. All non-default arms use the same family. Resolve aliases
+to the endpoint declaration before choosing the family. A foreign type
+with the same name does not qualify. The element type may remain a type
+parameter when the endpoint declaration is known.
+[D94](decisions/06-concurrency.md#current-d94)
+
 In `select`, a `Some(value) = rx` arm is ready when a value is
 available. A `None = rx` arm is ready when the channel is closed
 and empty. An `_ = rx` arm accepts either result. If no operation

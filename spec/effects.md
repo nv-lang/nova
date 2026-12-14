@@ -232,7 +232,7 @@ both ready and parked paths. A protected view cannot cross that boundary
 when the retained copy could outlive its guard.
 [D446](decisions/06-concurrency.md#current-d446) ·
 
-Channel send-arm syntax is documented in [D94](decisions/06-concurrency.md#current-d94).
+Channel send arms use endpoints from a single channel family, as specified in [D94](decisions/06-concurrency.md#current-d94).
 
 [D493](decisions/04-effects.md#current-d493) · [D63](decisions/04-effects.md#current-d63).
 [Implementation status](concurrency.md).
