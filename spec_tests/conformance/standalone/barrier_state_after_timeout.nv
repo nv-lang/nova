@@ -63,10 +63,7 @@ fn plain_party(mut bar Barrier, result ChanTx[int]) -> () {
 }
 
 fn take(r ChanRx[int]) -> int {
-    match r.recv() {
-        Some(v) => v
-        None => -100
-    }
+    r.recv() ?? -100
 }
 
 fn main() {
@@ -112,8 +109,7 @@ fn main() {
 
     // Two clean rounds of three: the place of every party of the broken
     // round was given back, and the queue is empty.
-    mut rounds = 0
-    while rounds < 2 {
+    for rounds in 0..2 {
         supervised {
             spawn { plain_party(bar, r1.tx) }
             spawn { plain_party(bar, r2.tx) }
@@ -132,7 +128,6 @@ fn main() {
             println("VIOLATION 3: the barrier broke in a clean round")
             ok = false
         }
-        rounds = rounds + 1
     }
 
     if ok {

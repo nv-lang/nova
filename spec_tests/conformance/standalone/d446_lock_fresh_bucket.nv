@@ -17,6 +17,7 @@ fn LockedBucketTable.new() -> LockedBucketTable =>
 
 fn LockedBucketTable mut @acquire(key str) Time -> bool {
     consume guard = @lock.lock()
+    // nova:allow W_MANUAL_COALESCE -- The fallback creates and stores a bucket under this guard.
     mut bucket = match @buckets.get(key) {
         Some(existing) => existing
         None => {

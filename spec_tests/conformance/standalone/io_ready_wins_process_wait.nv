@@ -63,7 +63,7 @@ fn check_unrelated_wake() {
         mut waits = 0
         while waits < 2000 && gate.rx.recv_waiters() == 0 {
             1.to_millis().sleep()
-            waits = waits + 1
+            waits += 1
         }
         registered = gate.rx.recv_waiters() == 1
         park_door_arm(8)
@@ -71,7 +71,7 @@ fn check_unrelated_wake() {
         waits = 0
         while waits < 2000 && resumed.load() == 0 && (park_door_peek() & 32) == 0 {
             1.to_millis().sleep()
-            waits = waits + 1
+            waits += 1
         }
         ignored = resumed.load() == 1 && (park_door_peek() & 32) == 0
         park_door_release()
@@ -100,7 +100,7 @@ fn main() {
             mut waits = 0
             while waits < 5000 && (park_door_peek() & 32) == 0 && got.load() == 0 {
                 1.to_millis().sleep()
-                waits = waits + 1
+                waits += 1
             }
             held = (park_door_peek() & 32) != 0
             pending = held && got.load() == 0
@@ -111,7 +111,7 @@ fn main() {
             waits = 0
             while waits < 2000 && got.load() == 0 {
                 1.to_millis().sleep()
-                waits = waits + 1
+                waits += 1
             }
         }
         if !held {

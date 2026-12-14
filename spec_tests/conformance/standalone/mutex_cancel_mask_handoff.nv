@@ -54,7 +54,7 @@ import std.concurrency.nvchan.{Chan}
 
 // Room for A's worker to take the cancel wake before B's unlock. Not a
 // step of the order: on a fixed runtime the queue cannot change there.
-const SPIN_LIMIT int = 200000
+const SPIN_LIMIT = 200000
 
 fn waiter_a(m Mutex, mut cv Condvar, ready ChanTx[int], ran_past_wait AtomicBoolCell) -> () {
     consume g = m.lock()
@@ -85,13 +85,11 @@ fn owner_b(m Mutex, mut cv Condvar, ready ChanRx[int], go ChanTx[int], tok Cance
     tok.cancel("masked handoff probe")
     // The queue may not change before the unlock below: only an unlock
     // dequeues a waiter.
-    mut spins = 0
-    while spins < SPIN_LIMIT {
+    for spins in 0..SPIN_LIMIT {
         if mutex_waiter_count(m) < queued {
             shrank.store(true)
             break
         }
-        spins = spins + 1
     }
     released.store(true)
 }

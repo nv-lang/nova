@@ -45,9 +45,9 @@ import std.time.duration
 import std.os.{exit_process}
 
 // Bit of the park door's report: the thread it armed is held right now.
-const HELD int = 16
+const HELD = 16
 // Bound of the wait for the door's report, in sleeps of a millisecond.
-const STEP_MS int = 10000
+const STEP_MS = 10000
 
 fn queued(m Mutex, go ChanRx[int], acquired AtomicBoolCell) -> () {
     match go.recv() {
@@ -68,7 +68,7 @@ fn late_sleeper(m Mutex, start ChanRx[int], acquired AtomicBoolCell, door_seen A
     mut polls = 0
     while polls < STEP_MS && (park_door_peek() & HELD) == 0 {
         1.to_millis().sleep()
-        polls = polls + 1
+        polls += 1
     }
     door_seen.store((park_door_peek() & HELD) != 0)
     consume g = m.lock()

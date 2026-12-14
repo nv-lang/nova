@@ -60,6 +60,7 @@ fn read_waiter(ran AtomicBoolCell) Net -> () {
     buf.resize(16, 0 as u8)
     match stream.read(buf) {
         Ok(_) => ()
+        // nova:allow W_RESULT_DISCARDED -- Cancellation or close may interrupt this auxiliary I/O; the test observes whether the child body exits.
         Err(_) => ()
     }
     ran.store(true)
@@ -94,6 +95,7 @@ fn recv_from_waiter(ran AtomicBoolCell) Net -> () {
     buf.resize(64, 0 as u8)
     match sock.recv_from(buf) {
         Ok(_) => ()
+        // nova:allow W_RESULT_DISCARDED -- Cancellation or close may interrupt this auxiliary I/O; the test observes whether the child body exits.
         Err(_) => ()
     }
     ran.store(true)
@@ -103,6 +105,7 @@ fn recv_from_waiter(ran AtomicBoolCell) Net -> () {
 fn fs_waiter(path str, ran AtomicBoolCell) Fs -> () {
     match File.open(path.to_path()) {
         Ok(consume f) => f.close()
+        // nova:allow W_RESULT_DISCARDED -- Cancellation or close may interrupt this auxiliary I/O; the test observes whether the child body exits.
         Err(_) => ()
     }
     ran.store(true)
@@ -118,7 +121,9 @@ fn canceller(tok CancelToken) -> () {
 #cfg(!target_os = "windows")
 fn drain_fifo(path str) Fs Time -> () {
     match File.options().write(true).open(path.to_path()) {
+        // nova:allow W_RESULT_DISCARDED -- Closing the auxiliary FIFO writer is cleanup; the test checks the blocked reader outcome.
         Ok(consume w) => { ro _ = w.close() }
+        // nova:allow W_RESULT_DISCARDED -- Cancellation or close may interrupt this auxiliary I/O; the test observes whether the child body exits.
         Err(_) => ()
     }
     100.to_millis().sleep()

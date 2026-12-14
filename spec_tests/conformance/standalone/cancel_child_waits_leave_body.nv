@@ -54,6 +54,7 @@ fn accept_waiter(ran AtomicBoolCell) Io Net -> () {
     }
     match lst.accept() {
         Ok(consume s) => { s.close() }
+        // nova:allow W_RESULT_DISCARDED -- Cancellation or close may interrupt this auxiliary I/O; the test observes whether the child body exits.
         Err(_) => ()
     }
     ran.store(true)

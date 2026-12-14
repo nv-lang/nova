@@ -24,6 +24,7 @@ fn LockedCounters @snapshot() -> str {
     for (name, count) in @counters.iter() {
         text.append("${name}=${count}")
     }
+    // nova:allow W_COERCE_EXPLICIT_REDUNDANT -- The explicit conversion is the scalar-iterator carrier shape.
     text.into_str()
 }
 

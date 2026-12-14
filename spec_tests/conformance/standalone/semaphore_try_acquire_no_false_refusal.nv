@@ -27,22 +27,20 @@ module standalone.semaphore_try_acquire_no_false_refusal
 import std.runtime.sync.{Semaphore, AtomicIntCell}
 import std.concurrency.nvchan.{Chan}
 
-const INITIAL int = 1024
-const WORKERS int = 4
-const ROUNDS int = 200000
+const INITIAL = 1024
+const WORKERS = 4
+const ROUNDS = 200000
 
 fn hammer(mut sem Semaphore, start ChanRx[int], refused AtomicIntCell) -> () {
     match start.recv() {
         Some(_) => ()
         None => ()
     }
-    mut i = 0
-    while i < ROUNDS {
+    for i in 0..ROUNDS {
         match sem.try_acquire() {
             Some(consume p) => p.release()
             None => refused.store(refused.load() + 1)
         }
-        i = i + 1
     }
 }
 

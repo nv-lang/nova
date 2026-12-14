@@ -43,10 +43,10 @@ import std.runtime.sync.{park_door_arm, park_door_take, park_door_peek}
 import std.concurrency.nvchan.{Chan, ChanPair}
 import std.time.duration
 
-const BOUND int = 1
-const HELD int = 16
-const OUT_WHILE_HELD int = 2
-const OUT_AFTER int = 3
+const BOUND = 1
+const HELD = 16
+const OUT_WHILE_HELD = 2
+const OUT_AFTER = 3
 
 fn owner(events ChanPair[int], tok CancelToken) -> () {
     supervised(cancel: tok) {

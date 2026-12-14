@@ -34,6 +34,7 @@ type Cell value priv {
     #guarded_by(second) mut second_data Vec[int]
 }
 
+// nova:allow W_WITH_MUTATOR -- The method name is part of the checked slot-lifetime fixture.
 fn Cell mut @with_slots(releaser ReleaseSlot, cond Condvar) -> int {
     consume first = @first.lock()
     consume second = @second.lock()

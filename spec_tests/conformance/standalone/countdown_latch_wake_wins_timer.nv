@@ -35,7 +35,7 @@ import std.concurrency.nvchan.{Chan}
 import std.time.duration
 
 // Room for T to queue; not a step of the order (the queue length is).
-const SPIN_LIMIT int = 200000000
+const SPIN_LIMIT = 200000000
 
 fn timed_waiter(mut latch CountDownLatch, result ChanTx[int]) -> () {
     if latch.await_for(200.to_millis()) {
@@ -59,7 +59,7 @@ fn decrement(mut latch CountDownLatch, go ChanRx[int]) -> () {
     // count reaches zero.
     mut spins = 0
     while spins < SPIN_LIMIT && cdl_waiter_count(latch) < 2 {
-        spins = spins + 1
+        spins += 1
     }
     latch.count_down()
 }

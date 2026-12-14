@@ -32,9 +32,9 @@ import std.time.duration
 import std.os.{exit_process}
 
 // The wait door's report: the locker is stopped before its publish.
-const HELD int = 2
+const HELD = 2
 // Bound of the wait for the door's report.
-const POLL_LIMIT int = 100000000
+const POLL_LIMIT = 100000000
 
 fn waiter(m Mutex, go ChanRx[int], acquired AtomicBoolCell) -> () {
     match go.recv() {
@@ -69,7 +69,7 @@ fn main() {
         // word and its publish.
         mut polls = 0
         while polls < POLL_LIMIT && mutex_wait_door_peek() != HELD {
-            polls = polls + 1
+            polls += 1
         }
         door_seen.store(mutex_wait_door_peek() == HELD)
         // The release sees no waiter: the word is free, nobody is woken.

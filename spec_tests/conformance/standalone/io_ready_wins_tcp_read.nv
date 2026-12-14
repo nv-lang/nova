@@ -93,12 +93,13 @@ fn main() {
             data.resize(5, 7 as u8)
             match client.write_all(data) {
                 Ok(_) => ()
+                // nova:allow W_RESULT_DISCARDED -- A failed auxiliary write does not affect the ready-wins-read assertion.
                 Err(_) => ()
             }
             mut waits = 0
             while waits < 2000 && (park_door_peek() & 32) == 0 {
                 1.to_millis().sleep()
-                waits = waits + 1
+                waits += 1
             }
             held = (park_door_peek() & 32) != 0
             if held {
@@ -108,7 +109,7 @@ fn main() {
             waits = 0
             while waits < 2000 && got.load() == 0 {
                 1.to_millis().sleep()
-                waits = waits + 1
+                waits += 1
             }
             client.close()
         }

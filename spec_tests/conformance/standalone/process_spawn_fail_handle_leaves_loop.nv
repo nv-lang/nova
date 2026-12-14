@@ -20,6 +20,7 @@ fn main() {
     with Os = real_os() {
         match Command.new("nova-x1-definitely-not-a-real-program-xyz").run() {
             Ok(_) => exit(1, "VIOLATION: spawn failure reported Ok")
+            // nova:allow W_RESULT_DISCARDED -- The spawn failure is the expected outcome; the test checks loop cleanup afterward.
             Err(_) => ()
         }
         for _ in 0..40 {

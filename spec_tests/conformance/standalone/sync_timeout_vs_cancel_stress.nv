@@ -34,7 +34,7 @@ import std.time.duration
 const T_MS int = 10
 // The second party's Barrier wait: it is alone when A left the round.
 const ALONE_MS int = 5
-const ROUNDS int = 60
+const ROUNDS = 60
 // Longer than any round: the holder's take of its primitive.
 fn long() -> Duration => 10.to_seconds()
 fn deadline() -> Duration => T_MS.to_millis()
@@ -49,13 +49,11 @@ fn delay_ms(r int) -> int {
 // the `sync` channel), then races the deadline. The controller after it
 // lets the round settle before the holder gives the primitive back.
 fn canceller(sync ChanRx[int], r int, tok CancelToken, a_done ChanRx[int], go ChanTx[int]) -> () {
-    mut k = 0
-    while k < 3 {
+    for k in 0..3 {
         match sync.recv() {
             Some(_) => ()
             None => ()
         }
-        k = k + 1
     }
     delay_ms(r).to_millis().sleep()
     tok.cancel("timeout vs cancel probe")
@@ -68,8 +66,7 @@ fn canceller(sync ChanRx[int], r int, tok CancelToken, a_done ChanRx[int], go Ch
 
 
 fn site_mutex(seed_unused AtomicIntCell, bad AtomicIntCell, n_return AtomicIntCell, n_cancel AtomicIntCell) -> () {
-    mut r = 0
-    while r < ROUNDS {
+    for r in 0..ROUNDS {
         ro m = Mutex.new()
         ro tok = CancelToken.new()
         ro sync = Chan[int].new(3)
@@ -113,13 +110,11 @@ fn site_mutex(seed_unused AtomicIntCell, bad AtomicIntCell, n_return AtomicIntCe
         } else {
             m.unlock()
         }
-        r = r + 1
     }
 }
 
 fn site_rwlock(kind int, bad AtomicIntCell, n_return AtomicIntCell, n_cancel AtomicIntCell) -> () {
-    mut r = 0
-    while r < ROUNDS {
+    for r in 0..ROUNDS {
         ro rw = RwLock.new()
         ro tok = CancelToken.new()
         ro sync = Chan[int].new(3)
@@ -172,13 +167,11 @@ fn site_rwlock(kind int, bad AtomicIntCell, n_return AtomicIntCell, n_cancel Ato
         } else {
             rw.write_unlock()
         }
-        r = r + 1
     }
 }
 
 fn site_reentrant(bad AtomicIntCell, n_return AtomicIntCell, n_cancel AtomicIntCell) -> () {
-    mut r = 0
-    while r < ROUNDS {
+    for r in 0..ROUNDS {
         mut rm = ReentrantMutex.new()
         ro tok = CancelToken.new()
         ro sync = Chan[int].new(3)
@@ -222,13 +215,11 @@ fn site_reentrant(bad AtomicIntCell, n_return AtomicIntCell, n_cancel AtomicIntC
         } else {
             rm.unlock()
         }
-        r = r + 1
     }
 }
 
 fn site_semaphore(bad AtomicIntCell, n_return AtomicIntCell, n_cancel AtomicIntCell) -> () {
-    mut r = 0
-    while r < ROUNDS {
+    for r in 0..ROUNDS {
         mut sem = Semaphore.new(0)
         ro tok = CancelToken.new()
         ro sync = Chan[int].new(3)
@@ -274,13 +265,11 @@ fn site_semaphore(bad AtomicIntCell, n_return AtomicIntCell, n_cancel AtomicIntC
         if sem.available_permits() != 1 {
             bad.fetch_add(1)
         }
-        r = r + 1
     }
 }
 
 fn site_latch(bad AtomicIntCell, n_return AtomicIntCell, n_cancel AtomicIntCell) -> () {
-    mut r = 0
-    while r < ROUNDS {
+    for r in 0..ROUNDS {
         mut latch = CountDownLatch.new(1)
         ro tok = CancelToken.new()
         ro sync = Chan[int].new(3)
@@ -318,13 +307,11 @@ fn site_latch(bad AtomicIntCell, n_return AtomicIntCell, n_cancel AtomicIntCell)
         if latch.current_count() != 0 {
             bad.fetch_add(1)
         }
-        r = r + 1
     }
 }
 
 fn site_barrier(n_return AtomicIntCell, n_cancel AtomicIntCell) -> () {
-    mut r = 0
-    while r < ROUNDS {
+    for r in 0..ROUNDS {
         mut bar = Barrier.new(2)
         ro tok = CancelToken.new()
         ro sync = Chan[int].new(3)
@@ -371,7 +358,6 @@ fn site_barrier(n_return AtomicIntCell, n_cancel AtomicIntCell) -> () {
         } else {
             n_cancel.fetch_add(1)
         }
-        r = r + 1
     }
 }
 
