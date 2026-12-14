@@ -27,7 +27,7 @@ language and standard library APIs can still change.
   the typed `ChanRx`/`ChanTx` `fire`, `probe` and `leave_select` methods.
   Ordinary `select` expressions need no syntax change. Each arm uses a channel
   endpoint from the same family. The checker resolves the endpoint declaration
-  before the C backend chooses how to wait ([D94](https://github.com/nv-lang/nova/blob/e8ac61992b056978d24a503ce83efd193d215cf0/spec/decisions/06-concurrency.md#current-d94)).
+  before the C backend chooses how to wait ([D94](https://github.com/nv-lang/nova/blob/5196cacf48824e5b9eb8d509e2fd298c11bcea0e/spec/decisions/06-concurrency.md#current-d94)).
 - Change a function returning `s.bytes()` as mutable `[]u8` to return
   `ro []u8`, or return `s.bytes().clone()` when an independent mutable buffer
   is required.
@@ -52,6 +52,9 @@ language and standard library APIs can still change.
 
 ## Added
 
+- A native test marked `EXPECT_DETACHED_FINISH` fails if the runner receives
+  a shutdown grace report for unfinished detached tasks, even when the
+  test process returns exit code zero.
 - `nova bench run --maxprocs N` chooses the measured process's worker count;
   the default is one worker.
 
@@ -92,7 +95,7 @@ language and standard library APIs can still change.
 Concurrent shutdown and nvchan progress investigations remain open; there is
 no validated general workaround. Strict-effect closure checking and some
 cleanup obligations also retain documented limitations. The
-[readable candidate limitation reference](https://github.com/nv-lang/nova/blob/cd70b9b888482cf5e26136302962147b212481c5/docs/releases/oracle-0.1.15-known-issues.md)
+[readable candidate limitation reference](https://github.com/nv-lang/nova/blob/573cf9185720cf906534735dda7dc9463ca1126e/docs/releases/oracle-0.1.15-known-issues.md)
 lists the conditions, symptoms, available workarounds and outstanding scope
 decisions. This draft does not waive those release gates.
 
