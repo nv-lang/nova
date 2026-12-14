@@ -131,6 +131,8 @@ There is no separate opt-in mode for indirect calls: the former switch
 `NOVA_FIBER_INDIRECT` and its diagnostic `E_FIBER_INDIRECT_CALL` are gone.
 [D446](decisions/06-concurrency.md#current-d446)
 
+The send-arm syntax is described in [D94](decisions/06-concurrency.md#current-d94).
+
 Oracle currently accepts `#share` as the author's assertion. The
 transition to a checked property requires compiler work. [Implementation status](decisions/README.md#consolidation-pilot)
 

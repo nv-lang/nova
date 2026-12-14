@@ -137,6 +137,8 @@
 сняты.
 [D446](decisions/06-concurrency.md#current-d446)
 
+Синтаксис ветки отправки описан в [D94](decisions/06-concurrency.md#current-d94).
+
 Oracle пока принимает `#share` как ручательство автора. Переход к
 проверяемому свойству требует изменений в компиляторе.
 [Статус реализации](decisions/README.md#consolidation-pilot)
