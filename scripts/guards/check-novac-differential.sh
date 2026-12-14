@@ -215,10 +215,28 @@ fi
 # числом в логе, а не обрывом.
 J=$(novac_pool_jobs)
 mkdir -p "$T/r"
+# Durable diagnostic facts survive the outer deadline and temporary cleanup.
+# They are not verdicts; existing result files and assertions remain authoritative.
+DIAG_BASE="${NOVAC_DIFF_PARTIAL_ROOT:-$ROOT/target/novac-partial}"
+mkdir -p "$DIAG_BASE" || exit 1
+DIAG_DIR=$(mktemp -d "$DIAG_BASE/differential.XXXXXX") || exit 1
+cp "$T/list" "$DIAG_DIR/fixtures.list" || exit 1
+printf 'diagnostic-only; not a verdict\nscope=%s\ntier=%s\nsmoke=%s\ncorpus=%s\nworkers=%s\nnovac=%s\noracle=%s\n' \
+    "$SCOPE" "${NOVAC_DIFF_TIER:-full}" "${NOVAC_SMOKE:-1}" "${NOVAC_CORPUS:-1}" "$J" "$BIN" "$ORACLE" > "$DIAG_DIR/context.txt"
+git -C "$ROOT" rev-parse HEAD > "$DIAG_DIR/source-sha.txt" 2>/dev/null || echo unavailable > "$DIAG_DIR/source-sha.txt"
+sha256sum "$BIN" "$ORACLE" > "$DIAG_DIR/compiler-sha256.txt" || exit 1
+echo "$NAME: diagnostic-only progress $DIAG_DIR (not a verdict)"
+diff_note() { printf '%s\n' "$2" > "$DIAG_DIR/$1"; }
+diff_note phase1.started "$N fixtures" || exit 1
 # Исход фикстуры: $T/r/<номер>.v = «<novac> <оракул>», слова «принял»/«отверг».
 one_verdict() {
-    if novac_check "$BIN" "$2" "$T/r/$1.nco" "$T/r/$1.nce"; then _b="принял"; else _b="отверг"; fi
-    if "$ORACLE" check "$2" >/dev/null 2>&1 </dev/null; then _o="принял"; else _o="отверг"; fi
+    diff_note "phase1-$1.novac.started" "$2" || return 1
+    if novac_check "$BIN" "$2" "$DIAG_DIR/phase1-$1.novac.stdout" "$DIAG_DIR/phase1-$1.novac.stderr"; then _b="принял"; _diff_rc=0; else _diff_rc=$?; _b="отверг"; fi
+    diff_note "phase1-$1.novac.finished" "$_diff_rc" || return 1
+    diff_note "phase1-$1.oracle.started" "$2" || return 1
+    if "$ORACLE" check "$2" >"$DIAG_DIR/phase1-$1.oracle.stdout" 2>"$DIAG_DIR/phase1-$1.oracle.stderr" </dev/null; then _o="принял"; _diff_rc=0; else _diff_rc=$?; _o="отверг"; fi
+    diff_note "phase1-$1.oracle.finished" "$_diff_rc" || return 1
+    diff_note "phase1-$1.verdict" "$_b $_o" || return 1
     printf '%s %s\n' "$_b" "$_o" > "$T/r/$1.v"
 }
 
@@ -264,6 +282,7 @@ if [ "$bad" -gt 0 ]; then
     echo "  (план 274 §10.3а)." >&2
     exit 1
 fi
+diff_note phase1.finished "$N fixtures" || exit 1
 echo "$NAME этап 1/3 ИСХОДЫ: фикстур $N, совпали с оракулом (в allow: $allowed); стена $(( $(date +%s) - t_stage ))с, потоков $J — НЕ ВЕРДИКТ, поведение и храповик ниже"
 
 # ---- ОТВЕТ, а не только вердикт (274.3/F18, урок 2026-08-16) -------------
@@ -289,7 +308,7 @@ else
         # Итог фикстуры: $T/r/<номер>.b — первое слово `совпало`, `близнец` (совпало
         # против близнеца), `разошлось` или `не-судилась`, дальше причина. Каждая
         # фикстура получает РОВНО ОДНО из них, и сводка это сверяет (№1717).
-        one_behaviour() {
+        run_behaviour() {
             _r="$T/r/$1"
             read -r _b _o < "$_r.v"
             # D89: a negative fixture never builds/runs an executable, even
@@ -336,6 +355,17 @@ else
                 fi
             fi
         }
+        one_behaviour() {
+            diff_note "phase2-$1.started" "$2" || return 1
+            run_behaviour "$@"
+            _diff_beh_rc=$?
+            if [ -f "$T/r/$1.b" ]; then
+                cp "$T/r/$1.b" "$DIAG_DIR/phase2-$1.verdict" || return 1
+            fi
+            diff_note "phase2-$1.finished" "$_diff_beh_rc" || return 1
+            return "$_diff_beh_rc"
+        }
+        diff_note phase2.started "$N fixtures" || exit 1
         t_stage=$(date +%s)
         # Общее на прогон готовится ОДИН раз до пула; не вышло — пул в один поток,
         # и каждый смоук готовит сам и сам называет отказ, как было до пула.
@@ -393,6 +423,7 @@ else
         fi
         echo "$NAME этап 2/3 ПОВЕДЕНИЕ: совпали $beh из $N байт-в-байт (из них против близнеца NOVAC_TWIN: $twins), KNOWN-RED count=$knownred (не засчитаны как совпавшие), не судились $skipped — каждая названа ниже; стена $(( $(date +%s) - t_stage ))с, потоков $jb, бинарь оракула из кэша $fromcache из $beh — НЕ ВЕРДИКТ, храповик ниже"
         [ "$skipped" -gt 0 ] && cat "$T/skipped"
+        diff_note phase2.finished "$N fixtures" || exit 1
     fi
 fi
 
@@ -433,6 +464,7 @@ if [ ! -f "$BASE" ]; then
     echo "$NAME ok: храповика ещё нет (novac-corpus.baseline отсутствует — Э1)"
     exit 0
 fi
+diff_note phase3.started "$ROOT/examples" || exit 1
 RUN="$ROOT/scripts/tools/novac-diff-corpus.sh"
 if ! sh "$RUN" > "$T/corpus.out" 2>&1; then
     echo "$NAME: FAIL — корпусный прогон красный:" >&2
@@ -558,5 +590,6 @@ if [ "$cm" -gt "$base_cm" ] || [ "$bm" -gt "$base_bm" ]; then
     echo "  Подними числа в scripts/guards/novac-corpus.baseline ТЕМ ЖЕ коммитом (§10.4)." >&2
     exit 1
 fi
+diff_note phase3.finished "full corpus assertions passed" || exit 1
 echo "$NAME ok: ИТОГ ВСЕХ ТРЁХ ЭТАПОВ — храповик корпуса: contract $cm, behavior $bm (== база)"
 exit 0

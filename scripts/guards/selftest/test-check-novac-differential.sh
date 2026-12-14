@@ -99,8 +99,15 @@ for k in 1 2 3 4 5 6; do echo "x" > "$FIX/novac/fixtures/pos_n$k.nv"; done
 mkoracle 'case "$2" in *pos_n4.nv) exit 1;; esac; exit 0'
 mkbin 'case "$2" in *pos_n4.nv) exit 1;; esac; exit 0'
 mksmoke 'exit 0'
-NOVAC_POOL_JOBS=3 NOVAC_CORPUS=0 sh "$G" "$FIX" "$TMP/bin.sh" > "$TMP/pool.out" 2>&1
+NOVAC_DIFF_PARTIAL_ROOT="$TMP/complete-progress" NOVAC_POOL_JOBS=3 NOVAC_CORPUS=0 sh "$G" "$FIX" "$TMP/bin.sh" > "$TMP/pool.out" 2>&1
 check "семь старых фикстур и registered negative на три потока — зелёный" "$?" "0"
+for progress in "$TMP"/complete-progress/differential.*; do
+    [ -f "$progress/phase1.finished" ] && [ -f "$progress/phase2.finished" ] && [ ! -f "$progress/phase3.started" ]
+    check "completed selected phases retain exact boundaries" "$?" "0"
+    grep -Fq 'diagnostic-only; not a verdict' "$progress/context.txt"
+    check "progress cannot claim a compiler verdict" "$?" "0"
+    break
+done
 grep -q 'ПОВЕДЕНИЕ: совпали 6 из 8 байт-в-байт.*KNOWN-RED count=0.*не судились 2.*потоков 3' "$TMP/pool.out"
 check "сводка считает все восемь: 6 совпали, 2 не судились, потоков 3" "$?" "0"
 grep -q 'pos_n4.nv: не судилась — novac отверг' "$TMP/pool.out"
@@ -116,16 +123,26 @@ check "красный называет ИМЕННО её" "$?" "0"
 # через смоук.
 mksmoke 'exit 0'
 mkbin 'case "$2" in *pos_n2.nv) kill -9 $PPID;; esac; exit 0'
-NOVAC_POOL_JOBS=3 NOVAC_CORPUS=0 sh "$G" "$FIX" "$TMP/bin.sh" > "$TMP/pool.out" 2>&1
+NOVAC_DIFF_PARTIAL_ROOT="$TMP/phase1-interrupt" NOVAC_POOL_JOBS=3 NOVAC_CORPUS=0 sh "$G" "$FIX" "$TMP/bin.sh" > "$TMP/pool.out" 2>&1
 check "поток этапа 1 умер — красный" "$?" "1"
 grep -q 'фикстур без исхода: .*пул потерял' "$TMP/pool.out" && grep -q 'pos_n2.nv: исхода нет' "$TMP/pool.out"
 check "этап 1: красный назван «пул потерял», с адресом строки" "$?" "0"
+fact=$(grep -lFx "$FIX/novac/fixtures/pos_n2.nv" "$TMP"/phase1-interrupt/differential.*/phase1-*.novac.started 2>/dev/null | head -n 1)
+[ -n "$fact" ]
+check "killed check retains its exact fixture outside temporary results" "$?" "0"
+[ -n "$fact" ] && [ ! -f "${fact%.novac.started}.novac.finished" ] && [ ! -f "${fact%.novac.started}.oracle.started" ]
+check "interruption names novac check, not an unstarted oracle" "$?" "0"
 mkbin 'case "$2" in *pos_n4.nv) exit 1;; esac; exit 0'
 mksmoke 'case "$1" in *pos_n3.nv) kill -9 $PPID;; esac; exit 0'
-NOVAC_POOL_JOBS=3 NOVAC_CORPUS=0 sh "$G" "$FIX" "$TMP/bin.sh" > "$TMP/pool.out" 2>&1
+NOVAC_DIFF_PARTIAL_ROOT="$TMP/phase2-interrupt" NOVAC_POOL_JOBS=3 NOVAC_CORPUS=0 sh "$G" "$FIX" "$TMP/bin.sh" > "$TMP/pool.out" 2>&1
 check "поток этапа 2 умер — красный" "$?" "1"
 grep -q 'фикстур без итога поведения: .*пул потерял' "$TMP/pool.out" && grep -q 'pos_n3.nv: итога нет' "$TMP/pool.out"
 check "этап 2: красный назван «пул потерял», а не «ОТВЕТ разный»" "$?" "0"
+fact=$(grep -lFx "$FIX/novac/fixtures/pos_n3.nv" "$TMP"/phase2-interrupt/differential.*/phase2-*.started 2>/dev/null | head -n 1)
+[ -n "$fact" ]
+check "killed behaviour worker retains its exact fixture" "$?" "0"
+[ -n "$fact" ] && [ ! -f "${fact%.started}.finished" ]
+check "interrupted behaviour has no invented completion" "$?" "0"
 rm -f "$FIX"/novac/fixtures/pos_n*.nv
 
 echo "== registered conformance discovery: one guard, changed inputs =="
