@@ -57,6 +57,13 @@ measurements of 0.1.15.
   join when it runs. It does not provide a per-join tick for a coroutine that
   never resumes, or make arbitrary blocking native calls drive libuv timers.
 
+- **Channel endpoint type spelling (2234–2236):** a generic import alias
+  used as a function parameter, or a qualified endpoint annotation, can
+  pass checking and then fail C compilation. A local alias over `ChanRx[T]`
+  has passed a native receive test. Keep user-declared `ChanRx` types in
+  a different module from code using the standard endpoint. A same-name
+  collision can trigger a consume error in std before code generation.
+
 ## Evidence and scope
 
 The source snapshot for this review is
@@ -66,10 +73,11 @@ contains the detailed histories; search for the issue number. GitHub does not
 render that large file as HTML, so this page gives the readable limitation
 summary. It is not a replacement for the full registry or its release routes.
 
-The cancellation publication gate (2193), package migration gate (2197), and
-remaining inherited tag-blocking entries still need explicit final
-acceptance or an owner scope decision. Passing a package smoke test is not a
-blanket waiver. The Windows diagnostic-door fix (2227), coroutine ownership
+The cancellation publication gate (2193) and inherited tag-blocking entries
+still need explicit final acceptance or an owner scope decision. For the
+package migration gate (2197), the 0.1.15 rehearsal CLI passed the positive
+checks for released compress 0.2.3, Polaris 0.2.9, and Alula 0.33.3. Final
+package acceptance uses the CLI and locks from the release candidate. The Windows diagnostic-door fix (2227), coroutine ownership
 fix (2228), and active deadline-chain fix (2229) have their own acceptance
 evidence; they do not establish the cause of the historical shutdown or DNS
 incidents. Historical Canopus issue 427 is a separate package incident and
