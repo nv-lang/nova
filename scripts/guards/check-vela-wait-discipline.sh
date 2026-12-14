@@ -92,6 +92,11 @@ export LC_ALL=C
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 REPO_ROOT="${1:-$(cd "$SCRIPT_DIR/../.." && pwd)}"
+MODE="${2:-full}"
+if [ "$MODE" != full ] && [ "$MODE" != --runtime-only ]; then
+    echo "check-vela-wait-discipline: unknown mode: $MODE" >&2
+    exit 2
+fi
 BASE_FILE="$SCRIPT_DIR/vela-wait-discipline.baseline"
 RT="$REPO_ROOT/compiler-codegen/nova_rt"
 
@@ -266,6 +271,15 @@ cg_owner() {
         [ -n "$(cg_fn_body "$1" "$cg_f")" ] && { printf '%s\n' "$cg_f"; break; }
     done
 }
+
+if [ "$MODE" = --runtime-only ]; then
+    if [ "$status" -ne 0 ]; then
+        echo "check-vela-wait-discipline: FAIL (runtime source)" >&2
+        exit 1
+    fi
+    echo "check-vela-wait-discipline ok: runtime source; generated C is checked after the push build"
+    exit 0
+fi
 
 cg_present=0
 cg_fail=0
