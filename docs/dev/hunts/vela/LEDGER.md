@@ -78,3 +78,8 @@
 СВЁРНУТО | 2026-12-08-rs2-wait-nodes | sync_semaphore.h | В2 | находок 0 | —
 СВЁРНУТО | 2026-12-08-rs2-wait-nodes | sync_semaphore.h | В4 | находок 0 | —
 СВЁРНУТО | 2026-12-08-rs2-wait-nodes | sync_semaphore.h | В6 | находок 0 | —
+СВЁРНУТО | 2026-12-09-tl-park-unlock-tls-slot | nova_sched.h | В3 | находок 0 | —
+СВЁРНУТО | 2026-12-09-tl-park-unlock-tls-slot | fibers.h | В3 | находок 0 | —
+СВЁРНУТО | 2026-12-09-tl-park-unlock-tls-slot | effects.c | — | находок 0 | —
+
+Однократная остановка MPMC из проверки TLS остаётся открытым наблюдением в 221.1. Свёртка сохраняет проверку TLS и её пробы в истории Git.
