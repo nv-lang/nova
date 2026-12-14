@@ -2,80 +2,55 @@
 
 **English** | [Русский](contracts.ru.md)
 
-Nova's contract system lets you state what a function **requires** and
-**ensures**, then verifies those claims at compile time via an SMT solver.
-Nova uses **enforce-with-elision** (D24 / Plan 140), *not* debug-only asserts:
-a **proven** contract is elided (zero runtime cost, even in debug); an
-**unproven** one is enforced at runtime in **both debug and release**
-(fail-fast `nova_contract_violation` abort, never silent UB). You opt out of
-an unproven check only explicitly — per-fn `#unchecked` or build-policy
-`--contracts=off`. The opt-out has three scopes (Plan 140.3): `#unchecked` on
-a **fn**, `#unchecked` on a **module** (`#unchecked` before `module X`), or the
-build flag; and Eiffel-style **per-kind** granularity — `#unchecked(requires)` /
-`#unchecked(ensures)` / `#unchecked(invariant)` (combinable, fn or module) elide
-only the listed kinds. Without the SMT backend the proven set is empty, so every
-contract is checked (safe degrade, slower, not unsafe).
+Save this program as `spec_contract_example.nv` in a Nova package.
 
-A contract violation — like an `assert` failure — is **panic-class**: caught by a
-`consume`/supervised scope it is classified as a `Panic`, not a recoverable
-`Failure` (Plan 140.3 / D13). A `requires` message may **interpolate runtime
-values** with `${...}` — `requires x > 0, "got ${x}"` renders `got -5` at the
-failing call (the message is built only on violation, never on the passing path;
-Plan 140.3).
+<!-- nova-example: ../../spec_tests/conformance/standalone/spec_contract_example.nv -->
 
-Spec: [D24](../../spec/decisions/09-tooling.md#d24-стратегия-smt-проверки-контрактов)
-(SMT strategy) ·
-[D111](../../spec/decisions/09-tooling.md#d111-assume--assert_static--trusted-external)
-(`assume` / `assert_static` / `#trusted`) ·
-[D112](../../spec/decisions/09-tooling.md#d112-bounded-quantifiers-forallexists-по-коллекции)
-(bounded quantifiers) ·
-[D116](../../spec/decisions/09-tooling.md#d116-z3-backend-через-собственные-ffi-биндинги)
-(Z3 backend).
+```nova
+module standalone.spec_contract_example
 
----
+fn double_positive(x int) -> int
+    requires x > 0
+    ensures result > x
+=> x * 2
 
+fn main() Io -> () {
+    println(double_positive(21))
+}
+```
+
+On Linux, build and run the program from the directory containing the file.
+
+```sh
+nova build spec_contract_example.nv -o contracts-example
+./contracts-example
+```
+
+It prints `42`. The caller must pass a
+positive integer to `double_positive`. On normal return, `ensures`
+checks that the returned value is greater than the argument. If you
+pass `0`, the precondition fails and the program panics.
 
 ## When contracts are checked: at compile time and at run time
 
-A contract has two independent lines of defence.
+Ordinary `requires`, `ensures` and `invariant` checks apply in development
+and release builds. The compiler may remove a check when it proves the
+condition holds. If a check fails at run time, the violation is a panic.
+A `requires` message such as `"got ${x}"` is evaluated on failure.
 
-**At run time — always.** `requires`, `ensures` and `invariant` are checked while
-the program runs. This needs no flags and cannot be turned off: a violated
-contract stops the program with a diagnostic.
+Prefix a clause or `assert` with `#debug` to limit it to development.
+For builds, `--contracts=checked` keeps debug checks and
+`--contracts=optimized` omits them. Ordinary checks remain in either mode
+unless proved redundant.
 
-**At compile time — on request.** The compiler can PROVE a contract via an SMT
-solver. A proven contract buys exactly one thing: its run-time check can be
-**removed** from the finished program — it is true by construction, so there is
-nothing left to check.
+Oracle 0.1.15 runs compile-time SMT verification on request. Use
+`nova check --verify` to check a file with the verifier. Use
+`nova build --verify` to enable proof-based removal of redundant checks
+when building. Select an SMT backend for examples that need one.
+[D24](../../spec/decisions/09-tooling.md#current-d24) ·
+[D421](../../spec/decisions/09-tooling.md#current-d421) ·
+[SMT backend selection](#smt-backend-selection).
 
-As of 0.1 proving is **off by default** and is enabled by a flag:
-
-```bash
-nova check --verify   # prove contracts while checking
-nova build --verify   # prove, and drop proven checks from the binary
-```
-
-### Why it is off by default
-
-Proving is expensive work, and paying for it on every build is pointless: on
-ordinary code without contracts it finds nothing and still costs time. Turn it on
-where it pays off — in release builds where the finished program's speed matters,
-and when you want to confirm a contract is genuinely provable rather than merely
-"has not failed yet".
-
-### What this means for safety
-
-**Nothing.** The flag affects compile speed and the speed of the finished
-program, not its correctness:
-
-- **without `--verify`** — no contract is proven, so **every** check stays in the
-  program and runs at execution time;
-- **with `--verify`** — proven checks are dropped as true by construction,
-  unproven ones remain.
-
-So omitting the flag makes the program slower, never less safe. The converse does
-not hold either: the flag cannot "miss" a violation — whatever is not proven is
-checked at run time.
 ## Contents
 
 - [Quickstart](#quickstart)
@@ -88,7 +63,6 @@ checked at run time.
   - [`#verify`](#verify) — strict, compile error if unprovable
   - [`#unverified`](#unverified)
   - [`#pure`](#pure)
-  - [`#must_verify` (removed)](#must_verify-removed--use-verify)
   - [`#trusted`](#trusted)
 - [`#pure` function composition](#pure-function-composition)
 - [Proof helpers](#proof-helpers)
@@ -116,8 +90,11 @@ checked at run time.
 
 ## Quickstart
 
+<!-- nova-example: ../../spec_tests/conformance/standalone/spec_contract_withdraw_example.nv -->
+
 ```nova
-// Simple precondition + postcondition.
+module standalone.spec_contract_withdraw_example
+
 #verify
 fn withdraw(balance int, amount int) -> int
     requires amount > 0 && amount <= balance
@@ -133,10 +110,11 @@ test "contracts quickstart: withdraw" {
 }
 ```
 
-```nova
-// REQUIRES_SMT_BACKEND z3
+<!-- nova-example: ../../spec_tests/conformance/standalone/spec_contract_reveal_example.nv -->
 
-// Opaque helper + reveal in caller — Z3 proves the stronger contract.
+```nova
+module standalone.spec_contract_reveal_example
+
 #opaque #pure
 fn double(x int) -> int
     requires x >= 0
@@ -219,11 +197,13 @@ with `@field`, or a built-in size accessor with `@len()` / `@cap()` /
 field, `@len()` ≡ `@len`):
 
 ```nova
-fn Vec[T] @index(i int) -> T
-    requires 0 <= i && i < @len     // ✓ refers to the receiver's length
-{
-    unsafe { @data[i] }
+type Counter {
+    count int
 }
+
+fn Counter @doubled() -> int
+    requires @count >= 0
+=> @count + @count
 ```
 
 The SMT solver models the receiver as an entity `_self`; each `@field` becomes
@@ -265,24 +245,23 @@ contract** (D257), following the same enforce-with-elision model as any contract
 The verifier proves an access in-bounds when the index is bounded by, e.g.:
 
 ```nova
-for i in 0 .. v.len() {
-    sum = sum + v[i]          // proven: i ∈ [0, v.len()) → check elided
-    v[i] = v[i] * 2           // write-back also elided (in-place keeps length)
+fn sum_elements(v Vec[int]) -> int {
+    mut total = 0
+    for i in 0 .. v.len() {
+        total = total + v[i]
+    }
+    total
 }
-ro s = v[0 .. v.len()]        // slice v[a..b]: 0<=a && a<=b && b<=v.len() proven
 
 fn at(v Vec[int], i int) -> int
     requires 0 <= i && i < v.len()
-=> v[i]                       // cross-fn: bound comes from the `requires`
+=> v[i]
 ```
 
-Elision needs the SMT backend (`NOVA_SMT_BACKEND=z3`); without it every access is
-checked (safe degrade). It also needs the vector's **length to be invariant** in
-scope — a length-changing call (`push`/`pop`/…) on the same vector keeps the check
-(soundness). For accesses proven only via a `requires`, the check is kept under
-`--contracts=off` / `#unchecked` (where the `requires` is no longer enforced).
-`@get`/`@first`/`@last` return `Option` and stay `None` on OOB — they carry no
-bounds contract.
+To remove a check, the verifier must prove that the index is in bounds
+at the access. A call that changes the vector length can invalidate a
+previous proof. `@get`, `@first` and `@last` return `None` when the
+element is absent.
 
 ### `ensures` and `result`
 
@@ -338,19 +317,8 @@ fn fib(n int) -> int
 
 ### `#verify`
 
-**Strict SMT verification.** The compiler encodes the function body
-and all contracts as an SMT query. If the solver cannot prove the
-contracts — unknown, timeout, or counterexample — compilation
-**fails** with an error (no runtime fallback).
-
-Without `#verify`, contracts are still tried by the SMT solver, but
-a failure only produces a warning `W2401`/`W2402` and a runtime
-check in debug — the build succeeds. `#verify` upgrades that to a
-hard error.
-
-> **History:** `#verify` was called `#must_verify` before Plan 33.3,
-> when it was renamed. Any old text mentioning `#must_verify`
-> on a function refers to `#verify`.
+When SMT verification is enabled, `#verify` requires proof of the
+function contracts. If the solver cannot prove them, compilation fails.
 
 ```nova
 #verify
@@ -393,11 +361,8 @@ fn safe_log(x int) -> int
 
 ### `#unverified`
 
-Opts out of SMT *verification* (not enforcement). The contracts are
-**unproven**, so they are enforced at runtime in **both debug and release**
-(enforce-with-elision — nothing is elided). Use for contracts the solver
-cannot handle (non-linear arithmetic, string predicates, etc.). To drop the
-runtime check too, use `#unchecked` / `--contracts=off`.
+This attribute skips SMT verification for the function. Ordinary contract
+checks still apply at run time in both build modes.
 
 ```nova
 #unverified
@@ -405,25 +370,6 @@ fn safe_double(x int) -> int
     requires x > 0
     ensures  result == x * 2
 => x * 2
-```
-
-### `#must_verify` (removed — use `#verify`)
-
-> **`#must_verify` no longer exists.** It was renamed to `#verify`
-> in Plan 33.3. Writing `#must_verify` today is silently
-> ignored by the parser (treated as an unknown attribute). Use
-> `#verify` instead.
-
-```nova
-// Before Plan 33.3:  #must_verify fn f(...) ...
-// After  Plan 33.3:  #verify      fn f(...) ...   ← use this
-#verify
-fn transfer_total(from_bal int, to_bal int, amount int) -> int
-    requires amount > 0 && amount <= from_bal
-    ensures  result == from_bal + to_bal
-{
-    (from_bal - amount) + (to_bal + amount)
-}
 ```
 
 ### `#trusted`
@@ -434,16 +380,28 @@ Used in two contexts:
 for that handler, accepts contracts as axioms on faith:
 
 ```nova
-with #trusted Log = handler Log {
-    Write(msg) { if msg > 0 { buf = msg } else { buf = 0 } }
-    last() => buf
-} { ... }
+type Counter effect {
+    fn read() -> int
+}
+
+fn read_counter() Counter -> int => Counter.read()
+
+fn trusted_read() -> int {
+    ro handler = effect Counter {
+        read() -> int => 42
+    }
+    with #trusted Counter = handler {
+        read_counter()
+    }
+}
 ```
 
 **2. `#trusted` on a function** containing `assume` — suppresses the
 `trust-introduced` warning:
 
 ```nova
+extern "nova" fn extern_fn() -> int
+
 #trusted
 fn call_ffi() -> int {
     ro result = extern_fn()
@@ -511,6 +469,8 @@ FFI postconditions or OS invariants the solver cannot see. Generates
 warning `trust-introduced` unless inside a `#trusted` function.
 
 ```nova
+extern "nova" fn device_read() -> int
+
 #trusted
 fn read_positive_from_device() -> int {
     ro v = device_read()
@@ -557,25 +517,20 @@ fn add_assoc_proof(a int, b int, c int) -> bool
 
 ## Loop invariants
 
-An `invariant` clause inside a loop body asserts a condition that
-holds at **every iteration entry**. The SMT solver checks:
-1. The invariant holds before the loop (initialization).
-2. If the invariant holds at iteration start and the loop condition
-   holds, then the invariant holds at the end of the body (inductive step).
+Write `invariant` before the loop block. This example checks at run time
+that the sum and index stay nonnegative.
 
 ```nova
-// REQUIRES_SMT_BACKEND z3
-
-#verify
 fn sum_nonneg_array(n int) -> int
     requires n >= 0
     ensures  result >= 0
 {
     mut sum = 0
     mut i = 0
-    while i < n {
+    while i < n
         invariant sum >= 0
         invariant i >= 0
+    {
         sum = sum + i
         i = i + 1
     }
@@ -583,18 +538,18 @@ fn sum_nonneg_array(n int) -> int
 }
 ```
 
-The `decreases` clause can also appear on a loop to prove termination:
+A loop can also state a termination measure with `decreases`:
 
 ```nova
-#verify
 fn countdown(n int) -> int
     requires n >= 0
     ensures  result == 0
 {
     mut k = n
-    while k > 0 {
+    while k > 0
         invariant k >= 0
         decreases k
+    {
         k = k - 1
     }
     k
@@ -605,19 +560,13 @@ fn countdown(n int) -> int
 
 ## Lemmas and `apply`
 
-A **lemma** is a `#verify` function whose purpose is to establish a
-mathematical fact — it exists for its proof, not its runtime value.
-Typically returns `bool` and has `ensures result == true`.
+A `lemma` establishes a fact for verification. Put the lemma and the
+function that uses `apply` in the same module.
 
 ```nova
-// REQUIRES_SMT_BACKEND z3
-
-#verify
-lemma add_comm(a int, b int) -> bool
-    ensures result == true
-{
-    a + b == b + a
-}
+lemma double_lemma(x int)
+    ensures result == x * 2
+=> x * 2
 ```
 
 The `apply` statement injects the postcondition of a lemma as a fact
@@ -625,19 +574,17 @@ into the current SMT context. This lets you chain lemma results:
 
 ```nova
 #verify
-fn use_commutativity(a int, b int) -> int
-    requires a >= 0 && b >= 0
-    ensures  result == b + a
+fn double_with_lemma(n int) -> int
+    ensures result == n * 2
 {
-    apply add_comm(a, b)    // injects: a + b == b + a
-    a + b
+    apply double_lemma(n)
+    n * 2
 }
 ```
 
 **Rules:**
 - `apply` only works inside `#verify` functions.
-- The lemma must already be proven (i.e., `#verify` and its contracts
-  checked without error).
+- The verifier must prove the lemma before it can apply it.
 - Duplicate `apply` of the same lemma in the same scope is a warning
   `W2402`.
 
@@ -767,11 +714,11 @@ fn all_nonneg_sum(a int, b int, c int) -> bool
 Syntax for bounded quantifiers in contracts:
 
 ```nova
-// forall — universal
-requires forall i in 0..xs.len() : xs[i] >= 0
-
-// exists — existential
-ensures  exists i in 0..result.len() : result[i] == target
+fn nonempty_range(n int) -> int
+    requires n > 0
+    requires forall i in 0..n : i >= 0
+    ensures exists i in 0..n : i == result
+=> 0
 ```
 
 The collection after `in` must be an iterable (`[]T`, range, set,
@@ -781,10 +728,11 @@ map). The body must be `bool` and `#pure`.
 
 ## Bit-vectors and overflow
 
-Sized integer types — `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32` —
-are encoded into the SMT **bit-vector theory** instead of unbounded
-integers. This gives precise machine semantics: arithmetic wraps around
-(two's complement), and bitwise operators are reasoned about exactly.
+The verifier uses bit-vectors for fixed-width integers. At run time,
+`+`, `-` and `*` panic when their result falls outside the type's range.
+For modular arithmetic, use `wrapping_add`, `wrapping_sub` and
+`wrapping_mul`.
+[D423](../../spec/decisions/04-effects.md#d423-арифметическая-overflow-политика-примитив-overflowing_--trap-дефолт-для-всех-ints--nv-бланкеты-политик-plan-206-ф0ф1ф1bф2-2026-07-15).
 
 ```nova
 // REQUIRES_SMT_BACKEND z3
@@ -795,9 +743,8 @@ fn low_byte(x u32) -> u32
 => x & 255 as u32
 ```
 
-The plain `int` type stays an **unbounded** mathematical integer — it is
-not a bit-vector. Use `int` for general-purpose arithmetic; use sized
-types for low-level, packed, crypto, or FFI code where bit-width matters.
+The verifier models `int` as an unbounded mathematical integer.
+At run time, `int` has the signed 64-bit range.
 
 **`int` overflow is a panic.** Signed `int` arithmetic (`+`, `-`, `*`)
 that would exceed the 64-bit range **panics** at runtime — it never
@@ -805,19 +752,15 @@ silently wraps. This is what makes verification of `int` contracts
 sound: the verifier reasons about `int` as an unbounded mathematical
 integer, and a proven `ensures result == a + b` holds for every value
 the function actually returns — because if `a + b` would overflow, the
-function panics instead of returning a wrong (wrapped) result. Sized
-integer types wrap instead of panicking (see above); reach for
-`#nooverflow` on them when wrap-around is not acceptable.
+function panics instead of returning a wrong (wrapped) result.
 
 **Proven-safe overflow checks are elided.** Each `int` `+`/`-`/`*` compiles to an
 always-on overflow check (`nova_int_checked_*`). When the Z3 backend proves the result
 stays in the 64-bit range — from loop bounds, literals, or a `requires` — the check is
 **removed** (zero-cost), exactly like an elided bounds check (D272, same enforce-with-
 elision model). A loop-bounded `i + j` or a `requires`-bounded `a + b` emits a plain C
-operator; an unprovable op keeps the check (debug *and* release). Elision is **proof-
-only** — never triggered by `#unchecked` alone: a check proven only via `requires` is
-kept under `--contracts=off` / `#unchecked(requires)`. Needs `NOVA_SMT_BACKEND=z3`;
-without it every op is checked. `*` is non-linear, so Z3 may leave it checked.
+operator; an unprovable op keeps the check (debug *and* release). Without a proof the check stays.
+Multiplication is nonlinear, so the solver may leave its check in place.
 
 Bitwise operators `&`, `|`, `^`, `<<`, `>>` are available in contracts
 on sized-integer operands (they remain unsupported on `int`).
@@ -836,10 +779,9 @@ a narrower target truncates the low bits. For example `(b as u32)` where
 
 ### `#nooverflow`
 
-By default, sized-integer arithmetic **wraps around** silently. The
-`#nooverflow` attribute makes the verifier emit an extra proof
-obligation for every `+`, `-`, `*` in the function body: the operation
-must not overflow the type. An unprovable obligation is a compile error.
+The attribute requires the verifier to prove that each `+`, `-` and
+`*` on a fixed-width integer stays within its type's range.
+An unproved obligation causes a verification error.
 
 ```nova
 // REQUIRES_SMT_BACKEND z3
@@ -872,17 +814,10 @@ assumptions without proof. The compiler does not verify the body
 
 ```nova
 #trusted
-extern "nova" fn libc_strlen(s str) -> int
-    requires s.is_valid_cstring()
-    ensures  result >= 0
+extern "nova" fn device_read() -> int
+    ensures result >= 0
 
-#verify
-fn use_strlen(s str) -> int
-    requires s.is_valid_cstring()
-    ensures  result >= 0
-{
-    libc_strlen(s)    // ensures from #trusted axiom injected
-}
+fn read_count() -> int => device_read()
 ```
 
 ---
@@ -904,8 +839,10 @@ Timeout per function: default 2 seconds. Override locally:
 ```nova
 #verify_timeout(10000)
 #verify
-fn complex_proof(x int) -> int
-    ...
+fn nonnegative_identity(x int) -> int
+    requires x >= 0
+    ensures result >= 0
+=> x
 ```
 
 ---
@@ -1003,7 +940,7 @@ result-ref       = 'result'                  // only in ensures
 
 | Attribute | On | Meaning |
 |---|---|---|
-| `#verify` | fn | **Strict** SMT: compile error if contracts not proven (was `#must_verify` pre-Plan 33.3) |
+| `#verify` | fn | Require proof when SMT verification is enabled |
 | `#unverified` | fn | Skip SMT; contracts enforced at runtime in debug **and** release (unproven) |
 | `#pure` | fn | Explicit pure declaration (no effects); usable in contract expressions. Voluntary — purity is inferred automatically for effect-free bodies; needed only where inference can't reach (`extern` fns) |
 | `#nooverflow` | fn | Add overflow proof obligations for every `+`/`-`/`*` on sized integers |
@@ -1033,7 +970,6 @@ result-ref       = 'result'                  // only in ensures
 
 | What does not work / is deferred | Plan |
 |---|---|
-| `#must_verify_module` — strict mode for an entire module | [D113](../../spec/decisions/09-tooling.md#d113) (Plan 33.3, V2) |
 | SMT cache + incremental verification | [D114](../../spec/decisions/09-tooling.md#d114) (V2) |
 | Parallel verification via `rayon` | [D114](../../spec/decisions/09-tooling.md#d114) (V2) |
 | Loop invariants with Z3 — full inductive reasoning | Plan 33.x V2 |

@@ -93,6 +93,11 @@ floating-point values, the shortest format produces a decimal value
 that parses back to the same floating-point value.
 [D410](decisions/03-syntax.md#current-d410) · [D475](decisions/02-types.md#current-d475).
 
+Use `f64_shortest_decimal` from `std.runtime.fmt_buf` to obtain the
+sign, shortest round-tripping decimal significand and base-10 exponent
+for a custom formatter. It preserves the sign of zero and returns
+`None` for NaN and infinities.
+
 ## `char`, `u8`, `[]u8` and `str`
 
 ### Strings and characters
@@ -161,7 +166,11 @@ When decoding `[]u8`, the compiler selects the concrete overload under
 | `unsafe { bs.to_str_unchecked() }` | `str`. Copies bytes. The caller guarantees valid UTF-8. |
 | `unsafe { bs.into_str_unchecked() }` | `str`. Consumes the array and reuses its buffer. The caller guarantees valid UTF-8. |
 
-The method `s.bytes()` returns `ro []u8` without copying under [D410](decisions/03-syntax.md#current-d410).
+The method `s.bytes()` returns a read-only `ro []u8` view without copying.
+If a function returns this view, declare its result as `ro []u8`.
+Returning the view as mutable `[]u8` raises `E_READONLY_COERCE`.
+For an independent mutable buffer, call `s.bytes().clone()`.
+[D410](decisions/03-syntax.md#current-d410) · [D246](decisions/02-types.md#current-d246).
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_utf8_conversion_example.nv -->
 
@@ -291,8 +300,6 @@ The literal exception in D55 allows scalar, collection, record and map literals 
 
 Wrapping has the cost of the corresponding constructor. Representation and placement follow D477 and D488. D496 records the compiler implementation as pending.
 See [Runtime semantics](runtime.md) for placement and passing.
-After Oracle 0.1.12, value representation for sums is planned in stages, covering storage in `Option` and `Vec`, variant payloads, and explicit indirection. D477 §5b records the earlier parser support.
-
 [D280](decisions/08-runtime.md#current-d280) gives the size and alignment of a reference. For a sum represented by value, these queries describe the inline representation defined by D477.
 
 [D477](decisions/02-types.md#current-d477) → [D488](decisions/02-types.md#current-d488)

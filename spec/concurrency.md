@@ -87,18 +87,30 @@ waiting fiber early if the remaining work owns all resources independently
 and the operation discards the late result.
 [D442](decisions/06-concurrency.md#current-d442) → [D501](decisions/06-concurrency.md#current-d501)
 
-When cancellation interrupts a wait, each layer completes its own cleanup
-and returns according to its contract. The owning frame (the body of
-`supervised`, `spawn`, or `detach`) delivers internal `CANCEL` after the call
-that entered the wait. Ordinary execution in that frame stops there.
-`Cleanup[E]` remains protected. Cancellation does not roll back external
-effects. A deadline sets the time of the request. Cleanup and the completion
-of uninterruptible work may take longer. If the compiler proves that a
-path in a scope with an explicit or inherited deadline cannot be interrupted,
-it issues a warning.
+When cancellation interrupts a wait in the fiber that owns the scope,
+the called layer finishes its cleanup protocol and returns according to
+its contract. The owning block stops after that call and delivers the
+pending `CANCEL` at its suspension boundary. If the waiting fiber is a
+child of the cancelled scope and cancellation is unmasked, the wait
+throws `CANCEL` with the scope's reason. With cancellation masked, cleanup
+continues and delivery remains pending. `Cleanup[E]` remains protected.
+
+A deadline sets the time of the request. Cleanup and uninterruptible work
+may take longer. If the compiler proves that a path under an explicit or
+inherited deadline cannot be interrupted, it issues a warning. A timed
+scope's deadline still governs waits registered after it expired, including
+waits in nested scopes. An operation that completed before cancellation
+retains its result. Cancellation leaves completed external effects intact.
 [D442](decisions/06-concurrency.md#current-d442),
 [D501](decisions/06-concurrency.md#current-d501),
 [D188](decisions/03-syntax.md#current-d188)
+
+If cancellation interrupts a `Barrier.wait_with_action` action, the
+round becomes broken. If cancellation interrupts the initializer of a
+`Once`, `OnceCell`, or `Lazy`, initialization fails. `Once` becomes
+`Poisoned`. `OnceCell` and `Lazy` leave the cell empty and rethrow
+`CANCEL`.
+[Coordination and single-initialization primitives](https://github.com/nv-lang/nova/blob/af3a06ce5962df1976bde3b2dd95cd50e35e2edc/spec/decisions/06-concurrency.md).
 
 ## Fiber boundaries
 
@@ -108,11 +120,20 @@ requires a type that permits safe mutation through aliases. A mutable
 scalar alone does not meet that requirement. The compiler must verify
 that every mutating operation of a shared mutable type is atomic or
 protected. Function effect rows express safety requirements at call
-boundaries.
+boundaries. For a function value, the compiler derives the marker
+`Exclusive` from the closure's captures when the closure is created.
+The value crosses the boundary only from a slot whose row explicitly
+forbids the marker; a slot without that `forbid` does not prove the
+value safe, and the checker rejects it. The slot must forbid every
+marker effect, not only some of them. A closure gets its marker from
+the compiler; a named function that only calls a marked value in
+sequence does not declare it and gets no error.
 [D415](decisions/06-concurrency.md#current-d415) → [D446](decisions/06-concurrency.md#current-d446) → [D493](decisions/04-effects.md#current-d493)
 
-Oracle currently accepts `#share` as the author's assertion. The
-transition to a checked property requires compiler work. [Implementation status](decisions/README.md#consolidation-pilot)
+A function value is judged by the row of the slot it is read from, including a
+value reached through a parameter, a field, a local, a pattern or a factory.
+The same check applies to indirect calls.
+[D446](decisions/06-concurrency.md#current-d446)
 
 The check examines what closures capture and values that contain
 those closures. If a closure captures mutable state without synchronization,
@@ -131,6 +152,59 @@ through a field, the compiler rejects that source.
 
 Scope cleanup follows the [runtime rules](runtime.md). [D188](decisions/03-syntax.md#current-d188) → [D314](decisions/03-syntax.md#current-d314)
 
+## Mutex lock isolation
+
+For a user-defined `#share` type, the compiler checks protection of
+shared mutable state along every access path, including methods exposed
+through protocols. The following rules for lock-protected fields apply
+to `Mutex`.
+
+A protected field belongs to the lock of a particular object instance.
+The association is inferred only when the same receiver has exactly one
+mutex field declared `ro`. Otherwise, each protected field needs an explicit
+association with an immutable lock field of that receiver. Initialization and replacement must leave no
+accessible external mutable alias to the protected state.
+
+`mutex.with_lock(|| …)` provides protection while the callback runs.
+`consume g = mutex.lock()` provides protection for the lifetime of the
+owned guard. Every use of state or a view derived from it requires the
+corresponding guard to be live on every reachable path. Branches, early
+unlock, ownership transfer, failure and cancellation affect that lifetime.
+
+A condition-variable wait ends the lifetime of existing views guarded by
+the `Mutex` it temporarily releases. Reacquiring that mutex allows fresh
+projections. Other locks keep their protection. Checked call contracts carry
+this change across calls and module interfaces.
+
+Checked call contracts preserve borrowing, retention, ownership transfer,
+and result provenance across functions, generic code, protocols, function
+values and module interfaces.
+
+Use `#guarded_by(lock_field)` before a field to declare its lock.
+`#borrow` limits an argument's aliases to the call on every outcome.
+`#transfer` requires detached ownership and consumes the argument.
+Named transfer parameters also spell `consume`. In a function type, the
+parameter attribute precedes its unnamed type. A result written
+`-> #isolated T` guarantees detached ownership on success.
+A protocol literal uses its existing parameter syntax and inherits
+consumption from its resolved `#transfer consume` slot. The compiler checks
+the body, ABI and cleanup by the rules for a named implementation.
+
+A protected value can leave the lock as an
+independent copy, a value proven safe to share, or an ownership transfer
+that leaves valid replacement state before unlock. Copying a handle that
+retains a mutable alias does not create an independent copy. Ordinary value
+copies follow D32. A shallow wrapper copy can still hold the old mutable
+graph after a field is replaced in the original wrapper. A copied mutex
+handle gives no proof that the wrappers share one protected location.
+An independent clone follows D230 and its checked implementation contract.
+In 0.1.15, a `Chan[T]` send arm copies like `ChanTx.send` and can retain
+the argument's aliases after the call. The same checked retention effect
+applies on the ready and parked paths. A protected view that retention could
+carry past its guard is rejected. An independent copy made under the guard
+can be sent.
+[D446](decisions/06-concurrency.md#current-d446)
+
 ## Parallel loops
 
 When a `parallel for` body produces a value of type `T`, the loop
@@ -139,10 +213,26 @@ the loop performs the actions and returns `()`. An escalated failure
 interrupts collection under the scope's failure rules.
 [D71](decisions/06-concurrency.md#current-d71) → [D414](decisions/06-concurrency.md#current-d414)
 
-A value-producing final expression in `supervised` runs after
-all children have joined. A final expression of type `()` runs
-before the join. This rule also applies to `parallel for`.
-[Evaluation order test](../spec_tests/conformance/standalone/supervised_trailing_parfor_placement.nv).
+## Scope completion
+
+The entire body of `supervised` runs before the scope joins its
+children. This includes the final statement or expression, the contents
+of a final block, and the selected arm of a final `if` or `match`. The
+scope returns the value already computed when the join succeeds. To use
+a result after a child has joined, spawn that child in a nested scope
+and read the result after the nested scope completes.
+[D414](decisions/06-concurrency.md#current-d414) ·
+[Evaluation order test](https://github.com/nv-lang/nova/blob/af3a06ce5962df1976bde3b2dd95cd50e35e2edc/spec_tests/conformance/standalone/supervised_trailing_parfor_placement.nv).
+
+If the scope is cancelled, times out, or detects a child's failure during
+the join, the outcome takes precedence over the computed value. If the
+value still owns a resource, the scope releases it exactly once through
+`@cleanup` before delivering the outcome to the caller. If the join
+succeeds and the scope completes normally, ownership passes to the caller.
+[D188](decisions/03-syntax.md#current-d188) ·
+[D414](decisions/06-concurrency.md#current-d414) ·
+[Timeout and success test](https://github.com/nv-lang/nova/blob/af3a06ce5962df1976bde3b2dd95cd50e35e2edc/spec_tests/conformance/standalone/supervised_tail_consume_release.nv) ·
+[Child failure test](https://github.com/nv-lang/nova/blob/af3a06ce5962df1976bde3b2dd95cd50e35e2edc/spec_tests/conformance/standalone/supervised_tail_consume_release_child_fail.nv).
 
 Suspending a fiber lets the runtime run other fibers.
 [D14](decisions/06-concurrency.md#current-d14)
@@ -150,17 +240,34 @@ Suspending a fiber lets the runtime run other fibers.
 ## Channels and `select`
 
 `Channel[T].new(capacity)` returns a pair
-`(ChanWriter[T], ChanReader[T])`. Capacity must be positive.
+`(ChanWriter[T], ChanReader[T])`. `Chan[T].new(capacity)` from
+`std.concurrency.nvchan` returns a pair with fields `.tx` and `.rx`.
+Both constructors require positive capacity.
 `send` transfers ownership of the value and waits for space in a
 full buffer. If the channel is closed, `send` returns `false`. `recv()` returns
 `Some(value)` for a received value and `None` once the closed buffer
-is empty. [D79](decisions/06-concurrency.md#current-d79) → [D91](decisions/06-concurrency.md#current-d91)
+is empty. An operation that completed before a cancel was observed
+returns its result: `recv` hands over a value that was already copied in,
+`send` returns `true` once the receiver has taken the value, and in
+`select` only a fired arm outranks the cancel.
+[D508](decisions/06-concurrency.md#current-d508) [D79](decisions/06-concurrency.md#current-d79) → [D91](decisions/06-concurrency.md#current-d91)
+
+A `select` uses one endpoint family. A receive arm accepts the built-in
+`ChanReader[T]` or the `ChanRx[T]` declared by `std.concurrency.nvchan`;
+a send arm accepts the built-in `ChanWriter[T]` or that module's
+`ChanTx[T]`. All non-default arms use the same family. Resolve aliases
+to the endpoint declaration before choosing the family. A foreign type
+with the same name does not qualify. The element type may remain a type
+parameter when the endpoint declaration is known.
+[D94](decisions/06-concurrency.md#current-d94)
 
 In `select`, a `Some(value) = rx` arm is ready when a value is
 available. A `None = rx` arm is ready when the channel is closed
 and empty. An `_ = rx` arm accepts either result. If no operation
 is ready, a default arm `_ => { … }` runs immediately when present.
 [D79](decisions/06-concurrency.md#current-d79) → [D94](decisions/06-concurrency.md#current-d94) → [D414](decisions/06-concurrency.md#current-d414)
+
+The deprecation plan is recorded in [D510](decisions/06-concurrency.md#current-d510).
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_channel_example.nv -->
 

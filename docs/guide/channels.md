@@ -269,9 +269,9 @@ pending wait and runs the scope's deferred cleanup.
 
 ## `select` with `Chan[T]`
 
-Oracle 0.1.12 supports `select` on `Chan[T]` from
-`std.concurrency.nvchan`. Create a channel, send `7`, then
-receive it in a `select` arm.
+Use `Chan[T]` from `std.concurrency.nvchan` in an ordinary
+`select`. Create a channel, send `7`, then receive it in a
+receive arm.
 
 <!-- nova-example: ../../spec_tests/conformance/standalone/spec_nvchan_select_example.nv -->
 
@@ -295,3 +295,8 @@ The program prints `7`. All channel arms in a given `select` must
 belong to the same API. Mixing `ChanRx` or `ChanTx` with built-in
 `Channel` endpoints produces `E_SELECT_CHANNEL_FAMILIES`. Use
 `select` as a statement. Using it as a value produces `E_SELECT_VALUE`.
+
+The compiler uses the endpoint type's declaration to identify its family
+and follows transparent aliases. An unrelated type with the same name is
+ineligible. The element type `T` may remain a type parameter.
+[Channel and select rules](../../spec/concurrency.md#channels-and-select)

@@ -7,83 +7,57 @@ source_date: 2026-08-02
 
 [English](contracts.md) | **Русский**
 
-Система контрактов Nova позволяет описать, что функция **требует** и
-**гарантирует**, и проверяет эти утверждения на этапе компиляции через
-SMT-решатель. Модель — **enforce-with-elision** (D24 / Plan 140):
-контракты проверяются всегда, компилятор вырезает лишь доказанные
-проверки, — а *не* debug-only `assert`-проверки: **доказанный** контракт
-элидируется (нулевая цена в рантайме, даже в debug); **недоказанный** —
-применяется в рантайме и в debug, и в release (немедленное аварийное
-завершение `nova_contract_violation`, без тихого UB). Снять проверку с
-недоказанного можно только явно — на функции `#unchecked` или политикой
-сборки `--contracts=off`. У отключения проверок три уровня (Plan 140.3):
-`#unchecked` на **функции**, `#unchecked` на **модуле** (перед `module X`)
-или флаг сборки; плюс гранулярность в стиле Eiffel по видам —
-`#unchecked(requires)` / `#unchecked(ensures)` / `#unchecked(invariant)`
-(комбинируемо, на функции или модуле) элидируют только перечисленные
-виды. Без SMT-бэкенда множество доказанных пусто — проверяется каждый
-контракт (безопасное ухудшение: медленнее, но не опасно).
+Сохраните эту программу в файле `spec_contract_example.nv` в пакете Nova.
 
-Нарушение контракта — как и провал `assert` — **класса паники**: пойманное
-областью видимости `consume`/`supervised`, оно классифицируется как `Panic`,
-а не обрабатываемая `Failure` (Plan 140.3 / D13). Сообщение `requires` может
-**интерполировать значения времени выполнения** через `${...}` —
-`requires x > 0, "got ${x}"` показывает `got -5` на провалившемся вызове
-(сообщение строится только при нарушении, не на успешном пути; Plan 140.3).
+<!-- nova-example: ../../spec_tests/conformance/standalone/spec_contract_example.nv -->
 
-Спецификация: [D24](../../spec/decisions/09-tooling.md#d24-стратегия-smt-проверки-контрактов)
-(стратегия SMT) ·
-[D111](../../spec/decisions/09-tooling.md#d111-assume--assert_static--trusted-external)
-(`assume` / `assert_static` / `#trusted`) ·
-[D112](../../spec/decisions/09-tooling.md#d112-bounded-quantifiers-forallexists-по-коллекции)
-(ограниченные кванторы) ·
-[D116](../../spec/decisions/09-tooling.md#d116-z3-backend-через-собственные-ffi-биндинги)
-(Z3-бэкенд).
+```nova
+module standalone.spec_contract_example
 
----
+fn double_positive(x int) -> int
+    requires x > 0
+    ensures result > x
+=> x * 2
 
+fn main() Io -> () {
+    println(double_positive(21))
+}
+```
+
+На Linux соберите и запустите программу из каталога с файлом.
+
+```sh
+nova build spec_contract_example.nv -o contracts-example
+./contracts-example
+```
+
+Она печатает `42`. Вызывающий
+передаёт в `double_positive` положительное целое число. При нормальном
+возврате `ensures` проверяет, что результат больше аргумента.
+Если передать `0`, предусловие нарушится и программа запаникует.
 
 ## Когда контракты проверяются: во время компиляции и во время исполнения
 
-У контракта две линии защиты, и они независимы.
+Обычные проверки `requires`, `ensures` и `invariant` действуют при
+сборке для разработки и для выпуска. Компилятор может убрать проверку,
+если докажет выполнение условия. Нарушение контракта при исполнении
+вызывает панику. Сообщение `requires` вида `"got ${x}"` вычисляется
+при нарушении.
 
-**Во время исполнения — всегда.** `requires`, `ensures` и `invariant`
-проверяются при работе программы. Это происходит без всяких флагов и отключить
-это нельзя: нарушенный контракт остановит программу с диагностикой.
+Префикс `#debug` ограничивает действие условия контракта или `assert`
+сборкой для разработки. Режим `--contracts=checked` сохраняет отладочные
+проверки, а `--contracts=optimized` убирает их. Обычные проверки
+сохраняются в обоих режимах, пока компилятор не докажет их избыточность.
 
-**Во время компиляции — по запросу.** Компилятор умеет ДОКАЗЫВАТЬ контракт
-через SMT-решатель. Доказанный контракт даёт единственную выгоду: его
-рантайм-проверку можно **убрать** из готовой программы — она заведомо истинна,
-проверять нечего.
+Oracle 0.1.15 запускает SMT-верификацию при компиляции по запросу.
+Команда `nova check --verify` проверяет файл с верификатором.
+Команда `nova build --verify` позволяет при сборке убрать проверки,
+избыточность которых доказана. Для примеров, которым требуется SMT,
+выберите бэкенд.
+[D24](../../spec/decisions/09-tooling.md#current-d24) ·
+[D421](../../spec/decisions/09-tooling.md#current-d421) ·
+[Выбор SMT-бэкенда](#выбор-smt-бэкенда).
 
-С версии 0.1 доказательство **выключено по умолчанию** и включается флагом:
-
-```bash
-nova check --verify   # prove contracts while checking
-nova build --verify   # prove, and drop proven checks from the binary
-```
-
-### Почему выключено по умолчанию
-
-Доказательство — дорогая работа, и платить за неё при каждой сборке не нужно:
-на обычном коде без контрактов оно не находит ничего, а время занимает.
-Включайте его там, где оно даёт результат — в релизных сборках, где важна
-скорость готовой программы, и когда хотите убедиться, что контракт действительно
-доказуем, а не просто «пока не падал».
-
-### Что это значит для безопасности
-
-**Ничего.** Флаг влияет на скорость компиляции и на скорость готовой программы,
-но не на её корректность:
-
-- **без `--verify`** — ни один контракт не доказан, значит **все** проверки
-  остаются в программе и выполняются при работе;
-- **с `--verify`** — доказанные проверки убраны как заведомо истинные,
-  недоказанные остались.
-
-То есть отсутствие флага делает программу медленнее, но не менее безопасной.
-Обратное неверно: флаг не может «пропустить» нарушение — то, что не доказано,
-проверяется при исполнении.
 ## Содержание
 
 - [Quickstart](#quickstart)
@@ -96,7 +70,6 @@ nova build --verify   # prove, and drop proven checks from the binary
   - [`#verify`](#verify)
   - [`#pure`](#pure)
   - [`#unverified`](#unverified)
-  - [`#must_verify`](#must_verify)
   - [`#trusted`](#trusted)
 - [Композиция `#pure`-функций](#композиция-pure-функций)
 - [Вспомогательные шаги доказательства](#вспомогательные-шаги-доказательства)
@@ -124,8 +97,11 @@ nova build --verify   # prove, and drop proven checks from the binary
 
 ## Quickstart
 
+<!-- nova-example: ../../spec_tests/conformance/standalone/spec_contract_withdraw_example.nv -->
+
 ```nova
-// Simple precondition + postcondition.
+module standalone.spec_contract_withdraw_example
+
 #verify
 fn withdraw(balance int, amount int) -> int
     requires amount > 0 && amount <= balance
@@ -141,10 +117,11 @@ test "contracts quickstart: withdraw" {
 }
 ```
 
-```nova
-// REQUIRES_SMT_BACKEND z3
+<!-- nova-example: ../../spec_tests/conformance/standalone/spec_contract_reveal_example.nv -->
 
-// Opaque helper + reveal in caller — Z3 proves the stronger contract.
+```nova
+module standalone.spec_contract_reveal_example
+
 #opaque #pure
 fn double(x int) -> int
     requires x >= 0
@@ -226,11 +203,13 @@ bool/unit-операнды `<` `<=` `>` `>=`, `E_RELATIONAL_OPERAND_NOT_ORDERED`
 полем: `@len()` ≡ `@len`):
 
 ```nova
-fn Vec[T] @index(i int) -> T
-    requires 0 <= i && i < @len     // ✓ refers to the receiver's length
-{
-    unsafe { @data[i] }
+type Counter {
+    count int
 }
+
+fn Counter @doubled() -> int
+    requires @count >= 0
+=> @count + @count
 ```
 
 SMT-решатель моделирует получателя как сущность `_self`; каждый `@field`
@@ -275,24 +254,23 @@ SMT-решатель моделирует получателя как сущно
 ограничен, например:
 
 ```nova
-for i in 0 .. v.len() {
-    sum = sum + v[i]          // proven: i ∈ [0, v.len()) → check elided
-    v[i] = v[i] * 2           // write-back also elided (in-place keeps length)
+fn sum_elements(v Vec[int]) -> int {
+    mut total = 0
+    for i in 0 .. v.len() {
+        total = total + v[i]
+    }
+    total
 }
-ro s = v[0 .. v.len()]        // slice v[a..b]: 0<=a && a<=b && b<=v.len() proven
 
 fn at(v Vec[int], i int) -> int
     requires 0 <= i && i < v.len()
-=> v[i]                       // cross-fn: bound comes from the `requires`
+=> v[i]
 ```
 
-Элизия требует SMT-бэкенда (`NOVA_SMT_BACKEND=z3`); без него проверяется каждый
-доступ (безопасное ухудшение). Также нужна **инвариантность длины** вектора в
-области видимости — вызов, меняющий длину (`push`/`pop`/…), на том же векторе
-сохраняет проверку (ради корректности). Для доступа, доказанного только через
-`requires`, проверка сохраняется под `--contracts=off` / `#unchecked` (там
-`requires` уже не применяется). `@get`/`@first`/`@last` возвращают `Option` и
-дают `None` при выходе за границы — у них нет контракта границ.
+Чтобы убрать проверку, верификатор должен доказать, что индекс в границах
+на момент доступа. Вызов, меняющий длину вектора, может сделать прежнее
+доказательство неприменимым. `@get`, `@first` и `@last` возвращают
+`None` при отсутствии элемента.
 
 ### `ensures` и `result`
 
@@ -348,11 +326,8 @@ fn fib(n int) -> int
 
 ### `#verify`
 
-Помечает функцию для SMT-верификации. Компилятор кодирует тело и все
-контракты как SMT-запрос и спрашивает решатель. Доказанные контракты
-элидируются (с нулевой ценой, и в debug, и в release). Недоказанные —
-проверяются в рантайме и в debug, и в release (enforce-with-elision; для
-`#verify` недоказуемость это ошибка компиляции, см. ниже).
+При включённой SMT-верификации `#verify` требует доказательства контрактов
+функции. Если решатель не может их доказать, компилятор сообщает ошибку.
 
 ```nova
 #verify
@@ -395,11 +370,8 @@ fn safe_log(x int) -> int
 
 ### `#unverified`
 
-Отказ от SMT-*верификации* (не от принудительной проверки). Контракты
-**недоказаны**, поэтому проверяются в рантайме и в debug, и в release
-(enforce-with-elision — ничего не элидируется). Используйте для контрактов,
-которые решатель не может обработать (нелинейная арифметика, строки и т.д.).
-Чтобы снять и проверку в рантайме — `#unchecked` / `--contracts=off`.
+Атрибут исключает функцию из SMT-верификации. Обычные проверки контракта
+остаются при исполнении в обоих режимах сборки.
 
 ```nova
 #unverified
@@ -407,24 +379,6 @@ fn safe_double(x int) -> int
     requires x > 0
     ensures  result == x * 2
 => x * 2
-```
-
-### `#must_verify`
-
-Противоположность `#unverified`. Если SMT-решатель не может доказать
-контракт за отведённый таймаут — компиляция **падает** с ошибкой (без
-отката в рантайме). Используйте для критичного кода.
-
-```nova
-// Before Plan 33.3:  #must_verify fn f(...) ...
-// After  Plan 33.3:  #verify      fn f(...) ...   ← use this
-#verify
-fn transfer_total(from_bal int, to_bal int, amount int) -> int
-    requires amount > 0 && amount <= from_bal
-    ensures  result == from_bal + to_bal
-{
-    (from_bal - amount) + (to_bal + amount)
-}
 ```
 
 ### `#trusted`
@@ -435,16 +389,28 @@ fn transfer_total(from_bal int, to_bal int, amount int) -> int
 аксиом для этого обработчика, принимает контракты как аксиомы на доверии:
 
 ```nova
-with #trusted Log = handler Log {
-    Write(msg) { if msg > 0 { buf = msg } else { buf = 0 } }
-    last() => buf
-} { ... }
+type Counter effect {
+    fn read() -> int
+}
+
+fn read_counter() Counter -> int => Counter.read()
+
+fn trusted_read() -> int {
+    ro handler = effect Counter {
+        read() -> int => 42
+    }
+    with #trusted Counter = handler {
+        read_counter()
+    }
+}
 ```
 
 **2. `#trusted` на функции** с `assume` — подавляет предупреждение
 `trust-introduced`:
 
 ```nova
+extern "nova" fn extern_fn() -> int
+
 #trusted
 fn call_ffi() -> int {
     ro result = extern_fn()
@@ -514,6 +480,8 @@ fn transfer(from int, to int, amount int) -> int
 Генерирует предупреждение `trust-introduced` вне `#trusted`-функции.
 
 ```nova
+extern "nova" fn device_read() -> int
+
 #trusted
 fn read_positive_from_device() -> int {
     ro v = device_read()
@@ -560,25 +528,20 @@ fn add_assoc_proof(a int, b int, c int) -> bool
 
 ## Loop invariants
 
-Клаузула `invariant` внутри тела цикла утверждает условие, которое
-выполняется **при каждом входе в итерацию**. SMT-решатель проверяет:
-1. Инвариант выполняется перед циклом (инициализация).
-2. Если инвариант выполняется в начале итерации и условие цикла
-   выполняется, то инвариант выполняется в конце тела (индуктивный шаг).
+Запишите `invariant` перед блоком цикла. Пример проверяет, что
+сумма и индекс остаются неотрицательными при исполнении.
 
 ```nova
-// REQUIRES_SMT_BACKEND z3
-
-#verify
 fn sum_nonneg_array(n int) -> int
     requires n >= 0
     ensures  result >= 0
 {
     mut sum = 0
     mut i = 0
-    while i < n {
+    while i < n
         invariant sum >= 0
         invariant i >= 0
+    {
         sum = sum + i
         i = i + 1
     }
@@ -590,15 +553,15 @@ fn sum_nonneg_array(n int) -> int
 доказательства терминации:
 
 ```nova
-#verify
 fn countdown(n int) -> int
     requires n >= 0
     ensures  result == 0
 {
     mut k = n
-    while k > 0 {
+    while k > 0
         invariant k >= 0
         decreases k
+    {
         k = k - 1
     }
     k
@@ -609,20 +572,13 @@ fn countdown(n int) -> int
 
 ## Леммы и `apply`
 
-**Лемма** — `#verify`-функция, назначение которой — установить
-математический факт: она существует ради своего доказательства, а не
-значения времени выполнения. Обычно возвращает `bool` с
-`ensures result == true`.
+`lemma` устанавливает факт для верификации. Поместите лемму
+и функцию с `apply` в один модуль.
 
 ```nova
-// REQUIRES_SMT_BACKEND z3
-
-#verify
-lemma add_comm(a int, b int) -> bool
-    ensures result == true
-{
-    a + b == b + a
-}
+lemma double_lemma(x int)
+    ensures result == x * 2
+=> x * 2
 ```
 
 Оператор `apply` инжектирует постусловие леммы как факт в текущий
@@ -630,19 +586,17 @@ SMT-контекст. Позволяет выстраивать цепочки �
 
 ```nova
 #verify
-fn use_commutativity(a int, b int) -> int
-    requires a >= 0 && b >= 0
-    ensures  result == b + a
+fn double_with_lemma(n int) -> int
+    ensures result == n * 2
 {
-    apply add_comm(a, b)    // injects: a + b == b + a
-    a + b
+    apply double_lemma(n)
+    n * 2
 }
 ```
 
 **Правила:**
 - `apply` работает только внутри `#verify`-функций.
-- Лемма должна быть уже доказана (т.е. `#verify` и её контракты
-  проверены без ошибки).
+- Перед применением верификатор должен доказать лемму.
 - Дублирующий `apply` одной и той же леммы в той же области —
   предупреждение `W2402`.
 
@@ -773,11 +727,11 @@ fn all_nonneg_sum(a int, b int, c int) -> bool
 Синтаксис ограниченных кванторов в контрактах:
 
 ```nova
-// forall — universal
-requires forall i in 0..xs.len() : xs[i] >= 0
-
-// exists — existential
-ensures  exists i in 0..result.len() : result[i] == target
+fn nonempty_range(n int) -> int
+    requires n > 0
+    requires forall i in 0..n : i >= 0
+    ensures exists i in 0..n : i == result
+=> 0
 ```
 
 Коллекция после `in` должна быть итерируемой (`[]T`, диапазон, множество,
@@ -787,11 +741,11 @@ ensures  exists i in 0..result.len() : result[i] == target
 
 ## Битовые векторы и переполнение
 
-Целочисленные типы фиксированной ширины — `u8`, `u16`, `u32`, `u64`, `i8`,
-`i16`, `i32` — кодируются в SMT-теорию **битовых векторов** вместо
-неограниченных целых. Это даёт точную машинную семантику: арифметика
-переполняется по модулю (дополнительный код), битовые операции рассуждаются
-точно.
+Верификатор использует битовые векторы для целых типов фиксированной
+ширины. При исполнении `+`, `-` и `*` вызывают панику при выходе
+за диапазон типа. Для арифметики по модулю используйте `wrapping_add`,
+`wrapping_sub` и `wrapping_mul`.
+[D423](../../spec/decisions/04-effects.md#d423-арифметическая-overflow-политика-примитив-overflowing_--trap-дефолт-для-всех-ints--nv-бланкеты-политик-plan-206-ф0ф1ф1bф2-2026-07-15).
 
 ```nova
 // REQUIRES_SMT_BACKEND z3
@@ -802,10 +756,8 @@ fn low_byte(x u32) -> u32
 => x & 255 as u32
 ```
 
-Тип `int` остаётся **неограниченным** математическим целым — это не битовый
-вектор. Используйте `int` для арифметики общего назначения; типы
-фиксированной ширины — для низкоуровневого, упакованного,
-криптографического или FFI-кода, где важна разрядность.
+Верификатор моделирует `int` как математическое целое без ограничения
+разрядности. При исполнении `int` имеет знаковый 64-битный диапазон.
 
 **Переполнение `int` — это паника.** Знаковая `int`-арифметика (`+`,
 `-`, `*`), выходящая за 64-битный диапазон, **паникует** в рантайме —
@@ -814,9 +766,7 @@ fn low_byte(x u32) -> u32
 безграничном математическом целом, и доказанный `ensures result == a + b`
 выполняется для каждого значения, которое функция реально возвращает —
 потому что при переполнении `a + b` функция паникует, а не возвращает
-ошибочный (обёрнутый) результат. Типы фиксированной ширины вместо паники
-переполняются по модулю (см. выше); для них применяйте `#nooverflow`, когда
-переполнение по модулю недопустимо.
+ошибочный (обёрнутый) результат.
 
 **Доказуемо безопасные проверки переполнения элидируются.** Каждый `int`
 `+`/`-`/`*` компилируется в постоянно включённую проверку переполнения
@@ -826,10 +776,8 @@ fn low_byte(x u32) -> u32
 (D272, та же модель enforce-with-elision). Ограниченный границами цикла
 `i + j` или ограниченный через `requires` `a + b` порождает обычный
 C-оператор; недоказанная операция оставляет проверку (в debug *и* release).
-Элизия **только по доказательству** — никогда одним лишь `#unchecked`:
-проверка, доказанная только через `requires`, остаётся под `--contracts=off`
-/ `#unchecked(requires)`. Нужен `NOVA_SMT_BACKEND=z3`; без него проверяется
-всё. `*` нелинейна — Z3 может оставить проверку.
+Без доказательства проверка сохраняется. Умножение нелинейно, поэтому
+решатель может оставить проверку.
 
 Битовые операторы `&`, `|`, `^`, `<<`, `>>` доступны в контрактах для
 операндов фиксированной ширины (на `int` они по-прежнему не
@@ -850,11 +798,9 @@ C-оператор; недоказанная операция оставляет
 
 ### `#nooverflow`
 
-По умолчанию арифметика целых фиксированной ширины **переполняется** молча.
-Атрибут `#nooverflow` заставляет верификатор генерировать дополнительное
-обязательство доказательства для каждого `+`, `-`, `*` в теле функции:
-операция не должна переполнять тип. Недоказуемое обязательство — ошибка
-компиляции.
+Атрибут требует от верификатора доказать, что каждая операция `+`, `-`
+и `*` над целыми фиксированной ширины укладывается в диапазон типа.
+Невыполненное обязательство вызывает ошибку верификации.
 
 ```nova
 // REQUIRES_SMT_BACKEND z3
@@ -886,17 +832,10 @@ fn safe_add_u32(a u32, b u32) -> u32
 
 ```nova
 #trusted
-extern "nova" fn libc_strlen(s str) -> int
-    requires s.is_valid_cstring()
-    ensures  result >= 0
+extern "nova" fn device_read() -> int
+    ensures result >= 0
 
-#verify
-fn use_strlen(s str) -> int
-    requires s.is_valid_cstring()
-    ensures  result >= 0
-{
-    libc_strlen(s)    // ensures from #trusted axiom injected
-}
+fn read_count() -> int => device_read()
 ```
 
 ---
@@ -918,8 +857,10 @@ Nova имеет два бэкенда верификации:
 ```nova
 #verify_timeout(10000)
 #verify
-fn complex_proof(x int) -> int
-    ...
+fn nonnegative_identity(x int) -> int
+    requires x >= 0
+    ensures result >= 0
+=> x
 ```
 
 ---
@@ -1017,10 +958,9 @@ result-ref       = 'result'                  // only in ensures
 
 | Атрибут | На | Значение |
 |---|---|---|
-| `#verify` | fn | Включить SMT-верификацию |
 | `#pure` | fn | Явное объявление чистоты (нет эффектов); используется в контрактах. Добровольно — чистота выводится автоматически для тел без эффектов; нужен только там, куда вывод не достаёт (`extern fn`) |
 | `#unverified` | fn | Пропустить SMT, оставить как проверку в рантайме |
-| `#must_verify` | fn | Требовать SMT-доказательство — ошибка компиляции если недоказуемо |
+| `#verify` | fn | Требовать доказательство при включённой SMT-верификации |
 | `#trusted` | fn / `with` binding | Принять контракты как аксиомы без доказательства |
 | `#opaque` | `#pure` fn | Скрыть тело от SMT; требуется `reveal` для раскрытия |
 | `#fuel(n)` | `#opaque #pure` fn | N уровней рекурсивного разворачивания после `reveal` |
@@ -1046,7 +986,6 @@ result-ref       = 'result'                  // only in ensures
 
 | Что не работает / отложено | План |
 |---|---|
-| `#must_verify_module` — строгий режим для всего модуля | [D113](../../spec/decisions/09-tooling.md#d113) (Plan 33.3, V2) |
 | SMT кэш + инкрементальная верификация | [D114](../../spec/decisions/09-tooling.md#d114) (V2) |
 | Параллельная верификация через `rayon` | [D114](../../spec/decisions/09-tooling.md#d114) (V2) |
 | Инварианты циклов с Z3 — полное индуктивное рассуждение | Plan 33.x V2 |

@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// REQUIRES_SMT_BACKEND z3
+
+module standalone.spec_contract_reveal_example
+
+#opaque #pure
+fn double(x int) -> int
+    requires x >= 0
+    ensures  result >= 0
+=> x * 2
+
+#verify
+fn caller_with_reveal(n int) -> int
+    requires n >= 0
+    ensures  result == n * 2
+{
+    reveal double
+    double(n)
+}
+
+test "contracts quickstart: opaque + reveal" {
+    assert(double(5) == 10)
+    assert(caller_with_reveal(7) == 14)
+}
