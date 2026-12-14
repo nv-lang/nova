@@ -864,9 +864,7 @@ fn Chan[T] mut @select_fire_recv() -> () {
         ro take = available && w.waits_for_value
         ro closed = !available && @closed.load() && w.waits_for_close
         if !w.fired && (take || closed) {
-            ro registration = w.registration
-            ro generation = w.generation
-            ro arm = w.arm
+            ro { registration, generation, arm, .. } = w
             if nvchan_catalogue_claim(registration, generation, arm) {
                 if take {
                     match @ring_pop() {
@@ -1012,9 +1010,7 @@ fn Chan[T] mut @select_fill_send() -> () {
     while i < @send_waiters.len() {
         mut w = @send_waiters[i]
         if !w.fired && @ring_len() < @cap {
-            ro registration = w.registration
-            ro generation = w.generation
-            ro arm = w.arm
+            ro { registration, generation, arm, .. } = w
             if nvchan_catalogue_claim(registration, generation, arm) {
                 ro value T = catalogue_copy_send[T](registration, generation, arm)
                 if @ring_push_checked(value) {
