@@ -1,3 +1,4 @@
+// no-marker: imported by select_endpoint_imported_generic.nv, which asserts both returned values.
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // D94: the checked endpoint fact belongs to this imported generic body.
 module select_endpoint_imported_generic.providers
