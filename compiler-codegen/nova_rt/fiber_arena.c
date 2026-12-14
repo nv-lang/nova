@@ -24,6 +24,7 @@
  * для cross-thread safety. Паритет с Windows fiber_arena_win.c. */
 
 #include "fiber_arena.h"
+#include "alloc.h" /* nova_gc_push_registered_roots. */
 /* Plan 259 Слой 1: runtime.h больше не нужен — единственный потребитель
  * (nova_runtime_maxprocs() для VMA-бюджета, _nova_vma_slot_budget) снят
  * вместе с зажимом NOVA_ARENA_VMA_* (см. комментарий у

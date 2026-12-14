@@ -24,6 +24,7 @@
 #include <gc.h>
 
 #if defined(__linux__)
+#  include <gc/gc_mark.h> /* GC_push_all: explicit root-registry tracing. */
 #  include <pthread.h>   /* the mutex of the root registry */
 #endif
 
