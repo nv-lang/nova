@@ -147,3 +147,19 @@
 СВЁРНУТО | 2026-12-09-cx9-deferred-dispatch | park_core_deferred_dispatch.nv | В3 | находок 0 | —
 
 Третье наблюдение отчёта shutdown, позднее пробуждение после остановки, разобрано в записи 2279 по углублённой пробе rr-runtime-c. Отчёт и исходная проба сохранены в истории Git.
+СВЁРНУТО | 2026-12-09-cx4-deferred-dispatch | sync_primitives.h | В2 | находок 3 | №2285
+СВЁРНУТО | 2026-12-09-cx4-deferred-dispatch | sync_primitives.h | В3 | находок 0 | —
+СВЁРНУТО | 2026-12-09-cx4-deferred-dispatch | sync_semaphore.h | В2 | находок 0 | —
+СВЁРНУТО | 2026-12-09-cx4-deferred-dispatch | sync_barrier.h | В2 | находок 0 | —
+СВЁРНУТО | 2026-12-09-cx4-deferred-dispatch | sync_condvar.h | В2 | находок 0 | —
+СВЁРНУТО | 2026-12-09-cx4-deferred-dispatch | sync_countdown_latch.h | В2 | находок 0 | —
+СВЁРНУТО | 2026-12-09-cx4-deferred-dispatch | sync_barrier.h | В5 | находок 0 | —
+СВЁРНУТО | 2026-12-09-cx4-deferred-dispatch | barrier_action_cancel_kind.nv | В5 | находок 0 | —
+СВЁРНУТО | 2026-12-09-cx7-exit-detach | runtime.c | В5, В8 | находок 4 | №2286
+СВЁРНУТО | 2026-12-09-cx8-fibers-unlock-cost | fibers.h | В2 | находок 3 | №2287
+СВЁРНУТО | 2026-12-09-cx8-fibers-unlock-cost | fibers.h | В7 | находок 0 | —
+СВЁРНУТО | 2026-12-09-cx8-fibers-unlock-cost | nova_sched.h | В2 | находок 0 | —
+СВЁРНУТО | 2026-12-09-cx8-fibers-unlock-cost | runtime.c | В7 | находок 0 | —
+СВЁРНУТО | 2026-12-09-cx8-fibers-unlock-cost | sync.h | В2 | находок 0 | —
+
+CX4 и CX8 также фиксируют хвостовую отправку supervised из записи 2254. CX4 сохраняет наблюдение об отмене действия Barrier в исходном отчёте. CX8 фиксирует стоимость варианта store рядом с механизмом позднего спящего; отдельные замеры разобраны в записи 2273. CX7 сохраняет ограничения пути exit(), диагностики и очереди ещё не запущенных detach в исходном отчёте. Эти наблюдения не закрывают №2191.
