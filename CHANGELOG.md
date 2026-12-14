@@ -65,6 +65,8 @@ its own notes in `docs/dev/`.
 
 ### Fixed
 
+- Windows compiler launches preserve Unicode toolchain environment paths,
+  including temporary directories, when the caller has no console.
 - Value-sum `==` and `!=` now use a resolved user `@equal` or `@compare`
   method where one exists, instead of always taking structural equality.
 - A cancelled `OnceCell` or `Lazy` initializer no longer leaves other waiters

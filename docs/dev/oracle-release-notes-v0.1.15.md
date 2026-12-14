@@ -57,6 +57,8 @@ language and standard library APIs can still change.
 
 ## Fixed
 
+- Windows compiler launches preserve Unicode temporary and toolchain paths
+  even when started without a console.
 - Value-sum equality uses a resolved user `@equal` or `@compare` method where
   present, including for `!=`, instead of always using structural equality.
 - A cancelled `OnceCell` or `Lazy` initializer no longer leaves other waiters
