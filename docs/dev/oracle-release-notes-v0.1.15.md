@@ -160,7 +160,7 @@ language and standard library APIs can still change.
 The release preserves the executable archives used for package acceptance:
 `nova-oracle-0.1.15-linux-x86_64.tar.gz` and
 `nova-oracle-0.1.15-windows-x86_64.zip`. Both were built from
-[1f99ebef](https://github.com/nv-lang/nova/commit/1f99ebef065e7cb3aad34e3804a7b303fcef9237).
+[1f99ebef](https://github.com/nv-lang/nova/commit/1f99ebef065e7cb3aad34e3804a7b303fcef9237), "Finalize public limitations and disclose the advisory MSVC process failure" (2026-12-14).
 The Windows archive comes from the
 [official packaging run](https://github.com/nv-lang/nova/actions/runs/49276521533).
 The Linux archive was built with the official Docker release recipe in the
