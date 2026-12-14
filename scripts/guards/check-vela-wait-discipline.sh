@@ -119,7 +119,7 @@ status=0
 ratchet() { # $1 = ключ, $2 = фактическое значение, $3 = правило
     local key="$1" val="$2" rule="$3"
     local base
-    base="$(grep -E "^${key} " "$BASE_FILE" | tail -1 | awk '{print $2}')"
+    base="$(grep -E "^${key} " "$BASE_FILE" | tail -n 1 | awk '{print $2}')"
     if [ -z "$base" ]; then
         echo "  ✗ $key: нет строки в базе $BASE_FILE" >&2
         status=1
@@ -298,7 +298,7 @@ if [ -d "$CG_DIR" ]; then
                 --toolchain clang --keep-artifacts -o "$cg_work/carrier.bin" \
                 > "$cg_work/build.log" 2>&1; then
             cg_bad "codegen [${cg_carrier%.nv}]" "носитель не собрался (лог: $cg_work/build.log)"
-            tail -5 -- "$cg_work/build.log" | sed 's/^/      /' >&2
+            tail -n 5 -- "$cg_work/build.log" | sed 's/^/      /' >&2
             trap - EXIT
             continue
         fi
@@ -372,9 +372,9 @@ $(cg_show "$cg_hit")"
                     fi
                     # codegen_wait_node (правило 2): узел ожидающего инициализирован,
                     # опубликован в списке ДО ожидания, ожидание — через один вход ядра.
-                    cg_line() { printf '%s\n' "$cg_body" | grep -n -F -- "$1" | "$2" -1 | cut -d: -f1; }
-                    cg_link="$(cg_line '->waiters = &' head -1)"
-                    cg_wait="$(cg_line '_nova_wait_handoff(&_h,' head -1)"
+                    cg_line() { printf '%s\n' "$cg_body" | grep -n -F -- "$1" | "$2" -n 1 | cut -d: -f1; }
+                    cg_link="$(cg_line '->waiters = &' head)"
+                    cg_wait="$(cg_line '_nova_wait_handoff(&_h,' head)"
                     if ! printf '%s\n' "$cg_body" | grep -q -- '_nova_node_init(&'; then
                         cg_bad codegen_wait_node "узел ожидающего не инициализирован $cg_where"
                     elif [ -z "$cg_link" ] || [ -z "$cg_wait" ] || [ "$cg_link" -ge "$cg_wait" ]; then
@@ -382,10 +382,10 @@ $(cg_show "$cg_hit")"
                     fi
                     # codegen_wake_order (правила 2, 3, 6): будящий берёт список и будит
                     # по указателю ПОД замком примитива, до его отпирания.
-                    cg_lock="$(cg_line 'nova_park_mutex_lock(&' tail -1)"
-                    cg_take="$(cg_line '->waiters = NULL;' head -1)"
-                    cg_wake="$(cg_line '_nova_node_wake(&' head -1)"
-                    cg_unlock="$(cg_line 'nova_park_mutex_unlock(&' tail -1)"
+                    cg_lock="$(cg_line 'nova_park_mutex_lock(&' tail)"
+                    cg_take="$(cg_line '->waiters = NULL;' head)"
+                    cg_wake="$(cg_line '_nova_node_wake(&' head)"
+                    cg_unlock="$(cg_line 'nova_park_mutex_unlock(&' tail)"
                     if [ -z "$cg_lock" ] || [ -z "$cg_take" ] || [ -z "$cg_wake" ] || [ -z "$cg_unlock" ] \
                             || [ "$cg_lock" -ge "$cg_take" ] || [ "$cg_take" -ge "$cg_wake" ] \
                             || [ "$cg_wake" -ge "$cg_unlock" ]; then
@@ -418,5 +418,5 @@ if [ "$status" -ne 0 ]; then
     echo "check-vela-wait-discipline: FAIL" >&2
     exit 1
 fi
-echo "check-vela-wait-discipline: OK"
+echo "check-vela-wait-discipline ok: runtime counters and unlock rules passed; generated-C availability reported above"
 exit 0

@@ -17,6 +17,11 @@ import sys
 from pathlib import Path
 
 
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace", newline="\n")
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace", newline="\n")
+
+
 REFERENCE = re.compile(
     r"(?<![\w/])(?:(?:№|No\.)\s*\d+|D\d{2,4}|plan\s+\d+(?:\.\d+)*"
     r"|Canopus|Polaris|Alula|nova-compress)(?![\w-])",
@@ -59,7 +64,7 @@ def self_test():
     assert len(violations(f"[D442](spec.md)\n{compare}", repo, tag)) == 1
     assert violations(linked, repo, tag)
     assert violations(compare.replace("0.1.13", "0.1.14"), repo, tag)
-    print("check-release-note-links: PASS (self-test)")
+    print("check-release-note-links ok: reference and comparison self-tests passed")
     return 0
 
 
@@ -92,7 +97,7 @@ def main():
     if problems:
         print("check-release-note-links: FAIL\n" + "\n".join(problems), file=sys.stderr)
         return 1
-    print("check-release-note-links: PASS")
+    print("check-release-note-links ok: reference formatting and comparison link checked")
     return 0
 
 
