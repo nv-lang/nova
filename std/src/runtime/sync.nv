@@ -1731,7 +1731,7 @@ export extern "nova" fn wg_waiter_count(wg WaitGroup) -> int
 /// Park the calling fiber until the waker of `wg` (`done()` driving the
 /// count to zero) has released the lock with the waiter list in hand; it
 /// holds there until `wg_wake_walk_door_release`. Arm before that `done()`
-/// can run. The caller must not be cancelled while it waits. The fiber
+/// can run. [INV-TODO: №2238] The caller must not be cancelled while it waits. The fiber
 /// returns with the door HELD (2) when the waker woke it, RELEASED (3) when
 /// the fixture did; ARMED (1) means a stranger woke its slot.
 #parks
@@ -1754,7 +1754,7 @@ export extern "nova" fn cdl_waiter_count(latch CountDownLatch) -> int
 
 /// Park the calling fiber until the waker of `latch` has released the lock
 /// with the waiter list in hand; it holds there until
-/// `cdl_wake_walk_door_release`. The caller must not be cancelled while it
+/// `cdl_wake_walk_door_release`. [INV-TODO: №2238] The caller must not be cancelled while it
 /// waits.
 #parks
 export extern "nova" fn cdl_wake_walk_door_arm(latch CountDownLatch) -> ()

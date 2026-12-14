@@ -2850,7 +2850,7 @@ static inline nova_int nova_fn_wg_waiter_count(Nova_WaitGroup* wg) {
 /* Test door (registry 221.1, walk after unlock): park the calling fiber
  * until the waker of `this` (done() driving the count to zero) has
  * released the lock with the waiter list in hand, and holds there until
- * wg_wake_walk_door_release(). The caller must not be cancelled while it
+ * wg_wake_walk_door_release(). [INV-TODO: №2238] The caller must not be cancelled while it
  * waits. Fixtures only. */
 static inline nova_unit nova_fn_wg_wake_walk_door_arm(Nova_WaitGroup* wg) {
     _nova_wake_walk_door_arm(&wg->_wake_door, wg);
