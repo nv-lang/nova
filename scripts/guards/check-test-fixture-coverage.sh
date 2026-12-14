@@ -138,7 +138,41 @@ else
     new_codes=$(printf '%s\n' "$new_codes" | sed -e '/^$/d' | sort -u)
 
     if [ -n "$new_codes" ]; then
-        marker_lines=$(grep -rhE '^[[:space:]]*// *EXPECT_[A-Z_]+ .*' "$ROOT/spec_tests" "$ROOT/std" 2>/dev/null)
+        # Canonical line-pinned diagnostics are proof too, but only inside a
+        # fixture classified as negative by a header in the runner's first 30 lines.
+        # Emit code tokens rather than whole comments, so explanatory text is not proof.
+        marker_lines=$(find "$ROOT/spec_tests" "$ROOT/std" -type f -name '*.nv' -exec awk '
+            function flush( n, values, j) {
+                if (!negative) return
+                n = split(codes, values, "\n")
+                for (j = 1; j <= n; j++)
+                    if (values[j] ~ /^W_/ || (error_fixture && values[j] ~ /^E_/))
+                        print values[j]
+            }
+            FNR == 1 { flush(); negative = 0; error_fixture = 0; codes = "" }
+            FNR <= 30 && /^[[:space:]]*\/\/[[:space:]]*EXPECT_COMPILE_(ERROR|WARNING)([[:space:]]|$)/ {
+                negative = 1
+                if ($0 ~ /EXPECT_COMPILE_ERROR([[:space:]]|$)/) error_fixture = 1
+                header = $0
+                sub(/^.*EXPECT_COMPILE_(ERROR|WARNING)/, "", header)
+                count = split(header, words, /[^[:alnum:]_]+/)
+                for (i = 1; i <= count; i++)
+                    if (words[i] ~ /^[EW]_[A-Z0-9_]+$/)
+                        codes = codes words[i] "\n"
+            }
+            /^[[:space:]]*\/\/[[:space:]]*nova:expect[[:space:]]+/ {
+                pin = $0
+                sub(/^[[:space:]]*\/\/[[:space:]]*nova:expect[[:space:]]+/, "", pin)
+                sub(/^\[/, "", pin)
+                if (match(pin, /^[EW]_[A-Z0-9_]+/)) {
+                    code = substr(pin, 1, RLENGTH)
+                    tail = substr(pin, RLENGTH + 1, 1)
+                    if (tail == "" || tail ~ /[[:space:]]/ || tail == "]")
+                        codes = codes code "\n"
+                }
+            }
+            END { flush() }
+        ' {} + 2>/dev/null)
         missing=""
         for c in $new_codes; do
             if ! printf '%s\n' "$marker_lines" | grep -qw -- "$c"; then

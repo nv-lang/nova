@@ -150,6 +150,91 @@ if [ "$RC7" -ne 0 ]; then
     FAIL=1
 fi
 
+# Canonical line pins count only in actual negative fixtures.
+probe="$REPO/spec_tests/conformance/neg/selftest_canon_neg.nv"
+line_pin_case() {
+    label="$1"; expected="$2"
+    output="$(bash "$GUARD" "$REPO" "$BASE_SHA" 2>&1)"; rc=$?
+    if [ "$rc" -ne "$expected" ]; then
+        echo "SELFTEST FAIL ($label): rc=$rc expected=$expected" >&2
+        echo "$output" >&2
+        FAIL=1
+    fi
+}
+cat > "$probe" <<'EOF'
+// EXPECT_COMPILE_ERROR
+fn probe() -> int => 1
+// nova:expect [E_CANON_FORM] exact diagnostic at the preceding line
+EOF
+line_pin_case "line-pinned negative without a header code" 0
+cat > "$probe" <<'EOF'
+// EXPECT_STDOUT ok
+fn main() => print("ok")
+// nova:expect E_CANON_FORM
+EOF
+line_pin_case "line pin in a positive fixture is not proof" 1
+cat > "$probe" <<'EOF'
+// EXPECT_STDOUT E_CANON_FORM
+fn main() => print("E_CANON_FORM")
+EOF
+line_pin_case "positive header is not negative proof" 1
+cat > "$probe" <<'EOF'
+// EXPECT_COMPILE_ERROR
+// An explanation mentions E_CANON_FORM but does not assert it.
+fn probe() -> int => 1
+// nova:expect E_OTHER -- E_CANON_FORM is only explanatory text
+EOF
+line_pin_case "explanatory code is not an expected code" 1
+{ n=0; while [ "$n" -lt 30 ]; do echo "// header padding"; n=$((n+1)); done
+  echo "// EXPECT_COMPILE_ERROR"
+  echo "// nova:expect E_CANON_FORM"
+} > "$probe"
+line_pin_case "late negative header is outside runner discovery" 1
+cat > "$probe" <<'EOF'
+// EXPECT_COMPILE_WARNING
+fn probe() -> int => 1
+// nova:expect E_CANON_FORM
+EOF
+line_pin_case "warning-only fixture cannot prove an error code" 1
+cat > "$probe" <<'EOF'
+// EXPECT_COMPILE_ERROR
+fn probe() -> int => 1
+// nova:expect E_CANON_FORM
+EOF
+cat >> "$REPO/compiler-codegen/src/foo.rs" <<'EOF'
+fn warn() { report("[W_CANON_WARNING] a warning"); }
+EOF
+warning_probe="$REPO/spec_tests/conformance/neg/selftest_warning_neg.nv"
+cat > "$warning_probe" <<'EOF'
+// EXPECT_COMPILE_WARNING
+fn probe() -> int => 1
+// nova:expect [W_CANON_WARNING] a warning
+EOF
+line_pin_case "line-pinned compile-warning fixture" 0
+cat > "$warning_probe" <<'EOF'
+// EXPECT_STDOUT ok
+fn main() => print("ok")
+// nova:expect W_CANON_WARNING
+EOF
+line_pin_case "positive warning pin is not negative proof" 1
+cat > "$warning_probe" <<'EOF'
+// EXPECT_COMPILE_WARNING
+fn probe() -> int => 1
+// nova:expect W_CANON_WARNING
+EOF
+line_pin_case "restored warning pin" 0
+cat > "$probe" <<'EOF'
+// EXPECT_COMPILE_ERROR XE_CANON_FORM
+fn probe() -> int => 1
+EOF
+line_pin_case "embedded header token is not an exact code" 1
+cat > "$probe" <<'EOF'
+// EXPECT_COMPILE_ERROR
+fn probe() -> int => 1
+// nova:expect E_CANON_FORM
+EOF
+line_pin_case "restored canonical exact pin" 0
+
 # --- (A5): ВТОРАЯ ПОЛОВИНА ТОГО ЖЕ ДЕФЕКТА (№639) — сверка с базой обязана
 #     понимать код в ТОЙ ЖЕ форме, что и извлечение. Код, УЖЕ существовавший
 #     на diff-base в канонной форме, при правке своей строки не должен
