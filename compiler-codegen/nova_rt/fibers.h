@@ -3209,7 +3209,7 @@ static inline void nova_fiber_report_atomic_kinded(NovaFiberQueue* parent,
             return;
         }
     }
-    __atomic_store_n(&parent->first_error_atomic_kind, (int)kind, __ATOMIC_RELEASE);
+    __atomic_store_n(&parent->first_error_atomic_kind, kind, __ATOMIC_RELEASE);
     __atomic_store_n(&parent->first_error_atomic_reason, reason_ptr, __ATOMIC_RELEASE);
     __atomic_store_n(&parent->first_error_atomic_payload, payload, __ATOMIC_RELEASE);
     __atomic_store_n(&parent->first_error_atomic_tid, (unsigned int)tid, __ATOMIC_RELEASE);

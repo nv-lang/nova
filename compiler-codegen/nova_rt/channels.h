@@ -2222,7 +2222,8 @@ static inline NovaSelectReceiveStatus nova_select_receive_open(
         pool->catalogue_idle = NULL;
         nova_aint_inc(&_nova_select_pool_takes);
     } else {
-        registration = nova_alloc(sizeof(*registration) + count * sizeof(*arms));
+        registration = (NovaSelectReceiveRegistration*)nova_alloc(
+            sizeof(*registration) + count * sizeof(*arms));
         registration->capacity = count;
         nova_aint_inc(&_nova_select_pool_misses);
     }

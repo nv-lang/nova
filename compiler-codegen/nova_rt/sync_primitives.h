@@ -2185,6 +2185,7 @@ static inline bool _nova_rwlock_start_timed_waiter(
     *tail = w;
     if (!_nova_node_fiber(&w->node)) return true;
 
+    int rc = 0;
     NovaRwLockTLFHandle* handle = (NovaRwLockTLFHandle*)malloc(sizeof(NovaRwLockTLFHandle));
     if (!handle) goto fail;
     handle->rwlock     = (void*)rw;
@@ -2193,7 +2194,7 @@ static inline bool _nova_rwlock_start_timed_waiter(
     handle->timer.data = handle;
     w->tlf_handle = handle;
 
-    int rc = uv_timer_init(nova_current_loop(), &handle->timer);
+    rc = uv_timer_init(nova_current_loop(), &handle->timer);
     if (rc != 0) { free(handle); w->tlf_handle = NULL; goto fail; }
     rc = nova_timer_start_rel(&handle->timer, _nova_rwlock_tlf_timer_cb, delay_ms);
     if (rc != 0) {
