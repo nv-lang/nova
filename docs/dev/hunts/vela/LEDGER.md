@@ -128,3 +128,12 @@
 СВЁРНУТО | 2026-12-09-windows | sync_primitives.h | В4 | находок 0 | —
 СВЁРНУТО | 2026-12-09-windows | nova_sched.h | В4 | находок 0 | —
 СВЁРНУТО | 2026-12-09-windows | fibers.h | В8 | находок 0 | —
+СВЁРНУТО | 2026-12-08-nvchan-overflow-count | nvchan.nv | В4 | находок 1 | №2272
+СВЁРНУТО | 2026-12-08-nvchan-overflow-count | nvchan.nv | В5 | находок 0 | —
+СВЁРНУТО | 2026-12-08-nvchan-overflow-count | nvchan.nv | В7 | находок 0 | —
+СВЁРНУТО | 2026-12-09-rework-perf | sync.h | В4 | находок 1 | №2273
+СВЁРНУТО | 2026-12-09-rework-perf | sync_primitives.h | В4 | находок 0 | —
+СВЁРНУТО | 2026-12-11-x1-evloop-close-uaf | process.c | В8 | находок 3 | №2274,№2275,№2276
+СВЁРНУТО | 2026-12-11-x1-evloop-close-uaf | eventloop.c | В8 | находок 0 | —
+СВЁРНУТО | 2026-12-11-x5-supervised-detach-d323-bench | emit_detach.rs | В8 | находок 2 | №2277,№2278
+СВЁРНУТО | 2026-12-11-x5-supervised-detach-d323-bench | sync.h | В4 | находок 0 | —
