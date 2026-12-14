@@ -31,7 +31,7 @@ sys.stderr.reconfigure(encoding="utf-8", errors="replace", newline="\n")
 NAME = "check-novac-pch"
 RE_CLANG = re.compile(r'REAL_CLANG|\$CL "|clang\.exe')
 RE_STAMP = re.compile(r"PCH=.*\$[A-Z_]*STAMP|prelude-\$")
-RE_GUARDED = re.compile(r'if \[ ! -f "\$PCH" \]|\[ -f "\$PCH" \] \|\|')
+RE_GUARDED = re.compile(r'if \[ ! -[fs] "\$PCH" \]|\[ -[fs] "\$PCH" \] \|\|')
 
 
 def main():
