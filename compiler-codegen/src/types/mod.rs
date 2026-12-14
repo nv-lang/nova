@@ -8750,14 +8750,6 @@ impl<'a> TypeCheckCtx<'a> {
         }
     }
 
-    /// Plan 91.12 V2 followup #3 (2026-06-02): thin wrapper над
-    /// `TypeRef::uses_any_type_param` (ast::mod.rs) — extracted common
-    /// helper, removed duplication с codegen's parallel impl (emit_c.rs).
-    #[inline]
-    fn typeref_uses_param(tr: &TypeRef, params: &HashSet<String>) -> bool {
-        tr.uses_any_type_param(params)
-    }
-
     /// Plan 279 (D493 §2): does a newtype's inner type use a type parameter
     /// in STORAGE? An fn-shaped named type is expanded to the fn type it
     /// stands for (`expand_fn_alias`): there a parameter sits either in a

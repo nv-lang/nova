@@ -7000,6 +7000,7 @@ mod plan156_slow_lane_tests {
 /// single `.c` the runner wrote, or `_common.h` followed by the parts. Tests
 /// that judge the TEXT of generated code read this — with multi-TU on by
 /// default a CU over the threshold is split and no single file is written.
+#[cfg(test)]
 fn generated_c_text(
     result: &(Vec<String>, Vec<String>, bool, CodegenArtifact),
     out_dir: &Path,

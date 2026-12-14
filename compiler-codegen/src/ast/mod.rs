@@ -2309,10 +2309,6 @@ impl TypeRef {
     /// (e.g. emit `void*` placeholder для generic record field в
     /// `emit_type_decl`).
     ///
-    /// До этого refactor каждый caller имел свою копию (emit_c.rs
-    /// `type_ref_uses_any_type_param`, types/mod.rs `typeref_uses_param`).
-    /// Single source of truth теперь живёт здесь.
-    ///
     /// Walks все TypeRef variants:
     ///   - Named { path, generics }: hit на single-segment path matching
     ///     param name; recurse на generics.
