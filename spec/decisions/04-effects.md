@@ -8294,6 +8294,8 @@ Amends [D316](#d316) (перенос; `local_offset` retype ПОПРОБОВАН
 [D474](#d474) (представление литерала в C: одна vtable, один контекст, три случая размещения — дефолт без захватов становится статической константой, то есть перестаёт строиться на каждом потоке) · Amends [D431](#d431-default_handlerx--ambient-lazy-default-handler-factory-для-эффектов-plan-175-ф2-v2-2026-07-2122) (§"Валидация" п.4 — пятая проверка) · родня [D441](06-concurrency.md#d441) §5 №167 (A-V10 `#thread_affine`-closure — переиспользованный алгоритм) · [D63](#d63)/[D64](#d64) (`forbid`/`realtime` suspend-effect scan — источник path-extraction И источник унаследованной слепоты) · `docs/plans/221.1-bug-sweep.md` №246 (эта волна) · №252 (`[M-175-realtime-ban-method-call-blind]`, унаследованная слепота, номер выдан задним числом по правилу №217) · `docs/plans/backlog-followups.md` (`[M-default-handler-factory-yield-point-ban]` → CLOSED).
 
 ## D474. Представление литерала обработчика в C: одна vtable, один контекст, три случая размещения
+<a name="current-d474"></a>
+<!-- feature: effects; revised-by: -; revises: - -->
 
 > **Создан:** 2026-09-10, по разбору владельца на живом носителе
 > (`nova-duckdb/src/duckdb.c:7503-7517`). **Дом:** здесь, рядом с [D431](#d431)

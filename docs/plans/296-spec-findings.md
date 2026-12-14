@@ -864,10 +864,66 @@ fn main() Io {
         }
     }
     println(exact)
+    ro forwarded = with Fail[LookupError] = |_e| interrupt 42 {
+        with Fail[LookupError] = |e| throw e {
+            fail_lookup()
+        }
+    }
+    println(forwarded)
+    ro inner_exact = with Fail = |_e| interrupt 7 {
+        with Fail[LookupError] = |_e| interrupt 42 { fail_lookup() }
+    }
+    println(inner_exact)
+    ro only_general = with Fail = |_e| interrupt 7 { fail_lookup() }
+    println(only_general)
 }
 ```
 
-Сводная глава сохраняет порядок поиска из D65 и отмечает границу
-Oracle 0.1.15. Для закрытия расхождения проверьте точное совпадение
-при вложении в обоих порядках, общий обработчик без точного
-совпадения и повторный `throw`.
+Соберите файл отдельной программой командой `nova build --toolchain clang
+<путь>/main.nv -o <путь>/probe` из копии исходников тега. По D65 ожидаются
+`42, 42, 42, 7` на отдельных строках. Oracle 0.1.15 выдал `7, 42, 42, 7`
+с кодом выхода 0. Порядок проверок соответствует порядку в программе.
+[Запись дефекта](221.1-bug-sweep.md#tbd--внутренний-общий-fail-опережает-внешнее-точное-совпадение).
+
+## 31. Финализатор Application при выходе из процесса
+
+[D195 R8](../../spec/decisions/04-effects.md#current-d195) говорит
+«`exit(code)` — fires handler.cleanup (controlled exit) → finalizers run».
+[Глава рантайма](../../spec/runtime.md) описывает обход очистки областей.
+В Oracle 0.1.15 публичный `exit(code, msg)` вызывает
+`nova_process_exit_now`. В этом пути `nv_exit` не обращается к активному
+обработчику. [Релизный исходник](https://github.com/nv-lang/nova/blob/af3a06ce5962df1976bde3b2dd95cd50e35e2edc/compiler-codegen/nova_rt/effects.h#L1729-L1752).
+
+В пробе `Application` из [карты эффектов](296-effects-coverage.md#сверка-обработки-отказов-и-жизненного-цикла)
+оставьте функцию `lifecycle` и замените `main` на следующий.
+
+```nova
+fn main() Io {
+    with Application = lifecycle(5000) {
+        Application.register_finalizer(|| println("finalizer 1"))
+        println("before exit")
+        exit(17, "controlled")
+    }
+}
+```
+
+Сборка тем же Oracle и Clang дала stdout `before exit`, stderr
+`controlled`, код 17. Метка `finalizer 1` отсутствовала. Для обычного
+выхода из блока контроль из карты печатает метку. Остаётся согласовать
+D195 R8 и D13 и определить, требуется ли отдельный путь исполнения
+для `Application`. [Запись дефекта](221.1-bug-sweep.md#tbd--exit-обходит-финализатор-активного-application).
+
+## 32. Финализаторы Application при exit
+
+[D195 R8](../../spec/decisions/04-effects.md#current-d195) описывает
+`exit(code)` как управляемый выход с запуском финализаторов.
+[Глава рантайма](../../spec/runtime.md#scope-cleanup) указывает, что
+`exit` пропускает очистку областей. Требуется уточнить, задаёт ли D195
+отдельный путь для `Application` и к какой форме `exit` он относится.
+
+В пробе вложенных обработчиков добавили `exit(0, "probe exit")`
+сразу после регистрации финализатора 3. Oracle 0.1.15 с Clang собрал
+программу. При запуске получено только `probe exit`, код 0.
+Контроль с обычным выходом исполняет все три финализатора.
+Проба описывает поведение формы с двумя аргументами. Для сводной
+формулировки нужно согласовать источники и подтвердить область исключения.

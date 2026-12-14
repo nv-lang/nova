@@ -119,8 +119,8 @@ call. Use `forbid` to restrict which effects may run in a block.
 
 ### Restricting effects
 
-In `forbid X { … }`, the compiler rejects a call whose declared
-direct effects include `X`. Several effects in the block are separated
+In `forbid X { … }`, the compiler rejects a direct call to
+`X.op(…)` and a call to a function whose signature lists `X`. Several effects in the block are separated
 by spaces, as in a function type's effect row; a comma is not a separator. It also rejects installing a handler
 for `X` in the block. If execution reaches a forbidden operation,
 the runtime stops it.
@@ -231,30 +231,47 @@ Declare the handler factory as a function with no parameters and a
 result of type `Effect[X]`. The `#default_handler` attribute infers the
 effect from the result type. Use `#default_handler(X)` to name it explicitly.
 
-When an operation runs without an installed handler, the runtime creates
-the default handler on first use. An explicit `with` installs the handler
-for its scope. Effect declaration requirements apply with default handlers.
+An explicit `with` installs the handler for its scope and restores the
+previous state on exit. If no handler is
+active when an operation is called, the runtime uses the default handler
+when the effect has a factory. A default handler with no captures is a
+single static constant for the program. A default handler with captures
+is created on first use in a thread and reused in that thread. If neither an active handler nor
+a factory is available, the call panics. Effect declaration requirements
+apply with default handlers.
+[D431](decisions/04-effects.md#current-d431) ·
+[D474](decisions/04-effects.md#current-d474)
 
 While creating the handler, the factory must run without suspension.
 This applies to direct and transitive calls before the factory returns
 the handler. The compiler reports such calls with
 `E_DEFAULT_HANDLER_SUSPEND`. Operation bodies run when the operation
 is called. They may suspend under the ordinary rules.
-In Oracle 0.1.15, the factory check rejects a direct `Time.sleep` call
-but can miss the same sleep through the `Duration.sleep()` method.
+
+On Oracle 0.1.15, `nova check` rejected `Time.sleep(1.to_millis())`
+in the factory body but accepted `1.to_millis().sleep()`.
 [Probe and checker limitation](../docs/plans/296-effects-coverage.md#фабрика-обработчика-по-умолчанию)
 [D431](decisions/04-effects.md#current-d431)
 
 ## Application lifecycle handler
 
 A nested `with Application = …` scope installs its own handler. Its
-finalizer list and default cleanup timeout are independent of the outer
-handler's. `Application.register_finalizer` registers an action with
+finalizer list and warning threshold for slow cleanup are independent of
+the outer handler's. `Application.register_finalizer` registers an action with
 the active handler. On scope exit, its actions run in reverse registration
 order. A child fiber inherits the handler active at launch. While the
 child uses that handler, it registers actions in the same list.
 [D195](decisions/04-effects.md#current-d195) ·
+[D188](decisions/03-syntax.md#current-d188) ·
 [Fiber boundaries](concurrency.md#fiber-boundaries)
+
+In Oracle 0.1.15, a child fiber can read a setting from the active
+`Application` handler yet lose a finalizer it registers through that handler.
+[Finalizer inheritance discrepancy](../docs/plans/296-spec-findings.md#31-наследование-списка-финализаторов-application).
+
+In Oracle 0.1.15, calling `exit(code, msg)` inside an active
+`with Application` block can terminate the process without running the
+registered finalizer. [Exit probe](../docs/plans/296-spec-findings.md#31-финализатор-application-при-выходе-из-процесса).
 
 ## Panic and supervision
 
@@ -302,8 +319,8 @@ The handler completes the `with` block with a value through
 For a failure of type `E`, the runtime first looks for the nearest
 `Fail[E]` handler with an exact type match. If there is none, it uses
 the nearest catch-all handler, written `Fail` or `Fail[any]`. If no
-handler matches, the runtime panics. A `throw` inside a handler skips
-that handler during lookup.
+handler matches, the runtime panics. A `throw` inside a handler continues
+lookup in the enclosing handlers.
 [D65](decisions/04-effects.md#current-d65)
 
 In Oracle 0.1.15, an inner catch-all `Fail` handler can take precedence
