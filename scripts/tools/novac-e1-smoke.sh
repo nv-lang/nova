@@ -46,7 +46,7 @@ NOVAC="${NOVAC_BIN:-$(novac_bin "$ROOT")}"
 CACHE="${NOVAC_SMOKE_CACHE:-${TMPDIR:-/tmp}/novac-smoke-cache}"
 T="${TMPDIR:-/tmp}/novac-smoke.$$"
 mkdir -p "$CACHE" "$T"
-trap 'rm -rf "$T"' 0
+trap 'rm -rf "$T"; if [ -n "${FLAGKEY:-}" ]; then rm -f "$LINKCMD.$$" "$CFLAGS.$$" "$PCH.$$" "$CACHE/prelude-$FLAGKEY.h.$$"; fi' 0
 fail() { echo "novac-e1-smoke: FAIL — $1" >&2; exit 1; }
 [ -f "$NOVAC" ] || fail "нет $NOVAC (собери novac)"
 cd "$ROOT" || exit 2
@@ -109,7 +109,7 @@ fi
 # то же по построению), и ключ кэша несёт N.
 EFFN=$(sed -n '1s/.*nova-effect-count: \([0-9][0-9]*\).*/\1/p' "$ROOT/novac/src/emit_c/shell.tpl.c")
 [ -n "$EFFN" ] || fail "в первой строке novac/src/emit_c/shell.tpl.c нет маркера nova-effect-count"
-FLAGKEY="$ORACLE_STAMP-e$EFFN"
+FLAGKEY="$ORACLE_STAMP-e$EFFN-single-tu"
 
 # ---- 1. oracle binary (per file) + captured argv (per oracle and shell) ---
 # БИНАРЬ ФИКСТУРЫ — ПО СОДЕРЖИМОМУ (реестр 221.1 №1717, 2026-10-05). Замер на
@@ -202,7 +202,7 @@ if [ "$PREPARE" = 0 ] && [ ! -f "$ORACLE_EXE" ]; then
     cp "$T/oracle.exe" "$ORACLE_EXE.$$" && { mv -f "$ORACLE_EXE.$$" "$ORACLE_EXE" 2>/dev/null || rm -f "$ORACLE_EXE.$$"; }
     [ -f "$ORACLE_EXE" ] || fail "бинарь оракула не лёг в кэш: $ORACLE_EXE"
 fi
-if [ ! -f "$LINKCMD" ]; then
+if [ ! -s "$LINKCMD" ] || [ ! -s "$CFLAGS" ]; then
     LOG="$T/cc.log"; : > "$LOG"
     # ПЕРЕХВАТ clang-argv — ОДНА идея в ДВУХ формах, и вторая появилась по
     # красному CI 2026-08-23 (класс К3, план 274 §9.1д): обёртка была только
@@ -223,19 +223,23 @@ if [ ! -f "$LINKCMD" ]; then
     # The shell probe, built as the regenerator builds it (a package-less copy).
     mkdir -p "$T/probe"
     sed 's/^module probe\.shell_probe$/module shell_probe/' "$ROOT/novac/probe/shell_probe.nv" > "$T/probe/shell_probe.nv"
-    NOVA_CLANG="$WRAPPER" "$ORACLE" build "$T/probe/shell_probe.nv" -o "$T/probe.exe" >"$T/probe.out" 2>&1 \
+    # The smoke compiles one generated C file. Capture the matching compiler
+    # and linker invocation, including the runtime header search paths.
+    NOVA_MULTI_TU=0 NOVA_CLANG="$WRAPPER" "$ORACLE" build "$T/probe/shell_probe.nv" -o "$T/probe.exe" >"$T/probe.out" 2>&1 \
         || fail "оракул не собрал пробу шелла: $(tail -3 "$T/probe.out")"
     # link argv: everything but -o/<exe>/<input>; -g dropped; lld added.
+    # The multi-TU probe contributes temporary module objects. They belong
+    # to the probe program, and the oracle deletes them before reuse.
     # THE CALL THAT LINKS THE RUNTIME, not the first call: a fresh effect
     # count makes the oracle build its runtime archive first, in calls of its
     # own -- the program's call is the one naming libnova_rt.
     awk '/^__END__/{ if (hit) { for (i = 1; i <= n; i++) print buf[i]; exit } n = 0; hit = 0; skip = 0; next }
          /libnova_rt/{ hit = 1 }
-         skip{ skip = 0; next } /^-o$/{ skip = 1; next } /\.c"?$/{ next } /^-g$/{ next }
+         skip{ skip = 0; next } /^-o$/{ skip = 1; next } /\.(c|o|obj)"?$/{ next } /^-g$/{ next }
          { buf[++n] = $0 }' "$LOG" \
-        | tr -d '\r' | sed 's|\\|/|g' > "$LINKCMD"
-    printf '%s\n' "-fuse-ld=lld" >> "$LINKCMD"
-    grep -q "libnova_rt" "$LINKCMD" || fail "перехват clang-argv не сработал"
+        | tr -d '\r' | sed 's|\\|/|g' > "$LINKCMD.$$"
+    printf '%s\n' "-fuse-ld=lld" >> "$LINKCMD.$$"
+    grep -q "libnova_rt" "$LINKCMD.$$" || fail "перехват clang-argv не сработал"
     # compile-only flags (for the PCH and the -c step): no libs/linker flags
     # `.a`/`.so` РЯДОМ С `.lib` (2026-08-23, по красному CI). Фильтр знал
     # только Windows-имена библиотек, и на Linux архивы `libnova_rt.a` и
@@ -249,23 +253,34 @@ if [ ! -f "$LINKCMD" ]; then
     # и тот же отказ «cannot specify -o». Парный флаг судится парой, не по имени пути.
     awk 'skip { skip = 0; next } /^-L$/ { skip = 1; next }
          /\.lib$|\.a$|\.so$|^-l|^-L|Wl,|^-ffunction-sections|^-fdata-sections|^-fuse-ld/ { next }
-         { print }' "$LINKCMD" > "$CFLAGS"
-    grep -q -- "-DNOVA_MAX_EFFECT_STORAGES=$EFFN" "$CFLAGS" \
+         { print }' "$LINKCMD.$$" > "$CFLAGS.$$"
+    grep -q -- "-DNOVA_MAX_EFFECT_STORAGES=$EFFN" "$CFLAGS.$$" \
         || fail "флаги пробы шелла не несут -DNOVA_MAX_EFFECT_STORAGES=$EFFN (маркер шелла): шелл устарел относительно пробы -- sh scripts/tools/novac-regen-shell.sh"
+    # Publish complete flags before the link command advertises a ready cache.
+    mv -f "$CFLAGS.$$" "$CFLAGS" || fail "cannot publish compiler flags"
+    mv -f "$LINKCMD.$$" "$LINKCMD" || fail "cannot publish link flags"
 fi
 
 # ---- 2. PCH of the runtime prelude, once per oracle ----------------------
-if [ ! -f "$PCH" ]; then
+if [ ! -s "$PCH" ]; then
     # the PCH records its source header's path — keep it in the cache too
-    printf '#include "nova_rt/nova_rt.h"\n' > "$CACHE/prelude-$FLAGKEY.h"
+    printf '#include "nova_rt/nova_rt.h"\n' > "$CACHE/prelude-$FLAGKEY.h".$$
+    # Do not change the inode or mtime of a header already used by a PCH.
+    if [ ! -e "$CACHE/prelude-$FLAGKEY.h" ]; then
+        ln "$CACHE/prelude-$FLAGKEY.h".$$ "$CACHE/prelude-$FLAGKEY.h" 2>/dev/null || \
+            [ -s "$CACHE/prelude-$FLAGKEY.h" ] || fail "cannot publish PCH header"
+    fi
+    cmp -s "$CACHE/prelude-$FLAGKEY.h".$$ "$CACHE/prelude-$FLAGKEY.h" \
+        || fail "cached PCH header differs from the runtime prelude"
     # ОТКАЗ ОБЯЗАН ПОКАЗАТЬ ПЕРЕХВАЧЕННЫЕ ФЛАГИ (2026-08-23). На CI (Linux) этот
     # шаг ответил «cannot specify -o when generating multiple output files» — то
     # есть в CFLAGS попал ВХОД, а не только флаги, — и по одному этому
     # сообщению нельзя сказать, какой именно: argv оракула на Linux другой, а
     # машины под рукой нет. Теперь отказ несёт первые строки CFLAGS, и разбор
     # идёт по факту, а не по догадке.
-    eval "\"$REAL_CLANG\" $(tr '\n' ' ' < "$CFLAGS") -x c-header \"$CACHE/prelude-$FLAGKEY.h\" -o \"$PCH\"" > "$T/pch.out" 2>&1 \
+    eval "\"$REAL_CLANG\" $(tr '\n' ' ' < "$CFLAGS") -x c-header \"$CACHE/prelude-$FLAGKEY.h\" -o \"$PCH.$$\"" > "$T/pch.out" 2>&1 \
         || fail "PCH не собрался: $(head -3 "$T/pch.out") | перехваченные CFLAGS ($(grep -c '' "$CFLAGS") строк): $(tr '\n' ' ' < "$CFLAGS" | head -c 400)"
+    mv -f "$PCH.$$" "$PCH" || fail "cannot publish precompiled header"
 fi
 if [ "$PREPARE" = 1 ]; then
     # Текущий ключ — рядом с бинарями: по нему CI чистит каталог от бинарей
