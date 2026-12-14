@@ -1,10 +1,9 @@
 <!-- SPDX-License-Identifier: CC-BY-4.0 -->
 # Oracle 0.1.15: known limitations
 
-**Draft for release review.** These limitations remain unresolved in the
-candidate review. Listing a defect here does not approve shipping it or close
-its release gate. Historical observations below are not new frequency
-measurements of 0.1.15.
+These limitations remain unresolved in Oracle 0.1.15. Passing acceptance
+tests does not establish that a historical incident is fixed. Historical
+observations below are not new frequency measurements of 0.1.15.
 
 ## Shutdown and concurrency
 
@@ -43,6 +42,11 @@ measurements of 0.1.15.
 
 ## Source and build workarounds
 
+- **MSVC process waits (2129):** the optional Windows/MSVC process suite
+  can fail with `integer overflow: +` while waiting for a child or applying
+  its timeout. The cause remains unresolved. Use the default clang toolchain;
+  the same process suite passes with clang. This does not claim general
+  MSVC process support.
 - **Record spread (2154):** a call used directly as the source of a record
   spread can be rejected. Bind its result to a named local before spreading
   it.
@@ -72,12 +76,17 @@ contains the detailed histories; search for the issue number. GitHub does not
 render that large file as HTML, so this page gives the readable limitation
 summary. It is not a replacement for the full registry or its release routes.
 
-The cancellation publication gate (2193) and inherited tag-blocking entries
-still need explicit final acceptance or an owner scope decision. For the
-package migration gate (2197), the 0.1.15 rehearsal CLI passed the positive
-checks for released compress 0.2.3, Polaris 0.2.9, and Alula 0.33.3. Final
-package acceptance uses the CLI and locks from the release candidate. The Windows diagnostic-door fix (2227), coroutine ownership
-fix (2228), and active deadline-chain fix (2229) have their own acceptance
-evidence; they do not establish the cause of the historical shutdown or DNS
-incidents. Historical Canopus issue 427 is a separate package incident and
+The cancellation publication controls (2193) passed 400 runs for each of
+four profiles on the ed0 0.1.15 package (1600 total); the strengthened
+historical inverse controls remain separate evidence. Residual foreign-frame
+investigations 2199/2200 remain open. Those successful controls do not close
+every cancellation or shutdown mechanism in the registry.
+
+For package migration (2197), the 0.1.15 CLI passed the positive checks for
+released compress 0.2.3, Polaris 0.2.9, and Alula 0.33.3. Package acceptance
+records the exact CLI, source and dependency locks rather than treating a
+different package revision as equivalent. The Windows diagnostic-door fix
+(2227), coroutine ownership fix (2228), and active deadline-chain fix (2229)
+have their own acceptance evidence; they do not establish the cause of the
+historical shutdown or DNS incidents. Historical Canopus issue 427 is a separate package incident and
 must not be identified with Nova issue 427 or shutdown issue 2191.
