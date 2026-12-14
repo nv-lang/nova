@@ -12,10 +12,10 @@
 
 | Источник и действующее правило | Покрытие RU/EN на входе и назначение | Проверка |
 | --- | --- | --- |
-| [D14](../../spec/decisions/06-concurrency.md#current-d14), [D50](../../spec/decisions/06-concurrency.md#current-d50), [D71](../../spec/decisions/06-concurrency.md#current-d71), [D92](../../spec/decisions/06-concurrency.md#current-d92). Неявная область `main`, дочерний `spawn`, прозрачное приостановление | Частично. Дополнить раздел структурных областей правилом о результате `spawn` и ссылкой на эффекты. Порядок остановки см. отдельно ниже | Сверка D50 §1–2 с D62. Положительная фикстура дочернего файбера и отрицательная проба привязки результата |
+| [D14](../../spec/decisions/06-concurrency.md#current-d14), [D50](../../spec/decisions/06-concurrency.md#current-d50), [D71](../../spec/decisions/06-concurrency.md#current-d71), [D92](../../spec/decisions/06-concurrency.md#current-d92). Неявная область `main`, дочерний `spawn`, прозрачное приостановление | Частично. Дополнить раздел структурных областей правилом о результате `spawn` и ссылкой на эффекты. Порядок остановки см. отдельно ниже | Сверка D50 §1–2 с D62. Привязка `ro child = spawn { … }` прошла Oracle check и упала при сборке C. Тип и запрет привязки взяты из D50, граница — в находке 28 |
 | [D414 §2](../../spec/decisions/06-concurrency.md#current-d414) поверх D50. `Detach`, гашение эффекта, локализация сбоя | Пробел в структурных областях. Перенести требования к контексту и поведение ошибки; эскалация сироты — проект | `f3_detach_requires_effect`, `detach_effect_ok_test`; код `runtime.c` для LogAndDrop |
 | [D75](../../spec/decisions/06-concurrency.md#current-d75), [D408](../../spec/decisions/06-concurrency.md#current-d408), [D449](../../spec/decisions/06-concurrency.md#current-d449), [D455](../../spec/decisions/06-concurrency.md#current-d455); [D124](../../spec/decisions/06-concurrency.md#d124-monotonic-vs-timestamp--раздельные-типы-для-wall-clock-и-монотонных-часов) | В обеих редакциях есть токены, первый запрос, наследование срока и тип результата. Различие имён результата остаётся открытым. Уточнить связь монотонного срока с областями | Сверка с prelude и находкой 5; проверки `supervised_cancel`, `supervised_tail_consume_release` |
-| [D439 → D442 → D501](../../spec/decisions/06-concurrency.md#current-d442), [D188](../../spec/decisions/03-syntax.md#current-d188), [D314](../../spec/decisions/03-syntax.md#current-d314), [D432](../../spec/decisions/02-types.md#current-d432) | Покрыты прямое тело, различие владельца и ребёнка, безопасный возврат, маска и очистка результата. Общая норма владения в главе о рантайме | `cancel_child_waits_leave_body`, `r2146_layer_cleanup_before_delivery`, `supervised_tail_consume_release_child_fail`; не закрывать класс поздней регистрации срока по одному носителю |
+| [D439 → D442 → D501](../../spec/decisions/06-concurrency.md#current-d442), [D188](../../spec/decisions/03-syntax.md#current-d188), [D314](../../spec/decisions/03-syntax.md#current-d314), [D432](../../spec/decisions/02-types.md#current-d432) | Покрыты прямое тело, различие владельца и ребёнка, безопасный возврат, маска и очистка результата. Общая норма владения в главе о рантайме. Открыто №2159 для ожидания канала | `cancel_child_waits_leave_body`, `r2146_layer_cleanup_before_delivery`, `supervised_tail_consume_release_child_fail`; носитель слоя проверяет сон, а не канал. Не закрывать класс поздней регистрации срока по одному носителю |
 | [D414 §1 и §4](../../spec/decisions/06-concurrency.md#current-d414), [D416](../../spec/decisions/06-concurrency.md#current-d416), D13, D158, D193 | Частично. Приоритет видов и хвост до join есть. Дополнить завершение области ничьей, `suppressed()` и действиями супервизора; сам эффект объясняет глава об эффектах. `Restart` снят | `scope_multierror`, `supervisor_stop_test`, `supervisor_escalate_test`, `supervisor_parfor_test`. Сверить пустой результат и порядок `parallel for` |
 | D80, D195, D431, [D62](../../spec/decisions/04-effects.md#current-d62), D64, [D172](../../spec/decisions/06-concurrency.md#current-d172) | Пробел в границах файберов: наследование обработчиков. D195 уточняет `Application` и финализаторы, D431 — фабрики по умолчанию. Запреты `#realtime`/ `#blocking` изложены в эффектах; блоковые формы D64 сняты | `handler_tls_after_migration`, `handler_iframe_after_migration`, `d172_realtime_park_neg`, `d172_blocking_park_neg`; специальные случаи в карте эффектов |
 | [D415 → D441 → D446](../../spec/decisions/06-concurrency.md#current-d415), [D503](../../spec/decisions/06-concurrency.md#current-d503), [D493](../../spec/decisions/04-effects.md#current-d493), D32/D230/D246/D325 | В обеих редакциях есть транзитивный захват и передача, ограничения слота, идентичность замка и срок охраны. Встроенные поправки D441 A‑V10 и S1a проверять по путям установки handler; запрет запуска при инициализации модуля сверить в паре модулей | `d446_lock_other_instance`, `d446_lock_view_after_wait`, `d446_chan_select_send_view`, `handler_mut_capture_precomputed`, `const_init_detach_fn`; сохранить открытые границы |
@@ -32,3 +32,21 @@
 Карта указывает состояние на входе. Результаты переноса и прогонов
 зафиксированы в [плане](296-spec-consolidation.md), разногласия —
 в [реестре находок](296-spec-findings.md).
+
+### Состояние после редакторской сверки
+
+В обе редакции перенесены требования к `spawn` и `Detach`, наследование
+обработчиков, выбор основного сбоя и супервизор, владение при отправке,
+исходы `select`, порядок памяти, координация и пределы пулов. Размечены
+11 ранее не входивших в снимок D-блоков. Для D493 исправлены обе редакции
+главы об эффектах. Требование доказанной безопасности включает границу
+`#blocking`; пользовательский `#share` имеет подтверждённую границу в
+0.1.15. Открытые расхождения и точные пробы указаны в находках 24–29.
+Проверенные формы `Mutex`, сроки и исходы отдельных фикстур не доказывают
+полноту целого класса.
+
+Принимающему остаются проверка карты по всем условиям нормы и открытые
+пункты. Детальная матрица поверхности примитивов (включая варианты
+тайм-аутов, настройки справедливости и проверку динамического ordering)
+требует дальнейшей сверки с экспортами тега. В8 и полный арбитраж В6
+за пределами оформленных D-блоков ждут нормирующей редакции.

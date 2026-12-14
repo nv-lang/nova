@@ -613,3 +613,67 @@ python3 scripts/tools/check-contract-guide.py \
 с импортом `std.collections.hash_map.{HashMap}`. Обе собраны и
 выполнены с Oracle 0.1.15. Оставшиеся сигнатуры и примеры справочника
 предстоит сверить с экспортами тега.
+
+### Карта конкурентности и поправки к паре
+
+Первая проверяемая поставка — [карта покрытия](296-concurrency-coverage.md).
+Она фиксирует состояние пары на `7148eb38e`, источники и способ проверки
+каждого участка. Сверка использует журнал и реализацию на релизном
+`af3a06ce5962df1976bde3b2dd95cd50e35e2edc` при рабочем предке
+`48d65e8ff`. В [поправках RU](../../spec/concurrency.ru.md) и
+[EN](../../spec/concurrency.md) сведены правила областей, супервизора,
+захватов, каналов, синхронизации, атомиков и пулов. В паре эффектов
+уточнено различие между `Exclusive` и `Undecided`. Изменения в журнале
+касаются ссылок и метаданных провенанса. Результаты отдельных проверок
+и открытые расхождения записаны в [находках 24–29](296-spec-findings.md#24-начало-действия-vela-и-завершение-процесса).
+
+Проверка использовала опубликованный архив Oracle 0.1.15 с SHA-256
+`82aa3b55de07de7cff44594c3fffc982f54b3b9b7a5f282f1392bbea98e17456`.
+Из копии исходников тега выполнено
+`nova test spec_tests --jobs 1 --full --toolchain clang --filter <фильтр>`.
+Все 39 адресных прогонов прошли. Раннер сообщил 104 успешных результата,
+99 уникальных записей; пересечения фильтров посчитаны один раз в числе
+уникальных. Один фильтр включил модуль из нескольких файлов целиком.
+
+| Участок | Фильтры |
+| --- | --- |
+| Области и эффекты | `detach_requires_effect`, `detach_effect_ok_test`, `supervisor_stop_test`, `supervisor_escalate_test`, `supervisor_parfor_test`, `scope_multierror`, `handler_tls_after_migration`, `handler_iframe_after_migration`, `supervised_trailing_parfor_placement`, `r2146_layer_cleanup_before_delivery`, `cancel_child_waits_leave_body`, `d172_realtime_park_neg`, `d172_blocking_park_neg` |
+| Каналы и границы передачи | `select_lone_arm_guard`, `select_lone_none_arm_guard`, `select_close_while_parked`, `chan_cancel_handoff`, `nvchan_select`, `nvchan_select_close_while_parked`, `channel_elem`, `spec_channel_example`, `d446_lock_`, `d446_chan_select_send_view`, `exclusive_implicit` |
+| Парковка и координация | `spec_fiber_park_example`, `condvar_notified_before_cancel`, `mutex_cancel_mask_handoff`, `rwlock_writer_`, `countdown_latch_`, `once_call_once_body_cancelled`, `oncecell_body_cancelled_poison`, `lazy_body_cancelled_poison`, `masked_cancel_barrier_wait_with_action` |
+| Атомики и выход | `atomic_int_ordering_literals`, `plan207_cas`, `d168_sized_atomics`, `runtime_exit_`, `exit_detach_grace_`, `runtime_shutdown_` |
+
+Для воспроизведения важных различий между релизом и веткой:
+
+| Фикстура в `spec_tests/conformance/standalone/` | Источник исполненного файла и результат |
+| --- | --- |
+| `supervised_trailing_parfor_placement.nv` | `af3a06ce5962`, blob `d69503329a581ef7dc9fa53172c760afa201d942`. Прошли ожидания `statement: after-join=0 before-join=40`, `value-used: after-join=0 before-join=40 len=40`, `unit-typed: after-join=0 before-join=40`. Одноимённый файл рабочей ветки отличается и в этот прогон не входил. Хвостовые блоки и выбранные ветки `if`/`match` обоснованы поправкой D414 §4. |
+| `spec_fiber_park_example.nv` | `7148eb38e`, blob `ffaae3f7286c0842fbbab8d4a5c3d39bc59df9ba`. Файл из ветки уже находился в копии тега. Совпало ожидание `timed out`. |
+| `spec_channel_example.nv` | `af3a06ce5962`, blob `1aec5dd71bf3c45e533d951b5666da5061957d85`. Совпали `true`, `7`, `closed`. |
+
+Дополнительные пробы `nova check` и `nova build` проверили две версии
+захвата с `#share` и без него, привязку `spawn`, материализацию пула,
+срок доработки отделённых файберов и точный порядок очистки хвоста.
+Положительная проба слоя №2146 использует сон; №2159 остаётся открытым
+для канального ожидания. Зелёные носители выхода не закрывают №2191
+или остаток проверки прогресса nvchan. Остальные перечисленные выше
+ограничения Oracle также сохраняются.
+
+### Следующая волна после ревью способа сверки
+
+После того как принимающий проверит карту конкурентности и метод
+сопоставления с поправками, повторите его для пяти остальных пар.
+
+| Пара | Участки для карты |
+| --- | --- |
+| [Преобразования RU](../../spec/conversions.ru.md) · [EN](../../spec/conversions.md) | Встроенные и пользовательские преобразования, проверки значений, границы представления |
+| [Эффекты RU](../../spec/effects.ru.md) · [EN](../../spec/effects.md) | Строки, обработчики, ограничения вызова, исключения и связанные нормативные правила D416/D195/D431 |
+| [Модули RU](../../spec/modules.ru.md) · [EN](../../spec/modules.md) | Разрешение имён и зависимостей, видимость и границы инициализации |
+| [Рантайм RU](../../spec/runtime.ru.md) · [EN](../../spec/runtime.md) | Владение, очистка, отказ, ABI, параметры исполнения |
+| [Синтаксис RU](../../spec/syntax.ru.md) · [EN](../../spec/syntax.md) | Формы грамматики, типы, объявления, выражения, контракты и диагностики снятых форм |
+
+Приёмка всего комплекта требует сверки каждого действующего правила
+журнала с обеими редакциями одной из шести пар. Для каждого правила
+проверьте условия, результат и исключения. Смежные главы ведут к месту
+полного изложения. Черновики и расхождения фиксируются отдельно с
+условием возврата. Полнота комплекта требует закрытия выявленных
+пробелов и согласования границ реализации. [Конвенция](../dev/spec-chapter-conventions.md#полнота-сводной-спецификации).

@@ -689,3 +689,154 @@ Git-зависимостью и внешней заменой
 функции.
 [Запись дефекта](221.1-bug-sweep.md#tbd--oracle-ошибается-в-c-на-конструкторе-позиционного-кортежа).
 [Запись для Карины](221.1-bug-sweep.md#tbd--карина-отклоняет-объявление-позиционного-кортежа).
+
+## 24. Начало действия Vela и завершение процесса
+
+- D50 задаёт модель отделённого файбера. D92, правило 2, говорит
+  «Detach-fiber'ы … доработают». D136 описывает значение `runtime.maxprocs()`
+  «и после `runtime.shutdown`», но само по себе это упоминание не задаёт
+  семантику вызова. [D50](../../spec/decisions/06-concurrency.md#current-d50) ·
+  [D92](../../spec/decisions/06-concurrency.md#current-d92) ·
+  [D136](../../spec/decisions/06-concurrency.md#current-d136).
+- В §16.1 таблица задаёт «ждать детей до срока», а дополнение п. 2
+  говорит «ждёт детей корневой области без срока». Дополнение п. 3 говорит
+  «Получают отмену сразу при выходе». При этом сама §16.1 требует
+  оформления решений D-блоками. [Решения Vela на релизном SHA](https://github.com/nv-lang/nova/blob/af3a06ce5962df1976bde3b2dd95cd50e35e2edc/docs/dev/mn-coding-conventions.md#L868-L909).
+- API релиза говорит «A call does not stop anything». Реализация
+  `_nova_exit_detached_settle` выполняется после завершения корневой
+  области и просит отмену при исчерпании срока доработки. Комментарий
+  прямо говорит «no cancel is asked while the grace runs». Фикстура
+  `exit_detach_grace_work` подтверждает такой замысел, но сама отмечает,
+  что её проверка stdout и кода выхода различий по времени не ловит.
+  [API](https://github.com/nv-lang/nova/blob/af3a06ce5962df1976bde3b2dd95cd50e35e2edc/std/src/runtime/runtime.nv#L74-L94) ·
+  [Рантайм](https://github.com/nv-lang/nova/blob/af3a06ce5962df1976bde3b2dd95cd50e35e2edc/compiler-codegen/nova_rt/runtime.c#L3938-L3993) ·
+  [Фикстура](https://github.com/nv-lang/nova/blob/af3a06ce5962df1976bde3b2dd95cd50e35e2edc/spec_tests/conformance/standalone/exit_detach_grace_work.nv#L7-L21).
+- Начало действия установлено для конкретных правил. D442 помечен
+  как действующий с 0.1.15. D508 от 2026-12-11 устанавливает
+  «Операция, завершившаяся до наблюдения отмены, возвращает результат»
+  для канальных ожиданий. D170 требует повторного захвата мьютекса при
+  нормальном возврате `Condvar.wait`. Общий арбитраж В6 за пределами
+  перечисленных D-блоков и порядок В8 остаются на согласовании.
+  [Граница D442](https://github.com/nv-lang/nova/blob/af3a06ce5962df1976bde3b2dd95cd50e35e2edc/docs/dev/mn-coding-conventions.md#L917-L929) ·
+  [D508](../../spec/decisions/06-concurrency.md#current-d508) ·
+  [D170](../../spec/decisions/06-concurrency.md#current-d170).
+
+При запуске неизменённого `exit_detach_grace_work` с
+`NOVA_MAXPROCS=4` и сроком 1000 мс три прогона заняли 506–516 мс
+без отчёта. Со сроком 0 мс три прогона заняли около 3 мс и сообщили
+об одном отделённом файбере. stdout совпал, код выхода был 0 в обоих
+режимах. Это проверяет чувствительность носителя к сроку доработки.
+
+Принимающему нужно согласовать три источника в журнале, дату применимости
+и порядок запроса отмены, ожидания и отчёта. Выбор порядка определяет,
+нужна ли правка рантайма. При проверке измеряйте завершённую работу и
+момент получения отмены, а также проверяйте stderr и код выхода.
+Ограничение №2191 остаётся открытым.
+
+## 25. Предел и материализация пула
+
+[D502](../../spec/decisions/06-concurrency.md#current-d502) требует
+«при старте создаётся столько, сколько нужно для текущей работы» и
+«Поток добавляется, когда есть работа, которую некому исполнять, и
+предел не достигнут». D136 задаёт разрешение предела.
+
+В Oracle 0.1.15 `int n_workers = _target_workers;` задаёт размер
+материализуемого M:N-пула, а цикл запускает его воркеры через
+`uv_thread_create`. Комментарий API обещает «Worker-потоки + sysmon
+материализуются лениво на первом `spawn`». Проба с `NOVA_MAXPROCS=4`
+показала `worker_count() == maxprocs() == 4` уже в первой строке
+пользовательского `main`, до единственного пользовательского `spawn`.
+Вызов `runtime.init(4)` сообщил `M:N pool already materialized (4 workers)`.
+[Рантайм](https://github.com/nv-lang/nova/blob/af3a06ce5962df1976bde3b2dd95cd50e35e2edc/compiler-codegen/nova_rt/runtime.c#L2372-L2380) ·
+[Запуск воркеров](https://github.com/nv-lang/nova/blob/af3a06ce5962df1976bde3b2dd95cd50e35e2edc/compiler-codegen/nova_rt/runtime.c#L2528-L2545) ·
+[API](https://github.com/nv-lang/nova/blob/af3a06ce5962df1976bde3b2dd95cd50e35e2edc/std/src/runtime/runtime.nv#L36-L44).
+
+Норма сохранена. Проверка прогрессивного роста относится к реализации
+D502. Проба характеризует M:N-пул, отдельный пул блокирующих операций
+требует своей проверки. [Реестр 221.1](221.1-bug-sweep.md#tbd--oracle-0115-материализует-весь-mn-пул-при-малом-спросе).
+
+## 26. Очистка результата при отказе дочернего файбера
+
+Принятая поправка D414 говорит «как отказ уйдёт вызывающему» после выделенного «до».
+В штатном носителе отказа строку `child failure: released before the handler`
+печатает `@cleanup`. Раннер проверяет каждую ожидаемую подстроку отдельно.
+В копиях двух релизных фикстур добавили `println("handler entered")`
+перед `hits.fetch_add(1)`. С Oracle 0.1.15 и `NOVA_MAXPROCS=4`
+в трёх повторах на случай получили:
+
+| Исход | Наблюдавшийся порядок |
+| --- | --- |
+| Срок | `expired: released before the handler`, затем `handler entered` |
+| Отказ ребёнка | `handler entered`, затем `child failure: released before the handler` |
+
+Нужна правка реализации для пути отказа ребёнка и проверка порядка,
+а также отдельный носитель отмены токеном после вычисления хвоста.
+[Норма D414](../../spec/decisions/06-concurrency.md#current-d414) ·
+[Фикстура срока](https://github.com/nv-lang/nova/blob/af3a06ce5962df1976bde3b2dd95cd50e35e2edc/spec_tests/conformance/standalone/supervised_tail_consume_release.nv#L38-L72) ·
+[Фикстура отказа](https://github.com/nv-lang/nova/blob/af3a06ce5962df1976bde3b2dd95cd50e35e2edc/spec_tests/conformance/standalone/supervised_tail_consume_release_child_fail.nv#L23-L49) ·
+[Проверка stdout](https://github.com/nv-lang/nova/blob/af3a06ce5962df1976bde3b2dd95cd50e35e2edc/compiler-codegen/src/test_runner.rs#L2567-L2580) ·
+[Реестр 221.1](221.1-bug-sweep.md#tbd--обработчик-отказа-ребёнка-входит-до-очистки-хвоста).
+
+## 27. Передача через канал и неопределённость маркера
+
+Исходный текст главы применял «`send` передаёт владение значением» к
+обоим семействам. Контракт D91 потребляет аргумент встроенного канала,
+а в Oracle 0.1.15 декларация `ChanTx[T] @send(v T) -> bool` принимает
+копирующий параметр. D446 распространяет удержание достижимых алиасов
+на готовую и отложенную ветки отправки. Правка документации разделяет
+семейства. [D91](../../spec/decisions/06-concurrency.md#current-d91) ·
+[D446](../../spec/decisions/06-concurrency.md#current-d446) ·
+[Параметр `send`](https://github.com/nv-lang/nova/blob/af3a06ce5962df1976bde3b2dd95cd50e35e2edc/std/src/concurrency/nvchan.nv#L1210-L1215).
+
+Исходная сводная глава эффектов при неопределённом числе держателей
+говорила «всё равно получает маркер `Exclusive`». D493 задаёт
+«результат `Undecided` считается небезопасным: отказ, а не молчаливое
+принятие или вывод маркера». Обе пары теперь различают доказанный маркер
+и отказ на границе. `SameThread` остаётся отложенным до Э5. Адресные
+носители D446 подтверждают охрану полей `Mutex` и удержание алиасов,
+а полнота проверки всех пользовательских `#share` ими не установлена.
+[Предыдущая глава](https://github.com/nv-lang/nova/blob/041d8c96f1ac111149620389928b60dc0591d29e/spec/effects.ru.md#L180-L203) ·
+[D493](../../spec/decisions/04-effects.md#current-d493).
+
+Пара проб на Oracle 0.1.15 повторила декларативное исключение для
+пользовательской записи. Оригинальный носитель с полем `mut a int`
+дал `E_CONCURRENT_MUT_CAPTURE`. Добавление только `#share` перед
+`type Counters` дало успешный `nova check`. Это подтверждает границу
+проверки обычного изменяемого поля, независимо от работающих проверок
+явно охраняемых полей. Дополняет [находку 2](#2-объявление-безопасности).
+[Релизный носитель](https://github.com/nv-lang/nova/blob/af3a06ce5962df1976bde3b2dd95cd50e35e2edc/spec_tests/conformance/neg/mut_capture_record_bare_mut_field_neg.nv) ·
+[Реестр 221.1](221.1-bug-sweep.md#tbd--пользовательский-share-обходит-проверку-обычного-изменяемого-поля).
+
+## 28. Привязка результата `spawn`
+
+D50 §2 иллюстрирует `ro r = spawn fetch_a()` как «ОШИБКА компиляции»
+и в том же разделе задаёт «Возвращает unit, не результат body».
+Oracle 0.1.15 принимает `ro child = spawn { println("child") }`
+внутри `supervised` на этапе `nova check`. `nova build` дошёл до Clang,
+где присваивание `child = NOVA_UNIT;` получило
+`use of undeclared identifier 'child'`. Требуется диагностика на уровне
+Nova по D50, до генерации C. [D50](../../spec/decisions/06-concurrency.md#current-d50) ·
+[Реестр 221.1](221.1-bug-sweep.md#tbd--привязка-spawn-проходит-check-и-ломает-сборку-c).
+
+## 29. Условие и закрытие в одиночной ветке select
+
+[D94](../../spec/decisions/06-concurrency.md#current-d94), правило 1,
+делает ветку с ложным условием `disabled`. D414 §3 говорит
+«`None = rx` — ready **только** когда closed **и** буфер пуст».
+В релизе `select_lone_arm_guard_false_open` для встроенного канала
+проверяет ожидание после ложного guard без извлечения значения, а
+`nvchan_select_no_enabled_arm_panic` требует панику при всех ложных
+условиях. Носитель встроенного канала прямо помечает правило В6 как
+ожидающее D-блока.
+[Условие встроенного канала](https://github.com/nv-lang/nova/blob/af3a06ce5962df1976bde3b2dd95cd50e35e2edc/spec_tests/conformance/standalone/select_lone_arm_guard_false_open.nv#L1-L14) ·
+[nvchan](https://github.com/nv-lang/nova/blob/af3a06ce5962df1976bde3b2dd95cd50e35e2edc/spec_tests/conformance/standalone/nvchan_select_no_enabled_arm_panic.nv).
+
+Носитель `select_lone_none_arm_guard` зелёный со строками
+`closed seen` и `left Some(7)`. Закрытие может запустить уже
+ожидающую одиночную ветку `None` с истинным условием, пока в
+буфере остаётся значение. Сводный текст сохраняет D414 и указывает
+наблюдаемое исключение. Для решения о единой семантике guard между
+семействами нужна сверка принятой редакции В6. Готовый и отложенный
+пути закрытия нужно проверять отдельно.
+[D414](../../spec/decisions/06-concurrency.md#current-d414) ·
+[Релизный носитель отложенного пути](https://github.com/nv-lang/nova/blob/af3a06ce5962df1976bde3b2dd95cd50e35e2edc/spec_tests/conformance/standalone/select_lone_none_arm_guard.nv).

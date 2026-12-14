@@ -1857,6 +1857,8 @@ Bootstrap-реализация — следующий шаг (компилято
 ---
 
 ## D80. Handler scoping per-fiber
+<a name="current-d80"></a>
+<!-- feature: concurrency; revised-by: -; revises: - -->
 
 ### Что
 `with X = handler { body }` устанавливает binding `X = handler`
@@ -4075,6 +4077,8 @@ Plan 65 Ф.12.3 aligns schema с реальным usage.
 
 
 ## D136. M:N worker-count — порядок разрешения и `NOVA_MAXPROCS`
+<a name="current-d136"></a>
+<!-- feature: concurrency; revised-by: D502; revises: - -->
 > **Уточнено [D502](#d502) (2026-11-30, реестр 221.1 №2099):** разрешённое число — ПРЕДЕЛ воркеров, а не их
 > стартовый размер: пул растёт по спросу; без явного задания предел равен числу ядер.
 
@@ -4474,6 +4478,8 @@ worker-поток» — Go тоже создаёт `M`-потоки по тре�
 ---
 
 ## D167. Memory ordering & happens-before между fiber'ами
+<a name="current-d167"></a>
+<!-- feature: concurrency; revised-by: -; revises: - -->
 
 > **Статус:** ✅ final (Plan 103.7, 2026-05-27). Реализован в Plan 103.1.
 
@@ -4549,6 +4555,8 @@ ARM64 — более explicit барьеры (DMB LD/ST/ISH); Relaxed vs Acquire
 ---
 
 ## D168. Sized atomic types — API contract (Plan 103.2)
+<a name="current-d168"></a>
+<!-- feature: concurrency; revised-by: D425 D426; revises: - -->
 
 > **Статус:** ✅ final (Plan 103.7, 2026-05-27). Реализован в Plan 103.2.
 
@@ -4827,6 +4835,8 @@ precision типом без `MemOrdering`, НЕ алиасом `AtomicI64`. Об
 ---
 
 ## D171. Once / OnceCell / Lazy — single-initialization primitives (Plan 103.5)
+<a name="current-d171"></a>
+<!-- feature: concurrency; revised-by: D174; revises: - -->
 
 > **Статус:** ✅ final (Plan 103.7, 2026-05-27). Реализован в Plan 103.5. V2 API hygiene — Plan 103.9.
 
@@ -5115,6 +5125,8 @@ OnceCell vs Lazy) — см. decision tree «exactly-once init» branch.
 ---
 
 ## D169. `Mutex` / `RwLock` / `ReentrantMutex` family (Plan 103.3)
+<a name="current-d169"></a>
+<!-- feature: concurrency; revised-by: D174; revises: - -->
 
 > **Статус:** ✅ final (Plan 103.7, 2026-05-27). Реализован в Plan 103.3. V2 consume guards — Plan 103.9.
 
@@ -5391,6 +5403,8 @@ canonical patterns 3 (producer-consumer) и 4 (read-heavy snapshot).
 ---
 
 ## D170. Coordination primitives — Semaphore / Barrier / CountDownLatch / Condvar (Plan 103.4)
+<a name="current-d170"></a>
+<!-- feature: concurrency; revised-by: D174; revises: - -->
 
 > **Статус:** ✅ final (Plan 103.7, 2026-05-27). Реализован в Plan 103.4. V2 consume guards — Plan 103.9.
 
@@ -6240,6 +6254,8 @@ LLM-навигации (иерархические ветви с explicit mappin
 ---
 
 ## D174. Sync primitives consume integration (Plan 103.9)
+<a name="current-d174"></a>
+<!-- feature: concurrency; revised-by: -; revises: D169 D170 D171 -->
 
 > **Статус:** ✅ final (Plan 103.9, 2026-05-27). V2 guard-returning API.
 > **AMENDED 2026-08-01** (owner decision, срочный пакет звучности
@@ -8112,6 +8128,8 @@ scope продолжает; multi-fail; panic-до-решения), `supervisor_
 ---
 
 ## D425. CAS возвращает свидетеля провала: `compare_exchange` `bool` → `Result[(), T]` (Plan 207)
+<a name="current-d425"></a>
+<!-- feature: concurrency; revised-by: D426; revises: D168 -->
 
 > **Статус:** ✅ landed (Plan 207, 2026-07-15). Amends [D168](#d168-sized-atomic-types--api-contract-plan-1032) §1 (матрица операций). Retag `[M-cas-return-witnessed-value]`.
 
@@ -8248,6 +8266,8 @@ error, не диагностика этого амендмента. Каждый
 ---
 
 ## D426. Atomic-семейство: консолидация имён — `AtomicIsize`/`AtomicUsize` → `AtomicInt`/`AtomicUint`, легаси `AtomicInt` и `AtomicPtr` сняты (Plan 207)
+<a name="current-d426"></a>
+<!-- feature: concurrency; revised-by: -; revises: D168 D425 -->
 
 > **Статус:** ✅ landed (Plan 207, 2026-07-16). Amends [D168](#d168-sized-atomic-types--api-contract-plan-1032) (таблица типов, §1 матрица, §4 AtomicPtr, Эволюция) и [D425](#d425-cas-возвращает-свидетеля-провала-compare_exchange-bool--resultt-plan-207) (список CAS-методов, CasRaw witness-width). Решение владельца 2026-07-16.
 
@@ -9911,6 +9931,8 @@ callback после отмены, вложенный срок, прямое те
 `return`, очистку, гонку с пользовательской ошибкой.
 
 ## D502. Пулы потоков растут по спросу: M:N-воркеры и пул блокирующих операций (2026-11-29) {#d502}
+<a name="current-d502"></a>
+<!-- feature: concurrency; revised-by: -; revises: D136 -->
 
 **Дата:** 2026-11-29. **Статус:** ACTIVE (норма); реализация — отдельной
 посадкой после блока. **Основание:** реестр 221.1 строка №2033, слово

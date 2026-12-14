@@ -10,6 +10,21 @@ point `main` has an implicit scope. [D92](decisions/06-concurrency.md#current-d9
 
 Use `detach` for a fiber that the enclosing scope does not join. [D50](decisions/06-concurrency.md#current-d50)
 
+`spawn` is a statement of type `()`. A binding such as
+`ro child = spawn { … }` is invalid. Oracle 0.1.15 can accept it during
+checking and fail during C compilation. A direct call may suspend the
+calling fiber.
+[Oracle limitation](../docs/plans/296-spec-findings.md#28-привязка-результата-spawn).
+Suspension itself is ambient. See [effects](effects.md) for call restrictions.
+[D50](decisions/06-concurrency.md#current-d50) · [D62](decisions/04-effects.md#current-d62).
+
+A function that uses `detach` requires `Detach` in its effect row unless
+a surrounding handler discharges it. A test body has a default handler.
+In an effect operation literal the obligation belongs to the handler use site.
+A failure in a detached fiber is reported on stderr and stays local to
+that fiber.
+[D414](decisions/06-concurrency.md#current-d414).
+
 Use `supervised(cancel: tok) { … }` to make the scope externally cancellable.
 The caller creates `tok` with `CancelToken.new()` and retains it when the
 scope exits. A token can bind to only one live scope at a time. If a
@@ -95,6 +110,10 @@ child of the cancelled scope and cancellation is unmasked, the wait
 throws `CANCEL` with the scope's reason. With cancellation masked, cleanup
 continues and delivery remains pending. `Cleanup[E]` remains protected.
 
+In Oracle 0.1.15, cancellation of a channel wait can cut short the
+cleanup protocol of an enclosing resource layer. The release tracks this
+case as [issue 2159](https://github.com/nv-lang/nova/blob/af3a06ce5962df1976bde3b2dd95cd50e35e2edc/docs/releases/oracle-0.1.15-known-issues.md#shutdown-and-concurrency).
+
 A deadline sets the time of the request. Cleanup and uninterruptible work
 may take longer. If the compiler proves that a path under an explicit or
 inherited deadline cannot be interrupted, it issues a warning. A timed
@@ -119,15 +138,10 @@ Immutable views can cross a fiber boundary for reading. A mutable capture
 requires a type that permits safe mutation through aliases. A mutable
 scalar alone does not meet that requirement. The compiler must verify
 that every mutating operation of a shared mutable type is atomic or
-protected. Function effect rows express safety requirements at call
-boundaries. For a function value, the compiler derives the marker
-`Exclusive` from the closure's captures when the closure is created.
-The value crosses the boundary only from a slot whose row explicitly
-forbids the marker; a slot without that `forbid` does not prove the
-value safe, and the checker rejects it. The slot must forbid every
-marker effect, not only some of them. A closure gets its marker from
-the compiler; a named function that only calls a marked value in
-sequence does not declare it and gets no error.
+protected. The safety requirement also applies at a `#blocking` boundary.
+For a function value, the checker checks the slot row, including
+`forbid Exclusive`. If safe access cannot be proved, the compiler must
+reject the transfer. See the [marker rules](effects.md).
 [D415](decisions/06-concurrency.md#current-d415) → [D446](decisions/06-concurrency.md#current-d446) → [D493](decisions/04-effects.md#current-d493)
 
 A function value is judged by the row of the slot it is read from, including a
@@ -141,6 +155,12 @@ it belongs to one fiber. This rule also applies if the closure crosses
 the boundary indirectly, such as through a record field. A handler that
 can run in a child fiber follows the same capture restrictions.
 [D415](decisions/06-concurrency.md#current-d415) → [D441](decisions/06-concurrency.md#current-d441)
+
+A child started by `spawn` or `parallel for` inherits the handler bindings
+active at launch. When the child installs a new binding, it changes only
+that child's handler stack. The capture restrictions also apply to an
+already constructed handler installed around the launch.
+[D80](decisions/06-concurrency.md#current-d80) · [D441](decisions/06-concurrency.md#current-d441).
 
 Use `spawn consume` or `detach consume` to transfer tracked ownership to the
 child at launch. After the transfer, using the original binding is an
@@ -158,6 +178,11 @@ For a user-defined `#share` type, the compiler checks protection of
 shared mutable state along every access path, including methods exposed
 through protocols. The following rules for lock-protected fields apply
 to `Mutex`.
+
+Oracle 0.1.15 checks explicitly lock-protected fields. For an ordinary
+mutable field, a user-defined `#share` annotation can let a mutable capture
+through without establishing synchronization.
+[Oracle limitation](../docs/plans/296-spec-findings.md#27-передача-через-канал-и-неопределённость-маркера).
 
 A protected field belongs to the lock of a particular object instance.
 The association is inferred only when the same receiver has exactly one
@@ -234,6 +259,22 @@ succeeds and the scope completes normally, ownership passes to the caller.
 [Timeout and success test](https://github.com/nv-lang/nova/blob/af3a06ce5962df1976bde3b2dd95cd50e35e2edc/spec_tests/conformance/standalone/supervised_tail_consume_release.nv) ·
 [Child failure test](https://github.com/nv-lang/nova/blob/af3a06ce5962df1976bde3b2dd95cd50e35e2edc/spec_tests/conformance/standalone/supervised_tail_consume_release_child_fail.nv).
 
+In Oracle 0.1.15, the caller's failure handler can begin before
+cleanup of the tail resource when the join reports a child's failure.
+[Oracle limitation](../docs/plans/296-spec-findings.md#26-очистка-результата-при-отказе-дочернего-файбера).
+
+When failures compete for escalation, the first failure of the highest
+rank becomes primary. Induced sibling cancellations and failures handled
+with `Stop` are excluded from `suppressed()`. Other distinct secondary
+failures are reported in spawn order.
+
+A `Supervisor` handler can choose `Stop` to let the scope continue without
+escalating that child's failure, or `Escalate` to request sibling cancellation
+and propagate the primary failure after joining. The handler may raise a
+failure, which enters primary selection. The handler may neither suspend
+nor use `interrupt`.
+[D414](decisions/06-concurrency.md#current-d414) · [D416](decisions/06-concurrency.md#current-d416).
+
 Suspending a fiber lets the runtime run other fibers.
 [D14](decisions/06-concurrency.md#current-d14)
 
@@ -242,11 +283,15 @@ Suspending a fiber lets the runtime run other fibers.
 `Channel[T].new(capacity)` returns a pair
 `(ChanWriter[T], ChanReader[T])`. `Chan[T].new(capacity)` from
 `std.concurrency.nvchan` returns a pair with fields `.tx` and `.rx`.
-Both constructors require positive capacity.
-`send` transfers ownership of the value and waits for space in a
-full buffer. If the channel is closed, `send` returns `false`. `recv()` returns
+Both constructors require positive capacity. In Oracle 0.1.15, built-in `ChanWriter[T].send`
+consumes its argument. `ChanTx[T].send` copies the value and may retain
+aliases reachable through it. The same ownership rules apply to send arms
+in `select`. Either send waits for space in a full buffer and returns
+`false` on a closed channel. `recv()` returns
 `Some(value)` for a received value and `None` once the closed buffer
-is empty. An operation that completed before a cancel was observed
+is empty. For a built-in endpoint with an explicit element type `T`,
+`send` and `try_send` require a compatible value, and `recv` and
+`try_recv` return `Option[T]`. An operation that completed before a cancel was observed
 returns its result: `recv` hands over a value that was already copied in,
 `send` returns `true` once the receiver has taken the value, and in
 `select` only a fired arm outranks the cancel.
@@ -267,7 +312,22 @@ and empty. An `_ = rx` arm accepts either result. If no operation
 is ready, a default arm `_ => { … }` runs immediately when present.
 [D79](decisions/06-concurrency.md#current-d79) → [D94](decisions/06-concurrency.md#current-d94) → [D414](decisions/06-concurrency.md#current-d414)
 
-The deprecation plan is recorded in [D510](decisions/06-concurrency.md#current-d510).
+Use `tx.send(value) => { … }` for a send arm. A false `if` guard
+disables its arm. When no enabled arm is ready and no default is present,
+`select` waits if an arm can still complete. If every channel operation
+is exhausted, `select` panics with `select: all channels closed`. With no default, a lone
+`None` arm also panics on a closed channel with values left in its buffer.
+[D94](decisions/06-concurrency.md#current-d94) · [D414](decisions/06-concurrency.md#current-d414).
+
+In Oracle 0.1.15, a built-in channel's lone `Some` arm with a false
+guard can keep waiting on an open channel. When the channel closes,
+a lone guarded `None` arm that is already waiting can fire with a
+nonempty buffer, leaving the value in the channel. With
+`std.concurrency.nvchan`, the implementation panics with
+`select: no enabled arm` if all guards are false and there is no default.
+[Oracle limitations](../docs/plans/296-spec-findings.md#29-условие-и-закрытие-в-одиночной-ветке-select).
+
+See the draft migration plan in [D510](decisions/06-concurrency.md#current-d510).
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_channel_example.nv -->
 
@@ -290,6 +350,63 @@ fn main() Io -> () {
     }
 }
 ```
+
+## Synchronization and memory ordering
+
+`Mutex` provides mutual exclusion, `RwLock` admits multiple readers or
+one writer, and `ReentrantMutex` allows the same fiber to lock again.
+On contention, blocking acquisition suspends the fiber. By default
+`Mutex` grants the lock in FIFO order and `RwLock` prioritizes writers. `Mutex` and
+`RwLock` operations can use a `ro` receiver. When acquisition returns
+an owned guard, its cleanup releases the lock or semaphore permit.
+[D169](decisions/06-concurrency.md#current-d169) · [D174](decisions/06-concurrency.md#current-d174).
+
+`Semaphore` distributes permits. `Barrier` begins a new round when
+the required number of participants meet. `CountDownLatch` opens at zero;
+further decrements leave the count at zero. `Condvar.wait` requires a
+held mutex, releases it while entering the wait and reacquires it before
+returning normally. Notification alone does not reacquire the lock.
+Check the predicate after returning in a loop, or use `wait_until`.
+[D170](decisions/06-concurrency.md#current-d170).
+
+After successful single initialization, `Once` publishes completion
+and `OnceCell` and `Lazy` publish the value to subsequent readers.
+The delivery and cleanup section describes cancellation during initialization.
+[D171](decisions/06-concurrency.md#current-d171).
+
+Atomic operations without explicit ordering use `SeqCst`. A paired
+`Release` and `Acquire` establish happens-before. `Relaxed` provides
+atomicity of the operation; `fence(Relaxed)` imposes no ordering.
+Loads reject `Release` and `AcqRel`, and stores reject `Acquire` and
+`AcqRel`. The compiler checks literal orderings and the runtime checks
+dynamic values.
+[D167](decisions/06-concurrency.md#current-d167) · [D168](decisions/06-concurrency.md#current-d168).
+
+For integer and Boolean atomics, `compare_exchange` and
+`compare_exchange_weak` return `Ok(())` on replacement and `Err(actual)`
+with the observed value on failure. The weak operation may fail even
+if the observed and expected values agree. Failure ordering cannot
+be `Release` or `AcqRel`. The machine-word atomics are `AtomicInt`
+and `AtomicUint`.
+[D425](decisions/06-concurrency.md#current-d425) · [D426](decisions/06-concurrency.md#current-d426).
+
+## Thread pool limits
+
+A positive argument to `runtime.init(n)` sets the worker limit.
+Otherwise the runtime uses `NOVA_MAXPROCS`, then the available processor
+count. An invalid environment setting triggers a diagnostic and automatic
+detection. The limit ranges from 1 to 1024. `runtime.maxprocs()` reports
+the limit and `runtime.worker_count()` reports the number of running
+workers. `NOVA_BLOCKING_THREADS` sets the blocking pool limit, which
+defaults to 64.
+
+The pools are required to add threads on demand up to their limits.
+A wait for capacity is cancellable and counts against the scope deadline.
+Preparing a thread leaves timers, cancellation and work on existing workers
+free to proceed. In Oracle 0.1.15, the M:N pool can already be materialized to
+the configured size on entry to user `main`.
+[D136](decisions/06-concurrency.md#current-d136) · [D502](decisions/06-concurrency.md#current-d502) ·
+[Oracle limitation](../docs/plans/296-spec-findings.md#25-предел-и-материализация-пула).
 
 ## Parking and waking a fiber
 
