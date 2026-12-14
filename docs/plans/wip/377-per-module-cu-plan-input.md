@@ -133,7 +133,7 @@
 
 ## Базовая линия для сравнения (замеры нити, Selectel, 3 круга, медианы)
 
-Canopus `14061a6`, Nova `7e35f8dd1`, clang 18.1.3, loadavg-гейт 2,8:
+Canopus `canopus@14061a6`, Nova `7e35f8dd1`, clang 18.1.3, loadavg-гейт 2,8:
 
 | Вариант | clean | repeat (без изменений) |
 |---|---:|---:|
