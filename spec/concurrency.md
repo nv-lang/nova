@@ -269,14 +269,15 @@ succeeds and the scope completes normally, ownership passes to the caller.
 
 In Oracle 0.1.15, the caller's failure handler can begin before
 cleanup of the tail resource when the join reports a child's failure.
-The order probes cover timeout and child failure. They leave the order
-under token cancellation unverified.
+The separate order probes observed cleanup before the handler on timeout
+and after handler entry on child failure. Cleanup order when a token cancels
+the scope after tail evaluation still needs a separate probe.
 [Order probes and Oracle limitation](../docs/plans/296-spec-findings.md#26-очистка-результата-при-отказе-дочернего-файбера).
 
-When failures compete for escalation, panic outranks user failure,
-and user failure outranks cancellation. Among failures of the highest
-rank, the first becomes primary. Induced sibling cancellations and failures handled
-with `Stop` are excluded from `suppressed()`. Other distinct secondary
+When failures compete for escalation, the ranks in descending order are
+`PANIC`, `USER` and `USER_TYPED` at the same rank, then `CANCEL`. The first
+failure at the highest rank becomes primary. `suppressed()` excludes
+induced sibling cancellations and failures handled with `Stop`. Other distinct secondary
 failures are reported in spawn order.
 
 A `Supervisor` handler can choose `Stop` to let the scope continue without
