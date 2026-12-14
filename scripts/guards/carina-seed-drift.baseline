@@ -227,3 +227,4 @@ std/src/text/regex.nv # task 172 (plan 172.14 phase 2 value ABI, D507: sums by v
 # Verified task provenance for the Oracle 0.1.15 std changes.
 std/src/concurrency/cancellation.nv # task 279 (P11, race2 competitors forbid Exclusive at the fiber boundary; seed input remains pinned)
 std/src/fs/neg/d323_file_not_consumed_neg.nv # task 672 (D432 rev-2, fallible File cleanup retains the D133 negative; seed input remains pinned)
+std/src/runtime/runtime.nv # task 2240 (V8, process shutdown moved to main exit; seed input remains pinned)
