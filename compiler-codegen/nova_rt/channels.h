@@ -2156,13 +2156,13 @@ typedef struct NovaSelectReceiveRegistration {
     size_t arm_count;
     size_t capacity;
     NovaSelectReceiveArbiter arbiter;
+    mco_coro* waiter;
     bool published;
     NovaSelectReceiveArm arms[];
 } NovaSelectReceiveRegistration;
 
 enum { NOVA_SELECT_RECEIVE_BUCKETS = 64 };
 extern NovaSelectReceiveRegistration* _nova_select_receive[NOVA_SELECT_RECEIVE_BUCKETS];
-extern nova_atomic_int _nova_select_receive_lock;
 extern uint64_t _nova_select_receive_generation;
 void nova_select_receive_register_gc_root(void);
 
@@ -2179,17 +2179,8 @@ typedef enum {
     NOVA_SELECT_RECEIVE_BUSY,
 } NovaSelectReceiveStatus;
 
-static inline void nova_select_receive_lock(void) {
-    for (;;) {
-        int32_t expected = 0;
-        if (nova_aint_cas(&_nova_select_receive_lock, &expected, 1)) return;
-        _nova_cpu_yield();
-    }
-}
-
-static inline void nova_select_receive_unlock(void) {
-    nova_aint_store(&_nova_select_receive_lock, 0);
-}
+void nova_select_receive_lock(void);
+void nova_select_receive_unlock(void);
 
 /* The caller holds the catalogue lock. A bucket contains at most one live
  * registration for a given id, regardless of its generation. */
@@ -2232,6 +2223,7 @@ static inline NovaSelectReceiveStatus nova_select_receive_open(
     registration->frame = frame;
     registration->arm_count = count;
     registration->arbiter = arbiter;
+    registration->waiter = co;
     registration->published = false;
     for (size_t i = 0; i < count; ++i) {
         registration->arms[i] = arms[i];
@@ -2367,6 +2359,7 @@ static inline NovaSelectReceiveStatus nova_select_receive_write_checked(
     NovaSelectReceiveStatus status = NOVA_SELECT_RECEIVE_STALE;
     NovaFiberQueue* scope = NULL;
     int slot = -1;
+    mco_coro* waiter = NULL;
     if (registration && registration->generation == generation) {
         status = NOVA_SELECT_RECEIVE_BAD_ARM;
         if (arm < registration->arm_count) {
@@ -2393,6 +2386,7 @@ static inline NovaSelectReceiveStatus nova_select_receive_write_checked(
                 registration->published = true;
                 scope = registration->arbiter.scope;
                 slot = registration->arbiter.slot;
+                waiter = registration->waiter;
                 __atomic_store_n(registration->arbiter.state, reserved + 1, __ATOMIC_SEQ_CST);
                 status = NOVA_SELECT_RECEIVE_OK;
             }
@@ -2402,7 +2396,7 @@ static inline NovaSelectReceiveStatus nova_select_receive_write_checked(
     /* The publishing arm remains linked under its channel mutex. Even if
      * the selector observes the result without parking, it must acquire
      * that mutex to unlink before it can retire the frame or scope slot. */
-    if (scope && slot >= 0) nova_sched_wake(scope, slot);
+    nova_sched_wake_expected(scope, slot, waiter);
     return status;
 }
 
@@ -2456,6 +2450,7 @@ static inline NovaSelectReceiveStatus nova_select_receive_close(uint64_t id, uin
             *at = registration->next;
             registration->next = NULL;
             registration->frame = NULL;
+            registration->waiter = NULL;
             registration->arbiter = (NovaSelectReceiveArbiter){0};
         }
     }

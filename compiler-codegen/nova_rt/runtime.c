@@ -1970,7 +1970,21 @@ nova_atomic_int _nova_select_pool_misses;
 
 /* Rooted slow-select catalogue shared by all generated translation units. */
 NovaSelectReceiveRegistration* _nova_select_receive[NOVA_SELECT_RECEIVE_BUCKETS];
-nova_atomic_int _nova_select_receive_lock;
+static uv_once_t select_receive_mutex_once = UV_ONCE_INIT;
+static uv_mutex_t select_receive_mutex;
+
+static void select_receive_mutex_init(void) {
+    if (uv_mutex_init(&select_receive_mutex) != 0) abort();
+}
+
+void nova_select_receive_lock(void) {
+    uv_once(&select_receive_mutex_once, select_receive_mutex_init);
+    uv_mutex_lock(&select_receive_mutex);
+}
+
+void nova_select_receive_unlock(void) {
+    uv_mutex_unlock(&select_receive_mutex);
+}
 uint64_t _nova_select_receive_generation;
 
 /* Called under the catalogue lock before its first publication. Boehm
@@ -2032,6 +2046,7 @@ nova_bool nvchan_catalogue_claim(nova_int id, nova_int gen, nova_int arm) {
 static void nvchan_catalogue_maybe_all_dead(nova_int id, nova_int gen, nova_int arm, bool count) {
     NovaFiberQueue* scope = NULL;
     int slot = -1;
+    mco_coro* waiter = NULL;
     nova_select_receive_lock();
     NovaSelectReceiveRegistration* r = *nova_select_receive_find(id);
     NovaSelectReceiveStatus status = NOVA_SELECT_RECEIVE_STALE;
@@ -2049,13 +2064,14 @@ static void nvchan_catalogue_maybe_all_dead(nova_int id, nova_int gen, nova_int 
                                                 false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {
                     scope = r->arbiter.scope;
                     slot = r->arbiter.slot;
+                    waiter = r->waiter;
                 }
             }
         }
     }
     nova_select_receive_unlock();
     nvchan_catalogue_require(status);
-    if (scope && slot >= 0) nova_sched_wake(scope, slot);
+    nova_sched_wake_expected(scope, slot, waiter);
 }
 
 nova_int nvchan_catalogue_retry(nova_int id, nova_int gen, nova_int arm) {
