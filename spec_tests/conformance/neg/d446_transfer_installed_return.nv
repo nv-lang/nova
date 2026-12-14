@@ -1,0 +1,17 @@
+// EXPECT_COMPILE_ERROR E_LOCK_TRANSFER_USE
+
+module neg.d446_transfer_installed_return
+
+import std.runtime.sync.{Mutex}
+
+#share
+type LockedBuffer value priv {
+    ro lock Mutex
+    mut state Vec[int]
+}
+
+fn install(#transfer consume entries Vec[int]) -> Vec[int] {
+    ro owner = LockedBuffer { lock: Mutex.new(), state: entries }
+    // nova:expect E_LOCK_TRANSFER_USE -- Installation transferred the buffer to the protected owner.
+    return entries
+}
