@@ -103,3 +103,17 @@
 СВЁРНУТО | 2026-12-08-rs1-wait-rules | sync_primitives.h | В4 | находок 0 | —
 СВЁРНУТО | 2026-12-08-rs1-wait-rules | sync_primitives.h | В6 | находок 0 | —
 СВЁРНУТО | 2026-12-08-rs1-wait-rules | sync.h | В4 | находок 0 | —
+СВЁРНУТО | 2026-12-08-wb-nested-join | runtime.c | В1 | находок 2 | №2260
+СВЁРНУТО | 2026-12-08-wb-nested-join | runtime.c | В7 | находок 0 | —
+СВЁРНУТО | 2026-12-08-wb-nested-join | nova_sched.h | В2 | находок 0 | —
+СВЁРНУТО | 2026-12-09-io-cancel-flag | fs.c | В5 | находок 3 | №2261
+СВЁРНУТО | 2026-12-09-io-cancel-flag | fs.c | В6 | находок 0 | —
+СВЁРНУТО | 2026-12-09-io-cancel-flag | process.c | В5 | находок 0 | —
+СВЁРНУТО | 2026-12-09-io-cancel-flag | process.c | В6 | находок 0 | —
+СВЁРНУТО | 2026-12-09-io-cancel-flag | net.c | В5 | находок 0 | —
+СВЁРНУТО | 2026-12-09-io-cancel-flag | net.c | В6 | находок 0 | —
+СВЁРНУТО | 2026-12-09-io-cancel-flag | driver.c | В2 | находок 0 | —
+СВЁРНУТО | 2026-12-08-wait-rules | sync_primitives.h | В5 | находок 4 | №2262,№2263,№2264
+СВЁРНУТО | 2026-12-08-wait-rules | sync_primitives.h | В6 | находок 0 | —
+СВЁРНУТО | 2026-12-08-wait-rules | sync_barrier.h | В5 | находок 0 | —
+СВЁРНУТО | 2026-12-08-wait-rules | sync_barrier.h | В6 | находок 0 | —
