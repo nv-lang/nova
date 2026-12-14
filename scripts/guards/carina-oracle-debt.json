@@ -211,8 +211,8 @@
     "path": "scripts/tools/novac-e1-smoke.sh",
     "pattern": "oracle-cli-call",
     "count": 3,
-    "lines_sha256": "ae6d53a5bc98fb98da8d8da784530edbf34b6fc9c1da6cdc85a33c9d31a27b2c",
-    "reason": "Existing Oracle compatibility/bootstrap diagnostic or compiler selector; not a normative expected-behavior judge.",
+    "lines_sha256": "4c0f0322e432554f66fc6bb6e97c6deee683fa517d98edd6effbbe24a6506857",
+    "reason": "Existing Oracle compatibility/bootstrap diagnostic or compiler selector; not a normative expected-behavior judge. The existing shell probe call now explicitly sets NOVA_MULTI_TU=0 so the single-C-file consumer receives the complete probe. Invocation count, executable, source and purpose are unchanged.",
     "due": "Reclassify or replace before promoting this guard to required CI; preserve separately authorized compatibility tests."
   },
   {
@@ -251,8 +251,8 @@
     "path": "scripts/tools/novac-regen-shell.sh",
     "pattern": "oracle-cli-call",
     "count": 1,
-    "lines_sha256": "42ef955773dfb0b16314da3b2dcf45c4fbcf3717f9d6f01d8a87d2e3b3654b6a",
-    "reason": "Existing Oracle compatibility/bootstrap diagnostic or compiler selector; not a normative expected-behavior judge.",
+    "lines_sha256": "3a2167f1e671ecc1c5cba3489ed90a16bf54c049ed1e358edcec18cadb38b3c9",
+    "reason": "Existing Oracle compatibility/bootstrap diagnostic or compiler selector; not a normative expected-behavior judge. The existing shell probe call now explicitly sets NOVA_MULTI_TU=0 so the single-C-file consumer receives the complete probe. Invocation count, executable, source and purpose are unchanged.",
     "due": "Reclassify or replace before promoting this guard to required CI; preserve separately authorized compatibility tests."
   },
   {
