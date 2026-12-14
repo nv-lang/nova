@@ -223,3 +223,7 @@ std/src/runtime/sync.nv # task 244 (plan 244: park/wake primitives fiber_park_un
 std/src/collections/linkedlist.nv # task 172 (plan 172.14 phase 2 value ABI, D507: sums by value across std; seed re-pins at the next Carina release)
 std/src/reflect.nv # task 172 (plan 172.14 phase 2 value ABI, D507: sums by value across std; seed re-pins at the next Carina release)
 std/src/text/regex.nv # task 172 (plan 172.14 phase 2 value ABI, D507: sums by value across std; seed re-pins at the next Carina release)
+
+# Verified task provenance for the Oracle 0.1.15 std changes.
+std/src/concurrency/cancellation.nv # task 279 (P11, race2 competitors forbid Exclusive at the fiber boundary; seed input remains pinned)
+std/src/fs/neg/d323_file_not_consumed_neg.nv # task 672 (D432 rev-2, fallible File cleanup retains the D133 negative; seed input remains pinned)
