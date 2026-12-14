@@ -15,7 +15,7 @@ type InlineValueReader value { mut total int }
 type InlineHeapReader { ro tag int }
 
 fn InlineValueReader mut @read(source InlineNumberSource) -> int {
-    @total = @total + source.amount()
+    @total += source.amount()
     @total
 }
 

@@ -68,10 +68,7 @@ fn taker(mut sem Semaphore, start ChanRx[int], result ChanTx[int]) -> () {
 }
 
 fn take(r ChanRx[int]) -> int {
-    match r.recv() {
-        Some(v) => v
-        None => -100
-    }
+    r.recv() ?? -100
 }
 
 fn main() {

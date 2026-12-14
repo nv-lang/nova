@@ -59,7 +59,7 @@ fn door_pred(fired AtomicBoolCell) -> bool {
     fired.load()
 }
 
-const SPIN_LIMIT int = 100000000
+const SPIN_LIMIT = 100000000
 
 // A direct op of a nested block's body parks under the owner coroutine's
 // real (scope, slot): the pair the parent's queue hands to the next child
@@ -102,7 +102,7 @@ fn main() {
         // on the door's own report; never a step of the order).
         mut spins = 0
         while spins < SPIN_LIMIT && park_door_peek() == 0 {
-            spins = spins + 1
+            spins += 1
         }
         // Armed before the release: A may give its slot back at once. The
         // event belongs to A's home queue, which the body does not name:
@@ -119,7 +119,7 @@ fn main() {
         }
         mut waits = 0
         while waits < SPIN_LIMIT && (park_door_peek() & 4) == 0 {
-            waits = waits + 1
+            waits += 1
         }
         ro _ = park_door_take()
         spawn { fiber_b(reports.tx) }

@@ -28,10 +28,8 @@ import std.runtime.sync.{AtomicBoolCell}
 import std.time.duration
 
 fn sleeper(ran AtomicBoolCell) -> () {
-    mut i = 0
-    while i < 100000 {
+    for i in 0..100000 {
         1000.to_millis().sleep()
-        i = i + 1
     }
     ran.store(true)
 }

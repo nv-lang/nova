@@ -48,6 +48,7 @@ fn opener(path str, entered AtomicBoolCell) Fs -> () {
     entered.store(true)
     match File.open(path.to_path()) {
         Ok(consume f) => f.close()
+        // nova:allow W_RESULT_DISCARDED -- This auxiliary I/O may fail during cancellation; the test checks the wait and loop lifetime.
         Err(_) => ()
     }
 }
@@ -55,7 +56,9 @@ fn opener(path str, entered AtomicBoolCell) Fs -> () {
 fn release_and_drain(path str) Fs Time -> () {
     // The writer end lets the stuck open(2) finish.
     match File.options().write(true).open(path.to_path()) {
+        // nova:allow W_RESULT_DISCARDED -- Closing the auxiliary FIFO writer is cleanup; the test checks the blocked reader outcome.
         Ok(consume w) => { ro _ = w.close() }
+        // nova:allow W_RESULT_DISCARDED -- This auxiliary I/O may fail during cancellation; the test checks the wait and loop lifetime.
         Err(_) => ()
     }
     // Time, the subject: the late callback of the cancelled open.
@@ -98,6 +101,7 @@ fn main() Fs Os Time -> () {
                     direct_entered = true
                     match File.open(path.to_path()) {
                         Ok(consume f) => f.close()
+                        // nova:allow W_RESULT_DISCARDED -- This auxiliary I/O may fail during cancellation; the test checks the wait and loop lifetime.
                         Err(_) => ()
                     }
                 }

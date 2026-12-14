@@ -69,7 +69,7 @@ fn main() {
         // Event: the waiter has handed out its token.
         mut spins = 0
         while spins < 100000000 && handed.load() == false {
-            spins = spins + 1
+            spins += 1
         }
         m.lock()
         park_door_arm(6)
@@ -81,7 +81,7 @@ fn main() {
         while asks < 500 && park_door_peek() == 0 {
             fiber_wake(WakeToken(tok_scope.load(), tok_slot.load()))
             1.to_millis().sleep()
-            asks = asks + 1
+            asks += 1
         }
         if asks >= 500 {
             m.unlock()
@@ -104,7 +104,7 @@ fn main() {
         mut waits = 0
         while waits < 500 && done.load() == false {
             10.to_millis().sleep()
-            waits = waits + 1
+            waits += 1
         }
         finished = done.load()
     }

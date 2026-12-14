@@ -59,10 +59,10 @@ import std.concurrency.nvchan.{Chan}
 import std.time.duration
 import std.os.{exit_process}
 
-const DOOR_HELD int = 2
-const LOCKED int = 1
-const STEP_MS int = 10000
-const WATCHDOG_MS int = 20000
+const DOOR_HELD = 2
+const LOCKED = 1
+const STEP_MS = 10000
+const WATCHDOG_MS = 20000
 
 // O: takes m first, releases on main's word.
 fn owner(m Mutex, taken ChanTx[int], release ChanRx[int]) -> () {
@@ -123,7 +123,7 @@ fn watchdog(done AtomicBoolCell) -> () {
     mut waited = 0
     while waited < WATCHDOG_MS && !done.load() {
         10.to_millis().sleep()
-        waited = waited + 10
+        waited += 10
     }
     if !done.load() {
         println("handoff LOST: a waiter never got the mutex")
@@ -170,7 +170,7 @@ fn main() {
         mut polls = 0
         while polls < STEP_MS && mutex_wait_door_peek() != DOOR_HELD {
             1.to_millis().sleep()
-            polls = polls + 1
+            polls += 1
         }
         door_seen.store(mutex_wait_door_peek() == DOOR_HELD)
         // O releases: one instruction on the word, then the queue lock B
@@ -180,7 +180,7 @@ fn main() {
         polls = 0
         while polls < STEP_MS && (mutex_state_peek(m) & LOCKED) != 0 {
             1.to_millis().sleep()
-            polls = polls + 1
+            polls += 1
         }
         word_seen.store((mutex_state_peek(m) & LOCKED) == 0)
         // B goes: it publishes and looks at a free word with H queued.
@@ -194,7 +194,7 @@ fn main() {
         mut let_second = false
         mut turns = 0
         while turns < STEP_MS && !(got_head.load() && got_second.load() && let_second && !second_in.load()) {
-            turns = turns + 1
+            turns += 1
             1.to_millis().sleep()
             match got_head_c.rx.try_recv() {
                 Some(_) => {

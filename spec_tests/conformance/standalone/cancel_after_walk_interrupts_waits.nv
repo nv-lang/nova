@@ -42,7 +42,7 @@ import std.runtime.runtime
 import std.time.duration
 import std.concurrency.nvchan.{Chan}
 
-const ROUNDS int = 150
+const ROUNDS = 150
 
 fn cv_waiter(cv Condvar, m Mutex, ran AtomicBoolCell) -> () {
     consume g = m.lock()
@@ -69,10 +69,8 @@ fn sleep_waiter(ran AtomicBoolCell) -> () {
 }
 
 fn canceller(tok CancelToken, yields int) -> () {
-    mut i = 0
-    while i < yields {
+    for i in 0..yields {
         runtime.yield()
-        i = i + 1
     }
     tok.cancel("after the walk")
 }
@@ -89,8 +87,7 @@ fn main() {
     ro started = AtomicBoolCell.new(false)
 
     consume h = held.lock()
-    mut round = 0
-    while round < ROUNDS {
+    for round in 0..ROUNDS {
         ro tok = CancelToken.new()
         ro yields = round % 3
         supervised(cancel: tok) {
@@ -101,7 +98,6 @@ fn main() {
             spawn { canceller(tok, yields) }
         }
         started.store(true)
-        round = round + 1
     }
 
     mut ok = true

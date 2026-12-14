@@ -45,7 +45,7 @@ module standalone.park_core_bare_park_ready_latch
 
 import std.runtime.sync.{park_door_arm, park_door_peek, park_door_release, AtomicBoolCell}
 
-const SPIN_LIMIT int = 100000000
+const SPIN_LIMIT = 100000000
 
 fn main() {
     ro tok = CancelToken.new()
@@ -62,7 +62,7 @@ fn main() {
         // The door has the waiter: latched, not committed.
         mut spins = 0
         while spins < SPIN_LIMIT && park_door_peek() == 0 {
-            spins = spins + 1
+            spins += 1
         }
         tok.cancel("bare-park latch probe")
         park_door_release()

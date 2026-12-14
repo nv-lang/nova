@@ -103,10 +103,7 @@ fn main() {
     }
 
     mut ok = true
-    ro answer = match answered.rx.recv() {
-        Some(v) => v
-        None => -100
-    }
+    ro answer = answered.rx.recv() ?? -100
     if ran_past.load() {
         println("VIOLATION 1: H ran past its cancelled acquire_for()")
         ok = false

@@ -26,8 +26,8 @@ import std.runtime.sync.{Mutex, RwLock, Semaphore, CountDownLatch, WaitGroup, Ba
 import std.concurrency.nvchan.{Chan}
 
 // Iterations of the longest release delay; keeps the run under a minute.
-const ROUNDS int = 4000
-const SPAN int = 300
+const ROUNDS = 4000
+const SPAN = 300
 
 // Pseudo-random delay in [0, SPAN): a Lehmer step on the round counter.
 fn jitter(seed AtomicIntCell) -> int {
@@ -37,15 +37,12 @@ fn jitter(seed AtomicIntCell) -> int {
 }
 
 fn spin(n int) -> () {
-    mut i = 0
-    while i < n {
-        i = i + 1
+    for i in 0..n {
     }
 }
 
 fn site_mutex(seed AtomicIntCell, bad AtomicIntCell) -> () {
-    mut r = 0
-    while r < ROUNDS {
+    for r in 0..ROUNDS {
         ro m = Mutex.new()
         ro entered = Chan[int].new(1)
         supervised {
@@ -68,13 +65,11 @@ fn site_mutex(seed AtomicIntCell, bad AtomicIntCell) -> () {
         } else {
             m.unlock()
         }
-        r = r + 1
     }
 }
 
 fn site_rwlock(seed AtomicIntCell, bad AtomicIntCell) -> () {
-    mut r = 0
-    while r < ROUNDS {
+    for r in 0..ROUNDS {
         ro rw = RwLock.new()
         ro entered = Chan[int].new(1)
         supervised {
@@ -96,13 +91,11 @@ fn site_rwlock(seed AtomicIntCell, bad AtomicIntCell) -> () {
         } else {
             rw.write_unlock()
         }
-        r = r + 1
     }
 }
 
 fn site_semaphore(seed AtomicIntCell, bad AtomicIntCell) -> () {
-    mut r = 0
-    while r < ROUNDS {
+    for r in 0..ROUNDS {
         mut sem = Semaphore.new(0)
         ro entered = Chan[int].new(1)
         supervised {
@@ -123,13 +116,11 @@ fn site_semaphore(seed AtomicIntCell, bad AtomicIntCell) -> () {
         if sem.available_permits() != 1 {
             bad.fetch_add(1)
         }
-        r = r + 1
     }
 }
 
 fn site_latch(seed AtomicIntCell, bad AtomicIntCell) -> () {
-    mut r = 0
-    while r < ROUNDS {
+    for r in 0..ROUNDS {
         mut latch = CountDownLatch.new(1)
         ro entered = Chan[int].new(1)
         supervised {
@@ -149,13 +140,11 @@ fn site_latch(seed AtomicIntCell, bad AtomicIntCell) -> () {
         if latch.current_count() != 0 {
             bad.fetch_add(1)
         }
-        r = r + 1
     }
 }
 
 fn site_waitgroup(seed AtomicIntCell, bad AtomicIntCell) -> () {
-    mut r = 0
-    while r < ROUNDS {
+    for r in 0..ROUNDS {
         mut wg = WaitGroup.new()
         wg.add(1)
         ro entered = Chan[int].new(1)
@@ -173,13 +162,11 @@ fn site_waitgroup(seed AtomicIntCell, bad AtomicIntCell) -> () {
                 wg.wait()
             }
         }
-        r = r + 1
     }
 }
 
 fn site_barrier(seed AtomicIntCell, bad AtomicIntCell) -> () {
-    mut r = 0
-    while r < ROUNDS {
+    for r in 0..ROUNDS {
         mut bar = Barrier.new(2)
         ro entered = Chan[int].new(1)
         supervised {
@@ -199,13 +186,11 @@ fn site_barrier(seed AtomicIntCell, bad AtomicIntCell) -> () {
         if bar.is_broken() {
             bad.fetch_add(1)
         }
-        r = r + 1
     }
 }
 
 fn site_park_until(seed AtomicIntCell, bad AtomicIntCell) -> () {
-    mut r = 0
-    while r < ROUNDS {
+    for r in 0..ROUNDS {
         ro flag = AtomicBoolCell.new(false)
         ro entered = Chan[int].new(1)
         ro token = Chan[WakeToken].new(1)
@@ -236,7 +221,6 @@ fn site_park_until(seed AtomicIntCell, bad AtomicIntCell) -> () {
         if !flag.load() {
             bad.fetch_add(1)
         }
-        r = r + 1
     }
 }
 

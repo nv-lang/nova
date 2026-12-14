@@ -55,9 +55,12 @@ fn main() {
     // by what is left to the frame: of `7, 8` the closure takes one, so the
     // frame's own read gets `8`.
     ro { tx, rx } = Channel[int].new(4)
+    // nova:allow W_RESULT_DISCARDED -- The send is a notification for this fixture; the receiver value or frame effect is asserted separately.
     excl_run(|| { ro _ = tx.send(1) })
     ro got = rx.recv()
+    // nova:allow W_RESULT_DISCARDED -- The send is a notification for this fixture; the receiver value or frame effect is asserted separately.
     excl_run(|| { ro _ = tx.send(7) })
+    // nova:allow W_RESULT_DISCARDED -- The send is a notification for this fixture; the receiver value or frame effect is asserted separately.
     excl_run(|| { ro _ = tx.send(8) })
     excl_run(|| { ro _ = rx.recv() })
     ro tail = rx.recv()

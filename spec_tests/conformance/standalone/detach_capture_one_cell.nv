@@ -40,11 +40,9 @@ type Holder {
 
 fn top(n int) Detach -> int {
     mut c = AtomicInt.new(0)
-    mut i = 0
-    while i < n {
+    for i in 0..n {
         ro _ = c.fetch_add(1)
         detach { ro _ = c.fetch_sub(1) }
-        i += 1
     }
     runtime.drain_orphans()
     return c.load()
@@ -53,11 +51,9 @@ fn top(n int) Detach -> int {
 fn nested(n int) Detach -> int {
     with Fail[int] = |_e| { 0 } {
         mut c = AtomicInt.new(0)
-        mut i = 0
-        while i < n {
+        for i in 0..n {
             ro _ = c.fetch_add(1)
             detach { ro _ = c.fetch_sub(1) }
-            i += 1
         }
         runtime.drain_orphans()
         c.load()
@@ -67,11 +63,9 @@ fn nested(n int) Detach -> int {
 fn record(n int) Detach -> int {
     with Fail[int] = |_e| { 0 } {
         mut h = Holder { v: AtomicInt.new(0) }
-        mut i = 0
-        while i < n {
+        for i in 0..n {
             ro _ = h.v.fetch_add(1)
             detach { ro _ = h.v.fetch_sub(1) }
-            i += 1
         }
         runtime.drain_orphans()
         h.v.load()
@@ -84,14 +78,13 @@ fn spawnbody(n int) Detach -> int {
     supervised {
         spawn {
             mut c = AtomicInt.new(0)
-            mut i = 0
-            while i < n {
+            for i in 0..n {
                 ro _ = c.fetch_add(1)
                 detach {
                     ro _ = c.fetch_sub(1)
+                    // nova:allow W_RESULT_DISCARDED -- The send is a notification for this fixture; the receiver value or frame effect is asserted separately.
                     ro _ = ack.tx.send(1)
                 }
-                i += 1
             }
             mut k = 0
             while k < n {
@@ -100,6 +93,7 @@ fn spawnbody(n int) Detach -> int {
                     None => { k = n }
                 }
             }
+            // nova:allow W_RESULT_DISCARDED -- The send is a notification for this fixture; the receiver value or frame effect is asserted separately.
             ro _ = res.tx.send(c.load())
         }
     }
@@ -111,21 +105,18 @@ fn spawnbody(n int) Detach -> int {
 
 fn looplocal(n int) Detach -> int {
     ro ack = Chan[int].new(n)
-    mut i = 0
-    while i < n {
+    for i in 0..n {
         mut c = AtomicInt.new(100)
         ro _ = c.fetch_add(i)
+        // nova:allow W_RESULT_DISCARDED -- The send is a notification for this fixture; the receiver value or frame effect is asserted separately.
         detach { ro _ = ack.tx.send(c.load()) }
-        i += 1
     }
     mut s = 0
-    mut k = 0
-    while k < n {
+    for k in 0..n {
         match ack.rx.recv() {
             Some(v) => { s += v }
             None => { }
         }
-        k += 1
     }
     runtime.drain_orphans()
     return s

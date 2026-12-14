@@ -31,10 +31,7 @@ fn party(mut bar Barrier, result ChanTx[int]) -> () {
 }
 
 fn take(r ChanRx[int]) -> int {
-    match r.recv() {
-        Some(v) => v
-        None => -100
-    }
+    r.recv() ?? -100
 }
 
 fn main() {
@@ -45,8 +42,7 @@ fn main() {
     ro r3 = Chan[int].new(1)
 
     mut ok = true
-    mut round = 0
-    while round < 2 {
+    for round in 0..2 {
         supervised {
             spawn { party(bar, r0.tx) }
             spawn { party(bar, r1.tx) }
@@ -65,7 +61,6 @@ fn main() {
             println("VIOLATION 3: the barrier broke in a clean round")
             ok = false
         }
-        round = round + 1
     }
 
     if ok {

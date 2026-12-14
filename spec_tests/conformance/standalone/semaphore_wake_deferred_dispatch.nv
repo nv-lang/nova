@@ -61,7 +61,7 @@ fn controller(held AtomicBoolCell, arrived AtomicBoolCell) -> () {
     mut waits = 0
     while waits < 2000 && wake_hold_door_peek() != 2 {
         1.to_millis().sleep()
-        waits = waits + 1
+        waits += 1
     }
     held.store(wake_hold_door_peek() == 2)
     // The subject: this long the waker is held under its lock.
@@ -87,7 +87,7 @@ fn main() {
         mut waits = 0
         while waits < 2000 && sem_waiter_count(s) == 0 {
             1.to_millis().sleep()
-            waits = waits + 1
+            waits += 1
         }
         // The wake is won under s's lock; the door holds this thread
         // right after it, before the unlock.

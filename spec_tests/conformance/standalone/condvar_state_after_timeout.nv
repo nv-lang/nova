@@ -98,30 +98,18 @@ fn main() {
     }
 
     mut ok = true
-    ro a1 = match r1.rx.recv() {
-        Some(v) => v
-        None => -100
-    }
-    ro a2 = match r2.rx.recv() {
-        Some(v) => v
-        None => -100
-    }
+    ro a1 = r1.rx.recv() ?? -100
+    ro a2 = r2.rx.recv() ?? -100
     if a1 != 1 || a2 != 1 {
         println("VIOLATION 1: wait_for answered ${a1}, ${a2}, expected 1, 1 (TimedOut)")
         ok = false
     }
-    ro c = match checked.rx.recv() {
-        Some(v) => v
-        None => 0
-    }
+    ro c = checked.rx.recv() ?? 0
     if c != 1 {
         println("VIOLATION 2: m was not lockable after the timed-out waits")
         ok = false
     }
-    ro r = match r3.rx.recv() {
-        Some(v) => v
-        None => -100
-    }
+    ro r = r3.rx.recv() ?? -100
     if r != 1 {
         println("VIOLATION 3: the later waiter answered ${r}, expected 1 (Notified)")
         ok = false

@@ -112,18 +112,12 @@ fn main() {
         println("VIOLATION 1: W ran past its cancelled cv.wait()")
         ok = false
     }
-    ro c = match checked.rx.recv() {
-        Some(v) => v
-        None => 0
-    }
+    ro c = checked.rx.recv() ?? 0
     if c != 1 || !lockable.load() {
         println("VIOLATION 2: the mutex was not lockable after the cancelled wait")
         ok = false
     }
-    ro r = match result.rx.recv() {
-        Some(v) => v
-        None => -100
-    }
+    ro r = result.rx.recv() ?? -100
     if r != 1 {
         println("VIOLATION 3: the later waiter answered ${r}, expected 1 (Notified)")
         ok = false

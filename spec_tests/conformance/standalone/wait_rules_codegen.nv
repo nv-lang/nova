@@ -60,6 +60,7 @@ fn wr_recv_one(rx ChanReader[int], done ChanWriter[int]) -> () {
 }
 
 fn wr_send_four(tx ChanWriter[int]) -> () {
+    // nova:allow W_RESULT_DISCARDED -- The send is a notification for this fixture; the receiver value or frame effect is asserted separately.
     ro _ = tx.send(4)
 }
 

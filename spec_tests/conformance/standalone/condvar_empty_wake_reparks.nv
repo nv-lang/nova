@@ -44,14 +44,8 @@ fn waiter(m Mutex, mut cv Condvar, token ChanTx[int], returned AtomicBoolCell) -
 }
 
 fn waker(m Mutex, mut cv Condvar, token ChanRx[int], returned AtomicBoolCell, empty_won AtomicBoolCell) -> () {
-    ro sc = match token.recv() {
-        Some(v) => v
-        None => 0
-    }
-    ro sl = match token.recv() {
-        Some(v) => v
-        None => -1
-    }
+    ro sc = token.recv() ?? 0
+    ro sl = token.recv() ?? -1
     // Room for A to park in the wait.
     100.to_millis().sleep()
     fiber_wake(WakeToken(sc, sl))

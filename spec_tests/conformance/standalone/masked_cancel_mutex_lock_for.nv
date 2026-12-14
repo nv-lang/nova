@@ -57,7 +57,7 @@ fn Shield consume @cleanup(_outcome ScopeOutcome) -> () => {
 
 // Room for A's worker to take the cancel wake before the unlock. Not a
 // step of the order: on a fixed runtime the queue cannot change there.
-const SPIN_LIMIT int = 200000
+const SPIN_LIMIT = 200000
 
 fn waiter_a(m Mutex, released AtomicBoolCell, early AtomicBoolCell, done AtomicBoolCell, timed_out AtomicBoolCell, ready ChanTx[int], go_a ChanRx[int], gate ChanRx[int], resume ChanRx[int], ran_past AtomicBoolCell) -> () {
     consume s = Shield { m, released, early, done, timed_out, ready, go_a } {
@@ -126,13 +126,11 @@ fn main() {
     }
     tok.cancel("masked cancel probe")
     // Only an unlock dequeues a waiter: the queue may not change here.
-    mut spins = 0
-    while spins < SPIN_LIMIT {
+    for spins in 0..SPIN_LIMIT {
         if mutex_waiter_count(m) < queued {
             shrank.store(true)
             break
         }
-        spins = spins + 1
     }
             go.tx.send(1)
             // Room for A to finish its cleanup; the token is already there
