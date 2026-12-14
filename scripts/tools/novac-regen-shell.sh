@@ -110,7 +110,8 @@ emit_for() {
     mkdir -p "$ART"
     ART_NATIVE="$ART"
     command -v cygpath >/dev/null 2>&1 && ART_NATIVE=$(cygpath -w "$ART")
-    NOVA_TARGET_OS="$_os" TEMP="$ART_NATIVE" TMPDIR="$ART_NATIVE" "$ORACLE" build "$T/shell_probe.nv" \
+    # The template needs definitions and the insertion slots in one C unit.
+    NOVA_MULTI_TU=0 NOVA_TARGET_OS="$_os" TEMP="$ART_NATIVE" TMPDIR="$ART_NATIVE" "$ORACLE" build "$T/shell_probe.nv" \
         -o "$T/probe-$_os.exe" --keep-artifacts > "$T/build-$_os.log" 2>&1 \
         || { echo "novac-regen-shell: оракул не собрал probe для $_os (копия $T/shell_probe.nv):" >&2; tail -20 "$T/build-$_os.log" >&2; exit 1; }
 
