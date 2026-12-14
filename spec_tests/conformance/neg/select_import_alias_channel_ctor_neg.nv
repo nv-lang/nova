@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_SELECT_ENDPOINT_REQUIRED
+// D94: an imported type bound as Channel shadows the intrinsic constructor.
+module neg.select_import_alias_channel_ctor_neg
+
+import std.collections.vec.{Vec as Channel}
+
+fn main() {
+    ro pair = Channel[int].new(1)
+    select {
+        // nova:expect E_SELECT_ENDPOINT_REQUIRED -- an imported Channel alias grants no intrinsic pair capability
+        pair.tx.send(8) => {}
+        _ => {}
+    }
+}

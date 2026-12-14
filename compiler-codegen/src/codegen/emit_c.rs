@@ -1341,6 +1341,7 @@ pub struct CEmitter {
     /// authoritative type source; release-`dead_code` allowed in the interim.)
     #[cfg_attr(not(debug_assertions), allow(dead_code))]
     resolved_types: std::collections::HashMap<crate::ast::ExprId, crate::types::ResolvedType>,
+    select_endpoints: std::collections::HashMap<crate::ast::ExprId, crate::types::CheckedSelectEndpoint>,
     pattern_variant_types: std::collections::HashMap<Span, String>, // №279: pattern span → sum name
     /// Plan 172.1 U.4.3: the resolved-callee channel (call-site `ExprId` → chosen
     /// callee `FnDecl` declaration `Span`) the checker populated in `f1_check_call`
@@ -3086,6 +3087,7 @@ impl CEmitter {
             proven_index_sites: std::collections::HashSet::new(),
             proven_index_sites_contract: std::collections::HashSet::new(),
             resolved_types: std::collections::HashMap::new(),
+            select_endpoints: std::collections::HashMap::new(),
             pattern_variant_types: std::collections::HashMap::new(),
             resolved_callees: std::collections::HashMap::new(),
             lock_transfer_calls: HashMap::new(),
@@ -3920,6 +3922,13 @@ impl CEmitter {
         m: &std::collections::HashMap<crate::ast::ExprId, crate::types::ResolvedType>,
     ) {
         self.resolved_types = m.clone();
+    }
+
+    pub fn set_select_endpoints(
+        &mut self,
+        facts: &std::collections::HashMap<crate::ast::ExprId, crate::types::CheckedSelectEndpoint>,
+    ) {
+        self.select_endpoints.clone_from(facts);
     }
 
     pub fn set_pattern_variant_types(&mut self, m: &std::collections::HashMap<Span, String>) { self.pattern_variant_types = m.clone(); }
@@ -54452,29 +54461,21 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     }
 
 
-    /// Plan 244 Ф.2 — the element type `T` of a `select` arm channel that is
-    /// a `std.concurrency.nvchan` `ChanRx[T]` (`recv = true`) / `ChanTx[T]`
-    /// (`recv = false`). `None` for the intrinsic `Channel` and anything
-    /// else. Keyed on the checker's resolved type of the channel expression
-    /// (D315), never on a C-type string.
-    fn nvchan_select_arm(&self, chan: &crate::ast::Expr, recv: bool) -> Option<crate::types::ResolvedType> {
-        if !chan.id.is_set() {
-            return None;
+    /// Consume the checked endpoint decision. A missing fact is a driver
+    /// wiring error, never permission to reclassify by a simple type name.
+    fn checked_select_endpoint(
+        &self, chan: &crate::ast::Expr, recv: bool,
+    ) -> Result<&crate::types::CheckedSelectEndpoint, String> {
+        use crate::types::{SelectEndpointDirection as Direction, SelectEndpointFamily as Family};
+        let fact = self.select_endpoints.get(&chan.id)
+            .ok_or("select: missing checked endpoint fact")?;
+        let direction = if recv { Direction::Recv } else { Direction::Send };
+        if fact.direction != direction
+            || (fact.family == Family::Nvchan) != fact.declaration.is_some()
+        {
+            return Err("select: inconsistent checked endpoint fact".into());
         }
-        let crate::types::ResolvedType::Named { name, args, .. } = self.resolved_types.get(&chan.id)? else {
-            return None;
-        };
-        // `ChanRx`/`ChanTx` are the nvchan names by design (the module header
-        // explains why they are not `ChanReader`/`ChanWriter`); the resolved
-        // type carries no module path.
-        let want = if recv { "ChanRx" } else { "ChanTx" };
-        if name != want {
-            return None;
-        }
-        match args.as_slice() {
-            [element] => Some(element.clone()),
-            _ => None,
-        }
+        Ok(fact)
     }
 
     /// Emit `select { ... }` expression --- D94.
@@ -54488,15 +54489,15 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         let channel_arms: Vec<&crate::ast::SelectArm> = arms.iter()
             .filter(|a| !matches!(a.op, SelectOp::Default))
             .collect();
-        let nvchan: Vec<Option<crate::types::ResolvedType>> = channel_arms.iter()
+        let endpoints: Vec<crate::types::CheckedSelectEndpoint> = channel_arms.iter()
             .map(|a| match &a.op {
-                SelectOp::Recv { chan, .. } => self.nvchan_select_arm(chan, true),
-                SelectOp::Send { chan, .. } => self.nvchan_select_arm(chan, false),
-                SelectOp::Default => None,
+                SelectOp::Recv { chan, .. } => self.checked_select_endpoint(chan, true).map(Clone::clone),
+                SelectOp::Send { chan, .. } => self.checked_select_endpoint(chan, false).map(Clone::clone),
+                SelectOp::Default => unreachable!(),
             })
-            .collect();
-        if nvchan.iter().any(Option::is_some) {
-            if nvchan.iter().any(Option::is_none) {
+            .collect::<Result<_, _>>()?;
+        if endpoints.iter().any(|e| e.family == crate::types::SelectEndpointFamily::Nvchan) {
+            if endpoints.iter().any(|e| e.family != crate::types::SelectEndpointFamily::Nvchan) {
                 return Err("select: a `std.concurrency.nvchan` channel arm cannot be mixed with a `Channel` arm in one select".to_string());
             }
             return self.emit_select_nvchan(arms);
@@ -54963,12 +54964,17 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     continue;
                 }
             };
-            let element = self.nvchan_select_arm(expr, recv)
-                .ok_or("select: incompatible channel arm")?;
+            let endpoint = self.checked_select_endpoint(expr, recv)?;
+            if endpoint.family != crate::types::SelectEndpointFamily::Nvchan {
+                return Err("select: incompatible checked endpoint family".into());
+            }
+            let element = endpoint.element.clone();
             let element_c = self.resolved_type_to_c(&element)?;
-            let chan_rt = self.resolved_types.get(&expr.id).cloned()
-                .ok_or("select: channel expression has no resolved type")?;
-            let chan_c = self.resolved_type_to_c(&chan_rt)?;
+            // The checked fact proves the endpoint and its element. Its
+            // declared alias may have a different C spelling from the
+            // canonical endpoint instance; use the expression's already
+            // selected representation for the temporary that receives it.
+            let chan_c = self.infer_expr_c_type(expr);
             let value_c = self.emit_expr(expr)?;
             let channel = self.fresh_tmp_named("sel_ch");
             self.line(&format!("{chan_c} {channel} = {value_c};"));
