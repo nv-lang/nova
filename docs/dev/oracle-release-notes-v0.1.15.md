@@ -85,6 +85,15 @@ language and standard library APIs can still change.
   the later wait, including through nested timed scopes. A ready result that
   wins before cancellation retains its existing priority (D408, V6).
 
+## Known issues
+
+Concurrent shutdown and nvchan progress investigations remain open; there is
+no validated general workaround. Strict-effect closure checking and some
+cleanup obligations also retain documented limitations. The
+[readable candidate limitation reference](https://github.com/nv-lang/nova/blob/cd70b9b888482cf5e26136302962147b212481c5/docs/releases/oracle-0.1.15-known-issues.md)
+lists the conditions, symptoms, available workarounds and outstanding scope
+decisions. This draft does not waive those release gates.
+
 ## Artifacts
 
 - Expected from the tag's two packaging workflows:
