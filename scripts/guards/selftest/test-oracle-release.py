@@ -575,6 +575,46 @@ else:
     bad("без токена: код %d, вывод %s" % (rc, (out + err).strip()[:300]))
 CASES += 1
 
+class NormalizesMissingTag(GitHub):
+    """Model the observed draft PATCH reset when tag_name is omitted."""
+    def __init__(self):
+        super().__init__()
+        self.identities = []
+
+    def __call__(self, request, timeout=None):
+        import urllib.parse
+        path = urllib.parse.urlsplit(request.full_url).path
+        metadata = request.get_method() in ("POST", "PATCH") and (
+            path.endswith("/releases") or re.search(r"/releases/\d+$", path))
+        sent = json.loads(request.data) if metadata else {}
+        if metadata:
+            self.identities.append((sent.get("tag_name"), sent.get("target_commitish")))
+        reply = super().__call__(request, timeout)
+        if metadata and request.get_method() == "PATCH" and "tag_name" not in sent:
+            release = next(r for r in self.releases if r["id"] == int(path.rsplit("/", 1)[1]))
+            release["tag_name"] = "untagged-server-generated"
+            return Reply(json.dumps(public([release])[0]))
+        return reply
+
+
+for reused in (False, True):
+    gh = NormalizesMissingTag(); fresh_runs(gh)
+    if reused:
+        gh.next_id += 1
+        gh.releases.append({"id": gh.next_id, "tag_name": TAG, "name": "old title", "body": "old body",
+                            "draft": True, "prerelease": True, "assets": [],
+                            "upload_url": "https://uploads.github.com/repos/%s/releases/%d/assets{?name,label}"
+                                          % (REPO, gh.next_id)})
+    rc, _, _ = case("explicit tag identity through %s publication" % ("reused" if reused else "fresh"),
+                    ATTACH + ["--publish"], 0, "published with both archives", gh,
+                    tempfile.mkdtemp(prefix="test-oracle-release."))
+    if rc == 0 and release_of(gh)["tag_name"] == TAG and gh.identities and all(
+            pair == (TAG, SOURCE_SHA) for pair in gh.identities):
+        ok("every create/update/publish request binds the annotated tag and source")
+    else:
+        bad("release metadata request lost tag/source identity: %r" % gh.identities)
+
+
 if FAILED == 0:
     print("селфтест oracle-release: " + str(CASES) + "/" + str(CASES) + " ok")
     sys.exit(0)

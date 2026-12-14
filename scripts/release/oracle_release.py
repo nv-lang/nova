@@ -70,8 +70,10 @@
 # run failed, an archive is missing, GitHub refused, or the guard was not
 # green); 2 -- no verdict (no token, no answer).
 #
-# NOT MEASURED ON A REAL DRAFT: no draft release exists to run this against;
-# the first live measurement is the 0.1.15 draft. Selftest, on a stub:
+# LIVE DRAFT: the 0.1.15 draft passed the real asset guard. Reuse exposed
+# GitHub resetting a draft tag when PATCH omitted tag_name. Every metadata
+# request now binds tag_name and target_commitish explicitly; response checks
+# and before/after-publication asset guards remain mandatory. Offline control:
 # scripts/guards/selftest/test-oracle-release.py.
 """Release chain for oracle-v* tags: both archives and a common SHA256SUMS into
 one draft release, the release-platforms guard on the real draft, publication
@@ -326,13 +328,14 @@ def attach(repo, tag, source_sha, directory, publish, repo_root):
     created = release is None
     if created:
         release = api("POST", "/repos/%s/releases" % REPO,
-                      {"tag_name": tag, "name": title, "body": body,
+                      {"tag_name": tag, "target_commitish": source_sha, "name": title, "body": body,
                        "draft": True, "prerelease": True})
         print("%s: draft release %s created for %s" % (NAME, release["id"], tag))
     else:
         print("%s: reusing draft release %s of %s" % (NAME, release["id"], tag))
         release = api("PATCH", "/repos/%s/releases/%s" % (REPO, release["id"]),
-                      {"name": title, "body": body, "draft": True, "prerelease": True})
+                      {"tag_name": tag, "target_commitish": source_sha,
+                       "name": title, "body": body, "draft": True, "prerelease": True})
 
     checked_draft(release, tag, title, body)
 
@@ -374,7 +377,8 @@ def attach(repo, tag, source_sha, directory, publish, repo_root):
               % (NAME, tag))
         return
     checked_published(api("PATCH", "/repos/%s/releases/%s" % (REPO, release["id"]),
-                          {"draft": False, "prerelease": True, "name": title, "body": body}),
+                          {"tag_name": tag, "target_commitish": source_sha,
+                           "draft": False, "prerelease": True, "name": title, "body": body}),
                       tag, title, body)
     checked_published(api("GET", "/repos/%s/releases/%s" % (REPO, release["id"])),
                       tag, title, body)
