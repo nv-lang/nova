@@ -563,6 +563,8 @@ fn countdown(n int) -> int
 A `lemma` establishes a fact for verification. Put the lemma and the
 function that uses `apply` in the same module.
 
+<!-- contract-example: double-lemma -->
+
 ```nova
 lemma double_lemma(x int)
     ensures result == x * 2
@@ -571,6 +573,8 @@ lemma double_lemma(x int)
 
 The `apply` statement injects the postcondition of a lemma as a fact
 into the current SMT context. This lets you chain lemma results:
+
+<!-- contract-context: double-lemma -->
 
 ```nova
 #verify
@@ -601,6 +605,8 @@ the `requires`/`ensures` contracts but not the implementation.
 This prevents matching-loop divergence in recursive functions and
 gives control over which callers get access to the body-level proof:
 
+<!-- contract-example: opaque-double -->
+
 ```nova
 // REQUIRES_SMT_BACKEND z3
 
@@ -614,8 +620,10 @@ fn double(x int) -> int
 Without `reveal`, a caller can only use the declared `ensures`
 (result ≥ 0), not that `result == x * 2`:
 
+<!-- contract-context: opaque-double -->
+
 ```nova
-// EXPECT_COMPILE_ERROR contract violation
+// EXPECT_COMPILE_ERROR contract violation in `caller_no_reveal`
 
 #verify
 fn caller_no_reveal(n int) -> int
@@ -631,6 +639,8 @@ fn caller_no_reveal(n int) -> int
 `reveal fn_name` injects the body axiom of an `#opaque` function into
 the current SMT scope. After `reveal`, the solver can use the full
 body for proofs in that function:
+
+<!-- contract-context: opaque-double -->
 
 ```nova
 // REQUIRES_SMT_BACKEND z3

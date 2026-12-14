@@ -575,6 +575,8 @@ fn countdown(n int) -> int
 `lemma` устанавливает факт для верификации. Поместите лемму
 и функцию с `apply` в один модуль.
 
+<!-- contract-example: double-lemma -->
+
 ```nova
 lemma double_lemma(x int)
     ensures result == x * 2
@@ -583,6 +585,8 @@ lemma double_lemma(x int)
 
 Оператор `apply` инжектирует постусловие леммы как факт в текущий
 SMT-контекст. Позволяет выстраивать цепочки результатов лемм:
+
+<!-- contract-context: double-lemma -->
 
 ```nova
 #verify
@@ -614,6 +618,8 @@ fn double_with_lemma(n int) -> int
 рекурсивных функциях и даёт контроль над тем, какие вызывающие стороны
 получают доступ к доказательству на уровне тела:
 
+<!-- contract-example: opaque-double -->
+
 ```nova
 // REQUIRES_SMT_BACKEND z3
 
@@ -627,8 +633,10 @@ fn double(x int) -> int
 Без `reveal` вызывающая сторона может использовать только задекларированный
 `ensures` (result ≥ 0), но не то, что `result == x * 2`:
 
+<!-- contract-context: opaque-double -->
+
 ```nova
-// EXPECT_COMPILE_ERROR contract violation
+// EXPECT_COMPILE_ERROR contract violation in `caller_no_reveal`
 
 #verify
 fn caller_no_reveal(n int) -> int
@@ -644,6 +652,8 @@ fn caller_no_reveal(n int) -> int
 `reveal fn_name` инжектирует аксиому тела `#opaque`-функции в текущую
 SMT-область. После `reveal` решатель может использовать полное тело для
 доказательств в этой функции:
+
+<!-- contract-context: opaque-double -->
 
 ```nova
 // REQUIRES_SMT_BACKEND z3

@@ -26,7 +26,7 @@ module tour.hello
 
 fn add(a int, b int) -> int => a + b
 
-fn main() {
+fn main() Io {
     ro name = "Nova"                 // inferred: str
     mut count int = 0                // explicit type, still inferred-friendly
     count = count + 1
@@ -70,7 +70,7 @@ fn first[T](xs []T) -> Option[T] {
     if xs.len() == 0 { None } else { Some(xs[0]) }
 }
 
-fn main() {
+fn main() Io {
     ro p = Point { x: 1.0, y: 2.0 }
     println("p = (${p.x}, ${p.y})")
 
@@ -128,7 +128,7 @@ fn Box @size() -> int => @items.len()
 
 fn sum_sizes[T Sized](a T, b T) -> int => a.size() + b.size()
 
-fn main() {
+fn main() Io {
     mut c = Counter { n: 0 }
     c.inc()
     c.inc()
@@ -175,7 +175,7 @@ fn area(s Shape) -> f64 => match s {
     Square(a) => a * a
 }
 
-fn main() {
+fn main() Io {
     println("describe(0)=${describe(0)} describe(5)=${describe(5)} describe(-3)=${describe(-3)}")
     println("area(Circle(2.0))=${area(Circle(2.0))}")
 
@@ -229,7 +229,7 @@ fn parse_two(a str, b str) -> Result[int, ParseErr] {
     Ok(x + y)
 }
 
-fn main() {
+fn main() Io {
     match parse_two("3", "4") {
         Ok(sum)  => println("sum = ${sum}")
         Err(_e)  => println("parse failed")
@@ -289,7 +289,7 @@ fn count_three() Counter -> int {
     a + b + c
 }
 
-fn main() {
+fn main() Io {
     mut state = 0
     with Counter = effect Counter {
         next() -> int {
@@ -307,17 +307,13 @@ fn main() {
 total = 6
 ```
 
-## 7. Ownership: consume, defer, auto-`@cleanup` (D432 — new this release)
+## 7. Ownership and cleanup
 
-A `consume`-typed binding is ownership-tracked. Historically (D133) it had
-to be consumed **exactly once**, or the compiler rejected the program —
-strictly linear. **D432** (new in this release) lets a `consume` type opt
-into an **affine** discipline instead: if it declares an effect-pure
-`@cleanup(outcome ScopeOutcome) -> ()`, the compiler auto-inserts a call to
-it on any exit path where the value is still live — forgetting to consume
-is no longer an error. Types without `@cleanup` keep the old strict-linear
-behavior unchanged. `defer { ... }` runs at scope exit, LIFO across
-multiple `defer`s in the same scope (D189).
+A `consume` binding requires the program to transfer or discharge
+ownership. For a single-name `consume` binding, the compiler calls an
+effect-free `@cleanup` on exit if the binding still owns the resource.
+Deferred actions run on exit in reverse order of registration.
+[Ownership and cleanup](../../spec/runtime.md#memory-and-resource-ownership)
 
 ```nova
 // consume_tour.nv — consume-params/bindings, defer, auto-`@cleanup` (D432).
@@ -329,7 +325,7 @@ type Resource consume { id int }
 
 // A type with an effect-pure `@cleanup` shifts from linear (must-consume)
 // to affine (may-forget) — the compiler auto-inserts `@cleanup(outcome)` on
-// any dangling exit path (D432, new in this release). Without `@cleanup`,
+// any dangling exit path (D432). Without `@cleanup`,
 // forgetting to consume is a compile error (D133) — that's the strict form.
 fn Resource consume @cleanup(_outcome ScopeOutcome) -> () {
     ()
@@ -339,7 +335,7 @@ fn Resource consume @close() -> () { () }
 
 fn make(id int) -> Resource => { id }
 
-fn main() {
+fn main() Io {
     // `defer { ... }` runs at scope exit, LIFO for multiple defers (D189).
     {
         defer { println("first defer registered, runs LAST") }
@@ -353,8 +349,8 @@ fn main() {
 // auto-cleanup covers it) — before D432 this was a D133 compile error.
 test "D432: bare consume-let never touched still compiles + runs" {
     consume r = make(1)
-    ro _id = r.id
-    assert(_id == 1)
+    ro id = r.id
+    assert(id == 1)
 }
 
 // Explicit consume still works exactly as before D432 (strict linear form).
@@ -374,22 +370,15 @@ first defer registered, runs LAST
 explicit-consume demo below
 ```
 
-`nova test` on the same file: `PASS: 2  FAIL: 0`.
+Run the two test blocks with `nova test examples/tour/consume_tour.nv --jobs 1`.
 
 ## 8. Concurrency: spawn, parallel for, supervised, channels
 
-There is no `async fn`, no `.await`, no `Future<T>`. `Time` appearing in a
-function's signature is the only marker that it touches the clock —
-concurrency is structured, not a separate async dialect. `spawn` inside a
-`supervised` block starts a fire-and-forget fiber; `supervised(deadline:)`
-gives that block a shared deadline, and a spawn that misses it is
-genuinely cancelled, not left running with its result discarded.
-`parallel for` fans out homogeneous work and collects results into a
-`[]T` in order. `Channel[T].new(cap)` returns a capability-split
-`{ tx, rx }` pair. This is the same shape as
-[`examples/mini_aggregator.nv`](../../examples/mini_aggregator.nv) (see
-[quickstart.md](quickstart.md)) and the flagship
-[`examples/flagship/aggregator`](../../examples/flagship/aggregator) demo.
+`spawn` starts a child fiber, and `supervised` joins its children.
+A `supervised(deadline:)` deadline covers the entire body and its
+children. `parallel for` collects results in completion order.
+The built-in `Channel[T].new(cap)` returns a pair of send and
+receive endpoints. [Concurrency](../../spec/concurrency.md)
 
 ```nova
 // concurrency.nv — spawn, parallel for, supervised(deadline:), channels.
@@ -407,7 +396,7 @@ fn probe(latency_ms int, deadline Monotonic) Time -> str {
     with Fail[TimeoutError] = |_e| { timed_out.store(true) } {
         supervised(deadline: deadline) {
             spawn {
-                Time.sleep(latency_ms)
+                latency_ms.to_millis().sleep()
                 ro _ = tx.try_send(true)
             }
         }
@@ -423,7 +412,7 @@ fn probe(latency_ms int, deadline Monotonic) Time -> str {
 }
 
 // `parallel for` — homogeneous fan-out: all iterations start at once,
-// results collected into a []T in order.
+// results collected into a []T in completion order.
 fn fan_out(latencies []int, deadline Monotonic) Time -> []str {
     ro outcomes = parallel for i int in 0..latencies.len() {
         probe(latencies[i], deadline)
@@ -431,7 +420,7 @@ fn fan_out(latencies []int, deadline Monotonic) Time -> []str {
     outcomes
 }
 
-fn main() Time {
+fn main() Time Io {
     ro latencies []int = [10, 20, 300]   // ms; last one misses the budget
     ro t0 = Monotonic.now()
     ro deadline = t0 + 60.to_millis()
@@ -465,10 +454,10 @@ map-literal `[k: v, ...]` constructs a `HashMap[K, V]` directly (D108).
 // collections_tour.nv — Vec ([]T is a syntactic alias), HashMap, iterators.
 module tour.collections_tour
 
-import std.collections.hashmap.{HashMap}
+import std.collections.hash_map.{HashMap}
 import std.collections.vec_iter
 
-fn main() {
+fn main() Io {
     // `[]T` is a syntactic alias for `Vec[T]` — methods work directly, no
     // `.iter()` needed to call adapters like `.filter()`/`.count()`.
     ro xs []int = []int.of(1, 2, 3, 4, 5, 6, 7, 8)
@@ -511,7 +500,7 @@ Debug but stays bare under Display; `int`/`bool` look the same either way.
 // strings_tour.nv — `${}` interpolation, Display vs Debug format-spec `:?`.
 module tour.strings_tour
 
-fn main() {
+fn main() Io {
     ro name = "Nova"
     ro n = 42
     // Plain interpolation routes through Display (@display) — bare values.
@@ -584,7 +573,7 @@ module tour.modules_tour
 
 import nova_examples.tour.greeter.{greet, shout}
 
-fn main() {
+fn main() Io {
     ro g = greet("Nova")
     println(g.text)
     println(shout(g))
@@ -624,7 +613,7 @@ module tour.ffi_tour
 // even though both are `void*` on the C side.
 type FileHandle { ro value *() }
 
-fn main() {
+fn main() Io {
     // NULL literal — bitwise-zero opaque pointer.
     ro nothing *() = (0 as *())
 
