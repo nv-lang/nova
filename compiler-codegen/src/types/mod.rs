@@ -951,6 +951,22 @@ mod resolved_type_tests {
 /// на одном receiver-type, free-functions с разными signatures, разные
 /// `From[X]`). Резолв на call-site по argument-types — ответственность
 /// codegen / bound-checker.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SelectEndpointFamily { Builtin, Nvchan }
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SelectEndpointDirection { Recv, Send }
+
+/// A select endpoint resolved by the checker. The std declaration span is
+/// carried across to codegen; a matching simple name is never a substitute.
+#[derive(Clone, Debug)]
+pub struct CheckedSelectEndpoint {
+    pub family: SelectEndpointFamily,
+    pub direction: SelectEndpointDirection,
+    pub declaration: Option<Span>, // None only for the intrinsic Channel capability.
+    pub element: ResolvedType,
+}
+
 #[derive(Debug, Default)]
 pub struct ModuleEnv {
     pub types: HashMap<String, TypeDecl>,
@@ -978,6 +994,7 @@ pub struct ModuleEnv {
     /// (`infer_expr_c_type`, §0/§1). Part 2 seeds LITERALS via `number_exprs`; the
     /// checker annotates the rest in U.4.2+.
     pub resolved_types: HashMap<crate::ast::ExprId, ResolvedType>,
+    pub select_endpoints: HashMap<crate::ast::ExprId, CheckedSelectEndpoint>,
     /// №279 [M-nested-err-pattern-shared-variant-wrong-enum-tag]: per-pattern
     /// resolved-SUM-NAME channel (bare `Pattern::Variant`'s own `span` → the
     /// Nova sum type's simple name resolved structurally against the
@@ -2255,6 +2272,7 @@ fn check_module_impl(
     // Plan 172.1 U.4.4(b): lift the checker-side resolved-type channel; the pipeline merges
     // it OVER the number_exprs seed (main.rs / test_runner).
     env.resolved_types = type_check_ctx.resolved_types_buf.take();
+    env.select_endpoints = type_check_ctx.select_endpoints_buf.take();
     // №279: lift the pattern-variant resolved-sum-name channel (mirrors resolved_types).
     env.pattern_variant_types = type_check_ctx.pattern_variant_types_buf.take();
     // №658: lift the bare-variant-ctor channel (mirrors pattern_variant_types).
@@ -4352,6 +4370,9 @@ struct TypeCheckCtx<'a> {
     file_imports: HashMap<crate::diag::FileId, Vec<Vec<String>>>,
     /// #1097: (import path, item name) of every unaliased selective import item, per file.
     file_fn_imports: HashMap<crate::diag::FileId, Vec<(Vec<String>, String)>>,
+    /// A selective import or module alias that binds the written name
+    /// `Channel` in this file. `Channel.new` is intrinsic only without it.
+    channel_name_imports: HashSet<crate::diag::FileId>,
     /// #1419: alias references rewritten by `alpha_rename` (`Module::import_alias_refs`).
     import_alias_refs: HashMap<Span, crate::ast::ImportAliasRef>,
     /// Registry 221.1 #2057: `Module::wide_int_spans` -- integer tokens written
@@ -4633,6 +4654,7 @@ struct TypeCheckCtx<'a> {
     /// `infer_expr_c_type` `_=>nova_int` fallback bugs (§0/§1; e.g. a `bool` var legacy typed
     /// as `nova_int`). Verified by full regress (the divergence set is bounded — U.4.4-prep.b audit).
     resolved_types_buf: std::cell::RefCell<HashMap<crate::ast::ExprId, ResolvedType>>,
+    select_endpoints_buf: std::cell::RefCell<HashMap<crate::ast::ExprId, CheckedSelectEndpoint>>,
     /// Registry #1384: one flag per loop the walk is inside, innermost last --
     /// "a `break` targeting this loop was seen". A `break` has no label, so it
     /// always targets the innermost loop. Read by `f1_loop_body` to type a
@@ -5585,7 +5607,18 @@ impl<'a> TypeCheckCtx<'a> {
                 *ret = None;
             }
         }
-        TypeCheckCtx { arity, entry_type_files, sig, synth_methods, blanket_method_names, module_const_names, types: TypeTable::new(types, colliding_type_names.clone()), const_types, assoc_const_types, coerce_pairs, generic_coerce_patterns, current_coerce_decl_span: std::cell::RefCell::new(None), variant_owners, file_local_types, file_imports, file_fn_imports, import_alias_refs: module.import_alias_refs.clone(), wide_int_spans: module.wide_int_spans.clone(), file_paths,
+        let imports_channel_name = |imports: &[Import]| imports.iter().any(|imp| {
+            imp.alias.as_deref() == Some("Channel")
+                || imp.items.as_ref().is_some_and(|items| items.iter().any(|it| {
+                    it.alias.as_deref().unwrap_or(it.name.as_str()) == "Channel"
+                }))
+        });
+        let mut channel_name_imports = HashSet::new();
+        if imports_channel_name(&module.imports) { channel_name_imports.insert(MAIN_FILE_ID); }
+        for pf in &module.peer_files {
+            if imports_channel_name(&pf.imports) { channel_name_imports.insert(pf.file_id); }
+        }
+        TypeCheckCtx { arity, entry_type_files, sig, synth_methods, blanket_method_names, module_const_names, types: TypeTable::new(types, colliding_type_names.clone()), const_types, assoc_const_types, coerce_pairs, generic_coerce_patterns, current_coerce_decl_span: std::cell::RefCell::new(None), variant_owners, file_local_types, file_imports, file_fn_imports, channel_name_imports, import_alias_refs: module.import_alias_refs.clone(), wide_int_spans: module.wide_int_spans.clone(), file_paths,
             colliding_type_names, imported_modules,
             current_file: std::cell::Cell::new(None),
             bound_walk_depth: std::cell::Cell::new(0),
@@ -5633,6 +5666,7 @@ impl<'a> TypeCheckCtx<'a> {
             node_substs: std::cell::RefCell::new(HashMap::new()),
             // Plan 172.1 U.4.4(b): empty checker-side resolved-type channel.
             resolved_types_buf: std::cell::RefCell::new(HashMap::new()),
+            select_endpoints_buf: std::cell::RefCell::new(HashMap::new()),
             f1_loop_breaks: std::cell::RefCell::new(Vec::new()),
             // №279: empty pattern-variant resolved-sum-name channel; filled
             // during the check walk.
@@ -10668,6 +10702,17 @@ impl<'a> TypeCheckCtx<'a> {
                 // восстановление TypeRef через resolved_to_typeref_tp (TypeParam(n)
                 // → Named{n} — при потреблении заново пометит mark_type_params).
                 if let Some(name) = pattern_simple_name(&d.pattern) {
+                    // The intrinsic constructor returns a runtime pair, not a
+                    // Nova declaration. Keep its origin in the checker scope so
+                    // `.tx`/`.rx` can be resolved without trusting a field's
+                    // spelling on an arbitrary user record.
+                    let intrinsic_pair = (d.ty.is_none()
+                        && self.select_intrinsic_channel_new(&d.value, scope))
+                        .then(|| TypeRef::Named {
+                            path: vec!["<intrinsic-channel-pair>".to_string()],
+                            generics: channel_new_turbofish_elem(&d.value).into_iter().collect(),
+                            span: d.value.span,
+                        });
                     // Plan 196.2 CAP-A (a) — chained-receiver scope propagation:
                     // for a METHOD-CALL RHS (`let m = v.iter().map(f)`), the CHANNEL
                     // (`infer_method_call_channel_type`, materialized into
@@ -10690,7 +10735,8 @@ impl<'a> TypeCheckCtx<'a> {
                     } else {
                         None
                     };
-                    match d.ty.clone()
+                    match intrinsic_pair
+                        .or_else(|| d.ty.clone())
                         .or(chain_ty)
                         .or_else(|| self.infer_expr_type(&d.value, scope))
                         .or_else(|| {
@@ -11299,28 +11345,157 @@ impl<'a> TypeCheckCtx<'a> {
         }
     }
 
-    /// Plan 244 Ф.2 — the family of a `select` arm's channel: `Some(true)` for
-    /// `std.concurrency.nvchan` (`ChanRx`/`ChanTx`, by the module that
-    /// declares the type), `Some(false)` for the intrinsic `Channel`
-    /// (`ChanReader`/`ChanWriter`), `None` for anything else or when the
-    /// type is not known here.
-    fn select_channel_is_nvchan(&self, chan: &Expr, scope: &HashMap<String, TypeRef>) -> Option<bool> {
-        let ty = self.infer_expr_type(chan, scope)?;
-        let (receiver, _) = generic_args(&ty)?;
-        if receiver == "ChanReader" || receiver == "ChanWriter" {
-            return Some(false);
+    /// Resolve a type reference by its written module path. A qualified name
+    /// must never fall back to the same-named local declaration.
+    fn select_type_decl_at(&self, path: &[String], at: Span) -> Option<&'a TypeDecl> {
+        let name = path.last()?;
+        if path.len() == 1 {
+            return self.fn_type_decl_at(name, at);
         }
-        if receiver != "ChanRx" && receiver != "ChanTx" {
-            return None;
-        }
-        let decl = self.types_get_for_file(&receiver, chan.span.file_id)?;
+        let qualifier = &path[..path.len() - 1];
         let modules = self.file_modules.borrow();
-        let module = modules.get(&decl.span.file_id)?;
-        Some(matches!(
-            module.as_slice(),
-            [concurrency, nvchan] | [_, concurrency, nvchan]
-                if concurrency == "concurrency" && nvchan == "nvchan"
-        ))
+        let mut matches = self.file_local_types.iter().filter_map(|(file, types)| {
+            let module = modules.get(file)?;
+            let qualified = module.as_slice() == qualifier
+                || (qualifier.first().is_some_and(|s| s == "std")
+                    && module.as_slice() == &qualifier[1..]);
+            qualified.then(|| types.get(name).copied()).flatten()
+        });
+        let decl = matches.next()?;
+        matches.next().is_none().then_some(decl)
+    }
+
+    /// The spelling `Channel[T].new` identifies the intrinsic only after
+    /// normal value/type shadowing has ruled out a user declaration.
+    fn select_intrinsic_channel_new(
+        &self, value: &Expr, scope: &HashMap<String, TypeRef>,
+    ) -> bool {
+        is_channel_new_call(value)
+            && !scope.contains_key("Channel")
+            && !scope.contains_key(&local_shadow_key("Channel"))
+            && !self.has_visible_module_value("Channel", value.span)
+            && !self.channel_name_imports.contains(&value.span.file_id)
+            && self.select_type_decl_at(&["Channel".to_string()], value.span).is_none()
+    }
+
+    /// D94 / Plan 244: resolve aliases by declaration identity before judging the endpoint family.
+    /// Alias definitions form a declaration graph. Repeated *instantiations*
+    /// of an acyclic definition are harmless (`Id[Wrap[int]]` expands Id twice);
+    /// only a back edge between definitions is recursive. The existing generic
+    /// alias helpers use fixed depth guards (8/16) rather than a complete cycle
+    /// test, so this endpoint resolver checks its reachable graph explicitly.
+    fn select_alias_graph_acyclic(
+        &self, td: &TypeDecl, active: &mut HashSet<Span>, done: &mut HashSet<Span>,
+    ) -> bool {
+        let TypeDeclKind::Alias(inner) = &td.kind else { return true };
+        if done.contains(&td.span) { return true; }
+        if !active.insert(td.span) { return false; }
+        let params: HashSet<&str> = td.generics.iter().map(|g| g.name.as_str()).collect();
+        let ok = self.select_alias_refs_acyclic(inner, &params, active, done);
+        active.remove(&td.span);
+        if ok { done.insert(td.span); }
+        ok
+    }
+
+    fn select_alias_refs_acyclic(
+        &self, ty: &TypeRef, params: &HashSet<&str>,
+        active: &mut HashSet<Span>, done: &mut HashSet<Span>,
+    ) -> bool {
+        match ty {
+            TypeRef::Named { path, generics, span } => {
+                if path.len() == 1 && params.contains(path[0].as_str()) {
+                    return true;
+                }
+                let Some(td) = self.select_type_decl_at(path, *span) else { return true };
+                if !matches!(&td.kind, TypeDeclKind::Alias(_)) {
+                    // A resolved terminal type (including ChanRx[T]) ends
+                    // endpoint-family discovery. Its element may contain
+                    // aliases, but they do not choose this select's family.
+                    return true;
+                }
+                self.select_alias_graph_acyclic(td, active, done)
+                    && generics.iter().all(|arg| self.select_alias_refs_acyclic(arg, params, active, done))
+            }
+            TypeRef::Array(inner, _) | TypeRef::FixedArray(_, inner, _)
+            | TypeRef::Readonly(inner, _) | TypeRef::Mut(inner, _)
+            | TypeRef::Uninit(inner, _) | TypeRef::Pointer(inner, _)
+            | TypeRef::Ref(inner, _) => self.select_alias_refs_acyclic(inner, params, active, done),
+            TypeRef::Tuple(items, _) =>
+                items.iter().all(|item| self.select_alias_refs_acyclic(item, params, active, done)),
+            TypeRef::Func { params: inputs, effects, return_type, forbid, .. } =>
+                inputs.iter().chain(effects).chain(forbid)
+                    .all(|item| self.select_alias_refs_acyclic(item, params, active, done))
+                    && return_type.as_deref().is_none_or(|ret|
+                        self.select_alias_refs_acyclic(ret, params, active, done)),
+            // Neither form can expand to a channel endpoint; their nested
+            // schemas are checked by the normal type walker.
+            TypeRef::Protocol { .. } | TypeRef::Unit(_) => true,
+        }
+    }
+
+    fn select_endpoint(
+        &self, chan: &Expr, direction: SelectEndpointDirection,
+        gs: &GenericScope, scope: &HashMap<String, TypeRef>,
+    ) -> Option<CheckedSelectEndpoint> {
+        let mut ty = self.infer_expr_type(chan, scope)?;
+        let mut active = HashSet::new();
+        let mut done = HashSet::new();
+        loop {
+            let named = match ty.clone() {
+                TypeRef::Readonly(inner, _) | TypeRef::Mut(inner, _) => {
+                    ty = *inner;
+                    continue;
+                }
+                TypeRef::Named { path, generics, span } =>
+                    (path, generics, span),
+                _ => return None,
+            };
+            let (path, args, at) = named;
+            let name = path.last()?;
+            let decl = self.select_type_decl_at(&path, at);
+            if let Some(td) = decl {
+                if let TypeDeclKind::Alias(inner) = &td.kind {
+                    if td.generics.len() != args.len() { return None; }
+                    if !self.select_alias_graph_acyclic(td, &mut active, &mut done) { return None; }
+                    let subst = td.generics.iter().zip(&args)
+                        .map(|(g, arg)| (g.name.clone(), arg.clone()))
+                        .collect();
+                    ty = subst_typeref(inner, &subst);
+                    continue;
+                }
+            }
+            if args.len() != 1 { return None; }
+            let intrinsic = match direction {
+                SelectEndpointDirection::Recv => "ChanReader",
+                SelectEndpointDirection::Send => "ChanWriter",
+            };
+            let nvchan = match direction {
+                SelectEndpointDirection::Recv => "ChanRx",
+                SelectEndpointDirection::Send => "ChanTx",
+            };
+            let (family, declaration) = if path.len() == 1 && name == intrinsic && decl.is_none() {
+                (SelectEndpointFamily::Builtin, None)
+            } else if name == nvchan {
+                let decl = decl?;
+                let std_source = self.stdlib_files.get(&decl.span.file_id)?;
+                if std_source.as_path() != std::path::Path::new("concurrency/nvchan.nv") {
+                    return None;
+                }
+                let modules = self.file_modules.borrow();
+                let module = modules.get(&decl.span.file_id)?;
+                if !matches!(module.as_slice(),
+                    [concurrency, nvchan] | [_, concurrency, nvchan]
+                        if concurrency == "concurrency" && nvchan == "nvchan")
+                { return None; }
+                (SelectEndpointFamily::Nvchan, Some(decl.span))
+            } else {
+                return None;
+            };
+            return Some(CheckedSelectEndpoint {
+                family, direction, declaration,
+                element: Self::mark_type_params(ResolvedType::from_type_ref(&args[0]), gs),
+            });
+        }
     }
 
     fn f1_expr(
@@ -15010,33 +15185,7 @@ impl<'a> TypeCheckCtx<'a> {
                 // (`ChanRx`/`ChanTx`) or the intrinsic `Channel`
                 // (`ChanReader`/`ChanWriter`). Refused here, with a code,
                 // where it used to die in the emitter.
-                let mut first_family: Option<bool> = None;
-                for arm in arms {
-                    let family = match &arm.op {
-                        SelectOp::Recv { chan, .. } | SelectOp::Send { chan, .. } => {
-                            Some((chan, self.select_channel_is_nvchan(chan, scope)))
-                        }
-                        SelectOp::Default => None,
-                    };
-                    if let Some((chan, Some(is_nvchan))) = family {
-                        match first_family {
-                            None => first_family = Some(is_nvchan),
-                            Some(first) => {
-                                if first != is_nvchan {
-                                    errors.push(Diagnostic::new(
-                                        "[E_SELECT_CHANNEL_FAMILIES] `select` cannot mix \
-                                         `std.concurrency.nvchan` channels (`ChanRx`/`ChanTx`) \
-                                         with the intrinsic `Channel` (`ChanReader`/`ChanWriter`): \
-                                         one `select` has one arbiter. Use channels of one family \
-                                         in a `select`. [Plan 244 Ф.2]"
-                                            .to_string(),
-                                        chan.span,
-                                    ));
-                                }
-                            }
-                        }
-                    }
-                }
+                let mut first_family: Option<SelectEndpointFamily> = None;
                 for arm in arms {
                     match &arm.op {
                         SelectOp::Recv { chan, .. } => {
@@ -15047,6 +15196,36 @@ impl<'a> TypeCheckCtx<'a> {
                             self.f1_expr(value, gs, scope, errors);
                         }
                         SelectOp::Default => {}
+                    }
+                    // Resolve after the ordinary expression walk has produced
+                    // call/generic-return annotations for this target.
+                    let target = match &arm.op {
+                        SelectOp::Recv { chan, .. } => Some((chan, SelectEndpointDirection::Recv)),
+                        SelectOp::Send { chan, .. } => Some((chan, SelectEndpointDirection::Send)),
+                        SelectOp::Default => None,
+                    };
+                    if let Some((chan, direction)) = target {
+                        if let Some(endpoint) = self.select_endpoint(chan, direction, gs, scope)
+                            .filter(|_| chan.id.is_set())
+                        {
+                            match first_family {
+                                None => first_family = Some(endpoint.family),
+                                Some(first) if first != endpoint.family => errors.push(Diagnostic::new(
+                                    "[E_SELECT_CHANNEL_FAMILIES] `select` cannot mix \
+                                     `std.concurrency.nvchan` channels (`ChanRx`/`ChanTx`) \
+                                     with the intrinsic `Channel` (`ChanReader`/`ChanWriter`): \
+                                     one `select` has one arbiter. Use channels of one family \
+                                     in a `select`. [Plan 244 Ф.2]".to_string(), chan.span)),
+                                _ => {}
+                            }
+                            self.select_endpoints_buf.borrow_mut().insert(chan.id, endpoint);
+                        } else {
+                            errors.push(Diagnostic::new(
+                                "[E_SELECT_ENDPOINT_REQUIRED] `select` arm requires a resolved \
+                                 built-in Channel endpoint or a ChanRx/ChanTx declared by \
+                                 std.concurrency.nvchan in the matching receive/send direction"
+                                    .to_string(), chan.span));
+                        }
                     }
                     if let Some(g) = &arm.guard {
                         self.f1_expr(g, gs, scope, errors);
@@ -28235,6 +28414,20 @@ impl<'a> TypeCheckCtx<'a> {
                     }
                 }
                 let obj_tr = self.infer_expr_type(obj, scope)?;
+                if let TypeRef::Named { path, generics, .. } = &obj_tr {
+                    if path.as_slice() == ["<intrinsic-channel-pair>"] {
+                        let endpoint = match name.as_str() {
+                            "tx" => "ChanWriter",
+                            "rx" => "ChanReader",
+                            _ => return None,
+                        };
+                        return Some(TypeRef::Named {
+                            path: vec![endpoint.to_string()],
+                            generics: generics.clone(),
+                            span: expr.span,
+                        });
+                    }
+                }
                 // 172.1.2: позиционное tuple-поле `t.0` / `t.1` — элемент кортежа.
                 if let TypeRef::Tuple(tys, _) = &obj_tr {
                     if let Ok(ix) = name.parse::<usize>() {

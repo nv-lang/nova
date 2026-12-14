@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// D94: the checked endpoint fact belongs to this imported generic body.
+module select_endpoint_imported_generic.providers
+
+import std.concurrency.nvchan.{ChanRx}
+
+fn pick[T](rx ChanRx[T]) -> T {
+    select {
+        Some(value) = rx => { return value }
+    }
+    panic("imported select: closed before receiving")
+}

@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_SELECT_ENDPOINT_REQUIRED
+// D94: only a resolved channel endpoint declaration grants select rights.
+module neg.select_foreign_endpoint_neg
+
+type ChanRx[T] { value T }
+type NotChannel[T] { value T }
+type ChanReader[T] { value T }
+
+fn main() {
+    ro same_name ChanRx[int] = { value: 7 }
+    select {
+        // nova:expect E_SELECT_ENDPOINT_REQUIRED -- a foreign value record named ChanRx is not std.concurrency.nvchan.ChanRx
+        Some(v) = same_name => { assert(v == 7) }
+        _ => {}
+    }
+    ro other NotChannel[int] = { value: 9 }
+    select {
+        // nova:expect E_SELECT_ENDPOINT_REQUIRED -- a non-channel record cannot receive in select
+        Some(v) = other => { assert(v == 9) }
+        _ => {}
+    }
+    ro builtin_name ChanReader[int] = { value: 11 }
+    select {
+        // nova:expect E_SELECT_ENDPOINT_REQUIRED -- a foreign ChanReader declaration is not the intrinsic Channel endpoint
+        Some(v) = builtin_name => { assert(v == 11) }
+        _ => {}
+    }
+}

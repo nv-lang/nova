@@ -159,6 +159,7 @@ pub fn run(opts: BenchRunOpts) -> Result<i32> {
     emitter.set_proven_index_sites(&bench_env.proven_index_sites);
     emitter.set_proven_index_sites_contract(&bench_env.proven_index_sites_contract);
     emitter.set_resolved_types(&bench_env.resolved_types);
+    emitter.set_select_endpoints(&bench_env.select_endpoints);
     emitter.set_pattern_variant_types(&bench_env.pattern_variant_types);
     emitter.set_resolved_variant_ctors(&bench_env.resolved_variant_ctors);
     emitter.set_resolved_callees(&bench_env.resolved_callees);
@@ -455,6 +456,7 @@ pub fn compile_for_profile(opts: &BenchRunOpts) -> Result<std::path::PathBuf> {
     emitter.set_proven_index_sites(&bench_env.proven_index_sites);
     emitter.set_proven_index_sites_contract(&bench_env.proven_index_sites_contract);
     emitter.set_resolved_types(&bench_env.resolved_types);
+    emitter.set_select_endpoints(&bench_env.select_endpoints);
     emitter.set_pattern_variant_types(&bench_env.pattern_variant_types);
     emitter.set_resolved_variant_ctors(&bench_env.resolved_variant_ctors);
     emitter.set_resolved_callees(&bench_env.resolved_callees);
