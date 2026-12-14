@@ -117,3 +117,14 @@
 СВЁРНУТО | 2026-12-08-wait-rules | sync_primitives.h | В6 | находок 0 | —
 СВЁРНУТО | 2026-12-08-wait-rules | sync_barrier.h | В5 | находок 0 | —
 СВЁРНУТО | 2026-12-08-wait-rules | sync_barrier.h | В6 | находок 0 | —
+СВЁРНУТО | 2026-12-09-cx1-codegen-once | compiler-codegen/src/codegen/emit_c.rs | В2 | находок 6 | №2265,№2266,№2267
+СВЁРНУТО | 2026-12-09-cx1-codegen-once | compiler-codegen/src/codegen/emit_c.rs | В3 | находок 0 | —
+СВЁРНУТО | 2026-12-09-cx1-codegen-once | compiler-codegen/src/codegen/emit_c.rs | В4 | находок 0 | —
+СВЁРНУТО | 2026-12-09-cx1-codegen-once | compiler-codegen/src/codegen/emit_c.rs | В5 | находок 0 | —
+СВЁРНУТО | 2026-12-09-cx1-codegen-once | compiler-codegen/src/codegen/emit_c.rs | В6 | находок 0 | —
+СВЁРНУТО | 2026-12-09-cx1-codegen-once | scripts/guards/check-vela-wait-discipline.sh | В2 | находок 0 | —
+СВЁРНУТО | 2026-12-09-windows | sync.h | В4 | находок 4 | №2268,№2269,№2270,№2271
+СВЁРНУТО | 2026-12-09-windows | sync_condvar.h | В4 | находок 0 | —
+СВЁРНУТО | 2026-12-09-windows | sync_primitives.h | В4 | находок 0 | —
+СВЁРНУТО | 2026-12-09-windows | nova_sched.h | В4 | находок 0 | —
+СВЁРНУТО | 2026-12-09-windows | fibers.h | В8 | находок 0 | —
