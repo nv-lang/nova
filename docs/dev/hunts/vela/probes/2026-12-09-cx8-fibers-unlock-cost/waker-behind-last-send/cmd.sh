@@ -12,7 +12,7 @@ DIR="$(cd "$(dirname "$0")" && pwd)"
 BIN="$(mktemp -d)"; trap 'rm -rf "$BIN"' EXIT
 export NOVA_CACHE=0 NOVA_GC_INCREMENTAL=0
 "$ROOT/nova-cli/target/release/nova" build "$DIR/waker_behind_last_send.nv" -o "$BIN/a" >/dev/null 2>&1 || { echo "проба: сборка A не удалась"; exit 1; }
-"$ROOT/nova-cli/target/release/nova" build "$DIR/../waker-behind-last-send-println/waker_behind_last_send_println.nv" -o "$BIN/b" >/dev/null 2>&1 || { echo "проба: сборка B не удалась"; exit 1; }
+"$ROOT/nova-cli/target/release/nova" build "$DIR/waker_behind_last_send_println.nv" -o "$BIN/b" >/dev/null 2>&1 || { echo "проба: сборка B не удалась"; exit 1; }
 fact=0
 for mp in 1 2 4 0; do
   ha=0; okb=0
