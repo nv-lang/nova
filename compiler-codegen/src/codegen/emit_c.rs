@@ -68036,26 +68036,6 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             }
             return chosen;
         }
-        // Channel 6i (2026-07-04): bare `None` в flow-позиции (let без аннотации
-        // `mut best = None` — expected отсутствует, чекер честно молчит) —
-        // ДОСЛОВНЫЙ подъём legacy-контракта: fn-return NovaOpt_* эвристика,
-        // иначе NovaOpt_nova_int (факт NONE-WHO: вызов из emit_block_stmts
-        // Let-RHS). Канальная аннотация (expected/eq) идёт Ch2 раньше.
-        if let ExprKind::Ident(n6i) = &expr.kind {
-            if n6i == "None"
-                && !self.var_types.contains_key(n6i)
-                && self.variant_sum_by_name(n6i)
-                    .map_or(false, |(tn, fs)| fs.is_empty()
-                        && (tn == "Option" || tn == "NovaOpt_nova_int"))
-            {
-                if let Some(t) = self.current_fn_return_ty.as_ref() {
-                    if t.starts_with("NovaOpt_") {
-                        return t.clone();
-                    }
-                }
-                return "NovaOpt_nova_int".into();
-            }
-        }
         // Channel 6h (2026-07-04): ClosureLight без канальной Func-аннотации —
         // ДОСЛОВНЫЙ подъём legacy-контракта (params=nova_int дефолт без
         // контекста, ret=infer тела с seeded overrides, clos_struct_name).
@@ -68092,45 +68072,6 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // else:None→Unit); byte-identical legacy.
         if let ExprKind::If { else_: None, .. } = &expr.kind {
             return "nova_unit".to_string();
-        }
-        // Channel 6f (tally 2026-07-02): module-qualified ИМЯ ТИПА как ресивер
-        // (`raw_mem.RawMem` в `raw_mem.RawMem.copy(...)`) — namespace не значение,
-        // C-типа нет: "" (дословный legacy-ответ; метод резолвится синтаксически
-        // по recv_tn — D289-механика). Гейт: name = известный ТИП (реестры 6c),
-        // obj — чистая ident-цепочка namespace'а (root lowercase, не локал).
-        if let ExprKind::Member { obj, name } = &expr.kind {
-            if self.is_generic(name.as_str())
-                || self.generic_template(name.as_str()).is_some()
-                || self.record_schemas.contains_key(name.as_str())
-                || self.sum_schemas.contains_key(name.as_str())
-            {
-                let mut cur = obj.as_ref();
-                let ns_chain = loop {
-                    match &cur.kind {
-                        ExprKind::Member { obj: o2, .. } => cur = o2.as_ref(),
-                        ExprKind::Ident(root) => {
-                            break !self.var_types.contains_key(root)
-                                && !self.closure_param_type_overrides.borrow().contains_key(root)
-                                && !self.pattern_binding_overrides.borrow().contains_key(root)
-                                && !root.chars().next().map_or(false, |c| c.is_ascii_uppercase());
-                        }
-                        _ => break false,
-                    }
-                };
-                if ns_chain {
-                    return String::new();
-                }
-            }
-        }
-        // 172.1.2 (2026-07-04): NOVA_ID_TRACE — состояние Ident перед legacy.
-        if std::env::var_os("NOVA_ID_TRACE").is_some() {
-            if let ExprKind::Ident(n) = &expr.kind {
-                eprintln!("[ID-MISS] {} vt={} ov={} pb={} ann={}", n,
-                    self.var_types.contains_key(n),
-                    self.closure_param_type_overrides.borrow().contains_key(n),
-                    self.pattern_binding_overrides.borrow().contains_key(n),
-                    expr.id.is_set() && self.resolved_types.contains_key(&expr.id));
-            }
         }
         // Channel 6z (2026-07-04, ФИНАЛ подъёмов): остаток legacy_inner
         // перенесён ЦЕЛИКОМ ([M-172.1-lifted-legacy-arms] — поднятые армы =
@@ -68300,43 +68241,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     }
                 }
             }
-            // Plan 152.4: mirror the emit-side rewrite (~emit_c.rs:24055). A Call
-            // whose func is `Path([lazyconst, method])` is an INSTANCE method call
-            // on the lazy-static global value, NOT a static `Type.method(...)` call.
-            // UPPER_CASE binders (`ro COMPOSE_TABLE = …`, D30 SCREAMING_SNAKE_CASE)
-            // parse their `.get(k)` as `Path(["COMPOSE_TABLE","get"])`; emit_expr
-            // already rewrites this to a `Member{Ident,..}` call, but the type
-            // inference did not — so the return type fell back to a name-keyed
-            // method lookup and, when several generic instantiations of the base
-            // coexist, picked the wrong one (e.g. `NovaOpt_nova_str` for a
-            // `HashMap[int,int]` global). Rewrite to the Member form and recurse so
-            // the receiver type resolves via `var_types[lazyconst]`.
-            if let ExprKind::Call { func, args, trailing } = &expr.kind {
-                if let ExprKind::Path(parts) = &func.kind {
-                    if parts.len() == 2 && self.lazy_const_sym(func.span.file_id, &parts[0]).is_some() {
-                        let new_obj = Expr {
-                            kind: ExprKind::Ident(parts[0].clone()),
-                            span: func.span, id: crate::ast::ExprId::UNSET, debug_only: false,
-                        };
-                        let new_func = Expr {
-                            kind: ExprKind::Member {
-                                obj: Box::new(new_obj),
-                                name: parts[1].clone(),
-                            },
-                            span: func.span, id: crate::ast::ExprId::UNSET, debug_only: false,
-                        };
-                        let new_call = Expr {
-                            kind: ExprKind::Call {
-                                func: Box::new(new_func),
-                                args: args.clone(),
-                                trailing: trailing.clone(),
-                            },
-                            span: expr.span, id: crate::ast::ExprId::UNSET, debug_only: false,
-                        };
-                        return self.infer_expr_c_type(&new_call);
-                    }
-                }
-            }
+            // Call, Ident, Member, If and ClosureLight are fully handled
+            // above. Only forms that can still reach this fallback belong here.
             match &expr.kind {
                 // Plan 196 Ф.1d (prove-dead-delete, docs/plans/196-audit.md §2 rows 1-9):
                 // trace-instrumented all 9 literal arms (marker `[PROVE-DEAD-196-F1D]`,
@@ -68658,144 +68564,6 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     // explicit return type; graceful fallback avoids panic in inference-only context.
                     String::new()
                 }
-                ExprKind::Ident(name) => {
-                    // Plan 48 method-param mono: closure-param override (set by
-                    // `infer_mono_method_ret_with_args` before recursing into closure body).
-                    if let Some(ty) = self.closure_param_type_overrides.borrow().get(name) {
-                        return ty.clone();
-                    }
-                    // Plan 62.D bis-1 (2026-05-18): match-arm pattern binding
-                    // override — set by `infer_expr_c_type(ExprKind::Match)` before
-                    // recursing into arm body. Must be checked BEFORE `var_types` to
-                    // avoid leaked stale entry from a different scope (e.g. `let r =
-                    // Range...` in another test file would otherwise return
-                    // `Nova_Range*` for `r` in `match opt { Some(r) => r }`).
-                    if let Some(ty) = self.pattern_binding_overrides.borrow().get(name) {
-                        return ty.clone();
-                    }
-                    if let Some(ty) = self.var_types.get(name) {
-                        return ty.clone();
-                    }
-                    // Check if it's a unit variant (e.g. None, Err, Ok used as value).
-                    // Plan 62.A.bis Ф.2.2: registry-driven variant resolution.
-                    if let Some((type_name, fields)) = self.variant_sum_by_name(name) {
-                        if fields.is_empty() {
-                            if type_name == "Option" || type_name == "NovaOpt_nova_int" {
-                                // Plan 14 Ф.1: None infer'ится по контексту
-                                // current_fn_return_ty (если NovaOpt_<X>),
-                                // иначе legacy NovaOpt_nova_int.
-                                if name == "None" {
-                                    if let Some(t) = self.current_fn_return_ty.as_ref() {
-                                        if t.starts_with("NovaOpt_") {
-                                            return t.clone();
-                                        }
-                                    }
-                                }
-                                return "NovaOpt_nova_int".into();
-                            }
-                            return self.a4_sum_c_type(&type_name);
-                        }
-                    }
-                    // Empty-sum type name used as a value (e.g. `CharTryFromError` in
-                    // `Err(CharTryFromError)`). Empty sums emit `typedef int64_t Nova_X` — the
-                    // Ident IS the type constructor; C type = Nova_X (= int64_t).
-                    if self.sum_schemas.get(name.as_str()).map_or(false, |v| v.is_empty()) {
-                        return format!("Nova_{}", name);
-                    }
-                    // Generic type or record type used as a TurboFish base (e.g. `Vec` in
-                    // `Vec[int].new()`). The Ident itself represents the type constructor;
-                    // return `Nova_{name}*` as the erased heap-pointer C type.
-                    if self.is_generic(name.as_str())
-                        || self.generic_template(name.as_str()).is_some()
-                        || self.record_schemas.contains_key(name.as_str())
-                        || self.sum_schemas.contains_key(name.as_str())
-                    {
-                        return self.a4_sum_c_type(name);
-                    }
-                    // [M-channel-generic-elem-type] (b): `Channel` as a bare
-                    // TurboFish base (`Channel[T]` in `Channel[T].new(cap)`).
-                    // `Channel` is a compiler intrinsic — `lib.rs::
-                    // is_intrinsic_namespace` — with NO `.nv` type decl, so
-                    // it is (correctly) absent from all four registries
-                    // checked just above; the generic TurboFish-delegation
-                    // arm (`ExprKind::TurboFish{base,..} =>
-                    // self.infer_expr_c_type(base)`) recurses into THIS arm
-                    // for the bare `Ident("Channel")` regardless of which
-                    // caller reached it — not only the `Channel[T].new(cap)`
-                    // call-expr itself, but also structurally-unrelated
-                    // walks that call `infer_expr_c_type` on a `Member.obj`
-                    // sub-expression in isolation (e.g. `expr_diverges_125`'s
-                    // never-returning-method scan, which runs a divergence
-                    // pre-pass over EVERY `let`-bound call — including this
-                    // one — before codegen ever reaches `emit_call`'s
-                    // dedicated Channel.new turbofish handling). Both were
-                    // hitting the `[P67-LEGACY] Ident 'Channel' not in
-                    // var_types` ICE here. `T` is erased at the runtime
-                    // layer regardless (`Nova_ChannelPair` is a fixed,
-                    // non-generic C struct — `nova_rt/channels.h`), so the
-                    // real (non-placeholder) return type is correct and
-                    // safe to give unconditionally.
-                    if name == "Channel" {
-                        return "Nova_ChannelPair".into();
-                    }
-                    // U.1.3b Gap A (infer-половина, 2026-07-02): explicit `self` —
-                    // ресивер (parser даёт Ident("self"), не SelfAccess); тип = C-тип
-                    // receiver-параметра `nova_self` (зеркало emit-arm'а `self`).
-                    // Всплывает при inline sync-Nova-body (`self.start_won()`).
-                    if name == "self" {
-                        if let Some(t) = self.var_types.get("nova_self") {
-                            // Match the emitted by-value self read and the pointer returned by -> self.
-                            let by_ptr_value = Self::is_value_struct_ptr(&t)
-                                || Self::is_primitive_mut_recv_ptr(&t);
-                            if by_ptr_value && !self.in_recv_ptr_return_position.get() {
-                                return t.trim_end_matches('*').trim().to_string();
-                            }
-                            return t.clone().into();
-                        }
-                    }
-                    // Free-function-as-first-class-value (`ro g = leaf_double`,
-                    // `run_op(triple, x)`): a bare Ident naming a top-level user fn
-                    // used in value position. The EMIT side lowers this via
-                    // `emit_free_fn_value` (thunk + closure literal, `(void*)clos`)
-                    // whenever the fn's signature is in `user_fn_sigs`; MIRROR that
-                    // here so the inference half agrees on the erased closure C type
-                    // `void*`. Without this the checker leaves no `resolved_types`
-                    // annotation for the value-position fn ref → the arm ICE'd with
-                    // `[P67-LEGACY] Ident 'leaf_double' not in var_types`. We are past
-                    // the `var_types.get(name)` (local-var) early-return above, so
-                    // `name` is not a local binding here.
-                    if self.user_fn_sigs.contains_key(name) {
-                        return "void*".into();
-                    }
-                    // Pattern-bound or checker-annotated ident not yet in var_types
-                    // (e.g. `u` in `if Some(u) = opt { u + 1 }` when then_ty is
-                    // computed before pattern_bind_typed runs). Fall back to the
-                    // checker's resolved_types annotation for this expression.
-                    if expr.id.is_set() {
-                        if let Some(rt) = self.resolved_types.get(&expr.id) {
-                            if let Ok(c_ty) = self.resolved_type_to_c(rt) {
-                                if !c_ty.is_empty() {
-                                    return c_ty;
-                                }
-                            }
-                        }
-                    }
-                    // Module-namespace / import-alias prefix (`import … as h`;
-                    // `h.add_one(41)` parses as Member{Ident("h"), "add_one"}). A
-                    // module alias is a NAMESPACE, not a value — inferring its "type"
-                    // is meaningless. Return the empty sentinel (same as other
-                    // namespace prefixes, e.g. `bench`): the method-call inference
-                    // path treats an empty receiver type as a module-qualified free
-                    // fn and resolves the result via `fn_ret_<method>`. Placed LAST so
-                    // any real local/type/variant of the same simple name wins first.
-                    if self.imported_modules.contains(name.as_str()) {
-                        return String::new();
-                    }
-                    self.fatal_codegen_type_unknown(
-                        &format!("Ident `{}` not in var_types / not a sum-variant — unknown type", name),
-                        expr.span,
-                    )
-                }
                 // Plan 196.3 wave-2 (D239 one-window, tail-arm prune): `ExprKind::Index`
                 // REMOVED here — structurally unreachable, not just empirically 0-hit.
                 // "Channel 6k" above (~52488, `if let ExprKind::Index { obj, index } =
@@ -68813,10 +68581,6 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // now updated to reflect a single remaining (live, Channel-6k) caller.
                 // Plan 196 stage1: HandlerLit + ProtocolLit arms RETIRED (checker materializes
                 // Effect[<E>] / NovaBox_<P> → Channel 2 answers first; §0 materialize-not-rederive).
-                // Plan 172.12 §14.19 (коллапс триплификации): тело было
-                // дословной копией channel-6q — теперь единый канал.
-                ExprKind::Call { func, args, .. } =>
-                    self.infer_call_ret_c(expr, func, args),
                 ExprKind::ArrayLit(elems) => {
                     // Plan 138.1 Ф.2 (D239): an array literal is a typed `Vec[T]`
                     // value. Mirror `emit_array_lit`'s typed-Vec construction so the
@@ -68886,52 +68650,6 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     }
                     "NovaArray_nova_int*".into()
                 }
-                ExprKind::If { else_, then, .. } => {
-                    // if without else is always nova_unit
-                    if else_.is_none() {
-                        return "nova_unit".into();
-                    }
-                    // Plan 125: divergence-aware inference. If then-trailing
-                    // diverges, use else-branch type. Critical for symmetric
-                    // emit/infer (R3) — must match emit_if_expr's choice.
-                    let then_diverges = self.block_trailing_diverges(then);
-                    let then_ty = then.trailing.as_ref()
-                        .map(|e| self.infer_expr_c_type(e))
-                        .unwrap_or_else(|| "nova_unit".into());
-                    // 172.1 [M-181-ifexpr-value-materialize-codegen]: MIRROR emit_if_expr
-                    // EXACTLY (R3 emit/infer symmetry, the invariant this arm already claims).
-                    // Compute (else_diverges, else_ty) symmetrically and apply the SAME
-                    // [M-codegen-fluent-tail-if-unify] unit-domination fallback (emit_if_expr
-                    // lines ~28455-28492). Previously infer_If LACKED the fallback, so a nested
-                    // if whose emit collapses to nova_unit (fluent `-> @` tail in one branch,
-                    // unit in the sibling) was INFERRED here as the fluent pointer type; an
-                    // OUTER if reading this as its else_ty then typed its result temp as `T*`
-                    // while the nested if actually EMITS unit → `(T*)(nova_unit)` cast CC-FAIL
-                    // (base64 decode_with: `_nv_if_710 = (NovaArray_nova_byte*)(_nv_if_713)`).
-                    let (else_diverges, else_ty): (bool, String) = match else_ {
-                        Some(ElseBranch::Block(b)) => (
-                            self.block_trailing_diverges(b),
-                            b.trailing.as_ref()
-                                .map(|e| self.infer_expr_c_type(e))
-                                .unwrap_or_else(|| "nova_unit".into()),
-                        ),
-                        Some(ElseBranch::If(e)) => (
-                            self.expr_diverges_125(e),
-                            self.infer_expr_c_type(e),
-                        ),
-                        None => (false, "nova_unit".into()),
-                    };
-                    let chosen = if then_diverges { else_ty.clone() } else { then_ty.clone() };
-                    let chosen = if chosen != "nova_unit" {
-                        let then_is_unit = !then_diverges && then_ty == "nova_unit";
-                        let else_is_unit = !else_diverges && else_ty == "nova_unit";
-                        if then_is_unit || else_is_unit { "nova_unit".into() } else { chosen }
-                    } else {
-                        chosen
-                    };
-                    self.debug_if_infer_125("infer_If", then_diverges, &then_ty, &else_ty, &chosen);
-                    chosen
-                }
                 // Plan 196 Ф.2 (prove-dead-delete, docs/plans/196-audit.md §2 row 24):
                 // trace-instrumented (marker `[PROVE-DEAD-196-F2]`, env-gated
                 // `NOVA_PROVE_DEAD_196_F2`, sub-bucketed by which internal branch would
@@ -68951,176 +68669,6 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // "legacy_inner перенесён ЦЕЛИКОМ" en-masse lift, never pruned. Falls
                 // through to the wildcard `[P67-LEGACY]` panic if ever reached, same as
                 // every other proven-unreachable arm in this match.
-                ExprKind::Member { obj, name } => {
-                    // Plan 11 Ф.4: method value `@`-prefix → closure (void*).
-                    if name.starts_with('@') {
-                        return "void*".into();
-                    }
-                    // D406: qualified sum-variant access `TypeName.Variant` used as a
-                    // *value* expression (not a call). obj = Ident("TypeName"), name =
-                    // "VariantName". The whole expression has type `Nova_TypeName*` (a
-                    // heap-allocated sum-type pointer), exactly as a regular variant
-                    // constructor call does. Without this check obj_ty falls to "nova_int"
-                    // (Ident lookup finds no local variable named "TypeName") and the
-                    // binding `ro v = TypeName.Variant` gets declared as `nova_int v`,
-                    // which then breaks `v->tag` dereference in the match arm.
-                    if let ExprKind::Ident(n) = &obj.kind {
-                        if self.sum_schemas.contains_key(n.as_str())
-                            || self.sum_schema_registry.lookup_sum_schema(n).is_some()
-                        {
-                            return format!("Nova_{}*", n);
-                        }
-                    }
-                    // [M-172.1-d174] phase-safe: Ident-база без материализованного типа
-                    // (module-namespace `raw_mem.RawMem.alloc` — D289 qualified path;
-                    // pre-pass) → пустая строка, type-keyed ветки ниже не матчатся,
-                    // name-keyed продолжают работать.
-                    let obj_ty = self.recv_c_type_materialized(obj).unwrap_or_default();
-                    // Plan 60 / D117: size-accessor field-style — больше не
-                    // выводим тип в codegen-path. Field-access валится с
-                    // E_SIZE_ACCESSOR_FIELD при попытке emit (см. emit_expr
-                    // section "Plan 60 / D117"). Для type-inference fallback
-                    // на "void*" — это никогда не должно срабатывать, так как
-                    // emit_expr возвращает Err первым. Защитная сетка.
-                    if (obj_ty == "nova_str" || obj_ty.starts_with("NovaArray_"))
-                        && matches!(name.as_str(), "len" | "is_empty" | "byte_len" | "cap" | "capacity")
-                    {
-                        return "void*".into();
-                    }
-                    // Tuple field access: check element type registry first (works for void* too)
-                    if name.chars().all(|c| c.is_ascii_digit()) {
-                        let idx: usize = name.parse().unwrap_or(0);
-                        // Plan 148 Ф.4 [M-codegen-unify-tuple-repr]: recover the
-                        // element type from the mono'd struct name carried in
-                        // `obj_ty` (self-describing) OR — fallback — from the
-                        // `tuple_element_types` side-table (TupleLit temps, keyed
-                        // by Ident). The mono name is AUTHORITATIVE: it reflects the
-                        // actual C struct, whereas the side-table may carry a stale
-                        // best-effort inference recorded at the let-binding (e.g. a
-                        // tuple of closures bound as `nova_int` slots there while the
-                        // real struct is `_NovaTuple_2_6_void_p_6_void_p`). Decoding
-                        // `obj_ty` first prevents `t.0`/`t.1` collapsing to nova_int.
-                        let elem_tys: Option<Vec<String>> = Self::parse_mono_tuple_elements(&obj_ty)
-                            .or_else(|| match &obj.kind {
-                                ExprKind::Ident(var_name) => self
-                                    .tuple_element_types
-                                    .get(var_name.as_str())
-                                    .cloned(),
-                                _ => None,
-                            });
-                        if let Some(elem_tys) = elem_tys {
-                            if let Some(elem_ty) = elem_tys.get(idx) {
-                                if !elem_ty.is_empty() {
-                                    // Heap-wrapped value types are dereffed when emitted, return base type
-                                    let base = elem_ty.trim_end_matches('*');
-                                    let was_heap_wrapped = elem_ty.ends_with('*') && (
-                                        base.starts_with("_NovaTuple") || base.starts_with("NovaOpt_") || base == "nova_str"
-                                    );
-                                    if was_heap_wrapped {
-                                        return base.to_string();
-                                    }
-                                    return elem_ty.clone();
-                                }
-                            }
-                        }
-                        // Plan 115 D214 [M-115-newtype-constructor]: `.0` on a
-                        // scalar-typed value (newtype value `type X(Y)` where Y
-                        // is scalar) returns Y identity. Mirror emit_expr path:
-                        // если obj_ty — value type (not tuple), `.0` = identity.
-                        if idx == 0
-                            && !obj_ty.is_empty()
-                            && !obj_ty.starts_with("_NovaTuple")
-                            && Self::is_value_type(&obj_ty)
-                        {
-                            return obj_ty;
-                        }
-                    }
-                    // Unknown generic stub (void*): field access returns void*
-                    if obj_ty == "void*" {
-                        return "void*".into();
-                    }
-                    // D91 (Plan 21): Nova_ChannelPair field types.
-                    if obj_ty == "Nova_ChannelPair" {
-                        return match name.as_str() {
-                            "tx" => "Nova_ChanWriter*".into(),
-                            "rx" => "Nova_ChanReader*".into(),
-                            _ => "nova_int".into(),
-                        };
-                    }
-                    // Field type lookup from record schema
-                    // Plan 127.1 Ф.1: strip `const ` qualifier (return-types from
-                    // fn — `const NovaValue_X*` / `const Nova_X*`) и `NovaValue_`
-                    // prefix (D226 value-records — schema registered под bare
-                    // type name `Point`, не `NovaValue_Point`). Без NovaValue_
-                    // strip, ValueHeapPromoted-binding field-access cascaded to
-                    // `nova_int` fallback, breaking type-checked branch dispatch
-                    // (e.g. `(nova_int)(ptr_x)` instead of `(nova_f64)(ptr->x)`).
-                    let stripped_const = obj_ty
-                        .trim_start_matches("const ")
-                        .trim();
-                    let struct_name = Self::debt_strip_nova_value_tuple_prefix_or_empty(stripped_const)
-                        .trim_end_matches('*')
-                        .trim()
-                        .to_string();
-                    // For monomorphized names like "Queue____nova_int": look up concrete schema first.
-                    let base_name: &str = struct_name.split("____").next().unwrap_or(&struct_name);
-                    // 1. Concrete mono schema (registered by drain_generic_type_worklist).
-                    if let Some(schema) = self.record_schemas.get(&struct_name) {
-                        if let Some(field_ty) = schema.get(name.as_str()) {
-                            return field_ty.clone();
-                        }
-                    }
-                    // 2. Plan 48: if mono schema not yet registered (test body runs before drain),
-                    //    compute field type directly from generic_type_templates + type arg substitution.
-                    if base_name.len() < struct_name.len() {
-                        // Plan 153.2 Ф.2 (STAGE 2): depth-AWARE, registry-backed args
-                        // so a nested generic-over-source field type
-                        // (`src FilterIter[VecIter[int],int]`) binds its params
-                        // correctly instead of tearing `Nova_VecIter____nova_int_p`
-                        // into separate fragments at the inner `____`.
-                        let type_args: Vec<String> = self.debt_mono_type_args_of(&struct_name);
-                        if let Some(template) = self.generic_template(base_name).cloned() {
-                            if let crate::ast::TypeDeclKind::Record(fields) = &template.kind {
-                                if let Some(field_decl) = fields.iter().find(|f| f.name == *name) {
-                                    let subst: Vec<(String, Option<String>)> = template.generics.iter()
-                                        .zip(type_args.iter())
-                                        .map(|(g, c)| (g.name.clone(), Some(c.clone())))
-                                        .collect();
-                                    if let Some(c_ty) = self.apply_type_subst_to_ref(&field_decl.ty, &subst) {
-                                        return c_ty;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    // 3. Erased base schema fallback (void* for type-param fields).
-                    if let Some(schema) = self.record_schemas.get(base_name) {
-                        if let Some(field_ty) = schema.get(name.as_str()) {
-                            return field_ty.clone();
-                        }
-                    }
-                    // Plan 70 Cat B (intentional erasure, session 2 finding):
-                    // Member access fallback. Reached для:
-                    // (a) Tuple field access без обвязки tuple_element_types
-                    //     (call-result tuple, nested member на anon tuple) — типы
-                    //     embedded в mangled name `_NovaTuple_N_lenT_T_...`, но
-                    //     decoder отсутствует на этом code-path.
-                    // (b) Generic-record field access до mono pass (erased schema
-                    //     ещё не зарегистрирован).
-                    // (c) Type-checker-rejected access (поле не существует) —
-                    //     не reach'ит codegen.
-                    //
-                    // Strict-mode здесь требует full tuple-name decoder и pre-mono
-                    // schema registration — отдельный план. Currently low ROI:
-                    // нет observed silent miscompilation в test corpus с этим
-                    // fallback (тесты с int-тuples работают; non-int tuples используют
-                    // bound vars via tuple_element_types).
-                    //
-                    // Documented как Cat B12 в codegen-erasure-sites.md.
-                    // In phase-1c pre-scan context obj_ty may be empty/unresolved —
-                    // return empty so callers degrade to nova_unit.
-                    String::new()
-                }
                 ExprKind::ParallelFor { body, .. } => {
                     // D71 / Plan 173.1 Ф.2: array-mode when trailing exists, unit
                     // otherwise. `[]T` for ANY element type T (primitive / heap-record
@@ -69297,44 +68845,6 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         // Unknown — propagate inner type (strip pointer for consume outer)
                         inner_ty
                     }
-                }
-                // ClosureLight `|| body` / `|x| body` — infer closure struct pointer
-                // type so that `let f = || n` gets `NovaClos_vi* f` instead of
-                // `nova_int f` (which caused type mismatch when calling f() later).
-                // Params default to nova_int (no annotations); body type is inferred
-                // from the expression in the current var_types scope (zero-param
-                // closures like `|| n` work perfectly; param-capturing closures
-                // may fall back to nova_int for the body, which is conservative but safe).
-                ExprKind::ClosureLight { params, body } => {
-                    let body_expr = match body {
-                        crate::ast::ClosureBody::Expr(e) => (**e).clone(),
-                        crate::ast::ClosureBody::Block(b) => Expr::new(
-                            ExprKind::Block(b.clone()), b.span,
-                        ),
-                    };
-                    let param_c_tys: Vec<String> = params.iter()
-                        .map(|_| "nova_int".into())
-                        .collect();
-                    // Temporarily bind closure params (default nova_int) so body-inference
-                    // can resolve param idents (`x`, `acc`, etc.) — mirrors the pattern in
-                    // infer_mono_method_ret_with_args. Without this, `|x| x + 1` panics
-                    // with [P67-LEGACY] Ident x not in var_types.
-                    let mut overrides = self.closure_param_type_overrides.borrow_mut();
-                    let saved: Vec<(String, Option<String>)> = params.iter().zip(param_c_tys.iter())
-                        .map(|(p, ty)| (p.name.clone(), overrides.insert(p.name.clone(), ty.clone())))
-                        .collect();
-                    drop(overrides);
-                    let ret_c = self.infer_expr_c_type(&body_expr);
-                    let mut overrides = self.closure_param_type_overrides.borrow_mut();
-                    for (name, prev) in saved {
-                        match prev {
-                            Some(old) => { overrides.insert(name, old); }
-                            None => { overrides.remove(&name); }
-                        }
-                    }
-                    drop(overrides);
-                    let clos_struct = Self::clos_struct_name(&param_c_tys, &ret_c);
-                    format!("{}*", clos_struct)
                 }
                 // IfLet: infer from checker annotation on then-trailing (pattern binds
                 // are annotated by the checker but not yet in var_types at inference time,
