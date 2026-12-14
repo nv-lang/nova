@@ -272,6 +272,16 @@ if [ -n "${CARINA_CORPUS_ROOT:-}" ] && [ -n "${NOVAC:-}" ]; then
         corpus_std=$(cygpath -m "$corpus_std") || exit 1
     fi
     echo "carina-gate :: corpus tier — pinned world $CARINA_CORPUS_ROOT, binary $NOVAC"
+    # The pinned guards share a cache of raw check results. Fill it once with
+    # the pinned builder and compiler; each guard still evaluates its own
+    # predicate, and a missing record falls back to running the compiler.
+    export NOVAC_CHECK_CACHE="$PAR_DIR/corpus-check-cache"
+    cache_builder="$CARINA_CORPUS_ROOT/scripts/tools/novac-check-cache.sh"
+    if [ -f "$cache_builder" ]; then
+        NOVA_STD_PATH="$corpus_std" bash "$ROOT/scripts/tools/with-deadline.sh" 600 sh \
+            "$cache_builder" "$CARINA_CORPUS_ROOT" "$NOVAC_CHECK_CACHE" "$NOVAC" \
+            || echo "carina-gate :: pinned cache incomplete; guards check uncached fixtures directly"
+    fi
     for g in $CORPUS_GUARDS; do
         CORPUS_N=$((CORPUS_N + 1))
         echo "── [corpus] $g"
