@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the Plan 296 pilot. See docs/dev/spec-maintenance.md for the source format."""
+"""Check the Plan 296 pilot. See docs/dev/spec-chapter-conventions.md for the source format."""
 
 import argparse
 from dataclasses import dataclass
