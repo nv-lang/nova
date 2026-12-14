@@ -63,8 +63,8 @@ fn extension_is(path: &Path, extensions: &[&str]) -> bool {
 /// across runs and independent of where `root` itself lives (the absolute
 /// path is the caller's dimension, not the content's).
 ///
-/// `None` when the tree cannot be listed or a file vanishes mid-read (a
-/// concurrent checkout) — the caller must then miss, not reuse.
+/// Returns `None` when the tree cannot be listed or a file vanishes mid-read.
+/// No content hash is available in that case.
 pub fn tree_digest(root: &Path, extensions: &[&str]) -> Option<String> {
     let mut h = DefaultHasher::new();
     "nova-tree-digest-v1".hash(&mut h);

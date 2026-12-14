@@ -625,28 +625,29 @@ fn handle_prime(state: &DaemonState, repo_root: &Path, req: PrimeRequest) -> Pri
     // собственный `detect_or_build_libuv`, который честно даст тот же
     // FATAL exit — не хуже pre-219 поведения, просто не рушит демон).
     let rt_dir = PathBuf::from(&req.rt_dir);
-    let libuv_wire = if !rt_dir.join("libuv").join("include").join("uv.h").is_file() {
-        None
-    } else {
-        let vcvars_str = vcvars_path.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-        let lkey = format!("{}|{}", req.rt_dir, vcvars_str);
-        let cached = state.libuv.lock().unwrap().get(&lkey).cloned();
-        match cached {
-            Some(cfg) => Some(libuv_to_wire(&cfg)),
-            None => {
-                // detect_or_build_libuv может строить .lib (первый раз) —
-                // не держим никакой другой лок во время этого вызова.
-                match test_runner::detect_or_build_libuv(&rt_dir, repo_root, vcvars_path.as_deref()) {
-                    Some(cfg) => {
-                        let wire = libuv_to_wire(&cfg);
-                        state.libuv.lock().unwrap().insert(lkey, cfg);
-                        Some(wire)
-                    }
-                    None => None,
-                }
-            }
+    let libuv_wire = (|| {
+        let libuv_dir = rt_dir.join("libuv");
+        if !libuv_dir.join("include").join("uv.h").is_file() {
+            return None;
         }
-    };
+        let digest = test_runner::libuv_cache_key(&libuv_dir)?;
+        let vcvars_str = vcvars_path.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+        let lkey = format!("{}|{}|{}", req.rt_dir, vcvars_str, digest);
+        let cached = state.libuv.lock().unwrap().get(&lkey).cloned();
+        if let Some(cfg) = cached.filter(|cfg| cfg.lib_file.is_file()) {
+            return Some(libuv_to_wire(&cfg));
+        }
+        // The build may block. Do not retain the cache mutex across it.
+        let cfg = test_runner::detect_or_build_libuv(&rt_dir, repo_root, vcvars_path.as_deref())?;
+        // A checkout may have changed between the lookup and the build.
+        // Cache only an archive selected with the key observed above.
+        if cfg.lib_file.parent().and_then(|path| path.file_name()).and_then(|name| name.to_str())
+            == Some(digest.as_str())
+        {
+            state.libuv.lock().unwrap().insert(lkey, cfg.clone());
+        }
+        Some(libuv_to_wire(&cfg))
+    })();
 
     let skip_dep_lock = match (&req.pkg_dir, &req.dep_combined_hash) {
         (Some(pkg_dir), Some(hash)) => {

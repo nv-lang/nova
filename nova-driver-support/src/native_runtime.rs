@@ -149,10 +149,14 @@ pub fn detect_or_build_libuv(
     }
     // #1134: the bucket is keyed by the environment that produced the objects.
     // Without it the first Linux to build wins forever -- see `libuv_cache_key`.
+    let Some(cache_key) = libuv_cache_key(&libuv_dir) else {
+        eprintln!("nova: cannot fingerprint libuv sources at {}", libuv_dir.display());
+        return None;
+    };
     let cache_dir = repo_root
         .join("target")
         .join("libuv-cache")
-        .join(libuv_cache_key(&libuv_dir));
+        .join(cache_key);
     let lib_name = if cfg!(target_os = "windows") {
         "libuv.lib"
     } else {
@@ -1343,7 +1347,8 @@ pub fn resolve_cc_absolute(name: &str) -> PathBuf {
 /// different libc is not distinguished. Reading a libc version portably costs a
 /// subprocess on every run; the measured case (two distros) differs in the
 /// compiler binary too, so this key catches it.
-fn libuv_cache_key(libuv_dir: &Path) -> String {
+/// Content and toolchain identity for selecting a libuv archive.
+pub fn libuv_cache_key(libuv_dir: &Path) -> Option<String> {
     use std::collections::hash_map::DefaultHasher;
     use std::hash::{Hash, Hasher};
     let mut h = DefaultHasher::new();
@@ -1367,16 +1372,12 @@ fn libuv_cache_key(libuv_dir: &Path) -> String {
     }
     crate::source_digest::hash_compiler_env(&mut h);
     // `libuv_dir` is `rt_dir/libuv`: `src/` is what `build_libuv_lib`
-    // compiles, `include/` is what it publishes to every includer. A tree
-    // that cannot be read gets a bucket of its own for this one call -- the
-    // alternative, hashing an absent answer, is #1135's defect in a new coat.
+    // compiles, `include/` is what it publishes to every includer.
+    // Propagate an unreadable input before selecting a cache directory.
     for sub in ["src", "include"] {
-        match crate::source_digest::tree_digest(&libuv_dir.join(sub), &["c", "h"]) {
-            Some(digest) => digest.hash(&mut h),
-            None => return format!("unreadable-{sub}-{}", std::process::id()),
-        }
+        crate::source_digest::tree_digest(&libuv_dir.join(sub), &["c", "h"])?.hash(&mut h);
     }
-    format!("{:016x}", h.finish())
+    Some(format!("{:016x}", h.finish()))
 }
 
 /// Resolve the compiler used to build runtime archive objects.
@@ -2089,9 +2090,9 @@ mod tests {
         let with_header = libuv_cache_key(&uv);
         std::fs::write(uv.join("include").join("uv").join("unix.h"), b"int unix;").unwrap();
         assert_ne!(with_header, libuv_cache_key(&uv), "a nested header must reach the key");
-        // An unreadable tree is a bucket of its own, not the bucket of a tree
-        // that exists.
-        assert_ne!(libuv_cache_key(&uv), libuv_cache_key(&root.join("absent-libuv")));
+        // An unreadable tree has no cache key.
+        assert!(libuv_cache_key(&uv).is_some());
+        assert_eq!(libuv_cache_key(&root.join("absent-libuv")), None);
         let _ = std::fs::remove_dir_all(root);
     }
 }
