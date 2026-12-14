@@ -83,3 +83,6 @@
 СВЁРНУТО | 2026-12-09-tl-park-unlock-tls-slot | effects.c | — | находок 0 | —
 
 Однократная остановка MPMC из проверки TLS остаётся открытым наблюдением в 221.1. Свёртка сохраняет проверку TLS и её пробы в истории Git.
+СВЁРНУТО | 2026-12-09-cz1-spawn-ctx-mirror | compiler-codegen/src/codegen/emit_c.rs | В1 | находок 1 | №2252
+СВЁРНУТО | 2026-12-09-cz1-spawn-ctx-mirror | compiler-codegen/src/codegen/emit_c/emit_detach.rs | В1 | находок 0 | —
+СВЁРНУТО | 2026-12-11-x5b-detach-capture | emit_c/detach_eager.rs | — | находок 1 | №2253
