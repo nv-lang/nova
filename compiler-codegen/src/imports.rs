@@ -3662,6 +3662,10 @@ fn resolve_module_paths_inner(
     };
 
     for root in &roots {
+        // The implicit std root bypasses dependency lookup. Apply the same
+        // test-isolation rule here, while keeping std's own test peers.
+        let include_test_peers = include_test_peers
+            && (root != stdlib_dir || !dep_is_foreign_package(root, entry_dir));
         // Plan 202 Ф.2 (D78 rev-4 "root peers"): `import <package>` (bare,
         // single segment) matching THIS candidate root's OWN package name
         // addresses the root peers directly in its source_root — `.nv`
@@ -4047,6 +4051,30 @@ mod entry_folder_module_tests {
             std::fs::create_dir_all(parent).expect("create_dir_all");
         }
         std::fs::write(path, content).expect("write fixture file");
+    }
+
+    #[test]
+    fn std_test_peers_belong_to_std_tests_only() {
+        let root = unique_tmp("std_test_peers");
+        let project = root.join("consumer");
+        let std = root.join("stdlib");
+        let std_src = std.join("src");
+        write_file(&project.join("nova.toml"), "[package]\nname = \"consumer\"\n");
+        write_file(&std.join("nova.toml"), "[package]\nname = \"std\"\n");
+        let production = std_src.join("fixture/api.nv");
+        let test_peer = std_src.join("fixture/api_test.nv");
+        write_file(&production, "module std.fixture\n");
+        write_file(&test_peer, "module std.fixture\n");
+        let parts = ["std".to_string(), "fixture".to_string()];
+        let consumer = resolve_module_paths_inner(
+            &parts, &project, &root, &std_src, true, None, None,
+        ).expect("consumer resolves production std");
+        let internal = resolve_module_paths_inner(
+            &parts, &std_src.join("fixture"), &root, &std_src, true, None, None,
+        ).expect("std resolves its own test peers");
+        std::fs::remove_dir_all(&root).expect("remove fixture files");
+        assert_eq!(consumer, [production.clone()]);
+        assert_eq!(internal, [production, test_peer]);
     }
 
     #[test]
