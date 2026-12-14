@@ -11344,9 +11344,18 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             if let ExprKind::StrLit(s) = &c.value.kind {
                 let escaped = Self::escape_c_str(s);
                 let len = s.len();
+                // MSVC C2026 limits individual tokens, and concatenation also
+                // has a size limit. Reuse blob storage for long constants.
+                let ptr = if escaped.len() >= 16_000 {
+                    let mut bytes = s.as_bytes().to_vec();
+                    bytes.push(0); // Keep the C terminator outside nova_str.len.
+                    self.intern_blob_literal(&bytes)
+                } else {
+                    format!("(const uint8_t*)\"{escaped}\"")
+                };
                 self.line(&format!(
-                    "{}const nova_str {} = {{(const uint8_t*)\"{}\" , {}}};",
-                    self.top_level_storage(), if c_name == c.name { Self::mangle_field_name(&c_name) } else { c_name.clone() }, escaped, len
+                    "{}const nova_str {} = {{{ptr} , {len}}};",
+                    self.top_level_storage(), if c_name == c.name { Self::mangle_field_name(&c_name) } else { c_name.clone() }
                 ));
                 self.note_module_value(&c.name, &ty_c);
                 return Ok(());
