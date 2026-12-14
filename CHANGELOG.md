@@ -13,6 +13,13 @@ its own notes in `docs/dev/`.
 
 ## [Unreleased]
 
+### Fixed
+
+- On Windows, MSVC now checks integer overflow using the result's width and
+  signedness. Valid arithmetic on small integers no longer triggers a panic.
+- Large top-level string constants use byte arrays in generated C. This lets
+  MSVC compile the standard Unicode tables without error C2026.
+
 ## [0.1.15] - 2026-12-14
 
 ### Changed
@@ -1035,7 +1042,7 @@ tracks it.
   a timer was not measured, and the timer fix above does not close the item
   (row 2026).
 
-[Unreleased]: https://github.com/nv-lang/nova/compare/oracle-v0.1.14...HEAD
+[Unreleased]: https://github.com/nv-lang/nova/compare/oracle-v0.1.15...HEAD
 [0.1.15]: https://github.com/nv-lang/nova/compare/oracle-v0.1.14...oracle-v0.1.15
 [0.1.14]: https://github.com/nv-lang/nova/compare/oracle-v0.1.13...oracle-v0.1.14
 [0.1.13]: https://github.com/nv-lang/nova/compare/oracle-v0.1.12...oracle-v0.1.13
