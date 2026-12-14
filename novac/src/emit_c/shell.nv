@@ -122,16 +122,16 @@ export fn shell_surface() -> InteropTable {
 #realtime nogc
 fn shell_method_receiver_abi(line str) -> Option[(str, bool)] {
     if !line.starts_with("static ") { return None }
-    ro open = match line.find("(") { Some(pos) => pos, None => { return None } }
+    ro open = line.find("(")?
     mut start = open
     ro bytes = line.bytes()
     while start > 0 && !is_space(bytes[start - 1]) { start -= 1 }
     ro symbol = line[start..open]
     if !symbol.contains("_method_") { return None }
     ro tail = line[(open + 1)..]
-    ro close = match tail.find(")") { Some(pos) => pos, None => { return None } }
+    ro close = tail.find(")")?
     ro comma = tail.find(",") ?? close
-    ro end = if comma < close { comma } else { close }
+    ro end = comma.min(close)
     ro receiver = tail[..end].trim_ascii()
     if !receiver.ends_with(" nova_self") { return None }
     Some((symbol, receiver.contains("*")))
