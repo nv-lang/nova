@@ -120,7 +120,9 @@ call. Use `forbid` to restrict which effects may run in a block.
 ### Restricting effects
 
 In `forbid X { … }`, the compiler rejects a direct call to
-`X.op(…)` and a call to a function whose signature lists `X`. Several effects in the block are separated
+`X.op(…)` and a call to a function whose signature lists `X`.
+[D62](decisions/04-effects.md#current-d62) governs those signatures.
+Several effects in the block are separated
 by spaces, as in a function type's effect row; a comma is not a separator. It also rejects installing a handler
 for `X` in the block. If execution reaches a forbidden operation,
 the runtime stops it.
@@ -257,7 +259,10 @@ in the factory body but accepted `1.to_millis().sleep()`.
 
 A nested `with Application = …` scope installs its own handler. Its
 finalizer list and warning threshold for slow cleanup are independent of
-the outer handler's. `Application.register_finalizer` registers an action with
+the outer handler's. If the resource supplies no threshold, scope entry
+uses the active `Application` setting under D188 R4. Exceeding the threshold
+emits a warning and cleanup continues.
+`Application.register_finalizer` registers an action with
 the active handler. On scope exit, its actions run in reverse registration
 order. A child fiber inherits the handler active at launch. While the
 child uses that handler, it registers actions in the same list.
@@ -267,7 +272,7 @@ child uses that handler, it registers actions in the same list.
 
 In Oracle 0.1.15, a child fiber can read a setting from the active
 `Application` handler yet lose a finalizer it registers through that handler.
-[Finalizer inheritance discrepancy](../docs/plans/296-spec-findings.md#31-наследование-списка-финализаторов-application).
+[Finalizer inheritance discrepancy](../docs/plans/296-spec-findings.md#32-наследование-списка-финализаторов-application).
 
 In Oracle 0.1.15, calling `exit(code, msg)` inside an active
 `with Application` block can terminate the process without running the
