@@ -96,6 +96,20 @@ def main():
         assert p.returncode == 0 and "ok:" in p.stdout, (p.stdout, p.stderr)
         print("PROBE baseline GREEN: " + p.stdout.strip())
 
+        # A helper filename containing check- is not a guard invocation.
+        f["scripts/gate-carina.sh"].write_text(
+            GATE_CARINA + '\ncache_builder="$ROOT/scripts/tools/novac-check-cache.sh"\n',
+            encoding="utf-8", newline="\n")
+        p = call(t)
+        assert p.returncode == 0, (p.stdout, p.stderr)
+        print("PROBE cache helper name GREEN")
+        f["scripts/gate-carina.sh"].write_text(
+            GATE_CARINA + '\ncheck-missing-guard.sh\n',
+            encoding="utf-8", newline="\n")
+        p = call(t)
+        assert p.returncode != 0 and "names no file" in p.stderr, (p.stdout, p.stderr)
+        print("PROBE missing guard RED")
+
         # A guard invoked in gate-novac.sh but dropped from both lists: RED.
         f["scripts/gate-carina.sh"].write_text(GATE_CARINA.replace("check-bbb-two.sh\n", ""),
                                                encoding="utf-8", newline="\n")

@@ -54,7 +54,7 @@ GATE_NOVAC = "scripts/gate-novac.sh"
 NATIVE_BUILD = "scripts/tools/carina-native-build.py"
 CARINA_BUILD_RS = "nova-driver/src/carina_build.rs"
 
-GUARD_RE = re.compile(r"check-[a-z0-9-]+\.(?:sh|py)")
+GUARD_RE = re.compile(r"(?<![a-z0-9_-])check-[a-z0-9-]+\.(?:sh|py)")
 # Invocation sites in gate-novac.sh: `par_add "<path>" "..."` and
 # `guard [--deadline N] "<path>" ...` -- both name scripts/guards/check-*.
 INVOKE_RE = re.compile(
