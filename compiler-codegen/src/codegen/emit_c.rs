@@ -15094,12 +15094,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             }
             for param in &method.params {
                 self.type_ref_to_c(&param.ty).map_err(|error| {
-                    format!("[E_LOCK_SLOT_UNVERIFIED] cannot lower consuming slot `{}`: {}", method.name, error)
+                    format!("[E_LOCK_SLOT_UNVERIFIED] cannot lower consuming slot `{}`: {:#}", method.name, error)
                 })?;
             }
             if let Some(ret) = &method.return_type {
                 self.type_ref_to_c(ret).map_err(|error| {
-                    format!("[E_LOCK_SLOT_UNVERIFIED] cannot lower result of consuming slot `{}`: {}", method.name, error)
+                    format!("[E_LOCK_SLOT_UNVERIFIED] cannot lower result of consuming slot `{}`: {:#}", method.name, error)
                 })?;
             }
         }
@@ -33931,7 +33931,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // Scope teardown also writes the surrounding C landing pads. Keep its
         // first emission error so the module never publishes a partial cleanup.
         if let Err(error) = self.emit_defer_body_with_outcome(binding, body, outcome) {
-            self.defer_emission_error.get_or_insert_with(|| format!("failed to emit defer body: {error}"));
+            self.defer_emission_error.get_or_insert_with(|| format!("failed to emit defer body: {error:#}"));
         }
     }
 
