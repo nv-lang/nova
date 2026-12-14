@@ -79,7 +79,7 @@ fn vcvars_env_round_trips_without_console() {
 #[test]
 fn vcvars_utf16_parser_preserves_values_and_drive_entries() {
     use std::os::windows::ffi::{OsStrExt, OsStringExt};
-    let text = "TMP=C:\\Users\\\u{0415}\u{0432}\u{0433}\u{0435}\u{043d}\u{0438}\u{0439}\r\nEMPTY=\r\nEQ= x=y \r\n=C:=C:\\there\r\n";
+    let text = "TMP=C:\\fixture\\\u{043f}\u{0443}\u{0442}\u{044c}\r\nEMPTY=\r\nEQ= x=y \r\n=C:=C:\\there\r\n";
     let mut words: Vec<u16> = text.encode_utf16().collect();
     words.extend("ODD=".encode_utf16());
     words.extend([0xd800, 13, 10]);
@@ -90,7 +90,7 @@ fn vcvars_utf16_parser_preserves_values_and_drive_entries() {
         assert_eq!(vars.len(), 5);
         assert_eq!(
             vars[0].1,
-            OsString::from("C:\\Users\\\u{0415}\u{0432}\u{0433}\u{0435}\u{043d}\u{0438}\u{0439}")
+            OsString::from("C:\\fixture\\\u{043f}\u{0443}\u{0442}\u{044c}")
         );
         assert_eq!(vars[1].1, OsString::new());
         assert_eq!(vars[2].1, OsString::from(" x=y "));
