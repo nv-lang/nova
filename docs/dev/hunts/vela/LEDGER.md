@@ -137,3 +137,13 @@
 СВЁРНУТО | 2026-12-11-x1-evloop-close-uaf | eventloop.c | В8 | находок 0 | —
 СВЁРНУТО | 2026-12-11-x5-supervised-detach-d323-bench | emit_detach.rs | В8 | находок 2 | №2277,№2278
 СВЁРНУТО | 2026-12-11-x5-supervised-detach-d323-bench | sync.h | В4 | находок 0 | —
+СВЁРНУТО | 2026-12-08-rr-runtime-c | runtime.c | В7 | находок 4 | №2279,№2280,№2281,№2240
+СВЁРНУТО | 2026-12-08-rr-runtime-c | runtime.c | В8 | находок 0 | —
+СВЁРНУТО | 2026-12-08-rr-runtime-c | runtime.c | В2 | находок 0 | —
+СВЁРНУТО | 2026-12-08-rr-runtime-c | runtime.c | В4 | находок 0 | —
+СВЁРНУТО | 2026-12-08-shutdown | runtime.c | В8 | находок 3 | №2282,№2283
+СВЁРНУТО | 2026-12-09-cx9-deferred-dispatch | sync_primitives.h | В1 | находок 2 | №2284
+СВЁРНУТО | 2026-12-09-cx9-deferred-dispatch | sync_primitives.h | В3 | находок 0 | —
+СВЁРНУТО | 2026-12-09-cx9-deferred-dispatch | park_core_deferred_dispatch.nv | В3 | находок 0 | —
+
+Третье наблюдение отчёта shutdown, позднее пробуждение после остановки, разобрано в записи 2279 по углублённой пробе rr-runtime-c. Отчёт и исходная проба сохранены в истории Git.
