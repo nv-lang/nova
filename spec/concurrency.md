@@ -70,8 +70,6 @@ deadline requests cancellation immediately.
 If a scope has both a token and a deadline, the first cancellation request
 determines the outcome. If the deadline expires first and no `on_timeout:`
 handler applies, the scope reports `Fail[TimeoutError]` after cleanup.
-A real user failure takes precedence over cancellation. Panic takes
-precedence over user failure.
 [D408](decisions/06-concurrency.md#current-d408),
 [D414](decisions/06-concurrency.md#current-d414),
 [D455](decisions/06-concurrency.md#current-d455)
@@ -266,15 +264,18 @@ value still owns a resource, the scope releases it exactly once through
 succeeds and the scope completes normally, ownership passes to the caller.
 [D188](decisions/03-syntax.md#current-d188) ·
 [D414](decisions/06-concurrency.md#current-d414) ·
-[Timeout and success test](https://github.com/nv-lang/nova/blob/af3a06ce5962df1976bde3b2dd95cd50e35e2edc/spec_tests/conformance/standalone/supervised_tail_consume_release.nv) ·
-[Child failure test](https://github.com/nv-lang/nova/blob/af3a06ce5962df1976bde3b2dd95cd50e35e2edc/spec_tests/conformance/standalone/supervised_tail_consume_release_child_fail.nv).
+[Timeout and success fixture (stdout)](https://github.com/nv-lang/nova/blob/af3a06ce5962df1976bde3b2dd95cd50e35e2edc/spec_tests/conformance/standalone/supervised_tail_consume_release.nv) ·
+[Child failure fixture (stdout)](https://github.com/nv-lang/nova/blob/af3a06ce5962df1976bde3b2dd95cd50e35e2edc/spec_tests/conformance/standalone/supervised_tail_consume_release_child_fail.nv).
 
 In Oracle 0.1.15, the caller's failure handler can begin before
 cleanup of the tail resource when the join reports a child's failure.
-[Oracle limitation](../docs/plans/296-spec-findings.md#26-очистка-результата-при-отказе-дочернего-файбера).
+The order probes cover timeout and child failure. They leave the order
+under token cancellation unverified.
+[Order probes and Oracle limitation](../docs/plans/296-spec-findings.md#26-очистка-результата-при-отказе-дочернего-файбера).
 
-When failures compete for escalation, the first failure of the highest
-rank becomes primary. Induced sibling cancellations and failures handled
+When failures compete for escalation, panic outranks user failure,
+and user failure outranks cancellation. Among failures of the highest
+rank, the first becomes primary. Induced sibling cancellations and failures handled
 with `Stop` are excluded from `suppressed()`. Other distinct secondary
 failures are reported in spawn order.
 
@@ -334,7 +335,7 @@ is exhausted, `select` panics with `select: all channels closed`. With no defaul
 
 In Oracle 0.1.15, a built-in channel's lone `Some` arm with a false
 guard can keep waiting on an open channel. When the channel closes,
-a lone guarded `None` arm that is already waiting can fire with a
+a lone `None` arm with a true guard that is already waiting can fire with a
 nonempty buffer, leaving the value in the channel. With
 `std.concurrency.nvchan`, the implementation panics with
 `select: no enabled arm` if all guards are false and there is no default.
