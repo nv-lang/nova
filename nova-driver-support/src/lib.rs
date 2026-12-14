@@ -580,7 +580,7 @@ fn find_vcvars(explicit: Option<&Path>) -> Option<PathBuf> {
 fn capture_vcvars_env(vcvars: &Path) -> Result<Vec<(OsString, OsString)>> {
     let inner = format!("\"call \"{}\" > nul && set\"", vcvars.display());
     let mut cmd = Command::new("cmd");
-    cmd.raw_arg("/c").raw_arg(&inner);
+    cmd.raw_arg("/u").raw_arg("/c").raw_arg(&inner);
     let out = cmd.output().map_err(|e| anyhow!("spawn cmd: {:#}", e))?;
     if !out.status.success() {
         return Err(anyhow!(
@@ -588,13 +588,37 @@ fn capture_vcvars_env(vcvars: &Path) -> Result<Vec<(OsString, OsString)>> {
             out.status.code()
         ));
     }
-    let stdout = bytes_to_string(&out.stdout);
-    let mut vars: Vec<(OsString, OsString)> = Vec::new();
-    for line in stdout.lines() {
-        if let Some(eq) = line.find('=') {
-            let key = &line[..eq];
-            let val = &line[eq + 1..];
-            vars.push((OsString::from(key), OsString::from(val)));
+    decode_vcvars_env(&out.stdout)
+}
+
+/// Decode cmd /u output without guessing a console code page or losing UTF-16 paths.
+#[cfg(target_os = "windows")]
+fn decode_vcvars_env(bytes: &[u8]) -> Result<Vec<(OsString, OsString)>> {
+    use std::os::windows::ffi::OsStringExt;
+    if bytes.len() % 2 != 0 {
+        return Err(anyhow!("vcvars64.bat produced odd-length UTF-16 output"));
+    }
+    let words: Vec<u16> = bytes
+        .chunks_exact(2)
+        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+        .collect();
+    let words = words.strip_prefix(&[0xfeff]).unwrap_or(&words);
+    let mut vars = Vec::new();
+    for line in words.split(|&word| word == u16::from(b'\n')) {
+        let line = line.strip_suffix(&[u16::from(b'\r')]).unwrap_or(line);
+        // Hidden per-drive entries use a key such as =C: and a second '=' delimiter.
+        let start = usize::from(line.first() == Some(&u16::from(b'=')));
+        if let Some(eq) = line[start..]
+            .iter()
+            .position(|&word| word == u16::from(b'='))
+        {
+            let eq = start + eq;
+            if eq != 0 {
+                vars.push((
+                    OsString::from_wide(&line[..eq]),
+                    OsString::from_wide(&line[eq + 1..]),
+                ));
+            }
         }
     }
     Ok(vars)
@@ -788,3 +812,6 @@ fn cp1251_to_char(c: u8) -> char {
         _ => '?',
     }
 }
+
+#[cfg(all(test, target_os = "windows"))]
+mod windows_vcvars_tests;

@@ -35,6 +35,7 @@ on:
       - ".github/workflows/windows-process-acceptance.yml"
       - "std/src/os/**"
       - "compiler-codegen/nova_rt/**"
+      - "nova-driver-support/**"
   workflow_dispatch:
 
 concurrency:
@@ -78,6 +79,15 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-windows-process-
 
+      - name: Driver vcvars Unicode regression
+        if: matrix.toolchain == 'clang'
+        shell: bash
+        run: |
+          cargo test --locked --manifest-path nova-cli/Cargo.toml -p nova-driver-support windows_vcvars_tests -- --test-threads=1 2>&1 | tee vcvars-tests.out
+          rc=${PIPESTATUS[0]}
+          grep -Fq 'test windows_vcvars_tests::vcvars_env_round_trips_default_launch ... ok' vcvars-tests.out || exit 1
+          grep -Fq 'test windows_vcvars_tests::vcvars_env_round_trips_without_console ... ok' vcvars-tests.out || exit 1
+          exit "$rc"
       - name: Build nova-cli (release)
         shell: bash
         run: |
