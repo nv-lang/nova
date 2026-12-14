@@ -47,14 +47,6 @@ language and standard library APIs can still change.
   `select_closed`, `select_any` and `select_send` entry points are replaced
   by typed select-frame methods on `ChanRx` and `ChanTx`.
 
-## Added
-
-- A native test marked `EXPECT_DETACHED_FINISH` fails if the runner receives
-  a shutdown grace report for unfinished detached tasks, even when the
-  test process returns exit code zero.
-- `nova bench run --maxprocs N` chooses the measured process's worker count;
-  the default is one worker.
-
 ## Fixed
 
 - Windows compiler launches preserve Unicode temporary and toolchain paths
@@ -89,21 +81,106 @@ language and standard library APIs can still change.
   the later wait, including through nested timed scopes. A ready result that
   wins before cancellation retains its existing priority ([D408](https://github.com/nv-lang/nova/blob/e8ac61992b056978d24a503ce83efd193d215cf0/spec/decisions/06-concurrency.md#current-d408), V6).
 
+## Added
+
+- A native test marked `EXPECT_DETACHED_FINISH` fails if the runner receives
+  a shutdown grace report for unfinished detached tasks, even when the
+  test process returns exit code zero.
+- `nova bench run --maxprocs N` chooses the measured process's worker count;
+  the default is one worker.
+
 ## Known issues
 
-Concurrent shutdown and nvchan progress investigations remain open; there is
-no validated general workaround. Strict-effect closure checking and some
-cleanup obligations also retain documented limitations. The
-[readable candidate limitation reference](https://github.com/nv-lang/nova/blob/oracle-v0.1.15/docs/releases/oracle-0.1.15-known-issues.md)
-lists the conditions, symptoms, available workarounds and outstanding scope
-decisions. The detailed registry records the scope and evidence for each limitation.
+### Shutdown and concurrency
+
+- **Detached shutdown (2191):** a concurrent program can finish its tests but
+  stall while draining remaining fibers or exit with code 70. There is no
+  validated general workaround. The focused strict Linux child-completion
+  check passes; the original reported failure remains unexplained.
+- **Concurrent nvchan progress:** a residual investigation records a process
+  stopping under concurrent send, receive and select workloads. Its cause
+  remains unresolved; no validated general workaround is known. The typed
+  select rewrite and passing acceptance tests do not establish that the
+  historical incident is closed.
+- **Layered channel cancellation (2159):** cancellation of a channel wait
+  inside a resource layer can stop the wait before that layer finishes its
+  cleanup protocol. There is no validated general workaround.
+- **Main-thread timer investigation (2092):** an early return from a timed or
+  cancelled scope has historically left the main thread waiting until the
+  test deadline. The mechanism remains unresolved; no validated workaround
+  is known. The late-deadline registration fix does not establish a cause for
+  that historical incident.
+- **Collector signal delivery (2091):** a Linux nested-scope test has
+  historically aborted when Boehm GC could not deliver its stop-the-world
+  signal. The cause remains unresolved; no validated workaround is known.
+
+### Checking and diagnostics
+
+- **Strict effects (2149):** a typed closure with an omitted or empty effect
+  row can evade transitive checking under `--strict-effects`. No validated
+  workaround makes that form fully checked.
+- **Typed error display (692):** `!!` on a typed error can print `<typed err>`
+  instead of retaining the payload type. There is no validated workaround
+  for preserving the payload through this form.
+- **Negative test matching (2153):** a negative fixture can pass without all
+  expected diagnostic cells being checked. Inspect `nova check` diagnostics
+  and each expected line directly when validating such a fixture.
+
+### Source and build workarounds
+
+- **MSVC process waits (2129):** the optional Windows/MSVC process suite
+  can fail with `integer overflow: +` while waiting for a child or applying
+  its timeout. The cause remains unresolved. Use the default clang toolchain;
+  the same process suite passes with clang. This does not claim general
+  MSVC process support.
+- **Record spread (2154):** a call used directly as the source of a record
+  spread can be rejected. Bind its result to a named local before spreading
+  it.
+- **Diagnostic field-cache switch (2156):** a warm
+  `nova build --no-field-cache` can reuse cached generated C. Set
+  `NOVA_CACHE=0` when using this diagnostic switch.
+- **Cleanup scope (672):** [D432](https://github.com/nv-lang/nova/blob/oracle-v0.1.15/spec/decisions/05-memory.md) rev-2 automatic cleanup covers eligible
+  non-container block-body forms with effect-free `@cleanup`. Do not infer
+  that this rule covers consume receivers or every pattern-binding form.
+  The remaining ownership obligations are still under review.
+- **Idle diagnostics:** the coroutine-owned join diagnostic checks an active
+  join when it runs. It does not provide a per-join tick for a coroutine that
+  never resumes, or make arbitrary blocking native calls drive libuv timers.
+
+- **Channel endpoint type spelling (2234–2236):** a generic import alias
+  used as a function parameter, or a qualified endpoint annotation, can
+  pass checking and then fail C compilation. A local alias over `ChanRx[T]`
+  has passed a native receive test. Keep user-declared `ChanRx` types in
+  a different module from code using the standard endpoint. A same-name
+  collision can trigger a consume error in std before code generation.
+
 
 ## Artifacts
 
-- Expected from the tag's two packaging workflows:
-  `nova-oracle-0.1.15-linux-x86_64.tar.gz`,
-  `nova-oracle-0.1.15-windows-x86_64.zip`,
-  `nova-oracle-0.1.15-src.tar.gz`, and one `SHA256SUMS` for all three archives.
-  After publication, verify with `sha256sum -c SHA256SUMS`.
+The release preserves the executable archives used for package acceptance:
+`nova-oracle-0.1.15-linux-x86_64.tar.gz` and
+`nova-oracle-0.1.15-windows-x86_64.zip`. Both were built from
+[1f99ebef](https://github.com/nv-lang/nova/commit/1f99ebef065e7cb3aad34e3804a7b303fcef9237).
+The Windows archive comes from the
+[official packaging run](https://github.com/nv-lang/nova/actions/runs/49276521533).
+The Linux archive was built with the official Docker release recipe in the
+recorded pre-tag run `pretag-1f99ebef0`.
+
+Later release commits change only documentation and CI guards. Compiler,
+CLI, LSP, std, runtime, dependency locks, licenses and packaging inputs have
+identical Git objects. The source archive records the
+[release tag](https://github.com/nv-lang/nova/tree/oracle-v0.1.15);
+the executable build commit is intentionally recorded separately.
+
+[Canopus](https://raw.githubusercontent.com/nv-lang/nova/oracle-v0.1.15/docs/plans/221.1-bug-sweep.md) package acceptance passed on both platforms: 66 passed, no failures,
+six skipped, including strict child completion. Release-kit and stdio asset
+checks also passed. These checks do not close the limitations above.
+The mandatory CI suites passed on the binary build source; the release
+source must also pass its CI before publication.
+
+The source archive is `nova-oracle-0.1.15-src.tar.gz`. One `SHA256SUMS`
+covers all three archives. After download, run `sha256sum -c SHA256SUMS`.
+Tagged packaging builds verify the release recipe; they do not replace the
+already accepted executable archives with untested rebuilds.
 
 [Full changelog](https://github.com/nv-lang/nova/compare/oracle-v0.1.14...oracle-v0.1.15)

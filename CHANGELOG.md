@@ -58,11 +58,6 @@ its own notes in `docs/dev/`.
   fn payload_copy(s str) -> []u8 => s.bytes().clone()
   ```
 
-### Added
-
-- `nova bench run --maxprocs N` sets `NOVA_MAXPROCS` for the measured process.
-  The default remains one worker; pass a larger number to measure contention.
-
 ### Fixed
 
 - Windows compiler launches preserve Unicode toolchain environment paths,
@@ -105,6 +100,14 @@ its own notes in `docs/dev/`.
 - A timed `supervised` scope now interrupts a wait that registers after its
   deadline has fired, including a wait inside a nested timed scope. A ready
   result that wins before cancellation keeps its existing priority (D408, V6).
+
+### Added
+
+- `nova bench run --maxprocs N` sets `NOVA_MAXPROCS` for the measured process.
+  The default remains one worker; pass a larger number to measure contention.
+
+- Tests can require detached work to finish with `EXPECT_DETACHED_FINISH`;
+  a positive exit-grace report then fails the marked test even after exit 0.
 
 ## [0.1.14] - 2026-12-11
 
