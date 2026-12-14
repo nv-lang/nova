@@ -119,8 +119,8 @@ A deadline sets the time of the request. Cleanup and uninterruptible work
 may take longer. If the compiler proves that a path under an explicit or
 inherited deadline cannot be interrupted, it issues a warning. A timed
 scope's deadline still governs waits registered after it expired, including
-waits in nested scopes. An operation that completed before cancellation
-retains its result. Cancellation leaves completed external effects intact.
+waits in nested scopes. Cancellation leaves completed external effects intact.
+The operation and scope contracts determine the outcome.
 [D442](decisions/06-concurrency.md#current-d442),
 [D501](decisions/06-concurrency.md#current-d501),
 [D188](decisions/03-syntax.md#current-d188)
