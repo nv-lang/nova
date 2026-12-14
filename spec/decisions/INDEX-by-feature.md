@@ -79,11 +79,13 @@ This index covers decisions tagged for the consolidated specification.
 | [D61](04-effects.md#current-d61) | [D434](04-effects.md#current-d434) | — |
 | [D62](04-effects.md#current-d62) | [D493](04-effects.md#current-d493) | — |
 | [D63](04-effects.md#current-d63) | [D493](04-effects.md#current-d493) | — |
+| [D65](04-effects.md#current-d65) | — | — |
 | [D85](04-effects.md#current-d85) | — | — |
 | [D86](04-effects.md#current-d86) | — | — |
 | [D142](02-types.md#current-d142) | — | — |
 | [D158](03-syntax.md#current-d158) | — | — |
 | [D172](06-concurrency.md#current-d172) | — | — |
+| [D195](04-effects.md#current-d195) | — | — |
 | [D196](03-syntax.md#current-d196) | — | — |
 | [D416](06-concurrency.md#current-d416) | — | — |
 | [D431](04-effects.md#current-d431) | — | — |

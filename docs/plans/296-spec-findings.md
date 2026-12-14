@@ -840,3 +840,34 @@ Nova по D50, до генерации C. [D50](../../spec/decisions/06-concurre
 пути закрытия нужно проверять отдельно.
 [D414](../../spec/decisions/06-concurrency.md#current-d414) ·
 [Релизный носитель отложенного пути](https://github.com/nv-lang/nova/blob/af3a06ce5962df1976bde3b2dd95cd50e35e2edc/spec_tests/conformance/standalone/select_lone_none_arm_guard.nv).
+
+## 30. Приоритет обработчиков Fail
+
+[D65, правило 2](../../spec/decisions/04-effects.md#current-d65)
+ставит точное совпадение типа перед общим обработчиком. В Oracle
+0.1.15 `af3a06ce5962` внешний `Fail[LookupError]` с
+`interrupt 42` и внутренний `Fail` с `interrupt 7` дали результат 7.
+Исходная проверка `assert(exact == 42)` завершилась паникой, код 101.
+В том же файле два вложенных `Fail[LookupError]` с `throw e` во
+внутреннем обработчике дали 42 через внешний обработчик. Сборка
+использовала опубликованный Linux-архив и Clang.
+
+```nova
+type LookupError enum Miss
+
+fn fail_lookup() Fail[LookupError] -> int => throw LookupError.Miss
+
+fn main() Io {
+    ro exact = with Fail[LookupError] = |_e| interrupt 42 {
+        with Fail = |_e| interrupt 7 {
+            fail_lookup()
+        }
+    }
+    println(exact)
+}
+```
+
+Сводная глава сохраняет порядок поиска из D65 и отмечает границу
+Oracle 0.1.15. Для закрытия расхождения проверьте точное совпадение
+при вложении в обоих порядках, общий обработчик без точного
+совпадения и повторный `throw`.

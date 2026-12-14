@@ -125,12 +125,8 @@ by spaces, as in a function type's effect row; a comma is not a separator. It al
 for `X` in the block. If execution reaches a forbidden operation,
 the runtime stops it.
 
-The file attribute `#forbid Net Fs` forbids the listed effects in a
-file. Its effects are separated by spaces in the same way, and a comma
-is not a separator there either. Until 2026-12-09 the norm prescribed
-a comma and the compiler accepted it; the space is the owner's choice
-of a uniform separator, and the compiler moves to it in a separate
-pass.
+The file attribute `#forbid Net Fs` forbids the listed effects in the
+file. Separate effect names with spaces in both the block and the attribute.
 [D63](decisions/04-effects.md#current-d63) ·
 [Runtime restriction test](../spec_tests/conformance/standalone/r1916_forbid_runtime_barrier.nv).
 
@@ -231,12 +227,34 @@ Use `#blocking fn` for blocking work that runs in the blocking pool.
 
 ## Default handlers
 
-If an effect has a default factory declared with `#default_handler(X)`,
-an operation can use that handler without an enclosing `with`. The
-runtime creates the default handler on first use in a thread. An
-explicit `with` installs the handler for its own scope. The default
-handler leaves the effect declaration requirements in place.
+Declare the handler factory as a function with no parameters and a
+result of type `Effect[X]`. The `#default_handler` attribute infers the
+effect from the result type. Use `#default_handler(X)` to name it explicitly.
+
+When an operation runs without an installed handler, the runtime creates
+the default handler on first use. An explicit `with` installs the handler
+for its scope. Effect declaration requirements apply with default handlers.
+
+While creating the handler, the factory must run without suspension.
+This applies to direct and transitive calls before the factory returns
+the handler. The compiler reports such calls with
+`E_DEFAULT_HANDLER_SUSPEND`. Operation bodies run when the operation
+is called. They may suspend under the ordinary rules.
+In Oracle 0.1.15, the factory check rejects a direct `Time.sleep` call
+but can miss the same sleep through the `Duration.sleep()` method.
+[Probe and checker limitation](../docs/plans/296-effects-coverage.md#фабрика-обработчика-по-умолчанию)
 [D431](decisions/04-effects.md#current-d431)
+
+## Application lifecycle handler
+
+A nested `with Application = …` scope installs its own handler. Its
+finalizer list and default cleanup timeout are independent of the outer
+handler's. `Application.register_finalizer` registers an action with
+the active handler. On scope exit, its actions run in reverse registration
+order. A child fiber inherits the handler active at launch. While the
+child uses that handler, it registers actions in the same list.
+[D195](decisions/04-effects.md#current-d195) ·
+[Fiber boundaries](concurrency.md#fiber-boundaries)
 
 ## Panic and supervision
 
@@ -280,6 +298,17 @@ The `Fail[E]` effect lets a handler catch a failure of type `E`.
 The handler completes the `with` block with a value through
 `interrupt v` or propagates the failure through `throw`.
 [D61](decisions/04-effects.md#current-d61)
+
+For a failure of type `E`, the runtime first looks for the nearest
+`Fail[E]` handler with an exact type match. If there is none, it uses
+the nearest catch-all handler, written `Fail` or `Fail[any]`. If no
+handler matches, the runtime panics. A `throw` inside a handler skips
+that handler during lookup.
+[D65](decisions/04-effects.md#current-d65)
+
+In Oracle 0.1.15, an inner catch-all `Fail` handler can take precedence
+over an outer handler with an exact type match.
+[Lookup discrepancy](../docs/plans/296-spec-findings.md#30-приоритет-обработчиков-fail).
 
 ## Returning and throwing failures
 

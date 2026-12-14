@@ -3347,6 +3347,8 @@ use-case'ов. Каждый раз когда возникал — оказыв�
 ---
 
 ## D65. Полная семантика `Fail`: гибрид `Fail[E]` / `Fail`, lookup, prelude `RuntimeError` и `Error`
+<a name="current-d65"></a>
+<!-- feature: effects; revised-by: -; revises: - -->
 
 ### Что
 
@@ -6124,6 +6126,8 @@ Compatible с std OpenTelemetry SDK через FFI bridge (cross-ref [Plan
 ---
 
 ## D195. `Application` effect — nesting + finalizer scoping + cross-fiber propagation
+<a name="current-d195"></a>
+<!-- feature: effects; revised-by: -; revises: - -->
 
 > **Plan 110 Ф.8.** Принято 2026-05-31. **Статус: ACTIVE** (Plan 110.4.6.a
 > Level-2 + 110.4.7 cross-fiber D80 snapshot landed 2026-06-01). Application
