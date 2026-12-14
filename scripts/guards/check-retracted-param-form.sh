@@ -55,7 +55,9 @@ EXC='\((mut|consume|ro)[[:space:]]|let mut|ro [a-z_]+ mut|detach|spawn|W_PARAM|E
 
 count_zone() {
     if [ ! -d "$ROOT/$1" ]; then echo 0; return; fi
+    # Strip the attribute token before matching parameter names.
     grep -rEn "$PAT" "$ROOT/$1" --include=*.md 2>/dev/null \
+        | sed -E 's/#transfer([[:space:]]+)/\1/g' | grep -E "$PAT" \
         | grep -vE "$EXC" | wc -l | tr -d ' '
 }
 
