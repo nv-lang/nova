@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: CC-BY-4.0 -->
-# Oracle 0.1.15 candidate: known limitations
+# Oracle 0.1.15: known limitations
 
 **Draft for release review.** These limitations remain unresolved in the
 candidate review. Listing a defect here does not approve shipping it or close
@@ -66,9 +66,8 @@ measurements of 0.1.15.
 
 ## Evidence and scope
 
-The source snapshot for this review is
-[`ad8dae9ca`](https://github.com/nv-lang/nova/tree/ad8dae9ca1f9bcab3c0e25a809e2db32ecfeaad6).
-The [committed defect registry (raw text)](https://raw.githubusercontent.com/nv-lang/nova/ad8dae9ca1f9bcab3c0e25a809e2db32ecfeaad6/docs/plans/221.1-bug-sweep.md)
+This summary accompanies [Oracle 0.1.15](https://github.com/nv-lang/nova/tree/oracle-v0.1.15).
+The [committed defect registry (raw text)](https://raw.githubusercontent.com/nv-lang/nova/oracle-v0.1.15/docs/plans/221.1-bug-sweep.md)
 contains the detailed histories; search for the issue number. GitHub does not
 render that large file as HTML, so this page gives the readable limitation
 summary. It is not a replacement for the full registry or its release routes.

@@ -1,7 +1,4 @@
 <!-- SPDX-License-Identifier: CC-BY-4.0 -->
-<!-- DRAFT ONLY. Review against the final tagged commit, release gates, and all
-     active Known issues before copying this text to a GitHub Release. The
-     artifacts, workflow run IDs, and final tag SHA do not exist yet. -->
 # Nova Oracle 0.1.15 (alpha)
 
 Oracle 0.1.15 adds checked isolation for shared state protected by a `ro Mutex`
@@ -95,9 +92,9 @@ language and standard library APIs can still change.
 Concurrent shutdown and nvchan progress investigations remain open; there is
 no validated general workaround. Strict-effect closure checking and some
 cleanup obligations also retain documented limitations. The
-[readable candidate limitation reference](https://github.com/nv-lang/nova/blob/573cf9185720cf906534735dda7dc9463ca1126e/docs/releases/oracle-0.1.15-known-issues.md)
+[readable candidate limitation reference](https://github.com/nv-lang/nova/blob/oracle-v0.1.15/docs/releases/oracle-0.1.15-known-issues.md)
 lists the conditions, symptoms, available workarounds and outstanding scope
-decisions. This draft does not waive those release gates.
+decisions. The detailed registry records the scope and evidence for each limitation.
 
 ## Artifacts
 
@@ -108,14 +105,3 @@ decisions. This draft does not waive those release gates.
   After publication, verify with `sha256sum -c SHA256SUMS`.
 
 [Full changelog](https://github.com/nv-lang/nova/compare/oracle-v0.1.14...oracle-v0.1.15)
-
-<!-- PREPUBLICATION EDITORIAL GATES, NOT SHIPPED KNOWN-ISSUE CLAIMS:
-     - Check final head and platform runs; insert exact commit and workflow IDs.
-     - Review this finite net-diff inventory against the final tagged commit;
-       update examples, migration advice and measured claims as needed.
-     - Re-evaluate the active registry, including #2191, #2227, #2228,
-       #2229 and historical downstream incident #427. Do not blanket-close any from
-       earlier targeted runs. List each still-shipped limitation in Known
-       issues with condition, symptom, workaround and tag-stable registry link.
-     - Verify both archive names, source archive, SHA256SUMS, draft guard,
-       prerelease flag, mirrored tag refs and live links before publication. -->
