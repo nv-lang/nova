@@ -104,6 +104,24 @@ export fn shell_surface() -> InteropTable {
         "emit: shell.tpl.c is not UTF-8 for the stub scan")) {
         t.add_stub(stub)
     }
+    // The shell fixes a method's receiver ABI when the oracle emits it.
+    // Read declarations only; calls and strings cannot override this fact.
+    for line in (bytes.to_str() ?? "").split("\n") {
+        if !line.starts_with("static ") { continue }
+        ro open = match line.find("(") { Some(pos) => pos, None => { continue } }
+        mut symbol = ""
+        for word in line[..open].split(" ") { symbol = word }
+        if !symbol.contains("_method_") { continue }
+        ro tail = line[(open + 1)..]
+        ro end = match tail.find(")") { Some(pos) => pos, None => { continue } }
+        mut receiver = ""
+        for param in tail[..end].split(",") {
+            receiver = param.trim_ascii()
+            break
+        }
+        if !receiver.ends_with(" nova_self") { continue }
+        t.add_receiver_abi(symbol, receiver.contains("*"))
+    }
     // The approved bootstrap hook is header-backed rather than spelled in the
     // embedded shell template, so add its existing ABI identifier to the surface.
     t.add(HOST_OS_C_FN)

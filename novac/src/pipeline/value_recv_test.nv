@@ -18,6 +18,7 @@
 module novac.pipeline
 
 import ../parse.{parse}
+import ../emit_c.{shell_surface}
 import ../sem.{InteropTable, ParamMode, FnRow, value_recv_by_pointer, recv_by_pointer_of, ty_of_decl}
 import ../types.{TyId, no_ty}
 
@@ -126,4 +127,18 @@ test "a `-> @` on a by-pointer value receiver returns the receiver's STORAGE: a 
 fn main() {\n ro s = Sm { n: 3 }\n println(s.same().n)\n}", std_decls())
     assert(dc.len() == 0, messages(dc))
     assert(cc.contains("* novac_fn_same_"), cc)
+}
+
+
+test "linked shell receiver ABI is read from the actual prototype" {
+    ro surface = shell_surface()
+    assert(surface.receiver_by_pointer("Nova_SerError_method_to_str") == Some(true))
+    assert(surface.receiver_by_pointer("Nova_DeError_method_to_str") == Some(false))
+    assert(surface.receiver_by_pointer("not_a_shell_method") == None)
+    mut ctx = recv_ctx()
+    ro pl = ty_named(ctx, "Pl")
+    ro row = method_of(ctx, pl)
+    assert(!recv_by_pointer_of(ctx, row, pl, ParamMode.ModeRo))
+    ctx.interop.add_receiver_abi("Nova_Pl_method_get", true)
+    assert(recv_by_pointer_of(ctx, row, pl, ParamMode.ModeRo))
 }

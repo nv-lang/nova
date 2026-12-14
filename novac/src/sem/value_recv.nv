@@ -71,6 +71,13 @@ export fn row_returns_recv_pointer(ctx Ctx, row FnRow) -> bool =>
 /// any size (the oracle's `recv_forced_ptr_decl`). `t` and `m` are the
 /// receiver's, as the caller holds them (an instance's substituted type).
 export fn recv_by_pointer_of(ctx Ctx, row FnRow, t TyId, m ParamMode) -> bool {
+    if !ctx.in_program(row) {
+        ro symbol = c_overload_symbol(ctx, row, t, []TyId.new())
+        match ctx.interop.receiver_by_pointer(symbol) {
+            Some(by_pointer) => return by_pointer
+            None => {}
+        }
+    }
     ctx.fns.rows[raw_row(row)].ret_self || value_recv_by_pointer(ctx, t, m)
 }
 
