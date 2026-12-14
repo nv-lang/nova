@@ -329,12 +329,16 @@ static __forceinline bool nova_msvc_overflow(uint64_t a, uint64_t b,
     __movsb((unsigned char*)dst, (const unsigned char*)&low, width);
     return overflow;
 }
-#define NOVA_MSVC_OVERFLOW(a,b,r,op) \
-    (*(r) = -1, nova_msvc_overflow((uint64_t)(a), (uint64_t)(b), \
-        (r), sizeof(*(r)), *(r) > 0, (op)))
-#define __builtin_add_overflow(a,b,r) NOVA_MSVC_OVERFLOW(a,b,r,'+')
-#define __builtin_sub_overflow(a,b,r) NOVA_MSVC_OVERFLOW(a,b,r,'-')
-#define __builtin_mul_overflow(a,b,r) NOVA_MSVC_OVERFLOW(a,b,r,'*')
+/* Keep pointer-sized signed arithmetic on its original direct path,
+ * including in unoptimized builds where the generic helper is not inlined. */
+#define NOVA_MSVC_OVERFLOW(a,b,r,op,wide) \
+    (*(r) = -1, sizeof(*(r)) == 8 && *(r) < 0 \
+        ? wide((long long)(a), (long long)(b), (long long*)(r)) \
+        : nova_msvc_overflow((uint64_t)(a), (uint64_t)(b), \
+            (r), sizeof(*(r)), *(r) > 0, (op)))
+#define __builtin_add_overflow(a,b,r) NOVA_MSVC_OVERFLOW(a,b,r,'+',_nova_compat_add_ov_ll)
+#define __builtin_sub_overflow(a,b,r) NOVA_MSVC_OVERFLOW(a,b,r,'-',_nova_compat_sub_ov_ll)
+#define __builtin_mul_overflow(a,b,r) NOVA_MSVC_OVERFLOW(a,b,r,'*',_nova_compat_mul_ov_ll)
 
 #endif /* _MSC_VER && !__clang__ */
 #endif /* NOVA_MSVC_COMPAT_H */
