@@ -155,7 +155,8 @@
 СВЁРНУТО | 2026-12-09-cx4-deferred-dispatch | sync_countdown_latch.h | В2 | находок 0 | —
 СВЁРНУТО | 2026-12-09-cx4-deferred-dispatch | sync_barrier.h | В5 | находок 0 | —
 СВЁРНУТО | 2026-12-09-cx4-deferred-dispatch | barrier_action_cancel_kind.nv | В5 | находок 0 | —
-СВЁРНУТО | 2026-12-09-cx7-exit-detach | runtime.c | В5, В8 | находок 4 | №2286
+СВЁРНУТО | 2026-12-09-cx7-exit-detach | runtime.c | В5 | находок 4 | №2286
+СВЁРНУТО | 2026-12-09-cx7-exit-detach | runtime.c | В8 | находок 0 | —
 СВЁРНУТО | 2026-12-09-cx8-fibers-unlock-cost | fibers.h | В2 | находок 3 | №2287
 СВЁРНУТО | 2026-12-09-cx8-fibers-unlock-cost | fibers.h | В7 | находок 0 | —
 СВЁРНУТО | 2026-12-09-cx8-fibers-unlock-cost | nova_sched.h | В2 | находок 0 | —
@@ -177,11 +178,11 @@ CX4 и CX8 также фиксируют хвостовую отправку sup
 СВЁРНУТО | 2026-12-09-cz2-v7-guard | driver.c | В7 | находок 5 | №2295
 СВЁРНУТО | 2026-12-09-cz2-v7-guard | runtime.c | В7 | находок 0 | —
 СВЁРНУТО | 2026-12-09-cz2-v7-guard | process.c | В7 | находок 0 | —
-СВЁРНУТО | 2026-12-09-cz2-v7-guard | emit_c.rs (сгенерированный C) | В1 | находок 0 | —
-СВЁРНУТО | 2026-12-09-cz2-v7-guard | emit_c.rs (сгенерированный C) | В2 | находок 0 | —
-СВЁРНУТО | 2026-12-09-cz2-v7-guard | emit_c.rs (сгенерированный C) | В3 | находок 0 | —
-СВЁРНУТО | 2026-12-09-cz2-v7-guard | emit_c.rs (сгенерированный C) | В4 | находок 0 | —
-СВЁРНУТО | 2026-12-09-cz2-v7-guard | emit_c.rs (сгенерированный C) | В7 | находок 0 | —
+СВЁРНУТО | 2026-12-09-cz2-v7-guard | emit_c.rs | В1 | находок 0 | —
+СВЁРНУТО | 2026-12-09-cz2-v7-guard | emit_c.rs | В2 | находок 0 | —
+СВЁРНУТО | 2026-12-09-cz2-v7-guard | emit_c.rs | В3 | находок 0 | —
+СВЁРНУТО | 2026-12-09-cz2-v7-guard | emit_c.rs | В4 | находок 0 | —
+СВЁРНУТО | 2026-12-09-cz2-v7-guard | emit_c.rs | В7 | находок 0 | —
 СВЁРНУТО | 2026-12-11-x3-cas-fast-path | sync_primitives.h | В2 | находок 3 | №2296
 СВЁРНУТО | 2026-12-11-x3-cas-fast-path | sync_primitives.h | В3 | находок 0 | —
 СВЁРНУТО | 2026-12-11-x3-cas-fast-path | sync_primitives.h | В4 | находок 0 | —
