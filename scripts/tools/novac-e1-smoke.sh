@@ -225,7 +225,9 @@ if [ ! -s "$LINKCMD" ] || [ ! -s "$CFLAGS" ]; then
     sed 's/^module probe\.shell_probe$/module shell_probe/' "$ROOT/novac/probe/shell_probe.nv" > "$T/probe/shell_probe.nv"
     # The smoke compiles one generated C file. Capture the matching compiler
     # and linker invocation, including the runtime header search paths.
-    NOVA_MULTI_TU=0 NOVA_CLANG="$WRAPPER" "$ORACLE" build "$T/probe/shell_probe.nv" -o "$T/probe.exe" >"$T/probe.out" 2>&1 \
+    # Capture a fresh single-unit clang compile independently of generated-C
+    # reuse and automatic toolchain selection.
+    NOVA_CACHE=0 NOVA_MULTI_TU=0 NOVA_CLANG="$WRAPPER" "$ORACLE" build "$T/probe/shell_probe.nv" --toolchain clang -o "$T/probe.exe" >"$T/probe.out" 2>&1 \
         || fail "оракул не собрал пробу шелла: $(tail -3 "$T/probe.out")"
     # link argv: everything but -o/<exe>/<input>; -g dropped; lld added.
     # The multi-TU probe contributes temporary module objects. They belong
@@ -239,7 +241,7 @@ if [ ! -s "$LINKCMD" ] || [ ! -s "$CFLAGS" ]; then
          { buf[++n] = $0 }' "$LOG" \
         | tr -d '\r' | sed 's|\\|/|g' > "$LINKCMD.$$"
     printf '%s\n' "-fuse-ld=lld" >> "$LINKCMD.$$"
-    grep -q "libnova_rt" "$LINKCMD.$$" || fail "перехват clang-argv не сработал"
+    grep -q "libnova_rt" "$LINKCMD.$$" || fail "перехват clang-argv не сработал; команд $(grep -c __END__ "$LOG"); вывод пробы: $(tail -12 "$T/probe.out")"
     # compile-only flags (for the PCH and the -c step): no libs/linker flags
     # `.a`/`.so` РЯДОМ С `.lib` (2026-08-23, по красному CI). Фильтр знал
     # только Windows-имена библиотек, и на Linux архивы `libnova_rt.a` и

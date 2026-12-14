@@ -211,8 +211,8 @@
     "path": "scripts/tools/novac-e1-smoke.sh",
     "pattern": "oracle-cli-call",
     "count": 3,
-    "lines_sha256": "4c0f0322e432554f66fc6bb6e97c6deee683fa517d98edd6effbbe24a6506857",
-    "reason": "Existing Oracle compatibility/bootstrap diagnostic or compiler selector; not a normative expected-behavior judge. The existing shell probe call now explicitly sets NOVA_MULTI_TU=0 so the single-C-file consumer receives the complete probe. Invocation count, executable, source and purpose are unchanged.",
+    "lines_sha256": "05b4cc29852ae6f034de6ab5168e03aee08cb8473a453ba17473eda3403d622c",
+    "reason": "Existing Oracle compatibility/bootstrap diagnostic or compiler selector; not a normative expected-behavior judge. The existing shell probe call now explicitly sets NOVA_MULTI_TU=0 so the single-C-file consumer receives the complete probe. Invocation count, executable, source and purpose are unchanged. The same capture call explicitly selects clang and disables generated-C reuse so the command observer receives the current single-unit compilation.",
     "due": "Reclassify or replace before promoting this guard to required CI; preserve separately authorized compatibility tests."
   },
   {
