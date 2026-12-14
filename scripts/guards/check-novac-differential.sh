@@ -344,8 +344,11 @@ else
             okey=$(sed -n 's/.*ключ оракула \([0-9a-zA-Z]*\).*/\1/p' "$T/prepare.out" | head -n 1)
             [ -n "$okey" ] && export NOVAC_SMOKE_ORACLE_KEY="$okey"
         else
+            echo "$NAME: shared smoke preparation failed; using one worker" >&2
+            cat "$T/prepare.out" >&2
             jb=1
         fi
+        echo "$NAME: behaviour pool workers=$jb, selected fixtures=$N"
         novac_pool one_behaviour "$T/list" "$jb"
         beh=0; behbad=0; knownred=0; twins=0; skipped=0; fromcache=0; lost=0
         i=0
