@@ -197,6 +197,8 @@ CAND=$(git -C "$ROOT" log --no-merges --format='%x1e%H%x1f%at%x1f%s%x1f%B' "$SCA
                 line = L[j]
                 if (line ~ /^>/) continue
                 if (line ~ /^    /) continue
+                # DCO identity is preserved verbatim, not translated as prose.
+                if (line ~ /^[Ss]igned-[Oo]ff-[Bb]y:[ \t]+[^<>]+<[^<> \t]+@[^<> \t]+>[ \t]*$/) continue
                 out = out " " line
             }
             gsub(/`[^`]*`/, "", out)

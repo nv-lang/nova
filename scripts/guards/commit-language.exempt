@@ -97,3 +97,7 @@ d68b401f3fdf78720885dd64ad49b49634f8e751 коммит kimi-потока (пак�
 92b85c40e88ee887b35e80ebb5808d2b3a5918b1 §2.1.0-бис -- имя раздела debugging-races.md (docs/dev по норме русский); перевод имени раздела сделал бы ссылку неверной
 00a177f61b2f8c247e63a3de3246cfa64280e17e тема и тело по-английски; кириллица только в строках автора и Signed-off-by -- имя владельца из git config той машины, sign-off обязан совпадать с автором (DCO)
 7c6f0224dd235f99d1a5bff7e7321deb2351f89d то же, что и для предыдущего: кириллица только в строках автора и Signed-off-by
+
+54b592c9b6c2991a69f9a6476866ec5500e9f0fd Published English message uses the unquoted Cyrillic identifier for wait rule V6; record the exact inherited object and preserve history. New messages must quote such identifiers.
+
+33395d798acbcfa372f3b8f54b8b8c846fd58a17 Published English hunter-track message quotes the Cyrillic wait-rule identifier in double quotes; record this exact inherited object instead of rewriting history. New messages use canonical code quoting.
