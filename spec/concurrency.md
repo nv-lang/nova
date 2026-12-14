@@ -52,9 +52,10 @@ Normal completion returns `Completed(value)`. If token cancellation determines
 the outcome, the scope returns `Cancelled` after its children and cleanup
 finish. [D75](decisions/06-concurrency.md#current-d75) → [D455](decisions/06-concurrency.md#current-d455)
 
-Current implementations use `Finished(value)` and `Aborted` in the
-[prelude](../std/src/prelude/concurrency.nv#L144). D455 records that
-implementation difference. [Implementation status](decisions/README.md#consolidation-pilot).
+In Oracle 0.1.15, `Finished(value)` represents normal completion and
+`Aborted` represents token cancellation.
+[Oracle 0.1.15 prelude](https://github.com/nv-lang/nova/blob/af3a06ce5962df1976bde3b2dd95cd50e35e2edc/std/src/prelude/concurrency.nv#L144) ·
+[D455 implementation gap](../docs/plans/296-spec-findings.md#5-имена-вариантов).
 
 ## Deadlines and scope outcomes
 
@@ -129,7 +130,8 @@ round becomes broken. If cancellation interrupts the initializer of a
 `Once`, `OnceCell`, or `Lazy`, initialization fails. `Once` becomes
 `Poisoned`. `OnceCell` and `Lazy` leave the cell empty and rethrow
 `CANCEL`.
-[Coordination and single-initialization primitives](https://github.com/nv-lang/nova/blob/af3a06ce5962df1976bde3b2dd95cd50e35e2edc/spec/decisions/06-concurrency.md).
+[Barrier](decisions/06-concurrency.md#d170-coordination-primitives--semaphore--barrier--countdownlatch--condvar-plan-1034) ·
+[Single initialization](decisions/06-concurrency.md#d171-once--oncecell--lazy--single-initialization-primitives-plan-1035).
 
 ## Fiber boundaries
 
@@ -196,10 +198,17 @@ owned guard. Every use of state or a view derived from it requires the
 corresponding guard to be live on every reachable path. Branches, early
 unlock, ownership transfer, failure and cancellation affect that lifetime.
 
-A condition-variable wait ends the lifetime of existing views guarded by
-the `Mutex` it temporarily releases. Reacquiring that mutex allows fresh
-projections. Other locks keep their protection. Checked call contracts carry
-this change across calls and module interfaces.
+The block form `mutex.with_lock() { … }` follows the same protection
+rules as the call with an explicit closure. A boolean success result
+from `try_lock` or `lock_for` alone does not prove that a guard is live.
+
+`Condvar.wait` and `Condvar.wait_for` temporarily release the supplied
+`Mutex` and reacquire that same lock before returning. Release ends
+the lifetime of all existing views guarded by that lock. Reacquisition
+allows fresh projections. Other locks keep their protection. Each wait
+inside `Condvar.wait_until` follows this rule. The predicate runs under
+the live guard of the supplied lock. Checked contracts carry this effect
+across calls and module interfaces.
 
 Checked call contracts preserve borrowing, retention, ownership transfer,
 and result provenance across functions, generic code, protocols, function
@@ -217,7 +226,8 @@ the body, ABI and cleanup by the rules for a named implementation.
 
 A protected value can leave the lock as an
 independent copy, a value proven safe to share, or an ownership transfer
-that leaves valid replacement state before unlock. Copying a handle that
+that installs valid isolated replacement state before unlock. This applies
+on every exit path, including failure and cancellation. Copying a handle that
 retains a mutable alias does not create an independent copy. Ordinary value
 copies follow D32. A shallow wrapper copy can still hold the old mutable
 graph after a field is replaced in the original wrapper. A copied mutex
@@ -291,10 +301,13 @@ in `select`. Either send waits for space in a full buffer and returns
 `Some(value)` for a received value and `None` once the closed buffer
 is empty. For a built-in endpoint with an explicit element type `T`,
 `send` and `try_send` require a compatible value, and `recv` and
-`try_recv` return `Option[T]`. An operation that completed before a cancel was observed
-returns its result: `recv` hands over a value that was already copied in,
-`send` returns `true` once the receiver has taken the value, and in
-`select` only a fired arm outranks the cancel.
+`try_recv` return `Option[T]`.
+
+If the value has already been copied into the waiter record or buffer,
+`recv` returns it even if cancellation arrives before the fiber resumes.
+If no transfer took place, cancellation applies. If the receiver took
+the value, `send` returns `true`. In `select`, a fired arm preserves its
+result. An arm that is only ready yields to cancellation.
 [D508](decisions/06-concurrency.md#current-d508) [D79](decisions/06-concurrency.md#current-d79) → [D91](decisions/06-concurrency.md#current-d91)
 
 A `select` uses one endpoint family. A receive arm accepts the built-in
