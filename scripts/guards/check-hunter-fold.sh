@@ -15,6 +15,8 @@
 # где stem = имя файла отчёта без .md (начинается с даты YYYY-MM-DD), поля
 # 3–4 — клетка охоты (для многоклеточной охоты — строка на клетку, «находок N»
 # у продолжений = 0), refs — строки реестра, рождённые охотой («—», если 0).
+# Трек vela сохраняет путь компонента и его шкалу В1–В8, GC либо «—»
+# для наблюдений вне шкалы. Проверки истории и связей с реестром общие.
 #
 # ЧТО КРАСНИТ:
 #   1. открытых отчётов трека больше max_open из базы hunter-fold.baseline —
@@ -76,6 +78,11 @@ TSEEN="${TMPDIR:-/tmp}/hunter-fold-refs.$$"
 trap 'rm -f "$TSEEN"' 0 2 15
 for TRACK in novac guards spec vela; do
     DIR="$HUNTS_BASE/$TRACK"
+    if [ "$TRACK" = vela ]; then
+        CELL='[A-Za-z0-9_./-]+ *\| *(В[1-8]|GC|—)'
+    else
+        CELL='[a-z_]+ *\| *(К|С)[1-7]'
+    fi
     : > "$TSEEN"
     [ -d "$DIR" ] || continue  # отсутствие каталога краснит mark-страж, не этот
 
@@ -95,7 +102,7 @@ for TRACK in novac guards spec vela; do
         while IFS= read -r line; do
             case "$line" in "СВЁРНУТО |"*) ;; *) continue ;; esac
             N_FOLDED=$((N_FOLDED + 1))
-            if ! printf '%s\n' "$line" | grep -qE '^СВЁРНУТО \| *20[0-9]{2}-[0-9]{2}-[0-9]{2}-[A-Za-z0-9._-]+ *\| *[a-z_]+ *\| *(К|С)[1-7] *\| *находок [0-9]+ *\|'; then
+            if ! printf '%s\n' "$line" | grep -qE '^СВЁРНУТО \| *20[0-9]{2}-[0-9]{2}-[0-9]{2}-[A-Za-z0-9._-]+ *\| *'"$CELL"' *\| *находок [0-9]+ *\|'; then
                 echo "check-hunter-fold: FAIL — строка леджера $TRACK не разбирается по формату (№801): $(printf '%s' "$line" | head -c 100)" >&2
                 rc=1
                 continue

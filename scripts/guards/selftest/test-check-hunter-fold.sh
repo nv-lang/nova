@@ -154,5 +154,28 @@ if ! NOVA_HUNTER_FOLD_BASELINE="$T/base" sh "$GUARD" "$T" >"$T.o10" 2>&1; then
     rc=1
 fi
 
-[ "$rc" -eq 0 ] && echo "test-check-hunter-fold ok: девять подделок покраснели; здоровый макет, мердж-макет (№1944) и живая половина зелёные"
+# Трек vela сохраняет путь компонента, правило В и ту же привязку к реестру.
+mk_root
+VD="$T/docs/dev/hunts/vela"
+mkdir -p "$VD"
+printf 'vela report\n' > "$VD/2026-03-06-timer.md"
+git -C "$T" add docs/dev/hunts/vela/2026-03-06-timer.md
+git -C "$T" commit -qm "vela timer hunt"
+git -C "$T" rm -q docs/dev/hunts/vela/2026-03-06-timer.md
+git -C "$T" commit -qm "fold vela timer hunt"
+mkdir -p "$VD"
+printf '| 812 | t | НАЙДЕНО ОХОТНИКОМ 2026-03-06 (vela). |\n' >> "$T/docs/plans/221.1-bug-sweep.md"
+printf 'СВЁРНУТО | 2026-03-06-timer | compiler-codegen/nova_rt/fibers.h | В8 | находок 1 | №812\n' > "$VD/LEDGER.md"
+if ! NOVA_HUNTER_FOLD_BASELINE="$T/base" sh "$GUARD" "$T" >"$T.o11" 2>&1; then
+    echo "FAIL: свёртка В8 с путём компонента и реестром не распознана" >&2
+    tail -2 "$T.o11" >&2
+    rc=1
+fi
+printf 'СВЁРНУТО | 2026-03-06-timer | fibers.h | В9 | находок 1 | №812\n' > "$VD/LEDGER.md"
+if NOVA_HUNTER_FOLD_BASELINE="$T/base" sh "$GUARD" "$T" >"$T.o12" 2>&1; then
+    echo "FAIL: несуществующее правило В9 прошло" >&2
+    rc=1
+fi
+
+[ "$rc" -eq 0 ] && echo "test-check-hunter-fold ok: десять подделок покраснели; здоровые макеты novac и vela, мердж-макет (№1944) и живая половина зелёные"
 exit "$rc"
