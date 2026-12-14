@@ -86,3 +86,4 @@
 СВЁРНУТО | 2026-12-09-cz1-spawn-ctx-mirror | compiler-codegen/src/codegen/emit_c.rs | В1 | находок 1 | №2252
 СВЁРНУТО | 2026-12-09-cz1-spawn-ctx-mirror | compiler-codegen/src/codegen/emit_c/emit_detach.rs | В1 | находок 0 | —
 СВЁРНУТО | 2026-12-11-x5b-detach-capture | emit_c/detach_eager.rs | — | находок 1 | №2253
+СВЁРНУТО | 2026-12-09-cg-supervised-tail-and-once | emit_c.rs | В6 | находок 2 | №2254
