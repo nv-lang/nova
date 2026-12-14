@@ -18,14 +18,16 @@ language and standard library APIs can still change.
   verified interface contract.
 - Audit `supervised` bodies that rely on the final expression running after
   child joins or on statements after a cancelled wait. The body now completes
-  before joins under D414 §4, and cancellation stops the continuation of
-  that wait under D442.
+  before joins under [D414](https://github.com/nv-lang/nova/blob/e8ac61992b056978d24a503ce83efd193d215cf0/spec/decisions/06-concurrency.md#current-d414) §4, and cancellation stops the continuation of
+  that wait under [D442](https://github.com/nv-lang/nova/blob/e8ac61992b056978d24a503ce83efd193d215cf0/spec/decisions/06-concurrency.md#current-d442).
 - Remove calls that rely on `runtime.shutdown()` stopping workers before
   `main` returns. It now reports a no-op; process exit stops the pool.
 - If code calls the exported `std.concurrency.nvchan` select support methods
   directly, migrate from `SelectRecv`/`SelectSend` probe and leave methods to
   the typed `ChanRx`/`ChanTx` `fire`, `probe` and `leave_select` methods.
-  Ordinary `select` expressions need no syntax change.
+  Ordinary `select` expressions need no syntax change. Each arm uses a channel
+  endpoint from the same family. The checker resolves the endpoint declaration
+  before the C backend chooses how to wait ([D94](https://github.com/nv-lang/nova/blob/e8ac61992b056978d24a503ce83efd193d215cf0/spec/decisions/06-concurrency.md#current-d94)).
 - Change a function returning `s.bytes()` as mutable `[]u8` to return
   `ro []u8`, or return `s.bytes().clone()` when an independent mutable buffer
   is required.
@@ -34,13 +36,13 @@ language and standard library APIs can still change.
 
 - **Breaking:** The compiler checks lock identity, guard lifetime and
   ownership across functions, generic calls, protocol slots and modules for
-  `ro Mutex` protected state (D446). A copied wrapper that still aliases
+  `ro Mutex` protected state ([D446](https://github.com/nv-lang/nova/blob/e8ac61992b056978d24a503ce83efd193d215cf0/spec/decisions/06-concurrency.md#current-d446)). A copied wrapper that still aliases
   mutable state cannot make a protected view safe by replacing one field.
 - **Breaking:** A `supervised` body's final expression runs before its children
-  join (D414 §4, amendment of 2026-12-11). An interrupted wait does not
-  continue the body (D442).
+  join ([D414](https://github.com/nv-lang/nova/blob/e8ac61992b056978d24a503ce83efd193d215cf0/spec/decisions/06-concurrency.md#current-d414) §4, amendment of 2026-12-11). An interrupted wait does not
+  continue the body ([D442](https://github.com/nv-lang/nova/blob/e8ac61992b056978d24a503ce83efd193d215cf0/spec/decisions/06-concurrency.md#current-d442)).
 - **Breaking:** A readonly view from `str.bytes()` cannot be returned as a
-  mutable `[]u8` (D246).
+  mutable `[]u8` ([D246](https://github.com/nv-lang/nova/blob/e8ac61992b056978d24a503ce83efd193d215cf0/spec/decisions/02-types.md#current-d246)).
 - **Breaking:** `runtime.shutdown()` no longer stops and restarts the worker
   pool while the program runs. Shutdown occurs when `main` exits.
 - **Breaking for direct users of the select support API:** the old
@@ -62,7 +64,7 @@ language and standard library APIs can still change.
   retain READY priority over later cancellation.
 - Eligible consume parameters, typed closure parameters and consume-scope
   results with a non-container type and effect-free `@cleanup` now receive
-  automatic cleanup on unconsumed block-body exits (D432 rev-2). Effectful
+  automatic cleanup on unconsumed block-body exits ([D432](https://github.com/nv-lang/nova/blob/e8ac61992b056978d24a503ce83efd193d215cf0/spec/decisions/02-types.md#current-d432) rev-2). Effectful
   cleanup and types without `@cleanup` remain linear; consume receivers are
   outside this rule. A child join retains the kind of a scoped typed `Fail`.
 - Imported function type aliases preserve their declaration identity in
@@ -83,7 +85,7 @@ language and standard library APIs can still change.
   per-join diagnostic tick.
 - A deadline that fires between two waits of one `supervised` body now reaches
   the later wait, including through nested timed scopes. A ready result that
-  wins before cancellation retains its existing priority (D408, V6).
+  wins before cancellation retains its existing priority ([D408](https://github.com/nv-lang/nova/blob/e8ac61992b056978d24a503ce83efd193d215cf0/spec/decisions/06-concurrency.md#current-d408), V6).
 
 ## Known issues
 
@@ -109,7 +111,7 @@ decisions. This draft does not waive those release gates.
      - Review this finite net-diff inventory against the final tagged commit;
        update examples, migration advice and measured claims as needed.
      - Re-evaluate the active registry, including #2191, #2227, #2228,
-       #2229 and historical Canopus #427. Do not blanket-close any from
+       #2229 and historical downstream incident #427. Do not blanket-close any from
        earlier targeted runs. List each still-shipped limitation in Known
        issues with condition, symptom, workaround and tag-stable registry link.
      - Verify both archive names, source archive, SHA256SUMS, draft guard,
