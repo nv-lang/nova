@@ -15466,8 +15466,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// COMPILE, naming the first field that moved. The check macro is
     /// emitted once per translation unit (`#ifndef`), the invocation once per
     /// context type, and always at file scope: its body is a list of
-    /// declarations, not a statement (a `do { } while (0)` wrapper does not
-    /// compile there), so it must never be called inside a function.
+    /// declarations. [INV-PROPERTY] This helper writes only to the
+    /// translation unit's `lambda_forward_decls` buffer, never the active
+    /// function body. The caller's current output context cannot place
+    /// these declarations inside a function.
     fn emit_spawn_ctx_layout_check(&mut self, ctx_ty: &str) {
         let _ = writeln!(self.lambda_forward_decls,
             "#ifndef NOVA_SPAWN_CTX_MIRROR_CHECK");
