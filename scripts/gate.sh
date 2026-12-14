@@ -496,15 +496,22 @@ gate_prefetch_start() {
     # Следим за ТЕКУЩИМ ярусом, а не обрываемся на первой границе: стражи loop
     # объявлены и после первого шага push, и обрыв терял половину из них.
     awk '
-        /^step loop /        { tier = "loop"; next }
-        /^step (push|full) / { tier = "other"; next }
-        tier != "loop"       { next }
-        /^guard "\$ROOT\/scripts\/guards\/[^"]+" "\$ROOT"([ \t]|$)/ {
+        {
+            # Reconstruct a continued shell line before counting arguments.
             line = $0
-            sub(/^guard "\$ROOT\/scripts\/guards\//, "", line)
-            sub(/".*$/, "", line)
-            print line
-        }' "$_src" | awk '!seen[$0]++' > "$GATE_MEMO_LIST" 2>/dev/null   # ПОРЯДОК ОБЪЯВЛЕНИЯ, не алфавит: первым готов тот, кого первым спросят
+            while (line ~ /\\$/ && (getline part) > 0) {
+                sub(/\\$/, "", line)
+                line = line part
+            }
+            if (line ~ /^step loop /) { tier = "loop"; next }
+            if (line ~ /^step (push|full) /) { tier = "other"; next }
+            if (tier != "loop") next
+            if (line ~ /^guard "\$ROOT\/scripts\/guards\/[^"]+" "\$ROOT"[ \t]*(\|\||$)/) {
+                sub(/^guard "\$ROOT\/scripts\/guards\//, "", line)
+                sub(/".*$/, "", line)
+                print line
+            }
+        }' "$_src" | awk '!seen[$0]++' > "$GATE_MEMO_LIST" 2>/dev/null   # first requested, first prepared
     GATE_PREFETCH_N=$(grep -c . "$GATE_MEMO_LIST" 2>/dev/null || echo 0)
     if [ "${GATE_PREFETCH_N:-0}" -lt 1 ]; then
         echo "gate: предвыборка ВЫКЛЮЧЕНА — не разобрал собственный текст; гоню последовательно"
