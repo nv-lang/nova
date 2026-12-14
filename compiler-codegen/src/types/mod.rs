@@ -10701,18 +10701,14 @@ impl<'a> TypeCheckCtx<'a> {
                 // TypeParam-типы, которых TypeRef-инференс не видит); локальное
                 // восстановление TypeRef через resolved_to_typeref_tp (TypeParam(n)
                 // → Named{n} — при потреблении заново пометит mark_type_params).
+                let channel_pair = self.intrinsic_channel_pair_type(&d.value, scope)
+                    .or_else(|| {
+                        matches!(&d.pattern, Pattern::Record { .. })
+                            .then(|| self.infer_expr_type(&d.value, scope)).flatten()
+                    })
+                    .filter(|ty| matches!(ty, TypeRef::Named { path, .. }
+                        if path.as_slice() == ["<intrinsic-channel-pair>"]));
                 if let Some(name) = pattern_simple_name(&d.pattern) {
-                    // The intrinsic constructor returns a runtime pair, not a
-                    // Nova declaration. Keep its origin in the checker scope so
-                    // `.tx`/`.rx` can be resolved without trusting a field's
-                    // spelling on an arbitrary user record.
-                    let intrinsic_pair = (d.ty.is_none()
-                        && self.select_intrinsic_channel_new(&d.value, scope))
-                        .then(|| TypeRef::Named {
-                            path: vec!["<intrinsic-channel-pair>".to_string()],
-                            generics: channel_new_turbofish_elem(&d.value).into_iter().collect(),
-                            span: d.value.span,
-                        });
                     // Plan 196.2 CAP-A (a) — chained-receiver scope propagation:
                     // for a METHOD-CALL RHS (`let m = v.iter().map(f)`), the CHANNEL
                     // (`infer_method_call_channel_type`, materialized into
@@ -10735,7 +10731,7 @@ impl<'a> TypeCheckCtx<'a> {
                     } else {
                         None
                     };
-                    match intrinsic_pair
+                    match channel_pair.filter(|_| d.ty.is_none())
                         .or_else(|| d.ty.clone())
                         .or(chain_ty)
                         .or_else(|| self.infer_expr_type(&d.value, scope))
@@ -10775,21 +10771,13 @@ impl<'a> TypeCheckCtx<'a> {
                     // — `channel_elem_type` — is gated on `generics.len()==1`,
                     // so an empty-generics ChanWriter/ChanReader silently falls
                     // back to legacy, byte-identical to before this window).
-                    if pats.len() == 2 && is_channel_new_call(&d.value) {
-                        // №286 residual-gap fallback (window p286): explicit
-                        // turbofish wins; else consult the first-send hint
-                        // seeded by `seed_channel_bare_send_hints` above.
-                        let elem_t = channel_new_turbofish_elem(&d.value).or_else(|| {
-                            d.value.id.is_set()
-                                .then(|| self.channel_bare_send_elem_hint.borrow().get(&d.value.id).cloned())
-                                .flatten()
-                        });
+                    if let (2, Some(TypeRef::Named { generics, .. })) = (pats.len(), channel_pair) {
                         for (i, pp) in pats.iter().enumerate() {
                             if let Pattern::Ident { name: pn, .. } = pp {
                                 let base = if i == 0 { "ChanWriter" } else { "ChanReader" };
                                 scope.insert(pn.clone(), TypeRef::Named {
                                     path: vec![base.to_string()],
-                                    generics: elem_t.clone().into_iter().collect(),
+                                    generics: generics.clone(),
                                     span: d.value.span,
                                 });
                             }
@@ -10840,15 +10828,7 @@ impl<'a> TypeCheckCtx<'a> {
                     // FIELD NAME ("tx"/"rx") rather than position so a renamed
                     // destructure (`{ tx: sender, rx: receiver }`) still binds
                     // the RIGHT capability type to the RIGHT local name.
-                    if is_channel_new_call(&d.value) {
-                        // №286 residual-gap fallback (window p286): explicit
-                        // turbofish wins; else consult the first-send hint
-                        // seeded by `seed_channel_bare_send_hints` above.
-                        let elem_t = channel_new_turbofish_elem(&d.value).or_else(|| {
-                            d.value.id.is_set()
-                                .then(|| self.channel_bare_send_elem_hint.borrow().get(&d.value.id).cloned())
-                                .flatten()
-                        });
+                    if let Some(TypeRef::Named { generics, .. }) = channel_pair {
                         for f in fields {
                             let base = match f.name.as_str() {
                                 "tx" => Some("ChanWriter"),
@@ -10864,7 +10844,7 @@ impl<'a> TypeCheckCtx<'a> {
                             if let Some(bn) = bound_name {
                                 scope.insert(bn, TypeRef::Named {
                                     path: vec![base.to_string()],
-                                    generics: elem_t.clone().into_iter().collect(),
+                                    generics: generics.clone(),
                                     span: d.value.span,
                                 });
                             }
@@ -11376,6 +11356,20 @@ impl<'a> TypeCheckCtx<'a> {
             && !self.has_visible_module_value("Channel", value.span)
             && !self.channel_name_imports.contains(&value.span.file_id)
             && self.select_type_decl_at(&["Channel".to_string()], value.span).is_none()
+    }
+
+    fn intrinsic_channel_pair_type(
+        &self, expr: &Expr, scope: &HashMap<String, TypeRef>,
+    ) -> Option<TypeRef> {
+        if !self.select_intrinsic_channel_new(expr, scope) { return None; }
+        let element = channel_new_turbofish_elem(expr).or_else(|| {
+            self.channel_bare_send_elem_hint.borrow().get(&expr.id).cloned()
+        });
+        Some(TypeRef::Named {
+            path: vec!["<intrinsic-channel-pair>".to_string()],
+            generics: element.into_iter().collect(),
+            span: expr.span,
+        })
     }
 
     /// D94 / Plan 244: resolve aliases by declaration identity before judging the endpoint family.
@@ -28583,6 +28577,51 @@ impl<'a> TypeCheckCtx<'a> {
             // Plan 125.1 (Ф.2): never-returning builtins + user fns whose
             // return_type resolves to `Ty::Never` → propagate `never`.
             ExprKind::Call { func, args: outer_call_args, .. } => {
+                if let Some(pair) = self.intrinsic_channel_pair_type(expr, scope) {
+                    return Some(pair);
+                }
+                let timer_receiver = match &func.kind {
+                    ExprKind::Path(parts) if parts.len() == 2 && parts[1] == "close_after" =>
+                        Some(parts[0].as_str()),
+                    ExprKind::Member { obj, name } if name == "close_after" => {
+                        if let ExprKind::Ident(receiver) = &obj.kind { Some(receiver.as_str()) }
+                        else { None }
+                    }
+                    _ => None,
+                };
+                if let Some(receiver @ ("ChanReader" | "ChanRx")) = timer_receiver {
+                    if !scope.contains_key(receiver)
+                        && !scope.contains_key(&local_shadow_key(receiver))
+                        && !self.has_visible_module_value(receiver, expr.span)
+                    {
+                        let decl = self.fn_type_decl_at(receiver, func.span);
+                        if receiver == "ChanReader" && decl.is_none() {
+                            return Some(TypeRef::Named {
+                                path: vec![receiver.to_string()],
+                                generics: vec![TypeRef::Named {
+                                    path: vec!["int".to_string()], generics: Vec::new(), span: expr.span,
+                                }],
+                                span: expr.span,
+                            });
+                        }
+                        if receiver == "ChanRx" {
+                            if let Some(decl) = decl {
+                                if self.stdlib_files.get(&decl.span.file_id).is_some_and(|path|
+                                    path.as_path() == std::path::Path::new("concurrency/nvchan.nv"))
+                                {
+                                    if let Some(method) = self.method_overloads(receiver, "close_after")
+                                        .and_then(|methods| methods.iter().find(|f|
+                                            f.span.file_id == decl.span.file_id
+                                            && f.receiver.as_ref().is_some_and(|r|
+                                                matches!(r.kind, ReceiverKind::Static))))
+                                    {
+                                        return method.return_type.clone();
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 // Plan 200 П19: `[N]T @len()`/`@ptr()` — compiler-synthesized FixedArray
                 // accessors, checked FIRST (§3 one-window structural test — same peel as
                 // `check_instance_overload`, D238-family). Must run before every other Call
