@@ -296,21 +296,45 @@ static __forceinline bool _nova_compat_mul_ov_ll(long long a, long long b, long 
     return hi != (lo >> 63);
 }
 
-/* Type-generic overflow macros. В runtime аргументы — int64_t (signed
- * long long на Win64); только 8-байтную ветку и обслуживаем. На прочей
- * ширине (теоретическая защита) возвращаем overflow=1 — безопасно. */
-#define __builtin_add_overflow(a, b, r) \
-    (sizeof(*(r)) == 8 \
-        ? _nova_compat_add_ov_ll((long long)(a), (long long)(b), (long long*)(r)) \
-        : (*(r) = 0, true))
-#define __builtin_sub_overflow(a, b, r) \
-    (sizeof(*(r)) == 8 \
-        ? _nova_compat_sub_ov_ll((long long)(a), (long long)(b), (long long*)(r)) \
-        : (*(r) = 0, true))
-#define __builtin_mul_overflow(a, b, r) \
-    (sizeof(*(r)) == 8 \
-        ? _nova_compat_mul_ov_ll((long long)(a), (long long)(b), (long long*)(r)) \
-        : (*(r) = 0, true))
+/* MSVC's default C mode lacks _Generic. Nova always supplies a fresh,
+ * unaliased result local (effects.h and overflowing_* lowering). Probe
+ * its signedness there, then replace the probe with the low result bits.
+ * Each operand is evaluated once. All supported Windows targets are LE. */
+static __forceinline bool nova_msvc_overflow(uint64_t a, uint64_t b,
+        void* dst, size_t width, bool uns, char op) {
+    uint64_t low;
+    bool overflow;
+    if (uns) {
+        uint64_t max = UINT64_MAX >> (64 - width * 8);
+        if (op == '+') {
+            low = a + b;
+            overflow = a > max - b;
+        } else if (op == '-') {
+            low = a - b;
+            overflow = a < b;
+        } else {
+            low = a * b;
+            overflow = b != 0 && a > max / b;
+        }
+    } else {
+        long long val;
+        long long x = (long long)a, y = (long long)b;
+        if (op == '+') overflow = _nova_compat_add_ov_ll(x, y, &val);
+        else if (op == '-') overflow = _nova_compat_sub_ov_ll(x, y, &val);
+        else overflow = _nova_compat_mul_ov_ll(x, y, &val);
+        long long max = INT64_MAX >> (64 - width * 8);
+        overflow = overflow || val < -max - 1 || val > max;
+        low = (uint64_t)val;
+    }
+    __movsb((unsigned char*)dst, (const unsigned char*)&low, width);
+    return overflow;
+}
+#define NOVA_MSVC_OVERFLOW(a,b,r,op) \
+    (*(r) = -1, nova_msvc_overflow((uint64_t)(a), (uint64_t)(b), \
+        (r), sizeof(*(r)), *(r) > 0, (op)))
+#define __builtin_add_overflow(a,b,r) NOVA_MSVC_OVERFLOW(a,b,r,'+')
+#define __builtin_sub_overflow(a,b,r) NOVA_MSVC_OVERFLOW(a,b,r,'-')
+#define __builtin_mul_overflow(a,b,r) NOVA_MSVC_OVERFLOW(a,b,r,'*')
 
 #endif /* _MSC_VER && !__clang__ */
 #endif /* NOVA_MSVC_COMPAT_H */
