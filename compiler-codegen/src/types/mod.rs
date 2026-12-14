@@ -11345,8 +11345,8 @@ impl<'a> TypeCheckCtx<'a> {
         }
     }
 
-    /// Resolve a type reference by its written module path. A qualified name
-    /// must never fall back to the same-named local declaration.
+    /// [INV-PROPERTY] Qualified lookup filters by module and returns
+    /// only a unique match. The local-name resolver handles bare paths.
     fn select_type_decl_at(&self, path: &[String], at: Span) -> Option<&'a TypeDecl> {
         let name = path.last()?;
         if path.len() == 1 {
