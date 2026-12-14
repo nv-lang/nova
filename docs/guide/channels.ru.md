@@ -475,6 +475,13 @@ arm-body     = block | stmt
 > `.recv()`. Spec упоминает также `pattern = rx.recv()` форму; в
 > текущем компиляторе работает только bare-форма.
 
+Один `select` использует одно семейство endpoint'ов: встроенные
+capability `Channel` (`ChanReader[T]` для приёма, `ChanWriter[T]` для
+отправки) либо объявления `ChanRx[T]`/`ChanTx[T]` из
+`std.concurrency.nvchan`. Default-arm семейства не задаёт. Импортный
+алиас сохраняет семейство разрешённого объявления; чужой одноимённый
+тип не становится endpoint'ом. См. [D94](../../spec/decisions/06-concurrency.md#d94).
+
 **Семантика** ([D94](../../spec/decisions/06-concurrency.md#d94)):
 
 1. **Guard evaluation** — `if <expr>` перед стрелкой делает arm
