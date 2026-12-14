@@ -241,6 +241,7 @@ export fn InteropTable mut @add_receiver_abi(sym str, by_pointer bool) -> () {
 }
 
 /// The shell prototype is authoritative for a call into its compiled body.
+#realtime nogc
 export fn InteropTable @receiver_by_pointer(sym str) -> Option[bool] {
     ro i = @receiver_abi.find(sym)
     if i < 0 { return None }

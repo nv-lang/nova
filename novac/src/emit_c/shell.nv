@@ -104,28 +104,37 @@ export fn shell_surface() -> InteropTable {
         "emit: shell.tpl.c is not UTF-8 for the stub scan")) {
         t.add_stub(stub)
     }
-    // The shell fixes a method's receiver ABI when the oracle emits it.
-    // Read declarations only; calls and strings cannot override this fact.
+    // The shell fixes its receiver ABI when the oracle emits the body.
     for line in (bytes.to_str() ?? "").split("\n") {
-        if !line.starts_with("static ") { continue }
-        ro open = match line.find("(") { Some(pos) => pos, None => { continue } }
-        mut symbol = ""
-        for word in line[..open].split(" ") { symbol = word }
-        if !symbol.contains("_method_") { continue }
-        ro tail = line[(open + 1)..]
-        ro end = match tail.find(")") { Some(pos) => pos, None => { continue } }
-        mut receiver = ""
-        for param in tail[..end].split(",") {
-            receiver = param.trim_ascii()
-            break
+        match shell_method_receiver_abi(line) {
+            Some((symbol, by_pointer)) => t.add_receiver_abi(symbol, by_pointer)
+            None => {}
         }
-        if !receiver.ends_with(" nova_self") { continue }
-        t.add_receiver_abi(symbol, receiver.contains("*"))
     }
     // The approved bootstrap hook is header-backed rather than spelled in the
     // embedded shell template, so add its existing ABI identifier to the surface.
     t.add(HOST_OS_C_FN)
     t
+}
+
+
+/// Read a generated C method declaration without allocating a key or copying text.
+#realtime nogc
+fn shell_method_receiver_abi(line str) -> Option[(str, bool)] {
+    if !line.starts_with("static ") { return None }
+    ro open = match line.find("(") { Some(pos) => pos, None => { return None } }
+    mut start = open
+    ro bytes = line.bytes()
+    while start > 0 && !is_space(bytes[start - 1]) { start -= 1 }
+    ro symbol = line[start..open]
+    if !symbol.contains("_method_") { return None }
+    ro tail = line[(open + 1)..]
+    ro close = match tail.find(")") { Some(pos) => pos, None => { return None } }
+    ro comma = tail.find(",") ?? close
+    ro end = if comma < close { comma } else { close }
+    ro receiver = tail[..end].trim_ascii()
+    if !receiver.ends_with(" nova_self") { return None }
+    Some((symbol, receiver.contains("*")))
 }
 
 /// THE SHELL'S STUBS, read off their bodies (registry 1643). The oracle emits
@@ -266,7 +275,7 @@ fn strlit_defs(lits []str, tag str) -> str {
 /// hands in every unit's pool, each under its own mark (274.11 E.10 step 2b).
 fn render_spelled(lit_defs str, body str, init str) -> str {
     ro tpl_bytes = shell_template()
-    ro tpl = tpl_bytes.to_str() ?? ice_at("novac/src/emit_c/shell.nv:251", "emit: shell.tpl.c is not UTF-8")
+    ro tpl = tpl_bytes.to_str() ?? ice_at("novac/src/emit_c/shell.nv:278", "emit: shell.tpl.c is not UTF-8")
     consume out = StringBuilder.new()
     mut emitted_lits = false
     mut emitted_body = false

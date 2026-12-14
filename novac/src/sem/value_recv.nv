@@ -77,6 +77,8 @@ export fn recv_by_pointer_of(ctx Ctx, row FnRow, t TyId, m ParamMode) -> bool {
             Some(by_pointer) => return by_pointer
             None => {}
         }
+    } else {
+        // A body emitted by this program follows its source receiver rule.
     }
     ctx.fns.rows[raw_row(row)].ret_self || value_recv_by_pointer(ctx, t, m)
 }
