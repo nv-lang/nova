@@ -285,6 +285,10 @@ pub fn build_command(tc: &Toolchain, opts: &BuildOpts) -> Command {
             // into a single rounded FMA, whose bits differ by an ulp from the
             // two-rounding value of dev mode and of the constant folder.
             flags.push("-ffp-contract=off".to_string());
+            // Inline runtime sources need the same glibc declarations as the archive.
+            if cfg!(target_os = "linux") && !use_rt_archive {
+                flags.push("-D_GNU_SOURCE".to_string());
+            }
             if !target.is_empty() {
                 flags.insert(0, target.to_string());
             }
@@ -784,6 +788,9 @@ pub fn build_command(tc: &Toolchain, opts: &BuildOpts) -> Command {
             }
             // One rounding per written float operation (clang twin above).
             c.arg("-ffp-contract=off");
+            if cfg!(target_os = "linux") && !use_rt_archive {
+                c.arg("-D_GNU_SOURCE");
+            }
             // Plan 81 Ф.7.1: linker-level DCE (GNU ld удаляет
             // неиспользуемые секции).
             c.arg("-ffunction-sections");
@@ -989,6 +996,31 @@ mod tests {
         assert!(args.contains(&"entry.c".to_string()));
         assert!(args.contains(&"out.exe".to_string()));
         assert!(args.iter().any(|arg| Path::new(arg).ends_with("effects.c")));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn inline_runtime_command_enables_glibc_declarations() {
+        let opts = BuildOpts {
+            c_file: Path::new("entry.c"),
+            exe_file: Path::new("out"),
+            obj_dir: Path::new("obj"),
+            cg_include: Path::new("include"),
+            rt_dir: Path::new("nova_rt"),
+            mode: Mode::Dev,
+            libuv: None,
+            gc_kind: GcKind::Malloc,
+            ffi: None,
+            runtime: None,
+        };
+        for tc in [
+            Toolchain::Gcc { gcc: "gcc".into() },
+            Toolchain::Clang { clang: "clang".into(), env: vec![], vcvars: None },
+        ] {
+            let cmd = build_command(&tc, &opts);
+            assert!(cmd.get_args().any(|arg| Path::new(arg).ends_with("runtime.c")));
+            assert!(cmd.get_args().any(|arg| arg == "-D_GNU_SOURCE"), "{tc:?}");
+        }
     }
 
     /// One rounding per written float operation in every mode: the C command
