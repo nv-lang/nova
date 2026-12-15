@@ -1,0 +1,72 @@
+// EXPECT_STDOUT none-done
+// 7
+// if-done
+// 0
+// 1
+// 2
+// while-done 3
+// stop 9
+// else-taken
+// plain-ok
+// Plan 106 (`if`/`while Pat = e && guard`), the behaviour half of
+// p106_guard_callee_{if,while}: every callee below is called from a
+// guard and nowhere else (a direct call would seed its name and hide the
+// defect). A failed pattern must not evaluate the guard (None: `miss` never
+// runs); a matched pattern evaluates it exactly once per entry.
+module standalone.p106_guard_callee_reachable
+
+fn next(n int) -> Option[int] {
+    if n < 3 {
+        Some(n)
+    } else {
+        None
+    }
+}
+
+fn tick(n int) Io -> bool {
+    println(n)
+    true
+}
+
+fn stop(n int) Io -> bool {
+    println("stop ${n}")
+    false
+}
+
+fn miss(n int) Io -> bool {
+    println("bad ${n}")
+    false
+}
+
+fn plain(n int) Io -> bool {
+    println("plain ${n}")
+    n > 0
+}
+
+fn main() Io -> () {
+    ro none Option[int] = None
+    if Some(x) = none && miss(x) {
+        println("bad-if")
+    }
+    while Some(y) = none && miss(y) {
+        println("bad-while")
+    }
+    println("none-done")
+    ro some Option[int] = Some(7)
+    if Some(x) = some && tick(x) {
+        println("if-done")
+    }
+    mut n = 0
+    while Some(y) = next(n) && tick(y) {
+        n += 1
+    }
+    println("while-done ${n}")
+    if Some(z) = Some(9) && stop(z) {
+        println("bad-stop")
+    } else {
+        println("else-taken")
+    }
+    if plain(1) {
+        println("plain-ok")
+    }
+}

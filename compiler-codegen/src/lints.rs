@@ -1301,8 +1301,14 @@ fn collect_expr(e: &Expr, out: &mut HashSet<String>) {
                 collect_else(eb, out);
             }
         }
-        ExprKind::IfLet { scrutinee, then, else_, .. } => {
+        ExprKind::IfLet { scrutinee, guard, then, else_, .. } => {
             collect_expr(scrutinee, out);
+            // Plan 106: the `&& guard` of `if Pat = e && g` is code too. Walk it
+            // like a match arm's guard (see `Match` below): the emitter calls
+            // what it names, unwalked it is pruned and the link fails.
+            if let Some(g) = guard {
+                collect_expr(g, out);
+            }
             collect_block(then, out);
             if let Some(eb) = else_ {
                 collect_else(eb, out);
@@ -1516,8 +1522,12 @@ fn collect_expr(e: &Expr, out: &mut HashSet<String>) {
             collect_expr(cond, out);
             collect_block(body, out);
         }
-        ExprKind::WhileLet { scrutinee, body, .. } => {
+        ExprKind::WhileLet { scrutinee, guard, body, .. } => {
             collect_expr(scrutinee, out);
+            // Plan 106: same `&& guard` position as in `IfLet` above.
+            if let Some(g) = guard {
+                collect_expr(g, out);
+            }
             collect_block(body, out);
         }
         ExprKind::Loop { body, .. } => collect_block(body, out),
@@ -9220,6 +9230,22 @@ mod tests {
             "`helper` is used by the default body, got: {:?}",
             ws.iter().map(|w| w.diag.message.clone()).collect::<Vec<_>>()
         );
+    }
+
+    // Plan 106: the `&& guard` of `if Pat = e && g` / `while Pat = e && g` is
+    // code. Unwalked, a fn called ONLY there was pruned as dead by the
+    // reachability DCE fed by this walk, and the link failed with
+    // `undefined symbol: nova_fn_hit`.
+    #[test]
+    fn if_let_and_while_let_guards_are_walked_for_used_names() {
+        let m = parse(
+            "module foo\nfn hit(n int) Io -> bool => false\nfn main() Io {\n    \
+             ro none Option[int] = None\n    if Some(x) = none && hit(x) { }\n    \
+             while Some(y) = none && hit(y) { }\n}\n",
+        );
+        let mut used = HashSet::new();
+        collect_used_names(&m.items, &mut used);
+        assert!(used.contains("hit"), "the guards' call `hit(..)` is unseen: {:?}", used);
     }
 
     // Plan 33.8 Ф.3.3: `assume` вне `#trusted` → lint `trust-introduced`.
