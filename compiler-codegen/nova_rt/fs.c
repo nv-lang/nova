@@ -108,7 +108,7 @@ static void _fs_release(_NovaFsReq* fr) {
  * thread may still be inside the syscall, reading the request's buffers --
  * then the callback's own release cleans up. */
 static void _fs_done(_NovaFsReq* fr) {
-    if (nova_io_ready(&fr->outcome)) uv_fs_req_cleanup(&fr->req);
+    /* Only the last owner cleans the libuv request, including issue failure. */
     _fs_release(fr);
 }
 
