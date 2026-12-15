@@ -13,6 +13,14 @@ its own notes in `docs/dev/`.
 
 ## [Unreleased]
 
+### Fixed
+
+- Moving a resource to a new `consume` binding now transfers the cleanup
+  obligation on the path that takes ownership. The original binding no
+  longer releases the resource a second time.
+
+## [0.1.16] - 2026-12-15
+
 Oracle 0.1.16 (alpha) includes source-incompatible changes under a
 [one-time versioning exception](docs/dev/engineering-conventions.md#2-отклонения-от-конвенции-по-описанию-релизов).
 Read the [upgrade steps](docs/dev/oracle-release-notes-v0.1.16.md#upgrading)
@@ -1073,7 +1081,8 @@ tracks it.
   a timer was not measured, and the timer fix above does not close the item
   (row 2026).
 
-[Unreleased]: https://github.com/nv-lang/nova/compare/oracle-v0.1.15...HEAD
+[Unreleased]: https://github.com/nv-lang/nova/compare/oracle-v0.1.16...HEAD
+[0.1.16]: https://github.com/nv-lang/nova/compare/oracle-v0.1.15...oracle-v0.1.16
 [0.1.15]: https://github.com/nv-lang/nova/compare/oracle-v0.1.14...oracle-v0.1.15
 [0.1.14]: https://github.com/nv-lang/nova/compare/oracle-v0.1.13...oracle-v0.1.14
 [0.1.13]: https://github.com/nv-lang/nova/compare/oracle-v0.1.12...oracle-v0.1.13
