@@ -2876,8 +2876,9 @@ struct SupExit {
 #[derive(Clone)]
 struct WithLeave {
     iframe: String,
-    fframe: Option<String>,
-    caught: Option<String>,
+    fframe: String,
+    caught: String,
+    catches_fail: bool,
     app_fs: Option<(String, String)>,
     active_scope: Option<String>,
     /// Registry 221.1 №1916 (D63 runtime barrier): the C local holding the
@@ -14045,32 +14046,22 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             saves.push((effect_name, prev_var, handler_val));
         }
 
-        // For `with Fail = ... { body }`: install a fail-frame around body so
-        // that throw inside body (Nova_Fail_fail with installed handler) ends
-        // up unwinding back here. Body normal completion → result; throw →
-        // handler runs (state captured), then nova_throw → fail-frame catches.
-        // (D65 «Fail strict»: fail() is never from caller's perspective.)
-        let fframe = if has_fail { Some(self.fresh_tmp()) } else { None };
-        // Plan 173 Ф.2.C: `caught` flag distinguishes «fail-frame caught a throw»
-        // from normal/interrupt completion, so the unified terminal transport
-        // (nova_scope_exit) can run AFTER the common pop/restore epilogue instead
-        // of duplicating per-kind dispatch inside the catch-branch. Declared
-        // before the setjmp (не modified between setjmp/longjmp — set only in the
-        // caught-branch that runs after longjmp returns → well-defined).
-        let caught_var = if has_fail { Some(self.fresh_tmp()) } else { None };
-        if let Some(ff) = &fframe {
-            self.line(&format!("NovaFailFrame {};", ff));
-            self.line(&format!("nova_fail_push(&{});", ff));
-            // Registry 221.1 №2065 (D65 rule 2): the frame says which error
-            // type its handler takes, so an error of another type that
-            // unwound to it (the nearest frame) is passed on, not recovered.
-            if let Some(tid) = &fail_tid_macro {
-                self.line(&format!("{}.fail_tid = {};", ff, tid));
-            }
+        // #2331: CANCEL unwinds on the fail stack, whereas interrupt uses
+        // the interrupt stack. Every with must leave through its restore
+        // epilogue before an enclosing cleanup or supervised guard runs.
+        // Only a Fail binding can recover a user error.
+        let fframe = self.fresh_tmp();
+        let caught_var = self.fresh_tmp();
+        self.line(&format!("NovaFailFrame {fframe};"));
+        self.line(&format!("nova_fail_push(&{fframe});"));
+        if !has_fail {
+            // Preserve D158 suppression inside a protected cleanup.
+            self.line(&format!("{fframe}.is_cleanup = {fframe}.prev && {fframe}.prev->is_cleanup;"));
         }
-        if let Some(cv) = &caught_var {
-            self.line(&format!("int {} = 0;", cv));
+        if let Some(tid) = &fail_tid_macro {
+            self.line(&format!("{fframe}.fail_tid = {tid};"));
         }
+        self.line(&format!("int {caught_var} = 0;"));
 
         // Plan 39 Issue A: infer T_body to pick correct result slot.
         // Category of trail type decides storage:
@@ -14185,20 +14176,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     hv = handler_val, iframe = iframe
                 ));
                 // #680: publish the frame so the dispatcher can shield it.
-                if let Some(ff) = &fframe {
-                    self.line(&format!(
-                        "{hv}->owner_fframe = &{ff};",
-                        hv = handler_val, ff = ff
-                    ));
-                }
+                self.line(&format!("{handler_val}->owner_fframe = &{fframe};"));
             }
         }
 
-        // If we have fail-frame, wrap interrupt-setjmp inside fail-setjmp.
-        if let Some(ff) = &fframe {
-            self.line(&format!("if (setjmp({ff}.jmp) == 0) {{", ff = ff));
-            self.indent += 1;
-        }
+        self.line(&format!("if (setjmp({fframe}.jmp) == 0) {{"));
+        self.indent += 1;
 
         self.line(&format!("if (setjmp({iframe}.jmp) == 0) {{", iframe = iframe));
         self.indent += 1;
@@ -14215,6 +14198,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         let saved_fail_e_hint = std::mem::replace(&mut self.current_fail_e_hint, new_fail_e_hint);
         let leave = WithLeave {
             iframe: iframe.clone(), fframe: fframe.clone(), caught: caught_var.clone(),
+            catches_fail: has_fail,
             app_fs: application_fs_var.clone().zip(application_fs_prev.clone()),
             active_scope: active_scope_save.clone(),
             forbid_prev: Some(self.forbid_open_head()),
@@ -14300,37 +14284,18 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.indent -= 1;
         self.line("}");
 
-        // Close fail-frame outer if we opened it
-        if fframe.is_some() {
-            self.indent -= 1;
-            self.line("} else {");
-            self.indent += 1;
-            // Plan 173 Ф.2.C: fail-frame caught a throw. Раньше здесь был
-            // Plan 173 Ф.2.C: fail-frame caught a throw. Раньше здесь был
-            self.emit_landing_refresh();
-            // дублированный per-kind dispatch (if CANCEL {…throw_cancel…} /
-            // if PANIC {…rethrow…} / USER default) — класс дефекта «кадр забыл
-            // kind» ([M-172-with-fail-swallows-panic]). Теперь: пометить `caught`
-            // + result=default; ЕДИНЫЙ terminal-transport (nova_scope_exit,
-            // policy=CATCH) выполняется ПОСЛЕ общего pop/restore epilogue ниже.
-            // USER/USER_TYPED — handler отработал, result=default (helper вернётся);
-            // PANIC/CANCEL — helper re-throw'ит нагору (longjmp), result не важен.
-            let cv = caught_var.as_ref().expect("caught_var present when fframe is");
-            self.line(&format!("{} = 1;", cv));
-            match category {
-                WithResultCategory::IntLike | WithResultCategory::UnitVoid => {
-                    self.line(&format!("{} = ((nova_int)0LL);", result_tmp));
-                }
-                WithResultCategory::Pointer => {
-                    self.line(&format!("{} = NULL;", result_tmp));
-                }
-                WithResultCategory::ValueStruct => {
-                    self.line(&format!("{} = ({}){{0}};", result_tmp, result_decl_ty));
-                }
-            }
-            self.indent -= 1;
-            self.line("}");
+        self.indent -= 1;
+        self.line("} else {");
+        self.indent += 1;
+        self.emit_landing_refresh();
+        self.line(&format!("{caught_var} = 1;"));
+        // A recovering Fail handler leaves the default value. Transparent
+        // exits rethrow after restoration and never read the result.
+        if has_fail {
+            self.line(&format!("{result_tmp} = ({result_decl_ty}){{0}};"));
         }
+        self.indent -= 1;
+        self.line("}");
 
         self.emit_with_leave(&leave);
         Ok(result_tmp)
@@ -14346,19 +14311,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // `interrupt` longjmps here past nested Fail functions' frames without
         // popping them, and a one-level pop from that dangling top kept the
         // corruption alive into the next throw. `ff.prev` is set once at push.
-        if let Some(ff) = &w.fframe {
-            self.line(&format!("_nova_fail_top = {}.prev;", ff));
-        }
-        // Handlers restored + frame dropped by the frame's own restore (the
-        // runtime runs the same door for with-blocks an interrupt routes past).
+        self.line(&format!("_nova_fail_top = {}.prev;", w.fframe));
         self.line(&format!("nova_interrupt_leave(&{});", w.iframe));
-        // Plan 173 Ф.2.C: the ONE terminal-policy point (CATCH), after the pops
-        // and restores (nova_scope_exit contract). USER: returns (result is the
-        // default); PANIC/CANCEL: re-throw upward, skipping the finalizers below
-        // as before. `caught` is 0 on every other path.
-        if let (Some(ff), Some(cv)) = (&w.fframe, &w.caught) {
-            self.line(&format!("if ({}) {{ nova_scope_exit(&{}, NOVA_SCOPE_EXIT_CATCH); }}", cv, ff));
-        }
         // Plan 110.9.3 V1.1 [M-110.9.3-register-finalizer-lifo]: fire LIFO +
         // restore the prev TLS stack, on every exit (D195).
         if let Some((fs, prev)) = &w.app_fs {
@@ -14374,6 +14328,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         if let Some(p) = &w.forbid_prev {
             self.line(&format!("_nova_forbid_top = {};", p));
         }
+        let policy = if w.catches_fail { "NOVA_SCOPE_EXIT_CATCH" } else { "NOVA_SCOPE_EXIT_TRANSPARENT" };
+        self.line(&format!("if ({}) {{ nova_scope_exit(&{}, {policy}); }}", w.caught, w.fframe));
     }
 
     /// Plan 19, C8 codegen (D31-rev): desugar handler-лямбды
