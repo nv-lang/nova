@@ -12,9 +12,8 @@ Use `detach` for a fiber that the enclosing scope does not join. [D50](decisions
 
 `spawn` is a statement of type `()`. A binding such as
 `ro child = spawn { … }` is invalid. Oracle 0.1.15 can accept it during
-checking and fail during C compilation. A direct call may suspend the
+checking and fail during C compilation (plan 296, finding 28). A direct call may suspend the
 calling fiber.
-[Oracle limitation](../docs/plans/296-spec-findings.md#28-привязка-результата-spawn).
 Suspension itself is ambient. See [effects](effects.md) for call restrictions.
 [D50](decisions/06-concurrency.md#current-d50) · [D62](decisions/04-effects.md#current-d62).
 
@@ -55,7 +54,7 @@ finish. [D75](decisions/06-concurrency.md#current-d75) → [D455](decisions/06-c
 In Oracle 0.1.17, `Finished(value)` represents normal completion and
 `Aborted` represents token cancellation.
 [Oracle 0.1.17 prelude](https://github.com/nv-lang/nova/blob/4010542fe1c2bfb200e45002a720f641009c6d34/std/src/prelude/concurrency.nv#L144) ·
-[D455 implementation gap](../docs/plans/296-spec-findings.md#5-имена-вариантов).
+D455, plan 296, finding 5.
 
 ## Deadlines and scope outcomes
 

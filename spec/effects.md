@@ -394,8 +394,7 @@ a handler continues lookup in the enclosing handlers.
 [D65](decisions/04-effects.md#current-d65)
 
 In Oracle 0.1.17, an inner catch-all `Fail` handler can take precedence
-over an outer handler with an exact type match.
-[Lookup discrepancy](../docs/plans/296-spec-findings.md#30-приоритет-обработчиков-fail).
+over an outer handler with an exact type match (plan 296, finding 30).
 
 ## Returning and throwing failures
 
