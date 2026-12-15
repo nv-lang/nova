@@ -3,6 +3,8 @@
 // The handler runs ONCE, and the statement after the `with` runs. novac's
 // with pushed no fail frame of its own, so the timeout flew past it: the
 // handler ran twice (once per rethrow) and the continuation was lost.
+// Carina still uses implicit handler exits. See D31 and #2332.
+// NOVAC_TWIN twin_3.nv
 module with_lambda.pos_3
 
 import std.time.duration

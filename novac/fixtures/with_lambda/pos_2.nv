@@ -3,6 +3,8 @@
 // EXPRESSION body form (D22 point 6: the tail of the literal IS its body).
 // The operation is `fail(value E) -> never`, so no value is asked of the
 // expression; it runs for its effect.
+// Carina still uses implicit handler exits. See D31 and #2332.
+// NOVAC_TWIN twin_2.nv
 module with_lambda.pos_2
 
 type MyErr value { code int }

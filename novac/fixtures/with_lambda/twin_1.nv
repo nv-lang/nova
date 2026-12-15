@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Oracle counterpart of pos_1.nv with the explicit D31 handler exit.
+module with_lambda.twin_1
+
+type MyErr value { msg str }
+
+fn guarded() -> int {
+    mut hit = false
+    with Fail[MyErr] = |_e| {
+        hit = true
+        interrupt ()
+    } {
+        ro r = 1
+    }
+    if hit { 7 } else { -1 }
+}
+
+fn main() {
+    println(guarded())
+}

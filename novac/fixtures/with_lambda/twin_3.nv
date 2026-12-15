@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Oracle counterpart of pos_3.nv with the explicit D31 handler exit.
+module with_lambda.twin_3
+
+import std.time.duration
+
+fn main() Io -> () {
+    mut hits = 0
+    with Fail[TimeoutError] = |_e| {
+        hits += 1
+        println("handler")
+        interrupt ()
+    } {
+        supervised(timeout: 30.to_millis()) {
+            3000.to_millis().sleep()
+        }
+    }
+    println("hits=${hits}")
+    println("after-with")
+}

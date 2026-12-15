@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Oracle counterpart of pos_7.nv with the explicit D31 handler exit.
+module with_lambda.twin_7
+
+import std.time.duration
+
+fn main() Io -> () {
+    mut seen = "none"
+    with Fail[TimeoutError] = |e| {
+        if e.deadline_ns > 0 {
+            seen = "deadline"
+        }
+        interrupt ()
+    } {
+        supervised(timeout: 30.to_millis()) {
+            3000.to_millis().sleep()
+        }
+    }
+    println("seen=${seen}")
+    println("after-with")
+}

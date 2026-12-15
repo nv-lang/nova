@@ -2,6 +2,8 @@
 // Registry 221.1 No.2052: a supervised VALUE under the `with`. The timeout is
 // the with's error, not the scope's result: the tail is never evaluated, the
 // handler runs once, and the continuation after the `with` runs.
+// Carina still uses implicit handler exits. See D31 and #2332.
+// NOVAC_TWIN twin_9.nv
 module with_lambda.pos_9
 
 import std.time.duration

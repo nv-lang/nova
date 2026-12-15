@@ -3,6 +3,8 @@
 // other. Each has its own fail frame, each handler runs once, and every
 // continuation after each `with` runs -- the frames nest and come off in
 // order.
+// Carina still uses implicit handler exits. See D31 and #2332.
+// NOVAC_TWIN twin_6.nv
 module with_lambda.pos_6
 
 import std.time.duration

@@ -2,6 +2,8 @@
 // Registry 221.1 No.2052, the NEGATIVE side: the handler is not asked where
 // it has no job. A scope that finishes in time raises nothing, and a timeout
 // answered by the scope's own `on_timeout:` never reaches the `with`.
+// Carina still uses implicit handler exits. See D31 and #2332.
+// NOVAC_TWIN twin_8.nv
 module with_lambda.pos_8
 
 import std.time.duration
