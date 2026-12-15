@@ -15021,7 +15021,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         .unwrap_or(false);
                     if let Some(trailing) = &b.trailing {
                         let v = self.emit_expr_nested(trailing)?;
-                        self.disarm_returned_tuple(trailing);
+                        self.disarm_returned_tuple(trailing, ret_ty == "nova_unit");
                         self.leave_defer_scope(hm_block_id);
                         if ret_ty == "nova_unit" {
                             self.line(&format!("(void)({}); return NOVA_UNIT;", v));
@@ -15343,7 +15343,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         .unwrap_or(false);
                     if let Some(trailing) = &b.trailing {
                         let v = self.emit_expr_nested(trailing)?;
-                        self.disarm_returned_tuple(trailing);
+                        self.disarm_returned_tuple(trailing, ret_c == "nova_unit");
                         self.leave_defer_scope(pm_block_id);
                         if ret_c == "nova_unit" {
                             self.line(&format!("(void)({}); return NOVA_UNIT;", v));
@@ -29089,7 +29089,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     } else {
                         self.line(&format!("_nova_result = {};", val));
                     }
-                    self.disarm_returned_tuple(trailing);
+                    self.disarm_returned_tuple(trailing, ret_c == "nova_unit");
                 }
                 self.leave_defer_scope(block_id);
                 // Post-label (C label syntax: 0-indent).
@@ -29143,7 +29143,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     } else {
                         self.emit_expr(trailing)?
                     };
-                    self.disarm_returned_tuple(trailing);
+                    self.disarm_returned_tuple(trailing, ret_c == "nova_unit");
                     self.leave_defer_scope(block_id);
                     if ret_c == "nova_unit" {
                         self.line(&format!("{};", val));
@@ -30318,7 +30318,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     } else {
                         self.emit_expr(trailing)?
                     };
-                    self.disarm_returned_tuple(trailing);
+                    self.disarm_returned_tuple(trailing, ret_c == "nova_unit");
                     self.leave_defer_scope(block_id);
                     if ret_c == "nova_unit" {
                         self.line(&format!("{};", val));
@@ -30495,7 +30495,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     self.emit_source_annotation_for_expr(trailing);
                     let val_ty = self.infer_expr_c_type(trailing);
                     let val = self.emit_expr(trailing)?;
-                    self.disarm_returned_tuple(trailing);
+                    // Erased stub body: its exit value reaches no caller, so no bare
+                    // identifier here is a transfer.
+                    self.disarm_returned_tuple(trailing, true);
                     // Cleanup ДО return (defer body не должен влиять на val).
                     self.leave_defer_scope(block_id);
                     emit_erased_return(self, &val, &val_ty);
@@ -34457,7 +34459,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             // Plan 72 P3-B return: box the trailing value for a protocol return type.
             let val = self.wrap_protocol_return(val, trailing);
             let val = self.wrap_any_return(val, trailing);
-            self.disarm_returned_tuple(trailing);
+            self.disarm_returned_tuple(trailing, ret_ty == "nova_unit");
             if let Some(label) = post_label {
                 // Contracts mode: trailing → _nova_result; goto post.
                 if ret_ty == "nova_unit" {
@@ -34800,15 +34802,31 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// tuple only after all its elements have been evaluated. A throw while
     /// building it must still clean up the owners. Calls and other uses of
     /// a binding inside an element are not themselves tuple transfers.
-    fn disarm_returned_tuple(&mut self, value: &Expr) {
+    ///
+    /// The exit VALUE of a body, whatever its shape: a bare identifier is the
+    /// same sanctioned transfer as `return X` (Plan 201: out of a re-consume
+    /// block, the innermost matching guard only; Plan 217 / D432 §4 item 1:
+    /// a bare auto-cleanup binding), so it disarms through the same lookup.
+    /// One home for the `return` statement and for every tail-expression
+    /// emitter: the tail path used to call this helper with a bare identifier
+    /// and get nothing, and `fn rebox(consume t T) -> T { t }` cleaned up
+    /// the value it had just handed out.
+    ///
+    /// `discarded`: the function returns `()`, so the exit value is dropped,
+    /// not handed to anyone (`fn drop(consume t T) -> () { t }`). A bare
+    /// identifier then transfers nothing and keeps its cleanup. A tuple is
+    /// not affected: its elements were handed on before and still are.
+    fn disarm_returned_tuple(&mut self, value: &Expr, discarded: bool) {
         if let ExprKind::TupleLit(items) = &value.kind {
             for item in items {
                 if matches!(item.kind, ExprKind::TupleLit(_)) {
-                    self.disarm_returned_tuple(item);
+                    self.disarm_returned_tuple(item, discarded);
                 } else {
                     self.disarm_binding_source(item);
                 }
             }
+        } else if !discarded {
+            self.disarm_binding_source(value);
         }
     }
 
@@ -37103,23 +37121,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     // Plan 72 P3-B return: box explicit return value for a protocol return type.
                     let val = self.wrap_protocol_return(val, v);
                     let val = self.wrap_any_return(val, v);
-                    self.disarm_returned_tuple(v);
-                    // Plan 201 (D188-амендмент): `return X` ГОЛЫМ идентификатором
-                    // из-под re-consume блока `consume X { … }` — санкционированный
-                    // вынос владения: дизармим cleanup ИМЕННО этого блока (innermost
-                    // с совпадающим binding'ом) ПЕРЕД прогоном early-exit cleanup'ов.
-                    // Объемлющие consume-блоки НЕ трогаем — их ресурсы не выносятся.
-                    // Plan 217: same sanctioned-transfer disarm for a bare
-                    // `return X` where `X` is a bare auto-cleanup binding
-                    // (not a re-consume-block guard) — `disarm_var_for`
-                    // checks both registries.
-                    if let ExprKind::Ident(ret_name) = &v.kind {
-                        if let Some(var) = self.disarm_var_for(ret_name) {
-                            self.line(&format!(
-                                "{} = 0;  /* Plan 201 / 217: return-вынос — cleanup дизармлен */",
-                                var));
-                        }
-                    }
+                    // Tuples and a bare `return X` (Plan 201 out of a re-consume
+                    // block, Plan 217 for an auto-cleanup binding): one disarm
+                    // with the tail-expression emitters, before the early-exit
+                    // cleanup runs.
+                    self.disarm_returned_tuple(v, false);
                     // №465 (A8.29): bare `return X` consume-return site —
                     // `val` is currently just `X`'s C text (a plain Ident
                     // read, the wraps above are no-ops for a bare
@@ -42763,7 +42769,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             } else {
                 let tmp = self.fresh_tmp();
                 self.line(&format!("{} {} = {};", ret_ty, tmp, v));
-                self.disarm_returned_tuple(trailing);
+                self.disarm_returned_tuple(trailing, ret_ty == "nova_unit");
                 self.leave_defer_scope(block_id);
                 self.line(&format!("return {};", tmp));
             }
