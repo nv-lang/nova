@@ -40,6 +40,7 @@ fn main() Net -> () {
             with Fail[TimeoutError] = |_e| {
                 // Reached when the scope throws its deadline at exit.
                 assert(Timestamp.now().unix_millis() - start >= 190)
+                interrupt ()
             } {
                 supervised(timeout: 200.to_millis()) {
                     consume c = TcpStream.connect(SocketAddr.loopback(port))!!
