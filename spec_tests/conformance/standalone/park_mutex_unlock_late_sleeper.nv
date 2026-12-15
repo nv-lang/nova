@@ -75,9 +75,12 @@ fn late_sleeper(m Mutex, start ChanRx[int], acquired AtomicBoolCell, door_seen A
     acquired.store(true)
 }
 
-fn watchdog(acquired_queued AtomicBoolCell, acquired_sleeper AtomicBoolCell) -> () {
+fn watchdog(acquired_queued AtomicBoolCell, acquired_sleeper AtomicBoolCell, door_seen AtomicBoolCell) -> () {
     1500.to_millis().sleep()
     if !acquired_queued.load() || !acquired_sleeper.load() {
+        // #2343: the watchdog also covers setup. Record the observed phase
+        // before reporting failure, without taking the contested mutex.
+        println("seen=${door_seen.load()} door=${park_door_peek()} C=${acquired_queued.load()} L=${acquired_sleeper.load()}")
         println("late sleeper LOST: a contender still sleeps on a free lock word")
         exit_process(1)
     }
@@ -94,7 +97,7 @@ fn main() {
     supervised {
         spawn { queued(m, go.rx, acquired_queued) }
         spawn { late_sleeper(m, start.rx, acquired_sleeper, door_seen) }
-        spawn { watchdog(acquired_queued, acquired_sleeper) }
+        spawn { watchdog(acquired_queued, acquired_sleeper, door_seen) }
         consume g = m.lock()
         go.tx.send(1)
         // The queue is the event: C is queued, so the release below goes
