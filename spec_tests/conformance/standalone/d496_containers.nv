@@ -1,0 +1,27 @@
+// EXPECT_STDOUT containers ok
+module standalone.d496_containers
+
+import std.collections.hash_map.{HashMap}
+
+type Tree enum
+    | Count(int)
+    | Items([]Tree)
+    | Dict(HashMap[str, Tree])
+
+fn tree() -> Tree => ["nested": [1, 2, []]]
+
+fn main() Io -> () {
+    match tree() {
+        Dict(m) => match m.get("nested") {
+            Some(Items(xs)) => {
+                assert(xs.len() == 3)
+                assert(xs[0] == Tree.Count(1))
+                assert(xs[1] == Tree.Count(2))
+                assert(xs[2] == Tree.Items([]))
+            }
+            _ => assert(false)
+        }
+        _ => assert(false)
+    }
+    println("containers ok")
+}

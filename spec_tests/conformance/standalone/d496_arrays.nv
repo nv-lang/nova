@@ -1,0 +1,17 @@
+// EXPECT_STDOUT arrays ok
+module standalone.d496_arrays
+
+import std.encoding.json.{Json, JsonObject, JsonValue}
+
+fn main() Io -> () {
+    ro obj JsonObject = { nums: [1, 2, 3], empty: [] }
+    ro value = JsonValue.object(obj)
+    ro expected JsonObject = {
+        nums: JsonValue.array([JsonValue.int(1), JsonValue.int(2), JsonValue.int(3)]),
+        empty: JsonValue.array([])
+    }
+    assert(value == JsonValue.object(expected))
+    assert(value.to_str() == "{\"nums\":[1,2,3],\"empty\":[]}")
+    assert(Json.parse(value.to_str())!! == value)
+    println("arrays ok")
+}

@@ -1,0 +1,25 @@
+// EXPECT_STDOUT nested ok
+module standalone.d496_nested
+
+import std.encoding.json.{Json, JsonObject, JsonValue}
+
+fn main() Io -> () {
+    ro obj JsonObject = { users: [{ name: "Jon" }, { name: "Ada" }], nums: [1, 2, 3] }
+    ro value JsonValue = { users: [{ name: "Jon" }, { name: "Ada" }], nums: [1, 2, 3] }
+    ro jon JsonObject = { name: JsonValue.str("Jon") }
+    ro ada JsonObject = { name: JsonValue.str("Ada") }
+    ro expected JsonObject = {
+        users: JsonValue.array([JsonValue.object(jon), JsonValue.object(ada)]),
+        nums: JsonValue.array([JsonValue.int(1), JsonValue.int(2), JsonValue.int(3)])
+    }
+    assert(JsonValue.object(obj) == JsonValue.object(expected))
+    assert(value == JsonValue.object(expected))
+    assert(value.to_str() == "{\"users\":[{\"name\":\"Jon\"},{\"name\":\"Ada\"}],\"nums\":[1,2,3]}")
+    assert(Json.parse(value.to_str())!! == value)
+    ro n = 7
+    ro empty JsonObject = []
+    ro mixed JsonValue = [[], JsonValue.object(empty), true, "x", n, [value], { child: { n } }]
+    assert(mixed.to_str() == "[[],{},true,\"x\",7,[${value.to_str()}],{\"child\":{\"n\":7}}]")
+    assert(Json.parse(mixed.to_str())!! == mixed)
+    println("nested ok")
+}
