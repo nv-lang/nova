@@ -1,0 +1,169 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// EXPECT_STDOUT param tail: 0
+// EXPECT_STDOUT param tail closed: 1
+// EXPECT_STDOUT param return: 2
+// EXPECT_STDOUT param tail after a statement: 3
+// EXPECT_STDOUT param tail through a new binding: 4
+// EXPECT_STDOUT local tail: 5
+// EXPECT_STDOUT tuple tail: 5
+// EXPECT_STDOUT tuple tail closed: 7
+// EXPECT_STDOUT result left over: 17
+// EXPECT_STDOUT param kept: 27
+// EXPECT_STDOUT local kept: 37
+// EXPECT_STDOUT thrown before the tail: 47
+// EXPECT_STDOUT passed after the throw: 48
+// EXPECT_STDOUT unit tail of a param: 58
+// EXPECT_STDOUT unit tail of a local: 68
+//
+// D432 §4 item 1: `return X` with a bare identifier hands the owner's
+// cleanup obligation to the caller and disarms the giver. A block body's
+// tail expression is the same `return X`. Until this fix only the
+// `return` STATEMENT disarmed a bare identifier: the tail path shared the
+// tuple helper, which knows tuples and nothing else, so `fn rebox(consume t
+// Res) -> Res { t }` cleaned up the value it had just handed out.
+//
+// The resource counts its own releases: `@cleanup` adds 10, an explicit
+// `@close()` adds 1. Each cell prints after the call returned, so a cleanup
+// that runs for a handed-on value, or fails to run for a kept one, is a
+// wrong number.
+module standalone.d432_tail_return_transfer
+
+import std.runtime.sync.{AtomicIntCell}
+
+type D432Tr consume { hits AtomicIntCell }
+
+fn D432Tr consume @cleanup(_outcome ScopeOutcome) -> () { @hits.fetch_add(10) }
+
+fn D432Tr consume @close() -> () { @hits.fetch_add(1) }
+
+fn cell(hits AtomicIntCell, label str) {
+    println("${label}: ${hits.load()}")
+}
+
+// The tail expression hands the parameter on.
+fn param_tail(consume t D432Tr) -> D432Tr { t }
+
+// The `return` statement: the form that already disarmed.
+fn param_return(consume t D432Tr) -> D432Tr { return t }
+
+// A statement before the tail: the tail is still the exit value.
+fn param_tail_after_statement(consume t D432Tr, n int) -> D432Tr {
+    assert(n > 0)
+    t
+}
+
+// The parameter is re-bound under a new name; the new name is the exit value.
+fn param_tail_through_binding(consume t D432Tr) -> D432Tr {
+    consume inner = t
+    inner
+}
+
+// A local binding, not a parameter: same rule.
+fn local_tail(hits AtomicIntCell) -> D432Tr {
+    consume x = D432Tr { hits }
+    x
+}
+
+// A tuple tail: every element evaluated, then both owners handed on.
+fn tuple_tail(consume t D432Tr, consume u D432Tr) -> (D432Tr, D432Tr) { (t, u) }
+
+// The caller leaves the returned owner alone: exactly one cleanup, the
+// caller's. Two invocations on one value panic
+// (`D188-on-exit-double-invocation`). The count is read in `main`, after the
+// function returned.
+fn result_left_over(hits AtomicIntCell) -> () {
+    consume a = D432Tr { hits }
+    consume b = param_tail(a)
+}
+
+// Controls: nobody hands the value on, so the owner's own cleanup runs.
+fn param_kept(consume t D432Tr) -> () {
+    assert(t.hits.load() >= 0)
+}
+
+fn local_kept(hits AtomicIntCell) -> () {
+    consume x = D432Tr { hits }
+}
+
+// A throw before the tail is an exit without a transfer: the owner cleans up.
+fn pass_or_throw(consume t D432Tr, throw_it bool) Fail -> D432Tr {
+    if throw_it { throw "before the tail" }
+    t
+}
+
+fn thrown_before_tail(hits AtomicIntCell) -> () {
+    with Fail = effect Fail { fail(_msg) -> never { interrupt () } } {
+        pass_or_throw(D432Tr { hits }, true)
+    }
+    cell(hits, "thrown before the tail")
+    with Fail = effect Fail { fail(_msg) -> never { interrupt () } } {
+        consume b = pass_or_throw(D432Tr { hits }, false)
+        b.close()
+    }
+    cell(hits, "passed after the throw")
+}
+
+// A unit-returning function discards its exit value: nothing is handed on,
+// so the owner's own cleanup still runs.
+fn unit_tail_param(consume t D432Tr) -> () { t }
+
+fn unit_tail_local(hits AtomicIntCell) -> () {
+    consume x = D432Tr { hits }
+    x
+}
+
+fn main() {
+    ro hits = AtomicIntCell.new(0)
+
+    consume a = D432Tr { hits }
+    consume b = param_tail(a)
+    cell(hits, "param tail")
+    b.close()
+    cell(hits, "param tail closed")
+
+    consume c = D432Tr { hits }
+    consume d = param_return(c)
+    d.close()
+    cell(hits, "param return")
+
+    consume e = D432Tr { hits }
+    consume f = param_tail_after_statement(e, 1)
+    f.close()
+    cell(hits, "param tail after a statement")
+
+    consume g = D432Tr { hits }
+    consume h = param_tail_through_binding(g)
+    h.close()
+    cell(hits, "param tail through a new binding")
+
+    consume i = local_tail(hits)
+    i.close()
+    cell(hits, "local tail")
+
+    consume j = D432Tr { hits }
+    consume k = D432Tr { hits }
+    consume (l, m) = tuple_tail(j, k)
+    cell(hits, "tuple tail")
+    l.close()
+    m.close()
+    cell(hits, "tuple tail closed")
+
+    // Read after the function returned: the caller's own cleanup runs there.
+    result_left_over(hits)
+    cell(hits, "result left over")
+
+    param_kept(D432Tr { hits })
+    cell(hits, "param kept")
+
+    local_kept(hits)
+    cell(hits, "local kept")
+
+    thrown_before_tail(hits)
+
+    unit_tail_param(D432Tr { hits })
+    cell(hits, "unit tail of a param")
+
+    unit_tail_local(hits)
+    cell(hits, "unit tail of a local")
+}
