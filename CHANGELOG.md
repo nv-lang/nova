@@ -15,6 +15,8 @@ its own notes in `docs/dev/`.
 
 ### Fixed
 
+- A `match` inside `interrupt` can bind local names while another arm reads
+  a variable with the same name from the enclosing scope.
 - Object literals now wrap shorthand fields and named constants in the
   expected sum variant. This also fixes JSON fields after reassignment.
 - Typed errors propagated by `!!` now report the payload type in text and JSON.
