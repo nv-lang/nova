@@ -1459,12 +1459,30 @@ despite the read-only view (issue 1495, plan 296, finding 63).
 
 ## Named arguments and default parameter values
 
-Place parameters with defaults after required parameters. Pass a required
-argument by position. To override a default, pass the optional argument
-by name. Put named arguments after positional arguments. A default is
-evaluated for each call that omits its argument. It can refer to an earlier
-parameter or a module constant. For permitted trailing arguments, see
-[D102](decisions/03-syntax.md#current-d102).
+In functions, methods and named tuples, declare required parameters or
+fields before those with defaults. A variadic parameter comes last.
+It cannot have a default and receives an empty pack if given no arguments.
+
+At a call, supply required arguments only by position, from left to right.
+Then override defaults by parameter name in any order, as in `by: 3`.
+Argument expressions run in source order. An unknown name, binding a
+parameter twice or placing a positional argument after a named one is
+a compile error. In `scale(6, 3)`, the second argument is invalid because
+`by` has a default. You can supply a final function parameter after the
+parentheses even if it has a default. In that case, omit its named argument.
+
+Each time a call omits an argument, the default expression is evaluated
+at the call site. It can refer to earlier parameters and module constants.
+A call to a `const fn` with constant arguments is evaluated at compile time.
+
+Oracle accepts `x: 1` for a required parameter `x`. A default referring
+to a later parameter can pass checking but fail to build when used
+(plan 296, finding 64). The checker also accepts
+`type BadOrder(a int = 7, b int)` (registry entry 1096). For limitations
+on evaluation order, see registry entry 685.
+
+[D43](decisions/03-syntax.md#current-d43) · [D484](decisions/03-syntax.md#current-d484) ·
+[D102](decisions/03-syntax.md#current-d102) · [D482](decisions/02-types.md#current-d482)
 
 The example prints `12` and then `18`.
 
@@ -1485,9 +1503,22 @@ fn main() Io -> () {
 
 ## Effects in the signature
 
-Place the effect list after the parameter list and before `->`. A signature
-accounts for direct operations and unhandled typed failures. For checking
-transitive effects and using `?`, `!!` and `??`, see [Effects](effects.md).
+List effects after the parameters and before `->`. For example, `Io` in
+`fn main() Io -> ()` is part of the function signature. Declare direct
+effects explicitly in exported functions. For private functions the
+compiler can infer them from the body. Effects of an inserted `@cleanup`
+call count as direct effects.
+
+The signature must account for each escaping `Fail[E]`, including failures
+from nested calls. The compiler can infer this effect in private functions.
+It also determines the marker effect of a closure automatically.
+Other undeclared, unhandled transitive effects produce a warning by
+default. With `--strict-effects` they are errors even in private functions.
+For function values and the operators `?`, `!!` and `??`, see
+[Effects](effects.md).
+
+[D28](decisions/04-effects.md#current-d28) · [D62](decisions/04-effects.md#current-d62) ·
+[D448](decisions/04-effects.md#current-d448)
 
 ## Contracts
 
