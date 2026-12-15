@@ -1065,11 +1065,13 @@ static inline void _nova_wake_hold_door_check(void* res, NovaDWake* dw) {
         NOVA_WAKE_HOLD_DOOR_ARMED) return;
     if (_nova_wake_hold_door.res != res) return;
     if (!dw->head->n) return;
+    /* Once HELD is visible the controller can release immediately.
+     * Snapshot first so that release cannot become our starting value. */
+    int releases = __atomic_load_n(&_nova_wake_hold_door.releases, __ATOMIC_ACQUIRE);
     int expected = NOVA_WAKE_HOLD_DOOR_ARMED;
     if (!__atomic_compare_exchange_n(&_nova_wake_hold_door.state, &expected,
                                      NOVA_WAKE_HOLD_DOOR_HELD, false,
                                      __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return;
-    int releases = __atomic_load_n(&_nova_wake_hold_door.releases, __ATOMIC_ACQUIRE);
     int64_t ticks = NOVA_TEST_DOOR_TICKS(10 * 1000 * 1000 * 1000LL);
     for (int64_t waited = 0; waited < ticks; waited++) {
         if (__atomic_load_n(&_nova_wake_hold_door.releases, __ATOMIC_ACQUIRE) != releases) break;
@@ -1101,11 +1103,13 @@ static inline nova_int nova_fn_wake_hold_door_arrived(void) {
 /* Let the held waker go. A door no waker came for is closed by this too:
  * RELEASED without HELD tells the fixture nobody woke under that lock. */
 static inline nova_unit nova_fn_wake_hold_door_release(void) {
-    __atomic_fetch_add(&_nova_wake_hold_door.releases, 1, __ATOMIC_ACQ_REL);
+    /* Close admission first. If the holder won the CAS, its snapshot
+     * already precedes the increment; otherwise nobody can enter. */
     int expected = NOVA_WAKE_HOLD_DOOR_ARMED;
     __atomic_compare_exchange_n(&_nova_wake_hold_door.state, &expected,
                                 NOVA_WAKE_HOLD_DOOR_RELEASED, false,
                                 __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+    __atomic_fetch_add(&_nova_wake_hold_door.releases, 1, __ATOMIC_ACQ_REL);
     return NOVA_UNIT;
 }
 
@@ -1706,11 +1710,13 @@ static inline void _nova_mutex_wait_door_check(Nova_Mutex* m) {
     if (__atomic_load_n(&_nova_mutex_wait_door.state, __ATOMIC_ACQUIRE) !=
         NOVA_MUTEX_WAIT_DOOR_ARMED) return;
     if (_nova_mutex_wait_door.res != m) return;
+    /* Once HELD is visible the controller can release immediately.
+     * Snapshot first so that release cannot become our starting value. */
+    int releases = __atomic_load_n(&_nova_mutex_wait_door.releases, __ATOMIC_ACQUIRE);
     int expected = NOVA_MUTEX_WAIT_DOOR_ARMED;
     if (!__atomic_compare_exchange_n(&_nova_mutex_wait_door.state, &expected,
                                      NOVA_MUTEX_WAIT_DOOR_HELD, false,
                                      __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return;
-    int releases = __atomic_load_n(&_nova_mutex_wait_door.releases, __ATOMIC_ACQUIRE);
     int64_t ticks = NOVA_TEST_DOOR_TICKS(10 * 1000 * 1000 * 1000LL);
     for (int64_t waited = 0; waited < ticks; waited++) {
         if (__atomic_load_n(&_nova_mutex_wait_door.releases, __ATOMIC_ACQUIRE) != releases) break;
@@ -1742,11 +1748,13 @@ static inline nova_unit nova_fn_mutex_wait_door_arm(Nova_Mutex* res) {
 /* Let the stopped locker go. A door no locker came for is closed by this
  * too: RELEASED without HELD. */
 static inline nova_unit nova_fn_mutex_wait_door_release(void) {
-    __atomic_fetch_add(&_nova_mutex_wait_door.releases, 1, __ATOMIC_ACQ_REL);
+    /* Close admission first. If the holder won the CAS, its snapshot
+     * already precedes the increment; otherwise nobody can enter. */
     int expected = NOVA_MUTEX_WAIT_DOOR_ARMED;
     __atomic_compare_exchange_n(&_nova_mutex_wait_door.state, &expected,
                                 NOVA_MUTEX_WAIT_DOOR_RELEASED, false,
                                 __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+    __atomic_fetch_add(&_nova_mutex_wait_door.releases, 1, __ATOMIC_ACQ_REL);
     return NOVA_UNIT;
 }
 
