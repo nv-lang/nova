@@ -10,7 +10,7 @@
 // the body of a child -- the shape that has no frame owning the
 // interrupted block, where a note (No.2146) has no reader.
 //
-// One scope, one token, four children:
+// One scope, one token, three network waiters plus a POSIX FIFO waiter:
 //   read:      TcpStream.read on a stream whose peer never writes
 //   write:     TcpStream.write_all on a stream whose peer never reads,
 //              64 KiB at a time until the socket stalls
@@ -137,6 +137,36 @@ fn violation(name str, ran bool, mut ok bool) -> bool {
     ok
 }
 
+fn network_ok(ran_read AtomicBoolCell, ran_write AtomicBoolCell, ran_udp AtomicBoolCell) Io -> bool {
+    mut ok = true
+    ok = violation("TcpStream.read", ran_read.load(), ok)
+    ok = violation("TcpStream.write_all", ran_write.load(), ok)
+    ok = violation("UdpSocket.recv_from", ran_udp.load(), ok)
+    ok
+}
+
+// Windows has no POSIX FIFO. Keep the network checks active there.
+#cfg(target_os = "windows")
+fn main() Io Time Net -> () {
+    with Net = real_net() {
+        ro ran_read = AtomicBoolCell.new(false)
+        ro ran_write = AtomicBoolCell.new(false)
+        ro ran_udp = AtomicBoolCell.new(false)
+        ro tok = CancelToken.new()
+        supervised(cancel: tok) {
+            spawn { read_waiter(ran_read) }
+            spawn { write_waiter(ran_write) }
+            spawn { recv_from_waiter(ran_udp) }
+            spawn { canceller(tok) }
+        }
+        ro ok = network_ok(ran_read, ran_write, ran_udp)
+        if ok {
+            println("cancel child io fs waits leave body ok")
+        }
+    }
+}
+
+#cfg(!target_os = "windows")
 fn main() Io Time Net Fs Os -> () {
     with Net = real_net() {
         with Fs = real_fs() {
@@ -164,10 +194,7 @@ fn main() Io Time Net Fs Os -> () {
                 drain_fifo(FIFO_PATH)
                 ro _ = remove_file(FIFO_PATH.to_path())
 
-                mut ok = true
-                ok = violation("TcpStream.read", ran_read.load(), ok)
-                ok = violation("TcpStream.write_all", ran_write.load(), ok)
-                ok = violation("UdpSocket.recv_from", ran_udp.load(), ok)
+                mut ok = network_ok(ran_read, ran_write, ran_udp)
                 ok = violation("File.open of a FIFO", ran_fs.load(), ok)
                 if ok {
                     println("cancel child io fs waits leave body ok")

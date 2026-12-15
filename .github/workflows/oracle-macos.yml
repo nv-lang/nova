@@ -9,6 +9,7 @@ on:
       - nova-driver-support/src/native_runtime.rs
       - compiler-codegen/nova_rt/**
       - nova-cli/src/main.rs
+      - spec_tests/conformance/standalone/cancel_child_io_fs_waits_leave_body.nv
 
 permissions:
   contents: read
