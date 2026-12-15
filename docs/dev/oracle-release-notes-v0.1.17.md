@@ -4,14 +4,9 @@
 This draft describes the upgrade from Oracle 0.1.16.
 Cancellation can now skip code following a wait in a helper function.
 Strict effect checking can reject closures that compiled with 0.1.16.
-An outer cancellation during a nested deadline still needs verification.
+Inline `Fail` handlers must exit explicitly.
 
 ## Upgrading
-
-An inline `Fail` handler must leave through `interrupt` or another
-non-returning path. Replace a final value with `interrupt value`.
-For a handler that only sets a flag, set it first and end with
-`interrupt ()`. Oracle reports `E_FAIL_HANDLER_RETURN` on normal return.
 
 A child can still handle its own failure. An unhandled user failure
 reaches the owner's handler once, after the children have joined,
@@ -38,6 +33,7 @@ This patch changes cancellation behavior and can reject code accepted by 0.1.16.
 - In a `Fail` handler, use `interrupt value` to supply a result to the
   enclosing `with`. Use `interrupt ()` for a unit result. A handler that
   throws or otherwise never returns needs no additional `interrupt`.
+  A normal return now produces `E_FAIL_HANDLER_RETURN`.
 - For the examples, update the [Polaris lock entry](https://github.com/nv-lang/nova/blob/cf2724e11e44eeb6d70de45460737150e7417b7f/examples/nova.lock.toml#L25-L29)
   from 0.2.9 to 0.2.11. If your project uses the affected callbacks, update
   its dependency and lockfile too. Version 0.2.11 corrects four effect rows.
@@ -66,6 +62,17 @@ This patch changes cancellation behavior and can reject code accepted by 0.1.16.
 - A record can store [channel endpoints](https://github.com/nv-lang/nova/blob/bd1421e8a60fe531b017500f816983c488e948ea/spec_tests/conformance/standalone/p2333_channel_fields.nv)
   without generating conflicting C declarations for `ChanReader` and `ChanWriter`.
 
+- When an enclosing token cancels a wait inside a timed scope, Oracle
+  joins the children and propagates the cancellation before the caller
+  can read a missing result ([2339](https://github.com/nv-lang/nova/blob/ca6f9004086716958dc4df0fdd07991ac3a0de85/spec_tests/conformance/standalone/r2339_outer_cancel.nv)).
+  A scope's own deadline still raises `TimeoutError`. A nested timeout
+  no longer cancels the caller's next sleep ([2340](https://github.com/nv-lang/nova/blob/ca6f9004086716958dc4df0fdd07991ac3a0de85/spec_tests/conformance/standalone/r2340_nested_timeout_release.nv)).
+- A failure raised by `Supervisor.on_child_fail` goes through the scope's
+  error selection before an outer handler can interrupt the join
+  ([2341](https://github.com/nv-lang/nova/blob/ca6f9004086716958dc4df0fdd07991ac3a0de85/spec_tests/conformance/standalone/supervisor_escalate_test.nv)).
+- Borrowing a resource in an effect call keeps cleanup armed, even when
+  a function with the same name consumes its argument
+  ([2337](https://github.com/nv-lang/nova/blob/ca6f9004086716958dc4df0fdd07991ac3a0de85/spec_tests/conformance/standalone/r2337_effect_namesake.nv)).
 - Cancellation restores the paired failure and interrupt frames before
   a timeout handler runs ([2334](https://github.com/nv-lang/nova/blob/2506e5cbe3af6b37d152bf8419e72d48fae15c0a/spec_tests/conformance/standalone/r2334_interrupt_after_cancel.nv)).
   The scheduler now wakes the sleeping owner of a nested scope without
@@ -123,14 +130,6 @@ integer overflow seen with the old arithmetic checks.
 If GitHub cannot display a linked entry, search the [raw registry](https://raw.githubusercontent.com/nv-lang/nova/cf2724e11e44eeb6d70de45460737150e7417b7f/docs/plans/221.1-bug-sweep.md)
 by number or search for `wake_guard` for the channel stall.
 
-### Cancellation and handlers
-
-- **Release blocker.** Cancelling an enclosing scope while a nested
-  deadline is active can leave the inner result unset. This affected
-  TLS handshakes and also occurred with a plain sleep.
-- **Channel waits ([2159](https://github.com/nv-lang/nova/blob/cf2724e11e44eeb6d70de45460737150e7417b7f/docs/plans/221.1-bug-sweep.md#L2631)).** A cancelled wait can skip the rest of
-  a resource layer. Register cleanup before waiting. Verification of cleanup
-  and handler ordering across all three channel operations is still pending.
 ### Concurrency and collection
 
 The following historical failures have no verified general workaround.
