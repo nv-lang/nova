@@ -1,0 +1,22 @@
+// EXPECT_RUNTIME_PANIC nova: unhandled typed Fail (ProbeFailure): <ProbeFailure>
+// D85, D462 (#692). Catch the value first, then check the process diagnostic.
+module standalone.p692_bang_sum
+
+type ProbeFailure | Missing(int) | Unknown
+
+fn failed() -> Result[int, ProbeFailure] { Err(Missing(23)) }
+
+fn code(err ProbeFailure) -> int {
+    match err {
+        Missing(n) => n
+        Unknown => 0
+    }
+}
+
+fn main() Io Fail[ProbeFailure] -> () {
+    ro caught = with Fail[ProbeFailure] = |e| interrupt code(e) {
+        failed()!!
+    }
+    assert(caught == 23, "typed handler lost the payload")
+    ro _ = failed()!!
+}

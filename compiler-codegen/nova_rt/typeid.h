@@ -64,10 +64,8 @@ static inline int nova_typeid_eq(NovaTypeId a, NovaTypeId b) {
     return a == b;
 }
 
-/* Diagnostic name lookup. Implementation — в auto-gen'd C-file
- * (compiler-codegen генерирует switch-case на основе всех registered
- * types). Здесь — forward decl. Если codegen не emit'ит implementation
- * (например, в minimal test), linker найдёт weak fallback в typeid.c. */
+/* Generated programs supply the user IDs for this compilation unit. */
+extern const char* (*nova_user_type_lookup)(NovaTypeId);
 const char* nova_typeid_to_name(NovaTypeId tid);
 
 /* Plan 61 Ф.2 (forward): `any.is[T]()` / `any.as[T]()` builtin support.

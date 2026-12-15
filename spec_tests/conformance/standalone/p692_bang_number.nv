@@ -1,0 +1,13 @@
+// EXPECT_RUNTIME_PANIC nova: unhandled typed Fail (int): <int>
+// D85, D462 (#692). Catch the value first, then check the process diagnostic.
+module standalone.p692_bang_number
+
+fn failed() -> Result[int, int] { Err(23) }
+
+fn main() Io Fail[int] -> () {
+    ro caught = with Fail[int] = |e| interrupt e {
+        failed()!!
+    }
+    assert(caught == 23, "typed handler lost the payload")
+    ro _ = failed()!!
+}

@@ -1,15 +1,9 @@
-/* Plan 61 Ф.1: weak fallback для nova_typeid_to_name.
- *
- * Codegen эмитит overriding implementation в preamble (auto-gen'd
- * switch-case на all registered types). Этот файл — для случая когда
- * codegen не предоставил (unit-test C source, minimal repro).
- *
- * Reserved primitives возвращают канонические имена; остальное —
- * `unknown(<n>)` (для diagnostic, не для logic).
- */
-
 #include "typeid.h"
 #include <stdio.h>
+
+/* Installed by generated main before workers start. Runtime-only programs
+ * and primitive IDs use the built-in lookup below. */
+const char* (*nova_user_type_lookup)(NovaTypeId) = NULL;
 
 const char* nova_typeid_to_name(NovaTypeId tid) {
     switch (tid) {
@@ -22,6 +16,10 @@ const char* nova_typeid_to_name(NovaTypeId tid) {
         case NOVA_TID_nova_byte: return "byte";
         case NOVA_TID_nova_unit: return "unit";
         default: {
+            if (nova_user_type_lookup) {
+                const char* name = nova_user_type_lookup(tid);
+                if (name) return name;
+            }
             /* Diagnostic fallback. Buffer статический — формально не
              * thread-safe; OK для одноразового print/panic message
              * (TID для unknown типа — anyway impl-detail debug). Если
