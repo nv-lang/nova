@@ -53,6 +53,9 @@ This patch changes cancellation behavior and can reject code accepted by 0.1.16.
 
 ## Fixed
 
+- A record can store [channel endpoints](https://github.com/nv-lang/nova/blob/bd1421e8a60fe531b017500f816983c488e948ea/spec_tests/conformance/standalone/p2333_channel_fields.nv)
+  without generating conflicting C declarations for `ChanReader` and `ChanWriter`.
+
 - When cancellation leaves a nested `with`, Oracle restores the outer
   effect handler before running enclosing cleanup ([2331](https://github.com/nv-lang/nova/blob/160d226886105e5ff1dd96d5349a9857f72ab803/spec_tests/conformance/standalone/r2331_net_deadline.nv)).
 
