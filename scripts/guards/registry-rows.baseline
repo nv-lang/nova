@@ -2690,8 +2690,9 @@ gaps=174-208,210-215,653-654,743,1062,1103,1210-1211,1356,1497,1647,1650,1652,16
 # 2345: unguarded POSIX FIFO calls in the cancellation fixture.
 # 2346: Darwin libuv sources and build flags.
 # 2347: ambiguous unqualified sum variants without an expected type.
-rows=2255
-max=2347
+# 2348: transitive native dependency omitted from the application link.
+rows=2256
+max=2348
 
 # 2026-11-26, row 2035 filed by the integrator (local GC rebuild lacks LARGE_CONFIG,
 #   diverges from the release artifact; found by the release window answering Canopus):
