@@ -234,3 +234,8 @@ std/src/runtime/fmt_buf/shortest_test.nv # task 285 (phase 1 digit-producer test
 # Oracle 0.1.16: git diff 3729abcce42e 3da64339b -- std/src/data/sql.nv
 # shows only +#coerce (dd6673076). Remove when the pinned tree and HEAD agree on this file.
 std/src/data/sql.nv # task 1637 (D496 opt-in preserves exact typed SqlValue wrapping for SQL interpolation, std/src/data/sql_test.nv:145)
+
+# Oracle 0.1.17 vs 3729abcce42e. Remove each row once the seed includes the same file.
+std/src/fs/ffi.nv # task 2321 (a3b1a75a5, comment only, positive opaque scandir handle)
+std/src/time/duration/timestamp.nv # task 295 (Canopus 450, e937f7cf5, checked_to_unix_millis before multiplication)
+std/src/time/duration/timestamp_test.nv # task 295 (Canopus 450, e937f7cf5, signed and unsigned range checks)
