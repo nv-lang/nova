@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR D133-not-consumed
+// #2235: the local receiver owns a Once, unlike its std namesake.
+module neg.select_endpoint_guard_leak
+
+import std.concurrency.nvchan.{Chan}
+import std.runtime.sync.{Once}
+
+type ChanRx[T] { ch Once, value T }
+
+// nova:expect D133-not-consumed -- OnceGuard requires commit or abort.
+fn ChanRx[T] mut @leak() {
+    consume guard = @ch.make_guard()
+}
+
+fn main() {
+    ro channel = Chan[int].new(1)
+    assert(channel.tx.send(21))
+}
