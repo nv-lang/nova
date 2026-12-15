@@ -1,0 +1,19 @@
+// EXPECT_COMPILE_ERROR E_AUTO_DERIVE_FIELD_LACKS_PROTOCOL
+// Plan 180 §6 / Canopus 456: `JsonValue` conforms to `Serialize`, but that
+// must not loosen the field check for any OTHER type — an opaque record
+// without `#impl(Serialize)` inside a `[]T` field is still a typed
+// diagnostic (named field), never a silent drop. The `[]JsonValue` field
+// beside it is eligible; the diagnostic is about `bad`.
+module serde_neg.jsonvalue_foreign_type
+
+import std.encoding.json.{JsonValue}
+import std.encoding.serde.{Serialize}
+
+// Opaque has NO `#impl(Serialize)` and is not a scalar/container.
+type Opaque value { ro raw int }
+
+#impl(Serialize)
+type Bad value {
+    ro files []JsonValue
+    ro bad []Opaque
+}

@@ -1,0 +1,217 @@
+// Plan 180 (D341/D344/D345) — `JsonValue` conformance to `Serialize`.
+// An already-built JSON DOM goes through the generic `Serializer` visit
+// methods, so a `#impl(Serialize)` record may carry `JsonValue`,
+// `[]JsonValue` and `Option[JsonValue]` fields. The bytes must be those of
+// `JsonValue.@to_str()` for the same DOM (array order and key order kept).
+module encoding.serde
+
+import std.encoding.json.{JsonValue, JsonObject}
+import std.encoding.serde.{json_encode, json_to_value, SerErrorKind}
+
+// Canopus 456: the shape that used to be rejected with
+// E_AUTO_DERIVE_FIELD_LACKS_PROTOCOL (`ro files []JsonValue`).
+#impl(Serialize)
+type Manifest value { ro files []JsonValue }
+
+#impl(Serialize)
+type Holder value {
+    ro doc JsonValue
+    ro docs []JsonValue
+    ro maybe Option[JsonValue]
+}
+
+#impl(Serialize)
+type MapHolder value { ro m HashMap[str, JsonValue] }
+
+/// `{"id":<id>}` as a DOM object.
+fn id_obj(id int) -> JsonValue {
+    mut o = JsonObject.new()
+    o.insert("id", JsonValue.int(id))
+    JsonValue.object(o)
+}
+
+/// An object with the keys `b`, then `a`.
+fn ba_object() -> JsonValue {
+    mut o = JsonObject.new()
+    o.insert("b", JsonValue.str("ü"))
+    o.insert("a", JsonValue.int(1))
+    JsonValue.object(o)
+}
+
+/// `v` wrapped in `n` arrays (n container levels).
+fn nested(n int, v JsonValue) -> JsonValue =>
+    if n <= 0 { v } else { JsonValue.array([nested(n - 1, v)]) }
+
+test "JsonValue serialize: bytes equal to_str (scalars, escapes, empty and nested containers)" {
+    mut unicode = JsonObject.new()
+    unicode.insert("s", JsonValue.str("три"))
+    unicode.insert("n", JsonValue.null())
+    ro cases = [
+        JsonValue.null(),
+        JsonValue.bool(true),
+        JsonValue.bool(false),
+        JsonValue.int(0),
+        JsonValue.int(-1),
+        JsonValue.int(9007199254740991),
+        JsonValue.int(-9007199254740991),
+        JsonValue.U64(9007199254740991),
+        JsonValue.num(3.0),
+        JsonValue.num(-1.5),
+        JsonValue.num(1e300),
+        JsonValue.num(1e-7),
+        JsonValue.str(""),
+        JsonValue.str("quote\" backslash\\ slash/"),
+        JsonValue.str("line\u{a} tab\u{9} cr\u{d} bs\u{8} ff\u{c}"),
+        JsonValue.str("\u{1}\u{1f}"),
+        JsonValue.str("привет, мир 🌍"),
+        JsonValue.array([]),
+        JsonValue.object(JsonObject.new()),
+        JsonValue.array([JsonValue.array([]), JsonValue.array([JsonValue.int(2), JsonValue.int(1)])]),
+        ba_object(),
+        JsonValue.object(unicode),
+    ]
+    for v in cases {
+        ro direct = v.to_str()
+        assert(json_encode(v)!! == direct)
+        assert(json_encode(Holder{ doc: v, docs: [v], maybe: Some(v) })!! ==
+               "{\"doc\":${direct},\"docs\":[${direct}],\"maybe\":${direct}}")
+    }
+    // Empty and absent collections.
+    assert(json_encode(Manifest{ files: [] })!! == "{\"files\":[]}")
+    assert(json_encode(Holder{ doc: JsonValue.null(), docs: [], maybe: None })!! ==
+           "{\"doc\":null,\"docs\":[],\"maybe\":null}")
+}
+
+test "JsonValue serialize: escapes are exactly the direct writer's" {
+    ro s = JsonValue.str("a\"b\\c\u{a}d\u{9}e\u{d}f\u{0}g\u{1f}h/i")
+    ro direct = s.to_str()
+    // `\"`, `\\`, `\n`, `\t`, `\r`; the other control characters as `\u00XX`.
+    assert(direct == "\"a\\\"b\\\\c\\nd\\te\\rf\\u0000g\\u001fh/i\"")
+    assert(json_encode(s)!! == direct)
+}
+
+test "JsonValue serialize: Manifest files keep array and key order (id 2 then 1)" {
+    // `{"id":2}` comes before `{"id":1}`; the keys inside an element keep
+    // their insertion order.
+    ro list []JsonValue = [
+        id_obj(2),
+        JsonValue.object(JsonObject.new()),
+        id_obj(1),
+        JsonValue.array([id_obj(1), id_obj(2)]),
+    ]
+    ro direct = JsonValue.array(list).to_str()
+    assert(direct == "[{\"id\":2},{},{\"id\":1},[{\"id\":1},{\"id\":2}]]")
+    // The same document written by hand: `{"files": <array>}`.
+    mut manifest = JsonObject.new()
+    manifest.insert("files", JsonValue.array(list))
+    ro by_hand = JsonValue.object(manifest).to_str()
+    assert(by_hand == "{\"files\":${direct}}")
+    assert(json_encode(Manifest{ files: list })!! == by_hand)
+    assert(json_encode(JsonValue.object(manifest))!! == by_hand)
+}
+
+test "JsonValue serialize: object keys keep insertion order (not sorted)" {
+    mut o = JsonObject.new()
+    o.insert("z", JsonValue.int(1))
+    o.insert("a", JsonValue.int(2))
+    o.insert("m", JsonValue.int(3))
+    ro v = JsonValue.object(o)
+    assert(json_encode(v)!! == "{\"z\":1,\"a\":2,\"m\":3}")
+    assert(json_encode(Holder{ doc: v, docs: [], maybe: None })!! ==
+           "{\"doc\":{\"z\":1,\"a\":2,\"m\":3},\"docs\":[],\"maybe\":null}")
+}
+
+test "JsonValue serialize: parse → encode keeps the DOM bytes" {
+    ro text = "{\"z\":[1,{\"y\":null,\"x\":\"\\u00e9\"}],\"a\":true,\"n\":-12.5e3}"
+    ro v = JsonValue.try_from(text)!!
+    ro direct = v.to_str()
+    assert(direct == "{\"z\":[1,{\"y\":null,\"x\":\"é\"}],\"a\":true,\"n\":-12500.0}")
+    assert(json_encode(v)!! == direct)
+}
+
+test "JsonValue serialize: json_to_value rebuilds an equal DOM" {
+    ro v = JsonValue.try_from("{\"k\":[1,\"two\",{\"n\":null}]}")!!
+    assert(json_to_value[JsonValue](v)!! == v)
+}
+
+test "JsonValue serialize: a HashMap[str, JsonValue] field (keys sorted, D344)" {
+    mut m = HashMap[str, JsonValue].new()
+    m.insert("b", id_obj(2))
+    m.insert("a", id_obj(1))
+    ro enc = json_encode(MapHolder{ m })!!
+    assert(enc == "{\"m\":{\"a\":{\"id\":1},\"b\":{\"id\":2}}}")
+}
+
+test "JsonValue serialize: Int/U64 beyond 2^53 are a typed error, never lossy bytes" {
+    // The direct writer prints every integer exactly.
+    ro u = JsonValue.try_from("18446744073709551615")!!
+    assert(u.to_str() == "18446744073709551615")
+    match json_encode(JsonValue.U64(9007199254740992)) {
+        Err(e) => assert(e.kind == SerLossyInteger("9007199254740992"))
+        Ok(_s) => assert(false)
+    }
+    match json_encode(JsonValue.U64(18446744073709551615)) {
+        Err(e) => assert(e.kind == SerLossyInteger("18446744073709551615"))
+        Ok(_s) => assert(false)
+    }
+    match json_encode(JsonValue.Int(9007199254740992)) {
+        Err(e) => assert(e.kind == SerLossyInteger("9007199254740992"))
+        Ok(_s) => assert(false)
+    }
+    match json_encode(JsonValue.Int(-9007199254740992)) {
+        Err(e) => assert(e.kind == SerLossyInteger("-9007199254740992"))
+        Ok(_s) => assert(false)
+    }
+    // Inside a record's array: the same error, nothing is half-written.
+    match json_encode(Manifest{ files: [id_obj(1), JsonValue.Int(9007199254740992)] }) {
+        Err(e) => assert(e.kind == SerLossyInteger("9007199254740992"))
+        Ok(_s) => assert(false)
+    }
+    // The boundary: ±(2^53-1) pass with their exact bytes.
+    mut edge = JsonObject.new()
+    edge.insert("p", JsonValue.int(9007199254740991))
+    edge.insert("q", JsonValue.int(-9007199254740991))
+    assert(json_encode(JsonValue.object(edge))!! == "{\"p\":9007199254740991,\"q\":-9007199254740991}")
+    assert(json_encode(Manifest{ files: [JsonValue.U64(9007199254740991)] })!! ==
+           "{\"files\":[9007199254740991]}")
+}
+
+test "JsonValue serialize: non-finite float is NonFiniteFloat" {
+    match json_encode(Holder{ doc: JsonValue.num(0.0 / 0.0), docs: [], maybe: None }) {
+        Err(e) => assert(e.kind == NonFiniteFloat)
+        Ok(_s) => assert(false)
+    }
+    match json_encode(nested(3, JsonValue.num(1.0 / 0.0))) {
+        Err(e) => assert(e.kind == NonFiniteFloat)
+        Ok(_s) => assert(false)
+    }
+}
+
+test "JsonValue serialize: the Serializer depth guard applies to a nested DOM" {
+    ro leaf = JsonValue.int(1)
+    // The record frame and its `files` array are two levels of the 128:
+    // a DOM 126 deep below them fits, 127 does not.
+    ro fits = nested(126, leaf)
+    assert(json_encode(Manifest{ files: [fits] })!! == "{\"files\":[${fits.to_str()}]}")
+    match json_encode(Manifest{ files: [nested(127, leaf)] }) {
+        Err(e) => assert(e.kind == SerDepthLimit)
+        Ok(_s) => assert(false)
+    }
+    // Top-level: the DOM itself may be 128 deep (the direct writer has no limit).
+    ro top = nested(128, leaf)
+    assert(json_encode(top)!! == top.to_str())
+    match json_encode(nested(129, leaf)) {
+        Err(e) => assert(e.kind == SerDepthLimit)
+        Ok(_s) => assert(false)
+    }
+    // An empty container is still a level: 128 fit, 129 do not.
+    ro empty = nested(127, JsonValue.array([]))
+    match json_encode(empty) {
+        Ok(t) => assert(t == empty.to_str())
+        Err(_e) => assert(false)
+    }
+    match json_encode(nested(128, JsonValue.array([]))) {
+        Err(e) => assert(e.kind == SerDepthLimit)
+        Ok(_s) => assert(false)
+    }
+}

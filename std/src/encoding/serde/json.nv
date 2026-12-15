@@ -178,6 +178,42 @@ fn JsonSerializer mut @end_seq() -> Result[(), SerError] {
 }
 
 // ──────────────────────────────────────────────────────────────────────────
+// JsonValue → Serializer. An already-built DOM is pushed through the SAME
+// visit methods as any other value (no raw-value method on `Serializer`, D345):
+// a nested value goes element-wise, so the backend's depth counter still
+// applies to it. Object keys follow the `IndexMap` insertion order — the order
+// `JsonValue.@to_str()` writes them in.
+// ──────────────────────────────────────────────────────────────────────────
+
+/// Format-agnostic conformance (the container-conformance precedent above):
+/// enables `JsonValue` and `[]JsonValue` / `Option[JsonValue]` /
+/// `HashMap[str, JsonValue]` as fields of a `#impl(Serialize)` record.
+///
+/// Numbers keep the scalar contract of the `Serializer` they are pushed to:
+/// the JSON backend rejects `Int`/`U64` beyond ±2^53 (`SerLossyInteger`) and a
+/// non-finite `F64` (`NonFiniteFloat`) instead of writing lossy bytes.
+#unstable
+fn JsonValue @serialize[S Serializer](mut s S) -> Result[(), SerError] {
+    match @ {
+        Null      => s.serialize_none()
+        Bool(b)   => s.serialize_bool(b)
+        Int(n)    => s.serialize_int(n)
+        U64(n)    => s.serialize_uint(n)
+        F64(n)    => s.serialize_float(n)
+        Str(x)    => s.serialize_str(x)
+        Array(xs) => xs.serialize(s)
+        Object(m) => {
+            s.begin_map(m.len())?
+            for (k, v) in m {
+                s.map_key(k)?
+                v.serialize(s)?
+            }
+            s.end_map()
+        }
+    }
+}
+
+// ──────────────────────────────────────────────────────────────────────────
 // JsonDeserializer — cursor по JsonValue-дереву. Скаляры — прямой pull; составные
 // — под-cursor через enter_* (sub-deserializer только читает, нет write-back).
 // depth counter. numeric fidelity.
@@ -389,10 +425,6 @@ export fn json_to_value[T Serialize](v T) -> Result[JsonValue, SerError] {
 }
 
 /// T → compact JSON. Result (R1/D325).
-/// Deriving Serialize for a field of type []T requires T to implement
-/// Serialize. JsonValue does not implement it, so []JsonValue fields
-/// cannot be derived. Write existing JSON arrays directly when the exact
-/// bytes matter, for example when computing a package digest.
 #unstable
 export fn json_encode[T Serialize](v T) -> Result[str, SerError] {
     mut s = JsonSerializer.new()
