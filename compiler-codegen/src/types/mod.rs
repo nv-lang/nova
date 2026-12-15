@@ -11426,10 +11426,18 @@ impl<'a> TypeCheckCtx<'a> {
     /// only a unique match. The local-name resolver handles bare paths.
     fn select_type_decl_at(&self, path: &[String], at: Span) -> Option<&'a TypeDecl> {
         let name = path.last()?;
-        if path.len() == 1 {
-            return self.fn_type_decl_at(name, at);
-        }
-        let qualifier = &path[..path.len() - 1];
+        // #2311: rewritten std aliases retain the import path at the
+        // reference span. Resolve it like a written qualifier: std sources
+        // live under std/src and declare their module without the std root.
+        let qualifier = if path.len() == 1 {
+            match self.import_alias_refs.get(&at) {
+                Some(r) if r.name == *name && r.path.first().is_some_and(|s| s == "std") =>
+                    r.path.as_slice(),
+                _ => return self.fn_type_decl_at(name, at),
+            }
+        } else {
+            &path[..path.len() - 1]
+        };
         let modules = self.file_modules.borrow();
         let mut matches = self.file_local_types.iter().filter_map(|(file, types)| {
             let module = modules.get(file)?;
