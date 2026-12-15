@@ -13,14 +13,50 @@ receiver, takes ownership. The source binding is unavailable after
 the transfer. Introduce a local owned binding with `consume x = expr`.
 [D131](decisions/05-memory.md#current-d131) · [D180](decisions/05-memory.md#current-d180)
 
-If a binding carries a consume obligation, consume or transfer its
-value on every exit path. For a single-name `consume x = expr` binding,
-the compiler can insert `@cleanup` on exit if the binding still owns
-the resource. For a function or typed closure's `consume` parameter
-and for a consume scope's result binding, this rule applies to block
-forms with a non-container type and an effect-free `@cleanup`. If
-cleanup has effects or the type has no `@cleanup`, the obligation
-remains linear. Automatic cleanup of a `consume` receiver remains open.
+### Automatic cleanup
+
+On each exit path, determine who still owns the resource. Where
+automatic cleanup does not apply, satisfy the obligation by consuming
+the value or transferring ownership on every path.
+
+| Binding | When the compiler inserts `@cleanup(outcome)` |
+| --- | --- |
+| Single-name local `consume x = expr` | The type has a `@cleanup` method. The method may have effects. |
+| A `consume` parameter of a function, typed closure or typed handler operation, or the result binding in `consume out = consume s { … }` | All three conditions must hold. The body is a block, the type is a non-container and `@cleanup` has an empty effect row. An expression body `=> expr` does not qualify. |
+| Pattern binding, including a `match` arm, `if let` or loop pattern | No automatic cleanup. Each loop iteration creates a fresh obligation. |
+
+The short form `|x| …` does not declare a typed `consume` parameter.
+A local binding is cleaned up when its enclosing scope ends. In a loop
+body this happens on each iteration, including exits through `break`
+and `continue`. Both exits have outcome `Success`.
+
+Automatic cleanup does not traverse fields or container elements or
+apply to discarded temporaries. No such rule is established for a
+`consume` receiver.
+
+The effects of inserted cleanup are direct effects of the function.
+Declare them explicitly on an `export fn`. If cleanup can fail, include
+`Fail[E]` in the signature. After a successful body, cleanup failure
+propagates from the function. If the body failed or panicked, the
+cleanup failure is attached to the original cause.
+
+Returning the value itself, passing it to a `consume` parameter or
+calling a consuming method disarms cleanup at the source only on the
+path taken. The selected overload determines the mode. If it is
+unknown, all overloads must require `consume` at that position to
+disarm cleanup. A variant constructor such as `Ok(r)` takes ownership
+of a local resource. On entry to `consume x { … }`, the block takes
+responsibility for cleanup and transfer of the result.
+
+Storing a resource in a record requires a `consume` field. An ordinary
+field of another type cannot retain an alias to the resource.
+In both explicit and shorthand `consume` field initializers,
+ownership transfers when construction of the receiving record succeeds.
+If another field fails before then, the source retains the resource.
+In a nested literal, protect the completed inner record if a later
+outer field can fail, or compilation fails. Explicit `defer` actions
+remain registered. Transfer is forbidden if an action already owns
+the resource or still accesses it.
 [D133](decisions/02-types.md#current-d133) → [D432](decisions/02-types.md#current-d432)
 
 ## Scope cleanup
@@ -82,6 +118,30 @@ Perform required cleanup before calling it. The treatment of
 [D13](decisions/08-runtime.md#current-d13) · [D195](decisions/04-effects.md#current-d195)
 
 [Panic and cleanup test](../spec_tests/conformance/standalone/p679_assert_message_survives_cleanup.nv).
+
+### Returning from `main`
+
+The body of `main` runs in an implicit `supervised` scope. After the
+body returns, the runtime drains the root scope. Calling `exit(code, msg)`
+bypasses this wait.
+[D92](decisions/06-concurrency.md#current-d92)
+
+In Oracle 0.1.15 the worker pool shuts down on return from `main`
+after the root scope finishes. Calling `runtime.shutdown()` returns
+immediately without stopping or restarting the pool. It reports
+`has no effect` on stderr from the main flow or `refused` from a
+fiber on a worker.
+
+Detached fibers can keep working during the `NOVA_EXIT_GRACE_MS`
+interval. The release requests cancellation of remaining fibers
+when the interval expires and reports them on stderr. The default is
+1000 ms. Zero disables waiting. After requesting cancellation, the
+runtime waits up to the configured interval again, capped at 1000 ms.
+The process can exit with the code from `main` while fibers remain.
+The specification leaves the
+[cancellation order](../docs/plans/296-spec-findings.md#24-начало-действия-vela-и-завершение-процесса)
+unresolved.
+[D50](decisions/06-concurrency.md#current-d50) · [D92](decisions/06-concurrency.md#current-d92) · [D136](decisions/06-concurrency.md#current-d136)
 
 ## Parameter modes and fields
 
