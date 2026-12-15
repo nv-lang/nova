@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module module_ro.pos_2
+
+// D409 returns the receiver from set. The module initializer emitted
+// immediately afterwards has no receiver, even on an unreachable exit.
+type Item { n int }
+
+fn seven() -> int => 7
+ro N = seven()
+
+fn main() {
+    mut v = Item { n: 0 }
+    ro b = v.set(N)
+    assert(b.n == 7)
+    println(b.n)
+}
+
+fn Item mut @set(x int) -> @ {
+    @n = x
+}
