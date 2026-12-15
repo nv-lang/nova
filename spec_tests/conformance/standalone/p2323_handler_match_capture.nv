@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT direct=23 shadow=23 outer=41
+
+module standalone.p2323_handler_match_capture
+
+type ProbeFailure | Missing(int) | Unknown
+
+fn failed(e ProbeFailure) -> Result[int, ProbeFailure] { Err(e) }
+
+fn direct() -> int {
+    with Fail[ProbeFailure] = |e| interrupt (match e {
+        Missing(n) => n
+        Unknown => 0
+    }) {
+        failed(Missing(23))!!
+    }
+}
+
+fn scoped(err ProbeFailure, n int, offset int) -> int {
+    // The payload shadows n only in the first arm. The second reads outer n.
+    with Fail[ProbeFailure] = |e| interrupt (match e {
+        Missing(n) => n + offset
+        Unknown => n + offset
+    }) {
+        failed(err)!!
+    }
+}
+
+fn main() Io -> () {
+    ro a = direct()
+    ro b = scoped(Missing(20), 38, 3)
+    ro c = scoped(Unknown, 38, 3)
+    print("direct=${a} shadow=${b} outer=${c}")
+}

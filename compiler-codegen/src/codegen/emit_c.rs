@@ -18367,6 +18367,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// These names are local to the spawn body and must not be treated as captures.
     pub(crate) fn collect_bound_names_expr(expr: &Expr, out: &mut std::collections::HashSet<String>) {
         match &expr.kind {
+            // #2323: mirror collect_idents_expr for the interrupt payload.
+            // A match arm can bind a name that another arm still reads free.
+            ExprKind::Interrupt(Some(v)) => Self::collect_bound_names_expr(v, out),
             ExprKind::Block(b) => Self::collect_bound_names_block(b, out),
             ExprKind::If { then, else_, .. } => {
                 Self::collect_bound_names_block(then, out);
