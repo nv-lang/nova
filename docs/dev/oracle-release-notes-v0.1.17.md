@@ -146,7 +146,9 @@ modes did not establish the cause.
 ## Artifacts
 
 This draft has no verified release archives or checksums.
-[Compare Oracle 0.1.16 with the reviewed source](https://github.com/nv-lang/nova/compare/oracle-v0.1.16...cf2724e11e44eeb6d70de45460737150e7417b7f).
+
+[Full changelog](https://github.com/nv-lang/nova/compare/oracle-v0.1.16...oracle-v0.1.17)
+will work only after the `oracle-v0.1.17` tag is created.
 
 <!-- Pre-publication review
 - Resolve the version under section 2 of the release convention. Check the
@@ -159,6 +161,6 @@ This draft has no verified release archives or checksums.
   integrated candidate. See [plan 295](https://github.com/nv-lang/nova/blob/cf2724e11e44eeb6d70de45460737150e7417b7f/docs/plans/295-oracle-release-v0-1.md#L99-L132).
 - Verify Linux and Windows packages, both scheduler headers, source archive,
   consumer results, CI and SHA256SUMS. Replace draft text with verified
-  filenames and checksum instructions. Check all links and replace the
-  source comparison with Full changelog only against the actual release tag.
+  filenames and checksum instructions. Verify the comparison against the
+  actual release tag and recheck all links.
 -->
