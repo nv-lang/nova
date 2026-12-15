@@ -1,0 +1,14 @@
+module standalone.p2327_peer
+
+import std.encoding.json.{Json, JsonObject, JsonValue}
+
+test "peer module constant is a JSON integer" {
+    ro instance = "worker"
+    ro pid = 123
+    ro head = "top"
+    ro frames []JsonValue = []
+    ro stderr = "message"
+    ro o JsonObject = { version: VERSION, instance, pid, head, frames: JsonValue.array(frames), stderr }
+    ro parsed = Json.parse(JsonValue.object(o).to_str())!!
+    assert(parsed.object()!!.get("version") == Some(JsonValue.int(1)))
+}

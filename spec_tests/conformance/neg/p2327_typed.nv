@@ -1,0 +1,9 @@
+// EXPECT_COMPILE_ERROR E7301
+module neg.p2327_typed
+
+const VERSION int = 1
+
+type StrictVersion enum Current(int) | Absent
+
+// nova:expect E7301 -- an annotated constant is a typed source
+fn strict() -> StrictVersion => VERSION

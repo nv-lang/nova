@@ -1,0 +1,22 @@
+// EXPECT_STDOUT wrapped ok
+module standalone.p2326_sum
+
+import std.collections.hash_map.{HashMap}
+
+#coerce
+type Field enum Text(str) | Missing
+
+fn verify(seed str, replace bool) -> () {
+    mut data = seed
+    if replace { data = "changed" }
+    ro fields HashMap[str, Field] = { data, payload: data }
+    ro expected = Field.Text(if replace { "changed" } else { seed })
+    assert(fields.get("data") == Some(expected))
+    assert(fields.get("payload") == Some(expected))
+}
+
+fn main() Io -> () {
+    verify("initial", false)
+    verify("initial", true)
+    println("wrapped ok")
+}

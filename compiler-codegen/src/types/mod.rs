@@ -1031,6 +1031,10 @@ pub struct ModuleEnv {
     /// silent miscompile. A fact about the expression, not about the position, so a
     /// speculative `assignable` probe (overload filtering) cannot poison it.
     pub sum_wrap_kinds: HashMap<crate::ast::ExprId, WrapKind>,
+    /// #2326/#2327: D52 shorthand has no ExprId, and a named literal has no
+    /// fixed source type. Preserve the selected constructor at the name's
+    /// use span (including file ID), never at its declaration.
+    sum_name_wraps: HashMap<Span, SumNameWrap>,
     /// D496: definite slots whose expected type is only available to the checker
     /// (the declared Fail payload and the unwrapped left operand of ??).
     pub sum_slots: HashMap<crate::ast::ExprId, TypeRef>,
@@ -2305,6 +2309,7 @@ fn check_module_impl(
     env.resolved_variant_ctors = type_check_ctx.resolved_variant_ctors_buf.take();
     // #1260: lift the sum-coercion kind channel (read by `annotate_map_literals`).
     env.sum_slots = type_check_ctx.sum_slots_buf.take();
+    env.sum_name_wraps = type_check_ctx.sum_name_wraps_buf.take();
     env.sum_wrap_kinds = type_check_ctx.sum_wrap_kinds_buf.take();
     // #1451/#1452: lift the `#coerce` channel (read by `annotate_map_literals`).
     // #1480: a view no read-only-by-mode position judged sits in an owned one.
@@ -4729,6 +4734,7 @@ struct TypeCheckCtx<'a> {
     resolved_variant_ctors_buf: std::cell::RefCell<HashMap<crate::ast::ExprId, (String, usize)>>,
     /// Registry 221.1 #1260: lifted into `ModuleEnv.sum_wrap_kinds` (see there).
     sum_slots_buf: std::cell::RefCell<HashMap<crate::ast::ExprId, TypeRef>>,
+    sum_name_wraps_buf: std::cell::RefCell<HashMap<Span, SumNameWrap>>,
     sum_wrap_kinds_buf: std::cell::RefCell<HashMap<crate::ast::ExprId, WrapKind>>,
     /// Registry 221.1 #1451/#1452: lifted into `ModuleEnv.coerce_sites` (see there).
     coerce_sites_buf: std::cell::RefCell<HashMap<crate::ast::ExprId, coerce_door::CoerceSite>>,
@@ -5708,6 +5714,7 @@ impl<'a> TypeCheckCtx<'a> {
             // №658: empty bare-variant-ctor channel; filled during the check walk.
             resolved_variant_ctors_buf: std::cell::RefCell::new(HashMap::new()),
             sum_slots_buf: Default::default(),
+            sum_name_wraps_buf: Default::default(),
             sum_wrap_kinds_buf: std::cell::RefCell::new(HashMap::new()),
             coerce_sites_buf: std::cell::RefCell::new(HashMap::new()),
             coerce_probe_depth: std::cell::Cell::new(0),
@@ -25529,6 +25536,19 @@ impl<'a> TypeCheckCtx<'a> {
                 return verdict;
             }
         }
+        // An unannotated module constant takes its type from this position
+        // (D489). Check its initializer, but lower the reference at the use
+        // site. Local bindings, including unknown local shadows, win.
+        let source = expr;
+        let literal = match &expr.kind {
+            ExprKind::Ident(name) if !scope.contains_key(name)
+                && self.module_values.contains_key(name)
+                && !scope.contains_key(&local_shadow_key(name))
+                && self.sum_decl(expected).is_some() =>
+                self.module_literal(name, expr.span),
+            _ => None,
+        };
+        let expr = literal.unwrap_or(source);
         let direct = self.assignable_direct(expr, expected, expr_gs, exp_gs, scope);
         if let Compat::Bad { found } = &direct {
             // №1647 (D478 rule 2, oracle regression 0.1.3): a bare
@@ -25614,15 +25634,30 @@ impl<'a> TypeCheckCtx<'a> {
                         if !newtype_refused {
                             // #1260: the rewrite pass materializes this wrap from
                             // the checker's own kind, not from its narrower guess.
-                            if matches!(target, WrapTarget::SumVariant(..)) && expr.id.is_set() {
-                                self.sum_wrap_kinds_buf.borrow_mut().insert(expr.id, found_kind.clone());
+                            let verdict = self.assignable_direct(expr, inner_ty, expr_gs, exp_gs, scope);
+                            if let WrapTarget::SumVariant(_, variant) = target {
+                                if source.id.is_set() {
+                                    self.sum_wrap_kinds_buf.borrow_mut().insert(source.id, found_kind.clone());
+                                }
+                                if (literal.is_some() || !source.id.is_set())
+                                    && matches!(source.kind, ExprKind::Ident(_))
+                                    && self.coerce_probe_depth.get() == 0
+                                    && matches!(verdict, Compat::Ok | Compat::Unknown)
+                                {
+                                    self.sum_name_wraps_buf.borrow_mut().insert(source.span, SumNameWrap {
+                                        expected: expected.clone(),
+                                        variant: variant.clone(),
+                                        payload: inner_ty.clone(),
+                                    });
+                                }
                             }
-                            return self.assignable_direct(expr, inner_ty, expr_gs, exp_gs, scope);
+                            return verdict;
                         }
                     }
                 }
             }
         }
+        let expr = source;
         // Plan 214 (D429): `#coerce` fallback — tried AFTER the single-wrapper
         // fallback above (design note: "single-wrapper проверяется ПЕРВЫМ").
         // The two never actually compete at one call site: R11 rejects any
@@ -33009,6 +33044,13 @@ pub enum WrapKind {
     Array(Box<WrapKind>),
     Named(String),
     Other,
+}
+
+#[derive(Debug, Clone)]
+struct SumNameWrap {
+    expected: TypeRef,
+    variant: String,
+    payload: TypeRef,
 }
 
 // A literal container has no inferred element type yet. Select the unary
@@ -58645,6 +58687,7 @@ pub fn annotate_map_literals(module: &mut Module, env: &ModuleEnv) {
         fn_generics: HashSet::new(),
         var_types: HashMap::new(),
         sum_slots: &env.sum_slots,
+        sum_name_wraps: &env.sum_name_wraps,
         sum_wrap_kinds: &env.sum_wrap_kinds,
         coerce_sites: &env.coerce_sites,
         resolved_types: &env.resolved_types,
@@ -58676,6 +58719,7 @@ struct MapLitAnnotator<'e> {
     /// Authoritative over `var_types` in `try_wrap_leaf`: accept and
     /// materialization must judge the same expression the same way.
     sum_slots: &'e HashMap<crate::ast::ExprId, TypeRef>,
+    sum_name_wraps: &'e HashMap<Span, SumNameWrap>,
     sum_wrap_kinds: &'e HashMap<crate::ast::ExprId, WrapKind>,
     /// Registry 221.1 #1451: the checker's `#coerce` verdicts (`ModuleEnv.coerce_sites`)
     /// -- the ONLY source of a `#coerce` rewrite (`splice_checker_coerce`).
@@ -59113,6 +59157,15 @@ impl MapLitAnnotator<'_> {
         let TypeRef::Named { path, generics, .. } = expected.strip_modifiers() else { return };
         let Some(name) = path.last() else { return };
         let Some(params) = self.ctx.sum_params.get(name) else { return };
+        if matches!(e.kind, ExprKind::Ident(_)) {
+            if let Some(site) = self.sum_name_wraps.get(&e.span)
+                .filter(|site| typeref_equal(&site.expected, expected))
+            {
+                Self::splice_sum(e, expected, name, &site.variant, &site.payload,
+                    &|n| self.ctx.wrap_types.get(n).cloned());
+                return;
+            }
+        }
         let literal = is_untyped_const_expr(e);
         if !literal && !self.ctx.coerce_sums.contains(name) { return; }
         let actual = if !literal {

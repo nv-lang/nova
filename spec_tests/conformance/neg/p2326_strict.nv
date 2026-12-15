@@ -1,0 +1,15 @@
+// EXPECT_COMPILE_ERROR E7301
+module neg.p2326_strict
+
+import std.collections.hash_map.{HashMap}
+
+type Field enum Text(str) | Missing
+
+fn strict(seed str) -> () {
+    mut data = seed
+    data = "changed"
+    // nova:expect E7301 -- a typed shorthand still needs opt-in
+    ro a HashMap[str, Field] = { data }
+    // nova:expect E7301 -- a typed explicit value needs the same opt-in
+    ro b HashMap[str, Field] = { payload: data }
+}

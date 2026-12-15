@@ -1,0 +1,3 @@
+module standalone.p2327_peer
+
+const VERSION = 1

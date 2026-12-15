@@ -1,0 +1,43 @@
+// EXPECT_STDOUT mutable ok
+module standalone.p2326_mutable
+
+import std.encoding.json.{Json, JsonObject, JsonValue}
+
+type Event value { body str }
+
+fn initial() -> str => "first"
+
+fn verify(obj JsonObject, expected str) -> () {
+    ro parsed = Json.parse(JsonValue.object(obj).to_str())!!
+    ro fields = parsed.object()!!
+    assert(fields.get("data") == Some(JsonValue.str(expected)))
+    assert(fields.get("payload") == Some(JsonValue.str(expected)))
+}
+
+fn changed(event Event, replace bool) -> () {
+    mut data = event.body
+    if replace { data = "second" }
+    ro obj JsonObject = { data, payload: data }
+    verify(obj, if replace { "second" } else { "first" })
+}
+
+fn unchanged() -> () {
+    mut data = initial()
+    ro obj JsonObject = { data, payload: data }
+    verify(obj, "first")
+}
+
+fn frozen() -> () {
+    ro data = initial()
+    ro obj JsonObject = { data, payload: data }
+    verify(obj, "first")
+}
+
+fn main() Io -> () {
+    ro event = Event { body: "first" }
+    changed(event, false)
+    changed(event, true)
+    unchanged()
+    frozen()
+    println("mutable ok")
+}
