@@ -214,7 +214,8 @@ result causes rejection at the transfer boundary. `Undecided` does
 not assign `Exclusive` by itself. The analysis does not follow control flow.
 
 A function value crosses a fiber boundary only when the row of the slot
-it is read from explicitly forbids the marker with `forbid Exclusive`.
+it is read from explicitly forbids every marker effect. For `Exclusive`,
+write `forbid Exclusive`.
 A slot row without that forbiddal does not prove that the value is free
 of the marker, and the checker rejects the value. If the checker cannot
 read the row, it also rejects the value. In a function effect row,

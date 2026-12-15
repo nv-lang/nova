@@ -107,6 +107,19 @@ in the owner or child fiber, even inside a nested helper. Ordinary code
 after the wait does not run. Each layer runs its protected cleanup once.
 A mask defers delivery until the next unmasked suspension point.
 
+This rule covers `Child.wait()` and `Command.run()`. When structural
+cancellation interrupts an unmasked wait, the caller does not receive
+`Err(Interrupted)`. If the operation finishes before cancellation is
+delivered, its ordinary return contract applies. The value
+`ErrorKind.Interrupted` alone does not imply structural cancellation.
+
+In probes with a timeout and with token cancellation, Oracle violated
+D442 by returning an `Interrupted` error and running code after the wait.
+On timeout the outer `Fail[TimeoutError]` handler ran after that code
+(plan 296, finding 69, registry entry 2361).
+[D453](decisions/04-effects.md#current-d453) → [D492](decisions/04-effects.md#current-d492) ·
+Wait interruption rule [D442](decisions/06-concurrency.md#current-d442)
+
 A deadline sets the time of the request. Cleanup and uninterruptible work
 may take longer. If the compiler proves that a path under an explicit or
 inherited deadline cannot be interrupted, it issues a warning. A timed

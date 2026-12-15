@@ -2020,3 +2020,130 @@ fn main() Io -> () {
 `ro p = &n` и `println(p.read())` также вывел `5`. Эти контроли
 не устанавливают причину. №2182 касается `copy_from`, совпадение
 механизма не доказано. №TBD в 221.1.
+
+## 69. Продолжение после структурно прерванного ожидания процесса
+
+**№2361** в 221.1 ведёт интегратор для `Child.wait()` и `Command.run()`.
+Oracle 0.1.17 Linux x86_64, `4010542fe1c2bfb200e45002a720f641009c6d34`.
+
+[D442 в релизе](https://github.com/nv-lang/nova/blob/4010542fe1c2bfb200e45002a720f641009c6d34/spec/decisions/06-concurrency.md#L8619-L8634)
+требует «доставляет внутренний `CANCEL` ДО возврата вызывающему».
+При структурном прерывании ожидания вне маски это правило заменяет
+возврат ошибки отмены в D453 и D492 §3, пп. 5 и 11. После такого
+ожидания ни одна ветка `match` и дальнейший код тела не выполняются.
+Обычная ошибка вида `Interrupted` сама по себе этого не требует.
+
+### Тело области и внешний обработчик
+
+```nova
+module functions.scopewait
+import std.os.{Command, Child, real_os}
+import std.io.{IoError, ErrorKind}
+import std.time.duration
+fn take(r Result[Child, IoError]) -> Child {
+    match r {
+        Ok(consume c) => c
+        Err(_) => panic("start error")
+    }
+}
+fn main() Proc Io Os Time -> () {
+    with Os = real_os() {
+        ro r = with Fail[TimeoutError] = |_e| { interrupt 0 } {
+            supervised(timeout: 150.to_millis()) {
+                ro cmd = Command.new("sleep").arg("1")
+                consume child = take(cmd.start())
+                println("waiting")
+                match child.wait() {
+                    Ok(st) => println(st.code())
+                    Err(e) => println(e.is_interrupted())
+                }
+                println("after wait")
+            }
+            1
+        }
+        println(r)
+    }
+}
+```
+
+В пакете `functions` сохранить как `scopewait.nv`. Для каждого варианта
+использовать отдельное имя модуля и файла. Все варианты матрицы
+прошли проверку и сборку. Внешний `timeout` ограничивает длительность
+прогона, все процессы Nova завершились с кодом 0.
+
+```sh
+nova check scopewait.nv
+nova build --toolchain clang scopewait.nv -o app
+for i in 1 2 3
+do
+    timeout 6 ./app
+done
+```
+
+При тайм-ауте ожидаются только строки `waiting` и `0`. Значение `0`
+возвращает внешний обработчик `Fail[TimeoutError]` через `interrupt`.
+Нормальный путь после `supervised` даёт `1`. При фактическом выходе
+`true` печатается из ветки `Err(e)`, где `is_interrupted()` проверяет
+именно `ErrorKind.Interrupted`.
+
+### Варианты и результаты
+
+- В дочернем варианте обернуть строки от `consume child` до
+  `println("after wait")` включительно в `spawn { … }`. Команду создать
+  до запуска. Тело области ждёт ребёнка.
+- Для `Command.run()` заменить содержимое `supervised` следующим фрагментом.
+
+```nova
+println("waiting")
+match Command.new("sleep").arg("1").run() {
+    Ok(_) => println("ok")
+    Err(e) => println(e.is_interrupted())
+}
+println("after run")
+```
+
+- Для пробы по токену внутри `with Os` создать `ro tok = CancelToken.new()`
+  и вместо выражения с обработчиком и печати `r` использовать
+  `supervised(cancel: tok) { … }`, затем `println("outside")`. Первой
+  строкой тела добавить `spawn { 150.to_millis().sleep(); tok.cancel() }`
+  перед выбранным вариантом. Срок и внешний обработчик отсутствуют.
+  Ожидаются `waiting` и `outside`. Сам вариант `Outcome` не измерялся.
+- Для контроля раннего завершения заменить `"1"` на `"0"`, а срок
+  на `2000.to_millis()`. Здесь продолжение ожидается.
+
+| Источник и место ожидания | Строки stdout по порядку | Повторы |
+| --- | --- | --- |
+| Срок, `Child.wait()` в теле | `waiting`, `true`, `after wait`, `0` | 3 из 3 |
+| Срок, `Child.wait()` в ребёнке | `waiting`, `true`, `after wait`, `0` | 3 из 3 |
+| Срок, `Command.run()` в теле | `waiting`, `true`, `after run`, `0` | 3 из 3 |
+| Токен, `Child.wait()` в теле | `waiting`, `true`, `after wait`, `outside` | 3 из 3 |
+| Токен, `Child.wait()` в ребёнке | `waiting`, `true`, `after wait`, `outside` | 3 из 3 |
+| Токен, `Command.run()` в теле | `waiting`, `true`, `after run`, `outside` | 3 из 3 |
+| Раннее завершение, `Child.wait()` в теле | `waiting`, `0`, `after wait`, `1` | 3 из 3 |
+| Раннее завершение, `Command.run()` в теле | `waiting`, `ok`, `after run`, `1` | 3 из 3 |
+
+В первых шести строках вместо нуля получено 12 отметок `after wait`
+и 6 отметок `after run`. Шесть контрольных запусков в эти числа не входят.
+Проверено наблюдаемое продолжение. Пробы не измеряют порядок внутренней
+очистки, точное время регистрации ожидания и гонку между готовностью
+и уже запрошенной отменой.
+
+### Обычная ошибка без структурной отмены
+
+```nova
+module functions.ordinary
+import std.io.{IoError, ErrorKind}
+fn ordinary() -> Result[int, IoError] => Err(IoError.new(ErrorKind.Interrupted, "probe"))
+fn main() Io -> () {
+    supervised {
+        match ordinary() {
+            Ok(_) => println("ok")
+            Err(e) => println(e.is_interrupted())
+        }
+        println("after error")
+    }
+}
+```
+
+Один запуск вывел `true` и `after error`. Ошибка создана явно, ожидания
+процесса и запроса отмены здесь нет. Это контроль границы D442.

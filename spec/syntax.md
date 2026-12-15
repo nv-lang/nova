@@ -1605,25 +1605,76 @@ and code after `interrupt` in the same branch (plan 296, finding 66).
 
 ## Concurrency
 
-See [Concurrency](concurrency.md) for `spawn`, `supervised`,
-`parallel for`, `detach`, and `select`.
+In `supervised { … }`, start a child fiber with the statement
+`spawn { … }`. The entry point `main` has an implicit scope. A `spawn`
+statement has type `()` and cannot bind a handle for joining the child.
+The scope evaluates the final expression of its body before joining
+its children. On success it returns the value already computed. To read
+a result after a child has finished, start the child in a nested scope
+and read the result after that scope exits.
+
+Use `detach { … }` to start a fiber that the scope does not join. This
+requires the `Detach` effect unless a handler discharges it. In
+`parallel for x in xs { … }`, a body of type `T` other than `()` yields
+a slice `[]T` in completion order. A body of type `()` yields `()`.
+Capture restrictions apply to all three forms of launch.
+[D50](decisions/06-concurrency.md#current-d50) · [D92](decisions/06-concurrency.md#current-d92) ·
+[D71](decisions/06-concurrency.md#current-d71) → [D414](decisions/06-concurrency.md#current-d414)
+
+Use `spawn consume a, b { … }` or `detach consume a, b { … }` to transfer
+bindings at launch. The list is checked and transferred as a unit.
+In `spawn consume x = expr { … }`, the child binds the result to `x`.
+An independent value gives the child a snapshot. A tracked resource
+changes owners. The form `a, b = expr` is invalid. The same rules apply
+to `detach`.
+[D415](decisions/06-concurrency.md#current-d415) → [D503](decisions/06-concurrency.md#current-d503)
+
+Use a single channel family in `select { … }`. A
+`Some(value) = rx => { … }` arm receives a value, `None = rx => { … }`
+matches a closed and empty channel, and `_ = rx => { … }` accepts either
+result. A `tx.send(value) => { … }` arm sends a value. Place a guard
+before the arrow, as in `Some(v) = rx if ready => { … }`. A false guard
+disables its arm. If no operation is ready, a default arm `_ => { … }`
+runs without waiting.
+
+In parentheses after `supervised`, you can specify a token `cancel: tok`,
+a relative timeout `timeout: duration` of type `Duration` or an absolute
+deadline `deadline: instant` of type `Monotonic`. Combine the token with
+either deadline form in any order. Specify each argument at most once.
+With a deadline, an `on_timeout:` handler receives a `TimeoutError` and
+returns a value of the body type instead of propagating the failure.
+
+Cancellation covers the body and its children. If structural cancellation
+interrupts an unmasked wait, the operation delivers internal `CANCEL`
+after cleanup instead of returning. For Oracle limitations on process
+waits and the rules for choosing a scope outcome, see
+[Concurrency](concurrency.md).
+[D408](decisions/06-concurrency.md#current-d408) → [D449](decisions/06-concurrency.md#current-d449) ·
+[D94](decisions/06-concurrency.md#current-d94) ·
+[D75](decisions/06-concurrency.md#current-d75) → [D442](decisions/06-concurrency.md#current-d442)
 
 ## Restricting effects
 
-A block `forbid Net Fs { … }` restricts effects in its body. Several
-effects in the block are separated by spaces, as in a function type's
-effect row; a comma is not a separator. The file attribute `#forbid Net Fs`
-separates its effects by spaces in the same way. Until 2026-12-09 the
-norm prescribed a comma in the block and the compiler accepted it; the
-space is the owner's choice of a uniform separator, and the compiler
-moves to it in a separate pass.
-In a function type's effect row, a forbid is written without a comma:
-`fn() Net Time forbid Exclusive -> ServerResponse`. A forbid belongs to
-the slot's declaration; it is not written inside a type argument at the
-place of use, and a named function's own row carries none. Several
-effects in a type argument are written with spaces: `Handler[Net Time]`.
-For the call and handler checks, see [Effects](effects.md) and
-[D63](decisions/04-effects.md#current-d63).
+In `forbid Net Fs { … }`, the compiler rejects direct operations of
+`Net` or `Fs`, calls to functions whose signatures list either effect,
+and attempts to install their handlers with `with`. If an indirect
+call reaches a forbidden operation, the runtime raises an error there.
+
+To forbid effects throughout a file, place `#forbid Net Fs` before the
+`module` declaration. The list ends at the end of the attribute line.
+Separate effects with spaces in both forms. Commas are invalid.
+
+In a function type, a restriction is a guarantee of the slot. Write
+`fn() Net Time forbid Exclusive -> ServerResponse` without a comma
+before `forbid`. To pass a function value across a fiber boundary,
+the slot must explicitly forbid every marker effect, including
+`Exclusive`. For a row variable, use
+the bound `[E forbid Exclusive]`. The row variable alone does not carry
+the guarantee. Separate effects in a type argument with spaces, as in
+`Handler[Net Time]`. Neither a type argument nor a named function's
+own row can contain a restriction.
+[Effects](effects.md) · [D63](decisions/04-effects.md#current-d63) ·
+[D448](decisions/04-effects.md#current-d448) → [D493](decisions/04-effects.md#current-d493)
 
 ## Value placement and passing
 

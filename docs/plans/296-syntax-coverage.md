@@ -2,7 +2,7 @@
 
 **Статус:** сверка [RU](../../spec/syntax.ru.md) и [EN](../../spec/syntax.md)
 начата по Oracle 0.1.16, коммит `574827559f5b369ebf9dba281e078dd50263f639`.
-Проверка примеров охватывает главу целиком. Сверка норм дошла до обработчиков эффектов.
+Проверка примеров охватывает главу целиком. Сверка норм дошла до ограничений эффектов.
 Границы проверки на Oracle 0.1.17 описаны в конце карты.
 
 | Участок | Проверено | Осталось |
@@ -21,7 +21,9 @@
 | D43, D69, D102, D199, D482, D484 | Связывание и вычисление аргументов | Находка 64, №1096, отдельные формы вызова |
 | D28, D62, D85, D448 | Сигнатуры, строгая проверка и границы вывода | №2137, предупреждения и подавление |
 | D24, D256, D421, D61, D87, D434, D459 | Контракты и обработчики | Находки 65 и 66, границы проверок ниже |
-| Разделы 27–35 | Выполнены привязанные примеры | Сверить с журналом от конкурентности до литералов коллекций |
+| D50, D71, D75, D92, D94, D408, D414, D415, D442, D449, D503 | Запуск, сроки, передача, выбор и ожидания | Находка 69, границы проверок ниже |
+| D63, D448, D493 | Запрет в блоке, файле и строке слота | Не обобщать проверку Exclusive на будущие маркеры |
+| Разделы 29–35 | Выполнены привязанные примеры | Сверить от размещения значений до литералов коллекций |
 
 ## Примеры главы
 
@@ -584,7 +586,7 @@ D62 и D448 сверены с обеими редакциями раздела �
 | 13–19, от операторов до сопоставления | Есть тематические пробы. Отдельно сопоставить видимость и объявления с `modules`, рекурсивные типы и `indirect` с журналом |
 | 20–24, от методов до эффектов в сигнатуре | Открыты межмодульные случаи, границы параметров и перечисленные выше сочетания |
 | 25–26, контракты и обработчики | Сверены с инструментальным журналом и `effects`. Ограничения ниже |
-| 27–28, конкурентность, запреты | Следующая сверка по D-блокам и главам `effects`, `concurrency`, `runtime` |
+| 27–28, конкурентность, запреты | Сверены с `concurrency`, `effects` и `modules`. №2361 передан интегратору |
 | 29–32, размещение и передача значений, протоколы, параметры типов и границы, преобразования | Проверить также подраздел о множествах типов и согласованность с `conversions` |
 | 33–35, тестовые блоки, паника, литералы коллекций | Сверить нормы и отрицательные случаи |
 
@@ -673,3 +675,90 @@ fn main() Io -> () {
 для параметра и получателя. Прямой вызов метода результата фабрики
 не воспроизвёл отказ Clang в контролях. Межпакетный доступ остаётся
 отдельной проверкой.
+
+## Конкурентность и ограничения эффектов
+
+Oracle 0.1.17 Linux x86_64, `4010542fe1c2bfb200e45002a720f641009c6d34`.
+Выполнены три адресных набора из корня релизных исходников.
+Прошли 23, 14 и 5 результатов, всего 42 различных пути. Команды
+ниже перечисляют те же файлы в порядке отчёта.
+
+```bash
+nova test --jobs 3 --full --toolchain clang \
+  spec_tests/conformance/detach_effect_ok_test.nv \
+  spec_tests/conformance/neg/d63_forbid_attr_comma_neg.nv \
+  spec_tests/conformance/neg/d63_forbid_attr_second_neg.nv \
+  spec_tests/conformance/neg/d63_forbid_attr_third_neg.nv \
+  spec_tests/conformance/neg/d63_forbid_block_comma_neg.nv \
+  spec_tests/conformance/neg/d63_forbid_block_second_neg.nv \
+  spec_tests/conformance/neg/d63_forbid_block_third_neg.nv \
+  spec_tests/conformance/neg/effect_row_forbid_in_fn_decl_neg.nv \
+  spec_tests/conformance/d414_parfor_record_collect.nv \
+  spec_tests/conformance/neg/f3_detach_requires_effect.nv \
+  spec_tests/conformance/neg/exclusive_boundary_neg_parallel_for.nv \
+  spec_tests/conformance/d75_canceltoken_nested_supervised.nv \
+  spec_tests/conformance/neg/r1916_forbid_handler_install_neg.nv \
+  spec_tests/conformance/standalone/d63_forbid_attr_multi_pos.nv \
+  spec_tests/conformance/standalone/cancel_child_waits_leave_body.nv \
+  spec_tests/conformance/standalone/d63_forbid_block_multi_pos.nv \
+  spec_tests/conformance/standalone/d63_forbid_attr_next_attr_pos.nv \
+  spec_tests/conformance/standalone/cancel_child_io_fs_waits_leave_body.nv \
+  spec_tests/conformance/standalone/exclusive_full_forbid_pos.nv \
+  spec_tests/conformance/standalone/effect_row_forbid_concrete_pos.nv \
+  spec_tests/conformance/standalone/spec_channel_example.nv \
+  spec_tests/conformance/standalone/r1916_forbid_runtime_barrier.nv \
+  spec_tests/conformance/standalone/io_ready_wins_process_wait.nv
+nova test --jobs 3 --full --toolchain clang \
+  spec_tests/conformance/neg/effect_row_forbid_comma_neg.nv \
+  spec_tests/conformance/neg/r1916_forbid_closure_neg.nv \
+  spec_tests/conformance/neg/effect_row_propagation_forbid_neg.nv \
+  spec_tests/conformance/neg/nvchan_select_mixed_families_neg.nv \
+  spec_tests/conformance/neg/supervised_on_timeout_no_deadline.nv \
+  spec_tests/conformance/neg/r1916_forbid_method_param_neg.nv \
+  spec_tests/conformance/neg/r1916_forbid_protocol_neg.nv \
+  spec_tests/conformance/standalone/effect_row_forbid_bound_pos.nv \
+  spec_tests/conformance/standalone/nvchan_select_one_family.nv \
+  spec_tests/conformance/standalone/m2211_2161_supervised_value_deadline.nv \
+  spec_tests/conformance/standalone/r2342_on_timeout_precedence.nv \
+  spec_tests/conformance/standalone/select_lone_arm_guard_false_open.nv \
+  spec_tests/conformance/standalone/select_lone_arm_guard_true_open.nv \
+  spec_tests/conformance/standalone/supervised_trailing_parfor_placement.nv
+nova test --jobs 3 --full --toolchain clang \
+  spec_tests/conformance/neg/mut_capture_in_spawn.nv \
+  spec_tests/conformance/standalone/detach_consume_binding_moves_outer_mut_value.nv \
+  spec_tests/conformance/standalone/nvchan_select_ready.nv \
+  spec_tests/conformance/spawn_detach_consume_multivar_ok.nv \
+  spec_tests/conformance/detach_consume_move_ok.nv
+```
+
+- D63. Девять файлов `d63_forbid_*` проверяют пробел в блоке и атрибуте,
+  границу строки, запрет запятой и учёт второго и третьего эффекта.
+  Файлы `r1916_*` разделяют статические запреты, включая установку
+  обработчика, и панику при достижении запрещённой операции через
+  косвенный вызов. Для D448 и D493 проверены конкретная строка,
+  ограничение переменной строки и отказ на запрете в строке именованной
+  функции. Из маркерного класса пробы проверяют `Exclusive`.
+- D50, D71, D92, D414, D415, D503. Проверены эффект отделённого запуска,
+  передача нескольких привязок, снимок независимого значения, запрет
+  изменяемого захвата, сбор результатов и положение хвоста области.
+  Одна проверка сбора записей не устанавливает порядок завершения
+  произвольных итераций.
+- D94. Проверены семейства каналов, смешивание, обе ветки приёма,
+  `_ = rx`, готовность, ветка по умолчанию и условия одиночной ветки.
+  Это не проверка прогресса для всех расписаний.
+- D75, D408, D442, D449. Проверены вложенная область с токеном, обработчик
+  срока и отказ при указании `on_timeout:` без срока. В `cancel_child_waits_leave_body`
+  и `cancel_child_io_fs_waits_leave_body` проверяются другие операции.
+  В `io_ready_wins_process_wait` вызов `Child.wait()` идёт под маской
+  очистки после установки специальной синхронизации. Эти результаты
+  не закрывают [находку 69](296-spec-findings.md#69-продолжение-после-структурно-прерванного-ожидания-процесса).
+  Там отдельно приведены 18 запусков с прерыванием, шесть контролей
+  раннего завершения и искусственный `Interrupted` без отмены.
+
+В матрицу №2361 включены только варианты с локальным `consume child`
+для `wait()` и прямым вызовом для `run()`. В предварительном примере
+с `Ok(consume child)` в прямом теле также наблюдалось продолжение.
+Создание команды через `Command.arg` внутри `spawn` отклонено с
+`E_FIBER_UNSAFE_CALL`. Вариант с привязкой из образца внутри `spawn`
+и вариант с отдельной функцией ожидания не прошли `D133-not-consumed`.
+Они не дают результата для вложенного вызова `wait()`.
