@@ -389,6 +389,10 @@ export fn json_to_value[T Serialize](v T) -> Result[JsonValue, SerError] {
 }
 
 /// T → compact JSON. Result (R1/D325).
+/// Deriving Serialize for a field of type []T requires T to implement
+/// Serialize. JsonValue does not implement it, so []JsonValue fields
+/// cannot be derived. Write existing JSON arrays directly when the exact
+/// bytes matter, for example when computing a package digest.
 #unstable
 export fn json_encode[T Serialize](v T) -> Result[str, SerError] {
     mut s = JsonSerializer.new()
