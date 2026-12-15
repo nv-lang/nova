@@ -27,14 +27,32 @@ The second, `args []T`, contains the evaluated `${expr}` values.
 There is one more segment than there are values. The function
 determines the result type. [D48](decisions/03-syntax.md#current-d48)
 
-An untagged backtick literal interpolates its values into a string.
-A backtick literal can span multiple lines. The compiler normalizes
-indentation and line endings. A backslash escapes a backtick,
-another backslash or a dollar sign. Other backslash sequences
-are preserved as text. [D467](decisions/03-syntax.md#current-d467)
+Without a tag, interpolated values are formatted through `Display`.
+A backslash escapes a backtick, another backslash or a dollar sign.
+Other backslash sequences are preserved as text.
 
-Use `x"deadbeef"` for an array of bytes from hexadecimal digits
-(D412). The example below prints the byte count `4`.
+A newline immediately after the opening backtick starts a block and
+is excluded from the text. In a block, the compiler converts CRLF to LF
+and removes the common indentation. The minimum indentation across
+nonblank lines and the closing backtick line determines how much to
+remove. A closing backtick on its own line preserves the final newline.
+To omit it, put the backtick immediately after the last character.
+[D467](decisions/03-syntax.md#current-d467)
+
+## Byte literals and embedded files
+
+The literal `x"deadbeef"` produces a four-byte `[]u8` in written order.
+Leading zeros count. The literal `x""` is empty. Underscores, spaces
+and line breaks are ignored. An odd number of hexadecimal digits raises
+`E_HEX_BLOB_ODD`. An invalid character raises `E_HEX_BLOB_CHAR`.
+
+The call `embed("path")` includes the file bytes at compile time. Supply
+a string literal relative to the source file within the project tree.
+A missing file raises `E_EMBED_NOT_FOUND`. File changes count as build
+inputs. For both sources, a `ro` binding views static data without
+copying. A mutable binding or a `consume` transfer for mutation creates
+a copy on the garbage-collected heap.
+[D412](decisions/03-syntax.md#current-d412)
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_tagged_template_example.nv -->
 
@@ -87,6 +105,10 @@ fn main() Io -> () {
 [D467](decisions/03-syntax.md#current-d467) defines the escape sequences
 `\n \t \r \\ \" \0 \$ \xNN \u{H…}`. A backslash before a newline continues the
 literal and skips leading spaces on the next line.
+The escape `\u{H…}` rejects surrogates and values above U+10FFFF.
+Other escape sequences are invalid. An unescaped newline raises
+`E_STR_RAW_NEWLINE`. The diagnostic suggests both a backslash for
+line continuation and backticks for multiline text.
 Use `\${` for a literal `${`.
 The form `\xNN` denotes the code point U+00NN.
 Use `[]u8` for a sequence of bytes under D367.

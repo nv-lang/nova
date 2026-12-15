@@ -194,6 +194,7 @@ This index covers decisions tagged for the consolidated specification.
 | [D347](03-syntax.md#current-d347) | — | — |
 | [D363](03-syntax.md#current-d363) | — | [D46](03-syntax.md#current-d46) |
 | [D372](02-types.md#current-d372) | — | — |
+| [D412](03-syntax.md#current-d412) | — | — |
 | [D421](09-tooling.md#current-d421) | — | [D24](09-tooling.md#current-d24) |
 | [D422](02-types.md#current-d422) | — | — |
 | [D447](02-types.md#current-d447) | — | — |
