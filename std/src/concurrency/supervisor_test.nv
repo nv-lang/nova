@@ -41,7 +41,7 @@ test "escalate(): падение эскалируется наружу (пари
     mut caught = AtomicBool.new(false)
     ro _ = with Fail[int] = |e| {
         caught.store(true)
-        0
+        interrupt 0
     } {
         with Supervisor = sup.escalate() {
             supervised {

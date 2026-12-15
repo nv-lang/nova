@@ -39,7 +39,7 @@ fn read_attempt(mut s TcpStream, deadline Monotonic) Net Time -> ReadAttempt {
     // в файбере падающей операции — AtomicBool вместо mut-флага
     // (E_HANDLER_MUT_CAPTURE_IN_FIBER).
     mut timed_out = AtomicBool.new(false)
-    with Fail[TimeoutError] = |_e| { timed_out.store(true) } {
+    with Fail[TimeoutError] = |_e| { timed_out.store(true); interrupt () } {
         supervised(deadline: deadline) {
             spawn consume ws = s.share() {
                 match ws.read_bytes(4096) {
@@ -84,7 +84,7 @@ test "instance A: accept-loop cancelled by real supervised(timeout:) — poisons
     with Net = real_net() {
         ro (port_tx, port_rx) = Channel[u16].new(1)
         ro (got_tx, got_rx) = Channel[[]u8].new(1)
-        with Fail[TimeoutError] = |_e| {} {
+        with Fail[TimeoutError] = |_e| { interrupt () } {
             supervised(timeout: 3.to_seconds()) {
                 spawn {
                     consume lst = match TcpListener.bind(SocketAddr.loopback(0)) {

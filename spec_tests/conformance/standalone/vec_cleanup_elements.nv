@@ -23,7 +23,7 @@ fn fill() Io -> () {
     v.push(Res { id: 2 })
     v.push(Res { id: 3 })
     print("closed")
-    with Fail[str] = |e| {} {
+    with Fail[str] = |e| { interrupt () } {
         v.cleanup(Success)
     }
 }

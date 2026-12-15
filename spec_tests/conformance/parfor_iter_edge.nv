@@ -85,7 +85,7 @@ test "ошибка ребёнка → Escalate: acc не возвращаетс�
     ro _ = with Fail[int] = |e| {
         caught.store(true)
         got.store(e)
-        0
+        interrupt 0
     } {
         ro xs = parallel for i in 0..6 {
             if i == 3 { throw 42 }

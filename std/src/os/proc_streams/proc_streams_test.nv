@@ -270,7 +270,7 @@ test "p294 S4a: the child closes stdout while alive -> end of stream, then wait(
 }
 
 test "p294 S4b: WE close stdout while the child still writes -> no hang, no leak; wait() returns" {
-    ro r = with Fail[TimeoutError] = |_e| { 0 } {
+    ro r = with Fail[TimeoutError] = |_e| { interrupt 0 } {
         supervised(timeout: 30.to_seconds()) {
             consume child = must_child(emit_cmd(1048576).stdout(Stdio.Piped).start(), "start")
             consume rx = must_stdout(child.take_stdout())
@@ -386,7 +386,7 @@ test "p294 F4: write to a child that already exited -> Err(BrokenPipe), no panic
 
 test "p294 C1: supervised(timeout:) around wait() kills the child and reports Interrupted" {
     ro t0 = Timestamp.now().unix_millis()
-    ro r = with Fail[TimeoutError] = |_e| { 0 } {
+    ro r = with Fail[TimeoutError] = |_e| { interrupt 0 } {
         supervised(timeout: 200.to_millis()) {
             consume child = must_child(sleep_cmd(10).start(), "start")
             match child.wait() {

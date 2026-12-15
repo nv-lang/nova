@@ -40,7 +40,7 @@ fn run_one() Time Fail[UpErr] -> str {
 }
 
 fn worker(id int, done ChanTx[int]) Time -> () {
-    ro r = with Fail[UpErr] = |_e| outer_arm() {
+    ro r = with Fail[UpErr] = |_e| interrupt outer_arm() {
         run_one()
     }
     if r == "from-arm" {

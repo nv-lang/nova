@@ -67,7 +67,7 @@ test "d453: non-zero exit code is Ok(ExitStatus), distinct in TYPE from a failed
 test "d453: supervised(timeout:) reaps a process that overruns its budget" {
     with Os = real_os() {
         ro t0 = Timestamp.now().unix_millis()
-        ro r = with Fail[TimeoutError] = |_e| { 0 } {
+        ro r = with Fail[TimeoutError] = |_e| { interrupt 0 } {
             supervised(timeout: 100.to_millis()) {
                 match slow_cmd(10).run() {
                     Ok(st) => panic("d453: expected the wait to be interrupted, got exit ${st.code()}")

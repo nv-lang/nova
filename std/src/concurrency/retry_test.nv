@@ -36,7 +36,7 @@ test "execute: исчерпание попыток" {
     // (см. [M-exp-promotion-blockers: retry] в docs/plans/backlog-followups.md).
     mut caught = ""
     with Time = th.fixed_ms(0), Random = th.seeded(0),
-                Fail[str] = |e| { caught = e; "" } {
+                Fail[str] = |e| { caught = e; interrupt () } {
         ro _ = policy.execute(|| {
             throw "always fails"
             ""
@@ -94,7 +94,7 @@ test "AI-first: тесты retry полностью детерминирован
     mut count = 0
     mut got = ""
     with Time = th.fixed_ms(0), Random = th.seeded(123),
-                Fail[str] = |e| { got = "fail"; "" } {
+                Fail[str] = |e| { got = "fail"; interrupt () } {
         count += 1
         got = policy.execute(|| {
             count += 1

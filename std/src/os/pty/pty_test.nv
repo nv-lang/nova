@@ -174,7 +174,7 @@ fn screen_until(mut pty PtyChild, mut out []u8, text str, secs int) {
     ro needle = text.bytes()
     mut buf []u8 = []u8.new()
     buf.resize(4096, 0 as u8)
-    with Fail[TimeoutError] = |_e| { () } {
+    with Fail[TimeoutError] = |_e| { interrupt () } {
         supervised(timeout: secs.to_seconds()) {
             mut done = find_bytes(out, needle, 0) >= 0
             while !done {
@@ -202,7 +202,7 @@ fn screen_to_end(mut pty PtyChild, secs int) -> ([]u8, bool) {
     mut buf []u8 = []u8.new()
     buf.resize(4096, 0 as u8)
     mut eof = false
-    with Fail[TimeoutError] = |_e| { () } {
+    with Fail[TimeoutError] = |_e| { interrupt () } {
         supervised(timeout: secs.to_seconds()) {
             mut done = false
             while !done {
@@ -227,7 +227,7 @@ fn screen_to_end(mut pty PtyChild, secs int) -> ([]u8, bool) {
 // wait() within `secs`; None when the time ran out (the child is then killed by the cancellation).
 fn wait_within(mut pty PtyChild, secs int) -> Option[ExitStatus] {
     mut got Option[ExitStatus] = None
-    with Fail[TimeoutError] = |_e| { () } {
+    with Fail[TimeoutError] = |_e| { interrupt () } {
         supervised(timeout: secs.to_seconds()) {
             match pty.wait() {
                 Ok(st) => { got = Some(st) }

@@ -47,7 +47,7 @@ test "supervised(timeout:) cancels a consume-bound busy loop (D188 R3 shield nar
             return ()
         }
     } {
-        with Fail[TimeoutError] = |_e| {} {
+        with Fail[TimeoutError] = |_e| { interrupt () } {
             supervised(timeout: 300.to_millis()) {
                 spawn {
                     consume res = m2217b15_make(1)

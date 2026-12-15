@@ -25,7 +25,7 @@ fn m187_guarded(src M187Src, deadline Monotonic) Time -> bool {
     mut caught = AtomicBool.new(false)
     ro _ = with Fail[M187ThrowErr] = |_e| {
         caught.store(true)
-        0
+        interrupt 0
     } {
         supervised(deadline: deadline) {
             spawn {

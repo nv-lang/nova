@@ -64,7 +64,7 @@ test "timeout fires: TimeoutError caught, sleep interrupted early" {
     ro r = with Fail[TimeoutError] = |e| {
         // `is TimeoutError` narrowing (e boxed to `any` через хелпер).
         caught_typed.store(is_timeout_error(e))
-        0
+        interrupt 0
     } {
         supervised(timeout: 100.to_millis()) {
             spawn { 5000.to_millis().sleep() }
@@ -87,7 +87,7 @@ test "deadline (absolute Monotonic) fires TimeoutError" {
     mut caught = AtomicBool.new(false)
     ro r = with Fail[TimeoutError] = |_e| {
         caught.store(true)
-        0
+        interrupt 0
     } {
         supervised(deadline: Monotonic.now() + 100.to_millis()) {
             spawn { 5000.to_millis().sleep() }
@@ -107,7 +107,7 @@ test "nested: inner deadline cannot extend outer" {
     ro t0 = Timestamp.now().unix_millis()
     ro r = with Fail[TimeoutError] = |_e| {
         caught.store(true)
-        0
+        interrupt 0
     } {
         supervised(timeout: 100.to_millis()) {
             supervised(timeout: 30.to_seconds()) {
@@ -131,7 +131,7 @@ test "deadline+cancel: cancel earlier — no TimeoutError" {
     mut timed_out = AtomicBool.new(false)
     ro r = with Fail[TimeoutError] = |_e| {
         timed_out.store(true)
-        0
+        interrupt 0
     } {
         supervised(cancel: tok, timeout: 30.to_seconds()) {
             spawn { 20.to_millis().sleep(); tok.cancel() }
@@ -152,7 +152,7 @@ test "deadline+cancel: deadline earlier — TimeoutError" {
     mut timed_out = AtomicBool.new(false)
     ro r = with Fail[TimeoutError] = |_e| {
         timed_out.store(true)
-        0
+        interrupt 0
     } {
         supervised(cancel: tok, timeout: 100.to_millis()) {
             spawn { 5000.to_millis().sleep(); tok.cancel() }
@@ -171,7 +171,7 @@ test "zero timeout: immediate TimeoutError" {
     mut caught = AtomicBool.new(false)
     ro r = with Fail[TimeoutError] = |_e| {
         caught.store(true)
-        0
+        interrupt 0
     } {
         supervised(timeout: 0.to_millis()) {
             spawn { 5000.to_millis().sleep() }
@@ -199,7 +199,7 @@ test "deadline cancels a spawned child's in-flight sleep (no leaked marker)" {
     mut caught = AtomicBool.new(false)
     ro r = with Fail[TimeoutError] = |_e| {
         caught.store(true)
-        0
+        interrupt 0
     } {
         supervised(timeout: 100.to_millis()) {
             spawn {

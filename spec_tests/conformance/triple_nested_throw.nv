@@ -11,7 +11,7 @@ test "triple nested throw — outermost handler catches" {
     mut caught = AtomicBool.new(false)
     ro _ = with Fail[int] = |e| {
         caught.store(true)
-        0
+        interrupt 0
     } {
         supervised {
             spawn {

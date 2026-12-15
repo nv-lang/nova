@@ -121,7 +121,7 @@ fn live_lane_tcp(host str, shared_deadline Monotonic, idx int) Net Time Emit -> 
     // падающей операции — AtomicBool вместо mut-флага
     // (E_HANDLER_MUT_CAPTURE_IN_FIBER).
     mut timed_out = AtomicBool.new(false)
-    with Fail[TimeoutError] = |_e| { timed_out.store(true) } {
+    with Fail[TimeoutError] = |_e| { timed_out.store(true); interrupt () } {
         supervised(deadline: shared_deadline) {
             spawn {
                 ro outcome = live_fetch_tcp(host)
@@ -156,7 +156,7 @@ fn live_lane_weather(id str, lat f64, lon f64, shared_deadline Monotonic, idx in
     // падающей операции — AtomicBool вместо mut-флага
     // (E_HANDLER_MUT_CAPTURE_IN_FIBER).
     mut timed_out = AtomicBool.new(false)
-    with Fail[TimeoutError] = |_e| { timed_out.store(true) } {
+    with Fail[TimeoutError] = |_e| { timed_out.store(true); interrupt () } {
         supervised(deadline: shared_deadline) {
             spawn {
                 ro outcome = live_fetch_weather(id, lat, lon)

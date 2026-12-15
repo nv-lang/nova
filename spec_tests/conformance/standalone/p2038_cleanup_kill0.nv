@@ -75,7 +75,7 @@ fn main() Proc Io Os Time -> () {
     // ── Part 2: cancel delivered while uv_spawn is in flight ──
     mut i = 0
     while i < 120 {
-        ro r = with Fail[TimeoutError] = |_e| { 0 } {
+        ro r = with Fail[TimeoutError] = |_e| { interrupt 0 } {
             supervised(timeout: 2.to_millis()) {
                 match sleeper().run() {
                     Ok(st) => ()

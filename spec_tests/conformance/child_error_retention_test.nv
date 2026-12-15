@@ -34,7 +34,7 @@ test "supervised: N одновременных детей с РАЗНЫМИ ош
         ro _ = with Fail[int] = |e| {
             caught.store(true)
             got.store(e)
-            0
+            interrupt 0
         } {
             supervised {
                 for i in 0..n {
@@ -73,7 +73,7 @@ test "supervised: одновременные разные ошибки — decis
         ro _ = with Fail[int] = |e| {
             caught.store(true)
             got.store(e)
-            0
+            interrupt 0
         } {
             supervised {
                 for i in 0..n {

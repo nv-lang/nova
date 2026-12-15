@@ -60,13 +60,13 @@ fn forgotten() Io Fail[str] -> () {
 }
 
 fn main() Io -> () {
-    with Fail[str] = |e| { print(" -> ${e}") } {
+    with Fail[str] = |e| { print(" -> ${e}"); interrupt () } {
         explicit()
     }
-    with Fail[str] = |e| { print(" -> ${e}") } {
+    with Fail[str] = |e| { print(" -> ${e}"); interrupt () } {
         forgotten()
     }
-    with Fail[str] = |e| { print(" -> ${e}") } {
+    with Fail[str] = |e| { print(" -> ${e}"); interrupt () } {
         close_param(make_param())
     }
     print(" | done")
