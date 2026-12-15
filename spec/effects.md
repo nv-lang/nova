@@ -103,6 +103,9 @@ interrupt values. It rejects incompatible values.
 Each interrupt value must be compatible with `IRT`. Inference applies
 to inline literals and local functions. A public function returning
 a handler that can interrupt must specify `IRT` in its signature.
+Oracle can accept an `interrupt` in an `Effect[E]` handler and can miss
+a mismatch between an `interrupt` value and the `with` result. The latter
+can cause a crash (plan 296, finding 66).
 [D68](decisions/04-effects.md#current-d68) · [D87](decisions/04-effects.md#current-d87)
 
 ## Effects in the standard library

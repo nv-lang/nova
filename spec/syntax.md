@@ -1522,12 +1522,33 @@ For function values and the operators `?`, `!!` and `??`, see
 
 ## Contracts
 
-`requires` declares a function precondition and `ensures` declares
-a postcondition. In a postcondition, `result` is the returned value.
+Write contract clauses after the result type, before `{` or `=>`. The
+caller must satisfy the `requires` preconditions. On normal return the
+function must satisfy the `ensures` postconditions. You can repeat a
+clause of either kind. All conditions must hold. In the example below,
+`double_positive(21)` returns `42`. Passing `0` violates the precondition
+before the body runs.
 
-An ordinary contract applies in development and release builds.
-Optimization may remove a provably redundant check. Use the
-`#debug` prefix for development-only checks.
+In a postcondition, `result` denotes the returned value and `old(expr)`
+denotes the value of the expression on entry. For a parameter declared as `mut n int`,
+Oracle can check a postcondition with an incorrect value of `old`
+(plan 296, finding 65). In a method contract or type invariant, use
+`@field` to read a receiver field. The built-in zero-argument size
+queries `@len()`, `@cap()`, `@byte_len()` and `@is_empty()` are also
+available (D256).
+
+Use `invariant` for a type or loop invariant. You can append a comma
+and a string literal message to a `requires`, `ensures` or `invariant`
+condition. A `requires` message can use interpolation, as in
+`requires x > 0, "got ${x}"`. Its values are evaluated on failure.
+For `ensures` and `invariant`, use a static string. A violation at run
+time causes a panic.
+
+Both modes keep ordinary checks and `assert` unless the compiler proves
+them redundant. For development-only checks, prefix a clause or `assert`
+with `#debug`, as in `#debug requires x > 0`. The `--contracts=checked`
+mode (the development default) keeps these checks. The
+`--contracts=optimized` mode (the release default) omits them.
 [D24](decisions/09-tooling.md#current-d24) ·
 [D421](decisions/09-tooling.md#current-d421).
 
@@ -1548,12 +1569,33 @@ fn main() Io -> () {
 
 ## Effect handlers
 
-Declare a handler with `effect X { … }`. Write each operation's result type
-explicitly. A normal operation return supplies the value of the operation call.
-Use `interrupt v` to leave the surrounding `with` block with a value.
-In a `with` block, several bindings can share the same body: separate the
-`effect = handler` bindings with commas.
-[D61](decisions/04-effects.md#current-d61) · [D434](decisions/04-effects.md#current-d434) ·
+Declare an effect with `type Counter effect { fn read() -> int }` (D459).
+In a handler literal such as `effect Counter { read() -> int => 42 }`,
+write the operation without `fn`. The compiler can infer parameter types
+from the declaration. Write the result type explicitly. It must match
+the declared type. Use an expression after `=>` or a braced block as
+the operation body.
+
+In `with Counter = h { … }`, the handler `h` is active while the body
+runs, including during nested calls. Separate multiple bindings with
+commas before the shared body. Calling `Counter.read()` invokes the
+active handler. A normal return supplies an `int` and execution resumes
+at the call site.
+
+The last expression of the body determines the type of the `with` block.
+In a handler operation, `interrupt v` exits the corresponding block with
+value `v`. Execution does not resume at the call site. No code may follow
+`interrupt` in the same branch. If the body returns a string, the `read`
+operation can exit the block with `interrupt "done"`. Using `interrupt 7`
+here is incompatible with the block type. Oracle can miss this error
+and the program can crash.
+
+In the handler type `Effect[E, T]`, `T` specifies the type of the
+`interrupt` value, which must be compatible with the block result.
+`Effect[E]` means `Effect[E, never]` and rules out this exit.
+Oracle can accept an `Effect[Counter]` factory that uses `interrupt`
+and code after `interrupt` in the same branch (plan 296, finding 66).
+[D87](decisions/04-effects.md#current-d87) · [D61](decisions/04-effects.md#current-d61) · [D434](decisions/04-effects.md#current-d434) ·
 [Executable example](effects.md#declaring-and-handling-effects).
 
 ## Concurrency

@@ -293,6 +293,10 @@ fn increment(mut n int) -> int
 }
 ```
 
+On Oracle 0.1.17, calling this function with a mutable variable set
+to `4` triggers a postcondition panic instead of returning `5` when
+built with `--contracts=checked` without `--verify` (plan 296, finding 65).
+
 ### `decreases`
 
 Proves termination of recursive functions. The expression must
