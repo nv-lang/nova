@@ -79,18 +79,14 @@ typedef struct {
     NovaFiberQueue* scope;       /* where the request's fiber parks (cancel reach) */
     NovaFiberQueue* cancel_scope;
     int             slot;
-    int             wait_mark;     /* the slot's deadline-interrupt count at entry */
+    nova_bool       drain;
+    nova_bool       interrupted;
     NovaIoWaitNode    wait;        /* the parked fiber (wait rule В2: woken by pointer) */
     NovaIoOutcome    outcome;     /* one word: READY / CANCELLED, and which was first */
     nova_atomic_int  owners;     /* waiter unit + callback unit */
-    void*            keepalive;  /* the caller's buffer, rooted until the callback */
+    const void*      keepalive;  /* the caller's buffer, rooted until the callback */
     uv_fs_t         req;
-    /* scandir-handle-only fields (unused by every other op): the entry the
-     * last fs_scandir_next() call landed on, and whether the underlying
-     * uv_fs_t has already been uv_fs_req_cleanup'd (idempotent close: set on
-     * natural EOF too, so a later fs_scandir_close() is a safe no-op). */
-    uv_dirent_t     cur_ent;
-    int             scandir_done;
+    uv_dirent_t     cur_ent;     /* valid until the next cursor advance */
 } _NovaFsReq;
 
 static void _fs_done(_NovaFsReq* fr);
@@ -108,8 +104,12 @@ static void _fs_release(_NovaFsReq* fr) {
  * thread may still be inside the syscall, reading the request's buffers --
  * then the callback's own release cleans up. */
 static void _fs_done(_NovaFsReq* fr) {
-    if (nova_io_ready(&fr->outcome)) uv_fs_req_cleanup(&fr->req);
+    /* Both the normal return and an unwinding CANCEL relinquish the waiter.
+     * Snapshot before dropping the reference: the callback may be done. */
+    nova_bool interrupted = fr->interrupted;
+    NovaFiberQueue* source = fr->cancel_scope;
     _fs_release(fr);
+    if (interrupted) nova_sched_wait_cancelled(source);
 }
 
 /* The loop a late completion of this request is delivered on. */
@@ -124,14 +124,18 @@ static void _fs_discard_close_cb(uv_fs_t* req) {
  * open that went through in the pool thread produced a descriptor nobody
  * will close -- close it here, on the loop thread, after the callback. */
 static void _fs_discard(_NovaFsReq* fr) {
-    if (fr->req.type == UV_FS_OPEN && fr->req.result >= 0) {
+    if (fr->req.fs_type == UV_FS_OPEN && fr->req.result >= 0) {
         uv_fs_t* creq = (uv_fs_t*)malloc(sizeof(*creq));
-        if (!creq) return;
-        memset(creq, 0, sizeof(*creq));
-        if (uv_fs_close(req_loop(fr), creq, (uv_file)fr->req.result,
-                        _fs_discard_close_cb) != 0) {
+        uv_file fd = (uv_file)fr->req.result;
+        if (creq) {
+            if (uv_fs_close(req_loop(fr), creq, fd, _fs_discard_close_cb) == 0) return;
+            uv_fs_req_cleanup(creq);
             free(creq);
         }
+        /* No callback owns the descriptor if allocation or submission failed. */
+        uv_fs_t fallback;
+        (void)uv_fs_close(NULL, &fallback, fd, NULL);
+        uv_fs_req_cleanup(&fallback);
     }
 }
 
@@ -180,7 +184,6 @@ static _NovaFsReq* _fs_begin(void* keepalive) {
         abort();
     }
     fr->cancel_scope = _fs_cancel_scope(fr->scope);
-    fr->wait_mark = nova_sched_wait_mark(fr->scope, fr->slot);
     /* Published before any request is issued: the completion callback may
      * land before the park (see _fs_wait). */
     nova_wait_publish(&fr->wait);
@@ -202,33 +205,30 @@ static void _fs_cancel_apply(_NovaFsReq* fr) {
 /* Park until the issued request completes. Returns req.result (>= 0 or the
  * negative UV code). */
 static ssize_t _fs_wait(_NovaFsReq* fr, int issue_rc) {
-    ssize_t r;
     if (issue_rc < 0) {
-        nova_wait_retract(&fr->wait);   /* never issued: no callback will come */
-        nova_aint_store(&fr->owners, 1);
-        r = issue_rc;
-    } else {
-        NovaFiberQueue* scope = fr->scope;
-        int slot = fr->slot;
-        nova_sched_register_pending(scope, slot, fr, _fs_stop_cb);
-        nova_sched_park_until(scope, slot, _fs_ready, fr);
-        nova_sched_unregister_pending(scope, slot);
         nova_wait_retract(&fr->wait);
-        /* Readiness wins (rule В6): a callback that landed reports, whatever
-         * the canceller wrote after it. */
-        if (nova_io_ready_won(&fr->outcome)) {
-            r = (ssize_t)fr->req.result;
-        } else {
-            _fs_cancel_apply(fr);
-            r = UV_ECANCELED;
-        }
+        nova_aint_store(&fr->owners, 1);  /* no callback, caller owns cleanup */
+        return issue_rc;
     }
-    /* [221.1 №2060] interrupted by the cancel or the deadline of a
-     * `supervised` block this op is written directly in the body of: the op
-     * has returned by its contract, the CANCEL ends the body here. */
-    if (nova_abool_load(&fr->cancel_scope->cancel_requested)) nova_sched_note_set();  /* No.2146 */
-    nova_sched_wait_interrupt_note(fr->scope, fr->slot, fr->wait_mark);
-    return r;
+    NovaFiberQueue* scope = fr->scope;
+    int slot = fr->slot;
+    /* A submitted close must finish even during cancellation. The directory
+     * fsync protocol also owns an fd until its final close. */
+    nova_bool protected_op = fr->req.fs_type == UV_FS_CLOSE || fr->drain;
+    if (!protected_op) {
+        nova_sched_register_pending(scope, slot, fr, _fs_stop_cb);
+        if (nova_abool_load(&fr->cancel_scope->cancel_requested)) _fs_stop_cb(fr);
+    }
+    nova_sched_park_until(scope, slot, _fs_ready, fr);
+    if (!protected_op) nova_sched_unregister_pending(scope, slot);
+    nova_wait_retract(&fr->wait);
+    /* A winning open transfers the descriptor. A later cancel cannot jump
+     * over the caller taking possession of it. */
+    if (nova_io_ready_won(&fr->outcome)) return (ssize_t)fr->req.result;
+
+    if (!nova_io_ready(&fr->outcome)) _fs_cancel_apply(fr);
+    fr->interrupted = true;
+    return UV_ECANCELED;  /* _fs_done delivers after dropping our unit */
 }
 
 /* Result → Nova int (fd / count on success, negated POSIX errno on failure). */
@@ -516,6 +516,7 @@ nova_int fs_fsync_dir(const uint8_t* path) {
     if (r < 0) return 0;   /* best-effort */
     uv_file dfd = (uv_file)r;
     _NovaFsReq* fsn = _fs_begin(NULL);
+    fsn->drain = true;
     int rc2 = uv_fs_fsync(nova_current_loop(), &fsn->req, dfd, _fs_cb);
     (void)_fs_wait(fsn, rc2);
     _fs_done(fsn);
@@ -527,60 +528,128 @@ nova_int fs_fsync_dir(const uint8_t* path) {
 #endif
 }
 
-/* ─── scandir — handle-based iterator (no TLS) ──────────────────────────
- * The handle IS the request pointer, boxed as an address-sized nova_int (same
- * trick as net's opaque void* handles, just numeric because fs's own
- * convention returns a negative-errno failure in the SAME channel — no
- * separate out_err param needed). Ownership: the Nova-side iteration record
- * (read_dir's local loop, today) holds the handle and MUST fs_scandir_close it
- * — done unconditionally in fs.nv after the loop, whether it drained to EOF or
- * exits early, since close is idempotent here. */
+/* #2321. An integer can outlive the request, cross a worker boundary and
+ * survive reuse of the same address. Give it a non-recycled identity.
+ * The table holds one reference. Lookup takes a reader reference under the
+ * same lock that removes the entry. No I/O or final release under that lock.
+ * The uncollectable request stays rooted independently of the integer. */
+typedef struct NovaScan {
+    nova_int id;
+    struct NovaScan* next;
+    _NovaFsReq* request;
+    nova_atomic_int refs;
+    uv_mutex_t cursor;
+    nova_bool done;
+} NovaScan;
+
+static uv_once_t scan_once = UV_ONCE_INIT;
+static uv_mutex_t scan_lock;
+static NovaScan* scans;
+static nova_int last_scan_id;
+
+static void _scan_init(void) {
+    if (uv_mutex_init(&scan_lock) != 0) abort();
+}
+
+static void _scan_drop(NovaScan* scan) {
+    if (nova_aint_fetch_sub_release(&scan->refs) == 1) {
+        nova_thread_fence_acquire();
+        uv_mutex_destroy(&scan->cursor);
+        _fs_done(scan->request);
+        free(scan);
+    }
+}
+
+/* remove transfers the table's reference to the closer. */
+static NovaScan* _scan_lookup(nova_int id, nova_bool remove) {
+    if (id <= 0) return NULL;
+    uv_once(&scan_once, _scan_init);
+    uv_mutex_lock(&scan_lock);
+    NovaScan** link = &scans;
+    while (*link && (*link)->id != id) link = &(*link)->next;
+    NovaScan* scan = *link;
+    if (scan) {
+        if (remove) *link = scan->next;
+        else (void)nova_aint_inc(&scan->refs);
+    }
+    uv_mutex_unlock(&scan_lock);
+    return scan;
+}
 
 nova_int fs_scandir_open(const uint8_t* path) {
     _NovaFsReq* fr = _fs_begin(NULL);
     int rc = uv_fs_scandir(nova_current_loop(), &fr->req, (const char*)path, 0, _fs_cb);
     ssize_t r = _fs_wait(fr, rc);
     if (r < 0) {
-        nova_int e = _fs_fail((int)r);
         _fs_done(fr);
-        return e;
+        return _fs_fail((int)r);
     }
-    return (nova_int)(intptr_t)fr;   /* live req kept by the caller-held handle */
-}
-
-nova_int fs_scandir_next(nova_int h) {
-    _NovaFsReq* fr = (_NovaFsReq*)(intptr_t)h;
-    if (!fr || fr->scandir_done) return 0;
-    int rc = uv_fs_scandir_next(&fr->req, &fr->cur_ent);
-    if (rc != 0) {
-        /* UV_EOF or error → done; release now (idempotent — flagged). */
-        fr->scandir_done = 1;   /* before _fs_done: it may free the request */
+    NovaScan* scan = (NovaScan*)calloc(1, sizeof(*scan));
+    if (!scan || uv_mutex_init(&scan->cursor) != 0) {
+        free(scan);
         _fs_done(fr);
-        return 0;
+        return _fs_fail(UV_ENOMEM);
     }
-    return 1;   /* fr->cur_ent holds this entry */
-}
-
-nova_str fs_scandir_name(nova_int h) {
-    _NovaFsReq* fr = (_NovaFsReq*)(intptr_t)h;
-    if (!fr) { nova_str z; z.ptr = NULL; z.len = 0; return z; }
-    return _fs_cstr(fr->cur_ent.name);
-}
-
-nova_int fs_scandir_kind(nova_int h) {
-    _NovaFsReq* fr = (_NovaFsReq*)(intptr_t)h;
-    if (!fr) return 0;
-    switch (fr->cur_ent.type) {
-        case UV_DIRENT_DIR:  return 2;   /* KIND_DIR */
-        case UV_DIRENT_LINK: return 3;   /* KIND_SYMLINK */
-        case UV_DIRENT_FILE: return 1;   /* KIND_FILE */
-        default:             return 0;   /* KIND_OTHER / UNKNOWN */
+    scan->request = fr;
+    nova_aint_init(&scan->refs, 1);
+    uv_once(&scan_once, _scan_init);
+    uv_mutex_lock(&scan_lock);
+    if (last_scan_id == INTPTR_MAX) {
+        uv_mutex_unlock(&scan_lock);
+        _scan_drop(scan);
+        return _fs_fail(UV_EOVERFLOW);
     }
+    nova_int id = ++last_scan_id;
+    scan->id = id;
+    scan->next = scans;
+    scans = scan;
+    uv_mutex_unlock(&scan_lock);
+    return id;
 }
 
 void fs_scandir_close(nova_int h) {
-    _NovaFsReq* fr = (_NovaFsReq*)(intptr_t)h;
-    if (!fr || fr->scandir_done) return;   /* idempotent: no-op past EOF/close */
-    fr->scandir_done = 1;   /* before _fs_done: it may free the request */
-    _fs_done(fr);
+    NovaScan* scan = _scan_lookup(h, true);
+    if (scan) _scan_drop(scan);
+}
+
+nova_int fs_scandir_next(nova_int h) {
+    NovaScan* scan = _scan_lookup(h, false);
+    if (!scan) return 0;
+    uv_mutex_lock(&scan->cursor);
+    _NovaFsReq* fr = scan->request;
+    /* scandir_next only advances the in-memory result of the completed
+     * request. The loop and the thread pool never run under this lock. */
+    nova_bool more = !scan->done && uv_fs_scandir_next(&fr->req, &fr->cur_ent) == 0;
+    scan->done = !more;
+    uv_mutex_unlock(&scan->cursor);
+    if (!more) fs_scandir_close(h);
+    _scan_drop(scan);
+    return more;
+}
+
+nova_str fs_scandir_name(nova_int h) {
+    nova_str name = {0};
+    NovaScan* scan = _scan_lookup(h, false);
+    if (!scan) return name;
+    uv_mutex_lock(&scan->cursor);
+    if (!scan->done && scan->request->cur_ent.name)
+        name = _fs_cstr(scan->request->cur_ent.name);
+    uv_mutex_unlock(&scan->cursor);
+    _scan_drop(scan);
+    return name;
+}
+
+nova_int fs_scandir_kind(nova_int h) {
+    NovaScan* scan = _scan_lookup(h, false);
+    if (!scan) return 0;
+    uv_mutex_lock(&scan->cursor);
+    uv_dirent_type_t type = scan->done ? UV_DIRENT_UNKNOWN : scan->request->cur_ent.type;
+    uv_mutex_unlock(&scan->cursor);
+    _scan_drop(scan);
+    switch (type) {
+        case UV_DIRENT_DIR:  return 2;
+        case UV_DIRENT_LINK: return 3;
+        case UV_DIRENT_FILE: return 1;
+        default:             return 0;
+    }
 }

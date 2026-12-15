@@ -103,7 +103,7 @@ extern "C" fn fs_copyfile(from *u8, to *u8) -> int
 extern "C" fn fs_realpath_into(path *u8, out_err *mut int) -> str
 extern "C" fn fs_fsync_dir(path *u8) -> int
 // scandir: handle-based, NOT TLS. fs_scandir_open returns a stream handle
-// (>= 0, an address-sized boxed pointer) or -errno; fs_scandir_next(h)
+// (a positive opaque integer) or -errno; fs_scandir_next(h)
 // advances THAT handle's own state (1 = another entry cached, 0 = done);
 // fs_scandir_name/_kind(h) read its current entry. fs_scandir_close(h) is
 // idempotent — call it unconditionally once done with the handle (natural EOF

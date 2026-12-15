@@ -27,10 +27,9 @@
  *   - realpath: the canonical path is materialised into a fresh GC `nova_str` and
  *     returned directly from the SAME call that resolves it — no follow-up
  *     accessor, no cache.
- *   - scandir: handle-based. `fs_scandir_open` returns an opaque handle (the
- *     underlying request pointer boxed as `nova_int` — safe on an address-sized
- *     `nova_int`/intptr_t); `next`/`name`/`kind` take that handle explicitly and
- *     read its own request state, never a global. The handle is owned by the
+ *   - scandir: handle-based. `fs_scandir_open` returns an opaque numeric ID
+ *     independent of the address of the live request. The accessors take
+ *     the ID and read the corresponding cursor. The handle is owned by the
  *     Nova-side iteration record until `fs_scandir_close`.
  *
  * The non-blocking fs_seek (lseek) and the platform predicate live in
@@ -99,8 +98,8 @@ nova_str fs_realpath_into(const uint8_t* path, nova_int* out_err);
 nova_int fs_fsync_dir(const uint8_t* path);
 
 /* ─── scandir (handle-based iterator, net-precedent opaque handle) ─────────
- * fs_scandir_open: entry stream handle (boxed request pointer, an address-sized
- * nova_int) on success, or a NEGATIVE POSIX errno. fs_scandir_next reads/advances
+ * fs_scandir_open: a positive, never reused ID on success or a negative
+ * POSIX errno. fs_scandir_next reads/advances
  * THAT handle's own request (1 = an entry is ready, 0 = done); fs_scandir_name/
  * _kind read the handle's current entry. fs_scandir_close releases the
  * underlying uv_fs_t — idempotent (safe to call again after natural

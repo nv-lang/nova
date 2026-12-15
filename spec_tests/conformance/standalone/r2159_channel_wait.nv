@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT channel waits unwind once
+// EXPECT_TIMEOUT_MS 15000
+// ENV NOVA_MAXPROCS=1
+module standalone.r2159_channel_wait
+
+import std.runtime.sync.{AtomicIntCell}
+import std.time.duration
+
+type WaitLayer consume { hits AtomicIntCell }
+
+fn WaitLayer consume @cleanup(_outcome ScopeOutcome) -> () {
+    @hits.fetch_add(1)
+}
+
+// The receive queues are empty and the send queue is full. Any return,
+// including a fabricated closed result, runs the forbidden continuation.
+fn wait_in_layer(kind int, rx ChanReader[int], other ChanReader[int],
+                 tx ChanWriter[int], hits AtomicIntCell) -> () {
+    consume layer = WaitLayer { hits } {
+        if kind == 0 {
+            ro _ = rx.recv()
+        } else if kind == 1 {
+            ro _ = tx.send(2)
+        } else {
+            select {
+                Some(x) = rx => { ro _ = hits.fetch_add(10) }
+                Some(y) = other => { ro _ = hits.fetch_add(10) }
+            }
+        }
+        ro _ = hits.fetch_add(100)
+    }
+    hits.fetch_add(1000)
+}
+
+fn probe(kind int, child bool) -> () {
+    ro a = Channel[int].new(1)
+    ro b = Channel[int].new(1)
+    ro c = Channel[int].new(1)
+    assert(c.tx.send(1))
+    ro tok = CancelToken.new()
+    ro hits = AtomicIntCell.new(0)
+    supervised(cancel: tok) {
+        spawn {
+            30.to_millis().sleep()
+            tok.cancel("channel wait")
+        }
+        if child {
+            spawn { wait_in_layer(kind, a.rx, b.rx, c.tx, hits) }
+        } else {
+            wait_in_layer(kind, a.rx, b.rx, c.tx, hits)
+            ro _ = hits.fetch_add(10000)
+        }
+    }
+    assert(hits.load() == 1)
+    assert(c.rx.recv() == Some(1))
+    assert(c.rx.try_recv() == None)
+    assert(a.tx.send(3))
+    assert(a.rx.recv() == Some(3))
+    assert(b.tx.send(4))
+    assert(b.rx.recv() == Some(4))
+}
+
+fn main() Io -> () {
+    for k in 0..3 {
+        probe(k, false)
+        probe(k, true)
+    }
+    println("channel waits unwind once")
+}

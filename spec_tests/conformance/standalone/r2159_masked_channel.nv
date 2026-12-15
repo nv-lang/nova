@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT masked channels complete before cancellation
+// EXPECT_TIMEOUT_MS 15000
+// ENV NOVA_MAXPROCS=1
+module standalone.r2159_masked_channel
+
+import std.runtime.sync.{AtomicIntCell}
+import std.time.duration
+
+type Shield consume { action fn() -> () }
+
+fn Shield consume @cleanup(_outcome ScopeOutcome) -> () {
+    ro run = @action
+    run()
+}
+
+fn transfer(kind int, rx ChanReader[int], other ChanReader[int],
+          tx ChanWriter[int], hits AtomicIntCell) -> () {
+    if kind == 0 {
+        if rx.recv() == Some(42) { ro _ = hits.fetch_add(1) }
+    } else if kind == 1 {
+        if tx.send(42) { ro _ = hits.fetch_add(1) }
+    } else {
+        select {
+            Some(x) = rx => { if x == 42 { ro _ = hits.fetch_add(1) } }
+            Some(y) = other => { ro _ = hits.fetch_add(1000) }
+        }
+    }
+}
+
+fn masked(kind int, rx ChanReader[int], other ChanReader[int],
+          tx ChanWriter[int], hits AtomicIntCell) -> () {
+    ro action = fn() -> () { transfer(kind, rx, other, tx, hits) }
+    consume shield = Shield { action } {
+        ro _ = hits.fetch_add(10)
+    }
+    // A real suspension after leaving the mask must observe the request.
+    100.to_millis().sleep()
+    hits.fetch_add(100)
+}
+
+fn probe(kind int, child bool) -> () {
+    ro a = Channel[int].new(1)
+    ro b = Channel[int].new(1)
+    ro c = Channel[int].new(1)
+    assert(c.tx.send(1))
+    ro hits = AtomicIntCell.new(0)
+    ro tok = CancelToken.new()
+    supervised {
+        spawn {
+            supervised(cancel: tok) {
+                if child {
+                    spawn { masked(kind, a.rx, b.rx, c.tx, hits) }
+                } else {
+                    masked(kind, a.rx, b.rx, c.tx, hits)
+                }
+            }
+        }
+        // Outside the cancelled scope, provide the real channel result.
+        spawn {
+            30.to_millis().sleep()
+            tok.cancel("masked channel")
+            30.to_millis().sleep()
+            if kind == 1 {
+                assert(c.rx.recv() == Some(1))
+            } else {
+                assert(a.tx.send(42))
+            }
+        }
+    }
+    assert(hits.load() == 11)
+    if kind == 1 { assert(c.rx.recv() == Some(42)) }
+}
+
+fn main() Io -> () {
+    for k in 0..3 {
+        probe(k, false)
+        probe(k, true)
+    }
+    println("masked channels complete before cancellation")
+}
