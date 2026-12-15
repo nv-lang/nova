@@ -47,7 +47,6 @@
 #include <sys/mman.h>
 #include <pthread.h>
 #include <signal.h>     /* P41-6 SIGSEGV handler */
-#include <ucontext.h>   /* для siginfo_t.si_addr */
 
 #ifdef NOVA_GC_BOEHM
 #include <gc.h>
