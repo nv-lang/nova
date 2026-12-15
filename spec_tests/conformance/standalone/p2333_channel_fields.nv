@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT received 7
+module standalone.p2333_channel_fields
+
+// D91. Both endpoint types are defined by channels.h.
+type Holder { rx ChanReader[int], tx ChanWriter[int] }
+
+fn main() Io -> () {
+    ro ch = Channel[int].new(1)
+    ro h = Holder { rx: ch.rx, tx: ch.tx }
+    ro _ = h.tx.send(7)
+    h.tx.close()
+    match h.rx.recv() {
+        Some(value) => {
+            assert(value == 7)
+            println("received ${value}")
+        }
+        None => panic("channel closed before delivery")
+    }
+}

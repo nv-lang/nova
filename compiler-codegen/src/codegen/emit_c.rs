@@ -153,6 +153,10 @@ pub(crate) const RUNTIME_DEFINED_TYPES: &[&str] = &[
     "CancelError",
 ];
 
+/// D91 (#2333): channels.h supplies anonymous struct typedefs for these
+/// concrete types. A named struct forward declaration would conflict.
+const RUNTIME_CHANNEL_TYPES: &[&str] = &["ChanReader", "ChanWriter", "ChannelPair"];
+
 /// №390 fix: the subset of `RUNTIME_DEFINED_TYPES` that are confirmed
 /// `AllocKind::Value` records with a hand-written `NovaValue_<Name>` C
 /// struct (`sync_primitives.h`) — needed by `escape_analyze`'s `X.new(...)`
@@ -8120,7 +8124,6 @@ impl CEmitter {
                 // now a Nova-defined record type; needs local typedef struct fwd-decl.
                 // Plan 91.12 (D126 retract): WriteBuffer и ReadBuffer удалены отсюда —
                 // тоже Nova-defined records, нуждаются в local fwd-decl.
-                "ChanReader", "ChanWriter", "ChannelPair",
                 "AtomicInt", "AtomicBool", "Mutex", "WaitGroup", "Once",
                 // Plan 103.3: RwLock + ReentrantMutex pre-declared in sync_primitives.h.
                 "RwLock", "ReentrantMutex",
@@ -8167,6 +8170,7 @@ impl CEmitter {
                 if local_types.contains(&name) { continue; }
                 if BUILTIN_TYPE_NAMES.contains(&name.as_str()) { continue; }
                 if BUILTIN_RUNTIME_TYPES.contains(&name.as_str()) { continue; }
+                if RUNTIME_CHANNEL_TYPES.contains(&name.as_str()) { continue; }
                 // Only emit forward decl for names starting with uppercase
                 // (user-defined types map to Nova_Name*).
                 if name.chars().next().map(|c| c.is_uppercase()).unwrap_or(false) {
@@ -20996,10 +21000,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         // runtime header's complete typedef is already
                         // visible by the time this record's fields reference
                         // it (no forward-decl needed at all).
-                        if base.starts_with("Nova_")
-                            && !Self::debt_is_runtime_backed_newtype(
-                                base.trim_start_matches("Nova_"),
-                            )
+                        let Some(bare) = base.strip_prefix("Nova_") else { continue };
+                        if !Self::debt_is_runtime_backed_newtype(bare)
+                            && !RUNTIME_CHANNEL_TYPES.contains(&bare)
                             && fwd_seen.insert(base.to_string())
                         {
                             self.line(&format!("typedef struct {0} {0};", base));
@@ -21322,6 +21325,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                             if base.starts_with("Nova_")
                                 && is_struct_shaped
                                 && !Self::debt_is_runtime_backed_newtype(bare)
+                                && !RUNTIME_CHANNEL_TYPES.contains(&bare)
                                 && fwd_seen.insert(base.to_string())
                             {
                                 self.line(&format!("typedef struct {0} {0};", base));
@@ -63633,11 +63637,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     }
 
     fn debt_is_generic_stub_c(&self, s: &str) -> bool {
-        // [196.5 Stage-D волна-4] B12c: the SAME name set as `BUILTIN_RUNTIME_TYPES`
-        // (emit_module forward-decl skip, ~5275 — function-local `const`, not
-        // reachable from here without restructuring, hence duplicated rather than
-        // shared; a drift between the two only regresses to the OLD stub-guess
-        // behavior, never a NEW correctness bug). These are types defined in
+        // [196.5 Stage-D, B12c] Like the external forward-declaration pass,
+        // consult RUNTIME_CHANNEL_TYPES too. These types are defined in
         // `nova_rt/*.h` with NO Nova `.nv` declaration at all — genuinely CONCRETE,
         // but absent from every registry this function otherwise consults
         // (`record_schemas`/`sum_schemas`/`generic_types`/`opaque_ffi_types`), so
@@ -63649,7 +63650,6 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // multi-char PascalCase runtime-builtin identifier, never a plausible
         // generic type-param spelling (those are always ≤2-char, e.g. `T`/`U`/`K`).
         const RUNTIME_NATIVE_CONCRETE_TYPES: &[&str] = &[
-            "ChanReader", "ChanWriter", "ChannelPair",
             "AtomicInt", "AtomicBool", "Mutex", "WaitGroup", "Once",
             "RwLock", "ReentrantMutex", "Timestamp", "MemOrdering",
             "AtomicI8", "AtomicI16", "AtomicI32", "AtomicI64",
@@ -63681,6 +63681,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // `Nova_File*` must NOT be treated as a generic stub.
                 && !self.opaque_ffi_types.contains(name)
                 && !RUNTIME_NATIVE_CONCRETE_TYPES.contains(&name)
+                && !RUNTIME_CHANNEL_TYPES.contains(&name)
                 // Plan 91.13 (D295 V2): monomorphized generic instances carry
                 // `____` in their mangled name (e.g. `Vec____NovaValue_SocketAddr`)
                 // and are always concrete — never an unresolved type-param stub.
