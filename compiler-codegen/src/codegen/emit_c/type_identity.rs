@@ -74,16 +74,16 @@ impl CEmitter {
         {
             return mangled.clone();
         }
-        // Registry 221.1 (plan 279 P35): a reference rewritten from an import
-        // alias -- the module of that import (`type_ref_to_c` sets it).
-        if let Some(m) = self.current_ref_module.borrow().as_deref() {
-            return Self::lp_type_base(&m, name);
-        }
         if !self.colliding_type_names.contains(name)
             && !self.generic_colliding_names.contains(name)
             && !self.fn_shaped_colliding_names.contains(name)
         {
             return name.to_string();
+        }
+        // #2234: unique templates keep their simple declaration key even
+        // through an import. Only collisions need the alias's module.
+        if let Some(m) = self.current_ref_module.borrow().as_deref() {
+            return Self::lp_type_base(&m, name);
         }
         let Some(m) = fid.and_then(|fid| self.file_type_module.get(&(fid, name.to_string()))) else {
             return name.to_string();

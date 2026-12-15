@@ -5514,12 +5514,20 @@ impl CEmitter {
         // its identity key, as the current reference's file resolves it.
         let key;
         let name = if self.generic_colliding_names.contains(name) {
-            key = self.type_key_in(self.ref_file(), name);
+            key = if module.is_empty() {
+                self.type_key_in(self.ref_file(), name)
+            } else {
+                Self::lp_type_base(module, name)
+            };
             key.as_str()
         } else {
             name
         };
-        let full = if module.is_empty() {
+        // #2236: a qualifier selects a declaration. It is not a prefix
+        // of a registered template's key or its monomorphized C name.
+        let full = if module.is_empty()
+            || (!args.is_empty() && self.generic_type_templates.contains_key(name))
+        {
             name.to_string()
         } else {
             format!("{}_{}", module.join("_"), name)

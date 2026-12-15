@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// no-marker: imported by p2234_generic_record.nv.
+module p2234_generic_record.parcel
+
+export type Parcel[T] { item T }
+
+export fn pack[T](item T) -> Parcel[T] => { item }
