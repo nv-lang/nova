@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_SELECT_ENDPOINT_REQUIRED
+// D94: a local same-name record cannot replace the qualified std declaration.
+module neg.select_endpoint_local_collision
+
+import std.concurrency.nvchan.{Chan}
+
+type ChanRx[T] { value T }
+type QualifiedRx alias std.concurrency.nvchan.ChanRx[int]
+
+fn receive_qualified(rx QualifiedRx) -> () {
+    select {
+        Some(value) = rx => { assert(value == 21) }
+    }
+}
+
+fn main() Io -> () {
+    ro local ChanRx[int] = { value: 7 }
+    select {
+        // nova:expect E_SELECT_ENDPOINT_REQUIRED -- Only the qualified std endpoint can receive.
+        Some(v) = local => { assert(v == 7) }
+        _ => {}
+    }
+    ro channel = Chan[int].new(1)
+    assert(channel.tx.send(21))
+    receive_qualified(channel.rx)
+}

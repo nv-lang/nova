@@ -1938,6 +1938,7 @@ fn check_module_impl(
     type_check_ctx.check_module(module, &mut errors);
     check_consume(
         module,
+        &type_check_ctx,
         &type_check_ctx.lock_callback_bodies.borrow(),
         &type_check_ctx.lock_call_slots.borrow(),
         &mut errors,
@@ -46572,6 +46573,8 @@ struct ConsumeRegistry {
     /// bootstrap-honest-defer noted in 05-memory.md's D157 amendment
     /// "Область".
     record_field_types: HashMap<String, HashMap<String, String>>,
+    // #2235: colliding records are indexed by declaration, never by merge order.
+    colliding_record_fields: HashMap<Span, HashMap<String, String>>,
     /// Plan 214 (D429): free-fn name → per-position canonical `coerce_type_key`
     /// of each declared param's type (see `coerce_type_key` doc). Lets the
     /// call-arg walk (`ExprKind::Ident(fname)` case) tell "same type, plain
@@ -46798,7 +46801,7 @@ fn unwrap_result_err_tuple_names(rt: &TypeRef, self_ty: &str) -> Option<Vec<Opti
 }
 
 impl ConsumeRegistry {
-    fn build(module: &Module) -> Self {
+    fn build(module: &Module, collisions: &HashSet<String>) -> Self {
         let mut methods: HashSet<(String, String)> = HashSet::new();
         let mut fn_params: HashMap<String, Vec<usize>> = HashMap::new();
         // Plan 214 (D429): see field doc.
@@ -46862,9 +46865,10 @@ impl ConsumeRegistry {
         let mut record_consume_fields: HashMap<String, HashSet<String>> = HashMap::new();
         let mut record_field_names: HashMap<String, HashSet<String>> = HashMap::new();
         // `[M-216-record-payload-consume]`: companion per-field-TYPE map — see field doc.
+        let mut colliding_record_fields = HashMap::new();
         let mut record_field_types: HashMap<String, HashMap<String, String>> = HashMap::new();
         {
-            let mut collect_fields = |type_name: &str, fields: &[RecordField]| {
+            let mut collect_fields = |type_name: &str, fields: &[RecordField], decl: Option<Span>| {
                 let all: HashSet<String> = fields.iter()
                     .map(|f| f.name.clone())
                     .collect();
@@ -46885,18 +46889,22 @@ impl ConsumeRegistry {
                 if !consume.is_empty() {
                     record_consume_fields.insert(type_name.to_string(), consume);
                 }
-                if !types.is_empty() {
+                if let Some(span) = decl {
+                    colliding_record_fields.insert(span, types);
+                } else if !types.is_empty() {
                     record_field_types.insert(type_name.to_string(), types);
                 }
             };
             for item in &module.items {
                 if let Item::Type(td) = item {
                     match &td.kind {
-                        TypeDeclKind::Record(fields) => collect_fields(&td.name, fields),
+                        TypeDeclKind::Record(fields) => collect_fields(
+                            &td.name, fields, collisions.contains(&td.name).then_some(td.span),
+                        ),
                         TypeDeclKind::Sum(variants) => {
                             for v in variants {
                                 if let SumVariantKind::Record(fields) = &v.kind {
-                                    collect_fields(&v.name, fields);
+                                    collect_fields(&v.name, fields, None);
                                 }
                             }
                         }
@@ -47314,7 +47322,7 @@ impl ConsumeRegistry {
             fn_overload_names, method_overload_names, stack_value_type_names,
             fn_mode_shapes, method_mode_shapes, method_recv_shapes,
             fn_non_unsafe_params, method_non_unsafe_params,
-            record_consume_fields, record_field_names, record_field_types,
+            record_consume_fields, record_field_names, record_field_types, colliding_record_fields,
             unwrapped_method_return_types, unwrapped_fn_return_types,
             unwrapped_fn_return_err_types, unwrapped_method_return_err_types,
             unwrapped_fn_return_tuple_types, unwrapped_method_return_tuple_types,
@@ -47871,6 +47879,7 @@ impl BindingOrigin {
 
 /// Flow-context consume-анализа одной функции / теста.
 struct ConsumeCtx<'a> {
+    field_types: &'a dyn Fn(&str) -> Option<&'a HashMap<String, String>>,
     reg: &'a ConsumeRegistry,
     checked_callback_bodies: &'a HashMap<Span, FnDecl>,
     checked_slots: &'a HashMap<crate::ast::ExprId, lock_isolation::SlotContract>,
@@ -48075,6 +48084,7 @@ struct ConsumeCtx<'a> {
 
 impl<'a> ConsumeCtx<'a> {
     fn new(
+        field_types: &'a dyn Fn(&str) -> Option<&'a HashMap<String, String>>,
         reg: &'a ConsumeRegistry,
         lin_reg: &'a LinearityRegistry,
         rebind_shadows: &'a HashMap<String, String>,
@@ -48084,6 +48094,7 @@ impl<'a> ConsumeCtx<'a> {
         checked_slots: &'a HashMap<crate::ast::ExprId, lock_isolation::SlotContract>,
     ) -> Self {
         ConsumeCtx {
+            field_types,
             reg,
             checked_callback_bodies,
             checked_slots,
@@ -48523,7 +48534,7 @@ impl<'a> ConsumeCtx<'a> {
                     _ => self.infer_value_type(obj),
                 };
                 obj_ty.and_then(|ty| {
-                    self.reg.record_field_types.get(&ty)?.get(name).cloned()
+                    (self.field_types)(&ty)?.get(name).cloned()
                 })
             }
             // `User { ... }` record-литерал.
@@ -50662,11 +50673,12 @@ fn check_no_copy_second_name(module: &Module, errors: &mut Vec<Diagnostic>) {
 
 fn check_consume(
     module: &Module,
+    types: &TypeCheckCtx,
     checked_callback_bodies: &HashMap<Span, FnDecl>,
     checked_slots: &HashMap<crate::ast::ExprId, lock_isolation::SlotContract>,
     errors: &mut Vec<Diagnostic>,
 ) {
-    let mut reg = ConsumeRegistry::build(module);
+    let mut reg = ConsumeRegistry::build(module, &types.colliding_type_names);
     // Plan 100.1 (D133): LinearityRegistry + marker consistency.
     let mut lin_reg = LinearityRegistry::build(module);
     // Plan 172.1 [M-172.1-d174-sync-consume-registry]: consume-метаданные
@@ -50677,14 +50689,24 @@ fn check_consume(
         lin_reg.absorb_external(bm);
         reg.absorb_external(bm);
     }
+    // Resolve in the body owner's file, including imported method bodies.
+    let fields_for = |file_id, name: &str| {
+        if types.colliding_type_names.contains(name) {
+            let decl = types.types_get_for_file(name, file_id)?;
+            reg.colliding_record_fields.get(&decl.span)
+        } else {
+            reg.record_field_types.get(name)
+        }
+    };
     check_linearity_markers(module, &lin_reg, errors);
     let variant_ctor_names = collect_variant_ctor_names(module);
 
     for item in &module.items {
         match item {
             Item::Fn(f) => {
+                let field_types = |name: &str| fields_for(f.span.file_id, name);
                 let mut ctx = ConsumeCtx::new(
-                    &reg, &lin_reg, &module.rebind_shadows, module, &variant_ctor_names,
+                    &field_types, &reg, &lin_reg, &module.rebind_shadows, module, &variant_ctor_names,
                     checked_callback_bodies, checked_slots,
                 );
                 // D432-амендмент 2026-08-04 (№315 fix): fn's own declared
@@ -50871,8 +50893,9 @@ fn check_consume(
                 }
             }
             Item::Test(t) => {
+                let field_types = |name: &str| fields_for(t.body.span.file_id, name);
                 let mut ctx = ConsumeCtx::new(
-                    &reg, &lin_reg, &module.rebind_shadows, module, &variant_ctor_names,
+                    &field_types, &reg, &lin_reg, &module.rebind_shadows, module, &variant_ctor_names,
                     checked_callback_bodies, checked_slots,
                 );
                 consume_walk_block(&mut ctx, &t.body, errors);
@@ -51694,7 +51717,7 @@ fn consume_declare_arm_pattern(
                     // `RecordPatternField.pattern = None`, name IS the
                     // binding — mirrors D17/D52 shorthand semantics).
                     Pattern::Record { fields, .. } => {
-                        if let Some(field_types) = scalar_ty.and_then(|tn| ctx.reg.record_field_types.get(tn)) {
+                        if let Some(field_types) = scalar_ty.and_then(|tn| (ctx.field_types)(tn)) {
                             let ctx_desc = format!("{}({{..}})", variant);
                             for f in fields {
                                 match &f.pattern {
@@ -55324,7 +55347,7 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                             ctx.mark_consumed(vn, v.span);
                         } else if let Some(field_ty) = type_name.as_ref()
                             .and_then(|tn| tn.last())
-                            .and_then(|tn| ctx.reg.record_field_types.get(tn))
+                            .and_then(|tn| (ctx.field_types)(tn))
                             .and_then(|fs| fs.get(f.name.as_str()))
                             .cloned()
                         {

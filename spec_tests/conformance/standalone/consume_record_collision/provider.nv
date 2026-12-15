@@ -1,0 +1,19 @@
+// no-marker: imported by consume_record_collision.nv
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module consume_record_collision.provider
+
+import std.runtime.sync.{Mutex}
+
+type Holder { lock Mutex }
+
+fn Holder @read(value Option[int]) -> int {
+    consume guard = @lock.lock()
+    ro result = value ?? panic("missing value")
+    guard.unlock()
+    result
+}
+
+fn read_locked(value Option[int]) -> int {
+    ro holder = Holder { lock: Mutex.new() }
+    holder.read(value)
+}
