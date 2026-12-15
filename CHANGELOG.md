@@ -15,6 +15,10 @@ its own notes in `docs/dev/`.
 
 ### Fixed
 
+- Strict effect checking now checks typed closures against their own effect
+  row, including when the row is empty or omitted.
+- Record updates can spread the result of a function call. The call runs once.
+- Changing field-cache settings now invalidates cached build results.
 - Moving a resource to a new `consume` binding now transfers the cleanup
   obligation on the path that takes ownership. The original binding no
   longer releases the resource a second time.
