@@ -230,3 +230,7 @@ std/src/fs/neg/d323_file_not_consumed_neg.nv # task 672 (D432 rev-2, fallible Fi
 std/src/runtime/runtime.nv # task 2240 (V8, process shutdown moved to main exit; seed input remains pinned)
 std/src/runtime/fmt_buf/shortest.nv # task 285 (phase 1 shortest-decimal digit producer; not wired into f64_fmt)
 std/src/runtime/fmt_buf/shortest_test.nv # task 285 (phase 1 digit-producer tests; seed input remains pinned)
+
+# Oracle 0.1.16: git diff 3729abcce42e 3da64339b -- std/src/data/sql.nv
+# shows only +#coerce (dd6673076). Remove when the pinned tree and HEAD agree on this file.
+std/src/data/sql.nv # task 1637 (D496 opt-in preserves exact typed SqlValue wrapping for SQL interpolation, std/src/data/sql_test.nv:145)
