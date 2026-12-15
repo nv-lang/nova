@@ -10642,11 +10642,13 @@ static nova_int _nova_supervisor_decide_impl(void* _scope_v, nova_int _idx, cons
         self.out = self.out.replace("/*__SUPERVISOR_DECIDE_IMPL__*/", &sup_impl);
         self.out = self.out.replace("/*__SUPERVISOR_DECIDE_INIT__*/", &sup_init);
 
-        // Plan 61 Ф.1: splice TypeId defines + overriding nova_typeid_to_name.
-        // Каждый registered user-type получает `#define NOVA_TID_USER_<X> N`;
-        // также emit'тся overriding `nova_typeid_to_name` switch для diagnostic.
-        // Если registry пустой — emit'тся только пустой replacement (weak fallback
-        // в typeid.c обеспечивает linkage).
+        // D462: the runtime also reports throws outside the generated TU.
+        let lookup = if self.type_id_registry.is_empty() {
+            ""
+        } else {
+            "nova_user_type_lookup = nova_typeid_user_name;"
+        };
+        self.out = self.out.replace("/*__TYPEID_INIT__*/", lookup);
         let mut tid_defines = String::new();
         if !self.type_id_registry.is_empty() {
             tid_defines.push_str("/* Plan 61 Ф.1: per-type NovaTypeId constants. */\n");
@@ -10658,15 +10660,6 @@ static nova_int _nova_supervisor_decide_impl(void* _scope_v, nova_int _idx, cons
                     "#define NOVA_TID_USER_{} ((NovaTypeId){})\n", name, id
                 ));
             }
-            // Overriding nova_typeid_to_name implementation. Weak в typeid.c
-            // covers basic primitives; здесь добавляем user-types branches.
-            // Тестировать что only-strong-symbol overriding работает на всех
-            // toolchains (Clang/MSVC/GCC) — Ф.8 cross-toolchain gate.
-            // Bootstrap: эмитим как static helper used только в diagnostic
-            // path (`nova: unhandled typed Fail`), не overrides weak — это
-            // меньше platform-specific risk.
-            tid_defines.push_str("\n/* Diagnostic helper для user-types (called from Plan 61\n");
-            tid_defines.push_str(" * unhandled-fail path; static, не overrides typeid.c weak). */\n");
             tid_defines.push_str("static inline const char* nova_typeid_user_name(NovaTypeId tid) {\n");
             tid_defines.push_str("    switch (tid) {\n");
             for (name, _) in &entries {
@@ -10674,7 +10667,7 @@ static nova_int _nova_supervisor_decide_impl(void* _scope_v, nova_int _idx, cons
                     "        case NOVA_TID_USER_{}: return \"{}\";\n", name, name
                 ));
             }
-            tid_defines.push_str("        default: return nova_typeid_to_name(tid);\n");
+            tid_defines.push_str("        default: return NULL;\n");
             tid_defines.push_str("    }\n");
             tid_defines.push_str("}\n");
         }
@@ -32110,6 +32103,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // Publish the registrar before auto-arm starts worker threads.
         self.line("_nova_register_effects_fn = _nova_register_all_effects_;");
         // Runtime активируется default-on per D138.
+        self.line("/*__TYPEID_INIT__*/");
         self.line("nova_runtime_auto_arm();");
         // Plan 22 Ф.2: глобальный event loop. Под NOVA_USE_LIBUV даёт
         // настоящий uv_default_loop, иначе — stub no-op. Idempotent.
@@ -40779,7 +40773,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                     ty = err_c, tmp = try_tmp)
                             };
                             self.line(&format!(
-                                "nova_throw_typed(nova_str_of((const uint8_t*)\"<typed err>\", 11), {p}, {tid});",
+                                "nova_throw_typed(nova_typed_err_message({tid}), {p}, {tid});",
                                 p = payload_expr, tid = tid));
                         }
                         self.indent -= 1;
@@ -40933,7 +40927,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                 ty = err_c, tmp = bang_tmp)
                         };
                         self.line(&format!(
-                            "nova_throw_typed(nova_str_of((const uint8_t*)\"<typed err>\", 11), {p}, {tid});",
+                            "nova_throw_typed(nova_typed_err_message({tid}), {p}, {tid});",
                             p = payload_expr, tid = tid));
                     }
                     self.indent -= 1;
@@ -61835,7 +61829,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 "{storage}NovaRes_{n}* nova_make_NovaRes_{n}_Err_typed(void* payload, NovaTypeId tid) {{ \
                  NovaRes_{n}* r = (NovaRes_{n}*)nova_alloc(sizeof(NovaRes_{n})); \
                  r->tag = NOVA_TAG_Result_Err; \
-                 r->payload.Err._0 = nova_str_of((const uint8_t*)\"<typed err>\", 11); \
+                 r->payload.Err._0 = nova_typed_err_message(tid); \
                  r->err_typed_payload = payload; r->err_typed_type_id = tid; \
                  return r; }}\n",
                 storage = self.top_level_storage_inline(), n = name));

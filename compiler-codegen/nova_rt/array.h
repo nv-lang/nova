@@ -661,13 +661,25 @@ static inline NovaRes_nova_int_nova_str* nova_make_NovaRes_nova_int_nova_str_Err
     r->err_typed_payload = NULL; r->err_typed_type_id = NOVA_TID_NONE;
     return r;
 }
+/* D85: use the same <Type> representation as a direct typed throw.
+ * The message can outlive the throwing frame. */
+static inline nova_str nova_typed_err_message(NovaTypeId tid) {
+    const char* name = nova_typeid_to_name(tid);
+    size_t n = strlen(name);
+    uint8_t* msg = (uint8_t*)nova_alloc(n + 2);
+    msg[0] = '<';
+    memcpy(msg + 1, name, n);
+    msg[n + 1] = '>';
+    return nova_str_of(msg, n + 2);
+}
+
 /* Plan 61 followup #3: typed Err constructor. payload — heap-allocated
  * copy of typed value (caller responsible — обычно codegen эмитит
  * `T* p = nova_alloc(sizeof(T)); *p = val;` inline). tid = NOVA_TID_<T>. */
 static inline NovaRes_nova_int_nova_str* nova_make_NovaRes_nova_int_nova_str_Err_typed(void* payload, NovaTypeId tid) {
     NovaRes_nova_int_nova_str* r = (NovaRes_nova_int_nova_str*)nova_alloc(sizeof(NovaRes_nova_int_nova_str));
     r->tag = NOVA_TAG_Result_Err;
-    r->payload.Err._0 = nova_str_of( "<typed err>",  11);  /* diag fallback */
+    r->payload.Err._0 = nova_typed_err_message(tid);
     r->err_typed_payload = payload;
     r->err_typed_type_id = tid;
     return r;
