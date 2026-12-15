@@ -813,26 +813,32 @@ Oracle 0.1.17 also accepts `type Color | Red | Green` without the required
 
 ### Temporary `consume` values in borrowing positions
 
-Under [D476](decisions/03-syntax.md#current-d476), a temporary value of a
-`consume` type in a borrowing argument or method receiver creates
-a cleanup scope under [D188](decisions/03-syntax.md#current-d188). The scope
-ends after the expression that needs the resource. In
-`f(make_ticket().number(), g())`, cleanup finishes before `g()`
-runs. If a call borrows several temporaries, they are cleaned up
-in reverse order after the call. A `consume` parameter receives
-ownership directly (D133).
+When an argument or method receiver borrows a temporary `consume`
+resource for reading or mutation, the resource gets a cleanup scope.
+A `consume` parameter takes ownership directly (D133).
+[D476](decisions/03-syntax.md#current-d476) · [D188](decisions/03-syntax.md#current-d188)
 
-A loop condition creates the scope on each iteration. The right
-operand of `&&` creates it only when evaluated. The enclosing
-function's signature accounts for cleanup effects. A strictly linear
-resource still has to be consumed (D432).
+The scope covers only the expression that needs the resource.
+In `f(make_ticket().number(), g())`, cleanup finishes before `g()`
+runs. If the call itself borrows several temporaries, arguments are
+evaluated from left to right and cleanup runs in reverse order after
+the call. A loop condition creates a scope on each test. The right
+operand of `&&` creates one only when evaluated. The enclosing
+function's signature accounts for cleanup effects.
 
-With the checked resource, Oracle 0.1.11 ran
-`make_ticket().number()` without calling `@cleanup`, an instance
-of registry entry 1107. A block `consume ticket { … }` with an
-existing binding yields a value. Oracle rejects
-`consume ticket = make_ticket() { … }` as an expression.
-[Implementation status](decisions/README.md#consolidation-pilot).
+Both `consume ticket = make_ticket() { ticket.number() }` and
+`consume ticket { ticket.number() }` for an existing binding yield
+the last expression's value. If the block still owns the resource,
+cleanup runs exactly once before the outer
+expression continues. A resource without `@cleanup` must be consumed
+explicitly (D432) or the compiler reports `D133-not-consumed`.
+Temporary borrowing does not allow `ro ticket = make_ticket()`.
+Diagnostics point to the source expression.
+
+In Oracle 0.1.17 the existing-binding probe printed `released 7` before
+`7`. The compiler rejected the initializer form in expression position.
+The call `make_ticket().number()` printed only `7` without cleanup
+(plan 296, finding 18, issue 1107 for the temporary).
 
 ### Recursive types and `indirect`
 
@@ -861,18 +867,31 @@ itself through its existing reference representation.
 
 ## Constructing values
 
-Write record fields in braces. Access a field by name on a record
-or a tuple with named fields. Access a positional tuple element
-by zero-based index, as in `pair.0`. Oracle 0.1.11 rejects the
-checked positional-field tuple constructor during the build.
-The example below uses named fields.
-[D37](decisions/03-syntax.md#current-d37) ·
-[Implementation status](decisions/README.md#consolidation-pilot).
+Write record fields in braces. State the type once in a binding, as in
+`ro p Pixel = { x: 2, y: 3 }` or `ro p = Pixel { x: 2, y: 3 }` for
+a record named `Pixel`. In an expression body with `=>` and that same
+declared record result, omit the type name before the braces. Keep
+the variant name when constructing a sum variant.
+[D55](decisions/02-types.md#current-d55)
 
-A variant constructor can include the sum name, as in
-`Shape.Circle`. If a variant name is ambiguous, resolution uses
-the declared expected type. If there is no such type, qualify
-the name with its sum. Write a fieldless variant without parentheses.
+For the tuple `type Point(int, int)`, call `Point(2, 3)`. Positional
+fields start at zero, as in `p.0`. On records and named tuples use
+the field name, as in `p.x`. In Oracle 0.1.17 the positional form
+passed checking but failed during C compilation. The named form
+built and ran (plan 296, finding 23).
+[D37](decisions/03-syntax.md#current-d37)
+
+Write a fieldless variant without parentheses. If only one visible
+sum declares the name, the variant name alone suffices. If several
+sums declare it, resolution uses the declared type of the function
+result (tail or `return`), call parameter, binding or record field.
+Branches of `if` and `match` inherit the expected type of such a
+position. Inference from a neighboring expression does not supply it.
+
+Without an expected type, qualify the variant, as in `Color.Red`.
+An ambiguity diagnostic must name both sums and request `Type.Variant`.
+Oracle 0.1.17 accepts `ro c = Red` with both `Color.Red` and `Signal.Red`
+in scope (plan 296, finding 57).
 [D54](decisions/03-syntax.md#current-d54) · [D478](decisions/02-types.md#current-d478)
 
 An annotation `[]T` can supply the type of an empty array.
