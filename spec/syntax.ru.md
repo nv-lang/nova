@@ -2092,7 +2092,7 @@ test "the handler supplies a counter value" {
 
 В отчёте Oracle о нарушении `assert` координаты могут присутствовать
 только в сообщении без строки `at` или поля `site`
-(см. [находку 77](../docs/plans/296-spec-findings.md#77-место-паники-при-нарушении-assert)).
+(план 296, находка 77, №2369).
 
 Поле `kind` различает `fail`, `typed`, `panic` и `cancel`.
 Для типизированного отказа `payload_type` называет тип данных.

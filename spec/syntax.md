@@ -2039,7 +2039,7 @@ label this site `(?)` in text output.
 
 For a failed `assert`, Oracle can include the location only in the
 message and omit the `at` line or the `site` field
-(see [finding 77](../docs/plans/296-spec-findings.md#77-место-паники-при-нарушении-assert)).
+(plan 296, finding 77, registry entry 2369).
 
 The `kind` field distinguishes `fail`, `typed`, `panic` and `cancel`.
 For a typed failure, `payload_type` identifies the payload type.
