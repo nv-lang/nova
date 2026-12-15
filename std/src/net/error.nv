@@ -100,6 +100,7 @@ fn classify(msg str) -> NetError {
     else if msg.contains("permission denied") { NetError.PermissionDenied }
     else if msg.contains("connection reset") { NetError.ConnectionReset }
     else if msg.contains("broken pipe") { NetError.BrokenPipe }
+    else if msg == "connection closed" { NetError.Closed }
     else if msg.contains("canceled") || msg.contains("cancelled") { NetError.Cancelled }
     else if msg.contains("timed out") { NetError.TimedOut }
     else if msg.contains("not found") || msg.contains("unknown node") || msg.contains("no address") { NetError.NotFound }

@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT closed transport
+// #1862: the operation that timed out aborted TCP. Later operations must
+// return a terminal error so generic I/O helpers cannot retry forever.
+module standalone.r1862_tcp_closed
+
+import std.net.{Net, NetError, TcpListener, TcpStream, SocketAddr, real_net}
+import std.concurrency.nvchan.{Chan}
+import std.time.duration
+import std.io.{ErrorKind, read_exact, write_all}
+
+fn verify(mut stream TcpStream) Net Io {
+    with Fail[TimeoutError] = |_e| interrupt () {
+        supervised(timeout: 100.to_millis()) {
+            ro _ = stream.read_bytes(1)
+            panic("wait continued")
+        }
+    }
+    mut buf = [1 as u8]
+    match Net.write(stream, buf) {
+        Ok(_) => panic("write on closed stream")
+        Err(e) => assert(match e { NetError.Closed => true, _ => false })
+    }
+    match Net.read(stream, buf) {
+        Ok(_) => panic("read on closed stream")
+        Err(e) => assert(match e { NetError.Closed => true, _ => false })
+    }
+    match write_all(stream, buf) {
+        Ok(_) => panic("write_all on closed stream")
+        Err(e) => assert(match e.kind { ErrorKind.NotConnected => true, _ => false })
+    }
+    match read_exact(stream, buf) {
+        Ok(_) => panic("read_exact on closed stream")
+        Err(e) => assert(match e.kind { ErrorKind.NotConnected => true, _ => false })
+    }
+}
+
+fn main() Io -> () {
+    with Net = real_net() {
+        ro ports = Chan[int].new(1)
+        supervised {
+            spawn {
+                consume listener = TcpListener.bind(SocketAddr.loopback(0))!!
+                ro _sent = ports.tx.send(listener.local_port())
+                consume tcp = listener.accept()!!
+                listener.close()
+                verify(tcp)
+                tcp.close()
+            }
+            spawn {
+                ro port = ports.rx.recv() ?? 0
+                consume peer = TcpStream.connect(SocketAddr.loopback(port))!!
+                ro data = peer.read_bytes(1)!!
+                peer.close()
+                assert(data.len() == 0)
+            }
+        }
+    }
+    println("closed transport")
+}

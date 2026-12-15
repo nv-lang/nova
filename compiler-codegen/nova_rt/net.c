@@ -369,6 +369,7 @@ nova_int net_addr_to_str(const NovaNetAddr* a, uint8_t* buf, nova_int cap) {
 nova_int net_strerror(nova_int code, uint8_t* buf, nova_int cap) {
     const char* msg;
     switch (code) {
+        case UV_ENOTCONN:   msg = "connection closed";          break;
         case UV_EACCES:     msg = NN2_MSG_PERMISSION_DENIED; break;
         case UV_ECONNRESET: msg = NN2_MSG_CONNECTION_RESET;  break;
         default:            msg = uv_strerror(code);         break;
@@ -1158,7 +1159,14 @@ nova_int net_tcp_read(void* sv, uint8_t* buf, nova_int cap) {
     NovaFiberQueue* cancel_sc = _nn2_cancel_scope(scope);
 
     int32_t st = nova_aint_load(&s->stage);
-    if (st >= NN2_CLOSING) { result = UV_ECANCELED; goto out; }
+    if (st >= NN2_CLOSING) {
+        /* #1862: preserve an active cancellation, but a later operation
+         * in a live scope cannot retry a terminal stream as EINTR. */
+        result = (cancel_sc && nova_abool_load(&cancel_sc->cancel_requested))
+              || nova_sched_wait_interrupted(scope, slot, _nv_wm)
+              ? UV_ECANCELED : UV_ENOTCONN;
+        goto out;
+    }
     if (cap <= 0) { result = 0; goto out; }
 
     if (!scope) { fprintf(stderr, "nova/net: read outside scope\n"); abort(); }
@@ -1283,7 +1291,14 @@ nova_int net_tcp_write(void* sv, const uint8_t* buf, nova_int len) {
     NovaFiberQueue* cancel_sc = _nn2_cancel_scope(scope);
 
     int32_t st = nova_aint_load(&s->stage);
-    if (st >= NN2_CLOSING) { result = UV_ECANCELED; goto out; }
+    if (st >= NN2_CLOSING) {
+        /* #1862: preserve an active cancellation, but a later operation
+         * in a live scope cannot retry a terminal stream as EINTR. */
+        result = (cancel_sc && nova_abool_load(&cancel_sc->cancel_requested))
+              || nova_sched_wait_interrupted(scope, slot, _nv_wm)
+              ? UV_ECANCELED : UV_ENOTCONN;
+        goto out;
+    }
     if (len == 0) { result = 0; goto out; }
 
     if (!scope) { fprintf(stderr, "nova/net: write outside scope\n"); abort(); }
