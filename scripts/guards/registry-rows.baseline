@@ -2677,8 +2677,9 @@ gaps=174-208,210-215,653-654,743,1062,1103,1210-1211,1356,1497,1647,1650,1652,16
 # Rows 2323 through 2325 track C emission findings during typed error review.
 # Rows 2326 and 2327 track local and constant sum packing.
 # Row 2328 tracks ownership transfer in tuple returns.
-rows=2236
-max=2328
+# Row 2329 tracks a spurious default argument capture.
+rows=2237
+max=2329
 
 # 2026-11-26, row 2035 filed by the integrator (local GC rebuild lacks LARGE_CONFIG,
 #   diverges from the release artifact; found by the release window answering Canopus):

@@ -13,6 +13,12 @@ its own notes in `docs/dev/`.
 
 ## [Unreleased]
 
+### Added
+
+- Integer values now support `checked_to_unix_millis()`. It returns
+  `Some(Timestamp)` for Unix milliseconds from −9,223,372,036,854 through
+  9,223,372,036,854 inclusive and `None` outside that range.
+
 ### Fixed
 
 - A `match` inside `interrupt` can bind local names while another arm reads
