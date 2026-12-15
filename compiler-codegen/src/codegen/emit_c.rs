@@ -34525,6 +34525,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 }
             }
         }
+        if let ExprKind::Path(path) = func_kind {
+            if let Some(idxs) = self.decl_consume_modes.effects.positions(path) {
+                return idxs.iter().copied().collect();
+            }
+        }
         let key: Option<(String, String)> = match func_kind {
             ExprKind::Member { obj, name: method } => {
                 if let ExprKind::Ident(recv) = &obj.kind {
@@ -36539,26 +36544,16 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // downstream value to preserve across reordering (unlike
                 // return/tail position), so disarming first is safe and
                 // simpler than the arg-hoist dance those use.
-                //   (a) receiver form `X.method(...)` (e.g. `g.unlock()`) —
-                //       `X` sits inside `func` (Member.obj), NOT in `args`,
-                //       so the arg-scan below alone would miss it.
-                //   (b) any other consuming shape (`foo(X)`, nested calls,
-                //       `X` as a direct call-arg) — delegate to the
-                //       existing arg-scan/disarm machinery.
                 self.disarm_auto_cleanup_receiver_call(e);
-                // Plan 217 (same KNOWN GAP as the non-bare return case above):
-                // the generic arg-scan disarm below is kept `reconsume_scopes`
-                // -only (unchanged pre-217 behaviour) — auto-cleanup bindings
-                // passed as a plain call-arg (`foo(g)`, not `g.method()`) are
-                // NOT disarmed here without callee param-mode resolution. The
-                // receiver-call case just above (`g.method()`) is the one
-                // shape proven safe (gated on `consume_receiver_methods`).
+                // #2337: active guards include borrows. As for tail/return,
+                // only pass actual transfers to the argument hoister.
                 let active = self.reconsume_active_names();
                 self.mark_discard(e); // #1443
                 let val = if active.is_empty() {
                     self.emit_expr(e)?
                 } else {
-                    self.emit_expr_with_reconsume_disarm(e, &active)?
+                    let moves = self.collect_reconsume_disarm_names(e, &active);
+                    self.emit_expr_with_reconsume_disarm(e, &moves)?
                 };
                 // Plan 55 Ф.3: nova_unit — struct{}; `_tmp;` invalid C для struct.
                 // Cast в (void) даёт valid expression-statement и работает для всех типов.

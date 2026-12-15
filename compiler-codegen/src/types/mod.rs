@@ -46587,7 +46587,32 @@ enum ConsumeCallee<'k> {
     Method(&'k str, &'k str),
 }
 
+/// #2337: an effect operation owns its signature, including an empty
+/// list of transfers. Never fall through to a namesake free function.
+#[derive(Default)]
+pub(crate) struct EffectConsumeModes(HashMap<String, HashMap<String, Vec<usize>>>);
+
+impl EffectConsumeModes {
+    pub(crate) fn collect(&mut self, module: &Module) {
+        for item in module.items.iter().chain(module.peer_files.iter().flat_map(|p| &p.items_here)) {
+            let Item::Type(td) = item else { continue };
+            let TypeDeclKind::Effect(ops) = &td.kind else { continue };
+            let modes = self.0.entry(td.name.clone()).or_default();
+            for op in ops {
+                modes.entry(op.name.clone()).or_insert_with(|| op.params.iter().enumerate()
+                    .filter_map(|(i, p)| p.consume.then_some(i)).collect());
+            }
+        }
+    }
+
+    pub(crate) fn positions(&self, path: &[String]) -> Option<&[usize]> {
+        let [effect, op] = path else { return None };
+        Some(self.0.get(effect)?.get(op)?)
+    }
+}
+
 struct ConsumeRegistry {
+    effect_modes: EffectConsumeModes,
     /// `(receiver_type, method_name)` — consume-методы.
     methods: HashSet<(String, String)>,
     /// free-fn name → индексы consume-параметров.
@@ -47557,7 +47582,10 @@ impl ConsumeRegistry {
                 .collect()
         };
 
+        let mut effect_modes = EffectConsumeModes::default();
+        effect_modes.collect(module);
         ConsumeRegistry {
+            effect_modes,
             method_param_output_keys,
             methods, fn_params, method_params, fn_return_types, recv_returning,
             fn_return_type_refs: {
@@ -47628,6 +47656,7 @@ impl ConsumeRegistry {
     /// для builtin-поверхности — отдельное изменение с обязательным замером
     /// blast-radius (§7.2), не попутный груз D174-фикса.
     fn absorb_external(&mut self, module: &Module) {
+        self.effect_modes.collect(module);
         for item in &module.items {
             let Item::Fn(fd) = item else { continue };
             let consume_idx: Vec<usize> = fd.params.iter().enumerate()
@@ -53715,6 +53744,9 @@ fn call_consume_idxs(ctx: &ConsumeCtx, func_kind: &ExprKind, args: &[CallArg]) -
             ctx.callee_consume_idxs(ConsumeCallee::Fn(fname), args)
         }
         ExprKind::Path(parts) => {
+            if let Some(idxs) = ctx.reg.effect_modes.positions(parts) {
+                return idxs.to_vec();
+            }
             if parts.len() == 2
                 && ctx.reg.method_params.contains_key(&(parts[0].clone(), parts[1].clone()))
             {
@@ -55079,7 +55111,8 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                 ExprKind::Path(parts) => {
                     for a in args { consume_walk_expr(ctx, a.expr(), errors); }
                     if let Some(t) = trailing { consume_walk_trailing(ctx, t, errors); }
-                    if parts.len() == 2 {
+                    let effect = ctx.reg.effect_modes.positions(parts);
+                    if parts.len() == 2 && effect.is_none() {
                         // #1332: mode-pair aware (`callee_consume_idxs`).
                         let idxs = ctx.callee_consume_idxs(
                             ConsumeCallee::Method(&parts[0], &parts[1]), args);
@@ -55130,7 +55163,9 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                             }
                         }
                     }
-                    if let Some(last) = parts.last() {
+                    if let Some(idxs) = effect {
+                        ctx.consume_args(args, idxs, e.span);
+                    } else if let Some(last) = parts.last() {
                         let idxs = ctx.callee_consume_idxs(ConsumeCallee::Fn(last), args);
                         ctx.consume_args(args, &idxs, e.span);
                     }

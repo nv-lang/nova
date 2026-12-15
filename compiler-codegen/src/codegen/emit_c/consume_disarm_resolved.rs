@@ -26,6 +26,7 @@ use std::collections::{HashMap, HashSet};
 /// Per-declaration consume modes and the declarations under each name.
 #[derive(Default)]
 pub(super) struct DeclConsumeModes {
+    pub(super) effects: crate::types::EffectConsumeModes,
     /// declaration span -> (receiver is `consume`, consume param positions).
     by_decl: HashMap<Span, (bool, HashSet<usize>)>,
     /// free-fn name -> its declarations.
@@ -48,6 +49,7 @@ impl CEmitter {
     /// Pre-pass: record every declaration's consume modes (module + peers).
     pub(super) fn collect_decl_consume_modes(&mut self, module: &Module) {
         let t = &mut self.decl_consume_modes;
+        t.effects.collect(module);
         let mut add = |f: &FnDecl| {
             let positions: HashSet<usize> = f.params.iter().enumerate()
                 .filter(|(_, p)| p.consume).map(|(i, _)| i).collect();
@@ -104,6 +106,13 @@ impl CEmitter {
     pub(super) fn resolved_consume_positions(&self, e: &Expr) -> Option<HashSet<usize>> {
         if let Some(positions) = self.lock_transfer_calls.get(&e.id) {
             return Some(positions.clone());
+        }
+        if let ExprKind::Call { func, .. } = &e.kind {
+            if let ExprKind::Path(path) = &func.unwrap_turbofish().kind {
+                if let Some(idxs) = self.decl_consume_modes.effects.positions(path) {
+                    return (!idxs.is_empty()).then(|| idxs.iter().copied().collect());
+                }
+            }
         }
         let modes = self.callee_consume_modes(e);
         let (first, rest) = modes.split_first()?;
