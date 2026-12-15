@@ -1958,3 +1958,65 @@ fn make() -> Effect[Counter] => effect Counter { read() -> int => interrupt "don
 на `read() -> int { interrupt "done"; 42 }`. Проверка и сборка успешны,
 хотя `42` стоит после выхода. Запуска не было. Это отдельная запись
 №TBD в 221.1. Контроль с `read() -> int => interrupt "done"` приведён выше.
+
+## 67. Область применения priv(file)
+
+Oracle 0.1.17 Linux x86_64, `4010542fe1c2bfb200e45002a720f641009c6d34`.
+D307, «Применимость top-level», исключает методы («receiver-qualified,
+вне scope file-private»). Файлы одного модуля `ctbound`.
+
+```nova
+// a.nv
+module ctbound
+type Rt296Acc { n int }
+fn Rt296Acc.new(n int) -> Rt296Acc => { n }
+priv(file) fn Rt296Acc @secret() -> int => @n
+```
+
+```nova
+// peer_bad.nv
+module ctbound
+fn peek(a Rt296Acc) -> int => a.secret()
+```
+
+```nova
+// m.nv
+module ctbound
+fn main() Io -> () { println(peek(Rt296Acc.new(4))) }
+```
+
+Ожидается отказ на модификаторе объявления. `nova check ctbound/m.nv`
+и `nova build --toolchain clang ctbound/m.nv -o app` прошли, `./app`
+вывел `4`. Проверка доступа к допустимой файловой функции этим
+примером не покрыта. №TBD в 221.1.
+
+Без модификатора прямой вызов `Rt296Acc.new(4).secret()` и отдельная
+привязка `ro a = Rt296Acc.new(4)` с `a.secret()` дали `4`. В двух файлах
+без `peer_bad.nv` прямой вызов с телом `=> @n * 10` дал `40`.
+Сообщение Clang о необъявленном `nova_self` из отдельной пробы ревью
+в этих контролях не повторилось. Связь с находкой 62 не установлена.
+
+## 68. Чтение через поле типа указателя
+
+Тот же Oracle 0.1.17. D216 разрешает чтение через `*T`, а D483
+определяет `p.read()` как примитив указателя. Ожидается чтение `5`
+без изменения получателя или параметра.
+
+```nova
+type Viewer { p *int }
+fn Viewer @get() -> int => @p.read()
+fn peek(v Viewer) -> int => v.p.read()
+fn main() Io -> () {
+    mut n = 5
+    ro v = Viewer { p: &n }
+    println(peek(v))
+}
+```
+
+`nova check ptrread_field.nv` отклоняет обе строки с `E_PARAM_NOT_MUT`,
+называя `read` изменяющим методом. `nova build --toolchain clang ptrread_field.nv -o app`
+также отказал. Контроль без `peek` с `fn Viewer mut @get()`, `mut v`
+и `println(v.get())` вывел `5`. Отдельный `main` с `mut n = 5`,
+`ro p = &n` и `println(p.read())` также вывел `5`. Эти контроли
+не устанавливают причину. №2182 касается `copy_from`, совпадение
+механизма не доказано. №TBD в 221.1.

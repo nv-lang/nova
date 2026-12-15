@@ -1162,9 +1162,10 @@ A `*T` does not permit that write (D35, D133, D175, D246).
 
 A method or static function is visible in its module by default.
 For calls from another package, export both the type and the method.
-An instance method cannot use `priv(file)`.
-A visible method in the
-receiver type's module needs no separate import. Explicitly import
+An instance method cannot use `priv(file)`. Oracle can accept such a
+declaration and allow a call from another file of the same module
+(plan 296, finding 67).
+A visible method in the receiver type's module needs no separate import. Explicitly import
 the module defining an extension. Equally applicable imported
 extensions are ambiguous. See the modules chapter for package scope.
 [Modules](modules.md) (D286, D287, D307, D457).
@@ -1319,6 +1320,10 @@ A typed pointer is non-null. Use `Option[*T]` for a nullable C pointer.
 `*T` permits reading and `*mut T` also permits writing. Changing the
 pointer binding cannot grant write access to the target. An explicit
 `*ro T` raises `E_REDUNDANT_POINTER_RO`.
+
+When reading through a field of type `*int`, Oracle can incorrectly
+require a `mut` receiver or parameter, as in `@p.read()` or `v.p.read()`
+(plan 296, finding 68).
 
 Use `p.read()` for a pointer operation and `p*.read()` for a method
 of the target. Access fields as `p*.x`. Write one star per level,
