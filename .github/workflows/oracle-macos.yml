@@ -1,0 +1,75 @@
+name: Oracle macOS ARM64 experiment
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [integrate/oracle-0.1.18]
+    paths: [.github/workflows/oracle-macos.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      NOVA_MULTI_TU_JOBS: '2'
+      NOVA_CACHE: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: Verify native toolchain and install Boehm GC
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          sw_vers
+          clang --version
+          rustc -Vv
+          brew list --versions bdw-gc || brew install bdw-gc
+          gc=$(brew --prefix bdw-gc)
+          test -f "$gc/include/gc.h"
+          echo "NOVA_GC_INCLUDE_DIR=$gc/include" >> "$GITHUB_ENV"
+          echo "NOVA_GC_LIB_DIR=$gc/lib" >> "$GITHUB_ENV"
+      - name: Build Oracle
+        run: |
+          set -euo pipefail
+          cargo build --locked --release --jobs 2 --manifest-path nova-cli/Cargo.toml
+          cli="$PWD/nova-cli/target/release/nova"
+          "$cli" --version
+          lipo -verify_arch arm64 "$cli"
+          echo "CLI=$cli" >> "$GITHUB_ENV"
+          echo "NOVA_STD_PATH=$PWD/std/src" >> "$GITHUB_ENV"
+          echo "NOVA_CG_INCLUDE=$PWD/compiler-codegen" >> "$GITHUB_ENV"
+          echo "NOVA_RT_DIR=$PWD/compiler-codegen/nova_rt" >> "$GITHUB_ENV"
+      - name: Compile and run native programs in both translation modes
+        run: |
+          set -euo pipefail
+          for mode in 0 1; do
+            bin="$RUNNER_TEMP/hello-$mode"
+            NOVA_MULTI_TU=$mode "$CLI" build examples/basics/hello.nv --toolchain clang -o "$bin"
+            lipo -verify_arch arm64 "$bin"
+            otool -L "$bin"
+            test "$("$bin")" = 'Hello, Nova!'
+          done
+      - name: Exercise fibers, GC, channels, deadlines, TCP and files
+        run: |
+          set -euo pipefail
+          cases=(
+            gc_pin_default_handler_survives_collect
+            chan_cancel_handoff_recv
+            chan_cancel_handoff_send
+            chan_cancel_handoff_select
+            r2340_nested_timeout_release
+            r2331_net_deadline
+            cancel_child_io_fs_waits_leave_body
+          )
+          files=()
+          for c in "${cases[@]}"; do
+            files+=("spec_tests/conformance/standalone/$c.nv")
+          done
+          "$CLI" test "${files[@]}" --full --jobs 2 --mode release --toolchain clang --timeout 90 --color never | tee "$RUNNER_TEMP/results"
+          grep -Eq "^PASS: ${#cases[@]} +FAIL: 0([[:space:]]|$)" "$RUNNER_TEMP/results"
