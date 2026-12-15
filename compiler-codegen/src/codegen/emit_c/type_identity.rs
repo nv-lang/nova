@@ -382,13 +382,27 @@ impl CEmitter {
         name.to_string()
     }
 
-    /// A qualified receiver can include the package prefix omitted by
-    /// the declaring module. Prefer the exact path, then its longest
-    /// registered suffix, as in the D381 import scan.
+    /// Match the full declaration first. As in resolve_module_paths_inner,
+    /// only a package root can consume one leading segment. A suffix alone
+    /// does not establish that the receiver belongs to that package.
     pub(super) fn qualified_generic_key(&self, module: &[String], name: &str) -> Option<String> {
-        (0..module.len())
-            .map(|start| Self::lp_type_base(&module[start..], name))
-            .find(|key| self.generic_type_templates.contains_key(key))
+        let exact = Self::lp_type_base(module, name);
+        if self.generic_type_templates.contains_key(&exact) {
+            return Some(exact);
+        }
+        let (package, relative) = module.split_first()?;
+        if relative.is_empty() {
+            return None;
+        }
+        let key = Self::lp_type_base(relative, name);
+        let decl = self.generic_type_templates.get(&key)?;
+        let is_std = self.generic_std_files.contains(&decl.span.file_id);
+        if is_std || package == "std" {
+            return (is_std && package == "std").then_some(key);
+        }
+        let path = self.peer_paths_by_id.get(&decl.span.file_id)?;
+        let manifest = crate::manifest::find_manifest(path)?;
+        (manifest.package_name == *package).then_some(key)
     }
 
     /// A generic field used as a receiver belongs to the record's
