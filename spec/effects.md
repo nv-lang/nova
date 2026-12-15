@@ -92,12 +92,17 @@ A handler literal contains only operation methods. To keep state, capture
 a local variable or a factory parameter. To inspect the state after
 `with`, store it in a record whose `@as_handler` method returns a handler
 that accesses the record fields.
+State is local to a fiber by default. When children inherit a handler,
+ensure thread-safe access to shared state.
 
 In `Effect[E, IRT]`, `IRT` is the type of the value supplied to
 `interrupt`. It must be compatible with the result of `with`.
 `Effect[E]` means `Effect[E, never]` and forbids `interrupt`.
 For a literal, the compiler infers the least common supertype of the
 interrupt values. It rejects incompatible values.
+Each interrupt value must be compatible with `IRT`. Inference applies
+to inline literals and local functions. A public function returning
+a handler that can interrupt must specify `IRT` in its signature.
 [D68](decisions/04-effects.md#current-d68) · [D87](decisions/04-effects.md#current-d87)
 
 ## Effects in the standard library
@@ -149,6 +154,8 @@ Function values retain their effects by default. Explicit erasure with
 `fn() -> ()`. The caller must keep the handlers valid until the task
 finishes. D12 specifies `EffectSet` and `DynFn` for effects known only at
 runtime. Handlers cannot cross process boundaries.
+Oracle 0.1.15 could not resolve `erase` without an import.
+[Availability limits](../docs/plans/296-effects-coverage.md#повторная-сверка)
 [D12](decisions/04-effects.md#current-d12)
 
 ## Declaring direct and transitive effects
@@ -295,7 +302,7 @@ in the factory body but accepted `1.to_millis().sleep()`.
 
 A nested `with Application = …` scope installs its own handler. Its
 finalizer list and warning threshold for slow cleanup are independent of
-the outer handler's. At scope entry, the runtime
+the outer handler's. Outside `#realtime`, at scope entry the runtime
 saves the resource threshold, falling back to the active `Application`
 setting and then to 5000 ms. The threshold applies only during cleanup.
 At the first suspension point after the threshold is exceeded, the
@@ -319,6 +326,7 @@ registered finalizer. [Exit probe](../docs/plans/296-spec-findings.md#31-фин�
 
 The inherited `Application` handler remains available to the child
 after the parent leaves the binding scope.
+[D195](decisions/04-effects.md#current-d195)
 
 ## Observing cleanup
 
@@ -328,7 +336,7 @@ cleanup, `on_resource_exit` receives the label, the scope outcome,
 the cleanup duration in milliseconds and `overrun`. This flag is true
 when cleanup took longer than the warning threshold. Both operations
 must return `()` and may neither throw nor suspend.
-[D185](decisions/04-effects.md#current-d185) · [D195](decisions/04-effects.md#current-d195)
+[D185](decisions/04-effects.md#current-d185)
 
 ## Panic and supervision
 

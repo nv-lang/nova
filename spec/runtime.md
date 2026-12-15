@@ -36,6 +36,20 @@ Use `consume x = expr { … }` to bind a resource for one scope, or
 resource once. After a transfer, the new owner is responsible for cleanup.
 [D188](decisions/03-syntax.md#current-d188) → [D314](decisions/03-syntax.md#current-d314)
 
+Nested `consume` scopes clean up from the innermost scope out.
+Cancellation delivery is deferred until resource cleanup finishes.
+At scope entry the runtime selects the first available warning threshold
+from the resource's `WithExitTimeout`, the active `Application` and
+the fallback of 5000 ms. Only cleanup time counts. At the first
+suspension point after the threshold is exceeded, the runtime warns
+once on stderr and continues cleanup. The
+[exit event](effects.md#observing-cleanup) reports the duration and
+whether cleanup exceeded the threshold.
+
+In `#realtime` the runtime skips threshold selection. The cleanup
+method must be `#realtime` and cannot suspend.
+[D188](decisions/03-syntax.md#current-d188) · [D198](decisions/03-syntax.md#current-d198)
+
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_cleanup_order_example.nv -->
 
 ```nova
@@ -59,6 +73,13 @@ fn main() Io -> () {
 `panic` and `assert` are available in every module. A failing
 assertion raises a panic. Scope cleanup runs while panic unwinds.
 [D13](decisions/08-runtime.md#current-d13) · [D314](decisions/03-syntax.md#current-d314)
+
+`exit(code, msg)` writes a nonempty message to stderr and terminates
+the process with the supplied code without unwinding the stack.
+Perform required cleanup before calling it. The treatment of
+`Application` finalizers remains
+[open](../docs/plans/296-spec-findings.md#31-финализатор-application-при-выходе-из-процесса).
+[D13](decisions/08-runtime.md#current-d13) · [D195](decisions/04-effects.md#current-d195)
 
 [Panic and cleanup test](../spec_tests/conformance/standalone/p679_assert_message_survives_cleanup.nv).
 

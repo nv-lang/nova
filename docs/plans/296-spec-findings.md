@@ -889,6 +889,8 @@ fn main() Io {
 
 [D195 R8](../../spec/decisions/04-effects.md#current-d195) говорит
 «`exit(code)` — fires handler.cleanup (controlled exit) → finalizers run».
+[D13](../../spec/decisions/08-runtime.md#current-d13) для `exit(code, msg)` указывает
+«Не вызывает defer’ы / handler’ы». Сигнатуры в решениях различаются.
 [Глава рантайма](../../spec/runtime.md) описывает обход очистки областей.
 В Oracle 0.1.15 публичный `exit(code, msg)` вызывает
 `nova_process_exit_now`. В этом пути `nv_exit` не обращается к активному

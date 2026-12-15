@@ -205,3 +205,15 @@ fn main() Io Time {
     println("done")
 }
 ```
+
+Для D12 команда `nova check main.nv` без импортов на релизе выдала
+`undefined identifier` для `erase`. Проба проверяет доступность имени
+без импорта. D12 показывает определение функции, поэтому результат
+сам по себе не устанавливает дефект компилятора.
+
+```nova
+fn task() Io { println("task") }
+fn main() Io { ro f = erase(task)
+    f()
+}
+```

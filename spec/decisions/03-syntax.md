@@ -11019,6 +11019,8 @@ internal transaction; HTTP keep-alive close требующий buffer flush. В�
 ---
 
 ## D198. `#realtime` + cleanup-timeout interaction
+<a name="current-d198"></a>
+<!-- feature: runtime; revised-by: -; revises: - -->
 
 > **Plan 110 Ф.3.6.** Принято 2026-05-31. **Статус: ACTIVE** (codegen
 > `in_realtime` check emits 0-timeout, 2026-05-31). Cross-ref [D172](04-effects.md#d172).
