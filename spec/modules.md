@@ -116,6 +116,9 @@ field or set the default for fields on the type, as in
 
 ## Module value initialization
 
+At module scope, `mut` and `consume` bindings are invalid. They raise
+`E_MUT_AT_MODULE_LEVEL` and `E_CONSUME_AT_MODULE_LEVEL`, respectively.
+
 Module-level `ro NAME` and `ro Type.NAME` bindings are evaluated once
 before `main`. Both forms share one dependency graph. A binding read
 directly by an initializer is evaluated first, regardless of declaration

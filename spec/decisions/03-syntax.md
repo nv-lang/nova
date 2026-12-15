@@ -8148,7 +8148,7 @@ fn process_order(data Data) Fail[OrderErr] Db -> Receipt {
 
 ## D184. Keyword refresh: `ro`/`mut`/`consume` bindings, `const` narrowed + generalized, no `let`, `readonly` → `ro` {#d184}
 <a name="current-d184"></a>
-<!-- feature: modules; revised-by: -; revises: - -->
+<!-- feature: modules; revised-by: D347 D486; revises: D176 -->
 
 > 📌 **Полная модель мутабельности — [D246](02-types.md#d246-три-оси-мутабельности-l1-binding--l2-view--l3-pointee)** (3 оси: L1 binding / L2 content-view / L3 pointee). Этот D-блок описывает только **синтаксис binding-ключевых слов (`ro`/`mut`/`consume`) и переименование `readonly` → `ro`**. Для семантики, дефолтов и error-кодов читай D246.
 
@@ -9377,7 +9377,7 @@ export fn Vec[T] mut @reserve(additional int) -> @ {
 
 ## D347. Same-scope re-binding (`ro`/`mut`/`consume x = ...` повторно; тип может меняться)
 <a name="current-d347"></a>
-<!-- feature: syntax; revised-by: -; revises: - -->
+<!-- feature: syntax; revised-by: -; revises: D184 -->
 
 > **Plan 181.** Амендит [D184](#d184) (binding-грамматика). Cross-ref: D34 (отличие от
 > отвергнутого `:=`), D90 §3 (defer eager), D131/D133/D180 (consume), D22 (замыкания),
@@ -14269,7 +14269,7 @@ println(first)                    // 8
 
 ## D486. Единая грамматика паттернов: одна продукция `pattern` и позиционные предикаты (2026-09-28) {#d486}
 <a name="current-d486"></a>
-<!-- feature: syntax; revised-by: -; revises: D34 -->
+<!-- feature: syntax; revised-by: -; revises: D34 D184 -->
 
 > **Уточнено [D54](03-syntax.md#d54) (2026-11-29, реестр 221.1 №2079):** правило §1 — имена из образца
 > `while <pattern> = expr` живут одну итерацию — дополнено для уже существующего имени: `while x is T`

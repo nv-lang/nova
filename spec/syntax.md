@@ -227,14 +227,23 @@ Use `[]u8` for a sequence of bytes under D367.
 | `match` arms | Newline | `,` |
 | Record literal fields, arguments, imports, and array elements | `,` | `,` |
 
-[D452](decisions/03-syntax.md#current-d452) defines the separator rules.
-Argument lists, record literal fields and element lists allow a trailing
-comma. In a multiline `match`, newlines separate the arms.
+Spaces alone cannot separate statements or `match` arms. A semicolon
+between arms is invalid. When newlines separate arms, omit commas,
+including after the last arm. Argument lists, record literal fields
+and element lists allow a trailing comma.
+[D452](decisions/03-syntax.md#current-d452)
 
-A newline continues an incomplete expression. Put a binary operator
-at the end of the line. A method chain can continue with
-`.method()` at the start of the next line.
+An unfinished expression continues across a newline, including after
+a comma in a list. Put a binary operator at the end of the line.
+The logical operators `&&` and `||` can also start the next line.
+A leading `+` is unary. A newline before a method call starting with
+`.`, a propagation operator `?`, `else` or `else if` continues the
+preceding expression.
 [D49](decisions/03-syntax.md#current-d49)
+
+Oracle 0.1.16 rejects a leading `+` in a separate expression. Keep
+the addition sign after the first operand when continuing a sum.
+See plan 296, finding 45.
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_separator_example.nv -->
 
@@ -268,6 +277,20 @@ representable value, as with `0.1` in `f32`. The default types are
 Use `as` for explicit conversions. A character literal has type `char`. A numeric
 value whose type is already known follows [D491](decisions/02-types.md#current-d491).
 
+Type suffixes such as `100u32` and `1.5f32` are invalid. Use a type
+annotation to supply the expected type. Assigning `-1` to `u8` or
+overflowing `f32` to infinity with `1e40` raises `E_LIT_OUT_OF_RANGE`.
+An integer such as `16_777_217` that cannot be represented exactly
+in `f32` raises `E_LIT_INEXACT` in that position. Even `2.0` is invalid
+in an integer position (`E7301`).
+
+The expected type applies recursively to elements, fields, keys and
+values. A typed result constrains every `if` branch and `match` arm.
+Without that context, a literal takes the type of a neighboring typed
+branch. In a pattern the matched value supplies the type. See
+[literal and overload selection](conversions.md#how-literals-acquire-a-type)
+for integers beyond the range of `int`.
+
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_numeric_literal_example.nv -->
 
 ```nova
@@ -292,6 +315,46 @@ applies to parameters, fields and bindings. In a record literal,
 a colon separates a field name from its value, as in `id: 1`.
 [D184](decisions/03-syntax.md#current-d184)
 
+Local `ro` and `mut` declarations require `=` and an initializer
+(`E_BINDING_REQUIRES_INIT`). Omit the type to infer it. If both type
+and initializer are absent, Oracle 0.1.16 reports an expected type
+without this code (plan 296, finding 48). In destructuring,
+the leading mode applies to names without their own modifier. In
+`ro (mut a, b) = pair`, only `a` can be reassigned.
+[D486](decisions/03-syntax.md#current-d486)
+
+The mode before a local name controls assignment to that name. A mode
+before its type controls access to the contents.
+
+| Local declaration | Reassign the name | Write a mutable field or element |
+| --- | --- | --- |
+| `ro a T` | No | No |
+| `mut a T` | Yes | Yes |
+| `ro a mut T` | No | Yes |
+| `mut a ro T` | Yes | No |
+
+Field restrictions still apply. For pointers, the pointee type controls
+writes through the pointer.
+[D176](decisions/02-types.md#current-d176) · [D246](decisions/02-types.md#current-d246)
+
+Permission to write directly through `ro a mut T` does not by itself
+authorize transfer to a second mutable binding. Oracle 0.1.16 rejects
+`mut b = a` for a heap record with `E_READONLY_COERCE` but accepts
+the tested value record. See plan 296, finding 47.
+
+For a parameter, write `a T` for read-only access, `mut a T` for mutable
+access or `consume a T` for ownership transfer. Both `ro a T` and `a ro T`
+raise `E_REDUNDANT_PARAM_RO`. Neither `a mut T` nor `ro a mut T` is
+valid for a parameter (`E_PARAM_TYPE_POS_MUT_RETRACTED`), including
+slices and fixed arrays.
+[D445](decisions/02-types.md#current-d445)
+
+For results, use `-> T` or `-> ro T` for a read-only view. Oracle rejects
+`-> mut T` as redundant (`E_REDUNDANT_RETURN_MUT`). This does not affect
+`-> *mut T`, which controls writes through a pointer. A consume type
+carries its own ownership obligation. Both `-> consume T` and `-> T consume`
+are invalid. [D216](decisions/02-types.md#current-d216)
+
 ## Rebinding a name
 
 A `ro`, `mut`, or `consume` declaration with an existing name creates
@@ -303,6 +366,15 @@ If the previous binding still owns a `consume` resource, rebinding
 its name in the same scope raises `E_REBIND_LIVE_CONSUME`.
 The initializer can consume the previous value before introducing
 the new binding. [D347](decisions/03-syntax.md#current-d347)
+
+A declaration can shadow a parameter. Later uses of the name refer to
+the new binding. A closure retains the binding it captured at creation,
+and `defer` retains the binding visible at registration. A nested block
+can shadow an outer name. Leaving the block restores the outer name.
+
+If the previous binding is still live and the initializer ignores it,
+D347 specifies `W_SHADOW_UNRELATED`, suppressible with `#allow(shadow)`.
+Oracle 0.1.16 does not implement this warning (plan 181, R5).
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_rebinding_example.nv -->
 
@@ -1136,9 +1208,9 @@ sums, and tuples have stack representations.
 
 ### Field mutability
 
-A `ro` field remains read-only through a mutable receiver.
-Updating other fields requires a mutable binding or receiver.
-[Field rules](runtime.md).
+A `ro` field stays read-only even through a mutable receiver.
+Writing another field requires mutable access to the contents,
+as in a local `ro r mut T`. See [field rules](runtime.md).
 
 ## Named arguments and default parameter values
 

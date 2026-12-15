@@ -3867,6 +3867,8 @@ acc.tags.items.push("x")      // E_READONLY_FIELD (транзитивно)
 ---
 
 ## D176. `ro T` — тип-модификатор
+<a name="current-d176"></a>
+<!-- feature: syntax; revised-by: D184 D445; revises: - -->
 > **Уточнено [D35](03-syntax.md#d35) (2026-10-02, №1636):** приёмник `@` без `mut` — параметр: mut-метод на цепочке его полей — `E_PARAM_NOT_MUT`; через поле `*mut` — законно ([D175](#d175-ro-field--полный-freeze-амендмент-d36) §V2).
 
 > **Уточнено [D488](#d488) (2026-10-01):** размещение и передача значения — там единственный дом правила (место решает убегание, передачу `ro` — размер, порог три слова; `mut` — указатель). Где этот блок расходится с D488, действует D488.
@@ -4078,6 +4080,8 @@ fn f(consume b []int) { ... }     // ✓ owned move — mut по умолчан�
 ---
 
 ## D445. Модификатор ВСЕГДА перед тем, что описывает (`ro`/`mut`/`consume`) {#d445}
+<a name="current-d445"></a>
+<!-- feature: syntax; revised-by: -; revises: D176 D374 -->
 
 > **Статус:** ✅ IMPLEMENTED. Решение владельца, 2026-08-03 (реестр 221.1
 > №301); реализовано окном p-lang, 2026-08-04.
@@ -16150,7 +16154,7 @@ C-макросы `fmin`/`fmax` (нет специальной NaN-семанти
 
 ## D374. Write-sink протокол — декаплинг Display/Debug от StringBuilder (Plan 152.7.1)
 <a name="current-d374"></a>
-<!-- feature: syntax; revised-by: D422; revises: - -->
+<!-- feature: syntax; revised-by: D422 D445; revises: - -->
 
 > **AMEND ×2 (Plan 208 Ф.0, 2026-07-15) — [D422](#d422-unified-formatter--единый-displaymut-f-fmt--debug-байтовый-write-zero-alloc-pad-plan-208-2026-07-15).**
 > (1) Sink для `Display`/`Debug` меняется с `Write` на **`Fmt`** (embeds `Write` через `use`,

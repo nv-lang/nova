@@ -180,9 +180,11 @@ When overloads differ only in `ro` versus `mut` mode, a mutable binding
 favors the `mut` overload.
 [D32](decisions/02-types.md#current-d32) · [D326](decisions/02-types.md#current-d326)
 
-A read-only binding or a parameter or receiver without `mut` prevents
-writes even to a field marked `mut`. With mutable access, the field
-declaration determines which changes are allowed.
+Read-only access to the contents prevents writes even to a `mut` field.
+This includes parameters and receivers without `mut`. A local `ro r mut T`
+allows changes to the contents while keeping the name fixed. A local
+`mut r ro T` allows reassignment but keeps the contents read-only.
+With mutable access, the field declaration determines what can change.
 
 | Declaration | Replace the field | Change contents through the field |
 | --- | --- | --- |
