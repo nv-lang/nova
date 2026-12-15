@@ -52,6 +52,26 @@
   #error "Plan 44.1 Tier 1 unsupported platform"
 #endif
 
+/* The POSIX headers come before the first use of anything they declare.
+   On Darwin a call to an undeclared function is that function's first use,
+   and the SDK declares its libc entry points with an asm label: the label
+   can no longer be applied (macOS ARM64, Xcode 16.4: `_time.h:145:
+   cannot apply asm label to function after its first use` on nanosleep,
+   called by _nova_os_thread_sleep_ns below). Linux shows nothing: glibc
+   declares nanosleep without a label. */
+#if !defined(_WIN32)
+  #include <sched.h>  /* sched_yield */
+  #include <time.h>
+  #include <errno.h>
+  #include <unistd.h>
+  #include <sys/syscall.h>
+  #if defined(__linux__)
+    #include <linux/futex.h>
+  #endif
+#else
+  #include <time.h>   /* struct timespec (UCRT) */
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -122,8 +142,9 @@ extern "C" {
  * reads-under-mu). Uncontended cost ≈ pthread ADAPTIVE (one CAS each
  * way). The contended path is bounded (rule В4 of
  * docs/dev/mn-coding-conventions.md §16): a fixed number of CAS attempts,
- * then the OS thread sleeps on the word (futex / WaitOnAddress / ulock)
- * until the release wakes it — hold times under these mutexes are short
+ * then the OS thread sleeps on the word (futex / WaitOnAddress; a poll
+ * in 50 us steps where the platform has no public word wait, see
+ * _nova_os_wait) until the release wakes it — hold times under these mutexes are short
  * queue operations, and fiber waiters park instead of contending on the
  * word at all.
  *
@@ -216,38 +237,52 @@ static inline void _nova_os_thread_sleep_ns(int64_t ns) {
  *
  *   Linux   futex(FUTEX_WAIT_PRIVATE / FUTEX_WAKE_PRIVATE)
  *   Windows WaitOnAddress / WakeByAddressSingle
- *   Darwin  __ulock_wait(UL_COMPARE_AND_WAIT) / __ulock_wake
+ *   Darwin  none from the public SDK: __ulock_wait / __ulock_wake are
+ *           private libsystem_platform entry points (no <sys/ulock.h> in
+ *           the SDK), and a private symbol may not be declared by hand.
+ *           Darwin takes the poll.
  * A platform with none of these sleeps in bounded steps instead
  * (`_nova_os_wait` polls with nanosleep until the word changes or the
- * relative timeout passes); Tier-1 toolchains all have one. */
+ * relative timeout passes). The poll keeps the three properties every
+ * caller relies on: the word is re-read after every step (a wake that
+ * lands between two steps is seen at the next one -- never lost); every
+ * step sleeps, so a blocked thread costs a wakeup per 50 us, not a busy
+ * loop (measured with the poll forced on Linux: 4.6 % of a core for a
+ * thread blocked 400 ms, under the 10 % of thread_waiter_bounded.nv);
+ * and the deadline is kept by the clock, so the wait ends within one
+ * step of it, late, never early. What it does not give is a wake's
+ * latency: up to one step (the native calls return at once). */
 
 #define NOVA_OS_WAIT_NATIVE_LINUX   1
 #define NOVA_OS_WAIT_NATIVE_WINDOWS 2
-#define NOVA_OS_WAIT_NATIVE_DARWIN  3
 #define NOVA_OS_WAIT_NATIVE_POLL    0
 
-#if !defined(_WIN32)
-  #include <sched.h>  /* sched_yield */
-  #include <time.h>
-  #include <errno.h>
-  #include <unistd.h>
-  #include <sys/syscall.h>
-  #if defined(__linux__)
-    #include <linux/futex.h>
-  #endif
-#else
-  #include <time.h>   /* struct timespec (UCRT) */
-#endif
+/* The poll's step, in nanoseconds: 50 us, the tick of the test doors. It
+ * is what a step sleeps, and the only literal of the poll arm: the first
+ * poll slept `50 * 1000` ns and charged `50000000` ns against the
+ * deadline, and a timed wait came back a thousand steps early (caught
+ * with the poll forced on Linux by spec_tests/conformance/standalone/
+ * thread_waiter_bounded.nv, lock_for). Charging the true step was no
+ * better: a 50 us sleep takes about twice that, and 100 ms came back
+ * after 200 -- the deadline is now read off the clock, not counted.
+ * Guard: scripts/guards/check-rt-wait-portability.py, part D. */
+#define NOVA_OS_WAIT_POLL_STEP_NS 50000LL
 
 #if defined(_WIN32)
   #define NOVA_OS_WAIT_NATIVE NOVA_OS_WAIT_NATIVE_WINDOWS
-#elif defined(__APPLE__)
-  #include <sys/ulock.h>
-  #define NOVA_OS_WAIT_NATIVE NOVA_OS_WAIT_NATIVE_DARWIN
 #elif defined(__linux__) && defined(SYS_futex)
   #define NOVA_OS_WAIT_NATIVE NOVA_OS_WAIT_NATIVE_LINUX
 #else
   #define NOVA_OS_WAIT_NATIVE NOVA_OS_WAIT_NATIVE_POLL
+#endif
+
+#if NOVA_OS_WAIT_NATIVE == NOVA_OS_WAIT_NATIVE_POLL
+/* The clock of the poll's deadline. */
+static inline int64_t _nova_wait_clock_ns(void) {
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (int64_t)now.tv_sec * 1000000000LL + now.tv_nsec;
+}
 #endif
 
 typedef struct { int32_t v; } nova_park_mutex_t;
@@ -282,25 +317,30 @@ static inline bool _nova_os_wait(const int32_t* addr, int32_t expected,
     }
     return WaitOnAddress((volatile VOID*)addr, (PVOID)&expected,
                          sizeof(int32_t), ms) ? true : false;
-#elif NOVA_OS_WAIT_NATIVE == NOVA_OS_WAIT_NATIVE_DARWIN
-    uint64_t us = 0;   /* 0 = no deadline */
+#else  /* the poll: one step at a time, the deadline kept by the clock */
+    int64_t deadline_ns = 0;
     if (rel) {
-        us = (uint64_t)rel->tv_sec * 1000000ULL + (uint64_t)rel->tv_nsec / 1000ULL;
-        if (us == 0) us = 1;
+        deadline_ns = _nova_wait_clock_ns()
+                    + (int64_t)rel->tv_sec * 1000000000LL + rel->tv_nsec;
     }
-    int rc = __ulock_wait(UL_COMPARE_AND_WAIT | ULF_NO_ERRSYNC, addr,
-                          (uint64_t)(uint32_t)expected, us);
-    return rc == 0 || rc == -EINTR ? true : false;
-#else
-    int64_t remaining_ns = rel ? (int64_t)rel->tv_sec * 1000000000LL + rel->tv_nsec
-                               : -1;
     for (;;) {
         if (__atomic_load_n(addr, __ATOMIC_ACQUIRE) != expected) return true;
-        if (remaining_ns == 0) return false;
-        struct timespec tick = { 0, 50 * 1000 };
-        if (remaining_ns > 0 && remaining_ns < 50000000LL) tick.tv_nsec = (long)remaining_ns;
-        nanosleep(&tick, NULL);
-        if (remaining_ns > 0) remaining_ns -= 50000000LL;
+        int64_t step_ns = NOVA_OS_WAIT_POLL_STEP_NS;
+        if (rel) {
+            int64_t left_ns = deadline_ns - _nova_wait_clock_ns();
+            /* The word is unchanged and the deadline has passed. */
+            if (left_ns <= 0) return false;
+            if (left_ns < step_ns) step_ns = left_ns;
+        }
+        /* A step is slept out in full: a signal may cut nanosleep short (it
+         * then reports the rest), and the rest is slept too. The next step
+         * is cut to what the clock says is left, so the wait ends within
+         * one step of its deadline. */
+        struct timespec tick = { (time_t)(step_ns / 1000000000LL),
+                                 (long)(step_ns % 1000000000LL) };
+        while (nanosleep(&tick, &tick) != 0 && errno == EINTR &&
+               (tick.tv_sec > 0 || tick.tv_nsec > 0)) {
+        }
     }
 #endif
 }
@@ -311,10 +351,8 @@ static inline void _nova_os_wake(int32_t* addr) {
     syscall(SYS_futex, addr, FUTEX_WAKE_PRIVATE, 1, NULL, NULL, 0);
 #elif NOVA_OS_WAIT_NATIVE == NOVA_OS_WAIT_NATIVE_WINDOWS
     WakeByAddressSingle((PVOID)addr);
-#elif NOVA_OS_WAIT_NATIVE == NOVA_OS_WAIT_NATIVE_DARWIN
-    (void)__ulock_wake(UL_COMPARE_AND_WAIT, addr, 0);
 #else
-    (void)addr;
+    (void)addr;   /* the poll reads the word; there is nobody to wake */
 #endif
 }
 

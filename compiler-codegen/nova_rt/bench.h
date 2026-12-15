@@ -33,6 +33,7 @@
 #  include <windows.h>
 #elif defined(__APPLE__)
 #  include <mach/mach_time.h>
+#  include <time.h>     /* nanosleep of the heap sampler: its declaration carries an asm label on Darwin */
 #elif defined(__linux__) || defined(__unix__)
 #  include <time.h>
 #endif
