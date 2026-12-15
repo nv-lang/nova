@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR D131
+module neg.p299_break_neg
+
+fn probe() Detach -> () {
+    mut v = Vec[int].of(1)
+    loop {
+        detach consume v { ro _n = v.len() }
+        break
+    }
+    // nova:expect D131 -- leaving the loop cannot restore the binding
+    v.push(2)
+}

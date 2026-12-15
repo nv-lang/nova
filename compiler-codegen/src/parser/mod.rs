@@ -6560,6 +6560,7 @@ impl Parser {
                     type_annot: None,
                     init: Expr::new(ExprKind::Ident(name), name_span),
                     body,
+                    transfer: None,
                     re_consume: true,
                     result: None,
                     span,
@@ -6647,6 +6648,7 @@ impl Parser {
                 type_annot: ty,
                 init: value,
                 body,
+                transfer: None,
                 re_consume: false,
                 result: None,
                 span,
@@ -6727,6 +6729,7 @@ impl Parser {
                 type_annot: None,
                 init: Expr::new(ExprKind::Ident(name), name_span),
                 body: inner_body,
+                transfer: None,
                 re_consume: true,
                 result: None,
                 span: scope_span,
@@ -6801,6 +6804,7 @@ impl Parser {
             type_annot: None,
             init: Expr::new(ExprKind::Ident(name), name_span),
             body,
+            transfer: None,
             re_consume: true,
             result: Some(result),
             span,
@@ -12282,7 +12286,12 @@ impl Parser {
                 let body_expr = Expr::new(ExprKind::Block(wrapped), cs_span);
                 return Ok(Expr::new(ExprKind::Spawn(Box::new(body_expr)), cs_span));
             }
-            let init = if matches!(self.peek().kind, TokenKind::Eq) {
+            let transfer = if matches!(self.peek().kind, TokenKind::Eq) {
+                FiberTransfer::Init
+            } else {
+                FiberTransfer::Named
+            };
+            let init = if transfer == FiberTransfer::Init {
                 self.bump(); // =
                 self.skip_newlines();
                 let saved_trailing = self.no_trailing_block;
@@ -12313,6 +12322,7 @@ impl Parser {
                     body: user_body,
                     // D415 §4 already-bound form — НЕ Plan-201 re-consume:
                     // у spawn-формы свои правила (move-out-запрет не вводился).
+                    transfer: Some(transfer),
                     re_consume: false,
                     result: None,
                     span: cs_span,
@@ -12487,7 +12497,12 @@ impl Parser {
                 )?;
                 return Ok(Expr::new(ExprKind::Detach(wrapped), cs_span));
             }
-            let init = if matches!(self.peek().kind, TokenKind::Eq) {
+            let transfer = if matches!(self.peek().kind, TokenKind::Eq) {
+                FiberTransfer::Init
+            } else {
+                FiberTransfer::Named
+            };
+            let init = if transfer == FiberTransfer::Init {
                 self.bump(); // =
                 self.skip_newlines();
                 let saved_trailing = self.no_trailing_block;
@@ -12518,6 +12533,7 @@ impl Parser {
                     body: user_body,
                     // D415 §4 already-bound form — mirrors `spawn consume`:
                     // не Plan-201 re-consume, у detach-формы свои правила.
+                    transfer: Some(transfer),
                     re_consume: false,
                     result: None,
                     span: cs_span,
@@ -12616,6 +12632,7 @@ impl Parser {
                 type_annot: None,
                 init: Expr::new(ExprKind::Ident(name), name_span),
                 body: inner_body,
+                transfer: Some(FiberTransfer::Named),
                 re_consume: false,
                 result: None,
                 span: scope_span,

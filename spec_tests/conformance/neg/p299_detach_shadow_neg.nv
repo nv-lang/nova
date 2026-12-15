@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR D131
+module neg.p299_detach_shadow_neg
+
+fn probe() Detach -> () {
+    mut v = Vec[int].of(1)
+    detach consume v = v { ro _n = v.len() }
+    // nova:expect D131 -- the initializer refers to the outer binding
+    v.push(2)
+}

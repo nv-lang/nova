@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIBER_TRANSFER_NOT_ISOLATED
+module neg.p299_spawn_list_neg
+
+fn probe() Detach -> () {
+    mut v = Vec[int].of(1)
+    mut a = v
+    // nova:expect E_FIBER_TRANSFER_NOT_ISOLATED -- the second source belongs to the first group
+    supervised { spawn consume v, a { ro _n = v.len() } }
+}

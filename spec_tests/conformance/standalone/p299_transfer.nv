@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT once
+// EXPECT_STDOUT transfer ok
+module standalone.p299_transfer
+
+import std.concurrency.nvchan.{Chan}
+
+type Holder { items Vec[int] }
+
+fn handoff(go ChanRx[int], done ChanTx[int]) Detach -> () {
+    mut v = Vec[int].of(1)
+    mut a = v
+    a.push(2)
+    detach consume w = v {
+        ro _start = go.recv()
+        done.send(w.len())
+    }
+}
+
+fn next_item() Io -> int {
+    println("once")
+    return 42
+}
+
+type Pair[T] value { value T, label str }
+
+fn main() Io Detach -> () {
+    ro gate = Chan[int].new(1)
+    ro done = Chan[int].new(1)
+    handoff(gate.rx, done.tx)
+    gate.tx.send(1)
+    assert(done.rx.recv()!! == 2)
+    mut original = Vec[int].of(1)
+    supervised {
+        spawn consume received = original {
+            mut original = Vec[int].of(2, 3)
+            assert(received.len() == 1)
+            assert(original.len() == 2)
+        }
+    }
+    mut pair Pair[int] = { value: 7, label: "seven" }
+    mut counter = 2
+    ro copy = counter
+    supervised {
+        spawn consume saved = pair { assert(saved.value == 7) }
+        spawn consume counter { assert(counter == 2) }
+        spawn consume once = Vec[int].of(next_item()) { assert(once.len() == 1) }
+    }
+    assert(copy == 2)
+    assert(pair.label == "seven")
+    mut v = Vec[int].new()
+    v.push(42)
+    mut a = v
+    a = Vec[int].of(2)
+    mut b = Vec[int].of(3)
+    mut h = Holder { items: v }
+    supervised {
+        spawn consume h { assert(h.items.len() == 1) }
+        spawn consume a, b { assert(a.len() + b.len() == 2) }
+        spawn consume fresh = Vec[int].of(1) { assert(fresh.len() == 1) }
+        for i in 0..3 {
+            mut local = Vec[int].of(i)
+            spawn consume local { assert(local.len() == 1) }
+        }
+    }
+    println("transfer ok")
+}

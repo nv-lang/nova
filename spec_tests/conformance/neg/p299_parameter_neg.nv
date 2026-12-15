@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIBER_TRANSFER_NOT_ISOLATED
+module neg.p299_parameter_neg
+
+fn probe(consume v Vec[int]) Detach -> () {
+    // nova:expect E_FIBER_TRANSFER_NOT_ISOLATED -- a consume parameter alone does not prove isolation
+    detach consume v { ro _n = v.len() }
+}

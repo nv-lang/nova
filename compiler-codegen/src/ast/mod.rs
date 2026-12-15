@@ -2381,6 +2381,12 @@ pub struct ConsumeScopeResult {
     pub span: Span,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FiberTransfer {
+    Named,
+    Init,
+}
+
 #[derive(Debug, Clone)]
 pub enum Stmt {
     Let(LetDecl),
@@ -2475,6 +2481,8 @@ pub enum Stmt {
         /// spawn-формы `spawn consume c [= e] { body }` (D415 §4 —
         /// у неё свои правила, move-out-запрет там не вводился).
         re_consume: bool,
+        /// Only parser-generated launch headers carry a transfer mode.
+        transfer: Option<FiberTransfer>,
         /// Plan 201: блок = ВЫРАЖЕНИЕ. `ro s = consume X { …; X }` —
         /// биндинг-приёмник значения блока. `None` — statement-позиция
         /// (значение отброшено, tail-вынос невозможен).

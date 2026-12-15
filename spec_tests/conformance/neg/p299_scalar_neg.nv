@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR D131
+module neg.p299_scalar_neg
+
+fn probe() Detach -> () {
+    mut i = 1
+    detach consume i { ro _n = i }
+    // nova:expect D131 -- the form without an initializer moves even a scalar
+    ro _old = i
+}

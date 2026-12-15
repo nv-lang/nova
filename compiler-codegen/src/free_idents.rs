@@ -382,6 +382,21 @@ pub fn collect_truly_free_idents_block(
             }
             Stmt::Expr(e) =>
                 collect_truly_free_idents(e, bound, out),
+            Stmt::ConsumeScope { init, binding, body, .. } => {
+                collect_truly_free_idents(init, bound, out);
+                let added = bound.insert(binding.clone());
+                collect_truly_free_idents_block(body, bound, out);
+                if added { bound.remove(binding); }
+            }
+            Stmt::Defer { body, outcome_binding, .. } => {
+                let mut local = bound.clone();
+                local.extend(outcome_binding.iter().cloned());
+                collect_truly_free_idents(body, &mut local, out);
+            }
+            Stmt::TupleAssign { lhs, rhs, .. } => {
+                for e in lhs.iter().chain(rhs) { collect_truly_free_idents(e, bound, out); }
+            }
+            Stmt::Throw { value: e, .. } |
             Stmt::Return { value: Some(e), .. } =>
                 collect_truly_free_idents(e, bound, out),
             _ => {}

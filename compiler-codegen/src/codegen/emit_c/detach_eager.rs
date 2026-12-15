@@ -62,7 +62,9 @@ pub(super) fn eager_names(block: &Block) -> HashSet<String> {
     for b in &walk.detach {
         let mut read = Vec::new();
         CEmitter::collect_idents_block(b, &mut read);
-        free.extend(read);
+        // D503 snapshots and moves need only the value at launch.
+        let moved = CEmitter::consume_moved_captures(b);
+        free.extend(read.into_iter().filter(|n| !moved.contains(n)));
         CEmitter::collect_bound_names_block(b, &mut bound_in_detach);
     }
     // Only a plain `mut` binding declared by a `let` of this scope has a

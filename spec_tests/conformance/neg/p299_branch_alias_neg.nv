@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR D131
+module neg.p299_branch_alias_neg
+
+fn probe(flag bool) Detach -> () {
+    mut v = Vec[int].of(1)
+    mut a = Vec[int].of(2)
+    if flag { a = v }
+    detach consume v { ro _n = v.len() }
+    // nova:expect D131 -- a may point at v on the incoming true edge
+    a.push(3)
+}

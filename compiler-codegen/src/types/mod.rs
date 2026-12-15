@@ -16,6 +16,7 @@ use std::collections::{HashMap, HashSet};
 /// design and `docs/plans/238-fiber-memory-model.md`.
 mod fiber_safety;
 mod lock_isolation;
+mod fiber_transfer;
 
 /// Plan 221.1 п.11 №428 (D62/№113 "форма vs свойство"): transitive `Fail`-
 /// reachability over the resolved call graph — see `fail_reach.rs`'s own
@@ -4651,6 +4652,8 @@ struct TypeCheckCtx<'a> {
     /// unwritten for that call-site, exactly like `resolved_types_buf`'s materialize-only-
     /// when-fully-resolved contract. [M-196.5-node-substs]
     node_substs: std::cell::RefCell<HashMap<crate::ast::ExprId, Vec<(String, ResolvedType)>>>,
+    /// D503. Source types in the lexical scope preceding each launch.
+    transfer_types: std::cell::RefCell<HashMap<Span, TypeRef>>,
     /// Plan 172.1 U.4.4(b): per-expr resolved-type channel the checker fills during the
     /// scope-aware `f1_expr` walk (expr `ExprId` → its `ResolvedType`), for the structural /
     /// semantic arms the SYNTACTIC `number_exprs` producer cannot reach. FIRST arm: `Ident`
@@ -5673,6 +5676,7 @@ impl<'a> TypeCheckCtx<'a> {
             // Plan 196.5 Stage-A: empty subst-value channel; filled during the check walk.
             node_substs: std::cell::RefCell::new(HashMap::new()),
             // Plan 172.1 U.4.4(b): empty checker-side resolved-type channel.
+            transfer_types: Default::default(),
             resolved_types_buf: std::cell::RefCell::new(HashMap::new()),
             select_endpoints_buf: std::cell::RefCell::new(HashMap::new()),
             f1_loop_breaks: std::cell::RefCell::new(Vec::new()),
@@ -11059,7 +11063,7 @@ impl<'a> TypeCheckCtx<'a> {
             }
             // Plan 110 D188: walk init + body (full D188 R1-R6 check лежит
             // в Plan 110.1.2/110.1.3 — здесь scaffold walking).
-            Stmt::ConsumeScope { binding, type_annot, init, body, .. } => {
+            Stmt::ConsumeScope { binding, type_annot, init, body, transfer, .. } => {
                 self.f1_expr(init, gs, scope, errors);
                 self.f4_check_value(init, scope, errors);
                 // №49 (221.1) [M-module-name-shadows-local]: `binding` was
@@ -11085,6 +11089,9 @@ impl<'a> TypeCheckCtx<'a> {
                         Self::resolved_to_typeref_tp(&rt, init.span)
                     })
                     .unwrap_or_else(|| prim_ref("Any", init.span));
+                if transfer.is_some() {
+                    self.transfer_types.borrow_mut().insert(init.span, bind_ty.clone());
+                }
                 let prev_binding = scope.insert(binding.clone(), bind_ty);
                 for s in &body.stmts {
                     self.f1_stmt(s, gs, scope, errors);
@@ -50868,6 +50875,7 @@ fn check_consume(
         }
     };
     check_linearity_markers(module, &lin_reg, errors);
+    fiber_transfer::check(module, types, &lin_reg, errors);
     let variant_ctor_names = collect_variant_ctor_names(module);
 
     for item in &module.items {
@@ -52985,7 +52993,7 @@ fn check_and_clear_closure_param_obligations(
 /// including the ordinary user body once the chain bottoms out) — a
 /// conservative walk, never over-collects.
 fn collect_spawn_detach_reuse_names(b: &Block, out: &mut Vec<(String, Span)>) {
-    if let [Stmt::ConsumeScope { init, re_consume: false, body, span, .. }] = b.stmts.as_slice() {
+    if let [Stmt::ConsumeScope { init, transfer: Some(_), body, span, .. }] = b.stmts.as_slice() {
         if let ExprKind::Ident(n) = &init.kind {
             out.push((n.clone(), *span));
         }

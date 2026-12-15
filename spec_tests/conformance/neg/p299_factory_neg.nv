@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIBER_TRANSFER_NOT_ISOLATED
+module neg.p299_factory_neg
+
+type Store { n int }
+fn Store.new() -> Vec[int] => Vec[int].of(1)
+
+fn probe() Detach -> () {
+    mut v = Store.new()
+    // nova:expect E_FIBER_TRANSFER_NOT_ISOLATED -- a user factory named new has no freshness guarantee
+    detach consume v { ro _n = v.len() }
+}

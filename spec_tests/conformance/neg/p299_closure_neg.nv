@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIBER_TRANSFER_NOT_ISOLATED
+module neg.p299_closure_neg
+
+fn probe() Detach -> () {
+    mut v = Vec[int].of(1)
+    ro read = || v.len()
+    // nova:expect E_FIBER_TRANSFER_NOT_ISOLATED -- the closure retains v
+    detach consume v { ro _n = v.len() }
+    ro _n = read()
+}
