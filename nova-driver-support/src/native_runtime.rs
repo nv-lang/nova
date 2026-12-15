@@ -747,9 +747,9 @@ fn build_libuv_lib(
             "kqueue.c",
             "fsevents.c",
             "bsd-ifaddrs.c",
-            "bsd-proctitle.c",
+            "proctitle.c",
             "random-getentropy.c",
-            "posix-hrtime.c", /* macOS uses generic POSIX hrtime */
+            // darwin.c supplies uv__hrtime; Darwin uses its own process title backend.
         ];
 
         let unix_dir = src_root.join("unix");
@@ -867,7 +867,10 @@ fn build_libuv_lib(
             );
             let mut c = Command::new(&cc);
             c.args(["-c", "-O2", "-w", "-fPIC"]);
+            #[cfg(target_os = "linux")]
             c.arg("-D_GNU_SOURCE");
+            #[cfg(target_os = "macos")]
+            c.args(["-D_DARWIN_UNLIMITED_SELECT=1", "-D_DARWIN_USE_64_BIT_INODE=1"]);
             c.arg("-I").arg(&inc_pub);
             c.arg("-I").arg(&inc_src);
             c.arg("-o").arg(&obj);

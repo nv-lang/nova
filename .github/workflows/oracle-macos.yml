@@ -4,7 +4,11 @@ on:
   workflow_dispatch:
   push:
     branches: [integrate/oracle-0.1.18]
-    paths: [.github/workflows/oracle-macos.yml]
+    paths:
+      - .github/workflows/oracle-macos.yml
+      - nova-driver-support/src/native_runtime.rs
+      - compiler-codegen/nova_rt/**
+      - nova-cli/src/main.rs
 
 permissions:
   contents: read
