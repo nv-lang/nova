@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT forward ok
+// A later heap record is a concrete vector element before its fields are emitted.
+module standalone.r2344_forward_record_vec
+
+type Holder {
+    items []Later
+}
+
+type Later {
+    label str
+}
+
+fn Holder mut @add(label str) -> () {
+    @items.push(Later { label })
+    assert(@items.len() == 1)
+}
+
+fn main() Io -> () {
+    mut holder = Holder { items: []Later.new() }
+    holder.add("forward ok")
+    println(holder.items[0].label)
+}

@@ -1134,6 +1134,8 @@ pub struct CEmitter {
     /// bug (`Option`'s inner-type check in `resolved_named_to_c`) passes
     /// `full=false`.
     being_defined_record_types: HashSet<String>,
+    /// Concrete heap records are known before their field schemas are emitted.
+    declared_heap_records: HashSet<String>,
     /// Maps effect name → method name → (param_types, return_type)
     effect_schemas: HashMap<String, HashMap<String, (Vec<String>, String)>>,
     /// Maps method name → (type_name, is_instance) for user-defined methods.
@@ -3066,6 +3068,7 @@ impl CEmitter {
             file_priv_type_c_names: HashMap::new(),
             being_defined_sum_types: HashSet::new(),
             being_defined_record_types: HashSet::new(),
+            declared_heap_records: HashSet::new(),
             effect_schemas: HashMap::new(),
             method_receivers: HashMap::new(),
             array_ext_static_c_base: HashMap::new(),
@@ -4523,6 +4526,7 @@ impl CEmitter {
         // skip the mid-emission guard entirely, misclassifying a self-
         // referential `Option[Self]` record field as an erased stub.
         let concrete = self.record_schemas.contains_key(&full_name)
+            || self.declared_heap_records.contains(&full_name)
             || self.sum_schemas.contains_key(&full_name)
             || self.is_generic(&full_name)
             || self.being_defined_sum_types.contains(&full_name)
@@ -7916,6 +7920,16 @@ impl CEmitter {
         let value_sum_plan = self.value_sum_plan.take()
             .unwrap_or_else(|| Self::plan_value_sums(module, &self.resolved_types));
         self.apply_value_sum_plan(&value_sum_plan);
+
+        // #2344: a forward reference in []Record must survive the erased
+        // parameter check even when its schema is emitted after the owner.
+        self.declared_heap_records = module.items.iter().filter_map(|item| {
+            let Item::Type(t) = item else { return None };
+            (t.generics.is_empty()
+                && matches!(t.kind, TypeDeclKind::Record(_))
+                && t.allocation == crate::ast::AllocKind::Heap)
+                .then(|| t.name.clone())
+        }).collect();
 
         for item in &module.items {
             if let Item::Type(t) = item {
@@ -63638,6 +63652,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             let name = inner.trim_end_matches('*').trim();
             return !name.is_empty()
                 && !self.record_schemas.contains_key(name)
+                && !self.declared_heap_records.contains(name)
                 && !self.sum_schemas.contains_key(name)
                 // [M-172.1-self-ref-slice-variant-erasure]: a sum type mid-emission
                 // is concrete by construction — its `sum_schemas` entry is inserted
