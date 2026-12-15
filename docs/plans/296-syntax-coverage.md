@@ -391,3 +391,73 @@ fn main() Io -> () {
     println(score(Choice.Swap(1, 2)))
 }
 ```
+
+## Методы, статические функции и делегирование
+
+Сверены D35 с поправкой D458, D39, D30, D133, D175, D246, D484,
+D220 с уточнением D281, D307, D457, D286 и D287. В истории отказов
+для D39 снят автоматический выбор имени в `use Type`. Явный маркер
+`use _ Type` описан отдельно в D39. План 273 переносит реализацию
+аннотаций и вызова D458 до v0.2. Пример D35 с позиционным получателем
+не заменяет поправку D458.
+
+На опубликованном Oracle 0.1.17 Linux x86_64 из исходников
+`4010542fe1c2bfb200e45002a720f641009c6d34` выполнены две выборки
+в Bash. Прошли 12 и 3 проверки соответственно.
+
+```bash
+nova test spec_tests/conformance/{d35_*,d39_*,standalone/{spec_delegation_example,p1627_eval_order_hoisted_forms},neg/{p1635_*,p1636_*,method_value_static_form_neg},mvinfer_*method_value}.nv --jobs 3 --full --toolchain clang
+nova test spec_tests/conformance/{d220_priv_field_visibility,d281_module_priv_field,neg/neg_vec_priv_field_bare_access}.nv --jobs 3 --full --toolchain clang
+```
+
+Отдельные пробы использовали команды находки 60. Для таблицы
+ниже менялись последние две строки тела `main`.
+
+```nova
+type Account { priv total int }
+fn Account.new(total int) -> Account => { total }
+fn Account @plus(n int) -> int => @total + n
+fn Account mut @add(n int) -> () { @total += n }
+fn main() Io -> () {
+    ro a = Account.new(3)
+    ro f = Account.@plus
+    println(f(a, 2))
+}
+```
+
+| Вариант | Результат |
+|---|---|
+| Исходный код и `ro f = \|\| a.plus(2)` с `println(f())` | Обе программы вывели `5`. |
+| `a.(f)(2)` вместо `f(a, 2)` | Отказ разбора после точки. |
+| `ro f = a.@plus` и `println(f())` | E_BOUND_METHOD_REMOVED. |
+| `ro f = Account.new` и `println(f(3).total)` | Проверка прошла, при сборке E_METHOD_VALUE_STATIC_UNSUPPORTED. Для замыкания см. находку 62. |
+| `a.add(2)` | E_LOCAL_NOT_MUT. С `mut b = Account.new(1)`, `b.add(2)` и `println(b.plus(0))` получено `3`. |
+| `println(a.total)` | Для `priv` получено `3`, для `priv(type)` отказ E_PRIV_FIELD_READ. |
+| `priv(type)` и `println(a.plus(2))` | Фабрика и метод имеют доступ, вывод `5`. Переименование метода в `@total` с вызовом `a.total(2)` дало `5` при одноимённом поле. |
+| `priv(type)` и `fn Account @other(b Account) -> int => b.total` | Вызов `a.other(a)` дал `3`. Прочитано поле через параметр того же типа. Разные объекты не проверялись. |
+
+Для `type Wrap { use a Account }` и `priv(type) total` после
+`ro w = Wrap { a }` явное чтение `w.a.total` отклонено с E_PRIV_FIELD_READ.
+Короткое `w.total` прошло проверку и остановилось при сборке C на
+отсутствии поля, как в находке 19. Успешный доступ к закрытому полю
+через делегирование не подтверждён.
+
+```nova
+type Ticket consume { n int }
+fn Ticket consume @take() -> int => @n
+fn main() Io -> () {
+    consume t = Ticket { n: 7 }
+    println(t.take())
+}
+```
+
+Получено `7`. Повтор той же строки вывода отклонён как использование
+потреблённой переменной. Проверки p1635 и p1636 покрывают запись поля
+и изменяющий вызов по цепочке. Границу `*mut T` отдельно не проверяли.
+
+Для `type Wrap { use _ Account }` с пустым телом `main` проверка и
+сборка прошли. Два таких поля одного типа прошли проверку, сборка
+отклонила повтор как `multiple anonymous embeds`. Проба не вызывает
+методы анонимного поля. Отдельно проверены находки 19, 60 и 61.
+Тест p1627 не доказывает порядок вычисления при всех преобразованиях.
+Межмодульную видимость и конфликт расширений повторно не прогоняли.

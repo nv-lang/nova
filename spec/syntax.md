@@ -1138,17 +1138,42 @@ fn main() Io -> () {
 
 ## Methods and static functions
 
-Declare a static function as `fn Account.new(…) -> Account`.
-Declare a method as `fn Account @balance() -> int`. In a method body,
-`@` refers to the receiver and `@total` refers to its field.
-To update the receiver, declare the method with `mut @` and call it
-on a mutable value.
+Declare a static function as `fn Account.new(…) -> Account` and call
+it as `Account.new(100)`. It has no receiver. Declare an instance
+method as `fn Account @balance() -> int` and call it as
+`account.balance()`. A receiver may be a named type or a built-in
+type. Inside the method, `@` denotes the receiver, `@total` reads a
+field and `@total()` calls a method. A field and a method can share
+a name.
+[D35](decisions/03-syntax.md#current-d35)
 
-`account.balance()` calls the method, and `Account.new(100)` calls a
-static function. Use the closure `|| account.balance()` to pass a call
-with a chosen receiver as a value. Write `Account.new` for the
-static function value.
-[D35](decisions/03-syntax.md#current-d35).
+| Declaration | Effect on the receiver |
+|---|---|
+| `fn Account @balance()` | Borrows for reading. |
+| `fn Account mut @deposit(n int)` | Borrows a mutable receiver and can update it. |
+| `fn Ticket consume @take()` | Takes ownership. The caller cannot use the moved value again. |
+
+A read-only receiver forbids field writes and mutating calls through
+nested fields, including shared fields. Following a `*mut T` field
+can still modify its target. The field itself stays read-only.
+A `*T` does not permit that write (D35, D133, D175, D246).
+
+### Visibility and lookup
+
+A method or static function is visible in its module by default.
+For calls from another package, export both the type and the method.
+An instance method cannot use `priv(file)`.
+A visible method in the
+receiver type's module needs no separate import. Explicitly import
+the module defining an extension. Equally applicable imported
+extensions are ambiguous. See the modules chapter for package scope.
+[Modules](modules.md) (D286, D287, D307, D457).
+
+A field's own visibility overrides the type's field default. Fields
+are public by default. A `priv` field is accessible throughout the
+module. A `priv(type)` field is accessible to instance methods and
+static functions of the declaring type, including on another instance
+(D220, D281).
 
 ### Argument evaluation order
 
@@ -1166,36 +1191,61 @@ Implementation coverage is tracked under [registry entry 685](../docs/plans/221.
 
 ### Method values
 
-`Type.@method` denotes a method value. D458 represents the receiver
-as the first parameter in its type, as in `fn(mut @Purse, int) -> @`,
-and specifies a call such as `x.(f)(5)`. A return type written as
-`@` denotes the receiver type. The D458 call and annotation syntax
-is deferred to v0.2 under
-[plan 273](../docs/plans/273-one-form-for-methods-and-functions.md).
-Oracle 0.1.11 rejects the call with a parenthesized method value.
-[D458](decisions/02-types.md#current-d458).
+Capture a chosen receiver in a closure, as in `|| account.balance()`.
+Use `Account.@balance` for an unbound method and `Account.new` for
+a static function value. Only the unbound method needs a receiver
+at call time. The bound form `account.@balance` is invalid.
+
+[D458](decisions/02-types.md#current-d458) specifies a receiver slot in
+the type, as in `fn(mut @Purse, int) -> @`. The result `@` denotes the
+receiver type. The call places the receiver before the dot, as in
+`x.(f)(5)`. The receiver slot comes first and distinguishes this type
+from `fn(mut Purse, int) -> Purse`. Use the slot in a type annotation,
+not in a function declaration. Implementation of the annotation and
+call forms is deferred to v0.2 (plan 273).
+
+Oracle 0.1.17 rejected `a.(f)(2)` and accepted `f(a, 2)`, contrary to
+the D458 call form. The binding `ro f = Account.new` passed checking
+but failed to build with `E_METHOD_VALUE_STATIC_UNSUPPORTED`.
+In the constructor probe, `ro f fn() -> Account = || Account.new(3)`
+worked. Without the annotation, `f().total` failed to build
+(plan 296, finding 62).
 
 ### Type parameters on methods
 
 Receiver type parameters follow the receiver type name. A method’s
 own type parameters follow the method name, as in
-`fn[T] []T @map[U](f fn(T) -> U) -> []U`. [D35](decisions/03-syntax.md#current-d35)
+`fn VecIter[T] @map[U](f fn(T) -> U) -> MapIter[VecIter[T], T, U]`.
+For an array receiver, declare the element parameter before the receiver,
+as in `fn[T] []T @map[U](f fn(T) -> U) -> []U`. [D35](decisions/03-syntax.md#current-d35)
 
 ## Delegation with `use name Type`
 
-In a record declaration, `use account Account` creates an embedded
-field with the explicit name `account`.
-[D39](decisions/02-types.md#current-d39)
-makes the embedded fields and methods accessible through the outer
-record. If the outer record declares a method with the same name,
-that method takes precedence. Include the field `account` in the
-path to address the embedded value. Each record retains its own
-type. Choose the field name according to [D30](decisions/03-syntax.md#current-d30).
+In a record, `use account Account` creates a field named `account`
+and delegates access to fields and methods of `Account`. The wrapper
+remains a distinct type. Choose a snake_case name (D30). In a record
+literal or pattern use that name. Arrays and tuples can also be
+embedded, for example `use data []T`. The form `use Account` is invalid.
+The keyword `use` cannot serve as a field name.
 
-The runnable example uses an explicit path for `with_bonus()` and
-`total`. Oracle 0.1.11 accepts direct access through the outer
-record during type checking and emits invalid C for those two forms.
-[Implementation status](decisions/README.md#consolidation-pilot).
+Use `use _ Account` when no direct path is needed. Delegated methods
+remain available, but the embedded value has no field name for a
+literal, pattern or explicit call. Construct the wrapper through a
+factory. Two anonymous embeddings of the same type are invalid.
+
+For equally applicable methods, the wrapper's own method takes
+precedence. Inside it, `@account.balance()` calls the embedded method.
+Calling `@balance()` calls the wrapper method again. If two embedded
+methods are equally applicable, an unqualified call is ambiguous.
+D39 requires distinct field names. Call `w.left.read()` or
+`w.right.read()`.
+[D39](decisions/02-types.md#current-d39)
+
+Oracle 0.1.17 accepted `use Account` as a field named `use`. Two embedded
+methods with the same name can cause a build failure even without a call
+(plan 296, findings 60 and 61). In the example below, the short call
+`audited.with_bonus(5)` worked. The short field access `audited.total`
+failed during C compilation (plan 296, finding 19).
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_delegation_example.nv -->
 
