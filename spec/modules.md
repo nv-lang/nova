@@ -142,7 +142,7 @@ Place a `#cfg` attribute before a `module` declaration or before an item to
 make the file or the item depend on the build configuration: the target OS
 and the enabled feature set. A peer file or a standalone test can also
 select its platform by a filename suffix: `_windows`, `_linux`, `_macos`,
-`_unix` and `_posix`. A file without a suffix is always active.
+`_unix` and `_posix`. Without a suffix, only the file’s `#cfg` conditions apply.
 [D99](decisions/07-modules.md#current-d99)
 
 Write a condition from atoms combined with `||`, `&&`, `!` and parentheses.
@@ -153,8 +153,8 @@ cfg      := cfg_or
 cfg_or   := cfg_and ('||' cfg_and)*
 cfg_and  := cfg_not ('&&' cfg_not)*
 cfg_not  := '!' cfg_not | cfg_atom
-cfg_atom := '(' cfg_or ')' | category '.' identifier | category '.' string
-category := 'os' | 'feature'
+cfg_atom := '(' cfg_or ')' | 'os' '.' identifier | 'feature' '.' feature_name
+feature_name := identifier | string
 ```
 
 `!` binds tighter than `&&`, and `&&` binds tighter than `||`. Parentheses
@@ -167,7 +167,7 @@ group a condition. [D99](decisions/07-modules.md#current-d99)
 | `feature.<name>` | any OS, when `<name>` is in the enabled feature set |
 
 The names of OSes and categories are closed: any other name after `os.` and
-any category other than `os` or `feature` is an error. Names are
+any category other than `os` or `feature` is an error. OS and category names are
 case-sensitive and lowercase. The feature set is open: a feature that is not
 enabled has the value `false`, and its name is never an error. Write a
 feature name that is not an identifier, or that is a keyword, as a Nova

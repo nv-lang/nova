@@ -2160,8 +2160,8 @@ nova_tests/
    cfg_or   := cfg_and ('||' cfg_and)*
    cfg_and  := cfg_not ('&&' cfg_not)*
    cfg_not  := '!' cfg_not | cfg_atom
-   cfg_atom := '(' cfg_or ')' | category '.' identifier | category '.' string
-   category := 'os' | 'feature'
+   cfg_atom := '(' cfg_or ')' | 'os' '.' identifier | 'feature' '.' feature_name
+   feature_name := identifier | string
    ```
    - `#cfg(os.linux)` — проверка ОС цели; `#cfg(feature.tls)` — проверка
      возможности из включённого набора.
@@ -2174,7 +2174,7 @@ nova_tests/
      менялся — менялся только синтаксис ввода.
 
    **Правила записи атома.**
-   - Категория — только `os` или `feature`. Имена регистрозависимы и пишутся
+   - Категория — только `os` или `feature`. Названия категорий регистрозависимы и пишутся
      в нижнем регистре: `OS.linux`, `Feature.tls`, `target_os.linux` — ошибки.
    - За `os.` допустимы только имена ОС и семейств из таблицы ниже; любое
      другое имя — ошибка (неизвестная ОС).
@@ -2277,14 +2277,14 @@ toolchain.
 | `#cfg(... \|\| && !)` | то же — operator predicate | проверка всех атомов, затем рекурсивный eval |
 
 **Item-level `#cfg`** (Plan 42.14 Ф.2): `#cfg(...)` перед top-level
-item (Fn/Type/Const). `module`-декларация — разделитель: атрибуты до неё =
+item (`import`, `export`, функция, тип или константа). `module`-декларация — разделитель: атрибуты до неё =
 file-level, после (перед item) = item-level.
 
 > Function item applicability is specified in [D495](#d495).
 > This function-only refinement does not change the existing Type/Const,
 > module, or peer rules below.
 
-Один inactive атрибут → peer skip целиком (см. «Отключённый файл» выше).
+Ложное условие перед `module` отключает весь файл. После `module` оно действует только на следующее объявление.
 
 **Диагностика.** Сообщение об ошибке пишется на английском, указывает на
 ошибочную часть условия и называет корректную запись, если замена
