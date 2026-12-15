@@ -71,6 +71,8 @@ fn parser_panics_requires_string_pattern() {
     let tokens = lex("module t\n\ntest \"bad\" panics {\n    assert(true)\n}\n").expect("lex ok");
     let mut parser = Parser::new(tokens);
     let err = parser.parse_module().expect_err("panics без строки — ошибка");
+    assert!(err.message.is_ascii(), "unexpected diagnostic: {}", err.message);
+    assert!(err.message.contains("match any panic"));
     assert!(
         err.message.contains("panics"),
         "диагностика должна упоминать клаузулу: {}",
@@ -99,7 +101,7 @@ fn codegen_panics_test_emits_inversion_and_reset() {
     );
     // Happy-path инвертирован: завершение без паники = FAIL.
     assert!(
-        c.contains("expected panic containing \\\"needle\\\" but test completed normally"),
+        c.contains(r#"FAIL: %s — expected panic containing \"%s\" but test completed normally\n", "boom", "needle");"#),
         "нет FAIL-ветки «expected panic» в сгенерированном C"
     );
     // PANIC-дискриминатор + substring-матч.
@@ -110,7 +112,7 @@ fn codegen_panics_test_emits_inversion_and_reset() {
     );
     // Мета-FAIL-ветки: неверный паттерн / не-паника.
     assert!(
-        c.contains("panic message did not contain \\\"needle\\\""),
+        c.contains(r#"FAIL: %s — panic message did not contain \"%s\": %.*s\n", "boom", "needle", (int)_p_len, _p_msg);"#),
         "нет FAIL-ветки «wrong panic message»"
     );
     assert!(

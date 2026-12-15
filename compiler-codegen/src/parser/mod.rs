@@ -7165,9 +7165,8 @@ impl Parser {
                 }
                 _ => {
                     return Err(Diagnostic::new(
-                        "expected panic-message pattern as string literal after \
-                         `panics` (D348: `test \"имя\" panics \"паттерн\" { … }`; \
-                         пустая строка = любая паника)",
+                        "expected a string literal after `panics` (D348). \
+                         Use `test \"name\" panics \"pattern\" { ... }` or `\"\"` to match any panic.",
                         self.peek().span,
                     ))
                 }

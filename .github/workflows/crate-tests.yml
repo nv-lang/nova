@@ -113,3 +113,8 @@ jobs:
         env:
           RUST_MIN_STACK: "134217728"
         run: cargo test --release --test d325_result_everywhere_guard --manifest-path compiler-codegen/Cargo.toml --no-fail-fast
+
+      - name: compiler-codegen - D348 panic expectations (registry 2134)
+        env:
+          RUST_MIN_STACK: "134217728"
+        run: cargo test --release --test d348_panics_clause --manifest-path compiler-codegen/Cargo.toml --no-fail-fast

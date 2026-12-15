@@ -90,6 +90,8 @@ ConstDecl =
 LetDecl =
   'ro' 'ident' TypeRefLeaves? '=' Expr
 
+// РАСХОЖДЕНИЕ D348: Oracle допускает после имени теста ('panics' 'string')?.
+// В Карине Cursor.test_decl пока ожидает блок сразу после имени.
 TestDecl =
   'test' 'string' (Block | Err)
 
