@@ -10643,12 +10643,6 @@ static nova_int _nova_supervisor_decide_impl(void* _scope_v, nova_int _idx, cons
         self.out = self.out.replace("/*__SUPERVISOR_DECIDE_INIT__*/", &sup_init);
 
         // D462: the runtime also reports throws outside the generated TU.
-        let lookup = if self.type_id_registry.is_empty() {
-            ""
-        } else {
-            "nova_user_type_lookup = nova_typeid_user_name;"
-        };
-        self.out = self.out.replace("/*__TYPEID_INIT__*/", lookup);
         let mut tid_defines = String::new();
         if !self.type_id_registry.is_empty() {
             tid_defines.push_str("/* Plan 61 Ф.1: per-type NovaTypeId constants. */\n");
@@ -10671,6 +10665,13 @@ static nova_int _nova_supervisor_decide_impl(void* _scope_v, nova_int _idx, cons
             tid_defines.push_str("    }\n");
             tid_defines.push_str("}\n");
         }
+        // Keep initialization with the finalized table. Replacing a marker
+        // throughout self.out would also rewrite user string constants.
+        tid_defines.push_str("static inline void nova_init_user_types(void) {\n");
+        if !self.type_id_registry.is_empty() {
+            tid_defines.push_str("    nova_user_type_lookup = nova_typeid_user_name;\n");
+        }
+        tid_defines.push_str("}\n");
         // Plan 174.3 (D53/D54 v1): per-type NovaTypeInfo statics for any-boxing.
         // Emitted after the NOVA_TID_* #defines they reference (user-type TIDs
         // are in the block above; primitives come from typeid.h). Independent of
@@ -32103,7 +32104,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // Publish the registrar before auto-arm starts worker threads.
         self.line("_nova_register_effects_fn = _nova_register_all_effects_;");
         // Runtime активируется default-on per D138.
-        self.line("/*__TYPEID_INIT__*/");
+        self.line("nova_init_user_types();");
         self.line("nova_runtime_auto_arm();");
         // Plan 22 Ф.2: глобальный event loop. Под NOVA_USE_LIBUV даёт
         // настоящий uv_default_loop, иначе — stub no-op. Idempotent.
