@@ -147,7 +147,7 @@ If GitHub cannot preview the large file, search the [raw issue registry](https:/
 
 Download `nova-oracle-0.1.16-linux-x86_64.tar.gz` for Linux or
 `nova-oracle-0.1.16-windows-x86_64.zip` for Windows.
-Both executable archives use [the same compiler, standard library and runtime sources](https://github.com/nv-lang/nova/commit/56d5ff8c7b6286e5cd7e16ac834cac90615b2482).
+Both executable archives use [the same compiler, standard library and runtime sources](https://github.com/nv-lang/nova/commit/56d5ff8c7b6286e5cd7e16ac834cac90615b2482) (2026-12-15, "Close failed TCP connects on the owning loop and retain the original error").
 The Linux build uses Rust 1.85.0 in Docker and the Selectel mirror for Ubuntu
 build dependencies. The Windows build uses the Windows packaging workflow
 with the pinned Boehm GC and includes the language server.

@@ -140,7 +140,7 @@ language surface and APIs may change, and compatibility is not guaranteed.»
 
 ### Приёмка пакетов 0.1.16
 
-Бинарная база — [56d5ff8c7](https://github.com/nv-lang/nova/commit/56d5ff8c7b6286e5cd7e16ac834cac90615b2482).
+Бинарная база — [56d5ff8c7](https://github.com/nv-lang/nova/commit/56d5ff8c7b6286e5cd7e16ac834cac90615b2482) (2026-12-15, "Close failed TCP connects on the owning loop and retain the original error").
 Все 12 проверок CI прошли. В [nova-gate](https://github.com/nv-lang/nova/actions/runs/49464054959)
 при первом запуске без кэша проверка поведения Карины завершила 323 из
 353 сравнений до лимита 1200 с. Повторили только прерванное задание на том
